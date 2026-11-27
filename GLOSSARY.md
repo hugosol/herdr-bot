@@ -8,6 +8,10 @@ Windows 上的 agent 对话主界面。Task 是可复用预设，Chat 是实际�
 用于发起 Chat 的可复用预设，包含目标 agent、模型与思考级别、Suite 选择、Chat 命名规则及固定初始指示；同一个 Task 可以用于多次发起 Chat。
 _Avoid_: Bot, bot-template, 模板, 对话实例
 
+**Task 默认 zone**:
+Task 为用户从 task 列表发起 Chat 提供的初始工作位置选择，不是强制执行位置，也不是其他发起入口的后备位置。
+_Avoid_: 固定工作目录, 全局默认 zone, 动态 zone
+
 **Suite（场景工具集）**:
 为某一类场景及单一宿主（harness）预设的可复用工具集合，分为 Pi Suite 与 OMP Suite，宿主归属在创建后不变；一个 Task 至多选择一个与其 agent 匹配的 Suite，同一个 Suite 可被多个 Task 复用。两类 Suite 独立选择场景资源，但可以引用同一底层资源；它不替代 Task 的初始消息、初始 Skill 调用或模型设置。
 _Avoid_: 跨宿主工具集, Task, 初始指示, 运行时 profile

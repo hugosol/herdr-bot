@@ -75,6 +75,43 @@ async fn task_groups_save_preserve_clear_and_validate_without_changing_identity(
 }
 
 #[tokio::test]
+async fn task_default_zone_survives_reload_and_can_be_updated_and_cleared() {
+    let dir = TempDir::new("task default zone HTTP");
+    let mut config = config_with_tasks(&dir.path().join("tasks.json"));
+    config.zones.registry_file = dir.path().join("zones.json");
+    let mut input = json!({
+        "name": "Review", "chatName": "{task.name}", "agent": "pi",
+        "defaultZone": "unregistered/review"
+    });
+    let first = TestServer::start(&config).await;
+    let created = tasks_of(&post_json_over_tcp(first.addr(), "/api/tasks", &input.to_string()).await);
+    assert_eq!(created[0]["defaultZone"], "unregistered/review");
+    let id = created[0]["id"].as_str().unwrap();
+    let route = format!("/api/tasks/{id}");
+    drop(first);
+
+    let server = TestServer::start(&config).await;
+    let restored = get_over_tcp(server.addr(), &route).await;
+    assert_eq!(restored.status, 200, "{}", restored.body);
+    let restored: Value = serde_json::from_str(&restored.body).unwrap();
+    assert_eq!(restored["task"]["defaultZone"], "unregistered/review");
+
+    input["defaultZone"] = json!("unregistered/updated");
+    let updated = common::request_json_over_tcp(server.addr(), "PUT", &route, Some(&input.to_string())).await;
+    let updated = tasks_of(&updated);
+    assert_eq!(updated[0]["id"], id);
+    assert_eq!(updated[0]["defaultZone"], "unregistered/updated");
+    assert_eq!(tasks_of(&get_over_tcp(server.addr(), "/api/tasks").await), updated);
+
+    input["defaultZone"] = Value::Null;
+    let cleared = common::request_json_over_tcp(server.addr(), "PUT", &route, Some(&input.to_string())).await;
+    let cleared = tasks_of(&cleared);
+    assert_eq!(cleared[0]["id"], id);
+    assert!(cleared[0].get("defaultZone").is_none());
+    assert_eq!(tasks_of(&get_over_tcp(server.addr(), "/api/tasks").await), cleared);
+}
+
+#[tokio::test]
 async fn scheduler_groups_persist_catalog_clear_and_preserve_editor_revisions() {
     let dir = TempDir::new("scheduler groups HTTP");
     let mut config = config_with_tasks(&dir.path().join("tasks.json"));

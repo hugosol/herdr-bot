@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent, { type UserEvent } from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -22,6 +22,7 @@ type RecordedCall = { url: string; method: string; body: string | null }
 /** 记录 Task 请求并按用例给定的答复返回。 */
 function mockTaskFetch(
   reply: (url: string, method: string, body: string | null) => Promise<Response> | Response,
+  loadZones: () => Promise<Response> | Response = () => jsonResponse(200, { zones: [] }),
 ) {
   const calls: RecordedCall[] = []
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -29,7 +30,7 @@ function mockTaskFetch(
     const method = init?.method ?? 'GET'
     const body = typeof init?.body === 'string' ? init.body : null
     calls.push({ url, method, body })
-    return reply(url, method, body)
+    return url === '/api/zones' && method === 'GET' ? loadZones() : reply(url, method, body)
   })
   vi.stubGlobal('fetch', fetchMock)
   return { calls, fetchMock }
@@ -54,8 +55,57 @@ const OPTIONS = {
   skills: ['teach', 'code-review'],
 }
 
+const TASK = {
+  id: 'tpl-review', name: '审查', chatName: '{zone.name} · {task.name} · {chat.id}',
+  agent: 'omp', taskType: 'normal', model: 'default', thinking: 'default', skill: null, prompt: '',
+}
+const SECOND_TASK = { ...TASK, id: 'tpl-release', name: '发布', defaultZone: 'test/beta' }
+const REGISTERED_ZONES = [
+  { id: 'test/alpha', path: 'C:\\work\\alpha' },
+  { id: 'test/beta', path: 'C:\\work\\beta' },
+  { id: 'test/gamma', path: 'C:\\work\\gamma' },
+]
+
 async function openTasks(user: UserEvent) {
   await user.click(screen.getByTestId('tab-tasks'))
+}
+
+async function openTaskLaunch(
+  user: UserEvent,
+  preference: { defaultZone?: string | null },
+  delayed?: 'tasks' | 'zones',
+) {
+  const tasks = [{ ...TASK, ...preference }, SECOND_TASK]
+  const tasksReply = jsonResponse(200, { tasks, options: OPTIONS })
+  const zonesReply = jsonResponse(200, { zones: REGISTERED_ZONES })
+  let settle!: (response: Response) => void
+  const pending = new Promise<Response>(resolve => { settle = resolve })
+  let listLoaded = false
+  const { calls } = mockTaskFetch((url, method, body) => {
+    if (url === '/api/tasks' && method === 'GET') {
+      if (listLoaded && delayed === 'tasks') return pending
+      listLoaded = true
+      return tasksReply
+    }
+    if (url === '/api/chats/preview' && method === 'POST') {
+      const { zone, taskId } = JSON.parse(body!) as { zone: string; taskId: string }
+      const task = tasks.find(entry => entry.id === taskId)!
+      const zoneName = zone.split('/')[1]
+      return jsonResponse(200, {
+        chatId: 'a7f3c2', chatNameRule: task.chatName, taskName: task.name, zoneName,
+        name: `${zoneName} · ${task.name} · a7f3c2`, zone, taskId, agent: task.agent,
+      })
+    }
+    return jsonResponse(404, { code: 'unknown-endpoint', message: '未知请求' })
+  }, () => delayed === 'zones' ? pending : zonesReply)
+
+  render(<App />)
+  await openTasks(user)
+  const list = await screen.findByTestId('task-list')
+  const row = within(list).getByRole('heading', { name: TASK.name }).closest('li')!
+  await user.click(within(row).getByTestId('task-create-chat'))
+  const dialog = within(screen.getByTestId('chat-creation-dialog'))
+  return { dialog, calls, release: () => settle(delayed === 'tasks' ? tasksReply : zonesReply) }
 }
 
 async function saveTask(user: UserEvent, dialog: HTMLElement) {
@@ -93,7 +143,116 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+describe('从 Task 列表发起 Chat：默认 zone', () => {
+  it.each([
+    { name: 'Task 先返回', delayed: 'zones', manual: false },
+    { name: 'zone 先返回', delayed: 'tasks', manual: false },
+    { name: 'Task 未返回时手动选择 zone', delayed: 'tasks', manual: true },
+  ] as const)('$name 时初始化一次且尊重手动选择', async ({ delayed, manual }) => {
+    const user = userEvent.setup()
+    const { dialog, calls, release } = await openTaskLaunch(user, { defaultZone: 'test/alpha' }, delayed)
+    const task = dialog.getByTestId('task')
+    const zone = dialog.getByTestId('chat-zone')
+    if (delayed === 'tasks') {
+      expect(zone).toBeEnabled()
+      expect(task).toBeDisabled()
+    } else {
+      expect(task).toBeEnabled()
+      expect(task).toHaveValue(TASK.id)
+      expect(zone).toBeDisabled()
+    }
+    expect(zone).toHaveValue('')
+    if (manual) await user.selectOptions(zone, 'test/gamma')
+    expect(calls.some(call => call.url === '/api/chats/preview')).toBe(false)
+
+    await act(async () => release())
+
+    const expectedZone = manual ? 'test/gamma' : 'test/alpha'
+    expect(task).toHaveValue(TASK.id)
+    expect(zone).toHaveValue(expectedZone)
+    expect(dialog.getByTestId('chat-create-submit')).toBeEnabled()
+    const preview = calls.find(call => call.url === '/api/chats/preview')
+    expect(JSON.parse(preview?.body ?? 'null')).toEqual({ zone: expectedZone, taskId: TASK.id })
+  })
+
+  it.each([
+    { name: '省略', preference: {} },
+    { name: '为空', preference: { defaultZone: null } },
+    { name: '未登记', preference: { defaultZone: 'test/retired' } },
+  ])('默认 zone $name 时留空且不提示错误', async ({ preference }) => {
+    const { dialog, calls } = await openTaskLaunch(userEvent.setup(), preference)
+    const zone = dialog.getByTestId('chat-zone')
+    expect(dialog.getByTestId('task')).toHaveValue(TASK.id)
+    expect(zone).toBeEnabled()
+    expect(zone).toHaveValue('')
+    expect(dialog.queryByRole('alert')).toBeNull()
+    expect(dialog.getByTestId('chat-create-submit')).toBeDisabled()
+    expect(calls.some(call => call.url === '/api/chats/preview')).toBe(false)
+  })
+
+  it('zone 未返回时切换 Task 不会在返回后选中任何默认 zone', async () => {
+    const user = userEvent.setup()
+    const { dialog, calls, release } = await openTaskLaunch(user, { defaultZone: 'test/alpha' }, 'zones')
+    const task = dialog.getByTestId('task')
+    const zone = dialog.getByTestId('chat-zone')
+    expect(zone).toBeDisabled()
+    await user.selectOptions(task, SECOND_TASK.id)
+
+    await act(async () => release())
+
+    expect(task).toHaveValue(SECOND_TASK.id)
+    expect(zone).toBeEnabled()
+    expect(zone).toHaveValue('')
+    expect(calls.some(call => call.url === '/api/chats/preview')).toBe(false)
+  })
+
+  it('手动覆盖或清空后切换 Task 不会重选默认 zone', async () => {
+    const user = userEvent.setup()
+    const { dialog } = await openTaskLaunch(user, { defaultZone: 'test/alpha' })
+    const zone = dialog.getByTestId('chat-zone')
+    const task = dialog.getByTestId('task')
+    expect(zone).toHaveValue('test/alpha')
+
+    await user.selectOptions(zone, 'test/gamma')
+    await user.selectOptions(task, SECOND_TASK.id)
+    expect(task).toHaveValue(SECOND_TASK.id)
+    expect(zone).toHaveValue('test/gamma')
+
+    await user.selectOptions(zone, '')
+    await user.selectOptions(task, TASK.id)
+    expect(task).toHaveValue(TASK.id)
+    expect(zone).toHaveValue('')
+    expect(dialog.getByTestId('chat-create-submit')).toBeDisabled()
+  })
+})
+
 describe('Task tab：读取与展示', () => {
+  it('编辑其他字段时保留未登记的默认 zone', async () => {
+    const user = userEvent.setup()
+    const original = { ...TASK, defaultZone: 'test/retired' }
+    const { calls } = mockTaskFetch((url, method, body) => {
+      if (url === '/api/tasks' && method === 'GET') return jsonResponse(200, { tasks: [original], options: OPTIONS })
+      if (url === `/api/tasks/${TASK.id}` && method === 'PUT') {
+        return jsonResponse(200, { tasks: [{ id: TASK.id, ...JSON.parse(body!) }], options: OPTIONS })
+      }
+      return jsonResponse(404, { code: 'unknown-endpoint', message: '未知请求' })
+    }, () => jsonResponse(200, { zones: REGISTERED_ZONES }))
+
+    render(<App />)
+    await openTasks(user)
+    await user.click(await screen.findByTestId('task-edit'))
+    const dialog = screen.getByTestId('task-dialog')
+    const select = within(dialog).getByRole('combobox', { name: '默认 zone' })
+    await within(select).findByRole('option', { name: /test\/alpha/ })
+    expect(select).toHaveValue('test/retired')
+    await user.type(within(dialog).getByTestId('task-name'), '（修订）')
+    await saveTask(user, dialog)
+
+    expect(await screen.findByTestId('task-feedback')).toHaveAttribute('data-kind', 'success')
+    expect(JSON.parse(calls.find(call => call.method === 'PUT')?.body ?? 'null')).toMatchObject({
+      name: '审查（修订）', defaultZone: 'test/retired',
+    })
+  })
   it('进入 task 入口显示共享 Task 字段与 chat-name 示例', async () => {
     const user = userEvent.setup()
     const literal = { id: 'tpl-literal-1',
@@ -267,7 +426,7 @@ describe('Task tab：读取与展示', () => {
       await user.click(within(dialog).getByTestId('task-back'))
     }
     await saveTask(user, dialog)
-    expect(JSON.parse(calls.find(call => call.method === 'PUT')!.body!)).toEqual({ ...original, id: undefined, taskType: 'chief' })
+    expect(JSON.parse(calls.find(call => call.method === 'PUT')!.body!)).toEqual({ ...original, id: undefined, taskType: 'chief', defaultZone: null })
     expect(await screen.findByTestId('task-feedback')).toHaveAttribute('data-kind', 'success')
   })
 
@@ -345,7 +504,7 @@ describe('Task tab：读取与展示', () => {
     taskType: 'normal',
     model: 'deepseek-flash',
     thinking: 'max',
-    skill: 'code-review', prompt, suite: null })
+    skill: 'code-review', prompt, suite: null, defaultZone: null })
     const row = screen.getByTestId('task-item')
     expect(row).toHaveTextContent('审查')
     expect(row).toHaveTextContent('alpha · 审查 · pi · a7f3c2')
@@ -474,7 +633,7 @@ describe('Task tab：读取与展示', () => {
     taskType: 'normal',
     model: 'gpt-6.1-sol',
     thinking: 'medium',
-    skill: 'code-review', prompt: '第一行\n第二行', suite: null })
+    skill: 'code-review', prompt: '第一行\n第二行', suite: null, defaultZone: null })
     expect(screen.getAllByTestId('task-item')[0]).toHaveTextContent('新名字')
     expect(screen.getAllByTestId('task-item')[0]).toHaveTextContent(
       '新名字 · pi · a7f3c2',

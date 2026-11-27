@@ -416,6 +416,14 @@ MCP 的 `command` 支持 `${roots.name}`；`./`、`../` 等路径式命令及 `c
 
 交付配置覆盖 `args: []` 与 `connectMode: "stdio"`：CodeLLDB 不传端口参数时使用 stdio，不能保留 OMP 默认 `--port 0` 却按 stdio 连接。`launchDefaults.terminal: "console"` 使用内部控制台，避免无交互终端的 OMP 调试会话尝试附着 Windows 控制台而失败。Rust MSVC 的 PDB 可用，但 enum 解码存在限制。本次交付支持范围为 Windows x64 CodeLLDB/Rust；目录虽可声明其他适配器，未因此验证其他语言，也未接入 Java。验收需实际命中源码断点、单步并读取预期变量；目录显示、路径存在和启动受理均不替代该证据。
 
+### Task 默认 zone
+
+Task 编辑第一步的 **默认 zone** 可选择当前已登记的 zone，也可清空为“未配置”。配置保存为可选的 `defaultZone`，值是 `hugosol/herdr-bot` 这样的 zone ID，不是目录路径；省略或 `null` 表示未配置。
+
+仅从 task 列表选择 Task 发起 Chat 时，弹窗初始化会预选已登记的默认 zone。未配置或 ID 不在当前登记列表中时，静默保持未选择，不清除 Task 中的配置。编辑 Task 的其他字段也会保留失效 ID，只有用户显式更换或清空才修改它。
+
+默认值只应用一次。弹窗打开后可更换或清空 zone，切换 Task 不再次覆盖选择。zone 入口、chief、Retro、会话恢复与 workflow 不使用该默认值，后端不会据此补全发起请求的 zone。
+
 ### Task 单 Suite 选择与引用保护
 
 Task 编辑第二步提供 **Suite（至多一个）** 单选，只提供当前 agent 兼容的 Suite 和“不选 Suite”。多个 Task 可以引用同一个 Suite；引用保存为 Task 的可选 `suite` 字符串（稳定 Suite ID），不复制 Suite 内容。`null` 或省略表示明确不选，数组、多选、不存在的 ID、空字符串或不兼容的选择会被直接 HTTP 拒绝。

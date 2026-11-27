@@ -28,6 +28,7 @@
     {
       "id": "tpl-18e0ceac0a89f9bc-0",
       "name": "Tibo-monitor",
+      "defaultZone": "default/bot-playground",
       "chatName": "{task.name} · {chat.id}",
       "agent": "pi",
       "taskType": "normal",
@@ -53,6 +54,7 @@
     {
       "id": "tpl-18e104e3c5eaca34-0",
       "name": "C盘清理大师",
+      "defaultZone": "default/bot-playground",
       "chatName": " {task.name} · {chat.id}",
       "agent": "pi",
       "taskType": "normal",
@@ -154,6 +156,7 @@
     {
       "id": "task-18e44b3c39532a38-0",
       "name": "翻译科技类文章",
+      "defaultZone": "hugosol/translate-result",
       "chatName": "{zone.name} · {task.name} · {chat.id}",
       "agent": "omp",
       "taskType": "normal",
@@ -179,6 +182,7 @@
     {
       "id": "task-18e6bf4da8312bbc-0",
       "name": "开源项目仓库探索",
+      "defaultZone": "default/bot-playground",
       "chatName": "{zone.name} · {task.name} · {chat.id}",
       "agent": "omp",
       "taskType": "normal",
@@ -295,6 +299,7 @@
     {
       "id": "task-18eb44dbf50ba51c-0",
       "name": "Scrapling-海外版",
+      "defaultZone": "default/bot-playground",
       "chatName": "{zone.name} · {task.name} · {chat.id}",
       "agent": "pi",
       "taskType": "normal",

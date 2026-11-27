@@ -108,7 +108,8 @@
         "id": {"$ref": "#/$defs/nonempty"}, "name": {"type": "string"}, "group": {"type": ["string", "null"]},
         "chatName": {"type": "string"}, "agent": {"enum": ["omp", "pi"]}, "taskType": {"const": "normal"},
         "model": {"type": "string"}, "thinking": {"type": "string"}, "skill": {"type": ["string", "null"]},
-        "prompt": {"type": "string"}, "suite": {"type": ["string", "null"]}
+        "prompt": {"type": "string"}, "suite": {"type": ["string", "null"]},
+        "defaultZone": {"type": ["string", "null"]}
       }
     },
     "input_rule": {

@@ -17,6 +17,7 @@ import {
   type TaskOptions,
   type TaskResult,
 } from '../controllers/taskController'
+import { fetchZones, type ZoneRegistration } from '../controllers/zoneController'
 import { listBots, type Bot } from '../controllers/botController'
 import { EntityGroups, GroupButton } from '../app/entityGroups'
 import { EntityLinkLabel } from '../app/EntityLinkLabel'
@@ -74,6 +75,7 @@ function emptyDraft(): TaskInput {
     skill: null,
     prompt: '',
     suite: null,
+    defaultZone: null,
   }
 }
 
@@ -89,6 +91,7 @@ function draftFrom(task: Task): TaskInput {
     skill: task.skill,
     prompt: task.prompt,
     suite: task.suite ?? null,
+    defaultZone: task.defaultZone ?? null,
   }
 }
 
@@ -113,6 +116,8 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
   const [feedback, setFeedback] = useState<Feedback | null>(null)
   const [dialog, setDialog] = useState<Dialog | null>(null)
   const [draft, setDraft] = useState<TaskInput>(emptyDraft)
+  const [zones, setZones] = useState<ZoneRegistration[] | null>(null)
+  const [zoneError, setZoneError] = useState<string | null>(null)
   const [formError, setFormError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
@@ -143,6 +148,19 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
   const targetDetail = useRef<HTMLDetailsElement>(null)
   const revealDetail = useRef(false)
   const editorRequest = useRef(0)
+
+  useEffect(() => {
+    if (dialog === null) return
+    let cancelled = false
+    setZones(null)
+    setZoneError(null)
+    void fetchZones().then(result => {
+      if (cancelled) return
+      if (result.kind === 'ok') setZones(result.zones)
+      else setZoneError(result.kind === 'rejected' ? result.message : '无法读取已登记 zone：请求没有得到可用响应。')
+    })
+    return () => { cancelled = true }
+  }, [dialog])
 
   useEffect(() => {
     if (!active) return
@@ -560,7 +578,7 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
           </div>
         ))}
 
-      {launchTaskId !== null && <ChatCreationDialog initialTaskId={launchTaskId} onClose={() => setLaunchTaskId(null)} />}
+      {launchTaskId !== null && <ChatCreationDialog useTaskDefaultZone initialTaskId={launchTaskId} onClose={() => setLaunchTaskId(null)} />}
 
       {deleteTarget !== null && (
         <dialog
@@ -663,6 +681,19 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
                 <p className="task-hint">
                   必填；只是 Task 的显示名，不是新 Chat 的固定名字。
                 </p>
+
+                <label className="zone-form__label" htmlFor="task-default-zone">默认 zone</label>
+                <select id="task-default-zone" data-testid="task-default-zone" className="zone-form__input zone-form__select"
+                  value={draft.defaultZone ?? ''} disabled={saving}
+                  onChange={event => setDraft(current => ({ ...current, defaultZone: event.target.value || null }))}>
+                  <option value="">未配置</option>
+                  {draft.defaultZone && !zones?.some(zone => zone.id === draft.defaultZone) &&
+                    <option value={draft.defaultZone}>{draft.defaultZone}{zones !== null ? '（未登记）' : ''}</option>}
+                  {(zones ?? []).map(zone => <option key={zone.id} value={zone.id}>{zone.id} · {zone.path}</option>)}
+                </select>
+                <p className="task-hint">仅从 Task 列表发起 Chat 时预选，可在弹窗中更改。未登记的默认 zone 不会被自动清除。</p>
+                {zones === null && zoneError === null && <p role="status">正在读取已登记 zone……</p>}
+                {zoneError !== null && <p className="zone-error" role="alert">{zoneError}</p>}
 
                 <label className="zone-form__label" htmlFor="task-type">Task 类型</label>
                 <select id="task-type" data-testid="task-type" className="zone-form__input zone-form__select"
@@ -774,6 +805,7 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
                 <div><dt>chat-name 命名规则</dt><dd data-testid="summary-chatName">{draft.chatName}</dd></div>
                 <div><dt>Chat 名称示例</dt><dd>{renderChatNameExample(draft.chatName, draft.name, draft.agent)}</dd></div>
                 <div><dt>Task 类型</dt><dd data-testid="summary-taskType">{draft.taskType}</dd></div>
+                <div><dt>默认 zone</dt><dd data-testid="summary-defaultZone">{draft.defaultZone ?? '未配置'}</dd></div>
                 <div><dt>Suite</dt><dd data-testid="summary-suite">{suiteLabel(draft, data.options)}</dd></div>
                 <div><dt>agent</dt><dd data-testid="summary-agent">{data.options.labels?.agents?.[draft.agent] ?? draft.agent}</dd></div>
                 <div><dt>model</dt><dd data-testid="summary-model">{data.options.labels?.models?.[draft.model] ?? modelLabel(draft)}</dd></div>

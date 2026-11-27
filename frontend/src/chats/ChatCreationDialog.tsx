@@ -61,7 +61,7 @@ function failureOutcomeText(creation: ChatCreation): string {
  * 成功与失败都留在弹窗里，由用户关闭，
  * 不自动切换会话列表。
  */
-export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 'default/bot-playground' : '', initialTaskId = chief ? 'chief-bot' : '', initialInput = '', initialCwd, onClose }: { chief?: boolean; zone?: string; initialTaskId?: string; initialInput?: string; initialCwd?: string | null; onClose: () => void }) {
+export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 'default/bot-playground' : '', initialTaskId = chief ? 'chief-bot' : '', initialInput = '', initialCwd, useTaskDefaultZone = false, onClose }: { useTaskDefaultZone?: boolean; chief?: boolean; zone?: string; initialTaskId?: string; initialInput?: string; initialCwd?: string | null; onClose: () => void }) {
   const groupRevision = useGroupRefresh()
   const [tasks, setTasks] = useState<Task[] | null>(null)
   const [taskId, setTaskId] = useState(initialTaskId)
@@ -120,20 +120,25 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
       if (cancelled) return
       if (result.kind === 'ok') {
         setZones(result.zones)
-        if (!zoneInitialized.current) {
-          zoneInitialized.current = true
-          if (initialCwd) {
-            // Windows directory spelling may differ in case, separators or trailing slash.
-            const directoryKey = (value: string) => value.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
-            const matches = result.zones.filter(entry => directoryKey(entry.path) === directoryKey(initialCwd))
-            setZone(matches.length === 1 ? matches[0].id : '')
-          }
-        }
       }
       else setZoneError(result.kind === 'rejected' ? result.message : '无法读取已登记 zone：请求没有得到可用响应。')
     })
     return () => { cancelled = true }
   }, [groupRevision])
+
+  useEffect(() => {
+    if (zoneInitialized.current || zones === null || (useTaskDefaultZone && tasks === null)) return
+    zoneInitialized.current = true
+    if (initialCwd) {
+      // Windows directory spelling may differ in case, separators or trailing slash.
+      const directoryKey = (value: string) => value.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
+      const matches = zones.filter(entry => directoryKey(entry.path) === directoryKey(initialCwd))
+      setZone(matches.length === 1 ? matches[0].id : '')
+    } else if (useTaskDefaultZone && !initialZone) {
+      const defaultZone = tasks?.find(task => task.id === initialTaskId)?.defaultZone
+      setZone(zones.find(entry => entry.id === defaultZone)?.id ?? '')
+    }
+  }, [zones, tasks, initialCwd, initialZone, initialTaskId, useTaskDefaultZone])
 
   const selectedTask = tasks?.find(task => task.id === taskId)
   const validZone = zones?.some(entry => entry.id === zone) ?? false
@@ -273,6 +278,7 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
         <label className="zone-form__label" htmlFor="chat-zone">zone</label>
         <select id="chat-zone" className="zone-form__input zone-form__select" data-testid="chat-zone"
           value={validZone ? zone : ''} onChange={event => {
+            zoneInitialized.current = true
             if (event.target.value === zone) return
             previewSequence.current++
             setPreview(null)
@@ -297,6 +303,7 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
           value={taskId}
           onChange={event => {
             if (event.target.value === taskId) return
+            if (useTaskDefaultZone) zoneInitialized.current = true
             previewSequence.current++
             setPreview(null)
             setChatNameRule('')

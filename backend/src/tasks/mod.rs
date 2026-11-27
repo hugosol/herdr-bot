@@ -57,6 +57,9 @@ pub struct Task {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,
+    /// Task 列表发起 Chat 时的初始 zone ID；允许保留未登记的 ID。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_zone: Option<String>,
     /// Chat 自动命名规则：单行固定文字与占位符。
     pub chat_name: String,
     pub agent: Agent,
@@ -93,6 +96,7 @@ pub struct TaskInput {
     name: Option<String>,
     #[serde(default, deserialize_with = "group_change")]
     group: Option<Option<String>>,
+    default_zone: Option<String>,
     chat_name: Option<String>,
     agent: Option<String>,
     task_type: Option<String>,
@@ -107,6 +111,7 @@ pub struct TaskInput {
 struct TaskFields {
     name: String,
     group: Option<Option<String>>,
+    default_zone: Option<String>,
     chat_name: String,
     agent: Agent,
     task_type: TaskType,
@@ -192,6 +197,7 @@ impl TaskInput {
         Ok(TaskFields {
             name,
             group: self.group,
+            default_zone: self.default_zone,
             chat_name,
             agent,
             task_type,
@@ -405,6 +411,7 @@ impl Tasks {
                 id,
                 name: fields.name,
                 group: fields.group.flatten(),
+                default_zone: fields.default_zone,
                 chat_name: fields.chat_name,
                 agent: fields.agent,
                 task_type: fields.task_type,
@@ -436,6 +443,7 @@ impl Tasks {
                 .ok_or(TaskError::NotFound)?;
             target.name = fields.name;
             if let Some(group) = fields.group { target.group = group; }
+            target.default_zone = fields.default_zone;
             target.chat_name = fields.chat_name;
             target.agent = fields.agent;
             target.task_type = fields.task_type;

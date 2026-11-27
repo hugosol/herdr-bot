@@ -111,6 +111,29 @@ async function submitCreation(user: UserEvent) {
   return dialog
 }
 
+it('复盘没有历史目录时不使用 Task 的默认 zone', async () => {
+  const task = { ...TASK, id: 'task-retro', defaultZone: 'test/alpha' }
+  const { calls } = mockFetch((url, method) => {
+    if (url === '/api/zones' && method === 'GET') {
+      return jsonResponse(200, { zones: [{ id: 'test/alpha', path: PREVIEW.zone }] })
+    }
+    if (url === '/api/tasks' && method === 'GET') {
+      return jsonResponse(200, {
+        tasks: [task],
+        options: { agents: ['omp'], models: ['default'], thinking: { omp: { default: [] }, pi: { default: [] } }, skills: [] },
+      })
+    }
+    return jsonResponse(404, { code: 'unknown-endpoint', message: '未知请求' })
+  })
+
+  render(<ChatCreationDialog initialTaskId={task.id} initialCwd={null} onClose={() => {}} />)
+  const zone = screen.getByTestId('chat-zone')
+  await within(zone).findByRole('option', { name: /test\/alpha/ })
+  await within(screen.getByTestId('task')).findByRole('option', { name: '审查（omp）' })
+  expect(zone).toHaveValue('')
+  expect(calls.some(call => call.url === '/api/chats/preview')).toBe(false)
+})
+
 describe('从 zone 发起 Chat：名称预览与阶段', () => {
   it.each([
     { label: '空白规则', chatNameRule: '   ', taskName: '审查' },
@@ -145,7 +168,7 @@ describe('从 zone 发起 Chat：名称预览与阶段', () => {
       }
       if (url === '/api/tasks' && method === 'GET') {
         return jsonResponse(200, {
-          tasks: [TASK],
+          tasks: [{ ...TASK, defaultZone: 'test/alpha' }],
           options: { agents: ['omp', 'pi'], models: ['default'], thinking: { omp: { default: [] }, pi: { default: [] } }, skills: [] },
         })
       }
@@ -166,6 +189,7 @@ describe('从 zone 发起 Chat：名称预览与阶段', () => {
 
     const preview = await within(dialog).findByTestId('chat-name-preview')
     await vi.waitFor(() => expect(preview).toHaveTextContent(PREVIEW.name))
+    expect(within(dialog).getByTestId('chat-zone')).toHaveValue('test/beta')
     const rule = within(dialog).getByRole('textbox', { name: '本次 Chat 名称（可编辑规则）' })
     expect(rule).toHaveValue(TASK.chatName)
     const requestCount = calls.length
