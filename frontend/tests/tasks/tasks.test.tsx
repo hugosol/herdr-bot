@@ -172,7 +172,7 @@ describe('从 Task 列表发起 Chat：默认 zone', () => {
     expect(zone).toHaveValue(expectedZone)
     expect(dialog.getByTestId('chat-create-submit')).toBeEnabled()
     const preview = calls.find(call => call.url === '/api/chats/preview')
-    expect(JSON.parse(preview?.body ?? 'null')).toEqual({ zone: expectedZone, taskId: TASK.id })
+    expect(JSON.parse(preview?.body ?? 'null')).toEqual({ zone: expectedZone, taskId: TASK.id, agent: 'omp', suite: null })
   })
 
   it.each([
@@ -366,9 +366,11 @@ describe('Task tab：读取与展示', () => {
     // 更换 agent：model 与 thinking 都重置，提示清除。
     await user.selectOptions(model, 'gpt-6.1-sol')
     await user.selectOptions(thinking, 'medium')
+    await user.selectOptions(skill, 'teach')
     await user.selectOptions(agent, 'pi')
     expect(model.value).toBe('default')
     expect(thinking.value).toBe('default')
+    expect(skill).toHaveValue('teach')
     expect(optionValues(thinking)).toEqual(['default'])
     expect(screen.queryByTestId('thinking-notice')).toBeNull()
 

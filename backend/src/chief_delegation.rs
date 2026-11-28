@@ -470,7 +470,13 @@ pub(crate) async fn commit(state: AppState, input: CommitRequest) -> Result<Outc
             prepared.facts.task,
             prepared.preset,
             crate::herdr::placement::Scenario::ChiefDelegatedTask { cwd: &prepared.facts.cwd },
-            String::new(),
+            chats::CreationSelection {
+                zone_id: prepared.facts.request.zone_id,
+                workspace_target: None,
+                input: None,
+                retro_input: None,
+                retro: None,
+            },
             None,
             Some(launch),
         )

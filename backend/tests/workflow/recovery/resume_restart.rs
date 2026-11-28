@@ -38,7 +38,14 @@ async fn dual_role_current_and_retired_chat_resume_preserves_all_facts_and_uses_
     let retried = s.agent_body("resume-root", "/api/workflow/manager/retry", json!({"nodeId":"A","confirmed":true,"reason":"Authorized independent retry"}), 200).await;
     let current = &retried["snapshot"]["nodes"]["A"]["execution"];
     assert_ne!(current["childRunId"], old["childRunId"]);
-    // Change the live source mapping, not the execution or historical source.
+    let history: Vec<Value> = serde_json::from_slice(&fs::read(&s.config.sessions.history_file).unwrap()).unwrap();
+    for execution in [&old, current] {
+        let row = history.iter().find(|row| row["chatId"] == execution["chat"]["chatId"]).unwrap();
+        assert_eq!(row["launchOptions"]["role"], "nestedManager");
+        assert_eq!(row["launchOptions"]["trigger"]["prompt"], "MANAGER-FIXED");
+        assert!(row["launchOptions"].get("input").is_none());
+    }
+    // Change the live fixed extension mappings, not the saved launch values.
     let mut catalog: toml::Value = toml::from_str(&fs::read_to_string(&s.config.tasks.metadata_file).unwrap()).unwrap();
     for role in ["manager", "node"] {
         let path = s.data.path().join(format!("latest-{role}.ts"));
@@ -67,7 +74,7 @@ async fn dual_role_current_and_retired_chat_resume_preserves_all_facts_and_uses_
             assert!(!args.contains(&json!(s.data.path().join(format!("omp-{role}-chat.ts")))));
         }
         assert!(args.windows(2).any(|pair| pair == [json!("--resume"), json!(session)]));
-        assert!(!args.contains(&json!("--model")) && !args.contains(&json!("--thinking")));
+        assert_eq!(args[..4], ["--model", "openai-codex/gpt-6.1-sol", "--thinking", "high"]);
         assert!(!calls[offset..].iter().any(|call| call["kind"] == "agent_prompt" || call["kind"] == "agent_input"));
         assert_eq!(facts(&s), before, "Chat resume must not create Runs or modify either execution");
         let status = s.agent_body(&session, "/api/workflow/manager/status", json!({}), 200).await;

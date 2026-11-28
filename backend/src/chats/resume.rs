@@ -50,9 +50,9 @@ pub(crate) async fn post_resume(state: AppState, request: RecordSelector) -> Res
     if state.sessions.occupied(&selected.chat_id).await {
         return Err(Error::Conflict("chat-occupied", "Chat 仍有登记（包括离线保留期）；清除登记后才能恢复。".into()));
     }
-    let source = match selected.source_task_id.as_deref() {
-        Some(id) => Some(state.tasks.get(id).await),
-        None => None,
+    let source = match (selected.launch_options.as_ref(), selected.source_task_id.as_deref()) {
+        (None, Some(id)) => Some(state.tasks.get(id).await),
+        _ => None,
     };
     let known_chief = state.chief.is_known(&selected.chat_id).map_err(Error::Chief)?;
     let chief_claim = if known_chief {
@@ -93,7 +93,7 @@ async fn verify_saved_file(file: &str, kind: &str, id: &str) -> Result<bool, (&'
     }
 }
 
-pub(super) async fn retro_input(state: &AppState, selector: &RecordSelector, input: String) -> Result<String, Error> {
+pub(super) async fn retro_input(state: &AppState, selector: &RecordSelector, input: &str) -> Result<String, Error> {
     let kind = selector.agent_type.as_str();
     let index = match kind {
         "pi" => 0,
@@ -197,8 +197,10 @@ async fn restore_with_feedback(state: &AppState, selected: &crate::chats::histor
     };
     let target = &restored_chat.target;
     let actual_cwd = &restored_chat.actual_cwd;
+    let trigger_feedback = if selected.launch_options.is_some() { "未重放初始 prompt、Skill 或输入。" }
+        else { "未重放发起配置或提交输入。" };
     feedback.response(true, json!({"outcome":"restored","stage":"focused","target":target.location,"matchCount":0,"actualCwd":actual_cwd,
-        "chatId":selected.chat_id,"sessionId":id,"message":format!("已确认恢复同一 {label} 原生对话、完成 Chat 接入并定位到 Herdr 目标，实际工作目录：{actual_cwd}。不表示 Windows 窗口已置前。未重放发起配置或提交输入。") }))
+        "chatId":selected.chat_id,"sessionId":id,"message":format!("已确认恢复同一 {label} 原生对话、完成 Chat 接入并定位到 Herdr 目标，实际工作目录：{actual_cwd}。不表示 Windows 窗口已置前。{trigger_feedback}") }))
 }
 
 // Recovery policy and feedback live together, independently of history enrichment.
@@ -251,6 +253,9 @@ mod degradation {
 
         pub(super) async fn environment_args(&mut self, state: &AppState, selected: &crate::chats::history::HistorySelection, kind: &str, source: &SourceTask) -> Result<RestoreEnvironment, (&'static str, String)> {
             let agent = if kind == "omp" { Agent::Omp } else { Agent::Pi };
+            if selected.launch_options.as_ref().is_some_and(|options| options.agent != agent) {
+                return Err(("launch-agent-mismatch", "发起时的 agent 类型与所选历史不一致；尚未恢复。".into()));
+            }
             let catalog = state.tasks.catalog().map_err(|error| ("connect-bot-unavailable", error.message()))?;
             let connect = catalog.connect_bot(agent).map_err(|error| ("connect-bot-unavailable", error.message()))?;
             connect.check_entrypoint().map_err(|error| ("connect-bot-unavailable", error))?;
@@ -269,6 +274,20 @@ mod degradation {
                     .filter(|record| record.run_id.is_none())
                     .map(|_| ExecutionRole::ChiefDelegated),
             };
+            if let Some(options) = &selected.launch_options {
+                let suite = state.tasks.resolve_environment_suite(options.suite.as_deref(), agent)
+                    .map_err(|error| (error.code(), error.message()))?;
+                let suite_args = state.tasks.prepare_selected_environment(suite.as_ref(), agent)
+                    .map_err(|error| (error.code(), error.message()))?;
+                // The recorded role selects extensions, not execution permissions.
+                let role = associated_role.unwrap_or(options.role);
+                let env = self.environment(&catalog, agent, role, suite_args, &state.herdr);
+                let thinking = (options.trigger.thinking != "default").then_some(options.trigger.thinking.as_str());
+                return Ok(RestoreEnvironment {
+                    args: crate::chats::agent_args(&env, options.provider_model.as_deref(), thinking),
+                    connect_bot_entrypoint: entrypoint.to_owned(),
+                });
+            }
             let task = match (source_id, source) {
                 (_, Some(Ok(task))) => task,
                 (Some(id), Some(Err(TaskError::NotFound))) => return Ok(self.fallback_environment(
@@ -278,7 +297,7 @@ mod degradation {
                 _ => return Ok(self.fallback_environment(
                     "历史记录缺少来源 Task 关联；不按名称、cwd 或当前 Task 推测来源。".into(), agent, associated_role, entrypoint)),
             };
-            let suite = match state.tasks.resolve_environment_suite(task) {
+            let suite = match state.tasks.resolve_environment_suite(task.env.suite.as_deref(), agent) {
                 Ok(suite) => suite,
                 Err(error) => return Ok(self.fallback_environment(
                     format!("来源 Task（ID {}）的 Suite 配置不可用：{}", task.id, error.message()), agent, associated_role, entrypoint)),

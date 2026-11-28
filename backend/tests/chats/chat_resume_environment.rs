@@ -173,12 +173,8 @@ fn add_manager_fixed_extension(root: &Path, agent: &str) {
         "[[extensions]]\nid = '{agent}-manager-chat'\nlabel = 'Manager only'\nagent = '{agent}'\nkind = 'fixed'\nentrypoint = '{}'", entry.display()).unwrap();
 }
 
-// S1 (P31/P32): real creation, public edit and restart must use a different
-// Suite and new standalone fixed extensions, without replaying any trigger.
-// Stale environment, wrong-role fixed extensions and replay are visible in argv
-// or in the exact records from the external terminal fixture.
 #[tokio::test]
-async fn source_survives_restart_and_resume_uses_latest_environment_without_trigger_replay() {
+async fn restore_uses_frozen_model_and_suite_id_with_current_resources() {
     for agent in ["pi","omp"] {
         let root = TempDir::new("source latest environment");
         let herdr = HerdrFixture::new("source latest environment herdr");
@@ -221,9 +217,17 @@ async fn source_survives_restart_and_resume_uses_latest_environment_without_trig
         assert_eq!(common::prompt_body(initial.iter().find(|c| c["kind"] == "agent_prompt").unwrap()),"/skill:start-only INITIAL ONLY\n\nUSER INPUT");
         preset["name"] = json!("Source A renamed");
         preset["suite"] = json!(format!("current-suite-{agent}"));
+        preset["model"] = json!("default");
+        preset["thinking"] = json!("default");
+        preset["skill"] = Value::Null;
+        preset["prompt"] = json!("CURRENT SOURCE PROMPT MUST NOT REPLAY");
         let edited = request_json_over_tcp(panel.addr,"PUT",&format!("/api/tasks/{id}"),Some(&preset.to_string())).await;
         assert_eq!(edited.status,200,"{}",edited.body);
         drop(panel);
+        let updated_suite_entry = root.path().join("updated-first-suite.ts");
+        fs::write(&updated_suite_entry, "export default function () {}\n").unwrap();
+        suites[0]["extensions"] = json!([updated_suite_entry]);
+        fs::write(root.path().join("suites.json"), json!({"suites":suites}).to_string()).unwrap();
         catalog(root.path(),agent,"current",true);
         add_manager_fixed_extension(root.path(), agent);
         let panel = Panel::start(root.path(), &herdr);
@@ -241,10 +245,137 @@ async fn source_survives_restart_and_resume_uses_latest_environment_without_trig
         let starts: Vec<_> = resumed.iter().filter(|c| c["kind"] == "agent_start").collect();
         assert_eq!(starts.len(), 1);
         let args = starts[0]["args"].as_array().unwrap();
-        let (environment, native) = args.split_at(args.len() - 2);
-        assert_eq!(native, [json!(if agent == "omp" {"--resume"} else {"--session"}), json!(file)]);
-        assert_suite_args(agent, environment, &current_suite_entry, root.path(), "current");
+        let (environment, resume_args) = args.split_at(args.len() - 2);
+        assert_eq!(resume_args, [json!(if agent == "omp" {"--resume"} else {"--session"}), json!(file)]);
+        assert_eq!(environment[..4], ["--model","provider/launch-model","--thinking","high"]);
+        assert_suite_args(agent, &environment[4..], &updated_suite_entry, root.path(), "current");
+
+        let legacy_id = "native-legacy-current-task";
+        let legacy_file = native(root.path(), &herdr, agent, legacy_id);
+        let history_file = root.path().join("history.json");
+        let mut rows: Vec<Value> = serde_json::from_slice(&fs::read(&history_file).unwrap()).unwrap();
+        rows.push(json!({"chatId":"legacy-with-source","sessionName":"Legacy","agentType":agent,
+            "cwd":root.path(),"firstRecordedAt":123,"sourceTaskId":id,"originalWorkspaceId":result["target"]["workspaceId"],
+            "records":[{"sessionId":legacy_id,"agentType":agent,"cwd":root.path(),"sessionFile":legacy_file,"firstRecordedAt":123}]}));
+        fs::write(history_file, json!(rows).to_string()).unwrap();
+        let offset = herdr.calls().len();
+        let legacy = post(&panel, "/api/chats/resume", chat_selection("legacy-with-source", legacy_id, agent)).await;
+        assert_eq!(legacy["outcome"], "restored");
+        let calls = herdr.calls();
+        let args = calls[offset..].iter().find(|call| call["kind"] == "agent_start").unwrap()["args"].as_array().unwrap();
+        assert_suite_args(agent, &args[..args.len() - 2], &current_suite_entry, root.path(), "current");
+        assert!(!calls[offset..].iter().any(|call| call["kind"] == "agent_prompt" || call["kind"] == "agent_input"));
     }
+}
+
+#[tokio::test]
+async fn manual_agent_and_suite_overrides_survive_switch_and_restart() {
+    let root = TempDir::new("manual launch options restart");
+    let herdr = HerdrFixture::new("manual launch options herdr");
+    configure(root.path(), &herdr);
+    catalog(root.path(), "omp", "saved", true);
+    herdr.set_workspaces(json!([{"workspace_id":"w-target","label":"bot-playground"}]));
+    let pi_extension = root.path().join("chosen-pi-suite.ts");
+    fs::write(&pi_extension, "export default function () {}\n").unwrap();
+    fs::write(root.path().join("suites.json"), json!({"suites":[
+        {"id":"saved-omp","name":"Saved · OMP","harness":"omp"},
+        {"id":"chosen-pi","name":"Chosen · Pi","harness":"pi","codemode":"on","extensions":[pi_extension]}
+    ]}).to_string()).unwrap();
+    let panel = Panel::start(root.path(), &herdr);
+    post(&panel, "/api/zones", json!({"id":"chat-zone","path":root.path()})).await;
+    let mut preset = task("omp", "Source");
+    preset["chatName"] = json!("{agent} {chat.id}");
+    preset["suite"] = json!("saved-omp");
+    let saved = post(&panel, "/api/tasks", preset).await;
+    let source = saved["tasks"][0]["id"].as_str().unwrap();
+    let task_path = root.path().join("tasks.json");
+    let untouched = fs::read(&task_path).unwrap();
+
+    catalog(root.path(), "pi", "effective", true);
+    let options_file = root.path().join("options.toml");
+    let options = fs::read_to_string(&options_file).unwrap().replace("id = 'launch-model'", "id = 'pi-model'");
+    fs::write(&options_file, options).unwrap();
+    let preview_url = "/api/chats/preview";
+    let rejected = post_json_over_tcp(panel.addr, preview_url,
+        &json!({"zone":"chat-zone","taskId":source,"agent":"pi"}).to_string()).await;
+    assert_eq!(rejected.status, 400, "{}", rejected.body);
+    assert_eq!(serde_json::from_str::<Value>(&rejected.body).unwrap()["code"], "task-suite-invalid");
+    let preview = post(&panel, preview_url, json!({"zone":"chat-zone","taskId":source,"agent":"pi","suite":null})).await;
+    assert_eq!(preview["agent"], "pi");
+    assert_eq!(preview["name"], format!("pi {}", preview["chatId"].as_str().unwrap()));
+    let stale = post_json_over_tcp(panel.addr, "/api/chats", &json!({"zone":"chat-zone","taskId":source,
+        "chatId":preview["chatId"],"expectedName":preview["name"],"suite":null}).to_string()).await;
+    assert_eq!(stale.status, 409, "{}", stale.body);
+    assert_eq!(serde_json::from_str::<Value>(&stale.body).unwrap()["code"], "name-preview-stale");
+    let invalid = post_json_over_tcp(panel.addr, "/api/chats", &json!({"zone":"chat-zone","taskId":source,
+        "chatId":preview["chatId"],"expectedName":preview["name"],"agent":"pi","model":"pi-model","thinking":"high"}).to_string()).await;
+    assert_eq!(invalid.status, 400, "{}", invalid.body);
+    assert_eq!(serde_json::from_str::<Value>(&invalid.body).unwrap()["code"], "task-suite-invalid");
+    assert!(herdr.calls().is_empty());
+
+    let history_path = root.path().join("history.json");
+    let raw = "  \t保留\r\n\n  ";
+    let mut primary = None;
+    for (session, input, suite) in [("native-raw-options", Some(raw), None),
+        ("native-empty-options", Some(""), Some("chosen-pi")), ("native-no-input", None, None)] {
+        let file = native(root.path(), &herdr, "pi", session);
+        let preview = post(&panel, preview_url, json!({"zone":"chat-zone","taskId":source,"agent":"pi","suite":suite})).await;
+        let mut request = json!({"zone":"chat-zone","taskId":source,"agent":"pi","suite":suite,
+            "model":"pi-model","thinking":"high","skill":null,"chatId":preview["chatId"],"expectedName":preview["name"]});
+        if let Some(input) = input { request["input"] = json!(input); }
+        let offset = herdr.calls().len();
+        let created = post(&panel, "/api/chats", request).await;
+        let done = finish_creation(&panel, created["id"].as_str().unwrap()).await;
+        let calls = herdr.calls();
+        let start = calls[offset..].iter().find(|call| call["kind"] == "agent_start").unwrap();
+        assert_eq!(start["agent_kind"], "pi");
+        let args = start["args"].as_array().unwrap();
+        assert_eq!(args[..4], ["--model","provider/launch-model","--thinking","high"]);
+        assert_eq!(args.contains(&json!("--pi-suite-config")), suite.is_some());
+        assert_eq!(args.contains(&json!(pi_extension)), suite.is_some());
+        let chat = herdr.chat_registration(session);
+        assert_eq!(done["chatId"], chat.chat_id);
+        let rows: Vec<Value> = serde_json::from_slice(&fs::read(&history_path).unwrap()).unwrap();
+        let row = rows.iter().find(|row| row["chatId"] == chat.chat_id).unwrap();
+        assert_eq!(row["sourceTaskId"], source);
+        let mut expected = json!({"agent":"pi","taskType":"normal","role":"standalone",
+            "trigger":{"model":"pi-model","thinking":"high","skill":null,"prompt":"INITIAL ONLY"},
+            "providerModel":"provider/launch-model","suite":suite,"zoneId":"chat-zone","workspaceName":"bot-playground",
+            "workspaceTarget":"default","chatNameRule":"{agent} {chat.id}"});
+        if let Some(input) = input { expected["input"] = json!(input); }
+        assert_eq!(row["launchOptions"], expected);
+        if session == "native-raw-options" { primary = Some((chat, file, expected)); }
+    }
+    assert_eq!(fs::read(&task_path).unwrap(), untouched);
+    assert_eq!(read(&panel, &format!("/api/tasks/{source}")).await["task"], saved["tasks"][0]);
+    assert!(history(&panel, 3).await["sessions"].as_array().unwrap().iter().all(|row| row.get("launchOptions").is_none()));
+    let (chat, file, expected) = primary.unwrap();
+    let switched = chat.event(panel.addr, "session", Some(json!({"sessionId":"native-options-next","agentType":"pi","cwd":root.path()}))).await;
+    assert_eq!(switched.status, 200, "{}", switched.body);
+    let removed = request_json_over_tcp(panel.addr, "DELETE", &format!("/api/tasks/{source}"), None).await;
+    assert_eq!(removed.status, 200, "{}", removed.body);
+    drop(panel);
+    let before = fs::read(&history_path).unwrap();
+    let rows: Vec<Value> = serde_json::from_slice(&before).unwrap();
+    let row = rows.iter().find(|row| row["chatId"] == chat.chat_id).unwrap();
+    assert_eq!(row["records"].as_array().unwrap().len(), 2);
+    assert_eq!(row["launchOptions"], expected);
+
+    herdr.set_behavior(json!({"native_session":{"source":"herdr:pi","agent":"pi","kind":"path","value":file}}));
+    let panel = Panel::start(root.path(), &herdr);
+    let offset = herdr.calls().len();
+    let result = post(&panel, "/api/chats/resume", chat.selection("native-raw-options", "pi")).await;
+    assert_eq!(result["outcome"], "restored");
+    assert_eq!(result["degradations"], json!([]));
+    assert_eq!(herdr.chat_registration("native-raw-options").chat_id, chat.chat_id);
+    let calls = herdr.calls();
+    let started = calls[offset..].iter().find(|call| call["kind"] == "agent_start").unwrap();
+    assert_eq!(started["agent_kind"], "pi");
+    assert_eq!(started["args"], expected_args("pi", json!(["--model","provider/launch-model","--thinking","high",
+        "--no-extensions","--extension",root.path().join("pi-fixed-effective.ts"),"--extension",root.path().join("pi-b-effective.ts"),
+        "--extension",root.path().join("pi-connect-bot-effective.ts"),"--session",file])));
+    assert!(!calls[offset..].iter().any(|call| call["kind"] == "agent_prompt" || call["kind"] == "agent_input"));
+    assert_eq!(fs::read(&history_path).unwrap(), before);
 }
 
 // Task optional selection was removed at the Suite cutover; invalid legacy
@@ -335,7 +466,7 @@ async fn entrypoint_case(agent: &str, broken: &str, failure: &str) {
     let valid = if broken == "fixed" { "b" } else { "fixed" };
     let calls = herdr.calls();
     let resumed = &calls[before..];
-    assert_eq!(resumed.iter().find(|c| c["kind"] == "agent_start").unwrap()["args"], expected_args(agent, json!(["--no-extensions","--extension",root.path().join(format!("{agent}-{valid}-valid.ts")),"--extension",root.path().join(format!("{agent}-connect-bot-valid.ts")),if agent == "omp" {"--resume"} else {"--session"},file])));
+    assert_eq!(resumed.iter().find(|c| c["kind"] == "agent_start").unwrap()["args"], expected_args(agent, json!(["--model","provider/launch-model","--thinking","high","--no-extensions","--extension",root.path().join(format!("{agent}-{valid}-valid.ts")),"--extension",root.path().join(format!("{agent}-connect-bot-valid.ts")),if agent == "omp" {"--resume"} else {"--session"},file])));
     assert!(!resumed.iter().any(|c| c["kind"] == "agent_prompt" || c["kind"] == "agent_input"));
 }
 
@@ -393,7 +524,7 @@ async fn connect_only_explicit_environment_still_requires_admission() {
         }
         let calls = herdr.calls();
         let resumed = &calls[before..];
-        assert_eq!(resumed.iter().find(|c| c["kind"] == "agent_start").unwrap()["args"], expected_args(agent, json!(["--no-extensions","--extension",root.path().join(format!("{agent}-connect-bot-valid.ts")),if agent == "omp" {"--resume"} else {"--session"},file])));
+        assert_eq!(resumed.iter().find(|c| c["kind"] == "agent_start").unwrap()["args"], expected_args(agent, json!(["--model","provider/launch-model","--thinking","high","--no-extensions","--extension",root.path().join(format!("{agent}-connect-bot-valid.ts")),if agent == "omp" {"--resume"} else {"--session"},file])));
         assert!(!resumed.iter().any(|c| ["agent_prompt","agent_input","agent_focus"].contains(&c["kind"].as_str().unwrap())));
     }
 }
@@ -433,7 +564,7 @@ async fn invalid_model_or_initial_skill_does_not_block_environment_restoration()
             let calls = herdr.calls();
             let calls = &calls[offset..];
             assert!(!calls.iter().any(|c| c["kind"] == "agent_prompt"));
-            assert_eq!(calls.iter().find(|c| c["kind"] == "agent_start").unwrap()["args"],expected_args(agent, json!(["--no-extensions","--extension",root.path().join(format!("{agent}-fixed-valid.ts")),"--extension",root.path().join(format!("{agent}-b-valid.ts")),"--extension",root.path().join(format!("{agent}-connect-bot-valid.ts")),if agent == "omp" {"--resume"} else {"--session"},file])));
+            assert_eq!(calls.iter().find(|c| c["kind"] == "agent_start").unwrap()["args"],expected_args(agent, json!(["--model","provider/launch-model","--thinking","high","--no-extensions","--extension",root.path().join(format!("{agent}-fixed-valid.ts")),"--extension",root.path().join(format!("{agent}-b-valid.ts")),"--extension",root.path().join(format!("{agent}-connect-bot-valid.ts")),if agent == "omp" {"--resume"} else {"--session"},file])));
             let preview = post(&panel,"/api/chats/preview",json!({"zone":zone,"taskId":id})).await;
             let before = herdr.calls().len();
             let rejected = post_json_over_tcp(panel.addr,"/api/chats",&json!({"zone":zone,"taskId":id,"chatId":preview["chatId"],"input":"must not start"}).to_string()).await;
@@ -521,7 +652,7 @@ async fn intake_orders_and_concurrent_writes_preserve_each_chats_source_time_and
             let start = calls[offset..].iter().find(|c| c["kind"] == "agent_start").unwrap();
             let mut expected = Vec::new();
             if chat.chat_id == managed.chat_id {
-                expected.push(json!("--no-extensions"));
+                expected.extend(["--model","provider/launch-model","--thinking","high","--no-extensions"].map(Value::from));
                 for item in ["omp-fixed-merge.ts", "omp-b-merge.ts"] {
                     expected.extend([json!("--extension"), json!(root.path().join(item))]);
                 }
@@ -548,32 +679,26 @@ async fn missing_source_and_deleted_task_load_only_connect_bot_without_guessing(
             catalog(root.path(), agent, "discovery", true);
             let file = native(root.path(), &herdr, agent, "native-discovery-full-001");
             let panel = Panel::start(root.path(), &herdr);
-            let zones = post(&panel, "/api/zones", json!({"id": root.path(), "path":root.path()})).await;
             let saved = post(&panel, "/api/tasks", task(agent, "Same name")).await;
             let source = saved["tasks"][0]["id"].as_str().unwrap();
             let id = "native-discovery-full-001";
-            let chat_id = match scenario {
-                "migrated" => {
-                    fs::write(root.path().join("history.json"), serde_json::to_vec(&json!([{
-                        "chatId":"migrated-chat","sessionName":"Same name","agentType":agent,"cwd":root.path(),
-                        "firstRecordedAt":123,"originalWorkspaceId":"w-target",
-                        "records":[{"sessionId":id,"agentType":agent,"cwd":root.path(),"firstRecordedAt":123,"sessionFile":file}]
-                    }])).unwrap()).unwrap();
-                    "migrated-chat".to_owned()
-                }
-                "external" => ChatCredentials::register(panel.addr, id, json!({
+            let chat_id = if scenario == "external" {
+                ChatCredentials::register(panel.addr, id, json!({
                     "sessionName":"Same name","agentType":agent,"cwd":root.path(),"sessionFile":file,
                     "originalWorkspaceId":"w-target"
-                })).await.chat_id,
-                "deleted" => {
-                    create(&panel, zones["zones"][0]["id"].as_str().unwrap(), source).await;
-                    history(&panel, 1).await;
+                })).await.chat_id
+            } else {
+                let mut record = json!({"chatId":"migrated-chat","sessionName":"Same name","agentType":agent,"cwd":root.path(),
+                    "firstRecordedAt":123,"originalWorkspaceId":"w-target",
+                    "records":[{"sessionId":id,"agentType":agent,"cwd":root.path(),"firstRecordedAt":123,"sessionFile":file}]});
+                if scenario == "deleted" {
+                    record["sourceTaskId"] = json!(source);
                     let reply = request_json_over_tcp(panel.addr, "DELETE", &format!("/api/tasks/{source}"), None).await;
                     assert_eq!(reply.status, 200, "{}", reply.body);
                     post(&panel, "/api/tasks", task(agent, "Same name")).await;
-                    herdr.chat_registration(id).chat_id
                 }
-                _ => unreachable!(),
+                fs::write(root.path().join("history.json"), json!([record]).to_string()).unwrap();
+                "migrated-chat".to_owned()
             };
             drop(panel);
             let before = fs::read(root.path().join("history.json")).unwrap();
@@ -690,12 +815,12 @@ async fn resume_rejects_unavailable_declared_suite_resources_before_starting() {
     assert_eq!(fs::read(history_path).unwrap(), before);
 }
 
-// Broken Task storage or Suite may fall back to connect-bot alone. If the
-// catalog or its mandatory entry is unusable, Resume must fail before launch.
+// New Chats ignore broken source Task storage but fail closed on missing
+// environment resources. Legacy history retains its native discovery fallback.
 #[tokio::test]
-async fn resume_degrades_optional_environment_but_never_the_mandatory_connection() {
+async fn resume_distinguishes_snapshot_failures_from_legacy_degradation() {
     for agent in ["pi", "omp"] {
-        for mechanism in ["tasks-corrupt", "tasks-unreadable", "catalog-parse", "catalog-unreadable", "suite-invalid", "connect-missing-entry", "connect-missing-file"] {
+        for mechanism in ["tasks-corrupt", "tasks-unreadable", "catalog-parse", "catalog-unreadable", "suite-invalid", "suite-invalid-legacy", "connect-missing-entry", "connect-missing-file"] {
             let root = TempDir::new("resume storage failures");
             let herdr = HerdrFixture::new("resume storage failure herdr");
             configure(root.path(), &herdr);
@@ -709,7 +834,7 @@ async fn resume_degrades_optional_environment_but_never_the_mandatory_connection
             let label = if agent == "pi" { "Pi" } else { "OMP" };
             let mut suite = json!({"id":format!("chosen-{agent}"),"name":format!("Chosen Suite · {label}"),"harness":agent});
             if agent == "pi" { suite["codemode"] = json!("on"); }
-            if mechanism == "suite-invalid" {
+            if mechanism.starts_with("suite-invalid") {
                 fs::write(root.path().join("suites.json"), json!({"suites":[suite]}).to_string()).unwrap();
                 preset["suite"] = json!(format!("chosen-{agent}"));
             }
@@ -718,14 +843,24 @@ async fn resume_degrades_optional_environment_but_never_the_mandatory_connection
             create(&panel, zone, source).await;
             history(&panel, 1).await;
             let preview = post(&panel,"/api/chats/preview",json!({"zone":zone,"taskId":source})).await;
-            let history_bytes = fs::read(root.path().join("history.json")).unwrap();
-            assert_eq!(serde_json::from_slice::<Value>(&history_bytes).unwrap()[0]["sourceTaskId"], source);
+            let path = root.path().join("history.json");
+            let history_bytes = fs::read(&path).unwrap();
+            let mut rows: Vec<Value> = serde_json::from_slice(&history_bytes).unwrap();
+            assert_eq!(rows[0]["sourceTaskId"], source);
+            let history_bytes = if mechanism == "suite-invalid-legacy" {
+                rows[0].as_object_mut().unwrap().remove("launchOptions").unwrap();
+                let legacy = serde_json::to_vec(&rows).unwrap();
+                fs::write(&path, &legacy).unwrap();
+                legacy
+            } else {
+                history_bytes
+            };
             let chat = herdr.chat_registration(id);
             unregister(&panel, &chat).await;
             let connect = root.path().join(format!("{agent}-connect-bot-failures.ts"));
             let affected = match mechanism {
                 "connect-missing-file" => connect.clone(),
-                "suite-invalid" => root.path().join("suites.json"),
+                "suite-invalid" | "suite-invalid-legacy" => root.path().join("suites.json"),
                 mechanism if mechanism.starts_with("tasks") => root.path().join("tasks.json"),
                 _ => root.path().join("options.toml"),
             };
@@ -752,25 +887,34 @@ async fn resume_degrades_optional_environment_but_never_the_mandatory_connection
             let result: Value = serde_json::from_str(&response.body).unwrap();
             let calls = herdr.calls();
             let resume_calls = &calls[offset..];
-            if mechanism.starts_with("catalog") || mechanism.starts_with("connect") {
+            if !mechanism.starts_with("tasks") && mechanism != "suite-invalid-legacy" {
                 assert_eq!(response.status, 502, "{agent}/{mechanism}: {result}");
                 assert_eq!(result["outcome"], "failed");
                 assert_eq!(result["stage"], "settings");
-                assert_eq!(result["code"], "connect-bot-unavailable");
+                assert_eq!(result["code"], if mechanism == "suite-invalid" { "task-suite-invalid" } else { "connect-bot-unavailable" });
                 assert!(resume_calls.is_empty());
             } else {
                 assert_eq!(response.status, 200, "{agent}/{mechanism}: {result}");
                 assert_eq!(result["outcome"], "restored");
                 assert_eq!(herdr.chat_registration(id).chat_id, chat.chat_id);
-                assert_eq!(result["degradations"].as_array().unwrap().len(), 1, "{result}");
-                let warning = &result["degradations"][0];
-                assert_eq!(warning["element"], "extensions");
-                let reason = warning["reason"].as_str().unwrap();
-                assert!(reason.contains(source) && reason.contains(if mechanism == "suite-invalid" { "Suite 配置" } else { "env config" }), "{result}");
-                assert!(warning["strategy"].as_str().unwrap().contains("connect-bot"), "{result}");
+                let flag = if agent == "omp" { "--resume" } else { "--session" };
+                let expected = if mechanism == "suite-invalid-legacy" {
+                    assert_eq!(result["degradations"].as_array().unwrap().len(), 1, "{result}");
+                    let warning = &result["degradations"][0];
+                    assert_eq!(warning["element"], "extensions");
+                    let reason = warning["reason"].as_str().unwrap();
+                    assert!(reason.contains(source) && reason.contains("Suite 配置"), "{result}");
+                    assert!(warning["strategy"].as_str().unwrap().contains("connect-bot"), "{result}");
+                    json!(["--extension",connect,flag,file])
+                } else {
+                    assert_eq!(result["degradations"], json!([]));
+                    expected_args(agent, json!(["--model","provider/launch-model","--thinking","high","--no-extensions",
+                        "--extension",root.path().join(format!("{agent}-fixed-failures.ts")),
+                        "--extension",root.path().join(format!("{agent}-b-failures.ts")),"--extension",connect,flag,file]))
+                };
                 let starts: Vec<_> = resume_calls.iter().filter(|call| call["kind"] == "agent_start").collect();
                 assert_eq!(starts.len(), 1);
-                assert_eq!(starts[0]["args"], json!(["--extension",connect,if agent == "omp" { "--resume" } else { "--session" }, file]));
+                assert_eq!(starts[0]["args"], expected);
                 assert_eq!(resume_calls.iter().filter(|call| call["kind"] == "tab_create").count(), 1);
                 assert!(!resume_calls.iter().any(|call| call["kind"] == "agent_prompt" || call["kind"] == "agent_input"));
             }

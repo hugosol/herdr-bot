@@ -208,6 +208,11 @@ async fn retro_reads_the_explicit_record_and_creates_a_separate_chat() {
     let history: Value = serde_json::from_str(&public_history.body).unwrap();
     assert_eq!(history["total"], 2);
     assert!(history["sessions"].as_array().unwrap().iter().any(|row| row["chatId"] == created["chatId"]));
+    let stored: Vec<Value> = serde_json::from_slice(&fs::read(&config.sessions.history_file).unwrap()).unwrap();
+    let row = stored.iter().find(|row| row["chatId"] == created["chatId"]).unwrap();
+    assert_eq!(row["launchOptions"]["input"], "Look for recovery decisions");
+    assert_eq!(row["launchOptions"]["retro"], common::chat_selection("historical-chat", "selected-native", "pi"));
+    assert!(!row["launchOptions"].to_string().contains("用户补充的复盘方向"));
 }
 
 fn control_calls(herdr: &HerdrFixture) -> Vec<Value> {

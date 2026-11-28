@@ -74,7 +74,8 @@ pub(crate) struct FixedExtensionOption {
 }
 
 /// Runtime context is supplied by the launch owner, never by extension metadata.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum ExecutionRole { Standalone, Manager, Node, NestedManager, Chief, ChiefDelegated }
 
 impl From<TaskType> for ExecutionRole {
@@ -359,6 +360,7 @@ impl Catalog {
     pub fn resolve_for_role(&self, task: &Task, role: ExecutionRole) -> Result<ResolvedPreset, TaskError> {
         self.validate_selection(task.agent, &task.trigger.model, &task.trigger.thinking, task.trigger.skill.as_deref())?;
         Ok(ResolvedPreset {
+            role,
             env: self.resolve_env(task.agent, role)?,
             trigger: ResolvedTriggerConfig {
                 provider_model: self.models.iter()
@@ -405,6 +407,7 @@ impl Catalog {
 /// A creation snapshot keeps launch-only actions separate from session resources.
 /// The persisted Task and HTTP representation do not change format.
 pub struct ResolvedPreset {
+    pub(crate) role: ExecutionRole,
     pub trigger: ResolvedTriggerConfig,
     pub env: ResolvedEnvConfig,
 }

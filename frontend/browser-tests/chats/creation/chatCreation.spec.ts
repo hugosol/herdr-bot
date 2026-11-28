@@ -131,6 +131,73 @@ for (const [choice, expected] of [
   })
 }
 
+test('Chat 单次切换 agent 和 Suite 后保存实际启动选项，不修改 Task', async ({ page }) => {
+  server = await startServer({ herdr: {} })
+  const zones = await prepareZones(server.baseURL)
+  const root = path.dirname(server.configPath)
+  const suiteDirectory = path.join(root, 'meta-data')
+  fs.mkdirSync(suiteDirectory, { recursive: true })
+  const entrypoint = path.join(suiteDirectory, 'pi-launch-override.ts')
+  fs.writeFileSync(entrypoint, "throw new Error('The browser fixture must not execute Suite extensions')\n")
+  fs.writeFileSync(path.join(suiteDirectory, 'suites.json'), JSON.stringify({ suites: [
+    { id: 'omp-source', name: '来源工具 · OMP', harness: 'omp', extensions: [], mcp: [], skills: [], lsp: [], dap: [] },
+    { id: 'pi-launch', name: '启动工具 · Pi', harness: 'pi', extensions: [entrypoint], mcp: [], skills: [], prompts: [], codemode: 'on' },
+  ] }))
+  const native = path.join(zones.normalPath, 'override-native.jsonl')
+  fs.writeFileSync(native, `${JSON.stringify({ type: 'session', version: 3, id: 'override-native', cwd: zones.normalPath })}\n`)
+  server.setHerdrBehavior({ native_session: { agent: 'pi', source: 'herdr:pi', kind: 'path', value: native } })
+  const task = await prepareTask(server.baseURL, {
+    ...TASK, chatName: '{task.name} · {agent}', suite: 'omp-source', model: 'deepseek-flash', thinking: 'high', skill: 'teach', prompt: '固定 prompt',
+  })
+  const tasksBefore = await server.getTasks()
+  const taskFileBefore = fs.readFileSync(server.storageFile)
+
+  await page.goto(server.baseURL)
+  const dialog = await openChatDialog(page, zones.normal)
+  const agent = dialog.getByTestId('chat-agent')
+  const suite = dialog.getByTestId('chat-suite')
+  const preview = dialog.getByTestId('chat-name-preview')
+  await expect(preview).toHaveText('审查 · omp')
+  await expect(agent).toHaveValue('omp')
+  await expect(suite).toHaveValue('omp-source')
+  await agent.selectOption('pi')
+  await expect(suite).toHaveValue('omp-source')
+  await expect(suite.locator('option:checked')).toBeDisabled()
+  await expect(dialog.getByTestId('chat-suite-issue')).toContainText('不适用于 pi')
+  await expect(dialog.getByTestId('chat-create-submit')).toBeDisabled()
+  await expect(dialog.getByTestId('chat-model')).toHaveValue('default')
+  await expect(dialog.getByTestId('chat-thinking')).toHaveValue('default')
+  await expect(dialog.getByTestId('chat-skill')).toHaveValue('teach')
+
+  await suite.selectOption('pi-launch')
+  await expect(preview).toHaveText('审查 · pi')
+  await dialog.getByTestId('chat-model').selectOption('gpt-6.1-sol')
+  await dialog.getByTestId('chat-thinking').selectOption('minimal')
+  await dialog.getByTestId('chat-skill').selectOption('code-review')
+  const input = '  本次发起\n\n保留末尾\t '
+  await dialog.getByTestId('chat-input').fill(input)
+  await dialog.getByTestId('chat-create-submit').click()
+  await expect(dialog.getByTestId('chat-create-success')).toHaveText('创建成功，初始指示已提交')
+  await expect(dialog.getByTestId('chat-result-name')).toHaveText('审查 · pi')
+  expect(callsOfKind('agent_start')).toEqual([expect.objectContaining({
+    agent_kind: 'pi', args: expect.arrayContaining(['openai-codex/gpt-6.1-sol', 'minimal', entrypoint]),
+  })])
+
+  const historyFile = path.join(root, 'session-history.json')
+  const history = JSON.parse(fs.readFileSync(historyFile, 'utf8'))
+  expect(history).toEqual([expect.objectContaining({
+    sessionName: '审查 · pi', agentType: 'pi', sourceTaskId: task.id,
+    launchOptions: expect.objectContaining({
+      agent: 'pi', suite: 'pi-launch', taskType: 'normal', role: 'standalone',
+      input, zoneId: zones.normal, workspaceTarget: 'default', chatNameRule: '{task.name} · {agent}',
+      providerModel: 'openai-codex/gpt-6.1-sol',
+      trigger: { model: 'gpt-6.1-sol', thinking: 'minimal', skill: 'code-review', prompt: '固定 prompt' },
+    }),
+  })])
+  expect((await server.getTasks()).tasks).toEqual(tasksBefore.tasks)
+  expect(fs.readFileSync(server.storageFile)).toEqual(taskFileBefore)
+})
+
 test('App 创建在默认 Space 降级后显示实际位置并等待原生 ready', async ({ page }, testInfo) => {
   server = await startServer({
     herdr: { behavior: { app_spaces: [{ id: 'space-default', name: 'bot-playground', tabs: [] }] } },

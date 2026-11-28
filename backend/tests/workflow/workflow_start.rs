@@ -1014,7 +1014,15 @@ async fn manager_trigger_and_status_follow_committed_identity() {
         serde_json::from_slice(&fs::read(root.join("run.json")).unwrap()).unwrap();
     assert_eq!(committed["manager"]["chatId"], manager.chat_id);
     let history: Value = serde_json::from_slice(&fs::read(&config.sessions.history_file).unwrap()).unwrap();
-    native_record(history_chat(&history, &manager), "trigger-native-04", "omp");
+    let history_row = history_chat(&history, &manager);
+    native_record(history_row, "trigger-native-04", "omp");
+    let options = &history_row["launchOptions"];
+    assert_eq!(options["agent"], "omp");
+    assert_eq!(options["taskType"], "manager");
+    assert_eq!(options["role"], "manager");
+    assert_eq!(options["providerModel"], "openai-codex/gpt-6.1-sol");
+    assert_eq!(options["trigger"], json!({"model":"gpt-6.1-sol","thinking":"high","skill":"teach","prompt":"FIXED-ROLE-MARKER"}));
+    assert!(options.get("input").is_none(), "Run user input is not raw Chat input");
     let prompt = herdr
         .calls()
         .into_iter()

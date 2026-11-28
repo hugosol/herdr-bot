@@ -3,6 +3,7 @@
 
 use std::{collections::HashMap, future::Future, path::Path, sync::{Arc, Mutex, Weak}, time::{Duration, Instant}};
 
+use crate::chats::history::TaskLaunch;
 use serde::Deserialize;
 use tokio::sync::watch;
 
@@ -106,7 +107,7 @@ struct Pending {
 struct Registered { owner: Owner, history_saved: bool, token_seen: bool }
 
 enum Origin {
-    Task { title: String, workspace: String, task_id: String },
+    Task(TaskLaunch),
     Restore(ExpectedSession),
 }
 
@@ -141,6 +142,7 @@ pub(crate) struct ManagedRegistration {
     target: Arc<LaunchTarget>,
     startup: Weak<Pending>,
     acknowledged: bool,
+    pub(crate) history_saved: bool,
 }
 
 impl ManagedRegistration {
@@ -180,9 +182,9 @@ impl Launches {
         Self { pending: Mutex::new(HashMap::new()), clock: sessions.clock(), sessions }
     }
 
-    pub(crate) fn begin_task(self: &Arc<Self>, kind: &'static str, cwd: Option<&str>, title: &str, workspace: &str, task_id: &str) -> Result<Launch, HerdrError> {
+    pub(crate) fn begin_task(self: &Arc<Self>, kind: &'static str, cwd: Option<&str>, task: TaskLaunch) -> Result<Launch, HerdrError> {
         let chat_id = super::secure_id().map_err(|error| HerdrError::NotStarted(format!("Chat identity unavailable: {error}")))?;
-        self.track(chat_id, kind, cwd, Origin::Task { title: title.to_owned(), workspace: workspace.to_owned(), task_id: task_id.to_owned() })
+        self.track(chat_id, kind, cwd, Origin::Task(task))
     }
 
     pub(crate) fn begin_restore(self: &Arc<Self>, chat_id: &str, kind: &'static str, cwd: Option<&str>, session_id: &str, file: Option<&str>) -> Result<Launch, HerdrError> {
@@ -315,8 +317,7 @@ impl Admission {
 
     pub(crate) fn save_history(&self, history: &crate::chats::history::History, native_name: Option<&str>) -> std::io::Result<()> {
         match &self.pending.origin {
-            Origin::Task { title, workspace, task_id } => history.record_zone(self.chat_id(), &self.native,
-                self.pending.kind, title, native_name, workspace, task_id),
+            Origin::Task(task) => history.record_zone(self.chat_id(), &self.native, self.pending.kind, native_name, task),
             Origin::Restore(_) => Ok(()),
         }
     }
@@ -338,7 +339,7 @@ impl Admission {
 
     pub(crate) fn confirm(self, history_saved: bool) -> ManagedRegistration {
         self.pending.state.send_modify(|state| state.registered = Some(Registered { owner: self.owner, history_saved, token_seen: false }));
-        ManagedRegistration { target: self.target, startup: Arc::downgrade(&self.pending), acknowledged: false }
+        ManagedRegistration { target: self.target, startup: Arc::downgrade(&self.pending), acknowledged: false, history_saved }
     }
 }
 
@@ -385,6 +386,13 @@ impl Launch {
 
     pub(crate) fn history_saved(&self) -> bool {
         self.pending.state.borrow().registered.as_ref().is_some_and(|registered| registered.history_saved)
+    }
+
+    pub(crate) fn initial_input(&self) -> Option<&str> {
+        match &self.pending.origin {
+            Origin::Task(task) => task.options.input.as_deref(),
+            Origin::Restore(_) => None,
+        }
     }
 
     pub(super) fn bootstrap<'a>(&'a self, connect_bot_entrypoint: &'a str) -> Bootstrap<'a> {

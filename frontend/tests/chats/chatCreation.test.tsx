@@ -137,15 +137,24 @@ it('复盘没有历史目录时不使用 Task 的默认 zone', async () => {
 it.each(['code-review', ''])('本次 Skill %s 可替换或取消，切换 Task 和重新打开重载默认值', async (choice) => {
   const user = userEvent.setup()
   let savedSkill = 'teach'
-  const second = { ...TASK, id: 'tpl-2', name: '另一 Task', skill: 'code-review' }
+  const first = { ...TASK, chatName: '{task.name} · {agent}' }
+  const second = { ...first, id: 'tpl-2', name: '另一 Task', agent: 'pi', suite: 'pi-tools', model: 'pi-model', thinking: 'minimal', skill: 'code-review' }
   const { calls } = mockFetch((url, method, body) => {
     if (url === '/api/zones') return jsonResponse(200, { zones: [{ id: 'test/alpha', path: PREVIEW.zone }] })
     if (url === '/api/zones/overview') return jsonResponse(200, { zones: [] })
     if (url === '/api/tasks') return jsonResponse(200, {
-      tasks: [{ ...TASK, skill: savedSkill }, second],
-      options: { agents: ['omp'], models: ['default'], thinking: { omp: { default: [] }, pi: { default: [] } }, skills: ['teach', 'code-review'] },
+      tasks: [{ ...first, skill: savedSkill }, second],
+      options: {
+        agents: ['omp', 'pi'], models: ['default', 'pi-model'],
+        thinking: { omp: { default: [] }, pi: { default: [], 'pi-model': ['minimal'] } }, skills: ['teach', 'code-review'],
+        suites: [{ id: 'pi-tools', name: '工具 · Pi', harness: 'pi', skills: [], extensions: [], mcp: [], prompts: [], codemode: 'on' }],
+      },
     })
-    if (url === '/api/chats/preview') return jsonResponse(200, { ...PREVIEW, taskId: JSON.parse(body ?? '{}').taskId })
+    if (url === '/api/chats/preview') {
+      const { taskId, agent } = JSON.parse(body!)
+      const task = taskId === second.id ? second : first
+      return jsonResponse(200, { ...PREVIEW, taskId, agent, chatNameRule: task.chatName, taskName: task.name })
+    }
     if (url === '/api/chats' && method === 'POST') return jsonResponse(202, creation('succeeded'))
     return jsonResponse(404, {})
   })
@@ -153,10 +162,32 @@ it.each(['code-review', ''])('本次 Skill %s 可替换或取消，切换 Task �
   let dialog = await openDialog(user, 0)
   let skill = await within(dialog).findByRole('combobox', { name: '初始 Skill' })
   await vi.waitFor(() => expect(skill).toHaveValue('teach'))
+  const agent = within(dialog).getByTestId('chat-agent')
+  const suite = within(dialog).getByTestId('chat-suite')
+  const model = within(dialog).getByTestId('chat-model')
+  const thinking = within(dialog).getByTestId('chat-thinking')
+  const preview = within(dialog).getByTestId('chat-name-preview')
+  const rule = within(dialog).getByRole('textbox', { name: /本次 Chat 名称/ })
+  await vi.waitFor(() => expect(preview).toHaveTextContent('审查 · omp'))
+  await user.clear(rule)
+  await user.paste('本次名称 · {agent}')
+  await user.selectOptions(agent, 'pi')
+  await vi.waitFor(() => expect(preview).toHaveTextContent('本次名称 · pi'))
+  await user.selectOptions(suite, 'pi-tools')
+  await user.selectOptions(model, 'pi-model')
+  await user.selectOptions(thinking, 'minimal')
   await user.selectOptions(skill, '')
   await user.selectOptions(within(dialog).getByTestId('task'), second.id)
+  expect(agent).toHaveValue('pi')
+  expect(suite).toHaveValue('pi-tools')
+  expect(model).toHaveValue('pi-model')
+  expect(thinking).toHaveValue('minimal')
   expect(skill).toHaveValue('code-review')
   await user.selectOptions(within(dialog).getByTestId('task'), TASK.id)
+  expect(agent).toHaveValue('omp')
+  expect(suite).toHaveValue('')
+  expect(model).toHaveValue('default')
+  expect(thinking).toHaveValue('default')
   expect(skill).toHaveValue('teach')
   await user.selectOptions(skill, choice)
   await user.type(within(dialog).getByTestId('chat-input'), '本次输入')
@@ -172,6 +203,73 @@ it.each(['code-review', ''])('本次 Skill %s 可替换或取消，切换 Task �
   dialog = await openDialog(user, 0)
   skill = await within(dialog).findByRole('combobox', { name: '初始 Skill' })
   await vi.waitFor(() => expect(skill).toHaveValue('code-review'))
+})
+
+it.each(['pi-tools', ''])('切换 agent 保留不兼容的 Suite，显式选择 %s 后才预览和创建', async (choice) => {
+  const user = userEvent.setup()
+  const task = { ...TASK, chatName: '{task.name} / {agent}', suite: 'omp-tools', model: 'omp-model', thinking: 'high', skill: 'teach' }
+  const options = {
+    agents: ['omp', 'pi'],
+    models: ['default', 'omp-model', 'pi-model'],
+    thinking: { omp: { default: [], 'omp-model': ['high'] }, pi: { default: [], 'pi-model': ['minimal'] } },
+    skills: ['teach'],
+    suites: [
+      { id: 'omp-tools', name: '工具 · OMP', harness: 'omp', skills: [], extensions: [], mcp: [], lsp: [], dap: [] },
+      { id: 'pi-tools', name: '工具 · Pi', harness: 'pi', skills: [], extensions: [], mcp: [], prompts: [], codemode: 'on' },
+    ],
+  }
+  const { calls } = mockFetch((url, method, body) => {
+    if (url === '/api/zones') return jsonResponse(200, { zones: [{ id: 'test/alpha', path: PREVIEW.zone }] })
+    if (url === '/api/tasks') return jsonResponse(200, { tasks: [task], options })
+    if (url === '/api/chats/preview') {
+      const { agent } = JSON.parse(body!)
+      return jsonResponse(200, { ...PREVIEW, agent, chatNameRule: task.chatName })
+    }
+    if (url === '/api/chats' && method === 'POST') return jsonResponse(202, creation('succeeded'))
+    return jsonResponse(404, {})
+  })
+  render(<ChatCreationDialog zone="test/alpha" onClose={() => {}} />)
+  const preview = screen.getByTestId('chat-name-preview')
+  await vi.waitFor(() => expect(preview).toHaveTextContent('审查 / omp'))
+  const agent = screen.getByTestId('chat-agent')
+  const suite = screen.getByTestId('chat-suite')
+  const model = screen.getByTestId('chat-model')
+  const thinking = screen.getByTestId('chat-thinking')
+  const skill = screen.getByRole('combobox', { name: '初始 Skill' })
+  const submit = screen.getByTestId('chat-create-submit')
+  expect(agent).toHaveValue('omp')
+  expect(suite).toHaveValue('omp-tools')
+  expect(model).toHaveValue('omp-model')
+  expect(thinking).toHaveValue('high')
+
+  await user.selectOptions(agent, 'pi')
+  expect(model).toHaveValue('default')
+  expect(thinking).toHaveValue('default')
+  expect(skill).toHaveValue('teach')
+  expect(suite).toHaveValue('omp-tools')
+  expect(within(suite).getByRole('option', { name: /保留引用/ })).toBeDisabled()
+  expect(screen.getByTestId('chat-suite-issue')).toHaveTextContent('不适用于 pi')
+  expect(preview).toHaveAttribute('data-state', 'unavailable')
+  expect(submit).toBeDisabled()
+  expect(calls.filter(call => call.url === '/api/chats/preview').map(call => JSON.parse(call.body!))).toEqual([
+    { zone: 'test/alpha', taskId: TASK.id, agent: 'omp', suite: 'omp-tools' },
+  ])
+  expect(calls.some(call => call.url === '/api/chats')).toBe(false)
+
+  await user.selectOptions(suite, choice)
+  await vi.waitFor(() => expect(preview).toHaveTextContent('审查 / pi'))
+  expect(within(model).queryByRole('option', { name: 'omp-model' })).toBeNull()
+  await user.selectOptions(model, 'pi-model')
+  await user.selectOptions(thinking, 'minimal')
+  await user.click(submit)
+  expect(await screen.findByTestId('chat-create-success')).toBeVisible()
+  expect(JSON.parse(calls.filter(call => call.url === '/api/chats/preview').at(-1)!.body!)).toEqual({
+    zone: 'test/alpha', taskId: TASK.id, agent: 'pi', suite: choice || null,
+  })
+  expect(JSON.parse(calls.find(call => call.url === '/api/chats')!.body!)).toMatchObject({
+    taskId: TASK.id, agent: 'pi', suite: choice || null, model: 'pi-model', thinking: 'minimal', skill: 'teach', expectedName: '审查 / pi',
+  })
+  expect(calls.filter(call => call.url.startsWith('/api/tasks') && call.method !== 'GET')).toEqual([])
 })
 
 describe('从 zone 发起 Chat：名称预览与阶段', () => {
@@ -247,6 +345,8 @@ describe('从 zone 发起 Chat：名称预览与阶段', () => {
     expect(JSON.parse(previewCall?.body ?? '{}')).toEqual({
       zone: 'test/beta',
       taskId: 'tpl-1',
+      agent: 'omp',
+      suite: null,
     })
   })
 
@@ -286,7 +386,8 @@ describe('从 zone 发起 Chat：名称预览与阶段', () => {
     expect(JSON.parse(calls.find((call) => call.url === '/api/chats')?.body ?? '{}')).toEqual({
       zone: 'test/alpha', taskId: second.id, chatId: secondPreview.chatId,
       chatNameRule: '  {zone.name} / {agent} / {chat.id} / {unknown}  ',
-      expectedName: '  实际目录 / pi / b8c9d0 / {unknown}  ', input: '', workspaceTarget: 'current', model: 'default', thinking: 'default', skill: null,
+      expectedName: '  实际目录 / pi / b8c9d0 / {unknown}  ', input: '', workspaceTarget: 'current',
+      agent: 'pi', suite: null, model: 'default', thinking: 'default', skill: null,
     })
     expect(await within(dialog).findByTestId('chat-request-error')).toHaveTextContent('名称已过期')
     await vi.waitFor(() => expect(rule).toHaveValue(second.chatName))
@@ -367,7 +468,7 @@ describe('从 zone 发起 Chat：名称预览与阶段', () => {
       expectedName: PREVIEW.name,
       chatNameRule: PREVIEW.chatNameRule,
       input: '检查登录逻辑',
-      workspaceTarget: 'current', model: 'default', thinking: 'default', skill: null,
+      workspaceTarget: 'current', agent: 'omp', suite: null, model: 'default', thinking: 'default', skill: null,
     })
     expect(body).not.toHaveProperty('workspace')
   })
@@ -429,7 +530,7 @@ describe('从 zone 发起 Chat：名称预览与阶段', () => {
       expectedName: PREVIEW.name,
       chatNameRule: PREVIEW.chatNameRule,
       input: '',
-      workspaceTarget: 'current', model: 'default', thinking: 'default', skill: null,
+      workspaceTarget: 'current', agent: 'omp', suite: null, model: 'default', thinking: 'default', skill: null,
     })
 
     resolveCreate(jsonResponse(202, creation('starting')))
@@ -513,9 +614,9 @@ describe('从 zone 发起 Chat：名称预览与阶段', () => {
     const bodies = calls.filter((call) => call.url === '/api/chats').map((call) => JSON.parse(call.body ?? '{}'))
     expect(bodies).toEqual([
       { zone: 'test/alpha', taskId: TASK.id, chatId: PREVIEW.chatId,
-        expectedName, chatNameRule: expectedRule, input: '保留我的初始指示', workspaceTarget: 'current', model: 'default', thinking: 'default', skill: null },
+        expectedName, chatNameRule: expectedRule, input: '保留我的初始指示', workspaceTarget: 'current', agent: 'omp', suite: null, model: 'default', thinking: 'default', skill: null },
       { zone: 'test/alpha', taskId: TASK.id, chatId: PREVIEW.chatId,
-        expectedName, chatNameRule: expectedRule, input: '保留我的初始指示', workspaceTarget: target, model: 'default', thinking: 'default', skill: null },
+        expectedName, chatNameRule: expectedRule, input: '保留我的初始指示', workspaceTarget: target, agent: 'omp', suite: null, model: 'default', thinking: 'default', skill: null },
     ])
     expect(calls.filter((call) => call.url === '/api/chats/preview')).toHaveLength(1)
   })

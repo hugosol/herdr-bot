@@ -64,14 +64,16 @@ async fn p42_default_environment_names_unassembled_node_role_and_keeps_run() {
         assert_eq!(execution["chat"]["chatId"], original.chat_id);
         assert_eq!(before["runs"].as_array().unwrap().len(), 1);
         let history_file = &s.config.sessions.history_file;
+        let mut history: Vec<Value> = serde_json::from_slice(&fs::read(history_file).unwrap()).unwrap();
+        let node = history.iter_mut().find(|entry| entry["chatId"] == original.chat_id).unwrap();
+        let node = node.as_object_mut().unwrap();
+        assert_eq!(node.remove("launchOptions").unwrap()["role"], "node");
         if missing_source {
-            let mut history: Vec<Value> = serde_json::from_slice(&fs::read(history_file).unwrap()).unwrap();
-            let node = history.iter_mut().find(|entry| entry["chatId"] == original.chat_id).unwrap();
-            assert_eq!(node.as_object_mut().unwrap().remove("sourceTaskId").unwrap(), execution["taskId"]);
-            fs::write(history_file, serde_json::to_vec(&history).unwrap()).unwrap();
+            assert_eq!(node.remove("sourceTaskId").unwrap(), execution["taskId"]);
         } else {
             fs::write(&s.config.tasks.storage_file, "unreadable task environment").unwrap();
         }
+        fs::write(history_file, serde_json::to_vec(&history).unwrap()).unwrap();
         let history = fs::read(history_file).unwrap();
         let offset = s.herdr.calls().len();
 
@@ -119,8 +121,7 @@ fn assert_role(s: &Scenario, offset: usize, host: &str, node: bool, resume: bool
     assert!(!args.contains(&json!(s.data.path().join(format!("{host}-manager-chat.ts")))));
     if resume {
         assert!(args.contains(&json!(if host == "omp" {"--resume"} else {"--session"})));
-        assert!(!args.contains(&json!("--model")));
-        assert!(!args.contains(&json!("--thinking")));
+        assert_eq!(args[..4], ["--model", "openai-codex/gpt-6.1-sol", "--thinking", "high"]);
         assert!(!calls.iter().any(|call| call["kind"] == "agent_prompt" || call["kind"] == "agent_input"));
     }
 }
@@ -194,6 +195,8 @@ async fn same_normal_task_uses_standalone_node_and_persisted_resume_roles_for_bo
 
         // A new application has no active-run memory: Resume must use persisted execution facts.
         let prior_node = s.chat("role-node-old");
+        let task_bytes = fs::read(&s.config.tasks.storage_file).unwrap();
+        fs::write(&s.config.tasks.storage_file, "unreadable source Task").unwrap();
         let restored = TestServer::start(&s.config).await;
         let endpoint = s.herdr.path().join("launch_endpoint.txt");
         fs::write(&endpoint, restored.addr().to_string()).unwrap();
@@ -209,6 +212,7 @@ async fn same_normal_task_uses_standalone_node_and_persisted_resume_roles_for_bo
         assert!(restored_node.token != prior_node.token);
         assert_eq!(restored_node.event(restored.addr(), "unregister", None).await.status, 200);
         fs::write(&endpoint, s.server.addr().to_string()).unwrap();
+        fs::write(&s.config.tasks.storage_file, task_bytes).unwrap();
         action(&s, "fail", json!({"nodeId":"A","reason":"Original execution stopped"})).await;
         identity(&s, host, "role-node-new");
         let retried = action(&s, "retry", json!({"nodeId":"A","confirmed":true,"reason":"Explicit new execution"})).await;

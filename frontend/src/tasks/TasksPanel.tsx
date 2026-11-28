@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 
 import { ChatNameRuleEditor } from './ChatNameRuleEditor'
-import { TaskModelControls, changeTaskModel, modelCompatibility } from './TaskModelControls'
+import { modelCompatibility } from './TaskModelControls'
+import { TaskSelectionControls, TaskSuiteControl, skillUnavailable, suiteCompatibility } from './TaskSelectionControls'
 import { ChatCreationDialog } from '../chats/ChatCreationDialog'
 import { NierTitleText } from '../app/NierTitleText'
 import { EditableTitle } from '../app/EditableTitle'
@@ -50,15 +51,6 @@ function skillLabel(task: Pick<Task, 'skill'>): string {
   return task.skill === null ? '无' : `/${task.skill}`
 }
 
-function suiteIssue(task: Pick<Task, 'suite' | 'agent'>, options: TaskOptions): string | null {
-  if (task.suite == null) return null
-  const suite = options.suites?.find(suite => suite.id === task.suite)
-  if (!suite) return `Suite「${task.suite}」不存在；请显式修正引用。`
-  if (suite.harness !== task.agent) return `Suite「${task.suite}」不适用于 ${task.agent}；请选择匹配的 Suite 或不选 Suite。`
-  const missing = suite.mcp.filter(id => !options.mcp?.includes(id))
-  if (missing.length) return `Suite「${task.suite}」的集中 MCP 引用失效：${missing.join('、')}；请显式修正引用。`
-  return null
-}
 function suiteLabel(task: Pick<Task, 'suite'>, options: TaskOptions): string {
   return task.suite == null ? '不选 Suite' : `${options.suites?.find(suite => suite.id === task.suite)?.name ?? task.suite} · ${task.suite}`
 }
@@ -305,27 +297,9 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
     setNotice(null)
   }
 
-  function changeAgent(agent: TaskInput['agent']) {
-    // 切换 Agent 重置模型与思考级别，但保留 Suite，直到用户明确修改。
-    setDraft((current) => ({
-      ...current,
-      agent,
-      model: 'default',
-      thinking: 'default',
-      }))
-    setNotice(null)
-  }
-
   function changeType(taskType: TaskInput['taskType']) {
     setDraft((current) => ({ ...current, taskType }))
     setNotice(null)
-  }
-
-  function changeModel(model: TaskInput['model']) {
-    if (data === null) return
-    const next = changeTaskModel(draft, model, data.options)
-    setDraft(current => ({ ...current, model: next.model, thinking: next.thinking }))
-    setNotice(next.notice)
   }
 
   function closeDeleteDialog() {
@@ -412,15 +386,13 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
   const { modelUnavailable, thinkingUnavailable } = data === null
     ? { modelUnavailable: false, thinkingUnavailable: false }
     : modelCompatibility(draft, data.options)
-  const suites = data?.options.suites ?? []
-  const compatibleSuites = suites.filter(suite => suite.harness === draft.agent)
-  const selectedSuite = suites.find(suite => suite.id === draft.suite)
-  const suiteMismatch = selectedSuite !== undefined && selectedSuite.harness !== draft.agent
-  const selectedSuiteIssue = data ? suiteIssue(draft, data.options) : null
+  const suiteState = data ? suiteCompatibility(draft, data.options) : null
+  const suiteMismatch = suiteState?.agentMismatch ?? false
   const selectionErrors = [
-    ...(selectedSuiteIssue ? [selectedSuiteIssue] : []),
+    ...(suiteState?.issue ? [suiteState.issue] : []),
     ...(modelUnavailable ? [`model「${draft.model}」不可用`] : []),
     ...(thinkingUnavailable ? [`thinking「${draft.thinking}」不可用`] : []),
+    ...(data && skillUnavailable(draft, data.options) ? [`Skill「${draft.skill}」不可用`] : []),
   ]
 
   const normalizedQuery = query.trim().toLocaleLowerCase()
@@ -501,8 +473,9 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
         ) : (
           <div data-testid="task-list">
             {visibleTasks.length === 0 && <p className="tasks__empty">没有匹配的 Task。试试其他关键词，或清除筛选。</p>}
-            {<EntityGroups items={visibleTasks} groupOf={task => task.group} listClass="task-list">{(task) => (
-              <li
+            {<EntityGroups items={visibleTasks} groupOf={task => task.group} listClass="task-list">{(task) => {
+              const { issue } = suiteCompatibility(task, data.options)
+              return <li
                 key={task.id}
                 className="task-item"
                 data-testid="task-item"
@@ -542,7 +515,7 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
                       disabled={saving || deleting !== null} onClick={() => setDeleteTarget(task)}>{deleting === task.id ? '删除中…' : '删除'}</button>
                   </div>
                 </div>
-                {suiteIssue(task, data.options) && <p className="zone-error" role="alert">{suiteIssue(task, data.options)}</p>}
+                {issue && <p className="zone-error" role="alert">{issue}</p>}
                 <details className="task-item__details" ref={detailId === task.id ? targetDetail : undefined}>
                   <summary>查看配置与提示词</summary>
                 <dl className="task-item__fields">
@@ -574,7 +547,7 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
                 </pre>
                 </details>
               </li>
-            )}</EntityGroups>}
+            }}</EntityGroups>}
           </div>
         ))}
 
@@ -704,60 +677,8 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
                 </select>
                 <p className="task-hint">普通 Task 支持独立启动和 Bot 节点绑定；manager 专用于流程管理；chief 用于需求分流，不可作为节点或 Run 管理者。三种类型均支持 omp 和 pi，节点角色仅在实际流程执行时加载。</p>
 
-                <label className="zone-form__label" htmlFor="task-agent">
-                  agent
-                </label>
-                <select
-                  id="task-agent"
-                  className="zone-form__input zone-form__select"
-                  data-testid="task-agent"
-                  value={draft.agent}
-                  onChange={(event) => changeAgent(event.target.value as TaskInput['agent'])}
-                  disabled={saving}
-                >
-                  {data.options.agents.map((agent) => (
-                    <option key={agent} value={agent}>
-                      {data.options.labels?.agents?.[agent] ?? agent}
-                    </option>
-                  ))}
-                </select>
-
-                <TaskModelControls value={draft} options={data.options} disabled={saving}
-                  onModel={changeModel}
-                  onThinking={thinking => setDraft(current => ({ ...current, thinking }))} />
-
-                {notice !== null && (
-                  <p className="zone-feedback" data-testid="thinking-notice" role="status">
-                    {notice}
-                  </p>
-                )}
-
-                <label className="zone-form__label" htmlFor="task-skill">
-                  Skill
-                </label>
-                <select
-                  id="task-skill"
-                  className="zone-form__input zone-form__select"
-                  data-testid="task-skill"
-                  value={draft.skill ?? ''}
-                  onChange={(event) =>
-                    setDraft((current) => ({
-                      ...current,
-                      skill:
-                        event.target.value === ''
-                          ? null
-                          : (event.target.value as NonNullable<TaskInput['skill']>),
-                    }))
-                  }
-                  disabled={saving}
-                >
-                  <option value="">无</option>
-                  {data.options.skills.map((skill) => (
-                    <option key={skill} value={skill}>
-                      {data.options.labels?.skills?.[skill] ?? `/${skill}`}
-                    </option>
-                  ))}
-                </select>
+                <TaskSelectionControls value={draft} options={data.options} prefix="task" disabled={saving}
+                  notice={notice} onNotice={setNotice} onChange={patch => setDraft(current => ({ ...current, ...patch }))} />
 
                 <label className="zone-form__label" htmlFor="task-prompt">
                   固定 prompt（可多行、可为空）
@@ -785,15 +706,8 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
             </>}
 
             {step === 2 && <section aria-label="扩展配置">
-              <label htmlFor="task-suite">Suite（至多一个）</label>
-              <select id="task-suite" data-testid="task-suite" className="zone-form__input" disabled={saving}
-                value={draft.suite ?? ''} aria-invalid={selectedSuiteIssue !== null} aria-describedby={selectedSuiteIssue ? 'task-suite-issue' : undefined}
-                onChange={event => setDraft(current => ({ ...current, suite: event.target.value || null }))}>
-                <option value="">不选 Suite</option>
-                {draft.suite != null && (!selectedSuite || suiteMismatch) && <option value={draft.suite} disabled>{selectedSuite ? `${selectedSuite.name} · ${selectedSuite.id}` : draft.suite}（不可用，保留引用）</option>}
-                {compatibleSuites.map(suite => <option key={suite.id} value={suite.id}>{suite.name} · {suite.id}</option>)}
-              </select>
-              {selectedSuiteIssue && <p className="zone-error" id="task-suite-issue" data-testid="task-suite-issue" role="alert">{selectedSuiteIssue}</p>}
+              <TaskSuiteControl value={draft} options={data.options} prefix="task" disabled={saving}
+                onChange={suite => setDraft(current => ({ ...current, suite }))} />
               <p>Suite 不替代初始 Skill、固定 prompt、模型或命名规则。切换 Agent 不会自动更换 Suite。</p>
               <p>扩展自动发现：关闭。创建时仅加载对应 Agent 的固定项与所选 Suite 声明。</p>
             </section>}

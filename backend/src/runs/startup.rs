@@ -403,9 +403,20 @@ async fn protocol(
     };
     *stage = "tab";
     let kind = task.agent.label();
-    use crate::chats::startup::{self, Destination, Progress, StartError, TaskStartFailure};
+    use crate::chats::startup::{self, Destination, LaunchSelection, Progress, StartError, TaskStartFailure};
+    let selection = LaunchSelection {
+        zone_id: match &role {
+            Role::Manager => run.manager_zone_id.as_deref(),
+            Role::Node { target, .. } => Some(target.zone_id.as_str()),
+        },
+        workspace_name: workspace.label,
+        workspace_target: None,
+        chat_name_rule: (naming.is_none() && delegation.is_none()).then_some(task.chat_name.as_str()),
+        input: None,
+        retro: None,
+    };
     let started = startup::start_task(&state.herdr, &state.launches,
-        Destination { workspace: &workspace.id, cwd: Some(zone), title: &name, kind }, &preset, &task.id, |event| {
+        Destination { workspace: &workspace.id, cwd: Some(zone), title: &name, kind }, preset, task, selection, |event| {
             match event {
                 Progress::Tab(target) => {
                     effects.tab_id = Some(target.location.tab_id.clone());

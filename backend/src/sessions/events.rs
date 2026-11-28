@@ -226,6 +226,10 @@ async fn apply(state: &AppState, event: SessionEvent, credentials: Credentials<'
         Change::Session(SessionData { session_id, native, extra }) => {
             if !extra.is_empty() { return Err(SessionEventError::InvalidNativeSession); }
             native.validate(&session_id)?;
+            // An unsaved managed launch cannot become a legacy Chat on session switch.
+            if row.managed.as_ref().is_some_and(|managed| !managed.history_saved) {
+                return Err(SessionEventError::HistorySaveFailed);
+            }
             native.record(state, &chat_id, &session_id, None).map_err(|error| {
                 eprintln!("native history save failed chat={chat_id}: {error}");
                 SessionEventError::HistorySaveFailed

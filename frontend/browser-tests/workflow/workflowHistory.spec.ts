@@ -124,13 +124,9 @@ test(`P52.02 P53.01 P57.02 ${condition} Map retains current and collapsed old hi
 
 }
 
-// P15.04/P68.09: initial trigger/input apply only at launch; Resume uses latest extensions.
-// Violation: a workflow Resume replays launch-only instructions, restores stale
-// env, or grants old manager ownership. Actually start and dispatch the workflow
-// before editing its source Task; don't seed provenance or mock Resume internals.
-// Existing backend Resume already promises this behavior; verify it through the
-// newly delivered workflow page rather than manufacture a red.
-test('P15.04 P53.01 P68.09 workflow Resume uses latest source Task env without triggers or takeover @time-contract', async ({ page }, info) => {
+// P15.04/P68.09: Resume restores the saved model and thinking with current fixed
+// extensions, but never resends initial instructions or grants manager ownership.
+test('P15.04 P53.01 P68.09 workflow Resume keeps launch model and thinking with current extensions @time-contract', async ({ page }, info) => {
   server = await startServer({ separateCwd: true, herdr: { workspaces: [{ workspace_id: 'workflow-workspace', label: 'process-cwd', cwd: 'C:/unused-default' }] } })
   const host = server, root = path.dirname(host.configPath)
   const post = async (route: string, body: object, status = 200) => {
@@ -173,7 +169,10 @@ test('P15.04 P53.01 P68.09 workflow Resume uses latest source Task env without t
   expect((initialStart.args as string[]).slice(0, 4)).toEqual(['--model', 'openai-codex/gpt-6.1-sol', '--thinking', 'high'])
   const sourceHistory = JSON.parse(fs.readFileSync(path.join(root, 'session-history.json'), 'utf8'))
   expect(sourceHistory.find((chat: { chatId: string }) => chat.chatId === node.chatId).sourceTaskId).toBe(nodeTask.id)
-  const edited = await fetch(`${host.baseURL}/api/tasks/${nodeTask.id}`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...nodeConfig, name: 'Renamed source' }) })
+  const edited = await fetch(`${host.baseURL}/api/tasks/${nodeTask.id}`, {
+    method: 'PUT', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ ...nodeConfig, name: 'Renamed source', model: 'deepseek-flash', thinking: 'max', skill: 'code-review', prompt: 'REPLACEMENT INITIAL' }),
+  })
   expect(edited.status).toBe(200)
   const latest = path.join(root, 'latest-extensions')
   fs.mkdirSync(latest)
@@ -212,13 +211,15 @@ test('P15.04 P53.01 P68.09 workflow Resume uses latest source Task env without t
   const { result: restored, record } = await resume(page, scope, node.chatId, 'real-dispatch-node')
   expect(restored.body.outcome).toBe('restored')
   await expect(record.getByRole('status')).toContainText('已确认恢复同一 OMP 原生对话')
-  await expect(record.getByRole('status')).toContainText('未重放发起配置或提交输入')
+  await expect(record.getByRole('status')).toContainText('未重放初始 prompt、Skill 或输入')
   const observationStart = Date.now()
   await page.waitForTimeout(350)
   const managedObservationMs = Date.now() - observationStart
   const calls = host.herdrCalls().slice(before)
   expect(calls.filter(call => call.kind === 'agent_start')).toHaveLength(1)
-  expect(calls.find(call => call.kind === 'agent_start')!.args).toEqual(['--no-extensions', '--extension', path.join(latest, 'omp-herdr-agent-state.ts'), '--extension', path.join(latest, 'omp-model-cost.ts'), '--extension', path.join(latest, 'omp-node-chat.ts'), '--extension', path.join(latest, 'omp-connect-bot.ts'), '--resume', sessionFile])
+  const resumeArgs = ['--model', 'openai-codex/gpt-6.1-sol', '--thinking', 'high', '--no-extensions',
+    ...extensionIds.flatMap(id => ['--extension', path.join(latest, `${id}.ts`)]), '--resume', sessionFile]
+  expect(calls.find(call => call.kind === 'agent_start')!.args).toEqual(resumeArgs)
   expect(calls.some(call => ['agent_prompt', 'agent_input'].includes(String(call.kind)))).toBe(false)
   expect(files.map(file => fs.readFileSync(path.join(directory, file), 'utf8'))).toEqual(saved)
   const current = await (await fetch(`${host.baseURL}/api/workflow/runs/${id}`)).json()
@@ -241,7 +242,7 @@ test('P15.04 P53.01 P68.09 workflow Resume uses latest source Task env without t
   const unmanagedObservationStart = Date.now()
   await page.waitForTimeout(350)
   expect(host.herdrCalls().slice(before).some(call => ['agent_prompt', 'agent_input'].includes(String(call.kind)))).toBe(false)
-  expect(host.herdrCalls().slice(before).filter(call => call.kind === 'agent_start')).toHaveLength(2)
+  expect(host.herdrCalls().slice(before).filter(call => call.kind === 'agent_start').map(call => call.args)).toEqual([resumeArgs, resumeArgs])
   await expect(page.getByText(/^历史现场 \/ 未接管：/)).toBeVisible()
   const denied = await postWorkflowFixture(host, '/api/workflow/manager/status', { chatId: managerChatId })
   expect(denied.status).toBe(401)

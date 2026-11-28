@@ -9,7 +9,36 @@ use crate::clock::Clock;
 
 use serde::{Deserialize, Serialize};
 
-use crate::AppState;
+use crate::{AppState, herdr::placement::WorkspaceTarget, tasks::{Agent, TaskType, TriggerConfig, catalog::ExecutionRole}};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct LaunchOptions {
+    pub(crate) agent: Agent,
+    pub(crate) task_type: TaskType,
+    pub(crate) role: ExecutionRole,
+    pub(crate) trigger: TriggerConfig,
+    pub(crate) provider_model: Option<String>,
+    pub(crate) suite: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) zone_id: Option<String>,
+    pub(crate) workspace_name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) workspace_target: Option<WorkspaceTarget>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) chat_name_rule: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) input: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) retro: Option<RecordSelector>,
+}
+
+pub(crate) struct TaskLaunch {
+    pub(crate) title: String,
+    pub(crate) workspace: String,
+    pub(crate) task_id: String,
+    pub(crate) options: LaunchOptions,
+}
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -25,6 +54,8 @@ struct HistoryRecord {
     // Trusted creation provenance is write-once and never accepted from register.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     source_task_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    launch_options: Option<LaunchOptions>,
     // Reject the retired association rather than silently losing trusted provenance.
     // Other unknown history fields remain ignored, as before the terminology cutover.
     #[serde(rename = "sourceBotId", default, skip_serializing, deserialize_with = "reject_legacy_source_association")]
@@ -86,7 +117,7 @@ struct NativeSessionView<'a> {
     session_directory: Option<&'a Path>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct RecordSelector {
     pub(crate) chat_id: String,
@@ -123,6 +154,7 @@ pub(crate) struct HistorySelection {
     pub session_name: Option<String>,
     pub original_workspace_id: Option<String>,
     pub source_task_id: Option<String>,
+    pub(crate) launch_options: Option<LaunchOptions>,
 }
 
 pub struct History {
@@ -154,15 +186,16 @@ impl History {
         Ok(chat.records.into_iter().find(|record| record.session_id == selector.session_id && record.agent_type.as_deref() == Some(selector.agent_type.as_str()))
             .map(|record| HistorySelection { chat_id: chat.chat_id, session_id: record.session_id, agent_type: record.agent_type,
                 cwd: record.cwd, session_file: record.session_file, startup_identity_path: record.startup_identity_path, session_name: chat.session_name,
-                original_workspace_id: chat.original_workspace_id, source_task_id: chat.source_task_id }))
+                original_workspace_id: chat.original_workspace_id, source_task_id: chat.source_task_id,
+                launch_options: chat.launch_options }))
     }
 
     pub(crate) fn record_zone(
         &self, chat_id: &str, native: &crate::herdr::NativeSession, agent_type: &str,
-        title: &str, native_name: Option<&str>, workspace: &str, source_task_id: &str,
+        native_name: Option<&str>, launch: &TaskLaunch,
     ) -> io::Result<()> {
         self.record(chat_id, &native.session_id, native_name, agent_type, &native.cwd, native.session_file.as_deref(),
-            Some(workspace), Some(source_task_id), Some(title), native.startup_identity_path.as_deref())
+            Some(&launch.workspace), Some(launch), native.startup_identity_path.as_deref())
     }
 
     pub(crate) fn register(
@@ -175,7 +208,7 @@ impl History {
         session_file: Option<&str>,
         original_workspace_id: Option<&str>,
     ) -> io::Result<()> {
-        self.record(chat_id, session_id, session_name, agent_type, cwd, session_file, original_workspace_id, None, None, None)
+        self.record(chat_id, session_id, session_name, agent_type, cwd, session_file, original_workspace_id, None, None)
     }
 
     fn record(
@@ -187,11 +220,10 @@ impl History {
         cwd: &str,
         session_file: Option<&str>,
         original_workspace_id: Option<&str>,
-        source_task_id: Option<&str>,
-        zone_title: Option<&str>,
+        launch: Option<&TaskLaunch>,
         startup_identity_path: Option<&str>,
     ) -> io::Result<()> {
-        let from_zone = zone_title.is_some();
+        let from_zone = launch.is_some();
         self.files.with(std::slice::from_ref(&self.file), |access| {
             access.update_json(
                 &self.file,
@@ -200,7 +232,7 @@ impl History {
                     let session_name = valid_text(session_name);
                     let cwd = valid_text(Some(cwd));
                     let original_workspace_id = valid_text(original_workspace_id);
-                    let source_task_id = valid_text(source_task_id);
+                    let source_task_id = launch.map(|launch| launch.task_id.as_str());
                     let session_file = valid_text(session_file).filter(|value| Path::new(value).is_absolute());
                     let startup_identity_path = valid_text(startup_identity_path)
                         .filter(|path| from_zone && Some(*path) == session_file);
@@ -211,19 +243,20 @@ impl History {
                             records.push(HistoryRecord {
                                 chat_id: chat_id.to_owned(), session_name: None, name_from_zone: false,
                                 agent_type: Some(agent_type.to_owned()), cwd: None, first_recorded_at: now,
-                                records: Vec::new(), source_task_id: None, _legacy_source_association: (),
+                                records: Vec::new(), source_task_id: None, launch_options: None, _legacy_source_association: (),
                                 original_workspace_id: None, memo: None,
                             });
                             records.last_mut().expect("just inserted Chat")
                         }
                     };
                     if from_zone || !chat.name_from_zone {
-                        update(&mut chat.session_name, valid_text(zone_title).or(session_name));
+                        update(&mut chat.session_name, valid_text(launch.map(|launch| launch.title.as_str())).or(session_name));
                         chat.name_from_zone |= from_zone;
                     }
                     if from_zone || chat.cwd.is_none() { update(&mut chat.cwd, cwd); }
                     if chat.original_workspace_id.is_none() { update(&mut chat.original_workspace_id, original_workspace_id); }
                     if chat.source_task_id.is_none() { update(&mut chat.source_task_id, source_task_id); }
+                    if chat.launch_options.is_none() { chat.launch_options = launch.map(|launch| launch.options.clone()); }
                     if let Some(native) = chat.records.iter_mut().find(|record| record.session_id == session_id && record.agent_type.as_deref() == Some(agent_type)) {
                         let anchored = chat.name_from_zone && native.session_file.is_some();
                         if from_zone || !anchored || native.cwd.is_none() { update(&mut native.cwd, cwd); }

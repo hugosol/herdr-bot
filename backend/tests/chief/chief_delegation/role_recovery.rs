@@ -1,10 +1,9 @@
-//! P42 S1: the worker's saved delegation, not its normal Task type, owns
-//! chief-report. Observe both normal assembly and native default discovery.
+//! P42 S1: saved delegation owns chief-report even when the source Task is unreadable.
 use super::*;
 use std::path::Path;
 
 #[tokio::test]
-async fn p42_resume_keeps_chief_delegation_with_or_without_its_role_resource() {
+async fn p42_resume_keeps_chief_delegation_without_reading_its_task() {
     for app in [false, true] {
         for agent in ["omp", "pi"] {
             let f = Fixture::with_host(app, agent).await;
@@ -20,6 +19,16 @@ async fn p42_resume_keeps_chief_delegation_with_or_without_its_role_resource() {
             let creation = terminal(&f.server, id).await;
             assert_eq!(creation["stage"], "succeeded", "{creation}");
             let original = f.chat("worker-a");
+            let history: Vec<Value> = serde_json::from_slice(&fs::read(&f.config.sessions.history_file).unwrap()).unwrap();
+            let options = &history.iter().find(|row| row["chatId"] == original.chat_id).unwrap()["launchOptions"];
+            assert_eq!(options["agent"], agent);
+            assert_eq!(options["role"], "chiefDelegated");
+            assert_eq!(options["taskType"], "normal");
+            assert!(options.get("input").is_none());
+            let chief = f.chat("chief-a");
+            let chief_options = &history.iter().find(|row| row["chatId"] == chief.chat_id).unwrap()["launchOptions"];
+            assert_eq!(chief_options["taskType"], "chief");
+            assert_eq!(chief_options["role"], "chief");
             let filter = format!("/api/chief/delegations?chatId={}", original.chat_id);
             let delegations = || async { body(get_over_tcp(addr, &filter).await, 200) };
             let record = delegations().await;
@@ -41,9 +50,15 @@ async fn p42_resume_keeps_chief_delegation_with_or_without_its_role_resource() {
             let app_log = f.herdr.path().join("app-tabs.jsonl");
             let role_id = format!("{agent}-chief-report");
 
-            for degraded in [false, true] {
-                if degraded {
+            for scenario in ["readable", "damaged-task", "legacy"] {
+                if scenario == "damaged-task" {
                     fs::write(&f.config.tasks.storage_file, "unreadable task environment").unwrap();
+                }
+                if scenario == "legacy" {
+                    let mut legacy = history.clone();
+                    let row = legacy.iter_mut().find(|row| row["chatId"] == original.chat_id).unwrap();
+                    row.as_object_mut().unwrap().remove("launchOptions").unwrap();
+                    fs::write(&f.config.sessions.history_file, json!(legacy).to_string()).unwrap();
                 }
                 let previous = f.chat("worker-a");
                 assert_eq!(previous.event(addr, "unregister", None).await.status, 200);
@@ -90,7 +105,7 @@ async fn p42_resume_keeps_chief_delegation_with_or_without_its_role_resource() {
                     .filter(|name| ["chief-report.ts", "manager-chat.ts", "node-chat.ts"].iter().any(|suffix| name.ends_with(suffix)))
                     .collect();
                 let role_warnings = result["degradations"].as_array().unwrap();
-                if degraded {
+                if scenario == "legacy" {
                     assert!(roles.is_empty());
                     assert!(!args.contains(&json!("--no-extensions")));
                     assert!(role_warnings.iter().any(|item| {

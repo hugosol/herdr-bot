@@ -1,8 +1,8 @@
 //! Task：由后端以文件持久保存，电脑与手机共享同一份。
 //!
 //! Task 是创建 Chat 时复用的预设：显示名、Chat 自动命名规则、agent、模型、思考级别、可选 Skill
-//! 与固定 prompt。trigger config 只在发起时应用；需要新进程的 Resume 读取来源 Task 最新 env
-//! config 与用途类型，不重放初始指示。编辑或删除不改变已经运行的 Chat。
+//! 与固定 prompt。新 Chat 的 Resume 使用发起时选定的模型、思考级别和 Suite ID，不重放初始指示。
+//! 没有发起配置记录的历史 Chat 仍按来源 Task 恢复。编辑或删除不改变已经运行的 Chat。
 //!
 //! 持久化语义与 zone 登记相同：只有存储文件成功写入后才返回成功；写入先写同目录的临时文件并
 //! `sync_all`，再原子替换存储文件。文件不存在表示还没有任何 Task，不是读取错误；读取失败或内容
@@ -378,21 +378,19 @@ impl Tasks {
     }
 
     pub(crate) fn validate_suite(&self, task: &Task) -> Result<(), TaskError> {
-        self.files.with(&self.suites.selection_scope(), |access| {
-            self.suites.resolve_selection(access, task.env.suite.as_deref(), task.agent).map(|_| ())
-        }).map_err(TaskError::Unreadable)?
+        self.resolve_environment_suite(task.env.suite.as_deref(), task.agent).map(|_| ())
     }
 
     /// Re-read authority immediately before launch; do not hold coordination
     /// across Herdr or any other external effect.
     pub fn prepare_environment(&self, task: &Task) -> Result<Vec<String>, TaskError> {
-        let suite = self.resolve_environment_suite(task)?;
+        let suite = self.resolve_environment_suite(task.env.suite.as_deref(), task.agent)?;
         self.prepare_selected_environment(suite.as_ref(), task.agent)
     }
 
-    pub(crate) fn resolve_environment_suite(&self, task: &Task) -> Result<Option<crate::suites::Suite>, TaskError> {
+    pub(crate) fn resolve_environment_suite(&self, suite: Option<&str>, agent: Agent) -> Result<Option<crate::suites::Suite>, TaskError> {
         self.files.with(&self.suites.selection_scope(), |access| {
-            self.suites.resolve_selection(access, task.env.suite.as_deref(), task.agent)
+            self.suites.resolve_selection(access, suite, agent)
         }).map_err(TaskError::Unreadable)?
     }
 

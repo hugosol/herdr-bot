@@ -304,6 +304,11 @@ async fn omp_save_failure_is_one_shot_and_does_not_persist_current_shutdown_inte
     let calls = herdr.calls();
     assert_eq!(calls.iter().filter(|c| c["kind"] == "agent_prompt").count(), 1);
     drop(blocked);
+    let admitted = herdr.chat_registration("omp-not-saved");
+    let change = admitted.event(server.addr(), "session", Some(json!({"sessionId":"after-failed-history","agentType":"omp","cwd":root.path()}))).await;
+    assert_eq!(change.status, 500, "{}", change.body);
+    assert_eq!(serde_json::from_str::<Value>(&change.body).unwrap()["code"], "history-save-failed");
+    assert_eq!(read(&server,"/api/chats/history").await["total"],1);
     tokio::time::pause();
     tokio::time::advance(Duration::from_secs(3600)).await;
     tokio::task::yield_now().await;
@@ -312,7 +317,6 @@ async fn omp_save_failure_is_one_shot_and_does_not_persist_current_shutdown_inte
     assert_eq!(read(&server,"/api/chats/history").await["total"],1);
     assert_eq!(herdr.calls(),calls);
     let after = current(&server).await;
-    let admitted = herdr.chat_registration("omp-not-saved");
     let rows = after["sessions"].as_array().unwrap();
     assert_eq!(rows.len(), 2);
     assert!(rows.contains(&before["sessions"][0]));

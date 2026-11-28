@@ -5,9 +5,20 @@ use std::{future::{Future, ready}, sync::Arc};
 
 use crate::{
     herdr::{HerdrClient, HerdrError, LaunchTarget, NativeSession,
-        launch::{InitialInputError, InitialInputProgress, Launch, Launches}},
-    tasks::catalog::ResolvedPreset,
+        launch::{InitialInputError, InitialInputProgress, Launch, Launches}, placement::WorkspaceTarget},
+    tasks::{Task, catalog::ResolvedPreset},
 };
+
+use super::history::{LaunchOptions, RecordSelector, TaskLaunch};
+
+pub(crate) struct LaunchSelection<'a> {
+    pub(crate) zone_id: Option<&'a str>,
+    pub(crate) workspace_name: String,
+    pub(crate) workspace_target: Option<WorkspaceTarget>,
+    pub(crate) chat_name_rule: Option<&'a str>,
+    pub(crate) input: Option<String>,
+    pub(crate) retro: Option<RecordSelector>,
+}
 
 pub(crate) struct Destination<'a> {
     pub(crate) workspace: &'a str,
@@ -56,7 +67,7 @@ pub(crate) struct StartedTask<'a> {
 
 pub(crate) async fn start_task<'a, F: Future<Output = ()> + Send>(
     herdr: &'a HerdrClient, launches: &Arc<Launches>, destination: Destination<'_>, preset: &ResolvedPreset,
-    source_task_id: &str, progress: impl FnMut(Progress<'_>) -> F,
+    task: &Task, selection: LaunchSelection<'_>, progress: impl FnMut(Progress<'_>) -> F,
 ) -> Result<StartedTask<'a>, TaskStartError> {
     let connect_bot = preset.env.extensions.iter().find(|extension| extension.is_connect_bot())
         .and_then(|extension| extension.entrypoint.to_str())
@@ -65,8 +76,25 @@ pub(crate) async fn start_task<'a, F: Future<Output = ()> + Send>(
             admitted: None,
         })?;
     let args = super::agent_launch_args(&preset.env, Some(&preset.trigger));
-    let launch = launches.begin_task(destination.kind, destination.cwd, destination.title, destination.workspace, source_task_id)
-        .map_err(|error| TaskStartError { kind: TaskStartFailure::Start(StartError::Tab(error)), admitted: None })?;
+    let launch = launches.begin_task(destination.kind, destination.cwd, TaskLaunch {
+        title: destination.title.to_owned(),
+        workspace: destination.workspace.to_owned(),
+        task_id: task.id.clone(),
+        options: LaunchOptions {
+            agent: task.agent,
+            task_type: task.task_type,
+            role: preset.role,
+            trigger: task.trigger.clone(),
+            provider_model: preset.trigger.provider_model.clone(),
+            suite: task.env.suite.clone(),
+            zone_id: selection.zone_id.map(str::to_owned),
+            workspace_name: selection.workspace_name,
+            workspace_target: selection.workspace_target,
+            chat_name_rule: selection.chat_name_rule.map(str::to_owned),
+            input: selection.input,
+            retro: selection.retro,
+        },
+    }).map_err(|error| TaskStartError { kind: TaskStartFailure::Start(StartError::Tab(error)), admitted: None })?;
     let failed = |kind| TaskStartError { kind, admitted: launch.admitted_identity() };
     let target = start(herdr, &destination, &args, &launch, connect_bot, progress).await
         .map_err(|error| failed(TaskStartFailure::Start(error)))?;
@@ -78,6 +106,8 @@ impl StartedTask<'_> {
     pub(crate) fn chat_id(&self) -> &str { self.launch.chat_id() }
 
     pub(crate) fn history_saved(&self) -> bool { self.launch.history_saved() }
+
+    pub(crate) fn initial_input(&self) -> &str { self.launch.initial_input().unwrap_or_default() }
 
     pub(crate) async fn submit_retrying<F: Future<Output = ()> + Send>(
         &self, text: &str, progress: impl FnMut(InitialInputProgress<'_>) -> F,

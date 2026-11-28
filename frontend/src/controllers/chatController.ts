@@ -6,7 +6,7 @@
  * 创建请求返回后端拥有的生命周期，页面只轮询同一次创建，不把“请求已发出”或“启动已排队”当成成功。
  */
 
-import type { TaskModel, TaskThinking } from './taskController'
+import type { TaskSelection } from './taskController'
 
 export type ChatCreationStage = 'starting' | 'initializing' | 'submitting' | 'retrying' | 'succeeded' | 'failed'
 export type ChatFailureStage = 'workspace' | 'tab' | 'start' | 'submit'
@@ -177,8 +177,8 @@ function jsonInit(method: string, body: unknown): RequestInit {
 }
 
 /** zone 为稳定 ID；预览与创建结果中的 zone 仍为启动时解析的实际目录。读取预览不创建 Tab 或启动 agent。 */
-export function previewChat(zone: string, taskId: string): Promise<ChatResult<ChatPreview>> {
-  return request('/api/chats/preview', jsonInit('POST', { zone, taskId }), isPreview)
+export function previewChat(input: { zone: string; taskId: string } & Partial<Pick<TaskSelection, 'agent' | 'suite'>>): Promise<ChatResult<ChatPreview>> {
+  return request('/api/chats/preview', jsonInit('POST', input), isPreview)
 }
 
 /** 接受一次创建；响应只表示后端已经接手，后续阶段由 `fetchChatCreation` 观察。 */
@@ -190,11 +190,8 @@ export function createChat(input: {
   chatNameRule?: string
   input: string
   workspaceTarget?: 'default' | 'current'
-  model?: TaskModel
-  thinking?: TaskThinking
-  skill?: string | null
   retro?: NativeRecordSelector
-}): Promise<ChatResult<ChatCreation>> {
+} & Partial<TaskSelection>): Promise<ChatResult<ChatCreation>> {
   return request('/api/chats', jsonInit('POST', input), isCreation)
 }
 

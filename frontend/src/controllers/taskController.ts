@@ -32,6 +32,8 @@ export type Task = {
 /** 新增或编辑时提交的字段（标识由后端维护）。 */
 export type TaskInput = Omit<Task, 'id'>
 
+export type TaskSelection = Pick<TaskInput, 'agent' | 'suite' | 'model' | 'thinking' | 'skill'>
+
 /** 当前元数据选项；`thinking[agent][model]` 是显式级别，`default` 模型对应空数组。 */
 export type TaskOptions = {
   agents: TaskAgent[]

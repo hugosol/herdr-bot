@@ -21,12 +21,16 @@ pub(crate) enum Error {
     Task(crate::tasks::TaskError, &'static str), Zone(crate::zones::ZoneError), Browse(crate::zones::browse::BrowseError), Chief(crate::chief::Error),
     ResumeFailure(serde_json::Value),
 }
-/// Chat 名称预览请求：只指定已登记 zone 与 Task，不携带名称、Workspace 或其他覆盖字段。
+/// Chat 名称预览请求：指定已登记 zone、Task 和本次可选的 agent／Suite。
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct ChatPreviewRequest {
     zone: String,
     task_id: String,
+    #[serde(default, deserialize_with = "present_value")]
+    agent: Option<tasks::Agent>,
+    #[serde(default, deserialize_with = "nullable_override")]
+    suite: Option<Option<String>>,
 }
 
 /// 创建 Chat 的请求：实例标识与预览名称沿用预览结果；input 可为空。
@@ -38,15 +42,19 @@ pub(crate) struct CreateChatRequest {
     chat_id: String,
     #[serde(default)]
     workspace_target: WorkspaceTarget,
-    #[serde(default)]
-    input: String,
+    #[serde(default, deserialize_with = "present_value")]
+    input: Option<String>,
     retro: Option<history::RecordSelector>,
     /// Launch-only overrides; omitted fields retain the saved Task values.
+    #[serde(default, deserialize_with = "present_value")]
+    agent: Option<tasks::Agent>,
+    #[serde(default, deserialize_with = "nullable_override")]
+    suite: Option<Option<String>>,
     #[serde(default)]
     model: Option<String>,
     #[serde(default)]
     thinking: Option<String>,
-    #[serde(default, deserialize_with = "present_skill")]
+    #[serde(default, deserialize_with = "nullable_override")]
     skill: Option<Option<String>>,
     /// 仅用于本次创建的命名规则；省略时使用 Task 规则，不写回 Task。
     #[serde(default)]
@@ -56,9 +64,18 @@ pub(crate) struct CreateChatRequest {
     expected_name: Option<String>,
 }
 
-// Omission inherits the Task; explicit null disables the initial Skill call.
-fn present_skill<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<Option<String>>, D::Error> {
+// Omission inherits the Task; explicit null clears the optional selection.
+fn nullable_override<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<Option<String>>, D::Error> {
     Option::deserialize(deserializer).map(Some)
+}
+
+fn present_value<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(deserializer: D) -> Result<Option<T>, D::Error> {
+    T::deserialize(deserializer).map(Some)
+}
+
+fn apply_environment_overrides(task: &mut Task, agent: Option<tasks::Agent>, suite: Option<Option<String>>) {
+    if let Some(agent) = agent { task.agent = agent; }
+    if let Some(suite) = suite { task.env.suite = suite; }
 }
 
 /// Chat 名称预览的成功响应：本次创建实际会使用的名称与短实例标识。
@@ -77,11 +94,8 @@ pub(crate) struct ChatPreviewResponse {
 
 pub(crate) async fn preview_chat(state: &AppState, input: ChatPreviewRequest) -> Result<ChatPreviewResponse, Error> {
     let zone = chat_zone(state, &input.zone).await?;
-    let task = match state.tasks.get(&input.task_id).await {
-        Ok(task) => task,
-        Err(error) => return Err(Error::Task(error, "")),
-    };
-
+    let mut task = state.tasks.get(&input.task_id).await.map_err(|error| Error::Task(error, ""))?;
+    apply_environment_overrides(&mut task, input.agent, input.suite);
     if let Err(error) = state.tasks.validate_suite(&task) {
         return Err(Error::Task(error, ""));
     }
@@ -124,7 +138,12 @@ pub(crate) async fn create_chat(state: AppState, input: CreateChatRequest) -> Re
             "该 zone 无可用目录名，请选择默认 Workspace。未创建 Herdr Tab、未启动 agent、未提交输入。".to_string(),
         )),
     };
-    let rule = input.chat_name_rule.as_deref().unwrap_or(&task.chat_name);
+    apply_environment_overrides(&mut task, input.agent, input.suite);
+    if let Some(model) = input.model { task.trigger.model = model; }
+    if let Some(thinking) = input.thinking { task.trigger.thinking = thinking; }
+    if let Some(skill) = input.skill { task.trigger.skill = skill; }
+    if let Some(rule) = input.chat_name_rule { task.chat_name = rule; }
+    let rule = &task.chat_name;
     if rule.trim().is_empty() {
         return Err(Error::Invalid(
             "chat-name-rule-required",
@@ -159,19 +178,6 @@ pub(crate) async fn create_chat(state: AppState, input: CreateChatRequest) -> Re
         Ok(catalog) => catalog,
         Err(error) => return Err(Error::Task(error, " 未创建 Herdr Tab、未启动 agent、未提交输入。")),
     };
-    if let Err(error) = catalog.validate_selection(task.agent, &task.trigger.model, &task.trigger.thinking, task.trigger.skill.as_deref()) {
-        return Err(Error::Task(error, " 未创建 Herdr Tab、未启动 agent、未提交输入。"));
-    }
-    if let Some(model) = input.model {
-        task.trigger.model = model;
-    }
-    if let Some(thinking) = input.thinking {
-        task.trigger.thinking = thinking;
-    }
-    if let Some(skill) = input.skill {
-        task.trigger.skill = skill;
-    }
-    // Validate both the saved preset and this launch's explicit overrides.
     let mut preset = match catalog.resolve(&task) {
         Ok(preset) => preset,
         Err(error) => {
@@ -189,10 +195,17 @@ pub(crate) async fn create_chat(state: AppState, input: CreateChatRequest) -> Re
             format!("{message} 未创建 Herdr Tab、未启动 agent、未提交输入。"),
         ));
     }
-    let input_text = match input.retro {
-        Some(selector) => resume::retro_input(&state, &selector, input.input).await?,
+    let retro_input = match &input.retro {
+        Some(selector) => Some(resume::retro_input(&state, selector, input.input.as_deref().unwrap_or_default()).await?),
         None if task.id == "task-retro" => return Err(Error::Invalid("retro-record-required", "请选择一个明确的历史原生会话记录。".into())),
-        None => input.input,
+        None => None,
+    };
+    let selection = CreationSelection {
+        zone_id: input.zone.trim().to_owned(),
+        workspace_target: Some(input.workspace_target),
+        input: input.input,
+        retro_input,
+        retro: input.retro,
     };
     let creation_id = new_creation_id();
     let chief = (task.task_type == tasks::TaskType::Chief).then(|| Arc::clone(&state.chief));
@@ -216,7 +229,7 @@ pub(crate) async fn create_chat(state: AppState, input: CreateChatRequest) -> Re
             task,
             preset,
             scenario,
-            input_text,
+            selection,
             chief.map(|chief|(chief,Arc::clone(&state.sessions))),
             None,
         )
@@ -493,17 +506,14 @@ pub fn agent_launch_args(
     env: &crate::tasks::catalog::ResolvedEnvConfig,
     trigger: Option<&crate::tasks::catalog::ResolvedTriggerConfig>,
 ) -> Vec<String> {
+    agent_args(env, trigger.and_then(|trigger| trigger.provider_model.as_deref()),
+        trigger.and_then(|trigger| trigger.thinking.as_deref()))
+}
+
+fn agent_args(env: &tasks::catalog::ResolvedEnvConfig, model: Option<&str>, thinking: Option<&str>) -> Vec<String> {
     let mut args = Vec::new();
-    if let Some(trigger) = trigger {
-        if let Some(model) = &trigger.provider_model {
-            args.push("--model".to_string());
-            args.push(model.clone());
-        }
-        if let Some(thinking) = &trigger.thinking {
-            args.push("--thinking".to_string());
-            args.push(thinking.clone());
-        }
-    }
+    if let Some(model) = model { args.extend(["--model".to_owned(), model.to_owned()]); }
+    if let Some(thinking) = thinking { args.extend(["--thinking".to_owned(), thinking.to_owned()]); }
     args.push("--no-extensions".to_string());
     args.extend(env.suite_args.iter().cloned());
     for extension in &env.extensions {
@@ -520,6 +530,14 @@ pub fn agent_launch_args(
     args
 }
 
+pub(crate) struct CreationSelection {
+    pub(crate) zone_id: String,
+    pub(crate) workspace_target: Option<WorkspaceTarget>,
+    pub(crate) input: Option<String>,
+    pub(crate) retro_input: Option<String>,
+    pub(crate) retro: Option<history::RecordSelector>,
+}
+
 /// 执行一次已接受的创建；调用方已经固定了 Task 与 zone 的当时取值。
 ///
 /// 两种宿主都要求本次目标与原生会话的 ready 上报；仅宿主的启动回执不能授权输入。
@@ -532,7 +550,7 @@ pub(crate) async fn run_creation(
     task: Task,
     preset: crate::tasks::catalog::ResolvedPreset,
     scenario: placement::Scenario<'_>,
-    input: String,
+    selection: CreationSelection,
     chief: Option<(Arc<crate::chief::Authority>, Arc<crate::sessions::SessionsState>)>,
     delegation: Option<crate::chief_delegation::Launch>,
 ) {
@@ -574,7 +592,7 @@ pub(crate) async fn run_creation(
         let mut view = job.lock().await;
         view.workspace = Some(WorkspacePlacement {
             id: workspace.id.clone(),
-            label: workspace.label,
+            label: workspace.label.clone(),
             kind: if herdr.is_app() { WorkspaceKind::Space } else { WorkspaceKind::Workspace },
             degradation: degradation.map(|item| WorkspaceDegradation {
                 reason: item.reason,
@@ -583,7 +601,7 @@ pub(crate) async fn run_creation(
         });
         view.name.clone()
     };
-    use startup::{Destination, Progress, StartError, TaskStartFailure};
+    use startup::{Destination, LaunchSelection, Progress, StartError, TaskStartFailure};
     let kind = task.agent.label();
     let progress = |event: Progress<'_>| {
         let tab = match event {
@@ -602,8 +620,13 @@ pub(crate) async fn run_creation(
             }
         }
     };
+    let CreationSelection { zone_id, workspace_target, input, retro_input, retro } = selection;
+    let launch_selection = LaunchSelection {
+        zone_id: Some(&zone_id), workspace_name: workspace.label, workspace_target,
+        chat_name_rule: Some(&task.chat_name), input, retro,
+    };
     let started = match startup::start_task(&herdr, &launches,
-        Destination { workspace: &workspace.id, cwd: Some(zone), title: &name, kind }, &preset, &task.id, progress).await
+        Destination { workspace: &workspace.id, cwd: Some(zone), title: &name, kind }, &preset, &task, launch_selection, progress).await
     {
         Ok(started) => started,
         Err(error) => {
@@ -661,10 +684,11 @@ pub(crate) async fn run_creation(
         delegation.prompt.as_str()
     } else {
         let skill = preset.trigger.native_skill.as_deref();
+        let input = retro_input.as_deref().unwrap_or_else(|| started.initial_input());
         let message = if chief.is_some() {
-            prompts.chief(&task.trigger.prompt, skill, &input)
+            prompts.chief(&task.trigger.prompt, skill, input)
         } else {
-            prompts.task(&task.trigger.prompt, skill, &input)
+            prompts.task(&task.trigger.prompt, skill, input)
         };
         composed = match message {
             Ok(text) => text,

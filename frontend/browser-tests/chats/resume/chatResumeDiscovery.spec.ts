@@ -26,7 +26,8 @@ const preset = (agent: string) => ({ name: 'Same name', chatName: 'Same name', a
 // This checks submitted discovery policy, NOT real native extension loading.
 for (const agent of ['pi', 'omp'] as const) {
   for (const scenario of ['legacy', 'external', 'deleted']) {
-    test(`${agent} ${scenario} displays native discovery reason without binding a decoy Task`, async ({ page }) => {
+    const behavior = scenario === 'deleted' ? 'restores saved launch options' : 'displays native discovery reason'
+    test(`${agent} ${scenario} ${behavior} without binding a decoy Task`, async ({ page }) => {
       server = await startServer({ herdr: {} })
       const root = path.dirname(server.configPath)
       const id = `${agent}-independent-discovery-001`
@@ -39,7 +40,10 @@ for (const agent of ['pi', 'omp'] as const) {
       if (scenario === 'legacy') {
         fs.writeFileSync(historyFile, JSON.stringify([historyChat({ sessionId: id, sessionName: name, agentType: agent, cwd: root, sessionFile: file, firstRecordedAt: 123 }, { originalWorkspaceId: 'w-target' })]))
       } else if (scenario === 'external') {
-        await post('/api/sessions/events', { sessionId: id, kind: 'register', data: { sessionName: name, agentType: agent, cwd: root, sessionFile: file, originalWorkspaceId: 'w-target', sourceTaskId: source } })
+        const data = { sessionName: name, agentType: agent, cwd: root, sessionFile: file, originalWorkspaceId: 'w-target' }
+        const rejected = await fetch(`${server.baseURL}/api/sessions/events`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sessionId: id, kind: 'register', data: { ...data, sourceTaskId: source } }) })
+        expect(rejected.status).toBe(400)
+        await post('/api/sessions/events', { sessionId: id, kind: 'register', data })
       } else {
         const zone = (await post('/api/zones', { id: 'test/zone', path: root })).zones[0].id
         const preview = await post('/api/chats/preview', { zone, taskId: source })
@@ -57,13 +61,22 @@ for (const agent of ['pi', 'omp'] as const) {
       expect(response.status()).toBe(200)
       const result = await response.json()
       expect(result.outcome).toBe('restored')
-      expect(result.degradations).toHaveLength(1)
-      expect(result.degradations[0]).toEqual({ element: 'extensions', reason: expect.stringContaining(scenario === 'deleted' ? '已删除' : '缺少来源 Task'), strategy: expect.stringContaining('仅显式加载必需的 connect-bot') })
-      await expect(row.getByRole('status')).toContainText(result.degradations[0].reason)
-      await expect(row.getByRole('status')).toContainText('仅显式加载必需的 connect-bot')
-      await expect(row.getByRole('status')).toContainText('不回放来源 Task 的其他扩展或 Suite 资源')
+      const status = row.getByRole('status')
+      const connect = path.join(root, 'extensions', `${agent}-connect-bot.ts`)
+      const args: string[] = []
+      if (scenario === 'deleted') {
+        args.push('--no-extensions')
+        expect(result.degradations ?? []).toEqual([])
+        await expect(status).toContainText('已确认恢复同一')
+        if (agent === 'pi') args.push('--extension', 'builtin:mcp', '--extension', 'builtin:tool-search', '--extension', 'builtin:codemode')
+        const fixed = [`${agent}-herdr-agent-state`, `${agent}-model-cost`, ...(agent === 'pi' ? ['pi-suite'] : [])]
+        for (const id of fixed) args.push('--extension', path.join(root, 'extensions', `${id}.ts`))
+      } else {
+        expect(result.degradations).toEqual([expect.objectContaining({ element: 'extensions', reason: expect.stringContaining('缺少来源 Task') })])
+        await expect(status).toContainText(result.degradations[0].reason)
+      }
       const calls = server.herdrCalls().slice(offset)
-      expect(calls.find(call => call.kind === 'agent_start')!.args).toEqual(['--no-extensions', '--extension', path.join(root, 'extensions', `${agent}-connect-bot.ts`), agent === 'pi' ? '--session' : '--resume', file])
+      expect(calls.find(call => call.kind === 'agent_start')!.args).toEqual([...args, '--extension', connect, agent === 'pi' ? '--session' : '--resume', file])
       expect(calls.some(call => ['agent_prompt', 'agent_input'].includes(String(call.kind)))).toBe(false)
       expect(fs.readFileSync(historyFile)).toEqual(before)
       expect(fs.readFileSync(file)).toEqual(nativeBefore)
