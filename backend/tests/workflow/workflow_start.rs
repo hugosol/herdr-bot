@@ -93,7 +93,7 @@ async fn fixture_with_host(agent: &str, app: bool) -> (TempDir, HerdrFixture, he
     config.scheduler.run_directory = data.path().join("nondefault-runs");
     config.scheduler.run_instructions = data.path().join("runtime-instructions.md");
     fs::copy(
-        fixtures.parent().unwrap().join("docs/workflow-runtime.md"),
+        fixtures.parent().unwrap().join("meta-data/docs/workflow-runtime.md"),
         &config.scheduler.run_instructions,
     )
     .unwrap();

@@ -77,7 +77,7 @@ impl Scenario {
         config.scheduler.bot_directory = data.path().join("bots");
         config.scheduler.run_directory = data.path().join("runs");
         config.scheduler.collect_wait_seconds = herdr_bot::config::CollectWaitSeconds::new(seconds).unwrap();
-        config.scheduler.run_instructions = std::path::absolute(fixtures.parent().unwrap().join("docs/workflow-runtime.md")).unwrap();
+        config.scheduler.run_instructions = std::path::absolute(fixtures.parent().unwrap().join("meta-data/docs/workflow-runtime.md")).unwrap();
         config.herdr.executable = herdr.executable().to_owned();
         herdr.set_workspaces(json!([{"workspace_id":"w-manager","label":data.path().file_name().unwrap().to_str().unwrap()}]));
         herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"manager-05"},"native_cwd":data.path()}));

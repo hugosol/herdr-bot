@@ -7,7 +7,9 @@ import { fileURLToPath } from 'node:url';
 const root = path.resolve(process.argv[2] ?? fileURLToPath(new URL('../', import.meta.url)));
 const entries = ['README.md', 'docs/workflow-contract.md', 'docs/workflow-runtime.md',
   'docs/workflow-fan-in-acceptance.md', 'docs/scheduler.md', 'docs/usage.md',
-  'docs/example/README.md', 'GLOSSARY.md'];
+  'docs/example/README.md', 'docs/business-materials.md', 'GLOSSARY.md',
+  'meta-data/docs/usage.md', 'meta-data/docs/scheduler.md', 'meta-data/docs/workflow-runtime.md',
+  'meta-data/docs/business-materials.md', 'meta-data/docs/prompt-information-ownership.md'];
 const visited = new Set();
 const errors = [];
 let links = 0;

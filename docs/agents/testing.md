@@ -265,7 +265,7 @@ P57 用 `--test chief_delegation cutover_cleanup::cutover_rebuilds_current_chief
 
 ## 脚本表示验证
 
-`python -m pip install -r scripts/requirements-contracts.txt` 安装单独的 Schema 验证依赖后，`python scripts/test-script-contracts.py` 从公开文件 seam 消费 `docs/contracts/script-bots.schema.json` 和独立 JSONL 字面实例。离线检查类型、必填、互斥、相对 TS 路径、完整配置形状、无 Chat 来源与失败效果表达；不启动宿主／服务、不写业务配置，不以源码快照验证接线。跨材料身份／revision／正文确认及真实保存仍是业务实现的公开 HTTP／文件验收，不能由 Schema 通过推断。
+`python -m pip install -r scripts/requirements-contracts.txt` 安装单独的 Schema 验证依赖后，`python scripts/test-script-contracts.py` 从公开文件 seam 消费 `meta-data/docs/contracts/script-bots.schema.json` 和独立 JSONL 字面实例。离线检查类型、必填、互斥、相对 TS 路径、完整配置形状、无 Chat 来源与失败效果表达；不启动宿主／服务、不写业务配置，不以源码快照验证接线。跨材料身份／revision／正文确认及真实保存仍是业务实现的公开 HTTP／文件验收，不能由 Schema 通过推断。
 
 ## TypeScript 空白创建公开 HTTP／文件回归
 
@@ -285,7 +285,7 @@ cargo test --manifest-path backend/Cargo.toml --test workflow_dispatch rust_crea
 
 ## TypeScript 四字段合并保存公开 HTTP／文件回归
 
-`cargo test --manifest-path backend/Cargo.toml --test workflow_dispatch rust_save_ -- --nocapture` 执行真实 Bun 保存。比较实际文件、完整 Bot／目标及新 revision。用独立原文验证 CRLF、LF、空行、tab 和首尾空格；下游只从声明的 ID 读取，handoff 不带正文。并发修改、过期 revision 或错误绑定应拒绝。已保存但材料失败时保留部分效果，不回滚或刷新 baseline。具体输入和授权见[共同业务材料契约](../business-materials.md)。
+`cargo test --manifest-path backend/Cargo.toml --test workflow_dispatch rust_save_ -- --nocapture` 执行真实 Bun 保存。比较实际文件、完整 Bot／目标及新 revision。用独立原文验证 CRLF、LF、空行、tab 和首尾空格；下游只从声明的 ID 读取，handoff 不带正文。并发修改、过期 revision 或错误绑定应拒绝。已保存但材料失败时保留部分效果，不回滚或刷新 baseline。具体输入和授权见[共同业务材料契约](../../meta-data/docs/business-materials.md)。
 
 ## 创建map 发布回归
 
@@ -297,7 +297,7 @@ cargo test --manifest-path backend/Cargo.toml --test workflow_dispatch rust_crea
 
 ## 发布成果批准职责与 V1／V2 独立性（P17／P31／P34／P35／P38）
 
-`cargo test --manifest-path backend/Cargo.toml --test workflow_dispatch create_migration:: -- --nocapture` 比较发布 Map 实际配置与独立的批准模式和结束节点预期。按 [运行时批准协议](../workflow-runtime.md#角色责任与批准动作矩阵) 判断职责，不能从旧报告开关机械推导批准模式。
+`cargo test --manifest-path backend/Cargo.toml --test workflow_dispatch create_migration:: -- --nocapture` 比较发布 Map 实际配置与独立的批准模式和结束节点预期。按 [运行时批准协议](../../meta-data/docs/workflow-runtime.md#角色责任与批准动作矩阵) 判断职责，不能从旧报告开关机械推导批准模式。
 
 按 [当前 V2 材料契约](../../meta-data/workflow-maps/create-bot-v2/materials.md)核对独立的命名 `request`、本次要求（runInput）、W1 的 `bot_requirements`、W2 对同一 `request` 的绑定和 `created_bot` 身份交付；对照实际文件与服务读回对象，不要求旧批准材料或配置副本。成功报告本身不能批准或完成节点。保留显式批准、complete／finish 的独立证据，并确认 V1 Run 和 request 不变。受控宿主与 HTTP 的人工来源不证明原生 Yes 或真实模型遵从。
 
@@ -519,7 +519,7 @@ P15 的四种输入均先取得真实匹配复用建议，再分别仅否决、�
 
 ## Chief 持久接收与人工恢复回归
 
-`cargo test --manifest-path backend/Cargo.toml --test chief_delegation receipts:: -- --nocapture` 检查并发仅一次处理授权、重启保留接收、丢响应不重播、显式查看和人工重发保留原 ID／正文。先读回已提交的 receipt 才能把断线当作回执丢失。Resume 不重放输入或创建新委派。详见[持久接收、人工重发与查看](../usage.md#持久接收人工重发与查看)。两组后端回归使用受控 CLI，不替代下文真实模型和原生确认。
+`cargo test --manifest-path backend/Cargo.toml --test chief_delegation receipts:: -- --nocapture` 检查并发仅一次处理授权、重启保留接收、丢响应不重播、显式查看和人工重发保留原 ID／正文。先读回已提交的 receipt 才能把断线当作回执丢失。Resume 不重放输入或创建新委派。详见[持久接收、人工重发与查看](../../meta-data/docs/usage.md#持久接收人工重发与查看)。两组后端回归使用受控 CLI，不替代下文真实模型和原生确认。
 
 ## Chief 双宿主报告专项
 
@@ -587,7 +587,7 @@ CLI 安全与故障代理定向回归：`CHIEF_RECOVERY_TOOLKIT="$TOOLKIT_WT" py
 
 ## Suite 配置与 Task API 格式
 
-按 [Task 选择与引用保护](../usage.md#task-单-suite-选择与引用保护) 和 [单宿主 Suite 决策](../adr/0020-single-harness-suite-types.md) 准备夹具。每份 Suite 只属于一个 `harness`；跨宿主对照用两份 Suite，且不可把 Task 的旧 `extensions` 当作有效配置。定义接受不证明原生资源已加载。浏览器的 Pi 启动／恢复参数检查单独保留 `builtin:mcp`、`builtin:tool-search`、适用的 `builtin:codemode` 和固定 `pi-suite` 的预期，不把内建扩展误当作缺失的文件入口。测试不授权迁移用户部署数据。
+按 [Task 选择与引用保护](../../meta-data/docs/usage.md#task-单-suite-选择与引用保护) 和 [单宿主 Suite 决策](../adr/0020-single-harness-suite-types.md) 准备夹具。每份 Suite 只属于一个 `harness`；跨宿主对照用两份 Suite，且不可把 Task 的旧 `extensions` 当作有效配置。定义接受不证明原生资源已加载。浏览器的 Pi 启动／恢复参数检查单独保留 `builtin:mcp`、`builtin:tool-search`、适用的 `builtin:codemode` 和固定 `pi-suite` 的预期，不把内建扩展误当作缺失的文件入口。测试不授权迁移用户部署数据。
 
 ## 首批 Suite 原生发现与实现命令
 

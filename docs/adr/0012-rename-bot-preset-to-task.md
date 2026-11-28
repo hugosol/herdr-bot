@@ -5,7 +5,7 @@
 
 将用于发起 Chat 的可复用预设由 **Bot** 全量更名为 **Task**，以 Task 作为该概念的唯一现行名称。本决策取代 [ADR 0011](0011-bot-chat-terminology.md) 中的预设命名及对应契约名称，不改变其概念定义、Chat 含义或任何执行规则：同一个 Task 可以多次发起 Chat；恢复历史 Chat 不重新执行发起配置，需要新进程时仍读取来源 Task 的最新环境配置。Task 不是一次执行，也不引入任务生命周期或配置快照。
 
-> 后续 [ADR 0013](0013-rename-node-template-to-bot.md) 将下文的 `node_template` 更名为 Bot。当前存储路径见[定义数据与运行数据](../usage.md#定义数据与运行数据)。
+> 后续 [ADR 0013](0013-rename-node-template-to-bot.md) 将下文的 `node_template` 更名为 Bot。当前存储路径见[定义数据与运行数据](../../meta-data/docs/usage.md#定义数据与运行数据)。
 
 ## 切换边界
 

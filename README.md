@@ -12,7 +12,7 @@ Windows 上的 agent 对话主界面，本机浏览器与局域网设备访问�
 
 ## 构建与运行
 
-构建需要支持 Rust 2024 edition 的工具链、Node.js（含 npm）及 [前端 `packageManager` 指定的 Bun 1.4.4](frontend/package.json)。项目没有声明经验证的最低 Rust 或 Node.js 版本。发起 Chat 另需已运行的 Herdr 和已安装的目标 agent。运行[动态 TypeScript 脚本](docs/usage.md#动态-typescript-脚本)要求后端的 `PATH` 中有 Bun，服务不会打包或安装它。
+构建需要支持 Rust 2024 edition 的工具链、Node.js（含 npm）及 [前端 `packageManager` 指定的 Bun 1.4.4](frontend/package.json)。项目没有声明经验证的最低 Rust 或 Node.js 版本。发起 Chat 另需已运行的 Herdr 和已安装的目标 agent。运行[动态 TypeScript 脚本](meta-data/docs/usage.md#动态-typescript-脚本)要求后端的 `PATH` 中有 Bun，服务不会打包或安装它。
 
 在仓库根构建：
 
@@ -24,9 +24,9 @@ cargo build --release --manifest-path backend\Cargo.toml
 
 每个 worktree 单独执行冻结安装。Bun 共享依赖缓存，不共享构建产物；如设置 `BUN_INSTALL_CACHE_DIR`，各 worktree 使用同一目录。清空共享缓存会使引用它的安装失效。更新依赖用 Bun，并提交 `frontend/package.json` 与 `frontend/bun.lock`；测试用 npm 脚本，保留网络护栏。
 
-首次运行前，将 [`paths.example.toml`](paths.example.toml) 复制为仓库根的 `paths.local.toml`，按本机调整根目录，不覆盖已有配置。服务不会回退到样例文件。检查 [`herdr-bot.toml`](herdr-bot.toml) 的监听地址及 [Herdr 宿主与默认容器](docs/usage.md#选择-herdr-宿主)。使用提示词标签时，配置[本机提示词词典](docs/usage.md#本机提示词词典)。
+首次运行前，将 [`paths.example.toml`](paths.example.toml) 复制为仓库根的 `paths.local.toml`，按本机调整根目录，不覆盖已有配置。服务不会回退到样例文件。检查 [`herdr-bot.toml`](herdr-bot.toml) 的监听地址及 [Herdr 宿主与默认容器](docs/usage.md#选择-herdr-宿主)。使用提示词标签时，配置[本机提示词词典](meta-data/docs/usage.md#本机提示词词典)。
 
-已有部署先读[从旧定义布局升级](docs/usage.md#从旧定义布局升级)，并分清[定义数据与运行数据](docs/usage.md#定义数据与运行数据)的存放位置。修改[本机根目录或服务路径](docs/usage.md#本机根目录与解析规则)后重启。
+已有部署先读[从旧定义布局升级](docs/usage.md#从旧定义布局升级)，并分清[定义数据与运行数据](meta-data/docs/usage.md#定义数据与运行数据)的存放位置。修改[本机根目录或服务路径](meta-data/docs/usage.md#本机根目录与解析规则)后重启。
 
 从仓库根的控制台启动，让固定操作脚本继承控制台：
 
@@ -45,12 +45,16 @@ connect-bot 会话写入另有限制：只接受同机来源，见 [ADR 0004](do
 
 ## 文档
 
-- [使用说明](docs/usage.md)：页面导航、server 操作、Task 配置与历史 Chat 恢复。
-- [scheduler 使用与参考](docs/scheduler.md)：目录配置、定义管理、JSON 格式、接口和问题排查。
+跨流程共享的执行资料位于 `meta-data/docs/`；流程专属材料位于 `meta-data/workflow-maps/<map>/`。开发、部署与验收资料保留在 `docs/`，通过链接引用同一份运行契约。
+
+- [使用与部署说明](docs/usage.md)：页面导航、server 操作、本机部署与历史迁移。
+- [Task、Suite 与 Chat 参考](meta-data/docs/usage.md)：执行配置、公开接口、委派与会话恢复。
+- [提示词信息归属与 DRY](meta-data/docs/prompt-information-ownership.md)和[共同业务材料契约](meta-data/docs/business-materials.md)：跨流程共享的执行规范。
+- [scheduler 使用与参考](meta-data/docs/scheduler.md)：目录配置、定义管理、JSON 格式、接口和问题排查；[页面与开发参考](docs/scheduler.md)保留界面、迁移与验证说明。
 - [Map Run 长期需求与契约](docs/workflow-contract.md)：职责、全部承诺、状态规则、接口/记录索引、重要取舍、排除项与 Agent/人工验收边界；无需临时设计材料。
 - [scheduler 样例与体验指引](docs/example/README.md)：可复制样例、隔离运行与人工验收。
-- [workflow 运行与故障处理](docs/workflow-runtime.md#故障处理速查先看现场再向管理者表达意图)：查看失败、Resume、核实/修复与向管理者表达恢复、重试或人工交接意图。
-- [领域术语](GLOSSARY.md)与[架构决策](docs/adr/)。
+- [workflow 运行与故障处理](meta-data/docs/workflow-runtime.md#故障处理速查先看现场再向管理者表达意图)：查看失败、Resume、核实/修复与向管理者表达恢复、重试或人工交接意图。
+- [领域术语](GLOSSARY.md)与[架构决策](docs/adr)。
 - [测试指引](docs/agents/testing.md)：验证入口、夹具隔离与手动网络验收。
 
 ## 源码归属

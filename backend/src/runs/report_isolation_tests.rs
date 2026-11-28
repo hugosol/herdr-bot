@@ -41,7 +41,7 @@ impl Fixture {
         config.scheduler.bot_directory = data.path().join("bots");
         config.scheduler.run_directory = data.path().join("runs");
         common::install_bot_scripts(&config.scheduler.bot_directory);
-        config.scheduler.run_instructions = std::path::absolute(fixtures.parent().unwrap().join("docs/workflow-runtime.md")).unwrap();
+        config.scheduler.run_instructions = std::path::absolute(fixtures.parent().unwrap().join("meta-data/docs/workflow-runtime.md")).unwrap();
         config.herdr.executable = herdr.executable().to_owned();
         for dir in [&config.scheduler.map_directory, &config.scheduler.bot_directory] { fs::create_dir_all(dir).unwrap(); }
         herdr.set_workspaces(json!([{"workspace_id":"isolation-workspace","label":data.path().file_name().unwrap().to_str().unwrap()}]));

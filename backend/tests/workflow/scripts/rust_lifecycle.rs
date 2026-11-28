@@ -107,7 +107,7 @@ impl Lifecycle {
             "tasks":{"storage_file":root.path().join("tasks.json"),"metadata_file":root.path().join("options.toml")},
             "zones":{"registry_file":root.path().join("zones.json")},
             "sessions":{"history_file":root.path().join("history.json"),"online_timeout_seconds":120},
-            "scheduler":{"map_directory":root.path().join("maps"),"bot_directory":root.path().join("bots"),"run_directory":root.path().join("runs"),"run_instructions":repo.join("docs/workflow-runtime.md")}
+            "scheduler":{"map_directory":root.path().join("maps"),"bot_directory":root.path().join("bots"),"run_directory":root.path().join("runs"),"run_instructions":repo.join("meta-data/docs/workflow-runtime.md")}
         });
         fs::write(root.path().join("panel.toml"), toml::to_string(&config).unwrap()).unwrap();
         fs::write(root.path().join("fixed.ts"), "export default function () {}\n").unwrap();

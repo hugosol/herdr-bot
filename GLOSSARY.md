@@ -21,15 +21,15 @@ Task 的用途分类，区分普通用途、流程管理者和需求分流者（
 _Avoid_: agent 类型, Run 角色绑定, Chat 类型
 
 **chief（需求分流者）**:
-面向用户澄清需求、选择可复用 Bot、经用户确认委派并呈现结果的 Task 用途，不承担 Run 管理或业务执行。创建能力的授权不等于执行原始需求的授权。见[使用说明](docs/usage.md#chief-bot-入口)。
+面向用户澄清需求、选择可复用 Bot、经用户确认委派并呈现结果的 Task 用途，不承担 Run 管理或业务执行。创建能力的授权不等于执行原始需求的授权。见[使用说明](meta-data/docs/usage.md#chief-bot-入口)。
 _Avoid_: manager, Bot 能力定义, 业务执行者
 
 **当前 chief**:
-同一后端服务当前唯一认可的 chief Chat，具有委派与接收报告职责。该身份不由进程是否存活、窗口位置或是否为原委派者决定。见[当前 chief 的后端权威](docs/usage.md#当前-chief-的后端权威)。
+同一后端服务当前唯一认可的 chief Chat，具有委派与接收报告职责。该身份不由进程是否存活、窗口位置或是否为原委派者决定。见[当前 chief 的后端权威](meta-data/docs/usage.md#当前-chief-的后端权威)。
 _Avoid_: 唯一存活进程, 最近打开的 chief 窗口
 
 **chief 报告**:
-chief 委派的独立 Chat 或 Map 管理者向当前 chief 提交的结果说明，与节点向管理者提交的报告不同。报告独立于接收会话保存，保存不等于通知成功，未送达也不会自动重投。见[报告保存与通知](docs/usage.md#chief-报告保存与通知)。
+chief 委派的独立 Chat 或 Map 管理者向当前 chief 提交的结果说明，与节点向管理者提交的报告不同。报告独立于接收会话保存，保存不等于通知成功，未送达也不会自动重投。见[报告保存与通知](meta-data/docs/usage.md#chief-报告保存与通知)。
 _Avoid_: 节点报告, chief 对话上下文
 
 **chief 报告接收确认**:
@@ -41,7 +41,7 @@ Chat 在某次 Run 中承担普通工作 node 的执行身份，由该次 workfl
 _Avoid_: node 类型 Task, 节点专用 Task
 
 **trigger config（发起配置）**:
-Task 中仅在发起 Chat 时应用的初始设置与动作，包括初始消息、初始 Skill 调用、模型与思考级别；它不是恢复对话时重新执行的指示。
+Task 中为发起 Chat 提供的初始设置与动作，包括初始消息、初始 Skill 调用、模型与思考级别；恢复可重新应用已记录的模型与思考级别，但不重放初始消息或 Skill 调用。
 _Avoid_: env config, 自动触发规则, 事件触发器
 
 **初始 Skill 调用**:
@@ -49,7 +49,7 @@ _Avoid_: env config, 自动触发规则, 事件触发器
 _Avoid_: 加载型 Skill, Suite 技能来源, 固定 Skill
 
 **env config（会话环境配置）**:
-Task 中定义对话所需环境资源的配置，与仅在发起时执行的动作不同；发起 Chat 与需要新进程的会话恢复使用它，恢复所指的是来源 Task 的最新环境而非历史版本。它不表示操作系统环境变量或历史环境快照。
+对话所需环境资源的选择，与初始消息及 Skill 调用不同；Task 提供默认选择，Chat 的发起选项记录实际选择，资源内容仍使用当前定义。它不表示操作系统环境变量或资源内容快照。
 _Avoid_: trigger config, 环境变量配置, 静态快照
 
 **Chat（对话）**:
@@ -57,12 +57,20 @@ _Avoid_: trigger config, 环境变量配置, 静态快照
 _Avoid_: Task, 单个原生会话, 会话登记, Herdr Tab, 进程
 
 **发起 Chat**:
-在所选 zone 应用 Task 的 trigger config 与 env config，启动 agent；有初始指示时才提交。它不等于强制新建原生对话，也不同于恢复指定历史 Chat。
+在所选 zone 应用本次选定的 trigger config 与 env config，启动 agent；Task 提供默认值，手动发起可覆盖，有初始指示时才提交。它不等于强制新建原生对话，也不同于恢复指定历史 Chat。
 _Avoid_: 创建 Task, 强制新建原生会话
 
 **来源 Task**:
-明确用于发起某个 Chat 的 Task，是该 Chat 恢复时选择最新会话环境的来源；不是按名称、目录或当前选择推测的 Task，也不是历史配置快照。
+明确用于发起某个 Chat 的 Task，是本次选项的默认来源；只有未记录发起选项的旧 Chat 才在恢复时读取它的当前配置。它不是按名称、目录或当前选择推测的 Task，也不是历史配置快照。
 _Avoid_: 当前选中 Task, Task 快照, 推测来源
+
+**Chat 发起选项**:
+某个 Chat 发起时实际采用的配置值，包括 agent、Suite 选择、模型与思考级别及初始设置；它属于 Chat，不随来源 Task 修改，也不冻结 Suite 的资源内容。保存初始动作不表示恢复时再次执行。
+_Avoid_: Task 快照, Suite 内容快照, 原生会话配置
+
+**Chat 初始输入**:
+用户在发起 Chat 的输入框中提交的原文，独立于 Task 固定指示及系统拼接的上下文；保存它不表示恢复时重发，也不等于完整的首条 agent 输入。
+_Avoid_: 最终提示词, Task prompt, 对话正文
 
 **Task 选项目录**:
 定义 Task 可选项及其适用关系的共享清单，不是某个具体 Task。
@@ -173,7 +181,7 @@ _Avoid_: 运行数据, 仅手工维护的数据
 _Avoid_: Task 类型, Map 下属对象, 嵌套目录
 
 **自举分组**:
-`meta-map`、`meta-bot` 与 `meta-task` 是自举能力定义在对应对象类型下的分组，不是独占引用、自动更新的依赖集合或发布包。归类范围见[Task、Bot 与 Map 分组](docs/usage.md#taskbot-与-map-分组)。
+`meta-map`、`meta-bot` 与 `meta-task` 是自举能力定义在对应对象类型下的分组，不是独占引用、自动更新的依赖集合或发布包。归类范围见[Task、Bot 与 Map 分组](meta-data/docs/usage.md#taskbot-与-map-分组)。
 _Avoid_: 运行实例, 自动依赖集合, 已验证的完整发布包
 
 **bot 入口**:
@@ -193,11 +201,11 @@ _Avoid_: 运行实例, Chat, 执行路由
 _Avoid_: 执行实例, Task, 运行中的任务
 
 **结束节点（end node）**:
-Map 显式标记、由普通 Task 发起 Chat 并交给用户继续的唯一末端 node。它标志的是流程交给用户，不是最终业务完成；结束条件见[使用说明](docs/usage.md#结束节点交给用户继续)。
+Map 显式标记、由普通 Task 发起 Chat 并交给用户继续的唯一末端 node。它标志的是流程交给用户，不是最终业务完成；结束条件见[使用说明](meta-data/docs/usage.md#结束节点交给用户继续)。
 _Avoid_: 自动完成节点, 最后发起的节点, 已完成节点
 
 **动态 zone**:
-Map 中不预设 zone ID 的执行位置约定，每次执行由管理者明确指定，或从该节点声明的输入材料取得。选址来源属于工作定义，实际执行位置属于运行事实。派发规则见[运行说明](docs/workflow-runtime.md)。
+Map 中不预设 zone ID 的执行位置约定，每次执行由管理者明确指定，或从该节点声明的输入材料取得。选址来源属于工作定义，实际执行位置属于运行事实。派发规则见[运行说明](meta-data/docs/workflow-runtime.md)。
 _Avoid_: 默认 zone, 自动创建 zone, 目录路径, Map 配置覆盖
 
 **Bot**:

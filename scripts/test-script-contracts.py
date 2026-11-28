@@ -10,7 +10,7 @@ import unittest
 
 from jsonschema import Draft202012Validator
 
-ROOT = Path(__file__).resolve().parents[1] / "docs" / "contracts"
+ROOT = Path(__file__).resolve().parents[1] / "meta-data" / "docs" / "contracts"
 
 
 class ScriptContracts(unittest.TestCase):

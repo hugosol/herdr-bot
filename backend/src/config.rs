@@ -123,7 +123,7 @@ impl Default for SchedulerConfig {
             map_directory: PathBuf::from("meta-data/workflow-maps"),
             bot_directory: PathBuf::from("meta-data/bots"),
             run_directory: PathBuf::from(".data/workflow-runs"),
-            run_instructions: PathBuf::from("docs/workflow-runtime.md"),
+            run_instructions: PathBuf::from("meta-data/docs/workflow-runtime.md"),
             collect_wait_seconds: CollectWaitSeconds(90 * 60),
             workflow_poll_interval_seconds: std::num::NonZeroU32::new(5).unwrap(),
         }
