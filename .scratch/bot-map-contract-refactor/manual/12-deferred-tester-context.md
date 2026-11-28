@@ -6,7 +6,7 @@
 
 **Blocked by:** 08 落地创建map资产、唯一资料与选择性迁移交接; 11 手动：两仓工具协议与角色接入联调
 
-**Status:** ready-for-human
+**Status:** in-progress
 
 **执行方式：** 延期至 tester 专项，不纳入本轮 TDD 执行队列；仅手动选择执行。
 
@@ -40,3 +40,42 @@
 [逐 promise 覆盖分区](../tickets.md#coverage-partition)中标为 12 的每个 case 由本票负责编写、维护和取证；不同证据层级不能互相补格。若一个 case 同时证明多个 promise，引用同一份证据，不复制测试。依赖票提供能力，不自动承担本票的验收 case。
 
 本票的 Delivers 仅指所负责 coverage；有延期 tester、人工或操作核验的 promise 不能因本票完成就宣告整体通过。发现批准 seam/promise 不成立先修订契约，不通过缩小本票或弱化断言消除失败。
+
+## Comments
+
+### 2026-11-28 专项开发与校验
+
+用户已手动证明 ticket 11 的两仓接通并修复失效 case，本轮接受该前置事实，不重复执行 ticket 11。Tester 专项分支为 `ticket/12-deferred-tester-context`。
+
+已实现四字段 Bot HTTP case，以及独立 Task、直接 Map 管理者、普通/结束节点与创建map三个发布 Task/节点的首次上下文场景，更新既有功能地图。最新 `created_map` 修订优先于旧摘要。
+
+定向设施自测 9 项通过；真实 HTTP 两格通过，含 33 次拒绝后持久不变检查。最终原生 12 格中独立 Task 四配对通过，其余 8 格失败：7 格发现实际工具 schema 丢失类型/文件条目约束，Pi/TUI 的 Map 格另有实际 `agent_pane_busy` 启动失败。所有格清理无误，保留原始失败、实际部分效果、原生回执和来源身份，不补成通过。保持 `in-progress`，未提交或合并。
+
+P59 本轮结果见 tester [README](E:/Developer/myhub/herdr-bot-tester/README.md#ticket-12-首次上下文专项)，分类证据为 `C:/Users/hugos/AppData/Local/Temp/t12-wvb7wgzx/ticket12-result.json`。原生最终结果在同根 `native-final/summary.json`，HTTP 在 `http-final/summary.json`。Ticket 13、未选旧格、全仓检查、真实模型业务效果、用户确认及现场切换仍未验证。本轮未修改产品/toolkit 实现，不以受控机制结果宣布整体契约完成。
+
+### 用户决定：保留防强转策略，调整行为验收
+
+用户批准不新增 framework 类型校验器，保留 adapter 放宽原生校验、业务入口拒绝错误原始参数的设计。Tester 不再将模型 schema 的 boolean／array／items 表示作为通过条件；仍核对实际角色、公开工具与参数说明，并在原生调用中验证非法参数明确拒绝、无 workflow 请求或状态副作用，合法参数及真实文件正常交付。使用新证据目录继续七个原受 schema 断言阻挡的格；旧失败结果保留，Pi/TUI Map 的 `agent_pane_busy` 单独待查，不重试或补绿。
+
+调整后，定向 `accept-paired-task-launch.test.py` 三项设施检查通过；三格 Map 与四格发布场景均通过。三格 Map 共验证 18 次原生非法参数拒绝，回执均为错误、无 workflow POST、公开 Run／报告不变；合法文件绑定与实际输出文件报告正常保存。七格均无清理错误，所属进程退出，两个运行期间 tester 未改变。证据为 `C:/Users/hugos/AppData/Local/Temp/t12-behavior-xgg_ej4m/behavior-result.json`，原始矩阵分别在同根 `native-six/summary.json`、`native-pi-published/summary.json`。
+
+原生入口因 `native-only` 子集仍返回 1，不表示完整矩阵通过。Pi/TUI Map 未重跑；原启动失败、ticket 13、全仓检查及真实业务验收仍未完成。保持 `in-progress`，未改产品/toolkit，未提交。
+
+### 2026-11-28 当前覆盖与续接点
+
+用例已实现到本票主要验收范围，但尚不能宣告全部覆盖并通过。以下为不同批次的现有证据，不合并冒充一次完整专项通过；上方初次运行的 schema 断言失败保留为历史结果。
+
+| 本票范围 | 当前结果 | 证据 |
+| --- | --- | --- |
+| Bot 四字段、草稿／目标、旧字段拒绝及拒绝后持久不变 | 已覆盖并通过，含 33 次保存拒绝 | `t12-wvb7wgzx/http-final/summary.json` |
+| 独立 Task 的 Skill、首次输入、Bot 索引排除与实现资料 | OMP/Pi × TUI/App 四配对通过 | `t12-wvb7wgzx/native-final/summary.json` 的 `task-context` |
+| Map 管理者真实启动、输入准备、派发、普通／结束节点上下文 | OMP/TUI、OMP/App、Pi/App 通过；Pi/TUI 启动失败 | `t12-behavior-xgg_ej4m/native-six/summary.json`；Pi/TUI 原失败见下文 |
+| 创建map 三个发布 Task／节点的实际资料入口 | 四配对通过 | `t12-behavior-xgg_ej4m/native-six/summary.json`、`native-pi-published/summary.json` 的 `published-create-map` |
+| 非法参数拒绝、无 workflow POST／公开状态副作用与合法文件正对照 | 三格 Map 共 18 次非法调用正确拒绝，合法准备和实际文件报告通过 | `t12-behavior-xgg_ej4m/behavior-result.json` 及逐格 `argumentRejections`、`toolReceipts` |
+| 源码／锁文件／产物／安装身份、原生会话回执、公开读回与退出记录 | 已保存并回填；调整后七格均清理无误、所属进程退出 | 各运行的 `tester-run.json`、`summary.json` 与逐格 `evidence.json` |
+
+表内目录均位于 `C:/Users/hugos/AppData/Local/Temp/`，临时证据不保证跨机器或永久保留。
+
+**本票剩余未通过格：** `map-context / pi-tui`。Case 已存在，不是漏写；原运行在管理者启动阶段返回 HTTP 500、`agent_pane_busy: agent target pane w2:p2 is not an available shell`，因此这一配对的后续准备、派发及节点断言尚未走完。原始证据为 `C:/Users/hugos/AppData/Local/Temp/t12-wvb7wgzx/native-final/map-context-pi-tui/evidence.json`。问题已记录到 tester README 的“待排查：Pi/TUI 管理者启动失败”，未修复、未重试，不以另外三配对补格。
+
+**续接边界：** 后续先定位并处理该启动失败，再定向执行这一格，按实际结果取证。本轮仅运行定向设施检查及 `native-only` 场景，产品／工具包适用检查未在本轮补跑，不能声明完整专项检查全部通过。Ticket 13 的恢复／嵌套／chief 与 ticket 14 的真实业务遵从及现场操作不属于本票漏项，继续分别保留。状态维持 `in-progress`，不勾选整体完成，不关闭本票。
