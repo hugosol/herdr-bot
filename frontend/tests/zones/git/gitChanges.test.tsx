@@ -243,7 +243,7 @@ describe('Git zone：分支、内部视图与待提交定位', () => {
       'src/renamed-old.txt',
     )
     expect(within(list).getByTestId('change:src/renamed-new.txt')).toHaveTextContent(
-      'src/renamed-new.txt',
+      'renamed-new.txt',
     )
     expect(within(list).getByTestId('change:src/gone.txt')).toHaveAttribute(
       'data-change',
@@ -266,6 +266,44 @@ describe('Git zone：分支、内部视图与待提交定位', () => {
     // Commit 入口已由 05 提供；这段状态带冲突且没有审查版本，因此主按钮必须不可执行。
     expect(screen.getByRole('button', { name: /Commit/ })).toBeDisabled()
     expect(screen.queryByRole('button', { name: /Sync/ })).toBeNull()
+  })
+
+  it('树形按目录与名称组织同一变更集合，列表往返保留折叠状态', async () => {
+    const user = userEvent.setup()
+    const changes: GitChange[] = [
+      { path: 'z.txt', kind: 'added' },
+      { path: 'src/z.txt', kind: 'deleted' },
+      { path: 'src/a.txt', kind: 'modified' },
+      { path: 'lib/new.txt', oldPath: 'old/name.txt', kind: 'renamed' },
+      { path: 'src/nested/gone.txt', kind: 'deleted' },
+    ]
+    mockFetch((url) => standardHandler(url, () => gitStatus({ changes, pendingCount: 5, conflict: false })))
+    render(<App />)
+    await openZone(user)
+    await user.click(screen.getByTestId('browser-view-changes'))
+
+    const list = screen.getByTestId('change-list')
+    expect(within(list).getAllByRole('button').map((button) => button.getAttribute('aria-label'))).toEqual([
+      '目录 lib', 'lib/new.txt：重命名', '目录 src', '目录 src/nested',
+      'src/nested/gone.txt：删除', 'src/a.txt：修改', 'src/z.txt：删除', 'z.txt：新增',
+    ])
+    expect(screen.queryByRole('button', { name: '目录 old' })).toBeNull()
+    expect(screen.getByTestId('change:lib/new.txt')).toHaveTextContent('old/name.txt')
+    expect(screen.queryByTestId('change:plain.txt')).toBeNull()
+    await user.click(screen.getByRole('button', { name: '目录 src' }))
+    expect(screen.queryByTestId('change:src/a.txt')).toBeNull()
+
+    await user.click(screen.getByRole('button', { name: '列表' }))
+    expect(within(list).getAllByRole('button').map((button) => button.getAttribute('data-testid'))).toEqual(
+      changes.map((change) => `change:${change.path}`),
+    )
+    expect(screen.getByTestId('change:src/a.txt')).toHaveTextContent('src/a.txt')
+    await user.click(screen.getByRole('button', { name: '树形' }))
+    expect(screen.getByRole('button', { name: '目录 src' })).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByTestId('change:src/a.txt')).toBeNull()
+    await user.click(screen.getByRole('button', { name: '目录 src' }))
+    expect(screen.getByTestId('change:src/a.txt')).toBeVisible()
+    expect(screen.getByTestId('change:src/nested/gone.txt')).toBeVisible()
   })
 
   it('主动刷新反映外部切换的分支与新的变更集合', async () => {

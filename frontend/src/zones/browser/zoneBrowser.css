@@ -153,6 +153,41 @@
   background: var(--browser-surface);
 }
 
+.browser .changes-display {
+  display: flex;
+  gap: 0.25rem;
+  margin-bottom: 0.5rem;
+}
+
+.browser .changes-display button {
+  padding: 0.4rem 0.75rem;
+  border: 1px solid var(--browser-border);
+  border-radius: 2px;
+  background: var(--browser-surface);
+  color: var(--browser-ink);
+  font: inherit;
+  cursor: pointer;
+}
+
+.browser .changes-display button[aria-pressed='true'] {
+  background: var(--nier-control);
+  box-shadow: inset 0 -2px var(--browser-ink);
+}
+
+.browser .change-list--nested {
+  margin-left: 0.75rem;
+  padding-left: 0.5rem;
+  border-left: 1px solid var(--browser-border);
+}
+
+.browser .change-row.change-directory {
+  flex-wrap: nowrap;
+}
+
+.browser .change-row.change-directory .change-row__path {
+  flex-basis: auto;
+}
+
 .browser .browser-region-title {
   margin: 0 0 0.75rem;
   color: var(--browser-muted);
