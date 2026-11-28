@@ -192,6 +192,14 @@
         {
           "kind": "skill",
           "path": "${roots.wayfinder}/dependent-skills/codebase-exploration/domain-modeling"
+        },
+        {
+          "kind": "skill",
+          "path": "${roots.matt_pocock_skills}/engineering/improve-codebase-architecture"
+        },
+        {
+          "kind": "skill",
+          "path": "${roots.matt_pocock_skills}/engineering/codebase-design"
         }
       ],
       "extensions": [
