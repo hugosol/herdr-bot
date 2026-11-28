@@ -1,0 +1,96 @@
+{
+  "title": "Create a four-field Bot",
+  "group": "meta-map",
+  "description": "Create a blank Bot for an existing target, draft and refine each field, then save the four named texts against the original revision.",
+  "map_input_rule": {
+    "files": [{"id":"request","required":true}, {"id":"materials","required":false}]
+  },
+  "nodes": {
+    "create_blank": {
+      "title":"Create blank Bot", "bot_id":"create-blank-bot", "input":"Read the request and verify the existing target.",
+      "zone":"node", "blocked_by":[], "auto_approved":true, "auto_close":false,
+      "input_rule":[
+        {"type":"run","id":"request","run_file_ref":"request"},
+        {"type":"run","id":"materials","run_file_ref":"materials"}
+      ],
+      "output_rule":[{"id":"baseline"},{"id":"handoff"}]
+    },
+    "write_when": {
+      "title":"Draft when", "bot_id":"write-bot-when", "input":"Draft and confirm the use conditions.",
+      "zone":"node", "blocked_by":["create_blank"], "auto_approved":false, "auto_close":true,
+      "input_rule":[{"type":"node","id":"baseline","source_node_ref":"create_blank","node_output_ref":"baseline"}],
+      "output_rule":[{"id":"text"},{"id":"handoff"}]
+    },
+    "write_plan_guide": {
+      "title":"Draft description", "bot_id":"write-bot-plan-guide", "input":"Draft and confirm the scope and responsibilities.",
+      "zone":"node", "blocked_by":["create_blank"], "auto_approved":false, "auto_close":true,
+      "input_rule":[{"type":"node","id":"baseline","source_node_ref":"create_blank","node_output_ref":"baseline"}],
+      "output_rule":[{"id":"text"},{"id":"handoff"}]
+    },
+    "write_node_guide": {
+      "title":"Draft input rule", "bot_id":"write-bot-node-guide", "input":"Draft and confirm the required inputs.",
+      "zone":"node", "blocked_by":["create_blank"], "auto_approved":false, "auto_close":true,
+      "input_rule":[{"type":"node","id":"baseline","source_node_ref":"create_blank","node_output_ref":"baseline"}],
+      "output_rule":[{"id":"text"},{"id":"handoff"}]
+    },
+    "write_output_rule": {
+      "title":"Draft output rule", "bot_id":"write-bot-output-rule", "input":"Draft and confirm the expected output.",
+      "zone":"node", "blocked_by":["create_blank"], "auto_approved":false, "auto_close":true,
+      "input_rule":[{"type":"node","id":"baseline","source_node_ref":"create_blank","node_output_ref":"baseline"}],
+      "output_rule":[{"id":"text"},{"id":"handoff"}]
+    },
+    "optimize_when": {
+      "title":"Refine when", "bot_id":"optimize-prompt", "input":"Refine the use conditions without changing their meaning.",
+      "zone":"node", "blocked_by":["write_when"], "auto_approved":true, "auto_close":true,
+      "input_rule":[
+        {"type":"node","id":"baseline","source_node_ref":"create_blank","node_output_ref":"baseline"},
+        {"type":"node","id":"text","source_node_ref":"write_when","node_output_ref":"text"},
+        {"type":"node","id":"handoff","source_node_ref":"write_when","node_output_ref":"handoff"}
+      ],
+      "output_rule":[{"id":"text"},{"id":"handoff"}]
+    },
+    "optimize_plan_guide": {
+      "title":"Refine description", "bot_id":"optimize-prompt", "input":"Refine the scope and responsibilities without changing their meaning.",
+      "zone":"node", "blocked_by":["write_plan_guide"], "auto_approved":true, "auto_close":true,
+      "input_rule":[
+        {"type":"node","id":"baseline","source_node_ref":"create_blank","node_output_ref":"baseline"},
+        {"type":"node","id":"text","source_node_ref":"write_plan_guide","node_output_ref":"text"},
+        {"type":"node","id":"handoff","source_node_ref":"write_plan_guide","node_output_ref":"handoff"}
+      ],
+      "output_rule":[{"id":"text"},{"id":"handoff"}]
+    },
+    "optimize_node_guide": {
+      "title":"Refine input rule", "bot_id":"optimize-prompt", "input":"Refine the required inputs without changing their meaning.",
+      "zone":"node", "blocked_by":["write_node_guide"], "auto_approved":true, "auto_close":true,
+      "input_rule":[
+        {"type":"node","id":"baseline","source_node_ref":"create_blank","node_output_ref":"baseline"},
+        {"type":"node","id":"text","source_node_ref":"write_node_guide","node_output_ref":"text"},
+        {"type":"node","id":"handoff","source_node_ref":"write_node_guide","node_output_ref":"handoff"}
+      ],
+      "output_rule":[{"id":"text"},{"id":"handoff"}]
+    },
+    "optimize_output_rule": {
+      "title":"Refine output rule", "bot_id":"optimize-prompt", "input":"Refine the expected output without changing its meaning.",
+      "zone":"node", "blocked_by":["write_output_rule"], "auto_approved":true, "auto_close":true,
+      "input_rule":[
+        {"type":"node","id":"baseline","source_node_ref":"create_blank","node_output_ref":"baseline"},
+        {"type":"node","id":"text","source_node_ref":"write_output_rule","node_output_ref":"text"},
+        {"type":"node","id":"handoff","source_node_ref":"write_output_rule","node_output_ref":"handoff"}
+      ],
+      "output_rule":[{"id":"text"},{"id":"handoff"}]
+    },
+    "save_bot": {
+      "title":"Save and read back Bot", "bot_id":"save-created-bot-guides", "input":"Save the four explicitly bound texts against the blank Bot revision.",
+      "zone":"node", "blocked_by":["optimize_when","optimize_plan_guide","optimize_node_guide","optimize_output_rule"],
+      "auto_approved":true, "auto_close":false,
+      "input_rule":[
+        {"type":"node","id":"baseline","source_node_ref":"create_blank","node_output_ref":"baseline"},
+        {"type":"node","id":"when_text","source_node_ref":"optimize_when","node_output_ref":"text"},
+        {"type":"node","id":"description_text","source_node_ref":"optimize_plan_guide","node_output_ref":"text"},
+        {"type":"node","id":"input_rule_text","source_node_ref":"optimize_node_guide","node_output_ref":"text"},
+        {"type":"node","id":"output_rule_text","source_node_ref":"optimize_output_rule","node_output_ref":"text"}
+      ],
+      "output_rule":[{"id":"saved"},{"id":"handoff"}]
+    }
+  }
+}

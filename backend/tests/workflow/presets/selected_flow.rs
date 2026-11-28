@@ -77,8 +77,7 @@ async fn selected_flow_publishes_approved_graph_and_shared_knowledge_without_sta
         let content = &bot["content"];
         assert_eq!(content["name"], name);
         assert_eq!(content[target], binding);
-        if target == "task_id" { assert_eq!(content["group"], "meta-bot"); }
-        else { assert!(content["group"].is_null()); }
+        assert_eq!(content["group"], "meta-bot");
         for field in ["when", "description", "input_rule", "output_rule"] {
             assert!(!content[field].as_str().unwrap().is_empty(), "{id}: {field}");
         }

@@ -156,3 +156,29 @@ Chat 身份改造已实现：持久 `chat_id`、原生会话记录和当前接�
 5. 汇总四项结果与仍未验证的组合；不将完成文档或完成某一层检查标为全部修复。
 
 完整性能基线、完整真实模型矩阵与跨供应商独立审阅此前未完成，属于覆盖缺口，不是上述四项已确认缺陷。本文不自动授权部署、真实数据重置、额外基础设施配置或全量昂贵验收。
+
+## V2 测试修复范围（2026-11-28）
+
+按用户要求，本轮只更新测试与夹具，不修改业务代码或正式定义，不恢复废弃 Map。原始问题记录保留在上文。
+
+恢复的失败清单为以下九项。退役流程改用 `fixtures/workflow-presets/` 和 `fixtures/workflow-create-migration/` 下的测试自有现行格式定义，不读取运行数据或 backup；历史 `fixtures/rust-create-migration/before.json` 保持原样。
+
+| 原失败用例 | 修复后的验证职责 |
+| --- | --- |
+| `create_bot_wrapper::create_bot_wrapper_publishes_complete_direct_material_interface` | 改名 `create_bot_wrapper_round_trips_complete_direct_material_interface`；通过 HTTP 保存和读回十节点图，保留直接 baseline、四路编写与优化、五份保存输入及可选材料预检。 |
+| `outer_create::outer_create_publishes_task_then_wrapper_without_changing_legacy_entries` | 改名 `outer_create_round_trips_task_then_wrapper_handoffs`；保留 Task、包装子 Map、最终优化的显式文件交接和不可读材料拒绝，不再要求退役入口发布。 |
+| `revise_bot_guides::revise_bot_guides_publishes_four_independent_field_bindings` | 改名 `revise_bot_guides_round_trips_four_independent_field_bindings`；保留四路独立人工批准、共同 baseline 和最终保存绑定。 |
+| `create_migration::create_migration_runs_shipped_map_and_preserves_revision_and_history` | 改名 `create_migration_runs_fixture_map_and_preserves_revision_and_history`；测试自有图运行真实 Bun 脚本，核对文件消费、revision、显式完成、无关定义与 Run 历史字节，以及 V2 独立性。 |
+| `create_migration::create_migration_rejects_missing_and_malformed_explicit_materials` | 保留缺字段、错误格式、缺保存绑定三类拒绝，验证无写入、revision 不变和无关历史不变。脚本节点采用 `auto_approved:true`、`auto_close:false`。 |
+| `create_migration::published_approval_responsibilities_round_trip_every_shipped_node` | 按当前五张正式 Map 的完整文件集合检查全部节点批准模式与结束节点职责，不将已废弃四图恢复发布。 |
+| `create_migration::published_producers_do_not_require_v1_credentials_or_report_approval` | 改名 `published_script_producer_reports_before_approval_and_delivers_request_to_child`；用实际角色拒绝、批准前报告持久化、完成门槛及子 Run 读取 request 替代旧提示词字符串断言。 |
+| `file_consumption::input_driven_zone_requires_its_file_binding_before_launching_a_batch` | Run 文件引用改为 `run_file_ref`；动态 zone 自身的 `input_id` 保持，继续验证缺绑定时整个批次不启动。 |
+| `selected_flow::selected_flow_publishes_approved_graph_and_shared_knowledge_without_starting_work` | 按现行自举分组契约，将入口及内部 Bot 都断言为 `meta-bot`；保留发布图、Task、公开输出边界及无启动副作用断言。 |
+
+定向验证入口覆盖上述用例及同模块调用方，不代表全仓或原生验收通过：
+
+```sh
+CARGO_TARGET_DIR='E:/Developer/myhub/herdr-bot/backend/target' cargo test --manifest-path backend/Cargo.toml --test workflow_dispatch -- create_bot_wrapper:: outer_create:: revise_bot_guides:: create_migration:: file_consumption:: selected_flow::
+```
+
+V1、V3、V4 和真实原生链路不在本轮修复范围。

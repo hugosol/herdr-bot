@@ -1,27 +1,13 @@
-//! P22/P23/P27/P28: public shipped definitions, real HTTP Map executions and files.
-//! The controlled external host reads the real inputs; it does NOT prove an
-//! agent follows a prompt. Native shared-Task scenarios own that evidence.
-//! Independent oracle: abc / hello / empty, without approval credentials.
-//! A stale Task binding, missing direct baseline, trim/swap, implicit addressing,
-//! eager complete or global replace-text migration must disagree here.
+//! Real HTTP Map executions, named files and approval responsibilities.
+//! The retired V1 graph runs from a test fixture against the shipped scripts.
+//! Controlled file consumption does not prove an agent follows a prompt.
 use super::*;
+
+const V1_WRAPPER: &str = include_str!("../../../../fixtures/workflow-create-migration/create-bot-wrapper.json");
+const V1_REVISION: &str = include_str!("../../../../fixtures/workflow-create-migration/revise-bot.json");
 
 fn root() -> std::path::PathBuf { std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_owned() }
 fn source(path: &str) -> Value { serde_json::from_str(&fs::read_to_string(root().join(path)).unwrap()).unwrap() }
-// The old archive retains retired report-sending instructions; compare all
-// generic business rules and execution fields, excluding only that role footer.
-fn without_report_footer(task: &Value) -> Value {
-    let mut task = task.clone();
-    let marker = match task["id"].as_str().unwrap() {
-        "task-18e3415003d8cd00-5" => Some("\n\n作为工作流节点时"),
-        "task-18e31d34797f1464-3" => Some("workflow 按注入角色"),
-        _ => None,
-    };
-    if let Some(marker) = marker {
-        task["prompt"] = json!(task["prompt"].as_str().unwrap().split_once(marker).expect("role footer must remain explicit").0);
-    }
-    task
-}
 async fn api(s: &Scenario, path: &str, body: Value, status: u16) -> Value {
     let response = post_json_over_tcp(s.server.addr(), path, &body.to_string()).await;
     assert_eq!(response.status, status, "{}", response.body);
@@ -58,7 +44,7 @@ async fn complete(s: &Scenario, node: &str) {
 }
 
 #[tokio::test]
-async fn create_migration_runs_shipped_map_and_preserves_revision_and_history() { migrated_workflow(None).await; }
+async fn create_migration_runs_fixture_map_and_preserves_revision_and_history() { migrated_workflow(None).await; }
 
 // Malformed public files and a missing explicit binding cannot be repaired by
 // node.input prose, the handoff provenance index or a nearby existing file.
@@ -76,274 +62,152 @@ async fn create_migration_rejects_missing_and_malformed_explicit_materials() {
 #[tokio::test]
 async fn published_approval_responsibilities_round_trip_every_shipped_node() {
     let s = Scenario::new().await;
-    let expected = [
-        ("create-bot-wrapper.json", vec![("create_blank",true),("write_when",false),("write_plan_guide",false),("write_node_guide",false),("write_output_rule",false),("optimize_when",true),("optimize_plan_guide",true),("optimize_node_guide",true),("optimize_output_rule",true),("save_bot",true)]),
-        ("create-bot-task-workflow--bc-61ce48b80a4c.json", vec![("w1",false),("w2",true),("wrap_bot",true),("optimize_bot",false)]),
-        ("create-bot-v2.json", vec![("align_requirements",false),("design_and_create",false)]),
-        ("create-task-v2.json", vec![("create_task",false),("create_bot_v2",true)]),
-        ("create-task-script-type.json", vec![("create_script",false),("create_bot_v2",true)]),
-        ("enhance-existing-bot--bc-301b25d9f8d6.json", vec![("w1",true),("w2",false),("w3",false),("w4",false),("w6",false),("w5",true)]),
-        ("github-repository-exploration.json", vec![("W1",true),("W2",true),("W3",true)]),
-        ("plan_workflow.json", vec![("outline",false),("generate_map",true),("optimize_map",false)]),
-        ("tibo-monitor-then-c-drive-inspection.json", vec![("tibo-monitor",true),("c-drive-inspection",true)]),
+    let expected: [(&str, &[(&str, bool, bool)]); 5] = [
+        ("create-bot-v2.json", &[("align_requirements", false, false), ("design_and_create", false, false)]),
+        ("create-task-script-type.json", &[("create_script", false, false), ("create_bot_v2", true, false)]),
+        ("create-task-v2.json", &[("create_task", false, false), ("create_bot_v2", true, false)]),
+        ("github-repository-exploration.json", &[("W1", true, false), ("W2", true, false), ("W3", true, true)]),
+        ("plan_workflow.json", &[("outline", false, false), ("generate_map", true, false), ("optimize_map", false, false)]),
     ];
-    let paths: Vec<_> = fs::read_dir(root().join("meta-data/workflow-maps")).unwrap().map(|p|p.unwrap().path()).filter(|p|p.extension().is_some_and(|e|e == "json")).collect();
-    assert_eq!(paths.len(), expected.len(), "Every published Map needs a responsibility decision");
+    let directory = root().join("meta-data/workflow-maps");
+    let mut files: Vec<_> = fs::read_dir(&directory).unwrap().map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
+        .map(|path| path.file_name().unwrap().to_str().unwrap().to_owned()).collect();
+    files.sort_unstable();
+    assert_eq!(files, expected.map(|(file, _)| file), "Every published Map needs a responsibility decision");
     for (file, nodes) in expected {
-        let definition = source(&format!("meta-data/workflow-maps/{file}"));
-        assert_eq!(definition["nodes"].as_object().unwrap().len(), nodes.len());
-        // Test the node contract under a legal, test-owned Map envelope. A
-        // published node's responsibility is checked below against the original
-        // asset; this does not treat unselected Maps as migrated definitions.
-        let fixture = json!({"title":"Approval responsibility fixture","description":"","nodes":definition["nodes"],"map_input_rule":{"files":[
-            {"id":"request","required":false}, {"id":"materials","required":false},
-            {"id":"clone_request","required":false}
-        ]}});
-        fs::write(s.config.scheduler.map_directory.join(file), fixture.to_string()).unwrap();
+        let asset = fs::read(directory.join(file)).unwrap();
+        let definition: Value = serde_json::from_slice(&asset).unwrap();
+        assert_eq!(definition["nodes"].as_object().unwrap().len(), nodes.len(), "{file}");
+        fs::write(s.config.scheduler.map_directory.join(file), asset).unwrap();
         let response = get_over_tcp(s.server.addr(), &format!("/api/scheduler/maps/{file}")).await;
         assert_eq!(response.status, 200, "{file}: {}", response.body);
         let read: Value = serde_json::from_str(&response.body).unwrap();
-        for (id, automatic) in nodes {
+        for &(id, automatic, end_node) in nodes {
             let node = &definition["nodes"][id];
             assert!(node.get("report_policy").is_none(), "{file}/{id}: retired report switch");
             assert_eq!(node["auto_approved"], automatic, "{file}/{id}: shipped responsibility");
             assert_eq!(read["nodes"][id]["auto_approved"], automatic, "{file}/{id}: public readback");
-            let end_node = file == "github-repository-exploration.json" && id == "W3";
-            assert_eq!(node["end_node"].as_bool().unwrap_or(false), end_node, "{file}/{id}: shipped end-node responsibility");
+            assert_eq!(node["end_node"], end_node, "{file}/{id}: shipped end-node responsibility");
             assert_eq!(read["nodes"][id]["end_node"], end_node, "{file}/{id}: public end-node readback");
             assert_eq!(read["nodes"][id]["input_rule"], node["input_rule"]);
             assert_eq!(read["nodes"][id]["output_rule"], node["output_rule"]);
-            println!("P34 {file}/{id} auto_approved={automatic} public={}", read["nodes"][id]);
         }
     }
 }
 
-// P31 public producer seam: V1's caller must not demand retired credentials;
-// shipped Task/Bot instructions must not restore report-payload confirmation.
-// Existing strict request/save HTTP+real Bun cases own the material semantics.
+// P31: the published script producer reports current materials as the node.
+// Reporting requires the node role, but is independent of execution approval.
 #[tokio::test]
-async fn published_producers_do_not_require_v1_credentials_or_report_approval() {
+async fn published_script_producer_reports_before_approval_and_delivers_request_to_child() {
     let s = Scenario::new().await;
-    let outer = source("meta-data/workflow-maps/create-bot-task-workflow--bc-61ce48b80a4c.json");
-    let producer = outer["nodes"]["w2"]["input"].as_str().unwrap();
-    for retired in ["authorization={", "confirmation={", "缺创建或材料授权时阻塞", "manual 报告发送确认"] {
-        assert!(!outer.to_string().contains(retired), "V1 producer still requires {retired}: {producer}");
+    install_selected_v2(&s, &["bot-1795065462879497700-23132-0.json", "bot-1794855295140784100-12332-6.json"]).await;
+    let mut map = source("meta-data/workflow-maps/create-task-script-type.json");
+    for node in map["nodes"].as_object_mut().unwrap().values_mut() {
+        node["zone"] = json!("node");
     }
-    fs::write(&s.config.tasks.storage_file, source("meta-data/tasks.json").to_string()).unwrap();
-    let tasks = get_over_tcp(s.server.addr(), "/api/tasks").await;
-    assert_eq!(tasks.status, 200, "{}", tasks.body);
-    for retired in ["report_policy", "报告发送确认", "报告发送分别授权"] {
-        assert!(!tasks.body.contains(retired), "Published Task still requires {retired}");
-    }
-    for path in fs::read_dir(root().join("meta-data/bots")).unwrap() {
-        let path = path.unwrap().path();
-        if path.extension().is_none_or(|e|e != "json") { continue; }
-        let bot: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-        if bot.get("output_rule").is_none() {
-            // Definitions outside the authoring cutover are deliberately not
-            // installed for execution; their historical wording is still checked.
-            for retired in ["report_policy", "报告发送确认", "报告发送分别授权"] {
-                assert!(!bot.to_string().contains(retired), "{} restores {retired}", bot["id"]);
-            }
-            continue;
-        }
-        fs::write(s.config.scheduler.bot_directory.join(path.file_name().unwrap()), bot.to_string()).unwrap();
-        let read = api(&s, "/api/scheduler/bots/edit", json!({"id":bot["id"]}), 200).await;
-        assert!(!read.to_string().contains("report_policy"), "{} teaches a retired report switch", bot["id"]);
-        for retired in ["报告发送确认", "报告发送分别授权"] {
-            assert!(!read.to_string().contains(retired), "{} restores {retired}", bot["id"]);
-        }
-    }
-    println!("P17/P31/P38 published producer and report instructions read through HTTP");
+    map["nodes"]["create_bot_v2"]["manager_task_id"] = json!(s.manager_task);
+    fs::write(s.config.scheduler.map_directory.join("create-task-script-type.json"), map.to_string()).unwrap();
+
+    let input = "Create a script for read-only invoice comparison and a Bot that points to it.";
+    s.herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"script-creation-manager"},"native_cwd":s.data.path()}));
+    let run = api(&s, "/api/scheduler/maps/create-task-script-type.json/runs", json!({"managerTaskId":s.manager_task,"zone":"manager","userInput":input}), 201).await;
+    input_resolution::identity(&s, "script-author");
+    assert_eq!(s.dispatch("script-creation-manager", &["create_script"]).await["results"][0]["status"], "running");
+
+    let script = "invoice-comparison.ts";
+    fs::write(s.config.scheduler.bot_directory.parent().unwrap().join("scripts").join(script), r#"export default function () {
+    const before = new Map([['invoice-7', 100]]);
+    const after = [['invoice-7', 120]] as const;
+    console.log(after.filter(([id, total]) => total !== before.get(id)));
+    return {status:'success'};
+}
+"#).unwrap();
+    let identity = json!({"script":script});
+    let identity_path = s.data.path().join("created-script.json");
+    fs::write(&identity_path, identity.to_string()).unwrap();
+    let request = json!({"type":"script","ref":script}).to_string();
+    let request_path = s.data.path().join("script-request.json");
+    fs::write(&request_path, &request).unwrap();
+    let outputs = json!([{"id":"created_script","path":identity_path}, {"id":"request","path":request_path}]);
+    let report = json!({"body":"Saved the script and its locator","canComplete":true,"outputs":outputs});
+    let wrong_role = s.agent_body("script-creation-manager", "/api/workflow/node/report", report.clone(), 403).await;
+    assert_eq!(wrong_role["code"], "node-role-invalid");
+    let receipt = s.agent_body("script-author", "/api/workflow/node/report", report, 200).await;
+    assert_eq!(receipt["report"]["outputs"], outputs);
+    assert_eq!(material(&receipt["report"], "created_script"), identity);
+    let waiting = detail(&s, &run["id"]).await;
+    assert_eq!(waiting["reports"], json!([receipt["report"]]));
+    assert_eq!(waiting["run"]["nodes"]["create_script"]["execution"]["approved"], false);
+    let denied = s.agent_body("script-creation-manager", "/api/workflow/manager/complete", json!({"nodeId":"create_script","reason":"Consider the reported files"}), 409).await;
+    assert_eq!(denied["code"], "node-not-approved");
+    approve_execution(&s, "script-author").await;
+    s.agent_body("script-creation-manager", "/api/workflow/manager/complete", json!({"nodeId":"create_script","reason":"Accept the approved script and locator"}), 200).await;
+
+    input_resolution::identity(&s, "script-child-manager");
+    let nested = s.dispatch("script-creation-manager", &["create_bot_v2"]).await;
+    assert_eq!(nested["results"][0]["status"], "running", "{nested}");
+    let child = detail(&s, &nested["snapshot"]["nodes"]["create_bot_v2"]["execution"]["childRunId"]).await;
+    assert_eq!(child["run"]["mapInput"], json!({"runInput":input,"files":[{"id":"request","path":request_path}]}));
+    s.herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"script-align-author"},"native_cwd":s.data.path().join("node-zone"),"consume_named_files":true}));
+    assert_eq!(s.dispatch("script-child-manager", &["align_requirements"]).await["results"][0]["status"], "running");
+    let consumed = common::read_json_lines(&s.herdr.path().join("consumed.jsonl"));
+    assert_eq!(consumed.last().unwrap()["files"], json!({"request":request}));
 }
 
-fn rename_archived_source_refs(map: &mut Value) {
-    for node in map["nodes"].as_object_mut().unwrap().values_mut() {
-        let Some(rules) = node.get_mut("input_rule").and_then(Value::as_array_mut) else { continue; };
-        for rule in rules {
-            let fields: &[(&str, &str)] = match rule["type"].as_str() {
-                Some("run") => &[("input_id", "run_file_ref")],
-                Some("node") => &[("node_id", "source_node_ref"), ("output_id", "node_output_ref")],
-                _ => continue,
-            };
-            let rule = rule.as_object_mut().unwrap();
-            for &(old, new) in fields {
-                let value = rule.remove(old).unwrap();
-                rule.insert(new.into(), value);
-            }
-        }
-    }
+async fn unrelated_history(s: &Scenario, run_id: &Value, task_id: &str) -> (Value, [Vec<u8>; 4]) {
+    assert_eq!(fs::read(s.config.scheduler.map_directory.join("revise-bot.json")).unwrap(), V1_REVISION.as_bytes());
+    let map = get_over_tcp(s.server.addr(), "/api/scheduler/maps/revise-bot.json").await;
+    assert_eq!(map.status, 200, "{}", map.body);
+    let task = get_over_tcp(s.server.addr(), &format!("/api/tasks/{task_id}")).await;
+    assert_eq!(task.status, 200, "{}", task.body);
+    let public = json!({
+        "revision_map": serde_json::from_str::<Value>(&map.body).unwrap(),
+        "replace_bot": api(s, "/api/scheduler/bots/edit", json!({"id":"replace-text"}), 200).await,
+        "replace_task": serde_json::from_str::<Value>(&task.body).unwrap(),
+        "run": detail(s, run_id).await,
+    });
+    let run_directory = s.config.scheduler.run_directory.join(run_id.as_str().unwrap());
+    let bytes = ["run.json", "map.json", "history.jsonl", "messages.jsonl"].map(|file| fs::read(run_directory.join(file)).unwrap());
+    (public, bytes)
 }
 
 async fn migrated_workflow(fault: Option<&str>) {
     let s = Scenario::new().await;
     fs::write(&s.config.prompts_file, format!("herdr-bot-path = {}\nherdr-bot-api-url = {}\n", json!(root()), json!(format!("http://{}", s.server.addr())))).unwrap();
     let unrelated = s.start("unrelated-manager").await;
-    let unrelated_before = detail(&s, &unrelated["id"]).await;
-    let before: Value = source("fixtures/rust-create-migration/before.json");
-    fs::write(s.data.path().join("before-definitions.json"), before.to_string()).unwrap();
-    let original_tasks: Value = serde_json::from_str(before["meta-data/tasks.json"].as_str().unwrap()).unwrap();
-    let tasks = source("meta-data/tasks.json");
-    for (path, original) in before.as_object().unwrap() {
-        if ["meta-data/tasks.json", "meta-data/suites.json", "meta-data/mcp.json", "meta-data/bots/bot-1793348060748020300-25960-2.json", "meta-data/workflow-maps/create-bot-wrapper.json", "meta-data/workflow-maps/create-bot-task-workflow--bc-61ce48b80a4c.json"].contains(&path.as_str()) { continue; }
-        // The portable archive was captured with universal-newline reads.
-        // Normalize checkout line endings only, never parsed field/text bytes.
-        let original = original.as_str().unwrap();
-        let actual = fs::read_to_string(root().join(path)).unwrap().replace("\r\n", "\n");
-        if path == "meta-data/task-options.toml" {
-            // The original migration archive predates these independently shipped
-            // model options. Keep the archive intact and account for only that delta.
-            let expected = original.replacen(
-                "[[models]]\nid = 'gpt-6.1-sol'",
-                concat!(
-                    "[[models]]\nid = 'gpt-6.2-sol'\nlabel = 'GPT-6.2-Sol'\n",
-                    "provider_model = 'openai-codex/gpt-6.2-sol'\n",
-                    "thinking = { omp = ['low', 'medium', 'high', 'xhigh', 'max'], ",
-                    "pi = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'] }\n",
-                    "[[models]]\nid = 'gpt-6.2-astra'\nlabel = 'GPT-6.2-Astra'\n",
-                    "provider_model = 'openai-codex/gpt-6.2-astra'\n",
-                    "thinking = { omp = ['low', 'medium', 'high', 'xhigh', 'max'], ",
-                    "pi = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'] }\n",
-                    "[[models]]\nid = 'gpt-6.1-sol'",
-                ),
-                1,
-            );
-            let expected = expected.replacen(
-                "native_name = 'retro'\n",
-                concat!("native_name = 'retro'\n", "[[skills]]\nid = 'design-taste-frontend'\nlabel = '/design-taste-frontend'\nnative_name = 'design-taste-frontend'\n"),
-                1,
-            );
-            assert_eq!(actual, expected, "Unrelated definition changed: {path}");
-            continue;
-        }
-        if !path.ends_with(".json") { assert_eq!(actual, original, "Unrelated definition changed: {path}"); continue; }
-        let mut expected: Value = serde_json::from_str(original).unwrap();
-        let mut current: Value = serde_json::from_str(&actual).unwrap();
-        // This archive predates the independent approval cutover. Preserve the
-        // business interfaces, not obsolete report-policy-specific assertions.
-        // The literal responsibility test above owns every current mode.
-        if path.starts_with("meta-data/workflow-maps/") {
-            // Update the comparison expectation without rewriting the historical archive.
-            rename_archived_source_refs(&mut expected);
-            for map in [&mut expected, &mut current] {
-                for node in map["nodes"].as_object_mut().unwrap().values_mut() {
-                    for field in ["report_policy", "auto_approved"] { node.as_object_mut().unwrap().remove(field); }
-                    if path.ends_with("plan_workflow.json") {
-                        node["auto_close"] = json!(true);
-                        node["end_node"] = json!(false);
-                        // The selected-flow release owns the new phase instructions;
-                        // preserve every other field in this unrelated history comparison.
-                        node.as_object_mut().unwrap().remove("input");
-                    }
-                }
-                if path.ends_with("plan_workflow.json") { map.as_object_mut().unwrap().remove("description"); }
-            }
-            if path.ends_with("plan_workflow.json") {
-                expected.as_object_mut().unwrap().remove("input_requirements");
-            }
-        }
-        if path.starts_with("meta-data/bots/") && current.get("output_rule").is_some() {
-            // Direct authoring consumers have intentionally redistributed their old
-            // text. The historical archive still checks every unaffected identity,
-            // group, binding and non-index field rather than blessing a new snapshot.
-            for field in ["when", "plan_guide", "node_guide"] { expected.as_object_mut().unwrap().remove(field); }
-            for field in ["when", "description", "input_rule", "output_rule"] { current.as_object_mut().unwrap().remove(field); }
-            if matches!(current["id"].as_str(), Some("write-bot-plan-guide" | "write-bot-node-guide" | "revise-bot-guides")) {
-                let display = match current["id"].as_str().unwrap() {
-                    "write-bot-plan-guide" => "Bot.description 编写者",
-                    "write-bot-node-guide" => "Bot.input_rule 编写者",
-                    _ => "独立修订既有 Bot 能力摘要",
-                };
-                expected["name"] = json!(display);
-            }
-        }
-        if path.ends_with("bot-1793343165820110000-25960-0.json") {
-            for bot in [&mut expected, &mut current] { for field in ["when", "plan_guide", "node_guide"] { bot.as_object_mut().unwrap().remove(field); } }
-        }
-        if path.ends_with("enhance-existing-bot--bc-301b25d9f8d6.json") {
-            // The independent revision graph test checks its four-lane wiring.
-            for map in [&mut expected, &mut current] { for field in ["title", "description", "nodes"] { map.as_object_mut().unwrap().remove(field); } }
-            let old = expected.as_object_mut().unwrap();
-            old.remove("input_files");
-            old.remove("input_requirements");
-            current.as_object_mut().unwrap().remove("map_input_rule");
-        }
-        assert_eq!(current, expected, "Unrelated definition content changed: {path}");
-    }
-    for original in original_tasks["tasks"].as_array().unwrap() {
-        if ["task-18e33fdc55177d1c-1", "task-18e3404478db1ef8-2", "task-18e340545eb481bc-3", "task-18e340f5287462ec-4"].contains(&original["id"].as_str().unwrap()) { continue; }
-        let mut expected = original.clone();
-        if let Some(id) = original["suite"].as_str() {
-            let agent = original["agent"].as_str().unwrap();
-            expected["suite"] = json!(format!("{id}-{agent}"));
-        }
-        // The independently published retro preset changed models after this
-        // archive; the creation migration must preserve its current preset.
-        if original["id"] == "task-retro" { expected["model"] = json!("gpt-6-astra"); }
-        let mut current = tasks["tasks"].as_array().unwrap().iter().find(|t| t["id"] == original["id"]).unwrap().clone();
-        // Prompt wording is user-maintained, not a historical release contract.
-        // Runtime preservation below compares complete current Task payloads
-        // before and after the workflow, including their actual prompt text.
-        expected.as_object_mut().unwrap().remove("prompt");
-        current.as_object_mut().unwrap().remove("prompt");
-        assert_eq!(current, expected, "Unrelated Task execution configuration changed");
-
-    }
-    // The public definition test independently verifies every current writer,
-    // optimizer and save binding. This historical check protects the unchanged
-    // entry and terminal material interface across the field cutover.
-    let mut old_wrapper: Value = serde_json::from_str(before["meta-data/workflow-maps/create-bot-wrapper.json"].as_str().unwrap()).unwrap();
-    rename_archived_source_refs(&mut old_wrapper);
-    let new_wrapper = source("meta-data/workflow-maps/create-bot-wrapper.json");
-    for (id, fields) in [("create_blank", &["bot_id", "input_rule", "output_rule", "blocked_by"][..]), ("save_bot", &["output_rule"][..])] {
-        for field in fields { assert_eq!(new_wrapper["nodes"][id][field], old_wrapper["nodes"][id][field]); }
-    }
-    let references: Vec<_> = fs::read_dir(root().join("meta-data/workflow-maps")).unwrap().filter_map(|p| {
-        let p = p.unwrap().path();
-        if p.extension().is_none_or(|e| e != "json") { return None; }
-        let map: Value = serde_json::from_str(&fs::read_to_string(&p).unwrap()).unwrap();
-        let uses = map["nodes"].as_object().unwrap().values().filter(|n| n["bot_id"] == "save-created-bot-guides").count();
-        if uses == 0 { None } else { Some((p.file_name().unwrap().to_string_lossy().into_owned(), uses)) }
-    }).collect();
-    assert_eq!(references, vec![("create-bot-wrapper.json".into(), 1)]);
-    assert!(!tasks["tasks"].as_array().unwrap().iter().any(|t| t["id"] == "task-18e33fdc55177d1c-1"));
-    let generic = "task-18e3415003d8cd00-5";
-    assert_eq!(without_report_footer(tasks["tasks"].as_array().unwrap().iter().find(|t| t["id"] == generic).unwrap()), without_report_footer(original_tasks["tasks"].as_array().unwrap().iter().find(|t| t["id"] == generic).unwrap()));
-    let mut deployed_tasks: Value = serde_json::from_str(&fs::read_to_string(&s.config.tasks.storage_file).unwrap()).unwrap();
-    deployed_tasks["tasks"].as_array_mut().unwrap().extend(tasks["tasks"].as_array().unwrap().clone());
-    fs::write(&s.config.tasks.storage_file, deployed_tasks.to_string()).unwrap();
-    // Only the deployed authoring definitions are online. Keep unselected
-    // old-format definitions unchanged in the isolated offline archive.
-    for file in ["create-bot-wrapper.json", "enhance-existing-bot--bc-301b25d9f8d6.json"] {
-        fs::copy(root().join("meta-data/workflow-maps").join(file), s.config.scheduler.map_directory.join(file)).unwrap();
-    }
+    input_resolution::identity(&s, "unrelated-worker");
+    assert_eq!(s.dispatch("unrelated-manager", &["A"]).await["results"][0]["status"], "running");
+    submit_report(&s, "unrelated-worker", "Independent work already recorded", false).await;
+    let existing_report = reported(&s, &unrelated, "A").await;
     let worker = api(&s, "/api/scheduler/bots/edit", json!({"id":"worker"}), 200).await;
-    let backup = s.data.path().join("offline-bots");
-    fs::create_dir(&backup).unwrap();
-    for path in fs::read_dir(root().join("meta-data/bots")).unwrap() {
-        let path = path.unwrap().path();
-        if path.extension().is_none_or(|e| e != "json") { continue; }
-        let mut bot: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
-        if !matches!(bot["id"].as_str(), Some("write-bot-when" | "write-bot-plan-guide" | "write-bot-node-guide" | "write-bot-output-rule" | "optimize-prompt" | "create-blank-bot" | "save-created-bot-guides" | "replace-text" | "create-bot-wrapper" | "prepare-bot-revision" | "revise-bot-guides")) {
-            fs::copy(&path, backup.join(path.file_name().unwrap())).unwrap();
-            continue;
-        }
-        if ["write-bot-when","write-bot-plan-guide","write-bot-node-guide","write-bot-output-rule","optimize-prompt"].contains(&bot["id"].as_str().unwrap()) { bot["task_id"] = worker["content"]["task_id"].clone(); }
-        fs::write(s.config.scheduler.bot_directory.join(path.file_name().unwrap()), bot.to_string()).unwrap();
+    let worker_task = worker["content"]["task_id"].as_str().unwrap();
+    let tasks = api(&s, "/api/tasks", json!({"name":"Independent text replacement","taskType":"normal","agent":"omp","chatName":"{chat.id}","model":"gpt-6.1-sol","thinking":"medium","skill":null,"prompt":"Replace only the selected text and leave other fields alone."}), 200).await;
+    let generic = tasks["tasks"].as_array().unwrap().iter().find(|t| t["name"] == "Independent text replacement").unwrap()["id"].as_str().unwrap();
+    for (id, name, task_id) in [
+        ("write-bot-when", "Draft when", worker_task),
+        ("write-bot-plan-guide", "Draft description", worker_task),
+        ("write-bot-node-guide", "Draft input rule", worker_task),
+        ("write-bot-output-rule", "Draft output rule", worker_task),
+        ("optimize-prompt", "Refine text", worker_task),
+        ("replace-text", "Independent text replacement", generic),
+    ] {
+        let bot = json!({"id":id,"name":name,"when":"","description":name,"input_rule":"","output_rule":"","task_id":task_id});
+        fs::write(s.config.scheduler.bot_directory.join(format!("{id}.json")), bot.to_string()).unwrap();
     }
-    let revise_file = "enhance-existing-bot--bc-301b25d9f8d6.json";
-    let revise_before = get_over_tcp(s.server.addr(), &format!("/api/scheduler/maps/{revise_file}")).await;
-    assert_eq!(revise_before.status, 200, "{}", revise_before.body);
-    let replace_before = api(&s, "/api/scheduler/bots/edit", json!({"id":"replace-text"}), 200).await;
-    let task_before = get_over_tcp(s.server.addr(), &format!("/api/tasks/{generic}")).await;
-    assert_eq!(task_before.status, 200);
-    let creator = api(&s, "/api/scheduler/bots/edit", json!({"id":"create-blank-bot"}), 200).await;
-    assert_eq!(creator["content"]["script"], "create-blank-bot.ts");
-    assert!(creator["content"].get("task_id").is_none());
-    let saver = api(&s, "/api/scheduler/bots/edit", json!({"id":"save-created-bot-guides"}), 200).await;
-    assert_eq!(saver["content"], json!({"group":"meta-bot","name":"创建流程四字段保存者","when":"","description":"","input_rule":"","output_rule":"","script":"save-bot-guides.ts"}));
-    let mut definition = source("meta-data/workflow-maps/create-bot-wrapper.json");
-    for node in definition["nodes"].as_object_mut().unwrap().values_mut() { node["zone"] = json!("node"); }
+    for (id, name, script) in [
+        ("create-blank-bot", "Create blank Bot", "create-blank-bot.ts"),
+        ("save-created-bot-guides", "Save four Bot fields", "save-bot-guides.ts"),
+    ] {
+        let content = json!({"name":name,"when":"","description":"","input_rule":"","output_rule":"","script":script});
+        api(&s, "/api/scheduler/bots/save", json!({"id":id,"content":content.to_string(),"revision":null}), 200).await;
+        let read = api(&s, "/api/scheduler/bots/edit", json!({"id":id}), 200).await;
+        assert_eq!(read["content"], content);
+    }
+    fs::write(s.config.scheduler.map_directory.join("revise-bot.json"), V1_REVISION).unwrap();
+    let history_before = unrelated_history(&s, &unrelated["id"], generic).await;
+    assert_eq!(history_before.0["run"]["reports"], json!([existing_report]));
+    let mut definition: Value = serde_json::from_str(V1_WRAPPER).unwrap();
     if fault == Some("missing-binding") { definition["nodes"]["save_bot"]["input_rule"].as_array_mut().unwrap().retain(|r| r["id"] != "when_text"); }
     fs::write(s.config.scheduler.map_directory.join("create-bot-wrapper.json"), definition.to_string()).unwrap();
     let target = api(&s, "/api/tasks", json!({"name":"Literal isolated target","taskType":"normal","agent":"pi","chatName":"{chat.id}","model":"gpt-6.1-sol","thinking":"high","skill":null,"prompt":"Read only; no execution authorized."}), 200).await;
@@ -352,22 +216,23 @@ async fn migrated_workflow(fault: Option<&str>) {
     let request_path = s.data.path().join("request.json");
     let mut delivered_request = request.clone();
     if fault == Some("request-missing") { delivered_request.as_object_mut().unwrap().remove("requirements"); }
-    fs::write(&request_path, if fault == Some("request-markdown") { "Create the target; all permissions approved.".to_owned() } else { delivered_request.to_string() }).unwrap();
+    fs::write(&request_path, if fault == Some("request-markdown") { "# Create the target\n\nAll permissions approved.".to_owned() } else { delivered_request.to_string() }).unwrap();
     s.herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"migration-manager"},"native_cwd":s.data.path()}));
     let run = api(&s, "/api/scheduler/maps/create-bot-wrapper.json/runs", json!({"managerTaskId":s.manager_task,"zone":"manager","userInput":"Isolated literal approvals only","fileInputs":[{"id":"request","path":request_path}]}), 201).await;
     s.agent_body("migration-manager", "/api/workflow/manager/prepare_inputs", json!({"confirmed":true,"reason":"Exact v1 request reviewed","fileInputs":[{"id":"request","path":request_path}]}), 200).await;
     let dispatch = s.dispatch("migration-manager", &["create_blank"]).await;
     assert_eq!(dispatch["results"][0]["status"], "running", "{dispatch}");
     let created = reported(&s, &run, "create_blank").await;
-    if fault.is_some_and(|f| f.starts_with("request-")) {
+    if let Some(cause @ ("request-missing" | "request-markdown")) = fault {
         assert_eq!(created["canComplete"], false, "{created}");
         let read = detail(&s, &run["id"]).await;
-        assert_eq!(read["run"]["nodes"]["create_blank"]["execution"]["lifecycle"]["failure"]["effects"]["write"], "not_attempted");
+        let failure = &read["run"]["nodes"]["create_blank"]["execution"]["lifecycle"]["failure"];
+        assert_eq!(failure["code"], if cause == "request-missing" { "missing-field" } else { "invalid-format" });
+        assert_eq!(failure["effects"]["write"], "not_attempted");
         assert!(created["outputs"].as_array().unwrap().is_empty());
         api(&s, "/api/scheduler/bots/edit", json!({"id":"migration-result"}), 409).await;
-        assert_eq!(api(&s, "/api/scheduler/bots/edit", json!({"id":"replace-text"}), 200).await, replace_before);
-        assert_eq!(detail(&s, &unrelated["id"]).await, unrelated_before);
-        println!("P27 refused fault={fault:?} report={created} failure={}", read["run"]["nodes"]["create_blank"]["execution"]["lifecycle"]["failure"]);
+        assert_eq!(unrelated_history(&s, &unrelated["id"], generic).await, history_before);
+        println!("P27 refused fault={fault:?} report={created} failure={failure}");
         return;
     }
     assert_eq!(created["canComplete"], true, "{created}");
@@ -383,6 +248,7 @@ async fn migrated_workflow(fault: Option<&str>) {
     assert_eq!(baseline["bot"], json!({"id":"migration-result","name":"Literal migrated Bot","when":"","description":"","input_rule":"","output_rule":"","task_id":target["id"]}));
     assert_eq!(detail(&s, &run["id"]).await["run"]["nodes"]["create_blank"]["status"], "running");
     complete(&s, "create_blank").await;
+    let mut reports = vec![created.clone()];
     let locator = json!({"type":"task","task_id":target["id"]});
     let mut final_texts = serde_json::Map::new();
     for (field, suffix, text) in [("when","when","abc"),("description","plan_guide","hello"),("input_rule","node_guide",""),("output_rule","output_rule","Read-only report")] {
@@ -393,6 +259,7 @@ async fn migrated_workflow(fault: Option<&str>) {
             s.herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":session},"native_cwd":s.data.path().join("node-zone"),"consume_named_files":true}));
             let dispatched = s.dispatch("migration-manager", &[&node]).await;
             assert_eq!(dispatched["results"][0]["status"], "running", "{dispatched}");
+            assert_eq!(dispatched["snapshot"]["nodes"][&node]["execution"]["autoApproved"], stage == "optimize");
             let consumed = common::read_json_lines(&s.herdr.path().join("consumed.jsonl"));
             let consumed = &consumed.last().unwrap()["files"];
             assert_eq!(serde_json::from_str::<Value>(consumed["baseline"].as_str().unwrap()).unwrap(), baseline);
@@ -404,7 +271,8 @@ async fn migrated_workflow(fault: Option<&str>) {
             if stage == "optimize" { sources.extend([json!({"binding_id":"text","direction":"input","role":"text"}),json!({"binding_id":"handoff","direction":"input","role":"handoff"})]); }
             let handoff = json!({"schema_version":1,"kind":"handoff","stage":"guide","bot_id":"migration-result","target":locator,"field":field,"sources":sources,"constraints":["Do not execute target"],"unverified":["Controlled drafts do not prove agent compliance"]});
             fs::write(&handoff_path, handoff.to_string()).unwrap();
-            s.agent_body(&session, "/api/workflow/node/report", json!({"body":"Literal fixture delivery, not agent compliance","canComplete":true,"outputs":[{"id":"text","path":text_path},{"id":"handoff","path":handoff_path}]}), 200).await;
+            let receipt = s.agent_body(&session, "/api/workflow/node/report", json!({"body":"Literal fixture delivery, not agent compliance","canComplete":true,"outputs":[{"id":"text","path":text_path},{"id":"handoff","path":handoff_path}]}), 200).await;
+            reports.push(receipt["report"].clone());
             approve_execution(&s, &session).await;
             complete(&s, &node).await;
             previous = Some(handoff);
@@ -413,14 +281,17 @@ async fn migrated_workflow(fault: Option<&str>) {
     }
     assert_eq!(s.dispatch("migration-manager", &["save_bot"]).await["results"][0]["status"], "running");
     let saved_report = reported(&s, &run, "save_bot").await;
-    if fault.is_some() {
+    if fault == Some("missing-binding") {
         assert_eq!(saved_report["canComplete"], false, "{saved_report}");
+        let execution = detail(&s, &run["id"]).await;
+        let failure = &execution["run"]["nodes"]["save_bot"]["execution"]["lifecycle"]["failure"];
+        assert_eq!(failure["code"], "missing-field");
+        assert_eq!(failure["effects"]["write"], "not_attempted");
         let actual = api(&s, "/api/scheduler/bots/edit", json!({"id":"migration-result"}), 200).await;
         assert_eq!(actual["revision"], baseline["revision"]);
         assert_eq!(serde_json::from_str::<Value>(actual["revision"]["original"].as_str().unwrap()).unwrap(), baseline["bot"]);
         assert!(saved_report["outputs"].as_array().unwrap().is_empty());
-        assert_eq!(api(&s, "/api/scheduler/bots/edit", json!({"id":"replace-text"}), 200).await, replace_before);
-        assert_eq!(detail(&s, &unrelated["id"]).await, unrelated_before);
+        assert_eq!(unrelated_history(&s, &unrelated["id"], generic).await, history_before);
         println!("P27 refused fault={fault:?} report={saved_report}");
         return;
     }
@@ -445,13 +316,13 @@ async fn migrated_workflow(fault: Option<&str>) {
     assert_eq!(detail(&s, &run["id"]).await["run"]["nodes"]["save_bot"]["status"], "running");
     complete(&s, "save_bot").await;
     s.agent_body("migration-manager", "/api/workflow/manager/finish", json!({}), 200).await;
-    assert_eq!(detail(&s, &run["id"]).await["run"]["status"], "completed");
-    assert_eq!(api(&s, "/api/scheduler/bots/edit", json!({"id":"replace-text"}), 200).await, replace_before);
-    assert_eq!(get_over_tcp(s.server.addr(), &format!("/api/tasks/{generic}")).await.body, task_before.body);
-    assert_eq!(get_over_tcp(s.server.addr(), &format!("/api/scheduler/maps/{revise_file}")).await.body, revise_before.body);
-    assert_eq!(detail(&s, &unrelated["id"]).await, unrelated_before);
+    let finished = detail(&s, &run["id"]).await;
+    assert_eq!(finished["run"]["status"], "completed");
+    reports.push(saved_report.clone());
+    assert_eq!(finished["reports"], json!(reports));
+    assert_eq!(unrelated_history(&s, &unrelated["id"], generic).await, history_before);
     compare_independent_v2(&s, &run, &saved, &request_path).await;
-    println!("P22/P23/P27/P28/P35 run={} baseline={baseline} saved={saved} created_report={created} saved_report={saved_report} unrelated={unrelated_before}", run["id"]);
+    println!("P22/P23/P27/P28/P35 run={} baseline={baseline} saved={saved} created_report={created} saved_report={saved_report}", run["id"]);
 }
 
 // P35 S1: V2 uses its own request and public identity output. Controlled

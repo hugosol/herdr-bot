@@ -1,0 +1,162 @@
+{
+  "title": "Create a Bot for an existing target",
+  "description": "Create a blank Bot, compose and optimize its four fields, then save the four fields together without changing the target.",
+  "map_input_rule": {
+    "description": "Provide the existing target and the requested Bot scope.",
+    "files": [
+      {"id":"request","description":"Existing Task or Map target and authorized Bot requirements.","required":true},
+      {"id":"materials","description":"Optional references for the Bot requirements.","required":false}
+    ]
+  },
+  "map_output_rule": {
+    "description": "Saved Bot and handoff to the caller.",
+    "files": [{"id":"saved"},{"id":"handoff"}]
+  },
+  "nodes": {
+    "create_blank": {
+      "title": "Create the blank Bot for an existing target",
+      "bot_id": "create-blank-bot",
+      "input": "Confirm the existing target and create a blank Bot. Deliver its identity and revision in the shared baseline.",
+      "input_rule": [
+        {"id":"request","type":"run","run_file_ref":"request"},
+        {"id":"materials","type":"run","run_file_ref":"materials"}
+      ],
+      "output_rule": [{"id":"baseline"},{"id":"handoff"}],
+      "blocked_by": [],
+      "auto_approved": true,
+      "auto_close": false,
+      "end_node": false,
+      "zone": "node"
+    },
+    "write_when": {
+      "title": "Write and confirm Bot.when",
+      "bot_id": "write-bot-when",
+      "input": "Use the baseline to write and confirm only the Bot selection guidance.",
+      "input_rule": [{"id":"baseline","type":"node","source_node_ref":"create_blank","node_output_ref":"baseline"}],
+      "output_rule": [{"id":"text"},{"id":"handoff"}],
+      "blocked_by": ["create_blank"],
+      "auto_approved": false,
+      "auto_close": true,
+      "end_node": false,
+      "zone": "node"
+    },
+    "write_plan_guide": {
+      "title": "Write and confirm Bot.description",
+      "bot_id": "write-bot-plan-guide",
+      "input": "Use the baseline to write and confirm only the Bot description.",
+      "input_rule": [{"id":"baseline","type":"node","source_node_ref":"create_blank","node_output_ref":"baseline"}],
+      "output_rule": [{"id":"text"},{"id":"handoff"}],
+      "blocked_by": ["create_blank"],
+      "auto_approved": false,
+      "auto_close": true,
+      "end_node": false,
+      "zone": "node"
+    },
+    "write_node_guide": {
+      "title": "Write and confirm Bot.input_rule",
+      "bot_id": "write-bot-node-guide",
+      "input": "Use the baseline to write and confirm only the Bot input summary.",
+      "input_rule": [{"id":"baseline","type":"node","source_node_ref":"create_blank","node_output_ref":"baseline"}],
+      "output_rule": [{"id":"text"},{"id":"handoff"}],
+      "blocked_by": ["create_blank"],
+      "auto_approved": false,
+      "auto_close": true,
+      "end_node": false,
+      "zone": "node"
+    },
+    "write_output_rule": {
+      "title": "Write and confirm Bot.output_rule",
+      "bot_id": "write-bot-output-rule",
+      "input": "Use the baseline to write and confirm only the Bot output summary.",
+      "input_rule": [{"id":"baseline","type":"node","source_node_ref":"create_blank","node_output_ref":"baseline"}],
+      "output_rule": [{"id":"text"},{"id":"handoff"}],
+      "blocked_by": ["create_blank"],
+      "auto_approved": false,
+      "auto_close": true,
+      "end_node": false,
+      "zone": "node"
+    },
+    "optimize_when": {
+      "title": "Polish Bot.when",
+      "bot_id": "optimize-prompt",
+      "input": "Compare the selection guidance and its handoff with the baseline. Improve wording without changing the confirmed scope.",
+      "input_rule": [
+        {"id":"baseline","type":"node","source_node_ref":"create_blank","node_output_ref":"baseline"},
+        {"id":"text","type":"node","source_node_ref":"write_when","node_output_ref":"text"},
+        {"id":"handoff","type":"node","source_node_ref":"write_when","node_output_ref":"handoff"}
+      ],
+      "output_rule": [{"id":"text"},{"id":"handoff"}],
+      "blocked_by": ["write_when"],
+      "auto_approved": true,
+      "auto_close": true,
+      "end_node": false,
+      "zone": "node"
+    },
+    "optimize_plan_guide": {
+      "title": "Polish Bot.description",
+      "bot_id": "optimize-prompt",
+      "input": "Compare the description and its handoff with the baseline. Improve wording without changing the confirmed scope.",
+      "input_rule": [
+        {"id":"baseline","type":"node","source_node_ref":"create_blank","node_output_ref":"baseline"},
+        {"id":"text","type":"node","source_node_ref":"write_plan_guide","node_output_ref":"text"},
+        {"id":"handoff","type":"node","source_node_ref":"write_plan_guide","node_output_ref":"handoff"}
+      ],
+      "output_rule": [{"id":"text"},{"id":"handoff"}],
+      "blocked_by": ["write_plan_guide"],
+      "auto_approved": true,
+      "auto_close": true,
+      "end_node": false,
+      "zone": "node"
+    },
+    "optimize_node_guide": {
+      "title": "Polish Bot.input_rule",
+      "bot_id": "optimize-prompt",
+      "input": "Compare the input summary and its handoff with the baseline. Improve wording without changing the confirmed scope.",
+      "input_rule": [
+        {"id":"baseline","type":"node","source_node_ref":"create_blank","node_output_ref":"baseline"},
+        {"id":"text","type":"node","source_node_ref":"write_node_guide","node_output_ref":"text"},
+        {"id":"handoff","type":"node","source_node_ref":"write_node_guide","node_output_ref":"handoff"}
+      ],
+      "output_rule": [{"id":"text"},{"id":"handoff"}],
+      "blocked_by": ["write_node_guide"],
+      "auto_approved": true,
+      "auto_close": true,
+      "end_node": false,
+      "zone": "node"
+    },
+    "optimize_output_rule": {
+      "title": "Polish Bot.output_rule",
+      "bot_id": "optimize-prompt",
+      "input": "Compare the output summary and its handoff with the baseline. Improve wording without changing the confirmed scope.",
+      "input_rule": [
+        {"id":"baseline","type":"node","source_node_ref":"create_blank","node_output_ref":"baseline"},
+        {"id":"text","type":"node","source_node_ref":"write_output_rule","node_output_ref":"text"},
+        {"id":"handoff","type":"node","source_node_ref":"write_output_rule","node_output_ref":"handoff"}
+      ],
+      "output_rule": [{"id":"text"},{"id":"handoff"}],
+      "blocked_by": ["write_output_rule"],
+      "auto_approved": true,
+      "auto_close": true,
+      "end_node": false,
+      "zone": "node"
+    },
+    "save_bot": {
+      "title": "Save the four Bot fields together",
+      "bot_id": "save-created-bot-guides",
+      "input": "Match the four final texts to their fields and save against the baseline revision without changing the Bot target.",
+      "input_rule": [
+        {"id":"baseline","type":"node","source_node_ref":"create_blank","node_output_ref":"baseline"},
+        {"id":"when_text","type":"node","source_node_ref":"optimize_when","node_output_ref":"text"},
+        {"id":"description_text","type":"node","source_node_ref":"optimize_plan_guide","node_output_ref":"text"},
+        {"id":"input_rule_text","type":"node","source_node_ref":"optimize_node_guide","node_output_ref":"text"},
+        {"id":"output_rule_text","type":"node","source_node_ref":"optimize_output_rule","node_output_ref":"text"}
+      ],
+      "output_rule": [{"id":"saved"},{"id":"handoff"}],
+      "blocked_by": ["optimize_when","optimize_plan_guide","optimize_node_guide","optimize_output_rule"],
+      "auto_approved": true,
+      "auto_close": false,
+      "end_node": false,
+      "zone": "node"
+    }
+  }
+}

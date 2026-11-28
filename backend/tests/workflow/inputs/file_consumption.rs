@@ -157,7 +157,7 @@ async fn input_driven_zone_requires_its_file_binding_before_launching_a_batch() 
     let path = s.config.scheduler.map_directory.join("work.json");
     let mut map: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     map["nodes"]["A"]["zone"] = json!({"type":"dynamic","input_id":"local"});
-    map["nodes"]["A"]["input_rule"] = json!([{"type":"run","id":"local","input_id":"optional-placement"}]);
+    map["nodes"]["A"]["input_rule"] = json!([{"type":"run","id":"local","run_file_ref":"optional-placement"}]);
     fs::write(path, map.to_string()).unwrap();
     let manager = "missing-placement-manager";
     s.start(manager).await;
