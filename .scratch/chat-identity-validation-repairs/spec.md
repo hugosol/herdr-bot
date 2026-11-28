@@ -182,3 +182,13 @@ CARGO_TARGET_DIR='E:/Developer/myhub/herdr-bot/backend/target' cargo test --mani
 ```
 
 V1、V3、V4 和真实原生链路不在本轮修复范围。
+
+## V4 文档清理（2026-11-28）
+
+按用户确认的 DRY 清理范围，删除退役流程说明 `docs/create-bot-wrapper.md`、`docs/revise-bot-guides.md` 和专项迁移指引 `docs/agents/workflow-migration.md`。正式使用说明、运行协议、材料说明与测试指引同步移除这些依赖；测试指引保留通用安全约束和当前定向入口，退役流程不再作为发布能力介绍。未修改产品、测试代码、正式定义或历史夹具。
+
+原迁移清单和交付报告原样移至 `evidence/v4-docs-archive/docs/`，文件名分别为 `workflow-migration-inventory.md` 和 `bot-map-contract-refactor-delivery.md`。它们是历史快照，不是当前操作指引；其中相对路径按原 `docs/` 位置理解，临时日志链接不保证可恢复，不再作为正式文档依赖。
+
+历史报告中的用户迁移完成确认、真实模型验收、跨仓联调、现场切换及清理缺口仍需按对应票据和后续证据核对；本次归档不将它们改为完成，也不授权再次执行旧切换步骤。当前 Chat 迁移事实以上文专门记录为准。
+
+本次文档检查入口为 `node scripts/check-workflow-docs.mjs`，结果以本轮执行输出为准。

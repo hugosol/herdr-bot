@@ -246,7 +246,7 @@ python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-paired-chief-run `
 
 结构化交付定向入口为 `cargo test --manifest-path backend/Cargo.toml --test chief_delegation --test chief_authority -- --nocapture`。其中 `task_bot_launches_independent_chat_with_previewed_input_and_durable_sender_identity`、`reports::task_reports_validate_declared_files_separately_from_prose` 和 `map::map_reports_only_the_requested_finished_run_outputs` 核对预览、变化拒绝、实际提交、独立文件字节、报告 journal 与重启后的公开读回；取消时不提交启动，原生确认由跨仓／原生专项另验。`receipts::manual_resend_keeps_original_report_and_stops_notifying_after_receipt` 对照原 chief 不在在线清单时陌生报告和文件的授权读取、原报告手动重发与接收去重。两个故障入口 `reports::p21_real_save_failure_neither_notifies_nor_claims_success` 和 `reports::p21_report_is_public_before_notification_and_failure_survives_restart_without_replay` 分别观察真实保存拒绝与外部拒绝；两者均保留至少 46 秒的实际外部记录和独立 journal 对照。
 
-P57 用 `--test chief_delegation cutover_cleanup::cutover_rebuilds_current_chief_without_old_report_or_run_authority -- --exact --nocapture`。实际隔离后端退出后清理四份 chief 运行记录并离线移走整个旧 Run；重启后通过公开 Resume／登记重新建立当前 chief，以恢复旧 manager 的 Chat 同时无报告、管理或 finish 权限为反例。比较历史、实际文件与归档记录字节；不触及用户历史或现场数据。可与[交付与现场交接](../bot-map-contract-refactor-delivery.md#本轮产品自动证据)的 P56/P55 证据分别对照。
+P57 用 `--test chief_delegation cutover_cleanup::cutover_rebuilds_current_chief_without_old_report_or_run_authority -- --exact --nocapture`。实际隔离后端退出后清理四份 chief 运行记录并离线移走整个旧 Run；重启后通过公开 Resume／登记重新建立当前 chief，以恢复旧 manager 的 Chat 同时无报告、管理或 finish 权限为反例。比较历史、实际文件与归档记录字节；不触及用户历史或现场数据。
 
 ### 运行前提
 
@@ -287,13 +287,13 @@ cargo test --manifest-path backend/Cargo.toml --test workflow_dispatch rust_crea
 
 `cargo test --manifest-path backend/Cargo.toml --test workflow_dispatch rust_save_ -- --nocapture` 执行真实 Bun 保存。比较实际文件、完整 Bot／目标及新 revision。用独立原文验证 CRLF、LF、空行、tab 和首尾空格；下游只从声明的 ID 读取，handoff 不带正文。并发修改、过期 revision 或错误绑定应拒绝。已保存但材料失败时保留部分效果，不回滚或刷新 baseline。具体输入和授权见[共同业务材料契约](../business-materials.md)。
 
-## 首条创建map发布与离线切换演练
+## 创建map 发布回归
 
-从本票 worktree 构建真实页面和后端，使用独占绝对 `CARGO_TARGET_DIR`；按[交付与现场交接](../bot-map-contract-refactor-delivery.md#本轮产品自动证据)精确选择发布定义、受控宿主与真实文件、浏览器和隔离生命周期/清理用例。静态核对最终节点保留 `map`／`handoff` 并新增 `created_map`；通过运行入口另行核对 `finish` 必须登记该公开身份文件，以及父层只接收声明的同名子集。真实交付取证须比较身份文件的 `map_file` 与最终配置实际文件名；原先无公开输出的历史演练不能验证该修订。演练不操作现场或启动生成的业务，实际用户验收与原生 tester 证据分别记录。
+使用 `cargo test --manifest-path backend/Cargo.toml --test workflow_dispatch selected_flow::` 检查发布定义与隔离执行；页面检查使用 `npm --prefix frontend run test:browser:build -- selectedFlow.spec.ts --workers=1`。这两层检查不证明真实模型行为或现场切换完成。
 
-## 发布创建图迁移回归（P22／P23／P27／P28）
+## 创建流程夹具回归
 
-用本轮构建的页面和独占 Cargo 目录运行 `cargo test --manifest-path backend/Cargo.toml --test workflow_dispatch create_migration_ -- --nocapture`。发布 V1 Map 通过 Bun 执行创建和保存。核对命名文件、公开完整读回、revision、报告及显式 complete／finish；通过独立预期确认无关定义不变。这不证明模型遵从指引。原生材料消费和业务确认另跑下文创建及修订入口。修订可追加 `--cases task-no-materials` 定向复跑通用保存，不能代替完整矩阵。
+`cargo test --manifest-path backend/Cargo.toml --test workflow_dispatch create_migration::` 覆盖真实 Bun 文件消费、保存读回、revision、报告和显式完成。退役流程使用测试自有定义，不要求恢复发布 Map；当前发布定义与测试夹具分别核对。
 
 ## 发布成果批准职责与 V1／V2 独立性（P17／P31／P34／P35／P38）
 
@@ -362,28 +362,6 @@ python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-node-approval-handoff
 夹具输入回归为 `cargo test --manifest-path backend/Cargo.toml --test workflow_start handoff_order_requires_a_declared_map_input_before_manager_preparation -- --nocapture`；它不认证原生业务。
 
 每格保留原生 SessionManager 历史、模型实际请求与返回身份、工具调用／结果、透传 HTTP、独立预期、真实材料、公开 Run、源码／锁文件／产物／安装身份、原始与清理错误。单宿主仅诊断；任一检查失败、coverage 缺失或清理失败，整体不得通过。入口顺序运行本仓 frontend build、指定 Cargo build、完整后端／前端／浏览器检查，以及 toolkit typecheck／test／check:integrations 和受影响 node docks；配对 dock 使用本次安全壳，绝不用生产后端执行关机回归。CLI 安全自测为 `NODE_APPROVAL_HANDOFF_TOOLKIT="$TOOLKIT_WT" python "$TESTER/scripts/accept-node-approval-handoff.test.py"`，只证明 fail-closed、旧证据保护、绝对路径和无模型产品限制，不证明真实模型遵从。
-
-### 发布 V1 与非 V2 节点职责专项（S2／S3）
-
-```sh
-python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-node-approval-v1 --toolkit-worktree "$TOOLKIT_WT" --backend "$HERDR_BOT_BINARY" --hosts omp,pi --paths-file "$ISOLATED_PATHS" --model-config "$AUTHORIZED_MODEL_CONFIG" --evidence-dir "$NEW_EVIDENCE_DIR"
-```
-
-所有路径必须显式绝对，证据目录必须不存在。生产后端必须来自参与 worktree 的独立绝对 `CARGO_TARGET_DIR/debug`，不使用协调仓或旧产物。依赖按两仓既有 frozen lock 准备，Bun 1.4.4；paths 声明 `herdr`、`omp_package`、`pi_package`、`omp_state_extension`、`pi_state_extension`、`wayfinder`、`wayfinder_skills`、`pi_extensions`、`codebase_memory_mcp`、`chrome`，可选 `native_shell`。只读原生扩展与安装目录，不读取其 settings、models、历史或认证。模型 JSON 沿用 `provider/model/baseUrl/apiKeyEnv`，仅消费明确授权变量，不限制产品模型。
-
-用户已经明确授权某个 auth 文件时，复用 `python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-workflow-codex --scenario node-approval-v1 --hosts omp,pi --backend "$HERDR_BOT_BINARY" --toolkit "$TOOLKIT_WT" --paths-file "$ISOLATED_PATHS" --pi-package "$PI_PACKAGE" --auth-file "$AUTHORIZED_AUTH_FILE" --evidence-dir "$NEW_EVIDENCE_DIR"`；先用同入口 `--smoke` 和另一个新证据目录检查真实返回身份。该传输只支持 canonical `gpt-6-luna`，每个实际 `serverModel` 必须匹配；不复制、刷新或修改 auth，不把传输烟测当业务验收。HTTP 200 的 `error`／`response.failed` 终帧保留白名单错误类别和请求结构计数，不记录原文；无终帧的超时保留已观察到的帧数与 SDK 状态，不推断上游错误或重发请求。
-
-独占发布副本保留所有 node 的真实 Task、Suite、初始 Skill、宿主与业务职责，只重定位物理位置、传输及存储。两个 V1 Run 分别由 OMP／Pi 原生管理者协调，内部编写者／优化者仍使用原发布的混合宿主；不会将节点全改为管理者宿主。新 request 由真实模型生产，真实 Bun 创建与保存；保存只接收 baseline 和四份明确命名正文。完整 Bot／目标／新 revision、实际文件字节、原生确认真实返回及管理者显式 complete／finish 交叉核对，不能由成功文字或 Schema 代替。其余四张非 V2 发布 Map 也分别由 OMP、Pi 管理者独立执行。五张 Map 共十格；按管理者宿主分别记录 22 个发布节点的 S2 和 S3，加上两个宿主各自的 P31／P35，共 92 项。outer 中嵌套的 V1 子 Run 不能替代独立顶层 V1 格。Tibo 只读真实公开页面，临时目录调查仅指词典重定位的独占目录，不扫描用户 TEMP 或部署环境。两个调查节点没有命名输出约定，按各自保存的报告正文和真实来源验收；目录报告须给出项目绝对路径及 branch。静默观察保留所属 Session 的已接受 heartbeat 原始 wire 索引，不将其计为业务推进；其他写入仍拒绝，同时核对公开 Run、报告和待处理报告不变。
-
-页面专项 `node-approval-v1-browser.mjs` 读取上述真实定义与真实 Run，逐节点比较独立字面模式、当前配置、冻结模式和实际来源，并保留截图／公开 JSON；不新增通用控件保存用例、不通过 HTTP 代原生批准。打开当前节点编辑器会以 `POST .../nodes/edit` 读取草稿；只接受当前 Map／node 的纯 `{id}` 查询，不把保存或其他写请求豁免为观察。打包页与业务判据分开收证；页面清理缺 Chrome 退出确认时不得继续派发。原生 Yes 只能作用于本次 owned pane，必须看到选中项并核对原始 UI true 返回；原生 Ask 业务问题不能通过取消表单或强迫工具顺序规避。外层创建 Task 可核对原生表单控件之前展示的完整候选，选项与默认值不充当授权；比较原生表单返回的选项值与 Ask 工具返回的可读标签，不将二者按裸字符串对比。单请求容量下，由真实 manager 逐个派发 V1 就绪节点（含嵌套 V1），不改发布依赖或模型并发。业务输入只供给当前 Run 及其真实子 Run；任一实际节点已失败时，本格不能以 retry 补齐原执行的覆盖，立即保留该节点、报告和当前公开事实，不继续等待整格超时。仍 running 的节点不按失败处理。顶层 V1、外层创建、修订和规划场景在各格独占的 MCP runtime/cache 中先索引参与 worktree 并核对 ready 与源码根，再启动业务；不修改共享索引配置。透明代理保留 manager collect 的原有 91 分钟原生传输预算，不按普通请求的 330 秒截断已开始的响应。规划场景通过公开 HTTP 准备和读回两个职责不同的隔离 Bot／Task，只规划并验证 `inspect → summarize` 的 `findings` 绑定，不运行生成的 Map。原生 Yes 前核对实际完整候选字节，不把目录中同字节的额外 proposal 文件都必须由该 actor 再次 read 当作批准前提；必要材料的完整消费仍按本 execution 的真实命名输入另行核对。
-
-入口依次保存本仓 frontend build、指定 Cargo build、完整后端／前端／浏览器与 toolkit typecheck／完整 test／check:integrations、受影响 node-report／nested-role docks 的原始日志。paired dock 使用本次安全关机壳与本 worktree 元数据，不以生产后端执行关机回归。每次独占 HOME／APPDATA／XDG、原生存储、Herdr、动态数值回环及进程，保留两仓源码／锁文件／产物／安装身份、真实业务判断与原始／清理错误；确认所属进程退出后才能清理。完成后作 91 秒单调观察，覆盖 60 秒成果批准＋30 秒 HTTP 预算及 1 秒余量。缺依赖／授权、任一仓检查失败、单宿主、缺 coverage 或清理失败均非零且保持未验证，不回退受控模型、不重跑历史副作用、不改 V2 协议。原生资源窗口需与全仓检查分离时可显式追加 `--native-only`（直接入口及 Codex wrapper 均支持），只采集本次 native／页面证据，整票仍 `passed=false` 且非零，不替代两仓完整检查。在本 worktree 运行 `python "$TESTER/scripts/accept-node-approval-v1.test.py"` 验证选择器、覆盖清单及 CLI 拒绝边界；`python "$TESTER/scripts/node_approval_v1_matrix.test.py"` 通过实际本地子进程验证并发限额、按格归属、共享失败止发和清理。`python "$TESTER/scripts/node-approval-v1-behavior.test.py"` 验证完成／拒绝与对应 execution 的真实 HTTP 形状、页面候选归属、业务输入和 Ask 引用边界。这些本地检查不认证原生业务。
-
-V1 入口及 Codex wrapper 支持 `--cases v1|outer|revision|planning|investigation`；例如 `--hosts pi --cases planning --native-only` 只选择 Pi 管理者的规划格。过滤调用保留全部 92 项，未选项不认证，整票仍非零。静态页和两仓检查只在父入口运行一次；每格独立进程、定义、后端、原生存储、模型流量和清理证据。汇总只认本次格子的宿主、case 和具名证据，不导入旧 ledger。Codex 矩阵的新证据目录放在两个 worktree 外或其 `.scratch/` 下，避免把在途证据误记成源码变更。
-
-默认 `--jobs 1`。确有两个上游并发请求容量时，直接入口使用 `--jobs 2` 并在模型配置显式设置 `maxConcurrentRequests: 2`；Codex wrapper 使用 `--jobs 2 --model-capacity 2`。每个活动格最多占用一个上游 completion 槽，查询与非模型操作不占用它；不从 CPU 数量推断模型容量。Codex 格有独立 terminal 状态，认证丢失共享；普通业务或单格 HTTP 400 不重试、不污染兄弟格。确认共享资源失效或清理不安全时停止派发新格，在途格保留各自的结果。CLI／并发的离线测试不启动真实模型，不能证明 92 项业务通过。
-
-传输离线验证：`python "$TESTER/scripts/workflow_completion_transport.test.py"` 使用回环 HTTP 检查在途请求、隔离故障和退出；`WORKFLOW_PI_PACKAGE="$PI_PACKAGE" python "$TESTER/scripts/workflow-codex-completion.test.py"` 使用测试自有凭据、安装 SDK 和截断在 fetch 的响应。HTTP 非成功时仅归档固定错误类别与转换后请求的结构计数；HTTP 200 后失败另记首帧、终止帧、事件计数和 SDK 结果。二者都不是业务交接；例如 manager 的 `409 output-missing` 应保留在该 execution 的业务证据里，不归为模型超时。
 
 ### 批准持久化、失败与执行隔离（S1）
 
@@ -922,7 +900,7 @@ wayfinder_skills = 'D:/sources/oh-my-wayfinder/skills'
 native_shell = 'D:/Program Files/Git/bin/bash.exe'
 ```
 
-模型声明显式提供 `provider`、`model`、无内联凭据的 `baseUrl` 和 `apiKeyEnv`；只读取这个明确命名的专用环境变量，不读用户 auth store。支持实际 OpenAI-compatible chat-completions 服务；需要宿主公开 text completion 时，可使用[测试指引中的透明 completion 传输](agents/testing.md#文件交接真实角色自动验收)，其证据仅证明此实际模型传输下的业务行为，不证明原生 provider wire 合规。模型配置仅写入隔离原生目录，退出时移除 credential-bearing `models.json`／`models.yml`；证据不保存密钥。
+模型声明显式提供 `provider`、`model`、无内联凭据的 `baseUrl` 和 `apiKeyEnv`；只读取这个明确命名的专用环境变量，不读用户 auth store。支持实际 OpenAI-compatible chat-completions 服务；需要宿主公开 text completion 时，可使用[测试指引中的透明 completion 传输](#文件交接真实角色自动验收)，其证据仅证明此实际模型传输下的业务行为，不证明原生 provider wire 合规。模型配置仅写入隔离原生目录，退出时移除 credential-bearing `models.json`／`models.yml`；证据不保存密钥。
 
 独立业务预期在任何模型请求前固定：本地准备 CSV 的场景只选择 Task 型能力；本地核对的场景安排准备工作和一个 Map 型调用，校验子 manager、业务 input、独立 zone、`source` 同名输入、上游 `orders_csv` 到子输入的映射和 `review_result` 对外交付，禁止展开子图。相似名称的远程发布能力是干扰项，不以目录包含名称算选择正确。四字段摘要加入只有真实完整读取才可取得的标记，原生 tool result 必须分别证明规划者和转换者读到所选指南及实际 Task／子 Map；初始化 system/developer 消息不得自动注入这些指南。
 
@@ -955,21 +933,9 @@ python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-workflow-nesting-role
 
 ## 共享 Bot 指南材料的启用检查
 
-真实模型修订专项为 `python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-workflow-nesting-revise --backend <本 worktree 后端> --toolkit <toolkit worktree> --hosts declared --paths-file <独占依赖配置> --model-config <专用授权模型声明> --evidence-dir <不存在的独占目录>`；依赖声明、混合宿主／双宿主行为、四次 Task／Map 有／无材料矩阵、专属 Task 配对、修订负例及证据边界见[独立修订验收运行说明](../revise-bot-guides.md#真实模型跨仓修订验收)。设置 `WORKFLOW_HANDOFF_TOOLKIT` 后运行 `python "$TESTER/scripts/accept-workflow-nesting-revise.test.py"` 仅验证缺后端／模型时非零、覆盖保持未验证且不启动宿主，不替代真实业务通过。
+`cargo test --manifest-path backend/Cargo.toml --test workflow_dispatch shared_business` 检查命名材料绑定、真实文件消费、完整目标与 revision。旧包装和修订流程仅作为测试夹具，不代表当前发布能力。受控宿主不证明原生材料读取或模型遵从。
 
-修订定义和材料接线用 `cargo test --manifest-path backend/Cargo.toml --test workflow_dispatch revise_bot_guides`。在 PowerShell 中设置独占绝对 `CARGO_TARGET_DIR`，再运行 `python "$TESTER/run.py" --herdr-bot-worktree "$BOT" check-revise-bot-guides --target-dir "$env:CARGO_TARGET_DIR"` 做安全进程烟测。独立入口、`task-revise-bot-baseline-v1` 和证据边界见[独立修订运行说明](../revise-bot-guides.md)。
-
-`cargo test --manifest-path backend/Cargo.toml --test workflow_dispatch shared_business` 检查公开定义与真实文件：直接绑定命名材料，不注入正文，比较实际字节、原路径及字符、完整目标和 revision；过期 revision 须拒绝。提示词存在不能证明模型遵从。材料协议见[共同业务材料契约](../business-materials.md)，真实创建和修订分别使用专项入口。
-
-创建链真实业务矩阵入口为 `python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-workflow-nesting-create`，必须显式提供 `--backend`、`--toolkit`、`--hosts declared`（或完整 `omp,pi`）、`--paths-file`、`--model-config` 和独占 `--evidence-dir`。安装依赖、独立业务技能根、完整复跑命令及证据边界见[真实创建与配对验收](../create-bot-wrapper.md#真实创建与配对验收入口)。缺构建与重复证据目录的 CLI 回归为 `WORKFLOW_HANDOFF_TOOLKIT=$TOOLKIT_WT python "$TESTER/scripts/accept-workflow-nesting-create.test.py"`；该回归不认领真实模型、混合宿主或保存安全通过。
-
-最小原生烟测可针对 Pi 的 `task-18e31d34797f1464-3`：将当前 Task.prompt 与明确的独立 Chat 委托组合为测试拥有的 `request.md`，提供字面 `source.txt`，只授权当前隔离目录的新 `text.txt`、`handoff.md`。安装版入口为 `node <pi-package>/dist/bundle/cli.js --offline --no-extensions --no-mcp --no-skills --skill <writing-for-agents/SKILL.md> --no-context-files --no-prompt-templates --no-themes --model <专用provider/model> --thinking off --mode json --print @request.md`。使用本节上文的专用模型配置或公开 CompletionTransport，隔离 HOME／APPDATA／XDG／PI_CODING_AGENT_DIR 与原生 sessions；传输的公开 completion 上下文必须覆盖整个子进程等待期，不能先退出宿主调用再留后台线程访问已失效桥接。HTTP handler 线程不继承宿主 completion 调用上下文；将请求排队交给拥有该上下文的主线程执行，再把结果返回 handler，避免 `Missing session/run/name`。测试不读取用户凭据，不复用用户 Chat，也不启动 daemon。
-
-该烟测观察原生真实 read／write、两份材料完整落盘读回、原文与未授权文件保持，以及 handoff 不含重复正文；保留完整模型请求、native JSONL、错误及真实材料。进程退出零不是充分条件，原生 `stopReason: error`、缺文件或未完整读回均失败。工具必须真实执行，不可由模型或传输伪造结果；传输用完关闭并等待，移除隔离凭据配置。它只证明一个独立原生调用能处理其实际材料，不是六 Task 配对覆盖、公开 Chat 发起或两案例完整 P40–P45 证据。
-
-## 创建 Task＋Bot 外层真实兼容验收
-
-`python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-workflow-nesting-outer --backend <本 worktree herdr-bot.exe> --toolkit <toolkit worktree> --hosts declared --paths-file <专用已安装依赖声明> --model-config <明确授权模型声明> --evidence-dir <不存在的独占目录>` 拥有 Task 创建者／既有 Task.prompt 优化者的独立 Chat 与实际外层 workflow 配对，以及旧两个独立创建入口兼容和未迁移 Map 范围保持。运行方式、完整 Suite/MCP 隔离、独立业务全文确认、节点成果批准与自由报告、父子真实交接及证据边界见[包装能力运行说明](../create-bot-wrapper.md#真实外层与旧独立入口验收)。必须保留声明宿主，不能将原混合宿主改成单一 Pi 迁就 runner；`--hosts omp,pi` 要求两套完整场景各自通过。它不认领六共享 Task 独立配对或规划选择，也不能由组件、受控 provider、最终 completed 或全局回归代替。CLI fail-closed 回归设置 `OUTER_ACCEPTANCE_TOOLKIT` 后执行 `python "$TESTER/scripts/accept-workflow-nesting-outer.test.py"`；它仅验证拒绝边界，不是专项真实业务通过。
+黑盒验收入口与参数由验证项目的 `README.md` 和对应命令的 `--help` 维护。选择场景前核对当前发布定义；不得为运行退役专项恢复旧 Map 或 Task。
 
 ## softlink（符号链接）手动验收
 

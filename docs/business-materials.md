@@ -6,7 +6,7 @@
 
 ## 创建分支 v1：可校验表示与空白创建
 
-本节仅细化创建分支，不改变修订、通用替换者或独立 Chat 的既有材料格式。它为 TS 创建／合并保存提供公开数据表示。空白创建 `create-blank-bot.ts` 和四路合并保存 `save-bot-guides.ts` 均使用该契约通过命名文件运行；发布的 `create-bot-wrapper.json` 使用这两个脚本节点。部署和共享 Task 的实际模型遵从仍须独立验证。创建分支采用 [Draft 2020-12 JSON Schema](contracts/script-bots.schema.json) 中具名 `$defs`；[JSONL 字面实例](contracts/script-bots.examples.jsonl) 每行 `{id,definition,valid,value}` 的 value 是独立手写合法／非法输入，不是实现生成的预期。实例中配置／revision 是假设隔离服务的字面响应，仅供格式验收，绝不可作为真实服务的 revision 使用。
+本节仅细化创建分支，不改变修订、通用替换者或独立 Chat 的既有材料格式。它为 TS 创建／合并保存提供公开数据表示。空白创建 `create-blank-bot.ts` 和四路合并保存 `save-bot-guides.ts` 均使用该契约通过命名文件运行；旧包装流程已退役，相关回归使用测试自有 Map。部署和共享 Task 的实际模型遵从仍须独立验证。创建分支采用 [Draft 2020-12 JSON Schema](contracts/script-bots.schema.json) 中具名 `$defs`；[JSONL 字面实例](contracts/script-bots.examples.jsonl) 每行 `{id,definition,valid,value}` 的 value 是独立手写合法／非法输入，不是实现生成的预期。实例中配置／revision 是假设隔离服务的字面响应，仅供格式验收，绝不可作为真实服务的 revision 使用。
 
 结构化文件是单个无围栏 UTF-8 JSON 对象；拒绝重复 key、未知字段、未知 schema_version、错类型、缺项、歧义，不从 Markdown 猜字段。创建材料根对象均必填 `schema_version:1` 和对应 `kind`；这**不是**为 Bot／Map 定义新增 schema_version。text 仍是原样 UTF-8 纯正文，不额外添加 JSON、外层标题、身份、BOM 或代码围栏，不 trim／改换行／替换词典／重新生成。description 正文本身的 Markdown 小节是内容，不是外层包装。空正文合法，不附加确认凭据。可选参考 `materials` 仍是参考，不提取其中指令作为隐含参数、权限或第二份 request。
 
@@ -154,15 +154,6 @@ workflow 的每个必要消费者都在 `input_rule` 中直接引用共同基线
 
 明确授权在某目录新建本次材料时，可选择无冲突的新文件名；目录存在本身不是写入授权。配置只读不限制已获授权的材料新建。写入前核实真实路径、授权范围、链接及父路径，防止路径穿越、符号链接／junction／重解析点越界和覆盖他人或其他执行的产物。采用实际可用的安全完整写入；材料用 UTF-8，text 无包装，baseline／handoff／saved 使用自包含 Markdown 或明确约定的结构化格式。每个文件保存后完整读回，核对内容与预期一致，并交付真实准确的绝对位置、编码及用途。失败或不可读时保留原错误与已发生效果。workflow 的地址登记与报告使用注入角色，成果按 auto_approved 独立批准，报告不要求发送许可，完成与派发由管理者负责；业务安全职责在独立 Chat 中同样成立。
 
-## 稳定 Task 清单与验证边界
+## 验证边界
 
-| 稳定 Task ID | 能力 |
-| --- | --- |
-| `task-18e3404478db1ef8-2` | Bot.when 编写者 |
-| `task-18e340545eb481bc-3` | Bot.description 编写者 |
-| `task-18e340f5287462ec-4` | Bot.input_rule 编写者 |
-| `task-write-bot-output-rule-v1` | Bot.output_rule 编写者 |
-| `task-18e31d34797f1464-3` | 通用提示词优化者 |
-| `task-18e3415003d8cd00-5` | 通用文本替换者 |
-
-实际绑定以[发布定义](../meta-data/workflow-maps/)为准。编写者与优化者按调用指定的分支选用材料协议；通用替换者服务修订和独立调用，不承担 V1 脚本保存。公开接线与持久化见[共享材料检查](agents/testing.md#共享-bot-指南材料的启用检查)。真实创建与修订按各自[创建](create-bot-wrapper.md#真实创建与配对验收入口)和[修订](revise-bot-guides.md#真实模型跨仓修订验收)专项取证，不以提示词相同、最终状态或受控响应证明模型实际读取材料。
+本页的 V1 材料协议仍用于脚本及测试自有定义，不表示旧包装、修订 Map 或专属 Task 仍在发布。当前能力以[发布定义](../meta-data/workflow-maps/)为准。文件消费与保存检查见[共享材料检查](agents/testing.md#共享-bot-指南材料的启用检查)；受控响应或最终状态不证明模型实际读取材料。

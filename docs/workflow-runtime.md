@@ -338,11 +338,9 @@ manager-chat 需要在独立 toolkit 中通过公共 `PromptDeclaration` 的 `fi
 
 例如消费者已获得 `text → A.md` 后，生产者将修订正文写入 `B.md` 并更新 `text` 登记；该消费者继续使用 `A.md`，后续消费者可取得 `B.md`。若在授权范围内原地修改 `A.md`，原消费者之后读取的就是新内容；删掉它后读取会失败，系统不提供旧内容副本或自动修复。
 
-### Bot 创建与修订的业务文件交接
+### Bot 创建的业务文件交接
 
-[创建 V1 包装](create-bot-wrapper.md)与[指南修订](revise-bot-guides.md)按各自接口使用[共同业务材料](business-materials.md)。[创建 V2](../meta-data/workflow-maps/create-bot-v2/materials.md)独立运行：唯一必需命名文件输入 `request` 仅定位目标；需求、约束、参考路径及用途写入本次要求（runInput），不另绑定 `materials`。W1 交付 Markdown `bot_requirements`；W2 直接消费该文件和同一 `request`，公开交付 JSON 身份文件 `created_bot`（`bot_id`）。本分支不生产 `target_materials` 或旧 `saved`／`handoff`。成果批准不代替业务确认、保存授权或管理者完成。
-
-V1 包装子 Run 的 saved 与 handoff 由父层验收；若外层还有 `optimize_bot`，父管理者须验收最后的优化成果才 finish。定义保存或文本优化不证明运行行为，不为核实定义而启动用户业务。
+创建 Bot 的业务材料以[创建 V2 材料契约](../meta-data/workflow-maps/create-bot-v2/materials.md)为准；通用文件绑定与交接遵循上节约定。
 
 ### plan_workflow 的业务文件交接
 
