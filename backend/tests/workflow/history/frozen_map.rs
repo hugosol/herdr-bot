@@ -1,11 +1,5 @@
 use super::*;
 
-async fn manager_action(s: &Scenario, action: &str, body: Value, status: u16) -> Value {
-    let response = post_json_over_tcp(s.server.addr(), &format!("/api/workflow/manager/{action}"), &body.to_string()).await;
-    assert_eq!(response.status, status, "{action}: {}", response.body);
-    serde_json::from_str(&response.body).unwrap()
-}
-
 async fn start_unprepared(s: &Scenario, session: &str) -> Value {
     native(s, session);
     let response = post_json_over_tcp(s.server.addr(), "/api/scheduler/maps/work.json/runs", &json!({
@@ -51,25 +45,25 @@ async fn edited_source_map_cannot_change_prepare_dispatch_retry_or_finish() {
 
     let brief = s.data.path().join("brief.txt");
     fs::write(&brief, "independent named input").unwrap();
-    let prepare = |session: &str, input: &str| json!({"sessionId":session,"fileInputs":[{"id":input,"path":brief}],"confirmed":true,"reason":"Reviewed the supplied brief"});
-    manager_action(&s, "prepare_inputs", prepare("frozen-original", "new-brief"), 409).await;
-    let ready = manager_action(&s, "prepare_inputs", prepare("frozen-original", "old-brief"), 200).await;
+    let prepare = |input: &str| json!({"fileInputs":[{"id":input,"path":brief}],"confirmed":true,"reason":"Reviewed the supplied brief"});
+    s.agent_body("frozen-original", "/api/workflow/manager/prepare_inputs", prepare("new-brief"), 409).await;
+    let ready = s.agent_body("frozen-original", "/api/workflow/manager/prepare_inputs", prepare("old-brief"), 200).await;
     assert_eq!(ready["ready"], json!(["A"]));
     assert_eq!(ready["snapshot"]["mapInput"], json!({"runInput":"Freeze the graph for this Run","files":[{"id":"old-brief","path":brief}]}));
     native(&s, "frozen-first-worker");
-    let first = manager_action(&s, "dispatch", json!({"sessionId":"frozen-original","nodes":["A"]}), 200).await;
+    let first = s.agent_body("frozen-original", "/api/workflow/manager/dispatch", json!({"nodes":["A"]}), 200).await;
     assert_eq!(first["results"][0]["status"], "running");
     assert_eq!(first["snapshot"]["nodes"]["A"]["execution"]["inputs"], json!([{"id":"source","path":brief}]));
-    manager_action(&s, "fail", json!({"sessionId":"frozen-original","nodeId":"A","reason":"First worker failed after starting"}), 200).await;
+    s.agent_body("frozen-original", "/api/workflow/manager/fail", json!({"nodeId":"A","reason":"First worker failed after starting"}), 200).await;
     let calls = s.herdr.calls();
     fs::remove_file(&brief).unwrap();
-    let rejected = manager_action(&s, "retry", json!({"sessionId":"frozen-original","nodeId":"A","confirmed":true,"reason":"Original worker effects checked"}), 409).await;
+    let rejected = s.agent_body("frozen-original", "/api/workflow/manager/retry", json!({"nodeId":"A","confirmed":true,"reason":"Original worker effects checked"}), 409).await;
     assert_eq!(rejected["code"], "run-inputs-invalid");
     assert!(rejected["message"].as_str().unwrap().contains("old-brief"));
     assert_eq!(s.herdr.calls(), calls);
     fs::write(&brief, "independent named input").unwrap();
     native(&s, "frozen-retry-worker");
-    let retry = manager_action(&s, "retry", json!({"sessionId":"frozen-original","nodeId":"A","confirmed":true,"reason":"Original worker effects checked"}), 200).await;
+    let retry = s.agent_body("frozen-original", "/api/workflow/manager/retry", json!({"nodeId":"A","confirmed":true,"reason":"Original worker effects checked"}), 200).await;
     assert_eq!(retry["result"]["status"], "running");
     assert_eq!(retry["snapshot"]["nodes"]["A"]["execution"]["inputs"], json!([{"id":"source","path":brief}]));
     assert_ne!(retry["snapshot"]["nodes"]["A"]["execution"]["id"], first["snapshot"]["nodes"]["A"]["execution"]["id"]);
@@ -79,9 +73,9 @@ async fn edited_source_map_cannot_change_prepare_dispatch_retry_or_finish() {
     assert!(!calls.iter().any(|call| call["kind"] == "agent_prompt" && common::prompt_body(call).contains("REPLACEMENT-WORK")));
     approve_execution(&s, "frozen-retry-worker").await;
     submit_report(&s, "frozen-retry-worker", "Original work accepted", true).await;
-    manager_action(&s, "complete", json!({"sessionId":"frozen-original","nodeId":"A","reason":"Reviewed original worker report"}), 200).await;
+    s.agent_body("frozen-original", "/api/workflow/manager/complete", json!({"nodeId":"A","reason":"Reviewed original worker report"}), 200).await;
     native(&s, "frozen-handoff");
-    let handoff = manager_action(&s, "dispatch", json!({"sessionId":"frozen-original","nodes":["B"]}), 200).await;
+    let handoff = s.agent_body("frozen-original", "/api/workflow/manager/dispatch", json!({"nodes":["B"]}), 200).await;
     assert_eq!(handoff["snapshot"]["nodes"]["B"]["execution"]["endNode"], true);
     let old_result = s.data.path().join("original-delivery.txt");
     let new_result = s.data.path().join("replacement-delivery.txt");
@@ -89,10 +83,10 @@ async fn edited_source_map_cannot_change_prepare_dispatch_retry_or_finish() {
     fs::write(&new_result, b"REPLACEMENT-RESULT").unwrap();
     let old_output = json!({"files":[{"id":"old-result","path":old_result}]});
     let new_output = json!({"files":[{"id":"new-result","path":new_result}]});
-    let wrong = manager_action(&s, "finish", json!({"sessionId":"frozen-original","mapOutput":new_output}), 409).await;
+    let wrong = s.agent_body("frozen-original", "/api/workflow/manager/finish", json!({"mapOutput":new_output}), 409).await;
     assert_eq!(wrong["code"], "undeclared-output");
     assert!(wrong["snapshot"]["finished"].is_null());
-    let finish = manager_action(&s, "finish", json!({"sessionId":"frozen-original","mapOutput":old_output}), 200).await;
+    let finish = s.agent_body("frozen-original", "/api/workflow/manager/finish", json!({"mapOutput":old_output}), 200).await;
     assert_eq!(finish["snapshot"]["mapOutput"], old_output);
     assert_eq!(finish["snapshot"]["status"], "completed");
     assert_eq!(finish["snapshot"]["finished"]["reason"], "handed-to-user");
@@ -100,8 +94,8 @@ async fn edited_source_map_cannot_change_prepare_dispatch_retry_or_finish() {
 
     let replacement = start_unprepared(&s, "frozen-replacement").await;
     assert_eq!(replacement["run"]["name"], "[M]Replacement route");
-    manager_action(&s, "prepare_inputs", prepare("frozen-replacement", "old-brief"), 409).await;
-    let ready = manager_action(&s, "prepare_inputs", prepare("frozen-replacement", "new-brief"), 200).await;
+    s.agent_body("frozen-replacement", "/api/workflow/manager/prepare_inputs", prepare("old-brief"), 409).await;
+    let ready = s.agent_body("frozen-replacement", "/api/workflow/manager/prepare_inputs", prepare("new-brief"), 200).await;
     assert_eq!(ready["ready"], json!(["C"]));
     assert_eq!(ready["snapshot"]["mapInput"]["files"], json!([{"id":"new-brief","path":brief}]));
     assert!(ready["snapshot"]["nodes"].get("B").is_none());
@@ -109,16 +103,16 @@ async fn edited_source_map_cannot_change_prepare_dispatch_retry_or_finish() {
     assert_eq!(serde_json::from_slice::<Value>(&fs::read(replacement_copy).unwrap()).unwrap(), new);
     for (node, session) in [("C", "frozen-new-c"), ("A", "frozen-new-a")] {
         native(&s, session);
-        let dispatched = manager_action(&s, "dispatch", json!({"sessionId":"frozen-replacement","nodes":[node]}), 200).await;
+        let dispatched = s.agent_body("frozen-replacement", "/api/workflow/manager/dispatch", json!({"nodes":[node]}), 200).await;
         assert_eq!(dispatched["results"][0]["status"], "running");
         approve_execution(&s, session).await;
         submit_report(&s, session, "Replacement work accepted", true).await;
-        manager_action(&s, "complete", json!({"sessionId":"frozen-replacement","nodeId":node,"reason":"Reviewed replacement work"}), 200).await;
+        s.agent_body("frozen-replacement", "/api/workflow/manager/complete", json!({"nodeId":node,"reason":"Reviewed replacement work"}), 200).await;
     }
-    let wrong = manager_action(&s, "finish", json!({"sessionId":"frozen-replacement","mapOutput":old_output}), 409).await;
+    let wrong = s.agent_body("frozen-replacement", "/api/workflow/manager/finish", json!({"mapOutput":old_output}), 409).await;
     assert_eq!(wrong["code"], "undeclared-output");
     assert!(wrong["snapshot"]["finished"].is_null());
-    let newer = manager_action(&s, "finish", json!({"sessionId":"frozen-replacement","mapOutput":new_output}), 200).await;
+    let newer = s.agent_body("frozen-replacement", "/api/workflow/manager/finish", json!({"mapOutput":new_output}), 200).await;
     assert_eq!(newer["snapshot"]["mapOutput"], new_output);
     assert_eq!(newer["snapshot"]["status"], "completed");
     assert_eq!(fs::read(old_result).unwrap(), b"ORIGINAL-RESULT");
@@ -151,9 +145,7 @@ async fn missing_or_damaged_frozen_map_fails_without_using_valid_source() {
             ("prepare_inputs", json!({"fileInputs":[],"confirmed":true,"reason":"The original Map is still readable"})),
             ("finish", json!({})),
         ] {
-            let mut body = body;
-            body["sessionId"] = json!("frozen-corruption");
-            let failure = manager_action(&s, action, body, 500).await;
+            let failure = s.agent_body("frozen-corruption", &format!("/api/workflow/manager/{action}"), body, 500).await;
             assert!(failure["message"].as_str().unwrap().contains("map.json"), "{failure}");
         }
         assert_eq!(files.map(|file| fs::read(root.join(file)).unwrap()), before);
@@ -209,8 +201,10 @@ async fn offline_archive_keeps_every_original_byte_without_online_roles_or_histo
         let response = get_over_tcp(s.server.addr(), &format!("/api/workflow/runs/old-native-run{suffix}")).await;
         assert!(!matches!(response.status, 200..=299), "{}", response.body);
     }
-    let denied = manager_action(&s, "status", json!({"sessionId":"legacy-manager"}), 403).await;
-    assert_eq!(denied["code"], "manager-unassociated");
+    let legacy = ChatCredentials::register(s.server.addr(), "legacy-manager", json!({"cwd":s.data.path(),"agentType":"omp"})).await;
+    let denied = agent_post(s.server.addr(), &legacy, "/api/workflow/manager/status", json!({})).await;
+    assert_eq!(denied.status, 403, "{}", denied.body);
+    assert_eq!(serde_json::from_str::<Value>(&denied.body).unwrap()["code"], "manager-unassociated");
     assert!(!original.exists());
     assert_eq!(tree(&archive), before);
 }

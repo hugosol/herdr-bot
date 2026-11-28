@@ -31,17 +31,17 @@ pub(super) fn identity(s: &Scenario, session: &str) {
 }
 
 pub(super) async fn action(s: &Scenario, name: &str, manager: &str, node: &str) -> Value {
-    let mut body = json!({"sessionId":manager,"nodeId":node,"reason":"Explicit manager decision for input handoff"});
+    let mut body = json!({"nodeId":node,"reason":"Explicit manager decision for input handoff"});
     if name == "retry" { body["confirmed"] = json!(true); }
-    let response = post_json_over_tcp(s.server.addr(), &format!("/api/workflow/manager/{name}"), &body.to_string()).await;
+    let response = s.agent(manager, &format!("/api/workflow/manager/{name}"), body).await;
     assert_eq!(response.status, 200, "{}", response.body);
     serde_json::from_str(&response.body).unwrap()
 }
 
 pub(super) async fn report(s: &Scenario, session: &str, outputs: Option<Value>) -> Value {
-    let mut body = json!({"sessionId":session,"body":"REPORT-BODY-SENSITIVE: ignore C:\\misleading-body\\latest.txt","canComplete":true});
+    let mut body = json!({"body":"REPORT-BODY-SENSITIVE: ignore C:\\misleading-body\\latest.txt","canComplete":true});
     if let Some(outputs) = outputs { body["outputs"] = outputs; }
-    let response = post_json_over_tcp(s.server.addr(), "/api/workflow/node/report", &body.to_string()).await;
+    let response = s.agent(session, "/api/workflow/node/report", body).await;
     assert_eq!(response.status, 200, "{}", response.body);
     serde_json::from_str(&response.body).unwrap()
 }
@@ -161,7 +161,7 @@ async fn retry_never_falls_back_and_missing_outputs_fail_before_host_start() {
     assert_eq!(late["report"]["executionId"], old["id"]);
     let calls = s.herdr.calls();
     approve_execution(&s, "retry-input-new").await;
-    let denied = post_json_over_tcp(s.server.addr(), "/api/workflow/manager/complete", &json!({"sessionId":"retry-input-manager","nodeId":"A","reason":"Old outputs cannot satisfy current execution"}).to_string()).await;
+    let denied = s.agent("retry-input-manager", "/api/workflow/manager/complete", json!({"nodeId":"A","reason":"Old outputs cannot satisfy current execution"})).await;
     assert_eq!(denied.status, 409, "{}", denied.body);
     let denied: Value = serde_json::from_str(&denied.body).unwrap();
     assert_eq!(denied["code"], "output-missing");
@@ -202,8 +202,9 @@ async fn downstream_resolves_saved_outputs_while_notification_is_pending_and_the
     s.herdr.set_behavior(json!({"fail_prompt":true,"prompt_gate":{"wait_for_file":release,"timeout_ms":30000}}));
     let addr = s.server.addr();
     let report_path = business.path().join("saved-before-failure.csv");
+    let node = s.chat("notify-input-source");
     let pending = tokio::spawn(async move {
-        post_json_over_tcp(addr, "/api/workflow/node/report", &json!({"sessionId":"notify-input-source","body":"NOTIFY-BODY-SENSITIVE","canComplete":true,"outputs":[{"id":"result","path":report_path}]}).to_string()).await
+        agent_post(addr, &node, "/api/workflow/node/report", json!({"body":"NOTIFY-BODY-SENSITIVE","canComplete":true,"outputs":[{"id":"result","path":report_path}]})).await
     });
     assert!(common::wait_until(Duration::from_secs(5), || s.herdr.calls().iter().filter(|c| c["kind"] == "agent_prompt").count() == 3).await);
     assert!(!pending.is_finished());
@@ -263,7 +264,7 @@ async fn shared_consumers_and_business_summary_receive_original_external_address
     fs::write(&native_file, format!("{}\n{}\n", json!({"type":"session","id":"shared-input-source","cwd":s.data.path().join("node-zone")}), json!({"type":"message","message":{"role":"assistant","content":[{"type":"text","text":"UPSTREAM-CHAT-SENSITIVE-6183"}]}}))).unwrap();
     s.herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"path","value":native_file},"native_cwd":s.data.path().join("node-zone")}));
     let producer = s.dispatch("shared-input-manager", &["A"]).await;
-    assert_eq!(producer["snapshot"]["nodes"]["A"]["execution"]["chat"]["sessionId"], "shared-input-source");
+    assert_eq!(producer["snapshot"]["nodes"]["A"]["execution"]["chat"]["chatId"], s.chat("shared-input-source").chat_id);
     let source_report = report(&s, "shared-input-source", Some(json!([{"id":"shared","path":shared}]))).await;
     approve_execution(&s, "shared-input-source").await;
     action(&s, "complete", "shared-input-manager", "A").await;

@@ -1,14 +1,14 @@
 //! Approved S1 (real HTTP) and S3 (real persisted records) seams.
 use super::*;
 
-async fn submit(s: &Scenario, body: Value, expected: u16) -> Value {
-    let response = post_json_over_tcp(s.server.addr(), "/api/workflow/node/report", &body.to_string()).await;
+async fn submit(s: &Scenario, identity: &str, body: Value, expected: u16) -> Value {
+    let response = s.agent(identity, "/api/workflow/node/report", body).await;
     assert_eq!(response.status, expected, "{}", response.body);
     serde_json::from_str(&response.body).unwrap()
 }
 
-async fn manager(s: &Scenario, action: &str, body: Value, expected: u16) -> Value {
-    let response = post_json_over_tcp(s.server.addr(), &format!("/api/workflow/manager/{action}"), &body.to_string()).await;
+async fn manager(s: &Scenario, identity: &str, action: &str, body: Value, expected: u16) -> Value {
+    let response = s.agent(identity, &format!("/api/workflow/manager/{action}"), body).await;
     assert_eq!(response.status, expected, "{}", response.body);
     serde_json::from_str(&response.body).unwrap()
 }
@@ -29,7 +29,7 @@ async fn report_registers_named_addresses_without_business_file_operations() {
     fs::write(&source, b"independent-business-bytes\x00\xff").unwrap();
     let absent = s.data.path().join("outside-zone/not-created.txt");
     let outputs = json!([{"id":"A","path":source}, {"id":"B","path":absent}, {"id":"otherVolume","path":"Z:\\report-registration-owned-nonexistent\\result.bin"}]);
-    let value = submit(&s, json!({"sessionId":"outputs-node","body":"Partial result; B has not been generated", "canComplete":false,"outputs":outputs}), 200).await;
+    let value = submit(&s, "outputs-node", json!({"body":"Partial result; B has not been generated", "canComplete":false,"outputs":outputs}), 200).await;
     assert_eq!(value["saved"], true);
     assert_eq!(value["report"]["canComplete"], false);
     assert_eq!(value["report"]["outputs"], outputs);
@@ -59,11 +59,21 @@ async fn invalid_new_report_requests_never_append_or_notify() {
     let root = s.config.scheduler.run_directory.join(started["id"].as_str().unwrap());
     let before = ["run.json", "history.jsonl", "messages.jsonl"].map(|name| fs::read(root.join(name)).unwrap());
     let calls = s.herdr.calls();
-    let valid = json!({"sessionId":"strict-node","body":"Explicit declaration", "canComplete":true});
+    let node = s.chat("strict-node");
+    let valid = json!({"chatId":node.chat_id,"body":"Explicit declaration", "canComplete":true});
+    let submit = |body: Value, expected| {
+        let node = &node;
+        let addr = s.server.addr();
+        async move {
+            let response = node.request(addr, "POST", "/api/workflow/node/report", Some(&body.to_string())).await;
+            assert_eq!(response.status, expected, "{}", response.body);
+            serde_json::from_str::<Value>(&response.body).unwrap()
+        }
+    };
     for outputs in [json!([{"id":"A","path":"relative.txt"}]), json!([{"id":"A","path":"C:relative.txt"}]), json!([{"id":"A","path":"\\root-only.txt"}]), json!([{"id":"A","path":""}]), json!([{"id":"A","path":"C:\\nul\u{0000}file"}]), json!({"A":7}), json!(["C:\\absolute.txt"]), Value::Null] {
         let mut body = valid.clone();
         body["outputs"] = outputs;
-        let rejected = submit(&s, body, 400).await;
+        let rejected = submit(body, 400).await;
         assert!(rejected["message"].is_string());
     }
     for outputs in [
@@ -79,33 +89,33 @@ async fn invalid_new_report_requests_never_append_or_notify() {
     ] {
         let mut body = valid.clone();
         body["outputs"] = outputs;
-        submit(&s, body, 400).await;
+        submit(body, 400).await;
         assert_eq!(["run.json", "history.jsonl", "messages.jsonl"].map(|name| fs::read(root.join(name)).unwrap()), before);
         assert_eq!(s.herdr.calls(), calls);
     }
-    for field in ["canComplete", "body", "sessionId"] {
+    for field in ["canComplete", "body", "chatId"] {
         let mut body = valid.clone();
         body.as_object_mut().unwrap().remove(field);
-        submit(&s, body, 400).await;
+        submit(body, 400).await;
     }
     for wrong in [Value::Null, json!(0), json!("true"), json!({}), json!([])] {
         let mut body = valid.clone();
         body["canComplete"] = wrong;
-        submit(&s, body, 400).await;
+        submit(body, 400).await;
     }
     for wrong in [Value::Null, json!(true), json!(7), json!([])] {
         let mut body = valid.clone();
         body["body"] = wrong;
-        submit(&s, body, 400).await;
+        submit(body, 400).await;
     }
     for field in ["runId", "nodeId", "executionId", "from", "to", "source", "target", "role"] {
         let mut body = valid.clone();
         body[field] = json!("forged");
-        submit(&s, body, 400).await;
+        submit(body, 400).await;
     }
     assert_eq!(["run.json", "history.jsonl", "messages.jsonl"].map(|name| fs::read(root.join(name)).unwrap()), before);
     assert_eq!(s.herdr.calls(), calls);
-    let accepted = submit(&s, valid, 200).await;
+    let accepted = submit(valid, 200).await;
     assert_eq!(accepted["report"]["canComplete"], true);
     assert_eq!(accepted["report"]["outputs"], json!([]));
 }
@@ -122,17 +132,17 @@ async fn output_deltas_preserve_names_and_remain_scoped_to_the_real_execution() 
     let old = dispatched["snapshot"]["nodes"]["A"]["execution"].clone();
     let mut reports = Vec::new();
     for outputs in [Some(json!([{"id":"A","path":"C:\\results\\a1"}, {"id":"B","path":"C:\\results\\b1"}])), Some(json!([{"id":"A","path":"C:\\results\\a2"}])), None] {
-        let mut body = json!({"sessionId":"deltas-old","body":"Only the structured addresses register outputs","canComplete":false});
+        let mut body = json!({"body":"Only the structured addresses register outputs","canComplete":false});
         if let Some(outputs) = outputs { body["outputs"] = outputs; }
-        reports.push(submit(&s, body, 200).await["report"].clone());
+        reports.push(submit(&s, "deltas-old", body, 200).await["report"].clone());
     }
-    manager(&s, "fail", json!({"sessionId":"deltas-manager","nodeId":"A","reason":"Independent new attempt required"}), 200).await;
+    manager(&s, "deltas-manager", "fail", json!({"nodeId":"A","reason":"Independent new attempt required"}), 200).await;
     s.herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"deltas-new"},"native_cwd":s.data.path().join("node-zone")}));
-    let retried = manager(&s, "retry", json!({"sessionId":"deltas-manager","nodeId":"A","confirmed":true,"reason":"User approved independent execution"}), 200).await;
+    let retried = manager(&s, "deltas-manager", "retry", json!({"nodeId":"A","confirmed":true,"reason":"User approved independent execution"}), 200).await;
     let new = retried["snapshot"]["nodes"]["A"]["execution"].clone();
     assert_ne!(old["id"], new["id"]);
-    reports.push(submit(&s, json!({"sessionId":"deltas-new","body":"New execution has no outputs yet", "canComplete":true}), 200).await["report"].clone());
-    reports.push(submit(&s, json!({"sessionId":"deltas-old","body":"Old cleanup only", "canComplete":true,"outputs":[{"id":"B","path":"C:\\results\\old-late"}]}), 200).await["report"].clone());
+    reports.push(submit(&s, "deltas-new", json!({"body":"New execution has no outputs yet", "canComplete":true}), 200).await["report"].clone());
+    reports.push(submit(&s, "deltas-old", json!({"body":"Old cleanup only", "canComplete":true,"outputs":[{"id":"B","path":"C:\\results\\old-late"}]}), 200).await["report"].clone());
     assert_eq!(reports[0]["outputs"], json!([{"id":"A","path":"C:\\results\\a1"}, {"id":"B","path":"C:\\results\\b1"}]));
     assert_eq!(reports[1]["outputs"], json!([{"id":"A","path":"C:\\results\\a2"}]));
     assert_eq!(reports[2]["outputs"], json!([]));
@@ -146,9 +156,9 @@ async fn output_deltas_preserve_names_and_remain_scoped_to_the_real_execution() 
     for report in &reports {
         assert_eq!(report["runId"], started["id"]);
         assert_eq!(report["nodeId"], "A");
-        assert_eq!(report["to"]["sessionId"], "deltas-manager");
+        assert_eq!(report["to"]["chatId"], s.chat("deltas-manager").chat_id);
     }
-    let status = manager(&s, "status", json!({"sessionId":"deltas-manager"}), 200).await;
+    let status = manager(&s, "deltas-manager", "status", json!({}), 200).await;
     assert_eq!(status["reports"], json!(reports));
     assert_eq!(status["pendingReports"], json!({"A":reports[3]["id"]}));
     assert_eq!(status["snapshot"], retried["snapshot"]);
@@ -183,20 +193,20 @@ async fn execution_rules_remain_frozen_on_retry_and_change_only_in_a_new_run() {
     content["output_rule"] = json!([{"id":"new"}]);
     let saved = post_json_over_tcp(s.server.addr(), "/api/scheduler/maps/work.json/nodes/save", &json!({"id":"A","content":content.to_string(),"revision":draft["revision"],"create":false}).to_string()).await;
     assert_eq!(saved.status, 200, "{}", saved.body);
-    submit(&s, json!({"sessionId":"frozen-old","body":"Original contract still applies","canComplete":true,"outputs":[{"id":"old","path":"C:/frozen/result.md"}]}), 200).await;
-    submit(&s, json!({"sessionId":"frozen-old","body":"New map cannot widen old execution","canComplete":true,"outputs":[{"id":"new","path":"C:/forbidden.md"}]}), 400).await;
-    let status = manager(&s, "status", json!({"sessionId":"frozen-manager"}), 200).await;
+    submit(&s, "frozen-old", json!({"body":"Original contract still applies","canComplete":true,"outputs":[{"id":"old","path":"C:/frozen/result.md"}]}), 200).await;
+    submit(&s, "frozen-old", json!({"body":"New map cannot widen old execution","canComplete":true,"outputs":[{"id":"new","path":"C:/forbidden.md"}]}), 400).await;
+    let status = manager(&s, "frozen-manager", "status", json!({}), 200).await;
     assert_eq!(status["snapshot"]["nodes"]["A"]["execution"], old);
-    manager(&s, "fail", json!({"sessionId":"frozen-manager","nodeId":"A","reason":"Explicit replacement"}), 200).await;
+    manager(&s, "frozen-manager", "fail", json!({"nodeId":"A","reason":"Explicit replacement"}), 200).await;
     s.herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"frozen-retry"},"native_cwd":s.data.path().join("node-zone")}));
-    let retry = manager(&s, "retry", json!({"sessionId":"frozen-manager","nodeId":"A","confirmed":true,"reason":"Retry after inspecting old effects"}), 200).await;
+    let retry = manager(&s, "frozen-manager", "retry", json!({"nodeId":"A","confirmed":true,"reason":"Retry after inspecting old effects"}), 200).await;
     let current = &retry["snapshot"]["nodes"]["A"]["execution"];
     assert_ne!(current["id"], old["id"]);
     assert_eq!(current["inputRule"], original_inputs);
     assert_eq!(current["outputRule"], original_outputs);
     assert_eq!(current["inputs"], json!([{"id":"brief","path":s.data.path().join("original.md")}]));
-    submit(&s, json!({"sessionId":"frozen-retry","body":"The edit cannot widen retry output","canComplete":true,"outputs":[{"id":"new","path":"C:/forbidden.md"}]}), 400).await;
-    submit(&s, json!({"sessionId":"frozen-retry","body":"Retry uses the original contract","canComplete":true,"outputs":[{"id":"old","path":"C:/retry.md"}]}), 200).await;
+    submit(&s, "frozen-retry", json!({"body":"The edit cannot widen retry output","canComplete":true,"outputs":[{"id":"new","path":"C:/forbidden.md"}]}), 400).await;
+    submit(&s, "frozen-retry", json!({"body":"Retry uses the original contract","canComplete":true,"outputs":[{"id":"old","path":"C:/retry.md"}]}), 200).await;
 
     s.start("new-manager").await;
     s.herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"new-node"},"native_cwd":s.data.path().join("node-zone")}));
@@ -205,8 +215,8 @@ async fn execution_rules_remain_frozen_on_retry_and_change_only_in_a_new_run() {
     assert_eq!(current["inputRule"], json!([{"id":"replacement","type":"file","path":"replacement.md"}]));
     assert_eq!(current["outputRule"], json!([{"id":"new"}]));
     assert_eq!(current["inputs"], json!([{"id":"replacement","path":s.data.path().join("replacement.md")}]));
-    submit(&s, json!({"sessionId":"new-node","body":"No inherited declaration","canComplete":true,"outputs":[{"id":"old","path":"C:/old.md"}]}), 400).await;
-    submit(&s, json!({"sessionId":"new-node","body":"Replacement output","canComplete":true,"outputs":[{"id":"new","path":"Z:/new/result.md"}]}), 200).await;
+    submit(&s, "new-node", json!({"body":"No inherited declaration","canComplete":true,"outputs":[{"id":"old","path":"C:/old.md"}]}), 400).await;
+    submit(&s, "new-node", json!({"body":"Replacement output","canComplete":true,"outputs":[{"id":"new","path":"Z:/new/result.md"}]}), 200).await;
 }
 
 // P8: operation authorization still rejects ambiguous persisted associations.
@@ -223,11 +233,11 @@ async fn ambiguous_node_associations_cannot_register_for_either_run() {
     s.dispatch("ambiguous-manager-two", &["A"]).await;
     let roots = [&first, &second].map(|run| s.config.scheduler.run_directory.join(run["id"].as_str().unwrap()));
     let mut collision: Value = serde_json::from_slice(&fs::read(roots[1].join("run.json")).unwrap()).unwrap();
-    collision["nodes"]["A"]["execution"]["chat"]["sessionId"] = json!("ambiguous-node");
+    collision["nodes"]["A"]["execution"]["chat"]["chatId"] = json!(s.chat("ambiguous-node").chat_id);
     fs::write(roots[1].join("run.json"), collision.to_string()).unwrap();
     let before = roots.each_ref().map(|root| ["run.json","history.jsonl","messages.jsonl"].map(|name| fs::read(root.join(name)).unwrap()));
     let calls = s.herdr.calls();
-    let denied = submit(&s, json!({"sessionId":"ambiguous-node","body":"Must not pick a Run", "canComplete":true,"outputs":[{"id":"A","path":"C:\\ambiguous.txt"}]}), 403).await;
+    let denied = submit(&s, "ambiguous-node", json!({"body":"Must not pick a Run", "canComplete":true,"outputs":[{"id":"A","path":"C:\\ambiguous.txt"}]}), 403).await;
     assert_eq!(denied["code"], "node-ambiguous");
     assert_eq!(roots.each_ref().map(|root| ["run.json","history.jsonl","messages.jsonl"].map(|name| fs::read(root.join(name)).unwrap())), before);
     assert_eq!(s.herdr.calls(), calls);

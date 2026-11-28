@@ -8,9 +8,14 @@ impl IntoResponse for HttpError<SessionEventError> {
     fn into_response(self) -> Response {
         match self.0 {
             SessionEventError::Forbidden => rejected(StatusCode::FORBIDDEN, "forbidden", "会话事件写入只接受本机来源：局域网设备不能伪造或刷面板。"),
-            SessionEventError::UnknownSession => rejected(StatusCode::NOT_FOUND, "unknown-session", "该会话尚未注册：非 register 事件不能为未知会话建行。"),
+            SessionEventError::InvalidCredentials => rejected(StatusCode::UNAUTHORIZED, "invalid-chat-credentials", "缺少有效的 Chat 接入凭据。"),
+            SessionEventError::Offline => rejected(StatusCode::CONFLICT, "chat-offline", "Chat 当前离线；仅有效心跳可以恢复在线。"),
+            SessionEventError::InvalidNativeSession => rejected(StatusCode::BAD_REQUEST, "invalid-native-session", "需要受支持的 agent 类型、原生会话标识与工作目录。"),
+            SessionEventError::AlreadyRegistered => rejected(StatusCode::CONFLICT, "chat-occupied", "本次启动已接入，或目标 Chat 仍有有效登记。"),
+            SessionEventError::HistorySaveFailed => rejected(StatusCode::INTERNAL_SERVER_ERROR, "history-save-failed", "无法保存本次原生会话记录。"),
+            SessionEventError::EntropyUnavailable => rejected(StatusCode::INTERNAL_SERVER_ERROR, "entropy-unavailable", "无法为 Chat 签发登记凭据。"),
             SessionEventError::LaunchMismatch => rejected(StatusCode::CONFLICT, "launch-mismatch", "上报不属于当前启动的目标和原生会话。"),
-            SessionEventError::Chief(error) => HttpError(error).into_response(),
+            SessionEventError::Chief(error) => HttpError(*error).into_response(),
         }
     }
 }

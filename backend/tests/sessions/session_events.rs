@@ -4,8 +4,8 @@
 //! 用例自己持有并经 `app_with_sessions` 注入，于是「浏览器可见的变化」能同时被订阅到——读路径（SSE）
 //! 落地之前，这份订阅就是可见变化的观测面。
 //!
-//! 覆盖：四种 kind 的成功回执与形状、`register` 的唯一建行与幂等、可空字段缺省即省略（不发 `null`）、
-//! `sessionFile`/`pid` 不进视图、状态幂等 upsert、未知会话 `404`、非法事件 `400`、超过 8KB `413`、
+//! 覆盖登记回执、独立 Chat、凭据拒绝、状态 upsert 与注销。视图不含凭据、`sessionFile` 或 `pid`。
+//! 还验证非法事件 `400`、超过 8KB `413`、
 //! 带查询串 `400`、未知路径 `unknown-endpoint`。
 
 #[path = "../common/mod.rs"]
@@ -15,7 +15,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use common::{HttpResponse, TestServer, post_json_over_tcp, post_over_tcp};
+use common::{ChatCredentials, HttpResponse, TestServer, post_json_over_tcp, post_over_tcp};
 use herdr_bot::sessions::observation::Observation;
 use herdr_bot::sessions::{SessionPolicy, SessionsState};
 use herdr_bot::{PowerOff, PowerOffFailure};
@@ -57,6 +57,14 @@ impl SessionServer {
         post_json_over_tcp(self.server.addr(), "/api/sessions/events", body).await
     }
 
+    async fn register(&self, id: &str) -> ChatCredentials {
+        ChatCredentials::register(self.server.addr(), id, json!({"cwd":"C:/work","agentType":"omp"})).await
+    }
+
+    async fn event(&self, chat: &ChatCredentials, kind: &str, data: Option<Value>) -> HttpResponse {
+        chat.event(self.server.addr(), kind, data).await
+    }
+
     /// 取走当前已发布的全部帧。
     fn drain_frames(&mut self) -> Vec<Observation> {
         let mut frames = Vec::new();
@@ -88,6 +96,19 @@ fn body_of(response: &HttpResponse) -> Value {
             response.status, response.body
         )
     })
+}
+
+fn registration(response: &HttpResponse, online_count: usize) -> ChatCredentials {
+    let chat = ChatCredentials::from_registration(response);
+    assert!(!chat.chat_id.is_empty());
+    assert!(!chat.token.is_empty());
+    let mut body = body_of(response);
+    body.as_object_mut().unwrap().remove("token");
+    assert_eq!(body, json!({
+        "outcome":"registered", "onlineCount":online_count, "historySaved":true,
+        "chatId":chat.chat_id,
+    }));
+    chat
 }
 
 /// 断言一次成功回执：HTTP 200 且恰好是 `{outcome}`。
@@ -166,47 +187,31 @@ async fn register_reports_online_count_and_publishes_the_view() {
     let mut server = SessionServer::start().await;
 
     let response = server
-        .post(r#"{"sessionId":"s1","kind":"register","data":{"cwd":"C:/work"}}"#)
+        .post(r#"{"sessionId":"s1","kind":"register","data":{"cwd":"C:/work","agentType":"omp"}}"#)
         .await;
-    assert_eq!(response.status, 200, "响应体：{}", response.body);
-    assert_eq!(
-        body_of(&response),
-        json!({"outcome": "registered", "onlineCount": 1, "historySaved": true})
-    );
-
-    // 视图字段与契约逐字一致：没有 pid/sessionFile、没有 state，可空字段一个 null 都不出现。
-    assert_eq!(
-        upsert_view(server.take_frame()),
-        json!({"sessionId": "s1", "cwd": "C:/work", "online": true})
-    );
+    let chat = registration(&response, 1);
+    assert_eq!(upsert_view(server.take_frame()), json!({
+        "chatId":chat.chat_id, "sessionId":"s1", "agentType":"omp", "cwd":"C:/work", "online":true,
+    }));
 }
 
-/// 原生类型与其他注册字段一样更新并进快照；开放未来字符串，兼容缺字段的旧扩展。
 #[tokio::test]
 async fn agent_type_round_trips_through_upserts_and_snapshots() {
     let mut server = SessionServer::start().await;
-    for agent_type in [Some("pi"), Some("omp"), Some("future-harness"), None] {
-        let mut data = json!({"cwd": "C:/work"});
-        if let Some(value) = agent_type {
-            data["agentType"] = json!(value);
-        }
-        let response = server
-            .post(
-                &json!({
-                    "sessionId": "native", "kind": "register", "data": data
-                })
-                .to_string(),
-            )
-            .await;
-        assert_eq!(response.status, 200, "{}", response.body);
+    for (index, agent_type) in ["pi", "omp"].into_iter().enumerate() {
+        let response = server.post(&json!({
+            "sessionId":"native", "kind":"register", "data":{"cwd":"C:/work","agentType":agent_type},
+        }).to_string()).await;
+        let chat = registration(&response, index + 1);
         let view = upsert_view(server.take_frame());
         let snapshot = serde_json::to_value(server.sessions.snapshot().await).unwrap();
-        assert_eq!(snapshot[0], view);
-        match agent_type {
-            Some(value) => assert_eq!(view["agentType"], value),
-            None => assert!(view.get("agentType").is_none()),
-        }
+        assert!(snapshot.as_array().unwrap().contains(&view));
+        assert_eq!(view["chatId"], chat.chat_id);
+        assert_eq!(view["agentType"], agent_type);
     }
+    let unsupported = server.post(r#"{"sessionId":"unsupported","kind":"register","data":{"cwd":"C:/work","agentType":"future-agent"}}"#).await;
+    assert_rejected(&unsupported, 400, "invalid-native-session");
+    server.assert_no_frame();
 }
 
 /// 注册时的展示字段是快照：`sessionName`/`model` 进视图，`sessionFile`/`pid` 只存下不下发；
@@ -217,130 +222,61 @@ async fn register_keeps_optional_fields_out_of_the_view_unless_present() {
 
     let response = server
         .post(
-            r#"{"sessionId":"s1","kind":"register","data":{"cwd":"C:/work","sessionName":"面板调试",
+            r#"{"sessionId":"s1","kind":"register","data":{"cwd":"C:/work","agentType":"omp","sessionName":"面板调试",
                 "sessionFile":"C:/s.jsonl","model":"opus-4.6","pid":4242}}"#,
         )
         .await;
-    assert_eq!(
-        body_of(&response),
-        json!({"outcome": "registered", "onlineCount": 1, "historySaved": true})
-    );
-    assert_eq!(
-        upsert_view(server.take_frame()),
-        json!({
-            "sessionId": "s1",
-            "sessionName": "面板调试",
-            "cwd": "C:/work",
-            "model": "opus-4.6",
-            "online": true
-        })
-    );
+    let first = registration(&response, 1);
+    assert_eq!(upsert_view(server.take_frame()), json!({
+        "chatId":first.chat_id, "sessionId":"s1", "agentType":"omp", "sessionName":"面板调试",
+        "cwd":"C:/work", "model":"opus-4.6", "online":true,
+    }));
 
-    // 显式 `null` 与缺省同义：都不进视图（不发 null）。
-    let response = server
-        .post(
-            r#"{"sessionId":"s2","kind":"register","data":{"cwd":"C:/w2","sessionName":null,"model":null}}"#,
-        )
-        .await;
-    assert_eq!(
-        body_of(&response),
-        json!({"outcome": "registered", "onlineCount": 2, "historySaved": true})
-    );
-    assert_eq!(
-        upsert_view(server.take_frame()),
-        json!({"sessionId": "s2", "cwd": "C:/w2", "online": true})
-    );
+    let response = server.post(
+        r#"{"sessionId":"s2","kind":"register","data":{"cwd":"C:/w2","agentType":"pi","sessionName":null,"model":null}}"#,
+    ).await;
+    let second = registration(&response, 2);
+    assert_eq!(upsert_view(server.take_frame()), json!({
+        "chatId":second.chat_id, "sessionId":"s2", "agentType":"pi", "cwd":"C:/w2", "online":true,
+    }));
 }
 
-/// 未知字段（信封上的 `v`/`ts`、data 里的多余字段）一律忽略，不改变任何结果。
 #[tokio::test]
-async fn unknown_fields_are_ignored() {
+async fn registration_cannot_adopt_a_chat_by_supplying_its_id() {
     let mut server = SessionServer::start().await;
-
-    let response = server
-        .post(
-            r#"{"sessionId":"s1","kind":"register","data":{"cwd":"C:/work","extra":1},"v":2,"ts":123}"#,
-        )
-        .await;
-    assert_eq!(
-        body_of(&response),
-        json!({"outcome": "registered", "onlineCount": 1, "historySaved": true})
-    );
-    assert_eq!(
-        upsert_view(server.take_frame()),
-        json!({"sessionId": "s1", "cwd": "C:/work", "online": true})
-    );
-}
-
-/// 重复 register 幂等：不新起行（在线数不涨），仍是 `registered`，且重注册按最新一次注册刷新展示快照。
-#[tokio::test]
-async fn repeated_register_is_idempotent_and_refreshes_the_snapshot() {
-    let mut server = SessionServer::start().await;
-
-    let first = server
-        .post(r#"{"sessionId":"s1","kind":"register","data":{"cwd":"C:/work","model":"opus"}}"#)
-        .await;
-    assert_eq!(
-        body_of(&first),
-        json!({"outcome": "registered", "onlineCount": 1, "historySaved": true})
-    );
-    server.drain_frames();
-
-    // 同一次注册重发：不新起行，在线数仍是 1，也没有任何可见变化。
-    let repeated = server
-        .post(r#"{"sessionId":"s1","kind":"register","data":{"cwd":"C:/work","model":"opus"}}"#)
-        .await;
-    assert_eq!(
-        body_of(&repeated),
-        json!({"outcome": "registered", "onlineCount": 1, "historySaved": true})
-    );
+    let existing = server.register("s1").await;
+    server.take_frame();
+    let attempt = json!({"kind":"register", "sessionId":"s1", "chatId":existing.chat_id,
+        "data":{"cwd":"C:/work","agentType":"omp"}});
+    assert_rejected(&server.post(&attempt.to_string()).await, 400, "invalid-event");
     server.assert_no_frame();
-
-    // 展示快照按最新一次注册刷新（不是只认第一次）。
-    server
-        .post(r#"{"sessionId":"s1","kind":"register","data":{"cwd":"C:/work","model":"sonnet"}}"#)
-        .await;
-    assert_eq!(
-        upsert_view(server.take_frame()),
-        json!({"sessionId": "s1", "cwd": "C:/work", "model": "sonnet", "online": true})
-    );
-
-    // 另一个会话是新行：在线数才涨到 2。
-    let other = server
-        .post(r#"{"sessionId":"s2","kind":"register","data":{"cwd":"C:/other"}}"#)
-        .await;
-    assert_eq!(
-        body_of(&other),
-        json!({"outcome": "registered", "onlineCount": 2, "historySaved": true})
-    );
+    assert_outcome(&server.event(&existing, "heartbeat", None).await, "accepted");
 }
 
-/// 重注册不改已有状态：`register` 不带状态，重注册既不回到「状态同步中」，也不产生任何可见变化。
 #[tokio::test]
-async fn repeated_register_preserves_the_observed_state_without_a_frame() {
+async fn manual_registration_with_the_same_native_id_creates_an_independent_chat() {
     let mut server = SessionServer::start().await;
+    let first = server.register("native").await;
+    server.take_frame();
+    assert_outcome(&server.event(&first, "state", Some(json!({"value":"awaiting-input"}))).await, "accepted");
+    let original = upsert_view(server.take_frame());
 
-    server
-        .post(r#"{"sessionId":"s1","kind":"register","data":{"cwd":"C:/work"}}"#)
-        .await;
-    server.drain_frames();
-    server
-        .post(r#"{"sessionId":"s1","kind":"state","data":{"value":"awaiting-input"}}"#)
-        .await;
-    assert_eq!(
-        upsert_view(server.take_frame()),
-        json!({"sessionId": "s1", "cwd": "C:/work", "online": true, "state": "awaiting-input"})
-    );
+    let second = server.register("native").await;
+    assert_ne!(first.chat_id, second.chat_id);
+    assert!(first.token != second.token, "independent registrations need different tokens");
+    let fresh = upsert_view(server.take_frame());
+    assert_eq!(fresh["chatId"], second.chat_id);
+    assert_eq!(fresh["sessionId"], original["sessionId"]);
+    assert!(fresh.get("state").is_none());
+    let snapshot = serde_json::to_value(server.sessions.snapshot().await).unwrap();
+    assert!(snapshot.as_array().unwrap().contains(&original));
 
-    // 若重注册清掉了状态，这里会看到一帧「没有 state」的 upsert；没有帧即证明状态被原样保留。
-    let response = server
-        .post(r#"{"sessionId":"s1","kind":"register","data":{"cwd":"C:/work"}}"#)
-        .await;
-    assert_eq!(
-        body_of(&response),
-        json!({"outcome": "registered", "onlineCount": 1, "historySaved": true})
-    );
+    let mut forged = second.clone();
+    forged.token = first.token;
+    let response = server.event(&forged, "unregister", None).await;
+    assert_rejected(&response, 401, "invalid-chat-credentials");
     server.assert_no_frame();
+    assert_outcome(&server.event(&second, "heartbeat", None).await, "accepted");
 }
 
 /// state 与带状态的心跳都写进同一个状态字段；同值（含纯心跳）不产生任何可见变化。
@@ -348,106 +284,57 @@ async fn repeated_register_preserves_the_observed_state_without_a_frame() {
 async fn state_and_heartbeat_upsert_the_state_idempotently() {
     let mut server = SessionServer::start().await;
 
-    server
-        .post(r#"{"sessionId":"s1","kind":"register","data":{"cwd":"C:/work"}}"#)
-        .await;
-    server.drain_frames();
-
-    let response = server
-        .post(r#"{"sessionId":"s1","kind":"state","data":{"value":"working"}}"#)
-        .await;
-    assert_outcome(&response, "accepted");
-    assert_eq!(
-        upsert_view(server.take_frame()),
-        json!({"sessionId": "s1", "cwd": "C:/work", "online": true, "state": "working"})
-    );
-
-    // 心跳携带的状态与 state 事件同一处理（丢 state 靠心跳自愈）。
-    let response = server
-        .post(r#"{"sessionId":"s1","kind":"heartbeat","data":{"value":"awaiting-input"}}"#)
-        .await;
-    assert_outcome(&response, "accepted");
-    assert_eq!(
-        upsert_view(server.take_frame()),
-        json!({"sessionId": "s1", "cwd": "C:/work", "online": true, "state": "awaiting-input"})
-    );
-
-    // 同值心跳与纯心跳都只是刷新在线，没有任何可见变化。
-    let repeated = server
-        .post(r#"{"sessionId":"s1","kind":"heartbeat","data":{"value":"awaiting-input"}}"#)
-        .await;
-    assert_outcome(&repeated, "accepted");
-    server.assert_no_frame();
-
-    let bare = server
-        .post(r#"{"sessionId":"s1","kind":"heartbeat"}"#)
-        .await;
-    assert_outcome(&bare, "accepted");
-    server.assert_no_frame();
+    let chat = server.register("s1").await;
+    server.take_frame();
+    for (kind, value) in [("state", "working"), ("heartbeat", "awaiting-input")] {
+        let response = server.event(&chat, kind, Some(json!({"value":value}))).await;
+        assert_outcome(&response, "accepted");
+        assert_eq!(upsert_view(server.take_frame()), json!({
+            "chatId":chat.chat_id, "sessionId":"s1", "agentType":"omp", "cwd":"C:/work", "online":true, "state":value,
+        }));
+    }
+    for data in [Some(json!({"value":"awaiting-input"})), None] {
+        assert_outcome(&server.event(&chat, "heartbeat", data).await, "accepted");
+        server.assert_no_frame();
+    }
 }
 
-/// unregister 只带 sessionId，回 `accepted` 并发布移除帧；行移除后同一 id 才算未知会话，可再注册。
 #[tokio::test]
 async fn unregister_removes_the_row_and_a_later_register_builds_a_new_one() {
     let mut server = SessionServer::start().await;
-
-    server
-        .post(r#"{"sessionId":"s1","kind":"register","data":{"cwd":"C:/work"}}"#)
-        .await;
-    server.drain_frames();
-
-    let response = server
-        .post(r#"{"sessionId":"s1","kind":"unregister"}"#)
-        .await;
-    assert_outcome(&response, "accepted");
-    assert_eq!(
-        server.take_frame(),
-        Observation::SessionRemove {
-            session_id: "s1".to_string()
-        }
-    );
-
-    // 行确已移除：心跳得到未知会话。
-    let heartbeat = server
-        .post(r#"{"sessionId":"s1","kind":"heartbeat"}"#)
-        .await;
-    assert_rejected(&heartbeat, 404, "unknown-session");
-
-    // 再注册即重新建行。
-    let response = server
-        .post(r#"{"sessionId":"s1","kind":"register","data":{"cwd":"C:/work"}}"#)
-        .await;
-    assert_eq!(
-        body_of(&response),
-        json!({"outcome": "registered", "onlineCount": 1, "historySaved": true})
-    );
-}
-
-/// 非 register 事件引用未知会话：一律 `404 unknown-session`，且不建行。
-#[tokio::test]
-async fn non_register_events_for_unknown_sessions_are_rejected_without_building_rows() {
-    let mut server = SessionServer::start().await;
-
-    let unknown_events = [
-        r#"{"sessionId":"ghost","kind":"heartbeat"}"#,
-        r#"{"sessionId":"ghost","kind":"heartbeat","data":{"value":"working"}}"#,
-        r#"{"sessionId":"ghost","kind":"state","data":{"value":"working"}}"#,
-        r#"{"sessionId":"ghost","kind":"unregister"}"#,
-    ];
-    for event in unknown_events {
-        let response = server.post(event).await;
-        assert_rejected(&response, 404, "unknown-session");
-    }
+    let first = server.register("s1").await;
+    server.take_frame();
+    assert_outcome(&server.event(&first, "unregister", None).await, "accepted");
+    assert_eq!(server.take_frame(), Observation::SessionRemove { chat_id: first.chat_id.clone() });
+    assert_rejected(&server.event(&first, "heartbeat", None).await, 401, "invalid-chat-credentials");
     server.assert_no_frame();
 
-    // 前面的事件一个都没建行：真正注册的会话是第 1 个在线会话。
-    let response = server
-        .post(r#"{"sessionId":"real","kind":"register","data":{"cwd":"C:/work"}}"#)
-        .await;
-    assert_eq!(
-        body_of(&response),
-        json!({"outcome": "registered", "onlineCount": 1, "historySaved": true})
-    );
+    let next = server.register("s1").await;
+    assert_ne!(first.chat_id, next.chat_id);
+    assert!(first.token != next.token, "manual reconnect must issue a new token");
+    assert_eq!(upsert_view(server.take_frame())["chatId"], next.chat_id);
+    assert_rejected(&server.event(&first, "unregister", None).await, 401, "invalid-chat-credentials");
+    server.assert_no_frame();
+    assert_outcome(&server.event(&next, "heartbeat", None).await, "accepted");
+}
+
+#[tokio::test]
+async fn non_register_events_require_credentials_for_the_same_registered_chat() {
+    let mut server = SessionServer::start().await;
+    let chat = server.register("real").await;
+    server.take_frame();
+    let unknown = ChatCredentials { chat_id: "unknown-chat".into(), token: chat.token.clone() };
+    for (kind, data) in [("heartbeat", None), ("state", Some(json!({"value":"working"}))), ("unregister", None)] {
+        assert_rejected(&server.event(&unknown, kind, data.clone()).await, 401, "invalid-chat-credentials");
+        let mut body = json!({"chatId":chat.chat_id,"kind":kind});
+        if let Some(data) = data { body["data"] = data; }
+        let missing = server.post(&body.to_string()).await;
+        assert_rejected(&missing, 401, "invalid-chat-credentials");
+        let mismatched = unknown.request(server.server.addr(), "POST", "/api/sessions/events", Some(&body.to_string())).await;
+        assert_rejected(&mismatched, 401, "invalid-chat-credentials");
+    }
+    server.assert_no_frame();
+    assert_eq!(server.sessions.snapshot().await.len(), 1);
 }
 
 /// 解析失败、缺字段、非法 kind、状态值非法都是 `400 invalid-event`，且都不建行。
@@ -455,6 +342,8 @@ async fn non_register_events_for_unknown_sessions_are_rejected_without_building_
 async fn malformed_or_incomplete_events_are_invalid_event() {
     let mut server = SessionServer::start().await;
 
+    let chat = server.register("validation-owner").await;
+    server.take_frame();
     let invalid_events = [
         ("空请求体", ""),
         ("不是 JSON", "not json at all"),
@@ -471,22 +360,10 @@ async fn malformed_or_incomplete_events_are_invalid_event() {
             "register cwd 不是字符串",
             r#"{"sessionId":"s","kind":"register","data":{"cwd":7}}"#,
         ),
-        ("state 缺 data", r#"{"sessionId":"s","kind":"state"}"#),
-        (
-            "state 缺 value",
-            r#"{"sessionId":"s","kind":"state","data":{"reason":"x"}}"#,
-        ),
-        (
-            "state 值非法",
-            r#"{"sessionId":"s","kind":"state","data":{"value":"busy"}}"#,
-        ),
-        (
-            "heartbeat 值非法",
-            r#"{"sessionId":"s","kind":"heartbeat","data":{"value":"在线"}}"#,
-        ),
+        ("register 缺 agentType", r#"{"sessionId":"s","kind":"register","data":{"cwd":"C:/work"}}"#),
     ];
     for (case, event) in invalid_events {
-        let response = server.post(event).await;
+        let response = chat.request(server.server.addr(), "POST", "/api/sessions/events", Some(event)).await;
         assert_eq!(response.status, 400, "用例「{case}」：{}", response.body);
         assert_eq!(
             body_of(&response)["code"],
@@ -494,16 +371,16 @@ async fn malformed_or_incomplete_events_are_invalid_event() {
             "用例「{case}」"
         );
     }
+    for (kind, data) in [
+        ("state", None),
+        ("state", Some(json!({"reason":"x"}))),
+        ("state", Some(json!({"value":"busy"}))),
+        ("heartbeat", Some(json!({"value":"在线"}))),
+    ] {
+        assert_rejected(&server.event(&chat, kind, data).await, 400, "invalid-event");
+    }
     server.assert_no_frame();
-
-    // 一个都没建行：被拒绝的事件不产生任何会话行。
-    let response = server
-        .post(r#"{"sessionId":"s","kind":"register","data":{"cwd":"C:/work"}}"#)
-        .await;
-    assert_eq!(
-        body_of(&response),
-        json!({"outcome": "registered", "onlineCount": 1, "historySaved": true})
-    );
+    assert_eq!(server.sessions.snapshot().await.len(), 1);
 }
 
 /// 超过 8KB 的请求体是 `413 payload-too-large`；8KB 以内的照常接受。
@@ -514,14 +391,14 @@ async fn oversized_event_payload_is_rejected() {
     let small_cwd = "a".repeat(8_000);
     let response = server
         .post(&format!(
-            r#"{{"sessionId":"s1","kind":"register","data":{{"cwd":"{small_cwd}"}}}}"#
+            r#"{{"sessionId":"s1","kind":"register","data":{{"agentType":"omp","cwd":"{small_cwd}"}}}}"#
         ))
         .await;
     assert_eq!(response.status, 200, "8KB 以内必须照常接受");
 
     let large_cwd = "a".repeat(8_200);
     let oversized =
-        format!(r#"{{"sessionId":"s2","kind":"register","data":{{"cwd":"{large_cwd}"}}}}"#);
+        format!(r#"{{"sessionId":"s2","kind":"register","data":{{"agentType":"omp","cwd":"{large_cwd}"}}}}"#);
     assert!(oversized.len() > 8 * 1024, "用例本身必须超过 8KB");
     let response = server.post(&oversized).await;
     assert_rejected(&response, 413, "payload-too-large");
@@ -538,19 +415,14 @@ async fn query_strings_are_rejected_as_unexpected_parameters() {
     let with_body = post_json_over_tcp(
         server.server.addr(),
         "/api/sessions/events?proxy=false",
-        r#"{"sessionId":"s1","kind":"register","data":{"cwd":"C:/work"}}"#,
+        r#"{"sessionId":"s1","kind":"register","data":{"cwd":"C:/work","agentType":"omp"}}"#,
     )
     .await;
     assert_rejected(&with_body, 400, "unexpected-parameters");
 
     // 被拒绝的请求没有建行。
-    let response = server
-        .post(r#"{"sessionId":"s1","kind":"register","data":{"cwd":"C:/work"}}"#)
-        .await;
-    assert_eq!(
-        body_of(&response),
-        json!({"outcome": "registered", "onlineCount": 1, "historySaved": true})
-    );
+    let response = server.post(r#"{"sessionId":"s1","kind":"register","data":{"cwd":"C:/work","agentType":"omp"}}"#).await;
+    registration(&response, 1);
 }
 
 /// 会话端点之外的路径仍然是可理解的 `unknown-endpoint`，不落到静态页面。
@@ -562,7 +434,7 @@ async fn unknown_session_paths_are_unknown_endpoint() {
         let response = post_json_over_tcp(
             server.server.addr(),
             path,
-            r#"{"sessionId":"s1","kind":"register","data":{"cwd":"C:/work"}}"#,
+            r#"{"sessionId":"s1","kind":"register","data":{"cwd":"C:/work","agentType":"omp"}}"#,
         )
         .await;
         assert_eq!(response.status, 404, "路径 {path}：{}", response.body);

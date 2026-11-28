@@ -23,7 +23,7 @@ async fn current_fact_save_failure_never_completes_or_closes() {
     let calls = s.herdr.calls();
     // FILE_SHARE_READ | FILE_SHARE_WRITE, deliberately not FILE_SHARE_DELETE.
     let held = fs::OpenOptions::new().read(true).share_mode(3).open(&path).unwrap();
-    let failed = manager_action(&s, "complete", json!({"sessionId":"commit-failed-manager","nodeId":"A","reason":"Not durable; must not close"}), 500).await;
+    let failed = manager_action(&s, "commit-failed-manager", "complete", json!({"nodeId":"A","reason":"Not durable; must not close"}), 500).await;
     assert_eq!(failed["code"], "complete-failed");
     let read = get_over_tcp(s.server.addr(), &format!("/api/workflow/runs/{id}")).await;
     assert_eq!(read.status, 200, "{}", read.body);
@@ -59,7 +59,7 @@ async fn history_failure_keeps_completion_and_close_without_duplicate_eligibilit
     let before = fs::read(&history_path).unwrap();
     // Permit independent reads, but deny actual history writes and replacement.
     let held = fs::OpenOptions::new().read(true).share_mode(1).open(&history_path).unwrap();
-    let completed = manager_action(&s, "complete", json!({"sessionId":"commit-history-manager","nodeId":"A","reason":"Verified result; history unavailable"}), 200).await;
+    let completed = manager_action(&s, "commit-history-manager", "complete", json!({"nodeId":"A","reason":"Verified result; history unavailable"}), 200).await;
     assert_eq!(completed["changed"], true);
     assert_eq!(completed["code"], "history-append-failed");
     assert_eq!(completed["stateCommitted"], true);
@@ -76,7 +76,7 @@ async fn history_failure_keeps_completion_and_close_without_duplicate_eligibilit
     wait_closed(&s, 1).await;
     assert_eq!(closes(&s).iter().map(|call| call["argv"].clone()).collect::<Vec<_>>(), vec![json!(["tab", "close", tab])]);
     drop(held);
-    let repeated = manager_action(&s, "complete", json!({"sessionId":"commit-history-manager","nodeId":"A","reason":"Duplicate must not repair history or close again"}), 200).await;
+    let repeated = manager_action(&s, "commit-history-manager", "complete", json!({"nodeId":"A","reason":"Duplicate must not repair history or close again"}), 200).await;
     assert_eq!(repeated["changed"], false);
     assert_eq!(repeated["snapshot"], completed["snapshot"]);
     assert_eq!(fs::read(root.join("run.json")).unwrap(), saved);
@@ -108,7 +108,7 @@ async fn sequential_duplicates_preserve_first_fact_and_single_in_flight_close() 
     let release = s.data.path().join("sequential-close-release");
     let _release_on_drop = ReleaseOnDrop(release.clone());
     s.herdr.set_behavior(json!({"tab_close_gate":{"wait_for_file":release,"timeout_ms":30000}}));
-    let completed = tokio::time::timeout(Duration::from_secs(10), manager_action(&s, "complete", json!({"sessionId":"commit-sequential-manager","nodeId":"A","reason":"First accepted handoff"}), 200)).await.expect("completion must not await close");
+    let completed = tokio::time::timeout(Duration::from_secs(10), manager_action(&s, "commit-sequential-manager", "complete", json!({"nodeId":"A","reason":"First accepted handoff"}), 200)).await.expect("completion must not await close");
     assert_eq!(completed["changed"], true);
     assert!(common::wait_until(Duration::from_secs(10), || closes(&s).len() == 1).await);
     let fact = completed["snapshot"]["nodes"]["A"]["completion"].clone();
@@ -118,7 +118,7 @@ async fn sequential_duplicates_preserve_first_fact_and_single_in_flight_close() 
     let history = fs::read(root.join("history.jsonl")).unwrap();
     submit_report(&s, "commit-sequential-A", "Post-completion limitation; must not revoke handoff", false).await;
     for reason in ["Second request", "Third request"] {
-        let repeated = tokio::time::timeout(Duration::from_secs(10), manager_action(&s, "complete", json!({"sessionId":"commit-sequential-manager","nodeId":"A","reason":reason}), 200)).await.expect("duplicate must not await the in-flight close");
+        let repeated = tokio::time::timeout(Duration::from_secs(10), manager_action(&s, "commit-sequential-manager", "complete", json!({"nodeId":"A","reason":reason}), 200)).await.expect("duplicate must not await the in-flight close");
         assert_eq!(repeated["changed"], false);
         assert_eq!(repeated["snapshot"]["nodes"]["A"]["completion"], fact);
     }
@@ -161,13 +161,14 @@ async fn concurrent_duplicates_commit_one_fact_and_attempt_one_close() {
     s.herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"commit-concurrent-B"},"native_cwd":s.data.path().join("node-zone"),"prompt_gate":{"wait_for_file":dispatch_release,"timeout_ms":30000},"tab_close_gate":{"wait_for_file":close_release,"timeout_ms":30000}}));
     let prompts = s.herdr.calls().iter().filter(|call| call["kind"] == "agent_prompt").count();
     let addr = s.server.addr();
-    let dispatch = common::OpenJsonRequest::submit(addr, "/api/workflow/manager/dispatch", &json!({"sessionId":"commit-concurrent-manager","nodes":["B"]}).to_string()).await;
+    let manager = s.chat("commit-concurrent-manager");
+    let dispatch = agent_open(addr, &manager, "/api/workflow/manager/dispatch", json!({"nodes":["B"]})).await;
     assert!(common::wait_until(Duration::from_secs(10), || s.herdr.calls().iter().filter(|call| call["kind"] == "agent_prompt").count() == prompts + 1).await, "B must reach the real external input gate");
-    let before = manager_action(&s, "status", json!({"sessionId":"commit-concurrent-manager"}), 200).await;
+    let before = manager_action(&s, "commit-concurrent-manager", "status", json!({}), 200).await;
     assert_eq!(before["snapshot"]["nodes"]["A"]["status"], "running");
     assert_eq!(before["snapshot"]["nodes"]["B"]["status"], "pending");
-    let first = common::OpenJsonRequest::submit(addr, "/api/workflow/manager/complete", &json!({"sessionId":"commit-concurrent-manager","nodeId":"A","reason":"Racing handoff one"}).to_string()).await;
-    let second = common::OpenJsonRequest::submit(addr, "/api/workflow/manager/complete", &json!({"sessionId":"commit-concurrent-manager","nodeId":"A","reason":"Racing handoff two"}).to_string()).await;
+    let first = agent_open(addr, &manager, "/api/workflow/manager/complete", json!({"nodeId":"A","reason":"Racing handoff one"})).await;
+    let second = agent_open(addr, &manager, "/api/workflow/manager/complete", json!({"nodeId":"A","reason":"Racing handoff two"})).await;
     let first = first.response();
     let second = second.response();
     tokio::pin!(first, second);

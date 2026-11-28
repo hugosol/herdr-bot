@@ -15,7 +15,7 @@ function shutdownWith(monitored: string[], phase: ShutdownView['phase'] = 'none'
   return {
     phase,
     serverTime: SERVER_TIME,
-    monitoredSessionIds: monitored,
+    monitoredChatIds: monitored,
     receivedAt: Date.now(),
   }
 }
@@ -74,7 +74,8 @@ function deferredReply() {
 
 /** 在线、agent 工作中的会话。 */
 const WORKING: SessionView = {
-  sessionId: 'sess-1',
+  chatId: 'sess-1',
+  sessionId: 'native-first',
   sessionName: '工作中会话',
   cwd: 'E:\\Developer\\myhub\\herdr-bot',
   online: true,
@@ -82,12 +83,12 @@ const WORKING: SessionView = {
 }
 
 /** 在线、等待用户输入的会话。 */
-const WAITING: SessionView = { ...WORKING, sessionId: 'sess-2', sessionName: '等待会话', state: 'awaiting-input' }
+const WAITING: SessionView = { ...WORKING, chatId: 'sess-2', sessionName: '等待会话', state: 'awaiting-input' }
 
 /** 离线（上报过期但登记仍在）、最后上报为工作中的会话。 */
 const OFFLINE: SessionView = {
   ...WORKING,
-  sessionId: 'sess-offline',
+  chatId: 'sess-offline',
   sessionName: '离线会话',
   online: false,
 }
@@ -95,7 +96,7 @@ const OFFLINE: SessionView = {
 /** 离线、未被监听的会话：用作「离线不能新增」的对照。 */
 const OFFLINE_UNMONITORED: SessionView = {
   ...OFFLINE,
-  sessionId: 'sess-offline-plain',
+  chatId: 'sess-offline-plain',
   sessionName: '离线未监听',
 }
 
@@ -138,7 +139,7 @@ describe('完成后关机监听的选择与撤销', () => {
       select.settle(
         jsonResponse(200, {
           outcome: 'selected',
-          shutdown: { monitoredSessionIds: ['sess-1'], phase: 'none', serverTime: SERVER_TIME },
+          shutdown: { monitoredChatIds: ['sess-1'], phase: 'none', serverTime: SERVER_TIME },
         }),
       )
     })
@@ -150,7 +151,7 @@ describe('完成后关机监听的选择与撤销', () => {
     recordingFetch(() =>
       jsonResponse(200, {
         outcome: 'selected',
-        shutdown: { monitoredSessionIds: ['sess-1'], phase: 'none', serverTime: SERVER_TIME },
+        shutdown: { monitoredChatIds: ['sess-1'], phase: 'none', serverTime: SERVER_TIME },
       }),
     )
     const { user } = await showSessions([WORKING])
@@ -177,7 +178,7 @@ describe('完成后关机监听的选择与撤销', () => {
     await user.click(button)
     expect(calls).toHaveLength(1)
     expect(calls[0].url).toBe('/api/shutdown/monitor')
-    expect(calls[0].body).toBe(JSON.stringify({ sessionId: 'sess-1', selected: true }))
+    expect(calls[0].body).toBe(JSON.stringify({ chatId: 'sess-1', selected: true }))
 
     // 答复到达之前不做本地乐观切换：按钮仍然未选中。
     expect(monitorButton('工作中会话').getByTestId('monitor-button')).toHaveAttribute(
@@ -191,7 +192,7 @@ describe('完成后关机监听的选择与撤销', () => {
         jsonResponse(200, {
           outcome: 'selected',
           shutdown: {
-            monitoredSessionIds: ['sess-1'],
+            monitoredChatIds: ['sess-1'],
             phase: 'none',
             serverTime: SERVER_TIME,
           },
@@ -220,7 +221,7 @@ describe('完成后关机监听的选择与撤销', () => {
       }),
     )
     await user.click(monitorButton('工作中会话').getByTestId('monitor-button'))
-    expect(calls[1].body).toBe(JSON.stringify({ sessionId: 'sess-1', selected: false }))
+    expect(calls[1].body).toBe(JSON.stringify({ chatId: 'sess-1', selected: false }))
     expect(monitorButton('工作中会话').getByTestId('monitor-button')).toHaveAttribute(
       'data-selected',
       'true',
@@ -231,7 +232,7 @@ describe('完成后关机监听的选择与撤销', () => {
         jsonResponse(200, {
           outcome: 'unselected',
           shutdown: {
-            monitoredSessionIds: [],
+            monitoredChatIds: [],
             phase: 'none',
             serverTime: SERVER_TIME,
           },
@@ -250,9 +251,9 @@ describe('完成后关机监听的选择与撤销', () => {
     await showSessions([
       WORKING,
       WAITING,
-      { ...WORKING, sessionId: 'sess-3', sessionName: '空闲会话', state: 'idle' },
-      { ...WORKING, sessionId: 'sess-4', sessionName: '离线会话', online: false },
-      { ...WORKING, sessionId: 'sess-5', sessionName: '状态未知会话', state: undefined },
+      { ...WORKING, chatId: 'sess-3', sessionName: '空闲会话', state: 'idle' },
+      { ...WORKING, chatId: 'sess-4', sessionName: '离线会话', online: false },
+      { ...WORKING, chatId: 'sess-5', sessionName: '状态未知会话', state: undefined },
     ])
 
     expect(monitorButton('工作中会话').queryByTestId('monitor-button')).not.toBeNull()
@@ -291,7 +292,7 @@ describe('完成后关机监听的选择与撤销', () => {
         jsonResponse(200, {
           outcome: 'unselected',
           shutdown: {
-            monitoredSessionIds: ['sess-1'],
+            monitoredChatIds: ['sess-1'],
             phase: 'none',
             serverTime: SERVER_TIME,
           },
@@ -360,14 +361,14 @@ describe('完成后关机监听的选择与撤销', () => {
     await user.click(offlineButton)
     expect(calls).toHaveLength(1)
     expect(calls[0].url).toBe('/api/shutdown/monitor')
-    expect(calls[0].body).toBe(JSON.stringify({ sessionId: 'sess-offline', selected: false }))
+    expect(calls[0].body).toBe(JSON.stringify({ chatId: 'sess-offline', selected: false }))
 
     // 回执只反馈本次命令的归宿，不凭本地翻转选中态。
     await act(async () => {
       revoke.settle(
         jsonResponse(200, {
           outcome: 'unselected',
-          shutdown: { monitoredSessionIds: ['sess-1'], phase: 'none', serverTime: SERVER_TIME },
+          shutdown: { monitoredChatIds: ['sess-1'], phase: 'none', serverTime: SERVER_TIME },
         }),
       )
     })
@@ -410,7 +411,7 @@ describe('全局清空监听', () => {
       clearing.settle(
         jsonResponse(200, {
           outcome: 'cancelled',
-          shutdown: { monitoredSessionIds: [], phase: 'none', serverTime: SERVER_TIME },
+          shutdown: { monitoredChatIds: [], phase: 'none', serverTime: SERVER_TIME },
         }),
       )
     })
@@ -486,7 +487,7 @@ describe('监听命令的未确认与明确拒绝', () => {
     recordingFetch(() =>
       jsonResponse(200, {
         // 200，但正文里没有可确认的目标值；只有回执带来的集合与页面刚刚提交过的目标值。
-        shutdown: { monitoredSessionIds: ['sess-1'], phase: 'none', serverTime: SERVER_TIME },
+        shutdown: { monitoredChatIds: ['sess-1'], phase: 'none', serverTime: SERVER_TIME },
       }),
     )
     const { user } = await showSessions([WORKING])

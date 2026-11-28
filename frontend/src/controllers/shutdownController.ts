@@ -99,10 +99,10 @@ export async function cancelShutdown(): Promise<CancelResult> {
  * 类别，不重发；P50）。回执里的关机状态与提交过的目标值都不拿来填补展示：选中态只随观察流更新。
  */
 export async function setMonitoring(
-  sessionId: string,
+  chatId: string,
   selected: boolean,
 ): Promise<MonitoringResult> {
-  const response = await send(MONITOR_SHUTDOWN_URL, { sessionId, selected })
+  const response = await send(MONITOR_SHUTDOWN_URL, { chatId, selected })
   if (response === null) return { kind: 'unconfirmed' }
 
   const body = await bodyOf(response)

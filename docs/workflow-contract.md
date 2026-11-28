@@ -15,12 +15,12 @@
 | --- | --- |
 | 规划者、Map、node | Map 是服务级静态定义；node 给出 Bot 引用、input 原文、zone ID 与同图依赖。边不传材料、不自动启动。运行期间保持定义与 Task 不变。 |
 | Bot | 跨 Map 共享的业务能力索引；when、description、input_rule、output_rule 分别说明适用性、能力、输入及成果，允许空字符串；不作为执行指令、运行规则或执行实例。 |
-| Task、Chat | Task 是可复用发起预设，Chat 是实际原生对话。Run 的管理者用 `manager` Task，Task 型节点用 `normal` Task，两者都支持 omp 和 pi。`normal` Task 也可独立发起。平台另有 `chief` Task，可委派工作，但不是 Run 管理者或普通节点执行目标。 |
+| Task、Chat | Task 是可复用发起预设，Chat 是具有稳定身份的对话归组，可包含多个原生会话记录。Run 的管理者用 `manager` Task，Task 型节点用 `normal` Task，两者都支持 omp 和 pi。`normal` Task 也可独立发起。平台另有 `chief` Task，可委派工作，但不是 Run 管理者或普通节点执行目标。 |
 | 人类 | 选择 manager Task、zone 与本次要求；核实、修复实际环境和产物，通过管理者 Chat 表达明确意图，不填身份参数、不编辑运行记录。 |
 | 管理者 Chat | 独占状态操作，先按 Map 输入要求读取与语义核实材料，在对话中澄清并确认 Run 输入就绪，再读取记录与材料判断交接，显式派发、完成、恢复或结束；不把报告、停轮、退出当完成，不强制持续续轮。不是业务 node。 |
 | 节点 Chat | 在定义 zone 做工作，以 report 随时保存并通知进展、问题、失败或成果，必填 body 与 boolean canComplete，可选 outputs（id 与本机绝对地址 path）。成果交接时先主动 approve，再 report；批准与报告正交，报告不需要发送确认。自动模式主动批准，人工模式仅原生确认中的显式 Yes 批准。批准不制造报告、不通知 manager、不推进流程，也不冻结正文；管理者仍须显式 complete。 |
-| 后端 | 检查同机来源、真实原生身份与 Run/执行归属、依赖和状态；串行同 Run 业务动作，保存当前事实与历史，提供报告和 collect。模型判断不能替代这些约束。 |
-| Herdr／agent／toolkit | Herdr 托管原生 Chat 与输入提交，各 Task 选择的 omp 或 pi 执行；toolkit 经公共 Prompt/Session/HTTP 能力自动取得身份、注入指引、调用并取消请求，不依赖 connect-bot 开关。 |
+| 后端 | 检查同机来源、有效 Chat 接入资格与 Run/执行归属、依赖和状态；串行同 Run 业务动作，保存当前事实与历史，提供报告和 collect。模型判断不能替代这些约束。 |
+| Herdr／agent／toolkit | Herdr 托管原生 Chat 与输入提交，各 Task 选择的 omp 或 pi 执行；toolkit 保留原生 Session 与请求取消边界，经共享 Chat 接入上下文取得业务身份及凭据；调用依赖有效 connect-bot 接入，不向模型暴露凭据。 |
 | Run、workflow | Run 保存本次事实及派发时冻结的文件交接规则，而非整张 Map 快照；同一 Map 可有多个独立 Run。workflow 只读观察执行事实、定位/恢复已关联 Chat，并允许人类重命名 Run；不暗中创建、接管或改状态。 |
 
 新启动 omp / pi 的文件可能尚未落盘（pi 在首次用户或助手消息出现后创建文件）；仅对官方引用、绝对标准原生路径、实际 NotFound 与已报告 cwd 的组合接受路径内身份，文件存在时仍以文件头为准。这是显式命名约定信任而非文件头验证；照常先关联再提交指示。仅凭可信历史保存的同一路径与 ID 可以定位未落盘当前 Chat，新进程恢复仍须确认原身份；身份冲突拒绝，不自动改绑、轮询或补关联旧 Run。见 [ADR 0014](adr/0014-unpersisted-omp-startup-identity.md)。
@@ -44,7 +44,7 @@ Run 仅有 running、paused、completed；node 仅有 pending、running、failed
 - 每个新 Run 保存自身完整 Map 副本，另有当前事实、追加历史、追加报告三份运行记录；便于直接读取但不提供数据库事务、跨文件原子、断电安全或多进程协议。Windows 替换不先删正式文件，残缺记录拒绝追加，不自动修复。
 - 后端重启后旧 Run 的执行事实只读，保留原状态、报告和 Chat 关联，拒绝动作/report/collect；人类仍可修改名称。普通 Chat Resume 不接管。未接管是服务上下文事实，不是持久 Run 状态。
 - Run 可选 `name` 仅供人类识别，不参与 Map、身份、依赖或执行逻辑；旧记录缺字段无需迁移。详情标题优先名称，否则沿用冻结 Map 标题 / 保存 Map 标识；列表优先名称，否则沿用保存 Map 标识，名称、ID 与 Map 均可搜索。标题旁「重命名」展开以当前显示标题为初值的输入；保存去除首尾空白、拒绝空名称、允许重名，取消不写入，失败保留草稿。`PATCH /api/workflow/runs/{id}` 接收 `{ name: string }`，成功返回与 GET 相同的详情；保存后同步列表/详情并刷新，切换 Run 不应用迟到结果。历史/未接管 Run 同样可重命名，不恢复管理或修改执行事实。
-- 同机来源限制不是认证，session_id 不是秘密；接受同机进程冒用风险，不引入 token 或沙箱。未来提高认证、归属、事务或存储保证须同步接口、迁移及验证，不能静默改变调用者依赖。
+- 同机来源、Chat 接入资格和业务归属分别校验。chat_id 不是秘密；每次登记的 token 证明当前接入，不构成本机进程沙箱。离线保留期暂停业务权限，登记清除后旧 token 失效。
 - 图来自本 Run 的冻结 Map；副本缺失、损坏或无法与节点身份对应时保留保存事实但不画图，也不读取原 Map 作为回退。轮询默认 5 秒、collect 默认 90 分钟；有效配置、稳定路径和较长 HTTP 预算见[记录及配置](workflow-runtime.md#记录及配置)。
 
 ## 可观察承诺与长期规则索引
@@ -82,7 +82,7 @@ Run 仅有 running、paused、completed；node 仅有 pending、running、failed
 | P20 | 已记录派发与重复状态动作不重复效果、不覆盖首次事实；异常窗口不承诺完整幂等。 | [派发](workflow-runtime.md#管理者显式批量派发)、[暂停/恢复](workflow-runtime.md#暂停新执行与恢复派发资格) |
 | P21 | 同 Run 完整批次串行，其他 Run 和已启动 Chat 工作可继续。 | [并发边界](workflow-runtime.md#完整批次与并发调用) |
 | P22 | 工具归属来自真实会话与当前/保留执行，不接受模型自报或跨 Run 越权。 | [归属检查](workflow-runtime.md#角色归属与来源集成检查) |
-| P23 | 同机来源与会话关联分别检查；session_id 不充当秘密认证。 | [归属检查](workflow-runtime.md#角色归属与来源集成检查) |
+| P23 | 同机来源、当前 Chat 接入 token 与业务关联分别检查；chat_id 不充当秘密凭据。 | [归属检查](workflow-runtime.md#角色归属与来源集成检查) |
 | P24 | report 提交 body、严格 boolean canComplete 及可选命名 outputs，系统确定报告 ID/时间/来源/执行/接收者，不改状态。 | [报告](workflow-runtime.md#节点报告与独立通知) |
 | P25 | 报告保存失败不产生待办/通知。 | [报告阶段结果](workflow-runtime.md#节点报告与独立通知) |
 | P26 | 保存成功、投递失败仍可 collect，明确分阶段结果，不回滚/暂停/补投/仅为此重报。 | [报告](workflow-runtime.md#节点报告与独立通知) |
@@ -129,7 +129,7 @@ Run 仅有 running、paused、completed；node 仅有 pending、running、failed
 | P57 | 图注明冻结 Map；副本丢失/损坏/不对应不回退也不伪造历史图，保存事实/关联仍可读。 | [历史降级](workflow-runtime.md#发起与观察) |
 | P58 | manager 角色随 manager Task 启用，node 角色随节点派发及关联 Resume 启用，不同 node cwd 下读取稳定配置。 | [部署检查](workflow-runtime.md#角色归属与来源集成检查) |
 | P59 | 实际 Chat 通过公共 Prompt 获得角色指引，工具参数不暴露自报身份/归属。 | [角色矩阵](workflow-runtime.md#角色责任与批准动作矩阵) |
-| P60 | 扩展经公共能力工作、支持取消，不依赖 connect-bot 开关或私有实现。 | [公共能力](workflow-runtime.md#角色调用方及公共能力的部署边界) |
+| P60 | 扩展经公共能力工作、支持取消；业务调用依赖有效 connect-bot 接入及后端角色授权，不依赖私有原生实现。 | [公共能力](workflow-runtime.md#角色调用方及公共能力的部署边界) |
 | P61 | 报告投递诊断含 Run/报告/目标/结果/原因，不重复正文；诊断失败不撤销/重投。 | [诊断](workflow-runtime.md#节点报告与独立通知) |
 | P62 | 真实 A/B→C 中 C 确实读取两份指定材料，三产物符合启动前独立预期，不能用手改事实替代。 | [真实汇合](workflow-fan-in-acceptance.md) |
 | P63 | 前置交接后可继续收尾，manager 显式推进 complete/dispatch/finish；干预如实记录。 | [活动顺序](workflow-fan-in-acceptance.md#显式交接产物与活动顺序p6201p6301) |

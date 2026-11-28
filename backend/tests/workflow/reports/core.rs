@@ -13,7 +13,7 @@ async fn node_reports_are_system_attributed_append_only_and_do_not_complete_work
     let before = fs::read(root.join("run.json")).unwrap();
     let mut reports = Vec::new();
     for body in ["Result: C:\\results\\one.txt; draft only", "Result: C:\\results\\two.txt; reviewed"] {
-        let response = post_json_over_tcp(s.server.addr(), "/api/workflow/node/report", &json!({"sessionId":"node-report","body":body,"canComplete":body.ends_with("reviewed")}).to_string()).await;
+        let response = s.agent("node-report", "/api/workflow/node/report", json!({"body":body,"canComplete":body.ends_with("reviewed")})).await;
         assert_eq!(response.status, 200, "{}", response.body);
         let value: Value = serde_json::from_str(&response.body).unwrap();
         assert_eq!(value["saved"], true);
@@ -30,8 +30,8 @@ async fn node_reports_are_system_attributed_append_only_and_do_not_complete_work
         assert_eq!(report["nodeId"], "A");
         let run: Value = serde_json::from_slice(&before).unwrap();
         assert_eq!(report["executionId"], run["nodes"]["A"]["execution"]["id"]);
-        assert_eq!(report["from"]["sessionId"], "node-report");
-        assert_eq!(report["to"]["sessionId"], "manager-report");
+        assert_eq!(report["from"]["chatId"], s.chat("node-report").chat_id);
+        assert_eq!(report["to"]["chatId"], s.chat("manager-report").chat_id);
     }
     assert_eq!(common::read_json_lines(&root.join("messages.jsonl")), reports);
     assert_eq!(fs::read(root.join("run.json")).unwrap(), before);
@@ -68,7 +68,7 @@ async fn report_save_failure_has_no_message_pending_item_or_host_delivery() {
     readonly.set_readonly(true);
     fs::set_permissions(&path, readonly).unwrap();
     let calls = s.herdr.calls();
-    let response = post_json_over_tcp(s.server.addr(), "/api/workflow/node/report", &json!({"sessionId":"node-save-error","body":"must not persist or notify","canComplete":false,"outputs":[{"id":"result","path":"C:\\failed-candidate.txt"}]}).to_string()).await;
+    let response = s.agent("node-save-error", "/api/workflow/node/report", json!({"body":"must not persist or notify","canComplete":false,"outputs":[{"id":"result","path":"C:\\failed-candidate.txt"}]})).await;
     fs::set_permissions(&path, original).unwrap();
     assert_eq!(response.status, 500, "{}", response.body);
     let value: Value = serde_json::from_str(&response.body).unwrap();
@@ -83,7 +83,7 @@ async fn report_save_failure_has_no_message_pending_item_or_host_delivery() {
     // P25.02: a failed save must not produce even a transient collect wakeup.
     // The whole 1s backend deadline is observed, not just the empty report index.
     let start = std::time::Instant::now();
-    let response = tokio::time::timeout(Duration::from_secs(3), post_json_over_tcp(s.server.addr(), "/api/workflow/manager/collect", r#"{"sessionId":"manager-save-error"}"#)).await.unwrap();
+    let response = tokio::time::timeout(Duration::from_secs(3), s.agent("manager-save-error", "/api/workflow/manager/collect", json!({}))).await.unwrap();
     assert_eq!(response.status, 200, "{}", response.body);
     let collected: Value = serde_json::from_str(&response.body).unwrap();
     assert_eq!(collected["reason"], "timeout");
@@ -109,13 +109,14 @@ async fn delayed_failed_notification_preserves_saved_report_and_pending_handoff(
     let release = s.data.path().join("notify-release");
     s.herdr.set_behavior(json!({"fail_prompt":true,"prompt_gate":{"wait_for_file":release,"timeout_ms":10000}}));
     let addr = s.server.addr();
-    let request = tokio::spawn(async move { post_json_over_tcp(addr, "/api/workflow/node/report", &json!({"sessionId":"node-notify-error","body":"SENSITIVE-RESULT: saved before notification","canComplete":true,"outputs":[{"id":"result","path":"C:\\saved-despite-notification.txt"}]}).to_string()).await });
+    let node = s.chat("node-notify-error");
+    let request = tokio::spawn(async move { agent_post(addr, &node, "/api/workflow/node/report", json!({"body":"SENSITIVE-RESULT: saved before notification","canComplete":true,"outputs":[{"id":"result","path":"C:\\saved-despite-notification.txt"}]})).await });
     common::wait_until(Duration::from_secs(5), || s.herdr.calls().iter().filter(|c| c["kind"] == "agent_prompt").count() == 3).await;
     assert!(!request.is_finished());
     let reports = common::read_json_lines(&root.join("messages.jsonl"));
     assert_eq!(reports.len(), 1);
     let report_id = reports[0]["id"].clone();
-    let response = post_json_over_tcp(s.server.addr(), "/api/workflow/manager/status", &json!({"sessionId":"manager-notify-error"}).to_string()).await;
+    let response = s.agent("manager-notify-error", "/api/workflow/manager/status", json!({})).await;
     assert_eq!(response.status, 200, "{}", response.body);
     let status: Value = serde_json::from_str(&response.body).unwrap();
     fs::write(release, b"release").unwrap();
@@ -146,7 +147,6 @@ async fn delayed_failed_notification_preserves_saved_report_and_pending_handoff(
 // Only the external Herdr process is controlled, never report persistence.
 #[tokio::test]
 async fn disconnected_report_caller_keeps_saved_fact_and_does_not_lock_run_during_delivery() {
-    use tokio::io::AsyncWriteExt;
     let s = Scenario::new().await;
     let started = s.start("disconnect-report-manager").await;
     s.herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"disconnect-report-node"},"native_cwd":s.data.path().join("node-zone")}));
@@ -158,9 +158,7 @@ async fn disconnected_report_caller_keeps_saved_fact_and_does_not_lock_run_durin
     }
     let gate = Release(release.clone());
     s.herdr.set_behavior(json!({"fail_prompt":true,"prompt_gate":{"wait_for_file":release,"timeout_ms":10000}}));
-    let body = json!({"sessionId":"disconnect-report-node","body":"Saved despite disconnected caller","canComplete":false,"outputs":[{"id":"result","path":"C:\\disconnect\\result.txt"}]}).to_string();
-    let mut caller = tokio::net::TcpStream::connect(s.server.addr()).await.unwrap();
-    caller.write_all(format!("POST /api/workflow/node/report HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", s.server.addr(), body.len()).as_bytes()).await.unwrap();
+    let caller = agent_open(s.server.addr(), &s.chat("disconnect-report-node"), "/api/workflow/node/report", json!({"body":"Saved despite disconnected caller","canComplete":false,"outputs":[{"id":"result","path":"C:\\disconnect\\result.txt"}]})).await;
     common::wait_until(Duration::from_secs(5), || s.herdr.calls().iter().filter(|call| call["kind"] == "agent_prompt").count() == 3).await;
     drop(caller);
     let route = format!("/api/workflow/runs/{}", started["id"].as_str().unwrap());
@@ -173,7 +171,7 @@ async fn disconnected_report_caller_keeps_saved_fact_and_does_not_lock_run_durin
     assert_eq!(report["outputs"], json!([{"id":"result","path":"C:\\disconnect\\result.txt"}]));
     assert_eq!(report["to"], started["run"]["manager"]);
     assert_eq!(saved["pendingReports"], json!({"A":report["id"]}));
-    let paused = tokio::time::timeout(Duration::from_secs(2), post_json_over_tcp(s.server.addr(), "/api/workflow/manager/pause", r#"{"sessionId":"disconnect-report-manager"}"#)).await.expect("notification must not hold Run operation lock");
+    let paused = tokio::time::timeout(Duration::from_secs(2), s.agent("disconnect-report-manager", "/api/workflow/manager/pause", json!({}))).await.expect("notification must not hold Run operation lock");
     assert_eq!(paused.status, 200, "{}", paused.body);
     drop(gate);
     // This is a bounded development regression, not P23/P36 cross-host proof.
@@ -187,9 +185,8 @@ async fn disconnected_report_caller_keeps_saved_fact_and_does_not_lock_run_durin
     assert_eq!(s.herdr.calls().iter().filter(|call| call["kind"] == "agent_prompt").count(), 3);
 }
 
-// P24.01: neither a manager/unknown session nor forged ownership fields may
-// produce a report or manager input. Business declarations are not ownership;
-// sessionId belongs to the trusted public Session transport adapter.
+// P24.01: an authenticated manager or unassociated Chat cannot report as a
+// node. An authenticated node cannot choose a different owner in the payload.
 #[tokio::test]
 async fn report_rejects_non_node_identity_and_caller_supplied_ownership() {
     let s = Scenario::new().await;
@@ -197,15 +194,18 @@ async fn report_rejects_non_node_identity_and_caller_supplied_ownership() {
     s.herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"node-reject"},"native_cwd":s.data.path().join("node-zone")}));
     s.dispatch("manager-reject", &["A"]).await;
     let calls = s.herdr.calls();
-    for (body, expected) in [
-        (json!({"sessionId":"manager-reject","body":"manager cannot report","canComplete":false}), 403),
-        (json!({"sessionId":"unassociated","body":"no binding","canComplete":false}), 403),
-        (json!({"sessionId":"node-reject","body":"forged","canComplete":false,"runId":"another-run"}), 400),
-        (json!({"sessionId":"node-reject","body":"forged","canComplete":false,"nodeId":"B"}), 400),
-        (json!({"sessionId":"node-reject","body":"forged","canComplete":false,"target":"another-chat"}), 400),
-        (json!({"sessionId":"node-reject"}), 400),
+    let manager = s.chat("manager-reject");
+    let node = s.chat("node-reject");
+    let unassociated = ChatCredentials::register(s.server.addr(), "unassociated", json!({"cwd":s.data.path(),"agentType":"omp"})).await;
+    for (chat, body, expected) in [
+        (&manager, json!({"body":"manager cannot report","canComplete":false}), 403),
+        (&unassociated, json!({"body":"no binding","canComplete":false}), 403),
+        (&node, json!({"body":"forged","canComplete":false,"runId":"another-run"}), 400),
+        (&node, json!({"body":"forged","canComplete":false,"nodeId":"B"}), 400),
+        (&node, json!({"body":"forged","canComplete":false,"target":"another-chat"}), 400),
+        (&node, json!({}), 400),
     ] {
-        let response = post_json_over_tcp(s.server.addr(), "/api/workflow/node/report", &body.to_string()).await;
+        let response = agent_post(s.server.addr(), chat, "/api/workflow/node/report", body).await;
         assert_eq!(response.status, expected, "{}", response.body);
     }
     assert!(fs::read(s.config.scheduler.run_directory.join(started["id"].as_str().unwrap()).join("messages.jsonl")).unwrap().is_empty());
@@ -228,7 +228,7 @@ async fn report_delivery_diagnostics_are_body_free_and_sink_failure_never_retrie
         let before = fs::read(s.config.scheduler.run_directory.join(id).join("run.json")).unwrap();
         let failed = mode != "success";
         s.herdr.set_behavior(json!({"fail_prompt":failed}));
-        let response = post_json_over_tcp(s.server.addr(), "/api/workflow/node/report", &json!({"sessionId":"node-diagnostic","body":"SENSITIVE-DIAGNOSTIC-BODY","canComplete":false}).to_string()).await;
+        let response = s.agent("node-diagnostic", "/api/workflow/node/report", json!({"body":"SENSITIVE-DIAGNOSTIC-BODY","canComplete":false})).await;
         assert_eq!(response.status, 200, "{}", response.body);
         let value: Value = serde_json::from_str(&response.body).unwrap();
         assert_eq!(value["saved"], true);

@@ -6,7 +6,7 @@ import path from 'node:path'
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
 
-import { startServer, type E2EServer } from '../../support/support'
+import { confirmChatAdmission, registerChat, startServer, type E2EServer } from '../../support/support'
 import { zoneRowFor } from '../../support/ui'
 
 const TASK = {
@@ -92,6 +92,45 @@ function callsOfKind(kind: string): Record<string, unknown>[] {
   return (server?.herdrCalls() ?? []).filter((call) => call.kind === kind)
 }
 
+for (const [choice, expected] of [
+  ['code-review', '/skill:code-review 固定指示\n\n本次输入'],
+  ['', '固定指示\n\n本次输入'],
+]) {
+  test(`初始 Skill 本次选择 ${choice || '无'}，重新打开恢复 Task 默认值`, async ({ page }, testInfo) => {
+    server = await startServer({ herdr: {} })
+    const zones = await prepareZones(server.baseURL)
+    const task = await prepareTask(server.baseURL, { ...TASK, taskType: 'normal', suite: null, skill: 'teach', prompt: '固定指示' })
+    const other = await prepareTask(server.baseURL, { ...TASK, taskType: 'normal', suite: null, name: '另一 Task', skill: 'code-review' })
+    await page.goto(server.baseURL)
+    let dialog = await openChatDialog(page, zones.normal)
+    await dialog.getByTestId('task').selectOption(task.id)
+    let skill = dialog.getByRole('combobox', { name: '初始 Skill' })
+    await expect(skill).toHaveValue('teach')
+    await skill.selectOption('')
+    await dialog.getByTestId('task').selectOption(other.id)
+    await expect(skill).toHaveValue('code-review')
+    await dialog.getByTestId('task').selectOption(task.id)
+    await expect(skill).toHaveValue('teach')
+    await skill.selectOption(choice)
+    await dialog.getByTestId('chat-input').fill('本次输入')
+    await skill.scrollIntoViewIfNeeded()
+    await expect(skill).toBeVisible()
+    await page.screenshot({ path: testInfo.outputPath('initial-skill.png'), fullPage: true })
+    await dialog.getByTestId('chat-create-submit').click()
+    await expect(dialog.getByTestId('chat-create-success')).toHaveText('创建成功，初始指示已提交')
+    await expect(skill).toBeDisabled()
+    const prompts = callsOfKind('agent_prompt')
+    expect(prompts).toHaveLength(1)
+    expect(prompts[0].text).toBe(expected)
+    expect((await server.getTasks()).tasks.find(saved => saved.id === task.id)?.skill).toBe('teach')
+    await dialog.getByTestId('chat-create-close').click()
+    dialog = await openChatDialog(page, zones.normal)
+    await dialog.getByTestId('task').selectOption(task.id)
+    skill = dialog.getByRole('combobox', { name: '初始 Skill' })
+    await expect(skill).toHaveValue('teach')
+  })
+}
+
 test('App 创建在默认 Space 降级后显示实际位置并等待原生 ready', async ({ page }, testInfo) => {
   server = await startServer({
     herdr: { behavior: { app_spaces: [{ id: 'space-default', name: 'bot-playground', tabs: [] }] } },
@@ -125,7 +164,11 @@ test('App 创建在默认 Space 降级后显示实际位置并等待原生 ready
   const data = { launchId: argv[6], targetId: argv[7], agentType: 'omp', cwd: zones.normalPath, pid: 43127 }
   await jsonPost(server.baseURL, '/api/sessions/events', { kind: 'launch_identity', sessionId: 'browser-app-native', data })
   expect(callsOfKind('core_send')).toHaveLength(0)
+  const connection = await registerChat(server, 'browser-app-native', { ...data, launch: { launchId: data.launchId, targetId: data.targetId } })
   await jsonPost(server.baseURL, '/api/sessions/events', { kind: 'launch_ready', sessionId: 'browser-app-native', data })
+  await expect(dialog.getByTestId('chat-create-stage')).toHaveText('正在初始化输入')
+  expect(callsOfKind('core_send')).toHaveLength(0)
+  await confirmChatAdmission(server, connection)
   await expect(dialog.getByTestId('chat-create-success')).toHaveText('创建成功，初始指示已提交')
   await expect(dialog).toContainText('bot-playground（space-default）')
   const sent = callsOfKind('core_send')
@@ -188,7 +231,11 @@ test('从普通目录与 Git 工作树对应的 zone 行发起 Chat：预览名�
   await jsonPost(server.baseURL, '/api/sessions/events', { kind: 'launch_identity', sessionId: 'browser-owned-native', data })
   await expect(dialog.getByTestId('chat-create-stage')).toHaveText('正在初始化输入')
   expect(callsOfKind('agent_prompt')).toHaveLength(0)
+  const connection = await registerChat(server, 'browser-owned-native', { ...data, launch: { launchId: data.launchId, targetId: data.targetId } })
   await jsonPost(server.baseURL, '/api/sessions/events', { kind: 'launch_ready', sessionId: 'browser-owned-native', data })
+  await expect(dialog.getByTestId('chat-create-stage')).toHaveText('正在初始化输入')
+  expect(callsOfKind('agent_prompt')).toHaveLength(0)
+  await confirmChatAdmission(server, connection)
 
   // 就绪之后才进入提交阶段；提交响应未确认之前没有成功。
   await expect(dialog.getByTestId('chat-create-stage')).toHaveText('正在提交初始指示', {
@@ -273,7 +320,8 @@ test('P28 P50 原进程被替换时页面显示取消且不向新 owner 提交',
   await dialog.getByTestId('chat-input').fill('不得送给替换进程')
   await dialog.getByTestId('chat-create-submit').click()
   await expect(dialog.getByTestId('chat-create-stage')).toContainText('初始指示未提交，1 秒后重试（最多重试 5 次）')
-  backend.setHerdrBehavior({ launch_pid: 43128 })
+  const target = callsOfKind('agent_start')[0].name as string
+  backend.setHerdrBehavior({ native_targets: { [target]: { launch_pid: 43128 } } })
   const failure = dialog.getByTestId('chat-create-failure')
   await expect(failure).toContainText('已取消重试')
   await expect(failure).toContainText('初始指示未提交，不会自动重发')

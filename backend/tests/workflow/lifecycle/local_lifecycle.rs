@@ -7,9 +7,13 @@ async fn request(s: &Scenario, route: &str, body: Value, status: u16) -> Value {
     assert_eq!(response.status, status, "{route}: {}", response.body);
     serde_json::from_str(&response.body).unwrap()
 }
-async fn action(s: &Scenario, session: &str, name: &str, mut body: Value, status: u16) -> Value {
-    body["sessionId"] = json!(session);
-    request(s, &format!("/api/workflow/manager/{name}"), body, status).await
+async fn agent(s: &Scenario, session: &str, route: &str, body: Value, status: u16) -> Value {
+    let response = tokio::time::timeout(Duration::from_secs(10), s.agent(session, route, body)).await.expect("agent action must make bounded progress");
+    assert_eq!(response.status, status, "{route}: {}", response.body);
+    serde_json::from_str(&response.body).unwrap()
+}
+async fn action(s: &Scenario, session: &str, name: &str, body: Value, status: u16) -> Value {
+    agent(s, session, &format!("/api/workflow/manager/{name}"), body, status).await
 }
 fn native(s: &Scenario, session: &str) {
     s.herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":session},"native_cwd":s.data.path().join("node-zone")}));
@@ -41,7 +45,7 @@ async fn setup(s: &Scenario) {
     }
 }
 async fn report(s: &Scenario, session: &str, body: &str) -> Value {
-    request(s, "/api/workflow/node/report", json!({"sessionId":session,"body":body,"canComplete":true}), 200).await
+    agent(s, session, "/api/workflow/node/report", json!({"body":body,"canComplete":true}), 200).await
 }
 
 // P27 independent outcome: pause only changes the parent's eligibility. A
@@ -72,7 +76,7 @@ async fn parent_pause_rejects_local_dispatch_retry_but_child_work_and_handoff_co
         native(&s, identity);
         let dispatched = s.dispatch("pause-child", &[node]).await;
         assert_eq!(dispatched["results"][0]["status"], "running");
-        assert_eq!(dispatched["snapshot"]["nodes"][node]["execution"]["chat"]["sessionId"], identity);
+        assert_eq!(dispatched["snapshot"]["nodes"][node]["execution"]["chat"]["chatId"], s.chat(identity).chat_id);
         report(&s, identity, "Child work while parent paused").await;
         approve_execution(&s, identity).await;
         action(&s, "pause-child", "complete", json!({"nodeId":node,"reason":"Accepted"}), 200).await;
@@ -138,7 +142,7 @@ async fn descendant_host_failure_keeps_ancestors_and_independent_sessions_runnin
         let advanced = s.dispatch(manager, &[node]).await;
         assert_eq!(advanced["results"][0]["status"], "running");
         assert_eq!(advanced["snapshot"]["status"], "running");
-        assert_eq!(advanced["snapshot"]["nodes"][node]["execution"]["chat"]["sessionId"], identity);
+        assert_eq!(advanced["snapshot"]["nodes"][node]["execution"]["chat"]["chatId"], s.chat(identity).chat_id);
         report(&s, identity, "Independent branch delivered").await;
         approve_execution(&s, identity).await;
         action(&s, manager, "complete", json!({"nodeId":node,"reason":"Sibling independently accepted"}), 200).await;
@@ -167,7 +171,7 @@ async fn parent_child_handoff_and_independent_run_progress_across_slow_host_effe
     let mut tasks = Vec::new();
     s.herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"concurrent-child"},"native_cwd":s.data.path().join("node-zone"),"prompt_gate":{"wait_for_file":gates[0],"timeout_ms":30000}}));
     let count = s.herdr.calls().len();
-    let parent = common::OpenJsonRequest::submit(s.server.addr(), "/api/workflow/manager/dispatch", r#"{"sessionId":"concurrent-root","nodes":["call"]}"#).await;
+    let parent = agent_open(s.server.addr(), &s.chat("concurrent-root"), "/api/workflow/manager/dispatch", json!({"nodes":["call"]})).await;
     tasks.push(tokio::spawn(parent.response()));
     let observation = std::panic::AssertUnwindSafe(async {
         assert!(common::wait_until(Duration::from_secs(5), || s.herdr.calls()[count..].iter().any(|call| call["kind"] == "agent_prompt")).await, "parent initial input must reach external gate");
@@ -185,7 +189,7 @@ async fn parent_child_handoff_and_independent_run_progress_across_slow_host_effe
             }
         }
         s.herdr.set_behavior(json!({"prompt_gate":{"match":"INNER-SLOW","wait_for_file":gates[1],"timeout_ms":30000}}));
-        let inner = common::OpenJsonRequest::submit(s.server.addr(), "/api/workflow/node/report", r#"{"sessionId":"concurrent-inside","body":"INNER-SLOW","canComplete":true}"#).await;
+        let inner = agent_open(s.server.addr(), &s.chat("concurrent-inside"), "/api/workflow/node/report", json!({"body":"INNER-SLOW","canComplete":true})).await;
         tasks.push(tokio::spawn(inner.response()));
         assert!(common::wait_until(Duration::from_secs(5), || s.herdr.calls().iter().any(|call| call["kind"] == "agent_prompt" && call["text"].as_str().is_some_and(|text| text.contains("INNER-SLOW")))).await);
         assert_eq!(detail(&s, &child).await["reports"][1]["body"], "INNER-SLOW");
@@ -193,12 +197,12 @@ async fn parent_child_handoff_and_independent_run_progress_across_slow_host_effe
         action(&s, "concurrent-child", "complete", json!({"nodeId":"inside","reason":"Saved report is sufficient despite blocked notification"}), 200).await;
         assert_eq!(action(&s, "concurrent-child", "finish", json!({}), 200).await["snapshot"]["status"], "completed");
         s.herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"concurrent-other"},"native_cwd":s.data.path().join("node-zone"),"prompt_gate":{"match":"OUTER-SLOW","wait_for_file":gates[2],"timeout_ms":30000}}));
-        let outer = common::OpenJsonRequest::submit(s.server.addr(), "/api/workflow/node/report", r#"{"sessionId":"concurrent-child","body":"OUTER-SLOW","canComplete":true}"#).await;
+        let outer = agent_open(s.server.addr(), &s.chat("concurrent-child"), "/api/workflow/node/report", json!({"body":"OUTER-SLOW","canComplete":true})).await;
         tasks.push(tokio::spawn(outer.response()));
         assert!(tokio::time::timeout(Duration::from_millis(200), &mut tasks[2]).await.is_err(), "outward report waits for in-flight parent dispatch");
         let other = tokio::time::timeout(Duration::from_secs(5), s.dispatch("concurrent-independent", &["branch"])).await.expect("independent Run must launch before parent gate release");
         assert_eq!(other["results"][0]["status"], "running");
-        assert_eq!(detail(&s, &independent["id"]).await["run"]["nodes"]["branch"]["execution"]["chat"]["sessionId"], "concurrent-other");
+        assert_eq!(detail(&s, &independent["id"]).await["run"]["nodes"]["branch"]["execution"]["chat"]["chatId"], s.chat("concurrent-other").chat_id);
         fs::write(&gates[0], "release").unwrap();
         assert!(common::wait_until(Duration::from_secs(5), || s.herdr.calls().iter().any(|call| call["kind"] == "agent_prompt" && call["text"].as_str().is_some_and(|text| text.contains("OUTER-SLOW")))).await);
         assert_eq!(detail(&s, &root["id"]).await["reports"][0]["body"], "OUTER-SLOW");

@@ -7,7 +7,7 @@ import { runOperation, type FailureKind, type OperationName, type OperationResul
 import { TasksPanel } from '../tasks/TasksPanel'
 import { SuitesPanel } from '../suites/SuitesPanel'
 import { ZonesPanel } from '../zones/ZonesPanel'
-import { ChatPanel } from '../chats/ChatPanel'
+import { ChatPanel, selectedHistoryChatId } from '../chats/ChatPanel'
 import { ChiefEntry } from '../chats/ChiefEntry'
 import { SchedulerPanel } from '../scheduler/SchedulerPanel'
 import { RunDetails, selectedRunId } from '../workflow/RunDetails'
@@ -83,6 +83,7 @@ export default function App({
     return navigation?.type === 'reload' ? null : selectedRunId()
   })
   const [runId, setRunId] = useState(initialRunId)
+  const [historyChatId, setHistoryChatId] = useState(selectedHistoryChatId)
   const [tab, setTab] = useState<TabKey>(initialRunId ? 'workflow' : 'sessions')
   const [layout, setLayout] = useState<'compact' | 'expanded'>(() => new URL(window.location.href).searchParams.get('layout') === 'expanded' ? 'expanded' : 'compact')
   const [group, setGroup] = useState<NavigationGroup>('work')
@@ -138,7 +139,9 @@ export default function App({
       if (window.location.hash === acceptedHash.current) return
       const id = selectedRunId()
       const workflowRoute = id !== null || window.location.hash === '#workflow'
-      if (workflowRoute && !selectTab('workflow')) {
+      const chatId = selectedHistoryChatId()
+      const routeTab = workflowRoute ? 'workflow' : chatId !== null ? 'sessions' : null
+      if (routeTab !== null && !selectTab(routeTab)) {
         const url = new URL(window.location.href)
         url.hash = acceptedHash.current
         window.history.replaceState(window.history.state, '', url)
@@ -146,7 +149,8 @@ export default function App({
       }
       acceptedHash.current = window.location.hash
       setRunId(id)
-      if (workflowRoute) setServerOpen(false)
+      setHistoryChatId(chatId)
+      if (routeTab !== null) setServerOpen(false)
     }
     window.addEventListener('hashchange', navigate)
     return () => window.removeEventListener('hashchange', navigate)
@@ -286,7 +290,7 @@ export default function App({
         hidden={serverOpen || tab !== 'sessions'}
       >
         <h1 className="nier-page-title"><NierTitleText>Chat</NierTitleText></h1>
-        <ChatPanel feed={sessionFeed} />
+        <ChatPanel feed={sessionFeed} historyChatId={historyChatId ?? undefined} onCloseHistoryLink={() => { window.location.hash = '' }} />
       </div>
 
       <div

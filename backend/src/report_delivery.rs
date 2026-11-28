@@ -55,14 +55,21 @@ pub(crate) struct SubmittedReport<T> {
 
 pub(crate) enum SubmitError {
     Save(String),
+    Authentication(crate::sessions::SessionEventError),
     Internal(tokio::task::JoinError),
+}
+
+impl From<String> for SubmitError { fn from(message: String) -> Self { Self::Save(message) } }
+impl From<&str> for SubmitError { fn from(message: &str) -> Self { Self::Save(message.into()) } }
+impl From<crate::sessions::SessionEventError> for SubmitError {
+    fn from(error: crate::sessions::SessionEventError) -> Self { Self::Authentication(error) }
 }
 
 /// Finish the accepted save and attempt notification once, independently of the
 /// request lifetime. A notification/diagnostic failure never changes the fact.
 pub(crate) async fn save_and_notify<T: Send + 'static>(
     herdr: Arc<HerdrClient>,
-    save: impl Future<Output = Result<SavedReport<T>, String>> + Send + 'static,
+    save: impl Future<Output = Result<SavedReport<T>, SubmitError>> + Send + 'static,
 ) -> Result<SubmittedReport<T>, SubmitError> {
     tokio::spawn(async move {
         let SavedReport { report, target, text, mut diagnostic } = save.await?;
@@ -90,5 +97,5 @@ pub(crate) async fn save_and_notify<T: Send + 'static>(
             notification,
             diagnostic: Diagnostic { status: diagnostic_status },
         })
-    }).await.map_err(SubmitError::Internal)?.map_err(SubmitError::Save)
+    }).await.map_err(SubmitError::Internal)?
 }

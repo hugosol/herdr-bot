@@ -1,21 +1,31 @@
-use common::{HerdrFixture, TempDir, TestServer, get_over_tcp, post_json_over_tcp};
+use common::{ChatCredentials, HerdrFixture, HttpResponse, OpenJsonRequest, TempDir, TestServer, get_over_tcp, post_json_over_tcp};
+
+async fn agent_post(addr: std::net::SocketAddr, chat: &ChatCredentials, path: &str, mut input: Value) -> HttpResponse {
+    input["chatId"] = json!(chat.chat_id);
+    chat.request(addr, "POST", path, Some(&input.to_string())).await
+}
+
+async fn agent_open(addr: std::net::SocketAddr, chat: &ChatCredentials, path: &str, mut input: Value) -> OpenJsonRequest {
+    input["chatId"] = json!(chat.chat_id);
+    OpenJsonRequest::submit_authenticated(addr, path, &input.to_string(), chat).await
+}
 use serde_json::{Value, json};
 use std::{fs, time::Duration};
 
 // Callers state their scenario's declaration explicitly; dispatch and complete
 // never manufacture a report on behalf of a node.
 async fn submit_report(s: &Scenario, identity: &str, body: &str, can_complete: bool) -> Value {
-    let response = post_json_over_tcp(s.server.addr(), "/api/workflow/node/report", &json!({"sessionId":identity,"body":body,"canComplete":can_complete}).to_string()).await;
+    let response = s.agent(identity, "/api/workflow/node/report", json!({"body":body,"canComplete":can_complete})).await;
     assert_eq!(response.status, 200, "{}", response.body);
     serde_json::from_str::<Value>(&response.body).unwrap()["report"].clone()
 }
 
 // Explicit fixture action: never called by report/dispatch on a node's behalf.
 async fn approve_execution(s: &Scenario, identity: &str) {
-    let context = post_json_over_tcp(s.server.addr(), "/api/workflow/node/context", &json!({"sessionId":identity}).to_string()).await;
+    let context = s.agent(identity, "/api/workflow/node/context", json!({})).await;
     assert_eq!(context.status, 200, "{}", context.body);
     let context: Value = serde_json::from_str(&context.body).unwrap();
-    let response = post_json_over_tcp(s.server.addr(), "/api/workflow/node/approve", &json!({"sessionId":identity,"executionId":context["executionId"],"source":if context["autoApproved"] == true {"auto"} else {"manual"}}).to_string()).await;
+    let response = s.agent(identity, "/api/workflow/node/approve", json!({"executionId":context["executionId"],"source":if context["autoApproved"] == true {"auto"} else {"manual"}})).await;
     assert_eq!(response.status, 200, "{}", response.body);
 }
 
@@ -50,6 +60,8 @@ impl Scenario {
         let mut config = common::config(&fixtures.join("operations/success.bat"), &fixtures.join("operations"));
         config.data_directory = data.path().join("data");
         config.sessions.history_file = data.path().join("session-history.json");
+        // The controlled host acknowledges startup but has no periodic heartbeat loop.
+        config.sessions.online_timeout_seconds = herdr_bot::config::SessionWindowSeconds::new(120).unwrap();
         config.tasks.storage_file = data.path().join("tasks.json");
         config.prompts_file = data.path().join("prompts.local.toml");
         let mut catalog: toml::Value = toml::from_str(&fs::read_to_string(&config.tasks.metadata_file).unwrap()).unwrap();
@@ -109,26 +121,38 @@ impl Scenario {
         started["run"] = self.prepare_fixture(identity).await.expect("new fixture run is not prepared yet");
         started
     }
+    fn chat(&self, native_id: &str) -> ChatCredentials {
+        self.herdr.chat_registration(native_id)
+    }
+    async fn agent(&self, native_id: &str, path: &str, input: Value) -> HttpResponse {
+        agent_post(self.server.addr(), &self.chat(native_id), path, input).await
+    }
+    async fn agent_body(&self, native_id: &str, path: &str, input: Value, status: u16) -> Value {
+        let response = self.agent(native_id, path, input).await;
+        assert_eq!(response.status, status, "{path}: {}", response.body);
+        serde_json::from_str(&response.body).unwrap()
+    }
     // Unrelated dispatch scenarios attest the fixture's actual bindings through
     // the same public API as managers, including independently prepared children.
     async fn prepare_fixture(&self, identity: &str) -> Option<Value> {
-        if self.prepared_fixtures.lock().unwrap().contains(identity) { return None; }
-        let response = post_json_over_tcp(self.server.addr(), "/api/workflow/manager/status", &json!({"sessionId":identity}).to_string()).await;
+        let chat = self.chat(identity);
+        if self.prepared_fixtures.lock().unwrap().contains(&chat.chat_id) { return None; }
+        let response = agent_post(self.server.addr(), &chat, "/api/workflow/manager/status", json!({})).await;
         assert_eq!(response.status, 200, "{}", response.body);
         let status: Value = serde_json::from_str(&response.body).unwrap();
         if status["snapshot"]["inputsReady"] == true {
-            self.prepared_fixtures.lock().unwrap().insert(identity.to_owned());
+            self.prepared_fixtures.lock().unwrap().insert(chat.chat_id);
             return Some(status["snapshot"].clone());
         }
-        let response = post_json_over_tcp(self.server.addr(), "/api/workflow/manager/prepare_inputs", &json!({"sessionId":identity,"fileInputs":status["snapshot"]["mapInput"]["files"],"confirmed":true,"reason":"Fixture bindings reviewed against this scenario's requirements"}).to_string()).await;
+        let response = agent_post(self.server.addr(), &chat, "/api/workflow/manager/prepare_inputs", json!({"fileInputs":status["snapshot"]["mapInput"]["files"],"confirmed":true,"reason":"Fixture bindings reviewed against this scenario's requirements"})).await;
         assert_eq!(response.status, 200, "{}", response.body);
         let snapshot = serde_json::from_str::<Value>(&response.body).unwrap()["snapshot"].clone();
-        self.prepared_fixtures.lock().unwrap().insert(identity.to_owned());
+        self.prepared_fixtures.lock().unwrap().insert(chat.chat_id);
         Some(snapshot)
     }
     async fn dispatch(&self, identity: &str, nodes: &[&str]) -> Value {
         let _ = self.prepare_fixture(identity).await;
-        let response = post_json_over_tcp(self.server.addr(), "/api/workflow/manager/dispatch", &json!({"sessionId":identity,"nodes":nodes}).to_string()).await;
+        let response = self.agent(identity, "/api/workflow/manager/dispatch", json!({"nodes":nodes})).await;
         assert_eq!(response.status, 200, "{}", response.body);
         serde_json::from_str(&response.body).unwrap()
     }

@@ -372,9 +372,15 @@ impl Catalog {
         })
     }
 
+    pub(crate) fn connect_bot(&self, agent: Agent) -> Result<&ExtensionOption, TaskError> {
+        self.extensions.iter().find(|extension| extension.agent == agent && extension.is_connect_bot())
+            .ok_or_else(|| TaskError::Metadata(format!("缺少 {} 的必需 connect-bot 固定扩展。", agent.label())))
+    }
+
     /// Resolve only the current session environment. Trigger choices may have
     /// become invalid since the Task was saved and are deliberately not consulted.
     pub fn resolve_env(&self, agent: Agent, role: ExecutionRole) -> Result<ResolvedEnvConfig, TaskError> {
+        self.connect_bot(agent)?;
         let required: &[ExecutionRole] = match role {
             ExecutionRole::Standalone | ExecutionRole::Chief => &[],
             ExecutionRole::NestedManager => &[ExecutionRole::Manager, ExecutionRole::Node],
@@ -428,6 +434,10 @@ impl ResolvedEnvConfig {
 }
 
 impl ExtensionOption {
+    pub(crate) fn is_connect_bot(&self) -> bool {
+        matches!((self.agent, self.id.as_str()), (Agent::Omp, "omp-connect-bot") | (Agent::Pi, "pi-connect-bot"))
+    }
+
     fn role(&self) -> Option<(Agent, ExecutionRole)> {
         match self.id.as_str() {
             "omp-manager-chat" => Some((Agent::Omp, ExecutionRole::Manager)),

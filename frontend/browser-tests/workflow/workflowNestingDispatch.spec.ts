@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
-import { startServer, type E2EServer } from '../support/support'
+import { fixtureChatId, postWorkflowFixture, startServer, type E2EServer } from '../support/support'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
@@ -43,10 +43,11 @@ test('nested dispatch launches node-local manager and exposes success and requir
   await expect(page.getByRole('heading', { name: 'Run 详情', exact: true })).toBeVisible()
   const rootId = page.url().split('#workflow/')[1]
   await expect(page.getByRole('region', { name: '当前执行事实', exact: true })).toContainText('动态 zone 尚未指定')
-  expect((await page.request.post(`${server.baseURL}/api/workflow/manager/prepare_inputs`, { data: { sessionId: 'page-root', fileInputs: [], confirmed: true, reason: 'Reviewed outer business scope; no files required' } })).status()).toBe(200)
+  const chatId = fixtureChatId(server, 'page-root')
+  expect((await postWorkflowFixture(server, '/api/workflow/manager/prepare_inputs', { chatId, fileInputs: [], confirmed: true, reason: 'Reviewed outer business scope; no files required' })).status).toBe(200)
   server.setHerdrBehavior({ native_session: { source: 'herdr:omp', agent: 'omp', kind: 'id', value: 'page-child' }, native_cwd: childZone })
-  const dispatch = await page.request.post(`${server.baseURL}/api/workflow/manager/dispatch`, { data: { sessionId: 'page-root', nodes: ['A'], zoneIds: { A: 'child-zone' } } })
-  expect(dispatch.status()).toBe(200)
+  const dispatch = await postWorkflowFixture(server, '/api/workflow/manager/dispatch', { chatId, nodes: ['A'], zoneIds: { A: 'child-zone' } })
+  expect(dispatch.status).toBe(200)
   const result = await dispatch.json()
   expect(result.results[0].status).toBe('running')
   const execution = result.snapshot.nodes.A.execution
@@ -60,7 +61,7 @@ test('nested dispatch launches node-local manager and exposes success and requir
   expect(child.run.mapInput.runInput).toBe('CHILD 原始业务\nNo production access')
   expect(child.run.mapInput.files).toEqual([])
   await page.getByRole('button', { name: '刷新 Run', exact: true }).click()
-  await expect(page.getByRole('region', { name: '当前节点详情', exact: true })).toContainText('page-child')
+  await expect(page.getByRole('region', { name: '当前节点详情', exact: true })).toContainText(fixtureChatId(server, 'page-child'))
   await expect(page.getByRole('region', { name: '当前节点详情', exact: true })).toContainText('Child manager')
   const facts = page.getByRole('region', { name: '当前执行事实', exact: true })
   await expect(facts).toContainText('zoneId')
@@ -81,20 +82,21 @@ test('nested dispatch launches node-local manager and exposes success and requir
   inner.map_input_rule.files[0].required = true
   fs.writeFileSync(path.join(maps, 'inner.json'), JSON.stringify(inner))
   server.setHerdrBehavior({ native_session: { source: 'herdr:omp', agent: 'omp', kind: 'id', value: 'page-required-child' }, native_cwd: childZone })
-  const required = await (await page.request.post(`${server.baseURL}/api/workflow/manager/dispatch`, { data: { sessionId: 'page-root', nodes: ['B'] } })).json()
+  const required = await (await postWorkflowFixture(server, '/api/workflow/manager/dispatch', { chatId, nodes: ['B'] })).json()
   expect(required.results[0].status).toBe('running')
   expect(required.snapshot.nodes.B.execution.childRunId).toBeTruthy()
   const before = server.herdrCalls()
-  const rejected = await page.request.post(`${server.baseURL}/api/workflow/manager/prepare_inputs`, { data: { sessionId: 'page-required-child', fileInputs: [], confirmed: true, reason: 'Cannot attest absent material' } })
-  expect(rejected.status()).toBe(409)
+  const requiredChatId = fixtureChatId(server, 'page-required-child')
+  const rejected = await postWorkflowFixture(server, '/api/workflow/manager/prepare_inputs', { chatId: requiredChatId, fileInputs: [], confirmed: true, reason: 'Cannot attest absent material' })
+  expect(rejected.status).toBe(409)
   expect(await rejected.text()).toContain('material')
-  const blocked = await page.request.post(`${server.baseURL}/api/workflow/manager/dispatch`, { data: { sessionId: 'page-required-child', nodes: ['A'] } })
-  expect(blocked.status()).toBe(200)
+  const blocked = await postWorkflowFixture(server, '/api/workflow/manager/dispatch', { chatId: requiredChatId, nodes: ['A'] })
+  expect(blocked.status).toBe(200)
   expect((await blocked.json()).results[0].status).toBe('rejected')
   expect(server.herdrCalls()).toEqual(before)
   await page.getByRole('button', { name: '刷新 Run', exact: true }).click()
   await page.getByRole('button', { name: /Required call/ }).first().click()
-  await expect(page.getByRole('region', { name: '当前节点详情', exact: true })).toContainText('page-required-child')
+  await expect(page.getByRole('region', { name: '当前节点详情', exact: true })).toContainText(requiredChatId)
   const calls = server.herdrCalls()
   expect(calls.filter(call => call.kind === 'agent_start')).toHaveLength(3)
   expect(calls.filter(call => call.kind === 'agent_prompt').some(call => String(call.text).includes('CHILD 原始业务\nNo production access'))).toBe(true)

@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
-import { startServer, type E2EServer } from '../../support/support'
+import { historyChat, registerChat, startServer, type E2EServer } from '../../support/support'
 
 // Approved seams: S1 real delivered browser and S2 independent HTTP client.
 // Disk fixtures are time-boundary inputs, not an assertion side channel.
@@ -10,7 +10,7 @@ test.afterEach(async () => { await server?.cleanup(); server = null })
 
 function seed(count: number) {
   const file = path.join(path.dirname(server!.configPath), 'session-history.json')
-  fs.writeFileSync(file, JSON.stringify(Array.from({ length: count }, (_, i) => ({
+  fs.writeFileSync(file, JSON.stringify(Array.from({ length: count }, (_, i) => historyChat({
     sessionId: `native-${String(i + 1).padStart(3, '0')}`,
     sessionName: `Conversation ${i + 1}`,
     agentType: 'omp', cwd: 'C:/project/' + 'long-directory-'.repeat(18),
@@ -20,11 +20,7 @@ function seed(count: number) {
 }
 
 async function register(sessionId: string, sessionName: string) {
-  const response = await fetch(`${server!.baseURL}/api/sessions/events`, {
-    method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ sessionId, kind: 'register', data: { cwd: 'C:/updated', sessionName } }),
-  })
-  expect(response.status).toBe(200)
+  return registerChat(server!, sessionId, { cwd: 'C:/updated', sessionName, agentType: 'omp' })
 }
 
 async function names(page: Page, expected: string[]) {
@@ -77,16 +73,14 @@ test('history stays still until navigation and always reopens with fresh durable
   server = await startServer()
   seed(123)
   const reads: string[] = []
-  page.on('request', (request) => { if (new URL(request.url()).pathname === '/api/sessions/history') reads.push(request.url()) })
+  page.on('request', (request) => { if (new URL(request.url()).pathname === '/api/chats/history') reads.push(request.url()) })
   await page.goto(server.baseURL)
   await expect(page.getByRole('heading', { name: '当前会话', exact: true })).toBeVisible()
   expect(reads).toHaveLength(0)
   await page.getByRole('button', { name: '查看历史会话' }).click()
   await names(page, range(123, 74))
   expect(reads).toHaveLength(1)
-  await register('native-123', 'Changed original newest')
-  await register('native-001', 'Changed oldest')
-  await register('new-independent', 'New independent arrival')
+  await register('native-123', 'New independent arrival')
   // Deliberate bounded no-refresh observation, longer than the 5s maintenance
   // cadence; not a scheduling sleep used to make an async operation succeed.
   await page.waitForTimeout(6100)
@@ -96,13 +90,13 @@ test('history stays still until navigation and always reopens with fresh durable
   await names(page, range(74, 25))
   expect(reads).toHaveLength(2)
   await page.getByRole('button', { name: '上一页', exact: true }).click()
-  await names(page, ['New independent arrival', 'Changed original newest', ...range(122, 75)])
+  await names(page, ['New independent arrival', ...range(123, 75)])
   await page.getByRole('button', { name: '末页', exact: true }).click()
-  await names(page, [...range(24, 2), 'Changed oldest'])
+  await names(page, range(24, 1))
   await page.getByRole('button', { name: '查看当前会话' }).click()
   await register('new-after-exit', 'Added after exit')
   await page.getByRole('button', { name: '查看历史会话' }).click()
-  await names(page, ['Added after exit', 'New independent arrival', 'Changed original newest', ...range(122, 76)])
+  await names(page, ['Added after exit', 'New independent arrival', ...range(123, 76)])
   await page.reload()
   await expect(page.getByRole('heading', { name: '当前会话', exact: true })).toBeVisible()
   await expect(page.getByRole('region', { name: '历史会话' })).toHaveCount(0)

@@ -83,7 +83,8 @@ impl Store {
 }
 
 pub(crate) async fn manager_script_output(state: AppState, input: StatusRequest) -> Result<ScriptOutputSnapshot, RunError> {
-    let run = manager_run(&state, &input.session_id).await?;
+    let run = manager_run(&state, &input.chat_id).await?;
+    let _membership = state.authorize_agent(&input.chat_id).await.map_err(RunError::Authentication)?;
     Ok(state.runs.script_output.snapshot(run))
 }
 

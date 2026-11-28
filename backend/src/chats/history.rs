@@ -14,18 +14,14 @@ use crate::AppState;
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct HistoryRecord {
-    session_id: String,
+    chat_id: String,
     session_name: Option<String>,
     #[serde(default)]
     name_from_zone: bool,
     agent_type: Option<String>,
     cwd: Option<String>,
     first_recorded_at: u64,
-    // Kept only in the on-disk document, never in the public read model.
-    session_file: Option<String>,
-    // Exact path accepted before the first native write. Never supplied by register.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    startup_identity_path: Option<String>,
+    records: Vec<NativeSessionRecord>,
     // Trusted creation provenance is write-once and never accepted from register.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     source_task_id: Option<String>,
@@ -51,9 +47,8 @@ fn reject_legacy_source_association<'de, D: serde::Deserializer<'de>>(
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct HistoryView<'a> {
-    session_id: &'a str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    session_directory: Option<&'a Path>,
+    chat_id: &'a str,
+    records: Vec<NativeSessionView<'a>>,
     session_name: Option<&'a str>,
     agent_type: Option<&'a str>,
     cwd: Option<&'a str>,
@@ -66,11 +61,46 @@ struct HistoryView<'a> {
     memo: Option<&'a str>,
 }
 
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct NativeSessionRecord {
+    session_id: String,
+    agent_type: Option<String>,
+    cwd: Option<String>,
+    session_name: Option<String>,
+    first_recorded_at: u64,
+    session_file: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    startup_identity_path: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct NativeSessionView<'a> {
+    session_id: &'a str,
+    agent_type: Option<&'a str>,
+    cwd: Option<&'a str>,
+    session_name: Option<&'a str>,
+    first_recorded_at: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    session_directory: Option<&'a Path>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct RecordSelector {
+    pub(crate) chat_id: String,
+    pub(crate) session_id: String,
+    pub(crate) agent_type: String,
+}
+
 const PAGE_SIZE: usize = 50;
 
 #[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct HistoryQuery {
     page: Option<usize>,
+    chat_id: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -84,6 +114,7 @@ struct HistoryList<'a> {
 }
 
 pub(crate) struct HistorySelection {
+    pub chat_id: String,
     pub session_id: String,
     pub agent_type: Option<String>,
     pub cwd: Option<String>,
@@ -111,111 +142,100 @@ impl History {
 
     fn read_scoped(&self, access: &FileAccess) -> io::Result<Vec<HistoryRecord>> {
         match access.read(&self.file) {
-            Ok(bytes) => serde_json::from_slice(&bytes).map_err(io::Error::other),
+            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|error| io::Error::new(io::ErrorKind::InvalidData,
+                format!("{error}; legacy Chat history must be migrated with scripts/migrate-chat-identity.mjs before use"))),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
             Err(error) => Err(error),
         }
     }
 
-    /// Resolve only a persisted Chat selection, never current registration state.
-    pub(crate) async fn selection(&self, session_id: &str) -> io::Result<Option<HistorySelection>> {
-        Ok(self.read()?.into_iter().find(|record| record.session_id == session_id)
-            .map(|record| HistorySelection { session_id: record.session_id, agent_type: record.agent_type,
-                cwd: record.cwd, session_file: record.session_file, startup_identity_path: record.startup_identity_path, session_name: record.session_name,
-                original_workspace_id: record.original_workspace_id, source_task_id: record.source_task_id }))
+    pub(crate) fn selection(&self, selector: &RecordSelector) -> io::Result<Option<HistorySelection>> {
+        let Some(chat) = self.read()?.into_iter().find(|chat| chat.chat_id == selector.chat_id) else { return Ok(None); };
+        Ok(chat.records.into_iter().find(|record| record.session_id == selector.session_id && record.agent_type.as_deref() == Some(selector.agent_type.as_str()))
+            .map(|record| HistorySelection { chat_id: chat.chat_id, session_id: record.session_id, agent_type: record.agent_type,
+                cwd: record.cwd, session_file: record.session_file, startup_identity_path: record.startup_identity_path, session_name: chat.session_name,
+                original_workspace_id: chat.original_workspace_id, source_task_id: chat.source_task_id }))
     }
 
-    pub(crate) async fn record_zone(
+    pub(crate) fn record_zone(
+        &self, chat_id: &str, native: &crate::herdr::NativeSession, agent_type: &str,
+        title: &str, native_name: Option<&str>, workspace: &str, source_task_id: &str,
+    ) -> io::Result<()> {
+        self.record(chat_id, &native.session_id, native_name, agent_type, &native.cwd, native.session_file.as_deref(),
+            Some(workspace), Some(source_task_id), Some(title), native.startup_identity_path.as_deref())
+    }
+
+    pub(crate) fn register(
         &self,
+        chat_id: &str,
         session_id: &str,
-        name: &str,
+        session_name: Option<&str>,
         agent_type: &str,
         cwd: &str,
         session_file: Option<&str>,
         original_workspace_id: Option<&str>,
-        source_task_id: &str,
-        startup_identity_path: Option<&str>,
     ) -> io::Result<()> {
-        self.record(session_id, Some(name), Some(agent_type), cwd, session_file, original_workspace_id, Some(source_task_id), true, startup_identity_path).await
+        self.record(chat_id, session_id, session_name, agent_type, cwd, session_file, original_workspace_id, None, None, None)
     }
 
-    pub async fn register(
+    fn record(
         &self,
+        chat_id: &str,
         session_id: &str,
         session_name: Option<&str>,
-        agent_type: Option<&str>,
-        cwd: &str,
-        session_file: Option<&str>,
-        original_workspace_id: Option<&str>,
-    ) -> io::Result<()> {
-        self.record(session_id, session_name, agent_type, cwd, session_file, original_workspace_id, None, false, None).await
-    }
-
-    async fn record(
-        &self,
-        session_id: &str,
-        session_name: Option<&str>,
-        agent_type: Option<&str>,
+        agent_type: &str,
         cwd: &str,
         session_file: Option<&str>,
         original_workspace_id: Option<&str>,
         source_task_id: Option<&str>,
-        from_zone: bool,
+        zone_title: Option<&str>,
         startup_identity_path: Option<&str>,
     ) -> io::Result<()> {
+        let from_zone = zone_title.is_some();
         self.files.with(std::slice::from_ref(&self.file), |access| {
             access.update_json(
                 &self.file,
                 |access| self.read_scoped(access),
                 |records| {
                     let session_name = valid_text(session_name);
-                    let agent_type = valid_text(agent_type);
                     let cwd = valid_text(Some(cwd));
                     let original_workspace_id = valid_text(original_workspace_id);
                     let source_task_id = valid_text(source_task_id);
-                    let session_file = valid_text(session_file)
-                        .filter(|value| Path::new(value).is_absolute());
+                    let session_file = valid_text(session_file).filter(|value| Path::new(value).is_absolute());
                     let startup_identity_path = valid_text(startup_identity_path)
-                        .filter(|path| from_zone && matches!(agent_type, Some("omp" | "pi")) && Some(*path) == session_file);
-
-                    if let Some(record) = records.iter_mut().find(|record| record.session_id == session_id) {
-                        if from_zone || !record.name_from_zone {
-                            update(&mut record.session_name, session_name);
-                            if from_zone && session_name.is_some() { record.name_from_zone = true; }
+                        .filter(|path| from_zone && Some(*path) == session_file);
+                    let now = self.clock.unix_millis();
+                    let chat = match records.iter().position(|chat| chat.chat_id == chat_id) {
+                        Some(index) => &mut records[index],
+                        None => {
+                            records.push(HistoryRecord {
+                                chat_id: chat_id.to_owned(), session_name: None, name_from_zone: false,
+                                agent_type: Some(agent_type.to_owned()), cwd: None, first_recorded_at: now,
+                                records: Vec::new(), source_task_id: None, _legacy_source_association: (),
+                                original_workspace_id: None, memo: None,
+                            });
+                            records.last_mut().expect("just inserted Chat")
                         }
-                        update(&mut record.agent_type, agent_type);
-                        // A Task's recorded native file anchors its historical
-                        // directory; registration reports the running cwd.
-                        // Records without that anchor retain their merge rules.
-                        let anchored_task = record.name_from_zone && record.session_file.is_some();
-                        if from_zone || !anchored_task || record.cwd.is_none() {
-                            update(&mut record.cwd, cwd);
-                        }
-                        update(&mut record.session_file, session_file);
-                        if record.original_workspace_id.is_none() {
-                            record.original_workspace_id = original_workspace_id.map(str::to_owned);
-                        }
-                        if record.source_task_id.is_none() {
-                            record.source_task_id = source_task_id.map(str::to_owned);
-                        }
-                        if record.startup_identity_path.is_none() {
-                            record.startup_identity_path = startup_identity_path.map(str::to_owned);
-                        }
+                    };
+                    if from_zone || !chat.name_from_zone {
+                        update(&mut chat.session_name, valid_text(zone_title).or(session_name));
+                        chat.name_from_zone |= from_zone;
+                    }
+                    if from_zone || chat.cwd.is_none() { update(&mut chat.cwd, cwd); }
+                    if chat.original_workspace_id.is_none() { update(&mut chat.original_workspace_id, original_workspace_id); }
+                    if chat.source_task_id.is_none() { update(&mut chat.source_task_id, source_task_id); }
+                    if let Some(native) = chat.records.iter_mut().find(|record| record.session_id == session_id && record.agent_type.as_deref() == Some(agent_type)) {
+                        let anchored = chat.name_from_zone && native.session_file.is_some();
+                        if from_zone || !anchored || native.cwd.is_none() { update(&mut native.cwd, cwd); }
+                        if from_zone || !anchored { update(&mut native.session_file, session_file); }
+                        update(&mut native.session_name, session_name);
+                        update(&mut native.startup_identity_path, startup_identity_path);
                     } else {
-                        let first_recorded_at = self.clock.unix_millis();
-                        records.push(HistoryRecord {
-                            session_id: session_id.to_owned(),
-                            session_name: session_name.map(str::to_owned),
-                            name_from_zone: from_zone && session_name.is_some(),
-                            agent_type: agent_type.map(str::to_owned),
-                            cwd: cwd.map(str::to_owned),
-                            first_recorded_at,
-                            session_file: session_file.map(str::to_owned),
+                        chat.records.push(NativeSessionRecord {
+                            session_id: session_id.to_owned(), agent_type: Some(agent_type.to_owned()),
+                            cwd: cwd.map(str::to_owned), session_name: session_name.map(str::to_owned),
+                            first_recorded_at: now, session_file: session_file.map(str::to_owned),
                             startup_identity_path: startup_identity_path.map(str::to_owned),
-                            source_task_id: source_task_id.map(str::to_owned),
-                            _legacy_source_association: (),
-                            original_workspace_id: original_workspace_id.map(str::to_owned),
-                            memo: None,
                         });
                     }
                     Ok(())
@@ -226,10 +246,10 @@ impl History {
         })?
     }
 
-    async fn set_memo(&self, session_id: &str, memo: &str) -> io::Result<bool> {
+    async fn set_memo(&self, chat_id: &str, memo: &str) -> io::Result<bool> {
         self.files.with(std::slice::from_ref(&self.file), |access| {
             let records = self.read_scoped(access)?;
-            let Some(index) = records.iter().position(|record| record.session_id == session_id) else {
+            let Some(index) = records.iter().position(|record| record.chat_id == chat_id) else {
                 return Ok(false);
             };
             access.update_json(
@@ -269,12 +289,12 @@ fn update(target: &mut Option<String>, value: Option<&str>) {
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct MemoRequest {
-    pub(crate) session_id: String,
+    pub(crate) chat_id: String,
     pub(crate) memo: String,
 }
 
 pub(crate) async fn put_memo(state: &AppState, request: &MemoRequest) -> Result<(), super::Error> {
-    match state.history.set_memo(&request.session_id, &request.memo).await {
+    match state.history.set_memo(&request.chat_id, &request.memo).await {
         Ok(true) => Ok(()),
         Ok(false) => Err(super::Error::NotFound("unknown-chat", "找不到所选历史 Chat。".into())),
         Err(error) => Err(super::Error::Internal("history-save-failed", format!("保存备忘失败：{error}"))),
@@ -288,9 +308,10 @@ pub(crate) async fn get_history(
     let snapshot = state.history.read();
     match snapshot {
         Ok(mut records) => {
+            if let Some(chat_id) = query.chat_id { records.retain(|chat| chat.chat_id == chat_id); }
             records.sort_by(|a, b| {
                 b.first_recorded_at.cmp(&a.first_recorded_at)
-                    .then_with(|| a.session_id.cmp(&b.session_id))
+                    .then_with(|| a.chat_id.cmp(&b.chat_id))
             });
             let total = records.len();
             let total_pages = total.div_ceil(PAGE_SIZE).max(1);
@@ -302,12 +323,17 @@ pub(crate) async fn get_history(
                 Vec::new()
             };
             let sessions = records.iter().skip((page - 1) * PAGE_SIZE).take(PAGE_SIZE).map(|record| HistoryView {
-                session_id: &record.session_id,
-                session_directory: match record.agent_type.as_deref() {
-                    Some("pi") => state.native_session_directories[0].as_deref(),
-                    Some("omp") => state.native_session_directories[1].as_deref(),
-                    _ => None,
-                },
+                chat_id: &record.chat_id,
+                records: record.records.iter().map(|native| NativeSessionView {
+                    session_id: &native.session_id, agent_type: native.agent_type.as_deref(),
+                    cwd: native.cwd.as_deref(), session_name: native.session_name.as_deref(),
+                    first_recorded_at: native.first_recorded_at,
+                    session_directory: match native.agent_type.as_deref() {
+                        Some("pi") => state.native_session_directories[0].as_deref(),
+                        Some("omp") => state.native_session_directories[1].as_deref(),
+                        _ => None,
+                    },
+                }).collect(),
                 session_name: record.session_name.as_deref(),
                 agent_type: record.agent_type.as_deref(),
                 cwd: record.cwd.as_deref(),

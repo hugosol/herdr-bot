@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
     path::PathBuf,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{SystemTime, UNIX_EPOCH},
 };
 use tokio::sync::Mutex;
 pub(crate) mod reports;
@@ -24,7 +24,7 @@ pub(crate) mod script_output;
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ChatReference {
-    pub session_id: String,
+    pub chat_id: String,
     pub workspace_id: String,
     pub tab_id: String,
     pub pane_id: String,
@@ -177,10 +177,10 @@ impl Run {
         }
     }
 
-    fn session_claimed_by_other_execution(&self, session_id: &str, execution_id: &str) -> bool {
-        self.manager.as_ref().is_some_and(|chat| chat.session_id == session_id)
+    fn chat_claimed_by_other_execution(&self, chat_id: &str, execution_id: &str) -> bool {
+        self.manager.as_ref().is_some_and(|chat| chat.chat_id == chat_id)
             || self.nodes.values().any(|node| node.executions().any(|other| {
-                other.id != execution_id && other.chat().is_some_and(|chat| chat.session_id == session_id)
+                other.id != execution_id && other.chat().is_some_and(|chat| chat.chat_id == chat_id)
             }))
     }
 }
@@ -272,6 +272,8 @@ pub struct Effects {
     pub agent_name: Option<String>,
     pub agent_started: bool,
     pub session_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat_id: Option<String>,
     pub association_saved: bool,
     pub input_attempted: bool,
     pub input_submitted: bool,
@@ -337,7 +339,7 @@ impl Runs {
     }
 
     /// Recover role from persisted execution identity, including retired attempts.
-    pub(crate) async fn chat_role(&self, state: &AppState, session_id: &str, task_id: Option<&str>, agent: crate::tasks::Agent) -> Result<Option<crate::tasks::catalog::ExecutionRole>, String> {
+    pub(crate) async fn chat_role(&self, state: &AppState, chat_id: &str, task_id: Option<&str>, agent: crate::tasks::Agent) -> Result<Option<crate::tasks::catalog::ExecutionRole>, String> {
         let root = state.run_directory.clone();
         let entries = match self.files.with_async(&[root.clone()], move |access| Box::pin(async move { access.read_dir(&root) })).await.map_err(|e| e.to_string())? {
             Ok(entries) => entries,
@@ -366,7 +368,7 @@ impl Runs {
                     match (execution.kind, execution.task_id, execution.agent, execution.chat) {
                         (Some(_), None, None, None) if execution.child_run_id.is_none() => {},
                         (None, Some(source), Some(host), Some(chat)) => {
-                            if let Some(chat) = chat.filter(|chat| chat.session_id == session_id) {
+                            if let Some(chat) = chat.filter(|chat| chat.chat_id == chat_id) {
                                 if task_id.is_some_and(|id| id != source) || host != agent {
                                     return Err("原生 Chat 的持久执行关联与来源 Task 或 agent 不一致。".into());
                                 }
@@ -382,7 +384,7 @@ impl Runs {
                 }
             }
             if let Some(matched) = run_match { node_match = Some((id, matched)); }
-            if let Some(chat) = run.manager.filter(|chat| chat.session_id == session_id) {
+            if let Some(chat) = run.manager.filter(|chat| chat.chat_id == chat_id) {
                 if task_id.is_some_and(|id| id != run.manager_task_id) { return Err("原生 Chat 的持久角色关联与来源 Task 不一致。".into()); }
                 if manager_match.is_some() { return Err(INVALID_LINK.into()); }
                 manager_match = Some((run.id, run.parent, chat));
@@ -432,6 +434,7 @@ pub(crate) enum RunError {
     Failed(serde_json::Value),
     Preflight(crate::runs::preflight::PreflightFailure),
     Task(crate::tasks::TaskError),
+    Authentication(crate::sessions::SessionEventError),
 }
 pub(crate) type RunResult = Result<RunOutcome, RunError>;
 #[derive(Clone, Copy)]
@@ -444,9 +447,35 @@ fn error(kind: FailureKind, code: &str, message: &str) -> RunError {
         FailureKind::Failed => RunError::Failed(value),
     }
 }
-pub(crate) fn authorize_source(source: std::net::IpAddr) -> Result<(), RunError> {
-    if crate::sessions::is_local_source(source) { Ok(()) }
-    else { Err(error(FailureKind::Forbidden, "forbidden", "运行工具只接受同机来源。")) }
+enum CommitError {
+    Failed(String),
+    Denied(RunError),
+}
+impl From<String> for CommitError {
+    fn from(message: String) -> Self { Self::Failed(message) }
+}
+impl From<&str> for CommitError {
+    fn from(message: &str) -> Self { Self::Failed(message.into()) }
+}
+impl From<crate::sessions::SessionEventError> for CommitError {
+    fn from(error: crate::sessions::SessionEventError) -> Self { Self::Denied(RunError::Authentication(error)) }
+}
+impl CommitError {
+    fn response(self, code: &str) -> RunError {
+        match self {
+            Self::Failed(message) => error(FailureKind::Failed, code, &message),
+            Self::Denied(error) => error,
+        }
+    }
+}
+
+async fn authorize_manager<'a>(state: &'a AppState, run: &Run) -> Result<tokio::sync::MutexGuard<'a, ()>, CommitError> {
+    let chat_id = state.caller_chat();
+    let membership = state.authorize_agent(chat_id).await?;
+    if !run.manager.as_ref().is_some_and(|manager| manager.chat_id == chat_id) {
+        return Err(CommitError::Denied(error(FailureKind::Forbidden, "manager-unassociated", "当前 Chat 已失去管理者归属。")));
+    }
+    Ok(membership)
 }
 async fn detail(state: &AppState, id: &str) -> Result<serde_json::Value, String> {
     let active = state.runs.active.lock().await;
@@ -528,31 +557,9 @@ pub(crate) struct LocateRequest {
 }
 
 impl ChatReference {
-    fn location(&self) -> crate::herdr::NavigationTarget {
-        crate::herdr::NavigationTarget {
-            workspace_id: self.workspace_id.clone(), tab_id: self.tab_id.clone(), pane_id: self.pane_id.clone(),
-        }
+    async fn live_target(&self, state: &AppState) -> Result<std::sync::Arc<crate::herdr::LaunchTarget>, crate::chats::Error> {
+        state.sessions.target(&state.herdr, &self.chat_id).await.map_err(run_chat_lookup_failure)?.ok_or_else(run_chat_not_live)
     }
-
-    async fn saved_history(&self, state: &AppState) -> Result<crate::chats::history::HistorySelection, crate::chats::Error> {
-        use crate::chats::Error;
-        state.history.selection(&self.session_id).await
-            .map_err(|error| Error::Internal("history-unreadable", error.to_string()))?
-            .ok_or_else(|| Error::NotFound("run-chat-not-found", "找不到关联 Chat 的原生历史。".into()))
-    }
-
-    async fn app_target(&self, state: &AppState, location: &crate::herdr::NavigationTarget) -> Result<std::sync::Arc<crate::herdr::LaunchTarget>, crate::chats::Error> {
-        let selected = self.saved_history(state).await?;
-        let kind = run_agent(&selected)?;
-        let native = state.herdr.selected_native_id(kind, &selected).await.map_err(run_chat_lookup_failure)?;
-        state.launches.app_target_at(&state.herdr, kind, &native, location).await
-            .map_err(run_chat_lookup_failure)?.ok_or_else(run_chat_not_live)
-    }
-}
-
-fn run_agent(selected: &crate::chats::history::HistorySelection) -> Result<&str, crate::chats::Error> {
-    selected.agent_type.as_deref().filter(|kind| matches!(*kind, "omp" | "pi"))
-        .ok_or_else(|| crate::chats::Error::Invalid("unsupported-agent", "无法确定目标 Chat 的 agent 类型。".into()))
 }
 
 fn run_chat_lookup_failure(error: crate::herdr::HerdrError) -> crate::chats::Error {
@@ -577,17 +584,11 @@ pub(crate) async fn locate_chat(state: AppState, id: &str, input: LocateRequest)
             execution.and_then(NodeExecution::chat)
         }
     }.ok_or_else(|| Error::NotFound("run-chat-not-found", "没有所选 Run／执行的 Chat 关联；尚未定位。".into()))?;
-    let location = chat.location();
-    if state.herdr.is_app() {
-        let target = chat.app_target(&state, &location).await?;
-        state.herdr.focus_app_target(&target).await.map(drop)
-    } else {
-        let selected = chat.saved_history(&state).await?;
-        let targets = state.herdr.matching_targets(run_agent(&selected)?, &selected).await.map_err(run_chat_lookup_failure)?;
-        if !targets.contains(&location) { return Err(run_chat_not_live()); }
-        state.herdr.focus_target(&location).await
-    }.map_err(|error| Error::Internal("run-chat-focus-failed", error.message()))?;
-    Ok(serde_json::json!({"outcome":"located","target":location,"message":"已聚焦所选宿主内的 Run Chat；不保证 Windows 窗口置前。"}))
+    let target = chat.live_target(&state).await?;
+    if target.is_app() { state.herdr.focus_app_target(&target).await.map(drop) }
+    else { state.herdr.focus_target(&target.location).await }
+        .map_err(|error| Error::Internal("run-chat-focus-failed", error.message()))?;
+    Ok(serde_json::json!({"outcome":"located","target":target.location,"message":"已聚焦所选宿主内的 Run Chat；不保证 Windows 窗口置前。"}))
 }
 
 #[derive(Deserialize)]
@@ -751,14 +752,16 @@ pub(crate) async fn launch_root(
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct StatusRequest {
-    pub(crate) session_id: String,
+    pub(crate) chat_id: String,
 }
 pub(crate) async fn manager_status(state: AppState, input: StatusRequest) -> RunResult {
-    let run = manager_run(&state, &input.session_id).await?;
+    let run = manager_run(&state, &input.chat_id).await?;
     let map = state.runs.read_map(&state, &run).await
         .map_err(|message| error(FailureKind::Failed, "definition-read-failed", &message))?;
-    snapshot(&state, &run, &map, true).await.map(RunOutcome::Value)
-        .map_err(|message| error(FailureKind::Failed, "definition-read-failed", &message))
+    let value = snapshot(&state, &run, &map, true).await
+        .map_err(|message| error(FailureKind::Failed, "definition-read-failed", &message))?;
+    let _membership = state.authorize_agent(&input.chat_id).await.map_err(RunError::Authentication)?;
+    Ok(RunOutcome::Value(value))
 }
 
 fn nested_pair(child: &Run, parent: &Run, node_id: &str, execution: &NodeExecution) -> bool {
@@ -774,7 +777,8 @@ async fn nested_source(state: &AppState, child: &Run, execution: &NodeExecution)
         Some(task.id.as_str()) == execution.task_id() && Some(task.agent) == execution.agent() && task.task_type == crate::tasks::TaskType::Manager)
 }
 
-async fn manager_run(state: &AppState, session_id: &str) -> Result<Run, RunError> {
+async fn manager_run(state: &AppState, chat_id: &str) -> Result<Run, RunError> {
+    drop(state.authorize_agent(chat_id).await.map_err(RunError::Authentication)?);
     let ids = state
         .runs
         .active
@@ -795,14 +799,14 @@ async fn manager_run(state: &AppState, session_id: &str) -> Result<Run, RunError
             }
         };
         for (node_id, node) in &run.nodes {
-            for execution in node.executions().filter(|execution| execution.chat().is_some_and(|chat| chat.session_id == session_id)) {
+            for execution in node.executions().filter(|execution| execution.chat().is_some_and(|chat| chat.chat_id == chat_id)) {
                 node_associations.push((run.clone(), node_id.clone(), execution.clone()));
             }
         }
         if run
             .manager
             .as_ref()
-            .is_some_and(|manager| manager.session_id == session_id)
+            .is_some_and(|manager| manager.chat_id == chat_id)
         {
             if matched.is_some() {
                 return Err(error(
@@ -875,13 +879,13 @@ async fn snapshot(state: &AppState, run: &Run, map: &WorkflowMap, include_report
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct DispatchRequest {
-    pub(crate) session_id: String,
+    pub(crate) chat_id: String,
     pub(crate) nodes: Vec<String>,
     #[serde(default)]
     pub(crate) zone_ids: BTreeMap<String, String>,
 }
 pub(crate) async fn manager_dispatch(state: AppState, input: DispatchRequest) -> RunResult {
-    let run = match manager_run(&state, &input.session_id).await {
+    let run = match manager_run(&state, &input.chat_id).await {
         Ok(run) => run,
         Err(response) => return Err(response),
     };
@@ -908,6 +912,7 @@ pub(crate) async fn manager_dispatch(state: AppState, input: DispatchRequest) ->
             placements.insert(id.as_str(), placement);
         }
         let mut results = Vec::with_capacity(input.nodes.len());
+        drop(authorize_manager(&state, &run).await?);
         for id in &input.nodes {
             let mut reasons = blocked(&run, id, &map);
             if reasons.is_empty() {
@@ -924,15 +929,19 @@ pub(crate) async fn manager_dispatch(state: AppState, input: DispatchRequest) ->
                 None => (zones.remove(id.as_str()), None),
             };
             let target = crate::scheduler::dispatch_target(&state, &run, &map, id, zone).await;
-            results.push(startup::node(&state, &mut run, id, None, target, inputs).await);
+            match startup::node(&state, &mut run, id, None, target, inputs).await {
+                Ok(result) => results.push(result),
+                Err(error) if results.is_empty() => return Err(error),
+                Err(_) => results.push(serde_json::json!({"nodeId":id,"status":"rejected","reasons":["Chat 接入已撤销或离线；未派发。"]})),
+            }
         }
         let mut response = snapshot(&state, &run, &map, true).await?;
         response["results"] = serde_json::Value::Array(results);
-        Ok::<_, String>(response)
+        Ok::<_, CommitError>(response)
     }).await;
     match work {
         Ok(Ok(value)) => Ok(RunOutcome::Value(value)),
-        Ok(Err(message)) => Err(error(FailureKind::Failed, "dispatch-failed", &message)),
+        Ok(Err(error)) => Err(error.response("dispatch-failed")),
         Err(join) => Err(error(FailureKind::Failed, "dispatch-internal", &join.to_string())),
     }
 }

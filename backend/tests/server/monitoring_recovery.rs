@@ -42,8 +42,6 @@ use herdr_bot::sessions::{SessionPolicy, SessionsState};
 use herdr_bot::{PowerOff, PowerOffFailure};
 use serde_json::{Value, json};
 
-/// 会话事件的唯一写入路径。
-const EVENTS: &str = "/api/sessions/events";
 /// 监听命令的路径。
 const MONITOR: &str = "/api/shutdown/monitor";
 
@@ -124,34 +122,25 @@ impl RecoveryServer {
         self.server.addr()
     }
 
-    /// 经真 TCP 提交一条会话事件。
-    async fn post(&self, body: String) -> HttpResponse {
-        post_json_over_tcp(self.addr(), EVENTS, &body).await
+    async fn register(&self, session_id: &str) -> common::ChatCredentials {
+        common::ChatCredentials::register(
+            self.addr(), session_id, json!({"cwd": "C:\\work", "agentType": "pi"}),
+        ).await
     }
 
-    /// 注册（或重注册）一个会话。
-    async fn register(&self, session_id: &str) -> HttpResponse {
-        self.post(
-            json!({"sessionId": session_id, "kind": "register", "data": {"cwd": "C:\\work"}})
-                .to_string(),
-        )
-        .await
+    async fn state(&self, chat: &common::ChatCredentials, value: &str) -> HttpResponse {
+        chat.event(self.addr(), "state", Some(json!({"value": value}))).await
     }
 
-    /// 上报一次 agent 状态。
-    async fn state(&self, session_id: &str, value: &str) -> HttpResponse {
-        self.post(
-            json!({"sessionId": session_id, "kind": "state", "data": {"value": value}}).to_string(),
-        )
-        .await
+    async fn heartbeat(&self, chat: &common::ChatCredentials, value: &str) -> HttpResponse {
+        chat.event(self.addr(), "heartbeat", Some(json!({"value": value}))).await
     }
 
-    /// 提交一次监听命令：明确的目标选中值。
-    async fn monitor(&self, session_id: &str, selected: bool) -> HttpResponse {
+    async fn monitor(&self, chat_id: &str, selected: bool) -> HttpResponse {
         post_json_over_tcp(
             self.addr(),
             MONITOR,
-            &json!({"sessionId": session_id, "selected": selected}).to_string(),
+            &json!({"chatId": chat_id, "selected": selected}).to_string(),
         )
         .await
     }
@@ -235,7 +224,7 @@ fn shutdown_payload(frame: &SseFrame) -> Value {
 
 /// 关机状态里的权威监听集合（顺序稳定：升序）。
 fn monitored_ids(view: &Value) -> Vec<String> {
-    view["monitoredSessionIds"]
+    view["monitoredChatIds"]
         .as_array()
         .unwrap_or_else(|| panic!("监听集合必须可读：{view}"))
         .iter()
@@ -250,12 +239,12 @@ fn response_body(response: &HttpResponse) -> Value {
 }
 
 /// 首帧会话列表里某个会话的视图。
-fn session_of(sessions: &[Value], session_id: &str) -> Value {
+fn session_of(sessions: &[Value], chat: &common::ChatCredentials) -> Value {
     sessions
         .iter()
-        .find(|session| session["sessionId"] == json!(session_id))
+        .find(|session| session["chatId"] == chat.chat_id)
         .cloned()
-        .unwrap_or_else(|| panic!("首帧里应有会话 {session_id}：{sessions:?}"))
+        .unwrap_or_else(|| panic!("首帧里应有 Chat {}：{sessions:?}", chat.chat_id))
 }
 
 /// 一条会话事件必须被接受。
@@ -268,7 +257,7 @@ fn assert_accepted(response: &HttpResponse) {
 }
 
 /// 一次成功的监听命令：类别是 `selected`，回执里的权威集合包含该会话。
-fn assert_selected(response: &HttpResponse, session_id: &str) -> Value {
+fn assert_selected(response: &HttpResponse, chat_id: &str) -> Value {
     assert_eq!(response.status, 200, "响应体：{}", response.body);
     let body = response_body(response);
     assert_eq!(
@@ -279,7 +268,7 @@ fn assert_selected(response: &HttpResponse, session_id: &str) -> Value {
     );
     let view = body["shutdown"].clone();
     assert!(
-        monitored_ids(&view).contains(&session_id.to_string()),
+        monitored_ids(&view).iter().any(|id| id == chat_id),
         "回执必须给出命令之后的权威集合：{}",
         response.body
     );
@@ -320,9 +309,16 @@ fn assert_refused(response: &HttpResponse, status: u16, code: &str) {
 }
 
 /// 登记一个在线、工作中的会话（多步 setup 的公共前缀）。
-async fn register_working(server: &RecoveryServer, session_id: &str) {
-    assert_accepted(&server.register(session_id).await);
-    assert_accepted(&server.state(session_id, "working").await);
+async fn register_working(server: &RecoveryServer, session_id: &str) -> common::ChatCredentials {
+    let chat = server.register(session_id).await;
+    assert_accepted(&server.state(&chat, "working").await);
+    chat
+}
+
+fn chat_ids(chats: &[&common::ChatCredentials]) -> Vec<String> {
+    let mut ids: Vec<_> = chats.iter().map(|chat| chat.chat_id.clone()).collect();
+    ids.sort_unstable();
+    ids
 }
 
 /// 验收 P24：只有**当前**已登记、在线且工作中的会话可以新增监听；重复声明既有选中值不算新增。
@@ -336,73 +332,52 @@ async fn only_a_currently_online_and_working_registration_can_be_added() {
     let server = RecoveryServer::start(10).await;
 
     // 在线、工作中：接受，权威集合含它。
-    register_working(&server, "a").await;
-    let added = assert_selected(&server.monitor("a", true).await, "a");
-    assert_eq!(monitored_ids(&added), vec!["a".to_string()]);
+    let a = register_working(&server, "a").await;
+    let added = assert_selected(&server.monitor(&a.chat_id, true).await, &a.chat_id);
+    assert_eq!(monitored_ids(&added), chat_ids(&[&a]));
 
     // 一个一直在工作的同伴：它让集合不会在 A 进入等待时立刻触发，从而隔离本用例关注的资格判定。
-    register_working(&server, "block").await;
-    assert_selected(&server.monitor("block", true).await, "block");
+    let block = register_working(&server, "block").await;
+    assert_selected(&server.monitor(&block.chat_id, true).await, &block.chat_id);
 
     // 重复声明既有选中值：A 已进入等待用户输入、已不满足新增资格，但这是对**同一个目标值**的重申，
     // 不算新增，因此仍被接受，集合不变。
-    assert_accepted(&server.state("a", "awaiting-input").await);
-    assert_selected(&server.monitor("a", true).await, "a");
+    assert_accepted(&server.state(&a, "awaiting-input").await);
+    assert_selected(&server.monitor(&a.chat_id, true).await, &a.chat_id);
     assert_eq!(
         server.authoritative_set().await,
-        vec!["a".to_string(), "block".to_string()],
+        chat_ids(&[&a, &block]),
         "重申既有选中值不改变集合"
     );
 
     // 另一个在线工作中的会话，用来验证新增接受；`e` 上线但不监听，用来在时间推进后验证「离线」拒绝。
-    register_working(&server, "d").await;
-    assert_selected(&server.monitor("d", true).await, "d");
-    register_working(&server, "e").await;
+    let d = register_working(&server, "d").await;
+    assert_selected(&server.monitor(&d.chat_id, true).await, &d.chat_id);
+    let e = register_working(&server, "e").await;
 
     // 推进 11 秒：四个登记都超过在线有效期（10 秒）但仍在保留期内 → 离线。
     server.advance(Duration::from_secs(11));
     server.maintain().await;
     assert_eq!(
         server.authoritative_set().await,
-        vec!["a".to_string(), "block".to_string(), "d".to_string()],
+        chat_ids(&[&a, &block, &d]),
         "离线不移出集合"
     );
 
     // 已选中成员即使在离线且不满足新增资格时重申，仍是对既有意图的重申：接受、不反向翻转。
-    assert_selected(&server.monitor("a", true).await, "a");
+    assert_selected(&server.monitor(&a.chat_id, true).await, &a.chat_id);
 
     // 离线且**未**选中：拒绝为 409 session-not-eligible。
-    assert_refused(
-        &server.monitor("e", true).await,
-        409,
-        "session-not-eligible",
-    );
+    assert_refused(&server.monitor(&e.chat_id, true).await, 409, "session-not-eligible");
 
-    // 空闲：拒绝。
-    assert_accepted(&server.register("idle-1").await);
-    assert_accepted(&server.state("idle-1", "idle").await);
-    assert_refused(
-        &server.monitor("idle-1", true).await,
-        409,
-        "session-not-eligible",
-    );
-
-    // 等待用户输入：拒绝。
-    assert_accepted(&server.register("awaiting-1").await);
-    assert_accepted(&server.state("awaiting-1", "awaiting-input").await);
-    assert_refused(
-        &server.monitor("awaiting-1", true).await,
-        409,
-        "session-not-eligible",
-    );
-
-    // 在线但从未同步状态：拒绝（缺省状态不被当作工作中）。
-    assert_accepted(&server.register("stateless-1").await);
-    assert_refused(
-        &server.monitor("stateless-1", true).await,
-        409,
-        "session-not-eligible",
-    );
+    // 空闲、等待输入或未报告状态：均不得新增监听。
+    for (session_id, state) in [("idle-1", Some("idle")), ("awaiting-1", Some("awaiting-input")), ("stateless-1", None)] {
+        let chat = server.register(session_id).await;
+        if let Some(state) = state {
+            assert_accepted(&server.state(&chat, state).await);
+        }
+        assert_refused(&server.monitor(&chat.chat_id, true).await, 409, "session-not-eligible");
+    }
 
     // 无登记：拒绝为 404 unknown-session。
     assert_refused(
@@ -414,7 +389,7 @@ async fn only_a_currently_online_and_working_registration_can_be_added() {
     // 被拒绝的命令都不改变权威集合。
     assert_eq!(
         server.authoritative_set().await,
-        vec!["a".to_string(), "block".to_string(), "d".to_string()],
+        chat_ids(&[&a, &block, &d]),
         "拒绝不改变权威集合"
     );
 }
@@ -422,15 +397,15 @@ async fn only_a_currently_online_and_working_registration_can_be_added() {
 /// 验收 P27：离线保留期内接受恢复上报，外部读取在线且**原监听仍在**，不需要再次 `selected=true`。
 ///
 /// 期望值：t=0 上线并监听 b，推进 11 秒后 b 离线但仍在集合里；在保留期内上报 working 后，外部读取
-/// `online=true` 且 `monitoredSessionIds` 仍含 b。故意用「工作中」这个**尚未满足自动触发**的状态来证明
+/// `online=true` 且 `monitoredChatIds` 仍含 b。故意用「工作中」这个**尚未满足自动触发**的状态来证明
 /// 监听保有——不靠倒计时是否发生来反推。
 /// 能抓住的违规：恢复上报把成员移出集合、或要求用户重新勾选才恢复监听。
 #[tokio::test]
 async fn a_retained_member_keeps_its_monitoring_intention_after_recovering() {
     let server = RecoveryServer::start(10).await;
 
-    register_working(&server, "b").await;
-    assert_selected(&server.monitor("b", true).await, "b");
+    let b = register_working(&server, "b").await;
+    assert_selected(&server.monitor(&b.chat_id, true).await, &b.chat_id);
 
     // 超过在线有效期：b 离线，但登记与监听都暂留。
     server.advance(Duration::from_secs(11));
@@ -438,24 +413,25 @@ async fn a_retained_member_keeps_its_monitoring_intention_after_recovering() {
     let offline = server.authoritative().await;
     assert_eq!(
         monitored_ids(&offline),
-        vec!["b".to_string()],
+        chat_ids(&[&b]),
         "离线不移出集合"
     );
 
-    // 保留期内的恢复上报：重新计时并恢复在线。
-    assert_accepted(&server.state("b", "working").await);
+    // 保留期内用有效心跳重新计时并恢复在线。
+    assert_accepted(&server.heartbeat(&b, "working").await);
 
     let observer = server.observe().await;
-    let b = session_of(&observer.first_sessions(), "b");
-    assert_eq!(b["online"], json!(true), "恢复上报后外部读取在线：{b}");
+    let view = session_of(&observer.first_sessions(), &b);
+    assert_eq!(view["sessionId"], "b");
+    assert_eq!(view["online"], json!(true), "恢复上报后外部读取在线：{view}");
     assert_eq!(
-        b["state"],
+        view["state"],
         json!("working"),
-        "当前 agent 状态按最新上报：{b}"
+        "当前 agent 状态按最新上报：{view}"
     );
     assert_eq!(
         monitored_ids(&observer.first_shutdown()),
-        vec!["b".to_string()],
+        chat_ids(&[&b]),
         "原监听意图仍保有，无需再次 selected=true"
     );
 
@@ -474,40 +450,40 @@ async fn a_recovered_member_that_is_still_working_keeps_the_group_waiting() {
     let server = RecoveryServer::start(10).await;
 
     // A 与 B 都在工作中被监听（两个成员让集合不会在 A 进入等待时立刻触发）。
-    register_working(&server, "a").await;
-    assert_selected(&server.monitor("a", true).await, "a");
-    register_working(&server, "b").await;
-    assert_selected(&server.monitor("b", true).await, "b");
+    let a = register_working(&server, "a").await;
+    assert_selected(&server.monitor(&a.chat_id, true).await, &a.chat_id);
+    let b = register_working(&server, "b").await;
+    assert_selected(&server.monitor(&b.chat_id, true).await, &b.chat_id);
 
     // A 进入等待用户输入：B 仍在工作，整组不满足。
-    assert_accepted(&server.state("a", "awaiting-input").await);
+    assert_accepted(&server.state(&a, "awaiting-input").await);
 
     // B 超过在线有效期：离线但仍在集合里；A 也随受控时刻离线。
     server.advance(Duration::from_secs(11));
     server.maintain().await;
     assert_eq!(
         monitored_ids(&server.authoritative().await),
-        vec!["a".to_string(), "b".to_string()],
+        chat_ids(&[&a, &b]),
         "B 离线后仍在集合里并阻塞"
     );
 
-    // A 的恢复上报：A 重新在线并仍在等待用户输入；B 仍离线 → 不触发。
-    assert_accepted(&server.state("a", "awaiting-input").await);
+    // A 的心跳恢复在线并仍在等待用户输入；B 仍离线 → 不触发。
+    assert_accepted(&server.heartbeat(&a, "awaiting-input").await);
 
-    // B 恢复上报 working：A 保持在线，B 当前仍在工作 → 继续等待。
-    assert_accepted(&server.state("b", "working").await);
+    // B 心跳携带 working：A 保持在线，B 当前仍在工作 → 继续等待。
+    assert_accepted(&server.heartbeat(&b, "working").await);
 
     let observer = server.observe().await;
-    let a = session_of(&observer.first_sessions(), "a");
-    assert_eq!(a["online"], json!(true), "A 保持在线以隔离原因：{a}");
-    assert_eq!(a["state"], json!("awaiting-input"), "A 仍在等待：{a}");
-    let b = session_of(&observer.first_sessions(), "b");
-    assert_eq!(b["online"], json!(true), "B 恢复在线的证据：{b}");
-    assert_eq!(b["state"], json!("working"), "B 恢复后仍在工作：{b}");
+    let a_view = session_of(&observer.first_sessions(), &a);
+    assert_eq!(a_view["online"], json!(true), "A 保持在线以隔离原因：{a_view}");
+    assert_eq!(a_view["state"], json!("awaiting-input"), "A 仍在等待：{a_view}");
+    let b_view = session_of(&observer.first_sessions(), &b);
+    assert_eq!(b_view["online"], json!(true), "B 恢复在线的证据：{b_view}");
+    assert_eq!(b_view["state"], json!("working"), "B 恢复后仍在工作：{b_view}");
     let view = observer.first_shutdown();
     assert_eq!(
         monitored_ids(&view),
-        vec!["a".to_string(), "b".to_string()],
+        chat_ids(&[&a, &b]),
         "集合继续等待：{view}"
     );
     assert_eq!(view["phase"], json!("none"), "B 仍在工作就不触发：{view}");
@@ -525,23 +501,23 @@ async fn a_recovered_member_awaiting_input_makes_the_group_trigger_and_execute_o
     let mut observer = server.observe().await;
 
     // A 与 B 都在工作中被监听（两个成员让集合不会在 A 进入等待时立刻触发）。
-    register_working(&server, "a").await;
-    assert_selected(&server.monitor("a", true).await, "a");
-    register_working(&server, "b").await;
-    assert_selected(&server.monitor("b", true).await, "b");
+    let a = register_working(&server, "a").await;
+    assert_selected(&server.monitor(&a.chat_id, true).await, &a.chat_id);
+    let b = register_working(&server, "b").await;
+    assert_selected(&server.monitor(&b.chat_id, true).await, &b.chat_id);
 
     // A 进入等待用户输入；B 仍在工作 → 整组不满足。
-    assert_accepted(&server.state("a", "awaiting-input").await);
+    assert_accepted(&server.state(&a, "awaiting-input").await);
 
     // B 超过在线有效期：离线但仍在集合里（A 也随受控时刻离线）。
     server.advance(Duration::from_secs(11));
     server.maintain().await;
 
-    // A 的恢复上报：A 重新在线并仍在等待；B 离线 → 仍不触发。
-    assert_accepted(&server.state("a", "awaiting-input").await);
+    // A 心跳恢复在线并仍在等待；B 离线 → 仍不触发。
+    assert_accepted(&server.heartbeat(&a, "awaiting-input").await);
 
-    // B 在保留期内携带 awaiting-input 的恢复上报：集合如今全部在线并等待用户输入。
-    assert_accepted(&server.state("b", "awaiting-input").await);
+    // B 在保留期内用心跳更新为 awaiting-input：集合如今全部在线并等待用户输入。
+    assert_accepted(&server.heartbeat(&b, "awaiting-input").await);
 
     // 非空集合现在全部在线并等待用户输入：形成唯一安排并消耗整组监听。
     let arranged = observer
@@ -555,8 +531,8 @@ async fn a_recovered_member_awaiting_input_makes_the_group_trigger_and_execute_o
     assert_eq!(server.double.calls(), 0, "倒计时中还没有关机调用");
 
     // A 保持在线：到期前再确认一次当前事实。
-    let a = session_of(&server.observe().await.first_sessions(), "a");
-    assert_eq!(a["online"], json!(true), "其他成员保持在线：{a}");
+    let a_view = session_of(&server.observe().await.first_sessions(), &a);
+    assert_eq!(a_view["online"], json!(true), "其他成员保持在线：{a_view}");
 
     // 到期：后端调用既有安全 adapter 恰一次，阶段推进到「指令已发出」。
     let issued = observer
@@ -582,13 +558,13 @@ async fn a_recovered_member_awaiting_input_makes_the_group_trigger_and_execute_o
 async fn only_every_online_member_awaiting_input_triggers_the_group() {
     let server = RecoveryServer::start(10).await;
 
-    register_working(&server, "a").await;
-    assert_selected(&server.monitor("a", true).await, "a");
-    register_working(&server, "b").await;
-    assert_selected(&server.monitor("b", true).await, "b");
+    let a = register_working(&server, "a").await;
+    assert_selected(&server.monitor(&a.chat_id, true).await, &a.chat_id);
+    let b = register_working(&server, "b").await;
+    assert_selected(&server.monitor(&b.chat_id, true).await, &b.chat_id);
 
     // A 进入等待、B 仍在工作：整组不满足 → 不触发。
-    assert_accepted(&server.state("a", "awaiting-input").await);
+    assert_accepted(&server.state(&a, "awaiting-input").await);
     let working_blocks = server.authoritative().await;
     assert_eq!(
         working_blocks["phase"],
@@ -597,11 +573,11 @@ async fn only_every_online_member_awaiting_input_triggers_the_group() {
     );
     assert_eq!(
         monitored_ids(&working_blocks),
-        vec!["a".to_string(), "b".to_string()]
+        chat_ids(&[&a, &b])
     );
 
     // B 进入空闲（在线、agent 没在跑、本轮尚未观察到结束）：不满足 → 不触发。
-    assert_accepted(&server.state("b", "idle").await);
+    assert_accepted(&server.state(&b, "idle").await);
     let idle_blocks = server.authoritative().await;
     assert_eq!(
         idle_blocks["phase"],
@@ -611,21 +587,17 @@ async fn only_every_online_member_awaiting_input_triggers_the_group() {
     assert_eq!(server.double.calls(), 0, "没有安排就没有任何关机调用");
 
     // 状态缺省不能新增：集合里因此不可能出现缺省状态的成员。
-    assert_accepted(&server.register("c").await);
-    assert_refused(
-        &server.monitor("c", true).await,
-        409,
-        "session-not-eligible",
-    );
+    let c = server.register("c").await;
+    assert_refused(&server.monitor(&c.chat_id, true).await, 409, "session-not-eligible");
     assert!(
-        !server.authoritative_set().await.contains(&"c".to_string()),
+        !server.authoritative_set().await.contains(&c.chat_id),
         "缺省状态的会话进不了集合"
     );
 
     // B 也进入等待用户输入：非空集合全部在线 awaiting-input，唯一触发条件成立，
     // 并作为关机状态变化经观察流下发。
     let mut observer = server.observe().await;
-    assert_accepted(&server.state("b", "awaiting-input").await);
+    assert_accepted(&server.state(&b, "awaiting-input").await);
     let arranged = observer
         .shutdown_until("counting-down", Duration::from_secs(10))
         .await;
@@ -650,17 +622,17 @@ async fn only_every_online_member_awaiting_input_triggers_the_group() {
 async fn an_offline_member_awaiting_input_never_satisfies_the_trigger() {
     let server = RecoveryServer::start(10).await;
 
-    register_working(&server, "a").await;
-    assert_selected(&server.monitor("a", true).await, "a");
-    register_working(&server, "b").await;
-    assert_selected(&server.monitor("b", true).await, "b");
+    let a = register_working(&server, "a").await;
+    assert_selected(&server.monitor(&a.chat_id, true).await, &a.chat_id);
+    let b = register_working(&server, "b").await;
+    assert_selected(&server.monitor(&b.chat_id, true).await, &b.chat_id);
     // 一个一直在工作的同伴：它单独保证集合在 A、B 都进入等待时不会立刻触发。
-    register_working(&server, "blocker").await;
-    assert_selected(&server.monitor("blocker", true).await, "blocker");
+    let blocker = register_working(&server, "blocker").await;
+    assert_selected(&server.monitor(&blocker.chat_id, true).await, &blocker.chat_id);
 
     // A、B 依次进入等待用户输入：blocker 仍在工作 → 整组不满足。
-    assert_accepted(&server.state("a", "awaiting-input").await);
-    assert_accepted(&server.state("b", "awaiting-input").await);
+    assert_accepted(&server.state(&a, "awaiting-input").await);
+    assert_accepted(&server.state(&b, "awaiting-input").await);
     assert_eq!(server.authoritative().await["phase"], json!("none"));
 
     // 推进 11 秒并跑维护：三个登记都离线，最后上报的状态各自保留。
@@ -668,11 +640,11 @@ async fn an_offline_member_awaiting_input_never_satisfies_the_trigger() {
     server.maintain().await;
 
     // 撤销仍被监听的离线 blocker：集合只剩 A、B；两者最后上报都是等待用户输入，但当前都离线。
-    assert_unselected(&server.monitor("blocker", false).await, "blocker");
+    assert_unselected(&server.monitor(&blocker.chat_id, false).await, &blocker.chat_id);
     let offline_pair = server.authoritative().await;
     assert_eq!(
         monitored_ids(&offline_pair),
-        vec!["a".to_string(), "b".to_string()],
+        chat_ids(&[&a, &b]),
         "剩下的两个离线成员仍在集合里：{offline_pair}"
     );
     assert_eq!(
@@ -681,25 +653,25 @@ async fn an_offline_member_awaiting_input_never_satisfies_the_trigger() {
         "两个都离线时，旧的「等待输入」不满足触发条件：{offline_pair}"
     );
 
-    // A 的恢复上报：A 重新在线且等待用户输入；B 仍离线、最后上报仍是 awaiting-input。
-    assert_accepted(&server.state("a", "awaiting-input").await);
+    // A 心跳恢复在线且等待用户输入；B 仍离线、最后上报仍是 awaiting-input。
+    assert_accepted(&server.heartbeat(&a, "awaiting-input").await);
 
     let observer = server.observe().await;
-    let a = session_of(&observer.first_sessions(), "a");
-    assert_eq!(a["online"], json!(true), "A 在线等待：{a}");
-    assert_eq!(a["state"], json!("awaiting-input"), "A 当前等待：{a}");
-    let b = session_of(&observer.first_sessions(), "b");
-    assert_eq!(b["online"], json!(false), "B 离线：{b}");
+    let a_view = session_of(&observer.first_sessions(), &a);
+    assert_eq!(a_view["online"], json!(true), "A 在线等待：{a_view}");
+    assert_eq!(a_view["state"], json!("awaiting-input"), "A 当前等待：{a_view}");
+    let b_view = session_of(&observer.first_sessions(), &b);
+    assert_eq!(b_view["online"], json!(false), "B 离线：{b_view}");
     assert_eq!(
-        b["state"],
+        b_view["state"],
         json!("awaiting-input"),
-        "B 的最后上报状态原样：{b}"
+        "B 的最后上报状态原样：{b_view}"
     );
 
     let view = observer.first_shutdown();
     assert_eq!(
         monitored_ids(&view),
-        vec!["a".to_string(), "b".to_string()],
+        chat_ids(&[&a, &b]),
         "离线成员仍留在集合里：{view}"
     );
     assert_eq!(
@@ -717,17 +689,17 @@ async fn an_offline_member_awaiting_input_never_satisfies_the_trigger() {
 async fn a_historical_turn_end_never_counts_as_completion_eligibility() {
     let server = RecoveryServer::start(10).await;
 
-    register_working(&server, "a").await;
-    assert_selected(&server.monitor("a", true).await, "a");
-    register_working(&server, "b").await;
-    assert_selected(&server.monitor("b", true).await, "b");
+    let a = register_working(&server, "a").await;
+    assert_selected(&server.monitor(&a.chat_id, true).await, &a.chat_id);
+    let b = register_working(&server, "b").await;
+    assert_selected(&server.monitor(&b.chat_id, true).await, &b.chat_id);
 
     // A 曾经等待过，随后恢复工作。
-    assert_accepted(&server.state("a", "awaiting-input").await);
-    assert_accepted(&server.state("a", "working").await);
+    assert_accepted(&server.state(&a, "awaiting-input").await);
+    assert_accepted(&server.state(&a, "working").await);
 
     // B 现在进入等待用户输入：A 的历史不构成完成资格，整组仍在等待。
-    assert_accepted(&server.state("b", "awaiting-input").await);
+    assert_accepted(&server.state(&b, "awaiting-input").await);
     let still_pending = server.authoritative().await;
     assert_eq!(
         still_pending["phase"],
@@ -736,13 +708,13 @@ async fn a_historical_turn_end_never_counts_as_completion_eligibility() {
     );
     assert_eq!(
         monitored_ids(&still_pending),
-        vec!["a".to_string(), "b".to_string()],
+        chat_ids(&[&a, &b]),
         "集合不变：{still_pending}"
     );
     assert_eq!(server.double.calls(), 0);
 
     // A 再次进入等待用户输入：这才满足条件。
-    assert_accepted(&server.state("a", "awaiting-input").await);
+    assert_accepted(&server.state(&a, "awaiting-input").await);
     let arranged = server.authoritative().await;
     assert_eq!(
         arranged["phase"],
@@ -760,25 +732,25 @@ async fn a_historical_turn_end_never_counts_as_completion_eligibility() {
 async fn an_offline_monitored_member_can_still_be_withdrawn() {
     let server = RecoveryServer::start(10).await;
 
-    register_working(&server, "a").await;
-    assert_selected(&server.monitor("a", true).await, "a");
-    register_working(&server, "b").await;
-    assert_selected(&server.monitor("b", true).await, "b");
+    let a = register_working(&server, "a").await;
+    assert_selected(&server.monitor(&a.chat_id, true).await, &a.chat_id);
+    let b = register_working(&server, "b").await;
+    assert_selected(&server.monitor(&b.chat_id, true).await, &b.chat_id);
 
     // 推进 11 秒：两个成员都离线但仍保留在集合里。
     server.advance(Duration::from_secs(11));
     server.maintain().await;
     assert_eq!(
         server.authoritative_set().await,
-        vec!["a".to_string(), "b".to_string()],
+        chat_ids(&[&a, &b]),
         "离线不移出集合"
     );
 
     // 离线 B 提交明确的未选中值：接受（不是 409），B 被移出。
-    let withdrawn = assert_unselected(&server.monitor("b", false).await, "b");
+    let withdrawn = assert_unselected(&server.monitor(&b.chat_id, false).await, &b.chat_id);
     assert_eq!(
         monitored_ids(&withdrawn),
-        vec!["a".to_string()],
+        chat_ids(&[&a]),
         "离线成员的撤销立即生效，集合只剩 A：{withdrawn}"
     );
     // 剩下的 A 目前离线（超过在线有效期）：不触发，使用与新增/撤销同一套整组判定。
@@ -789,8 +761,8 @@ async fn an_offline_monitored_member_can_still_be_withdrawn() {
     );
     assert_eq!(server.double.calls(), 0, "没有安排就没有任何关机调用");
 
-    // A 的恢复上报（等待用户输入）：剩余非空集合全部在线等待 → 按统一规则立即触发。
-    assert_accepted(&server.state("a", "awaiting-input").await);
+    // A 心跳恢复为在线等待；剩余集合立即满足同一条件。
+    assert_accepted(&server.heartbeat(&a, "awaiting-input").await);
     let arranged = server.authoritative().await;
     assert_eq!(
         arranged["phase"],
@@ -812,18 +784,18 @@ async fn an_offline_monitored_member_can_still_be_withdrawn() {
 async fn withdrawing_the_last_offline_member_never_starts_a_countdown() {
     let server = RecoveryServer::start(10).await;
 
-    register_working(&server, "only").await;
-    assert_selected(&server.monitor("only", true).await, "only");
+    let only = register_working(&server, "only").await;
+    assert_selected(&server.monitor(&only.chat_id, true).await, &only.chat_id);
 
     server.advance(Duration::from_secs(11));
     server.maintain().await;
     assert_eq!(
         server.authoritative_set().await,
-        vec!["only".to_string()],
+        chat_ids(&[&only]),
         "离线成员仍在集合里"
     );
 
-    let withdrawn = assert_unselected(&server.monitor("only", false).await, "only");
+    let withdrawn = assert_unselected(&server.monitor(&only.chat_id, false).await, &only.chat_id);
     assert!(
         monitored_ids(&withdrawn).is_empty(),
         "撤销最后一个成员只清空集合：{withdrawn}"

@@ -26,7 +26,7 @@ pub(crate) struct Material {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct DispatchRequest {
-    session_id: String,
+    chat_id: String,
     bot_id: String,
     zone_id: String,
     input: String,
@@ -64,7 +64,7 @@ pub(crate) struct Record {
     facts: Facts,
     creation: ChatCreationView,
     #[serde(skip_serializing_if = "Option::is_none")]
-    session_id: Option<String>,
+    chat_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) run_id: Option<String>,
 }
@@ -78,7 +78,7 @@ impl Record {
 pub(crate) struct Delegations {
     file: PathBuf,
     files: FileStore,
-    previews: Mutex<HashMap<String, Prepared>>,
+    previews: Mutex<HashMap<String, (Prepared, crate::sessions::AgentStamp, String)>>,
 }
 impl Delegations {
     pub fn new(file: PathBuf) -> Self {
@@ -119,9 +119,9 @@ impl Delegations {
             Ok(())
         })
     }
-    pub(crate) fn sender(&self, session_id: &str) -> io::Result<Option<Record>> {
+    pub(crate) fn sender(&self, chat_id: &str) -> io::Result<Option<Record>> {
         self.access(false, |records| {
-            let mut matches = records.iter().filter(|record| record.session_id.as_deref() == Some(session_id));
+            let mut matches = records.iter().filter(|record| record.chat_id.as_deref() == Some(chat_id));
             let record = matches.next().cloned();
             if matches.next().is_some() {
                 return Err(io::Error::other("native Chat has ambiguous delegation provenance"));
@@ -129,11 +129,11 @@ impl Delegations {
             Ok(record)
         })
     }
-    pub fn bind(&self, id: &str, session_id: &str) -> io::Result<()> {
+    pub fn bind(&self, id: &str, chat_id: &str) -> io::Result<()> {
         self.access(true, |records| {
             if records
                 .iter()
-                .any(|r| r.id != id && r.session_id.as_deref() == Some(session_id))
+                .any(|r| r.id != id && r.chat_id.as_deref() == Some(chat_id))
             {
                 return Err(io::Error::other(
                     "native Chat already belongs to another delegation",
@@ -144,13 +144,13 @@ impl Delegations {
                 .find(|r| r.id == id)
                 .ok_or_else(|| io::Error::other("delegation missing"))?;
             if record
-                .session_id
+                .chat_id
                 .as_deref()
-                .is_some_and(|old| old != session_id)
+                .is_some_and(|old| old != chat_id)
             {
                 return Err(io::Error::other("delegation identity changed"));
             }
-            record.session_id = Some(session_id.into());
+            record.chat_id = Some(chat_id.into());
             Ok(())
         })
     }
@@ -179,6 +179,7 @@ impl Launch {
         view.tab_id = effects.tab_id.clone();
         view.pane_id = effects.pane_id.clone();
         view.agent_name = effects.agent_name.clone();
+        view.chat_id = effects.chat_id.clone();
         view.input_submitted = effects.input_submitted;
         view.failure = failure.map(|message| chats::Failure { stage: chats::FailureStage::Submit, code: "run-startup-failed".into(), message: message.to_owned() });
         self.store.finish(view)
@@ -339,7 +340,7 @@ async fn resolve(
         state.prompts.chief_delegated_task(fixed, skill, &crate::prompts::ChiefDelegationContext {
             id,
             bot_id: &request.bot_id,
-            chief_session_id: &request.session_id,
+            chief_chat_id: &request.chat_id,
             zone_id: &request.zone_id,
             cwd: &cwd,
             materials: &materials,
@@ -365,48 +366,44 @@ async fn resolve(
 }
 
 pub(crate) async fn preview(state: &AppState, input: DispatchRequest) -> Result<Value, Error> {
-    if let Err(error) = state.chief.qualify(&input.session_id) {
-        return Err(Error::Chief(error));
-    }
+    let claim = crate::chief::qualify(state, &input.chat_id).await.map_err(Error::Chief)?;
     let id = chats::new_creation_id();
     let prepared = match resolve(&state, input, &id, &chats::new_chat_id()).await {
         Ok(prepared) => prepared,
         Err(error) => return Err(error),
     };
+    let chat_id = &prepared.facts.request.chat_id;
+    let _membership = state.authorize_agent(chat_id).await.map_err(|error| Error::Chief(crate::chief::Error::Authentication(error)))?;
+    if state.chief.qualify(chat_id).map_err(Error::Chief)?.claim_id != claim.claim_id {
+        return Err(Error::Chief(crate::chief::Error::NotCurrent));
+    }
     let response = json!({"previewId":id,"facts":prepared.facts});
     state
         .delegations
         .previews
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .insert(id, prepared);
+        .insert(id, (prepared, state.caller().stamp, claim.claim_id));
     Ok(response)
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct CommitRequest {
-    session_id: String,
+    chat_id: String,
     preview_id: String,
 }
 pub(crate) async fn commit(state: AppState, input: CommitRequest) -> Result<Outcome, Error> {
-    if let Err(error) = state.chief.qualify(&input.session_id) {
-        return Err(Error::Chief(error));
-    }
-    let prepared = state
-        .delegations
-        .previews
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .remove(&input.preview_id);
-    let Some(mut prepared) = prepared else {
-        return Err(rejected(
-            "delegation-preview-missing",
-            "预览不存在或已使用；请重新核实并确认。",
-        ));
+    let claim_id = crate::chief::qualify(&state, &input.chat_id).await.map_err(Error::Chief)?.claim_id;
+    let mut prepared = {
+        let mut previews = state.delegations.previews.lock().unwrap_or_else(|error| error.into_inner());
+        let Some((prepared, stamp, owner_claim)) = previews.get(&input.preview_id) else {
+            return Err(rejected("delegation-preview-missing", "预览不存在或已使用；请重新核实并确认。"));
+        };
+        if *stamp != state.caller().stamp || *owner_claim != claim_id || prepared.facts.request.chat_id != input.chat_id {
+            return Err(rejected("chief-not-current", "预览不属于当前接入、原生会话和 chief claim。"));
+        }
+        previews.remove(&input.preview_id).expect("qualified preview").0
     };
-    if prepared.facts.request.session_id != input.session_id {
-        return Err(rejected("chief-not-current", "预览不属于当前调用会话。"));
-    }
     let fresh = match resolve(
         &state,
         prepared.facts.request.clone(),
@@ -430,10 +427,6 @@ pub(crate) async fn commit(state: AppState, input: CommitRequest) -> Result<Outc
             "目标、Task、zone、材料地址或完整输入已变化；本次未发起，请重新预览并确认。",
         ));
     }
-    // Approval pins these values. Later edits cannot silently redirect the job.
-    if let Err(error) = state.chief.qualify(&input.session_id) {
-        return Err(Error::Chief(error));
-    }
     prepared.preset.env.suite_args = match state.tasks.prepare_environment(&prepared.facts.task) {
         Ok(args) => args,
         Err(error) => return Err(Error::Task(error)),
@@ -444,14 +437,15 @@ pub(crate) async fn commit(state: AppState, input: CommitRequest) -> Result<Outc
         prepared.facts.cwd.clone(),
         prepared.facts.task.id.clone(),
     );
-    if let Err(error) = state.delegations.insert(Record {
-        id: input.preview_id.clone(),
-        facts: prepared.facts.clone(),
-        creation: view.clone(),
-        session_id: None,
-        run_id: prepared.run.as_ref().map(|prepared| prepared.run.id.clone()),
-    }) {
-        return Err(Error::Storage(error));
+    {
+        let _membership = state.authorize_agent(&input.chat_id).await.map_err(|error| Error::Chief(crate::chief::Error::Authentication(error)))?;
+        state.chief.authorize(&input.chat_id, |claim| {
+            if claim.claim_id != claim_id { return Err(crate::chief::Error::NotCurrent); }
+            Ok(state.delegations.insert(Record {
+                id: input.preview_id.clone(), facts: prepared.facts.clone(), creation: view.clone(), chat_id: None,
+                run_id: prepared.run.as_ref().map(|prepared| prepared.run.id.clone()),
+            }))
+        }).map_err(Error::Chief)?.map_err(Error::Storage)?;
     }
     if let Some(run) = prepared.run {
         return crate::runs::launch_root(state.clone(), run, prepared.facts.task, prepared.preset, Some(Launch {
@@ -471,7 +465,6 @@ pub(crate) async fn commit(state: AppState, input: CommitRequest) -> Result<Outc
         chats::run_creation(
             Arc::clone(&state.herdr),
             Arc::clone(&state.launches),
-            Arc::clone(&state.history),
             state.prompts.clone(),
             Arc::clone(&job),
             prepared.facts.task,
@@ -500,10 +493,10 @@ pub(crate) async fn commit(state: AppState, input: CommitRequest) -> Result<Outc
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct SenderQuery { session_id: String }
+pub(crate) struct SenderQuery { chat_id: String }
 pub(crate) fn list(state: &AppState, query: SenderQuery) -> Result<Value, Error> {
     let records = state.delegations.access(false, |records| {
-        Ok(records.iter().filter(|r| r.session_id.as_deref() == Some(&query.session_id)).cloned().collect::<Vec<_>>())
+        Ok(records.iter().filter(|r| r.chat_id.as_deref() == Some(&query.chat_id)).cloned().collect::<Vec<_>>())
     }).map_err(Error::Storage)?;
     Ok(json!({"delegations":records}))
 }

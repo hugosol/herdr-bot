@@ -209,7 +209,7 @@ async fn rust_save_material_failure_preserves_saved_effect_and_original_baseline
             fs::remove_file(&collision).unwrap();
         }
         assert_eq!(fs::read(s.data.path().join("baseline.json")).unwrap(), baseline_bytes);
-        api(&s, "/api/workflow/manager/complete", json!({"sessionId":format!("partial-{case}"),"nodeId":"save","reason":"Partial effects are not completion"}), 409).await;
+        s.agent_body(&format!("partial-{case}"), "/api/workflow/manager/complete", json!({"nodeId":"save","reason":"Partial effects are not completion"}), 409).await;
         let next = s.start(&format!("explicit-rerun-{case}")).await;
         assert_ne!(next["id"], run["id"]);
         let dispatch2 = s.dispatch(&format!("explicit-rerun-{case}"), &["save"]).await;
@@ -270,7 +270,7 @@ async fn rust_save_write_and_complete_readback_failures_preserve_actual_effects(
             assert_eq!(serde_json::from_str::<Value>(after["revision"]["original"].as_str().unwrap()).unwrap(), expected);
             assert_ne!(after["revision"], before["revision"]);
         }
-        api(&s, "/api/workflow/manager/complete", json!({"sessionId":format!("failure-{case}"),"nodeId":"save","reason":"Failure is not completion"}), 409).await;
+        s.agent_body(&format!("failure-{case}"), "/api/workflow/manager/complete", json!({"nodeId":"save","reason":"Failure is not completion"}), 409).await;
         println!("P8 real save {case} failure={} actual={after}", failure(&read));
     }
 }
@@ -358,7 +358,7 @@ async fn rust_save_merges_exact_bytes_once_and_delivers_named_complete_saved() {
     let handoff = output(report, "handoff");
     assert_eq!(handoff, json!({"schema_version":1,"kind":"handoff","stage":"saved","bot_id":"invoice-review","target":{"type":"task","task_id":baseline["target"]["task_id"]},"sources":[{"binding_id":"baseline","direction":"input","role":"baseline"},{"binding_id":"when_text","direction":"input","role":"text"},{"binding_id":"description_text","direction":"input","role":"text"},{"binding_id":"input_rule_text","direction":"input","role":"text"},{"binding_id":"output_rule_text","direction":"input","role":"text"}],"checks":{"bot_read_back":true,"target_unchanged":true},"unverified":[]}));
     assert_eq!(read["run"]["nodes"]["save"]["status"], "running");
-    api(&s, "/api/workflow/manager/complete", json!({"sessionId":"save-manager","nodeId":"save","reason":"Read actual saved and handoff"}), 200).await;
+    s.agent_body("save-manager", "/api/workflow/manager/complete", json!({"nodeId":"save","reason":"Read actual saved and handoff"}), 200).await;
     s.herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"save-consumer"},"native_cwd":s.data.path().join("node-zone"),"consume_named_json":true}));
     let consumer = s.dispatch("save-manager", &["consume"]).await;
     assert_eq!(consumer["results"][0]["status"], "running", "{consumer}");

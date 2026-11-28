@@ -72,7 +72,7 @@ async fn initializing(server: &TestServer, id: &str) -> Value {
 async fn history_count(server: &TestServer, count: usize) -> Value {
     tokio::time::timeout(Duration::from_secs(3), async {
         loop {
-            let result = read(server, "/api/sessions/history").await;
+            let result = read(server, "/api/chats/history").await;
             if result["sessions"].as_array().unwrap().len() == count { return result; }
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
@@ -82,7 +82,7 @@ async fn history_count(server: &TestServer, count: usize) -> Value {
 // creation/tab/alias or the newest file. Reading only physical line one (title),
 // importing body or using the decoy ID would violate the criterion and fail here.
 #[tokio::test(flavor="multi_thread")]
-async fn omp_without_connect_records_exact_header_after_title_without_changing_native_files() {
+async fn managed_omp_records_exact_header_after_title_without_changing_native_files() {
     let root = TempDir::new("omp-zone-history");
     let herdr = HerdrFixture::new("omp-zone-history-herdr");
     let file = root.path().join("native.jsonl");
@@ -100,21 +100,25 @@ async fn omp_without_connect_records_exact_header_after_title_without_changing_n
     let done = terminal(&server, accepted["id"].as_str().unwrap()).await;
     assert_eq!(done["stage"],"succeeded");
     let history = history_count(&server,1).await;
-    assert_eq!(history["sessions"][0]["sessionId"],"omp-exact-full-native-id-001");
+    assert_eq!(history["sessions"][0]["records"][0]["sessionId"],"omp-exact-full-native-id-001");
     assert_eq!(history["sessions"][0]["cwd"],zone);
     assert_eq!(history["sessions"][0]["sessionName"],done["name"]);
     assert_eq!(history["sessions"][0]["agentType"],"omp");
-    assert_eq!(current(&server).await["sessions"], json!([]));
+    let chat = herdr.chat_registration("omp-exact-full-native-id-001");
+    assert_eq!(history["sessions"][0]["chatId"], chat.chat_id);
+    assert_eq!(done["chatId"], chat.chat_id);
+    let active = current(&server).await;
+    assert_eq!(active["sessions"][0]["chatId"], chat.chat_id);
+    assert_eq!(active["sessions"][0]["sessionId"], "omp-exact-full-native-id-001");
     assert_eq!(fs::read(&file).unwrap(),native);
     assert_eq!(fs::read(&old).unwrap(),b"{\"type\":\"session\",\"id\":\"do-not-import\",\"cwd\":\"C:/decoy\"}\n");
     assert_eq!(fs::read(sidecar.join("tool.bin")).unwrap(),b"\0old-attached-record\xff\r\n");
     assert!(sidecar.join("empty").is_dir());
 }
 
-// P02: rejected start or unacknowledged initial submission must not contribute
-// a zone name. A later independent register of the same ID remains eligible.
+// A rejected start never admits a Chat. A rejected prompt leaves the admitted Chat and history intact.
 #[tokio::test(flavor="multi_thread")]
-async fn failed_omp_start_and_submission_do_not_record_zone_but_register_can_record_same_identity() {
+async fn failed_omp_start_never_admits_but_prompt_failure_preserves_admitted_chat() {
     for failure in ["fail_agent_start", "fail_prompt"] {
         let root = TempDir::new("omp-failed-create-history");
         let herdr = HerdrFixture::new("omp-failed-create-herdr");
@@ -125,12 +129,14 @@ async fn failed_omp_start_and_submission_do_not_record_zone_but_register_can_rec
         let (zone,task) = setup(&server,&root).await;
         let accepted = create(&server,&zone,&task).await;
         assert_eq!(terminal(&server,accepted["id"].as_str().unwrap()).await["stage"],"failed");
-        assert_eq!(read(&server,"/api/sessions/history").await["total"],0);
-        assert_eq!(herdr.calls().iter().filter(|c| c["kind"] == "agent_prompt").count(), usize::from(failure == "fail_prompt"));
-        post(&server,"/api/sessions/events",json!({"sessionId":"omp-rejected-native-id","kind":"register","data":{"cwd":"C:/accepted","sessionName":"Independent connect","agentType":"omp"}})).await;
-        let history = history_count(&server,1).await;
-        assert_eq!(history["sessions"][0]["sessionId"],"omp-rejected-native-id");
-        assert_eq!(history["sessions"][0]["sessionName"],"Independent connect");
+        let admitted = usize::from(failure == "fail_prompt");
+        assert_eq!(read(&server,"/api/chats/history").await["total"], admitted);
+        assert_eq!(herdr.calls().iter().filter(|c| c["kind"] == "agent_prompt").count(), admitted);
+        let independent = common::ChatCredentials::register(server.addr(), "omp-rejected-native-id", json!({"cwd":"C:/accepted","sessionName":"Independent connect","agentType":"omp"})).await;
+        let history = history_count(&server, admitted + 1).await;
+        let row = history["sessions"].as_array().unwrap().iter().find(|row| row["chatId"] == independent.chat_id).unwrap();
+        assert_eq!(row["records"][0]["sessionId"], "omp-rejected-native-id");
+        assert_eq!(row["sessionName"], "Independent connect");
     }
 }
 
@@ -151,33 +157,36 @@ async fn pending_omp_identity_does_not_hold_creation_registration_or_current_sta
     let first = read(&server, &format!("/api/chats/{id}")).await;
     assert!(!first["inputSubmitted"].as_bool().unwrap());
     assert!(!release.exists());
-    assert_eq!(read(&server,"/api/sessions/history").await["total"],0);
+    assert_eq!(read(&server,"/api/chats/history").await["total"],0);
     herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"omp-second-exact-id"},"native_session_gate":{"match":first["agentName"],"wait_for_file":release,"timeout_ms":40000}}));
     let second = create(&server,&zone,&task).await;
     assert_eq!(terminal(&server,second["id"].as_str().unwrap()).await["stage"],"succeeded");
     assert_eq!(herdr.calls().iter().filter(|c| c["kind"] == "agent_prompt").count(), 1);
     assert_eq!(read(&server, &format!("/api/chats/{id}")).await, first);
-    post(&server,"/api/sessions/events",json!({"sessionId":"unrelated-current","kind":"register","data":{"cwd":"C:/current","sessionName":"Unrelated", "agentType":"omp"}})).await;
-    post(&server,"/api/sessions/events",json!({"sessionId":"unrelated-current","kind":"state","data":{"value":"working"}})).await;
-    post(&server,"/api/shutdown/monitor",json!({"sessionId":"unrelated-current","selected":true})).await;
+    let control = common::register_working_monitor(server.addr(), "unrelated-current", "omp").await;
     let snapshot = current(&server).await;
-    assert_eq!(snapshot["shutdown"]["monitoredSessionIds"],json!(["unrelated-current"]));
+    assert_eq!(snapshot["shutdown"]["monitoredChatIds"],json!([control.chat_id]));
     assert_eq!(snapshot["shutdown"]["phase"],"none");
-    assert_eq!(snapshot["sessions"].as_array().unwrap().len(),1);
-    assert_eq!(snapshot["sessions"][0]["sessionId"],"unrelated-current");
+    let before = snapshot["sessions"].as_array().unwrap();
+    assert_eq!(before.len(), 2);
+    assert!(before.iter().any(|row| row["chatId"] == control.chat_id && row["state"] == "working"));
     assert!(!release.exists());
-    herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"omp-pending-exact-id"}}));
     fs::write(&release,b"ready").unwrap();
     assert_eq!(terminal(&server, first["id"].as_str().unwrap()).await["stage"], "succeeded");
     assert_eq!(herdr.calls().iter().filter(|c| c["kind"] == "agent_prompt").count(), 2);
     let history = history_count(&server,3).await;
-    let pending = history["sessions"].as_array().unwrap().iter().find(|r| r["sessionId"]=="omp-pending-exact-id").unwrap();
+    let pending_chat = herdr.chat_registration("omp-pending-exact-id");
+    let pending = history["sessions"].as_array().unwrap().iter().find(|r| r["chatId"]==pending_chat.chat_id).unwrap();
+    assert_eq!(pending["records"][0]["sessionId"], "omp-pending-exact-id");
     assert_eq!(pending["cwd"],zone);
     assert!(pending["sessionName"].as_str().unwrap().starts_with("OMP exact "));
     let after = current(&server).await;
-    assert_eq!(after["sessions"],snapshot["sessions"]);
+    let after_rows = after["sessions"].as_array().unwrap();
+    assert_eq!(after_rows.len(), before.len() + 1);
+    for row in before { assert!(after_rows.contains(row)); }
+    assert!(after_rows.iter().any(|row| row["chatId"] == pending_chat.chat_id));
     assert_eq!(after["shutdown"]["phase"],snapshot["shutdown"]["phase"]);
-    assert_eq!(after["shutdown"]["monitoredSessionIds"],snapshot["shutdown"]["monitoredSessionIds"]);
+    assert_eq!(after["shutdown"]["monitoredChatIds"],snapshot["shutdown"]["monitoredChatIds"]);
 }
 
 // Publish the exact native file and correlated ready just before the real
@@ -196,10 +205,11 @@ async fn omp_header_at_29_seconds_is_recorded_before_the_total_budget_expires() 
     tokio::time::sleep(Duration::from_secs(29)).await;
     assert!(!herdr.calls().iter().any(|call| call["kind"] == "agent_prompt"));
     fs::write(&native,b"{\"type\":\"title\",\"title\":\"metadata first\"}\n{\"type\":\"session\",\"id\":\"omp-header-at-29-seconds\",\"cwd\":\"C:/late/native\"}\n").unwrap();
-    common::report_ready(&server,&herdr,"omp",&zone,"omp-header-at-29-seconds",Some(&native)).await;
+    let chat = common::report_ready(&server,&herdr,"omp",&zone,"omp-header-at-29-seconds",Some(&native)).await;
     assert_eq!(terminal(&server,creation).await["stage"],"succeeded");
     let history = history_count(&server,1).await;
-    assert_eq!(history["sessions"][0]["sessionId"],"omp-header-at-29-seconds");
+    assert_eq!(history["sessions"][0]["chatId"], chat.chat_id);
+    assert_eq!(history["sessions"][0]["records"][0]["sessionId"],"omp-header-at-29-seconds");
     assert_eq!(history["sessions"][0]["cwd"],zone);
 }
 
@@ -235,9 +245,7 @@ async fn omp_total_deadline_ends_missing_unreadable_and_pending_identity_without
             let rejected = common::report_launch(&server,&herdr,"omp",&zone,"too-late-omp",Some(&native),"launch_identity").await;
             assert_eq!(rejected.status,409,"{}",rejected.body);
         }
-        post(&server,"/api/sessions/events",json!({"sessionId":"omp-current-budget-control","kind":"register","data":{"cwd":"C:/current","agentType":"omp"}})).await;
-        post(&server,"/api/sessions/events",json!({"sessionId":"omp-current-budget-control","kind":"state","data":{"value":"working"}})).await;
-        post(&server,"/api/shutdown/monitor",json!({"sessionId":"omp-current-budget-control","selected":true})).await;
+        let control = common::register_working_monitor(server.addr(), "omp-current-budget-control", "omp").await;
         let before = current(&server).await;
         let expire = async {
             if failure == "pending-query" { wait_get(&herdr).await; }
@@ -258,15 +266,15 @@ async fn omp_total_deadline_ends_missing_unreadable_and_pending_identity_without
         let late = common::report_launch(&server,&herdr,"omp",&zone,"too-late-omp",Some(&native),"launch_ready").await;
         assert_eq!(late.status,409,"{}",late.body);
         tokio::time::sleep(Duration::from_millis(350)).await;
-        let history = read(&server,"/api/sessions/history").await;
+        let history = read(&server,"/api/chats/history").await;
         assert_eq!(history["total"],1,"{failure}");
-        assert_eq!(history["sessions"][0]["sessionId"],"omp-current-budget-control");
+        assert_eq!(history["sessions"][0]["records"][0]["sessionId"],"omp-current-budget-control");
         assert_eq!(herdr.calls().iter().filter(|c|c["kind"]=="agent_get").count(),reads,"{failure}: no reads after deadline");
         assert!(!herdr.calls().iter().any(|c| c["kind"] == "agent_prompt"));
         assert_eq!(read(&server,&format!("/api/chats/{}",done["id"].as_str().unwrap())).await,done);
         let after = current(&server).await;
         assert_eq!(after["sessions"],before["sessions"]);
-        assert_eq!(after["shutdown"]["monitoredSessionIds"],json!(["omp-current-budget-control"]));
+        assert_eq!(after["shutdown"]["monitoredChatIds"],json!([control.chat_id]));
         assert_eq!(after["shutdown"]["phase"],"none");
     }
 }
@@ -282,9 +290,7 @@ async fn omp_save_failure_is_one_shot_and_does_not_persist_current_shutdown_inte
     let config = configuration(&root,&herdr);
     let server = start(&config).await;
     let (zone,task) = setup(&server,&root).await;
-    post(&server,"/api/sessions/events",json!({"sessionId":"omp-current-save-control","kind":"register","data":{"cwd":"C:/current","agentType":"omp"}})).await;
-    post(&server,"/api/sessions/events",json!({"sessionId":"omp-current-save-control","kind":"state","data":{"value":"working"}})).await;
-    post(&server,"/api/shutdown/monitor",json!({"sessionId":"omp-current-save-control","selected":true})).await;
+    let control = common::register_working_monitor(server.addr(), "omp-current-save-control", "omp").await;
     let before = current(&server).await;
     let blocked = common::HistoryWriteBlock::new(&config.sessions.history_file);
     let accepted = create(&server,&zone,&task).await;
@@ -292,8 +298,9 @@ async fn omp_save_failure_is_one_shot_and_does_not_persist_current_shutdown_inte
     fs::write(release,b"release").unwrap();
     let done = terminal(&server,accepted["id"].as_str().unwrap()).await;
     assert_eq!(done["stage"],"succeeded");
-    tokio::time::sleep(Duration::from_millis(350)).await;
-    assert_eq!(read(&server,"/api/sessions/history").await["total"],1);
+    let history = read(&server,"/api/chats/history").await;
+    assert_eq!(history["total"],1);
+    assert_eq!(history["sessions"][0]["chatId"], control.chat_id);
     let calls = herdr.calls();
     assert_eq!(calls.iter().filter(|c| c["kind"] == "agent_prompt").count(), 1);
     drop(blocked);
@@ -302,19 +309,23 @@ async fn omp_save_failure_is_one_shot_and_does_not_persist_current_shutdown_inte
     tokio::task::yield_now().await;
     tokio::task::yield_now().await;
     tokio::time::resume();
-    assert_eq!(read(&server,"/api/sessions/history").await["total"],1);
+    assert_eq!(read(&server,"/api/chats/history").await["total"],1);
     assert_eq!(herdr.calls(),calls);
     let after = current(&server).await;
-    assert_eq!(after["sessions"],before["sessions"]);
-    assert_eq!(after["shutdown"]["monitoredSessionIds"],json!(["omp-current-save-control"]));
+    let admitted = herdr.chat_registration("omp-not-saved");
+    let rows = after["sessions"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert!(rows.contains(&before["sessions"][0]));
+    assert!(rows.iter().any(|row| row["chatId"] == admitted.chat_id));
+    assert_eq!(after["shutdown"]["monitoredChatIds"],json!([control.chat_id]));
     assert_eq!(after["shutdown"]["phase"],"none");
     drop(server);
     let restarted = start(&config).await;
     let snapshot = current(&restarted).await;
     assert_eq!(snapshot["sessions"],json!([]));
-    assert_eq!(snapshot["shutdown"]["monitoredSessionIds"],json!([]));
+    assert_eq!(snapshot["shutdown"]["monitoredChatIds"],json!([]));
     assert_eq!(snapshot["shutdown"]["phase"],"none");
-    assert_eq!(read(&restarted,"/api/sessions/history").await["total"],1);
+    assert_eq!(read(&restarted,"/api/chats/history").await["total"],1);
 }
 
 // P26: history success, identity failure and save failure must not cancel,
@@ -354,12 +365,17 @@ async fn omp_history_outcomes_do_not_retime_or_persist_an_existing_countdown() {
             if outcome == "success" { history_count(&server,1).await; }
             else { tokio::time::sleep(Duration::from_millis(350)).await; }
         }
-        assert_eq!(read(&server,"/api/sessions/history").await["total"], if outcome == "success" { 1 } else { 0 }, "{outcome}");
+        assert_eq!(read(&server,"/api/chats/history").await["total"], if outcome == "success" { 1 } else { 0 }, "{outcome}");
         let after = current(&server).await;
         assert_eq!(after["shutdown"]["phase"],"counting-down","{outcome}");
         assert_eq!(after["shutdown"]["arrangementId"],before["shutdown"]["arrangementId"]);
         assert_eq!(after["shutdown"]["deadline"],before["shutdown"]["deadline"]);
-        assert_eq!(after["shutdown"]["monitoredSessionIds"],json!([]));
+        assert_eq!(after["shutdown"]["monitoredChatIds"],json!([]));
+        let rows = after["sessions"].as_array().unwrap();
+        assert_eq!(rows.len(), usize::from(outcome != "identity-timeout"));
+        if outcome != "identity-timeout" {
+            assert_eq!(rows[0]["chatId"], herdr.chat_registration("omp-countdown-history").chat_id);
+        }
         common::post_over_tcp(server.addr(),"/api/shutdown/cancel").await;
         fs::write(&release,b"cleanup").unwrap();
         drop(server);

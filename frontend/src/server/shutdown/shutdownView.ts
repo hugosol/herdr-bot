@@ -24,7 +24,7 @@ export type ShutdownView = {
   /** 服务端当前时间（服务端时钟的 Unix 毫秒）。 */
   serverTime: number
   /** 当前完成后关机监听集合；没有监听时就是权威的空集合。 */
-  monitoredSessionIds: string[]
+  monitoredChatIds: string[]
   /** 收到这一帧时的本机时间（Unix 毫秒），由数据源填入。 */
   receivedAt: number
 }
@@ -38,7 +38,7 @@ export type ShutdownView = {
 export const NO_SHUTDOWN: ShutdownView = {
   phase: 'none',
   serverTime: 0,
-  monitoredSessionIds: [],
+  monitoredChatIds: [],
   receivedAt: 0,
 }
 
@@ -69,14 +69,14 @@ export function toShutdownView(value: unknown, receivedAt: number): ShutdownView
 
   const arrangementId = typeof record.arrangementId === 'string' ? record.arrangementId : undefined
   const deadline = typeof record.deadline === 'number' ? record.deadline : undefined
-  const monitored = Array.isArray(record.monitoredSessionIds)
-    ? record.monitoredSessionIds.filter((id): id is string => typeof id === 'string')
+  const monitored = Array.isArray(record.monitoredChatIds)
+    ? record.monitoredChatIds.filter((id): id is string => typeof id === 'string')
     : []
 
   return {
     phase: phase as ShutdownPhase,
     serverTime,
-    monitoredSessionIds: monitored,
+    monitoredChatIds: monitored,
     receivedAt,
     ...(arrangementId === undefined ? {} : { arrangementId }),
     ...(deadline === undefined ? {} : { deadline }),

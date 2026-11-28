@@ -37,6 +37,7 @@ type ChatWorkspace = {
 
 export type ChatCreation = {
   id: string
+  chatId?: string
   name: string
   zone: string
   taskId: string
@@ -116,6 +117,7 @@ function isCreation(value: unknown): value is ChatCreation {
       isString((failure as Record<string, unknown>).message))
   return (
     isString(creation.id) &&
+    isNullableString(creation.chatId) &&
     isString(creation.name) &&
     isString(creation.zone) &&
     isString(creation.taskId) &&
@@ -190,6 +192,8 @@ export function createChat(input: {
   workspaceTarget?: 'default' | 'current'
   model?: TaskModel
   thinking?: TaskThinking
+  skill?: string | null
+  retro?: NativeRecordSelector
 }): Promise<ChatResult<ChatCreation>> {
   return request('/api/chats', jsonInit('POST', input), isCreation)
 }
@@ -199,92 +203,83 @@ export function fetchChatCreation(id: string): Promise<ChatResult<ChatCreation>>
   return request(`/api/chats/${encodeURIComponent(id)}`, undefined, isCreation)
 }
 
-export type HistorySession = {
+export type NativeRecordSelector = { chatId: string; sessionId: string; agentType: 'omp' | 'pi' }
+
+export type NativeSessionRecord = {
   sessionId: string
-  sessionName: string | null
   agentType: string | null
-  cwd: string | null
-  sessionDirectory?: string
-  originalWorkspaceId?: string
-  originalWorkspaceName?: string
-  memo?: string
+  cwd?: string | null
+  sessionName?: string | null
   firstRecordedAt: number
+  sessionDirectory?: string | null
 }
 
-export type HistoryPage = { sessions: HistorySession[]; page: number; total: number; totalPages: number }
+export type HistoryChat = {
+  chatId: string
+  sessionName: string | null
+  agentType?: string | null
+  cwd?: string | null
+  originalWorkspaceId?: string | null
+  originalWorkspaceName?: string | null
+  memo?: string
+  firstRecordedAt: number
+  records: NativeSessionRecord[]
+}
 
-export async function fetchChatHistory(page: number, signal: AbortSignal): Promise<HistoryPage> {
-  const response = await fetch(`/api/sessions/history?page=${page}`, { signal, cache: 'no-store' })
+export type HistoryPage = { sessions: HistoryChat[]; page: number; pageSize: number; total: number; totalPages: number }
+
+export async function fetchChatHistory(page: number, signal: AbortSignal, chatId?: string): Promise<HistoryPage> {
+  const query = new URLSearchParams({ page: String(page) })
+  if (chatId !== undefined) query.set('chatId', chatId)
+  const response = await fetch(`/api/chats/history?${query}`, { signal, cache: 'no-store' })
   if (!response.ok) throw new Error(`HTTP ${response.status}`)
   return await response.json() as HistoryPage
 }
 
-export async function saveChatMemo(sessionId: string, memo: string): Promise<string> {
-  const response = await fetch('/api/sessions/history/memo', {
-    method: 'PUT', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ sessionId, memo }),
-  })
+export async function saveChatMemo(chatId: string, memo: string): Promise<string> {
+  const response = await fetch('/api/chats/history/memo', jsonInit('PUT', { chatId, memo }))
   if (!response.ok) throw new Error(`HTTP ${response.status}`)
   const body: unknown = await response.json()
-  if (typeof body !== 'object' || body === null || !('sessionId' in body) || body.sessionId !== sessionId || !('memo' in body) || typeof body.memo !== 'string') {
+  if (typeof body !== 'object' || body === null || !('chatId' in body) || body.chatId !== chatId || !('memo' in body) || typeof body.memo !== 'string') {
     throw new Error('unconfirmed memo response')
   }
   return body.memo
 }
 
-async function requestChatResume(sessionId: string): Promise<{ ok: boolean; body: unknown }> {
-  const response = await fetch('/api/chats/resume', {
-    method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ sessionId }),
-  })
-  return { ok: response.ok, body: await response.json() }
-}
-
-function isCompletedResume(body: object): boolean {
-  if (!('outcome' in body)) return false
-  if (body.outcome === 'located' || body.outcome === 'restored') return true
-  if (body.outcome !== 'unconfirmed' || !('stage' in body) || body.stage !== 'focused' || !('progress' in body)) return false
-  const progress = body.progress
-  return typeof progress === 'object' && progress !== null
-    && 'focused' in progress && progress.focused === true
-    && 'conversationConfirmed' in progress && progress.conversationConfirmed === false
-}
-
 export type ChatResumeResult = {
   failed: boolean
   message: string
-  located: boolean
   target: Partial<Record<'workspaceId' | 'tabId' | 'paneId', string>>
   agentName?: string
 }
 
-export async function resumeChat(sessionId: string): Promise<ChatResumeResult> {
-  const { ok, body } = await requestChatResume(sessionId)
+export async function resumeChat(record: NativeRecordSelector): Promise<ChatResumeResult> {
+  const response = await fetch('/api/chats/resume', jsonInit('POST', record))
+  const body: unknown = await response.json()
   if (typeof body !== 'object' || body === null || !('message' in body) || typeof body.message !== 'string') {
     throw new Error('unconfirmed response')
   }
-  if (ok && !isCompletedResume(body)) {
+  const outcome = 'outcome' in body ? body.outcome : undefined
+  if (response.ok && outcome !== 'restored' && outcome !== 'unconfirmed') {
     throw new Error('unconfirmed outcome')
   }
-  const located = ok && 'outcome' in body && body.outcome === 'located'
   const target: ChatResumeResult['target'] = {}
-  if (!located && 'target' in body && typeof body.target === 'object' && body.target !== null) {
+  if ('target' in body && typeof body.target === 'object' && body.target !== null) {
     for (const key of ['workspaceId', 'tabId', 'paneId'] as const) {
-      if (key in body.target) {
-        const value = (body.target as Record<string, unknown>)[key]
-        if (typeof value === 'string' && value.length > 0) target[key] = value
-      }
+      const value = (body.target as Record<string, unknown>)[key]
+      if (typeof value === 'string' && value.length > 0) target[key] = value
     }
   }
-  const agentName = !located && 'agentName' in body && typeof body.agentName === 'string' && body.agentName.length > 0
+  const agentName = 'agentName' in body && typeof body.agentName === 'string' && body.agentName.length > 0
     ? body.agentName : undefined
-  return { failed: !ok, message: body.message, located, target, agentName }
+  return { failed: !response.ok || outcome !== 'restored', message: body.message, target, agentName }
 }
 
 export type ChiefOpenResult =
   | { kind: 'absent' }
   | { kind: 'starting' }
-  | { kind: 'resumed'; failed: boolean; message: string }
+  | { kind: 'located'; message: string }
+  | { kind: 'unavailable'; chatId: string; message: string }
 
 /** Resolve on every click; a different browser may have changed chief authority. */
 export async function openChiefChat(): Promise<ChiefOpenResult> {
@@ -293,13 +288,17 @@ export async function openChiefChat(): Promise<ChiefOpenResult> {
   const body = await response.json()
   if (!body || !Object.hasOwn(body, 'current')) throw new Error('unconfirmed authority')
   if (body.current === null) return { kind: 'absent' }
-  if (typeof body.current.sessionId === 'string') {
-    const { ok, body: result } = await requestChatResume(body.current.sessionId)
-    if (typeof result !== 'object' || result === null || !('message' in result) || typeof result.message !== 'string' || (ok && !isCompletedResume(result))) {
+  if (typeof body.current?.phase !== 'string') throw new Error('unconfirmed authority')
+  if (body.current.phase !== 'registered') return { kind: 'starting' }
+  if (typeof body.current.chatId === 'string') {
+    const reply = await fetch('/api/chief/locate', { method: 'POST' })
+    const result: unknown = await reply.json()
+    if (typeof result !== 'object' || result === null || !('message' in result) || typeof result.message !== 'string') {
       throw new Error('unconfirmed navigation')
     }
-    return { kind: 'resumed', failed: !ok, message: result.message }
+    if (!reply.ok) return { kind: 'unavailable', chatId: body.current.chatId, message: result.message }
+    if ('outcome' in result && result.outcome === 'located') return { kind: 'located', message: result.message }
+    throw new Error('unconfirmed navigation')
   }
-  if (typeof body.current.phase === 'string') return { kind: 'starting' }
   throw new Error('unconfirmed authority')
 }

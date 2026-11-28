@@ -9,11 +9,6 @@ fn dynamic(s: &Scenario) {
     fs::write(s.data.path().join("manager-source.txt"), "Manager-scoped input, not dynamic cwd").unwrap();
     fs::write(path, serde_json::to_vec_pretty(&map).unwrap()).unwrap();
 }
-async fn action(s: &Scenario, name: &str, body: Value) -> Value {
-    let response = post_json_over_tcp(s.server.addr(), &format!("/api/workflow/manager/{name}"), &body.to_string()).await;
-    assert_eq!(response.status, 200, "{}", response.body);
-    serde_json::from_str(&response.body).unwrap()
-}
 async fn register(s: &Scenario, id: &str, path: &std::path::Path) {
     let response = post_json_over_tcp(s.server.addr(), "/api/zones", &json!({"id":id,"path":path}).to_string()).await;
     assert_eq!(response.status, 200, "{}", response.body);
@@ -27,15 +22,15 @@ async fn dynamic_zone_starts_unbound_and_rejects_entire_bad_batch_before_any_ses
     assert!(started["run"]["zoneBindings"].get("late").is_none());
     let before = s.herdr.calls();
     for body in [
-        json!({"sessionId":"dynamic-manager","nodes":["B","A"]}),
-        json!({"sessionId":"dynamic-manager","nodes":["A"],"zoneIds":{"A":""}}),
-        json!({"sessionId":"dynamic-manager","nodes":["A"],"zoneIds":{"A":"  "}}),
-        json!({"sessionId":"dynamic-manager","nodes":["A"],"zoneIds":{"A":"late"}}),
-        json!({"sessionId":"dynamic-manager","nodes":["A"],"zoneIds":{"A":"node","missing":"node"}}),
-        json!({"sessionId":"dynamic-manager","nodes":["A"],"zoneIds":{"A":"node","B":"node"}}),
-        json!({"sessionId":"dynamic-manager","nodes":["B"],"zoneIds":{"B":"node"}}),
+        json!({"nodes":["B","A"]}),
+        json!({"nodes":["A"],"zoneIds":{"A":""}}),
+        json!({"nodes":["A"],"zoneIds":{"A":"  "}}),
+        json!({"nodes":["A"],"zoneIds":{"A":"late"}}),
+        json!({"nodes":["A"],"zoneIds":{"A":"node","missing":"node"}}),
+        json!({"nodes":["A"],"zoneIds":{"A":"node","B":"node"}}),
+        json!({"nodes":["B"],"zoneIds":{"B":"node"}}),
     ] {
-        let response = post_json_over_tcp(s.server.addr(), "/api/workflow/manager/dispatch", &body.to_string()).await;
+        let response = s.agent("dynamic-manager", "/api/workflow/manager/dispatch", body).await;
         assert!(response.status >= 400, "{}", response.body);
         assert_eq!(s.herdr.calls(), before, "rejected selections must not launch any selected node");
     }
@@ -43,15 +38,15 @@ async fn dynamic_zone_starts_unbound_and_rejects_entire_bad_batch_before_any_ses
     fs::create_dir(&late).unwrap();
     register(&s, "late", &late).await;
     fs::remove_dir(&late).unwrap();
-    let response = post_json_over_tcp(s.server.addr(), "/api/workflow/manager/dispatch", &json!({"sessionId":"dynamic-manager","nodes":["A"],"zoneIds":{"A":"late"}}).to_string()).await;
+    let response = s.agent("dynamic-manager", "/api/workflow/manager/dispatch", json!({"nodes":["A"],"zoneIds":{"A":"late"}})).await;
     assert!(response.status >= 400, "{}", response.body);
     assert_eq!(s.herdr.calls(), before);
-    let status = action(&s, "status", json!({"sessionId":"dynamic-manager"})).await;
+    let status = s.agent_body("dynamic-manager", "/api/workflow/manager/status", json!({}), 200).await;
     assert_eq!(status["snapshot"]["nodes"]["A"]["status"], "pending");
     assert!(status["snapshot"]["nodes"]["A"]["execution"].is_null());
     fs::create_dir(&late).unwrap();
     s.herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"dynamic-node"},"native_cwd":late}));
-    let dispatched = action(&s, "dispatch", json!({"sessionId":"dynamic-manager","nodes":["A"],"zoneIds":{"A":"late"}})).await;
+    let dispatched = s.agent_body("dynamic-manager", "/api/workflow/manager/dispatch", json!({"nodes":["A"],"zoneIds":{"A":"late"}}), 200).await;
     assert_eq!(dispatched["results"][0]["status"], "running", "{dispatched}");
     assert_eq!(dispatched["snapshot"]["nodes"]["A"]["execution"]["zoneId"], "late");
     assert_eq!(dispatched["snapshot"]["nodes"]["A"]["execution"]["zone"], json!(late));
@@ -68,14 +63,14 @@ async fn dynamic_zone_retry_requires_new_selection_and_keeps_previous_execution_
     dynamic(&s);
     let started = s.start("dynamic-retry-manager").await;
     s.herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"dynamic-old"},"native_cwd":s.data.path().join("node-zone")}));
-    let first = action(&s, "dispatch", json!({"sessionId":"dynamic-retry-manager","nodes":["A"],"zoneIds":{"A":"node"}})).await;
+    let first = s.agent_body("dynamic-retry-manager", "/api/workflow/manager/dispatch", json!({"nodes":["A"],"zoneIds":{"A":"node"}}), 200).await;
     let old = first["snapshot"]["nodes"]["A"]["execution"].clone();
-    action(&s, "fail", json!({"sessionId":"dynamic-retry-manager","nodeId":"A","reason":"Original left partial effects"})).await;
+    s.agent_body("dynamic-retry-manager", "/api/workflow/manager/fail", json!({"nodeId":"A","reason":"Original left partial effects"}), 200).await;
     let before = s.herdr.calls();
     for zone in [None, Some(""), Some("unregistered")] {
-        let mut body = json!({"sessionId":"dynamic-retry-manager","nodeId":"A","confirmed":true,"reason":"Approved separate attempt"});
+        let mut body = json!({"nodeId":"A","confirmed":true,"reason":"Approved separate attempt"});
         if let Some(zone) = zone { body["zoneId"] = json!(zone); }
-        let response = post_json_over_tcp(s.server.addr(), "/api/workflow/manager/retry", &body.to_string()).await;
+        let response = s.agent("dynamic-retry-manager", "/api/workflow/manager/retry", body).await;
         assert_eq!(response.status, 409, "{}", response.body);
         let rejected: Value = serde_json::from_str(&response.body).unwrap();
         assert_eq!(rejected["code"], "zone-selection-invalid");
@@ -87,7 +82,7 @@ async fn dynamic_zone_retry_requires_new_selection_and_keeps_previous_execution_
     let rebound = common::request_json_over_tcp(s.server.addr(), "PUT", "/api/zones", Some(&json!({"id":"node","path":next}).to_string())).await;
     assert_eq!(rebound.status, 200, "{}", rebound.body);
     s.herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"dynamic-new"},"native_cwd":next}));
-    let retried = action(&s, "retry", json!({"sessionId":"dynamic-retry-manager","nodeId":"A","zoneId":"next","confirmed":true,"reason":"Approved separate attempt in next root"})).await;
+    let retried = s.agent_body("dynamic-retry-manager", "/api/workflow/manager/retry", json!({"nodeId":"A","zoneId":"next","confirmed":true,"reason":"Approved separate attempt in next root"}), 200).await;
     let node = &retried["snapshot"]["nodes"]["A"];
     assert_eq!(retried["result"]["status"], "running", "{retried}");
     assert_eq!(node["previousExecutions"][0]["execution"], old);

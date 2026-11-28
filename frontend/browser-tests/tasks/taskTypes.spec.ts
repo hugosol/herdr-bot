@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
-import { startServer, type E2EServer } from '../support/support'
+import { fixtureChatId, postWorkflowFixture, startServer, type E2EServer } from '../support/support'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
@@ -88,8 +88,8 @@ for (const agent of ['omp', 'pi'] as const) {
   test(`${agent} normal Task starts independently and through Bot with context-only node role`, async ({ page }, info) => {
     server = await startServer({ separateCwd: true, herdr: { workspaces: [{ workspace_id: 'shared-workspace', label: 'process-cwd', cwd: 'C:/unused-default' }, { workspace_id: 'standalone-workspace', label: 'bot-playground', cwd: 'C:/unused-default' }] } })
     const host = server, root = path.dirname(host.configPath)
-    const post = async (route: string, body: unknown, status = 200) => {
-      const response = await fetch(`${host.baseURL}${route}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+    const post = async (route: string, body: object, status = 200) => {
+      const response = await postWorkflowFixture(host, route, body)
       expect(response.status, await response.clone().text()).toBe(status)
       return response.json()
     }
@@ -111,15 +111,15 @@ for (const agent of ['omp', 'pi'] as const) {
     fs.writeFileSync(path.join(bots, 'worker.json'), JSON.stringify({ id: 'worker', name: 'Worker', when: '', description: '', input_rule: '', output_rule: '', task_id: task.id }))
     identity('shared-manager')
     const run = await post('/api/scheduler/maps/shared.json/runs', { managerTaskId: manager.id, zone, userInput: 'MANAGER INPUT' }, 201)
-    await post('/api/workflow/manager/prepare_inputs', { sessionId: 'shared-manager', fileInputs: [], confirmed: true, reason: 'Reviewed shared task fixture inputs' })
+    await post('/api/workflow/manager/prepare_inputs', { chatId: fixtureChatId(host, 'shared-manager'), fileInputs: [], confirmed: true, reason: 'Reviewed shared task fixture inputs' })
     identity('shared-node')
-    expect((await post('/api/workflow/manager/dispatch', { sessionId: 'shared-manager', nodes: ['A'] })).results[0].status).toBe('running')
+    expect((await post('/api/workflow/manager/dispatch', { chatId: fixtureChatId(host, 'shared-manager'), nodes: ['A'] })).results[0].status).toBe('running')
     expect(host.herdrCalls().filter(call => call.kind === 'agent_start').at(-1)!.args).toEqual(['--no-extensions', ...nativeBuiltins, ...[...entries.slice(0, -1), `${agent}-node-chat`, `${agent}-connect-bot`].flatMap(id => ['--extension', path.join(root, 'extensions', `${id}.ts`)])])
     expect((await host.getTasks()).tasks.find(item => item.id === task.id)).toEqual(task)
     const history = JSON.parse(fs.readFileSync(path.join(root, 'session-history.json'), 'utf8'))
     expect(history.filter((item: { sourceTaskId: string }) => item.sourceTaskId === task.id)).toHaveLength(2)
     await page.goto(`${host.baseURL}/#workflow/${run.id}`)
-    await expect(page.getByRole('region', { name: '当前执行 Chat', exact: true })).toContainText('shared-node')
+    await expect(page.getByRole('region', { name: '当前执行 Chat', exact: true })).toContainText(fixtureChatId(host, 'shared-node'))
     const evidence = info.outputPath(`${agent}-shared-normal-contexts.json`)
     fs.writeFileSync(evidence, JSON.stringify({ task, history, calls: host.herdrCalls() }, null, 2))
     await info.attach('shared-normal-contexts', { path: evidence, contentType: 'application/json' })

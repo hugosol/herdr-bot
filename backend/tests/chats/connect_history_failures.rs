@@ -37,24 +37,34 @@ async fn explicit_register_recovers_new_and_existing_records_without_rewriting_f
     let sessions = Arc::new(herdr_bot::sessions::SessionsState::with_policy_and_clock(config.sessions.policy(), clock.clone()));
     let server = TestServer::start_app(herdr_bot::app_with_sessions(&config, Arc::new(NeverPowerOff), sessions)).await;
     let blocked = common::HistoryWriteBlock::new(&config.sessions.history_file);
-    assert_eq!(register(&server, "new-native-id", "Never saved").await["historySaved"], false);
+    let unsaved = register(&server, "new-native-id", "Never saved").await;
+    assert_eq!(unsaved["historySaved"], false);
     drop(blocked);
     clock.0.store(1_700_000_002_000, std::sync::atomic::Ordering::SeqCst);
-    assert_eq!(register(&server, "new-native-id", "First saved").await["historySaved"], true);
+    let first = register(&server, "new-native-id", "First saved").await;
+    assert_eq!(first["historySaved"], true);
+    assert_ne!(unsaved["chatId"], first["chatId"]);
+    let chat: common::ChatCredentials = serde_json::from_value(first).unwrap();
+    let update = |title| json!({"sessionId":"new-native-id","agentType":"omp","cwd":"C:/literal/project","sessionName":title});
     let blocked = common::HistoryWriteBlock::new(&config.sessions.history_file);
     clock.0.store(1_700_000_003_000, std::sync::atomic::Ordering::SeqCst);
-    assert_eq!(register(&server, "new-native-id", "Rejected update").await["historySaved"], false);
-    let saved: Value = serde_json::from_str(&get_over_tcp(server.addr(), "/api/sessions/history").await.body).unwrap();
+    let failed = chat.event(server.addr(), "session", Some(update("Rejected update"))).await;
+    assert_eq!(failed.status, 500, "{}", failed.body);
+    assert_eq!(serde_json::from_str::<Value>(&failed.body).unwrap()["code"], "history-save-failed");
+    let saved: Value = serde_json::from_str(&get_over_tcp(server.addr(), "/api/chats/history").await.body).unwrap();
     assert_eq!(saved["sessions"][0]["sessionName"], "First saved");
     assert_eq!(saved["sessions"][0]["firstRecordedAt"], 1_700_000_002_000u64);
     drop(blocked);
     clock.0.store(1_700_000_004_000, std::sync::atomic::Ordering::SeqCst);
-    assert_eq!(register(&server, "new-native-id", "Recovered update").await["historySaved"], true);
-    register(&server, "new-native-id", "Recovered update").await;
+    for _ in 0..2 {
+        let recovered = chat.event(server.addr(), "session", Some(update("Recovered update"))).await;
+        assert_eq!(recovered.status, 200, "{}", recovered.body);
+    }
     drop(server);
     let restarted = TestServer::start_app(herdr_bot::app_with_power_off(&config, Arc::new(NeverPowerOff))).await;
-    let result: Value = serde_json::from_str(&get_over_tcp(restarted.addr(), "/api/sessions/history").await.body).unwrap();
-    assert_eq!(result["sessions"], json!([{"sessionId":"new-native-id", "sessionName":"Recovered update", "agentType":"omp", "cwd":"C:/literal/project", "firstRecordedAt":1_700_000_002_000u64}]));
+    let result: Value = serde_json::from_str(&get_over_tcp(restarted.addr(), "/api/chats/history").await.body).unwrap();
+    assert_eq!(result["sessions"], json!([{"chatId":chat.chat_id, "sessionName":"Recovered update", "agentType":"omp", "cwd":"C:/literal/project", "firstRecordedAt":1_700_000_002_000u64,
+        "records":[{"sessionId":"new-native-id","sessionName":"Recovered update","agentType":"omp","cwd":"C:/literal/project","firstRecordedAt":1_700_000_002_000u64}]}]));
 }
 
 // S2, P21: neither an exclusive OS file lock nor invalid JSON is an empty
@@ -70,9 +80,9 @@ async fn unreadable_and_invalid_storage_are_errors_and_never_overwritten() {
     let server = TestServer::start_app(herdr_bot::app_with_power_off(&config, Arc::new(NeverPowerOff))).await;
     register(&server, "preserved-native-id", "Exact original").await;
     let original = std::fs::read(&config.sessions.history_file).unwrap();
-    let expected: Value = serde_json::from_str(&get_over_tcp(server.addr(), "/api/sessions/history").await.body).unwrap();
+    let expected: Value = serde_json::from_str(&get_over_tcp(server.addr(), "/api/chats/history").await.body).unwrap();
     let locked = std::fs::OpenOptions::new().read(true).write(true).share_mode(0).open(&config.sessions.history_file).unwrap();
-    let response = get_over_tcp(server.addr(), "/api/sessions/history").await;
+    let response = get_over_tcp(server.addr(), "/api/chats/history").await;
     assert_eq!(response.status, 500);
     assert_eq!(serde_json::from_str::<Value>(&response.body).unwrap()["code"], "history-unreadable");
     assert_eq!(register(&server, "preserved-native-id", "Must not replace").await["historySaved"], false);
@@ -88,7 +98,7 @@ async fn unreadable_and_invalid_storage_are_errors_and_never_overwritten() {
     }
     for invalid in invalid_documents {
         std::fs::write(&config.sessions.history_file, &invalid).unwrap();
-        let response = get_over_tcp(server.addr(), "/api/sessions/history").await;
+        let response = get_over_tcp(server.addr(), "/api/chats/history").await;
         assert_eq!(response.status, 500);
         assert_eq!(serde_json::from_str::<Value>(&response.body).unwrap()["code"], "history-unreadable");
         assert_eq!(register(&server, "unexpected-new-id", "Must not save").await["historySaved"], false);
@@ -97,7 +107,7 @@ async fn unreadable_and_invalid_storage_are_errors_and_never_overwritten() {
     std::fs::write(&config.sessions.history_file, original).unwrap();
     drop(server);
     let restarted = TestServer::start_app(herdr_bot::app_with_power_off(&config, Arc::new(NeverPowerOff))).await;
-    let actual: Value = serde_json::from_str(&get_over_tcp(restarted.addr(), "/api/sessions/history").await.body).unwrap();
+    let actual: Value = serde_json::from_str(&get_over_tcp(restarted.addr(), "/api/chats/history").await.body).unwrap();
     assert_eq!(actual, expected);
 }
 
@@ -121,7 +131,7 @@ async fn failed_history_has_no_autonomous_write_retry() {
     }
     tokio::time::resume();
     assert_eq!(register(&server, "never-background-retry", "Explicit retry").await["historySaved"], true);
-    let response: Value = serde_json::from_str(&get_over_tcp(server.addr(), "/api/sessions/history").await.body).unwrap();
+    let response: Value = serde_json::from_str(&get_over_tcp(server.addr(), "/api/chats/history").await.body).unwrap();
     assert_eq!(response["sessions"].as_array().unwrap().len(), 1);
     assert_eq!(response["sessions"][0]["sessionName"], "Explicit retry");
 }
@@ -136,7 +146,7 @@ async fn accepted_connect_distinguishes_history_failure_and_preserves_previous_d
     config.sessions.history_file = root.path().join("history.json");
     let server = TestServer::start_app(herdr_bot::app_with_power_off(&config, Arc::new(NeverPowerOff))).await;
     assert_eq!(register(&server, "native-old-id", "Saved name").await["historySaved"], true);
-    let before: Value = serde_json::from_str(&get_over_tcp(server.addr(), "/api/sessions/history").await.body).unwrap();
+    let before: Value = serde_json::from_str(&get_over_tcp(server.addr(), "/api/chats/history").await.body).unwrap();
     let blocked = common::HistoryWriteBlock::new(&config.sessions.history_file);
     let failed = register(&server, "native-old-id", "Failed name").await;
     assert_eq!(failed["outcome"], "registered");
@@ -146,6 +156,6 @@ async fn accepted_connect_distinguishes_history_failure_and_preserves_previous_d
     drop(server);
     drop(blocked);
     let restarted = TestServer::start_app(herdr_bot::app_with_power_off(&config, Arc::new(NeverPowerOff))).await;
-    let after: Value = serde_json::from_str(&get_over_tcp(restarted.addr(), "/api/sessions/history").await.body).unwrap();
+    let after: Value = serde_json::from_str(&get_over_tcp(restarted.addr(), "/api/chats/history").await.body).unwrap();
     assert_eq!(after, before, "independent restarted read must retain exact previous fields");
 }

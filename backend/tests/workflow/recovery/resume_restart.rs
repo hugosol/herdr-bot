@@ -7,9 +7,6 @@ async fn request(s: &Scenario, path: &str, body: Value, status: u16) -> Value {
     assert_eq!(response.status, status, "{path}: {}", response.body);
     serde_json::from_str(&response.body).unwrap()
 }
-async fn action(s: &Scenario, name: &str, body: Value) -> Value {
-    request(s, &format!("/api/workflow/manager/{name}"), body, 200).await
-}
 fn native(s: &Scenario, session: &str) {
     input_resolution::identity(s, session);
 }
@@ -36,9 +33,9 @@ async fn dual_role_current_and_retired_chat_resume_preserves_all_facts_and_uses_
     native(&s, "resume-old");
     let first = s.dispatch("resume-root", &["A"]).await;
     let old = first["snapshot"]["nodes"]["A"]["execution"].clone();
-    action(&s, "fail", json!({"sessionId":"resume-root","nodeId":"A","reason":"Confirmed original failure"})).await;
+    s.agent_body("resume-root", "/api/workflow/manager/fail", json!({"nodeId":"A","reason":"Confirmed original failure"}), 200).await;
     native(&s, "resume-current");
-    let retried = action(&s, "retry", json!({"sessionId":"resume-root","nodeId":"A","confirmed":true,"reason":"Authorized independent retry"})).await;
+    let retried = s.agent_body("resume-root", "/api/workflow/manager/retry", json!({"nodeId":"A","confirmed":true,"reason":"Authorized independent retry"}), 200).await;
     let current = &retried["snapshot"]["nodes"]["A"]["execution"];
     assert_ne!(current["childRunId"], old["childRunId"]);
     // Change the live source mapping, not the execution or historical source.
@@ -54,7 +51,12 @@ async fn dual_role_current_and_retired_chat_resume_preserves_all_facts_and_uses_
     for session in ["resume-current", "resume-old"] {
         native(&s, session);
         let offset = s.herdr.calls().len();
-        let result = request(&s, "/api/chats/resume", json!({"sessionId":session}), 200).await;
+        let previous = s.chat(session);
+        assert_eq!(previous.event(s.server.addr(), "unregister", None).await.status, 200);
+        let result = request(&s, "/api/chats/resume", previous.selection(session, "omp"), 200).await;
+        let restored = s.chat(session);
+        assert_eq!(restored.chat_id, previous.chat_id);
+        assert!(restored.token != previous.token);
         assert_eq!(result["outcome"], "restored");
         let calls = s.herdr.calls();
         let starts: Vec<_> = calls[offset..].iter().filter(|call| call["kind"] == "agent_start").collect();
@@ -68,7 +70,7 @@ async fn dual_role_current_and_retired_chat_resume_preserves_all_facts_and_uses_
         assert!(!args.contains(&json!("--model")) && !args.contains(&json!("--thinking")));
         assert!(!calls[offset..].iter().any(|call| call["kind"] == "agent_prompt" || call["kind"] == "agent_input"));
         assert_eq!(facts(&s), before, "Chat resume must not create Runs or modify either execution");
-        let status = action(&s, "status", json!({"sessionId":session})).await;
+        let status = s.agent_body(&session, "/api/workflow/manager/status", json!({}), 200).await;
         let expected = if session == "resume-old" { &old } else { current };
         assert_eq!(status["snapshot"]["id"], expected["childRunId"]);
         assert_eq!(status["snapshot"]["parent"], json!({"runId":root["id"],"nodeId":"A","executionId":expected["id"]}));
@@ -84,9 +86,9 @@ async fn legacy_execution_approval_schema_does_not_block_chat_resume() {
     let root = s.start("legacy-root").await;
     native(&s, "legacy-child");
     s.dispatch("legacy-root", &["A"]).await;
-    action(&s, "fail", json!({"sessionId":"legacy-root","nodeId":"A","reason":"Confirmed original failure"})).await;
+    s.agent_body("legacy-root", "/api/workflow/manager/fail", json!({"nodeId":"A","reason":"Confirmed original failure"}), 200).await;
     native(&s, "modern-child");
-    action(&s, "retry", json!({"sessionId":"legacy-root","nodeId":"A","confirmed":true,"reason":"Authorized independent retry"})).await;
+    s.agent_body("legacy-root", "/api/workflow/manager/retry", json!({"nodeId":"A","confirmed":true,"reason":"Authorized independent retry"}), 200).await;
     let path = s.config.scheduler.run_directory.join(root["id"].as_str().unwrap()).join("run.json");
     let mut saved: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     let legacy = saved["nodes"]["A"]["previousExecutions"][0]["execution"].as_object_mut().unwrap();
@@ -97,7 +99,12 @@ async fn legacy_execution_approval_schema_does_not_block_chat_resume() {
     for session in ["modern-child", "legacy-child"] {
         native(&s, session);
         let offset = s.herdr.calls().len();
-        let result = request(&s, "/api/chats/resume", json!({"sessionId":session}), 200).await;
+        let previous = s.chat(session);
+        assert_eq!(previous.event(s.server.addr(), "unregister", None).await.status, 200);
+        let result = request(&s, "/api/chats/resume", previous.selection(session, "omp"), 200).await;
+        let restored = s.chat(session);
+        assert_eq!(restored.chat_id, previous.chat_id);
+        assert!(restored.token != previous.token);
         assert_eq!(result["outcome"], "restored", "{session}: {result}");
         let calls = s.herdr.calls();
         let start = calls[offset..].iter().find(|call| call["kind"] == "agent_start").unwrap();
@@ -154,7 +161,9 @@ async fn dual_role_resume_rejects_broken_parent_duplicate_identity_and_wrong_sou
         }
         let before = facts(&s);
         let offset = s.herdr.calls().len();
-        let rejected = request(&s, "/api/chats/resume", json!({"sessionId":"invalid-child"}), 502).await;
+        let child = s.chat("invalid-child");
+        assert_eq!(child.event(s.server.addr(), "unregister", None).await.status, 200);
+        let rejected = request(&s, "/api/chats/resume", child.selection("invalid-child", "omp"), 502).await;
         assert_eq!(rejected["code"], "execution-association-invalid", "{fault}: {rejected}");
         assert_eq!(rejected["stage"], "settings");
         assert_eq!(facts(&s), before);

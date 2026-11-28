@@ -21,7 +21,13 @@ fn nested(s: &Scenario, task: &str, input: &str) {
     fs::write(s.config.scheduler.map_directory.join("work.json"), json!({"title":"Outer","description":"","nodes":{"A":{"title":"Call","bot_id":"nested","manager_task_id":task,"input":input,"zone":"node","blocked_by":[]},"B":{"title":"Call again","bot_id":"nested","manager_task_id":task,"input":input,"zone":"node","blocked_by":[]}}}).to_string()).unwrap();
 }
 
-async fn role_request(s: &Scenario, route: &str, body: Value, status: u16) -> Value {
+async fn role_request(s: &Scenario, identity: &str, route: &str, body: Value, status: u16) -> Value {
+    let response = s.agent(identity, route, body).await;
+    assert_eq!(response.status, status, "{route}: {}", response.body);
+    serde_json::from_str(&response.body).unwrap()
+}
+
+async fn ui_request(s: &Scenario, route: &str, body: Value, status: u16) -> Value {
     let response = post_json_over_tcp(s.server.addr(), route, &body.to_string()).await;
     assert_eq!(response.status, status, "{route}: {}", response.body);
     serde_json::from_str(&response.body).unwrap()
@@ -33,15 +39,15 @@ async fn edit_titles_and_rename_run(s: &Scenario, map: &str, node: &str, run_id:
     let draft = get_over_tcp(s.server.addr(), &title_route).await;
     assert_eq!(draft.status, 200, "{}", draft.body);
     let draft: Value = serde_json::from_str(&draft.body).unwrap();
-    let saved = role_request(s, &title_route, json!({
+    let saved = ui_request(s, &title_route, json!({
         "title":"Edited Map", "revision":draft["revision"]
     }), 200).await;
     assert_eq!(saved["title"], "Edited Map");
 
-    let draft = role_request(s, &format!("{endpoint}/nodes/edit"), json!({"id":node}), 200).await;
+    let draft = ui_request(s, &format!("{endpoint}/nodes/edit"), json!({"id":node}), 200).await;
     let mut content = draft["content"].clone();
     content["title"] = json!("Edited Node");
-    let saved = role_request(s, &format!("{endpoint}/nodes/save"), json!({
+    let saved = ui_request(s, &format!("{endpoint}/nodes/save"), json!({
         "id":node, "content":content.to_string(), "revision":draft["revision"], "create":false
     }), 200).await;
     assert_eq!(saved["nodes"][node]["title"], "Edited Node");
@@ -98,7 +104,7 @@ async fn nested_chat_names_use_titles_frozen_at_each_run_creation() {
     let calls = s.herdr.calls();
     let tab_names: Vec<_> = calls.iter().filter(|call| call["kind"] == "tab_create")
         .map(|call| call["label"].as_str().unwrap()).collect();
-    let history = get_over_tcp(s.server.addr(), "/api/sessions/history").await;
+    let history = get_over_tcp(s.server.addr(), "/api/chats/history").await;
     assert_eq!(history.status, 200, "{}", history.body);
     let history: Value = serde_json::from_str(&history.body).unwrap();
     let sessions = history["sessions"].as_array().unwrap();
@@ -112,9 +118,11 @@ async fn nested_chat_names_use_titles_frozen_at_each_run_creation() {
     ];
     assert_eq!(tab_names, expected.map(|(_, name)| name));
     for (id, name) in expected {
-        let session = sessions.iter().find(|row| row["sessionId"] == id)
-            .unwrap_or_else(|| panic!("missing {id} from Chat history: {history}"));
-        assert_eq!(session["sessionName"], name, "Chat history for {id}");
+        let chat_id = s.chat(id).chat_id;
+        let chat = sessions.iter().find(|row| row["chatId"] == chat_id)
+            .unwrap_or_else(|| panic!("missing Chat for {id} from history: {history}"));
+        assert_eq!(chat["sessionName"], name, "Chat history for {id}");
+        assert!(chat["records"].as_array().unwrap().iter().any(|record| record["sessionId"] == id && record["agentType"] == "omp"));
     }
 }
 
@@ -144,12 +152,12 @@ async fn child_freezes_its_own_latest_map_without_freezing_referenced_bots() {
     assert_eq!(fs::read(parent_map).unwrap(), parent_source);
     assert_eq!(fs::read(&child_map).unwrap(), updated_child.to_string().as_bytes());
     assert_eq!(child["run"]["name"], "[S]Child at dispatch-Outer");
-    assert_eq!(child["run"]["manager"]["sessionId"], "frozen-child");
+    assert_eq!(child["run"]["manager"]["chatId"], s.chat("frozen-child").chat_id);
     assert_eq!(child["run"]["nodes"]["Z"]["status"], "pending");
     assert!(child["run"]["nodes"].get("A").is_none());
 
     fs::write(original_child, initial_child).unwrap();
-    let new_task = role_request(&s, "/api/tasks", json!({"name":"Fresh child worker","taskType":"normal","agent":"omp","chatName":"{chat.id}","model":"default","thinking":"default","prompt":"LIVE BOT TARGET"}), 200).await;
+    let new_task = ui_request(&s, "/api/tasks", json!({"name":"Fresh child worker","taskType":"normal","agent":"omp","chatName":"{chat.id}","model":"default","thinking":"default","prompt":"LIVE BOT TARGET"}), 200).await;
     let task_id = &new_task["tasks"].as_array().unwrap().iter().find(|task| task["name"] == "Fresh child worker").unwrap()["id"];
     let worker = s.config.scheduler.bot_directory.join("worker.json");
     let mut bot: Value = serde_json::from_slice(&fs::read(&worker).unwrap()).unwrap();
@@ -181,7 +189,7 @@ async fn dynamic_zone_selects_only_nested_manager_and_preserves_internal_fixed_z
     let registered = post_json_over_tcp(s.server.addr(), "/api/zones", &json!({"id":"child-root","path":root}).to_string()).await;
     assert_eq!(registered.status, 200, "{}", registered.body);
     s.herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"dynamic-child"},"native_cwd":root}));
-    let dispatched = role_request(&s, "/api/workflow/manager/dispatch", json!({"sessionId":"dynamic-parent","nodes":["A"],"zoneIds":{"A":"child-root"}}), 200).await;
+    let dispatched = role_request(&s, "dynamic-parent", "/api/workflow/manager/dispatch", json!({"nodes":["A"],"zoneIds":{"A":"child-root"}}), 200).await;
     assert_eq!(dispatched["results"][0]["status"], "running", "{dispatched}");
     let execution = &dispatched["snapshot"]["nodes"]["A"]["execution"];
     assert_eq!(execution["zoneId"], "child-root");
@@ -212,30 +220,41 @@ async fn dual_role_routes_report_to_parent_and_management_to_child_without_selec
     let execution = &dispatched["snapshot"]["nodes"]["A"]["execution"];
     let child_id = execution["childRunId"].as_str().unwrap();
     for route in ["status", "collect"] {
-        let value = role_request(&s, &format!("/api/workflow/manager/{route}"), json!({"sessionId":"dual-child"}), 200).await;
+        let value = role_request(&s, "dual-child", &format!("/api/workflow/manager/{route}"), json!({}), 200).await;
         assert_eq!(value["snapshot"]["id"], child_id);
     }
     let calls = s.herdr.calls();
-    let context = role_request(&s, "/api/workflow/node/context", json!({"sessionId":"dual-child"}), 200).await;
+    let context = role_request(&s, "dual-child", "/api/workflow/node/context", json!({}), 200).await;
     assert_eq!(context, json!({"runId":root["id"],"nodeId":"A","executionId":execution["id"],"autoApproved":true,"approved":false,"approvalSource":null}));
     assert_eq!(s.herdr.calls(), calls);
     assert!(detail(&s, root["id"].as_str().unwrap()).await["reports"].as_array().unwrap().is_empty());
-    let report = role_request(&s, "/api/workflow/node/report", json!({"sessionId":"dual-child","body":"Progress, not complete","canComplete":false}), 200).await;
+    let report = role_request(&s, "dual-child", "/api/workflow/node/report", json!({"body":"Progress, not complete","canComplete":false}), 200).await;
     assert_eq!(report["report"]["runId"], root["id"]);
     assert_eq!(report["report"]["nodeId"], "A");
     assert_eq!(report["report"]["executionId"], execution["id"]);
     assert_eq!(report["report"]["from"], execution["chat"]);
     assert_eq!(report["report"]["to"], root["run"]["manager"]);
     let calls = s.herdr.calls();
-    for (route, body) in [("/api/workflow/manager/status", json!({"sessionId":"dual-child","runId":root["id"]})), ("/api/workflow/manager/collect", json!({"sessionId":"dual-child","nodeId":"A"})), ("/api/workflow/node/report", json!({"sessionId":"dual-child","body":"forge","canComplete":false,"executionId":"other"}))] {
-        role_request(&s, route, body, 400).await;
+    for (route, body) in [("/api/workflow/manager/status", json!({"runId":root["id"]})), ("/api/workflow/manager/collect", json!({"nodeId":"A"})), ("/api/workflow/node/report", json!({"body":"forge","canComplete":false,"executionId":"other"}))] {
+        role_request(&s, "dual-child", route, body, 400).await;
     }
     assert_eq!(s.herdr.calls(), calls);
     assert!(detail(&s, child_id).await["reports"].as_array().unwrap().is_empty());
     // Existing resume consumer must recognize the newly authorized persisted
     // role union; full resume/restart lifecycle coverage belongs to ticket 08.
     let offset = s.herdr.calls().len();
-    role_request(&s, "/api/chats/resume", json!({"sessionId":"dual-child"}), 200).await;
+    let old = s.chat("dual-child");
+    let addr = s.server.addr();
+    assert_eq!(old.event(addr, "unregister", None).await.status, 200);
+    let resumed = post_json_over_tcp(addr, "/api/chats/resume", &old.selection("dual-child", "omp").to_string()).await;
+    assert_eq!(resumed.status, 200, "{}", resumed.body);
+    let resumed: Value = serde_json::from_str(&resumed.body).unwrap();
+    assert_eq!(resumed["outcome"], "restored", "{resumed}");
+    assert_eq!(resumed["chatId"], old.chat_id);
+    assert_eq!(resumed["sessionId"], "dual-child");
+    let chat = s.chat("dual-child");
+    assert_eq!(chat.chat_id, old.chat_id);
+    assert!(chat.token != old.token, "Resume must grant a new token");
     let calls = s.herdr.calls();
     let start = calls[offset..].iter().find(|call| call["kind"] == "agent_start").unwrap();
     for role in ["manager", "node"] { assert!(start["args"].as_array().unwrap().contains(&json!(s.data.path().join(format!("omp-{role}-chat.ts"))))); }
@@ -252,33 +271,33 @@ async fn retired_child_session_cannot_select_the_replacement_execution() {
     native(&s, "omp", "attempt-old", "node-zone");
     let first = s.dispatch("attempt-root", &["A"]).await;
     let old = first["snapshot"]["nodes"]["A"]["execution"].clone();
-    role_request(&s, "/api/workflow/manager/fail", json!({"sessionId":"attempt-root","nodeId":"A","reason":"User confirmed parent failure"}), 200).await;
+    role_request(&s, "attempt-root", "/api/workflow/manager/fail", json!({"nodeId":"A","reason":"User confirmed parent failure"}), 200).await;
     native(&s, "omp", "attempt-new", "node-zone");
-    let retry = role_request(&s, "/api/workflow/manager/retry", json!({"sessionId":"attempt-root","nodeId":"A","confirmed":true,"reason":"Approved new attempt"}), 200).await;
+    let retry = role_request(&s, "attempt-root", "/api/workflow/manager/retry", json!({"nodeId":"A","confirmed":true,"reason":"Approved new attempt"}), 200).await;
     let current = &retry["snapshot"]["nodes"]["A"]["execution"];
     assert_ne!(current["id"], old["id"]);
     assert_ne!(current["childRunId"], old["childRunId"]);
     // P10: a retained child may report historical facts, but approval cannot
     // retarget its replacement or mutate either the old child or execution.
     let old_child = detail(&s, old["childRunId"].as_str().unwrap()).await;
-    let context = role_request(&s, "/api/workflow/node/context", json!({"sessionId":"attempt-old"}), 200).await;
+    let context = role_request(&s, "attempt-old", "/api/workflow/node/context", json!({}), 200).await;
     assert_eq!(context["executionId"], old["id"]);
-    let stale = role_request(&s, "/api/workflow/node/approve", json!({"sessionId":"attempt-old","executionId":old["id"],"source":"auto"}), 400).await;
+    let stale = role_request(&s, "attempt-old", "/api/workflow/node/approve", json!({"executionId":old["id"],"source":"auto"}), 400).await;
     assert_eq!(stale["code"], "approval-execution-stale");
-    let forged = role_request(&s, "/api/workflow/node/approve", json!({"sessionId":"attempt-old","executionId":current["id"],"source":"auto"}), 400).await;
+    let forged = role_request(&s, "attempt-old", "/api/workflow/node/approve", json!({"executionId":current["id"],"source":"auto"}), 400).await;
     assert_eq!(forged["code"], "approval-execution-mismatch");
     assert_eq!(detail(&s, old["childRunId"].as_str().unwrap()).await, old_child);
     assert_eq!(detail(&s, root["id"].as_str().unwrap()).await["run"]["nodes"]["A"]["execution"], *current);
-    let latest = role_request(&s, "/api/workflow/node/report", json!({"sessionId":"attempt-new","body":"NEW progress","canComplete":false}), 200).await;
-    let late = role_request(&s, "/api/workflow/node/report", json!({"sessionId":"attempt-old","body":"OLD late progress","canComplete":false}), 200).await;
+    let latest = role_request(&s, "attempt-new", "/api/workflow/node/report", json!({"body":"NEW progress","canComplete":false}), 200).await;
+    let late = role_request(&s, "attempt-old", "/api/workflow/node/report", json!({"body":"OLD late progress","canComplete":false}), 200).await;
     assert_eq!(late["report"]["executionId"], old["id"]);
     assert_eq!(late["report"]["runId"], root["id"]);
-    let status = role_request(&s, "/api/workflow/manager/status", json!({"sessionId":"attempt-root"}), 200).await;
+    let status = role_request(&s, "attempt-root", "/api/workflow/manager/status", json!({}), 200).await;
     assert_eq!(status["pendingReports"]["A"], latest["report"]["id"]);
     assert_eq!(status["snapshot"]["nodes"]["A"]["previousExecutions"][0]["execution"], old);
     for (session, child) in [("attempt-old", &old["childRunId"]), ("attempt-new", &current["childRunId"])] {
         for route in ["status", "collect"] {
-            assert_eq!(role_request(&s, &format!("/api/workflow/manager/{route}"), json!({"sessionId":session}), 200).await["snapshot"]["id"], *child);
+            assert_eq!(role_request(&s, session, &format!("/api/workflow/manager/{route}"), json!({}), 200).await["snapshot"]["id"], *child);
         }
     }
 }
@@ -297,7 +316,7 @@ async fn startup_nested_dispatch_ignores_unreadable_history_and_binds_both_runs(
     assert_eq!(result["results"][0]["effects"]["associationSaved"], true);
     assert_eq!(result["results"][0]["effects"]["inputSubmitted"], true);
     let execution = &result["snapshot"]["nodes"]["A"]["execution"];
-    assert_eq!(execution["chat"]["sessionId"], "history-independent-child");
+    assert_eq!(execution["chat"]["chatId"], s.chat("history-independent-child").chat_id);
     let child = detail(&s, execution["childRunId"].as_str().unwrap()).await;
     assert_eq!(child["run"]["manager"], execution["chat"]);
     let calls = s.herdr.calls();
@@ -343,17 +362,17 @@ async fn invalid_nested_links_and_source_mismatches_are_rejected_without_effects
         fs::write(&parent_path, p.to_string()).unwrap(); fs::write(&child_path, c.to_string()).unwrap();
         let calls = s.herdr.calls();
         for route in ["status", "collect"] {
-            role_request(&s, &format!("/api/workflow/manager/{route}"), json!({"sessionId":"auth-child"}), 403).await;
+            role_request(&s, "auth-child", &format!("/api/workflow/manager/{route}"), json!({}), 403).await;
         }
-        role_request(&s, "/api/workflow/node/context", json!({"sessionId":"auth-child"}), 403).await;
-        role_request(&s, "/api/workflow/node/approve", json!({"sessionId":"auth-child","executionId":parent["nodes"]["A"]["execution"]["id"],"source":"auto"}), 403).await;
-        role_request(&s, "/api/workflow/node/report", json!({"sessionId":"auth-child","body":"not authorized","canComplete":false}), 403).await;
+        role_request(&s, "auth-child", "/api/workflow/node/context", json!({}), 403).await;
+        role_request(&s, "auth-child", "/api/workflow/node/approve", json!({"executionId":parent["nodes"]["A"]["execution"]["id"],"source":"auto"}), 403).await;
+        role_request(&s, "auth-child", "/api/workflow/node/report", json!({"body":"not authorized","canComplete":false}), 403).await;
         assert_eq!(s.herdr.calls(), calls, "{violation}");
         assert_eq!(fs::read_to_string(&parent_path).unwrap(), p.to_string());
         assert_eq!(fs::read_to_string(&child_path).unwrap(), c.to_string());
     }
     fs::write(parent_path, parent.to_string()).unwrap(); fs::write(child_path, child.to_string()).unwrap();
-    role_request(&s, "/api/workflow/manager/status", json!({"sessionId":"auth-child"}), 200).await;
+    role_request(&s, "auth-child", "/api/workflow/manager/status", json!({}), 200).await;
 }
 
 // Optional and required absence both allow a child manager to start, but only
@@ -390,9 +409,9 @@ async fn missing_required_child_material_does_not_block_manager_but_blocks_work(
     assert_eq!(child["run"]["mapInput"]["files"], json!([]));
     assert_eq!(child["run"]["inputsReady"], false);
     let calls = s.herdr.calls();
-    let rejected = role_request(&s, "/api/workflow/manager/prepare_inputs", json!({"sessionId":"required-child","fileInputs":[],"confirmed":true,"reason":"Review cannot supply the absent material"}), 409).await;
+    let rejected = role_request(&s, "required-child", "/api/workflow/manager/prepare_inputs", json!({"fileInputs":[],"confirmed":true,"reason":"Review cannot supply the absent material"}), 409).await;
     assert!(rejected.to_string().contains("material"));
-    let rejected = role_request(&s, "/api/workflow/manager/dispatch", json!({"sessionId":"required-child","nodes":["A"]}), 200).await;
+    let rejected = role_request(&s, "required-child", "/api/workflow/manager/dispatch", json!({"nodes":["A"]}), 200).await;
     assert_eq!(rejected["results"][0]["status"], "rejected");
     assert_eq!(s.herdr.calls(), calls);
     let runs = get_over_tcp(s.server.addr(), "/api/workflow/runs").await;
@@ -420,9 +439,9 @@ async fn upstream_output_uses_parent_local_id_for_the_child_interface() {
     s.dispatch("mapping-root", &["source"]).await;
     let path = s.data.path().join("produced.txt");
     fs::write(&path, "UPSTREAM-REAL-729").unwrap();
-    role_request(&s, "/api/workflow/node/report", json!({"sessionId":"mapping-source","body":"Produced","canComplete":true,"outputs":[{"id":"upstream-result","path":path}]}), 200).await;
+    role_request(&s, "mapping-source", "/api/workflow/node/report", json!({"body":"Produced","canComplete":true,"outputs":[{"id":"upstream-result","path":path}]}), 200).await;
     approve_execution(&s, "mapping-source").await;
-    role_request(&s, "/api/workflow/manager/complete", json!({"sessionId":"mapping-root","nodeId":"source","reason":"Accept actual file"}), 200).await;
+    role_request(&s, "mapping-root", "/api/workflow/manager/complete", json!({"nodeId":"source","reason":"Accept actual file"}), 200).await;
     native(&s, "omp", "mapping-child", "node-zone");
     let dispatched = s.dispatch("mapping-root", &["A"]).await;
     let execution = &dispatched["snapshot"]["nodes"]["A"]["execution"];
@@ -464,7 +483,7 @@ async fn multilevel_local_ids_bind_only_the_owning_run() {
         assert_eq!(child["run"]["mapInput"], json!({"runInput":child_input,"files":[{"id":"shared","path":path}]}));
         assert_eq!(child["run"]["inputsReady"], false, "parent preparation does not attest the child's business scope");
         let calls = s.herdr.calls();
-        let rejected = role_request(&s, "/api/workflow/manager/dispatch", json!({"sessionId":child_session,"nodes":["A"]}), 200).await;
+        let rejected = role_request(&s, child_session, "/api/workflow/manager/dispatch", json!({"nodes":["A"]}), 200).await;
         assert_eq!(rejected["results"][0]["status"], "rejected");
         assert_eq!(s.herdr.calls(), calls);
         let _ = s.prepare_fixture(child_session).await;
@@ -496,7 +515,7 @@ async fn nested_input_keeps_empty_and_single_source_bytes() {
     map["nodes"]["B"]["input"] = json!(node_only);
     fs::write(path, map.to_string()).unwrap();
     native(&s, "omp", "empty-input-root", "");
-    role_request(&s, "/api/scheduler/maps/work.json/runs", json!({"managerTaskId":s.manager_task,"zone":"manager","userInput":""}), 201).await;
+    ui_request(&s, "/api/scheduler/maps/work.json/runs", json!({"managerTaskId":s.manager_task,"zone":"manager","userInput":""}), 201).await;
     for (node, session, expected) in [("A", "empty-input-child", ""), ("B", "node-only-input-child", node_only)] {
         native(&s, "omp", session, "node-zone");
         let launch = s.dispatch("empty-input-root", &[node]).await;

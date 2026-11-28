@@ -20,7 +20,7 @@ test('history read failure is visible and cannot impersonate a fresh successful 
     const original = fs.readFileSync(historyFile)
     await page.getByRole('button', { name: '查看当前会话' }).click()
     fs.writeFileSync(historyFile, 'invalid history content\n')
-    const failedRead = page.waitForResponse(response => response.url().includes('/api/sessions/history'))
+    const failedRead = page.waitForResponse(response => response.url().includes('/api/chats/history'))
     await page.getByRole('button', { name: '查看历史会话' }).click()
     expect((await failedRead).status()).toBe(500)
     await expect(page.getByRole('alert')).toContainText('读取历史会话失败')

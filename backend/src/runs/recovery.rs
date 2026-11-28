@@ -5,7 +5,7 @@ use super::operation::{Action, Decision};
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct FailRequest {
-    pub(crate) session_id: String,
+    pub(crate) chat_id: String,
     pub(crate) node_id: String,
     pub(crate) reason: String,
 }
@@ -21,31 +21,31 @@ pub(crate) enum DispatchFinding {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct ReconcileRequest {
-    pub(crate) session_id: String,
+    pub(crate) chat_id: String,
     pub(crate) node_id: String,
     pub(crate) finding: DispatchFinding,
     pub(crate) reason: String,
 }
 
 pub(crate) async fn manager_reconcile_dispatch(state: AppState, input: ReconcileRequest) -> RunResult {
-    operation::execute(state, &input.session_id, Action::Reconcile { node_id: input.node_id, finding: input.finding, reason: input.reason }).await
+    operation::execute(state, &input.chat_id, Action::Reconcile { node_id: input.node_id, finding: input.finding, reason: input.reason }).await
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct RecoverRequest {
-    pub(crate) session_id: String,
+    pub(crate) chat_id: String,
     pub(crate) node_id: String,
     pub(crate) confirmed: bool,
     pub(crate) reason: String,
 }
 
 pub(crate) async fn manager_recover(state: AppState, input: RecoverRequest) -> RunResult {
-    operation::execute(state, &input.session_id, Action::Recover { node_id: input.node_id, confirmed: input.confirmed, reason: input.reason }).await
+    operation::execute(state, &input.chat_id, Action::Recover { node_id: input.node_id, confirmed: input.confirmed, reason: input.reason }).await
 }
 
 pub(crate) async fn manager_fail(state: AppState, input: FailRequest) -> RunResult {
-    operation::execute(state, &input.session_id, Action::Fail { node_id: input.node_id, reason: input.reason }).await
+    operation::execute(state, &input.chat_id, Action::Fail { node_id: input.node_id, reason: input.reason }).await
 }
 
 pub(super) async fn reconcile(state: &AppState, run: &mut Run, node_id: String, finding: DispatchFinding, reason: String) -> Result<Decision, String> {
@@ -69,22 +69,24 @@ pub(super) async fn reconcile(state: &AppState, run: &mut Run, node_id: String, 
             let Some(effects) = failure.as_ref().and_then(|failure| failure.effects.as_ref()) else {
                 return Decision::reject("dispatch-chat-unverified", "缺少已记录派发效果；保持 failed，不猜测身份。");
             };
-            let (Some(execution), Some(agent), Some(workspace), Some(tab), Some(pane)) = (execution.as_ref(), effects.agent_name.as_ref(), effects.workspace_id.as_ref(), effects.tab_id.as_ref(), effects.pane_id.as_ref()) else {
-                return Decision::reject("dispatch-chat-unverified", "缺少原派发现实目标，无法关联真实 Chat；保持 failed，不猜测身份。");
+            let (Some(execution), Some(chat_id), Some(workspace), Some(tab), Some(pane)) = (execution.as_ref(), effects.chat_id.as_ref(), effects.workspace_id.as_ref(), effects.tab_id.as_ref(), effects.pane_id.as_ref()) else {
+                return Decision::reject("dispatch-chat-unverified", "缺少原派发受管 Chat 关联；保持 failed，不猜测身份。");
             };
-            let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
-            let identity = match tokio::time::timeout_at(deadline, state.herdr.native_session(agent, execution.agent().ok_or("脚本没有 agent 身份")?.label(), deadline)).await {
-                Ok(Ok(identity)) => identity,
-                Ok(Err(error)) => return Decision::reject("dispatch-chat-unverified", format!("未确认原 Chat：{}；保持 failed。", error.message())),
-                Err(_) => return Decision::reject("dispatch-chat-unverified", "读取原 Chat 身份超时；保持 failed。"),
+            let target = match state.sessions.target(&state.herdr, chat_id).await {
+                Ok(Some(target)) => target,
+                Ok(None) => return Decision::reject("dispatch-chat-unverified", "原派发 Chat 不在线；保持 failed。"),
+                Err(error) => return Decision::reject("dispatch-chat-unverified", format!("未确认原 Chat：{}；保持 failed。", error.message())),
             };
-            if !crate::zones::same_path(&identity.cwd, &execution.zone)
-                || effects.session_id.as_ref().is_some_and(|session| session != &identity.session_id)
-                || execution.chat().is_some_and(|chat| chat.session_id != identity.session_id)
-                || run.session_claimed_by_other_execution(&identity.session_id, &execution.id) {
+            let current = state.sessions.current(chat_id).await.ok_or("原 Chat 不再在线")?;
+            if !crate::zones::same_path(&current.cwd, &execution.zone) || target.location.workspace_id != *workspace
+                || target.location.tab_id != *tab || target.location.pane_id != *pane
+                || current.agent_type.as_deref() != execution.agent().map(|agent| agent.label())
+                || execution.chat().is_some_and(|chat| chat.chat_id != *chat_id)
+                || run.chat_claimed_by_other_execution(chat_id, &execution.id) {
                 return Decision::reject("dispatch-chat-mismatch", "原 Chat 的身份或 zone 不一致，或已属于其他执行；保持 failed，不替换执行。");
             }
-            let chat = ChatReference { session_id: identity.session_id, workspace_id: workspace.clone(), tab_id: tab.clone(), pane_id: pane.clone(), agent_name: agent.clone() };
+            let chat = ChatReference { chat_id: chat_id.clone(), workspace_id: workspace.clone(), tab_id: tab.clone(), pane_id: pane.clone(),
+                agent_name: target.agent_name().or(current.agent_type.as_deref()).expect("verified agent type").to_owned() };
             if let Some(child_id) = execution.child_run_id() {
                 let lock = state.runs.operations.lock().await.entry(child_id.clone()).or_default().clone();
                 let _child_operation = lock.lock().await;
@@ -96,6 +98,7 @@ pub(super) async fn reconcile(state: &AppState, run: &mut Run, node_id: String, 
                     return Decision::reject("dispatch-child-mismatch", "子 Run 与原父执行或 Chat 不一致；保留失败现场，不替换关联。");
                 }
                 if child.manager.is_none() {
+                    let _membership = authorize_manager(state, run).await.map_err(|_| "原管理者 Chat 已失去当前接入资格。")?;
                     child.manager = Some(chat.clone());
                     save_run(state, &child).await?;
                 }

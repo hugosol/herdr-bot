@@ -5,7 +5,7 @@ use super::operation::{Action, Decision};
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct PrepareInputsRequest {
-    pub(crate) session_id: String,
+    pub(crate) chat_id: String,
     #[serde(deserialize_with = "crate::scheduler::object_array")]
     pub(crate) file_inputs: Vec<crate::scheduler::maps::ResolvedFile>,
     pub(crate) confirmed: bool,
@@ -13,7 +13,7 @@ pub(crate) struct PrepareInputsRequest {
 }
 
 pub(crate) async fn manager_prepare_inputs(state: AppState, input: PrepareInputsRequest) -> RunResult {
-    operation::execute(state, &input.session_id, Action::PrepareInputs {
+    operation::execute(state, &input.chat_id, Action::PrepareInputs {
         files: input.file_inputs, confirmed: input.confirmed, reason: input.reason,
     }).await
 }

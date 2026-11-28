@@ -1,7 +1,7 @@
 //! 浏览器侧 Task 管理与创建意图和会话事件写入的来源边界（P45）。
 //!
 //! Task 管理与“从 zone 创建 Chat”不是 connect-bot 会话登记：它们不读取 TCP 来源，局域网设备
-//! 可直接使用，本版也没有账号、token 或权限系统。会话事件写入仍只接受本机来源（ADR 0004）。
+//! 可直接使用，不需要 agent 接入凭据。会话事件写入仍只接受本机来源（ADR 0004、0021）。
 //!
 //! 本文件在同一个公开 HTTP 路由上，用同一个受控来源分别观察两种能力：来源是 RFC 5737 的文档
 //! 地址（本机不可能拥有），代表局域网设备。Task 新增/读取、名称预览与创建请求被接受，而同一来源
@@ -208,7 +208,7 @@ async fn lan_source_manages_tasks_and_creates_chats_but_cannot_write_session_eve
     let event = json!({
         "sessionId": "lan-source-1",
         "kind": "register",
-        "data": { "cwd": "C:\\work" },
+        "data": { "cwd": "C:\\work", "agentType":"omp" },
     })
     .to_string();
     let (status, body) = send(lan, "POST", "/api/sessions/events", Some(&event)).await;

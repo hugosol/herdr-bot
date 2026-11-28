@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
-import { startServer, type E2EServer } from '../support/support'
+import { fixtureChatConnection, fixtureChatId, postWorkflowFixture, retireChat, startServer, type E2EServer } from '../support/support'
 
 // Approved seams: S1 delivered page, S2 scheduler/workflow/Chat HTTP and real
 // process restart, S3 production Herdr CLI with a test-owned command recorder.
@@ -13,8 +13,8 @@ const manager = 'lifecycle-manager'
 const observationMs = 300
 
 async function post(page: Page, route: string, data: object, status = 200) {
-  const response = await page.request.post(`${server!.baseURL}${route}`, { data })
-  expect(response.status(), await response.text()).toBe(status)
+  const response = await postWorkflowFixture(server!, route, data)
+  expect(response.status, await response.clone().text()).toBe(status)
   return response.json()
 }
 async function readRun(page: Page, id: string) {
@@ -62,22 +62,22 @@ async function setup(page: Page, a = false, b = true) {
   fs.writeFileSync(path.join(mapRoot, 'lifecycle.json'), JSON.stringify({ title: 'Lifecycle', description: 'Isolated auto-close lifecycle', nodes: { A: { ...node, auto_close: a }, B: { ...node, auto_close: b } } }))
   host(manager, zone)
   const started = await post(page, '/api/scheduler/maps/lifecycle.json/runs', { managerTaskId: ids.manager, zone: 'test/zone', userInput: 'LIFECYCLE-MANAGER-INPUT' }, 201)
-  await post(page, '/api/workflow/manager/prepare_inputs', { sessionId: manager, fileInputs: [], confirmed: true, reason: 'Reviewed empty lifecycle fixture requirements' })
+  await post(page, '/api/workflow/manager/prepare_inputs', { chatId: fixtureChatId(server!, manager), fileInputs: [], confirmed: true, reason: 'Reviewed empty lifecycle fixture requirements' })
   return { zone, runId: started.id as string }
 }
 async function dispatch(page: Page, nodeId: string, sessionId: string, zone: string) {
   host(sessionId, zone)
-  const result = await post(page, '/api/workflow/manager/dispatch', { sessionId: manager, nodes: [nodeId] })
+  const result = await post(page, '/api/workflow/manager/dispatch', { chatId: fixtureChatId(server!, manager), nodes: [nodeId] })
   expect(result.results[0].status).toBe('running')
   return result.snapshot.nodes[nodeId].execution
 }
 async function approveAndComplete(page: Page, nodeId: string) {
-  const status = await post(page, '/api/workflow/manager/status', { sessionId: manager })
+  const status = await post(page, '/api/workflow/manager/status', { chatId: fixtureChatId(server!, manager) })
   const execution = status.snapshot.nodes[nodeId].execution
-  const context = await post(page, '/api/workflow/node/context', { sessionId: execution.chat.sessionId })
+  const context = await post(page, '/api/workflow/node/context', { chatId: execution.chat.chatId })
   expect(context.executionId).toBe(execution.id)
-  await post(page, '/api/workflow/node/approve', { sessionId: execution.chat.sessionId, executionId: execution.id, source: 'auto' })
-  const result = await post(page, '/api/workflow/manager/complete', { sessionId: manager, nodeId, reason: 'Manager accepted the delivered work' })
+  await post(page, '/api/workflow/node/approve', { chatId: execution.chat.chatId, executionId: execution.id, source: 'auto' })
+  const result = await post(page, '/api/workflow/manager/complete', { chatId: fixtureChatId(server!, manager), nodeId, reason: 'Manager accepted the delivered work' })
   expect(result.changed).toBe(true)
   expect(result.snapshot.nodes[nodeId].status).toBe('completed')
   return result.snapshot
@@ -98,10 +98,10 @@ test('P12 dispatch uses frozen Map close choices in both directions @time-contra
   expect(a.autoClose).toBe(false)
   expect(b.autoClose).toBe(true)
   expect(a.id).not.toBe(b.id)
-  expect(a.chat.sessionId).toBe('lifecycle-new-A')
-  expect(b.chat.sessionId).toBe('lifecycle-new-B')
-  await post(page, '/api/workflow/node/report', { sessionId: 'lifecycle-new-A', body: 'A handoff ready with current close choice', canComplete: true })
-  await post(page, '/api/workflow/node/report', { sessionId: 'lifecycle-new-B', body: 'B handoff ready with current close choice', canComplete: true })
+  expect(a.chat.chatId).toBe(fixtureChatId(server!, 'lifecycle-new-A'))
+  expect(b.chat.chatId).toBe(fixtureChatId(server!, 'lifecycle-new-B'))
+  await post(page, '/api/workflow/node/report', { chatId: fixtureChatId(server!, 'lifecycle-new-A'), body: 'A handoff ready with current close choice', canComplete: true })
+  await post(page, '/api/workflow/node/report', { chatId: fixtureChatId(server!, 'lifecycle-new-B'), body: 'B handoff ready with current close choice', canComplete: true })
   await approveAndComplete(page, 'A')
   await noMoreCloses(page, [])
   await approveAndComplete(page, 'B')
@@ -116,7 +116,7 @@ test('P12 dispatch uses frozen Map close choices in both directions @time-contra
 test('P18 completed execution is not closed again by reading refreshing or service restart @time-contract', async ({ page }, info) => {
   const { zone, runId } = await setup(page, true)
   const execution = await dispatch(page, 'A', 'lifecycle-read-completed', zone)
-  await post(page, '/api/workflow/node/report', { sessionId: 'lifecycle-read-completed', body: 'Delivered work ready before close lifecycle observation', canComplete: true })
+  await post(page, '/api/workflow/node/report', { chatId: fixtureChatId(server!, 'lifecycle-read-completed'), body: 'Delivered work ready before close lifecycle observation', canComplete: true })
   const completed = await approveAndComplete(page, 'A')
   await expectClosed(execution.chat.tabId, 1)
   const expected = [['tab', 'close', execution.chat.tabId]]
@@ -125,7 +125,7 @@ test('P18 completed execution is not closed again by reading refreshing or servi
   const saved = files.map(file => fs.readFileSync(path.join(root, file), 'utf8'))
   const detail = await readRun(page, runId)
   expect(detail.run).toEqual(completed)
-  for (const route of ['/api/workflow/runs', `/api/workflow/runs/${runId}`, '/api/sessions/history']) {
+  for (const route of ['/api/workflow/runs', `/api/workflow/runs/${runId}`, '/api/chats/history']) {
     expect((await page.request.get(`${server!.baseURL}${route}`)).status()).toBe(200)
   }
   await noMoreCloses(page, expected)
@@ -156,7 +156,7 @@ test('P18 completed execution is not closed again by reading refreshing or servi
 test('P18 loading completed facts without a close result never compensates after restart @time-contract', async ({ page }, info) => {
   const { zone, runId } = await setup(page, true)
   const execution = await dispatch(page, 'A', 'lifecycle-interrupted-close', zone)
-  await post(page, '/api/workflow/node/report', { sessionId: 'lifecycle-interrupted-close', body: 'Delivered work ready before close lifecycle observation', canComplete: true })
+  await post(page, '/api/workflow/node/report', { chatId: fixtureChatId(server!, 'lifecycle-interrupted-close'), body: 'Delivered work ready before close lifecycle observation', canComplete: true })
   const gate = path.join(path.dirname(server!.configPath), 'release-interrupted-close')
   server!.setHerdrBehavior({ tab_close_gate: { wait_for_file: gate, timeout_ms: 30000 } })
   const completed = await approveAndComplete(page, 'A')
@@ -195,15 +195,16 @@ test('P18 loading completed facts without a close result never compensates after
 test('P19 completed Chat restoration opens a new Tab without recreating completion or closing it @time-contract', async ({ page }, info) => {
   const { zone, runId } = await setup(page, true)
   const execution = await dispatch(page, 'A', 'lifecycle-resume-completed', zone)
-  await post(page, '/api/workflow/node/report', { sessionId: 'lifecycle-resume-completed', body: 'Delivered work ready before close lifecycle observation', canComplete: true })
+  await post(page, '/api/workflow/node/report', { chatId: execution.chat.chatId, body: 'Delivered work ready before close lifecycle observation', canComplete: true })
   const completed = await approveAndComplete(page, 'A')
   await expectClosed(execution.chat.tabId, 1)
   const root = path.join(server!.cwd, '.data/workflow-runs', runId)
   const files = ['run.json', 'history.jsonl', 'messages.jsonl']
   const saved = files.map(file => fs.readFileSync(path.join(root, file), 'utf8'))
+  await retireChat(server!, fixtureChatConnection(server!, { chatId: execution.chat.chatId }))
   host('lifecycle-resume-completed', zone)
   const offset = server!.herdrCalls().length
-  const resumed = await post(page, '/api/chats/resume', { sessionId: 'lifecycle-resume-completed' })
+  const resumed = await post(page, '/api/chats/resume', { chatId: execution.chat.chatId, sessionId: 'lifecycle-resume-completed', agentType: 'omp' })
   expect(resumed.outcome).toBe('restored')
   expect(resumed.target.tabId).not.toBe(execution.chat.tabId)
   const calls = server!.herdrCalls().slice(offset)
@@ -240,9 +241,10 @@ for (const enabled of [true, false]) {
     const root = path.join(server!.cwd, '.data/workflow-runs', runId)
     const files = ['run.json', 'history.jsonl', 'messages.jsonl']
     const saved = files.map(file => fs.readFileSync(path.join(root, file), 'utf8'))
+    await retireChat(server!, fixtureChatConnection(server!, { chatId: execution.chat.chatId }))
     host('lifecycle-resume-unfinished', zone)
     const offset = server!.herdrCalls().length
-    const resumed = await post(page, '/api/chats/resume', { sessionId: 'lifecycle-resume-unfinished' })
+    const resumed = await post(page, '/api/chats/resume', { chatId: execution.chat.chatId, sessionId: 'lifecycle-resume-unfinished', agentType: 'omp' })
     expect(resumed.outcome).toBe('restored')
     expect(resumed.target.tabId).not.toBe(execution.chat.tabId)
     const calls = server!.herdrCalls().slice(offset)
@@ -254,7 +256,7 @@ for (const enabled of [true, false]) {
     expect(calls.filter(call => ['agent_prompt', 'agent_input', 'tab_close'].includes(String(call.kind)))).toEqual([])
     expect(await readRun(page, runId)).toEqual(before)
     expect(files.map(file => fs.readFileSync(path.join(root, file), 'utf8'))).toEqual(saved)
-    await post(page, '/api/workflow/node/report', { sessionId: 'lifecycle-resume-unfinished', body: 'Original execution ready after Chat resume', canComplete: true })
+    await post(page, '/api/workflow/node/report', { chatId: execution.chat.chatId, body: 'Original execution ready after Chat resume', canComplete: true })
     const completed = await approveAndComplete(page, 'A')
     expect(completed.nodes.A.execution).toEqual({ ...execution, approved: true, approvalSource: 'auto' })
     expect(completed.nodes.A.previousExecutions).toEqual([])
@@ -271,18 +273,18 @@ for (const enabled of [true, false]) {
     const { zone, runId } = await setup(page, enabled)
     const old = await dispatch(page, 'A', 'lifecycle-retry-old', zone)
     expect(old.autoClose).toBe(enabled)
-    await post(page, '/api/workflow/manager/fail', { sessionId: manager, nodeId: 'A', reason: 'Original attempt failed' })
+    await post(page, '/api/workflow/manager/fail', { chatId: fixtureChatId(server!, manager), nodeId: 'A', reason: 'Original attempt failed' })
     await setChoice(page, 'A', !enabled)
     host('lifecycle-retry-new', zone)
-    const result = await post(page, '/api/workflow/manager/retry', { sessionId: manager, nodeId: 'A', confirmed: true, reason: 'Explicit independent new attempt' })
+    const result = await post(page, '/api/workflow/manager/retry', { chatId: fixtureChatId(server!, manager), nodeId: 'A', confirmed: true, reason: 'Explicit independent new attempt' })
     expect(result.result.status).toBe('running')
     const current = result.snapshot.nodes.A.execution
     expect(current.autoClose).toBe(enabled)
     expect(current.id).not.toBe(old.id)
-    expect(current.chat.sessionId).toBe('lifecycle-retry-new')
+    expect(current.chat.chatId).toBe(fixtureChatId(server!, 'lifecycle-retry-new'))
     expect(current.chat.tabId).not.toBe(old.chat.tabId)
     expect(result.snapshot.nodes.A.previousExecutions[0].execution).toEqual(old)
-    await post(page, '/api/workflow/node/report', { sessionId: current.chat.sessionId, body: 'Replacement execution ready; old report is not applicable', canComplete: true })
+    await post(page, '/api/workflow/node/report', { chatId: current.chat.chatId, body: 'Replacement execution ready; old report is not applicable', canComplete: true })
     const completed = await approveAndComplete(page, 'A')
     expect(completed.nodes.A.execution).toEqual({ ...current, approved: true, approvalSource: 'auto' })
     expect((await readRun(page, runId)).run.nodes.A.previousExecutions[0].execution).toEqual(old)

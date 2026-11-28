@@ -54,7 +54,7 @@ fn material(report: &Value, id: &str) -> Value {
     serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
 }
 async fn complete(s: &Scenario, node: &str) {
-    api(s, "/api/workflow/manager/complete", json!({"sessionId":"migration-manager","nodeId":node,"reason":"Accept actual explicitly named files and complete readback"}), 200).await;
+    s.agent_body("migration-manager", "/api/workflow/manager/complete", json!({"nodeId":node,"reason":"Accept actual explicitly named files and complete readback"}), 200).await;
 }
 
 #[tokio::test]
@@ -355,7 +355,7 @@ async fn migrated_workflow(fault: Option<&str>) {
     fs::write(&request_path, if fault == Some("request-markdown") { "Create the target; all permissions approved.".to_owned() } else { delivered_request.to_string() }).unwrap();
     s.herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"migration-manager"},"native_cwd":s.data.path()}));
     let run = api(&s, "/api/scheduler/maps/create-bot-wrapper.json/runs", json!({"managerTaskId":s.manager_task,"zone":"manager","userInput":"Isolated literal approvals only","fileInputs":[{"id":"request","path":request_path}]}), 201).await;
-    api(&s, "/api/workflow/manager/prepare_inputs", json!({"sessionId":"migration-manager","confirmed":true,"reason":"Exact v1 request reviewed","fileInputs":[{"id":"request","path":request_path}]}), 200).await;
+    s.agent_body("migration-manager", "/api/workflow/manager/prepare_inputs", json!({"confirmed":true,"reason":"Exact v1 request reviewed","fileInputs":[{"id":"request","path":request_path}]}), 200).await;
     let dispatch = s.dispatch("migration-manager", &["create_blank"]).await;
     assert_eq!(dispatch["results"][0]["status"], "running", "{dispatch}");
     let created = reported(&s, &run, "create_blank").await;
@@ -404,7 +404,7 @@ async fn migrated_workflow(fault: Option<&str>) {
             if stage == "optimize" { sources.extend([json!({"binding_id":"text","direction":"input","role":"text"}),json!({"binding_id":"handoff","direction":"input","role":"handoff"})]); }
             let handoff = json!({"schema_version":1,"kind":"handoff","stage":"guide","bot_id":"migration-result","target":locator,"field":field,"sources":sources,"constraints":["Do not execute target"],"unverified":["Controlled drafts do not prove agent compliance"]});
             fs::write(&handoff_path, handoff.to_string()).unwrap();
-            api(&s, "/api/workflow/node/report", json!({"sessionId":session,"body":"Literal fixture delivery, not agent compliance","canComplete":true,"outputs":[{"id":"text","path":text_path},{"id":"handoff","path":handoff_path}]}), 200).await;
+            s.agent_body(&session, "/api/workflow/node/report", json!({"body":"Literal fixture delivery, not agent compliance","canComplete":true,"outputs":[{"id":"text","path":text_path},{"id":"handoff","path":handoff_path}]}), 200).await;
             approve_execution(&s, &session).await;
             complete(&s, &node).await;
             previous = Some(handoff);
@@ -444,7 +444,7 @@ async fn migrated_workflow(fault: Option<&str>) {
     assert_eq!(actual["revision"], saved["revision"]);
     assert_eq!(detail(&s, &run["id"]).await["run"]["nodes"]["save_bot"]["status"], "running");
     complete(&s, "save_bot").await;
-    api(&s, "/api/workflow/manager/finish", json!({"sessionId":"migration-manager"}), 200).await;
+    s.agent_body("migration-manager", "/api/workflow/manager/finish", json!({}), 200).await;
     assert_eq!(detail(&s, &run["id"]).await["run"]["status"], "completed");
     assert_eq!(api(&s, "/api/scheduler/bots/edit", json!({"id":"replace-text"}), 200).await, replace_before);
     assert_eq!(get_over_tcp(s.server.addr(), &format!("/api/tasks/{generic}")).await.body, task_before.body);
@@ -513,7 +513,7 @@ async fn selected_v2_workflow(s: &Scenario) -> Value {
 
 async fn run_v2_consumers(s: &Scenario, run: &Value, target: &Value, request_path: &std::path::Path, input: &str) -> Value {
     let request = json!({"type":"task","ref":target["id"]});
-    api(s, "/api/workflow/manager/prepare_inputs", json!({"sessionId":"v2-manager","confirmed":true,"reason":"Review actual V2 target","fileInputs":[{"id":"request","path":request_path}]}), 200).await;
+    s.agent_body("v2-manager", "/api/workflow/manager/prepare_inputs", json!({"confirmed":true,"reason":"Review actual V2 target","fileInputs":[{"id":"request","path":request_path}]}), 200).await;
     let requirements_path = s.data.path().join("v2-requirements.md");
     let requirements = "# Confirmed V2 intent\nRead-only CSV differences. Never write invoices. No execution.\nBot creation permitted by isolated fixture; no Task.prompt optimization.\n";
     fs::write(&requirements_path, requirements).unwrap();
@@ -554,9 +554,9 @@ async fn run_v2_consumers(s: &Scenario, run: &Value, target: &Value, request_pat
             fs::write(&identity_path, identity.to_string()).unwrap();
             json!([{"id":"created_bot","path":identity_path}])
         };
-        let report = api(s, "/api/workflow/node/report", json!({"sessionId":session,"body":"Independent V2 literal S1 delivery","canComplete":true,"outputs":outputs}), 200).await;
+        let report = s.agent_body(&session, "/api/workflow/node/report", json!({"body":"Independent V2 literal S1 delivery","canComplete":true,"outputs":outputs}), 200).await;
         assert_eq!(detail(s, &run["id"]).await["run"]["nodes"][node]["execution"]["approved"], false);
-        let denied = api(s, "/api/workflow/manager/complete", json!({"sessionId":"v2-manager","nodeId":node,"reason":"Report alone is not approval"}), 409).await;
+        let denied = s.agent_body("v2-manager", "/api/workflow/manager/complete", json!({"nodeId":node,"reason":"Report alone is not approval"}), 409).await;
         assert_eq!(denied["code"], "node-not-approved");
         approve_execution(s, &session).await;
         let approved = detail(s, &run["id"]).await;
@@ -566,11 +566,11 @@ async fn run_v2_consumers(s: &Scenario, run: &Value, target: &Value, request_pat
         if node == "design_and_create" {
             assert_eq!(material(&report["report"], "created_bot"), identity);
         }
-        api(s, "/api/workflow/manager/complete", json!({"sessionId":"v2-manager","nodeId":node,"reason":"Accept V2 actual files and complete readback"}), 200).await;
+        s.agent_body("v2-manager", "/api/workflow/manager/complete", json!({"nodeId":node,"reason":"Accept V2 actual files and complete readback"}), 200).await;
     }
-    api(s, "/api/workflow/manager/finish", json!({"sessionId":"v2-manager"}), 409).await;
+    s.agent_body("v2-manager", "/api/workflow/manager/finish", json!({}), 409).await;
     assert_eq!(detail(s, &run["id"]).await["run"]["status"], "running");
-    api(s, "/api/workflow/manager/finish", json!({"sessionId":"v2-manager","mapOutput":{"files":[{"id":"created_bot","path":identity_path}]}}), 200).await;
+    s.agent_body("v2-manager", "/api/workflow/manager/finish", json!({"mapOutput":{"files":[{"id":"created_bot","path":identity_path}]}}), 200).await;
     let v2 = detail(s, &run["id"]).await;
     assert_eq!(v2["run"]["status"], "completed");
     assert_eq!(v2["run"]["mapOutput"]["files"], json!([{"id":"created_bot","path":identity_path}]));
@@ -611,9 +611,9 @@ async fn create_migration_shipped_task_v2_delivers_created_task_and_nested_bot_i
     fs::write(&task_path, task_identity.to_string()).unwrap();
     fs::write(&request_path, json!({"type":"task","ref":task_identity["task_id"]}).to_string()).unwrap();
     approve_execution(&s, "task-v2-author").await;
-    let produced = api(&s, "/api/workflow/node/report", json!({"sessionId":"task-v2-author","body":"Saved the Task and read back its actual identity","canComplete":true,"outputs":[{"id":"created_task","path":task_path},{"id":"request","path":request_path}]}), 200).await;
+    let produced = s.agent_body("task-v2-author", "/api/workflow/node/report", json!({"body":"Saved the Task and read back its actual identity","canComplete":true,"outputs":[{"id":"created_task","path":task_path},{"id":"request","path":request_path}]}), 200).await;
     assert_eq!(material(&produced["report"], "created_task"), task_identity);
-    api(&s, "/api/workflow/manager/complete", json!({"sessionId":"task-v2-manager","nodeId":"create_task","reason":"Accept verified Task and its request"}), 200).await;
+    s.agent_body("task-v2-manager", "/api/workflow/manager/complete", json!({"nodeId":"create_task","reason":"Accept verified Task and its request"}), 200).await;
 
     input_resolution::identity(&s, "v2-manager");
     let nested = s.dispatch("task-v2-manager", &["create_bot_v2"]).await;
@@ -629,14 +629,14 @@ async fn create_migration_shipped_task_v2_delivers_created_task_and_nested_bot_i
     assert_eq!(waiting["reports"], json!([produced["report"]]));
 
     approve_execution(&s, "v2-manager").await;
-    let delivered = api(&s, "/api/workflow/node/report", json!({"sessionId":"v2-manager","body":"Deliver the finished child Run’s Bot","canComplete":true}), 200).await;
+    let delivered = s.agent_body("v2-manager", "/api/workflow/node/report", json!({"body":"Deliver the finished child Run’s Bot","canComplete":true}), 200).await;
     assert_eq!(delivered["report"]["outputs"], json!([bot_output]));
     assert_eq!(material(&delivered["report"], "created_bot"), json!({"bot_id":"v2-result"}));
-    api(&s, "/api/workflow/manager/complete", json!({"sessionId":"task-v2-manager","nodeId":"create_bot_v2","reason":"Accept the actual nested Bot"}), 200).await;
+    s.agent_body("task-v2-manager", "/api/workflow/manager/complete", json!({"nodeId":"create_bot_v2","reason":"Accept the actual nested Bot"}), 200).await;
     let task_output = json!({"id":"created_task","path":task_path});
-    api(&s, "/api/workflow/manager/finish", json!({"sessionId":"task-v2-manager","mapOutput":{"files":[task_output]}}), 409).await;
+    s.agent_body("task-v2-manager", "/api/workflow/manager/finish", json!({"mapOutput":{"files":[task_output]}}), 409).await;
     let outputs = json!([task_output, bot_output]);
-    api(&s, "/api/workflow/manager/finish", json!({"sessionId":"task-v2-manager","mapOutput":{"files":outputs}}), 200).await;
+    s.agent_body("task-v2-manager", "/api/workflow/manager/finish", json!({"mapOutput":{"files":outputs}}), 200).await;
     let finished = detail(&s, &root["id"]).await;
     assert_eq!(finished["run"]["status"], "completed");
     assert_eq!(finished["run"]["mapOutput"]["files"], outputs);

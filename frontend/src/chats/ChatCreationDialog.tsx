@@ -6,6 +6,7 @@ import {
   previewChat,
   type ChatCreation,
   type ChatPreview,
+  type NativeRecordSelector,
 } from '../controllers/chatController'
 import { fetchTasks, type Task, type TaskOptions } from '../controllers/taskController'
 import { TaskModelControls, changeTaskModel, modelCompatibility } from '../tasks/TaskModelControls'
@@ -44,7 +45,7 @@ function failureOutcomeText(creation: ChatCreation): string {
     case 'tab':
       return '没有继续启动 agent；已经产生的对象如果存在会保留，不会自动删除或重建。'
     case 'start':
-      return '现场已存在：Tab 与 Pane 已创建并保留，初始指示尚未提交；不会自动重发。'
+      return '现场已保留：Tab 与 Pane 已创建。未确认 agent 初始化和 Chat 接入，初始指示尚未提交；不会自动重发。'
     case 'submit':
       return creation.inputOutcome === 'not-submitted'
         ? '现场已存在：初始指示未提交，不会自动重发。'
@@ -61,7 +62,8 @@ function failureOutcomeText(creation: ChatCreation): string {
  * 成功与失败都留在弹窗里，由用户关闭，
  * 不自动切换会话列表。
  */
-export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 'default/bot-playground' : '', initialTaskId = chief ? 'chief-bot' : '', initialInput = '', initialCwd, useTaskDefaultZone = false, onClose }: { useTaskDefaultZone?: boolean; chief?: boolean; zone?: string; initialTaskId?: string; initialInput?: string; initialCwd?: string | null; onClose: () => void }) {
+export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 'default/bot-playground' : '', initialTaskId = chief ? 'chief-bot' : '', useTaskDefaultZone = false, retro, onClose }: { useTaskDefaultZone?: boolean; chief?: boolean; zone?: string; initialTaskId?: string; retro?: { selector: NativeRecordSelector; cwd: string | null; sessionDirectory?: string | null }; onClose: () => void }) {
+  const initialCwd = retro?.cwd
   const groupRevision = useGroupRefresh()
   const [tasks, setTasks] = useState<Task[] | null>(null)
   const [taskId, setTaskId] = useState(initialTaskId)
@@ -71,9 +73,10 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
   const [options, setOptions] = useState<TaskOptions | null>(null)
   const [model, setModel] = useState('default')
   const [thinking, setThinking] = useState('default')
+  const [skill, setSkill] = useState<Task['skill']>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [workspaceTarget, setWorkspaceTarget] = useState<'default' | 'current'>('current')
-  const [input, setInput] = useState(initialInput)
+  const [input, setInput] = useState('')
   const zoneInitialized = useRef(false)
   const [chatNameRule, setChatNameRule] = useState(chief ? 'chat with chief bot' : '')
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -146,6 +149,7 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
   useEffect(() => {
     setModel(selectedTask?.model ?? 'default')
     setThinking(selectedTask?.thinking ?? 'default')
+    setSkill(selectedTask?.skill ?? null)
     setNotice(null)
   }, [selectedTask])
 
@@ -233,6 +237,8 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
       workspaceTarget,
       model,
       thinking,
+      skill,
+      retro: retro?.selector,
     })
     setSubmitting(false)
     if (result.kind === 'ok') {
@@ -268,6 +274,11 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
         onSubmit={(event) => void submit(event)}
       >
         <h2 className="zone-dialog__title">发起 Chat</h2>
+        {retro !== undefined && <dl className="chat-result" aria-label="复盘记录">
+          <div><dt>原生会话</dt><dd>{retro.selector.agentType} · <code>{retro.selector.sessionId}</code></dd></div>
+          <div><dt>历史目录</dt><dd>{retro.cwd ?? '未记录'}</dd></div>
+          <div><dt>原生会话根目录</dt><dd>{retro.sessionDirectory ?? '未配置'}</dd></div>
+        </dl>}
         <p className="zone-dialog__hint">
           新 Chat 会在 Herdr 中新建独立 Tab；默认使用服务端配置，当前按 zone 目录名匹配。
           无论选择哪项，都以所选 zone 的目录作为工作目录。
@@ -332,6 +343,16 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
               setThinking(next.thinking)
               setNotice(next.notice)
             }} onThinking={setThinking} />
+          <label className="zone-form__label" htmlFor="chat-skill">初始 Skill</label>
+          <select id="chat-skill" className="zone-form__input zone-form__select"
+            value={skill ?? ''} onChange={event => setSkill(event.target.value || null)}
+            disabled={submitting || running || finished}>
+            <option value="">无</option>
+            {options.skills.map(value => (
+              <option key={value} value={value}>{options.labels?.skills?.[value] ?? `/${value}`}</option>
+            ))}
+          </select>
+          <p className="zone-dialog__hint">仅修改本次初始 Skill 调用，不修改 Task 配置。</p>
           {notice !== null && <p className="zone-feedback" data-testid="thinking-notice" role="status">{notice}</p>}
           {(compatibility?.modelUnavailable || compatibility?.thinkingUnavailable) &&
             <p className="zone-feedback" role="alert">模型或思考级别不可用，请显式修正本次选择。</p>}
@@ -359,7 +380,7 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
         </p>
 
         <label className="zone-form__label" htmlFor="chat-input">
-          初始 input（可为空）
+          {retro === undefined ? '初始 input（可为空）' : '补充复盘要求（可为空）'}
         </label>
         <textarea
           id="chat-input"

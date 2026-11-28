@@ -264,7 +264,7 @@
       "chatName": "{zone.name} · {task.name} · {chat.id}",
       "agent": "omp",
       "taskType": "normal",
-      "model": "gpt-6.1-sol",
+      "model": "gpt-6-astra",
       "thinking": "medium",
       "skill": "grill-with-docs",
       "prompt": "",

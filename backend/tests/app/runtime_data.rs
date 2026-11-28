@@ -293,14 +293,22 @@ async fn default_and_delivered_creations_leave_old_native_tree_unchanged() {
         let first = create(&panel, &zone, &task).await;
         let second = create(&panel, &zone, &task).await;
         assert_ne!(first["id"], second["id"]);
+        assert!(first["chatId"].is_string() && second["chatId"].is_string());
+        assert_ne!(first["chatId"], second["chatId"]);
         let starts: Vec<Value> = herdr
             .calls()
             .into_iter()
             .filter(|call| call["kind"] == "agent_start")
             .collect();
         assert_eq!(starts.len(), 2);
+        let connect_entry = common::test_metadata_file().with_file_name("omp-connect-bot.ts");
         for start in starts {
-            assert_eq!(start["args"][0], "--no-extensions");
+            let args = start["args"].as_array().unwrap();
+            assert_eq!(args[0], "--no-extensions");
+            let connect_count = args.windows(2).filter(|pair| {
+                pair[0] == "--extension" && pair[1].as_str().map(Path::new) == Some(connect_entry.as_path())
+            }).count();
+            assert_eq!(connect_count, 1, "managed OMP startup must load connect-bot exactly once");
         }
         assert!(!root.path().join("bot-sessions").exists());
         assert_eq!(native_snapshot(&native), before, "P25: old main and sidecars unchanged");
@@ -556,44 +564,27 @@ async fn real_restart_does_not_restore_registry_shutdown_intent_or_inflight_crea
     let panel = Panel::start(root.path(), &herdr);
     body(post_json_over_tcp(panel.addr, "/api/zones", &json!({"id": zone, "path": zone}).to_string()).await);
     let saved = save(&panel).await;
-    body(
-        post_json_over_tcp(
-            panel.addr,
-            "/api/sessions/events",
-            &json!({
-                "sessionId": "transient", "kind": "register", "data": {"cwd": zone}
-            })
-            .to_string(),
-        )
-        .await,
-    );
-    body(
-        post_json_over_tcp(
-            panel.addr,
-            "/api/sessions/events",
-            &json!({
-                "sessionId": "transient", "kind": "state", "data": {"value": "working"}
-            })
-            .to_string(),
-        )
-        .await,
-    );
+    let chat = common::ChatCredentials::register(
+        panel.addr, "transient", json!({"cwd": zone, "agentType": "pi"}),
+    ).await;
+    body(chat.event(panel.addr, "state", Some(json!({"value": "working"}))).await);
     let monitored = body(
         post_json_over_tcp(
             panel.addr,
             "/api/shutdown/monitor",
             &json!({
-                "sessionId": "transient", "selected": true
+                "chatId": chat.chat_id, "selected": true
             })
             .to_string(),
         )
         .await,
     );
     assert_eq!(
-        monitored["shutdown"]["monitoredSessionIds"],
-        json!(["transient"])
+        monitored["shutdown"]["monitoredChatIds"],
+        json!([chat.chat_id])
     );
     let first = snapshot(&panel).await;
+    assert_eq!(first["sessions"][0]["chatId"], chat.chat_id);
     assert_eq!(first["sessions"][0]["sessionId"], "transient");
     let started = common::post_over_tcp(panel.addr, "/api/shutdown/start").await;
     assert_eq!(started.status, 200, "{}", started.body);
@@ -635,13 +626,16 @@ async fn real_restart_does_not_restore_registry_shutdown_intent_or_inflight_crea
     let restarted = Panel::start(root.path(), &herdr);
     let current = snapshot(&restarted).await;
     // Accepted registration metadata persists independently of transient runtime state.
-    let history = body(get_over_tcp(restarted.addr, "/api/sessions/history").await);
+    let history = body(get_over_tcp(restarted.addr, "/api/chats/history").await);
     assert_eq!(history["sessions"].as_array().unwrap().len(), 1);
-    assert_eq!(history["sessions"][0]["sessionId"], "transient");
-    assert_eq!(history["sessions"][0]["cwd"], json!(zone));
+    let saved_chat = &history["sessions"][0];
+    assert_eq!(saved_chat["chatId"], chat.chat_id);
+    assert_eq!(saved_chat["records"].as_array().unwrap().len(), 1);
+    assert_eq!(saved_chat["records"][0]["sessionId"], "transient");
+    assert_eq!(saved_chat["records"][0]["cwd"], json!(zone));
     assert_eq!(current["sessions"], json!([]));
     assert_eq!(current["shutdown"]["phase"], "none");
-    assert_eq!(current["shutdown"]["monitoredSessionIds"], json!([]));
+    assert_eq!(current["shutdown"]["monitoredChatIds"], json!([]));
     assert_eq!(
         get_over_tcp(restarted.addr, &creation_path).await.status,
         404

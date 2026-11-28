@@ -2,10 +2,9 @@
 use super::*;
 
 async fn action(s: &Scenario, name: &str, extra: Value, status: u16) -> Value {
-    let mut body = json!({"sessionId":"failure-manager"});
-    if name != "collect" { body["nodeId"] = json!("create"); }
-    body.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
-    request(s, &format!("/api/workflow/manager/{name}"), body, status).await
+    let mut body = extra;
+    if name != "collect" && body.get("nodeId").is_none() { body["nodeId"] = json!("create"); }
+    s.agent_body("failure-manager", &format!("/api/workflow/manager/{name}"), body, status).await
 }
 async fn reports(s: &Scenario, run: &Value, count: usize) -> Value {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);

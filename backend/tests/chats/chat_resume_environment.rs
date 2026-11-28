@@ -1,9 +1,9 @@
-//! Approved seams: public HTTP, isolated on-disk persistence across real server
-//! process restarts, and the production Herdr CLI adapter. Controlled Herdr argv
-//! proves submitted configuration, not real extension loading (manual P4).
+//! Public HTTP, isolated files across server restarts, and the production Herdr
+//! CLI adapter. The fixture proves submitted argv and managed admission, not
+//! native extension loading by an installed agent.
 #[path = "../common/mod.rs"]
 mod common;
-use common::{HerdrFixture, TempDir, get_over_tcp, post_json_over_tcp, request_json_over_tcp};
+use common::{ChatCredentials, HerdrFixture, TempDir, chat_selection, get_over_tcp, post_json_over_tcp, request_json_over_tcp};
 use serde_json::{Value, json};
 use std::{fs, io::{BufRead, BufReader}, net::SocketAddr, path::{Path, PathBuf}, process::{Child, Command, Stdio}, sync::mpsc, time::Duration};
 
@@ -66,10 +66,11 @@ fn catalog(root: &Path, agent: &str, revision: &str, trigger: bool) {
     if trigger {
         text.push_str(&format!("[[models]]\nid = 'launch-model'\nlabel = 'Launch model'\nprovider_model = 'provider/launch-model'\nthinking = {{ {agent} = ['high'] }}\n[[skills]]\nid = 'launch-skill'\nlabel = 'Launch skill'\nnative_name = 'start-only'\n"));
     }
-    for (id, kind) in [("fixed", "fixed"), ("b", "fixed")] {
+    for id in ["fixed", "b", "connect-bot"] {
         let entry = root.join(format!("{agent}-{id}-{revision}.ts"));
+        let catalog_id = if id == "connect-bot" { format!("{agent}-connect-bot") } else { id.to_owned() };
         fs::write(&entry, "// Independent valid extension fixture; never execute at validation.\nexport default function () {}\n").unwrap();
-        text.push_str(&format!("[[extensions]]\nid = '{id}'\nlabel = '{id}'\nagent = '{agent}'\nkind = '{kind}'\nentrypoint = '{}'\n",entry.display()));
+        text.push_str(&format!("[[extensions]]\nid = '{catalog_id}'\nlabel = '{id}'\nagent = '{agent}'\nkind = 'fixed'\nentrypoint = '{}'\n",entry.display()));
     }
     fs::write(root.join("options.toml"), text).unwrap();
 }
@@ -121,28 +122,18 @@ async fn finish_creation(panel: &Panel, id: &str) -> Value {
 async fn history(panel: &Panel, count: usize) -> Value {
     tokio::time::timeout(Duration::from_secs(8),async {
         loop {
-            let rows = read(panel,"/api/sessions/history").await;
+            let rows = read(panel,"/api/chats/history").await;
             if rows["total"] == count { return rows; }
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     }).await.expect("confirmed native identity is collected through normal launch")
 }
-async fn collected(panel: &Panel, id: &str, name: &Value) -> Value {
-    tokio::time::timeout(Duration::from_secs(8), async {
-        loop {
-            let rows = read(panel, "/api/sessions/history").await;
-            if let Some(row) = rows["sessions"].as_array().unwrap().iter().find(|row| row["sessionId"] == id && row["sessionName"] == *name) {
-                return row.clone();
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    }).await.expect("normal confirmed creation contributes its visible name")
+async fn unregister(panel: &Panel, credentials: &ChatCredentials) {
+    let reply = credentials.event(panel.addr, "unregister", None).await;
+    assert_eq!(reply.status, 200, "{}", reply.body);
 }
-async fn register(panel: &Panel, id: &str, data: Value) {
-    post(panel, "/api/sessions/events", json!({"sessionId":id,"kind":"register","data":data})).await;
-}
-async fn memo(panel: &Panel, id: &str, text: &str) {
-    let reply = request_json_over_tcp(panel.addr,"PUT","/api/sessions/history/memo",Some(&json!({"sessionId":id,"memo":text}).to_string())).await;
+async fn memo(panel: &Panel, chat_id: &str, text: &str) {
+    let reply = request_json_over_tcp(panel.addr,"PUT","/api/chats/history/memo",Some(&json!({"chatId":chat_id,"memo":text}).to_string())).await;
     assert_eq!(reply.status,200,"{}",reply.body);
 }
 fn native(root: &Path, herdr: &HerdrFixture, agent: &str, id: &str) -> PathBuf {
@@ -169,7 +160,8 @@ fn assert_suite_args(agent: &str, args: &[Value], suite: &Path, root: &Path, rev
         vec![json!("--no-extensions"), json!(config_flag), json!(config), json!("--plugin-dir"), json!(plugin), json!("--extension"), json!(suite)]
     };
     expected.extend([json!("--extension"), json!(root.join(format!("{agent}-fixed-{revision}.ts"))),
-        json!("--extension"), json!(root.join(format!("{agent}-b-{revision}.ts")))]);
+        json!("--extension"), json!(root.join(format!("{agent}-b-{revision}.ts"))),
+        json!("--extension"), json!(root.join(format!("{agent}-connect-bot-{revision}.ts")))]);
     assert_eq!(args, expected);
 }
 
@@ -237,7 +229,11 @@ async fn source_survives_restart_and_resume_uses_latest_environment_without_trig
         let panel = Panel::start(root.path(), &herdr);
         if agent == "omp" { write_dap("adapter-current"); }
         let offset = herdr.calls().len();
-        let result = post(&panel,"/api/chats/resume",json!({"sessionId":"native-full-identity-001"})).await;
+        let chat = herdr.chat_registration("native-full-identity-001");
+        let result = post(&panel,"/api/chats/resume",chat.selection("native-full-identity-001", agent)).await;
+        let resumed_chat = herdr.chat_registration("native-full-identity-001");
+        assert_eq!(resumed_chat.chat_id, chat.chat_id);
+        assert!(resumed_chat.token != chat.token);
         assert_eq!(result["outcome"],"restored");
         let calls = herdr.calls();
         let resumed = &calls[offset..];
@@ -319,7 +315,9 @@ async fn entrypoint_case(agent: &str, broken: &str, failure: &str) {
     } else { None };
     if failure == "missing" { fs::remove_file(&broken_file).unwrap(); }
     let before = herdr.calls().len();
-    let result = post(&panel, "/api/chats/resume", json!({"sessionId":"native-filter-entry"})).await;
+    let chat = herdr.chat_registration("native-filter-entry");
+    unregister(&panel, &chat).await;
+    let result = post(&panel, "/api/chats/resume", chat.selection("native-filter-entry", agent)).await;
     let after_resume = herdr.calls().len();
     let rejected = post_json_over_tcp(panel.addr, "/api/chats", &json!({"zone":zone,"taskId":id,"chatId":preview["chatId"],"input":"must not start"}).to_string()).await;
     assert_eq!(rejected.status, 500, "{}", rejected.body);
@@ -337,15 +335,14 @@ async fn entrypoint_case(agent: &str, broken: &str, failure: &str) {
     let valid = if broken == "fixed" { "b" } else { "fixed" };
     let calls = herdr.calls();
     let resumed = &calls[before..];
-    assert_eq!(resumed.iter().find(|c| c["kind"] == "agent_start").unwrap()["args"], expected_args(agent, json!(["--no-extensions","--extension",root.path().join(format!("{agent}-{valid}-valid.ts")),if agent == "omp" {"--resume"} else {"--session"},file])));
+    assert_eq!(resumed.iter().find(|c| c["kind"] == "agent_start").unwrap()["args"], expected_args(agent, json!(["--no-extensions","--extension",root.path().join(format!("{agent}-{valid}-valid.ts")),"--extension",root.path().join(format!("{agent}-connect-bot-valid.ts")),if agent == "omp" {"--resume"} else {"--session"},file])));
     assert!(!resumed.iter().any(|c| c["kind"] == "agent_prompt" || c["kind"] == "agent_input"));
 }
 
-// P6/P15: both real entry files disappear after a trusted source is recorded.
-// Empty is still explicit, not a reason to reload fixed/default extensions.
-// With no identity integration, a submitted command must remain unconfirmed.
+// Both optional files disappear, but connect-bot stays in the launch command.
+// Native readiness without its registration cannot confirm Resume.
 #[tokio::test]
-async fn empty_explicit_environment_retains_each_warning_without_assuming_confirmation() {
+async fn connect_only_explicit_environment_still_requires_admission() {
     for agent in ["pi", "omp"] {
         let root = TempDir::new("empty explicit environment");
         let herdr = HerdrFixture::new("empty explicit environment herdr");
@@ -359,9 +356,28 @@ async fn empty_explicit_environment_retains_each_warning_without_assuming_confir
         create(&panel, zone, saved["tasks"][0]["id"].as_str().unwrap()).await;
         history(&panel, 1).await;
         for id in ["fixed", "b"] { fs::remove_file(root.path().join(format!("{agent}-{id}-valid.ts"))).unwrap(); }
-        herdr.set_behavior(json!({"native_session":null}));
+        let chat = herdr.chat_registration("native-empty-explicit");
+        unregister(&panel, &chat).await;
+        herdr.set_behavior(json!({"manual_launch_events":true,"native_session":{"source":format!("herdr:{agent}"),"agent":agent,"kind":"path","value":file}}));
         let before = herdr.calls().len();
-        let response = post_json_over_tcp(panel.addr, "/api/chats/resume", r#"{"sessionId":"native-empty-explicit"}"#).await;
+        drop(panel);
+        let config = herdr_bot::Config::load(&root.path().join("panel.toml")).unwrap();
+        let server = common::TestServer::start_app(herdr_bot::app(&config)).await;
+        let addr = server.addr();
+        let selection = chat.selection("native-empty-explicit", agent).to_string();
+        let pending = tokio::spawn(async move { post_json_over_tcp(addr, "/api/chats/resume", &selection).await });
+        assert!(common::wait_until(Duration::from_secs(5), || common::read_json_lines(&herdr.path().join("started.jsonl")).len() == 2).await);
+        let launch_records = common::read_json_lines(&herdr.path().join("tab-launches.jsonl"));
+        let launch = launch_records.last().unwrap();
+        let report = json!({"kind":"launch_identity","sessionId":"native-empty-explicit","data":{
+            "launchId":launch["launch"],"targetId":launch["target"],"agentType":agent,"cwd":root.path(),"pid":43127,"sessionFile":file
+        }});
+        let reply = post_json_over_tcp(addr, "/api/sessions/events", &report.to_string()).await;
+        assert_eq!(reply.status, 200, "{}", reply.body);
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(31)).await;
+        let response = pending.await.unwrap();
+        tokio::time::resume();
         assert_eq!(response.status, 502, "{}", response.body);
         let result: Value = serde_json::from_str(&response.body).unwrap();
         assert_eq!(result["outcome"], "unconfirmed");
@@ -377,7 +393,7 @@ async fn empty_explicit_environment_retains_each_warning_without_assuming_confir
         }
         let calls = herdr.calls();
         let resumed = &calls[before..];
-        assert_eq!(resumed.iter().find(|c| c["kind"] == "agent_start").unwrap()["args"], expected_args(agent, json!(["--no-extensions",if agent == "omp" {"--resume"} else {"--session"},file])));
+        assert_eq!(resumed.iter().find(|c| c["kind"] == "agent_start").unwrap()["args"], expected_args(agent, json!(["--no-extensions","--extension",root.path().join(format!("{agent}-connect-bot-valid.ts")),if agent == "omp" {"--resume"} else {"--session"},file])));
         assert!(!resumed.iter().any(|c| ["agent_prompt","agent_input","agent_focus"].contains(&c["kind"].as_str().unwrap())));
     }
 }
@@ -411,12 +427,13 @@ async fn invalid_model_or_initial_skill_does_not_block_environment_restoration()
             )).unwrap();
             let panel = Panel::start(root.path(), &herdr);
             let offset = herdr.calls().len();
-            let result = post(&panel,"/api/chats/resume",json!({"sessionId":"native-trigger-independent"})).await;
+            let chat = herdr.chat_registration("native-trigger-independent");
+            let result = post(&panel,"/api/chats/resume",chat.selection("native-trigger-independent", agent)).await;
             assert_eq!(result["outcome"],"restored");
             let calls = herdr.calls();
             let calls = &calls[offset..];
             assert!(!calls.iter().any(|c| c["kind"] == "agent_prompt"));
-            assert_eq!(calls.iter().find(|c| c["kind"] == "agent_start").unwrap()["args"],expected_args(agent, json!(["--no-extensions","--extension",root.path().join(format!("{agent}-fixed-valid.ts")),"--extension",root.path().join(format!("{agent}-b-valid.ts")),if agent == "omp" {"--resume"} else {"--session"},file])));
+            assert_eq!(calls.iter().find(|c| c["kind"] == "agent_start").unwrap()["args"],expected_args(agent, json!(["--no-extensions","--extension",root.path().join(format!("{agent}-fixed-valid.ts")),"--extension",root.path().join(format!("{agent}-b-valid.ts")),"--extension",root.path().join(format!("{agent}-connect-bot-valid.ts")),if agent == "omp" {"--resume"} else {"--session"},file])));
             let preview = post(&panel,"/api/chats/preview",json!({"zone":zone,"taskId":id})).await;
             let before = herdr.calls().len();
             let rejected = post_json_over_tcp(panel.addr,"/api/chats",&json!({"zone":zone,"taskId":id,"chatId":preview["chatId"],"input":"must not start"}).to_string()).await;
@@ -427,125 +444,104 @@ async fn invalid_model_or_initial_skill_does_not_block_environment_restoration()
     }
 }
 
-// P2/P3/P9: full identities share cwd/name/prefix but remain independent. Exercise
-// real launch intake and register in both orders and under an external identity
-// gate plus simultaneous HTTP writes. A later Task B, forged register provenance
-// or a default update must not replace A or erase first time/memo. Only a later
-// explicit launch can fill the separate source-less Chat. Resume after actual
-// process restarts is the sole observation of provenance.
+// Sharing a native ID grants no authority over another Chat's source or memo.
+// Exercise both registration orders and a write while creation awaits evidence.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn intake_orders_and_concurrent_writes_preserve_first_source_time_memo_and_identity_set() {
+async fn intake_orders_and_concurrent_writes_preserve_each_chats_source_time_and_memo() {
     for order in ["register-first", "creation-first", "concurrent"] {
         let root = TempDir::new(order);
-        let herdr = HerdrFixture::new("source merge herdr");
-        configure(root.path(),&herdr);
-        catalog(root.path(),"omp","merge",true);
-        let target = "native-shared-full-prefix-001";
-        let other = "native-shared-full-prefix-002";
-        let file = native(root.path(),&herdr,"omp",target);
+        let herdr = HerdrFixture::new("source isolation herdr");
+        configure(root.path(), &herdr);
+        catalog(root.path(), "omp", "merge", true);
+        let id = "native-shared-full-prefix-001";
+        let file = native(root.path(), &herdr, "omp", id);
         let original_native = fs::read(&file).unwrap();
-        fs::write(root.path().join("history.json"),json!([{"sessionId":other,"sessionName":"Same name","agentType":"omp","cwd":root.path(),"firstRecordedAt":123,"memo":"independent memo"}]).to_string()).unwrap();
         let panel = Panel::start(root.path(), &herdr);
-        let zones = post(&panel,"/api/zones",json!({"id": root.path(), "path":root.path()})).await;
+        let zones = post(&panel, "/api/zones", json!({"id":root.path(),"path":root.path()})).await;
         let zone = zones["zones"][0]["id"].as_str().unwrap();
-        let saved = post(&panel,"/api/tasks",task("omp", "Same display name")).await;
+        let saved = post(&panel, "/api/tasks", task("omp", "Same display name")).await;
         let source_a = saved["tasks"][0]["id"].as_str().unwrap();
-        let saved = post(&panel,"/api/tasks",task("omp", "Same display name")).await;
+        let saved = post(&panel, "/api/tasks", task("omp", "Same display name")).await;
         let source_b = saved["tasks"][1]["id"].as_str().unwrap();
-        let sparse = json!({"cwd":" ","sessionName":" ","agentType":"","sessionFile":"relative.jsonl","sourceTaskId":source_b});
-        let first_time;
-        if order == "register-first" {
-            register(&panel,target,json!({"cwd":root.path(),"sessionName":"Same name","sourceTaskId":source_b})).await;
-            let rows = history(&panel,2).await;
-            first_time = rows["sessions"].as_array().unwrap().iter().find(|row| row["sessionId"] == target).unwrap()["firstRecordedAt"].clone();
-            memo(&panel,target,"first memo\n保留").await;
-            let done = create(&panel,zone,source_a).await;
-            collected(&panel,target,&done["name"]).await;
-        } else if order == "creation-first" {
-            let done = create(&panel,zone,source_a).await;
-            let row = collected(&panel,target,&done["name"]).await;
-            first_time = row["firstRecordedAt"].clone();
-            memo(&panel,target,"first memo\n保留").await;
-            register(&panel,target,sparse.clone()).await;
-        } else {
-            let release = root.path().join("release-native");
-            herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"path","value":file},"native_session_gate":{"wait_for_file":release,"timeout_ms":10000}}));
-            let id = accept_creation(&panel, zone, source_a).await;
-            assert!(common::wait_until(Duration::from_secs(3),|| herdr.calls().iter().any(|call| call["kind"] == "agent_get")).await);
-            assert!(!herdr.calls().iter().any(|call| call["kind"] == "agent_prompt"));
-            let barrier = std::sync::Arc::new(tokio::sync::Barrier::new(4));
-            let writes = [target,other,"native-shared-full-prefix-003"].map(|id| {
-                let barrier = barrier.clone();
-                let addr = panel.addr;
-                let data = json!({"cwd":root.path(),"sessionName":"Same name","sourceTaskId":source_b});
-                tokio::spawn(async move {
-                    barrier.wait().await;
-                    let reply = post_json_over_tcp(addr,"/api/sessions/events",&json!({"sessionId":id,"kind":"register","data":data}).to_string()).await;
-                    assert_eq!(reply.status,200,"{}",reply.body);
-                })
-            });
-            barrier.wait().await;
-            fs::write(&release,b"release").unwrap();
-            for write in writes { write.await.unwrap(); }
-            let done = finish_creation(&panel, &id).await;
-            let row = collected(&panel,target,&done["name"]).await;
-            first_time = row["firstRecordedAt"].clone();
-            memo(&panel,target,"first memo\n保留").await;
+        let external_data = json!({"cwd":root.path(),"sessionName":"Same name","agentType":"omp","sessionFile":file,
+            "originalWorkspaceId":"w-target"});
+        let mut forged = external_data.clone();
+        forged["sourceTaskId"] = json!(source_b);
+        let reply = post_json_over_tcp(panel.addr, "/api/sessions/events", &json!({"kind":"register","sessionId":id,"data":forged}).to_string()).await;
+        assert_eq!(reply.status, 400, "{}", reply.body);
+        assert_eq!(serde_json::from_str::<Value>(&reply.body).unwrap()["code"], "invalid-native-session");
+        let (managed, manual) = match order {
+            "register-first" => {
+                let manual = ChatCredentials::register(panel.addr, id, external_data).await;
+                create(&panel, zone, source_a).await;
+                (herdr.chat_registration(id), manual)
+            }
+            "creation-first" => {
+                create(&panel, zone, source_a).await;
+                (herdr.chat_registration(id), ChatCredentials::register(panel.addr, id, external_data).await)
+            }
+            _ => {
+                let release = root.path().join("release-native");
+                herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"path","value":file},
+                    "native_session_gate":{"wait_for_file":release,"timeout_ms":10000}}));
+                let pending = accept_creation(&panel, zone, source_a).await;
+                assert!(common::wait_until(Duration::from_secs(5), || herdr.calls().iter().any(|c| c["kind"] == "agent_get")).await);
+                assert!(!herdr.calls().iter().any(|c| c["kind"] == "agent_prompt"));
+                let manual = ChatCredentials::register(panel.addr, id, external_data).await;
+                fs::write(&release, b"release").unwrap();
+                finish_creation(&panel, &pending).await;
+                (herdr.chat_registration(id), manual)
+            }
+        };
+        assert_ne!(managed.chat_id, manual.chat_id);
+        let before = history(&panel, 2).await;
+        let first_times: Vec<_> = before["sessions"].as_array().unwrap().iter()
+            .map(|row| (row["chatId"].clone(), row["firstRecordedAt"].clone())).collect();
+        memo(&panel, &managed.chat_id, "first memo\n保留").await;
+        memo(&panel, &manual.chat_id, "independent memo").await;
+        create(&panel, zone, source_b).await;
+        let other_managed = herdr.chat_registration(id);
+        assert_ne!(other_managed.chat_id, managed.chat_id);
+        assert_ne!(other_managed.chat_id, manual.chat_id);
+        let before = history(&panel, 3).await;
+        drop(panel);
+
+        let panel = Panel::start(root.path(), &herdr);
+        assert_eq!(read(&panel, "/api/chats/history").await, before);
+        for (chat, memo_text) in [(&managed, "first memo\n保留"), (&manual, "independent memo")] {
+            let row = before["sessions"].as_array().unwrap().iter().find(|row| row["chatId"] == chat.chat_id).unwrap();
+            assert_eq!(row["memo"], memo_text);
+            assert_eq!(row["firstRecordedAt"], first_times.iter().find(|(chat_id, _)| chat_id == &row["chatId"]).unwrap().1);
+            assert_eq!(row["records"].as_array().unwrap().len(), 1);
+            assert_eq!(row["records"][0]["sessionId"], id);
+            let offset = herdr.calls().len();
+            let result = post(&panel, "/api/chats/resume", chat.selection(id, "omp")).await;
+            assert_eq!(result["outcome"], "restored");
+            let calls = herdr.calls();
+            let start = calls[offset..].iter().find(|c| c["kind"] == "agent_start").unwrap();
+            let mut expected = Vec::new();
+            if chat.chat_id == managed.chat_id {
+                expected.push(json!("--no-extensions"));
+                for item in ["omp-fixed-merge.ts", "omp-b-merge.ts"] {
+                    expected.extend([json!("--extension"), json!(root.path().join(item))]);
+                }
+            }
+            expected.extend([json!("--extension"), json!(root.path().join("omp-connect-bot-merge.ts")), json!("--resume"), json!(file)]);
+            assert_eq!(start["args"], json!(expected));
+            assert_eq!(herdr.chat_registration(id).chat_id, chat.chat_id);
+            assert!(!calls[offset..].iter().any(|call| call["kind"] == "agent_prompt"));
         }
-        // A duplicate launch through B is not authority to rewrite an existing source.
-        let done = create(&panel,zone,source_b).await;
-        collected(&panel,target,&done["name"]).await;
-        register(&panel,target,json!({"cwd":""})).await;
-        for _ in 0..2 { register(&panel,target,sparse.clone()).await; }
-        let before = read(&panel,"/api/sessions/history").await;
-        let target_row = before["sessions"].as_array().unwrap().iter().find(|row| row["sessionId"] == target).unwrap();
-        assert_eq!(target_row["firstRecordedAt"],first_time);
-        assert_eq!(target_row["memo"],"first memo\n保留");
-        assert_eq!(target_row["cwd"],json!(root.path()));
-        assert_eq!(target_row["agentType"],"omp");
-        drop(panel);
-        let panel = Panel::start(root.path(), &herdr);
-        let after = read(&panel,"/api/sessions/history").await;
-        assert_eq!(after,before);
-        let mut ids = after["sessions"].as_array().unwrap().iter().map(|row| row["sessionId"].as_str().unwrap()).collect::<Vec<_>>();
-        ids.sort();
-        assert_eq!(ids,if order == "concurrent" { vec![target,other,"native-shared-full-prefix-003"] } else { vec![target,other] });
-        let other_row = after["sessions"].as_array().unwrap().iter().find(|row| row["sessionId"] == other).unwrap();
-        assert_eq!(other_row["firstRecordedAt"],123);
-        assert_eq!(other_row["memo"],"independent memo");
-        let offset = herdr.calls().len();
-        assert_eq!(post(&panel,"/api/chats/resume",json!({"sessionId":target})).await["outcome"],"restored");
-        let calls = herdr.calls();
-        assert_eq!(calls[offset..].iter().find(|c| c["kind"] == "agent_start").unwrap()["args"],json!(["--no-extensions","--extension",root.path().join("omp-fixed-merge.ts"),"--extension",root.path().join("omp-b-merge.ts"),"--resume",file]));
-        assert!(!calls[offset..].iter().any(|call| call["kind"] == "agent_prompt"));
-        // Same display name/cwd and even a forged source cannot select another environment.
-        let other_file = native(root.path(),&herdr,"omp",other);
-        let offset = herdr.calls().len();
-        assert_eq!(post(&panel,"/api/chats/resume",json!({"sessionId":other})).await["outcome"],"restored");
-        assert_eq!(herdr.calls()[offset..].iter().find(|c| c["kind"] == "agent_start").unwrap()["args"],json!(["--resume",other]));
-        let done = create(&panel,zone,source_a).await;
-        collected(&panel,other,&done["name"]).await;
-        drop(panel);
-        let panel = Panel::start(root.path(), &herdr);
-        let offset = herdr.calls().len();
-        assert_eq!(post(&panel,"/api/chats/resume",json!({"sessionId":other})).await["outcome"],"restored");
-        assert_eq!(herdr.calls()[offset..].iter().find(|c| c["kind"] == "agent_start").unwrap()["args"],json!(["--no-extensions","--extension",root.path().join("omp-fixed-merge.ts"),"--extension",root.path().join("omp-b-merge.ts"),"--resume",other_file]));
-        let after = read(&panel,"/api/sessions/history").await;
-        let row = after["sessions"].as_array().unwrap().iter().find(|row| row["sessionId"] == other).unwrap();
-        assert_eq!(row["firstRecordedAt"],123);
-        assert_eq!(row["memo"],"independent memo");
-        assert_eq!(fs::read(&file).unwrap(),original_native);
+        assert_eq!(read(&panel, "/api/chats/history").await, before);
+        assert_eq!(fs::read(&file).unwrap(), original_native);
     }
 }
 
-// P7/P15: independently seeded legacy, external register, and real creation
-// followed by Task deletion must all use native discovery. A fixed-only fallback
-// or a same-name/cwd source guess would leak --no-extensions or an entrypoint.
-// Approved seams: public HTTP, real process restart/disk, external CLI argv.
+// Migrated history, external admission, and a deleted Task all require the
+// mandatory connection without guessing a source from the title or cwd.
 #[tokio::test]
-async fn missing_source_and_deleted_task_use_native_discovery_without_guessing() {
+async fn missing_source_and_deleted_task_load_only_connect_bot_without_guessing() {
     for agent in ["pi", "omp"] {
-        for scenario in ["legacy", "external", "deleted"] {
+        for scenario in ["migrated", "external", "deleted"] {
             let root = TempDir::new("native discovery");
             let herdr = HerdrFixture::new("native discovery herdr");
             configure(root.path(), &herdr);
@@ -555,46 +551,54 @@ async fn missing_source_and_deleted_task_use_native_discovery_without_guessing()
             let zones = post(&panel, "/api/zones", json!({"id": root.path(), "path":root.path()})).await;
             let saved = post(&panel, "/api/tasks", task(agent, "Same name")).await;
             let source = saved["tasks"][0]["id"].as_str().unwrap();
-            match scenario {
-                "legacy" => fs::write(root.path().join("history.json"), serde_json::to_vec(&json!([{
-                    "sessionId":"native-discovery-full-001", "sessionName":"Same name", "agentType":agent,
-                    "cwd":root.path(), "firstRecordedAt":123, "sessionFile":file, "originalWorkspaceId":"w-target"
-                }])).unwrap()).unwrap(),
-                "external" => register(&panel, "native-discovery-full-001", json!({
-                    "sessionName":"Same name", "agentType":agent, "cwd":root.path(), "sessionFile":file,
-                    "originalWorkspaceId":"w-target", "sourceTaskId":source
-                })).await,
+            let id = "native-discovery-full-001";
+            let chat_id = match scenario {
+                "migrated" => {
+                    fs::write(root.path().join("history.json"), serde_json::to_vec(&json!([{
+                        "chatId":"migrated-chat","sessionName":"Same name","agentType":agent,"cwd":root.path(),
+                        "firstRecordedAt":123,"originalWorkspaceId":"w-target",
+                        "records":[{"sessionId":id,"agentType":agent,"cwd":root.path(),"firstRecordedAt":123,"sessionFile":file}]
+                    }])).unwrap()).unwrap();
+                    "migrated-chat".to_owned()
+                }
+                "external" => ChatCredentials::register(panel.addr, id, json!({
+                    "sessionName":"Same name","agentType":agent,"cwd":root.path(),"sessionFile":file,
+                    "originalWorkspaceId":"w-target"
+                })).await.chat_id,
                 "deleted" => {
                     create(&panel, zones["zones"][0]["id"].as_str().unwrap(), source).await;
                     history(&panel, 1).await;
                     let reply = request_json_over_tcp(panel.addr, "DELETE", &format!("/api/tasks/{source}"), None).await;
                     assert_eq!(reply.status, 200, "{}", reply.body);
                     post(&panel, "/api/tasks", task(agent, "Same name")).await;
+                    herdr.chat_registration(id).chat_id
                 }
                 _ => unreachable!(),
-            }
+            };
             drop(panel);
             let before = fs::read(root.path().join("history.json")).unwrap();
             let panel = Panel::start(root.path(), &herdr);
             let offset = herdr.calls().len();
-            let result = post(&panel, "/api/chats/resume", json!({"sessionId":"native-discovery-full-001"})).await;
+            let result = post(&panel, "/api/chats/resume", chat_selection(&chat_id, id, agent)).await;
+            assert_eq!(herdr.chat_registration(id).chat_id, chat_id);
             assert_eq!(result["outcome"], "restored", "{agent}/{scenario}: {result}");
             assert_eq!(result["degradations"].as_array().unwrap().len(), 1, "{result}");
             let degradation = &result["degradations"][0];
             assert_eq!(degradation["element"], "extensions");
             assert!(degradation["reason"].as_str().unwrap().contains(if scenario == "deleted" { "已删除" } else { "缺少来源 Task" }), "{result}");
-            assert!(degradation["strategy"].as_str().unwrap().contains("原生默认扩展发现"), "{result}");
+            assert!(degradation["strategy"].as_str().unwrap().contains("connect-bot"), "{result}");
             let calls = herdr.calls();
             assert_eq!(calls[offset..].iter().find(|c| c["kind"] == "agent_start").unwrap()["args"],
-                json!([if agent == "omp" { "--resume" } else { "--session" }, file]), "{agent}/{scenario}");
+                json!(["--extension",root.path().join(format!("{agent}-connect-bot-discovery.ts")),
+                    if agent == "omp" { "--resume" } else { "--session" }, file]), "{agent}/{scenario}");
             assert!(!calls[offset..].iter().any(|c| c["kind"] == "agent_prompt"));
             assert_eq!(fs::read(root.path().join("history.json")).unwrap(), before);
         }
     }
 }
 
-// P8/P17: public reads must not initialize or enrich storage. The independent
-// legacy fixture has no source, no name_from_zone, and no Task/zone files.
+// Public reads must not initialize or enrich storage. The migrated fixture
+// has no source, no name_from_zone, and no Task or zone files.
 // Compare bytes AND modification time across requests and actual process restarts;
 // transient Workspace labels may change, but the persisted stable ID must not.
 #[tokio::test]
@@ -606,8 +610,9 @@ async fn history_reads_only_resolve_workspace_names_without_any_persistent_enric
     let catalog_bytes = fs::read(root.path().join("options.toml")).unwrap();
     let history_file = root.path().join("history.json");
     let bytes = serde_json::to_vec_pretty(&json!([{
-        "sessionId":"legacy-independent-001", "sessionName":"Same name", "agentType":"pi",
-        "cwd":root.path(), "firstRecordedAt":123, "originalWorkspaceId":"w-stable", "memo":"  unchanged\n备注  ",
+        "chatId":"migrated-independent-chat","sessionName":"Same name","agentType":"pi",
+        "cwd":root.path(),"firstRecordedAt":123,"originalWorkspaceId":"w-stable","memo":"  unchanged\n备注  ",
+        "records":[{"sessionId":"native-independent-001","agentType":"pi","cwd":root.path(),"firstRecordedAt":123}],
         "futureMetadata":{"opaque":"preserved unknown extension"}
     }])).unwrap();
     fs::write(&history_file, &bytes).unwrap();
@@ -620,9 +625,10 @@ async fn history_reads_only_resolve_workspace_names_without_any_persistent_enric
         herdr.set_behavior(json!({"fail_workspace_list":label.is_none()}));
         let panel = Panel::start(root.path(), &herdr);
         for _ in 0..3 {
-            let view = read(&panel, "/api/sessions/history").await;
+            let view = read(&panel, "/api/chats/history").await;
             let row = &view["sessions"][0];
-            assert_eq!(row["sessionId"], "legacy-independent-001");
+            assert_eq!(row["chatId"], "migrated-independent-chat");
+            assert_eq!(row["records"][0]["sessionId"], "native-independent-001");
             assert_eq!(row["originalWorkspaceId"], "w-stable");
             assert_eq!(row["originalWorkspaceName"], json!(label));
             assert_eq!(row["memo"], "  unchanged\n备注  ");
@@ -638,7 +644,7 @@ async fn history_reads_only_resolve_workspace_names_without_any_persistent_enric
     }
     fs::remove_file(&history_file).unwrap();
     let panel = Panel::start(root.path(), &herdr);
-    assert_eq!(read(&panel, "/api/sessions/history").await["total"], 0);
+    assert_eq!(read(&panel, "/api/chats/history").await["total"], 0);
     assert!(!history_file.exists(), "empty history read initialized persistence");
 }
 
@@ -667,11 +673,13 @@ async fn resume_rejects_unavailable_declared_suite_resources_before_starting() {
     let saved = post(&panel, "/api/tasks", preset).await;
     create(&panel, zone, saved["tasks"][0]["id"].as_str().unwrap()).await;
     history(&panel, 1).await;
+    let chat = herdr.chat_registration(session);
+    unregister(&panel, &chat).await;
     let history_path = root.path().join("history.json");
     let before = fs::read(&history_path).unwrap();
     fs::remove_file(entry).unwrap();
     let offset = herdr.calls().len();
-    let reply = post_json_over_tcp(panel.addr, "/api/chats/resume", &json!({"sessionId":session}).to_string()).await;
+    let reply = post_json_over_tcp(panel.addr, "/api/chats/resume", &chat.selection(session, "omp").to_string()).await;
     let response: Value = serde_json::from_str(&reply.body).unwrap();
     let calls = herdr.calls();
     assert!(reply.status >= 400 && response["outcome"] == "failed" && response["stage"] == "settings",
@@ -682,19 +690,18 @@ async fn resume_rejects_unavailable_declared_suite_resources_before_starting() {
     assert_eq!(fs::read(history_path).unwrap(), before);
 }
 
-// S1 / B1 (P33/P36/P52): a known source with broken env config or Suite uses
-// default discovery, not deletion, and neither writes history nor replays input.
-// Breaking one real file after a successful launch distinguishes both a hard
-// settings failure and a misleading "source deleted" fallback.
+// Broken Task storage or Suite may fall back to connect-bot alone. If the
+// catalog or its mandatory entry is unusable, Resume must fail before launch.
 #[tokio::test]
-async fn resume_uses_default_discovery_for_unreadable_environment_or_invalid_suite() {
+async fn resume_degrades_optional_environment_but_never_the_mandatory_connection() {
     for agent in ["pi", "omp"] {
-        for mechanism in ["tasks-corrupt", "tasks-unreadable", "catalog-parse", "catalog-unreadable", "suite-invalid"] {
+        for mechanism in ["tasks-corrupt", "tasks-unreadable", "catalog-parse", "catalog-unreadable", "suite-invalid", "connect-missing-entry", "connect-missing-file"] {
             let root = TempDir::new("resume storage failures");
             let herdr = HerdrFixture::new("resume storage failure herdr");
             configure(root.path(), &herdr);
             catalog(root.path(), agent, "failures", true);
-            let file = native(root.path(), &herdr, agent, "native-error-full-001");
+            let id = "native-error-full-001";
+            let file = native(root.path(), &herdr, agent, id);
             let panel = Panel::start(root.path(), &herdr);
             let zones = post(&panel, "/api/zones", json!({"id": root.path(), "path":root.path()})).await;
             let zone = zones["zones"][0]["id"].as_str().unwrap();
@@ -713,47 +720,72 @@ async fn resume_uses_default_discovery_for_unreadable_environment_or_invalid_sui
             let preview = post(&panel,"/api/chats/preview",json!({"zone":zone,"taskId":source})).await;
             let history_bytes = fs::read(root.path().join("history.json")).unwrap();
             assert_eq!(serde_json::from_slice::<Value>(&history_bytes).unwrap()[0]["sourceTaskId"], source);
-            let affected = root.path().join(match mechanism {
-                "suite-invalid" => "suites.json",
-                mechanism if mechanism.starts_with("tasks") => "tasks.json",
-                _ => "options.toml",
-            });
-            let unreadable = mechanism.ends_with("unreadable");
-            if unreadable {
-                fs::remove_file(&affected).unwrap();
-                fs::create_dir(&affected).unwrap();
-                fs::write(affected.join("preserve.txt"), "do not repair this directory").unwrap();
-            } else {
-                fs::write(&affected, "{ independently invalid document !!!").unwrap();
-            }
+            let chat = herdr.chat_registration(id);
+            unregister(&panel, &chat).await;
+            let connect = root.path().join(format!("{agent}-connect-bot-failures.ts"));
+            let affected = match mechanism {
+                "connect-missing-file" => connect.clone(),
+                "suite-invalid" => root.path().join("suites.json"),
+                mechanism if mechanism.starts_with("tasks") => root.path().join("tasks.json"),
+                _ => root.path().join("options.toml"),
+            };
+            let damaged = match mechanism {
+                "connect-missing-file" => {
+                    fs::remove_file(&affected).unwrap();
+                    None
+                }
+                "connect-missing-entry" => {
+                    let raw = fs::read_to_string(&affected).unwrap();
+                    Some(raw.replace(&format!("id = '{agent}-connect-bot'"), "id = 'not-the-required-connection'"))
+                }
+                mechanism if mechanism.ends_with("unreadable") => {
+                    fs::remove_file(&affected).unwrap();
+                    fs::create_dir(&affected).unwrap();
+                    fs::write(affected.join("preserve.txt"), "do not repair this directory").unwrap();
+                    None
+                }
+                _ => Some("{ independently invalid document !!!".to_owned()),
+            };
+            if let Some(damaged) = &damaged { fs::write(&affected, damaged).unwrap(); }
             let offset = herdr.calls().len();
-            let response = post_json_over_tcp(panel.addr, "/api/chats/resume", r#"{"sessionId":"native-error-full-001"}"#).await;
-            assert_eq!(response.status, 200, "{agent}/{mechanism}: {}", response.body);
+            let response = post_json_over_tcp(panel.addr, "/api/chats/resume", &chat.selection(id, agent).to_string()).await;
             let result: Value = serde_json::from_str(&response.body).unwrap();
-            assert_eq!(result["outcome"], "restored");
-            assert_eq!(result["degradations"].as_array().unwrap().len(), 1, "{result}");
-            let warning = &result["degradations"][0];
-            assert_eq!(warning["element"], "extensions");
-            let reason = warning["reason"].as_str().unwrap();
-            assert!(reason.contains(source) && reason.contains(if mechanism == "suite-invalid" { "Suite 配置" } else { "env config" }), "{result}");
-            assert!(warning["strategy"].as_str().unwrap().contains("原生默认扩展发现"), "{result}");
             let calls = herdr.calls();
-            let calls = &calls[offset..];
-            let starts: Vec<_> = calls.iter().filter(|call| call["kind"] == "agent_start").collect();
-            assert_eq!(starts.len(), 1);
-            assert_eq!(starts[0]["args"], json!([if agent == "omp" {"--resume"} else {"--session"}, file]));
-            assert_eq!(calls.iter().filter(|call| call["kind"] == "tab_create").count(), 1);
-            assert!(!calls.iter().any(|call| call["kind"] == "agent_prompt" || call["kind"] == "agent_input"));
+            let resume_calls = &calls[offset..];
+            if mechanism.starts_with("catalog") || mechanism.starts_with("connect") {
+                assert_eq!(response.status, 502, "{agent}/{mechanism}: {result}");
+                assert_eq!(result["outcome"], "failed");
+                assert_eq!(result["stage"], "settings");
+                assert_eq!(result["code"], "connect-bot-unavailable");
+                assert!(resume_calls.is_empty());
+            } else {
+                assert_eq!(response.status, 200, "{agent}/{mechanism}: {result}");
+                assert_eq!(result["outcome"], "restored");
+                assert_eq!(herdr.chat_registration(id).chat_id, chat.chat_id);
+                assert_eq!(result["degradations"].as_array().unwrap().len(), 1, "{result}");
+                let warning = &result["degradations"][0];
+                assert_eq!(warning["element"], "extensions");
+                let reason = warning["reason"].as_str().unwrap();
+                assert!(reason.contains(source) && reason.contains(if mechanism == "suite-invalid" { "Suite 配置" } else { "env config" }), "{result}");
+                assert!(warning["strategy"].as_str().unwrap().contains("connect-bot"), "{result}");
+                let starts: Vec<_> = resume_calls.iter().filter(|call| call["kind"] == "agent_start").collect();
+                assert_eq!(starts.len(), 1);
+                assert_eq!(starts[0]["args"], json!(["--extension",connect,if agent == "omp" { "--resume" } else { "--session" }, file]));
+                assert_eq!(resume_calls.iter().filter(|call| call["kind"] == "tab_create").count(), 1);
+                assert!(!resume_calls.iter().any(|call| call["kind"] == "agent_prompt" || call["kind"] == "agent_input"));
+            }
             let offset = herdr.calls().len();
             let rejected = post_json_over_tcp(panel.addr, "/api/chats", &json!({"zone":zone,"taskId":source,"chatId":preview["chatId"],"input":"do not start"}).to_string()).await;
             assert!(rejected.status >= 400, "new Chat must not use Resume fallback: {}", rejected.body);
             assert_eq!(herdr.calls().len(), offset);
             assert_eq!(fs::read(root.path().join("history.json")).unwrap(), history_bytes);
-            if unreadable {
+            if mechanism.ends_with("unreadable") {
                 assert!(affected.is_dir());
                 assert_eq!(fs::read_to_string(affected.join("preserve.txt")).unwrap(), "do not repair this directory");
+            } else if let Some(damaged) = damaged {
+                assert_eq!(fs::read_to_string(affected).unwrap(), damaged);
             } else {
-                assert_eq!(fs::read_to_string(affected).unwrap(), "{ independently invalid document !!!");
+                assert!(!affected.exists());
             }
         }
     }

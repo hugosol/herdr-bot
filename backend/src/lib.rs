@@ -4,9 +4,9 @@
 //! 以及会话事件 HTTP interface。页面与接口同源同端口，本机与局域网设备访问同一服务。
 //!
 //! 会话事件接口（见 [`sessions`]）的写入侧是 `POST /api/sessions/events`：扩展上报会话的
-//! register / heartbeat / state / unregister，服务端把它们写进**进程内**会话表；同一路径的读侧
-//! 长连接由浏览器订阅会话变化。写入只接受本机来源（TCP 对端为回环或本机网卡地址），其余得到
-//! `403 forbidden`；读侧对局域网全开、不引入 token。在线与否只由服务端按**两个窗口**判定
+//! register / heartbeat / state / session / unregister。登记和 token 只存在进程内；后续 agent 请求必须
+//! 来自本机并携带有效 Chat 凭据。浏览器通过同一路径的只读长连接订阅公开状态，不读取 token。
+//! 在线与否只由服务端按**两个窗口**判定
 //! （缺省在线有效期 10 秒、离线保留期 30 秒，见 [`sessions::SessionPolicy`]）：后台维护把超过在线
 //! 有效期的会话翻为离线、把超过两个窗口之和的登记清除，两者都作为可见变化推给浏览器；离线登记在
 //! 保留期内保留，显式 `unregister` 立即移除（维护节奏与启动位置见 [`sessions`]）。会话表与固定操作、
@@ -161,9 +161,28 @@ pub struct AppState {
     /// 每个已登记 zone 只有一条真实监听和一份节流状态；它只观察本地状态，不触发远端 fetch。
     pub zone_watch: Arc<watch::ZoneWatchManager>,
     script_service_url: Arc<OnceLock<String>>,
+    agent: Option<Arc<sessions::AgentAuth>>,
 }
 
 impl AppState {
+    fn for_agent(mut self, auth: sessions::AgentAuth) -> Self {
+        self.agent = Some(Arc::new(auth));
+        self
+    }
+
+    async fn authorize_agent(&self, chat_id: &str) -> Result<tokio::sync::MutexGuard<'_, ()>, sessions::SessionEventError> {
+        let auth = self.agent.as_ref().filter(|auth| auth.chat_id == chat_id)
+            .ok_or(sessions::SessionEventError::InvalidCredentials)?;
+        let membership = self.chief.membership.lock().await;
+        self.sessions.recheck(auth).await?;
+        Ok(membership)
+    }
+
+    fn caller(&self) -> &sessions::AgentAuth {
+        self.agent.as_deref().expect("agent-only caller")
+    }
+
+    fn caller_chat(&self) -> &str { &self.caller().chat_id }
     /// Attach the actual bound HTTP listener before serving workflow scripts.
     /// All router/state clones share one origin; a second attachment is rejected.
     pub fn attach_listener(&self, listener: &tokio::net::TcpListener) -> io::Result<()> {
@@ -258,6 +277,7 @@ pub fn app_with_state(
     let (start, stop) = config.operations.selected(config.herdr.backend);
     let state = AppState {
         script_service_url: Arc::new(OnceLock::new()),
+        agent: None,
         start_operation: ScriptOperation::new(start.script.clone(), start.working_directory.clone()),
         stop_operation: ScriptOperation::new(stop.script.clone(), stop.working_directory.clone()),
         execution: Arc::new(Mutex::new(())),
@@ -267,7 +287,7 @@ pub fn app_with_state(
         chief,
         delegations: Arc::new(chief_delegation::Delegations::new(config.sessions.history_file.with_extension("delegations.json"))),
         chief_reports: Arc::new(chief_reports::Reports::new(config.sessions.history_file.with_extension("chief-reports.jsonl"))),
-        launches: Arc::new(herdr::launch::Launches::new(sessions.clock())),
+        launches: Arc::new(herdr::launch::Launches::new(Arc::clone(&sessions))),
         sessions,
         shutdown,
         zones: Arc::new(zones::Zones::new(config.zones.registry_file.clone())),
@@ -320,8 +340,8 @@ pub fn app_with_state(
             get(controllers::sessions_controller::sse_observation).post(controllers::sessions_controller::post_session_event),
         )
         // 历史与备忘沿用浏览器局域网读写边界；不使用扩展上报的本机来源限制。
-        .route("/api/sessions/history", get(controllers::chats_controller::get_history))
-        .route("/api/sessions/history/memo", axum::routing::put(controllers::chats_controller::put_memo))
+        .route("/api/chats/history", get(controllers::chats_controller::get_history))
+        .route("/api/chats/history/memo", axum::routing::put(controllers::chats_controller::put_memo))
         // zone 登记列表：同一条路径读取与登记，取消登记是另一条明确命令。
         // 请求只携带服务器上的目录路径；执行目标仍只来自服务端配置。
         .route("/api/zones", get(controllers::zones_controller::list_zones).post(controllers::zones_controller::register_zone).put(controllers::zones_controller::rebind_zone).delete(controllers::zones_controller::unregister_zone))
@@ -387,6 +407,9 @@ pub fn app_with_state(
         // 之后由页面轮询同一次创建。请求只选择默认目标或按 zone 目录名匹配，不能指定任意名称。
         .route("/api/chief", get(controllers::chief_controller::get_current))
         .route("/api/chief/qualify", post(controllers::chief_controller::qualify))
+        .route("/api/chief/locate", post(controllers::chief_controller::locate))
+        .route("/api/agent/chief/reports/{id}", get(controllers::chief_reports_controller::agent_get))
+        .merge(controllers::chief_controller::definition_routes(state.clone()))
         .route("/api/chief/release", post(controllers::chief_controller::release))
         .route("/api/chief/delegations/preview", post(controllers::chief_delegation_controller::preview))
         .route("/api/chief/delegations", get(controllers::chief_delegation_controller::list).post(controllers::chief_delegation_controller::commit))

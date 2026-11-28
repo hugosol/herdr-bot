@@ -126,12 +126,52 @@ it('复盘没有历史目录时不使用 Task 的默认 zone', async () => {
     return jsonResponse(404, { code: 'unknown-endpoint', message: '未知请求' })
   })
 
-  render(<ChatCreationDialog initialTaskId={task.id} initialCwd={null} onClose={() => {}} />)
+  render(<ChatCreationDialog initialTaskId={task.id} retro={{ selector: { chatId: "retro-chat", sessionId: "retro-native", agentType: "omp" }, cwd: null }} onClose={() => {}} />)
   const zone = screen.getByTestId('chat-zone')
   await within(zone).findByRole('option', { name: /test\/alpha/ })
   await within(screen.getByTestId('task')).findByRole('option', { name: '审查（omp）' })
   expect(zone).toHaveValue('')
   expect(calls.some(call => call.url === '/api/chats/preview')).toBe(false)
+})
+
+it.each(['code-review', ''])('本次 Skill %s 可替换或取消，切换 Task 和重新打开重载默认值', async (choice) => {
+  const user = userEvent.setup()
+  let savedSkill = 'teach'
+  const second = { ...TASK, id: 'tpl-2', name: '另一 Task', skill: 'code-review' }
+  const { calls } = mockFetch((url, method, body) => {
+    if (url === '/api/zones') return jsonResponse(200, { zones: [{ id: 'test/alpha', path: PREVIEW.zone }] })
+    if (url === '/api/zones/overview') return jsonResponse(200, { zones: [] })
+    if (url === '/api/tasks') return jsonResponse(200, {
+      tasks: [{ ...TASK, skill: savedSkill }, second],
+      options: { agents: ['omp'], models: ['default'], thinking: { omp: { default: [] }, pi: { default: [] } }, skills: ['teach', 'code-review'] },
+    })
+    if (url === '/api/chats/preview') return jsonResponse(200, { ...PREVIEW, taskId: JSON.parse(body ?? '{}').taskId })
+    if (url === '/api/chats' && method === 'POST') return jsonResponse(202, creation('succeeded'))
+    return jsonResponse(404, {})
+  })
+  render(<App />)
+  let dialog = await openDialog(user, 0)
+  let skill = await within(dialog).findByRole('combobox', { name: '初始 Skill' })
+  await vi.waitFor(() => expect(skill).toHaveValue('teach'))
+  await user.selectOptions(skill, '')
+  await user.selectOptions(within(dialog).getByTestId('task'), second.id)
+  expect(skill).toHaveValue('code-review')
+  await user.selectOptions(within(dialog).getByTestId('task'), TASK.id)
+  expect(skill).toHaveValue('teach')
+  await user.selectOptions(skill, choice)
+  await user.type(within(dialog).getByTestId('chat-input'), '本次输入')
+  await vi.waitFor(() => expect(within(dialog).getByTestId('chat-create-submit')).toBeEnabled())
+  await user.click(within(dialog).getByTestId('chat-create-submit'))
+  expect(await within(dialog).findByTestId('chat-create-success')).toBeVisible()
+  expect(skill).toBeDisabled()
+  const body = JSON.parse(calls.find(call => call.url === '/api/chats')?.body ?? '{}')
+  expect(body).toMatchObject({ taskId: TASK.id, skill: choice || null, input: '本次输入' })
+  expect(calls.filter(call => call.url.startsWith('/api/tasks') && call.method !== 'GET')).toEqual([])
+  await user.click(within(dialog).getByTestId('chat-create-close'))
+  savedSkill = 'code-review'
+  dialog = await openDialog(user, 0)
+  skill = await within(dialog).findByRole('combobox', { name: '初始 Skill' })
+  await vi.waitFor(() => expect(skill).toHaveValue('code-review'))
 })
 
 describe('从 zone 发起 Chat：名称预览与阶段', () => {
@@ -246,7 +286,7 @@ describe('从 zone 发起 Chat：名称预览与阶段', () => {
     expect(JSON.parse(calls.find((call) => call.url === '/api/chats')?.body ?? '{}')).toEqual({
       zone: 'test/alpha', taskId: second.id, chatId: secondPreview.chatId,
       chatNameRule: '  {zone.name} / {agent} / {chat.id} / {unknown}  ',
-      expectedName: '  实际目录 / pi / b8c9d0 / {unknown}  ', input: '', workspaceTarget: 'current', model: 'default', thinking: 'default',
+      expectedName: '  实际目录 / pi / b8c9d0 / {unknown}  ', input: '', workspaceTarget: 'current', model: 'default', thinking: 'default', skill: null,
     })
     expect(await within(dialog).findByTestId('chat-request-error')).toHaveTextContent('名称已过期')
     await vi.waitFor(() => expect(rule).toHaveValue(second.chatName))
@@ -327,7 +367,7 @@ describe('从 zone 发起 Chat：名称预览与阶段', () => {
       expectedName: PREVIEW.name,
       chatNameRule: PREVIEW.chatNameRule,
       input: '检查登录逻辑',
-      workspaceTarget: 'current', model: 'default', thinking: 'default',
+      workspaceTarget: 'current', model: 'default', thinking: 'default', skill: null,
     })
     expect(body).not.toHaveProperty('workspace')
   })
@@ -389,7 +429,7 @@ describe('从 zone 发起 Chat：名称预览与阶段', () => {
       expectedName: PREVIEW.name,
       chatNameRule: PREVIEW.chatNameRule,
       input: '',
-      workspaceTarget: 'current', model: 'default', thinking: 'default',
+      workspaceTarget: 'current', model: 'default', thinking: 'default', skill: null,
     })
 
     resolveCreate(jsonResponse(202, creation('starting')))
@@ -473,9 +513,9 @@ describe('从 zone 发起 Chat：名称预览与阶段', () => {
     const bodies = calls.filter((call) => call.url === '/api/chats').map((call) => JSON.parse(call.body ?? '{}'))
     expect(bodies).toEqual([
       { zone: 'test/alpha', taskId: TASK.id, chatId: PREVIEW.chatId,
-        expectedName, chatNameRule: expectedRule, input: '保留我的初始指示', workspaceTarget: 'current', model: 'default', thinking: 'default' },
+        expectedName, chatNameRule: expectedRule, input: '保留我的初始指示', workspaceTarget: 'current', model: 'default', thinking: 'default', skill: null },
       { zone: 'test/alpha', taskId: TASK.id, chatId: PREVIEW.chatId,
-        expectedName, chatNameRule: expectedRule, input: '保留我的初始指示', workspaceTarget: target, model: 'default', thinking: 'default' },
+        expectedName, chatNameRule: expectedRule, input: '保留我的初始指示', workspaceTarget: target, model: 'default', thinking: 'default', skill: null },
     ])
     expect(calls.filter((call) => call.url === '/api/chats/preview')).toHaveLength(1)
   })
@@ -612,6 +652,23 @@ describe('从 zone 发起 Chat：名称预览与阶段', () => {
     const body = JSON.parse(createCall?.body ?? '{}')
     expect(body.input).toBe('')
     expect(body).not.toHaveProperty('workspace')
+  })
+
+  it('保留未确认接入的启动目标，不宣称创建成功', async () => {
+    const user = userEvent.setup()
+    mockCreationFailure(creation('failed', {
+      tabId: 'w-target:t9',
+      paneId: 'w-target:p9',
+      inputOutcome: 'not-submitted',
+      failure: { stage: 'start', code: 'herdr-timeout', message: '未收到 Chat 接入确认。' },
+    }))
+
+    render(<App />)
+    const dialog = within(await submitCreation(user))
+    expect(await dialog.findByTestId('chat-create-failure')).toHaveTextContent('未确认 agent 初始化和 Chat 接入')
+    expect(dialog.getByTestId('chat-create-failure')).toHaveTextContent('初始指示尚未提交；不会自动重发')
+    expect(dialog.getByTestId('chat-result-pane')).toHaveTextContent('w-target:p9')
+    expect(dialog.queryByTestId('chat-create-success')).not.toBeInTheDocument()
   })
 
   it('提交被明确拒绝时说明现场已存在与提交失败，而不是结果未确认', async () => {

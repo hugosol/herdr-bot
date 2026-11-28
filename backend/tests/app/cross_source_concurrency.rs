@@ -21,7 +21,7 @@ async fn post(server: &TestServer, path: &str, body: Value) -> Value {
     serde_json::from_str(&response.body).unwrap()
 }
 async fn history(server: &TestServer) -> Value {
-    let response = get_over_tcp(server.addr(), "/api/sessions/history").await;
+    let response = get_over_tcp(server.addr(), "/api/chats/history").await;
     assert_eq!(response.status, 200, "{}", response.body);
     serde_json::from_str(&response.body).unwrap()
 }
@@ -29,8 +29,17 @@ async fn snapshot(server: &TestServer) -> Value {
     let mut stream = common::sse::SseConnection::open(server.addr(), "/api/sessions/events", &[]).await;
     stream.next_event("snapshot").await.json()
 }
-async fn event(server: &TestServer, id: &str, kind: &str, data: Value) -> Value {
-    post(server, "/api/sessions/events", json!({"sessionId":id,"kind":kind,"data":data})).await
+async fn register(server: &TestServer, id: &str, data: Value) -> (common::ChatCredentials, Value) {
+    let response = post_json_over_tcp(server.addr(), "/api/sessions/events", &json!({"kind":"register","sessionId":id,"data":data}).to_string()).await;
+    let chat = common::ChatCredentials::from_registration(&response);
+    (chat, serde_json::from_str(&response.body).unwrap())
+}
+async fn event(server: &TestServer, chat: &common::ChatCredentials, kind: &str, data: Option<Value>) {
+    let response = chat.event(server.addr(), kind, data).await;
+    assert_eq!(response.status, 200, "{}", response.body);
+}
+fn by_chat<'a>(view: &'a Value, chat_id: &str) -> &'a Value {
+    view["sessions"].as_array().unwrap().iter().find(|row| row["chatId"] == chat_id).unwrap()
 }
 async fn creation(server: &TestServer, path: &str) -> Value {
     let response = get_over_tcp(server.addr(), path).await;
@@ -54,22 +63,22 @@ async fn create_pending(server: &TestServer, fixture: &HerdrFixture, zone: &str,
     }).await.expect("this Chat's identity query reaches the external gate before input");
     path
 }
-async fn wait_name(server: &TestServer, name: &str) {
+async fn wait_finished(server: &TestServer, path: &str) {
     tokio::time::timeout(Duration::from_secs(3), async {
         loop {
-            let view = history(server).await;
-            assert_eq!(view["total"], 1, "same full native identity must remain unique");
-            if view["sessions"][0]["sessionName"] == name { break; }
+            let view = creation(server, path).await;
+            assert_ne!(view["stage"], "failed", "{view}");
+            if view["stage"] == "succeeded" {
+                assert_eq!(view["inputSubmitted"], true, "{view}");
+                break;
+            }
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
-    }).await.expect("independent history read observes completed zone persistence");
+    }).await.expect("managed Chat finishes after the native identity gate is released");
 }
 
-// Independent expectations: ADR-0006 keeps monitoring through offline/recovery,
-// accepted register refreshes keepAlive even if history fails, and ADR-0005
-// consumes monitoring once, never retimes an active countdown. A history failure
-// that disarms registration, restores persisted intent, or resets a deadline
-// fails these literal public observations. Zone tasks stay in the real path.
+// A failed history write must not invalidate the admitted Chat or disturb another
+// Chat's monitoring and active countdown, even when they share a native ID.
 #[tokio::test]
 async fn cross_source_write_failures_preserve_keep_alive_monitoring_and_countdown_for_pi_and_omp() {
     for (agent, id) in [("pi", "pi-357dc800-2546-4095-baaa-000000000011"), ("omp", "omp-357dc800-2546-4095-baaa-000000000012")] {
@@ -94,61 +103,82 @@ async fn cross_source_write_failures_preserve_keep_alive_monitoring_and_countdow
         let first = tasks["tasks"][0]["id"].as_str().unwrap();
         let renamed = post(&server, "/api/tasks", json!({"name":"Cross source renamed", "chatName":"Zone final literal", "agent":agent,"model":"default","thinking":"default","skill":null,"prompt":""})).await;
         let renamed = renamed["tasks"].as_array().unwrap().iter().find(|t| t["name"] == "Cross source renamed").unwrap()["id"].as_str().unwrap();
-        assert_eq!(event(&server,id,"register",json!({"cwd":"C:/current","sessionName":"Connect first literal","agentType":agent})).await["historySaved"],true);
-        let first_time = history(&server).await["sessions"][0]["firstRecordedAt"].clone();
-        event(&server,id,"state",json!({"value":"working"})).await;
-        post(&server,"/api/shutdown/monitor",json!({"sessionId":id,"selected":true})).await;
+        let (chat, registered) = register(&server, id, json!({"cwd":"C:/current","sessionName":"Connect first literal","agentType":agent})).await;
+        assert_eq!(registered["historySaved"], true);
+        let original = by_chat(&history(&server).await, &chat.chat_id).clone();
+        event(&server, &chat, "state", Some(json!({"value":"working"}))).await;
+        post(&server, "/api/shutdown/monitor", json!({"chatId":chat.chat_id,"selected":true})).await;
+        let mut managed_ids = Vec::new();
         for (round, task, name) in [(1,first,"Zone first literal"), (2,renamed,"Zone final literal")] {
             let release = root.path().join(format!("release-{round}"));
             fixture.set_behavior(json!({"native_session":{"source":format!("herdr:{agent}"),"agent":agent,"kind":"id","value":id},"native_session_gate":{"wait_for_file":release,"timeout_ms":40000}}));
             let pending = create_pending(&server,&fixture,zone,task).await;
             clock.advance(Duration::from_secs(9));
+            event(&server, &chat, "heartbeat", None).await;
             let intent_before_failure = snapshot(&server).await;
             let blocked = common::HistoryWriteBlock::new(&config.sessions.history_file);
-            let failed = event(&server,id,"register",json!({"cwd":"C:/current","sessionName":"Failed connect rename","agentType":agent})).await;
-            assert_eq!(failed["outcome"],"registered");
-            assert_eq!(failed["historySaved"],false);
-            assert_eq!(failed["historyWarning"]["code"],"history-save-failed");
+            let (failed_chat, failed) = register(&server, id, json!({"cwd":"C:/current","sessionName":"Failed connect admission","agentType":agent})).await;
+            assert_eq!(failed["outcome"], "registered");
+            assert_eq!(failed["historySaved"], false);
+            assert_eq!(failed["historyWarning"]["code"], "history-save-failed");
+            assert_ne!(failed_chat.chat_id, chat.chat_id);
+            event(&server, &failed_chat, "state", Some(json!({"value":"working"}))).await;
             clock.advance(Duration::from_secs(2));
             let current = snapshot(&server).await;
-            for field in ["phase", "monitoredSessionIds", "arrangementId", "deadline"] {
-                assert_eq!(current["shutdown"][field],intent_before_failure["shutdown"][field],"failed history preserves shutdown {field}");
+            for field in ["phase", "monitoredChatIds", "arrangementId", "deadline"] {
+                assert_eq!(current["shutdown"][field], intent_before_failure["shutdown"][field], "failed history preserves shutdown {field}");
             }
-            assert_eq!(current["sessions"].as_array().unwrap().len(),1);
-            assert_eq!(current["sessions"][0]["online"],true,"accepted failed-history register renews keepAlive");
-            assert_eq!(current["sessions"][0]["state"], if round == 1 { "working" } else { "awaiting-input" });
+            let admitted = by_chat(&current, &failed_chat.chat_id);
+            assert_eq!(admitted["sessionId"], id);
+            assert_eq!(admitted["online"], true);
+            assert_eq!(admitted["state"], "working");
+            let original_row = by_chat(&current, &chat.chat_id);
+            assert_eq!(original_row["sessionId"], id);
+            assert_eq!(original_row["online"], true);
+            assert_eq!(original_row["state"], if round == 1 { "working" } else { "awaiting-input" });
             if round == 1 {
-                assert_eq!(current["shutdown"]["monitoredSessionIds"],json!([id]));
-                assert_eq!(current["shutdown"]["phase"],"none");
+                assert_eq!(current["shutdown"]["monitoredChatIds"], json!([chat.chat_id]));
+                assert_eq!(current["shutdown"]["phase"], "none");
             } else {
-                assert_eq!(current["shutdown"]["phase"],"counting-down");
-                assert_eq!(current["shutdown"]["monitoredSessionIds"],json!([]));
+                assert_eq!(current["shutdown"]["phase"], "counting-down");
+                assert_eq!(current["shutdown"]["monitoredChatIds"], json!([]));
             }
+            event(&server, &failed_chat, "unregister", None).await;
             drop(blocked);
             fs::write(&release,b"identity ready").unwrap();
-            wait_name(&server,name).await;
-            let finished = creation(&server, &pending).await;
-            assert_eq!(finished["stage"], "succeeded", "{finished}");
-            assert_eq!(finished["inputSubmitted"], true, "{finished}");
-            assert_eq!(history(&server).await["sessions"][0]["firstRecordedAt"],first_time);
+            wait_finished(&server, &pending).await;
+            let managed = fixture.chat_registration(id);
+            assert_ne!(managed.chat_id, chat.chat_id);
+            assert_ne!(managed.chat_id, failed_chat.chat_id);
+            assert!(!managed_ids.contains(&managed.chat_id));
+            managed_ids.push(managed.chat_id.clone());
+            let saved = history(&server).await;
+            assert_eq!(saved["total"], 1 + round);
+            assert_eq!(*by_chat(&saved, &chat.chat_id), original);
+            let saved_managed = by_chat(&saved, &managed.chat_id);
+            assert_eq!(saved_managed["sessionName"], name);
+            assert_eq!(saved_managed["records"].as_array().unwrap().len(), 1);
+            assert_eq!(saved_managed["records"][0]["sessionId"], id);
+            assert_eq!(saved_managed["records"][0]["agentType"], agent);
             let after = snapshot(&server).await;
-            assert_eq!(after["sessions"],current["sessions"],"zone history never mutates current registration");
-            for field in ["phase", "monitoredSessionIds", "arrangementId", "deadline"] {
-                assert_eq!(after["shutdown"][field],current["shutdown"][field],"history never changes shutdown {field}");
+            assert_eq!(by_chat(&after, &chat.chat_id), original_row, "managed launch must not mutate the existing Chat");
+            assert_eq!(by_chat(&after, &managed.chat_id)["sessionId"], id);
+            for field in ["phase", "monitoredChatIds", "arrangementId", "deadline"] {
+                assert_eq!(after["shutdown"][field], current["shutdown"][field], "managed history never changes shutdown {field}");
             }
             if round == 1 {
                 clock.advance(Duration::from_secs(9));
                 let offline = snapshot(&server).await;
-                assert_eq!(offline["sessions"][0]["online"],false);
-                assert_eq!(offline["shutdown"]["monitoredSessionIds"],json!([id]));
-                event(&server,id,"heartbeat",json!({})).await;
-                assert_eq!(snapshot(&server).await["sessions"][0]["online"],true);
-                event(&server,id,"state",json!({"value":"awaiting-input"})).await;
-                assert_eq!(snapshot(&server).await["shutdown"]["phase"],"counting-down");
+                assert_eq!(by_chat(&offline, &chat.chat_id)["online"], false);
+                assert_eq!(offline["shutdown"]["monitoredChatIds"], json!([chat.chat_id]));
+                event(&server, &chat, "heartbeat", None).await;
+                assert_eq!(by_chat(&snapshot(&server).await, &chat.chat_id)["online"], true);
+                event(&server, &chat, "state", Some(json!({"value":"awaiting-input"}))).await;
+                assert_eq!(snapshot(&server).await["shutdown"]["phase"], "counting-down");
             }
         }
         let saved = history(&server).await;
-        assert_eq!(saved["sessions"][0]["sessionName"],"Zone final literal");
+        assert_eq!(saved["total"], 3);
         assert_eq!(power.0.load(Ordering::SeqCst),0);
         drop(server);
         let restarted = TestServer::start_app(herdr_bot::app_with_power_off(&config,power.clone())).await;
@@ -156,7 +186,7 @@ async fn cross_source_write_failures_preserve_keep_alive_monitoring_and_countdow
         let current = snapshot(&restarted).await;
         assert_eq!(current["sessions"],json!([]));
         assert_eq!(current["shutdown"]["phase"],"none");
-        assert_eq!(current["shutdown"]["monitoredSessionIds"],json!([]));
+        assert_eq!(current["shutdown"]["monitoredChatIds"],json!([]));
         assert_eq!(power.0.load(Ordering::SeqCst),0);
     }
 }

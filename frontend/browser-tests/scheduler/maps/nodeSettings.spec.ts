@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import { openNodeJson } from '../../support/ui'
 import path from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
-import { startServer, type E2EServer } from '../../support/support'
+import { fixtureChatId, postWorkflowFixture, startServer, type E2EServer } from '../../support/support'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
@@ -172,8 +172,8 @@ test('P3 P36 frozen Map mode and retry approval facts remain distinct', async ({
   const zone = path.join(server!.cwd, 'bot-playground')
   fs.mkdirSync(zone)
   const post = async (route: string, data: object, status = 200) => {
-    const response = await page.request.post(server!.baseURL + route, { data })
-    expect(response.status(), await response.text()).toBe(status)
+    const response = await postWorkflowFixture(server!, route, data)
+    expect(response.status, await response.clone().text()).toBe(status)
     return response.json()
   }
   await post('/api/zones', { id: 'test/zone', path: zone })
@@ -193,9 +193,9 @@ test('P3 P36 frozen Map mode and retry approval facts remain distinct', async ({
   const native = (sessionId: string) => server!.setHerdrBehavior({ native_session: { source: 'herdr:omp', agent: 'omp', kind: 'id', value: sessionId }, native_cwd: zone })
   native('settings-manager')
   const started = await post('/api/scheduler/maps/settings.json/runs', { managerTaskId: tasks.manager, zone: 'test/zone', userInput: 'Inspect approval facts without business redispatch' }, 201)
-  await post('/api/workflow/manager/prepare_inputs', { sessionId: 'settings-manager', fileInputs: [], confirmed: true, reason: 'No named materials required' })
+  await post('/api/workflow/manager/prepare_inputs', { chatId: fixtureChatId(server!, 'settings-manager'), fileInputs: [], confirmed: true, reason: 'No named materials required' })
   native('settings-manual')
-  const dispatched = await post('/api/workflow/manager/dispatch', { sessionId: 'settings-manager', nodes: ['A'] })
+  const dispatched = await post('/api/workflow/manager/dispatch', { chatId: fixtureChatId(server!, 'settings-manager'), nodes: ['A'] })
   expect(dispatched.results[0].status).toBe('running')
   const oldId = dispatched.snapshot.nodes.A.execution.id
   const url = server!.baseURL + '/#workflow/' + started.id
@@ -234,16 +234,16 @@ test('P3 P36 frozen Map mode and retry approval facts remain distinct', async ({
   await definition.locator('summary').click()
   await expect(definition.locator('dt').filter({ hasText: /^auto_approved$/ }).locator('+ dd')).toHaveText('false')
   await capture('changed-map-frozen-manual')
-  await post('/api/workflow/node/approve', { sessionId: 'settings-manual', executionId: oldId, source: 'manual' })
+  await post('/api/workflow/node/approve', { chatId: fixtureChatId(server!, 'settings-manual'), executionId: oldId, source: 'manual' })
   await page.getByRole('button', { name: '刷新 Run', exact: true }).click()
   await expect(field('approved')).toHaveText('true · 已批准')
   await expect(field('approvalSource')).toHaveText('manual · 人工批准')
   const approved = await capture('manual-approved')
   expect(approved.run.nodes.A.execution).toMatchObject({ autoApproved: false, approved: true, approvalSource: 'manual' })
   expect(approved.reports).toEqual([])
-  await post('/api/workflow/manager/fail', { sessionId: 'settings-manager', nodeId: 'A', reason: 'Independent new attempt needed' })
+  await post('/api/workflow/manager/fail', { chatId: fixtureChatId(server!, 'settings-manager'), nodeId: 'A', reason: 'Independent new attempt needed' })
   native('settings-manual-retry')
-  const retry = await post('/api/workflow/manager/retry', { sessionId: 'settings-manager', nodeId: 'A', confirmed: true, reason: 'Old effects inspected' })
+  const retry = await post('/api/workflow/manager/retry', { chatId: fixtureChatId(server!, 'settings-manager'), nodeId: 'A', confirmed: true, reason: 'Old effects inspected' })
   const newId = retry.snapshot.nodes.A.execution.id
   expect(newId).not.toBe(oldId)
   await page.getByRole('button', { name: '刷新 Run', exact: true }).click()
@@ -257,18 +257,18 @@ test('P3 P36 frozen Map mode and retry approval facts remain distinct', async ({
   const pending = await capture('retry-unapproved-and-old-manual')
   expect(pending.run.nodes.A.previousExecutions[0].execution).toMatchObject({ id: oldId, autoApproved: false, approved: true, approvalSource: 'manual' })
   expect(pending.run.nodes.A.execution).toMatchObject({ id: newId, autoApproved: false, approved: false, approvalSource: null })
-  await post('/api/workflow/node/approve', { sessionId: 'settings-manual-retry', executionId: newId, source: 'manual' })
+  await post('/api/workflow/node/approve', { chatId: fixtureChatId(server!, 'settings-manual-retry'), executionId: newId, source: 'manual' })
   await page.getByRole('button', { name: '刷新 Run', exact: true }).click()
   await expect(field('approvalSource')).toHaveText('manual · 人工批准')
   const approvedRetry = await capture('retry-manual-approved')
   expect(approvedRetry.run.nodes.A.status).toBe('running')
   expect(approvedRetry.run.nodes.B.status).toBe('pending')
   expect(approvedRetry.reports).toEqual([])
-  await post('/api/workflow/node/report', { sessionId: 'settings-manual-retry', body: 'Progress without sending confirmation', canComplete: false })
-  await post('/api/workflow/manager/complete', { sessionId: 'settings-manager', nodeId: 'A', reason: 'Not ready' }, 409)
-  await post('/api/workflow/node/report', { sessionId: 'settings-manual-retry', body: 'Ready result', canComplete: true })
-  await post('/api/workflow/manager/complete', { sessionId: 'settings-manual-retry', nodeId: 'A', reason: 'Wrong actor' }, 403)
-  await post('/api/workflow/manager/complete', { sessionId: 'settings-manager', nodeId: 'A', reason: 'Reviewed latest ready result' })
+  await post('/api/workflow/node/report', { chatId: fixtureChatId(server!, 'settings-manual-retry'), body: 'Progress without sending confirmation', canComplete: false })
+  await post('/api/workflow/manager/complete', { chatId: fixtureChatId(server!, 'settings-manager'), nodeId: 'A', reason: 'Not ready' }, 409)
+  await post('/api/workflow/node/report', { chatId: fixtureChatId(server!, 'settings-manual-retry'), body: 'Ready result', canComplete: true })
+  await post('/api/workflow/manager/complete', { chatId: fixtureChatId(server!, 'settings-manual-retry'), nodeId: 'A', reason: 'Wrong actor' }, 403)
+  await post('/api/workflow/manager/complete', { chatId: fixtureChatId(server!, 'settings-manager'), nodeId: 'A', reason: 'Reviewed latest ready result' })
   await capture('completed-with-reports')
   await expect(page.getByRole('region', { name: '当前执行适用报告', exact: true })).toContainText('Ready result')
   await expect(page.getByRole('button', { name: /审批|approve/i })).toHaveCount(0)

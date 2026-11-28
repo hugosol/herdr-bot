@@ -6,35 +6,35 @@ use std::path::Path;
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct CompleteRequest {
-    pub(crate) session_id: String,
+    pub(crate) chat_id: String,
     pub(crate) node_id: String,
     pub(crate) reason: String,
 }
 
 pub(crate) async fn manager_complete(state: AppState, input: CompleteRequest) -> RunResult {
-    operation::execute(state, &input.session_id, Action::Complete { node_id: input.node_id, reason: input.reason }).await
+    operation::execute(state, &input.chat_id, Action::Complete { node_id: input.node_id, reason: input.reason }).await
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct FinishRequest {
-    session_id: String,
+    chat_id: String,
     #[serde(default, deserialize_with = "map_output_object")]
     map_output: MapOutput,
 }
 
 pub(crate) async fn manager_finish(state: AppState, input: FinishRequest) -> RunResult {
-    operation::execute(state, &input.session_id, Action::Finish(input.map_output)).await
+    operation::execute(state, &input.chat_id, Action::Finish(input.map_output)).await
 }
 
 pub(crate) async fn manager_pause(state: AppState, input: StatusRequest) -> RunResult {
 
-    operation::execute(state, &input.session_id, Action::Pause).await
+    operation::execute(state, &input.chat_id, Action::Pause).await
 }
 
 pub(crate) async fn manager_resume(state: AppState, input: StatusRequest) -> RunResult {
 
-    operation::execute(state, &input.session_id, Action::Resume).await
+    operation::execute(state, &input.chat_id, Action::Resume).await
 }
 
 pub(super) async fn complete(state: &AppState, run: &mut Run, node_id: String, reason: String) -> Result<Decision, String> {
@@ -137,16 +137,13 @@ async fn record_close_failure(state: &AppState, run_id: &str, node_id: &str, com
 }
 
 async fn close_execution_tab(state: &AppState, chat: &ChatReference) -> Result<(), (&'static str, String)> {
-    let result = if state.herdr.is_app() {
-        let target = chat.app_target(state, &chat.location()).await.map_err(|error| match error {
-            crate::chats::Error::Invalid(code, message) | crate::chats::Error::NotFound(code, message)
-            | crate::chats::Error::Internal(code, message) => (code, message),
-            other => ("run-chat-lookup-failed", format!("{other:?}")),
-        })?;
-        state.herdr.close_app_target(&target).await
-    } else {
-        state.herdr.close_tui_tab(&chat.workspace_id, &chat.tab_id).await
-    };
+    let target = chat.live_target(state).await.map_err(|error| match error {
+        crate::chats::Error::Invalid(code, message) | crate::chats::Error::NotFound(code, message)
+        | crate::chats::Error::Internal(code, message) => (code, message),
+        other => ("run-chat-lookup-failed", format!("{other:?}")),
+    })?;
+    let result = if target.is_app() { state.herdr.close_app_target(&target).await }
+        else { state.herdr.close_tui_tab(&target.location.workspace_id, &target.location.tab_id).await };
     result.map_err(|error| (error.code(), error.message()))
 }
 

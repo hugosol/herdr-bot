@@ -20,6 +20,7 @@ impl IntoResponse for RunResponse {
 impl IntoResponse for HttpError<RunError> {
     fn into_response(self) -> Response {
         match self.0 {
+            RunError::Authentication(error) => HttpError(error).into_response(),
             RunError::Invalid(value) => (StatusCode::BAD_REQUEST, Json(value)).into_response(),
             RunError::Forbidden(value) => (StatusCode::FORBIDDEN, Json(value)).into_response(),
             RunError::Failed(value) => (StatusCode::INTERNAL_SERVER_ERROR, Json(value)).into_response(),

@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
-import { startServer, type E2EServer } from '../../support/support'
+import { historyChat, startServer, type E2EServer } from '../../support/support'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
@@ -24,7 +24,7 @@ const preset = (agent: string) => ({ name: 'Same name', chatName: 'Same name', a
 // Approved public HTTP, delivered page, real disk/process and CLI adapter seams.
 // P7/P15: a fixed-only fallback or a guessed source would expose explicit flags.
 // This checks submitted discovery policy, NOT real native extension loading.
-for (const agent of ['pi', 'omp']) {
+for (const agent of ['pi', 'omp'] as const) {
   for (const scenario of ['legacy', 'external', 'deleted']) {
     test(`${agent} ${scenario} displays native discovery reason without binding a decoy Task`, async ({ page }) => {
       server = await startServer({ herdr: {} })
@@ -37,7 +37,7 @@ for (const agent of ['pi', 'omp']) {
       server.setHerdrBehavior({ native_session: { agent, source: `herdr:${agent}`, kind: 'path', value: file } })
       const historyFile = path.join(root, 'session-history.json')
       if (scenario === 'legacy') {
-        fs.writeFileSync(historyFile, JSON.stringify([{ sessionId: id, sessionName: name, agentType: agent, cwd: root, sessionFile: file, firstRecordedAt: 123, originalWorkspaceId: 'w-target' }]))
+        fs.writeFileSync(historyFile, JSON.stringify([historyChat({ sessionId: id, sessionName: name, agentType: agent, cwd: root, sessionFile: file, firstRecordedAt: 123 }, { originalWorkspaceId: 'w-target' })]))
       } else if (scenario === 'external') {
         await post('/api/sessions/events', { sessionId: id, kind: 'register', data: { sessionName: name, agentType: agent, cwd: root, sessionFile: file, originalWorkspaceId: 'w-target', sourceTaskId: source } })
       } else {
@@ -45,7 +45,7 @@ for (const agent of ['pi', 'omp']) {
         const preview = await post('/api/chats/preview', { zone, taskId: source })
         const created = await post('/api/chats', { zone, taskId: source, chatId: preview.chatId, input: 'INITIAL ONLY' })
         await expect.poll(async () => (await (await fetch(`${server!.baseURL}/api/chats/${created.id}`)).json()).stage).toBe('succeeded')
-        await expect.poll(async () => (await (await fetch(`${server!.baseURL}/api/sessions/history`)).json()).total).toBe(1)
+        await expect.poll(async () => (await (await fetch(`${server!.baseURL}/api/chats/history`)).json()).total).toBe(1)
         expect((await fetch(`${server.baseURL}/api/tasks/${source}`, { method: 'DELETE' })).status).toBe(200)
         await post('/api/tasks', preset(agent))
       }
@@ -58,12 +58,12 @@ for (const agent of ['pi', 'omp']) {
       const result = await response.json()
       expect(result.outcome).toBe('restored')
       expect(result.degradations).toHaveLength(1)
-      expect(result.degradations[0]).toEqual({ element: 'extensions', reason: expect.stringContaining(scenario === 'deleted' ? '已删除' : '缺少来源 Task'), strategy: expect.stringContaining('原生默认扩展发现') })
+      expect(result.degradations[0]).toEqual({ element: 'extensions', reason: expect.stringContaining(scenario === 'deleted' ? '已删除' : '缺少来源 Task'), strategy: expect.stringContaining('仅显式加载必需的 connect-bot') })
       await expect(row.getByRole('status')).toContainText(result.degradations[0].reason)
-      await expect(row.getByRole('status')).toContainText('原生默认扩展发现')
-      await expect(row.getByRole('status')).toContainText('不显式追加 Task 固定扩展或 Suite 资源')
+      await expect(row.getByRole('status')).toContainText('仅显式加载必需的 connect-bot')
+      await expect(row.getByRole('status')).toContainText('不回放来源 Task 的其他扩展或 Suite 资源')
       const calls = server.herdrCalls().slice(offset)
-      expect(calls.find(call => call.kind === 'agent_start')!.args).toEqual([agent === 'pi' ? '--session' : '--resume', file])
+      expect(calls.find(call => call.kind === 'agent_start')!.args).toEqual(['--no-extensions', '--extension', path.join(root, 'extensions', `${agent}-connect-bot.ts`), agent === 'pi' ? '--session' : '--resume', file])
       expect(calls.some(call => ['agent_prompt', 'agent_input'].includes(String(call.kind)))).toBe(false)
       expect(fs.readFileSync(historyFile)).toEqual(before)
       expect(fs.readFileSync(file)).toEqual(nativeBefore)
@@ -97,7 +97,7 @@ for (const agent of ['pi', 'omp']) {
       const native = path.join(root, `${id}.jsonl`)
       fs.writeFileSync(native, `${JSON.stringify({ type: 'session', version: 3, id, cwd: root })}\n`)
       const historyFile = path.join(root, 'session-history.json')
-      const bytes = JSON.stringify([{ sessionId: id, sessionName: 'Source read error', agentType: agent, cwd: root, sessionFile: native, firstRecordedAt: 123, originalWorkspaceId: 'w-target', sourceTaskId: source }])
+      const bytes = JSON.stringify([historyChat({ sessionId: id, sessionName: 'Source read error', agentType: agent, cwd: root, sessionFile: native, firstRecordedAt: 123 }, { originalWorkspaceId: 'w-target', sourceTaskId: source })])
       fs.writeFileSync(historyFile, bytes)
       const affected = invalidSuite ? suiteFile : mechanism.startsWith('tasks') ? server.storageFile : server.metadataFile
       const damaged = '{ independently invalid !!!'
@@ -110,9 +110,21 @@ for (const agent of ['pi', 'omp']) {
         fs.mkdirSync(affected)
         fs.writeFileSync(path.join(affected, 'preserve.txt'), 'Do not repair')
       } else fs.writeFileSync(affected, damaged)
-      const failFocus = mechanism === 'catalog-unreadable'
-      server.setHerdrBehavior({ native_session: { agent, source: `herdr:${agent}`, kind: 'path', value: native }, fail_agent_focus: failFocus })
+      const requiredCatalogMissing = mechanism.startsWith('catalog')
+      server.setHerdrBehavior({ native_session: { agent, source: `herdr:${agent}`, kind: 'path', value: native } })
       const { row, response } = await resumeOnPage(page, 'Source read error')
+      if (requiredCatalogMissing) {
+        expect(response.status()).toBe(502)
+        expect(await response.json()).toMatchObject({ outcome: 'failed', stage: 'settings', code: 'connect-bot-unavailable' })
+        await expect(row.getByRole('alert')).toContainText('尚未确认恢复成功')
+        expect(server.herdrTabs()).toHaveLength(0)
+        expect(server.herdrCalls().some(call => ['tab_create', 'agent_start', 'agent_prompt'].includes(String(call.kind)))).toBe(false)
+        expect(fs.readFileSync(historyFile, 'utf8')).toBe(bytes)
+        expect(fs.readFileSync(native)).toEqual(nativeBefore)
+        expect(fs.readFileSync(mechanism.endsWith('unreadable') ? path.join(affected, 'preserve.txt') : affected, 'utf8')).toBe(mechanism.endsWith('unreadable') ? 'Do not repair' : damaged)
+        await page.screenshot({ path: test.info().outputPath(`${agent}-${mechanism}.png`), fullPage: true })
+        return
+      }
       if (unavailable) {
         expect(response.status()).toBe(502)
         expect(await response.json()).toMatchObject({ outcome: 'failed', stage: 'settings', target: null, degradations: [] })
@@ -126,16 +138,14 @@ for (const agent of ['pi', 'omp']) {
         await page.screenshot({ path: test.info().outputPath(`${agent}-${mechanism}.png`), fullPage: true })
         return
       }
-      expect(response.status()).toBe(failFocus ? 502 : 200)
-      const result = await response.json()
-      expect(result.outcome).toBe(failFocus ? 'failed' : 'restored')
-      if (failFocus) expect(result.stage).toBe('focus')
-      const feedback = row.getByRole(failFocus ? 'alert' : 'status')
-      for (const text of [source, invalidSuite ? 'Suite 配置' : 'env config', '原生默认扩展发现', '默认资源范围可能变化', '不代表恢复了原 Suite', failFocus ? '尚未确认恢复成功' : '已确认恢复同一']) {
+      expect(response.status()).toBe(200)
+      expect((await response.json()).outcome).toBe('restored')
+      const feedback = row.getByRole('status')
+      for (const text of [source, invalidSuite ? 'Suite 配置' : 'env config', '仅显式加载必需的 connect-bot', '已确认恢复同一']) {
         await expect(feedback).toContainText(text)
       }
       expect(server.herdrTabs()).toHaveLength(1)
-      expect(server.herdrCalls().filter(call => call.kind === 'agent_start').map(call => call.args)).toEqual([[agent === 'pi' ? '--session' : '--resume', native]])
+      expect(server.herdrCalls().filter(call => call.kind === 'agent_start').map(call => call.args)).toEqual([['--no-extensions', '--extension', path.join(root, 'extensions', `${agent}-connect-bot.ts`), agent === 'pi' ? '--session' : '--resume', native]])
       expect(server.herdrCalls().some(call => ['agent_prompt', 'agent_input'].includes(String(call.kind)))).toBe(false)
       expect(fs.readFileSync(historyFile, 'utf8')).toBe(bytes)
       expect(fs.readFileSync(mechanism.endsWith('unreadable') ? path.join(affected, 'preserve.txt') : affected, 'utf8')).toBe(mechanism.endsWith('unreadable') ? 'Do not repair' : damaged)
@@ -150,7 +160,7 @@ test('history reads and page resolve renamed Workspace without persistent enrich
   server = await startServer({ herdr: {} })
   const root = path.dirname(server.configPath)
   const historyFile = path.join(root, 'session-history.json')
-  const bytes = JSON.stringify([{ sessionId: 'read-only-native-001', sessionName: 'Read only legacy', agentType: 'pi', cwd: root, firstRecordedAt: 123, originalWorkspaceId: 'w-stable' }])
+  const bytes = JSON.stringify([historyChat({ sessionId: 'read-only-native-001', sessionName: 'Read only legacy', agentType: 'pi', cwd: root, firstRecordedAt: 123 }, { originalWorkspaceId: 'w-stable' })])
   fs.writeFileSync(historyFile, bytes)
   const modified = fs.statSync(historyFile).mtimeMs
   for (const label of ['Original name', 'Renamed name', null]) {
@@ -158,7 +168,7 @@ test('history reads and page resolve renamed Workspace without persistent enrich
     server.setHerdrBehavior({ fail_workspace_list: label === null })
     await server.restart()
     for (let i = 0; i < 3; i++) {
-      const response = await fetch(`${server.baseURL}/api/sessions/history`)
+      const response = await fetch(`${server.baseURL}/api/chats/history`)
       expect(response.status).toBe(200)
       const row = (await response.json()).sessions[0]
       expect(row.originalWorkspaceId).toBe('w-stable')

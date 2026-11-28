@@ -15,15 +15,20 @@ fn setup(root: &TempDir, herdr: &HerdrFixture, file: Option<&Path>) -> herdr_bot
     config.tasks.metadata_file = root.path().join("options.toml");
     let integration = root.path().join("required-pi-integration.ts");
     std::fs::write(&integration,"throw new Error('must not execute during validation')").unwrap();
-    std::fs::write(&config.tasks.metadata_file,format!("skills = []\n[[agents]]\nid = 'pi'\nlabel = 'Pi'\n[[models]]\nid = 'default'\nlabel = 'Default'\n[[models]]\nid = 'task-model'\nlabel = 'Task Model'\nprovider_model = 'task-provider/task-model'\nthinking = {{ pi = ['high'] }}\n[[extensions]]\nid = 'pi-state'\nlabel = 'Required integration'\nagent = 'pi'\nkind = 'fixed'\nentrypoint = '{}'\n",integration.display())).unwrap();
-    std::fs::write(&config.sessions.history_file, json!([{"sessionId":"pi-old-exact","sessionName":"Old Pi","agentType":"pi","cwd":root.path(),"sessionFile":file,"firstRecordedAt":1}]).to_string()).unwrap();
+    std::fs::write(&config.tasks.metadata_file,format!("skills = []\n[[agents]]\nid = 'pi'\nlabel = 'Pi'\n[[models]]\nid = 'default'\nlabel = 'Default'\n[[models]]\nid = 'task-model'\nlabel = 'Task Model'\nprovider_model = 'task-provider/task-model'\nthinking = {{ pi = ['high'] }}\n[[extensions]]\nid = 'pi-connect-bot'\nlabel = 'Required connection'\nagent = 'pi'\nkind = 'fixed'\nentrypoint = '{}'\n",integration.display())).unwrap();
+    std::fs::write(&config.sessions.history_file, json!([{
+        "chatId":"pi-history-chat","sessionName":"Old Pi","agentType":"pi","cwd":root.path(),"firstRecordedAt":1,
+        "records":[{"sessionId":"pi-old-exact","agentType":"pi","cwd":root.path(),"sessionFile":file,"firstRecordedAt":1}]
+    }]).to_string()).unwrap();
     config
 }
 async fn resume(config: &herdr_bot::Config) -> common::HttpResponse {
     let server = TestServer::start_app(herdr_bot::app_with_power_off(config, Arc::new(NeverPowerOff))).await;
+    std::fs::write(config.herdr.executable.with_file_name("launch_endpoint.txt"), server.addr().to_string()).unwrap();
     let task = post_json_over_tcp(server.addr(), "/api/tasks", &json!({"name":"Distinct Task", "chatName":"Task Chat", "agent":"pi", "model":"task-model", "thinking":"high", "prompt":"TASK INITIAL MUST NEVER BE SUBMITTED"}).to_string()).await;
     assert_eq!(task.status,200,"{}",task.body);
-    post_json_over_tcp(server.addr(), "/api/chats/resume", r#"{"sessionId":"pi-old-exact"}"#).await
+    let selection = common::chat_selection("pi-history-chat", "pi-old-exact", "pi");
+    post_json_over_tcp(server.addr(), "/api/chats/resume", &selection.to_string()).await
 }
 // P6/P8/P10/P11/P13/P14/P15/P22. The independent session header identifies
 // the history. A plausible violation would start a fresh Chat or apply a Task
@@ -44,7 +49,10 @@ async fn pi_history_loads_file_in_recorded_cwd_then_focuses_without_input_or_tas
     assert!(body["message"].as_str().unwrap().contains("默认 Workspace"));
     assert!(body["message"].as_str().unwrap().contains("不表示 Windows 窗口已置前"));
     let calls = herdr.calls();
-    assert_eq!(calls.iter().map(|c| c["kind"].as_str().unwrap()).collect::<Vec<_>>(),vec!["agent_list","workspace_list","tab_create","agent_start","agent_get","agent_focus"]);
+    assert_eq!(calls.iter().filter(|c| matches!(c["kind"].as_str(), Some("workspace_list" | "tab_create" | "agent_start" | "agent_focus")))
+        .map(|c| c["kind"].as_str().unwrap()).collect::<Vec<_>>(), ["workspace_list", "tab_create", "agent_start", "agent_focus"]);
+    assert!(calls.iter().all(|c| matches!(c["kind"].as_str(), Some("workspace_list" | "tab_create" | "agent_start" | "agent_get" | "pane_process_info" | "agent_focus"))));
+    assert_eq!(herdr.chat_registration("pi-old-exact").chat_id, "pi-history-chat");
     assert_eq!(herdr.tabs()[0]["cwd"],json!(root.path()));
     assert_eq!(herdr.tabs()[0]["workspace"],"w-target");
     let start = calls.iter().find(|c| c["kind"] == "agent_start").unwrap();
@@ -52,7 +60,7 @@ async fn pi_history_loads_file_in_recorded_cwd_then_focuses_without_input_or_tas
     assert!(args.windows(2).any(|w| w == [json!("--session"),json!(native)]));
     assert!(!args.iter().any(|a| ["--model","--thinking","--continue","--resume"].contains(&a.as_str().unwrap_or(""))));
     assert_eq!(body["target"]["paneId"],start["pane"]);
-    assert_eq!(start["args"], json!(["--session", native]));
+    assert_eq!(start["args"], json!(["--extension", root.path().join("required-pi-integration.ts"), "--session", native]));
     let actual = common::read_json_lines(&herdr.path().join("started.jsonl"));
     assert!(common::same_path(Path::new(actual[0]["actual_cwd"].as_str().unwrap()),root.path()));
 }
@@ -70,8 +78,7 @@ async fn wrong_session_file_fails_before_creation() {
     assert_eq!(reply.status,502,"{}",reply.body);
     let body: Value = serde_json::from_str(&reply.body).unwrap();
     assert_eq!(body["code"], "native-session-mismatch");
-    assert_eq!(herdr.calls().len(),1);
-    assert_eq!(herdr.calls()[0]["kind"],"agent_list");
+    assert!(herdr.calls().is_empty());
     assert!(herdr.tabs().is_empty());
 }
 
@@ -94,7 +101,7 @@ async fn default_workspace_must_resolve_uniquely_before_creating_any_target() {
         let body: Value = serde_json::from_str(&reply.body).unwrap();
         assert_eq!(body["stage"],"workspace");
         assert_eq!(body["code"],code);
-        assert_eq!(herdr.calls().iter().map(|c| c["kind"].as_str().unwrap()).collect::<Vec<_>>(),["agent_list","workspace_list"]);
+        assert_eq!(herdr.calls().iter().map(|c| c["kind"].as_str().unwrap()).collect::<Vec<_>>(),["workspace_list"]);
         assert!(herdr.tabs().is_empty());
     }
 }
@@ -103,20 +110,19 @@ async fn default_workspace_must_resolve_uniquely_before_creating_any_target() {
 // an agent from a JSON file. Missing cwd is covered by the fallback contracts.
 #[tokio::test]
 async fn unrecognized_agent_type_never_starts_a_process() {
-    for (kind,cwd,code) in [(Value::Null,Value::Null,"unsupported-agent"),(json!("unknown"),Value::Null,"unsupported-agent"),(json!("claude"),Value::Null,"unsupported-agent")] {
+    for kind in [Value::Null, json!("unknown"), json!("claude")] {
         let root = TempDir::new("Pi invalid history");
         let herdr = HerdrFixture::new("pi-invalid-history");
         let config = setup(&root,&herdr,None);
         let mut records: Value = serde_json::from_slice(&std::fs::read(&config.sessions.history_file).unwrap()).unwrap();
-        records[0]["agentType"] = kind;
-        records[0]["cwd"] = cwd;
+        records[0]["agentType"] = kind.clone();
+        records[0]["records"][0]["agentType"] = kind;
         std::fs::write(&config.sessions.history_file,records.to_string()).unwrap();
         let reply = resume(&config).await;
-        assert!(reply.status >= 400,"{}",reply.body);
         let body: Value = serde_json::from_str(&reply.body).unwrap();
-        assert_eq!(body["code"],code);
-        assert!(!body["message"].as_str().unwrap().is_empty());
-        assert!(herdr.calls().iter().all(|c| c["kind"] == "agent_list"));
+        assert_eq!(reply.status, 404, "{body}");
+        assert_eq!(body["code"], "unknown-chat");
+        assert!(herdr.calls().is_empty());
         assert!(herdr.tabs().is_empty());
     }
 }
@@ -141,7 +147,9 @@ async fn failed_launch_wrong_identity_and_focus_failure_cannot_be_success() {
         let body: Value = serde_json::from_str(&reply.body).unwrap();
         assert_eq!(body["outcome"],"failed");
         assert_eq!(body["stage"],stage);
-        assert_eq!(herdr.calls().last().unwrap()["kind"],expected_last);
+        let calls = herdr.calls();
+        assert!(calls.iter().any(|c| c["kind"] == expected_last));
+        if stage != "focus" { assert!(!calls.iter().any(|c| c["kind"] == "agent_focus")); }
         assert_eq!(herdr.calls().iter().filter(|c| c["kind"] == "tab_create").count(),1);
         assert!(!herdr.calls().iter().any(|c| c["kind"] == "agent_prompt"));
     }
@@ -183,13 +191,15 @@ async fn unavailable_file_reports_exact_id_strategy_without_changing_the_result(
     let items = body["degradations"].as_array().expect("visible degradation facts");
     assert_eq!(items.len(), 2);
     assert_eq!(items[1]["element"], "extensions");
+    assert!(items[1]["strategy"].as_str().unwrap().contains("connect-bot"));
     assert_eq!(items[0]["element"], "session-file");
     assert!(items[0]["reason"].as_str().unwrap().contains(missing.to_str().unwrap()));
     assert!(items[0]["strategy"].as_str().unwrap().contains("pi-old-exact"));
     assert!(body["message"].as_str().unwrap().contains("精确原生 ID"));
     let calls = herdr.calls();
     let start = calls.iter().find(|c| c["kind"] == "agent_start").unwrap();
-    assert!(start["args"].as_array().unwrap().windows(2).any(|w| w == [json!("--session"), json!("pi-old-exact")]));
+    assert_eq!(start["args"], json!(["--extension", root.path().join("required-pi-integration.ts"), "--session", "pi-old-exact"]));
+    assert_eq!(herdr.chat_registration("pi-old-exact").chat_id, "pi-history-chat");
     assert!(!missing.exists(), "Resume must not repair the native file");
 }
 

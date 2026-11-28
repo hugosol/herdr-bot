@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use common::sse::SseConnection;
 use common::{
-    HerdrFixture, HttpResponse, TempDir, TestServer, get_over_tcp, post_json_over_tcp,
+    ChatCredentials, HerdrFixture, HttpResponse, TempDir, TestServer, get_over_tcp, post_json_over_tcp,
     request_json_over_tcp, same_path, wait_until,
 };
 use serde_json::{Value, json};
@@ -33,6 +33,7 @@ fn config_with(herdr: &HerdrFixture, storage_dir: &TempDir) -> herdr_bot::Config
     config.zones.registry_file = storage_dir.path().join("zones.json");
     config.tasks.storage_file = storage_dir.path().join("tasks.json");
     config.prompts_file = storage_dir.path().join("prompts.local.toml");
+    config.sessions.history_file = storage_dir.path().join("history.json");
     config.herdr = herdr_bot::HerdrConfig {
         executable: herdr.executable().to_path_buf(),
         ..herdr_bot::HerdrConfig::new("bot-playground")
@@ -905,6 +906,8 @@ async fn invalid_launch_overrides_are_rejected_before_side_effects_without_savin
             (json!({"thinking": "missing-thinking"}), "task-thinking-invalid"),
             (json!({"model": ""}), "task-model-invalid"),
             (json!({"thinking": ""}), "task-thinking-invalid"),
+            (json!({"skill": "missing-skill"}), "task-skill-invalid"),
+            (json!({"skill": ""}), "task-skill-invalid"),
         ];
         for (overrides, code) in cases {
             let mut body = create_body(&zone_path, task_id, &preview, "must not submit");
@@ -975,14 +978,17 @@ async fn app_creation_places_only_after_a_valid_inventory_and_ignores_legacy_ter
         let tab = &common::read_json_lines(&host.path().join("app-tabs.jsonl"))[0];
         assert_eq!(tab["space"], space);
         let argv = &tab["options"]["argv"];
-        for kind in ["launch_identity", "launch_ready"] {
-            let report = json!({"kind":kind,"sessionId":"placement-native","data":{
-                "launchId":argv[6],"targetId":argv[7],"agentType":"omp","cwd":cwd,"pid":43127
-            }});
-            let response = post_json_over_tcp(server.addr(), "/api/sessions/events", &report.to_string()).await;
-            assert_eq!(response.status, 200, "{}", response.body);
-        }
+        let mut report = json!({"kind":"launch_identity", "sessionId":"placement-native", "data":{
+            "launchId":argv[6], "targetId":argv[7], "agentType":"omp", "cwd":cwd, "pid":43127,
+        }});
+        let response = post_json_over_tcp(server.addr(), "/api/sessions/events", &report.to_string()).await;
+        assert_eq!(response.status, 200, "{}", response.body);
+        let registration = common::register_launch(server.addr(), "placement-native", &report["data"]).await;
+        report["kind"] = json!("launch_ready");
+        let response = post_json_over_tcp(server.addr(), "/api/sessions/events", &report.to_string()).await;
+        assert_eq!(response.status, 200, "{}", response.body);
         let succeeded = wait_stage(&server, id, "succeeded").await;
+        assert_eq!(succeeded["chatId"], registration.chat_id);
         assert_eq!(succeeded["workspace"], initializing["workspace"]);
         let sent = calls_of_kind(&host, "core_send");
         assert_eq!(sent.len(), 1);
@@ -1109,50 +1115,61 @@ async fn app_launch_uses_task_environment_and_selected_terminal_without_tui_file
                 "omp-fixture":{"command":storage.path().join("mcp").join("controlled-omp"), "args":["./literal"]}
             }}));
         }
-        let paths = argv.iter().filter_map(Value::as_str).filter_map(|s| Path::new(s).file_name()?.to_str()).collect::<Vec<_>>();
+        let paths = argv[9..argv.len() - 1].iter().filter_map(Value::as_str).filter_map(|s| Path::new(s).file_name()?.to_str()).collect::<Vec<_>>();
         assert!(paths.contains(&format!("{agent}-test-suite.ts").as_str()), "{paths:?}");
-        assert!(paths.contains(&format!("{agent}-connect-bot.ts").as_str()), "{paths:?}");
+        let connect_bot = format!("{agent}-connect-bot.ts");
+        assert_eq!(paths.iter().filter(|name| **name == connect_bot.as_str()).count(), 1, "{paths:?}");
         assert!(paths.contains(&format!("{agent}-model-cost.ts").as_str()), "{paths:?}");
         assert!(!paths.iter().any(|name| name.contains("herdr-agent-state") || name.contains("not-installed")));
+        let session = format!("app-native-{agent}");
         let data = json!({"launchId":argv[6],"targetId":argv[7],"agentType":agent,"cwd":dir,"pid":43127});
-        let report = |kind: &str| json!({"kind":kind,"sessionId":format!("app-native-{agent}"),"data":data}).to_string();
+        let report = |kind: &str| json!({"kind":kind,"sessionId":session,"data":data});
         if agent == "omp" {
             for kind in ["launch_ready", "launch_ready"] {
-                assert_eq!(post_json_over_tcp(server.addr(), "/api/sessions/events", &report(kind)).await.status, 200);
+                assert_eq!(post_json_over_tcp(server.addr(), "/api/sessions/events", &report(kind).to_string()).await.status, 200);
             }
             assert_eq!(calls_of_kind(&host, "core_send").len(), index);
         } else {
             let stale = json!({"kind":"launch_ready","sessionId":"previous-pi-session","data":data}).to_string();
             assert_eq!(post_json_over_tcp(server.addr(), "/api/sessions/events", &stale).await.status, 200);
         }
-        assert_eq!(post_json_over_tcp(server.addr(), "/api/sessions/events", &report("launch_identity")).await.status, 200);
+        let identity = report("launch_identity");
         if agent == "pi" {
-            assert_eq!(creation(&server, id).await, at_init);
-            assert_eq!(calls_of_kind(&host, "core_send").len(), index);
-            assert_eq!(post_json_over_tcp(server.addr(), "/api/sessions/events", &report("launch_ready")).await.status, 200);
+            assert_eq!(post_json_over_tcp(server.addr(), "/api/sessions/events", &identity.to_string()).await.status, 200);
         }
-        assert_eq!(wait_stage(&server, id, "succeeded").await["inputSubmitted"], true);
+        let registration = common::register_launch(server.addr(), &session, &identity["data"]).await;
+        assert!(!wait_until(Duration::from_millis(200), || calls_of_kind(&host, "core_send").len() > index).await);
+        assert_eq!(creation(&server, id).await, at_init);
+        let last_gate = if agent == "omp" { identity } else { report("launch_ready") };
+        let response = post_json_over_tcp(server.addr(), "/api/sessions/events", &last_gate.to_string()).await;
+        assert_eq!(response.status, 200, "{}", response.body);
+        let result = wait_stage(&server, id, "succeeded").await;
+        assert_eq!(result["chatId"], registration.chat_id);
+        assert_eq!(result["inputSubmitted"], true);
         let invocation_log = host.path().join("invocations.jsonl");
         let before_ready_replay = fs::read(&invocation_log).unwrap();
-        assert_eq!(post_json_over_tcp(server.addr(), "/api/sessions/events", &report("launch_ready")).await.status, 200);
+        let replay = post_json_over_tcp(server.addr(), "/api/sessions/events", &report("launch_ready").to_string()).await;
+        assert!(matches!(replay.status, 200 | 409), "{}", replay.body);
         assert_eq!(fs::read(invocation_log).unwrap(), before_ready_replay, "replaying ready is not a native reminder");
         let sent = calls_of_kind(&host, "core_send");
         assert_eq!(sent.len(), index + 1);
         assert_eq!(sent[index]["terminal"], tab["terminal"]);
         assert_eq!(sent[index]["text"], "/skill:teach Literal {unknown}\n\nUser body\nsecond line");
         assert!(calls_of_kind(&host, "agent_prompt").is_empty());
-        native_reminders::assert_panel_state_has_no_host_action(&server, &host, &format!("app-native-{agent}"), &dir).await;
+        native_reminders::assert_panel_state_has_no_host_action(&server, &host, &session, &registration).await;
     }
 }
 
 // S1: public Chat HTTP, production session events, and recorded terminal input.
-// P19–P22/P50: even a successful TUI start cannot authorize input. A different
-// target token signaled before the legitimate owner must not unlock this Chat.
+// P19–P22/P50: native identity and readiness do not authorize input without
+// trusted Chat registration and an authenticated acknowledgment for the same launch.
 #[tokio::test(flavor = "multi_thread")]
 async fn initial_input_requires_the_current_launch_ready_and_is_sent_once() {
     let herdr = HerdrFixture::new("associated task launch");
     let storage = TempDir::new("associated task storage");
-    herdr.set_behavior(json!({"manual_launch_events":true}));
+    let cwd = storage.path().join("alpha");
+    let session = "native-associated-omp";
+    herdr.set_behavior(json!({"manual_launch_events":true,"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":session},"foreground_cwd":cwd,"launch_pid":43127}));
     struct NoPowerOff;
     impl herdr_bot::PowerOff for NoPowerOff {
         fn power_off(&self) -> Result<(), herdr_bot::PowerOffFailure> { panic!("launch must not authorize power-off") }
@@ -1174,9 +1191,6 @@ async fn initial_input_requires_the_current_launch_ready_and_is_sent_once() {
     };
     let launch = export_value("HERDR_BOT_LAUNCH_ID=");
     let target = export_value("HERDR_BOT_LAUNCH_TARGET_ID=");
-    let cwd = storage.path().join("alpha");
-    let session = "native-associated-omp";
-    herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":session}, "foreground_cwd":cwd,"launch_pid":43127}));
     let report = |session: &str, kind: &str, launch: &str, target: &str| json!({
         "sessionId":session,"kind":kind,"data":{"launchId":launch,"targetId":target,"agentType":"omp","cwd":cwd,"pid":43127}
     });
@@ -1197,40 +1211,74 @@ async fn initial_input_requires_the_current_launch_ready_and_is_sent_once() {
         .body(axum::body::Body::from(report(session, "launch_ready", &launch, &target).to_string())).unwrap()).await.unwrap();
     assert_eq!(remote_response.status(), 403);
 
-    let event = |id: &str, kind: &str, data: Value| json!({"sessionId":id,"kind":kind,"data":data});
-    for row in [session, "independent-local-session"] {
-        assert_eq!(post_json_over_tcp(server.addr(), "/api/sessions/events", &event(row,"register",json!({"cwd":cwd})).to_string()).await.status, 200);
-    }
-    assert_eq!(post_json_over_tcp(server.addr(), "/api/sessions/events", &event(session,"state",json!({"value":"working"})).to_string()).await.status, 200);
-    assert_eq!(post_json_over_tcp(server.addr(), "/api/shutdown/monitor", &json!({"sessionId":session,"selected":true}).to_string()).await.status, 200);
-    for (row, state) in [(session, "idle"), ("independent-local-session", "awaiting-input")] {
-        assert_eq!(post_json_over_tcp(server.addr(), "/api/sessions/events", &event(row,"state",json!({"value":state})).to_string()).await.status, 200);
+    let address = server.addr();
+    let unrelated = ChatCredentials::register(address, session, json!({"cwd":cwd,"agentType":"omp"})).await;
+    let other = ChatCredentials::register(address, "independent-local-session", json!({"cwd":cwd,"agentType":"omp"})).await;
+    assert_eq!(unrelated.event(address, "state", Some(json!({"value":"working"}))).await.status, 200);
+    let monitor = json!({"chatId":unrelated.chat_id,"selected":true});
+    assert_eq!(post_json_over_tcp(address, "/api/shutdown/monitor", &monitor.to_string()).await.status, 200);
+    for (registration, value) in [(&unrelated, "idle"), (&other, "awaiting-input")] {
+        assert_eq!(registration.event(address, "state", Some(json!({"value":value}))).await.status, 200);
     }
     clock.advance(Duration::from_secs(2));
     let snapshot = || async {
-        let mut stream = SseConnection::open(server.addr(), "/api/sessions/events", &[]).await;
+        let mut stream = SseConnection::open(address, "/api/sessions/events", &[]).await;
         let mut snapshot = stream.next_frame_within(Duration::from_secs(2)).await.unwrap().json();
         snapshot["shutdown"].as_object_mut().unwrap().remove("serverTime");
         snapshot
     };
     let before = snapshot().await;
-    let idle = before["sessions"].as_array().unwrap().iter().find(|row| row["sessionId"] == session).unwrap();
+    let idle = before["sessions"].as_array().unwrap().iter().find(|row| row["chatId"] == unrelated.chat_id).unwrap();
+    assert_eq!(idle["sessionId"], session);
     assert_eq!(idle["state"], "idle");
     assert_eq!(idle["online"], false);
     assert_eq!(before["shutdown"]["phase"], "none");
-    assert_eq!(before["shutdown"]["monitoredSessionIds"], json!([session]));
+    assert_eq!(before["shutdown"]["monitoredChatIds"], json!([unrelated.chat_id]));
     assert_eq!(creation(&server, &id).await["stage"], "initializing");
-    let identity = report(session,"launch_identity",&launch,&target).to_string();
-    assert_eq!(post_json_over_tcp(server.addr(), "/api/sessions/events", &identity).await.status, 200);
+    let identity = report(session, "launch_identity", &launch, &target);
+    assert_eq!(post_json_over_tcp(address, "/api/sessions/events", &identity.to_string()).await.status, 200);
     assert_eq!(creation(&server, &id).await["stage"], "initializing");
     assert!(calls_of_kind(&herdr, "agent_prompt").is_empty());
     for kind in ["launch_ready", "launch_identity", "launch_ready"] {
-        let response = post_json_over_tcp(server.addr(), "/api/sessions/events", &report(session,kind,&launch,&target).to_string()).await;
-        assert!(matches!(response.status, 200 | 409), "{}", response.body);
+        let response = post_json_over_tcp(address, "/api/sessions/events", &report(session, kind, &launch, &target).to_string()).await;
+        assert_eq!(response.status, 200, "{}", response.body);
     }
+    let wrong = json!({"kind":"register", "sessionId":session, "data":{
+        "cwd":cwd, "agentType":"omp", "pid":43127,
+        "launch":{"launchId":launch, "targetId":"wrong-target"},
+    }});
+    let rejected = post_json_over_tcp(address, "/api/sessions/events", &wrong.to_string()).await;
+    assert_eq!(rejected.status, 409, "{}", rejected.body);
+    assert_eq!(serde_json::from_str::<Value>(&rejected.body).unwrap()["code"], "launch-mismatch");
+    assert!(!wait_until(Duration::from_millis(300), || !calls_of_kind(&herdr, "agent_prompt").is_empty()).await);
+    assert_eq!(creation(&server, &id).await["stage"], "initializing");
+    assert_eq!(snapshot().await, before, "unrelated registration and rejected proof must not admit the launch");
+
+    let registration = ChatCredentials::register(address, session, json!({
+        "cwd":cwd, "agentType":"omp", "pid":43127,
+        "launch":{"launchId":launch, "targetId":target},
+    })).await;
+    let wrong_ack = post_json_over_tcp(address, "/api/sessions/events", &json!({
+        "kind":"heartbeat", "chatId":registration.chat_id,
+    }).to_string()).await;
+    assert_eq!(wrong_ack.status, 401, "{}", wrong_ack.body);
+    assert!(!wait_until(Duration::from_millis(300), || !calls_of_kind(&herdr, "agent_prompt").is_empty()).await);
+    assert_eq!(creation(&server, &id).await["stage"], "initializing");
+
+    let ack = registration.event(address, "heartbeat", None).await;
+    assert_eq!(ack.status, 200, "{}", ack.body);
     let result = wait_stage(&server, &id, "succeeded").await;
     assert_eq!(result["inputSubmitted"], true);
-    assert_eq!(snapshot().await, before);
+    assert_eq!(result["chatId"], registration.chat_id);
+    assert_ne!(registration.chat_id, session);
+    assert_ne!(registration.chat_id, unrelated.chat_id);
+    let mut after = snapshot().await;
+    let rows = after["sessions"].as_array_mut().unwrap();
+    let launched = rows.iter().position(|row| row["chatId"] == registration.chat_id).unwrap();
+    let launched = rows.remove(launched);
+    assert_eq!(launched["sessionId"], session);
+    assert_eq!(launched["online"], true);
+    assert_eq!(after, before, "admission must not change other Chats or shutdown selection");
     for _ in 0..2 { assert_eq!(creation(&server, &id).await, result); }
     let calls = calls_of_kind(&herdr, "agent_prompt");
     assert_eq!(calls.len(), 1);
@@ -1476,6 +1524,7 @@ async fn a_failed_agent_start_never_submits_input() {
     assert_eq!(failed["failure"]["stage"], "start");
     assert_eq!(failed["failure"]["code"], "herdr-command-failed");
     assert_eq!(failed["inputSubmitted"], false);
+    assert!(failed.get("chatId").is_none(), "a refused launch has no registered Chat");
     assert!(failed["tabId"].as_str().is_some());
     assert!(failed["paneId"].as_str().is_some());
     assert!(
@@ -1887,9 +1936,9 @@ async fn a_public_request_cannot_override_the_configured_workspace() {
     assert_eq!(tabs[0]["workspace"], "w-target");
 }
 
-/// P43：创建 Chat 不自动登记 connect-bot 会话，也不修改关机监听或安排。
+/// P43: a managed Chat is visible in current sessions and history without opting into shutdown.
 #[tokio::test(flavor = "multi_thread")]
-async fn creating_a_chat_does_not_register_sessions_or_change_shutdown_state() {
+async fn creating_a_chat_registers_the_launch_without_changing_shutdown_state() {
     let herdr = HerdrFixture::new("task creation isolation");
     let storage = TempDir::new("task creation isolation storage");
     let server = TestServer::start(&config_with(&herdr, &storage)).await;
@@ -1908,9 +1957,15 @@ async fn creating_a_chat_does_not_register_sessions_or_change_shutdown_state() {
     .await;
     let accepted: Value = serde_json::from_str(&response.body).expect("创建回执是 JSON");
     let id = accepted["id"].as_str().expect("创建标识");
-    wait_stage(&server, id, "succeeded").await;
+    let finished = wait_stage(&server, id, "succeeded").await;
+    let tab = &herdr.tabs()[0];
+    let session = format!("fixture-session-{}", tab["pane_id"].as_str().unwrap());
+    let registration = herdr.chat_registration(&session);
+    assert_eq!(finished["chatId"], registration.chat_id);
+    assert_ne!(registration.chat_id, session);
+    assert_ne!(finished["chatId"], preview["chatId"], "the display suffix is not a persistent Chat ID");
+    assert!(!finished.to_string().contains(registration.token.as_str()));
 
-    // 独立读取公开观察流的快照：没有新增会话，也没有监听或倒计时。
     let mut connection = SseConnection::open(server.addr(), "/api/sessions/events", &[]).await;
     assert_eq!(connection.status, 200);
     let frame = connection
@@ -1919,15 +1974,33 @@ async fn creating_a_chat_does_not_register_sessions_or_change_shutdown_state() {
         .expect("观察流必须在时限内给出首帧");
     frame.named("snapshot");
     let snapshot = frame.json();
-    assert_eq!(
-        snapshot["sessions"],
-        json!([]),
-        "创建 Chat 不应产生 connect-bot 登记"
-    );
-    assert_eq!(snapshot["shutdown"]["monitoredSessionIds"], json!([]));
+    let rows = snapshot["sessions"].as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["chatId"], registration.chat_id);
+    assert_eq!(rows[0]["sessionId"], session);
+    assert_eq!(rows[0]["online"], true);
+    assert!(!snapshot.to_string().contains(registration.token.as_str()));
+    assert_eq!(snapshot["shutdown"]["monitoredChatIds"], json!([]));
     assert_eq!(snapshot["shutdown"]["phase"], "none");
     assert!(snapshot["shutdown"].get("arrangementId").is_none());
     assert!(snapshot["shutdown"].get("deadline").is_none());
+
+    let history = get_over_tcp(server.addr(), "/api/chats/history").await;
+    assert_eq!(history.status, 200, "{}", history.body);
+    assert!(!history.body.contains(registration.token.as_str()));
+    let history: Value = serde_json::from_str(&history.body).unwrap();
+    assert_eq!(history["total"], 1);
+    let chat = &history["sessions"][0];
+    assert_eq!(chat["chatId"], registration.chat_id);
+    assert_eq!(chat["sessionName"], finished["name"]);
+    assert_eq!(chat["originalWorkspaceId"], tab["workspace"]);
+    assert_eq!(chat["records"].as_array().unwrap().len(), 1);
+    assert_eq!(chat["records"][0]["sessionId"], session);
+    assert_eq!(chat["records"][0]["agentType"], "omp");
+    let saved = fs::read_to_string(storage.path().join("history.json")).unwrap();
+    assert!(!saved.contains(registration.token.as_str()));
+    let saved: Value = serde_json::from_str(&saved).unwrap();
+    assert_eq!(saved[0]["sourceTaskId"], task_id);
 }
 
 /// P49（名称侧）：引号、中文、空格与 Shell 特殊字符的名称经生产调用包装层原样到达外部，
@@ -2177,6 +2250,37 @@ async fn both_skills_submit_one_native_skill_invocation_with_the_full_body() {
         ],
         "每次创建只提交一次，不先单独发起 Skill 轮次"
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn per_launch_skill_override_replaces_clears_and_inherits_without_saving() {
+    let inputs = input_fixture("launch skill override").await;
+    for agent in ["omp", "pi"] {
+        let mut task = input_task(Some("teach"), PREWRITTEN_PROMPT);
+        task["agent"] = json!(agent);
+        let saved = save_task(&inputs.server, task).await;
+        let task_id = saved["id"].as_str().unwrap();
+        for (overrides, expected) in [
+            (json!({"skill": "code-review"}), PREWRITTEN_CODE_REVIEW_BODY),
+            (json!({"skill": null}), PREWRITTEN_PLAIN_BODY),
+            (json!({}), PREWRITTEN_TEACH_BODY),
+        ] {
+            let response = preview(&inputs.server, &inputs.zone, task_id).await;
+            assert_eq!(response.status, 200, "{}", response.body);
+            let preview: Value = serde_json::from_str(&response.body).unwrap();
+            let mut body = create_body(&inputs.zone, task_id, &preview, PREWRITTEN_INPUT);
+            body.as_object_mut().unwrap().extend(overrides.as_object().unwrap().clone());
+            let response = create(&inputs.server, body).await;
+            assert_eq!(response.status, 202, "{}", response.body);
+            let accepted: Value = serde_json::from_str(&response.body).unwrap();
+            let finished = wait_stage(&inputs.server, accepted["id"].as_str().unwrap(), "succeeded").await;
+            assert_eq!(finished["inputSubmitted"], true);
+            let prompt = calls_of_kind(&inputs.herdr, "agent_prompt").pop().unwrap();
+            assert_eq!(common::prompt_body(&prompt), expected);
+            assert_eq!(read_task(&inputs.server, task_id).await, saved);
+        }
+    }
+    assert_eq!(calls_of_kind(&inputs.herdr, "agent_prompt").len(), 6);
 }
 
 /// P22 / P30：无 Skill 时正文只由固定 prompt 与本次 input 组成，不补 Skill 前缀；

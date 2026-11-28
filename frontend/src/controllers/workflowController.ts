@@ -34,7 +34,7 @@ export async function startRun(file: string, input: RunPreflightInput): Promise<
   throw new Error(value?.message ?? `启动未取得有效响应：HTTP ${response.status}；不会自动重试，请先核实现场。`)
 }
 
-export type ChatReference = { sessionId: string; workspaceId: string; tabId: string; paneId: string; agentName: string }
+export type ChatReference = { chatId: string; workspaceId: string; tabId: string; paneId: string; agentName: string }
 export type FileAddress = { id: string; path: string }
 export type ScriptLifecycle = { status: 'running'; startedAt: number } | { status: 'succeeded'; startedAt: number; endedAt: number } | { status: 'failed'; startedAt: number; endedAt: number; failure: unknown }
 type ExecutionFiles = { id: string; zone: string; zoneId?: string; inputRule: InputRule[] | null; outputRule: OutputRule[] | null; inputs: FileAddress[] | null; autoApproved: boolean; approved: boolean; approvalSource: 'auto' | 'manual' | null; autoClose?: boolean; endNode?: boolean }

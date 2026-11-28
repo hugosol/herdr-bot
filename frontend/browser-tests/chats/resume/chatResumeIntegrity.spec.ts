@@ -1,14 +1,14 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test, type Page, type TestInfo, type Locator } from '@playwright/test'
-import { startServer, type E2EServer } from '../../support/support'
+import { fixtureChatId, historyChat, startServer, type E2EServer } from '../../support/support'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
 type Policy = 'filtered' | 'discovery'
 type Scenario = {
-  agent: string; policy: Policy; root: string; cwd: string; fixed: string
-  optional: string; id: string; native: string; historyFile: string; name: string
+  agent: 'omp' | 'pi'; policy: Policy; root: string; cwd: string; fixed: string; connect: string
+  optional: string; id: string; chatId: string; native: string; historyFile: string; name: string
   identity: { native_session: { agent: string; source: string; kind: string; value: string }; native_cwd: string }
 }
 
@@ -23,7 +23,7 @@ async function accepted(endpoint: string, body: unknown) {
 
 // Approved seams: S1 delivered page, S2 real HTTP/files/restart, S3 production
 // CLI adapter with only external Herdr controlled. Never execute a fixture .ts.
-async function prepare(agent: string, policy: Policy) {
+async function prepare(agent: 'omp' | 'pi', policy: Policy): Promise<Scenario> {
   server = await startServer({ herdr: {} })
   const root = path.dirname(server.configPath)
   const cwd = path.join(root, 'isolated integrity cwd')
@@ -32,7 +32,8 @@ async function prepare(agent: string, policy: Policy) {
   const optional = path.join(cwd, 'optional.ts')
   fs.writeFileSync(fixed, "throw new Error('do not import fixture')\n")
   fs.writeFileSync(optional, "throw new Error('do not import fixture')\n")
-  fs.writeFileSync(server.metadataFile, `skills = []\n[[agents]]\nid = '${agent}'\nlabel = '${agent}'\n[[models]]\nid = 'default'\nlabel = 'Default'\n[[extensions]]\nid = 'identity-fixed'\nlabel = 'Identity fixed'\nagent = '${agent}'\nkind = 'fixed'\nentrypoint = '${fixed}'\n[[extensions]]\nid = 'optional'\nlabel = 'Secondary fixed marker'\nagent = '${agent}'\nkind = 'fixed'\nentrypoint = '${optional}'\n`)
+  const connect = path.join(root, 'extensions', `${agent}-connect-bot.ts`)
+  fs.writeFileSync(server.metadataFile, `skills = []\n[[agents]]\nid = '${agent}'\nlabel = '${agent}'\n[[models]]\nid = 'default'\nlabel = 'Default'\n[[extensions]]\nid = 'identity-fixed'\nlabel = 'Identity fixed'\nagent = '${agent}'\nkind = 'fixed'\nentrypoint = '${fixed}'\n[[extensions]]\nid = 'optional'\nlabel = 'Secondary fixed marker'\nagent = '${agent}'\nkind = 'fixed'\nentrypoint = '${optional}'\n[[extensions]]\nid = '${agent}-connect-bot'\nlabel = 'connect-bot'\nagent = '${agent}'\nkind = 'fixed'\nentrypoint = '${connect}'\n`)
   const id = `${agent}-integrity-history`
   const native = path.join(cwd, 'original.jsonl')
   fs.writeFileSync(native, `${JSON.stringify({ type: 'session', version: 3, id, cwd })}\n`)
@@ -47,15 +48,16 @@ async function prepare(agent: string, policy: Policy) {
     const preview = await accepted('/api/chats/preview', { zone: 'test/zone', taskId: taskId })
     const job = await accepted('/api/chats', { zone: 'test/zone', taskId: taskId, chatId: preview.chatId, input: 'SEED ONLY' })
     await expect.poll(async () => (await (await fetch(`${server!.baseURL}/api/chats/${job.id}`)).json()).stage).toBe('succeeded')
-    await expect.poll(async () => (await (await fetch(`${server!.baseURL}/api/sessions/history`)).json()).total).toBe(1)
+    await expect.poll(async () => (await (await fetch(`${server!.baseURL}/api/chats/history`)).json()).total).toBe(1)
     fs.unlinkSync(optional)
   } else {
     // Independently prewritten legacy history; no source is invented by reads.
-    fs.writeFileSync(historyFile, JSON.stringify([{ sessionId: id, sessionName: name, agentType: agent, cwd, sessionFile: native, originalWorkspaceId: 'w-target', firstRecordedAt: 123 }]))
+    fs.writeFileSync(historyFile, JSON.stringify([historyChat({ sessionId: id, sessionName: name, agentType: agent, cwd, sessionFile: native, firstRecordedAt: 123 }, { originalWorkspaceId: 'w-target' })]))
   }
   await server.restart()
   server.setHerdrBehavior(identity)
-  return { agent, policy, root, cwd, fixed, optional, id, native, identity, historyFile, name }
+  const chatId = policy === 'filtered' ? fixtureChatId(server, id) : `chat-${id}`
+  return { agent, policy, root, cwd, fixed, connect, optional, id, chatId, native, identity, historyFile, name }
 }
 async function openHistory(page: Page, scenario: Scenario) {
   await page.goto(server!.baseURL)
@@ -77,7 +79,7 @@ async function saveEvidence(page: Page, info: TestInfo, label: string, evidence:
 // P15 combined slice. Independent contract outcome: all three actual choices
 // survive to confirmed success. Plausible violation: last fallback overwrites
 // earlier reasons, or filtered mode silently becomes native discovery.
-for (const agent of ['pi', 'omp']) {
+for (const agent of ['pi', 'omp'] as const) {
   for (const policy of ['filtered', 'discovery'] as const) {
     test(`${agent} ${policy} combines exact ID and deleted Workspace without losing a degradation`, async ({ page }, info) => {
       const s = await prepare(agent, policy)
@@ -99,17 +101,22 @@ for (const agent of ['pi', 'omp']) {
       }
       if (policy === 'filtered') {
         for (const text of ['Secondary fixed marker', 'optional', '入口不存在', '跳过', '仍关闭扩展自动发现']) await expect(status).toContainText(text)
-        await expect(status).not.toContainText('原生默认扩展发现')
+        await expect(status).not.toContainText('仅显式加载必需的 connect-bot')
       } else {
-        for (const text of ['缺少来源 Task', '原生默认扩展发现', '不显式追加 Task']) await expect(status).toContainText(text)
+        for (const text of ['缺少来源 Task', '仅显式加载必需的 connect-bot', '不回放来源 Task']) await expect(status).toContainText(text)
         await expect(status).not.toContainText('跳过此扩展')
       }
       expect(result.target.workspaceId).toBe('w-fallback')
       const calls = server!.herdrCalls().slice(offset)
       expect(calls.filter(c => c.kind === 'agent_start')).toHaveLength(1)
-      expect(calls.find(c => c.kind === 'agent_start')!.args).toEqual([...(policy === 'filtered' ? ['--no-extensions', ...(agent === 'pi' ? ['--extension', 'builtin:mcp', '--extension', 'builtin:tool-search', '--extension', 'builtin:codemode'] : []), '--extension', s.fixed] : []), agent === 'pi' ? '--session' : '--resume', s.id])
+      expect(calls.find(c => c.kind === 'agent_start')!.args).toEqual(['--no-extensions', ...(policy === 'filtered' ? [...(agent === 'pi' ? ['--extension', 'builtin:mcp', '--extension', 'builtin:tool-search', '--extension', 'builtin:codemode'] : []), '--extension', s.fixed] : []), '--extension', s.connect, agent === 'pi' ? '--session' : '--resume', s.id])
       // History rendering may independently resolve Workspace labels.
-      expect(calls.filter(c => c.kind !== 'workspace_list').map(c => c.kind)).toEqual(['agent_list', 'tab_create', 'agent_start', 'agent_get', 'agent_focus'])
+      const effects = calls.filter(c => c.kind !== 'workspace_list')
+      expect(effects[0].kind).toBe('tab_create')
+      expect(effects[1].kind).toBe('agent_start')
+      expect(effects.slice(2, -1).map(c => c.kind)).toEqual(expect.arrayContaining(['agent_get']))
+      expect(effects.slice(2, -1).every(c => c.kind === 'agent_get')).toBe(true)
+      expect(effects.at(-1)?.kind).toBe('agent_focus')
       expect(fs.readFileSync(s.historyFile)).toEqual(historyBefore)
       expect(fs.existsSync(s.native)).toBe(false)
       await saveEvidence(page, info, `${agent}-${policy}-combined`, { result, calls, historyUnchanged: true, nativeStillAbsent: true })
@@ -120,7 +127,7 @@ for (const agent of ['pi', 'omp']) {
 // P16: independently specified refusal, wrong identity, absent identity and
 // failed focus must remain failed/unconfirmed, never generic degraded success.
 // Missing optional file is real; only Herdr supplies each external condition.
-for (const agent of ['pi', 'omp']) {
+for (const agent of ['pi', 'omp'] as const) {
   for (const fault of ['start', 'mismatch', 'confirm', 'focus']) {
     test(`${agent} filtered ${fault} keeps authoritative result and prior degradation on HTTP and page`, { tag: fault === 'confirm' ? '@time-contract' : [] }, async ({ page }, info) => {
       const s = await prepare(agent, 'filtered')
@@ -166,7 +173,7 @@ for (const agent of ['pi', 'omp']) {
 // P16: the contract permits reporting selected strategies, not future ones.
 // A real native mismatch stops before environment selection; failed original
 // lookup or missing default stops before a Workspace replacement is selected.
-for (const agent of ['pi', 'omp']) {
+for (const agent of ['pi', 'omp'] as const) {
   for (const stop of ['session', 'workspace-query', 'missing-default']) {
     test(`${agent} ${stop} does not invent unreached fallback strategies`, async ({ page }, info) => {
       const s = await prepare(agent, 'filtered')
@@ -189,7 +196,7 @@ for (const agent of ['pi', 'omp']) {
       expect(result.fallback).toBe(false)
       const alert = row.getByRole('alert')
       await expect(alert).toContainText('尚未确认恢复成功')
-      for (const text of ['已回退到', '原生默认扩展发现', '已确认恢复同一']) await expect(alert).not.toContainText(text)
+      for (const text of ['已回退到', '仅显式加载必需的 connect-bot', '已确认恢复同一']) await expect(alert).not.toContainText(text)
       if (stop === 'session') {
         await expect(alert).not.toContainText('跳过此扩展')
         await expect(alert).not.toContainText('精确原生 ID')
@@ -197,20 +204,18 @@ for (const agent of ['pi', 'omp']) {
         for (const text of ['精确原生 ID', 'Secondary fixed marker', '入口不存在', '跳过']) await expect(alert).toContainText(text)
       }
       const calls = server!.herdrCalls().slice(offset)
-      expect(calls.filter(c => c.kind === 'agent_list')).toHaveLength(1)
+      expect(calls.filter(c => c.kind === 'agent_list')).toHaveLength(0)
       expect(calls.every(c => ['agent_list', 'workspace_list'].includes(String(c.kind)))).toBe(true)
       await saveEvidence(page, info, `${agent}-${stop}-unreached`, { result, calls, noMutatingCalls: true })
     })
   }
 }
 
-// P20 on both new policies. A file gate establishes actual overlap at external
-// start, not an arbitrary sleep. Independent duplicate HTTP must return while
-// owner is blocked. Structured CLI timeout is uncertain despite process exit;
-// later lookup/identity failures cannot turn that retained target into no match.
-for (const agent of ['pi', 'omp']) {
+// P20: hold the real start boundary to prove concurrent rejection, then verify
+// that an unconfirmed terminal cannot bypass the required connect-bot setup.
+for (const agent of ['pi', 'omp'] as const) {
   for (const policy of ['filtered', 'discovery'] as const) {
-    test(`${agent} ${policy} rejects overlapping requests and retains structured-timeout target for retry lookup`, async ({ page }, info) => {
+    test(`${agent} ${policy} rejects overlapping requests and cannot navigate an unconfirmed target as a Resume`, async ({ page }, info) => {
       const s = await prepare(agent, policy)
       const release = path.join(s.root, 'release-start')
       server!.setHerdrBehavior({ ...s.identity, timeout_agent_start: true, agent_start_gate: { wait_for_file: release, timeout_ms: 30000 } })
@@ -218,11 +223,11 @@ for (const agent of ['pi', 'omp']) {
       const offset = server!.herdrCalls().length
       const pending = clickResume(page, row)
       await expect.poll(() => server!.herdrCalls().slice(offset).filter(c => c.kind === 'agent_start').length).toBe(1)
-      await expect(row.getByRole('button', { name: '正在定位／恢复…' })).toBeDisabled()
+      await expect(row.getByRole('button', { name: '正在恢复…' })).toBeDisabled()
       await expect(row.getByRole('status')).toHaveCount(0)
       const duplicate = await fetch(`${server!.baseURL}/api/chats/resume`, {
         method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ sessionId: s.id }), signal: AbortSignal.timeout(3000),
+        body: JSON.stringify({ chatId: s.chatId, sessionId: s.id, agentType: s.agent }), signal: AbortSignal.timeout(3000),
       })
       expect(duplicate.status).toBe(409)
       expect((await duplicate.json()).code).toBe('resume-in-progress')
@@ -239,7 +244,7 @@ for (const agent of ['pi', 'omp']) {
       expect(result.progress).toEqual({ tabCreated: true, startSubmitted: true, conversationConfirmed: false, focused: false })
       expect(result.degradations.map((d: { element: string }) => d.element)).toEqual([policy === 'filtered' ? 'extension' : 'extensions'])
       const alert = row.getByRole('alert')
-      for (const text of ['恢复存在降级', '启动结果未确认', '不能据此判断未启动', '不自动关闭', policy === 'filtered' ? 'Secondary fixed marker' : '原生默认扩展发现']) await expect(alert).toContainText(text)
+      for (const text of ['恢复存在降级', '启动结果未确认', '不能据此判断未启动', '不自动关闭', policy === 'filtered' ? 'Secondary fixed marker' : '仅显式加载必需的 connect-bot']) await expect(alert).toContainText(text)
       await expect(alert).not.toContainText('已确认恢复同一')
       const startedFile = path.join(s.root, 'herdr', 'started.jsonl')
       const started = JSON.parse(fs.readFileSync(startedFile, 'utf8').trim().split('\n').at(-1)!)
@@ -248,47 +253,23 @@ for (const agent of ['pi', 'omp']) {
       for (const value of [started.workspace_id, started.tab_id, started.pane_id, started.name]) await expect(row.getByLabel('Resume 目标').getByText(value, { exact: true })).toBeVisible()
       await saveEvidence(page, info, `${agent}-${policy}-structured-timeout`, { result, calls: server!.herdrCalls().slice(offset), retainedTarget: started, duplicateStatus: duplicate.status })
 
-      const retryFailures = []
-      for (const fault of ['query', 'identity']) {
-        // Bad candidate identities are skippable. A matched identity with an
-        // invalid navigation target must still fail lookup without starting again.
-        server!.setHerdrBehavior(fault === 'query' ? { fail_agent_list: true } : {
-          agents: [{ ...started, agent_session: s.identity.native_session, pane_id: '' }],
-        })
-        const retry = await clickResume(page, row)
-        const failure = await retry.json()
-        expect(retry.status()).toBe(502)
-        expect(failure.outcome).toBe('failed')
-        expect(failure.stage).toBe('lookup')
-        expect(failure.code).toBe(fault === 'query' ? 'herdr-command-failed' : 'identity-verification-failed')
-        await expect(row.getByRole('alert')).toContainText('Herdr 查找／身份核实')
-        await expect(row.getByRole('status')).toHaveCount(0)
-        retryFailures.push(failure)
-      }
-      // P11: an existing native target does not reload even an edited source
-      // environment, nor require a currently readable launch catalog.
-      if (policy === 'filtered') {
-        const { id: taskId, ...task } = (await server!.getTasks()).tasks[0]
-        const edited = await fetch(`${server!.baseURL}/api/tasks/${taskId}`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...task, prompt: 'EDITED INITIAL NEVER REPLAY' }) })
-        expect(edited.status).toBe(200)
-      }
       fs.writeFileSync(server!.metadataFile, 'independently broken catalog !!!')
       server!.setHerdrBehavior({ agents: [{ ...started, agent_session: s.identity.native_session }] })
       const retry = await clickResume(page, row)
-      const located = await retry.json()
-      expect(retry.status()).toBe(200)
-      expect(located.outcome).toBe('located')
-      expect(located.target).toEqual(result.target)
-      await expect(row.getByRole('status')).toHaveText('已切换到当前herdr焦点')
+      const failure = await retry.json()
+      expect(retry.status()).toBe(502)
+      expect(failure).toMatchObject({ outcome: 'failed', stage: 'settings', code: 'connect-bot-unavailable' })
+      await expect(row.getByRole('alert')).toContainText('尚未确认恢复成功')
+      await expect(row.getByRole('status')).toHaveCount(0)
       const calls = server!.herdrCalls().slice(offset)
-      expect(calls.filter(c => c.kind === 'agent_list')).toHaveLength(4)
+      expect(calls.filter(c => c.kind === 'agent_list')).toHaveLength(0)
       expect(calls.filter(c => c.kind === 'tab_create')).toHaveLength(1)
       expect(calls.filter(c => c.kind === 'agent_start')).toHaveLength(1)
-      expect(calls.filter(c => c.kind === 'agent_focus')).toHaveLength(1)
-      expect(calls.find(c => c.kind === 'agent_start')!.args).toEqual([...(policy === 'filtered' ? ['--no-extensions', ...(agent === 'pi' ? ['--extension', 'builtin:mcp', '--extension', 'builtin:tool-search', '--extension', 'builtin:codemode'] : []), '--extension', s.fixed] : []), agent === 'pi' ? '--session' : '--resume', s.native])
+      expect(calls.filter(c => c.kind === 'agent_focus')).toHaveLength(0)
+      expect(calls.find(c => c.kind === 'agent_start')!.args).toEqual(['--no-extensions', ...(policy === 'filtered' ? [...(agent === 'pi' ? ['--extension', 'builtin:mcp', '--extension', 'builtin:tool-search', '--extension', 'builtin:codemode'] : []), '--extension', s.fixed] : []), '--extension', s.connect, agent === 'pi' ? '--session' : '--resume', s.native])
       expect(calls.every(c => ['workspace_list', 'agent_list', 'tab_create', 'agent_start', 'agent_focus'].includes(String(c.kind)))).toBe(true)
       expect(server!.herdrTabs().at(-1)!.pane_id).toBe(started.pane_id)
-      await saveEvidence(page, info, `${agent}-${policy}-retry-located`, { located, retryFailures, calls, retainedTarget: started })
+      await saveEvidence(page, info, `${agent}-${policy}-retry-refused`, { failure, calls, retainedTarget: started })
     })
   }
 }

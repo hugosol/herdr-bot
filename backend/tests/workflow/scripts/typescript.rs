@@ -3,7 +3,7 @@ use super::*;
 
 #[tokio::test]
 async fn typescript_collect_observes_live_output_without_consuming_or_owning_execution() {
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::io::AsyncReadExt;
 
     const MANAGER: &str = "typescript-output-manager";
     const LOGS: &str = "/api/workflow/manager/script-output";
@@ -40,11 +40,11 @@ export default async function(context) {
     let other = s.start("different-output-manager").await;
     let dispatch = s.dispatch(MANAGER, &["custom"]).await;
     let id = &dispatch["snapshot"]["nodes"]["custom"]["execution"]["id"];
-    let identity = json!({"sessionId": MANAGER}).to_string();
+    let manager = s.chat(MANAGER);
     let snapshot = async |await_line: &str| {
         let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
         loop {
-            let response = post_json_over_tcp(s.server.addr(), LOGS, &identity).await;
+            let response = agent_post(s.server.addr(), &manager, LOGS, json!({})).await;
             assert_eq!(response.status, 200, "{}", response.body);
             let output: Value = serde_json::from_str(&response.body).unwrap();
             if output["nodes"][0]["lines"].as_array().is_some_and(|lines| lines.iter().any(|line| line == await_line)) {
@@ -63,19 +63,20 @@ export default async function(context) {
     assert_eq!(node["status"], "running");
     assert_eq!(node["lines"], json!(["one", "two", "three", "four", "partial "]));
     assert!(node["lastOutputAt"].as_u64().unwrap() <= first["observedAt"].as_u64().unwrap());
-    let denied = post_json_over_tcp(s.server.addr(), LOGS, r#"{"sessionId":"unassociated"}"#).await;
+    let unrelated = ChatCredentials::register(s.server.addr(), "unassociated", json!({"cwd":s.data.path(),"agentType":"omp"})).await;
+    let denied = agent_post(s.server.addr(), &unrelated, LOGS, json!({})).await;
     assert_eq!(denied.status, 403, "{}", denied.body);
-    let selector = post_json_over_tcp(s.server.addr(), LOGS, &json!({"sessionId":MANAGER,"runId":other["id"]}).to_string()).await;
+    assert_eq!(serde_json::from_str::<Value>(&denied.body).unwrap()["code"], "manager-unassociated");
+    let selector = agent_post(s.server.addr(), &manager, LOGS, json!({"runId":other["id"]})).await;
     assert_eq!(selector.status, 400, "{}", selector.body);
-    let other_output = post_json_over_tcp(s.server.addr(), LOGS, r#"{"sessionId":"different-output-manager"}"#).await;
+    let other_output = s.agent("different-output-manager", LOGS, json!({})).await;
     assert_eq!(other_output.status, 200, "{}", other_output.body);
     let other_output: Value = serde_json::from_str(&other_output.body).unwrap();
     assert_eq!(other_output["runId"], other["id"]);
     assert_eq!(other_output["nodes"], json!([]));
 
     // Wait for the real collect response headers before dropping its TCP caller.
-    let mut caller = tokio::net::TcpStream::connect(s.server.addr()).await.unwrap();
-    caller.write_all(format!("POST {COLLECT} HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{identity}", s.server.addr(), identity.len()).as_bytes()).await.unwrap();
+    let mut caller = open_collect(s.server.addr(), &manager).await;
     let mut headers = Vec::new();
     tokio::time::timeout(Duration::from_secs(2), async {
         while !headers.ends_with(b"\r\n\r\n") { headers.push(caller.read_u8().await.unwrap()); }
@@ -97,7 +98,7 @@ export default async function(context) {
     let retained = snapshot("stderr-inflight continued").await;
     assert_eq!(retained["nodes"][0]["status"], "succeeded");
     assert_eq!(retained["nodes"][0]["lines"][2], "stdout-inflight");
-    let collected = post_json_over_tcp(s.server.addr(), COLLECT, &identity).await;
+    let collected = agent_post(s.server.addr(), &manager, COLLECT, json!({})).await;
     assert_eq!(collected.status, 200, "{}", collected.body);
     let collected: Value = serde_json::from_str(&collected.body).unwrap();
     assert_eq!(collected["reason"], "notification");
@@ -113,9 +114,9 @@ export default async function(context) {
         }
         return {status:'success'};
     };"#).unwrap();
-    let fail = post_json_over_tcp(s.server.addr(), "/api/workflow/manager/fail", &json!({"sessionId":MANAGER,"nodeId":"custom","reason":"Inspect and repeat"}).to_string()).await;
+    let fail = s.agent(&MANAGER, "/api/workflow/manager/fail", json!({"nodeId":"custom","reason":"Inspect and repeat"})).await;
     assert_eq!(fail.status, 200, "{}", fail.body);
-    let retry = post_json_over_tcp(s.server.addr(), "/api/workflow/manager/retry", &json!({"sessionId":MANAGER,"nodeId":"custom","reason":"Old effects inspected","confirmed":true}).to_string()).await;
+    let retry = s.agent(&MANAGER, "/api/workflow/manager/retry", json!({"nodeId":"custom","reason":"Old effects inspected","confirmed":true})).await;
     assert_eq!(retry.status, 200, "{}", retry.body);
     let current = snapshot("retry only").await;
     assert_eq!(current["nodes"].as_array().unwrap().len(), 1);
@@ -124,11 +125,11 @@ export default async function(context) {
     assert_eq!(current["nodes"][0]["lines"], json!(["retry only"]));
     fs::write(zone.join("retry-finish"), "release retry").unwrap();
     ended_count(&s, &run, 2).await;
-    let complete = post_json_over_tcp(s.server.addr(), "/api/workflow/manager/complete", &json!({"sessionId":MANAGER,"nodeId":"custom","reason":"Read actual result"}).to_string()).await;
+    let complete = s.agent(&MANAGER, "/api/workflow/manager/complete", json!({"nodeId":"custom","reason":"Read actual result"})).await;
     assert_eq!(complete.status, 200, "{}", complete.body);
-    let finish = post_json_over_tcp(s.server.addr(), "/api/workflow/manager/finish", &identity).await;
+    let finish = agent_post(s.server.addr(), &manager, "/api/workflow/manager/finish", json!({})).await;
     assert_eq!(finish.status, 200, "{}", finish.body);
-    let gone = post_json_over_tcp(s.server.addr(), LOGS, &identity).await;
+    let gone = agent_post(s.server.addr(), &manager, LOGS, json!({})).await;
     assert_eq!(gone.status, 200, "{}", gone.body);
     assert_eq!(serde_json::from_str::<Value>(&gone.body).unwrap()["nodes"], json!([]));
 }
@@ -160,9 +161,9 @@ export default async function(context) {
     struct Release(std::path::PathBuf);
     impl Drop for Release { fn drop(&mut self) { let _ = fs::write(&self.0, "release owned Bun"); } }
     let _release = Release(release.clone());
-    let failed = post_json_over_tcp(s.server.addr(), "/api/workflow/manager/fail", &json!({"sessionId":"typescript-retry-manager","nodeId":"custom","reason":"Inspect and repeat independent work"}).to_string()).await;
+    let failed = s.agent("typescript-retry-manager", "/api/workflow/manager/fail", json!({"nodeId":"custom","reason":"Inspect and repeat independent work"})).await;
     assert_eq!(failed.status, 200, "{}", failed.body);
-    let retried = post_json_over_tcp(s.server.addr(), "/api/workflow/manager/retry", &json!({"sessionId":"typescript-retry-manager","nodeId":"custom","reason":"Old effects inspected","confirmed":true}).to_string()).await;
+    let retried = s.agent("typescript-retry-manager", "/api/workflow/manager/retry", json!({"nodeId":"custom","reason":"Old effects inspected","confirmed":true})).await;
     assert_eq!(retried.status, 200, "{}", retried.body);
     let retry: Value = serde_json::from_str(&retried.body).unwrap();
     let current = &retry["snapshot"]["nodes"]["custom"]["execution"];
@@ -176,7 +177,7 @@ export default async function(context) {
     let status: Value = serde_json::from_str(&status.body).unwrap();
     assert_eq!(status["run"]["nodes"]["custom"]["execution"]["approved"], false);
     assert_eq!(status["reports"], first["reports"]);
-    let denied = post_json_over_tcp(s.server.addr(), "/api/workflow/manager/complete", &json!({"sessionId":"typescript-retry-manager","nodeId":"custom","reason":"Old success must not authorize this execution"}).to_string()).await;
+    let denied = s.agent("typescript-retry-manager", "/api/workflow/manager/complete", json!({"nodeId":"custom","reason":"Old success must not authorize this execution"})).await;
     // Always release owned Bun before assertions can unwind the fixture.
     fs::write(&release, "new execution may finish").unwrap();
     let done = ended_count(&s, &run, 2).await;
@@ -281,7 +282,7 @@ export default async function(context) {
     fs::create_dir(&root).unwrap();
     let registration = post_json_over_tcp(s.server.addr(), "/api/zones", &json!({"id":"script-root","path":root}).to_string()).await;
     assert_eq!(registration.status, 200, "{}", registration.body);
-    let response = post_json_over_tcp(s.server.addr(), "/api/workflow/manager/dispatch", &json!({"sessionId":"typescript-dynamic-manager","nodes":["custom"],"zoneIds":{"custom":"script-root"}}).to_string()).await;
+    let response = s.agent("typescript-dynamic-manager", "/api/workflow/manager/dispatch", json!({"nodes":["custom"],"zoneIds":{"custom":"script-root"}})).await;
     assert_eq!(response.status, 200, "{}", response.body);
     let result = ended(&s, &run).await;
     let execution = &result["run"]["nodes"]["custom"]["execution"];
@@ -437,8 +438,10 @@ export default async function(context: {zone: string, input: string}) {
     let result = ended(&s, &run).await;
     assert!(result["run"]["finished"].is_null());
     assert_eq!(result["run"]["nodes"]["consume"]["status"], "pending");
-    assert_eq!(s.herdr.calls()[calls.len()..].len(), 1);
-    assert!(s.herdr.calls()[calls.len()..].iter().all(|call| call["kind"] == "agent_prompt"), "only the result report notifies manager");
+    let later = s.herdr.calls();
+    let later = &later[calls.len()..];
+    assert_eq!(later.iter().filter(|call| call["kind"] == "agent_prompt").count(), 1, "the result notifies its manager once");
+    assert!(!later.iter().any(|call| matches!(call["kind"].as_str(), Some("tab_create" | "agent_start" | "tab_close"))), "script execution must not create or close a Chat");
     let node = &result["run"]["nodes"]["custom"];
     assert_eq!(node["execution"]["kind"], "typescript");
     assert_eq!(node["execution"]["script"], "user/custom.ts");
@@ -455,7 +458,7 @@ export default async function(context: {zone: string, input: string}) {
     assert_eq!(report["canComplete"], true);
     assert_eq!(report["source"], json!({"kind":"typescript","script":"user/custom.ts"}));
     assert_eq!(fs::read_to_string(report["outputs"][0]["path"].as_str().unwrap()).unwrap(), "literal input 第二行 / imported");
-    let completed = post_json_over_tcp(s.server.addr(), "/api/workflow/manager/complete", &json!({"sessionId":"typescript-manager","nodeId":"custom","reason":"Read actual delivered file"}).to_string()).await;
+    let completed = s.agent("typescript-manager", "/api/workflow/manager/complete", json!({"nodeId":"custom","reason":"Read actual delivered file"})).await;
     assert_eq!(completed.status, 200, "{}", completed.body);
     let completed: Value = serde_json::from_str(&completed.body).unwrap();
     assert_eq!(completed["snapshot"]["nodes"]["custom"]["status"], "completed");
@@ -515,7 +518,7 @@ async fn typescript_status_and_actual_declared_files_control_success() {
             let failure = &node["execution"]["lifecycle"]["failure"];
             assert_eq!(failure["code"], "script-process-failed");
             assert!(failure["logs"].as_str().unwrap().contains("failure stderr\n"));
-            let response = post_json_over_tcp(s.server.addr(), "/api/workflow/manager/script-output", r#"{"sessionId":"typescript-manager"}"#).await;
+            let response = s.agent("typescript-manager", "/api/workflow/manager/script-output", json!({})).await;
             assert_eq!(response.status, 200, "{}", response.body);
             let snapshot: Value = serde_json::from_str(&response.body).unwrap();
             assert_eq!(snapshot["nodes"][0]["status"], "failed");

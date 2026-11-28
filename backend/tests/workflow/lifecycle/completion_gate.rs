@@ -1,14 +1,14 @@
 //! Approved S1/S3: public HTTP, owned persistent records and external host calls.
 use super::*;
 
-async fn action(s: &Scenario, name: &str, body: Value, status: u16) -> Value {
-    let response = post_json_over_tcp(s.server.addr(), &format!("/api/workflow/manager/{name}"), &body.to_string()).await;
+async fn action(s: &Scenario, identity: &str, name: &str, body: Value, status: u16) -> Value {
+    let response = s.agent(identity, &format!("/api/workflow/manager/{name}"), body).await;
     assert_eq!(response.status, status, "{}", response.body);
     serde_json::from_str(&response.body).unwrap()
 }
 
 async fn report(s: &Scenario, identity: &str, ready: bool) -> Value {
-    let response = post_json_over_tcp(s.server.addr(), "/api/workflow/node/report", &json!({"sessionId":identity,"body":"Completion declaration; no file output required","canComplete":ready}).to_string()).await;
+    let response = s.agent(identity, "/api/workflow/node/report", json!({"body":"Completion declaration; no file output required","canComplete":ready})).await;
     assert_eq!(response.status, 200, "{}", response.body);
     serde_json::from_str::<Value>(&response.body).unwrap()["report"].clone()
 }
@@ -25,7 +25,8 @@ async fn approved_execution_requires_latest_current_report_for_first_completion_
     s.dispatch("gate-manager", &["A"]).await;
     approve_execution(&s, "gate-A").await;
     let root = s.config.scheduler.run_directory.join(started["id"].as_str().unwrap());
-    let body = json!({"sessionId":"gate-manager","nodeId":"A","reason":"Manager accepts handoff"});
+    let manager = "gate-manager";
+    let body = json!({"nodeId":"A","reason":"Manager accepts handoff"});
     for ready in [None, Some(false), Some(true), Some(false)] {
         let latest = match ready { Some(value) => Some(report(&s, "gate-A", value).await), None => None };
         let before = ["run.json", "history.jsonl", "messages.jsonl"].map(|name| fs::read(root.join(name)).unwrap());
@@ -33,11 +34,11 @@ async fn approved_execution_requires_latest_current_report_for_first_completion_
         // The intermediate true is checked as a report-only fact; completing
         // now would prevent exercising the subsequent true -> false boundary.
         if ready == Some(true) {
-            let value = action(&s, "status", json!({"sessionId":"gate-manager"}), 200).await;
+            let value = action(&s, manager, "status", json!({}), 200).await;
             assert_eq!(value["snapshot"]["nodes"]["A"]["status"], "running");
             assert_eq!(value["snapshot"]["nodes"]["C"]["status"], "pending");
         } else {
-            let denied = action(&s, "complete", body.clone(), 409).await;
+            let denied = action(&s, manager, "complete", body.clone(), 409).await;
             assert_eq!(denied["code"], "report-not-completable");
             assert_eq!(denied["changed"], false);
             let message = denied["message"].as_str().unwrap();
@@ -52,12 +53,12 @@ async fn approved_execution_requires_latest_current_report_for_first_completion_
         assert_eq!(["run.json", "history.jsonl", "messages.jsonl"].map(|name| fs::read(root.join(name)).unwrap()), before);
         assert_eq!(s.herdr.calls(), calls);
     }
-    let checked = action(&s, "collect", json!({"sessionId":"gate-manager"}), 200).await;
+    let checked = action(&s, manager, "collect", json!({}), 200).await;
     assert_eq!(checked["reason"], "notification");
-    let waiting = post_json_over_tcp(s.server.addr(), "/api/workflow/manager/collect", r#"{"sessionId":"gate-manager"}"#);
+    let waiting = s.agent(manager, "/api/workflow/manager/collect", json!({}));
     tokio::pin!(waiting);
     assert!(tokio::time::timeout(Duration::from_millis(100), &mut waiting).await.is_err());
-    action(&s, "complete", body.clone(), 409).await;
+    action(&s, manager, "complete", body.clone(), 409).await;
     assert!(tokio::time::timeout(Duration::from_millis(100), &mut waiting).await.is_err(), "rejection must not create a notification");
     let latest = report(&s, "gate-A", true).await;
     let notified = tokio::time::timeout(Duration::from_secs(5), waiting).await.unwrap();
@@ -65,7 +66,7 @@ async fn approved_execution_requires_latest_current_report_for_first_completion_
     assert_eq!(notified["pendingReports"]["A"], latest["id"]);
     assert_eq!(notified["snapshot"]["nodes"]["A"]["status"], "running");
     let calls = s.herdr.calls();
-    let completed = action(&s, "complete", body, 200).await;
+    let completed = action(&s, manager, "complete", body, 200).await;
     assert_eq!(completed["snapshot"]["nodes"]["A"]["status"], "completed");
     assert_eq!(completed["ready"], json!(["B"]));
     assert_eq!(s.herdr.calls(), calls, "report/complete must not launch downstream");
@@ -90,23 +91,24 @@ async fn historical_missing_declaration_and_old_execution_true_never_authorize_c
     let mut historical = report(&s, "history-gate-old", true).await;
     historical.as_object_mut().unwrap().remove("canComplete");
     fs::write(root.join("messages.jsonl"), format!("{historical}\n")).unwrap();
-    let body = json!({"sessionId":"history-gate-manager","nodeId":"A","reason":"Accept applicable declaration only"});
-    let denied = action(&s, "complete", body.clone(), 409).await;
+    let manager = "history-gate-manager";
+    let body = json!({"nodeId":"A","reason":"Accept applicable declaration only"});
+    let denied = action(&s, manager, "complete", body.clone(), 409).await;
     assert!(denied["message"].as_str().unwrap().contains("缺失"));
     assert!(denied["message"].as_str().unwrap().contains(historical["id"].as_str().unwrap()));
     assert!(denied["reports"][0].get("canComplete").is_none());
     report(&s, "history-gate-old", true).await;
-    action(&s, "fail", json!({"sessionId":"history-gate-manager","nodeId":"A","reason":"Replace old execution"}), 200).await;
+    action(&s, manager, "fail", json!({"nodeId":"A","reason":"Replace old execution"}), 200).await;
     s.herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"history-gate-new"},"native_cwd":s.data.path().join("node-zone")}));
-    let retry = action(&s, "retry", json!({"sessionId":"history-gate-manager","nodeId":"A","confirmed":true,"reason":"Independent replacement authorized"}), 200).await;
+    let retry = action(&s, manager, "retry", json!({"nodeId":"A","confirmed":true,"reason":"Independent replacement authorized"}), 200).await;
     approve_execution(&s, "history-gate-new").await;
-    let denied = action(&s, "complete", body.clone(), 409).await;
+    let denied = action(&s, manager, "complete", body.clone(), 409).await;
     assert!(denied["message"].as_str().unwrap().contains("没有"));
     let current = report(&s, "history-gate-new", false).await;
     report(&s, "history-gate-old", true).await;
     let before = ["run.json", "history.jsonl", "messages.jsonl"].map(|name| fs::read(root.join(name)).unwrap());
     let calls = s.herdr.calls();
-    let denied = action(&s, "complete", body.clone(), 409).await;
+    let denied = action(&s, manager, "complete", body.clone(), 409).await;
     let mut approved_snapshot = retry["snapshot"].clone();
     approved_snapshot["nodes"]["A"]["execution"]["approved"] = json!(true);
     approved_snapshot["nodes"]["A"]["execution"]["approvalSource"] = json!("auto");
@@ -115,7 +117,7 @@ async fn historical_missing_declaration_and_old_execution_true_never_authorize_c
     assert_eq!(["run.json", "history.jsonl", "messages.jsonl"].map(|name| fs::read(root.join(name)).unwrap()), before);
     assert_eq!(s.herdr.calls(), calls);
     report(&s, "history-gate-new", true).await;
-    assert_eq!(action(&s, "complete", body, 200).await["changed"], true);
+    assert_eq!(action(&s, manager, "complete", body, 200).await["changed"], true);
 }
 
 struct Release(std::path::PathBuf);
@@ -143,12 +145,12 @@ async fn committed_report_and_completion_order_survives_overlapping_external_eff
     let delivery_release = s.data.path().join("ordered-delivery-release");
     let _release_delivery = Release(delivery_release.clone());
     s.herdr.set_behavior(json!({"prompt_gate":{"wait_for_file":delivery_release,"timeout_ms":30000}}));
-    let pending_report = common::OpenJsonRequest::submit(s.server.addr(), "/api/workflow/node/report", r#"{"sessionId":"ordered-A","body":"New blocker","canComplete":false}"#).await;
+    let pending_report = agent_open(s.server.addr(), &s.chat("ordered-A"), "/api/workflow/node/report", json!({"body":"New blocker","canComplete":false})).await;
     assert!(common::wait_until(Duration::from_secs(10), || common::read_json_lines(&root.join("messages.jsonl")).len() == 2).await);
     let saved_false = common::read_json_lines(&root.join("messages.jsonl"))[1].clone();
     let before = ["run.json", "history.jsonl"].map(|name| fs::read(root.join(name)).unwrap());
-    let complete_body = json!({"sessionId":"ordered-manager","nodeId":"A","reason":"Accept once"});
-    let denied = action(&s, "complete", complete_body.clone(), 409).await;
+    let complete_body = json!({"nodeId":"A","reason":"Accept once"});
+    let denied = action(&s, "ordered-manager", "complete", complete_body.clone(), 409).await;
     assert!(denied["message"].as_str().unwrap().contains(saved_false["id"].as_str().unwrap()));
     assert_eq!(["run.json", "history.jsonl"].map(|name| fs::read(root.join(name)).unwrap()), before);
     assert!(!delivery_release.exists());
@@ -160,7 +162,7 @@ async fn committed_report_and_completion_order_survives_overlapping_external_eff
     let close_release = s.data.path().join("ordered-close-release");
     let _release_close = Release(close_release.clone());
     s.herdr.set_behavior(json!({"tab_close_gate":{"wait_for_file":close_release,"timeout_ms":30000}}));
-    let pending_complete = common::OpenJsonRequest::submit(s.server.addr(), "/api/workflow/manager/complete", &complete_body.to_string()).await;
+    let pending_complete = agent_open(s.server.addr(), &s.chat("ordered-manager"), "/api/workflow/manager/complete", complete_body).await;
     assert!(common::wait_until(Duration::from_secs(10), || s.herdr.calls().iter().any(|call| call["kind"] == "tab_close")
         && common::read_json_lines(&root.join("history.jsonl")).last().is_some_and(|event| event["action"] == "complete")).await);
     let committed = ["run.json", "history.jsonl"].map(|name| fs::read(root.join(name)).unwrap());
@@ -169,7 +171,7 @@ async fn committed_report_and_completion_order_survives_overlapping_external_eff
     let later = report(&s, "ordered-A", false).await;
     let completed = pending_complete.response().await;
     assert_eq!(completed.status, 200, "{}", completed.body);
-    let repeated = action(&s, "complete", json!({"sessionId":"ordered-manager","nodeId":"A","reason":"Do not overwrite first fact"}), 200).await;
+    let repeated = action(&s, "ordered-manager", "complete", json!({"nodeId":"A","reason":"Do not overwrite first fact"}), 200).await;
     assert_eq!(repeated["changed"], false);
     assert_eq!(repeated["snapshot"], committed_run);
     assert_eq!(repeated["reports"].as_array().unwrap().last(), Some(&later));

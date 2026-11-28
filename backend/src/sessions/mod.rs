@@ -6,9 +6,7 @@
 //! （当前登记的读路径只做只读转发，不重放、不落盘，herdr-bot 重启即清空）。
 //! 另由 [`crate::chats::history`] 为通过协议与来源校验的 register 保存持久元数据；历史不恢复当前登记或关机意图。
 //!
-//! 事件信封是 `{sessionId, kind, data}`：没有版本位、没有时间戳，`kind` 是封闭枚举，未知字段一律忽略。
-//! `register` 是**唯一**的建行入口且幂等——重复注册不新起行，只刷新注册时间与展示字段快照；
-//! 非 `register` 事件引用未知会话时得到 `404 unknown-session`（扩展据此判别 herdr-bot 重启过）。
+//! 登记以 Chat ID 为键。注册签发一次性登记凭据，后续事件校验同一次登记的 token；原生会话切换不改变 Chat ID。
 //!
 //! 在线与否只由服务端判定：[`SessionPolicy::is_online`] 是唯一判定式，[`SessionPolicy`] 是唯一的阈值来源
 //! （启动期由 `[sessions]` 配置给出，缺省在线有效期 10 秒、离线保留期 30 秒），快照（读路径）、写入与
@@ -20,10 +18,8 @@
 //! 时刻只从一个地方取：[`Clock`](crate::clock::Clock)。生产路径是进程单调时钟，于是快照、写入与维护
 //! 看到的是同一个「现在」；受控时钟把验收里的阈值变成精确时刻。
 //!
-//! 写入侧做的是**来源校验、建行、改行与错误分类**：写入只接受本机来源（TCP 对端为回环或本机网卡
-//! 地址，见 [`is_local_source`]），否则 `403 forbidden`——这是会话写入的访问边界（局域网设备不能
-//! 伪造或刷面板），不是认证：同机任意进程仍可写。拒绝类别复用服务既有的 `{code, message}` 形状，
-//! 每一条拒绝都发生在建行或改动任何会话之前。
+//! 写入保持同机来源边界。仅注册与可信启动上报无需 token；其余事件先校验当前登记和凭据，再修改会话。
+//! 离线保留时仅允许匹配 token 的心跳恢复在线或主动注销。
 //!
 //! 读侧是同一路径上的 `GET` 长连接（`text/event-stream`），由 [`crate::sessions::observation`] 提供：每次（重）连的
 //! 第一帧是**全量快照**（会话 + 关机状态），之后只推增量。读侧不读来源，对局域网全开、不引入 token。
@@ -47,7 +43,6 @@ use tokio::task::JoinHandle;
 
 use crate::clock::{Clock, SystemClock};
 use crate::sessions::observation::{Hub, Observation};
-use crate::AppState;
 
 /// 缺省在线有效期（秒）：最后一次写入起 10 秒内视为在线。
 pub const DEFAULT_ONLINE_SECONDS: u32 = 10;
@@ -148,7 +143,8 @@ pub enum StateValue {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionView {
-    /// 会话身份，来自扩展上报的 `sessionId`。
+    pub chat_id: String,
+    /// 当前原生会话身份，来自扩展上报的 `sessionId`。
     pub session_id: String,
     /// 会话名，来自注册快照；为空即省略。
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -170,10 +166,13 @@ pub struct SessionView {
 
 /// 会话表里的一行：展示字段、存下备查的字段，以及生命周期字段。
 ///
-/// `session_file` 与 `pid` 只存下来便于诊断，不下发；`registered_at` 每次 `register` 刷新，
-/// 即「注册顺序」的依据；`online` 与 [`SessionPolicy::is_online`] 的判定保持一致，同时是「这个值已经
+/// `session_file`、`pid` 和 token 不公开。`registered_at` 是注册顺序的依据；`online` 与
+/// [`SessionPolicy::is_online`] 的判定保持一致，同时是「这个值已经
 /// 广播过」的标记（见 [`SessionsState::scan_expired`]）——视图里的在线与否仍按 [`SessionRow::view`] 现算。
 struct SessionRow {
+    chat_id: String,
+    token: String,
+    managed: Option<crate::herdr::launch::ManagedRegistration>,
     session_id: String,
     cwd: String,
     session_name: Option<String>,
@@ -185,6 +184,7 @@ struct SessionRow {
     last_seen: Instant,
     online: bool,
     registered_at: Instant,
+    stamp: AgentStamp,
 }
 
 impl SessionRow {
@@ -194,6 +194,7 @@ impl SessionRow {
     /// 视图也不会假「在线」。
     fn view(&self, now: Instant, policy: SessionPolicy) -> SessionView {
         SessionView {
+            chat_id: self.chat_id.clone(),
             session_id: self.session_id.clone(),
             session_name: self.session_name.clone(),
             agent_type: self.agent_type.clone(),
@@ -226,19 +227,19 @@ pub struct SessionsState {
 
 struct Inner {
     rows: HashMap<String, SessionRow>,
+    next_generation: u64,
 }
 
 /// 一把锁的临界区内取出的全量视图：按注册顺序升序。
 ///
-/// 顺序的唯一依据是 `registered_at`（每次 `register` 刷新），因此重注册会把该行移到末位；同一瞬间
-/// 注册的两行按 `sessionId` 升序，顺序于是不随 `HashMap` 的迭代顺序变化。tier 排序（在线等待输入置顶、
+/// 先按 `registered_at`、再按 Chat ID 排序，不受 `HashMap` 迭代顺序影响。tier 排序（在线等待输入置顶、
 /// 离线沉底）是前端的事，服务端只给注册顺序。
 fn snapshot_locked(inner: &Inner, now: Instant, policy: SessionPolicy) -> Vec<SessionView> {
     let mut rows: Vec<&SessionRow> = inner.rows.values().collect();
     rows.sort_by(|left, right| {
         left.registered_at
             .cmp(&right.registered_at)
-            .then_with(|| left.session_id.cmp(&right.session_id))
+            .then_with(|| left.chat_id.cmp(&right.chat_id))
     });
     rows.into_iter().map(|row| row.view(now, policy)).collect()
 }
@@ -270,6 +271,7 @@ impl SessionsState {
             clock,
             inner: Mutex::new(Inner {
                 rows: HashMap::new(),
+                next_generation: 0,
             }),
             hub: Arc::new(Hub::new()),
             chief: std::sync::OnceLock::new(),
@@ -333,16 +335,12 @@ impl SessionsState {
         let mut inner = self.inner.lock().await;
         let mut flipped = Vec::new();
         let mut expired = Vec::new();
-        for (session_id, row) in inner.rows.iter_mut() {
+        for (chat_id, row) in inner.rows.iter_mut() {
             if policy.is_expired(row.last_seen, now) {
-                // 超过两个窗口之和：登记被清除，只发布移除（不先发一帧「离线」再发移除）。
-                if let Some(chief) = chief {
-                    if let Err(error) = chief.remove(session_id) {
-                        eprintln!("chief expiry persistence failed session={session_id}: {error:?}");
-                        continue; // Keep membership and authority together on storage failure.
-                    }
+                if let Some(chief) = chief && let Err(error) = chief.remove(chat_id) {
+                    eprintln!("chief expiry persistence failed chat={chat_id}: {error:?}");
                 }
-                expired.push(session_id.clone());
+                expired.push(chat_id.clone());
                 continue;
             }
             let online = policy.is_online(row.last_seen, now);
@@ -352,121 +350,76 @@ impl SessionsState {
             row.online = online;
             flipped.push(row.view(now, policy));
         }
-        for session_id in &expired {
-            inner.rows.remove(session_id);
+        for chat_id in expired {
+            if let Some(managed) = inner.rows.remove(&chat_id).and_then(|row| row.managed) { managed.revoke(); }
+            self.hub.publish(Observation::SessionRemove { chat_id });
         }
         for view in flipped {
             self.hub.publish(Observation::SessionUpsert(view));
         }
-        for session_id in expired {
-            self.hub.publish(Observation::SessionRemove { session_id });
-        }
     }
 
-    /// 应用一次事件。
-    ///
-    /// 返回 `None` 表示这是引用未知会话的非 `register` 事件：调用方据此回 `404 unknown-session`，
-    /// 且**不建行**（`register` 是唯一建行入口）。
-    async fn apply(&self, event: SessionEvent) -> Option<Applied> {
-        let policy = self.policy;
-        // 一次事件只取一次时间：注册时间与最后写入时间取自同一刻。
-        let now = self.now();
-        // 整次事件在一把锁内完成：map 读写与广播发送都不跨 `.await`。
-        let mut inner = self.inner.lock().await;
+    pub(crate) async fn occupied(&self, chat_id: &str) -> bool {
+        self.inner.lock().await.rows.contains_key(chat_id)
+    }
 
-        match event {
-            SessionEvent::Register { session_id, data } => {
-                let RegisterData {
-                    cwd,
-                    session_name,
-                    agent_type,
-                    session_file,
-                    original_workspace_id: _,
-                    model,
-                    pid,
-                } = data;
-                let frame = match inner.rows.get_mut(&session_id) {
-                    // 幂等重注册：不新起行，只刷新注册时间与展示字段快照。
-                    Some(row) => {
-                        let before = row.view(now, policy);
-                        row.cwd = cwd;
-                        row.session_name = session_name;
-                        row.agent_type = agent_type;
-                        row.session_file = session_file;
-                        row.model = model;
-                        row.pid = pid;
-                        row.registered_at = now;
-                        row.last_seen = now;
-                        row.online = true;
-                        // `register` 不带状态，因此已有状态原样保留：重注册不让面板回到「状态同步中」。
-                        let after = row.view(now, policy);
-                        (after != before).then_some(Observation::SessionUpsert(after))
-                    }
-                    None => {
-                        let row = SessionRow {
-                            session_id: session_id.clone(),
-                            cwd,
-                            session_name,
-                            agent_type,
-                            session_file,
-                            model,
-                            pid,
-                            state: None,
-                            last_seen: now,
-                            online: true,
-                            registered_at: now,
-                        };
-                        let frame = Observation::SessionUpsert(row.view(now, policy));
-                        inner.rows.insert(session_id, row);
-                        Some(frame)
-                    }
-                };
-                if let Some(frame) = frame {
-                    self.hub.publish(frame);
-                }
-                let online_count = inner
-                    .rows
-                    .values()
-                    .filter(|row| policy.is_online(row.last_seen, now))
-                    .count();
-                Some(Applied::Registered { online_count })
-            }
-            SessionEvent::Heartbeat { session_id, data } => {
-                let row = inner.rows.get_mut(&session_id)?;
-                let before = row.view(now, policy);
-                row.last_seen = now;
-                row.online = true;
-                // 心跳携带的状态与 `state` 事件同一处理：同值即无变化，不广播。
-                if let Some(value) = data.value {
-                    row.state = Some(value);
-                }
-                let after = row.view(now, policy);
-                if after != before {
-                    self.hub.publish(Observation::SessionUpsert(after));
-                }
-                Some(Applied::Accepted)
-            }
-            SessionEvent::State { session_id, data } => {
-                let row = inner.rows.get_mut(&session_id)?;
-                let before = row.view(now, policy);
-                row.last_seen = now;
-                row.online = true;
-                row.state = Some(data.value);
-                let after = row.view(now, policy);
-                if after != before {
-                    self.hub.publish(Observation::SessionUpsert(after));
-                }
-                Some(Applied::Accepted)
-            }
-            SessionEvent::Unregister { session_id } => {
-                inner.rows.remove(&session_id)?;
-                self.hub.publish(Observation::SessionRemove { session_id });
-                Some(Applied::Accepted)
-            }
-            SessionEvent::LaunchIdentity { .. } | SessionEvent::LaunchReady { .. } | SessionEvent::LaunchEnded { .. } => {
-                unreachable!("launch reports are handled separately from session registration")
-            }
+    pub(crate) async fn is_current_native(&self, chat_id: &str, session_id: &str, kind: &str, pid: u32) -> bool {
+        self.inner.lock().await.rows.get(chat_id).is_some_and(|row| {
+            row.session_id == session_id && row.agent_type.as_deref() == Some(kind) && row.pid == Some(pid)
+                && self.policy.is_online(row.last_seen, self.now())
+        })
+    }
+
+    pub(crate) async fn current(&self, chat_id: &str) -> Option<SessionView> {
+        let inner = self.inner.lock().await;
+        let now = self.now();
+        let row = inner.rows.get(chat_id)?;
+        self.policy.is_online(row.last_seen, now).then(|| row.view(now, self.policy))
+    }
+
+    pub(crate) async fn target(&self, herdr: &crate::herdr::HerdrClient, chat_id: &str) -> Result<Option<Arc<crate::herdr::LaunchTarget>>, crate::herdr::HerdrError> {
+        let (target, revision, kind, cwd, pid, session_id, session_file) = {
+            let inner = self.inner.lock().await;
+            let Some(row) = inner.rows.get(chat_id).filter(|row| self.policy.is_online(row.last_seen, self.now())) else { return Ok(None); };
+            let Some(target) = row.managed.as_ref().and_then(|managed| managed.target()) else { return Ok(None); };
+            let target = Arc::clone(target);
+            let (Some(kind), Some(pid)) = (&row.agent_type, row.pid) else { return Ok(None); };
+            (target, row.stamp, kind.clone(), row.cwd.clone(), pid, row.session_id.clone(), row.session_file.clone())
+        };
+        match target.verify(herdr, &kind, &cwd, pid, &session_id, session_file.as_deref()).await {
+            Ok(_) => {},
+            Err(crate::herdr::LaunchVerificationError::Ended) => return Ok(None),
+            Err(error) => return Err(error.into()),
         }
+        let inner = self.inner.lock().await;
+        let still_current = inner.rows.get(chat_id).is_some_and(|row| row.stamp == revision
+            && self.policy.is_online(row.last_seen, self.now()));
+        Ok(still_current.then_some(target))
+    }
+
+    pub(crate) async fn authenticate(&self, credentials: Credentials<'_>) -> Result<AgentAuth, SessionEventError> {
+        let inner = self.inner.lock().await;
+        let row = self.checked(&inner, credentials, self.now(), true)?;
+        Ok(AgentAuth { chat_id: row.chat_id.clone(), stamp: row.stamp })
+    }
+
+    pub(crate) async fn recheck(&self, auth: &AgentAuth) -> Result<(), SessionEventError> {
+        let inner = self.inner.lock().await;
+        let now = self.now();
+        let row = inner.rows.get(&auth.chat_id)
+            .filter(|row| row.stamp == auth.stamp && !self.policy.is_expired(row.last_seen, now))
+            .ok_or(SessionEventError::InvalidCredentials)?;
+        if !self.policy.is_online(row.last_seen, now) { return Err(SessionEventError::Offline); }
+        Ok(())
+    }
+
+    fn checked<'a>(&self, inner: &'a Inner, credentials: Credentials<'_>, now: Instant, online: bool) -> Result<&'a SessionRow, SessionEventError> {
+        let row = inner.rows.get(credentials.chat_id).ok_or(SessionEventError::InvalidCredentials)?;
+        let token_matches = row.token.len() == credentials.token.len() && row.token.bytes().zip(credentials.token.bytes())
+            .fold(0, |diff, (expected, supplied)| diff | (expected ^ supplied)) == 0;
+        if !token_matches || self.policy.is_expired(row.last_seen, now) { return Err(SessionEventError::InvalidCredentials); }
+        if online && !self.policy.is_online(row.last_seen, now) { return Err(SessionEventError::Offline); }
+        Ok(row)
     }
 }
 
@@ -496,226 +449,30 @@ pub fn spawn_expiry_scan(
     })
 }
 
-/// 一次被接受的事件给调用者的结果。
-enum Applied {
-    /// `register`：回带当前在线会话数（含本会话）。
-    Registered {
-        /// 在线会话数。
-        online_count: usize,
-    },
-    /// 其余 kind：只回「事件已被接受」。
-    Accepted,
-}
-
-/// 事件信封：`{sessionId, kind, data}`。
-///
-/// `kind` 是封闭枚举（`register` / `heartbeat` / `state` / `unregister`），`data` 的形状按 kind 而定；
-/// 没有版本位、没有时间戳，未知字段一律忽略（将来加字段不破坏旧扩展）。
-#[derive(Debug, Deserialize)]
-#[serde(tag = "kind", rename_all = "lowercase")]
-pub(crate) enum SessionEvent {
-    /// 注册（或幂等重注册）一个会话；唯一的建行入口。
-    Register {
-        /// 会话身份。
-        #[serde(rename = "sessionId")]
-        session_id: String,
-        /// 注册字段。
-        data: RegisterData,
-    },
-    /// 心跳：刷新最后写入时间，并（若带状态）把状态幂等 upsert 进会话行。
-    Heartbeat {
-        /// 会话身份。
-        #[serde(rename = "sessionId")]
-        session_id: String,
-        /// 心跳字段；可整省（视为 `{}`）。
-        #[serde(default)]
-        data: HeartbeatData,
-    },
-    /// 状态变化：agent 状态三态之一，必填。
-    State {
-        /// 会话身份。
-        #[serde(rename = "sessionId")]
-        session_id: String,
-        /// 状态字段。
-        data: StateData,
-    },
-    /// 注销：移除会话行；只带会话身份，不带其它字段。
-    Unregister {
-        /// 会话身份。
-        #[serde(rename = "sessionId")]
-        session_id: String,
-    },
-    #[serde(rename = "launch_identity")]
-    LaunchIdentity { #[serde(rename = "sessionId")] session_id: String, data: crate::herdr::launch::Report },
-    #[serde(rename = "launch_ready")]
-    LaunchReady { #[serde(rename = "sessionId")] session_id: String, data: crate::herdr::launch::Report },
-    #[serde(rename = "launch_ended")]
-    LaunchEnded { #[serde(rename = "sessionId")] session_id: String, data: crate::herdr::launch::Report },
-}
-
-/// `register` 的请求字段。
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct RegisterData {
-    /// 会话的工作目录，必填。
-    cwd: String,
-    /// 会话名；缺省即省略。
-    session_name: Option<String>,
-    /// 原生 harness 的开放类型；缺省兼容旧扩展，未来字符串不影响接入。
-    agent_type: Option<String>,
-    /// 会话文件路径；存下备查，不下发帧。
-    session_file: Option<String>,
-    /// 已知原 Herdr Workspace；非 Herdr 来源可省略，不按 cwd 或名称猜测。
-    original_workspace_id: Option<String>,
-    /// 模型的展示名（注册时快照）；缺省即省略。
-    model: Option<String>,
-    /// 扩展进程的 PID；存下备查，不下发帧。
-    pid: Option<u32>,
-}
-
-/// `heartbeat` 的请求字段。
-#[derive(Debug, Default, Deserialize)]
-pub(crate) struct HeartbeatData {
-    /// 当前状态；缺省表示只刷心跳、不改状态。
-    value: Option<StateValue>,
-}
-
-/// `state` 的请求字段。
-#[derive(Debug, Deserialize)]
-pub(crate) struct StateData {
-    /// 新状态，必填。
-    value: StateValue,
-}
-
-/// `register` 的成功结果类别。
-const REGISTERED: &'static str = "registered";
-
-/// 其余 kind 的成功结果类别。
-const ACCEPTED: &'static str = "accepted";
-
-/// `register` 的成功回执：回带当前在线会话数，于是扩展 arm 时一次往返就能显示「当前 N 个在线会话」。
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct RegisterAccepted {
-    /// 结果类别：`registered`。
-    outcome: &'static str,
-    /// 当前在线会话数（含本会话）。
-    online_count: usize,
-    history_saved: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    history_warning: Option<HistoryWarning>,
-}
-
-#[derive(Debug, Serialize)]
-struct HistoryWarning {
-    code: &'static str,
-    message: &'static str,
-}
-
-/// 其余 kind 的成功回执：只说明「事件已被接受」。
-#[derive(Debug, Serialize)]
-pub(crate) struct EventAccepted {
-    /// 结果类别：`accepted`。
-    outcome: &'static str,
-}
-
-/// 写入边界的唯一判定式：TCP 对端地址是否为本机来源。
-///
-/// `is_loopback()` 覆盖回环（`127.0.0.0/8` 与 `::1`）；其余地址现用 [`if_addrs::get_if_addrs`]
-/// 枚举本机网卡地址集合——每次写入都现枚举，DHCP 换址后旧地址不会残留成误放行的口子。枚举失败
-/// （本机没有可读的网卡信息）时按「不是本机」拒绝：边界默认关闭。
-///
-/// 同机经 mDNS 主机名接入时源地址就是本机网卡地址，因此这一条同时保住了默认端点
-/// `herdr-bot.local:8787` 的同机可用性。
 pub(crate) fn is_local_source(ip: IpAddr) -> bool {
-    ip.is_loopback()
-        || if_addrs::get_if_addrs()
-            .is_ok_and(|interfaces| interfaces.iter().any(|interface| interface.addr.ip() == ip))
+    ip.is_loopback() || if_addrs::get_if_addrs()
+        .is_ok_and(|interfaces| interfaces.iter().any(|interface| interface.addr.ip() == ip))
 }
 
-/// Accepted session event, independent of HTTP response construction.
-#[derive(Debug, Serialize)]
-#[serde(untagged)]
-pub(crate) enum SessionEventAccepted {
-    Registered(RegisterAccepted),
-    Accepted(EventAccepted),
-}
-
-#[derive(Debug)]
-pub(crate) enum SessionEventError {
-    Forbidden,
-    UnknownSession,
-    LaunchMismatch,
-    Chief(crate::chief::Error),
-}
-
-/// Authorize before reading or parsing the event body.
 pub(crate) fn authorize_source(ip: IpAddr) -> Result<(), SessionEventError> {
     if is_local_source(ip) { Ok(()) } else { Err(SessionEventError::Forbidden) }
 }
 
-/// Accept registration, membership, history and lifecycle changes under the original membership lock.
-pub(crate) async fn accept_event(state: &AppState, event: SessionEvent) -> Result<SessionEventAccepted, SessionEventError> {
-    use crate::herdr::launch::Phase;
-    let (session_id, report, phase) = match event {
-        SessionEvent::LaunchIdentity { session_id, data } => (session_id, data, Phase::Identity),
-        SessionEvent::LaunchReady { session_id, data } => (session_id, data, Phase::Ready),
-        SessionEvent::LaunchEnded { session_id, data } => (session_id, data, Phase::Ended),
-        event => return accept_membership_event(state, event).await,
-    };
-    state.launches.accept(&state.herdr, session_id, report, phase).await
-        .map_err(|_| SessionEventError::LaunchMismatch)?;
-    Ok(SessionEventAccepted::Accepted(EventAccepted { outcome: ACCEPTED }))
+mod events;
+pub(crate) use events::{SessionEvent, SessionEventError, accept_event};
+
+pub(crate) struct Credentials<'a> {
+    pub(crate) chat_id: &'a str,
+    pub(crate) token: &'a str,
 }
 
-async fn accept_membership_event(state: &AppState, event: SessionEvent) -> Result<SessionEventAccepted, SessionEventError> {
-    let _membership = state.chief.membership.lock().await;
-    match &event {
-        SessionEvent::Register { session_id, .. } => {
-            state.chief.register(session_id).map_err(SessionEventError::Chief)?;
-        }
-        SessionEvent::Unregister { session_id } => {
-            if state.sessions.snapshot().await.iter().any(|session|&session.session_id==session_id) {
-                state.chief.remove(session_id).map_err(SessionEventError::Chief)?;
-            }
-        }
-        _ => {}
-    }
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct AgentStamp {
+    generation: u64,
+    native_revision: u64,
+}
 
-    // Keep registration acceptance and history persistence independent. All protocol and
-    // source validation has completed before this explicit register can reach history.
-    let mut history_warning = None;
-    if let SessionEvent::Register { session_id, data } = &event {
-        if let Err(error) = state.history.register(
-            session_id,
-            data.session_name.as_deref(),
-            data.agent_type.as_deref(),
-            &data.cwd,
-            data.session_file.as_deref(),
-            data.original_workspace_id.as_deref(),
-        ).await {
-            eprintln!("[herdr-bot] 历史保存失败 sessionId={session_id}: {error}");
-            history_warning = Some(HistoryWarning {
-                code: "history-save-failed",
-                message: "接入成功，但历史会话保存失败；修复存储后可再次执行 connect-bot 保存历史。",
-            });
-        }
-    }
-    let applied = state.sessions.apply(event).await;
-    // 会话状态变化之后按**最新**快照重判监听集合：注销、离线与状态变化都要立即影响集合与自动安排。
-    // 没有监听成员时这一步什么也不看（常见路径零成本），因此不需要先判断事件是否相关。
-    if applied.is_some() {
-        state.shutdown.sessions_changed().await;
-    }
-
-    match applied {
-        Some(Applied::Registered { online_count }) => Ok(SessionEventAccepted::Registered(RegisterAccepted {
-            outcome: REGISTERED,
-            online_count,
-            history_saved: history_warning.is_none(),
-            history_warning,
-        })),
-        Some(Applied::Accepted) => Ok(SessionEventAccepted::Accepted(EventAccepted { outcome: ACCEPTED })),
-        None => Err(SessionEventError::UnknownSession),
-    }
+pub(crate) struct AgentAuth {
+    pub(crate) chat_id: String,
+    pub(crate) stamp: AgentStamp,
 }

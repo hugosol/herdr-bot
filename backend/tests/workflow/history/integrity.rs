@@ -11,7 +11,7 @@ async fn integrity_dispatch_never_appends_to_damaged_history_after_external_wait
         let root = s.config.scheduler.run_directory.join(started["id"].as_str().unwrap());
         let release = s.data.path().join("integrity-release");
         s.herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"integrity-node"},"native_cwd":s.data.path().join("node-zone"),"prompt_gate":{"wait_for_file":release,"timeout_ms":10000}}));
-        let dispatch = common::OpenJsonRequest::submit(s.server.addr(), "/api/workflow/manager/dispatch", r#"{"sessionId":"integrity-manager","nodes":["A"]}"#).await;
+        let dispatch = agent_open(s.server.addr(), &s.chat("integrity-manager"), "/api/workflow/manager/dispatch", json!({"nodes":["A"]})).await;
         assert!(common::wait_until(Duration::from_secs(5), || s.herdr.calls().iter().filter(|call| call["kind"] == "agent_prompt").count() == 2).await);
         fs::write(root.join("history.jsonl"), broken).unwrap();
         fs::write(&release, b"release").unwrap();
@@ -39,7 +39,7 @@ async fn integrity_external_start_keeps_same_run_readable_and_disjoint_run_writa
     let other = s.start("integrity-other-manager").await;
     let release = s.data.path().join("external-start-release");
     s.herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"integrity-node"},"native_cwd":s.data.path().join("node-zone"),"agent_start_gate":{"wait_for_file":release,"timeout_ms":10000}}));
-    let dispatch = common::OpenJsonRequest::submit(s.server.addr(), "/api/workflow/manager/dispatch", r#"{"sessionId":"integrity-manager","nodes":["A"]}"#).await;
+    let dispatch = agent_open(s.server.addr(), &s.chat("integrity-manager"), "/api/workflow/manager/dispatch", json!({"nodes":["A"]})).await;
     assert!(common::wait_until(Duration::from_secs(5), || s.herdr.calls().iter().filter(|call| call["kind"] == "agent_start").count() == 3).await);
     let pending = dispatch.response();
     tokio::pin!(pending);
@@ -47,7 +47,7 @@ async fn integrity_external_start_keeps_same_run_readable_and_disjoint_run_writa
     let query = tokio::time::timeout(Duration::from_secs(2), get_over_tcp(s.server.addr(), &format!("/api/workflow/runs/{}", first["id"].as_str().unwrap()))).await.expect("start wait cannot own file access");
     assert_eq!(query.status, 200, "{}", query.body);
     assert_eq!(serde_json::from_str::<Value>(&query.body).unwrap()["run"]["nodes"]["A"]["status"], "pending");
-    let paused = tokio::time::timeout(Duration::from_secs(2), post_json_over_tcp(s.server.addr(), "/api/workflow/manager/pause", r#"{"sessionId":"integrity-other-manager"}"#)).await.expect("disjoint Run must commit during host wait");
+    let paused = tokio::time::timeout(Duration::from_secs(2), s.agent("integrity-other-manager", "/api/workflow/manager/pause", json!({}))).await.expect("disjoint Run must commit during host wait");
     assert_eq!(paused.status, 200, "{}", paused.body);
     let paused: Value = serde_json::from_str(&paused.body).unwrap();
     assert_eq!(paused["snapshot"]["id"], other["id"]);
@@ -75,7 +75,7 @@ async fn integrity_windows_replace_failure_keeps_formal_record_and_next_replace_
     let history = fs::read(root.join("history.jsonl")).unwrap();
     // FILE_SHARE_READ | FILE_SHARE_WRITE, deliberately not FILE_SHARE_DELETE.
     let mut held = fs::OpenOptions::new().read(true).share_mode(3).open(&path).unwrap();
-    let response = post_json_over_tcp(s.server.addr(), "/api/workflow/manager/pause", r#"{"sessionId":"integrity-manager"}"#).await;
+    let response = s.agent("integrity-manager", "/api/workflow/manager/pause", json!({})).await;
     assert_eq!(response.status, 500, "{}", response.body);
     assert!(path.is_file(), "formal file must never be removed on failure");
     assert_eq!(fs::read(&path).unwrap(), original);
@@ -87,7 +87,7 @@ async fn integrity_windows_replace_failure_keeps_formal_record_and_next_replace_
     assert_eq!(query.status, 200, "{}", query.body);
     assert_eq!(serde_json::from_str::<Value>(&query.body).unwrap()["run"]["status"], "running");
     drop(held);
-    let next = post_json_over_tcp(s.server.addr(), "/api/workflow/manager/pause", r#"{"sessionId":"integrity-manager"}"#).await;
+    let next = s.agent("integrity-manager", "/api/workflow/manager/pause", json!({})).await;
     assert_eq!(next.status, 200, "{}", next.body);
     let next: Value = serde_json::from_str(&next.body).unwrap();
     assert_eq!(next["snapshot"]["status"], "paused");
@@ -119,7 +119,7 @@ async fn integrity_concurrent_reads_observe_complete_records_during_replacements
     });
     for _ in 0..20 {
         for name in ["pause", "resume"] {
-            let response = post_json_over_tcp(addr, &format!("/api/workflow/manager/{name}"), r#"{"sessionId":"integrity-manager"}"#).await;
+            let response = s.agent("integrity-manager", &format!("/api/workflow/manager/{name}"), json!({})).await;
             assert_eq!(response.status, 200, "{}", response.body);
             assert_eq!(serde_json::from_str::<Value>(&response.body).unwrap()["changed"], true);
         }
@@ -146,13 +146,13 @@ async fn integrity_message_and_transition_appends_preserve_damaged_logs() {
     let calls = s.herdr.calls();
     let current = fs::read(root.join("run.json")).unwrap();
     fs::remove_file(root.join("messages.jsonl")).unwrap();
-    let missing = post_json_over_tcp(s.server.addr(), "/api/workflow/node/report", r#"{"sessionId":"integrity-node","body":"must not be recreated","canComplete":false}"#).await;
+    let missing = s.agent("integrity-node", "/api/workflow/node/report", json!({"body":"must not be recreated","canComplete":false})).await;
     assert_eq!(missing.status, 500, "{}", missing.body);
     assert!(missing.body.contains("messages.jsonl"), "{}", missing.body);
     assert!(!root.join("messages.jsonl").exists());
     for broken in ["{\"body\":\"unfinished\"}", "{bad-report}\n", "{}\n"] {
         fs::write(root.join("messages.jsonl"), broken).unwrap();
-        let response = post_json_over_tcp(s.server.addr(), "/api/workflow/node/report", r#"{"sessionId":"integrity-node","body":"must not be appended","canComplete":false}"#).await;
+        let response = s.agent("integrity-node", "/api/workflow/node/report", json!({"body":"must not be appended","canComplete":false})).await;
         assert_eq!(response.status, 500, "{}", response.body);
         let value: Value = serde_json::from_str(&response.body).unwrap();
         assert_eq!(value["saved"], false);
@@ -165,7 +165,7 @@ async fn integrity_message_and_transition_appends_preserve_damaged_logs() {
     fs::write(root.join("messages.jsonl"), b"").unwrap();
     let broken = b"{\"action\":\"unfinished\"}";
     fs::write(root.join("history.jsonl"), broken).unwrap();
-    let response = post_json_over_tcp(s.server.addr(), "/api/workflow/manager/pause", r#"{"sessionId":"integrity-manager"}"#).await;
+    let response = s.agent("integrity-manager", "/api/workflow/manager/pause", json!({})).await;
     assert_eq!(response.status, 200, "{}", response.body);
     let value: Value = serde_json::from_str(&response.body).unwrap();
     assert_eq!(value["stateCommitted"], true);
@@ -194,7 +194,7 @@ async fn integrity_missing_and_corrupt_required_records_are_never_recreated() {
         assert_eq!(response.status, 500, "{name}: {}", response.body);
         assert!(response.body.contains(name), "identify missing file: {}", response.body);
         assert!(!root.join(name).exists());
-        let status = post_json_over_tcp(s.server.addr(), "/api/workflow/manager/status", r#"{"sessionId":"integrity-manager"}"#).await;
+        let status = s.agent("integrity-manager", "/api/workflow/manager/status", json!({})).await;
         assert_eq!(status.status, 500, "missing record is not missing identity: {}", status.body);
         assert!(status.body.contains(name), "{}", status.body);
         for (other, bytes) in names.iter().zip(&original).filter(|(other, _)| *other != name) {

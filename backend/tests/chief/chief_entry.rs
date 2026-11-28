@@ -30,6 +30,7 @@ async fn shipped_chief_fixed_entries_are_chief_only_in_public_catalog_launch_and
     config.zones.registry_file = root.path().join("zones.json");
     config.herdr.executable = herdr.executable().to_owned();
     let server = TestServer::start(&config).await;
+    fs::write(herdr.path().join("launch_endpoint.txt"), server.addr().to_string()).unwrap();
     let fixed = get(&server, "/api/suites").await["fixedExtensions"].as_array().unwrap().clone();
     for host in ["omp", "pi"] {
         let id = format!("{host}-chief-chat");
@@ -56,29 +57,27 @@ async fn shipped_chief_fixed_entries_are_chief_only_in_public_catalog_launch_and
                 loop {
                     let state = get(&server, &format!("/api/chats/{}", launch["id"].as_str().unwrap())).await;
                     assert_ne!(state["stage"], "failed", "{state}");
-                    let history = get(&server, "/api/sessions/history").await;
-                    if state["stage"] == "succeeded" && history["sessions"].as_array().unwrap().iter().any(|row| row["sessionId"] == session) { break; }
+                    let history = get(&server, "/api/chats/history").await;
+                    if state["stage"] == "succeeded" && history["sessions"].as_array().unwrap().iter().any(|row| row["records"].as_array().unwrap().iter().any(|record| record["sessionId"] == session && record["agentType"] == host)) { break; }
                     tokio::time::sleep(Duration::from_millis(20)).await;
                 }
             }).await.unwrap();
             let calls = herdr.calls();
             let args = calls[offset..].iter().find(|call| call["kind"] == "agent_start").unwrap()["args"].as_array().unwrap();
             assert_eq!(args.contains(&json!(extension)), kind == "chief", "launch {host} {kind}: {args:?}");
-            if kind == "chief" {
-                post(&server, "/api/sessions/events", json!({"sessionId":session,"kind":"register","data":{"cwd":root.path(),"agentType":host,"sessionFile":native}}), 200).await;
-                post(&server, "/api/sessions/events", json!({"sessionId":session,"kind":"unregister"}), 200).await;
-            }
+            let admitted = herdr.chat_registration(&session);
+            assert_eq!(admitted.event(server.addr(), "unregister", None).await.status, 200);
             let offset = herdr.calls().len();
-            let resumed = post(&server, "/api/chats/resume", json!({"sessionId":session}), 200).await;
+            let resumed = post(&server, "/api/chats/resume", admitted.selection(&session, host), 200).await;
             assert_eq!(resumed["outcome"], "restored", "{resumed}");
             let calls = herdr.calls();
             let args = calls[offset..].iter().find(|call| call["kind"] == "agent_start").unwrap()["args"].as_array().unwrap();
             assert_eq!(args.contains(&json!(extension)), kind == "chief", "resume {host} {kind}: {args:?}");
             assert!(args.contains(&json!(if host == "omp" { "--resume" } else { "--session" })));
-            if kind == "chief" {
-                post(&server, "/api/sessions/events", json!({"sessionId":session,"kind":"register","data":{"cwd":root.path(),"agentType":host,"sessionFile":native}}), 200).await;
-                post(&server, "/api/sessions/events", json!({"sessionId":session,"kind":"unregister"}), 200).await;
-            }
+            let restored = herdr.chat_registration(&session);
+            assert_eq!(restored.chat_id, admitted.chat_id);
+            assert!(restored.token != admitted.token, "Resume must issue a new connection token");
+            assert_eq!(restored.event(server.addr(), "unregister", None).await.status, 200);
         }
     }
 }

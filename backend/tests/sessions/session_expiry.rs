@@ -6,7 +6,7 @@
 //!
 //! 覆盖：边界内含在在线一侧、超过在线有效期但仍在保留期内离线且保留最后上报的 agent 状态、
 //! 恰好等于两个窗口之和仍保留、超过两者之和由维护清除并发布移除、重复维护不复活、
-//! 任何被接受的写入都重新计时、`unregister` 立即删除且重启即清空、清除不碰隔离的对话文件、
+//! 有效心跳恢复离线登记、`unregister` 立即删除且重启即清空、清除不碰隔离的对话文件、
 //! 以及交付运行时那份真实每 5 秒维护循环在默认策略下的离线与清除发布上界。
 
 #[path = "../common/mod.rs"]
@@ -67,9 +67,13 @@ impl LifecycleServer {
         self.clock.advance(by);
     }
 
-    /// 经真 TCP 提交一条会话事件。
-    async fn post(&self, body: &str) -> HttpResponse {
-        post_json_over_tcp(self.server.addr(), "/api/sessions/events", body).await
+    async fn register(&self, native_id: &str, file: Option<&str>) -> common::ChatCredentials {
+        let response = post_json_over_tcp(self.server.addr(), "/api/sessions/events", &register(native_id, file)).await;
+        common::ChatCredentials::from_registration(&response)
+    }
+
+    async fn event(&self, chat: &common::ChatCredentials, kind: &str, data: Option<Value>) -> HttpResponse {
+        chat.event(self.server.addr(), kind, data).await
     }
 
     /// 跑一遍维护：过期行翻为离线、超过两个窗口的行清除，随后重判监听集合。
@@ -119,22 +123,11 @@ fn session_of(sessions: &[Value], session_id: &str) -> Value {
 fn register(session_id: &str, session_file: Option<&str>) -> String {
     let mut data = serde_json::Map::new();
     data.insert("cwd".to_string(), json!("C:/work/agent"));
+    data.insert("agentType".to_string(), json!("omp"));
     if let Some(session_file) = session_file {
         data.insert("sessionFile".to_string(), json!(session_file));
     }
     json!({ "sessionId": session_id, "kind": "register", "data": data }).to_string()
-}
-
-fn heartbeat(session_id: &str) -> String {
-    json!({ "sessionId": session_id, "kind": "heartbeat", "data": {} }).to_string()
-}
-
-fn state(session_id: &str, value: &str) -> String {
-    json!({ "sessionId": session_id, "kind": "state", "data": { "value": value } }).to_string()
-}
-
-fn unregister(session_id: &str) -> String {
-    json!({ "sessionId": session_id, "kind": "unregister" }).to_string()
 }
 
 /// 读到指定的命名事件为止（跳过 keep-alive 注释帧）；超时即用例失败。
@@ -166,10 +159,10 @@ async fn next_named_event_within(
 #[tokio::test]
 async fn a_registration_stays_online_through_the_online_window_and_then_keeps_its_last_state() {
     let server = LifecycleServer::start().await;
-    assert_accepted(&server.post(&register("sess-working", None)).await);
-    assert_accepted(&server.post(&state("sess-working", "working")).await);
-    assert_accepted(&server.post(&register("sess-awaiting", None)).await);
-    assert_accepted(&server.post(&state("sess-awaiting", "awaiting-input")).await);
+    let working_chat = server.register("sess-working", None).await;
+    let awaiting_chat = server.register("sess-awaiting", None).await;
+    assert_accepted(&server.event(&working_chat, "state", Some(json!({"value":"working"}))).await);
+    assert_accepted(&server.event(&awaiting_chat, "state", Some(json!({"value":"awaiting-input"}))).await);
 
     // t=10：年龄恰好等于在线有效期，仍在在线一侧。
     server.advance(Duration::from_secs(10));
@@ -218,10 +211,11 @@ async fn a_registration_stays_online_through_the_online_window_and_then_keeps_it
 #[tokio::test]
 async fn a_new_registration_without_a_state_reads_online_with_no_agent_state() {
     let server = LifecycleServer::start().await;
-    assert_accepted(&server.post(&register("sess-fresh", None)).await);
+    let chat = server.register("sess-fresh", None).await;
 
     let sessions = server.read_sessions().await;
     let fresh = session_of(&sessions, "sess-fresh");
+    assert_eq!(fresh["chatId"], chat.chat_id);
     assert_eq!(fresh["online"], json!(true), "刚注册的登记在线：{fresh}");
     assert!(
         fresh.get("state").is_none(),
@@ -241,7 +235,7 @@ async fn a_new_registration_without_a_state_reads_online_with_no_agent_state() {
 #[tokio::test]
 async fn maintenance_retains_through_chath_windows_and_clears_one_second_later() {
     let server = LifecycleServer::start().await;
-    assert_accepted(&server.post(&register("sess-bounded", None)).await);
+    let chat = server.register("sess-bounded", None).await;
     // 刚写入：维护无话可说（窗口内不发布任何可见变化）。
     server.maintain().await;
     assert_eq!(server.read_sessions().await.len(), 1);
@@ -273,8 +267,8 @@ async fn maintenance_retains_through_chath_windows_and_clears_one_second_later()
     server.maintain().await;
     let removed = observer.next_event("remove").await;
     assert_eq!(
-        removed.json()["sessionId"],
-        json!("sess-bounded"),
+        removed.json()["chatId"],
+        json!(chat.chat_id),
         "清除必须向观察者发布移除：{removed:?}"
     );
     assert!(
@@ -292,49 +286,44 @@ async fn maintenance_retains_through_chath_windows_and_clears_one_second_later()
     assert!(server.read_sessions().await.is_empty());
 }
 
-/// 任何被接受的写入都重新计时：先过期、再写入，读取回到在线；紧接着的维护不再重复发布。
 #[tokio::test]
-async fn any_accepted_write_restarts_the_registration_window() {
+async fn only_a_valid_heartbeat_restores_an_offline_registration() {
     let server = LifecycleServer::start().await;
-    assert_accepted(&server.post(&register("sess-write", None)).await);
-    assert_accepted(&server.post(&state("sess-write", "working")).await);
-
+    let chat = server.register("sess-write", None).await;
+    let qualify = || async {
+        let body = json!({"chatId":chat.chat_id}).to_string();
+        let response = chat.request(server.server.addr(), "POST", "/api/chief/qualify", Some(&body)).await;
+        assert_eq!(response.status, 409, "{}", response.body);
+        serde_json::from_str::<Value>(&response.body).unwrap()["code"].clone()
+    };
+    assert_eq!(qualify().await, "chief-not-current");
+    assert_accepted(&server.event(&chat, "state", Some(json!({"value":"working"}))).await);
     let mut observer = server.observe().await;
-    for write in [
-        ("heartbeat", heartbeat("sess-write")),
-        ("state", state("sess-write", "awaiting-input")),
-        ("register", register("sess-write", None)),
-    ] {
-        let (kind, body) = write;
-        // 先把它推到窗口之外：读取离线。
-        server.advance(Duration::from_secs(11));
-        server.maintain().await;
-        let offline = observer.next_event("upsert").await;
-        assert_eq!(
-            offline.json()["session"]["online"],
-            json!(false),
-            "{kind} 之前该登记应已过期：{offline:?}"
-        );
+    server.advance(Duration::from_secs(11));
+    server.maintain().await;
+    assert_eq!(observer.next_event("upsert").await.json()["session"]["online"], false);
+    assert_eq!(qualify().await, "chat-offline");
 
-        // 写入重新计时：读取回到在线。
-        assert_accepted(&server.post(&body).await);
-        let online = observer.next_event("upsert").await;
-        assert_eq!(
-            online.json()["session"]["online"],
-            json!(true),
-            "{kind} 必须重新开始同一条有效期：{online:?}"
-        );
+    let state = server.event(&chat, "state", Some(json!({"value":"awaiting-input"}))).await;
+    assert_eq!(state.status, 409);
+    assert_eq!(serde_json::from_str::<Value>(&state.body).unwrap()["code"], "chat-offline");
+    let mut invalid = chat.clone();
+    invalid.token.push('x');
+    let heartbeat = server.event(&invalid, "heartbeat", None).await;
+    assert_eq!(heartbeat.status, 401);
+    assert_eq!(serde_json::from_str::<Value>(&heartbeat.body).unwrap()["code"], "invalid-chat-credentials");
+    observer.assert_no_named_frame_within(Duration::from_millis(200)).await;
+    assert_eq!(session_of(&server.read_sessions().await, "sess-write")["state"], "working");
 
-        // 刚写过就维护：无话可说，也不重复发布。
-        server.maintain().await;
-        observer
-            .assert_no_named_frame_within(Duration::from_millis(200))
-            .await;
-        assert_eq!(
-            session_of(&server.read_sessions().await, "sess-write")["online"],
-            json!(true)
-        );
-    }
+    assert_accepted(&server.event(&chat, "heartbeat", None).await);
+    let recovered = observer.next_event("upsert").await.json();
+    assert_eq!(recovered["session"]["chatId"], chat.chat_id);
+    assert_eq!(recovered["session"]["online"], true);
+    assert_eq!(qualify().await, "chief-not-current");
+    server.maintain().await;
+    observer.assert_no_named_frame_within(Duration::from_millis(200)).await;
+    assert_accepted(&server.event(&chat, "state", Some(json!({"value":"awaiting-input"}))).await);
+    assert_eq!(observer.next_event("upsert").await.json()["session"]["state"], "awaiting-input");
 }
 
 /// 验收 P18：清除登记不删除、也不改写所关联的 agent 对话文件。
@@ -348,17 +337,12 @@ async fn clearing_a_registration_leaves_the_isolated_conversation_file_untouched
     fs::write(&conversation, original).expect("写隔离对话文件");
 
     let server = LifecycleServer::start().await;
-    assert_accepted(
-        &server
-            .post(&register(
-                "sess-file",
-                Some(&conversation.to_string_lossy()),
-            ))
-            .await,
-    );
+    let chat = server.register("sess-file", Some(&conversation.to_string_lossy())).await;
     server.advance(Duration::from_secs(41));
     server.maintain().await;
     assert!(server.read_sessions().await.is_empty(), "登记已被清除");
+    assert_eq!(server.event(&chat, "heartbeat", None).await.status, 401);
+    assert_eq!(server.event(&chat, "unregister", None).await.status, 401);
 
     let after = fs::read_to_string(&conversation).expect("清除之后对话文件仍必须存在");
     assert_eq!(after, original, "清除登记不得改写对话文件内容");
@@ -368,28 +352,18 @@ async fn clearing_a_registration_leaves_the_isolated_conversation_file_untouched
 #[tokio::test]
 async fn unregister_removes_immediately_and_a_restart_starts_empty() {
     let server = LifecycleServer::start().await;
-    assert_accepted(&server.post(&register("sess-gone", None)).await);
+    let retired = server.register("sess-gone", None).await;
     let mut observer = server.observe().await;
-
-    assert_accepted(&server.post(&unregister("sess-gone")).await);
-    let removed = observer.next_event("remove").await;
-    assert_eq!(removed.json()["sessionId"], json!("sess-gone"));
+    assert_accepted(&server.event(&retired, "unregister", None).await);
+    assert_eq!(observer.next_event("remove").await.json(), json!({"chatId":retired.chat_id}));
     assert!(server.read_sessions().await.is_empty(), "注销立即删除登记");
+    assert_eq!(server.event(&retired, "heartbeat", None).await.status, 401);
 
-    // 注销之后没有登记：心跳是未知会话，不隐式建行。
-    let response = server.post(&heartbeat("sess-gone")).await;
-    assert_eq!(
-        response.status, 404,
-        "未知登记的心跳必须被拒绝：{}",
-        response.body
-    );
-
-    // 另一份全新的会话表就是「herdr-bot 重启」：内存态不落盘，重启即清空。
+    let active = server.register("sess-still-online", None).await;
+    assert_accepted(&server.event(&active, "heartbeat", None).await);
     let restarted = LifecycleServer::start().await;
-    assert!(
-        restarted.read_sessions().await.is_empty(),
-        "重启后没有残留会话"
-    );
+    assert_eq!(restarted.event(&active, "heartbeat", None).await.status, 401);
+    assert!(restarted.read_sessions().await.is_empty(), "重启后没有残留会话");
 }
 
 /// 慢用例（真实挂钟，默认策略：10 秒在线 / 30 秒保留）：交付运行时那份**每 5 秒**的维护循环
@@ -411,7 +385,7 @@ async fn the_real_maintenance_loop_publishes_offline_then_removal_after_the_defa
         &register("sess-loop", None),
     )
     .await;
-    assert_accepted(&response);
+    let chat = common::ChatCredentials::from_registration(&response);
 
     spawn_expiry_scan(Arc::clone(&sessions), Arc::clone(&state.shutdown));
 
@@ -441,7 +415,7 @@ async fn the_real_maintenance_loop_publishes_offline_then_removal_after_the_defa
     // 清除上界 = 两个窗口之和 40s + 扫描节奏 5s；观察流给出移除帧，读取随之为空。
     let removed =
         next_named_event_within(&mut observer, "remove", Duration::from_secs(30 + 5 + 5)).await;
-    assert_eq!(removed["sessionId"], json!("sess-loop"));
+    assert_eq!(removed, json!({"chatId":chat.chat_id}));
     let lifetime = registered_at.elapsed();
     assert!(
         lifetime > Duration::from_secs(40),

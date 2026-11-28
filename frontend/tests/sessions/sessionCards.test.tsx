@@ -25,7 +25,8 @@ async function showSessions(sessions: SessionView[]) {
 
 /** 在线、agent 工作中、各展示字段齐全的常规会话。 */
 const WORKING: SessionView = {
-  sessionId: '3f9c1a72-aa10-4d0e-9b11-7c2e5f8a0011',
+  chatId: '3f9c1a72-aa10-4d0e-9b11-7c2e5f8a0011',
+  sessionId: 'native-working-session',
   sessionName: '会话桥契约梳理',
   agentType: 'omp',
   cwd: 'E:\\Developer\\myhub\\herdr-bot',
@@ -49,9 +50,9 @@ describe('会话列表（卡片流）', () => {
 
   it('名称旁常驻显示 pi、omp 或未知，不根据名字或模型猜测且离线仍显示', async () => {
     await showSessions([
-      { ...WORKING, sessionId: 'pi-session', agentType: 'pi', sessionName: 'omp' },
-      { ...WORKING, sessionId: 'omp-session', agentType: 'omp', sessionName: 'pi', online: false },
-      { ...WORKING, sessionId: 'legacy-session', agentType: undefined, sessionName: '旧版 pi', model: 'omp' },
+      { ...WORKING, chatId: 'pi-session', agentType: 'pi', sessionName: 'omp' },
+      { ...WORKING, chatId: 'omp-session', agentType: 'omp', sessionName: 'pi', online: false },
+      { ...WORKING, chatId: 'legacy-session', agentType: undefined, sessionName: '旧版 pi', model: 'omp' },
     ])
 
     for (const [name, expected] of [['omp', 'pi'], ['pi', 'omp'], ['旧版 pi', '未知']]) {
@@ -60,11 +61,11 @@ describe('会话列表（卡片流）', () => {
     }
   })
 
-  it('会话名为空时回退为「<cwd 目录名> · <sessionId 前 8 位>」', async () => {
+  it('会话名为空时回退为「<cwd 目录名> · <chatId 前 8 位>」', async () => {
     const unnamed: SessionView = { ...WORKING, sessionName: undefined }
     const blank: SessionView = {
       ...WORKING,
-      sessionId: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
+      chatId: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
       sessionName: '   ',
       cwd: 'E:\\Developer\\myhub\\my-agent-toolkit\\',
     }
@@ -77,7 +78,7 @@ describe('会话列表（卡片流）', () => {
 
   it('model 缺省或为空时隐藏该字段', async () => {
     const missing: SessionView = { ...WORKING, model: undefined }
-    const empty: SessionView = { ...WORKING, sessionId: 'bbbbbbbb-1111-2222-3333-444455556666', model: '' }
+    const empty: SessionView = { ...WORKING, chatId: 'bbbbbbbb-1111-2222-3333-444455556666', model: '' }
 
     await showSessions([missing, empty])
 
@@ -89,7 +90,7 @@ describe('会话列表（卡片流）', () => {
   it('keepAlive 与 agent 状态分开显示：在线行无离线标记，离线行仍保留 agent 状态并标「已离线」', async () => {
     const offlineWaiting: SessionView = {
       ...WORKING,
-      sessionId: '8b2d4e60-1f33-4a5c-9d77-0e6a1b3c5544',
+      chatId: '8b2d4e60-1f33-4a5c-9d77-0e6a1b3c5544',
       online: false,
       state: 'awaiting-input',
     }
@@ -111,7 +112,8 @@ describe('会话列表（卡片流）', () => {
 
   it('state 缺省时显示中性占位「状态同步中…」，不预设成任一具体状态', async () => {
     const unsynced: SessionView = {
-      sessionId: 'cccccccc-1111-2222-3333-444455556666',
+      chatId: 'cccccccc-1111-2222-3333-444455556666',
+      sessionId: 'native-unsynced',
       cwd: 'E:\\Developer\\myhub\\herdr-bot',
       online: true,
     }
@@ -128,11 +130,11 @@ describe('会话列表（卡片流）', () => {
   it('工作中、等待用户输入、离线三种会话同时在场时，agent 状态、keepAlive、会话名与身份字段仍可查看', async () => {
     const waiting: SessionView = {
       ...WORKING,
-      sessionId: 'waiting-1',
+      chatId: 'waiting-1',
       sessionName: '等待会话',
       state: 'awaiting-input',
     }
-    const offline: SessionView = { ...WORKING, sessionId: 'offline-1', sessionName: '离线会话', online: false }
+    const offline: SessionView = { ...WORKING, chatId: 'offline-1', sessionName: '离线会话', online: false }
 
     await showSessions([WORKING, waiting, offline])
 
@@ -205,14 +207,14 @@ describe('会话列表（卡片流）', () => {
   it('离线登记的最后上报状态被标为「最后上报」，不当作当前事实', async () => {
     const offlineWaiting: SessionView = {
       ...WORKING,
-      sessionId: 'offline-waiting',
+      chatId: 'offline-waiting',
       sessionName: '离线等待会话',
       online: false,
       state: 'awaiting-input',
     }
     const offlineWorking: SessionView = {
       ...WORKING,
-      sessionId: 'offline-working',
+      chatId: 'offline-working',
       sessionName: '离线工作会话',
       online: false,
       state: 'working',
@@ -238,26 +240,27 @@ describe('会话列表（卡片流）', () => {
   it('在线 working、离线 working、离线 awaiting-input 与在线状态缺省混合展示，离线记录不被隐藏', async () => {
     const onlineWorking: SessionView = {
       ...WORKING,
-      sessionId: 'online-working',
+      chatId: 'online-working',
       sessionName: '在线工作会话',
       state: 'working',
     }
     const offlineWorking: SessionView = {
       ...WORKING,
-      sessionId: 'offline-working',
+      chatId: 'offline-working',
       sessionName: '离线工作会话',
       online: false,
       state: 'working',
     }
     const offlineWaiting: SessionView = {
       ...WORKING,
-      sessionId: 'offline-waiting',
+      chatId: 'offline-waiting',
       sessionName: '离线等待会话',
       online: false,
       state: 'awaiting-input',
     }
     const onlineUnsynced: SessionView = {
-      sessionId: 'online-unsynced',
+      chatId: 'online-unsynced',
+      sessionId: 'native-online-unsynced',
       sessionName: '在线未同步会话',
       cwd: 'E:\\Developer\\myhub\\herdr-bot',
       online: true,

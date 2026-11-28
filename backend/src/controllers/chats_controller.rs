@@ -24,6 +24,6 @@ pub(crate) async fn get_history(State(state): State<AppState>, Query(query): Que
 pub(crate) async fn put_memo(State(state): State<AppState>, Json(input): Json<chats::history::MemoRequest>) -> Response {
     match chats::history::put_memo(&state, &input).await { Ok(()) => Json(input).into_response(), Err(error) => HttpError(error).into_response() }
 }
-pub(crate) async fn post_resume(State(state): State<AppState>, Json(input): Json<chats::resume::ResumeRequest>) -> Response {
+pub(crate) async fn post_resume(State(state): State<AppState>, Json(input): Json<chats::history::RecordSelector>) -> Response {
     match chats::resume::post_resume(state, input).await { Ok(value) => Json(value).into_response(), Err(error) => HttpError(error).into_response() }
 }

@@ -1,13 +1,13 @@
 use std::convert::Infallible;
-use axum::{Json, extract::State, response::{IntoResponse, Response, sse::{Event, KeepAlive, Sse}}};
+use axum::{Json, extract::State, http::HeaderMap, response::{IntoResponse, Response, sse::{Event, KeepAlive, Sse}}};
 use futures_util::StreamExt;
 use serde::Serialize;
 use super::{extractors::system::{LocalSessionSource, SessionEventBody}, responses::HttpError};
 use crate::{AppState, sessions::{self, SessionView, observation::{Observation, ObservationEvent}}, shutdown::ShutdownView};
 
-pub(crate) async fn post_session_event(State(state): State<AppState>, _: LocalSessionSource, SessionEventBody(event): SessionEventBody) -> Response {
-    match sessions::accept_event(&state, event).await {
-        Ok(accepted) => Json(accepted).into_response(),
+pub(crate) async fn post_session_event(State(state): State<AppState>, _: LocalSessionSource, headers: HeaderMap, SessionEventBody(event): SessionEventBody) -> Response {
+    match sessions::accept_event(&state, event, super::extractors::system::credentials(&headers)).await {
+        Ok(accepted) => ([(axum::http::header::CACHE_CONTROL, "no-store")], Json(accepted)).into_response(),
         Err(error) => HttpError(error).into_response(),
     }
 }
@@ -56,7 +56,7 @@ struct UpsertData {
 #[serde(rename_all = "camelCase")]
 struct RemoveData {
     /// 被注销的会话身份。
-    session_id: String,
+    chat_id: String,
 }
 
 /// `shutdown` 帧的内容：完整关机状态（与首帧里的那一份同一形状）。
@@ -88,8 +88,8 @@ fn frame_event(frame: Observation) -> Event {
         Observation::SessionUpsert(view) => {
             named_event(UPSERT_EVENT, &UpsertData { session: view })
         }
-        Observation::SessionRemove { session_id } => {
-            named_event(REMOVE_EVENT, &RemoveData { session_id })
+        Observation::SessionRemove { chat_id } => {
+            named_event(REMOVE_EVENT, &RemoveData { chat_id })
         }
         Observation::Shutdown(view) => {
             named_event(SHUTDOWN_EVENT, &ShutdownData { shutdown: view })

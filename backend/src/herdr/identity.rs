@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use super::client::{HerdrClient, HerdrError, QUERY_TIMEOUT, nonempty};
+use super::client::{HerdrError, QUERY_TIMEOUT, nonempty};
 
 /// Identity supplied by the official integration for the exact queried agent.
 #[derive(Debug)]
@@ -15,46 +15,7 @@ pub struct NativeSession {
     pub(crate) startup_identity_path: Option<String>,
 }
 
-pub(crate) enum RestoreEvidence {
-    Identified(NativeSession),
-    Unidentified(Option<String>),
-}
-
-impl HerdrClient {
-    /// One read-only identity attempt. The caller owns the overall acquisition
-    /// deadline; this method never scans directories or invokes agent commands.
-    pub async fn native_session(&self, target: &str, kind: &str, deadline: tokio::time::Instant) -> Result<NativeSession, HerdrError> {
-        if tokio::time::Instant::now() >= deadline { return Err(native_error("native identity acquisition deadline expired")); }
-        let value = self.run("agent get", &["agent".into(), "get".into(), target.into()], QUERY_TIMEOUT).await?;
-        if tokio::time::Instant::now() >= deadline { return Err(native_error("native identity acquisition deadline expired")); }
-        let agent = value.pointer("/result/agent").ok_or_else(|| native_error("missing result.agent"))?;
-        native_from_agent(agent, kind, deadline, false, false).await
-    }
-
-    /// An exact process with no native reference is distinct from a bad
-    /// reference, an unresponsive host, or a different process.
-    pub(crate) async fn restored_session(&self, alias: &str, kind: &str, target: &super::NavigationTarget, deadline: tokio::time::Instant) -> Result<RestoreEvidence, HerdrError> {
-        let value = self.run("agent get", &["agent".into(), "get".into(), alias.into()], QUERY_TIMEOUT).await?;
-        let agent = value.pointer("/result/agent").ok_or_else(|| native_error("missing result.agent"))?;
-        if super::NavigationTarget::from_agent(agent)? != *target || nonempty(agent.get("agent")) != Some(kind) {
-            return Err(native_error("restored process has another target or agent type"));
-        }
-        if agent.get("agent_session").is_some_and(|reference| !reference.is_null())
-            && let Some(native) = inspect_native_reference(agent, kind, deadline, true, false, true).await?
-        {
-            return Ok(RestoreEvidence::Identified(native));
-        }
-        let cwd = nonempty(agent.get("foreground_cwd")).or_else(|| nonempty(agent.get("cwd")));
-        Ok(RestoreEvidence::Unidentified(cwd.map(str::to_owned)))
-    }
-}
-
-pub(super) async fn native_from_agent(agent: &Value, kind: &str, deadline: tokio::time::Instant, require_live_cwd: bool, newly_started: bool) -> Result<NativeSession, HerdrError> {
-    inspect_native_reference(agent, kind, deadline, require_live_cwd, newly_started, false).await?
-        .ok_or_else(|| native_error("native identity is not available"))
-}
-
-async fn inspect_native_reference(agent: &Value, kind: &str, deadline: tokio::time::Instant, require_live_cwd: bool, newly_started: bool, allow_missing_file: bool) -> Result<Option<NativeSession>, HerdrError> {
+pub(super) async fn native_from_agent(agent: &Value, kind: &str, deadline: tokio::time::Instant) -> Result<NativeSession, HerdrError> {
         let reference = agent.get("agent_session").filter(|value| !value.is_null())
             .ok_or_else(|| native_error("native identity is not available"))?;
         if !matches!(kind, "pi" | "omp")
@@ -69,80 +30,22 @@ async fn inspect_native_reference(agent: &Value, kind: &str, deadline: tokio::ti
             Some("id") => {
                 let cwd = nonempty(agent.get("foreground_cwd")).or_else(|| nonempty(agent.get("cwd")))
                     .ok_or_else(|| native_error("native ID has no reported cwd"))?;
-                Ok(Some(NativeSession { session_id: reference_value.to_owned(), cwd: cwd.to_owned(), session_file: None, startup_identity_path: None }))
+                Ok(NativeSession { session_id: reference_value.to_owned(), cwd: cwd.to_owned(), session_file: None, startup_identity_path: None })
             }
             Some("path") => {
                 let path = PathBuf::from(reference_value);
                 if !path.is_absolute() { return Err(native_error("native reference path is not absolute")); }
                 let allow_title_metadata = kind == "omp";
-                let pending = if newly_started {
-                    pending_native_session(&path, nonempty(agent.get("foreground_cwd")).or_else(|| nonempty(agent.get("cwd"))))
-                } else { None };
-                let header = tokio::task::spawn_blocking(move || read_native_header(path, allow_title_metadata, deadline)).await
+                let cwd = nonempty(agent.get("foreground_cwd")).or_else(|| nonempty(agent.get("cwd")))
+                    .ok_or_else(|| native_error("process has no reported cwd"))?;
+                let pending = pending_native_session(&path, Some(cwd));
+                let mut native = tokio::task::spawn_blocking(move || native_header_or_pending(path, allow_title_metadata, deadline, pending)).await
                     .map_err(|error| native_error(&format!("native header reader failed: {error}")))??;
-                if allow_missing_file && matches!(header, NativeHeader::Missing(_)) { return Ok(None); }
-                let mut native = header.require(pending)?;
-                if require_live_cwd {
-                    native.cwd = nonempty(agent.get("foreground_cwd")).or_else(|| nonempty(agent.get("cwd")))
-                        .ok_or_else(|| native_error("restored process has no reported cwd"))?.to_owned();
-                }
-                Ok(Some(native))
+                if native.cwd != cwd { native.cwd = cwd.to_owned(); }
+                Ok(native)
             }
             _ => Err(native_error("unsupported native reference kind")),
         }
-}
-
-/// Only candidate identity data is skippable. Inventory, selected-history,
-/// navigation and blocking-task failures still propagate to the caller.
-pub(super) async fn candidate_native_id(entry: &Value, kind: &str, selected: &crate::chats::history::HistorySelection) -> Result<Option<String>, HerdrError> {
-    let reference = (|| {
-        let reference = entry.get("agent_session").filter(|reference| !reference.is_null())
-            .ok_or_else(|| native_error("matching agent kind has no verifiable native identity"))?;
-        if reference.get("agent").and_then(Value::as_str) != Some(kind)
-            || reference.get("source").and_then(Value::as_str) != Some(if kind == "omp" { "herdr:omp" } else { "herdr:pi" }) {
-            return Err(native_error("native identity agent/source is inconsistent"));
-        }
-        let value = nonempty(reference.get("value")).ok_or_else(|| native_error("native reference has no value"))?;
-        match reference.get("kind").and_then(Value::as_str) {
-            Some("id") => Ok((value, false)),
-            Some("path") if std::path::Path::new(value).is_absolute() => Ok((value, true)),
-            Some("path") => Err(native_error("native reference path is not absolute")),
-            _ => Err(native_error("unsupported native reference kind")),
-        }
-    })();
-    let identity = match reference {
-        Ok((value, false)) => Ok(value.to_owned()),
-        Ok((value, true)) => {
-            let path = PathBuf::from(value);
-            let allow_title = kind == "omp";
-            let deadline = tokio::time::Instant::now() + QUERY_TIMEOUT;
-            // Await errors indicate a runtime/task failure, not bad candidate
-            // data: deliberately propagate them before handling reader results.
-            let saved_path = matches!(kind, "omp" | "pi") && selected.startup_identity_path.as_deref() == Some(value);
-            let pending = saved_pending_native_session(selected)
-                .filter(|identity| selected.agent_type.as_deref() == Some(kind) && identity.session_file.as_deref() == Some(value));
-            let result = tokio::task::spawn_blocking(move || native_header_or_pending(path, allow_title, deadline, pending)).await
-                .map_err(|error| native_error(&format!("native identity reader failed: {error}")))?;
-            if saved_path {
-                let identity = result?;
-                if identity.session_id != selected.session_id {
-                    return Err(native_error("saved startup path belongs to another native session"));
-                }
-                Ok(identity.session_id)
-            } else {
-                result.map(|identity| identity.session_id)
-            }
-        }
-        Err(error) => Err(error),
-    };
-    match identity {
-        Ok(id) => Ok(Some(id)),
-        Err(error) => {
-            eprintln!("[herdr-bot] warning: resume candidate skipped kind={kind} pane={:?} reference={:?}: {}",
-                entry.get("pane_id").and_then(Value::as_str), entry.get("agent_session"), error.message());
-            Ok(None)
-        }
-    }
 }
 
 pub(crate) async fn read_native_id(path: &str, kind: &str) -> Result<String, HerdrError> {

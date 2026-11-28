@@ -8,11 +8,12 @@ import { createSseSessionFeed } from '../../src/sessions/sseSessionFeed'
 import { FakeSessionEventSource, resetFakeEventSources } from '../support/fakeSessionEventSource'
 
 /** wire 形状的会话视图。 */
-function wireSession(sessionId: string, sessionName: string, overrides: Record<string, unknown> = {}) {
+function wireSession(chatId: string, sessionName: string, overrides: Record<string, unknown> = {}) {
   return {
-    sessionId,
+    chatId,
+    sessionId: `native-${chatId}`,
     sessionName,
-    cwd: `E:\\Developer\\myhub\\${sessionId}`,
+    cwd: `E:\\Developer\\myhub\\${chatId}`,
     model: 'claude-sonnet-4-5',
     online: true,
     state: 'working',
@@ -34,8 +35,8 @@ describe('会话观察流中的自动关机', () => {
     // 契约：自动安排使用全局提醒。可能的违规是提醒位于隐藏 tab 内：DOM 存在却不可见。
     // 保留 App、真实 SSE 映射及关机命令客户端，只替换外部事件和 HTTP 传输。
     const serverTime = Date.now()
-    const selected = { phase: 'none', monitoredSessionIds: ['a'], serverTime }
-    const cancelled = { phase: 'cancelled', monitoredSessionIds: [], arrangementId: 'automatic-a', serverTime }
+    const selected = { phase: 'none', monitoredChatIds: ['a'], serverTime }
+    const cancelled = { phase: 'cancelled', monitoredChatIds: [], arrangementId: 'automatic-a', serverTime }
     const fetchDouble = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       if (url === '/api/shutdown/monitor') {
@@ -54,13 +55,13 @@ describe('会话观察流中的自动关机', () => {
     const source = FakeSessionEventSource.instances.at(-1)!
     act(() => source.emit('snapshot', {
       sessions: [wireSession('a', '会话甲')],
-      shutdown: { phase: 'none', monitoredSessionIds: [], serverTime },
+      shutdown: { phase: 'none', monitoredChatIds: [], serverTime },
     }))
     await user.click(screen.getByTestId('monitor-button'))
     act(() => {
       source.emit('upsert', { session: wireSession('a', '会话甲', { state: 'awaiting-input' }) })
       source.emit('shutdown', { shutdown: {
-        phase: 'counting-down', monitoredSessionIds: [], arrangementId: 'automatic-a',
+        phase: 'counting-down', monitoredChatIds: [], arrangementId: 'automatic-a',
         deadline: serverTime + 30_000, serverTime,
       } })
     })

@@ -1,20 +1,6 @@
-use std::net::SocketAddr;
-use axum::{extract::{ConnectInfo, FromRequestParts, Path}, http::request::Parts, response::{IntoResponse, Response}};
+use axum::{extract::{FromRequestParts, Path}, http::request::Parts, response::{IntoResponse, Response}};
 use crate::{runs, controllers::responses::HttpError};
 use super::CommandAction;
-
-pub(crate) struct LocalRunSource;
-
-impl<S: Send + Sync> FromRequestParts<S> for LocalRunSource {
-    type Rejection = Response;
-
-    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
-        let ConnectInfo(peer) = ConnectInfo::<SocketAddr>::from_request_parts(parts, state)
-            .await.map_err(IntoResponse::into_response)?;
-        runs::authorize_source(peer.ip()).map_err(|error| HttpError(error).into_response())?;
-        Ok(Self)
-    }
-}
 
 /// Rename rejects an invalid identity before reading its command body.
 pub(crate) struct RunId(pub(crate) String);

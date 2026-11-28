@@ -1,10 +1,8 @@
 //! Public definition/workflow HTTP, real persistence and production host argv.
 use super::*;
 
-async fn action(s: &Scenario, session: &str, name: &str, extra: Value, expected: u16) -> Value {
-    let mut body = extra;
-    body["sessionId"] = json!(session);
-    let response = post_json_over_tcp(s.server.addr(), &format!("/api/workflow/manager/{name}"), &body.to_string()).await;
+async fn action(s: &Scenario, session: &str, name: &str, body: Value, expected: u16) -> Value {
+    let response = s.agent(session, &format!("/api/workflow/manager/{name}"), body).await;
     assert_eq!(response.status, expected, "{}", response.body);
     serde_json::from_str(&response.body).unwrap()
 }
@@ -23,6 +21,8 @@ fn assert_no_node_role(s: &Scenario, offset: usize, host: &str) {
     assert_eq!(starts.len(), 1);
     let args = starts[0]["args"].as_array().unwrap();
     assert!(args.contains(&json!("--no-extensions")));
+    let connect = format!("{host}-connect-bot.ts");
+    assert_eq!(args.iter().filter_map(Value::as_str).filter(|arg| arg.ends_with(&connect)).count(), 1);
     assert!(!args.contains(&json!(s.data.path().join(format!("{host}-node-chat.ts")))));
     assert!(!args.contains(&json!(s.data.path().join(format!("{host}-manager-chat.ts")))));
 }
@@ -44,10 +44,7 @@ async fn end_node_waits_for_every_node_then_explicit_finish_preserves_open_runni
     native(&s, "omp", "end-work");
     s.dispatch("end-manager", &["work"]).await;
     submit_report(&s, "end-work", "Prepared", true).await;
-    let context = post_json_over_tcp(s.server.addr(), "/api/workflow/node/context", r#"{"sessionId":"end-work"}"#).await;
-    let context: Value = serde_json::from_str(&context.body).unwrap();
-    let approved = post_json_over_tcp(s.server.addr(), "/api/workflow/node/approve", &json!({"sessionId":"end-work","executionId":context["executionId"],"source":"auto"}).to_string()).await;
-    assert_eq!(approved.status, 200, "{}", approved.body);
+    approve_execution(&s, "end-work").await;
     let completed = action(&s, "end-manager", "complete", json!({"nodeId":"work","reason":"Accepted work"}), 200).await;
     assert_eq!(completed["ready"], json!(["end"]));
     assert_eq!(completed["canFinish"], false);
@@ -67,11 +64,11 @@ async fn end_node_waits_for_every_node_then_explicit_finish_preserves_open_runni
     let prompt = calls[offset..].iter().find(|call| call["kind"] == "agent_prompt").unwrap()["text"].as_str().unwrap();
     for literal in ["NODE-FIXED", "END-BUSINESS-LITERAL", "MANAGER-USER-SECRET", "brief.txt"] { assert!(prompt.contains(literal), "{prompt}"); }
     for forbidden in ["运行说明", "当前状态", "执行历史", "报告记录", "[Report policy control]", "[Output rules]"] { assert!(!prompt.contains(forbidden), "{prompt}"); }
-    let report = post_json_over_tcp(s.server.addr(), "/api/workflow/node/report", r#"{"sessionId":"end-chat","body":"No workflow authority","canComplete":true}"#).await;
+    let report = s.agent("end-chat", "/api/workflow/node/report", json!({"body":"No workflow authority","canComplete":true})).await;
     assert_eq!(report.status, 403, "{}", report.body);
-    let context = post_json_over_tcp(s.server.addr(), "/api/workflow/node/context", r#"{"sessionId":"end-chat"}"#).await;
+    let context = s.agent("end-chat", "/api/workflow/node/context", json!({})).await;
     assert_eq!(context.status, 403, "{}", context.body);
-    let approval = post_json_over_tcp(s.server.addr(), "/api/workflow/node/approve", &json!({"sessionId":"end-chat","executionId":execution["id"],"source":"manual"}).to_string()).await;
+    let approval = s.agent("end-chat", "/api/workflow/node/approve", json!({"executionId":execution["id"],"source":"manual"})).await;
     assert_eq!(approval.status, 403, "{}", approval.body);
     action(&s, "end-manager", "complete", json!({"nodeId":"end","reason":"Not a workflow completion"}), 409).await;
     // P21 (S1/S4): issuing the handoff is not a substitute for the required file.
@@ -201,11 +198,13 @@ async fn github_launch_preserves_clone_request_and_delivers_run_input_to_end_cha
     assert_eq!(checked.status, 200, "{}", checked.body);
     assert!(s.herdr.calls().is_empty(), "preflight must not launch anything");
 
+    let manager = "github-exploration-manager";
+    s.herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":manager},"native_cwd":s.data.path()}));
     let started = post_json_over_tcp(addr, &format!("{base}/runs"), &launch.to_string()).await;
     assert_eq!(started.status, 201, "{}", started.body);
     let started: Value = serde_json::from_str(&started.body).unwrap();
     let id = started["id"].as_str().unwrap();
-    let manager = started["run"]["manager"]["sessionId"].as_str().unwrap();
+    assert_eq!(started["run"]["manager"]["chatId"], s.chat(manager).chat_id);
     let directory = s.data.path().join(".manager-zone").join(".workflow").join(id);
     let request = directory.join("clone_request.json");
     let record: Value = serde_json::from_slice(&fs::read(&request).unwrap()).unwrap();
@@ -306,7 +305,7 @@ async fn public_finish_rejects_each_bad_binding_and_preserves_first_delivery() {
     let finished = action(&s, "public-finish-manager", "finish", json!({"mapOutput":output}), 200).await;
     assert_eq!(finished["snapshot"]["mapOutput"], output);
     assert_eq!(finished["snapshot"]["status"], "completed");
-    assert_eq!(finished["snapshot"]["finished"]["actor"]["sessionId"], "public-finish-manager");
+    assert_eq!(finished["snapshot"]["finished"]["actor"]["chatId"], s.chat("public-finish-manager").chat_id);
     let saved = paths.each_ref().map(|path| fs::read(path).unwrap());
     let history = common::read_json_lines(&paths[1]);
     assert_eq!(history.iter().filter(|event| event["action"] == "finish").count(), 1);
@@ -403,12 +402,19 @@ async fn end_node_start_and_persisted_resume_do_not_require_node_extension_for_e
         assert_eq!(dispatched["results"][0]["status"], "running");
         assert_no_node_role(&s, offset, host);
         action(&s, "end-manager", "finish", json!({}), 200).await;
+        let old = s.chat("end-resume");
         let restored = TestServer::start_app(herdr_bot::app(&s.config)).await;
+        fs::write(s.herdr.path().join("launch_endpoint.txt"), restored.addr().to_string()).unwrap();
         let offset = s.herdr.calls().len();
-        let response = post_json_over_tcp(restored.addr(), "/api/chats/resume", r#"{"sessionId":"end-resume"}"#).await;
+        let response = post_json_over_tcp(restored.addr(), "/api/chats/resume", &old.selection("end-resume", host).to_string()).await;
         assert_eq!(response.status, 200, "{}", response.body);
         let value: Value = serde_json::from_str(&response.body).unwrap();
         assert_eq!(value["outcome"], "restored");
+        assert_eq!(value["chatId"], old.chat_id);
+        assert_eq!(value["sessionId"], "end-resume");
+        let resumed = s.chat("end-resume");
+        assert_eq!(resumed.chat_id, old.chat_id);
+        assert!(resumed.token != old.token, "Resume must grant a new token");
         assert!(!value["degradations"].as_array().unwrap().iter().any(|item| item["reason"].as_str().unwrap().contains("node-chat")));
         assert_no_node_role(&s, offset, host);
         assert!(!s.herdr.calls()[offset..].iter().any(|call| call["kind"] == "agent_prompt" || call["kind"] == "agent_input"));

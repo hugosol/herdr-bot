@@ -15,7 +15,7 @@
 
 ### 脚本日志尾部读取
 
-`POST /api/workflow/manager/script-output` 接受且仅接受 `{"sessionId":"公共 Session 提供的当前管理者身份"}`，复用 manager → 当前 Run 的归属校验，不接受调用者指定 Run／node／execution。返回 `{runId,observedAt,nodes}`；时间为 Unix 毫秒，每项为 `{nodeId,nodeName,executionId,status,lines,lastOutputAt}`，status 为脚本的 running／succeeded／failed，尚无输出时 lastOutputAt 为 null。只列当前 Run 同层的当前 TypeScript execution，不递归子 Map，不包含旧 execution。
+`POST /api/workflow/manager/script-output` 接受且仅接受 `{"chatId":"共享接入上下文提供的管理者 Chat 身份"}`，复用 manager → 当前 Run 的归属校验，不接受调用者指定 Run／node／execution。返回 `{runId,observedAt,nodes}`；时间为 Unix 毫秒，每项为 `{nodeId,nodeName,executionId,status,lines,lastOutputAt}`，status 为脚本的 running／succeeded／failed，尚无输出时 lastOutputAt 为 null。只列当前 Run 同层的当前 TypeScript execution，不递归子 Map，不包含旧 execution。
 
 后台持续读取普通 stdout 与 stderr，过滤 stdout 中的宿主协议，按接收顺序合并；独立管道不能保证原始跨管道写入顺序。尾部最多五个逻辑行，每行最多 512 字节，未换行片段也可见；处理跨块 UTF-8、CRLF 和终端控制序列。该预览不是完整日志、交付 outputs、报告或交接完成依据。静默不表示脚本停止，持续日志也不保证业务有进展。
 
@@ -63,6 +63,8 @@ pause 只拒绝新的 dispatch／retry，不取消已开始的脚本工作；原
 
 ## 公开接口与持久字段参考
 
+所有 agent 角色请求均携带 `x-herdr-chat-id` 与 `Authorization: Bearer <token>`，正文中的 `chatId` 必须与头部一致。token 来自当前 connect-bot 登记，不是工具参数，不写入提示词、历史或日志。离线保留期暂停业务权限，仅匹配 token 的心跳可恢复在线。普通页面读取和页面操作不使用 agent token。定义查询的 agent 入口使用 `/api/agent` 前缀，页面原入口不作为角色调用的替代路径。
+
 以下是公开 HTTP/文件 interface，不要求用户手填请求；日常操作从 scheduler 发起、workflow 查看，再在已关联管理者 Chat 表达意图。静态 Map/Bot 的 snake_case 格式见 [scheduler](scheduler.md#定义职责与唯一格式)；运行 HTTP 与记录使用 **camelCase**，不要混用。
 
 workflow 区分冻结定义与已保存执行。有执行时读 `autoApproved`、`approved`、`approvalSource`；未派发时只显示冻结的 `auto_approved` 模式，不显示已批准事实。`inputs` 是已解析的实际地址，`zone` 是本次保存的目录，cwd 不另存。旧执行缺字段时不要从当前定义补造历史值。
@@ -77,9 +79,9 @@ workflow 区分冻结定义与已保存执行。有执行时读 `autoApproved`�
 | `PATCH /api/workflow/runs/{id}` | 严格 JSON 正文 `{"name":"显示名称"}`；去除首尾空白后必须非空，允许重名。HTTP 200 返回与 GET 相同的更新后详情包。当前管理与历史未接管的可读 Run 都可重命名；不改变运行状态、执行身份或管理归属。非法正文/空名返回 HTTP 400（空名 `run-name-required`），读取/保存失败返回 HTTP 500、`run-read-failed` / `run-save-failed`。 |
 | `POST /api/workflow/runs/{id}/locate` | `{}` 选择 manager；`{"executionId":"..."}` 选择指定执行，包括已保存的旧执行。只聚焦与保存坐标及原生身份同时匹配的目标。目标缺失、身份改变或结果未确认时如实反馈，不启动新 Chat、不切换同名终端，也不保证 Windows 窗口置前。 |
 | `POST /api/workflow/manager/{action}` | action 为 status、prepare_inputs、dispatch、complete、fail、reconcile_dispatch、recover、retry、pause、resume、finish、collect；各自的严格业务参数及返回字段见下文，不是任意动作/状态修改入口。 |
-| `POST /api/workflow/node/context` | 严格 JSON 对象只含 `sessionId`；同机来源及真实执行归属与 report 使用同一解析器，返回 `{runId,nodeId,executionId,autoApproved,approved,approvalSource}`。按匹配 executionId 读取冻结策略，包括 retry 前旧执行及合法子管理者／父节点双角色；不读当前 Map、不保存报告或触发通知。无关联／歧义／非法角色拒绝，不可读返回错误，调用方不得默认 auto。 |
-| `POST /api/workflow/node/approve` | 严格 JSON 对象 `{sessionId,executionId,source}`；source 为 `auto` 或 `manual`。sessionId 来自公共 Session，executionId 由工具先调用 context 后捕获，source 由冻结 autoApproved 与原生确认结果选择，三者均不是模型可选目标。返回 `{runId,nodeId,executionId,autoApproved,approved:true,approvalSource,changed}`。不需要说明、报告 ID、成果版本、输出或文件；不产生报告、主动通知、complete、dispatch、finish 或重投。人工 HTTP 场景仅证明后端提交，不证明原生 Yes。 |
-| `POST /api/workflow/node/report` | `{sessionId,body,canComplete,outputs?}`。`canComplete` 必须是布尔值；分开返回保存、通知与诊断结果。报告无需发送确认，不改变批准事实。详见[节点报告与独立通知](#节点报告与独立通知)。 |
+| `POST /api/workflow/node/context` | 严格 JSON 对象只含 `chatId`；同机来源及真实执行归属与 report 使用同一解析器，返回 `{runId,nodeId,executionId,autoApproved,approved,approvalSource}`。按匹配 executionId 读取冻结策略，包括 retry 前旧执行及合法子管理者／父节点双角色；不读当前 Map、不保存报告或触发通知。无关联／歧义／非法角色拒绝，不可读返回错误，调用方不得默认 auto。 |
+| `POST /api/workflow/node/approve` | 严格 JSON 对象 `{chatId,executionId,source}`；source 为 `auto` 或 `manual`。chatId 来自共享 Chat 接入上下文，executionId 由工具先调用 context 后捕获，source 由冻结 autoApproved 与原生确认结果选择，三者均不是模型可选目标。返回 `{runId,nodeId,executionId,autoApproved,approved:true,approvalSource,changed}`。不需要说明、报告 ID、成果版本、输出或文件；不产生报告、主动通知、complete、dispatch、finish 或重投。人工 HTTP 场景仅证明后端提交，不证明原生 Yes。 |
+| `POST /api/workflow/node/report` | `{chatId,body,canComplete,outputs?}`。`canComplete` 必须是布尔值；分开返回保存、通知与诊断结果。报告无需发送确认，不改变批准事实。详见[节点报告与独立通知](#节点报告与独立通知)。 |
 
 ### GitHub 仓库探索启动输入
 
@@ -89,7 +91,7 @@ workflow 区分冻结定义与已保存执行。有执行时读 `autoApproved`�
 
 approve 与 context 均只接受同机来源及真实执行关联；结束节点无节点权限。无关联、歧义、非法管理者角色沿用 `node-unassociated`／`node-ambiguous`／`node-role-invalid`／`end-node-no-authority`（403）。非法正文、未知字段、数组、重复 key、查询参数为 400。批准 executionId 不匹配为 `approval-execution-mismatch`（400），已被 retry 替代为 `approval-execution-stale`（400）；终态为 `run-terminal`，不可批准阶段为 `node-not-approvable`，来源不符为 `approval-source-mismatch`（均 400）。持久化失败 `approval-save-failed`（500）保留原错误，不发布成功事实；读取失败为 `run-read-failed`（500）。同次重复批准返回 changed=false，不重复业务效果。manager complete 的未批准拒绝为 `node-not-approved`（409），约定交付未登记为 `output-missing`（409）；仍检查当前最新报告，先前 true 不覆盖最新 false。
 
-管理者角色公开 `run`（按 action 选择下文状态动作）与 `collect`，节点角色公开 `approve` 与 `report`；HTTP 将 run 的各 action 分成上表路由，不表示另建一组可绕过角色约束的工具。运行角色传输请求中的 `sessionId` 由公共 Session 自动取得，模型仅给动作矩阵列出的业务参数。后端检查同机来源和已保存真实关联；不接受额外 Run/角色/node/接收者归属；仅 approve 的 executionId 是 context 捕获的执行绑定，不是模型选择。页面创建 Run 的配置请求与角色请求不是同一种身份协议。Map filename 和 Run ID 沿各自路径校验，不接受任意文件路径。
+管理者角色公开 `run`（按 action 选择下文状态动作）与 `collect`，节点角色公开 `approve` 与 `report`；HTTP 将 run 的各 action 分成上表路由，不表示另建一组可绕过角色约束的工具。运行角色传输请求中的 `chatId` 由共享 Chat 接入上下文取得，模型仅给动作矩阵列出的业务参数。后端检查同机来源和已保存真实关联；不接受额外 Run/角色/node/接收者归属；仅 approve 的 executionId 是 context 捕获的执行绑定，不是模型选择。页面创建 Run 的配置请求与角色请求不是同一种身份协议。Map filename 和 Run ID 沿各自路径校验，不接受任意文件路径。
 
 ### 三份记录的字段
 
@@ -98,13 +100,13 @@ approve 与 context 均只接受同机来源及真实执行关联；结束节点
 | 对象 | 序列化字段及意义 |
 | --- | --- |
 | Run | `id`；可选 `name`（仅供人辨识的名称，未命名时省略，旧记录缺少此字段仍可读取）；可选 `naming`（新 Run 的展示名称快照：`mapPath` 为根到当前 Map 的名称数组，`nodeTitles` 为 node ID → 发起时名称；旧记录缺席不补造）；`map`（Map 文件引用）；`createdAt`；`managerTaskId`；管理者实际目录 `zone`、`workspaceName`；新 Run 的 `managerZoneId` 与 `zoneBindings`（ID → 本次本机路径）；`mapInput: {runInput,files}` 保存本次业务原文和调用方或管理者准备的 `[{id,path}]` 文件地址（未提供项不生成条目，无绑定为 `[]`）；`inputsReady` 单独表示管理者是否已确认输入就绪（新 Run 为 false，缺字段也按 false 读取，不视为已验证）；可空 `manager` Chat 引用；`status`；可空 `finished`；`nodes`（node ID → 节点事实）。不是整张 Map 定义快照；旧记录可以没有 managerZoneId 和 zoneBindings，保留本机历史，不从当前登记补造。 |
-| Chat 引用 | `sessionId`、`workspaceId`、`tabId`、`paneId`、`agentName`；原生身份与实际宿主关联，不是新 Tab 即独立身份的证明。 |
+| Chat 引用 | `chatId`、`workspaceId`、`tabId`、`paneId`、`agentName`；Chat 业务身份与实际宿主关联，不是新 Tab 即独立身份的证明。 |
 | 节点事实 | `status`；可空 `execution`、`failure`、`completion`；`previousExecutions` 各项保留被替代的 `execution` 与 `failure`。可选 `autoCloseFailure: {code,message}` 保存该完成关联的关闭反馈，不是节点 `failure`。 |
 | execution 共用字段 | `id`、执行目录 `zone`、可选 `zoneId`、`autoApproved`、`approved`、`approvalSource`（null、`auto` 或 `manual`）、`autoClose`、`endNode`（缺省 false）。`inputRule`、`outputRule` 是冻结规则，`inputs` 是解析后的 `{id,path}` 数组；新执行保存数组，未知历史值不从当前定义补造。派发和 retry 分别冻结批准模式、关闭与结束节点设置。 |
 | Task 或 Map execution | `taskId`、`agent`（omp 或 pi）、可空 `chat`。Map execution 可含 `childRunId`，子 Run 可含 `parent: {runId,nodeId,executionId}`。无关联不证明没有外部启动效果。 |
 | TypeScript execution | `kind: "typescript"`、相对 `script` 路径及 `lifecycle`，没有 `taskId`、`agent` 或 Chat。见[无 Chat 的执行](#无-chat-的执行与报告表示契约)。旧 Rust 分支仅作历史读取。 |
 | failure | `stage`、`message`；启动失败可含 `effects`，执行阶段失败不制造启动效果。详细阶段以实际响应为准，不能只看 failed。 |
-| effects | `recordsInitialized`、可选 `childRunId`、`childRecordsInitialized`、可空 `workspaceId/tabId/paneId/agentName/sessionId`、`agentStarted`、`associationSaved`、`inputAttempted`、`inputSubmitted`；尝试提交时另有 `inputOutcome`：`submitted` 为收到成功确认，`rejected` 为宿主明确拒绝，`unknown` 为超时、通信或响应不可理解，不能断言未发送。未尝试或旧记录缺此字段，不补造结果。只表示已观察阶段，不证明未确认阶段绝无效果。 |
+| effects | `recordsInitialized`、可选 `childRunId`、`childRecordsInitialized`、可空 `workspaceId/tabId/paneId/agentName/sessionId`、接入确认后可得的 `chatId`、`agentStarted`、`associationSaved`、`inputAttempted`、`inputSubmitted`；尝试提交时另有 `inputOutcome`：`submitted` 为收到成功确认，`rejected` 为宿主明确拒绝，`unknown` 为超时、通信或响应不可理解，不能断言未发送。未尝试或旧记录缺此字段，不补造结果。只表示已观察阶段，不证明未确认阶段绝无效果。 |
 | completion | `id`、`at`、真实管理者 `actor` Chat 引用、原文 `reason`；保留首次交接事实。 |
 | Map 公开成果 | `mapOutput.files: [{id,path}]`，只有首次成功 finish 才登记全部公开必交地址；未登记为 `[]`，不保存文件副本。 |
 | finished | `id`、`at`、真实管理者 `actor` Chat 引用；结束节点交接时另有 `reason: "handed-to-user"`，普通完成省略；重复 finish 不覆盖。 |
@@ -180,7 +182,7 @@ workflow 的全部 Run 列表将根 Run 与子 Run 并列列出；Run 名称、M
 
 启动前请确认角色 Task 的固定扩展入口与所选宿主匹配，已在部署的 my-agent-toolkit 中交付并可加载；各宿主不自动续接其他会话，且管理者能按绝对路径读取 Map、本说明及运行记录。原 Map 的编辑只影响之后启动的 Run；正在使用的 Bot、Task 等引用不是运行环境快照。本服务对已提供的实际文件输入在根启动、输入准备与节点派发前检查存在且可打开；管理者另行负责输入语义核实，服务端不自动探测业务内容正确性或持续可用性，也不修改原生会话目录。缺失扩展入口会明确拒绝启动，不用空扩展代替。
 
-当前交付目录也将 auto `connect-bot` 作为无角色限定的固定扩展，manager 与 node 会一并加载并尝试面板登记；它不替代角色扩展的 Run 关联和协议，角色通信仍不依赖 connect-bot 是否连接。固定入口与适用角色统一在 Suite 页面只读查看，未选择 Suite 也加载。下文关闭 connect-bot 的专项验收用于证明角色通信的独立性，不代表当前默认禁止加载它。
+auto `connect-bot` 是发起与 Resume 的必需集成，manager 与 node 必须完成有效接入后才能执行业务请求。它不替代 Run 关联与角色授权；共享接入 token 不向模型暴露。关闭接入或进入离线保留期后，角色请求必须拒绝；原生会话切换保持 Chat 接入，但仍取消旧原生请求和审批。固定入口与适用角色统一在 Suite 页面只读查看，未选择 Suite 也加载。
 
 新启动的原生会话身份及其独立性由宿主保证。首次节点派发、合法 retry 和嵌套 Map 节点启动均不扫描历史 Run 排重；保留官方身份来源、类型、路径／文件头及 cwd 校验，保存当前执行关联后才提交 Task.prompt 与 node.input。无关历史 Run 不可解析不阻断该启动路径；不因此迁移旧记录、补批准字段或自动恢复失败执行。已有 Chat 恢复、派发核实及报告／批准等操作的身份归属校验保持不变。
 
@@ -212,7 +214,7 @@ workflow 仅在该入口可见且浏览器文档可见时轮询，默认在上�
 
 首次打开 Run 链接、切换入口后返回、手动刷新只读取事实。浏览器整页刷新遵守[页面导航](usage.md#页面导航)规则回到 chat，保留 URL 指定的导航布局；重新进入 workflow 查看记录不会重新启动 Run。本次要求不可编辑；详情中的 Run/node 状态不是 Chat 在线或轮次状态。没有启动进度页、状态操作按钮或日志浏览器。需要核实、修复、恢复跟踪或交接时，请向已关联管理者 Chat 表达意图；报告本身不完成 node，普通 Chat Resume 不接管旧 Run。管理者、当前执行与默认折叠的「旧执行历史」保留真实 Chat 关联并提供 Resume；旧报告单独显示执行 ID、来源 Chat、正文与时间，不混入当前执行适用报告。旧报告的来源 Chat 也可独立 Resume。无执行或 Chat 关联时只说明缺失，不创建执行。
 
-Resume 复用 chat 历史入口的实际定位／恢复：按所选原生 sessionId 查找，不按同名 Task、旧 Tab/pane、当前选中项或 cwd 猜测。已运行的 Chat 导航到 Herdr 内部焦点；需要新进程时加载指定原生对话并读取**来源 Task 最新 env config**，不重放初始 Skill、model/thinking、固定 prompt 或本次 input。恢复不是 recover、retry 或 Run 的 resume 状态动作，不改变节点状态、报告适用性或「历史现场 / 未接管」标记，也不恢复管理者写入资格。Map 副本丢失、损坏或 node 无法可靠对应时不补造历史图，但这些已保存关联与折叠历史仍可使用。
+Resume 进入 chat 历史入口，以 chatId 选择 Chat，再明确选择其原生 sessionId 与 agentType，不按同名 Task、旧 Tab/pane、当前选中项或 cwd 猜测。登记尚未清除时拒绝 Resume，包括离线保留期；登记清除后加载指定原生对话并读取**来源 Task 最新 env config**，不重放初始 Skill、model/thinking、固定 prompt 或本次 input。恢复不是 recover、retry 或 Run 的 resume 状态动作，不改变节点状态、报告适用性或「历史现场 / 未接管」标记，也不恢复管理者写入资格。Map 副本丢失、损坏或 node 无法可靠对应时不补造历史图，但这些已保存关联与折叠历史仍可使用。
 
 定位／恢复失败与结果未知使用既有错误反馈：已发生 Tab/启动效果不假报回滚，已提交启动不等于已确认加载同一 Chat；未知时先核实 Herdr，不自动重试、再次启动或补发输入。页面成功仅表示响应中确认的 Herdr 内部导航，不保证 Windows 窗口置前或任务已继续。用户需要交接或修复时，在已确认进入的管理者 Chat 表达意图；角色指引不得把普通 Chat Resume 当成自动派发或接管许可。
 
@@ -275,9 +277,9 @@ workflow_poll_interval_seconds = 5
 
 ## 基础管理者状态协议
 
-`POST /api/workflow/manager/status` 的传输正文仅为 `{"sessionId":"<当前真实原生身份>"}`，返回 `snapshot`，内容来自当前已提交的 `run.json`，不保存第二套 ready 状态。角色扩展必须通过公共 Session 能力自动取得身份；这不是模型业务参数，模型不提供 Run ID、角色或归属。
+`POST /api/workflow/manager/status` 的传输正文仅为 `{"chatId":"<当前 Chat 身份>"}`，返回 `snapshot`，内容来自当前已提交的 `run.json`，不保存第二套 ready 状态。角色扩展从共享 Chat 接入上下文取得身份及凭据；这不是模型业务参数，模型不提供 Run ID、角色或归属。
 
-后端先校验同机来源，再通过已保存的管理者原生身份解析唯一的当前后端 Run 归属；没有关联、重复关联、非管理者均拒绝，不按名称、Task、Tab 或 cwd 猜测。session_id 不是秘密认证凭据：接受同机进程冒用风险，不构成强认证或沙箱。重启后旧 Run 只读，普通 Chat Resume 不代表接管 Run。
+后端先校验同机来源和当前在线登记的 token，再通过管理者 chat_id 解析唯一的当前后端 Run 归属；没有关联、重复关联、非管理者均拒绝，不按原生 ID、名称、Task、Tab 或 cwd 猜测。Chat ID 不是凭据，有效接入也不能越过角色授权。重启后旧 Run 只读，普通 Chat Resume 不代表接管 Run。
 
 ### 后端重启：历史现场只读
 
@@ -297,7 +299,7 @@ status 除 `snapshot`（包含 `inputsReady` 与当前 `mapInput`）外返回派
 
 Map 的 `map_input_rule.description` 只承载非文件的总体要求，非空时才在发起 Run 表单的“本次文件输入”上方以 Markdown 展示；逐文件要求由各项 `map_input_rule.files[].description` 承载。文件描述是可选纯文本字符串，可省略或为空，显式 `null` 及其他非字符串均拒绝；它在对应文件输入框上方作为标签显示，缺省或为空时回退为 ID，必需／可选状态由 `required` 单独渲染，不解析描述中的 Markdown。管理者先读取总体要求、每项文件描述、本次要求与已有材料，接收用户继续提供的自然语言或文件，核实目标、业务语义、材料用途及授权，缺项或歧义先澄清。可在用户授权范围内将口头需求整理成所需文件，不能凭文件存在或字段非空就认定满足要求。即使没有命名文件声明，也必须先完成语义核实再确认，不以派发业务节点代替此阶段。
 
-`POST /api/workflow/manager/prepare_inputs` 接收公共 Session 取得的 `sessionId`，以及模型业务参数 `fileInputs: [{id,path}]`、`confirmed: boolean`、`reason: string`。操作参数 `fileInputs` 整批替换 `mapInput.files`，未列出的绑定移除，空数组表示清空；`mapInput.runInput` 不变。后端校验本 Run 冻结 Map 的声明、唯一 ID 及所供绝对路径的真实可读性；未知／重复 ID、无效或不可读文件拒绝，不能降级成缺席。`confirmed=false` 可保存尚缺必需项的准备状态，保持 `inputsReady=false`；`confirmed=true` 仅在管理者完成全部语义核实后使用，后端此时强制必需文件齐全，并保存 `inputsReady=true`。reason 记录本次准备／确认依据，不是业务内容校验的替代。返回后的已提交事实与部分生效错误应按既有动作协议处理。
+`POST /api/workflow/manager/prepare_inputs` 接收共享 Chat 接入上下文取得的 `chatId`，以及模型业务参数 `fileInputs: [{id,path}]`、`confirmed: boolean`、`reason: string`。操作参数 `fileInputs` 整批替换 `mapInput.files`，未列出的绑定移除，空数组表示清空；`mapInput.runInput` 不变。后端校验本 Run 冻结 Map 的声明、唯一 ID 及所供绝对路径的真实可读性；未知／重复 ID、无效或不可读文件拒绝，不能降级成缺席。`confirmed=false` 可保存尚缺必需项的准备状态，保持 `inputsReady=false`；`confirmed=true` 仅在管理者完成全部语义核实后使用，后端此时强制必需文件齐全，并保存 `inputsReady=true`。reason 记录本次准备／确认依据，不是业务内容校验的替代。返回后的已提交事实与部分生效错误应按既有动作协议处理。
 
 输入未就绪或必需文件已不可读时 dispatch／retry 均拒绝，不创建业务 Chat 或子 Run；确认不会自动派发，须另行显式 dispatch。直接发起、嵌套及 chief 委派的 Map 使用同一输入准备流程；已派发 execution 的规则和实际 inputs 保持冻结，不因 Run 绑定调整而热更新。此阶段只解决输入准备，不增加输出要求、输出处理或交付后禁止改写规则。
 
@@ -306,12 +308,12 @@ Map 的 `map_input_rule.description` 只承载非文件的总体要求，非空�
 `POST /api/workflow/manager/dispatch` 的传输正文为：
 
 ```json
-{"sessionId":"<公共 Session 能力取得的当前真实身份>","nodes":["A","B"]}
+{"chatId":"<共享接入上下文取得的 Chat 身份>","nodes":["A","B"]}
 ```
 
-模型业务参数为目标 `nodes` 与可选 `zoneIds`，仅人工动态节点须由调用方指定位置；输入驱动节点由后端解析材料。`sessionId` 由工具取得，模型不填 Run ID、角色或归属。后端解析当前管理 Run，重查 `inputsReady`、必需文件、状态与依赖，返回 `results` 和 status 查询字段。目标为 Task 时启动独立 Chat，为 Map 时启动[子 Run](#map-型节点与子-run)，为脚本时交由 Bun [后台执行](#无-chat-的执行与报告表示契约)。每项包含 `nodeId`、`status`（`rejected`、`failed` 或 `running`）。拒绝项有 `reasons`，启动失败项有 `failure.stage/message/effects`；已发生的 Workspace、Tab、pane、agent、原生身份及指示尝试/确认均如实保留。`persistenceError` 表示失败事实未能落盘，`historyError` 表示当前事实已提交但追加历史失败；调用者不能把它们当作全量成功或自动重试理由。
+模型业务参数为目标 `nodes` 与可选 `zoneIds`，仅人工动态节点须由调用方指定位置；输入驱动节点由后端解析材料。`chatId` 由工具取得，模型不填 Run ID、角色或归属。后端解析当前管理 Run，重查 `inputsReady`、必需文件、状态与依赖，返回 `results` 和 status 查询字段。目标为 Task 时启动独立 Chat，为 Map 时启动[子 Run](#map-型节点与子-run)，为脚本时交由 Bun [后台执行](#无-chat-的执行与报告表示契约)。每项包含 `nodeId`、`status`（`rejected`、`failed` 或 `running`）。拒绝项有 `reasons`，启动失败项有 `failure.stage/message/effects`；已发生的 Workspace、Tab、pane、agent、原生身份及指示尝试/确认均如实保留。`persistenceError` 表示失败事实未能落盘，`historyError` 表示当前事实已提交但追加历史失败；调用者不能把它们当作全量成功或自动重试理由。
 
-普通 Task 型目标沿 node、Bot、normal Task 解析完整 trigger config 和 env config，在本次解析的 zone 创建独立原生 Chat。固定 zone 沿用 Run 快照，动态 zone 按本次人工选择或输入材料解析；位置必须仍安全、可用。目标 Workspace 只取已保存的管理者实际 Workspace ID；目标不存在或查询失败即报错，不按目录名重选，不退回当前/默认 Workspace。原生身份必须不同于本 Run 的管理者及已有 node Chat，宿主返回的 cwd 必须与本次保存的 zone 实际路径一致。真实关联保存前不提交初始指示；运行文件锁不跨宿主调用。
+普通 Task 型目标沿 node、Bot、normal Task 解析完整 trigger config 和 env config，在本次解析的 zone 创建独立原生 Chat。固定 zone 沿用 Run 快照，动态 zone 按本次人工选择或输入材料解析；位置必须仍安全、可用。目标 Workspace 只取已保存的管理者实际 Workspace ID；目标不存在或查询失败即报错，不按目录名重选，不退回当前/默认 Workspace。新 Chat 的业务身份必须不同于本 Run 的管理者及已有 node Chat，宿主返回的 cwd 必须与本次保存的 zone 实际路径一致。真实关联保存前不提交初始指示；运行文件锁不跨宿主调用。
 
 节点初始输入按原有 Skill → Task 固定 prompt → 本次 input 组合规则提交。本次 input 包含自身 node 标识/名称、运行说明及三份记录的绝对路径，并在业务原文外提供独立策略控制段，明确本次 `auto_approved: true|false` 及行为定义，另以独立背景段给出 `mapInput.runInput`，命名文件输入段只给地址，最后提供经本机词典单次替换的 node.input。节点按其中的条件式指引在适用时读取业务资料，后端不展开正文，也不为管理者注入 Map 专属验收要求。Task 固定 prompt 与 node.input 使用同一词典快照，不替换本次业务原文、规则 JSON、文件地址、报告或产物；不附 Bot 文档、完整 Map、上游聊天或文件正文。只有替换前的 Task 固定 prompt 含未转义且闭合的 `${key}` 时，系统才追加字典路径，供 agent 直接读取原始定义时使用。`$${key}`、未闭合写法、用户或其他消息段与替换值均不触发。管理者与节点均获知管理者 zone 下 `.manager-zone/.workflow/<Run ID>` 的中间资料位置；该位置按 Run 区分、与 node 执行 zone 解耦，不建立背景副本、每 node 子目录或输出预分配协议，不限制业务产物的地址，也不是输出登记白名单。框架不替节点创建业务文件或读取其正文。node 应主动按需读取说明与记录，在自身 zone 工作；记录路径可以位于 zone 外，不按 cwd 推导替代路径，也不增加可读性门禁。node 不得通过自行退出、停轮或报告假定完成交接，流程推进由管理者显式决定。
 
@@ -321,7 +323,7 @@ Map 的 `map_input_rule.description` 只承载非文件的总体要求，非空�
 
 同批拒绝或启动失败不取消其他合法目标，不关闭或回滚已创建的 Chat。成功派发后 node 为 running；启动失败为 failed，保留执行 ID、来源 Task、zone、可得 Chat 关联及失败阶段/原因，并追加执行历史。正常已记录的 running/failed 再次 dispatch 均拒绝，不增加外部启动、不覆盖首次事实。崩溃或关联保存失败窗口不承诺完整幂等，先核实已发生效果，勿盲目重发。同 Run 派发批次互斥；不同 Run 的身份与事实独立。
 
-manager-chat 需要在独立 toolkit 中通过公共 `PromptDeclaration` 的 `first-enabled-run` 提供 status/prepare_inputs/dispatch 及下文 complete/finish 指引，并将工具接到对应协议。node-chat 同样通过公共 Prompt 能力给出节点职责与稳定路径读取指引。后端协议和页面不是该外部扩展已交付或真实注入已验证的证据。部署缺少 metadata 指定的任一角色扩展入口时先补齐实际扩展，不能用空函数、手填 sessionId 或 Tab 代替真实角色工具验收。
+manager-chat 需要在独立 toolkit 中通过公共 `PromptDeclaration` 的 `first-enabled-run` 提供 status/prepare_inputs/dispatch 及下文 complete/finish 指引，并将工具接到对应协议。node-chat 同样通过公共 Prompt 能力给出节点职责与稳定路径读取指引。后端协议和页面不是该外部扩展已交付或真实注入已验证的证据。部署缺少 metadata 指定的任一角色扩展入口时先补齐实际扩展，不能用空函数、手填 chatId 或 Tab 代替真实角色工具验收。
 
 ### 统一文件交接约定
 
@@ -348,9 +350,9 @@ V1 包装子 Run 的 saved 与 handoff 由父层验收；若外层还有 `optimi
 
 ## 角色归属与来源集成检查
 
-运行工具的归属不能由 Run ID、Task 类型或工具调用者自报决定。后端只按保存的真实原生 session_id 查找关联：管理者必须在当前后端内有唯一 Run 归属，且不能同时关联任何 Run 的当前或保留节点执行。出现跨 Run 的 manager/node 身份冲突时，所有管理者动作统一返回 `403 manager-ambiguous`，不按先找到的角色授权；应核实实际 Chat 关联，不能用同机来源或重复请求绕过。无关联节点/管理者身份也不能因来源在回环地址而取得权限。旧节点执行仍可提交归属于原执行的历史报告，但不能冒充当前执行或管理者，迟到时间不改变报告适用性。
+运行工具的归属不能由 Run ID、Task 类型或工具调用者自报决定。后端先校验当前接入 token，再按保存的 chat_id 查找关联：管理者必须在当前后端内有唯一 Run 归属，且不能同时关联任何 Run 的当前或保留节点执行。出现跨 Run 的 manager/node 身份冲突时，所有管理者动作统一返回 `403 manager-ambiguous`，不按先找到的角色授权；应核实实际 Chat 关联，不能用同机来源或重复请求绕过。无关联节点/管理者身份也不能因来源在回环地址而取得权限。旧节点执行仍可提交归属于原执行的历史报告，但不能冒充当前执行或管理者，迟到时间不改变报告适用性。
 
-同机 TCP 来源与真实 Session 关联独立校验，不构成认证或沙箱。`sessionId` 不是秘密；同机进程仍有冒用风险。双角色的唯一例外是[同一子管理者的持久父子关联](#map-型节点与子-run)，不能将此例外用于其他 Run 或 execution。核对实际角色、独立节点 cwd、公共能力、配置基准及 connect-bot 关闭时的行为；入口文件存在、手填 HTTP 身份或受控宿主不证明原生注入和工具行为。
+同机 TCP 来源、当前 Chat 接入 token 与真实业务关联独立校验，不构成本机进程沙箱。`chatId` 不是秘密，缺失或失效 token 不能取得业务资格。双角色的唯一例外是[同一子管理者的持久父子关联](#map-型节点与子-run)，不能将此例外用于其他 Run 或 execution。核对实际角色、独立节点 cwd、公共能力、配置基准及 connect-bot 关闭时的行为；入口文件存在、手填 HTTP 身份或受控宿主不证明原生注入和工具行为。
 
 ## 派发验证入口与证据边界
 
@@ -364,7 +366,7 @@ V1 包装子 Run 的 saved 与 handoff 由父层验收；若外层还有 `optimi
 POST /api/workflow/manager/complete
 Content-Type: application/json
 
-{"sessionId":"<当前管理者真实身份>","nodeId":"A","reason":"结果已可交接；清理工作仍在原 Chat 继续"}
+{"chatId":"<当前管理者真实身份>","nodeId":"A","reason":"结果已可交接；清理工作仍在原 Chat 继续"}
 ```
 
 Run running 或 paused 时，running node 可以完成；人工已处理并确认可交接的执行阶段 failed 也可完成，但 pending 或派发阶段 failed 不能借 complete 跳过工作或核实。首次 `complete` 有三项独立门禁：当前 execution 已有 `approved=true`，按 `messages.jsonl` 追加顺序的当前 execution 最新报告严格声明 `canComplete=true`，且本次冻结 `outputRule` 的每个 ID 已在当前 execution 的报告中登记。无报告、缺字段或最新 false 均拒绝，不回退较早或旧 execution 的 true。没有输出约定时无需登记文件；有输出约定时可以跨本次执行的多份报告登记。后端检查登记，不读取文件或判断业务质量。管理者核实实际结果、材料与限制后再交接。完成不产生报告、不补发材料、不自主派发下游；原 Chat 默认继续存在，只有本次执行明确启用下述自动关闭时才尝试关闭其 Tab。所需结果地址与限制仍应通过原 Chat 的 report 补齐，后端不额外判断结果质量。A/B → C 中只完成 A 不够：C 仍由 B 阻塞；两者均 completed 后，管理者须另行显式 dispatch C。
@@ -393,7 +395,7 @@ Map node 的 `auto_close` 缺省为 `false`；dispatch/retry 读取派发时的�
 POST /api/workflow/manager/finish
 Content-Type: application/json
 
-{"sessionId":"<当前管理者真实身份>","mapOutput":{"files":[{"id":"release","path":"C:/results/final.txt"}]}}
+{"chatId":"<当前管理者真实身份>","mapOutput":{"files":[{"id":"release","path":"C:/results/final.txt"}]}}
 ```
 
 模型的 `run` 使用 `{action:"finish", map_output:{files:[{id,path}]}}`；真实身份由公共 Session 获得，传输为 HTTP `mapOutput`。本 Run 冻结 Map 没有公开文件声明时可省略该参数；有声明时须一次交齐所有 ID。拒绝重复、未声明、缺失、非法地址或不可读普通文件（HTTP 409：`invalid-output-id`、`undeclared-output`、`output-missing`、`invalid-output-path`、`output-unreadable`），不保存候选成果或成功事实。地址登记不复制文件、不验收业务质量，也不保证将来仍能访问。结束节点的未来用户对话不能补交本次公开必交文件。
@@ -410,7 +412,7 @@ manager-chat 的公共 `PromptDeclaration` / `first-enabled-run` 应将 status �
 
 ## 故障处理速查：先看现场，再向管理者表达意图
 
-本节面向用户与角色指引维护者。下面的自然语言是向**已关联管理者 Chat** 表达意图的例子，不是要求用户填写工具参数；后文 HTTP 示例仅供接入维护者核对协议。用户不需要复制 sessionId、Run/执行归属，不直接编辑 `run.json`、`history.jsonl` 或 `messages.jsonl`。
+本节面向用户与角色指引维护者。下面的自然语言是向**已关联管理者 Chat** 表达意图的例子，不是要求用户填写工具参数；后文 HTTP 示例仅供接入维护者核对协议。用户不需要复制 chatId、Run/执行归属，不直接编辑 `run.json`、`history.jsonl` 或 `messages.jsonl`。
 
 ### 所有故障共用的入口
 
@@ -433,7 +435,7 @@ manager-chat 的公共 `PromptDeclaration` / `first-enabled-run` 应将 status �
 
 ### 角色责任与批准动作矩阵
 
-以下是实际角色 Prompt 应覆盖的内容与工具业务参数审查基准，**不是已注入的声明**。身份与归属必须由公共 Session 能力和后端真实关联取得；模型不能提供 sessionId、Run/角色/执行归属或接收者。工具 description、Task 固定 prompt、本文路径存在或模型碰巧做对，都不能单独证明公共 Prompt 已注入。
+以下是实际角色 Prompt 应覆盖的内容与工具业务参数审查基准，**不是已注入的声明**。身份与归属必须由共享 Chat 接入上下文和后端真实关联取得；模型不能提供 chatId、Run/角色/执行归属或接收者。工具 description、Task 固定 prompt、本文路径存在或模型碰巧做对，都不能单独证明公共 Prompt 已注入。
 
 | 管理者动作／业务参数 | 准入与状态责任 | 实际执行／交接边界 |
 | --- | --- | --- |
@@ -473,7 +475,7 @@ collect 的正常原因分别是 notification、paused、completed、no-running�
 `POST /api/workflow/manager/fail`：
 
 ```json
-{"sessionId":"<公共 Session 能力取得的当前管理者身份>","nodeId":"A","reason":"已核实：缺少上游源文件，原 Chat 暂不能继续"}
+{"chatId":"<共享接入上下文取得的管理者 Chat 身份>","nodeId":"A","reason":"已核实：缺少上游源文件，原 Chat 暂不能继续"}
 ```
 
 只有 running node 可首次 fail；`reason` 必须非空。成功保存 `status=failed`、`failure.stage=execution`、`failure.message` 并保留原 execution，不改变 Run 派发资格。Task／Map 保留原 Task、zone 与真实 Chat；脚本保留固定能力、zone、lifecycle 及真实输入，不要求或制造 Chat。执行失败不凭空生成启动效果字段；派发失败的 `failure.effects` 仍保留启动时观察到的实际效果。history 的 `action=fail` 包含首次原因、前后状态、执行引用、管理者 actor、操作 ID 与时间。重复 failed 的 fail 返回 `changed=false`，不覆盖首次失败、当前文件或历史，不调用宿主；它也不能把派发失败改成执行失败。pending/completed 首次 fail 返回 `node-not-failable`，空原因返回 `failure-reason-required`。
@@ -483,7 +485,7 @@ collect 的正常原因分别是 notification、paused、completed、no-running�
 `POST /api/workflow/manager/reconcile_dispatch`：
 
 ```json
-{"sessionId":"<当前管理者身份>","nodeId":"A","finding":"uncertain","reason":"用户尚不能确认原派发是否创建了 Chat"}
+{"chatId":"<当前管理者身份>","nodeId":"A","finding":"uncertain","reason":"用户尚不能确认原派发是否创建了 Chat"}
 ```
 
 模型业务参数仅 `nodeId`、`finding`、`reason`；没有任意目标状态或调用者自报 Chat 归属。只有派发阶段 failed 可核实；执行阶段 failed 必须 recover 或确认可交接后 complete，返回 `node-not-dispatch-failed` 防止绕过。非空原因必须说明人工核实依据。
@@ -499,7 +501,7 @@ collect 的正常原因分别是 notification、paused、completed、no-running�
 `POST /api/workflow/manager/recover`：
 
 ```json
-{"sessionId":"<当前管理者身份>","nodeId":"A","confirmed":true,"reason":"用户已补齐源文件，确认原 Chat 可继续"}
+{"chatId":"<当前管理者身份>","nodeId":"A","confirmed":true,"reason":"用户已补齐源文件，确认原 Chat 可继续"}
 ```
 
 业务参数仅 `nodeId`、`confirmed`、`reason`。只有执行阶段 failed 且有关联原 Chat 才能 recover；派发失败返回 `node-not-recoverable`。人工确认 `confirmed=true` 与非空修复依据缺一不可，否则返回 `recovery-confirmation-required`。成功将原执行跟踪恢复 running、清空当前 failure；原执行 ID/Task/zone/Chat 全部不变，history 保留原 failure、修复说明和 `action=recover`。这不是 Chat Resume，不调用宿主、不重新发起或恢复进程、不补发消息；即使 Run paused 也可执行，不恢复派发资格。已恢复 running 后再次 recover 拒绝，不重复追加成功记录。
@@ -512,7 +514,7 @@ collect 的正常原因分别是 notification、paused、completed、no-running�
 POST /api/workflow/manager/retry
 Content-Type: application/json
 
-{"sessionId":"<公共 Session 能力取得的当前管理者身份>","nodeId":"A","confirmed":true,"reason":"用户已检查原 Chat 与部分产物；保留现场，另起独立执行"}
+{"chatId":"<共享接入上下文取得的管理者 Chat 身份>","nodeId":"A","confirmed":true,"reason":"用户已检查原 Chat 与部分产物；保留现场，另起独立执行"}
 ```
 
 模型业务参数为 `nodeId`、`confirmed` 和非空 `reason`；人工动态 zone 节点须显式提供 `zoneId`；输入驱动节点重新读取本次材料，与固定节点一样不得提供覆盖。身份仍由 Session 自动取得。仅 **running Run 中的执行阶段 failed** 可以 retry。`confirmed=true` 是人工核实/同意的记录，不是自动安全判断或回滚授权。缺确认或空依据返回 HTTP 409、`retry-confirmation-required`；pending/running/completed node 返回 `node-not-retryable`。paused 明确返回 `run-paused`，必须先显式 resume；resume 本身不创建 Chat。终态优先返回 `run-terminal`。旧 node Chat、无关联身份和额外 Run/执行/角色字段不能调用管理者动作。
@@ -527,7 +529,7 @@ retry 复用首次 dispatch 的完整启动路径：当前 node → Bot → 普�
 
 旧执行 Chat 可以继续 report；后端按持久保留的原执行身份归属，记录原 executionId/from，不把它伪装成新执行报告。旧/新/旧/新的交错报告全部追加到 messages.jsonl，status 的 reports 保留完整正文历史；pendingReports 只按每个 node 的**当前适用执行**汇总最新报告 ID，不按全局最新时间选择。retry 后旧报告不能成为新执行待办，也不能完成新执行；新执行仍须管理者核实其结果并显式 complete。completed 后旧/新补充报告均不重开待办或 Run。
 
-用户处理路径：进入已关联管理者 Chat → 说明已核实的旧 Chat、产物位置、限制和另起执行意图 → 观察管理者 retry 结果的新执行/新 Chat 与保留的旧事实。不要手填 sessionId、编辑运行记录、为了获得 pending 状态而谎报原 Chat 未创建。manager-chat 的公共 `PromptDeclaration` / `first-enabled-run` 必须注入上述 recover/retry 区别、人工确认、暂停/终态拒绝及部分生效语义；node-chat 必须说明旧执行 report 只补历史，不能完成当前新执行。本仓库交付 HTTP 和运行说明；metadata 指定的外部角色入口未部署时，真实角色工具/Prompt/Herdr/omp 验收仍未完成。
+用户处理路径：进入已关联管理者 Chat → 说明已核实的旧 Chat、产物位置、限制和另起执行意图 → 观察管理者 retry 结果的新执行/新 Chat 与保留的旧事实。不要手填 chatId、编辑运行记录、为了获得 pending 状态而谎报原 Chat 未创建。manager-chat 的公共 `PromptDeclaration` / `first-enabled-run` 必须注入上述 recover/retry 区别、人工确认、暂停/终态拒绝及部分生效语义；node-chat 必须说明旧执行 report 只补历史，不能完成当前新执行。本仓库交付 HTTP 和运行说明；metadata 指定的外部角色入口未部署时，真实角色工具/Prompt/Herdr/omp 验收仍未完成。
 
 ### 人工已处理且确实可交接
 
@@ -535,7 +537,7 @@ retry 复用首次 dispatch 的完整启动路径：当前 node → Bot → 普�
 
 ### 错误、调用者与用户处理路径
 
-上述 HTTP 只接受同机、唯一当前管理者真实 session_id；角色扩展必须通过公共 Session 能力自动取得它，模型和用户不填写身份/Run/角色/归属。未知字段、无效 finding 或缺少必要参数明确拒绝，不存在任意状态后门。成功返回与 complete 相同的查询字段、`changed`、`historyError`。状态写入失败返回 HTTP 500、`fail-failed` / `recover-failed` / `reconcile-dispatch-failed`，不采用候选状态或追加成功历史；状态已提交但历史追加失败时保留生效快照并返回非空 `historyError`，不假称全部未生效或自动重试。
+上述 HTTP 只接受同机、有效接入且唯一关联当前管理者的 chat_id；角色扩展必须从共享 Chat 接入上下文取得身份和凭据，模型和用户不填写身份/Run/角色/归属。未知字段、无效 finding 或缺少必要参数明确拒绝，不存在任意状态后门。成功返回与 complete 相同的查询字段、`changed`、`historyError`。状态写入失败返回 HTTP 500、`fail-failed` / `recover-failed` / `reconcile-dispatch-failed`，不采用候选状态或追加成功历史；状态已提交但历史追加失败时保留生效快照并返回非空 `historyError`，不假称全部未生效或自动重试。
 
 用户从 workflow 查看 Run/node，进入已关联管理者 Chat 表达意图，而不是手填工具参数或编辑运行文件：
 
@@ -543,7 +545,7 @@ retry 复用首次 dispatch 的完整启动路径：当前 node → Bot → 普�
 2. 执行失败：确认原 Chat 和当前原因 → 人工修复现场 → 告诉管理者「已修复，继续跟踪原执行」，由其 recover；需要恢复原生 Chat 进程时另用普通 Resume，它不代替 recover 或接管 Run。
 3. 人工处理后已可交接：告诉管理者结果地址、限制与确认依据，原 Chat 先提交如实的当前 true 报告，再由管理者显式 complete；缺少当前 true 时拒绝，不制造假报告。下游只获得资格，管理者必须再显式决定派发。
 
-manager-chat 的公共 `PromptDeclaration` / `first-enabled-run` 必须包含上述动作矩阵、人工确认责任、禁止自动行为与错误/部分生效语义，node-chat 必须明确 report 不改变状态、失败后补充材料仍使用已有 Chat。**本仓库没有外部 toolkit 角色工具源码**，当前 HTTP 接线与说明不代表实际角色工具或 Prompt 已交付。metadata 指向的 `manager-chat.ts` 入口未部署时，真实工具/Herdr/omp 演练仍受阻；不能让用户手填 sessionId 或用受控原生身份宣称已验收。
+manager-chat 的公共 `PromptDeclaration` / `first-enabled-run` 必须包含上述动作矩阵、人工确认责任、禁止自动行为与错误/部分生效语义，node-chat 必须明确 report 不改变状态、失败后补充材料仍使用已有 Chat。**本仓库没有外部 toolkit 角色工具源码**，当前 HTTP 接线与说明不代表实际角色工具或 Prompt 已交付。metadata 指向的 `manager-chat.ts` 入口未部署时，真实工具/Herdr/omp 演练仍受阻；不能让用户手填 chatId 或用受控原生身份宣称已验收。
 
 ## 暂停新执行与恢复派发资格
 
@@ -553,7 +555,7 @@ manager-chat 的公共 `PromptDeclaration` / `first-enabled-run` 必须包含上
 POST /api/workflow/manager/pause
 Content-Type: application/json
 
-{"sessionId":"<公共 Session 能力取得的当前管理者身份>"}
+{"chatId":"<共享接入上下文取得的管理者 Chat 身份>"}
 ```
 
 `resume` 使用相同正文，路径为 `POST /api/workflow/manager/resume`。不要把普通 Chat 的 **Resume**（定位或恢复原生对话）当作此状态动作；普通 Resume 不接管 Run，也不恢复派发资格。
@@ -578,7 +580,7 @@ Content-Type: application/json
 
 人类需要处理现场时，先从 workflow 查看 Run 与节点事实并进入已关联的管理者 Chat，表达「暂停新派发」；由管理者调用 pause，而不是退出所有节点 Chat、关闭 Tab 或直接编辑运行文件。已有 node 可以继续提交含结果地址与限制的 report，管理者可以确认 complete；暂停不表示工作已经完成。处理后表达「恢复派发资格」，由管理者 resume、重新读取状态并决定下一次显式 dispatch。不要将 resume 工具成功当作下游已启动。若全部工作已交接，直接 finish，不必为结束而恢复派发。
 
-manager-chat 的公共 `PromptDeclaration` / `first-enabled-run` 必须覆盖上述边界及重复/终态/部分生效反馈；node-chat 应明确 pause 不撤回其已有工作或报告职责。这是角色指引的交付要求，不是本仓库已交付外部工具或已验证真实 Prompt 注入的声明。当前 worktree 只交付 HTTP 能力和本文；metadata 指向的外部角色入口未部署时，真实角色工具与 Herdr/omp 链路仍未验证，不能让用户手填 sessionId 代替。
+manager-chat 的公共 `PromptDeclaration` / `first-enabled-run` 必须覆盖上述边界及重复/终态/部分生效反馈；node-chat 应明确 pause 不撤回其已有工作或报告职责。这是角色指引的交付要求，不是本仓库已交付外部工具或已验证真实 Prompt 注入的声明。当前 worktree 只交付 HTTP 能力和本文；metadata 指向的外部角色入口未部署时，真实角色工具与 Herdr/omp 链路仍未验证，不能让用户手填 chatId 代替。
 
 ## 单节点真实宿主闭环验收
 
@@ -636,12 +638,12 @@ Map node 的可选 `auto_approved` 只接受布尔，省略默认 true；派发�
 POST /api/workflow/node/report
 Content-Type: application/json
 
-{"sessionId":"<公共 Session 能力取得的当前真实身份>","body":"结果已生成；限制与干预说明","canComplete":true,"outputs":[{"id":"summary","path":"C:\\results\\summary.md"}]}
+{"chatId":"<共享接入上下文取得的 Chat 身份>","body":"结果已生成；限制与干预说明","canComplete":true,"outputs":[{"id":"summary","path":"C:\\results\\summary.md"}]}
 ```
 
 新请求必须提供字符串 `body` 和严格 boolean `canComplete`；缺字段、null、字符串布尔值等错误类型明确拒绝，不保存报告，不为旧请求默认放行。`outputs` 若提供必须是 `{id,path}` 对象数组；`id` 必须非空、不重复且属于本次执行冻结的 `outputRule`，所有 `path` 必须为本机绝对地址且不含 NUL。旧对象格式、未知字段、未声明／重复 ID、相对地址或错误类型拒绝整次报告，不部分保存。省略或空数组不删除已有 ID，不增加删除协议；可发送无输出的进度或失败报告。普通 Task 报告缺少约定 ID 不阻止 report，但会阻止管理者首次 complete；子 Map 的报告由后端取得完整父层子集，不接受地址覆盖。完整门禁见[显式交接完成](#显式交接完成与结束-run)。沿用无查询参数、1 MiB 请求上限及同机来源限制。
 
-后端按当前后端已管理 Run 的真实 node 执行关联归属，拒绝无关联、没有合法父 execution 节点角色的管理者身份、重复关联及调用方填写的 `runId`、`nodeId`、`from`、`to`、旧 `source`／`target` 等额外字段。系统生成报告 `id`、`at`、`type=report`，保存 `runId`、`nodeId`、`executionId`、真实发送方 `from` 和同 Run 管理者接收方 `to`。sessionId 不是模型参数，也不是秘密凭据；同机信任限制与 manager 工具相同。重启后的旧 Run 不接受 report。
+后端按当前后端已管理 Run 的真实 node 执行关联归属，拒绝无关联、没有合法父 execution 节点角色的管理者身份、重复关联及调用方填写的 `runId`、`nodeId`、`from`、`to`、旧 `source`／`target` 等额外字段。系统生成报告 `id`、`at`、`type=report`，保存 `runId`、`nodeId`、`executionId`、真实发送方 `from` 和同 Run 管理者接收方 `to`。chatId 不是模型参数，也不是秘密凭据；同机信任限制与 manager 工具相同。重启后的旧 Run 不接受 report。
 
 节点交接登记来自 `messages.jsonl` 中报告的 `outputs` 数组。普通 Task 同一 Run/node/execution 按追加顺序按 ID 累积覆盖，例如 A=a1/B=b1 → 仅 A=a2 → 省略 outputs，得到 A=a2/B=b1。子 Map 的正式交接地址只从其已保存的 `mapOutput.files` 取得，进度报告既不登记也不覆盖这些地址。新 execution 不继承旧集合，保留的旧执行报告仍归旧 execution。Run 当前事实、背景、目录或状态索引不另存登记副本；派生查询不成为独立权威存储。普通 Task 报告登记仅校验地址表达，不读取或检查文件存在、可读性或业务质量；同卷、异卷及 zone 外地址可登记。Map 公开成果的可读性由 finish 检查。节点下游在派发前仍检查所需文件可读；这些动作均不复制、移动或发布业务文件。历史报告缺 `canComplete`／`outputs` 保持可读，不补出 true 或输出集合，也不因此恢复旧 Run 的写入／管理资格。
 
@@ -663,11 +665,11 @@ Run 详情返回 `reports` 完整追加历史及 `pendingReports`（node ID → 
 
 ### 节点公共 Prompt 的部署要求
 
-node-chat 的实际工具与公共 Prompt 属于独立 my-agent-toolkit 交付。其 `PromptDeclaration` 应使用 `first-enabled-run` 注入本节报告职责：何时交接、简短正文及限制、必填 boolean can_complete 和可选命名 outputs、报告不等于完成、保存与通知分离、仅通知失败不要重复 report；不以工具 description 代替注入。部署仍须将固定 node 角色入口接到公共 Session/HTTP/Prompt 与自动启用策略，配置稳定 endpoint 与预算，不依赖 node cwd 或 connect-bot 开关。本仓库的 HTTP 协议、静态入口配置或说明文字都不构成外部扩展已装配、原生工具实际调用或 Prompt 已注入的证据。
+node-chat 的实际工具与公共 Prompt 属于独立 my-agent-toolkit 交付。其 `PromptDeclaration` 应使用 `first-enabled-run` 注入本节报告职责：何时交接、简短正文及限制、必填 boolean can_complete 和可选命名 outputs、报告不等于完成、保存与通知分离、仅通知失败不要重复 report；不以工具 description 代替注入。部署仍须将固定 node 角色入口接到公共 Session/HTTP/Prompt 与自动启用策略，配置稳定 endpoint 与预算，不依赖 node cwd；业务请求依赖有效 connect-bot 接入。本仓库的 HTTP 协议、静态入口配置或说明文字都不构成外部扩展已装配、原生工具实际调用或 Prompt 已注入的证据。
 
 ## 收取报告、等待与取消
 
-管理者角色的 `collect` 没有必填业务参数。角色扩展必须从公共 Session 取得当前原生身份，而不是让模型填 Run/node/执行 ID。后端入口是 `POST /api/workflow/manager/collect`，传输体仅为 `{"sessionId":"当前原生身份"}`；身份必须唯一关联到本后端当前管理的 Run。未知/node 身份拒绝，额外业务字段拒绝；不接受自报归属。后端重启不恢复检查位置或等待者，旧 Run 不因存在已保存报告获得 collect 资格。
+管理者角色的 `collect` 没有必填业务参数。角色扩展必须从共享接入上下文取得当前 Chat 身份和 token，而不是让模型填 Run/node/执行 ID。后端入口是 `POST /api/workflow/manager/collect`，传输体仅为 `{"chatId":"当前 Chat 身份"}`；身份必须唯一关联到本后端当前管理的 Run。未知/node 身份拒绝，额外业务字段拒绝；不接受自报归属。后端重启不恢复检查位置或等待者，旧 Run 不因存在已保存报告获得 collect 资格。
 
 成功结果包括 `reason`、`snapshot`、`pendingReports`（node ID → 最新适用报告 ID），以及与 status 相同的 `ready`、`blocked`、`canFinish`。**collect 不返回 `reports`，也不重复报告正文。** 管理者按标识读取已传入的 `messages.jsonl` 或 Run 详情，然后亲自核对交接材料；通知检查不是已读回执，也不是 complete。连续 collect 不会清除尚未完成的待办。
 
@@ -689,7 +691,7 @@ node-chat 的实际工具与公共 Prompt 属于独立 my-agent-toolkit 交付�
 
 后端等待由 HTTP 响应体持有，不派生脱离请求的任务；真实连接断开会释放等待和通知接收者，随后新请求仍能收取新的通知。工具中断与 Chat 结束必须经 toolkit 公共 HTTP 的调用方取消能力断开正在进行的请求；取消不保证取得任何快照。manager-chat 的公共 `PromptDeclaration` / `first-enabled-run` 应注入上述原因、交接核实责任、预算与取消/网络错误处理，不以工具 description 代替实际注入。
 
-角色入口 `manager-chat.ts` 与 `node-chat.ts` 由 my-agent-toolkit 提供。按部署的 Task 元数据加载对应宿主的入口，使用公共 Prompt、Session 和 HTTP 能力，不依赖 connect-bot 是否启用。公共 `HttpRequestOptions.signal` 传入工具生命周期的 `AbortSignal`，调用方区分 `cancelled`、后端正常 `timeout` 和请求失败。使用稳定的配置基准、有效 endpoint 与完整请求预算，不从 node cwd 推导。入口能找到或类型支持取消，不证明本次原生工具已接线；真实加载、指引注入、工具中断与 Chat 退出须分别观察。
+角色入口 `manager-chat.ts` 与 `node-chat.ts` 由 my-agent-toolkit 提供。按部署的 Task 元数据加载对应宿主的入口，使用公共 Prompt、Session 和 HTTP 能力，并从共享 Chat 接入上下文取得当前凭据；connect-bot 关闭或资格失效时拒绝业务请求。公共 `HttpRequestOptions.signal` 传入工具生命周期的 `AbortSignal`，调用方区分 `cancelled`、后端正常 `timeout` 和请求失败。使用稳定的配置基准、有效 endpoint 与完整请求预算，不从 node cwd 推导。入口能找到或类型支持取消，不证明本次原生工具已接线；真实加载、指引注入、工具中断与 Chat 退出须分别观察。
 
 ## 启动失败
 

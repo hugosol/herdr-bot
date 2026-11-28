@@ -5,7 +5,7 @@
 async fn collect_without_active_execution_returns_reason_and_body_free_snapshot() {
     let s = Scenario::new().await;
     s.start("manager-collect-empty").await;
-    let response = tokio::time::timeout(Duration::from_secs(2), post_json_over_tcp(s.server.addr(), "/api/workflow/manager/collect", &json!({"sessionId":"manager-collect-empty"}).to_string())).await.unwrap();
+    let response = tokio::time::timeout(Duration::from_secs(2), s.agent("manager-collect-empty", "/api/workflow/manager/collect", json!({}))).await.unwrap();
     assert_eq!(response.status, 200, "{}", response.body);
     let value: Value = serde_json::from_str(&response.body).unwrap();
     assert_eq!(value["reason"], "no-running");
@@ -30,12 +30,13 @@ async fn collect_retains_merges_notifications_before_failed_delivery_and_keeps_p
     let mut requests = Vec::new();
     for body in ["SECRET-FIRST", "SECRET-SECOND"] {
         let addr = s.server.addr();
-        requests.push(tokio::spawn(async move { post_json_over_tcp(addr, "/api/workflow/node/report", &json!({"sessionId":"node-collect-reports","body":body,"canComplete":false}).to_string()).await }));
+        let caller = s.chat("node-collect-reports");
+        requests.push(tokio::spawn(async move { agent_post(addr, &caller, "/api/workflow/node/report", json!({"body":body,"canComplete":false})).await }));
         let expected = requests.len() + 2;
         common::wait_until(Duration::from_secs(5), || s.herdr.calls().iter().filter(|c| c["kind"] == "agent_prompt").count() == expected).await;
     }
     let reports = common::read_json_lines(&root.join("messages.jsonl"));
-    let collect = || post_json_over_tcp(s.server.addr(), "/api/workflow/manager/collect", r#"{"sessionId":"manager-collect-reports"}"#);
+    let collect = || s.agent("manager-collect-reports", "/api/workflow/manager/collect", json!({}));
     let response = tokio::time::timeout(Duration::from_secs(2), collect()).await.unwrap();
     assert_eq!(response.status, 200, "{}", response.body);
     let first: Value = serde_json::from_str(&response.body).unwrap();
@@ -50,18 +51,18 @@ async fn collect_retains_merges_notifications_before_failed_delivery_and_keeps_p
         assert_eq!(value["notification"]["status"], "failed");
     }
     // paused collects check snapshots repeatedly without acknowledging handoff.
-    assert_eq!(post_json_over_tcp(s.server.addr(), "/api/workflow/manager/pause", r#"{"sessionId":"manager-collect-reports"}"#).await.status, 200);
+    assert_eq!(s.agent("manager-collect-reports", "/api/workflow/manager/pause", json!({})).await.status, 200);
     for _ in 0..2 {
         let value: Value = serde_json::from_str(&collect().await.body).unwrap();
         assert_eq!(value["reason"], "paused");
         assert_eq!(value["pendingReports"], first["pendingReports"]);
         assert_eq!(value["snapshot"]["nodes"]["A"]["status"], "running");
     }
-    assert_eq!(post_json_over_tcp(s.server.addr(), "/api/workflow/manager/resume", r#"{"sessionId":"manager-collect-reports"}"#).await.status, 200);
+    assert_eq!(s.agent("manager-collect-reports", "/api/workflow/manager/resume", json!({})).await.status, 200);
     let waiting = collect();
     tokio::pin!(waiting);
     assert!(tokio::time::timeout(Duration::from_millis(100), &mut waiting).await.is_err(), "merged notifications must not remain unconsumed; ready B does not force return");
-    let third = post_json_over_tcp(s.server.addr(), "/api/workflow/node/report", r#"{"sessionId":"node-collect-reports","body":"SECRET-THIRD","canComplete":true}"#).await;
+    let third = s.agent("node-collect-reports", "/api/workflow/node/report", json!({"body":"SECRET-THIRD","canComplete":true})).await;
     let third: Value = serde_json::from_str(&third.body).unwrap();
     let response = tokio::time::timeout(Duration::from_secs(2), waiting).await.unwrap();
     let next: Value = serde_json::from_str(&response.body).unwrap();
@@ -72,6 +73,14 @@ async fn collect_retains_merges_notifications_before_failed_delivery_and_keeps_p
     tokio::time::sleep(Duration::from_millis(150)).await;
     assert_eq!(s.herdr.calls(), calls);
     println!("P26.02/P28.03/P31.01 no-retryWindowMs=150 first={first} next={next} externalCalls={}", json!(calls));
+}
+
+async fn open_collect(addr: std::net::SocketAddr, caller: &ChatCredentials) -> tokio::net::TcpStream {
+    use tokio::io::AsyncWriteExt;
+    let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let body = json!({"chatId":caller.chat_id}).to_string();
+    stream.write_all(format!("POST /api/workflow/manager/collect HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\nx-herdr-chat-id: {}\r\nAuthorization: Bearer {}\r\nContent-Length: {}\r\n\r\n{body}", caller.chat_id, caller.token, body.len()).as_bytes()).await.unwrap();
+    stream
 }
 
 // S2/S4, P30.01/P32.01/P33.01/P67.02/P68.05 (HTTP partitions).
@@ -92,7 +101,7 @@ async fn collect_configured_expiry_and_tcp_disconnect_leave_facts_and_next_notif
     let before = ["run.json", "history.jsonl", "messages.jsonl"].map(|name| fs::read(root.join(name)).unwrap());
     let calls = s.herdr.calls();
     let start = std::time::Instant::now();
-    let response = tokio::time::timeout(Duration::from_secs(3), post_json_over_tcp(s.server.addr(), "/api/workflow/manager/collect", r#"{"sessionId":"manager-collect-expiry"}"#)).await.unwrap();
+    let response = tokio::time::timeout(Duration::from_secs(3), s.agent("manager-collect-expiry", "/api/workflow/manager/collect", json!({}))).await.unwrap();
     assert!(start.elapsed() >= Duration::from_millis(900));
     assert!(start.elapsed() < Duration::from_secs(3));
     assert_eq!(response.status, 200, "{}", response.body);
@@ -104,11 +113,10 @@ async fn collect_configured_expiry_and_tcp_disconnect_leave_facts_and_next_notif
     assert_eq!(s.herdr.calls(), calls);
     // Read actual response headers to establish the request is waiting before
     // closing TCP. No diagnostic-only waiter count is added to the API.
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::io::AsyncReadExt;
+    let caller = s.chat("manager-collect-expiry");
     for _ in 0..3 {
-        let mut stream = tokio::net::TcpStream::connect(s.server.addr()).await.unwrap();
-        let body = r#"{"sessionId":"manager-collect-expiry"}"#;
-        stream.write_all(format!("POST /api/workflow/manager/collect HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", s.server.addr(), body.len()).as_bytes()).await.unwrap();
+        let mut stream = open_collect(s.server.addr(), &caller).await;
         let mut headers = Vec::new();
         while !headers.ends_with(b"\r\n\r\n") {
             let mut byte = [0];
@@ -121,9 +129,9 @@ async fn collect_configured_expiry_and_tcp_disconnect_leave_facts_and_next_notif
     tokio::time::sleep(Duration::from_millis(150)).await;
     assert_eq!(["run.json", "history.jsonl", "messages.jsonl"].map(|name| fs::read(root.join(name)).unwrap()), before);
     assert_eq!(s.herdr.calls(), calls);
-    let report = post_json_over_tcp(s.server.addr(), "/api/workflow/node/report", r#"{"sessionId":"node-collect-expiry","body":"Result after three TCP disconnects","canComplete":true}"#).await;
+    let report = s.agent("node-collect-expiry", "/api/workflow/node/report", json!({"body":"Result after three TCP disconnects","canComplete":true})).await;
     let report: Value = serde_json::from_str(&report.body).unwrap();
-    let response = post_json_over_tcp(s.server.addr(), "/api/workflow/manager/collect", r#"{"sessionId":"manager-collect-expiry"}"#).await;
+    let response = s.agent("manager-collect-expiry", "/api/workflow/manager/collect", json!({})).await;
     let next: Value = serde_json::from_str(&response.body).unwrap();
     assert_eq!(next["reason"], "notification");
     assert_eq!(next["pendingReports"], json!({"A":report["report"]["id"]}));
@@ -141,23 +149,23 @@ async fn collect_wait_releases_on_pause_and_last_handoff_and_completed_is_immedi
     s.dispatch("manager-collect-state", &["A"]).await;
     approve_execution(&s, "node-collect-state-A").await;
     submit_report(&s, "node-collect-state-A", "Handoff ready before waiting for state changes", true).await;
-    let checked = post_json_over_tcp(s.server.addr(), "/api/workflow/manager/collect", r#"{"sessionId":"manager-collect-state"}"#).await;
+    let checked = s.agent("manager-collect-state", "/api/workflow/manager/collect", json!({})).await;
     assert_eq!(serde_json::from_str::<Value>(&checked.body).unwrap()["reason"], "notification");
-    let collect = || post_json_over_tcp(s.server.addr(), "/api/workflow/manager/collect", r#"{"sessionId":"manager-collect-state"}"#);
+    let collect = || s.agent("manager-collect-state", "/api/workflow/manager/collect", json!({}));
     let waiting = collect();
     tokio::pin!(waiting);
     assert!(tokio::time::timeout(Duration::from_millis(100), &mut waiting).await.is_err());
-    let paused = tokio::time::timeout(Duration::from_secs(2), post_json_over_tcp(s.server.addr(), "/api/workflow/manager/pause", r#"{"sessionId":"manager-collect-state"}"#)).await.unwrap();
+    let paused = tokio::time::timeout(Duration::from_secs(2), s.agent("manager-collect-state", "/api/workflow/manager/pause", json!({}))).await.unwrap();
     assert_eq!(paused.status, 200);
     let response = tokio::time::timeout(Duration::from_secs(2), waiting).await.unwrap();
     let value: Value = serde_json::from_str(&response.body).unwrap();
     assert_eq!(value["reason"], "paused");
     assert_eq!(value["snapshot"]["status"], "paused");
-    assert_eq!(post_json_over_tcp(s.server.addr(), "/api/workflow/manager/resume", r#"{"sessionId":"manager-collect-state"}"#).await.status, 200);
+    assert_eq!(s.agent("manager-collect-state", "/api/workflow/manager/resume", json!({})).await.status, 200);
     let waiting = collect();
     tokio::pin!(waiting);
     assert!(tokio::time::timeout(Duration::from_millis(100), &mut waiting).await.is_err());
-    let complete = tokio::time::timeout(Duration::from_secs(2), post_json_over_tcp(s.server.addr(), "/api/workflow/manager/complete", r#"{"sessionId":"manager-collect-state","nodeId":"A","reason":"Checked actual handoff"}"#)).await.unwrap();
+    let complete = tokio::time::timeout(Duration::from_secs(2), s.agent("manager-collect-state", "/api/workflow/manager/complete", json!({"nodeId":"A","reason":"Checked actual handoff"}))).await.unwrap();
     assert_eq!(complete.status, 200);
     let response = tokio::time::timeout(Duration::from_secs(2), waiting).await.unwrap();
     let value: Value = serde_json::from_str(&response.body).unwrap();
@@ -169,9 +177,9 @@ async fn collect_wait_releases_on_pause_and_last_handoff_and_completed_is_immedi
         s.dispatch("manager-collect-state", &[node]).await;
         approve_execution(&s, &format!("node-collect-state-{node}")).await;
         submit_report(&s, &format!("node-collect-state-{node}"), "Remaining handoff ready", true).await;
-        assert_eq!(post_json_over_tcp(s.server.addr(), "/api/workflow/manager/complete", &json!({"sessionId":"manager-collect-state","nodeId":node,"reason":"Accepted"}).to_string()).await.status, 200);
+        assert_eq!(s.agent("manager-collect-state", "/api/workflow/manager/complete", json!({"nodeId":node,"reason":"Accepted"})).await.status, 200);
     }
-    assert_eq!(post_json_over_tcp(s.server.addr(), "/api/workflow/manager/finish", r#"{"sessionId":"manager-collect-state"}"#).await.status, 200);
+    assert_eq!(s.agent("manager-collect-state", "/api/workflow/manager/finish", json!({})).await.status, 200);
     for _ in 0..2 {
         let response = tokio::time::timeout(Duration::from_secs(2), collect()).await.unwrap();
         let value: Value = serde_json::from_str(&response.body).unwrap();
@@ -194,10 +202,8 @@ async fn collect_late_read_failure_breaks_transport_without_fake_snapshot_or_sta
     let root = s.config.scheduler.run_directory.join(started["id"].as_str().unwrap());
     let before = ["run.json", "history.jsonl", "messages.jsonl"].map(|name| fs::read(root.join(name)).unwrap());
     let calls = s.herdr.calls();
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    let mut stream = tokio::net::TcpStream::connect(s.server.addr()).await.unwrap();
-    let body = r#"{"sessionId":"manager-collect-broken"}"#;
-    stream.write_all(format!("POST /api/workflow/manager/collect HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", s.server.addr(), body.len()).as_bytes()).await.unwrap();
+    use tokio::io::AsyncReadExt;
+    let mut stream = open_collect(s.server.addr(), &s.chat("manager-collect-broken")).await;
     let mut headers = Vec::new();
     while !headers.ends_with(b"\r\n\r\n") {
         let mut byte = [0];
@@ -213,7 +219,7 @@ async fn collect_late_read_failure_breaks_transport_without_fake_snapshot_or_sta
     tokio::time::sleep(Duration::from_millis(150)).await;
     assert_eq!(["run.json", "history.jsonl", "messages.jsonl"].map(|name| fs::read(root.join(name)).unwrap()), before);
     assert_eq!(s.herdr.calls(), calls);
-    let response = tokio::time::timeout(Duration::from_secs(3), post_json_over_tcp(s.server.addr(), "/api/workflow/manager/collect", body)).await.unwrap();
+    let response = tokio::time::timeout(Duration::from_secs(3), s.agent("manager-collect-broken", "/api/workflow/manager/collect", json!({}))).await.unwrap();
     assert_eq!(response.status, 200, "{}", response.body);
     let value: Value = serde_json::from_str(&response.body).unwrap();
     assert_eq!(value["reason"], "timeout");
@@ -231,12 +237,14 @@ async fn collect_rejects_unassociated_node_and_forged_scope_without_external_cal
     s.herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"node-collect-identity"},"native_cwd":s.data.path().join("node-zone")}));
     s.dispatch("manager-collect-identity", &["A"]).await;
     let calls = s.herdr.calls();
-    for (body, code, status) in [
-        (json!({"sessionId":"unknown"}), "manager-unassociated", 403),
-        (json!({"sessionId":"node-collect-identity"}), "manager-unassociated", 403),
-        (json!({"sessionId":"manager-collect-identity","runId":"forged"}), "invalid-json", 400),
+    let addr = s.server.addr();
+    let unrelated = ChatCredentials::register(addr, "unknown", json!({"cwd":s.data.path(),"agentType":"omp"})).await;
+    for (caller, body, code, status) in [
+        (unrelated, json!({}), "manager-unassociated", 403),
+        (s.chat("node-collect-identity"), json!({}), "manager-unassociated", 403),
+        (s.chat("manager-collect-identity"), json!({"runId":"forged"}), "invalid-json", 400),
     ] {
-        let response = post_json_over_tcp(s.server.addr(), "/api/workflow/manager/collect", &body.to_string()).await;
+        let response = agent_post(addr, &caller, "/api/workflow/manager/collect", body).await;
         assert_eq!(response.status, status, "{}", response.body);
         if status == 403 { assert_eq!(serde_json::from_str::<Value>(&response.body).unwrap()["code"], code); }
     }

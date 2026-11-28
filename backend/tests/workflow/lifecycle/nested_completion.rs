@@ -7,10 +7,13 @@ async fn request(s: &Scenario, route: &str, body: Value, status: u16) -> Value {
     assert_eq!(response.status, status, "{route}: {}", response.body);
     serde_json::from_str(&response.body).unwrap()
 }
-async fn action(s: &Scenario, session: &str, name: &str, extra: Value, status: u16) -> Value {
-    let mut body = extra;
-    body["sessionId"] = json!(session);
-    request(s, &format!("/api/workflow/manager/{name}"), body, status).await
+async fn agent(s: &Scenario, session: &str, route: &str, body: Value, status: u16) -> Value {
+    let response = s.agent(session, route, body).await;
+    assert_eq!(response.status, status, "{route}: {}", response.body);
+    serde_json::from_str(&response.body).unwrap()
+}
+async fn action(s: &Scenario, session: &str, name: &str, body: Value, status: u16) -> Value {
+    agent(s, session, &format!("/api/workflow/manager/{name}"), body, status).await
 }
 fn native(s: &Scenario, session: &str) {
     s.herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":session},"native_cwd":s.data.path().join("node-zone")}));
@@ -57,11 +60,11 @@ async fn parent_approval_requires_finished_child_and_independent_frozen_mode() {
         let launched = s.dispatch("approval-root", &["call"]).await;
         let execution = launched["snapshot"]["nodes"]["call"]["execution"].clone();
         let source = if auto { "auto" } else { "manual" };
-        let approval = json!({"sessionId":"approval-child","executionId":execution["id"],"source":source});
-        let context = request(&s, "/api/workflow/node/context", json!({"sessionId":"approval-child"}), 200).await;
+        let approval = json!({"executionId":execution["id"],"source":source});
+        let context = agent(&s, "approval-child", "/api/workflow/node/context", json!({}), 200).await;
         assert_eq!(context, json!({"runId":root["id"],"nodeId":"call","executionId":execution["id"],"autoApproved":auto,"approved":false,"approvalSource":null}));
         let calls = s.herdr.calls();
-        let rejected = request(&s, "/api/workflow/node/approve", approval.clone(), 400).await;
+        let rejected = agent(&s, "approval-child", "/api/workflow/node/approve", approval.clone(), 400).await;
         assert_eq!(rejected["code"], "child-run-not-finished");
         assert_eq!(s.herdr.calls(), calls);
         native(&s, "approval-inside");
@@ -69,21 +72,21 @@ async fn parent_approval_requires_finished_child_and_independent_frozen_mode() {
         approve_execution(&s, "approval-inside").await;
         submit_report(&s, "approval-inside", "Internal work delivered", true).await;
         action(&s, "approval-child", "complete", json!({"nodeId":"inside","reason":"Accept internal work"}), 200).await;
-        assert_eq!(request(&s, "/api/workflow/node/approve", approval.clone(), 400).await["code"], "child-run-not-finished");
+        assert_eq!(agent(&s, "approval-child", "/api/workflow/node/approve", approval.clone(), 400).await["code"], "child-run-not-finished");
         finish_public(&s, "approval-child").await;
         let child_before = read_run(&s, &execution["childRunId"]).await;
         assert_eq!(child_before["run"]["nodes"]["inside"]["execution"]["approved"], true);
         assert_eq!(read_run(&s, &root["id"]).await["run"]["nodes"]["call"]["execution"]["approved"], false);
-        request(&s, "/api/workflow/node/report", json!({"sessionId":"approval-child","body":"Overall delivery","canComplete":true}), 200).await;
+        agent(&s, "approval-child", "/api/workflow/node/report", json!({"body":"Overall delivery","canComplete":true}), 200).await;
         assert_eq!(action(&s, "approval-root", "complete", json!({"nodeId":"call","reason":"Internal approval cannot replace overall approval"}), 409).await["code"], "node-not-approved");
         // Editing the live definition must not select a new parent mode.
         map["nodes"]["call"]["auto_approved"] = json!(!auto);
         fs::write(&path, map.to_string()).unwrap();
         let mut wrong = approval.clone();
         wrong["source"] = json!(if auto { "manual" } else { "auto" });
-        assert_eq!(request(&s, "/api/workflow/node/approve", wrong, 400).await["code"], "approval-source-mismatch");
+        assert_eq!(agent(&s, "approval-child", "/api/workflow/node/approve", wrong, 400).await["code"], "approval-source-mismatch");
         let calls = s.herdr.calls();
-        let approved = request(&s, "/api/workflow/node/approve", approval, 200).await;
+        let approved = agent(&s, "approval-child", "/api/workflow/node/approve", approval, 200).await;
         assert_eq!(approved["runId"], root["id"]);
         assert_eq!(approved["executionId"], execution["id"]);
         assert_eq!(approved["approvalSource"], source);
@@ -111,14 +114,14 @@ async fn nested_completion_requires_explicit_child_finish_before_ready_report() 
     let dispatched = s.dispatch("finish-root", &["call"]).await;
     let child = dispatched["snapshot"]["nodes"]["call"]["execution"]["childRunId"].clone();
     let calls = s.herdr.calls();
-    let rejected = request(&s, "/api/workflow/node/report", json!({"sessionId":"finish-child","body":"Too early","canComplete":true}), 400).await;
+    let rejected = agent(&s, "finish-child", "/api/workflow/node/report", json!({"body":"Too early","canComplete":true}), 400).await;
     assert_eq!(rejected["code"], "child-run-not-finished");
     assert_eq!(s.herdr.calls(), calls);
     assert_eq!(read_run(&s, &root["id"]).await["reports"], json!([]));
-    let attempted = request(&s, "/api/workflow/node/report", json!({"sessionId":"finish-child","body":"Do not register a preliminary result","canComplete":false,"outputs":[{"id":"result","path":s.data.path().join("premature.txt") }]}), 400).await;
+    let attempted = agent(&s, "finish-child", "/api/workflow/node/report", json!({"body":"Do not register a preliminary result","canComplete":false,"outputs":[{"id":"result","path":s.data.path().join("premature.txt") }]}), 400).await;
     assert_eq!(attempted["code"], "child-output-override");
     assert_eq!(s.herdr.calls(), calls);
-    let progress = request(&s, "/api/workflow/node/report", json!({"sessionId":"finish-child","body":"Progress only","canComplete":false}), 200).await;
+    let progress = agent(&s, "finish-child", "/api/workflow/node/report", json!({"body":"Progress only","canComplete":false}), 200).await;
     assert_eq!(progress["report"]["runId"], root["id"]);
     assert_eq!(progress["report"]["outputs"], json!([]));
     assert_eq!(progress["report"]["canComplete"], false);
@@ -134,7 +137,7 @@ async fn nested_completion_requires_explicit_child_finish_before_ready_report() 
     assert_eq!(ordinary_progress["canComplete"], false);
     let internal = submit_report(&s, "finish-inside", "Internal done", true).await;
     assert_eq!(internal["runId"], child);
-    assert_eq!(internal["to"]["sessionId"], "finish-child");
+    assert_eq!(internal["to"]["chatId"], s.chat("finish-child").chat_id);
     let child_detail = read_run(&s, &child).await;
     assert_eq!(child_detail["reports"], json!([ordinary_progress, internal]));
     assert_eq!(child_detail["run"]["nodes"]["inside"]["status"], "running");
@@ -147,7 +150,7 @@ async fn nested_completion_requires_explicit_child_finish_before_ready_report() 
     action(&s, "finish-child", "complete", json!({"nodeId":"inside","reason":"Internal accepted"}), 200).await;
     let before = read_run(&s, &root["id"]).await;
     let calls = s.herdr.calls();
-    let rejected = request(&s, "/api/workflow/node/report", json!({"sessionId":"finish-child","body":"Still not finished","canComplete":true}), 400).await;
+    let rejected = agent(&s, "finish-child", "/api/workflow/node/report", json!({"body":"Still not finished","canComplete":true}), 400).await;
     assert_eq!(rejected["code"], "child-run-not-finished");
     assert_eq!(read_run(&s, &root["id"]).await, before);
     assert_eq!(s.herdr.calls(), calls);
@@ -156,7 +159,7 @@ async fn nested_completion_requires_explicit_child_finish_before_ready_report() 
     assert_eq!(read_run(&s, &child).await["run"]["status"], "completed");
     assert_eq!(read_run(&s, &root["id"]).await, before);
     assert_eq!(s.herdr.calls(), calls);
-    request(&s, "/api/workflow/node/report", json!({"sessionId":"finish-child","body":"Finished with public outputs","canComplete":true}), 200).await;
+    agent(&s, "finish-child", "/api/workflow/node/report", json!({"body":"Finished with public outputs","canComplete":true}), 200).await;
     let after = read_run(&s, &root["id"]).await;
     assert_eq!(after["run"]["nodes"]["call"]["status"], "running");
     assert_eq!(after["run"]["nodes"]["consumer"]["status"], "pending");
@@ -223,7 +226,7 @@ async fn nested_outputs_use_frozen_parent_rules_and_feed_both_downstream_kinds()
     let inside = s.dispatch("output-child", &["inside"]).await;
     assert_eq!(inside["snapshot"]["nodes"]["inside"]["execution"]["inputs"], json!([{"id":"working-input","path":supplied}]));
     approve_execution(&s, "output-inside").await;
-    request(&s, "/api/workflow/node/report", json!({"sessionId":"output-inside","body":"Internal delivery","canComplete":true,"outputs":[{"id":"internal","path":internal}]}), 200).await;
+    agent(&s, "output-inside", "/api/workflow/node/report", json!({"body":"Internal delivery","canComplete":true,"outputs":[{"id":"internal","path":internal}]}), 200).await;
     action(&s, "output-child", "complete", json!({"nodeId":"inside","reason":"Accepted internal delivery"}), 200).await;
     let draft = request(&s, "/api/scheduler/maps/work.json/nodes/edit", json!({"id":"call"}), 200).await;
     let mut content = draft["content"].clone();
@@ -243,7 +246,7 @@ async fn nested_outputs_use_frozen_parent_rules_and_feed_both_downstream_kinds()
     assert_eq!(read_run(&s, child_id).await["run"]["mapOutput"], full);
     assert_eq!(read_run(&s, &root["id"]).await, parent_before);
     assert_eq!(s.herdr.calls(), calls, "finish must not deliver to or advance the parent");
-    let rejected = request(&s, "/api/workflow/node/report", json!({"sessionId":"output-child","body":"Override","canComplete":true,"outputs":[{"id":"result","path":internal}]}), 400).await;
+    let rejected = agent(&s, "output-child", "/api/workflow/node/report", json!({"body":"Override","canComplete":true,"outputs":[{"id":"result","path":internal}]}), 400).await;
     assert_eq!(rejected["code"], "child-output-override");
     assert_eq!(read_run(&s, &root["id"]).await, parent_before);
     assert_eq!(s.herdr.calls(), calls);
@@ -253,13 +256,16 @@ async fn nested_outputs_use_frozen_parent_rules_and_feed_both_downstream_kinds()
     assert_eq!(approved["reports"], json!([]));
     assert_eq!(approved["run"]["nodes"]["consumer"]["status"], "pending");
     assert_eq!(s.herdr.calls(), calls);
-    let delivered = request(&s, "/api/workflow/node/report", json!({"sessionId":"output-child","body":"Public delivery","canComplete":true}), 200).await;
+    let delivered = agent(&s, "output-child", "/api/workflow/node/report", json!({"body":"Public delivery","canComplete":true}), 200).await;
     assert_eq!(delivered["report"]["outputs"], json!([{"id":"result","path":public},{"id":"missing","path":retained}]));
     let before = read_run(&s, &root["id"]).await;
     assert_eq!(before["reports"], json!([delivered["report"]]));
     assert_eq!(before["run"]["nodes"]["call"], approved["run"]["nodes"]["call"]);
     assert_eq!(before["run"]["nodes"]["consumer"]["status"], "pending");
-    assert_eq!(s.herdr.calls().len(), calls.len() + 1, "explicit report attempts exactly one notification");
+    let after_report = s.herdr.calls();
+    let delivery = &after_report[calls.len()..];
+    assert_eq!(delivery.iter().filter(|call| call["kind"] == "agent_prompt").count(), 1, "explicit report attempts exactly one notification");
+    assert!(delivery.iter().all(|call| matches!(call["kind"].as_str(), Some("agent_get" | "agent_prompt"))));
     let blocked = s.dispatch("output-root", &["consumer","map-consumer"]).await;
     assert_eq!(blocked["snapshot"]["nodes"]["consumer"]["status"], "pending");
     assert_eq!(blocked["snapshot"]["nodes"]["map-consumer"]["status"], "pending");
@@ -303,7 +309,7 @@ async fn unfinished_replacement_cannot_reuse_previous_public_delivery() {
     complete_child_work(&s, "missing-old-child", "missing-old-inside").await;
     finish_public(&s, "missing-old-child").await;
     let old = s.data.path().join("missing-old-child-result.txt");
-    request(&s, "/api/workflow/node/report", json!({"sessionId":"missing-old-child","body":"Old delivery","canComplete":true}), 200).await;
+    agent(&s, "missing-old-child", "/api/workflow/node/report", json!({"body":"Old delivery","canComplete":true}), 200).await;
     action(&s, "missing-root", "fail", json!({"nodeId":"call","reason":"Explicit replacement"}), 200).await;
     native(&s, "missing-new-child");
     let retry = action(&s, "missing-root", "retry", json!({"nodeId":"call","confirmed":true,"reason":"Approved independent work"}), 200).await;
@@ -313,9 +319,9 @@ async fn unfinished_replacement_cannot_reuse_previous_public_delivery() {
     assert_eq!(refused["code"], "output-missing");
     assert_eq!(refused["snapshot"]["mapOutput"], json!({"files":[]}));
     assert_eq!(refused["snapshot"]["status"], "running");
-    let progress = request(&s, "/api/workflow/node/report", json!({"sessionId":"missing-new-child","body":"Replacement still preparing outputs","canComplete":false}), 200).await;
+    let progress = agent(&s, "missing-new-child", "/api/workflow/node/report", json!({"body":"Replacement still preparing outputs","canComplete":false}), 200).await;
     assert_eq!(progress["report"]["outputs"], json!([]));
-    assert_eq!(request(&s, "/api/workflow/node/report", json!({"sessionId":"missing-new-child","body":"Old result is not a current delivery","canComplete":true}), 400).await["code"], "child-run-not-finished");
+    assert_eq!(agent(&s, "missing-new-child", "/api/workflow/node/report", json!({"body":"Old result is not a current delivery","canComplete":true}), 400).await["code"], "child-run-not-finished");
     let denied = action(&s, "missing-root", "complete", json!({"nodeId":"call","reason":"Old delivery cannot fill current requirements"}), 409).await;
     assert_eq!(denied["code"], "node-not-approved");
     let calls = s.herdr.calls();
@@ -364,7 +370,7 @@ async fn nested_saved_notification_failure_latest_report_and_exact_close_are_ind
     let parent_before = read_run(&s, &root["id"]).await;
     use std::os::windows::fs::OpenOptionsExt;
     let held = fs::OpenOptions::new().read(true).share_mode(1).open(&path).unwrap();
-    let failed = request(&s, "/api/workflow/node/report", json!({"sessionId":"notify-child","body":"Parent append unavailable","canComplete":true}), 500).await;
+    let failed = agent(&s, "notify-child", "/api/workflow/node/report", json!({"body":"Parent append unavailable","canComplete":true}), 500).await;
     assert_eq!(failed["code"], "report-save-failed");
     assert_eq!(failed["saved"], false);
     assert_eq!(failed["notification"]["status"], "not-attempted");
@@ -375,7 +381,7 @@ async fn nested_saved_notification_failure_latest_report_and_exact_close_are_ind
     drop(held);
     s.herdr.set_behavior(json!({"fail_prompt":true}));
     let offset = s.herdr.calls().len();
-    let saved = request(&s, "/api/workflow/node/report", json!({"sessionId":"notify-child","body":"Saved despite real host rejection","canComplete":true}), 200).await;
+    let saved = agent(&s, "notify-child", "/api/workflow/node/report", json!({"body":"Saved despite real host rejection","canComplete":true}), 200).await;
     assert_eq!(saved["saved"], true);
     assert_eq!(saved["notification"]["status"], "failed");
     assert!(saved["notification"]["reason"].as_str().is_some_and(|reason| !reason.is_empty()));
@@ -391,15 +397,17 @@ async fn nested_saved_notification_failure_latest_report_and_exact_close_are_ind
     action(&s, "notify-root", "status", json!({}), 200).await;
     action(&s, "notify-child", "finish", json!({}), 200).await;
     tokio::time::sleep(Duration::from_millis(150)).await;
-    assert_eq!(s.herdr.calls()[offset..].len(), 1, "failure/read/finish must not replay or relaunch");
-    assert_eq!(s.herdr.calls()[offset]["kind"], "agent_prompt");
+    let calls = s.herdr.calls();
+    let delivery = &calls[offset..];
+    assert_eq!(delivery.iter().filter(|call| call["kind"] == "agent_prompt").count(), 1, "failure/read/finish must not replay or relaunch");
+    assert!(delivery.iter().all(|call| matches!(call["kind"].as_str(), Some("agent_get" | "agent_prompt"))));
     assert_eq!(s.herdr.tabs(), tabs_before);
     s.herdr.set_behavior(json!({}));
-    request(&s, "/api/workflow/node/report", json!({"sessionId":"notify-child","body":"Acceptance withdrawn","canComplete":false}), 200).await;
+    agent(&s, "notify-child", "/api/workflow/node/report", json!({"body":"Acceptance withdrawn","canComplete":false}), 200).await;
     let denied = action(&s, "notify-root", "complete", json!({"nodeId":"call","reason":"Must consult newest report"}), 409).await;
     assert_eq!(denied["code"], "report-not-completable");
     assert_eq!(s.herdr.tabs(), tabs_before);
-    let newest = request(&s, "/api/workflow/node/report", json!({"sessionId":"notify-child","body":"Ready again","canComplete":true}), 200).await;
+    let newest = agent(&s, "notify-child", "/api/workflow/node/report", json!({"body":"Ready again","canComplete":true}), 200).await;
     let accepted = action(&s, "notify-root", "complete", json!({"nodeId":"call","reason":"Explicit business acceptance"}), 200).await;
     assert_eq!(accepted["snapshot"]["nodes"]["call"]["status"], "completed");
     wait_for_close(&s).await;
@@ -434,14 +442,14 @@ async fn nested_end_node_handoff_finishes_child_but_still_requires_parent_report
     native(&s, "end-inside");
     let dispatched = s.dispatch("end-child", &["inside"]).await;
     assert_eq!(dispatched["canFinish"], true);
-    request(&s, "/api/workflow/node/report", json!({"sessionId":"end-child","body":"Before explicit finish","canComplete":true}), 400).await;
+    agent(&s, "end-child", "/api/workflow/node/report", json!({"body":"Before explicit finish","canComplete":true}), 400).await;
     let finished = finish_public(&s, "end-child").await;
     assert_eq!(finished["snapshot"]["finished"]["reason"], "handed-to-user");
     assert_eq!(finished["snapshot"]["nodes"]["inside"]["status"], "running");
     assert_eq!(action(&s, "end-root", "complete", json!({"nodeId":"call","reason":"No overall approval yet"}), 409).await["code"], "node-not-approved");
     approve_execution(&s, "end-child").await;
     assert_eq!(action(&s, "end-root", "complete", json!({"nodeId":"call","reason":"No report yet"}), 409).await["code"], "report-not-completable");
-    let report = request(&s, "/api/workflow/node/report", json!({"sessionId":"end-child","body":"Child handed to user","canComplete":true}), 200).await;
+    let report = agent(&s, "end-child", "/api/workflow/node/report", json!({"body":"Child handed to user","canComplete":true}), 200).await;
     assert_eq!(report["report"]["nodeId"], "call");
     let accepted = action(&s, "end-root", "complete", json!({"nodeId":"call","reason":"Accepted child handoff"}), 200).await;
     assert_eq!(accepted["snapshot"]["nodes"]["call"]["status"], "completed");

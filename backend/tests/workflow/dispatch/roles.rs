@@ -22,7 +22,9 @@ async fn node_entrypoint_is_required_for_dispatch_but_resume_reports_local_degra
         assert_eq!(rejected["snapshot"]["nodes"]["B"]["status"], "failed");
         assert!(rejected["snapshot"]["nodes"]["B"]["failure"]["message"].as_str().unwrap().contains("node-chat"));
         assert!(!s.herdr.calls()[offset..].iter().any(|call| call["kind"] == "agent_start"));
-        let response = post_json_over_tcp(s.server.addr(), "/api/chats/resume", r#"{"sessionId":"role-node-degraded"}"#).await;
+        let original = s.chat("role-node-degraded");
+        assert_eq!(original.event(s.server.addr(), "unregister", None).await.status, 200);
+        let response = post_json_over_tcp(s.server.addr(), "/api/chats/resume", &original.selection("role-node-degraded", host).to_string()).await;
         assert_eq!(response.status, 200, "{}", response.body);
         let result: Value = serde_json::from_str(&response.body).unwrap();
         assert_eq!(result["outcome"], "restored");
@@ -58,12 +60,13 @@ async fn p42_default_environment_names_unassembled_node_role_and_keeps_run() {
         };
         let before = runs().await;
         let execution = &before["runs"][0]["run"]["nodes"]["A"]["execution"];
-        assert_eq!(execution["chat"]["sessionId"], "role-node-default");
+        let original = s.chat("role-node-default");
+        assert_eq!(execution["chat"]["chatId"], original.chat_id);
         assert_eq!(before["runs"].as_array().unwrap().len(), 1);
         let history_file = &s.config.sessions.history_file;
         if missing_source {
             let mut history: Vec<Value> = serde_json::from_slice(&fs::read(history_file).unwrap()).unwrap();
-            let node = history.iter_mut().find(|entry| entry["sessionId"] == "role-node-default").unwrap();
+            let node = history.iter_mut().find(|entry| entry["chatId"] == original.chat_id).unwrap();
             assert_eq!(node.as_object_mut().unwrap().remove("sourceTaskId").unwrap(), execution["taskId"]);
             fs::write(history_file, serde_json::to_vec(&history).unwrap()).unwrap();
         } else {
@@ -72,7 +75,8 @@ async fn p42_default_environment_names_unassembled_node_role_and_keeps_run() {
         let history = fs::read(history_file).unwrap();
         let offset = s.herdr.calls().len();
 
-        let response = post_json_over_tcp(s.server.addr(), "/api/chats/resume", r#"{"sessionId":"role-node-default"}"#).await;
+        assert_eq!(original.event(s.server.addr(), "unregister", None).await.status, 200);
+        let response = post_json_over_tcp(s.server.addr(), "/api/chats/resume", &original.selection("role-node-default", agent).to_string()).await;
         assert_eq!(response.status, 200, "{}", response.body);
         let result: Value = serde_json::from_str(&response.body).unwrap();
         assert_eq!(result["outcome"], "restored", "{result}");
@@ -82,12 +86,15 @@ async fn p42_default_environment_names_unassembled_node_role_and_keeps_run() {
         let calls = &calls[offset..];
         let starts: Vec<_> = calls.iter().filter(|call| call["kind"] == "agent_start").collect();
         assert_eq!(starts.len(), 1);
-        assert_eq!(starts[0]["args"], json!([if agent == "omp" {"--resume"} else {"--session"}, "role-node-default"]));
+        assert_eq!(starts[0]["args"], json!(["--extension", s.data.path().join(format!("{agent}-connect-bot.ts")), if agent == "omp" {"--resume"} else {"--session"}, "role-node-default"]));
+        let restored = s.chat("role-node-default");
+        assert_eq!(restored.chat_id, original.chat_id);
+        assert!(restored.token != original.token);
         assert!(!calls.iter().any(|call| matches!(call["kind"].as_str(), Some("agent_prompt" | "agent_input"))));
         assert!(result["degradations"].as_array().unwrap().iter().any(|item| {
             item["element"] == "extension" && item["reason"].as_str().unwrap().contains(&format!("{agent}-node-chat"))
         }), "{result}");
-        assert!(result["message"].as_str().unwrap().contains("未显式装配"), "{result}");
+        assert!(result["degradations"].as_array().unwrap().iter().any(|item| item["reason"].as_str().unwrap().contains("未装配")), "{result}");
     }
 }
 
@@ -95,12 +102,8 @@ fn identity(s: &Scenario, host: &str, session: &str) {
     s.herdr.set_behavior(json!({"native_session":{"source":format!("herdr:{host}"),"agent":host,"kind":"id","value":session},"native_cwd":s.data.path().join("node-zone")}));
 }
 
-async fn action(s: &Scenario, name: &str, extra: Value) -> Value {
-    let mut body = extra;
-    body["sessionId"] = json!("role-manager");
-    let response = post_json_over_tcp(s.server.addr(), &format!("/api/workflow/manager/{name}"), &body.to_string()).await;
-    assert_eq!(response.status, 200, "{}", response.body);
-    serde_json::from_str(&response.body).unwrap()
+async fn action(s: &Scenario, name: &str, input: Value) -> Value {
+    s.agent_body("role-manager", &format!("/api/workflow/manager/{name}"), input, 200).await
 }
 
 fn assert_role(s: &Scenario, offset: usize, host: &str, node: bool, resume: bool) {
@@ -111,6 +114,7 @@ fn assert_role(s: &Scenario, offset: usize, host: &str, node: bool, resume: bool
     assert_eq!(starts[0]["agent_kind"], host);
     let args = starts[0]["args"].as_array().unwrap();
     assert!(args.contains(&json!("--no-extensions")));
+    assert_eq!(args.iter().filter(|arg| **arg == json!(s.data.path().join(format!("{host}-connect-bot.ts")))).count(), 1);
     assert_eq!(args.contains(&json!(s.data.path().join(format!("{host}-node-chat.ts")))), node);
     assert!(!args.contains(&json!(s.data.path().join(format!("{host}-manager-chat.ts")))));
     if resume {
@@ -165,14 +169,11 @@ async fn same_normal_task_uses_standalone_node_and_persisted_resume_roles_for_bo
         let standalone = submissions();
         assert_eq!(common::prompt_body(&standalone[0]), format!("/skill:teach NODE-FIXED: read {}\n\nSTANDALONE ONLY", implementation.display()));
         assert!(!standalone[0]["text"].as_str().unwrap().contains("IMPLEMENTATION-BODY-9247"));
-        tokio::time::timeout(Duration::from_secs(10), async {
-            loop {
-                let response = get_over_tcp(s.server.addr(), "/api/sessions/history").await;
-                let history: Value = serde_json::from_str(&response.body).unwrap();
-                if history["sessions"].as_array().unwrap().iter().any(|row| row["sessionId"] == "role-standalone") { break; }
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-        }).await.unwrap();
+        let standalone_chat = s.chat("role-standalone");
+        let response = get_over_tcp(s.server.addr(), "/api/chats/history").await;
+        let history: Value = serde_json::from_str(&response.body).unwrap();
+        let row = history["sessions"].as_array().unwrap().iter().find(|row| row["chatId"] == standalone_chat.chat_id).unwrap();
+        assert!(row["records"].as_array().unwrap().iter().any(|record| record["sessionId"] == "role-standalone" && record["agentType"] == host));
 
         let started = s.start("role-manager").await;
         identity(&s, host, "role-node-old");
@@ -192,13 +193,22 @@ async fn same_normal_task_uses_standalone_node_and_persisted_resume_roles_for_bo
         assert!(!node.contains("STANDALONE ONLY") && !node.contains("BOT-PLAN-SECRET"));
 
         // A new application has no active-run memory: Resume must use persisted execution facts.
+        let prior_node = s.chat("role-node-old");
         let restored = TestServer::start(&s.config).await;
+        let endpoint = s.herdr.path().join("launch_endpoint.txt");
+        fs::write(&endpoint, restored.addr().to_string()).unwrap();
         let offset = s.herdr.calls().len();
-        let response = post_json_over_tcp(restored.addr(), "/api/chats/resume", r#"{"sessionId":"role-node-old"}"#).await;
+        let selection = prior_node.selection("role-node-old", host).to_string();
+        let response = post_json_over_tcp(restored.addr(), "/api/chats/resume", &selection).await;
         assert_eq!(response.status, 200, "{}", response.body);
         assert_eq!(serde_json::from_str::<Value>(&response.body).unwrap()["outcome"], "restored");
         assert_role(&s, offset, host, true, true);
 
+        let restored_node = s.chat("role-node-old");
+        assert_eq!(restored_node.chat_id, prior_node.chat_id);
+        assert!(restored_node.token != prior_node.token);
+        assert_eq!(restored_node.event(restored.addr(), "unregister", None).await.status, 200);
+        fs::write(&endpoint, s.server.addr().to_string()).unwrap();
         action(&s, "fail", json!({"nodeId":"A","reason":"Original execution stopped"})).await;
         identity(&s, host, "role-node-new");
         let retried = action(&s, "retry", json!({"nodeId":"A","confirmed":true,"reason":"Explicit new execution"})).await;
@@ -207,7 +217,8 @@ async fn same_normal_task_uses_standalone_node_and_persisted_resume_roles_for_bo
         let before = fs::read(&run_file).unwrap();
         identity(&s, host, "role-node-old");
         let offset = s.herdr.calls().len();
-        let response = post_json_over_tcp(restored.addr(), "/api/chats/resume", r#"{"sessionId":"role-node-old"}"#).await;
+        fs::write(&endpoint, restored.addr().to_string()).unwrap();
+        let response = post_json_over_tcp(restored.addr(), "/api/chats/resume", &selection).await;
         assert_eq!(response.status, 200, "{}", response.body);
         assert_eq!(serde_json::from_str::<Value>(&response.body).unwrap()["outcome"], "restored");
         assert_role(&s, offset, host, true, true);
@@ -215,7 +226,7 @@ async fn same_normal_task_uses_standalone_node_and_persisted_resume_roles_for_bo
 
         identity(&s, host, "role-standalone");
         let offset = s.herdr.calls().len();
-        let response = post_json_over_tcp(restored.addr(), "/api/chats/resume", r#"{"sessionId":"role-standalone"}"#).await;
+        let response = post_json_over_tcp(restored.addr(), "/api/chats/resume", &standalone_chat.selection("role-standalone", host).to_string()).await;
         assert_eq!(response.status, 200, "{}", response.body);
         assert_role(&s, offset, host, false, true);
     }

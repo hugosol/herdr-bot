@@ -231,7 +231,7 @@ async fn selected_flow_executes_by_stable_identity_without_inventory_gate() {
     let manager_prompt = common::prompt_body(&received[before]);
     assert!(manager_prompt.contains(input));
     assert!(!manager_prompt.contains(MATERIAL));
-    post(&s, "/api/workflow/manager/prepare_inputs", json!({"sessionId":MANAGER,"fileInputs":[],"confirmed":true,"reason":"Reviewed the isolated text-only request"}), 200).await;
+    s.agent_body(MANAGER, "/api/workflow/manager/prepare_inputs", json!({"fileInputs":[],"confirmed":true,"reason":"Reviewed the isolated text-only request"}), 200).await;
 
     let outline = zone.join("outline.md");
     let converted = zone.join("converted.json");
@@ -246,7 +246,7 @@ async fn selected_flow_executes_by_stable_identity_without_inventory_gate() {
     for ((node, _, skill, _), session) in phases.into_iter().zip(["selected-outline", "selected-convert", "selected-optimize"]) {
         identity(&s, session, false);
         let before = submissions(&s).len();
-        let dispatch = post(&s, "/api/workflow/manager/dispatch", json!({"sessionId":MANAGER,"nodes":[node]}), 200).await;
+        let dispatch = s.agent_body(MANAGER, "/api/workflow/manager/dispatch", json!({"nodes":[node]}), 200).await;
         assert_eq!(dispatch["results"][0]["status"], "running", "{dispatch}");
         let received = submissions(&s);
         assert_eq!(received.len(), before + 1);
@@ -281,17 +281,17 @@ async fn selected_flow_executes_by_stable_identity_without_inventory_gate() {
             _ => unreachable!(),
         };
         approve_execution(&s, session).await;
-        let report = post(&s, "/api/workflow/node/report", json!({"sessionId":session,"canComplete":true,"body":"Fixture artifact ready","outputs":outputs}), 200).await;
+        let report = s.agent_body(&session, "/api/workflow/node/report", json!({"canComplete":true,"body":"Fixture artifact ready","outputs":outputs}), 200).await;
         assert_eq!(report["saved"], true);
         assert_eq!(report["report"]["outputs"], outputs);
-        let complete = post(&s, "/api/workflow/manager/complete", json!({"sessionId":MANAGER,"nodeId":node,"reason":"Accepted the named fixture artifacts"}), 200).await;
+        let complete = s.agent_body(MANAGER, "/api/workflow/manager/complete", json!({"nodeId":node,"reason":"Accepted the named fixture artifacts"}), 200).await;
         assert_eq!(complete["snapshot"]["nodes"][node]["status"], "completed");
     }
-    let missing = post(&s, "/api/workflow/manager/finish", json!({"sessionId":MANAGER}), 409).await;
+    let missing = s.agent_body(MANAGER, "/api/workflow/manager/finish", json!({}), 409).await;
     assert_eq!(missing["code"], "output-missing");
     assert_eq!(missing["snapshot"]["status"], "running");
     let public = json!({"files":[{"id":"created_map","path":created_map}]});
-    let finished = post(&s, "/api/workflow/manager/finish", json!({"sessionId":MANAGER,"mapOutput":public}), 200).await;
+    let finished = s.agent_body(MANAGER, "/api/workflow/manager/finish", json!({"mapOutput":public}), 200).await;
     assert_eq!(finished["snapshot"]["mapOutput"], public);
     let detail = read(&s, &run).await;
     assert_eq!(detail["run"]["status"], "completed");

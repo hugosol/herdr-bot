@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { test, expect } from '@playwright/test'
-import { configureScheduler, startServer, type E2EServer } from '../support/support'
+import { configureScheduler, fixtureChatId, postWorkflowFixture, startServer, type E2EServer } from '../support/support'
 import { expectNoHorizontalOverflow } from '../support/ui'
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
@@ -208,21 +208,22 @@ test('P28.04 P49.01 P68.08 real restart preserves facts but rejects old Run tool
   map.nodes.B = { ...map.nodes.A, title: 'B' }
   map.nodes.C = { ...map.nodes.A, title: 'C' }
   fs.writeFileSync(mapPath, JSON.stringify(map))
-  const post = (route: string, data: object) => page.request.post(`${server.baseURL}${route}`, { data })
+  const post = (route: string, data: object) => postWorkflowFixture(server, route, data)
   const started = await post('/api/scheduler/maps/launch.json/runs', { managerTaskId: ids.manager, zone, userInput: '保存原始现场' })
-  expect(started.status()).toBe(201)
+  expect(started.status).toBe(201)
   const { id } = await started.json()
-  expect((await post('/api/workflow/manager/prepare_inputs', { sessionId: 'browser-manager-04', fileInputs: [], confirmed: true, reason: 'Reviewed restart fixture inputs' })).status()).toBe(200)
+  const managerChatId = fixtureChatId(server, 'browser-manager-04')
+  expect((await post('/api/workflow/manager/prepare_inputs', { chatId: managerChatId, fileInputs: [], confirmed: true, reason: 'Reviewed restart fixture inputs' })).status).toBe(200)
   for (const nodeId of ['A', 'B']) {
     server.setHerdrBehavior({ native_session: { source: 'herdr:omp', agent: 'omp', kind: 'id', value: `restart-node-${nodeId}` } })
-    const response = await post('/api/workflow/manager/dispatch', { sessionId: 'browser-manager-04', nodes: [nodeId] })
-    expect(response.status()).toBe(200)
+    const response = await post('/api/workflow/manager/dispatch', { chatId: managerChatId, nodes: [nodeId] })
+    expect(response.status).toBe(200)
     expect((await response.json()).results[0].status).toBe('running')
   }
-  const reported = await post('/api/workflow/node/report', { sessionId: 'restart-node-A', body: '重启前报告：结果地址与限制仍需管理者核实', canComplete: false })
-  expect(reported.status()).toBe(200)
-  const failed = await post('/api/workflow/manager/fail', { sessionId: 'browser-manager-04', nodeId: 'B', reason: '已核实的节点执行故障' })
-  expect(failed.status()).toBe(200)
+  const reported = await post('/api/workflow/node/report', { chatId: fixtureChatId(server, 'restart-node-A'), body: '重启前报告：结果地址与限制仍需管理者核实', canComplete: false })
+  expect(reported.status).toBe(200)
+  const failed = await post('/api/workflow/manager/fail', { chatId: managerChatId, nodeId: 'B', reason: '已核实的节点执行故障' })
+  expect(failed.status).toBe(200)
   const before = await (await page.request.get(`${server.baseURL}/api/workflow/runs/${id}`)).json()
   expect(before.managed).toBe(true)
   expect(before.run.status).toBe('running')
@@ -238,7 +239,7 @@ test('P28.04 P49.01 P68.08 real restart preserves facts but rejects old Run tool
   expect(restarted).toEqual({ ...before, managed: false })
   await page.goto(`${server.baseURL}/#workflow/${id}`)
   await page.locator('.workflow-run-background > summary').click()
-  await expect(page.getByRole('region', { name: '管理者 Chat', exact: true }).getByText('browser-manager-04', { exact: true })).toBeVisible()
+  await expect(page.getByRole('region', { name: '管理者 Chat', exact: true }).getByText(fixtureChatId(server, 'browser-manager-04'), { exact: true })).toBeVisible()
   const navigation = page.getByRole('navigation', { name: '已保存节点状态' })
   await expect(navigation.locator('[data-node-id="A"]')).toHaveAttribute('data-node-state', 'running')
   await expect(navigation.locator('[data-node-id="B"]')).toHaveAttribute('data-node-state', 'failed')
@@ -251,18 +252,19 @@ test('P28.04 P49.01 P68.08 real restart preserves facts but rejects old Run tool
     ['retry', { nodeId: 'B', confirmed: true, reason: '人工确认另起执行' }],
     ['reconcile_dispatch', { nodeId: 'B', finding: 'created', reason: '人工核实' }],
   ] as const) {
-    const response = await post(`/api/workflow/manager/${action}`, { sessionId: 'browser-manager-04', ...fields })
+    const response = await post(`/api/workflow/manager/${action}`, { chatId: managerChatId, ...fields })
     const body = await response.json()
-    outcomes.push({ action, status: response.status(), body })
-    expect(response.status(), action).toBe(403)
-    expect(body.code, action).toBe('manager-unassociated')
+    outcomes.push({ action, status: response.status, body })
+    expect(response.status, action).toBe(401)
+    expect(body.code, action).toBe('invalid-chat-credentials')
   }
   for (const sessionId of ['restart-node-A', 'restart-node-B']) {
-    const response = await post('/api/workflow/node/report', { sessionId, body: '不能在重启后追加', canComplete: false })
+    const chatId = fixtureChatId(server, sessionId)
+    const response = await post('/api/workflow/node/report', { chatId, body: '不能在重启后追加', canComplete: false })
     const body = await response.json()
-    outcomes.push({ action: 'report', sessionId, status: response.status(), body })
-    expect(response.status()).toBe(403)
-    expect(body.code).toBe('node-unassociated')
+    outcomes.push({ action: 'report', chatId, status: response.status, body })
+    expect(response.status).toBe(401)
+    expect(body.code).toBe('invalid-chat-credentials')
   }
   const runURLBeforeReload1 = page.url()
 
@@ -292,7 +294,7 @@ test('P54.02 real restart drops manager startup errors without rewriting busines
   expect(response.status()).toBe(500)
   const before = await response.json()
   expect(before.startupError.stage).toBe('submit')
-  expect(before.run.manager.sessionId).toBe('failed-manager-restart')
+  expect(before.run.manager.chatId).toBe(fixtureChatId(server, 'failed-manager-restart'))
   await page.goto(`${server.baseURL}/#workflow/${before.id}`)
   await expect(page.getByRole('alert', { name: '管理者启动错误' })).toBeVisible()
   const diagnostics = server.diagnostics()
@@ -409,7 +411,7 @@ test('P9 P10 P12 P67 P68 manager Run opens refreshable read-only details @time-c
   await expect(page.getByTestId('run-user-input')).toHaveText(requirements)
   await expect(page.getByRole('textbox', { name: '本次要求' })).toHaveCount(0)
   await page.locator('.workflow-run-background > summary').click()
-  await expect(page.getByRole('region', { name: '管理者 Chat', exact: true }).getByText('browser-manager-04', { exact: true })).toBeVisible()
+  await expect(page.getByRole('region', { name: '管理者 Chat', exact: true }).getByText(fixtureChatId(server, 'browser-manager-04'), { exact: true })).toBeVisible()
   const count = server.herdrCalls().filter(call => call.kind === 'agent_start').length
   expect(count).toBe(1)
   const runURLBeforeReload5 = page.url()

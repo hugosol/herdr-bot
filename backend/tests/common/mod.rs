@@ -467,23 +467,39 @@ pub async fn post_operation(
     )
 }
 
-/// Release a fixture launch using its actual terminal correlation and an
-/// independently specified native session. This does not register the session.
-pub async fn report_ready(server: &TestServer, herdr: &HerdrFixture, agent: &str, cwd: &str, id: &str, file: Option<&Path>) {
-    for kind in ["launch_identity", "launch_ready"] {
-        let response = report_launch(server, herdr, agent, cwd, id, file, kind).await;
-        assert_eq!(response.status, 200, "{kind}: {}", response.body);
-    }
+/// Release a fixture launch using its actual terminal correlation, a native
+/// identity report, and a successful managed registration.
+pub async fn report_ready(server: &TestServer, herdr: &HerdrFixture, agent: &str, cwd: &str, id: &str, file: Option<&Path>) -> ChatCredentials {
+    let data = launch_report_data(herdr, agent, cwd, file);
+    let identity = report_launch(server, herdr, agent, cwd, id, file, "launch_identity").await;
+    assert_eq!(identity.status, 200, "launch_identity: {}", identity.body);
+    let chat = register_launch(server.addr(), id, &data).await;
+    let ready = report_launch(server, herdr, agent, cwd, id, file, "launch_ready").await;
+    assert_eq!(ready.status, 200, "launch_ready: {}", ready.body);
+    chat
+}
+
+pub async fn register_launch(addr: SocketAddr, id: &str, report: &serde_json::Value) -> ChatCredentials {
+    let chat = ChatCredentials::register(addr, id, serde_json::json!({
+        "cwd":report["cwd"],"agentType":report["agentType"],"pid":report["pid"],"sessionFile":report["sessionFile"],
+        "launch":{"launchId":report["launchId"],"targetId":report["targetId"]},
+    })).await;
+    let confirmation = chat.event(addr, "heartbeat", None).await;
+    assert_eq!(confirmation.status, 200, "{}", confirmation.body);
+    chat
 }
 
 pub async fn report_launch(server: &TestServer, herdr: &HerdrFixture, agent: &str, cwd: &str, id: &str, file: Option<&Path>, kind: &str) -> HttpResponse {
-    let records = std::fs::read_to_string(herdr.path().join("tab-launches.jsonl")).unwrap();
-    let launch: serde_json::Value = serde_json::from_str(records.lines().last().unwrap()).unwrap();
-    let body = serde_json::json!({"kind":kind,"sessionId":id,"data":{
-        "launchId":launch["launch"],"targetId":launch["target"],"agentType":agent,
-        "cwd":cwd,"pid":43127,"sessionFile":file,
-    }}).to_string();
-    post_json_over_tcp(server.addr(), "/api/sessions/events", &body).await
+    let data = launch_report_data(herdr, agent, cwd, file);
+    let body = serde_json::json!({"kind":kind,"sessionId":id,"data":data});
+    post_json_over_tcp(server.addr(), "/api/sessions/events", &body.to_string()).await
+}
+
+fn launch_report_data(herdr: &HerdrFixture, agent: &str, cwd: &str, file: Option<&Path>) -> serde_json::Value {
+    let records = read_json_lines(&herdr.path().join("tab-launches.jsonl"));
+    let launch = records.last().expect("fixture launch correlation");
+    serde_json::json!({"launchId":launch["launch"],"targetId":launch["target"],"agentType":agent,
+        "cwd":cwd,"pid":43127,"sessionFile":file})
 }
 
 /// 经 HTTP interface 请求“启动”操作。
@@ -644,6 +660,79 @@ pub async fn post_json_over_tcp(addr: SocketAddr, path: &str, body: &str) -> Htt
     request_json_over_tcp(addr, "POST", path, Some(body)).await
 }
 
+#[derive(Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatCredentials {
+    pub chat_id: String,
+    pub token: String,
+}
+
+impl ChatCredentials {
+    pub fn from_registration(response: &HttpResponse) -> Self {
+        if response.status != 200 {
+            let error: serde_json::Value = serde_json::from_str(&response.body).unwrap_or_default();
+            panic!("registration rejected: HTTP {}, code {}", response.status, error["code"]);
+        }
+        serde_json::from_str(&response.body).expect("public registration credentials")
+    }
+
+    pub async fn register(addr: SocketAddr, session_id: &str, data: serde_json::Value) -> Self {
+        let body = serde_json::json!({"kind":"register", "sessionId":session_id, "data":data});
+        Self::from_registration(&post_json_over_tcp(addr, "/api/sessions/events", &body.to_string()).await)
+    }
+
+    pub async fn request(
+        &self,
+        addr: SocketAddr,
+        method: &str,
+        path: &str,
+        body: Option<&str>,
+    ) -> HttpResponse {
+        request_json_with_headers(addr, method, path, body, &self.headers()).await
+    }
+
+    fn headers(&self) -> String {
+        format!("x-herdr-chat-id: {}\r\nAuthorization: Bearer {}\r\n", self.chat_id, self.token)
+    }
+
+    pub async fn event(&self, addr: SocketAddr, kind: &str, data: Option<serde_json::Value>) -> HttpResponse {
+        let mut body = serde_json::json!({"kind":kind, "chatId":self.chat_id});
+        if let Some(data) = data {
+            body["data"] = data;
+        }
+        self.request(addr, "POST", "/api/sessions/events", Some(&body.to_string())).await
+    }
+
+    pub fn selection(&self, session_id: &str, agent_type: &str) -> serde_json::Value {
+        chat_selection(&self.chat_id, session_id, agent_type)
+    }
+}
+
+pub async fn register_working_monitor(addr: SocketAddr, native_id: &str, agent_type: &str) -> ChatCredentials {
+    use serde_json::json;
+    let chat = ChatCredentials::register(addr, native_id, json!({"cwd":"C:/current","agentType":agent_type})).await;
+    let state = chat.event(addr, "state", Some(json!({"value":"working"}))).await;
+    assert_eq!(state.status, 200, "{}", state.body);
+    let monitor = post_json_over_tcp(addr, "/api/shutdown/monitor", &json!({"chatId":chat.chat_id,"selected":true}).to_string()).await;
+    assert_eq!(monitor.status, 200, "{}", monitor.body);
+    chat
+}
+
+pub fn chat_selection(chat_id: &str, session_id: &str, agent_type: &str) -> serde_json::Value {
+    serde_json::json!({"chatId":chat_id, "sessionId":session_id, "agentType":agent_type})
+}
+
+impl HerdrFixture {
+    pub fn chat_registration(&self, session_id: &str) -> ChatCredentials {
+        read_json_lines(&self.path().join("chat-registrations.jsonl"))
+            .into_iter()
+            .rev()
+            .find(|row| row["sessionId"] == session_id)
+            .map(|row| serde_json::from_value(row).expect("fixture registration credentials"))
+            .unwrap_or_else(|| panic!("fixture did not register native session {session_id}"))
+    }
+}
+
 /// 经一条新的 TCP 连接提交任意方法的 JSON 请求。
 ///
 /// `body` 为 `None` 时不带请求体（删除 Task 就是这种封闭请求）；否则带
@@ -661,20 +750,26 @@ pub async fn request_json_over_tcp(
 pub async fn request_json_with_origin(
     addr: SocketAddr, method: &str, path: &str, body: Option<&str>, origin: Option<&str>,
 ) -> HttpResponse {
+    let headers = origin.map_or_else(String::new, |origin| format!("Origin: {origin}\r\n"));
+    request_json_with_headers(addr, method, path, body, &headers).await
+}
+
+async fn request_json_with_headers(
+    addr: SocketAddr, method: &str, path: &str, body: Option<&str>, headers: &str,
+) -> HttpResponse {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     let mut stream = tokio::net::TcpStream::connect(addr)
         .await
         .expect("连接测试服务器");
-    let origin = origin.map_or_else(String::new, |origin| format!("Origin: {origin}\r\n"));
     let request = match body {
         Some(body) => format!(
-            "{method} {path} HTTP/1.1\r\nHost: {addr}\r\n{origin}Connection: close\r\n\
+            "{method} {path} HTTP/1.1\r\nHost: {addr}\r\n{headers}Connection: close\r\n\
              Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
             body.len()
         ),
         None => format!(
-            "{method} {path} HTTP/1.1\r\nHost: {addr}\r\n{origin}Connection: close\r\nContent-Length: 0\r\n\r\n"
+            "{method} {path} HTTP/1.1\r\nHost: {addr}\r\n{headers}Connection: close\r\nContent-Length: 0\r\n\r\n"
         ),
     };
     stream
@@ -733,13 +828,21 @@ pub struct OpenJsonRequest {
 impl OpenJsonRequest {
     /// 经一条新的 TCP 连接提交 JSON POST，但不等待响应。
     pub async fn submit(addr: SocketAddr, path: &str, body: &str) -> Self {
+        Self::submit_with_headers(addr, path, body, "").await
+    }
+
+    pub async fn submit_authenticated(addr: SocketAddr, path: &str, body: &str, chat: &ChatCredentials) -> Self {
+        Self::submit_with_headers(addr, path, body, &chat.headers()).await
+    }
+
+    async fn submit_with_headers(addr: SocketAddr, path: &str, body: &str, headers: &str) -> Self {
         use tokio::io::AsyncWriteExt;
 
         let mut stream = tokio::net::TcpStream::connect(addr)
             .await
             .expect("连接测试服务器");
         let request = format!(
-            "POST {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\
+            "POST {path} HTTP/1.1\r\nHost: {addr}\r\n{headers}Connection: close\r\n\
              Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
             body.len()
         );

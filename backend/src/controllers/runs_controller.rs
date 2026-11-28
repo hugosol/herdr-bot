@@ -2,7 +2,7 @@
 use crate::{AppState, runs};
 use axum::{Json, extract::{State, Path}, response::{IntoResponse, Response}};
 use super::{
-    extractors::{CommandJson, runs::{self as input, LocalRunSource, RunId}},
+    extractors::{CommandJson, runs::{self as input, RunId}},
     responses::{HttpError, runs::RunResponse},
 };
 
@@ -10,18 +10,18 @@ type RunHttpResult = Result<RunResponse, HttpError<runs::RunError>>;
 
 pub(crate) async fn manager_prepare_inputs(
     State(state): State<AppState>,
-    _: LocalRunSource,
+    auth: crate::sessions::AgentAuth,
     input: CommandJson<runs::preparation::PrepareInputsRequest, input::PrepareInputs>,
 ) -> RunHttpResult {
-    runs::preparation::manager_prepare_inputs(state, input.value).await.map(RunResponse).map_err(HttpError)
+    runs::preparation::manager_prepare_inputs(state.for_agent(auth), input.value).await.map(RunResponse).map_err(HttpError)
 }
 
 pub(crate) async fn manager_collect(
     State(state): State<AppState>,
-    _: LocalRunSource,
+    auth: crate::sessions::AgentAuth,
     input: CommandJson<runs::StatusRequest, input::Collect>,
 ) -> Response {
-    match runs::collect::manager_collect(state, input.value).await {
+    match runs::collect::manager_collect(state.for_agent(auth), input.value).await {
         Ok(runs::collect::CollectOutcome::Ready(value)) => Json(value).into_response(),
         Ok(runs::collect::CollectOutcome::Waiting(wait)) => {
             // Dropping the HTTP body cancels the business wait and releases its receiver.
@@ -37,114 +37,114 @@ pub(crate) async fn manager_collect(
 
 pub(crate) async fn manager_script_output(
     State(state): State<AppState>,
-    _: LocalRunSource,
+    auth: crate::sessions::AgentAuth,
     input: CommandJson<runs::StatusRequest, input::ScriptOutput>,
 ) -> Result<Json<runs::script_output::ScriptOutputSnapshot>, HttpError<runs::RunError>> {
-    runs::script_output::manager_script_output(state, input.value).await.map(Json).map_err(HttpError)
+    runs::script_output::manager_script_output(state.for_agent(auth), input.value).await.map(Json).map_err(HttpError)
 }
 
 pub(crate) async fn node_context(
     State(state): State<AppState>,
-    _: LocalRunSource,
+    auth: crate::sessions::AgentAuth,
     input: CommandJson<crate::scheduler::JsonObject<runs::reports::ContextRequest>, input::NodeContext>,
 ) -> RunHttpResult {
-    runs::reports::node_context(state, input.value.0).await.map(RunResponse).map_err(HttpError)
+    runs::reports::node_context(state.for_agent(auth), input.value.0).await.map(RunResponse).map_err(HttpError)
 }
 
 pub(crate) async fn node_approve(
     State(state): State<AppState>,
-    _: LocalRunSource,
+    auth: crate::sessions::AgentAuth,
     input: CommandJson<crate::scheduler::JsonObject<runs::reports::ApproveRequest>, input::NodeApprove>,
 ) -> RunHttpResult {
-    runs::reports::node_approve(state, input.value.0).await.map(RunResponse).map_err(HttpError)
+    runs::reports::node_approve(state.for_agent(auth), input.value.0).await.map(RunResponse).map_err(HttpError)
 }
 
 pub(crate) async fn node_report(
     State(state): State<AppState>,
-    _: LocalRunSource,
+    auth: crate::sessions::AgentAuth,
     input: CommandJson<runs::reports::ReportRequest, input::NodeReport>,
 ) -> RunHttpResult {
-    runs::reports::node_report(state, input.value).await.map(RunResponse).map_err(HttpError)
+    runs::reports::node_report(state.for_agent(auth), input.value).await.map(RunResponse).map_err(HttpError)
 }
 
 pub(crate) async fn manager_retry(
     State(state): State<AppState>,
-    _: LocalRunSource,
+    auth: crate::sessions::AgentAuth,
     input: CommandJson<runs::retry::RetryRequest, input::Retry>,
 ) -> RunHttpResult {
-    runs::retry::manager_retry(state, input.value).await.map(RunResponse).map_err(HttpError)
+    runs::retry::manager_retry(state.for_agent(auth), input.value).await.map(RunResponse).map_err(HttpError)
 }
 
 pub(crate) async fn manager_reconcile_dispatch(
     State(state): State<AppState>,
-    _: LocalRunSource,
+    auth: crate::sessions::AgentAuth,
     input: CommandJson<runs::recovery::ReconcileRequest, input::ReconcileDispatch>,
 ) -> RunHttpResult {
-    runs::recovery::manager_reconcile_dispatch(state, input.value).await.map(RunResponse).map_err(HttpError)
+    runs::recovery::manager_reconcile_dispatch(state.for_agent(auth), input.value).await.map(RunResponse).map_err(HttpError)
 }
 
 pub(crate) async fn manager_recover(
     State(state): State<AppState>,
-    _: LocalRunSource,
+    auth: crate::sessions::AgentAuth,
     input: CommandJson<runs::recovery::RecoverRequest, input::Recover>,
 ) -> RunHttpResult {
-    runs::recovery::manager_recover(state, input.value).await.map(RunResponse).map_err(HttpError)
+    runs::recovery::manager_recover(state.for_agent(auth), input.value).await.map(RunResponse).map_err(HttpError)
 }
 
 pub(crate) async fn manager_fail(
     State(state): State<AppState>,
-    _: LocalRunSource,
+    auth: crate::sessions::AgentAuth,
     input: CommandJson<runs::recovery::FailRequest, input::Fail>,
 ) -> RunHttpResult {
-    runs::recovery::manager_fail(state, input.value).await.map(RunResponse).map_err(HttpError)
+    runs::recovery::manager_fail(state.for_agent(auth), input.value).await.map(RunResponse).map_err(HttpError)
 }
 
 pub(crate) async fn manager_complete(
     State(state): State<AppState>,
-    _: LocalRunSource,
+    auth: crate::sessions::AgentAuth,
     input: CommandJson<runs::completion::CompleteRequest, input::Complete>,
 ) -> RunHttpResult {
-    runs::completion::manager_complete(state, input.value).await.map(RunResponse).map_err(HttpError)
+    runs::completion::manager_complete(state.for_agent(auth), input.value).await.map(RunResponse).map_err(HttpError)
 }
 
 pub(crate) async fn manager_finish(
     State(state): State<AppState>,
-    _: LocalRunSource,
+    auth: crate::sessions::AgentAuth,
     input: CommandJson<runs::completion::FinishRequest, input::Finish>,
 ) -> RunHttpResult {
-    runs::completion::manager_finish(state, input.value).await.map(RunResponse).map_err(HttpError)
+    runs::completion::manager_finish(state.for_agent(auth), input.value).await.map(RunResponse).map_err(HttpError)
 }
 
 pub(crate) async fn manager_pause(
     State(state): State<AppState>,
-    _: LocalRunSource,
+    auth: crate::sessions::AgentAuth,
     input: CommandJson<runs::StatusRequest, input::PauseOrResume>,
 ) -> RunHttpResult {
-    runs::completion::manager_pause(state, input.value).await.map(RunResponse).map_err(HttpError)
+    runs::completion::manager_pause(state.for_agent(auth), input.value).await.map(RunResponse).map_err(HttpError)
 }
 
 pub(crate) async fn manager_resume(
     State(state): State<AppState>,
-    _: LocalRunSource,
+    auth: crate::sessions::AgentAuth,
     input: CommandJson<runs::StatusRequest, input::PauseOrResume>,
 ) -> RunHttpResult {
-    runs::completion::manager_resume(state, input.value).await.map(RunResponse).map_err(HttpError)
+    runs::completion::manager_resume(state.for_agent(auth), input.value).await.map(RunResponse).map_err(HttpError)
 }
 
 pub(crate) async fn manager_status(
     State(state): State<AppState>,
-    _: LocalRunSource,
+    auth: crate::sessions::AgentAuth,
     input: CommandJson<runs::StatusRequest, input::Status>,
 ) -> RunHttpResult {
-    runs::manager_status(state, input.value).await.map(RunResponse).map_err(HttpError)
+    runs::manager_status(state.for_agent(auth), input.value).await.map(RunResponse).map_err(HttpError)
 }
 
 pub(crate) async fn manager_dispatch(
     State(state): State<AppState>,
-    _: LocalRunSource,
+    auth: crate::sessions::AgentAuth,
     input: CommandJson<runs::DispatchRequest, input::Dispatch>,
 ) -> RunHttpResult {
-    runs::manager_dispatch(state, input.value).await.map(RunResponse).map_err(HttpError)
+    runs::manager_dispatch(state.for_agent(auth), input.value).await.map(RunResponse).map_err(HttpError)
 }
 
 pub(crate) async fn list_runs(State(state): State<AppState>) -> RunHttpResult {

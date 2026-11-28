@@ -145,6 +145,10 @@ pub(super) async fn manager(
         initialize_records(state, &run, map_source).await?;
         effects.records_initialized = true;
         protocol(state, &mut run, &task, &preset, Role::Manager, None, delegation.as_ref(), &mut effects, &mut stage).await
+            .map_err(|error| match error {
+                CommitError::Failed(message) => message,
+                CommitError::Denied(_) => unreachable!("root creation was already authorized"),
+            })
     }
     .await;
     let result = if let Some(launch) = &delegation {
@@ -169,16 +173,17 @@ pub(super) async fn manager(
     Ok(())
 }
 
-pub(super) async fn node(state: &AppState, run: &mut Run, id: &str, retry_reason: Option<&str>, target: Result<crate::scheduler::DispatchTarget<'_>, String>, resolved_inputs: Option<Vec<ResolvedFile>>) -> serde_json::Value {
+pub(super) async fn node(state: &AppState, run: &mut Run, id: &str, retry_reason: Option<&str>, target: Result<crate::scheduler::DispatchTarget<'_>, String>, resolved_inputs: Option<Vec<ResolvedFile>>) -> Result<serde_json::Value, CommitError> {
     let mut effects = Effects { records_initialized: true, ..Effects::default() };
     let mut stage = "resolve";
+    let mut authorized = false;
     let mut candidate = run.clone();
     if retry_reason.is_some() {
         let node = candidate.nodes.get_mut(id).unwrap();
         node.previous_executions.push(ExecutionFact { execution: node.execution.take(), failure: node.failure.take() });
         node.completion = None;
     }
-    let result: Result<(), String> = async {
+    let result: Result<(), CommitError> = async {
         let target = target.as_ref().map_err(Clone::clone)?;
         crate::zones::browse::checked_root(&target.zone).map_err(|error| error.message())?;
         let prepared = match target.script.clone() {
@@ -203,8 +208,11 @@ pub(super) async fn node(state: &AppState, run: &mut Run, id: &str, retry_reason
         };
         candidate.nodes.get_mut(id).unwrap().execution.as_mut().unwrap().inputs = Some(inputs);
         if let Some(prepared) = prepared {
+            let membership = authorize_manager(state, run).await?;
+            authorized = true;
             candidate.nodes.get_mut(id).unwrap().status = "running".into();
             save_run(state, &candidate).await?;
+            drop(membership);
             *run = candidate.clone();
             scripts::launch(state.clone(), candidate.clone(), id.to_owned(), prepared, target.input.to_owned());
             return Ok(());
@@ -217,17 +225,22 @@ pub(super) async fn node(state: &AppState, run: &mut Run, id: &str, retry_reason
         crate::herdr::native_status::select_host(&state.herdr, &mut preset.env);
         preset.env.check_entrypoints()?;
         let mut child = match &target.map {
-            Some(map) => Some(prepare_child(state, &mut candidate, id, map, &target, &mut effects, &mut stage).await?),
+            Some(map) => Some(prepare_child(state, &mut candidate, id, map, &target, &mut effects, &mut stage, &mut authorized).await?),
             None => None,
         };
         let result = protocol(state, &mut candidate, task, &preset,
-            Role::Node { id, target: &target, committed: run }, child.as_mut(), None, &mut effects, &mut stage).await;
-        if let (Some(child), Err(message)) = (child, &result) {
+            Role::Node { id, target: &target, committed: run, authorized: &mut authorized }, child.as_mut(), None, &mut effects, &mut stage).await;
+        if let (Some(child), Err(CommitError::Failed(message))) = (child, &result) {
             state.runs.active.lock().await.insert(child.id, Some(StartupFailure { stage: stage.into(), message: message.clone(), effects: Some(effects.clone()) }));
         }
         result
     }.await;
-    if let Err(message) = result {
+    if let Err(failure) = result {
+        let message = match failure {
+            CommitError::Failed(message) => message,
+            denied @ CommitError::Denied(_) => return Err(denied),
+        };
+        let membership = if authorized { None } else { Some(authorize_manager(state, run).await?) };
         let failure = StartupFailure { stage: stage.into(), message, effects: Some(effects.clone()) };
         let node = candidate.nodes.get_mut(id).unwrap();
         if retry_reason.is_some() && node.execution.is_none() {
@@ -246,6 +259,7 @@ pub(super) async fn node(state: &AppState, run: &mut Run, id: &str, retry_reason
         node.failure = Some(failure.clone());
         let execution = serde_json::json!(node.execution);
         let persistence_error = save_run(state, &candidate).await.err();
+        drop(membership);
         let history_error = if persistence_error.is_none() {
             *run = candidate;
             record_dispatch(state, run, id, retry_reason).await.err()
@@ -253,7 +267,7 @@ pub(super) async fn node(state: &AppState, run: &mut Run, id: &str, retry_reason
         eprintln!("[workflow] run={} node={} action={} execution={} stage={} effects={} error={} persistence-error={:?} history-error={:?}；已发生外部效果未回滚，不自动重试。", run.id, id, if retry_reason.is_some() { "retry-failed" } else { "dispatch-failed" }, execution, stage, serde_json::to_string(&effects).unwrap_or_default(), failure.message, persistence_error, history_error);
         let mut value = serde_json::json!({"nodeId":id,"status":"failed","execution":execution,"failure":failure,"effects":effects,"persistenceError":persistence_error});
         operation::history_feedback(&mut value, history_error);
-        return value;
+        return Ok(value);
     }
     *run = candidate;
     let history_error = record_dispatch(state, run, id, retry_reason).await.err();
@@ -262,7 +276,7 @@ pub(super) async fn node(state: &AppState, run: &mut Run, id: &str, retry_reason
     }
     let mut value = serde_json::json!({"nodeId":id,"status":"running","effects":effects});
     operation::history_feedback(&mut value, history_error);
-    value
+    Ok(value)
 }
 
 fn child_run_input(parent_input: &str, node_input: &str) -> String {
@@ -280,7 +294,7 @@ fn child_run_input(parent_input: &str, node_input: &str) -> String {
     }
 }
 
-async fn prepare_child(state: &AppState, parent: &mut Run, node_id: &str, map: &str, target: &crate::scheduler::DispatchTarget<'_>, effects: &mut Effects, stage: &mut &'static str) -> Result<Run, String> {
+async fn prepare_child(state: &AppState, parent: &mut Run, node_id: &str, map: &str, target: &crate::scheduler::DispatchTarget<'_>, effects: &mut Effects, stage: &mut &'static str, authorized: &mut bool) -> Result<Run, CommitError> {
     *stage = "child-preflight";
     let zone_id = target.zone_id.clone();
     let execution = parent.nodes[node_id].execution.as_ref().ok_or("缺少父 execution")?;
@@ -314,14 +328,17 @@ async fn prepare_child(state: &AppState, parent: &mut Run, node_id: &str, map: &
         nodes: checked.map.nodes.into_keys().map(|id| (id, NodeState { status: "pending".into(), execution: None, failure: None, completion: None, auto_close_failure: None, previous_executions: Vec::new() })).collect(),
     };
     *stage = "child-register";
+    let membership = authorize_manager(state, parent).await?;
+    *authorized = true;
     *parent.nodes.get_mut(node_id).unwrap().execution.as_mut().unwrap().child_run_id_mut() = Some(child.id.clone());
     save_run(state, parent).await?;
+    drop(membership);
     effects.child_run_id = Some(child.id.clone());
     state.runs.active.lock().await.insert(child.id.clone(), None);
     *stage = "child-initialize";
     if let Err(message) = initialize_records(state, &child, checked.map_source).await {
         state.runs.active.lock().await.insert(child.id, Some(StartupFailure { stage: (*stage).into(), message: message.clone(), effects: Some(effects.clone()) }));
-        return Err(message);
+        return Err(message.into());
     }
     effects.child_records_initialized = true;
     Ok(child)
@@ -335,6 +352,7 @@ enum Role<'a> {
         id: &'a str,
         target: &'a crate::scheduler::DispatchTarget<'a>,
         committed: &'a mut Run,
+        authorized: &'a mut bool,
     },
 }
 
@@ -348,8 +366,12 @@ async fn protocol(
     delegation: Option<&crate::chief_delegation::Launch>,
     effects: &mut Effects,
     stage: &mut &'static str,
-) -> Result<(), String> {
+) -> Result<(), CommitError> {
     *stage = "workspace";
+    if let Role::Node { authorized, .. } = &mut role && !**authorized {
+        drop(authorize_manager(state, run).await?);
+        **authorized = true;
+    }
     let (workspace, directory) = {
         use crate::herdr::placement::Scenario;
         let scenario = match &role {
@@ -381,9 +403,9 @@ async fn protocol(
     };
     *stage = "tab";
     let kind = task.agent.label();
-    use crate::chats::startup::{self, Destination, Progress, StartError, TaskStartError};
+    use crate::chats::startup::{self, Destination, Progress, StartError, TaskStartFailure};
     let started = startup::start_task(&state.herdr, &state.launches,
-        Destination { workspace: &workspace.id, cwd: Some(zone), title: &name, kind }, &preset, |event| {
+        Destination { workspace: &workspace.id, cwd: Some(zone), title: &name, kind }, &preset, &task.id, |event| {
             match event {
                 Progress::Tab(target) => {
                     effects.tab_id = Some(target.location.tab_id.clone());
@@ -397,21 +419,29 @@ async fn protocol(
                 }
             }
             std::future::ready(())
-        }).await.map_err(|error| match error {
-            TaskStartError::Start(StartError::Tab(error) | StartError::Agent { error, .. })
-            | TaskStartError::Ready(error) => error.message(),
+        }).await.map_err(|error| {
+            if let Some((chat_id, session_id)) = error.admitted {
+                effects.chat_id = Some(chat_id);
+                effects.session_id = Some(session_id);
+            }
+            match error.kind {
+                TaskStartFailure::Start(StartError::Tab(error) | StartError::Agent { error, .. })
+                | TaskStartFailure::Ready(error) => error.message(),
+            }
         })?;
     let identity = &started.identity;
     let location = &started.target.location;
+    let chat_id = started.chat_id();
     effects.session_id = Some(identity.session_id.clone());
+    effects.chat_id = Some(chat_id.to_owned());
     if let Role::Node { id, .. } = &role {
         let execution = run.nodes[*id].execution.as_ref().ok_or("缺少冻结执行。")?;
-        if run.session_claimed_by_other_execution(&identity.session_id, &execution.id) {
-            return Err("原生 Chat 已属于本 Run 的管理者或其他执行，不能重复关联。".into());
+        if run.chat_claimed_by_other_execution(chat_id, &execution.id) {
+            return Err("Chat 已属于本 Run 的管理者或其他执行，不能重复关联。".into());
         }
     }
     let chat = ChatReference {
-        session_id: identity.session_id.clone(), workspace_id: workspace.id.clone(),
+        chat_id: chat_id.to_owned(), workspace_id: workspace.id.clone(),
         tab_id: location.tab_id.clone(), pane_id: location.pane_id.clone(),
         // App launches the native agent directly; navigation never uses a TUI alias there.
         agent_name: effects.agent_name.clone().unwrap_or_else(|| kind.to_owned()),
@@ -449,12 +479,10 @@ async fn protocol(
     effects.association_saved = true;
     if let Some(launch) = delegation {
         *stage = "delegation-association";
-        launch.store.bind(&launch.id, &identity.session_id).map_err(|error| error.to_string())?;
+        launch.store.bind(&launch.id, chat_id).map_err(|error| error.to_string())?;
     }
     *stage = "history";
-    state.history.record_zone(&identity.session_id, &name, task.agent.label(), &identity.cwd,
-        identity.session_file.as_deref(), Some(&workspace.id), &task.id,
-        identity.startup_identity_path.as_deref()).await.map_err(|e| e.to_string())?;
+    if !started.history_saved() { return Err("受管 Chat 已接入，但 Chat 历史未保存；未提交业务输入。".into()); }
     *stage = "submit";
     let text = if let Some(launch) = delegation {
         std::borrow::Cow::Borrowed(launch.prompt.as_str())
@@ -490,7 +518,7 @@ async fn protocol(
         if effects.input_attempted && matches!(error, crate::herdr::HerdrError::NotStarted(_) | crate::herdr::HerdrError::CommandFailed { .. }) {
             effects.input_outcome = Some(InputOutcome::Rejected);
         }
-        return Err(error.message());
+        return Err(error.message().into());
     }
     effects.input_submitted = true;
     effects.input_outcome = Some(InputOutcome::Submitted);

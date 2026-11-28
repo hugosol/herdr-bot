@@ -1,12 +1,13 @@
 import { useState } from 'react'
 import { ChatCreationDialog } from './ChatCreationDialog'
+import { chatHistoryHref } from './ChatPanel'
 import { openChiefChat } from '../controllers/chatController'
 
 /** Resolve on every click: another browser can acquire or remove the chief. */
 export function ChiefEntry() {
   const [pending, setPending] = useState(false)
   const [creating, setCreating] = useState(false)
-  const [feedback, setFeedback] = useState<{ failed: boolean; message: string } | null>(null)
+  const [feedback, setFeedback] = useState<{ failed: boolean; message: string; chatId?: string } | null>(null)
 
   async function open() {
     if (pending) return
@@ -16,8 +17,10 @@ export function ChiefEntry() {
       const result = await openChiefChat()
       if (result.kind === 'absent') {
         setCreating(true)
-      } else if (result.kind === 'resumed') {
-        setFeedback({ failed: result.failed, message: result.message })
+      } else if (result.kind === 'located') {
+        setFeedback({ failed: false, message: result.message })
+      } else if (result.kind === 'unavailable') {
+        setFeedback({ failed: true, message: result.message, chatId: result.chatId })
       } else {
         setFeedback({ failed: true, message: '当前 chief 正在启动或启动结果尚未确认；不会另建 Chat。' })
       }
@@ -28,7 +31,7 @@ export function ChiefEntry() {
 
   return <>
     <button type="button" data-action="chief" disabled={pending} onClick={() => void open()} aria-label="chief bot">{pending ? '正在打开…' : 'chief bot'}</button>
-    {feedback && <p className="chief-entry-feedback" role={feedback.failed ? 'alert' : 'status'}>{feedback.message}</p>}
+    {feedback && <p className="chief-entry-feedback" role={feedback.failed ? 'alert' : 'status'}>{feedback.message}{feedback.chatId && <> <a href={chatHistoryHref(feedback.chatId)}>查看历史记录</a></>}</p>}
     {creating && <ChatCreationDialog chief onClose={() => setCreating(false)} />}
   </>
 }

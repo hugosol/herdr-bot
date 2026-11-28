@@ -121,29 +121,21 @@ impl Panel {
     }
 
     /// 注册一个在线会话并上报“工作中”。
-    async fn register_working(&self, session_id: &str) {
-        let registered = self
-            .post_json(
-                "/api/sessions/events",
-                json!({"sessionId": session_id, "kind": "register", "data": {"cwd": "C:\\work"}}),
-            )
-            .await;
-        assert_eq!(registered.status, 200, "注册应被接受：{}", registered.body);
-        let working = self
-            .post_json(
-                "/api/sessions/events",
-                json!({"sessionId": session_id, "kind": "state", "data": {"value": "working"}}),
-            )
-            .await;
+    async fn register_working(&self, session_id: &str) -> common::ChatCredentials {
+        let chat = common::ChatCredentials::register(
+            self.addr(), session_id, json!({"cwd": "C:\\work", "agentType": "pi"}),
+        ).await;
+        let working = chat.event(self.addr(), "state", Some(json!({"value": "working"}))).await;
         assert_eq!(working.status, 200, "状态上报应被接受：{}", working.body);
+        chat
     }
 
     /// 提交一次监听命令，返回关机状态。
-    async fn monitor(&self, session_id: &str, selected: bool) -> Value {
+    async fn monitor(&self, chat_id: &str, selected: bool) -> Value {
         let response = self
             .post_json(
                 "/api/shutdown/monitor",
-                json!({"sessionId": session_id, "selected": selected}),
+                json!({"chatId": chat_id, "selected": selected}),
             )
             .await;
         assert_eq!(response.status, 200, "监听命令应被接受：{}", response.body);
@@ -307,7 +299,7 @@ async fn restarting_the_process_clears_registrations_and_the_active_arrangement(
 
     // 旧实例：一条在线、工作中的登记，以及一次已经开始的倒计时（组织内状态只属于这个进程）。
     let mut first = Panel::start(&config_path, "shutdown restart a");
-    first.register_working("sess-a").await;
+    let chat = first.register_working("sess-a").await;
     let arranged = arrangement_of(&first.start_request().await);
     assert_eq!(arranged["phase"], json!("counting-down"));
     assert_eq!(
@@ -352,27 +344,22 @@ async fn restarting_the_process_clears_registrations_and_the_active_arrangement(
         "重启后不得恢复旧登记：{frame}"
     );
     assert_eq!(
-        shutdown["monitoredSessionIds"],
+        shutdown["monitoredChatIds"],
         json!([]),
         "重启后不得恢复旧监听意图：{frame}"
     );
 
-    // 旧登记不存在：普通上报与监听命令都按未知身份拒绝，因此旧意图不会被隐式复活。
+    // 重启撤销旧凭据与监听目标，旧心跳不能重新登记。
     assert_rejected(
-        &restarted
-            .post_json(
-                "/api/sessions/events",
-                json!({"sessionId": "sess-a", "kind": "heartbeat", "data": {}}),
-            )
-            .await,
-        404,
-        "unknown-session",
+        &chat.event(restarted.addr(), "heartbeat", None).await,
+        401,
+        "invalid-chat-credentials",
     );
     assert_rejected(
         &restarted
             .post_json(
                 "/api/shutdown/monitor",
-                json!({"sessionId": "sess-a", "selected": true}),
+                json!({"chatId": chat.chat_id, "selected": true}),
             )
             .await,
         404,
@@ -397,17 +384,17 @@ async fn restarting_the_process_clears_monitoring_and_the_automatic_arrangement(
 
     // 第一个进程：只建立监听集合（成员还在工作，因此还没有倒计时）。
     let mut first = Panel::start(&config_path, "monitoring restart a");
-    first.register_working("sess-a").await;
-    let monitored = first.monitor("sess-a", true).await;
+    let original = first.register_working("sess-a").await;
+    let monitored = first.monitor(&original.chat_id, true).await;
     assert_eq!(
-        monitored["monitoredSessionIds"],
-        json!(["sess-a"]),
+        monitored["monitoredChatIds"],
+        json!([original.chat_id]),
         "监听命令之后权威集合里应有这个会话：{monitored}"
     );
     let snapshot = first.observe().await;
     assert_eq!(
-        shutdown_of(&snapshot)["monitoredSessionIds"],
-        json!(["sess-a"])
+        shutdown_of(&snapshot)["monitoredChatIds"],
+        json!([original.chat_id])
     );
     assert_eq!(
         sessions_of(&snapshot).len(),
@@ -429,7 +416,7 @@ async fn restarting_the_process_clears_monitoring_and_the_automatic_arrangement(
         "重启后不得恢复旧安排：{empty}"
     );
     assert_eq!(
-        shutdown["monitoredSessionIds"],
+        shutdown["monitoredChatIds"],
         json!([]),
         "重启后不得恢复旧监听：{empty}"
     );
@@ -439,15 +426,11 @@ async fn restarting_the_process_clears_monitoring_and_the_automatic_arrangement(
     );
 
     // 同一个新进程里再建立一次**自动倒计时**（成员进入等待用户输入即触发）。
-    restarted.register_working("sess-a").await;
-    let monitored = restarted.monitor("sess-a", true).await;
-    assert_eq!(monitored["monitoredSessionIds"], json!(["sess-a"]));
-    let awaiting = restarted
-        .post_json(
-            "/api/sessions/events",
-            json!({"sessionId": "sess-a", "kind": "state", "data": {"value": "awaiting-input"}}),
-        )
-        .await;
+    let chat = restarted.register_working("sess-a").await;
+    assert_ne!(chat.chat_id, original.chat_id);
+    let monitored = restarted.monitor(&chat.chat_id, true).await;
+    assert_eq!(monitored["monitoredChatIds"], json!([chat.chat_id]));
+    let awaiting = chat.event(restarted.addr(), "state", Some(json!({"value": "awaiting-input"}))).await;
     assert_eq!(awaiting.status, 200, "状态上报应被接受：{}", awaiting.body);
     let arranged = shutdown_of(&restarted.observe().await);
     assert_eq!(
@@ -456,7 +439,7 @@ async fn restarting_the_process_clears_monitoring_and_the_automatic_arrangement(
         "成员进入等待用户输入即自动形成安排：{arranged}"
     );
     assert_eq!(
-        arranged["monitoredSessionIds"],
+        arranged["monitoredChatIds"],
         json!([]),
         "形成安排即消耗整组监听：{arranged}"
     );
@@ -475,7 +458,7 @@ async fn restarting_the_process_clears_monitoring_and_the_automatic_arrangement(
         json!("none"),
         "重启后不得恢复旧倒计时：{first_frame}"
     );
-    assert_eq!(shutdown["monitoredSessionIds"], json!([]));
+    assert_eq!(shutdown["monitoredChatIds"], json!([]));
     assert!(sessions_of(&first_frame).is_empty());
     assert!(
         shutdown.get("arrangementId").is_none() && shutdown.get("deadline").is_none(),

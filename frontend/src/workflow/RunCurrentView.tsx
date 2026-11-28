@@ -41,7 +41,7 @@ function ScriptExecutionFacts({ execution, handoff }: { execution: Extract<Execu
 }
 
 function ReportHandoff({ report, runId }: { report: Report; runId: string }) {
-  return <section aria-label="报告交接声明"><p>canComplete: {report.canComplete === undefined ? '缺失（历史报告未声明）' : String(report.canComplete)}</p><h4>本次报告登记 outputs</h4><OutputAddresses outputs={report.outputs ?? []} empty="本次报告未登记输出地址；不会清除此前登记。" />{report.source != null ? <><p>source · {report.source.kind} · <code>{report.source.kind === 'typescript' ? report.source.script : report.source.rustScript}</code></p><p>to · manager sessionId: <code>{report.to.sessionId}</code></p></> : <><RunChatReference label="from" chat={report.from} runId={runId} executionId={report.executionId} /><RunChatReference label="to" chat={report.to} runId={runId} /></>}</section>
+  return <section aria-label="报告交接声明"><p>canComplete: {report.canComplete === undefined ? '缺失（历史报告未声明）' : String(report.canComplete)}</p><h4>本次报告登记 outputs</h4><OutputAddresses outputs={report.outputs ?? []} empty="本次报告未登记输出地址；不会清除此前登记。" />{report.source != null ? <><p>source · {report.source.kind} · <code>{report.source.kind === 'typescript' ? report.source.script : report.source.rustScript}</code></p><p>to · manager chatId: <code>{report.to.chatId}</code></p></> : <><RunChatReference label="from" chat={report.from} runId={runId} executionId={report.executionId} /><RunChatReference label="to" chat={report.to} runId={runId} /></>}</section>
 }
 
 export function RunCurrentView({ run, reports, current, managed }: { run: Run; reports: Report[]; current: CurrentDefinition; managed: boolean }) {

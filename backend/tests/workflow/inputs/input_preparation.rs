@@ -3,16 +3,11 @@ use super::*;
 use super::file_consumption::declare_inputs;
 use super::input_resolution::save_node;
 
-async fn action(s: &Scenario, route: &str, body: Value, expected: u16) -> Value {
-    let response = post_json_over_tcp(s.server.addr(), &format!("/api/workflow/manager/{route}"), &body.to_string()).await;
-    assert_eq!(response.status, expected, "{route}: {}", response.body);
-    serde_json::from_str(&response.body).unwrap()
-}
 async fn snapshot(s: &Scenario) -> Value {
-    action(s, "status", json!({"sessionId":"prepare-manager"}), 200).await["snapshot"].clone()
+    s.agent_body("prepare-manager", "/api/workflow/manager/status", json!({}), 200).await["snapshot"].clone()
 }
 async fn prepare(s: &Scenario, files: Value, confirmed: bool, reason: &str, expected: u16) -> Value {
-    action(s, "prepare_inputs", json!({"sessionId":"prepare-manager","fileInputs":files,"confirmed":confirmed,"reason":reason}), expected).await
+    s.agent_body("prepare-manager", "/api/workflow/manager/prepare_inputs", json!({"fileInputs":files,"confirmed":confirmed,"reason":reason}), expected).await
 }
 
 // Fileless Runs still need semantic scope review; an empty binding list must
@@ -25,15 +20,15 @@ async fn fileless_runs_require_explicit_preparation_before_business_dispatch() {
     // The fixture's initial native identity is manager-05; use the associated
     // identity rather than selecting a Run in manager requests.
     let run: Value = serde_json::from_str(&started.body).unwrap();
-    let manager = run["run"]["manager"]["sessionId"].as_str().unwrap();
-    assert_eq!(manager, "manager-05");
+    let manager = "manager-05";
+    assert_eq!(run["run"]["manager"]["chatId"], s.chat(manager).chat_id);
     assert_eq!(run["run"]["inputsReady"], false);
     let calls = s.herdr.calls();
-    let rejected = action(&s, "dispatch", json!({"sessionId":manager,"nodes":["A"]}), 200).await;
+    let rejected = s.agent_body(&manager, "/api/workflow/manager/dispatch", json!({"nodes":["A"]}), 200).await;
     assert_eq!(rejected["results"][0]["status"], "rejected");
     assert_eq!(s.herdr.calls(), calls);
-    action(&s, "prepare_inputs", json!({"sessionId":manager,"fileInputs":[],"confirmed":true,"reason":"No files needed; scope reviewed"}), 200).await;
-    let status = action(&s, "status", json!({"sessionId":manager}), 200).await;
+    s.agent_body(&manager, "/api/workflow/manager/prepare_inputs", json!({"fileInputs":[],"confirmed":true,"reason":"No files needed; scope reviewed"}), 200).await;
+    let status = s.agent_body(&manager, "/api/workflow/manager/status", json!({}), 200).await;
     assert_eq!(status["snapshot"]["inputsReady"], true);
 }
 
@@ -48,13 +43,17 @@ async fn drafts_confirmation_authority_and_replacement_preserve_the_gate() {
     assert_eq!(snapshot(&s).await["inputsReady"], false);
     let calls = s.herdr.calls();
     for nodes in [json!(["A"]), json!(["A","B"])] {
-        let rejected = action(&s, "dispatch", json!({"sessionId":"prepare-manager","nodes":nodes}), 200).await;
+        let rejected = s.agent_body("prepare-manager", "/api/workflow/manager/dispatch", json!({"nodes":nodes}), 200).await;
         assert!(rejected["results"].as_array().unwrap().iter().all(|result| result["status"] == "rejected"));
     }
-    action(&s, "retry", json!({"sessionId":"prepare-manager","nodeId":"A","confirmed":true,"reason":"Not a preparation"}), 409).await;
-    action(&s, "prepare_inputs", json!({"sessionId":"stranger","fileInputs":[],"confirmed":false,"reason":""}), 403).await;
-    for invalid in [json!({"sessionId":"prepare-manager","fileInputs":[],"reason":"Missing confirmation"}), json!({"sessionId":"prepare-manager","fileInputs":[],"confirmed":false,"reason":"","runId":"caller-selected"}), json!({"sessionId":"prepare-manager","fileInputs":[{"id":"brief","path":"relative.txt","required":false}],"confirmed":false,"reason":""})] {
-        action(&s, "prepare_inputs", invalid, 400).await;
+    s.agent_body("prepare-manager", "/api/workflow/manager/retry", json!({"nodeId":"A","confirmed":true,"reason":"Not a preparation"}), 409).await;
+    let addr = s.server.addr();
+    let stranger = ChatCredentials::register(addr, "stranger", json!({"cwd":s.data.path(),"agentType":"omp"})).await;
+    let denied = agent_post(addr, &stranger, "/api/workflow/manager/prepare_inputs", json!({"fileInputs":[],"confirmed":false,"reason":""})).await;
+    assert_eq!(denied.status, 403, "{}", denied.body);
+    assert_eq!(serde_json::from_str::<Value>(&denied.body).unwrap()["code"], "manager-unassociated");
+    for invalid in [json!({"fileInputs":[],"reason":"Missing confirmation"}), json!({"fileInputs":[],"confirmed":false,"reason":"","runId":"caller-selected"}), json!({"fileInputs":[{"id":"brief","path":"relative.txt","required":false}],"confirmed":false,"reason":""})] {
+        s.agent_body("prepare-manager", "/api/workflow/manager/prepare_inputs", invalid, 400).await;
     }
     // S1 and S4: the original request and bindings are one actual value;
     // a draft may change the bindings, but not the original user text.
@@ -77,7 +76,7 @@ async fn drafts_confirmation_authority_and_replacement_preserve_the_gate() {
     }
     prepare(&s, partial, true, "Semantic review cannot supply missing approval", 409).await;
     assert_eq!(snapshot(&s).await, draft);
-    let rejected = action(&s, "dispatch", json!({"sessionId":"prepare-manager","nodes":["A"]}), 200).await;
+    let rejected = s.agent_body("prepare-manager", "/api/workflow/manager/dispatch", json!({"nodes":["A"]}), 200).await;
     assert_eq!(rejected["results"][0]["status"], "rejected");
     let complete = json!([{"id":"brief","path":brief},{"id":"approval","path":approval}]);
     for reason in ["", " \n\t "] {
@@ -102,13 +101,13 @@ async fn drafts_confirmation_authority_and_replacement_preserve_the_gate() {
     // A confirmation alone must not allow dispatch after that file disappears.
     s.herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"prepared-consumer"},"native_cwd":s.data.path().join("node-zone")}));
     fs::remove_file(&approval).unwrap();
-    let rejected = action(&s, "dispatch", json!({"sessionId":"prepare-manager","nodes":["B"]}), 200).await;
+    let rejected = s.agent_body("prepare-manager", "/api/workflow/manager/dispatch", json!({"nodes":["B"]}), 200).await;
     assert_eq!(rejected["results"][0]["status"], "rejected");
     assert!(rejected["results"][0]["reasons"].to_string().contains("approval"));
     assert_eq!(s.herdr.calls(), calls);
     assert_eq!(fs::read(&run_file).unwrap(), saved);
     fs::write(&approval, "APPROVAL-492").unwrap();
-    let dispatched = action(&s, "dispatch", json!({"sessionId":"prepare-manager","nodes":["B"]}), 200).await;
+    let dispatched = s.agent_body("prepare-manager", "/api/workflow/manager/dispatch", json!({"nodes":["B"]}), 200).await;
     assert_eq!(dispatched["results"][0]["status"], "running");
     assert_eq!(dispatched["snapshot"]["nodes"]["B"]["execution"]["inputs"], json!([{"id":"local","path":brief}]));
     // Editing remains legal after execution; replacement must remove old bindings
@@ -124,7 +123,7 @@ async fn drafts_confirmation_authority_and_replacement_preserve_the_gate() {
     assert_eq!(replaced["inputsReady"], false);
     assert_eq!(replaced["nodes"]["B"]["execution"]["inputs"], json!([{"id":"local","path":brief}]));
     let calls = s.herdr.calls();
-    let rejected = action(&s, "dispatch", json!({"sessionId":"prepare-manager","nodes":["A"]}), 200).await;
+    let rejected = s.agent_body("prepare-manager", "/api/workflow/manager/dispatch", json!({"nodes":["A"]}), 200).await;
     assert_eq!(rejected["results"][0]["status"], "rejected");
     assert_eq!(s.herdr.calls(), calls);
 }

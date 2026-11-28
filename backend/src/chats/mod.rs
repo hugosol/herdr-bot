@@ -40,17 +40,25 @@ pub(crate) struct CreateChatRequest {
     workspace_target: WorkspaceTarget,
     #[serde(default)]
     input: String,
+    retro: Option<history::RecordSelector>,
     /// Launch-only overrides; omitted fields retain the saved Task values.
     #[serde(default)]
     model: Option<String>,
     #[serde(default)]
     thinking: Option<String>,
+    #[serde(default, deserialize_with = "present_skill")]
+    skill: Option<Option<String>>,
     /// 仅用于本次创建的命名规则；省略时使用 Task 规则，不写回 Task。
     #[serde(default)]
     chat_name_rule: Option<String>,
     /// 预览时看到的名称；若有效规则渲染出的名称变化，明确拒绝而不是悄悄改名。
     #[serde(default)]
     expected_name: Option<String>,
+}
+
+// Omission inherits the Task; explicit null disables the initial Skill call.
+fn present_skill<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<Option<String>>, D::Error> {
+    Option::deserialize(deserializer).map(Some)
 }
 
 /// Chat 名称预览的成功响应：本次创建实际会使用的名称与短实例标识。
@@ -160,6 +168,9 @@ pub(crate) async fn create_chat(state: AppState, input: CreateChatRequest) -> Re
     if let Some(thinking) = input.thinking {
         task.trigger.thinking = thinking;
     }
+    if let Some(skill) = input.skill {
+        task.trigger.skill = skill;
+    }
     // Validate both the saved preset and this launch's explicit overrides.
     let mut preset = match catalog.resolve(&task) {
         Ok(preset) => preset,
@@ -178,6 +189,11 @@ pub(crate) async fn create_chat(state: AppState, input: CreateChatRequest) -> Re
             format!("{message} 未创建 Herdr Tab、未启动 agent、未提交输入。"),
         ));
     }
+    let input_text = match input.retro {
+        Some(selector) => resume::retro_input(&state, &selector, input.input).await?,
+        None if task.id == "task-retro" => return Err(Error::Invalid("retro-record-required", "请选择一个明确的历史原生会话记录。".into())),
+        None => input.input,
+    };
     let creation_id = new_creation_id();
     let chief = (task.task_type == tasks::TaskType::Chief).then(|| Arc::clone(&state.chief));
     if let Some(chief) = &chief {
@@ -186,7 +202,6 @@ pub(crate) async fn create_chat(state: AppState, input: CreateChatRequest) -> Re
     let view = ChatCreationView::starting(creation_id, name, zone.clone(), task.id.clone());
     let job = state.chat_creations.insert(view.clone()).await;
     let herdr = Arc::clone(&state.herdr);
-    let history = Arc::clone(&state.history);
     let prompts = state.prompts.clone();
     tokio::spawn(async move {
         let scenario = match &chief {
@@ -196,13 +211,12 @@ pub(crate) async fn create_chat(state: AppState, input: CreateChatRequest) -> Re
         run_creation(
             herdr,
             Arc::clone(&state.launches),
-            history,
             prompts,
             Arc::clone(&job),
             task,
             preset,
             scenario,
-            input.input,
+            input_text,
             chief.map(|chief|(chief,Arc::clone(&state.sessions))),
             None,
         )
@@ -320,6 +334,8 @@ struct WorkspaceDegradation {
 pub struct ChatCreationView {
     /// 本次创建的生命周期标识（不是 Herdr Tab ID）。
     pub id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chat_id: Option<String>,
     /// 按本次有效命名规则（创建覆盖或 Task 默认）生成并实际用作 Tab 显示名的名称。
     pub name: String,
     /// 发起创建的已登记 zone 目录。
@@ -354,6 +370,7 @@ impl ChatCreationView {
     pub fn starting(id: String, name: String, zone: String, task_id: String) -> Self {
         Self {
             id,
+            chat_id: None,
             name,
             zone,
             task_id,
@@ -490,8 +507,15 @@ pub fn agent_launch_args(
     args.push("--no-extensions".to_string());
     args.extend(env.suite_args.iter().cloned());
     for extension in &env.extensions {
+        let entry = extension.entrypoint.to_string_lossy();
+        let mut canonical = None;
+        if args.windows(2).any(|pair| pair[0] == "--extension" && (
+            crate::zones::same_path(&pair[1], &entry) || extension.is_connect_bot() && canonical
+                .get_or_insert_with(|| extension.entrypoint.canonicalize().ok()).as_ref()
+                .is_some_and(|path| Path::new(&pair[1]).canonicalize().is_ok_and(|candidate| &candidate == path))
+        )) { continue; }
         args.push("--extension".to_string());
-        args.push(extension.entrypoint.to_string_lossy().into_owned());
+        args.push(entry.into_owned());
     }
     args
 }
@@ -499,11 +523,10 @@ pub fn agent_launch_args(
 /// 执行一次已接受的创建；调用方已经固定了 Task 与 zone 的当时取值。
 ///
 /// 两种宿主都要求本次目标与原生会话的 ready 上报；仅宿主的启动回执不能授权输入。
-/// 成功不等待模型轮次、Skill 执行或独立的 connect-bot 登记。
+/// 提交初始输入前也必须确认 connect-bot 已接入；不等待模型轮次或 Skill 执行。
 pub(crate) async fn run_creation(
     herdr: Arc<HerdrClient>,
     launches: Arc<herdr::launch::Launches>,
-    history: Arc<crate::chats::history::History>,
     prompts: crate::prompts::PromptDictionary,
     job: Arc<Mutex<ChatCreationView>>,
     task: Task,
@@ -560,7 +583,7 @@ pub(crate) async fn run_creation(
         });
         view.name.clone()
     };
-    use startup::{Destination, Progress, StartError, TaskStartError};
+    use startup::{Destination, Progress, StartError, TaskStartFailure};
     let kind = task.agent.label();
     let progress = |event: Progress<'_>| {
         let tab = match event {
@@ -580,43 +603,52 @@ pub(crate) async fn run_creation(
         }
     };
     let started = match startup::start_task(&herdr, &launches,
-        Destination { workspace: &workspace.id, cwd: Some(zone), title: &name, kind }, &preset, progress).await
+        Destination { workspace: &workspace.id, cwd: Some(zone), title: &name, kind }, &preset, &task.id, progress).await
     {
         Ok(started) => started,
         Err(error) => {
-            let (stage, error) = match error {
-                TaskStartError::Start(StartError::Tab(error)) => (FailureStage::Tab, error),
-                TaskStartError::Start(StartError::Agent { error, .. }) | TaskStartError::Ready(error) => (FailureStage::Start, error),
+            if let Some((chat_id, _)) = error.admitted { job.lock().await.chat_id = Some(chat_id); }
+            let (stage, error) = match error.kind {
+                TaskStartFailure::Start(StartError::Tab(error)) => (FailureStage::Tab, error),
+                TaskStartFailure::Start(StartError::Agent { error, .. }) | TaskStartFailure::Ready(error) => (FailureStage::Start, error),
             };
             fail(&job, stage, &error, authority).await;
             return;
         }
     };
     let identity = &started.identity;
+    let chat_id = started.chat_id();
+    let creation_id = {
+        let mut view = job.lock().await;
+        view.chat_id = Some(chat_id.to_owned());
+        view.id.clone()
+    };
+    let history_saved = started.history_saved();
 
     if chief.is_some() || delegation.is_some() {
-        let creation_id = job.lock().await.id.clone();
-        let saved = history.record_zone(&identity.session_id,&name,kind,&identity.cwd,identity.session_file.as_deref(),Some(&workspace.id),&task.id,identity.startup_identity_path.as_deref()).await;
         let bound = if let Some((chief,sessions)) = &chief {
             let _membership = chief.membership.lock().await;
-            let registered = sessions.snapshot().await.iter().any(|row|row.session_id==identity.session_id);
-            chief.bind(&creation_id,&identity.session_id,registered)
+            if history_saved && sessions.occupied(chat_id).await {
+                chief.bind(&creation_id, chat_id)
+            } else {
+                Err(crate::chief::Error::NotCurrent)
+            }
         } else { Ok(()) };
         let delegated = if let Some(delegation) = &delegation {
             if !crate::zones::same_path(&identity.cwd,&zone) {
                 Err(std::io::Error::other(format!("实际 cwd {} 与批准目录 {} 不同",identity.cwd,zone)))
-            } else if saved.is_ok() {
-                delegation.store.bind(&delegation.id,&identity.session_id)
+            } else if history_saved {
+                delegation.store.bind(&delegation.id, chat_id)
             } else { Err(std::io::Error::other("Chat history was not saved")) }
         } else { Ok(()) };
-        if saved.is_err() || bound.is_err() || delegated.is_err() {
+        if !history_saved || bound.is_err() || delegated.is_err() {
             let mut view = job.lock().await;
             if let Some(chief) = authority {
                 if let Err(error) = chief.creation_failed(&creation_id,false) { eprintln!("chief binding failure persistence failed: {error:?}"); }
             }
             view.stage=Stage::Failed;
             view.input_outcome = Some(UnconfirmedInput::NotSubmitted);
-            view.failure=Some(Failure { stage:FailureStage::Submit,code:if delegation.is_some() {"delegation-binding-failed"} else {"chief-binding-failed"}.into(),message:format!("身份保存或绑定失败：history={saved:?}, authority={bound:?}, delegation={delegated:?}；agent 已启动，未提交初始输入，保留现场。") });
+            view.failure=Some(Failure { stage:FailureStage::Submit,code:if delegation.is_some() {"delegation-binding-failed"} else {"chief-binding-failed"}.into(),message:format!("身份保存或绑定失败：historySaved={history_saved}, authority={bound:?}, delegation={delegated:?}；agent 已启动，未提交初始输入，保留现场。") });
             return;
         }
     }
@@ -691,23 +723,9 @@ pub(crate) async fn run_creation(
         }
     }
 
-    let creation_id = {
-        let mut view = job.lock().await;
-        view.input_submitted = !text.is_empty();
-        view.stage = Stage::Succeeded;
-        view.id.clone()
-    };
-    // History persistence remains independent of the ordinary creation result.
-    if chief.is_none() && delegation.is_none() {
-        let identity = started.identity;
-        tokio::spawn(async move {
-            if let Err(error) = history.record_zone(
-                &identity.session_id, &name, kind, &identity.cwd, identity.session_file.as_deref(), Some(&workspace.id), &task.id, identity.startup_identity_path.as_deref(),
-            ).await {
-                eprintln!("warning: zone-history creation={creation_id} kind={kind} session={} save-failed: {error}", identity.session_id);
-            }
-        });
-    }
+    let mut view = job.lock().await;
+    view.input_submitted = !text.is_empty();
+    view.stage = Stage::Succeeded;
 }
 
 /// 记录失败：阶段固定为 `failed`，失败位置、类别与说明保留；已取得的标识不动。
@@ -761,7 +779,7 @@ fn stage_message(stage: FailureStage, error: &HerdrError, input: Option<Unconfir
         }
         FailureStage::Tab => format!("{base} 新建 Tab 被拒绝；本次没有继续启动 agent。"),
         FailureStage::Start if outcome_unknown => format!(
-            "{base} Tab 与 Pane 已创建并保留；agent 的就绪状态未确认，因此没有提交初始指示。"
+            "{base} Tab 与 Pane 已创建并保留；尚未同时确认原生就绪与 Chat 接入，因此没有提交初始指示。"
         ),
         FailureStage::Start => {
             format!("{base} Tab 与 Pane 已创建并保留；agent 启动被拒绝，因此没有提交初始指示。")

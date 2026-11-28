@@ -6,7 +6,7 @@ use super::*;
 mod common;
 use common::{HerdrFixture, TempDir, TestServer, get_over_tcp, post_json_over_tcp};
 use serde_json::{Value, json};
-use std::{fs, sync::Arc};
+use std::{fs, sync::Arc, time::Duration};
 
 struct Fixture {
     data: TempDir,
@@ -83,10 +83,17 @@ impl Fixture {
         self.action(manager, "prepare_inputs", json!({"fileInputs":[],"confirmed":true,"reason":"Actual named request inspected"}), 200).await;
         run
     }
+    async fn agent(&self, native_id: &str, path: &str, mut body: Value, status: u16) -> Value {
+        let credentials = self.herdr.chat_registration(native_id);
+        let heartbeat = credentials.event(self.server.addr(), "heartbeat", None).await;
+        assert_eq!(heartbeat.status, 200, "{}", heartbeat.body);
+        body["chatId"] = json!(credentials.chat_id);
+        let response = credentials.request(self.server.addr(), "POST", path, Some(&body.to_string())).await;
+        assert_eq!(response.status, status, "{}", response.body);
+        serde_json::from_str(&response.body).unwrap()
+    }
     async fn action(&self, manager: &str, action: &str, extra: Value, status: u16) -> Value {
-        let mut body = extra;
-        body["sessionId"] = json!(manager);
-        self.post(&format!("/api/workflow/manager/{action}"), body, status).await
+        self.agent(manager, &format!("/api/workflow/manager/{action}"), extra, status).await
     }
     async fn detail(&self, run: &Value) -> Value {
         let response = get_over_tcp(self.server.addr(), &format!("/api/workflow/runs/{}", run["id"].as_str().unwrap())).await;
@@ -169,7 +176,7 @@ async fn script_reports_isolate_late_old_true_latest_false_and_material_scope() 
         if manager == "other-manager" { f.start(manager).await; }
         f.native(session);
         f.action(manager, "dispatch", json!({"nodes":["decoy"]}), 200).await;
-        f.post("/api/workflow/node/report", json!({"sessionId":session,"body":"Decoy scope only","canComplete":true,"outputs":[{"id":"legacy","path":legacy}]}), 200).await;
+        f.agent(session, "/api/workflow/node/report", json!({"body":"Decoy scope only","canComplete":true,"outputs":[{"id":"legacy","path":legacy}]}), 200).await;
     }
     let calls = f.herdr.calls();
     assert_eq!(f.action("isolation-manager", "complete", json!({"nodeId":"create","reason":"Other nodes and Runs cannot supply this delivery"}), 409).await["code"], "output-missing");

@@ -35,12 +35,12 @@ type MonitorStatus = { kind: 'accepted' } | { kind: 'refused'; code: string } | 
 /** 全局清空入口的本地结果：同样只有拿到服务端确认才算这次命令被接受。 */
 type ClearStatus = 'idle' | 'clearing' | 'cleared' | 'refused' | 'unconfirmed'
 
-/** 会话名回退：`<cwd 目录名> · <sessionId 前 8 位>`。 */
+/** 会话名回退：`<cwd 目录名> · <chatId 前 8 位>`。 */
 function sessionDisplayName(session: SessionView): string {
   const named = session.sessionName?.trim()
   if (named) return named
   const dir = session.cwd.split(/[\\/]/).filter(Boolean).pop() ?? session.cwd
-  return `${dir} · ${session.sessionId.slice(0, 8)}`
+  return `${dir} · ${session.chatId.slice(0, 8)}`
 }
 
 type SessionCardProps = {
@@ -167,7 +167,7 @@ function SessionCard({ session, waiting, monitoring }: SessionCardProps) {
  * 组件不直接依赖全局 `EventSource`——数据源在 `SessionFeed` 契约后面（真实 SSE 客户端在
  * `sseSessionFeed.ts`，运行时由 `main.tsx` 注入），测试用假数据源或假 `EventSource` 驱动同一段代码。
  *
- * 「完成后关机」按钮的选中态**只**来自后端权威集合（观察流的 `monitoredSessionIds`），提交的是明确的
+ * 「完成后关机」按钮的选中态**只**来自后端权威集合（观察流的 `monitoredChatIds`），提交的是明确的
  * 目标选中值，因此本地不做乐观翻转；命令回执只反馈本次命令的归宿（已被接受／未确认／明确拒绝），
  * 不拿来填补选中态，也不自动重发。
  */
@@ -190,20 +190,20 @@ export function SessionsPanel({ feed }: { feed: SessionFeed }) {
     setStatus((current) => {
       if (!Object.values(current).some((value) => value.kind === 'accepted')) return current
       const next: Record<string, MonitorStatus> = {}
-      for (const [sessionId, value] of Object.entries(current)) {
-        if (value.kind !== 'accepted') next[sessionId] = value
+      for (const [chatId, value] of Object.entries(current)) {
+        if (value.kind !== 'accepted') next[chatId] = value
       }
       return next
     })
   }, [snapshot.shutdown])
 
-  const monitored = new Set(shutdown.monitoredSessionIds)
+  const monitored = new Set(shutdown.monitoredChatIds)
   // 活动倒计时期间不接受新增监听，界面因此也不提供这个入口。
   const locked = shutdown.phase === 'counting-down' || shutdown.phase === 'executing'
 
   /** 某个会话的监听控件信息；返回 `null` 表示当前不提供按钮。 */
   function monitoringFor(session: SessionView) {
-    const selected = monitored.has(session.sessionId)
+    const selected = monitored.has(session.chatId)
     if (locked) return null
     // 在线且工作中的会话可以新增监听；已经在集合里的会话即便进入等待用户输入也保留可撤销的按钮。
     if (!selected && !(session.online && session.state === 'working')) return null
@@ -212,9 +212,9 @@ export function SessionsPanel({ feed }: { feed: SessionFeed }) {
       selected &&
       session.state === 'awaiting-input' &&
       [...monitored].some((id) => {
-        if (id === session.sessionId) return false
-        const other = snapshot.sessions.find((candidate) => candidate.sessionId === id)
-        return other !== undefined && other.state !== 'awaiting-input'
+        if (id === session.chatId) return false
+        const other = snapshot.sessions.find((candidate) => candidate.chatId === id)
+        return other !== undefined && (!other.online || other.state !== 'awaiting-input')
       })
 
     return {
@@ -222,26 +222,26 @@ export function SessionsPanel({ feed }: { feed: SessionFeed }) {
       note: stillWaitingForOthers
         ? '已等待用户输入，正在等待其他被监听会话；它们都等待后才会开始关机倒计时。'
         : null,
-      status: status[session.sessionId] ?? null,
-      busy: busy === session.sessionId,
-      onToggle: (next: boolean) => void toggleMonitoring(session.sessionId, next),
+      status: status[session.chatId] ?? null,
+      busy: busy === session.chatId,
+      onToggle: (next: boolean) => void toggleMonitoring(session.chatId, next),
     }
   }
 
-  async function toggleMonitoring(sessionId: string, selected: boolean) {
-    setBusy(sessionId)
+  async function toggleMonitoring(chatId: string, selected: boolean) {
+    setBusy(chatId)
     // 新的监听动作之后，上一次清空的说明不再代表当前状态。
     setClearing('idle')
-    const result = await setMonitoring(sessionId, selected)
+    const result = await setMonitoring(chatId, selected)
     setBusy(null)
     if (result.kind === 'accepted') {
       // 这次命令被服务端接受：只反馈归宿，选中态仍等观察流的权威集合，绝不凭本地翻转。
-      setStatus((current) => ({ ...current, [sessionId]: { kind: 'accepted' } }))
+      setStatus((current) => ({ ...current, [chatId]: { kind: 'accepted' } }))
       return
     }
     setStatus((current) => ({
       ...current,
-      [sessionId]:
+      [chatId]:
         result.kind === 'rejected' ? { kind: 'refused', code: result.code } : { kind: 'unconfirmed' },
     }))
   }
@@ -332,7 +332,7 @@ export function SessionsPanel({ feed }: { feed: SessionFeed }) {
               </h2>
               {waiting.map((session) => (
                 <SessionCard
-                  key={session.sessionId}
+                  key={session.chatId}
                   session={session}
                   waiting
                   monitoring={monitoringFor(session)}
@@ -343,7 +343,7 @@ export function SessionsPanel({ feed }: { feed: SessionFeed }) {
 
           {rest.map((session) => (
             <SessionCard
-              key={session.sessionId}
+              key={session.chatId}
               session={session}
               waiting={false}
               monitoring={monitoringFor(session)}

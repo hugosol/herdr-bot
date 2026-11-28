@@ -247,7 +247,11 @@ pub(super) fn launch(state: AppState, run: Run, node_id: String, prepared: Prepa
         if let Err(error) = reports::submit(state, run_id.clone(), node_id.clone(), execution_id.clone(), reports::ReportSubmission {
             origin: reports::ReportOrigin::Script(lifecycle), body, can_complete, outputs,
         }).await {
-            let message = match error { crate::report_delivery::SubmitError::Save(message) => message, crate::report_delivery::SubmitError::Internal(error) => error.to_string() };
+            let message = match error {
+                crate::report_delivery::SubmitError::Save(message) => message,
+                crate::report_delivery::SubmitError::Authentication(error) => error.credential_code().to_owned(),
+                crate::report_delivery::SubmitError::Internal(error) => error.to_string(),
+            };
             eprintln!("[workflow] run={run_id} node={node_id} execution={execution_id} script-report-save-failed={message}；不重投业务或伪造成功报告。");
         }
     });

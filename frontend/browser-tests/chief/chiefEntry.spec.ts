@@ -4,7 +4,7 @@ import path from 'node:path'
 import { createHash } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from '@playwright/test'
-import { startServer, type E2EServer } from '../support/support'
+import { fixtureChatConnection, retireChat, startServer, type E2EServer } from '../support/support'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..')
 const environmentKeys = ['HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME', 'PI_CODING_AGENT_DIR', 'OMP_CODING_AGENT_DIR']
@@ -215,21 +215,22 @@ test('P2 P3 P4 repeated legal launches reuse chief-bot and other browsers open t
       expect(role).not.toContain('/skill:')
       expect(server!.herdrTabs().at(-1)).toMatchObject({ label: 'chat with chief bot', cwd })
       await dialog.getByTestId('chat-create-close').click()
-      await post('/api/sessions/events', { sessionId, kind: 'register', data: { cwd, agentType: 'omp', sessionName: 'chat with chief bot', sessionFile: native } })
+      const connection = fixtureChatConnection(server!, { sessionId })
+      expect(started.chatId).toBe(connection.chatId)
       server!.setHerdrBehavior({ agents: [{ agent: 'omp', name: `chief-${number}`, workspace_id: 'w-target', tab_id: `chief-tab-${number}`, pane_id: `chief-pane-${number}`, agent_session: { source: 'herdr:omp', agent: 'omp', kind: 'id', value: sessionId } }] })
-      const opened = second.waitForResponse(response => response.url().endsWith('/api/chats/resume'))
+      const opened = second.waitForResponse(response => response.url().endsWith('/api/chief/locate'))
       await second.getByRole('button', { name: 'chief bot', exact: true }).click()
       const located = await (await opened).json()
-      expect(located.outcome).toBe('located')
-      expect((await opened).request().postDataJSON()).toEqual({ sessionId })
+      expect(located).toMatchObject({ outcome: 'located', target: { workspaceId: started.workspace.id, tabId: started.tabId, paneId: started.paneId } })
+      expect((await opened).request().postData()).toBeNull()
       await expect(second.getByTestId('chat-creation-dialog')).toHaveCount(0)
       expect(server!.herdrTabs()).toHaveLength(number)
-      expect(server!.herdrCalls().filter(call => call.kind === 'agent_focus').at(-1)?.argv).toEqual(['agent', 'focus', `chief-pane-${number}`])
-      await post('/api/sessions/events', { sessionId, kind: 'unregister' })
+      expect(server!.herdrCalls().filter(call => call.kind === 'agent_focus').at(-1)?.argv).toEqual(['agent', 'focus', started.paneId])
+      await retireChat(server!, connection)
       const definitions = (await server!.getTasks()).tasks
       expect(definitions).toEqual(expectedDefinitions)
       expect(definitions.filter(task => task.id === 'chief-bot')).toHaveLength(1)
-      observations.push({ sessionId, located, definitions })
+      observations.push({ chatId: connection.chatId, sessionId, located, definitions })
     }
     fs.writeFileSync(info.outputPath('chief-public-readback.json'), JSON.stringify(observations, null, 2))
   } finally { await other.close() }

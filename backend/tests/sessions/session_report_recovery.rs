@@ -1,26 +1,7 @@
-//! 有效上报刷新与删除后的既有恢复协议（契约 P12–P17、P50）。
-//!
-//! 走交付运行时同一份装配：会话事件经**真实 TCP** 写入、登记与关机状态经**真实 SSE** 读取（页面收到的
-//! 就是这些帧），时刻来自受控时钟（[`ManualClock`]），因此窗口边界是精确的 t=20／30／31／40／41／60／61，
-//! 期望值全部取自缺省策略的独立字面值（在线有效期 10 秒、离线保留期 30 秒），不由实现推算。
-//!
-//! 覆盖：
-//! - P12：`register`／`heartbeat`／`state` **分别**重新开始同一条身份登记的有效期（t=30 在线、t=31 离线、
-//!   t=60 维护后仍保留、t=61 维护后清除），且刷新的是同一行、不新起登记。
-//! - P13：t=20 提交非法输入与来源不被接受的写入，被拒绝的写入不延长有效期、不改变 agent 状态与监听集合；
-//!   原登记仍按 t=40／41 边界由**维护**清除（后来的正常移除与拒绝副作用分开断言）。
-//! - P14：t=41、清理尚未执行时先接受迟到 `heartbeat`，随后维护保留登记并按新起点重新计时；
-//!   另有一例真并发交错的不变量用例，断言「被接受的刷新不会因陈旧的清理判断被误删」。
-//! - P15：维护先删除后，`heartbeat` 与 `state` 都得到精确 `404 unknown-session`，且不隐式建行；
-//!   从未登记身份同一规则。
-//! - P16：在线阶段与离线暂留阶段分别 `unregister`，回执完成后读取无登记、观察流给出移除，不等待窗口结束。
-//! - P17：已监听身份被维护清除后，以**同一** `sessionId` `register` 重建登记；登记存在，监听集合不含它。
-//! - P50：整套流程沿用扩展上报的同一外部事件形状（`{sessionId, kind, data}`），只经 `register` 建行。
-//!
-//! 来源拒绝那一条对端地址本机不可能真实拥有（回环与网卡地址都算本机来源），因此它与既有
-//! `session_write_boundary.rs` 用同一条受控对端地址接缝（`MockConnectInfo`，正是 `is_local_source` 读的那个
-//! 输入）；其余每条断言（接受、刷新、404、移除）都走真实 TCP。所有用例都注入记录型关机动作，**绝不**接触
-//! 任何系统关机路径。
+//! 有凭据的上报、离线恢复与登记撤销。会话事件经真实 TCP 写入，当前登记与关机状态经真实 SSE 读取。
+//! 受控时钟精确跨过 10 秒在线窗口和 30 秒离线保留窗口。拒绝的事件不刷新期限或改动监听集合。
+//! 局域网对端地址通过 `MockConnectInfo` 注入，验证有效凭据也不能跨越来源限制。
+//! 关机动作由记录型替身接收，不调用系统关机。
 
 #[path = "../common/mod.rs"]
 mod common;
@@ -118,39 +99,25 @@ impl ReportServer {
         self.server.addr()
     }
 
-    /// 经真 TCP 提交一条会话事件。
-    async fn post(&self, body: &str) -> HttpResponse {
-        post_json_over_tcp(self.addr(), EVENTS, body).await
+    async fn register(&self, session_id: &str) -> common::ChatCredentials {
+        common::ChatCredentials::register(self.addr(), session_id,
+            json!({"cwd":"C:/work/agent","sessionName":"agent","agentType":"omp","model":"demo"})).await
     }
 
-    /// 一条 `register`（扩展会上报的字段形状）。
-    async fn register(&self, session_id: &str) -> HttpResponse {
-        self.post(&register_envelope(session_id)).await
+    async fn heartbeat(&self, chat: &common::ChatCredentials) -> HttpResponse {
+        chat.event(self.addr(), "heartbeat", None).await
     }
 
-    /// 一条不带状态的 `heartbeat`。
-    async fn heartbeat(&self, session_id: &str) -> HttpResponse {
-        self.post(&heartbeat_envelope(session_id)).await
+    async fn state(&self, chat: &common::ChatCredentials, value: &str) -> HttpResponse {
+        chat.event(self.addr(), "state", Some(json!({"value":value}))).await
     }
 
-    /// 一条 `state`。
-    async fn state(&self, session_id: &str, value: &str) -> HttpResponse {
-        self.post(&state_envelope(session_id, value)).await
+    async fn unregister(&self, chat: &common::ChatCredentials) -> HttpResponse {
+        chat.event(self.addr(), "unregister", None).await
     }
 
-    /// 一条 `unregister`。
-    async fn unregister(&self, session_id: &str) -> HttpResponse {
-        self.post(&unregister_envelope(session_id)).await
-    }
-
-    /// 提交一次监听命令：明确的目标选中值。
-    async fn monitor(&self, session_id: &str, selected: bool) -> HttpResponse {
-        post_json_over_tcp(
-            self.addr(),
-            MONITOR,
-            &json!({ "sessionId": session_id, "selected": selected }).to_string(),
-        )
-        .await
+    async fn monitor(&self, chat: &common::ChatCredentials, selected: bool) -> HttpResponse {
+        post_json_over_tcp(self.addr(), MONITOR, &json!({"chatId":chat.chat_id,"selected":selected}).to_string()).await
     }
 
     /// 跑一遍维护：过期行翻为离线、超过两个窗口的行清除，随后重判监听集合。
@@ -165,7 +132,7 @@ impl ReportServer {
     ///
     /// 用 axum 自带的 `MockConnectInfo`（它只往请求里放 `ConnectInfo`），校验读到的来源与真 TCP 情形
     /// 是同一个东西。
-    async fn post_from_lan(&self, body: &str) -> (StatusCode, Value) {
+    async fn post_from_lan(&self, chat: &common::ChatCredentials, body: &str) -> (StatusCode, Value) {
         let app = self.app.clone().layer(MockConnectInfo(
             LAN_SOURCE.parse::<SocketAddr>().expect("受控来源地址"),
         ));
@@ -173,6 +140,8 @@ impl ReportServer {
             .method("POST")
             .uri(EVENTS)
             .header("content-type", "application/json")
+            .header("x-herdr-chat-id", chat.chat_id.as_str())
+            .header("authorization", format!("Bearer {}", chat.token))
             .body(Body::from(body.to_string()))
             .expect("构造请求");
         let response = app.oneshot(request).await.expect("请求应用");
@@ -240,7 +209,7 @@ impl Observer {
                 panic!("等待 {session_id} 的移除帧超时");
             };
             if frame.event.as_deref() == Some("remove")
-                && frame.json()["sessionId"] == json!(session_id)
+                && frame.json()["chatId"] == json!(session_id)
             {
                 return;
             }
@@ -291,7 +260,7 @@ fn shutdown_payload(frame: &SseFrame) -> Value {
 
 /// 关机状态里的权威监听集合（顺序稳定：升序）。
 fn monitored_ids(view: &Value) -> Vec<String> {
-    view["monitoredSessionIds"]
+    view["monitoredChatIds"]
         .as_array()
         .unwrap_or_else(|| panic!("监听集合必须可读：{view}"))
         .iter()
@@ -308,31 +277,6 @@ fn session_of(sessions: &[Value], session_id: &str) -> Value {
         .unwrap_or_else(|| panic!("会话列表里应有 {session_id}：{sessions:?}"))
 }
 
-/// 扩展上报的同一外部形状：`{sessionId, kind, data}`，`register` 的 `data` 只含扩展真正会上报的字段。
-fn register_envelope(session_id: &str) -> String {
-    json!({
-        "sessionId": session_id,
-        "kind": "register",
-        "data": { "cwd": "C:\\work\\agent", "sessionName": "agent", "model": "demo" },
-    })
-    .to_string()
-}
-
-/// 心跳：扩展不带状态时 `data` 为 `{}`。
-fn heartbeat_envelope(session_id: &str) -> String {
-    json!({ "sessionId": session_id, "kind": "heartbeat", "data": {} }).to_string()
-}
-
-/// 状态事件：扩展会多带一个 `reason` 字段，服务端按「未知字段忽略」处理。
-fn state_envelope(session_id: &str, value: &str) -> String {
-    json!({ "sessionId": session_id, "kind": "state", "data": { "value": value, "reason": "edge" } })
-        .to_string()
-}
-
-fn unregister_envelope(session_id: &str) -> String {
-    json!({ "sessionId": session_id, "kind": "unregister" }).to_string()
-}
-
 /// 断言一次成功回执（HTTP 200）。
 fn assert_accepted(response: &HttpResponse) {
     assert_eq!(response.status, 200, "响应体：{}", response.body);
@@ -346,25 +290,19 @@ fn assert_rejected(response: &HttpResponse, status: u16, code: &str) {
     assert_eq!(body["code"], code, "响应体：{}", response.body);
 }
 
-/// 验收 P12：`register`、`heartbeat`、`state` 三类被接受的写入**各自**重新开始同一条登记的有效期。
-///
-/// 期望值取自缺省策略的独立字面值：t=20 写入被接受后，t=30（年龄 10）在线、t=31（年龄 11）离线、
-/// t=60（年龄 40）维护后仍保留、t=61（年龄 41）维护后清除。
 async fn assert_kind_refreshes(kind: &str) {
     let session_id = format!("sess-{kind}");
     let server = ReportServer::start().await;
-    assert_accepted(&server.register(&session_id).await);
+    let chat = server.register(&session_id).await;
     let mut observer = server.observe().await;
-
-    // 写入前：只有这一条登记。
     assert_eq!(server.read_sessions().await.len(), 1);
 
-    // t=20：提交一条被接受的写入，重新开始有效期。
-    server.advance(Duration::from_secs(20));
+    // Heartbeat can renew a retained row; state and native updates require it online.
+    server.advance(Duration::from_secs(if kind == "heartbeat" { 20 } else { 9 }));
     let write = match kind {
-        "register" => server.register(&session_id).await,
-        "heartbeat" => server.heartbeat(&session_id).await,
-        "state" => server.state(&session_id, "working").await,
+        "heartbeat" => server.heartbeat(&chat).await,
+        "state" => server.state(&chat, "working").await,
+        "session" => chat.event(server.addr(), "session", Some(json!({"sessionId":session_id,"cwd":"C:/changed","agentType":"omp"}))).await,
         other => panic!("未知的 kind：{other}"),
     };
     assert_accepted(&write);
@@ -372,8 +310,8 @@ async fn assert_kind_refreshes(kind: &str) {
     let refreshed = server.read_sessions().await;
     assert_eq!(refreshed.len(), 1, "{kind} 刷新不得新起一行：{refreshed:?}");
     assert_eq!(
-        session_of(&refreshed, &session_id)["sessionId"],
-        json!(session_id)
+        session_of(&refreshed, &session_id)["chatId"],
+        json!(chat.chat_id)
     );
 
     // t=30：年龄恰好等于在线有效期，仍在线。
@@ -407,7 +345,7 @@ async fn assert_kind_refreshes(kind: &str) {
     server.advance(Duration::from_secs(1));
     server.maintain().await;
     observer
-        .session_removed_within(&session_id, Duration::from_secs(5))
+        .session_removed_within(&chat.chat_id, Duration::from_secs(5))
         .await;
     assert!(
         server.read_sessions().await.is_empty(),
@@ -418,7 +356,7 @@ async fn assert_kind_refreshes(kind: &str) {
 /// 验收 P12：三类事件分别重新开始同一身份登记的有效期（循环体见 [`assert_kind_refreshes`]）。
 #[tokio::test]
 async fn every_accepted_report_kind_restarts_the_same_registration() {
-    for kind in ["register", "heartbeat", "state"] {
+    for kind in ["heartbeat", "state", "session"] {
         assert_kind_refreshes(kind).await;
     }
 }
@@ -431,13 +369,13 @@ async fn every_accepted_report_kind_restarts_the_same_registration() {
 #[tokio::test]
 async fn a_rejected_report_never_extends_a_registration() {
     let server = ReportServer::start().await;
-    assert_accepted(&server.register("sess-rejected").await);
-    assert_accepted(&server.state("sess-rejected", "working").await);
-    assert_accepted(&server.monitor("sess-rejected", true).await);
+    let chat = server.register("sess-rejected").await;
+    assert_accepted(&server.state(&chat, "working").await);
+    assert_accepted(&server.monitor(&chat, true).await);
     let mut observer = server.observe().await;
     assert_eq!(
         server.monitored_set().await,
-        vec!["sess-rejected".to_string()],
+        vec![chat.chat_id.clone()],
         "监听集合在拒绝之前应含该会话"
     );
 
@@ -454,13 +392,18 @@ async fn a_rejected_report_never_extends_a_registration() {
 
     // 非法输入（状态值不在三态里）经真实 TCP 被拒。
     let illegal = server
-        .post(&state_envelope("sess-rejected", "bogus-state"))
+        .state(&chat, "bogus-state")
         .await;
     assert_rejected(&illegal, 400, "invalid-event");
+    let offline = server.state(&chat, "idle").await;
+    assert_rejected(&offline, 409, "chat-offline");
+    let mut wrong = chat.clone();
+    wrong.token.push('x');
+    assert_rejected(&server.heartbeat(&wrong).await, 401, "invalid-chat-credentials");
 
     // 同一时刻：来源不被接受的写入（局域网对端地址）被拒。
     let (status, body) = server
-        .post_from_lan(&heartbeat_envelope("sess-rejected"))
+        .post_from_lan(&chat, &json!({"chatId":chat.chat_id,"kind":"heartbeat"}).to_string())
         .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "拒绝响应：{body}");
     assert_eq!(body["code"], json!("forbidden"));
@@ -471,7 +414,7 @@ async fn a_rejected_report_never_extends_a_registration() {
     assert_eq!(after, before, "被拒的写入不得改动登记视图");
     assert_eq!(
         server.monitored_set().await,
-        vec!["sess-rejected".to_string()],
+        vec![chat.chat_id.clone()],
         "被拒的写入不得改动监听集合"
     );
     assert_eq!(server.double.calls(), 0, "被拒的写入不得触发关机调用");
@@ -495,7 +438,7 @@ async fn a_rejected_report_never_extends_a_registration() {
     server.advance(Duration::from_secs(1)); // t=41
     server.maintain().await;
     observer
-        .session_removed_within("sess-rejected", Duration::from_secs(5))
+        .session_removed_within(&chat.chat_id, Duration::from_secs(5))
         .await;
     assert!(
         server.read_sessions().await.is_empty(),
@@ -504,21 +447,15 @@ async fn a_rejected_report_never_extends_a_registration() {
     assert_eq!(server.double.calls(), 0, "全程没有形成安排");
 }
 
-/// 验收 P14：清理阈值已过但登记实际尚未删除时，先被接受的普通上报仍能刷新该登记。
-///
-/// t=41（年龄 41 > 40）先提交 `heartbeat`：**不能**按绝对年龄造一个硬期限来拒绝它。随后维护这一遍必须
-/// 保留登记并按新起点重新计时，而不是拿旧截止时间把它删掉；新窗口同样按独立字面值验证（刷新后
-/// 年龄 40 仍保留、年龄 41 才清除）。
 #[tokio::test]
-async fn a_late_report_before_cleanup_refreshes_and_the_scan_keeps_it() {
+async fn a_heartbeat_at_the_retention_boundary_refreshes_and_the_scan_keeps_it() {
     let server = ReportServer::start().await;
-    assert_accepted(&server.register("sess-late").await);
-    assert_accepted(&server.state("sess-late", "working").await);
+    let chat = server.register("sess-late").await;
+    assert_accepted(&server.state(&chat, "working").await);
     let mut observer = server.observe().await;
 
-    // t=41：超过两个窗口之和，但维护还没有执行过——登记仍然存在。
-    server.advance(Duration::from_secs(41));
-    let late = server.heartbeat("sess-late").await;
+    server.advance(Duration::from_secs(40));
+    let late = server.heartbeat(&chat).await;
     assert_accepted(&late);
 
     // 迟到的普通上报刷新了这条登记：读取为在线。
@@ -546,7 +483,7 @@ async fn a_late_report_before_cleanup_refreshes_and_the_scan_keeps_it() {
     server.maintain().await;
     assert_eq!(server.read_sessions().await.len(), 1);
 
-    // 重新计时：从 t=41 的这次上报起算，年龄 40（t=81）仍保留，年龄 41（t=82）才清除。
+    // 从刷新时刻重新计时，年龄 40 秒仍保留，超过一秒才清除。
     server.advance(Duration::from_secs(40));
     server.maintain().await;
     let at_expiry = server.read_sessions().await;
@@ -558,7 +495,7 @@ async fn a_late_report_before_cleanup_refreshes_and_the_scan_keeps_it() {
     server.advance(Duration::from_secs(1));
     server.maintain().await;
     observer
-        .session_removed_within("sess-late", Duration::from_secs(5))
+        .session_removed_within(&chat.chat_id, Duration::from_secs(5))
         .await;
     assert!(
         server.read_sessions().await.is_empty(),
@@ -567,21 +504,13 @@ async fn a_late_report_before_cleanup_refreshes_and_the_scan_keeps_it() {
     assert_eq!(server.double.calls(), 0);
 }
 
-/// 验收 P14（真并发交错）：一遍维护与一条迟到上报同时发生，两种次序都必须自洽。
-///
-/// **两种次序各自的确定证据**是相邻的两个用例——上一条（先接受刷新，再维护）与 P15（维护先删除，再上报）。
-/// 本用例补的是真并发下必须成立的不变量：维护先拿到决定权 → 登记被删除，随后那条上报得到 `404`；
-/// 上报先被接受 → 登记必须还在且重新在线，维护不得再用它开始前读到的过期判断把它删掉。
-/// 「先据旧数据决定要删、再去删除」的实现会在第二种次序下产生「上报被接受（200）而登记却不见了」，
-/// 因此这条不变量正是这类陈旧清理判断的检出条件。
+/// 同时提交有效心跳和维护。保留边界的心跳必须成功，超过边界的凭据必须失效，无论处理次序。
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_report_racing_the_scan_never_loses_an_accepted_refresh() {
-    for _ in 0..20 {
+    for age in [40, 41].into_iter().cycle().take(20) {
         let server = ReportServer::start().await;
-        assert_accepted(&server.register("sess-race").await);
-
-        // t=41：维护尚未执行，登记已超过两个窗口之和。
-        server.advance(Duration::from_secs(41));
+        let chat = server.register("sess-race").await;
+        server.advance(Duration::from_secs(age));
 
         // 同一瞬间：生产同一对维护调用，与一条迟到的普通上报。
         let scan = {
@@ -592,12 +521,12 @@ async fn a_report_racing_the_scan_never_loses_an_accepted_refresh() {
                 shutdown.sessions_changed().await;
             })
         };
-        let report = server.heartbeat("sess-race");
-        let (scanned, report) = tokio::join!(scan, report);
+        let (scanned, report) = tokio::join!(scan, server.heartbeat(&chat));
         scanned.expect("维护任务不应 panic");
 
         let sessions = server.read_sessions().await;
-        if report.status == 200 {
+        if age == 40 {
+            assert_accepted(&report);
             assert_eq!(
                 sessions.len(),
                 1,
@@ -610,7 +539,7 @@ async fn a_report_racing_the_scan_never_loses_an_accepted_refresh() {
                 "被接受的迟到上报必须重新在线：{sessions:?}"
             );
         } else {
-            assert_rejected(&report, 404, "unknown-session");
+            assert_rejected(&report, 401, "invalid-chat-credentials");
             assert!(
                 sessions.is_empty(),
                 "维护先删除时不得留下登记：{sessions:?}"
@@ -619,46 +548,25 @@ async fn a_report_racing_the_scan_never_loses_an_accepted_refresh() {
     }
 }
 
-/// 验收 P15：登记被维护实际删除后，`heartbeat` 与 `state` 都返回精确 `404 unknown-session`，随后读取仍
-/// 不存在登记；从未登记身份保持同一拒绝规则，不按普通上报隐式建行。
+/// 过期前后均拒绝失效凭据；未知 Chat 按同一规则拒绝，不建行。
 #[tokio::test]
 async fn a_report_after_deletion_is_rejected_and_never_rebuilds() {
     let server = ReportServer::start().await;
-    assert_accepted(&server.register("sess-gone").await);
-    assert_accepted(&server.state("sess-gone", "working").await);
+    let chat = server.register("sess-gone").await;
+    assert_accepted(&server.state(&chat, "working").await);
+    server.advance(Duration::from_secs(41));
+    assert_rejected(&server.heartbeat(&chat).await, 401, "invalid-chat-credentials");
     let mut observer = server.observe().await;
 
-    // 维护先完成删除。
-    server.advance(Duration::from_secs(41));
     server.maintain().await;
-    observer
-        .session_removed_within("sess-gone", Duration::from_secs(5))
-        .await;
-    assert!(server.read_sessions().await.is_empty(), "维护已删除登记");
+    observer.session_removed_within(&chat.chat_id, Duration::from_secs(5)).await;
+    assert!(server.read_sessions().await.is_empty());
 
-    // 删除之后：两类普通上报都被精确拒绝，且不隐式建行。
-    assert_rejected(&server.heartbeat("sess-gone").await, 404, "unknown-session");
-    assert_rejected(
-        &server.state("sess-gone", "working").await,
-        404,
-        "unknown-session",
-    );
-    assert!(
-        server.read_sessions().await.is_empty(),
-        "被拒的普通上报不得重建登记"
-    );
-
-    // 从未登记的身份：同一拒绝规则。
-    assert_rejected(
-        &server.heartbeat("sess-never").await,
-        404,
-        "unknown-session",
-    );
-    assert_rejected(
-        &server.state("sess-never", "idle").await,
-        404,
-        "unknown-session",
-    );
+    let unknown = common::ChatCredentials { chat_id: "never-registered".into(), token: chat.token.clone() };
+    for credentials in [&chat, &unknown] {
+        assert_rejected(&server.heartbeat(credentials).await, 401, "invalid-chat-credentials");
+        assert_rejected(&server.state(credentials, "working").await, 401, "invalid-chat-credentials");
+    }
     assert!(server.read_sessions().await.is_empty());
 }
 
@@ -672,15 +580,15 @@ async fn unregister_removes_immediately_online_and_while_retained() {
     let mut observer = server.observe().await;
 
     // 在线阶段：注册后立刻注销。
-    assert_accepted(&server.register("sess-online").await);
-    let receipt = server.unregister("sess-online").await;
+    let online = server.register("sess-online").await;
+    let receipt = server.unregister(&online).await;
     assert_accepted(&receipt);
     assert_eq!(
         serde_json::from_str::<Value>(&receipt.body).expect("回执是 JSON")["outcome"],
         json!("accepted")
     );
     observer
-        .session_removed_within("sess-online", Duration::from_secs(5))
+        .session_removed_within(&online.chat_id, Duration::from_secs(5))
         .await;
     assert!(
         server.read_sessions().await.is_empty(),
@@ -688,7 +596,7 @@ async fn unregister_removes_immediately_online_and_while_retained() {
     );
 
     // 离线暂留阶段：先让它过期（维护发布离线），再注销。
-    assert_accepted(&server.register("sess-retained").await);
+    let offline = server.register("sess-retained").await;
     server.advance(Duration::from_secs(11));
     server.maintain().await;
     observer
@@ -701,9 +609,9 @@ async fn unregister_removes_immediately_online_and_while_retained() {
         "此时是离线暂留：{retained:?}"
     );
 
-    assert_accepted(&server.unregister("sess-retained").await);
+    assert_accepted(&server.unregister(&offline).await);
     observer
-        .session_removed_within("sess-retained", Duration::from_secs(5))
+        .session_removed_within(&offline.chat_id, Duration::from_secs(5))
         .await;
     assert!(
         server.read_sessions().await.is_empty(),
@@ -712,17 +620,16 @@ async fn unregister_removes_immediately_online_and_while_retained() {
     assert_eq!(server.double.calls(), 0);
 }
 
-/// 验收 P17：已监听身份被维护清除后，以**同一** `sessionId` 重新 `register` 能重建登记，但监听集合
-/// 不含该身份——清除就移出，重建不复活旧监听，也不需要更换身份。
+/// 使用同一原生会话重新手动接入不会恢复旧 Chat 的监听资格。
 #[tokio::test]
-async fn re_registering_a_cleared_monitored_identity_restores_only_the_registration() {
+async fn reconnecting_the_same_native_session_does_not_restore_old_monitoring() {
     let server = ReportServer::start().await;
-    assert_accepted(&server.register("sess-mon").await);
-    assert_accepted(&server.state("sess-mon", "working").await);
-    assert_accepted(&server.monitor("sess-mon", true).await);
+    let first = server.register("sess-mon").await;
+    assert_accepted(&server.state(&first, "working").await);
+    assert_accepted(&server.monitor(&first, true).await);
     assert_eq!(
         server.monitored_set().await,
-        vec!["sess-mon".to_string()],
+        vec![first.chat_id.clone()],
         "清除之前它是被监听成员"
     );
 
@@ -736,12 +643,13 @@ async fn re_registering_a_cleared_monitored_identity_restores_only_the_registrat
     );
     assert_eq!(server.double.calls(), 0);
 
-    // 同一 sessionId 重新注册：登记重建（在线），监听集合仍然不含它。
-    assert_accepted(&server.register("sess-mon").await);
+    let second = server.register("sess-mon").await;
+    assert_ne!(first.chat_id, second.chat_id);
+    assert!(first.token != second.token, "manual reconnect must issue a new token");
     let rebuilt = server.read_sessions().await;
     assert_eq!(rebuilt.len(), 1, "register 重建登记：{rebuilt:?}");
     let row = session_of(&rebuilt, "sess-mon");
-    assert_eq!(row["sessionId"], json!("sess-mon"), "用的是同一身份");
+    assert_eq!(row["chatId"], second.chat_id);
     assert_eq!(row["online"], json!(true), "重建的登记在线：{row}");
     assert!(
         server.monitored_set().await.is_empty(),
@@ -749,21 +657,18 @@ async fn re_registering_a_cleared_monitored_identity_restores_only_the_registrat
     );
 
     // 之后的状态变化也不把它加回监听集合（没有隐式重建监听意图的路径）。
-    assert_accepted(&server.state("sess-mon", "working").await);
+    assert_rejected(&server.unregister(&first).await, 401, "invalid-chat-credentials");
+    assert_accepted(&server.state(&second, "working").await);
     assert!(server.monitored_set().await.is_empty());
     assert_eq!(server.double.calls(), 0);
 }
 
-/// 验收 P50：整套「暂留刷新 → 未知登记拒绝 → 重新 register」沿用**同一**外部事件形状。
-///
-/// 请求体就是扩展上报的 `{sessionId, kind, data}`（`state` 还多带扩展会发的 `reason` 字段）；
-/// 建行的唯一入口是 `register`，服务端不代扩展重试、不为普通上报自动建行。
+/// 保留期内用原 token 恢复；清除后拒绝旧凭据，下一次手动接入签发独立 Chat 和 token。
 #[tokio::test]
 async fn the_extension_event_shape_refreshes_rejects_and_reregisters() {
     let server = ReportServer::start().await;
 
-    // 同一形状的 register 建立登记。
-    assert_accepted(&server.register("ext-1").await);
+    let first = server.register("ext-1").await;
 
     // 暂留刷新：进入离线后，同一形状的 heartbeat 仍刷新并恢复在线。
     server.advance(Duration::from_secs(11));
@@ -773,29 +678,27 @@ async fn the_extension_event_shape_refreshes_rejects_and_reregisters() {
         json!(false),
         "超过在线有效期后是离线暂留"
     );
-    assert_accepted(&server.heartbeat("ext-1").await);
+    assert_accepted(&server.heartbeat(&first).await);
     let refreshed = server.read_sessions().await;
     let row = session_of(&refreshed, "ext-1");
     assert_eq!(row["online"], json!(true), "暂留期内的上报刷新登记：{row}");
 
-    // 维护清除之后，同一形状的 heartbeat 与 state 都是精确 404，且不自动建行。
     server.advance(Duration::from_secs(41));
     server.maintain().await;
     assert!(server.read_sessions().await.is_empty(), "维护已清除登记");
-    assert_rejected(&server.heartbeat("ext-1").await, 404, "unknown-session");
-    assert_rejected(&server.state("ext-1", "idle").await, 404, "unknown-session");
+    assert_rejected(&server.heartbeat(&first).await, 401, "invalid-chat-credentials");
+    assert_rejected(&server.state(&first, "idle").await, 401, "invalid-chat-credentials");
     assert!(
         server.read_sessions().await.is_empty(),
         "普通上报不得隐式建行（服务端不代扩展重试）"
     );
 
-    // 同一形状的 register 重新建立登记。
-    assert_accepted(&server.register("ext-1").await);
+    let second = server.register("ext-1").await;
+    assert_ne!(first.chat_id, second.chat_id);
+    assert!(first.token != second.token, "manual reconnect must issue a new token");
     let reregistered = server.read_sessions().await;
-    assert_eq!(
-        reregistered.len(),
-        1,
-        "重新 register 建立登记：{reregistered:?}"
-    );
-    assert_eq!(session_of(&reregistered, "ext-1")["online"], json!(true));
+    assert_eq!(reregistered.len(), 1);
+    let view = session_of(&reregistered, "ext-1");
+    assert_eq!(view["chatId"], second.chat_id);
+    assert_eq!(view["online"], true);
 }

@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
-import { startServer, type E2EServer } from '../../support/support'
+import { postChatAgent, registerChat, retireChat, startServer, type E2EServer } from '../../support/support'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
@@ -15,7 +15,7 @@ async function post(endpoint: string, body: unknown) {
 }
 
 for (const [agent, width] of [['pi', 1280], ['omp', 390]] as const) {
-  test(`Retro prefills ${agent} history and submits edited input at ${width}px`, async ({ page }, info) => {
+  test(`Retro selects one ${agent} record and creates a new Chat at ${width}px`, async ({ page }, info) => {
     await page.setViewportSize({ width, height: 900 })
     server = await startServer({ herdr: {} })
     const root = path.dirname(server.configPath)
@@ -29,35 +29,77 @@ for (const [agent, width] of [['pi', 1280], ['omp', 390]] as const) {
     await server.restart()
     const zones = await post('/api/zones', { id: 'test/history', path: root })
     const cwd = zones.zones[0].path as string
-    const id = `historical-${agent}`
-    await post('/api/sessions/events', { sessionId: id, kind: 'register', data: { agentType: agent, cwd, sessionName: `History ${agent}` } })
+    const id = `original-${agent}`
+    const fork = `edited-${agent}`
+    const sourceFile = path.join(root, `${id}.jsonl`)
+    const forkFile = path.join(root, `${fork}.jsonl`)
+    const header = (sessionId: string) => `${JSON.stringify({ type: 'session', version: 3, id: sessionId, cwd })}\n`
+    fs.writeFileSync(sourceFile, header(id))
+    fs.writeFileSync(forkFile, header(fork))
+    const connection = await registerChat(server, id, { agentType: agent, cwd, sessionName: 'Original conversation', sessionFile: sourceFile })
+    const transition = await postChatAgent(server, '/api/sessions/events', connection, {
+      kind: 'session', data: { sessionId: fork, agentType: agent, cwd, sessionName: 'Edited conversation', sessionFile: forkFile },
+    })
+    expect(transition.ok, await transition.clone().text()).toBe(true)
     const definitions = (await server.getTasks()).tasks
-    const expected = `agent 类型：${agent}\nsession ID：${id}\n历史 cwd：${cwd}\nsession 根目录：${path.join(agent === 'pi' ? piRoot : ompRoot, 'sessions')}`
     await page.goto(server.baseURL)
     await page.getByRole('button', { name: '查看历史会话' }).click()
-    await expect(page.getByRole('button', { name: 'Retro', exact: true })).toBeVisible()
+    const records = page.getByRole('list', { name: '原生会话记录' })
+    await expect(records.getByRole('listitem')).toHaveCount(2)
+    const selected = records.getByRole('listitem').filter({ hasText: 'Original conversation' })
+    await expect(selected.getByRole('button', { name: 'Resume' })).toBeDisabled()
+    const retro = selected.getByRole('button', { name: 'Retro', exact: true })
+    await expect(retro).toBeEnabled()
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
     await page.screenshot({ path: info.outputPath(`retro-history-${agent}.png`), fullPage: true })
-    await page.getByRole('row').filter({ hasText: `History ${agent}` }).getByRole('button', { name: 'Retro', exact: true }).click()
+    await retro.click()
     const dialog = page.getByTestId('chat-creation-dialog')
     await expect(dialog).toBeVisible()
     await expect(dialog.getByTestId('task')).toHaveValue('task-retro')
     await expect(dialog.getByTestId('chat-zone')).toHaveValue('test/history')
-    await expect(dialog.getByTestId('chat-input')).toHaveValue(expected)
+    const source = dialog.getByLabel('复盘记录')
+    await expect(source.getByText(id, { exact: true })).toBeVisible()
+    await expect(source.getByText(path.join(agent === 'pi' ? piRoot : ompRoot, 'sessions'), { exact: true })).toBeVisible()
+    await expect(source).not.toContainText(fork)
     expect(server.herdrTabs()).toEqual([])
-    await dialog.getByTestId('chat-input').fill(`${expected}\n仅分析失败原因。`)
+    await dialog.getByTestId('chat-input').fill('仅分析失败原因。')
     await dialog.getByTestId('chat-create-close').click()
     expect(server.herdrTabs()).toEqual([])
-    await page.getByRole('row').filter({ hasText: `History ${agent}` }).getByRole('button', { name: 'Retro', exact: true }).click()
-    await expect(dialog.getByTestId('chat-input')).toHaveValue(expected)
-    await dialog.getByTestId('chat-input').fill(`${expected}\n用户确认的要求`)
+    await retro.click()
+    await expect(dialog.getByTestId('chat-input')).toHaveValue('')
+    await dialog.getByTestId('chat-input').fill('用户确认的要求')
     await dialog.locator('#chat-workspace-target').selectOption('default')
     await expect(dialog.getByTestId('chat-create-submit')).toBeEnabled()
     await page.screenshot({ path: info.outputPath(`retro-${agent}.png`), fullPage: true })
+    const creation = page.waitForResponse(r => r.url().endsWith('/api/chats') && r.request().method() === 'POST')
     await dialog.getByTestId('chat-create-submit').click()
+    const accepted = await creation
+    expect(accepted.request().postDataJSON().retro).toEqual({ chatId: connection.chatId, sessionId: id, agentType: agent })
     await expect(dialog.getByTestId('chat-create-success')).toHaveText('创建成功，初始指示已提交', { timeout: 15_000 })
-    expect(server.herdrCalls().filter(call => call.kind === 'agent_prompt').map(call => call.text)).toEqual([`${expected}\n用户确认的要求`])
+    const prompts = server.herdrCalls().filter(call => call.kind === 'agent_prompt').map(call => call.text)
+    expect(prompts).toEqual([expect.stringContaining('用户确认的要求')])
+    expect(prompts[0]).toContain(id)
+    expect(prompts[0]).not.toContain(fork)
+    const history = await (await fetch(`${server.baseURL}/api/chats/history`)).json()
+    expect(history.sessions).toHaveLength(2)
+    expect(history.sessions.filter((chat: { chatId: string }) => chat.chatId === connection.chatId)).toHaveLength(1)
     expect(server.herdrTabs()).toHaveLength(1)
     expect((await server.getTasks()).tasks).toEqual(definitions)
+
+    await dialog.getByTestId('chat-create-close').click()
+    await retireChat(server, connection)
+    server.setHerdrBehavior({ native_session: { source: `herdr:${agent}`, agent, kind: 'path', value: forkFile } })
+    const resume = records.getByRole('listitem').filter({ hasText: 'Edited conversation' })
+    const resumed = page.waitForResponse(r => r.url().endsWith('/api/chats/resume') && r.request().method() === 'POST')
+    await resume.getByRole('button', { name: 'Resume' }).click()
+    const restored = await resumed
+    expect(restored.request().postDataJSON()).toEqual({ chatId: connection.chatId, sessionId: fork, agentType: agent })
+    expect((await restored.json()).outcome).toBe('restored')
+    await expect(resume.getByRole('status')).toContainText('已确认恢复同一')
+    const starts = server.herdrCalls().filter(call => call.kind === 'agent_start')
+    expect(starts.at(-1)?.args).toEqual(expect.arrayContaining([agent === 'pi' ? '--session' : '--resume', forkFile]))
+    expect(server.herdrTabs()).toHaveLength(2)
+    await page.screenshot({ path: info.outputPath(`resume-selected-${agent}.png`), fullPage: true })
   })
 }
 
@@ -74,7 +116,8 @@ test('Retro leaves missing Task and missing or ambiguous zone unselected', async
   await expect(dialog.getByText('默认 Task「task-retro」不存在，请选择。')).toBeVisible()
   await expect(dialog.getByTestId('task')).toHaveValue('')
   await expect(dialog.getByTestId('chat-zone')).toHaveValue('')
-  await expect(dialog.getByTestId('chat-input')).toHaveValue(/session 根目录：未配置，请补充/)
+  await expect(dialog.getByText('missing-defaults', { exact: true })).toBeVisible()
+  await expect(dialog.getByTestId('chat-input')).toHaveValue('')
   await expect(dialog.getByTestId('chat-create-submit')).toBeDisabled()
   await dialog.getByTestId('chat-create-close').click()
   await post('/api/zones', { id: 'test/one', path: root })

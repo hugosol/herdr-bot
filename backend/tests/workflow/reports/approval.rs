@@ -8,19 +8,19 @@ async fn approval_save_failure_preserves_original_error_and_cannot_authorize_com
     let s = dispatched(true, json!([])).await;
     submit_report(&s, "approval-node", "Ready but not yet approved", true).await;
     let before = status(&s).await;
-    let context = command(&s, "/api/workflow/node/context", json!({"sessionId":"approval-node"}), 200).await;
+    let context = agent(&s, "approval-node", "/api/workflow/node/context", json!({}), 200).await;
     let path = s.config.scheduler.run_directory.join(before["snapshot"]["id"].as_str().unwrap()).join("run.json");
     // Permit reads/writes, but deny FILE_SHARE_DELETE so atomic publication fails.
     let held = fs::OpenOptions::new().read(true).share_mode(3).open(&path).unwrap();
     let calls = s.herdr.calls();
-    let failed = command(&s, "/api/workflow/node/approve", json!({"sessionId":"approval-node","executionId":context["executionId"],"source":"auto"}), 500).await;
+    let failed = agent(&s, "approval-node", "/api/workflow/node/approve", json!({"executionId":context["executionId"],"source":"auto"}), 500).await;
     assert_eq!(failed["code"], "approval-save-failed");
     // Windows replacement reports ERROR_ACCESS_DENIED for this deny-delete handle.
     assert!(failed["message"].as_str().unwrap().contains("os error 5"), "retain underlying replacement error: {failed}");
     assert_ne!(failed["approved"], true);
     assert_eq!(status(&s).await["snapshot"], before["snapshot"]);
-    assert_eq!(command(&s, "/api/workflow/node/context", json!({"sessionId":"approval-node"}), 200).await["approved"], false);
-    let denied = command(&s, "/api/workflow/manager/complete", json!({"sessionId":"approval-manager","nodeId":"A","reason":"Failed approval is not authority"}), 409).await;
+    assert_eq!(agent(&s, "approval-node", "/api/workflow/node/context", json!({}), 200).await["approved"], false);
+    let denied = agent(&s, "approval-manager", "/api/workflow/manager/complete", json!({"nodeId":"A","reason":"Failed approval is not authority"}), 409).await;
     assert_eq!(denied["code"], "node-not-approved");
     assert_eq!(denied["reports"], before["reports"]);
     assert_eq!(s.herdr.calls(), calls);
@@ -35,17 +35,17 @@ use super::*;
 async fn repeated_and_concurrent_approval_has_one_fact_and_no_business_effects() {
     let s = dispatched(true, json!([])).await;
     let before = status(&s).await;
-    let context = command(&s, "/api/workflow/node/context", json!({"sessionId":"approval-node"}), 200).await;
-    let body = json!({"sessionId":"approval-node","executionId":context["executionId"],"source":"auto"});
+    let context = agent(&s, "approval-node", "/api/workflow/node/context", json!({}), 200).await;
+    let body = json!({"executionId":context["executionId"],"source":"auto"});
     let calls = s.herdr.calls();
-    let (first, second) = tokio::join!(command(&s, "/api/workflow/node/approve", body.clone(), 200), command(&s, "/api/workflow/node/approve", body.clone(), 200));
+    let (first, second) = tokio::join!(agent(&s, "approval-node", "/api/workflow/node/approve", body.clone(), 200), agent(&s, "approval-node", "/api/workflow/node/approve", body.clone(), 200));
     assert_ne!(first["changed"], second["changed"]);
     for response in [&first, &second] {
         assert_eq!(response["approved"], true);
         assert_eq!(response["executionId"], context["executionId"]);
         assert_eq!(response["approvalSource"], "auto");
     }
-    let repeated = command(&s, "/api/workflow/node/approve", body, 200).await;
+    let repeated = agent(&s, "approval-node", "/api/workflow/node/approve", body, 200).await;
     assert_eq!(repeated["changed"], false);
     let after = status(&s).await;
     let mut expected = before["snapshot"].clone();
@@ -65,24 +65,24 @@ async fn material_changes_and_later_reports_keep_approval_without_bypassing_late
     let s = dispatched(true, json!([{"id":"delivery"}])).await;
     let material = s.data.path().join("node-zone/delivery.txt");
     fs::write(&material, "Original accepted work\n").unwrap();
-    let report = json!({"sessionId":"approval-node","body":"Original ready work","canComplete":true,"outputs":[{"id":"delivery","path":material}]});
-    command(&s, "/api/workflow/node/report", report, 200).await;
+    let report = json!({"body":"Original ready work","canComplete":true,"outputs":[{"id":"delivery","path":material}]});
+    agent(&s, "approval-node", "/api/workflow/node/report", report, 200).await;
     approve(&s, "approval-node", "auto").await;
     let approved = status(&s).await;
     fs::write(&material, "Revised work; known remaining issue\n").unwrap();
-    command(&s, "/api/workflow/node/report", json!({"sessionId":"approval-node","body":"Revised material is not ready yet","canComplete":false,"outputs":[{"id":"delivery","path":material}]}), 200).await;
+    agent(&s, "approval-node", "/api/workflow/node/report", json!({"body":"Revised material is not ready yet","canComplete":false,"outputs":[{"id":"delivery","path":material}]}), 200).await;
     let calls = s.herdr.calls();
     let revised = status(&s).await;
     assert_eq!(revised["snapshot"]["nodes"]["A"]["execution"], approved["snapshot"]["nodes"]["A"]["execution"]);
     assert_eq!(revised["reports"].as_array().unwrap().len(), 2);
-    let body = json!({"sessionId":"approval-manager","nodeId":"A","reason":"Evaluate current material"});
-    let denied = command(&s, "/api/workflow/manager/complete", body.clone(), 409).await;
+    let body = json!({"nodeId":"A","reason":"Evaluate current material"});
+    let denied = agent(&s, "approval-manager", "/api/workflow/manager/complete", body.clone(), 409).await;
     assert_eq!(denied["code"], "report-not-completable");
     assert_eq!(denied["snapshot"], revised["snapshot"]);
     assert_eq!(fs::read_to_string(&material).unwrap(), "Revised work; known remaining issue\n");
     assert_eq!(s.herdr.calls(), calls);
     submit_report(&s, "approval-node", "Revised work now ready, limitations documented", true).await;
-    let completed = command(&s, "/api/workflow/manager/complete", body, 200).await;
+    let completed = agent(&s, "approval-manager", "/api/workflow/manager/complete", body, 200).await;
     assert_eq!(completed["snapshot"]["nodes"]["A"]["status"], "completed");
     assert_eq!(completed["snapshot"]["nodes"]["A"]["execution"]["approved"], true);
     assert_eq!(completed["snapshot"]["nodes"]["C"]["status"], "pending");
@@ -120,40 +120,48 @@ async fn approval_only_changes_the_callers_current_execution() {
     s.start("other-manager").await;
     s.herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"other-run-node"},"native_cwd":s.data.path().join("node-zone")}));
     let other_run = s.dispatch("other-manager", &["A"]).await;
-    command(&s, "/api/workflow/manager/fail", json!({"sessionId":"approval-manager","nodeId":"A","reason":"Independent retry required"}), 200).await;
+    agent(&s, "approval-manager", "/api/workflow/manager/fail", json!({"nodeId":"A","reason":"Independent retry required"}), 200).await;
     s.herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"current-node"},"native_cwd":s.data.path().join("node-zone")}));
-    let retry = command(&s, "/api/workflow/manager/retry", json!({"sessionId":"approval-manager","nodeId":"A","confirmed":true,"reason":"Original effects checked"}), 200).await;
+    let retry = agent(&s, "approval-manager", "/api/workflow/manager/retry", json!({"nodeId":"A","confirmed":true,"reason":"Original effects checked"}), 200).await;
     let current = &retry["snapshot"]["nodes"]["A"]["execution"];
     let calls = s.herdr.calls();
-    for session in ["independent-chat", "approval-manager", "other-manager", "unknown", ""] {
-        command(&s, "/api/workflow/node/context", json!({"sessionId":session}), 403).await;
-        command(&s, "/api/workflow/node/approve", json!({"sessionId":session,"executionId":current["id"],"source":"auto"}), 403).await;
+    let addr = s.server.addr();
+    let unassociated = ChatCredentials::register(addr, "approval-unassociated", json!({"cwd":s.data.path(),"agentType":"omp"})).await;
+    let context_route = "/api/workflow/node/context";
+    let approve_route = "/api/workflow/node/approve";
+    for chat in [s.chat("independent-chat"), s.chat("approval-manager"), s.chat("other-manager"), unassociated] {
+        for (route, body) in [(context_route, json!({})), (approve_route, json!({"executionId":current["id"],"source":"auto"}))] {
+            let refused = agent_post(addr, &chat, route, body).await;
+            assert_eq!(refused.status, 403, "{}", refused.body);
+        }
     }
-    // Keep the old mixed policy scenario's still-valid strict request checks.
-    for input in [json!({}), json!({"sessionId":null}), json!({"sessionId":"current-node","runId":retry["snapshot"]["id"]}), json!(["current-node"])] {
-        command(&s, "/api/workflow/node/context", input, 400).await;
+    let node = s.chat("current-node");
+    for (input, expected) in [(json!({"chatId":"unknown"}),401), (json!({"chatId":""}),401), (json!({}),400), (json!({"chatId":null}),400), (json!({"chatId":node.chat_id,"runId":retry["snapshot"]["id"]}),400), (json!([node.chat_id]),400)] {
+        let refused = node.request(addr, "POST", context_route, Some(&input.to_string())).await;
+        assert_eq!(refused.status, expected, "{}", refused.body);
     }
-    for (route, body) in [("/api/workflow/node/context?sessionId=current-node", r#"{"sessionId":"current-node"}"#), ("/api/workflow/node/context", "{")] {
-        let refused = post_json_over_tcp(s.server.addr(), route, body).await;
+    let valid_body = json!({"chatId":node.chat_id}).to_string();
+    for (route, body) in [("/api/workflow/node/context?chatId=forbidden", valid_body.as_str()), (context_route, "{")] {
+        let refused = node.request(addr, "POST", route, Some(body)).await;
         assert_eq!(refused.status, 400, "{}", refused.body);
     }
     for (session, target) in [("other-node", current["id"].clone()), ("other-run-node", current["id"].clone()), ("current-node", other["id"].clone()), ("current-node", other_run["snapshot"]["nodes"]["A"]["execution"]["id"].clone()), ("approval-node", current["id"].clone())] {
-        let denied = command(&s, "/api/workflow/node/approve", json!({"sessionId":session,"executionId":target,"source":"auto"}), 400).await;
+        let denied = agent(&s, session, "/api/workflow/node/approve", json!({"executionId":target,"source":"auto"}), 400).await;
         assert_eq!(denied["code"], "approval-execution-mismatch");
     }
-    let stale = command(&s, "/api/workflow/node/approve", json!({"sessionId":"approval-node","executionId":original["id"],"source":"auto"}), 400).await;
+    let stale = agent(&s, "approval-node", "/api/workflow/node/approve", json!({"executionId":original["id"],"source":"auto"}), 400).await;
     assert_eq!(stale["code"], "approval-execution-stale");
-    let wrong_source = command(&s, "/api/workflow/node/approve", json!({"sessionId":"current-node","executionId":current["id"],"source":"manual"}), 400).await;
+    let wrong_source = agent(&s, "current-node", "/api/workflow/node/approve", json!({"executionId":current["id"],"source":"manual"}), 400).await;
     assert_eq!(wrong_source["code"], "approval-source-mismatch");
     assert_eq!(status(&s).await["snapshot"], retry["snapshot"]);
-    assert_eq!(command(&s, "/api/workflow/manager/status", json!({"sessionId":"other-manager"}), 200).await["snapshot"], other_run["snapshot"]);
+    assert_eq!(agent(&s, "other-manager", "/api/workflow/manager/status", json!({}), 200).await["snapshot"], other_run["snapshot"]);
     approve(&s, "other-node", "auto").await;
     let after_other = status(&s).await;
     assert_eq!(after_other["snapshot"]["nodes"]["B"]["execution"]["approved"], true);
     assert_eq!(after_other["snapshot"]["nodes"]["A"]["execution"]["approved"], false);
     approve(&s, "current-node", "auto").await;
     assert_eq!(status(&s).await["snapshot"]["nodes"]["A"]["execution"]["approved"], true);
-    assert_eq!(command(&s, "/api/workflow/manager/status", json!({"sessionId":"other-manager"}), 200).await["snapshot"], other_run["snapshot"]);
+    assert_eq!(agent(&s, "other-manager", "/api/workflow/manager/status", json!({}), 200).await["snapshot"], other_run["snapshot"]);
     assert_eq!(s.herdr.calls(), calls);
     println!("P10 old={original} current={current} other={other} stale={stale} wrongSource={wrong_source} calls={calls:?}");
 }
@@ -171,12 +179,13 @@ async fn inflight_old_approval_does_not_block_run_or_approve_retry() {
     map["nodes"]["B"]["output_rule"] = json!([]);
     fs::write(path, map.to_string()).unwrap();
     start_and_dispatch(&s).await;
-    let context = command(&s, "/api/workflow/node/context", json!({"sessionId":"approval-node"}), 200).await;
-    let body = json!({"sessionId":"approval-node","executionId":context["executionId"],"source":"manual"}).to_string();
+    let context = agent(&s, "approval-node", "/api/workflow/node/context", json!({}), 200).await;
+    let node = s.chat("approval-node");
+    let body = json!({"chatId":node.chat_id,"executionId":context["executionId"],"source":"manual"}).to_string();
     let mut stream = tokio::net::TcpStream::connect(s.server.addr()).await.unwrap();
     let clock = std::time::Instant::now();
     let mut times = Vec::new();
-    stream.write_all(format!("POST /api/workflow/node/approve HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nExpect: 100-continue\r\nConnection: close\r\n\r\n", s.server.addr(), body.len()).as_bytes()).await.unwrap();
+    stream.write_all(format!("POST /api/workflow/node/approve HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nx-herdr-chat-id: {}\r\nAuthorization: Bearer {}\r\nExpect: 100-continue\r\nConnection: close\r\n\r\n", s.server.addr(), body.len(), node.chat_id, node.token).as_bytes()).await.unwrap();
     let mut acknowledged = [0u8; 25];
     tokio::time::timeout(Duration::from_secs(2), stream.read_exact(&mut acknowledged)).await.unwrap().unwrap();
     assert_eq!(&acknowledged, b"HTTP/1.1 100 Continue\r\n\r\n");
@@ -190,13 +199,13 @@ async fn inflight_old_approval_does_not_block_run_or_approve_retry() {
     tokio::time::timeout(Duration::from_secs(2), s.dispatch("approval-manager", &["B"])).await.expect("independent branch dispatch blocked by approval");
     submit_report(&s, "independent-branch", "Independent work ready", true).await;
     approve(&s, "independent-branch", "auto").await;
-    let branch = tokio::time::timeout(Duration::from_secs(2), command(&s, "/api/workflow/manager/complete", json!({"sessionId":"approval-manager","nodeId":"B","reason":"Accept independent work while A waits"}), 200)).await.expect("independent completion blocked by approval");
+    let branch = tokio::time::timeout(Duration::from_secs(2), agent(&s, "approval-manager", "/api/workflow/manager/complete", json!({"nodeId":"B","reason":"Accept independent work while A waits"}), 200)).await.expect("independent completion blocked by approval");
     assert_eq!(branch["snapshot"]["nodes"]["B"]["status"], "completed");
     assert_eq!(branch["snapshot"]["nodes"]["A"]["execution"]["approved"], false);
     times.push(("independent branch completed", clock.elapsed()));
-    command(&s, "/api/workflow/manager/fail", json!({"sessionId":"approval-manager","nodeId":"A","reason":"Old work requires independent retry"}), 200).await;
+    agent(&s, "approval-manager", "/api/workflow/manager/fail", json!({"nodeId":"A","reason":"Old work requires independent retry"}), 200).await;
     s.herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"retry-after-inflight"},"native_cwd":s.data.path().join("node-zone")}));
-    let retried = command(&s, "/api/workflow/manager/retry", json!({"sessionId":"approval-manager","nodeId":"A","confirmed":true,"reason":"Old effects inspected"}), 200).await;
+    let retried = agent(&s, "approval-manager", "/api/workflow/manager/retry", json!({"nodeId":"A","confirmed":true,"reason":"Old effects inspected"}), 200).await;
     assert_ne!(retried["snapshot"]["nodes"]["A"]["execution"]["id"], context["executionId"]);
     times.push(("retry returned", clock.elapsed()));
     let mut byte = [0u8; 1];
@@ -222,6 +231,12 @@ async fn command(s: &Scenario, route: &str, body: Value, expected: u16) -> Value
     assert_eq!(response.status, expected, "{}", response.body);
     serde_json::from_str(&response.body).unwrap()
 }
+
+async fn agent(s: &Scenario, identity: &str, route: &str, body: Value, expected: u16) -> Value {
+    let response = s.agent(identity, route, body).await;
+    assert_eq!(response.status, expected, "{}", response.body);
+    serde_json::from_str(&response.body).unwrap()
+}
 fn configure(s: &Scenario, auto: bool, outputs: Value) {
     let path = s.config.scheduler.map_directory.join("work.json");
     let mut map: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
@@ -230,11 +245,11 @@ fn configure(s: &Scenario, auto: bool, outputs: Value) {
     fs::write(path, map.to_string()).unwrap();
 }
 async fn approve(s: &Scenario, session: &str, source: &str) -> Value {
-    let context = command(s, "/api/workflow/node/context", json!({"sessionId":session}), 200).await;
-    command(s, "/api/workflow/node/approve", json!({"sessionId":session,"executionId":context["executionId"],"source":source}), 200).await
+    let context = agent(s, session, "/api/workflow/node/context", json!({}), 200).await;
+    agent(s, session, "/api/workflow/node/approve", json!({"executionId":context["executionId"],"source":source}), 200).await
 }
 async fn status(s: &Scenario) -> Value {
-    command(s, "/api/workflow/manager/status", json!({"sessionId":"approval-manager"}), 200).await
+    agent(s, "approval-manager", "/api/workflow/manager/status", json!({}), 200).await
 }
 async fn dispatched(auto: bool, outputs: Value) -> Scenario {
     let s = Scenario::new().await;
@@ -261,8 +276,8 @@ async fn ready_report_requires_approval_and_then_explicit_manager_completion() {
     assert_eq!(reported["reports"].as_array().unwrap().len(), 1);
     let report_calls = s.herdr.calls();
     assert_eq!(report_calls[calls.len()..].iter().filter(|call| call["kind"] == "agent_prompt").count(), 1);
-    let body = json!({"sessionId":"approval-manager","nodeId":"A","reason":"Accepted literal handoff"});
-    let denied = command(&s, "/api/workflow/manager/complete", body.clone(), 409).await;
+    let body = json!({"nodeId":"A","reason":"Accepted literal handoff"});
+    let denied = agent(&s, "approval-manager", "/api/workflow/manager/complete", body.clone(), 409).await;
     assert_eq!(denied["code"], "node-not-approved");
     assert_eq!(denied["snapshot"], reported["snapshot"]);
     assert_eq!(s.herdr.calls(), report_calls);
@@ -274,7 +289,7 @@ async fn ready_report_requires_approval_and_then_explicit_manager_completion() {
     assert_eq!(approved["snapshot"]["status"], "running");
     assert_eq!(approved["reports"], reported["reports"]);
     assert_eq!(s.herdr.calls(), report_calls);
-    let completed = command(&s, "/api/workflow/manager/complete", body, 200).await;
+    let completed = agent(&s, "approval-manager", "/api/workflow/manager/complete", body, 200).await;
     assert_eq!(completed["snapshot"]["nodes"]["A"]["status"], "completed");
     assert!(completed["snapshot"]["nodes"]["A"]["completion"]["id"].is_string());
     assert_eq!(completed["snapshot"]["nodes"]["C"]["status"], "pending");
@@ -289,12 +304,12 @@ async fn ready_report_requires_approval_and_then_explicit_manager_completion() {
 async fn approved_execution_still_requires_latest_ready_report_and_declared_deliveries() {
     let s = dispatched(true, json!([{"id":"delivery"}])).await;
     approve(&s, "approval-node", "auto").await;
-    let body = json!({"sessionId":"approval-manager","nodeId":"A","reason":"Accept only current handoff"});
+    let body = json!({"nodeId":"A","reason":"Accept only current handoff"});
     for (ready, code) in [(None, "report-not-completable"), (Some(false), "report-not-completable"), (Some(true), "output-missing"), (Some(false), "report-not-completable")] {
         if let Some(ready) = ready { submit_report(&s, "approval-node", "Current handoff state", ready).await; }
         let before = status(&s).await;
         let calls = s.herdr.calls();
-        let denied = command(&s, "/api/workflow/manager/complete", body.clone(), 409).await;
+        let denied = agent(&s, "approval-manager", "/api/workflow/manager/complete", body.clone(), 409).await;
         assert_eq!(denied["code"], code);
         assert_eq!(denied["snapshot"], before["snapshot"]);
         assert_eq!(denied["reports"], before["reports"]);
@@ -304,9 +319,9 @@ async fn approved_execution_still_requires_latest_ready_report_and_declared_deli
     }
     let delivery = s.data.path().join("actual-delivery.txt");
     fs::write(&delivery, "Independent completed work").unwrap();
-    command(&s, "/api/workflow/node/report", json!({"sessionId":"approval-node","body":"Delivery registered","canComplete":true,"outputs":[{"id":"delivery","path":delivery}]}), 200).await;
+    agent(&s, "approval-node", "/api/workflow/node/report", json!({"body":"Delivery registered","canComplete":true,"outputs":[{"id":"delivery","path":delivery}]}), 200).await;
     let calls = s.herdr.calls();
-    let completed = command(&s, "/api/workflow/manager/complete", body, 200).await;
+    let completed = agent(&s, "approval-manager", "/api/workflow/manager/complete", body, 200).await;
     assert_eq!(completed["snapshot"]["nodes"]["A"]["status"], "completed");
     assert_eq!(fs::read_to_string(delivery).unwrap(), "Independent completed work");
     assert_eq!(s.herdr.calls(), calls);
@@ -322,7 +337,7 @@ async fn reports_before_and_after_approval_save_and_notify_without_changing_appr
         let calls = s.herdr.calls();
         for (index, (body, ready)) in [("Progress", false), ("Problem", false), ("Failure", false), ("Result", true)].into_iter().enumerate() {
             if index == 2 { approve(&s, "approval-node", source).await; }
-            let reported = command(&s, "/api/workflow/node/report", json!({"sessionId":"approval-node","body":body,"canComplete":ready}), 200).await;
+            let reported = agent(&s, "approval-node", "/api/workflow/node/report", json!({"body":body,"canComplete":ready}), 200).await;
             assert_eq!(reported["saved"], true);
             assert_eq!(reported["notification"]["status"], "submitted");
             assert_eq!(reported["report"]["body"], body);

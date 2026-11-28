@@ -92,12 +92,15 @@ async fn rust_create_dispatch_writes_blank_bot_and_delivers_real_baseline_before
     let handoff: Value = serde_json::from_slice(&fs::read(output("handoff")).unwrap()).unwrap();
     assert_eq!(baseline, json!({"schema_version":1,"kind":"baseline","bot":expected,"revision":edit["revision"],"target":{"type":"task","task_id":target["id"],"configuration":target},"request":input}));
     assert_eq!(handoff, json!({"schema_version":1,"kind":"handoff","stage":"created","bot_id":"invoice-review","target":{"type":"task","task_id":target["id"]},"sources":[{"binding_id":"request","direction":"input","role":"request"}],"checks":{"bot_read_back":true,"target_unchanged":true},"unverified":["仅创建定义；未执行目标业务，也未保存四字段正文。"]}));
-    let status = request(&s, "/api/workflow/manager/status", json!({"sessionId":"rust-manager"}), 200).await;
+    let status = s.agent_body("rust-manager", "/api/workflow/manager/status", json!({}), 200).await;
     assert!(!status["ready"].as_array().unwrap().contains(&json!("consume")));
-    assert!(s.herdr.calls()[calls.len()..].iter().all(|call| call["kind"] == "agent_prompt"), "only manager report notification is allowed");
-    let collected = request(&s, "/api/workflow/manager/collect", json!({"sessionId":"rust-manager"}), 200).await;
+    let later = s.herdr.calls();
+    let later = &later[calls.len()..];
+    assert_eq!(later.iter().filter(|call| call["kind"] == "agent_prompt").count(), 1, "the result notifies its manager once");
+    assert!(!later.iter().any(|call| matches!(call["kind"].as_str(), Some("tab_create" | "agent_start" | "tab_close"))), "script execution must not create or close a Chat");
+    let collected = s.agent_body("rust-manager", "/api/workflow/manager/collect", json!({}), 200).await;
     assert_eq!(collected["pendingReports"]["create"], report["id"]);
-    let complete = request(&s, "/api/workflow/manager/complete", json!({"sessionId":"rust-manager","nodeId":"create","reason":"Verified actual baseline and blank bot"}), 200).await;
+    let complete = s.agent_body("rust-manager", "/api/workflow/manager/complete", json!({"nodeId":"create","reason":"Verified actual baseline and blank bot"}), 200).await;
     assert!(complete["ready"].as_array().unwrap().contains(&json!("consume")));
     assert_eq!(complete["snapshot"]["nodes"]["consume"]["status"], "pending");
     // This is a controlled external consumer, not a real manager/model. Its
@@ -186,8 +189,10 @@ async fn rust_create_saved_report_survives_immediate_and_delayed_notification_re
         assert_eq!(handoff["stage"], "created");
         assert_eq!(handoff["checks"], json!({"bot_read_back":true,"target_unchanged":true}));
         let calls = s.herdr.calls();
-        assert_eq!(calls.len(), before_calls.len() + 1, "one notification, no script Chat or repeated business dispatch");
-        let notification = calls.last().unwrap();
+        let notification_calls = &calls[before_calls.len()..];
+        assert_eq!(notification_calls.iter().map(|call| call["kind"].as_str().unwrap()).collect::<Vec<_>>(), ["agent_get", "agent_prompt"], "one verified notification, no script Chat or repeated business dispatch");
+        assert_eq!(notification_calls[0]["target"], report["to"]["agentName"]);
+        let notification = notification_calls.last().unwrap();
         assert_eq!(notification["kind"], "agent_prompt");
         assert_eq!(notification["target"], report["to"]["agentName"]);
         assert_eq!(notification["text"], format!("Workflow report\nRun: {}\nnode: create\nReport: {}\n\n{}", run["id"].as_str().unwrap(), report["id"].as_str().unwrap(), report["body"].as_str().unwrap()));
@@ -260,7 +265,8 @@ async fn rust_create_returns_while_business_target_read_is_held_and_freezes_name
     let calls = s.herdr.calls();
     let gate = crate::common::file_gate::Gate::new(&path);
     let addr = s.server.addr();
-    let dispatch = tokio::spawn(async move { post_json_over_tcp(addr, "/api/workflow/manager/dispatch", r#"{"sessionId":"held-rust-manager","nodes":["create"]}"#).await });
+    let manager = s.chat("held-rust-manager");
+    let dispatch = tokio::spawn(async move { agent_post(addr, &manager, "/api/workflow/manager/dispatch", json!({"nodes":["create"]})).await });
     let observation = std::panic::AssertUnwindSafe(async {
         assert!(common::wait_until(Duration::from_secs(5), || gate.reached()).await, "business must actually reach held target file");
         let response = tokio::time::timeout(Duration::from_secs(2), dispatch).await.expect("dispatch must return during business wait").unwrap();
@@ -271,8 +277,8 @@ async fn rust_create_returns_while_business_target_read_is_held_and_freezes_name
         assert_eq!(during["run"]["nodes"]["create"]["execution"]["lifecycle"]["status"], "running");
         assert_eq!(during["reports"], json!([]));
         assert_eq!(s.herdr.calls(), calls, "no node Chat or host work during Rust business");
-        request(&s, "/api/workflow/manager/complete", json!({"sessionId":"held-rust-manager","nodeId":"create","reason":"No report yet"}), 409).await;
-        let status = request(&s, "/api/workflow/manager/status", json!({"sessionId":"held-rust-manager"}), 200).await;
+        s.agent_body("held-rust-manager", "/api/workflow/manager/complete", json!({"nodeId":"create","reason":"No report yet"}), 409).await;
+        let status = s.agent_body("held-rust-manager", "/api/workflow/manager/status", json!({}), 200).await;
         assert!(!status["ready"].as_array().unwrap().contains(&json!("consume")));
         let root = s.config.scheduler.map_directory.join("work.json");
         let mut map: Value = serde_json::from_slice(&fs::read(&root).unwrap()).unwrap();
@@ -422,7 +428,7 @@ async fn rust_create_rejects_bad_requests_without_business_writes_or_success_out
         assert_eq!(after_files, before_files, "case={case}");
         assert_eq!(fs::read_to_string(s.data.path().join("request.json")).unwrap(), raw);
         assert!(!s.data.path().join(".manager-zone").exists(), "rejected request cannot publish success materials: {case}");
-        request(&s, "/api/workflow/manager/complete", json!({"sessionId":format!("reject-{case}"),"nodeId":"create","reason":"False must never complete"}), 409).await;
+        s.agent_body(&format!("reject-{case}"), "/api/workflow/manager/complete", json!({"nodeId":"create","reason":"False must never complete"}), 409).await;
     }
 }
 
@@ -490,7 +496,7 @@ async fn rust_create_write_readback_and_material_failures_report_actual_effects(
             assert_eq!(edit["content"], json!({"name":"Invoice reviewer","group":"isolated","when":"","description":"","input_rule":"","output_rule":"","task_id":target["id"]}));
             assert!(!edit["revision"]["original"].as_str().unwrap().is_empty());
         }
-        request(&s, "/api/workflow/manager/complete", json!({"sessionId":format!("fault-{case}"),"nodeId":"create","reason":"Partial effects do not grant completion"}), 409).await;
+        s.agent_body(&format!("fault-{case}"), "/api/workflow/manager/complete", json!({"nodeId":"create","reason":"Partial effects do not grant completion"}), 409).await;
     }
 }
 
@@ -538,15 +544,18 @@ async fn rust_create_report_provenance_cannot_be_forged_into_completion() {
             _ => forged["runId"] = json!("another-run"),
         }
         fs::write(&journal, format!("{forged}\n")).unwrap();
-        let response = post_json_over_tcp(s.server.addr(), "/api/workflow/manager/complete", &json!({"sessionId":"source-manager","nodeId":"create","reason":"Reject invalid provenance"}).to_string()).await;
+        let response = s.agent("source-manager", "/api/workflow/manager/complete", json!({"nodeId":"create","reason":"Reject invalid provenance"})).await;
         fs::write(&journal, format!("{original}\n")).unwrap();
         assert_ne!(response.status, 200, "accepted {invalid}: {}", response.body);
         assert_eq!(detail(&s, &run).await["run"]["nodes"]["create"]["status"], "running");
     }
-    for payload in [json!({"sessionId":original["executionId"],"body":"forged","canComplete":true,"outputs":[]}), json!({"sessionId":"source-manager","body":"forged","canComplete":true,"source":{"kind":"typescript","script":"create-blank-bot.ts"}})] {
-        let response = post_json_over_tcp(s.server.addr(), "/api/workflow/node/report", &payload.to_string()).await;
-        assert_ne!(response.status, 200);
-    }
+    let addr = s.server.addr();
+    let unrelated = ChatCredentials::register(addr, original["executionId"].as_str().unwrap(), json!({"cwd":s.data.path(),"agentType":"omp"})).await;
+    let denied = agent_post(addr, &unrelated, "/api/workflow/node/report", json!({"body":"forged","canComplete":true,"outputs":[]})).await;
+    assert_eq!(denied.status, 403, "{}", denied.body);
+    assert_eq!(serde_json::from_str::<Value>(&denied.body).unwrap()["code"], "node-unassociated");
+    let invalid = s.agent("source-manager", "/api/workflow/node/report", json!({"body":"forged","canComplete":true,"source":{"kind":"typescript","script":"create-blank-bot.ts"}})).await;
+    assert_eq!(invalid.status, 400, "{}", invalid.body);
     assert_eq!(detail(&s, &run).await["reports"], json!([original]));
 }
 

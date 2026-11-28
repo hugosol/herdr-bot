@@ -10,14 +10,15 @@ async fn serialized_dispatch_rechecks_pending_snapshot_after_in_flight_launch() 
     let release = s.data.path().join("recheck-release");
     s.herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"node-recheck-A"},"native_cwd":s.data.path().join("node-zone"),"prompt_gate":{"wait_for_file":release,"timeout_ms":30000}}));
     let addr = s.server.addr();
-    let first = common::OpenJsonRequest::submit(addr, "/api/workflow/manager/dispatch", &json!({"sessionId":"manager-recheck","nodes":["A"]}).to_string()).await;
+    let manager = s.chat("manager-recheck");
+    let first = agent_open(addr, &manager, "/api/workflow/manager/dispatch", json!({"nodes":["A"]})).await;
     assert!(common::wait_until(Duration::from_secs(5), || s.herdr.calls().iter().filter(|c| c["kind"] == "agent_prompt").count() == 2).await, "initial input must reach the external gate");
-    let query = post_json_over_tcp(addr, "/api/workflow/manager/status", &json!({"sessionId":"manager-recheck"}).to_string()).await;
+    let query = agent_post(addr, &manager, "/api/workflow/manager/status", json!({})).await;
     assert_eq!(query.status, 200, "{}", query.body);
     let before: Value = serde_json::from_str(&query.body).unwrap();
     assert_eq!(before["snapshot"]["nodes"]["A"]["status"], "pending");
     assert_eq!(before["ready"], json!(["A", "B"]));
-    let queued = common::OpenJsonRequest::submit(addr, "/api/workflow/manager/dispatch", &json!({"sessionId":"manager-recheck","nodes":["A"]}).to_string()).await;
+    let queued = agent_open(addr, &manager, "/api/workflow/manager/dispatch", json!({"nodes":["A"]})).await;
     let queued = queued.response();
     tokio::pin!(queued);
     // Bounded negative HTTP observation, not a sleep used to order operations.
@@ -58,19 +59,20 @@ async fn serialized_batch_finishes_before_pause_without_blocking_other_run_or_ch
     let release_b = s.data.path().join("batch-B-release");
     let addr = s.server.addr();
     s.herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"batch-node-A"},"native_cwd":s.data.path().join("node-zone"),"prompt_gate":{"match":"Node ID: A","wait_for_file":release_a,"timeout_ms":30000}}));
-    let batch = common::OpenJsonRequest::submit(addr, "/api/workflow/manager/dispatch", &json!({"sessionId":"manager-batch","nodes":["A","B"]}).to_string()).await;
+    let manager = s.chat("manager-batch");
+    let batch = agent_open(addr, &manager, "/api/workflow/manager/dispatch", json!({"nodes":["A","B"]})).await;
     assert!(common::wait_until(Duration::from_secs(5), || s.herdr.calls().iter().any(|c| c["kind"] == "agent_prompt" && c["text"].as_str().is_some_and(|t| t.contains("Node ID: A")))).await, "A must reach its external input gate");
-    let pause = common::OpenJsonRequest::submit(addr, "/api/workflow/manager/pause", &json!({"sessionId":"manager-batch"}).to_string()).await;
+    let pause = agent_open(addr, &manager, "/api/workflow/manager/pause", json!({})).await;
     let pause = pause.response();
     tokio::pin!(pause);
     assert!(tokio::time::timeout(Duration::from_millis(200), &mut pause).await.is_err(), "pause must wait while A input is in flight");
-    let query = tokio::time::timeout(Duration::from_secs(5), post_json_over_tcp(addr, "/api/workflow/manager/status", &json!({"sessionId":"manager-batch"}).to_string())).await.expect("business wait must not hold Run file coordination");
+    let query = tokio::time::timeout(Duration::from_secs(5), agent_post(addr, &manager, "/api/workflow/manager/status", json!({}))).await.expect("business wait must not hold Run file coordination");
     assert_eq!(query.status, 200, "{}", query.body);
     let during_a: Value = serde_json::from_str(&query.body).unwrap();
     assert_eq!(during_a["snapshot"]["status"], "running");
     assert_eq!(during_a["snapshot"]["nodes"]["A"]["status"], "pending");
     assert_eq!(during_a["snapshot"]["nodes"]["B"]["status"], "pending");
-    assert_eq!(during_a["snapshot"]["nodes"]["A"]["execution"]["chat"]["sessionId"], "batch-node-A");
+    assert_eq!(during_a["snapshot"]["nodes"]["A"]["execution"]["chat"]["chatId"], s.chat("batch-node-A").chat_id);
 
     // Exercise an actual independent launch, not just a status read that never
     // needs the business boundary. B does not match the held A input gate.
@@ -78,15 +80,14 @@ async fn serialized_batch_finishes_before_pause_without_blocking_other_run_or_ch
     let independent = tokio::time::timeout(Duration::from_secs(5), s.dispatch("manager-independent", &["B"])).await.expect("independent Run must advance before A gate is released");
     assert_eq!(independent["snapshot"]["id"], other["id"]);
     assert_eq!(independent["results"][0]["status"], "running");
-    assert_eq!(independent["snapshot"]["nodes"]["B"]["execution"]["chat"]["sessionId"], "independent-node-B");
-    for event in [json!({"sessionId":"batch-node-A","kind":"register","data":{"cwd":s.data.path().join("node-zone")}}), json!({"sessionId":"batch-node-A","kind":"state","data":{"value":"working"}})] {
-        let response = tokio::time::timeout(Duration::from_secs(5), post_json_over_tcp(addr, "/api/sessions/events", &event.to_string())).await.expect("existing Chat activity must not wait for batch/pause");
-        assert_eq!(response.status, 200, "{}", response.body);
-    }
+    assert_eq!(independent["snapshot"]["nodes"]["B"]["execution"]["chat"]["chatId"], s.chat("independent-node-B").chat_id);
+    let node = s.chat("batch-node-A");
+    let response = tokio::time::timeout(Duration::from_secs(5), node.event(addr, "state", Some(json!({"value":"working"})))).await.expect("existing Chat activity must not wait for batch/pause");
+    assert_eq!(response.status, 200, "{}", response.body);
     let mut feed = common::sse::SseConnection::open(addr, "/api/sessions/events", &[]).await;
     assert_eq!(feed.status, 200);
     let sessions = feed.next_event("snapshot").await.json();
-    assert!(sessions["sessions"].as_array().unwrap().iter().any(|c| c["sessionId"] == "batch-node-A" && c["state"] == "working"));
+    assert!(sessions["sessions"].as_array().unwrap().iter().any(|c| c["chatId"] == node.chat_id && c["sessionId"] == "batch-node-A" && c["state"] == "working"));
     assert!(!release_a.exists());
     assert!(!release_b.exists());
 
@@ -94,13 +95,13 @@ async fn serialized_batch_finishes_before_pause_without_blocking_other_run_or_ch
     fs::write(&release_a, b"release").unwrap();
     assert!(common::wait_until(Duration::from_secs(5), || s.herdr.calls().iter().filter(|c| c["kind"] == "agent_prompt" && c["text"].as_str().is_some_and(|t| t.contains("Node ID: B"))).count() == 2).await, "same batch B must still launch after A, before pause");
     assert!(tokio::time::timeout(Duration::from_millis(200), &mut pause).await.is_err(), "pause must wait for the FULL batch, not just A");
-    let query = tokio::time::timeout(Duration::from_secs(5), post_json_over_tcp(addr, "/api/workflow/manager/status", &json!({"sessionId":"manager-batch"}).to_string())).await.expect("second host gate must also leave Run files readable");
+    let query = tokio::time::timeout(Duration::from_secs(5), agent_post(addr, &manager, "/api/workflow/manager/status", json!({}))).await.expect("second host gate must also leave Run files readable");
     assert_eq!(query.status, 200, "{}", query.body);
     let during_b: Value = serde_json::from_str(&query.body).unwrap();
     assert_eq!(during_b["snapshot"]["status"], "running");
     assert_eq!(during_b["snapshot"]["nodes"]["A"]["status"], "running");
     assert_eq!(during_b["snapshot"]["nodes"]["B"]["status"], "pending");
-    assert_eq!(during_b["snapshot"]["nodes"]["B"]["execution"]["chat"]["sessionId"], "batch-node-B");
+    assert_eq!(during_b["snapshot"]["nodes"]["B"]["execution"]["chat"]["chatId"], s.chat("batch-node-B").chat_id);
     let before_b = common::read_json_lines(&root.join("history.jsonl"));
     assert_eq!(before_b.len(), 2);
     assert_eq!(before_b[0]["action"], "prepare_inputs");
@@ -140,10 +141,11 @@ async fn node_dispatch_commits_identity_before_literal_trigger_and_uses_manager_
     let release = s.data.path().join("prompt-release");
     s.herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"node-native-05"},"native_cwd":s.data.path().join("node-zone"),"prompt_gate":{"wait_for_file":release,"timeout_ms":10000}}));
     let addr = s.server.addr();
-    let request = tokio::spawn(async move { post_json_over_tcp(addr, "/api/workflow/manager/dispatch", &json!({"sessionId":"manager-05","nodes":["A"]}).to_string()).await });
+    let manager = s.chat("manager-05");
+    let request = tokio::spawn(async move { agent_post(addr, &manager, "/api/workflow/manager/dispatch", json!({"nodes":["A"]})).await });
     common::wait_until(Duration::from_secs(5), || s.herdr.calls().iter().filter(|c| c["kind"] == "agent_prompt").count() == 2).await;
     let saved: Value = serde_json::from_slice(&fs::read(root.join("run.json")).unwrap()).unwrap();
-    assert_eq!(saved["nodes"]["A"]["execution"]["chat"]["sessionId"], "node-native-05");
+    assert_eq!(saved["nodes"]["A"]["execution"]["chat"]["chatId"], s.chat("node-native-05").chat_id);
     let calls = s.herdr.calls();
     let prompt = calls.iter().filter(|c| c["kind"] == "agent_prompt").nth(1).unwrap();
     let text = common::prompt_body(prompt);
@@ -185,7 +187,8 @@ async fn mixed_batch_preserves_failures_success_and_other_run_without_automatic_
     let release = s.data.path().join("start-release");
     s.herdr.set_behavior(json!({"fail_agent_start":true,"agent_start_gate":{"wait_for_file":release,"timeout_ms":10000}}));
     let addr = s.server.addr();
-    let request = tokio::spawn(async move { post_json_over_tcp(addr, "/api/workflow/manager/dispatch", &json!({"sessionId":"manager-first","nodes":["C","A","B"]}).to_string()).await });
+    let manager = s.chat("manager-first");
+    let request = tokio::spawn(async move { agent_post(addr, &manager, "/api/workflow/manager/dispatch", json!({"nodes":["C","A","B"]})).await });
     common::wait_until(Duration::from_secs(5), || s.herdr.calls().iter().filter(|c| c["kind"] == "agent_start").count() == 3).await;
     s.herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"node-B-native"}}));
     fs::write(release,b"release").unwrap();
@@ -213,9 +216,9 @@ async fn mixed_batch_preserves_failures_success_and_other_run_without_automatic_
     assert_eq!(repeated["results"][0]["status"],"rejected");
     assert_eq!(repeated["results"][1]["status"],"rejected");
     assert_eq!(repeated["snapshot"],disk);
-    let queried = post_json_over_tcp(s.server.addr(),"/api/workflow/manager/status",&json!({"sessionId":"manager-first"}).to_string()).await;
+    let queried = s.agent("manager-first", "/api/workflow/manager/status", json!({})).await;
     assert_eq!(serde_json::from_str::<Value>(&queried.body).unwrap()["snapshot"],disk);
-    let other = post_json_over_tcp(s.server.addr(),"/api/workflow/manager/status",&json!({"sessionId":"manager-second"}).to_string()).await;
+    let other = s.agent("manager-second", "/api/workflow/manager/status", json!({})).await;
     assert_eq!(serde_json::from_str::<Value>(&other.body).unwrap()["snapshot"],second["run"]);
     assert_eq!(fs::read(other_path).unwrap(),other_bytes);
     // Bounded negative observation: no retry, terminate, pause or hidden launch
@@ -246,12 +249,12 @@ async fn identity_and_submit_failures_keep_external_effects_in_query_and_disk() 
         let disk: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
         assert_eq!(disk["nodes"]["A"]["failure"],*failure);
         if stage == "submit" {
-            assert_eq!(disk["nodes"]["A"]["execution"]["chat"]["sessionId"],"node-submit-failed");
+            assert_eq!(disk["nodes"]["A"]["execution"]["chat"]["chatId"], s.chat("node-submit-failed").chat_id);
         }
         let calls = s.herdr.calls();
         assert_eq!(calls.iter().filter(|c| c["kind"] == "agent_prompt").count(),if stage == "identity" {1} else {2});
         assert_eq!(common::read_json_lines(&s.herdr.path().join("started.jsonl")).len(),2);
-        let queried = post_json_over_tcp(s.server.addr(),"/api/workflow/manager/status",&json!({"sessionId":"manager-errors"}).to_string()).await;
+        let queried = s.agent("manager-errors", "/api/workflow/manager/status", json!({})).await;
         assert_eq!(serde_json::from_str::<Value>(&queried.body).unwrap()["snapshot"],disk);
         tokio::time::sleep(Duration::from_millis(100)).await;
         assert_eq!(s.herdr.calls(),calls);
@@ -268,7 +271,8 @@ async fn association_write_failure_exposes_native_chat_without_submitting_or_cla
     s.herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"node-association-failed"},"native_session_gate":{"wait_for_file":release,"timeout_ms":10000}}));
     let before_dispatch = s.herdr.calls().len();
     let addr = s.server.addr();
-    let request = tokio::spawn(async move { post_json_over_tcp(addr,"/api/workflow/manager/dispatch",&json!({"sessionId":"manager-association","nodes":["A"]}).to_string()).await });
+    let manager = s.chat("manager-association");
+    let request = tokio::spawn(async move { agent_post(addr, &manager, "/api/workflow/manager/dispatch", json!({"nodes":["A"]})).await });
     assert!(common::wait_until(Duration::from_secs(5), || s.herdr.calls().iter().skip(before_dispatch).any(|call| call["kind"] == "agent_get")).await);
     assert_eq!(s.herdr.calls().iter().filter(|c| c["kind"] == "agent_prompt").count(),1);
     fs::remove_file(&path).unwrap();
@@ -279,6 +283,7 @@ async fn association_write_failure_exposes_native_chat_without_submitting_or_cla
     let batch: Value = serde_json::from_str(&response.body).unwrap();
     assert_eq!(batch["results"][0]["failure"]["stage"],"association");
     assert_eq!(batch["results"][0]["effects"]["sessionId"],"node-association-failed");
+    assert_eq!(batch["results"][0]["effects"]["chatId"], s.chat("node-association-failed").chat_id);
     assert_eq!(batch["results"][0]["effects"]["agentStarted"],true);
     assert_eq!(batch["results"][0]["effects"]["associationSaved"],false);
     assert!(batch["results"][0]["persistenceError"].is_string());
@@ -296,14 +301,11 @@ async fn node_history_failure_retains_saved_identity_without_initial_prompt() {
     let s = Scenario::new().await;
     let started = s.start("manager-history").await;
     let release = s.data.path().join("history-identity-release");
-    s.herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"node-history-failed"},"native_cwd":s.data.path().join("node-zone"),"native_session_gate":{"wait_for_file":release,"timeout_ms":10000}}));
+    s.herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"node-history-failed"},"native_cwd":s.data.path().join("node-zone"),"agent_start_gate":{"wait_for_file":release,"timeout_ms":10000}}));
     let before_dispatch = s.herdr.calls().len();
-    let request = common::OpenJsonRequest::submit(
-        s.server.addr(), "/api/workflow/manager/dispatch",
-        &json!({"sessionId":"manager-history","nodes":["A"]}).to_string(),
-    ).await;
+    let request = agent_open(s.server.addr(), &s.chat("manager-history"), "/api/workflow/manager/dispatch", json!({"nodes":["A"]})).await;
     assert!(common::wait_until(Duration::from_secs(5), || {
-        s.herdr.calls().iter().skip(before_dispatch).any(|call| call["kind"] == "agent_get")
+        s.herdr.calls().iter().skip(before_dispatch).any(|call| call["kind"] == "agent_start")
     }).await);
     let original_history = fs::read(&s.config.sessions.history_file).unwrap();
     fs::remove_file(&s.config.sessions.history_file).unwrap();
@@ -323,14 +325,16 @@ async fn node_history_failure_retains_saved_identity_without_initial_prompt() {
     let root = s.config.scheduler.run_directory.join(started["id"].as_str().unwrap());
     let saved: Value = serde_json::from_slice(&fs::read(root.join("run.json")).unwrap()).unwrap();
     assert_eq!(saved, batch["snapshot"]);
-    assert_eq!(saved["nodes"]["A"]["execution"]["chat"]["sessionId"], "node-history-failed");
+    let node = s.chat("node-history-failed");
+    assert_eq!(result["effects"]["chatId"], node.chat_id);
+    assert_eq!(saved["nodes"]["A"]["execution"]["chat"]["chatId"], node.chat_id);
     assert_eq!(saved["nodes"]["A"]["failure"], result["failure"]);
     assert_eq!(common::read_json_lines(&root.join("history.jsonl"))[1]["failure"], result["failure"]);
     assert!(s.config.sessions.history_file.is_dir());
     let calls = s.herdr.calls();
     assert_eq!(calls.iter().filter(|call| call["kind"] == "agent_start").count(), 2);
     assert_eq!(calls.iter().filter(|call| call["kind"] == "agent_prompt").count(), 1);
-    let queried = post_json_over_tcp(s.server.addr(), "/api/workflow/manager/status", &json!({"sessionId":"manager-history"}).to_string()).await;
+    let queried = s.agent("manager-history", "/api/workflow/manager/status", json!({})).await;
     assert_eq!(queried.status, 200, "{}", queried.body);
     assert_eq!(serde_json::from_str::<Value>(&queried.body).unwrap()["snapshot"], saved);
     assert_eq!(s.herdr.calls(), calls);
@@ -367,7 +371,7 @@ async fn startup_dispatch_ignores_unreadable_history_and_submits_full_input() {
     assert_eq!(batch["results"][0]["effects"]["inputSubmitted"], true);
     let root = s.config.scheduler.run_directory.join(started["id"].as_str().unwrap());
     let saved: Value = serde_json::from_slice(&fs::read(root.join("run.json")).unwrap()).unwrap();
-    assert_eq!(saved["nodes"]["A"]["execution"]["chat"]["sessionId"], "history-independent-node");
+    assert_eq!(saved["nodes"]["A"]["execution"]["chat"]["chatId"], s.chat("history-independent-node").chat_id);
     let calls = s.herdr.calls();
     let prompts: Vec<_> = calls.iter().filter(|c| c["kind"] == "agent_prompt").collect();
     assert_eq!(prompts.len(), 2);
@@ -383,16 +387,19 @@ async fn startup_dispatch_ignores_unreadable_history_and_submits_full_input() {
 async fn manager_query_derives_ready_targets_and_rejects_unassociated_dispatch() {
     let s = Scenario::new().await;
     s.start("manager-ready").await;
-    let status = post_json_over_tcp(s.server.addr(),"/api/workflow/manager/status",&json!({"sessionId":"manager-ready"}).to_string()).await;
+    let status = s.agent("manager-ready", "/api/workflow/manager/status", json!({})).await;
     assert_eq!(status.status,200,"{}",status.body);
     let query: Value = serde_json::from_str(&status.body).unwrap();
     assert_eq!(query["ready"],json!(["A","B"]));
     assert_eq!(query["blocked"]["C"],json!(["前置 A 尚未 completed","前置 B 尚未 completed"]));
     assert_eq!(query["canFinish"],false);
     let calls = s.herdr.calls();
-    for body in [json!({"sessionId":"stranger","nodes":["A"]}),json!({"sessionId":"manager-ready","nodes":["A"],"runId":"invented"})] {
-        let response = post_json_over_tcp(s.server.addr(),"/api/workflow/manager/dispatch",&body.to_string()).await;
-        assert!(response.status == 403 || response.status == 400,"{}",response.body);
-    }
+    let addr = s.server.addr();
+    let stranger = ChatCredentials::register(addr, "stranger", json!({"cwd":s.data.path(),"agentType":"omp"})).await;
+    let response = agent_post(addr, &stranger, "/api/workflow/manager/dispatch", json!({"nodes":["A"]})).await;
+    assert_eq!(response.status, 403, "{}", response.body);
+    assert_eq!(serde_json::from_str::<Value>(&response.body).unwrap()["code"], "manager-unassociated");
+    let response = s.agent("manager-ready", "/api/workflow/manager/dispatch", json!({"nodes":["A"],"runId":"invented"})).await;
+    assert_eq!(response.status, 400, "{}", response.body);
     assert_eq!(s.herdr.calls(),calls);
 }

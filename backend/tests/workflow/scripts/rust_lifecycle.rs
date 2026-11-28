@@ -106,12 +106,12 @@ impl Lifecycle {
             "herdr":{"workspace_name":"lifecycle","executable":herdr.executable()},
             "tasks":{"storage_file":root.path().join("tasks.json"),"metadata_file":root.path().join("options.toml")},
             "zones":{"registry_file":root.path().join("zones.json")},
-            "sessions":{"history_file":root.path().join("history.json")},
+            "sessions":{"history_file":root.path().join("history.json"),"online_timeout_seconds":120},
             "scheduler":{"map_directory":root.path().join("maps"),"bot_directory":root.path().join("bots"),"run_directory":root.path().join("runs"),"run_instructions":repo.join("docs/workflow-runtime.md")}
         });
         fs::write(root.path().join("panel.toml"), toml::to_string(&config).unwrap()).unwrap();
         fs::write(root.path().join("fixed.ts"), "export default function () {}\n").unwrap();
-        fs::write(root.path().join("options.toml"), "skills = []\n[[agents]]\nid = 'pi'\nlabel = 'Pi'\n[[models]]\nid = 'default'\nlabel = 'Default'\n[[extensions]]\nid = 'pi-manager-chat'\nlabel = 'Manager role'\nagent = 'pi'\nkind = 'fixed'\nentrypoint = 'fixed.ts'\n").unwrap();
+        fs::write(root.path().join("options.toml"), "skills = []\n[[agents]]\nid = 'pi'\nlabel = 'Pi'\n[[models]]\nid = 'default'\nlabel = 'Default'\n[[extensions]]\nid = 'pi-manager-chat'\nlabel = 'Manager role'\nagent = 'pi'\nkind = 'fixed'\nentrypoint = 'fixed.ts'\n[[extensions]]\nid = 'pi-connect-bot'\nlabel = 'Connect Bot'\nagent = 'pi'\nkind = 'fixed'\nentrypoint = 'fixed.ts'\n").unwrap();
         herdr.set_workspaces(json!([{"workspace_id":"w-lifecycle","label":root.path().file_name().unwrap().to_str().unwrap()}]));
         herdr.set_behavior(json!({"native_session":{"source":"herdr:pi","agent":"pi","kind":"id","value":"script-lifecycle-manager"},"native_cwd":root.path()}));
         let backend = Backend::start(root.path(), &herdr, 1);
@@ -153,10 +153,13 @@ impl Lifecycle {
         assert_eq!(response.status, 200, "{}", response.body);
         serde_json::from_str(&response.body).unwrap()
     }
-    async fn action(&self, action: &str, fields: Value, status: u16) -> Value {
-        let mut body = fields.as_object().unwrap().clone();
-        body.insert("sessionId".into(), json!("script-lifecycle-manager"));
-        self.post(&format!("/api/workflow/manager/{action}"), Value::Object(body), status).await
+    async fn action(&self, action: &str, body: Value, status: u16) -> Value {
+        let route = format!("/api/workflow/manager/{action}");
+        let credentials = self.herdr.chat_registration("script-lifecycle-manager");
+        let response = tokio::time::timeout(Duration::from_secs(20), agent_post(self.backend.addr, &credentials, &route, body.clone())).await.expect("bounded agent response");
+        self.mark(&format!("POST {route} request={body} HTTP={} response={}", response.status, response.body));
+        assert_eq!(response.status, status, "{}", response.body);
+        serde_json::from_str(&response.body).unwrap()
     }
     async fn detail(&self) -> Value { self.get(&format!("/api/workflow/runs/{}",self.run_id)).await }
     async fn ended(&self) -> Value {
@@ -278,7 +281,8 @@ impl Drop for Lifecycle {
 async fn script_lifecycle_disconnect_and_pause_preserve_accepted_business_without_holding_run() {
     let s = Lifecycle::new().await;
     let gate = crate::common::file_gate::Gate::new(&s.root.path().join("tasks.json"));
-    let caller = common::OpenJsonRequest::submit(s.backend.addr, "/api/workflow/manager/dispatch", r#"{"sessionId":"script-lifecycle-manager","nodes":["create"]}"#).await;
+    let credentials = s.herdr.chat_registration("script-lifecycle-manager");
+    let caller = agent_open(s.backend.addr, &credentials, "/api/workflow/manager/dispatch", json!({"nodes":["create"]})).await;
     let observed = std::panic::AssertUnwindSafe(async {
         assert!(common::wait_until(Duration::from_secs(5), ||gate.reached()).await, "compiled business must reach held external task file");
         s.mark("business gate entered; dropping accepted dispatch TCP connection without reading response");
@@ -379,8 +383,11 @@ async fn script_lifecycle_real_restart_preserves_finished_and_interrupted_facts_
     assert_eq!(list["runs"].as_array().unwrap().len(), 1);
     assert_eq!(list["runs"][0]["id"], s.run_id);
     assert_eq!(list["runs"][0]["managed"], false);
-    // Valid strict request shapes distinguish lost authority from validation
-    // failures, and keep every old manager runtime operation fail-closed.
+    let stale = s.herdr.chat_registration("script-lifecycle-manager");
+    let fresh = ChatCredentials::register(s.backend.addr, "script-lifecycle-manager", json!({"cwd":s.root.path(),"agentType":"pi"})).await;
+    assert_ne!(fresh.chat_id, stale.chat_id);
+    // Old credentials are invalid. An admitted Chat sharing only the native
+    // ID must independently fail the Run's role authorization.
     for (action, fields) in [
         ("status", json!({})),
         ("prepare_inputs", json!({"fileInputs":[],"confirmed":true,"reason":"Old manager cannot prepare"})),
@@ -393,8 +400,12 @@ async fn script_lifecycle_real_restart_preserves_finished_and_interrupted_facts_
         ("pause", json!({})), ("resume", json!({})),
         ("finish", json!({})), ("collect", json!({})),
     ] {
-        let rejected = tokio::time::timeout(Duration::from_secs(2), s.action(action, fields, 403)).await.expect("old manager operation must reject without waiting");
-        assert_eq!(rejected["code"], "manager-unassociated", "{action}: {rejected}");
+        let path = format!("/api/workflow/manager/{action}");
+        let old = tokio::time::timeout(Duration::from_secs(2), agent_post(s.backend.addr, &stale, &path, fields.clone())).await.expect("stale token must reject without waiting");
+        assert_eq!(old.status, 401, "{action}: {}", old.body);
+        let denied = tokio::time::timeout(Duration::from_secs(2), agent_post(s.backend.addr, &fresh, &path, fields)).await.expect("non-manager must reject without waiting");
+        assert_eq!(denied.status, 403, "{action}: {}", denied.body);
+        assert_eq!(serde_json::from_str::<Value>(&denied.body).unwrap()["code"], "manager-unassociated");
     }
     s.assert_delivery(&after, &finished["run"]["nodes"]["create"]["execution"]).await;
     s.unchanged_window(&after).await;
