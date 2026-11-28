@@ -134,6 +134,7 @@ export function MapNodeDetails({ map, nodeId, catalog, onSelect, edit }: {
       <p className="scheduler-help">manager_task_id 属于本次调用节点，不保存到 Bot；仅 manager 类型 Task 可管理子 Run。</p>
     </section>}
     <div className="scheduler-node-relations">
+      <div className="scheduler-relation-column">
       <section aria-label="blocked_by"><h4><span aria-hidden="true">→ </span>前置依赖 <small>blocked_by</small></h4>
         {relatedNodes(prerequisites, '前置')}
         {edit && !showJson && <details className="scheduler-dependency-picker"><summary>选择前置节点</summary>
@@ -142,7 +143,12 @@ export function MapNodeDetails({ map, nodeId, catalog, onSelect, edit }: {
           </fieldset>
         </details>}
       </section>
+      <section aria-label="input_rule"><h4>input_rule</h4><pre className="scheduler-text">{definition ? JSON.stringify(definition.input_rule ?? [], null, 2) : 'JSON 无效，无法预览。'}</pre></section>
+      </div>
+      <div className="scheduler-relation-column">
       <section aria-label="依赖此节点"><h4><span aria-hidden="true">→ </span>依赖此节点 <small>后继节点</small></h4>{relatedNodes(dependents, '后继')}</section>
+      <section aria-label="output_rule"><h4>output_rule</h4><pre className="scheduler-text">{definition ? JSON.stringify(definition.output_rule ?? [], null, 2) : 'JSON 无效，无法预览。'}</pre></section>
+      </div>
     </div>
     <div className="scheduler-node-reference">
       {edit && <div className="scheduler-content-mode"><span>参考内容</span><button type="button" disabled={edit.disabled || (showJson && definition === null)} onClick={() => setJsonMode(!showJson)} aria-controls={`${id}-reference`}>{showJson ? '表单编辑' : 'JSON 编辑'}</button></div>}
@@ -155,7 +161,6 @@ export function MapNodeDetails({ map, nodeId, catalog, onSelect, edit }: {
           {edit ? <textarea id={`${id}-input`} aria-label="输入内容" value={input} disabled={edit.disabled} rows={6} onChange={event => changeField('input', event.target.value)} /> : <>{input === '' && <p>未填写输入内容。</p>}<pre className="scheduler-text scheduler-prose" data-testid="node-input">{input}</pre></>}
         </section>}
         <TaskPrompt bot={bot} botProblem={botProblem} />
-        {(['input_rule', 'output_rule'] as const).map(field => <section key={field} aria-label={field}><h4>{field}</h4><pre className="scheduler-text">{definition ? JSON.stringify(definition[field] ?? [], null, 2) : 'JSON 无效，无法预览。'}</pre></section>)}
       </div>
     </div>
   </section>

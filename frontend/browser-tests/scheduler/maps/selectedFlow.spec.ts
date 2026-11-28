@@ -39,7 +39,7 @@ test('selected creation Map is visible with only a textual business request', as
     const outputs = page.getByRole('region', { name: 'Map 输出规则', exact: true })
     await expect(outputs.getByRole('listitem')).toHaveCount(1)
     await expect(outputs.getByText('created_map', { exact: true })).toBeVisible()
-    await page.getByRole('button', { name: '+ 发起 Run', exact: true }).click()
+    await page.getByRole('button', { name: '开始', exact: true }).click()
     const launch = page.getByRole('form', { name: '发起 Run', exact: true })
     await expect(launch.getByRole('textbox', { name: '本次要求', exact: true })).toBeVisible()
     const bindings = launch.getByRole('group', { name: 'Run 文件输入绑定' })

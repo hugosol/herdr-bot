@@ -248,7 +248,7 @@ test(`P30 ${capability} preflight accepts available materials and explicitly rej
   await page.goto(`${server.baseURL}?layout=expanded`)
   await page.getByTestId('tab-scheduler').click()
   await page.getByRole('button', { name: '脚本真实预检', exact: true }).click()
-  await page.getByRole('button', { name: '+ 发起 Run', exact: true }).click()
+  await page.getByRole('button', { name: '开始', exact: true }).click()
   const form = page.getByRole('form', { name: '发起 Run', exact: true })
   await form.getByRole('combobox', { name: '管理者 Task', exact: true }).selectOption(manager)
   await form.getByRole('combobox', { name: '管理者 zone', exact: true }).selectOption('test/script')

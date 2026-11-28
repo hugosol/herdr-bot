@@ -62,7 +62,7 @@ test('nesting P08 P09 P11 root named inputs are edited, rejected and rebound thr
   const definition = await readMap()
   const runIds: string[] = []
   for (const [index, material] of [null, first, second].entries()) {
-    await page.getByRole('button', { name: '+ 发起 Run', exact: true }).click()
+    await page.getByRole('button', { name: '开始', exact: true }).click()
     await page.getByRole('combobox', { name: '管理者 Task' }).selectOption(ids.manager)
     await page.getByRole('combobox', { name: '管理者 zone' }).selectOption(zone)
     const business = `BUSINESS-${index}: brief ${first} must not discover any file`
@@ -72,7 +72,7 @@ test('nesting P08 P09 P11 root named inputs are edited, rejected and rebound thr
     await expect(page.getByRole('form', { name: '发起 Run', exact: true }).getByRole('status')).toContainText('配置校验通过')
     if (index === 0) expect(server.herdrCalls()).toEqual([])
     server.setHerdrBehavior({ native_session: { source: 'herdr:omp', agent: 'omp', kind: 'id', value: `browser-named-${index}` } })
-    await page.getByRole('button', { name: '启动 Run', exact: true }).click()
+    await page.getByRole('button', { name: '发起流程', exact: true }).click()
     await expect(page.getByRole('heading', { name: 'Run 详情', exact: true })).toBeVisible()
     const id = page.url().split('#workflow/')[1]; runIds.push(id)
     const detail = await (await page.request.get(`${server.baseURL}/api/workflow/runs/${id}`)).json()
@@ -118,7 +118,7 @@ test('GitHub launch writes the clone request and preserves 本次要求 as Run b
   await page.goto(`${server.baseURL}?layout=expanded`)
   await page.getByRole('tab', { name: 'scheduler', exact: true }).click()
   await page.getByRole('button', { name: definition.title, exact: true }).click()
-  await page.getByRole('button', { name: '+ 发起 Run', exact: true }).click()
+  await page.getByRole('button', { name: '开始', exact: true }).click()
   const form = page.getByRole('form', { name: '发起 Run', exact: true })
   const link = form.getByRole('textbox', { name: 'GitHub 仓库链接' })
   const parent = form.getByRole('textbox', { name: '克隆父目录' })
@@ -131,7 +131,7 @@ test('GitHub launch writes the clone request and preserves 本次要求 as Run b
   await form.getByRole('combobox', { name: '管理者 Task' }).selectOption(ids.manager)
   await form.getByRole('combobox', { name: '管理者 zone' }).selectOption(zone)
   const preflight = form.getByRole('button', { name: '校验启动配置' })
-  const submit = form.getByRole('button', { name: '启动 Run' })
+  const submit = form.getByRole('button', { name: '发起流程' })
 
   const launchRequests: string[] = []
   page.on('request', request => {
@@ -349,8 +349,8 @@ test('P12 invalid start stays on the launch form without external effects', asyn
   await page.goto(`${server.baseURL}?layout=expanded`)
   await page.getByRole('tab', { name: 'scheduler', exact: true }).click()
   await page.getByRole('button', { name: '启动图', exact: true }).click()
-  await page.getByRole('button', { name: '+ 发起 Run', exact: true }).click()
-  await page.getByRole('button', { name: '启动 Run', exact: true }).click()
+  await page.getByRole('button', { name: '开始', exact: true }).click()
+  await page.getByRole('button', { name: '发起流程', exact: true }).click()
   await expect(page.getByRole('form', { name: '发起 Run' })).toContainText('启动预检未通过')
   expect(page.url()).not.toContain('#workflow/')
   expect(server.herdrCalls()).toEqual([])
@@ -395,12 +395,12 @@ test('P9 P10 P12 P67 P68 manager Run opens refreshable read-only details @time-c
   await page.goto(`${server.baseURL}?layout=expanded`)
   await page.getByRole('tab', { name: 'scheduler', exact: true }).click()
   await page.getByRole('button', { name: '启动图', exact: true }).click()
-  await page.getByRole('button', { name: '+ 发起 Run', exact: true }).click()
+  await page.getByRole('button', { name: '开始', exact: true }).click()
   await page.getByRole('combobox', { name: '管理者 Task' }).selectOption(ids.manager)
   await page.getByRole('combobox', { name: '管理者 zone' }).selectOption(zone)
   const requirements = '# 浏览器原文\n\n- 不可改写  空格\n末尾\n'
   await page.getByRole('textbox', { name: '本次要求' }).fill(requirements)
-  await page.getByRole('button', { name: '启动 Run', exact: true }).click()
+  await page.getByRole('button', { name: '发起流程', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Run 详情' })).toBeVisible()
   const url = page.url()
   expect(url).toContain('#workflow/')

@@ -151,8 +151,10 @@ export function RunLaunchForm({ file, declarations = [], requirements = '', acti
       <p>{issue.nodeId && `node ${issue.nodeId}：`}{issue.message}</p><div className="scheduler-actions">{correction(issue)}</div>
     </li>)}</ul></div>}
     {result?.kind === 'valid' && <p role="status">配置校验通过，Workspace：{result.workspaceName}。尚未启动，未创建 Run 或 Chat。</p>}
+    <div className="scheduler-execution-row">
+      <button type="button" className="scheduler-execution-button" disabled={loading || busy} onClick={() => void launch()}><span aria-hidden="true">▶</span> 发起流程</button>
+    </div>
     <div className="scheduler-actions">
-      <button type="button" disabled={loading || busy} onClick={() => void launch()}>启动 Run</button>
       <button type="submit" disabled={loading || busy}>{busy ? '正在处理……' : '校验启动配置'}</button>
       <button type="button" disabled={loading || busy} onClick={() => setRevision(value => value + 1)}>刷新启动选项</button>
       <button type="button" disabled={busy} onClick={onClose}>返回 Map</button>
