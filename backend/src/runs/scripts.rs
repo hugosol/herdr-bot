@@ -142,7 +142,7 @@ fn execute(state: &AppState, run: &Run, execution: &NodeExecution, prepared: Pre
             else if log.last().is_some_and(|byte| *byte != b'\n') { retain_log(&mut log, b"\n"); }
             log
         });
-        let request = json!({"script":prepared.path,"source":prepared.source,"context":{"serviceUrl":service_url,"runId":run.id,"executionId":execution.id,"zone":execution.zone,"input":input,"inputs":execution.inputs.as_deref().unwrap_or_default(),"outputRule":execution.output_rule.as_deref().unwrap_or_default(),"outputDirectory":Path::new(&run.zone).join(".manager-zone").join(".workflow").join(&run.id).join(&execution.id)}});
+        let request = json!({"script":prepared.path,"source":prepared.source,"context":{"serviceUrl":service_url,"proxy":state.proxy.as_deref(),"runId":run.id,"executionId":execution.id,"zone":execution.zone,"input":input,"inputs":execution.inputs.as_deref().unwrap_or_default(),"outputRule":execution.output_rule.as_deref().unwrap_or_default(),"outputDirectory":Path::new(&run.zone).join(".manager-zone").join(".workflow").join(&run.id).join(&execution.id)}});
         let protocol = (|| -> Result<(), String> {
             serde_json::to_writer(&mut stdin, &request).map_err(|error| error.to_string())?;
             stdin.write_all(b"\n").map_err(|error| error.to_string())?;

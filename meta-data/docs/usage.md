@@ -52,6 +52,10 @@ Bot 绑定 `"script": "export-result.ts"`，node 声明 `"output_rule": [{"id":"
 
 context 提供 runId、executionId、zone（节点工作目录）、input（node.input 原文）、inputs（已解析命名地址）、outputRule、outputDirectory（本次 Run/execution 的材料目录）和 serviceUrl（当前 herdr-bot 的 HTTP origin，无末尾斜杠）。serviceUrl 来自已绑定 listener 的实际地址和端口；IPv4／IPv6 通配监听分别使用 127.0.0.1／[::1]，具体绑定地址保持不变。它不是新增配置项，不读取提示词词典或请求 Host，也不从执行 zone 寻找配置。`register-zone.ts` 使用此地址登记和读回 zone，并在结果材料中记录同一 service_url。输入绑定冻结不等于文件内容冻结。每次派发新建 Bun 进程，入口源码按接受时读取的内容执行；相对 import 仍从脚本原目录解析，依赖文件不作历史快照。修改用于之后的派发，不提供恢复旧脚本进程。
 
+`context.proxy` 是服务配置顶层 `proxy` 的 URL 字符串，未配置时为 `null`。例如在 TOML 的任何表段之前设置 `proxy = "http://127.0.0.1:10808"`，重启后生效。支持 HTTP CONNECT（`http://`）和 SOCKS5（`socks5://`、`socks5h://`），地址须带 DNS 主机名或 IPv4 地址及端口，不接受 IPv6、认证信息、查询、片段或非根路径。克隆脚本对两种 SOCKS5 URL 都使用代理端 DNS 解析，不采用本地解析。该配置供后端和脚本显式使用，不设置全局代理环境变量，也不自动代理 `serviceUrl` 请求。
+
+当前仅 `github-clone.ts` 将 `context.proxy` 用于 `git clone` 的 SSH 连接。它使用 PATH 或 Git for Windows 安装目录中的 `connect.exe` 建立代理隧道，先读取 SSH 的有效 HostName，保留 `github.com` 或 `ssh.github.com` 及 SSH 配置的端口，兼容 `ssh.github.com:443`。为避免连接工具的本地子网直连规则，其他 HostName（包括数值 IP）在创建目标目录前拒绝。保留现有 SSH 认证和主机信任检查，不修改用户 Git 或 SSH 配置。配置代理后，工具缺失、地址不受支持或连接失败均报告失败，不回退直连；省略配置则保留原有 SSH 行为。克隆后的本地 Git 核验不使用这个代理。
+
 脚本是可信代码，不是沙箱：可以使用 Bun 的文件、网络和进程能力，拥有后端账户权限；外部程序和 npm 依赖需预先准备，执行时禁止 Bun 自动安装包。console 日志与结果协议分离。修改 herdr-bot 系统定义应通过 context.host，而不是直接覆盖内部 JSON。
 
 两个发布业务脚本通过 host(operation,args) 复用宿主持久化：read_json({path})／parse_json({text}) 严格拒绝重复 JSON key，read_text({path}) 严格读取 UTF-8，target(唯一 Task／Map 定位) 读取完整目标，bot_read({id}) 返回 bot 与 revision，bot_save({id,content,revision}) 执行唯一绑定、活动定义保护和 revision 检查，material({id,document}) 安全新建并完整读回 JSON 材料。此处 content 不含顶层 id，revision 创建时为 null、修改时使用真实读回值。宿主操作失败会抛出带 code/message 的错误；它不是权限限制，也不是通用脚本的必经步骤。

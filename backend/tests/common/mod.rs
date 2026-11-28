@@ -396,6 +396,7 @@ pub fn config_with_countdown(
         static_directory: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("static"),
         data_directory: working_directory.join(".data"),
         listen_addr: "0.0.0.0:0".to_string(),
+        proxy: None,
         operations: herdr_bot::Operations {
             start: binding(),
             stop: binding(),

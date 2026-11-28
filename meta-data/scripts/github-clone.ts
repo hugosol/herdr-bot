@@ -1,13 +1,15 @@
 import { spawn, spawnSync } from "node:child_process";
 import { lstat, mkdir, realpath } from "node:fs/promises";
 import { writeSync, type Stats } from "node:fs";
-import { isAbsolute, join, parse, resolve } from "node:path";
+import { isIPv4 } from "node:net";
+import { basename, dirname, isAbsolute, join, parse, resolve } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 
 type FileBinding = { id: string; path: string };
 type Context = {
   inputs?: FileBinding[];
   outputRule?: { id: string }[];
+  proxy?: string | null;
   host(operation: "read_json", args: { path: string }): Promise<unknown>;
   host(operation: "material", args: { id: string; document: unknown }): Promise<FileBinding>;
 };
@@ -23,6 +25,57 @@ function reject(code: string, message: string): never { throw new CloneError(cod
 function message(error: unknown): string { return error instanceof Error ? error.message : String(error); }
 function code(error: unknown): string | undefined {
   return error && typeof error === "object" && "code" in error ? String(error.code) : undefined;
+}
+type CloneProxy = { http: boolean; authority: string };
+function cloneProxy(value: Context["proxy"]): CloneProxy | null {
+  if (value == null) return null;
+  const match = typeof value === "string" && /^(http|socks5h?):\/\/([a-z0-9.-]+):([0-9]+)\/?$/i.exec(value);
+  if (!match || match[0] !== value) reject("invalid-proxy", "proxy 必须为 http、socks5 或 socks5h 的主机与端口地址，不接受认证、路径、查询或片段。");
+  const [, scheme, host, portText] = match;
+  const hostname = host.replace(/\.$/, "");
+  const port = Number(portText);
+  if (port < 1 || port > 65_535 || hostname.length > 253 ||
+      hostname.split(".").some(label => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label)) ||
+      (/^[0-9.]+$/.test(host) && !isIPv4(host))) {
+    reject("invalid-proxy", "proxy 必须包含有效的 ASCII 主机名或 IPv4 地址和端口（1–65535）。");
+  }
+  return { http: scheme.toLowerCase() === "http", authority: `${host}:${port}` };
+}
+function shellQuote(arg: string): string { return "'" + arg.replaceAll("'", "'\\''") + "'"; }
+function proxyCloneEnv(proxy: CloneProxy, git: string, ssh: string, cwd: string, env: NodeJS.ProcessEnv) {
+  const gitBin = dirname(git);
+  const connector = Bun.which("connect.exe") ?? (/^(?:bin|cmd)$/i.test(basename(gitBin))
+    ? Bun.which(resolve(gitBin, "../mingw64/bin/connect.exe")) : null);
+  if (!connector) reject("proxy-connector-unavailable", "配置了 proxy，但在 PATH 或 Git 安装中找不到 connect.exe。");
+  const configuration = spawnSync(ssh, ["-G", "-o", "BatchMode=yes", "-o", "PermitLocalCommand=no", "git@github.com"], {
+    cwd, env, windowsHide: true, timeout: 5_000, maxBuffer: LOG_BYTES, encoding: "utf8",
+  });
+  if (configuration.error || configuration.status !== 0) {
+    throw new CloneError("ssh-config-failed", "无法读取 SSH 的有效连接配置。", {
+      error: configuration.error ? message(configuration.error) : undefined,
+      exit_code: configuration.status, stderr_tail: configuration.stderr,
+    });
+  }
+  const hostname = /^hostname ([^\r\n]+)$/m.exec(configuration.stdout)?.[1].toLowerCase();
+  // Numeric destinations can trigger connect.exe's built-in subnet bypass, even with remote DNS.
+  if (hostname !== "github.com" && hostname !== "ssh.github.com") {
+    reject("unsupported-proxy-destination", "代理克隆的 SSH HostName 必须是 github.com 或 ssh.github.com，以避免代理绕过。");
+  }
+  // Native OpenSSH starts the command directly; Git's OpenSSH can send it through a POSIX shell.
+  if (/["$`\x00-\x1f]/.test(connector)) reject("unsafe-proxy-connector-path", "connect.exe 的路径不能安全传给 SSH ProxyCommand。");
+  const executable = connector.replaceAll("\\", "/").replaceAll("%", "%%");
+  const route = proxy.http ? `-H ${proxy.authority}` : `-5 -R remote -a none -S ${proxy.authority}`;
+  const proxyCommand = shellQuote(`ProxyCommand="${executable}" ${route} ${hostname} %p`);
+  const overrides = {
+    CONNECT_DIRECT: `!${hostname}`, HTTP_DIRECT: `!${hostname}`, SOCKS_DIRECT: `!${hostname}`,
+    SOCKS4_DIRECT: `!${hostname}`, SOCKS5_DIRECT: `!${hostname}`,
+    HTTP_PROXY_USER: "", HTTP_PROXY_PASSWORD: "",
+    GIT_SSH_COMMAND: `${env.GIT_SSH_COMMAND} -o ${proxyCommand} -o ProxyJump=none -o ControlPath=none -o ProxyUseFdpass=no`,
+  };
+  return {
+    ...Object.fromEntries(Object.entries(env).filter(([name]) => !Object.hasOwn(overrides, name.toUpperCase()))),
+    ...overrides,
+  };
 }
 function repository(input: unknown) {
   if (typeof input !== "string") reject("invalid-request", "github_url 必须是字符串。");
@@ -139,6 +192,7 @@ export default async function githubClone(context: Context) {
       reject("invalid-request", "clone_request 仅接受 github_url 与 parent_directory 两个字段。");
     }
     const identity = repository(request.github_url);
+    const proxy = cloneProxy(context.proxy);
     const parent = request.parent_directory;
     if (typeof parent !== "string" || !isAbsolute(parent) || !/^(?:[A-Za-z]:[\\/]|\\\\[^\\/]+[\\/][^\\/]+)/.test(parent) || /[\x00-\x1f]/.test(parent) || parent.startsWith("\\\\?\\") || parent.startsWith("\\\\.\\") || parent.split(/[\\/]/).some(part => part === "." || part === ".." || /[. ]$/.test(part)) || /:/.test(parent.slice(2))) {
       reject("invalid-parent", "parent_directory 必须是无设备前缀、路径穿越或歧义分量的绝对目录路径。");
@@ -157,8 +211,9 @@ export default async function githubClone(context: Context) {
     Object.assign(env, {
       GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_TERMINAL_PROMPT: "0", GIT_LFS_SKIP_SMUDGE: "1",
       GIT_SSH_VARIANT: "ssh",
-      GIT_SSH_COMMAND: `"${ssh.replaceAll("\\", "/")}" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UpdateHostKeys=no -o PermitLocalCommand=no -o RemoteCommand=none -o ClearAllForwardings=yes`,
+      GIT_SSH_COMMAND: `${shellQuote(ssh.replaceAll("\\", "/"))} -o BatchMode=yes -o StrictHostKeyChecking=yes -o UpdateHostKeys=no -o PermitLocalCommand=no -o RemoteCommand=none -o ClearAllForwardings=yes`,
     });
+    const cloneEnv = proxy ? proxyCloneEnv(proxy, git, ssh, parent_directory, env) : env;
     stage = "reserve";
     await directory(parent_directory);
     try { await mkdir(target); }
@@ -176,7 +231,7 @@ export default async function githubClone(context: Context) {
     effects.clone = "attempted";
     const deadline = Date.now() + TIMEOUT_MS;
     const config = ["-c", "core.hooksPath=/dev/null", "-c", "protocol.allow=never", "-c", "protocol.ssh.allow=always"];
-    await gitCommand(git, [...config, "clone", "--progress", "--depth=1", "--no-recurse-submodules", "--template=", "--", identity.ssh_url, target], parent_directory, env, deadline, true);
+    await gitCommand(git, [...config, "clone", "--progress", "--depth=1", "--no-recurse-submodules", "--template=", "--", identity.ssh_url, target], parent_directory, cloneEnv, deadline, true);
     effects.clone = "succeeded";
     stage = "verify";
     effects.verification = "attempted";

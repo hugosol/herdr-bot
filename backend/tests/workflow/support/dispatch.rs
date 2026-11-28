@@ -54,10 +54,14 @@ impl Scenario {
         scenario
     }
     async fn with_collect_wait(seconds: u64) -> Self {
+        Self::with_settings(seconds, None).await
+    }
+    async fn with_settings(seconds: u64, proxy: Option<String>) -> Self {
         let data = TempDir::new("dispatch records");
         let herdr = HerdrFixture::new("dispatch external");
         let fixtures = common::repo_fixtures_dir();
         let mut config = common::config(&fixtures.join("operations/success.bat"), &fixtures.join("operations"));
+        config.proxy = proxy;
         config.data_directory = data.path().join("data");
         config.sessions.history_file = data.path().join("session-history.json");
         // The controlled host acknowledges startup but has no periodic heartbeat loop.

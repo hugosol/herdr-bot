@@ -161,6 +161,7 @@ pub struct AppState {
     /// 每个已登记 zone 只有一条真实监听和一份节流状态；它只观察本地状态，不触发远端 fetch。
     pub zone_watch: Arc<watch::ZoneWatchManager>,
     script_service_url: Arc<OnceLock<String>>,
+    proxy: Option<Arc<str>>,
     agent: Option<Arc<sessions::AgentAuth>>,
 }
 
@@ -277,6 +278,7 @@ pub fn app_with_state(
     let (start, stop) = config.operations.selected(config.herdr.backend);
     let state = AppState {
         script_service_url: Arc::new(OnceLock::new()),
+        proxy: config.proxy.as_deref().map(Arc::from),
         agent: None,
         start_operation: ScriptOperation::new(start.script.clone(), start.working_directory.clone()),
         stop_operation: ScriptOperation::new(stop.script.clone(), stop.working_directory.clone()),

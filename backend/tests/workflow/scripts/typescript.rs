@@ -264,6 +264,40 @@ async fn ended_count(s: &Scenario, run: &Value, count: usize) -> Value {
 }
 
 #[tokio::test]
+async fn typescript_configured_proxy_delivers_real_workflow_artifact() {
+    const PATH: &str = "/api/workflow/proxy-fixture/artifact";
+    const ARTIFACT: &str = "workflow material from the owned proxy\n";
+    let proxy = TestServer::start_app(axum::Router::new().route(
+        PATH,
+        axum::routing::get(|| async { ARTIFACT }),
+    )).await;
+    let proxy_url = format!("http://{}", proxy.addr());
+    let s = Scenario::with_settings(5400, Some(proxy_url.clone())).await;
+    let target = format!("http://{}{PATH}", s.server.addr());
+    let direct = get_over_tcp(s.server.addr(), PATH).await;
+    assert_eq!(direct.status, 404, "{}", direct.body);
+
+    let source = format!(r#"import {{join}} from 'node:path';
+export default async function(context) {{
+    const proxy = context.proxy == null ? false : {{url: context.proxy, respectNoProxy: false}};
+    if (proxy && proxy.url !== {proxy}) throw new Error('refusing an unexpected proxy destination');
+    const response = await fetch({target}, {{proxy, redirect: 'error', signal: AbortSignal.timeout(2000)}});
+    if (!response.ok) throw new Error('artifact unavailable: ' + response.status);
+    const path = join(context.zone, 'downloaded-artifact.txt');
+    await Bun.write(path, await response.arrayBuffer());
+    return {{status:'success', outputs:[{{id:'result',path}}]}};
+}}"#, proxy = json!(proxy_url), target = json!(target));
+    bind(&s, &source, json!([{"id":"result"}])).await;
+    let run = s.start("typescript-proxy-manager").await;
+    s.dispatch("typescript-proxy-manager", &["custom"]).await;
+    let result = ended(&s, &run).await;
+    assert_eq!(result["run"]["nodes"]["custom"]["execution"]["lifecycle"]["status"], "succeeded", "{result}");
+    let output = &result["reports"][0]["outputs"][0];
+    assert_eq!(output["id"], "result");
+    assert_eq!(fs::read(output["path"].as_str().unwrap()).unwrap(), ARTIFACT.as_bytes());
+}
+
+#[tokio::test]
 async fn typescript_dynamic_zone_uses_selected_root_without_chat_or_binding_mutation() {
     let s = Scenario::new().await;
     bind(&s, r#"import {join, resolve} from 'node:path';

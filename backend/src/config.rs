@@ -39,6 +39,9 @@ pub struct Config {
     pub data_directory: PathBuf,
     /// Axum 监听地址，例如 `0.0.0.0:8787`（非回环，局域网可达）。
     pub listen_addr: String,
+    /// Optional proxy URL supplied to trusted TypeScript scripts.
+    #[serde(default, deserialize_with = "deserialize_proxy")]
+    pub proxy: Option<String>,
     /// 固定脚本操作绑定。
     pub operations: Operations,
     /// mDNS 发布设置；整个 `[mdns]` 段可缺省，缺省等于默认（启用、地址自动选择）。
@@ -72,6 +75,54 @@ pub struct Config {
     /// Service-level definition directories, relative to the configuration file.
     #[serde(default)]
     pub scheduler: SchedulerConfig,
+}
+
+fn deserialize_proxy<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let proxy = Option::<String>::deserialize(deserializer)?;
+    if proxy.as_deref().is_some_and(|value| !valid_proxy_url(value)) {
+        return Err(de::Error::custom(
+            "proxy 必须是 http://host:port、socks5://host:port 或 socks5h://host:port（DNS 名或 IPv4；不支持凭据、路径、查询或片段）",
+        ));
+    }
+    Ok(proxy)
+}
+
+fn valid_proxy_url(value: &str) -> bool {
+    let Ok(uri) = value.parse::<axum::http::Uri>() else {
+        return false;
+    };
+    let (Some(scheme), Some(authority)) = (uri.scheme_str(), uri.authority()) else {
+        return false;
+    };
+    if !["http", "socks5", "socks5h"]
+        .iter()
+        .any(|allowed| scheme.eq_ignore_ascii_case(allowed))
+        || !matches!(uri.path(), "" | "/")
+        || uri.query().is_some()
+        || value.contains('#')
+        || authority.as_str().contains('@')
+        || !authority.port().is_some_and(|port| {
+            port.as_u16() != 0 && port.as_str().bytes().all(|byte| byte.is_ascii_digit())
+        })
+    {
+        return false;
+    }
+    let host = authority.host();
+    let name = host.strip_suffix('.').unwrap_or(host);
+    if name.bytes().all(|byte| byte.is_ascii_digit() || byte == b'.') {
+        return host.parse::<Ipv4Addr>().is_ok();
+    }
+    name.len() <= 253
+        && name.split('.').all(|label| {
+            !label.is_empty()
+                && label.len() <= 63
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+        })
 }
 
 fn prompts_file_by_default() -> PathBuf {
@@ -805,6 +856,50 @@ working_directory = 'C:\work'
 [herdr]
 workspace_name = 'bot-playground'
 "#;
+
+    #[test]
+    fn proxy_defaults_to_none_and_preserves_supported_urls() {
+        assert_eq!(Config::from_toml(LEGACY_CONFIG).unwrap().proxy, None);
+        for url in [
+            "http://127.0.0.1:10808",
+            "socks5://localhost:1/",
+            "SOCKS5H://proxy-1.example.:65535",
+        ] {
+            let raw = format!("proxy = '{url}'\n{LEGACY_CONFIG}");
+            assert_eq!(Config::from_toml(&raw).unwrap().proxy.as_deref(), Some(url));
+        }
+    }
+
+    #[test]
+    fn proxy_rejects_invalid_values_instead_of_falling_back() {
+        for value in [
+            "42",
+            "true",
+            "''",
+            "'127.0.0.1:10808'",
+            "'https://127.0.0.1:10808'",
+            "'http://:10808'",
+            "'http://127.0.0.1'",
+            "'http://127.0.0.1:0'",
+            "'http://127.0.0.1:+10808'",
+            "'http://127.0.0.1:65536'",
+            "'http://127.0.0.1:port'",
+            "'http://127.0.0.256:10808'",
+            "'http://[::1]:10808'",
+            "'http://bad..example:10808'",
+            "'http://-bad.example:10808'",
+            "'http://user:pass@127.0.0.1:10808'",
+            "'http://@127.0.0.1:10808'",
+            "'http://127.0.0.1:10808/proxy'",
+            "'http://127.0.0.1:10808/?'",
+            "'http://127.0.0.1:10808/#'",
+            "' http://127.0.0.1:10808'",
+        ] {
+            let raw = format!("proxy = {value}\n{LEGACY_CONFIG}");
+            let error = Config::from_toml(&raw).expect_err(value);
+            assert!(error.to_string().contains("proxy"), "{value}: {error}");
+        }
+    }
 
     #[test]
     fn legacy_config_without_git_section_defaults_to_five_minutes() {
