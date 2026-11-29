@@ -62,6 +62,14 @@
         {
           "kind": "collection",
           "path": "${roots.wayfinder}/dependent-skills/codebase-exploration"
+        },
+        {
+          "kind": "skill",
+          "path": "${roots.expert_translate}"
+        },
+        {
+          "kind": "skill",
+          "path": "${roots.pdf_book_translate}"
         }
       ],
       "extensions": [
@@ -89,7 +97,8 @@
         "${roots.wayfinder_skills}/wayfinder",
         "${roots.wayfinder}/dependent-skills/codebase-exploration/writing-for-agents",
         "${roots.wayfinder}/dependent-skills/codebase-exploration/improve-codebase-architecture",
-        "${roots.wayfinder}/dependent-skills/codebase-exploration/expert-translate",
+        "${roots.expert_translate}",
+        "${roots.pdf_book_translate}",
         "${roots.wayfinder}/dependent-skills/codebase-exploration/grilling",
         "${roots.wayfinder}/dependent-skills/codebase-exploration/domain-modeling",
         "${roots.wayfinder}/dependent-skills/codebase-exploration/codebase-design",

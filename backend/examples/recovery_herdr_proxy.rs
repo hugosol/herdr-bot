@@ -1,5 +1,4 @@
-//! Acceptance-only transparent CLI recorder with one explicit notification fault.
-//! Native hosts and Herdr remain installed programs; never used by product code.
+//! Acceptance CLI recorder with scoped external faults and optional receipt mutation.
 use serde_json::{json, Value};
 use std::{env, fs::{self, OpenOptions}, io::Write, process::{Command, Stdio}};
 
@@ -21,14 +20,18 @@ fn main() {
     let notification = args.first().is_some_and(|s| s == "agent")
         && args.get(1).is_some_and(|s| s == "prompt")
         && args.get(3).is_some_and(|s| s.starts_with("Chief report\nReport: "));
-    let rejected = notification && root.join("reject-notification").exists();
+    let workflow_notification = args.first().is_some_and(|s| s == "agent")
+        && args.get(1).is_some_and(|s| s == "prompt")
+        && args.get(3).is_some_and(|s| s.starts_with("Workflow report\nRun: "));
+    let rejected = (notification && root.join("reject-notification").exists())
+        || (workflow_notification && root.join("reject-workflow-notification").exists());
     let calls = root.join("calls");
     fs::create_dir_all(&calls).unwrap();
     let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
     let name = format!("{at}-{}", std::process::id());
     let temporary = calls.join(format!("{name}.tmp"));
     let mut record = OpenOptions::new().create_new(true).write(true).open(&temporary).unwrap();
-    let bytes = serde_json::to_vec(&json!({"argv": args, "notification": notification, "rejected": rejected})).unwrap();
+    let bytes = serde_json::to_vec(&json!({"argv": args, "notification": notification, "workflowNotification": workflow_notification, "rejected": rejected})).unwrap();
     record.write_all(&bytes).unwrap();
     drop(record);
     fs::rename(temporary, calls.join(format!("{name}.json"))).unwrap();
