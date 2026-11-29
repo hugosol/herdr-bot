@@ -56,6 +56,8 @@ pub(crate) struct CreateChatRequest {
     thinking: Option<String>,
     #[serde(default, deserialize_with = "nullable_override")]
     skill: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present_value")]
+    prompt: Option<String>,
     /// 仅用于本次创建的命名规则；省略时使用 Task 规则，不写回 Task。
     #[serde(default)]
     chat_name_rule: Option<String>,
@@ -142,6 +144,7 @@ pub(crate) async fn create_chat(state: AppState, input: CreateChatRequest) -> Re
     if let Some(model) = input.model { task.trigger.model = model; }
     if let Some(thinking) = input.thinking { task.trigger.thinking = thinking; }
     if let Some(skill) = input.skill { task.trigger.skill = skill; }
+    if let Some(prompt) = input.prompt { task.trigger.prompt = prompt; }
     if let Some(rule) = input.chat_name_rule { task.chat_name = rule; }
     let rule = &task.chat_name;
     if rule.trim().is_empty() {

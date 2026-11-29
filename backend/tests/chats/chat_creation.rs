@@ -2330,6 +2330,51 @@ async fn an_empty_trigger_starts_a_ready_chat_without_submitting_a_prompt() {
     assert_eq!(calls_of_kind(&inputs.herdr, "agent_start").len(), 2);
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn creation_prompt_override_is_used_and_recorded_without_changing_task() {
+    let inputs = input_fixture("one-time prompt override").await;
+    let task = save_task(&inputs.server, input_task(None, "保存的固定指示")).await;
+    let task_id = task["id"].as_str().unwrap();
+
+    for (prompt, input) in [("重跑固定指示", "本次输入"), ("", "")] {
+        let preview_response = preview(&inputs.server, &inputs.zone, task_id).await;
+        assert_eq!(preview_response.status, 200, "{}", preview_response.body);
+        let preview: Value = serde_json::from_str(&preview_response.body).unwrap();
+        let mut body = create_body(&inputs.zone, task_id, &preview, input);
+        body["prompt"] = json!(prompt);
+        let response = create(&inputs.server, body).await;
+        assert_eq!(response.status, 202, "{}", response.body);
+        let accepted: Value = serde_json::from_str(&response.body).unwrap();
+        let finished = wait_stage(&inputs.server, accepted["id"].as_str().unwrap(), "succeeded").await;
+        assert_eq!(finished["inputSubmitted"], !prompt.is_empty());
+
+        let chat_id = finished["chatId"].as_str().unwrap();
+        let history = get_over_tcp(
+            inputs.server.addr(),
+            &format!("/api/chats/history?chatId={chat_id}"),
+        )
+        .await;
+        assert_eq!(history.status, 200, "{}", history.body);
+        let history: Value = serde_json::from_str(&history.body).unwrap();
+        assert_eq!(history["total"], 1);
+        let chat = &history["sessions"][0];
+        assert_eq!(chat["sourceTaskId"], task_id);
+        let options = &chat["launchOptions"];
+        assert_eq!(options["agent"], "omp");
+        assert_eq!(options["zoneId"], inputs.zone);
+        assert_eq!(options["workspaceTarget"], "default");
+        assert_eq!(options["input"], input);
+        assert_eq!(options["trigger"], json!({
+            "model": "default", "thinking": "default", "skill": null, "prompt": prompt,
+        }));
+    }
+
+    let prompts = calls_of_kind(&inputs.herdr, "agent_prompt");
+    assert_eq!(prompts.len(), 1);
+    assert_eq!(common::prompt_body(&prompts[0]), "重跑固定指示\n\n本次输入");
+    assert_eq!(read_task(&inputs.server, task_id).await["prompt"], "保存的固定指示");
+}
+
 /// P31：Skill-only 仍从公开入口进入既定提交，正文是单独的 Skill 调用；不补造 prompt 或 input。
 #[tokio::test(flavor = "multi_thread")]
 async fn a_skill_only_task_submits_the_bare_skill_call() {

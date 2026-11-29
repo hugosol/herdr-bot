@@ -189,6 +189,7 @@ export function createChat(input: {
   expectedName: string
   chatNameRule?: string
   input: string
+  prompt?: string
   workspaceTarget?: 'default' | 'current'
   retro?: NativeRecordSelector
 } & Partial<TaskSelection>): Promise<ChatResult<ChatCreation>> {
@@ -211,8 +212,26 @@ export type NativeSessionRecord = {
   sessionDirectory?: string | null
 }
 
+export type HistoryLaunchOptions = {
+  agent?: TaskSelection['agent'] | null
+  suite?: string | null
+  trigger?: {
+    model?: TaskSelection['model'] | null
+    thinking?: TaskSelection['thinking'] | null
+    skill?: TaskSelection['skill']
+    prompt?: string | null
+  } | null
+  zoneId?: string | null
+  workspaceTarget?: 'default' | 'current' | null
+  chatNameRule?: string | null
+  input?: string | null
+  retro?: NativeRecordSelector | null
+}
+
 export type HistoryChat = {
   chatId: string
+  sourceTaskId?: string | null
+  launchOptions?: HistoryLaunchOptions | null
   sessionName: string | null
   agentType?: string | null
   cwd?: string | null

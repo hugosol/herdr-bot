@@ -52,8 +52,12 @@ function RecordedAt({ at }: { at: number }) {
   return <time dateTime={time.toISOString()}>{time.toLocaleString('zh-CN')}</time>
 }
 
+type HistoryLaunch =
+  | { rerun: HistoryChat; retro?: never }
+  | { rerun?: never; initialTaskId: 'task-retro'; retro: { selector: NativeRecordSelector; cwd: string | null; sessionDirectory?: string | null } }
+
 function HistoryPanel({ feed, chatId }: { feed: SessionFeed; chatId?: string }) {
-  const [retro, setRetro] = useState<{ selector: NativeRecordSelector; cwd: string | null; sessionDirectory?: string | null } | null>(null)
+  const [launch, setLaunch] = useState<HistoryLaunch | null>(null)
   const [page, setPage] = useState(1)
   const [state, setState] = useState<HistoryState>({ kind: 'loading' })
   const snapshot = useSessionFeedSnapshot(feed)
@@ -76,10 +80,10 @@ function HistoryPanel({ feed, chatId }: { feed: SessionFeed; chatId?: string }) 
   }, [page, chatId])
 
   return <section aria-label="历史会话" className="history-panel">
-    {retro !== null && <ChatCreationDialog
-      initialTaskId="task-retro"
-      retro={retro}
-      onClose={() => setRetro(null)}
+    {launch !== null && <ChatCreationDialog
+      key={'initialTaskId' in launch ? `retro:${JSON.stringify(launch.retro.selector)}` : `rerun:${launch.rerun.chatId}`}
+      {...launch}
+      onClose={() => setLaunch(null)}
     />}
     {state.kind === 'loading' ? <p role="status">正在读取历史会话…</p> : null}
     {state.kind === 'error' ? <p role="alert">读取历史会话失败，未确认历史数据。请退出后重新进入历史视图。</p> : null}
@@ -89,7 +93,7 @@ function HistoryPanel({ feed, chatId }: { feed: SessionFeed; chatId?: string }) 
       <tbody>{state.sessions.map((chat) => {
         const occupancy = registered.get(chat.chatId)
         return <tr key={chat.chatId}>
-          <td data-label="名称">{chat.sessionName ?? chat.chatId}</td>
+          <td data-label="名称"><div>{chat.sessionName ?? chat.chatId}</div><div className="history-record__actions"><button type="button" className="history-resume" onClick={() => setLaunch({ rerun: chat })}>Rerun</button></div></td>
           <td data-label="agent 类型">{chat.agentType ?? '—'}</td>
           <td data-label="Workspace"><div>{chat.originalWorkspaceId ? <>{chat.originalWorkspaceName ? <span className="history-workspace-name">{chat.originalWorkspaceName}</span> : null}<span>{chat.originalWorkspaceId}</span></> : '未记录'}</div></td>
           <td data-label="首次收录时间"><RecordedAt at={chat.firstRecordedAt} /></td>
@@ -104,7 +108,7 @@ function HistoryPanel({ feed, chatId }: { feed: SessionFeed; chatId?: string }) 
                 <div>{agentType ?? '未知 agent'} · <code title={sessionId}>{sessionId.slice(0, 8)}</code> · <RecordedAt at={firstRecordedAt} /></div>
                 <div className="history-record__actions">
                   {selector ? <ResumeChat record={selector} disabled={occupancy !== undefined} /> : <button type="button" className="history-resume" disabled>Resume</button>}
-                  <button type="button" className="history-resume" disabled={selector === null} onClick={() => { if (selector !== null) setRetro({ selector, cwd: cwd ?? null, sessionDirectory }) }}>Retro</button>
+                  <button type="button" className="history-resume" disabled={selector === null} onClick={() => { if (selector !== null) setLaunch({ initialTaskId: 'task-retro', retro: { selector, cwd: cwd ?? null, sessionDirectory } }) }}>Retro</button>
                   {selector === null && <p>未记录受支持的 agent 类型，不能恢复或复盘。</p>}
                 </div>
               </li>

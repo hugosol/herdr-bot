@@ -1,9 +1,12 @@
-import { render, screen, within } from '@testing-library/react'
+import { act, render, screen, within } from '@testing-library/react'
 import userEvent, { type UserEvent } from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import App from '../../src/app/App'
+import { announceGroupChange } from '../../src/app/entityGroups'
 import { ChatCreationDialog } from '../../src/chats/ChatCreationDialog'
+import type { HistoryChat } from '../../src/controllers/chatController'
+import type { Task, TaskOptions } from '../../src/controllers/taskController'
 
 function jsonResponse(status: number, body: unknown): Response {
   return {
@@ -30,7 +33,7 @@ function mockFetch(
   return { calls, fetchMock }
 }
 
-const TASK = { id: 'tpl-1',
+const TASK: Task = { id: 'tpl-1',
 name: '审查',
 chatName: '{zone.name} · {task.name} · {chat.id}',
 agent: 'omp',
@@ -111,6 +114,215 @@ async function submitCreation(user: UserEvent) {
   return dialog
 }
 
+const RERUN_OPTIONS: TaskOptions = {
+  agents: ['omp', 'pi'],
+  models: ['default', 'pi-model'],
+  thinking: { omp: { default: [] }, pi: { default: [], 'pi-model': ['minimal', 'high'] } },
+  skills: ['teach'],
+}
+
+function mockHistoryLaunch(history: Partial<HistoryChat>, getTasks: () => Task[] = () => [TASK], options = RERUN_OPTIONS) {
+  return mockFetch((url, method, body) => {
+    if (url === '/api/chats/history?page=1') return jsonResponse(200, {
+      sessions: [{ chatId: 'past-chat', sessionName: '历史 Chat', firstRecordedAt: 1_700_000_000_000, records: [], ...history }],
+      page: 1, pageSize: 50, total: 1, totalPages: 1,
+    })
+    if (url === '/api/zones') return jsonResponse(200, { zones: [{ id: 'test/alpha', path: PREVIEW.zone }] })
+    if (url === '/api/tasks' && method === 'GET') return jsonResponse(200, { tasks: getTasks(), options })
+    if (url === '/api/chats/preview' && method === 'POST') {
+      const { taskId, agent } = JSON.parse(body!)
+      const task = getTasks().find(task => task.id === taskId)
+      if (task) return jsonResponse(200, { ...PREVIEW, taskId, agent, chatNameRule: task.chatName, taskName: task.name })
+    }
+    if (url === '/api/chats' && method === 'POST') {
+      const { expectedName, taskId } = JSON.parse(body!)
+      return jsonResponse(202, creation('succeeded', { name: expectedName, taskId }))
+    }
+    return jsonResponse(404, {})
+  })
+}
+
+async function openHistoryRerun(user: UserEvent) {
+  render(<App />)
+  await user.click(screen.getByRole('button', { name: '查看历史会话' }))
+  await user.click(await screen.findByRole('button', { name: 'Rerun' }))
+  return within(await screen.findByRole('dialog'))
+}
+
+it('Rerun 使用历史快照及本次覆盖，分组刷新不丢失选择或改写 Task', async () => {
+  const user = userEvent.setup()
+  const prompt = '  历史 prompt\n\t原样显示 <script>文本</script>  '
+  const launchOptions = {
+    agent: 'pi', suite: null, taskType: 'manager', role: 'manager',
+    trigger: { model: 'pi-model', thinking: 'minimal', skill: null, prompt },
+    zoneId: 'test/alpha', workspaceTarget: 'default', chatNameRule: 'Rerun {agent} {chat.id}', input: '历史输入\n第二行',
+  } as const
+  let taskName = TASK.name
+  const { calls } = mockHistoryLaunch({
+    sourceTaskId: TASK.id, launchOptions,
+    records: [{ sessionId: 'own-native-history', agentType: 'pi', firstRecordedAt: 1_700_000_000_000 }],
+  }, () => [{ ...TASK, name: taskName, prompt: 'Task 后来保存的 prompt', skill: 'teach', suite: 'omp-tools' }])
+  const dialog = await openHistoryRerun(user)
+  const summary = dialog.getByText('Task prompt', { selector: 'summary' })
+  const details = summary.closest('details')!
+  const promptText = details.querySelector('pre')!
+  expect(details).not.toHaveAttribute('open')
+  expect(promptText).not.toBeVisible()
+  await user.click(summary)
+  expect(promptText).toBeVisible()
+  expect(promptText.textContent).toBe(prompt)
+  expect(promptText.querySelector('script')).toBeNull()
+  await vi.waitFor(() => expect(dialog.getByTestId('chat-name-preview')).toHaveTextContent('Rerun pi a7f3c2'))
+  expect(dialog.getByTestId('task')).toHaveValue(TASK.id)
+  expect(dialog.getByTestId('chat-agent')).toHaveValue('pi')
+  expect(dialog.getByTestId('chat-model')).toHaveValue('pi-model')
+  expect(dialog.getByTestId('chat-thinking')).toHaveValue('minimal')
+  expect(dialog.getByTestId('chat-skill')).toHaveValue('')
+  expect(dialog.getByTestId('chat-suite')).toHaveValue('')
+  expect(dialog.getByRole('combobox', { name: 'Herdr Workspace' })).toHaveValue('default')
+  expect(dialog.getByTestId('chat-input')).toHaveValue('历史输入\n第二行')
+  await user.selectOptions(dialog.getByTestId('chat-thinking'), 'high')
+  taskName = '已分组的 Task'
+  act(() => announceGroupChange())
+  await dialog.findByRole('option', { name: '已分组的 Task（omp）' })
+  expect(dialog.getByTestId('chat-thinking')).toHaveValue('high')
+  expect(promptText.textContent).toBe(prompt)
+  const submit = dialog.getByTestId('chat-create-submit')
+  await vi.waitFor(() => expect(submit).toBeEnabled())
+  await user.click(submit)
+  expect(await dialog.findByTestId('chat-create-success')).toBeVisible()
+  expect(JSON.parse(calls.find(call => call.url === '/api/chats')!.body!)).toEqual({
+    zone: 'test/alpha', taskId: TASK.id, chatId: 'a7f3c2', expectedName: 'Rerun pi a7f3c2',
+    chatNameRule: 'Rerun {agent} {chat.id}', input: '历史输入\n第二行', workspaceTarget: 'default',
+    agent: 'pi', suite: null, model: 'pi-model', thinking: 'high', skill: null, prompt,
+  })
+  expect(calls.filter(call => call.url.startsWith('/api/tasks') && call.method !== 'GET')).toEqual([])
+  expect(calls.some(call => call.url === '/api/chats/resume')).toBe(false)
+})
+
+it('没有启动快照或原生记录的历史 Chat 可以手动补齐并创建', async () => {
+  const user = userEvent.setup()
+  const { calls } = mockHistoryLaunch({ agentType: 'pi', cwd: PREVIEW.zone }, () => [{ ...TASK, prompt: '当前 Task prompt' }])
+  const dialog = await openHistoryRerun(user)
+  expect(await dialog.findByText('历史记录未保存来源 Task，请选择。')).toBeVisible()
+  const task = dialog.getByRole('combobox', { name: 'Task' })
+  const zone = dialog.getByRole('combobox', { name: 'zone' })
+  const submit = dialog.getByTestId('chat-create-submit')
+  expect(task).toHaveValue('')
+  expect(zone).toHaveValue('')
+  expect(submit).toBeDisabled()
+  expect(calls.some(call => call.url === '/api/chats/preview')).toBe(false)
+  await user.selectOptions(task, TASK.id)
+  expect(submit).toBeDisabled()
+  const summary = dialog.getByText('Task prompt', { selector: 'summary' })
+  await user.click(summary)
+  expect(dialog.getByText('当前 Task prompt', { selector: 'pre' })).toBeVisible()
+  await user.selectOptions(zone, await dialog.findByRole('option', { name: 'test/alpha' }))
+  await vi.waitFor(() => expect(submit).toBeEnabled())
+  await user.click(submit)
+  expect(await dialog.findByTestId('chat-create-success')).toBeVisible()
+  expect(JSON.parse(calls.find(call => call.url === '/api/chats')!.body!)).toEqual({
+    zone: 'test/alpha', taskId: TASK.id, chatId: 'a7f3c2', expectedName: PREVIEW.name,
+    chatNameRule: TASK.chatName, input: '', workspaceTarget: 'current',
+    agent: 'omp', suite: null, model: 'default', thinking: 'default', skill: null,
+  })
+})
+
+it('来源 Task 删除后可手动补齐，保留空 prompt 与原先的 Retro 选择', async () => {
+  const user = userEvent.setup()
+  const retro = { chatId: 'retro-source', sessionId: 'retro-native', agentType: 'omp' } as const
+  const { calls } = mockHistoryLaunch({
+    sourceTaskId: 'deleted-task',
+    launchOptions: { agent: 'pi', zoneId: 'test/alpha', chatNameRule: '历史复盘', trigger: { prompt: '' }, retro },
+  }, () => [{ ...TASK, prompt: '不应用于本次的 Task prompt' }])
+  const dialog = await openHistoryRerun(user)
+  expect(await dialog.findByText('来源 Task「deleted-task」不存在，请选择。')).toBeVisible()
+  expect(dialog.getByText('retro-native')).toBeVisible()
+  const task = dialog.getByRole('combobox', { name: 'Task' })
+  expect(task).toHaveValue('')
+  const summary = dialog.getByText('Task prompt', { selector: 'summary' })
+  await user.click(summary)
+  expect(summary.closest('details')!.querySelector('pre')!.textContent).toBe('')
+  await user.selectOptions(task, TASK.id)
+  expect(summary.closest('details')!.querySelector('pre')!.textContent).toBe('')
+  const submit = dialog.getByTestId('chat-create-submit')
+  await vi.waitFor(() => expect(submit).toBeEnabled())
+  await user.click(submit)
+  expect(await dialog.findByTestId('chat-create-success')).toBeVisible()
+  expect(JSON.parse(calls.find(call => call.url === '/api/chats')!.body!)).toMatchObject({
+    taskId: TASK.id, zone: 'test/alpha', agent: 'pi', prompt: '', retro, expectedName: '历史复盘',
+  })
+})
+
+it('Rerun 主动切换 Task 后使用新 Task 的默认值', async () => {
+  const user = userEvent.setup()
+  const other = { ...TASK, id: 'tpl-2', name: '另一 Task', prompt: '另一 Task 的 prompt' }
+  const { calls } = mockHistoryLaunch({
+    sourceTaskId: TASK.id,
+    launchOptions: { agent: 'pi', zoneId: 'test/alpha', chatNameRule: '历史名称', trigger: { prompt: '历史 prompt' } },
+  }, () => [TASK, other])
+  const dialog = await openHistoryRerun(user)
+  const task = dialog.getByRole('combobox', { name: 'Task' })
+  await dialog.findByRole('option', { name: '另一 Task（omp）' })
+  expect(task).toHaveValue(TASK.id)
+  await user.selectOptions(task, other.id)
+  await user.click(dialog.getByText('Task prompt', { selector: 'summary' }))
+  expect(dialog.getByText(other.prompt, { selector: 'pre' })).toBeVisible()
+  const submit = dialog.getByTestId('chat-create-submit')
+  await vi.waitFor(() => expect(submit).toBeEnabled())
+  await user.click(submit)
+  expect(await dialog.findByTestId('chat-create-success')).toBeVisible()
+  const body = JSON.parse(calls.find(call => call.url === '/api/chats')!.body!)
+  expect(body).toMatchObject({ taskId: other.id, agent: 'omp', chatNameRule: other.chatName })
+  expect(body).not.toHaveProperty('prompt')
+})
+
+it('保留不可用的历史选项，修正每项后才允许预览和创建', async () => {
+  const user = userEvent.setup()
+  const { calls } = mockHistoryLaunch({
+    sourceTaskId: TASK.id,
+    launchOptions: {
+      zoneId: 'removed/zone', agent: 'pi', suite: 'removed-suite',
+      trigger: { model: 'removed-model', thinking: 'removed-thinking', skill: 'removed-skill' },
+    },
+  }, undefined, { ...RERUN_OPTIONS, agents: ['omp'] })
+  const dialog = await openHistoryRerun(user)
+  const agent = await dialog.findByTestId('chat-agent')
+  const zone = dialog.getByTestId('chat-zone')
+  const model = dialog.getByTestId('chat-model')
+  const skill = dialog.getByTestId('chat-skill')
+  const suite = dialog.getByTestId('chat-suite')
+  const submit = dialog.getByTestId('chat-create-submit')
+  for (const [select, label, value] of [
+    [zone, 'removed/zone', 'removed/zone'],
+    [agent, 'pi（不可用）', 'pi'],
+    [model, 'removed-model（不可用）', 'removed-model'],
+    [dialog.getByTestId('chat-thinking'), 'removed-thinking（不可用）', 'removed-thinking'],
+    [skill, '/removed-skill（不可用）', 'removed-skill'],
+    [suite, 'removed-suite（不可用，保留引用）', 'removed-suite'],
+  ] as const) {
+    expect(select).toHaveValue(value)
+    expect(within(select).getByRole('option', { name: label })).toBeDisabled()
+  }
+  expect(await dialog.findByText('zone「removed/zone」不可用，请选择已登记 zone。')).toBeVisible()
+  expect(submit).toBeDisabled()
+  expect(calls.some(call => call.url === '/api/chats/preview' || call.url === '/api/chats')).toBe(false)
+  await user.selectOptions(zone, 'test/alpha')
+  await user.selectOptions(model, 'default')
+  await user.selectOptions(skill, '')
+  await user.selectOptions(suite, '')
+  expect(dialog.getByRole('alert')).toHaveTextContent('agent「pi」不可用')
+  expect(submit).toBeDisabled()
+  expect(calls.some(call => call.url === '/api/chats/preview' || call.url === '/api/chats')).toBe(false)
+  await user.selectOptions(agent, 'omp')
+  await vi.waitFor(() => expect(submit).toBeEnabled())
+  await user.click(submit)
+  expect(await dialog.findByTestId('chat-create-success')).toBeVisible()
+  expect(JSON.parse(calls.find(call => call.url === '/api/chats')!.body!)).toMatchObject({
+    zone: 'test/alpha', agent: 'omp', model: 'default', thinking: 'default', skill: null, suite: null,
+  })
+})
+
 it('复盘没有历史目录时不使用 Task 的默认 zone', async () => {
   const task = { ...TASK, id: 'task-retro', defaultZone: 'test/alpha' }
   const { calls } = mockFetch((url, method) => {
@@ -128,7 +340,7 @@ it('复盘没有历史目录时不使用 Task 的默认 zone', async () => {
 
   render(<ChatCreationDialog initialTaskId={task.id} retro={{ selector: { chatId: "retro-chat", sessionId: "retro-native", agentType: "omp" }, cwd: null }} onClose={() => {}} />)
   const zone = screen.getByTestId('chat-zone')
-  await within(zone).findByRole('option', { name: /test\/alpha/ })
+  await within(zone).findByRole('option', { name: 'test/alpha' })
   await within(screen.getByTestId('task')).findByRole('option', { name: '审查（omp）' })
   expect(zone).toHaveValue('')
   expect(calls.some(call => call.url === '/api/chats/preview')).toBe(false)

@@ -85,6 +85,10 @@ struct HistoryView<'a> {
     cwd: Option<&'a str>,
     first_recorded_at: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
+    source_task_id: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    launch_options: Option<&'a LaunchOptions>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     original_workspace_id: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     original_workspace_name: Option<&'a str>,
@@ -371,6 +375,8 @@ pub(crate) async fn get_history(
                 agent_type: record.agent_type.as_deref(),
                 cwd: record.cwd.as_deref(),
                 first_recorded_at: record.first_recorded_at,
+                source_task_id: record.source_task_id.as_deref(),
+                launch_options: record.launch_options.as_ref(),
                 original_workspace_id: record.original_workspace_id.as_deref(),
                 original_workspace_name: record.original_workspace_id.as_deref()
                     .and_then(|id| workspaces.iter().find(|workspace| workspace.id == id))
