@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import {
   fetchFile,
@@ -11,6 +11,7 @@ import {
   isHtmlPath,
 } from './htmlReader'
 import { readerAssetUrl } from '../../controllers/zoneReaderController'
+import { replaceReaderLocation } from './readerLocation'
 
 /** 阅读模式内的 HTML 文件读取；只有 HTML 文本能替换当前文档。 */
 function readFailure(result: BrowseResult<FileView>, path: string): string {
@@ -27,38 +28,38 @@ function readFailure(result: BrowseResult<FileView>, path: string): string {
   return `文件 ${path} 不是可阅读的 HTML 文本。`
 }
 
-/**
- * 全屏 HTML 阅读模式。
- *
- * 内容先在父页面净化，再放进只允许同源、禁止脚本的 sandbox iframe。zone 内 HTML 链接由父页面
- * 继续在当前阅读模式打开；外部 http(s) 链接在新标签页打开；file:// 与其他 scheme 被拦截。
- */
+/** 静态 HTML 阅读器；父页面维护链接与滚动，iframe 仍不允许执行脚本。 */
 export function HtmlReaderView({
   zone,
+  zoneId,
   initialPath,
   initialSource,
+  initialScrollY = 0,
   onClose,
 }: {
   zone: string
+  zoneId: string
   initialPath: string
-  initialSource: string
+  initialSource?: string
+  initialScrollY?: number
   onClose: () => void
 }) {
-  const [current, setCurrent] = useState({ path: initialPath, source: initialSource })
-  const [loading, setLoading] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [current, setCurrent] = useState({ path: initialPath, source: initialSource ?? null, scrollY: initialScrollY })
+  const [loading, setLoading] = useState(initialSource === undefined)
+  const [error, setError] = useState<{ path: string; scrollY: number; message: string } | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const frameRef = useRef<HTMLIFrameElement>(null)
   const sequence = useRef(0)
+  const disposeFrame = useRef<(() => void) | null>(null)
 
   const navigateTo = useCallback(
-    async (path: string) => {
+    async (path: string, scrollY = 0) => {
       if (!isHtmlPath(path)) {
-        setNotice('只有 zone 内的 HTML 文件可以在阅读模式中打开。')
+        setLoading(false)
+        setError({ path, scrollY, message: '只有 zone 内的 HTML 文件可以在阅读模式中打开。' })
         return
       }
-      const run = sequence.current + 1
-      sequence.current = run
+      const run = ++sequence.current
       setLoading(true)
       setError(null)
       setNotice(null)
@@ -66,24 +67,64 @@ export function HtmlReaderView({
       if (sequence.current !== run) return
       setLoading(false)
       if (result.kind === 'ok' && result.value.preview.kind === 'text') {
-        setCurrent({ path, source: result.value.preview.content })
+        disposeFrame.current?.()
+        disposeFrame.current = null
+        setCurrent({ path, source: result.value.preview.content, scrollY })
+        replaceReaderLocation({ zoneId, path, scrollY })
         return
       }
-      setError(readFailure(result, path))
+      setError({ path, scrollY, message: readFailure(result, path) })
     },
-    [zone],
+    [zone, zoneId],
   )
+
+  useEffect(() => {
+    replaceReaderLocation({ zoneId, path: initialPath, scrollY: initialScrollY })
+    if (initialSource === undefined) void navigateTo(initialPath, initialScrollY)
+    return () => {
+      sequence.current += 1
+      disposeFrame.current?.()
+      disposeFrame.current = null
+    }
+  }, [zoneId, initialPath, initialSource, initialScrollY, navigateTo])
 
   const documentUrl = readerAssetUrl(zone, current.path)
   const srcDoc = useMemo(
-    () => buildHtmlReaderDocument(current.source, documentUrl),
+    () => current.source === null ? '' : buildHtmlReaderDocument(current.source, documentUrl),
     [current.source, documentUrl],
   )
 
   function handleFrameLoad() {
-    const document = frameRef.current?.contentDocument
-    if (document === null || document === undefined) return
-    document.addEventListener('click', (event) => {
+    disposeFrame.current?.()
+    const frameDocument = frameRef.current?.contentDocument
+    if (frameDocument === null || frameDocument === undefined) return
+    const scroller = frameDocument.scrollingElement ?? frameDocument.documentElement
+    scroller.scrollTop = current.scrollY
+    let timer: number | undefined
+    let scrollY = scroller.scrollTop
+    const saveScroll = () => {
+      if (timer === undefined) return
+      window.clearTimeout(timer)
+      timer = undefined
+      replaceReaderLocation({ zoneId, path: current.path, scrollY })
+    }
+    // WebKit 不向禁脚本的 sandbox 文档交付 scroll 回调；从父页面读取，不放宽 sandbox。
+    const sampleScroll = () => {
+      const nextScrollY = scroller.scrollTop
+      if (nextScrollY === scrollY) return
+      scrollY = nextScrollY
+      window.clearTimeout(timer)
+      timer = window.setTimeout(saveScroll, 200)
+    }
+    const flushScroll = () => {
+      sampleScroll()
+      saveScroll()
+    }
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') flushScroll()
+    }
+    const poll = window.setInterval(sampleScroll, 100)
+    const onClick = (event: MouseEvent) => {
       const target = event.target as { closest?: (selector: string) => Element | null } | null
       const anchor = target?.closest?.('a[href]')
       if (anchor === null || anchor === undefined) return
@@ -106,7 +147,17 @@ export function HtmlReaderView({
           setNotice(action.reason)
           return
       }
-    })
+    }
+    frameDocument.addEventListener('click', onClick)
+    window.addEventListener('pagehide', flushScroll)
+    document.addEventListener('visibilitychange', onVisibility)
+    disposeFrame.current = () => {
+      window.clearInterval(poll)
+      window.clearTimeout(timer)
+      frameDocument.removeEventListener('click', onClick)
+      window.removeEventListener('pagehide', flushScroll)
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
   }
 
   return (
@@ -131,23 +182,19 @@ export function HtmlReaderView({
         </button>
       </header>
 
-      {loading && (
-        <p className="html-reader__status" role="status">
-          正在读取 HTML……
-        </p>
-      )}
+      {loading && <p className="html-reader__status" role="status">正在读取 HTML……</p>}
       {error !== null && (
-        <p className="html-reader__error" data-testid="html-reader-error" role="alert">
-          {error}
-        </p>
+        <div className="html-reader__error">
+          <p data-testid="html-reader-error" role="alert">{error.message}</p>
+          <button type="button" disabled={loading} onClick={() => void navigateTo(error.path, error.scrollY)}>重试</button>
+          <button type="button" onClick={onClose}>返回 zone</button>
+        </div>
       )}
       {notice !== null && (
-        <p className="html-reader__notice" data-testid="html-reader-notice" role="status">
-          {notice}
-        </p>
+        <p className="html-reader__notice" data-testid="html-reader-notice" role="status">{notice}</p>
       )}
 
-      <iframe
+      {current.source !== null && <iframe
         ref={frameRef}
         className="html-reader__frame"
         data-testid="html-reader-frame"
@@ -156,7 +203,7 @@ export function HtmlReaderView({
         referrerPolicy="no-referrer"
         srcDoc={srcDoc}
         onLoad={handleFrameLoad}
-      />
+      />}
     </section>
   )
 }

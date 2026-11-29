@@ -16,6 +16,7 @@ import {
   type FileView,
 } from '../../controllers/zoneBrowserController'
 import { HtmlReaderView } from '../reader/HtmlReaderView'
+import { replaceReaderLocation, type ReaderLocation } from '../reader/readerLocation'
 import { NierTitleText } from '../../app/NierTitleText'
 import { zoneDisplayName } from '../zoneDisplay'
 import './zoneBrowser.css'
@@ -172,11 +173,15 @@ function previewPane(file: FileView) {
  */
 export function ZoneBrowser({
   zone,
+  zoneId,
+  initialReader,
   active,
   watch,
   onBack,
 }: {
   zone: string
+  zoneId: string
+  initialReader?: ReaderLocation
   active: boolean
   watch?: {
     entry: ZoneWatchEntry | null
@@ -196,8 +201,9 @@ export function ZoneBrowser({
   // HTML 阅读模式是当前文件之上的整页展示；退出只清除它，所选文件与浏览位置保持不变。
   const [htmlReader, setHtmlReader] = useState<{
     path: string
-    source: string
-  } | null>(null)
+    source?: string
+    scrollY?: number
+  } | null>(() => initialReader === undefined ? null : { path: initialReader.path, scrollY: initialReader.scrollY })
   const [refreshing, setRefreshing] = useState(false)
   // 进入 zone 时预读整棵目录树；展开目录只切换显示，不再等待网络。
   const [treeLoading, setTreeLoading] = useState(false)
@@ -1622,9 +1628,18 @@ export function ZoneBrowser({
       {htmlReader !== null && (
         <HtmlReaderView
           zone={zone}
+          zoneId={zoneId}
+          initialScrollY={htmlReader.scrollY}
           initialPath={htmlReader.path}
           initialSource={htmlReader.source}
-          onClose={() => setHtmlReader(null)}
+          onClose={() => {
+            replaceReaderLocation(null)
+            if (htmlReader.source === undefined) {
+              setMobilePath(htmlReader.path.includes('/') ? htmlReader.path.slice(0, htmlReader.path.lastIndexOf('/')) : '')
+              selectFile(htmlReader.path)
+            }
+            setHtmlReader(null)
+          }}
         />
       )}
     </section>

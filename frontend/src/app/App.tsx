@@ -15,6 +15,7 @@ import { EMPTY_SESSION_FEED, type SessionFeed } from '../sessions/sessionFeed'
 import { ShutdownControl } from '../server/shutdown/ShutdownControl'
 import { useSessionFeedSnapshot } from '../sessions/useSessionFeed'
 import type { ZoneWatchFeed } from '../zones/zoneWatch'
+import { selectedReaderLocation } from '../zones/reader/readerLocation'
 
 type PanelState =
   | { kind: 'idle' }
@@ -84,10 +85,12 @@ export default function App({
   })
   const [runId, setRunId] = useState(initialRunId)
   const [historyChatId, setHistoryChatId] = useState(selectedHistoryChatId)
-  const [tab, setTab] = useState<TabKey>(initialRunId ? 'workflow' : 'sessions')
+  const [initialReader] = useState(selectedReaderLocation)
+  const initialTab: TabKey = initialReader ? 'files' : initialRunId ? 'workflow' : 'sessions'
+  const [tab, setTab] = useState<TabKey>(initialTab)
   const [layout, setLayout] = useState<'compact' | 'expanded'>(() => new URL(window.location.href).searchParams.get('layout') === 'expanded' ? 'expanded' : 'compact')
   const [group, setGroup] = useState<NavigationGroup>('work')
-  const lastTabs = useRef<Record<NavigationGroup, TabKey>>({ work: initialRunId ? 'workflow' : 'sessions', config: 'tasks' })
+  const lastTabs = useRef<Record<NavigationGroup, TabKey>>({ work: initialTab, config: 'tasks' })
   const [navigationFade, setNavigationFade] = useState(false)
   const [serverOpen, setServerOpen] = useState(false)
   const [taskEditRequest, setTaskEditRequest] = useState<{ id: string } | null>(null)

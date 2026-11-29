@@ -181,6 +181,7 @@ async function openZone(user: UserEvent) {
 }
 
 beforeEach(() => {
+  window.history.replaceState(null, '', '/')
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1024 })
 })
 
@@ -599,6 +600,28 @@ describe('zone 只读文件浏览', () => {
     expect(screen.getByTestId('browser-mobile-list').scrollTop).toBe(320)
   })
 
+  it('恢复链接在服务不可达时保留目标，重试后直接打开原文件', async () => {
+    window.history.replaceState(null, '', '/?layout=expanded&readerZone=test%2Fzone&readerFile=page.html&readerScroll=420')
+    let unavailable = true
+    mockFetch(url => {
+      if (url.pathname === '/api/zones' && unavailable) throw new Error('offline')
+      return standardHandler(url)
+    })
+    const user = userEvent.setup()
+    render(<App />)
+    expect(await screen.findByTestId('reader-recovery')).toBeVisible()
+    expect(await screen.findByRole('alert')).toHaveTextContent('无法确认')
+    expect(new URL(window.location.href).searchParams.get('readerScroll')).toBe('420')
+    unavailable = false
+    await user.click(screen.getByRole('button', { name: '重试' }))
+    expect(await screen.findByTestId('html-reader-frame')).toBeVisible()
+    expect(screen.getByTestId('html-reader-path')).toHaveTextContent('page.html')
+    expect(screen.getByTestId('tab-files')).toHaveAttribute('aria-selected', 'true')
+    await user.click(screen.getByTestId('exit-html-reader'))
+    expect(new URL(window.location.href).searchParams.has('readerFile')).toBe(false)
+    expect(new URL(window.location.href).searchParams.get('layout')).toBe('expanded')
+  })
+
   it('HTML 文件可进入整页阅读模式，脚本被隔离且退出恢复原文件', async () => {
     const user = userEvent.setup()
     mockFetch(standardHandler)
@@ -620,6 +643,8 @@ describe('zone 只读文件浏览', () => {
     expect(reader).toHaveAttribute('aria-modal', 'true')
     expect(screen.getByTestId('exit-html-reader')).toBeVisible()
     expect(screen.getByTestId('html-reader-path')).toHaveTextContent('page.html')
+    expect(new URL(window.location.href).searchParams.get('readerZone')).toBe('test/zone')
+    expect(new URL(window.location.href).searchParams.get('readerFile')).toBe('page.html')
 
     const frame = screen.getByTestId('html-reader-frame')
     expect(frame).toHaveAttribute('sandbox', 'allow-same-origin')
@@ -699,8 +724,10 @@ describe('zone 只读文件浏览', () => {
     await waitFor(() => {
       expect(screen.getByTestId('html-reader-path')).toHaveTextContent('next.html')
       expect(frame.getAttribute('srcdoc')).toContain('next-page')
+      expect(new URL(window.location.href).searchParams.get('readerFile')).toBe('next.html')
     })
 
+    fireEvent.load(frame)
     frameDocument
       .querySelector('#outside')!
       .dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
