@@ -1,6 +1,23 @@
 {
   "suites": [
     {
+      "harness": "omp",
+      "id": "artideck-omp",
+      "name": "Artideck · OMP",
+      "skills": [
+        {
+          "kind": "collection",
+          "path": "${roots.artideck}/skills"
+        }
+      ],
+      "extensions": [
+        "${roots.artideck}/.omp/extensions/ryugi.ts"
+      ],
+      "mcp": [],
+      "lsp": [],
+      "dap": []
+    },
+    {
       "harness": "pi",
       "id": "scrapling-pi",
       "name": "Scrapling · Pi",

@@ -334,6 +334,19 @@
       "skill": "pdf-book-translate",
       "prompt": "读取项目E:/Developer/myhub/translate-result/the-design-of-design的索引、进度和术语表，沿用用专家 tech，先处理该章缺图疑点。",
       "suite": "codebase-exploration-omp"
+    },
+    {
+      "id": "task-18ec94e54a319f24-0",
+      "name": "Artideck",
+      "group": "developer",
+      "chatName": "{zone.name} · {task.name} · {chat.id}",
+      "agent": "omp",
+      "taskType": "normal",
+      "model": "gpt-6.1-sol",
+      "thinking": "medium",
+      "skill": null,
+      "prompt": "",
+      "suite": "artideck-omp"
     }
   ]
 }
