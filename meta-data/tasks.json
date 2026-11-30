@@ -306,7 +306,7 @@
       "model": "gpt-6.1-sol",
       "thinking": "medium",
       "skill": null,
-      "prompt": "当需要连接x.com等需要用个人账户登录后才能浏览或搜索信息的社交媒体或类似网站时，请用Scrapling的 browser_open 启动有界面的 Chrome，代理设为 http://127.0.0.1:10808，后续操作复用这个会话。\n每次登录后，把登录状态用browser_save_state保存到E:\\Developer\\tools\\ScraplingStates\\login-state.json\n每次启动前，用browser_load_state加载登录状态\n默认设置\"headless\": true，使用无头浏览器查看页面，以隐藏页面不干扰用户正常使用电脑。除非网站是用户第一次访问，需要用户手动登录，或者用户特地要求想展示浏览器页面",
+      "prompt": "默认使用Scrapling浏览网页\n当需要连接x.com等需要用个人账户登录后才能浏览或搜索信息的社交媒体或类似网站时，请用Scrapling的 browser_open 启动有界面的 Chrome，代理设为 http://127.0.0.1:10808，后续操作复用这个会话。\n每次登录后，把登录状态用browser_save_state保存到E:\\Developer\\tools\\ScraplingStates\\login-state.json\n每次启动前，用browser_load_state加载登录状态\n默认设置\"headless\": true，使用无头浏览器查看页面，以隐藏页面不干扰用户正常使用电脑。除非网站是用户第一次访问，需要用户手动登录，或者用户特地要求想展示浏览器页面",
       "suite": "scrapling-pi"
     },
     {
@@ -347,6 +347,19 @@
       "skill": null,
       "prompt": "",
       "suite": "artideck-omp"
+    },
+    {
+      "id": "task-18ecd1925f9319d0-0",
+      "name": "youtube后台播放",
+      "defaultZone": "default/bot-playground",
+      "chatName": "{zone.name} · {task.name} · {chat.id}",
+      "agent": "pi",
+      "taskType": "normal",
+      "model": "gpt-6-luna",
+      "thinking": "high",
+      "skill": null,
+      "prompt": "默认使用Scrapling的MCP浏览网页\n每次启动前，用browser_load_state加载E:\\Developer\\tools\\ScraplingStates\\login-state.json获取登录状态，然后使用以下scrapling参数播放提供的链接\n```json\n   {\n     \"headless\": true,\n     \"real_chrome\": true,\n     \"proxy\": \"http://127.0.0.1:10808\",\n     \"additional_args\": {\n       \"args\": [\"--autoplay-policy=no-user-gesture-required\"],\n       \"ignore_default_args\": [\"--mute-audio\"]\n     }\n   }\n ```",
+      "suite": "scrapling-pi"
     }
   ]
 }

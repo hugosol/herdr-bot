@@ -40,6 +40,10 @@ _Avoid_: 用户验收, 发送批准, 对话上下文迁移
 Chat 在某次 Run 中承担普通工作 node 的执行身份，由该次 workflow 派发确立，恢复该 Chat 时沿用原执行关联，而非根据来源 Task 的用途分类重新赋予；同一普通 Task 可用于独立 Chat 和不同的节点执行。结束节点保留发起关联，但其 Chat 交给用户继续，不承担该报告与交接角色。
 _Avoid_: node 类型 Task, 节点专用 Task
 
+**Trigger（自动触发规则）**:
+在指定条件满足时调用 Bot 能力或向指定 Chat 发送消息的规则；它不是 Bot 的实现，也不同于 Task 的发起配置。
+_Avoid_: trigger config, Task 预设, Bot 实现
+
 **trigger config（发起配置）**:
 Task 中为发起 Chat 提供的初始设置与动作，包括初始消息、初始 Skill 调用、模型与思考级别；恢复可重新应用已记录的模型与思考级别，但不重放初始消息或 Skill 调用。
 _Avoid_: env config, 自动触发规则, 事件触发器
@@ -213,7 +217,7 @@ Map 中不预设 zone ID 的执行位置约定，每次执行由管理者明确�
 _Avoid_: 默认 zone, 自动创建 zone, 目录路径, Map 配置覆盖
 
 **Bot**:
-跨 Map 共享、面向规划者和调用者的能力索引，以适用性（when）、能力描述（description）、输入摘要（input_rule）及成果摘要（output_rule）帮助发现、选用和组合。可引用普通 Task、用户维护的 TypeScript 脚本或 Map，三者互斥；未绑定是不可运行的草稿。摘要不是实际委托、机器校验规则、执行指令或能力已验证的证明。
+跨 Map 共享、面向规划者和调用者的能力接口，以适用性（when）、能力描述（description）、输入摘要（input_rule）及成果摘要（output_rule）帮助发现、选用和组合。可引用普通 Task、用户维护的 TypeScript 脚本或 Map，三者互斥；未绑定是不可运行的草稿。摘要不是实际委托、机器校验规则、执行指令或能力已验证的证明。
 _Avoid_: node_template, NodeTemplate, bot_template, 共享节点模板, Task, 通用发起 Chat 动作, Map 内 Bot 副本
 
 **脚本型 Bot**:
