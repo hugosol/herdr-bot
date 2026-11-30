@@ -378,7 +378,12 @@ impl SessionsState {
     }
 
     pub(crate) async fn target(&self, herdr: &crate::herdr::HerdrClient, chat_id: &str) -> Result<Option<Arc<crate::herdr::LaunchTarget>>, crate::herdr::HerdrError> {
-        let (target, revision, kind, cwd, pid, session_id, session_file) = {
+        let Some(verified) = self.verify_target(herdr, chat_id).await? else { return Ok(None); };
+        Ok(self.current_target(chat_id, verified).await)
+    }
+
+    pub(crate) async fn verify_target(&self, herdr: &crate::herdr::HerdrClient, chat_id: &str) -> Result<Option<VerifiedTarget>, crate::herdr::HerdrError> {
+        let (target, stamp, kind, cwd, pid, session_id, session_file) = {
             let inner = self.inner.lock().await;
             let Some(row) = inner.rows.get(chat_id).filter(|row| self.policy.is_online(row.last_seen, self.now())) else { return Ok(None); };
             let Some(target) = row.managed.as_ref().and_then(|managed| managed.target()) else { return Ok(None); };
@@ -391,10 +396,13 @@ impl SessionsState {
             Err(crate::herdr::LaunchVerificationError::Ended) => return Ok(None),
             Err(error) => return Err(error.into()),
         }
+        Ok(Some(VerifiedTarget { target, stamp }))
+    }
+
+    pub(crate) async fn current_target(&self, chat_id: &str, verified: VerifiedTarget) -> Option<Arc<crate::herdr::LaunchTarget>> {
         let inner = self.inner.lock().await;
-        let still_current = inner.rows.get(chat_id).is_some_and(|row| row.stamp == revision
-            && self.policy.is_online(row.last_seen, self.now()));
-        Ok(still_current.then_some(target))
+        inner.rows.get(chat_id).is_some_and(|row| row.stamp == verified.stamp
+            && self.policy.is_online(row.last_seen, self.now())).then_some(verified.target)
     }
 
     pub(crate) async fn authenticate(&self, credentials: Credentials<'_>) -> Result<AgentAuth, SessionEventError> {
@@ -470,6 +478,11 @@ pub(crate) struct Credentials<'a> {
 pub(crate) struct AgentStamp {
     generation: u64,
     native_revision: u64,
+}
+
+pub(crate) struct VerifiedTarget {
+    target: Arc<crate::herdr::LaunchTarget>,
+    stamp: AgentStamp,
 }
 
 pub(crate) struct AgentAuth {

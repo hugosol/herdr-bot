@@ -7,7 +7,7 @@ use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use serde_json::value::RawValue;
 
-use crate::{AppState, chats::{self, ChatLaunchEffect}, files::FileStore, scheduler::bots, time_rules::{TimeRule, TimeRuleError, TimeSchedule}};
+use crate::{AppState, chats::{self, ChatLaunchEffect, messaging}, files::FileStore, scheduler::bots, time_rules::{TimeRule, TimeRuleError, TimeSchedule}};
 
 pub use clock::{Clock, ClockSample};
 
@@ -68,6 +68,10 @@ enum Action {
         input: String,
         file_inputs: Vec<FileInput>,
     },
+    SendMessage {
+        target: messaging::Target,
+        input: String,
+    },
 }
 
 #[derive(Deserialize)]
@@ -99,6 +103,11 @@ impl Definition<'_> {
                     if file.zone_id.trim().is_empty() || file.path.trim().is_empty() {
                         return Err("file-input-binding-required");
                     }
+                }
+            }
+            Action::SendMessage { target, .. } => {
+                if let messaging::Target::Chat { chat_id } = target && chat_id.trim().is_empty() {
+                    return Err("chat-id-required");
                 }
             }
         }
@@ -265,7 +274,25 @@ impl ActionDiagnostic<'_> {
 }
 
 async fn execute(state: AppState, id: &str, action: &Action, condition: Invocation) {
-    let Action::CallBot { bot_id, zone_id, input, file_inputs } = action;
+    let (bot_id, zone_id, input, file_inputs) = match action {
+        Action::CallBot { bot_id, zone_id, input, file_inputs } => (bot_id, zone_id, input, file_inputs),
+        Action::SendMessage { target, input } => {
+            let (target_kind, identity) = match target {
+                messaging::Target::Chat { chat_id } => ("chat_id", chat_id.as_str()),
+                messaging::Target::CurrentChief => ("recipient", "current_chief"),
+            };
+            let (outcome, reason, fallback) = match messaging::send(&state, target, input).await {
+                Ok(()) => ("message-submitted", "-", "-"),
+                Err(error) => {
+                    let (outcome, reason) = error.diagnostic();
+                    let fallback = error.fallback_candidate().map_or("-", messaging::MessageFallback::name);
+                    (outcome, reason, fallback)
+                }
+            };
+            eprintln!("[trigger] rule={id} condition={condition} action=1 {target_kind}={identity:?} outcome={outcome} reason={reason} fallback_candidate={fallback}");
+            return;
+        }
+    };
     let diagnostic = ActionDiagnostic {
         rule: id, condition, ordinal: 1, target_kind: "bot_id", target: bot_id,
     };

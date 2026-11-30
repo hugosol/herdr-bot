@@ -9,6 +9,7 @@
 //! 对象标识，不删除、不重建、不重发；没有取得的标识不会被补造。
 
 pub mod history;
+pub(crate) mod messaging;
 pub mod resume;
 pub(crate) mod startup;
 

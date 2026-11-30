@@ -120,7 +120,11 @@ pub(crate) async fn accept_event(state: &AppState, event: SessionEvent, credenti
         SessionEvent::LaunchIdentity { session_id, data } => (session_id, data, Phase::Identity),
         SessionEvent::LaunchReady { session_id, data } => (session_id, data, Phase::Ready),
         SessionEvent::LaunchEnded { session_id, data } => (session_id, data, Phase::Ended),
-        SessionEvent::Register { session_id, data } => return register(state, session_id, data).await,
+        SessionEvent::Register { session_id, data } => {
+            // First admission is not a way for an old connection to get a new token.
+            if credentials.is_some() { return Err(SessionEventError::InvalidCredentials); }
+            return register(state, session_id, data).await;
+        }
         event => {
             let credentials = credentials.ok_or(SessionEventError::InvalidCredentials)?;
             apply(state, event, credentials).await?;
