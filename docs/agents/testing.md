@@ -165,6 +165,51 @@ toolkit_baseline = 'C:/absolute/original-toolkit-checkout'
 
 同端命中、跨端无匹配、人工同值、Git 主工作树与目录缺失、四种环境降级、原文件头和来源 agent 冲突均保留独立格子。Task 发起的 Chat 已记录原生文件时，再次登记不会覆盖历史 cwd；本次实际 cwd 由恢复回执和当前会话登记分别展示。未记录原生文件的普通接入继续按既有规则补充历史。未启动、未定位或原生恢复选择框仍待处理时，不将选择框、存在的终端或最近的回执计为成功，专项不替用户选择分叉或继续。人工同值／无来源只改变一次本格的自有历史输入，Resume 前后均保留原始字节，并核对公开记录、既有持久格式和原字段；同一 Windows cwd 的尾斜杠不算换目录。安装端若不能构造真实 Git 歧义或缺少实际退出记录，不用控制结果补格。App 没有可据以确认历史 checkout 的归属，默认 cwd 用同一 Space 的独立原生空白 Tab 取证。错误／畸形／空成功等确定性外部响应、被拒绝的启动／定位以及其他原生身份冲突另用 `chat_resume`、`chat_resume_environment`、`chat_resume_omp`、`chat_resume_pi`、`chat_resume_timeout` 的公开 HTTP＋控制 CLI 边界；它们不证明安装宿主通过。新证据目录包含原始错误、HTTP、native 布局／进程／退出、SessionManager 历史及各仓原始日志。每格另保留一个独占、短路径的临时状态根（见该格 `root`），可在证据归档后独立删除；仅根进程结束或目录可以删除不构成退出证明。CLI 边界回归可用 `python "$TESTER/scripts/accept-paired-history-recovery.test.py"`，它不启动宿主。
 
+### Trigger 跨仓验收与原生交接
+
+在明确选定的独立 bot、tester Git worktree 中运行，不使用集成仓或其他票的产物。先记录两仓 revision／锁文件及本轮选中的 Bun 路径；`CARGO_TARGET_DIR` 为 bot 独占的绝对路径。在 Windows 下从 `$BOT` 运行下列命令。每组保留实际命令、原始 stdout／stderr、Cargo 报告的非零执行数和各自退出码；过滤了全部用例、只有 `--list` 或重新运行后丢弃原失败都不算通过。
+
+| 命令（从 bot 根运行） | 自动证据与覆盖归属 |
+| --- | --- |
+| `cargo check --manifest-path backend/Cargo.toml --all-targets` | 类型检查；不替代业务测试 |
+| `cargo test --manifest-path backend/Cargo.toml --test time_rules p` | 03：P6–P10 的 S2 字面时刻／输入行为 |
+| `cargo test --manifest-path backend/Cargo.toml --test trigger startup::` | 02：P1、P2、P4、P5、P11、P12、P19；`startup::scheduled::` 属 04（P3 时间分区、P6–P9 S1、P33）；启动型非法配置和有序降级属 06（P3、P19–P26、P32 对应分区） |
+| `cargo test --manifest-path backend/Cargo.toml --test trigger chat_message::` | 05：P15–P19、P29、P37；`chat_message::chief_fallback::` 属 09（P23、P28、P30、P31 对应分区） |
+| `cargo test --manifest-path backend/Cargo.toml --test trigger map_bot::` | 07：P11、P13、P19、P23、P24、P26 的 Map 分区 |
+| `cargo test --manifest-path backend/Cargo.toml --test trigger script_bot::` | 08：P11、P14、P19、P23、P24、P27、P36 的脚本分区，含真实 Bun 与 Windows 持句柄退出 |
+| `cargo test --manifest-path backend/Cargo.toml --test chat_creation initial_input_retry::`；同 target 另选 `a_timed_out_submission` 与 `launch_boundary_keeps_started` | 既有初始输入重试、提交不确定和启动事实 |
+| `cargo test --manifest-path backend/Cargo.toml --test chief_authority p3` | 既有重启、认领和确定／不确定启动 |
+| `cargo test --manifest-path backend/Cargo.toml --test chief_delegation task_bot_launches_independent_chat`；同 target 另选 `revoked_chief`、`startup_failures_keep_real_association` | 既有 chief 委派、授权和发起边界 |
+| `cargo test --manifest-path backend/Cargo.toml --test runtime_data default_and_delivered_creations`；同 target 另选 `real_restart_does_not_restore` | 既有交付配置、隔离存储和重启 |
+| `cargo test --manifest-path backend/Cargo.toml --test workflow_start manager_trigger_and_status`；同 target 另选 `chief_is_neither_a_node_target_nor_a_run_manager` 与 `app_root_run_waits_for_native_readiness` | 既有管理者、chief／node 角色和发起阶段 |
+| `cargo test --manifest-path backend/Cargo.toml --test workflow_dispatch rust_lifecycle::`；同 target 另选 `bot_targets::` 和 `roles::` | 既有脚本归属与进程、Bot 类型拒绝和派发角色 |
+| `cargo build --manifest-path backend/Cargo.toml --locked --bin herdr-bot --bin herdr-fixture` | 本轮生产后端与受控宿主；保留 Cargo `.d` 文件 |
+
+`workflow_dispatch rust_lifecycle::` 需要同一 bot worktree 的真实打包静态页：先在 `frontend` 运行 `bun install --frozen-lockfile` 和 `npm run build`，不需要启动浏览器。Cargo 检查和定向测试全部结束后再构建上述两个生产产物；业务入口运行期间不得并行使用同一个 Cargo target（Cargo 测试也可能改写其中的产物）。在 tester 根运行：
+
+```powershell
+python self_test.py --herdr-bot-worktree $BOT accept-trigger.test.py
+python run.py --herdr-bot-worktree $BOT accept-trigger `
+  --backend (Join-Path $env:CARGO_TARGET_DIR 'debug/herdr-bot.exe') `
+  --herdr-fixture (Join-Path $env:CARGO_TARGET_DIR 'debug/herdr-fixture.exe') `
+  --bun 'C:/absolute/installed/bun.exe' --cases all `
+  --evidence-dir 'C:/absolute/new-trigger-evidence'
+```
+
+10 的自动证据：`cron-initialization` 负责 P3 的 cron 动作／输入／匹配项分区；`scheduled-script`、`chat-not-started`、`chat-started`、`chat-start-unknown`、`message-outcomes`、`map-start` 负责 P34／P35。所有 case 用生产后端加载实际定义，匹配公开读回和独立宿主／脚本效果；cron 格最多等待约一分钟的真实分钟边界。设施自测不证明业务；只跑部分 case 会保留未运行项且非零退出。业务输出 `provenance.json`、`tester-run.json`、逐格 `case.json`、配置、日志和独立宿主效果；公开归档不含凭据原文。进程清理由 Windows Job Object 的退出观察确认，脚本格另保留真实 Bun 句柄证据。不启动安装宿主、不访问模型、不扩大 UI 范围。
+
+**交接给 11 前**：上述三类检查（bot、tester 设施、tester 业务）均通过并附原始证据；从下表逐格发给用户对应步骤，不把自动验证当作原生确认。TUI／App 均指本次独占安装实例；每个适用格取版本、定义、原始材料、实际原生目标／过程与公开读回、失败和所属退出，且不保留 token。H6 的 Chat、Map 分开取证，四个故障回合各自记录；H5 的 App 格只做未知启动负对照。
+
+| 人工项（状态：待用户确认） | 组合与原生材料 |
+| --- | --- |
+| H1（P12、P19） | TUI／App × OMP／Pi：[Startup Task](#启动-trigger-发起独立-task-chath1)（02），原生 agent、完整输入、文件、实际 cwd |
+| H2（P13、P19） | TUI／App × OMP／Pi：[Map 管理者／Run](#map-trigger-的管理者与-runh2h6)（07），Run 与实际管理者、材料和位置对应 |
+| H3（P15、P18、P19） | TUI／App × OMP／Pi：[固定 Chat](#trigger-向固定-chat-与当前-chief-发送h3h4含-p18p19)（05），A 原文一次、B 无接收、焦点留 B |
+| H4（P16、P18） | TUI／App × OMP／Pi：[当前 chief 更换](#trigger-向固定-chat-与当前-chief-发送h3h4含-p18p19)（05），B 原文一次、保留的 A 无接收且焦点留 A |
+| H5（P25） | TUI × OMP／Pi：原生拒绝、Tab 保留、仅备用启动；App × OMP／Pi：未知负对照；[Chat 降级](#chat-trigger-有序降级的原生验收h5h6)（06） |
+| H6（P26） | TUI／App × OMP／Pi：[Chat](#chat-trigger-有序降级的原生验收h5h6)（06）及 [Map](#map-trigger-的管理者与-runh2h6)（07），主 agent 启动后 ready／接入／投递／业务故障及无备用效果 |
+| H7（P28） | TUI／App × OMP／Pi：[ChiefAbsent 降级](#当前-chief-不存在时的-trigger-降级h7p23p28)（09），新 chief 原生启动和接入、只接收 B、无 A 重放 |
+
 ### 启动 Trigger 发起独立 Task Chat（H1）
 
 支持组合逐格验收：Herdr TUI × OMP、Herdr TUI × Pi、Herdr App/core × OMP、Herdr App/core × Pi。复用上方「配对 Task 发起、ready 与初始输入」的实际安装、版本记录、独占 HOME／agent 配置／历史及宿主实例准备；使用各格自有服务配置、数值回环、本地机械 provider 或具名授权模型。TUI 使用与本格 agent 匹配的官方状态扩展；App 连接本格的实际 Space 与 core，不借用 TUI 扩展。未准备独占环境或缺原生证据的格保留未验证。
