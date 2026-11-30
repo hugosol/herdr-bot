@@ -474,6 +474,7 @@ pub(crate) async fn commit(state: AppState, input: CommitRequest) -> Result<Outc
                 zone_id: prepared.facts.request.zone_id,
                 workspace_target: None,
                 input: None,
+                file_inputs: Vec::new(),
                 retro_input: None,
                 retro: None,
             },

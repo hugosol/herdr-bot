@@ -1,12 +1,16 @@
 use std::borrow::Cow;
 
-use crate::scheduler::maps::OutputRule;
+use crate::scheduler::maps::{OutputRule, ResolvedFile};
 
 use super::{Field, PromptDictionary, Snapshot, context::{self, ChiefDelegationContext, ManagerContext, NodeContext}, roles};
 
 impl PromptDictionary {
-    pub(crate) fn task(&self, fixed: &str, skill: Option<&str>, input: &str) -> anyhow::Result<String> {
-        self.assemble(fixed, skill, "", |_| Ok(Cow::Borrowed(input)))
+    pub(crate) fn task(&self, fixed: &str, skill: Option<&str>, input: &str, files: &[ResolvedFile]) -> anyhow::Result<String> {
+        let mut materials = String::new();
+        if !files.is_empty() {
+            context::write_named_files(&mut materials, files);
+        }
+        self.assemble(fixed, skill, &materials, |_| Ok(Cow::Borrowed(input)))
     }
 
     pub(crate) fn chief(&self, fixed: &str, skill: Option<&str>, input: &str) -> anyhow::Result<String> {
