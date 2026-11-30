@@ -13,8 +13,13 @@
       "extensions": [
         "${roots.artideck}/.omp/extensions/ryugi.ts"
       ],
-      "mcp": [],
-      "lsp": [],
+      "mcp": [
+        "codebase-memory-mcp"
+      ],
+      "lsp": [
+        "typescript-language-server",
+        "rust-analyzer"
+      ],
       "dap": []
     },
     {
