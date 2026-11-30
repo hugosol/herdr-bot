@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use super::{
     NavigationTarget,
-    client::{CreatedTab, HerdrError, QUERY_TIMEOUT, WorkspaceInventory, nonempty, run_cli, run_bound_core_cli},
+    client::{AgentLaunchEffect, CreatedTab, HerdrError, QUERY_TIMEOUT, WorkspaceInventory, nonempty, run_cli, run_bound_core_cli},
     launch::{Bootstrap, process_is_descendant},
 };
 
@@ -67,7 +67,7 @@ impl AppHost {
 
     pub(super) async fn create(
         &self, space_id: &str, cwd: Option<&str>, name: &str, agent: &str, args: &[String],
-        bootstrap: Bootstrap<'_>,
+        bootstrap: Bootstrap<'_>, effect: &mut AgentLaunchEffect,
     ) -> Result<(CreatedTab, AppTerminal), HerdrError> {
         let spaces = self.spaces().await?;
         let space = find_id(&spaces, space_id).ok_or_else(|| denied("所选 App Space 不再存在或 ID 不唯一"))?;
@@ -82,7 +82,12 @@ impl AppHost {
             request["folder"] = cwd.into();
         }
         let request = request.to_string();
-        let created = run_cli(&self.executable, CREATE_TAB, &["do", "tab.new", &request], Duration::from_secs(20)).await?;
+        let created = run_cli(&self.executable, CREATE_TAB, &["do", "tab.new", &request], Duration::from_secs(20)).await;
+        if !matches!(created, Err(HerdrError::NotStarted(_))) {
+            // App tab.new itself can launch the program, even without a reply.
+            *effect = AgentLaunchEffect::Unknown;
+        }
+        let created = created?;
         let tab_id = required(&created, "tab")?;
         let terminal = required(&created, "terminal")?;
         if required(&created, "space")? != space_id || !local_address(terminal) {
@@ -95,6 +100,9 @@ impl AppHost {
         let receipt = receipt.receive(terminal).await?;
         if !local_endpoint(&receipt.socket) {
             return Err(unexpected(CREATE_TAB, "启动回执未提供本机 core 端点"));
+        }
+        if receipt.agent_started {
+            *effect = AgentLaunchEffect::Started;
         }
         // App has already acknowledged creation. A failed observation does not
         // prove absence and must not authorize another tab.new attempt.

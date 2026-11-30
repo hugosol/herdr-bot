@@ -346,7 +346,7 @@ fn agent_start(args: &[String]) {
     delay(&behavior, "agent_start_delay_ms");
     wait_at_gate(&behavior, "agent_start_gate", &args.join(" "));
     if flag(&behavior, "fail_agent_start") {
-        fail("agent_start_failed", "受控夹具拒绝启动 agent");
+        fail("agent_pane_busy", "受控夹具拒绝启动 agent");
     }
 
     let workspace = pane.split(':').next().unwrap_or_default();
@@ -371,7 +371,19 @@ fn agent_start(args: &[String]) {
     if flag(&behavior, "timeout_agent_start") {
         fail("timeout", "timed out waiting for agent startup");
     }
+    match behavior["agent_start_fault"].as_str() {
+        Some("not-ready") => fail("agent_not_ready", "agent is blocked during startup"),
+        Some("lost-reply") => {
+            eprintln!("connection closed after the start was dispatched");
+            process::exit(1);
+        }
+        _ => {}
+    }
     report_launch(&behavior, &started);
+    if behavior["agent_start_fault"] == "lost-reply-after-admission" {
+        eprintln!("connection closed after the native owner reported admission");
+        process::exit(1);
+    }
     output(json!({
         "id": "cli:agent:start",
         "result": {
@@ -574,6 +586,10 @@ fn report_launch(settings: &Value, agent: &Value) {
         "pid":pid,"sessionFile":file});
     let identity = NativeEvent { kind: "launch_identity", session_id: &id, data: &report };
     if matches!(post_session_event(peer, &identity, None), Some(SessionEventResponse::Accepted)) {
+        if settings["agent_start_fault"] == "lost-reply-after-identity" {
+            eprintln!("connection closed after native identity accepted by backend");
+            process::exit(1);
+        }
         let register = json!({"cwd":agent["cwd"],"agentType":agent["agent"],"sessionFile":file,"pid":pid,
             "originalWorkspaceId":agent["workspace_id"],"launch":{"launchId":launch,"targetId":target}});
         let request = NativeEvent { kind: "register", session_id: &id, data: &register };

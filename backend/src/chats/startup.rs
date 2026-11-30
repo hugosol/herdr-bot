@@ -9,7 +9,7 @@ use crate::{
     tasks::{Task, catalog::ResolvedPreset},
 };
 
-use super::history::{LaunchOptions, RecordSelector, TaskLaunch};
+use super::{ChatLaunchEffect, history::{LaunchOptions, RecordSelector, TaskLaunch}};
 
 pub(crate) struct LaunchSelection<'a> {
     pub(crate) zone_id: Option<&'a str>,
@@ -29,6 +29,8 @@ pub(crate) struct Destination<'a> {
 
 pub(crate) enum Progress<'a> {
     Tab(&'a LaunchTarget),
+    /// Legacy progress: proceeding to native ready verification. Use the
+    /// launch result, not this event, to determine the actual process effect.
     Started,
 }
 
@@ -40,20 +42,23 @@ pub(crate) enum StartError {
 async fn start<F: Future<Output = ()> + Send>(
     herdr: &HerdrClient, destination: &Destination<'_>, args: &[String], launch: &Launch,
     connect_bot_entrypoint: &str, mut progress: impl FnMut(Progress<'_>) -> F,
-) -> Result<Arc<LaunchTarget>, StartError> {
+) -> Result<(Arc<LaunchTarget>, ChatLaunchEffect), (StartError, ChatLaunchEffect)> {
+    let mut effect = ChatLaunchEffect::NotStarted;
     let target = herdr.launch_tab(destination.workspace, destination.cwd, destination.title,
-        destination.kind, args, launch, connect_bot_entrypoint).await.map_err(StartError::Tab)?;
+        destination.kind, args, launch, connect_bot_entrypoint, &mut effect).await
+        .map_err(|error| (StartError::Tab(error), effect))?;
     progress(Progress::Tab(&target)).await;
-    if let Err(error) = target.start_agent(herdr, destination.kind, args).await {
-        return Err(StartError::Agent { target, error });
+    if let Err(error) = target.start_agent(herdr, destination.kind, args, &mut effect).await {
+        return Err((StartError::Agent { target, error }, effect));
     }
     progress(Progress::Started).await;
-    Ok(target)
+    Ok((target, effect))
 }
 
 pub(crate) struct TaskStartError {
     pub(crate) kind: TaskStartFailure,
     pub(crate) admitted: Option<(String, String)>,
+    pub(crate) effect: ChatLaunchEffect,
 }
 
 pub(crate) enum TaskStartFailure { Start(StartError), Ready(HerdrError) }
@@ -74,6 +79,7 @@ pub(crate) async fn start_task<'a, F: Future<Output = ()> + Send>(
         .ok_or_else(|| TaskStartError {
             kind: TaskStartFailure::Start(StartError::Tab(HerdrError::NotStarted("缺少可用的 connect-bot 固定入口".into()))),
             admitted: None,
+            effect: ChatLaunchEffect::NotStarted,
         })?;
     let args = super::agent_launch_args(&preset.env, Some(&preset.trigger));
     let launch = launches.begin_task(destination.kind, destination.cwd, TaskLaunch {
@@ -94,11 +100,18 @@ pub(crate) async fn start_task<'a, F: Future<Output = ()> + Send>(
             input: selection.input,
             retro: selection.retro,
         },
-    }).map_err(|error| TaskStartError { kind: TaskStartFailure::Start(StartError::Tab(error)), admitted: None })?;
-    let failed = |kind| TaskStartError { kind, admitted: launch.admitted_identity() };
-    let target = start(herdr, &destination, &args, &launch, connect_bot, progress).await
-        .map_err(|error| failed(TaskStartFailure::Start(error)))?;
-    let identity = launch.ready(herdr).await.map_err(|error| failed(TaskStartFailure::Ready(error)))?;
+    }).map_err(|error| TaskStartError {
+        kind: TaskStartFailure::Start(StartError::Tab(error)), admitted: None, effect: ChatLaunchEffect::NotStarted,
+    })?;
+    let failed = |kind, effect| {
+        let (verified_start, admitted) = launch.start_evidence();
+        // A verified native owner is proof even before Chat admission.
+        let effect = if verified_start { ChatLaunchEffect::Started } else { effect };
+        TaskStartError { kind, effect, admitted }
+    };
+    let (target, effect) = start(herdr, &destination, &args, &launch, connect_bot, progress).await
+        .map_err(|(error, effect)| failed(TaskStartFailure::Start(error), effect))?;
+    let identity = launch.ready(herdr).await.map_err(|error| failed(TaskStartFailure::Ready(error), effect))?;
     Ok(StartedTask { herdr, launch, target, identity })
 }
 
@@ -147,7 +160,8 @@ pub(crate) async fn restore(
     let launch = launches.begin_restore(chat_id, destination.kind, destination.cwd, id, file)
         .map_err(|error| RestoreError::Start(StartError::Tab(error)))?;
     args.extend([if destination.kind == "omp" { "--resume" } else { "--session" }.into(), load]);
-    let target = start(herdr, &destination, &args, &launch, &connect_bot_entrypoint, |_| ready(())).await.map_err(RestoreError::Start)?;
+    let (target, _) = start(herdr, &destination, &args, &launch, &connect_bot_entrypoint, |_| ready(())).await
+        .map_err(|(error, _)| RestoreError::Start(error))?;
     let native = match launch.restored(herdr).await {
         Ok(native) => native,
         Err(error @ HerdrError::Timeout(_)) => return Err(RestoreError::Unconfirmed { target, detail: error.message() }),

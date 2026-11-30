@@ -462,7 +462,7 @@ pub(crate) async fn commit(state: AppState, input: CommitRequest) -> Result<Outc
             prompt: prepared.facts.prompt,
             name: prepared.facts.name.clone(),
         };
-        chats::run_creation(
+        let _ = chats::run_creation(
             Arc::clone(&state.herdr),
             Arc::clone(&state.launches),
             state.prompts.clone(),

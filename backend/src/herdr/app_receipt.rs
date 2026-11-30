@@ -14,16 +14,17 @@ const BIND: &str = "App launch receipt";
 const RECEIPT_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_RECEIPT_BYTES: usize = 4096;
 
-// App supplies its normal shell and PTY. Keep bootstrap data out of the script,
-// and publish before native startup so neither toolkit nor ready is required.
+// App supplies its normal shell and PTY. Report the spawn itself, not just
+// bootstrap execution or later native readiness. Keep binding evidence even
+// if Bun could not confirm a spawn.
 const BOOTSTRAP: &str = concat!(
     "const [path, nonce, launchId, targetId, agent, ...args] = process.argv.slice(1); ",
     "const { HC_TERMINAL_ID: terminal, HC_TERMINAL_SOCKET: socket } = process.env; ",
     "if (!terminal || !socket) throw new Error('App launch has no core terminal origin'); ",
     "const { writeFileSync } = await import('node:fs'); ",
-    "writeFileSync(path, JSON.stringify({nonce, terminal, socket, pid: process.pid}), {flag: 'r+'}); ",
     "const env = {...process.env, HERDR_BOT_LAUNCH_ID: launchId, HERDR_BOT_LAUNCH_TARGET_ID: targetId, HERDR_BOT_CONNECT_BOT_ENTRYPOINT: args.pop()}; ",
-    "const child = Bun.spawn([agent, ...args], {env, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit'}); ",
+    "let child; try { child = Bun.spawn([agent, ...args], {env, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit'}); } ",
+    "finally { writeFileSync(path, JSON.stringify({nonce, terminal, socket, pid: process.pid, agentStarted: child !== undefined}), {flag: 'r+'}); } ",
     "process.exit(await child.exited);",
 );
 
@@ -34,6 +35,8 @@ pub(super) struct Evidence {
     pub(super) terminal: String,
     pub(super) socket: String,
     pub(super) pid: u32,
+    #[serde(rename = "agentStarted")]
+    pub(super) agent_started: bool,
 }
 
 pub(super) struct Receipt {
