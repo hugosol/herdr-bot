@@ -214,15 +214,23 @@
         },
         {
           "kind": "skill",
-          "path": "${roots.wayfinder}/dependent-skills/codebase-exploration/grill-with-docs"
+          "path": "${roots.matt_pocock_skills}/engineering/grill-with-docs"
         },
         {
           "kind": "skill",
-          "path": "${roots.wayfinder}/dependent-skills/codebase-exploration/grilling"
+          "path": "${roots.matt_pocock_skills}/productivity/grilling"
         },
         {
           "kind": "skill",
-          "path": "${roots.wayfinder}/dependent-skills/codebase-exploration/domain-modeling"
+          "path": "${roots.matt_pocock_skills}/engineering/domain-modeling"
+        },
+        {
+          "kind": "skill",
+          "path": "${roots.wayfinder}/skills/to-spec"
+        },
+        {
+          "kind": "skill",
+          "path": "${roots.wayfinder}/skills/to-contract"
         },
         {
           "kind": "skill",
