@@ -1,10 +1,11 @@
+use crate::common::TestServer;
 use chrono::{DateTime, Utc};
 use herdr_bot::{
     Config, PowerOff, PowerOffFailure, app_with_state, sessions::SessionsState,
     trigger::{Clock, ClockSample, start_with_clock},
 };
 use std::{future::pending, sync::Arc, time::SystemTime};
-use tokio::{net::TcpListener, sync::mpsc, task::JoinHandle};
+use tokio::sync::mpsc;
 
 use super::*;
 
@@ -87,17 +88,6 @@ impl Timeline {
     }
 }
 
-struct RunningBackend {
-    addr: SocketAddr,
-    server: JoinHandle<()>,
-}
-
-impl Drop for RunningBackend {
-    fn drop(&mut self) {
-        self.server.abort();
-    }
-}
-
 struct ForbiddenPowerOff;
 
 impl PowerOff for ForbiddenPowerOff {
@@ -106,23 +96,18 @@ impl PowerOff for ForbiddenPowerOff {
     }
 }
 
-async fn controlled_backend(fixture: &Fixture, initial_wall: &str, behavior: Value) -> (RunningBackend, Timeline) {
+async fn controlled_backend(fixture: &Fixture, initial_wall: &str, behavior: Value) -> (TestServer, Timeline) {
     let (tx, samples) = mpsc::unbounded_channel();
     let (waiting, rx) = mpsc::unbounded_channel();
     let clock = ControlledClock { current: ClockSample::new(utc(initial_wall), Duration::ZERO), samples, waiting };
     let config = Config::load(&fixture.path().join("herdr-bot.toml")).unwrap();
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
     let sessions = Arc::new(SessionsState::with_policy(config.sessions.policy()));
     let (app, state) = app_with_state(&config, Arc::new(ForbiddenPowerOff), sessions);
-    state.attach_listener(&listener).unwrap();
+    let server = TestServer::start_with_state(app, &state).await;
     fixture.host.set_behavior(behavior);
-    fs::write(fixture.host.path().join("launch_endpoint.txt"), addr.to_string()).unwrap();
+    fs::write(fixture.host.path().join("launch_endpoint.txt"), server.addr().to_string()).unwrap();
     start_with_clock(state, &config.base_directory, clock);
-    let server = tokio::spawn(async move {
-        axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).await.unwrap();
-    });
-    (RunningBackend { addr, server }, Timeline { samples: tx, waiting: rx })
+    (server, Timeline { samples: tx, waiting: rx })
 }
 
 // S1 + S2 / P7 and P9: Shanghai 09:00 is 01:00 UTC on this day. Treating
@@ -136,7 +121,7 @@ async fn cron_uses_configured_zone_and_allows_normal_wake_latency() {
     timeline.set("2026-12-02T01:00:00.125Z", 1125);
     assert!(wait_until(DEADLINE, || !fixture.submitted().is_empty()).await, "expected the configured Bot at 01:00 UTC");
     assert_eq!(fixture.submitted()[0]["text"], "固定 Task 指示\n\nSHANGHAI NINE AM");
-    assert_eq!(ok(get_over_tcp(backend.addr, "/api/chats/history").await)["total"], 1);
+    assert_eq!(ok(get_over_tcp(backend.addr(), "/api/chats/history").await)["total"], 1);
 }
 
 // S1 + S2 / P3: a permissive startup shape, repaired cron, or default zone
@@ -180,7 +165,7 @@ async fn rejects_whole_rules_with_invalid_time_conditions() {
     let mut inputs: Vec<_> = records[count..].iter().map(|record| record["text"].as_str().unwrap()).collect();
     inputs.sort_unstable();
     assert_eq!(inputs, ["固定 Task 指示\n\nCRON CONTROL", "固定 Task 指示\n\nSTARTUP CONTROL"]);
-    assert_eq!(ok(get_over_tcp(backend.addr, "/api/chats/history").await)["total"], count + 2);
+    assert_eq!(ok(get_over_tcp(backend.addr(), "/api/chats/history").await)["total"], count + 2);
 }
 
 fn agent_starts(fixture: &Fixture) -> usize {
@@ -218,7 +203,7 @@ async fn clock_steps_and_resume_skip_missed_occurrences() {
     assert_eq!(records.len(), 2);
     assert!(records.iter().all(|record| record["text"] == "固定 Task 指示\n\nCRON RUN"));
     assert_eq!(agent_starts(&fixture), 2);
-    assert_eq!(ok(get_over_tcp(backend.addr, "/api/chats/history").await)["total"], 2);
+    assert_eq!(ok(get_over_tcp(backend.addr(), "/api/chats/history").await)["total"], 2);
 }
 
 // S1 / P9: this unchanged file predates both owned production processes. A
@@ -272,7 +257,7 @@ async fn repeated_observations_and_rollback_do_not_relaunch_cron() {
     tokio::time::sleep(Duration::from_millis(250)).await;
     assert_eq!(agent_starts(&fixture), 3);
     assert_eq!(fixture.submitted().len(), 3);
-    assert_eq!(ok(get_over_tcp(backend.addr, "/api/chats/history").await)["total"], 3);
+    assert_eq!(ok(get_over_tcp(backend.addr(), "/api/chats/history").await)["total"], 3);
 }
 
 // S1 + S2 / P33: hold the first started Chat at the external input boundary
@@ -314,5 +299,5 @@ async fn next_occurrence_invokes_the_bot_while_the_previous_invocation_is_pendin
     assert_eq!(submissions.len(), 2);
     assert_eq!(submissions[1]["target"], first_target);
     assert_eq!(prompts().len(), 2);
-    assert_eq!(ok(get_over_tcp(backend.addr, "/api/chats/history").await)["total"], 2);
+    assert_eq!(ok(get_over_tcp(backend.addr(), "/api/chats/history").await)["total"], 2);
 }
