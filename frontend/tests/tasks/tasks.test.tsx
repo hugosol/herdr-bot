@@ -208,9 +208,10 @@ describe('从 Task 列表发起 Chat：默认 zone', () => {
 
   it('手动覆盖或清空后切换 Task 不会重选默认 zone', async () => {
     const user = userEvent.setup()
-    const { dialog } = await openTaskLaunch(user, { defaultZone: 'test/alpha' })
+    const { dialog, release } = await openTaskLaunch(user, { defaultZone: 'test/alpha' }, 'zones')
     const zone = dialog.getByTestId('chat-zone')
     const task = dialog.getByTestId('task')
+    await act(async () => release())
     expect(zone).toHaveValue('test/alpha')
 
     await user.selectOptions(zone, 'test/gamma')
