@@ -1,25 +1,62 @@
-//! Startup-owned Trigger definitions and action diagnostics. This module does not own Chat execution.
-use std::{collections::{BTreeMap, btree_map::Entry}, io::ErrorKind, path::Path};
+//! Trigger definitions, background dispatch, and action diagnostics.
+mod clock;
 
+use std::{borrow::Cow, collections::{BTreeMap, btree_map::Entry}, fmt, io::ErrorKind, path::Path, sync::Arc, time::Duration};
+
+use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use serde_json::value::RawValue;
 
-use crate::{AppState, chats::{self, ChatLaunchEffect}, files::FileStore, scheduler::bots};
+use crate::{AppState, chats::{self, ChatLaunchEffect}, files::FileStore, scheduler::bots, time_rules::{TimeRule, TimeRuleError, TimeSchedule}};
+
+pub use clock::{Clock, ClockSample};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Definition {
+struct Definition<'a> {
     id: String,
     enabled: bool,
-    condition: Condition,
+    #[serde(borrow)]
+    condition: &'a RawValue,
     action: Action,
     fallbacks: Vec<serde::de::IgnoredAny>,
 }
 
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
-enum Condition {
+enum Condition<'a> {
+    Startup {},
+    Once { #[serde(borrow)] at: Cow<'a, str> },
+    Cron {
+        #[serde(borrow)] expression: Cow<'a, str>,
+        #[serde(borrow)] time_zone: Cow<'a, str>,
+    },
+}
+
+enum Timing {
     Startup,
+    Scheduled { kind: &'static str, rule: TimeRule },
+}
+
+impl Timing {
+    fn parse(raw: &RawValue) -> Result<Self, &'static str> {
+        let condition = serde_json::from_str(raw.get()).map_err(|_| "invalid-condition-fields")?;
+        match condition {
+            Condition::Startup {} => Ok(Self::Startup),
+            Condition::Once { at } => {
+                let at = DateTime::parse_from_rfc3339(&at).map_err(|_| "expected-rfc3339-time")?;
+                Ok(Self::Scheduled { kind: "once", rule: TimeRule::once(at.to_utc()) })
+            }
+            Condition::Cron { expression, time_zone } => {
+                let rule = TimeRule::cron(&expression, &time_zone).map_err(|error| match error {
+                    TimeRuleError::CronFieldCount => "expected-five-cron-fields",
+                    TimeRuleError::InvalidCron(_) => "invalid-cron-expression",
+                    TimeRuleError::InvalidTimeZone => "expected-iana-time-zone",
+                })?;
+                Ok(Self::Scheduled { kind: "cron", rule })
+            }
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -45,8 +82,8 @@ fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
 }
 
-impl Definition {
-    fn validate(&self) -> Result<(), &'static str> {
+impl Definition<'_> {
+    fn validate(&self) -> Result<Timing, &'static str> {
         if !self.fallbacks.is_empty() {
             return Err("fallbacks-not-supported");
         }
@@ -65,11 +102,11 @@ impl Definition {
                 }
             }
         }
-        Ok(())
+        Timing::parse(self.condition)
     }
 }
 
-fn load(path: &Path) -> BTreeMap<String, Option<Action>> {
+fn load(path: &Path) -> BTreeMap<String, Option<(Timing, Action)>> {
     let bytes = match FileStore::default().read(path) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == ErrorKind::NotFound => return BTreeMap::new(),
@@ -97,9 +134,7 @@ fn load(path: &Path) -> BTreeMap<String, Option<Action>> {
                         eprintln!("[trigger] rule={} definition-rejected code={code}", rule.id);
                         None
                     }
-                    Ok(()) => match rule.condition {
-                        Condition::Startup => rule.enabled.then_some(rule.action),
-                    },
+                    Ok(timing) => rule.enabled.then_some((timing, rule.action)),
                 };
                 (rule.id, action)
             }
@@ -131,21 +166,90 @@ fn load(path: &Path) -> BTreeMap<String, Option<Action>> {
     rules
 }
 
-/// Load one snapshot and dispatch enabled startup rules, once from the production entry point.
-/// The application and its listener must already be initialized; neither page access nor a
-/// file change enters this path. `FileStore::read` releases its lease before dispatch.
+/// Load one snapshot after the application and its listener are initialized.
+/// Neither page access nor a file change enters this path. The file store releases
+/// its lease before any dispatch.
 pub fn start(state: AppState, config_directory: &Path) {
+    start_with_clock(state, config_directory, clock::SystemClock);
+}
+
+/// Run the same backend wiring with a supplied clock and timer.
+pub fn start_with_clock(state: AppState, config_directory: &Path, clock: impl Clock) {
     let path = config_directory.join("meta-data").join("triggers.json");
-    for (id, action) in load(&path) {
-        if let Some(action) = action {
-            tokio::spawn(execute(state.clone(), id, action));
+    let mut initial = None;
+    let mut schedules = Vec::new();
+    for (id, rule) in load(&path) {
+        let Some((timing, action)) = rule else { continue; };
+        match timing {
+            Timing::Startup => {
+                let state = state.clone();
+                tokio::spawn(async move { execute(state, &id, &action, Invocation::Startup).await });
+            }
+            Timing::Scheduled { kind, rule } => {
+                let schedule = rule.schedule(initial.get_or_insert_with(|| clock.sample()).wall);
+                if schedule.next_deadline().is_some() {
+                    schedules.push(Scheduled { kind, schedule, definition: Arc::new((id, action)) });
+                }
+            }
+        }
+    }
+    if !schedules.is_empty() {
+        tokio::spawn(run_schedules(state, schedules, clock, initial.unwrap()));
+    }
+}
+
+struct Scheduled {
+    kind: &'static str,
+    schedule: TimeSchedule,
+    definition: Arc<(String, Action)>,
+}
+
+async fn run_schedules(state: AppState, mut schedules: Vec<Scheduled>, mut clock: impl Clock, mut previous: ClockSample) {
+    // Recheck absolute time while waiting for a distant occurrence. This is a
+    // clock observation interval, not a grace period for missed occurrences.
+    const CLOCK_PROBE: Duration = Duration::from_secs(1);
+    while let Some(next) = schedules.iter().filter_map(|entry| entry.schedule.next_deadline()).min() {
+        let delay = (next - previous.wall).to_std().unwrap_or_default();
+        clock.sleep(delay.min(CLOCK_PROBE)).await;
+        let now = clock.sample();
+        let continuous = now.follows(previous);
+        previous = now;
+        schedules.retain_mut(|entry| {
+            let Some(deadline) = entry.schedule.next_deadline() else { return false; };
+            let signal = if continuous {
+                entry.schedule.wake(deadline, now.wall)
+            } else {
+                entry.schedule.observe(now.wall)
+            };
+            if let Some(signal) = signal {
+                let state = state.clone();
+                let definition = Arc::clone(&entry.definition);
+                let invocation = Invocation::Scheduled { kind: entry.kind, at: signal.scheduled_for };
+                tokio::spawn(async move { execute(state, &definition.0, &definition.1, invocation).await });
+            }
+            entry.schedule.next_deadline().is_some()
+        });
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Invocation {
+    Startup,
+    Scheduled { kind: &'static str, at: DateTime<Utc> },
+}
+
+impl fmt::Display for Invocation {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Startup => f.write_str("startup"),
+            Self::Scheduled { kind, at } => write!(f, "{kind} scheduled_for={at:?}"),
         }
     }
 }
 
 struct ActionDiagnostic<'a> {
     rule: &'a str,
-    condition: &'a str,
+    condition: Invocation,
     ordinal: usize,
     target_kind: &'a str,
     target: &'a str,
@@ -160,12 +264,12 @@ impl ActionDiagnostic<'_> {
     }
 }
 
-async fn execute(state: AppState, id: String, action: Action) {
+async fn execute(state: AppState, id: &str, action: &Action, condition: Invocation) {
     let Action::CallBot { bot_id, zone_id, input, file_inputs } = action;
     let diagnostic = ActionDiagnostic {
-        rule: &id, condition: "startup", ordinal: 1, target_kind: "bot_id", target: &bot_id,
+        rule: id, condition, ordinal: 1, target_kind: "bot_id", target: bot_id,
     };
-    let bot = match bots::resolve_bot(&state.bot_directory, &bot_id) {
+    let bot = match bots::resolve_bot(&state.bot_directory, bot_id) {
         Ok(bot) => bot,
         Err(error) => return diagnostic.record(error.code, ChatLaunchEffect::NotStarted, None),
     };
@@ -185,9 +289,9 @@ async fn execute(state: AppState, id: String, action: Action) {
         if crate::runs::preflight::check_input_file(&path).is_err() {
             return diagnostic.record("file-input-unreadable", ChatLaunchEffect::NotStarted, None);
         }
-        files.push(crate::scheduler::maps::ResolvedFile { id: file.id, path });
+        files.push(crate::scheduler::maps::ResolvedFile { id: file.id.clone(), path });
     }
-    let launch = match chats::create_bot_chat(state, task_id, zone_id, input, files).await {
+    let launch = match chats::create_bot_chat(state, task_id, zone_id.clone(), input.clone(), files).await {
         Ok(launch) => launch,
         Err(_) => return diagnostic.record("chat-preparation-rejected", ChatLaunchEffect::NotStarted, None),
     };
