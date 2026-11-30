@@ -1534,7 +1534,8 @@ async fn a_failed_agent_start_never_submits_input() {
     let message = failed["failure"]["message"]
         .as_str()
         .expect("失败必须有可读说明");
-    assert!(message.contains("Tab 与 Pane 已创建"), "{message}");
+    assert!(message.contains("Tab 与 Pane 已保留"), "{message}");
+    assert!(message.contains("agent 未启动"), "{message}");
     assert!(message.contains("没有提交初始指示"), "{message}");
 
     // 外部独立记录：Tab 已创建并保留，启动被拒绝后没有任何提交或清理动作。
