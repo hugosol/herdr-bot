@@ -355,24 +355,35 @@ impl ActionDiagnostic<'_> {
     }
 
     fn stop(&self, outcome: &str, effect: ChatLaunchEffect, creation_id: Option<&str>) -> Option<FallbackMatch> {
-        self.record(outcome, effect, creation_id, None);
+        self.record(outcome, effect, creation_id, None, "-");
         None
     }
 
-    fn record(&self, outcome: &str, effect: ChatLaunchEffect, creation_id: Option<&str>, candidate: Option<ChatLaunchFallback>) {
+    fn record(&self, outcome: &str, effect: ChatLaunchEffect, creation_id: Option<&str>, candidate: Option<ChatLaunchFallback>, reason: &str) {
         let name = candidate.map_or("-", ChatLaunchFallback::name);
         // Only identities, stable outcome codes and the domain effect are logged.
         // Host replies and input/path payloads can contain credentials.
-        eprintln!("[trigger] rule={} condition={} action={} {}={:?} outcome={outcome} launch_effect={effect:?} fallback_candidate={name} creation={}",
+        eprintln!("[trigger] rule={} condition={} action={} {}={:?} outcome={outcome} launch_effect={effect:?} domain=chat reason={reason} fallback_candidate={name} creation={}",
             self.rule, self.condition, self.ordinal, self.target_kind, self.target, creation_id.unwrap_or("-"));
     }
 }
 
 async fn execute(state: AppState, id: &str, chain: &ActionChain, condition: Invocation) {
-    let mut candidate = execute_action(&state, id, &chain.initial, condition, 1).await;
-    for (index, fallback) in chain.fallbacks.iter().enumerate() {
-        if candidate != Some(fallback.on) { break; }
-        candidate = execute_action(&state, id, &fallback.action, condition, index + 2).await;
+    let mut action = &chain.initial;
+    let mut remaining = chain.fallbacks.iter();
+    for ordinal in 1.. {
+        let candidate = execute_action(&state, id, action, condition, ordinal).await;
+        let reason = match (candidate, remaining.next()) {
+            (None, _) => "no-eligible-error",
+            (Some(_), None) => "list-exhausted",
+            (Some(error), Some(next)) if error == next.on => {
+                action = &next.action;
+                continue;
+            }
+            (Some(_), Some(_)) => "next-error-mismatch",
+        };
+        eprintln!("[trigger] rule={id} condition={condition} action={ordinal} stop={reason}");
+        return;
     }
 }
 
@@ -394,7 +405,7 @@ async fn execute_action(
                 }
             };
             let name = candidate.map_or("-", messaging::MessageFallback::name);
-            eprintln!("[trigger] rule={id} condition={condition} action={ordinal} {target_kind}={identity:?} outcome={outcome} reason={reason} fallback_candidate={name}");
+            eprintln!("[trigger] rule={id} condition={condition} action={ordinal} {target_kind}={identity:?} outcome={outcome} domain=chat reason={reason} fallback_candidate={name}");
             return candidate.map(FallbackMatch::Message);
         }
     };
@@ -482,7 +493,7 @@ async fn execute_action(
         Ok(()) => diagnostic.stop("chat-launch-confirmed", ChatLaunchEffect::Started, Some(&creation_id)),
         Err(error) => {
             let candidate = error.fallback_candidate();
-            diagnostic.record("chat-launch-failed", error.effect(), Some(&creation_id), candidate);
+            diagnostic.record("chat-launch-failed", error.effect(), Some(&creation_id), candidate, error.diagnostic_code());
             candidate.map(FallbackMatch::ChatLaunch)
         }
     }

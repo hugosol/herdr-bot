@@ -161,6 +161,22 @@ impl ChatLaunchError {
         }
     }
 
+    /// Stable attribution for Trigger logs. Raw host replies can contain credentials.
+    pub(crate) fn diagnostic_code(&self) -> &'static str {
+        match self {
+            Self::AgentStartRejected(error) => error.code(),
+            Self::Unclassified { diagnostic, .. } => match diagnostic {
+                ChatLaunchDiagnostic::Host(error) => error.code(),
+                ChatLaunchDiagnostic::Preparation(_) => "chat-preparation-rejected",
+                ChatLaunchDiagnostic::Placement { code, .. } => code,
+                ChatLaunchDiagnostic::Binding(_) => "chat-binding-failed",
+                ChatLaunchDiagnostic::Prompt(_) => "prompt-dictionary-invalid",
+                ChatLaunchDiagnostic::RetryCancelled { .. } => "initial-input-retry-cancelled",
+                ChatLaunchDiagnostic::Completion(_) => "chat-launch-completion-unknown",
+            },
+        }
+    }
+
     fn unclassified(effect: ChatLaunchEffect, diagnostic: ChatLaunchDiagnostic) -> Self {
         Self::Unclassified { effect, diagnostic }
     }
