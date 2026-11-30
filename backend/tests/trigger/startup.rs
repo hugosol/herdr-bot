@@ -4,11 +4,11 @@ use std::{fs, net::SocketAddr, path::Path, process::{Child, Command, Stdio}, tim
 
 const FIRST: &str = "  首次 input\r\n\tkeep blanks  ";
 const NEXT: &str = "  新定义\n第二行  ";
-const DEADLINE: Duration = Duration::from_secs(8);
+pub(super) const DEADLINE: Duration = Duration::from_secs(8);
 
-struct Backend {
+pub(super) struct Backend {
     child: Child,
-    addr: SocketAddr,
+    pub(super) addr: SocketAddr,
 }
 
 impl Drop for Backend {
@@ -18,13 +18,13 @@ impl Drop for Backend {
     }
 }
 
-struct Fixture {
+pub(super) struct Fixture {
     root: TempDir,
-    host: HerdrFixture,
+    pub(super) host: HerdrFixture,
 }
 
 impl Fixture {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let root = TempDir::new("startup trigger data");
         let host = HerdrFixture::new("startup trigger external host");
         let config = format!(r#"listen_addr = '127.0.0.1:0'
@@ -53,7 +53,7 @@ metadata_file = '{}'
         Self { root, host }
     }
 
-    fn path(&self) -> &Path { self.root.path() }
+    pub(super) fn path(&self) -> &Path { self.root.path() }
 
     fn command(&self) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_herdr-bot"));
@@ -63,11 +63,11 @@ metadata_file = '{}'
         command
     }
 
-    async fn start(&self) -> Backend {
+    pub(super) async fn start(&self) -> Backend {
         self.start_with_behavior(json!({})).await
     }
 
-    async fn start_with_behavior(&self, mut behavior: Value) -> Backend {
+    pub(super) async fn start_with_behavior(&self, mut behavior: Value) -> Backend {
         // Gate only the controlled external Tab response. The real backend still
         // starts autonomously, without even a readiness HTTP request from the test.
         let gate = self.host.path().join("endpoint-installed");
@@ -121,14 +121,14 @@ metadata_file = '{}'
         (tasks.remove(0), tasks.remove(0))
     }
 
-    fn definitions(&self, rules: Value) {
+    pub(super) fn definitions(&self, rules: Value) {
         fs::write(self.path().join("meta-data/triggers.json"), rules.to_string()).unwrap();
     }
 
-    fn submitted(&self) -> Vec<Value> { read_json_lines(&self.host.path().join("submitted.jsonl")) }
+    pub(super) fn submitted(&self) -> Vec<Value> { read_json_lines(&self.host.path().join("submitted.jsonl")) }
 }
 
-fn ok(response: HttpResponse) -> Value {
+pub(super) fn ok(response: HttpResponse) -> Value {
     assert_eq!(response.status, 200, "{}", response.body);
     serde_json::from_str(&response.body).unwrap()
 }

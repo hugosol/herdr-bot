@@ -2,3 +2,4 @@
 #[path = "../common/mod.rs"]
 mod common;
 mod startup;
+mod chat_message;

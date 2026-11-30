@@ -690,8 +690,8 @@ impl LaunchTarget {
         self.submit_observed(herdr, text).await
     }
 
-    /// Initial input calls this after verifying the launch owner and host.
-    pub(super) async fn submit_observed(&self, herdr: &HerdrClient, text: &str) -> Result<(), HerdrError> {
+    /// Submit after the caller verifies the owner and host. No navigation or additional lookup.
+    pub(crate) async fn submit_observed(&self, herdr: &HerdrClient, text: &str) -> Result<(), HerdrError> {
         match (&self.control, &herdr.host) {
             (LaunchControl::Tui { alias }, Host::Tui(_)) => {
                 let value = herdr.prompt_once(alias, text).await?;
