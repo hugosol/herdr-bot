@@ -130,7 +130,30 @@ pub enum ChatLaunchError {
     Unclassified { effect: ChatLaunchEffect, diagnostic: ChatLaunchDiagnostic },
 }
 
+/// The verified subset of launch errors that is safe to match in configuration.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ChatLaunchFallback {
+    AgentStartRejected,
+}
+
+impl ChatLaunchFallback {
+    pub(crate) fn parse(name: &str) -> Option<Self> {
+        (name == Self::AgentStartRejected.name()).then_some(Self::AgentStartRejected)
+    }
+
+    pub(crate) fn name(self) -> &'static str {
+        match self { Self::AgentStartRejected => "AgentStartRejected" }
+    }
+}
+
 impl ChatLaunchError {
+    pub(crate) fn fallback_candidate(&self) -> Option<ChatLaunchFallback> {
+        match self {
+            Self::AgentStartRejected(_) => Some(ChatLaunchFallback::AgentStartRejected),
+            Self::Unclassified { .. } => None,
+        }
+    }
+
     pub fn effect(&self) -> ChatLaunchEffect {
         match self {
             Self::AgentStartRejected(_) => ChatLaunchEffect::NotStarted,
@@ -875,7 +898,7 @@ async fn fail(
     record_failure(job, chief, definite, outcome, Failure {
         stage,
         code: error.code().to_string(),
-        message: stage_message(stage, &error, outcome),
+        message: stage_message(stage, &error, outcome, effect),
     }).await;
     match error {
         error @ HerdrError::AgentStartRejected { .. } if effect == ChatLaunchEffect::NotStarted => {
@@ -907,7 +930,7 @@ async fn record_failure(
 ///
 /// 同一阶段里，“明确被拒绝”和“超时/响应不可理解”是两种不同事实：前者可以说提交失败，
 /// 后者只能说明结果未确认，不能把它表述成确定未发送。已经取得的对象标识不会被撤销。
-fn stage_message(stage: FailureStage, error: &HerdrError, input: Option<UnconfirmedInput>) -> String {
+fn stage_message(stage: FailureStage, error: &HerdrError, input: Option<UnconfirmedInput>, effect: ChatLaunchEffect) -> String {
     let base = error.message();
     let outcome_unknown = matches!(
         error,
@@ -919,11 +942,13 @@ fn stage_message(stage: FailureStage, error: &HerdrError, input: Option<Unconfir
             format!("{base} 无法确认 Tab 是否已经创建；本次没有继续启动 agent。")
         }
         FailureStage::Tab => format!("{base} 新建 Tab 被拒绝；本次没有继续启动 agent。"),
-        FailureStage::Start if outcome_unknown => format!(
-            "{base} Tab 与 Pane 已创建并保留；尚未同时确认原生就绪与 Chat 接入，因此没有提交初始指示。"
-        ),
         FailureStage::Start => {
-            format!("{base} Tab 与 Pane 已创建并保留；agent 启动被拒绝，因此没有提交初始指示。")
+            let launch = match effect {
+                ChatLaunchEffect::NotStarted => "agent 未启动",
+                ChatLaunchEffect::Started => "agent 已启动",
+                ChatLaunchEffect::Unknown => "无法确认 agent 是否已启动",
+            };
+            format!("{base} Tab 与 Pane 已保留；{launch}，没有提交初始指示。")
         }
         FailureStage::Submit if matches!(input, Some(UnconfirmedInput::Unknown)) => format!(
             "{base} agent 已就绪；初始指示的投递结果未确认，不能据此断定未发送。Tab、Pane 与 agent 已保留。"
