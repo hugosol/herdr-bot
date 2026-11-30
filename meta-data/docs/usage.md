@@ -105,7 +105,9 @@ Run、Chat 历史和 zone 登记是本机运行数据，默认在 `.data`。Map 
 - `AgentStartRejected`：Herdr 明确拒绝启动，能确定尚未启动 agent；例如 TUI 在写入启动命令前拒绝仍被占用的 Pane。已创建的 Tab 会保留。丢失启动回执或只知道 Tab 存在都不足以判定未启动。
 - `ChiefAbsent`：`send_message` 以 `current_chief` 为目标且后端确定没有当前 chief 认领。已认领但离线、正在创建或恢复、资格发生变化或无法查询，不匹配这个错误。可在对应降级项中用 `call_bot` 调用绑定 chief Task 的 Bot；Bot 的 `when`、`description`、`input_rule`、`output_rule` 四个字段必须存在，但都可以是空字符串。新 chief 只接收该 `call_bot` 的初始输入，不重放原 `send_message`。
 
-只用**紧邻前一步**返回的确定错误匹配**下一项**。成功、不匹配、耗尽、未知结果或 agent 已启动时立即结束；不跳项、不重新执行列表位置，也不重放未知结果。已启动后的 ready、接入、提交和业务失败不会调用备用动作；既有初始输入重试仍由 Chat 自身处理。不允许 `Unknown`、通配符、超时、内部异常、显示文案、HTTP 状态或 CLI 退出码作为匹配项。任一项的配置无效会拒绝整条规则。各动作的输入、文件和 zone 独立，不继承或插值前一步的内容。
+`script` 领域可匹配 `BindingRejected`：既有脚本型 Bot 的入口不能在 `scripts` 目录中通过读取与校验，Bun 尚未运行。Bun 退出码不用于判定脚本从未执行；没有启动回执时报告 `Unknown`。
+
+只用**紧邻前一步**返回的确定错误匹配**下一项**。成功、不匹配、耗尽、未知结果或 agent／脚本已启动时立即结束；不跳项、不重新执行列表位置，也不重放未知结果。已启动后的 ready、接入、提交和业务失败不会调用备用动作；既有初始输入重试仍由 Chat 自身处理。不允许 `Unknown`、通配符、超时、内部异常、显示文案、HTTP 状态或 CLI 退出码作为匹配项。任一项的配置无效会拒绝整条规则。各动作的输入、文件和 zone 独立，不继承或插值前一步的内容。
 
 ## 动态 TypeScript 脚本
 
@@ -126,6 +128,8 @@ export default async function (context) {
 Bot 绑定 `"script": "export-result.ts"`，node 声明 `"output_rule": [{"id":"result"}]`。脚本默认导出函数，可同步或异步返回；最小结果是 `{status:"success"}` 或 `{status:"failure"}`。有文件交付时返回 `outputs:[{id,path}]`；path 为本机绝对路径。后端校验状态、ID 唯一且已声明、文件实际可读；成功必须交齐 output_rule，失败可以登记有效的部分输出。非零退出、异常或结果格式错误均不能报告成功。handoff、说明正文和 canComplete 不是通用脚本必填字段。
 
 context 提供 runId、executionId、zone（节点工作目录）、input（node.input 原文）、inputs（已解析命名地址）、outputRule、outputDirectory（本次 Run/execution 的材料目录）和 serviceUrl（当前 herdr-bot 的 HTTP origin，无末尾斜杠）。serviceUrl 来自已绑定 listener 的实际地址和端口；IPv4／IPv6 通配监听分别使用 127.0.0.1／[::1]，具体绑定地址保持不变。它不是新增配置项，不读取提示词词典或请求 Host，也不从执行 zone 寻找配置。`register-zone.ts` 使用此地址登记和读回 zone，并在结果材料中记录同一 service_url。输入绑定冻结不等于文件内容冻结。每次派发新建 Bun 进程，入口源码按接受时读取的内容执行；相对 import 仍从脚本原目录解析，依赖文件不作历史快照。修改用于之后的派发，不提供恢复旧脚本进程。
+
+Trigger 的 `call_bot` 也可以通过 `bot_id` 引用脚本型 Bot，不能在动作内填写脚本路径。动作的 `zone_id` 决定 Bun 的工作目录和 `context.zone`；`context.input` 保留动作原文，`context.inputs` 是本动作命名文件的绝对地址。没有 Chat、Run 或 node：`runId` 为 `null`，`executionId` 标识本次脚本调用，`outputRule` 为空，`outputDirectory` 为工作目录下的 `.trigger/<executionId>`（使用 `host('material', ...)` 时才创建）。脚本可以直接写入实际成果，但无需返回 node 的 `outputs`。后端单独记录启动和后续结果；开始执行就停止降级判断，失败不回滚部分效果。Windows 后端退出时，本次脚本及其所属进程不会继续运行；没有终态记录表示结果未知，不表示未执行。
 
 `context.proxy` 是服务配置顶层 `proxy` 的 URL 字符串，未配置时为 `null`。例如在 TOML 的任何表段之前设置 `proxy = "http://127.0.0.1:10808"`，重启后生效。支持 HTTP CONNECT（`http://`）和 SOCKS5（`socks5://`、`socks5h://`），地址须带 DNS 主机名或 IPv4 地址及端口，不接受 IPv6、认证信息、查询、片段或非根路径。克隆脚本对两种 SOCKS5 URL 都使用代理端 DNS 解析，不采用本地解析。该配置供后端和脚本显式使用，不设置全局代理环境变量，也不自动代理 `serviceUrl` 请求。
 
