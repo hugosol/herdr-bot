@@ -1,0 +1,61 @@
+{
+  "feature": "trigger",
+  "ticket": "07-map-bot.md",
+  "run_id": "7a82fd41-77ad-4910-9198-90357fe945a8",
+  "parent_session_id": "01a22dae-e96f-72b8-b0af-c3b01d914d3a",
+  "parent_session_file": "C:\\Users\\hugos\\.omp\\agent\\sessions\\--E--Developer-myhub-herdr-bot--\\2026-11-30T18-19-27-470Z_01a22dae-e96f-72b8-b0af-c3b01d914d3a.jsonl",
+  "workspace": "E:\\Developer\\myhub\\herdr-bot",
+  "tool_call_id": "d1939916-35cb-45ae-aac0-d3309dd3e9ce",
+  "started_at": "2026-11-30T19:47:23.150Z",
+  "tdd_status": "completed",
+  "retro_status": "skipped",
+  "tdd_finished_at": "2026-11-30T20:05:00.135Z",
+  "tdd_result": {
+    "index": 0,
+    "id": "07-map-botmd-d1939916-35cb-45ae-aac0-d3309dd3e9c",
+    "agent": "tdd",
+    "agentSource": "user",
+    "task": "Complete assignment thoroughly:\n\n在当前 worktree 实现唯一票据：E:\\Developer\\myhub\\herdr-bot\\.scratch\\trigger\\implementation\\07-map-bot.md。\n本票唯一实现代理拥有下列全部仓库 worktrees；先读取每个 worktree 的项目指令，可在任意列出的仓库完成本票，勿修改未列出的仓库：\n[\n  {\n    \"repository\": \"bot\",\n    \"branch\": \"hyper/trigger/07-map-bot-cec10e-ac3f7097fd36\",\n    \"cwd\": \"C:\\\\Users\\\\hugos\\\\AppData\\\\Local\\\\Temp\\\\hyper-ticket-KgXMev\"\n  }\n]\n协调仓集成分支：dev\nspec：E:\\Developer\\myhub\\herdr-bot\\.scratch\\trigger\\spec.md\ncontract：E:\\Developer\\myhub\\herdr-bot\\.scratch\\trigger\\contract.md\n这是本票首次执行。\n遵守 tdd skill，自行负责本票验收并报告实际验证与未完成事项。完成后尽快提交本票实现，交出 worktree，由独立集成子代理接管。不要修改其他票据或工作流报告，不操作集成分支工作区，不自行合入集成分支，不调用 retro、不派发其他票据。不得 reset 丢弃既有工作。",
+    "assignment": "在当前 worktree 实现唯一票据：E:\\Developer\\myhub\\herdr-bot\\.scratch\\trigger\\implementation\\07-map-bot.md。\n本票唯一实现代理拥有下列全部仓库 worktrees；先读取每个 worktree 的项目指令，可在任意列出的仓库完成本票，勿修改未列出的仓库：\n[\n  {\n    \"repository\": \"bot\",\n    \"branch\": \"hyper/trigger/07-map-bot-cec10e-ac3f7097fd36\",\n    \"cwd\": \"C:\\\\Users\\\\hugos\\\\AppData\\\\Local\\\\Temp\\\\hyper-ticket-KgXMev\"\n  }\n]\n协调仓集成分支：dev\nspec：E:\\Developer\\myhub\\herdr-bot\\.scratch\\trigger\\spec.md\ncontract：E:\\Developer\\myhub\\herdr-bot\\.scratch\\trigger\\contract.md\n这是本票首次执行。\n遵守 tdd skill，自行负责本票验收并报告实际验证与未完成事项。完成后尽快提交本票实现，交出 worktree，由独立集成子代理接管。不要修改其他票据或工作流报告，不操作集成分支工作区，不自行合入集成分支，不调用 retro、不派发其他票据。不得 reset 丢弃既有工作。",
+    "description": "Implement ticket 07-map-bot in worktree",
+    "lastIntent": "Committing Map Trigger ticket",
+    "exitCode": 0,
+    "output": "票据 07 已实现并提交：`6c25e5b7e0`。未合入 `dev`，worktree 可交接。\n\n- Trigger 只能通过 `bot_id` 调用 Map 型 Bot。发起复用 Run 预检和管理者 Task 配置，保留业务原文、命名文件与显式 zone；Run 与管理者 Chat 可独立读回。发起成功不代表业务完成。\n- 仅 `map/AgentStartRejected` 可触发降级，且必须有宿主明确拒绝启动的证据。启动超时、回执丢失，以及管理者启动后的 ready、接入、投递或节点失败均不调用备用动作。\n\n实际验证通过：`trigger map_bot::` 8 项、`workflow_start` 24 项、`workflow_dispatch partial_startup::` 5 项、`chief_delegation map::` 6 项，另有 Chat 投递回执丢失回归 1 项。`workflow_start` 的 30 秒真实等待用例未运行。\n\nH2／H6 的四种原生组合及取证步骤已写入 `docs/agents/testing.md`。实际安装宿主的原生格尚未执行，受控宿主结果不替代原生验收。",
+    "stderr": "",
+    "truncated": false,
+    "durationMs": 1056872,
+    "tokens": 257015,
+    "requests": 93,
+    "contextTokens": 190324,
+    "contextWindow": 922000,
+    "modelOverride": [
+      "openai-codex/gpt-6.2-sol:high"
+    ],
+    "resolvedModel": "openai-codex/gpt-6.2-sol:high",
+    "resolvedModelIdentity": "openai-codex/gpt-6.2-sol",
+    "resolvedThinkingLevel": "high",
+    "aborted": false,
+    "usage": {
+      "input": 219775,
+      "output": 37240,
+      "cacheRead": 11979264,
+      "cacheWrite": 0,
+      "totalTokens": 12236279,
+      "reasoningTokens": 11285,
+      "cost": {
+        "input": 0.43955,
+        "output": 0.37239999999999995,
+        "cacheRead": 1.1979264,
+        "cacheWrite": 0,
+        "total": 2.0098763999999996
+      }
+    },
+    "outputPath": "C:\\Users\\hugos\\.omp\\agent\\sessions\\--E--Developer-myhub-herdr-bot--\\2026-11-30T18-19-27-470Z_01a22dae-e96f-72b8-b0af-c3b01d914d3a\\07-map-botmd-d1939916-35cb-45ae-aac0-d3309dd3e9c.md",
+    "outputMeta": {
+      "lineCount": 8,
+      "charCount": 519
+    }
+  },
+  "agent": "tdd",
+  "agent_id": "07-map-botmd-d1939916-35cb-45ae-aac0-d3309dd3e9c"
+}
