@@ -99,7 +99,7 @@ metadata_file = '{}'
         backend
     }
 
-    async fn configure_bots(&self, worker_options: Value) -> (Value, Value) {
+    pub(super) async fn configure_bots(&self, worker_options: Value) -> (Value, Value) {
         let backend = self.start().await;
         for name in ["selected", "task-default", "disabled"] {
             ok(post_json_over_tcp(backend.addr, "/api/zones", &json!({"id":name,"path":self.path().join(name)}).to_string()).await);

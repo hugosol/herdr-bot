@@ -1,6 +1,7 @@
 //! Run-only Chat preparation, association, input and failure finalization.
 use super::*;
 
+use crate::herdr::AgentLaunchEffect;
 use crate::scheduler::maps::{InputRule, MapNode, ResolvedFile};
 
 async fn resolve_inputs(state: &AppState, run: &Run, rules: &[InputRule], zone_input: Option<&str>) -> Result<Vec<ResolvedFile>, String> {
@@ -99,11 +100,11 @@ pub(super) async fn write_github_materials(
     })).await.map_err(|e| format!("无法写入 Run 启动材料，未发起管理者 Chat：{e}"))?.and_then(|result| result).map_err(failed)
 }
 
-pub(super) async fn manager_interrupted(state: &AppState, id: &str, join: tokio::task::JoinError) {
+pub(super) async fn manager_interrupted(state: &AppState, id: &str, error: &map_launch::Error) {
     state.runs.active.lock().await.insert(id.to_owned(), Some(StartupFailure {
         stage: "internal".into(),
-        message: join.to_string(),
-        effects: Some(Effects::default()),
+        message: error.message(),
+        effects: Some(Effects { agent_start_outcome: Some(error.effect()), ..Effects::default() }),
     }));
 }
 
@@ -138,39 +139,36 @@ pub(super) async fn manager(
     task: crate::tasks::Task,
     preset: crate::tasks::catalog::ResolvedPreset,
     delegation: Option<crate::chief_delegation::Launch>,
-) -> Result<(), ()> {
+) -> Result<(), map_launch::Error> {
     let mut effects = Effects::default();
     let mut stage = "initialize";
-    let result: Result<(), String> = async {
+    let result: Result<(), ProtocolError> = async {
         initialize_records(state, &run, map_source).await?;
         effects.records_initialized = true;
         protocol(state, &mut run, &task, &preset, Role::Manager, None, delegation.as_ref(), &mut effects, &mut stage).await
-            .map_err(|error| match error {
-                CommitError::Failed(message) => message,
-                CommitError::Denied(_) => unreachable!("root creation was already authorized"),
-            })
+    }.await;
+    let effect = effects.agent_start_outcome.unwrap_or(AgentLaunchEffect::NotStarted);
+    let mut result = result.map_err(|error| match error {
+        ProtocolError::Launch(error) => error,
+        ProtocolError::Commit(CommitError::Failed(message)) => map_launch::Error::Unknown { effect, cause: map_launch::Cause::Internal(message) },
+        ProtocolError::Commit(CommitError::Denied(_)) => unreachable!("root creation was already authorized"),
+    });
+    let mut message = result.as_ref().err().map(map_launch::Error::message);
+    if let Some(launch) = &delegation
+        && let Err(error) = launch.finish_run(&run, &effects, message.as_deref())
+    {
+        let cause = format!("最终委派状态无法保存：{error}；先前失败：{message:?}。现场保留，不自动重试。");
+        message = Some(cause.clone());
+        result = Err(map_launch::Error::Unknown { effect, cause: map_launch::Cause::Internal(cause) });
     }
-    .await;
-    let result = if let Some(launch) = &delegation {
-        match launch.finish_run(&run, &effects, result.as_ref().err().map(String::as_str)) {
-            Ok(()) => result,
-            Err(error) => Err(format!("最终委派状态无法保存：{error}；先前失败：{result:?}。现场保留，不自动重试。")),
-        }
-    } else { result };
-    if let Err(message) = result {
-        eprintln!(
-            "[workflow] run={} manager-start stage={} effects={} error={}；已发生的外部效果未回滚，不自动重试。",
-            run.id,
-            stage,
-            serde_json::to_string(&effects).unwrap_or_default(),
-            message
-        );
+    if let Err(error) = &result {
+        eprintln!("[workflow] run={} manager-start stage={stage} effects={} code={}；已发生的外部效果未回滚，不自动重试。",
+            run.id, serde_json::to_string(&effects).unwrap_or_default(), error.code());
         state.runs.active.lock().await.insert(run.id,
-            Some(StartupFailure { stage: stage.to_owned(), message, effects: Some(effects) }),
+            Some(StartupFailure { stage: stage.to_owned(), message: message.expect("startup failure has a diagnostic"), effects: Some(effects) }),
         );
-        return Err(());
     }
-    Ok(())
+    result
 }
 
 pub(super) async fn node(state: &AppState, run: &mut Run, id: &str, retry_reason: Option<&str>, target: Result<crate::scheduler::DispatchTarget<'_>, String>, resolved_inputs: Option<Vec<ResolvedFile>>) -> Result<serde_json::Value, CommitError> {
@@ -229,7 +227,7 @@ pub(super) async fn node(state: &AppState, run: &mut Run, id: &str, retry_reason
             None => None,
         };
         let result = protocol(state, &mut candidate, task, &preset,
-            Role::Node { id, target: &target, committed: run, authorized: &mut authorized }, child.as_mut(), None, &mut effects, &mut stage).await;
+            Role::Node { id, target: &target, committed: run, authorized: &mut authorized }, child.as_mut(), None, &mut effects, &mut stage).await.map_err(ProtocolError::into_commit);
         if let (Some(child), Err(CommitError::Failed(message))) = (child, &result) {
             state.runs.active.lock().await.insert(child.id, Some(StartupFailure { stage: stage.into(), message: message.clone(), effects: Some(effects.clone()) }));
         }
@@ -356,6 +354,32 @@ enum Role<'a> {
     },
 }
 
+enum ProtocolError {
+    Commit(CommitError),
+    Launch(map_launch::Error),
+}
+
+impl From<CommitError> for ProtocolError {
+    fn from(error: CommitError) -> Self { Self::Commit(error) }
+}
+
+impl From<String> for ProtocolError {
+    fn from(message: String) -> Self { Self::Commit(message.into()) }
+}
+
+impl From<&str> for ProtocolError {
+    fn from(message: &str) -> Self { Self::Commit(message.into()) }
+}
+
+impl ProtocolError {
+    fn into_commit(self) -> CommitError {
+        match self {
+            Self::Commit(error) => error,
+            Self::Launch(error) => CommitError::Failed(error.into_message()),
+        }
+    }
+}
+
 async fn protocol(
     state: &AppState,
     run: &mut Run,
@@ -366,7 +390,7 @@ async fn protocol(
     delegation: Option<&crate::chief_delegation::Launch>,
     effects: &mut Effects,
     stage: &mut &'static str,
-) -> Result<(), CommitError> {
+) -> Result<(), ProtocolError> {
     *stage = "workspace";
     if let Role::Node { authorized, .. } = &mut role && !**authorized {
         drop(authorize_manager(state, run).await?);
@@ -403,7 +427,7 @@ async fn protocol(
     };
     *stage = "tab";
     let kind = task.agent.label();
-    use crate::chats::startup::{self, Destination, LaunchSelection, Progress, StartError, TaskStartFailure};
+    use crate::chats::startup::{self, Destination, LaunchSelection, Progress};
     let selection = LaunchSelection {
         zone_id: match &role {
             Role::Manager => run.manager_zone_id.as_deref(),
@@ -424,10 +448,7 @@ async fn protocol(
                     effects.agent_name = target.agent_name().map(str::to_owned);
                     *stage = "start";
                 }
-                Progress::Started => {
-                    effects.agent_started = true;
-                    *stage = "identity";
-                }
+                Progress::Started => *stage = "identity",
             }
             std::future::ready(())
         }).await.map_err(|error| {
@@ -435,11 +456,12 @@ async fn protocol(
                 effects.chat_id = Some(chat_id);
                 effects.session_id = Some(session_id);
             }
-            match error.kind {
-                TaskStartFailure::Start(StartError::Tab(error) | StartError::Agent { error, .. })
-                | TaskStartFailure::Ready(error) => error.message(),
-            }
+            effects.agent_start_outcome = Some(error.effect);
+            effects.agent_started = error.effect == AgentLaunchEffect::Started;
+            ProtocolError::Launch(map_launch::Error::from_start(error.kind, error.effect))
         })?;
+    effects.agent_start_outcome = Some(AgentLaunchEffect::Started);
+    effects.agent_started = true;
     let identity = &started.identity;
     let location = &started.target.location;
     let chat_id = started.chat_id();
@@ -529,7 +551,9 @@ async fn protocol(
         if effects.input_attempted && matches!(error, crate::herdr::HerdrError::NotStarted(_) | crate::herdr::HerdrError::CommandFailed { .. }) {
             effects.input_outcome = Some(InputOutcome::Rejected);
         }
-        return Err(error.message().into());
+        return Err(ProtocolError::Launch(map_launch::Error::Unknown {
+            effect: AgentLaunchEffect::Started, cause: map_launch::Cause::Host(error),
+        }));
     }
     effects.input_submitted = true;
     effects.input_outcome = Some(InputOutcome::Submitted);

@@ -55,9 +55,28 @@ Run、Chat 历史和 zone 登记是本机运行数据，默认在 `.data`。Map 
 ```
 
 - `id` 必须唯一，只用 ASCII 字母、数字、`.`、`_` 或 `-`。`enabled: false` 不执行。非法规则不执行；查看后端标准错误中的对应规则诊断。不使用降级时填写 `"fallbacks": []`。
-- 每次成功初始化后，已启用的启动规则调用一次；不需要连接浏览器，打开／刷新页面不调用，也不因执行失败而重新触发。`bot_id` 是既有 Bot 的 ID；启动独立 Chat 的 Bot 必须绑定普通 Task，不能用 Task ID、Map 或脚本路径代替。
+- 每次成功初始化后，已启用的启动规则调用一次；不需要连接浏览器，打开／刷新页面不调用，也不因执行失败而重新触发。`bot_id` 是既有 Bot 的 ID，不能直接用 Task ID、Map 或脚本路径代替。启动独立 Chat 的 Bot 必须绑定普通 Task。
 - 明确填写 `zone_id`、`input` 和 `file_inputs`（无文件时填 `[]`）。`zone_id` 必须已在当前服务登记，不使用 Task 默认 zone。每项文件输入使用动作内唯一的 ID（字符规则同规则 ID），按其已登记的 zone 和相对路径检验后，将文件地址附在初始指示中；不会读取文件内容拼入正文。`input` 原文与 Task 的固定指示和初始 Skill 一并按既有方式提交。
 - 规则文件只保存定义，执行诊断另记在后端日志。诊断中的 `creation` 可通过既有 `/api/chats/{id}` 查看发起事实；`Started` 表示 agent 已启动，不代表输入已送达或业务完成。`Unknown` 不能当作未启动。
+
+## Trigger 发起 Map Run
+
+Map 型 Bot 使用其定义中的 `map_file` 绑定。`call_bot` 动作须另填本次使用的 manager 类型 Task 的 `manager_task_id`，例如：
+
+```json
+{
+  "type": "call_bot",
+  "bot_id": "review-flow",
+  "manager_task_id": "review-manager",
+  "zone_id": "review-worktree",
+  "input": "根据 brief 执行本次流程。",
+  "file_inputs": [{ "id": "brief", "zone_id": "review-materials", "path": "brief.md" }]
+}
+```
+
+`zone_id` 是管理者实际执行位置，不使用 Task 默认 zone。材料 ID 必须由目标 Map 的 `map_input_rule.files` 声明，地址按各自的 zone 解析；管理者仍按既有 Run 规则检查和确认输入后才能派发。发起沿用选中管理者 Task 的 agent、模型、思考级别、Suite、固定指示及初始 Skill，不改变 Map 或 Task 定义。`manager_task_id` 只适用于 Map 型 Bot。
+
+诊断中的 `run` 可用 `GET /api/workflow/runs/{id}` 读回；其中 `run.manager.chatId` 与 `GET /api/chats/history` 中的 Chat 关联。日志中的发起成功不代表 Run 或业务已经完成。启动失败时，Run 详情分别记录管理者启动证据和输入结果；启动或投递结果未知时不能当作未发生。
 
 ## Trigger 定时规则
 
@@ -104,6 +123,8 @@ Run、Chat 历史和 zone 登记是本机运行数据，默认在 `.data`。Map 
 
 - `AgentStartRejected`：Herdr 明确拒绝启动，能确定尚未启动 agent；例如 TUI 在写入启动命令前拒绝仍被占用的 Pane。已创建的 Tab 会保留。丢失启动回执或只知道 Tab 存在都不足以判定未启动。
 - `ChiefAbsent`：`send_message` 以 `current_chief` 为目标且后端确定没有当前 chief 认领。已认领但离线、正在创建或恢复、资格发生变化或无法查询，不匹配这个错误。
+
+`map` 领域目前只允许 `AgentStartRejected`：TUI 向管理者 Pane 写入启动命令前明确拒绝（`agent_pane_busy`）。Run 和已建 Tab 均保留；此错误与同名的 `chat` 领域错误不互相匹配。App/core 合并建立 Tab 与启动：未获确切启动回执不能证明尚未启动。管理者 agent 已启动后，即便 ready、接入、初始输入、某个 node 或 Run 后续失败，也不调用备用动作。
 
 只用**紧邻前一步**返回的确定错误匹配**下一项**。成功、不匹配、耗尽、未知结果或 agent 已启动时立即结束；不跳项、不重新执行列表位置，也不重放未知结果。已启动后的 ready、接入、提交和业务失败不会调用备用动作；既有初始输入重试仍由 Chat 自身处理。不允许 `Unknown`、通配符、超时、内部异常、显示文案、HTTP 状态或 CLI 退出码作为匹配项。任一项的配置无效会拒绝整条规则。各动作的输入、文件和 zone 独立，不继承或插值前一步的内容。
 
