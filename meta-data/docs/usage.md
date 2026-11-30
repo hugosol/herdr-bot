@@ -55,7 +55,7 @@ Run、Chat 历史和 zone 登记是本机运行数据，默认在 `.data`。Map 
 ```
 
 - `id` 必须唯一，只用 ASCII 字母、数字、`.`、`_` 或 `-`。`enabled: false` 不执行。非法规则不执行；查看后端标准错误中的对应规则诊断。不使用降级时填写 `"fallbacks": []`。
-- 每次成功初始化后，已启用的启动规则调用一次；不需要连接浏览器，打开／刷新页面不调用，也不因执行失败而重新触发。`bot_id` 是既有 Bot 的 ID；启动独立 Chat 的 Bot 必须绑定普通 Task，不能用 Task ID、Map 或脚本路径代替。
+- 每次成功初始化后，已启用的启动规则调用一次；不需要连接浏览器，打开／刷新页面不调用，也不因执行失败而重新触发。`bot_id` 是既有 Bot 的 ID，不是 Task ID、Map 名称或脚本路径。发起 Chat 的 Bot 可绑定普通或 chief Task；chief Bot 使用当前 chief 的唯一授权，不能替换或接管已有认领，也不能作为普通 Map node 或 chief 委派的执行者。
 - 明确填写 `zone_id`、`input` 和 `file_inputs`（无文件时填 `[]`）。`zone_id` 必须已在当前服务登记，不使用 Task 默认 zone。每项文件输入使用动作内唯一的 ID（字符规则同规则 ID），按其已登记的 zone 和相对路径检验后，将文件地址附在初始指示中；不会读取文件内容拼入正文。`input` 原文与 Task 的固定指示和初始 Skill 一并按既有方式提交。
 - 规则文件只保存定义，执行诊断另记在后端日志。诊断中的 `creation` 可通过既有 `/api/chats/{id}` 查看发起事实；`Started` 表示 agent 已启动，不代表输入已送达或业务完成。`Unknown` 不能当作未启动。
 
@@ -103,7 +103,7 @@ Run、Chat 历史和 zone 登记是本机运行数据，默认在 `.data`。Map 
 目前 `chat` 领域可匹配两种错误名称，区分大小写：
 
 - `AgentStartRejected`：Herdr 明确拒绝启动，能确定尚未启动 agent；例如 TUI 在写入启动命令前拒绝仍被占用的 Pane。已创建的 Tab 会保留。丢失启动回执或只知道 Tab 存在都不足以判定未启动。
-- `ChiefAbsent`：`send_message` 以 `current_chief` 为目标且后端确定没有当前 chief 认领。已认领但离线、正在创建或恢复、资格发生变化或无法查询，不匹配这个错误。
+- `ChiefAbsent`：`send_message` 以 `current_chief` 为目标且后端确定没有当前 chief 认领。已认领但离线、正在创建或恢复、资格发生变化或无法查询，不匹配这个错误。可在对应降级项中用 `call_bot` 调用绑定 chief Task 的 Bot；Bot 的 `when`、`description`、`input_rule`、`output_rule` 四个字段必须存在，但都可以是空字符串。新 chief 只接收该 `call_bot` 的初始输入，不重放原 `send_message`。
 
 只用**紧邻前一步**返回的确定错误匹配**下一项**。成功、不匹配、耗尽、未知结果或 agent 已启动时立即结束；不跳项、不重新执行列表位置，也不重放未知结果。已启动后的 ready、接入、提交和业务失败不会调用备用动作；既有初始输入重试仍由 Chat 自身处理。不允许 `Unknown`、通配符、超时、内部异常、显示文案、HTTP 状态或 CLI 退出码作为匹配项。任一项的配置无效会拒绝整条规则。各动作的输入、文件和 zone 独立，不继承或插值前一步的内容。
 

@@ -108,18 +108,25 @@ async fn invalid_targets_and_manager_configuration_never_start_a_host() {
     let s = Scenario::new().await;
     let original: Value = serde_json::from_str(&fs::read_to_string(s.config.scheduler.bot_directory.join("worker.json")).unwrap()).unwrap();
     let normal = original["task_id"].as_str().unwrap();
-    for (target, manager, expected) in [
+    let response = post_json_over_tcp(s.server.addr(), "/api/tasks", &json!({
+        "name":"chief-worker-control", "taskType":"chief", "agent":"pi", "chatName":"{chat.id}", "model":"default"
+    }).to_string()).await;
+    assert_eq!(response.status, 200, "{}", response.body);
+    let tasks: Value = serde_json::from_str(&response.body).unwrap();
+    let chief = tasks["tasks"].as_array().unwrap().iter().find(|task| task["name"] == "chief-worker-control").unwrap()["id"].as_str().unwrap();
+    for (index, (target, manager, expected)) in [
         (None, None, "bot-task-required"),
         (Some(("task_id", "missing-task")), None, "task-missing"),
         (Some(("task_id", s.manager_task.as_str())), None, "task-role-invalid"),
+        (Some(("task_id", chief)), None, "task-role-invalid"),
         (Some(("map_file", "missing-map.json")), Some(s.manager_task.as_str()), "map-read-failed"),
         (Some(("map_file", "work.json")), None, "node-manager-required"),
         (Some(("map_file", "work.json")), Some(normal), "task-role-invalid"),
         (Some(("task_id", normal)), Some(s.manager_task.as_str()), "node-manager-unexpected"),
-    ] {
+    ].into_iter().enumerate() {
         let mut bot = json!({"name":"Draft","when":"","description":"","input_rule":"","output_rule":""});
         if let Some((field, value)) = target { bot[field] = json!(value); }
-        let id = format!("candidate-{expected}-{}", manager.unwrap_or("none"));
+        let id = format!("candidate-{index}");
         let saved = post_json_over_tcp(s.server.addr(), "/api/scheduler/bots/save", &json!({"id":id,"content":bot.to_string(),"revision":null}).to_string()).await;
         assert_eq!(saved.status, 200, "{}", saved.body);
         let mut full = bot; full["id"] = json!("candidate");

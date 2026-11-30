@@ -217,7 +217,7 @@ Map 中不预设 zone ID 的执行位置约定，每次执行由管理者明确�
 _Avoid_: 默认 zone, 自动创建 zone, 目录路径, Map 配置覆盖
 
 **Bot**:
-跨 Map 共享、面向规划者和调用者的能力接口，以适用性（when）、能力描述（description）、输入摘要（input_rule）及成果摘要（output_rule）帮助发现、选用和组合。可引用普通 Task、用户维护的 TypeScript 脚本或 Map，三者互斥；未绑定是不可运行的草稿。摘要不是实际委托、机器校验规则、执行指令或能力已验证的证明。
+面向规划者和调用者的可复用能力接口，以适用性（when）、能力描述（description）、输入摘要（input_rule）及成果摘要（output_rule）帮助发现、选用和组合。可引用 Task、用户维护的 TypeScript 脚本或 Map，三者互斥；未绑定是不可运行的草稿。绑定 chief Task 的 Bot 可由 Trigger 发起 chief Chat，不是普通 Map node 或 chief 委派的工作执行者。四个描述字段可以为空，不决定是否绑定目标；摘要不是 Task 的 trigger config、实际委托、机器校验规则、执行指令或能力已验证的证明。
 _Avoid_: node_template, NodeTemplate, bot_template, 共享节点模板, Task, 通用发起 Chat 动作, Map 内 Bot 副本
 
 **脚本型 Bot**:

@@ -257,10 +257,12 @@ async fn prepare_creation(
     };
     let file_inputs = match source {
         CreationSource::Manual => Vec::new(),
-        CreationSource::Bot(files) if task.task_type == tasks::TaskType::Normal => files,
-        CreationSource::Bot(_) => {
-            return Err(Error::Invalid("bot-task-role", "Task 型 Bot 必须使用普通 Task。".into()).into());
-        }
+        CreationSource::Bot(files) => match task.task_type {
+            tasks::TaskType::Normal | tasks::TaskType::Chief => files,
+            tasks::TaskType::Manager => {
+                return Err(Error::Invalid("bot-task-role", "Trigger 的 Task 型 Bot 必须使用普通或 chief Task。".into()).into());
+            }
+        },
     };
     let workspace_name = match input.workspace_target.name(&zone, state.herdr.workspace_name()) {
         Some(name) => name,
@@ -816,7 +818,7 @@ pub(crate) async fn run_creation(
         let skill = preset.trigger.native_skill.as_deref();
         let input = retro_input.as_deref().unwrap_or_else(|| started.initial_input());
         let message = if chief.is_some() {
-            prompts.chief(&task.trigger.prompt, skill, input)
+            prompts.chief(&task.trigger.prompt, skill, input, &file_inputs)
         } else {
             prompts.task(&task.trigger.prompt, skill, input, &file_inputs)
         };
