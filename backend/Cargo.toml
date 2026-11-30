@@ -9,6 +9,9 @@ description = "herdr-bot 主界面后端：Axum 服务，提供打包页面与�
 [dependencies]
 anyhow = "1"
 axum = "0.8"
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+chrono-tz = "0.10"
+croner = "5"
 # 只读长连接的帧流用 `futures_util::stream::unfold` 组装；与 axum 自身的用法一致（同一份已在依赖图里
 # 的版本，不开默认特性，不新增任何 crate）。
 futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
@@ -47,6 +50,10 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "io-ut
 tower = { version = "0.5", features = ["util"] }
 
 # Test source belongs to its domain; target names remain stable for focused runners.
+
+[[test]]
+name = "time_rules"
+path = "tests/trigger/time_rules.rs"
 
 [[test]]
 name = "chat_creation"
