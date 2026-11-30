@@ -3,3 +3,4 @@
 mod common;
 mod startup;
 mod chat_message;
+mod script_bot;

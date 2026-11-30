@@ -37,7 +37,9 @@ void (async () => {
     else if ("error" in message && message.error && typeof message.error === "object" && "message" in message.error && typeof message.error.message === "string" && "code" in message.error && typeof message.error.code === "string") call.reject(Object.assign(new Error(message.error.message), message.error));
     else throw new Error("Invalid host error");
   }
-  for (const call of pending.values()) call.reject(new Error("Host input closed"));
+  // Before job assignment (or on systems without a Job Object), the
+  // dedicated stdin pipe is also a parent-liveness signal for the runner.
+  process.exit(1);
 })();
 async function* consoleLines() {
   const decoder = new TextDecoder();
@@ -63,7 +65,10 @@ try {
     build.onResolve({ filter: resolveFilter }, () => ({ path: entry, namespace: "file" }));
     build.onLoad({ filter: entryFilter }, () => ({ contents: request.source, loader: "ts" }));
   } });
-  // The entry is selected by the Bot binding at runtime, not at author time.
+  // From here import can run user code, even before the default export is called.
+  // The host must stop considering fallbacks without waiting for either to finish.
+  await send({ type: "started" });
+  // The Bot binding selects this path at runtime.
   const module = await import(entryUrl);
   if (typeof module.default !== "function") throw new Error("Script must export default async function(context)");
   const host = (operation: string, args: unknown) => {
