@@ -187,7 +187,8 @@ pub(super) async fn node(state: &AppState, run: &mut Run, id: &str, retry_reason
         let prepared = match target.script.clone() {
             Some(script) => {
                 let owned = state.clone();
-                Some(tokio::task::spawn_blocking(move || scripts::prepare_script(&owned, &script)).await.map_err(|error| error.to_string())??)
+                Some(tokio::task::spawn_blocking(move || scripts::prepare_script(&owned, &script)).await
+                    .map_err(|error| error.to_string())?.map_err(|error| error.to_string())?)
             }
             None => None,
         };

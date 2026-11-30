@@ -16,6 +16,14 @@ pub(super) struct Backend {
     pub(super) addr: SocketAddr,
 }
 
+impl Backend {
+    #[cfg(windows)]
+    pub(super) fn stop(&mut self) -> std::process::ExitStatus {
+        self.child.kill().expect("request exit of owned backend");
+        self.child.wait().expect("observe owned backend exit")
+    }
+}
+
 impl Drop for Backend {
     fn drop(&mut self) {
         let _ = self.child.kill();

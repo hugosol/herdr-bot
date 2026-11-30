@@ -3,6 +3,9 @@ use crate::common::{ChatCredentials, get_over_tcp, post_json_over_tcp};
 use serde_json::{Value, json};
 use std::{fs, process::{Child, Command, Stdio}};
 
+#[path = "chief_fallback.rs"]
+mod chief_fallback;
+
 const MESSAGE: &str = "  Trigger 消息 0521\r\n\t保留末尾空白  ";
 
 fn rule(id: &str, condition: Value, target: Value, input: &str) -> Value {

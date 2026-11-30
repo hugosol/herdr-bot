@@ -218,6 +218,78 @@ toolkit_baseline = 'C:/absolute/original-toolkit-checkout'
 
 每轮在实际失败后比较输入和调用记录：主管理者一次启动；业务轮的节点承载单独计数；没有备用 zone 的 Tab、备用 agent、Chat 或标记输入。至少以靠前和靠后的原生布局、调用记录和公开 Run／Chat 核对零调用，不能只看降级日志。结束后只停止本轮所属进程并确认实际退出。S1 控制检查：`cargo test --manifest-path backend/Cargo.toml --test trigger map_bot::`；并运行受影响的 `workflow_start`、`workflow_dispatch`、`chief_delegation` 定向回归。受控宿主结果不认证上述安装宿主格。
 
+### 当前 chief 不存在时的 Trigger 降级（H7／P23、P28）
+
+Herdr TUI × OMP、Herdr TUI × Pi、Herdr App/core × OMP、Herdr App/core × Pi 分格执行。沿用 [H1](#启动-trigger-发起独立-task-chath1) 的实际安装、独占宿主、HOME／agent 配置、原生历史和数值回环机械 provider。不使用现有用户会话或认证。
+
+为每格新建独占目录，在其中运行 `herdr-bot.exe --config <本格绝对路径>/h7.toml`。以下端口和安装路径为示例：替换为本格启动前确认未占用的高位数值回环端口，以及本次构建的页面和安装二进制。TUI 用 `backend = 'tui'`；App 改成 `backend = 'app'` 并指定本格 App/core。独占宿主中须有唯一同名的 `h7-owned` Workspace／Space。`unused.bat` 可写 `@exit /b 1`，本场景不触发固定操作或关机。
+
+```toml
+listen_addr = '127.0.0.1:51987'
+static_directory = 'C:/absolute/bot-worktree/backend/static'
+data_directory = '.data'
+paths_file = 'h7-paths.toml'
+
+[mdns]
+enabled = false
+[operations.start]
+script = 'unused.bat'
+working_directory = '.'
+[operations.stop]
+script = 'unused.bat'
+working_directory = '.'
+[herdr]
+backend = 'tui'
+workspace_name = 'h7-owned'
+executable = 'C:/absolute/herdr.exe'
+app_executable = 'C:/absolute/herdr-app.exe'
+core_executable = 'C:/absolute/hc.exe'
+[tasks]
+storage_file = 'meta-data/tasks.json'
+metadata_file = 'C:/absolute/bot-worktree/meta-data/task-options.toml'
+[zones]
+registry_file = '.data/zones.json'
+[sessions]
+history_file = '.data/session-history.json'
+[scheduler]
+bot_directory = 'meta-data/bots'
+map_directory = 'meta-data/workflow-maps'
+run_directory = '.data/workflow-runs'
+```
+
+`h7-paths.toml` 声明 `[roots]` 下的 `toolkit`、`omp_agent`、`pi_agent` 三个绝对路径。`toolkit` 指向本格带冻结依赖的独占 Toolkit 副本；在该副本的 `extensions/connect-bot/config.yaml` 将 `endpoint` 设为本格 `http://127.0.0.1:<端口>`，保留 `requestTimeoutMs`，不改用户副本。后两个根指向本格的 agent 目录，TUI 对应目录包含 H1 所述的官方状态扩展，App 不借用它。保留本格版本、配置和端口，不保存接入凭据。
+
+准备阶段先不放 Trigger 文件。用本格服务登记 `h7-work` zone；在正常 Task 入口保存一个 **chief** 类型 Task，名称 `H7 chief <格>`、Chat 命名规则 `H7 {task.name} {chat.id}`，agent 选本格，模型与思考级别使用本格配置，Suite、初始 Skill 和固定 prompt 均留空。保留 Task ID、配置与 zone 路径。用 `GET /api/chief` 确认 `{ "current": null }`，用原生布局和历史确认没有本格旧 chief，停止配置阶段的自有后端。
+
+在本格服务配置目录下的 `meta-data/bots/h7-chief.json` 保存以下定义（把 `CHIEF_TASK_ID` 换成实际 ID）：
+
+```json
+{"id":"h7-chief","name":"H7 chief","when":"","description":"","input_rule":"","output_rule":"","task_id":"CHIEF_TASK_ID"}
+```
+
+同目录的 `meta-data/triggers.json` 只保存以下规则。将 `CELL` 在两处换成本格独有标记；A 和 B 必须不同，保留 B 中的 CRLF、制表符及首尾空格。先启动本格宿主，再启动生产后端；不要从页面手动发起：
+
+```json
+[
+  {
+    "id": "h7-chief-absent",
+    "enabled": true,
+    "condition": {"type":"startup"},
+    "action": {"type":"send_message","target":{"type":"current_chief"},"input":"H7-CELL-A-NOT-DELIVERED"},
+    "fallbacks": [{
+      "on": {"domain":"chat","error":"ChiefAbsent"},
+      "action": {"type":"call_bot","bot_id":"h7-chief","zone_id":"h7-work","input":"  H7-CELL-B\r\n\t独立初始输入  ","file_inputs":[]}
+    }]
+  }
+]
+```
+
+1. 保存定义原文及启动诊断：第一个动作确定 `ChiefAbsent`；第二个动作调用指定 Bot，并有一个创建 ID。用 `GET /api/chief` 读回 `phase: "registered"`、`claimId`、`chatId`、`creationId`；用 `GET /api/chats/{creationId}` 和 `GET /api/chats/history` 核对同一 Chat、来源 chief Task、初始输入 B 和提交结果，不含凭据。使用真实 connect-bot 登记，不代发。记录一份当前认领和独立的原生启动数量，不能相互替代。
+2. 按 H1 的原生观察方法关联该 Chat 的 PID、session、cwd、Tab／Pane（App 另核对 Space、Terminal 与 core），确认真实新进程在 `h7-work`。保存本格所有本次原生会话的 user 消息记录：新 chief 的第一条应包含 chief 通用说明和恰好一次逐字节相同的 B。在创建成功后继续观察 5 秒并获取全部本格新增 user 消息，与启动前的历史和布局对照，确认没有 A、没有另一次提交、没有额外启动。后端日志或 Chat 发起选项不证明终端接收，也不能独立证明 A 没有重放。
+3. 保留诊断、公开角色读回、原生进程／布局、观察起止时刻、原生输入原文和所属进程退出证据。只有实际原生创建、接入、B 接收及无 A 重放均被观察的格可由人工确认；缺格保留未验证。仅清理本格拥有的资源。
+
+自动控制检查：`cargo test --manifest-path backend/Cargo.toml --test trigger chat_message::chief_fallback::`。受控宿主的独立启动和提交记录不认证安装宿主、实际 agent 或原生历史。
+
 ### Task 发起与初始输入（S1）
 
 用独占绝对 `CARGO_TARGET_DIR` 运行 `cargo test --manifest-path backend/Cargo.toml --test chat_creation`。受控 TUI、App/core 的记录检查所选容器、固定扩展与 Suite、终端收到的原始输入，以及当前启动与目标的匹配；原生上报通过生产 `/api/sessions/events`，关机状态使用记录安全的替身，不调用系统关机。页面定向检查为 `npm --prefix frontend run test:browser:build -- chatCreation.spec.ts --workers=1`；受控上报独立于页面，浏览器只观察创建 HTTP 进度。以上不认证真实安装宿主、framework 或模型行为。

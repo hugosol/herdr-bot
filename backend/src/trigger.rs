@@ -108,6 +108,7 @@ enum FallbackMatch {
     ChatLaunch(ChatLaunchFallback),
     MapLaunch(map_launch::Fallback),
     Message(messaging::MessageFallback),
+    Script(crate::runs::scripts::ScriptFallback),
 }
 
 impl MatchDefinition {
@@ -117,6 +118,8 @@ impl MatchDefinition {
                 .or_else(|| messaging::MessageFallback::parse(&self.error).map(FallbackMatch::Message))
                 .ok_or("fallback-error-not-allowed"),
             "map" => map_launch::Fallback::parse(&self.error).map(FallbackMatch::MapLaunch).ok_or("fallback-error-not-allowed"),
+            "script" => crate::runs::scripts::ScriptFallback::parse(&self.error).map(FallbackMatch::Script)
+                .ok_or("fallback-error-not-allowed"),
             _ => Err("fallback-domain-not-allowed"),
         }
     }
@@ -406,10 +409,6 @@ async fn execute_action(
         let reason = if bot.map_file.is_some() { "manager-task-id-required" } else { "manager-task-id-not-applicable" };
         return diagnostic.stop(reason, ChatLaunchEffect::NotStarted, None);
     }
-    let task_id = bot.task_id.filter(|id| !id.trim().is_empty());
-    if bot.map_file.is_none() && task_id.is_none() {
-        return diagnostic.stop("task-bot-required", ChatLaunchEffect::NotStarted, None);
-    }
     let mut files = Vec::with_capacity(file_inputs.len());
     for file in file_inputs {
         let root = match state.zones.resolve(file.zone_id.trim()).await {
@@ -432,7 +431,49 @@ async fn execute_action(
         };
         return diagnostic.map_result(runs::start_map(state, map, request).await);
     }
-    let launch = match chats::create_bot_chat(state.clone(), task_id.expect("task binding checked"), zone_id.clone(), input.clone(), files).await {
+
+    if let Some(script) = bot.script {
+        let zone = match state.zones.resolve(zone_id.trim()).await {
+            Ok(zone) => zone,
+            Err(error) => return diagnostic.stop(error.code(), ChatLaunchEffect::NotStarted, None),
+        };
+        if let Err(error) = crate::zones::browse::checked_root(&zone) {
+            return diagnostic.stop(error.code(), ChatLaunchEffect::NotStarted, None);
+        }
+        let (pid, execution) = match crate::runs::scripts::launch_standalone(state.clone(), script, zone, input.clone(), files).await {
+            Ok(started) => started,
+            Err(error) => {
+                use crate::runs::scripts::ScriptLaunchError;
+                let candidate = error.fallback_candidate();
+                let (outcome, effect, reason, pid, exit) = match &error {
+                    ScriptLaunchError::BindingRejected(_) => ("script-binding-rejected", "NotStarted", "-", None, None),
+                    // No start receipt means no user result was accepted. Only
+                    // the runner's stable reason is safe to log, never its raw detail.
+                    ScriptLaunchError::Unknown { failure, pid, exit } => ("script-start-unknown", "Unknown",
+                        failure["code"].as_str().unwrap_or("execution-failed"), *pid, *exit),
+                };
+                let name = candidate.map_or("-", crate::runs::scripts::ScriptFallback::name);
+                let exit_code = exit.and_then(|status| status.code());
+                eprintln!("[trigger] rule={id} condition={condition} action={ordinal} bot_id={bot_id:?} outcome={outcome} launch_effect={effect} fallback_candidate={name} reason={reason} pid={pid:?} exit={exit:?} exit_code={exit_code:?}");
+                return candidate.map(FallbackMatch::Script);
+            }
+        };
+        eprintln!("[trigger] rule={id} condition={condition} action={ordinal} bot_id={bot_id:?} outcome=script-started launch_effect=Started fallback_candidate=- pid={pid}");
+        let target = bot_id.clone();
+        let rule = id.to_owned();
+        tokio::spawn(async move {
+            let (outcome, exit) = match execution.await {
+                Ok(result) => (result.terminal_outcome(), result.exit),
+                Err(_) => ("script-result-unknown", None),
+            };
+            eprintln!("[trigger] rule={rule} condition={condition} action={ordinal} bot_id={target:?} outcome={outcome} pid={pid} exit={exit:?}");
+        });
+        return None;
+    }
+    let Some(task_id) = bot.task_id.filter(|id| !id.trim().is_empty()) else {
+        return diagnostic.stop("task-bot-required", ChatLaunchEffect::NotStarted, None);
+    };
+    let launch = match chats::create_bot_chat(state.clone(), task_id, zone_id.clone(), input.clone(), files).await {
         Ok(launch) => launch,
         Err(_) => return diagnostic.stop("chat-preparation-rejected", ChatLaunchEffect::NotStarted, None),
     };
