@@ -7,7 +7,7 @@ use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use serde_json::value::RawValue;
 
-use crate::{AppState, chats::{self, ChatLaunchEffect, ChatLaunchFallback, messaging}, files::FileStore, scheduler::bots, time_rules::{TimeRule, TimeRuleError, TimeSchedule}};
+use crate::{AppState, chats::{self, ChatLaunchEffect, ChatLaunchFallback, messaging}, files::FileStore, runs::{self, map_launch}, scheduler::bots, time_rules::{TimeRule, TimeRuleError, TimeSchedule}};
 
 pub use clock::{Clock, ClockSample};
 
@@ -64,6 +64,7 @@ impl Timing {
 enum Action {
     CallBot {
         bot_id: String,
+        manager_task_id: Option<String>,
         zone_id: String,
         input: String,
         file_inputs: Vec<FileInput>,
@@ -105,6 +106,7 @@ struct MatchDefinition {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum FallbackMatch {
     ChatLaunch(ChatLaunchFallback),
+    MapLaunch(map_launch::Fallback),
     Message(messaging::MessageFallback),
     Script(crate::runs::scripts::ScriptFallback),
 }
@@ -115,6 +117,7 @@ impl MatchDefinition {
             "chat" => ChatLaunchFallback::parse(&self.error).map(FallbackMatch::ChatLaunch)
                 .or_else(|| messaging::MessageFallback::parse(&self.error).map(FallbackMatch::Message))
                 .ok_or("fallback-error-not-allowed"),
+            "map" => map_launch::Fallback::parse(&self.error).map(FallbackMatch::MapLaunch).ok_or("fallback-error-not-allowed"),
             "script" => crate::runs::scripts::ScriptFallback::parse(&self.error).map(FallbackMatch::Script)
                 .ok_or("fallback-error-not-allowed"),
             _ => Err("fallback-domain-not-allowed"),
@@ -141,8 +144,9 @@ fn valid_id(id: &str) -> bool {
 impl Action {
     fn validate(&self) -> Result<(), &'static str> {
         match self {
-            Action::CallBot { bot_id, zone_id, file_inputs, .. } => {
+            Action::CallBot { bot_id, manager_task_id, zone_id, file_inputs, .. } => {
                 if bot_id.trim().is_empty() { return Err("bot-id-required"); }
+                if manager_task_id.as_deref().is_some_and(|id| id.trim().is_empty()) { return Err("manager-task-id-empty"); }
                 if zone_id.trim().is_empty() { return Err("zone-id-required"); }
                 let mut ids = std::collections::HashSet::with_capacity(file_inputs.len());
                 for file in file_inputs {
@@ -329,6 +333,27 @@ struct ActionDiagnostic<'a> {
 }
 
 impl ActionDiagnostic<'_> {
+    fn map_result(&self, result: Result<runs::RootLaunch, runs::RunError>) -> Option<FallbackMatch> {
+        let (run, outcome, effect, reason, candidate) = match &result {
+            Ok(launch) => match &launch.outcome {
+                Ok(()) => (launch.id.as_str(), "map-manager-launch-confirmed", ChatLaunchEffect::Started, "-", None),
+                Err(error) => (launch.id.as_str(), "map-launch-failed", error.effect(), error.code(), error.fallback_candidate()),
+            },
+            Err(error) => {
+                let reason = match error {
+                    runs::RunError::Preflight(_) => "run-preflight-rejected",
+                    runs::RunError::Task(error) => error.code(),
+                    _ => "run-preparation-failed",
+                };
+                ("-", "map-preparation-rejected", ChatLaunchEffect::NotStarted, reason, None)
+            }
+        };
+        let name = candidate.map_or("-", map_launch::Fallback::name);
+        eprintln!("[trigger] rule={} condition={} action={} {}={:?} outcome={outcome} launch_effect={effect:?} domain=map reason={reason} fallback_candidate={name} run={run}",
+            self.rule, self.condition, self.ordinal, self.target_kind, self.target);
+        candidate.map(FallbackMatch::MapLaunch)
+    }
+
     fn stop(&self, outcome: &str, effect: ChatLaunchEffect, creation_id: Option<&str>) -> Option<FallbackMatch> {
         self.record(outcome, effect, creation_id, None);
         None
@@ -354,8 +379,8 @@ async fn execute(state: AppState, id: &str, chain: &ActionChain, condition: Invo
 async fn execute_action(
     state: &AppState, id: &str, action: &Action, condition: Invocation, ordinal: usize,
 ) -> Option<FallbackMatch> {
-    let (bot_id, zone_id, input, file_inputs) = match action {
-        Action::CallBot { bot_id, zone_id, input, file_inputs } => (bot_id, zone_id, input, file_inputs),
+    let (bot_id, manager_task_id, zone_id, input, file_inputs) = match action {
+        Action::CallBot { bot_id, manager_task_id, zone_id, input, file_inputs } => (bot_id, manager_task_id, zone_id, input, file_inputs),
         Action::SendMessage { target, input } => {
             let (target_kind, identity) = match target {
                 messaging::Target::Chat { chat_id } => ("chat_id", chat_id.as_str()),
@@ -380,6 +405,10 @@ async fn execute_action(
         Ok(bot) => bot,
         Err(error) => return diagnostic.stop(error.code, ChatLaunchEffect::NotStarted, None),
     };
+    if bot.map_file.is_some() != manager_task_id.is_some() {
+        let reason = if bot.map_file.is_some() { "manager-task-id-required" } else { "manager-task-id-not-applicable" };
+        return diagnostic.stop(reason, ChatLaunchEffect::NotStarted, None);
+    }
     let mut files = Vec::with_capacity(file_inputs.len());
     for file in file_inputs {
         let root = match state.zones.resolve(file.zone_id.trim()).await {
@@ -390,11 +419,19 @@ async fn execute_action(
             Ok(path) => path,
             Err(error) => return diagnostic.stop(error.code(), ChatLaunchEffect::NotStarted, None),
         };
-        if crate::runs::preflight::check_input_file(&path).is_err() {
+        if bot.map_file.is_none() && runs::preflight::check_input_file(&path).is_err() {
             return diagnostic.stop("file-input-unreadable", ChatLaunchEffect::NotStarted, None);
         }
         files.push(crate::scheduler::maps::ResolvedFile { id: file.id.clone(), path });
     }
+    if let (Some(map), Some(manager_task_id)) = (bot.map_file, manager_task_id) {
+        let request = runs::preflight::RunPreflightRequest {
+            manager_task_id: manager_task_id.clone(), zone: zone_id.clone(), user_input: input.clone(),
+            file_inputs: files, github_exploration: None,
+        };
+        return diagnostic.map_result(runs::start_map(state, map, request).await);
+    }
+
     if let Some(script) = bot.script {
         let zone = match state.zones.resolve(zone_id.trim()).await {
             Ok(zone) => zone,

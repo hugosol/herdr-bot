@@ -195,6 +195,29 @@ toolkit_baseline = 'C:/absolute/original-toolkit-checkout'
 
 记录器仅代理本次已知宿主入口并记录阶段、目标与回执；不得复制接入 token。保留前后布局、原生进程与历史、转发／拒绝及下次调用时间、公开 `/api/chats/{id}` 和各自的输入／调用次数，最终仅清理本格的所属进程。自动证据使用 `cargo test --manifest-path backend/Cargo.toml --test trigger startup::` 及 `--test trigger chat_message::`；受控记录不认证上述安装宿主格。
 
+### Map Trigger 的管理者与 Run（H2／H6）
+
+组合逐格执行：Herdr TUI × OMP、Herdr TUI × Pi、Herdr App/core × OMP、Herdr App/core × Pi。沿用 [H1](#启动-trigger-发起独立-task-chath1) 的实际安装版本、隔离 HOME／agent 配置／历史、数值回环 provider 与所属进程清理要求。每格只操作独占宿主、后端、定义、目录和进程。选择不同轮次标记；没有对应原生证据的格保留未验证。
+
+1. 在本格创建管理者 zone `trigger-map-work`、Task 默认 zone `trigger-map-default`、材料 zone `trigger-map-materials` 和备用 zone `trigger-map-backup`；实际目录名与 zone ID 对应。用宿主原生界面准备名称恰为 `trigger-map-work` 的本机 Workspace 或 Space。记录原生容器身份与布局；不把默认容器当作 Map 管理者位置。在材料 zone 写 `brief.txt`，保留带格标记的原始字节。
+2. 通过正常入口保存一个 manager Task，agent 选本格，默认 zone 选 `trigger-map-default`，并保存不同于本次业务输入的固定指示、可识别的模型／思考级别和本格 Suite。若使用初始 Skill，选本格已安装的明确 Skill 并留存版本。另存普通节点 Task 与对应 Bot `map-worker`。在 `meta-data/workflow-maps/trigger-map.json` 保存本格 Map（`map_input_rule.files` 声明 `brief`，节点 `A` 以 `bot_id: "map-worker"` 绑定普通节点，固定执行 zone 为 `trigger-map-work`），再保存 `meta-data/bots/map-flow.json`：
+
+   ```json
+   {"id":"map-flow","name":"Map Trigger fixture","when":"","description":"","input_rule":"","output_rule":"","map_file":"trigger-map.json"}
+   ```
+
+3. 依[Map Trigger 格式](../../meta-data/docs/usage.md#trigger-发起-map-run)保存启用启动规则：`bot_id: "map-flow"`、`manager_task_id` 为本格实际 manager Task ID、`zone_id: "trigger-map-work"`、材料为 `[{"id":"brief","zone_id":"trigger-map-materials","path":"brief.txt"}]`。`input` 使用唯一轮次标记，保留 CRLF、制表符和首尾空白。保存定义、Task／Suite 和文件的原始证据。H2 使用空 `fallbacks`；H6 的唯一降级项为 `{"domain":"map","error":"AgentStartRejected"}`，动作调用另外绑定普通 Task 的备用 Bot，明确给出 `trigger-map-backup`、不同消息和独立文件，预先确认其配置有效。配置阶段结束后停止自有后端；正常启动本格宿主与后端，不使用页面或测试入口发起 Run。
+
+**H2（P13／P19）。** 从日志取得 `run`，独立读 `GET /api/workflow/runs/{id}`、`GET /api/chats/history` 和在线会话。核对冻结 Map、`run.manager.chatId`、来源 Task、实际材料绑定、业务原文及未完成的 Run。按 H1 的 TUI `pane process-info`／`agent get`／`api snapshot` 或 App `herdr-app ls`／`hc get <地址> --json`，关联实际 Workspace／Space、Tab、Pane、core、agent 进程、原生会话 ID／文件与 `process.cwd()`；cwd 必须是 `trigger-map-work`，不是默认目录或仅检查 argv。核对实际安装运行所选 agent、Suite／manager 固定扩展、模型和思考级别，观察真实 connect-bot 登记，不保存 token。比较原生首条 user 记录中的固定指示、命名材料地址、逐字业务原文和独立材料字节；如果用已安装 Skill，应取原生展开证据。不能用命令日志代替原生接收，也不能用 Run 发起宣称业务完成。
+
+**H6（P26）。** 每个组合单独做以下四轮，先从真实 native session、PID、cwd 和宿主布局确认该 Run 的管理者已启动。每轮保存从宿主调用到公开 Run 读回的时间线。代理只透明转发本格宿主或 connect-bot，记录目标、事件类型、处置及可公开的原始回执，不保存凭据。不要伪造上报、改写历史或代替原生步骤。
+
+- **ready 失败：** 允许真实管理者登记，只阻断其真实 `launch_ready`；让管理者正常退出或等待原有时限。**接入失败：** 另起一轮，保留真实 ready，只阻断登记，等待实际退出或超时。两轮都应保留管理者已启动的事实，不确认输入提交；登记成功的轮次另保存可读的 Chat 证据。
+- **提交结果未知：** 透明转发首次实际初始输入，观察真实终端已收原文，再丢弃返回产品的回执并保留原始回执。以原生 user 记录确认只收到一条，有相同的 Run／Chat 关联；Run 的 `startupError.effects.inputOutcome` 为 `unknown`，不把未确认当作没有投递。
+- **后续失败：** 正常确认管理者初始输入，沿既有管理者工具检查输入并派发本格节点；让数值回环 provider 对节点的实际业务请求返回明确错误，或由真实宿主明确拒绝该节点的启动。保留实际工具回执、原生请求／错误或宿主拒绝及 Run／node 公开读回。不得把节点自身的启动拒绝当作主 Run 的管理者拒绝。
+
+每轮在实际失败后比较输入和调用记录：主管理者一次启动；业务轮的节点承载单独计数；没有备用 zone 的 Tab、备用 agent、Chat 或标记输入。至少以靠前和靠后的原生布局、调用记录和公开 Run／Chat 核对零调用，不能只看降级日志。结束后只停止本轮所属进程并确认实际退出。S1 控制检查：`cargo test --manifest-path backend/Cargo.toml --test trigger map_bot::`；并运行受影响的 `workflow_start`、`workflow_dispatch`、`chief_delegation` 定向回归。受控宿主结果不认证上述安装宿主格。
+
 ### 当前 chief 不存在时的 Trigger 降级（H7／P23、P28）
 
 Herdr TUI × OMP、Herdr TUI × Pi、Herdr App/core × OMP、Herdr App/core × Pi 分格执行。沿用 [H1](#启动-trigger-发起独立-task-chath1) 的实际安装、独占宿主、HOME／agent 配置、原生历史和数值回环机械 provider。不使用现有用户会话或认证。

@@ -15,6 +15,7 @@ mod report_isolation_tests;
 pub(crate) mod recovery;
 pub(crate) mod retry;
 mod startup;
+pub(crate) mod map_launch;
 pub(crate) mod completion;
 mod operation;
 pub(crate) mod preparation;
@@ -271,6 +272,8 @@ pub struct Effects {
     pub pane_id: Option<String>,
     pub agent_name: Option<String>,
     pub agent_started: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_start_outcome: Option<crate::herdr::AgentLaunchEffect>,
     pub session_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chat_id: Option<String>,
@@ -625,8 +628,12 @@ pub(crate) async fn rename_run(state: AppState, id: String, input: RenameRequest
     }
 }
 
-pub(crate) async fn start_run(state: AppState, map: String, input: crate::runs::preflight::RunPreflightRequest) -> RunResult {
-    let checked = match crate::runs::preflight::check_run_preflight(&state, &map, &input).await {
+pub(crate) async fn start_run(state: AppState, map: String, input: preflight::RunPreflightRequest) -> RunResult {
+    start_map(&state, map, input).await?.readback(&state).await
+}
+
+pub(crate) async fn start_map(state: &AppState, map: String, input: preflight::RunPreflightRequest) -> Result<RootLaunch, RunError> {
+    let checked = match preflight::check_run_preflight(state, &map, &input).await {
         Ok(v) => v,
         Err(e) => return Err(RunError::Preflight(e)),
     };
@@ -658,13 +665,13 @@ pub(crate) async fn start_run(state: AppState, map: String, input: crate::runs::
     let mut input = input;
     let id = crate::chats::new_creation_id();
     if let Some(github) = input.github_exploration.take() {
-        match startup::write_github_materials(&state, &checked.zone_bindings[&input.zone], &id, github).await {
+        match startup::write_github_materials(state, &checked.zone_bindings[&input.zone], &id, github).await {
             Ok(binding) => input.file_inputs.push(binding),
             Err(message) => return Err(error(FailureKind::Failed, "run-material-write-failed", &message)),
         }
     }
     let run = root_run(map, input, checked, &task, id);
-    launch_root(state, run, task, preset, None).await
+    Ok(run_root(state, run, task, preset, None).await)
 }
 
 pub(crate) struct PreparedRun {
@@ -730,24 +737,45 @@ pub(crate) async fn launch_root(
     preset: crate::tasks::catalog::ResolvedPreset,
     delegation: Option<crate::chief_delegation::Launch>,
 ) -> RunResult {
+    run_root(&state, prepared, task, preset, delegation).await.readback(&state).await
+}
+
+pub(crate) struct RootLaunch {
+    pub(crate) id: String,
+    pub(crate) outcome: Result<(), map_launch::Error>,
+}
+
+impl RootLaunch {
+    async fn readback(self, state: &AppState) -> RunResult {
+        match detail(state, &self.id).await {
+            Ok(value) => Ok(RunOutcome::Started { failed: self.outcome.is_err(), value }),
+            Err(message) => Err(error(FailureKind::Failed, "run-read-failed", &message)),
+        }
+    }
+}
+
+async fn run_root(
+    state: &AppState,
+    prepared: PreparedRun,
+    task: crate::tasks::Task,
+    preset: crate::tasks::catalog::ResolvedPreset,
+    delegation: Option<crate::chief_delegation::Launch>,
+) -> RootLaunch {
+    use crate::herdr::AgentLaunchEffect;
     let id = prepared.run.id.clone();
     state.runs.active.lock().await.insert(id.clone(), None);
-    // Own accepted work independently of the browser request. A disconnected page
+    // Own accepted work independently of the caller. A disconnected page
     // must not cancel a started native Chat or cause an implicit retry.
     let owned = state.clone();
-    let result = tokio::spawn(async move { startup::manager(&owned, prepared, task, preset, delegation).await }).await;
-    let failed = !matches!(result, Ok(Ok(())));
-    if let Err(join) = result {
-        startup::manager_interrupted(&state, &id, join).await;
-    }
-    match detail(&state, &id).await {
-        Ok(value) => Ok(RunOutcome::Started { failed, value }),
-        Err(message) => Err(error(
-            FailureKind::Failed,
-            "run-read-failed",
-            &message,
-        )),
-    }
+    let outcome = match tokio::spawn(async move { startup::manager(&owned, prepared, task, preset, delegation).await }).await {
+        Ok(outcome) => outcome,
+        Err(join) => {
+            let error = map_launch::Error::Unknown { effect: AgentLaunchEffect::Unknown, cause: map_launch::Cause::Interrupted(join) };
+            startup::manager_interrupted(state, &id, &error).await;
+            Err(error)
+        }
+    };
+    RootLaunch { id, outcome }
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
