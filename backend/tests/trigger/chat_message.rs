@@ -111,6 +111,8 @@ async fn restart_does_not_recover_chief_from_history_or_old_credentials() {
 
     fixture.definitions(json!([rule("after-restart", json!({"type":"startup"}), json!({"type":"current_chief"}), MESSAGE)]));
     let backend = fixture.start_with_behavior(behavior).await;
+    // Let the startup Trigger be the first authority consumer after boot.
+    action_outcome(&fixture, "after-restart", "chief-absent").await;
     assert!(current(&backend).await.is_null());
     assert_eq!(qualify(&backend, &old).await, 401);
     assert_eq!(old.event(backend.addr, "heartbeat", None).await.status, 401);
@@ -120,10 +122,10 @@ async fn restart_does_not_recover_chief_from_history_or_old_credentials() {
     assert_eq!(qualify(&backend, &old).await, 401);
     assert!(current(&backend).await.is_null());
     assert!(old_owner.0.try_wait().unwrap().is_none(), "old observed process survived backend restart");
-    action_outcome(&fixture, "after-restart", "chief-absent").await;
     assert_eq!(fixture.host.calls().len(), calls_before, "no old target lookup or prompt");
     assert_eq!(fixture.submitted(), submissions_before);
     let history = ok(get_over_tcp(backend.addr, "/api/chats/history").await);
+    assert_eq!(history["total"], 1, "credential replay did not create a new registration history entry");
     assert_eq!(history["sessions"][0]["chatId"], old.chat_id);
 }
 
@@ -172,9 +174,18 @@ async fn restore(fixture: &Fixture, backend: &Backend, chat: &ChatCredentials, n
     last_started_alias(fixture)
 }
 
-fn assert_delivery(fixture: &Fixture, expected_target: Value, other_target: Value, calls_before: usize) {
+fn focus_snapshot(fixture: &Fixture) -> Option<Vec<u8>> {
+    match fs::read(fixture.host.path().join("focused.json")) {
+        Ok(bytes) => Some(bytes),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => panic!("read controlled native focus: {error}"),
+    }
+}
+
+fn assert_delivery(fixture: &Fixture, expected_target: Value, other_target: Value, calls_before: usize, submissions_before: usize, focus_before: Option<Vec<u8>>) {
     assert_ne!(expected_target, other_target);
-    let submissions = fixture.submitted();
+    let original = fixture.submitted();
+    let submissions = &original[submissions_before..];
     let for_target = |target: &Value| submissions.iter().filter(|entry| &entry["target"] == target).collect::<Vec<_>>();
     let actual = for_target(&expected_target);
     assert_eq!(actual.len(), 1, "one write to the selected native target");
@@ -182,7 +193,7 @@ fn assert_delivery(fixture: &Fixture, expected_target: Value, other_target: Valu
     assert!(for_target(&other_target).is_empty(), "the other native target receives no input");
     assert_eq!(submissions.len(), 1, "no other external write");
     assert!(fixture.host.calls()[calls_before..].iter().all(|call| call["kind"] != "agent_focus"));
-    assert!(!fixture.host.path().join("focused.json").exists(), "target resolution did not request focus");
+    assert_eq!(focus_snapshot(fixture), focus_before, "target resolution preserved native focus");
 }
 
 // S1/P15/P18/P19: both same-title candidates are explicitly restored; A is
@@ -206,8 +217,10 @@ async fn fixed_chat_delivers_exact_bytes_only_to_the_configured_id() {
     let first_target = restore(&fixture, &backend, &first, "fixed-a").await;
     let second_target = restore(&fixture, &backend, &second, "fixed-b").await;
     let calls_before = fixture.host.calls().len();
+    let focus_before = focus_snapshot(&fixture);
+    let submissions_before = fixture.submitted().len();
     action_outcome(&fixture, "deliver", "message-submitted").await;
-    assert_delivery(&fixture, first_target, second_target, calls_before);
+    assert_delivery(&fixture, first_target, second_target, calls_before, submissions_before, focus_before);
 }
 
 async fn release(backend: &Backend, claim: &Value) {
@@ -253,8 +266,10 @@ async fn due_rule_resolves_the_replacement_chief_without_focusing() {
     })).await;
     assert_eq!(qualify(&backend, &latest).await, 409);
     let calls_before = fixture.host.calls().len();
+    let focus_before = focus_snapshot(&fixture);
+    let submissions_before = fixture.submitted().len();
     action_outcome(&fixture, "deliver", "message-submitted").await;
-    assert_delivery(&fixture, new_target, old_target, calls_before);
+    assert_delivery(&fixture, new_target, old_target, calls_before, submissions_before, focus_before);
 }
 
 struct Gate(std::path::PathBuf);
@@ -296,10 +311,12 @@ async fn replacement_during_target_query_revokes_the_pending_submission() {
     active_chief(&backend, &new).await;
     assert_eq!(old.event(backend.addr, "heartbeat", None).await.status, 200);
     assert_eq!(qualify(&backend, &old).await, 409);
+    let submissions_before = fixture.submitted();
+    let after_replacement = fixture.host.calls().len();
     drop(gate);
     action_outcome(&fixture, "deliver", "chief-changed").await;
-    assert!(fixture.submitted().is_empty(), "neither target receives a newly submitted message");
-    assert!(fixture.host.calls()[calls_before..].iter().all(|call| call["kind"] != "agent_prompt"));
+    assert_eq!(fixture.submitted(), submissions_before, "no message beyond the two chiefs’ startup input");
+    assert!(fixture.host.calls()[after_replacement..].iter().all(|call| call["kind"] != "agent_prompt"));
 }
 
 // S1/P29: an invalid authority read is an error, not an empty chief slot.
@@ -337,12 +354,13 @@ async fn retained_offline_chief_is_not_absent() {
     let (chat, _) = start_chat(&fixture, &backend, &chief, "offline").await;
     assert_eq!(current(&backend).await["chatId"], chat.chat_id);
     let before = fixture.host.calls().len();
+    let submissions_before = fixture.submitted();
     action_outcome(&fixture, "deliver", "chief-offline").await;
     assert_eq!(current(&backend).await["chatId"], chat.chat_id);
     let response = chat.request(backend.addr, "POST", "/api/chief/qualify", Some(&json!({"chatId":chat.chat_id}).to_string())).await;
     assert_eq!(serde_json::from_str::<Value>(&response.body).unwrap()["code"], "chat-offline");
     assert_eq!(fixture.host.calls().len(), before);
-    assert!(fixture.submitted().is_empty());
+    assert_eq!(fixture.submitted(), submissions_before);
 }
 
 async fn wait_for_native_start(fixture: &Fixture, before: usize) {
@@ -385,19 +403,20 @@ async fn pending_restoration_is_not_chief_absence() {
     let backend = fixture.start().await;
     let chief = task(&fixture, &backend, "chief").await;
     let (old, _) = start_chat(&fixture, &backend, &chief, "restoring").await;
+    let submissions_before = fixture.submitted();
     drop(backend);
     schedule(&fixture, once_after(4), json!({"type":"current_chief"}));
     let backend = fixture.start().await;
     action_outcome(&fixture, "load-witness", "chief-absent").await;
     let gate = Gate::new(&fixture, "release-chief-restoration");
     let mut behavior = native(&fixture, "restoring");
-    behavior["agent_start_gate"] = gate.behavior();
+    behavior["workspace_list_gate"] = gate.behavior();
     fixture.host.set_behavior(behavior);
     let addr = backend.addr;
     let request = old.selection("restoring", "pi").to_string();
     let before = fixture.host.calls().len();
     let resume = tokio::spawn(async move { post_json_over_tcp(addr, "/api/chats/resume", &request).await });
-    wait_for_native_start(&fixture, before).await;
+    assert!(crate::common::wait_until(DEADLINE, || fixture.host.calls()[before..].iter().any(|call| call["kind"] == "workspace_list")).await);
     let claim = current(&backend).await;
     assert_eq!(claim["phase"], "resuming");
     assert_eq!(claim["chatId"], old.chat_id);
@@ -405,10 +424,11 @@ async fn pending_restoration_is_not_chief_absence() {
     action_outcome(&fixture, "deliver", "chief-restoring").await;
     assert_eq!(current(&backend).await, claim);
     assert_eq!(fixture.host.calls().len(), gated);
-    assert!(fixture.submitted().is_empty());
+    assert_eq!(fixture.submitted(), submissions_before);
     drop(gate);
     let restored = tokio::time::timeout(DEADLINE, resume).await.unwrap().unwrap();
     assert_eq!(ok(restored)["outcome"], "restored");
+    assert_eq!(fixture.submitted(), submissions_before);
 }
 
 // S1/P29: a start timeout leaves a real identity reservation, even with no
@@ -452,12 +472,13 @@ async fn native_target_query_failure_is_not_chief_absence() {
     let claim = active_chief(&backend, &chat).await;
     fixture.host.set_behavior(json!({"native_targets":{(alias.as_str().unwrap()):{"fail_agent_get":true}}}));
     let before = fixture.host.calls().len();
+    let submissions_before = fixture.submitted();
     action_outcome(&fixture, "deliver", "message-lookup-failed").await;
     assert_eq!(active_chief(&backend, &chat).await, claim);
     let calls = fixture.host.calls();
     assert!(calls[before..].iter().any(|call| call["kind"] == "agent_get" && call["target"] == alias));
     assert!(calls[before..].iter().all(|call| call["kind"] != "agent_prompt"));
-    assert!(fixture.submitted().is_empty());
+    assert_eq!(fixture.submitted(), submissions_before);
 }
 
 // S1/P29: the host has accepted the full input but loses the acknowledgement.
@@ -474,9 +495,10 @@ async fn ambiguous_send_does_not_reclassify_or_replay_the_message() {
     let claim = active_chief(&backend, &chat).await;
     fixture.host.set_behavior(json!({"prompt_fault":"ambiguous-ack"}));
     let before = fixture.host.calls().len();
+    let submissions_before = fixture.submitted().len();
     action_outcome(&fixture, "deliver", "message-send-uncertain").await;
     assert_eq!(current(&backend).await, claim);
-    assert_eq!(fixture.submitted(), vec![json!({"target":target,"text":MESSAGE})]);
+    assert_eq!(fixture.submitted()[submissions_before..], [json!({"target":target,"text":MESSAGE})]);
     assert_eq!(fixture.host.calls()[before..].iter().filter(|call| call["kind"] == "agent_prompt").count(), 1);
 }
 

@@ -125,7 +125,9 @@ metadata_file = '{}'
     }
 
     pub(super) fn definitions(&self, rules: Value) {
-        fs::write(self.path().join("meta-data/triggers.json"), rules.to_string()).unwrap();
+        let directory = self.path().join("meta-data");
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(directory.join("triggers.json"), rules.to_string()).unwrap();
     }
 
     pub(super) fn submitted(&self) -> Vec<Value> { read_json_lines(&self.host.path().join("submitted.jsonl")) }
