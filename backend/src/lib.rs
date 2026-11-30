@@ -58,6 +58,7 @@ pub mod files;
 pub mod prompts;
 pub mod shutdown;
 pub mod tasks;
+pub mod time_rules;
 pub mod suites;
 pub mod zones;
 
