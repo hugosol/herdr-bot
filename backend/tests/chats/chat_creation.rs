@@ -1559,6 +1559,286 @@ async fn a_failed_agent_start_never_submits_input() {
     );
 }
 
+async fn launch_boundary_server(config: &herdr_bot::Config, host: &HerdrFixture) -> (TestServer, herdr_bot::AppState) {
+    let (app, state) = herdr_bot::app_with_state(
+        config, std::sync::Arc::new(herdr_bot::SystemPowerOff),
+        std::sync::Arc::new(herdr_bot::sessions::SessionsState::with_policy(config.sessions.policy())),
+    );
+    let server = TestServer::start_with_state(app, &state).await;
+    fs::write(host.path().join("launch_endpoint.txt"), server.addr().to_string()).unwrap();
+    (server, state)
+}
+
+async fn accept_rust_creation(
+    server: &TestServer, state: herdr_bot::AppState, zone: &str, task: &str, input: &str,
+) -> herdr_bot::chats::AcceptedChatCreation {
+    let preview = preview(server, zone, task).await;
+    assert_eq!(preview.status, 200, "{}", preview.body);
+    let preview = serde_json::from_str(&preview.body).unwrap();
+    let request = serde_json::from_value(create_body(zone, task, &preview, input)).unwrap();
+    herdr_bot::chats::create_chat(state, request).await.unwrap()
+}
+
+// Seam: the Rust entry behind POST /api/chats and the controlled host's
+// independent records. The host rejects before starting an agent (pane busy);
+// recording only the retained Tab would wrongly collapse this into Unknown.
+#[tokio::test(flavor = "multi_thread")]
+async fn launch_boundary_keeps_confirmed_agent_refusal_after_tab_creation() {
+    use herdr_bot::chats::{ChatLaunchEffect, ChatLaunchError};
+
+    let host = HerdrFixture::new("chat-launch-boundary");
+    host.set_behavior(json!({"fail_agent_start": true}));
+    let storage = TempDir::new("chat-launch-storage");
+    let (server, state) = launch_boundary_server(&config_with(&host, &storage), &host).await;
+    let (zone, task) = prepare_zone_and_task(&server, &storage).await;
+    let launch = accept_rust_creation(&server, state, &zone, &task, "must not send").await;
+    let id = launch.view.id.clone();
+    let error = launch.finish().await.unwrap_err();
+
+    assert_eq!(error.effect(), ChatLaunchEffect::NotStarted);
+    let ChatLaunchError::AgentStartRejected(diagnostic) = error else { panic!("{error:?}") };
+    assert!(diagnostic.message().contains("agent_pane_busy"));
+    let status = creation(&server, &id).await;
+    assert_eq!(status["failure"]["code"], "herdr-command-failed");
+    assert_eq!(status["tabId"], host.tabs()[0]["tab_id"]);
+    assert_eq!(host.tabs().len(), 1);
+    assert!(common::read_json_lines(&host.path().join("started.jsonl")).is_empty());
+    assert_eq!(call_kinds(&host), ["workspace_list", "tab_create", "agent_start"]);
+}
+
+// A timeout or plain nonzero exit can follow the host's actual start. Neither
+// exit status nor Tab existence is proof that another launch would be safe.
+#[tokio::test(flavor = "multi_thread")]
+async fn launch_boundary_keeps_lost_or_timed_out_start_reply_unknown() {
+    use herdr_bot::chats::{ChatLaunchDiagnostic, ChatLaunchEffect, ChatLaunchError};
+
+    for (behavior, code, detail) in [
+        (json!({"agent_start_fault":"lost-reply"}), "herdr-command-failed", "connection closed after the start"),
+        (json!({"timeout_agent_start":true}), "herdr-timeout", "agent start"),
+    ] {
+        let host = HerdrFixture::new(code);
+        host.set_behavior(behavior);
+        let storage = TempDir::new("chat-unknown-storage");
+        let (server, state) = launch_boundary_server(&config_with(&host, &storage), &host).await;
+        let (zone, task) = prepare_zone_and_task(&server, &storage).await;
+        let launch = accept_rust_creation(&server, state, &zone, &task, "must not send").await;
+        let id = launch.view.id.clone();
+        let error = launch.finish().await.unwrap_err();
+
+        let status = creation(&server, &id).await;
+        assert_eq!(status["failure"]["stage"], "start");
+        let started = common::read_json_lines(&host.path().join("started.jsonl"));
+        assert_eq!(started.len(), 1);
+        assert_eq!(started[0]["pane_id"], status["paneId"]);
+        assert_eq!(host.tabs().len(), 1);
+        assert_eq!(call_kinds(&host), ["workspace_list", "tab_create", "agent_start"]);
+        let ChatLaunchError::Unclassified { effect, diagnostic: ChatLaunchDiagnostic::Host(diagnostic) } = error
+            else { panic!("{error:?}") };
+        assert_eq!(diagnostic.code(), code);
+        assert!(diagnostic.message().contains(detail));
+        assert_eq!(effect, ChatLaunchEffect::Unknown);
+    }
+}
+
+// An independently verified native owner proves startup even if admission or
+// the host's own CLI reply has not arrived.
+#[tokio::test(flavor = "multi_thread")]
+async fn launch_boundary_keeps_verified_native_start_when_host_reply_is_lost() {
+    use herdr_bot::chats::ChatLaunchEffect;
+
+    for fault in ["lost-reply-after-admission", "lost-reply-after-identity"] {
+        let host = HerdrFixture::new(fault);
+        host.set_behavior(json!({"agent_start_fault":fault}));
+        let storage = TempDir::new("verified-start-storage");
+        let (server, state) = launch_boundary_server(&config_with(&host, &storage), &host).await;
+        let (zone, task) = prepare_zone_and_task(&server, &storage).await;
+        let launch = accept_rust_creation(&server, state, &zone, &task, "must not send").await;
+        let id = launch.view.id.clone();
+        let error = launch.finish().await.unwrap_err();
+
+        let status = creation(&server, &id).await;
+        assert_eq!(status["failure"]["stage"], "start");
+        assert_eq!(status["failure"]["code"], "herdr-command-failed");
+        let started = common::read_json_lines(&host.path().join("started.jsonl"));
+        assert_eq!(started.len(), 1);
+        assert_eq!(started[0]["pane_id"], status["paneId"]);
+        if fault == "lost-reply-after-admission" {
+            let session = format!("fixture-session-{}", started[0]["pane_id"].as_str().unwrap());
+            assert_eq!(status["chatId"], host.chat_registration(&session).chat_id);
+        } else {
+            assert!(status.get("chatId").is_none());
+            assert!(status["failure"]["message"].as_str().unwrap().contains("native identity accepted"));
+        }
+        assert!(calls_of_kind(&host, "agent_prompt").is_empty());
+        assert_eq!(error.effect(), ChatLaunchEffect::Started, "{fault}: {error:?}");
+    }
+}
+
+// Herdr TUI 0.9.5 emits agent_not_ready only after finding the named agent
+// blocked on the expected terminal. A failed CLI Result must retain that start.
+#[tokio::test(flavor = "multi_thread")]
+async fn launch_boundary_keeps_started_when_host_cannot_ready_agent() {
+    use herdr_bot::chats::{ChatLaunchDiagnostic, ChatLaunchEffect, ChatLaunchError};
+
+    let host = HerdrFixture::new("chat-host-ready-failure");
+    host.set_behavior(json!({"agent_start_fault":"not-ready"}));
+    let storage = TempDir::new("chat-host-ready-storage");
+    let (server, state) = launch_boundary_server(&config_with(&host, &storage), &host).await;
+    let (zone, task) = prepare_zone_and_task(&server, &storage).await;
+    let launch = accept_rust_creation(&server, state, &zone, &task, "must not send").await;
+    let id = launch.view.id.clone();
+    let error = launch.finish().await.unwrap_err();
+
+    let status = creation(&server, &id).await;
+    assert_eq!(status["failure"]["stage"], "start");
+    let started = common::read_json_lines(&host.path().join("started.jsonl"));
+    assert_eq!(started.len(), 1);
+    assert_eq!(started[0]["pane_id"], status["paneId"]);
+    assert_eq!(call_kinds(&host), ["workspace_list", "tab_create", "agent_start"]);
+    let ChatLaunchError::Unclassified { effect, diagnostic: ChatLaunchDiagnostic::Host(diagnostic) } = error
+        else { panic!("{error:?}") };
+    assert!(diagnostic.message().contains("agent_not_ready"));
+    assert_eq!(effect, ChatLaunchEffect::Started);
+}
+
+// App creates the Tab and starts the program in the same operation. A later
+// failed core observation must not erase the successful bootstrap spawn.
+#[tokio::test(flavor = "multi_thread")]
+async fn launch_boundary_keeps_app_spawn_when_core_observation_fails() {
+    use herdr_bot::chats::ChatLaunchEffect;
+
+    let host = HerdrFixture::new("app-launch-boundary");
+    fs::write(host.path().join("chat-app-mode"), "").unwrap();
+    host.set_behavior(json!({"fail_app_core_get": true}));
+    let storage = TempDir::new("app-launch-storage");
+    let mut config = config_with(&host, &storage);
+    config.herdr.backend = herdr_bot::HerdrBackend::App;
+    config.herdr.app_executable = host.executable().into();
+    config.herdr.core_executable = host.executable().into();
+    let (server, state) = launch_boundary_server(&config, &host).await;
+    let (zone, task) = prepare_zone_and_task(&server, &storage).await;
+    let launch = accept_rust_creation(&server, state, &zone, &task, "must not send").await;
+    let id = launch.view.id.clone();
+    let error = launch.finish().await.unwrap_err();
+
+    let status = creation(&server, &id).await;
+    assert_eq!(status["failure"]["stage"], "tab");
+    assert!(status["failure"]["message"].as_str().unwrap().contains("controlled core observation failure"));
+    let tabs = common::read_json_lines(&host.path().join("app-tabs.jsonl"));
+    let agents = common::read_json_lines(&host.path().join("app-started.jsonl"));
+    assert_eq!(tabs.len(), 1);
+    assert_eq!(agents.len(), 1);
+    assert_eq!(agents[0]["terminal"], tabs[0]["terminal"]);
+    assert!(calls_of_kind(&host, "core_send").is_empty());
+    assert!(calls_of_kind(&host, "app_tab_close").is_empty());
+    assert_eq!(error.effect(), ChatLaunchEffect::Started, "{error:?}");
+}
+
+// Remove the confirmed launch before readiness, before admission, or while
+// retrying. The public terminal result must retain the start in all three cases.
+#[tokio::test(flavor = "multi_thread")]
+async fn launch_boundary_keeps_started_through_admission_and_retry_cancellation() {
+    use herdr_bot::chats::{ChatLaunchDiagnostic, ChatLaunchEffect, ChatLaunchError};
+
+    for waiting_for in ["ready", "admission", "retry"] {
+        let host = HerdrFixture::new(waiting_for);
+        host.set_behavior(json!({"manual_launch_events": true, "block_prompt": true}));
+        let storage = TempDir::new("chat-connection-storage");
+        let (server, state) = launch_boundary_server(&config_with(&host, &storage), &host).await;
+        let (zone, task) = prepare_zone_and_task(&server, &storage).await;
+        let launch = accept_rust_creation(&server, state, &zone, &task, "no terminal write").await;
+        let id = launch.view.id.clone();
+        wait_stage(&server, &id, "initializing").await;
+        let started = common::read_json_lines(&host.path().join("started.jsonl"));
+        let correlation = common::read_json_lines(&host.path().join("tab-launches.jsonl"));
+        assert_eq!(started.len(), 1);
+        assert_eq!(correlation.len(), 1);
+        let native = "controlled-boundary-session";
+        let data = json!({"launchId":correlation[0]["launch"],"targetId":correlation[0]["target"],
+            "agentType":"omp","cwd":started[0]["cwd"],"pid":43127});
+        let addr = server.addr();
+        let report = |kind| {
+            let body = json!({"kind":kind,"sessionId":native,"data":data}).to_string();
+            async move { post_json_over_tcp(addr, "/api/sessions/events", &body).await }
+        };
+        assert_eq!(report("launch_identity").await.status, 200);
+        let registration = if waiting_for != "admission" {
+            Some(common::register_launch(server.addr(), native, &data).await)
+        } else { None };
+        if waiting_for != "ready" {
+            assert_eq!(report("launch_ready").await.status, 200);
+        }
+        if waiting_for == "retry" {
+            wait_stage(&server, &id, "retrying").await;
+        } else {
+            assert_eq!(creation(&server, &id).await["stage"], "initializing");
+        }
+        assert_eq!(report("launch_ended").await.status, 200);
+        let error = launch.finish().await.unwrap_err();
+        assert_eq!(error.effect(), ChatLaunchEffect::Started, "{waiting_for}: {error:?}");
+        let status = creation(&server, &id).await;
+        assert_eq!(status["stage"], "failed");
+        assert_eq!(status["chatId"].as_str(), registration.as_ref().map(|r| r.chat_id.as_str()));
+        assert_eq!(status["tabId"], started[0]["tab_id"]);
+        if waiting_for == "retry" {
+            assert!(matches!(error, ChatLaunchError::Unclassified { diagnostic: ChatLaunchDiagnostic::RetryCancelled { .. }, .. }));
+            assert_eq!(status["inputOutcome"], "not-submitted");
+        } else {
+            assert_eq!(status["failure"]["stage"], "start");
+            assert!(status["failure"]["message"].as_str().unwrap().contains("launch owner ended before input"));
+        }
+        assert_eq!(calls_of_kind(&host, "agent_start").len(), 1);
+        assert_eq!(calls_of_kind(&host, "agent_prompt").len(), usize::from(waiting_for == "retry"));
+        assert!(common::read_json_lines(&host.path().join("submitted.jsonl")).is_empty());
+    }
+}
+
+// A delivered business input with a lost reply and a failure before delivery
+// are different outcomes, but both come after observed agent startup.
+#[tokio::test(flavor = "multi_thread")]
+async fn launch_boundary_keeps_started_on_submit_and_business_errors() {
+    use herdr_bot::chats::{ChatLaunchDiagnostic, ChatLaunchEffect, ChatLaunchError};
+
+    for (task_prompt, expected_code) in [("", "herdr-command-failed"), ("${missing-resource}", "prompt-dictionary-invalid")] {
+        let host = HerdrFixture::new(expected_code);
+        host.set_behavior(json!({"prompt_fault":"disconnect"}));
+        let storage = TempDir::new("chat-business-storage");
+        let (server, state) = launch_boundary_server(&config_with(&host, &storage), &host).await;
+        let cwd = storage.path().join("alpha");
+        fs::create_dir(&cwd).unwrap();
+        let zone = register(&server, &cwd).await;
+        let task = save_task(&server, input_task(None, task_prompt)).await;
+        let input = "business input must not be replayed";
+        let launch = accept_rust_creation(&server, state, &zone, task["id"].as_str().unwrap(), input).await;
+        let id = launch.view.id.clone();
+        let error = launch.finish().await.unwrap_err();
+
+        let status = creation(&server, &id).await;
+        assert_eq!(status["failure"]["stage"], "submit");
+        assert_eq!(status["failure"]["code"], expected_code);
+        assert!(status["chatId"].is_string());
+        assert_eq!(calls_of_kind(&host, "agent_start").len(), 1);
+        let submitted = common::read_json_lines(&host.path().join("submitted.jsonl"));
+        assert_eq!(error.effect(), ChatLaunchEffect::Started);
+        match error {
+            ChatLaunchError::Unclassified { diagnostic: ChatLaunchDiagnostic::Host(diagnostic), .. } if task_prompt.is_empty() => {
+                assert!(diagnostic.message().contains("connection closed"));
+                assert_eq!(status["inputOutcome"], "unknown");
+                assert_eq!(calls_of_kind(&host, "agent_prompt").len(), 1);
+                assert_eq!(submitted.len(), 1);
+                assert_eq!(submitted[0]["text"], input);
+            }
+            ChatLaunchError::Unclassified { diagnostic: ChatLaunchDiagnostic::Prompt(diagnostic), .. } if !task_prompt.is_empty() => {
+                assert!(format!("{diagnostic:#}").contains("missing-resource"));
+                assert_eq!(status["inputOutcome"], "not-submitted");
+                assert!(calls_of_kind(&host, "agent_prompt").is_empty());
+                assert!(submitted.is_empty());
+            }
+            error => panic!("{error:?}"),
+        }
+    }
+}
+
 /// 当前模式只按 zone 根目录名匹配，不回退到默认或焦点 Workspace。
 #[tokio::test(flavor = "multi_thread")]
 async fn current_workspace_uses_exact_zone_basename_without_fallback() {

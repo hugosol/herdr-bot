@@ -380,8 +380,10 @@ impl Owner {
 impl Launch {
     pub(crate) fn chat_id(&self) -> &str { &self.pending.chat_id }
 
-    pub(crate) fn admitted_identity(&self) -> Option<(String, String)> {
-        self.pending.state.borrow().registered.as_ref().map(|registered| (self.chat_id().to_owned(), registered.owner.session_id.clone()))
+    pub(crate) fn start_evidence(&self) -> (bool, Option<(String, String)>) {
+        let state = self.pending.state.borrow();
+        let admitted = state.registered.as_ref().map(|registered| (self.chat_id().to_owned(), registered.owner.session_id.clone()));
+        (state.identity || state.early_ready.is_some() || admitted.is_some(), admitted)
     }
 
     pub(crate) fn history_saved(&self) -> bool {

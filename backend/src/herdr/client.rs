@@ -75,6 +75,14 @@ pub struct CreatedTab {
     pub pane_id: String,
 }
 
+/// The agent process effect, separate from placement or readiness.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentLaunchEffect {
+    NotStarted,
+    Started,
+    Unknown,
+}
+
 /// Herdr 控制失败：每个类别都说明失败发生在哪个控制步骤，不把未知说成确定。
 #[derive(Debug, Clone)]
 pub enum HerdrError {
@@ -96,6 +104,10 @@ pub enum HerdrError {
         command: &'static str,
         message: String,
     },
+    /// The TUI refused agent start because the target pane was not an available shell.
+    AgentStartRejected { message: String },
+    /// The TUI observed the started agent blocked before it became ready.
+    AgentStartedNotReady { message: String },
     /// The input operation explicitly rejected a blocked target before writing.
     InputBlocked { command: &'static str, message: String },
     /// Herdr 成功退出但响应缺少本 adapter 需要的对象标识。
@@ -115,7 +127,7 @@ impl HerdrError {
             Self::WorkspaceAmbiguous { .. } => "workspace-ambiguous",
             Self::UnsafeCloseScope => "close-scope-denied",
             Self::NativeSessionMismatch => "native-session-mismatch",
-            Self::CommandFailed { .. } => "herdr-command-failed",
+            Self::CommandFailed { .. } | Self::AgentStartRejected { .. } | Self::AgentStartedNotReady { .. } => "herdr-command-failed",
             Self::InputBlocked { .. } => "herdr-input-blocked",
             Self::UnexpectedResponse { .. } => "herdr-unexpected-response",
         }
@@ -143,6 +155,9 @@ impl HerdrError {
             }
             Self::UnsafeCloseScope => "关闭此 Tab 会扩大到 worktree group；未发送关闭命令。".into(),
             Self::NativeSessionMismatch => "已观察到的原生会话标识或文件与所选历史记录不一致。".into(),
+            Self::AgentStartRejected { message } | Self::AgentStartedNotReady { message } => {
+                format!("Herdr 的 agent start 失败：{message}")
+            }
             Self::CommandFailed { command, message } | Self::InputBlocked { command, message } => {
                 format!("Herdr 的 {command} 失败：{message}")
             }
@@ -275,6 +290,7 @@ impl HerdrClient {
     pub(crate) async fn launch_tab(
         &self, workspace: &str, cwd: Option<&str>, label: &str,
         kind: &str, args: &[String], launch: &super::launch::Launch, connect_bot_entrypoint: &str,
+        effect: &mut AgentLaunchEffect,
     ) -> Result<std::sync::Arc<LaunchTarget>, HerdrError> {
         let bootstrap = launch.bootstrap(connect_bot_entrypoint);
         let (tab, control) = match &self.host {
@@ -289,7 +305,7 @@ impl HerdrClient {
                 (tab, LaunchControl::Tui { alias: crate::chats::new_agent_name() })
             }
             Host::App(app) => {
-                let (tab, terminal) = app.create(workspace, cwd, label, kind, args, bootstrap).await?;
+                let (tab, terminal) = app.create(workspace, cwd, label, kind, args, bootstrap, effect).await?;
                 (tab, LaunchControl::App { terminal })
             }
         };
@@ -337,14 +353,15 @@ impl HerdrClient {
 
     /// 在已存在的 pane 中启动 agent，并等待 Herdr 确认它已可交互。
     ///
-    /// 返回成功就是“目标 agent 可以接收输入”的确认；失败或超时都不得继续提交初始指示。
+    /// Only a matching acknowledgement proves this agent started; the caller
+    /// still verifies the native owner and connect-bot before submitting input.
     pub async fn start_agent(
         &self,
         name: &str,
         kind: &str,
         pane_id: &str,
         args: &[String],
-    ) -> Result<(), HerdrError> {
+    ) -> Result<AgentLaunchEffect, HerdrError> {
         let mut command = vec![
             "agent".to_string(),
             "start".to_string(),
@@ -362,13 +379,18 @@ impl HerdrClient {
         }
 
         let value = self.run("agent start", &command, START_TIMEOUT).await?;
-        value
-            .pointer("/result/agent")
-            .ok_or_else(|| HerdrError::UnexpectedResponse {
-                command: "agent start",
-                detail: "响应缺少 result.agent".to_string(),
-            })?;
-        Ok(())
+        let agent = value.pointer("/result/agent").ok_or_else(|| HerdrError::UnexpectedResponse {
+            command: "agent start",
+            detail: "响应缺少 result.agent".to_string(),
+        })?;
+        let confirmed = value.pointer("/result/type").and_then(Value::as_str) == Some("agent_started")
+            && nonempty(agent.get("name")) == Some(name)
+            && nonempty(agent.get("agent")) == Some(kind)
+            && nonempty(agent.get("pane_id")) == Some(pane_id)
+            && agent.get("interactive_ready").and_then(Value::as_bool) == Some(true);
+        // Keep the legacy flow into ready verification when result.agent is
+        // present but cannot on its own prove the start.
+        Ok(if confirmed { AgentLaunchEffect::Started } else { AgentLaunchEffect::Unknown })
     }
 
     /// 把合成后的初始指示作为一次提交交给目标 agent。
@@ -645,9 +667,18 @@ impl LaunchTarget {
         }
     }
 
-    pub(crate) async fn start_agent(&self, herdr: &HerdrClient, kind: &str, args: &[String]) -> Result<(), HerdrError> {
+    pub(crate) async fn start_agent(
+        &self, herdr: &HerdrClient, kind: &str, args: &[String], effect: &mut AgentLaunchEffect,
+    ) -> Result<(), HerdrError> {
         if let LaunchControl::Tui { alias } = &self.control {
-            herdr.start_agent(alias, kind, &self.location.pane_id, args).await?;
+            let started = herdr.start_agent(alias, kind, &self.location.pane_id, args).await;
+            *effect = match &started {
+                Ok(effect) => *effect,
+                Err(HerdrError::NotStarted(_) | HerdrError::AgentStartRejected { .. }) => AgentLaunchEffect::NotStarted,
+                Err(HerdrError::AgentStartedNotReady { .. }) => AgentLaunchEffect::Started,
+                Err(_) => AgentLaunchEffect::Unknown,
+            };
+            started?;
         }
         Ok(())
     }
@@ -752,6 +783,11 @@ fn response_error(command: &'static str, error: &Value) -> HerdrError {
     // Only these documented host errors guarantee a pre-write block. In
     // particular, agent_prompt_failed can follow partial terminal input.
     match (command, code, kind) {
+        // agent_pane_busy is emitted before the TUI writes the launch command.
+        // agent_start_failed and transport errors can occur after that write.
+        ("agent start", Some("agent_pane_busy"), None) => HerdrError::AgentStartRejected { message },
+        // agent_not_ready comes from observing the named agent blocked on the expected terminal.
+        ("agent start", Some("agent_not_ready"), None) => HerdrError::AgentStartedNotReady { message },
         ("agent prompt", Some("agent_blocked"), None) | ("hc send", None, Some("blocked")) => {
             HerdrError::InputBlocked { command, message }
         }

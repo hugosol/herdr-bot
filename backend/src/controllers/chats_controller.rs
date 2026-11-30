@@ -7,7 +7,7 @@ pub(crate) async fn preview_chat(State(state): State<AppState>, input: CommandJs
 }
 pub(crate) async fn create_chat(State(state): State<AppState>, input: CommandJson<chats::CreateChatRequest, CreateChat>) -> Response {
     let input = input.value;
-    match chats::create_chat(state, input).await { Ok(view) => (StatusCode::ACCEPTED, Json(view)).into_response(), Err(error) => HttpError(error).into_response() }
+    match chats::create_chat(state, input).await { Ok(accepted) => (StatusCode::ACCEPTED, Json(accepted.view)).into_response(), Err(error) => HttpError(error.0).into_response() }
 }
 pub(crate) async fn get_chat_creation(State(state): State<AppState>, Path(id): Path<String>, request: Request) -> Response {
     if request.uri().query().is_some_and(|query| !query.is_empty()) {
