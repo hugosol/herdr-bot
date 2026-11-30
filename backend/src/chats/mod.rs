@@ -191,6 +191,33 @@ impl AcceptedChatCreation {
 }
 
 pub async fn create_chat(state: AppState, input: CreateChatRequest) -> Result<AcceptedChatCreation, ChatPreparationError> {
+    prepare_creation(state, input, CreationSource::Manual).await
+}
+
+pub(crate) async fn create_bot_chat(
+    state: AppState,
+    task_id: String,
+    zone: String,
+    input: String,
+    file_inputs: Vec<crate::scheduler::maps::ResolvedFile>,
+) -> Result<AcceptedChatCreation, ChatPreparationError> {
+    prepare_creation(state, CreateChatRequest {
+        zone, task_id, chat_id: new_chat_id(), workspace_target: WorkspaceTarget::default(),
+        input: Some(input), retro: None, agent: None, suite: None, model: None,
+        thinking: None, skill: None, prompt: None, chat_name_rule: None, expected_name: None,
+    }, CreationSource::Bot(file_inputs)).await
+}
+
+enum CreationSource {
+    Manual,
+    Bot(Vec<crate::scheduler::maps::ResolvedFile>),
+}
+
+async fn prepare_creation(
+    state: AppState,
+    input: CreateChatRequest,
+    source: CreationSource,
+) -> Result<AcceptedChatCreation, ChatPreparationError> {
     if !is_valid_chat_id(&input.chat_id) {
         return Err(Error::Invalid(
             "chat-id-invalid",
@@ -202,6 +229,13 @@ pub async fn create_chat(state: AppState, input: CreateChatRequest) -> Result<Ac
         Ok(task) => task,
         Err(error) => {
             return Err(Error::Task(error, " 未创建 Herdr Tab、未启动 agent、未提交输入。").into());
+        }
+    };
+    let file_inputs = match source {
+        CreationSource::Manual => Vec::new(),
+        CreationSource::Bot(files) if task.task_type == tasks::TaskType::Normal => files,
+        CreationSource::Bot(_) => {
+            return Err(Error::Invalid("bot-task-role", "Task 型 Bot 必须使用普通 Task。".into()).into());
         }
     };
     let workspace_name = match input.workspace_target.name(&zone, state.herdr.workspace_name()) {
@@ -278,6 +312,7 @@ pub async fn create_chat(state: AppState, input: CreateChatRequest) -> Result<Ac
         zone_id: input.zone.trim().to_owned(),
         workspace_target: Some(input.workspace_target),
         input: input.input,
+        file_inputs,
         retro_input,
         retro: input.retro,
     };
@@ -608,6 +643,7 @@ pub(crate) struct CreationSelection {
     pub(crate) zone_id: String,
     pub(crate) workspace_target: Option<WorkspaceTarget>,
     pub(crate) input: Option<String>,
+    pub(crate) file_inputs: Vec<crate::scheduler::maps::ResolvedFile>,
     pub(crate) retro_input: Option<String>,
     pub(crate) retro: Option<history::RecordSelector>,
 }
@@ -685,7 +721,7 @@ pub(crate) async fn run_creation(
             }
         }
     };
-    let CreationSelection { zone_id, workspace_target, input, retro_input, retro } = selection;
+    let CreationSelection { zone_id, workspace_target, input, file_inputs, retro_input, retro } = selection;
     let launch_selection = LaunchSelection {
         zone_id: Some(&zone_id), workspace_name: workspace.label, workspace_target,
         chat_name_rule: Some(&task.chat_name), input, retro,
@@ -758,7 +794,7 @@ pub(crate) async fn run_creation(
         let message = if chief.is_some() {
             prompts.chief(&task.trigger.prompt, skill, input)
         } else {
-            prompts.task(&task.trigger.prompt, skill, input)
+            prompts.task(&task.trigger.prompt, skill, input, &file_inputs)
         };
         composed = match message {
             Ok(text) => text,

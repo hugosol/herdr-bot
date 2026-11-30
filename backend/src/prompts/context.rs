@@ -59,7 +59,7 @@ fn write_manager(text: &mut String, context: &ManagerContext<'_>) {
     write!(text, "\n中间资料位置: {}", context.files.materials.display()).unwrap();
 }
 
-fn write_named_files(text: &mut String, files: &[ResolvedFile]) {
+pub(super) fn write_named_files(text: &mut String, files: &[ResolvedFile]) {
     text.push_str("[Named file inputs]\n");
     for file in files {
         writeln!(text, "{}: {}", file.id, file.path).unwrap();

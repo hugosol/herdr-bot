@@ -129,19 +129,23 @@ pub(crate) enum DelegationTarget {
 }
 
 pub(crate) fn delegation_bot(directory: &Path, id: &str) -> Result<(serde_json::Value, DelegationTarget), DirectoryError> {
+    let bot = resolve_bot(directory, id)?;
+    let target = match (&bot.task_id, &bot.map_file) {
+        (Some(id), None) if !id.trim().is_empty() => DelegationTarget::Task(id.clone()),
+        (None, Some(file)) if !file.trim().is_empty() => DelegationTarget::Map(file.clone()),
+        _ => return Err(edit_error("bot-target-required", "Bot 必须具有明确的 Task 或 Map 目标。")),
+    };
+    Ok((serde_json::to_value(bot).expect("Bot serialization"), target))
+}
+
+pub(crate) fn resolve_bot(directory: &Path, id: &str) -> Result<Bot, DirectoryError> {
     with_definitions(&[directory.to_owned()], "bot-directory-read-failed", |access| {
         let catalog = read_bots(access, directory)?;
-        if let Some(problem) = catalog.problems.iter().find(|problem| problem.bot_id.as_deref() == Some(id) || problem.bot_id.is_none()) {
-            return Err(edit_error("bot-invalid", problem.message.clone()));
+        if let Some(problem) = catalog.problems.into_iter().find(|problem| problem.bot_id.as_deref() == Some(id) || problem.bot_id.is_none()) {
+            return Err(edit_error("bot-invalid", problem.message));
         }
-        let bot = catalog.bots.into_iter().find(|bot| bot.id == id)
-            .ok_or_else(|| edit_error("bot-not-found", "目标 Bot 不存在。"))?;
-        let target = match (&bot.task_id, &bot.map_file) {
-            (Some(id), None) if !id.trim().is_empty() => DelegationTarget::Task(id.clone()),
-            (None, Some(file)) if !file.trim().is_empty() => DelegationTarget::Map(file.clone()),
-            _ => return Err(edit_error("bot-target-required", "Bot 必须具有明确的 Task 或 Map 目标。")),
-        };
-        Ok((serde_json::to_value(bot).expect("Bot serialization"), target))
+        catalog.bots.into_iter().find(|bot| bot.id == id)
+            .ok_or_else(|| edit_error("bot-not-found", "目标 Bot 不存在。"))
     })
 }
 pub(crate) async fn list_bots(state: crate::AppState) -> Result<BotCatalog, DirectoryError> {

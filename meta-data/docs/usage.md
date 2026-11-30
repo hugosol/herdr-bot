@@ -32,6 +32,33 @@ run_directory = '.data/workflow-runs'
 
 Run、Chat 历史和 zone 登记是本机运行数据，默认在 `.data`。Map 保存[稳定 zone ID 与直接文件引用](../../docs#跨-server-使用-zone-与定义)，由执行 server 的本机登记解析。程序根、zone 绑定和提示词词典各自独立；共享定义不意味着同步文件或迁移历史。
 
+## 后端启动 Trigger
+
+在服务 TOML 同目录的 `meta-data/triggers.json` 手工维护 JSON 数组。缺少文件等同于没有规则；修改后重启生效。规则只是自动调用既有 Bot，不改变 Task 的发起配置。示例：
+
+```json
+[
+  {
+    "id": "startup-review",
+    "enabled": true,
+    "condition": { "type": "startup" },
+    "action": {
+      "type": "call_bot",
+      "bot_id": "review-worker",
+      "zone_id": "review-worktree",
+      "input": "根据 brief 完成启动检查。",
+      "file_inputs": [{ "id": "brief", "zone_id": "review-worktree", "path": "docs/brief.md" }]
+    },
+    "fallbacks": []
+  }
+]
+```
+
+- `id` 必须唯一，只用 ASCII 字母、数字、`.`、`_` 或 `-`。`enabled: false` 不执行。非法规则不执行；查看后端标准错误中的对应规则诊断。当前只接受空 `fallbacks` 数组；非空会拒绝整条规则。
+- 每次成功初始化后，已启用的启动规则调用一次；不需要连接浏览器，打开／刷新页面不调用，也不因执行失败而重新触发。`bot_id` 是既有 Bot 的 ID；启动独立 Chat 的 Bot 必须绑定普通 Task，不能用 Task ID、Map 或脚本路径代替。
+- 明确填写 `zone_id`、`input` 和 `file_inputs`（无文件时填 `[]`）。`zone_id` 必须已在当前服务登记，不使用 Task 默认 zone。每项文件输入使用动作内唯一的 ID（字符规则同规则 ID），按其已登记的 zone 和相对路径检验后，将文件地址附在初始指示中；不会读取文件内容拼入正文。`input` 原文与 Task 的固定指示和初始 Skill 一并按既有方式提交。
+- 规则文件只保存定义，执行诊断另记在后端日志。诊断中的 `creation` 可通过既有 `/api/chats/{id}` 查看发起事实；`Started` 表示 agent 已启动，不代表输入已送达或业务完成。`Unknown` 不能当作未启动。
+
 ## Trigger 定时规则
 
 一次性规则只安排未来的绝对时刻；启动时已经过期的一次性规则不再执行。cron 使用 [Croner](https://github.com/Hexagon/croner-rust) 的五字段语法，字段按「分钟 小时 日 月 星期」排列，分钟精度，不接受秒字段、年字段或 `@daily` 等简写。可使用 `*`、逗号列表、连字符范围和 `/` 步长；月份与星期接受英文三字母缩写。星期日可写成 `0` 或 `7`；同时限制日期与星期时，默认任一匹配即可（Croner 的其他五字段扩展见其文档）。
