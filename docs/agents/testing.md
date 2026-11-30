@@ -186,6 +186,15 @@ toolkit_baseline = 'C:/absolute/original-toolkit-checkout'
 
 自动控制检查：`cargo test --manifest-path backend/Cargo.toml --test trigger chat_message::`。受控记录不代替 H3／H4 的安装宿主与原生消息证据。
 
+### Chat Trigger 有序降级的原生验收（H5／H6）
+
+沿用 [H1](#启动-trigger-发起独立-task-chath1) 的真实后端、独占宿主、版本记录、原生 agent 目录和数值回环 mechanical provider。每格配置独立的主／备用普通 Task、Bot、zone 和命名文件；`input` 分别用唯一标记 `H5|H6-<格>-PRIMARY` 与 `H5|H6-<格>-BACKUP`（`H5|H6` 选当前项），保留原文和文件字节。按[使用说明](../../meta-data/docs/usage.md#trigger-有序降级)把备用动作配置为 `chat/AgentStartRejected` 的第一项。每种故障用新的自有实例，不修改现有用户环境、认证或会话。真实后端从定义自主运行，不从测试接口触发。
+
+- **H5 正向（TUI × OMP、TUI × Pi）**：使用透明 CLI 记录器转发真实 `tab create`，拿到本次 Tab／Pane 后，只在首次指定 Pane 的 `agent start` 转发前设门闩。在等待期间用 `herdr pane run <Pane> '<无害的长时间前台程序命令>'`（例如本格 Node 运行一个定时退出进程）占用该 Pane；在产品启动调用时限内，用 `herdr pane process-info --pane <Pane>` 和 `herdr api snapshot` 确认实际前台进程、Pane 所属终端及目标未准备好接收启动命令，再放行**原样** `agent start`。必须从安装的 Herdr 获得实际结构化 `agent_pane_busy`；记录器不能自行构造错误。以该次宿主拒绝发生在向前台提交启动命令之前、原 Tab／Pane 持续存在、独立进程观察和对照原生 `session_start` 无主 agent 的组合取证，不能用一张事后无进程截图证明未启动。备用 Pane 不设门闩：预期总计两次 Trigger 动作、两次 Tab 创建和两个产品 `agent start` CLI 调用，主 Pane 无主 agent 或初始输入；备用 Pane 有一个真实 agent／接入，以及一次带备用文件绑定的原生初始输入。原 Tab 不被回滚。没有实际拒绝或不能排除主 agent 曾启动时，此格不通过。App/core 将创建与启动合并在 `tab.new`，未确认 spawn 的回执不是本白名单错误；在 App × OMP、App × Pi 分别保留失去观察的负对照，不把未知当成 H5 正向通过。
+- **H6（TUI／App × OMP／Pi）**：四个变体分别执行。先用实际 `session_start`、PID、cwd、会话文件及 Pane／Terminal 归属证明主 agent 已启动；App 另核对 `herdr-app ls` 和 `hc get <终端地址> --json` 的 Space、终端和 core，不能仅凭 `tab.new` 回执。用仅转发本格真实 connect-bot 上报的门闩分别阻断 `launch_ready`（允许先登记）和登记（保留实际 ready 报告）；让真实 agent 正常退出或等待原有超时以观察对应失败，不伪造上报、不代写接入。初始输入故障单独一轮：对真实本格终端的首次提交透明转发，留原响应并只在返回产品前丢失回执，须从实际原生 user 消息证明已提交一次、公开发起状态仍为投递未确认。后续业务故障再单独一轮：初始指示正常提交，令本机 mechanical provider 对本轮真实业务请求返回明确错误，取原生请求、错误和历史；发起成功不表示该业务成功。四轮分别核对公开发起阶段、保留的启动／输入事实和后端诊断，每轮只有一个 Trigger 动作、一次主 Tab 创建、一次主启动，备用 Tab／启动／输入均为零。若另外使用明确可识别的阻塞测试重试，按原策略独立计每次提交，不把它们计为 Trigger 动作。
+
+记录器仅代理本次已知宿主入口并记录阶段、目标与回执；不得复制接入 token。保留前后布局、原生进程与历史、转发／拒绝及下次调用时间、公开 `/api/chats/{id}` 和各自的输入／调用次数，最终仅清理本格的所属进程。自动证据使用 `cargo test --manifest-path backend/Cargo.toml --test trigger startup::` 及 `--test trigger chat_message::`；受控记录不认证上述安装宿主格。
+
 ### Task 发起与初始输入（S1）
 
 用独占绝对 `CARGO_TARGET_DIR` 运行 `cargo test --manifest-path backend/Cargo.toml --test chat_creation`。受控 TUI、App/core 的记录检查所选容器、固定扩展与 Suite、终端收到的原始输入，以及当前启动与目标的匹配；原生上报通过生产 `/api/sessions/events`，关机状态使用记录安全的替身，不调用系统关机。页面定向检查为 `npm --prefix frontend run test:browser:build -- chatCreation.spec.ts --workers=1`；受控上报独立于页面，浏览器只观察创建 HTTP 进度。以上不认证真实安装宿主、framework 或模型行为。

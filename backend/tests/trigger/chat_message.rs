@@ -481,12 +481,20 @@ async fn native_target_query_failure_is_not_chief_absence() {
     assert_eq!(fixture.submitted(), submissions_before);
 }
 
-// S1/P29: the host has accepted the full input but loses the acknowledgement.
-// The attempted submission must remain uncertain, with no second write.
+// S1/P24/P29: the host has accepted the full input but loses the acknowledgement.
+// A second action is configured against a definite error; it must not send,
+// and restarting with the expired definition must not replay either message.
 #[tokio::test]
 async fn ambiguous_send_does_not_reclassify_or_replay_the_message() {
     let fixture = Fixture::new();
-    schedule(&fixture, once_after(3), json!({"type":"current_chief"}));
+    let target = json!({"type":"current_chief"});
+    let mut deliver = rule("deliver", once_after(3), target.clone(), MESSAGE);
+    deliver["fallbacks"] = json!([{"on":{"domain":"chat","error":"ChiefAbsent"},
+        "action":{"type":"send_message","target":target,"input":"MUST NOT SEND A BACKUP"}}]);
+    fixture.definitions(json!([
+        rule("load-witness", json!({"type":"startup"}), json!({"type":"current_chief"}), "startup witness"),
+        deliver
+    ]));
     let backend = fixture.start().await;
     action_outcome(&fixture, "load-witness", "chief-absent").await;
     let chief = task(&fixture, &backend, "chief").await;
@@ -498,8 +506,21 @@ async fn ambiguous_send_does_not_reclassify_or_replay_the_message() {
     let submissions_before = fixture.submitted().len();
     action_outcome(&fixture, "deliver", "message-send-uncertain").await;
     assert_eq!(current(&backend).await, claim);
+    let prompt_count = || fixture.host.calls()[before..].iter().filter(|call| call["kind"] == "agent_prompt").count();
+    let window = std::time::Duration::from_millis(300);
+    assert!(!crate::common::wait_until(window, || prompt_count() > 1).await);
     assert_eq!(fixture.submitted()[submissions_before..], [json!({"target":target,"text":MESSAGE})]);
-    assert_eq!(fixture.host.calls()[before..].iter().filter(|call| call["kind"] == "agent_prompt").count(), 1);
+    assert_eq!(prompt_count(), 1);
+    drop(backend);
+
+    let backend = fixture.start().await;
+    action_outcome(&fixture, "load-witness", "chief-absent").await;
+    assert!(current(&backend).await.is_null());
+    assert!(!crate::common::wait_until(window, || {
+        fs::read_to_string(fixture.path().join("backend.stderr")).unwrap().contains("rule=deliver ")
+    }).await, "the expired invocation cannot resume on restart");
+    assert_eq!(fixture.submitted()[submissions_before..], [json!({"target":target,"text":MESSAGE})]);
+    assert_eq!(prompt_count(), 1);
 }
 
 

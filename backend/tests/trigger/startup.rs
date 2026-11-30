@@ -4,6 +4,8 @@ use std::{fs, net::SocketAddr, path::Path, process::{Child, Command, Stdio}, tim
 
 #[path = "scheduled.rs"]
 mod scheduled;
+#[path = "fallback_boundaries.rs"]
+mod fallback_boundaries;
 
 const FIRST: &str = "  首次 input\r\n\tkeep blanks  ";
 const NEXT: &str = "  新定义\n第二行  ";
@@ -271,8 +273,45 @@ async fn startup_rejects_partial_rules_and_unsafe_bindings_without_host_effects(
     let (task, _) = fixture.configure_bots(json!({})).await;
     let positive = rule("valid-control", true, "worker", "selected", "ONLY THIS INPUT");
     let invalid = |id| rule(id, true, "worker", "disabled", "MUST NOT SEND");
-    let mut fallback = invalid("fallback-configured");
-    fallback["fallbacks"] = json!([{"on":{"domain":"chat","error":"AgentStartRejected"},"action":positive["action"]}]);
+    // The last item must still be parsed even though the valid initial action
+    // would succeed. A bad rule's initial action would create a real fixture Tab.
+    let first_fallback = json!({"on":{"domain":"chat","error":"ChiefAbsent"},"action":positive["action"]});
+    let mut invalid_fallbacks = Vec::new();
+    let mut rejected = Vec::new();
+    for (id, domain, error) in [
+        ("unknown-name", "chat", "CheifAbsent"),
+        ("case-mismatch", "chat", "chiefabsent"),
+        ("unknown-outcome", "chat", "Unknown"),
+        ("wildcard", "chat", "*"),
+        ("timeout", "chat", "Timeout"),
+        ("internal", "chat", "Unclassified"),
+        ("offline", "chat", "ChiefOffline"),
+        ("unpublished-send", "chat", "SendRejected"),
+        ("http-status", "chat", "404"),
+        ("exit-status", "chat", "1"),
+        ("display-code", "chat", "chief-absent"),
+        ("unknown-domain", "other", "ChiefAbsent"),
+    ] {
+        let mut rule = invalid(id);
+        rule["fallbacks"] = json!([first_fallback,
+            {"on":{"domain":domain,"error":error},"action":positive["action"]}]);
+        invalid_fallbacks.push(rule);
+        rejected.push((id, if domain == "chat" { "fallback-error-not-allowed" } else { "fallback-domain-not-allowed" }));
+    }
+    let mut invalid_action = invalid("fallback-action-invalid");
+    let mut action = positive["action"].clone();
+    action.as_object_mut().unwrap().remove("input");
+    invalid_action["fallbacks"] = json!([first_fallback,
+        {"on":{"domain":"chat","error":"ChiefAbsent"},"action":action}]);
+    invalid_fallbacks.push(invalid_action);
+    rejected.push(("fallback-action-invalid", "definition-invalid"));
+    let mut invalid_file = invalid("fallback-file-invalid");
+    let mut action = positive["action"].clone();
+    action["file_inputs"] = json!([{"id":"brief","zone_id":"disabled","path":"../selected/brief.txt"}]);
+    invalid_file["fallbacks"] = json!([first_fallback,
+        {"on":{"domain":"chat","error":"ChiefAbsent"},"action":action}]);
+    invalid_fallbacks.push(invalid_file);
+    rejected.push(("fallback-file-invalid", "definition-invalid"));
     let mut no_zone = invalid("no-zone");
     no_zone["action"].as_object_mut().unwrap().remove("zone_id");
     let unknown_zone = rule("unknown-zone", true, "worker", "not-registered", "MUST NOT SEND");
@@ -291,23 +330,23 @@ async fn startup_rejects_partial_rules_and_unsafe_bindings_without_host_effects(
         action.insert(field.into(), target);
         bypasses.push(direct);
     }
-    let mut rules = vec![positive, fallback, no_zone, unknown_zone, outside, invalid("duplicate"), invalid("duplicate")];
+    let mut rules = vec![positive, no_zone, unknown_zone, outside, invalid("duplicate"), invalid("duplicate")];
     rules.extend(bypasses);
+    rules.extend(invalid_fallbacks);
     fixture.definitions(json!(rules));
     let backend = fixture.start().await;
     let log = || fs::read_to_string(fixture.path().join("backend.stderr")).unwrap();
-    assert!(wait_until(DEADLINE, || log().contains("outcome=chat-launch-confirmed") && log().contains("rule=outside-file condition=startup action=1")).await, "{}", log());
+    assert!(wait_until(DEADLINE, || log().contains("outcome=chat-launch-confirmed") && log().contains("rule=unknown-zone condition=startup action=1")).await, "{}", log());
     let diagnostics = log();
-    for (id, detail) in [
-        ("fallback-configured", "fallbacks-not-supported"),
+    for (id, detail) in rejected.into_iter().chain([
         ("no-zone", "definition-invalid"),
         ("direct-task", "definition-invalid"),
         ("direct-map", "definition-invalid"),
         ("direct-script", "definition-invalid"),
         ("duplicate", "duplicate-identity"),
         ("unknown-zone", "launch_effect=NotStarted"),
-        ("outside-file", "launch_effect=NotStarted"),
-    ] {
+        ("outside-file", "definition-invalid"),
+    ]) {
         assert!(diagnostics.lines().any(|line| line.contains(&format!("rule={id} ")) && line.contains(detail)), "{diagnostics}");
     }
     let history = ok(get_over_tcp(backend.addr, "/api/chats/history").await);
@@ -320,6 +359,100 @@ async fn startup_rejects_partial_rules_and_unsafe_bindings_without_host_effects(
     for kind in ["tab_create", "agent_start", "agent_prompt"] {
         assert_eq!(calls.iter().filter(|call| call["kind"] == kind).count(), 1, "unexpected host effect {kind}");
     }
+}
+
+// S1 (P20/P22/P23): without a chief claim, sending cannot submit. Only the
+// next configured action may run; success must not reuse the initial error.
+#[tokio::test]
+async fn fallback_for_absent_chief_launches_once_with_its_own_message() {
+    let fixture = Fixture::new();
+    fixture.configure_bots(json!({})).await;
+    fixture.definitions(json!([{
+        "id":"missing-chief", "enabled":true, "condition":{"type":"startup"},
+        "action":{"type":"send_message","target":{"type":"current_chief"},"input":"MUST NOT SEND"},
+        "fallbacks":[
+            {"on":{"domain":"chat","error":"ChiefAbsent"},"action":rule("", true, "worker", "selected", FIRST)["action"]},
+            {"on":{"domain":"chat","error":"ChiefAbsent"},"action":rule("", true, "other-worker", "disabled", "MUST NOT START")["action"]}
+        ]
+    }]));
+    let backend = fixture.start().await;
+    let log = || fs::read_to_string(fixture.path().join("backend.stderr")).unwrap();
+    assert!(wait_until(DEADLINE, || log().contains("outcome=chat-launch-confirmed")).await, "{}", log());
+    assert_eq!(ok(get_over_tcp(backend.addr, "/api/chief").await).get("current"), Some(&Value::Null));
+    assert_eq!(fixture.submitted().iter().map(|row| row["text"].as_str().unwrap()).collect::<Vec<_>>(),
+        ["固定 Task 指示\n\n  首次 input\r\n\tkeep blanks  "]);
+    assert_eq!(fixture.host.tabs().len(), 1);
+    assert_eq!(fixture.host.calls().iter().filter(|call| call["kind"] == "agent_start").count(), 1);
+    assert!(log().contains("action=1 recipient=\"current_chief\" outcome=chief-absent"));
+}
+
+// S1 (P19/P20/P23/P25): a structured refusal after Tab creation allows
+// exactly one next action. That action returns a different error; reusing the
+// first error would stop before the independent Pi launch and file read.
+#[tokio::test]
+async fn fallback_uses_latest_error_after_a_refused_agent_start() {
+    let fixture = Fixture::new();
+    fixture.configure_bots(json!({})).await;
+    let action = |bot, zone, text, file_id, file_name| {
+        let mut action = rule("", true, bot, zone, text)["action"].clone();
+        action["file_inputs"] = json!([{"id":file_id,"zone_id":zone,"path":file_name}]);
+        action
+    };
+    fs::write(fixture.path().join("selected/first.txt"), b"initial file\n").unwrap();
+    let final_file = fixture.path().join("disabled").join("final.txt");
+    fs::write(&final_file, b"only the fallback's file\r\n").unwrap();
+    fixture.definitions(json!([{
+        "id":"latest", "enabled":true, "condition":{"type":"startup"},
+        "action":action("worker", "selected", "MUST NOT SEND FIRST", "first", "first.txt"),
+        "fallbacks":[
+            {"on":{"domain":"chat","error":"AgentStartRejected"},
+                "action":{"type":"send_message","target":{"type":"current_chief"},"input":"MUST NOT SEND SECOND"}},
+            {"on":{"domain":"chat","error":"ChiefAbsent"},
+                "action":action("other-worker", "disabled", "  final ${literal}\r\n\t  ", "final", "final.txt")}
+        ]
+    }]));
+    let gate = fixture.path().join("release-agent-start");
+    let backend = fixture.start_with_behavior(json!({"fail_agent_start":true,
+        "agent_start_gate":{"match":"--kind omp","wait_for_file":gate,"timeout_ms":8000}})).await;
+    let log = || fs::read_to_string(fixture.path().join("backend.stderr")).unwrap();
+    assert!(wait_until(DEADLINE, || fixture.host.calls().iter().any(|call| call["kind"] == "agent_start")
+        || log().contains("definition-rejected")).await);
+    assert_eq!(fixture.host.tabs().len(), 1, "{}", log());
+    fixture.host.set_behavior(json!({"consume_named_files":true}));
+    fs::write(gate, "").unwrap();
+    assert!(wait_until(DEADLINE, || log().contains("outcome=chat-launch-confirmed")).await, "{}", log());
+
+    let tabs = fixture.host.tabs();
+    assert_eq!(tabs.len(), 2);
+    for (tab, zone) in tabs.iter().zip(["selected", "disabled"]) {
+        assert_eq!(tab["cwd"], json!(fixture.path().join(zone)));
+    }
+    let calls = fixture.host.calls();
+    let starts: Vec<_> = calls.iter().filter(|call| call["kind"] == "agent_start").collect();
+    assert_eq!(starts.len(), 2);
+    assert_eq!(starts[0]["pane"], tabs[0]["pane_id"]);
+    assert_eq!(starts[1]["pane"], tabs[1]["pane_id"]);
+    assert_eq!(starts[0]["agent_kind"], "omp");
+    assert_eq!(starts[1]["agent_kind"], "pi");
+    assert!(!calls.iter().any(|call| call["kind"] == "tab_close"));
+    let started = read_json_lines(&fixture.host.path().join("started.jsonl"));
+    assert_eq!(started.len(), 1, "the refused Tab never started an agent");
+    assert_eq!(started[0]["actual_cwd"], json!(fixture.path().join("disabled")));
+    assert_eq!(started[0]["pane_id"], tabs[1]["pane_id"]);
+    let submitted = fixture.submitted();
+    assert_eq!(submitted, [json!({"target":started[0]["name"],"text":format!(
+        "固定 Task 指示\n\n[Named file inputs]\nfinal: {}\n[/Named file inputs]\n\n  final ${{literal}}\r\n\t  ", final_file.display())})]);
+    assert_eq!(read_json_lines(&fixture.host.path().join("consumed.jsonl")),
+        [json!({"target":started[0]["name"],"files":{"final":"only the fallback's file\r\n"}})]);
+
+    let diagnostics = log();
+    let first = diagnostics.lines().find(|line| line.contains("rule=latest condition=startup action=1 ")).unwrap();
+    assert!(first.contains("launch_effect=NotStarted"), "{first}");
+    let creation = first.rsplit_once(" creation=").unwrap().1;
+    let view = ok(get_over_tcp(backend.addr, &format!("/api/chats/{creation}")).await);
+    assert_eq!(view["stage"], "failed");
+    assert_eq!(view["tabId"], tabs[0]["tab_id"]);
+    assert_eq!(ok(get_over_tcp(backend.addr, "/api/chats/history").await)["total"], 1);
 }
 
 // Both failures retain a Tab. A diagnostic inferred from Tab existence or only

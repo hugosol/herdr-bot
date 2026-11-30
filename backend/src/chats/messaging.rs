@@ -34,6 +34,10 @@ pub(crate) enum MessageFallback {
 }
 
 impl MessageFallback {
+    pub(crate) fn parse(name: &str) -> Option<Self> {
+        (name == Self::ChiefAbsent.name()).then_some(Self::ChiefAbsent)
+    }
+
     pub(crate) fn name(self) -> &'static str {
         match self { Self::ChiefAbsent => "ChiefAbsent" }
     }

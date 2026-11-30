@@ -517,11 +517,28 @@ pub fn read_resource(registered_root: &str, relative: &str) -> Result<Vec<u8>, B
 /// Resolve a file address without reading its contents, preserving all browse boundaries.
 pub(crate) fn checked_file(registered_root: &str, relative: &str) -> Result<String, BrowseError> {
     let root = checked_root(registered_root)?;
-    let components = relative_components(relative)?;
-    if components.is_empty() { return Err(BrowseError::NotAFile); }
-    let path = resolve_existing(&root, &components)?;
-    if !fs::metadata(&path).map_err(map_metadata_error)?.is_file() { return Err(BrowseError::NotAFile); }
-    Ok(zones::display_path(&path))
+    RelativeFile::parse(relative)?.checked_in(&root)
+}
+
+/// A syntactically valid file binding, independent of a zone's current on-disk state.
+pub(crate) struct RelativeFile(Vec<String>);
+
+impl RelativeFile {
+    pub(crate) fn parse(relative: &str) -> Result<Self, BrowseError> {
+        let components = relative_components(relative)?;
+        if components.is_empty() { return Err(BrowseError::NotAFile); }
+        Ok(Self(components))
+    }
+
+    pub(crate) fn resolve(&self, registered_root: &str) -> Result<String, BrowseError> {
+        self.checked_in(&checked_root(registered_root)?)
+    }
+
+    fn checked_in(&self, root: &Path) -> Result<String, BrowseError> {
+        let path = resolve_existing(root, &self.0)?;
+        if !fs::metadata(&path).map_err(map_metadata_error)?.is_file() { return Err(BrowseError::NotAFile); }
+        Ok(zones::display_path(&path))
+    }
 }
 
 /// 核对登记根当前仍是原来的真实目录，并且没有被替换成链接或目录联接。
