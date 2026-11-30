@@ -2,6 +2,9 @@ use crate::common::{HerdrFixture, HttpResponse, TempDir, get_over_tcp, post_json
 use serde_json::{Value, json};
 use std::{fs, net::SocketAddr, path::Path, process::{Child, Command, Stdio}, time::Duration};
 
+#[path = "scheduled.rs"]
+mod scheduled;
+
 const FIRST: &str = "  首次 input\r\n\tkeep blanks  ";
 const NEXT: &str = "  新定义\n第二行  ";
 pub(super) const DEADLINE: Duration = Duration::from_secs(8);
