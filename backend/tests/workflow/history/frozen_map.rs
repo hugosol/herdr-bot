@@ -40,8 +40,11 @@ async fn edited_source_map_cannot_change_prepare_dispatch_retry_or_finish() {
     fs::write(&source, &old_bytes).unwrap();
     let started = start_unprepared(&s, "frozen-original").await;
     let id = started["id"].as_str().unwrap();
-    let frozen = s.config.scheduler.run_directory.join(id).join("map.json");
-    fs::write(&source, format!("{new:#}\n")).unwrap();
+    let root = s.config.scheduler.run_directory.join(id);
+    let frozen = root.join("map.frozen.json");
+    let edited = format!("{new:#}\n");
+    fs::write(&source, &edited).unwrap();
+    fs::write(root.join("map.json"), &edited).unwrap();
 
     let brief = s.data.path().join("brief.txt");
     fs::write(&brief, "independent named input").unwrap();
@@ -99,7 +102,7 @@ async fn edited_source_map_cannot_change_prepare_dispatch_retry_or_finish() {
     assert_eq!(ready["ready"], json!(["C"]));
     assert_eq!(ready["snapshot"]["mapInput"]["files"], json!([{"id":"new-brief","path":brief}]));
     assert!(ready["snapshot"]["nodes"].get("B").is_none());
-    let replacement_copy = s.config.scheduler.run_directory.join(replacement["id"].as_str().unwrap()).join("map.json");
+    let replacement_copy = s.config.scheduler.run_directory.join(replacement["id"].as_str().unwrap()).join("map.frozen.json");
     assert_eq!(serde_json::from_slice::<Value>(&fs::read(replacement_copy).unwrap()).unwrap(), new);
     for (node, session) in [("C", "frozen-new-c"), ("A", "frozen-new-a")] {
         native(&s, session);
@@ -127,7 +130,7 @@ async fn missing_or_damaged_frozen_map_fails_without_using_valid_source() {
     let started = s.start("frozen-corruption").await;
     let id = started["id"].as_str().unwrap();
     let root = s.config.scheduler.run_directory.join(id);
-    let map = root.join("map.json");
+    let map = root.join("map.frozen.json");
     let files = ["run.json", "history.jsonl", "messages.jsonl"];
     let before = files.map(|file| fs::read(root.join(file)).unwrap());
     let calls = s.herdr.calls();
@@ -137,7 +140,7 @@ async fn missing_or_damaged_frozen_map_fails_without_using_valid_source() {
         else { fs::remove_file(&map).unwrap(); }
         let response = get_over_tcp(s.server.addr(), &format!("/api/workflow/runs/{id}/map")).await;
         assert_eq!(response.status, 500, "{}", response.body);
-        assert!(response.body.contains("map.json"), "{}", response.body);
+        assert!(response.body.contains("map.frozen.json"), "{}", response.body);
         for (action, body) in [
             ("status", json!({})),
             ("dispatch", json!({"nodes":["A"]})),
@@ -146,7 +149,7 @@ async fn missing_or_damaged_frozen_map_fails_without_using_valid_source() {
             ("finish", json!({})),
         ] {
             let failure = s.agent_body("frozen-corruption", &format!("/api/workflow/manager/{action}"), body, 500).await;
-            assert!(failure["message"].as_str().unwrap().contains("map.json"), "{failure}");
+            assert!(failure["message"].as_str().unwrap().contains("map.frozen.json"), "{failure}");
         }
         assert_eq!(files.map(|file| fs::read(root.join(file)).unwrap()), before);
         assert_eq!(s.herdr.calls(), calls);

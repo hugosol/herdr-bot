@@ -117,24 +117,32 @@ async fn partial_child_not_created_is_distinct_from_registered_without_chat() {
     assert_eq!(failed["results"][0]["failure"]["stage"], "child-preflight");
     assert!(failed["results"][0]["effects"].get("childRunId").is_none());
     assert!(failed["snapshot"]["nodes"]["A"]["execution"].get("childRunId").is_none());
-    assert_eq!(fs::read_dir(&s.config.scheduler.run_directory).unwrap().count(), 1);
+    let listed = get_over_tcp(s.server.addr(), "/api/workflow/runs").await;
+    assert_eq!(listed.status, 200, "{}", listed.body);
+    let listed: Value = serde_json::from_str(&listed.body).unwrap();
+    let rows = listed["runs"].as_array().unwrap();
+    assert_eq!(rows.len(), 2, "the candidate is retained independently of execution registration");
+    let draft = rows.iter().find(|run| run["kind"] == "prepared").unwrap();
+    let preparation = &draft["preparation"];
+    assert_eq!(preparation["mode"], "automatic");
+    assert_eq!(preparation["origin"]["parent"]["runId"], root["id"]);
+    assert_eq!(preparation["origin"]["parent"]["nodeId"], "A");
+    let start = format!("/api/workflow/runs/{}/start", draft["id"].as_str().unwrap());
+    let denied = post_json_over_tcp(s.server.addr(), &start, "{}").await;
+    assert_eq!(denied.status, 409, "{}", denied.body);
     let observed = action(&s, "absent-root", "reconcile_dispatch", json!({"nodeId":"A","finding":"uncertain","reason":"Observe preflight rejection"}), 200).await;
     assert_eq!(observed["snapshot"], failed["snapshot"]);
-    let absent = action(&s, "absent-root", "reconcile_dispatch", json!({"nodeId":"A","finding":"not_created","reason":"Preflight rejected before registration; independent run catalog has only parent"}), 200).await;
+    let absent = action(&s, "absent-root", "reconcile_dispatch", json!({"nodeId":"A","finding":"not_created","reason":"Child candidate failed validation; no child execution was registered"}), 200).await;
     assert_eq!(absent["snapshot"]["nodes"]["A"]["status"], "pending");
     assert!(absent["snapshot"]["nodes"]["A"]["execution"].is_null());
     assert_eq!(disk(&s, root["id"].as_str().unwrap()), absent["snapshot"]);
-    let listed = get_over_tcp(s.server.addr(), "/api/workflow/runs").await;
-    assert_eq!(listed.status, 200, "{}", listed.body);
-    assert_eq!(serde_json::from_str::<Value>(&listed.body).unwrap()["runs"].as_array().unwrap().len(), 1);
+    assert_eq!(child_detail(&s, draft["id"].as_str().unwrap()).await, *draft);
     assert_eq!(s.herdr.calls(), calls);
     assert_eq!(common::read_json_lines(&s.herdr.path().join("started.jsonl")).len(), 1);
     assert_eq!(common::read_json_lines(&s.herdr.path().join("submitted.jsonl")).len(), 1);
 }
 
-// The owned run root denies creating child directories, not replacing files
-// inside the already initialized parent. This produces a real OS failure after
-// durable child registration without a product fault-injection interface.
+// Deny the child copy directory without blocking replacement of parent records.
 struct DenyChildDirectories(std::path::PathBuf);
 impl DenyChildDirectories {
     fn change(path: &std::path::Path, remove: bool) {
@@ -151,34 +159,26 @@ impl Drop for DenyChildDirectories {
     fn drop(&mut self) { Self::change(&self.0, true); }
 }
 
-// P31: initialized records are not a prerequisite for acknowledging a durable
-// child registration. A list based only on readable run.json would lose it;
-// an absent-Chat reconciliation would erase it. Neither may launch a host.
 #[tokio::test]
-async fn partial_child_registration_survives_failed_record_initialization() {
+async fn failed_child_copy_does_not_register_an_execution() {
     let (s, root) = setup("initialize-root").await;
     let calls = s.herdr.calls();
     let denial = DenyChildDirectories::new(&s.config.scheduler.run_directory);
     let failed = s.dispatch("initialize-root", &["A"]).await;
     drop(denial);
-    assert_eq!(failed["results"][0]["failure"]["stage"], "child-initialize");
+    assert_eq!(failed["results"][0]["failure"]["stage"], "child-prepare");
     assert_eq!(failed["results"][0]["effects"]["childRecordsInitialized"], false);
-    let child = failed["snapshot"]["nodes"]["A"]["execution"]["childRunId"].as_str().unwrap();
-    assert_eq!(fs::read(s.config.scheduler.run_directory.join(child).join("run.json")).unwrap_err().kind(), std::io::ErrorKind::NotFound);
+    assert!(failed["snapshot"]["nodes"]["A"]["execution"].get("childRunId").is_none());
     assert_eq!(disk(&s, root["id"].as_str().unwrap()), failed["snapshot"]);
-    let detail = child_detail(&s, child).await;
-    assert!(detail["run"].is_null());
-    assert_eq!(detail["startupError"]["stage"], "child-initialize");
-    assert!(detail["readError"].is_string());
     let response = get_over_tcp(s.server.addr(), "/api/workflow/runs").await;
     assert_eq!(response.status, 200, "{}", response.body);
     let listed: Value = serde_json::from_str(&response.body).unwrap();
-    assert!(listed["runs"].as_array().unwrap().iter().any(|run| run["id"] == child && run["run"].is_null() && run["readError"].is_string()));
-    let observed = action(&s, "initialize-root", "reconcile_dispatch", json!({"nodeId":"A","finding":"uncertain","reason":"Child registration exists but disk initialization failed"}), 200).await;
-    assert_eq!(observed["snapshot"], failed["snapshot"]);
-    let rejected = action(&s, "initialize-root", "reconcile_dispatch", json!({"nodeId":"A","finding":"not_created","reason":"No Chat"}), 409).await;
-    assert_eq!(rejected["code"], "dispatch-child-already-known");
+    assert_eq!(listed["runs"].as_array().unwrap().len(), 1);
     action(&s, "initialize-root", "reconcile_dispatch", json!({"nodeId":"A","finding":"created","reason":"No identity exists"}), 409).await;
+    let observed = action(&s, "initialize-root", "reconcile_dispatch", json!({"nodeId":"A","finding":"uncertain","reason":"Child copy could not be saved"}), 200).await;
+    assert_eq!(observed["snapshot"], failed["snapshot"]);
+    let absent = action(&s, "initialize-root", "reconcile_dispatch", json!({"nodeId":"A","finding":"not_created","reason":"No child was prepared or registered"}), 200).await;
+    assert_eq!(absent["snapshot"]["nodes"]["A"]["status"], "pending");
     assert_eq!(s.herdr.calls(), calls);
 }
 

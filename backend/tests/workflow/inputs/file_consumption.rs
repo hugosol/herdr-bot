@@ -52,7 +52,7 @@ async fn run_inputs_are_local_renamed_and_optional_absence_stays_absent() {
 }
 
 // P11/P15: optional means omission only. A provided missing or exclusively
-// locked address must fail both public start entries before allocating a Run.
+// locked address must fail both public entries before starting execution.
 // Metadata-only validation and swallowing optional errors are plausible faults.
 #[cfg(windows)]
 #[tokio::test]
@@ -71,7 +71,16 @@ async fn root_input_readability_rejects_missing_and_locked_optional_files() {
             let body: Value = serde_json::from_str(&response.body).unwrap();
             assert!(body["issues"].as_array().unwrap().iter().any(|issue| issue["code"] == "run-input-unreadable" && issue["inputId"] == "optional"), "{body}");
             assert!(s.herdr.calls().is_empty());
-            assert!(!s.config.scheduler.run_directory.exists());
+            if entry == "runs" {
+                let id = body["runId"].as_str().unwrap();
+                let saved = get_over_tcp(s.server.addr(), &format!("/api/workflow/runs/{id}")).await;
+                assert_eq!(saved.status, 200, "{}", saved.body);
+                let saved: Value = serde_json::from_str(&saved.body).unwrap();
+                assert_eq!(saved["kind"], "prepared");
+                assert_eq!(saved["preparation"]["launchOptions"]["fileInputs"], json!([{"id":"optional","path":path}]));
+            } else {
+                assert!(body.get("runId").is_none());
+            }
         }
     }
     drop(lock);

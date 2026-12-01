@@ -60,7 +60,7 @@ pub(super) async fn write_github_materials(
     state: &AppState,
     zone: &str,
     id: &str,
-    github: preflight::GitHubExploration,
+    github: &preflight::GitHubExploration,
 ) -> Result<ResolvedFile, String> {
     use preflight::GitHubExploration as GitHub;
     use std::io::{Error, ErrorKind};
@@ -104,47 +104,44 @@ pub(super) async fn manager_interrupted(state: &AppState, id: &str, error: &map_
     state.runs.active.lock().await.insert(id.to_owned(), Some(StartupFailure {
         stage: "internal".into(),
         message: error.message(),
-        effects: Some(Effects { agent_start_outcome: Some(error.effect()), ..Effects::default() }),
+        effects: Some(Effects { records_initialized: true, agent_start_outcome: Some(error.effect()), ..Effects::default() }),
     }));
 }
 
-async fn initialize_records(state: &AppState, run: &Run, map_source: String) -> Result<(), String> {
-    let paths = Runs::paths(state, &run.id);
-    let directory = paths[0].parent().unwrap().to_path_buf();
-    let map_file = Runs::map_path(state, &run.id);
-    let record = serde_json::to_vec_pretty(run).map_err(|e| e.to_string())?;
-    state.runs.files.with_async(&[directory.clone()], move |access| Box::pin(async move {
-        let root = directory.parent().unwrap();
-        for ancestor in root.ancestors() {
-            match access.symlink_metadata(ancestor) {
-                Ok(metadata) if metadata.is_dir() && !crate::zones::browse::is_link_like(&metadata) => {},
-                Ok(_) => return Err(format!("Run 目录不能经过链接或非目录：{}", ancestor.display())),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {},
-                Err(e) => return Err(e.to_string()),
-            }
+pub(super) fn create_run_directory(access: &crate::files::FileAccess, directory: &std::path::Path) -> Result<(), String> {
+    let root = directory.parent().expect("Run storage root");
+    for ancestor in root.ancestors() {
+        match access.symlink_metadata(ancestor) {
+            Ok(metadata) if metadata.is_dir() && !crate::zones::browse::is_link_like(&metadata) => {},
+            Ok(_) => return Err(format!("Run 目录不能经过链接或非目录：{}", ancestor.display())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {},
+            Err(e) => return Err(e.to_string()),
         }
-        access.create_dir_all(root).map_err(|e| e.to_string())?;
-        access.create_dir(&directory).map_err(|e| e.to_string())?;
-        access.create(&map_file, map_source.as_bytes()).map_err(|e| format!("冻结 Map {} 写入失败：{e}", map_file.display()))?;
-        access.create(&paths[0], &record).map_err(|e| e.to_string())?;
-        access.create(&paths[1], b"").map_err(|e| e.to_string())?;
-        access.create(&paths[2], b"").map_err(|e| e.to_string())?;
-        Ok(())
-    })).await.map_err(|e| e.to_string())?
+    }
+    access.create_dir_all(root).map_err(|e| e.to_string())?;
+    access.create_dir(directory).map_err(|e| e.to_string())
 }
 
 pub(super) async fn manager(
     state: &AppState,
-    PreparedRun { mut run, map_source }: PreparedRun,
+    mut run: Run,
     task: crate::tasks::Task,
-    preset: crate::tasks::catalog::ResolvedPreset,
+    mut preset: crate::tasks::catalog::ResolvedPreset,
     delegation: Option<crate::chief_delegation::Launch>,
 ) -> Result<(), map_launch::Error> {
-    let mut effects = Effects::default();
-    let mut stage = "initialize";
+    let mut effects = Effects { records_initialized: true, ..Effects::default() };
+    let mut stage = "environment";
     let result: Result<(), ProtocolError> = async {
-        initialize_records(state, &run, map_source).await?;
-        effects.records_initialized = true;
+        preset.env.suite_args = state.tasks.prepare_environment(&task).map_err(|error| error.message())?;
+        if let Some(github) = run.launch_options.as_ref().and_then(|options| options.github_exploration.as_ref()) {
+            stage = "materials";
+            let binding = write_github_materials(state, &run.zone, &run.id, github).await?;
+            let lock = state.runs.operations.lock().await.entry(run.id.clone()).or_default().clone();
+            let _operation = lock.lock().await;
+            run.name = state.runs.read(state, &run.id).await?.name;
+            run.map_input.files.push(binding);
+            save_run(state, &run).await?;
+        }
         protocol(state, &mut run, &task, &preset, Role::Manager, None, delegation.as_ref(), &mut effects, &mut stage).await
     }.await;
     let effect = effects.agent_start_outcome.unwrap_or(AgentLaunchEffect::NotStarted);
@@ -217,18 +214,25 @@ pub(super) async fn node(state: &AppState, run: &mut Run, id: &str, retry_reason
             return Ok(());
         }
         let task = target.task.as_ref().ok_or("缺少 Chat 执行 Task")?;
-        let suite_args = state.tasks.prepare_environment(task).map_err(|error| error.message())?;
-        let role = if target.map.is_some() { crate::tasks::catalog::ExecutionRole::NestedManager } else if target.end_node { crate::tasks::catalog::ExecutionRole::Standalone } else { crate::tasks::catalog::ExecutionRole::Node };
-        let mut preset = state.tasks.catalog().and_then(|catalog| catalog.resolve_for_role(task, role)).map_err(|e| e.message())?;
-        preset.env.suite_args = suite_args;
-        crate::herdr::native_status::select_host(&state.herdr, &mut preset.env);
-        preset.env.check_entrypoints()?;
-        let mut child = match &target.map {
-            Some(map) => Some(prepare_child(state, &mut candidate, id, map, &target, &mut effects, &mut stage, &mut authorized).await?),
-            None => None,
+        let (mut child, mut preset) = match &target.map {
+            Some(map) => {
+                let (child, preset) = prepare_child(state, &mut candidate, id, map, target, &mut effects, &mut stage, &mut authorized).await?;
+                (Some(child), preset)
+            }
+            None => {
+                let role = if target.end_node { crate::tasks::catalog::ExecutionRole::Standalone } else { crate::tasks::catalog::ExecutionRole::Node };
+                let mut preset = state.tasks.catalog().and_then(|catalog| catalog.resolve_for_role(task, role)).map_err(|e| e.message())?;
+                crate::herdr::native_status::select_host(&state.herdr, &mut preset.env);
+                preset.env.check_entrypoints()?;
+                (None, preset)
+            }
         };
-        let result = protocol(state, &mut candidate, task, &preset,
-            Role::Node { id, target: &target, committed: run, authorized: &mut authorized }, child.as_mut(), None, &mut effects, &mut stage).await.map_err(ProtocolError::into_commit);
+        stage = "environment";
+        let result = async {
+            preset.env.suite_args = state.tasks.prepare_environment(task).map_err(|error| error.message())?;
+            protocol(state, &mut candidate, task, &preset,
+                Role::Node { id, target, committed: run, authorized: &mut authorized }, child.as_mut(), None, &mut effects, &mut stage).await.map_err(ProtocolError::into_commit)
+        }.await;
         if let (Some(child), Err(CommitError::Failed(message))) = (child, &result) {
             state.runs.active.lock().await.insert(child.id, Some(StartupFailure { stage: stage.into(), message: message.clone(), effects: Some(effects.clone()) }));
         }
@@ -293,39 +297,47 @@ fn child_run_input(parent_input: &str, node_input: &str) -> String {
     }
 }
 
-async fn prepare_child(state: &AppState, parent: &mut Run, node_id: &str, map: &str, target: &crate::scheduler::DispatchTarget<'_>, effects: &mut Effects, stage: &mut &'static str, authorized: &mut bool) -> Result<Run, CommitError> {
-    *stage = "child-preflight";
-    let zone_id = target.zone_id.clone();
+async fn prepare_child(state: &AppState, parent: &mut Run, node_id: &str, map: &str, target: &crate::scheduler::DispatchTarget<'_>, effects: &mut Effects, stage: &mut &'static str, authorized: &mut bool) -> Result<(Run, crate::tasks::catalog::ResolvedPreset), CommitError> {
+    *stage = "child-prepare";
+    let task = target.task.as_ref().ok_or("子 Run 缺少 manager Task")?;
     let execution = parent.nodes[node_id].execution.as_ref().ok_or("缺少父 execution")?;
-    let input = crate::runs::preflight::RunPreflightRequest {
-        manager_task_id: target.task.as_ref().ok_or("子 Run 缺少 manager Task")?.id.clone(),
-        zone: zone_id.clone(),
+    let input = preflight::RunPreflightRequest {
+        manager_task_id: task.id.clone(), zone: target.zone_id.clone(),
         user_input: child_run_input(&parent.map_input.run_input, target.input),
-        file_inputs: execution.inputs.clone().ok_or("缺少父执行输入")?,
-        github_exploration: None,
+        file_inputs: execution.inputs.clone().ok_or("缺少父执行输入")?, github_exploration: None,
     };
-    let checked = crate::runs::preflight::check_run_preflight(state, map, &input).await.map_err(|failure| failure.message())?;
-    // Legacy trees retain their original naming behavior; do not invent ancestry.
-    let naming = parent.naming.as_ref().map(|parent_naming| {
-        let mut naming = checked.naming;
+    let origin = prelaunch::Origin::Child { parent: ParentExecution {
+        run_id: parent.id.clone(), node_id: node_id.to_owned(), execution_id: execution.id.clone(),
+    }};
+    let membership = authorize_manager(state, parent).await?;
+    let preparation = prelaunch::prepare(state, map.to_owned(), input, crate::chats::new_creation_id(), origin).await.map_err(|error| match error {
+        RunError::Preflight(failure) => failure.message(),
+        RunError::Failed(value) => value["message"].as_str().unwrap_or_default().to_owned(),
+        _ => unreachable!("only Map reading or preparation persistence can fail here"),
+    })?;
+    drop(membership);
+    *stage = "child-preflight";
+    let lock = state.runs.operations.lock().await.entry(preparation.id.clone()).or_default().clone();
+    let _operation = lock.lock().await;
+    let (checked, checked_task, preset) = prelaunch::check_current(state, &preparation, None).await.map_err(|failure| failure.message())?;
+    crate::scheduler::maps::check_child_interface(&checked.map, map, target.input_rule, target.output_rule).map_err(|error| error.message)?;
+    if checked_task != *task { return Err("子 Run 的管理者 Task 已变化；未启动本次执行。".into()); }
+    let (mut child, source) = preparation.into_execution(checked);
+    if let Some(parent_naming) = &parent.naming {
+        let naming = child.naming.as_mut().expect("validated Map naming");
         let mut path = parent_naming.map_path.clone();
         path.append(&mut naming.map_path);
         naming.map_path = path;
-        naming
-    });
-    let child = Run {
-        id: crate::chats::new_creation_id(), name: naming.as_ref().map(RunNaming::manager_title), naming, map: map.to_owned(),
-        created_at: SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64,
-        manager_task_id: target.task.as_ref().ok_or("子 Run 缺少 manager Task")?.id.clone(),
-        parent: Some(ParentExecution { run_id: parent.id.clone(), node_id: node_id.to_owned(), execution_id: execution.id.clone() }),
-        manager_zone_id: Some(zone_id.clone()), zone: target.zone.clone(),
-        zone_bindings: { let mut bindings = checked.zone_bindings; bindings.insert(zone_id, target.zone.clone()); bindings },
-        workspace_name: parent.workspace_name.clone(),
-        map_input: MapInput { run_input: input.user_input, files: input.file_inputs },
-        map_output: MapOutput::default(),
-        inputs_ready: false, manager: None, status: "running".into(), finished: None,
-        nodes: checked.map.nodes.into_keys().map(|id| (id, NodeState { status: "pending".into(), execution: None, failure: None, completion: None, auto_close_failure: None, previous_executions: Vec::new() })).collect(),
-    };
+        child.name = Some(naming.manager_title());
+    } else {
+        // Legacy trees retain original naming without invented ancestry.
+        child.name = None;
+        child.naming = None;
+    }
+    child.workspace_name.clone_from(&parent.workspace_name);
+    child.zone.clone_from(&target.zone);
+    child.zone_bindings.insert(target.zone_id.clone(), target.zone.clone());
+
     *stage = "child-register";
     let membership = authorize_manager(state, parent).await?;
     *authorized = true;
@@ -333,14 +345,11 @@ async fn prepare_child(state: &AppState, parent: &mut Run, node_id: &str, map: &
     save_run(state, parent).await?;
     drop(membership);
     effects.child_run_id = Some(child.id.clone());
-    state.runs.active.lock().await.insert(child.id.clone(), None);
     *stage = "child-initialize";
-    if let Err(message) = initialize_records(state, &child, checked.map_source).await {
-        state.runs.active.lock().await.insert(child.id, Some(StartupFailure { stage: (*stage).into(), message: message.clone(), effects: Some(effects.clone()) }));
-        return Err(message.into());
-    }
+    prelaunch::freeze(state, &child, source).await?;
+    state.runs.active.lock().await.insert(child.id.clone(), None);
     effects.child_records_initialized = true;
-    Ok(child)
+    Ok((child, preset))
 }
 
 // These are the two Run startup roles, not extension points. Node callers hold

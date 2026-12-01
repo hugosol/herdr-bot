@@ -712,6 +712,211 @@ fn run_reply(response: common::HttpResponse, status: u16) -> Value {
     serde_json::from_str(&response.body).unwrap()
 }
 
+#[tokio::test]
+async fn prepared_run_preserves_raw_map_and_incomplete_options_across_restart() {
+    let (_data, herdr, config, server, _, _) = fixture().await;
+    let raw = b"{ malformed map\n";
+    fs::write(config.scheduler.map_directory.join("work.json"), raw).unwrap();
+    let prepared = run_reply(post_json_over_tcp(server.addr(), "/api/scheduler/maps/work.json/prepare",
+        r#"{"userInput":"  exact requirement  "}"#).await, 201);
+    let id = prepared["id"].as_str().unwrap();
+    assert_eq!(prepared["kind"], "prepared");
+    assert_eq!(prepared["managed"], false);
+    assert!(prepared.get("run").is_none());
+    let map = config.scheduler.run_directory.join(id).join("map.json");
+    assert_eq!(Path::new(prepared["preparation"]["mapPath"].as_str().unwrap()), map);
+    assert_eq!(fs::read(map).unwrap(), raw);
+    assert_eq!(prepared["preparation"]["launchOptions"]["userInput"], "  exact requirement  ");
+    assert!(herdr.calls().is_empty());
+
+    drop(server);
+    let server = TestServer::start(&config).await;
+    let list = run_reply(get_over_tcp(server.addr(), "/api/workflow/runs").await, 200);
+    assert_eq!(list["runs"][0], prepared);
+    let detail = format!("/api/workflow/runs/{id}");
+    assert_eq!(run_reply(get_over_tcp(server.addr(), &detail).await, 200), prepared);
+    let preview = run_reply(get_over_tcp(server.addr(), &format!("{detail}/map")).await, 500);
+    assert_eq!(preview["code"], "run-map-read-failed");
+}
+
+#[tokio::test]
+async fn prepared_run_validation_reads_saved_options_and_current_map_without_effects() {
+    let (data, herdr, config, server, zone, ids) = fixture().await;
+    let prepared = run_reply(post_json_over_tcp(server.addr(), "/api/scheduler/maps/work.json/prepare", "{}").await, 201);
+    let detail = format!("/api/workflow/runs/{}", prepared["id"].as_str().unwrap());
+    let validate = format!("{detail}/validate");
+    let options = format!("{detail}/launch-options");
+    let map = Path::new(prepared["preparation"]["mapPath"].as_str().unwrap());
+    let source = fs::read(config.scheduler.map_directory.join("work.json")).unwrap();
+    let rejected = run_reply(post_json_over_tcp(server.addr(), &validate, "{}").await, 400);
+    assert!(rejected["issues"].as_array().unwrap().iter().any(|issue| issue["code"] == "zone-required"));
+
+    let brief = data.path().join("brief.txt");
+    fs::write(&brief, b"independent material").unwrap();
+    let mut edited: Value = serde_json::from_slice(&source).unwrap();
+    edited["map_input_rule"]["files"] = json!([{"id":"brief","required":true}]);
+    let original_node = edited["nodes"].as_object_mut().unwrap().remove("A").unwrap();
+    edited["nodes"]["B"] = original_node.clone();
+    edited["nodes"]["C"] = original_node;
+    edited["nodes"]["C"]["blocked_by"] = json!(["B"]);
+    let edited_bytes = format!("{edited:#}\n");
+    fs::write(map, &edited_bytes).unwrap();
+    let options_body = json!({"managerTaskId":ids[0],"zone":zone,"userInput":"  saved scope\n","fileInputs":[{"id":"brief","path":brief}]});
+    let saved = run_reply(common::request_json_over_tcp(server.addr(), "PUT", &options, Some(&options_body.to_string())).await, 200);
+    assert_eq!(saved["preparation"]["launchOptions"], options_body);
+    let preview = run_reply(get_over_tcp(server.addr(), &format!("{detail}/map")).await, 200);
+    assert_eq!(preview["nodes"]["C"]["blocked_by"], json!(["B"]));
+    assert!(preview["nodes"].get("A").is_none());
+    drop(server);
+    let server = TestServer::start(&config).await;
+    assert_eq!(run_reply(get_over_tcp(server.addr(), &detail).await, 200), saved);
+    assert!(run_reply(post_json_over_tcp(server.addr(), &validate, "{}").await, 200)["workspaceName"].is_string());
+    assert_eq!(fs::read(map).unwrap(), edited_bytes.as_bytes());
+    assert_eq!(fs::read(config.scheduler.map_directory.join("work.json")).unwrap(), source);
+
+    edited["nodes"]["C"]["bot_id"] = json!("missing-bot");
+    fs::write(map, edited.to_string()).unwrap();
+    let rejected = run_reply(post_json_over_tcp(server.addr(), &validate, "{}").await, 400);
+    assert!(rejected["issues"].as_array().unwrap().iter().any(|issue| issue["code"] == "bot-missing" && issue["nodeId"] == "C"));
+    fs::remove_file(map).unwrap();
+    assert_eq!(run_reply(get_over_tcp(server.addr(), &format!("{detail}/map")).await, 500)["code"], "run-map-read-failed");
+    assert_eq!(run_reply(get_over_tcp(server.addr(), &detail).await, 200), saved);
+    assert!(herdr.calls().is_empty());
+}
+
+#[tokio::test]
+async fn formal_start_revalidates_and_freezes_the_same_run_before_host_effects() {
+    let (data, herdr, config, server, zone, ids) = fixture().await;
+    let source = config.scheduler.map_directory.join("work.json");
+    let bot = config.scheduler.bot_directory.join("worker.json");
+    let source_before = fs::read(&source).unwrap();
+    let bot_before = fs::read(&bot).unwrap();
+    let options = json!({"managerTaskId":ids[0],"zone":zone,"userInput":"  frozen scope  ","fileInputs":[]});
+    let prepared = run_reply(post_json_over_tcp(server.addr(), "/api/scheduler/maps/work.json/prepare", &options.to_string()).await, 201);
+    let id = prepared["id"].as_str().unwrap();
+    let map = config.scheduler.run_directory.join(id).join("map.json");
+    let frozen = map.with_file_name("map.frozen.json");
+    let base = format!("/api/workflow/runs/{id}");
+    let start = format!("{base}/start");
+    run_reply(post_json_over_tcp(server.addr(), &format!("{base}/validate"), "{}").await, 200);
+    fs::write(&map, b"malformed after validation").unwrap();
+    assert_eq!(run_reply(post_json_over_tcp(server.addr(), &start, "{}").await, 400)["code"], "run-preflight-rejected");
+    assert_eq!(run_reply(get_over_tcp(server.addr(), &base).await, 200), prepared);
+    assert!(herdr.calls().is_empty());
+    assert!(!frozen.exists());
+
+    let mut edited: Value = serde_json::from_slice(&source_before).unwrap();
+    edited["title"] = json!("Edited launch title");
+    let node = edited["nodes"].as_object_mut().unwrap().remove("A").unwrap();
+    edited["nodes"]["new-node"] = node;
+    edited["map_output_rule"]["files"] = json!([{"id":"edited-deliverable"}]);
+    let blocked_journal = map.with_file_name("messages.jsonl");
+    fs::write(&map, edited.to_string()).unwrap();
+    fs::create_dir(&blocked_journal).unwrap();
+    assert_eq!(run_reply(post_json_over_tcp(server.addr(), &start, "{}").await, 500)["code"], "run-freeze-failed");
+    assert!(frozen.is_file(), "freeze error occurred after writing the uncommitted definition");
+    assert_eq!(run_reply(get_over_tcp(server.addr(), &base).await, 200), prepared);
+    assert!(herdr.calls().is_empty());
+    fs::remove_dir(blocked_journal).unwrap();
+
+    let exact_bytes = format!(" {edited:#}\r\n");
+    fs::write(&map, &exact_bytes).unwrap();
+    let release = data.path().join("release-formal-start");
+    herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"staged-manager"},"native_cwd":data.path(),"native_session_gate":{"wait_for_file":release,"timeout_ms":30000}}));
+    let pending = common::OpenJsonRequest::submit(server.addr(), &start, "{}").await;
+    assert!(common::wait_until(std::time::Duration::from_secs(5), || herdr.calls().iter().any(|call| call["kind"] == "agent_get")).await);
+    assert_eq!(fs::read(&frozen).unwrap(), exact_bytes.as_bytes());
+    let second = tokio::time::timeout(std::time::Duration::from_secs(3), post_json_over_tcp(server.addr(), &start, "{}")).await.unwrap();
+    assert_eq!(run_reply(second, 409)["code"], "run-already-started");
+    let options_path = format!("{base}/launch-options");
+    assert_eq!(run_reply(common::request_json_over_tcp(server.addr(), "PUT", &options_path, Some("{}")).await, 409)["code"], "run-already-started");
+    fs::write(&map, b"invalid external post-start update").unwrap();
+    fs::write(&release, b"continue").unwrap();
+    let started = run_reply(pending.response().await, 201);
+    assert_eq!(started["id"], id);
+    assert_eq!(started["kind"], "execution");
+    assert_eq!(started["run"]["name"], "[M]Edited launch title");
+    assert_eq!(started["run"]["launchOptions"], options);
+    assert_eq!(started["run"]["nodes"]["new-node"]["status"], "pending");
+    assert!(started["run"]["nodes"].get("A").is_none());
+    assert_eq!(started["run"]["manager"]["chatId"], managed_chat(&herdr, "staged-manager").chat_id);
+    assert_eq!(herdr.calls().iter().filter(|call| call["kind"] == "agent_start").count(), 1);
+    let manager_input = herdr.calls().into_iter().find(|call| call["kind"] == "agent_prompt").unwrap();
+    assert!(common::prompt_body(&manager_input).contains(&frozen.display().to_string()));
+    assert_eq!(fs::read(&source).unwrap(), source_before);
+    assert_eq!(fs::read(&bot).unwrap(), bot_before);
+    assert_eq!(fs::read(&map).unwrap(), b"invalid external post-start update");
+
+    drop(server);
+    let server = TestServer::start(&config).await;
+    let preview = run_reply(get_over_tcp(server.addr(), &format!("{base}/map")).await, 200);
+    assert_eq!(preview["title"], "Edited launch title");
+    assert_eq!(preview["map_output_rule"]["files"][0]["id"], "edited-deliverable");
+    assert_eq!(run_reply(get_over_tcp(server.addr(), &base).await, 200)["managed"], false);
+}
+
+#[tokio::test]
+async fn edited_run_map_must_match_the_child_maps_public_interface() {
+    let (_data, herdr, config, server, zone, ids) = fixture().await;
+    let original = config.scheduler.map_directory.join("work.json");
+    let mut child: Value = serde_json::from_slice(&fs::read(&original).unwrap()).unwrap();
+    child["map_input_rule"]["files"] = json!([{"id":"brief","required":false}]);
+    child["map_output_rule"]["files"] = json!([{"id":"result"}]);
+    fs::write(config.scheduler.map_directory.join("child.json"), child.to_string()).unwrap();
+    fs::write(config.scheduler.bot_directory.join("child.json"), json!({"id":"child","name":"child","when":"","description":"","input_rule":"","output_rule":"","map_file":"child.json"}).to_string()).unwrap();
+    let prepared = run_reply(post_json_over_tcp(server.addr(), "/api/scheduler/maps/work.json/prepare",
+        &json!({"managerTaskId":ids[0],"zone":zone}).to_string()).await, 201);
+    let id = prepared["id"].as_str().unwrap();
+    let base = format!("/api/workflow/runs/{id}");
+    let candidate = Path::new(prepared["preparation"]["mapPath"].as_str().unwrap());
+    let mut map: Value = serde_json::from_slice(&fs::read(candidate).unwrap()).unwrap();
+    map["nodes"]["A"]["bot_id"] = json!("child");
+    map["nodes"]["A"]["manager_task_id"] = json!(ids[0]);
+    for (binding, value, code) in [
+        ("output_rule", json!([{"id":"unknown-output"}]), "node-map-output-unknown"),
+        ("input_rule", json!([{"type":"file","id":"unknown-input","path":"materials.txt"}]), "node-map-input-unknown"),
+    ] {
+        map["nodes"]["A"][binding] = value;
+        fs::write(candidate, map.to_string()).unwrap();
+        for action in ["validate", "start"] {
+            let rejection = run_reply(post_json_over_tcp(server.addr(), &format!("{base}/{action}"), "{}").await, 400);
+            assert!(rejection["issues"].as_array().unwrap().iter().any(|issue| issue["code"] == code && issue["nodeId"] == "A" && issue["botId"] == "child"), "{rejection}");
+        }
+        map["nodes"]["A"].as_object_mut().unwrap().remove(binding);
+    }
+    map["nodes"]["A"]["output_rule"] = json!([{"id":"result"}]);
+    map["nodes"]["A"]["input_rule"] = json!([{"type":"file","id":"brief","path":"materials.txt"}]);
+    fs::write(candidate, map.to_string()).unwrap();
+    run_reply(post_json_over_tcp(server.addr(), &format!("{base}/validate"), "{}").await, 200);
+    assert_eq!(run_reply(get_over_tcp(server.addr(), &base).await, 200), prepared);
+    assert!(herdr.calls().is_empty());
+}
+
+#[tokio::test]
+async fn edited_run_can_call_its_shared_source_without_masking_real_cycles() {
+    let (_data, herdr, config, server, zone, ids) = fixture().await;
+    let source = config.scheduler.map_directory.join("work.json");
+    let original = fs::read(&source).unwrap();
+    fs::write(config.scheduler.bot_directory.join("call-original.json"), json!({"id":"call-original","name":"original","when":"","description":"","input_rule":"","output_rule":"","map_file":"work.json"}).to_string()).unwrap();
+    let prepared = run_reply(post_json_over_tcp(server.addr(), "/api/scheduler/maps/work.json/prepare",
+        &json!({"managerTaskId":ids[0],"zone":zone}).to_string()).await, 201);
+    let base = format!("/api/workflow/runs/{}", prepared["id"].as_str().unwrap());
+    let candidate = Path::new(prepared["preparation"]["mapPath"].as_str().unwrap());
+    let wrapper = json!({"title":"Wrapper","description":"","nodes":{
+        "call":{"title":"Invoke the shared source","bot_id":"call-original","manager_task_id":ids[0],"input":"","blocked_by":[],"zone":zone}
+    }}).to_string();
+    fs::write(candidate, &wrapper).unwrap();
+    run_reply(post_json_over_tcp(server.addr(), &format!("{base}/validate"), "{}").await, 200);
+    fs::write(&source, &wrapper).unwrap();
+    let rejected = run_reply(post_json_over_tcp(server.addr(), &format!("{base}/start"), "{}").await, 400);
+    assert!(rejected["issues"].as_array().unwrap().iter().any(|issue| issue["code"] == "map-call-cycle" && issue["callChain"] == json!(["work.json","work.json"])));
+    assert!(herdr.calls().is_empty());
+    fs::write(&source, &original).unwrap();
+    let started = run_reply(post_json_over_tcp(server.addr(), &format!("{base}/start"), "{}").await, 201);
+    assert_eq!(started["id"], prepared["id"]);
+    assert_eq!(started["run"]["nodes"]["call"]["status"], "pending");
+}
+
 // Chief P3 / S2: normal remains the node target, manager the Run target.
 // A broad "not normal means manager" (or "not manager means normal") check
 // would accept chief. Observe rejection at both public preflight and start;
@@ -889,7 +1094,8 @@ async fn handoff_order_requires_a_declared_map_input_before_manager_preparation(
 }
 
 // S2, nesting P11: duplicate and undeclared IDs must be rejected by
-// both public entries before any external effect or Run allocation. Business
+// both public entries before any external effect. A direct start keeps only
+// its preparation; the read-only preflight never allocates one. Business
 // text containing an ID/path must not fill a missing binding.
 #[tokio::test]
 async fn invalid_root_input_ids_reject_preflight_and_start_without_host_effects() {
@@ -910,7 +1116,14 @@ async fn invalid_root_input_ids_reject_preflight_and_start_without_host_effects(
             let body: Value = serde_json::from_str(&rejected.body).unwrap();
             assert!(body["issues"].as_array().unwrap().iter().any(|issue| issue["code"] == code && issue["inputId"] == input_id && issue["target"] == "run-input"), "{body}");
             assert!(herdr.calls().is_empty());
-            assert!(!config.scheduler.run_directory.exists());
+            if action == "runs" {
+                let id = body["runId"].as_str().unwrap();
+                let preserved = run_reply(get_over_tcp(server.addr(), &format!("/api/workflow/runs/{id}")).await, 200);
+                assert_eq!(preserved["kind"], "prepared");
+                assert_eq!(preserved["preparation"]["launchOptions"]["fileInputs"], bindings);
+            } else {
+                assert!(body.get("runId").is_none());
+            }
         }
     }
 }
@@ -993,7 +1206,7 @@ async fn manager_trigger_and_status_follow_committed_identity() {
         .unwrap();
     // P11 (S1/S4): the external launch gate is already entered. Deferring the
     // copy to association or initial prompt would leave no definition here.
-    let frozen_path = root.join("map.json");
+    let frozen_path = root.join("map.frozen.json");
     let frozen_at_launch = fs::read(&frozen_path);
     assert_eq!(
         &start["args"].as_array().unwrap()[..4],
@@ -1060,7 +1273,7 @@ async fn manager_trigger_and_status_follow_committed_identity() {
     assert_eq!(invented.status, 400);
     fs::write(prompt_release, b"release").unwrap();
     assert_eq!(request.await.unwrap().status, 201);
-    let frozen: Value = serde_json::from_slice(&frozen_at_launch.expect("map.json must already exist when Herdr enters agent_start")).unwrap();
+    let frozen: Value = serde_json::from_slice(&frozen_at_launch.expect("map.frozen.json must already exist when Herdr enters agent_start")).unwrap();
     assert_eq!(frozen["title"], "map");
     assert_eq!(frozen["description"], "MAP-BODY-NOT-INJECTED");
     assert_eq!(frozen["nodes"]["A"]["input"], "NODE-INPUT-NOT-INJECTED");
@@ -1382,6 +1595,13 @@ async fn initialization_and_identity_failures_stop_before_initial_instructions()
             pending.response().await
         };
         let detail = run_reply(response, 500);
+        if stage == "initialize" {
+            assert_eq!(detail["code"], "run-prepare-failed");
+            assert!(detail.get("id").is_none());
+            assert!(herdr.calls().is_empty());
+            assert_eq!(fs::read(&config.scheduler.run_directory).unwrap(), b"not a directory");
+            continue;
+        }
         assert_eq!(detail["startupError"]["stage"], stage);
         assert_eq!(detail["startupError"]["effects"]["inputSubmitted"], false);
         assert_eq!(detail["startupError"]["effects"]["inputAttempted"], stage == "submit");
@@ -1393,30 +1613,16 @@ async fn initialization_and_identity_failures_stop_before_initial_instructions()
             assert!(!herdr.path().join("chat-registrations.jsonl").exists());
         }
         let calls = herdr.calls();
-        if stage == "initialize" {
-            assert!(calls.is_empty());
-            assert_eq!(detail["startupError"]["effects"]["recordsInitialized"], false);
-            assert_eq!(detail["startupError"]["effects"]["agentStarted"], false);
-            assert!(detail["run"].is_null());
-            assert_eq!(fs::read(&config.scheduler.run_directory).unwrap(), b"not a directory");
-        } else {
-            assert_eq!(detail["startupError"]["effects"]["recordsInitialized"], true);
-            assert_eq!(
-                calls.iter().filter(|c| c["kind"] == "agent_start").count(),
-                1
-            );
-            assert_eq!(
-                calls.iter().filter(|c| c["kind"] == "agent_prompt").count(),
-                usize::from(stage == "submit")
-            );
-            let root = config
-                .scheduler
-                .run_directory
-                .join(detail["id"].as_str().unwrap());
-            assert_eq!(fs::read(root.join("history.jsonl")).unwrap(), b"");
-            assert_eq!(fs::read(root.join("messages.jsonl")).unwrap(), b"");
-            assert_eq!(fs::read(root.join("map.json")).unwrap(), fs::read(config.scheduler.map_directory.join("work.json")).unwrap());
-        }
+        assert_eq!(detail["startupError"]["effects"]["recordsInitialized"], true);
+        assert_eq!(calls.iter().filter(|c| c["kind"] == "agent_start").count(), 1);
+        assert_eq!(calls.iter().filter(|c| c["kind"] == "agent_prompt").count(), usize::from(stage == "submit"));
+        let root = config.scheduler.run_directory.join(detail["id"].as_str().unwrap());
+        assert_eq!(fs::read(root.join("history.jsonl")).unwrap(), b"");
+        assert_eq!(fs::read(root.join("messages.jsonl")).unwrap(), b"");
+        assert_eq!(fs::read(root.join("map.frozen.json")).unwrap(), fs::read(config.scheduler.map_directory.join("work.json")).unwrap());
+        let formal = post_json_over_tcp(server.addr(), &format!("/api/workflow/runs/{}/start", detail["id"].as_str().unwrap()), "{}").await;
+        assert_eq!(run_reply(formal, 409)["code"], "run-already-started");
+        assert_eq!(herdr.calls(), calls);
         let refreshed = get_over_tcp(
             server.addr(),
             &format!("/api/workflow/runs/{}", detail["id"].as_str().unwrap()),
@@ -1586,7 +1792,7 @@ async fn valid_empty_bot_documents_start_manager_and_preserve_literal_requiremen
             .find(|c| c["kind"] == "agent_prompt")
             .unwrap());
         assert!(prompt.starts_with("FIXED-MANAGER-ROLE\n\n你负责本次 Run 的输入准备"));
-        assert!(prompt.contains(&root.join("map.json").display().to_string()));
+        assert!(prompt.contains(&root.join("map.frozen.json").display().to_string()));
         assert!(!prompt.contains("MAP-BODY-NOT-INJECTED"));
         assert!(!prompt.contains("NODE-INPUT-NOT-INJECTED"));
         if requirements.is_empty() {

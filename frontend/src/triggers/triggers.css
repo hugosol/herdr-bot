@@ -50,12 +50,66 @@
   cursor: pointer;
 }
 
+/* A capped sheet keeps short rules readable: 960px = 24px + 912px + 24px.
+   Only the list expands; the existing detail and editor keep their own layout. */
+.panel:has(#panel-trigger:not([hidden]) .trigger-list:not([hidden])) { width: min(100%, 60rem); }
+
+.triggers > .scope-note { margin-block: 0.75rem 1.5rem; line-height: 1.6; }
+
+.trigger-list:not([hidden]) {
+  gap: 0;
+  border: 1px solid var(--nier-line);
+  background: var(--nier-raised);
+}
+
+.trigger-list > li + li { border-top: 1px solid var(--nier-line); }
+
 .trigger-row {
+  box-sizing: border-box;
   display: grid;
-  gap: 0.35rem;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.75rem 1rem;
   width: 100%;
-  padding: 0.75rem 1rem;
+  padding: 1.25rem 1.5rem;
+  border: 0;
+  background: transparent;
   text-align: left;
+  line-height: 1.5;
+}
+
+.trigger-row > strong { min-width: 0; font-size: 1rem; font-weight: 600; }
+.trigger-row .trigger-summary { display: contents; }
+.trigger-row .trigger-status { grid-column: 2; grid-row: 1; border: 0; padding: 0; }
+.trigger-target-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.75rem;
+  min-width: 0;
+  font-size: 0.875rem;
+}
+.trigger-row .trigger-action-kind { padding: 0; border: 0; background: none; color: var(--nier-ink); }
+.trigger-row .trigger-condition-summary {
+  grid-column: 1 / -1;
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+}
+.trigger-row:focus-visible { outline-offset: -3px; }
+.trigger-row:disabled { cursor: wait; }
+.triggers .trigger-toolbar { justify-content: space-between; }
+
+@media (min-width: 768px) {
+  .trigger-row { grid-template-columns: minmax(0, 1fr) minmax(12rem, auto) auto; }
+  .trigger-row > strong { grid-column: 1 / 3; }
+  .trigger-row .trigger-status { grid-column: 3; }
+  .trigger-target-summary { grid-column: 1; }
+  .trigger-row .trigger-condition-summary { grid-column: 2 / 4; text-align: right; align-self: center; }
+}
+
+@media (max-width: 767px) {
+  .trigger-row { padding: 1rem; gap: 0.65rem 0.75rem; }
+  .trigger-target-summary { grid-column: 1 / -1; }
+  .triggers > .scope-note { margin-bottom: 1rem; font-size: 0.875rem; }
 }
 
 .trigger-row:hover,

@@ -297,7 +297,7 @@ export function SchedulerPanel({ active, view, onViewChange, navigationGuard, on
       <div className="scheduler-main">
         {editError && <p role="alert">{editError}</p>}
         {draft?.kind === 'node' && !map && editor}
-        {file !== null && map && !draft && <div className="scheduler-execution-row scheduler-map-execution">
+        {file !== null && !draft && <div className="scheduler-execution-row scheduler-map-execution">
           <button type="button" className="scheduler-execution-button" aria-expanded={launchOpen} aria-controls="scheduler-run-launch" disabled={editingBusy || rulesOpen} onClick={() => { setLaunchOpen(true); setRulesOpen(false) }}>开始</button>
         </div>}
         {file !== null && <div className="scheduler-actions scheduler-map-actions" role="group" aria-label="Map 操作">

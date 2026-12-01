@@ -16,12 +16,12 @@
 | 规划者、Map、node | Map 是服务级静态定义；node 给出 Bot 引用、input 原文、zone ID 与同图依赖。边不传材料、不自动启动。运行期间保持定义与 Task 不变。 |
 | Bot | 跨 Map 共享的业务能力索引；when、description、input_rule、output_rule 分别说明适用性、能力、输入及成果，允许空字符串；不作为执行指令、运行规则或执行实例。 |
 | Task、Chat | Task 是可复用发起预设，Chat 是具有稳定身份的对话归组，可包含多个原生会话记录。Run 的管理者用 `manager` Task，Task 型节点用 `normal` Task，两者都支持 omp 和 pi。`normal` Task 也可独立发起。平台另有 `chief` Task，可委派工作，但不是 Run 管理者或普通节点执行目标。 |
-| 人类 | 选择 manager Task、zone 与本次要求；核实、修复实际环境和产物，通过管理者 Chat 表达明确意图，不填身份参数、不编辑运行记录。 |
+| 人类 | 在待启动阶段编辑本次 Map 副本与发起参数，经校验后正式启动；开始执行后核实、修复实际环境和产物，通过管理者 Chat 表达明确意图，不编辑运行事实。 |
 | 管理者 Chat | 独占状态操作，先按 Map 输入要求读取与语义核实材料，在对话中澄清并确认 Run 输入就绪，再读取记录与材料判断交接，显式派发、完成、恢复或结束；不把报告、停轮、退出当完成，不强制持续续轮。不是业务 node。 |
 | 节点 Chat | 在定义 zone 做工作，以 report 随时保存并通知进展、问题、失败或成果，必填 body 与 boolean canComplete，可选 outputs（id 与本机绝对地址 path）。成果交接时先主动 approve，再 report；批准与报告正交，报告不需要发送确认。自动模式主动批准，人工模式仅原生确认中的显式 Yes 批准。批准不制造报告、不通知 manager、不推进流程，也不冻结正文；管理者仍须显式 complete。 |
 | 后端 | 检查同机来源、有效 Chat 接入资格与 Run/执行归属、依赖和状态；串行同 Run 业务动作，保存当前事实与历史，提供报告和 collect。模型判断不能替代这些约束。 |
 | Herdr／agent／toolkit | Herdr 托管原生 Chat 与输入提交，各 Task 选择的 omp 或 pi 执行；toolkit 保留原生 Session 与请求取消边界，经共享 Chat 接入上下文取得业务身份及凭据；调用依赖有效 connect-bot 接入，不向模型暴露凭据。 |
-| Run、workflow | Run 保存本次事实及派发时冻结的文件交接规则，而非整张 Map 快照；同一 Map 可有多个独立 Run。workflow 只读观察执行事实、定位/恢复已关联 Chat，并允许人类重命名 Run；不暗中创建、接管或改状态。 |
+| Run、workflow | 同一 Map 可有多个独立 Run。workflow 在待启动阶段展示可编辑副本的只读预览，保存发起参数，并提供校验和正式启动；开始执行后观察冻结定义与运行事实、定位或恢复已关联 Chat，并允许人类重命名 Run。不自动派发或接管历史执行。 |
 
 新启动 omp / pi 的文件可能尚未落盘（pi 在首次用户或助手消息出现后创建文件）；仅对官方引用、绝对标准原生路径、实际 NotFound 与已报告 cwd 的组合接受路径内身份，文件存在时仍以文件头为准。这是显式命名约定信任而非文件头验证；照常先关联再提交指示。仅凭可信历史保存的同一路径与 ID 可以定位未落盘当前 Chat，新进程恢复仍须确认原身份；身份冲突拒绝，不自动改绑、轮询或补关联旧 Run。见 [ADR 0014](adr/0014-unpersisted-omp-startup-identity.md)。
 
@@ -29,10 +29,11 @@
 
 ## 状态与关键取舍
 
-Run 仅有 running、paused、completed；node 仅有 pending、running、failed、completed。ready、blocked 和 canFinish 从当前事实与本 Run 的冻结 Map 派生，不保存第二套生命周期。completed 表示结果可交接并满足依赖，不表示 Chat 退出。详细准入见[批准动作矩阵](../meta-data/docs/workflow-runtime.md#角色责任与批准动作矩阵)。
+Run 预启动后处于待启动阶段，不生成节点执行事实；已开始执行的 Run 保持 running、paused、completed，node 保持 pending、running、failed、completed。ready、blocked 和 canFinish 从当前事实与本 Run 的冻结 Map 派生，不保存第二套生命周期。completed 表示结果可交接并满足依赖，不表示 Chat 退出。详细准入见[批准动作矩阵](../meta-data/docs/workflow-runtime.md#角色责任与批准动作矩阵)。
 
-- 启动整图预检必须通过；必需文件暂缺不阻止启动管理者，已提供的无效文件仍拒绝。新 Run 从 inputsReady=false 开始，管理者须先按 map_input_rule.description 的非文件总体要求与各项 map_input_rule.files[].description 核实全部输入、对话澄清并通过 prepare_inputs 确认，之后才允许 dispatch/retry；嵌套子 Run 同样适用。Run 文件绑定可经管理者整批替换，已派发的 execution 输入仍冻结；保存定义则允许外部绑定未完善。空图可保存但不能启动。只支持当前唯一格式；zone 与文件引用升级使用显式离线迁移，不做运行时旧格式兼容或角色猜测。
-- 校验通过的 Map 副本与三份记录都落盘后才启动管理者；有 Chat 的执行先保存原生身份关联，再提交初始指示。每次 dispatch/retry 创建独立执行，不以新 Tab 证明原生身份隔离。部署应确认 omp 未启用 autoResume，不改原生存储目录。
+- 预启动分配身份并复制 Map，不要求发起配置完整，也不创建 Chat 或执行脚本。scheduler 的待启动记录在重启后仍可编辑和正式启动；chief、Trigger、子 Run 的自动准备不提供绕过原调用授权的页面启动入口。正式启动必须校验当前副本与发起参数；校验失败保留同一 ID、目录与编辑内容，不发生执行效果。
+- 正式启动整图预检必须通过；必需文件暂缺不阻止启动管理者，已提供的无效文件仍拒绝。新 Run 从 inputsReady=false 开始，管理者须先按 map_input_rule.description 的非文件总体要求与各项 map_input_rule.files[].description 核实全部输入、对话澄清并通过 prepare_inputs 确认，之后才允许 dispatch/retry；嵌套子 Run 同样适用。Run 文件绑定可经管理者整批替换，已派发的 execution 输入仍冻结；保存定义则允许外部绑定未完善。空图可保存但不能启动。只支持当前唯一格式；zone 与文件引用升级使用显式离线迁移，不做运行时旧格式兼容或角色猜测。
+- 正式启动冻结本次校验通过的同一份 Map 内容和发起配置，由此生成节点事实、名称与位置绑定；之后修改候选副本不改变执行规则。冻结定义与三份运行记录都落盘后才启动管理者；有 Chat 的执行先保存原生身份关联，再提交初始指示。每次 dispatch/retry 创建独立执行，不以新 Tab 证明原生身份隔离。部署应确认 omp 未启用 autoResume，不改原生存储目录。
 - Task 固定职能、公共 Prompt 角色指引和本次工作输入分开。管理者和节点收到本次要求原文及适用的命名文件地址，不自动获得 Bot 指南、整图、上游聊天或材料正文。字段和词典替换规则见[派发](../meta-data/docs/workflow-runtime.md#管理者显式批量派发)。
 - 依赖边不传文件。按命名接口交接，dispatch/retry 冻结规则与实际地址，不冻结正文。生产者仍负责授权、安全写入、防覆盖和完整读回；消费者按本次地址读取并核实业务内容，不追踪旧或新执行替换地址。[统一文件交接约定](../meta-data/docs/workflow-runtime.md#统一文件交接约定)定义具体规则。
 - 同 Run 动作串行到完整派发批次结束，单项失败不取消其他合法项；另一 Run 和已有 Chat 工作不被该业务队列阻止。文件协调只覆盖实际访问，不跨启动、投递或 collect 等待。直接读三文件不承诺跨文件一致快照。
@@ -45,7 +46,7 @@ Run 仅有 running、paused、completed；node 仅有 pending、running、failed
 - 后端重启后旧 Run 的执行事实只读，保留原状态、报告和 Chat 关联，拒绝动作/report/collect；人类仍可修改名称。普通 Chat Resume 不接管。未接管是服务上下文事实，不是持久 Run 状态。
 - Run 可选 `name` 仅供人类识别，不参与 Map、身份、依赖或执行逻辑；旧记录缺字段无需迁移。详情标题优先名称，否则沿用冻结 Map 标题 / 保存 Map 标识；列表优先名称，否则沿用保存 Map 标识，名称、ID 与 Map 均可搜索。标题旁「重命名」展开以当前显示标题为初值的输入；保存去除首尾空白、拒绝空名称、允许重名，取消不写入，失败保留草稿。`PATCH /api/workflow/runs/{id}` 接收 `{ name: string }`，成功返回与 GET 相同的详情；保存后同步列表/详情并刷新，切换 Run 不应用迟到结果。历史/未接管 Run 同样可重命名，不恢复管理或修改执行事实。
 - 同机来源、Chat 接入资格和业务归属分别校验。chat_id 不是秘密；每次登记的 token 证明当前接入，不构成本机进程沙箱。离线保留期暂停业务权限，登记清除后旧 token 失效。
-- 图来自本 Run 的冻结 Map；副本缺失、损坏或无法与节点身份对应时保留保存事实但不画图，也不读取原 Map 作为回退。轮询默认 5 秒、collect 默认 90 分钟；有效配置、稳定路径和较长 HTTP 预算见[记录及配置](../meta-data/docs/workflow-runtime.md#记录及配置)。
+- 待启动图读取当前副本，用户在外部保存后手动刷新；缺失或损坏时明确显示 Map 错误，准备信息仍可读取。正式启动后图与运行操作使用冻结定义，不随候选副本修改。旧 Run 无独立冻结定义时沿用其副本读取规则，缺失、损坏或节点身份不对应时不回退原 Map。轮询默认 5 秒、collect 默认 90 分钟；有效配置、稳定路径和较长 HTTP 预算见[记录及配置](../meta-data/docs/workflow-runtime.md#记录及配置)。
 
 ## 可观察承诺与长期规则索引
 
@@ -61,12 +62,12 @@ Run 仅有 running、paused、completed；node 仅有 pending、running、failed
 | P4 | 未知字段、错类型、漏字段、非法依赖或环拒绝且保留原定义。 | [保存边界](../meta-data/docs/scheduler.md#保存与校验边界) |
 | P5 | Run 使用 manager Task 与 normal Task；chief 不是这两类执行目标。普通 Task 可独立发起及派发，固定扩展按执行角色选择，支持 omp/pi，不能取消或任意混装。 | [Task 类型](../meta-data/docs/usage.md#task-类型与固定角色扩展) |
 | P6（已退役） | 旧 Task 手动迁移工具及其升级承诺已移除；使用当前 Task 格式，不做运行时兼容或角色猜测。保留编号，不重新分配。 | [Task 类型](../meta-data/docs/usage.md#task-类型与固定角色扩展) |
-| P7 | 空图或无效整图启动前拒绝，不创建 Run/Chat。 | [预检](../meta-data/docs/scheduler.md#从选中-map-校验启动配置) |
+| P7 | 预启动可保留空图或待修正副本；空图或无效整图正式启动时拒绝，不创建 Chat，保留待启动 Run。 | [预检](../meta-data/docs/scheduler.md#从选中-map-校验启动配置) |
 | P8 | zone 按 ID 解析本机绑定；启动时冻结本次路径，改绑只影响新 Run，不自动跟随搬迁。 | [预检](../meta-data/docs/scheduler.md#从选中-map-校验启动配置) |
-| P9 | 选定 Map 后查看共同输入要求，选择 manager 配置、本次要求与可暂缺的独立文件绑定；管理者在对话中核实、补齐并确认后才派发，不临时覆盖 node；Run 名称可在详情中独立修改。 | [发起入口](../meta-data/docs/scheduler.md#从选中-map-校验启动配置) |
+| P9 | 选定 Map 后查看共同输入要求，选择 manager 配置、本次要求与可暂缺的独立文件绑定；管理者在对话中核实、补齐并确认后才派发；用户可在正式启动前修改本次 Map，运行中不改图；Run 名称可在详情中独立修改。 | [发起入口](../meta-data/docs/scheduler.md#从选中-map-校验启动配置) |
 | P10 | user_input 原文持久保留，manager 与 node 初始输入均获得本次背景，启动后只读。 | [发起与观察](../meta-data/docs/workflow-runtime.md#发起与观察) |
 | P11 | 同 Map 多 Run 身份和事实独立。 | [记录契约](../meta-data/docs/workflow-runtime.md#公开接口与持久字段参考) |
-| P12 | 取得 ID 进入详情，刷新/重进只读取；预检失败留发起页。 | [发起与观察](../meta-data/docs/workflow-runtime.md#发起与观察) |
+| P12 | 预启动取得 ID 后进入 workflow 详情，刷新或重进不执行工作；正式启动校验失败保留同一待启动记录。 | [发起与观察](../meta-data/docs/workflow-runtime.md#发起与观察) |
 | P13 | 三文件初始化与真实身份关联保存均成功后才提交初始指示；外部 Chat 不假报回滚。 | [记录与提交](../meta-data/docs/workflow-runtime.md#独立读取与部分提交) |
 | P14 | dispatch/retry 创建独立 execution。Task 型使用本次解析的 zone 和管理者实际 Workspace 启动独立 Chat；Map 型创建独立子 Run；脚本无 Chat。 | [派发](../meta-data/docs/workflow-runtime.md#管理者显式批量派发)、[retry](../meta-data/docs/workflow-runtime.md#独立新执行retry) |
 | P15 | 首发/retry 完整保留 task launch config，普通 Resume 不重放。 | [派发](../meta-data/docs/workflow-runtime.md#管理者显式批量派发)、[Resume](../meta-data/docs/usage.md#历史-chat-resume) |
@@ -119,14 +120,14 @@ Run 仅有 running、paused、completed；node 仅有 pending、running、failed
 
 | 编号 | 应满足的结果／不可弱化的边界 | 长期参考 |
 | --- | --- | --- |
-| P50 | workflow 默认跨 Map 倒序、按日期列全部 Run；时间在前，无表头/归属列，完成数仅 n/m；提供显式组合筛选，进详情隐藏列表，切换其他 Tab 再返回保持已选 Run 与详情 hash 一致；「返回全部 Run」清空选择、使用 `#workflow` 并恢复列表筛选/滚动。详情区分未接管事实，允许人类重命名元数据，不增加运行控制。 | [观察](../meta-data/docs/workflow-runtime.md#发起与观察) |
+| P50 | workflow 默认跨 Map 倒序、按日期列全部 Run；时间在前，无表头/归属列，完成数仅 n/m；提供显式组合筛选，进详情隐藏列表，切换其他 Tab 再返回保持已选 Run 与详情 hash 一致；「返回全部 Run」清空选择、使用 `#workflow` 并恢复列表筛选/滚动。详情区分待启动与历史未接管；待启动允许保存发起参数、校验和正式启动，已开始执行的 Run 只允许重命名元数据，不增加运行控制。 | [观察](../meta-data/docs/workflow-runtime.md#发起与观察) |
 | P51 | 只读图用文字与视觉标记，不以颜色/Chat 状态独自替代 node 状态；manager 不是 node。 | [观察](../meta-data/docs/workflow-runtime.md#发起与观察) |
 | P52 | 详情区分冻结定义/执行/适用报告/旧历史及各 Chat，无关联不补建。 | [观察](../meta-data/docs/workflow-runtime.md#发起与观察) |
 | P53 | Resume 指定 Chat，如实成功/失败/未知，不改节点、不接管旧 Run。 | [观察](../meta-data/docs/workflow-runtime.md#发起与观察)、[普通恢复](../meta-data/docs/usage.md#历史-chat-resume) |
 | P54 | manager 启动错误仅当前后端内存，刷新保留、重启后只查诊断；node 失败持久化。 | [重启与错误](../meta-data/docs/workflow-runtime.md#后端重启历史现场只读) |
 | P55 | 可见 workflow 才按有效配置轮询，默认 5 秒、同页不重叠，返回立即读取。 | [轮询](../meta-data/docs/workflow-runtime.md#发起与观察) |
 | P56 | 查询失败保留上次成功内容，显示更新失败/最后成功时间，恢复后更新，不改状态。 | [查询反馈](../meta-data/docs/workflow-runtime.md#发起与观察) |
-| P57 | 图注明冻结 Map；副本丢失/损坏/不对应不回退也不伪造历史图，保存事实/关联仍可读。 | [历史降级](../meta-data/docs/workflow-runtime.md#发起与观察) |
+| P57 | 图区分待启动副本与冻结 Map；待启动副本损坏不隐藏准备信息，已开始执行后不消费候选修改；旧 Run 副本丢失或损坏不伪造历史图。 | [历史降级](../meta-data/docs/workflow-runtime.md#发起与观察) |
 | P58 | manager 角色随 manager Task 启用，node 角色随节点派发及关联 Resume 启用，不同 node cwd 下读取稳定配置。 | [部署检查](../meta-data/docs/workflow-runtime.md#角色归属与来源集成检查) |
 | P59 | 实际 Chat 通过公共 Prompt 获得角色指引，工具参数不暴露自报身份/归属。 | [角色矩阵](../meta-data/docs/workflow-runtime.md#角色责任与批准动作矩阵) |
 | P60 | 扩展经公共能力工作、支持取消；业务调用依赖有效 connect-bot 接入及后端角色授权，不依赖私有原生实现。 | [公共能力](../meta-data/docs/workflow-runtime.md#角色调用方及公共能力的部署边界) |
@@ -152,7 +153,7 @@ Run 仅有 running、paused、completed；node 仅有 pending、running、failed
 - manager→node/同伴消息、广播、普通双向协作、extension 接收长连接、原生 IRC、强制续轮、联系人/归属查询工具。
 - 通用人工审批/通知/接管产品、恢复按钮、任意 setStatus/JSON patch、完整运维平台、checkpoint、已完成节点返工/下游失效传播。
 - 强认证/独立凭据、会话切换自动重绑定、原生 session-dir 迁移、完整崩溃窗口幂等。
-- 整张定义快照/版本锁/变更检测/编辑锁、多格式运行时兼容、目录搬迁自动跟随、历史定义还原。Run 的 zone 绑定快照与每次提示词组装读取最新词典不属于这些排除项。
+- 共享 Bot、Task、Suite、子 Map 及环境的完整快照、版本锁、编辑锁、多格式运行时兼容、目录搬迁自动跟随、历史定义还原。本次 Map 在正式启动时冻结，zone 绑定也在该阶段确定；共享引用与每次提示词组装读取最新词典不因此冻结。
 - 跨文件事务、自动回滚/修复/补投/接管、断电恢复、多进程平台、数据库引擎、全仓库文件层迁移或 transcript 汇总。
 - 重启后自动或手动接管旧 Run，或用普通 Resume 隐式恢复管理权。
 - 启动进度页、manager 启动错误业务持久化和完整日志浏览或归档。管理者 collect 的脚本日志尾部仅用于在途观察。运行名称、列表搜索、组合筛选和日期分组是浏览能力，不触发执行。

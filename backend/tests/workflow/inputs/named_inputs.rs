@@ -198,7 +198,7 @@ async fn dispatch_receives_background_direct_addresses_and_run_scoped_material_l
     }
     assert_eq!(fs::read(&map_path).unwrap(), definition);
     for run in [&first, &second] {
-        assert_eq!(fs::read(s.config.scheduler.run_directory.join(run["id"].as_str().unwrap()).join("map.json")).unwrap(), definition);
+        assert_eq!(fs::read(s.config.scheduler.run_directory.join(run["id"].as_str().unwrap()).join("map.frozen.json")).unwrap(), definition);
     }
     assert!(!s.data.path().join(".manager-zone").join(".workflow").exists(), "location is guidance, not a directory/output preallocation protocol");
     assert_eq!(fs::read_to_string(file).unwrap(), "FILE-BODY-SENSITIVE-9204");

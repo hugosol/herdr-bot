@@ -184,9 +184,7 @@ async fn github_launch_preserves_clone_request_and_delivers_run_input_to_end_cha
     let mut duplicate = launch.clone();
     duplicate["fileInputs"] = manual_only["fileInputs"].clone();
     for (invalid, missing) in [
-        (absent, &["github_url", "parent_directory"][..]),
-        (manual_only, &["github_url", "parent_directory"]),
-        (both_blank, &["github_url", "parent_directory"]),
+        (both_blank, &["github_url", "parent_directory"][..]),
         (no_url, &["github_url"]),
         (no_parent, &["parent_directory"]),
         (duplicate, &[]),
@@ -204,9 +202,16 @@ async fn github_launch_preserves_clone_request_and_delivers_run_input_to_end_cha
             }
         }
     }
-    assert!(!s.config.scheduler.run_directory.exists());
-    let checked = post_json_over_tcp(addr, &format!("{base}/preflight"), &launch.to_string()).await;
-    assert_eq!(checked.status, 200, "{}", checked.body);
+    let retained = get_over_tcp(addr, "/api/workflow/runs").await;
+    assert_eq!(retained.status, 200, "{}", retained.body);
+    let retained: Value = serde_json::from_str(&retained.body).unwrap();
+    let runs = retained["runs"].as_array().unwrap();
+    assert_eq!(runs.len(), 4, "only rejected direct launches create preparations");
+    assert!(runs.iter().all(|run| run["kind"] == "prepared"));
+    for valid in [&absent, &manual_only, &launch] {
+        let checked = post_json_over_tcp(addr, &format!("{base}/preflight"), &valid.to_string()).await;
+        assert_eq!(checked.status, 200, "{}", checked.body);
+    }
     assert!(s.herdr.calls().is_empty(), "preflight must not launch anything");
 
     let manager = "github-exploration-manager";
@@ -243,6 +248,17 @@ async fn github_launch_preserves_clone_request_and_delivers_run_input_to_end_cha
     let prompt = prompts[0]["text"].as_str().unwrap();
     assert!(prompt.starts_with(&format!("[Run background / runInput]\n{scope}\n[/Run background / runInput]\n\n[Named file inputs]\nregistered_zone: {}\n[/Named file inputs]\n\n[Business input]\n", registered_zone.display())), "{prompt:?}");
     assert_eq!(prompt.matches(scope).count(), 1, "scope belongs only in the Chat background");
+
+    s.herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"manually-bound-clone-manager"},"native_cwd":s.data.path()}));
+    let manual_preparation = post_json_over_tcp(addr, &format!("{base}/prepare"), &manual_only.to_string()).await;
+    assert_eq!(manual_preparation.status, 201, "{}", manual_preparation.body);
+    let prepared: Value = serde_json::from_str(&manual_preparation.body).unwrap();
+    let manual_id = prepared["id"].as_str().unwrap();
+    let started = post_json_over_tcp(addr, &format!("/api/workflow/runs/{manual_id}/start"), "{}").await;
+    assert_eq!(started.status, 201, "{}", started.body);
+    let started: Value = serde_json::from_str(&started.body).unwrap();
+    assert_eq!(started["run"]["mapInput"]["files"], manual_only["fileInputs"]);
+    assert!(!directory.with_file_name(manual_id).exists(), "ordinary input must not generate adapter material");
 }
 
 async fn ready_to_finish(s: &Scenario, rule: Option<Value>) -> Value {

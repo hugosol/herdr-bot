@@ -1,7 +1,7 @@
 use super::*;
 
-fn records(root: &std::path::Path) -> [Vec<u8>; 4] {
-    ["run.json", "history.jsonl", "messages.jsonl", "map.json"].map(|file| fs::read(root.join(file)).unwrap())
+fn records(root: &std::path::Path) -> [Vec<u8>; 5] {
+    ["run.json", "history.jsonl", "messages.jsonl", "map.json", "map.frozen.json"].map(|file| fs::read(root.join(file)).unwrap())
 }
 
 #[tokio::test]

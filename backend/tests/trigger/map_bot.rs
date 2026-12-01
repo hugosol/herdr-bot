@@ -64,6 +64,8 @@ async fn live_edit_map_validation_preflights_github_inputs_without_writing_mater
     let backend = fixture.start().await;
     let mut action = rule("map-validate", &manager)["action"].clone();
     let url = "/api/triggers/validate-action";
+    assert_eq!(ok(post_json_over_tcp(backend.addr, url, &json!({"action":action}).to_string()).await), json!({"valid":true}));
+    action["github_exploration"] = json!({"parentDirectory":fixture.path()});
     let response = post_json_over_tcp(backend.addr, url, &json!({"action":action}).to_string()).await;
     assert_eq!(response.status, 400, "{}", response.body);
     assert_eq!(serde_json::from_str::<Value>(&response.body).unwrap()["code"], "run-preflight-rejected");
@@ -415,7 +417,17 @@ async fn rejects_direct_map_selection_unapproved_matches_and_invalid_preflight()
     assert_no_backup(&fixture, 0).await;
     assert!(fixture.host.calls().is_empty());
     assert!(fixture.submitted().is_empty());
-    assert_eq!(ok(get_over_tcp(backend.addr, "/api/workflow/runs").await)["runs"], json!([]));
+    let list = ok(get_over_tcp(backend.addr, "/api/workflow/runs").await);
+    let rows = list["runs"].as_array().unwrap();
+    let origins: std::collections::BTreeSet<_> = rows.iter().map(|row| row["preparation"]["origin"]["triggerId"].as_str().unwrap()).collect();
+    assert_eq!(origins, std::collections::BTreeSet::from(["map-undeclared-file", "map-wrong-manager"]));
+    for row in rows {
+        assert_eq!(row["kind"], "prepared");
+        assert_eq!(row["preparation"]["mode"], "automatic");
+        let id = row["id"].as_str().unwrap();
+        let denied = post_json_over_tcp(backend.addr, &format!("/api/workflow/runs/{id}/start"), "{}").await;
+        assert_eq!(denied.status, 409, "{}", denied.body);
+    }
     assert_eq!(ok(get_over_tcp(backend.addr, "/api/chats/history").await)["total"], 0);
 }
 

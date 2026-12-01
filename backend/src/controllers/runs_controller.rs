@@ -171,6 +171,27 @@ pub(crate) async fn rename_run(
 ) -> RunHttpResult {
     runs::rename_run(state, id, input.value).await.map(RunResponse).map_err(HttpError)
 }
+pub(crate) async fn prepare_run(
+    State(state): State<AppState>,
+    Path(map): Path<String>,
+    input: CommandJson<runs::preflight::RunPreflightRequest, input::Prepare>,
+) -> Result<(axum::http::StatusCode, Json<serde_json::Value>), HttpError<runs::RunError>> {
+    let prepared = runs::prelaunch::prepare(&state, map, input.value, crate::chats::new_creation_id(), runs::prelaunch::Origin::Scheduler).await.map_err(HttpError)?;
+    Ok((axum::http::StatusCode::CREATED, Json(prepared.view(&state))))
+}
+pub(crate) async fn save_launch_options(
+    State(state): State<AppState>,
+    RunId(id): RunId,
+    input: CommandJson<runs::preflight::RunPreflightRequest, input::SaveLaunchOptions>,
+) -> RunHttpResult {
+    runs::prelaunch::save_options(&state, &id, input.value).await.map(RunResponse).map_err(HttpError)
+}
+pub(crate) async fn validate_prepared_run(State(state): State<AppState>, RunId(id): RunId) -> RunHttpResult {
+    runs::prelaunch::validate(&state, &id).await.map(RunResponse).map_err(HttpError)
+}
+pub(crate) async fn start_prepared_run(State(state): State<AppState>, RunId(id): RunId) -> RunHttpResult {
+    runs::prelaunch::start(&state, id, None).await.map_err(HttpError)?.readback(&state).await.map(RunResponse).map_err(HttpError)
+}
 pub(crate) async fn start_run(
     State(state): State<AppState>,
     Path(map): Path<String>,

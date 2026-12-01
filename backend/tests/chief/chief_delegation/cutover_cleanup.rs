@@ -31,7 +31,7 @@ async fn cutover_rebuilds_current_chief_without_old_report_or_run_authority() {
     let chat_files = ["history.json", "chief-a.jsonl", "flow-manager.jsonl", "materials/brief.txt", "zones.json", "work/retained-output.txt"];
     let bytes = chat_files.map(|name| fs::read(root.join(name)).unwrap());
     let online_run = f.config.scheduler.run_directory.join(run_id);
-    let records = ["run.json", "map.json", "history.jsonl", "messages.jsonl"];
+    let records = ["run.json", "map.json", "map.frozen.json", "history.jsonl", "messages.jsonl"];
     let run_bytes = records.map(|name| fs::read(online_run.join(name)).unwrap());
     let fresh_request = f.request();
     drop(f.server);

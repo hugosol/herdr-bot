@@ -1,5 +1,4 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
-import { NierTitleText } from '../app/NierTitleText'
 import { loadTriggerDocument, reloadTriggers, saveTrigger, type TriggerDocument } from '../controllers/triggerController'
 import { runWorkspaceName } from '../workflow/launch/RunLaunchFields'
 import { TriggerLaunchDialog } from './TriggerLaunchDialog'
@@ -96,7 +95,7 @@ export function TriggerPanel({ active }: { active: boolean }) {
 
   return <div className="triggers">
     <div className="trigger-toolbar">
-      <h1 className="nier-page-title"><NierTitleText>Trigger</NierTitleText></h1>
+      <h1 className="nier-page-title">Trigger</h1>
       <button type="button" className="trigger-back" disabled={busy !== null || draft !== null} onClick={() => void updateDocument('reload')}>
         {busy === 'reload' ? '正在加载规则……' : '重新加载规则'}
       </button>
@@ -120,9 +119,11 @@ export function TriggerPanel({ active }: { active: boolean }) {
               <strong id={`${key}-id`}>{trigger.title}</strong>
               <span id={`${key}-summary`} className="trigger-summary">
                 <TriggerStatus status={trigger.status} />
-                <ActionKind action={trigger.action} />
-                {trigger.action?.kind === 'message' ? <span>{trigger.action.destination}</span>
-                  : actionLabels(trigger.action, metadata).map(label => <span key={label}>{label}</span>)}
+                <span className="trigger-target-summary">
+                  <ActionKind action={trigger.action} />
+                  {trigger.action?.kind === 'message' ? <span>{trigger.action.destination}</span>
+                    : actionLabels(trigger.action, metadata).map(label => <span key={label}>{label}</span>)}
+                </span>
                 <span className="trigger-condition-summary">{name}{fields.map(([, value]) => ` · ${value}`).join('')}</span>
               </span>
             </button>

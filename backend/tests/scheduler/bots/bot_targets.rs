@@ -92,12 +92,18 @@ async fn recursive_preflight_accepts_repeated_calls_and_rejects_path_cycles_with
             assert_eq!(rejected.status, 400, "{}", rejected.body);
             let body: Value = serde_json::from_str(&rejected.body).unwrap();
             let issue = body["issues"].as_array().unwrap().iter().find(|i| i["code"] == "map-call-cycle").expect("cycle issue");
-            assert_eq!(issue["callChain"], json!(chain));
+            let expected = if start && file == "call-c.json" { &["b.json", "a.json", "b.json"][..] } else { chain.as_slice() };
+            assert_eq!(issue["callChain"], json!(expected));
         }
         fs::write(bots.join(file), capability(id, if file == "call-b.json" {"b.json"} else {"work.json"}).to_string()).unwrap();
     }
     assert!(s.herdr.calls().is_empty());
-    assert!(!s.config.scheduler.run_directory.exists() || fs::read_dir(&s.config.scheduler.run_directory).unwrap().next().is_none());
+    let response = get_over_tcp(s.server.addr(), "/api/workflow/runs").await;
+    assert_eq!(response.status, 200, "{}", response.body);
+    let list: Value = serde_json::from_str(&response.body).unwrap();
+    let runs = list["runs"].as_array().unwrap();
+    assert_eq!(runs.len(), 2, "only direct launch allocates a preparation");
+    assert!(runs.iter().all(|run| run["kind"] == "prepared" && run["managed"] == false));
 }
 
 

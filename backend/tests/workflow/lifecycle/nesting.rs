@@ -147,8 +147,9 @@ async fn child_freezes_its_own_latest_map_without_freezing_referenced_bots() {
     let child_id = dispatched["snapshot"]["nodes"]["A"]["execution"]["childRunId"].as_str().unwrap();
     let child = detail(&s, child_id).await;
     let run_root = &s.config.scheduler.run_directory;
-    let parent_map = run_root.join(parent["id"].as_str().unwrap()).join("map.json");
-    let child_map = run_root.join(child_id).join("map.json");
+    let parent_map = run_root.join(parent["id"].as_str().unwrap()).join("map.frozen.json");
+    let child_map = run_root.join(child_id).join("map.frozen.json");
+    fs::write(child_map.with_file_name("map.json"), b"invalid external child edit").unwrap();
     assert_eq!(fs::read(parent_map).unwrap(), parent_source);
     assert_eq!(fs::read(&child_map).unwrap(), updated_child.to_string().as_bytes());
     assert_eq!(child["run"]["name"], "[S]Child at dispatch-Outer");

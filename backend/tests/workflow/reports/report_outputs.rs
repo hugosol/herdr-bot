@@ -44,7 +44,7 @@ async fn report_registers_named_addresses_without_business_file_operations() {
     assert!(!absent.parent().unwrap().exists());
     let mut files: Vec<_> = fs::read_dir(&root).unwrap().map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned()).collect();
     files.sort();
-    assert_eq!(files, ["history.jsonl", "map.json", "messages.jsonl", "run.json"]);
+    assert_eq!(files, ["history.jsonl", "map.frozen.json", "map.json", "messages.jsonl", "run.json"]);
 }
 
 // P2/P26: accepting relative paths would turn an ambiguous address into a

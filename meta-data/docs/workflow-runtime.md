@@ -72,10 +72,14 @@ workflow 区分冻结定义与已保存执行。有执行时读 `autoApproved`�
 | 方法及路径 | 请求与结果 |
 | --- | --- |
 | `POST /api/scheduler/maps/{filename}/preflight` | `managerTaskId`、`zone`、`userInput` 三个字符串及可选 `fileInputs: [{id,path}]`；文件 ID 只属于当前 Map 的 `map_input_rule.files` 接口，必需项可暂缺；未声明／重复 ID 或已提供文件不可读仍拒绝。请求的 `zone` 是稳定 ID，空要求传 `""`。整图检查成功返回 `workspaceName`，不创建 Run/Chat。 |
-| `POST /api/scheduler/maps/{filename}/runs` | 与 preflight 相同的严格请求，重新预检。完成启动返回 HTTP 201 详情包；启动失败可返回 HTTP 500 详情包，含已分配 `id`、可得事实及 `startupError`，不是“没创建过”的保证。预检/角色入口失败在分配前拒绝；不能忽略非 2xx 响应正文或盲目再次发起。 |
-| `GET /api/workflow/runs` | 返回 `runs` 数组及有效 `pollIntervalSeconds`；每项 `id`、可空 `run`、`managed`、`readError`。按创建时间倒序，同时间以 ID 排序；不可读项明确错误，不假造空 Run。 |
-| `GET /api/workflow/runs/{id}` | 详情包 `id`、可空 `run`、`managed`、`startupError`、`readError`；可读 Run 另含完整 `reports` 与 `pendingReports`。必要记录不可读明确失败；仅有启动错误但当前记录不可读时仍可返回错误现场。 |
-| `GET /api/workflow/runs/{id}/map` | 只读本 Run 的完整 Map 副本（普通 Map 格式）。缺失、不可解析或节点身份不对应时 HTTP 500，说明文件问题；原 Map 不作回退。Run 详情及保存事实独立读取。 |
+| `POST /api/scheduler/maps/{filename}/prepare` | 保存可不完整的发起参数，分配 ID、创建目录并复制 Map；HTTP 201 返回待启动详情，不启动 Chat 或脚本。 |
+| `POST /api/scheduler/maps/{filename}/runs` | 直接发起，连续执行预启动与正式启动；最终校验读取本次副本。完成启动返回 HTTP 201 详情包；校验失败保留待启动记录，启动阶段失败可返回 HTTP 500 详情包及 `startupError`。不能忽略非 2xx 响应正文或盲目再次发起。 |
+| `PUT /api/workflow/runs/{id}/launch-options` | 保存待启动 Run 的发起参数，字段同预启动；允许不完整，正式启动接受后拒绝修改。 |
+| `POST /api/workflow/runs/{id}/validate` | 无请求体；只读校验当前副本与已保存的发起参数，无执行效果。通过不免除正式启动的再次校验。 |
+| `POST /api/workflow/runs/{id}/start` | 无请求体；重新读取并校验当前副本和参数，通过后冻结同一份内容并启动管理者。拒绝重复启动，不把启动阶段失败退回待启动。 |
+| `GET /api/workflow/runs` | 返回 `runs` 数组及有效 `pollIntervalSeconds`。`kind: "prepared"` 项含 `preparation` 和 `managed:false`；`kind: "execution"` 项保留可空 `run`、`managed`、`readError`。按创建时间倒序，同时间以 ID 排序；不可读项明确错误，不假造空 Run。 |
+| `GET /api/workflow/runs/{id}` | 待启动详情为 `kind:"prepared"`，`preparation` 含 `id,map,createdAt,mapPath,launchOptions`，无节点执行事实；候选 Map 错误不阻止读取准备信息。执行详情为 `kind:"execution"`，保留 `id`、可空 `run`、`managed`、`startupError`、`readError` 及可读时的 `reports`、`pendingReports`。必要记录不可读明确失败。 |
+| `GET /api/workflow/runs/{id}/map` | 待启动时读取当前候选 `map.json`；正式启动后读取冻结定义。返回普通 Map 格式；文件缺失、不可解析或执行节点身份不对应时明确报错，原 Map 不作回退。详情与准备信息独立读取。 |
 | `PATCH /api/workflow/runs/{id}` | 严格 JSON 正文 `{"name":"显示名称"}`；去除首尾空白后必须非空，允许重名。HTTP 200 返回与 GET 相同的更新后详情包。当前管理与历史未接管的可读 Run 都可重命名；不改变运行状态、执行身份或管理归属。非法正文/空名返回 HTTP 400（空名 `run-name-required`），读取/保存失败返回 HTTP 500、`run-read-failed` / `run-save-failed`。 |
 | `POST /api/workflow/runs/{id}/locate` | `{}` 选择 manager；`{"executionId":"..."}` 选择指定执行，包括已保存的旧执行。只聚焦与保存坐标及原生身份同时匹配的目标。目标缺失、身份改变或结果未确认时如实反馈，不启动新 Chat、不切换同名终端，也不保证 Windows 窗口置前。 |
 | `POST /api/workflow/manager/{action}` | action 为 status、prepare_inputs、dispatch、complete、fail、reconcile_dispatch、recover、retry、pause、resume、finish、collect；各自的严格业务参数及返回字段见下文，不是任意动作/状态修改入口。 |
@@ -85,7 +89,7 @@ workflow 区分冻结定义与已保存执行。有执行时读 `autoApproved`�
 
 ### GitHub 仓库探索启动输入
 
-`github-repository-exploration.json` 只接受表单参数方式的启动：请求必须提供 `githubExploration: {githubUrl, parentDirectory}`，两个字符串均须非空白。前端必填与后端预检／启动共同检查；省略对象、任一空项，或改为提供已有 `clone_request` 文件均不能替代这两个参数。不保留管理者补齐克隆参数的启动分支；其他 Map 的通用文件准备规则不变。探索方向及其他要求填写通用“本次要求”，请求使用 `userInput`，原样保存为 `mapInput.runInput` 并进入探索 Chat 的 Run 背景；结束节点也接收这段背景。管理者 Chat 后续补充的对话不会自动同步。移除专用探索方向字段和文件中转，不再接受旧 `explorationDirection` 参数或生成 `exploration_brief.txt`。预检不写文件。启动时由服务端在选定的管理者 zone 下分配 `.manager-zone/.workflow/<run_id>/`，用表单参数生成 UTF-8 `clone_request.json`，将实际绝对路径加入 `mapInput.files`；不修改 `mapInput.runInput`，不允许同一个 ID 同时绑定已有文件和生成材料。材料写入失败返回 `run-material-write-failed`，不启动管理者 Chat；可能留下已写入的部分材料。`inputsReady` 仍由管理者完成输入审阅后通过 `prepare_inputs` 声明，不自动派发。Run 状态和历史仍保存在 `scheduler.run_directory`。
+GitHub 快捷表单可提供 `githubExploration: {githubUrl, parentDirectory}` 生成克隆请求，选择该方式时两个字符串均须非空白。待启动阶段允许暂未填完，正式启动前校验。通用启动门禁不按来源 Map 文件名限制输入方式；用户可以不使用快捷表单，按最终 Map 声明提供已有文件，必需材料也可遵循通用管理者准备规则。探索方向及其他要求填写通用“本次要求”，请求使用 `userInput`，原样保存为 `mapInput.runInput` 并进入探索 Chat 的 Run 背景；结束节点也接收这段背景。管理者 Chat 后续补充的对话不会自动同步。移除专用探索方向字段和文件中转，不再接受旧 `explorationDirection` 参数或生成 `exploration_brief.txt`。预检不写文件。启动时由服务端在选定的管理者 zone 下分配 `.manager-zone/.workflow/<run_id>/`，用表单参数生成 UTF-8 `clone_request.json`，将实际绝对路径加入 `mapInput.files`；不修改 `mapInput.runInput`，不允许同一个 ID 同时绑定已有文件和生成材料。材料在正式启动接受后生成；写入失败保留启动错误和可能已写入的材料，不启动管理者 Chat，也不退回待启动。`inputsReady` 仍由管理者完成输入审阅后通过 `prepare_inputs` 声明，不自动派发。Run 状态和历史仍保存在 `scheduler.run_directory`。
 
 ### 公共角色调用约束
 
@@ -95,7 +99,7 @@ approve 与 context 均只接受同机来源及真实执行关联；结束节点
 
 ### 三份记录的字段
 
-`run.json` 是一个完整对象；各 JSONL 文件每行一个完整对象，以换行结束。时间字段使用 Unix epoch **毫秒整数**，ID 是不透明字符串，不从名称/cwd/时间推导关联。以下可空项以 null 表示；初始化的节点执行、失败和完成均为空，旧执行数组为空。
+待启动的 `run.json` 保存带阶段标识的准备记录与 `launchOptions`，不填造执行字段；正式启动用执行记录替换它，并保存冻结的 `launchOptions`。以下 Run 字段表描述执行记录。`run.json` 是一个完整对象；各 JSONL 文件每行一个完整对象，以换行结束。时间字段使用 Unix epoch **毫秒整数**，ID 是不透明字符串，不从名称/cwd/时间推导关联。以下可空项以 null 表示；初始化的节点执行、失败和完成均为空，旧执行数组为空。
 
 | 对象 | 序列化字段及意义 |
 | --- | --- |
@@ -112,7 +116,7 @@ approve 与 context 均只接受同机来源及真实执行关联；结束节点
 | finished | `id`、`at`、真实管理者 `actor` Chat 引用；结束节点交接时另有 `reason: "handed-to-user"`，普通完成省略；重复 finish 不覆盖。 |
 | report | `id`、`type=report`、`at`、`runId`、`nodeId`、`executionId`、真实 `from`/`to` Chat 引用、`body`、`canComplete` boolean 及可选 `outputs: [{id,path}]` 实际地址数组；历史缺新增字段可读但不补 true。只在 messages.jsonl 追加，不包含已读或投递成功事实。 |
 
-管理者、node 与 retry 的共同启动阶段统一为 `workspace`、`tab`、`start`、`identity`、`association`、`history`、`submit`；管理者另有记录初始化阶段 `initialize`，node 另有定义解析阶段 `resolve` 与提交运行状态阶段 `state`。其中 `history` 指提交首次指示前写入 **Chat 历史会话列表**，不是追加 Run 的 `history.jsonl`。管理者在此失败也返回 `stage=history`（不再归入 `association`）；已保存的真实关联和 `associationSaved=true` 保留，`inputAttempted/inputSubmitted=false`，不会提交首次指示。node 与 retry 同样保留关联和失败事实；retry 不覆盖旧执行。Run 执行历史追加失败仍使用既有 `historyError`／部分生效反馈，不等同于这个启动阶段。
+管理者、node 与 retry 的共同启动阶段统一为 `workspace`、`tab`、`start`、`identity`、`association`、`history`、`submit`；管理者在冻结记录后另有环境准备阶段 `environment` 和按需的材料生成阶段 `materials`，node 另有定义解析阶段 `resolve` 与提交运行状态阶段 `state`。其中 `history` 指提交首次指示前写入 **Chat 历史会话列表**，不是追加 Run 的 `history.jsonl`。管理者在此失败也返回 `stage=history`（不再归入 `association`）；已保存的真实关联和 `associationSaved=true` 保留，`inputAttempted/inputSubmitted=false`，不会提交首次指示。node 与 retry 同样保留关联和失败事实；retry 不覆盖旧执行。Run 执行历史追加失败仍使用既有 `historyError`／部分生效反馈，不等同于这个启动阶段。
 
 `history.jsonl` 保存按动作追加的执行/状态事实，不是重放协议：公共说明为操作 `id/at/actor/action`、目标 `nodeId`（节点动作）、`before/after`、说明 `reason` 及相关执行/失败引用。不同动作按需带 `execution`、`failure`、`previousExecution/previousFailure`、核实 `finding` 等；不要求所有事件有全部字段，不用历史字段缺席反推当前状态。具体 complete/fail/recover/retry/reconcile_dispatch/pause/resume/finish 的内容见对应章节。通知代次、collect 检查位置、managed、readError 和 manager startupError 都不是第四份持久业务记录。
 
@@ -154,7 +158,7 @@ Map 型 Bot 只保存 `map_file`，不固化管理者。具体 node 的 `manager
 
 报告保存与宿主通知分阶段反馈。即使真实通知失败，`saved=true` 的报告、完成的子 Run 与已有文件仍可由公开详情读回；不要为通知失败重报、重派、回滚或重新 finish。父节点首次合法 complete 后，才按该 execution 冻结的 `autoClose` 尝试一次精确关闭其关联子 manager Tab。子 finish 不关闭父执行的 Tab；重复 complete 不重复关闭，也不扫描或级联关闭内部 Tab。关闭失败不撤销已保存的父交接。
 
-子启动在既有阶段外公开 `child-preflight`、`child-register`、`child-initialize`、`child-association`。`effects.childRunId` 表示已经保存的父执行指向，`childRecordsInitialized` 表示三份子记录完成初始化；随后仍逐项报告真实 workspace／Tab／agent／身份／关联／提交效果。已登记的子 Run、已启动的 Chat 和已保存的另一侧关联可能在后续阶段失败后保留；这不是跨文件事务，不会自动回滚、重发或重派。应读取逐项结果、父 execution、子 Run 详情与 `startupError` 核实现场，不能把 failed 解释为未创建。子 Run 的结束、对外报告与父 manager 的交接仍是不同动作。
+子启动在既有阶段外公开 `child-prepare`、`child-preflight`、`child-register`、`child-initialize`、`child-association`。复制失败属于 `child-prepare`；副本校验失败保留自动准备现场，不允许从页面改成独立根 Run 启动。`effects.childRunId` 表示已经保存的父执行指向，`childRecordsInitialized` 表示三份子记录完成初始化；随后仍逐项报告真实 workspace／Tab／agent／身份／关联／提交效果。已登记的子 Run、已启动的 Chat 和已保存的另一侧关联可能在后续阶段失败后保留；这不是跨文件事务，不会自动回滚、重发或重派。应读取逐项结果、父 execution、子 Run 详情与 `startupError` 核实现场，不能把 failed 解释为未创建。子 Run 的结束、对外报告与父 manager 的交接仍是不同动作。
 
 ### 独立 retry 与迟到旧报告
 
@@ -172,9 +176,11 @@ Map 型 Bot 只保存 `map_file`，不固化管理者。具体 node 的 `manager
 
 根 Run 的 Map 文件输入声明与本次实际文件绑定分开维护，操作见 [Map 公开输入与输出规则](scheduler.md#map-公开输入与输出规则)。本次要求只传递业务文字，不编码 Run／execution 身份或文件发现协议；`mapInput.runInput` 和 `mapInput.files` 在运行背景分段显示，重新进入详情及后端重启后仍读持久事实。未提供即缺席，包括必需文件尚缺时也可启动管理者；不会生成占位地址或默认路径。已保存地址不承诺源文件正文不再变化。
 
-在 scheduler 选中 Map，打开「+ 发起 Run」，选择 manager 类型的 omp 或 pi Task 与已登记 zone。Workspace 名称来自管理者 zone 的目录名，不退回默认或当前 Workspace。可先校验配置；「启动 Run」会重新执行同一整图预检，然后创建独立 Run。三份 Bot 文档允许空文本，不是业务质量门禁。
+在 scheduler 选中 Map，可以直接发起，也可以先预启动。直接发起连续完成预启动与正式启动；预启动只分配身份和复制 Map，成功后进入 workflow 详情。待启动详情允许保存管理者 Task、zone、本次要求及文件输入，展示副本路径和只读图，并提供刷新、校验与正式启动。用户在外部编辑副本并保存后手动刷新；不提供 Map 编辑器。副本损坏时图区域显示错误，准备信息仍可读取。
 
-启动前请确认角色 Task 的固定扩展入口与所选宿主匹配，已在部署的 my-agent-toolkit 中交付并可加载；各宿主不自动续接其他会话，且管理者能按绝对路径读取 Map、本说明及运行记录。原 Map 的编辑只影响之后启动的 Run；正在使用的 Bot、Task 等引用不是运行环境快照。本服务对已提供的实际文件输入在根启动、输入准备与节点派发前检查存在且可打开；管理者另行负责输入语义核实，服务端不自动探测业务内容正确性或持续可用性，也不修改原生会话目录。缺失扩展入口会明确拒绝启动，不用空扩展代替。
+正式启动要求 manager 类型的 omp 或 pi Task 与已登记 zone。Workspace 名称来自管理者 zone 的目录名，不退回默认或当前 Workspace。独立校验不执行工作；正式启动重新校验当前副本及参数，失败保留同一待启动记录，通过后才生成节点事实、名称和固定位置绑定并冻结配置。三份 Bot 文档允许空文本，不是业务质量门禁。chief、Trigger 与子 Run 自动连续完成相同阶段，不等待人工编辑。
+
+启动前请确认角色 Task 的固定扩展入口与所选宿主匹配，已在部署的 my-agent-toolkit 中交付并可加载；各宿主不自动续接其他会话，且管理者能按绝对路径读取 Map、本说明及运行记录。原 Map 的编辑只影响之后预启动复制的 Run；正在使用的 Bot、Task 等引用不是运行环境快照。本服务对已提供的实际文件输入在根启动、输入准备与节点派发前检查存在且可打开；管理者另行负责输入语义核实，服务端不自动探测业务内容正确性或持续可用性，也不修改原生会话目录。缺失扩展入口会明确拒绝启动，不用空扩展代替。
 
 auto `connect-bot` 是发起与 Resume 的必需集成，manager 与 node 必须完成有效接入后才能执行业务请求。它不替代 Run 关联与角色授权；共享接入 token 不向模型暴露。关闭接入或进入离线保留期后，角色请求必须拒绝；原生会话切换保持 Chat 接入，但仍取消旧原生请求和审批。固定入口与适用角色统一在 Suite 页面只读查看，未选择 Suite 也加载。
 
@@ -196,7 +202,13 @@ Resume 进入 chat 历史入口，以 chatId 选择 Chat，再明确选择其原
 
 ## 记录及配置
 
-每个新 Run 目录在管理者开始前保存校验通过的完整 `map.json` 和三份运行记录。原 Map 的文件名只作为来源；副本不提供编辑、同步或版本管理。派发、retry、输入准备、finish 和 workflow 都读取该副本。每个子 Run 在自身启动时才冻结自己的 Map；不复制 Bot、Task、脚本、Skill、文档、材料正文或环境。
+预启动在独立 Run 目录保存可编辑的 `map.json` 与待启动记录，不创建节点执行状态。原 Map 文件名只作为来源，来源后续变化不会覆盖本次副本；本次编辑也不写回来源。待启动记录重启后仍可编辑和正式启动。
+
+正式启动把本次校验通过的同一份内容保存为 `map.frozen.json`，并将 `run.json` 从准备记录转换为执行记录，再启动管理者。发起参数随转换冻结，重复启动或修改发起参数均拒绝；外部修改候选 `map.json` 不改变派发、retry、输入准备、finish、管理者读取路径或 workflow 图。已接受启动后的失败不退回待启动。旧执行记录仍沿用原有 `map.json` 读取方式，不补写历史冻结文件。
+
+每个子 Run 在自身正式启动时才冻结自己的 Map；不复制 Bot、Task、Suite、脚本、Skill、文档、材料正文或环境，不支持运行中改图或完整依赖版本管理。
+
+准备信息的 `mode` 区分 scheduler 的 `manual` 与 chief、Trigger、子 Run 的 `automatic`。只有 manual 待启动记录提供页面参数编辑和正式启动。automatic 调用被拒绝后保留可观察现场，但不能从详情绕过原调用授权再次启动，不能把子 Run 当作独立根 Run 发起。
 
 三份运行记录为：
 
@@ -220,7 +232,7 @@ Resume 进入 chat 历史入口，以 chatId 选择 Chat，再明确选择其原
 
 用户应从 workflow 进入已关联的管理者 Chat，表达“检查当前事实与历史写入错误，核实后继续”，不要手填身份参数、修改运行文件或盲目重派。manager-chat 的公共 Prompt 必须解释上述已提交/未提交区别、读取三份路径与检查每项结果的责任；node-chat 应继续按真实执行身份报告，不把历史错误当作回滚或重做指令。本文描述的接口位于后端 HTTP 和三份持久记录；外部角色扩展的实际部署/Prompt 注入仍须独立 toolkit/Herdr 证据，不能以 HTTP 验收冒充。
 
-正常顺序为整图预检 → Map 副本及运行记录全部初始化 → Workspace/Tab/agent 启动 → 获取原生 session_id → 持久保存 Run 的真实关联 → 提交初始指示。单文件更新使用同目录临时文件后替换，不先删除正式文件。不承诺跨文件事务、断电恢复、多进程写入协议或外部 Chat 回滚。
+正常顺序为预启动分配身份并复制 Map → 可选外部编辑和只读校验 → 正式启动校验当前副本并冻结配置、初始化运行记录 → Workspace/Tab/agent 启动 → 获取原生 session_id → 持久保存 Run 的真实关联 → 提交初始指示。单文件更新使用同目录临时文件后替换，不先删除正式文件。不承诺跨文件事务、断电恢复、多进程写入协议或外部 Chat 回滚。
 
 ### 损坏记录与 Windows 文件协调
 
@@ -238,9 +250,11 @@ Resume 进入 chat 历史入口，以 chatId 选择 Chat，再明确选择其原
 
 ### 后端重启：历史现场只读
 
+待启动 Run 不属于已开始执行的历史现场。重启后仍保留同一 ID、候选副本和发起参数，可以继续编辑、校验和正式启动；这不会给旧管理者恢复写入资格。以下只读约束针对已接受正式启动的 Run。
+
 嵌套管理者 Chat 的普通恢复依据持久唯一关联：子 Run 的 manager 与父 node 的同一次 execution 必须相互对应；它同时加载 manager-chat 与 node-chat，而非根据 Chat 名称、cwd 或当前选择推测角色。retry 后的旧 Chat 仍对应保留的旧 execution 与旧 child，不改绑到新执行。恢复使用明确来源 Task 的当前会话环境，不重新应用 task launch config，不新建 Run、execution 或提交业务输入；非法／不唯一的关联明确拒绝，不能以普通 manager 角色替代双角色校验。旧非嵌套记录缺少 parent／childRunId 字段仍按非嵌套历史读取，不要求迁移或增加旧业务别名。角色查找扫描 Run 记录，但只反序列化身份与角色关联字段；旧记录缺少成果批准字段不阻断任何 Chat 的恢复。JSON 无法解析或关联本身不可判定时仍拒绝恢复，不跳过记录、不推测角色。此读取方式仅用于 Chat 恢复，不迁移 Run，也不改变 workflow 操作的完整记录校验。
 
-历史 Run 仅允许通过上述 PATCH 修改人用名称；名称写入 `run.json`，重启后保留，不向执行历史或报告追加事件。名称不参与调度、身份解析、Chat 名称、Map 引用或管理权限；同 Run 的名称更新与工作流写入互斥，外部身份等待期间保存的名称也不会被迟到的启动关联覆盖。
+已开始执行的历史 Run 仅允许通过上述 PATCH 修改人用名称；名称写入 `run.json`，重启后保留，不向执行历史或报告追加事件。名称不参与调度、身份解析、Chat 名称、Map 引用或管理权限；同 Run 的名称更新与工作流写入互斥，外部身份等待期间保存的名称也不会被迟到的启动关联覆盖。
 
 管理归属仅存在于创建 Run 的当前后端进程；`managed=false` 是服务上下文事实，不是持久 Run 状态。真正重启服务后，旧 Run 仍可通过详情链接及 `GET /api/workflow/runs/<Run ID>` 读取，原 running/paused/completed 等状态、节点失败、执行与已知管理者/节点 Chat 关联、报告和三份记录保持原样。服务不扫描记录恢复控制权，不把 running 改写为 failed/completed，不发起执行，也不提供自动或手动接管入口。
 

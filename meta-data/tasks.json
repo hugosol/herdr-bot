@@ -245,21 +245,8 @@
       "suite": "codebase-exploration-omp"
     },
     {
-      "id": "task-18ea1ebd6e990f00-0",
-      "name": "pstack",
-      "group": "developer",
-      "chatName": "{zone.name} · {task.name} · {chat.no}",
-      "agent": "omp",
-      "taskType": "normal",
-      "model": "gpt-6.1-sol",
-      "thinking": "medium",
-      "skill": null,
-      "prompt": "",
-      "suite": "pstack-omp"
-    },
-    {
       "id": "task-18eab7d1e9b2052c-0",
-      "name": "pstack-grilling",
+      "name": "pstack",
       "group": "developer",
       "chatName": "{zone.name} · {task.name} · {chat.no}",
       "agent": "omp",
@@ -269,19 +256,6 @@
       "skill": "grill-with-docs",
       "prompt": "",
       "suite": "pstack-grilling-suite-omp"
-    },
-    {
-      "id": "task-18eab86c4103e184-1",
-      "name": "taste-skill页面重构",
-      "group": "developer",
-      "chatName": "[UI] {zone.name} · {chat.no}",
-      "agent": "omp",
-      "taskType": "normal",
-      "model": "gpt-6.2-astra",
-      "thinking": "high",
-      "skill": "design-taste-frontend",
-      "prompt": "请审查并重新设计当前项目的其中一个页面\n先运行项目并检查现有页面，保留业务功能、路由和交互\n沿用现有技术栈和品牌主色\n然后看交互和样式有什么优化的地方，需要同时考虑适配PC端和手机端",
-      "suite": "taste-skill-omp"
     },
     {
       "id": "task-18eb3964c01e901c-0",
@@ -311,7 +285,7 @@
     },
     {
       "id": "task-18eb4e193a411cd4-1",
-      "name": "taste-skill-grilling",
+      "name": "taste-skill页面重构",
       "group": "developer",
       "chatName": "{zone.name} · {task.name} · {chat.no}",
       "agent": "omp",
@@ -359,6 +333,19 @@
       "thinking": "high",
       "skill": null,
       "prompt": "默认使用Scrapling的MCP浏览网页\n每次启动前，用browser_load_state加载E:\\Developer\\tools\\ScraplingStates\\login-state.json获取登录状态，然后使用以下scrapling参数播放提供的链接\n```json\n   {\n     \"headless\": true,\n     \"real_chrome\": true,\n     \"proxy\": \"http://127.0.0.1:10808\",\n     \"additional_args\": {\n       \"args\": [\"--autoplay-policy=no-user-gesture-required\"],\n       \"ignore_default_args\": [\"--mute-audio\"]\n     }\n   }\n ```",
+      "suite": "scrapling-pi"
+    },
+    {
+      "id": "task-18ed2c82d287fa78-0",
+      "name": "翻译X文章",
+      "defaultZone": "default/bot-playground",
+      "chatName": "{zone.name} · {task.name} · {chat.no}",
+      "agent": "pi",
+      "taskType": "normal",
+      "model": "gpt-6.1-sol",
+      "thinking": "medium",
+      "skill": "expert-translate",
+      "prompt": "使用Scrapling的MCP浏览网页\n每次启动前，用browser_load_state加载E:\\Developer\\tools\\ScraplingStates\\login-state.json获取登录状态，然后使用以下scrapling参数获取页面上的文章\n```json\n   {\n     \"headless\": true,\n     \"real_chrome\": true,\n     \"proxy\": \"http://127.0.0.1:10808\",\n     \"additional_args\": {\n       \"args\": [\"--autoplay-policy=no-user-gesture-required\"]\n     }\n   }\n ```\n然后使用科技类翻译大师翻译以下文章，生成html结果：",
       "suite": "scrapling-pi"
     }
   ]

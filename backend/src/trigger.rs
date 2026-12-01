@@ -256,7 +256,6 @@ impl From<runs::RunError> for ActionError {
     fn from(error: runs::RunError) -> Self {
         match error {
             runs::RunError::Preflight(error) => Self::new("run-preflight-rejected", error.message()),
-            runs::RunError::Task(error) => Self::new(error.code(), error.message()),
             runs::RunError::Failed(value) => Self::new("map-preparation-failed", value["message"].as_str().unwrap_or("无法准备 Trigger Map。")),
             _ => Self::new("map-preparation-failed", "无法准备 Trigger Map。"),
         }
@@ -321,7 +320,7 @@ impl Action {
             PreparedCall::Task(_) if edited && call.task_launch.is_none() =>
                 Err(ActionError::new("task-launch-required", "修改 Task 型 Bot 的动作时必须保存完整的发起选项。")),
             PreparedCall::Task(chat) => chat.validate(state, call.task_launch.as_ref()).await.map_err(Into::into),
-            PreparedCall::Map(map, input) => runs::validate_map_start(state, &map, &input).await.map_err(Into::into),
+            PreparedCall::Map(map, input) => runs::validate_map_start(state, &map, &input).await.map(drop).map_err(Into::into),
             PreparedCall::Script { script, .. } => scripts::validate_binding(state, &script)
                 .map_err(|message| ActionError::new("script-binding-rejected", message)),
         }
@@ -359,12 +358,12 @@ impl ActionDiagnostic<'_> {
                 Err(error) => (launch.id.as_str(), "map-launch-failed", error.effect(), error.code(), error.fallback_candidate()),
             },
             Err(error) => {
-                let reason = match error {
-                    runs::RunError::Preflight(_) => "run-preflight-rejected",
-                    runs::RunError::Task(error) => error.code(),
-                    _ => "run-preparation-failed",
+                let (run, reason) = match error {
+                    runs::RunError::PreparedRejected { id, .. } => (id.as_str(), "run-preflight-rejected"),
+                    runs::RunError::Preflight(_) => ("-", "run-preflight-rejected"),
+                    _ => ("-", "run-preparation-failed"),
                 };
-                ("-", "map-preparation-rejected", ChatLaunchEffect::NotStarted, reason, None)
+                (run, "map-preparation-rejected", ChatLaunchEffect::NotStarted, reason, None)
             }
         };
         let name = candidate.map_or("-", map_launch::Fallback::name);
@@ -438,7 +437,7 @@ async fn execute_action(
     };
     let chat = match prepared {
         PreparedCall::Task(chat) => chat,
-        PreparedCall::Map(map, input) => return diagnostic.map_result(runs::start_map(state, map, input).await),
+        PreparedCall::Map(map, input) => return diagnostic.map_result(runs::start_map(state, map, input, id).await),
         PreparedCall::Script { script, zone, input, files } => {
             return execute_script(state, diagnostic, script, zone, input, files).await;
         }

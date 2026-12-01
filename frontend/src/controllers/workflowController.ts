@@ -9,28 +9,47 @@ export type RunPreflightInput = {
   githubExploration?: { githubUrl: string; parentDirectory: string }
 }
 export type PreflightIssue = { code: string; target: 'map' | 'node' | 'bot' | 'task' | 'manager' | 'zone' | 'run-input'; message: string; nodeId?: string; botId?: string; taskId?: string; inputId?: string; callChain?: string[] }
-export type RunPreflightResult = { kind: 'valid'; workspaceName: string } | { kind: 'rejected'; message: string; issues: PreflightIssue[] }
+type LaunchRejection = { kind: 'rejected'; message: string; issues: PreflightIssue[]; runId?: string }
+export type RunPreflightResult = { kind: 'valid'; workspaceName: string } | LaunchRejection
 
-export async function preflightRun(file: string, input: RunPreflightInput): Promise<RunPreflightResult> {
-  const response = await fetch(`/api/scheduler/maps/${encodeURIComponent(file)}/preflight`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
-  })
-  const value = await response.json()
-  if (response.ok && typeof value?.workspaceName === 'string') return { kind: 'valid', workspaceName: value.workspaceName }
-  if (!response.ok && value?.code === 'run-preflight-rejected' && Array.isArray(value.issues)) {
-    return { kind: 'rejected', message: value.message, issues: value.issues }
+type LaunchReply = { id?: string; code?: string; message?: string; issues?: PreflightIssue[]; workspaceName?: string; runId?: string }
+const schedulerMapPath = (file: string) => `/api/scheduler/maps/${encodeURIComponent(file)}`
+const runPath = (id: string) => `/api/workflow/runs/${encodeURIComponent(id)}`
+
+function jsonRequest(method: string, input: unknown): RequestInit {
+  return { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input) }
+}
+
+function launchRejection(value: LaunchReply): LaunchRejection | undefined {
+  if (value?.code === 'run-preflight-rejected' && Array.isArray(value.issues)) {
+    return { kind: 'rejected', message: value.message ?? '启动预检未通过。', issues: value.issues, runId: value.runId }
   }
+}
+
+async function validateLaunch(url: string, command: RequestInit): Promise<RunPreflightResult> {
+  const response = await fetch(url, command)
+  const value: LaunchReply = await response.json()
+  if (response.ok && typeof value?.workspaceName === 'string') return { kind: 'valid', workspaceName: value.workspaceName }
+  const rejection = launchRejection(value)
+  if (!response.ok && rejection) return rejection
   throw new Error(value?.message ?? `启动预检未取得有效响应：HTTP ${response.status}`)
 }
 
-export async function startRun(file: string, input: RunPreflightInput): Promise<{ id: string } | Extract<RunPreflightResult, { kind: 'rejected' }>> {
-  const response = await fetch(`/api/scheduler/maps/${encodeURIComponent(file)}/runs`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
-  })
-  const value = await response.json()
+export function preflightRun(file: string, input: RunPreflightInput): Promise<RunPreflightResult> {
+  return validateLaunch(`${schedulerMapPath(file)}/preflight`, jsonRequest('POST', input))
+}
+
+export function validatePreparedRun(id: string): Promise<RunPreflightResult> {
+  return validateLaunch(`${runPath(id)}/validate`, { method: 'POST' })
+}
+
+export async function startRun(file: string, input: RunPreflightInput): Promise<{ id: string } | LaunchRejection> {
+  const response = await fetch(`${schedulerMapPath(file)}/runs`, jsonRequest('POST', input))
+  const value: LaunchReply = await response.json()
   // Startup failures also carry a Run ID and belong on its refreshable detail.
   if (typeof value?.id === 'string') return { id: value.id }
-  if (value?.code === 'run-preflight-rejected' && Array.isArray(value.issues)) return { kind: 'rejected', message: value.message, issues: value.issues }
+  const rejection = launchRejection(value)
+  if (rejection) return rejection
   throw new Error(value?.message ?? `启动未取得有效响应：HTTP ${response.status}；不会自动重试，请先核实现场。`)
 }
 
@@ -50,11 +69,34 @@ export type NodeState = {
 }
 export type Run = { id: string; name?: string; map: string; createdAt: number; managerTaskId: string; zone: string; managerZoneId?: string; zoneBindings?: Record<string, string>; workspaceName: string; mapInput: { runInput: string; files: FileAddress[] }; mapOutput: { files: FileAddress[] }; inputsReady?: boolean; finished?: { reason?: 'handed-to-user' }; status: string; manager: ChatReference | null; nodes: Record<string, NodeState> }
 export type Report = { id: string; at: number; nodeId: string; executionId: string; body: string; from: ChatReference | null; source?: { kind: 'typescript'; script: string } | { kind: 'rust_script'; rustScript: string }; to: ChatReference; canComplete?: boolean; outputs: FileAddress[] }
-export type RunDetail = { id: string; run: Run | null; managed: boolean; readError: string | null; startupError: Failure | null; reports: Report[]; pendingReports: Record<string, string> }
+type PreparationOrigin = { kind: 'scheduler' } | { kind: 'trigger'; triggerId: string } | { kind: 'chief'; delegationId: string } | { kind: 'child'; parent: { runId: string; nodeId: string; executionId: string } }
+export type Preparation = { id: string; map: string; createdAt: number; mapPath: string; mode: 'manual' | 'automatic'; origin: PreparationOrigin; launchOptions: RunPreflightInput }
+export type PreparedRunDetail = { id: string; kind: 'prepared'; managed: false; preparation: Preparation }
+type ExecutionEntry<R> = { id: string; kind: 'execution'; managed: boolean; readError: string | null; run: R | null }
+export type ExecutionRunDetail = ExecutionEntry<Run> & { startupError: Failure | null; reports: Report[]; pendingReports: Record<string, string> }
+export type RunDetail = ExecutionRunDetail | PreparedRunDetail
+export type ExecutionRunEntry = ExecutionEntry<{ name?: string; map: string; createdAt: number; status: string; nodes: Record<string, { status: string }> }>
+export type RunEntry = ExecutionRunEntry | PreparedRunDetail
 
-export type RunEntry = { id: string; managed: boolean; readError: string | null; run: { name?: string; map: string; createdAt: number; status: string; nodes: Record<string, { status: string }> } | null }
-async function readJSON<T>(url: string): Promise<T> {
-  const response = await fetch(url)
+export function prepareRun(file: string, input: RunPreflightInput): Promise<PreparedRunDetail> {
+  return readJSON(`${schedulerMapPath(file)}/prepare`, jsonRequest('POST', input))
+}
+
+export function savePreparedLaunchOptions(id: string, input: RunPreflightInput): Promise<PreparedRunDetail> {
+  return readJSON(`${runPath(id)}/launch-options`, jsonRequest('PUT', input))
+}
+
+export async function startPreparedRun(id: string): Promise<ExecutionRunDetail | LaunchRejection> {
+  const response = await fetch(`${runPath(id)}/start`, { method: 'POST' })
+  const value = await response.json()
+  if (value?.kind === 'execution' && value.id === id) return value
+  const rejection = launchRejection(value)
+  if (rejection) return rejection
+  throw new Error(value?.message ?? `启动未取得有效响应：HTTP ${response.status}；不会自动重试，请先核实现场。`)
+}
+
+async function readJSON<T>(url: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(url, init)
   const value = await response.json()
   if (!response.ok) throw new Error(value.message ?? `查询失败：HTTP ${response.status}`)
   return value
@@ -83,7 +125,7 @@ export async function locateRunChat(id: string, executionId?: string): Promise<s
   return value.message
 }
 
-export async function renameRun(id: string, name: string): Promise<RunDetail> {
+export async function renameRun(id: string, name: string): Promise<ExecutionRunDetail> {
   const response = await fetch(`/api/workflow/runs/${encodeURIComponent(id)}`, {
     method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }),
   })

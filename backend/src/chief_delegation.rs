@@ -54,8 +54,14 @@ struct Prepared {
     facts: Facts,
     preset: ResolvedPreset,
     chat_no: String,
-    run: Option<crate::runs::PreparedRun>,
+    run: Option<MapPreview>,
     material_contents: Vec<Vec<u8>>,
+}
+struct MapPreview {
+    file: String,
+    source: String,
+    title: String,
+    options: crate::runs::preflight::RunPreflightRequest,
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -173,6 +179,18 @@ pub(crate) struct Launch {
     pub name: String,
 }
 impl Launch {
+    pub(crate) fn fail_before_run(&self, code: &str, message: &str) -> io::Result<()> {
+        self.store.access(true, |records| {
+            let record = records.iter_mut().find(|record| record.id == self.id)
+                .ok_or_else(|| io::Error::other("delegation missing"))?;
+            record.creation.stage = chats::Stage::Failed;
+            record.creation.failure = Some(chats::Failure {
+                stage: chats::FailureStage::Start, code: code.to_owned(), message: message.to_owned(),
+            });
+            Ok(())
+        })
+    }
+
     pub fn finish_run(&self, run: &crate::runs::Run, effects: &crate::runs::Effects, failure: Option<&str>) -> io::Result<()> {
         let mut view = ChatCreationView::starting(self.id.clone(), self.name.clone(), run.zone.clone(), run.manager_task_id.clone());
         view.stage = if failure.is_some() { chats::Stage::Failed } else { chats::Stage::Succeeded };
@@ -286,9 +304,10 @@ async fn resolve(
         if let Some(unknown) = request.output_rule.iter().find(|rule| !public.iter().any(|file| file.id == rule.id)) {
             return Err(rejected("undeclared-output", format!("Map 未声明本次委派所需的公开文件输出 {}。", unknown.id)));
         }
-        Some(crate::runs::root_run(file.clone(), input, checked, &task, id.to_owned()))
+        state.tasks.validate_environment(&task).map_err(Error::Task)?;
+        Some(MapPreview { file: file.clone(), source: checked.map_source, title: checked.naming.manager_title(), options: input })
     } else { None };
-    let name = run.as_ref().and_then(|prepared| prepared.run.name.clone())
+    let name = run.as_ref().map(|prepared| prepared.title.clone())
         .unwrap_or_else(|| chats::render_chat_name(&task.chat_name, &cwd, &task, chat_no));
     if name.trim().is_empty() || name.contains(['\n', '\r']) {
         return Err(rejected("chat-name-required", "命名规则必须生成有效单行名称。"));
@@ -334,8 +353,9 @@ async fn resolve(
     let fixed = &task.trigger.prompt;
     let skill = preset.trigger.native_skill.as_deref();
     let prompt = if let Some(prepared) = &run {
-        let run = &prepared.run;
-        state.prompts.manager(fixed, skill, &run.manager_context(state), Some(&request.output_rule))
+        let input = crate::runs::MapInput { run_input: request.input.clone(), files: prepared.options.file_inputs.clone() };
+        let context = crate::runs::prelaunch::manager_preview_context(state, id, &cwd, &input);
+        state.prompts.manager(fixed, skill, &context, Some(&request.output_rule))
     } else {
         state.prompts.chief_delegated_task(fixed, skill, &crate::prompts::ChiefDelegationContext {
             id,
@@ -417,20 +437,21 @@ pub(crate) async fn commit(state: AppState, input: CommitRequest) -> Result<Outc
             return Err(Error::Stale(Box::new(error)));
         }
     };
+    let approved_args = chats::agent_launch_args(&prepared.preset.env, Some(&prepared.preset.trigger));
     if fresh.facts != prepared.facts
         || fresh.material_contents != prepared.material_contents
-        || chats::agent_launch_args(&fresh.preset.env, Some(&fresh.preset.trigger))
-            != chats::agent_launch_args(&prepared.preset.env, Some(&prepared.preset.trigger))
+        || fresh.run.as_ref().map(|map| &map.source) != prepared.run.as_ref().map(|map| &map.source)
+        || chats::agent_launch_args(&fresh.preset.env, Some(&fresh.preset.trigger)) != approved_args
     {
         return Err(rejected(
             "delegation-preview-stale",
             "目标、Task、zone、材料地址或完整输入已变化；本次未发起，请重新预览并确认。",
         ));
     }
-    prepared.preset.env.suite_args = match state.tasks.prepare_environment(&prepared.facts.task) {
-        Ok(args) => args,
-        Err(error) => return Err(Error::Task(error)),
-    };
+    use crate::runs::prelaunch;
+    if prepared.run.is_none() {
+        prepared.preset.env.suite_args = state.tasks.prepare_environment(&prepared.facts.task).map_err(Error::Task)?;
+    }
     let view = ChatCreationView::starting(
         input.preview_id.clone(),
         prepared.facts.name.clone(),
@@ -443,15 +464,25 @@ pub(crate) async fn commit(state: AppState, input: CommitRequest) -> Result<Outc
             if claim.claim_id != claim_id { return Err(crate::chief::Error::NotCurrent); }
             Ok(state.delegations.insert(Record {
                 id: input.preview_id.clone(), facts: prepared.facts.clone(), creation: view.clone(), chat_id: None,
-                run_id: prepared.run.as_ref().map(|prepared| prepared.run.id.clone()),
+                run_id: prepared.run.as_ref().map(|_| input.preview_id.clone()),
             }))
         }).map_err(Error::Chief)?.map_err(Error::Storage)?;
     }
-    if let Some(run) = prepared.run {
-        return crate::runs::launch_root(state.clone(), run, prepared.facts.task, prepared.preset, Some(Launch {
-            store: Arc::clone(&state.delegations), id: input.preview_id,
-            prompt: prepared.facts.prompt, name: prepared.facts.name,
-        })).await.map(Outcome::Run).map_err(Error::Run);
+    if let Some(map) = prepared.run {
+        let launch = Launch { store: Arc::clone(&state.delegations), id: input.preview_id.clone(),
+            prompt: prepared.facts.prompt, name: prepared.facts.name };
+        if let Err(message) = prelaunch::prepare_copy(&state, map.file, map.options, input.preview_id.clone(),
+            prelaunch::Origin::Chief { delegation_id: input.preview_id.clone() }, map.source.into_bytes()).await
+        {
+            launch.fail_before_run("run-prepare-failed", &message).map_err(Error::Storage)?;
+            return Err(Error::Run(prelaunch::preparation_error(&message)));
+        }
+        let authority = prelaunch::AutomaticStart::Chief {
+            launch, approved_source: fresh.run.expect("confirmed Map preview").source,
+            task: prepared.facts.task, cwd: prepared.facts.cwd, args: approved_args,
+        };
+        let started = prelaunch::start(&state, input.preview_id, Some(authority)).await.map_err(Error::Run)?;
+        return started.readback(&state).await.map(Outcome::Run).map_err(Error::Run);
     }
     let job = state.chat_creations.insert(view.clone()).await;
     let store = Arc::clone(&state.delegations);

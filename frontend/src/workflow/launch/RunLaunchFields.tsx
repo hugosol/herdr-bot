@@ -1,9 +1,9 @@
-import type { ReactNode } from 'react'
-import { GroupOptions } from '../../app/entityGroups'
+import { useEffect, useState, type ReactNode } from 'react'
+import { GroupOptions, useGroupRefresh } from '../../app/entityGroups'
 import type { MapFileInput } from '../../controllers/schedulerController'
-import type { Task } from '../../controllers/taskController'
+import { fetchTasks, type Task } from '../../controllers/taskController'
 import type { RunPreflightInput } from '../../controllers/workflowController'
-import type { ZoneRegistration } from '../../controllers/zoneController'
+import { fetchZones, type ZoneRegistration } from '../../controllers/zoneController'
 import { MapInputRequirements } from '../../scheduler/maps/MapInputRequirements'
 
 const GITHUB_EXPLORATION_MAP = 'github-repository-exploration.json'
@@ -15,6 +15,27 @@ export function runLaunchDefaults(file: string) {
 
 export function runWorkspaceName(path: string) {
   return path.replace(/[\\/]+$/, '').split(/[\\/]/).at(-1) ?? ''
+}
+
+export function useRunLaunchCatalog(active: boolean, revision: number) {
+  const groups = useGroupRefresh()
+  const [catalog, setCatalog] = useState<{ tasks: Task[]; zones: ZoneRegistration[]; loading: boolean; error: string | null }>({ tasks: [], zones: [], loading: true, error: null })
+  useEffect(() => {
+    if (!active) return
+    let valid = true
+    setCatalog(previous => ({ ...previous, loading: true, error: null }))
+    void Promise.all([fetchTasks(), fetchZones()]).then(([tasks, zones]) => {
+      if (!valid) return
+      const message = [tasks, zones].flatMap(result => result.kind === 'ok' ? [] : [result.kind === 'rejected' ? result.message : '启动选项读取失败。'])
+      setCatalog({
+        tasks: tasks.kind === 'ok' ? tasks.tasks.filter(task => task.taskType === 'manager') : [],
+        zones: zones.kind === 'ok' ? zones.zones : [],
+        loading: false, error: message.length ? message.join('；') : null,
+      })
+    })
+    return () => { valid = false }
+  }, [active, revision, groups])
+  return catalog
 }
 
 type RunLaunchValues = Omit<RunPreflightInput, 'fileInputs'>
@@ -43,8 +64,8 @@ export function RunLaunchFields({ input, onChange, tasks, zones, loading = false
     <p>Workspace 从管理者 zone 目录名推导；不选择当前或默认 Workspace。实际目标可用性在启动时确认。</p>
     {github && <>
       <div className="scheduler-github-fields">
-        <label>GitHub 仓库链接<input id={`${prefix}-file-input-github_url`} required value={github.githubUrl} disabled={busy} onChange={event => onChange({ githubExploration: { ...github, githubUrl: event.target.value } })} placeholder="例如 https://github.com/owner/repo" /></label>
-        <label>克隆父目录<input id={`${prefix}-file-input-parent_directory`} required value={github.parentDirectory} disabled={busy} onChange={event => onChange({ githubExploration: { ...github, parentDirectory: event.target.value } })} placeholder={'服务器已有目录，例如 D:\\repos'} /></label>
+        <label>GitHub 仓库链接<input id={`${prefix}-github-field-github_url`} required value={github.githubUrl} disabled={busy} onChange={event => onChange({ githubExploration: { ...github, githubUrl: event.target.value } })} placeholder="例如 https://github.com/owner/repo" /></label>
+        <label>克隆父目录<input id={`${prefix}-github-field-parent_directory`} required value={github.parentDirectory} disabled={busy} onChange={event => onChange({ githubExploration: { ...github, parentDirectory: event.target.value } })} placeholder={'服务器已有目录，例如 D:\\repos'} /></label>
       </div>
       <p>GitHub 仓库链接和克隆父目录均为必填项。</p>
     </>}

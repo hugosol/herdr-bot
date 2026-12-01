@@ -155,7 +155,7 @@ async fn published_script_producer_reports_before_approval_and_delivers_request_
     assert_eq!(consumed.last().unwrap()["files"], json!({"request":request}));
 }
 
-async fn unrelated_history(s: &Scenario, run_id: &Value, task_id: &str) -> (Value, [Vec<u8>; 4]) {
+async fn unrelated_history(s: &Scenario, run_id: &Value, task_id: &str) -> (Value, [Vec<u8>; 5]) {
     assert_eq!(fs::read(s.config.scheduler.map_directory.join("revise-bot.json")).unwrap(), V1_REVISION.as_bytes());
     let map = get_over_tcp(s.server.addr(), "/api/scheduler/maps/revise-bot.json").await;
     assert_eq!(map.status, 200, "{}", map.body);
@@ -168,7 +168,7 @@ async fn unrelated_history(s: &Scenario, run_id: &Value, task_id: &str) -> (Valu
         "run": detail(s, run_id).await,
     });
     let run_directory = s.config.scheduler.run_directory.join(run_id.as_str().unwrap());
-    let bytes = ["run.json", "map.json", "history.jsonl", "messages.jsonl"].map(|file| fs::read(run_directory.join(file)).unwrap());
+    let bytes = ["run.json", "map.json", "map.frozen.json", "history.jsonl", "messages.jsonl"].map(|file| fs::read(run_directory.join(file)).unwrap());
     (public, bytes)
 }
 

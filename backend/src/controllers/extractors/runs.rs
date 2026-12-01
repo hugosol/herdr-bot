@@ -101,6 +101,16 @@ impl CommandAction for Rename {
     const ACTION: &'static str = "重命名 Run";
 }
 
+pub(crate) struct Prepare;
+impl CommandAction for Prepare {
+    const ACTION: &'static str = "预启动 Run";
+}
+
+pub(crate) struct SaveLaunchOptions;
+impl CommandAction for SaveLaunchOptions {
+    const ACTION: &'static str = "保存 Run 启动选项";
+}
+
 pub(crate) struct Start;
 impl CommandAction for Start {
     const ACTION: &'static str = "发起 Run";

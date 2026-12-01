@@ -121,7 +121,7 @@ export function MapNodeDetails({ map, nodeId, catalog, onSelect, edit }: {
       {botProblem && <p role="alert">{botProblem}</p>}
     </div>
     {(bot?.map_file != null || definition?.manager_task_id != null) && <section aria-label="Map 调用配置">
-      <p className="scheduler-path">Map：{bot?.map_file ?? '当前 Bot 不是 Map 型；请修正 manager_task_id'}</p>
+      <p className="scheduler-path">Map：{bot?.map_file ?? (catalog ? '当前 Bot 不是 Map 型；请修正 manager_task_id' : '未查询共享 Bot 的 Map 引用')}</p>
       <label htmlFor={`${id}-manager`}>manager Task</label>
       {bot?.script != null ? <><p className="scheduler-identifier">脚本节点不能指定 manager_task_id：{String(definition?.manager_task_id)}</p>
         {edit && <button type="button" disabled={edit.disabled} onClick={() => changeField('manager_task_id', undefined)}>移除 manager_task_id</button>}
