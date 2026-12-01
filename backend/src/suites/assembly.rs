@@ -1,17 +1,29 @@
 //! One private, exclusively created tree per launch. The publication boundary
 //! is returning native launch arguments, not creating the directory. No live
 //! tree is rewritten or reclaimed while an agent may still consume it.
+use std::path::PathBuf;
+
 use crate::{paths::Roots, tasks::{Agent, TaskError}};
 use super::{ResourceKind, Suite, Suites, skills};
 
+struct Resources {
+    pi: Option<(Vec<String>, Vec<u8>)>,
+    skills: skills::Selection,
+    extensions: Vec<PathBuf>,
+    mcp: Option<Vec<u8>>,
+    lsp: Option<Vec<u8>>,
+    dap: Option<Vec<u8>>,
+}
+
 impl Suites {
-    pub(crate) fn prepare_environment(&self, suite: Option<&Suite>, agent: Agent, roots: &Roots) -> Result<Vec<String>, TaskError> {
-        let Some(suite) = suite else {
-            return Ok(if agent == Agent::Pi { super::pi::default_args() } else { Vec::new() });
-        };
+    pub(crate) fn validate_environment(&self, suite: Option<&Suite>, agent: Agent, roots: &Roots) -> Result<(), TaskError> {
+        if let Some(suite) = suite { self.select_environment(suite, agent, roots)?; }
+        Ok(())
+    }
+
+    fn select_environment(&self, suite: &Suite, agent: Agent, roots: &Roots) -> Result<Resources, TaskError> {
         suite.require_harness(agent)?;
         let id = suite.id();
-        // Resolve and validate every resource before creating any output.
         let pi = match suite {
             Suite::Pi { prompts, codemode, mcp, .. } => Some(self.select_pi(id, prompts, *codemode, mcp, roots)?),
             Suite::Omp { .. } => None,
@@ -29,6 +41,15 @@ impl Suites {
             ),
             Suite::Pi { .. } => (None, None),
         };
+        Ok(Resources { pi, skills, extensions, mcp, lsp, dap })
+    }
+
+    pub(crate) fn prepare_environment(&self, suite: Option<&Suite>, agent: Agent, roots: &Roots) -> Result<Vec<String>, TaskError> {
+        let Some(suite) = suite else {
+            return Ok(if agent == Agent::Pi { super::pi::default_args() } else { Vec::new() });
+        };
+        let Resources { pi, skills, extensions, mcp, lsp, dap } = self.select_environment(suite, agent, roots)?;
+        let id = suite.id();
         let directory = self.generated_directory.join(id);
         let assembly = directory.join(crate::chats::new_creation_id());
         let fail = |error: String| TaskError::InvalidSuite(format!(

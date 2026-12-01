@@ -227,6 +227,8 @@ python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-trigger-native `
 
 `summary.json` 为每格保留 case、H/P、组合、原始错误、清理结果和证据路径。`fullCoveragePassed` 只表示本入口全部原生格自动断言通过；`humanConfirmation` 始终为 `pending`，`acceptanceConfirmed=false`。清理失败或退出未确认时停止后续格，保留所属状态供复核，不用重试覆盖原失败。各格的具体判据仍为下列 H1–H7 步骤。
 
+输入验收区分发送正文与原生接收正文。宿主 CLI 参数仍逐字核对原始输入；原生历史与模型请求按已安装编辑器的提交规则核对期望：OMP/Pi 将 CRLF 或 CR 转成 LF，提交时按 JavaScript `trim()` 去除整条消息首尾空白；Pi 另将 Tab 转成四个空格，OMP 保留内部 Tab。固定指示之后的输入属于整条消息内部，不能单独裁掉其前导空白。仅转换预期文本，不转换实际证据；正文内部空格、内容、文件绑定、接收次数、接收目标和焦点仍须准确匹配。初始输入、H3/H4 定时消息、H6 输入回执及本机机械 provider 使用同一规则。
+
 设施自测使用 `python "$TESTER/self_test.py" --herdr-bot-worktree "$BOT" accept-trigger-native.test.py trigger-native-core.test.py trigger-native-messages.test.py trigger-native-failures.test.py`。设施自测不认证原生安装或人工票。
 
 ### 启动 Trigger 发起独立 Task Chat（H1）

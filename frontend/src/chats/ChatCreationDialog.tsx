@@ -15,6 +15,7 @@ import { TaskSelectionControls, TaskSuiteControl, skillUnavailable, suiteCompati
 import { fetchZones, type ZoneRegistration } from '../controllers/zoneController'
 import { GroupOptions, useGroupRefresh } from '../app/entityGroups'
 import { renderChatNameExample } from '../tasks/chatNaming'
+import { ChatInputField, ChatNameRuleField, ChatPrompt, ChatWorkspaceField, ChatZoneField, chatTaskSelection, type WorkspaceTarget } from './ChatLaunchFields'
 
 const STAGE_LABELS = {
   starting: '正在启动',
@@ -89,7 +90,7 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
     }
   })
   const [notice, setNotice] = useState<string | null>(null)
-  const [workspaceTarget, setWorkspaceTarget] = useState<'default' | 'current'>(history?.workspaceTarget ?? 'current')
+  const [workspaceTarget, setWorkspaceTarget] = useState<WorkspaceTarget>(history?.workspaceTarget ?? 'current')
   const [input, setInput] = useState(history?.input ?? '')
   const zoneInitialized = useRef(rerun !== undefined)
   const [nameRule, setChatNameRule] = useState<string | null>(history?.chatNameRule ?? (chief ? 'chat with chief bot' : null))
@@ -161,7 +162,7 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
   }, [zones, tasks, initialCwd, initialZone, initialTaskId, useTaskDefaultZone])
 
   const selectedTask = tasks?.find(task => task.id === taskId)
-  const selection = selectedTask && { ...selectedTask, ...override }
+  const selection = selectedTask && chatTaskSelection(selectedTask, override)
   const taskPrompt = override.prompt ?? selectedTask?.prompt
   const agent = selection?.agent
   const suite = selection?.suite ?? null
@@ -320,20 +321,13 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
           文件检查不执行扩展或探测模型、余额及账号，不代表扩展或 Skill 已初始化成功，也不保证检查后文件不再变化。
         </p>
 
-        <label className="zone-form__label" htmlFor="chat-zone">zone</label>
-        <select id="chat-zone" className="zone-form__input zone-form__select" data-testid="chat-zone"
-          value={zone} onChange={event => {
-            zoneInitialized.current = true
-            if (event.target.value === zone) return
-            previewSequence.current++
-            setPreview(null)
-            setZone(event.target.value)
-          }}
-          disabled={zones === null || disabled} aria-invalid={zoneUnavailable}>
-          <option value="">请选择已登记 zone</option>
-          {zone !== '' && !validZone && <option value={zone} disabled>{zone}</option>}
-          {(zones ?? []).map(entry => <option key={entry.id} value={entry.id}>{entry.id}</option>)}
-        </select>
+        <ChatZoneField id="chat-zone" value={zone} zones={zones} disabled={disabled} onChange={value => {
+          zoneInitialized.current = true
+          if (value === zone) return
+          previewSequence.current++
+          setPreview(null)
+          setZone(value)
+        }} />
         {zones === null && zoneError === null && <p role="status">正在读取已登记 zone……</p>}
         {zones?.length === 0 && <p>尚未登记 zone。</p>}
         {zoneUnavailable && <p className="zone-feedback" role="alert">zone「{zone}」不可用，请选择已登记 zone。</p>}
@@ -369,10 +363,7 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
             </option>
           )}</GroupOptions>}
         </select>
-        {taskPrompt !== undefined && <details>
-          <summary>Task prompt</summary>
-          <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{taskPrompt}</pre>
-        </details>}
+        {taskPrompt !== undefined && <ChatPrompt value={taskPrompt} />}
 
         {tasks !== null && !selectedTask && startingTaskId && !tasks.some(task => task.id === startingTaskId) && <p role="status">{rerun === undefined ? '默认' : '来源'} Task「{startingTaskId}」不存在，请选择。</p>}
         {tasks !== null && !selectedTask && rerun !== undefined && startingTaskId === '' && <p role="status">历史记录未保存来源 Task，请选择。</p>}
@@ -388,54 +379,11 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
           {skillIssue && <p className="zone-feedback" role="alert">初始 Skill 不可用，请显式修正本次选择。</p>}
         </>}
 
-        <label className="zone-form__label" htmlFor="chat-workspace-target">
-          Herdr Workspace
-        </label>
-        <select
-          id="chat-workspace-target"
-          className="zone-form__input zone-form__select"
-          value={workspaceTarget}
-          onChange={(event) =>
-            setWorkspaceTarget(event.target.value === 'current' ? 'current' : 'default')
-          }
-          disabled={disabled}
-          aria-describedby="chat-workspace-hint"
-        >
-          <option value="default">默认</option>
-          <option value="current">当前</option>
-        </select>
-        <p id="chat-workspace-hint" className="zone-dialog__hint">
-          当前按 zone 目录名匹配（区分大小写），不是 Herdr 当前聚焦的 Workspace，也不是浏览器所在子目录。
-          在 Herdr App 中，普通 Chat 仅在查询确认没有同名 Space 时改选配置的唯一默认 Space；重名或查询异常时不会改选。
-        </p>
-
-        <label className="zone-form__label" htmlFor="chat-input">
-          {retroSelector === undefined ? '初始 input（可为空）' : '补充复盘要求（可为空）'}
-        </label>
-        <textarea
-          id="chat-input"
-          className="zone-form__input chat-input"
-          data-testid="chat-input"
-          rows={4}
-          value={input}
-          onChange={(event) => setInput(event.target.value)}
-          disabled={disabled}
-          spellCheck={false}
-        />
-
-        <label className="zone-form__label" htmlFor="chat-name-rule">本次 Chat 名称（可编辑规则）</label>
-        <input
-          id="chat-name-rule"
-          className="zone-form__input"
-          value={chatNameRule}
-          onChange={(event) => setChatNameRule(event.target.value)}
-          disabled={preview === null || previewing || submitting || running || finished}
-          spellCheck={false}
-          aria-describedby="chat-name-hint"
-        />
-        <p id="chat-name-hint" className="zone-dialog__hint">
-          可修改固定文字，保留的占位符会自动转换；仅影响本次创建，不修改 Task。
-        </p>
+        <ChatWorkspaceField id="chat-workspace-target" value={workspaceTarget} disabled={disabled} onChange={setWorkspaceTarget} />
+        <ChatInputField id="chat-input" value={input} disabled={disabled} onChange={setInput} retro={retroSelector !== undefined} />
+        <ChatNameRuleField id="chat-name-rule" value={chatNameRule} onChange={setChatNameRule}
+          disabled={preview === null || previewing || disabled}
+          hint="可修改固定文字，保留的占位符会自动转换；仅影响本次创建，不修改 Task。" />
         <span className="zone-form__label">最终名称预览</span>
         <output
           className="chat-name-preview"

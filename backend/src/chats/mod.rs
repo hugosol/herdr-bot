@@ -230,22 +230,60 @@ impl AcceptedChatCreation {
     }
 }
 
-pub async fn create_chat(state: AppState, input: CreateChatRequest) -> Result<AcceptedChatCreation, ChatPreparationError> {
-    prepare_creation(state, input, CreationSource::Manual).await
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct ChatLaunchSnapshot {
+    agent: tasks::Agent,
+    #[serde(deserialize_with = "Option::<String>::deserialize")]
+    suite: Option<String>,
+    model: String,
+    thinking: String,
+    #[serde(deserialize_with = "Option::<String>::deserialize")]
+    skill: Option<String>,
+    prompt: String,
+    chat_name_rule: String,
+    workspace_target: WorkspaceTarget,
 }
 
-pub(crate) async fn create_bot_chat(
-    state: AppState,
-    task_id: String,
-    zone: String,
-    input: String,
-    file_inputs: Vec<crate::scheduler::maps::ResolvedFile>,
-) -> Result<AcceptedChatCreation, ChatPreparationError> {
-    prepare_creation(state, CreateChatRequest {
-        zone, task_id, chat_id: new_chat_id(), workspace_target: WorkspaceTarget::default(),
-        input: Some(input), retro: None, agent: None, suite: None, model: None,
-        thinking: None, skill: None, prompt: None, chat_name_rule: None, expected_name: None,
-    }, CreationSource::Bot(file_inputs)).await
+pub async fn create_chat(state: AppState, input: CreateChatRequest) -> Result<AcceptedChatCreation, ChatPreparationError> {
+    let prepared = prepare_creation(&state, input, CreationSource::Manual).await?;
+    accept_creation(state, prepared).await
+}
+
+pub(crate) struct BotChat {
+    pub(crate) task_id: String,
+    pub(crate) zone: String,
+    pub(crate) input: String,
+    pub(crate) files: Vec<crate::scheduler::maps::ResolvedFile>,
+}
+
+impl BotChat {
+    async fn prepare(self, state: &AppState, snapshot: Option<&ChatLaunchSnapshot>, chat_id: String) -> Result<PreparedCreation, ChatPreparationError> {
+        let input = CreateChatRequest {
+            zone: self.zone, task_id: self.task_id, chat_id,
+            workspace_target: snapshot.map_or(WorkspaceTarget::default(), |selection| selection.workspace_target),
+            input: Some(self.input), retro: None, expected_name: None,
+            agent: snapshot.map(|selection| selection.agent),
+            suite: snapshot.map(|selection| selection.suite.clone()),
+            model: snapshot.map(|selection| selection.model.clone()),
+            thinking: snapshot.map(|selection| selection.thinking.clone()),
+            skill: snapshot.map(|selection| selection.skill.clone()),
+            prompt: snapshot.map(|selection| selection.prompt.clone()),
+            chat_name_rule: snapshot.map(|selection| selection.chat_name_rule.clone()),
+        };
+        prepare_creation(state, input, CreationSource::Bot(self.files)).await
+    }
+
+    pub(crate) async fn validate(self, state: &AppState, snapshot: Option<&ChatLaunchSnapshot>) -> Result<(), ChatPreparationError> {
+        let prepared = self.prepare(state, snapshot, "000000".into()).await?;
+        state.tasks.validate_environment(&prepared.task).map_err(task_preparation_error)?;
+        Ok(())
+    }
+
+    pub(crate) async fn launch(self, state: AppState, snapshot: Option<&ChatLaunchSnapshot>) -> Result<AcceptedChatCreation, ChatPreparationError> {
+        let prepared = self.prepare(&state, snapshot, new_chat_id()).await?;
+        accept_creation(state, prepared).await
+    }
 }
 
 enum CreationSource {
@@ -253,24 +291,32 @@ enum CreationSource {
     Bot(Vec<crate::scheduler::maps::ResolvedFile>),
 }
 
+struct PreparedCreation {
+    zone: String,
+    workspace_name: String,
+    task: Task,
+    name: String,
+    preset: tasks::catalog::ResolvedPreset,
+    selection: CreationSelection,
+}
+
+fn task_preparation_error(error: tasks::TaskError) -> Error {
+    Error::Task(error, " 未创建 Herdr Tab、未启动 agent、未提交输入。")
+}
+
 async fn prepare_creation(
-    state: AppState,
+    state: &AppState,
     input: CreateChatRequest,
     source: CreationSource,
-) -> Result<AcceptedChatCreation, ChatPreparationError> {
+) -> Result<PreparedCreation, ChatPreparationError> {
     if !is_valid_chat_id(&input.chat_id) {
         return Err(Error::Invalid(
             "chat-id-invalid",
             "Chat 短实例标识必须来自名称预览（6 个小写十六进制字符）。".to_string(),
         ).into());
     }
-    let zone = chat_zone(&state, &input.zone).await?;
-    let mut task = match state.tasks.get(&input.task_id).await {
-        Ok(task) => task,
-        Err(error) => {
-            return Err(Error::Task(error, " 未创建 Herdr Tab、未启动 agent、未提交输入。").into());
-        }
-    };
+    let zone = chat_zone(state, &input.zone).await?;
+    let mut task = state.tasks.get(&input.task_id).await.map_err(task_preparation_error)?;
     let file_inputs = match source {
         CreationSource::Manual => Vec::new(),
         CreationSource::Bot(files) => match task.task_type {
@@ -324,20 +370,7 @@ async fn prepare_creation(
         }
     }
 
-    let catalog = match state.tasks.catalog() {
-        Ok(catalog) => catalog,
-        Err(error) => return Err(Error::Task(error, " 未创建 Herdr Tab、未启动 agent、未提交输入。").into()),
-    };
-    let mut preset = match catalog.resolve(&task) {
-        Ok(preset) => preset,
-        Err(error) => {
-            return Err(Error::Task(error, " 未创建 Herdr Tab、未启动 agent、未提交输入。").into());
-        }
-    };
-    preset.env.suite_args = match state.tasks.prepare_environment(&task) {
-        Ok(args) => args,
-        Err(error) => return Err(Error::Task(error, " 未创建 Herdr Tab、未启动 agent、未提交输入。").into()),
-    };
+    let mut preset = state.tasks.catalog().and_then(|catalog| catalog.resolve(&task)).map_err(task_preparation_error)?;
     crate::herdr::native_status::select_host(&state.herdr, &mut preset.env);
     if let Err(message) = preset.env.check_entrypoints() {
         return Err(Error::Internal(
@@ -346,7 +379,7 @@ async fn prepare_creation(
         ).into());
     }
     let retro_input = match &input.retro {
-        Some(selector) => Some(resume::retro_input(&state, selector, input.input.as_deref().unwrap_or_default()).await?),
+        Some(selector) => Some(resume::retro_input(state, selector, input.input.as_deref().unwrap_or_default()).await?),
         None if task.id == "task-retro" => return Err(Error::Invalid("retro-record-required", "请选择一个明确的历史原生会话记录。".into()).into()),
         None => None,
     };
@@ -358,6 +391,12 @@ async fn prepare_creation(
         retro_input,
         retro: input.retro,
     };
+    Ok(PreparedCreation { zone, workspace_name, task, name, preset, selection })
+}
+
+async fn accept_creation(state: AppState, prepared: PreparedCreation) -> Result<AcceptedChatCreation, ChatPreparationError> {
+    let PreparedCreation { zone, workspace_name, task, name, mut preset, selection } = prepared;
+    preset.env.suite_args = state.tasks.prepare_environment(&task).map_err(task_preparation_error)?;
     let creation_id = new_creation_id();
     let chief = (task.task_type == tasks::TaskType::Chief).then(|| Arc::clone(&state.chief));
     if let Some(chief) = &chief {

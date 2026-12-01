@@ -24,7 +24,7 @@ export function skillUnavailable(value: Pick<TaskSelection, 'skill'>, options: T
   return value.skill !== null && !options.skills.includes(value.skill)
 }
 
-type ControlProps = { options: TaskOptions; disabled: boolean; prefix: 'task' | 'chat' }
+type ControlProps = { options: TaskOptions; disabled: boolean; prefix: 'task' | 'chat' | 'trigger' }
 
 export function TaskSelectionControls({ value, options, disabled, prefix, notice, onNotice, onChange }: ControlProps & {
   value: TaskSelection
@@ -54,7 +54,7 @@ export function TaskSelectionControls({ value, options, disabled, prefix, notice
 
     {notice !== null && <p className="zone-feedback" data-testid="thinking-notice" role="status">{notice}</p>}
 
-    <label className="zone-form__label" htmlFor={`${prefix}-skill`}>{prefix === 'chat' ? '初始 Skill' : 'Skill'}</label>
+    <label className="zone-form__label" htmlFor={`${prefix}-skill`}>{prefix === 'task' ? 'Skill' : '初始 Skill'}</label>
     <select id={`${prefix}-skill`} className="zone-form__input zone-form__select" data-testid={`${prefix}-skill`}
       value={value.skill ?? ''} disabled={disabled} onChange={event => onChange({ skill: event.target.value || null })}>
       <option value="">无</option>

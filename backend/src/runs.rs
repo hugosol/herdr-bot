@@ -632,28 +632,12 @@ pub(crate) async fn start_run(state: AppState, map: String, input: preflight::Ru
     start_map(&state, map, input).await?.readback(&state).await
 }
 
-pub(crate) async fn start_map(state: &AppState, map: String, input: preflight::RunPreflightRequest) -> Result<RootLaunch, RunError> {
-    let checked = match preflight::check_run_preflight(state, &map, &input).await {
-        Ok(v) => v,
-        Err(e) => return Err(RunError::Preflight(e)),
-    };
-    let task = match state.tasks.get(&input.manager_task_id).await {
-        Ok(v) => v,
-        Err(e) => return Err(RunError::Task(e)),
-    };
-    let suite_args = match state.tasks.prepare_environment(&task) {
-        Ok(args) => args,
-        Err(error) => return Err(RunError::Task(error)),
-    };
-    let mut preset = match state
-        .tasks
-        .catalog()
-        .and_then(|catalog| catalog.resolve(&task))
-    {
-        Ok(v) => v,
-        Err(e) => return Err(RunError::Task(e)),
-    };
-    preset.env.suite_args = suite_args;
+async fn prepare_map_start(state: &AppState, map: &str, input: &preflight::RunPreflightRequest)
+    -> Result<(preflight::RunPreflight, crate::tasks::Task, crate::tasks::catalog::ResolvedPreset), RunError>
+{
+    let checked = preflight::check_run_preflight(state, map, input).await.map_err(RunError::Preflight)?;
+    let task = state.tasks.get(&input.manager_task_id).await.map_err(RunError::Task)?;
+    let mut preset = state.tasks.catalog().and_then(|catalog| catalog.resolve(&task)).map_err(RunError::Task)?;
     crate::herdr::native_status::select_host(&state.herdr, &mut preset.env);
     if let Err(message) = preset.env.check_entrypoints() {
         return Err(error(
@@ -662,7 +646,17 @@ pub(crate) async fn start_map(state: &AppState, map: String, input: preflight::R
             &message,
         ));
     }
-    let mut input = input;
+    Ok((checked, task, preset))
+}
+
+pub(crate) async fn validate_map_start(state: &AppState, map: &str, input: &preflight::RunPreflightRequest) -> Result<(), RunError> {
+    let (_, task, _) = prepare_map_start(state, map, input).await?;
+    state.tasks.validate_environment(&task).map_err(RunError::Task)
+}
+
+pub(crate) async fn start_map(state: &AppState, map: String, mut input: preflight::RunPreflightRequest) -> Result<RootLaunch, RunError> {
+    let (checked, task, mut preset) = prepare_map_start(state, &map, &input).await?;
+    preset.env.suite_args = state.tasks.prepare_environment(&task).map_err(RunError::Task)?;
     let id = crate::chats::new_creation_id();
     if let Some(github) = input.github_exploration.take() {
         match startup::write_github_materials(state, &checked.zone_bindings[&input.zone], &id, github).await {

@@ -44,6 +44,10 @@ _Avoid_: node 类型 Task, 节点专用 Task
 在指定条件满足时调用 Bot 执行对应动作或向指定 Chat 发送消息的自动触发机制；其配置包含触发条件、执行动作及有序降级动作。它不是 Bot 的实现，也不同于 task launch config。
 _Avoid_: task launch config, Task 预设, Bot 实现
 
+**Trigger 发起配置快照**:
+Trigger 为调用 Bot 保存的、经用户确认的发起参数；默认值用于表单预填，保存后的参数不随目标默认值变化。每次触发发起新的执行，不恢复历史会话，也不复制所引用的 Task、Map、Suite、脚本或文件内容。
+_Avoid_: 发起镜像, 会话恢复, 完整环境快照
+
 **task launch config（发起配置）**:
 Task 中为发起 Chat 提供的初始设置与动作，包括初始消息、初始 Skill 调用、模型与思考级别；恢复可重新应用已记录的模型与思考级别，但不重放初始消息或 Skill 调用。
 _Avoid_: env config, 自动触发规则, 事件触发器

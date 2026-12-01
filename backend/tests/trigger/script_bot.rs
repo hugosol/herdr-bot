@@ -41,6 +41,23 @@ fn log(fixture: &Fixture) -> String {
 #[cfg(windows)]
 mod lifecycle;
 
+#[tokio::test]
+async fn live_edit_script_validation_reads_bound_source_without_running_it() {
+    let fixture = fixture().await;
+    bind(&fixture, "probe", "probe.ts");
+    let backend = fixture.start().await;
+    let url = "/api/triggers/validate-action";
+    let body = json!({"action":action("probe", "selected", "NOT EXECUTED", json!([]))}).to_string();
+    let response = post_json_over_tcp(backend.addr, url, &body).await;
+    assert_eq!(response.status, 400, "{}", response.body);
+    assert_eq!(serde_json::from_str::<Value>(&response.body).unwrap()["code"], "script-binding-rejected");
+    source(&fixture, "probe.ts", "export default async () => { await Bun.write('script-effect.txt', 'executed'); return {status:'success'}; }");
+    assert_eq!(ok(post_json_over_tcp(backend.addr, url, &body).await), json!({"valid":true}));
+    let zone = fixture.path().join("selected");
+    assert!(!wait_until(std::time::Duration::from_millis(350), || zone.join(".trigger").exists() || zone.join("script-effect.txt").exists()).await);
+    assert_eq!(ok(get_over_tcp(backend.addr, "/api/workflow/runs").await)["runs"], json!([]));
+}
+
 // P11/P14/P19: a fake Chat, wrong cwd, or omitted/normalized input cannot
 // reproduce these bytes written by the user-bound script into its actual cwd.
 #[tokio::test]

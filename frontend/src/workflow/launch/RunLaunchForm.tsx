@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
-import { MapInputRequirements } from '../../scheduler/maps/MapInputRequirements'
-import { GroupOptions, useGroupRefresh } from '../../app/entityGroups'
+import { RunFileFields, RunLaunchFields, runLaunchDefaults } from './RunLaunchFields'
+import { useGroupRefresh } from '../../app/entityGroups'
 import { fetchTasks, type Task } from '../../controllers/taskController'
 import { fetchZones, type ZoneRegistration } from '../../controllers/zoneController'
 import type { MapFileInput } from '../../controllers/schedulerController'
@@ -25,9 +25,7 @@ export function RunLaunchForm({ file, declarations = [], requirements = '', acti
   const [zones, setZones] = useState<ZoneRegistration[]>([])
   const [input, setInput] = useState<RunPreflightInput>(() => ({
     managerTaskId: '', zone: '', userInput: '',
-    ...(file === 'github-repository-exploration.json' && {
-      githubExploration: { githubUrl: '', parentDirectory: '' },
-    }),
+    githubExploration: runLaunchDefaults(file),
   }))
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
@@ -111,40 +109,17 @@ export function RunLaunchForm({ file, declarations = [], requirements = '', acti
     return <button type="button" onClick={onClose}>返回 Map 修正</button>
   }
 
-  const workspaceName = zones.find(zone => zone.id === input.zone)?.path.replace(/[\\/]+$/, '').split(/[\\/]/).at(-1) ?? ''
   return <form className="scheduler-run-form" aria-label="发起 Run" noValidate={input.githubExploration !== undefined} onSubmit={event => { event.preventDefault(); void check() }}>
     <h3>发起 Run · {file}</h3>
     <p>选择管理者配置并检查整张 Map。校验不创建 Run 或 Chat；启动 Run 会再次预检，保存本次要求并启动真实管理者，取得标识后进入只读详情。</p>
-    <label>管理者 Task<select aria-label="管理者 Task" value={input.managerTaskId} disabled={loading || busy} onChange={event => change({ managerTaskId: event.target.value })}>
-      <option value="">请选择管理者 Task</option>
-      <GroupOptions items={tasks} groupOf={task => task.group}>{task => <option key={task.id} value={task.id}>{task.name}</option>}</GroupOptions>
-    </select></label>
-    {!loading && tasks.length === 0 && <p>没有可选的 manager 类型 Task。<button type="button" onClick={() => onTask()}>管理 Task</button></p>}
-    <label>管理者 zone<select aria-label="管理者 zone" value={input.zone} disabled={loading || busy} onChange={event => change({ zone: event.target.value })}>
-      <option value="">请选择已登记 zone</option>
-      {zones.map(zone => <option key={zone.id} value={zone.id}>{zone.id} · {zone.path}</option>)}
-    </select></label>
-    {!loading && zones.length === 0 && <p>尚未登记 zone。<button type="button" onClick={onZones}>管理 zone 登记</button></p>}
-    <label>Workspace<input value={workspaceName} readOnly /></label>
-    <p>Workspace 从管理者 zone 目录名推导；不选择当前或默认 Workspace。实际目标可用性在启动时确认。</p>
-    {input.githubExploration ? <>
-      <div className="scheduler-github-fields">
-        <label>GitHub 仓库链接<input id="run-file-input-github_url" required value={input.githubExploration.githubUrl} disabled={busy} onChange={event => change({ githubExploration: { ...input.githubExploration!, githubUrl: event.target.value } })} placeholder="例如 https://github.com/owner/repo" /></label>
-        <label>克隆父目录<input id="run-file-input-parent_directory" required value={input.githubExploration.parentDirectory} disabled={busy} onChange={event => change({ githubExploration: { ...input.githubExploration!, parentDirectory: event.target.value } })} placeholder={'服务器已有目录，例如 D:\\repos'} /></label>
-      </div>
-      <p>GitHub 仓库链接和克隆父目录均为必填项。</p>
-    </> : null}
-    <label>本次要求<textarea value={input.userInput} disabled={busy} onChange={event => change({ userInput: event.target.value })} placeholder="可空，支持 Markdown；不改写 node 输入或 Task 固定指示。" /></label>
-    {requirements.trim() && <MapInputRequirements content={requirements} />}
-    {!input.githubExploration && <fieldset disabled={busy} aria-label="Run 文件输入绑定"><legend>本次文件输入</legend>
-      {declarations.length === 0 && <p>此 Map 无文件输入声明，无需绑定文件。</p>}
-      {declarations.map(declaration => <label key={declaration.id}>{declaration.description?.trim() || `文件输入 ${declaration.id}`}（{declaration.required ? '必需' : '可选'}）<input
-        id={`run-file-input-${declaration.id}`} value={input.fileInputs?.find(binding => binding.id === declaration.id)?.path ?? ''}
-        onChange={event => change({ fileInputs: [
-          ...(input.fileInputs ?? []).filter(binding => binding.id !== declaration.id),
-          ...(event.target.value === '' ? [] : [{ id: declaration.id, path: event.target.value }]),
-        ] })} placeholder="服务器已有文件的绝对路径" /></label>)}
-    </fieldset>}
+    <RunLaunchFields input={input} onChange={change} tasks={tasks} zones={zones} loading={loading} busy={busy}
+      requirements={requirements} prefix="run" manageTasks={() => onTask()} manageZones={onZones} />
+    {!input.githubExploration && <RunFileFields declarations={declarations} disabled={busy} prefix="run"
+      pathFor={id => input.fileInputs?.find(binding => binding.id === id)?.path ?? ''}
+      onPath={(id, path) => change({ fileInputs: [
+        ...(input.fileInputs ?? []).filter(binding => binding.id !== id),
+        ...(path === '' ? [] : [{ id, path }]),
+      ] })} />}
     {loading && <p role="status">正在读取启动选项……</p>}
     {error && <p role="alert">{error}</p>}
     {result?.kind === 'rejected' && <div role="alert"><p>{result.message}</p><ul>{result.issues.map((issue, index) => <li key={index}>

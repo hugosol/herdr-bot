@@ -34,7 +34,7 @@ pub(crate) struct RunPreflightRequest {
     pub github_exploration: Option<GitHubExploration>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct GitHubExploration {
     #[serde(default)]

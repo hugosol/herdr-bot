@@ -125,8 +125,7 @@
   margin-inline-start: 0;
 }
 
-.trigger-fallbacks,
-.trigger-files {
+.trigger-fallbacks {
   padding-inline-start: 1.5rem;
 }
 
@@ -139,3 +138,70 @@
   white-space: break-spaces;
   overflow-wrap: anywhere;
 }
+
+.trigger-toolbar,
+.trigger-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+}
+
+.trigger-toolbar .nier-page-title { margin-block: 0; }
+.trigger-back:disabled { cursor: not-allowed; opacity: 0.55; }
+
+.trigger-condition-editor,
+.trigger-launch-form,
+.trigger-run-fields,
+.trigger-script-files,
+.trigger-script-file {
+  display: grid;
+  min-width: 0;
+  gap: 0.65rem;
+}
+
+.trigger-condition-editor {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.trigger-condition-editor > label:first-child { display: flex; align-items: center; }
+.trigger-condition-editor > label,
+.trigger-run-fields label,
+.trigger-script-file label {
+  display: grid;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.trigger-condition-editor .zone-form__input { width: min(100%, 26rem); }
+
+.trigger-launch-dialog {
+  position: fixed;
+  inset: 0;
+  width: min(calc(100% - 2rem), 40rem);
+  color: var(--nier-ink);
+}
+
+.trigger-launch-dialog:not([open]) { display: none; }
+
+.trigger-run-fields :is(p, ul),
+.trigger-script-files ul { margin: 0; }
+
+.trigger-run-fields :is(input, select, textarea),
+.trigger-script-file :is(input, select) {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 2.75rem;
+  padding: 0.55rem 0.75rem;
+  border: 1px solid var(--nier-border);
+  background: var(--nier-surface);
+  color: var(--nier-ink);
+  font: inherit;
+}
+
+.trigger-run-fields textarea { min-height: 6rem; resize: vertical; }
+.trigger-run-fields fieldset > div + div { margin-top: 0.65rem; }
+.trigger-script-file { border-bottom: 1px solid var(--nier-border); padding-bottom: 0.65rem; }

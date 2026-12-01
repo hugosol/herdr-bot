@@ -106,8 +106,174 @@ async fn controlled_backend(fixture: &Fixture, initial_wall: &str, behavior: Val
     let server = TestServer::start_with_state(app, &state).await;
     fixture.host.set_behavior(behavior);
     fs::write(fixture.host.path().join("launch_endpoint.txt"), server.addr().to_string()).unwrap();
-    start_with_clock(state, &config.base_directory, clock);
+    start_with_clock(state, clock);
     (server, Timeline { samples: tx, waiting: rx })
+}
+
+async fn save_rule(backend: &TestServer, document: &Value, definition: &Value) -> Value {
+    let body = json!({"revision":document["revision"],"index":0,"definition":definition}).to_string();
+    ok(post_json_over_tcp(backend.addr(), "/api/triggers/save", &body).await)
+}
+
+#[tokio::test]
+async fn live_edit_enables_initially_idle_scheduler_without_replaying_startup_or_missed_rules() {
+    let fixture = Fixture::new();
+    fixture.configure_bots(json!({})).await;
+    let mut editable = scheduled("editable", once(utc("2026-12-02T01:00:00Z")), "DISABLED ACTION");
+    editable["enabled"] = json!(false);
+    fixture.definitions(json!([editable]));
+    let (backend, mut timeline) = controlled_backend(&fixture, "2026-12-02T00:59:59Z", json!({})).await;
+    let startup = rule("new-startup", true, "worker", "selected", "MUST NOT REPLAY");
+    let missed = scheduled("missed", once(utc("2026-12-02T00:59:58Z")), "MUST NOT CATCH UP");
+    editable["enabled"] = json!(true);
+    fixture.definitions(json!([editable, startup, missed]));
+    let reloaded = ok(post_json_over_tcp(backend.addr(), "/api/triggers/reload", "{}").await);
+    assert_eq!(reloaded["items"][1]["definition"], startup);
+    assert_eq!(reloaded["items"][2]["definition"], missed);
+    timeline.waiting().await;
+    timeline.set("2026-12-02T01:00:00Z", 1000);
+    assert!(wait_until(DEADLINE, || !fixture.submitted().is_empty()).await);
+    assert_eq!(fixture.submitted()[0]["text"], "固定 Task 指示\n\nDISABLED ACTION");
+
+    editable["condition"] = once(utc("2026-12-02T01:01:00Z"));
+    let keeper = scheduled("keeper", cron("0 2 * * *", "UTC"), "MUST NOT RUN EARLY");
+    fixture.definitions(json!([editable, startup, missed, keeper]));
+    let armed = ok(post_json_over_tcp(backend.addr(), "/api/triggers/reload", "{}").await);
+    timeline.waiting().await;
+    editable["enabled"] = json!(false);
+    let paused = save_rule(&backend, &armed, &editable).await;
+    timeline.waiting().await;
+    timeline.set("2026-12-02T01:01:00Z", 61_000);
+    timeline.waiting().await;
+
+    editable["enabled"] = json!(true);
+    editable["condition"] = once(utc("2026-12-02T01:02:00Z"));
+    editable["action"]["input"] = json!("NEW ACTION");
+    let invalid = json!({"revision":paused["revision"],"index":0,"definition":editable}).to_string();
+    let response = post_json_over_tcp(backend.addr(), "/api/triggers/save", &invalid).await;
+    assert_eq!(response.status, 400, "{}", response.body);
+    assert_eq!(serde_json::from_str::<Value>(&response.body).unwrap()["code"], "task-launch-required");
+    assert_eq!(ok(get_over_tcp(backend.addr(), "/api/triggers").await), paused);
+    editable["action"]["task_launch"] = task_snapshot();
+    let saved = save_rule(&backend, &paused, &editable).await;
+    assert_eq!(ok(get_over_tcp(backend.addr(), "/api/triggers").await), saved);
+    timeline.waiting().await;
+
+    timeline.set("2026-12-02T01:02:00Z", 121_000);
+    timeline.waiting().await;
+    assert!(wait_until(DEADLINE, || fixture.submitted().len() >= 2).await);
+    assert_eq!(fixture.submitted()[1]["text"], "NEW ACTION");
+    assert_eq!(agent_starts(&fixture), 2);
+    assert_eq!(ok(get_over_tcp(backend.addr(), "/api/chats/history").await)["total"], 2);
+}
+
+#[tokio::test]
+async fn live_edit_invalid_reload_keeps_all_prior_occurrences_active() {
+    let fixture = Fixture::new();
+    fixture.configure_bots(json!({})).await;
+    let original = scheduled("keep", once(utc("2026-12-02T01:00:00Z")), "PRIOR ACTIVE ACTION");
+    fixture.definitions(json!([original]));
+    let (backend, mut timeline) = controlled_backend(&fixture, "2026-12-02T00:59:59Z", json!({})).await;
+    timeline.waiting().await;
+    let mut changed = original;
+    changed["enabled"] = json!(false);
+    let mut invalid = scheduled("invalid", once(utc("2026-12-02T01:00:00Z")), "NOT A VALID ACTION");
+    invalid["action"]["zone_id"] = json!("not-registered");
+    fixture.definitions(json!([changed, invalid]));
+    let response = post_json_over_tcp(backend.addr(), "/api/triggers/reload", "{}").await;
+    assert_eq!(response.status, 400, "{}", response.body);
+    assert_eq!(ok(get_over_tcp(backend.addr(), "/api/triggers").await)["items"][0]["definition"], changed);
+
+    fs::write(fixture.path().join("meta-data/triggers.json"), "[{").unwrap();
+    let response = post_json_over_tcp(backend.addr(), "/api/triggers/reload", "{}").await;
+    assert_eq!(response.status, 400, "{}", response.body);
+    assert_eq!(serde_json::from_str::<Value>(&response.body).unwrap()["code"], "trigger-definitions-invalid");
+    timeline.set("2026-12-02T01:00:00Z", 1000);
+    assert!(wait_until(DEADLINE, || !fixture.submitted().is_empty()).await);
+    assert_eq!(fixture.submitted()[0]["text"], "固定 Task 指示\n\nPRIOR ACTIVE ACTION");
+    assert_eq!(agent_starts(&fixture), 1);
+}
+
+#[tokio::test]
+async fn live_edit_reload_after_rollback_does_not_rearm_retired_once_or_cron_occurrences() {
+    let fixture = Fixture::new();
+    fixture.configure_bots(json!({})).await;
+    fixture.definitions(json!([
+        scheduled("one", once(utc("2026-12-02T01:00:00Z")), "ONCE"),
+        scheduled("recurring", cron("* * * * *", "UTC"), "CRON"),
+    ]));
+    let (backend, mut timeline) = controlled_backend(&fixture, "2026-12-02T00:59:59Z", json!({})).await;
+    timeline.waiting().await;
+    timeline.set("2026-12-02T01:00:00Z", 1000);
+    timeline.waiting().await;
+    assert!(wait_until(DEADLINE, || fixture.submitted().len() >= 2).await);
+    timeline.set("2026-12-02T00:59:59Z", 1500);
+    timeline.waiting().await;
+    for _ in 0..2 {
+        ok(post_json_over_tcp(backend.addr(), "/api/triggers/reload", "{}").await);
+        timeline.waiting().await;
+    }
+    timeline.set("2026-12-02T01:00:00Z", 2500);
+    timeline.waiting().await;
+    timeline.set("2026-12-02T01:01:00Z", 62_500);
+    timeline.waiting().await;
+    assert!(wait_until(DEADLINE, || fixture.submitted().len() >= 3).await);
+    assert_eq!(fixture.submitted()[2]["text"], "固定 Task 指示\n\nCRON");
+    assert_eq!(agent_starts(&fixture), 3);
+}
+
+fn task_snapshot() -> Value {
+    json!({"agent":"omp","suite":null,"model":"default","thinking":"default","skill":null,
+        "prompt":"","chatNameRule":"Snapshot Chat {chat.id}","workspaceTarget":"default"})
+}
+
+#[tokio::test]
+async fn live_edit_task_snapshot_clears_defaults_and_keeps_named_input_files() {
+    let fixture = Fixture::new();
+    let meta = fixture.path().join("meta-data");
+    fs::create_dir(&meta).unwrap();
+    fs::write(meta.join("snapshot-fixture.ts"), "// owned extension").unwrap();
+    fs::write(meta.join("suites.json"), json!({"suites":[{
+        "id":"snapshot-fixture","name":"Snapshot fixture · OMP","harness":"omp","extensions":["snapshot-fixture.ts"]
+    }]}).to_string()).unwrap();
+    let (source_task, _) = fixture.configure_bots(json!({})).await;
+    let material = fixture.path().join("task-default").join("brief.txt");
+    fs::write(&material, b"live named file bytes").unwrap();
+    let mut candidate = scheduled("snapshot", once(utc("2026-12-02T01:00:00Z")), "  literal\r\n\tinput  ");
+    candidate["enabled"] = json!(false);
+    candidate["action"]["file_inputs"] = json!([{"id":"brief","zone_id":"task-default","path":"brief.txt"}]);
+    fixture.definitions(json!([candidate]));
+    fixture.host.set_workspaces(json!([
+        {"workspace_id":"workspace-default","label":"bot-playground"},
+        {"workspace_id":"workspace-selected","label":"selected"}
+    ]));
+    let (backend, mut timeline) = controlled_backend(&fixture, "2026-12-02T00:59:59Z", json!({})).await;
+    let document = ok(get_over_tcp(backend.addr(), "/api/triggers").await);
+    candidate["enabled"] = json!(true);
+    candidate["action"]["task_launch"] = task_snapshot();
+    candidate["action"]["task_launch"]["workspaceTarget"] = json!("current");
+    let saved = save_rule(&backend, &document, &candidate).await;
+    assert_eq!(saved["items"][0]["definition"], candidate);
+    timeline.waiting().await;
+
+    let body = json!({"name":"later task","chatName":"LATER NAME","agent":"omp","taskType":"normal",
+        "model":"gpt-6.1-sol","thinking":"high","skill":"teach","prompt":"LATER PROMPT","suite":"snapshot-fixture"}).to_string();
+    let url = format!("/api/tasks/{}", source_task.as_str().unwrap());
+    ok(crate::common::request_json_over_tcp(backend.addr(), "PUT", &url, Some(&body)).await);
+    timeline.set("2026-12-02T01:00:00Z", 1000);
+    assert!(wait_until(DEADLINE, || !fixture.submitted().is_empty()).await);
+    assert_eq!(fixture.submitted()[0]["text"], format!("[Named file inputs]\nbrief: {}\n[/Named file inputs]\n\n  literal\r\n\tinput  ", material.display()));
+    assert_eq!(fs::read(material).unwrap(), b"live named file bytes");
+    assert!(!fixture.path().join(".data/suites").exists());
+    let history = ok(get_over_tcp(backend.addr(), "/api/chats/history").await);
+    let chat = &history["sessions"][0];
+    assert!(chat["sessionName"].as_str().unwrap().starts_with("Snapshot Chat "));
+    assert_eq!(chat["sourceTaskId"], source_task);
+    let launch = &chat["launchOptions"];
+    assert_eq!(launch["workspaceTarget"], "current");
+    assert_eq!(launch["workspaceName"], "selected");
+    assert_eq!(launch["suite"], Value::Null);
+    assert_eq!(launch["trigger"], json!({"model":"default","thinking":"default","skill":null,"prompt":""}));
 }
 
 // S1 + S2 / P7 and P9: Shanghai 09:00 is 01:00 UTC on this day. Treating
@@ -282,6 +448,12 @@ async fn next_occurrence_invokes_the_bot_while_the_previous_invocation_is_pendin
     // The first external process took a copy of its behavior before recording
     // the prompt; only later external processes see the changed behavior.
     fixture.host.set_behavior(json!({}));
+    fixture.definitions(json!([scheduled("overlap", cron("* * * * *", "UTC"), "NEW ROUND AFTER RELOAD")]));
+    let reload = post_json_over_tcp(backend.addr(), "/api/triggers/reload", "{}").await;
+    if reload.status != 200 {
+        fs::write(&release, "").unwrap();
+        panic!("reload failed: {}", reload.body);
+    }
     timeline.set("2026-12-02T01:01:00.150Z", 61_150);
     let reached_second = wait_until(Duration::from_secs(4), || !fixture.submitted().is_empty()).await;
     let before_release = fixture.submitted();
@@ -293,11 +465,12 @@ async fn next_occurrence_invokes_the_bot_while_the_previous_invocation_is_pendin
     assert_eq!(started_before_release, 2);
     assert_eq!(before_release.len(), 1);
     assert_ne!(before_release[0]["target"], first_target);
-    assert_eq!(before_release[0]["text"], "固定 Task 指示\n\nOVERLAP ROUND");
+    assert_eq!(before_release[0]["text"], "固定 Task 指示\n\nNEW ROUND AFTER RELOAD");
     assert!(both_confirmed);
     let submissions = fixture.submitted();
     assert_eq!(submissions.len(), 2);
     assert_eq!(submissions[1]["target"], first_target);
+    assert_eq!(submissions[1]["text"], "固定 Task 指示\n\nOVERLAP ROUND");
     assert_eq!(prompts().len(), 2);
     assert_eq!(ok(get_over_tcp(backend.addr(), "/api/chats/history").await)["total"], 2);
 }

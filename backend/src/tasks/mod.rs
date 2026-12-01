@@ -381,6 +381,11 @@ impl Tasks {
         self.resolve_environment_suite(task.env.suite.as_deref(), task.agent).map(|_| ())
     }
 
+    pub(crate) fn validate_environment(&self, task: &Task) -> Result<(), TaskError> {
+        let suite = self.resolve_environment_suite(task.env.suite.as_deref(), task.agent)?;
+        self.suites.validate_environment(suite.as_ref(), task.agent, &self.roots)
+    }
+
     /// Re-read authority immediately before launch; do not hold coordination
     /// across Herdr or any other external effect.
     pub fn prepare_environment(&self, task: &Task) -> Result<Vec<String>, TaskError> {
