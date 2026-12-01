@@ -106,7 +106,7 @@ async fn deleted_or_incompatible_suite_after_preview_never_starts_an_empty_envir
         }
         let rejected = send(&server, "PUT", &format!("/api/tasks/{id}"), &input).await;
         assert_eq!(rejected.status, 400, "{}", rejected.body);
-        let launch = send(&server, "POST", "/api/chats", &json!({"zone":"zone", "taskId":id, "chatId":body(&preview)["chatId"], "input":"must not start"})).await;
+        let launch = send(&server, "POST", "/api/chats", &json!({"zone":"zone", "taskId":id, "chatNo":body(&preview)["chatNo"], "input":"must not start"})).await;
         assert_eq!(launch.status, 400, "{}", launch.body);
         assert_eq!(body(&launch)["code"], "task-suite-invalid");
         assert!(launch.body.contains("shared-omp"));
@@ -259,7 +259,7 @@ async fn missing_central_mcp_is_readable_but_save_and_launch_are_refused() {
     let rejected = send(&server, "PUT", &format!("/api/tasks/{id}"), &task("MCP source", json!("shared-omp"))).await;
     assert_eq!(rejected.status, 400, "{}", rejected.body);
     assert!(rejected.body.contains("search"), "{}", rejected.body);
-    let launch = send(&server, "POST", "/api/chats", &json!({"zone":"zone", "taskId":id, "chatId":body(&preview)["chatId"], "input":"must not start"})).await;
+    let launch = send(&server, "POST", "/api/chats", &json!({"zone":"zone", "taskId":id, "chatNo":body(&preview)["chatNo"], "input":"must not start"})).await;
     assert_eq!(launch.status, 400, "{}", launch.body);
     assert_eq!(body(&launch)["code"], "task-suite-invalid");
     assert!(launch.body.contains("search"), "{}", launch.body);

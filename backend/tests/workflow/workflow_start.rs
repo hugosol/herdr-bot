@@ -121,7 +121,7 @@ async fn fixture_with_host(agent: &str, app: bool) -> (TempDir, HerdrFixture, he
         .to_owned();
     let mut ids = Vec::new();
     for role in ["manager", "node"] {
-        let response = post_json_over_tcp(server.addr(), "/api/tasks", &json!({"name":role,"taskType":if role == "node" {"normal"} else {"manager"},"agent":agent,"chatName":"{chat.id}","model":"default","thinking":"default","skill":null,"prompt":"FIXED-MANAGER-ROLE"}).to_string()).await;
+        let response = post_json_over_tcp(server.addr(), "/api/tasks", &json!({"name":role,"taskType":if role == "node" {"normal"} else {"manager"},"agent":agent,"chatName":"{chat.no}","model":"default","thinking":"default","skill":null,"prompt":"FIXED-MANAGER-ROLE"}).to_string()).await;
         assert_eq!(response.status, 200, "{}", response.body);
         let body: Value = serde_json::from_str(&response.body).unwrap();
         ids.push(
@@ -446,14 +446,14 @@ async fn app_delegated_map_binds_manager_before_approved_input() {
     let addr = server.addr();
     let cwd = data.path().join("alpha");
     let chief = run_reply(post_json_over_tcp(addr, "/api/tasks", &json!({
-        "name":"Delegation entry","taskType":"chief","agent":"omp","chatName":"Chief {chat.id}",
+        "name":"Delegation entry","taskType":"chief","agent":"omp","chatName":"Chief {chat.no}",
         "model":"default","thinking":"default","skill":null,"prompt":"Clarify only"
     }).to_string()).await, 200);
     let chief_id = &chief["tasks"].as_array().unwrap().iter().find(|task| task["name"] == "Delegation entry").unwrap()["id"];
     let preview = run_reply(post_json_over_tcp(addr, "/api/chats/preview",
         &json!({"zone":zone,"taskId":chief_id}).to_string()).await, 200);
     let accepted = run_reply(post_json_over_tcp(addr, "/api/chats",
-        &json!({"zone":zone,"taskId":chief_id,"chatId":preview["chatId"]}).to_string()).await, 202);
+        &json!({"zone":zone,"taskId":chief_id,"chatNo":preview["chatNo"]}).to_string()).await, 202);
     let (_, chief) = app_launch(&server, &herdr, 1, "omp", "delegating-chief", &cwd).await;
     let stage_url = format!("/api/chats/{}", accepted["id"].as_str().unwrap());
     tokio::time::timeout(std::time::Duration::from_secs(5), async {
@@ -730,7 +730,7 @@ async fn chief_is_neither_a_node_target_nor_a_run_manager() {
     ] {
         let route = format!("/api/tasks/{}", ids[index]);
         let mut task = json!({"name":"chief-bot", "taskType":invalid, "agent":"omp",
-            "chatName":"{chat.id}", "model":"default", "thinking":"default", "skill":null,"prompt":""});
+            "chatName":"{chat.no}", "model":"default", "thinking":"default", "skill":null,"prompt":""});
         let changed = common::request_json_over_tcp(server.addr(), "PUT", &route, Some(&task.to_string())).await;
         assert_eq!(changed.status, 200, "{}", changed.body);
         for action in ["preflight", "runs"] {
@@ -948,7 +948,7 @@ async fn manager_trigger_and_status_follow_committed_identity() {
         "id":"worker", "name":"worker", "when":"BOT-WHEN-NOT-INJECTED",
         "description":"BOT-PLAN-NOT-INJECTED","input_rule":"BOT-NODE-NOT-INJECTED","output_rule":"", "task_id":ids[1]
     }).to_string()).unwrap();
-    let task = json!({"name":"manager","taskType":"manager","agent":"omp","chatName":"{chat.id}","model":"gpt-6.1-sol","thinking":"high","skill":"teach","prompt":"FIXED-ROLE-MARKER"});
+    let task = json!({"name":"manager","taskType":"manager","agent":"omp","chatName":"{chat.no}","model":"gpt-6.1-sol","thinking":"high","skill":"teach","prompt":"FIXED-ROLE-MARKER"});
     let update = common::request_json_over_tcp(
         server.addr(),
         "PUT",

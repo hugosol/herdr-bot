@@ -10,7 +10,7 @@ const FIELDS: [&str; 4] = ["when", "description", "input_rule", "output_rule"];
 
 async fn setup(s: &Scenario) -> Value {
     api(s, "/api/scheduler/bots/save", json!({"id":"rust-save","revision":null,"content":json!({"name":"Rust merge","when":"","description":"","input_rule":"","output_rule":"","script":"save-bot-guides.ts"}).to_string()}), 200).await;
-    let tasks = api(s, "/api/tasks", json!({"name":"Only read invoices","taskType":"normal","agent":"pi","chatName":"Invoice {chat.id}","model":"gpt-6.1-sol","thinking":"high","skill":null,"prompt":"只读，不修改。"}), 200).await;
+    let tasks = api(s, "/api/tasks", json!({"name":"Only read invoices","taskType":"normal","agent":"pi","chatName":"Invoice {chat.no}","model":"gpt-6.1-sol","thinking":"high","skill":null,"prompt":"只读，不修改。"}), 200).await;
     let task = tasks["tasks"].as_array().unwrap().iter().find(|task| task["name"] == "Only read invoices").unwrap().clone();
     api(s, "/api/scheduler/bots/save", json!({"id":"invoice-review","revision":null,"content":json!({"name":"Invoice reviewer — immutable","group":"literal-isolated","when":"","description":"","input_rule":"","output_rule":"","task_id":task["id"]}).to_string()}), 200).await;
     let edit = edit(s).await;

@@ -179,7 +179,7 @@ test('P3 P36 frozen Map mode and retry approval facts remain distinct', async ({
   await post('/api/zones', { id: 'test/zone', path: zone })
   const tasks: Record<string, string> = {}
   for (const role of ['manager', 'normal']) {
-    const result = await post('/api/tasks', { name: role, taskType: role, agent: 'omp', chatName: '{chat.id}', model: 'default', thinking: 'default', skill: null, prompt: 'APPROVAL PAGE FIXTURE' })
+    const result = await post('/api/tasks', { name: role, taskType: role, agent: 'omp', chatName: '{chat.no}', model: 'default', thinking: 'default', skill: null, prompt: 'APPROVAL PAGE FIXTURE' })
     tasks[role] = result.tasks.find((task: { name: string }) => task.name === role).id
   }
   fs.writeFileSync(path.join(server!.cwd, 'meta-data/bots/shared.json'), JSON.stringify({ id: 'shared', name: '共享', when: '', description: '', input_rule: '', output_rule: '', task_id: tasks.normal }))

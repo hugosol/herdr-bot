@@ -48,7 +48,7 @@ async fn creation(server: &TestServer, path: &str) -> Value {
 }
 async fn create_pending(server: &TestServer, fixture: &HerdrFixture, zone: &str, task: &str) -> String {
     let preview = post(server, "/api/chats/preview", json!({"zone":zone,"taskId":task})).await;
-    let accepted = post(server, "/api/chats", json!({"zone":zone,"taskId":task,"chatId":preview["chatId"],"input":"/settings"})).await;
+    let accepted = post(server, "/api/chats", json!({"zone":zone,"taskId":task,"chatNo":preview["chatNo"],"input":"/settings"})).await;
     let path = format!("/api/chats/{}", accepted["id"].as_str().unwrap());
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {

@@ -31,7 +31,7 @@ test('end-node edits round-trip and dispatch hands an open Chat to the user with
   await post(page, '/api/zones', { id: 'end/zone', path: zone })
   const tasks: Record<string, string> = {}
   for (const taskType of ['manager', 'normal']) {
-    const result = await post(page, '/api/tasks', { name: taskType, taskType, agent: 'omp', chatName: '{chat.id}', model: 'default', thinking: 'default', prompt: 'ISOLATED END NODE ACCEPTANCE' })
+    const result = await post(page, '/api/tasks', { name: taskType, taskType, agent: 'omp', chatName: '{chat.no}', model: 'default', thinking: 'default', prompt: 'ISOLATED END NODE ACCEPTANCE' })
     tasks[taskType] = result.tasks.find((task: { name: string }) => task.name === taskType).id
   }
   await post(page, '/api/scheduler/bots/save', { id: 'end-worker', revision: null, content: JSON.stringify({ name: 'End worker', when: '', description: '', input_rule: '', output_rule: '', task_id: tasks.normal }) })

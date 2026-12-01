@@ -23,7 +23,7 @@ for (const [agent, width] of [['pi', 1280], ['omp', 390]] as const) {
     const ompRoot = path.join(root, 'omp-agent')
     fs.appendFileSync(path.join(root, 'paths.toml'), `pi_agent = '${piRoot}'\nomp_agent = '${ompRoot}'\n`)
     fs.writeFileSync(server.storageFile, JSON.stringify({ tasks: [{
-      id: 'task-retro', name: 'Retro review', chatName: 'Retro {chat.id}', taskType: 'normal',
+      id: 'task-retro', name: 'Retro review', chatName: 'Retro {chat.no}', taskType: 'normal',
       agent: 'omp', model: 'default', thinking: 'default', skill: null, prompt: '', suite: null,
     }] }))
     await server.restart()
@@ -106,7 +106,7 @@ for (const [agent, width] of [['pi', 1280], ['omp', 390]] as const) {
 test('Retro leaves missing Task and missing or ambiguous zone unselected', async ({ page }) => {
   server = await startServer({ herdr: {} })
   const root = path.dirname(server.configPath)
-  const saved = await post('/api/tasks', { name: 'Other task', agent: 'omp', chatName: 'Other {chat.id}', model: 'default', thinking: 'default', skill: null, prompt: '' })
+  const saved = await post('/api/tasks', { name: 'Other task', agent: 'omp', chatName: 'Other {chat.no}', model: 'default', thinking: 'default', skill: null, prompt: '' })
   await post('/api/sessions/events', { sessionId: 'missing-defaults', kind: 'register', data: { agentType: 'pi', cwd: root, sessionName: 'Missing defaults' } })
   await page.goto(server.baseURL)
   await page.getByRole('button', { name: '查看历史会话' }).click()

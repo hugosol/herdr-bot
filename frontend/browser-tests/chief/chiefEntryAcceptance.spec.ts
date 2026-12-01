@@ -109,7 +109,7 @@ async function prepare(host: 'omp' | 'pi', promise: string) {
     const cwd = path.join(server.cwd, name)
     fs.mkdirSync(cwd)
     await request('/api/zones', { id: `entry/${name}`, path: cwd })
-    const result = await request('/api/tasks', { name: `entry-${name}`, taskType: 'chief', agent: host, chatName: '{chat.id}', model: 'default', thinking: 'default', skill: null, prompt: '', suite: null })
+    const result = await request('/api/tasks', { name: `entry-${name}`, taskType: 'chief', agent: host, chatName: '{chat.no}', model: 'default', thinking: 'default', skill: null, prompt: '', suite: null })
     tasks.push(result.tasks.find((task: { name: string }) => task.name === `entry-${name}`).id)
   }
   return tasks
@@ -165,7 +165,7 @@ for (const host of hosts) {
     fs.writeFileSync(priorFile, JSON.stringify({ type: 'session', version: 3, id: prior, cwd: priorCwd }) + '\n')
     server!.setHerdrBehavior({ native_session: { source: `herdr:${host}`, agent: host, kind: 'path', value: priorFile } })
     const priorPreview = await request('/api/chats/preview', { taskId: tasks[1], zone: 'entry/beta' })
-    const priorStart = await request('/api/chats', { taskId: tasks[1], zone: 'entry/beta', chatId: priorPreview.chatId, input: '原 chief 身份预置' }, 202)
+    const priorStart = await request('/api/chats', { taskId: tasks[1], zone: 'entry/beta', chatNo: priorPreview.chatNo, input: '原 chief 身份预置' }, 202)
     await expect.poll(async () => (await request('/api/chats/' + priorStart.id)).stage, { timeout: 20000 }).toBe('succeeded')
     const priorConnection = fixtureChatConnection(server!, { sessionId: prior })
     await retireChat(server!, priorConnection)
@@ -201,7 +201,7 @@ for (const host of hosts) {
       }
       const previews = await Promise.all(tasks.map((taskId, index) => request('/api/chats/preview', { taskId, zone: `entry/${index ? 'beta' : 'alpha'}` })))
       await Promise.all([
-        ...tasks.map((taskId, index) => request('/api/chats', { taskId, zone: `entry/${index ? 'beta' : 'alpha'}`, chatId: previews[index].chatId, input: '并发公开调用' }, 409)),
+        ...tasks.map((taskId, index) => request('/api/chats', { taskId, zone: `entry/${index ? 'beta' : 'alpha'}`, chatNo: previews[index].chatNo, input: '并发公开调用' }, 409)),
         request('/api/chats/resume', { chatId: priorConnection.chatId, sessionId: prior, agentType: host }, 409),
       ])
       fs.writeFileSync(gate, 'release')
@@ -241,7 +241,7 @@ for (const host of hosts) {
       fs.writeFileSync(native, JSON.stringify({ type: 'session', version: 3, id, cwd }) + '\n')
       server!.setHerdrBehavior({ native_session: { source: `herdr:${host}`, agent: host, kind: 'path', value: native } })
       const preview = await request('/api/chats/preview', { taskId, zone: 'entry/alpha' })
-      const started = await request('/api/chats', { taskId, zone: 'entry/alpha', chatId: preview.chatId, input: '生命周期验收' }, 202)
+      const started = await request('/api/chats', { taskId, zone: 'entry/alpha', chatNo: preview.chatNo, input: '生命周期验收' }, 202)
       await expect.poll(async () => (await request('/api/chats/' + started.id)).stage, { timeout: 20000 }).toBe('succeeded')
       const connection = fixtureChatConnection(server!, { sessionId: id })
       let lastReport = performance.now()
@@ -265,7 +265,7 @@ for (const host of hosts) {
       }
       expect((await request('/api/chief')).current.chatId).toBe(connection.chatId)
       await request('/api/chats/resume', { chatId: connection.chatId, sessionId: id, agentType: host }, 409)
-      await request('/api/chats', { taskId, zone: 'entry/alpha', chatId: (await request('/api/chats/preview', { taskId, zone: 'entry/alpha' })).chatId, input: '不得另建' }, 409)
+      await request('/api/chats', { taskId, zone: 'entry/alpha', chatNo: (await request('/api/chats/preview', { taskId, zone: 'entry/alpha' })).chatNo, input: '不得另建' }, 409)
       await agent(connection, '/api/sessions/events', { kind: 'heartbeat' })
       lastReport = performance.now()
       expect((await snapshot()).sessions.find((row: { chatId: string }) => row.chatId === connection.chatId).online).toBe(true)

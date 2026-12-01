@@ -12,7 +12,7 @@ async fn creator(s: &Scenario) {
     request(s, "/api/scheduler/bots/save", json!({"id":"rust-create","revision":null,"content":json!({"name":"Rust creator","when":"","description":"","input_rule":"","output_rule":"","script":"create-blank-bot.ts"}).to_string()}), 200).await;
 }
 async fn target_task(s: &Scenario) -> Value {
-    let tasks = request(s, "/api/tasks", json!({"name":"Only read invoices","taskType":"normal","agent":"pi","chatName":"Invoice {chat.id}","model":"gpt-6.1-sol","thinking":"high","skill":null,"prompt":"只读，不修改。"}), 200).await;
+    let tasks = request(s, "/api/tasks", json!({"name":"Only read invoices","taskType":"normal","agent":"pi","chatName":"Invoice {chat.no}","model":"gpt-6.1-sol","thinking":"high","skill":null,"prompt":"只读，不修改。"}), 200).await;
     tasks["tasks"].as_array().unwrap().iter().find(|task| task["name"] == "Only read invoices").unwrap().clone()
 }
 fn business_request(target: Value) -> Value {

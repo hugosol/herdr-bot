@@ -104,7 +104,7 @@ async fn approval_only_changes_the_callers_current_execution() {
     ]));
     s.herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"independent-chat"},"native_cwd":s.data.path().join("node-zone")}));
     let preview = command(&s, "/api/chats/preview", json!({"zone":"node","taskId":task}), 200).await;
-    let created = command(&s, "/api/chats", json!({"zone":"node","taskId":task,"chatId":preview["chatId"],"expectedName":preview["name"],"input":"Independent business, not workflow"}), 202).await;
+    let created = command(&s, "/api/chats", json!({"zone":"node","taskId":task,"chatNo":preview["chatNo"],"expectedName":preview["name"],"input":"Independent business, not workflow"}), 202).await;
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
     loop {
         let response = get_over_tcp(s.server.addr(), &format!("/api/chats/{}", created["id"].as_str().unwrap())).await;

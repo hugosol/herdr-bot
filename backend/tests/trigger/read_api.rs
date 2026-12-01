@@ -218,7 +218,7 @@ async fn live_edit_action_validation_checks_live_suite_resources_without_assembl
     let backend = fixture.start().await;
     let mut action = bot_action("worker", "DO NOT SUBMIT");
     action["task_launch"] = json!({"agent":"omp","suite":"validation-only","model":"default",
-        "thinking":"default","skill":null,"prompt":"","chatNameRule":"Validated {chat.id}","workspaceTarget":"default"});
+        "thinking":"default","skill":null,"prompt":"","chatNameRule":"Validated {chat.no}","workspaceTarget":"default"});
     let url = "/api/triggers/validate-action";
     let body = json!({"action":action}).to_string();
     assert_eq!(ok(request_json_over_tcp(backend.addr, "POST", url, Some(&body)).await), json!({"valid":true}));

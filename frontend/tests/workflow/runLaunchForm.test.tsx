@@ -8,7 +8,7 @@ const options = { agents: ['omp', 'pi'], models: ['default'], thinking: {}, skil
 const tasks: Task[] = (['omp', 'pi'] as const).flatMap(agent =>
   (['normal', 'manager', 'chief'] as const).map(taskType => ({
     id: `${agent}-${taskType}`, name: `${agent} ${taskType}`, agent, taskType,
-    chatName: '{chat.id}', model: 'default', thinking: 'default', skill: null, prompt: '',
+    chatName: '{chat.no}', model: 'default', thinking: 'default', skill: null, prompt: '',
   })))
 
 function response(body: unknown): Response {

@@ -109,7 +109,7 @@ async fn invalid_targets_and_manager_configuration_never_start_a_host() {
     let original: Value = serde_json::from_str(&fs::read_to_string(s.config.scheduler.bot_directory.join("worker.json")).unwrap()).unwrap();
     let normal = original["task_id"].as_str().unwrap();
     let response = post_json_over_tcp(s.server.addr(), "/api/tasks", &json!({
-        "name":"chief-worker-control", "taskType":"chief", "agent":"pi", "chatName":"{chat.id}", "model":"default"
+        "name":"chief-worker-control", "taskType":"chief", "agent":"pi", "chatName":"{chat.no}", "model":"default"
     }).to_string()).await;
     assert_eq!(response.status, 200, "{}", response.body);
     let tasks: Value = serde_json::from_str(&response.body).unwrap();

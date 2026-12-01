@@ -183,7 +183,7 @@ fn legacy_data(root: &Path, zone: &Path) -> Vec<u8> {
 
 async fn save(panel: &Panel) -> Value {
     let input = json!({
-        "name": "Fresh task", "chatName": "{zone.name}-{chat.id}",
+        "name": "Fresh task", "chatName": "{zone.name}-{chat.no}",
         "agent": "omp", "model": "default", "thinking": "default",
         "skill": null, "prompt": "fresh prompt\nsecond line"
     });
@@ -200,7 +200,7 @@ async fn create(panel: &Panel, zone: &Path, task: &Value) -> Value {
         .await,
     );
     let response = post_json_over_tcp(panel.addr, "/api/chats", &json!({
-        "zone": zone, "taskId": task["id"], "chatId": preview["chatId"], "input": "new task"
+        "zone": zone, "taskId": task["id"], "chatNo": preview["chatNo"], "input": "new task"
     }).to_string()).await;
     assert_eq!(response.status, 202, "{}", response.body);
     let accepted: Value = serde_json::from_str(&response.body).unwrap();
@@ -450,7 +450,7 @@ async fn runtime_directory_and_write_failures_are_not_reported_as_success() {
         panel.addr,
         "/api/chats",
         &json!({
-            "zone": zone, "taskId": saved["id"], "chatId": preview["chatId"], "input": "task"
+            "zone": zone, "taskId": saved["id"], "chatNo": preview["chatNo"], "input": "task"
         })
         .to_string(),
     )
@@ -601,7 +601,7 @@ async fn real_restart_does_not_restore_registry_shutdown_intent_or_inflight_crea
         panel.addr,
         "/api/chats",
         &json!({
-            "zone": zone, "taskId": saved["id"], "chatId": preview["chatId"], "input": "task"
+            "zone": zone, "taskId": saved["id"], "chatNo": preview["chatNo"], "input": "task"
         })
         .to_string(),
     )
@@ -885,7 +885,7 @@ async fn bot_and_map_backup_stays_offline_after_real_startup() {
     assert!(read.status >= 400, "{}", read.body);
     let zone = json!({"id":"node","path":root});
     body(post_json_over_tcp(panel.addr, "/api/zones", &zone.to_string()).await);
-    let task = json!({"name":"Manager","taskType":"manager","agent":"omp","model":"default","thinking":"default","skill":null,"prompt":"","chatName":"{chat.id}"});
+    let task = json!({"name":"Manager","taskType":"manager","agent":"omp","model":"default","thinking":"default","skill":null,"prompt":"","chatName":"{chat.no}"});
     let task = body(post_json_over_tcp(panel.addr, "/api/tasks", &task.to_string()).await);
     let start = json!({"managerTaskId":task["tasks"][0]["id"],"zone":"node","userInput":"Do not launch"});
     let preflight = post_json_over_tcp(panel.addr, "/api/scheduler/maps/online.json/preflight", &start.to_string()).await;

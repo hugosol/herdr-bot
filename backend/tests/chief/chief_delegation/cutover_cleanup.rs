@@ -70,7 +70,7 @@ async fn cutover_rebuilds_current_chief_without_old_report_or_run_authority() {
     // explicit Chief launch must acquire a distinct durable Chat and claim.
     f.herdr.set_behavior(json!({"agents":[], "native_session":{"source":"herdr:pi","agent":"pi","kind":"path","value":root.join("chief-a.jsonl")}}));
     let fresh = post(&server, "/api/chats/preview", json!({"zone":"work-zone","taskId":task["id"]})).await;
-    let started = body(post_json_over_tcp(addr, "/api/chats", &json!({"zone":"work-zone","taskId":task["id"],"chatId":fresh["chatId"]}).to_string()).await, 202);
+    let started = body(post_json_over_tcp(addr, "/api/chats", &json!({"zone":"work-zone","taskId":task["id"],"chatNo":fresh["chatNo"]}).to_string()).await, 202);
     let finished = terminal(&server, started["id"].as_str().unwrap()).await;
     assert_eq!(finished["stage"], "succeeded", "{finished}");
     let chief = f.herdr.chat_registration("chief-a");

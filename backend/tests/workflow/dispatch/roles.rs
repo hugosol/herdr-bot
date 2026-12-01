@@ -153,7 +153,7 @@ async fn same_normal_task_uses_standalone_node_and_persisted_resume_roles_for_bo
         let preview = post_json_over_tcp(s.server.addr(), "/api/chats/preview", &json!({"zone":zone,"taskId":id}).to_string()).await;
         assert_eq!(preview.status, 200, "{}", preview.body);
         let preview: Value = serde_json::from_str(&preview.body).unwrap();
-        let response = post_json_over_tcp(s.server.addr(), "/api/chats", &json!({"zone":zone,"taskId":id,"chatId":preview["chatId"],"input":"STANDALONE ONLY"}).to_string()).await;
+        let response = post_json_over_tcp(s.server.addr(), "/api/chats", &json!({"zone":zone,"taskId":id,"chatNo":preview["chatNo"],"input":"STANDALONE ONLY"}).to_string()).await;
         assert_eq!(response.status, 202, "{}", response.body);
         let creation: Value = serde_json::from_str(&response.body).unwrap();
         tokio::time::timeout(Duration::from_secs(15), async {

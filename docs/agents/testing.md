@@ -235,7 +235,7 @@ python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-trigger-native `
 
 支持组合逐格验收：Herdr TUI × OMP、Herdr TUI × Pi、Herdr App/core × OMP、Herdr App/core × Pi。复用上方「配对 Task 发起、ready 与初始输入」的实际安装、版本记录、独占 HOME／agent 配置／历史及宿主实例准备；使用各格自有服务配置、数值回环、本地机械 provider 或具名授权模型。TUI 使用与本格 agent 匹配的官方状态扩展；App 连接本格的实际 Space 与 core，不借用 TUI 扩展。未准备独占环境或缺原生证据的格保留未验证。
 
-1. 每格新建独占 zone 目录 `trigger-h1-work` 与默认目录 `trigger-h1-default`，分别登记同名 zone ID。在工作目录写入含唯一格标记的 `brief.txt`，保留原始字节。用产品正常入口保存普通 Task，名称 `H1 <宿主>-<agent>`，`chatName` 为 `H1 {task.name} {chat.id}`，agent 选本格，默认 zone 选 `trigger-h1-default`，固定 prompt 为 `H1 固定指示`，Skill 留空、模型与思考级别使用本格配置。记录来源 Task ID 与 Suite／固定扩展选择。
+1. 每格新建独占 zone 目录 `trigger-h1-work` 与默认目录 `trigger-h1-default`，分别登记同名 zone ID。在工作目录写入含唯一格标记的 `brief.txt`，保留原始字节。用产品正常入口保存普通 Task，名称 `H1 <宿主>-<agent>`，`chatName` 为 `H1 {task.name} {chat.no}`，agent 选本格，默认 zone 选 `trigger-h1-default`，固定 prompt 为 `H1 固定指示`，Skill 留空、模型与思考级别使用本格配置。记录来源 Task ID 与 Suite／固定扩展选择。
 2. 在本格 `meta-data/bots/h1-worker.json` 写入 `{"id":"h1-worker","name":"H1 worker","when":"","description":"","input_rule":"","output_rule":"","task_id":"<上一步来源 Task ID>"}`。按[启动 Trigger 示例](../../meta-data/docs/usage.md#后端启动-trigger)保存启用规则 `h1-startup`：`bot_id` 为 `h1-worker`，动作 zone 为 `trigger-h1-work`，`input` 使用带格标记的不同文本，保留 CRLF／制表符／首尾空格；`file_inputs` 为 `[{"id":"brief","zone_id":"trigger-h1-work","path":"brief.txt"}]`，`fallbacks: []`。留存定义与素材原始字节，确认没有旧同名记录，然后停止配置阶段的自有服务。
 3. 先启动本格独占宿主，再启动真实后端；此时不要打开浏览器。保留后端启动／规则日志，并通过数值回环读取公开界面：`GET /api/chats/{creation}`、`GET /api/chats/history` 及现有会话观察。用 `chatId`、来源 Task、原生 session ID、目标 Tab／Pane 或 App 终端地址与 core 实例把三方记录相互关联。成功接入需观察真实 connect-bot 登记，不代发登记；不保存 token。重复打开页面并再次启动后端时，分别保留未新增／只新增一次独立 Chat 和进程的对照。
 4. TUI 用 `herdr pane process-info --pane <Pane>`、`herdr agent get <Pane>` 和 `herdr api snapshot`；App 用 `herdr-app ls` 与 `hc get <终端地址> --json` 关联所属 Space、Pane、core 与实际终端。用本格 agent 的真实 native `session_start` 或进程观察记录 PID、原生 session ID 和 `process.cwd()`。cwd 必须是 `trigger-h1-work`，不能用启动 argv 或 Task 默认目录代替。以真实 agent 原生 JSONL／安装包 SessionManager 的首条 user 消息取原文（含 `brief` 地址），对比固定指示与输入字节；CLI 调用日志只说明装配，不证明终端接收。进程观察与记录采集不得改写原生历史、环境或接入状态。清理仅停止本格所属服务与宿主，确认所属进程实际退出。
@@ -325,7 +325,7 @@ run_directory = '.data/workflow-runs'
 
 `h7-paths.toml` 声明 `[roots]` 下的 `toolkit`、`omp_agent`、`pi_agent` 三个绝对路径。`toolkit` 指向本格带冻结依赖的独占 Toolkit 副本；在该副本的 `extensions/connect-bot/config.yaml` 将 `endpoint` 设为本格 `http://127.0.0.1:<端口>`，保留 `requestTimeoutMs`，不改用户副本。后两个根指向本格的 agent 目录，TUI 对应目录包含 H1 所述的官方状态扩展，App 不借用它。保留本格版本、配置和端口，不保存接入凭据。
 
-准备阶段先不放 Trigger 文件。用本格服务登记 `h7-work` zone；在正常 Task 入口保存一个 **chief** 类型 Task，名称 `H7 chief <格>`、Chat 命名规则 `H7 {task.name} {chat.id}`，agent 选本格，模型与思考级别使用本格配置，Suite、初始 Skill 和固定 prompt 均留空。保留 Task ID、配置与 zone 路径。用 `GET /api/chief` 确认 `{ "current": null }`，用原生布局和历史确认没有本格旧 chief，停止配置阶段的自有后端。
+准备阶段先不放 Trigger 文件。用本格服务登记 `h7-work` zone；在正常 Task 入口保存一个 **chief** 类型 Task，名称 `H7 chief <格>`、Chat 命名规则 `H7 {task.name} {chat.no}`，agent 选本格，模型与思考级别使用本格配置，Suite、初始 Skill 和固定 prompt 均留空。保留 Task ID、配置与 zone 路径。用 `GET /api/chief` 确认 `{ "current": null }`，用原生布局和历史确认没有本格旧 chief，停止配置阶段的自有后端。
 
 在本格服务配置目录下的 `meta-data/bots/h7-chief.json` 保存以下定义（把 `CHIEF_TASK_ID` 换成实际 ID）：
 

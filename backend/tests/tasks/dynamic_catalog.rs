@@ -261,7 +261,7 @@ entrypoint = 'C:/catalog/pi-cost.ts'
 "#;
 
 fn payload(thinking: &str) -> String {
-    json!({"name":"动态样例", "chatName":"{zone.name}-{chat.id}", "agent":"omp", "model":"lab-model", "thinking":thinking, "skill":"lab-skill", "prompt":"第一行\n第二行"}).to_string()
+    json!({"name":"动态样例", "chatName":"{zone.name}-{chat.no}", "agent":"omp", "model":"lab-model", "thinking":thinking, "skill":"lab-skill", "prompt":"第一行\n第二行"}).to_string()
 }
 
 // P25/P26: independent literals distinguish current metadata from compiled/cached choices.

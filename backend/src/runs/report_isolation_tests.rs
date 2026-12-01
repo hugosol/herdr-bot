@@ -52,7 +52,7 @@ impl Fixture {
         fixture.post("/api/zones", json!({"id":"isolation","path":fixture.data.path()}), 200).await;
         let mut tasks = Vec::new();
         for name in ["manager", "worker", "first-target", "second-target"] {
-            let response = fixture.post("/api/tasks", json!({"name":name,"taskType":if name == "manager" {"manager"} else {"normal"},"agent":"omp","chatName":"{chat.id}","model":"gpt-6.1-sol","thinking":"high","skill":null,"prompt":"Only the explicit assigned work"}), 200).await;
+            let response = fixture.post("/api/tasks", json!({"name":name,"taskType":if name == "manager" {"manager"} else {"normal"},"agent":"omp","chatName":"{chat.no}","model":"gpt-6.1-sol","thinking":"high","skill":null,"prompt":"Only the explicit assigned work"}), 200).await;
             tasks.push(response["tasks"].as_array().unwrap().iter().find(|t| t["name"] == name).unwrap().clone());
         }
         fixture.manager = tasks[0]["id"].clone();

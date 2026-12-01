@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import App from '../../src/app/App'
 import { announceGroupChange } from '../../src/app/entityGroups'
 import { ChatCreationDialog } from '../../src/chats/ChatCreationDialog'
-import type { HistoryChat } from '../../src/controllers/chatController'
+import { previewChat, type HistoryChat } from '../../src/controllers/chatController'
 import type { Task, TaskOptions } from '../../src/controllers/taskController'
 
 function jsonResponse(status: number, body: unknown): Response {
@@ -35,7 +35,7 @@ function mockFetch(
 
 const TASK: Task = { id: 'tpl-1',
 name: '审查',
-chatName: '{zone.name} · {task.name} · {chat.id}',
+chatName: '{zone.name} · {task.name} · {chat.no}',
 agent: 'omp',
 taskType: 'normal',
 model: 'default',
@@ -43,7 +43,7 @@ thinking: 'default',
 skill: null, prompt: '' }
 
 const PREVIEW = {
-  chatId: 'a7f3c2',
+  chatNo: 'a7f3c2',
   chatNameRule: TASK.chatName,
   taskName: TASK.name,
   zoneName: 'alpha',
@@ -67,6 +67,14 @@ function creation(stage: string, extra: Record<string, unknown> = {}) {
 
 afterEach(() => {
   vi.unstubAllGlobals()
+})
+
+it.each([
+  ['旧字段', { ...PREVIEW, chatNo: undefined, chatId: PREVIEW.chatNo }],
+  ['大写十六进制', { ...PREVIEW, chatNo: 'A7F3C2' }],
+])('拒绝使用%s的 Chat 预览响应', async (_label, body) => {
+  mockFetch(() => jsonResponse(200, body))
+  expect(await previewChat({ zone: 'test/alpha', taskId: TASK.id })).toEqual({ kind: 'unreachable' })
 })
 
 async function openDialog(user: UserEvent, rowIndex = 1) {
@@ -155,7 +163,7 @@ it('Rerun 使用历史快照及本次覆盖，分组刷新不丢失选择或改�
   const launchOptions = {
     agent: 'pi', suite: null, taskType: 'manager', role: 'manager',
     trigger: { model: 'pi-model', thinking: 'minimal', skill: null, prompt },
-    zoneId: 'test/alpha', workspaceTarget: 'default', chatNameRule: 'Rerun {agent} {chat.id}', input: '历史输入\n第二行',
+    zoneId: 'test/alpha', workspaceTarget: 'default', chatNameRule: 'Rerun {agent} {chat.no}', input: '历史输入\n第二行',
   } as const
   let taskName = TASK.name
   const { calls } = mockHistoryLaunch({
@@ -192,8 +200,8 @@ it('Rerun 使用历史快照及本次覆盖，分组刷新不丢失选择或改�
   await user.click(submit)
   expect(await dialog.findByTestId('chat-create-success')).toBeVisible()
   expect(JSON.parse(calls.find(call => call.url === '/api/chats')!.body!)).toEqual({
-    zone: 'test/alpha', taskId: TASK.id, chatId: 'a7f3c2', expectedName: 'Rerun pi a7f3c2',
-    chatNameRule: 'Rerun {agent} {chat.id}', input: '历史输入\n第二行', workspaceTarget: 'default',
+    zone: 'test/alpha', taskId: TASK.id, chatNo: 'a7f3c2', expectedName: 'Rerun pi a7f3c2',
+    chatNameRule: 'Rerun {agent} {chat.no}', input: '历史输入\n第二行', workspaceTarget: 'default',
     agent: 'pi', suite: null, model: 'pi-model', thinking: 'high', skill: null, prompt,
   })
   expect(calls.filter(call => call.url.startsWith('/api/tasks') && call.method !== 'GET')).toEqual([])
@@ -222,7 +230,7 @@ it('没有启动快照或原生记录的历史 Chat 可以手动补齐并创建'
   await user.click(submit)
   expect(await dialog.findByTestId('chat-create-success')).toBeVisible()
   expect(JSON.parse(calls.find(call => call.url === '/api/chats')!.body!)).toEqual({
-    zone: 'test/alpha', taskId: TASK.id, chatId: 'a7f3c2', expectedName: PREVIEW.name,
+    zone: 'test/alpha', taskId: TASK.id, chatNo: 'a7f3c2', expectedName: PREVIEW.name,
     chatNameRule: TASK.chatName, input: '', workspaceTarget: 'current',
     agent: 'omp', suite: null, model: 'default', thinking: 'default', skill: null,
   })
@@ -546,7 +554,7 @@ describe('从 zone 发起 Chat：名称预览与阶段', () => {
     await user.clear(rule)
     expect(within(dialog).getByTestId('chat-create-submit')).toBeDisabled()
     expect(within(dialog).getByRole('alert')).toHaveTextContent('名称必须是非空单行文字。')
-    await user.paste('  {zone.name} / 发布 / {agent} / {chat.id} / {unknown}  ')
+    await user.paste('  {zone.name} / 发布 / {agent} / {chat.no} / {unknown}  ')
     expect(preview.textContent).toBe('  alpha / 发布 / omp / a7f3c2 / {unknown}  ')
     expect(within(dialog).getByTestId('chat-create-submit')).toBeEnabled()
     expect(calls).toHaveLength(requestCount)
@@ -564,8 +572,8 @@ describe('从 zone 发起 Chat：名称预览与阶段', () => {
 
   it('切换 Task 重置规则，使用真实上下文和稳定标识提交本次编辑，拒绝后可重试', async () => {
     const user = userEvent.setup()
-    const second = { ...TASK, id: 'tpl-2', name: '发布', agent: 'pi', chatName: '{task.name}/{zone.name}/{chat.id}' }
-    const secondPreview = { ...PREVIEW, taskId: second.id, taskName: second.name, agent: second.agent, chatNameRule: second.chatName, zoneName: '实际目录', chatId: 'b8c9d0', name: '发布/实际目录/b8c9d0' }
+    const second = { ...TASK, id: 'tpl-2', name: '发布', agent: 'pi', chatName: '{task.name}/{zone.name}/{chat.no}' }
+    const secondPreview = { ...PREVIEW, taskId: second.id, taskName: second.name, agent: second.agent, chatNameRule: second.chatName, zoneName: '实际目录', chatNo: 'b8c9d0', name: '发布/实际目录/b8c9d0' }
     let attempts = 0
     const { calls } = mockFetch((url, method, body) => {
       if (url === '/api/zones') return jsonResponse(200, { zones: [{ id: 'test/alpha', path: PREVIEW.zone }] })
@@ -591,13 +599,13 @@ describe('从 zone 发起 Chat：名称预览与阶段', () => {
     expect(within(dialog).getByTestId('chat-name-preview').textContent).toBe(secondPreview.name)
     const requestCount = calls.length
     await user.clear(rule)
-    await user.paste('  {zone.name} / {agent} / {chat.id} / {unknown}  ')
+    await user.paste('  {zone.name} / {agent} / {chat.no} / {unknown}  ')
     expect(calls).toHaveLength(requestCount)
     const submit = within(dialog).getByTestId('chat-create-submit')
     await user.click(submit)
     expect(JSON.parse(calls.find((call) => call.url === '/api/chats')?.body ?? '{}')).toEqual({
-      zone: 'test/alpha', taskId: second.id, chatId: secondPreview.chatId,
-      chatNameRule: '  {zone.name} / {agent} / {chat.id} / {unknown}  ',
+      zone: 'test/alpha', taskId: second.id, chatNo: secondPreview.chatNo,
+      chatNameRule: '  {zone.name} / {agent} / {chat.no} / {unknown}  ',
       expectedName: '  实际目录 / pi / b8c9d0 / {unknown}  ', input: '', workspaceTarget: 'current',
       agent: 'pi', suite: null, model: 'default', thinking: 'default', skill: null,
     })
@@ -676,7 +684,7 @@ describe('从 zone 发起 Chat：名称预览与阶段', () => {
     expect(body).toEqual({
       zone: 'test/alpha',
       taskId: 'tpl-1',
-      chatId: PREVIEW.chatId,
+      chatNo: PREVIEW.chatNo,
       expectedName: PREVIEW.name,
       chatNameRule: PREVIEW.chatNameRule,
       input: '检查登录逻辑',
@@ -738,7 +746,7 @@ describe('从 zone 发起 Chat：名称预览与阶段', () => {
     expect(JSON.parse(calls.find((call) => call.url === '/api/chats')?.body ?? '{}')).toEqual({
       zone: 'test/alpha',
       taskId: PREVIEW.taskId,
-      chatId: PREVIEW.chatId,
+      chatNo: PREVIEW.chatNo,
       expectedName: PREVIEW.name,
       chatNameRule: PREVIEW.chatNameRule,
       input: '',
@@ -798,8 +806,8 @@ describe('从 zone 发起 Chat：名称预览与阶段', () => {
     await vi.waitFor(() => expect(submit).toBeEnabled())
     await user.type(input, '保留我的初始指示')
     await user.clear(rule)
-    await user.type(rule, '保留名称 {{chat.id}')
-    const expectedRule = '保留名称 {chat.id}'
+    await user.type(rule, '保留名称 {{chat.no}')
+    const expectedRule = '保留名称 {chat.no}'
     const expectedName = '保留名称 a7f3c2'
     expect(rule).toHaveValue(expectedRule)
     await user.click(submit)
@@ -825,9 +833,9 @@ describe('从 zone 发起 Chat：名称预览与阶段', () => {
     expect(await within(dialog).findByTestId('chat-create-success')).toBeVisible()
     const bodies = calls.filter((call) => call.url === '/api/chats').map((call) => JSON.parse(call.body ?? '{}'))
     expect(bodies).toEqual([
-      { zone: 'test/alpha', taskId: TASK.id, chatId: PREVIEW.chatId,
+      { zone: 'test/alpha', taskId: TASK.id, chatNo: PREVIEW.chatNo,
         expectedName, chatNameRule: expectedRule, input: '保留我的初始指示', workspaceTarget: 'current', agent: 'omp', suite: null, model: 'default', thinking: 'default', skill: null },
-      { zone: 'test/alpha', taskId: TASK.id, chatId: PREVIEW.chatId,
+      { zone: 'test/alpha', taskId: TASK.id, chatNo: PREVIEW.chatNo,
         expectedName, chatNameRule: expectedRule, input: '保留我的初始指示', workspaceTarget: target, agent: 'omp', suite: null, model: 'default', thinking: 'default', skill: null },
     ])
     expect(calls.filter((call) => call.url === '/api/chats/preview')).toHaveLength(1)

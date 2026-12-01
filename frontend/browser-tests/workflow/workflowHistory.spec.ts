@@ -135,7 +135,7 @@ test('P15.04 P53.01 P68.09 workflow Resume keeps launch model and thinking with 
     return response.json()
   }
   const zone = (await post('/api/zones', { id: 'test/zone', path: host.cwd })).zones[0].id
-  const base = { agent: 'omp', chatName: '{chat.id}', model: 'gpt-6.1-sol', thinking: 'high', skill: 'teach' }
+  const base = { agent: 'omp', chatName: '{chat.no}', model: 'gpt-6.1-sol', thinking: 'high', skill: 'teach' }
   const managerTask = (await post('/api/tasks', { ...base, name: 'Manager source', taskType: 'manager', prompt: 'MANAGER INITIAL' })).tasks[0]
   const nodeConfig = { ...base, name: 'Node source', taskType: 'normal', prompt: 'NODE INITIAL ONLY' }
   const nodeTask = (await post('/api/tasks', nodeConfig)).tasks.find((task: { name: string }) => task.name === 'Node source')

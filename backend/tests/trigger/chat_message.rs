@@ -32,7 +32,7 @@ async fn launch(backend: &Backend, task: &Value) -> String {
     let request = json!({"zone":"selected", "taskId":task});
     let preview = ok(post_json_over_tcp(backend.addr, "/api/chats/preview", &request.to_string()).await);
     let created = post_json_over_tcp(backend.addr, "/api/chats", &json!({
-        "zone":"selected", "taskId":task, "chatId":preview["chatId"]
+        "zone":"selected", "taskId":task, "chatNo":preview["chatNo"]
     }).to_string()).await;
     assert_eq!(created.status, 202, "{}", created.body);
     serde_json::from_str::<Value>(&created.body).unwrap()["id"].as_str().unwrap().to_owned()
@@ -450,7 +450,7 @@ async fn uncertain_start_keeps_the_chief_identity_occupied() {
     let claim = current(&backend).await;
     assert_eq!(claim["phase"], "uncertain");
     let preview = ok(post_json_over_tcp(backend.addr, "/api/chats/preview", &json!({"zone":"selected", "taskId":chief}).to_string()).await);
-    let request = json!({"zone":"selected", "taskId":chief, "chatId":preview["chatId"]});
+    let request = json!({"zone":"selected", "taskId":chief, "chatNo":preview["chatNo"]});
     let before = fixture.host.calls().len();
     let conflict = post_json_over_tcp(backend.addr, "/api/chats", &request.to_string()).await;
     assert_eq!(conflict.status, 409, "{}", conflict.body);

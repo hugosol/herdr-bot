@@ -288,7 +288,7 @@ async fn saves_a_complete_literal_task_and_independent_clients_read_it() {
     // 独立预写的完整字面样例：每个字段都覆盖，prompt 含多行与引号。
     let literal = json!({
         "name": "发布检查",
-        "chatName": "{zone.name} · {task.name} · {chat.id}",
+        "chatName": "{zone.name} · {task.name} · {chat.no}",
         "agent": "pi",
         "model": "deepseek-flash",
         "thinking": "max",
@@ -355,7 +355,7 @@ async fn edits_in_place_and_deletes_only_the_target_task() {
     // 编辑为一份独立预写的新字面样例；标识保持不变。
     let new = json!({
         "name": "新Task",
-        "chatName": "{task.name} · {agent} · {chat.id}",
+        "chatName": "{task.name} · {agent} · {chat.no}",
         "agent": "omp",
         "model": "gpt-6.1-sol",
         "thinking": "xhigh",
@@ -536,7 +536,7 @@ async fn rejects_invalid_fixed_fields_and_capability_violations() {
         (
             sample(
                 "Task",
-                "{zone.name}\n{chat.id}",
+                "{zone.name}\n{chat.no}",
                 "omp",
                 "default",
                 "default",
@@ -740,7 +740,7 @@ async fn accepts_every_supported_combination_and_empty_or_multiline_prompt() {
             let name = format!("组合 {index}");
             let payload = sample(
                 &name,
-                "{zone.name} · {task.name} · {chat.id}",
+                "{zone.name} · {task.name} · {chat.no}",
                 agent,
                 model,
                 thinking,
@@ -961,7 +961,7 @@ async fn predetermined_tasks_survive_a_real_process_restart() {
 
     let old = json!({
         "name": "重启前Task",
-        "chatName": "{zone.name} · {task.name} · {chat.id}",
+        "chatName": "{zone.name} · {task.name} · {chat.no}",
         "agent": "omp",
         "model": "gpt-6.1-sol",
         "thinking": "high",

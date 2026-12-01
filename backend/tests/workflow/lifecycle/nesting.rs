@@ -2,7 +2,7 @@
 use super::*;
 
 async fn manager(s: &Scenario, name: &str, host: &str) -> String {
-    let response = post_json_over_tcp(s.server.addr(), "/api/tasks", &json!({"name":name,"taskType":"manager","agent":host,"chatName":"{chat.id}","model":"gpt-6.1-sol","thinking":"high","prompt":format!("FIXED-{name}")}).to_string()).await;
+    let response = post_json_over_tcp(s.server.addr(), "/api/tasks", &json!({"name":name,"taskType":"manager","agent":host,"chatName":"{chat.no}","model":"gpt-6.1-sol","thinking":"high","prompt":format!("FIXED-{name}")}).to_string()).await;
     assert_eq!(response.status, 200, "{}", response.body);
     let value: Value = serde_json::from_str(&response.body).unwrap();
     value["tasks"].as_array().unwrap().iter().find(|task| task["name"] == name).unwrap()["id"].as_str().unwrap().to_owned()
@@ -157,7 +157,7 @@ async fn child_freezes_its_own_latest_map_without_freezing_referenced_bots() {
     assert!(child["run"]["nodes"].get("A").is_none());
 
     fs::write(original_child, initial_child).unwrap();
-    let new_task = ui_request(&s, "/api/tasks", json!({"name":"Fresh child worker","taskType":"normal","agent":"omp","chatName":"{chat.id}","model":"default","thinking":"default","prompt":"LIVE BOT TARGET"}), 200).await;
+    let new_task = ui_request(&s, "/api/tasks", json!({"name":"Fresh child worker","taskType":"normal","agent":"omp","chatName":"{chat.no}","model":"default","thinking":"default","prompt":"LIVE BOT TARGET"}), 200).await;
     let task_id = &new_task["tasks"].as_array().unwrap().iter().find(|task| task["name"] == "Fresh child worker").unwrap()["id"];
     let worker = s.config.scheduler.bot_directory.join("worker.json");
     let mut bot: Value = serde_json::from_slice(&fs::read(&worker).unwrap()).unwrap();

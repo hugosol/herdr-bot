@@ -85,9 +85,9 @@ async fn selected_flow_publishes_approved_graph_and_shared_knowledge_without_sta
     }
     let tasks = read(&s, "/api/tasks").await;
     for (id, name, chat, skill) in [
-        ("task-18e318b13b71a8bc-0", "概要规划", "[概要规划] {zone.name} · {chat.id}", json!("grill-with-docs")),
-        ("task-18e319d73777fc6c-1", "概要方案转 Map", "[Plan to Map] {zone.name} · {chat.id}", Value::Null),
-        ("task-18e65aed740825f8-0", "prompt优化者——Map维度", "[Map 提示词优化] {zone.name} · {chat.id}", json!("writing-for-agents")),
+        ("task-18e318b13b71a8bc-0", "概要规划", "[概要规划] {zone.name} · {chat.no}", json!("grill-with-docs")),
+        ("task-18e319d73777fc6c-1", "概要方案转 Map", "[Plan to Map] {zone.name} · {chat.no}", Value::Null),
+        ("task-18e65aed740825f8-0", "prompt优化者——Map维度", "[Map 提示词优化] {zone.name} · {chat.no}", json!("writing-for-agents")),
     ] {
         let mut row = tasks["tasks"].as_array().unwrap().iter().find(|t| t["id"] == id).unwrap().clone();
         row.as_object_mut().unwrap().remove("prompt").unwrap();
@@ -197,7 +197,7 @@ async fn selected_flow_executes_by_stable_identity_without_inventory_gate() {
         let before = submissions(&s).len();
         let preview = post(&s, "/api/chats/preview", json!({"zone":ZONE,"taskId":task}), 200).await;
         let request = format!("Independent input for {phase}");
-        let chat = post(&s, "/api/chats", json!({"zone":ZONE,"taskId":task,"chatId":preview["chatId"],"input":request}), 202).await;
+        let chat = post(&s, "/api/chats", json!({"zone":ZONE,"taskId":task,"chatNo":preview["chatNo"],"input":request}), 202).await;
         let route = format!("/api/chats/{}", chat["id"].as_str().unwrap());
         tokio::time::timeout(Duration::from_secs(6), async {
             loop {

@@ -49,7 +49,7 @@ async fn setup(herdr: &HerdrFixture, root: &TempDir) -> (TestServer, String, Str
 }
 async fn begin(server: &TestServer, zone: &str, task: &str) -> String {
     let preview = post(server, "/api/chats/preview", json!({"zone":zone,"taskId":task})).await;
-    let accepted = post(server, "/api/chats", json!({"zone":zone,"taskId":task,"chatId":preview["chatId"],"expectedName":preview["name"],"input":"/settings"})).await;
+    let accepted = post(server, "/api/chats", json!({"zone":zone,"taskId":task,"chatNo":preview["chatNo"],"expectedName":preview["name"],"input":"/settings"})).await;
     accepted["id"].as_str().unwrap().to_owned()
 }
 async fn wait_creation(server: &TestServer, id: &str, stages: &[&str]) -> Value {

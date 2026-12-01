@@ -246,7 +246,7 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
     chatNameRule,
     preview.taskName,
     preview.agent,
-    { zoneName: preview.zoneName, chatId: preview.chatId },
+    { zoneName: preview.zoneName, chatNo: preview.chatNo },
   )
   const validName = chatNameRule.trim() !== '' && !/[\r\n]/.test(chatNameRule) &&
     name.trim() !== '' && !/[\r\n]/.test(name)
@@ -267,7 +267,7 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
     const result = await createChat({
       zone,
       taskId: preview.taskId,
-      chatId: preview.chatId,
+      chatNo: preview.chatNo,
       expectedName: name,
       chatNameRule,
       input,

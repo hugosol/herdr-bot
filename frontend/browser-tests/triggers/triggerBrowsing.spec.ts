@@ -120,7 +120,7 @@ test('edits and reloads Trigger rules without dispatching them', async ({ page, 
     for (const [id, name, prompt] of [['first', 'First Task', 'first default'], ['second', 'Second Task', 'second default']]) {
       const response = await request.post(`${server.baseURL}/api/tasks`, { data: {
         name, taskType: 'normal', agent: 'omp', model: 'default', thinking: 'default', skill: null, prompt,
-        defaultZone: 'work', chatName: '{task.name} {chat.id}',
+        defaultZone: 'work', chatName: '{task.name} {chat.no}',
       } })
       expect(response.status()).toBe(200)
       const tasks: { name: string; id: string }[] = (await response.json()).tasks
@@ -169,12 +169,12 @@ test('edits and reloads Trigger rules without dispatching them', async ({ page, 
     await expect(dialog.getByLabel('zone', { exact: true })).toHaveValue('work')
     await dialog.getByLabel('Task prompt').fill('frozen instruction')
     await dialog.getByLabel('初始 input（可为空）').fill('frozen input')
-    await dialog.getByLabel('本次 Chat 名称（可编辑规则）').fill('Scheduled {chat.id}')
+    await dialog.getByLabel('本次 Chat 名称（可编辑规则）').fill('Scheduled {chat.no}')
     await dialog.getByLabel('Herdr Workspace').selectOption('default')
     await dialog.getByLabel('Bot', { exact: true }).selectOption('second')
     await expect(dialog.getByLabel('Task prompt')).toHaveValue('frozen instruction')
     await expect(dialog.getByLabel('初始 input（可为空）')).toHaveValue('frozen input')
-    await expect(dialog.getByLabel('本次 Chat 名称（可编辑规则）')).toHaveValue('Scheduled {chat.id}')
+    await expect(dialog.getByLabel('本次 Chat 名称（可编辑规则）')).toHaveValue('Scheduled {chat.no}')
     await dialog.getByLabel('zone', { exact: true }).selectOption('')
     await dialog.getByRole('button', { name: '确认发起配置' }).click()
     await expect(dialog.getByRole('alert')).toBeVisible()
@@ -205,7 +205,7 @@ test('edits and reloads Trigger rules without dispatching them', async ({ page, 
     const saved = JSON.parse(fs.readFileSync(triggerFile, 'utf8'))
     expect(saved[0]).toMatchObject({ enabled: true, condition: { type: 'once', at: '2099-12-01T09:00:00Z' }, action: {
       bot_id: 'second', input: 'frozen input', task_launch: { agent: 'omp', suite: null, model: 'default', thinking: 'default', skill: null,
-        prompt: 'frozen instruction', chatNameRule: 'Scheduled {chat.id}', workspaceTarget: 'default' },
+        prompt: 'frozen instruction', chatNameRule: 'Scheduled {chat.no}', workspaceTarget: 'default' },
     } })
 
     await detail.getByRole('button', { name: /返回 Trigger 列表/ }).click()

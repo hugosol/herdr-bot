@@ -116,7 +116,7 @@ impl Fixture {
             ("entry", "chief", "Chief preset"),
             ("worker", "normal", "Worker preset"),
         ] {
-            let chat_name = if app && role == "chief" { "Same chief title" } else { "work {chat.id}" };
+            let chat_name = if app && role == "chief" { "Same chief title" } else { "work {chat.no}" };
             let result=post(&server,"/api/tasks",json!({"name":name,"taskType":role,"chatName":chat_name,"agent":agent,"model":"default","prompt":prompt})).await;
             tasks.push(
                 result["tasks"]
@@ -154,7 +154,7 @@ impl Fixture {
         }
         let preview = post(&self.server, "/api/chats/preview", json!({"zone":"work-zone","taskId":task["id"]})).await;
         let started = body(post_json_over_tcp(self.server.addr(), "/api/chats",
-            &json!({"zone":"work-zone","taskId":task["id"],"chatId":preview["chatId"]}).to_string()).await, 202);
+            &json!({"zone":"work-zone","taskId":task["id"],"chatNo":preview["chatNo"]}).to_string()).await, 202);
         let id = started["id"].as_str().unwrap();
         if self.is_app() {
             let tab = self.app_tab(id).await;
@@ -592,7 +592,7 @@ async fn revoked_chief_and_forged_payload_cannot_execute_a_saved_preview() {
         post_json_over_tcp(
             f.server.addr(),
             "/api/chats",
-            &json!({"zone":"work-zone","taskId":chief["id"],"chatId":name["chatId"]}).to_string(),
+            &json!({"zone":"work-zone","taskId":chief["id"],"chatNo":name["chatNo"]}).to_string(),
         )
         .await,
         202,
@@ -628,7 +628,7 @@ async fn approval_rejects_changed_bot_task_or_zone_semantics_before_external_eff
         let preview = f.preview().await;
         match change {
             "bot" => {
-                let changed=post(&f.server,"/api/tasks",json!({"name":"different work","chatName":"different {chat.id}","agent":"pi","model":"default","prompt":"Different business"})).await;
+                let changed=post(&f.server,"/api/tasks",json!({"name":"different work","chatName":"different {chat.no}","agent":"pi","model":"default","prompt":"Different business"})).await;
                 let task = changed["tasks"].as_array().unwrap().last().unwrap();
                 let mut bot: Value = serde_json::from_str(
                     &fs::read_to_string(f.root.path().join("bots/worker.json")).unwrap(),
@@ -783,7 +783,7 @@ async fn task_bot_launches_independent_chat_with_previewed_input_and_durable_sen
         json!({"zone":"work-zone","taskId":f.worker["id"]}),
     )
     .await;
-    let ordinary=body(post_json_over_tcp(f.server.addr(),"/api/chats",&json!({"zone":"work-zone","taskId":f.worker["id"],"chatId":ordinary["chatId"],"input":"Separate ordinary work"}).to_string()).await,202);
+    let ordinary=body(post_json_over_tcp(f.server.addr(),"/api/chats",&json!({"zone":"work-zone","taskId":f.worker["id"],"chatNo":ordinary["chatNo"],"input":"Separate ordinary work"}).to_string()).await,202);
     assert_eq!(
         terminal(&f.server, ordinary["id"].as_str().unwrap()).await["stage"],
         "succeeded"

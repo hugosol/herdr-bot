@@ -110,13 +110,13 @@ async fn current(panel: &Panel) -> Value { value(get_over_tcp(panel.addr,"/api/c
 async fn setup(panel: &Panel, root: &Path, name: &str) -> (String,String) {
     let zone = root.join(name); fs::create_dir(&zone).unwrap();
     post(panel,"/api/zones",json!({"id":name,"path":zone})).await;
-    let task = post(panel,"/api/tasks",json!({"name":name,"taskType":"chief","chatName":"chief {chat.id}","agent":"pi","model":"default","prompt":"initial"})).await;
+    let task = post(panel,"/api/tasks",json!({"name":name,"taskType":"chief","chatName":"chief {chat.no}","agent":"pi","model":"default","prompt":"initial"})).await;
     let id = task["tasks"].as_array().unwrap().iter().find(|task|task["name"]==name).unwrap()["id"].as_str().unwrap().to_owned();
     (name.into(),id)
 }
 async fn launch(panel: &Panel, zone: &str, task: &str) -> common::HttpResponse {
     let preview = post(panel,"/api/chats/preview",json!({"zone":zone,"taskId":task})).await;
-    post_json_over_tcp(panel.addr,"/api/chats",&json!({"zone":zone,"taskId":task,"chatId":preview["chatId"],"input":"hello"}).to_string()).await
+    post_json_over_tcp(panel.addr,"/api/chats",&json!({"zone":zone,"taskId":task,"chatNo":preview["chatNo"],"input":"hello"}).to_string()).await
 }
 async fn finished(panel: &Panel, id: &str) -> Value {
     tokio::time::timeout(Duration::from_secs(20),async { loop {

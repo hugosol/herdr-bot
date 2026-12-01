@@ -208,7 +208,7 @@ fn zone_leaf(path: &str) -> String {
 fn default_task() -> Value {
     json!({
         "name": "审查",
-        "chatName": "{zone.name} · {task.name} · {chat.id}",
+        "chatName": "{zone.name} · {task.name} · {chat.no}",
         "agent": "omp",
         "model": "default",
         "thinking": "default",
@@ -217,12 +217,12 @@ fn default_task() -> Value {
     })
 }
 
-/// 创建请求沿用预览的名称与短标识。
+/// 创建请求沿用预览的名称与短编号。
 fn create_body(zone: &str, task_id: &str, preview: &Value, input: &str) -> Value {
     json!({
         "zone": zone,
         "taskId": task_id,
-        "chatId": preview["chatId"],
+        "chatNo": preview["chatNo"],
         "input": input,
         "expectedName": preview["name"],
     })
@@ -272,7 +272,7 @@ async fn input_fixture(label: &str) -> InputFixture {
 fn input_task(skill: Option<&str>, prompt: &str) -> Value {
     json!({
         "name": "审查",
-        "chatName": "{zone.name} · {task.name} · {chat.id}",
+        "chatName": "{zone.name} · {task.name} · {chat.no}",
         "agent": "omp",
         "model": "default",
         "thinking": "default",
@@ -388,7 +388,7 @@ async fn creates_from_normal_and_git_zones_in_the_configured_workspace_with_zone
     let task = save_task(&server, default_task()).await;
     let task_id = task["id"].as_str().expect("Task标识");
 
-    // 两个 zone 各自创建一次；每次从公开预览取得本次名称与短标识。
+    // 两个 zone 各自创建一次；每次从公开预览取得本次名称与短编号。
     for (zone, input) in [
         (normal_path.as_str(), "普通任务：检查登录"),
         (git_path.as_str(), "Git 任务：检查差异"),
@@ -396,12 +396,12 @@ async fn creates_from_normal_and_git_zones_in_the_configured_workspace_with_zone
         let preview = preview(&server, zone, task_id).await;
         assert_eq!(preview.status, 200, "预览应成功：{}", preview.body);
         let preview: Value = serde_json::from_str(&preview.body).expect("预览响应是 JSON");
-        let chat_id = preview["chatId"].as_str().expect("预览必须有 chatId");
+        let chat_no = preview["chatNo"].as_str().expect("预览必须有 chatNo");
         assert!(
-            tasks_like_chat_id(chat_id),
-            "短实例标识必须是六个小写十六进制字符：{chat_id}"
+            is_six_lowercase_hex_characters(chat_no),
+            "短编号必须是六个小写十六进制字符：{chat_no}"
         );
-        let expected_name = format!("{} · 审查 · {chat_id}", zone_leaf(zone));
+        let expected_name = format!("{} · 审查 · {chat_no}", zone_leaf(zone));
         assert_eq!(
             preview["name"], expected_name,
             "预览名称必须是预写字面样式的实例"
@@ -442,12 +442,12 @@ async fn creates_from_normal_and_git_zones_in_the_configured_workspace_with_zone
         assert_eq!(finished["tabId"], last_tab["tab_id"]);
         assert_eq!(finished["paneId"], last_tab["pane_id"]);
         assert_ne!(
-            finished["tabId"], chat_id,
-            "task.id 是短实例标识，不是 Herdr Tab ID"
+            finished["tabId"], chat_no,
+            "chat.no 是显示名短编号，不是 Herdr Tab ID"
         );
         assert!(
-            expected_name.contains(chat_id),
-            "名称必须包含本次短实例标识：{expected_name}"
+            expected_name.contains(chat_no),
+            "名称必须包含本次短编号：{expected_name}"
         );
 
         let start = calls_of_kind(&herdr, "agent_start")
@@ -494,31 +494,31 @@ async fn per_create_rule_uses_preview_context_without_changing_the_task() {
     let storage = TempDir::new("task creation rule override storage");
     let server = TestServer::start(&config_with(&herdr, &storage)).await;
     // Replacement values deliberately contain recognized placeholders: they stay literal.
-    let zone_dir = storage.path().join("alpha-{task.name}-{chat.id}");
+    let zone_dir = storage.path().join("alpha-{task.name}-{chat.no}");
     fs::create_dir_all(&zone_dir).expect("创建 zone");
     let zone = register(&server, &zone_dir).await;
     let mut task = default_task();
-    task["name"] = json!("审查-{agent}-{chat.id}");
+    task["name"] = json!("审查-{agent}-{chat.no}");
     let saved = save_task(&server, task).await;
     let task_id = saved["id"].as_str().expect("Task标识");
     let response = preview(&server, &zone, task_id).await;
     assert_eq!(response.status, 200, "{}", response.body);
     let preview: Value = serde_json::from_str(&response.body).expect("预览 JSON");
-    let chat_id = preview["chatId"].as_str().expect("短标识");
-    assert_eq!(preview["zoneName"], "alpha-{task.name}-{chat.id}");
-    assert_eq!(preview["taskName"], "审查-{agent}-{chat.id}");
+    let chat_no = preview["chatNo"].as_str().expect("短编号");
+    assert_eq!(preview["zoneName"], "alpha-{task.name}-{chat.no}");
+    assert_eq!(preview["taskName"], "审查-{agent}-{chat.no}");
     assert_eq!(preview["chatNameRule"], saved["chatName"]);
     assert_eq!(preview["agent"], "omp");
     assert_eq!(
         preview["name"],
-        format!("alpha-{{task.name}}-{{chat.id}} · 审查-{{agent}}-{{chat.id}} · {chat_id}")
+        format!("alpha-{{task.name}}-{{chat.no}} · 审查-{{agent}}-{{chat.no}} · {chat_no}")
     );
     let expected = format!(
-        "自定 / {chat_id} / alpha-{{task.name}}-{{chat.id}} / 审查-{{agent}}-{{chat.id}} / omp / {{unknown}} / {chat_id}"
+        "自定 / {chat_no} / alpha-{{task.name}}-{{chat.no}} / 审查-{{agent}}-{{chat.no}} / omp / {{unknown}} / {chat_no}"
     );
     let mut body = create_body(&zone, task_id, &preview, "检查自定名称");
     body["chatNameRule"] =
-        json!("自定 / {chat.id} / {zone.name} / {task.name} / {agent} / {unknown} / {chat.id}");
+        json!("自定 / {chat.no} / {zone.name} / {task.name} / {agent} / {unknown} / {chat.no}");
     body["expectedName"] = json!(expected);
     let response = create(&server, body).await;
     assert_eq!(response.status, 202, "{}", response.body);
@@ -561,6 +561,40 @@ async fn per_create_rule_uses_preview_context_without_changing_the_task() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn rejects_legacy_chat_id_and_invalid_chat_no_before_launch() {
+    let fixture = input_fixture("chat number contract").await;
+    let task = save_task(&fixture.server, default_task()).await;
+    let task_id = task["id"].as_str().unwrap();
+    let response = preview(&fixture.server, &fixture.zone, task_id).await;
+    assert_eq!(response.status, 200, "{}", response.body);
+    let preview: Value = serde_json::from_str(&response.body).unwrap();
+    let chat_no = preview["chatNo"].as_str().expect("preview must return chatNo");
+    assert!(preview.get("chatId").is_none());
+
+    let zone = &fixture.zone;
+    for (body, code) in [
+        (
+            json!({"zone":zone,"taskId":task_id,"chatId":chat_no}),
+            "invalid-request",
+        ),
+        (
+            json!({"zone":zone,"taskId":task_id,"chatId":chat_no,"chatNo":chat_no}),
+            "invalid-request",
+        ),
+        (
+            json!({"zone":zone,"taskId":task_id,"chatNo":"A7F3C2"}),
+            "chat-no-invalid",
+        ),
+    ] {
+        let response = create(&fixture.server, body).await;
+        assert_eq!(response.status, 400, "{}", response.body);
+        let rejected: Value = serde_json::from_str(&response.body).unwrap();
+        assert_eq!(rejected["code"], code);
+    }
+    assert!(fixture.herdr.calls().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn rejects_invalid_or_mismatched_creation_rules_before_herdr_side_effects() {
     let herdr = HerdrFixture::new("task creation invalid rule");
     let storage = TempDir::new("task creation invalid rule storage");
@@ -574,7 +608,7 @@ async fn rejects_invalid_or_mismatched_creation_rules_before_herdr_side_effects(
         (" \t ", 400, "chat-name-rule-required"),
         ("first\nsecond", 400, "chat-name-rule-not-single-line"),
         ("first\rsecond", 400, "chat-name-rule-not-single-line"),
-        ("changed {chat.id}", 409, "name-preview-stale"),
+        ("changed {chat.no}", 409, "name-preview-stale"),
     ] {
         let mut body = create_body(&zone, &task_id, &preview, "不可提交");
         body["chatNameRule"] = json!(rule);
@@ -609,7 +643,7 @@ async fn rejects_invalid_or_mismatched_creation_rules_before_herdr_side_effects(
     assert_eq!(saved["chatName"], default_task()["chatName"]);
 }
 
-fn tasks_like_chat_id(value: &str) -> bool {
+fn is_six_lowercase_hex_characters(value: &str) -> bool {
     value.len() == 6
         && value
             .bytes()
@@ -666,7 +700,7 @@ async fn assert_launch_from_public_entry(
 ) -> Value {
     let task = json!({
         "name": format!("启动配置 {agent} {model} {thinking}"),
-        "chatName": "{zone.name} · {task.name} · {chat.id}",
+        "chatName": "{zone.name} · {task.name} · {chat.no}",
         "agent": agent,
         "model": model,
         "thinking": thinking,
@@ -1924,7 +1958,7 @@ async fn workspace_retry_reuses_preview_but_preserves_independent_creation_recor
     assert_eq!(response.status, 202, "{}", response.body);
     let accepted: Value = serde_json::from_str(&response.body).unwrap();
     let failed_id = accepted["id"].as_str().unwrap();
-    assert_ne!(accepted["id"], preview["chatId"], "创建标识不是显示名短标识");
+    assert_ne!(accepted["id"], preview["chatNo"], "创建标识不是显示名短编号");
     let failed = wait_stage(&fixture.server, failed_id, "failed").await;
     assert_eq!(failed["failure"]["stage"], "workspace");
     assert_eq!(failed["failure"]["code"], "workspace-not-found");
@@ -1944,7 +1978,7 @@ async fn workspace_retry_reuses_preview_but_preserves_independent_creation_recor
         vec!["workspace_list", "workspace_list"]
     );
 
-    // 只改 Workspace；名称、chatId、Task 与 input 沿用同一次预览。
+    // 只改 Workspace；名称、chatNo、Task 与 input 沿用同一次预览。
     body["workspaceTarget"] = json!("default");
     let response = create(&fixture.server, body).await;
     assert_eq!(response.status, 202, "{}", response.body);
@@ -2244,7 +2278,11 @@ async fn creating_a_chat_registers_the_launch_without_changing_shutdown_state() 
     let registration = herdr.chat_registration(&session);
     assert_eq!(finished["chatId"], registration.chat_id);
     assert_ne!(registration.chat_id, session);
-    assert_ne!(finished["chatId"], preview["chatId"], "the display suffix is not a persistent Chat ID");
+    let chat_no = preview["chatNo"].as_str().expect("preview must return chatNo");
+    assert!(is_six_lowercase_hex_characters(chat_no));
+    assert_eq!(finished["name"], format!("alpha · 审查 · {chat_no}"));
+    assert_ne!(finished["chatId"], chat_no, "the display number is not a persistent Chat ID");
+    assert!(finished.get("chatNo").is_none());
     assert!(!finished.to_string().contains(registration.token.as_str()));
 
     let mut connection = SseConnection::open(server.addr(), "/api/sessions/events", &[]).await;
@@ -2305,7 +2343,7 @@ async fn a_name_with_shell_special_characters_reaches_herdr_verbatim() {
         &server,
         json!({
             "name": task_name,
-            "chatName": "{zone.name} · {task.name} · {chat.id}",
+            "chatName": "{zone.name} · {task.name} · {chat.no}",
             "agent": "pi",
             "model": "default",
             "thinking": "default",
@@ -2318,8 +2356,8 @@ async fn a_name_with_shell_special_characters_reaches_herdr_verbatim() {
     let preview_response = preview(&server, &zone_path, task_id).await;
     assert_eq!(preview_response.status, 200, "{}", preview_response.body);
     let preview: Value = serde_json::from_str(&preview_response.body).expect("预览响应是 JSON");
-    let chat_id = preview["chatId"].as_str().expect("预览必须有 chatId");
-    let expected = format!("alpha · {task_name} · {chat_id}");
+    let chat_no = preview["chatNo"].as_str().expect("预览必须有 chatNo");
+    let expected = format!("alpha · {task_name} · {chat_no}");
     assert_eq!(preview["name"], expected);
 
     let response = create(
@@ -2402,7 +2440,7 @@ async fn a_stale_preview_is_rejected_instead_of_silently_renaming() {
     // 另一个客户端在预览之后编辑 Task；本次创建仍携带旧预览的名称。
     let edited = json!({
         "name": "发布检查",
-        "chatName": "{zone.name} · {task.name} · {chat.id}",
+        "chatName": "{zone.name} · {task.name} · {chat.no}",
         "agent": "omp",
         "model": "default",
         "thinking": "default",

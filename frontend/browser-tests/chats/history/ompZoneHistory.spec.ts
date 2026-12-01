@@ -29,7 +29,7 @@ async function history() { return fetch(`${server!.baseURL}/api/chats/history`).
 async function prepare() {
   const zone = path.join(root, 'zone'); fs.mkdirSync(zone)
   const zones = await post('/api/zones', { id: 'test/zone', path: zone })
-  await post('/api/tasks', { name: 'OMP history browser', chatName: 'OMP browser {chat.id}', agent: 'omp', model: 'default', thinking: 'default', skill: null, prompt: '' })
+  await post('/api/tasks', { name: 'OMP history browser', chatName: 'OMP browser {chat.no}', agent: 'omp', model: 'default', thinking: 'default', skill: null, prompt: '' })
   return zones.zones[0] as { id: string; path: string }
 }
 function native(id: string) { return { source: 'herdr:omp', agent: 'omp', kind: 'id', value: id } }

@@ -103,8 +103,8 @@ test('顶层标签、变量块增删、光标插入和下拉开字对比度', as
 
   // × 按钮本身也可用键盘激活，不被编辑器的 Enter 单行限制吞掉。
   await chatName.fill('K')
-  await page.getByTestId('insert-chat-id').click()
-  const keyboardRemove = chatName.getByRole('button', { name: '删除变量 chat.id' })
+  await page.getByTestId('insert-chat-no').click()
+  const keyboardRemove = chatName.getByRole('button', { name: '删除变量 chat.no' })
   await keyboardRemove.focus()
   await page.keyboard.press('Enter')
   expect(await serializedChatRule(chatName)).toBe('K')

@@ -224,7 +224,7 @@ async fn live_edit_reload_after_rollback_does_not_rearm_retired_once_or_cron_occ
 
 fn task_snapshot() -> Value {
     json!({"agent":"omp","suite":null,"model":"default","thinking":"default","skill":null,
-        "prompt":"","chatNameRule":"Snapshot Chat {chat.id}","workspaceTarget":"default"})
+        "prompt":"","chatNameRule":"Snapshot Chat {chat.no}","workspaceTarget":"default"})
 }
 
 #[tokio::test]
@@ -267,7 +267,14 @@ async fn live_edit_task_snapshot_clears_defaults_and_keeps_named_input_files() {
     assert!(!fixture.path().join(".data/suites").exists());
     let history = ok(get_over_tcp(backend.addr(), "/api/chats/history").await);
     let chat = &history["sessions"][0];
-    assert!(chat["sessionName"].as_str().unwrap().starts_with("Snapshot Chat "));
+    let chat_no = chat["sessionName"]
+        .as_str()
+        .unwrap()
+        .strip_prefix("Snapshot Chat ")
+        .unwrap();
+    assert_eq!(chat_no.len(), 6);
+    assert!(chat_no.bytes().all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f')));
+    assert_ne!(chat["chatId"].as_str().unwrap(), chat_no);
     assert_eq!(chat["sourceTaskId"], source_task);
     let launch = &chat["launchOptions"];
     assert_eq!(launch["workspaceTarget"], "current");

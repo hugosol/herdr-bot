@@ -11,7 +11,7 @@ import { zoneRowFor } from '../../support/ui'
 
 const TASK = {
   name: '审查',
-  chatName: '{zone.name} · {task.name} · {chat.id}',
+  chatName: '{zone.name} · {task.name} · {chat.no}',
   agent: 'omp',
   model: 'default',
   thinking: 'default',
@@ -273,13 +273,13 @@ test('从普通目录与 Git 工作树对应的 zone 行发起 Chat：预览名�
 
   const preview = dialog.getByTestId('chat-name-preview')
   await expect(preview).toHaveText(/^alpha · 审查 · [0-9a-f]{6}$/)
-  const shortId = ((await preview.textContent()) ?? '').split(' · ')[2]
+  const chatNo = ((await preview.textContent()) ?? '').split(' · ')[2]
   const previewRequests: string[] = []
   page.on('request', request => {
     if (request.url().endsWith('/api/chats/preview')) previewRequests.push(request.url())
   })
-  await dialog.locator('#chat-name-rule').fill('{zone.name} · 发布检查 · {chat.id}')
-  const previewName = `alpha · 发布检查 · ${shortId}`
+  await dialog.locator('#chat-name-rule').fill('{zone.name} · 发布检查 · {chat.no}')
+  const previewName = `alpha · 发布检查 · ${chatNo}`
   await expect(preview).toHaveText(previewName)
   expect(previewRequests).toEqual([])
   expect((await server.getTasks()).tasks[0].chatName).toBe(TASK.chatName)

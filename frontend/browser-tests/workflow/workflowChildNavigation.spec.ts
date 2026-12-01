@@ -23,7 +23,7 @@ async function nestedFixture(page: Page) {
   }
   await post('/api/zones', { id: 'zone', path: zone })
   const task = async (name: string, taskType: string) => {
-    const value = await post('/api/tasks', { name, taskType, agent: 'omp', chatName: '{chat.id}', model: 'default', thinking: 'default', prompt: '' })
+    const value = await post('/api/tasks', { name, taskType, agent: 'omp', chatName: '{chat.no}', model: 'default', thinking: 'default', prompt: '' })
     return value.tasks.find((item: { name: string }) => item.name === name).id as string
   }
   const manager = await task('Navigation manager', 'manager'), worker = await task('Navigation worker', 'normal')

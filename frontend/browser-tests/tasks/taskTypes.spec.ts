@@ -67,11 +67,11 @@ test('P5.01 role changes select exactly one fixed role environment', async ({}, 
   const zone = (await zoneResponse.json()).zones[0].id
   let id: string | undefined
   for (const role of ['manager', 'normal']) {
-    const response = await fetch(`${server.baseURL}/api/tasks${id ? `/${id}` : ''}`, { method: id ? 'PUT' : 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: '角色', chatName: '{chat.id}', taskType: role, agent: 'omp', model: 'default', thinking: 'default', skill: null, prompt: '' }) })
+    const response = await fetch(`${server.baseURL}/api/tasks${id ? `/${id}` : ''}`, { method: id ? 'PUT' : 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: '角色', chatName: '{chat.no}', taskType: role, agent: 'omp', model: 'default', thinking: 'default', skill: null, prompt: '' }) })
     expect(response.status).toBe(200)
     id = (await response.json()).tasks[0].id
     const preview = await (await fetch(`${server.baseURL}/api/chats/preview`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ taskId: id, zone }) })).json()
-    const created = await fetch(`${server.baseURL}/api/chats`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ taskId: id, zone, chatId: preview.chatId, input: '检查角色环境装配' }) })
+    const created = await fetch(`${server.baseURL}/api/chats`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ taskId: id, zone, chatNo: preview.chatNo, input: '检查角色环境装配' }) })
     expect(created.status).toBe(202)
     const job = await created.json()
     await expect.poll(async () => (await (await fetch(`${server!.baseURL}/api/chats/${job.id}`)).json()).stage).toBe('succeeded')
@@ -94,14 +94,14 @@ for (const agent of ['omp', 'pi'] as const) {
       return response.json()
     }
     const zone = (await post('/api/zones', { id: 'test/zone', path: host.cwd })).zones[0].id
-    const base = { agent, chatName: '{chat.id}', model: 'default', thinking: 'default', skill: null, prompt: 'SHARED TASK PROMPT' }
+    const base = { agent, chatName: '{chat.no}', model: 'default', thinking: 'default', skill: null, prompt: 'SHARED TASK PROMPT' }
     const task = (await post('/api/tasks', { ...base, name: 'Shared normal', taskType: 'normal' })).tasks[0]
     const manager = (await post('/api/tasks', { ...base, name: 'Manager', taskType: 'manager' })).tasks.find((item: { name: string }) => item.name === 'Manager')
     const identity = (id: string) => host.setHerdrBehavior({ native_session: { agent, source: `herdr:${agent}`, kind: 'id', value: id } })
     identity('standalone-normal')
     const preview = await post('/api/chats/preview', { taskId: task.id, zone })
-    const chat = await post('/api/chats', { taskId: task.id, zone, chatId: preview.chatId, input: 'STANDALONE INPUT' }, 202)
-    await expect.poll(async () => (await (await fetch(`${host.baseURL}/api/chats/${chat.id}`)).json()).stage).toBe('succeeded')
+    const chat = await post('/api/chats', { taskId: task.id, zone, chatNo: preview.chatNo, input: 'STANDALONE INPUT' }, 202)
+    await expect.poll(async () => (await (await fetch(`${host.baseURL}/api/chats/${chat.no}`)).json()).stage).toBe('succeeded')
     const nativeBuiltins = agent === 'pi' ? ['--extension', 'builtin:mcp', '--extension', 'builtin:tool-search', '--extension', 'builtin:codemode'] : []
     const entries = [`${agent}-herdr-agent-state`, `${agent}-model-cost`, ...(agent === 'pi' ? ['pi-suite'] : []), `${agent}-connect-bot`]
     expect(host.herdrCalls().filter(call => call.kind === 'agent_start').at(-1)!.args).toEqual(['--no-extensions', ...nativeBuiltins, ...entries.flatMap(id => ['--extension', path.join(root, 'extensions', `${id}.ts`)])])

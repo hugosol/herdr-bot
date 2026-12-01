@@ -121,7 +121,7 @@ async fn lan_source_manages_tasks_and_creates_chats_but_cannot_write_session_eve
 
     let task = json!({
         "name": "审查",
-        "chatName": "{zone.name} · {task.name} · {chat.id}",
+        "chatName": "{zone.name} · {task.name} · {chat.no}",
         "agent": "omp",
         "model": "default",
         "thinking": "default",
@@ -156,13 +156,13 @@ async fn lan_source_manages_tasks_and_creates_chats_but_cannot_write_session_eve
         "局域网来源应能预览 Chat 名称：{status} {body}"
     );
     let preview = body_of(status, &body);
-    let chat_id = preview["chatId"].as_str().expect("预览应给出 Chat 标识");
+    let chat_no = preview["chatNo"].as_str().expect("预览应给出 Chat 短编号");
     let expected_name = preview["name"].as_str().expect("预览应给出名称");
 
     let create = json!({
         "zone": zone,
         "taskId": task_id,
-        "chatId": chat_id,
+        "chatNo": chat_no,
         "expectedName": expected_name,
         "input": "局域网来源创建",
     })

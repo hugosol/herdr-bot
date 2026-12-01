@@ -14,7 +14,7 @@ async function request(endpoint: string, body: unknown, method = 'POST') {
 }
 
 const taskInput = {
-  name: 'Rerun source', chatName: 'Source {chat.id}', taskType: 'normal',
+  name: 'Rerun source', chatName: 'Source {chat.no}', taskType: 'normal',
   agent: 'omp', model: 'default', thinking: 'default', skill: null, suite: null,
   prompt: 'Original fixed instruction\nSecond line',
 }
@@ -27,7 +27,7 @@ test('Rerun preserves recorded launch settings after Task edits and creates an i
   const taskId = saved.tasks[0].id as string
   const preview = await request('/api/chats/preview', { zone, taskId })
   const original = await request('/api/chats', {
-    zone, taskId, chatId: preview.chatId, expectedName: preview.name,
+    zone, taskId, chatNo: preview.chatNo, expectedName: preview.name,
     chatNameRule: taskInput.chatName, workspaceTarget: 'default', input: 'Original user input',
   })
   await expect.poll(async () => {
@@ -62,7 +62,8 @@ test('Rerun preserves recorded launch settings after Task edits and creates an i
   const submitted = accepted.request().postDataJSON()
   expect(submitted.prompt).toBe(taskInput.prompt)
   expect(submitted.input).toBe('Edited rerun input')
-  expect(submitted.chatId).not.toBe(preview.chatId)
+  expect(submitted.chatNo).toMatch(/^[0-9a-f]{6}$/)
+  expect(submitted.chatNo).not.toBe(preview.chatNo)
   expect(submitted).not.toHaveProperty('role')
   await expect(dialog.getByTestId('chat-create-success')).toHaveText('创建成功，初始指示已提交')
   expect(server.herdrCalls().filter(call => call.kind === 'agent_prompt').map(call => call.text)).toEqual([

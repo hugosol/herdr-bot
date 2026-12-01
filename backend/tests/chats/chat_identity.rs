@@ -96,12 +96,12 @@ async fn preview(server: &TestServer, zone: &str, task_id: &str) -> Value {
     serde_json::from_str(&response.body).expect("预览响应是 JSON")
 }
 
-/// 创建请求沿用预览的名称与短标识。
+/// 创建请求沿用预览的名称与短编号。
 fn create_body(zone: &str, task_id: &str, preview: &Value, input: &str) -> Value {
     json!({
         "zone": zone,
         "taskId": task_id,
-        "chatId": preview["chatId"],
+        "chatNo": preview["chatNo"],
         "input": input,
         "expectedName": preview["name"],
     })
@@ -636,7 +636,7 @@ async fn editing_and_deleting_a_task_does_not_touch_an_existing_chat() {
     let zone_path = register(&server, &zone).await;
     let task = save_task(
         &server,
-        task("omp", "保留Task", "{zone.name} · {chat.id}"),
+        task("omp", "保留Task", "{zone.name} · {chat.no}"),
     )
     .await;
     let task_id = task["id"].as_str().expect("Task标识");

@@ -46,7 +46,7 @@ async function prepare(agent: 'omp' | 'pi', policy: Policy): Promise<Scenario> {
     const saved = await accepted('/api/tasks', { name, chatName: name, agent, model: 'default', thinking: 'default', prompt: 'INITIAL ONLY' })
     const taskId = saved.tasks[0].id
     const preview = await accepted('/api/chats/preview', { zone: 'test/zone', taskId: taskId })
-    const job = await accepted('/api/chats', { zone: 'test/zone', taskId: taskId, chatId: preview.chatId, input: 'SEED ONLY' })
+    const job = await accepted('/api/chats', { zone: 'test/zone', taskId: taskId, chatNo: preview.chatNo, input: 'SEED ONLY' })
     await expect.poll(async () => (await (await fetch(`${server!.baseURL}/api/chats/${job.id}`)).json()).stage).toBe('succeeded')
     await expect.poll(async () => (await (await fetch(`${server!.baseURL}/api/chats/history`)).json()).total).toBe(1)
     fs.unlinkSync(optional)

@@ -12,7 +12,7 @@ export type ChatCreationStage = 'starting' | 'initializing' | 'submitting' | 're
 export type ChatFailureStage = 'workspace' | 'tab' | 'start' | 'submit'
 
 export type ChatPreview = {
-  chatId: string
+  chatNo: string
   name: string
   zone: string
   taskId: string
@@ -76,7 +76,7 @@ function isPreview(value: unknown): value is ChatPreview {
   if (typeof value !== 'object' || value === null) return false
   const preview = value as Record<string, unknown>
   return (
-    isString(preview.chatId) &&
+    isString(preview.chatNo) && /^[0-9a-f]{6}$/.test(preview.chatNo) &&
     isString(preview.name) &&
     isString(preview.zone) &&
     isString(preview.taskId) &&
@@ -185,7 +185,7 @@ export function previewChat(input: { zone: string; taskId: string } & Partial<Pi
 export function createChat(input: {
   zone: string
   taskId: string
-  chatId: string
+  chatNo: string
   expectedName: string
   chatNameRule?: string
   input: string

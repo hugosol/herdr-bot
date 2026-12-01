@@ -19,7 +19,7 @@ test('nested dispatch launches node-local manager and exposes success and requir
   }
   const tasks: Record<string, string> = {}
   for (const [name, taskType] of [['Outer manager', 'manager'], ['Child manager', 'manager'], ['Worker', 'normal']]) {
-    const response = await page.request.post(`${server.baseURL}/api/tasks`, { data: { name, taskType, agent: 'omp', chatName: '{chat.id}', model: 'default', thinking: 'default', prompt: `FIXED ${name}` } })
+    const response = await page.request.post(`${server.baseURL}/api/tasks`, { data: { name, taskType, agent: 'omp', chatName: '{chat.no}', model: 'default', thinking: 'default', prompt: `FIXED ${name}` } })
     expect(response.ok()).toBe(true)
     tasks[name] = (await response.json()).tasks.find((task: { name: string }) => task.name === name).id
   }

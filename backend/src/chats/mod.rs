@@ -34,13 +34,13 @@ pub(crate) struct ChatPreviewRequest {
     suite: Option<Option<String>>,
 }
 
-/// 创建 Chat 的请求：实例标识与预览名称沿用预览结果；input 可为空。
+/// 创建 Chat 的请求：沿用预览的名称和短编号；input 可为空。
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CreateChatRequest {
     zone: String,
     task_id: String,
-    chat_id: String,
+    chat_no: String,
     #[serde(default)]
     workspace_target: WorkspaceTarget,
     #[serde(default, deserialize_with = "present_value")]
@@ -81,11 +81,11 @@ fn apply_environment_overrides(task: &mut Task, agent: Option<tasks::Agent>, sui
     if let Some(suite) = suite { task.env.suite = suite; }
 }
 
-/// Chat 名称预览的成功响应：本次创建实际会使用的名称与短实例标识。
+/// Chat 名称预览的成功响应：本次创建使用的名称和短编号。
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ChatPreviewResponse {
-    chat_id: String,
+    chat_no: String,
     name: String,
     zone: String,
     zone_name: String,
@@ -102,11 +102,11 @@ pub(crate) async fn preview_chat(state: &AppState, input: ChatPreviewRequest) ->
     if let Err(error) = state.tasks.validate_suite(&task) {
         return Err(Error::Task(error, ""));
     }
-    let chat_id = new_chat_id();
-    let name = render_chat_name(&task.chat_name, &zone, &task, &chat_id);
+    let chat_no = new_chat_no();
+    let name = render_chat_name(&task.chat_name, &zone, &task, &chat_no);
     let agent = task.agent.label();
     Ok(ChatPreviewResponse {
-            chat_id,
+            chat_no,
             name,
             zone_name: std::path::Path::new(&zone)
                 .file_name()
@@ -258,9 +258,9 @@ pub(crate) struct BotChat {
 }
 
 impl BotChat {
-    async fn prepare(self, state: &AppState, snapshot: Option<&ChatLaunchSnapshot>, chat_id: String) -> Result<PreparedCreation, ChatPreparationError> {
+    async fn prepare(self, state: &AppState, snapshot: Option<&ChatLaunchSnapshot>, chat_no: String) -> Result<PreparedCreation, ChatPreparationError> {
         let input = CreateChatRequest {
-            zone: self.zone, task_id: self.task_id, chat_id,
+            zone: self.zone, task_id: self.task_id, chat_no,
             workspace_target: snapshot.map_or(WorkspaceTarget::default(), |selection| selection.workspace_target),
             input: Some(self.input), retro: None, expected_name: None,
             agent: snapshot.map(|selection| selection.agent),
@@ -281,7 +281,7 @@ impl BotChat {
     }
 
     pub(crate) async fn launch(self, state: AppState, snapshot: Option<&ChatLaunchSnapshot>) -> Result<AcceptedChatCreation, ChatPreparationError> {
-        let prepared = self.prepare(&state, snapshot, new_chat_id()).await?;
+        let prepared = self.prepare(&state, snapshot, new_chat_no()).await?;
         accept_creation(state, prepared).await
     }
 }
@@ -309,10 +309,10 @@ async fn prepare_creation(
     input: CreateChatRequest,
     source: CreationSource,
 ) -> Result<PreparedCreation, ChatPreparationError> {
-    if !is_valid_chat_id(&input.chat_id) {
+    if !is_valid_chat_no(&input.chat_no) {
         return Err(Error::Invalid(
-            "chat-id-invalid",
-            "Chat 短实例标识必须来自名称预览（6 个小写十六进制字符）。".to_string(),
+            "chat-no-invalid",
+            "Chat 名称预览的短编号 chatNo 必须是 6 个小写十六进制字符。".to_string(),
         ).into());
     }
     let zone = chat_zone(state, &input.zone).await?;
@@ -353,7 +353,7 @@ async fn prepare_creation(
             "本次 chat-name 必须是单行规则，不能包含换行。未创建 Herdr Tab、未启动 agent、未提交输入。".to_string(),
         ).into());
     }
-    let name = render_chat_name(rule, &zone, &task, &input.chat_id);
+    let name = render_chat_name(rule, &zone, &task, &input.chat_no);
     if name.trim().is_empty() {
         return Err(Error::Invalid(
             "chat-name-required",
@@ -456,8 +456,8 @@ use tokio::sync::Mutex;
 use crate::herdr::{HerdrClient, HerdrError, placement};
 use crate::tasks::Task;
 
-/// Chat 短实例标识的长度（小写十六进制字符数）。
-pub const CHAT_ID_LEN: usize = 6;
+/// Chat 显示名短编号的长度（小写十六进制字符数）。
+pub const CHAT_NO_LEN: usize = 6;
 
 /// 一次创建在页面上可见的阶段。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -537,6 +537,7 @@ struct WorkspaceDegradation {
 pub struct ChatCreationView {
     /// 本次创建的生命周期标识（不是 Herdr Tab ID）。
     pub id: String,
+    /// 启动后登记的持久 Chat 标识，与显示名短编号无关。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub chat_id: Option<String>,
     /// 按本次有效命名规则（创建覆盖或 Task 默认）生成并实际用作 Tab 显示名的名称。
@@ -629,8 +630,8 @@ impl Default for ChatCreations {
     }
 }
 
-/// 生成一个短实例标识：小写十六进制，只用于显示名中的 `{chat.id}`，不是 Herdr Tab ID。
-pub fn new_chat_id() -> String {
+/// 生成 `{chat.no}` 使用的短编号，不是持久 Chat 标识或 Herdr Tab ID。
+pub fn new_chat_no() -> String {
     format!("{:06x}", next_token() & 0xff_ffff)
 }
 
@@ -644,9 +645,9 @@ pub fn new_agent_name() -> String {
     format!("chat-{:012x}", next_token() & 0xffff_ffff_ffff)
 }
 
-/// 校验预览返回的短实例标识；创建请求只能沿用后端分配的标识，不能用任意文本改写名称结构。
-pub fn is_valid_chat_id(value: &str) -> bool {
-    value.len() == CHAT_ID_LEN
+/// 校验名称预览和创建共用的短编号格式。
+pub fn is_valid_chat_no(value: &str) -> bool {
+    value.len() == CHAT_NO_LEN
         && value
             .bytes()
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
@@ -654,9 +655,9 @@ pub fn is_valid_chat_id(value: &str) -> bool {
 
 /// 按 Task 的命名规则渲染展示名。
 ///
-/// 只有四个已承诺字段被替换；未知占位符保持原样。`{chat.id}` 取本次的短实例标识，不是 Herdr
-/// Tab ID。`zone.name` 是 zone 目录的末级名称。
-pub fn render_chat_name(rule: &str, zone: &str, task: &Task, chat_id: &str) -> String {
+/// 只替换四个已知占位符，其余保留原样。`{chat.no}` 是本次的显示名短编号，
+/// `{zone.name}` 是 zone 目录的末级名称。
+pub fn render_chat_name(rule: &str, zone: &str, task: &Task, chat_no: &str) -> String {
     let zone_name = Path::new(zone)
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
@@ -671,7 +672,7 @@ pub fn render_chat_name(rule: &str, zone: &str, task: &Task, chat_id: &str) -> S
             ("{zone.name}", zone_name.as_str()),
             ("{task.name}", task.name.as_str()),
             ("{agent}", task.agent.label()),
-            ("{chat.id}", chat_id),
+            ("{chat.no}", chat_no),
         ]
         .into_iter()
         .find(|(placeholder, _)| remaining.starts_with(*placeholder));
@@ -1054,7 +1055,7 @@ mod tests {
     /// P8：四个已承诺字段与固定文字按预写的完整名称渲染，不依赖实现计算期望。
     #[test]
     fn renders_the_four_fields_with_literal_expected_names() {
-        let task = task("{zone.name} · {task.name} · {agent} · {chat.id}");
+        let task = task("{zone.name} · {task.name} · {agent} · {chat.no}");
         assert_eq!(
             render_chat_name(
                 &task.chat_name,
@@ -1075,23 +1076,22 @@ mod tests {
         );
     }
 
-    /// `{chat.id}` 是短实例标识；未知占位符保持原样，不被当作脚本或表达式执行。
     #[test]
     fn leaves_unknown_placeholders_literal() {
-        let task = task("{task.name} · {chat.id} · {unknown} · {zone.name}");
+        let task = task("{task.name} · {chat.no} · {chat.id} · {unknown} · {zone.name}");
         assert_eq!(
             render_chat_name(&task.chat_name, "/tmp/beta", &task, "00a1b2"),
-            "审查 · 00a1b2 · {unknown} · beta"
+            "审查 · 00a1b2 · {chat.id} · {unknown} · beta"
         );
     }
 
     #[test]
-    fn chat_id_is_six_lowercase_hex_characters() {
-        let id = new_chat_id();
-        assert_eq!(id.len(), CHAT_ID_LEN);
-        assert!(is_valid_chat_id(&id), "{id}");
+    fn chat_no_is_six_lowercase_hex_characters() {
+        let chat_no = new_chat_no();
+        assert_eq!(chat_no.len(), CHAT_NO_LEN);
+        assert!(is_valid_chat_no(&chat_no), "{chat_no}");
         for invalid in ["", "A7F3C2", "a7f3c", "a7f3c2x", "a7f3c\n"] {
-            assert!(!is_valid_chat_id(invalid), "{invalid:?} 不应是合法短标识");
+            assert!(!is_valid_chat_no(invalid), "{invalid:?} 不应是合法短编号");
         }
     }
 }

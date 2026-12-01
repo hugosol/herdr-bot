@@ -53,7 +53,7 @@ pub(crate) struct Facts {
 struct Prepared {
     facts: Facts,
     preset: ResolvedPreset,
-    chat_id: String,
+    chat_no: String,
     run: Option<crate::runs::PreparedRun>,
     material_contents: Vec<Vec<u8>>,
 }
@@ -197,7 +197,7 @@ async fn resolve(
     state: &AppState,
     request: DispatchRequest,
     id: &str,
-    chat_id: &str,
+    chat_no: &str,
 ) -> Result<Prepared, Error> {
     if request.input.trim().is_empty() {
         return Err(rejected(
@@ -289,7 +289,7 @@ async fn resolve(
         Some(crate::runs::root_run(file.clone(), input, checked, &task, id.to_owned()))
     } else { None };
     let name = run.as_ref().and_then(|prepared| prepared.run.name.clone())
-        .unwrap_or_else(|| chats::render_chat_name(&task.chat_name, &cwd, &task, chat_id));
+        .unwrap_or_else(|| chats::render_chat_name(&task.chat_name, &cwd, &task, chat_no));
     if name.trim().is_empty() || name.contains(['\n', '\r']) {
         return Err(rejected("chat-name-required", "命名规则必须生成有效单行名称。"));
     }
@@ -361,14 +361,14 @@ async fn resolve(
         run,
         material_contents,
         preset,
-        chat_id: chat_id.to_owned(),
+        chat_no: chat_no.to_owned(),
     })
 }
 
 pub(crate) async fn preview(state: &AppState, input: DispatchRequest) -> Result<Value, Error> {
     let claim = crate::chief::qualify(state, &input.chat_id).await.map_err(Error::Chief)?;
     let id = chats::new_creation_id();
-    let prepared = match resolve(&state, input, &id, &chats::new_chat_id()).await {
+    let prepared = match resolve(&state, input, &id, &chats::new_chat_no()).await {
         Ok(prepared) => prepared,
         Err(error) => return Err(error),
     };
@@ -408,7 +408,7 @@ pub(crate) async fn commit(state: AppState, input: CommitRequest) -> Result<Outc
         &state,
         prepared.facts.request.clone(),
         &input.preview_id,
-        &prepared.chat_id,
+        &prepared.chat_no,
     )
     .await
     {

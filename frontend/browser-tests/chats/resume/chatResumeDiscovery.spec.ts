@@ -47,7 +47,7 @@ for (const agent of ['pi', 'omp'] as const) {
       } else {
         const zone = (await post('/api/zones', { id: 'test/zone', path: root })).zones[0].id
         const preview = await post('/api/chats/preview', { zone, taskId: source })
-        const created = await post('/api/chats', { zone, taskId: source, chatId: preview.chatId, input: 'INITIAL ONLY' })
+        const created = await post('/api/chats', { zone, taskId: source, chatNo: preview.chatNo, input: 'INITIAL ONLY' })
         await expect.poll(async () => (await (await fetch(`${server!.baseURL}/api/chats/${created.id}`)).json()).stage).toBe('succeeded')
         await expect.poll(async () => (await (await fetch(`${server!.baseURL}/api/chats/history`)).json()).total).toBe(1)
         expect((await fetch(`${server.baseURL}/api/tasks/${source}`, { method: 'DELETE' })).status).toBe(200)

@@ -123,7 +123,7 @@ impl Lifecycle {
         }
         let mut manager = Value::Null;
         for (name, kind) in [("manager", "manager"), ("target", "normal")] {
-            let saved = s.post("/api/tasks", json!({"name":name,"taskType":kind,"agent":"pi","model":"default","chatName":"{chat.id}","prompt":"Only explicitly requested work"}), 200).await;
+            let saved = s.post("/api/tasks", json!({"name":name,"taskType":kind,"agent":"pi","model":"default","chatName":"{chat.no}","prompt":"Only explicitly requested work"}), 200).await;
             let task = saved["tasks"].as_array().unwrap().iter().find(|task|task["name"] == name).unwrap().clone();
             if name == "manager" { manager = task; } else { s.target = task; }
         }

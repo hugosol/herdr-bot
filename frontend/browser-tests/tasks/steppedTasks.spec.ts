@@ -8,7 +8,7 @@ test.afterEach(async () => { await server?.cleanup(); server = null })
 
 const PRESET = {
   taskType: 'normal',
-  name: '发布巡检', chatName: '巡检 {zone.name} / {task.name} / {agent} / {chat.id}',
+  name: '发布巡检', chatName: '巡检 {zone.name} / {task.name} / {agent} / {chat.no}',
   agent: 'omp', model: 'gpt-6.1-sol', thinking: 'high', skill: 'code-review',
   prompt: '首行：检查发布\n次行：保留 "引号" 和路径 C:\\alpha',
 }
@@ -31,10 +31,10 @@ test('三步新增和编辑保留完整草稿，摘要与公开持久结果一�
   await page.getByTestId('task-name').fill(PRESET.name)
   const rule = page.getByTestId('task-chat-name')
   await rule.fill('')
-  for (const id of ['insert-zone-name', 'insert-task-name', 'insert-agent', 'insert-chat-id']) {
+  for (const id of ['insert-zone-name', 'insert-task-name', 'insert-agent', 'insert-chat-no']) {
     await page.getByTestId(id).click()
   }
-  expect(await serializedChatRule(rule)).toBe('{zone.name}{task.name}{agent}{chat.id}')
+  expect(await serializedChatRule(rule)).toBe('{zone.name}{task.name}{agent}{chat.no}')
   await expect(page.getByTestId('task-dialog').getByTestId('chat-name-preview')).toHaveText('alpha发布巡检ompa7f3c2')
   await rule.fill(PRESET.chatName)
   await expect(page.getByTestId('task-dialog').getByTestId('chat-name-preview')).toHaveText('巡检 alpha / 发布巡检 / omp / a7f3c2')
@@ -77,18 +77,29 @@ test('三步新增和编辑保留完整草稿，摘要与公开持久结果一�
   const zoneResponse = await fetch(`${server.baseURL}/api/zones`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: 'test/zone', path: zoneDir }) })
   const zone = (await zoneResponse.json()).zones[0].id
   const previewResponse = await fetch(`${server.baseURL}/api/chats/preview`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ zone, taskId: saved.id }) })
+  expect(previewResponse.status).toBe(200)
   const preview = await previewResponse.json()
-  const chatResponse = await fetch(`${server.baseURL}/api/chats`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ zone, taskId: saved.id, chatId: preview.chatId, input: '检查' }) })
+  expect(preview.chatNo).toMatch(/^[0-9a-f]{6}$/)
+  expect(preview.name).toMatch(/^巡检 .+ \/ 发布巡检 \/ omp \/ [0-9a-f]{6}$/)
+  expect(preview.name.split(' / ').at(-1)).toBe(preview.chatNo)
+  const chatResponse = await fetch(`${server.baseURL}/api/chats`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ zone, taskId: saved.id, chatNo: preview.chatNo, expectedName: preview.name, input: '检查' }) })
   expect(chatResponse.status).toBe(202)
   const chat = await chatResponse.json()
-  await expect.poll(async () => (await (await fetch(`${server!.baseURL}/api/chats/${chat.id}`)).json()).stage).toBe('succeeded')
+  const creationURL = `${server.baseURL}/api/chats/${chat.id}`
+  await expect.poll(async () => (await (await fetch(creationURL)).json()).stage).toBe('succeeded')
+  const creation = await (await fetch(creationURL)).json()
+  expect(creation.name).toBe(preview.name)
+  expect(creation.chatId).toEqual(expect.any(String))
+  expect(creation.chatId).not.toBe(preview.chatNo)
+  const history = await (await fetch(`${server.baseURL}/api/chats/history`)).json()
+  expect(history.sessions).toContainEqual(expect.objectContaining({ chatId: creation.chatId, sessionName: preview.name }))
   const calls = server.herdrCalls().filter((call) => call.kind !== 'agent_get')
   const tabs = server.herdrTabs()
 
   await page.getByTestId('task-edit').click()
   await expect(page.getByTestId('task-step')).toHaveText('1 / 3 · Task 预设')
   await page.getByTestId('task-name').fill('编辑后的巡检')
-  await rule.fill('固定 {agent} · {task.name} · {chat.id}')
+  await rule.fill('固定 {agent} · {task.name} · {chat.no}')
   await page.getByTestId('task-agent').selectOption('pi')
   await page.getByTestId('task-model').selectOption('deepseek-flash')
   await page.getByTestId('task-thinking').selectOption('off')
@@ -104,7 +115,7 @@ test('三步新增和编辑保留完整草稿，摘要与公开持久结果一�
   await page.getByTestId('save-task').click()
   await expect(page.getByTestId('task-dialog')).toHaveCount(0)
   expect((await server.getTasks()).tasks).toEqual([{
-    id: saved.id, taskType: 'normal', name: '编辑后的巡检', chatName: '固定 {agent} · {task.name} · {chat.id}', agent: 'pi',
+    id: saved.id, taskType: 'normal', name: '编辑后的巡检', chatName: '固定 {agent} · {task.name} · {chat.no}', agent: 'pi',
     model: 'deepseek-flash', thinking: 'off', skill: 'teach', prompt: '编辑首行\n编辑次行',
   }])
   await page.getByTestId('task-delete').click()

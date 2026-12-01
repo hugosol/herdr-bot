@@ -221,7 +221,7 @@ async fn p17_only_actual_independent_chat_or_direct_manager_can_submit_chief_rep
     f.identity("same-task-other-chat");
     f.herdr.set_workspaces(json!([{"workspace_id":"ordinary-workspace","label":f.config.herdr.workspace_name}]));
     let ordinary = post(&f.server, "/api/chats/preview", json!({"zone":"work-zone","taskId":f.worker["id"]})).await;
-    let ordinary = body(post_json_over_tcp(f.server.addr(), "/api/chats", &json!({"zone":"work-zone","taskId":f.worker["id"],"chatId":ordinary["chatId"],"input":"Unrelated ordinary work"}).to_string()).await, 202);
+    let ordinary = body(post_json_over_tcp(f.server.addr(), "/api/chats", &json!({"zone":"work-zone","taskId":f.worker["id"],"chatNo":ordinary["chatNo"],"input":"Unrelated ordinary work"}).to_string()).await, 202);
     let ordinary = terminal(&f.server, ordinary["id"].as_str().unwrap()).await;
     assert_eq!(ordinary["stage"], "succeeded", "{ordinary}");
     let before = prompts(&f);

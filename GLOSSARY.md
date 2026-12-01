@@ -64,6 +64,10 @@ _Avoid_: task launch config, 环境变量配置, 静态快照
 以同一次发起为归属边界的对话，包含其运行及恢复期间切换到的所有 agent 原生会话；恢复已有 Chat 延续其归属，不因新进程或原生会话身份变化而另建 Chat。它不以接入 connect-bot、保持在线或由 herdr 发起为成立条件，也不同于 Task 预设、单个原生会话、进程和会话登记。
 _Avoid_: Task, 单个原生会话, 会话登记, Herdr Tab, 进程
 
+**Chat 显示编号**:
+发起时用于组成 Chat 显示名称的短编号；不保证递增或全局唯一，不承担 Chat 的持久身份，也不用于查询、关联或消息投递。
+_Avoid_: Chat ID, 原生会话 ID, 临时名称, 顺序号
+
 **发起 Chat**:
 在所选 zone 应用本次选定的 task launch config 与 env config，启动 agent；Task 提供默认值，手动发起可覆盖，有初始指示时才提交。它不等于强制新建原生对话，也不同于恢复指定历史 Chat。
 _Avoid_: 创建 Task, 强制新建原生会话

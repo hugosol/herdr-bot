@@ -45,7 +45,7 @@ async fn unreadable_extension_rejects_public_launch_before_herdr() {
     use std::os::windows::fs::OpenOptionsExt;
     let _locked = fs::OpenOptions::new().read(true).share_mode(0).open(&entry).unwrap();
     let launch = post(&server, "/api/chats", json!({"zone":"owned", "taskId":id,
-        "chatId":preview["chatId"], "input":"must not start"})).await;
+        "chatNo":preview["chatNo"], "input":"must not start"})).await;
     assert_eq!(launch.status, 400, "{}", launch.body);
     assert!(launch.body.contains("entry.ts"), "{}", launch.body);
     assert!(herdr.calls().is_empty(), "Suite failure must never start a partial/empty environment");
@@ -85,7 +85,7 @@ async fn blocked_extension_assembly_rejects_public_launch_before_herdr() {
     assert_eq!(preview.status, 200, "{}", preview.body);
     let preview: Value = serde_json::from_str(&preview.body).unwrap();
     let launch = post(&server, "/api/chats", json!({"zone":"owned", "taskId":id,
-        "chatId":preview["chatId"], "input":"must not start"})).await;
+        "chatNo":preview["chatNo"], "input":"must not start"})).await;
     assert_eq!(launch.status, 400, "{}", launch.body);
     let error: Value = serde_json::from_str(&launch.body).unwrap();
     let message = error["message"].as_str().unwrap();

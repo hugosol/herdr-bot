@@ -49,7 +49,7 @@ fn native(herdr: &HerdrFixture, root: &TempDir, id: &str) {
 }
 async fn create_chat(server: &TestServer, zone: &str, task: &str) {
     let preview = post(server, "/api/chats/preview", json!({"zone":zone,"taskId":task})).await;
-    let accepted = post(server, "/api/chats", json!({"zone":zone,"taskId":task,"chatId":preview["chatId"],"expectedName":preview["name"],"input":"test"})).await;
+    let accepted = post(server, "/api/chats", json!({"zone":zone,"taskId":task,"chatNo":preview["chatNo"],"expectedName":preview["name"],"input":"test"})).await;
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
     loop {
         let view = get(server, &format!("/api/chats/{}", accepted["id"].as_str().unwrap())).await;

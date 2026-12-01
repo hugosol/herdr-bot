@@ -95,7 +95,7 @@ async fn rust_retry_requires_explicit_failure_and_preserves_partial_effects_and_
     assert_eq!(consumed.last().unwrap()["files"]["baseline"], old_baseline);
     // A different authorized Bot identity is explicit input, never rollback or
     // deletion of the already-saved Bot to make retry look idempotent.
-    let tasks = request(&s, "/api/tasks", json!({"name":"Replacement review target","taskType":"normal","agent":"pi","chatName":"Replacement {chat.id}","model":"gpt-6.1-sol","thinking":"high","skill":null,"prompt":"只读替代目标，不修改。"}), 200).await;
+    let tasks = request(&s, "/api/tasks", json!({"name":"Replacement review target","taskType":"normal","agent":"pi","chatName":"Replacement {chat.no}","model":"gpt-6.1-sol","thinking":"high","skill":null,"prompt":"只读替代目标，不修改。"}), 200).await;
     let replacement = tasks["tasks"].as_array().unwrap().iter().find(|task| task["name"] == "Replacement review target").unwrap();
     input["target"]["task_id"] = replacement["id"].clone();
     input["bot"]["id"] = json!("invoice-review-replacement");

@@ -115,7 +115,7 @@ metadata_file = '{}'
         let mut tasks = Vec::new();
         for (agent, bot) in [("omp", "worker"), ("pi", "other-worker")] {
             let mut input = json!({
-                "name":bot,"chatName":"{task.name} {chat.id}","agent":agent,
+                "name":bot,"chatName":"{task.name} {chat.no}","agent":agent,
                 "model":"default","thinking":"default","prompt":"固定 Task 指示","defaultZone":"task-default"
             });
             if bot == "worker" {

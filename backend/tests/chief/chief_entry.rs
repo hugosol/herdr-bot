@@ -47,12 +47,12 @@ async fn shipped_chief_fixed_entries_are_chief_only_in_public_catalog_launch_and
             fs::write(&native, format!("{}\n", json!({"type":"session","version":3,"id":session,"cwd":root.path()}))).unwrap();
             herdr.set_behavior(json!({"agents":[],"native_session":{"source":format!("herdr:{host}"),"agent":host,"kind":"path","value":native}}));
             let name = format!("{host}-{kind}");
-            let saved = post(&server, "/api/tasks", json!({"name":name,"chatName":"{chat.id}","taskType":kind,"agent":host,"model":"default","thinking":"default","skill":null,"suite":null,"prompt":""}), 200).await;
+            let saved = post(&server, "/api/tasks", json!({"name":name,"chatName":"{chat.no}","taskType":kind,"agent":host,"model":"default","thinking":"default","skill":null,"suite":null,"prompt":""}), 200).await;
             let task = saved["tasks"].as_array().unwrap().iter().find(|task| task["name"] == name).unwrap();
             assert!(task["suite"].is_null());
             let preview = post(&server, "/api/chats/preview", json!({"taskId":task["id"],"zone":zone}), 200).await;
             let offset = herdr.calls().len();
-            let launch = post(&server, "/api/chats", json!({"taskId":task["id"],"zone":zone,"chatId":preview["chatId"],"input":"read-only assembly check"}), 202).await;
+            let launch = post(&server, "/api/chats", json!({"taskId":task["id"],"zone":zone,"chatNo":preview["chatNo"],"input":"read-only assembly check"}), 202).await;
             tokio::time::timeout(Duration::from_secs(20), async {
                 loop {
                     let state = get(&server, &format!("/api/chats/{}", launch["id"].as_str().unwrap())).await;

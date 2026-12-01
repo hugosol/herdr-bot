@@ -31,10 +31,10 @@ async function setup(page: Page) {
   await post(page, '/api/zones', { id: 'script-zone', path: zone })
   const tasks: Record<string, string> = {}
   for (const taskType of ['manager', 'normal']) {
-    const result = await post(page, '/api/tasks', { name: taskType, taskType, agent: 'omp', chatName: '{chat.id}', model: 'default', thinking: 'default', prompt: 'ISOLATED PAGE ACCEPTANCE' })
+    const result = await post(page, '/api/tasks', { name: taskType, taskType, agent: 'omp', chatName: '{chat.no}', model: 'default', thinking: 'default', prompt: 'ISOLATED PAGE ACCEPTANCE' })
     tasks[taskType] = result.tasks.find((task: { name: string }) => task.name === taskType).id
   }
-  const target = await post(page, '/api/tasks', { name: 'Unbound target', taskType: 'normal', agent: 'omp', chatName: '{chat.id}', model: 'default', thinking: 'default', prompt: 'READ ONLY TARGET' })
+  const target = await post(page, '/api/tasks', { name: 'Unbound target', taskType: 'normal', agent: 'omp', chatName: '{chat.no}', model: 'default', thinking: 'default', prompt: 'READ ONLY TARGET' })
   const targetId = target.tasks.find((task: { name: string }) => task.name === 'Unbound target').id
   const request = { schema_version: 1, kind: 'request', target: { type: 'task', task_id: targetId }, bot: { id: 'page-product', name: 'Page product' }, requirements: 'Read only', constraints: [], non_goals: [], resource_limits: [] }
   fs.writeFileSync(path.join(zone, 'request.json'), JSON.stringify(request))

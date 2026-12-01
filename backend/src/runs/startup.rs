@@ -424,7 +424,7 @@ async fn protocol(
     let name = match (naming, &role) {
         (Some(naming), Role::Node { id, target, .. }) if child.is_none() => naming.node_title(id, target.title),
         (Some(naming), _) => naming.manager_title(),
-        (None, _) => delegation.map(|launch| launch.name.clone()).unwrap_or_else(|| crate::chats::render_chat_name(&task.chat_name, zone, task, &crate::chats::new_chat_id())),
+        (None, _) => delegation.map(|launch| launch.name.clone()).unwrap_or_else(|| crate::chats::render_chat_name(&task.chat_name, zone, task, &crate::chats::new_chat_no())),
     };
     *stage = "tab";
     let kind = task.agent.label();

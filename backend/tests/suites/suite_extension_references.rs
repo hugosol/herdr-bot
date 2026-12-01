@@ -114,7 +114,7 @@ async fn missing_entries_allow_definition_task_save_and_preview_but_reject_launc
         // Preview resolves the Task and Suite declarations; resource readability is checked at launch.
         assert_eq!(preview.status, 200, "{}", preview.body);
         let preview: serde_json::Value = serde_json::from_str(&preview.body).unwrap();
-        let launch = request_json_over_tcp(server.addr(), "POST", "/api/chats", Some(&json!({"zone":"owned","taskId":"task-1","chatId":preview["chatId"],"input":"reject"}).to_string())).await;
+        let launch = request_json_over_tcp(server.addr(), "POST", "/api/chats", Some(&json!({"zone":"owned","taskId":"task-1","chatNo":preview["chatNo"],"input":"reject"}).to_string())).await;
         assert_eq!(launch.status, 400, "{}", launch.body);
         assert!(herdr.calls().is_empty());
         assert!(!config.suites.generated_directory.exists());

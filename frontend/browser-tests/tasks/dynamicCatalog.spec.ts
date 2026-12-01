@@ -12,7 +12,7 @@ test('同一真实进程重新打开编辑、保存和创建各自读取当前�
   server = await startServer({ herdr: {} })
   const current = server
   const original = fs.readFileSync(current.metadataFile, 'utf8')
-  const literal = { name: '动态模型 Bot', chatName: '{zone.name}-{chat.id}', agent: 'omp', model: 'gpt-6.1-sol', thinking: 'high', skill: 'teach', prompt: '固定第一行\n固定第二行' }
+  const literal = { name: '动态模型 Bot', chatName: '{zone.name}-{chat.no}', agent: 'omp', model: 'gpt-6.1-sol', thinking: 'high', skill: 'teach', prompt: '固定第一行\n固定第二行' }
   async function post(endpoint: string, body: unknown) {
     return fetch(`${current.baseURL}${endpoint}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
   }
@@ -53,7 +53,7 @@ thinking = { omp = ['low', 'high'], pi = ['off'] }
   const zone = (await zonesResponse.json()).zones[0].id
   const previewResponse = await post('/api/chats/preview', { zone, taskId: saved.id })
   const preview = await previewResponse.json()
-  const createdResponse = await post('/api/chats', { zone, taskId: saved.id, chatId: preview.chatId, input: '本次第一行\n本次第二行' })
+  const createdResponse = await post('/api/chats', { zone, taskId: saved.id, chatNo: preview.chatNo, input: '本次第一行\n本次第二行' })
   expect(createdResponse.status).toBe(202)
   const created = await createdResponse.json()
   await expect.poll(async () => (await (await fetch(`${current.baseURL}/api/chats/${created.id}`)).json()).stage).toBe('succeeded')

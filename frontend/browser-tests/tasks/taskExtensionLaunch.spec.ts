@@ -7,7 +7,7 @@ import { zoneRowFor } from '../support/ui'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
-const task = { name: '扩展启动', chatName: '{zone.name}-{chat.id}', agent: 'omp', model: 'default', thinking: 'default', skill: null, prompt: '固定指示' }
+const task = { name: '扩展启动', chatName: '{zone.name}-{chat.no}', agent: 'omp', model: 'default', thinking: 'default', skill: null, prompt: '固定指示' }
 async function post(endpoint: string, body: unknown) {
   return fetch(`${server!.baseURL}${endpoint}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
 }
@@ -27,7 +27,7 @@ async function save(value: Record<string, unknown>) {
 }
 async function create(zone: string, id: string, extra = {}) {
   const preview = await (await post('/api/chats/preview', { zone, taskId: id })).json()
-  return post('/api/chats', { zone, taskId: id, chatId: preview.chatId, input: '本次输入', ...extra })
+  return post('/api/chats', { zone, taskId: id, chatNo: preview.chatNo, input: '本次输入', ...extra })
 }
 async function finish(response: Response) {
   expect(response.status).toBe(202)
@@ -212,7 +212,7 @@ for (const fault of ['metadata-missing', 'metadata-unreadable', 'metadata-syntax
       fs.writeFileSync(server!.storageFile, JSON.stringify(persisted))
     }
     try {
-      const response = await post('/api/chats', { zone, taskId: saved.id, chatId: 'abcdef', input: '本次输入' })
+      const response = await post('/api/chats', { zone, taskId: saved.id, chatNo: 'abcdef', input: '本次输入' })
       expect(response.status).toBe(fault.startsWith('metadata-') || fault === 'task-agent' ? 500 : 400)
       const error = await response.json()
       expect(error.code).toBe(fault.startsWith('metadata-') ? 'metadata-invalid' : fault === 'task-agent' ? 'tasks-corrupt' : `${fault}-invalid`)

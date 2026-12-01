@@ -111,7 +111,7 @@ async fn restored_independent_sender_and_direct_manager_resend_original_without_
             // a fabricated session string claiming the sender's Task name.
             f.identity("same-task-other-chat");
             let preview = post(&f.server, "/api/chats/preview", json!({"zone":"work-zone","taskId":f.worker["id"]})).await;
-            let started = body(post_json_over_tcp(f.server.addr(), "/api/chats", &json!({"zone":"work-zone","taskId":f.worker["id"],"chatId":preview["chatId"],"input":"Unrelated independent work"}).to_string()).await, 202);
+            let started = body(post_json_over_tcp(f.server.addr(), "/api/chats", &json!({"zone":"work-zone","taskId":f.worker["id"],"chatNo":preview["chatNo"],"input":"Unrelated independent work"}).to_string()).await, 202);
             assert_eq!(terminal(&f.server, started["id"].as_str().unwrap()).await["stage"], "succeeded");
             (f, "worker-a")
         };

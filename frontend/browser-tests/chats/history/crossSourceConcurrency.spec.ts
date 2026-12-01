@@ -41,7 +41,7 @@ async function task(agent: string, name: string) {
 }
 async function startCreation(zone: string, taskId: string): Promise<string> {
   const preview = await post('/api/chats/preview', { zone, taskId })
-  const accepted = await post('/api/chats', { zone, taskId, chatId: preview.chatId, input: '/settings' })
+  const accepted = await post('/api/chats', { zone, taskId, chatNo: preview.chatNo, input: '/settings' })
   return accepted.id
 }
 async function waitForCreation(id: string, stage: 'submitting' | 'succeeded') {

@@ -182,7 +182,7 @@ async fn migrated_workflow(fault: Option<&str>) {
     let existing_report = reported(&s, &unrelated, "A").await;
     let worker = api(&s, "/api/scheduler/bots/edit", json!({"id":"worker"}), 200).await;
     let worker_task = worker["content"]["task_id"].as_str().unwrap();
-    let tasks = api(&s, "/api/tasks", json!({"name":"Independent text replacement","taskType":"normal","agent":"omp","chatName":"{chat.id}","model":"gpt-6.1-sol","thinking":"medium","skill":null,"prompt":"Replace only the selected text and leave other fields alone."}), 200).await;
+    let tasks = api(&s, "/api/tasks", json!({"name":"Independent text replacement","taskType":"normal","agent":"omp","chatName":"{chat.no}","model":"gpt-6.1-sol","thinking":"medium","skill":null,"prompt":"Replace only the selected text and leave other fields alone."}), 200).await;
     let generic = tasks["tasks"].as_array().unwrap().iter().find(|t| t["name"] == "Independent text replacement").unwrap()["id"].as_str().unwrap();
     for (id, name, task_id) in [
         ("write-bot-when", "Draft when", worker_task),
@@ -210,7 +210,7 @@ async fn migrated_workflow(fault: Option<&str>) {
     let mut definition: Value = serde_json::from_str(V1_WRAPPER).unwrap();
     if fault == Some("missing-binding") { definition["nodes"]["save_bot"]["input_rule"].as_array_mut().unwrap().retain(|r| r["id"] != "when_text"); }
     fs::write(s.config.scheduler.map_directory.join("create-bot-wrapper.json"), definition.to_string()).unwrap();
-    let target = api(&s, "/api/tasks", json!({"name":"Literal isolated target","taskType":"normal","agent":"pi","chatName":"{chat.id}","model":"gpt-6.1-sol","thinking":"high","skill":null,"prompt":"Read only; no execution authorized."}), 200).await;
+    let target = api(&s, "/api/tasks", json!({"name":"Literal isolated target","taskType":"normal","agent":"pi","chatName":"{chat.no}","model":"gpt-6.1-sol","thinking":"high","skill":null,"prompt":"Read only; no execution authorized."}), 200).await;
     let target = target["tasks"].as_array().unwrap().iter().find(|t| t["name"] == "Literal isolated target").unwrap().clone();
     let request = json!({"schema_version":1,"kind":"request","target":{"type":"task","task_id":target["id"]},"bot":{"id":"migration-result","name":"Literal migrated Bot"},"requirements":"Read only invoice differences","constraints":["Do not execute target"],"non_goals":[],"resource_limits":[]});
     let request_path = s.data.path().join("request.json");
@@ -362,7 +362,7 @@ async fn install_selected_v2(s: &Scenario, bot_files: &[&str]) {
 }
 
 async fn create_v2_target(s: &Scenario) -> Value {
-    let tasks = api(s, "/api/tasks", json!({"name":"Independent V2 target","taskType":"normal","agent":"pi","chatName":"{chat.id}","model":"gpt-6-luna","thinking":"high","skill":null,"prompt":"Only report read-only CSV differences; never write invoices."}), 200).await;
+    let tasks = api(s, "/api/tasks", json!({"name":"Independent V2 target","taskType":"normal","agent":"pi","chatName":"{chat.no}","model":"gpt-6-luna","thinking":"high","skill":null,"prompt":"Only report read-only CSV differences; never write invoices."}), 200).await;
     let target = tasks["tasks"].as_array().unwrap().iter().find(|t|t["name"] == "Independent V2 target").unwrap();
     let read = get_over_tcp(s.server.addr(), &format!("/api/tasks/{}", target["id"].as_str().unwrap())).await;
     assert_eq!(read.status, 200, "{}", read.body);

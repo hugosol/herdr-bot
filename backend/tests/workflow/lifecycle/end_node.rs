@@ -110,7 +110,7 @@ async fn github_launch_preserves_clone_request_and_delivers_run_input_to_end_cha
     let s = Scenario::new().await;
     let addr = s.server.addr();
     let task = post_json_over_tcp(addr, "/api/tasks", &json!({
-        "name":"GitHub exploration test","taskType":"normal","agent":"omp","chatName":"{chat.id}",
+        "name":"GitHub exploration test","taskType":"normal","agent":"omp","chatName":"{chat.no}",
         "model":"gpt-6.1-sol","thinking":"high","skill":null,"prompt":""
     }).to_string()).await;
     assert_eq!(task.status, 200, "{}", task.body);

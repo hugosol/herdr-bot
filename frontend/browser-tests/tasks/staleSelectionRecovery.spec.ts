@@ -21,7 +21,7 @@ label = '归档模型'
 provider_model = 'archive/original'
 thinking = { omp = ['low', 'high'], pi = ['low'] }
 `
-const PRESET = { taskType: 'normal', name: '待修正 Bot', chatName: '{zone.name}-{chat.id}', agent: 'omp', model: 'archive-model', thinking: 'high', skill: null, prompt: '保留第一行\n保留第二行' }
+const PRESET = { taskType: 'normal', name: '待修正 Bot', chatName: '{zone.name}-{chat.no}', agent: 'omp', model: 'archive-model', thinking: 'high', skill: null, prompt: '保留第一行\n保留第二行' }
 function catalog(model = MODEL, recovered = false) {
   const root = path.dirname(server.metadataFile)
   const fixed = path.join(root, recovered ? 'repaired-cost.ts' : 'cost.ts')
@@ -80,8 +80,8 @@ async function screenshot(page: Page, info: TestInfo, name: string) {
   await page.screenshot({ path: info.outputPath(`${name}.png`), fullPage: true })
   await info.attach(name, { path: info.outputPath(`${name}.png`), contentType: 'image/png' })
 }
-async function create(zone: string, id: string, chatId = 'a7f3c2') {
-  return request('/api/chats', { zone, taskId: id, chatId, input: '恢复检查' })
+async function create(zone: string, id: string, chatNo = 'a7f3c2') {
+  return request('/api/chats', { zone, taskId: id, chatNo, input: '恢复检查' })
 }
 async function succeeded(result: { status: number; body: { id: string } }) {
   expect(result.status).toBe(202)
@@ -181,7 +181,7 @@ for (const scenario of [
     await expect(creator.getByTestId('chat-create-success')).toHaveCount(0)
     expect((await request('/api/tasks', PRESET)).status).toBe(400)
     expect((await request(`/api/tasks/${saved.id}`, PRESET, 'PUT')).status).toBe(400)
-    expect((await create(zone, saved.id, preview.body.chatId)).status).toBe(400)
+    expect((await create(zone, saved.id, preview.body.chatNo)).status).toBe(400)
     expect((await request(`/api/tasks/${saved.id}`)).body.task).toEqual(saved)
     expect(server.herdrCalls()).toEqual([])
     expect(server.herdrTabs()).toEqual([])

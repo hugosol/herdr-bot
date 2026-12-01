@@ -57,7 +57,7 @@ async fn omp_chat_delivers_lsp_declarations_as_incremental_native_plugin() {
     post(&server, "/api/zones", json!({"id":"owned", "path":root.path()})).await;
     let preview = post(&server, "/api/chats/preview", json!({"zone":"owned", "taskId":task["tasks"][0]["id"]})).await;
     post(&server, "/api/chats", json!({"zone":"owned", "taskId":task["tasks"][0]["id"],
-        "chatId":preview["chatId"], "input":"Inspect status."})).await;
+        "chatNo":preview["chatNo"], "input":"Inspect status."})).await;
     let deadline = Instant::now() + Duration::from_secs(15);
     let call = loop {
         if let Some(call) = herdr.calls().into_iter().find(|call| call["kind"] == "agent_start") { break call; }

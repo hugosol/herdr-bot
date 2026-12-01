@@ -81,7 +81,7 @@ for (const capability of ['create-blank-bot.ts', 'save-bot-guides.ts', 'custom/d
 test(`P30 ${capability} is maintained and reloaded without copying Task or Map configuration`, async ({ page }, info) => {
   server = await startServer({ separateCwd: true, herdr: {} })
   fs.cpSync(path.resolve('../meta-data/scripts'), path.join(server.cwd, 'meta-data/scripts'), { recursive: true })
-  const taskResponse = await page.request.post(`${server.baseURL}/api/tasks`, { data: { name: '页面普通 Task', taskType: 'normal', agent: 'omp', chatName: '{chat.id}', model: 'default', thinking: 'default', skill: null, prompt: '' } })
+  const taskResponse = await page.request.post(`${server.baseURL}/api/tasks`, { data: { name: '页面普通 Task', taskType: 'normal', agent: 'omp', chatName: '{chat.no}', model: 'default', thinking: 'default', skill: null, prompt: '' } })
   expect(taskResponse.status()).toBe(200)
   const tasksBefore = await taskResponse.json()
   const task = tasksBefore.tasks.find((item: { name: string }) => item.name === '页面普通 Task')
@@ -214,7 +214,7 @@ test(`P30 ${capability} preflight accepts available materials and explicitly rej
   const root = path.dirname(server.configPath), zonePath = path.join(root, 'script-preflight-zone')
   fs.mkdirSync(zonePath)
   expect((await page.request.post(`${server.baseURL}/api/zones`, { data: { id: 'test/script', path: zonePath } })).status()).toBe(200)
-  const taskResponse = await page.request.post(`${server.baseURL}/api/tasks`, { data: { name: '真实 Run 管理者', taskType: 'manager', agent: 'omp', chatName: '{chat.id}', model: 'default', thinking: 'default', skill: null, prompt: '' } })
+  const taskResponse = await page.request.post(`${server.baseURL}/api/tasks`, { data: { name: '真实 Run 管理者', taskType: 'manager', agent: 'omp', chatName: '{chat.no}', model: 'default', thinking: 'default', skill: null, prompt: '' } })
   expect(taskResponse.status()).toBe(200)
   const tasks = await taskResponse.json()
   expect(tasks.tasks).toHaveLength(1)

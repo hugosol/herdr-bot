@@ -42,7 +42,7 @@ async fn p42_app_resume_preserves_original_run_roles_and_ownership() {
         let preview = run_reply(post_json_over_tcp(addr, "/api/chats/preview",
             &json!({"zone":zone,"taskId":ids[1]}).to_string()).await, 200);
         let started = run_reply(post_json_over_tcp(addr, "/api/chats",
-            &json!({"zone":zone,"taskId":ids[1],"chatId":preview["chatId"],"input":"Unrelated independent input"}).to_string()).await, 202);
+            &json!({"zone":zone,"taskId":ids[1],"chatNo":preview["chatNo"],"input":"Unrelated independent input"}).to_string()).await, 202);
         let (standalone, standalone_chat) = app_launch(&server, &herdr, 5, agent, "original-standalone", &cwd).await;
         let status_path = format!("/api/chats/{}", started["id"].as_str().unwrap());
         tokio::time::timeout(Duration::from_secs(5), async {

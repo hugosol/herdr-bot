@@ -20,7 +20,7 @@ async fn configure(fixture: &Fixture) -> Value {
     ]));
     let backend = fixture.start().await;
     let manager = ok(post_json_over_tcp(backend.addr, "/api/tasks", &json!({
-        "name":"map-manager","chatName":"{task.name} {chat.id}","taskType":"manager","agent":"omp",
+        "name":"map-manager","chatName":"{task.name} {chat.no}","taskType":"manager","agent":"omp",
         "model":"gpt-6.1-sol","thinking":"high","skill":"teach","prompt":"Fixed manager direction",
         "suite":"map-omp","defaultZone":"task-default"
     }).to_string()).await)["tasks"].as_array().unwrap().iter()

@@ -102,7 +102,7 @@ test('真实浏览器新增、共享读取、编辑、删除完整 Task', async 
   server = await startServer()
 
   const literal = { name: '发布检查',
-  chatName: '{zone.name} · {task.name} · {agent} · {chat.id}',
+  chatName: '{zone.name} · {task.name} · {agent} · {chat.no}',
   agent: 'pi',
     taskType: 'normal',
   model: 'deepseek-flash',
@@ -133,10 +133,10 @@ test('真实浏览器新增、共享读取、编辑、删除完整 Task', async 
   await page.getByTestId('insert-task-name').click()
   await expect.poll(() => serializedChatRule(chatName)).toBe('{zone.name}{task.name}')
   await page.getByTestId('insert-agent').click()
-  await page.getByTestId('insert-chat-id').click()
+  await page.getByTestId('insert-chat-no').click()
   await expect
     .poll(() => serializedChatRule(chatName))
-    .toBe('{zone.name}{task.name}{agent}{chat.id}')
+    .toBe('{zone.name}{task.name}{agent}{chat.no}')
   await expect(dialog.getByTestId('chat-name-preview')).toHaveText(
     'alpha发布检查ompa7f3c2',
   )
@@ -186,7 +186,7 @@ test('真实浏览器新增、共享读取、编辑、删除完整 Task', async 
     .toBe(literal.chatName)
   await expect(page.getByTestId('task-prompt')).toHaveValue(literal.prompt)
   await page.getByTestId('task-name').fill('发布检查（改）')
-  await page.getByTestId('task-chat-name').fill('{task.name} · {agent} · {chat.id}')
+  await page.getByTestId('task-chat-name').fill('{task.name} · {agent} · {chat.no}')
   await page.getByTestId('task-agent').selectOption('omp')
   await page.getByTestId('task-model').selectOption('gpt-6.1-sol')
   await page.getByTestId('task-thinking').selectOption('xhigh')
@@ -202,7 +202,7 @@ test('真实浏览器新增、共享读取、编辑、删除完整 Task', async 
   expect(afterEdit.tasks).toHaveLength(1)
   expect(afterEdit.tasks[0].id).toBe(saved.id)
   expect(fieldsOf(afterEdit.tasks[0])).toEqual({ name: '发布检查（改）',
-  chatName: '{task.name} · {agent} · {chat.id}',
+  chatName: '{task.name} · {agent} · {chat.no}',
   agent: 'omp',
     taskType: 'normal',
   model: 'gpt-6.1-sol',
@@ -350,7 +350,7 @@ test('保存失败不表示已保存；预先写定的 Task 经真实进程重�
   server = await startServer()
 
   const old = { name: '重启保留',
-  chatName: '{zone.name} · {task.name} · {chat.id}',
+  chatName: '{zone.name} · {task.name} · {chat.no}',
   agent: 'omp',
     taskType: 'normal',
   model: 'gpt-6.1-sol',
