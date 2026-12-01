@@ -88,6 +88,24 @@
   white-space: nowrap;
 }
 
+.trigger-action-kind {
+  display: inline-block;
+  padding: 0.15rem 0.5rem;
+  border: 1px solid currentColor;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.trigger-action-kind[data-kind='bot'] {
+  color: var(--nier-info);
+  background: var(--nier-info-bg);
+}
+
+.trigger-action-kind[data-kind='message'] {
+  color: var(--nier-warning);
+  background: var(--nier-warning-bg);
+}
+
 .trigger-status[data-status='enabled'] { color: var(--nier-positive); }
 .trigger-status[data-status='invalid'] { color: var(--nier-negative); }
 

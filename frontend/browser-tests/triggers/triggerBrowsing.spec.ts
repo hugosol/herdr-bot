@@ -45,6 +45,15 @@ test('browses configured Trigger definitions without changing files or executing
     await expect(row).toContainText('Bot：Review Bot')
     await expect(row).toContainText('Map：Review process')
     await expect(row).toContainText('已停用')
+    const botBadge = row.getByText('调用 Bot', { exact: true })
+    const messageBadge = panel.getByRole('button', { name: 'invalid-reminder', exact: true }).getByText('发送消息', { exact: true })
+    await expect(botBadge).toBeVisible()
+    await expect(messageBadge).toBeVisible()
+    await expect(botBadge).toHaveCSS('border-top-style', 'solid')
+    await expect(messageBadge).toHaveCSS('border-top-style', 'solid')
+    const botColor = await botBadge.evaluate(element => getComputedStyle(element).backgroundColor)
+    const messageColor = await messageBadge.evaluate(element => getComputedStyle(element).backgroundColor)
+    expect(botColor).not.toBe(messageColor)
     await expect(panel.getByRole('button', { name: 'invalid-reminder', exact: true })).toContainText('无效')
     await page.screenshot({ path: testInfo.outputPath('trigger-desktop-list.png'), fullPage: true, animations: 'disabled' })
 
@@ -52,6 +61,11 @@ test('browses configured Trigger definitions without changing files or executing
     const detail = panel.getByRole('region', { name: 'review-reminder', exact: true })
     await expect(detail.getByRole('heading', { name: 'review-reminder' })).toBeFocused()
     await expect(detail.getByRole('region', { name: '触发条件' })).toContainText('Asia/Shanghai')
+    await expect(detail.getByText('调用 Bot', { exact: true })).toHaveCSS('background-color', botColor)
+    for (const badge of await detail.getByText('发送消息', { exact: true }).all()) {
+      await expect(badge).toHaveCSS('background-color', messageColor)
+      await expect(badge).toHaveCSS('border-top-style', 'solid')
+    }
     const initialInput = detail.getByLabel('本次要求')
     await expect(initialInput).toBeVisible()
     expect(await initialInput.textContent()).toBe(input)

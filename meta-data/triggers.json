@@ -13,5 +13,22 @@
       "file_inputs": []
     },
     "fallbacks": []
+  },
+  {
+    "id": "hourly-chief-hi",
+    "enabled": true,
+    "condition": {
+      "type": "cron",
+      "expression": "0 * * * *",
+      "time_zone": "UTC"
+    },
+    "action": {
+      "type": "send_message",
+      "target": {
+        "type": "current_chief"
+      },
+      "input": "hi"
+    },
+    "fallbacks": []
   }
 ]

@@ -120,7 +120,9 @@ export function TriggerPanel({ active }: { active: boolean }) {
               <strong id={`${key}-id`}>{trigger.title}</strong>
               <span id={`${key}-summary`} className="trigger-summary">
                 <TriggerStatus status={trigger.status} />
-                {actionLabels(trigger.action, metadata).map(label => <span key={label}>{label}</span>)}
+                <ActionKind action={trigger.action} />
+                {trigger.action?.kind === 'message' ? <span>{trigger.action.destination}</span>
+                  : actionLabels(trigger.action, metadata).map(label => <span key={label}>{label}</span>)}
                 <span className="trigger-condition-summary">{name}{fields.map(([, value]) => ` · ${value}`).join('')}</span>
               </span>
             </button>
@@ -211,6 +213,11 @@ function TriggerStatus({ status }: { status: Trigger['status'] }) {
   return <span className="trigger-status" data-status={status}>{STATUS[status]}</span>
 }
 
+function ActionKind({ action }: { action: TriggerAction | null }) {
+  if (!action) return null
+  return <span className="trigger-action-kind" data-kind={action.kind}>{action.kind === 'bot' ? '调用 Bot' : '发送消息'}</span>
+}
+
 function ActionDetails({ action, metadata }: { action: TriggerAction | null; metadata: TriggerMetadata | null }) {
   const id = useId()
   const [label, target] = actionLabels(action, metadata)
@@ -220,7 +227,7 @@ function ActionDetails({ action, metadata }: { action: TriggerAction | null; met
   const zonePath = action.kind === 'bot' ? metadata?.zones?.find(zone => zone.id === action.zone)?.path : undefined
   const launch = action.kind === 'bot' ? action.launch : undefined
   return <div className="trigger-action">
-    <p><strong>{action.kind === 'bot' ? '调用 Bot' : '发送消息'}</strong>{action.kind === 'bot' && <span>{label}</span>}{target && <span>{target}</span>}
+    <p><ActionKind action={action} />{action.kind === 'bot' && <span>{label}</span>}{target && <span>{target}</span>}
       {action.kind === 'message' && <span>{action.destination}</span>}</p>
     {action.kind === 'bot' && <dl className="trigger-fields">
       <div><dt>{map ? '管理者 zone' : 'Zone'}</dt><dd>{action.zone ?? '未指定'}</dd></div>
