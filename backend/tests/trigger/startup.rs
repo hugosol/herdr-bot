@@ -239,6 +239,10 @@ async fn startup_preserves_named_files_input_and_task_environment() {
     let (source_task, _) = fixture.configure_bots(json!({
         "suite":"startup-omp","model":"gpt-6.1-sol","thinking":"high","skill":"teach"
     })).await;
+    let worker = meta.join("bots/worker.json");
+    let mut bot: Value = serde_json::from_slice(&fs::read(&worker).unwrap()).unwrap();
+    bot["visible"] = json!(false);
+    fs::write(worker, bot.to_string()).unwrap();
     let file = fixture.path().join("task-default").join("brief.txt");
     fs::write(&file, b"independent material bytes\r\n").unwrap();
     let mut configured = rule("boot-material", true, "worker", "selected", FIRST);

@@ -63,7 +63,17 @@ export function BotTargetSelect({ content, disabled, onChange }: Props) {
   const mapBinding = typeof definition?.map_file === 'string' ? definition.map_file : ''
   const scriptBinding = typeof definition?.script === 'string' ? definition.script : ''
 
+  const visibility = definition?.visible
+
   return <div>
+    <label className="scheduler-setting-choice">
+      <input type="checkbox" checked={visibility === undefined || visibility === true}
+        disabled={disabled || definition === null || (visibility !== undefined && typeof visibility !== 'boolean')}
+        aria-describedby="bot-visibility-help"
+        onChange={event => onChange(JSON.stringify({ ...definition, visible: event.target.checked }, null, 2))} />
+      向 chief 开放
+    </label>
+    <p id="bot-visibility-help">关闭后，chief 无法发现或直接委派此 Bot；不影响规划者选用、Map 内部执行、Trigger 或手动调用。</p>
     <label htmlFor="bot-task-binding">Task
       <select id="bot-task-binding" value={binding === null ? '' : `task:${binding}`} disabled={disabled || loading || error !== null || jsonError !== null} onChange={event => changeTarget('task_id', event.target.value.slice('task:'.length))} aria-describedby="bot-task-binding-help">
         <option value="">未绑定</option>

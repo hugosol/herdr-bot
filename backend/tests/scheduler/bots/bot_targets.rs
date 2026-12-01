@@ -156,21 +156,34 @@ async fn invalid_targets_and_manager_configuration_never_start_a_host() {
 #[tokio::test]
 async fn map_target_persists_and_dual_binding_never_replaces_definition() {
     let s = Scenario::new().await;
-    let content = json!({"name":"Nested capability","group":"drafts","when":"","description":"No heading needed","input_rule":"Source note","output_rule":"","map_file":"work.json"});
+    let mut content = json!({"name":"Nested capability","group":"drafts","when":"","description":"No heading needed","input_rule":"Source note","output_rule":"","map_file":"work.json"});
     let addr = s.server.addr();
+    let template = get_over_tcp(addr, "/api/scheduler/bots/new").await;
+    assert_eq!(template.status, 200, "{}", template.body);
+    assert_eq!(serde_json::from_str::<Value>(&template.body).unwrap()["visible"], true);
     let save = |content: Value, revision: Value| async move {
         post_json_over_tcp(addr, "/api/scheduler/bots/save", &json!({"id":"nested","content":content.to_string(),"revision":revision}).to_string()).await
     };
     let read = || post_json_over_tcp(s.server.addr(), "/api/scheduler/bots/edit", r#"{"id":"nested"}"#);
     let saved = save(content.clone(), Value::Null).await;
     assert_eq!(saved.status, 200, "{}", saved.body);
+    assert_eq!(serde_json::from_str::<Value>(&saved.body).unwrap()["visible"], true);
+    content["visible"] = json!(true);
     let edit = read().await;
     assert_eq!(edit.status, 200, "{}", edit.body);
     let edit: Value = serde_json::from_str(&edit.body).unwrap();
     assert_eq!(edit["content"], content);
     let path = s.config.scheduler.bot_directory.join(edit["revision"]["file"].as_str().unwrap());
     let bytes = fs::read(&path).unwrap();
-    assert_eq!(serde_json::from_slice::<Value>(&bytes).unwrap(), json!({"id":"nested","name":"Nested capability","group":"drafts","when":"","description":"No heading needed","input_rule":"Source note","output_rule":"","map_file":"work.json"}));
+    assert_eq!(serde_json::from_slice::<Value>(&bytes).unwrap(), json!({"id":"nested","name":"Nested capability","group":"drafts","visible":true,"when":"","description":"No heading needed","input_rule":"Source note","output_rule":"","map_file":"work.json"}));
+    for value in [json!("false"), Value::Null] {
+        let mut invalid = content.clone();
+        invalid["visible"] = value;
+        let rejected = save(invalid, edit["revision"].clone()).await;
+        assert!(rejected.status >= 400, "{}", rejected.body);
+        assert_eq!(serde_json::from_str::<Value>(&rejected.body).unwrap()["code"], "bot-invalid");
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+    }
     for (key, value) in [("task_id", json!(s.manager_task)), ("plan_guide", json!("old")), ("node_guide", json!("old")), ("extra", json!(true)), ("description", Value::Null), ("input_rule", json!([])), ("output_rule", json!({}))] {
         let mut invalid = content.clone();
         invalid[key] = value;
@@ -193,7 +206,7 @@ async fn map_target_persists_and_dual_binding_never_replaces_definition() {
     let saved = save(draft, edit["revision"].clone()).await;
     assert_eq!(saved.status, 200, "{}", saved.body);
     let draft_bytes = fs::read(&path).unwrap();
-    assert_eq!(serde_json::from_slice::<Value>(&draft_bytes).unwrap(), json!({"id":"nested","name":"Draft","when":"","description":"","input_rule":"","output_rule":""}));
+    assert_eq!(serde_json::from_slice::<Value>(&draft_bytes).unwrap(), json!({"id":"nested","name":"Draft","visible":true,"when":"","description":"","input_rule":"","output_rule":""}));
     assert!(save(content, edit["revision"].clone()).await.status >= 400);
     assert_eq!(fs::read(&path).unwrap(), draft_bytes);
     assert!(s.herdr.calls().is_empty());

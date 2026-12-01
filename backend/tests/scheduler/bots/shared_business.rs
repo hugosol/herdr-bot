@@ -29,6 +29,7 @@ async fn shared_business_batch_save_preserves_target_and_rejects_stale_baseline(
         blank.as_object_mut().unwrap().extend(binding.as_object().unwrap().clone());
         let created = save_bot(&s, id, &blank, &Value::Null).await;
         assert_eq!(created.status, 200, "{}", created.body);
+        blank["visible"] = json!(true);
         let baseline = edit_bot(&s, id).await;
         assert_eq!(baseline["content"], blank);
         assert!(baseline["revision"]["original"].is_string());
@@ -61,6 +62,11 @@ async fn shared_business_batch_save_preserves_target_and_rejects_stale_baseline(
 #[tokio::test]
 async fn shared_business_direct_materials_survive_save_preflight_and_dispatch() {
     let s = Scenario::new().await;
+    let draft = edit_bot(&s, "worker").await;
+    let mut worker = draft["content"].clone();
+    worker["visible"] = json!(false);
+    let saved = save_bot(&s, "worker", &worker, &draft["revision"]).await;
+    assert_eq!(saved.status, 200, "{}", saved.body);
     let zone = s.data.path().join("node-zone");
     for (name, body) in [("baseline.md", "BASELINE-PRIVATE-573\nTarget and authority"), ("text.txt", "TEXT-PRIVATE-914\n唯一正文"), ("handoff.md", "CONFIRMATION-PRIVATE-628\nConfirmed range; no body or route")] {
         fs::write(zone.join(name), body).unwrap();

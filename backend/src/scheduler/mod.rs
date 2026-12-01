@@ -189,6 +189,7 @@ pub(crate) fn delegation_map_definition(
                 let bot = catalog.bots.iter().find(|bot| bot.id == node.bot_id)
                     .ok_or_else(|| edit_error("bot-not-found", "Map 的 Bot 已变化；请重新预览并确认。"))?;
                 let mut value = serde_json::to_value(bot).expect("Bot serialization");
+                value.as_object_mut().expect("Bot object").remove("visible");
                 let mut meanings = BTreeMap::new();
                 for (key, field, source) in [
                     ("when", crate::prompts::Field::BotWhen, &bot.when),

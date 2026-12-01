@@ -242,6 +242,51 @@ impl Fixture {
     async fn preview(&self) -> Value {
         body(self.agent("chief-a", "/api/chief/delegations/preview", self.request()).await, 200)
     }
+    async fn hide_bot(&self, id: &str) {
+        let draft = post(&self.server, "/api/scheduler/bots/edit", json!({"id":id})).await;
+        let mut content = draft["content"].clone();
+        content["visible"] = json!(false);
+        let saved = post(&self.server, "/api/scheduler/bots/save", json!({"id":id,"content":content.to_string(),"revision":draft["revision"]})).await;
+        assert_eq!(saved["visible"], false);
+    }
+}
+
+#[tokio::test]
+async fn chief_discovery_and_delegation_respect_current_bot_visibility() {
+    let f = Fixture::new().await;
+    let addr = f.server.addr();
+    let chief = f.chat("chief-a");
+    let planner = f.admit("planner").await;
+    let chief_route = "/api/agent/scheduler/bots";
+    let full_route = "/api/scheduler/bots";
+    let before = f.herdr.calls().len();
+    let catalog = body(chief.request(addr, "GET", chief_route, None).await, 200);
+    assert_eq!(catalog["bots"][0]["id"], "brief-bot");
+    assert_eq!(catalog["bots"][0]["visible"], true);
+    assert_eq!(body(planner.request(addr, "GET", chief_route, None).await, 409)["code"], "chief-not-current");
+    let preview = f.preview().await;
+    assert_eq!(preview["facts"]["bot"]["visible"], true);
+
+    let spare = json!({"name":"Spare capability","when":"","description":"","input_rule":"","output_rule":"","task_id":f.worker["id"]});
+    post(&f.server, "/api/scheduler/bots/save", json!({"id":"spare-bot","content":spare.to_string(),"revision":null})).await;
+    f.hide_bot("brief-bot").await;
+    let catalog = body(chief.request(addr, "GET", chief_route, None).await, 200);
+    let bots = catalog["bots"].as_array().unwrap();
+    assert_eq!(bots.len(), 1);
+    assert_eq!(bots[0]["id"], "spare-bot");
+    let full = body(get_over_tcp(addr, full_route).await, 200);
+    let bots = full["bots"].as_array().unwrap();
+    assert_eq!(bots.len(), 2);
+    assert!(bots.iter().any(|bot| bot["id"] == "brief-bot" && bot["visible"] == false));
+    assert_eq!(body(planner.request(addr, "GET", full_route, None).await, 200), full);
+
+    let hidden = f.agent("chief-a", "/api/chief/delegations/preview", f.request()).await;
+    assert_eq!(body(hidden, 409)["code"], "delegation-bot-hidden");
+    let commit = f.agent("chief-a", "/api/chief/delegations", json!({"previewId":preview["previewId"]})).await;
+    assert_eq!(body(commit, 409)["code"], "delegation-preview-stale");
+    let id = preview["previewId"].as_str().unwrap();
+    body(get_over_tcp(addr, &format!("/api/chief/delegations/{id}")).await, 404);
+    assert_eq!(f.herdr.calls().len(), before, "a hidden Bot must not launch");
 }
 
 // The preview is the approved S2 public boundary for explicit business facts.

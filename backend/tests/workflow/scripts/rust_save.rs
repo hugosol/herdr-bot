@@ -12,7 +12,7 @@ async fn setup(s: &Scenario) -> Value {
     api(s, "/api/scheduler/bots/save", json!({"id":"rust-save","revision":null,"content":json!({"name":"Rust merge","when":"","description":"","input_rule":"","output_rule":"","script":"save-bot-guides.ts"}).to_string()}), 200).await;
     let tasks = api(s, "/api/tasks", json!({"name":"Only read invoices","taskType":"normal","agent":"pi","chatName":"Invoice {chat.no}","model":"gpt-6.1-sol","thinking":"high","skill":null,"prompt":"只读，不修改。"}), 200).await;
     let task = tasks["tasks"].as_array().unwrap().iter().find(|task| task["name"] == "Only read invoices").unwrap().clone();
-    api(s, "/api/scheduler/bots/save", json!({"id":"invoice-review","revision":null,"content":json!({"name":"Invoice reviewer — immutable","group":"literal-isolated","when":"","description":"","input_rule":"","output_rule":"","task_id":task["id"]}).to_string()}), 200).await;
+    fs::write(s.config.scheduler.bot_directory.join("invoice-review.json"), json!({"id":"invoice-review","name":"Invoice reviewer — immutable","group":"literal-isolated","when":"","description":"","input_rule":"","output_rule":"","task_id":task["id"]}).to_string()).unwrap();
     let edit = edit(s).await;
     let bot: Value = serde_json::from_str(edit["revision"]["original"].as_str().unwrap()).unwrap();
     let locator = json!({"type":"task","task_id":task["id"]});
@@ -198,7 +198,7 @@ async fn rust_save_material_failure_preserves_saved_effect_and_original_baseline
         assert_eq!(failure(&read)["effects"]["readBack"], "succeeded");
         assert!(!failure(&read)["message"].as_str().unwrap().is_empty());
         let after = edit(&s).await;
-        let expected = json!({"id":"invoice-review","name":"Invoice reviewer — immutable","group":"literal-isolated","when":"  WHEN\r\n选择能力。 \n","description":"PLAN\n\n  保留权限\t\n","input_rule":"\tNODE\r\n原样。  ","output_rule":"独立成果\n","task_id":baseline["target"]["task_id"]});
+        let expected = json!({"id":"invoice-review","name":"Invoice reviewer — immutable","group":"literal-isolated","visible":true,"when":"  WHEN\r\n选择能力。 \n","description":"PLAN\n\n  保留权限\t\n","input_rule":"\tNODE\r\n原样。  ","output_rule":"独立成果\n","task_id":baseline["target"]["task_id"]});
         assert_eq!(serde_json::from_str::<Value>(after["revision"]["original"].as_str().unwrap()).unwrap(), expected);
         assert_ne!(after["revision"], baseline["revision"]);
         if case == "saved-blocked" { assert_eq!(report["outputs"], json!([])); fs::remove_file(&blocked).unwrap(); }
@@ -266,7 +266,7 @@ async fn rust_save_write_and_complete_readback_failures_preserve_actual_effects(
         let after = edit(&s).await;
         if case == "write" { assert_eq!(after, before); }
         else {
-            let expected = json!({"id":"invoice-review","name":"Invoice reviewer — immutable","group":"literal-isolated","when":"  WHEN\r\n选择能力。 \n","description":"PLAN\n\n  保留权限\t\n","input_rule":"\tNODE\r\n原样。  ","output_rule":"独立成果\n","task_id":baseline["target"]["task_id"]});
+            let expected = json!({"id":"invoice-review","name":"Invoice reviewer — immutable","group":"literal-isolated","visible":true,"when":"  WHEN\r\n选择能力。 \n","description":"PLAN\n\n  保留权限\t\n","input_rule":"\tNODE\r\n原样。  ","output_rule":"独立成果\n","task_id":baseline["target"]["task_id"]});
             assert_eq!(serde_json::from_str::<Value>(after["revision"]["original"].as_str().unwrap()).unwrap(), expected);
             assert_ne!(after["revision"], before["revision"]);
         }
@@ -295,6 +295,7 @@ async fn rust_save_map_target_keeps_complete_configuration_and_refuses_active_de
         let mut content = before["content"].clone();
         content.as_object_mut().unwrap().remove("task_id");
         content["map_file"] = json!(map_file);
+        content["visible"] = json!(false);
         api(&s, "/api/scheduler/bots/save", json!({"id":"invoice-review","revision":before["revision"],"content":content.to_string()}), 200).await;
         let before = edit(&s).await;
         baseline["bot"] = serde_json::from_str(before["revision"]["original"].as_str().unwrap()).unwrap();
@@ -318,7 +319,7 @@ async fn rust_save_map_target_keeps_complete_configuration_and_refuses_active_de
             assert_eq!(read["reports"][0]["outputs"], json!([]));
         } else {
             assert_eq!(read["reports"][0]["canComplete"], true, "{read}");
-            let expected = json!({"id":"invoice-review","name":"Invoice reviewer — immutable","group":"literal-isolated","when":"  WHEN\r\n选择能力。 \n","description":"PLAN\n\n  保留权限\t\n","input_rule":"","output_rule":"独立成果\n","map_file":"exact.target.json"});
+            let expected = json!({"id":"invoice-review","name":"Invoice reviewer — immutable","group":"literal-isolated","visible":false,"when":"  WHEN\r\n选择能力。 \n","description":"PLAN\n\n  保留权限\t\n","input_rule":"","output_rule":"独立成果\n","map_file":"exact.target.json"});
             let after = edit(&s).await;
             assert_eq!(serde_json::from_str::<Value>(after["revision"]["original"].as_str().unwrap()).unwrap(), expected);
             assert_eq!(output(&read["reports"][0], "saved"), json!({"schema_version":1,"kind":"saved","bot":expected,"revision":after["revision"],"target":baseline["target"]}));
@@ -346,7 +347,7 @@ async fn rust_save_merges_exact_bytes_once_and_delivers_named_complete_saved() {
     assert_eq!(report["canComplete"], true, "{read}");
     assert_eq!(report["source"], json!({"kind":"typescript","script":"save-bot-guides.ts"}));
     let actual = edit(&s).await;
-    let expected = json!({"id":"invoice-review","name":"Invoice reviewer — immutable","group":"literal-isolated","when":"  WHEN\r\n选择能力。 \n","description":"PLAN\n\n  保留权限\t\n","input_rule":"\tNODE\r\n原样。  ","output_rule":"独立成果\n","task_id":baseline["target"]["task_id"]});
+    let expected = json!({"id":"invoice-review","name":"Invoice reviewer — immutable","group":"literal-isolated","visible":true,"when":"  WHEN\r\n选择能力。 \n","description":"PLAN\n\n  保留权限\t\n","input_rule":"\tNODE\r\n原样。  ","output_rule":"独立成果\n","task_id":baseline["target"]["task_id"]});
     let bytes = fs::read(s.config.scheduler.bot_directory.join(actual["revision"]["file"].as_str().unwrap())).unwrap();
     assert_eq!(bytes, actual["revision"]["original"].as_str().unwrap().as_bytes());
     assert_eq!(serde_json::from_slice::<Value>(&bytes).unwrap(), expected);

@@ -51,7 +51,7 @@ test.afterEach(async ({ browser }, info) => {
     }
   }
 })
-const guides = { name: '独占脚本能力', when: '', description: '', input_rule: '', output_rule: '' }
+const guides = { name: '独占脚本能力', visible: true, when: '', description: '', input_rule: '', output_rule: '' }
 
 async function evidence(page: Page, info: TestInfo, name: string, readback: unknown) {
   const http = info.outputPath(`${name}-http.json`), screenshot = info.outputPath(`${name}-page.png`)

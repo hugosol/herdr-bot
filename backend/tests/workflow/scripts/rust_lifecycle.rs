@@ -190,7 +190,7 @@ impl Lifecycle {
         assert_eq!(report["runId"], self.run_id);
         assert_eq!(report["canComplete"], true);
         let edit = self.post("/api/scheduler/bots/edit", json!({"id":"first-result"}), 200).await;
-        let expected = json!({"id":"first-result","name":"first-result","when":"","description":"","input_rule":"","output_rule":"","task_id":self.target["id"]});
+        let expected = json!({"id":"first-result","name":"first-result","visible":true,"when":"","description":"","input_rule":"","output_rule":"","task_id":self.target["id"]});
         assert_eq!(serde_json::from_str::<Value>(edit["revision"]["original"].as_str().unwrap()).unwrap(), expected);
         assert_eq!(report["outputs"].as_array().unwrap().len(), 2);
         for output in report["outputs"].as_array().unwrap() {

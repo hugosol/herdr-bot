@@ -67,6 +67,8 @@ Task、Bot 和 Map 顶层均可包含 `group` 字符串：同类型的同名归�
 
 四个字段均必填字符串，可以各自为空。`when` 写适用性，`description` 写能力职责与边界，Bot 的 `input_rule`／`output_rule` 写规划用的输入／成果摘要，与 Map/node 的结构化规则不同。编写格式见[四字段编写与表达优化](business-materials.md#四字段编写与表达优化)，保存不解析标题。目标可以全省略或为 null（可保存但不可运行的草稿）；非 null 目标互斥。旧字段不再接受，备份须在在线定义读取范围外，不出现在在线列表且不会回退。
 
+Bot 的 `visible` 是布尔值，表示是否向 chief 开放。省略时默认为 `true`，新建 Bot 也默认开放。`false` 时，chief 的候选目录不返回该 Bot，chief 即使知道其 ID 也不能直接委派；预览后关闭开放，提交委派仍会被拒绝。已经接受的执行不撤销。此字段不限制规划者查询和选用、Map 内部执行、Trigger 或用户手动调用；chief 可以委派开放的上层 Map，由该 Map 执行未开放的内部 Bot。普通 Bot 管理目录始终保留这些定义。
+
 ### node.input 的业务职责
 
 `node.input` 是本次节点委托的字符串，可为空。编写或迁移时，按[提示词信息归属与 DRY](prompt-information-ownership.md#按消费者归位)区分本次差异、稳定实现、业务资料和公用规则。下表是对应结构化字段与运行事实，不是需要再写入委托的清单。

@@ -3,7 +3,7 @@ import { join } from "node:path";
 export interface Target { type: "task" | "map"; task_id?: string; map_file?: string }
 export interface Bot {
   id: string; name: string; when: string; description: string; input_rule: string; output_rule: string;
-  group?: string; task_id?: string; map_file?: string; script?: string;
+  visible?: boolean; group?: string; task_id?: string; map_file?: string; script?: string;
 }
 export interface Revision { file: string; original: string }
 export interface Request {
@@ -78,8 +78,12 @@ export function request(input: unknown): Request {
   return value as unknown as Request;
 }
 export function bot(input: unknown): Bot {
-  const value = object(input, ["id", "name", "when", "description", "input_rule", "output_rule"], ["group", "task_id", "map_file", "script"]);
-  Object.values(value).forEach(string);
+  const value = object(input, ["id", "name", "when", "description", "input_rule", "output_rule"], ["visible", "group", "task_id", "map_file", "script"]);
+  for (const key of Object.keys(value)) {
+    if (key === "visible") {
+      if (typeof value[key] !== "boolean") fail("validate", "invalid-format", "visible 必须是布尔值。");
+    } else string(value[key]);
+  }
   return value as unknown as Bot;
 }
 export function rules(context: Context, required: string[]): void {

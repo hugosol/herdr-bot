@@ -7,7 +7,7 @@ import { configureScheduler, startServer, type E2EServer } from '../../support/s
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
 
-const weather = { id: 'weather', name: '目的地天气摘要', when: '出行前需要了解目的地天气时。', description: '整理天气及穿衣建议；不预订行程。', input_rule: JSON.stringify({ inputs: { city: '需要查询的城市名称。', date: '计划出行日期。' }, outputs: { forecast: '温度、降水和穿衣建议的文本摘要。' } }), output_rule: '' }
+const weather = { id: 'weather', name: '目的地天气摘要', visible: true, when: '出行前需要了解目的地天气时。', description: '整理天气及穿衣建议；不预订行程。', input_rule: JSON.stringify({ inputs: { city: '需要查询的城市名称。', date: '计划出行日期。' }, outputs: { forecast: '温度、降水和穿衣建议的文本摘要。' } }), output_rule: '' }
 
 // Approved S1 P2/P3: literal capability fields distinguish a readable preview
 // from an editor, a stale/wrong identity, or node parameters. Both the list and

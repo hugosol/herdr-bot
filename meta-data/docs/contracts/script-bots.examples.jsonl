@@ -1,5 +1,9 @@
 {"id":"target-create","definition":"bot","valid":true,"value":{"id":"create-blank-bot","name":"空白创建","when":"","script":"create-blank-bot.ts","description":"","input_rule":"","output_rule":""}}
 {"id":"target-save","definition":"bot","valid":true,"value":{"id":"save-created-bot-guides","name":"三路保存","when":"","script":"save-bot-guides.ts","description":"","input_rule":"","output_rule":""}}
+{"id":"bot-visible","definition":"bot","valid":true,"value":{"id":"worker","name":"工作","visible":true,"when":"","task_id":"normal-1","description":"","input_rule":"","output_rule":""}}
+{"id":"bot-hidden","definition":"bot","valid":true,"value":{"id":"worker","name":"工作","visible":false,"when":"","task_id":"normal-1","description":"","input_rule":"","output_rule":""}}
+{"id":"bot-visible-string","definition":"bot","valid":false,"value":{"id":"worker","name":"工作","visible":"false","when":"","task_id":"normal-1","description":"","input_rule":"","output_rule":""}}
+{"id":"bot-visible-null","definition":"bot","valid":false,"value":{"id":"worker","name":"工作","visible":null,"when":"","task_id":"normal-1","description":"","input_rule":"","output_rule":""}}
 {"id":"target-unknown","definition":"bot","valid":false,"value":{"id":"bad","name":"未知","when":"","script":"execute_code","description":"","input_rule":"","output_rule":""}}
 {"id":"target-mixed","definition":"bot","valid":false,"value":{"id":"bad","name":"混合","when":"","script":"create-blank-bot.ts","task_id":"normal-1","description":"","input_rule":"","output_rule":""}}
 {"id":"request-task","definition":"request","valid":true,"value":{"schema_version":1,"kind":"request","target":{"type":"task","task_id":"normal-1"},"bot":{"id":"review-bot","name":"审阅","group":"example"},"requirements":"只读审阅","constraints":["不执行目标"],"non_goals":["修复文件"],"resource_limits":[]}}

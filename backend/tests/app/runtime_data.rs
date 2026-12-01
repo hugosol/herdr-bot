@@ -875,7 +875,9 @@ async fn bot_and_map_backup_stays_offline_after_real_startup() {
     fs::write(archive.join("maps/archived.json"), old_map).unwrap();
     let before = native_snapshot(&archive);
     let panel = Panel::start(root, &herdr);
-    assert_eq!(body(get_over_tcp(panel.addr, "/api/scheduler/bots").await), json!({"bots":[live]}));
+    let mut listed = live;
+    listed["visible"] = json!(true);
+    assert_eq!(body(get_over_tcp(panel.addr, "/api/scheduler/bots").await), json!({"bots":[listed]}));
     assert_eq!(body(get_over_tcp(panel.addr, "/api/scheduler/maps").await)["files"], json!(["online.json"]));
     for id in ["worker", "old-only"] {
         let read = post_json_over_tcp(panel.addr, "/api/scheduler/bots/edit", &json!({"id":id}).to_string()).await;

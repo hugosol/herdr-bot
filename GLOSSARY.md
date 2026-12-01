@@ -228,6 +228,10 @@ _Avoid_: 默认 zone, 自动创建 zone, 目录路径, Map 配置覆盖
 面向规划者和调用者的可复用能力接口，以适用性（when）、能力描述（description）、输入摘要（input_rule）及成果摘要（output_rule）帮助发现、选用和组合。可引用 Task、用户维护的 TypeScript 脚本或 Map，三者互斥；未绑定是不可运行的草稿。绑定 chief Task 的 Bot 可由 Trigger 发起 chief Chat，不是普通 Map node 或 chief 委派的工作执行者。四个描述字段可以为空，不决定是否绑定目标；摘要不是 Task 的 task launch config、实际委托、机器校验规则、执行指令或能力已验证的证明。
 _Avoid_: node_template, NodeTemplate, bot_template, 共享节点模板, Task, 通用发起 Chat 动作, Map 内 Bot 副本
 
+**Bot 向 chief 开放**:
+Bot 是否进入 chief 的候选目录并允许 chief 直接委派的约定；不限制规划者选用、Map 内部执行、Trigger 或用户手动调用。上层 Map 的 Bot 向 chief 开放，不要求其内部 Bot 也向 chief 开放。
+_Avoid_: 全局可见性, Bot 启用状态, 通用调用权限
+
 **脚本型 Bot**:
 以预先编写、可由用户维护的可复用脚本为执行目标，直接完成相对固定业务工作的 Bot；执行不创建 Chat，也不临时生成脚本，任务需要时包含真实写入而非仅生成执行方案。
 _Avoid_: Task 类型, 脚本生成器, 节点 Chat

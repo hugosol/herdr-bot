@@ -7,6 +7,7 @@ use super::*;
 async fn map_sender_is_saved_before_input_and_internal_node_keeps_workflow_gates() {
     let (f, _, request) = map_fixture().await;
     let preview = f.agent_ok("chief-a", "/api/chief/delegations/preview", request).await;
+    f.hide_bot("brief-bot").await;
     let release = f.root.path().join("release-map-prompt");
     let mut behavior: Value = serde_json::from_slice(&fs::read(f.herdr.path().join("behavior.json")).unwrap()).unwrap();
     behavior["prompt_gate"] = json!({"wait_for_file":release,"timeout_ms":10000});
@@ -38,6 +39,7 @@ async fn map_sender_is_saved_before_input_and_internal_node_keeps_workflow_gates
     assert_eq!(observed["delegations"][0]["runId"], started["id"]);
     assert_eq!(observed["delegations"][0]["chatId"], manager_chat.chat_id);
     assert_eq!(submitted, 1, "only initial chief input preceded release");
+    f.hide_bot("flow-bot").await;
     let manager = json!({"nodes":["review"]});
     let blocked = f.agent_ok("flow-manager", "/api/workflow/manager/dispatch", manager.clone()).await;
     assert_eq!(blocked["snapshot"]["nodes"]["review"]["status"], "pending");

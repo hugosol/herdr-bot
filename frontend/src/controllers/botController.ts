@@ -2,6 +2,7 @@ export type Bot = {
   group?: string | null
   id: string
   name: string
+  visible: boolean
   when: string
   description: string
   input_rule: string
@@ -14,9 +15,16 @@ export type Bot = {
 export type BotProblem = { code: string; message: string; files: string[]; bot_id?: string }
 export type BotCatalog = { bots: Bot[]; problems?: BotProblem[] }
 
+function isBot(value: unknown): value is Bot {
+  if (typeof value !== 'object' || value === null) return false
+  const bot = value as Record<string, unknown>
+  return typeof bot.visible === 'boolean'
+    && (bot.group == null || (typeof bot.group === 'string' && bot.group.length > 0 && bot.group.trim() === bot.group))
+    && ['id', 'name', 'when', 'description', 'input_rule', 'output_rule'].every(key => typeof bot[key] === 'string')
+}
+
 function isBotCatalog(value: unknown): value is BotCatalog {
-  if (typeof value !== 'object' || value === null || !('bots' in value) || !Array.isArray(value.bots)) return false
-  if (!value.bots.every(bot => bot && (bot.group == null || (typeof bot.group === 'string' && bot.group.length > 0 && bot.group.trim() === bot.group)) && ['id', 'name', 'when', 'description', 'input_rule', 'output_rule'].every(key => typeof bot[key] === 'string'))) return false
+  if (typeof value !== 'object' || value === null || !('bots' in value) || !Array.isArray(value.bots) || !value.bots.every(isBot)) return false
   return !('problems' in value) || (Array.isArray(value.problems) && value.problems.every(problem => problem && typeof problem.code === 'string' && typeof problem.message === 'string' && Array.isArray(problem.files)))
 }
 
@@ -59,10 +67,7 @@ async function writeDefinition(url: string, payload: unknown, valid: (value: unk
 }
 
 export async function saveBot(draft: { id: string; content: string; revision: BotRevision | null }): Promise<Bot> {
-  return await writeDefinition('/api/scheduler/bots/save', draft, value => {
-    if (typeof value !== 'object' || value === null) return false
-    return ['id', 'name', 'when', 'description', 'input_rule', 'output_rule'].every(key => typeof (value as Record<string, unknown>)[key] === 'string')
-  }, 'Bot 保存') as Bot
+  return await writeDefinition('/api/scheduler/bots/save', draft, isBot, 'Bot 保存') as Bot
 }
 
 export async function checkBotDelete(id: string): Promise<{ id: string; revision: BotRevision }> {

@@ -6,7 +6,7 @@ import { startServer, type E2EServer } from '../../support/support'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
-const bot = { id: 'shared', name: '共享审计', when: '', description: '仅核对账目', input_rule: JSON.stringify({ inputs: {}, outputs: {} }), output_rule: '' }
+const bot = { id: 'shared', name: '共享审计', visible: true, when: '', description: '仅核对账目', input_rule: JSON.stringify({ inputs: {}, outputs: {} }), output_rule: '' }
 const node = { title: '审计任务', bot_id: 'shared', input: JSON.stringify({ id: { nested: true } }), zone: 'unregistered-zone', blocked_by: [] }
 const map = (nodes: Record<string, unknown>) => ({ title: '审计计划', description: '不执行工作', nodes })
 async function prepare() {

@@ -199,7 +199,7 @@ async fn migrated_workflow(fault: Option<&str>) {
         ("create-blank-bot", "Create blank Bot", "create-blank-bot.ts"),
         ("save-created-bot-guides", "Save four Bot fields", "save-bot-guides.ts"),
     ] {
-        let content = json!({"name":name,"when":"","description":"","input_rule":"","output_rule":"","script":script});
+        let content = json!({"name":name,"visible":true,"when":"","description":"","input_rule":"","output_rule":"","script":script});
         api(&s, "/api/scheduler/bots/save", json!({"id":id,"content":content.to_string(),"revision":null}), 200).await;
         let read = api(&s, "/api/scheduler/bots/edit", json!({"id":id}), 200).await;
         assert_eq!(read["content"], content);
@@ -245,7 +245,7 @@ async fn migrated_workflow(fault: Option<&str>) {
     assert!(created_handoff["target"].get("configuration").is_none());
     assert_eq!(baseline["request"], request);
     assert_eq!(baseline["target"]["configuration"], target);
-    assert_eq!(baseline["bot"], json!({"id":"migration-result","name":"Literal migrated Bot","when":"","description":"","input_rule":"","output_rule":"","task_id":target["id"]}));
+    assert_eq!(baseline["bot"], json!({"id":"migration-result","name":"Literal migrated Bot","visible":true,"when":"","description":"","input_rule":"","output_rule":"","task_id":target["id"]}));
     assert_eq!(detail(&s, &run["id"]).await["run"]["nodes"]["create_blank"]["status"], "running");
     complete(&s, "create_blank").await;
     let mut reports = vec![created.clone()];
@@ -412,7 +412,7 @@ async fn run_v2_consumers(s: &Scenario, run: &Value, target: &Value, request_pat
         let outputs = if node == "align_requirements" {
             json!([{"id":"bot_requirements","path":requirements_path}])
         } else {
-            let bot = json!({"name":"Independent V2 Bot","when":"Read-only CSV comparison","description":"Arrange independent read-only comparison","input_rule":"Provide two explicitly readable CSV files","output_rule":"","task_id":target["id"]});
+            let bot = json!({"name":"Independent V2 Bot","visible":true,"when":"Read-only CSV comparison","description":"Arrange independent read-only comparison","input_rule":"Provide two explicitly readable CSV files","output_rule":"","task_id":target["id"]});
             api(s, "/api/scheduler/bots/save", json!({"id":"v2-result","content":bot.to_string(),"revision":null}), 200).await;
             let read = api(s, "/api/scheduler/bots/edit", json!({"id":"v2-result"}), 200).await;
             assert_eq!(read["content"], bot);

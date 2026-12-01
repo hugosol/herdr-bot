@@ -1,6 +1,7 @@
 {
   "id": "destination-weather",
   "name": "目的地天气摘要",
+  "visible": true,
   "task_id": null,
   "when": "出行前需要了解目的地天气与随身物品建议时。",
   "description": "## 能力职责\n整理天气与出行建议。\n\n## 能力边界\n不预订行程，不保证实时查询。",

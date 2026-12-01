@@ -230,23 +230,31 @@ async fn resolve(
         }
     }
     let cwd = chats::chat_zone(state, &request.zone_id).await.map_err(Error::Chat)?;
-    let (bot, target) = crate::scheduler::bots::delegation_bot(&state.bot_directory, &request.bot_id).map_err(Error::Directory)?;
-    let (task_id, map_file) = match target {
-        crate::scheduler::bots::DelegationTarget::Task(id) => {
+    let bot = crate::scheduler::bots::resolve_bot(&state.bot_directory, &request.bot_id).map_err(Error::Directory)?;
+    if !bot.visible {
+        return Err(rejected("delegation-bot-hidden", "该 Bot 未向 chief 开放。"));
+    }
+    let (task_id, map_file) = match (bot.task_id.as_deref(), bot.map_file.as_deref()) {
+        (Some(id), None) if !id.trim().is_empty() => {
             if request.manager_task_id.is_some() {
                 return Err(rejected("delegation-manager-unexpected", "Task 型 Bot 不接受 manager Task。"));
             }
             (id, None)
         }
-        crate::scheduler::bots::DelegationTarget::Map(file) => {
-            let manager = request.manager_task_id.as_ref().filter(|id| !id.trim().is_empty())
+        (None, Some(file)) if !file.trim().is_empty() => {
+            let manager = request.manager_task_id.as_deref().filter(|id| !id.trim().is_empty())
                 .ok_or_else(|| rejected("delegation-manager-required", "Map 型 Bot 必须明确指定 manager Task。"))?;
-            (manager.clone(), Some(file))
+            (manager, Some(file))
         }
+        _ => return Err(Error::Directory(crate::scheduler::DirectoryError {
+            code: "bot-target-required",
+            message: "Bot 必须具有明确的 Task 或 Map 目标。".into(),
+        })),
     };
+    let bot = serde_json::to_value(&bot).expect("Bot serialization");
     let task = state
         .tasks
-        .get(&task_id)
+        .get(task_id)
         .await
         .map_err(Error::Task)?;
     if task.task_type != if map_file.is_some() { TaskType::Manager } else { TaskType::Normal } {
@@ -293,7 +301,7 @@ async fn resolve(
             path,
         });
     }
-    let run = if let Some(file) = &map_file {
+    let run = if let Some(file) = map_file {
         let input = crate::runs::preflight::RunPreflightRequest {
             manager_task_id: task.id.clone(), zone: request.zone_id.clone(), user_input: request.input.clone(),
             file_inputs: materials.iter().map(|m| crate::scheduler::maps::ResolvedFile { id: m.id.clone(), path: m.path.clone() }).collect(),
@@ -305,7 +313,7 @@ async fn resolve(
             return Err(rejected("undeclared-output", format!("Map 未声明本次委派所需的公开文件输出 {}。", unknown.id)));
         }
         state.tasks.validate_environment(&task).map_err(Error::Task)?;
-        Some(MapPreview { file: file.clone(), source: checked.map_source, title: checked.naming.manager_title(), options: input })
+        Some(MapPreview { file: file.to_owned(), source: checked.map_source, title: checked.naming.manager_title(), options: input })
     } else { None };
     let name = run.as_ref().map(|prepared| prepared.title.clone())
         .unwrap_or_else(|| chats::render_chat_name(&task.chat_name, &cwd, &task, chat_no));
@@ -313,7 +321,7 @@ async fn resolve(
         return Err(rejected("chat-name-required", "命名规则必须生成有效单行名称。"));
     }
     let mut material_contents = Vec::new();
-    let map = if let Some(file) = &map_file {
+    let map = if let Some(file) = map_file {
         let closure = crate::scheduler::delegation_map_definition(state, file, &request.zone_id).map_err(Error::Definition)?;
         let mut tasks = std::collections::BTreeMap::new();
         let prompts = state.prompts.snapshot().map_err(|error| rejected("prompt-dictionary-invalid", error.to_string()))?;

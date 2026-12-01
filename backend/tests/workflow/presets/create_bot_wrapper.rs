@@ -9,13 +9,14 @@ pub(super) const WRITERS: [(&str, &str); 4] = [
     ("write-bot-output-rule", "Write the Bot output summary"),
 ];
 
-pub(super) async fn save_preset_bot(s: &Scenario, id: &str, bot: Value) {
+pub(super) async fn save_preset_bot(s: &Scenario, id: &str, mut bot: Value) {
     let addr = s.server.addr();
     let request = json!({"id":id,"content":bot.to_string(),"revision":null});
     let saved = post_json_over_tcp(addr, "/api/scheduler/bots/save", &request.to_string()).await;
     assert_eq!(saved.status, 200, "{id}: {}", saved.body);
     let read = post_json_over_tcp(addr, "/api/scheduler/bots/edit", &json!({"id":id}).to_string()).await;
     assert_eq!(read.status, 200, "{id}: {}", read.body);
+    bot.as_object_mut().unwrap().entry("visible").or_insert(json!(true));
     assert_eq!(serde_json::from_str::<Value>(&read.body).unwrap()["content"], bot);
 }
 

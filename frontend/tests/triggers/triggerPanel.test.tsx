@@ -5,7 +5,7 @@ import { TriggerPanel } from '../../src/triggers/TriggerPanel'
 
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status })
 const item = (index: number, definition: unknown, error: string | null = null) => ({ index, definition, error })
-const bot = (id: string, name: string, binding: object) => ({ id, name, when: '', description: '', input_rule: '', output_rule: '', ...binding })
+const bot = (id: string, name: string, binding: object) => ({ id, name, visible: true, when: '', description: '', input_rule: '', output_rule: '', ...binding })
 const task = (id: string, name: string, taskType: 'normal' | 'manager' | 'chief') => ({
   id, name, taskType, chatName: '{task.name}', agent: 'omp', model: 'default', thinking: '', skill: null, prompt: 'TASK FIXED PROMPT',
 })
@@ -16,7 +16,7 @@ const definition = (id: string, action: unknown, extra: object = {}) => ({ id, e
 function mockReads(triggers: () => Response | Promise<Response>, overrides: Record<string, () => Response> = {}, writes: Record<string, (body: unknown) => Response | Promise<Response>> = {}) {
   const routes: Record<string, () => Response | Promise<Response>> = {
     '/api/triggers': triggers,
-    '/api/scheduler/bots': () => json({ bots: [bot('daily', 'Daily Bot', { task_id: 'write' }), bot('other', 'Other Task Bot', { task_id: 'other-task' }), bot('chief', 'Chief Bot', { task_id: 'chief-task' }), bot('plan', 'Plan Bot', { map_file: 'plan.json' }), bot('audit', 'Audit Bot', { script: 'tools/audit.ts' }), bot('lost-task', 'Former Task Bot', { task_id: 'deleted-task' }), bot('lost-map', 'Former Map Bot', { map_file: 'deleted.json' }), bot('unbound', 'Unbound Bot', {}), bot('ambiguous', 'Ambiguous Bot', { task_id: 'write', script: 'tools/audit.ts' })] }),
+    '/api/scheduler/bots': () => json({ bots: [bot('daily', 'Daily Bot', { task_id: 'write', visible: false }), bot('other', 'Other Task Bot', { task_id: 'other-task' }), bot('chief', 'Chief Bot', { task_id: 'chief-task' }), bot('plan', 'Plan Bot', { map_file: 'plan.json' }), bot('audit', 'Audit Bot', { script: 'tools/audit.ts' }), bot('lost-task', 'Former Task Bot', { task_id: 'deleted-task' }), bot('lost-map', 'Former Map Bot', { map_file: 'deleted.json' }), bot('unbound', 'Unbound Bot', {}), bot('ambiguous', 'Ambiguous Bot', { task_id: 'write', script: 'tools/audit.ts' })] }),
     '/api/tasks': () => json({ tasks: [{ ...task('write', 'Write report', 'normal'), defaultZone: 'work' }, { ...task('other-task', 'Other task', 'normal'), prompt: 'OTHER TASK DEFAULT' }, task('chief-task', 'Coordinate work', 'chief'), task('manager', 'Lead review', 'manager')], options: { agents: ['omp'], models: ['default'], thinking: { omp: { default: [] } }, skills: [] } }),
     '/api/scheduler/maps': () => json({ files: ['plan.json'], titles: { 'plan.json': 'Submission flow' } }),
     '/api/scheduler/maps/plan.json': () => json({ title: 'Submission flow', description: '', nodes: {}, map_input_rule: { files: [{ id: 'brief', required: true }] } }),

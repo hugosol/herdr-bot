@@ -82,7 +82,7 @@ async fn rust_create_dispatch_writes_blank_bot_and_delivers_real_baseline_before
     assert_eq!(report["source"], json!({"kind":"typescript","script":"create-blank-bot.ts"}));
     assert_eq!(report["executionId"], execution["id"]);
     let edit = request(&s, "/api/scheduler/bots/edit", json!({"id":"invoice-review"}), 200).await;
-    let expected = json!({"id":"invoice-review","name":"Invoice reviewer","group":"isolated","when":"","description":"","input_rule":"","output_rule":"","task_id":target["id"]});
+    let expected = json!({"id":"invoice-review","name":"Invoice reviewer","group":"isolated","visible":true,"when":"","description":"","input_rule":"","output_rule":"","task_id":target["id"]});
     let persisted = fs::read(s.config.scheduler.bot_directory.join(edit["revision"]["file"].as_str().unwrap())).unwrap();
     assert_eq!(persisted, edit["revision"]["original"].as_str().unwrap().as_bytes());
     let actual: Value = serde_json::from_slice(&persisted).unwrap();
@@ -181,7 +181,7 @@ async fn rust_create_saved_report_survives_immediate_and_delayed_notification_re
             assert_eq!(fs::read(output["path"].as_str().unwrap()).unwrap(), *original);
         }
         let edit = request(&s, "/api/scheduler/bots/edit", json!({"id":"invoice-review"}), 200).await;
-        let expected = json!({"id":"invoice-review","name":"Invoice reviewer","group":"isolated","when":"","description":"","input_rule":"","output_rule":"","task_id":target["id"]});
+        let expected = json!({"id":"invoice-review","name":"Invoice reviewer","group":"isolated","visible":true,"when":"","description":"","input_rule":"","output_rule":"","task_id":target["id"]});
         assert_eq!(serde_json::from_str::<Value>(edit["revision"]["original"].as_str().unwrap()).unwrap(), expected);
         let baseline: Value = serde_json::from_slice(&bytes[0]).unwrap();
         assert_eq!(baseline, json!({"schema_version":1,"kind":"baseline","bot":expected,"revision":edit["revision"],"target":{"type":"task","task_id":target["id"],"configuration":target},"request":input}));
@@ -298,7 +298,7 @@ async fn rust_create_returns_while_business_target_read_is_held_and_freezes_name
     let baseline: Value = serde_json::from_slice(&fs::read(output.as_str().unwrap()).unwrap()).unwrap();
     assert_eq!(baseline["target"]["configuration"], target);
     assert_eq!(fs::read(&path).unwrap(), original);
-    assert_eq!(baseline["bot"], json!({"id":format!("bot-{}", target["id"].as_str().unwrap()),"name":"Only read invoices","when":"","description":"","input_rule":"","output_rule":"","task_id":target["id"]}));
+    assert_eq!(baseline["bot"], json!({"id":format!("bot-{}", target["id"].as_str().unwrap()),"name":"Only read invoices","visible":true,"when":"","description":"","input_rule":"","output_rule":"","task_id":target["id"]}));
     let list = get_over_tcp(s.server.addr(), "/api/workflow/runs").await;
     assert_eq!(serde_json::from_str::<Value>(&list.body).unwrap()["runs"].as_array().unwrap().len(), 1, "target must not execute");
 }
@@ -335,7 +335,7 @@ async fn rust_create_map_target_preserves_complete_definition_and_named_run_sour
     let full_target = get_over_tcp(s.server.addr(), "/api/scheduler/maps/exact.target.json").await;
     assert_eq!(full_target.status, 200, "{}", full_target.body);
     assert_eq!(baseline["target"]["configuration"], serde_json::from_str::<Value>(&full_target.body).unwrap());
-    assert_eq!(baseline["bot"], json!({"id":"bot-map-exact.target","name":"Exact target","when":"","description":"","input_rule":"","output_rule":"","map_file":"exact.target.json"}));
+    assert_eq!(baseline["bot"], json!({"id":"bot-map-exact.target","name":"Exact target","visible":true,"when":"","description":"","input_rule":"","output_rule":"","map_file":"exact.target.json"}));
     let edit = request(&s, "/api/scheduler/bots/edit", json!({"id":"bot-map-exact.target"}), 200).await;
     assert_eq!(baseline["revision"], edit["revision"]);
     assert_eq!(fs::read(target_path).unwrap(), original);
@@ -493,7 +493,7 @@ async fn rust_create_write_readback_and_material_failures_report_actual_effects(
         if case == "write" { assert_ne!(response.status, 200); } else {
             assert_eq!(response.status, 200, "{}", response.body);
             let edit: Value = serde_json::from_str(&response.body).unwrap();
-            assert_eq!(edit["content"], json!({"name":"Invoice reviewer","group":"isolated","when":"","description":"","input_rule":"","output_rule":"","task_id":target["id"]}));
+            assert_eq!(edit["content"], json!({"name":"Invoice reviewer","group":"isolated","visible":true,"when":"","description":"","input_rule":"","output_rule":"","task_id":target["id"]}));
             assert!(!edit["revision"]["original"].as_str().unwrap().is_empty());
         }
         s.agent_body(&format!("fault-{case}"), "/api/workflow/manager/complete", json!({"nodeId":"create","reason":"Partial effects do not grant completion"}), 409).await;

@@ -163,6 +163,7 @@
       "type": "object", "additionalProperties": false,
       "required": ["id", "name", "when", "description", "input_rule", "output_rule"],
       "properties": {
+        "visible": {"type": "boolean", "default": true},
         "id": {"$ref": "#/$defs/nonempty"}, "name": {"type": "string"},
         "group": {"type": ["string", "null"], "pattern": "^\\S(?:[\\s\\S]*\\S)?$"},
         "when": {"type": "string"}, "description": {"type": "string"}, "input_rule": {"type": "string"}, "output_rule": {"type": "string"},

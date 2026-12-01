@@ -14,7 +14,7 @@ export default async function script(context: Context) {
     const identity = specification.bot ?? {};
     const id = identity.id ?? target.default_id;
     const expected: Bot = {
-      id, name: identity.name ?? target.name,
+      id, name: identity.name ?? target.name, visible: true,
       ...(identity.group === undefined ? {} : { group: identity.group }),
       when: "", description: "", input_rule: "", output_rule: "",
       ...(specification.target.type === "task" ? { task_id: specification.target.task_id } : { map_file: specification.target.map_file }),
