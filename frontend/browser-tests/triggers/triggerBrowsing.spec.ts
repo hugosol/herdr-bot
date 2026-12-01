@@ -49,11 +49,6 @@ test('browses configured Trigger definitions without changing files or executing
     const messageBadge = panel.getByRole('button', { name: 'invalid-reminder', exact: true }).getByText('发送消息', { exact: true })
     await expect(botBadge).toBeVisible()
     await expect(messageBadge).toBeVisible()
-    await expect(botBadge).toHaveCSS('border-top-style', 'solid')
-    await expect(messageBadge).toHaveCSS('border-top-style', 'solid')
-    const botColor = await botBadge.evaluate(element => getComputedStyle(element).backgroundColor)
-    const messageColor = await messageBadge.evaluate(element => getComputedStyle(element).backgroundColor)
-    expect(botColor).not.toBe(messageColor)
     await expect(panel.getByRole('button', { name: 'invalid-reminder', exact: true })).toContainText('无效')
     await page.screenshot({ path: testInfo.outputPath('trigger-desktop-list.png'), fullPage: true, animations: 'disabled' })
 
@@ -61,11 +56,6 @@ test('browses configured Trigger definitions without changing files or executing
     const detail = panel.getByRole('region', { name: 'review-reminder', exact: true })
     await expect(detail.getByRole('heading', { name: 'review-reminder' })).toBeFocused()
     await expect(detail.getByRole('region', { name: '触发条件' })).toContainText('Asia/Shanghai')
-    await expect(detail.getByText('调用 Bot', { exact: true })).toHaveCSS('background-color', botColor)
-    for (const badge of await detail.getByText('发送消息', { exact: true }).all()) {
-      await expect(badge).toHaveCSS('background-color', messageColor)
-      await expect(badge).toHaveCSS('border-top-style', 'solid')
-    }
     const initialInput = detail.getByLabel('本次要求')
     await expect(initialInput).toBeVisible()
     expect(await initialInput.textContent()).toBe(input)
@@ -213,7 +203,8 @@ test('edits and reloads Trigger rules without dispatching them', async ({ page, 
     const message = panel.getByRole('region', { name: 'read-message', exact: true })
     await message.getByRole('button', { name: '编辑规则' }).click()
     await expect(message.getByText('发送消息', { exact: true })).toBeVisible()
-    await expect(message.getByLabel('消息正文')).toHaveText('message is read only')
+    await expect(message.getByLabel('消息正文')).toHaveValue('message is read only')
+    await message.getByLabel('消息正文').fill('discard this message')
     await expect(message.getByRole('button', { name: '编辑发起配置' })).toHaveCount(0)
     await message.getByLabel('启用规则').check()
     await message.getByRole('button', { name: '取消编辑' }).click()
@@ -229,6 +220,19 @@ test('edits and reloads Trigger rules without dispatching them', async ({ page, 
     await reload.click()
     await expect(panel.getByText('规则已重新加载。')).toBeVisible()
     await expect(message.getByLabel('消息正文')).toHaveText('reloaded text')
+    const body = '  修改正文\n\n保留空行与空格  '
+    for (const width of [1440, 768, 390]) {
+      await page.setViewportSize({ width, height: 900 })
+      await message.getByRole('button', { name: '编辑规则' }).click()
+      await message.getByRole('textbox', { name: '消息正文' }).fill(body)
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width)
+      await page.screenshot({ path: testInfo.outputPath('trigger-message-edit-' + width + '.png'), fullPage: true, animations: 'disabled' })
+      await message.getByRole('button', { name: '保存规则' }).click()
+      await expect(panel.getByText('规则已保存并生效。')).toBeVisible()
+      expect(await message.getByLabel('消息正文').textContent()).toBe(body)
+      const persisted = JSON.parse(fs.readFileSync(triggerFile, 'utf8'))
+      expect(persisted[1]).toEqual({ ...rules[1], action: { ...rules[1].action, input: body } })
+    }
     expect(server.herdrCalls()).toEqual([])
   } finally {
     await server.cleanup()

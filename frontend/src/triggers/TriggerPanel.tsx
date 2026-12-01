@@ -11,7 +11,7 @@ type LoadState =
   | { kind: 'loading' }
   | { kind: 'error'; message: string }
   | { kind: 'ready'; revision: string; triggers: Trigger[] }
-type Draft = { revision: string; trigger: Trigger; definition: Record<string, unknown>; enabled: boolean; condition: TriggerCondition; action?: CallBot }
+type Draft = { revision: string; trigger: Trigger; definition: Record<string, unknown>; enabled: boolean; condition: TriggerCondition; action?: CallBot; messageInput?: string }
 
 function ready({ revision, items }: TriggerDocument): LoadState {
   return { kind: 'ready', revision, triggers: items.map(readTrigger) }
@@ -74,6 +74,7 @@ export function TriggerPanel({ active }: { active: boolean }) {
         document = await saveTrigger({ revision: draft.revision, index: selected.index, definition: {
           ...draft.definition, enabled: draft.enabled, condition: draft.condition,
           ...(draft.action && { action: draft.action }),
+          ...(draft.messageInput !== undefined && { action: { ...draft.definition.action as Record<string, unknown>, input: draft.messageInput } }),
         } })
         setDraft(null)
       } else {
@@ -100,7 +101,7 @@ export function TriggerPanel({ active }: { active: boolean }) {
         {busy === 'reload' ? '正在加载规则……' : '重新加载规则'}
       </button>
     </div>
-    <p className="scope-note">可编辑已有规则。直接修改配置文件后，选择「重新加载规则」使更改生效。</p>
+    {!selected && <p className="scope-note">可编辑已有规则。直接修改配置文件后，选择「重新加载规则」使更改生效。</p>}
     {feedback && <p className={feedback.kind === 'error' ? 'zone-error' : 'trigger-notice'} role={feedback.kind === 'error' ? 'alert' : 'status'}>{feedback.text}</p>}
     {state.kind === 'loading' && <p className="trigger-notice" role="status">正在读取 Trigger 配置……</p>}
     {state.kind === 'error' && <p className="zone-error" role="alert">{state.message}</p>}
@@ -135,7 +136,7 @@ export function TriggerPanel({ active }: { active: boolean }) {
       <div className="trigger-detail-heading">
         <h2 id={`${id}-detail`} tabIndex={-1} ref={heading}>{selected.title}</h2>
         <TriggerStatus status={selected.status} />
-        {draft && <span>未保存</span>}
+        {draft && <span className="trigger-draft-status">未保存</span>}
         {!draft && selected.definition && selected.condition && state.kind === 'ready' && <button type="button" className="trigger-back" disabled={busy !== null} onClick={() => {
           if (!selected.definition || !selected.condition) return
           setFeedback(null)
@@ -143,7 +144,8 @@ export function TriggerPanel({ active }: { active: boolean }) {
         }}>编辑规则</button>}
       </div>
       {selected.invalid && <p className="zone-error" role="alert">配置无效：{selected.invalid.message}</p>}
-      <section className="trigger-section" aria-labelledby={`${id}-condition`}>
+      <div className="trigger-detail-grid">
+      <section className="trigger-section trigger-condition-section" aria-labelledby={`${id}-condition`}>
         <h3 id={`${id}-condition`}>触发条件</h3>
         {draft ? <fieldset className="trigger-condition-editor" disabled={busy !== null}>
           <label><input type="checkbox" checked={draft.enabled} onChange={event => setDraft({ ...draft, enabled: event.target.checked })} /> 启用规则</label>
@@ -155,15 +157,17 @@ export function TriggerPanel({ active }: { active: boolean }) {
           </dl>}
         </>}
       </section>
-      <section className="trigger-section" aria-labelledby={`${id}-primary`}>
+      <section className="trigger-section trigger-primary-section" aria-labelledby={`${id}-primary`}>
         <h3 id={`${id}-primary`}>主动作</h3>
-        <ActionDetails action={currentAction ?? null} metadata={metadata} />
+        <ActionDetails action={currentAction ?? null} metadata={metadata}
+          messageEditor={draft && currentAction?.kind === 'message' ? { value: draft.messageInput ?? currentAction.input ?? '', disabled: busy !== null, onChange: messageInput => setDraft({ ...draft, messageInput }) } : undefined} />
         {draft && currentAction?.kind === 'bot' && <div className="trigger-actions">
           <button type="button" className="trigger-back" disabled={!metadata || busy !== null} onClick={() => setLaunchOpen(true)}>编辑发起配置</button>
           {!metadata && <p role="status">正在读取 Bot 与发起选项……</p>}
         </div>}
       </section>
-      <section className="trigger-section" aria-labelledby={`${id}-fallbacks`}>
+      </div>
+      <section className="trigger-section trigger-fallback-section" aria-labelledby={`${id}-fallbacks`}>
         <h3 id={`${id}-fallbacks`}>有序降级</h3>
         {selected.fallbacks.length === 0 ? <p>未配置降级动作。</p> : <ol className="trigger-fallbacks" aria-labelledby={`${id}-fallbacks`}>
           {selected.fallbacks.map(({ on, action }, index) => <li key={index}>
@@ -176,7 +180,8 @@ export function TriggerPanel({ active }: { active: boolean }) {
         <h3 id={`${id}-raw`}>原始定义</h3>
         <pre aria-labelledby={`${id}-raw`}>{JSON.stringify(selected.invalid.raw, null, 2)}</pre>
       </section>}
-      {draft && <div className="trigger-actions">
+      {draft && <div className="trigger-actions trigger-save-actions">
+        <p>保存后生效，不会立即执行动作。</p>
         <button type="button" className="trigger-back" disabled={busy !== null} onClick={cancelEdit}>取消编辑</button>
         <button type="button" className="zone-register" disabled={busy !== null} onClick={() => void updateDocument('save')}>
           {busy === 'save' ? '正在保存……' : '保存规则'}
@@ -219,7 +224,7 @@ function ActionKind({ action }: { action: TriggerAction | null }) {
   return <span className="trigger-action-kind" data-kind={action.kind}>{action.kind === 'bot' ? '调用 Bot' : '发送消息'}</span>
 }
 
-function ActionDetails({ action, metadata }: { action: TriggerAction | null; metadata: TriggerMetadata | null }) {
+function ActionDetails({ action, metadata, messageEditor }: { action: TriggerAction | null; metadata: TriggerMetadata | null; messageEditor?: { value: string; disabled: boolean; onChange: (value: string) => void } }) {
   const id = useId()
   const [label, target] = actionLabels(action, metadata)
   if (!action) return <p>{label}</p>
@@ -252,6 +257,8 @@ function ActionDetails({ action, metadata }: { action: TriggerAction | null; met
     </dl>}
     {launch && <><p id={`${id}-prompt`}>Task prompt</p><pre aria-labelledby={`${id}-prompt`}>{launch.prompt}</pre></>}
     <p id={`${id}-input`}>{action.kind === 'bot' ? map ? '本次要求' : '初始输入' : '消息正文'}</p>
-    {action.input === undefined ? <p>未指定</p> : <pre aria-labelledby={`${id}-input`}>{action.input}</pre>}
+    {messageEditor ? <textarea className="trigger-message-input" aria-labelledby={`${id}-input`} rows={8} value={messageEditor.value}
+      disabled={messageEditor.disabled} onChange={event => messageEditor.onChange(event.target.value)} />
+      : action.input === undefined ? <p>未指定</p> : <pre className="trigger-input-text" aria-labelledby={`${id}-input`}>{action.input}</pre>}
   </div>
 }

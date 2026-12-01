@@ -164,7 +164,7 @@ async fn live_edit_rejects_stale_invalid_and_read_only_saves_without_writing() {
     let mut renamed = original.clone();
     renamed["id"] = json!("not-an-edit");
     let mut changed_message = original.clone();
-    changed_message["action"]["input"] = json!("not-editable");
+    changed_message["action"]["target"] = json!({"type":"chat","chat_id":"another-chat"});
     let mut changed_category = original.clone();
     changed_category["action"] = bot_action("worker", "not-editable");
     let mut changed_fallbacks = original.clone();
@@ -202,6 +202,29 @@ async fn live_edit_rejects_stale_invalid_and_read_only_saves_without_writing() {
     let response = save(saved["revision"].clone(), original).await;
     assert_eq!(response.status, 409, "{}", response.body);
     assert_eq!(fs::read(&path).unwrap(), b"malformed external edit");
+}
+
+#[tokio::test]
+async fn live_edit_message_body_preserves_target_and_does_not_dispatch() {
+    for target in [json!({"type":"current_chief"}), json!({"type":"chat","chat_id":"fixed-chat"})] {
+        let fixture = Fixture::new();
+        fixture.configure_bots(json!({})).await;
+        let mut rule = definition("message-edit", false, json!({"type":"startup"}),
+            json!({"type":"send_message","target":target,"input":"Original"}));
+        fixture.definitions(json!([rule]));
+        let backend = fixture.start().await;
+        let path = fixture.path().join("meta-data/triggers.json");
+        let mut document = ok(get_over_tcp(backend.addr, API).await);
+        for input in ["  中文正文\r\n\t保留空白  ", ""] {
+            rule["action"]["input"] = json!(input);
+            let body = json!({"revision":document["revision"],"index":0,"definition":rule}).to_string();
+            document = ok(request_json_over_tcp(backend.addr, "POST", "/api/triggers/save", Some(&body)).await);
+            assert_eq!(document["items"][0]["definition"], rule);
+            assert_eq!(serde_json::from_slice::<Value>(&fs::read(&path).unwrap()).unwrap(), json!([rule]));
+            assert_eq!(ok(get_over_tcp(backend.addr, API).await)["items"][0]["definition"], rule);
+        }
+        assert!(fixture.host.calls().is_empty());
+    }
 }
 
 #[tokio::test]

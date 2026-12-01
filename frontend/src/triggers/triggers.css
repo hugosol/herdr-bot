@@ -50,8 +50,7 @@
   cursor: pointer;
 }
 
-/* A capped sheet keeps short rules readable: 960px = 24px + 912px + 24px.
-   Only the list expands; the existing detail and editor keep their own layout. */
+/* The list and detail share a capped canvas; other pages keep their own width. */
 .panel:has(#panel-trigger:not([hidden]) .trigger-list:not([hidden])) { width: min(100%, 60rem); }
 
 .triggers > .scope-note { margin-block: 0.75rem 1.5rem; line-height: 1.6; }
@@ -248,6 +247,56 @@
 }
 
 .trigger-condition-editor .zone-form__input { width: min(100%, 26rem); }
+
+/* Detail sheet: 960px = outer 48 + inner 48 + columns 280/560 + gap 24.
+   Below 900px the columns stack; the global navigation and list stay unchanged. */
+.panel:has(#panel-trigger:not([hidden]) .trigger-detail) { width: min(100%, 60rem); }
+.triggers:has(.trigger-detail) .nier-page-title { font-size: 24px; letter-spacing: 0; text-shadow: none; }
+.triggers:has(.trigger-detail) .trigger-toolbar { margin-bottom: 16px; }
+.trigger-detail { padding: 24px; gap: 24px; background: var(--nier-raised); }
+.trigger-detail-heading { align-items: center; gap: 12px; }
+.trigger-detail-heading h2 { flex: 1 1 16rem; min-width: 0; font-size: 24px; line-height: 1.35; font-weight: 600; }
+.trigger-detail-heading .trigger-back { margin-left: auto; }
+.trigger-detail .trigger-status { border: 0; padding: 0; font-size: 14px; }
+.trigger-draft-status { font-size: 14px; color: var(--nier-warning); }
+.trigger-detail-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; align-items: start; }
+.trigger-detail .trigger-section { padding: 0; border: 0; background: none; gap: 16px; align-content: start; }
+.trigger-detail h3 { font-size: 16px; line-height: 1.5; font-weight: 600; }
+.trigger-detail h4 { font-size: 14px; line-height: 1.5; }
+.trigger-detail .trigger-action { gap: 12px; }
+.trigger-detail .trigger-action-kind { padding: 0; border: 0; background: none; color: var(--nier-ink); }
+.trigger-detail .trigger-fields { gap: 12px 24px; font-size: 14px; line-height: 1.6; }
+.trigger-condition-section .trigger-fields { display: grid; }
+.trigger-detail .trigger-fields dd { font-variant-numeric: tabular-nums; }
+.trigger-detail .trigger-condition-editor { gap: 16px; }
+.trigger-detail .trigger-condition-editor .zone-form__input { box-sizing: border-box; width: 100%; min-width: 0; min-height: 44px; }
+.trigger-detail .trigger-input-text,
+.trigger-message-input {
+  box-sizing: border-box; width: 100%; min-width: 0; margin: 0; padding: 16px;
+  border: 0; background: var(--nier-surface); color: var(--nier-ink);
+  font: inherit; font-size: 16px; line-height: 1.65; white-space: break-spaces; overflow-wrap: anywhere;
+}
+.trigger-message-input { min-height: 200px; border: 1px solid var(--nier-border); resize: vertical; }
+.trigger-message-input:focus-visible { outline: 2px solid var(--nier-info); outline-offset: 2px; }
+.trigger-message-input:disabled { cursor: wait; }
+.trigger-detail .trigger-fallback-section { border-top: 1px solid var(--nier-control); padding-top: 24px; }
+.trigger-detail .trigger-fallbacks { display: grid; gap: 24px; }
+.trigger-detail .trigger-fallbacks > li + li { margin-top: 0; }
+.trigger-save-actions { border-top: 1px solid var(--nier-control); padding-top: 16px; justify-content: flex-end; }
+.trigger-save-actions p { margin-right: auto; color: var(--nier-muted); font-size: 14px; }
+.trigger-save-actions .zone-register { width: auto; min-height: 44px; margin: 0; padding: 8px 16px; border: 1px solid var(--nier-ink); background: var(--nier-ink); color: var(--nier-raised); font: inherit; font-weight: 600; cursor: pointer; }
+.trigger-save-actions .zone-register:hover:not(:disabled) { background: var(--nier-muted); }
+.trigger-save-actions .zone-register:focus-visible { outline: 2px solid var(--nier-info); outline-offset: 2px; }
+.triggers:has(.trigger-detail) .trigger-back:disabled { opacity: 1; color: var(--nier-muted); }
+@media (min-width: 900px) {
+  .trigger-detail-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); }
+}
+@media (max-width: 600px) {
+  .trigger-detail { padding: 16px; }
+  .trigger-detail-heading h2 { flex-basis: 100%; font-size: 20px; }
+  .trigger-save-actions p { flex-basis: 100%; }
+  .trigger-save-actions > button { flex: 1; }
+}
 
 .trigger-launch-dialog {
   position: fixed;

@@ -264,7 +264,7 @@ describe('Trigger panel', () => {
     }) })
   })
 
-  it('never edits send-message or fallback details, and changes the displayed document only after reload succeeds', async () => {
+  it('keeps fallback details read-only and changes the displayed document only after reload succeeds', async () => {
     const message = { type: 'send_message', target: { type: 'current_chief' }, input: 'Original note' }
     const rule = definition('message', message, { fallbacks: [{ on: { domain: 'chat', error: 'ChiefAbsent' }, action: call('daily') }] })
     let attempt = 0
@@ -277,7 +277,7 @@ describe('Trigger panel', () => {
     await user.click(screen.getByRole('button', { name: '编辑规则' }))
     expect(screen.getByRole('checkbox', { name: '启用规则' })).toBeChecked()
     expect(screen.queryByRole('button', { name: '编辑发起配置' })).not.toBeInTheDocument()
-    expect(screen.getByLabelText('消息正文').tagName).toBe('PRE')
+    expect(screen.getByRole('textbox', { name: '消息正文' })).toHaveValue('Original note')
     await user.click(screen.getByRole('button', { name: '取消编辑' }))
     await user.click(screen.getByRole('button', { name: '重新加载规则' }))
     expect(await screen.findByText('加载失败')).toBeVisible()
@@ -285,6 +285,47 @@ describe('Trigger panel', () => {
     await user.click(screen.getByRole('button', { name: '重新加载规则' }))
     expect(await screen.findByText('规则已重新加载。')).toBeVisible()
     expect(screen.getByLabelText('消息正文')).toHaveTextContent('New note')
+  })
+
+  it.each([{ type: 'current_chief' }, { type: 'chat', chat_id: 'chat-123' }])('saves message text without changing its target %j or fallbacks', async target => {
+    const original = '  Original\r\n\tnote  '
+    const rule = definition('message-edit', { type: 'send_message', target, input: original }, {
+      fallbacks: [{ on: { domain: 'chat', error: 'ChiefAbsent' }, action: call('daily') }],
+    })
+    const saves: { definition: typeof rule }[] = []
+    mockReads(() => json({ revision: 'original', items: [item(0, rule)] }), {}, {
+      '/api/triggers/save': body => {
+        saves.push(body as { definition: typeof rule })
+        if (saves.length === 1) return json({ code: 'conflict', message: '配置已变更' }, 409)
+        return json({ revision: 'saved', items: [item(0, saves.at(-1)!.definition)] })
+      },
+    })
+    const user = userEvent.setup()
+    render(<TriggerPanel active />)
+    await user.click(await screen.findByRole('button', { name: 'message-edit' }))
+    await user.click(screen.getByRole('button', { name: '编辑规则' }))
+    await user.clear(screen.getByRole('textbox', { name: '消息正文' }))
+    await user.type(screen.getByRole('textbox', { name: '消息正文' }), 'discard')
+    await user.click(screen.getByRole('button', { name: '取消编辑' }))
+    expect(saves).toEqual([])
+    expect(screen.getByLabelText('消息正文').textContent).toBe(original)
+    await user.click(screen.getByRole('button', { name: '编辑规则' }))
+    await user.click(screen.getByRole('button', { name: '保存规则' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('配置已变更')
+    expect(saves[0].definition).toEqual(rule)
+    const updated = '  修改后的正文\n\n保留空行与尾部空格  '
+    await user.clear(screen.getByRole('textbox', { name: '消息正文' }))
+    await user.type(screen.getByRole('textbox', { name: '消息正文' }), updated)
+    await user.click(screen.getByRole('button', { name: '保存规则' }))
+    await screen.findByText('规则已保存并生效。')
+    expect(saves[1].definition).toEqual({ ...rule, action: { type: 'send_message', target, input: updated } })
+    expect(screen.getByLabelText('消息正文').textContent).toBe(updated)
+    await user.click(screen.getByRole('button', { name: '编辑规则' }))
+    expect(screen.getByRole('textbox', { name: '消息正文' })).toHaveValue(updated)
+    await user.clear(screen.getByRole('textbox', { name: '消息正文' }))
+    await user.click(screen.getByRole('button', { name: '保存规则' }))
+    await screen.findByText('规则已保存并生效。')
+    expect(saves[2].definition).toEqual({ ...rule, action: { type: 'send_message', target, input: '' } })
   })
 
   it('distinguishes loading from an empty configuration file', async () => {
