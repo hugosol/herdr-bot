@@ -185,62 +185,137 @@ impl Definition<'_> {
     }
 }
 
-fn load(path: &Path) -> BTreeMap<String, Option<Rule>> {
-    let bytes = match FileStore::default().read(path) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == ErrorKind::NotFound => return BTreeMap::new(),
-        Err(error) => {
-            eprintln!("[trigger] definitions-read-failed: {error}");
-            return BTreeMap::new();
-        }
-    };
-    let raw: Vec<&RawValue> = match serde_json::from_slice(&bytes) {
-        Ok(raw) => raw,
-        Err(error) => {
-            eprintln!("[trigger] definitions-invalid line={} column={}", error.line(), error.column());
-            return BTreeMap::new();
-        }
-    };
-    #[derive(Deserialize)]
-    struct Identity { id: String }
+enum DefinitionError {
+    Invalid(serde_json::Error),
+    Rejected(&'static str),
+}
 
-    let mut rules = BTreeMap::new();
-    for (index, raw) in raw.into_iter().enumerate() {
-        let (id, action) = match serde_json::from_str::<Definition>(raw.get()) {
-            Ok(rule) if valid_id(&rule.id) => {
-                let (id, rule) = rule.initialize();
-                let rule = rule.unwrap_or_else(|code| {
-                    eprintln!("[trigger] rule={id} definition-rejected code={code}");
-                    None
-                });
-                (id, rule)
+struct IdentifiedDefinition {
+    id: String,
+    rule: Result<Option<Rule>, DefinitionError>,
+}
+
+impl IdentifiedDefinition {
+    fn parse(raw: &RawValue) -> Option<Self> {
+        #[derive(Deserialize)]
+        struct Identity { id: String }
+
+        match serde_json::from_str::<Definition>(raw.get()) {
+            Ok(definition) if valid_id(&definition.id) => {
+                let (id, rule) = definition.initialize();
+                Some(Self { id, rule: rule.map_err(DefinitionError::Rejected) })
             }
+            Ok(_) => None,
             Err(error) => {
-                let Ok(Identity { id }) = serde_json::from_str(raw.get()) else {
-                    eprintln!("[trigger] definition={} identity-invalid", index + 1);
-                    continue;
-                };
-                if !valid_id(&id) {
-                    eprintln!("[trigger] definition={} identity-invalid", index + 1);
-                    continue;
-                }
-                eprintln!("[trigger] rule={id} definition-invalid line={} column={}", error.line(), error.column());
-                (id, None)
+                let Identity { id } = serde_json::from_str(raw.get()).ok()?;
+                valid_id(&id).then_some(Self { id, rule: Err(DefinitionError::Invalid(error)) })
             }
-            Ok(_) => {
-                eprintln!("[trigger] definition={} identity-invalid", index + 1);
-                continue;
-            }
-        };
-        match rules.entry(id) {
-            Entry::Occupied(mut duplicate) => {
-                eprintln!("[trigger] rule={} duplicate-identity", duplicate.key());
-                duplicate.insert(None);
-            }
-            Entry::Vacant(entry) => { entry.insert(action); }
         }
     }
-    rules
+}
+
+pub(crate) enum DefinitionFileError {
+    Read(std::io::Error),
+    Invalid(serde_json::Error),
+}
+
+pub(crate) fn definitions_path(config_directory: &Path) -> std::path::PathBuf {
+    config_directory.join("meta-data").join("triggers.json")
+}
+
+fn read_definitions<T>(
+    path: &Path,
+    parse: impl FnOnce(Vec<&RawValue>) -> Result<T, serde_json::Error>,
+) -> Result<T, DefinitionFileError> {
+    let bytes = match FileStore::default().read(path) {
+        Ok(bytes) => Cow::Owned(bytes),
+        Err(error) if error.kind() == ErrorKind::NotFound => Cow::Borrowed(b"[]".as_slice()),
+        Err(error) => return Err(DefinitionFileError::Read(error)),
+    };
+    let entries = serde_json::from_slice(&bytes).map_err(DefinitionFileError::Invalid)?;
+    parse(entries).map_err(DefinitionFileError::Invalid)
+}
+
+#[derive(serde::Serialize)]
+pub(crate) struct DefinitionList {
+    items: Vec<DefinitionItem>,
+}
+
+#[derive(serde::Serialize)]
+struct DefinitionItem {
+    index: usize,
+    definition: serde_json::Value,
+    error: Option<&'static str>,
+}
+
+pub(crate) fn list_definitions(path: &Path) -> Result<DefinitionList, DefinitionFileError> {
+    read_definitions(path, |raw| {
+        let mut items: Vec<DefinitionItem> = Vec::with_capacity(raw.len());
+        let mut identities = BTreeMap::new();
+        for (index, raw) in raw.into_iter().enumerate() {
+            let definition = serde_json::from_str(raw.get())?;
+            // Validate the original JSON. Value would collapse duplicate fields.
+            let error = match IdentifiedDefinition::parse(raw) {
+                Some(IdentifiedDefinition { id, rule }) => match identities.entry(id) {
+                    Entry::Vacant(entry) => {
+                        entry.insert(index);
+                        match rule {
+                            Ok(_) => None,
+                            Err(DefinitionError::Invalid(_)) => Some("definition-invalid"),
+                            Err(DefinitionError::Rejected(code)) => Some(code),
+                        }
+                    }
+                    Entry::Occupied(entry) => {
+                        let error = Some("duplicate-identity");
+                        items[*entry.get()].error = error;
+                        error
+                    }
+                },
+                None => Some("identity-invalid"),
+            };
+            items.push(DefinitionItem { index, definition, error });
+        }
+        Ok(DefinitionList { items })
+    })
+}
+
+fn load(path: &Path) -> BTreeMap<String, Option<Rule>> {
+    let rules = read_definitions(path, |raw| {
+        let mut rules = BTreeMap::new();
+        for (index, raw) in raw.into_iter().enumerate() {
+            let Some(IdentifiedDefinition { id, rule }) = IdentifiedDefinition::parse(raw) else {
+                eprintln!("[trigger] definition={} identity-invalid", index + 1);
+                continue;
+            };
+            let action = match rule {
+                Ok(action) => action,
+                Err(DefinitionError::Invalid(error)) => {
+                    eprintln!("[trigger] rule={id} definition-invalid line={} column={}", error.line(), error.column());
+                    None
+                }
+                Err(DefinitionError::Rejected(code)) => {
+                    eprintln!("[trigger] rule={id} definition-rejected code={code}");
+                    None
+                }
+            };
+            match rules.entry(id) {
+                Entry::Occupied(mut duplicate) => {
+                    eprintln!("[trigger] rule={} duplicate-identity", duplicate.key());
+                    duplicate.insert(None);
+                }
+                Entry::Vacant(entry) => { entry.insert(action); }
+            }
+        }
+        Ok(rules)
+    });
+    match rules {
+        Ok(rules) => return rules,
+        Err(DefinitionFileError::Read(error)) => eprintln!("[trigger] definitions-read-failed: {error}"),
+        Err(DefinitionFileError::Invalid(error)) => {
+            eprintln!("[trigger] definitions-invalid line={} column={}", error.line(), error.column());
+        }
+    }
+    BTreeMap::new()
 }
 
 /// Load one snapshot after the application and its listener are initialized.
@@ -252,7 +327,7 @@ pub fn start(state: AppState, config_directory: &Path) {
 
 /// Run the same backend wiring with a supplied clock and timer.
 pub fn start_with_clock(state: AppState, config_directory: &Path, clock: impl Clock) {
-    let path = config_directory.join("meta-data").join("triggers.json");
+    let path = definitions_path(config_directory);
     let mut initial = None;
     let mut schedules = Vec::new();
     for (id, rule) in load(&path) {

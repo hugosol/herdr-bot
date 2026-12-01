@@ -1,0 +1,17 @@
+[
+  {
+    "id": "startup-chief-bot",
+    "enabled": true,
+    "condition": {
+      "type": "startup"
+    },
+    "action": {
+      "type": "call_bot",
+      "bot_id": "chief-bot",
+      "zone_id": "default/bot-playground",
+      "input": "herdr-bot 已启动。请作为 chief 等待用户提出需求；在收到明确需求和授权前，不要主动委派或执行工作。",
+      "file_inputs": []
+    },
+    "fallbacks": []
+  }
+]

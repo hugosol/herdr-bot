@@ -1,0 +1,141 @@
+.triggers {
+  min-width: 0;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.trigger-notice,
+.trigger-metadata-error,
+.trigger-section {
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--nier-border);
+  background: var(--nier-raised);
+}
+
+.trigger-notice,
+.trigger-condition-summary,
+.trigger-fields dt {
+  color: var(--nier-muted);
+}
+
+.trigger-metadata-error {
+  margin-bottom: 0.75rem;
+  border-inline-start: 0.35rem solid var(--nier-warning);
+}
+
+.trigger-metadata-error :is(p, ul) {
+  margin-block: 0;
+}
+
+.trigger-list:not([hidden]),
+.trigger-detail {
+  display: grid;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.trigger-list {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.trigger-row,
+.trigger-back {
+  border: 1px solid var(--nier-border);
+  background: var(--nier-raised);
+  color: var(--nier-ink);
+  min-height: 44px;
+  font: inherit;
+  cursor: pointer;
+}
+
+.trigger-row {
+  display: grid;
+  gap: 0.35rem;
+  width: 100%;
+  padding: 0.75rem 1rem;
+  text-align: left;
+}
+
+.trigger-row:hover,
+.trigger-back:hover {
+  border-color: var(--nier-info);
+  background: var(--nier-control);
+}
+
+.trigger-row:focus-visible,
+.trigger-back:focus-visible {
+  outline: 2px solid var(--nier-info);
+  outline-offset: 2px;
+}
+
+.trigger-summary,
+.trigger-detail-heading,
+.trigger-action > p:first-child {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 0.85rem;
+}
+
+.trigger-status {
+  align-self: center;
+  border: 1px solid currentColor;
+  padding-inline: 0.35rem;
+  color: var(--nier-muted);
+  font-size: 0.85rem;
+  white-space: nowrap;
+}
+
+.trigger-status[data-status='enabled'] { color: var(--nier-positive); }
+.trigger-status[data-status='invalid'] { color: var(--nier-negative); }
+
+.trigger-back {
+  justify-self: start;
+  padding: 0.45rem 0.75rem;
+}
+
+.trigger-detail :is(h2, h3, h4, p, dl, dd, ol, ul) {
+  margin-block: 0;
+}
+
+.trigger-section,
+.trigger-action {
+  display: grid;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.trigger-fallbacks > li + li {
+  margin-block-start: 0.75rem;
+}
+
+.trigger-fallbacks > li > h4 {
+  margin-block-end: 0.35rem;
+}
+
+.trigger-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 1.25rem;
+}
+
+.trigger-fields dd {
+  margin-inline-start: 0;
+}
+
+.trigger-fallbacks,
+.trigger-files {
+  padding-inline-start: 1.5rem;
+}
+
+.trigger-section pre {
+  min-height: 2rem;
+  margin: 0;
+  padding: 0.5rem 0.65rem;
+  border: 1px solid var(--nier-border);
+  background: var(--nier-surface);
+  white-space: break-spaces;
+  overflow-wrap: anywhere;
+}

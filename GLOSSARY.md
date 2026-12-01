@@ -40,11 +40,11 @@ _Avoid_: 用户验收, 发送批准, 对话上下文迁移
 Chat 在某次 Run 中承担普通工作 node 的执行身份，由该次 workflow 派发确立，恢复该 Chat 时沿用原执行关联，而非根据来源 Task 的用途分类重新赋予；同一普通 Task 可用于独立 Chat 和不同的节点执行。结束节点保留发起关联，但其 Chat 交给用户继续，不承担该报告与交接角色。
 _Avoid_: node 类型 Task, 节点专用 Task
 
-**Trigger（自动触发规则）**:
-在指定条件满足时调用 Bot 能力或向指定 Chat 发送消息的规则；它不是 Bot 的实现，也不同于 Task 的发起配置。
-_Avoid_: trigger config, Task 预设, Bot 实现
+**Trigger（自动触发）**:
+在指定条件满足时调用 Bot 执行对应动作或向指定 Chat 发送消息的自动触发机制；其配置包含触发条件、执行动作及有序降级动作。它不是 Bot 的实现，也不同于 task launch config。
+_Avoid_: task launch config, Task 预设, Bot 实现
 
-**trigger config（发起配置）**:
+**task launch config（发起配置）**:
 Task 中为发起 Chat 提供的初始设置与动作，包括初始消息、初始 Skill 调用、模型与思考级别；恢复可重新应用已记录的模型与思考级别，但不重放初始消息或 Skill 调用。
 _Avoid_: env config, 自动触发规则, 事件触发器
 
@@ -54,14 +54,14 @@ _Avoid_: 加载型 Skill, Suite 技能来源, 固定 Skill
 
 **env config（会话环境配置）**:
 对话所需环境资源的选择，与初始消息及 Skill 调用不同；Task 提供默认选择，Chat 的发起选项记录实际选择，资源内容仍使用当前定义。它不表示操作系统环境变量或资源内容快照。
-_Avoid_: trigger config, 环境变量配置, 静态快照
+_Avoid_: task launch config, 环境变量配置, 静态快照
 
 **Chat（对话）**:
 以同一次发起为归属边界的对话，包含其运行及恢复期间切换到的所有 agent 原生会话；恢复已有 Chat 延续其归属，不因新进程或原生会话身份变化而另建 Chat。它不以接入 connect-bot、保持在线或由 herdr 发起为成立条件，也不同于 Task 预设、单个原生会话、进程和会话登记。
 _Avoid_: Task, 单个原生会话, 会话登记, Herdr Tab, 进程
 
 **发起 Chat**:
-在所选 zone 应用本次选定的 trigger config 与 env config，启动 agent；Task 提供默认值，手动发起可覆盖，有初始指示时才提交。它不等于强制新建原生对话，也不同于恢复指定历史 Chat。
+在所选 zone 应用本次选定的 task launch config 与 env config，启动 agent；Task 提供默认值，手动发起可覆盖，有初始指示时才提交。它不等于强制新建原生对话，也不同于恢复指定历史 Chat。
 _Avoid_: 创建 Task, 强制新建原生会话
 
 **来源 Task**:
@@ -217,7 +217,7 @@ Map 中不预设 zone ID 的执行位置约定，每次执行由管理者明确�
 _Avoid_: 默认 zone, 自动创建 zone, 目录路径, Map 配置覆盖
 
 **Bot**:
-面向规划者和调用者的可复用能力接口，以适用性（when）、能力描述（description）、输入摘要（input_rule）及成果摘要（output_rule）帮助发现、选用和组合。可引用 Task、用户维护的 TypeScript 脚本或 Map，三者互斥；未绑定是不可运行的草稿。绑定 chief Task 的 Bot 可由 Trigger 发起 chief Chat，不是普通 Map node 或 chief 委派的工作执行者。四个描述字段可以为空，不决定是否绑定目标；摘要不是 Task 的 trigger config、实际委托、机器校验规则、执行指令或能力已验证的证明。
+面向规划者和调用者的可复用能力接口，以适用性（when）、能力描述（description）、输入摘要（input_rule）及成果摘要（output_rule）帮助发现、选用和组合。可引用 Task、用户维护的 TypeScript 脚本或 Map，三者互斥；未绑定是不可运行的草稿。绑定 chief Task 的 Bot 可由 Trigger 发起 chief Chat，不是普通 Map node 或 chief 委派的工作执行者。四个描述字段可以为空，不决定是否绑定目标；摘要不是 Task 的 task launch config、实际委托、机器校验规则、执行指令或能力已验证的证明。
 _Avoid_: node_template, NodeTemplate, bot_template, 共享节点模板, Task, 通用发起 Chat 动作, Map 内 Bot 副本
 
 **脚本型 Bot**:

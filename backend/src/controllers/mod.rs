@@ -3,6 +3,7 @@ pub(crate) mod suites_controller;
 pub(crate) mod runs_controller;
 pub(crate) mod bots_controller;
 pub(crate) mod scheduler_controller;
+pub(crate) mod trigger_controller;
 pub(crate) mod chats_controller;
 pub(crate) mod chief_controller;
 pub(crate) mod chief_delegation_controller;

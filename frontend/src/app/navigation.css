@@ -314,6 +314,17 @@
     font-size: 13px;
   }
 
+  .app-layout[data-layout="compact"] .layout-nav-group:last-child {
+    grid-auto-columns: minmax(min-content, 1fr);
+    gap: 0;
+  }
+
+  .app-layout[data-layout="compact"] .layout-nav-group:last-child .layout-nav-item {
+    padding-inline: 2px;
+    white-space: nowrap;
+    text-align: center;
+  }
+
   .app-layout[data-layout="expanded"] {
     --layout-sidebar: 90px;
   }

@@ -131,6 +131,7 @@ pub struct AppState {
     pub map_directory: PathBuf,
     /// Service-owned shared capability definitions, independent of Map storage.
     pub bot_directory: PathBuf,
+    pub(crate) trigger_definitions: Arc<Path>,
     pub run_directory: PathBuf,
     pub run_instructions: PathBuf,
     pub prompts: prompts::PromptDictionary,
@@ -304,6 +305,7 @@ pub fn app_with_state(
         suites,
         map_directory: std::path::absolute(&config.scheduler.map_directory).expect("resolve Map root"),
         bot_directory: std::path::absolute(&config.scheduler.bot_directory).expect("resolve Bot root"),
+        trigger_definitions: Arc::from(trigger::definitions_path(&config.base_directory)),
         run_directory: std::path::absolute(&config.scheduler.run_directory).expect("resolve Run root"),
         run_instructions: std::path::absolute(&config.scheduler.run_instructions).expect("resolve Run instructions"),
         prompts: prompts::PromptDictionary::new(config.prompts_file.clone()),
@@ -352,6 +354,7 @@ pub fn app_with_state(
         .route("/api/suites", get(controllers::suites_controller::list).post(controllers::suites_controller::create))
         .route("/api/suites/resources/{kind}/{id}", axum::routing::put(controllers::suites_controller::update_resource))
         .route("/api/suites/{id}", get(controllers::suites_controller::get).put(controllers::suites_controller::update).delete(controllers::suites_controller::delete))
+        .route("/api/triggers", get(controllers::trigger_controller::list))
         .route("/api/scheduler/maps", get(controllers::scheduler_controller::list_maps))
         .route("/api/scheduler/maps/{name}", get(controllers::scheduler_controller::get_map))
         .route("/api/scheduler/maps/{name}/group", axum::routing::patch(controllers::scheduler_controller::set_map_group))

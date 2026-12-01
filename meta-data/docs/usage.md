@@ -32,6 +32,12 @@ run_directory = '.data/workflow-runs'
 
 Run、Chat 历史和 zone 登记是本机运行数据，默认在 `.data`。Map 保存[稳定 zone ID 与直接文件引用](../../docs#跨-server-使用-zone-与定义)，由执行 server 的本机登记解析。程序根、zone 绑定和提示词词典各自独立；共享定义不意味着同步文件或迁移历史。
 
+## Trigger 页面
+
+在主界面 Scheduler 右侧打开 Trigger，查看当前配置文件中的触发配置，包括禁用项。列表显示配置 ID、启用状态、Bot 名称、目标类型与名称及触发条件摘要；消息动作显示接收目标。点击一项查看完整触发条件、初始发送信息、zone、文件输入及按顺序排列的降级配置。无法解析的配置或目标引用会显示错误，不代表已生效或执行成功。
+
+当前为只读页面。直接修改配置文件后，需要重启服务才能生效。打开、刷新或查看明细不会执行 Trigger，也不会重新加载后端正在使用的规则。
+
 ## 后端启动 Trigger
 
 在服务 TOML 同目录的 `meta-data/triggers.json` 手工维护 JSON 数组。缺少文件等同于没有规则；修改后重启生效。规则可自动调用既有 Bot 或向 Chat 发送消息，不改变 Task 的发起配置。调用 Bot 的示例：
@@ -58,6 +64,12 @@ Run、Chat 历史和 zone 登记是本机运行数据，默认在 `.data`。Map 
 - 每次成功初始化后，已启用的启动规则调用一次；不需要连接浏览器，打开／刷新页面不调用，也不因执行失败而重新触发。`bot_id` 是既有 Bot 的 ID，不是 Task ID、Map 名称或脚本路径。发起 Chat 的 Bot 可绑定普通或 chief Task；chief Bot 使用当前 chief 的唯一授权，不能替换或接管已有认领，也不能作为普通 Map node 或 chief 委派的执行者。
 - 明确填写 `zone_id`、`input` 和 `file_inputs`（无文件时填 `[]`）。`zone_id` 必须已在当前服务登记，不使用 Task 默认 zone。每项文件输入使用动作内唯一的 ID（字符规则同规则 ID），按其已登记的 zone 和相对路径检验后，将文件地址附在初始指示中；不会读取文件内容拼入正文。`input` 原文与 Task 的固定指示和初始 Skill 一并按既有方式提交。
 - 规则文件只保存定义，执行诊断另记在后端日志。诊断中的 `creation` 可通过既有 `/api/chats/{id}` 查看发起事实；`Started` 表示 agent 已启动，不代表输入已送达或业务完成。`Unknown` 不能当作未启动。
+
+### 启动时发起 chief 对话
+
+仓库的 `meta-data/triggers.json` 提供已启用的 `startup-chief-bot` 示例，通过 `meta-data/bots/chief-bot.json` 调用 `chief-bot` Task，在 `default/bot-playground` zone 发起 chief 对话。初始消息要求等待用户需求，不主动委派或执行工作。
+
+下次启动 herdr-bot 时生效；这是发起新对话，不是恢复旧 Chat。运行环境须已登记该 zone，且所选 Herdr 宿主与 Task 所需 agent 可用。不需要自动发起时，将该条配置的 `enabled` 改为 `false` 并重启服务。
 
 ## Trigger 发起 Map Run
 
@@ -559,7 +571,7 @@ Task 预设和选项目录的位置见[定义数据与运行数据](../../docs#�
 
 Task 配置分为两组：
 
-- **trigger config（发起配置）**：初始消息、初始 Skill 调用、model 与 thinking。初始动作仅在发起时执行；有发起选项记录的 Chat 恢复时重新应用 model 与 thinking。
+- **task launch config（发起配置）**：初始消息、初始 Skill 调用、model 与 thinking。初始动作仅在发起时执行；有发起选项记录的 Chat 恢复时重新应用 model 与 thinking。
 - **env config（会话环境配置）**：Suite 引用及固定扩展；发起 Chat 时加载，Resume 需要新进程时也加载。
 
 手动发起 Chat 时，初始 Skill 默认使用所选 Task 的配置，可替换为另一个 Skill 或选择“无”；选项范围与 Task 编辑器相同。每次打开弹窗重新读取 Task 和选项，切换 Task 时重置为新 Task 的默认 Skill，不保留上次覆盖。本次选择不回写 Task，不改变固定 prompt 或本次 input；Retro 使用相同规则。Map 与 chief-bot 自动调用仍使用 Task 配置，Resume 不重放初始 Skill。创建 Chat 请求中的 `skill` 字段省略时沿用 Task，字符串表示本次选择，`null` 表示取消。

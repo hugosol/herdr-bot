@@ -69,7 +69,7 @@ Run 仅有 running、paused、completed；node 仅有 pending、running、failed
 | P12 | 取得 ID 进入详情，刷新/重进只读取；预检失败留发起页。 | [发起与观察](../meta-data/docs/workflow-runtime.md#发起与观察) |
 | P13 | 三文件初始化与真实身份关联保存均成功后才提交初始指示；外部 Chat 不假报回滚。 | [记录与提交](../meta-data/docs/workflow-runtime.md#独立读取与部分提交) |
 | P14 | dispatch/retry 创建独立 execution。Task 型使用本次解析的 zone 和管理者实际 Workspace 启动独立 Chat；Map 型创建独立子 Run；脚本无 Chat。 | [派发](../meta-data/docs/workflow-runtime.md#管理者显式批量派发)、[retry](../meta-data/docs/workflow-runtime.md#独立新执行retry) |
-| P15 | 首发/retry 完整保留 trigger config，普通 Resume 不重放。 | [派发](../meta-data/docs/workflow-runtime.md#管理者显式批量派发)、[Resume](../meta-data/docs/usage.md#历史-chat-resume) |
+| P15 | 首发/retry 完整保留 task launch config，普通 Resume 不重放。 | [派发](../meta-data/docs/workflow-runtime.md#管理者显式批量派发)、[Resume](../meta-data/docs/usage.md#历史-chat-resume) |
 | P16 | Task 职能、工作信息、工具指引分工；不注入 Bot/整图，提供可读绝对路径。 | [派发输入](../meta-data/docs/workflow-runtime.md#管理者显式批量派发) |
 
 ### 状态、报告与等待

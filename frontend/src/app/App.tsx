@@ -10,6 +10,7 @@ import { ZonesPanel } from '../zones/ZonesPanel'
 import { ChatPanel, selectedHistoryChatId } from '../chats/ChatPanel'
 import { ChiefEntry } from '../chats/ChiefEntry'
 import { SchedulerPanel } from '../scheduler/SchedulerPanel'
+import { TriggerPanel } from '../triggers/TriggerPanel'
 import { RunDetails, selectedRunId } from '../workflow/RunDetails'
 import { EMPTY_SESSION_FEED, type SessionFeed } from '../sessions/sessionFeed'
 import { ShutdownControl } from '../server/shutdown/ShutdownControl'
@@ -38,14 +39,14 @@ type FeedbackKind = 'idle' | 'completed' | 'failed' | 'busy' | 'unreachable'
 
 const TAB_GROUPS = {
   work: ['sessions', 'files', 'workflow'],
-  config: ['tasks', 'suite', 'bot', 'scheduler'],
+  config: ['tasks', 'suite', 'bot', 'scheduler', 'trigger'],
 } as const
 const TAB_ORDER = [...TAB_GROUPS.work, ...TAB_GROUPS.config]
 type TabKey = (typeof TAB_ORDER)[number]
 type NavigationGroup = keyof typeof TAB_GROUPS
 const TAB_LABELS: Record<TabKey, string> = {
   sessions: 'chat', files: 'zone', workflow: 'workflow',
-  tasks: 'task', suite: 'suite', bot: 'bot', scheduler: 'scheduler',
+  tasks: 'task', suite: 'suite', bot: 'bot', scheduler: 'scheduler', trigger: 'trigger',
 }
 const TAB_ICONS: Record<TabKey, string> = {
   sessions: 'M4 4h16v12H9l-5 4V4Z',
@@ -55,6 +56,7 @@ const TAB_ICONS: Record<TabKey, string> = {
   suite: 'M3 5h7l2 2h9v14H3V5ZM7 11h10M7 15h10',
   bot: ENTITY_ICON_PATHS.bot,
   scheduler: ENTITY_ICON_PATHS.map,
+  trigger: 'M13 3 5 14h6l-1 7 9-11h-6l1-7Z',
 }
 
 type Feedback = {
@@ -338,6 +340,10 @@ export default function App({
           onViewChange={(view) => { selectTab(view === 'bot' ? 'bot' : 'scheduler', false) }} navigationGuard={schedulerNavigationGuard}
           onTask={(id) => { if (selectTab('tasks')) setTaskEditRequest(id ? { id } : null) }}
           onZones={() => { selectTab('files') }} />
+      </div>
+
+      <div id="panel-trigger" role="tabpanel" aria-labelledby="tab-trigger" className="tabpanel" hidden={serverOpen || tab !== 'trigger'}>
+        <TriggerPanel active={tab === 'trigger'} />
       </div>
 
       <div id="panel-workflow" role="tabpanel" aria-labelledby="tab-workflow" className="tabpanel" hidden={serverOpen || tab !== 'workflow'}>
