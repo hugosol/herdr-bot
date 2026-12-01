@@ -21,7 +21,7 @@ export function SchedulerPanel({ active, view, onViewChange, navigationGuard, on
   const botView = view === 'bot'
   const editorState = useSchedulerEditor({ active, view, onViewChange })
   const { listing, bots, file, preview, selectedId, botId, draft, editingBusy, editError, returnProblem, deleteMapTarget, deletingMap, deleteMapError,
-    changeGroup, abandonDraft, discardForNavigation, navigateDefinition, selectNode, openBot, beginEdit, editDraft, submitDefinition, removeSelectedNode, removeBot, requestMapDeletion, closeMapDeletion, removeMap, refreshAll, returnToMap } = editorState
+    toggleBotVisibility, changeGroup, abandonDraft, discardForNavigation, navigateDefinition, selectNode, openBot, beginEdit, editDraft, submitDefinition, removeSelectedNode, removeBot, requestMapDeletion, closeMapDeletion, removeMap, refreshAll, returnToMap } = editorState
   const renameContext = useRef({ active, view, file, botId, draft, editingBusy })
   const context = renameContext.current
   if (context.active !== active || context.view !== view || context.file !== file || context.botId !== botId || context.draft !== draft || context.editingBusy !== editingBusy) {
@@ -265,7 +265,7 @@ export function SchedulerPanel({ active, view, onViewChange, navigationGuard, on
             <section aria-label="Bot 预览" className="scheduler-details">
               {bots.kind === 'ready' && (botProblem
                 ? <p role="alert">共享 Bot {botId}：{botProblem.message}</p>
-                : bot ? <BotPreview key={bot.id} bot={bot} target={targetLink(bot)} active={active && botView && !draft} disabled={editingBusy} onRename={name => renameBot(bot, name)} /> : <p role="alert">缺失共享 Bot：{botId}</p>)}
+                : bot ? <BotPreview key={bot.id} bot={bot} target={targetLink(bot)} active={active && botView && !draft} disabled={editingBusy} onToggleVisibility={toggleBotVisibility} onRename={name => renameBot(bot, name)} /> : <p role="alert">缺失共享 Bot：{botId}</p>)}
             </section>
           </>}
         </div>

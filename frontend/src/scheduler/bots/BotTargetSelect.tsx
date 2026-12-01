@@ -71,7 +71,7 @@ export function BotTargetSelect({ content, disabled, onChange }: Props) {
         disabled={disabled || definition === null || (visibility !== undefined && typeof visibility !== 'boolean')}
         aria-describedby="bot-visibility-help"
         onChange={event => onChange(JSON.stringify({ ...definition, visible: event.target.checked }, null, 2))} />
-      向 chief 开放
+      visible
     </label>
     <p id="bot-visibility-help">关闭后，chief 无法发现或直接委派此 Bot；不影响规划者选用、Map 内部执行、Trigger 或手动调用。</p>
     <label htmlFor="bot-task-binding">Task

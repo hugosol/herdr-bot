@@ -221,6 +221,22 @@ export function useSchedulerEditor({ active, view, onViewChange, confirm = (text
       if (valid()) update({ listing: { kind: 'ready', ...catalog }, file: null, preview: null, selectedId: null, returnProblem: null, deleteMapTarget: null })
     }, true)
   }
+  async function toggleBotVisibility() {
+    const { bots, botId, draft } = current.current
+    if (draft || bots.kind !== 'ready') return
+    const selected = bots.bots.find(bot => bot.id === botId)
+    if (!selected) return
+    await operation(async valid => {
+      const loaded = await loadBotDraft(selected.id)
+      if (!valid()) return
+      const content = JSON.parse(loaded.content)
+      if ((content.visible ?? true) !== selected.visible) throw new Error('visible 已变化；请刷新后重新切换。')
+      const saved = await saveBot({ ...loaded, content: JSON.stringify({ ...content, visible: !selected.visible }, null, 2) })
+      if (!valid()) return
+      const catalog = current.current.bots
+      if (catalog.kind === 'ready') update({ bots: { ...catalog, bots: catalog.bots.map(bot => bot.id === saved.id ? saved : bot) } })
+    })
+  }
   async function changeGroup(kind: 'bots' | 'maps', id: string, group: string | null) {
     if (inFlight.current) throw new Error('请等待当前保存完成。')
     await operation(async valid => {
@@ -267,5 +283,5 @@ export function useSchedulerEditor({ active, view, onViewChange, confirm = (text
     window.addEventListener('beforeunload', beforeUnload)
     return () => window.removeEventListener('beforeunload', beforeUnload)
   }, [dirty, state.editingBusy])
-  return { ...state, editingBusy: state.editingBusy || state.listing.kind === 'loading' || state.bots.kind === 'loading' || state.preview?.kind === 'loading', changeGroup, abandonDraft, discardForNavigation, navigateDefinition, selectFile, selectNode, openBot, beginEdit, editDraft, submitDefinition, removeSelectedNode, removeBot, requestMapDeletion, closeMapDeletion, removeMap, refreshAll, returnToMap }
+  return { ...state, editingBusy: state.editingBusy || state.listing.kind === 'loading' || state.bots.kind === 'loading' || state.preview?.kind === 'loading', toggleBotVisibility, changeGroup, abandonDraft, discardForNavigation, navigateDefinition, selectFile, selectNode, openBot, beginEdit, editDraft, submitDefinition, removeSelectedNode, removeBot, requestMapDeletion, closeMapDeletion, removeMap, refreshAll, returnToMap }
 }

@@ -31,7 +31,7 @@ test('empty bot list creates an independent-ID editable bundled draft and persis
   const id = page.getByLabel('Bot ID', { exact: true })
   const json = page.getByLabel('Bot 内容 JSON', { exact: true })
   await expect(id).toHaveValue('')
-  await expect(page.getByRole('checkbox', { name: '向 chief 开放', exact: true })).toBeChecked()
+  await expect(page.getByRole('checkbox', { name: 'visible', exact: true })).toBeChecked()
   expect(inventory(root)).toEqual({})
   await page.getByRole('button', { name: 'cancel', exact: true }).click()
   expect(inventory(root)).toEqual({})
@@ -58,7 +58,7 @@ test('empty bot list creates an independent-ID editable bundled draft and persis
   expect(server.herdrCalls()).toEqual([])
 })
 
-test('chief visibility toggles, persists on reload, and never removes the Bot from management', async ({ page }) => {
+test('chief visibility toggles, persists on reload, and never removes the Bot from management', async ({ page }, info) => {
   server = await startServer({ separateCwd: true })
   const id = 'chief-visibility'
   const root = path.join(server.cwd, 'meta-data/bots')
@@ -66,18 +66,18 @@ test('chief visibility toggles, persists on reload, and never removes the Bot fr
   const file = path.join(root, 'legacy.json')
   fs.writeFileSync(file, JSON.stringify({ ...content, id }))
   const list = page.getByRole('region', { name: '共享 Bot 列表', exact: true })
-  const checkbox = page.getByRole('checkbox', { name: '向 chief 开放', exact: true })
-  const json = page.getByRole('textbox', { name: 'Bot 内容 JSON', exact: true })
+  const toggle = page.getByRole('button', { name: 'visible', exact: true })
   const form = page.getByRole('form', { name: 'Bot 编辑', exact: true })
+  const colors: string[] = []
   for (const visible of [false, true]) {
     await open(page)
     await list.getByRole('button', { name: `人工审计 · ${id}`, exact: true }).click()
-    await page.getByRole('button', { name: 'edit', exact: true }).click()
-    await expect(checkbox).toBeChecked({ checked: !visible })
-    await checkbox.setChecked(visible)
-    expect(JSON.parse(await json.inputValue())).toEqual({ ...content, visible })
-    await form.getByRole('button', { name: 'save', exact: true }).click()
+    await expect(toggle).toHaveAttribute('aria-pressed', String(!visible))
+    await toggle.click()
+    await expect(toggle).toHaveAttribute('aria-pressed', String(visible))
     await expect(form).toHaveCount(0)
+    colors.push(await toggle.locator('span').first().evaluate(element => getComputedStyle(element).backgroundColor))
+    await page.screenshot({ path: info.outputPath(`visible-${visible}.png`), fullPage: true })
     const catalog = await page.request.get(`${server.baseURL}/api/scheduler/bots`)
     expect(catalog.ok()).toBe(true)
     expect(await catalog.json()).toEqual({ bots: [{ ...content, id, visible }] })
@@ -86,7 +86,8 @@ test('chief visibility toggles, persists on reload, and never removes the Bot fr
   await open(page)
   await list.getByRole('button', { name: `人工审计 · ${id}`, exact: true }).click()
   await page.getByRole('button', { name: 'edit', exact: true }).click()
-  await expect(checkbox).toBeChecked()
+  await expect(page.getByRole('checkbox', { name: 'visible', exact: true })).toBeChecked()
+  expect(colors[0]).not.toBe(colors[1])
 })
 
 // P6 P10 P12 P28: this non-weather definition has no sample inputs. A merge

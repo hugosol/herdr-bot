@@ -1,0 +1,10 @@
+{
+  "id": "github-clone-and-exploration",
+  "name": "GitHub 仓库拉取与探索",
+  "visible": true,
+  "when": "需要将 GitHub 仓库拉取到本地，并进入该仓库的探索对话时使用。",
+  "description": "## 能力职责\n通过 SSH 浅克隆 GitHub 仓库的默认分支，登记仓库 zone，并在该仓库发起探索 Chat。\n\n## 能力边界\n仅取 depth=1，不递归子模块或下载 LFS 实体。目标仓库目录已有占用，或 owner/repo zone ID 已登记时拒绝，不复用或覆盖。\n\n## 操作效果\n创建本地仓库目录及 zone 绑定；后续失败可能保留已发生的克隆或登记效果，不自动清理或回滚。\n\n## 特殊前提\n需要 Windows 后端及可用的 Bun、Git、SSH，已有 SSH 认证和 GitHub 主机信任；使用服务代理时还需可用的 connect.exe。",
+  "input_rule": "必需：GitHub 仓库链接，以及服务器上已有、安全可写的 Windows 绝对父目录；仓库将置于该目录下以仓库名命名的直接子目录。克隆输入通过 Map 的 clone_request 命名文件提供，格式遵循目标接口。\n可选：本次希望了解的问题、探索方向、关注范围及操作限制，填写在 Run「本次要求」中。",
+  "output_rule": "一个可用于探索仓库的对话，可继续交流。流程交付止于探索 Chat 已发起并交给用户，不表示完整分析已经完成，也不提供 Map 公开报告文件。",
+  "map_file": "github-repository-exploration.json"
+}

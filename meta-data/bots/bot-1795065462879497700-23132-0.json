@@ -1,7 +1,8 @@
 {
-  "group": "meta-bot",
   "id": "create-typescript-script",
+  "group": "meta-bot",
   "name": "创建task-script type",
+  "visible": false,
   "when": "需要创建可供 herdr-bot 使用的 TypeScript 脚本时使用。",
   "description": "## 能力职责\n根据用户目标及 herdr-bot 脚本契约创建 TypeScript 脚本。\n\n## 用户参与\n通过对话明确需求和未决取舍。",
   "input_rule": "脚本的业务目标；可附约束、参考资料及交付要求。",

@@ -4,13 +4,13 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { SchedulerPanel } from '../../src/scheduler/SchedulerPanel'
 
 const legacy = { name: 'Review Bot', when: 'When asked', description: 'Review the work', input_rule: 'Brief', output_rule: 'Review notes' }
-const visibility = () => screen.getByRole('checkbox', { name: '向 chief 开放' })
+const visibility = () => screen.getByRole('checkbox', { name: 'visible' })
 const jsonEditor = () => screen.getByRole('textbox', { name: 'Bot 内容 JSON' }) as HTMLTextAreaElement
 const button = (name: string) => screen.getByRole('button', { name })
 
 afterEach(() => vi.unstubAllGlobals())
 
-function setup() {
+function setup({ rejectSave = false, staleVisible = false } = {}) {
   let content: typeof legacy & { visible?: boolean; map_file?: string } = legacy
   const catalogBot = () => ({ visible: true, ...content, id: 'review' })
   const json = (value: unknown) => new Response(JSON.stringify(value))
@@ -19,9 +19,10 @@ function setup() {
       case '/api/scheduler/bots': return json({ bots: [catalogBot()] })
       case '/api/scheduler/bots/new': return json({ ...legacy, visible: true })
       case '/api/scheduler/bots/edit': return json({
-        id: 'review', content, revision: { file: 'review.json', original: JSON.stringify({ ...content, id: 'review' }) },
+        id: 'review', content: staleVisible ? { ...content, visible: false } : content, revision: { file: 'review.json', original: JSON.stringify({ ...content, id: 'review' }) },
       })
       case '/api/scheduler/bots/save':
+        if (rejectSave) return new Response(JSON.stringify({ message: 'Bot 文件已变化；请重新加载。' }), { status: 409 })
         content = JSON.parse(JSON.parse(String(request?.body)).content)
         return json(catalogBot())
       case '/api/scheduler/maps': return json({ files: ['review.json'], titles: { 'review.json': 'Review Map' } })
@@ -31,12 +32,16 @@ function setup() {
   })
   render(<SchedulerPanel active view="bot" onViewChange={() => {}} onTask={() => {}} onZones={() => {}} />)
   const user = userEvent.setup()
+  async function openDetail() {
+    const list = screen.getByRole('region', { name: '共享 Bot 列表' })
+    await user.click(await within(list).findByRole('button', { name: 'Review Bot · review' }))
+  }
   return {
+    openDetail,
     user,
     saved: () => content,
     async open() {
-      const list = screen.getByRole('region', { name: '共享 Bot 列表' })
-      await user.click(await within(list).findByRole('button', { name: 'Review Bot · review' }))
+      await openDetail()
       await user.click(button('edit'))
       await screen.findByRole('form', { name: 'Bot 编辑' })
     },
@@ -47,10 +52,37 @@ function setup() {
   }
 }
 
+it('toggles visible directly from details and preserves all other Bot fields', async () => {
+  const editor = setup()
+  await editor.openDetail()
+  const toggle = screen.getByRole('button', { name: 'visible' })
+  expect(toggle).toHaveAttribute('aria-pressed', 'true')
+  for (const visible of [false, true]) {
+    await editor.user.click(toggle)
+    await waitFor(() => expect(toggle).toHaveAttribute('aria-pressed', String(visible)))
+    expect(editor.saved()).toEqual({ ...legacy, visible })
+    expect(screen.queryByRole('form', { name: 'Bot 编辑' })).not.toBeInTheDocument()
+  }
+})
+
+it.each([
+  { options: { rejectSave: true }, message: 'Bot 文件已变化；请重新加载。' },
+  { options: { staleVisible: true }, message: 'visible 已变化；请刷新后重新切换。' },
+])('keeps the displayed state when an inline toggle fails: $message', async ({ options, message }) => {
+  const editor = setup(options)
+  await editor.openDetail()
+  const toggle = screen.getByRole('button', { name: 'visible' })
+  await editor.user.click(toggle)
+  expect(await screen.findByRole('alert')).toHaveTextContent(message)
+  expect(toggle).toHaveAttribute('aria-pressed', 'true')
+  expect(toggle).toBeEnabled()
+  expect(editor.saved()).toEqual(legacy)
+})
+
 it('defaults new Bot drafts to open and tracks raw JSON changes without rewriting the draft', async () => {
   const editor = setup()
   await editor.user.click(button('new'))
-  expect(await screen.findByRole('checkbox', { name: '向 chief 开放' })).toBeChecked()
+  expect(await screen.findByRole('checkbox', { name: 'visible' })).toBeChecked()
   fireEvent.change(jsonEditor(), { target: { value: '{ "visible": false }' } })
   expect(visibility()).not.toBeChecked()
   const unfinished = '{ "visible": '
