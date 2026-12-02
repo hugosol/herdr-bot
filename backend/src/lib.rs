@@ -61,6 +61,8 @@ pub mod tasks;
 pub mod time_rules;
 pub mod trigger;
 pub mod suites;
+#[cfg(windows)]
+pub mod windows_owned_runtime;
 pub mod zones;
 
 use std::io;
