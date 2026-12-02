@@ -1,0 +1,495 @@
+//! Managed direct Chats use a private Windows Job and a structured Node pipe.
+use std::{
+    collections::{HashMap, VecDeque},
+    convert::Infallible,
+    ffi::{OsStr, OsString},
+    io::{self, BufRead, BufReader, PipeWriter, Read, Write},
+    os::windows::io::{AsHandle, AsRawHandle},
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, atomic::{AtomicU64, Ordering}},
+    time::Duration,
+};
+
+use axum::{
+    Json, Router,
+    extract::{Path as ChatPath, State},
+    http::StatusCode,
+    response::{IntoResponse, Response, sse::{Event, KeepAlive, Sse}},
+    routing::{get, post},
+};
+use serde::{Deserialize, Serialize};
+use tokio::sync::{oneshot, watch};
+use windows_sys::Win32::{Foundation::WAIT_OBJECT_0, System::Threading::{GetExitCodeProcess, GetProcessId, WaitForSingleObject}};
+
+use crate::{AppState, Config, config::PiDurableConfig, controllers::{rejected, responses::HttpError}, files::{FileStore, PublishMode}, windows_owned_runtime::WindowsOwnedRuntime};
+
+const READY_TIMEOUT: Duration = Duration::from_secs(5);
+const EXIT_TIMEOUT: Duration = Duration::from_secs(3);
+const MAX_FRAME: u64 = 4 * 1024 * 1024;
+const INPUT_TIMEOUT: Duration = Duration::from_secs(5);
+const MESSAGE_WINDOW: usize = 100;
+const MAX_INPUT: usize = 64 * 1024;
+
+type PendingInputs = Mutex<HashMap<u64, oneshot::Sender<Option<u64>>>>;
+
+pub(crate) struct Runtime {
+    config: Option<PiDurableConfig>,
+    cli: PathBuf,
+    chats: Mutex<HashMap<String, Arc<Chat>>>,
+}
+
+impl Runtime {
+    pub(crate) fn new(config: &Config) -> Self {
+        let cli = config.roots.resolve(Path::new("${core.roots.project}/pi-durable/cli.mjs"), &config.base_directory)
+            .unwrap_or_else(|_| config.base_directory.join("pi-durable/cli.mjs"));
+        Self { config: config.pi_durable.clone(), cli, chats: Mutex::default() }
+    }
+
+    fn get(&self, id: &str) -> Option<Arc<Chat>> {
+        self.chats.lock().unwrap().get(id).cloned()
+    }
+}
+
+struct Chat {
+    id: String,
+    run_id: String,
+    launch: Launch,
+    cwd: String,
+    status: watch::Sender<View>,
+    process: Mutex<Option<WindowsOwnedRuntime>>,
+    stdin: Arc<Mutex<Option<PipeWriter>>>,
+    next_command: AtomicU64,
+    pending: PendingInputs,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Launch {
+    zone_id: String,
+    name: String,
+    model: String,
+    #[serde(default)]
+    thinking: Thinking,
+}
+
+#[derive(Clone, Copy, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Thinking { #[default] Off, Minimal, Low, Medium, High, Xhigh }
+
+#[derive(Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Status { Starting, Ready, Failed }
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct View {
+    chat_id: String,
+    run_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    conversation_id: Option<u64>,
+    name: String,
+    zone_id: String,
+    status: Status,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pid: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    failure: Option<Failure>,
+    messages: VecDeque<Message>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    input_failure: Option<InputFailure>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Message { entry_id: u64, role: Role, text: String }
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Role { User, Assistant }
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct InputFailure { request_id: String, code: &'static str }
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+enum FailureCode {
+    NodeNotFound, NodeStartFailed, CliNotFound, RuntimeVersion, RuntimeDependency,
+    AuthFile, ModelConfiguration, StorageInitialization, InitializationTimeout,
+    ProcessExited, InvalidProtocol, ObservationFailed,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Failure {
+    code: FailureCode,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    os_error: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    exit_code: Option<u32>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    exit_unconfirmed: bool,
+}
+
+impl FailureCode {
+    fn failure(self) -> Failure { Failure { code: self, os_error: None, exit_code: None, exit_unconfirmed: false } }
+    fn io(self, error: io::Error) -> Failure { Failure { os_error: error.raw_os_error(), ..self.failure() } }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Init<'a> {
+    chat_id: &'a str,
+    run_id: &'a str,
+    cwd: &'a str,
+    auth_file: &'a Path,
+    database: &'a Path,
+    model: &'a str,
+    thinking: Thinking,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Frame {
+    chat_id: String,
+    run_id: String,
+    #[serde(flatten)]
+    event: RuntimeEvent,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+enum RuntimeEvent {
+    Ready { conversation_id: u64, pid: u32 },
+    Message { message: Message },
+    InputAccepted { command_id: u64, submission_id: u64 },
+    InputRejected { command_id: u64 },
+    InputFailed { request_id: String },
+    Error { code: FailureCode },
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Metadata<'a> {
+    chat_id: &'a str,
+    conversation_id: u64,
+    cwd: &'a str,
+    #[serde(flatten)]
+    launch: &'a Launch,
+}
+
+pub(crate) fn routes() -> Router<AppState> {
+    Router::new()
+        .route("/api/chats/pi-durable", post(launch))
+        .route("/api/chats/pi-durable/{id}", get(read_chat))
+        .route("/api/chats/pi-durable/{id}/input", post(submit_input))
+        .route("/api/chats/pi-durable/{id}/events", get(events))
+}
+
+async fn launch(State(state): State<AppState>, Json(input): Json<Launch>) -> Response {
+    if input.name.trim().is_empty() || input.name.contains(['\r', '\n']) {
+        return rejected(StatusCode::BAD_REQUEST, "invalid-chat-name", "Chat 名称必须为非空单行文本。");
+    }
+    if !input.model.split_once('/').is_some_and(|(provider, model)| !provider.is_empty() && !model.is_empty()) {
+        return rejected(StatusCode::BAD_REQUEST, "invalid-model", "请选择 provider/model 格式的模型。");
+    }
+    let Some(config) = state.pi_durable.config.clone() else {
+        return rejected(StatusCode::SERVICE_UNAVAILABLE, "durable-not-configured", "未配置 pi-durable 运行环境。");
+    };
+    let cwd = match crate::chats::chat_zone(&state, &input.zone_id).await {
+        Ok(cwd) => cwd,
+        Err(error) => return HttpError(error).into_response(),
+    };
+    let (Ok(id), Ok(run_id)) = (crate::herdr::secure_id(), crate::herdr::secure_id()) else {
+        return rejected(StatusCode::INTERNAL_SERVER_ERROR, "durable-identity-failed", "无法分配 Chat 运行身份。");
+    };
+    let initial = View {
+        chat_id: id.clone(), run_id: run_id.clone(), conversation_id: None,
+        name: input.name.clone(), zone_id: input.zone_id.clone(), status: Status::Starting,
+        pid: None, failure: None, messages: VecDeque::new(), input_failure: None,
+    };
+    let (status, mut observer) = watch::channel(initial);
+    let chat = Arc::new(Chat {
+        id: id.clone(), run_id, launch: input, cwd, status, process: Mutex::new(None),
+        stdin: Arc::default(), next_command: AtomicU64::new(1), pending: Mutex::default(),
+    });
+    state.pi_durable.chats.lock().unwrap().insert(id, Arc::clone(&chat));
+    let cli = state.pi_durable.cli.clone();
+    // Once accepted, startup owns its deadline even if the HTTP caller disconnects.
+    let startup = tokio::spawn(async move {
+        let mut ready = chat.status.subscribe();
+        let job = Arc::clone(&chat);
+        if tokio::task::spawn_blocking(move || job.start(config, &cli)).await.is_err() {
+            chat.fail(FailureCode::ProcessExited.failure());
+        }
+        if tokio::time::timeout(READY_TIMEOUT, ready.wait_for(|view| view.status != Status::Starting)).await.is_err() {
+            let _ = tokio::task::spawn_blocking(move || chat.timeout()).await;
+        }
+    });
+    let _ = startup.await;
+    let view = observer.borrow_and_update();
+    let status = if view.status == Status::Ready { StatusCode::CREATED } else { StatusCode::BAD_GATEWAY };
+    (status, Json(&*view)).into_response()
+}
+
+async fn read_chat(State(state): State<AppState>, ChatPath(id): ChatPath<String>) -> Response {
+    let Some(chat) = state.pi_durable.get(&id) else { return not_found(); };
+    Json(&*chat.status.borrow()).into_response()
+}
+
+async fn events(State(state): State<AppState>, ChatPath(id): ChatPath<String>) -> Response {
+    let Some(chat) = state.pi_durable.get(&id) else { return not_found(); };
+    let stream = futures_util::stream::unfold((chat.status.subscribe(), true), |(mut status, first)| async move {
+        if !first && status.changed().await.is_err() { return None; }
+        let data = serde_json::to_string(&*status.borrow_and_update()).expect("serializable Chat view");
+        let mut event = Event::default().event("snapshot").data(data);
+        if first { event = event.retry(Duration::from_secs(2)); }
+        Some((Ok::<_, Infallible>(event), (status, false)))
+    });
+    Sse::new(stream).keep_alive(KeepAlive::default()).into_response()
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Input {
+    run_id: String,
+    request_id: String,
+    text: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct InputCommand<'a> { command_id: u64, request_id: &'a str, text: &'a str }
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct InputReceipt<'a> {
+    chat_id: &'a str,
+    run_id: &'a str,
+    request_id: &'a str,
+    #[serde(flatten)]
+    result: InputResult,
+}
+
+#[derive(Serialize)]
+#[serde(untagged, rename_all_fields = "camelCase")]
+enum InputResult {
+    Admitted { submission_id: u64 },
+    Failed { code: &'static str, message: &'static str },
+}
+
+struct Pending<'a> { id: u64, entries: &'a PendingInputs }
+impl Drop for Pending<'_> {
+    fn drop(&mut self) { self.entries.lock().unwrap().remove(&self.id); }
+}
+
+async fn submit_input(State(state): State<AppState>, ChatPath(id): ChatPath<String>, Json(input): Json<Input>) -> Response {
+    let Some(chat) = state.pi_durable.get(&id) else { return not_found(); };
+    if input.run_id != chat.run_id || chat.status.borrow().status != Status::Ready {
+        return rejected(StatusCode::CONFLICT, "durable-run-not-ready", "该 Chat 运行实例不接受输入。");
+    }
+    if input.text.trim().is_empty() || input.text.len() > MAX_INPUT
+        || input.request_id.trim().is_empty() || input.request_id.len() > 128
+    {
+        return rejected(StatusCode::BAD_REQUEST, "invalid-durable-input", "输入与请求标识必须非空，分别不得超过 64 KiB 和 128 字节。");
+    }
+    let command_id = chat.next_command.fetch_add(1, Ordering::Relaxed);
+    let (tx, rx) = oneshot::channel();
+    chat.pending.lock().unwrap().insert(command_id, tx);
+    let _pending = Pending { id: command_id, entries: &chat.pending };
+    let stdin = Arc::clone(&chat.stdin);
+    let command = InputCommand { command_id, request_id: &input.request_id, text: &input.text };
+    let bytes = encode_command(&command).expect("serializable input command");
+    let write = tokio::task::spawn_blocking(move || write_pipe(&stdin, &bytes));
+    let result = tokio::time::timeout(INPUT_TIMEOUT, async {
+        write.await.ok()?.ok()?;
+        rx.await.ok()
+    }).await;
+    let (status, result) = match result {
+        Ok(Some(Some(submission_id))) => (StatusCode::ACCEPTED, InputResult::Admitted { submission_id }),
+        Ok(Some(None)) => (StatusCode::BAD_GATEWAY, InputResult::Failed {
+            code: "durable-input-rejected", message: "原生对话拒绝提交输入。",
+        }),
+        _ => (StatusCode::BAD_GATEWAY, InputResult::Failed {
+            code: "durable-input-unconfirmed", message: "未确认输入是否提交；不自动重发。",
+        }),
+    };
+    (status, Json(InputReceipt {
+        chat_id: &chat.id, run_id: &chat.run_id, request_id: &input.request_id, result,
+    })).into_response()
+}
+
+fn not_found() -> Response {
+    rejected(StatusCode::NOT_FOUND, "durable-chat-not-found", "找不到此 pi-durable Chat 运行实例。")
+}
+
+impl Chat {
+    fn start(self: Arc<Self>, config: PiDurableConfig, cli: &Path) {
+        if let Err(failure) = self.start_process(config, cli) { self.fail(failure); }
+    }
+
+    fn start_process(self: &Arc<Self>, config: PiDurableConfig, cli: &Path) -> Result<(), Failure> {
+        let Some(executable) = resolve_node(&config.node) else { return Err(FailureCode::NodeNotFound.failure()); };
+        if !cli.is_file() { return Err(FailureCode::CliNotFound.failure()); }
+        let storage = config.data_directory.join(&self.id);
+        FileStore.with(std::slice::from_ref(&storage), |files| {
+            files.create_dir_all(&config.data_directory)?;
+            files.create_dir(&storage)
+        }).and_then(|result| result).map_err(|error| FailureCode::StorageInitialization.io(error))?;
+
+        let mut process = WindowsOwnedRuntime::spawn(&executable, Path::new(&self.cwd), &[cli.as_os_str()])
+            .map_err(|error| match error.kind() {
+                io::ErrorKind::NotFound => FailureCode::NodeNotFound.io(error),
+                _ => FailureCode::NodeStartFailed.io(error),
+            })?;
+        let stdout = process.stdout.take().unwrap();
+        let mut stderr = process.stderr.take().unwrap();
+        let stdin = process.stdin.take().unwrap();
+        tokio::task::spawn_blocking(move || io::copy(&mut stderr, &mut io::sink()));
+        let init = Init {
+            chat_id: &self.id, run_id: &self.run_id, cwd: &self.cwd, auth_file: &config.auth_file,
+            database: &storage.join("conversation.sqlite"), model: &self.launch.model, thinking: self.launch.thinking,
+        };
+        let bytes = encode_command(&init).expect("serializable Chat initialization");
+        *self.stdin.lock().unwrap() = Some(stdin);
+        *self.process.lock().unwrap() = Some(process);
+        let writer = Arc::clone(&self.stdin);
+        let weak = Arc::downgrade(self);
+        tokio::task::spawn_blocking(move || {
+            if write_pipe(&writer, &bytes).is_err() {
+                if let Some(chat) = weak.upgrade() { chat.fail(FailureCode::ProcessExited.failure()); }
+            }
+        });
+        let weak = Arc::downgrade(self);
+        tokio::task::spawn_blocking(move || {
+            let mut reader = BufReader::new(stdout);
+            let mut line = Vec::new();
+            loop {
+                let frame = read_frame(&mut reader, &mut line);
+                let Some(chat) = weak.upgrade() else { return; };
+                let result = frame.and_then(|frame| chat.event(frame, &storage));
+                if let Err(failure) = result { chat.fail(failure); return; }
+            }
+        });
+        Ok(())
+    }
+
+    fn event(&self, frame: Frame, storage: &Path) -> Result<(), Failure> {
+        if frame.chat_id != self.id || frame.run_id != self.run_id {
+            return Err(FailureCode::InvalidProtocol.failure());
+        }
+        match frame.event {
+            RuntimeEvent::Ready { conversation_id, pid } if conversation_id != 0 && pid != 0 => {
+                // Serialize timeout and initialization; never publish metadata for a timed-out startup.
+                let process = self.process.lock().unwrap();
+                if self.status.borrow().status != Status::Starting
+                    || !process.as_ref().is_some_and(|process| {
+                        // SAFETY: the owned handle identifies the only Node of this Chat.
+                        unsafe { GetProcessId(process.as_handle().as_raw_handle()) == pid }
+                    })
+                {
+                    return Err(FailureCode::InvalidProtocol.failure());
+                }
+                let metadata = Metadata { chat_id: &self.id, conversation_id, cwd: &self.cwd, launch: &self.launch };
+                let path = storage.join("chat.json");
+                let bytes = serde_json::to_vec(&metadata).expect("serializable Chat metadata");
+                FileStore.with(std::slice::from_ref(&path), |files| {
+                    files.publish_checked(&path, &bytes, PublishMode::Create, |_| Ok(()), |error| error)
+                }).and_then(|result| result).map_err(|error| FailureCode::StorageInitialization.io(error))?;
+                self.status.send_modify(|view| {
+                    view.conversation_id = Some(conversation_id);
+                    view.pid = Some(pid);
+                    view.status = Status::Ready;
+                });
+                Ok(())
+            }
+            RuntimeEvent::Error { code } => Err(code.failure()),
+            event if self.status.borrow().status == Status::Ready => {
+                match event {
+                    RuntimeEvent::Message { message } => self.status.send_modify(|view| {
+                        if view.messages.len() == MESSAGE_WINDOW { view.messages.pop_front(); }
+                        view.messages.push_back(message);
+                    }),
+                    RuntimeEvent::InputAccepted { command_id, submission_id } if submission_id != 0 => {
+                        self.complete_input(command_id, Some(submission_id));
+                    }
+                    RuntimeEvent::InputRejected { command_id } => self.complete_input(command_id, None),
+                    RuntimeEvent::InputFailed { request_id } => self.status.send_modify(|view| {
+                        view.input_failure = Some(InputFailure { request_id, code: "input-unanswered" });
+                    }),
+                    _ => return Err(FailureCode::InvalidProtocol.failure()),
+                }
+                Ok(())
+            }
+            _ => Err(FailureCode::InvalidProtocol.failure()),
+        }
+    }
+
+    fn complete_input(&self, id: u64, result: Option<u64>) {
+        if let Some(sender) = self.pending.lock().unwrap().remove(&id) {
+            let _ = sender.send(result);
+        }
+    }
+
+    fn timeout(&self) {
+        let mut process = self.process.lock().unwrap();
+        if self.status.borrow().status == Status::Starting {
+            self.fail_owned(&mut process, FailureCode::InitializationTimeout.failure());
+        }
+    }
+
+    fn fail(&self, failure: Failure) {
+        self.fail_owned(&mut self.process.lock().unwrap(), failure);
+    }
+
+    fn fail_owned(&self, process: &mut Option<WindowsOwnedRuntime>, mut failure: Failure) {
+        if self.status.borrow().status == Status::Failed { return; }
+        if let Some(child) = process.as_ref() {
+            if matches!(failure.code, FailureCode::ProcessExited) {
+                // Preserve the real exit code before cleanup could terminate the Job.
+                let handle = child.as_handle().as_raw_handle();
+                let mut code = 0;
+                // SAFETY: the Job still owns this live process handle. EOF can precede signaling.
+                if unsafe { WaitForSingleObject(handle, 100) == WAIT_OBJECT_0 && GetExitCodeProcess(handle, &mut code) != 0 } {
+                    failure.exit_code = Some(code);
+                }
+            }
+            if child.release(EXIT_TIMEOUT).is_ok() {
+                process.take();
+                self.stdin.lock().unwrap().take();
+            } else {
+                failure.exit_unconfirmed = true;
+            }
+        }
+        self.status.send_modify(|view| { view.status = Status::Failed; view.failure = Some(failure); });
+        self.pending.lock().unwrap().clear();
+    }
+}
+
+fn resolve_node(node: &Path) -> Option<PathBuf> {
+    if node.is_absolute() { return Some(node.to_path_buf()); }
+    let mut name = OsString::from(node.as_os_str());
+    if node.extension().is_none() { name.push(OsStr::new(".exe")); }
+    std::env::split_paths(&std::env::var_os("PATH")?)
+        .filter(|directory| directory.is_absolute())
+        .map(|directory| directory.join(&name)).find(|candidate| candidate.is_file())
+}
+
+fn write_pipe(writer: &Mutex<Option<PipeWriter>>, bytes: &[u8]) -> io::Result<()> {
+    writer.lock().unwrap().as_mut().ok_or(io::ErrorKind::BrokenPipe)?.write_all(bytes)
+}
+
+fn encode_command(value: &impl Serialize) -> serde_json::Result<Vec<u8>> {
+    let mut line = serde_json::to_vec(value)?;
+    line.push(b'\n');
+    Ok(line)
+}
+
+fn read_frame(reader: &mut impl BufRead, line: &mut Vec<u8>) -> Result<Frame, Failure> {
+    line.clear();
+    match reader.take(MAX_FRAME).read_until(b'\n', line) {
+        Ok(0) | Err(_) => Err(FailureCode::ProcessExited.failure()),
+        Ok(_) if line.last() == Some(&b'\n') => serde_json::from_slice(line).map_err(|_| FailureCode::InvalidProtocol.failure()),
+        Ok(_) => Err(FailureCode::InvalidProtocol.failure()),
+    }
+}

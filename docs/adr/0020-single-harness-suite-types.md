@@ -10,6 +10,7 @@ Pi 与 oh-my-pi（OMP）的技能选择、扩展及专属配置语义已经分�
 
 ## 边界与取舍
 
+- pi-durable 裸连不使用 Pi Suite、Pi 扩展或初始 Skill；名称中的 Pi 不赋予兼容性，不新增 Suite 类型。
 - 保留一份 Suite 权威清单、统一 API、统一管理入口和全局唯一 ID，不拆成两套存储或管理系统。公共身份字段共享，单值 harness 决定专属配置结构，不再使用多宿主选择及双宿主资源映射。
 - 创建时单选 harness，保存后不可切换；需要另一宿主时新建 Suite，不自动转换或清空不兼容字段。编辑器只显示所选 harness 的有效字段。
 - Pi 保留单技能目录、Pi 扩展、prompt templates、codemode 和独立的 MCP 选择；OMP 支持集合与单技能目录的显式来源对象、OMP 扩展及独立的 MCP、LSP、DAP 选择。

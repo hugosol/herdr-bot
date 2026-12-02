@@ -77,12 +77,22 @@ pub struct Config {
     /// 这一段不是后备缺省：默认 Workspace 由部署者明确指定，缺失、空串或纯空白都会让
     /// 进程启动失败，而不是落到任何猜测出来的位置。
     pub herdr: HerdrConfig,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pi_durable: Option<PiDurableConfig>,
     /// Git 命令执行设置；整个 `[git]` 段可缺省，缺省每条命令最多执行 300 秒。
     #[serde(default)]
     pub git: GitConfig,
     /// Service-level definition directories, relative to the configuration file.
     #[serde(default)]
     pub scheduler: SchedulerConfig,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct PiDurableConfig {
+    pub node: PathBuf,
+    pub auth_file: PathBuf,
+    pub data_directory: PathBuf,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -876,6 +886,16 @@ impl Config {
             ("core.herdr.core_executable", &mut config.herdr.core_executable),
         ] {
             *path = roots.command(path, base_for(name)).with_context(|| format!("解析配置路径 {name} 失败"))?;
+        }
+        if let Some(durable) = &mut config.pi_durable {
+            let key = "core.chat.pi-durable.node";
+            durable.node = roots.command(&durable.node, base_for(key)).with_context(|| format!("解析配置路径 {key} 失败"))?;
+            for (key, path) in [
+                ("core.chat.pi-durable.data_directory", &mut durable.data_directory),
+                ("core.chat.pi-durable.auth_file", &mut durable.auth_file),
+            ] {
+                *path = roots.resolve(path, base_for(key)).with_context(|| format!("解析配置路径 {key} 失败"))?;
+            }
         }
         config.base_directory = base.to_path_buf();
         config.source = ConfigSource { files: files.into(), local_keys };
