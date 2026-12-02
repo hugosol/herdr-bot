@@ -129,7 +129,7 @@ fn assert_role(s: &Scenario, offset: usize, host: &str, node: bool, resume: bool
 #[tokio::test]
 async fn same_normal_task_uses_standalone_node_and_persisted_resume_roles_for_both_hosts() {
     for host in ["omp", "pi"] {
-        let s = Scenario::with_local("[roots]\nimplementation = 'implementation.md'\n").await;
+        let s = Scenario::with_local("[core.roots]\nimplementation = 'implementation.md'\n").await;
         s.herdr.set_workspaces(json!([
             {"workspace_id":"w-manager","label":s.data.path().file_name().unwrap().to_str().unwrap()},
             {"workspace_id":"w-default","label":"bot-playground"}
@@ -141,7 +141,7 @@ async fn same_normal_task_uses_standalone_node_and_persisted_resume_roles_for_bo
         let mut task = task.clone();
         task.as_object_mut().unwrap().remove("id");
         task["agent"] = json!(host);
-        task["prompt"] = json!("NODE-FIXED: read ${roots.implementation}");
+        task["prompt"] = json!("NODE-FIXED: read ${core.roots.implementation}");
         let implementation = s.data.path().join("implementation.md");
         fs::write(&implementation, "IMPLEMENTATION-BODY-9247").unwrap();
         let response = common::request_json_over_tcp(s.server.addr(), "PUT", &format!("/api/tasks/{id}"), Some(&task.to_string())).await;

@@ -367,7 +367,7 @@ pub fn load_local_config(mut config: herdr_bot::Config, directory: &Path, local:
     std::fs::write(directory.join(local_file), local).unwrap();
     config.local_file = Some(local_file.into());
     let main = directory.join("herdr-bot.toml");
-    std::fs::write(&main, toml::to_string(&config).unwrap()).unwrap();
+    std::fs::write(&main, toml::to_string(&config.to_document().unwrap()).unwrap()).unwrap();
     herdr_bot::Config::load(&main).unwrap()
 }
 

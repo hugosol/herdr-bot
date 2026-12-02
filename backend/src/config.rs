@@ -5,11 +5,12 @@
 //! 时长（`[shutdown] countdown_seconds`）同样是启动期配置：配置在进程启动时读取一次，运行中改写文件
 //! 不会被重新读取（没有热加载），非法值在启动时就被拒绝。
 
+pub(crate) mod keys;
 mod view;
 pub(crate) use view::{ConfigFile, StartupView};
 
 use crate::{files::FileStore, paths::Roots};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -71,7 +72,7 @@ pub struct Config {
     /// Authoritative Suite definitions and read-only central MCP catalog.
     #[serde(default)]
     pub suites: SuitesConfig,
-    /// Herdr 控制设置；整个 `[herdr]` 段必须显式配置目标 Workspace 名称。
+    /// Herdr 控制设置；整个 `[core.herdr]` 段必须显式配置目标 Workspace 名称。
     ///
     /// 这一段不是后备缺省：默认 Workspace 由部署者明确指定，缺失、空串或纯空白都会让
     /// 进程启动失败，而不是落到任何猜测出来的位置。
@@ -124,7 +125,7 @@ where
     }
     let values = toml::Table::deserialize(deserializer)?;
     if !values.values().all(supported) {
-        return Err(de::Error::custom("[values] 只支持字符串、有限数字、布尔值及其数组或表"));
+        return Err(de::Error::custom("[core.values] 只支持字符串、有限数字、布尔值及其数组或表"));
     }
     Ok(values)
 }
@@ -229,7 +230,7 @@ impl Default for SchedulerConfig {
     }
 }
 
-/// Herdr 控制设置（`[herdr]` 段）。
+/// Herdr 控制设置（`[core.herdr]` 段）。
 ///
 /// 默认按 `workspace_name` 精确查找唯一的 Herdr Workspace；本次选择“当前”时按 zone 根目录名匹配。
 /// `executable` 是生产调用 `herdr` CLI 的路径，缺省按 `PATH` 查找；它不改变目标 Workspace 的归属。
@@ -817,9 +818,7 @@ impl Config {
             files.push(ConfigFile::from_source(path, &local));
             merge_local(&mut merged, local, "", &mut local_keys);
         }
-        let roots: BTreeMap<String, PathBuf> = merged.remove("roots")
-            .map(toml::Value::try_into).transpose().context("解析 [roots] 失败")?
-            .unwrap_or_default();
+        let (merged, roots) = keys::into_runtime(merged)?;
         let mut config: Config = toml::Value::Table(merged).try_into().with_context(|| {
             if let Some(path) = &local_file {
                 format!("合并本机配置文件 {} 后的服务配置无效", path.display())
@@ -831,8 +830,8 @@ impl Config {
         config.local_file = local_file;
         let local_base = config.local_file.as_deref().and_then(Path::parent).unwrap_or(base);
         let base_for = |key: &str| if local_keys.contains(key) { local_base } else { base };
-        config.roots = Roots::from_definitions(roots, |name| base_for(&view::field_key("roots", name)))
-            .context("解析 [roots] 路径失败")?;
+        config.roots = Roots::from_definitions(roots, |name| base_for(&keys::source_key(name)))
+            .context("解析配置路径根失败")?;
         let roots = &config.roots;
         for (name, path) in [
             ("operations.start.script", &mut config.operations.start.script),
@@ -872,9 +871,9 @@ impl Config {
             *path = roots.resolve(path, base_for(name)).with_context(|| format!("解析配置路径 {name} 失败"))?;
         }
         for (name, path) in [
-            ("herdr.executable", &mut config.herdr.executable),
-            ("herdr.app_executable", &mut config.herdr.app_executable),
-            ("herdr.core_executable", &mut config.herdr.core_executable),
+            ("core.herdr.executable", &mut config.herdr.executable),
+            ("core.herdr.app_executable", &mut config.herdr.app_executable),
+            ("core.herdr.core_executable", &mut config.herdr.core_executable),
         ] {
             *path = roots.command(path, base_for(name)).with_context(|| format!("解析配置路径 {name} 失败"))?;
         }
@@ -887,7 +886,7 @@ impl Config {
         let name = self.herdr.workspace_name.trim();
         if name.is_empty() {
             anyhow::bail!(
-                "[herdr] workspace_name 不能为空或纯空白：必须在服务端配置中明确指定目标 Herdr Workspace。"
+                "[core.herdr] workspace_name 不能为空或纯空白：必须在服务端配置中明确指定目标 Herdr Workspace。"
             );
         }
         if name.len() != self.herdr.workspace_name.len() {
@@ -896,9 +895,15 @@ impl Config {
         Ok(())
     }
 
+    pub fn to_document(&self) -> Result<toml::Table, toml::ser::Error> {
+        let table = toml::Table::try_from(self)?;
+        Ok(keys::from_runtime(table))
+    }
+
     #[cfg(test)]
     fn from_toml(raw: &str) -> anyhow::Result<Config> {
-        let mut config: Config = toml::from_str(raw)?;
+        let (table, _) = keys::into_runtime(toml::from_str(raw)?)?;
+        let mut config: Config = toml::Value::Table(table).try_into()?;
         config.validate()?;
         Ok(config)
     }
@@ -908,9 +913,9 @@ impl Config {
 mod tests {
     use super::*;
 
-    /// 除 `[herdr]` 外的最小合法配置；用于观察 `[herdr]` 段本身的缺失与字段校验。
+    /// 除 `[core.herdr]` 外的最小合法配置；用于观察 `[core.herdr]` 段本身的缺失与字段校验。
     const BASE_CONFIG: &str = r#"
-listen_addr = "0.0.0.0:8787"
+core.server.listen_addr = "0.0.0.0:8787"
 
 [operations.start]
 script = 'C:\start.bat'
@@ -923,7 +928,7 @@ working_directory = 'C:\work'
 
     /// 旧配置（没有任何 `[mdns]` 段）必须仍能解析，且缺段等于默认启用、地址自动选择。
     const LEGACY_CONFIG: &str = r#"
-listen_addr = "0.0.0.0:8787"
+core.server.listen_addr = "0.0.0.0:8787"
 
 [operations.start]
 script = 'C:\start.bat'
@@ -933,7 +938,7 @@ working_directory = 'C:\work'
 script = 'C:\stop.bat'
 working_directory = 'C:\work'
 
-[herdr]
+[core.herdr]
 workspace_name = 'bot-playground'
 "#;
 
@@ -945,7 +950,7 @@ workspace_name = 'bot-playground'
             "socks5://localhost:1/",
             "SOCKS5H://proxy-1.example.:65535",
         ] {
-            let raw = format!("proxy = '{url}'\n{LEGACY_CONFIG}");
+            let raw = format!("features.server.proxy = '{url}'\n{LEGACY_CONFIG}");
             assert_eq!(Config::from_toml(&raw).unwrap().proxy.as_deref(), Some(url));
         }
     }
@@ -975,7 +980,7 @@ workspace_name = 'bot-playground'
             "'http://127.0.0.1:10808/#'",
             "' http://127.0.0.1:10808'",
         ] {
-            let raw = format!("proxy = {value}\n{LEGACY_CONFIG}");
+            let raw = format!("features.server.proxy = {value}\n{LEGACY_CONFIG}");
             let error = Config::from_toml(&raw).expect_err(value);
             assert!(error.to_string().contains("proxy"), "{value}: {error}");
         }
@@ -1497,10 +1502,10 @@ workspace_name = 'bot-playground'
         );
     }
 
-    /// 目标 Workspace 没有代码缺省值：整个 `[herdr]` 段缺失时启动配置必须失败。
+    /// 目标 Workspace 没有代码缺省值：整个 `[core.herdr]` 段缺失时启动配置必须失败。
     #[test]
     fn config_without_herdr_section_is_rejected() {
-        let error = Config::from_toml(BASE_CONFIG).expect_err("[herdr] 缺失必须让启动配置失败");
+        let error = Config::from_toml(BASE_CONFIG).expect_err("[core.herdr] 缺失必须让启动配置失败");
         assert!(
             error.to_string().contains("herdr"),
             "解析错误应指出缺失的段，实际：{error}"
@@ -1511,7 +1516,7 @@ workspace_name = 'bot-playground'
     #[test]
     fn herdr_workspace_name_must_be_explicit_and_non_blank() {
         for literal in ["''", "'   '", "\"\\t\\n\"", "\" \\t \""] {
-            let raw = format!("{BASE_CONFIG}\n[herdr]\nworkspace_name = {literal}\n");
+            let raw = format!("{BASE_CONFIG}\n[core.herdr]\nworkspace_name = {literal}\n");
             let error = Config::from_toml(&raw)
                 .err()
                 .unwrap_or_else(|| panic!("workspace_name = {literal} 必须让启动配置失败"));
@@ -1521,16 +1526,16 @@ workspace_name = 'bot-playground'
             );
         }
 
-        let raw = format!("{BASE_CONFIG}\n[herdr]\nworkspace_name = '  explicit-target  '\n");
+        let raw = format!("{BASE_CONFIG}\n[core.herdr]\nworkspace_name = '  explicit-target  '\n");
         let config = Config::from_toml(&raw).expect("合法显式名称必须可解析");
         assert_eq!(config.herdr.workspace_name, "explicit-target");
         assert_eq!(config.herdr.executable, PathBuf::from("herdr"));
     }
 
-    /// 拼错 `[herdr]` 字段或段内未知字段必须明确失败，不能悄悄忽略。
+    /// 拼错 `[core.herdr]` 字段或段内未知字段必须明确失败，不能悄悄忽略。
     #[test]
     fn misspelled_herdr_field_is_rejected() {
-        let raw = format!("{BASE_CONFIG}\n[herdr]\nworkspace = 'bot-playground'\n");
+        let raw = format!("{BASE_CONFIG}\n[core.herdr]\nworkspace = 'bot-playground'\n");
         let error = Config::from_toml(&raw).expect_err("写错的字段名必须导致解析失败");
         assert!(
             error.to_string().contains("unknown field")

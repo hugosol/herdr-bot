@@ -98,23 +98,23 @@ async fn historical_absolute_input_rules_remain_readable_without_binding_snapsho
 
 #[tokio::test]
 async fn node_uses_startup_config_and_does_not_expand_run_user_input() {
-    let s = Scenario::with_local("[values]\nlocation = 'first'\n").await;
+    let s = Scenario::with_local("[core.values]\nlocation = 'first'\n").await;
     let material = s.data.path().join("literal-${location}.txt");
     fs::write(&material, "UNEXPANDED-FILE-BODY").unwrap();
     edit_map(&s, |map| {
-        map["nodes"]["A"]["input"] = json!("node ${values.location}, escaped=$${unknown}");
+        map["nodes"]["A"]["input"] = json!("node ${core.values.location}, escaped=$${unknown}");
         map["nodes"]["A"]["input_rule"] = json!([{"id":"local","type":"file","path":"literal-${location}.txt"}]);
-        map["nodes"]["B"]["input"] = json!("${values.missing_node_key}");
+        map["nodes"]["B"]["input"] = json!("${core.values.missing_node_key}");
     });
     let mut tasks: Value = serde_json::from_str(&fs::read_to_string(&s.config.tasks.storage_file).unwrap()).unwrap();
-    for task in tasks["tasks"].as_array_mut().unwrap() { task["prompt"] = json!("fixed ${values.location}"); }
+    for task in tasks["tasks"].as_array_mut().unwrap() { task["prompt"] = json!("fixed ${core.values.location}"); }
     fs::write(&s.config.tasks.storage_file, serde_json::to_vec_pretty(&tasks).unwrap()).unwrap();
     let started = post_json_over_tcp(s.server.addr(), "/api/scheduler/maps/work.json/runs", &json!({"managerTaskId":s.manager_task,"zone":"manager","userInput":"literal ${not_in_dictionary}"}).to_string()).await;
     assert_eq!(started.status, 201, "{}", started.body);
     let manager_prompt = s.herdr.calls().into_iter().find(|call| call["kind"] == "agent_prompt").unwrap()["text"].as_str().unwrap().to_owned();
     assert!(manager_prompt.contains("fixed first"), "{manager_prompt}");
     assert!(manager_prompt.contains("literal ${not_in_dictionary}"), "{manager_prompt}");
-    fs::write(s.config.local_file.as_ref().unwrap(), "[values]\nlocation = 'second'\nmissing_node_key = 'added too late'\n").unwrap();
+    fs::write(s.config.local_file.as_ref().unwrap(), "[core.values]\nlocation = 'second'\nmissing_node_key = 'added too late'\n").unwrap();
     s.herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"node-latest-dictionary"},"native_cwd":s.data.path().join("node-zone")}));
     let result = s.dispatch("manager-05", &["A"]).await;
     assert_eq!(result["results"][0]["status"], "running", "{result}");
@@ -123,10 +123,10 @@ async fn node_uses_startup_config_and_does_not_expand_run_user_input() {
     assert!(prompt.starts_with("/skill:teach fixed first\n\n"), "{prompt}");
     assert!(prompt.contains("literal ${not_in_dictionary}"), "{prompt}");
     assert!(prompt.contains(&format!("local: {}", material.display())) && !prompt.contains("UNEXPANDED-FILE-BODY"), "{prompt}");
-    let report = s.agent("node-latest-dictionary", "/api/workflow/node/report", json!({"body":"report ${values.location} and $${unknown}","canComplete":false})).await;
+    let report = s.agent("node-latest-dictionary", "/api/workflow/node/report", json!({"body":"report ${core.values.location} and $${unknown}","canComplete":false})).await;
     assert_eq!(report.status, 200, "{}", report.body);
     let report: Value = serde_json::from_str(&report.body).unwrap();
-    assert_eq!(report["report"]["body"], "report ${values.location} and $${unknown}");
+    assert_eq!(report["report"]["body"], "report ${core.values.location} and $${unknown}");
     s.herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"node-missing-dictionary"},"native_cwd":s.data.path().join("node-zone")}));
     let prompts_before = s.herdr.calls().iter().filter(|call| call["kind"] == "agent_prompt").count();
     let rejected = s.dispatch("manager-05", &["B"]).await;

@@ -73,10 +73,10 @@ async fn approved_execution_survives_actual_backend_exit_without_reclaim_or_inpu
     map["nodes"]["A"]["auto_approved"] = json!(false);
     fs::write(&path, map.to_string()).unwrap();
     let config = json!({
-        "listen_addr":"127.0.0.1:0", "static_directory":"unused-static", "data_directory":root.join("panel-data"),
+        "static_directory":"unused-static", "data_directory":root.join("panel-data"),
         "mdns":{"enabled":false},
         "operations":{"start":{"script":"unused.bat","working_directory":root},"stop":{"script":"unused.bat","working_directory":root}},
-        "herdr":{"workspace_name":s.config.herdr.workspace_name,"executable":s.herdr.executable()},
+        "core": {"server":{"listen_addr":"127.0.0.1:0"}, "herdr":{"workspace_name":s.config.herdr.workspace_name,"executable":s.herdr.executable()}},
         "zones":{"registry_file":s.config.zones.registry_file},
         "tasks":{"storage_file":s.config.tasks.storage_file,"metadata_file":s.config.tasks.metadata_file},
         "sessions":{"history_file":root.join("panel-session-history.json")},

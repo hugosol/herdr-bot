@@ -298,7 +298,7 @@ pub fn app_with_state(
         stop_operation: ScriptOperation::new(stop.script.clone(), stop.working_directory.clone()),
         execution: Arc::new(Mutex::new(())),
         history: Arc::new(history::History::new(config.sessions.history_file.clone(), sessions.clock())),
-        native_session_directories: ["${roots.pi_agent}/sessions", "${roots.omp_agent}/sessions"]
+        native_session_directories: ["${core.chat.agents.pi}/sessions", "${core.chat.agents.omp}/sessions"]
             .map(|path| config.roots.resolve(Path::new(path), Path::new(".")).ok()),
         chief,
         delegations: Arc::new(chief_delegation::Delegations::new(config.sessions.history_file.with_extension("delegations.json"))),
@@ -507,14 +507,14 @@ mod script_service_origin {
     #[tokio::test]
     async fn shares_actual_ephemeral_origin_and_refuses_missing_or_replaced_listener() {
         let config = Config::from_toml_at(r#"
-listen_addr = "127.0.0.1:0"
+core.server.listen_addr = "127.0.0.1:0"
 [operations.start]
 script = "unused.bat"
 working_directory = "."
 [operations.stop]
 script = "unused.bat"
 working_directory = "."
-[herdr]
+[core.herdr]
 workspace_name = "script-origin-test"
 "#, Path::new("script-origin.toml")).unwrap();
         let sessions = Arc::new(sessions::SessionsState::with_policy(config.sessions.policy()));

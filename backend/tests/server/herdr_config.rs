@@ -17,13 +17,13 @@ use common::TempDir;
 
 const STARTUP_DEADLINE: Duration = Duration::from_secs(20);
 
-/// 一份除 `[herdr]` 外可启动的配置；`herdr_section` 为空表示整段缺失。
+/// 一份除 `[core.herdr]` 外可启动的配置；`herdr_section` 为空表示整段缺失。
 fn write_config(dir: &TempDir, herdr_section: &str) -> PathBuf {
     let path = dir.path().join("herdr-bot.toml");
     std::fs::write(
         &path,
         format!(
-            "listen_addr = \"127.0.0.1:0\"\n\
+            "core.server.listen_addr = \"127.0.0.1:0\"\n\
              static_directory = '{}'\n\n\
              [tasks]\nmetadata_file = '{}'\n\n\
              [operations.start]\nscript = 'unused.bat'\nworking_directory = '.'\n\n\
@@ -67,15 +67,15 @@ fn assert_startup_rejected(label: &str, section: &str) {
 #[test]
 fn missing_empty_or_whitespace_workspace_name_prevents_startup() {
     assert_startup_rejected("missing", "");
-    assert_startup_rejected("empty", "[herdr]\nworkspace_name = ''\n");
-    assert_startup_rejected("blank", "[herdr]\nworkspace_name = '   '\n");
-    assert_startup_rejected("tabs", "[herdr]\nworkspace_name = \"\\t\\n\"\n");
+    assert_startup_rejected("empty", "[core.herdr]\nworkspace_name = ''\n");
+    assert_startup_rejected("blank", "[core.herdr]\nworkspace_name = '   '\n");
+    assert_startup_rejected("tabs", "[core.herdr]\nworkspace_name = \"\\t\\n\"\n");
 }
 
 #[test]
 fn invalid_backend_is_not_treated_as_tui() {
     for backend in ["native", "TUI", ""] {
-        assert_startup_rejected("backend", &format!("[herdr]\nworkspace_name = 'explicit-target'\nbackend = '{backend}'\n"));
+        assert_startup_rejected("backend", &format!("[core.herdr]\nworkspace_name = 'explicit-target'\nbackend = '{backend}'\n"));
     }
 }
 
@@ -100,7 +100,7 @@ fn assert_starts_with_backend(backend: &str) {
     let dir = TempDir::new("herdr config valid");
     let config_path = write_config(
         &dir,
-        &format!("[herdr]\nworkspace_name = 'explicit-target'\n{backend}executable = 'declared-tui'\napp_executable = 'declared-app'\ncore_executable = 'declared-core'\n"),
+        &format!("[core.herdr]\nworkspace_name = 'explicit-target'\n{backend}executable = 'declared-tui'\napp_executable = 'declared-app'\ncore_executable = 'declared-core'\n"),
     );
     let mut child = Command::new(env!("CARGO_BIN_EXE_herdr-bot"))
         .current_dir(common::repo_fixtures_dir().parent().unwrap())

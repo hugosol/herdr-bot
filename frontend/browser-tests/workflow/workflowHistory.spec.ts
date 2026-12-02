@@ -178,7 +178,7 @@ test('P15.04 P53.01 P68.09 workflow Resume keeps launch model and thinking with 
   fs.mkdirSync(latest)
   const extensionIds = ['omp-herdr-agent-state', 'omp-model-cost', 'omp-node-chat', 'omp-connect-bot']
   for (const entry of extensionIds) fs.writeFileSync(path.join(latest, `${entry}.ts`), "throw new Error('controlled fixture never loads extensions')\n")
-  const metadata = fs.readFileSync(host.metadataFile, 'utf8').replaceAll('${roots.browser_extensions}', latest)
+  const metadata = fs.readFileSync(host.metadataFile, 'utf8').replaceAll('${core.roots.browser_extensions}', latest)
   fs.writeFileSync(host.metadataFile, metadata)
   const directory = path.join(host.cwd, '.data/workflow-runs', id)
   const files = ['run.json', 'history.jsonl', 'messages.jsonl']

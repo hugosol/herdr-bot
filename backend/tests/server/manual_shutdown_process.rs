@@ -261,13 +261,13 @@ fn write_config(dir: &TempDir, countdown_seconds: u32) -> PathBuf {
     std::fs::write(
         &config_path,
         format!(
-            "listen_addr = \"127.0.0.1:0\"\n\n\
+            "core.server.listen_addr = \"127.0.0.1:0\"\n\n\
              [operations.start]\nscript = '{script}'\nworking_directory = '{operations}'\n\n\
              [operations.stop]\nscript = '{script}'\nworking_directory = '{operations}'\n\n\
              [shutdown]\ncountdown_seconds = {countdown_seconds}\n\n\
              [mdns]\nenabled = false\n\n\
              [sessions]\nhistory_file = {history_file}\n\n\
-             [herdr]\nworkspace_name = 'bot-playground'\n",
+             [core.herdr]\nworkspace_name = 'bot-playground'\n",
             script = script.display(),
             operations = operations.display(),
         ),

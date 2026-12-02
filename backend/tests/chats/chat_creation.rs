@@ -315,14 +315,14 @@ async fn create_with(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn config_renders_only_fixed_fields_and_stays_frozen_between_messages() {
-    let inputs = input_fixture_with_local("prompt config snapshot", "[values]\nrepo = 'D:/first/${literal}'\n").await;
+    let inputs = input_fixture_with_local("prompt config snapshot", "[core.values]\nrepo = 'D:/first/${literal}'\n").await;
     let path = inputs._storage.path().join("config.local.toml");
-    let raw = "repo=${values.repo}; escaped=$${missing}";
-    let user = "user ${missing} $${values.repo}";
+    let raw = "repo=${core.values.repo}; escaped=$${missing}";
+    let user = "user ${missing} $${core.values.repo}";
     let saved = save_task(&inputs.server, input_task(None, raw)).await;
     assert_eq!(saved["prompt"], raw, "definitions stay raw");
     create_with(&inputs, input_task(None, raw), user, "succeeded").await;
-    fs::write(&path, "[values]\nrepo = 'E:/second'\n").unwrap();
+    fs::write(&path, "[core.values]\nrepo = 'E:/second'\n").unwrap();
     create_with(&inputs, input_task(None, raw), user, "succeeded").await;
     let prompts = calls_of_kind(&inputs.herdr, "agent_prompt");
     assert_eq!(prompts.len(), 2);
@@ -337,19 +337,19 @@ async fn config_renders_only_fixed_fields_and_stays_frozen_between_messages() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn config_guidance_requires_a_reference_in_the_raw_task_prompt() {
-    let inputs = input_fixture_with_local("conditional prompt config guidance", "[roots]\nproject = 'resolved-project'\n").await;
+    let inputs = input_fixture_with_local("conditional prompt config guidance", "[core.roots]\nproject = 'resolved-project'\n").await;
     for (raw, input, expected) in [
         ("/hyper-auto-coding ", "suite-cli-research", "/hyper-auto-coding \n\nsuite-cli-research"),
-        ("plain", "${roots.project} $${roots.project}", "plain\n\n${roots.project} $${roots.project}"),
-        ("$${roots.project}", "", "${roots.project}"),
-        ("${roots.project", "", "${roots.project"),
-        ("$${roots.project} ${open", "", "${roots.project} ${open"),
+        ("plain", "${core.roots.project} $${core.roots.project}", "plain\n\n${core.roots.project} $${core.roots.project}"),
+        ("$${core.roots.project}", "", "${core.roots.project}"),
+        ("${core.roots.project", "", "${core.roots.project"),
+        ("$${core.roots.project} ${open", "", "${core.roots.project} ${open"),
     ] {
         create_with(&inputs, input_task(None, raw), input, "succeeded").await;
         let prompts = calls_of_kind(&inputs.herdr, "agent_prompt");
         assert_eq!(prompts.last().unwrap()["text"], expected, "raw Task prompt: {raw:?}");
     }
-    create_with(&inputs, input_task(None, "$${missing} ${roots.project}"), "", "succeeded").await;
+    create_with(&inputs, input_task(None, "$${missing} ${core.roots.project}"), "", "succeeded").await;
     let prompts = calls_of_kind(&inputs.herdr, "agent_prompt");
     let prompt = prompts.last().unwrap();
     let project = inputs._storage.path().join("resolved-project");

@@ -187,7 +187,7 @@ impl Catalog {
                 if !extension.entrypoint.as_os_str().is_empty() {
                     let resolved = roots.resolve(&extension.entrypoint, base)
                         .map_err(|error| format!("扩展 {} 路径：{error:#}", extension.id))?;
-                    if !preserve_roots || !extension.entrypoint.to_string_lossy().starts_with("${roots.") {
+                    if !preserve_roots || !extension.entrypoint.to_string_lossy().starts_with("${") {
                         extension.entrypoint = resolved;
                     }
                 }

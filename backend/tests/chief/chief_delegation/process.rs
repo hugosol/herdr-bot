@@ -19,17 +19,20 @@ impl TestServer {
         let stderr = root.join(format!("stderr-{index}.log"));
         let stdout = root.join(format!("stdout-{index}.log"));
         let mut input = json!({
-            "listen_addr":"127.0.0.1:0", "static_directory":config.static_directory,
+            "static_directory":config.static_directory,
             "data_directory":config.data_directory,
             "mdns":{"enabled":false},
             "operations":{
                 "start":{"script":config.operations.start.script,"working_directory":root},
                 "stop":{"script":config.operations.stop.script,"working_directory":root}
             },
-            "herdr":{
-                "backend":if config.herdr.backend == herdr_bot::config::HerdrBackend::App { "app" } else { "tui" },
-                "workspace_name":config.herdr.workspace_name,"executable":config.herdr.executable,
-                "app_executable":config.herdr.app_executable,"core_executable":config.herdr.core_executable
+            "core": {
+                "server": {"listen_addr":"127.0.0.1:0"},
+                "herdr":{
+                    "backend":if config.herdr.backend == herdr_bot::config::HerdrBackend::App { "app" } else { "tui" },
+                    "workspace_name":config.herdr.workspace_name,"executable":config.herdr.executable,
+                    "app_executable":config.herdr.app_executable,"core_executable":config.herdr.core_executable
+                }
             },
             "zones":{"registry_file":config.zones.registry_file},
             "tasks":{"storage_file":config.tasks.storage_file,"metadata_file":config.tasks.metadata_file},

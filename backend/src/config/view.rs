@@ -26,7 +26,8 @@ struct Entry {
 
 impl StartupView {
     pub(crate) fn capture(config: &Config) -> (Self, BTreeMap<String, String>) {
-        let effective = serde_json::to_value(config).expect("validated config serializes as JSON");
+        let effective = serde_json::to_value(config.to_document().expect("validated config serializes as TOML"))
+            .expect("validated config serializes as JSON");
         let main_path = config.source.files.first().map(|file| file.path.as_path());
         let mut main = Vec::new();
         let mut local = Vec::new();

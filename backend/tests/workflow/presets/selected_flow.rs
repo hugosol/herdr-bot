@@ -172,7 +172,7 @@ async fn selected_flow_executes_by_stable_identity_without_inventory_gate() {
     s.config.suites.definition_file = s.data.path().join("suites.json");
     s.config.suites.generated_directory = s.data.path().join("generated-suites");
     fs::write(&s.config.suites.definition_file, r#"{"suites":[{"id":"codebase-exploration-omp","name":"Controlled local suite · OMP","harness":"omp"}]}"#).unwrap();
-    s.config = common::load_local_config(s.config, s.data.path(), "[roots]\nproject = '.'\nmeta_data = '${roots.project}/meta-data'\n[values]\napi_url = 'http://127.0.0.1'\n");
+    s.config = common::load_local_config(s.config, s.data.path(), "[core.roots]\nproject = '.'\nmeta_data = '${core.roots.project}/meta-data'\n[core.values]\napi_url = 'http://127.0.0.1'\n");
     s.server = TestServer::start(&s.config).await;
     s.herdr.set_workspaces(json!([
         {"workspace_id":"w-manager","label":s.data.path().file_name().unwrap().to_str().unwrap()},

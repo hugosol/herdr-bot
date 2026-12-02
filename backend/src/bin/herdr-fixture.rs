@@ -2,7 +2,7 @@
 //!
 //! 它模仿 herdr CLI 的命令行形状与新行分隔 JSON 响应，并按自己的可执行文件所在目录读取
 //! `workspaces.json` / `behavior.json`、写下 `calls.jsonl` 与 `tabs.jsonl`。测试把本二进制复制
-//! 到独立临时目录后，把 `[herdr] executable` 指向副本：于是 herdr-bot 走的是**同一套生产调用
+//! 到独立临时目录后，把 `[core.herdr] executable` 指向副本：于是 herdr-bot 走的是**同一套生产调用
 //! 包装层**（逐参数启动、无 Shell），而外部记录来自这个独立进程，不由 herdr-bot 的计算路径生成。
 //!
 //! 支持的命令与行为：

@@ -101,7 +101,7 @@ test('同进程相同已保存标识使用新入口且忽略未选缺失入口�
   const freshFixed = path.join(root, 'next-fixed.ts')
   fs.writeFileSync(freshFixed, `import fs from 'node:fs'; fs.writeFileSync(${JSON.stringify(path.join(root, 'extension-executed'))}, 'EXECUTED'); throw new Error('must not execute during check')`)
   const oldFixed = path.join(root, 'extensions', 'omp-model-cost.ts')
-  fs.writeFileSync(server!.metadataFile, original.replace('${roots.browser_extensions}/omp-model-cost.ts', freshFixed))
+  fs.writeFileSync(server!.metadataFile, original.replace('${core.roots.browser_extensions}/omp-model-cost.ts', freshFixed))
   fs.unlinkSync(oldFixed)
   await finish(await create(zone, saved.id))
   const starts = server!.herdrCalls().filter(call => call.kind === 'agent_start')

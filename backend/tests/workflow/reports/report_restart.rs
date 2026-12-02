@@ -64,7 +64,7 @@ async fn historical_and_new_reports_survive_actual_restart_without_reclaiming_ru
     fs::write(legacy_root.join("run.json"), legacy_run.to_string()).unwrap();
     fs::write(legacy_root.join("history.jsonl"), b"").unwrap();
     fs::write(legacy_root.join("messages.jsonl"), format!("{legacy_report}\n")).unwrap();
-    fs::write(s.data.path().join("report-panel.toml"), format!(r#"listen_addr = '127.0.0.1:0'
+    fs::write(s.data.path().join("report-panel.toml"), format!(r#"core.server.listen_addr = '127.0.0.1:0'
 data_directory = 'restart-data'
 static_directory = 'unused-static'
 [operations.start]
@@ -75,7 +75,7 @@ script = 'unused.bat'
 working_directory = '.'
 [mdns]
 enabled = false
-[herdr]
+[core.herdr]
 workspace_name = 'report-restart'
 executable = '{}'
 [zones]

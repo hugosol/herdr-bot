@@ -14,7 +14,7 @@ test('P51: App fixed scripts return script receipts even with no App running', a
   for (const operation of ['start', 'stop']) {
     fs.writeFileSync(path.join(directory, `app-${operation}.bat`), `@echo off\r\n>>app-calls.txt echo ${operation}\r\nexit /b 0\r\n`)
   }
-  fs.writeFileSync(server.configPath, originalConfig.replace('[herdr]', "[herdr]\nbackend = 'app'") + `
+  fs.writeFileSync(server.configPath, originalConfig.replace('[core.herdr]', "[core.herdr]\nbackend = 'app'") + `
 [operations.app.start]
 script = 'app-start.bat'
 working_directory = '.'

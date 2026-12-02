@@ -569,7 +569,7 @@ async fn the_configured_three_seconds_drives_the_actual_expiry_output() {
 #[tokio::test]
 async fn a_legacy_config_without_a_shutdown_section_arranges_the_default_ten_seconds() {
     let legacy = r#"
-listen_addr = "0.0.0.0:0"
+core.server.listen_addr = "0.0.0.0:0"
 
 [operations.start]
 script = 'unused.bat'
@@ -579,7 +579,7 @@ working_directory = '.'
 script = 'unused.bat'
 working_directory = '.'
 
-[herdr]
+[core.herdr]
 workspace_name = 'bot-playground'
 "#;
     let config =

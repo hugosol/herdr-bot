@@ -43,12 +43,12 @@ impl PowerOff for NeverPowerOff {
 /// 关机倒计时取一个很长的值：这些用例只在会话窗口上做判定，万一形成了安排也在很久之后到期。
 fn config_text(sessions: &str) -> String {
     format!(
-        "listen_addr = \"127.0.0.1:0\"\n\n\
+        "core.server.listen_addr = \"127.0.0.1:0\"\n\n\
          [operations.start]\nscript = 'unused.bat'\nworking_directory = '.'\n\n\
          [operations.stop]\nscript = 'unused.bat'\nworking_directory = '.'\n\n\
          [shutdown]\ncountdown_seconds = 3600\n\n\
          [mdns]\nenabled = false\n\n\
-         [herdr]\nworkspace_name = 'bot-playground'\n\n\
+         [core.herdr]\nworkspace_name = 'bot-playground'\n\n\
          {sessions}"
     )
 }
@@ -482,12 +482,12 @@ fn process_config_text(sessions: &str, history_file: &Path) -> String {
     let metadata_file = toml::Value::String(metadata_file.to_string_lossy().into_owned());
     let history_file = toml::Value::String(history_file.to_string_lossy().into_owned());
     format!(
-        "listen_addr = \"127.0.0.1:0\"\n\n\
+        "core.server.listen_addr = \"127.0.0.1:0\"\n\n\
          [operations.start]\nscript = 'unused.bat'\nworking_directory = '.'\n\n\
          [operations.stop]\nscript = 'unused.bat'\nworking_directory = '.'\n\n\
          [shutdown]\ncountdown_seconds = 3600\n\n\
          [mdns]\nenabled = false\n\n\
-         [herdr]\nworkspace_name = 'bot-playground'\n\n\
+         [core.herdr]\nworkspace_name = 'bot-playground'\n\n\
          [tasks]\nmetadata_file = {metadata_file}\n\n\
          {sessions}\nhistory_file = {history_file}\n"
     )

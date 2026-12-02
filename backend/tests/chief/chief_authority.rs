@@ -73,7 +73,7 @@ impl Panel {
 }
 impl Drop for Panel { fn drop(&mut self) { self.stop(); } }
 fn configure(root: &Path, herdr: &HerdrFixture) {
-    fs::write(root.join("panel.toml"),format!(r#"listen_addr = '127.0.0.1:0'
+    fs::write(root.join("panel.toml"),format!(r#"core.server.listen_addr = '127.0.0.1:0'
 [operations.start]
 script = 'unused.bat'
 working_directory = '.'
@@ -82,7 +82,7 @@ script = 'unused.bat'
 working_directory = '.'
 [mdns]
 enabled = false
-[herdr]
+[core.herdr]
 workspace_name = 'bot-playground'
 executable = '{}'
 [zones]

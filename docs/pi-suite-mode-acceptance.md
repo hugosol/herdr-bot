@@ -35,7 +35,7 @@ python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-suite-pi-mode `
 `$EVIDENCE_DIR` 必须尚不存在，禁止接管旧运行。隔离配置只声明真实、只读依赖：
 
 ```toml
-[roots]
+[core.roots]
 herdr = 'C:/installed/herdr'
 pi_package = 'D:/node_modules/@earendil-works/pi-coding-agent'
 ```

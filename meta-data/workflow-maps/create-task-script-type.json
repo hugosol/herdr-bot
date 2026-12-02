@@ -35,7 +35,7 @@
     "create_script": {
       "title": "对话创建脚本并准备 V2 委托",
       "bot_id": "create-typescript-script",
-      "input": "交付 created_script 或 request 前，读取 ${roots.meta_data}/workflow-maps/create-task-script-type/materials.md 中对应章节；写入交接文件前，读取同文档「材料写入授权」。",
+      "input": "交付 created_script 或 request 前，读取 ${core.roots.meta_data}/workflow-maps/create-task-script-type/materials.md 中对应章节；写入交接文件前，读取同文档「材料写入授权」。",
       "input_rule": [],
       "output_rule": [
         {

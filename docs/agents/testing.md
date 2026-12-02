@@ -145,7 +145,7 @@ python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-paired-history-recove
 `$paths` 是另建的 TOML，只声明安装位置，不复制任何 agent 的常用配置、历史或认证。将下列绝对路径替换为本机实际安装值：
 
 ```toml
-[roots]
+[core.roots]
 herdr = 'C:/absolute/installed-herdr-directory'
 herdr_app = 'C:/absolute/installed-herdr-app-directory'
 herdr_core = 'C:/absolute/installed-core-directory'
@@ -291,7 +291,7 @@ Herdr TUI × OMP、Herdr TUI × Pi、Herdr App/core × OMP、Herdr App/core × P
 为每格新建独占目录，在其中运行 `herdr-bot.exe --config <本格绝对路径>/h7.toml`。以下端口和安装路径为示例：替换为本格启动前确认未占用的高位数值回环端口，以及本次构建的页面和安装二进制。TUI 用 `backend = 'tui'`；App 改成 `backend = 'app'` 并指定本格 App/core。独占宿主中须有唯一同名的 `h7-owned` Workspace／Space。`unused.bat` 可写 `@exit /b 1`，本场景不触发固定操作或关机。
 
 ```toml
-listen_addr = '127.0.0.1:51987'
+core.server.listen_addr = '127.0.0.1:51987'
 static_directory = 'C:/absolute/bot-worktree/backend/static'
 data_directory = '.data'
 local_file = 'h7-config.toml'
@@ -304,7 +304,7 @@ working_directory = '.'
 [operations.stop]
 script = 'unused.bat'
 working_directory = '.'
-[herdr]
+[core.herdr]
 backend = 'tui'
 workspace_name = 'h7-owned'
 executable = 'C:/absolute/herdr.exe'
@@ -323,7 +323,7 @@ map_directory = 'meta-data/workflow-maps'
 run_directory = '.data/workflow-runs'
 ```
 
-`h7-paths.toml` 声明 `[roots]` 下的 `toolkit`、`omp_agent`、`pi_agent` 三个绝对路径。`toolkit` 指向本格带冻结依赖的独占 Toolkit 副本；在该副本的 `extensions/connect-bot/config.yaml` 将 `endpoint` 设为本格 `http://127.0.0.1:<端口>`，保留 `requestTimeoutMs`，不改用户副本。后两个根指向本格的 agent 目录，TUI 对应目录包含 H1 所述的官方状态扩展，App 不借用它。保留本格版本、配置和端口，不保存接入凭据。
+`h7-paths.toml` 声明 `[core.roots]` 下的 `toolkit`、`omp_agent`、`pi_agent` 三个绝对路径。`toolkit` 指向本格带冻结依赖的独占 Toolkit 副本；在该副本的 `extensions/connect-bot/config.yaml` 将 `endpoint` 设为本格 `http://127.0.0.1:<端口>`，保留 `requestTimeoutMs`，不改用户副本。后两个根指向本格的 agent 目录，TUI 对应目录包含 H1 所述的官方状态扩展，App 不借用它。保留本格版本、配置和端口，不保存接入凭据。
 
 准备阶段先不放 Trigger 文件。用本格服务登记 `h7-work` zone；在正常 Task 入口保存一个 **chief** 类型 Task，名称 `H7 chief <格>`、Chat 命名规则 `H7 {task.name} {chat.no}`，agent 选本格，模型与思考级别使用本格配置，Suite、初始 Skill 和固定 prompt 均留空。保留 Task ID、配置与 zone 路径。用 `GET /api/chief` 确认 `{ "current": null }`，用原生布局和历史确认没有本格旧 chief，停止配置阶段的自有后端。
 
@@ -945,7 +945,7 @@ python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-workflow-nesting-file
   --shell-path 'D:/Program Files/Git/bin/bash.exe'
 ```
 
-依赖声明是验收专属 TOML，使用 `[roots]` 下已安装的 `herdr`、`pi_package`、`pi_agent`（只读 `extensions/herdr-agent-state.ts`）及 `chrome`（包含 `chrome.exe` 的目录）。`--chrome <绝对chrome.exe路径>` 可显式选择已经安装的独立 Chromium；不自动发现或下载替代浏览器。Google Chrome 在完全隔离 Windows known-folder 环境中可能将显式独占 profile 误判为默认目录而拒绝调试，此时保留失败，不添加绕过调试限制的 feature flag、不借用用户 profile。已安装 Chromium 的成功只记录该实际浏览器身份，不覆盖 Chrome 失败。不安装宿主、不改 PATH、不读取用户认证。真实模型配置沿用下节的专用 `provider/model/baseUrl/apiKeyEnv` 声明或公开 `CompletionTransport`，不允许确定响应替代。后端必须来自同一独立绝对 `CARGO_TARGET_DIR`；两仓源码根、revision/diff、锁文件、后端身份、已安装依赖及真实 OS 进程均保留。缺依赖非零，不能以准备完成作为通过。
+依赖声明是验收专属 TOML，使用 `[core.roots]` 下已安装的 `herdr`、`pi_package`、`pi_agent`（只读 `extensions/herdr-agent-state.ts`）及 `chrome`（包含 `chrome.exe` 的目录）。`--chrome <绝对chrome.exe路径>` 可显式选择已经安装的独立 Chromium；不自动发现或下载替代浏览器。Google Chrome 在完全隔离 Windows known-folder 环境中可能将显式独占 profile 误判为默认目录而拒绝调试，此时保留失败，不添加绕过调试限制的 feature flag、不借用用户 profile。已安装 Chromium 的成功只记录该实际浏览器身份，不覆盖 Chrome 失败。不安装宿主、不改 PATH、不读取用户认证。真实模型配置沿用下节的专用 `provider/model/baseUrl/apiKeyEnv` 声明或公开 `CompletionTransport`，不允许确定响应替代。后端必须来自同一独立绝对 `CARGO_TARGET_DIR`；两仓源码根、revision/diff、锁文件、后端身份、已安装依赖及真实 OS 进程均保留。缺依赖非零，不能以准备完成作为通过。
 
 场景两次经真实浏览器分别提交独立业务文字和不同文件字节，运行 root → middle → leaf 命名重映射，再让子交付分别进入普通执行者及另一子流程。实际 native read 调用与对应 tool result、原生 Session/Run/执行身份、输入绑定和交付字节共同作为证据，不只比地址。根空输入与嵌套空输入执行者不得读取或猜测材料路径，可选 appendix 明确缺席。首次 leaf 执行者实际停轮等待业务 release 后，driver 原地改写已派发文件；另一次实际派发后删除输入，再明确 release，真实执行者必须保留读取错误、报告不可完成，1.25 秒窗口内不修复或重试。release 是记录在原生历史的显式业务输入，不编辑运行记录，也不替模型选择工具。
 
@@ -960,7 +960,7 @@ python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-workflow-nesting-file
 提供**专用验收配置** `isolated-paths.toml`，不得指向用户业务、现有 Session 或用户 agent 配置。路径根仍经 `herdr-paths` 解析；例如：
 
 ```toml
-[roots]
+[core.roots]
 herdr = 'C:/installed/herdr'
 pi_package = 'D:/node_modules/@earendil-works/pi-coding-agent'
 # 仅只读加载此根下 extensions/herdr-agent-state.ts，不复制用户状态。
@@ -1088,7 +1088,7 @@ python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-workflow-nesting-plan
 依赖文件只声明已安装程序、只读集成入口和规划技能来源，不指向用户认证或业务配置。入口通过同目录本 worktree 的 `herdr-paths.exe` 解析根引用；不会安装宿主、提权或改全局 PATH。所需根：
 
 ```toml
-[roots]
+[core.roots]
 herdr = 'D:/installed/herdr'
 pi_package = 'D:/node_modules/@earendil-works/pi-coding-agent'
 omp_package = 'D:/node_modules/@oh-my-pi/pi-coding-agent'

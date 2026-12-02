@@ -119,10 +119,10 @@ mod tests {
     #[test]
     fn renders_once_and_preserves_escaped_keys_and_literal_syntax() {
         let dictionary = PromptDictionary::new(BTreeMap::from([
-            ("values.repo".into(), "D:/工作/${not-expanded}".into()),
-            ("values.api".into(), "http://127.0.0.1:4321".into()),
+            ("core.values.repo".into(), "D:/工作/${not-expanded}".into()),
+            ("core.values.api".into(), "http://127.0.0.1:4321".into()),
         ]), Arc::default());
-        assert_eq!(dictionary.render(Field::TaskPrompt, "${values.repo} $${missing} ${values.api} $x ${open").unwrap(),
+        assert_eq!(dictionary.render(Field::TaskPrompt, "${core.values.repo} $${missing} ${core.values.api} $x ${open").unwrap(),
             "D:/工作/${not-expanded} ${missing} http://127.0.0.1:4321 $x ${open");
     }
 

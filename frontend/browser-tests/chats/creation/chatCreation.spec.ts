@@ -277,7 +277,7 @@ test('App 创建在默认 Space 降级后显示实际位置并等待原生 ready
   const host = path.join(directory, 'herdr', 'herdr-fixture.exe')
   fs.writeFileSync(path.join(directory, 'herdr', 'chat-app-mode'), '')
   let config = fs.readFileSync(server.configPath, 'utf8')
-    .replace('[herdr]', `[herdr]\nbackend = 'app'\napp_executable = '${host}'\ncore_executable = '${host}'`)
+    .replace('[core.herdr]', `[core.herdr]\nbackend = 'app'\napp_executable = '${host}'\ncore_executable = '${host}'`)
   if (process.env.HERDR_BOT_ROUTING_STATIC !== undefined) {
     config = config.replace(/^static_directory = .*$/m, `static_directory = '${process.env.HERDR_BOT_ROUTING_STATIC}'`)
   }

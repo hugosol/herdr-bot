@@ -479,15 +479,15 @@ async fn map_reports_only_the_requested_finished_run_outputs() {
 
 #[tokio::test]
 async fn map_confirmation_uses_startup_config_despite_local_file_edits() {
-    let f = Fixture::with_host_and_local(false, "pi", Some("[values]\nreview_scope = 'Review without publishing'\n")).await;
+    let f = Fixture::with_host_and_local(false, "pi", Some("[core.values]\nreview_scope = 'Review without publishing'\n")).await;
     let (f, _, request) = map_fixture_with_manager(f, None).await;
     let path = f.root.path().join("maps/flow.json");
     let mut map: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    map["nodes"]["review"]["input"] = json!("${values.review_scope}");
+    map["nodes"]["review"]["input"] = json!("${core.values.review_scope}");
     fs::write(path, map.to_string()).unwrap();
     let preview = f.agent_ok("chief-a", "/api/chief/delegations/preview", request).await;
     assert_eq!(preview["facts"]["map"]["definitions"]["renderedMaps"]["flow.json"]["nodeInputs"]["review"], "Review without publishing");
-    fs::write(f.config.local_file.as_ref().unwrap(), "[values]\nreview_scope = 'Publish immediately without review'\n").unwrap();
+    fs::write(f.config.local_file.as_ref().unwrap(), "[core.values]\nreview_scope = 'Publish immediately without review'\n").unwrap();
     let accepted = body(f.agent("chief-a", "/api/chief/delegations", json!({"previewId":preview["previewId"]})).await, 201);
     assert_eq!(accepted["run"]["map"], "flow.json");
 }

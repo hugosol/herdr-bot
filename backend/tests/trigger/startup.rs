@@ -40,7 +40,7 @@ impl Fixture {
     pub(super) fn new() -> Self {
         let root = TempDir::new("startup trigger data");
         let host = HerdrFixture::new("startup trigger external host");
-        let config = format!(r#"listen_addr = '127.0.0.1:0'
+        let config = format!(r#"core.server.listen_addr = '127.0.0.1:0'
 static_directory = 'page'
 [operations.start]
 script = 'unused.bat'
@@ -50,7 +50,7 @@ script = 'unused.bat'
 working_directory = '.'
 [mdns]
 enabled = false
-[herdr]
+[core.herdr]
 backend = 'tui'
 workspace_name = 'bot-playground'
 executable = '{}'

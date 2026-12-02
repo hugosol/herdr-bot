@@ -8,14 +8,15 @@ test('Config follows Trigger and displays original per-file configuration read-o
   try {
     const longNote = 'configpathsegment'.repeat(18) + 'end'
     const mainSource = fs.readFileSync(server.configPath, 'utf8')
-      .replace(/^data_directory = .*$/m, "data_directory = '${roots.project}/.data'")
+      .replace(/^data_directory = .*$/m, "data_directory = '${core.roots.project}/.data'")
     const localSource = fs.readFileSync(server.localConfigPath, 'utf8') +
-      `project = '${server.cwd}'\nmeta_data = '\${roots.project}/meta-data'\n` +
-      `\n[herdr]\nworkspace_name = 'config-browser-workspace'\n\n[values]\nbrowser_note = '${longNote}'\n`
+      `project = '${server.cwd}'\nmeta_data = '\${core.roots.project}/meta-data'\n` +
+      `\n[core.herdr]\nworkspace_name = 'config-browser-workspace'\n\n[core.values]\nbrowser_note = '${longNote}'\n` +
+      `\n[features.suite.mcp]\ncodebase_memory_mcp = '\${core.roots.project}/tools'\n`
     fs.writeFileSync(server.configPath, mainSource)
     fs.writeFileSync(server.localConfigPath, localSource)
     await server.restart()
-    const changedMain = mainSource.replace('${roots.project}/.data', '${roots.project}/next-data')
+    const changedMain = mainSource.replace('${core.roots.project}/.data', '${core.roots.project}/next-data')
     const changedLocal = localSource.replace('config-browser-workspace', 'only-on-disk')
     fs.writeFileSync(server.configPath, changedMain)
     fs.writeFileSync(server.localConfigPath, changedLocal)
@@ -48,15 +49,17 @@ test('Config follows Trigger and displays original per-file configuration read-o
     expect(firstGroup).toBeGreaterThan(0)
     expect(rootItems.slice(0, firstGroup).map(item => item.label)).toEqual(expect.arrayContaining(['data_directory', 'local_file']))
     expect(rootItems.slice(firstGroup).every(item => item.grouped)).toBe(true)
-    await expect(value(mainGroup, 'data_directory')).toHaveText('${roots.project}/.data')
+    await expect(value(mainGroup, 'data_directory')).toHaveText('${core.roots.project}/.data')
     await expect(value(mainGroup.getByText('mdns', { exact: true }).locator('..'), 'enabled')).toHaveText('false')
     const mainHerdr = mainGroup.getByText('herdr', { exact: true }).locator('..')
     await expect(value(mainHerdr, 'workspace_name')).toHaveText('bot-playground')
     await expect(mainHerdr.getByText('backend', { exact: true })).toHaveCount(0)
-    await expect(value(localGroup, 'meta_data')).toHaveText('${roots.project}/meta-data')
+    await expect(localGroup.locator(':scope > .config-panel__tree > details > summary')).toHaveText(['core', 'features'])
+    await expect(value(localGroup.getByText('mcp', { exact: true }).locator('..'), 'codebase_memory_mcp')).toHaveText('${core.roots.project}/tools')
+    await expect(value(localGroup, 'meta_data')).toHaveText('${core.roots.project}/meta-data')
     await expect(value(localGroup, 'workspace_name')).toHaveText('config-browser-workspace')
     await expect(value(localGroup, 'browser_note')).toHaveText(longNote)
-    await expect(taskOptions.getByText('${roots.browser_extensions}/omp-herdr-agent-state.ts', { exact: true })).toBeVisible()
+    await expect(taskOptions.getByText('${core.roots.browser_extensions}/omp-herdr-agent-state.ts', { exact: true })).toBeVisible()
     const agentsSummary = taskOptions.getByText('agents', { exact: true })
     const agents = agentsSummary.locator('..')
     const firstAgent = agents.getByText('[0]', { exact: true }).locator('..')
@@ -81,7 +84,7 @@ test('Config follows Trigger and displays original per-file configuration read-o
     await page.reload()
     await config.click()
     await expect(firstAgentLabel).toHaveText('config-browser-omp')
-    await expect(value(mainGroup, 'data_directory')).toHaveText('${roots.project}/.data')
+    await expect(value(mainGroup, 'data_directory')).toHaveText('${core.roots.project}/.data')
     await expect(value(localGroup, 'workspace_name')).toHaveText('config-browser-workspace')
 
     await page.setViewportSize({ width: 320, height: 720 })

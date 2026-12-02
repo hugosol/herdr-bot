@@ -13,7 +13,7 @@ pub(super) fn resolve_command_and_cwd(config: &mut serde_json::Value, roots: &Ro
 
 pub(super) fn resolve_command(config: &mut serde_json::Value, roots: &Roots, base: &Path) -> Result<(), String> {
     if let Some(value) = config.get("command").and_then(serde_json::Value::as_str)
-        && ["${roots.", "./", "../", ".\\", "..\\"].iter().any(|prefix| value.starts_with(prefix))
+        && ["${", "./", "../", ".\\", "..\\"].iter().any(|prefix| value.starts_with(prefix))
     {
         config["command"] = resolve_path(value, roots, base)?;
     }

@@ -97,11 +97,11 @@ fn configure(root: &Path, herdr: &HerdrFixture, storage: Option<&str>) {
     let script = fixtures.join("operations/success.bat");
     let operations = fixtures.join("operations");
     let mut config = format!(
-        "listen_addr = '127.0.0.1:0'\n\n\
+        "core.server.listen_addr = '127.0.0.1:0'\n\n\
          [operations.start]\nscript = '{}'\nworking_directory = '{}'\n\n\
          [operations.stop]\nscript = '{}'\nworking_directory = '{}'\n\n\
          [mdns]\nenabled = false\n\n\
-         [herdr]\nworkspace_name = 'bot-playground'\nexecutable = '{}'\n",
+         [core.herdr]\nworkspace_name = 'bot-playground'\nexecutable = '{}'\n",
         script.display(),
         operations.display(),
         script.display(),
@@ -117,17 +117,19 @@ fn configure(root: &Path, herdr: &HerdrFixture, storage: Option<&str>) {
 fn configure_delivery(root: &Path, herdr: &HerdrFixture) {
     let roots = toml::Table::from_iter([
         ("project".into(), toml::Value::String(root.to_string_lossy().into_owned())),
-        ("meta_data".into(), toml::Value::String("${roots.project}/meta-data".into())),
-        ("data".into(), toml::Value::String("${roots.project}/.data".into())),
-        ("suite_resources".into(), toml::Value::String("${roots.data}/suites".into())),
+        ("meta_data".into(), toml::Value::String("${core.roots.project}/meta-data".into())),
+        ("data".into(), toml::Value::String("${core.roots.project}/.data".into())),
+        ("suite_resources".into(), toml::Value::String("${core.roots.data}/suites".into())),
         ("zone_parent".into(), toml::Value::String(root.to_string_lossy().into_owned())),
     ]);
     let mut config: toml::Value = toml::from_str(include_str!("../../../herdr-bot.toml")).unwrap();
     let local = json!({
-        "listen_addr": "127.0.0.1:0",
+        "core": {
+            "server": {"listen_addr": "127.0.0.1:0"},
+            "herdr": {"backend": "tui", "workspace_name": "bot-playground", "executable": herdr.executable()},
+            "roots": roots,
+        },
         "mdns": {"enabled": false},
-        "herdr": {"backend": "tui", "workspace_name": "bot-playground", "executable": herdr.executable()},
-        "roots": roots,
     });
     fs::write(root.join(config["local_file"].as_str().unwrap()), toml::to_string(&local).unwrap()).unwrap();
     let operations = common::repo_fixtures_dir().join("operations");

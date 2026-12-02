@@ -99,11 +99,11 @@ impl Lifecycle {
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
         common::install_bot_scripts(&root.path().join("bots"));
         let config = json!({
-            "listen_addr":"127.0.0.1:0", "data_directory":root.path().join("data"),
+            "data_directory":root.path().join("data"),
             "static_directory":repo.join("backend/static"),
             "mdns":{"enabled":false},
             "operations":{"start":{"script":"unused.bat","working_directory":root.path()},"stop":{"script":"unused.bat","working_directory":root.path()}},
-            "herdr":{"workspace_name":"lifecycle","executable":herdr.executable()},
+            "core": {"server":{"listen_addr":"127.0.0.1:0"}, "herdr":{"workspace_name":"lifecycle","executable":herdr.executable()}},
             "tasks":{"storage_file":root.path().join("tasks.json"),"metadata_file":root.path().join("options.toml")},
             "zones":{"registry_file":root.path().join("zones.json")},
             "sessions":{"history_file":root.path().join("history.json"),"online_timeout_seconds":120},

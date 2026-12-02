@@ -15,7 +15,7 @@ afterEach(() => vi.unstubAllGlobals())
 it('shows read-only key/value pairs under their file paths, including when another file fails', async () => {
   mockConfig(Promise.resolve(Response.json({ files: [
     { path: 'C:/bot/herdr-bot.toml', entries: [{ key: 'mdns.enabled', value: false }, { key: 'tasks.limit', value: 0 }], error: null },
-    { path: 'C:/bot/config.local.toml', entries: [{ key: 'roots.project', value: 'C:/work/project with spaces' }, { key: 'values.note', value: 'first line\nsecond line' }, { key: 'values.extra', value: ['one', { nested: true }] }, { key: 'values.empty', value: {} }], error: null },
+    { path: 'C:/bot/config.local.toml', entries: [{ key: 'core.roots.project', value: 'C:/work/project with spaces' }, { key: 'core.values.note', value: 'first line\nsecond line' }, { key: 'core.values.extra', value: ['one', { nested: true }] }, { key: 'core.values.empty', value: {} }], error: null },
     { path: 'C:/bot/task-options.toml', entries: [], error: 'Task 目录无法读取' },
   ] })))
   const { container } = render(<ConfigPanel />)
@@ -38,14 +38,14 @@ it('keeps array members and nested lists together and distinguishes literal keys
     { key: 'agents[1].label', value: 'Pi' },
     { key: 'models[0].thinking.omp[0]', value: 'low' },
     { key: 'models[0].thinking.omp[1]', value: 'high' },
-    { key: 'values["group.label"]', value: 'literal dot' },
-    { key: 'values.group.label', value: 'nested label' },
-    { key: `values[${JSON.stringify(quoted)}]`, value: 'quoted key' },
-    { key: 'values.__proto__.label', value: 'ordinary field' },
-    { key: 'values.0.label', value: 'numeric object key' },
-    { key: 'values.empty', value: [] },
-    { key: 'values.unset', value: null },
-    { key: 'values.blank', value: '' },
+    { key: 'core.values["group.label"]', value: 'literal dot' },
+    { key: 'core.values.group.label', value: 'nested label' },
+    { key: `core.values[${JSON.stringify(quoted)}]`, value: 'quoted key' },
+    { key: 'core.values.__proto__.label', value: 'ordinary field' },
+    { key: 'core.values.0.label', value: 'numeric object key' },
+    { key: 'core.values.empty', value: [] },
+    { key: 'core.values.unset', value: null },
+    { key: 'core.values.blank', value: '' },
   ]
   mockConfig(Promise.resolve(Response.json({ files: [{ path: 'task-options.toml', entries, error: null }] })))
   render(<ConfigPanel />)
@@ -78,19 +78,19 @@ it('keeps array members and nested lists together and distinguishes literal keys
 it('places root values before groups without reordering mixed array members', async () => {
   mockConfig(Promise.resolve(Response.json({ files: [{
     path: 'herdr-bot.toml', error: null, entries: [
-      { key: 'herdr.backend', value: 'app' },
+      { key: 'core.herdr.backend', value: 'app' },
       { key: 'data_directory', value: 'state' },
-      { key: 'values.mixed[0].id', value: 'first' },
+      { key: 'core.values.mixed[0].id', value: 'first' },
       { key: 'local_file', value: 'config.local.toml' },
-      { key: 'values.mixed[1]', value: 'second' },
-      { key: 'listen_addr', value: '127.0.0.1:18787' },
+      { key: 'core.values.mixed[1]', value: 'second' },
+      { key: 'core.server.listen_addr', value: '127.0.0.1:18787' },
     ],
   }] })))
   render(<ConfigPanel />)
   const file = await screen.findByRole('region', { name: 'herdr-bot.toml' })
   const root = file.querySelector(':scope > .config-panel__tree')!
   expect(Array.from(root.children, child => child.firstElementChild?.textContent)).toEqual([
-    'data_directory', 'local_file', 'listen_addr', 'herdr', 'values',
+    'data_directory', 'local_file', 'core',
   ])
   const mixed = within(file).getByText('mixed', { exact: true }).closest('details')!
   expect(within(mixed).getAllByRole('definition').map(item => item.textContent)).toEqual(['first', 'second'])

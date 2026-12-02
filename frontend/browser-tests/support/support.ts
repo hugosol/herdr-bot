@@ -202,14 +202,14 @@ function writeConfig(
   cwd: string,
 ): string {
   const configPath = path.join(directory, 'herdr-bot.toml')
-  const herdrLines = ['[herdr]', `workspace_name = '${herdr.workspaceName}'`]
+  const herdrLines = ['[core.herdr]', `workspace_name = '${herdr.workspaceName}'`]
   if (herdr.executable !== undefined) {
     herdrLines.push(`executable = '${herdr.executable}'`)
   }
   fs.writeFileSync(
     configPath,
     [
-      `listen_addr = "${listenAddr}"`,
+      `core.server.listen_addr = "${listenAddr}"`,
       `local_file = '${localConfigName}'`,
       `static_directory = '${path.join(repoRoot, 'backend', 'static')}'`,
       `data_directory = '${path.join(cwd, '.data')}'`,
@@ -384,14 +384,14 @@ async function startServerImpl(options: StartServerOptions, listenAddr: string):
     const extensionDirectory = path.join(directory, 'extensions')
     fs.mkdirSync(extensionDirectory)
     const localConfigPath = path.join(directory, localConfigName)
-    fs.writeFileSync(localConfigPath, `[roots]\nbrowser_extensions = '${extensionDirectory}'\n`)
+    fs.writeFileSync(localConfigPath, `[core.roots]\nbrowser_extensions = '${extensionDirectory}'\n`)
     const metadata = fs.readFileSync(path.join(repoRoot, 'meta-data', 'task-options.toml'), 'utf8')
     fs.writeFileSync(metadataFile, metadata.replace(/(\[\[extensions\]\][\s\S]*?entrypoint = )'[^']+'/g, (_line, prefix: string) => {
       const id = prefix.match(/^id = '([^']+)'/m)![1]
       const relative = `${id}.ts`
       const entrypoint = path.join(extensionDirectory, relative)
       fs.writeFileSync(entrypoint, `import fs from 'node:fs'; fs.writeFileSync(${JSON.stringify(path.join(directory, 'extension-executed'))}, ${JSON.stringify(relative)}); throw new Error('FILE CHECK MUST NOT EXECUTE')\n`)
-      return `${prefix}'\${roots.browser_extensions}/${relative}'`
+      return `${prefix}'\${core.roots.browser_extensions}/${relative}'`
     }))
     if (options.herdr !== undefined) {
       if (!fs.existsSync(herdrFixtureBinary)) {
@@ -444,7 +444,7 @@ async function startServerImpl(options: StartServerOptions, listenAddr: string):
           if (!listenAddr.endsWith(':0') || !bindCollision || attempt >= 31) throw error
           const address = await browserListenAddress(listenAddr)
           const config = fs.readFileSync(configPath, 'utf8')
-          fs.writeFileSync(configPath, config.replace(/^listen_addr = "[^"]*"/m, `listen_addr = "${address}"`))
+          fs.writeFileSync(configPath, config.replace(/^core\.server\.listen_addr = "[^"]*"/m, `core.server.listen_addr = "${address}"`))
           continue
         }
         await waitForTasks(`http://${localHost}:${running.port}`)

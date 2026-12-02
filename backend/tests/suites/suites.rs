@@ -26,7 +26,7 @@ async fn dap_catalog_is_edit_only_and_only_omp_suites_can_select_ids() {
     assert_eq!(serde_json::from_str::<Value>(&listing.body).unwrap()["dap"], json!([]));
 
     // Declaration only: the root and adapter executable are intentionally absent.
-    let native = json!({"command":"${roots.dap_fixture}/missing.exe", "languages":["rust"], "connectMode":"stdio"});
+    let native = json!({"command":"${core.roots.dap_fixture}/missing.exe", "languages":["rust"], "connectMode":"stdio"});
     let definition = json!({"name":"Fixture adapter", "description":"Windows x64 fixture", "config":native});
     let dap_path = config.suites.dap_directory.join("codelldb.json");
     fs::create_dir_all(&config.suites.dap_directory).unwrap();
@@ -116,14 +116,14 @@ fn shared_metadata(root: &TempDir, config: &mut herdr_bot::Config) -> String {
     let directory = root.path().join("metadata elsewhere");
     fs::create_dir_all(&directory).unwrap();
     config.tasks.metadata_file = directory.join("options.toml");
-    let roots_file = root.path().join("isolated-roots.toml");
-    fs::write(&roots_file, "[roots]\npi_extensions = 'unavailable dependencies'\n").unwrap();
+    let roots_file = root.path().join("isolated-core.roots.toml");
+    fs::write(&roots_file, "[features.suite.extensions]\npi_extensions = 'unavailable dependencies'\n").unwrap();
     config.roots = herdr_bot::paths::Roots::load(&roots_file).unwrap();
     let mut metadata: toml::Value = toml::from_str(&fs::read_to_string(common::test_metadata_file()).unwrap()).unwrap();
     let extensions = metadata["extensions"].as_array_mut().unwrap();
     extensions.retain(|extension| extension["kind"].as_str() == Some("fixed"));
     let connect = extensions.iter_mut().find(|extension| extension["id"].as_str() == Some("pi-connect-bot")).unwrap();
-    connect["entrypoint"] = toml::Value::String("${roots.pi_extensions}/connect-bot.ts".into());
+    connect["entrypoint"] = toml::Value::String("${features.suite.extensions.pi_extensions}/connect-bot.ts".into());
     let raw = toml::to_string(&metadata).unwrap();
     fs::write(&config.tasks.metadata_file, &raw).unwrap();
     raw
@@ -158,7 +158,7 @@ async fn suite_paths_save_without_resources_and_fixed_catalog_preserves_roles() 
     assert!(!root.path().join("unavailable dependencies").exists());
     let mut choices = [
         json!({"id":"shared-pi","name":"Shared choices · Pi","harness":"pi","codemode":"on","skills":[],"mcp":[],"prompts":[],
-            "extensions":["${roots.pi_extensions}/pi-web-access/index.ts","packages with spaces/entry.ts"]}),
+            "extensions":["${features.suite.extensions.pi_extensions}/pi-web-access/index.ts","packages with spaces/entry.ts"]}),
         json!({"id":"shared-omp","name":"Shared choices · OMP","harness":"omp","skills":[],"mcp":[],"lsp":[],"dap":[],
             "extensions":["custom-omp.ts"]}),
     ];
@@ -220,8 +220,8 @@ async fn invalid_response_catalogs_reject_all_suite_writes_before_persistence() 
     edited["name"] = json!("Never updated · OMP");
     for damage in [
         "invalid TOML [".to_owned(),
-        metadata.replace("${roots.pi_extensions}", "${roots.unknown}"),
-        metadata.replace("${roots.pi_extensions}/connect-bot.ts", ""),
+        metadata.replace("${features.suite.extensions.pi_extensions}", "${core.roots.unknown}"),
+        metadata.replace("${features.suite.extensions.pi_extensions}/connect-bot.ts", ""),
     ] {
         fs::write(&config.tasks.metadata_file, damage).unwrap();
         let response = get_over_tcp(server.addr(), "/api/suites").await;
