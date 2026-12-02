@@ -9,8 +9,10 @@ import {
   type HistoryChat,
   type NativeRecordSelector,
 } from '../controllers/chatController'
+import { listBots } from '../controllers/botController'
 import { fetchTasks, type Task, type TaskOptions, type TaskSelection } from '../controllers/taskController'
 import { modelCompatibility } from '../tasks/TaskModelControls'
+import { indexBotsByTask, isTaskVisible } from '../tasks/taskVisibility'
 import { TaskSelectionControls, TaskSuiteControl, skillUnavailable, suiteCompatibility } from '../tasks/TaskSelectionControls'
 import { fetchZones, type ZoneRegistration } from '../controllers/zoneController'
 import { GroupOptions, useGroupRefresh } from '../app/entityGroups'
@@ -108,10 +110,13 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
   // 弹窗打开时读取后端共享 Task；没有 Task 时明确说明，而不是让确认按钮假装可用。
   useEffect(() => {
     let cancelled = false
-    void fetchTasks().then((result) => {
+    void Promise.all([fetchTasks(), listBots()]).then(([result, catalog]) => {
       if (cancelled) return
       if (result.kind === 'ok') {
-        const available = chief ? result.tasks.filter(task => task.taskType === 'chief') : result.tasks
+        const botsByTask = indexBotsByTask(catalog.bots)
+        const available = result.tasks.filter(task =>
+          (!chief || task.taskType === 'chief') && isTaskVisible(botsByTask.get(task.id)),
+        )
         setTasks(available)
         setOptions(result.options)
         setTaskId(current => {
@@ -127,6 +132,10 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
             : '无法读取 Task：请求没有得到可用响应。',
         )
       }
+    }).catch((error: unknown) => {
+      if (cancelled) return
+      setTasks(null)
+      setLoadError(error instanceof Error ? error.message : '无法读取 Bot 目录。')
     })
     return () => {
       cancelled = true
@@ -365,7 +374,7 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
         </select>
         {taskPrompt !== undefined && <ChatPrompt value={taskPrompt} />}
 
-        {tasks !== null && !selectedTask && startingTaskId && !tasks.some(task => task.id === startingTaskId) && <p role="status">{rerun === undefined ? '默认' : '来源'} Task「{startingTaskId}」不存在，请选择。</p>}
+        {tasks !== null && !selectedTask && startingTaskId && !tasks.some(task => task.id === startingTaskId) && <p role="status">{rerun === undefined ? '默认' : '来源'} Task「{startingTaskId}」不存在或不可选，请选择。</p>}
         {tasks !== null && !selectedTask && rerun !== undefined && startingTaskId === '' && <p role="status">历史记录未保存来源 Task，请选择。</p>}
 
         {selection && options && <>

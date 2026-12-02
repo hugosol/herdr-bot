@@ -20,6 +20,7 @@ type RecordedCall = { url: string; method: string; body: string | null }
 
 function mockFetch(
   reply: (url: string, method: string, body: string | null) => Promise<Response> | Response,
+  loadBots: () => Promise<Response> | Response = () => jsonResponse(200, { bots: [] }),
 ) {
   const calls: RecordedCall[] = []
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -27,7 +28,7 @@ function mockFetch(
     const method = init?.method ?? 'GET'
     const body = typeof init?.body === 'string' ? init.body : null
     calls.push({ url, method, body })
-    return reply(url, method, body)
+    return url === '/api/scheduler/bots' ? loadBots() : reply(url, method, body)
   })
   vi.stubGlobal('fetch', fetchMock)
   return { calls, fetchMock }
@@ -128,6 +129,57 @@ const RERUN_OPTIONS: TaskOptions = {
   thinking: { omp: { default: [] }, pi: { default: [], 'pi-model': ['minimal', 'high'] } },
   skills: ['teach'],
 }
+
+
+it('Task 候选按关联 Bot 聚合可见性，不按 Bot 名称或顺序判断', async () => {
+  const cases = [
+    { id: 'hidden', flags: [false] },
+    { id: 'unbound', flags: [] },
+    { id: 'visible', flags: [true] },
+    { id: 'mixed', flags: [false, true] },
+    { id: 'reversed', flags: [true, false] },
+    { id: 'all-hidden', flags: [false, false] },
+  ]
+  const tasks = cases.map(({ id }) => ({ ...TASK, id, name: id }))
+  const bots = cases.flatMap(({ id, flags }) => flags.map((visible, index) => ({
+    id: id + index, name: 'unbound', task_id: id, visible,
+    when: '', description: '', input_rule: '', output_rule: '',
+  })))
+  mockFetch(url => url === '/api/tasks'
+    ? jsonResponse(200, { tasks, options: RERUN_OPTIONS })
+    : jsonResponse(200, { zones: [] }), () => jsonResponse(200, { bots }))
+  render(<ChatCreationDialog onClose={() => {}} />)
+  const select = screen.getByRole('combobox', { name: 'Task' })
+  await vi.waitFor(() => expect(select).toBeEnabled())
+  expect(within(select).getAllByRole('option').map(option => (option as HTMLOptionElement).value))
+    .toEqual(['', 'unbound', 'visible', 'mixed', 'reversed'])
+  expect(select).toHaveValue('unbound')
+})
+
+it.each([false, true])('隐藏默认 Task 不被选中，chief=%s', async chief => {
+  mockFetch(url => url === '/api/tasks'
+    ? jsonResponse(200, { tasks: [{ ...TASK, taskType: chief ? 'chief' : 'normal' }], options: RERUN_OPTIONS })
+    : jsonResponse(200, { zones: [] }), () => jsonResponse(200, { bots: [{
+      id: 'hidden', name: 'hidden', task_id: TASK.id, visible: false,
+      when: '', description: '', input_rule: '', output_rule: '',
+    }] }))
+  render(<ChatCreationDialog chief={chief} initialTaskId={TASK.id} onClose={() => {}} />)
+  expect(await screen.findByText('默认 Task「tpl-1」不存在或不可选，请选择。')).toBeVisible()
+  expect(screen.getByRole('combobox', { name: 'Task' })).toHaveValue('')
+  expect(screen.getByRole('option', { name: '没有可用的 Task' })).toBeInTheDocument()
+  expect(screen.getByTestId('chat-create-submit')).toBeDisabled()
+})
+
+it('Bot 目录失败不会把 Task 当作无关联 Bot 放行', async () => {
+  mockFetch(url => url === '/api/tasks'
+    ? jsonResponse(200, { tasks: [TASK], options: RERUN_OPTIONS })
+    : jsonResponse(200, { zones: [] }), () => jsonResponse(503, { message: 'Bot 目录读取失败' }))
+  render(<ChatCreationDialog onClose={() => {}} />)
+  expect(await screen.findByTestId('chat-load-error')).toHaveTextContent('Bot 目录读取失败')
+  expect(screen.getByRole('combobox', { name: 'Task' })).toBeDisabled()
+  expect(screen.queryByRole('option', { name: '审查（omp）' })).not.toBeInTheDocument()
+  expect(screen.getByTestId('chat-create-submit')).toBeDisabled()
+})
 
 function mockHistoryLaunch(history: Partial<HistoryChat>, getTasks: () => Task[] = () => [TASK], options = RERUN_OPTIONS) {
   return mockFetch((url, method, body) => {
@@ -244,7 +296,7 @@ it('来源 Task 删除后可手动补齐，保留空 prompt 与原先的 Retro �
     launchOptions: { agent: 'pi', zoneId: 'test/alpha', chatNameRule: '历史复盘', trigger: { prompt: '' }, retro },
   }, () => [{ ...TASK, prompt: '不应用于本次的 Task prompt' }])
   const dialog = await openHistoryRerun(user)
-  expect(await dialog.findByText('来源 Task「deleted-task」不存在，请选择。')).toBeVisible()
+  expect(await dialog.findByText('来源 Task「deleted-task」不存在或不可选，请选择。')).toBeVisible()
   expect(dialog.getByText('retro-native')).toBeVisible()
   const task = dialog.getByRole('combobox', { name: 'Task' })
   expect(task).toHaveValue('')

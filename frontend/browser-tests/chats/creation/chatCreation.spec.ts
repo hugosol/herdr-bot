@@ -92,6 +92,76 @@ function callsOfKind(kind: string): Record<string, unknown>[] {
   return (server?.herdrCalls() ?? []).filter((call) => call.kind === kind)
 }
 
+test('发起 Chat 和 Task 页按 Bot 可见性筛选，隐藏项不可发起', async ({ page }, testInfo) => {
+  server = await startServer()
+  const zones = await prepareZones(server.baseURL)
+  const cases: { name: string; flags: (boolean | undefined)[]; shown: boolean }[] = [
+    { name: '全部隐藏', flags: [false, false], shown: false },
+    { name: '无关联', flags: [], shown: true },
+    { name: '可见', flags: [true], shown: true },
+    { name: '先隐藏后可见', flags: [false, true], shown: true },
+    { name: '先可见后隐藏', flags: [true, false], shown: true },
+    { name: '单项隐藏', flags: [false], shown: false },
+    { name: '默认可见', flags: [undefined], shown: true },
+  ]
+  const directory = path.join(server.cwd, 'meta-data', 'bots')
+  fs.mkdirSync(directory, { recursive: true })
+  for (const [index, entry] of cases.entries()) {
+    const task = await prepareTask(server.baseURL, { ...TASK, name: entry.name })
+    for (const [n, visible] of entry.flags.entries()) {
+      const id = 'bot-' + index + '-' + n
+      fs.writeFileSync(path.join(directory, id + '.json'), JSON.stringify({
+        id, name: id, task_id: task.id, visible,
+        when: '', description: '', input_rule: '', output_rule: '',
+      }))
+    }
+  }
+  await page.goto(server.baseURL)
+  const dialog = await openChatDialog(page, zones.normal, true)
+  const select = dialog.getByRole('combobox', { name: 'Task', exact: true })
+  await expect(select).toBeEnabled()
+  await expect(select.locator('option')).toHaveText([
+    '请选择 Task', ...cases.filter(entry => entry.shown).map(entry => entry.name + '（omp）'),
+  ])
+  await select.selectOption({ label: '先可见后隐藏（omp）' })
+  await expect(select.locator('option:checked')).toHaveText('先可见后隐藏（omp）')
+  await page.screenshot({ path: testInfo.outputPath('task-visibility.png'), fullPage: true })
+  await dialog.getByRole('button', { name: '关闭', exact: true }).click()
+  await page.getByRole('button', { name: '展开导航', exact: true }).click()
+  await page.getByTestId('tab-tasks').click()
+  const toggle = page.getByRole('button', { name: '仅显示 visible Task' })
+  const list = page.getByTestId('task-list')
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true')
+  for (const entry of cases) {
+    await expect(list.getByRole('heading', { name: entry.name, exact: true })).toHaveCount(entry.shown ? 1 : 0)
+  }
+  await page.screenshot({ path: testInfo.outputPath('task-visible-default.png'), fullPage: true })
+  await toggle.click()
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false')
+  for (const entry of cases) {
+    const row = list.getByTestId('task-item').filter({ has: page.getByRole('heading', { name: entry.name, exact: true }) })
+    await expect(row).toBeVisible()
+    await expect(row.getByTestId('task-create-chat')).toHaveCount(entry.shown ? 1 : 0)
+    await expect(row.getByTestId('task-edit')).toBeEnabled()
+    await expect(row.getByTestId('task-delete')).toBeEnabled()
+  }
+  await page.getByRole('searchbox', { name: '搜索 Task' }).fill('单项隐藏')
+  await toggle.click()
+  await expect(list.getByTestId('task-item')).toHaveCount(0)
+  await page.getByRole('button', { name: '清除筛选', exact: true }).click()
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false')
+  await expect(list.getByTestId('task-item')).toHaveCount(cases.length)
+  await page.getByTestId('tab-files').click()
+  await page.getByTestId('tab-tasks').click()
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true')
+  await expect(list.getByTestId('task-item')).toHaveCount(cases.filter(entry => entry.shown).length)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(toggle).toBeVisible()
+  await toggle.click()
+  await expect(list.getByTestId('task-item')).toHaveCount(cases.length)
+  await page.screenshot({ path: testInfo.outputPath('task-visible-mobile.png'), fullPage: true })
+})
+
 for (const [choice, expected] of [
   ['code-review', '/skill:code-review 固定指示\n\n本次输入'],
   ['', '固定指示\n\n本次输入'],

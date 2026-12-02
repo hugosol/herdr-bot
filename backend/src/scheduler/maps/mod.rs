@@ -63,7 +63,13 @@ pub struct MapFileInput {
     pub required: bool,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub description: String,
+    #[serde(default, deserialize_with = "present_value", skip_serializing_if = "Option::is_none")]
+    pub parameters: Option<MapParameterFormat>,
 }
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MapParameterFormat { Json, Text }
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct MapFileOutput {
@@ -86,12 +92,12 @@ pub(crate) enum NodeZone {
 pub(crate) struct DynamicZone {
     #[serde(rename = "type")]
     kind: DynamicZoneType,
-    #[serde(default, deserialize_with = "present_string", skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "present_value", skip_serializing_if = "Option::is_none")]
     input_id: Option<String>,
 }
 
-fn present_string<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
-    String::deserialize(deserializer).map(Some)
+fn present_value<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(deserializer: D) -> Result<Option<T>, D::Error> {
+    T::deserialize(deserializer).map(Some)
 }
 
 #[derive(Deserialize, Serialize)]

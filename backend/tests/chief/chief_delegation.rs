@@ -765,6 +765,10 @@ async fn task_bot_launches_independent_chat_with_previewed_input_and_durable_sen
     request["outputRule"] = json!([]);
     let empty = body(f.agent("chief-a", "/api/chief/delegations/preview", request.clone()).await, 200);
     assert!(empty["facts"]["request"].get("outputRule").is_none());
+    assert_eq!(empty["facts"]["businessInputs"], json!({
+        "userInput":"Summarize only the supplied brief; do not publish.",
+        "materials":[{"id":"brief","zoneId":"material-zone","path":"brief.txt"}]
+    }));
     request["outputRule"] = json!([{"id":"brief-result"}]);
     let unconfirmed = body(f.agent("chief-a", "/api/chief/delegations/preview", request.clone()).await, 200);
     let unconfirmed_id = unconfirmed["previewId"].as_str().unwrap();
@@ -777,6 +781,7 @@ async fn task_bot_launches_independent_chat_with_previewed_input_and_durable_sen
     assert_eq!(f.herdr.calls().len(), before, "preview or cancellation cannot launch work");
     let facts = &preview["facts"];
     assert_eq!(facts["request"], request);
+    assert_eq!(facts["businessInputs"]["outputRule"], json!([{"id":"brief-result"}]));
     assert_eq!(facts["bot"]["id"], "brief-bot");
     assert_eq!(facts["task"]["id"], f.worker["id"]);
     assert!(common::same_path(
@@ -895,4 +900,12 @@ async fn task_bot_launches_independent_chat_with_previewed_input_and_durable_sen
         json!([record]),
         "association survives backend replacement and actual Resume"
     );
+    let mut legacy = record;
+    legacy["facts"].as_object_mut().unwrap().remove("businessInputs");
+    fs::write(
+        f.config.sessions.history_file.with_extension("delegations.json"),
+        json!([legacy]).to_string(),
+    ).unwrap();
+    let legacy_readback = body(get_over_tcp(recovered.addr(), &format!("/api/chief/delegations/{id}")).await, 200);
+    assert_eq!(legacy_readback, legacy);
 }

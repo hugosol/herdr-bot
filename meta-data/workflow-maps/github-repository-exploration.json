@@ -6,7 +6,8 @@
     "files": [
       {
         "id": "clone_request",
-        "required": true
+        "required": true,
+        "parameters": "json"
       }
     ]
   },

@@ -39,6 +39,17 @@ pub(crate) struct DispatchRequest {
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct BusinessInputs {
+    user_input: String,
+    #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
+    parameters: serde_json::Map<String, Value>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    materials: Vec<Material>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    output_rule: Vec<OutputRule>,
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct Facts {
     request: DispatchRequest,
     bot: Value,
@@ -49,6 +60,8 @@ pub(crate) struct Facts {
     prompt: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     map: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    business_inputs: Option<BusinessInputs>,
 }
 struct Prepared {
     facts: Facts,
@@ -298,7 +311,16 @@ async fn resolve(
             path,
         });
     }
+    let mut business_inputs = BusinessInputs {
+        user_input: request.input.clone(),
+        parameters: serde_json::Map::new(),
+        materials: Vec::new(),
+        output_rule: request.output_rule.clone(),
+    };
+    let mut material_contents = Vec::new();
     let run = if let Some(file) = map_file {
+        use crate::scheduler::maps::MapParameterFormat;
+
         let input = crate::runs::preflight::RunPreflightRequest {
             manager_task_id: task.id.clone(), zone: request.zone_id.clone(), user_input: request.input.clone(),
             file_inputs: materials.iter().map(|m| crate::scheduler::maps::ResolvedFile { id: m.id.clone(), path: m.path.clone() }).collect(),
@@ -309,15 +331,47 @@ async fn resolve(
         if let Some(unknown) = request.output_rule.iter().find(|rule| !public.iter().any(|file| file.id == rule.id)) {
             return Err(rejected("undeclared-output", format!("Map 未声明本次委派所需的公开文件输出 {}。", unknown.id)));
         }
+        let declarations = checked.map.input_files();
+        if let Some(missing) = declarations.iter().find(|declared| declared.required && declared.parameters.is_some()
+            && !materials.iter().any(|material| material.id == declared.id))
+        {
+            return Err(rejected("delegation-parameter-required", format!("缺少必需的参数文件 {}。", missing.id)));
+        }
+        for (material, supplied) in materials.iter().zip(&request.materials) {
+            let format = declarations.iter().find(|declared| declared.id == material.id).and_then(|declared| declared.parameters);
+            let contents = std::fs::read(&material.path).map_err(|error| {
+                rejected("delegation-material-invalid", format!("材料 {} 无法读取：{error}", material.id))
+            })?;
+            let value = match format {
+                Some(MapParameterFormat::Json) => {
+                    let value = serde_json::from_slice(&contents).map_err(|error| {
+                        rejected("delegation-parameter-invalid", format!("参数文件 {} 必须是有效的 JSON：{error}", material.id))
+                    })?;
+                    material_contents.push(contents);
+                    value
+                }
+                Some(MapParameterFormat::Text) => Value::String(String::from_utf8(contents).map_err(|error| {
+                    rejected("delegation-parameter-invalid", format!("参数文件 {} 必须是 UTF-8 文本：{error}", material.id))
+                })?),
+                None => {
+                    material_contents.push(contents);
+                    business_inputs.materials.push(supplied.clone());
+                    continue;
+                }
+            };
+            business_inputs.parameters.insert(material.id.clone(), value);
+        }
         state.tasks.validate_environment(&task).map_err(Error::Task)?;
         Some(MapPreview { file: file.to_owned(), source: checked.map_source, title: checked.naming.manager_title(), options: input })
-    } else { None };
+    } else {
+        business_inputs.materials.clone_from(&request.materials);
+        None
+    };
     let name = run.as_ref().map(|prepared| prepared.title.clone())
         .unwrap_or_else(|| chats::render_chat_name(&task.chat_name, &cwd, &task, chat_no));
     if name.trim().is_empty() || name.contains(['\n', '\r']) {
         return Err(rejected("chat-name-required", "命名规则必须生成有效单行名称。"));
     }
-    let mut material_contents = Vec::new();
     let map = if let Some(file) = map_file {
         let closure = crate::scheduler::delegation_map_definition(state, file, &request.zone_id).map_err(Error::Definition)?;
         let mut tasks = std::collections::BTreeMap::new();
@@ -350,9 +404,6 @@ async fn resolve(
             direct_materials.push(json!({"zoneId":zone,"path":path}));
             material_contents.push(std::fs::read(&path).map_err(|e| rejected("delegation-material-invalid", e.to_string()))?);
         }
-        for material in &materials {
-            material_contents.push(std::fs::read(&material.path).map_err(|e| rejected("delegation-material-invalid", e.to_string()))?);
-        }
         Some(json!({"file":file,"definitions":closure.definitions,"rootBotMeaning":bot_meaning,"tasks":tasks,"zoneBindings":bindings,"directMaterials":direct_materials}))
     } else { None };
     let fixed = &task.trigger.prompt;
@@ -382,6 +433,7 @@ async fn resolve(
             materials,
             prompt,
             map,
+            business_inputs: Some(business_inputs),
         },
         run,
         material_contents,

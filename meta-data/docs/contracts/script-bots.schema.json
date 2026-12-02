@@ -135,7 +135,7 @@
         "title": {"type": "string"}, "description": {"type": "string"}, "group": {"type": ["string", "null"]},
         "map_input_rule": {"type": "object", "additionalProperties": false, "properties": {
           "description": {"type": "string", "default": ""},
-          "files": {"type": "array", "default": [], "items": {"type": "object", "additionalProperties": false, "required": ["id", "required"], "properties": {"id": {"$ref": "#/$defs/nonempty"}, "required": {"type": "boolean"}, "description": {"type": "string", "default": ""}}}}
+          "files": {"type": "array", "default": [], "items": {"type": "object", "additionalProperties": false, "required": ["id", "required"], "properties": {"id": {"$ref": "#/$defs/nonempty"}, "required": {"type": "boolean"}, "description": {"type": "string", "default": ""}, "parameters": {"enum": ["json", "text"]}}}}
         }},
         "map_output_rule": {"type": "object", "additionalProperties": false, "properties": {
           "description": {"type": "string", "default": ""},

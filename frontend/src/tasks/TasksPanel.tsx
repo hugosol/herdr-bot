@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 
 import { ChatNameRuleEditor } from './ChatNameRuleEditor'
+import { indexBotsByTask, isTaskVisible } from './taskVisibility'
 import { modelCompatibility } from './TaskModelControls'
 import { TaskSelectionControls, TaskSuiteControl, skillUnavailable, suiteCompatibility } from './TaskSelectionControls'
 import { ChatCreationDialog } from '../chats/ChatCreationDialog'
@@ -122,19 +123,11 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
   const [launchTaskId, setLaunchTaskId] = useState<string | null>(null)
   const [query, setQuery] = useState('')
   const [agentFilter, setAgentFilter] = useState('all')
+  const [visibleOnly, setVisibleOnly] = useState(true)
   const [bots, setBots] = useState<Bot[] | null>(null)
   const [botFailure, setBotFailure] = useState<string | null>(null)
   const [botRefresh, setBotRefresh] = useState(0)
-  const botsByTask = useMemo(() => {
-    const links = new Map<string, Bot[]>()
-    for (const bot of bots ?? []) {
-      if (!bot.task_id) continue
-      const linked = links.get(bot.task_id)
-      if (linked) linked.push(bot)
-      else links.set(bot.task_id, [bot])
-    }
-    return links
-  }, [bots])
+  const botsByTask = useMemo(() => indexBotsByTask(bots ?? []), [bots])
   const [detailId, setDetailId] = useState<string | null>(null)
   const [renameContext, setRenameContext] = useState(0)
   const targetDetail = useRef<HTMLDetailsElement>(null)
@@ -168,12 +161,17 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
   }, [active, botRefresh])
 
   useEffect(() => {
+    if (active) setVisibleOnly(true)
+  }, [active])
+
+  useEffect(() => {
     if (!detailRequest) return
     setRenameContext(value => value + 1)
     discardDraft()
     setDetailId(null)
     setQuery('')
     setAgentFilter('all')
+    setVisibleOnly(false)
     setLoading(true)
     let cancelled = false
     void fetchTasks().then(result => {
@@ -203,7 +201,7 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
     if (group instanceof HTMLDetailsElement) group.open = true
     element.querySelector('summary')?.focus({ preventScroll: true })
     element.scrollIntoView?.({ block: 'nearest' })
-  }, [active, data, detailId])
+  }, [active, data, detailId, bots])
 
   function discardDraft() {
     editorRequest.current += 1
@@ -397,6 +395,7 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
 
   const normalizedQuery = query.trim().toLocaleLowerCase()
   const visibleTasks = (data?.tasks ?? []).filter(task =>
+    (!visibleOnly || (bots !== null && isTaskVisible(botsByTask.get(task.id)))) &&
     (agentFilter === 'all' || task.agent === agentFilter) &&
     (!normalizedQuery || [task.name, task.agent, task.taskType, task.model, task.skill ?? '', task.suite ?? '',
       data?.options.suites?.find(suite => suite.id === task.suite)?.name ?? '']
@@ -433,9 +432,13 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
             {data.options.agents.map(agent => <option key={agent} value={agent}>{data.options.labels?.agents?.[agent] ?? agent}</option>)}
           </select>
         </label>
+        <button type="button" className="tasks__visibility scheduler-bot-visibility" aria-label="仅显示 visible Task"
+          aria-pressed={visibleOnly} onClick={() => setVisibleOnly(value => !value)}>
+          <span className="scheduler-bot-visibility-square" aria-hidden="true" />visible
+        </button>
         <p className="tasks__count" role="status">{visibleTasks.length} / {data.tasks.length} 个 Task</p>
-        {(query || agentFilter !== 'all') && <button className="tasks__reset" type="button"
-          onClick={() => { setQuery(''); setAgentFilter('all') }}>清除筛选</button>}
+        {(query || agentFilter !== 'all' || visibleOnly) && <button className="tasks__reset" type="button"
+          onClick={() => { setQuery(''); setAgentFilter('all'); setVisibleOnly(false) }}>清除筛选</button>}
       </div>}
 
       {feedback !== null && (
@@ -472,7 +475,8 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
           </p>
         ) : (
           <div data-testid="task-list">
-            {visibleTasks.length === 0 && <p className="tasks__empty">没有匹配的 Task。试试其他关键词，或清除筛选。</p>}
+            {visibleOnly && bots === null && botFailure === null && <p role="status">正在读取关联 Bot……</p>}
+            {visibleTasks.length === 0 && (!visibleOnly || bots !== null) && <p className="tasks__empty">没有匹配的 Task。试试其他关键词，或清除筛选。</p>}
             {<EntityGroups items={visibleTasks} groupOf={task => task.group} listClass="task-list">{(task) => {
               const { issue } = suiteCompatibility(task, data.options)
               return <li
@@ -506,8 +510,8 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
                         disabled={bots === null || botFailure !== null || unique === null || !onBot || saving || deleting !== null}
                         onClick={() => { if (unique && onBot) { discardDraft(); onBot(unique.id) } }}><EntityLinkLabel kind="bot" name={label} /></button>
                     })()}
-                    <button type="button" className="zone-dialog__cancel task-item__launch chat-launch-button" data-testid="task-create-chat"
-                      disabled={saving || deleting !== null} onClick={() => setLaunchTaskId(task.id)}>发起 Chat</button>
+                    {bots !== null && isTaskVisible(botsByTask.get(task.id)) && <button type="button" className="zone-dialog__cancel task-item__launch chat-launch-button" data-testid="task-create-chat"
+                      disabled={saving || deleting !== null} onClick={() => setLaunchTaskId(task.id)}>发起 Chat</button>}
                     <GroupButton name={task.name} group={task.group} names={data.tasks.map(item => item.group)} disabled={saving || deleting !== null} onSave={async group => { const result = await updateTaskGroup(task.id, group); if (result.kind !== 'ok') throw new Error(describeFailure(result, '分组保存')); setData({ tasks: result.tasks, options: result.options }) }} />
                     <button type="button" className="zone-dialog__cancel task-item__edit" data-testid="task-edit"
                       disabled={saving || deleting !== null} onClick={() => openEdit(task)}>编辑</button>

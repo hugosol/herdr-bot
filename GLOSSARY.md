@@ -229,7 +229,7 @@ _Avoid_: 默认 zone, 自动创建 zone, 目录路径, Map 配置覆盖
 _Avoid_: node_template, NodeTemplate, bot_template, 共享节点模板, Task, 通用发起 Chat 动作, Map 内 Bot 副本
 
 **Bot 向 chief 开放**:
-Bot 是否进入 chief 的候选目录并允许 chief 直接委派的约定；不限制规划者选用、Map 内部执行、Trigger 或用户手动调用。上层 Map 的 Bot 向 chief 开放，不要求其内部 Bot 也向 chief 开放。
+Bot 是否进入 chief 的候选目录并允许 chief 直接委派的约定，也决定关联 Task 在可见列表和发起 Chat 入口中的展示；它不是通用调用权限，不限制规划者选用、Map 内部执行、Trigger 或历史 Chat 恢复。上层 Map 的 Bot 向 chief 开放，不要求其内部 Bot 也向 chief 开放。
 _Avoid_: 全局可见性, Bot 启用状态, 通用调用权限
 
 **脚本型 Bot**:

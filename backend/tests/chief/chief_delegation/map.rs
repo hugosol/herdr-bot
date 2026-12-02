@@ -131,12 +131,109 @@ async fn map_accepts_missing_required_materials_but_rejects_invalid_supplied_mat
     let mut incomplete = request.clone();
     incomplete["materials"] = json!([]);
     let preview = f.agent_ok("chief-a", "/api/chief/delegations/preview", incomplete).await;
+    assert_eq!(preview["facts"]["businessInputs"], json!({"userInput":request["input"]}));
     assert_eq!(f.herdr.calls().len(), before);
     let started = body(f.agent("chief-a", "/api/chief/delegations", json!({"previewId":preview["previewId"]})).await, 201);
     assert_eq!(started["run"]["mapInput"], json!({"runInput":request["input"],"files":[]}));
     assert_eq!(started["run"]["inputsReady"], false);
     assert_eq!(started["run"]["manager"]["chatId"], f.chat("flow-manager").chat_id);
     assert_eq!(started["run"]["nodes"]["review"]["status"], "pending");
+}
+
+fn declare_parameter_files(f: &Fixture) {
+    let path = f.config.scheduler.map_directory.join("flow.json");
+    let mut map: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    map["map_input_rule"]["files"] = json!([
+        {"id":"brief","required":true,"description":"Ordinary attachment"},
+        {"id":"clone_request","required":true,"parameters":"json","description":"JSON launch values"},
+        {"id":"notes","required":false,"parameters":"text","description":"Text launch values"},
+        {"id":"unused","required":false,"parameters":"json"}
+    ]);
+    map["map_output_rule"] = json!({"files":[{"id":"review-result","description":"Final result"}]});
+    fs::write(path, map.to_string()).unwrap();
+}
+
+#[tokio::test]
+async fn map_business_inputs_show_complete_parameter_values_and_attachment_locations() {
+    let (f, _, mut request) = map_fixture().await;
+    declare_parameter_files(&f);
+    let dir = f.root.path().join("materials");
+    fs::write(dir.join("attachment.json"), b"\xff ordinary business file").unwrap();
+    fs::write(dir.join("generated-731.txt"), br#"{
+        "github_url": "git@github.com:example/owned-repo.git",
+        "parent_directory": "/work/repositories",
+        "options": {"include": ["src", {"note": "first\nsecond", "depth": 2}], "skip": false}
+    }"#).unwrap();
+    fs::write(dir.join("generated-904.json"), b"Line one\r\nLine two\n\n  Keep indentation\t").unwrap();
+    request["input"] = json!("Inspect the repository.\n\n  Keep it read-only.");
+    request["materials"] = json!([
+        {"id":"brief","zoneId":"material-zone","path":"attachment.json"},
+        {"id":"clone_request","zoneId":"material-zone","path":"generated-731.txt"},
+        {"id":"notes","zoneId":"material-zone","path":"generated-904.json"}
+    ]);
+    request["outputRule"] = json!([{"id":"review-result"}]);
+    let before = f.herdr.calls().len();
+    let preview = f.agent_ok("chief-a", "/api/chief/delegations/preview", request).await;
+    assert_eq!(preview["facts"]["businessInputs"], json!({
+        "userInput":"Inspect the repository.\n\n  Keep it read-only.",
+        "parameters":{
+            "clone_request":{
+                "github_url":"git@github.com:example/owned-repo.git",
+                "parent_directory":"/work/repositories",
+                "options":{"include":["src",{"note":"first\nsecond","depth":2}],"skip":false}
+            },
+            "notes":"Line one\r\nLine two\n\n  Keep indentation\t"
+        },
+        "materials":[{"id":"brief","zoneId":"material-zone","path":"attachment.json"}],
+        "outputRule":[{"id":"review-result"}]
+    }));
+    assert_eq!(f.herdr.calls().len(), before);
+    let started = body(f.agent("chief-a", "/api/chief/delegations", json!({"previewId":preview["previewId"]})).await, 201);
+    assert_eq!(started["run"]["managerZoneId"], "work-zone");
+}
+
+#[tokio::test]
+async fn map_parameter_files_must_be_valid_and_unchanged_before_launch() {
+    let (f, _, mut request) = map_fixture().await;
+    declare_parameter_files(&f);
+    let dir = f.root.path().join("materials");
+    let json_path = dir.join("parameters.json");
+    let text_path = dir.join("notes.txt");
+    let before = f.herdr.calls().len();
+    let missing = body(f.agent("chief-a", "/api/chief/delegations/preview", request.clone()).await, 409);
+    assert_eq!(missing["code"], "delegation-parameter-required");
+    assert!(missing["message"].as_str().unwrap().contains("clone_request"));
+
+    request["materials"].as_array_mut().unwrap().push(
+        json!({"id":"clone_request","zoneId":"material-zone","path":"parameters.json"}),
+    );
+    fs::write(&json_path, "{ not JSON").unwrap();
+    let bad_json = body(f.agent("chief-a", "/api/chief/delegations/preview", request.clone()).await, 409);
+    assert_eq!(bad_json["code"], "delegation-parameter-invalid");
+    let message = bad_json["message"].as_str().unwrap();
+    assert!(message.contains("clone_request") && message.contains("JSON"));
+
+    fs::write(&json_path, r#"["approved", {"lines": [1, 2]}]"#).unwrap();
+    let mut with_notes = request.clone();
+    with_notes["materials"].as_array_mut().unwrap().push(
+        json!({"id":"notes","zoneId":"material-zone","path":"notes.txt"}),
+    );
+    fs::write(&text_path, b"\xff").unwrap();
+    let bad_text = body(f.agent("chief-a", "/api/chief/delegations/preview", with_notes).await, 409);
+    assert_eq!(bad_text["code"], "delegation-parameter-invalid");
+    let message = bad_text["message"].as_str().unwrap();
+    assert!(message.contains("notes") && message.contains("UTF-8"));
+
+    let preview = f.agent_ok("chief-a", "/api/chief/delegations/preview", request).await;
+    assert_eq!(preview["facts"]["businessInputs"]["parameters"], json!({"clone_request":["approved",{"lines":[1, 2]}]}));
+    fs::write(&json_path, r#"["approved", {"lines": [1, 3]}]"#).unwrap();
+    let commit = json!({"previewId":preview["previewId"]});
+    let stale = body(f.agent("chief-a", "/api/chief/delegations", commit.clone()).await, 409);
+    assert_eq!(stale["code"], "delegation-preview-stale");
+    let used = body(f.agent("chief-a", "/api/chief/delegations", commit).await, 409);
+    assert_eq!(used["code"], "delegation-preview-missing");
+    assert_eq!(f.herdr.calls().len(), before);
+    assert_eq!(body(get_over_tcp(f.server.addr(), "/api/workflow/runs").await, 200)["runs"], json!([]));
 }
 
 pub(super) async fn map_fixture() -> (Fixture, Value, Value) {

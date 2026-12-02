@@ -89,7 +89,9 @@ Bot 摘要修订与 V1 创建的命名接线见[共同业务材料契约](busine
 
 点击“编辑 Map 公开规则”，分别启用、编辑或移除输入和输出规则。`map_input_rule` 与 `map_output_rule` 均可整体省略；启用的对象内 `description` 缺省为空字符串，`files` 缺省为空数组。总体 Markdown 说明写跨文件或非文件要求，不是自动业务校验器。各文件的纯文本 `description` 可省略（等同空字符串），不解析 Markdown。禁止以 `null` 代替对象、数组、字符串或布尔值；未知字段拒绝。
 
-输入文件项为 `{id,required,description?}`，必须显式填写布尔 `required`；输出文件项为 `{id,description?}`，不接受 `required`，声明即必交。ID 必须非空且各侧独立唯一；输入和输出可以同名。规则不填写实际文件地址。只需交接对话或传达完成状态时，可以只填写输出说明，不声明任何输出文件。
+输入文件项为 `{id,required,description?,parameters?}`，必须显式填写布尔 `required`；输出文件项为 `{id,description?}`，不接受 `required`，声明即必交。ID 必须非空且各侧独立唯一；输入和输出可以同名。规则不填写实际文件地址。只需交接对话或传达完成状态时，可以只填写输出说明，不声明任何输出文件。
+
+用 `parameters: "json"` 声明承载 JSON 参数的输入文件，用 `parameters: "text"` 声明承载 UTF-8 文本参数的输入文件。chief 委派预览按文件 ID 展示完整参数内容。未声明 `parameters` 的文件只展示用户提供的位置，不根据扩展名读取内容。chief 委派在请求确认前拒绝缺少必需参数文件、参数文件不可读或格式错误的情况；未提供的可选参数不展示。
 
 基于 Map 执行的父 node，其 `input_rule` 内的本地 `id` 对接子 Map 同名公开输入（不使用来源 ID），`output_rule` 只选子 Map 公开输出的所需子集。保存时拒绝子 Map 未声明的 ID；公开输出和内部节点输出无需同名，不配置静态导出映射，也不按子节点位置寻址。
 

@@ -14,7 +14,7 @@ function responseWith(fields: Record<string, unknown>) {
 
 describe('Map public rule response contract', () => {
   const revision = { file: 'map.json', original: '{"title":"Map"}' }
-  const map_input_rule = { description: '# 材料\n\n保留 **完整** Markdown 和尾随空白。  \n', files: [{ id: 'brief', required: true, description: '业务委托及约束。' }] }
+  const map_input_rule = { description: '# 材料\n\n保留 **完整** Markdown 和尾随空白。  \n', files: [{ id: 'brief', required: true, description: '业务委托及约束。' }, { id: 'options', required: true, parameters: 'json' }, { id: 'direction', required: false, parameters: 'text' }] }
   const map_output_rule = { description: '只说明交接条件' }
 
   it('loads and saves the rule prose and files without inventing an output file', async () => {
@@ -29,6 +29,21 @@ describe('Map public rule response contract', () => {
     expect(fetcher.mock.calls[1]).toEqual(['/api/scheduler/maps/map.json/inputs', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(loaded),
     }])
+  })
+
+  it.each([null, true, 'yaml', '', {}, []])('rejects invalid parameter formats: %j', async parameters => {
+    const rule = { files: [{ id: 'options', required: true, parameters }] }
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ title: 'Map', description: '', nodes: {}, map_input_rule: rule, revision }))))
+    await expect(loadMapRules('map.json')).rejects.toThrow('响应无效')
+    await expect(loadMap('map.json')).rejects.toThrow('响应无效')
+    await expect(saveMapRules('map.json', { map_input_rule: rule, revision })).rejects.toThrow('响应无效')
+  })
+
+  it('rejects parameter formats on output declarations', async () => {
+    const rule = { files: [{ id: 'result', parameters: 'json' }] }
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ title: 'Map', description: '', nodes: {}, map_output_rule: rule, revision }))))
+    await expect(loadMapRules('map.json')).rejects.toThrow('响应无效')
+    await expect(saveMapRules('map.json', { map_output_rule: rule, revision })).rejects.toThrow('响应无效')
   })
 
   it.each([null, 7, [], {}])('rejects malformed description: %j', async description => {
