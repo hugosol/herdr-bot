@@ -164,8 +164,7 @@ async fn selected_flow_executes_by_stable_identity_without_inventory_gate() {
     let reference = s.data.path().join(MATERIAL);
     fs::create_dir_all(reference.parent().unwrap()).unwrap();
     fs::copy(repo().join(MATERIAL), &reference).unwrap();
-    let root = s.data.path().to_string_lossy().replace('\\', "/");
-    fs::write(&s.config.prompts_file, format!("herdr-bot-path = '{root}'\nherdr-bot-api-url = 'http://127.0.0.1'\n")).unwrap();
+    let material_pointer = format!("{}/{MATERIAL}", s.data.path().display());
 
     // A controlled suite supplies the original suite ID to the recording host;
     // it does not substitute the shipped Task, model selection or skill text.
@@ -173,6 +172,7 @@ async fn selected_flow_executes_by_stable_identity_without_inventory_gate() {
     s.config.suites.definition_file = s.data.path().join("suites.json");
     s.config.suites.generated_directory = s.data.path().join("generated-suites");
     fs::write(&s.config.suites.definition_file, r#"{"suites":[{"id":"codebase-exploration-omp","name":"Controlled local suite · OMP","harness":"omp"}]}"#).unwrap();
+    s.config = common::load_local_config(s.config, s.data.path(), "[roots]\nproject = '.'\n[values]\napi_url = 'http://127.0.0.1'\n");
     s.server = TestServer::start(&s.config).await;
     s.herdr.set_workspaces(json!([
         {"workspace_id":"w-manager","label":s.data.path().file_name().unwrap().to_str().unwrap()},
@@ -186,7 +186,6 @@ async fn selected_flow_executes_by_stable_identity_without_inventory_gate() {
     assert_eq!(ids.len(), 4);
     assert!(ids.iter().any(|bot| bot["id"] == "bot-map-plan-workflow" && bot["map_file"] == MAP && bot["name"] == "创建map"));
     let tasks = read(&s, "/api/tasks").await;
-    let material_pointer = format!("{root}/{MATERIAL}");
     let phases = [
         ("outline", "概要规划", "grill-with-docs", "draft-standalone-outline"),
         ("generate_map", "Map 转换", "", "draft-standalone-generate"),

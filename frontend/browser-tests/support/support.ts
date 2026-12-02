@@ -22,6 +22,7 @@ const targetDirectory = process.env.CARGO_TARGET_DIR
 const binary = path.join(targetDirectory, 'debug', 'herdr-bot.exe')
 const fixtures = path.join(repoRoot, 'fixtures', 'operations')
 const herdrFixtureBinary = path.join(targetDirectory, 'debug', 'herdr-fixture.exe')
+const localConfigName = 'config.local.toml'
 
 export type TaskView = {
   id: string
@@ -60,6 +61,7 @@ export type E2EServer = {
   storageFile: string
   metadataFile: string
   configPath: string
+  localConfigPath: string
   cwd: string
   /** Actual delivered backend stdout/stderr; diagnostic observation only. */
   diagnostics: () => string
@@ -208,7 +210,7 @@ function writeConfig(
     configPath,
     [
       `listen_addr = "${listenAddr}"`,
-      `paths_file = '${path.join(directory, 'paths.toml')}'`,
+      `local_file = '${localConfigName}'`,
       `static_directory = '${path.join(repoRoot, 'backend', 'static')}'`,
       `data_directory = '${path.join(cwd, '.data')}'`,
       '',
@@ -381,7 +383,8 @@ async function startServerImpl(options: StartServerOptions, listenAddr: string):
     // Real isolated entry files: browser acceptance must not depend on a developer toolkit installation.
     const extensionDirectory = path.join(directory, 'extensions')
     fs.mkdirSync(extensionDirectory)
-    fs.writeFileSync(path.join(directory, 'paths.toml'), `[roots]\nbrowser_extensions = '${extensionDirectory}'\n`)
+    const localConfigPath = path.join(directory, localConfigName)
+    fs.writeFileSync(localConfigPath, `[roots]\nbrowser_extensions = '${extensionDirectory}'\n`)
     const metadata = fs.readFileSync(path.join(repoRoot, 'meta-data', 'task-options.toml'), 'utf8')
     fs.writeFileSync(metadataFile, metadata.replace(/(\[\[extensions\]\][\s\S]*?entrypoint = )'[^']+'/g, (_line, prefix: string) => {
       const id = prefix.match(/^id = '([^']+)'/m)![1]
@@ -464,6 +467,7 @@ async function startServerImpl(options: StartServerOptions, listenAddr: string):
       storageFile,
       metadataFile,
       configPath,
+      localConfigPath,
       cwd,
       diagnostics() { return running?.diagnostics() ?? '' },
       async getTasks() {

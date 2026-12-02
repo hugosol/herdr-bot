@@ -152,15 +152,10 @@ pub(crate) struct DelegationMapDefinition {
     pub files: Vec<(String, String)>,
 }
 
-pub(crate) enum DelegationDefinitionError {
-    Directory(DirectoryError),
-    Prompt(String),
-}
-
 pub(crate) fn delegation_map_definition(
     state: &crate::AppState, file: &str, manager_zone: &str,
-) -> Result<DelegationMapDefinition, DelegationDefinitionError> {
-    let prompts = state.prompts.snapshot().map_err(|error| DelegationDefinitionError::Prompt(error.to_string()))?;
+) -> Result<DelegationMapDefinition, DirectoryError> {
+    let prompts = &state.prompts;
     with_definitions(&[state.map_directory.clone(), state.bot_directory.clone()], "map-read-failed", |access| {
         let catalog = read_bots(access, &state.bot_directory)?;
         let mut maps = BTreeMap::new();
@@ -213,10 +208,10 @@ pub(crate) fn delegation_map_definition(
                     }
                 }
             }
-            maps.insert(file, serde_json::to_value(map).expect("Map serialization"));
+            maps.insert(file, serde_json::to_value(&map).expect("Map serialization"));
         }
         Ok(DelegationMapDefinition { definitions: serde_json::json!({"maps":maps,"bots":bots,"renderedMaps":rendered}), task_ids, zone_ids, files })
-    }).map_err(DelegationDefinitionError::Directory)
+    })
 }
 // Each definition operation owns its directory scope through final checks and commit.
 // External editors do not participate, so publication still rechecks revisions.

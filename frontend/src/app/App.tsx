@@ -11,6 +11,7 @@ import { ChatPanel, selectedHistoryChatId } from '../chats/ChatPanel'
 import { ChiefEntry } from '../chats/ChiefEntry'
 import { SchedulerPanel } from '../scheduler/SchedulerPanel'
 import { TriggerPanel } from '../triggers/TriggerPanel'
+import { ConfigPanel } from '../config/ConfigPanel'
 import { RunDetails, selectedRunId } from '../workflow/RunDetails'
 import { EMPTY_SESSION_FEED, type SessionFeed } from '../sessions/sessionFeed'
 import { ShutdownControl } from '../server/shutdown/ShutdownControl'
@@ -39,14 +40,14 @@ type FeedbackKind = 'idle' | 'completed' | 'failed' | 'busy' | 'unreachable'
 
 const TAB_GROUPS = {
   work: ['sessions', 'files', 'workflow'],
-  config: ['tasks', 'suite', 'bot', 'scheduler', 'trigger'],
+  config: ['tasks', 'suite', 'bot', 'scheduler', 'trigger', 'config'],
 } as const
 const TAB_ORDER = [...TAB_GROUPS.work, ...TAB_GROUPS.config]
 type TabKey = (typeof TAB_ORDER)[number]
 type NavigationGroup = keyof typeof TAB_GROUPS
 const TAB_LABELS: Record<TabKey, string> = {
   sessions: 'chat', files: 'zone', workflow: 'workflow',
-  tasks: 'task', suite: 'suite', bot: 'bot', scheduler: 'scheduler', trigger: 'trigger',
+  tasks: 'task', suite: 'suite', bot: 'bot', scheduler: 'scheduler', trigger: 'trigger', config: 'config',
 }
 const TAB_ICONS: Record<TabKey, string> = {
   sessions: 'M4 4h16v12H9l-5 4V4Z',
@@ -57,6 +58,7 @@ const TAB_ICONS: Record<TabKey, string> = {
   bot: ENTITY_ICON_PATHS.bot,
   scheduler: ENTITY_ICON_PATHS.map,
   trigger: 'M13 3 5 14h6l-1 7 9-11h-6l1-7Z',
+  config: 'M5 3h10l4 4v14H5V3Zm10 0v4h4M8 11h8m-8 4h8m-8 3h5',
 }
 
 type Feedback = {
@@ -282,7 +284,7 @@ export default function App({
           </div>
           </div>
         </nav>
-        <main className={!serverOpen && (tab === 'files' || tab === 'tasks') ? 'panel panel--wide layout-content' : 'panel layout-content'}>
+        <main className={!serverOpen && (tab === 'files' || tab === 'tasks' || tab === 'config') ? 'panel panel--wide layout-content' : 'panel layout-content'}>
 
       {/* 分区内容常驻、只切换可见性：切走再切回不会丢掉已提交操作的结果反馈，
           关机的整屏接管也不会被切 tab 打断。 */}
@@ -344,6 +346,10 @@ export default function App({
 
       <div id="panel-trigger" role="tabpanel" aria-labelledby="tab-trigger" className="tabpanel" hidden={serverOpen || tab !== 'trigger'}>
         <TriggerPanel active={tab === 'trigger'} />
+      </div>
+
+      <div id="panel-config" role="tabpanel" aria-labelledby="tab-config" className="tabpanel" tabIndex={0} hidden={serverOpen || tab !== 'config'}>
+        {!serverOpen && tab === 'config' && <ConfigPanel />}
       </div>
 
       <div id="panel-workflow" role="tabpanel" aria-labelledby="tab-workflow" className="tabpanel" hidden={serverOpen || tab !== 'workflow'}>

@@ -8,6 +8,7 @@ Windows 上的 agent 对话主界面，本机浏览器与局域网设备访问�
 - **task** 管理发起 Chat 的可复用预设。**suite** 管理 Pi 或 OMP 的场景工具集。
 - **zone** 登记服务主机的目录，浏览文件、审查 Git 变更，并在该目录发起 Chat。
 - **bot** 管理共享能力。**scheduler** 编辑 Map 与 node，校验定义并发起 Run。**workflow** 查看 Run 状态、批准和报告，或恢复关联的 Chat。
+- **config** 按 TOML 文件只读查看配置键和值，位于 **trigger** 右侧。
 - **server** 调用预先配置的启动或停止脚本，也可安排手动关机。
 
 ## 构建与运行
@@ -24,7 +25,7 @@ cargo build --release --manifest-path backend\Cargo.toml
 
 每个 worktree 单独执行冻结安装。Bun 共享依赖缓存，不共享构建产物；如设置 `BUN_INSTALL_CACHE_DIR`，各 worktree 使用同一目录。清空共享缓存会使引用它的安装失效。更新依赖用 Bun，并提交 `frontend/package.json` 与 `frontend/bun.lock`；测试用 npm 脚本，保留网络护栏。
 
-首次运行前，将 [`paths.example.toml`](paths.example.toml) 复制为仓库根的 `paths.local.toml`，按本机调整根目录，不覆盖已有配置。服务不会回退到样例文件。检查 [`herdr-bot.toml`](herdr-bot.toml) 的监听地址及 [Herdr 宿主与默认容器](docs/usage.md#选择-herdr-宿主)。使用提示词标签时，配置[本机提示词词典](meta-data/docs/usage.md#本机提示词词典)。
+首次运行前，将 [`config.example.toml`](config.example.toml) 复制为仓库根的 `config.local.toml`，按本机填写根目录、监听地址及 [Herdr 宿主与默认容器](docs/usage.md#选择-herdr-宿主)，不要覆盖已有配置。服务不会回退到样例文件。[提示词直接引用配置键](meta-data/docs/usage.md#提示词配置引用)，不再维护独立词典。旧部署先按[配置迁移说明](docs/usage.md#本机根目录与解析规则)迁移。
 
 已有部署先读[从旧定义布局升级](docs/usage.md#从旧定义布局升级)，并分清[定义数据与运行数据](meta-data/docs/usage.md#定义数据与运行数据)的存放位置。修改[本机根目录或服务路径](meta-data/docs/usage.md#本机根目录与解析规则)后重启。
 

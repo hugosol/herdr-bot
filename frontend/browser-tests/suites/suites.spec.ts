@@ -107,7 +107,7 @@ test('P4 re-reads and restarts from the same externally maintained Suite authori
     fs.mkdirSync(directory, { recursive: true })
     fs.writeFileSync(path.join(directory, 'suites.json'), '{"suites":[]}\n')
   }
-  fs.appendFileSync(path.join(configDirectory, 'paths.toml'), `authority = '${authority}'\n`)
+  fs.appendFileSync(server.localConfigPath, `authority = '${authority}'\n`)
   fs.appendFileSync(server.configPath, "\n[suites]\ndefinition_file = '${roots.authority}/user-suites.json'\nlsp_directory = 'shared definitions with spaces/languages'\n")
   await server.restart()
   await page.goto(`${server.baseURL}?layout=expanded`)

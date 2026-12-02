@@ -43,7 +43,7 @@
       "skills": [
         {
           "kind": "skill",
-          "path": "E:/Developer/myhub/UI-skills/impeccable/.omp/skills/impeccable"
+          "path": "${roots.ui_skills}/impeccable/.omp/skills/impeccable"
         }
       ],
       "extensions": [
@@ -276,7 +276,7 @@
       "skills": [
         {
           "kind": "skill",
-          "path": "E:/Developer/myhub/UI-skills/taste-skill/skills/taste-skill"
+          "path": "${roots.ui_skills}/taste-skill/skills/taste-skill"
         },
         {
           "kind": "collection",

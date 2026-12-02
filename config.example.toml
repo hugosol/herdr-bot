@@ -1,0 +1,41 @@
+# 复制为 config.local.toml，按本机安装位置调整；不要覆盖已有配置。
+# config.local.toml 不入 Git，缺失时不会回退到此样例。修改后重启服务。
+listen_addr = '0.0.0.0:18787'
+# proxy = 'http://127.0.0.1:10808'
+
+[herdr]
+backend = 'app' # tui 或 app
+workspace_name = 'bot-playground'
+# 省略可执行路径时分别通过 PATH 查找 herdr、herdr-app、hc。
+# executable = '${roots.herdr}/herdr.exe'
+# app_executable = '${roots.herdr_app}/herdr-app.exe'
+# core_executable = '${roots.herdr_core}/hc.exe'
+
+# 相对根以本文件所在目录为基准；根引用只支持前缀 ${roots.name}/relative。
+# 各依赖可位于不同磁盘。以下示例不表示已经安装。
+[roots]
+project = '.'
+data = '${roots.project}/.data'
+suite_resources = '${roots.data}/suites'
+artideck = 'E:/projects/artideck'
+streaming = 'E:/projects/my-streaming'
+toolkit = 'E:/projects/pi-pidgin'
+wayfinder = 'E:/projects/oh-my-wayfinder'
+wayfinder_skills = '${roots.wayfinder}/skills'
+matt_pocock = 'E:/projects/agent-skills/matt-pocock/skills'
+matt_pocock_skills = '${roots.matt_pocock}/skills'
+expert_translate = 'E:/projects/expert-tranlate'
+pdf_book_translate = 'E:/projects/pdf-book-translate'
+pi_extensions = 'E:/projects/pi-extension'
+omp_agent = 'C:/Users/your-user/.omp/agent'
+pi_agent = 'C:/Users/your-user/.pi/agent'
+zone_parent = 'E:/projects/bot-playground'
+ui_skills = 'E:/projects/UI-skills'
+temp = 'C:/Users/your-user/AppData/Local/Temp'
+codebase_memory_mcp = 'E:/tools/codebase-memory-mcp'
+# 选择 CodeLLDB 前配置完整 Windows x64 VSIX 解压根。
+# codelldb = 'E:/tools/codelldb'
+
+[values]
+# 提示词使用 ${values.api_url}；不要在普通配置参考值中存放密钥。
+api_url = 'http://127.0.0.1:18787'

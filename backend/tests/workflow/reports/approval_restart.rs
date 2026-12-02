@@ -74,7 +74,7 @@ async fn approved_execution_survives_actual_backend_exit_without_reclaim_or_inpu
     fs::write(&path, map.to_string()).unwrap();
     let config = json!({
         "listen_addr":"127.0.0.1:0", "static_directory":"unused-static", "data_directory":root.join("panel-data"),
-        "prompts_file":s.config.prompts_file,"mdns":{"enabled":false},
+        "mdns":{"enabled":false},
         "operations":{"start":{"script":"unused.bat","working_directory":root},"stop":{"script":"unused.bat","working_directory":root}},
         "herdr":{"workspace_name":s.config.herdr.workspace_name,"executable":s.herdr.executable()},
         "zones":{"registry_file":s.config.zones.registry_file},

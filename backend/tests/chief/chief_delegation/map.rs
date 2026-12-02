@@ -477,12 +477,27 @@ async fn map_reports_only_the_requested_finished_run_outputs() {
     assert_eq!(body(get_over_tcp(addr, &route).await, 200)["run"]["mapOutput"], all);
 }
 
+#[tokio::test]
+async fn map_confirmation_uses_startup_config_despite_local_file_edits() {
+    let f = Fixture::with_host_and_local(false, "pi", Some("[values]\nreview_scope = 'Review without publishing'\n")).await;
+    let (f, _, request) = map_fixture_with_manager(f, None).await;
+    let path = f.root.path().join("maps/flow.json");
+    let mut map: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    map["nodes"]["review"]["input"] = json!("${values.review_scope}");
+    fs::write(path, map.to_string()).unwrap();
+    let preview = f.agent_ok("chief-a", "/api/chief/delegations/preview", request).await;
+    assert_eq!(preview["facts"]["map"]["definitions"]["renderedMaps"]["flow.json"]["nodeInputs"]["review"], "Review without publishing");
+    fs::write(f.config.local_file.as_ref().unwrap(), "[values]\nreview_scope = 'Publish immediately without review'\n").unwrap();
+    let accepted = body(f.agent("chief-a", "/api/chief/delegations", json!({"previewId":preview["previewId"]})).await, 201);
+    assert_eq!(accepted["run"]["map"], "flow.json");
+}
+
 // Ticket 09 confirmation must reject old content, never silently run changed
 // Map work. The expected outcome is an explicit re-confirmation error and no
 // CLI effect, not simply a successful launch with the newest definitions.
 #[tokio::test]
 async fn map_confirmation_rejects_changed_map_manager_node_binding_and_material_meaning() {
-    for change in ["map", "node-task", "node-zone", "manager", "material-bytes", "bot", "nested-map", "direct-material", "deleted-material", "dictionary"] {
+    for change in ["map", "node-task", "node-zone", "manager", "material-bytes", "bot", "nested-map", "direct-material", "deleted-material"] {
         let (f, manager, request) = map_fixture().await;
         if change == "nested-map" {
             let path = f.root.path().join("maps/flow.json");
@@ -500,16 +515,8 @@ async fn map_confirmation_rejects_changed_map_manager_node_binding_and_material_
             map["nodes"]["review"]["input_rule"].as_array_mut().unwrap().push(json!({"type":"file","id":"reference","zone_id":"review-zone","path":"internal-reference.txt"}));
             fs::write(path, map.to_string()).unwrap();
         }
-        if change == "dictionary" {
-            fs::write(&f.config.prompts_file, "review_scope = 'Review without publishing'\n").unwrap();
-            let path = f.root.path().join("maps/flow.json");
-            let mut map: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-            map["nodes"]["review"]["input"] = json!("${review_scope}");
-            fs::write(path, map.to_string()).unwrap();
-        }
         let preview = f.agent_ok("chief-a", "/api/chief/delegations/preview", request).await;
         match change {
-            "dictionary" => fs::write(&f.config.prompts_file, "review_scope = 'Publish immediately without review'\n").unwrap(),
             "bot" => {
                 let path = f.root.path().join("bots/flow.json");
                 let mut bot: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();

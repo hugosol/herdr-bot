@@ -7,7 +7,7 @@ use std::{fs, path::Path};
 
 fn configuration(root: &Path) -> herdr_bot::Config {
     let fixtures = common::repo_fixtures_dir().join("operations");
-    herdr_bot::Config::from_toml(&format!(
+    herdr_bot::Config::from_toml_at(&format!(
         r#"
 listen_addr = "127.0.0.1:0"
 [operations.start]
@@ -28,7 +28,7 @@ metadata_file = '{}'
         fixtures.display(),
         root.join("tasks.json").display(),
         root.join("options.toml").display()
-    ))
+    ), &root.join("catalog-test.toml"))
     .unwrap()
 }
 
@@ -210,11 +210,8 @@ async fn configuration_reads_its_metadata_directory_from_an_unrelated_process_cw
 #[tokio::test]
 async fn metadata_paths_use_the_metadata_directory_and_startup_roots_snapshot() {
     let root = TempDir::new("catalog rooted paths");
-    let root_file = root.path().join("paths.toml");
-    fs::write(&root_file, "[roots]\nextensions = 'original extensions'\n").unwrap();
-    let mut config = configuration(root.path());
-    config.roots = herdr_bot::paths::Roots::load(&root_file).unwrap();
-    fs::write(&root_file, "[roots]\nextensions = 'changed extensions'\n").unwrap();
+    let config = common::load_local_config(configuration(root.path()), root.path(), "[roots]\nextensions = 'original extensions'\n");
+    fs::write(config.local_file.as_ref().unwrap(), "[roots]\nextensions = 'changed extensions'\n").unwrap();
     fs::write(root.path().join("options.toml"), CATALOG.replace("C:/catalog/omp-cost.ts", "${roots.extensions}/fixed.ts")).unwrap();
     let server = TestServer::start_app(herdr_bot::app(&config)).await;
     let response = get_over_tcp(server.addr(), "/api/tasks").await;

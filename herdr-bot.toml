@@ -3,18 +3,9 @@
 # 脚本目标与工作目录只来自这份服务端配置，不作为 HTTP 请求参数：
 # 客户端只能请求执行“启动”这个固定操作，无法替换命令、脚本路径或工作目录。
 
-# 监听地址：0.0.0.0 表示同时接受本机与局域网访问（非仅回环）。
-# 请勿与后台程序使用的端口冲突（关闭脚本会强制终止 8899、8888 端口上的进程）。
-listen_addr = "0.0.0.0:18787"
-
-# 共享出站代理，修改后需重启；省略时保留各调用方原有连接行为。
-# 当前仅 github-clone.ts 的 SSH 克隆使用，不自动代理后端请求或其他脚本。
-proxy = "http://127.0.0.1:10808"
-
-# 本机根目录集中在 paths_file 指定的文件；该位置相对本配置文件，修改后需重启。
-paths_file = "paths.local.toml"
-# 独立平铺提示词词典：每条初始消息读取最新内容，无需重启；不使用 roots 语法。
-prompts_file = "prompts.local.toml"
+# 本机路径、监听地址、代理、宿主选择和提示词参考值集中在此文件。
+# 相对位置以本配置文件为基准；两份配置均在启动时加载，修改后重启。
+local_file = "config.local.toml"
 static_directory = "${roots.project}/backend/static"
 data_directory = "${roots.data}"
 
@@ -49,20 +40,6 @@ countdown_seconds = 10
 # 历史只保存会话元数据，与当前登记及关机意图独立。
 [sessions]
 history_file = "${roots.data}/session-history.json"
-
-# 每个后端实例只选择一个宿主。先结束旧 agent、停止旧宿主，修改 backend 后重启 herdr-bot。
-# “当前”按 zone 根目录名匹配；“默认”只按 workspace_name 精确匹配唯一 Workspace（TUI）或 Space（App）。
-# workspace_name 必须显式配置；缺失、空字符串或纯空白会让服务启动失败。
-# 三个可执行路径均可长期保留；省略时分别按 PATH 查找 herdr、herdr-app、hc。
-[herdr]
-backend = 'app' # tui（省略时的默认）或 app；不接受其他值。
-workspace_name = 'bot-playground'
-# executable = '${roots.herdr}/herdr.exe'
-# app_executable = '${roots.herdr_app}/herdr-app.exe'
-# core_executable = '${roots.herdr_core}/hc.exe'
-# HERDR_APP_HOME 选择 App 窗口实例；新 Tab 上报实际 core 端点，bot 后续显式绑定该端点。
-# core_executable 仅选择 CLI，不需要让 bot 的 HC_SESSION 与 App 相同。
-# 只关闭 App 窗口不会退出 core 或其中的 agent。
 
 # zone 设置。
 # 新增 zone 的创建父目录必须显式配置；缺省未配置时只禁用“新增”，不影响登记与浏览。

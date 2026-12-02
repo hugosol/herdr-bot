@@ -74,6 +74,10 @@ impl Fixture {
     }
 
     async fn with_host(app: bool, agent: &str) -> Self {
+        Self::with_host_and_local(app, agent, None).await
+    }
+
+    async fn with_host_and_local(app: bool, agent: &str, local: Option<&str>) -> Self {
         let root = TempDir::new("chief delegation S1");
         let herdr = HerdrFixture::new("chief delegation CLI");
         let mut config = common::config(&root.path().join("unused.bat"), root.path());
@@ -82,7 +86,11 @@ impl Fixture {
         config.tasks.storage_file = root.path().join("tasks.json");
         config.zones.registry_file = root.path().join("zones.json");
         config.sessions.history_file = root.path().join("history.json");
-        config.prompts_file = root.path().join("prompts.toml");
+        if let Some(local) = local {
+            let file = root.path().join("config.local.toml");
+            fs::write(&file, local).unwrap();
+            config.local_file = Some(file);
+        }
         config.scheduler.bot_directory = root.path().join("bots");
         config.scheduler.map_directory = root.path().join("maps");
         config.scheduler.run_directory = root.path().join("runs");

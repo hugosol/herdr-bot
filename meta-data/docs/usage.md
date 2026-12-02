@@ -7,13 +7,13 @@
 - 服务启动时解析根快照。改根或服务路径后重启。Task 选项目录按使用时重新读取，但仍使用本次启动的根快照。
 - 裸程序名（如 `herdr`）从 `PATH` 查找；显式程序路径按声明文件解析。Git、Windows 工具和语言服务由本机环境提供。交付的集中 `codebase-memory-mcp` 定义用 `${roots.codebase_memory_mcp}/codebase-memory-mcp.exe` 定位程序，不依赖 PATH。若项目另有原生 `.omp/mcp.json`，它可按 OMP 原生优先级覆盖同名定义，不经过 herdr-bot 的根解析。
 
-## 本机提示词词典
+## 提示词配置引用
 
-服务 TOML 的 `prompts_file` 默认 `prompts.local.toml`，相对服务配置目录。将 [`prompts.example.toml`](../../prompts.example.toml) 复制为本机文件并填写实际路径和 API URL，不覆盖已有配置。词典只为提示词提供参考信息，不解析程序路径、不设置执行目录，也不修改 Toolkit 扩展的实际连接配置。不要写入不应暴露给 agent 的密钥。
+提示词词典已合并为提示词配置引用，不再使用独立文件。服务启动时合并 `herdr-bot.toml` 与 `local_file` 指定的本机 TOML，程序和提示词共用这份已加载配置。项目路径直接引用 `${roots.project}`，仅供提示词使用的参考文字可写在本机文件的 `[values]`，例如 `${values.api_url}`。提示词引用不设置 zone 执行目录，也不修改 Toolkit 扩展的连接配置。不要写入不应暴露给 agent 的密钥。
 
-- Task 固定 prompt、Bot 的 `when`、`description`、`input_rule`、`output_rule`、Map 的 `description` 和 node 的 `input` 保存 `${key}` 原文。系统装配每条初始消息时读取一份最新词典快照，同条消息的 Task 固定设定、节点委托及词典说明共用该快照；仅替换一次，不递归解释词典值。`$${key}` 输出字面量 `${key}`；临时输入、Run 本次要求、报告和 agent 产物不替换。改词典不用重启。
-- agent 直接读定义仍会看到标签。只有替换前的 Task 固定 prompt 含未转义、完整闭合的 `${key}` 时，系统发起的 Chat（含流程派发）才收到词典绝对路径和读取说明。其他消息段、替换值、转义或未闭合标签不触发说明。系统不会改写原定义或自动注入 Bot 能力摘要。
-- 词典不完整时允许保存定义。发送时遇到未知标签会报告字段和标签并停止发送。缺失文件视为空词典；非法 TOML 或不可读文件报错，不猜值。
+- Task 固定 prompt、Bot 的 `when`、`description`、`input_rule`、`output_rule`、Map 的 `description` 和 node 的 `input` 保存 `${key}` 原文。引用已加载配置中的标量键，仅替换一次，不递归解释替换值。`$${key}` 输出字面量 `${key}`；临时输入、Run 本次要求、报告和 agent 产物不替换。修改配置后须重启。
+- agent 直接读定义仍会看到标签。只有替换前的 Task 固定 prompt 含未转义、完整闭合的 `${key}` 时，系统发起的 Chat（含流程派发）才收到配置读取说明，通过 `GET /api/config` 查询已加载值，不重新读取磁盘文件来猜测生效值。其他消息段、替换值、转义或未闭合标签不触发说明。系统不会改写原定义或自动注入 Bot 能力摘要。
+- 引用暂缺键时允许保存定义。发送时遇到未知标签、不可引用的表或数组会报告字段和标签并停止发送，不猜值。非法服务配置或显式指定的本机文件缺失会阻止启动。
 
 ## 定义数据与运行数据
 
@@ -30,7 +30,7 @@ bot_directory = 'meta-data/bots'
 run_directory = '.data/workflow-runs'
 ```
 
-Run、Chat 历史和 zone 登记是本机运行数据，默认在 `.data`。Map 保存[稳定 zone ID 与直接文件引用](../../docs#跨-server-使用-zone-与定义)，由执行 server 的本机登记解析。程序根、zone 绑定和提示词词典各自独立；共享定义不意味着同步文件或迁移历史。
+Run、Chat 历史和 zone 登记是本机运行数据，默认在 `.data`。Map 保存[稳定 zone ID 与直接文件引用](../../docs#跨-server-使用-zone-与定义)，由执行 server 的本机登记解析。程序路径与提示词引用共用配置，zone 绑定独立保存；共享定义不意味着同步文件或迁移历史。
 
 ## Chat 显示编号与身份
 
@@ -246,7 +246,7 @@ agent 请求必须携带当前接入的 `x-herdr-chat-id` 与 `Authorization: Be
 
 在每台 server 准备本地目录，再登记相同的稳定 ID。推荐使用 `namespace/name`，无仓库来源时可用 `default/bot-playground`。登记使用 `{ "id": "team/repository", "path": "D:/work/repository" }`。系统不按 Git remote 猜名称或克隆目录。每个 ID 在同一 server 只绑定一个目录，多个 ID 可共用目录。改绑时按 ID 取消登记再重新登记；不删除目录，只影响新 Run。Map 可在绑定未齐时保存，启动前要补齐，Run 历史不保证可跨 server 恢复。
 
-直接文件输入使用 zone 内相对路径。省略 `zone_id` 时使用本次 Run 的 manager zone，不是 node zone；文件不自动同步。使用 [scheduler 文件规则](scheduler.md#文件输入与输出规则)声明直接文件、Run 输入或上游输出，按[统一文件交接约定](workflow-runtime.md#统一文件交接约定)核实实际可读性。另按服务器配置[本机提示词词典](../../docs#本机提示词词典)，不要用词典代替 zone 登记。
+直接文件输入使用 zone 内相对路径。省略 `zone_id` 时使用本次 Run 的 manager zone，不是 node zone；文件不自动同步。使用 [scheduler 文件规则](scheduler.md#文件输入与输出规则)声明直接文件、Run 输入或上游输出，按[统一文件交接约定](workflow-runtime.md#统一文件交接约定)核实实际可读性。另按服务器配置[本机提示词词典](../../docs#提示词配置引用)，不要用词典代替 zone 登记。
 
 ### chief 委派独立 Task Chat
 
@@ -644,7 +644,7 @@ Task 配置分为两组：
 
 历史 Chat 下每条原生会话记录的 `Retro` 打开既有发起 Chat 弹窗，明确选择该记录，不恢复原会话，也不自动提交。Task 默认选择 ID 为 `task-retro` 的预设；缺失时留空提示，允许改选，不自动创建。zone 仅在历史 cwd 与当前登记目录唯一匹配时默认选择；缺失或多个 zone 共用该目录时由用户选择。
 
-请求携带 `retro: {chatId, sessionId, agentType}`，后端验证记录属于选中的 Chat，并将选定记录绑定到实际复盘输入；编辑业务 input 不改变该绑定。初始 input 预填所选记录的 agent 类型、session ID、cwd 与默认 session 根目录。根目录取启动期 `paths_file` 中的 `roots.pi_agent` 或 `roots.omp_agent` 并拼接 `sessions`，按会话保存在默认位置的约定供 Retro 查找；不扫描或读取聊天正文，不要求具体文件地址，不经过提示词词典替换。对应根未配置或 agent 类型未知时，输入标注需补充。修改根配置后需重启后端；本次选择和 input 不修改 Task 预设或历史记录。
+请求携带 `retro: {chatId, sessionId, agentType}`，后端验证记录属于选中的 Chat，并将选定记录绑定到实际复盘输入；编辑业务 input 不改变该绑定。初始 input 预填所选记录的 agent 类型、session ID、cwd 与默认 session 根目录。根目录取启动期 `local_file` 中的 `roots.pi_agent` 或 `roots.omp_agent` 并拼接 `sessions`，按会话保存在默认位置的约定供 Retro 查找；不扫描或读取聊天正文，不要求具体文件地址，不经过提示词词典替换。对应根未配置或 agent 类型未知时，输入标注需补充。修改根配置后需重启后端；本次选择和 input 不修改 Task 预设或历史记录。
 
 ## 历史 Chat Resume
 

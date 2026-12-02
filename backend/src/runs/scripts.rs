@@ -186,7 +186,7 @@ fn execute(state: &AppState, invocation: Invocation<'_>, prepared: PreparedScrip
     let mut exit = None;
     let mut exit_confirmed = false;
     let work = (|| -> Result<(), Value> {
-        let service_url = state.script_service_url()
+        let service_url = state.service_origin()
             .map_err(|error| diagnostic("service-url-unavailable", error))?;
         #[cfg(windows)]
         let job = windows_job::Job::new().map_err(|error| diagnostic("script-process-ownership", error))?;

@@ -12,9 +12,11 @@ dist
 dist-ssr
 *.local
 
-# 本机根目录，仓库仅保存 paths.example.toml。
+# 本机配置，仓库仅保存 config.example.toml；旧本机文件与迁移备份仍不入库。
+/config.local.toml
 /paths.local.toml
 /prompts.local.toml
+/*.toml.pre-unified-config
 
 # Python 字节码缓存
 __pycache__/

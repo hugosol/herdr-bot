@@ -21,7 +21,7 @@ for (const [agent, width] of [['pi', 1280], ['omp', 390]] as const) {
     const root = path.dirname(server.configPath)
     const piRoot = path.join(root, 'pi-agent')
     const ompRoot = path.join(root, 'omp-agent')
-    fs.appendFileSync(path.join(root, 'paths.toml'), `pi_agent = '${piRoot}'\nomp_agent = '${ompRoot}'\n`)
+    fs.appendFileSync(server.localConfigPath, `pi_agent = '${piRoot}'\nomp_agent = '${ompRoot}'\n`)
     fs.writeFileSync(server.storageFile, JSON.stringify({ tasks: [{
       id: 'task-retro', name: 'Retro review', chatName: 'Retro {chat.no}', taskType: 'normal',
       agent: 'omp', model: 'default', thinking: 'default', skill: null, prompt: '', suite: null,

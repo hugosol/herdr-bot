@@ -457,12 +457,11 @@ async fn upstream_output_uses_parent_local_id_for_the_child_interface() {
 // distinguish both violations through public execution facts.
 #[tokio::test]
 async fn multilevel_local_ids_bind_only_the_owning_run() {
-    let s = Scenario::new().await;
+    let s = Scenario::with_local("[values]\nnested_probe = 'rendered in the calling node only'\n").await;
     nested(&s, &s.manager_task, "OUTER");
     let maps = &s.config.scheduler.map_directory;
-    fs::write(&s.config.prompts_file, "nested_probe = 'rendered in the calling node only'\n").unwrap();
     fs::write(s.config.scheduler.bot_directory.join("leaf.json"), json!({"id":"leaf","name":"Leaf","when":"","description":"","input_rule":"","output_rule":"","map_file":"leaf.json"}).to_string()).unwrap();
-    fs::write(maps.join("work.json"), json!({"title":"Root","description":"","map_input_rule":{"files":[{"id":"outer","required":true}]},"nodes":{"A":{"title":"Call","bot_id":"nested","manager_task_id":s.manager_task,"input":" \tOUTER ${nested_probe}\r\n  ","zone":"node","blocked_by":[],"input_rule":[{"type":"run","id":"shared","run_file_ref":"outer"}]}}}).to_string()).unwrap();
+    fs::write(maps.join("work.json"), json!({"title":"Root","description":"","map_input_rule":{"files":[{"id":"outer","required":true}]},"nodes":{"A":{"title":"Call","bot_id":"nested","manager_task_id":s.manager_task,"input":" \tOUTER ${values.nested_probe}\r\n  ","zone":"node","blocked_by":[],"input_rule":[{"type":"run","id":"shared","run_file_ref":"outer"}]}}}).to_string()).unwrap();
     fs::write(maps.join("inner.json"), json!({"title":"Middle","description":"","map_input_rule":{"files":[{"id":"shared","required":true}]},"nodes":{"A":{"title":"Call leaf","bot_id":"leaf","manager_task_id":s.manager_task,"input":"MIDDLE","zone":"manager","blocked_by":[],"input_rule":[{"type":"run","id":"shared","run_file_ref":"shared"}]}}}).to_string()).unwrap();
     fs::write(maps.join("leaf.json"), json!({"title":"Leaf","description":"","map_input_rule":{"files":[{"id":"shared","required":true}]},"nodes":{"A":{"title":"Consume","bot_id":"worker","input":"LEAF","zone":"node","blocked_by":[],"input_rule":[{"type":"run","id":"local","run_file_ref":"shared"}]}}}).to_string()).unwrap();
     let mut children = Vec::new();
@@ -479,7 +478,7 @@ async fn multilevel_local_ids_bind_only_the_owning_run() {
         let child = detail(&s, child_id).await;
         let child_input = concat!(
             "[父 Run 本次要求]\n \t根要求 ${not-a-dictionary-key}\r\n\r\n第二行  \n[/父 Run 本次要求]\n\n",
-            "[调用节点委托]\n \tOUTER ${nested_probe}\r\n  \n[/调用节点委托]",
+            "[调用节点委托]\n \tOUTER ${values.nested_probe}\r\n  \n[/调用节点委托]",
         );
         assert_eq!(child["run"]["mapInput"], json!({"runInput":child_input,"files":[{"id":"shared","path":path}]}));
         assert_eq!(child["run"]["inputsReady"], false, "parent preparation does not attest the child's business scope");

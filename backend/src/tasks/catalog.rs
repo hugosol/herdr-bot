@@ -8,7 +8,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Catalog {
     pub agents: Vec<AgentOption>,
@@ -16,13 +16,13 @@ pub struct Catalog {
     pub skills: Vec<SkillOption>,
     pub extensions: Vec<ExtensionOption>,
 }
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct AgentOption {
     pub id: Agent,
     pub label: String,
 }
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ModelOption {
     pub id: String,
@@ -31,7 +31,7 @@ pub struct ModelOption {
     #[serde(default)]
     pub thinking: BTreeMap<String, Vec<String>>,
 }
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct SkillOption {
     pub id: String,

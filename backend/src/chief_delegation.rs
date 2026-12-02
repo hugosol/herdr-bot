@@ -219,7 +219,7 @@ impl Launch {
 
 pub(crate) enum Error {
     Conflict(&'static str, String), Storage(io::Error), Chief(crate::chief::Error), Chat(chats::Error),
-    Task(crate::tasks::TaskError), Directory(crate::scheduler::DirectoryError), Definition(crate::scheduler::DelegationDefinitionError),
+    Task(crate::tasks::TaskError), Directory(crate::scheduler::DirectoryError),
     Preflight(crate::runs::preflight::PreflightFailure), Stale(Box<Error>), Run(crate::runs::RunError), NotFound,
 }
 pub(crate) enum Outcome { Created(ChatCreationView), Run(crate::runs::RunOutcome) }
@@ -373,9 +373,9 @@ async fn resolve(
         return Err(rejected("chat-name-required", "命名规则必须生成有效单行名称。"));
     }
     let map = if let Some(file) = map_file {
-        let closure = crate::scheduler::delegation_map_definition(state, file, &request.zone_id).map_err(Error::Definition)?;
+        let closure = crate::scheduler::delegation_map_definition(state, file, &request.zone_id).map_err(Error::Directory)?;
         let mut tasks = std::collections::BTreeMap::new();
-        let prompts = state.prompts.snapshot().map_err(|error| rejected("prompt-dictionary-invalid", error.to_string()))?;
+        let prompts = &state.prompts;
         let mut bot_meaning = std::collections::BTreeMap::new();
         for (key, field) in [
             ("when", crate::prompts::Field::BotWhen),
@@ -390,9 +390,9 @@ async fn resolve(
             let task = state.tasks.get(&id).await.map_err(Error::Task)?;
             let mut preset = state.tasks.catalog().and_then(|catalog| catalog.resolve(&task)).map_err(Error::Task)?;
             crate::herdr::native_status::select_host(&state.herdr, &mut preset.env);
-            let fixed = prompts.render(crate::prompts::Field::TaskPrompt, &task.trigger.prompt)
+            let (fixed, instructions) = prompts.task_definition(&task.trigger.prompt)
                 .map_err(|error| rejected("prompt-dictionary-invalid", error.to_string()))?;
-            tasks.insert(id, json!({"task":task,"renderedPrompt":fixed,"promptInstructions":prompts.instructions(&task.trigger.prompt),"launchArgs":chats::agent_launch_args(&preset.env, Some(&preset.trigger))}));
+            tasks.insert(id, json!({"task":task,"renderedPrompt":fixed,"promptInstructions":instructions,"launchArgs":chats::agent_launch_args(&preset.env, Some(&preset.trigger))}));
         }
         let mut bindings = std::collections::BTreeMap::new();
         for id in closure.zone_ids {

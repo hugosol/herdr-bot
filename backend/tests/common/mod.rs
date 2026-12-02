@@ -341,11 +341,11 @@ pub fn read_json_lines(path: &Path) -> Vec<serde_json::Value> {
     }
 }
 
-/// Expose the business payload, excluding optional dictionary guidance, for
+/// Expose the business payload, excluding optional config guidance, for
 /// independent literal launch assertions.
 pub fn prompt_body(prompt: &serde_json::Value) -> &str {
     let text = prompt["text"].as_str().expect("prompt text");
-    let marker = "[Prompt dictionary instructions]";
+    let marker = "[Prompt config instructions]";
     let Some(start) = text.find(marker) else { return text; };
     let prefix = &text[..start];
     if let Some(body) = prefix.strip_suffix("\n\n") { body }
@@ -360,6 +360,15 @@ pub fn prompt_body(prompt: &serde_json::Value) -> &str {
 /// 需要驱动实际到期的用例用 [`config_with_countdown`]。
 pub fn config(script: &Path, working_directory: &Path) -> herdr_bot::Config {
     config_with_countdown(script, working_directory, 10)
+}
+
+pub fn load_local_config(mut config: herdr_bot::Config, directory: &Path, local: &str) -> herdr_bot::Config {
+    let local_file = Path::new("config.local.toml");
+    std::fs::write(directory.join(local_file), local).unwrap();
+    config.local_file = Some(local_file.into());
+    let main = directory.join("herdr-bot.toml");
+    std::fs::write(&main, toml::to_string(&config).unwrap()).unwrap();
+    herdr_bot::Config::load(&main).unwrap()
 }
 
 /// Isolated extension files retain the delivered catalog IDs without machine paths.
@@ -389,9 +398,10 @@ pub fn config_with_countdown(
         working_directory: working_directory.to_path_buf(),
     };
     herdr_bot::Config {
-        paths_file: None,
-        prompts_file: working_directory.join("prompts.local.toml"),
+        local_file: None,
         roots: herdr_bot::paths::Roots::default(),
+        values: Default::default(),
+        source: Default::default(),
         base_directory: repo_fixtures_dir().parent().unwrap().to_path_buf(),
         static_directory: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("static"),
         data_directory: working_directory.join(".data"),

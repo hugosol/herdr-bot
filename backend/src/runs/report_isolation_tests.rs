@@ -35,7 +35,6 @@ impl Fixture {
         }
         config.tasks.metadata_file = data.path().join("options.toml");
         fs::write(&config.tasks.metadata_file, toml::to_string(&catalog).unwrap()).unwrap();
-        config.prompts_file = data.path().join("prompts.toml");
         config.zones.registry_file = data.path().join("zones.json");
         config.scheduler.map_directory = data.path().join("maps");
         config.scheduler.bot_directory = data.path().join("bots");

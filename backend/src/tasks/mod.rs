@@ -350,6 +350,10 @@ impl Tasks {
         }
     }
 
+    pub(crate) fn metadata_file(&self) -> &Path {
+        &self.metadata_file
+    }
+
     pub fn catalog(&self) -> Result<crate::tasks::catalog::Catalog, TaskError> {
         crate::tasks::catalog::Catalog::load(&self.metadata_file, &self.roots)
     }

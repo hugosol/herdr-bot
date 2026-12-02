@@ -71,7 +71,6 @@ async fn fixture_with_host(agent: &str, app: bool) -> (TempDir, HerdrFixture, he
     );
     config.tasks.storage_file = data.path().join("tasks.json");
     config.sessions.history_file = data.path().join("chat-history.json");
-    config.prompts_file = data.path().join("prompts.local.toml");
     let mut catalog: toml::Value =
         toml::from_str(&fs::read_to_string(&config.tasks.metadata_file).unwrap()).unwrap();
     for entry in catalog["extensions"].as_array_mut().unwrap() {

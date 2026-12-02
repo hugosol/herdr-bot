@@ -100,7 +100,7 @@ impl Lifecycle {
         common::install_bot_scripts(&root.path().join("bots"));
         let config = json!({
             "listen_addr":"127.0.0.1:0", "data_directory":root.path().join("data"),
-            "static_directory":repo.join("backend/static"), "prompts_file":root.path().join("prompts.toml"),
+            "static_directory":repo.join("backend/static"),
             "mdns":{"enabled":false},
             "operations":{"start":{"script":"unused.bat","working_directory":root.path()},"stop":{"script":"unused.bat","working_directory":root.path()}},
             "herdr":{"workspace_name":"lifecycle","executable":herdr.executable()},

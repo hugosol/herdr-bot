@@ -32,7 +32,6 @@ fn config_with(herdr: &HerdrFixture, storage_dir: &TempDir) -> herdr_bot::Config
     let mut config = common::config(&script, &operations);
     config.zones.registry_file = storage_dir.path().join("zones.json");
     config.tasks.storage_file = storage_dir.path().join("tasks.json");
-    config.prompts_file = storage_dir.path().join("prompts.local.toml");
     config.sessions.history_file = storage_dir.path().join("history.json");
     config.herdr = herdr_bot::HerdrConfig {
         executable: herdr.executable().to_path_buf(),
@@ -254,9 +253,15 @@ struct InputFixture {
 }
 
 async fn input_fixture(label: &str) -> InputFixture {
+    input_fixture_with_local(label, "").await
+}
+
+async fn input_fixture_with_local(label: &str, local: &str) -> InputFixture {
     let herdr = HerdrFixture::new(label);
     let storage = TempDir::new(&format!("{label} storage"));
-    let server = TestServer::start(&config_with(&herdr, &storage)).await;
+    let config = config_with(&herdr, &storage);
+    let config = if local.is_empty() { config } else { common::load_local_config(config, storage.path(), local) };
+    let server = TestServer::start(&config).await;
     let directory = storage.path().join("alpha");
     fs::create_dir_all(&directory).expect("创建 zone");
     let zone = register(&server, &directory).await;
@@ -309,46 +314,48 @@ async fn create_with(
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn dictionary_renders_only_fixed_fields_and_reloads_between_messages() {
-    let inputs = input_fixture("prompt dictionary latest snapshot").await;
-    let path = inputs._storage.path().join("prompts.local.toml");
-    fs::write(&path, "herdr-bot-path = 'D:/first/${literal}'\n").unwrap();
-    let raw = "repo=${herdr-bot-path}; escaped=$${missing}";
-    let user = "user ${missing} $${herdr-bot-path}";
+async fn config_renders_only_fixed_fields_and_stays_frozen_between_messages() {
+    let inputs = input_fixture_with_local("prompt config snapshot", "[values]\nrepo = 'D:/first/${literal}'\n").await;
+    let path = inputs._storage.path().join("config.local.toml");
+    let raw = "repo=${values.repo}; escaped=$${missing}";
+    let user = "user ${missing} $${values.repo}";
     let saved = save_task(&inputs.server, input_task(None, raw)).await;
     assert_eq!(saved["prompt"], raw, "definitions stay raw");
     create_with(&inputs, input_task(None, raw), user, "succeeded").await;
-    fs::write(&path, "herdr-bot-path = 'E:/second'\n").unwrap();
+    fs::write(&path, "[values]\nrepo = 'E:/second'\n").unwrap();
     create_with(&inputs, input_task(None, raw), user, "succeeded").await;
     let prompts = calls_of_kind(&inputs.herdr, "agent_prompt");
     assert_eq!(prompts.len(), 2);
-    assert_eq!(common::prompt_body(&prompts[0]), format!("repo=D:/first/${{literal}}; escaped=${{missing}}\n\n{user}"));
-    assert_eq!(common::prompt_body(&prompts[1]), format!("repo=E:/second; escaped=${{missing}}\n\n{user}"));
+    let expected = format!("repo=D:/first/${{literal}}; escaped=${{missing}}\n\n{user}");
     for prompt in prompts {
-        assert!(prompt["text"].as_str().unwrap().contains(path.to_str().unwrap()));
+        assert_eq!(common::prompt_body(&prompt), expected);
+        let text = prompt["text"].as_str().unwrap();
+        assert!(text.contains(&format!("GET http://{}/api/config", inputs.server.addr())));
+        assert!(!text.contains(path.to_str().unwrap()));
     }
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn dictionary_guidance_requires_a_reference_in_the_raw_task_prompt() {
-    let inputs = input_fixture("conditional prompt dictionary guidance").await;
-    fs::write(inputs._storage.path().join("prompts.local.toml"), "repo = 'resolved'\n").unwrap();
+async fn config_guidance_requires_a_reference_in_the_raw_task_prompt() {
+    let inputs = input_fixture_with_local("conditional prompt config guidance", "[roots]\nproject = 'resolved-project'\n").await;
     for (raw, input, expected) in [
         ("/hyper-auto-coding ", "suite-cli-research", "/hyper-auto-coding \n\nsuite-cli-research"),
-        ("plain", "${repo} $${repo}", "plain\n\n${repo} $${repo}"),
-        ("$${repo}", "", "${repo}"),
-        ("${repo", "", "${repo"),
-        ("$${repo} ${open", "", "${repo} ${open"),
+        ("plain", "${roots.project} $${roots.project}", "plain\n\n${roots.project} $${roots.project}"),
+        ("$${roots.project}", "", "${roots.project}"),
+        ("${roots.project", "", "${roots.project"),
+        ("$${roots.project} ${open", "", "${roots.project} ${open"),
     ] {
         create_with(&inputs, input_task(None, raw), input, "succeeded").await;
         let prompts = calls_of_kind(&inputs.herdr, "agent_prompt");
         assert_eq!(prompts.last().unwrap()["text"], expected, "raw Task prompt: {raw:?}");
     }
-    create_with(&inputs, input_task(None, "$${missing} ${repo}"), "", "succeeded").await;
+    create_with(&inputs, input_task(None, "$${missing} ${roots.project}"), "", "succeeded").await;
     let prompts = calls_of_kind(&inputs.herdr, "agent_prompt");
-    let text = prompts.last().unwrap()["text"].as_str().unwrap();
-    assert!(text.starts_with("${missing} resolved\n\n[Prompt dictionary instructions]"));
-    assert!(text.contains(inputs._storage.path().join("prompts.local.toml").to_str().unwrap()));
+    let prompt = prompts.last().unwrap();
+    let project = inputs._storage.path().join("resolved-project");
+    assert_eq!(common::prompt_body(prompt), format!("${{missing}} {}", project.display()));
+    let text = prompt["text"].as_str().unwrap();
+    assert!(text.contains(&format!("GET http://{}/api/config", inputs.server.addr())));
 }
 
 #[tokio::test(flavor = "multi_thread")]

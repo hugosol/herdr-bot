@@ -294,7 +294,7 @@ Herdr TUI × OMP、Herdr TUI × Pi、Herdr App/core × OMP、Herdr App/core × P
 listen_addr = '127.0.0.1:51987'
 static_directory = 'C:/absolute/bot-worktree/backend/static'
 data_directory = '.data'
-paths_file = 'h7-paths.toml'
+local_file = 'h7-config.toml'
 
 [mdns]
 enabled = false

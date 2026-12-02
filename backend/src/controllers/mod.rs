@@ -9,6 +9,7 @@ pub(crate) mod chief_controller;
 pub(crate) mod chief_delegation_controller;
 pub(crate) mod chief_reports_controller;
 pub(crate) mod server_controller;
+pub(crate) mod config_controller;
 pub(crate) mod shutdown_controller;
 pub(crate) mod zones_controller;
 pub(crate) mod tasks_controller;

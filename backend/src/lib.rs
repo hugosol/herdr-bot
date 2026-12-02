@@ -135,6 +135,7 @@ pub struct AppState {
     pub run_directory: PathBuf,
     pub run_instructions: PathBuf,
     pub prompts: prompts::PromptDictionary,
+    config_view: Arc<config::StartupView>,
     pub collect_wait: Duration,
     pub workflow_poll_interval_seconds: u32,
     pub runs: Arc<runs::Runs>,
@@ -163,7 +164,7 @@ pub struct AppState {
     ///
     /// 每个已登记 zone 只有一条真实监听和一份节流状态；它只观察本地状态，不触发远端 fetch。
     pub zone_watch: Arc<watch::ZoneWatchManager>,
-    script_service_url: Arc<OnceLock<String>>,
+    bound_service: Arc<OnceLock<BoundService>>,
     proxy: Option<Arc<str>>,
     agent: Option<Arc<sessions::AgentAuth>>,
 }
@@ -187,20 +188,27 @@ impl AppState {
     }
 
     fn caller_chat(&self) -> &str { &self.caller().chat_id }
-    /// Attach the actual bound HTTP listener before serving workflow scripts.
+    /// Attach the bound HTTP listener before launching workflow scripts or templated prompts.
     /// All router/state clones share one origin; a second attachment is rejected.
     pub fn attach_listener(&self, listener: &tokio::net::TcpListener) -> io::Result<()> {
-        let addr = listener.local_addr()?;
-        self.script_service_url
-            .set(http_origin(addr))
-            .map_err(|_| io::Error::new(io::ErrorKind::AlreadyExists, "脚本服务已登记 HTTP 监听器"))
+        let origin = http_origin(listener.local_addr()?);
+        let config_instructions = prompts::config_instructions(&origin);
+        self.bound_service
+            .set(BoundService { origin, config_instructions })
+            .map_err(|_| io::Error::new(io::ErrorKind::AlreadyExists, "服务已登记 HTTP 监听器"))
     }
 
-    fn script_service_url(&self) -> io::Result<&str> {
-        self.script_service_url.get().map(String::as_str).ok_or_else(|| {
-            io::Error::new(io::ErrorKind::NotConnected, "脚本服务未登记已绑定的 HTTP 监听器")
+    fn service_origin(&self) -> io::Result<&str> {
+        self.bound_service.get().map(|service| service.origin.as_str()).ok_or_else(|| {
+            io::Error::new(io::ErrorKind::NotConnected, "服务未登记已绑定的 HTTP 监听器")
         })
     }
+}
+
+#[derive(Debug)]
+pub(crate) struct BoundService {
+    origin: String,
+    config_instructions: String,
 }
 
 fn http_origin(addr: SocketAddr) -> String {
@@ -214,7 +222,7 @@ fn http_origin(addr: SocketAddr) -> String {
 
 /// 构造使用真实关机动作、新建空会话表的应用：固定操作接口 + 关机端点 + 会话事件接口 + 打包页面。
 ///
-/// 本函数固定空表，供不执行 workflow 脚本的调用方使用。要启动支持 workflow 脚本的服务，使用
+/// 本函数固定空表，供不执行 workflow 脚本或提示词模板的调用方使用。需要这些能力时使用
 /// [`app_with_state`] 并在开始服务前通过 [`AppState::attach_listener`] 登记已绑定的监听器。
 pub fn app(config: &Config) -> Router {
     app_with_power_off(config, Arc::new(SystemPowerOff))
@@ -279,8 +287,11 @@ pub fn app_with_state(
     let chief = Arc::new(chief::Authority::new(config.sessions.history_file.with_extension("chief.json")));
     sessions.attach_chief(Arc::clone(&chief));
     let (start, stop) = config.operations.selected(config.herdr.backend);
+    let (config_view, prompt_values) = config::StartupView::capture(config);
+    let bound_service = Arc::new(OnceLock::new());
+    let prompts = prompts::PromptDictionary::new(prompt_values, Arc::clone(&bound_service));
     let state = AppState {
-        script_service_url: Arc::new(OnceLock::new()),
+        bound_service,
         proxy: config.proxy.as_deref().map(Arc::from),
         agent: None,
         start_operation: ScriptOperation::new(start.script.clone(), start.working_directory.clone()),
@@ -308,7 +319,8 @@ pub fn app_with_state(
         triggers: Arc::new(trigger::Runtime::new(&config.base_directory)),
         run_directory: std::path::absolute(&config.scheduler.run_directory).expect("resolve Run root"),
         run_instructions: std::path::absolute(&config.scheduler.run_instructions).expect("resolve Run instructions"),
-        prompts: prompts::PromptDictionary::new(config.prompts_file.clone()),
+        prompts,
+        config_view: Arc::new(config_view),
         collect_wait: config.scheduler.collect_wait_seconds.duration(),
         workflow_poll_interval_seconds: config.scheduler.workflow_poll_interval_seconds.get(),
         runs: Arc::new(runs::Runs::default()),
@@ -354,6 +366,7 @@ pub fn app_with_state(
         .route("/api/suites", get(controllers::suites_controller::list).post(controllers::suites_controller::create))
         .route("/api/suites/resources/{kind}/{id}", axum::routing::put(controllers::suites_controller::update_resource))
         .route("/api/suites/{id}", get(controllers::suites_controller::get).put(controllers::suites_controller::update).delete(controllers::suites_controller::delete))
+        .route("/api/config", get(controllers::config_controller::get))
         .route("/api/triggers", get(controllers::trigger_controller::list))
         .route("/api/triggers/save", post(controllers::trigger_controller::save))
         .route("/api/triggers/reload", post(controllers::trigger_controller::reload))
@@ -492,7 +505,7 @@ mod script_service_origin {
 
     #[tokio::test]
     async fn shares_actual_ephemeral_origin_and_refuses_missing_or_replaced_listener() {
-        let config = Config::from_toml(r#"
+        let config = Config::from_toml_at(r#"
 listen_addr = "127.0.0.1:0"
 [operations.start]
 script = "unused.bat"
@@ -502,23 +515,23 @@ script = "unused.bat"
 working_directory = "."
 [herdr]
 workspace_name = "script-origin-test"
-"#).unwrap();
+"#, Path::new("script-origin.toml")).unwrap();
         let sessions = Arc::new(sessions::SessionsState::with_policy(config.sessions.policy()));
         let (_, state) = app_with_state(&config, Arc::new(SystemPowerOff), sessions);
         let clone = state.clone();
-        assert_eq!(clone.script_service_url().unwrap_err().kind(), io::ErrorKind::NotConnected);
+        assert_eq!(clone.service_origin().unwrap_err().kind(), io::ErrorKind::NotConnected);
 
         let listener = TcpListener::bind(&config.listen_addr).await.unwrap();
         let port = listener.local_addr().unwrap().port();
         assert_ne!(port, 0);
         state.attach_listener(&listener).unwrap();
         let expected = format!("http://127.0.0.1:{port}");
-        assert_eq!(clone.script_service_url().unwrap(), expected);
+        assert_eq!(clone.service_origin().unwrap(), expected);
 
         let replacement = TcpListener::bind("127.0.0.1:0").await.unwrap();
         assert_ne!(replacement.local_addr().unwrap().port(), port);
         assert_eq!(clone.attach_listener(&replacement).unwrap_err().kind(), io::ErrorKind::AlreadyExists);
-        assert_eq!(state.script_service_url().unwrap(), expected);
+        assert_eq!(state.service_origin().unwrap(), expected);
     }
 }
 

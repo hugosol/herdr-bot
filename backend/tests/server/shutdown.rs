@@ -583,7 +583,7 @@ working_directory = '.'
 workspace_name = 'bot-playground'
 "#;
     let config =
-        herdr_bot::Config::from_toml(legacy).expect("缺 [shutdown] 段的旧配置必须仍可加载");
+        herdr_bot::Config::from_toml_at(legacy, std::path::Path::new("shutdown-defaults.toml")).expect("缺 [shutdown] 段的旧配置必须仍可加载");
 
     let server = ShutdownServer::start_with_config(config, RecordingPowerOff::succeeding()).await;
     let response = server.start_shutdown().await;

@@ -6,11 +6,26 @@
 
 ## 本机根目录与解析规则
 
-首次部署时，将 [`paths.example.toml`](../paths.example.toml) 复制为本机的 `paths.local.toml`，按机器实际位置填写 `[roots]`，不覆盖已有本机配置。`herdr-bot.toml` 的顶层 `paths_file` 指向这个文件，相对路径以服务配置目录为基准。程序不会回退到样例。只用普通路径且不声明 `paths_file` 的隔离配置无需根文件。
+首次部署时，将 [`config.example.toml`](../config.example.toml) 复制为 `config.local.toml`，按机器实际位置填写 `[roots]`、监听地址、代理和 `[herdr]`，不要覆盖已有本机配置。共享的 `herdr-bot.toml` 通过顶层 `local_file` 指定本机文件，位置相对服务配置目录。服务不会回退到样例；显式指定的本机文件缺失时拒绝启动。隔离部署可以省略 `local_file`，将全部设置放在自己的服务 TOML 中。
+
+两份文件在启动时合并。同名表逐项合并，本机标量和数组覆盖共享值；缺省项使用服务默认值。提示词直接引用同一份已加载配置，例如 `${roots.project}`，仅供提示词使用的文字可放在 `[values]`。修改这两份文件后均须重启，页面和提示词不会提前使用尚未生效的内容。不要在普通参考值中保存凭据。
 
 - `static_directory` 默认 `backend/static`，`scheduler.run_instructions` 默认 `meta-data/docs/workflow-runtime.md`。交付配置以 `roots.project` 定位两者。`data_directory` 默认 `.data`，存放内部迁移标记，不隐式覆盖其他持久化路径。交付配置将历史、zone 登记、Run 和标记目录共同指向 `roots.data`。
+- zone 本机绑定、Chat 历史及 Run 中的实际路径仍属于运行数据，不随配置迁移或改写。
 
-只读查看根解析结果：`cargo run --quiet --manifest-path backend/Cargo.toml --bin herdr-paths -- --paths paths.local.toml`。它输出 JSON，不启动服务或创建业务目录。隔离验收如何指定依赖位置见[测试指引](agents/testing.md)。
+旧部署迁移：
+
+1. 将旧路径文件的 `[roots]` 和机器特有的服务设置合并到 `config.local.toml`。将提示词专用文字放入 `[values]`，已有路径直接复用对应的根，不再复制一份。
+2. 将服务 TOML 的 `paths_file`、`prompts_file` 替换为 `local_file = 'config.local.toml'`。更新定义中的引用，例如 `${herdr-bot-path}` 改为 `${roots.project}`、`${herdr-bot-api-url}` 改为 `${values.api_url}`、`${local-temp-path}` 改为 `${roots.temp}`。
+3. 保留旧本机文件的离线备份后重启，打开 Config 核对加载值。新服务不接受旧字段、不读取旧词典，也不自动改写用户定义或历史。
+
+只读查看根解析结果：`cargo run --quiet --manifest-path backend/Cargo.toml --bin herdr-paths -- --config herdr-bot.toml`。它输出 JSON，不启动服务或创建业务目录。`--paths` 仍用于隔离验收的独立依赖根清单，不是服务的第二套配置源。隔离验收如何指定依赖位置见[测试指引](agents/testing.md)。
+
+### Config 只读页面
+
+在 `trigger` 右侧打开 `config`。页面按文件分区，所有 TOML 都按对象与数组层级展示 key/value：对象缩进，数组成员分别分组，非空集合默认展开并可折叠。带点号等特殊字符的字面键保留引号，不误拆为嵌套字段。覆盖服务 TOML、配置的本机 TOML 和 Task 选项目录 TOML，不列出构建清单或 JSON 业务定义。服务与本机文件展示启动时的有效值，包括默认值和解析后的路径；本机覆盖的键归在本机文件中。Task 选项目录仍按需读取，读取失败会在该文件下显示错误，不冒充空配置。
+
+页面不提供编辑、保存或配置重载。`GET /api/config` 使用相同的只读数据，不接受任意文件路径。沿用主界面的局域网访问范围；凭据字段隐藏不代表可以在普通值中安全存放密钥。
 
 ## 定义数据与运行数据
 
@@ -39,7 +54,7 @@
 
 外侧导航提供两种布局，内部页面与编辑方式相同：
 
-- **紧凑布局**（默认）：顶部显示一组入口。日常工作组是 `chat / zone / workflow`，配置组是 `task / suite / bot / scheduler`。在导航条内左滑打开配置组，右滑回到日常工作组；内容区滑动不切组。
+- **紧凑布局**（默认）：顶部显示一组入口。日常工作组是 `chat / zone / workflow`，配置组是 `task / suite / bot / scheduler / trigger / config`。在导航条内左滑打开配置组，右滑回到日常工作组；内容区滑动不切组。
 - **展开布局**：点击左上角布局按钮，在侧栏同时显示两组入口，直接选择目标。
 
 布局按钮只改变外侧导航，不重新加载页面，不清空当前编辑或筛选状态。地址中的 `?layout=expanded` 指定展开布局，`?layout=compact` 或无参数指定紧凑布局；切换会原地更新地址，不增加浏览器历史记录。返回紧凑布局时显示当前页面所属组；同一页面期间切换分组会记住每组上次访问的入口。
@@ -70,7 +85,7 @@ Zone 列表显示目录名、稳定 ID 和服务器完整路径，可按名称�
 
 ### 选择 Herdr 宿主
 
-在 `herdr-bot.toml` 的 `[herdr]` 设置 `backend = 'tui'` 或 `backend = 'app'`；省略等同 `tui`，非法值拒绝启动。TUI CLI 路径为 `executable`，App 窗口控制与配套 core 分别为 `app_executable`、`core_executable`。三条路径可一次填好；也可省略，分别按 PATH 查找 `herdr`、`herdr-app`、`hc`。切换前先结束旧 agent、停止旧宿主，再改 `backend` 并重启 herdr-bot；不迁移正在运行的 Chat 或 Run。
+在 `config.local.toml` 的 `[herdr]` 设置 `backend = 'tui'` 或 `backend = 'app'`；省略等同 `tui`，非法值拒绝启动。TUI CLI 路径为 `executable`，App 窗口控制与配套 core 分别为 `app_executable`、`core_executable`。三条路径可一次填好；也可省略，分别按 PATH 查找 `herdr`、`herdr-app`、`hc`。切换前先结束旧 agent、停止旧宿主，再改 `backend` 并重启 herdr-bot；不迁移正在运行的 Chat 或 Run。
 
 App 模式下，`HERDR_APP_HOME` 指向所选窗口。新 Tab 中的启动包装器通过 core 已有的 `HC_TERMINAL_ID`、`HC_TERMINAL_SOCKET` 发布本次终端来源；后端核对创建回执、启动凭据、core 身份及进程归属后，后续 `hc` 调用显式使用该端点，不按后端默认 `HC_SESSION` 猜测实例，也不依赖旧终端的 `herdr.space`、`herdr.tab` 标签。`core_executable` 只选择配套 CLI，不选择目标 core。仅关闭 App 窗口不会退出 core。短终端地址相同、App Tab 回执或启动来源上报都不能单独证明原生会话身份及输入就绪。来源缺失、core 或进程改变时停止操作，不切换到默认 core、不重放创建。App 的聚焦和关闭仍通过现有公开接口执行；外部校验不等于 App 内原子绑定操作，并发重启或移动下无法确认的结果保留为未确认。无需修改或替换 herdr-app、herdr-core。
 
@@ -107,7 +122,7 @@ TUI 的 Task 固定扩展向对应 Pane 报告 agent 状态；App 的 OMP／Pi �
 #### Windows Rust / CodeLLDB 安装与使用
 
 1. 从 [CodeLLDB v1.12.3 发布页](https://github.com/vadimcn/codelldb/releases/tag/v1.12.3) 下载完整 `codelldb-win32-x64.vsix`，不是 bootstrap 包。按 ZIP 解压，保留整个 `extension` 目录及其 LLDB、DLL 和脚本，不要只复制 exe。
-2. 在本机根配置 `[roots]` 中设置 `codelldb = 'E:/实际解压目录'`，使 `${roots.codelldb}/extension/adapter/codelldb.exe` 指向真实程序。`paths.example.toml` 仅给出注释示例，不代表已安装。修改根配置后重启服务。
+2. 在本机根配置 `[roots]` 中设置 `codelldb = 'E:/实际解压目录'`，使 `${roots.codelldb}/extension/adapter/codelldb.exe` 指向真实程序。`config.example.toml` 仅给出注释示例，不代表已安装。修改根配置后重启服务。
 3. 打开 OMP Suite，选择 CodeLLDB 并保存。使用该 Suite 发起新的 Chat（已有进程不热更新）。
 4. 用带调试符号的 Rust 构建产物，例如 `cargo build` 后的 `target/debug/app.exe`。明确让 OMP 使用 `adapter: "codelldb"`，以该 exe 为 `program`，在源码设置断点，再继续、单步和读取变量；不是以 `.rs` 文件充当可执行程序。
 

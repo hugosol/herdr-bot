@@ -27,11 +27,20 @@ impl Roots {
         let source: RootsFile = toml::from_str(&raw)
             .with_context(|| format!("解析路径根配置失败：{}", path.display()))?;
         let base = path.parent().context("路径根配置没有父目录")?;
+        Self::from_definitions(source.roots, |_| base)
+            .with_context(|| format!("路径根配置 {}", path.display()))
+    }
+
+    pub(crate) fn from_definitions<'a>(
+        source: BTreeMap<String, PathBuf>,
+        base_for: impl Fn(&str) -> &'a Path,
+    ) -> Result<Self> {
         let mut resolved = BTreeMap::new();
         let mut visiting = BTreeSet::new();
-        for name in source.roots.keys() {
-            resolve_root(name, &source.roots, &mut resolved, &mut visiting, base)
-                .with_context(|| format!("路径根配置 {}", path.display()))?;
+        for name in source.keys() {
+            if !resolved.contains_key(name) {
+                resolve_root(name, &source, &mut resolved, &mut visiting, &base_for)?;
+            }
         }
         Ok(Self(resolved))
     }
@@ -60,27 +69,28 @@ impl Roots {
     }
 }
 
-fn resolve_root(
+fn resolve_root<'a>(
     name: &str,
     source: &BTreeMap<String, PathBuf>,
     resolved: &mut BTreeMap<String, PathBuf>,
     visiting: &mut BTreeSet<String>,
-    base: &Path,
-) -> Result<PathBuf> {
-    if let Some(path) = resolved.get(name) { return Ok(path.clone()); }
+    base_for: &impl Fn(&str) -> &'a Path,
+) -> Result<()> {
     let value = source.get(name).with_context(|| format!("未知路径根：{name}"))?;
     if name.is_empty() { bail!("路径根名称不能为空"); }
     if !visiting.insert(name.to_owned()) { bail!("路径根循环引用：{name}"); }
     let path = match expression(value).with_context(|| format!("路径根 {name}"))? {
         Some((dependency, suffix)) => {
-            let root = resolve_root(dependency, source, resolved, visiting, base)?;
-            absolute(Path::new(suffix), &root)?
+            if !resolved.contains_key(dependency) {
+                resolve_root(dependency, source, resolved, visiting, base_for)?;
+            }
+            absolute(Path::new(suffix), &resolved[dependency])?
         }
-        None => absolute(value, base)?,
+        None => absolute(value, base_for(name))?,
     };
     visiting.remove(name);
-    resolved.insert(name.to_owned(), path.clone());
-    Ok(path)
+    resolved.insert(name.to_owned(), path);
+    Ok(())
 }
 
 /// Expressions occupy only the path prefix, followed by an optional `/relative` suffix.

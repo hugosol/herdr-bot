@@ -121,23 +121,14 @@ fn configure_delivery(root: &Path, herdr: &HerdrFixture) {
         ("suite_resources".into(), toml::Value::String(root.join(".data/suites").to_string_lossy().into_owned())),
         ("zone_parent".into(), toml::Value::String(root.to_string_lossy().into_owned())),
     ]);
-    fs::write(root.join("paths.test.toml"), toml::to_string(&toml::Table::from_iter([("roots".into(), toml::Value::Table(roots))])).unwrap()).unwrap();
     let mut config: toml::Value = toml::from_str(include_str!("../../../herdr-bot.toml")).unwrap();
-    config["paths_file"] = toml::Value::String("paths.test.toml".into());
-    config["listen_addr"] = toml::Value::String("127.0.0.1:0".into());
-    let mut mdns = toml::Table::new();
-    mdns.insert("enabled".into(), toml::Value::Boolean(false));
-    config
-        .as_table_mut()
-        .unwrap()
-        .insert("mdns".into(), toml::Value::Table(mdns));
-    // The delivered configuration may select App; this fixture owns only TUI.
-    // Pin both the host and its executable so no installed App/core is contacted.
-    config["herdr"]["backend"] = toml::Value::String("tui".into());
-    config["herdr"].as_table_mut().unwrap().insert(
-        "executable".into(),
-        toml::Value::String(herdr.executable().to_string_lossy().into_owned()),
-    );
+    let local = json!({
+        "listen_addr": "127.0.0.1:0",
+        "mdns": {"enabled": false},
+        "herdr": {"backend": "tui", "workspace_name": "bot-playground", "executable": herdr.executable()},
+        "roots": roots,
+    });
+    fs::write(root.join(config["local_file"].as_str().unwrap()), toml::to_string(&local).unwrap()).unwrap();
     let operations = common::repo_fixtures_dir().join("operations");
     for name in ["start", "stop"] {
         config["operations"][name]["script"] = toml::Value::String(
@@ -514,6 +505,7 @@ fn delivered_ignore_rules_exclude_runtime_and_temporary_files_but_not_metadata()
         "bot-templates.json.tmp",
         "bot-sessions/old/context.jsonl",
         "meta-data/task-options.toml",
+        "config.local.toml",
     ] {
         let path = root.path().join(file);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
