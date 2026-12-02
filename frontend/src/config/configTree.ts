@@ -51,6 +51,13 @@ export function configTree(entries: ConfigEntry[]): ConfigNodes {
       }
     }
   }
+  const groups: [ConfigKey, ConfigNode][] = []
+  for (const [key, node] of root) {
+    if (node.kind !== 'group') continue
+    groups.push([key, node])
+    root.delete(key)
+  }
+  for (const [key, node] of groups) root.set(key, node)
   return root
 }
 

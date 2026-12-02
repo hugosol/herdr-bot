@@ -98,6 +98,8 @@ credential_url = 'https://user:private@example.test/'
     );
     let dictionary = &state.prompts;
     fixture.write("machine/local.toml", "invalid after loading");
+    let script = dictionary.render(TaskPrompt, "${operations.start.script}").unwrap();
+    assert_eq!(Path::new(script.as_ref()), fixture.0.join("deployment/project/tools/start.cmd"));
     assert_eq!(dictionary.render(TaskPrompt, "${listen_addr} ${mdns.enabled} ${shutdown.countdown_seconds} ${values.retained} ${values.message} ${values.parameters[0]} $${unknown}").unwrap(),
         "127.0.0.1:4321 true 10 retained literal ${not-expanded} 42 ${unknown}");
     for key in ["values.replace", "values.replace[0]", "values.parameters", "roots", "unknown", "values.api_token", "values.credential_url"] {
@@ -128,18 +130,31 @@ async fn config_readback_is_frozen_except_for_the_validated_task_options_file() 
     use serde_json::Value;
     use tower::ServiceExt;
 
-    async fn read(app: &axum::Router) -> Value {
-        let response = app.clone().oneshot(Request::get("/api/config").body(Body::empty()).unwrap()).await.unwrap();
+    const EFFECTIVE: &str = "/api/config";
+    const SOURCE: &str = "/api/config/source";
+
+    async fn read(app: &axum::Router, endpoint: &str) -> Value {
+        let response = app.clone().oneshot(Request::get(endpoint).body(Body::empty()).unwrap()).await.unwrap();
         assert_eq!(response.status(), 200);
+        assert_eq!(response.headers()[axum::http::header::CACHE_CONTROL], "no-store");
         serde_json::from_slice(&to_bytes(response.into_body(), 64 * 1024).await.unwrap()).unwrap()
     }
-    fn value(file: &Value, key: &str) -> Value {
+    fn find<'a>(file: &'a Value, key: &str) -> Option<&'a Value> {
         file["entries"].as_array().unwrap().iter().find(|entry| entry["key"] == key)
-            .unwrap_or_else(|| panic!("{key} absent from {file}")).get("value").unwrap().clone()
+            .and_then(|entry| entry.get("value"))
+    }
+    fn value<'a>(file: &'a Value, key: &str) -> &'a Value {
+        find(file, key).unwrap_or_else(|| panic!("{key} absent from {file}"))
     }
 
     let fixture = Fixture::new();
-    let main = fixture.write("deployment/config.toml", &config("local_file = '../machine/local.toml'"));
+    let main = fixture.write("deployment/config.toml", &(config("local_file = '../machine/local.toml'") + r#"
+[roots]
+checkout = 'main-source'
+[values]
+label = 'main label'
+apiToken = 'hide-overridden-secret'
+"#));
     let local = fixture.write("machine/local.toml", r#"
 [roots]
 checkout = '../source'
@@ -147,7 +162,8 @@ toolkit = '${roots.checkout}/tools'
 [tasks]
 metadata_file = 'catalog.toml'
 [values]
-label = 'original'
+label = 'local label'
+apiToken = 'hide-local-secret'
 empty = []
 items = ['from local']
 "group.label" = 'literal dot'
@@ -165,50 +181,89 @@ id = 'default'
 label = 'Default'
 [[extensions]]
 id = 'fixed'
-label = 'Fixed'
+label = 'https://user:hide-catalog-secret@example.test/'
 agent = 'omp'
 kind = 'fixed'
 entrypoint = '${roots.toolkit}/fixed.ts'
 "#;
     let catalog = fixture.write("machine/catalog.toml", original);
-    let app = herdr_bot::app(&Config::load(&main).unwrap());
-    let before = read(&app).await;
-    let files = before["files"].as_array().unwrap();
-    assert_eq!(files.len(), 3);
-    for (entry, path) in files.iter().zip([&main, &local, &catalog]) {
-        assert_eq!(Path::new(entry["path"].as_str().unwrap()), path);
-        assert_eq!(entry["error"], Value::Null);
-    }
-    assert_eq!(value(&files[0], "shutdown.countdown_seconds"), 10);
-    assert_eq!(Path::new(value(&files[0], "operations.start.script").as_str().unwrap()), fixture.0.join("source/tools/start.cmd"));
-    assert!(!files[0]["entries"].as_array().unwrap().iter().any(|entry| entry["key"] == "tasks.metadata_file"));
-    assert_eq!(Path::new(value(&files[1], "tasks.metadata_file").as_str().unwrap()), catalog);
-    assert_eq!(value(&files[1], "values.empty"), serde_json::json!([]));
-    assert_eq!(value(&files[1], "values.items[0]"), "from local");
-    assert_eq!(value(&files[1], r#"values["group.label"]"#), "literal dot");
-    assert_eq!(value(&files[1], "values.group.label"), "nested");
-    assert_eq!(value(&files[1], "values.group.apiToken"), "[redacted]");
-    assert_eq!(value(&files[1], "values.api_url"), "[redacted]");
-    assert_eq!(value(&files[2], "skills"), serde_json::json!([]));
-    assert_eq!(value(&files[2], "agents[0].id"), "omp");
-    assert_eq!(Path::new(value(&files[2], "extensions[0].entrypoint").as_str().unwrap()), fixture.0.join("source/tools/fixed.ts"));
-    assert!(!before.to_string().contains("hide-"));
-
+    let loaded = Config::load(&main).unwrap();
     std::fs::write(&main, "edited main").unwrap();
     std::fs::write(&local, "edited local").unwrap();
-    std::fs::write(&catalog, original.replace("Original agent", "Updated agent")).unwrap();
-    let after = read(&app).await;
+    let app = herdr_bot::app(&loaded);
+    let effective = read(&app, EFFECTIVE).await;
+    let source = read(&app, SOURCE).await;
+    let files = effective["files"].as_array().unwrap();
+    let source_files = source["files"].as_array().unwrap();
+    for readback in [&effective, &source] {
+        let files = readback["files"].as_array().unwrap();
+        assert_eq!(files.len(), 3);
+        for (entry, path) in files.iter().zip([&main, &local, &catalog]) {
+            assert_eq!(Path::new(entry["path"].as_str().unwrap()), path);
+            assert_eq!(entry["error"], Value::Null);
+        }
+        assert_eq!(value(&files[1], "values.empty"), &serde_json::json!([]));
+        assert_eq!(value(&files[1], "values.items[0]"), "from local");
+        assert_eq!(value(&files[1], r#"values["group.label"]"#), "literal dot");
+        assert_eq!(value(&files[1], "values.group.label"), "nested");
+        assert_eq!(value(&files[1], "values.group.apiToken"), "[redacted]");
+        assert_eq!(value(&files[1], "values.api_url"), "[redacted]");
+        assert_eq!(value(&files[2], "skills"), &serde_json::json!([]));
+        assert_eq!(value(&files[2], "agents[0].id"), "omp");
+        assert_eq!(value(&files[2], "extensions[0].label"), "[redacted]");
+        assert!(!readback.to_string().contains("hide-"));
+    }
+    assert_eq!(value(&files[0], "shutdown.countdown_seconds"), &serde_json::json!(10));
+    assert_eq!(Path::new(value(&files[0], "operations.start.script").as_str().unwrap()), fixture.0.join("source/tools/start.cmd"));
+    assert!(find(&files[0], "tasks.metadata_file").is_none());
+    assert_eq!(Path::new(value(&files[1], "tasks.metadata_file").as_str().unwrap()), catalog);
+    assert_eq!(Path::new(value(&files[2], "extensions[0].entrypoint").as_str().unwrap()), fixture.0.join("source/tools/fixed.ts"));
+
+    assert_eq!(value(&source_files[0], "local_file"), "../machine/local.toml");
+    assert_eq!(value(&source_files[0], "operations.start.script"), "${roots.toolkit}/start.cmd");
+    assert_eq!(value(&source_files[0], "operations.start.working_directory"), "work");
+    assert_eq!(value(&source_files[0], "roots.checkout"), "main-source");
+    assert_eq!(value(&source_files[0], "values.label"), "main label");
+    assert_eq!(value(&source_files[0], "values.apiToken"), "[redacted]");
+    assert!(find(&source_files[0], "shutdown.countdown_seconds").is_none());
+    assert!(find(&source_files[0], "tasks.metadata_file").is_none());
+    assert_eq!(value(&source_files[1], "roots.checkout"), "../source");
+    assert_eq!(value(&source_files[1], "roots.toolkit"), "${roots.checkout}/tools");
+    assert_eq!(value(&source_files[1], "values.label"), "local label");
+    assert_eq!(value(&source_files[1], "tasks.metadata_file"), "catalog.toml");
+    assert!(find(&source_files[1], "operations.start.script").is_none());
+    assert_eq!(value(&source_files[2], "extensions[0].entrypoint"), "${roots.toolkit}/fixed.ts");
+    assert!(find(&source_files[2], "models[0].thinking").is_none());
+
+    let updated = original.replace("Original agent", "Updated agent").replace("${roots.toolkit}/fixed.ts", "changed.ts");
+    std::fs::write(&catalog, updated).unwrap();
+    let after = read(&app, EFFECTIVE).await;
+    let source_after = read(&app, SOURCE).await;
     assert_eq!(&after["files"].as_array().unwrap()[..2], &files[..2]);
+    assert_eq!(&source_after["files"].as_array().unwrap()[..2], &source_files[..2]);
     assert_eq!(value(&after["files"][2], "agents[0].label"), "Updated agent");
-    std::fs::write(&catalog, "api_key = 'hide-invalid-secret'").unwrap();
-    let broken = read(&app).await;
-    assert!(!broken["files"][2]["error"].is_null());
-    assert_eq!(broken["files"][2]["entries"], serde_json::json!([]));
-    assert!(!broken.to_string().contains("hide-invalid-secret"));
+    assert_eq!(value(&source_after["files"][2], "agents[0].label"), "Updated agent");
+    assert_eq!(value(&source_after["files"][2], "extensions[0].entrypoint"), "changed.ts");
+    assert_eq!(Path::new(value(&after["files"][2], "extensions[0].entrypoint").as_str().unwrap()), fixture.0.join("machine/changed.ts"));
+
+    for invalid in [
+        "api_key = 'hide-invalid-secret'".to_owned(),
+        original.replace("${roots.toolkit}/fixed.ts", "${roots.hide-invalid-root}/fixed.ts"),
+    ] {
+        std::fs::write(&catalog, invalid).unwrap();
+        let broken = read(&app, EFFECTIVE).await;
+        let broken_source = read(&app, SOURCE).await;
+        assert!(!broken["files"][2]["error"].is_null());
+        assert_eq!(broken["files"][2]["entries"], serde_json::json!([]));
+        assert_eq!(broken_source["files"][2], broken["files"][2]);
+        assert!(!broken_source.to_string().contains("hide-"));
+    }
     std::fs::remove_file(&catalog).unwrap();
-    assert!(!read(&app).await["files"][2]["error"].is_null());
-    let response = app.oneshot(Request::post("/api/config").body(Body::from("malicious write")).unwrap()).await.unwrap();
-    assert_eq!(response.status(), 405);
+    for endpoint in [EFFECTIVE, SOURCE] {
+        assert!(!read(&app, endpoint).await["files"][2]["error"].is_null());
+        let response = app.clone().oneshot(Request::post(endpoint).body(Body::from("malicious write")).unwrap()).await.unwrap();
+        assert_eq!(response.status(), 405);
+    }
     assert!(!catalog.exists());
     assert_eq!(std::fs::read_to_string(local).unwrap(), "edited local");
 }

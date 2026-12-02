@@ -5,7 +5,7 @@ import { ConfigPanel } from '../../src/config/ConfigPanel'
 
 function mockConfig(response: Promise<Response>) {
   vi.stubGlobal('fetch', vi.fn((url: string, init?: RequestInit) => {
-    if (url === '/api/config' && (init?.method ?? 'GET') === 'GET') return response
+    if (url === '/api/config/source' && (init?.method ?? 'GET') === 'GET') return response
     throw new Error(`Unexpected request: ${init?.method ?? 'GET'} ${url}`)
   }))
 }
@@ -73,6 +73,27 @@ it('keeps array members and nested lists together and distinguishes literal keys
   expect(thinking.getByText('high')).toBeVisible()
   await user.click(agentsSummary)
   expect(agents.getByText('oh-my-pi')).toBeVisible()
+})
+
+it('places root values before groups without reordering mixed array members', async () => {
+  mockConfig(Promise.resolve(Response.json({ files: [{
+    path: 'herdr-bot.toml', error: null, entries: [
+      { key: 'herdr.backend', value: 'app' },
+      { key: 'data_directory', value: 'state' },
+      { key: 'values.mixed[0].id', value: 'first' },
+      { key: 'local_file', value: 'config.local.toml' },
+      { key: 'values.mixed[1]', value: 'second' },
+      { key: 'listen_addr', value: '127.0.0.1:18787' },
+    ],
+  }] })))
+  render(<ConfigPanel />)
+  const file = await screen.findByRole('region', { name: 'herdr-bot.toml' })
+  const root = file.querySelector(':scope > .config-panel__tree')!
+  expect(Array.from(root.children, child => child.firstElementChild?.textContent)).toEqual([
+    'data_directory', 'local_file', 'listen_addr', 'herdr', 'values',
+  ])
+  const mixed = within(file).getByText('mixed', { exact: true }).closest('details')!
+  expect(within(mixed).getAllByRole('definition').map(item => item.textContent)).toEqual(['first', 'second'])
 })
 
 it('replaces loading feedback with a request error', async () => {

@@ -72,8 +72,8 @@ registry_file = '${roots.data}/zones.json'
 # 首次读取自动创建两个目录及父目录，保留已有内容，不安装样例；链接/目录联接不被跟随。
 # 共享 Bot 按 JSON id 关联；发起 Run 需完整角色 Task 及 toolkit 扩展。样例见 docs/example/README.md。
 [scheduler]
-map_directory = '${roots.project}/meta-data/workflow-maps'
-bot_directory = '${roots.project}/meta-data/bots'
+map_directory = '${roots.meta_data}/workflow-maps'
+bot_directory = '${roots.meta_data}/bots'
 run_directory = '${roots.data}/workflow-runs'
 # collect 后端等待上限，默认 90 分钟，正整数秒；与 connect-bot 的短上报预算独立。
 # 角色调用方的公共 HTTP timeoutMs 必须大于此值 × 1000（默认建议 5460000ms）。
@@ -82,15 +82,15 @@ run_directory = '${roots.data}/workflow-runs'
 # 隐藏/离开暂停、返回立即查询；慢请求与手动刷新不重叠。修改后重启服务，无页面设置。
 # workflow_poll_interval_seconds = 5
 # 部署请显式填写稳定说明路径；不按管理者/node cwd 查找。详见 meta-data/docs/workflow-runtime.md。
-run_instructions = '${roots.project}/meta-data/docs/workflow-runtime.md'
+run_instructions = '${roots.meta_data}/docs/workflow-runtime.md'
 
 # Suite 权威定义与集中 MCP／LSP／DAP 目录；每个资源选项独占一个 JSON 文件。
 # 此处普通相对路径以本配置文件目录为基准；详情见 meta-data/docs/usage.md。
 [suites]
-definition_file = '${roots.project}/meta-data/suites.json'
-mcp_directory = '${roots.project}/meta-data/mcp'
-lsp_directory = '${roots.project}/meta-data/lsp'
-dap_directory = '${roots.project}/meta-data/dap'
+definition_file = '${roots.meta_data}/suites.json'
+mcp_directory = '${roots.meta_data}/mcp'
+lsp_directory = '${roots.meta_data}/lsp'
+dap_directory = '${roots.meta_data}/dap'
 # 每次启动独立的原生宿主配置产物；不创建技能链接，不包含认证／模型／会话副本。
 generated_directory = '${roots.suite_resources}'
 
@@ -98,7 +98,7 @@ generated_directory = '${roots.suite_resources}'
 # Task 由后端保存，本机与局域网设备共享；电脑与手机在“Task”tab 中管理。
 # 普通相对路径按本配置文件目录解析；拼错的字段／段名会让启动明确失败。
 [tasks]
-storage_file = '${roots.project}/meta-data/tasks.json'
+storage_file = '${roots.meta_data}/tasks.json'
 # 手工维护的选项目录，与运行数据独立；缺失、不可读或无效时启动失败。
 # 修改后下次打开 Task 编辑、保存和创建立即读取，无需重启。
-metadata_file = '${roots.project}/meta-data/task-options.toml'
+metadata_file = '${roots.meta_data}/task-options.toml'

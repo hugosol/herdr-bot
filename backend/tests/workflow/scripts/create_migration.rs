@@ -9,7 +9,7 @@ const V1_REVISION: &str = include_str!("../../../../fixtures/workflow-create-mig
 fn root() -> std::path::PathBuf { std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_owned() }
 
 async fn published_workflow_scenario() -> Scenario {
-    let local = format!("[roots]\nproject = {}\n[values]\napi_url = 'http://127.0.0.1'\n", json!(root()));
+    let local = format!("[roots]\nproject = {}\nmeta_data = '${{roots.project}}/meta-data'\n[values]\napi_url = 'http://127.0.0.1'\n", json!(root()));
     Scenario::with_local(&local).await
 }
 fn source(path: &str) -> Value { serde_json::from_str(&fs::read_to_string(root().join(path)).unwrap()).unwrap() }

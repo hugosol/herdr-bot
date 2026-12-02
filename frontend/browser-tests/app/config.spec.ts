@@ -1,23 +1,29 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Locator } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
 import { startServer } from '../support/support'
 
-test('Config follows Trigger and displays the running server configuration read-only', async ({ page }, testInfo) => {
+test('Config follows Trigger and displays original per-file configuration read-only', async ({ page }, testInfo) => {
   const server = await startServer({ separateCwd: true })
   try {
     const longNote = 'configpathsegment'.repeat(18) + 'end'
-    const local = fs.readFileSync(server.localConfigPath, 'utf8') +
+    const mainSource = fs.readFileSync(server.configPath, 'utf8')
+      .replace(/^data_directory = .*$/m, "data_directory = '${roots.project}/.data'")
+    const localSource = fs.readFileSync(server.localConfigPath, 'utf8') +
+      `project = '${server.cwd}'\nmeta_data = '\${roots.project}/meta-data'\n` +
       `\n[herdr]\nworkspace_name = 'config-browser-workspace'\n\n[values]\nbrowser_note = '${longNote}'\n`
-    fs.writeFileSync(server.localConfigPath, local)
+    fs.writeFileSync(server.configPath, mainSource)
+    fs.writeFileSync(server.localConfigPath, localSource)
     await server.restart()
-    const changed = local.replace('config-browser-workspace', 'only-on-disk')
-    fs.writeFileSync(server.localConfigPath, changed)
+    const changedMain = mainSource.replace('${roots.project}/.data', '${roots.project}/next-data')
+    const changedLocal = localSource.replace('config-browser-workspace', 'only-on-disk')
+    fs.writeFileSync(server.configPath, changedMain)
+    fs.writeFileSync(server.localConfigPath, changedLocal)
 
     await page.goto(`${server.baseURL}?layout=expanded`)
     await page.getByRole('tab', { name: 'trigger', exact: true }).click()
     const configResponse = page.waitForResponse(response =>
-      new URL(response.url()).pathname === '/api/config' && response.request().method() === 'GET')
+      new URL(response.url()).pathname === '/api/config/source' && response.request().method() === 'GET')
     await page.keyboard.press('ArrowRight')
     const config = page.getByRole('tab', { name: 'config', exact: true })
     await expect(config).toBeFocused()
@@ -32,18 +38,33 @@ test('Config follows Trigger and displays the running server configuration read-
       name: files.find(file => path.normalize(file.path) === path.normalize(configPath))!.path,
       exact: true,
     })
+    const value = (scope: Locator, key: string) => scope.getByText(key, { exact: true }).locator('xpath=following-sibling::dd[1]')
+    const mainGroup = group(server.configPath)
     const localGroup = group(server.localConfigPath)
-    const mdns = group(server.configPath).getByText('mdns', { exact: true }).locator('..')
-    await expect(mdns.getByText('enabled', { exact: true }).locator('xpath=following-sibling::dd[1]')).toHaveText('false')
-    await expect(localGroup.getByText('workspace_name', { exact: true }).locator('xpath=following-sibling::dd[1]')).toHaveText('config-browser-workspace')
-    await expect(localGroup.getByText('browser_note', { exact: true }).locator('xpath=following-sibling::dd[1]')).toHaveText(longNote)
-    const agentsSummary = group(server.metadataFile).getByText('agents', { exact: true })
+    const taskOptions = group(server.metadataFile)
+    const rootItems = await mainGroup.locator(':scope > .config-panel__tree > *').evaluateAll(nodes =>
+      nodes.map(node => ({ grouped: node.tagName === 'DETAILS', label: node.firstElementChild?.textContent })))
+    const firstGroup = rootItems.findIndex(item => item.grouped)
+    expect(firstGroup).toBeGreaterThan(0)
+    expect(rootItems.slice(0, firstGroup).map(item => item.label)).toEqual(expect.arrayContaining(['data_directory', 'local_file']))
+    expect(rootItems.slice(firstGroup).every(item => item.grouped)).toBe(true)
+    await expect(value(mainGroup, 'data_directory')).toHaveText('${roots.project}/.data')
+    await expect(value(mainGroup.getByText('mdns', { exact: true }).locator('..'), 'enabled')).toHaveText('false')
+    const mainHerdr = mainGroup.getByText('herdr', { exact: true }).locator('..')
+    await expect(value(mainHerdr, 'workspace_name')).toHaveText('bot-playground')
+    await expect(mainHerdr.getByText('backend', { exact: true })).toHaveCount(0)
+    await expect(value(localGroup, 'meta_data')).toHaveText('${roots.project}/meta-data')
+    await expect(value(localGroup, 'workspace_name')).toHaveText('config-browser-workspace')
+    await expect(value(localGroup, 'browser_note')).toHaveText(longNote)
+    await expect(taskOptions.getByText('${roots.browser_extensions}/omp-herdr-agent-state.ts', { exact: true })).toBeVisible()
+    const agentsSummary = taskOptions.getByText('agents', { exact: true })
     const agents = agentsSummary.locator('..')
     const firstAgent = agents.getByText('[0]', { exact: true }).locator('..')
-    await expect(firstAgent.getByText('id', { exact: true }).locator('xpath=following-sibling::dd[1]')).toHaveText('omp')
-    await expect(firstAgent.getByText('label', { exact: true }).locator('xpath=following-sibling::dd[1]')).toHaveText('oh-my-pi')
+    const firstAgentLabel = value(firstAgent, 'label')
+    await expect(value(firstAgent, 'id')).toHaveText('omp')
+    await expect(firstAgentLabel).toHaveText('oh-my-pi')
     const secondAgent = agents.getByText('[1]', { exact: true }).locator('..')
-    await expect(secondAgent.getByText('id', { exact: true }).locator('xpath=following-sibling::dd[1]')).toHaveText('pi')
+    await expect(value(secondAgent, 'id')).toHaveText('pi')
     await agentsSummary.focus()
     await page.keyboard.press('Enter')
     await expect(firstAgent).not.toBeVisible()
@@ -55,13 +76,22 @@ test('Config follows Trigger and displays the running server configuration read-
     await expect(panel.getByRole('textbox')).toHaveCount(0)
     await page.screenshot({ path: testInfo.outputPath('config-desktop.png'), animations: 'disabled' })
 
+    const metadata = fs.readFileSync(server.metadataFile, 'utf8')
+    fs.writeFileSync(server.metadataFile, metadata.replace("label = 'oh-my-pi'", "label = 'config-browser-omp'"))
+    await page.reload()
+    await config.click()
+    await expect(firstAgentLabel).toHaveText('config-browser-omp')
+    await expect(value(mainGroup, 'data_directory')).toHaveText('${roots.project}/.data')
+    await expect(value(localGroup, 'workspace_name')).toHaveText('config-browser-workspace')
+
     await page.setViewportSize({ width: 320, height: 720 })
     await page.getByRole('button', { name: '收起导航' }).click()
     await expect(config).toBeInViewport({ ratio: 1 })
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
     await page.screenshot({ path: testInfo.outputPath('config-mobile.png'), animations: 'disabled' })
     await localGroup.screenshot({ path: testInfo.outputPath('config-local-mobile.png'), animations: 'disabled' })
-    expect(fs.readFileSync(server.localConfigPath, 'utf8')).toBe(changed)
+    expect(fs.readFileSync(server.configPath, 'utf8')).toBe(changedMain)
+    expect(fs.readFileSync(server.localConfigPath, 'utf8')).toBe(changedLocal)
   } finally {
     await server.cleanup()
   }

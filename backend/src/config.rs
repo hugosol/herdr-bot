@@ -12,6 +12,7 @@ use crate::{files::FileStore, paths::Roots};
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Context;
@@ -85,7 +86,7 @@ pub struct Config {
 
 #[derive(Debug, Clone, Default)]
 pub struct ConfigSource {
-    main_file: Option<PathBuf>,
+    files: Arc<[ConfigFile]>,
     local_keys: BTreeSet<String>,
 }
 
@@ -803,6 +804,7 @@ impl Config {
             let path = value.as_str().context("local_file 必须是路径字符串")?;
             Roots::default().resolve(Path::new(path), base).context("解析 local_file 失败")
         }).transpose()?;
+        let mut files = vec![ConfigFile::from_source(&source, &merged)];
         let mut local_keys = BTreeSet::new();
         if let Some(path) = &local_file {
             let raw = FileStore::default().read_to_string(path)
@@ -812,6 +814,7 @@ impl Config {
             if local.contains_key("local_file") {
                 anyhow::bail!("本机配置文件 {} 不能声明 local_file", path.display());
             }
+            files.push(ConfigFile::from_source(path, &local));
             merge_local(&mut merged, local, "", &mut local_keys);
         }
         let roots: BTreeMap<String, PathBuf> = merged.remove("roots")
@@ -876,7 +879,7 @@ impl Config {
             *path = roots.command(path, base_for(name)).with_context(|| format!("解析配置路径 {name} 失败"))?;
         }
         config.base_directory = base.to_path_buf();
-        config.source = ConfigSource { main_file: Some(source), local_keys };
+        config.source = ConfigSource { files: files.into(), local_keys };
         Ok(config)
     }
 

@@ -36,10 +36,10 @@ workflow 仅在该入口可见且浏览器文档可见时轮询，默认在上�
 
 ```toml
 [scheduler]
-map_directory = '${roots.project}/meta-data/workflow-maps'
-bot_directory = '${roots.project}/meta-data/bots'
+map_directory = '${roots.meta_data}/workflow-maps'
+bot_directory = '${roots.meta_data}/bots'
 run_directory = '${roots.data}/workflow-runs'
-run_instructions = '${roots.project}/meta-data/docs/workflow-runtime.md'
+run_instructions = '${roots.meta_data}/docs/workflow-runtime.md'
 workflow_poll_interval_seconds = 5
 ```
 

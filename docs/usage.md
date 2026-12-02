@@ -10,22 +10,25 @@
 
 两份文件在启动时合并。同名表逐项合并，本机标量和数组覆盖共享值；缺省项使用服务默认值。提示词直接引用同一份已加载配置，例如 `${roots.project}`，仅供提示词使用的文字可放在 `[values]`。修改这两份文件后均须重启，页面和提示词不会提前使用尚未生效的内容。不要在普通参考值中保存凭据。
 
-- `static_directory` 默认 `backend/static`，`scheduler.run_instructions` 默认 `meta-data/docs/workflow-runtime.md`。交付配置以 `roots.project` 定位两者。`data_directory` 默认 `.data`，存放内部迁移标记，不隐式覆盖其他持久化路径。交付配置将历史、zone 登记、Run 和标记目录共同指向 `roots.data`。
+- `roots.project` 定位项目；`roots.meta_data = '${roots.project}/meta-data'` 定位定义与共享文档；`roots.data = '${roots.project}/.data'` 定位运行数据。根可以继续引用根，例如 `suite_resources = '${roots.data}/suites'`。各根也可独立改为绝对目录，不需要新增配置文件。
+- 交付配置中的 Task、Bot、Map、Suite、工具目录及运行说明引用 `roots.meta_data`；历史、zone 登记、Run 和迁移标记引用 `roots.data`。`data_directory` 只选择迁移标记目录，不隐式改写其他存储位置。静态页面仍通过 `roots.project` 定位。已有本机配置升级时补上 `meta_data` 根后再重启。
 - zone 本机绑定、Chat 历史及 Run 中的实际路径仍属于运行数据，不随配置迁移或改写。
 
 旧部署迁移：
 
 1. 将旧路径文件的 `[roots]` 和机器特有的服务设置合并到 `config.local.toml`。将提示词专用文字放入 `[values]`，已有路径直接复用对应的根，不再复制一份。
 2. 将服务 TOML 的 `paths_file`、`prompts_file` 替换为 `local_file = 'config.local.toml'`。更新定义中的引用，例如 `${herdr-bot-path}` 改为 `${roots.project}`、`${herdr-bot-api-url}` 改为 `${values.api_url}`、`${local-temp-path}` 改为 `${roots.temp}`。
-3. 保留旧本机文件的离线备份后重启，打开 Config 核对加载值。新服务不接受旧字段、不读取旧词典，也不自动改写用户定义或历史。
+3. 保留旧本机文件的离线备份后重启，打开 Config 核对各文件的原值。新服务不接受旧字段、不读取旧词典，也不自动改写用户定义或历史。
 
 只读查看根解析结果：`cargo run --quiet --manifest-path backend/Cargo.toml --bin herdr-paths -- --config herdr-bot.toml`。它输出 JSON，不启动服务或创建业务目录。`--paths` 仍用于隔离验收的独立依赖根清单，不是服务的第二套配置源。隔离验收如何指定依赖位置见[测试指引](agents/testing.md)。
 
 ### Config 只读页面
 
-在 `trigger` 右侧打开 `config`。页面按文件分区，所有 TOML 都按对象与数组层级展示 key/value：对象缩进，数组成员分别分组，非空集合默认展开并可折叠。带点号等特殊字符的字面键保留引号，不误拆为嵌套字段。覆盖服务 TOML、配置的本机 TOML 和 Task 选项目录 TOML，不列出构建清单或 JSON 业务定义。服务与本机文件展示启动时的有效值，包括默认值和解析后的路径；本机覆盖的键归在本机文件中。Task 选项目录仍按需读取，读取失败会在该文件下显示错误，不冒充空配置。
+在 `trigger` 右侧打开 `config`。页面按文件分区，所有 TOML 都按对象与数组层级展示 key/value：每个文件的根级普通值排在分组前，对象缩进，数组成员分别分组，非空集合默认展开并可折叠。排序不改变数组成员顺序。带点号等特殊字符的字面键保留引号，不误拆为嵌套字段。覆盖服务 TOML、配置的本机 TOML 和 Task 选项目录 TOML，不列出构建清单或 JSON 业务定义。
 
-页面不提供编辑、保存或配置重载。`GET /api/config` 使用相同的只读数据，不接受任意文件路径。沿用主界面的局域网访问范围；凭据字段隐藏不代表可以在普通值中安全存放密钥。
+页面只显示各文件明确写出的 TOML 值，不合并文件、不补默认值，也不展开 `${roots.project}/meta-data` 等根引用。即使本机文件覆盖某个值，服务文件分区仍显示原值。服务文件和本机文件的内容以启动时读取的版本为准，改盘后须重启才会显示新值。Task 选项目录随页面请求重新读取，不需要重启。读取失败时，页面在该文件下显示错误，不显示为空配置。
+
+页面不提供编辑、保存或配置重载。页面通过 `GET /api/config/source` 读取各文件的原值。供 agent 编写提示词参考的 `GET /api/config` 仍返回合并并解析后的有效配置。两个接口均不接受任意文件路径，并沿用主界面的局域网访问范围。不要在普通配置值中保存凭据，即使页面会隐藏凭据字段。
 
 ## 定义数据与运行数据
 

@@ -117,8 +117,9 @@ fn configure(root: &Path, herdr: &HerdrFixture, storage: Option<&str>) {
 fn configure_delivery(root: &Path, herdr: &HerdrFixture) {
     let roots = toml::Table::from_iter([
         ("project".into(), toml::Value::String(root.to_string_lossy().into_owned())),
-        ("data".into(), toml::Value::String(root.join(".data").to_string_lossy().into_owned())),
-        ("suite_resources".into(), toml::Value::String(root.join(".data/suites").to_string_lossy().into_owned())),
+        ("meta_data".into(), toml::Value::String("${roots.project}/meta-data".into())),
+        ("data".into(), toml::Value::String("${roots.project}/.data".into())),
+        ("suite_resources".into(), toml::Value::String("${roots.data}/suites".into())),
         ("zone_parent".into(), toml::Value::String(root.to_string_lossy().into_owned())),
     ]);
     let mut config: toml::Value = toml::from_str(include_str!("../../../herdr-bot.toml")).unwrap();

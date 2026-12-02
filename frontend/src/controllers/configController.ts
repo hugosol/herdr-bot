@@ -18,7 +18,7 @@ function isFile(value: unknown): value is ConfigDocument {
 export async function loadConfig(signal: AbortSignal): Promise<ConfigFile[]> {
   let response: Response
   try {
-    response = await fetch('/api/config', { signal })
+    response = await fetch('/api/config/source', { signal })
   } catch {
     throw new Error('无法读取配置。')
   }

@@ -15,6 +15,7 @@ workspace_name = 'bot-playground'
 # 各依赖可位于不同磁盘。以下示例不表示已经安装。
 [roots]
 project = '.'
+meta_data = '${roots.project}/meta-data'
 data = '${roots.project}/.data'
 suite_resources = '${roots.data}/suites'
 artideck = 'E:/projects/artideck'

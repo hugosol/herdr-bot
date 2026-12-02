@@ -367,6 +367,7 @@ pub fn app_with_state(
         .route("/api/suites/resources/{kind}/{id}", axum::routing::put(controllers::suites_controller::update_resource))
         .route("/api/suites/{id}", get(controllers::suites_controller::get).put(controllers::suites_controller::update).delete(controllers::suites_controller::delete))
         .route("/api/config", get(controllers::config_controller::get))
+        .route("/api/config/source", get(controllers::config_controller::get_source))
         .route("/api/triggers", get(controllers::trigger_controller::list))
         .route("/api/triggers/save", post(controllers::trigger_controller::save))
         .route("/api/triggers/reload", post(controllers::trigger_controller::reload))
