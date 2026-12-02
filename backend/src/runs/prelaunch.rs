@@ -116,7 +116,7 @@ pub(crate) async fn validate(state: &AppState, id: &str) -> RunResult {
 pub(super) async fn check_current(state: &AppState, preparation: &Preparation, approved_source: Option<&str>) -> Result<(
     preflight::RunPreflight, crate::tasks::Task, crate::tasks::catalog::ResolvedPreset,
 ), preflight::PreflightFailure> {
-    use crate::tasks::catalog::ExecutionRole;
+    use crate::tasks::catalog::{ExecutionRole, ExtensionScope};
     let source = state.runs.read_map_source(&Runs::map_path(state, &preparation.id)).await
         .map_err(|message| preflight::PreflightFailure::map("run-map-read-failed", message))?;
     if approved_source.is_some_and(|approved| approved != source) {
@@ -124,8 +124,12 @@ pub(super) async fn check_current(state: &AppState, preparation: &Preparation, a
     }
     let root = preflight::DefinitionRoot::Copy { source_name: &preparation.map };
     let checked = preflight::check_source(state, root, source, &preparation.launch_options).await?;
-    let role = if matches!(preparation.origin, Origin::Child { .. }) { ExecutionRole::NestedManager } else { ExecutionRole::Manager };
-    let (task, preset) = preflight::manager_preset(state, &preparation.launch_options.manager_task_id, role).await?;
+    let scope = match preparation.origin {
+        Origin::Chief { .. } => ExtensionScope::from(ExecutionRole::Manager).with_chief_report(),
+        Origin::Child { .. } => ExecutionRole::NestedManager.into(),
+        _ => ExecutionRole::Manager.into(),
+    };
+    let (task, preset) = preflight::manager_preset(state, &preparation.launch_options.manager_task_id, scope).await?;
     Ok((checked, task, preset))
 }
 

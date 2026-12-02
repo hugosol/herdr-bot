@@ -38,7 +38,7 @@ test('P3 manages an unreferenced Suite through the main interface and authoritat
     const row = group.getByRole('listitem').filter({ hasText: extension.id })
     await expect(row).toContainText(extension.label)
     await expect(row).toContainText(extension.entrypoint)
-    await expect(row).toContainText(`适用：${extension.roles.map(role => ({ standalone: '普通独立Chat', manager: '管理者', node: 'workflow节点', chief: '需求分流者', 'chief-delegated': 'chief委派独立Chat' })[role]).join('、')}`)
+    await expect(row).toContainText(`适用：${extension.roles.map(role => ({ standalone: '普通独立Chat', manager: '管理者', node: 'workflow节点', chief: '需求分流者', 'chief-delegated': 'chief 直接委派的 Chat' })[role]).join('、')}`)
   }
   await page.setViewportSize({ width: 390, height: 844 })
   expect(await fixed.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)

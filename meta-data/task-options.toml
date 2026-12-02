@@ -100,8 +100,8 @@ label = 'model-cost'
 agent = 'omp'
 kind = 'fixed'
 entrypoint = '${roots.toolkit}/entrypoints/omp/model-cost.ts'
-# Stable manager-chat/node-chat/chief-chat/chief-report IDs have code-owned execution-role applicability.
-# chief-report is only for an actual chief-delegated standalone Chat, not all normal Tasks.
+# Code selects manager-chat, node-chat, and chief-chat by execution role.
+# Code selects chief-report separately, only for a directly chief-delegated Task Chat or Map manager.
 [[extensions]]
 id = 'omp-chief-report'
 label = 'chief-report'

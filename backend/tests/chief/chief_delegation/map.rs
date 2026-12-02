@@ -50,7 +50,11 @@ async fn map_sender_is_saved_before_input_and_internal_node_keeps_workflow_gates
     let mut behavior: Value = serde_json::from_slice(&fs::read(f.herdr.path().join("behavior.json")).unwrap()).unwrap();
     behavior["native_cwd"] = json!(f.root.path().join("materials"));
     f.herdr.set_behavior(behavior);
+    let offset = f.herdr.calls().len();
     let dispatched = f.agent_ok("flow-manager", "/api/workflow/manager/dispatch", manager).await;
+    let calls = f.herdr.calls();
+    let start = calls[offset..].iter().find(|call| call["kind"] == "agent_start").unwrap();
+    assert_eq!(workflow_extensions(&start["args"]), ["pi-node-chat.ts"]);
     let execution = &dispatched["snapshot"]["nodes"]["review"]["execution"];
     let worker = f.chat("internal-reviewer");
     assert_eq!(execution["chat"]["chatId"], worker.chat_id, "{dispatched}");
@@ -136,8 +140,14 @@ async fn map_accepts_missing_required_materials_but_rejects_invalid_supplied_mat
 }
 
 pub(super) async fn map_fixture() -> (Fixture, Value, Value) {
-    let f = Fixture::new().await;
-    let tasks = post(&f.server, "/api/tasks", json!({"name":"flow manager","taskType":"manager","chatName":"manager {chat.no}","agent":"pi","model":"default","prompt":"MANAGER-FIXED-731"})).await;
+    map_fixture_with_manager(Fixture::new().await, None).await
+}
+
+async fn map_fixture_with_manager(f: Fixture, suite: Option<&str>) -> (Fixture, Value, Value) {
+    let tasks = post(&f.server, "/api/tasks", json!({
+        "name":"flow manager","taskType":"manager","chatName":"manager {chat.no}",
+        "agent":f.worker["agent"],"model":"default","prompt":"MANAGER-FIXED-731","suite":suite
+    })).await;
     let manager = tasks["tasks"].as_array().unwrap().iter().find(|t| t["name"] == "flow manager").unwrap().clone();
     post(&f.server, "/api/zones", json!({"id":"review-zone","path":f.root.path().join("materials")})).await;
     fs::create_dir(f.root.path().join("maps")).unwrap();
@@ -183,6 +193,9 @@ async fn map_bot_starts_real_root_run_and_preserves_explicit_manager_and_node_zo
     assert_eq!(record["creation"]["inputSubmitted"], true);
     assert_eq!(record["chatId"], f.chat("flow-manager").chat_id);
     assert_eq!(record["facts"], preview["facts"]);
+    let calls = f.herdr.calls();
+    let launch = calls[before..].iter().find(|call| call["kind"] == "agent_start").unwrap();
+    assert_eq!(workflow_extensions(&launch["args"]), ["pi-chief-report.ts", "pi-manager-chat.ts"]);
     let sender = body(get_over_tcp(f.server.addr(), &format!("/api/chief/delegations?chatId={}", f.chat("flow-manager").chat_id)).await, 200);
     assert_eq!(sender["delegations"], json!([record]));
     let submitted = common::read_json_lines(&f.herdr.path().join("submitted.jsonl"));
@@ -194,6 +207,61 @@ async fn map_bot_starts_real_root_run_and_preserves_explicit_manager_and_node_zo
     assert!(!text.contains("Independent flow") && !text.contains("Supply brief"));
     let detail = body(get_over_tcp(f.server.addr(), &format!("/api/workflow/runs/{}", run["id"].as_str().unwrap())).await, 200);
     assert_eq!(detail["run"], *run);
+}
+
+#[tokio::test]
+async fn delegated_map_resume_keeps_manager_and_report_extensions_with_the_saved_suite() {
+    for agent in ["omp", "pi"] {
+        let f = Fixture::with_host(false, agent).await;
+        let entry = f.root.path().join("selected-suite.ts");
+        fs::write(&entry, "// isolated Suite extension\n").unwrap();
+        let mut suite = json!({
+            "id":"selected-suite","name":if agent == "omp" { "Selected Suite · OMP" } else { "Selected Suite · Pi" },
+            "harness":agent,"extensions":[entry]
+        });
+        if agent == "pi" { suite["codemode"] = json!("on"); }
+        fs::write(&f.config.suites.definition_file, json!({"suites":[suite]}).to_string()).unwrap();
+        let (f, manager, request) = map_fixture_with_manager(f, Some("selected-suite")).await;
+        let addr = f.server.addr();
+        let preview = f.agent_ok("chief-a", "/api/chief/delegations/preview", request).await;
+        let offset = f.herdr.calls().len();
+        let accepted = body(f.agent("chief-a", "/api/chief/delegations", json!({"previewId":preview["previewId"]})).await, 201);
+        let run_id = accepted["id"].as_str().unwrap();
+        let original = f.chat("flow-manager");
+        let delegation_path = format!("/api/chief/delegations?chatId={}", original.chat_id);
+        let delegation = body(get_over_tcp(addr, &delegation_path).await, 200)["delegations"][0].clone();
+        assert_eq!(delegation["runId"], run_id);
+        assert_eq!(accepted["run"]["manager"]["chatId"], original.chat_id);
+
+        let assert_extensions = |offset| {
+            let calls = f.herdr.calls();
+            let start = calls[offset..].iter().find(|call| call["kind"] == "agent_start").unwrap();
+            let expected = [format!("{agent}-chief-report.ts"), format!("{agent}-manager-chat.ts")];
+            assert_eq!(workflow_extensions(&start["args"]), expected, "{agent}");
+            assert!(start["args"].as_array().unwrap().windows(2)
+                .any(|pair| pair[0] == "--extension" && pair[1] == json!(entry)), "{start}");
+        };
+        assert_extensions(offset);
+        let submissions = common::read_json_lines(&f.herdr.path().join("submitted.jsonl"));
+        let task = format!("/api/tasks/{}", manager["id"].as_str().unwrap());
+        let edited = json!({"name":"Edited manager","taskType":"manager","chatName":"edited {chat.no}","agent":agent,"model":"default","prompt":"Different prompt"});
+        body(common::request_json_over_tcp(addr, "PUT", &task, Some(&edited.to_string())).await, 200);
+
+        let mut previous = original;
+        for source_unreadable in [false, true] {
+            if source_unreadable {
+                fs::write(&f.config.tasks.storage_file, "unreadable manager Task").unwrap();
+            }
+            assert_eq!(previous.event(addr, "unregister", None).await.status, 200);
+            let offset = f.herdr.calls().len();
+            previous = f.restore("flow-manager", &previous).await;
+            assert_extensions(offset);
+            let status = f.agent_ok("flow-manager", "/api/workflow/manager/status", json!({})).await;
+            assert_eq!(status["snapshot"]["id"], run_id);
+            assert_eq!(body(get_over_tcp(addr, &delegation_path).await, 200)["delegations"], json!([delegation]));
+            assert_eq!(common::read_json_lines(&f.herdr.path().join("submitted.jsonl")), submissions);
+        }
+    }
 }
 
 // P22/P24/P25/P29/P34 (S1/S4): the caller asks for just one of two

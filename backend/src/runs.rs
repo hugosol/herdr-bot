@@ -214,6 +214,11 @@ impl RunNaming {
     }
 }
 
+pub(crate) struct ChatRunAssociation {
+    pub(crate) run_id: String,
+    pub(crate) role: crate::tasks::catalog::ExecutionRole,
+}
+
 // Resume needs durable identity, not the business schema of each Run.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -370,8 +375,8 @@ impl Runs {
         Ok(map)
     }
 
-    /// Recover role from persisted execution identity, including retired attempts.
-    pub(crate) async fn chat_role(&self, state: &AppState, chat_id: &str, task_id: Option<&str>, agent: crate::tasks::Agent) -> Result<Option<crate::tasks::catalog::ExecutionRole>, String> {
+    /// Recover the persisted execution association, including retired attempts.
+    pub(crate) async fn chat_association(&self, state: &AppState, chat_id: &str, task_id: Option<&str>, agent: crate::tasks::Agent) -> Result<Option<ChatRunAssociation>, String> {
         let root = state.run_directory.clone();
         let entries = match self.files.with_async(&[root.clone()], move |access| Box::pin(async move { access.read_dir(&root) })).await.map_err(|e| e.to_string())? {
             Ok(entries) => entries,
@@ -425,12 +430,14 @@ impl Runs {
         use crate::tasks::catalog::ExecutionRole;
         match (manager_match, node_match) {
             (None, None) => Ok(None),
-            (Some((_, None, _)), None) => Ok(Some(ExecutionRole::Manager)),
-            (None, Some((_, node))) if node.child_run_id.is_none() => Ok(Some(if node.end_node { ExecutionRole::Standalone } else { ExecutionRole::Node })),
+            (Some((run_id, None, _)), None) => Ok(Some(ChatRunAssociation { run_id, role: ExecutionRole::Manager })),
+            (None, Some((run_id, node))) if node.child_run_id.is_none() => Ok(Some(ChatRunAssociation {
+                run_id, role: if node.end_node { ExecutionRole::Standalone } else { ExecutionRole::Node },
+            })),
             (Some((child_id, Some(link), manager)), Some((parent_id, node)))
                 if child_id != parent_id && link.run_id == parent_id && link.node_id == node.node_id
                     && link.execution_id == node.execution_id && node.child_run_id.as_deref() == Some(child_id.as_str())
-                    && manager == node.chat => Ok(Some(ExecutionRole::NestedManager)),
+                    && manager == node.chat => Ok(Some(ChatRunAssociation { run_id: child_id, role: ExecutionRole::NestedManager })),
             _ => Err(INVALID_LINK.into()),
         }
     }
@@ -690,7 +697,7 @@ pub(crate) async fn start_run(state: AppState, map: String, input: preflight::Ru
 
 pub(crate) async fn validate_map_start(state: &AppState, map: &str, input: &preflight::RunPreflightRequest) -> Result<preflight::RunPreflight, RunError> {
     let checked = preflight::check_run_preflight(state, map, input).await.map_err(RunError::Preflight)?;
-    preflight::manager_preset(state, &input.manager_task_id, crate::tasks::catalog::ExecutionRole::Manager).await.map_err(RunError::Preflight)?;
+    preflight::manager_preset(state, &input.manager_task_id, crate::tasks::catalog::ExecutionRole::Manager.into()).await.map_err(RunError::Preflight)?;
     Ok(checked)
 }
 

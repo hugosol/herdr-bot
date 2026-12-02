@@ -19,6 +19,16 @@ use process::TestServer;
 use serde_json::{Value, json};
 use std::{fs, time::Duration};
 
+fn workflow_extensions(argv: &Value) -> Vec<&str> {
+    let mut extensions: Vec<_> = argv.as_array().unwrap().windows(2)
+        .filter(|pair| pair[0] == "--extension")
+        .filter_map(|pair| std::path::Path::new(pair[1].as_str()?).file_name()?.to_str())
+        .filter(|name| ["manager-chat.ts", "node-chat.ts", "chief-report.ts"].iter().any(|suffix| name.ends_with(suffix)))
+        .collect();
+    extensions.sort_unstable();
+    extensions
+}
+
 fn body(response: HttpResponse, status: u16) -> Value {
     assert_eq!(response.status, status, "{}", response.body);
     serde_json::from_str(&response.body).unwrap()

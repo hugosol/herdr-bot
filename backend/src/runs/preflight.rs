@@ -117,14 +117,14 @@ impl PreflightFailure {
 }
 
 pub(super) async fn manager_preset(
-    state: &crate::AppState, id: &str, role: crate::tasks::catalog::ExecutionRole,
+    state: &crate::AppState, id: &str, scope: crate::tasks::catalog::ExtensionScope,
 ) -> Result<(crate::tasks::Task, crate::tasks::catalog::ResolvedPreset), PreflightFailure> {
     let task_issue = |error: crate::tasks::TaskError| PreflightFailure::one(error.code(), "manager", error.message());
     let task = state.tasks.get(id).await.map_err(task_issue)?;
     if let Some(issue) = check_role(std::slice::from_ref(&task), id, crate::tasks::TaskType::Manager, "manager") {
         return Err(PreflightFailure(vec![issue]));
     }
-    let mut preset = state.tasks.catalog().and_then(|catalog| catalog.resolve_for_role(&task, role)).map_err(task_issue)?;
+    let mut preset = state.tasks.catalog().and_then(|catalog| catalog.resolve_for_scope(&task, scope)).map_err(task_issue)?;
     crate::herdr::native_status::select_host(&state.herdr, &mut preset.env);
     preset.env.check_entrypoints().map_err(|message| PreflightFailure::one("extension-entrypoint-invalid", "manager", message))?;
     state.tasks.validate_environment(&task).map_err(task_issue)?;

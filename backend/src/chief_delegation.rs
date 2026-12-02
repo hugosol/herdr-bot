@@ -5,7 +5,7 @@ use crate::{
     chats::{self, ChatCreationView},
     files::FileStore,
     scheduler::{maps::OutputRule, object_array},
-    tasks::{Task, TaskType, catalog::ResolvedPreset},
+    tasks::{Task, TaskType, catalog::{ExecutionRole, ExtensionScope, ResolvedPreset}},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -127,12 +127,12 @@ impl Delegations {
     }
     pub(crate) fn sender(&self, chat_id: &str) -> io::Result<Option<Record>> {
         self.access(false, |records| {
-            let mut matches = records.iter().filter(|record| record.chat_id.as_deref() == Some(chat_id));
-            let record = matches.next().cloned();
+            let mut matches = records.iter().enumerate().filter(|(_, record)| record.chat_id.as_deref() == Some(chat_id));
+            let index = matches.next().map(|(index, _)| index);
             if matches.next().is_some() {
                 return Err(io::Error::other("native Chat has ambiguous delegation provenance"));
             }
-            Ok(record)
+            Ok(index.map(|index| records.swap_remove(index)))
         })
     }
     pub fn bind(&self, id: &str, chat_id: &str) -> io::Result<()> {
@@ -270,11 +270,8 @@ async fn resolve(
     let mut preset = state
         .tasks
         .catalog()
-        .and_then(|catalog| catalog.resolve_for_role(&task, if map_file.is_some() {
-            crate::tasks::catalog::ExecutionRole::Manager
-        } else {
-            crate::tasks::catalog::ExecutionRole::ChiefDelegated
-        }))
+        .and_then(|catalog| catalog.resolve_for_scope(&task,
+            ExtensionScope::from(ExecutionRole::from(task.task_type)).with_chief_report()))
         .map_err(Error::Task)?;
     crate::herdr::native_status::select_host(&state.herdr, &mut preset.env);
     preset

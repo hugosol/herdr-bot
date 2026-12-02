@@ -483,6 +483,8 @@ async fn app_delegated_map_binds_manager_before_approved_input() {
     ]).to_string()).unwrap();
     let commit = tokio::spawn(async move { agent_post(addr, &chief, "/api/chief/delegations", body).await });
     let (tab, manager) = app_launch(&server, &herdr, 2, "omp", "delegated-manager", &cwd).await;
+    let argv = tab["options"]["argv"].as_array().unwrap();
+    app_roles::assert_workflow_extensions(&argv[9..argv.len() - 1], "omp", &["chief-report", "manager-chat"], "delegated-manager");
     let started = run_reply(commit.await.unwrap(), 201);
     assert_eq!(started["id"], run_id);
     let sends = herdr.calls().into_iter().filter(|call| call["kind"] == "core_send").collect::<Vec<_>>();
@@ -503,15 +505,14 @@ async fn app_delegated_map_binds_manager_before_approved_input() {
     assert_eq!(sender["delegations"][0]["runId"], run_id);
     assert_eq!(sender["delegations"][0]["creation"]["inputSubmitted"], true);
 
-    // P42: Resume the exact approved Map delegation; it is still only a
-    // manager launch, not an independent delegated or ordinary node Chat.
+    // P42: Resume the manager of the same approved Map delegation with its report capability.
     let runs_before = run_reply(get_over_tcp(addr, "/api/workflow/runs").await, 200);
     assert_eq!(runs_before["runs"].as_array().unwrap().len(), 1);
     assert_eq!(runs_before["runs"][0]["run"]["manager"]["chatId"], manager.chat_id);
     let native = cwd.join("delegated-manager.jsonl");
     app_roles::app_role_event(&server, &tab, "delegated-manager", &native, "launch_ended").await;
     run_reply(manager.event(addr, "unregister", None).await, 200);
-    let (_, restored) = app_roles::restore_app_role(&server, &herdr, 3, "delegated-manager", "omp", &native, &["manager-chat"], &manager).await;
+    let (_, restored) = app_roles::restore_app_role(&server, &herdr, 3, "delegated-manager", "omp", &native, &["chief-report", "manager-chat"], &manager).await;
     let manager_status = "/api/workflow/manager/status";
     let status_body = json!({"chatId":restored.chat_id});
     let stale = run_reply(agent_post(addr, &manager, manager_status, status_body.clone()).await, 401);

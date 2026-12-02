@@ -82,6 +82,8 @@ async fn p42_app_resume_preserves_original_run_roles_and_ownership() {
             ("original-end", end, end_chat, &[][..]),
             ("original-standalone", standalone, standalone_chat, &[][..]),
         ].into_iter().enumerate() {
+            let argv = origin["options"]["argv"].as_array().unwrap();
+            assert_workflow_extensions(&argv[9..argv.len() - 1], agent, expected, session);
             let native = cwd.join(format!("{session}.jsonl"));
             let bytes = fs::read(&native).unwrap();
             assert_eq!(previous.event(addr, "unregister", None).await.status, 200);
@@ -138,11 +140,7 @@ pub(super) async fn restore_app_role(server: &TestServer, herdr: &HerdrFixture, 
     assert_eq!(argv[argv.len() - 2..], [json!(if agent == "omp" {"--resume"} else {"--session"}), json!(file)]);
     assert!(argv.contains(&json!("--no-extensions")));
     assert!(!argv.contains(&json!("--model")) && !argv.contains(&json!("--thinking")));
-    let roles = argv.windows(2).filter(|pair| pair[0] == "--extension")
-        .filter_map(|pair| Path::new(pair[1].as_str()?).file_name()?.to_str())
-        .filter(|name| ["manager-chat.ts", "node-chat.ts", "chief-report.ts"].iter().any(|suffix| name.ends_with(suffix)))
-        .collect::<Vec<_>>();
-    assert_eq!(roles, expected.iter().map(|role| format!("{agent}-{role}.ts")).collect::<Vec<_>>(), "{session}");
+    assert_workflow_extensions(argv, agent, expected, session);
     app_role_event(server, &tab, session, file, "launch_identity").await;
     app_role_event(server, &tab, session, file, "launch_ready").await;
     let restored = admit_app_role(server, &tab, session, file).await;
@@ -152,6 +150,15 @@ pub(super) async fn restore_app_role(server: &TestServer, herdr: &HerdrFixture, 
     assert_eq!(restored.chat_id, previous.chat_id);
     assert!(restored.token != previous.token);
     (tab, restored)
+}
+
+pub(super) fn assert_workflow_extensions(argv: &[Value], agent: &str, expected: &[&str], session: &str) {
+    let mut extensions = argv.windows(2).filter(|pair| pair[0] == "--extension")
+        .filter_map(|pair| Path::new(pair[1].as_str()?).file_name()?.to_str())
+        .filter(|name| ["manager-chat.ts", "node-chat.ts", "chief-report.ts"].iter().any(|suffix| name.ends_with(suffix)))
+        .collect::<Vec<_>>();
+    extensions.sort_unstable();
+    assert_eq!(extensions, expected.iter().map(|role| format!("{agent}-{role}.ts")).collect::<Vec<_>>(), "{agent}/{session}");
 }
 
 pub(super) async fn admit_app_role(server: &TestServer, tab: &Value, session: &str, file: &Path) -> ChatCredentials {

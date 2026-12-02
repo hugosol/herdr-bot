@@ -204,7 +204,9 @@ Trigger 的 `call_bot` 也可以通过 `bot_id` 引用脚本型 Bot，不能在�
 
 agent 请求必须携带当前接入的 `x-herdr-chat-id` 与 `Authorization: Bearer <token>`，正文的 `chatId` 与头部一致。后端先验证在线接入，再验证 chief、委派或 Run 归属；token 不替代角色权限。关闭 connect-bot、离线保留或接入失效时拒绝业务请求，页面查看历史不需要 agent token。
 
-两宿主的 `omp-chief-report`／`pi-chief-report` 固定入口只装配到 chief 实际委派的独立普通 Chat；普通 Task 的其他独立 Chat 不因此获得报告角色。预览、批准后启动及新进程恢复均沿用该真实关联，不把独立发送者伪装成 workflow node。直接 Map manager 由 manager-chat 提供同名 `chief_report`；内部 node 继续使用自己的 `report`。原生工具每次展示完整报告并单独确认，固定入口存在不授予后端报告资格。Suite 固定扩展区将该适用角色显示为“chief委派独立Chat”，它不是新的 Task 类型。
+`omp-chief-report` 和 `pi-chief-report` 是独立固定扩展。后端只为 chief 直接委派的 Task Chat 或 Map 管理者装配对应入口。直接受委派的 Map 管理者同时加载 manager-chat，以保留 Run 管理工具。普通独立 Chat、未受委派的管理者、子 Run 管理者和内部节点不加载 chief-report。子 Run 管理者仍以父节点身份用 `report` 向父 Run 的管理者交接。内部节点用 `report` 向本 Run 的管理者交接。
+
+新进程 Resume 按同一 Chat 的已保存委派和执行关联装配 chief-report，不根据当前 Task 或 Suite 选择推断。Suite 固定扩展区显示“chief 直接委派的 Chat”，这不是 Task 类型，也不是可选项。原生工具每次展示完整报告并单独确认。固定入口存在不等于后端授权。
 
 `POST /api/chief/reports` 是同机工具的报告提交入口。请求只接受 `chatId` 和 `body`；后端按真实委派记录授权独立 Chat 或直接 Map manager，不按 Task 名称、扩展是否加载或调用者提供的 Bot／Run／收件人参数授权。Map 内部节点仍用 `/api/workflow/node/report` 向自己的 manager 报告。
 
@@ -586,7 +588,7 @@ chief Task 经既有 `POST /api/chats` 发起，通过 `POST /api/chief/locate` 
 
 扩展入口位置仍位于 `meta-data/task-options.toml`；代码按稳定 ID `omp-manager-chat`、`pi-manager-chat`、`omp-node-chat`、`pi-node-chat` 识别固定角色，元数据不再支持 `taskType` 适用规则。实际工具、Prompt 和原生扩展运行能力须由 pi-pidgin 及宿主环境提供；配置保存或页面展示成功不代表原生加载已验证。缺失或不可用入口在发起时明确报错；Resume 沿既有规则报告扩展降级，不伪称已加载。
 
-需要新进程的 Resume 使用 Chat 已记录的发起选项；缺少记录的旧 Chat 才读取来源 Task 的最新环境。执行角色仍由原 Chat 的持久 Run／node／chief 委派关联决定，包含 retry 前保留的旧执行。子 Run 管理者保留管理者与父节点双角色；结束节点保留执行关联，但与独立普通 Chat 一样不加载节点角色。不能装配会话环境而改用原生默认发现时，反馈会列出未显式装配的原角色扩展；默认发现不代表这些扩展已加载，也不改变原执行归属。Resume 不新建 Run、执行或委派，不重放初始消息、Skill 或 input，也不接管或跨宿主迁移 Run。有发起选项记录时重新应用已保存的 model、thinking；不冻结 Suite 资源内容，也不热更新现有进程。
+需要新进程的 Resume 使用 Chat 已记录的发起选项；缺少记录的旧 Chat 才读取来源 Task 的最新环境。执行归属沿用原 Chat 的持久 Run 和节点关联，包括 retry 前保留的旧执行。报告能力单独按保存的 chief 委派关联装配。子 Run 管理者保留管理者与父节点双角色；结束节点保留执行关联，但与独立普通 Chat 一样不加载节点角色。不能装配会话环境而改用原生默认发现时，反馈会列出未显式装配的原角色扩展；默认发现不代表这些扩展已加载，也不改变原执行归属。Resume 不新建 Run、执行或委派，不重放初始消息、Skill 或 input，也不接管或跨宿主迁移 Run。有发起选项记录时重新应用已保存的 model、thinking；不冻结 Suite 资源内容，也不热更新现有进程。
 
 ### 数据格式要求
 

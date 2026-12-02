@@ -1,6 +1,5 @@
 //! P42 S1: saved delegation owns chief-report even when the source Task is unreadable.
 use super::*;
-use std::path::Path;
 
 #[tokio::test]
 async fn p42_resume_keeps_chief_delegation_without_reading_its_task() {
@@ -9,20 +8,26 @@ async fn p42_resume_keeps_chief_delegation_without_reading_its_task() {
             let f = Fixture::with_host(app, agent).await;
             let addr = f.server.addr();
             let preview = f.preview().await;
+            let offset = f.herdr.calls().len();
             let accepted = body(f.agent("chief-a", "/api/chief/delegations", json!({"previewId":preview["previewId"]})).await, 202);
             let id = accepted["id"].as_str().unwrap();
-            if app {
+            let app_argv = if app {
                 let tab = f.app_tab(id).await;
                 f.app_event(&tab, "worker-a", "launch_identity").await;
                 f.app_event(&tab, "worker-a", "launch_ready").await;
-            }
+                Some(tab["options"]["argv"].clone())
+            } else { None };
             let creation = terminal(&f.server, id).await;
             assert_eq!(creation["stage"], "succeeded", "{creation}");
+            let argv = app_argv.unwrap_or_else(|| {
+                f.herdr.calls()[offset..].iter().find(|call| call["kind"] == "agent_start").unwrap()["args"].clone()
+            });
+            assert_eq!(workflow_extensions(&argv), [format!("{agent}-chief-report.ts")]);
             let original = f.chat("worker-a");
             let history: Vec<Value> = serde_json::from_slice(&fs::read(&f.config.sessions.history_file).unwrap()).unwrap();
             let options = &history.iter().find(|row| row["chatId"] == original.chat_id).unwrap()["launchOptions"];
             assert_eq!(options["agent"], agent);
-            assert_eq!(options["role"], "chiefDelegated");
+            assert_eq!(options["role"], "standalone");
             assert_eq!(options["taskType"], "normal");
             assert!(options.get("input").is_none());
             let chief = f.chat("chief-a");
@@ -50,14 +55,18 @@ async fn p42_resume_keeps_chief_delegation_without_reading_its_task() {
             let app_log = f.herdr.path().join("app-tabs.jsonl");
             let role_id = format!("{agent}-chief-report");
 
-            for scenario in ["readable", "damaged-task", "legacy"] {
+            for scenario in ["readable", "damaged-task", "legacy-role", "legacy"] {
                 if scenario == "damaged-task" {
                     fs::write(&f.config.tasks.storage_file, "unreadable task environment").unwrap();
                 }
-                if scenario == "legacy" {
+                if matches!(scenario, "legacy-role" | "legacy") {
                     let mut legacy = history.clone();
                     let row = legacy.iter_mut().find(|row| row["chatId"] == original.chat_id).unwrap();
-                    row.as_object_mut().unwrap().remove("launchOptions").unwrap();
+                    if scenario == "legacy-role" {
+                        row["launchOptions"]["role"] = json!("chiefDelegated");
+                    } else {
+                        row.as_object_mut().unwrap().remove("launchOptions").unwrap();
+                    }
                     fs::write(&f.config.sessions.history_file, json!(legacy).to_string()).unwrap();
                 }
                 let previous = f.chat("worker-a");
@@ -100,10 +109,7 @@ async fn p42_resume_keeps_chief_delegation_without_reading_its_task() {
                 let flag = if agent == "omp" { "--resume" } else { "--session" };
                 let load = if app { json!("worker-a") } else { json!(f.root.path().join("worker-a.jsonl")) };
                 assert_eq!(args[args.len() - 2..], [json!(flag), load]);
-                let roles: Vec<_> = args.windows(2).filter(|pair| pair[0] == "--extension")
-                    .filter_map(|pair| Path::new(pair[1].as_str()?).file_name()?.to_str())
-                    .filter(|name| ["chief-report.ts", "manager-chat.ts", "node-chat.ts"].iter().any(|suffix| name.ends_with(suffix)))
-                    .collect();
+                let roles = workflow_extensions(&argv);
                 let role_warnings = result["degradations"].as_array().unwrap();
                 if scenario == "legacy" {
                     assert!(roles.is_empty());

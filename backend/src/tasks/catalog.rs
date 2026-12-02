@@ -76,11 +76,62 @@ pub(crate) struct FixedExtensionOption {
 /// Runtime context is supplied by the launch owner, never by extension metadata.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub enum ExecutionRole { Standalone, Manager, Node, NestedManager, Chief, ChiefDelegated }
+pub enum ExecutionRole {
+    #[serde(alias = "chiefDelegated")]
+    Standalone,
+    Manager,
+    Node,
+    NestedManager,
+    Chief,
+}
 
 impl From<TaskType> for ExecutionRole {
     fn from(task_type: TaskType) -> Self {
         match task_type { TaskType::Normal => Self::Standalone, TaskType::Manager => Self::Manager, TaskType::Chief => Self::Chief }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct ExtensionScope {
+    role: ExecutionRole,
+    chief_report: bool,
+}
+
+impl From<ExecutionRole> for ExtensionScope {
+    fn from(role: ExecutionRole) -> Self { Self { role, chief_report: false } }
+}
+
+impl ExtensionScope {
+    pub(crate) fn with_chief_report(self) -> Self { Self { chief_report: true, ..self } }
+
+    pub(crate) fn required_ids(self, agent: Agent) -> impl Iterator<Item = &'static str> {
+        FIXED_CAPABILITIES.into_iter().filter_map(move |(capability, omp, pi)| {
+            (capability != FixedCapability::Chief && capability.enabled(self)).then_some(match agent {
+                Agent::Omp => omp,
+                Agent::Pi => pi,
+            })
+        })
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FixedCapability { Manager, Node, Chief, ChiefReport }
+
+const FIXED_CAPABILITIES: [(FixedCapability, &str, &str); 4] = [
+    (FixedCapability::Manager, "omp-manager-chat", "pi-manager-chat"),
+    (FixedCapability::Node, "omp-node-chat", "pi-node-chat"),
+    (FixedCapability::Chief, "omp-chief-chat", "pi-chief-chat"),
+    (FixedCapability::ChiefReport, "omp-chief-report", "pi-chief-report"),
+];
+
+impl FixedCapability {
+    fn enabled(self, scope: ExtensionScope) -> bool {
+        match self {
+            Self::Manager => matches!(scope.role, ExecutionRole::Manager | ExecutionRole::NestedManager),
+            Self::Node => matches!(scope.role, ExecutionRole::Node | ExecutionRole::NestedManager),
+            Self::Chief => scope.role == ExecutionRole::Chief,
+            Self::ChiefReport => scope.chief_report,
+        }
     }
 }
 
@@ -99,8 +150,13 @@ impl Catalog {
             }
             extension.entrypoint = roots.resolve(&extension.entrypoint, path.parent().unwrap_or_else(|| Path::new(".")))
                 .map_err(|error| TaskError::Metadata(format!("扩展 {} 路径：{error:#}", extension.id)))?;
-            let roles = [(ExecutionRole::Standalone, "standalone"), (ExecutionRole::Manager, "manager"), (ExecutionRole::Node, "node"), (ExecutionRole::Chief, "chief"), (ExecutionRole::ChiefDelegated, "chief-delegated")]
-                .into_iter().filter_map(|(role, name)| extension.applies_to(extension.agent, role).then_some(name)).collect();
+            let roles = [
+                (ExecutionRole::Standalone.into(), "standalone"),
+                (ExecutionRole::Manager.into(), "manager"),
+                (ExecutionRole::Node.into(), "node"),
+                (ExecutionRole::Chief.into(), "chief"),
+                (ExtensionScope::from(ExecutionRole::Standalone).with_chief_report(), "chief-delegated"),
+            ].into_iter().filter_map(|(scope, name)| extension.applies_to(extension.agent, scope).then_some(name)).collect();
             options.push(FixedExtensionOption { extension, roles });
         }
         Ok(options)
@@ -221,7 +277,7 @@ impl Catalog {
             }
         }
         for extension in &self.extensions {
-            if let Some((agent, _)) = extension.role() {
+            if let Some((agent, _)) = extension.capability() {
                 if extension.agent != agent || extension.kind != ExtensionKind::Fixed {
                     return Err(format!("角色扩展 {} 必须属于对应 agent 且为固定扩展", extension.id));
                 }
@@ -358,10 +414,14 @@ impl Catalog {
     }
 
     pub fn resolve_for_role(&self, task: &Task, role: ExecutionRole) -> Result<ResolvedPreset, TaskError> {
+        self.resolve_for_scope(task, role.into())
+    }
+
+    pub(crate) fn resolve_for_scope(&self, task: &Task, scope: ExtensionScope) -> Result<ResolvedPreset, TaskError> {
         self.validate_selection(task.agent, &task.trigger.model, &task.trigger.thinking, task.trigger.skill.as_deref())?;
         Ok(ResolvedPreset {
-            role,
-            env: self.resolve_env(task.agent, role)?,
+            role: scope.role,
+            env: self.resolve_env(task.agent, scope)?,
             trigger: ResolvedTriggerConfig {
                 provider_model: self.models.iter()
                     .find(|v| v.id == task.trigger.model)
@@ -381,24 +441,17 @@ impl Catalog {
 
     /// Resolve only the current session environment. Trigger choices may have
     /// become invalid since the Task was saved and are deliberately not consulted.
-    pub fn resolve_env(&self, agent: Agent, role: ExecutionRole) -> Result<ResolvedEnvConfig, TaskError> {
+    fn resolve_env(&self, agent: Agent, scope: ExtensionScope) -> Result<ResolvedEnvConfig, TaskError> {
         self.connect_bot(agent)?;
-        let required: &[ExecutionRole] = match role {
-            ExecutionRole::Standalone | ExecutionRole::Chief => &[],
-            ExecutionRole::NestedManager => &[ExecutionRole::Manager, ExecutionRole::Node],
-            ExecutionRole::Manager => &[ExecutionRole::Manager],
-            ExecutionRole::Node => &[ExecutionRole::Node],
-            ExecutionRole::ChiefDelegated => &[ExecutionRole::ChiefDelegated],
-        };
-        for required in required {
-            if !self.extensions.iter().any(|extension| extension.role() == Some((agent, *required))) {
-                return Err(TaskError::Metadata("当前目录缺少执行角色对应的固定扩展。".into()));
+        for id in scope.required_ids(agent) {
+            if !self.extensions.iter().any(|extension| extension.id == id) {
+                return Err(TaskError::Metadata(format!("当前目录缺少必需的固定扩展「{id}」。")));
             }
         }
         Ok(ResolvedEnvConfig {
             suite_args: Vec::new(),
             extensions: self.extensions.iter().filter(|extension| {
-                extension.applies_to(agent, role) && extension.kind == ExtensionKind::Fixed
+                extension.applies_to(agent, scope) && extension.kind == ExtensionKind::Fixed
             }).cloned().collect(),
         })
     }
@@ -441,23 +494,16 @@ impl ExtensionOption {
         matches!((self.agent, self.id.as_str()), (Agent::Omp, "omp-connect-bot") | (Agent::Pi, "pi-connect-bot"))
     }
 
-    fn role(&self) -> Option<(Agent, ExecutionRole)> {
-        match self.id.as_str() {
-            "omp-manager-chat" => Some((Agent::Omp, ExecutionRole::Manager)),
-            "pi-manager-chat" => Some((Agent::Pi, ExecutionRole::Manager)),
-            "omp-node-chat" => Some((Agent::Omp, ExecutionRole::Node)),
-            "pi-node-chat" => Some((Agent::Pi, ExecutionRole::Node)),
-            "omp-chief-chat" => Some((Agent::Omp, ExecutionRole::Chief)),
-            "pi-chief-chat" => Some((Agent::Pi, ExecutionRole::Chief)),
-            "omp-chief-report" => Some((Agent::Omp, ExecutionRole::ChiefDelegated)),
-            "pi-chief-report" => Some((Agent::Pi, ExecutionRole::ChiefDelegated)),
-            _ => None,
-        }
+    fn capability(&self) -> Option<(Agent, FixedCapability)> {
+        FIXED_CAPABILITIES.into_iter().find_map(|(capability, omp, pi)| {
+            if self.id == omp { Some((Agent::Omp, capability)) }
+            else if self.id == pi { Some((Agent::Pi, capability)) }
+            else { None }
+        })
     }
 
-    pub fn applies_to(&self, agent: Agent, role: ExecutionRole) -> bool {
-        self.agent == agent && self.role().is_none_or(|required| required == (agent, role)
-            || role == ExecutionRole::NestedManager && matches!(required.1, ExecutionRole::Manager | ExecutionRole::Node))
+    pub(crate) fn applies_to(&self, agent: Agent, scope: ExtensionScope) -> bool {
+        self.agent == agent && self.capability().is_none_or(|(_, capability)| capability.enabled(scope))
     }
 
     /// Check availability only; the agent remains responsible for loading.
