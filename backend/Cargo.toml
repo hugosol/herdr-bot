@@ -53,6 +53,10 @@ tower = { version = "0.5", features = ["util"] }
 # Test source belongs to its domain; target names remain stable for focused runners.
 
 [[test]]
+name = "pi_durable"
+path = "tests/pi_durable/pi_durable.rs"
+
+[[test]]
 name = "trigger"
 path = "tests/trigger/trigger.rs"
 
