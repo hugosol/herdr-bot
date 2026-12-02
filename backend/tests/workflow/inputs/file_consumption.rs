@@ -52,7 +52,7 @@ async fn run_inputs_are_local_renamed_and_optional_absence_stays_absent() {
 }
 
 // P11/P15: optional means omission only. A provided missing or exclusively
-// locked address must fail both public start entries before allocating a Run.
+// locked address must fail both public entries before starting execution.
 // Metadata-only validation and swallowing optional errors are plausible faults.
 #[cfg(windows)]
 #[tokio::test]
@@ -71,7 +71,16 @@ async fn root_input_readability_rejects_missing_and_locked_optional_files() {
             let body: Value = serde_json::from_str(&response.body).unwrap();
             assert!(body["issues"].as_array().unwrap().iter().any(|issue| issue["code"] == "run-input-unreadable" && issue["inputId"] == "optional"), "{body}");
             assert!(s.herdr.calls().is_empty());
-            assert!(!s.config.scheduler.run_directory.exists());
+            if entry == "runs" {
+                let id = body["runId"].as_str().unwrap();
+                let saved = get_over_tcp(s.server.addr(), &format!("/api/workflow/runs/{id}")).await;
+                assert_eq!(saved.status, 200, "{}", saved.body);
+                let saved: Value = serde_json::from_str(&saved.body).unwrap();
+                assert_eq!(saved["kind"], "prepared");
+                assert_eq!(saved["preparation"]["launchOptions"]["fileInputs"], json!([{"id":"optional","path":path}]));
+            } else {
+                assert!(body.get("runId").is_none());
+            }
         }
     }
     drop(lock);
@@ -157,15 +166,15 @@ async fn input_driven_zone_requires_its_file_binding_before_launching_a_batch() 
     let path = s.config.scheduler.map_directory.join("work.json");
     let mut map: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     map["nodes"]["A"]["zone"] = json!({"type":"dynamic","input_id":"local"});
-    map["nodes"]["A"]["input_rule"] = json!([{"type":"run","id":"local","input_id":"optional-placement"}]);
+    map["nodes"]["A"]["input_rule"] = json!([{"type":"run","id":"local","run_file_ref":"optional-placement"}]);
     fs::write(path, map.to_string()).unwrap();
     let manager = "missing-placement-manager";
     s.start(manager).await;
     let before = s.herdr.calls();
-    let result = post_json_over_tcp(s.server.addr(), "/api/workflow/manager/dispatch", &json!({"sessionId":manager,"nodes":["B","A"]}).to_string()).await;
+    let result = s.agent(&manager, "/api/workflow/manager/dispatch", json!({"nodes":["B","A"]})).await;
     assert!(result.status >= 400 && result.body.contains("local"), "{}", result.body);
     assert_eq!(s.herdr.calls(), before);
-    let status = post_json_over_tcp(s.server.addr(), "/api/workflow/manager/status", &json!({"sessionId":manager}).to_string()).await;
+    let status = s.agent(&manager, "/api/workflow/manager/status", json!({})).await;
     assert_eq!(status.status, 200, "{}", status.body);
     let nodes = &serde_json::from_str::<Value>(&status.body).unwrap()["snapshot"]["nodes"];
     for id in ["A", "B"] {
@@ -194,10 +203,7 @@ async fn input_driven_zone_uses_completed_output_and_rereads_it_on_retry() {
     assert_eq!(blocked["results"][0]["status"], "rejected", "{blocked}");
     assert_eq!(s.herdr.calls(), before);
 
-    let attempt = |body: Value| {
-        let addr = s.server.addr();
-        async move { post_json_over_tcp(addr, "/api/workflow/manager/dispatch", &body.to_string()).await }
-    };
+    let attempt = |body: Value| s.agent(manager, "/api/workflow/manager/dispatch", body);
     identity(&s, "placement-producer");
     assert_eq!(s.dispatch(manager, &["A"]).await["results"][0]["status"], "running");
     fs::write(&material, r#"{"zone_id":"node"}"#).unwrap();
@@ -207,7 +213,7 @@ async fn input_driven_zone_uses_completed_output_and_rereads_it_on_retry() {
     assert_eq!(completed["snapshot"]["nodes"]["A"]["status"], "completed");
 
     let before = s.herdr.calls();
-    let body = json!({"sessionId":manager,"nodes":["B"]});
+    let body = json!({"nodes":["B"]});
     fs::remove_file(&material).unwrap();
     let missing = attempt(body.clone()).await;
     assert!(missing.status >= 400 && missing.body.contains("placement"), "{}", missing.body);
@@ -218,7 +224,7 @@ async fn input_driven_zone_uses_completed_output_and_rereads_it_on_retry() {
         assert!(rejected.status >= 400 && rejected.body.contains("placement"), "{contents}: {}", rejected.body);
     }
     fs::write(&material, r#"{"zone_id":"node","other":{"zone_id":"not-registered"}}"#).unwrap();
-    let rejected = attempt(json!({"sessionId":manager,"nodes":["B"],"zoneIds":{"B":"node"}})).await;
+    let rejected = attempt(json!({"nodes":["B"],"zoneIds":{"B":"node"}})).await;
     assert!(rejected.status >= 400, "{}", rejected.body);
     assert_eq!(s.herdr.calls(), before, "invalid zone material or a manual override must not launch");
 
@@ -233,14 +239,11 @@ async fn input_driven_zone_uses_completed_output_and_rereads_it_on_retry() {
     assert_eq!(named_input(&initial_input(&s)), format!("placement: {}\n", material.display()));
     let calls = s.herdr.calls();
     assert!(calls[before.len()..].iter().any(|call| call["kind"] == "tab_create" && call["cwd"] == json!(first)));
-    let failed = post_json_over_tcp(s.server.addr(), "/api/workflow/manager/fail", &json!({"sessionId":manager,"nodeId":"B","reason":"Original partial effects inspected"}).to_string()).await;
+    let failed = s.agent(&manager, "/api/workflow/manager/fail", json!({"nodeId":"B","reason":"Original partial effects inspected"})).await;
     assert_eq!(failed.status, 200, "{}", failed.body);
     fs::write(&material, r#"{"zone_id":"next","reused":true}"#).unwrap();
-    let retry = |body: Value| {
-        let addr = s.server.addr();
-        async move { post_json_over_tcp(addr, "/api/workflow/manager/retry", &body.to_string()).await }
-    };
-    let retry_body = json!({"sessionId":manager,"nodeId":"B","confirmed":true,"reason":"Approved another execution"});
+    let retry = |body: Value| s.agent(manager, "/api/workflow/manager/retry", body);
+    let retry_body = json!({"nodeId":"B","confirmed":true,"reason":"Approved another execution"});
     let mut override_body = retry_body.clone();
     override_body["zoneId"] = json!("next");
     let before = s.herdr.calls();

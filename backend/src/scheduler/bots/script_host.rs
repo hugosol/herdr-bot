@@ -15,10 +15,10 @@ fn decode<T: serde::de::DeserializeOwned>(value: Value) -> Result<T, Value> {
     serde_json::from_value(value).map_err(|error| failure("invalid-format", error))
 }
 
-pub(crate) async fn call(state: &crate::AppState, run: &crate::runs::Run, execution: &crate::runs::NodeExecution, operation: &str, args: Value) -> Result<Value, Value> {
+pub(crate) async fn call(state: &crate::AppState, zone: &str, directory: &Path, operation: &str, args: Value) -> Result<Value, Value> {
     let state = state.clone();
-    let zone = run.zone.clone();
-    let directory = Path::new(&zone).join(".manager-zone").join(".workflow").join(&run.id).join(&execution.id);
+    let zone = zone.to_owned();
+    let directory = directory.to_owned();
     let operation = operation.to_owned();
     let runtime = tokio::runtime::Handle::current();
     tokio::task::spawn_blocking(move || runtime.block_on(invoke(&state, &zone, &directory, &operation, args)))

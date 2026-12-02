@@ -6,13 +6,13 @@ use super::{
 };
 
 
-pub(crate) async fn preview(State(state): State<AppState>, input: CommandJson<chief_delegation::DispatchRequest, PreviewDelegation>) -> Response {
+pub(crate) async fn preview(State(state): State<AppState>, auth: crate::sessions::AgentAuth, input: CommandJson<chief_delegation::DispatchRequest, PreviewDelegation>) -> Response {
     let input = input.value;
-    match chief_delegation::preview(&state, input).await { Ok(value) => Json(value).into_response(), Err(error) => error_response(error).await }
+    match chief_delegation::preview(&state.for_agent(auth), input).await { Ok(value) => Json(value).into_response(), Err(error) => error_response(error).await }
 }
-pub(crate) async fn commit(State(state): State<AppState>, input: CommandJson<chief_delegation::CommitRequest, CommitDelegation>) -> Response {
+pub(crate) async fn commit(State(state): State<AppState>, auth: crate::sessions::AgentAuth, input: CommandJson<chief_delegation::CommitRequest, CommitDelegation>) -> Response {
     let input = input.value;
-    match chief_delegation::commit(state, input).await {
+    match chief_delegation::commit(state.for_agent(auth), input).await {
         Ok(Outcome::Created(view)) => (StatusCode::ACCEPTED, Json(view)).into_response(),
         Ok(Outcome::Run(outcome)) => RunResponse(outcome).into_response(),
         Err(error) => error_response(error).await,

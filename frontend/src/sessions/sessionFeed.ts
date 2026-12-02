@@ -22,8 +22,9 @@ export type AgentState = 'idle' | 'working' | 'awaiting-input'
 
 /** 服务端下发的单个会话视图。 */
 export type SessionView = {
+  chatId: string
   sessionId: string
-  /** 会话名；缺省或空白时由界面回退为 `<cwd 目录名> · <sessionId 前 8 位>`。 */
+  /** 会话名；缺省或空白时由界面回退为 `<cwd 目录名> · <chatId 前 8 位>`。 */
   sessionName?: string
   /** 原生 harness；缺省或未知 wire 类型显示「未知」，不从模型或名字猜测。 */
   agentType?: 'pi' | 'omp'

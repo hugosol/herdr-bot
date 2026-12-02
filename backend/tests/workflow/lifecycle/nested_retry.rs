@@ -7,9 +7,13 @@ async fn request(s: &Scenario, route: &str, body: Value, status: u16) -> Value {
     assert_eq!(response.status, status, "{route}: {}", response.body);
     serde_json::from_str(&response.body).unwrap()
 }
-async fn action(s: &Scenario, session: &str, name: &str, mut body: Value, status: u16) -> Value {
-    body["sessionId"] = json!(session);
-    request(s, &format!("/api/workflow/manager/{name}"), body, status).await
+async fn agent(s: &Scenario, session: &str, route: &str, body: Value, status: u16) -> Value {
+    let response = s.agent(session, route, body).await;
+    assert_eq!(response.status, status, "{route}: {}", response.body);
+    serde_json::from_str(&response.body).unwrap()
+}
+async fn action(s: &Scenario, session: &str, name: &str, body: Value, status: u16) -> Value {
+    agent(s, session, &format!("/api/workflow/manager/{name}"), body, status).await
 }
 fn native(s: &Scenario, session: &str) {
     input_resolution::identity(s, session);
@@ -30,13 +34,13 @@ async fn setup(s: &Scenario) {
 async fn finish_child(s: &Scenario, session: &str, worker: &str, outputs: Value, public: &std::path::Path) {
     native(s, worker);
     s.dispatch(session, &["A"]).await;
-    request(s, "/api/workflow/node/report", json!({"sessionId":worker,"body":"Internal delivery","canComplete":true,"outputs":outputs}), 200).await;
+    agent(s, worker, "/api/workflow/node/report", json!({"body":"Internal delivery","canComplete":true,"outputs":outputs}), 200).await;
     approve_execution(s, worker).await;
     action(s, session, "complete", json!({"nodeId":"A","reason":"Accept internal result"}), 200).await;
     action(s, session, "finish", json!({"mapOutput":{"files":[{"id":"result","path":public},{"id":"missing","path":public}]}}), 200).await;
 }
 async fn report(s: &Scenario, session: &str, ready: bool) -> Value {
-    let value = request(s, "/api/workflow/node/report", json!({"sessionId":session,"body":format!("Delivery by {session}"),"canComplete":ready}), 200).await;
+    let value = agent(s, session, "/api/workflow/node/report", json!({"body":format!("Delivery by {session}"),"canComplete":ready}), 200).await;
     assert_eq!(value["saved"], true);
     assert_eq!(value["notification"]["status"], "submitted");
     let delivered = common::read_json_lines(&s.herdr.path().join("submitted.jsonl")).pop().unwrap();
@@ -72,8 +76,16 @@ async fn confirmed_nested_retry_preserves_old_child_and_effects_unlike_recover_o
     assert_eq!(s.herdr.calls(), calls);
     let parent_before_resume = records(&s, &root["id"]);
     let child_before_resume = records(&s, &old["childRunId"]);
+    let disconnected = s.chat("p29-old");
+    assert_eq!(disconnected.event(s.server.addr(), "unregister", None).await.status, 200);
     native(&s, "p29-old");
-    request(&s, "/api/chats/resume", json!({"sessionId":"p29-old"}), 200).await;
+    let resumed = request(&s, "/api/chats/resume", disconnected.selection("p29-old", "omp"), 200).await;
+    assert_eq!(resumed["outcome"], "restored", "{resumed}");
+    assert_eq!(resumed["chatId"], disconnected.chat_id);
+    assert_eq!(resumed["sessionId"], "p29-old");
+    let connected = s.chat("p29-old");
+    assert_eq!(connected.chat_id, disconnected.chat_id);
+    assert!(connected.token != disconnected.token, "Resume must grant a new token");
     assert_eq!(records(&s, &root["id"]), parent_before_resume);
     assert_eq!(records(&s, &old["childRunId"]), child_before_resume);
     assert_eq!(s.herdr.calls().iter().filter(|call| call["kind"] == "agent_prompt").count(), 2, "resume must not replay initial input");
@@ -85,7 +97,7 @@ async fn confirmed_nested_retry_preserves_old_child_and_effects_unlike_recover_o
     let current = &node["execution"];
     assert_ne!(current["id"], old["id"]);
     assert_ne!(current["childRunId"], old["childRunId"]);
-    assert_eq!(current["chat"]["sessionId"], "p29-new");
+    assert_eq!(current["chat"]["chatId"], s.chat("p29-new").chat_id);
     assert_ne!(current["chat"], old["chat"]);
     assert_eq!(node["previousExecutions"][0]["execution"], old);
     assert_eq!(node["previousExecutions"][0]["failure"]["message"], "Original cannot continue; effect inspected");

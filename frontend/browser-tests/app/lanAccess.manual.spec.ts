@@ -30,14 +30,14 @@ import {
 const HOST = lanIPv4()
 
 const TASK = { name: '局域网 Bot',
-chatName: '{zone.name} · {task.name} · {chat.id}',
+chatName: '{zone.name} · {task.name} · {chat.no}',
 agent: 'pi',
 model: 'deepseek-flash',
 thinking: 'high',
 skill: 'code-review', prompt: '局域网第一行\n局域网第二行' }
 
 const EDITED = { name: '局域网 Bot（改）',
-chatName: '{zone.name} · {task.name} · {chat.id}',
+chatName: '{zone.name} · {task.name} · {chat.no}',
 agent: 'omp',
 model: 'gpt-6.1-sol',
 thinking: 'max',

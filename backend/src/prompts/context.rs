@@ -45,7 +45,7 @@ pub(crate) struct NodeRole<'a> {
 pub(crate) struct ChiefDelegationContext<'a> {
     pub id: &'a str,
     pub bot_id: &'a str,
-    pub chief_session_id: &'a str,
+    pub chief_chat_id: &'a str,
     pub zone_id: &'a str,
     pub cwd: &'a str,
     pub materials: &'a [Material],
@@ -59,7 +59,7 @@ fn write_manager(text: &mut String, context: &ManagerContext<'_>) {
     write!(text, "\n中间资料位置: {}", context.files.materials.display()).unwrap();
 }
 
-fn write_named_files(text: &mut String, files: &[ResolvedFile]) {
+pub(super) fn write_named_files(text: &mut String, files: &[ResolvedFile]) {
     text.push_str("[Named file inputs]\n");
     for file in files {
         writeln!(text, "{}: {}", file.id, file.path).unwrap();
@@ -121,7 +121,7 @@ pub(super) fn chief_delegated_task(context: &ChiefDelegationContext<'_>, input: 
     let facts = serde_json::json!({
         "delegationId": context.id,
         "botId": context.bot_id,
-        "sourceChiefSessionId": context.chief_session_id,
+        "sourceChiefChatId": context.chief_chat_id,
         "zoneId": context.zone_id,
         "cwd": context.cwd,
         "materials": context.materials,

@@ -4,15 +4,17 @@
 # 每个项目/依赖的根独立声明一次；以下仅保留旧机器位置，不要求共享父目录或磁盘。
 # data 默认是本项目内部目录，也可独立改为其他位置。
 [roots]
+artideck = 'E:/Developer/myhub/artideck'
 project = 'E:/Developer/myhub/herdr-bot'
 data = '${roots.project}/.data'
 streaming = 'E:/Developer/myhub/my-streaming'
-toolkit = 'E:/Developer/myhub/my-agent-toolkit'
+toolkit = 'E:/Developer/myhub/pi-pidgin'
 wayfinder = 'E:/Developer/myhub/oh-my-wayfinder'
 wayfinder_skills = '${roots.wayfinder}/skills'
 matt_pocock = 'E:/Developer/myhub/agent-skills/matt-pocock/skills'
 matt_pocock_skills = '${roots.matt_pocock}/skills'
 expert_translate = 'E:/Developer/myhub/expert-tranlate'
+pdf_book_translate = 'E:/Developer/myhub/pdf-book-translate'
 suite_resources = '${roots.data}/suites'
 pi_extensions = 'E:/Developer/myhub/pi-extension'
 omp_agent = 'C:/Users/hugos/.omp/agent'

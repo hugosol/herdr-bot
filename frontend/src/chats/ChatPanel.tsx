@@ -3,13 +3,14 @@ import { SessionsPanel } from '../sessions/SessionsPanel'
 import { ResumeChat } from './ResumeChat'
 import { ChatCreationDialog } from './ChatCreationDialog'
 import type { SessionFeed } from '../sessions/sessionFeed'
-import { fetchChatHistory, saveChatMemo, type HistoryPage, type HistorySession } from '../controllers/chatController'
+import { useSessionFeedSnapshot } from '../sessions/useSessionFeed'
+import { fetchChatHistory, saveChatMemo, type HistoryChat, type HistoryPage, type NativeRecordSelector } from '../controllers/chatController'
 
 type HistoryState = { kind: 'loading' } | ({ kind: 'loaded' } & HistoryPage) | { kind: 'error' }
 
-function HistoryMemo({ session }: { session: HistorySession }) {
-  const [memo, setMemo] = useState(session.memo)
-  const [draft, setDraft] = useState(session.memo ?? '')
+function HistoryMemo({ chat }: { chat: HistoryChat }) {
+  const [memo, setMemo] = useState(chat.memo)
+  const [draft, setDraft] = useState(chat.memo ?? '')
   const [editing, setEditing] = useState(false)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState(false)
@@ -19,7 +20,7 @@ function HistoryMemo({ session }: { session: HistorySession }) {
     setPending(true)
     setError(false)
     try {
-      const savedMemo = await saveChatMemo(session.sessionId, draft)
+      const savedMemo = await saveChatMemo(chat.chatId, draft)
       setMemo(savedMemo)
       setDraft(savedMemo)
       setEditing(false)
@@ -32,7 +33,7 @@ function HistoryMemo({ session }: { session: HistorySession }) {
     {editing ? <>
       <label>
         <span>备忘内容</span>
-        <textarea aria-label={`${session.sessionName ?? session.sessionId}的备忘`} value={draft} disabled={pending} onChange={(event) => setDraft(event.target.value)} rows={4} />
+        <textarea aria-label={`${chat.sessionName ?? chat.chatId}的备忘`} value={draft} disabled={pending} onChange={(event) => setDraft(event.target.value)} rows={4} />
       </label>
       <div className="history-memo__controls">
         <button type="button" disabled={pending} onClick={() => void save()}>{pending ? '保存中…' : '保存'}</button>
@@ -46,46 +47,77 @@ function HistoryMemo({ session }: { session: HistorySession }) {
   </div>
 }
 
-function HistoryPanel() {
-  const [retro, setRetro] = useState<HistorySession | null>(null)
+function RecordedAt({ at }: { at: number }) {
+  const time = new Date(at)
+  return <time dateTime={time.toISOString()}>{time.toLocaleString('zh-CN')}</time>
+}
+
+type HistoryLaunch =
+  | { rerun: HistoryChat; retro?: never }
+  | { rerun?: never; initialTaskId: 'task-retro'; retro: { selector: NativeRecordSelector; cwd: string | null; sessionDirectory?: string | null } }
+
+function HistoryPanel({ feed, chatId }: { feed: SessionFeed; chatId?: string }) {
+  const [launch, setLaunch] = useState<HistoryLaunch | null>(null)
   const [page, setPage] = useState(1)
   const [state, setState] = useState<HistoryState>({ kind: 'loading' })
+  const snapshot = useSessionFeedSnapshot(feed)
+  const registered = new Map<string, boolean>()
+  if (snapshot.connection === 'live') {
+    for (const current of snapshot.sessions) registered.set(current.chatId, current.online)
+  }
   const navigate = (target: number) => {
     setState({ kind: 'loading' })
     setPage(target)
   }
   useEffect(() => {
     const controller = new AbortController()
-    void fetchChatHistory(page, controller.signal)
+    void fetchChatHistory(page, controller.signal, chatId)
       .then((body) => {
         if (!controller.signal.aborted) setState({ kind: 'loaded', ...body })
       })
       .catch(() => { if (!controller.signal.aborted) setState({ kind: 'error' }) })
     return () => controller.abort()
-  }, [page])
+  }, [page, chatId])
 
   return <section aria-label="历史会话" className="history-panel">
-    {retro !== null && <ChatCreationDialog
-      initialTaskId="task-retro"
-      initialCwd={retro.cwd}
-      initialInput={`agent 类型：${retro.agentType ?? '未记录'}\nsession ID：${retro.sessionId}\n历史 cwd：${retro.cwd ?? '未记录'}\nsession 根目录：${retro.sessionDirectory ?? '未配置，请补充'}`}
-      onClose={() => setRetro(null)}
+    {launch !== null && <ChatCreationDialog
+      key={'initialTaskId' in launch ? `retro:${JSON.stringify(launch.retro.selector)}` : `rerun:${launch.rerun.chatId}`}
+      {...launch}
+      onClose={() => setLaunch(null)}
     />}
     {state.kind === 'loading' ? <p role="status">正在读取历史会话…</p> : null}
     {state.kind === 'error' ? <p role="alert">读取历史会话失败，未确认历史数据。请退出后重新进入历史视图。</p> : null}
-    {state.kind === 'loaded' && state.sessions.length === 0 ? <p>尚无历史会话。成功接入的对话会收录在这里。</p> : null}
+    {state.kind === 'loaded' && state.sessions.length === 0 ? <p>{chatId === undefined ? '尚无历史会话。成功接入的对话会收录在这里。' : '此 Chat 没有历史记录。'}</p> : null}
     {state.kind === 'loaded' && state.sessions.length > 0 ? <table className="history-table" aria-label="历史会话目录">
-      <thead><tr><th>名称</th><th>agent 类型</th><th>Workspace</th><th>首次收录时间</th><th>备忘</th><th>操作</th></tr></thead>
-      <tbody>{state.sessions.map((session) => <tr key={session.sessionId}>
-        <td data-label="名称">{session.sessionName ?? session.sessionId}</td>
-        <td data-label="agent 类型">{session.agentType ?? '—'}</td>
-        <td data-label="Workspace"><div>{session.originalWorkspaceId ? <>{session.originalWorkspaceName ? <span className="history-workspace-name">{session.originalWorkspaceName}</span> : null}<span>{session.originalWorkspaceId}</span></> : '未记录'}</div></td>
-        <td data-label="首次收录时间"><time dateTime={new Date(session.firstRecordedAt).toISOString()}>{new Date(session.firstRecordedAt).toLocaleString('zh-CN')}</time></td>
-        <td data-label="备忘"><HistoryMemo session={session} /></td>
-        <td data-label="操作"><div><ResumeChat sessionId={session.sessionId} />{' '}<button type="button" className="history-resume" onClick={() => setRetro(session)}>Retro</button></div></td>
-      </tr>)}</tbody>
+      <thead><tr><th>名称</th><th>agent 类型</th><th>Workspace</th><th>首次收录时间</th><th>备忘</th><th>原生会话记录</th></tr></thead>
+      <tbody>{state.sessions.map((chat) => {
+        const occupancy = registered.get(chat.chatId)
+        return <tr key={chat.chatId}>
+          <td data-label="名称"><div>{chat.sessionName ?? chat.chatId}</div><div className="history-record__actions"><button type="button" className="history-resume" onClick={() => setLaunch({ rerun: chat })}>Rerun</button></div></td>
+          <td data-label="agent 类型">{chat.agentType ?? '—'}</td>
+          <td data-label="Workspace"><div>{chat.originalWorkspaceId ? <>{chat.originalWorkspaceName ? <span className="history-workspace-name">{chat.originalWorkspaceName}</span> : null}<span>{chat.originalWorkspaceId}</span></> : '未记录'}</div></td>
+          <td data-label="首次收录时间"><RecordedAt at={chat.firstRecordedAt} /></td>
+          <td data-label="备忘"><HistoryMemo chat={chat} /></td>
+          <td data-label="原生会话记录"><div>
+            {occupancy !== undefined && <p aria-live="polite">{occupancy ? '此 Chat 已在线接入，不能 Resume。' : '此 Chat 已离线，但登记仍保留，暂不能 Resume。'}</p>}
+            {chat.records.length === 0 ? '尚无原生会话记录' : <ul className="history-records" aria-label="原生会话记录">{chat.records.map(({ sessionId, agentType, sessionName, cwd, firstRecordedAt, sessionDirectory }) => {
+              const selector: NativeRecordSelector | null = agentType === 'omp' || agentType === 'pi'
+                ? { chatId: chat.chatId, sessionId, agentType } : null
+              return <li key={JSON.stringify([agentType, sessionId])}>
+                {sessionName && <div>{sessionName}</div>}
+                <div>{agentType ?? '未知 agent'} · <code title={sessionId}>{sessionId.slice(0, 8)}</code> · <RecordedAt at={firstRecordedAt} /></div>
+                <div className="history-record__actions">
+                  {selector ? <ResumeChat record={selector} disabled={occupancy !== undefined} /> : <button type="button" className="history-resume" disabled>Resume</button>}
+                  <button type="button" className="history-resume" disabled={selector === null} onClick={() => { if (selector !== null) setLaunch({ initialTaskId: 'task-retro', retro: { selector, cwd: cwd ?? null, sessionDirectory } }) }}>Retro</button>
+                  {selector === null && <p>未记录受支持的 agent 类型，不能恢复或复盘。</p>}
+                </div>
+              </li>
+            })}</ul>}
+          </div></td>
+        </tr>
+      })}</tbody>
     </table> : null}
-    {state.kind === 'loaded' ? <nav className="history-pagination" aria-label="历史分页">
+    {state.kind === 'loaded' && chatId === undefined ? <nav className="history-pagination" aria-label="历史分页">
       <p aria-live="polite">第 {state.page} / {state.totalPages} 页 · 共 {state.total} 条</p>
       <div className="history-pagination__controls">
         <button type="button" disabled={state.page === 1} onClick={() => navigate(1)}>首页</button>
@@ -97,17 +129,33 @@ function HistoryPanel() {
   </section>
 }
 
-/** The current feed keeps running independently; switching views never writes session events. */
-export function ChatPanel({ feed }: { feed: SessionFeed }) {
-  const [history, setHistory] = useState(false)
+const HISTORY_HASH = '#chat/history/'
+
+export function chatHistoryHref(chatId: string): string {
+  return `${HISTORY_HASH}${encodeURIComponent(chatId)}`
+}
+
+export function selectedHistoryChatId(): string | null {
+  const { hash } = window.location
+  if (!hash.startsWith(HISTORY_HASH)) return null
+  try { return decodeURIComponent(hash.slice(HISTORY_HASH.length)) || null } catch { return null }
+}
+
+export function ChatPanel({ feed, historyChatId, onCloseHistoryLink }: { feed: SessionFeed; historyChatId?: string; onCloseHistoryLink?: () => void }) {
+  const [showHistory, setShowHistory] = useState(false)
+  const history = showHistory || historyChatId !== undefined
+  function toggle() {
+    setShowHistory(!history)
+    if (historyChatId !== undefined) onCloseHistoryLink?.()
+  }
   return <div className={`chat-views${history ? ' chat-views--history' : ''}`} data-testid="chat-views">
     <header className="chat-views__header">
       <h2>{history ? '历史会话' : '当前会话'}</h2>
-      <button type="button" className="chat-views__toggle" aria-label={history ? '查看当前会话' : '查看历史会话'} onClick={() => setHistory(!history)}>
+      <button type="button" className="chat-views__toggle" aria-label={history ? '查看当前会话' : '查看历史会话'} onClick={toggle}>
         <span aria-hidden="true">{history ? '◀' : '▶'}</span>
         <span>{history ? '当前' : '历史'}</span>
       </button>
     </header>
-    {history ? <HistoryPanel /> : <SessionsPanel feed={feed} />}
+    {history ? <HistoryPanel key={historyChatId ?? ''} feed={feed} chatId={historyChatId} /> : <SessionsPanel feed={feed} />}
   </div>
 }

@@ -9,7 +9,7 @@ pub(super) async fn delegated(f: &Fixture) -> Value {
 }
 
 pub(super) async fn launch(f: &Fixture, preview: Value) -> Value {
-    let accepted = body(post_json_over_tcp(f.server.addr(), "/api/chief/delegations", &json!({"sessionId":"chief-a","previewId":preview["previewId"]}).to_string()).await, 202);
+    let accepted = body(f.agent("chief-a", "/api/chief/delegations", json!({"previewId":preview["previewId"]})).await, 202);
     let id = accepted["id"].as_str().unwrap();
     if f.is_app() {
         let tab = f.app_tab(id).await;
@@ -39,7 +39,7 @@ async fn task_reports_validate_declared_files_separately_from_prose() {
     let f = Fixture::new().await;
     let mut request = f.request();
     request["outputRule"] = json!([{"id":"x-731"},{"id":"final-notes"}]);
-    let preview = post(&f.server, "/api/chief/delegations/preview", request).await;
+    let preview = body(f.agent("chief-a", "/api/chief/delegations/preview", request).await, 200);
     let delegation = launch(&f, preview).await;
     let first = f.root.path().join("work/alpha.bin");
     let second = f.root.path().join("materials/beta.txt");
@@ -64,7 +64,7 @@ async fn task_reports_validate_declared_files_separately_from_prose() {
     ] {
         let mut report = content(result);
         report["outputs"] = outputs;
-        let result = body(post_json_over_tcp(addr, "/api/chief/reports", &json!({"sessionId":"worker-a","body":report}).to_string()).await, 400);
+        let result = body(f.agent("worker-a", "/api/chief/reports", json!({"body":report})).await, 400);
         assert_eq!(result["code"], code, "{result}");
         assert_eq!(f.herdr.calls(), before, "validation must precede external lookup and notification");
         assert!(!journal.exists());
@@ -77,16 +77,17 @@ async fn task_reports_validate_declared_files_separately_from_prose() {
         expected["outputs"] = outputs;
         let mut sent = expected.clone();
         if result == "blocked" { sent.as_object_mut().unwrap().remove("outputs"); }
-        let saved = post(&f.server, "/api/chief/reports", json!({"sessionId":"worker-a","body":sent})).await;
+        let saved = body(f.agent("worker-a", "/api/chief/reports", json!({"body":sent})).await, 200);
         assert_eq!(saved["saved"], true);
         assert_eq!(saved["report"]["delegationId"], delegation["id"]);
         assert_eq!(saved["report"]["body"], expected);
         reports.push(saved["report"].clone());
     }
     assert_eq!(common::read_json_lines(&journal), reports);
+    let filter = format!("/api/chief/reports?chatId={}", f.chat("worker-a").chat_id);
     drop(f.server);
     let restarted = TestServer::start(&f.config).await;
-    let saved = body(get_over_tcp(restarted.addr(), "/api/chief/reports?sessionId=worker-a").await, 200);
+    let saved = body(get_over_tcp(restarted.addr(), &filter).await, 200);
     assert_eq!(saved["reports"], json!(reports));
     for (output, bytes) in saved["reports"][0]["body"]["outputs"].as_array().unwrap().iter().zip([first_bytes.as_slice(), second_bytes.as_slice()]) {
         assert_eq!(fs::read(output["path"].as_str().unwrap()).unwrap(), bytes);
@@ -100,18 +101,18 @@ async fn task_reports_validate_declared_files_separately_from_prose() {
 async fn p21_no_chief_report_is_saved_and_survives_actual_backend_restart() {
     let f = Fixture::new().await;
     let delegation = delegated(&f).await;
-    post(&f.server, "/api/sessions/events", json!({"sessionId":"chief-a","kind":"unregister"})).await;
+    assert_eq!(f.chat("chief-a").event(f.server.addr(), "unregister", None).await.status, 200);
     let before = prompts(&f);
-    let saved = post(&f.server, "/api/chief/reports", json!({"sessionId":"worker-a","body":content("blocked")})).await;
+    let saved = body(f.agent("worker-a", "/api/chief/reports", json!({"body":content("blocked")})).await, 200);
     assert_eq!(saved["saved"], true);
     assert_eq!(saved["notification"]["status"], "not-attempted");
     let report = saved["report"].clone();
     assert_eq!(report["delegationId"], delegation["id"]);
-    assert_eq!(report["from"], "worker-a");
+    assert_eq!(report["from"], f.chat("worker-a").chat_id);
     assert_eq!(report["body"], content("blocked"));
     assert!(!report["id"].as_str().unwrap().is_empty());
     assert_eq!(prompts(&f), before);
-    let list = body(get_over_tcp(f.server.addr(), "/api/chief/reports?sessionId=worker-a").await, 200);
+    let list = body(get_over_tcp(f.server.addr(), &format!("/api/chief/reports?chatId={}", f.chat("worker-a").chat_id)).await, 200);
     assert_eq!(list["reports"], json!([report]));
     drop(f.server);
     let recovered = TestServer::start(&f.config).await;
@@ -128,7 +129,7 @@ async fn p21_report_is_public_before_notification_and_failure_survives_restart_w
     let f = Fixture::new().await;
     let mut request = f.request();
     request["outputRule"] = json!([{"id":"partial"}]);
-    let preview = post(&f.server, "/api/chief/delegations/preview", request).await;
+    let preview = body(f.agent("chief-a", "/api/chief/delegations/preview", request).await, 200);
     launch(&f, preview).await;
     let file = f.root.path().join("work/partial.txt");
     let bytes = b"Work survived the notification failure\r\n";
@@ -151,14 +152,16 @@ async fn p21_report_is_public_before_notification_and_failure_survives_restart_w
     let gate = Release(release.clone());
     notification_behavior(&f, json!({"fail_prompt":true,"prompt_gate":{"wait_for_file":release,"timeout_ms":10000}}));
     let addr = f.server.addr();
-    let submission = json!({"sessionId":"worker-a","body":expected}).to_string();
-    let sending = tokio::spawn(async move { post_json_over_tcp(addr, "/api/chief/reports", &submission).await });
+    let worker = f.chat("worker-a");
+    let filter = format!("/api/chief/reports?chatId={}", worker.chat_id);
+    let submission = json!({"body":expected});
+    let sending = tokio::spawn(async move { agent_post(addr, &worker, "/api/chief/reports", submission).await });
     let observed = tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             if prompts(&f) == before + 1 { break; }
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
-        body(get_over_tcp(addr, "/api/chief/reports?sessionId=worker-a").await, 200)
+        body(get_over_tcp(addr, &filter).await, 200)
     }).await;
     drop(gate);
     let result = body(sending.await.unwrap(), 200);
@@ -171,19 +174,23 @@ async fn p21_report_is_public_before_notification_and_failure_survives_restart_w
     let chief_pane = f.herdr.tabs()[0]["pane_id"].clone();
     assert_eq!(call["target"], chief_pane, "route by current chief native identity, never sender or display name");
     assert!(call["text"].as_str().unwrap().contains(report["id"].as_str().unwrap()));
-    let calls_after_failure = f.herdr.calls();
     assert_eq!(common::read_json_lines(&journal), [report.clone()]);
+    let chief = f.chat("chief-a");
+    f.identity("chief-a");
     drop(f.server);
     let recovered = TestServer::start(&f.config).await;
     assert_eq!(body(get_over_tcp(recovered.addr(), &format!("/api/chief/reports/{}", report["id"].as_str().unwrap())).await, 200), report);
-    // Existing production policy: online 10s + retention 30s, scan every 5s.
-    // Observe 46s after actual restart/re-registration: no automatic replay,
-    // even across startup and an entire maintenance/expiry budget.
-    post(&recovered, "/api/sessions/events", json!({"sessionId":"chief-a","kind":"register","data":{"cwd":f.root.path().join("work"),"agentType":"pi"}})).await;
+    // Observe another maintenance/expiry budget after the actual restart and Resume.
+    let resumed = post(&recovered, "/api/chats/resume", chief.selection("chief-a", "pi")).await;
+    assert_eq!(resumed["outcome"], "restored");
+    let calls_after_resume = f.herdr.calls();
+    let tabs_after_resume = f.herdr.tabs();
+    assert_eq!(calls_after_resume.iter().filter(|call| call["kind"] == "agent_prompt").count(), before + 1);
+    assert_eq!(tabs_after_resume.len(), tabs_before.len() + 1);
     let started = tokio::time::Instant::now();
     tokio::time::sleep(Duration::from_secs(46)).await;
-    assert_eq!(f.herdr.calls(), calls_after_failure);
-    assert_eq!(f.herdr.tabs(), tabs_before);
+    assert_eq!(f.herdr.calls(), calls_after_resume);
+    assert_eq!(f.herdr.tabs(), tabs_after_resume);
     assert_eq!(common::read_json_lines(&journal), [report.clone()]);
     assert_eq!(body(get_over_tcp(recovered.addr(), "/api/chief/reports").await, 200)["reports"], json!([report]));
     assert_eq!(fs::read(report["body"]["outputs"][0]["path"].as_str().unwrap()).unwrap(), bytes);
@@ -201,45 +208,46 @@ async fn p17_only_actual_independent_chat_or_direct_manager_can_submit_chief_rep
     let mut definition: Value = serde_json::from_slice(&fs::read(&map_path).unwrap()).unwrap();
     definition["map_output_rule"] = json!({"files":[{"id":"map-only"}]});
     fs::write(map_path, definition.to_string()).unwrap();
-    let preview = post(&f.server, "/api/chief/delegations/preview", request).await;
-    let started = body(post_json_over_tcp(f.server.addr(), "/api/chief/delegations", &json!({"sessionId":"chief-a","previewId":preview["previewId"]}).to_string()).await, 201);
-    post(&f.server, "/api/workflow/manager/prepare_inputs", json!({"sessionId":"flow-manager","fileInputs":started["run"]["mapInput"]["files"],"confirmed":true,"reason":"Independent supplied brief approval"})).await;
+    let preview = body(f.agent("chief-a", "/api/chief/delegations/preview", request).await, 200);
+    let started = body(f.agent("chief-a", "/api/chief/delegations", json!({"previewId":preview["previewId"]})).await, 201);
+    body(f.agent("flow-manager", "/api/workflow/manager/prepare_inputs", json!({"fileInputs":started["run"]["mapInput"]["files"],"confirmed":true,"reason":"Independent supplied brief approval"})).await, 200);
     f.identity("internal-reviewer");
     fs::write(f.root.path().join("internal-reviewer.jsonl"), json!({"type":"session","version":3,"id":"internal-reviewer","timestamp":"2026-11-12T00:00:00.000Z","cwd":f.root.path().join("materials")}).to_string()+"\n").unwrap();
     let mut behavior: Value = serde_json::from_slice(&fs::read(f.herdr.path().join("behavior.json")).unwrap()).unwrap();
     behavior["native_cwd"] = json!(f.root.path().join("materials"));
     f.herdr.set_behavior(behavior);
-    let dispatched = post(&f.server, "/api/workflow/manager/dispatch", json!({"sessionId":"flow-manager","nodes":["review"]})).await;
-    assert_eq!(dispatched["snapshot"]["nodes"]["review"]["execution"]["chat"]["sessionId"], "internal-reviewer");
+    let dispatched = body(f.agent("flow-manager", "/api/workflow/manager/dispatch", json!({"nodes":["review"]})).await, 200);
+    assert_eq!(dispatched["snapshot"]["nodes"]["review"]["execution"]["chat"]["chatId"], f.chat("internal-reviewer").chat_id);
     f.identity("same-task-other-chat");
     f.herdr.set_workspaces(json!([{"workspace_id":"ordinary-workspace","label":f.config.herdr.workspace_name}]));
     let ordinary = post(&f.server, "/api/chats/preview", json!({"zone":"work-zone","taskId":f.worker["id"]})).await;
-    let ordinary = body(post_json_over_tcp(f.server.addr(), "/api/chats", &json!({"zone":"work-zone","taskId":f.worker["id"],"chatId":ordinary["chatId"],"input":"Unrelated ordinary work"}).to_string()).await, 202);
+    let ordinary = body(post_json_over_tcp(f.server.addr(), "/api/chats", &json!({"zone":"work-zone","taskId":f.worker["id"],"chatNo":ordinary["chatNo"],"input":"Unrelated ordinary work"}).to_string()).await, 202);
     let ordinary = terminal(&f.server, ordinary["id"].as_str().unwrap()).await;
     assert_eq!(ordinary["stage"], "succeeded", "{ordinary}");
     let before = prompts(&f);
-    for sender in ["unknown-chat", "same-task-other-chat", "internal-reviewer", "chief-a"] {
-        let denied = body(post_json_over_tcp(f.server.addr(), "/api/chief/reports", &json!({"sessionId":sender,"body":content("success")}).to_string()).await, 403);
-        assert_eq!(denied["code"], "chief-report-unassociated", "{sender}: {denied}");
+    let unrelated = f.admit("unknown-chat").await;
+    for sender in [unrelated, f.chat("same-task-other-chat"), f.chat("internal-reviewer"), f.chat("chief-a")] {
+        let denied = body(agent_post(f.server.addr(), &sender, "/api/chief/reports", json!({"body":content("success")})).await, 403);
+        assert_eq!(denied["code"], "chief-report-unassociated", "{denied}");
     }
     for key in ["delegationId", "runId", "botId", "taskId", "from", "to", "recipient", "id"] {
-        let mut forged = json!({"sessionId":"flow-manager","body":content("success")});
+        let mut forged = json!({"body":content("success")});
         forged[key] = preview["previewId"].clone();
-        body(post_json_over_tcp(f.server.addr(), "/api/chief/reports", &forged.to_string()).await, 400);
+        body(f.agent("flow-manager", "/api/chief/reports", forged).await, 400);
     }
     assert_eq!(body(get_over_tcp(f.server.addr(), "/api/chief/reports").await, 200)["reports"], json!([]));
     let mut wrong_class = content("progress");
-    body(post_json_over_tcp(f.server.addr(), "/api/chief/reports", &json!({"sessionId":"flow-manager","body":wrong_class}).to_string()).await, 400);
+    body(f.agent("flow-manager", "/api/chief/reports", json!({"body":wrong_class})).await, 400);
     wrong_class = content("success");
     wrong_class["canComplete"] = json!(false);
-    body(post_json_over_tcp(f.server.addr(), "/api/chief/reports", &json!({"sessionId":"flow-manager","body":wrong_class}).to_string()).await, 400);
+    body(f.agent("flow-manager", "/api/chief/reports", json!({"body":wrong_class})).await, 400);
     assert_eq!(prompts(&f), before, "unauthorized or invalid reports must neither save nor notify");
     notification_behavior(&f, json!({}));
-    let saved = post(&f.server, "/api/chief/reports", json!({"sessionId":"flow-manager","body":content("success")})).await;
+    let saved = body(f.agent("flow-manager", "/api/chief/reports", json!({"body":content("success")})).await, 200);
     assert_eq!(saved["saved"], true);
     assert_eq!(saved["notification"]["status"], "submitted");
     assert_eq!(saved["report"]["delegationId"], preview["previewId"]);
-    assert_eq!(saved["report"]["from"], "flow-manager");
+    assert_eq!(saved["report"]["from"], f.chat("flow-manager").chat_id);
     assert_eq!(saved["report"]["body"], content("success"));
     assert_eq!(prompts(&f), before + 1);
     let run = body(get_over_tcp(f.server.addr(), &format!("/api/workflow/runs/{}", started["id"].as_str().unwrap())).await, 200);
@@ -278,7 +286,7 @@ async fn p21_real_save_failure_neither_notifies_nor_claims_success() {
     readonly.set_readonly(true);
     fs::set_permissions(&path, readonly).unwrap();
     let before = f.herdr.calls();
-    let failed = body(post_json_over_tcp(f.server.addr(), "/api/chief/reports", &json!({"sessionId":"worker-a","body":content("failure")}).to_string()).await, 500);
+    let failed = body(f.agent("worker-a", "/api/chief/reports", json!({"body":content("failure")})).await, 500);
     drop(restore);
     assert_eq!(failed["code"], "report-save-failed");
     assert_eq!(failed["saved"], false);
@@ -319,7 +327,7 @@ async fn report_targets_current_chief_and_preserves_saved_fact_when_acknowledgem
         assert_ne!(target, original["pane_id"]);
         f.herdr.set_behavior(json!({"agents":[original,current],"invalid_prompt_response":true}));
         let before = prompts(&f);
-        let result = post(&f.server, "/api/chief/reports", json!({"sessionId":"worker-a","body":content("success")})).await;
+        let result = body(f.agent("worker-a", "/api/chief/reports", json!({"body":content("success")})).await, 200);
         assert_eq!(result["saved"], true);
         assert_eq!(result["notification"]["status"], "uncertain");
         let accepted = common::read_json_lines(&f.herdr.path().join("submitted.jsonl"));
@@ -346,11 +354,11 @@ async fn app_report_reaches_the_current_chief_not_the_same_title_delegator() {
         assert_ne!(tabs[0]["terminal"], tabs[2]["terminal"]);
         let before = f.herdr.calls().len();
         let expected = content("success");
-        let result = post(&f.server, "/api/chief/reports", json!({"sessionId":"worker-a","body":expected})).await;
+        let result = body(f.agent("worker-a", "/api/chief/reports", json!({"body":expected})).await, 200);
         assert_eq!(result["saved"], true, "{agent}: {result}");
         assert_eq!(result["notification"]["status"], "submitted", "{agent}: {result}");
         let report = &result["report"];
-        assert_eq!(report["from"], "worker-a");
+        assert_eq!(report["from"], f.chat("worker-a").chat_id);
         assert_eq!(report["delegationId"], delegation["id"]);
         assert_eq!(report["body"], expected);
         let calls = f.herdr.calls();
@@ -378,12 +386,14 @@ async fn app_failed_notification_keeps_one_report_without_redispatch_or_replay()
         f.herdr.set_behavior(json!({"fail_prompt":true,"prompt_gate":{"wait_for_file":release,"timeout_ms":10000}}));
         let addr = f.server.addr();
         let expected = content("failure");
-        let input = json!({"sessionId":"worker-a","body":expected}).to_string();
-        let request = tokio::spawn(async move { post_json_over_tcp(addr, "/api/chief/reports", &input).await });
+        let worker = f.chat("worker-a");
+        let filter = format!("/api/chief/reports?chatId={}", worker.chat_id);
+        let input = json!({"body":expected});
+        let request = tokio::spawn(async move { agent_post(addr, &worker, "/api/chief/reports", input).await });
         let before_delivery = tokio::time::timeout(Duration::from_secs(5), async {
             loop {
                 if f.herdr.calls().len() > before.len() {
-                    return get_over_tcp(addr, "/api/chief/reports?sessionId=worker-a").await;
+                    return get_over_tcp(addr, &filter).await;
                 }
                 tokio::time::sleep(Duration::from_millis(25)).await;
             }
@@ -407,7 +417,7 @@ async fn app_failed_notification_keeps_one_report_without_redispatch_or_replay()
         let report_id = report["id"].as_str().unwrap();
         assert!(send["text"].as_str().unwrap().contains(report_id));
         let route = format!("/api/chief/reports/{report_id}");
-        let read_as_current = post(&f.server, &format!("{route}/view"), json!({"sessionId":"chief-b"})).await;
+        let read_as_current = body(f.agent("chief-b", &format!("{route}/view"), json!({})).await, 200);
         assert_eq!(read_as_current["report"], *report);
         assert_eq!(read_as_current["received"], false);
         let started = tokio::time::Instant::now();
@@ -428,13 +438,13 @@ async fn app_failed_notification_keeps_one_report_without_redispatch_or_replay()
 
 async fn replace_chief(f: &Fixture) -> Value {
     let chief = body(get_over_tcp(f.server.addr(), "/api/chief").await, 200);
-    assert_eq!(chief["current"]["sessionId"], "chief-a");
-    post(&f.server, "/api/sessions/events", json!({"sessionId":"chief-a","kind":"unregister"})).await;
+    assert_eq!(chief["current"]["chatId"], f.chat("chief-a").chat_id);
+    post(&f.server, "/api/chief/release", json!({"claimId":chief["current"]["claimId"]})).await;
     let tasks = body(get_over_tcp(f.server.addr(), "/api/tasks").await, 200);
     let task = tasks["tasks"].as_array().unwrap().iter().find(|task| task["name"] == "entry").unwrap();
     let creation = f.start_chief("chief-b", task).await;
     let chief = body(get_over_tcp(f.server.addr(), "/api/chief").await, 200);
-    assert_eq!(chief["current"]["sessionId"], "chief-b");
+    assert_eq!(chief["current"]["chatId"], f.chat("chief-b").chat_id);
     assert_eq!(chief["current"]["phase"], "registered");
     creation
 }

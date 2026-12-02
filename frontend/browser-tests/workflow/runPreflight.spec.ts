@@ -36,13 +36,13 @@ async function launchFixture() {
   const zone: string = (await registered.json()).zones[0].id
   const ids: Record<string, string> = {}
   for (const role of ['manager', 'normal']) {
-    const response = await fetch(`${server.baseURL}/api/tasks`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: role, taskType: role, agent: 'omp', chatName: '{chat.id}', model: 'default', thinking: 'default', skill: null, prompt: '' }) })
+    const response = await fetch(`${server.baseURL}/api/tasks`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: role, taskType: role, agent: 'omp', chatName: '{chat.no}', model: 'default', thinking: 'default', skill: null, prompt: '' }) })
     expect(response.status).toBe(200)
     ids[role] = (await response.json()).tasks.find((task: { name: string }) => task.name === role).id
   }
   const node = { title: '工作', bot_id: 'worker', input: '', zone, blocked_by: [] as string[] }
   const map = { title: '预检图', description: '', nodes: { A: node, B: { ...node, blocked_by: ['A'] } } }
-  const bot: Bot = { id: 'worker', name: '', when: '', description: '', input_rule: '', output_rule: '', task_id: ids.normal }
+  const bot: Bot = { id: 'worker', name: '', visible: true, when: '', description: '', input_rule: '', output_rule: '', task_id: ids.normal }
   const mapFile = path.join(maps, 'preflight.json')
   const botFile = path.join(bots, 'worker.json')
   fs.writeFileSync(mapFile, JSON.stringify(map)); fs.writeFileSync(botFile, JSON.stringify(bot))
@@ -74,7 +74,7 @@ test('portable Map keeps stable IDs and relative files when registering a local 
   expect(fs.readFileSync(fixture.mapFile, 'utf8')).toBe(bytes)
   await page.getByTestId('tab-scheduler').click()
   await page.getByRole('button', { name: '预检图', exact: true }).click()
-  await page.getByRole('button', { name: '+ 发起 Run', exact: true }).click()
+  await page.getByRole('button', { name: '开始', exact: true }).click()
   const form = page.getByRole('form', { name: '发起 Run', exact: true })
   await form.getByLabel('管理者 Task', { exact: true }).selectOption(fixture.ids.manager)
   await form.getByLabel('管理者 zone', { exact: true }).selectOption(fixture.zone)
@@ -193,7 +193,7 @@ test('P9.01 selected Map launch form offers only launch configuration and return
   await page.goto(`${server!.baseURL}?layout=expanded`)
   await page.getByTestId('tab-scheduler').click()
   await page.getByRole('button', { name: '预检图', exact: true }).click()
-  await page.getByRole('button', { name: '+ 发起 Run', exact: true }).click()
+  await page.getByRole('button', { name: '开始', exact: true }).click()
   const form = page.getByRole('form', { name: '发起 Run', exact: true })
   await expect(form).toBeVisible()
   await expect(form.getByLabel('管理者 Task', { exact: true }).locator('option')).toHaveText(['请选择管理者 Task', 'manager', 'Pi 管理者'])
@@ -225,7 +225,7 @@ test('P9.01 P7.01 invalid zone and empty Map remain on form with original config
   await page.goto(`${server!.baseURL}?layout=expanded`)
   await page.getByTestId('tab-scheduler').click()
   await page.getByRole('button', { name: '预检图', exact: true }).click()
-  await page.getByRole('button', { name: '+ 发起 Run', exact: true }).click()
+  await page.getByRole('button', { name: '开始', exact: true }).click()
   let form = page.getByRole('form', { name: '发起 Run', exact: true })
   await form.getByLabel('管理者 Task', { exact: true }).selectOption(fixture.ids.manager)
   await form.getByLabel('管理者 zone', { exact: true }).selectOption(fixture.zone)
@@ -246,7 +246,7 @@ test('P9.01 P7.01 invalid zone and empty Map remain on form with original config
   await form.getByRole('button', { name: '返回 Map', exact: true }).click()
   fs.writeFileSync(fixture.mapFile, JSON.stringify({ title: '空图', description: '', nodes: {} }))
   await page.getByRole('button', { name: '刷新全部', exact: true }).click()
-  await page.getByRole('button', { name: '+ 发起 Run', exact: true }).click()
+  await page.getByRole('button', { name: '开始', exact: true }).click()
   form = page.getByRole('form', { name: '发起 Run', exact: true })
   await form.getByRole('button', { name: '校验启动配置', exact: true }).click()
   await expect(form.getByRole('alert')).toBeVisible()
@@ -266,7 +266,7 @@ test('P9.01 missing Task reference returns to the original Bot binding', async (
   await page.goto(`${server!.baseURL}?layout=expanded`)
   await page.getByTestId('tab-scheduler').click()
   await page.getByRole('button', { name: '预检图', exact: true }).click()
-  await page.getByRole('button', { name: '+ 发起 Run', exact: true }).click()
+  await page.getByRole('button', { name: '开始', exact: true }).click()
   const form = page.getByRole('form', { name: '发起 Run', exact: true })
   await form.getByLabel('管理者 Task', { exact: true }).selectOption(fixture.ids.manager)
   await form.getByLabel('管理者 zone', { exact: true }).selectOption(fixture.zone)
@@ -276,7 +276,7 @@ test('P9.01 missing Task reference returns to the original Bot binding', async (
   await correction.click()
   const editor = page.getByRole('form', { name: 'Bot 编辑', exact: true })
   await expect(editor.getByLabel('Bot ID', { exact: true })).toHaveValue('worker')
-  expect(JSON.parse(await editor.getByLabel('Bot 内容 JSON', { exact: true }).inputValue())).toEqual({ name: '', when: '', description: '', input_rule: '', output_rule: '', task_id: 'missing-task' })
+  expect(JSON.parse(await editor.getByLabel('Bot 内容 JSON', { exact: true }).inputValue())).toEqual({ name: '', when: '', description: '', input_rule: '', output_rule: '', task_id: 'missing-task', visible: true })
   expect(server!.herdrCalls()).toEqual([])
 })
 

@@ -5,7 +5,7 @@ use super::operation::rejection;
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct RetryRequest {
-    pub(crate) session_id: String,
+    pub(crate) chat_id: String,
     pub(crate) node_id: String,
     #[serde(default)]
     pub(crate) zone_id: Option<String>,
@@ -14,7 +14,7 @@ pub(crate) struct RetryRequest {
 }
 
 pub(crate) async fn manager_retry(state: AppState, input: RetryRequest) -> RunResult {
-    let run = match manager_run(&state, &input.session_id).await {
+    let run = match manager_run(&state, &input.chat_id).await {
         Ok(run) => run,
         Err(response) => return Err(response),
     };
@@ -66,14 +66,14 @@ pub(crate) async fn manager_retry(state: AppState, input: RetryRequest) -> RunRe
             return rejection(&state, &run, &map, "zone-selection-invalid", "node 不在本次 Run 的 Map 中").await;
         }
         let target = crate::scheduler::dispatch_target(&state, &run, &map, &input.node_id, zone).await;
-        let result = startup::node(&state, &mut run, &input.node_id, Some(&input.reason), target, inputs).await;
+        let result = startup::node(&state, &mut run, &input.node_id, Some(&input.reason), target, inputs).await?;
         let mut response = snapshot(&state, &run, &map, true).await?;
         response["result"] = result;
-        Ok(RunOutcome::Value(response))
+        Ok::<_, CommitError>(RunOutcome::Value(response))
     }).await;
     match work {
         Ok(Ok(response)) => Ok(response),
-        Ok(Err(message)) => Err(error(FailureKind::Failed, "retry-failed", &message)),
+        Ok(Err(error)) => Err(error.response("retry-failed")),
         Err(join) => Err(error(FailureKind::Failed, "retry-internal", &join.to_string())),
     }
 }

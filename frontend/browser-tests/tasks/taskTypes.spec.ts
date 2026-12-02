@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
-import { startServer, type E2EServer } from '../support/support'
+import { fixtureChatId, postWorkflowFixture, startServer, type E2EServer } from '../support/support'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
@@ -67,11 +67,11 @@ test('P5.01 role changes select exactly one fixed role environment', async ({}, 
   const zone = (await zoneResponse.json()).zones[0].id
   let id: string | undefined
   for (const role of ['manager', 'normal']) {
-    const response = await fetch(`${server.baseURL}/api/tasks${id ? `/${id}` : ''}`, { method: id ? 'PUT' : 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: '角色', chatName: '{chat.id}', taskType: role, agent: 'omp', model: 'default', thinking: 'default', skill: null, prompt: '' }) })
+    const response = await fetch(`${server.baseURL}/api/tasks${id ? `/${id}` : ''}`, { method: id ? 'PUT' : 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: '角色', chatName: '{chat.no}', taskType: role, agent: 'omp', model: 'default', thinking: 'default', skill: null, prompt: '' }) })
     expect(response.status).toBe(200)
     id = (await response.json()).tasks[0].id
     const preview = await (await fetch(`${server.baseURL}/api/chats/preview`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ taskId: id, zone }) })).json()
-    const created = await fetch(`${server.baseURL}/api/chats`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ taskId: id, zone, chatId: preview.chatId, input: '检查角色环境装配' }) })
+    const created = await fetch(`${server.baseURL}/api/chats`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ taskId: id, zone, chatNo: preview.chatNo, input: '检查角色环境装配' }) })
     expect(created.status).toBe(202)
     const job = await created.json()
     await expect.poll(async () => (await (await fetch(`${server!.baseURL}/api/chats/${job.id}`)).json()).stage).toBe('succeeded')
@@ -88,20 +88,20 @@ for (const agent of ['omp', 'pi'] as const) {
   test(`${agent} normal Task starts independently and through Bot with context-only node role`, async ({ page }, info) => {
     server = await startServer({ separateCwd: true, herdr: { workspaces: [{ workspace_id: 'shared-workspace', label: 'process-cwd', cwd: 'C:/unused-default' }, { workspace_id: 'standalone-workspace', label: 'bot-playground', cwd: 'C:/unused-default' }] } })
     const host = server, root = path.dirname(host.configPath)
-    const post = async (route: string, body: unknown, status = 200) => {
-      const response = await fetch(`${host.baseURL}${route}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+    const post = async (route: string, body: object, status = 200) => {
+      const response = await postWorkflowFixture(host, route, body)
       expect(response.status, await response.clone().text()).toBe(status)
       return response.json()
     }
     const zone = (await post('/api/zones', { id: 'test/zone', path: host.cwd })).zones[0].id
-    const base = { agent, chatName: '{chat.id}', model: 'default', thinking: 'default', skill: null, prompt: 'SHARED TASK PROMPT' }
+    const base = { agent, chatName: '{chat.no}', model: 'default', thinking: 'default', skill: null, prompt: 'SHARED TASK PROMPT' }
     const task = (await post('/api/tasks', { ...base, name: 'Shared normal', taskType: 'normal' })).tasks[0]
     const manager = (await post('/api/tasks', { ...base, name: 'Manager', taskType: 'manager' })).tasks.find((item: { name: string }) => item.name === 'Manager')
     const identity = (id: string) => host.setHerdrBehavior({ native_session: { agent, source: `herdr:${agent}`, kind: 'id', value: id } })
     identity('standalone-normal')
     const preview = await post('/api/chats/preview', { taskId: task.id, zone })
-    const chat = await post('/api/chats', { taskId: task.id, zone, chatId: preview.chatId, input: 'STANDALONE INPUT' }, 202)
-    await expect.poll(async () => (await (await fetch(`${host.baseURL}/api/chats/${chat.id}`)).json()).stage).toBe('succeeded')
+    const chat = await post('/api/chats', { taskId: task.id, zone, chatNo: preview.chatNo, input: 'STANDALONE INPUT' }, 202)
+    await expect.poll(async () => (await (await fetch(`${host.baseURL}/api/chats/${chat.no}`)).json()).stage).toBe('succeeded')
     const nativeBuiltins = agent === 'pi' ? ['--extension', 'builtin:mcp', '--extension', 'builtin:tool-search', '--extension', 'builtin:codemode'] : []
     const entries = [`${agent}-herdr-agent-state`, `${agent}-model-cost`, ...(agent === 'pi' ? ['pi-suite'] : []), `${agent}-connect-bot`]
     expect(host.herdrCalls().filter(call => call.kind === 'agent_start').at(-1)!.args).toEqual(['--no-extensions', ...nativeBuiltins, ...entries.flatMap(id => ['--extension', path.join(root, 'extensions', `${id}.ts`)])])
@@ -111,15 +111,15 @@ for (const agent of ['omp', 'pi'] as const) {
     fs.writeFileSync(path.join(bots, 'worker.json'), JSON.stringify({ id: 'worker', name: 'Worker', when: '', description: '', input_rule: '', output_rule: '', task_id: task.id }))
     identity('shared-manager')
     const run = await post('/api/scheduler/maps/shared.json/runs', { managerTaskId: manager.id, zone, userInput: 'MANAGER INPUT' }, 201)
-    await post('/api/workflow/manager/prepare_inputs', { sessionId: 'shared-manager', fileInputs: [], confirmed: true, reason: 'Reviewed shared task fixture inputs' })
+    await post('/api/workflow/manager/prepare_inputs', { chatId: fixtureChatId(host, 'shared-manager'), fileInputs: [], confirmed: true, reason: 'Reviewed shared task fixture inputs' })
     identity('shared-node')
-    expect((await post('/api/workflow/manager/dispatch', { sessionId: 'shared-manager', nodes: ['A'] })).results[0].status).toBe('running')
+    expect((await post('/api/workflow/manager/dispatch', { chatId: fixtureChatId(host, 'shared-manager'), nodes: ['A'] })).results[0].status).toBe('running')
     expect(host.herdrCalls().filter(call => call.kind === 'agent_start').at(-1)!.args).toEqual(['--no-extensions', ...nativeBuiltins, ...[...entries.slice(0, -1), `${agent}-node-chat`, `${agent}-connect-bot`].flatMap(id => ['--extension', path.join(root, 'extensions', `${id}.ts`)])])
     expect((await host.getTasks()).tasks.find(item => item.id === task.id)).toEqual(task)
     const history = JSON.parse(fs.readFileSync(path.join(root, 'session-history.json'), 'utf8'))
     expect(history.filter((item: { sourceTaskId: string }) => item.sourceTaskId === task.id)).toHaveLength(2)
     await page.goto(`${host.baseURL}/#workflow/${run.id}`)
-    await expect(page.getByRole('region', { name: '当前执行 Chat', exact: true })).toContainText('shared-node')
+    await expect(page.getByRole('region', { name: '当前执行 Chat', exact: true })).toContainText(fixtureChatId(host, 'shared-node'))
     const evidence = info.outputPath(`${agent}-shared-normal-contexts.json`)
     fs.writeFileSync(evidence, JSON.stringify({ task, history, calls: host.herdrCalls() }, null, 2))
     await info.attach('shared-normal-contexts', { path: evidence, contentType: 'application/json' })

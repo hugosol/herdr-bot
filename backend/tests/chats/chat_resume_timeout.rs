@@ -14,15 +14,15 @@ fn setup(root: &TempDir, herdr: &HerdrFixture, kind: &str) -> herdr_bot::Config 
     config.herdr.executable = herdr.executable().to_owned();
     config.sessions.history_file = root.path().join("history.json");
     config.tasks.storage_file = root.path().join("tasks.json");
-    config.tasks.metadata_file = root.path().join("options.toml");
-    let integration = root.path().join("fixed-integration.ts");
-    std::fs::write(&integration, "// controlled fixed integration").unwrap();
-    std::fs::write(&config.tasks.metadata_file, format!("skills = []\n[[agents]]\nid = '{kind}'\nlabel = '{kind}'\n[[models]]\nid = 'default'\nlabel = 'Default'\n[[extensions]]\nid = 'fixed'\nlabel = 'Required integration'\nagent = '{kind}'\nkind = 'fixed'\nentrypoint = '{}'\n", integration.display())).unwrap();
-    std::fs::write(&config.sessions.history_file, json!([{"sessionId":"timeout-native","agentType":kind,"cwd":root.path(),"firstRecordedAt":1}]).to_string()).unwrap();
+    std::fs::write(&config.sessions.history_file, json!([{
+        "chatId":"timeout-chat","agentType":kind,"firstRecordedAt":1,
+        "records":[{"sessionId":"timeout-native","agentType":kind,"cwd":root.path(),"firstRecordedAt":1}]
+    }]).to_string()).unwrap();
     config
 }
-async fn resume(addr: SocketAddr) -> common::HttpResponse {
-    post_json_over_tcp(addr, "/api/chats/resume", r#"{"sessionId":"timeout-native"}"#).await
+async fn resume(addr: SocketAddr, kind: &str) -> common::HttpResponse {
+    let selection = common::chat_selection("timeout-chat", "timeout-native", kind);
+    post_json_over_tcp(addr, "/api/chats/resume", &selection.to_string()).await
 }
 async fn wait_call(herdr: &HerdrFixture, kind: &str, count: usize) {
     tokio::time::timeout(Duration::from_secs(10), async {
@@ -47,9 +47,9 @@ async fn pi_and_omp_mutating_command_timeouts_expose_only_observed_destination()
             herdr.set_behavior(behavior);
             let server = TestServer::start_app(herdr_bot::app_with_power_off(&config, Arc::new(NeverPowerOff))).await;
             let addr = server.addr();
-            let first = tokio::spawn(resume(addr));
+            let first = tokio::spawn(resume(addr, kind));
             wait_call(&herdr, if stage == "tab" { "tab_create" } else { "agent_start" }, 1).await;
-            busy(addr).await;
+            busy(addr, kind).await;
             // External gate establishes the wait before advancing only the
             // application's clock; no wall-clock race chooses the interleaving.
             tokio::time::pause();
@@ -74,19 +74,19 @@ async fn pi_and_omp_mutating_command_timeouts_expose_only_observed_destination()
                 assert_eq!(body["agentName"], herdr.calls().last().unwrap()["name"]);
                 assert_eq!(herdr.tabs().len(), 1);
             }
-            assert!(herdr.calls().iter().all(|c| ["agent_list","workspace_list","tab_create","agent_start"].contains(&c["kind"].as_str().unwrap())));
+            assert!(herdr.calls().iter().all(|c| ["workspace_list","tab_create","agent_start"].contains(&c["kind"].as_str().unwrap())));
             // Qualification is released even when the CLI itself timed out.
-            herdr.set_behavior(json!({"fail_agent_list":true}));
-            let retry = resume(addr).await;
+            herdr.set_behavior(json!({"fail_workspace_list":true}));
+            let retry = resume(addr, kind).await;
             assert_eq!(retry.status, 502);
-            assert_eq!(serde_json::from_str::<Value>(&retry.body).unwrap()["stage"], "lookup");
+            assert_eq!(serde_json::from_str::<Value>(&retry.body).unwrap()["stage"], "workspace");
             assert_eq!(herdr.calls().iter().filter(|c| c["kind"] == "tab_create").count(), 1);
         }
     }
 }
 
-async fn busy(addr: SocketAddr) {
-    let reply = tokio::time::timeout(Duration::from_secs(3), resume(addr)).await.expect("duplicates must not queue");
+async fn busy(addr: SocketAddr, kind: &str) {
+    let reply = tokio::time::timeout(Duration::from_secs(3), resume(addr, kind)).await.expect("duplicates must not queue");
     assert_eq!(reply.status, 409, "{}", reply.body);
     assert_eq!(serde_json::from_str::<Value>(&reply.body).unwrap()["code"], "resume-in-progress");
 }
@@ -96,75 +96,59 @@ fn assert_retained(herdr: &HerdrFixture) {
     let calls = herdr.calls();
     assert_eq!(calls.iter().filter(|c| c["kind"] == "tab_create").count(), 1);
     assert_eq!(calls.iter().filter(|c| c["kind"] == "agent_start").count(), 1);
-    assert!(calls.iter().all(|c| ["agent_list","workspace_list","tab_create","agent_start","agent_get","agent_focus"].contains(&c["kind"].as_str().unwrap())), "no close, terminate or input commands: {calls:?}");
+    assert!(calls.iter().all(|c| ["workspace_list","tab_create","agent_start","agent_get","pane_process_info"].contains(&c["kind"].as_str().unwrap())), "no lookup, focus, close, terminate or input commands: {calls:?}");
 }
-// S1 / B1 (P35/P36/P52): withhold only the native reference, not the live
-// process or focus. Reporting restored, failing to focus or starting another
-// process would all violate the contract. The same target later gets reliable
-// evidence, so a fresh user click can locate it without a replacement launch.
+// A live target without native evidence or admission is incomplete. No retry
+// is automatic. An explicit later request may start anew.
 #[tokio::test]
-async fn pi_and_omp_timeout_retain_target_release_eligibility_and_retry_by_lookup_not_replay() {
-    for kind in ["pi", "omp"] {
+async fn pi_and_omp_missing_evidence_retains_target_without_focus_or_replay() {
+    for (kind, report_native) in [("pi", false), ("pi", true), ("omp", false), ("omp", true)] {
         let root = TempDir::new("Resume uncertain startup");
         let herdr = HerdrFixture::new("resume-timeout");
         let config = setup(&root, &herdr, kind);
+        let reference = json!({"agent":kind,"source":format!("herdr:{kind}"),"kind":"id","value":"timeout-native"});
+        herdr.set_behavior(json!({"manual_launch_events":true,"native_session":report_native.then_some(&reference)}));
         let server = TestServer::start_app(herdr_bot::app_with_power_off(&config, Arc::new(NeverPowerOff))).await;
         let addr = server.addr();
-        let mut first = tokio::spawn(resume(addr));
-        tokio::select! {
-            _ = wait_call(&herdr, "agent_get", 1) => {},
-            reply = &mut first => { let reply = reply.unwrap(); panic!("before confirmation: {} {}", reply.status, reply.body); }
+        std::fs::write(herdr.path().join("launch_endpoint.txt"), addr.to_string()).unwrap();
+        let first = tokio::spawn(resume(addr, kind));
+        assert!(common::wait_until(Duration::from_secs(3), || !common::read_json_lines(&herdr.path().join("started.jsonl")).is_empty()).await);
+        if report_native {
+            for event in ["launch_identity", "launch_ready"] {
+                let report = common::report_launch(&server, &herdr, kind, root.path().to_str().unwrap(), "timeout-native", None, event).await;
+                assert_eq!(report.status, 200, "{event}: {}", report.body);
+            }
         }
-        busy(addr).await;
+        busy(addr, kind).await;
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(31)).await;
         let reply = first.await.unwrap();
-        assert_eq!(reply.status, 200, "{kind}: {}", reply.body);
+        tokio::time::resume();
+        assert_eq!(reply.status, 502, "{kind}: {}", reply.body);
         let body: Value = serde_json::from_str(&reply.body).unwrap();
         assert_eq!(body["outcome"], "unconfirmed", "{kind}: {body}");
         assert_eq!(body["code"], "restore-unconfirmed");
-        assert_eq!(body["stage"], "focused");
-        let message = body["message"].as_str().unwrap();
-        assert!(message.contains("已请求恢复并定位") && message.contains("原生身份未确认"));
-        assert!(!message.contains("已确认恢复同一"));
-        let mut target = common::read_json_lines(&herdr.path().join("started.jsonl"))[0].clone();
+        assert_eq!(body["stage"], "confirm");
+        assert!(body["message"].as_str().unwrap().contains("启动结果未确认"));
+        let target = &common::read_json_lines(&herdr.path().join("started.jsonl"))[0];
         for (public, external) in [("workspaceId","workspace_id"),("tabId","tab_id"),("paneId","pane_id")] {
             assert_eq!(body["target"][public], target[external]);
         }
         assert_eq!(body["agentName"], target["name"]);
-        assert_eq!(body["progress"], json!({"tabCreated":true,"startSubmitted":true,"conversationConfirmed":false,"focused":true}));
-        assert_eq!(body["actualCwd"], json!(root.path()));
-        assert_eq!(herdr.calls().iter().filter(|c| c["kind"] == "agent_focus").count(), 1);
-        assert_eq!(serde_json::from_slice::<Value>(&std::fs::read(herdr.path().join("focused.json")).unwrap()).unwrap(), target["pane_id"]);
+        assert_eq!(body["progress"], json!({"tabCreated":true,"startSubmitted":true,"conversationConfirmed":false,"focused":false}));
         assert_retained(&herdr);
-        let queries = herdr.calls().iter().filter(|c| c["kind"] == "agent_list").count();
-        assert_eq!(queries, 1, "busy operation did not query or queue");
-        target["agent_session"] = json!({"agent":kind,"source":format!("herdr:{kind}"),"kind":"id","value":"timeout-native"});
-        // P19/P20: query and focus failures still stop a new operation without
-        // replaying launch. Bad candidate identities are now skipped separately.
-        for (fault, stage, code) in [("query","lookup","herdr-command-failed"), ("focus","focus","herdr-command-failed")] {
-            let mut behavior = json!({"agents":[target.clone()]});
-            if fault == "query" { behavior["fail_agent_list"] = json!(true); }
-            else { behavior["fail_agent_focus"] = json!(true); }
-            herdr.set_behavior(behavior);
-            let reply = resume(addr).await;
-            assert_eq!(reply.status, 502, "{kind}/{fault}: {}", reply.body);
-            let failed: Value = serde_json::from_str(&reply.body).unwrap();
-            assert_eq!(failed["stage"], stage);
-            assert_eq!(failed["code"], code);
-            assert_retained(&herdr);
-        }
-        let release = root.path().join("release-retry");
-        herdr.set_behavior(json!({"agents":[target],"agent_list_gate":{"wait_for_file":release}}));
-        let retry = tokio::spawn(resume(addr));
-        wait_call(&herdr, "agent_list", 4).await;
-        busy(addr).await;
-        std::fs::write(&release, b"release").unwrap();
-        let reply = retry.await.unwrap();
+        assert!(!herdr.path().join("chat-registrations.jsonl").exists());
+
+        herdr.set_behavior(json!({"native_session":reference,"agents":[target]}));
+        let reply = resume(addr, kind).await;
         assert_eq!(reply.status, 200, "{}", reply.body);
-        let located: Value = serde_json::from_str(&reply.body).unwrap();
-        assert_eq!(located["outcome"], "located");
-        assert_eq!(located["target"], body["target"]);
-        assert_eq!(std::fs::read_to_string(herdr.path().join("focused.json")).unwrap(), target["pane_id"].to_string());
-        assert_eq!(herdr.calls().iter().filter(|c| c["kind"] == "agent_list").count(), 4);
-        assert_retained(&herdr);
+        let restored: Value = serde_json::from_str(&reply.body).unwrap();
+        assert_eq!(restored["outcome"], "restored");
+        assert_ne!(restored["target"], body["target"]);
+        assert_eq!(herdr.chat_registration("timeout-native").chat_id, "timeout-chat");
+        let calls = herdr.calls();
+        assert_eq!(calls.iter().filter(|c| c["kind"] == "agent_start").count(), 2);
+        assert_eq!(calls.iter().filter(|c| c["kind"] == "agent_focus").count(), 1);
+        assert!(!calls.iter().any(|c| matches!(c["kind"].as_str(), Some("agent_list" | "tab_close" | "agent_prompt" | "agent_input"))));
     }
 }

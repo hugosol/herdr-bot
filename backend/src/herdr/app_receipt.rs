@@ -8,25 +8,23 @@ use std::{
 use serde::Deserialize;
 use tokio::time::{Instant, sleep_until};
 
-use super::{HerdrError, unexpected};
+use super::{Bootstrap, HerdrError, unexpected};
 
 const BIND: &str = "App launch receipt";
 const RECEIPT_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_RECEIPT_BYTES: usize = 4096;
-const UNREPORTED: &str = "-";
 
-// App supplies its normal shell and PTY. Keep bootstrap data out of the script,
-// and publish before native startup so neither toolkit nor ready is required.
+// App supplies its normal shell and PTY. Report the spawn itself, not just
+// bootstrap execution or later native readiness. Keep binding evidence even
+// if Bun could not confirm a spawn.
 const BOOTSTRAP: &str = concat!(
     "const [path, nonce, launchId, targetId, agent, ...args] = process.argv.slice(1); ",
     "const { HC_TERMINAL_ID: terminal, HC_TERMINAL_SOCKET: socket } = process.env; ",
     "if (!terminal || !socket) throw new Error('App launch has no core terminal origin'); ",
     "const { writeFileSync } = await import('node:fs'); ",
-    "writeFileSync(path, JSON.stringify({nonce, terminal, socket, pid: process.pid}), {flag: 'r+'}); ",
-    "const env = {...process.env}; ",
-    "if (launchId === '-') { delete env.HERDR_BOT_LAUNCH_ID; delete env.HERDR_BOT_LAUNCH_TARGET_ID; } ",
-    "else { env.HERDR_BOT_LAUNCH_ID = launchId; env.HERDR_BOT_LAUNCH_TARGET_ID = targetId; } ",
-    "const child = Bun.spawn([agent, ...args], {env, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit'}); ",
+    "const env = {...process.env, HERDR_BOT_LAUNCH_ID: launchId, HERDR_BOT_LAUNCH_TARGET_ID: targetId, HERDR_BOT_CONNECT_BOT_ENTRYPOINT: args.pop()}; ",
+    "let child; try { child = Bun.spawn([agent, ...args], {env, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit'}); } ",
+    "finally { writeFileSync(path, JSON.stringify({nonce, terminal, socket, pid: process.pid, agentStarted: child !== undefined}), {flag: 'r+'}); } ",
     "process.exit(await child.exited);",
 );
 
@@ -37,6 +35,8 @@ pub(super) struct Evidence {
     pub(super) terminal: String,
     pub(super) socket: String,
     pub(super) pid: u32,
+    #[serde(rename = "agentStarted")]
+    pub(super) agent_started: bool,
 }
 
 pub(super) struct Receipt {
@@ -65,13 +65,13 @@ impl Receipt {
     }
 
     pub(super) fn argv<'a>(
-        &'a self, agent: &'a str, args: &'a [String], correlation: Option<(&'a str, &'a str)>,
+        &'a self, agent: &'a str, args: &'a [String], bootstrap: Bootstrap<'a>,
     ) -> Result<Vec<&'a str>, HerdrError> {
         let path = self.path.to_str().ok_or_else(|| HerdrError::NotStarted(format!("{BIND}：临时路径不是 UTF-8")))?;
-        let (launch_id, target_id) = correlation.unwrap_or((UNREPORTED, UNREPORTED));
-        let mut argv = Vec::with_capacity(9 + args.len());
-        argv.extend(["bun", "-e", BOOTSTRAP, "--", path, &self.nonce, launch_id, target_id, agent]);
+        let mut argv = Vec::with_capacity(10 + args.len());
+        argv.extend(["bun", "-e", BOOTSTRAP, "--", path, &self.nonce, bootstrap.launch_id, bootstrap.target_id, agent]);
         argv.extend(args.iter().map(String::as_str));
+        argv.push(bootstrap.connect_bot_entrypoint);
         Ok(argv)
     }
 
@@ -110,7 +110,7 @@ impl Drop for Receipt {
     }
 }
 
-fn nonce() -> io::Result<String> {
+pub(crate) fn nonce() -> io::Result<String> {
     let mut bytes = [0u8; 16];
     random_bytes(&mut bytes)?;
     const HEX: &[u8; 16] = b"0123456789abcdef";

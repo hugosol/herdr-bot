@@ -7,14 +7,16 @@ import { runOperation, type FailureKind, type OperationName, type OperationResul
 import { TasksPanel } from '../tasks/TasksPanel'
 import { SuitesPanel } from '../suites/SuitesPanel'
 import { ZonesPanel } from '../zones/ZonesPanel'
-import { ChatPanel } from '../chats/ChatPanel'
+import { ChatPanel, selectedHistoryChatId } from '../chats/ChatPanel'
 import { ChiefEntry } from '../chats/ChiefEntry'
 import { SchedulerPanel } from '../scheduler/SchedulerPanel'
+import { TriggerPanel } from '../triggers/TriggerPanel'
 import { RunDetails, selectedRunId } from '../workflow/RunDetails'
 import { EMPTY_SESSION_FEED, type SessionFeed } from '../sessions/sessionFeed'
 import { ShutdownControl } from '../server/shutdown/ShutdownControl'
 import { useSessionFeedSnapshot } from '../sessions/useSessionFeed'
 import type { ZoneWatchFeed } from '../zones/zoneWatch'
+import { selectedReaderLocation } from '../zones/reader/readerLocation'
 
 type PanelState =
   | { kind: 'idle' }
@@ -37,14 +39,14 @@ type FeedbackKind = 'idle' | 'completed' | 'failed' | 'busy' | 'unreachable'
 
 const TAB_GROUPS = {
   work: ['sessions', 'files', 'workflow'],
-  config: ['tasks', 'suite', 'bot', 'scheduler'],
+  config: ['tasks', 'suite', 'bot', 'scheduler', 'trigger'],
 } as const
 const TAB_ORDER = [...TAB_GROUPS.work, ...TAB_GROUPS.config]
 type TabKey = (typeof TAB_ORDER)[number]
 type NavigationGroup = keyof typeof TAB_GROUPS
 const TAB_LABELS: Record<TabKey, string> = {
   sessions: 'chat', files: 'zone', workflow: 'workflow',
-  tasks: 'task', suite: 'suite', bot: 'bot', scheduler: 'scheduler',
+  tasks: 'task', suite: 'suite', bot: 'bot', scheduler: 'scheduler', trigger: 'trigger',
 }
 const TAB_ICONS: Record<TabKey, string> = {
   sessions: 'M4 4h16v12H9l-5 4V4Z',
@@ -54,6 +56,7 @@ const TAB_ICONS: Record<TabKey, string> = {
   suite: 'M3 5h7l2 2h9v14H3V5ZM7 11h10M7 15h10',
   bot: ENTITY_ICON_PATHS.bot,
   scheduler: ENTITY_ICON_PATHS.map,
+  trigger: 'M13 3 5 14h6l-1 7 9-11h-6l1-7Z',
 }
 
 type Feedback = {
@@ -83,10 +86,13 @@ export default function App({
     return navigation?.type === 'reload' ? null : selectedRunId()
   })
   const [runId, setRunId] = useState(initialRunId)
-  const [tab, setTab] = useState<TabKey>(initialRunId ? 'workflow' : 'sessions')
+  const [historyChatId, setHistoryChatId] = useState(selectedHistoryChatId)
+  const [initialReader] = useState(selectedReaderLocation)
+  const initialTab: TabKey = initialReader ? 'files' : initialRunId ? 'workflow' : 'sessions'
+  const [tab, setTab] = useState<TabKey>(initialTab)
   const [layout, setLayout] = useState<'compact' | 'expanded'>(() => new URL(window.location.href).searchParams.get('layout') === 'expanded' ? 'expanded' : 'compact')
   const [group, setGroup] = useState<NavigationGroup>('work')
-  const lastTabs = useRef<Record<NavigationGroup, TabKey>>({ work: initialRunId ? 'workflow' : 'sessions', config: 'tasks' })
+  const lastTabs = useRef<Record<NavigationGroup, TabKey>>({ work: initialTab, config: 'tasks' })
   const [navigationFade, setNavigationFade] = useState(false)
   const [serverOpen, setServerOpen] = useState(false)
   const [taskEditRequest, setTaskEditRequest] = useState<{ id: string } | null>(null)
@@ -138,7 +144,9 @@ export default function App({
       if (window.location.hash === acceptedHash.current) return
       const id = selectedRunId()
       const workflowRoute = id !== null || window.location.hash === '#workflow'
-      if (workflowRoute && !selectTab('workflow')) {
+      const chatId = selectedHistoryChatId()
+      const routeTab = workflowRoute ? 'workflow' : chatId !== null ? 'sessions' : null
+      if (routeTab !== null && !selectTab(routeTab)) {
         const url = new URL(window.location.href)
         url.hash = acceptedHash.current
         window.history.replaceState(window.history.state, '', url)
@@ -146,7 +154,8 @@ export default function App({
       }
       acceptedHash.current = window.location.hash
       setRunId(id)
-      if (workflowRoute) setServerOpen(false)
+      setHistoryChatId(chatId)
+      if (routeTab !== null) setServerOpen(false)
     }
     window.addEventListener('hashchange', navigate)
     return () => window.removeEventListener('hashchange', navigate)
@@ -286,7 +295,7 @@ export default function App({
         hidden={serverOpen || tab !== 'sessions'}
       >
         <h1 className="nier-page-title"><NierTitleText>Chat</NierTitleText></h1>
-        <ChatPanel feed={sessionFeed} />
+        <ChatPanel feed={sessionFeed} historyChatId={historyChatId ?? undefined} onCloseHistoryLink={() => { window.location.hash = '' }} />
       </div>
 
       <div
@@ -331,6 +340,10 @@ export default function App({
           onViewChange={(view) => { selectTab(view === 'bot' ? 'bot' : 'scheduler', false) }} navigationGuard={schedulerNavigationGuard}
           onTask={(id) => { if (selectTab('tasks')) setTaskEditRequest(id ? { id } : null) }}
           onZones={() => { selectTab('files') }} />
+      </div>
+
+      <div id="panel-trigger" role="tabpanel" aria-labelledby="tab-trigger" className="tabpanel" hidden={serverOpen || tab !== 'trigger'}>
+        <TriggerPanel active={tab === 'trigger'} />
       </div>
 
       <div id="panel-workflow" role="tabpanel" aria-labelledby="tab-workflow" className="tabpanel" hidden={serverOpen || tab !== 'workflow'}>

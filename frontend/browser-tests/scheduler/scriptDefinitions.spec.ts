@@ -51,7 +51,7 @@ test.afterEach(async ({ browser }, info) => {
     }
   }
 })
-const guides = { name: '独占脚本能力', when: '', description: '', input_rule: '', output_rule: '' }
+const guides = { name: '独占脚本能力', visible: true, when: '', description: '', input_rule: '', output_rule: '' }
 
 async function evidence(page: Page, info: TestInfo, name: string, readback: unknown) {
   const http = info.outputPath(`${name}-http.json`), screenshot = info.outputPath(`${name}-page.png`)
@@ -81,7 +81,7 @@ for (const capability of ['create-blank-bot.ts', 'save-bot-guides.ts', 'custom/d
 test(`P30 ${capability} is maintained and reloaded without copying Task or Map configuration`, async ({ page }, info) => {
   server = await startServer({ separateCwd: true, herdr: {} })
   fs.cpSync(path.resolve('../meta-data/scripts'), path.join(server.cwd, 'meta-data/scripts'), { recursive: true })
-  const taskResponse = await page.request.post(`${server.baseURL}/api/tasks`, { data: { name: '页面普通 Task', taskType: 'normal', agent: 'omp', chatName: '{chat.id}', model: 'default', thinking: 'default', skill: null, prompt: '' } })
+  const taskResponse = await page.request.post(`${server.baseURL}/api/tasks`, { data: { name: '页面普通 Task', taskType: 'normal', agent: 'omp', chatName: '{chat.no}', model: 'default', thinking: 'default', skill: null, prompt: '' } })
   expect(taskResponse.status()).toBe(200)
   const tasksBefore = await taskResponse.json()
   const task = tasksBefore.tasks.find((item: { name: string }) => item.name === '页面普通 Task')
@@ -214,7 +214,7 @@ test(`P30 ${capability} preflight accepts available materials and explicitly rej
   const root = path.dirname(server.configPath), zonePath = path.join(root, 'script-preflight-zone')
   fs.mkdirSync(zonePath)
   expect((await page.request.post(`${server.baseURL}/api/zones`, { data: { id: 'test/script', path: zonePath } })).status()).toBe(200)
-  const taskResponse = await page.request.post(`${server.baseURL}/api/tasks`, { data: { name: '真实 Run 管理者', taskType: 'manager', agent: 'omp', chatName: '{chat.id}', model: 'default', thinking: 'default', skill: null, prompt: '' } })
+  const taskResponse = await page.request.post(`${server.baseURL}/api/tasks`, { data: { name: '真实 Run 管理者', taskType: 'manager', agent: 'omp', chatName: '{chat.no}', model: 'default', thinking: 'default', skill: null, prompt: '' } })
   expect(taskResponse.status()).toBe(200)
   const tasks = await taskResponse.json()
   expect(tasks.tasks).toHaveLength(1)
@@ -248,7 +248,7 @@ test(`P30 ${capability} preflight accepts available materials and explicitly rej
   await page.goto(`${server.baseURL}?layout=expanded`)
   await page.getByTestId('tab-scheduler').click()
   await page.getByRole('button', { name: '脚本真实预检', exact: true }).click()
-  await page.getByRole('button', { name: '+ 发起 Run', exact: true }).click()
+  await page.getByRole('button', { name: '开始', exact: true }).click()
   const form = page.getByRole('form', { name: '发起 Run', exact: true })
   await form.getByRole('combobox', { name: '管理者 Task', exact: true }).selectOption(manager)
   await form.getByRole('combobox', { name: '管理者 zone', exact: true }).selectOption('test/script')

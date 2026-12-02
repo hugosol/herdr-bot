@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import type { RunDetail } from '../../src/controllers/workflowController'
+import type { ExecutionRunDetail } from '../../src/controllers/workflowController'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { RunDetails, selectedRunId } from '../../src/workflow/RunDetails'
 
@@ -11,14 +11,14 @@ afterEach(() => {
   window.history.replaceState(null, '', '/')
 })
 
-function savedDetail(id: string, name?: string): RunDetail {
-  return { id, managed: false, readError: null, startupError: null, reports: [], pendingReports: {}, run: {
+function savedDetail(id: string, name?: string): ExecutionRunDetail {
+  return { id, kind: 'execution', managed: false, readError: null, startupError: null, reports: [], pendingReports: {}, run: {
     id, name, map: 'alpha.json', createdAt: 2000, managerTaskId: 'manager', zone: 'zone', workspaceName: 'workspace', mapInput: { runInput: 'request', files: [] }, mapOutput: { files: [] }, status: 'completed', manager: null, nodes: {},
   } }
 }
 
 function renameRequests(patch: (id: string, name: string) => Promise<Response>) {
-  const records: Record<string, RunDetail> = { first: savedDetail('first'), second: savedDetail('second', 'Second name') }
+  const records: Record<string, ExecutionRunDetail> = { first: savedDetail('first'), second: savedDetail('second', 'Second name') }
   const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
     if (init?.method === 'PATCH') {
@@ -53,6 +53,47 @@ describe('Run input preparation', () => {
     const preparation = await screen.findByRole('region', { name: '输入准备状态' })
     expect(preparation).toHaveTextContent(inputsReady === true ? '管理者已确认输入就绪' : inputsReady === false ? '输入尚未确认就绪' : '此历史记录未保存输入准备状态')
   })
+})
+
+it('keeps saved-option editing available while the Run Map is malformed and refreshes the replacement', async () => {
+  const base = '/api/workflow/runs/prepared-example'
+  let launchOptions = { managerTaskId: '', zone: '', userInput: 'Saved original', fileInputs: [] }
+  let map: object | null = null
+  const preparation = () => ({ id: 'prepared-example', kind: 'prepared', managed: false, preparation: {
+    id: 'prepared-example', mode: 'manual', map: 'source.json', createdAt: 2000, mapPath: 'C:/owned/prepared-example/map.json', launchOptions,
+  } })
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input)
+    if (url === '/api/workflow/runs') return Response.json({ pollIntervalSeconds: 86400, runs: [preparation()] })
+    if (url === base) return Response.json(preparation())
+    if (url === `${base}/map`) return map ? Response.json(map) : Response.json({ message: 'Invalid candidate JSON' }, { status: 500 })
+    if (url === `${base}/launch-options` && init?.method === 'PUT') {
+      launchOptions = JSON.parse(String(init.body))
+      return Response.json(preparation())
+    }
+    if (url === `${base}/validate` && init?.method === 'POST') return Response.json({ workspaceName: 'owned' })
+    if (url === '/api/tasks') return Response.json({ tasks: [], options: {} })
+    if (url === '/api/zones') return Response.json({ zones: [] })
+    throw new Error(`Unexpected request: ${url}`)
+  }))
+  render(<RunDetails id="prepared-example" active />)
+  expect(await screen.findByText(/Invalid candidate JSON/)).toBeVisible()
+  expect(screen.getByText('C:/owned/prepared-example/map.json')).toBeVisible()
+  expect(screen.queryByText(/历史现场 \/ 未接管：/)).not.toBeInTheDocument()
+  const input = screen.getByRole('textbox', { name: '本次要求' })
+  expect(input).toHaveValue('Saved original')
+  fireEvent.change(input, { target: { value: '  Unsaved requirement  ' } })
+  expect(screen.getByRole('button', { name: '校验' })).toBeDisabled()
+  map = { title: 'Replacement Map', description: 'New definition', nodes: {} }
+  fireEvent.click(screen.getByRole('button', { name: '刷新 Run' }))
+  expect(await screen.findByRole('heading', { name: 'Replacement Map' })).toBeVisible()
+  expect(screen.queryByText(/Invalid candidate JSON/)).not.toBeInTheDocument()
+  expect(input).toHaveValue('  Unsaved requirement  ')
+  fireEvent.click(screen.getByRole('button', { name: '保存发起配置' }))
+  await waitFor(() => expect(screen.getByRole('button', { name: '校验' })).toBeEnabled())
+  expect(launchOptions.userInput).toBe('  Unsaved requirement  ')
+  fireEvent.click(screen.getByRole('button', { name: '校验' }))
+  expect(await screen.findByText(/校验通过/)).toHaveTextContent('owned')
 })
 
 describe('Run rename', () => {
@@ -113,12 +154,12 @@ describe('Run detail navigation', () => {
       if (url === '/api/workflow/runs') return new Response(JSON.stringify({
         pollIntervalSeconds: 86400,
         runs: [
-          { id: 'alpha-run', managed: true, readError: null, run: { map: 'alpha.json', status: 'running', createdAt: 2000, nodes: {} } },
-          { id: 'beta-run', managed: false, readError: 'broken saved record', run: null },
+          { id: 'alpha-run', kind: 'execution', managed: true, readError: null, run: { map: 'alpha.json', status: 'running', createdAt: 2000, nodes: {} } },
+          { id: 'beta-run', kind: 'execution', managed: false, readError: 'broken saved record', run: null },
         ],
       }))
       if (url === '/api/workflow/runs/beta-run') return new Response(JSON.stringify({
-        id: 'beta-run', managed: false, run: null, readError: 'broken saved record', startupError: null, reports: [], pendingReports: {},
+        id: 'beta-run', kind: 'execution', managed: false, run: null, readError: 'broken saved record', startupError: null, reports: [], pendingReports: {},
       }))
       throw new Error(`Unexpected request: ${url}`)
     }))

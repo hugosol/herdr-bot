@@ -39,6 +39,19 @@
 .workflow-refresh-info { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; font-size:12px; border-block:1px solid var(--workflow-border); padding:10px 0; color:var(--nier-description); margin-bottom:24px; }
 .workflow-refresh-info p { margin:0; }
 .workflow-refresh-info button,.workflow-run-title button,.workflow-run-rename button { background:transparent; border:1px solid var(--workflow-border); border-radius: 2px; padding:5px 11px; }
+.workflow-prepared { display:grid; gap:20px; }
+.workflow-prepared > section,.workflow-prepared-form { min-width:0; border:1px solid var(--workflow-border); padding:clamp(12px, 3vw, 22px); background:var(--workflow-surface); }
+.workflow-prepared-form { display:grid; gap:14px; }
+.workflow-prepared-form h3,.workflow-prepared-form p { margin:0; }
+.workflow-prepared-form fieldset { min-width:0; margin:0; border:1px solid var(--workflow-border); }
+.workflow-prepared-form fieldset label { margin-bottom:8px; }
+.workflow-prepared-form textarea { min-height:90px; resize:vertical; padding:8px 12px; border:1px solid var(--nier-border); background:var(--nier-ground); color:var(--nier-ink); font:inherit; }
+.workflow-prepared-form .workflow-prepared-checkbox { flex-direction:row; align-items:center; }
+.workflow-prepared-form .workflow-prepared-checkbox input { width:auto; min-height:auto; }
+.workflow-prepared-file { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%, 13rem),1fr)); gap:6px 12px; align-items:end; padding-bottom:12px; }
+.workflow-prepared-actions { display:flex; flex-wrap:wrap; gap:8px; }
+.workflow-prepared button:not(.scheduler-node) { background:transparent; border:1px solid var(--workflow-border); padding:6px 12px; }
+.workflow-prepared button:disabled { opacity:.55; cursor:default; }
 .workflow-alert { border:1px solid var(--nier-warning); background:var(--nier-warning-bg); padding:12px; color:var(--nier-warning); font-size:12px; overflow-wrap:anywhere; }
 .workflow-status { display:inline-flex; gap:7px; align-items:center; font-size:12px; white-space:nowrap; font-weight:500; color:var(--nier-ink); }
 .workflow-status > span[aria-hidden] { display:inline-block; min-width:12px; text-align:center; }

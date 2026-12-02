@@ -29,7 +29,7 @@ function countingDown(seconds: number, receivedAt: number): ShutdownView {
     arrangementId: 'shutdown-1',
     deadline: SERVER_TIME + seconds * 1000,
     serverTime: SERVER_TIME,
-    monitoredSessionIds: [],
+    monitoredChatIds: [],
     receivedAt,
   }
 }
@@ -84,6 +84,7 @@ describe('跨流程回归：文件功能不改变既有行为', () => {
   it('全局关机提醒在三个顶层 tab 都可见，切 tab 不取消安排', async () => {
     const sessions: SessionView[] = [
       {
+        chatId: 'chat-one-id',
         sessionId: 'session-one-id',
         sessionName: 'session-one',
         cwd: 'C:\\work',
@@ -133,7 +134,7 @@ describe('跨流程回归：文件功能不改变既有行为', () => {
     const { feed } = sessionFeed([], {
       phase: 'none',
       serverTime: SERVER_TIME,
-      monitoredSessionIds: [],
+      monitoredChatIds: [],
       receivedAt: Date.now(),
     })
     const calls = mockFetch((url, method) => {

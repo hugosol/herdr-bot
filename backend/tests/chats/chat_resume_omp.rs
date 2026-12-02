@@ -16,8 +16,11 @@ fn setup(root: &TempDir, herdr: &HerdrFixture, file: Option<&Path>) -> herdr_bot
     config.tasks.metadata_file = root.path().join("options.toml");
     let integration = root.path().join("required-omp-integration.ts");
     std::fs::write(&integration,"throw new Error('validation must not execute extensions')").unwrap();
-    std::fs::write(&config.tasks.metadata_file,format!("skills = []\n[[agents]]\nid = 'omp'\nlabel = 'OMP'\n[[models]]\nid = 'default'\nlabel = 'Default'\n[[models]]\nid = 'task-model'\nlabel = 'Task Model'\nprovider_model = 'task-provider/task-model'\nthinking = {{ omp = ['high'] }}\n[[extensions]]\nid = 'omp-state'\nlabel = 'Required integration'\nagent = 'omp'\nkind = 'fixed'\nentrypoint = '{}'\n",integration.display())).unwrap();
-    std::fs::write(&config.sessions.history_file, json!([{"sessionId":"omp-old-3b9f-exact","sessionName":"Old OMP","agentType":"omp","cwd":root.path(),"sessionFile":file,"firstRecordedAt":1}]).to_string()).unwrap();
+    std::fs::write(&config.tasks.metadata_file,format!("skills = []\n[[agents]]\nid = 'omp'\nlabel = 'OMP'\n[[models]]\nid = 'default'\nlabel = 'Default'\n[[models]]\nid = 'task-model'\nlabel = 'Task Model'\nprovider_model = 'task-provider/task-model'\nthinking = {{ omp = ['high'] }}\n[[extensions]]\nid = 'omp-connect-bot'\nlabel = 'Required connection'\nagent = 'omp'\nkind = 'fixed'\nentrypoint = '{}'\n",integration.display())).unwrap();
+    std::fs::write(&config.sessions.history_file, json!([{
+        "chatId":"omp-history-chat","sessionName":"Old OMP","agentType":"omp","cwd":root.path(),"firstRecordedAt":1,
+        "records":[{"sessionId":"omp-old-3b9f-exact","agentType":"omp","cwd":root.path(),"sessionFile":file,"firstRecordedAt":1}]
+    }]).to_string()).unwrap();
     config
 }
 async fn resume(config: &herdr_bot::Config) -> common::HttpResponse {
@@ -25,9 +28,11 @@ async fn resume(config: &herdr_bot::Config) -> common::HttpResponse {
 }
 async fn resume_session(config: &herdr_bot::Config, session_id: &str) -> common::HttpResponse {
     let server = TestServer::start_app(herdr_bot::app_with_power_off(config, Arc::new(NeverPowerOff))).await;
+    std::fs::write(config.herdr.executable.with_file_name("launch_endpoint.txt"), server.addr().to_string()).unwrap();
     let task = post_json_over_tcp(server.addr(), "/api/tasks", &json!({"name":"Distinct Task", "chatName":"Task Chat", "agent":"omp", "model":"task-model", "thinking":"high", "prompt":"TASK INITIAL MUST NEVER BE SUBMITTED"}).to_string()).await;
     assert_eq!(task.status,200,"{}",task.body);
-    post_json_over_tcp(server.addr(), "/api/chats/resume", &json!({"sessionId":session_id}).to_string()).await
+    let selection = common::chat_selection("omp-history-chat", session_id, "omp");
+    post_json_over_tcp(server.addr(), "/api/chats/resume", &selection.to_string()).await
 }
 fn native_file(root: &TempDir) -> std::path::PathBuf {
     let file = root.path().join("old OMP conversation.jsonl");
@@ -44,8 +49,7 @@ async fn omp_file_resumes_in_historical_cwd_without_task_overrides_or_input_then
     let herdr = HerdrFixture::new("omp-resume-file");
     let native = native_file(&root);
     let config = setup(&root,&herdr,Some(&native));
-    // No usable live match remains after skipping this stale candidate. Resume
-    // must still load the selected history, not stop or start a blank Chat.
+    // A stale unmanaged process does not participate in Resume.
     herdr.set_behavior(json!({
         "agents":[{"agent":"omp","workspace_id":"stale","tab_id":"stale:t1","pane_id":"stale:p1",
             "agent_session":{"agent":"omp","source":"herdr:omp","kind":"path","value":root.path().join("missing.jsonl")}}],
@@ -58,9 +62,12 @@ async fn omp_file_resumes_in_historical_cwd_without_task_overrides_or_input_then
     assert!(body["message"].as_str().unwrap().contains("已确认恢复同一 OMP 原生对话"));
     assert!(body["message"].as_str().unwrap().contains("不表示 Windows 窗口已置前"));
     let calls = herdr.calls();
-    assert_eq!(calls.iter().map(|c| c["kind"].as_str().unwrap()).collect::<Vec<_>>(),vec!["agent_list","workspace_list","tab_create","agent_start","agent_get","agent_focus"]);
+    assert_eq!(calls.iter().filter(|c| matches!(c["kind"].as_str(), Some("workspace_list" | "tab_create" | "agent_start" | "agent_focus")))
+        .map(|c| c["kind"].as_str().unwrap()).collect::<Vec<_>>(), ["workspace_list", "tab_create", "agent_start", "agent_focus"]);
+    assert!(calls.iter().all(|c| matches!(c["kind"].as_str(), Some("workspace_list" | "tab_create" | "agent_start" | "agent_get" | "pane_process_info" | "agent_focus"))));
+    assert_eq!(herdr.chat_registration("omp-old-3b9f-exact").chat_id, "omp-history-chat");
     let start = calls.iter().find(|c| c["kind"] == "agent_start").unwrap();
-    assert_eq!(start["args"],json!(["--resume",native]));
+    assert_eq!(start["args"],json!(["--extension", root.path().join("required-omp-integration.ts"), "--resume", native]));
     assert_eq!(start["agent_kind"],"omp");
     assert_eq!(body["target"]["paneId"],start["pane"]);
     assert_eq!(herdr.tabs()[0]["cwd"],json!(root.path()));
@@ -83,7 +90,7 @@ async fn omp_wrong_native_source_fails_without_creating_a_target() {
     assert_eq!(body["stage"],"session");
     assert_eq!(body["code"],"native-session-mismatch");
     assert!(body["message"].as_str().unwrap().contains("OMP 恢复"));
-    assert_eq!(herdr.calls().iter().map(|c| c["kind"].as_str().unwrap()).collect::<Vec<_>>(),["agent_list"]);
+    assert!(herdr.calls().is_empty());
     assert!(herdr.tabs().is_empty());
 }
 
@@ -118,7 +125,7 @@ async fn selected_history_errors_cannot_be_hidden_by_a_live_native_id_match() {
             assert_eq!(result["outcome"], "failed");
             assert_eq!(result["stage"], "session");
             if fault == "conflicting-header" { assert_eq!(result["code"], "native-session-mismatch"); }
-            assert!(herdr.calls().iter().all(|call| call["kind"] == "agent_list"));
+            assert!(herdr.calls().is_empty());
         }
         assert_eq!(std::fs::read(&config.sessions.history_file).unwrap(), before);
     }
@@ -148,7 +155,8 @@ async fn omp_requires_same_native_identity_actual_cwd_and_confirmed_focus() {
         assert_eq!(body["outcome"],"failed");
         assert_eq!(body["stage"],stage);
         let calls = herdr.calls();
-        assert_eq!(calls.last().unwrap()["kind"],last);
+        assert!(calls.iter().any(|c| c["kind"] == last));
+        if stage != "focus" { assert!(!calls.iter().any(|c| c["kind"] == "agent_focus")); }
         assert_eq!(calls.iter().filter(|c| c["kind"] == "tab_create").count(),1);
         assert!(calls.iter().filter(|c| c["kind"] == "agent_start").count() <= 1);
         assert!(!calls.iter().any(|c| c["kind"] == "agent_prompt"));
@@ -161,28 +169,30 @@ async fn omp_requires_same_native_identity_actual_cwd_and_confirmed_focus() {
     herdr.set_behavior(json!({"native_session":{"agent":"omp","source":"herdr:omp","kind":"path","value":native},"foreground_cwd":herdr.path()}));
     let reply = resume(&config).await;
     assert_eq!(reply.status,502,"{}",reply.body);
-    assert_eq!(serde_json::from_str::<Value>(&reply.body).unwrap()["code"],"native-session-mismatch");
+    assert_eq!(serde_json::from_str::<Value>(&reply.body).unwrap()["stage"], "confirm");
     assert!(!herdr.calls().iter().any(|c| c["kind"] == "agent_focus"));
 }
 
-// The ticket requires reuse of lookup-first, not a second OMP-only launcher.
-// A matching target and every lookup/focus failure must prohibit new creation.
+// Once the old registration is gone, failures in the removed agent inventory
+// path cannot prevent a new managed launch or cause focus of the old process.
 #[tokio::test]
-async fn omp_existing_target_or_lookup_failure_never_starts_another_process() {
+async fn omp_unmanaged_match_and_agent_inventory_faults_do_not_block_resume() {
     for fault in ["none", "fail_agent_list", "invalid_agent_list", "fail_agent_focus"] {
-        let root = TempDir::new("OMP lookup first");
-        let herdr = HerdrFixture::new("omp-lookup-first");
+        let root = TempDir::new("OMP unmanaged match");
+        let herdr = HerdrFixture::new("omp-unmanaged-match");
         let config = setup(&root,&herdr,None);
-        let mut behavior = json!({"agents":[{"agent":"omp","name":"old-live","workspace_id":"w-existing","tab_id":"t-existing","pane_id":"p-existing","agent_status":"working","agent_session":{"agent":"omp","source":"herdr:omp","kind":"id","value":"omp-old-3b9f-exact"}}]});
+        let reference = json!({"agent":"omp","source":"herdr:omp","kind":"id","value":"omp-old-3b9f-exact"});
+        let mut behavior = json!({"native_session":reference,"agents":[{"agent":"omp","name":"old-live","workspace_id":"w-existing","tab_id":"t-existing","pane_id":"p-existing","agent_status":"working","agent_session":reference}]});
         if fault != "none" { behavior[fault] = json!(true); }
         herdr.set_behavior(behavior);
         let reply = resume(&config).await;
         let body: Value = serde_json::from_str(&reply.body).unwrap();
-        assert_eq!(reply.status,if fault == "none" { 200 } else { 502 },"{}",reply.body);
-        assert_eq!(body["outcome"],if fault == "none" { "located" } else { "failed" });
-        if fault == "none" { assert_eq!(body["target"]["paneId"],"p-existing"); }
-        assert!(herdr.calls().iter().all(|c| matches!(c["kind"].as_str().unwrap(),"agent_list" | "agent_get" | "agent_focus")));
-        assert!(herdr.tabs().is_empty());
+        assert_eq!(reply.status, if fault == "fail_agent_focus" { 502 } else { 200 }, "{fault}: {body}");
+        assert_eq!(body["outcome"], if fault == "fail_agent_focus" { "failed" } else { "restored" });
+        assert_ne!(body["target"]["paneId"], "p-existing");
+        assert_eq!(herdr.chat_registration("omp-old-3b9f-exact").chat_id, "omp-history-chat");
+        assert_eq!(herdr.tabs().len(), 1);
+        assert!(!herdr.calls().iter().any(|c| c["kind"] == "agent_list" || c["kind"] == "agent_focus" && c["argv"][2] == "p-existing"));
     }
 }
 
@@ -201,7 +211,7 @@ async fn omp_id_only_and_unavailable_file_resume_only_the_selected_native_id() {
         assert_eq!(serde_json::from_str::<Value>(&reply.body).unwrap()["outcome"],"restored");
         let calls = herdr.calls();
         let start = calls.iter().find(|c| c["kind"] == "agent_start").unwrap();
-        assert_eq!(start["args"],json!(["--resume","omp-old-3b9f-exact"]));
+        assert_eq!(start["args"],json!(["--extension", root.path().join("required-omp-integration.ts"), "--resume", "omp-old-3b9f-exact"]));
         assert!(!calls.iter().any(|c| c["kind"] == "agent_prompt"));
     }
 }
@@ -211,12 +221,12 @@ const STARTUP_FILENAME: &str = "2026-10-29T02-02-16-097Z_01a18564-c4a1-700b-81b2
 
 fn startup_history(root: &TempDir, herdr: &HerdrFixture, file: &Path, with_provenance: bool) -> herdr_bot::Config {
     let config = setup(root, herdr, Some(file));
-    let mut entry = json!({
-        "sessionId":STARTUP_UUID,"sessionName":"New OMP before first write",
-        "agentType":"omp","cwd":root.path(),"sessionFile":file,"firstRecordedAt":1
-    });
-    if with_provenance { entry["startupIdentityPath"] = json!(file); }
-    std::fs::write(&config.sessions.history_file, json!([entry]).to_string()).unwrap();
+    let mut record = json!({"sessionId":STARTUP_UUID,"agentType":"omp","cwd":root.path(),"sessionFile":file,"firstRecordedAt":1});
+    if with_provenance { record["startupIdentityPath"] = json!(file); }
+    std::fs::write(&config.sessions.history_file, json!([{
+        "chatId":"omp-history-chat","sessionName":"New OMP before first write","agentType":"omp","cwd":root.path(),
+        "firstRecordedAt":1,"records":[record]
+    }]).to_string()).unwrap();
     config
 }
 
@@ -228,10 +238,10 @@ fn startup_candidate(file: &Path) -> Value {
     })
 }
 
-// The saved startup path is permission to locate this exact still-running
-// process before its first native write, not permission to launch another one.
+// A saved startup path does not grant an unmanaged process the Chat. With no
+// persisted file, a new admitted launch can still restore by the exact ID.
 #[tokio::test]
-async fn omp_saved_startup_path_locates_missing_native_file_without_start_or_input() {
+async fn omp_saved_startup_path_does_not_redirect_the_exact_id_restore() {
     let root = TempDir::new("OMP saved startup lookup");
     let herdr = HerdrFixture::new("omp-startup-located");
     let file = root.path().join(STARTUP_FILENAME);
@@ -239,41 +249,46 @@ async fn omp_saved_startup_path_locates_missing_native_file_without_start_or_inp
     assert!(!file.exists());
     let config = startup_history(&root, &herdr, &file, true);
     let before = std::fs::read(&config.sessions.history_file).unwrap();
-    herdr.set_behavior(json!({"agents":[startup_candidate(&file)]}));
+    herdr.set_behavior(json!({"agents":[startup_candidate(&file)],
+        "native_session":{"agent":"omp","source":"herdr:omp","kind":"id","value":STARTUP_UUID}}));
 
     let reply = resume_session(&config, STARTUP_UUID).await;
     assert_eq!(reply.status, 200, "{}", reply.body);
     let body: Value = serde_json::from_str(&reply.body).unwrap();
-    assert_eq!(body["outcome"], "located");
-    assert_eq!(body["target"]["paneId"], "p-startup");
-    assert_eq!(body["matchCount"], 1);
+    assert_eq!(body["outcome"], "restored");
+    assert_ne!(body["target"]["paneId"], "p-startup");
     let calls = herdr.calls();
-    assert_eq!(calls.iter().map(|c| c["kind"].as_str().unwrap()).collect::<Vec<_>>(), ["agent_list", "agent_focus"]);
-    assert_eq!(calls[1]["argv"][2], "p-startup");
-    assert!(herdr.tabs().is_empty());
+    assert!(!calls.iter().any(|c| matches!(c["kind"].as_str(), Some("agent_list" | "agent_prompt" | "agent_input"))));
+    let start = calls.iter().find(|c| c["kind"] == "agent_start").unwrap();
+    assert_eq!(start["args"], json!(["--extension", root.path().join("required-omp-integration.ts"), "--resume", STARTUP_UUID]));
+    assert_eq!(herdr.chat_registration(STARTUP_UUID).chat_id, "omp-history-chat");
+    assert_eq!(herdr.tabs().len(), 1);
     assert!(!file.exists());
     assert_eq!(std::fs::read(&config.sessions.history_file).unwrap(), before);
 }
 
-// A plausible UUID filename alone is not provenance. Nor may startup permission
-// transfer to another path, source, agent, or saved UUID. A normal ID-based
-// restoration remains available, but the unverified live candidate is not used.
+// Neither a forged external path nor a plausible UUID filename grants an
+// unmanaged process access to a historical Chat. Exact-ID restore still works.
 #[tokio::test]
-async fn omp_missing_live_candidate_requires_exact_saved_startup_provenance() {
+async fn omp_unmanaged_startup_path_variants_do_not_affect_resume() {
     for fault in ["no-provenance", "registered-provenance", "different-path", "different-source", "different-agent", "different-uuid"] {
         let root = TempDir::new("OMP startup provenance boundary");
         let herdr = HerdrFixture::new("omp-startup-provenance");
         let saved_file = root.path().join(STARTUP_FILENAME);
         let config = startup_history(&root, &herdr, &saved_file, !matches!(fault, "no-provenance" | "registered-provenance"));
         if fault == "registered-provenance" {
-            let server = TestServer::start(&config).await;
-            let registered = post_json_over_tcp(server.addr(), "/api/sessions/events", &json!({
-                "sessionId":STARTUP_UUID,"kind":"register","data":{
-                    "agentType":"omp","cwd":root.path(),"sessionFile":saved_file,
-                    "startupIdentityPath":saved_file
-                }
-            }).to_string()).await;
-            assert_eq!(registered.status, 200, "{}", registered.body);
+            let server = TestServer::start_app(herdr_bot::app_with_power_off(&config, Arc::new(NeverPowerOff))).await;
+            let data = json!({"agentType":"omp","cwd":root.path(),"sessionFile":saved_file});
+            let mut forged = data.clone();
+            forged["startupIdentityPath"] = json!(saved_file);
+            let reply = post_json_over_tcp(server.addr(), "/api/sessions/events", &json!({"kind":"register","sessionId":STARTUP_UUID,"data":forged}).to_string()).await;
+            assert_eq!(reply.status, 400, "{}", reply.body);
+            assert_eq!(serde_json::from_str::<Value>(&reply.body).unwrap()["code"], "invalid-native-session");
+            let external = common::ChatCredentials::register(server.addr(), STARTUP_UUID, data).await;
+            assert_ne!(external.chat_id, "omp-history-chat");
+            let history: Value = serde_json::from_slice(&std::fs::read(&config.sessions.history_file).unwrap()).unwrap();
+            let external_record = history.as_array().unwrap().iter().find(|row| row["chatId"] == external.chat_id).unwrap();
+            assert!(external_record["records"][0].get("startupIdentityPath").is_none());
         }
         let candidate_file = match fault {
             "different-path" => {
@@ -302,43 +317,54 @@ async fn omp_missing_live_candidate_requires_exact_saved_startup_provenance() {
         let calls = herdr.calls();
         assert!(!calls.iter().any(|c| c["kind"] == "agent_focus" && c["argv"][2] == "p-startup"), "{fault}: {calls:?}");
         let start = calls.iter().find(|c| c["kind"] == "agent_start").unwrap();
-        assert_eq!(start["args"], json!(["--resume", STARTUP_UUID]), "{fault}");
+        assert_eq!(start["args"], json!(["--extension", root.path().join("required-omp-integration.ts"), "--resume", STARTUP_UUID]), "{fault}");
+        assert!(!calls.iter().any(|c| c["kind"] == "agent_list"));
+        assert_eq!(herdr.chat_registration(STARTUP_UUID).chat_id, "omp-history-chat");
         assert!(!calls.iter().any(|c| c["kind"] == "agent_prompt"), "{fault}");
     }
 }
 
-// A startup mapping may locate its current process, but is never evidence
-// that a newly launched restore process loaded the same conversation.
+// An unwritten startup path cannot prove a newly launched process loaded the
+// selected conversation.
 #[tokio::test]
 async fn omp_startup_path_cannot_confirm_a_new_restore_process_without_native_file() {
     let root = TempDir::new("OMP startup strict restore");
     let herdr = HerdrFixture::new("omp-startup-strict-restore");
     let file = root.path().join(STARTUP_FILENAME);
     let config = startup_history(&root, &herdr, &file, true);
-    herdr.set_behavior(json!({
-        "agents":[],"native_cwd":root.path(),
+    herdr.set_behavior(json!({"manual_launch_events":true,"native_cwd":root.path(),
         "native_session":{"agent":"omp","source":"herdr:omp","kind":"path","value":file}
     }));
     let before = std::fs::read(&config.sessions.history_file).unwrap();
-    let reply = resume_session(&config, STARTUP_UUID).await;
-    assert_eq!(reply.status, 200, "{}", reply.body);
+    let server = TestServer::start_app(herdr_bot::app_with_power_off(&config, Arc::new(NeverPowerOff))).await;
+    let address = server.addr();
+    let request = common::chat_selection("omp-history-chat", STARTUP_UUID, "omp").to_string();
+    let pending = tokio::spawn(async move { post_json_over_tcp(address, "/api/chats/resume", &request).await });
+    let started = herdr.path().join("started.jsonl");
+    assert!(common::wait_until(std::time::Duration::from_secs(5), || !common::read_json_lines(&started).is_empty()).await);
+    let report = common::report_launch(&server, &herdr, "omp", root.path().to_str().unwrap(), STARTUP_UUID, Some(&file), "launch_identity").await;
+    assert!(report.status >= 400, "{}", report.body);
+    tokio::time::pause();
+    tokio::time::advance(std::time::Duration::from_secs(31)).await;
+    let reply = pending.await.unwrap();
+    tokio::time::resume();
+    assert_eq!(reply.status, 502, "{}", reply.body);
     let body: Value = serde_json::from_str(&reply.body).unwrap();
     assert_eq!(body["outcome"], "unconfirmed");
-    assert_eq!(body["stage"], "focused");
+    assert_eq!(body["stage"], "confirm");
     assert_eq!(body["progress"]["conversationConfirmed"], false);
     let calls = herdr.calls();
     assert_eq!(calls.iter().filter(|call| call["kind"] == "agent_start").count(), 1);
-    assert_eq!(calls.iter().filter(|call| call["kind"] == "agent_focus").count(), 1);
+    assert!(!calls.iter().any(|call| call["kind"] == "agent_focus"));
     assert!(!calls.iter().any(|call| call["kind"] == "agent_prompt" || call["kind"] == "agent_input"));
     assert!(!file.exists());
     assert_eq!(std::fs::read(&config.sessions.history_file).unwrap(), before);
 }
 
-// Once the first write exists, its real header wins over the filename and
-// startup provenance. A contradiction is a lookup failure, not a stale target
-// to skip before silently creating a replacement process.
+// Once the first write exists, its header wins over the filename and startup
+// provenance. Reject the saved record before creating a replacement process.
 #[tokio::test]
-async fn omp_startup_path_with_conflicting_native_header_rejects_lookup_without_history_change() {
+async fn omp_startup_path_with_conflicting_native_header_rejects_resume_without_history_change() {
     let root = TempDir::new("OMP startup header conflict");
     let herdr = HerdrFixture::new("omp-startup-header-conflict");
     let file = root.path().join(STARTUP_FILENAME);
@@ -353,9 +379,9 @@ async fn omp_startup_path_with_conflicting_native_header_rejects_lookup_without_
     assert_eq!(reply.status, 502, "{}", reply.body);
     let body: Value = serde_json::from_str(&reply.body).unwrap();
     assert_eq!(body["outcome"], "failed");
-    assert_eq!(body["stage"], "lookup");
-    assert_eq!(body["code"], "identity-verification-failed");
-    assert_eq!(herdr.calls().iter().map(|c| c["kind"].as_str().unwrap()).collect::<Vec<_>>(), ["agent_list"]);
+    assert_eq!(body["stage"], "session");
+    assert_eq!(body["code"], "native-session-mismatch");
+    assert!(herdr.calls().is_empty());
     assert!(herdr.tabs().is_empty());
     assert_eq!(std::fs::read(&config.sessions.history_file).unwrap(), before);
 }

@@ -20,6 +20,7 @@ import {
 } from '../controllers/zoneController'
 import { zoneDisplayName } from './zoneDisplay'
 import './zones.css'
+import { replaceReaderLocation, selectedReaderLocation } from './reader/readerLocation'
 import {
   describeWatchProblem,
   type ZoneWatchFeed,
@@ -88,7 +89,11 @@ export function ZonesPanel({
   >(null)
   const [feedback, setFeedback] = useState<Feedback | null>(null)
   // 当前进入的 zone；顶层 tab 往返期间保持，返回列表时才清除。
-  const [openZone, setOpenZone] = useState<string | null>(null)
+  const [openRegistration, setOpenZone] = useState<ZoneRegistration | null>(null)
+  const openZone = openRegistration?.path ?? null
+  const [initialReader, setInitialReader] = useState(selectedReaderLocation)
+  const [restorePending, setRestorePending] = useState(initialReader !== null)
+  const [listAttempt, setListAttempt] = useState(0)
   const listScroll = useRef(0)
   useEffect(() => {
     window.scrollTo({ top: openZone === null ? listScroll.current : 0 })
@@ -140,7 +145,15 @@ export function ZonesPanel({
     return () => {
       cancelled = true
     }
-  }, [active, loadOverview])
+  }, [active, loadOverview, listAttempt])
+
+  useEffect(() => {
+    if (!restorePending || initialReader === null || zones === null) return
+    const registration = zones.find(zone => zone.id === initialReader.zoneId)
+    if (registration === undefined) return
+    setOpenZone(registration)
+    setRestorePending(false)
+  }, [restorePending, initialReader, zones])
 
   // 自动更新通知到达时只重读角标概览：事件已由后端按 zone 合并，页面不再自行节流。
   const watchRevision = watch.zones.reduce(
@@ -293,13 +306,37 @@ export function ZonesPanel({
       ? null
       : describeWatchProblem(watch.connection, failedWatch, failedWatch?.zone)
 
-  if (openZone !== null) {
+  if (restorePending && initialReader !== null) {
+    const error = listFailure ?? (zones !== null
+      ? `zone ${initialReader.zoneId} 已取消登记，无法恢复 HTML 阅读。`
+      : null)
+    return (
+      <section className="zones" data-testid="reader-recovery">
+        <h1>恢复 HTML 阅读</h1>
+        <code>{initialReader.path}</code>
+        {loading || error === null
+          ? <p role="status">正在读取 zone……</p>
+          : <p role="alert">{error}</p>}
+        <button type="button" disabled={loading} onClick={() => setListAttempt(value => value + 1)}>重试</button>
+        <button type="button" onClick={() => {
+          replaceReaderLocation(null)
+          setInitialReader(null)
+          setRestorePending(false)
+        }}>返回 zone</button>
+      </section>
+    )
+  }
+
+  if (openRegistration !== null) {
     const watchEntry =
       watch.zones.find((entry) => entry.zone === openZone) ?? null
     return (
       <section className="zones" data-testid="file-list">
         <ZoneBrowser
-          zone={openZone}
+          key={openRegistration.id}
+          zone={openRegistration.path}
+          zoneId={openRegistration.id}
+          initialReader={initialReader?.zoneId === openRegistration.id ? initialReader : undefined}
           active={active}
           watch={{
             entry: watchEntry,
@@ -308,6 +345,7 @@ export function ZonesPanel({
           }}
           onBack={() => {
             setOpenZone(null)
+            setInitialReader(null)
             void loadOverview()
           }}
         />
@@ -428,7 +466,7 @@ export function ZonesPanel({
                   title={registration.path}
                   data-testid="open-zone"
                   disabled={pending !== null}
-                  onClick={() => { listScroll.current = window.scrollY; setOpenZone(registration.path) }}
+                  onClick={() => { listScroll.current = window.scrollY; setOpenZone(registration) }}
                 >
                   <span className="zone-item__identity">
                     <span className="zone-item__name">{zoneDisplayName(registration.path)}</span>

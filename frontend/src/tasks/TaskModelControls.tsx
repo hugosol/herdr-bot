@@ -1,6 +1,6 @@
-import type { TaskInput, TaskOptions } from '../controllers/taskController'
+import type { TaskInput, TaskOptions, TaskSelection } from '../controllers/taskController'
 
-type Selection = Pick<TaskInput, 'agent' | 'model' | 'thinking'>
+type Selection = Pick<TaskSelection, 'agent' | 'model' | 'thinking'>
 
 /** Shared by saved Task presets and temporary Chat launch choices. */
 export function modelCompatibility(value: Selection, options: TaskOptions) {
@@ -22,11 +22,11 @@ export function changeTaskModel(value: Selection, model: TaskInput['model'], opt
   }
 }
 
-export function TaskModelControls({ value, options, disabled, prefix = 'task', onModel, onThinking }: {
+export function TaskModelControls({ value, options, disabled, prefix, onModel, onThinking }: {
   value: Selection
   options: TaskOptions
   disabled: boolean
-  prefix?: string
+  prefix: string
   onModel: (model: TaskInput['model']) => void
   onThinking: (thinking: TaskInput['thinking']) => void
 }) {

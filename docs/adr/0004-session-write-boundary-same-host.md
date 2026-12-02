@@ -3,6 +3,8 @@
 - 状态：accepted
 - 日期：2026-10-01
 
+> 2026-11-28：[ADR 0021](0021-chat-identity-and-connection-authority.md) 部分替代“不引入 token”的约定。agent 请求使用本次接入凭据；同机来源限制和页面读取边界保留。
+
 > 术语注记（2026-10-21）：项目已更名 **herdr-bot**，mDNS 主机名现为 `herdr-bot.local`；原因与硬切换范围见 [ADR 0010](./0010-rename-project-to-herdr-bot.md)。旧端点、旧扩展配置和 v1 假设仅为决策语境。现行同机判定见 [`backend/src/sessions/mod.rs`](../../backend/src/sessions/mod.rs) 的 `is_local_source`。
 
 `POST /api/sessions/events`（`register` / `heartbeat` / `state` / `unregister` 四种事件）只接受**同机来源**

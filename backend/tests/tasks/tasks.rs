@@ -75,6 +75,43 @@ async fn task_groups_save_preserve_clear_and_validate_without_changing_identity(
 }
 
 #[tokio::test]
+async fn task_default_zone_survives_reload_and_can_be_updated_and_cleared() {
+    let dir = TempDir::new("task default zone HTTP");
+    let mut config = config_with_tasks(&dir.path().join("tasks.json"));
+    config.zones.registry_file = dir.path().join("zones.json");
+    let mut input = json!({
+        "name": "Review", "chatName": "{task.name}", "agent": "pi",
+        "defaultZone": "unregistered/review"
+    });
+    let first = TestServer::start(&config).await;
+    let created = tasks_of(&post_json_over_tcp(first.addr(), "/api/tasks", &input.to_string()).await);
+    assert_eq!(created[0]["defaultZone"], "unregistered/review");
+    let id = created[0]["id"].as_str().unwrap();
+    let route = format!("/api/tasks/{id}");
+    drop(first);
+
+    let server = TestServer::start(&config).await;
+    let restored = get_over_tcp(server.addr(), &route).await;
+    assert_eq!(restored.status, 200, "{}", restored.body);
+    let restored: Value = serde_json::from_str(&restored.body).unwrap();
+    assert_eq!(restored["task"]["defaultZone"], "unregistered/review");
+
+    input["defaultZone"] = json!("unregistered/updated");
+    let updated = common::request_json_over_tcp(server.addr(), "PUT", &route, Some(&input.to_string())).await;
+    let updated = tasks_of(&updated);
+    assert_eq!(updated[0]["id"], id);
+    assert_eq!(updated[0]["defaultZone"], "unregistered/updated");
+    assert_eq!(tasks_of(&get_over_tcp(server.addr(), "/api/tasks").await), updated);
+
+    input["defaultZone"] = Value::Null;
+    let cleared = common::request_json_over_tcp(server.addr(), "PUT", &route, Some(&input.to_string())).await;
+    let cleared = tasks_of(&cleared);
+    assert_eq!(cleared[0]["id"], id);
+    assert!(cleared[0].get("defaultZone").is_none());
+    assert_eq!(tasks_of(&get_over_tcp(server.addr(), "/api/tasks").await), cleared);
+}
+
+#[tokio::test]
 async fn scheduler_groups_persist_catalog_clear_and_preserve_editor_revisions() {
     let dir = TempDir::new("scheduler groups HTTP");
     let mut config = config_with_tasks(&dir.path().join("tasks.json"));
@@ -251,7 +288,7 @@ async fn saves_a_complete_literal_task_and_independent_clients_read_it() {
     // 独立预写的完整字面样例：每个字段都覆盖，prompt 含多行与引号。
     let literal = json!({
         "name": "发布检查",
-        "chatName": "{zone.name} · {task.name} · {chat.id}",
+        "chatName": "{zone.name} · {task.name} · {chat.no}",
         "agent": "pi",
         "model": "deepseek-flash",
         "thinking": "max",
@@ -318,7 +355,7 @@ async fn edits_in_place_and_deletes_only_the_target_task() {
     // 编辑为一份独立预写的新字面样例；标识保持不变。
     let new = json!({
         "name": "新Task",
-        "chatName": "{task.name} · {agent} · {chat.id}",
+        "chatName": "{task.name} · {agent} · {chat.no}",
         "agent": "omp",
         "model": "gpt-6.1-sol",
         "thinking": "xhigh",
@@ -499,7 +536,7 @@ async fn rejects_invalid_fixed_fields_and_capability_violations() {
         (
             sample(
                 "Task",
-                "{zone.name}\n{chat.id}",
+                "{zone.name}\n{chat.no}",
                 "omp",
                 "default",
                 "default",
@@ -703,7 +740,7 @@ async fn accepts_every_supported_combination_and_empty_or_multiline_prompt() {
             let name = format!("组合 {index}");
             let payload = sample(
                 &name,
-                "{zone.name} · {task.name} · {chat.id}",
+                "{zone.name} · {task.name} · {chat.no}",
                 agent,
                 model,
                 thinking,
@@ -924,7 +961,7 @@ async fn predetermined_tasks_survive_a_real_process_restart() {
 
     let old = json!({
         "name": "重启前Task",
-        "chatName": "{zone.name} · {task.name} · {chat.id}",
+        "chatName": "{zone.name} · {task.name} · {chat.no}",
         "agent": "omp",
         "model": "gpt-6.1-sol",
         "thinking": "high",

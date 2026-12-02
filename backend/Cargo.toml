@@ -9,6 +9,9 @@ description = "herdr-bot 主界面后端：Axum 服务，提供打包页面与�
 [dependencies]
 anyhow = "1"
 axum = "0.8"
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+chrono-tz = "0.10"
+croner = "5"
 # 只读长连接的帧流用 `futures_util::stream::unfold` 组装；与 axum 自身的用法一致（同一份已在依赖图里
 # 的版本，不开默认特性，不新增任何 crate）。
 futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
@@ -17,7 +20,7 @@ mdns-sd = "0.21"
 # 真实文件系统事件监听：监听库只在本模块使用，事件仍然经公开 SSE 通知页面重新读取。
 notify = "8"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["raw_value"] }
 # Bind full-text confirmations to exact UTF-8 bytes, not normalized prose.
 sha2 = "0.10"
 # Existing SKILL.md entities use YAML frontmatter, including quoted/folded values.
@@ -37,6 +40,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_JobObjects",
     "Win32_System_Shutdown",
     "Win32_System_Threading",
+    "Win32_System_WindowsProgramming",
 ] }
 
 [dev-dependencies]
@@ -47,6 +51,14 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "io-ut
 tower = { version = "0.5", features = ["util"] }
 
 # Test source belongs to its domain; target names remain stable for focused runners.
+
+[[test]]
+name = "trigger"
+path = "tests/trigger/trigger.rs"
+
+[[test]]
+name = "time_rules"
+path = "tests/trigger/time_rules.rs"
 
 [[test]]
 name = "chat_creation"

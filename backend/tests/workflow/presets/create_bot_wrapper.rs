@@ -1,114 +1,161 @@
-//! Ticket 17 enabling checks, not P39-P45 real-model acceptance (owned by 21).
-//! Approved seam: shipped Map/Bot via public definition save/read and preflight.
-//! Expected: ten nodes, one direct baseline for every consumer, four separate
-//! writer/optimizer pairs, one five-material save. A missing baseline edge or
-//! Task-creating node must disagree with these independent literal expectations.
 use super::*;
 
+pub(super) const WRAPPER_FILE: &str = "create-bot-wrapper.json";
+pub(super) const WRAPPER_GRAPH: &str = include_str!("../../../../fixtures/workflow-presets/create-bot-wrapper.json");
+pub(super) const WRITERS: [(&str, &str); 4] = [
+    ("write-bot-when", "Write the Bot selection guidance"),
+    ("write-bot-plan-guide", "Write the Bot description"),
+    ("write-bot-node-guide", "Write the Bot input summary"),
+    ("write-bot-output-rule", "Write the Bot output summary"),
+];
+
+pub(super) async fn save_preset_bot(s: &Scenario, id: &str, mut bot: Value) {
+    let addr = s.server.addr();
+    let request = json!({"id":id,"content":bot.to_string(),"revision":null});
+    let saved = post_json_over_tcp(addr, "/api/scheduler/bots/save", &request.to_string()).await;
+    assert_eq!(saved.status, 200, "{id}: {}", saved.body);
+    let read = post_json_over_tcp(addr, "/api/scheduler/bots/edit", &json!({"id":id}).to_string()).await;
+    assert_eq!(read.status, 200, "{id}: {}", read.body);
+    bot.as_object_mut().unwrap().entry("visible").or_insert(json!(true));
+    assert_eq!(serde_json::from_str::<Value>(&read.body).unwrap()["content"], bot);
+}
+
+pub(super) async fn save_task_bots(s: &Scenario, roles: impl IntoIterator<Item = (&'static str, &'static str)>) {
+    let worker = post_json_over_tcp(s.server.addr(), "/api/scheduler/bots/edit", r#"{"id":"worker"}"#).await;
+    assert_eq!(worker.status, 200, "{}", worker.body);
+    let worker: Value = serde_json::from_str(&worker.body).unwrap();
+    let task = worker["content"]["task_id"].as_str().unwrap();
+    for (id, when) in roles {
+        save_preset_bot(s, id, json!({
+            "name":id,"when":when,"description":"","input_rule":"","output_rule":"","task_id":task
+        })).await;
+    }
+}
+
+pub(super) async fn save_wrapper_workers(s: &Scenario) {
+    save_task_bots(s, WRITERS.into_iter().chain([("optimize-prompt", "Polish the confirmed text without changing its meaning")])).await;
+    for (id, script) in [("create-blank-bot", "create-blank-bot.ts"), ("save-created-bot-guides", "save-bot-guides.ts")] {
+        save_preset_bot(s, id, json!({
+            "name":id,"when":"","description":"","input_rule":"","output_rule":"","script":script
+        })).await;
+    }
+}
+
+pub(super) async fn save_wrapper_bot(s: &Scenario) {
+    save_preset_bot(s, "create-bot-wrapper", json!({
+        "name":"Wrap an existing target","when":"Create a Bot without changing its target",
+        "description":"Compose and save four Bot fields","input_rule":"Existing target and authorized scope",
+        "output_rule":"Saved Bot and handoff","map_file":WRAPPER_FILE
+    })).await;
+}
+
+pub(super) async fn save_preset_graph(s: &Scenario, file: &str, fixture: &Value, order: &[&str]) -> Value {
+    // The API edits existing Map files. Seed the first node before adding its Run bindings.
+    let first = order[0];
+    let mut seed_node = fixture["nodes"][first].clone();
+    seed_node["input_rule"] = json!([]);
+    let seed = json!({"title":fixture["title"],"description":fixture["description"],"nodes":{(first):seed_node}});
+    fs::write(s.config.scheduler.map_directory.join(file), seed.to_string()).unwrap();
+
+    let addr = s.server.addr();
+    let endpoint = format!("/api/scheduler/maps/{file}");
+    let inputs_endpoint = format!("{endpoint}/inputs");
+    let draft = get_over_tcp(addr, &inputs_endpoint).await;
+    assert_eq!(draft.status, 200, "{}", draft.body);
+    let draft: Value = serde_json::from_str(&draft.body).unwrap();
+    let mut rules = json!({"map_input_rule":fixture["map_input_rule"],"revision":draft["revision"]});
+    if let Some(output) = fixture.get("map_output_rule") {
+        rules["map_output_rule"] = output.clone();
+    }
+    let saved = post_json_over_tcp(addr, &inputs_endpoint, &rules.to_string()).await;
+    assert_eq!(saved.status, 200, "{}", saved.body);
+
+    for &id in order {
+        let create = id != first;
+        let draft = if create {
+            get_over_tcp(addr, &format!("{endpoint}/nodes/new")).await
+        } else {
+            post_json_over_tcp(addr, &format!("{endpoint}/nodes/edit"), &json!({"id":id}).to_string()).await
+        };
+        assert_eq!(draft.status, 200, "{id}: {}", draft.body);
+        let draft: Value = serde_json::from_str(&draft.body).unwrap();
+        let request = json!({"id":id,"content":fixture["nodes"][id].to_string(),"revision":draft["revision"],"create":create});
+        let saved = post_json_over_tcp(addr, &format!("{endpoint}/nodes/save"), &request.to_string()).await;
+        assert_eq!(saved.status, 200, "{id}: {}", saved.body);
+    }
+    let read = get_over_tcp(addr, &endpoint).await;
+    assert_eq!(read.status, 200, "{}", read.body);
+    let graph: Value = serde_json::from_str(&read.body).unwrap();
+    assert_eq!(&graph, fixture);
+    graph
+}
+
+pub(super) fn assert_unreadable_material(body: &str) {
+    let rejected: Value = serde_json::from_str(body).unwrap();
+    let issues = rejected["issues"].as_array().unwrap();
+    assert_eq!(issues.len(), 1, "{body}");
+    assert_eq!(issues[0]["code"], "run-input-unreadable", "{body}");
+    assert_eq!(issues[0]["inputId"], "materials", "{body}");
+}
+
 #[tokio::test]
-async fn create_bot_wrapper_publishes_complete_direct_material_interface() {
+async fn create_bot_wrapper_round_trips_complete_direct_material_interface() {
     let s = Scenario::new().await;
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-    let path = root.join("meta-data/workflow-maps/create-bot-wrapper.json");
-    assert!(path.is_file(), "publish the existing-target wrapper Map");
-    let definition: Value = serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
-    // Material guidance is editable; this contract fixes identities and requiredness.
+    save_wrapper_workers(&s).await;
+    let fixture = serde_json::from_str(WRAPPER_GRAPH).unwrap();
+    let definition = save_preset_graph(&s, WRAPPER_FILE, &fixture, &[
+        "create_blank", "write_when", "write_plan_guide", "write_node_guide", "write_output_rule",
+        "optimize_when", "optimize_plan_guide", "optimize_node_guide", "optimize_output_rule", "save_bot",
+    ]).await;
+    save_wrapper_bot(&s).await;
+
     let inputs: Vec<Value> = definition["map_input_rule"]["files"].as_array().unwrap().iter()
         .map(|input| json!({"id":input["id"],"required":input["required"]})).collect();
     assert_eq!(inputs, vec![json!({"id":"request","required":true}), json!({"id":"materials","required":false})]);
     assert_eq!(definition["map_output_rule"]["files"], json!([{"id":"saved"},{"id":"handoff"}]));
-    assert_eq!(definition["nodes"].as_object().unwrap().len(), 10);
-    assert_eq!(definition["nodes"]["create_blank"]["input_rule"], json!([
+    let nodes = &definition["nodes"];
+    assert_eq!(nodes.as_object().unwrap().len(), 10);
+    assert_eq!(nodes["create_blank"]["bot_id"], "create-blank-bot");
+    assert_eq!(nodes["create_blank"]["input_rule"], json!([
         {"id":"request","type":"run","run_file_ref":"request"},
         {"id":"materials","type":"run","run_file_ref":"materials"}
     ]));
-    assert_eq!(definition["nodes"]["create_blank"]["output_rule"], json!([{"id":"baseline"},{"id":"handoff"}]));
-    let bindings = [("create_blank","create-blank-bot"),("write_when","write-bot-when"),("write_plan_guide","write-bot-plan-guide"),("write_node_guide","write-bot-node-guide"),("write_output_rule","write-bot-output-rule"),("optimize_when","optimize-prompt"),("optimize_plan_guide","optimize-prompt"),("optimize_node_guide","optimize-prompt"),("optimize_output_rule","optimize-prompt"),("save_bot","save-created-bot-guides")];
-    for (id, bot) in bindings { assert_eq!(definition["nodes"][id]["bot_id"], bot); }
-    for (_field, suffix) in [("when","when"),("description","plan_guide"),("input_rule","node_guide"),("output_rule","output_rule")] {
+    assert_eq!(nodes["create_blank"]["output_rule"], json!([{"id":"baseline"},{"id":"handoff"}]));
+    let baseline = json!({"id":"baseline","type":"node","source_node_ref":"create_blank","node_output_ref":"baseline"});
+    let mut final_inputs = vec![baseline.clone()];
+    for (field, suffix) in [("when","when"),("description","plan_guide"),("input_rule","node_guide"),("output_rule","output_rule")] {
         let writer = format!("write_{suffix}");
         let optimizer = format!("optimize_{suffix}");
-        let baseline = json!({"id":"baseline","type":"node","source_node_ref":"create_blank","node_output_ref":"baseline"});
-        assert_eq!(definition["nodes"][&writer]["input_rule"], json!([baseline.clone()]));
-        assert_eq!(definition["nodes"][&writer]["blocked_by"], json!(["create_blank"]));
-        assert_eq!(definition["nodes"][&writer]["auto_approved"], false);
-        assert_eq!(definition["nodes"][&optimizer]["input_rule"], json!([baseline,
+        assert_eq!(nodes[&writer]["bot_id"], format!("write-bot-{}", suffix.replace('_', "-")));
+        assert_eq!(nodes[&writer]["input_rule"], json!([baseline.clone()]));
+        assert_eq!(nodes[&writer]["blocked_by"], json!(["create_blank"]));
+        assert_eq!(nodes[&writer]["auto_approved"], false);
+        assert_eq!(nodes[&optimizer]["bot_id"], "optimize-prompt");
+        assert_eq!(nodes[&optimizer]["input_rule"], json!([baseline.clone(),
             {"id":"text","type":"node","source_node_ref":writer,"node_output_ref":"text"},
             {"id":"handoff","type":"node","source_node_ref":writer,"node_output_ref":"handoff"}]));
-        assert_eq!(definition["nodes"][&optimizer]["blocked_by"], json!([writer]));
-        for id in [&writer,&optimizer] { assert_eq!(definition["nodes"][id]["output_rule"], json!([{"id":"text"},{"id":"handoff"}])); }
+        assert_eq!(nodes[&optimizer]["blocked_by"], json!([writer]));
+        for id in [&writer, &optimizer] { assert_eq!(nodes[id]["output_rule"], json!([{"id":"text"},{"id":"handoff"}])); }
+        final_inputs.push(json!({"id":format!("{field}_text"),"type":"node","source_node_ref":optimizer,"node_output_ref":"text"}));
     }
-    let mut final_inputs = vec![json!({"id":"baseline","type":"node","source_node_ref":"create_blank","node_output_ref":"baseline"})];
-    for (field, suffix) in [("when","when"),("description","plan_guide"),("input_rule","node_guide"),("output_rule","output_rule")] {
-        final_inputs.push(json!({"id":format!("{field}_text"),"type":"node","source_node_ref":format!("optimize_{suffix}"),"node_output_ref":"text"}));
-    }
-    assert_eq!(definition["nodes"]["save_bot"]["input_rule"], json!(final_inputs));
-    assert_eq!(definition["nodes"]["save_bot"]["output_rule"], json!([{"id":"saved"},{"id":"handoff"}]));
-    // The wrapper's shipped binding and all shared Task identities are checked
-    // unchanged before using fixture-owned tasks/resources for host preflight.
-    let wrapper: Value = serde_json::from_str(&fs::read_to_string(root.join("meta-data/bots/create-bot-wrapper.json")).unwrap()).unwrap();
-    assert_eq!(wrapper["id"], "create-bot-wrapper");
-    assert_eq!(wrapper["map_file"], "create-bot-wrapper.json");
-    assert!(wrapper.get("task_id").is_none());
-    let shared = [
-        ("bot-1793348357474956000-25960-3.json","write-bot-when","task-18e3404478db1ef8-2"),
-        ("bot-1793348521344242500-25960-4.json","write-bot-plan-guide","task-18e340545eb481bc-3"),
-        ("bot-1793349245294351300-25960-8.json","write-bot-node-guide","task-18e340f5287462ec-4"),
-        ("bot-1793309187850682300-58200-3.json","optimize-prompt","task-18e31d34797f1464-3"),
-        ("write-bot-output-rule.json","write-bot-output-rule","task-write-bot-output-rule-v1"),
-        ("bot-1793349624876930800-25960-9.json","replace-text","task-18e3415003d8cd00-5")];
-    let worker = post_json_over_tcp(s.server.addr(), "/api/scheduler/bots/edit", r#"{"id":"worker"}"#).await;
-    let worker: Value = serde_json::from_str(&worker.body).unwrap();
-    for (file,id,task) in shared {
-        let mut bot: Value = serde_json::from_str(&fs::read_to_string(root.join("meta-data/bots").join(file)).unwrap()).unwrap();
-        assert_eq!(bot["id"], id);
-        assert_eq!(bot["task_id"], task);
-        bot.as_object_mut().unwrap().remove("id");
-        bot["task_id"] = worker["content"]["task_id"].clone();
-        let saved = post_json_over_tcp(s.server.addr(), "/api/scheduler/bots/save", &json!({"id":id,"content":bot.to_string(),"revision":null}).to_string()).await;
-        assert_eq!(saved.status, 200, "{}", saved.body);
-    }
-    for (file, id, capability) in [("bot-1793348060748020300-25960-2.json", "create-blank-bot", "create-blank-bot.ts"), ("save-created-bot-guides.json", "save-created-bot-guides", "save-bot-guides.ts")] {
-        let mut bot: Value = serde_json::from_str(&fs::read_to_string(root.join("meta-data/bots").join(file)).unwrap()).unwrap();
-        assert_eq!(bot["id"], id);
-        assert_eq!(bot["script"], capability);
-        assert!(bot.get("task_id").is_none());
-        if capability == "save-bot-guides.ts" { for field in ["when", "description", "input_rule", "output_rule"] { assert_eq!(bot[field], ""); } }
-        bot.as_object_mut().unwrap().remove("id");
-        let saved = post_json_over_tcp(s.server.addr(), "/api/scheduler/bots/save", &json!({"id":id,"content":bot.to_string(),"revision":null}).to_string()).await;
-        assert_eq!(saved.status, 200, "{}", saved.body);
-    }
-    fs::write(s.config.scheduler.map_directory.join("create-bot-wrapper.json"), r#"{"title":"Wrapper","description":"","nodes":{}}"#).unwrap();
-    let endpoint = "/api/scheduler/maps/create-bot-wrapper.json";
-    let interface = get_over_tcp(s.server.addr(), &format!("{endpoint}/inputs")).await;
-    let interface: Value = serde_json::from_str(&interface.body).unwrap();
-    let declared = post_json_over_tcp(s.server.addr(), &format!("{endpoint}/inputs"), &json!({"map_input_rule":definition["map_input_rule"],"map_output_rule":definition["map_output_rule"],"revision":interface["revision"]}).to_string()).await;
-    assert_eq!(declared.status, 200, "{}", declared.body);
-    for id in ["create_blank", "write_when", "write_plan_guide", "write_node_guide", "write_output_rule", "optimize_when", "optimize_plan_guide", "optimize_node_guide", "optimize_output_rule", "save_bot"] {
-        let mut node = definition["nodes"][id].clone();
-        node["zone"] = json!("node");
-        let draft = get_over_tcp(s.server.addr(), &format!("{endpoint}/nodes/new")).await;
-        let draft: Value = serde_json::from_str(&draft.body).unwrap();
-        let saved = post_json_over_tcp(s.server.addr(), &format!("{endpoint}/nodes/save"), &json!({"id":id,"content":node.to_string(),"revision":draft["revision"],"create":true}).to_string()).await;
-        assert_eq!(saved.status, 200, "{}", saved.body);
-        let read = get_over_tcp(s.server.addr(), endpoint).await;
-        node["end_node"] = json!(false);
-        assert_eq!(serde_json::from_str::<Value>(&read.body).unwrap()["nodes"][id], node);
-    }
-    let mut wrapper_content = wrapper.clone();
-    wrapper_content.as_object_mut().unwrap().remove("id");
-    let saved = post_json_over_tcp(s.server.addr(), "/api/scheduler/bots/save", &json!({"id":"create-bot-wrapper","content":wrapper_content.to_string(),"revision":null}).to_string()).await;
-    assert_eq!(saved.status, 200, "{}", saved.body);
-    let read = post_json_over_tcp(s.server.addr(), "/api/scheduler/bots/edit", r#"{"id":"create-bot-wrapper"}"#).await;
-    assert_eq!(serde_json::from_str::<Value>(&read.body).unwrap()["content"], wrapper_content);
+    assert_eq!(nodes["save_bot"]["bot_id"], "save-created-bot-guides");
+    assert_eq!(nodes["save_bot"]["blocked_by"], json!(["optimize_when","optimize_plan_guide","optimize_node_guide","optimize_output_rule"]));
+    assert_eq!(nodes["save_bot"]["input_rule"], json!(final_inputs));
+    assert_eq!(nodes["save_bot"]["output_rule"], json!([{"id":"saved"},{"id":"handoff"}]));
+
     let request = s.data.path().join("request.md");
     fs::write(&request, "Target: normal Task invoice-review. Create a wrapper, not a Task. No reference materials.").unwrap();
     let addr = s.server.addr();
-    let preflight = |inputs: Value| { let request = json!({"managerTaskId":s.manager_task,"zone":s.zone,"userInput":"Create only the authorized Bot","fileInputs":inputs}); async move { post_json_over_tcp(addr, &format!("{endpoint}/preflight"), &request.to_string()).await } };
-    assert_eq!(preflight(json!([])).await.status, 200);
-    let valid = preflight(json!([{"id":"request","path":request}])).await;
-    assert_eq!(valid.status, 200, "{}", valid.body);
+    let preflight = |inputs: Value| {
+        let request = json!({"managerTaskId":s.manager_task,"zone":s.zone,"userInput":"Create only the authorized Bot","fileInputs":inputs});
+        async move { post_json_over_tcp(addr, "/api/scheduler/maps/create-bot-wrapper.json/preflight", &request.to_string()).await }
+    };
+    for inputs in [json!([]), json!([{"id":"request","path":request}])] {
+        let valid = preflight(inputs).await;
+        assert_eq!(valid.status, 200, "{}", valid.body);
+    }
     let missing = preflight(json!([{"id":"request","path":request},{"id":"materials","path":s.data.path().join("absent.md")}])).await;
     assert_eq!(missing.status, 400, "{}", missing.body);
-    assert!(s.herdr.calls().is_empty(), "definition publication cannot start business work");
+    assert_unreadable_material(&missing.body);
+    assert!(s.herdr.calls().is_empty(), "saving or preflighting definitions must not start business work");
 }

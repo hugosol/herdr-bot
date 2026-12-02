@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -15,6 +16,7 @@ import {
   type FileView,
 } from '../../controllers/zoneBrowserController'
 import { HtmlReaderView } from '../reader/HtmlReaderView'
+import { replaceReaderLocation, type ReaderLocation } from '../reader/readerLocation'
 import { NierTitleText } from '../../app/NierTitleText'
 import { zoneDisplayName } from '../zoneDisplay'
 import './zoneBrowser.css'
@@ -66,6 +68,38 @@ const CHANGE_LABEL: Record<ChangeKind, string> = {
 /** 变更项身份：同一路径可能同时出现不同类别，比较时要把类别与旧路径一起纳入。 */
 function changeIdentity(change: GitChange): string {
   return `${change.kind}:${change.path}<-${change.oldPath ?? ''}`
+}
+
+type ChangeDirectory = {
+  name: string
+  path: string
+  directories: ChangeDirectory[]
+  files: GitChange[]
+}
+
+function buildChangeTree(changes: GitChange[]): ChangeDirectory {
+  const root: ChangeDirectory = { name: '', path: '', directories: [], files: [] }
+  const directories = new Map<string, ChangeDirectory>([['', root]])
+  for (const change of changes) {
+    const parts = change.path.split('/')
+    let parent = root
+    for (const name of parts.slice(0, -1)) {
+      const path = parent.path ?         `${parent.path}/${name}` : name
+      let directory = directories.get(path)
+      if (directory === undefined) {
+        directory = { name, path, directories: [], files: [] }
+        directories.set(path, directory)
+        parent.directories.push(directory)
+      }
+      parent = directory
+    }
+    parent.files.push(change)
+  }
+  for (const directory of directories.values()) {
+    directory.directories.sort((a, b) => a.name.localeCompare(b.name))
+    directory.files.sort((a, b) => a.path.localeCompare(b.path))
+  }
+  return root
 }
 
 /** 单侧不能展示完整 diff 的原因；可展示时返回 null。 */
@@ -139,11 +173,15 @@ function previewPane(file: FileView) {
  */
 export function ZoneBrowser({
   zone,
+  zoneId,
+  initialReader,
   active,
   watch,
   onBack,
 }: {
   zone: string
+  zoneId: string
+  initialReader?: ReaderLocation
   active: boolean
   watch?: {
     entry: ZoneWatchEntry | null
@@ -163,8 +201,9 @@ export function ZoneBrowser({
   // HTML 阅读模式是当前文件之上的整页展示；退出只清除它，所选文件与浏览位置保持不变。
   const [htmlReader, setHtmlReader] = useState<{
     path: string
-    source: string
-  } | null>(null)
+    source?: string
+    scrollY?: number
+  } | null>(() => initialReader === undefined ? null : { path: initialReader.path, scrollY: initialReader.scrollY })
   const [refreshing, setRefreshing] = useState(false)
   // 进入 zone 时预读整棵目录树；展开目录只切换显示，不再等待网络。
   const [treeLoading, setTreeLoading] = useState(false)
@@ -180,6 +219,9 @@ export function ZoneBrowser({
   const [changeDiffError, setChangeDiffError] = useState<string | null>(null)
   const [changeDiffLoading, setChangeDiffLoading] = useState(false)
   const [changesShowingDiff, setChangesShowingDiff] = useState(false)
+  const [changesDisplay, setChangesDisplay] = useState<'tree' | 'list'>('tree')
+  const [collapsedChanges, setCollapsedChanges] = useState<Set<string>>(() => new Set())
+  const changeTree = useMemo(() => buildChangeTree(gitStatus?.changes ?? []), [gitStatus?.changes])
   // 提交信息属于当前页面：内部视图与顶层 tab 往返都保持，整页刷新才丢弃。
   const [commitMessage, setCommitMessage] = useState('')
   const [commitConfirming, setCommitConfirming] = useState(false)
@@ -398,6 +440,8 @@ export function ZoneBrowser({
     setChangeDiff(null)
     setChangeDiffError(null)
     setChangesShowingDiff(false)
+    setChangesDisplay('tree')
+    setCollapsedChanges(new Set())
     setCommitMessage('')
     setCommitConfirming(false)
     setCommitRunning(false)
@@ -862,10 +906,77 @@ export function ZoneBrowser({
     )
   }
 
+  function changeRow(change: GitChange): ReactNode {
+    const selected = selectedChange !== null &&
+      changeIdentity(selectedChange) === changeIdentity(change)
+    const name = changesDisplay === 'tree' ? change.path.split('/').pop() : change.path
+    return (
+      <li key={changeIdentity(change)} className="change-item">
+        <button
+          type="button"
+          className={['change-row', CHANGE_CLASS[change.kind], selected ? 'is-selected' : ''].filter(Boolean).join(' ')}
+          data-testid={`change:${change.path}`}
+          data-change={change.kind}
+          aria-current={selected ? 'true' : undefined}
+          aria-label={`${change.path}：${CHANGE_LABEL[change.kind]}`}
+          title={change.path}
+          onClick={() => selectChange(change)}
+        >
+          <code className="change-row__path">
+            {change.kind === 'renamed' && change.oldPath !== undefined ? (
+              <>
+                <span className="change-row__old">{change.oldPath}</span>
+                <span aria-hidden="true"> → </span>
+                <span>{name}</span>
+              </>
+            ) : name}
+          </code>
+          {change.kind === 'renamed' && <span className="change-row__note">重命名</span>}
+          {change.kind === 'conflicted' && <span className="change-row__warning">冲突</span>}
+        </button>
+      </li>
+    )
+  }
+
+  function changeTreeRows(directory: ChangeDirectory): ReactNode {
+    return (
+      <>
+        {directory.directories.map((child) => {
+          const expanded = !collapsedChanges.has(child.path)
+          return (
+            <li key={child.path} className="change-item">
+              <button
+                type="button"
+                className="change-row change-directory"
+                aria-label={`目录 ${child.path}`}
+                aria-expanded={expanded}
+                onClick={() => setCollapsedChanges((current) => {
+                  const next = new Set(current)
+                  if (next.has(child.path)) next.delete(child.path)
+                  else next.add(child.path)
+                  return next
+                })}
+              >
+                <span aria-hidden="true">{expanded ? '▾' : '▸'}</span>
+                <span className="change-row__path">{child.name}</span>
+              </button>
+              {expanded && <ul className="change-list change-list--nested">{changeTreeRows(child)}</ul>}
+            </li>
+          )
+        })}
+        {directory.files.map(changeRow)}
+      </>
+    )
+  }
+
   function changesList(): ReactNode {
     if (gitStatus === null) return null
     return (
       <section className="changes" data-testid="changes-view">
+        <div className="changes-display" role="group" aria-label="变更文件显示方式">
+          <button type="button" aria-pressed={changesDisplay === 'tree'} onClick={() => setChangesDisplay('tree')}>树形</button>
+          <button type="button" aria-pressed={changesDisplay === 'list'} onClick={() => setChangesDisplay('list')}>列表</button>
+        </div>
         {gitStatus.conflict && (
           <p className="change-conflict-warning" data-testid="conflict-warning" role="alert">
             存在冲突文件：冲突不是普通修改，请先在外部工具中解决。
@@ -877,48 +988,7 @@ export function ZoneBrowser({
           </p>
         ) : (
           <ul className="change-list" data-testid="change-list">
-            {gitStatus.changes.map((change) => {
-              const selected =
-                selectedChange !== null &&
-                changeIdentity(selectedChange) === changeIdentity(change)
-              return (
-                <li key={changeIdentity(change)} className="change-item">
-                  <button
-                    type="button"
-                    className={[
-                      'change-row',
-                      CHANGE_CLASS[change.kind],
-                      selected ? 'is-selected' : '',
-                    ]
-                      .filter(Boolean)
-                      .join(' ')}
-                    data-testid={`change:${change.path}`}
-                    data-change={change.kind}
-                    aria-current={selected ? 'true' : undefined}
-                    aria-label={`${change.path}：${CHANGE_LABEL[change.kind]}`}
-                    onClick={() => selectChange(change)}
-                  >
-                    <code className="change-row__path">
-                      {change.kind === 'renamed' && change.oldPath !== undefined ? (
-                        <>
-                          <span className="change-row__old">{change.oldPath}</span>
-                          <span aria-hidden="true"> → </span>
-                          <span>{change.path}</span>
-                        </>
-                      ) : (
-                        change.path
-                      )}
-                    </code>
-                    {change.kind === 'renamed' && (
-                      <span className="change-row__note">重命名</span>
-                    )}
-                    {change.kind === 'conflicted' && (
-                      <span className="change-row__warning">冲突</span>
-                    )}
-                  </button>
-                </li>
-              )
-            })}
+            {changesDisplay === 'tree' ? changeTreeRows(changeTree) : gitStatus.changes.map(changeRow)}
           </ul>
         )}
       </section>
@@ -1558,9 +1628,18 @@ export function ZoneBrowser({
       {htmlReader !== null && (
         <HtmlReaderView
           zone={zone}
+          zoneId={zoneId}
+          initialScrollY={htmlReader.scrollY}
           initialPath={htmlReader.path}
           initialSource={htmlReader.source}
-          onClose={() => setHtmlReader(null)}
+          onClose={() => {
+            replaceReaderLocation(null)
+            if (htmlReader.source === undefined) {
+              setMobilePath(htmlReader.path.includes('/') ? htmlReader.path.slice(0, htmlReader.path.lastIndexOf('/')) : '')
+              selectFile(htmlReader.path)
+            }
+            setHtmlReader(null)
+          }}
         />
       )}
     </section>

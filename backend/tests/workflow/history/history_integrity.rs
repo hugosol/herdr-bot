@@ -22,7 +22,7 @@ async fn deleting_source_maps_preserves_both_sides_of_nested_history() {
     let unrelated = s.config.scheduler.run_directory.join("unrelated-run");
     fs::create_dir(&unrelated).unwrap();
     fs::write(unrelated.join("run.json"), b"unknown original bytes").unwrap();
-    let records = |id: &str| ["run.json", "map.json", "history.jsonl", "messages.jsonl"].map(|name| {
+    let records = |id: &str| ["run.json", "map.json", "map.frozen.json", "history.jsonl", "messages.jsonl"].map(|name| {
         fs::read(s.config.scheduler.run_directory.join(id).join(name)).unwrap()
     });
     let before = [records(parent_id), records(child_id)];

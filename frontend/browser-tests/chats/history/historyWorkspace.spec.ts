@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
-import { startServer, type E2EServer } from '../../support/support'
+import { fixtureChatConnection, retireChat, startServer, type E2EServer } from '../../support/support'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
@@ -23,6 +23,7 @@ test('Resume returns to the persisted original workspace and explains deleted-or
     } }),
   })
   expect(reply.status).toBe(200)
+  const { chatId } = await reply.json()
   await server.restart()
   server.setHerdrBehavior({ native_session: { agent: 'pi', source: 'herdr:pi', kind: 'path', value: native } })
   await page.goto(server.baseURL)
@@ -47,6 +48,7 @@ test('Resume returns to the persisted original workspace and explains deleted-or
     { workspace_id: 'w-target', label: 'bot-playground' },
     { workspace_id: 'w-replacement', label: 'other', focused: true },
   ]))
+  await retireChat(server, fixtureChatConnection(server, { chatId }))
   const fallbackResponse = page.waitForResponse(r => r.url().endsWith('/api/chats/resume') && r.request().method() === 'POST')
   await row.getByRole('button', { name: 'Resume', exact: true }).click()
   const fallback = await (await fallbackResponse).json()
@@ -57,8 +59,8 @@ test('Resume returns to the persisted original workspace and explains deleted-or
   expect(server.herdrTabs().map(t => t.workspace)).toEqual(['w-other', 'w-target'])
   await page.screenshot({ path: test.info().outputPath('deleted-original-fallback.png'), fullPage: true })
   await server.restart()
-  const history = await (await fetch(`${server.baseURL}/api/sessions/history`)).json()
-  expect(history.sessions.map((s: { sessionId: string }) => s.sessionId)).toEqual(['pi-workspace-browser-001'])
+  const history = await (await fetch(`${server.baseURL}/api/chats/history`)).json()
+  expect(history.sessions).toMatchObject([{ chatId, records: [{ sessionId: 'pi-workspace-browser-001', agentType: 'pi' }] }])
   expect(history.sessions[0].originalWorkspaceId).toBe('w-other')
   expect(fs.readFileSync(native, 'utf8')).toBe(bytes)
 })

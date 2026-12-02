@@ -169,7 +169,7 @@ test('pstack P1: only OMP can select, save and launch the shipped pstack Suite',
   const selection = { zone, taskId: id }
   const preview = await page.request.post(previewURL, { data: selection })
   expect(preview.ok(), await preview.text()).toBe(true)
-  const { chatId, name } = await preview.json()
+  const { chatNo, name } = await preview.json()
   // Model an already persisted incompatible Task, bypassing save deliberately.
   const stale = JSON.stringify({ tasks: [{ ...saved, agent: 'pi' }] })
   fs.writeFileSync(server.storageFile, stale)
@@ -178,7 +178,7 @@ test('pstack P1: only OMP can select, save and launch the shipped pstack Suite',
   expect(refusedPreview.status(), await refusedPreview.text()).toBe(400)
   expect(await refusedPreview.json()).toMatchObject(incompatibility)
   const refused = await page.request.post(`${baseURL}/api/chats`, {
-    data: { ...selection, chatId, expectedName: name, workspaceTarget: 'default', input: 'Must not start' },
+    data: { ...selection, chatNo, expectedName: name, workspaceTarget: 'default', input: 'Must not start' },
   })
   expect(refused.status(), await refused.text()).toBe(400)
   const launchError = await refused.json()

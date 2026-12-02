@@ -1,6 +1,7 @@
 {
   "id": "register-zone",
   "name": "登记zone",
+  "visible": true,
   "when": "需要将已有 GitHub 仓库登记为herdr-bot的zone时。",
   "description": "## 能力职责\n核实已有仓库与给定材料一致，在当前 herdr-bot 服务登记 owner/repo zone。\n\n## 能力边界\nzone ID 已存在即拒绝，包括目录相同的情况；仅支持具有普通 .git 目录的仓库。\n\n## 操作效果\n新增 zone 绑定并写入结果材料；材料交付失败时，登记可能已经生效。",
   "input_rule": "命名文件 cloned_repository，提供已有仓库的身份、位置和核实结果。",

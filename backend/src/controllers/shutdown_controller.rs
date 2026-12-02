@@ -68,7 +68,7 @@ struct CancelAccepted {
 pub(crate) async fn monitor_shutdown(State(state): State<AppState>, command: MonitoringCommand) -> Response {
     match state
         .shutdown
-        .set_monitoring(&command.session_id, command.selected)
+        .set_monitoring(&command.chat_id, command.selected)
         .await
     {
         Ok(shutdown) => (

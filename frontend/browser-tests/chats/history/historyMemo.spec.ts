@@ -20,8 +20,9 @@ for (const width of [1280, 390]) {
       body: JSON.stringify({ sessionId, kind: 'register', data: { sessionName: 'Shared memo chat', cwd: root, sessionFile: native, agentType: 'pi' } }),
     })
     expect(registered.status).toBe(200)
+    const { chatId } = await registered.json()
     const readMemo = async () => {
-      const response = await fetch(`${server!.baseURL}/api/sessions/history`)
+      const response = await fetch(`${server!.baseURL}/api/chats/history`)
       expect(response.status).toBe(200)
       return (await response.json()).sessions[0].memo
     }
@@ -48,11 +49,11 @@ for (const width of [1280, 390]) {
     fs.chmodSync(protectedPath, process.platform === 'win32' ? 0o444 : 0o555)
     try {
       const { promise: gate, resolve: release } = Promise.withResolvers<void>()
-      await page.route('**/api/sessions/history/memo', async (route) => {
+      await page.route('**/api/chats/history/memo', async (route) => {
         await gate
         await route.continue()
       }, { times: 1 })
-      const failure = page.waitForResponse(response => response.url().endsWith('/api/sessions/history/memo') && response.request().method() === 'PUT')
+      const failure = page.waitForResponse(response => response.url().endsWith('/api/chats/history/memo') && response.request().method() === 'PUT')
       try {
         await row.getByRole('button', { name: '保存', exact: true }).click()
         await expect(row.getByRole('button', { name: '保存中…' })).toBeDisabled()
@@ -66,9 +67,11 @@ for (const width of [1280, 390]) {
       expect(fs.readFileSync(historyFile)).toEqual(historyBytes)
     } finally { fs.chmodSync(protectedPath, originalMode) }
 
-    const saved = page.waitForResponse(response => response.url().endsWith('/api/sessions/history/memo') && response.request().method() === 'PUT')
+    const saved = page.waitForResponse(response => response.url().endsWith('/api/chats/history/memo') && response.request().method() === 'PUT')
     await row.getByRole('button', { name: '保存', exact: true }).click()
-    expect((await saved).ok()).toBe(true)
+    const savedResponse = await saved
+    expect(savedResponse.ok()).toBe(true)
+    expect(savedResponse.request().postDataJSON()).toEqual({ chatId, memo })
     await expect(editor).toHaveCount(0)
     await expect(row.getByRole('alert')).toHaveCount(0)
     await expect(row.getByRole('button', { name: '编辑备忘' })).toBeVisible()

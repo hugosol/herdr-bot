@@ -6,7 +6,7 @@ import { configureScheduler, startServer, type E2EServer } from '../../support/s
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
-const capability = { name: '账目核对能力', when: '人工核对', description: '仅保存定义', input_rule: JSON.stringify({ inputs: {}, outputs: {} }), output_rule: '' }
+const capability = { name: '账目核对能力', visible: true, when: '人工核对', description: '仅保存定义', input_rule: JSON.stringify({ inputs: {}, outputs: {} }), output_rule: '' }
 const work = { title: '核对工作', bot_id: 'audit', input: JSON.stringify({ amount: 37, nested: [null, true] }), zone: 'unregistered-zone', blocked_by: [] as string[] }
 const plan = { title: '季度核对', description: '静态定义不是执行计划', nodes: {} }
 const botsAPI = '/api/scheduler/bots'

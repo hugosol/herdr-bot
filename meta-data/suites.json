@@ -1,6 +1,28 @@
 {
   "suites": [
     {
+      "harness": "omp",
+      "id": "artideck-omp",
+      "name": "Artideck · OMP",
+      "skills": [
+        {
+          "kind": "collection",
+          "path": "${roots.artideck}/skills"
+        }
+      ],
+      "extensions": [
+        "${roots.artideck}/.omp/extensions/ryugi.ts"
+      ],
+      "mcp": [
+        "codebase-memory-mcp"
+      ],
+      "lsp": [
+        "typescript-language-server",
+        "rust-analyzer"
+      ],
+      "dap": []
+    },
+    {
       "harness": "pi",
       "id": "scrapling-pi",
       "name": "Scrapling · Pi",
@@ -62,6 +84,14 @@
         {
           "kind": "collection",
           "path": "${roots.wayfinder}/dependent-skills/codebase-exploration"
+        },
+        {
+          "kind": "skill",
+          "path": "${roots.expert_translate}"
+        },
+        {
+          "kind": "skill",
+          "path": "${roots.pdf_book_translate}"
         }
       ],
       "extensions": [
@@ -89,7 +119,8 @@
         "${roots.wayfinder_skills}/wayfinder",
         "${roots.wayfinder}/dependent-skills/codebase-exploration/writing-for-agents",
         "${roots.wayfinder}/dependent-skills/codebase-exploration/improve-codebase-architecture",
-        "${roots.wayfinder}/dependent-skills/codebase-exploration/expert-translate",
+        "${roots.expert_translate}",
+        "${roots.pdf_book_translate}",
         "${roots.wayfinder}/dependent-skills/codebase-exploration/grilling",
         "${roots.wayfinder}/dependent-skills/codebase-exploration/domain-modeling",
         "${roots.wayfinder}/dependent-skills/codebase-exploration/codebase-design",
@@ -183,15 +214,31 @@
         },
         {
           "kind": "skill",
-          "path": "${roots.wayfinder}/dependent-skills/codebase-exploration/grill-with-docs"
+          "path": "${roots.matt_pocock_skills}/engineering/grill-with-docs"
         },
         {
           "kind": "skill",
-          "path": "${roots.wayfinder}/dependent-skills/codebase-exploration/grilling"
+          "path": "${roots.matt_pocock_skills}/productivity/grilling"
         },
         {
           "kind": "skill",
-          "path": "${roots.wayfinder}/dependent-skills/codebase-exploration/domain-modeling"
+          "path": "${roots.matt_pocock_skills}/engineering/domain-modeling"
+        },
+        {
+          "kind": "skill",
+          "path": "${roots.wayfinder}/skills/to-spec"
+        },
+        {
+          "kind": "skill",
+          "path": "${roots.wayfinder}/skills/to-contract"
+        },
+        {
+          "kind": "skill",
+          "path": "${roots.matt_pocock_skills}/engineering/improve-codebase-architecture"
+        },
+        {
+          "kind": "skill",
+          "path": "${roots.matt_pocock_skills}/engineering/codebase-design"
         }
       ],
       "extensions": [

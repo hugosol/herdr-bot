@@ -13,6 +13,8 @@ pub(crate) struct Bot {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     group: Option<String>,
     name: String,
+    #[serde(default = "default_visible")]
+    pub(crate) visible: bool,
     pub(super) when: String,
     pub(super) description: String,
     pub(super) input_rule: String,
@@ -24,6 +26,8 @@ pub(crate) struct Bot {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) script: Option<String>,
 }
+
+fn default_visible() -> bool { true }
 
 impl Bot {
     pub(super) fn validate_target(&self) -> Result<(), DirectoryError> {
@@ -123,25 +127,14 @@ pub(crate) fn read_bots(access: &FileAccess, directory: &Path) -> Result<BotCata
 
 /// Resolve the shared identity with the same conflict and directory checks as
 /// the public catalog; a Bot ID is never a filename or a Task name.
-pub(crate) enum DelegationTarget {
-    Task(String),
-    Map(String),
-}
-
-pub(crate) fn delegation_bot(directory: &Path, id: &str) -> Result<(serde_json::Value, DelegationTarget), DirectoryError> {
+pub(crate) fn resolve_bot(directory: &Path, id: &str) -> Result<Bot, DirectoryError> {
     with_definitions(&[directory.to_owned()], "bot-directory-read-failed", |access| {
         let catalog = read_bots(access, directory)?;
-        if let Some(problem) = catalog.problems.iter().find(|problem| problem.bot_id.as_deref() == Some(id) || problem.bot_id.is_none()) {
-            return Err(edit_error("bot-invalid", problem.message.clone()));
+        if let Some(problem) = catalog.problems.into_iter().find(|problem| problem.bot_id.as_deref() == Some(id) || problem.bot_id.is_none()) {
+            return Err(edit_error("bot-invalid", problem.message));
         }
-        let bot = catalog.bots.into_iter().find(|bot| bot.id == id)
-            .ok_or_else(|| edit_error("bot-not-found", "目标 Bot 不存在。"))?;
-        let target = match (&bot.task_id, &bot.map_file) {
-            (Some(id), None) if !id.trim().is_empty() => DelegationTarget::Task(id.clone()),
-            (None, Some(file)) if !file.trim().is_empty() => DelegationTarget::Map(file.clone()),
-            _ => return Err(edit_error("bot-target-required", "Bot 必须具有明确的 Task 或 Map 目标。")),
-        };
-        Ok((serde_json::to_value(bot).expect("Bot serialization"), target))
+        catalog.bots.into_iter().find(|bot| bot.id == id)
+            .ok_or_else(|| edit_error("bot-not-found", "目标 Bot 不存在。"))
     })
 }
 pub(crate) async fn list_bots(state: crate::AppState) -> Result<BotCatalog, DirectoryError> {

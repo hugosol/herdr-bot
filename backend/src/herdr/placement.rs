@@ -7,12 +7,12 @@
 
 use std::{borrow::Cow, path::Path, time::Duration};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::{HerdrClient, HerdrError, Workspace};
 
 /// The existing public Chat request's choice, not a Herdr object identity.
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum WorkspaceTarget {
     #[default]

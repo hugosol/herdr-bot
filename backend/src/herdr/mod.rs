@@ -12,7 +12,8 @@ pub(crate) mod launch;
 pub(crate) mod native_status;
 pub(crate) mod placement;
 
-pub use client::{CreatedTab, HerdrClient, HerdrError, NavigationTarget, Workspace};
-pub(crate) use client::LaunchTarget;
+pub use client::{AgentLaunchEffect, CreatedTab, HerdrClient, HerdrError, NavigationTarget, Workspace};
+pub(crate) use app::nonce as secure_id;
+pub(crate) use client::{LaunchTarget, LaunchVerificationError};
 pub use identity::NativeSession;
-pub(crate) use identity::{RestoreEvidence, read_existing_native_id, read_native_id};
+pub(crate) use identity::read_existing_native_id;

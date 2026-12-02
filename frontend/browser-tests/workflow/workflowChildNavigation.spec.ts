@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test, type Page, type TestInfo } from '@playwright/test'
-import { startServer, type E2EServer } from '../support/support'
+import { fixtureChatId, postWorkflowFixture, startServer, type E2EServer } from '../support/support'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
@@ -16,14 +16,14 @@ async function nestedFixture(page: Page) {
   const host = server = await startServer({ separateCwd: true, herdr: { workspaceName: 'navigation-zone', workspaces: [{ workspace_id: 'navigation-workspace', label: 'navigation-zone' }] } })
   const zone = path.join(path.dirname(host.configPath), 'navigation-zone')
   fs.mkdirSync(zone)
-  const post = async (route: string, data: unknown, status = 200) => {
-    const response = await page.request.post(`${host.baseURL}${route}`, { data })
-    expect(response.status(), await response.text()).toBe(status)
+  const post = async (route: string, data: object, status = 200) => {
+    const response = await postWorkflowFixture(host, route, data)
+    expect(response.status, await response.clone().text()).toBe(status)
     return response.json()
   }
   await post('/api/zones', { id: 'zone', path: zone })
   const task = async (name: string, taskType: string) => {
-    const value = await post('/api/tasks', { name, taskType, agent: 'omp', chatName: '{chat.id}', model: 'default', thinking: 'default', prompt: '' })
+    const value = await post('/api/tasks', { name, taskType, agent: 'omp', chatName: '{chat.no}', model: 'default', thinking: 'default', prompt: '' })
     return value.tasks.find((item: { name: string }) => item.name === name).id as string
   }
   const manager = await task('Navigation manager', 'manager'), worker = await task('Navigation worker', 'normal')
@@ -42,16 +42,16 @@ async function nestedFixture(page: Page) {
   expect(streamResponse.headers()['content-type']).toContain('text/event-stream')
   await page.getByTestId('tab-scheduler').click()
   await page.locator('button[data-map-file="root.json"]').click()
-  await page.getByRole('button', { name: '+ 发起 Run', exact: true }).click()
+  await page.getByRole('button', { name: '开始', exact: true }).click()
   await page.getByRole('combobox', { name: '管理者 Task' }).selectOption(manager)
   await page.getByRole('combobox', { name: '管理者 zone' }).selectOption('zone')
   await page.getByRole('textbox', { name: '本次要求', exact: true }).fill('ROOT NAVIGATION INPUT')
-  await page.getByRole('button', { name: '启动 Run', exact: true }).click()
+  await page.getByRole('button', { name: '发起流程', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Run 详情', exact: true })).toBeVisible()
   const rootId = page.url().split('#workflow/')[1]
-  await post('/api/workflow/manager/prepare_inputs', { sessionId: 'navigation-root', fileInputs: [], confirmed: true, reason: 'Reviewed navigation fixture inputs' })
+  await post('/api/workflow/manager/prepare_inputs', { chatId: fixtureChatId(host, 'navigation-root'), fileInputs: [], confirmed: true, reason: 'Reviewed navigation fixture inputs' })
   native('navigation-old-child')
-  const dispatch = await post('/api/workflow/manager/dispatch', { sessionId: 'navigation-root', nodes: ['A'] })
+  const dispatch = await post('/api/workflow/manager/dispatch', { chatId: fixtureChatId(host, 'navigation-root'), nodes: ['A'] })
   expect(dispatch.results[0].status).toBe('running')
   return { host, rootId, post, native, old: dispatch.snapshot.nodes.A.execution }
 }
@@ -61,9 +61,9 @@ async function nestedFixture(page: Page) {
 // navigation from a static link; retry makes a latest-child-only link wrong.
 test('P36 root and child Runs remain peers and current and retained executions navigate to their own persisted child', async ({ page }, info) => {
   const { host, rootId, post, native, old } = await nestedFixture(page)
-  await post('/api/workflow/manager/fail', { sessionId: 'navigation-root', nodeId: 'A', reason: 'Inspect old effects before retry' })
+  await post('/api/workflow/manager/fail', { chatId: fixtureChatId(host, 'navigation-root'), nodeId: 'A', reason: 'Inspect old effects before retry' })
   native('navigation-current-child')
-  const retried = await post('/api/workflow/manager/retry', { sessionId: 'navigation-root', nodeId: 'A', confirmed: true, reason: 'Explicit new attempt' })
+  const retried = await post('/api/workflow/manager/retry', { chatId: fixtureChatId(host, 'navigation-root'), nodeId: 'A', confirmed: true, reason: 'Explicit new attempt' })
   const current = retried.snapshot.nodes.A.execution
   expect(current.childRunId).not.toBe(old.childRunId)
   expect(retried.snapshot.nodes.A.previousExecutions[0].execution.childRunId).toBe(old.childRunId)
@@ -132,9 +132,9 @@ test('P36 root and child Runs remain peers and current and retained executions n
 // so the page must read the deliberately incomplete, real historical records.
 test('P36 missing current and retained child associations stay explicit without guessing existing children', async ({ page }, info) => {
   const { host, rootId, post, native, old } = await nestedFixture(page)
-  await post('/api/workflow/manager/fail', { sessionId: 'navigation-root', nodeId: 'A', reason: 'Keep old attempt' })
+  await post('/api/workflow/manager/fail', { chatId: fixtureChatId(host, 'navigation-root'), nodeId: 'A', reason: 'Keep old attempt' })
   native('navigation-current-child')
-  await post('/api/workflow/manager/retry', { sessionId: 'navigation-root', nodeId: 'A', confirmed: true, reason: 'New attempt' })
+  await post('/api/workflow/manager/retry', { chatId: fixtureChatId(host, 'navigation-root'), nodeId: 'A', confirmed: true, reason: 'New attempt' })
   await host.stop()
   const runRoot = path.join(host.cwd, '.data/workflow-runs')
   const parentPath = path.join(runRoot, rootId, 'run.json')

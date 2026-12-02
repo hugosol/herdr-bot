@@ -31,6 +31,7 @@ test('empty bot list creates an independent-ID editable bundled draft and persis
   const id = page.getByLabel('Bot ID', { exact: true })
   const json = page.getByLabel('Bot 内容 JSON', { exact: true })
   await expect(id).toHaveValue('')
+  await expect(page.getByRole('checkbox', { name: 'visible', exact: true })).toBeChecked()
   expect(inventory(root)).toEqual({})
   await page.getByRole('button', { name: 'cancel', exact: true }).click()
   expect(inventory(root)).toEqual({})
@@ -44,16 +45,49 @@ test('empty bot list creates an independent-ID editable bundled draft and persis
   await expect(preview).toContainText('../outside:weather\\id')
   await expect(preview).toContainText('只核对账目，不查询天气')
   const response = await page.request.get(`${server.baseURL}/api/scheduler/bots`)
-  expect((await response.json()).bots).toEqual([{ ...content, id: '../outside:weather\\id' }])
+  const expected = { ...content, id: '../outside:weather\\id', visible: true }
+  expect((await response.json()).bots).toEqual([expected])
   const files = inventory(root)
   expect(files['sentinel.json']).toBe('do not overwrite\n')
   const created = Object.keys(files).filter(name => name !== 'sentinel.json')
   expect(created).toHaveLength(1)
   expect(created[0]).toMatch(/^bot-[a-zA-Z0-9-]+\.json$/)
-  expect(JSON.parse(files[created[0]])).toEqual({ ...content, id: '../outside:weather\\id' })
+  expect(JSON.parse(files[created[0]])).toEqual(expected)
   expect(fs.existsSync(path.join(server.cwd, 'outside:weather\\id'))).toBe(false)
   expect(inventory(maps)).toEqual(mapBefore)
   expect(server.herdrCalls()).toEqual([])
+})
+
+test('chief visibility toggles, persists on reload, and never removes the Bot from management', async ({ page }, info) => {
+  server = await startServer({ separateCwd: true })
+  const id = 'chief-visibility'
+  const root = path.join(server.cwd, 'meta-data/bots')
+  fs.mkdirSync(root, { recursive: true })
+  const file = path.join(root, 'legacy.json')
+  fs.writeFileSync(file, JSON.stringify({ ...content, id }))
+  const list = page.getByRole('region', { name: '共享 Bot 列表', exact: true })
+  const toggle = page.getByRole('button', { name: 'visible', exact: true })
+  const form = page.getByRole('form', { name: 'Bot 编辑', exact: true })
+  const colors: string[] = []
+  for (const visible of [false, true]) {
+    await open(page)
+    await list.getByRole('button', { name: `人工审计 · ${id}`, exact: true }).click()
+    await expect(toggle).toHaveAttribute('aria-pressed', String(!visible))
+    await toggle.click()
+    await expect(toggle).toHaveAttribute('aria-pressed', String(visible))
+    await expect(form).toHaveCount(0)
+    colors.push(await toggle.locator('span').first().evaluate(element => getComputedStyle(element).backgroundColor))
+    await page.screenshot({ path: info.outputPath(`visible-${visible}.png`), fullPage: true })
+    const catalog = await page.request.get(`${server.baseURL}/api/scheduler/bots`)
+    expect(catalog.ok()).toBe(true)
+    expect(await catalog.json()).toEqual({ bots: [{ ...content, id, visible }] })
+    expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toEqual({ ...content, id, visible })
+  }
+  await open(page)
+  await list.getByRole('button', { name: `人工审计 · ${id}`, exact: true }).click()
+  await page.getByRole('button', { name: 'edit', exact: true }).click()
+  await expect(page.getByRole('checkbox', { name: 'visible', exact: true })).toBeChecked()
+  expect(colors[0]).not.toBe(colors[1])
 })
 
 // P6 P10 P12 P28: this non-weather definition has no sample inputs. A merge
@@ -73,7 +107,7 @@ test('editing loads only real content, keeps immutable identity and original fil
   await expect(id).toHaveAttribute('readonly', '')
   const json = page.getByLabel('Bot 内容 JSON', { exact: true })
   expect(JSON.parse(await json.inputValue())).toEqual(content)
-  const updated = { name: '', when: '按需核对', description: '审计新版本', input_rule: '原始凭据', output_rule: '独立核对意见' }
+  const updated = { name: '', when: '按需核对', description: '审计新版本', input_rule: '原始凭据', output_rule: '独立核对意见', visible: true }
   await json.fill(JSON.stringify(updated))
   await page.getByRole('button', { name: 'save', exact: true }).click()
   await expect(page.getByRole('region', { name: 'Bot 预览', exact: true })).toContainText('审计新版本')
@@ -145,7 +179,7 @@ test('invalid bot content cannot bypass validation and keeps the original ID and
   await json.fill(JSON.stringify(validEmpty))
   await page.getByRole('button', { name: 'save', exact: true }).click()
   await expect(page.getByRole('region', { name: 'Bot 预览', exact: true })).toContainText('invalid-candidate')
-  expect((await (await page.request.get(`${server.baseURL}/api/scheduler/bots`)).json()).bots).toEqual([{ ...validEmpty, id: 'invalid-candidate' }])
+  expect((await (await page.request.get(`${server.baseURL}/api/scheduler/bots`)).json()).bots).toEqual([{ ...validEmpty, id: 'invalid-candidate', visible: true }])
 })
 
 test('Bot save rejects legacy title fields and reads back only the name contract', async ({ request }) => {
@@ -167,13 +201,13 @@ test('Bot save rejects legacy title fields and reads back only the name contract
     data: { id: 'name-contract', content: JSON.stringify(content), revision: null },
   })
   expect(response.ok()).toBe(true)
-  const expected = { ...content, id: 'name-contract' }
+  const expected = { ...content, id: 'name-contract', visible: true }
   expect(await response.json()).toEqual(expected)
   const catalog = await request.get(`${server.baseURL}/api/scheduler/bots`)
   expect((await catalog.json()).bots).toEqual([expected])
   const draft = await request.post(`${server.baseURL}/api/scheduler/bots/edit`, { data: { id: 'name-contract' } })
   const saved = await draft.json()
-  expect(saved.content).toEqual(content)
+  expect(saved.content).toEqual({ ...content, visible: true })
   expect(JSON.parse(fs.readFileSync(path.join(root, saved.revision.file), 'utf8'))).toEqual(expected)
 })
 
@@ -184,7 +218,7 @@ test('confirmed Bot save ends the draft even when catalog delivery fails, and ex
   await open(page)
   await page.getByRole('button', { name: 'new', exact: true }).click()
   await page.getByLabel('Bot ID', { exact: true }).fill('saved-before-refresh-failure')
-  const saved = { ...content, name: '目录恢复后可见', description: '真实提交后的独立内容' }
+  const saved = { ...content, name: '目录恢复后可见', description: '真实提交后的独立内容', visible: true }
   await page.getByLabel('Bot 内容 JSON', { exact: true }).fill(JSON.stringify(saved))
   await page.route('**/api/scheduler/bots', async route => {
     const response = await route.fetch()
@@ -211,7 +245,7 @@ test('a committed Bot save whose response is lost retains the exact draft and re
   await open(page)
   await page.getByRole('button', { name: 'new', exact: true }).click()
   const id = 'committed-without-response'
-  const raw = '\n' + JSON.stringify({ ...content, description: '响应丢失但文件已提交' }, null, 3) + '\n'
+  const raw = '\n' + JSON.stringify({ ...content, description: '响应丢失但文件已提交', visible: true }, null, 3) + '\n'
   await page.getByLabel('Bot ID', { exact: true }).fill(id)
   await page.getByLabel('Bot 内容 JSON', { exact: true }).fill(raw)
   await page.route('**/api/scheduler/bots/save', async route => {
@@ -478,7 +512,7 @@ test('saving a shared capability updates all references and tab refresh invalida
   }
   expect(inventory(maps)).toEqual(mapBytes)
   expect(Object.keys(inventory(root))).toEqual(['shared-original.json'])
-  expect((await (await page.request.get(`${server.baseURL}/api/scheduler/bots`)).json()).bots).toEqual([{ ...content, id: 'shared-audit', name: '共享能力新版', description: '三个引用者均看到新版核对说明' }])
+  expect((await (await page.request.get(`${server.baseURL}/api/scheduler/bots`)).json()).bots).toEqual([{ ...content, id: 'shared-audit', name: '共享能力新版', description: '三个引用者均看到新版核对说明', visible: true }])
   await page.getByTestId('tab-bot').click()
   await page.getByRole('region', { name: '共享 Bot 列表', exact: true }).getByRole('button', { name: '共享能力新版 · shared-audit', exact: true }).click()
   fs.writeFileSync(path.join(maps, 'second.json'), JSON.stringify({ ...second, nodes: {} }))

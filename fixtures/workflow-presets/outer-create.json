@@ -1,0 +1,65 @@
+{
+  "title": "Create a Task and wrap it as a Bot",
+  "description": "Create and optimize a normal Task, then call the wrapper Map and optimize the delivered Bot.",
+  "map_input_rule": {
+    "description": "Use the Run request for Task requirements.",
+    "files": [{"id":"materials","description":"Optional references for Task creation and Bot optimization.","required":false}]
+  },
+  "nodes": {
+    "w1": {
+      "title": "Create the normal Task",
+      "bot_id": "create-task",
+      "input": "Create the requested normal Task. Record its identity, requirements and scope of authorization in the handoff.",
+      "input_rule": [{"id":"materials","type":"run","run_file_ref":"materials"}],
+      "output_rule": [{"id":"handoff"}],
+      "blocked_by": [],
+      "auto_approved": false,
+      "auto_close": false,
+      "end_node": false,
+      "zone": "node"
+    },
+    "w2": {
+      "title": "Polish the Task prompt",
+      "bot_id": "optimize-prompt",
+      "input": "Use the creation handoff to preserve the Task's meaning. Hand off the existing Task ID and authorized Bot scope to the wrapper.",
+      "input_rule": [{"id":"task_created","type":"node","source_node_ref":"w1","node_output_ref":"handoff"}],
+      "output_rule": [{"id":"saved"},{"id":"handoff"}],
+      "blocked_by": ["w1"],
+      "auto_approved": true,
+      "auto_close": true,
+      "end_node": false,
+      "zone": "node"
+    },
+    "wrap_bot": {
+      "title": "Wrap the optimized Task",
+      "bot_id": "create-bot-wrapper",
+      "input": "Pass the request and available references to the wrapper. After the child Run finishes, hand off the Bot it saved.",
+      "input_rule": [
+        {"id":"request","type":"node","source_node_ref":"w2","node_output_ref":"handoff"},
+        {"id":"materials","type":"run","run_file_ref":"materials"}
+      ],
+      "output_rule": [{"id":"saved"},{"id":"handoff"}],
+      "blocked_by": ["w2"],
+      "auto_approved": true,
+      "auto_close": false,
+      "end_node": false,
+      "zone": "node"
+    },
+    "optimize_bot": {
+      "title": "Optimize the delivered Bot",
+      "bot_id": "optimize-bot",
+      "input": "Use the wrapper's saved Bot and handoff to optimize the approved Bot and Task fields. Preserve their identities and binding.",
+      "input_rule": [
+        {"id":"bot_saved","type":"node","source_node_ref":"wrap_bot","node_output_ref":"saved"},
+        {"id":"bot_handoff","type":"node","source_node_ref":"wrap_bot","node_output_ref":"handoff"},
+        {"id":"materials","type":"run","run_file_ref":"materials"}
+      ],
+      "output_rule": [{"id":"saved"},{"id":"handoff"}],
+      "blocked_by": ["wrap_bot"],
+      "auto_approved": false,
+      "auto_close": false,
+      "end_node": false,
+      "zone": "node"
+    }
+  }
+}

@@ -1,13 +1,13 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { test, expect } from '@playwright/test'
-import { startServer, type E2EServer } from '../support/support'
+import { postChatAgent, registerChat, startServer, type E2EServer } from '../support/support'
 import { expectNoHorizontalOverflow } from '../support/ui'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
 
-const chat = { sessionId: 'saved-node-chat', workspaceId: 'w1', tabId: 't1', paneId: 'p1', agentName: 'omp' }
+const chat = { chatId: 'saved-node-chat', workspaceId: 'w1', tabId: 't1', paneId: 'p1', agentName: 'omp' }
 const node = (status: string) => ({ status, execution: null, failure: null, completion: null, previousExecutions: [] })
 async function fixture() {
   server = await startServer({ separateCwd: true, herdr: {} })
@@ -21,7 +21,7 @@ async function fixture() {
   for (const sample of runs) {
     const dir = path.join(root, sample.id)
     fs.mkdirSync(dir)
-    fs.writeFileSync(path.join(dir, 'run.json'), JSON.stringify({ managerTaskId: 'saved-manager-task', zone: 'C:/saved-zone', workspaceName: 'saved-workspace', mapInput: { runInput: `USER INPUT ${sample.id}`, files: [] }, manager: { ...chat, sessionId: 'saved-manager-chat' }, finished: null, ...sample }))
+    fs.writeFileSync(path.join(dir, 'run.json'), JSON.stringify({ managerTaskId: 'saved-manager-task', zone: 'C:/saved-zone', workspaceName: 'saved-workspace', mapInput: { runInput: `USER INPUT ${sample.id}`, files: [] }, manager: { ...chat, chatId: 'saved-manager-chat' }, finished: null, ...sample }))
     fs.writeFileSync(path.join(dir, 'history.jsonl'), '')
     fs.writeFileSync(path.join(dir, 'messages.jsonl'), '')
   }
@@ -33,7 +33,7 @@ async function currentFixture() {
   const { server, root } = context
   const maps = path.join(server.cwd, 'meta-data/workflow-maps'), bots = path.join(server.cwd, 'meta-data/bots')
   fs.mkdirSync(maps, { recursive: true }); fs.mkdirSync(bots, { recursive: true })
-  const taskResponse = await fetch(`${server.baseURL}/api/tasks`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: '当前执行 Task', taskType: 'normal', agent: 'omp', chatName: '{chat.id}', model: 'default', thinking: 'default', skill: null, prompt: '' }) })
+  const taskResponse = await fetch(`${server.baseURL}/api/tasks`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: '当前执行 Task', taskType: 'normal', agent: 'omp', chatName: '{chat.no}', model: 'default', thinking: 'default', skill: null, prompt: '' }) })
   expect(taskResponse.status).toBe(200)
   const taskId = (await taskResponse.json()).tasks[0].id
   fs.writeFileSync(path.join(bots, 'worker.json'), JSON.stringify({ id: 'worker', name: '当前共享 Bot', when: '', description: '', input_rule: '', output_rule: '', task_id: taskId }))
@@ -57,20 +57,19 @@ async function currentFixture() {
   const source = path.join(root, 'saved-brief.txt')
   fs.writeFileSync(source, 'SAVED FILE BODY NOT RENDERED')
   run.mapInput.files = [{ id: 'brief', path: source }]
+  const connection = await registerChat(server, 'saved-node-native', { cwd: 'C:/saved-execution-zone', sessionName: '仍在收尾', agentType: 'omp' })
   run.nodes = {
-    A: { ...node('completed'), execution: { autoApproved: true, approved: true, approvalSource: 'auto', agent: 'omp', id: 'exec-A', taskId, zone: 'C:/saved-execution-zone', chat }, completion: { id: 'complete-A', at: 4000, actor: run.manager, reason: '交接材料已核实' } },
-    B: { ...node('failed'), execution: { autoApproved: true, approved: false, approvalSource: null, agent: 'omp', id: 'exec-B', taskId: 'deleted-task', zone: 'C:/failed-zone', chat: { ...chat, sessionId: 'failed-chat' } }, failure: { stage: 'execution', message: '缺少已核实的源文件' } },
+    A: { ...node('completed'), execution: { autoApproved: true, approved: true, approvalSource: 'auto', agent: 'omp', id: 'exec-A', taskId, zone: 'C:/saved-execution-zone', chat: { ...chat, chatId: connection.chatId } }, completion: { id: 'complete-A', at: 4000, actor: run.manager, reason: '交接材料已核实' } },
+    B: { ...node('failed'), execution: { autoApproved: true, approved: false, approvalSource: null, agent: 'omp', id: 'exec-B', taskId: 'deleted-task', zone: 'C:/failed-zone', chat: { ...chat, chatId: 'failed-chat' } }, failure: { stage: 'execution', message: '缺少已核实的源文件' } },
     C: node('pending'), D: node('pending'),
-    E: { ...node('running'), execution: { autoApproved: true, approved: false, approvalSource: null, agent: 'omp', id: 'exec-E', taskId, zone: 'C:/report-zone', chat: { ...chat, sessionId: 'report-chat-offline' } } },
+    E: { ...node('running'), execution: { autoApproved: true, approved: false, approvalSource: null, agent: 'omp', id: 'exec-E', taskId, zone: 'C:/report-zone', chat: { ...chat, chatId: 'report-chat-offline' } } },
   }
   fs.writeFileSync(runPath, JSON.stringify(run))
   const report = { id: 'report-current', type: 'report', at: 5000, runId: 'new-run', nodeId: 'E', executionId: 'exec-E', from: run.nodes.E.execution.chat, to: run.manager, body: '报告正文：结果在 result.txt，限制为只读' }
   fs.writeFileSync(path.join(root, 'new-run/messages.jsonl'), JSON.stringify(report) + '\n')
   // A is actually online/working while the saved node is completed. E has no
   // live registration while its saved state is running: never derive graph from Chat.
-  const online = await fetch(`${server.baseURL}/api/sessions/events`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sessionId: chat.sessionId, kind: 'register', data: { cwd: 'C:/saved-execution-zone', sessionName: '仍在收尾', agentType: 'omp' } }) })
-  expect(online.status).toBe(200)
-  const working = await fetch(`${server.baseURL}/api/sessions/events`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sessionId: chat.sessionId, kind: 'state', data: { value: 'working' } }) })
+  const working = await postChatAgent(server, '/api/sessions/events', connection, { kind: 'state', data: { value: 'working' } })
   expect(working.status).toBe(200)
   return { ...context, mapPath, frozenPath, definition, run, runPath, report }
 }
@@ -181,7 +180,7 @@ test('P51.01 P52.01 current Map graph and node details distinguish execution fac
 for (const condition of ['missing', 'invalid', 'mismatch'] as const) {
   test(`P13 ${condition} frozen definition never falls back to the legal source Map @time-contract`, async ({ page }, info) => {
     const { server, root, mapPath, frozenPath, definition, run, runPath, report } = await currentFixture()
-    run.nodes.E.previousExecutions = [{ execution: { autoApproved: true, approved: false, approvalSource: null, agent: 'omp', id: 'old-exec-E', taskId: 'old-saved-task', zone: 'C:/old-zone', chat: { ...chat, sessionId: 'saved-old-chat' } }, failure: { stage: 'execution', message: '旧执行已保留的失败' } }]
+    run.nodes.E.previousExecutions = [{ execution: { autoApproved: true, approved: false, approvalSource: null, agent: 'omp', id: 'old-exec-E', taskId: 'old-saved-task', zone: 'C:/old-zone', chat: { ...chat, chatId: 'saved-old-chat' } }, failure: { stage: 'execution', message: '旧执行已保留的失败' } }]
     fs.writeFileSync(runPath, JSON.stringify(run))
     fs.writeFileSync(path.join(root, 'new-run/messages.jsonl'), JSON.stringify({ ...report, id: 'report-old', executionId: 'old-exec-E', body: '旧执行报告正文仍可读取', from: run.nodes.E.previousExecutions[0].execution.chat, at: 4500 }) + '\n' + JSON.stringify(report) + '\n')
     const records = ['run.json', 'history.jsonl', 'messages.jsonl'].map(file => fs.readFileSync(path.join(root, 'new-run', file), 'utf8'))

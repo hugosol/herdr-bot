@@ -11,8 +11,8 @@ async fn setup(session: &str) -> (Scenario, Value) {
     let root = s.start(session).await;
     (s, root)
 }
-async fn action(s: &Scenario, route: &str, body: Value, status: u16) -> Value {
-    let response = post_json_over_tcp(s.server.addr(), &format!("/api/workflow/manager/{route}"), &body.to_string()).await;
+async fn action(s: &Scenario, identity: &str, route: &str, body: Value, status: u16) -> Value {
+    let response = s.agent(identity, &format!("/api/workflow/manager/{route}"), body).await;
     assert_eq!(response.status, status, "{}", response.body);
     serde_json::from_str(&response.body).unwrap()
 }
@@ -45,15 +45,15 @@ async fn partial_child_registered_without_chat_cannot_be_reconciled_away() {
     let calls = s.herdr.calls();
     let started = common::read_json_lines(&s.herdr.path().join("started.jsonl"));
     assert_eq!(started.len(), 1, "only the root manager actually started");
-    let uncertain = action(&s, "reconcile_dispatch", json!({"sessionId":"partial-root","nodeId":"A","finding":"uncertain","reason":"Child exists; Chat start rejected"}), 200).await;
+    let uncertain = action(&s, "partial-root", "reconcile_dispatch", json!({"nodeId":"A","finding":"uncertain","reason":"Child exists; Chat start rejected"}), 200).await;
     assert_eq!(uncertain["snapshot"]["nodes"]["A"]["status"], "failed");
-    let absent = action(&s, "reconcile_dispatch", json!({"sessionId":"partial-root","nodeId":"A","finding":"not_created","reason":"No native Chat"}), 409).await;
+    let absent = action(&s, "partial-root", "reconcile_dispatch", json!({"nodeId":"A","finding":"not_created","reason":"No native Chat"}), 409).await;
     assert_eq!(absent["code"], "dispatch-child-already-known");
     assert_eq!(disk(&s, root["id"].as_str().unwrap()), uncertain["snapshot"]);
     assert_eq!(disk(&s, root["id"].as_str().unwrap())["nodes"]["A"]["execution"], execution);
     assert_eq!(child_detail(&s, child).await["run"], disk(&s, child));
     assert_eq!(s.herdr.calls(), calls);
-    action(&s, "retry", json!({"sessionId":"partial-root","nodeId":"A","confirmed":true,"reason":"Try blindly"}), 409).await;
+    action(&s, "partial-root", "retry", json!({"nodeId":"A","confirmed":true,"reason":"Try blindly"}), 409).await;
     assert_eq!(s.herdr.calls(), calls);
 }
 
@@ -67,7 +67,7 @@ async fn partial_child_association_reconciliation_preserves_the_original_chat_wi
     let release = s.data.path().join("identity-release");
     s.herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"association-child"},"native_cwd":s.data.path().join("node-zone"),"native_session_gate":{"wait_for_file":release,"timeout_ms":10000}}));
     let before_dispatch = s.herdr.calls().len();
-    let request = common::OpenJsonRequest::submit(s.server.addr(), "/api/workflow/manager/dispatch", r#"{"sessionId":"association-root","nodes":["A"]}"#).await;
+    let request = agent_open(s.server.addr(), &s.chat("association-root"), "/api/workflow/manager/dispatch", json!({"nodes":["A"]})).await;
     let observation = std::panic::AssertUnwindSafe(async {
         assert!(common::wait_until(Duration::from_secs(5), || s.herdr.calls().iter().skip(before_dispatch).any(|call| call["kind"] == "agent_get")).await);
         let parent = disk(&s, root["id"].as_str().unwrap());
@@ -82,17 +82,19 @@ async fn partial_child_association_reconciliation_preserves_the_original_chat_wi
     assert_eq!(response.status, 200, "{}", response.body);
     let failed: Value = serde_json::from_str(&response.body).unwrap();
     assert_eq!(failed["results"][0]["failure"]["stage"], "child-association");
+    let registration = s.chat("association-child");
+    assert_eq!(failed["results"][0]["effects"]["chatId"], registration.chat_id);
     assert_eq!(failed["results"][0]["effects"]["sessionId"], "association-child");
     assert_eq!(failed["results"][0]["effects"]["inputAttempted"], false);
     assert!(disk(&s, &child)["manager"].is_null());
     let before = s.herdr.calls();
-    let repaired = action(&s, "reconcile_dispatch", json!({"sessionId":"association-root","nodeId":"A","finding":"created","reason":"Read exact original host identity after releasing disk lock"}), 200).await;
+    let repaired = action(&s, "association-root", "reconcile_dispatch", json!({"nodeId":"A","finding":"created","reason":"Read exact original host identity after releasing disk lock"}), 200).await;
     let chat = &repaired["snapshot"]["nodes"]["A"]["execution"]["chat"];
-    assert_eq!(chat["sessionId"], "association-child");
+    assert_eq!(chat["chatId"], registration.chat_id);
     assert_eq!(disk(&s, &child)["manager"], *chat);
     assert_eq!(child_detail(&s, &child).await["run"], disk(&s, &child));
     assert_eq!(disk(&s, root["id"].as_str().unwrap()), repaired["snapshot"]);
-    let status = action(&s, "status", json!({"sessionId":"association-child"}), 200).await;
+    let status = action(&s, "association-child", "status", json!({}), 200).await;
     assert_eq!(status["snapshot"]["id"], child);
     let after = s.herdr.calls();
     assert!(after[before.len()..].iter().all(|call| call["kind"] == "agent_get"));
@@ -115,24 +117,32 @@ async fn partial_child_not_created_is_distinct_from_registered_without_chat() {
     assert_eq!(failed["results"][0]["failure"]["stage"], "child-preflight");
     assert!(failed["results"][0]["effects"].get("childRunId").is_none());
     assert!(failed["snapshot"]["nodes"]["A"]["execution"].get("childRunId").is_none());
-    assert_eq!(fs::read_dir(&s.config.scheduler.run_directory).unwrap().count(), 1);
-    let observed = action(&s, "reconcile_dispatch", json!({"sessionId":"absent-root","nodeId":"A","finding":"uncertain","reason":"Observe preflight rejection"}), 200).await;
+    let listed = get_over_tcp(s.server.addr(), "/api/workflow/runs").await;
+    assert_eq!(listed.status, 200, "{}", listed.body);
+    let listed: Value = serde_json::from_str(&listed.body).unwrap();
+    let rows = listed["runs"].as_array().unwrap();
+    assert_eq!(rows.len(), 2, "the candidate is retained independently of execution registration");
+    let draft = rows.iter().find(|run| run["kind"] == "prepared").unwrap();
+    let preparation = &draft["preparation"];
+    assert_eq!(preparation["mode"], "automatic");
+    assert_eq!(preparation["origin"]["parent"]["runId"], root["id"]);
+    assert_eq!(preparation["origin"]["parent"]["nodeId"], "A");
+    let start = format!("/api/workflow/runs/{}/start", draft["id"].as_str().unwrap());
+    let denied = post_json_over_tcp(s.server.addr(), &start, "{}").await;
+    assert_eq!(denied.status, 409, "{}", denied.body);
+    let observed = action(&s, "absent-root", "reconcile_dispatch", json!({"nodeId":"A","finding":"uncertain","reason":"Observe preflight rejection"}), 200).await;
     assert_eq!(observed["snapshot"], failed["snapshot"]);
-    let absent = action(&s, "reconcile_dispatch", json!({"sessionId":"absent-root","nodeId":"A","finding":"not_created","reason":"Preflight rejected before registration; independent run catalog has only parent"}), 200).await;
+    let absent = action(&s, "absent-root", "reconcile_dispatch", json!({"nodeId":"A","finding":"not_created","reason":"Child candidate failed validation; no child execution was registered"}), 200).await;
     assert_eq!(absent["snapshot"]["nodes"]["A"]["status"], "pending");
     assert!(absent["snapshot"]["nodes"]["A"]["execution"].is_null());
     assert_eq!(disk(&s, root["id"].as_str().unwrap()), absent["snapshot"]);
-    let listed = get_over_tcp(s.server.addr(), "/api/workflow/runs").await;
-    assert_eq!(listed.status, 200, "{}", listed.body);
-    assert_eq!(serde_json::from_str::<Value>(&listed.body).unwrap()["runs"].as_array().unwrap().len(), 1);
+    assert_eq!(child_detail(&s, draft["id"].as_str().unwrap()).await, *draft);
     assert_eq!(s.herdr.calls(), calls);
     assert_eq!(common::read_json_lines(&s.herdr.path().join("started.jsonl")).len(), 1);
     assert_eq!(common::read_json_lines(&s.herdr.path().join("submitted.jsonl")).len(), 1);
 }
 
-// The owned run root denies creating child directories, not replacing files
-// inside the already initialized parent. This produces a real OS failure after
-// durable child registration without a product fault-injection interface.
+// Deny the child copy directory without blocking replacement of parent records.
 struct DenyChildDirectories(std::path::PathBuf);
 impl DenyChildDirectories {
     fn change(path: &std::path::Path, remove: bool) {
@@ -149,34 +159,26 @@ impl Drop for DenyChildDirectories {
     fn drop(&mut self) { Self::change(&self.0, true); }
 }
 
-// P31: initialized records are not a prerequisite for acknowledging a durable
-// child registration. A list based only on readable run.json would lose it;
-// an absent-Chat reconciliation would erase it. Neither may launch a host.
 #[tokio::test]
-async fn partial_child_registration_survives_failed_record_initialization() {
+async fn failed_child_copy_does_not_register_an_execution() {
     let (s, root) = setup("initialize-root").await;
     let calls = s.herdr.calls();
     let denial = DenyChildDirectories::new(&s.config.scheduler.run_directory);
     let failed = s.dispatch("initialize-root", &["A"]).await;
     drop(denial);
-    assert_eq!(failed["results"][0]["failure"]["stage"], "child-initialize");
+    assert_eq!(failed["results"][0]["failure"]["stage"], "child-prepare");
     assert_eq!(failed["results"][0]["effects"]["childRecordsInitialized"], false);
-    let child = failed["snapshot"]["nodes"]["A"]["execution"]["childRunId"].as_str().unwrap();
-    assert_eq!(fs::read(s.config.scheduler.run_directory.join(child).join("run.json")).unwrap_err().kind(), std::io::ErrorKind::NotFound);
+    assert!(failed["snapshot"]["nodes"]["A"]["execution"].get("childRunId").is_none());
     assert_eq!(disk(&s, root["id"].as_str().unwrap()), failed["snapshot"]);
-    let detail = child_detail(&s, child).await;
-    assert!(detail["run"].is_null());
-    assert_eq!(detail["startupError"]["stage"], "child-initialize");
-    assert!(detail["readError"].is_string());
     let response = get_over_tcp(s.server.addr(), "/api/workflow/runs").await;
     assert_eq!(response.status, 200, "{}", response.body);
     let listed: Value = serde_json::from_str(&response.body).unwrap();
-    assert!(listed["runs"].as_array().unwrap().iter().any(|run| run["id"] == child && run["run"].is_null() && run["readError"].is_string()));
-    let observed = action(&s, "reconcile_dispatch", json!({"sessionId":"initialize-root","nodeId":"A","finding":"uncertain","reason":"Child registration exists but disk initialization failed"}), 200).await;
+    assert_eq!(listed["runs"].as_array().unwrap().len(), 1);
+    action(&s, "initialize-root", "reconcile_dispatch", json!({"nodeId":"A","finding":"created","reason":"No identity exists"}), 409).await;
+    let observed = action(&s, "initialize-root", "reconcile_dispatch", json!({"nodeId":"A","finding":"uncertain","reason":"Child copy could not be saved"}), 200).await;
     assert_eq!(observed["snapshot"], failed["snapshot"]);
-    let rejected = action(&s, "reconcile_dispatch", json!({"sessionId":"initialize-root","nodeId":"A","finding":"not_created","reason":"No Chat"}), 409).await;
-    assert_eq!(rejected["code"], "dispatch-child-already-known");
-    action(&s, "reconcile_dispatch", json!({"sessionId":"initialize-root","nodeId":"A","finding":"created","reason":"No identity exists"}), 409).await;
+    let absent = action(&s, "initialize-root", "reconcile_dispatch", json!({"nodeId":"A","finding":"not_created","reason":"No child was prepared or registered"}), 200).await;
+    assert_eq!(absent["snapshot"]["nodes"]["A"]["status"], "pending");
     assert_eq!(s.herdr.calls(), calls);
 }
 
@@ -201,14 +203,14 @@ async fn partial_child_submission_distinguishes_rejected_and_unknown_without_rep
         assert_eq!(child_detail(&s, child).await["run"], disk(&s, child));
         assert_eq!(common::read_json_lines(&s.herdr.path().join("submitted.jsonl")).len(), submitted);
         let calls = s.herdr.calls();
-        let unknown = action(&s, "reconcile_dispatch", json!({"sessionId":"submit-root","nodeId":"A","finding":"uncertain","reason":"No verified input acknowledgement"}), 200).await;
+        let unknown = action(&s, "submit-root", "reconcile_dispatch", json!({"nodeId":"A","finding":"uncertain","reason":"No verified input acknowledgement"}), 200).await;
         assert_eq!(unknown["snapshot"], failed["snapshot"]);
-        action(&s, "retry", json!({"sessionId":"submit-root","nodeId":"A","confirmed":true,"reason":"Blind retry"}), 409).await;
+        action(&s, "submit-root", "retry", json!({"nodeId":"A","confirmed":true,"reason":"Blind retry"}), 409).await;
         // A known Chat is NOT evidence that its trigger input was accepted.
-        let observed = action(&s, "reconcile_dispatch", json!({"sessionId":"submit-root","nodeId":"A","finding":"created","reason":"Observe the original Chat only"}), 200).await;
+        let observed = action(&s, "submit-root", "reconcile_dispatch", json!({"nodeId":"A","finding":"created","reason":"Observe the original Chat only"}), 200).await;
         assert_eq!(observed["snapshot"]["nodes"]["A"]["status"], "failed");
         assert_eq!(observed["snapshot"]["nodes"]["A"]["failure"], failed["snapshot"]["nodes"]["A"]["failure"]);
-        action(&s, "retry", json!({"sessionId":"submit-root","nodeId":"A","confirmed":true,"reason":"Still blind retry"}), 409).await;
+        action(&s, "submit-root", "retry", json!({"nodeId":"A","confirmed":true,"reason":"Still blind retry"}), 409).await;
         assert_eq!(disk(&s, root["id"].as_str().unwrap()), observed["snapshot"]);
         let after = s.herdr.calls();
         assert!(after[calls.len()..].iter().all(|call| call["kind"] == "agent_get"));

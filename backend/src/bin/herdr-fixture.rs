@@ -19,8 +19,15 @@
 //!
 //! 原生引用控制：`native_session` 是官方 `{source,agent,kind,value}`，`native_cwd`／
 //! `foreground_cwd` 为实际报告目录；`native_session_delay_ms`、`fail_agent_get` 和
-//! `native_session_gate`（同下述 gate 格式）控制读取。gate 释放后重新读取 behavior，
-//! 所以身份可以在创建页面关闭之后才由外部提供；不会从其他创建或磁盘目录推导。
+//! `native_session_gate`（同下述 gate 格式）控制读取。TUI 在启动时保存各自的观察设置，后续
+//! 启动不会改动已有目标。通过 `behavior.native_targets[agent 名称]` 单独覆盖目标的原生引用、
+//! 实际目录、`launch_pid` 或读取故障。`fail_agent_get_on_read` 仅拒绝该目标的第 N 次读取（从 1 起算）。
+//! 读取 gate 释放后会重新读取此目标的原生引用与目录。
+//!
+//! 自动启动报告使用 `launch_endpoint.txt` 中的实际回环后端。`manual_launch_events` 保留测试对
+//! 报告的控制；否则 TUI 依次发送 identity、register、带凭据的 idle state 和 ready。成功登记的
+//! `{sessionId,chatId,token}` 追加到私有 `chat-registrations.jsonl`，不会进入调用记录或 CLI
+//! 响应。关闭已登记的 Tab 时，以该次启动的凭据注销，而不是按原生会话 ID 查找当前登记。
 //!
 //! `behavior.json` 可延迟或拒绝某一步，用来观察“启动中”“提交中”与失败边界：
 //! `workspace_list_delay_ms`、`tab_create_delay_ms`、`agent_start_delay_ms`、`prompt_delay_ms`，
@@ -31,7 +38,7 @@
 //! 空文本提交与真实 Herdr 一样以 `empty_agent_prompt` 拒绝；拒绝前仍写下调用记录，因为
 //! “herdr-bot 尝试提交什么”与“Herdr 是否接受”是两件需要分别观察的事实。
 //!
-//! 并发用例使用可选的外部屏障：`agent_list_gate`（查询阶段）、
+//! 并发用例使用可选的外部屏障：`workspace_list_gate`、`agent_list_gate`（查询阶段）、
 //! `tab_create_gate`（匹配 Tab 名称）、`agent_start_gate` 与 `prompt_gate`，各自是
 //! `{ "match": 子串, "wait_for_file": 路径, "timeout_ms": 毫秒 }`。调用先写入记录，再在匹配时
 //! 等待释放文件出现（或到超时）才返回；`match` 省略或为空表示不筛选，`timeout_ms` 缺省 30 秒。
@@ -116,9 +123,10 @@ fn flag(behavior: &Value, key: &str) -> bool {
 /// 记录已经在等待之前写下，所以用例能先看见“这一步已被调用”，再确认另一条创建没有被它挡住。
 /// 等到 `timeout_ms` 仍未释放时按超时继续，让用例自己的时限给出失败，而不是让夹具永久挂住。
 fn wait_at_gate(behavior: &Value, key: &str, subject: &str) {
-    let Some(gate) = behavior.get(key) else {
-        return;
-    };
+    wait_for_gate(&behavior[key], subject);
+}
+
+fn wait_for_gate(gate: &Value, subject: &str) {
     if let Some(pattern) = gate.get("match").and_then(Value::as_str) {
         if !pattern.is_empty() && !subject.contains(pattern) {
             return;
@@ -186,6 +194,7 @@ fn workspace_list(args: &[String]) {
         }),
     );
     delay(&behavior, "workspace_list_delay_ms");
+    wait_at_gate(&behavior, "workspace_list_gate", &args.join(" "));
     if flag(&behavior, "fail_workspace_list") {
         fail("workspace_list_failed", "受控夹具拒绝列出 Workspace");
     }
@@ -235,6 +244,7 @@ fn tab_close(args: &[String]) {
             break;
         }
     }
+    end_launch(target);
     record("closed.jsonl", receipt);
     output(json!({"result":{"type":"ok"}}));
 }
@@ -337,7 +347,7 @@ fn agent_start(args: &[String]) {
     delay(&behavior, "agent_start_delay_ms");
     wait_at_gate(&behavior, "agent_start_gate", &args.join(" "));
     if flag(&behavior, "fail_agent_start") {
-        fail("agent_start_failed", "受控夹具拒绝启动 agent");
+        fail("agent_pane_busy", "受控夹具拒绝启动 agent");
     }
 
     let workspace = pane.split(':').next().unwrap_or_default();
@@ -347,13 +357,34 @@ fn agent_start(args: &[String]) {
         env::set_current_dir(cwd).unwrap();
         started["actual_cwd"] = json!(env::current_dir().unwrap());
     }
+    let mut observation = serde_json::Map::new();
+    for key in ["native_session", "native_cwd", "foreground_cwd", "launch_pid",
+        "native_session_pending_reads", "native_session_delay_ms", "native_session_gate", "fail_agent_get",
+        "fail_agent_get_on_read"] {
+        if let Some(value) = behavior.get(key) {
+            observation.insert(key.into(), value.clone());
+        }
+    }
+    started["fixture_native"] = Value::Object(observation);
     record("started.jsonl", started.clone());
     // Herdr 0.9.5 returns this structured stderr envelope when its own
     // readiness deadline expires, even though the CLI process itself exited.
     if flag(&behavior, "timeout_agent_start") {
         fail("timeout", "timed out waiting for agent startup");
     }
+    match behavior["agent_start_fault"].as_str() {
+        Some("not-ready") => fail("agent_not_ready", "agent is blocked during startup"),
+        Some("lost-reply") => {
+            eprintln!("connection closed after the start was dispatched");
+            process::exit(1);
+        }
+        _ => {}
+    }
     report_launch(&behavior, &started);
+    if behavior["agent_start_fault"] == "lost-reply-after-admission" {
+        eprintln!("connection closed after the native owner reported admission");
+        process::exit(1);
+    }
     output(json!({
         "id": "cli:agent:start",
         "result": {
@@ -401,42 +432,144 @@ fn agent_focus(args: &[String]) {
         .unwrap_or_else(|| fail("unknown_agent", "focus target does not exist"));
     fs::write(data_dir().join("focused.json"), json!(target).to_string()).unwrap();
     // Public agent.focus returns AgentInfo, not a generic ok acknowledgement.
+    agent.as_object_mut().unwrap().remove("fixture_native");
     agent["focused"] = json!(!flag(&behavior, "unconfirmed_focus"));
     output(json!({"result":{"type":"agent_info","agent":agent}}));
 }
 
+fn native_settings<'a>(settings: &'a Value, defaults: Option<&'a Value>, name: &str) -> impl Fn(&str) -> Option<&'a Value> {
+    let overrides = &settings["native_targets"][name];
+    let defaults = defaults.unwrap_or(settings);
+    move |key| overrides.get(key).or_else(|| defaults.get(key))
+}
+
 fn agent_get(args: &[String]) {
-    let initial = behavior();
     let target = args.get(2).cloned().unwrap_or_default();
-    record("calls.jsonl", json!({"at":now_ms(),"kind":"agent_get","pid":process::id(),"argv":args,"target":target}));
-    delay(&initial, "native_session_delay_ms");
-    wait_at_gate(&initial, "native_session_gate", &target);
-    if flag(&initial, "fail_agent_get") {
-        fail("agent_get_failed", "受控夹具无法读取精确原生身份");
+    let at = now_ms();
+    let pid = process::id();
+    record("calls.jsonl", json!({"at":at,"kind":"agent_get","pid":pid,"argv":args,"target":target}));
+    let mut read_number = None;
+    let mut read_number = || *read_number.get_or_insert_with(|| {
+        let mut reads = read_records("calls.jsonl").into_iter()
+            .filter(|call| call["kind"] == "agent_get" && call["target"] == target);
+        reads.position(|call| call["pid"] == pid && call["at"].as_u64().map(u128::from) == Some(at))
+            .expect("find this fixture agent_get invocation") as u64 + 1
+    });
+    let mut agent = read_records("started.jsonl").into_iter().find(|agent| agent["name"] == target)
+        .unwrap_or_else(|| json!({"name": target}));
+    let defaults = agent.as_object_mut().unwrap().remove("fixture_native");
+    {
+        let initial = behavior();
+        let setting = native_settings(&initial, defaults.as_ref(), &target);
+        if let Some(ms) = setting("native_session_delay_ms").and_then(Value::as_u64).filter(|&ms| ms > 0) {
+            thread::sleep(Duration::from_millis(ms));
+        }
+        if let Some(gate) = setting("native_session_gate") { wait_for_gate(gate, &target); }
+        if setting("fail_agent_get").and_then(Value::as_bool) == Some(true)
+            || setting("fail_agent_get_on_read").and_then(Value::as_u64).is_some_and(|n| n == read_number())
+        {
+            fail("agent_get_failed", "受控夹具无法读取精确原生身份");
+        }
     }
-    // Re-read after the gate so the external identity may arrive while a page is closed.
-    let behavior = behavior();
-    let started = read_records("started.jsonl").into_iter().find(|agent| agent["name"] == target);
-    let pending = behavior.get("native_session_pending_reads").and_then(Value::as_u64)
-        .is_some_and(|limit| read_records("calls.jsonl").iter()
-            .filter(|call| call["kind"] == "agent_get" && call["target"] == target).count() as u64 <= limit);
-    let mut agent = started.unwrap_or_else(|| json!({"name": target}));
-    agent["agent_session"] = if pending { Value::Null } else { behavior["native_session"].clone() };
-    if let Some(cwd) = behavior.get("native_cwd") { agent["cwd"] = cwd.clone(); }
-    agent["foreground_cwd"] = behavior.get("foreground_cwd").cloned().unwrap_or_else(|| agent["cwd"].clone());
+    // A test can publish a per-target change while this read is held at the gate.
+    let settings = behavior();
+    let setting = native_settings(&settings, defaults.as_ref(), &target);
+    let pending = setting("native_session_pending_reads").and_then(Value::as_u64)
+        .is_some_and(|limit| read_number() <= limit);
+    agent["agent_session"] = if pending { Value::Null } else { setting("native_session").cloned().unwrap_or(Value::Null) };
+    if let Some(cwd) = setting("native_cwd") { agent["cwd"] = cwd.clone(); }
+    agent["foreground_cwd"] = setting("foreground_cwd").cloned().unwrap_or_else(|| agent["cwd"].clone());
     output(json!({"result":{"agent":agent}}));
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ChatRegistration<S = String> {
+    session_id: S,
+    chat_id: String,
+    token: String,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(tag = "outcome", rename_all = "lowercase", rename_all_fields = "camelCase")]
+enum SessionEventResponse {
+    Accepted,
+    Registered { chat_id: String, token: String },
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct NativeEvent<'a> {
+    kind: &'static str,
+    session_id: &'a str,
+    data: &'a Value,
+}
+
+fn launch_endpoint() -> Option<std::net::SocketAddr> {
+    let endpoint = fs::read_to_string(data_dir().join("launch_endpoint.txt")).ok()?;
+    let peer: std::net::SocketAddr = endpoint.trim().parse().ok()?;
+    peer.ip().is_loopback().then_some(peer)
+}
+
+fn launch_correlation(pane: &str) -> Option<Value> {
+    read_records("tab-launches.jsonl").into_iter().find(|row| row["pane"] == pane)
+}
+
+fn post_session_event(
+    peer: std::net::SocketAddr,
+    event: &impl serde::Serialize,
+    credentials: Option<(&str, &str)>,
+) -> Option<SessionEventResponse> {
+    use std::io::Read;
+
+    let body = serde_json::to_vec(event).expect("serialize fixture session event");
+    let mut stream = std::net::TcpStream::connect_timeout(&peer, Duration::from_secs(2)).ok()?;
+    stream.set_read_timeout(Some(Duration::from_secs(4))).ok()?;
+    stream.set_write_timeout(Some(Duration::from_secs(2))).ok()?;
+    // HTTP/1.0 with a closed connection keeps the response body unchunked.
+    write!(stream, "POST /api/sessions/events HTTP/1.0\r\nHost: {peer}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n", body.len()).ok()?;
+    if let Some((chat_id, token)) = credentials {
+        write!(stream, "x-herdr-chat-id: {chat_id}\r\nauthorization: Bearer {token}\r\n").ok()?;
+    }
+    stream.write_all(b"\r\n").ok()?;
+    stream.write_all(&body).ok()?;
+    let mut response = Vec::new();
+    stream.read_to_end(&mut response).ok()?;
+    let end = response.windows(4).position(|bytes| bytes == b"\r\n\r\n")?;
+    let head = std::str::from_utf8(&response[..end]).ok()?;
+    let status: u16 = head.split_ascii_whitespace().nth(1)?.parse().ok()?;
+    if !(200..300).contains(&status) { return None; }
+    serde_json::from_slice(&response[end + 4..]).ok()
+}
+
+fn owner_path(launch_id: &str) -> Option<PathBuf> {
+    (!launch_id.is_empty() && launch_id.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-'))
+        .then(|| data_dir().join(format!("chat-owner-{launch_id}.json")))
+}
+
+fn write_private_record(path: PathBuf, value: &impl serde::Serialize, append: bool) {
+    let mut options = OpenOptions::new();
+    if append { options.create(true).append(true); } else { options.create_new(true).write(true); }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path).expect("open private fixture receipt");
+    let mut bytes = serde_json::to_vec(value).expect("serialize private fixture receipt");
+    bytes.push(b'\n');
+    file.write_all(&bytes).expect("write private fixture receipt");
 }
 
 fn report_launch(settings: &Value, agent: &Value) {
     if flag(settings, "manual_launch_events") { return; }
-    let Ok(endpoint) = fs::read_to_string(data_dir().join("launch_endpoint.txt")) else { return; };
-    let Ok(peer) = endpoint.trim().parse::<std::net::SocketAddr>() else { return; };
-    if !peer.ip().is_loopback() { return; }
+    let Some(peer) = launch_endpoint() else { return; };
     let pane = agent["pane_id"].as_str().unwrap();
-    let Some(matched) = read_records("tab-launches.jsonl").into_iter().find(|row| row["pane"] == pane) else { return; };
-    let launch = &matched["launch"];
+    let Some(matched) = launch_correlation(pane) else { return; };
+    let launch = matched["launch"].as_str().unwrap();
     let target = &matched["target"];
-    let reference = &settings["native_session"];
+    let setting = native_settings(settings, agent.get("fixture_native"), agent["name"].as_str().unwrap());
+    let reference = setting("native_session").unwrap_or(&Value::Null);
     let configured = reference["value"].as_str();
     // An invalid official reference must be rejected by the host observation,
     // not prevented from reaching it by a malformed synthetic event envelope.
@@ -449,17 +582,42 @@ fn report_launch(settings: &Value, agent: &Value) {
         .or_else(|| file.and_then(|file| std::path::Path::new(file).file_stem()?.to_str()?.rsplit_once('_').map(|(_, id)| id.to_owned())))
         .or_else(|| configured.filter(|_| file.is_none()).map(str::to_owned))
         .unwrap_or_else(|| format!("fixture-session-{pane}"));
-    let data = json!({"launchId":launch,"targetId":target,"agentType":agent["agent"],"cwd":agent["cwd"],
-        "pid":settings["launch_pid"].as_u64().unwrap_or(43127),"sessionFile":file});
-    for kind in ["launch_identity", "launch_ready"] {
-        let body = json!({"kind":kind,"sessionId":id,"data":data}).to_string();
-        if let Ok(mut stream) = std::net::TcpStream::connect_timeout(&peer, Duration::from_secs(2)) {
-            let _ = stream.set_read_timeout(Some(Duration::from_secs(4)));
-            let _ = write!(stream,"POST /api/sessions/events HTTP/1.1\r\nHost: {peer}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",body.len());
-            let mut result = Vec::new();
-            let _ = std::io::Read::read_to_end(&mut stream, &mut result);
+    let pid = setting("launch_pid").and_then(Value::as_u64).unwrap_or(43127);
+    let report = json!({"launchId":launch,"targetId":target,"agentType":agent["agent"],"cwd":agent["cwd"],
+        "pid":pid,"sessionFile":file});
+    let identity = NativeEvent { kind: "launch_identity", session_id: &id, data: &report };
+    if matches!(post_session_event(peer, &identity, None), Some(SessionEventResponse::Accepted)) {
+        if settings["agent_start_fault"] == "lost-reply-after-identity" {
+            eprintln!("connection closed after native identity accepted by backend");
+            process::exit(1);
+        }
+        let register = json!({"cwd":agent["cwd"],"agentType":agent["agent"],"sessionFile":file,"pid":pid,
+            "originalWorkspaceId":agent["workspace_id"],"launch":{"launchId":launch,"targetId":target}});
+        let request = NativeEvent { kind: "register", session_id: &id, data: &register };
+        if let Some(SessionEventResponse::Registered { chat_id, token }) = post_session_event(peer, &request, None) {
+            let registration = ChatRegistration { session_id: &id, chat_id, token };
+            let path = owner_path(launch).expect("valid trusted fixture launch ID");
+            write_private_record(path, &(&registration, &report), false);
+            write_private_record(data_dir().join("chat-registrations.jsonl"), &registration, true);
+            let idle = json!({"kind":"state","chatId":registration.chat_id,"data":{"value":"idle"}});
+            let _ = post_session_event(peer, &idle, Some((&registration.chat_id, &registration.token)));
         }
     }
+    // A rejected admission must not hide native readiness diagnostics.
+    let _ = post_session_event(peer, &NativeEvent { kind: "launch_ready", session_id: &id, data: &report }, None);
+}
+
+fn end_launch(tab: &str) {
+    let Some(peer) = launch_endpoint() else { return; };
+    let Some(agent) = read_records("started.jsonl").into_iter().find(|agent| agent["tab_id"] == tab) else { return; };
+    let Some(launch) = launch_correlation(agent["pane_id"].as_str().unwrap()) else { return; };
+    let Some(path) = launch["launch"].as_str().and_then(owner_path) else { return; };
+    let Ok(contents) = fs::read(path) else { return; };
+    let (registration, report): (ChatRegistration, Value) = serde_json::from_slice(&contents)
+        .expect("read private fixture launch owner");
+    let _ = post_session_event(peer, &NativeEvent { kind: "launch_ended", session_id: &registration.session_id, data: &report }, None);
+    let unregister = json!({"kind":"unregister","chatId":registration.chat_id});
+    let _ = post_session_event(peer, &unregister, Some((&registration.chat_id, &registration.token)));
 }
 
 fn pane_process_info(args: &[String]) {
@@ -470,8 +628,9 @@ fn pane_process_info(args: &[String]) {
     let pane = pane.as_str();
     let started = read_records("started.jsonl").into_iter().find(|agent| agent["pane_id"] == pane);
     let processes = started.map_or_else(Vec::new, |agent| {
-        let behavior = behavior();
-        let pid = behavior["launch_pid"].as_u64().unwrap_or(43127);
+        let settings = behavior();
+        let setting = native_settings(&settings, agent.get("fixture_native"), agent["name"].as_str().unwrap());
+        let pid = setting("launch_pid").and_then(Value::as_u64).unwrap_or(43127);
         vec![json!({"pid":pid,"name":agent["agent"],"cwd":agent["cwd"]})]
     });
     output(json!({"result":{"process_info":{"pane_id":pane,"foreground_processes":processes}}}));

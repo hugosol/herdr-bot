@@ -1,17 +1,21 @@
-//! Ticket 18 enabling seam: shipped definitions -> public save/read/preflight.
-//! Independent expectation: six nodes, read-only baseline producer, four
-//! independent manual writers and one directly bound nine-material save.
-//! Violation: retaining the Task.prompt optimizer prerequisite or dropping the
-//! baseline edge must fail even if the service accepts the remaining graph.
-//! P40-P45 real-model scenarios and dedicated Task pairing belong to ticket 22.
 use super::*;
+use super::create_bot_wrapper::{WRITERS, assert_unreadable_material, save_preset_bot, save_preset_graph, save_task_bots};
 
 #[tokio::test]
-async fn revise_bot_guides_publishes_four_independent_field_bindings() {
+async fn revise_bot_guides_round_trips_four_independent_field_bindings() {
     let s = Scenario::new().await;
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-    let file = "enhance-existing-bot--bc-301b25d9f8d6.json";
-    let definition: Value = serde_json::from_str(&fs::read_to_string(root.join("meta-data/workflow-maps").join(file)).unwrap()).unwrap();
+    let file = "revise-bot-guides.json";
+    let fixture = serde_json::from_str(include_str!("../../../../fixtures/workflow-presets/revise-bot-guides.json")).unwrap();
+    save_task_bots(&s, WRITERS.into_iter().chain([
+        ("prepare-bot-revision", "Read the existing Bot and prepare a baseline without changing it"),
+        ("replace-text", "Save the four confirmed fields against the baseline revision"),
+    ])).await;
+    let definition = save_preset_graph(&s, file, &fixture, &["w1", "w2", "w3", "w4", "w6", "w5"]).await;
+    save_preset_bot(&s, "revise-bot-guides", json!({
+        "name":"Revise an existing Bot","when":"Revise four fields without changing the target",
+        "description":"Use a shared baseline and confirm each field separately","input_rule":"Existing Bot ID and authorized revision",
+        "output_rule":"Saved Bot and handoff","map_file":file
+    })).await;
     // Material guidance is editable; this contract fixes identities and requiredness.
     let inputs: Vec<Value> = definition["map_input_rule"]["files"].as_array().unwrap().iter()
         .map(|input| json!({"id":input["id"],"required":input["required"]})).collect();
@@ -40,54 +44,22 @@ async fn revise_bot_guides_publishes_four_independent_field_bindings() {
     assert_eq!(definition["nodes"]["w5"]["blocked_by"], json!(["w2","w3","w4","w6"]));
     assert_eq!(definition["nodes"]["w5"]["input_rule"], json!(final_inputs));
     assert_eq!(definition["nodes"]["w5"]["output_rule"], json!([{"id":"saved"},{"id":"handoff"}]));
-    let tasks: Value = serde_json::from_str(&fs::read_to_string(root.join("meta-data/tasks.json")).unwrap()).unwrap();
-    let task = tasks["tasks"].as_array().unwrap().iter().find(|task| task["id"] == "task-revise-bot-baseline-v1").expect("publish stable revision-only Task for owner 22 pairing");
-    assert_eq!(task["taskType"], "normal");
-    let worker = post_json_over_tcp(s.server.addr(), "/api/scheduler/bots/edit", r#"{"id":"worker"}"#).await;
-    let worker: Value = serde_json::from_str(&worker.body).unwrap();
-    for (id, source) in [("prepare-bot-revision","prepare-bot-revision.json"),("revise-bot-guides","revise-bot-guides.json")] {
-        let mut bot: Value = serde_json::from_str(&fs::read_to_string(root.join("meta-data/bots").join(source)).unwrap()).unwrap();
-        assert_eq!(bot["id"], id);
-        if id == "prepare-bot-revision" { assert_eq!(bot["task_id"], "task-revise-bot-baseline-v1"); }
-        else { assert_eq!(bot["map_file"], file); }
-        bot.as_object_mut().unwrap().remove("id");
-        if id == "prepare-bot-revision" { bot["task_id"] = worker["content"]["task_id"].clone(); }
-        if id == "revise-bot-guides" {
-            fs::write(s.config.scheduler.map_directory.join(file), r#"{"title":"Revision","description":"","nodes":{}}"#).unwrap();
-        }
-        let saved = post_json_over_tcp(s.server.addr(), "/api/scheduler/bots/save", &json!({"id":id,"content":bot.to_string(),"revision":null}).to_string()).await;
-        assert_eq!(saved.status, 200, "{}", saved.body);
-        let read = post_json_over_tcp(s.server.addr(), "/api/scheduler/bots/edit", &json!({"id":id}).to_string()).await;
-        assert_eq!(serde_json::from_str::<Value>(&read.body).unwrap()["content"], bot);
-    }
-    // Host resources remain test-owned; this is not deployed Suite evidence.
-    for id in ["write-bot-when","write-bot-plan-guide","write-bot-node-guide","write-bot-output-rule","replace-text"] {
-        let saved = post_json_over_tcp(s.server.addr(), "/api/scheduler/bots/save", &json!({"id":id,"revision":null,"content":worker["content"].to_string()}).to_string()).await;
-        assert_eq!(saved.status, 200, "{}", saved.body);
-    }
-    let endpoint = format!("/api/scheduler/maps/{file}");
-    let interface = get_over_tcp(s.server.addr(), &format!("{endpoint}/inputs")).await;
-    let interface: Value = serde_json::from_str(&interface.body).unwrap();
-    let saved = post_json_over_tcp(s.server.addr(), &format!("{endpoint}/inputs"), &json!({"map_input_rule":definition["map_input_rule"],"revision":interface["revision"]}).to_string()).await;
-    assert_eq!(saved.status, 200, "{}", saved.body);
-    for id in ["w1","w2","w3","w4","w6","w5"] {
-        let mut node = definition["nodes"][id].clone();
-        node["zone"] = json!("node");
-        let draft = get_over_tcp(s.server.addr(), &format!("{endpoint}/nodes/new")).await;
-        let draft: Value = serde_json::from_str(&draft.body).unwrap();
-        let saved = post_json_over_tcp(s.server.addr(), &format!("{endpoint}/nodes/save"), &json!({"id":id,"content":node.to_string(),"revision":draft["revision"],"create":true}).to_string()).await;
-        assert_eq!(saved.status, 200, "{}", saved.body);
-        let read = get_over_tcp(s.server.addr(), &endpoint).await;
-        node["end_node"] = json!(false);
-        assert_eq!(serde_json::from_str::<Value>(&read.body).unwrap()["nodes"][id], node);
-    }
+
     let request = s.data.path().join("revision-request.md");
     let material = s.data.path().join("reference.md");
     fs::write(&request, "Revise existing Bot worker only. Keep its Task unchanged. No reference material required.").unwrap();
     fs::write(&material, "Preserve the original authorization boundary.").unwrap();
-    for (inputs, status) in [(json!([]),200), (json!([{"id":"request","path":request}]),200), (json!([{"id":"request","path":request},{"id":"materials","path":material}]),200), (json!([{"id":"request","path":request},{"id":"materials","path":s.data.path().join("missing.md")}]),400)] {
-        let response = post_json_over_tcp(s.server.addr(), &format!("{endpoint}/preflight"), &json!({"managerTaskId":s.manager_task,"zone":s.zone,"userInput":"Revise capability summaries, not the target","fileInputs":inputs}).to_string()).await;
-        assert_eq!(response.status, status, "{}", response.body);
+    let addr = s.server.addr();
+    let preflight = |inputs: Value| {
+        let request = json!({"managerTaskId":s.manager_task,"zone":s.zone,"userInput":"Revise capability summaries, not the target","fileInputs":inputs});
+        async move { post_json_over_tcp(addr, &format!("/api/scheduler/maps/{file}/preflight"), &request.to_string()).await }
+    };
+    for inputs in [json!([]), json!([{"id":"request","path":request}]), json!([{"id":"request","path":request},{"id":"materials","path":material}])] {
+        let response = preflight(inputs).await;
+        assert_eq!(response.status, 200, "{}", response.body);
     }
-    assert!(s.herdr.calls().is_empty(), "publication and preflight must not run business work");
+    let missing = preflight(json!([{"id":"request","path":request},{"id":"materials","path":s.data.path().join("missing.md")}])).await;
+    assert_eq!(missing.status, 400, "{}", missing.body);
+    assert_unreadable_material(&missing.body);
+    assert!(s.herdr.calls().is_empty(), "saving or preflighting definitions must not start business work");
 }

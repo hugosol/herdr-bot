@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { test, expect, type Page, type JSHandle } from '@playwright/test'
-import { startServer, type E2EServer } from '../support/support'
+import { fixtureChatId, postWorkflowFixture, startServer, type E2EServer } from '../support/support'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
@@ -13,8 +13,8 @@ async function scenario(page: Page) {
   server = await startServer({ separateCwd: true, herdr: {} })
   const host = server
   const post = async (route: string, data: object, status = 200) => {
-    const response = await page.request.post(`${host.baseURL}${route}`, { data })
-    expect(response.status(), await response.text()).toBe(status)
+    const response = await postWorkflowFixture(host, route, data)
+    expect(response.status, await response.clone().text()).toBe(status)
     return response.json()
   }
   const zone = path.join(host.cwd, 'bot-playground')
@@ -22,7 +22,7 @@ async function scenario(page: Page) {
   await post('/api/zones', { id: 'test/zone', path: zone })
   const tasks: Record<string, string> = {}
   for (const role of ['manager', 'normal']) {
-    const result = await post('/api/tasks', { name: role, taskType: role, agent: 'omp', chatName: '{chat.id}', model: 'default', thinking: 'default', skill: null, prompt: '' })
+    const result = await post('/api/tasks', { name: role, taskType: role, agent: 'omp', chatName: '{chat.no}', model: 'default', thinking: 'default', skill: null, prompt: '' })
     tasks[role] = result.tasks.find((task: { name: string }) => task.name === role).id
   }
   const bots = path.join(host.cwd, 'meta-data/bots')
@@ -36,16 +36,16 @@ async function scenario(page: Page) {
   const native = (id: string) => ({ native_session: { source: 'herdr:omp', agent: 'omp', kind: 'id', value: id }, native_cwd: zone })
   host.setHerdrBehavior(native('isolation-manager'))
   const started = await post('/api/scheduler/maps/isolation.json/runs', { managerTaskId: tasks.manager, zone: 'test/zone', userInput: '验收关闭隔离' }, 201)
-  await post('/api/workflow/manager/prepare_inputs', { sessionId: 'isolation-manager', fileInputs: [], confirmed: true, reason: 'Reviewed empty fixture input requirements' })
+  await post('/api/workflow/manager/prepare_inputs', { chatId: fixtureChatId(server!, 'isolation-manager'), fileInputs: [], confirmed: true, reason: 'Reviewed empty fixture input requirements' })
   host.setHerdrBehavior(native('isolation-node-A'))
-  const dispatched = await post('/api/workflow/manager/dispatch', { sessionId: 'isolation-manager', nodes: ['A'] })
+  const dispatched = await post('/api/workflow/manager/dispatch', { chatId: fixtureChatId(server!, 'isolation-manager'), nodes: ['A'] })
   expect(dispatched.results[0].status).toBe('running')
-  const declaration = await post('/api/workflow/node/report', { sessionId: 'isolation-node-A', body: '隔离场景工作已可交接；关闭行为待验收', canComplete: true })
-  const approvalContext = await post('/api/workflow/node/context', { sessionId: 'isolation-node-A' })
-  await post('/api/workflow/node/approve', { sessionId: 'isolation-node-A', executionId: approvalContext.executionId, source: 'auto' })
+  const declaration = await post('/api/workflow/node/report', { chatId: fixtureChatId(host, 'isolation-node-A'), body: '隔离场景工作已可交接；关闭行为待验收', canComplete: true })
+  const approvalContext = await post('/api/workflow/node/context', { chatId: fixtureChatId(host, 'isolation-node-A') })
+  await post('/api/workflow/node/approve', { chatId: fixtureChatId(host, 'isolation-node-A'), executionId: approvalContext.executionId, source: 'auto' })
   const root = path.join(host.cwd, '.data/workflow-runs', started.id)
   const readRun = () => JSON.parse(fs.readFileSync(path.join(root, 'run.json'), 'utf8'))
-  const complete = () => post('/api/workflow/manager/complete', { sessionId: 'isolation-manager', nodeId: 'A', reason: '已核实交接结果' })
+  const complete = () => post('/api/workflow/manager/complete', { chatId: fixtureChatId(server!, 'isolation-manager'), nodeId: 'A', reason: '已核实交接结果' })
   const closeCalls = () => host.herdrCalls().filter(call => call.kind === 'tab_close')
   const invocations = (): string[][] => fs.readFileSync(path.join(path.dirname(host.configPath), 'herdr/invocations.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line).argv)
   const invocationsBefore = invocations()
@@ -150,7 +150,7 @@ async function observeUnchangedBusiness(page: Page, s: CleanupScenario, result: 
     await expect(page.locator('body')).not.toContainText(/自动关闭[：:\s]*(成功|失败)|auto[-_ ]?close[=:\s]*(succeeded|failed)/i)
   }
   s.host.setHerdrBehavior(s.native('isolation-node-B'))
-  const downstream = await s.post('/api/workflow/manager/dispatch', { sessionId: 'isolation-manager', nodes: ['B'] })
+  const downstream = await s.post('/api/workflow/manager/dispatch', { chatId: fixtureChatId(server!, 'isolation-manager'), nodes: ['B'] })
   expect(downstream.results[0].status).toBe('running')
   expect(downstream.snapshot.nodes.A.completion).toEqual(completion)
   const duplicate = await s.complete()

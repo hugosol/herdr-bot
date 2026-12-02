@@ -45,7 +45,7 @@ async fn unreadable_selected_skill_rejects_public_launch_before_herdr() {
     use std::os::windows::fs::OpenOptionsExt;
     let _locked = fs::OpenOptions::new().read(true).share_mode(0).open(skill.join("SKILL.md")).unwrap();
     let launch = post(&server, "/api/chats", json!({"zone":"owned", "taskId":id,
-        "chatId":preview["chatId"], "input":"must not start"})).await;
+        "chatNo":preview["chatNo"], "input":"must not start"})).await;
     assert_eq!(launch.status, 400, "{}", launch.body);
     assert!(launch.body.contains("unreadable skill"), "{}", launch.body);
     assert!(herdr.calls().is_empty(), "no partial/empty startup is permitted");
@@ -82,7 +82,7 @@ async fn blocked_assembly_directory_rejects_public_launch_before_herdr() {
     assert_eq!(preview.status, 200, "{}", preview.body);
     let preview: Value = serde_json::from_str(&preview.body).unwrap();
     let launch = post(&server, "/api/chats", json!({"zone":"owned", "taskId":id,
-        "chatId":preview["chatId"], "input":"must not start"})).await;
+        "chatNo":preview["chatNo"], "input":"must not start"})).await;
     assert_eq!(launch.status, 400, "{}", launch.body);
     assert!(launch.body.contains("selected"), "{}", launch.body);
     assert!(herdr.calls().is_empty());
@@ -176,7 +176,7 @@ async fn omp_direct_children_canonical_parents_empty_no_fallback_and_name_collis
             fs::create_dir(parent.join("added")).unwrap();
             fs::write(parent.join("added/SKILL.md"), "---\nname: added\ndescription: Added after preview\n---\nDYNAMIC-SOURCE-842").unwrap();
         }
-        let launch = post(&server, "/api/chats", json!({"zone":"owned", "taskId":id, "chatId":preview["chatId"], "input":"consume source"})).await;
+        let launch = post(&server, "/api/chats", json!({"zone":"owned", "taskId":id, "chatNo":preview["chatNo"], "input":"consume source"})).await;
         assert_eq!(launch.status, 202, "{}", launch.body);
         let accepted: Value = serde_json::from_str(&launch.body).unwrap();
         tokio::time::timeout(std::time::Duration::from_secs(10), async {
@@ -219,7 +219,7 @@ async fn omp_direct_children_canonical_parents_empty_no_fallback_and_name_collis
     fs::write(other.join("collision/SKILL.md"), "---\nname: repaired\ndescription: Different source\n---\nCOLLISION").unwrap();
     fs::write(&config.suites.definition_file, json!({"suites":[{"id":"selected-omp","name":"Selected · OMP","harness":"omp",
         "skills":[{"kind":"collection","path":"selected parents"}, {"kind":"collection","path":"other parents"}]}, pi_suite]}).to_string()).unwrap();
-    let launch = post(&server, "/api/chats", json!({"zone":"owned", "taskId":id, "chatId":preview["chatId"], "input":"must not start"})).await;
+    let launch = post(&server, "/api/chats", json!({"zone":"owned", "taskId":id, "chatNo":preview["chatNo"], "input":"must not start"})).await;
     assert_eq!(launch.status, 400, "{}", launch.body);
     assert!(launch.body.contains("repaired"), "{}", launch.body);
     assert_eq!(effects(), before);

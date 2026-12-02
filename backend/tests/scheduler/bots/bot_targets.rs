@@ -92,12 +92,18 @@ async fn recursive_preflight_accepts_repeated_calls_and_rejects_path_cycles_with
             assert_eq!(rejected.status, 400, "{}", rejected.body);
             let body: Value = serde_json::from_str(&rejected.body).unwrap();
             let issue = body["issues"].as_array().unwrap().iter().find(|i| i["code"] == "map-call-cycle").expect("cycle issue");
-            assert_eq!(issue["callChain"], json!(chain));
+            let expected = if start && file == "call-c.json" { &["b.json", "a.json", "b.json"][..] } else { chain.as_slice() };
+            assert_eq!(issue["callChain"], json!(expected));
         }
         fs::write(bots.join(file), capability(id, if file == "call-b.json" {"b.json"} else {"work.json"}).to_string()).unwrap();
     }
     assert!(s.herdr.calls().is_empty());
-    assert!(!s.config.scheduler.run_directory.exists() || fs::read_dir(&s.config.scheduler.run_directory).unwrap().next().is_none());
+    let response = get_over_tcp(s.server.addr(), "/api/workflow/runs").await;
+    assert_eq!(response.status, 200, "{}", response.body);
+    let list: Value = serde_json::from_str(&response.body).unwrap();
+    let runs = list["runs"].as_array().unwrap();
+    assert_eq!(runs.len(), 2, "only direct launch allocates a preparation");
+    assert!(runs.iter().all(|run| run["kind"] == "prepared" && run["managed"] == false));
 }
 
 
@@ -108,18 +114,25 @@ async fn invalid_targets_and_manager_configuration_never_start_a_host() {
     let s = Scenario::new().await;
     let original: Value = serde_json::from_str(&fs::read_to_string(s.config.scheduler.bot_directory.join("worker.json")).unwrap()).unwrap();
     let normal = original["task_id"].as_str().unwrap();
-    for (target, manager, expected) in [
+    let response = post_json_over_tcp(s.server.addr(), "/api/tasks", &json!({
+        "name":"chief-worker-control", "taskType":"chief", "agent":"pi", "chatName":"{chat.no}", "model":"default"
+    }).to_string()).await;
+    assert_eq!(response.status, 200, "{}", response.body);
+    let tasks: Value = serde_json::from_str(&response.body).unwrap();
+    let chief = tasks["tasks"].as_array().unwrap().iter().find(|task| task["name"] == "chief-worker-control").unwrap()["id"].as_str().unwrap();
+    for (index, (target, manager, expected)) in [
         (None, None, "bot-task-required"),
         (Some(("task_id", "missing-task")), None, "task-missing"),
         (Some(("task_id", s.manager_task.as_str())), None, "task-role-invalid"),
+        (Some(("task_id", chief)), None, "task-role-invalid"),
         (Some(("map_file", "missing-map.json")), Some(s.manager_task.as_str()), "map-read-failed"),
         (Some(("map_file", "work.json")), None, "node-manager-required"),
         (Some(("map_file", "work.json")), Some(normal), "task-role-invalid"),
         (Some(("task_id", normal)), Some(s.manager_task.as_str()), "node-manager-unexpected"),
-    ] {
+    ].into_iter().enumerate() {
         let mut bot = json!({"name":"Draft","when":"","description":"","input_rule":"","output_rule":""});
         if let Some((field, value)) = target { bot[field] = json!(value); }
-        let id = format!("candidate-{expected}-{}", manager.unwrap_or("none"));
+        let id = format!("candidate-{index}");
         let saved = post_json_over_tcp(s.server.addr(), "/api/scheduler/bots/save", &json!({"id":id,"content":bot.to_string(),"revision":null}).to_string()).await;
         assert_eq!(saved.status, 200, "{}", saved.body);
         let mut full = bot; full["id"] = json!("candidate");
@@ -143,21 +156,34 @@ async fn invalid_targets_and_manager_configuration_never_start_a_host() {
 #[tokio::test]
 async fn map_target_persists_and_dual_binding_never_replaces_definition() {
     let s = Scenario::new().await;
-    let content = json!({"name":"Nested capability","group":"drafts","when":"","description":"No heading needed","input_rule":"Source note","output_rule":"","map_file":"work.json"});
+    let mut content = json!({"name":"Nested capability","group":"drafts","when":"","description":"No heading needed","input_rule":"Source note","output_rule":"","map_file":"work.json"});
     let addr = s.server.addr();
+    let template = get_over_tcp(addr, "/api/scheduler/bots/new").await;
+    assert_eq!(template.status, 200, "{}", template.body);
+    assert_eq!(serde_json::from_str::<Value>(&template.body).unwrap()["visible"], true);
     let save = |content: Value, revision: Value| async move {
         post_json_over_tcp(addr, "/api/scheduler/bots/save", &json!({"id":"nested","content":content.to_string(),"revision":revision}).to_string()).await
     };
     let read = || post_json_over_tcp(s.server.addr(), "/api/scheduler/bots/edit", r#"{"id":"nested"}"#);
     let saved = save(content.clone(), Value::Null).await;
     assert_eq!(saved.status, 200, "{}", saved.body);
+    assert_eq!(serde_json::from_str::<Value>(&saved.body).unwrap()["visible"], true);
+    content["visible"] = json!(true);
     let edit = read().await;
     assert_eq!(edit.status, 200, "{}", edit.body);
     let edit: Value = serde_json::from_str(&edit.body).unwrap();
     assert_eq!(edit["content"], content);
     let path = s.config.scheduler.bot_directory.join(edit["revision"]["file"].as_str().unwrap());
     let bytes = fs::read(&path).unwrap();
-    assert_eq!(serde_json::from_slice::<Value>(&bytes).unwrap(), json!({"id":"nested","name":"Nested capability","group":"drafts","when":"","description":"No heading needed","input_rule":"Source note","output_rule":"","map_file":"work.json"}));
+    assert_eq!(serde_json::from_slice::<Value>(&bytes).unwrap(), json!({"id":"nested","name":"Nested capability","group":"drafts","visible":true,"when":"","description":"No heading needed","input_rule":"Source note","output_rule":"","map_file":"work.json"}));
+    for value in [json!("false"), Value::Null] {
+        let mut invalid = content.clone();
+        invalid["visible"] = value;
+        let rejected = save(invalid, edit["revision"].clone()).await;
+        assert!(rejected.status >= 400, "{}", rejected.body);
+        assert_eq!(serde_json::from_str::<Value>(&rejected.body).unwrap()["code"], "bot-invalid");
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+    }
     for (key, value) in [("task_id", json!(s.manager_task)), ("plan_guide", json!("old")), ("node_guide", json!("old")), ("extra", json!(true)), ("description", Value::Null), ("input_rule", json!([])), ("output_rule", json!({}))] {
         let mut invalid = content.clone();
         invalid[key] = value;
@@ -180,7 +206,7 @@ async fn map_target_persists_and_dual_binding_never_replaces_definition() {
     let saved = save(draft, edit["revision"].clone()).await;
     assert_eq!(saved.status, 200, "{}", saved.body);
     let draft_bytes = fs::read(&path).unwrap();
-    assert_eq!(serde_json::from_slice::<Value>(&draft_bytes).unwrap(), json!({"id":"nested","name":"Draft","when":"","description":"","input_rule":"","output_rule":""}));
+    assert_eq!(serde_json::from_slice::<Value>(&draft_bytes).unwrap(), json!({"id":"nested","name":"Draft","visible":true,"when":"","description":"","input_rule":"","output_rule":""}));
     assert!(save(content, edit["revision"].clone()).await.status >= 400);
     assert_eq!(fs::read(&path).unwrap(), draft_bytes);
     assert!(s.herdr.calls().is_empty());

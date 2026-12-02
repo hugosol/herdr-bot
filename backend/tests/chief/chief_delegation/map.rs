@@ -6,20 +6,22 @@ use super::*;
 #[tokio::test]
 async fn map_sender_is_saved_before_input_and_internal_node_keeps_workflow_gates() {
     let (f, _, request) = map_fixture().await;
-    let preview = post(&f.server, "/api/chief/delegations/preview", request).await;
+    let preview = f.agent_ok("chief-a", "/api/chief/delegations/preview", request).await;
+    f.hide_bot("brief-bot").await;
     let release = f.root.path().join("release-map-prompt");
     let mut behavior: Value = serde_json::from_slice(&fs::read(f.herdr.path().join("behavior.json")).unwrap()).unwrap();
     behavior["prompt_gate"] = json!({"wait_for_file":release,"timeout_ms":10000});
     f.herdr.set_behavior(behavior);
     let addr = f.server.addr();
-    let commit = json!({"sessionId":"chief-a","previewId":preview["previewId"]});
-    let started = tokio::spawn(async move { post_json_over_tcp(addr, "/api/chief/delegations", &commit.to_string()).await });
+    let chief = f.chat("chief-a");
+    let commit = json!({"previewId":preview["previewId"]});
+    let started = tokio::spawn(async move { agent_post(addr, &chief, "/api/chief/delegations", commit).await });
     let observed = tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             if f.herdr.calls().iter().any(|call| call["kind"] == "agent_prompt" && call["text"] == preview["facts"]["prompt"]) { break; }
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
-        get_over_tcp(addr, "/api/chief/delegations?sessionId=flow-manager").await
+        get_over_tcp(addr, &format!("/api/chief/delegations?chatId={}", f.chat("flow-manager").chat_id)).await
     }).await;
     let submitted = common::read_json_lines(&f.herdr.path().join("submitted.jsonl")).len();
     fs::write(&release, "release owned Map prompt").unwrap();
@@ -28,35 +30,39 @@ async fn map_sender_is_saved_before_input_and_internal_node_keeps_workflow_gates
     assert_eq!(started["run"]["name"], "[M]Review flow");
     let calls = f.herdr.calls();
     assert_eq!(calls.iter().filter(|call| call["kind"] == "tab_create").last().unwrap()["label"], "[M]Review flow");
-    let history = body(get_over_tcp(addr, "/api/sessions/history").await, 200);
-    let manager_history = history["sessions"].as_array().unwrap().iter().find(|row| row["sessionId"] == "flow-manager").unwrap();
+    let manager_chat = f.chat("flow-manager");
+    let history = body(get_over_tcp(addr, "/api/chats/history").await, 200);
+    let manager_history = history["sessions"].as_array().unwrap().iter().find(|row| row["chatId"] == manager_chat.chat_id).unwrap();
+    assert!(manager_history["records"].as_array().unwrap().iter().any(|record| record["sessionId"] == "flow-manager" && record["agentType"] == "pi"));
     assert_eq!(manager_history["sessionName"], "[M]Review flow");
     let observed = body(observed.expect("Map prompt gate must be reached"), 200);
     assert_eq!(observed["delegations"][0]["runId"], started["id"]);
-    assert_eq!(observed["delegations"][0]["sessionId"], "flow-manager");
+    assert_eq!(observed["delegations"][0]["chatId"], manager_chat.chat_id);
     assert_eq!(submitted, 1, "only initial chief input preceded release");
-    let manager = json!({"sessionId":"flow-manager","nodes":["review"]});
-    let blocked = post(&f.server, "/api/workflow/manager/dispatch", manager.clone()).await;
+    f.hide_bot("flow-bot").await;
+    let manager = json!({"nodes":["review"]});
+    let blocked = f.agent_ok("flow-manager", "/api/workflow/manager/dispatch", manager.clone()).await;
     assert_eq!(blocked["snapshot"]["nodes"]["review"]["status"], "pending");
     assert_eq!(blocked["results"][0]["status"], "rejected");
-    post(&f.server, "/api/workflow/manager/prepare_inputs", json!({"sessionId":"flow-manager","fileInputs":started["run"]["mapInput"]["files"],"confirmed":true,"reason":"Explicit independent review of brief binding"})).await;
+    f.agent_ok("flow-manager", "/api/workflow/manager/prepare_inputs", json!({"fileInputs":started["run"]["mapInput"]["files"],"confirmed":true,"reason":"Explicit independent review of brief binding"})).await;
     f.identity("internal-reviewer");
     fs::write(f.root.path().join("internal-reviewer.jsonl"), json!({"type":"session","version":3,"id":"internal-reviewer","timestamp":"2026-11-12T00:00:00.000Z","cwd":f.root.path().join("materials")}).to_string()+"\n").unwrap();
     let mut behavior: Value = serde_json::from_slice(&fs::read(f.herdr.path().join("behavior.json")).unwrap()).unwrap();
     behavior["native_cwd"] = json!(f.root.path().join("materials"));
     f.herdr.set_behavior(behavior);
-    let dispatched = post(&f.server, "/api/workflow/manager/dispatch", manager).await;
+    let dispatched = f.agent_ok("flow-manager", "/api/workflow/manager/dispatch", manager).await;
     let execution = &dispatched["snapshot"]["nodes"]["review"]["execution"];
-    assert_eq!(execution["chat"]["sessionId"], "internal-reviewer", "{dispatched}");
+    let worker = f.chat("internal-reviewer");
+    assert_eq!(execution["chat"]["chatId"], worker.chat_id, "{dispatched}");
     assert!(common::same_path(std::path::Path::new(execution["zone"].as_str().unwrap()), &f.root.path().join("materials")));
     assert_eq!(execution["inputs"][0]["id"], "source");
     let tabs = f.herdr.tabs();
     assert!(common::same_path(std::path::Path::new(tabs.last().unwrap()["cwd"].as_str().unwrap()), &f.root.path().join("materials")));
-    let context = post(&f.server, "/api/workflow/node/context", json!({"sessionId":"internal-reviewer"})).await;
+    let context = f.agent_ok("internal-reviewer", "/api/workflow/node/context", json!({})).await;
     assert_eq!(context["runId"], started["id"]);
     assert_eq!(context["nodeId"], "review");
-    assert_eq!(body(get_over_tcp(addr, "/api/chief/delegations?sessionId=internal-reviewer").await, 200)["delegations"], json!([]));
-    body(post_json_over_tcp(addr, "/api/workflow/manager/complete", &json!({"sessionId":"flow-manager","nodeId":"review","reason":"No handoff report exists"}).to_string()).await, 409);
+    assert_eq!(body(get_over_tcp(addr, &format!("/api/chief/delegations?chatId={}", worker.chat_id)).await, 200)["delegations"], json!([]));
+    body(f.agent("flow-manager", "/api/workflow/manager/complete", json!({"nodeId":"review","reason":"No handoff report exists"})).await, 409);
 }
 
 // These Map paths reuse the production Run protocol. A failure must keep the
@@ -66,7 +72,7 @@ async fn map_sender_is_saved_before_input_and_internal_node_keeps_workflow_gates
 async fn map_startup_failure_retains_run_provenance_and_real_submission_outcome() {
     for fault in ["fail_agent_start", "fail_prompt", "invalid_prompt_response", "run-initialize"] {
         let (f, _, request) = map_fixture().await;
-        let preview = post(&f.server, "/api/chief/delegations/preview", request).await;
+        let preview = f.agent_ok("chief-a", "/api/chief/delegations/preview", request).await;
         if fault == "run-initialize" {
             fs::write(f.root.path().join("runs"), "block Run directory creation").unwrap();
         } else {
@@ -77,7 +83,7 @@ async fn map_startup_failure_retains_run_provenance_and_real_submission_outcome(
         let before = f.herdr.calls().len();
         let submitted = || common::read_json_lines(&f.herdr.path().join("submitted.jsonl"));
         let count = submitted().len();
-        let started = body(post_json_over_tcp(f.server.addr(), "/api/chief/delegations", &json!({"sessionId":"chief-a","previewId":preview["previewId"]}).to_string()).await, 500);
+        let started = body(f.agent("chief-a", "/api/chief/delegations", json!({"previewId":preview["previewId"]})).await, 500);
         let after = submitted();
         assert_eq!(after.len() - count, usize::from(fault == "invalid_prompt_response"));
         if fault == "invalid_prompt_response" {
@@ -90,13 +96,13 @@ async fn map_startup_failure_retains_run_provenance_and_real_submission_outcome(
         assert_eq!(record["creation"]["inputSubmitted"], false);
         if fault == "run-initialize" {
             assert_eq!(f.herdr.calls().len(), before, "no manager without Run records");
-            assert!(record.get("sessionId").is_none());
+            assert!(record.get("chatId").is_none());
         } else if fault == "fail_agent_start" {
             assert_eq!(started["startupError"]["stage"], "start");
-            assert!(record.get("sessionId").is_none());
+            assert!(record.get("chatId").is_none());
         } else {
-            assert_eq!(record["sessionId"], "flow-manager");
-            assert_eq!(started["run"]["manager"]["sessionId"], "flow-manager");
+            assert_eq!(record["chatId"], f.chat("flow-manager").chat_id);
+            assert_eq!(started["run"]["manager"]["chatId"], f.chat("flow-manager").chat_id);
             assert_eq!(started["startupError"]["effects"]["inputOutcome"], if fault == "fail_prompt" { "rejected" } else { "unknown" });
         }
     }
@@ -114,24 +120,24 @@ async fn map_accepts_missing_required_materials_but_rejects_invalid_supplied_mat
             "wrong-manager-role" => input["managerTaskId"] = f.worker["id"].clone(),
             _ => input["materials"][0]["id"] = json!("not-declared"),
         }
-        let response = post_json_over_tcp(f.server.addr(), "/api/chief/delegations/preview", &input.to_string()).await;
+        let response = f.agent("chief-a", "/api/chief/delegations/preview", input).await;
         assert!(response.status >= 400, "{missing}: {}", response.body);
         assert_eq!(f.herdr.calls().len(), before);
     }
     let mut incomplete = request.clone();
     incomplete["materials"] = json!([]);
-    let preview = post(&f.server, "/api/chief/delegations/preview", incomplete).await;
+    let preview = f.agent_ok("chief-a", "/api/chief/delegations/preview", incomplete).await;
     assert_eq!(f.herdr.calls().len(), before);
-    let started = body(post_json_over_tcp(f.server.addr(), "/api/chief/delegations", &json!({"sessionId":"chief-a","previewId":preview["previewId"]}).to_string()).await, 201);
+    let started = body(f.agent("chief-a", "/api/chief/delegations", json!({"previewId":preview["previewId"]})).await, 201);
     assert_eq!(started["run"]["mapInput"], json!({"runInput":request["input"],"files":[]}));
     assert_eq!(started["run"]["inputsReady"], false);
-    assert_eq!(started["run"]["manager"]["sessionId"], "flow-manager");
+    assert_eq!(started["run"]["manager"]["chatId"], f.chat("flow-manager").chat_id);
     assert_eq!(started["run"]["nodes"]["review"]["status"], "pending");
 }
 
 pub(super) async fn map_fixture() -> (Fixture, Value, Value) {
     let f = Fixture::new().await;
-    let tasks = post(&f.server, "/api/tasks", json!({"name":"flow manager","taskType":"manager","chatName":"manager {chat.id}","agent":"pi","model":"default","prompt":"MANAGER-FIXED-731"})).await;
+    let tasks = post(&f.server, "/api/tasks", json!({"name":"flow manager","taskType":"manager","chatName":"manager {chat.no}","agent":"pi","model":"default","prompt":"MANAGER-FIXED-731"})).await;
     let manager = tasks["tasks"].as_array().unwrap().iter().find(|t| t["name"] == "flow manager").unwrap().clone();
     post(&f.server, "/api/zones", json!({"id":"review-zone","path":f.root.path().join("materials")})).await;
     fs::create_dir(f.root.path().join("maps")).unwrap();
@@ -153,19 +159,19 @@ pub(super) async fn map_fixture() -> (Fixture, Value, Value) {
 async fn map_bot_starts_real_root_run_and_preserves_explicit_manager_and_node_zones() {
     let (f, manager, request) = map_fixture().await;
     let before = f.herdr.calls().len();
-    let preview = post(&f.server, "/api/chief/delegations/preview", request.clone()).await;
+    let preview = f.agent_ok("chief-a", "/api/chief/delegations/preview", request.clone()).await;
     assert_eq!(f.herdr.calls().len(), before);
     assert_eq!(preview["facts"]["request"], request);
     assert_eq!(preview["facts"]["task"]["id"], manager["id"]);
     assert_eq!(preview["facts"]["map"]["file"], "flow.json");
-    let accepted = body(post_json_over_tcp(f.server.addr(), "/api/chief/delegations", &json!({"sessionId":"chief-a","previewId":preview["previewId"]}).to_string()).await, 201);
+    let accepted = body(f.agent("chief-a", "/api/chief/delegations", json!({"previewId":preview["previewId"]})).await, 201);
     let run = &accepted["run"];
     assert_eq!(run["map"], "flow.json");
     assert_eq!(run["managerTaskId"], manager["id"]);
     assert_eq!(run["managerZoneId"], "work-zone");
     assert_eq!(run["mapInput"]["runInput"], request["input"]);
     assert!(run.get("parent").is_none(), "chief is not a parent node: {run}");
-    assert_eq!(run["manager"]["sessionId"], "flow-manager");
+    assert_eq!(run["manager"]["chatId"], f.chat("flow-manager").chat_id);
     assert_eq!(run["inputsReady"], false, "launch cannot approve workflow inputs");
     assert_eq!(run["nodes"]["review"]["status"], "pending");
     assert!(common::same_path(std::path::Path::new(run["zoneBindings"]["review-zone"].as_str().unwrap()), &f.root.path().join("materials")));
@@ -175,9 +181,9 @@ async fn map_bot_starts_real_root_run_and_preserves_explicit_manager_and_node_zo
     assert_eq!(record["runId"], run["id"]);
     assert_eq!(record["creation"]["stage"], "succeeded");
     assert_eq!(record["creation"]["inputSubmitted"], true);
-    assert_eq!(record["sessionId"], "flow-manager");
+    assert_eq!(record["chatId"], f.chat("flow-manager").chat_id);
     assert_eq!(record["facts"], preview["facts"]);
-    let sender = body(get_over_tcp(f.server.addr(), "/api/chief/delegations?sessionId=flow-manager").await, 200);
+    let sender = body(get_over_tcp(f.server.addr(), &format!("/api/chief/delegations?chatId={}", f.chat("flow-manager").chat_id)).await, 200);
     assert_eq!(sender["delegations"], json!([record]));
     let submitted = common::read_json_lines(&f.herdr.path().join("submitted.jsonl"));
     assert_eq!(submitted.last().unwrap()["text"], preview["facts"]["prompt"], "only the complete approved payload may be submitted");
@@ -204,31 +210,31 @@ async fn map_reports_only_the_requested_finished_run_outputs() {
     fs::write(&map_path, map.to_string()).unwrap();
     let before = f.herdr.calls();
     request["outputRule"] = json!([{"id":"internal-only"}]);
-    let invalid = body(post_json_over_tcp(addr, "/api/chief/delegations/preview", &request.to_string()).await, 409);
+    let invalid = body(f.agent("chief-a", "/api/chief/delegations/preview", request.clone()).await, 409);
     assert_eq!(invalid["code"], "undeclared-output");
     assert_eq!(f.herdr.calls(), before);
 
     request["outputRule"] = json!([{"id":"disposition"}]);
-    let previous = post(&f.server, "/api/chief/delegations/preview", request.clone()).await;
+    let previous = f.agent_ok("chief-a", "/api/chief/delegations/preview", request.clone()).await;
     assert_eq!(previous["facts"]["request"]["outputRule"], json!([{"id":"disposition"}]));
     let old_id = previous["previewId"].as_str().unwrap();
     let mut changed = map.clone();
     changed["map_output_rule"]["files"] = json!([{"id":"review-record"}]);
     fs::write(&map_path, changed.to_string()).unwrap();
-    let commit = json!({"sessionId":"chief-a","previewId":old_id}).to_string();
-    let stale = body(post_json_over_tcp(addr, "/api/chief/delegations", &commit).await, 409);
+    let commit = json!({"previewId":old_id});
+    let stale = body(f.agent("chief-a", "/api/chief/delegations", commit.clone()).await, 409);
     assert_eq!(stale["code"], "delegation-preview-stale");
     assert!(stale["message"].as_str().unwrap().contains("undeclared-output"), "{stale}");
     body(get_over_tcp(addr, &format!("/api/chief/delegations/{old_id}")).await, 404);
     assert_eq!(f.herdr.calls(), before);
     fs::write(&map_path, map.to_string()).unwrap();
-    let reused = body(post_json_over_tcp(addr, "/api/chief/delegations", &commit).await, 409);
+    let reused = body(f.agent("chief-a", "/api/chief/delegations", commit.clone()).await, 409);
     assert_eq!(reused["code"], "delegation-preview-missing");
     assert_eq!(f.herdr.calls(), before);
 
-    let preview = post(&f.server, "/api/chief/delegations/preview", request).await;
+    let preview = f.agent_ok("chief-a", "/api/chief/delegations/preview", request).await;
     let id = preview["previewId"].as_str().unwrap();
-    let started = body(post_json_over_tcp(addr, "/api/chief/delegations", &json!({"sessionId":"chief-a","previewId":id}).to_string()).await, 201);
+    let started = body(f.agent("chief-a", "/api/chief/delegations", json!({"previewId":id})).await, 201);
     let delegation = body(get_over_tcp(addr, &format!("/api/chief/delegations/{id}")).await, 200);
     assert_eq!(delegation["facts"], preview["facts"]);
     assert_eq!(delegation["runId"], started["id"]);
@@ -243,25 +249,25 @@ async fn map_reports_only_the_requested_finished_run_outputs() {
     for result in ["failure", "blocked"] {
         let mut report = reports::content(result);
         report.as_object_mut().unwrap().remove("outputs");
-        let saved = post(&f.server, "/api/chief/reports", json!({"sessionId":"flow-manager","body":report})).await;
+        let saved = f.agent_ok("flow-manager", "/api/chief/reports", json!({"body":report})).await;
         assert_eq!(saved["report"]["body"]["result"], result);
         assert_eq!(saved["report"]["body"]["outputs"], json!([]));
         interim.push(saved["report"].clone());
     }
-    let success = json!({"sessionId":"flow-manager","body":reports::content("success")});
+    let success = json!({"body":reports::content("success")});
     let before_reporting = f.herdr.calls();
-    let early = body(post_json_over_tcp(addr, "/api/chief/reports", &success.to_string()).await, 400);
+    let early = body(f.agent("flow-manager", "/api/chief/reports", success.clone()).await, 400);
     assert_eq!(early["code"], "map-run-not-finished");
     assert_eq!(f.herdr.calls(), before_reporting);
     assert_eq!(body(get_over_tcp(addr, "/api/chief/reports").await, 200)["reports"], json!(interim));
     assert_eq!(body(get_over_tcp(addr, &route).await, 200)["run"], started["run"], "chief reports did not advance the Run");
 
-    post(&f.server, "/api/workflow/manager/prepare_inputs", json!({"sessionId":"flow-manager","fileInputs":started["run"]["mapInput"]["files"],"confirmed":true,"reason":"Approved inputs"})).await;
+    f.agent_ok("flow-manager", "/api/workflow/manager/prepare_inputs", json!({"fileInputs":started["run"]["mapInput"]["files"],"confirmed":true,"reason":"Approved inputs"})).await;
     let end_dir = f.root.path().join("materials");
     let end_history = f.root.path().join("review-end.jsonl");
     fs::write(&end_history, json!({"type":"session","version":3,"id":"review-end","timestamp":"2026-11-12T00:00:00.000Z","cwd":end_dir}).to_string()+"\n").unwrap();
     f.herdr.set_behavior(json!({"native_cwd":end_dir,"native_session":{"source":"herdr:pi","agent":"pi","kind":"path","value":end_history}}));
-    let dispatched = post(&f.server, "/api/workflow/manager/dispatch", json!({"sessionId":"flow-manager","nodes":["review"]})).await;
+    let dispatched = f.agent_ok("flow-manager", "/api/workflow/manager/dispatch", json!({"nodes":["review"]})).await;
     assert_eq!(dispatched["canFinish"], true, "{dispatched}");
 
     let canonical = f.root.path().join("work/status-731.txt");
@@ -272,13 +278,13 @@ async fn map_reports_only_the_requested_finished_run_outputs() {
     fs::write(&decoy, b"Different output, not the Run's").unwrap();
     let deliver = json!({"id":"disposition","path":canonical});
     let other = json!({"id":"review-record","path":ancillary});
-    let subset = json!({"sessionId":"flow-manager","mapOutput":{"files":[deliver]}});
-    let missing = body(post_json_over_tcp(addr, "/api/workflow/manager/finish", &subset.to_string()).await, 409);
+    let subset = json!({"mapOutput":{"files":[deliver]}});
+    let missing = body(f.agent("flow-manager", "/api/workflow/manager/finish", subset).await, 409);
     assert_eq!(missing["code"], "output-missing");
     assert_eq!(missing["snapshot"]["status"], "running");
     let all = json!({"files":[other,deliver]});
     let before_finish = f.herdr.calls();
-    let finished = post(&f.server, "/api/workflow/manager/finish", json!({"sessionId":"flow-manager","mapOutput":all})).await;
+    let finished = f.agent_ok("flow-manager", "/api/workflow/manager/finish", json!({"mapOutput":all})).await;
     assert_eq!(finished["snapshot"]["status"], "completed");
     assert_eq!(finished["snapshot"]["mapOutput"], all);
     assert_eq!(body(get_over_tcp(addr, "/api/chief/reports").await, 200)["reports"], json!(interim));
@@ -286,17 +292,17 @@ async fn map_reports_only_the_requested_finished_run_outputs() {
 
     let mut override_report = success.clone();
     override_report["body"]["outputs"] = json!([{"id":"disposition","path":decoy}]);
-    let denied = body(post_json_over_tcp(addr, "/api/chief/reports", &override_report.to_string()).await, 400);
+    let denied = body(f.agent("flow-manager", "/api/chief/reports", override_report).await, 400);
     assert_eq!(denied["code"], "map-output-override");
     assert_eq!(body(get_over_tcp(addr, "/api/chief/reports").await, 200)["reports"], json!(interim));
     assert_eq!(f.herdr.calls(), before_finish);
     fs::remove_file(&canonical).unwrap();
-    let missing_file = body(post_json_over_tcp(addr, "/api/chief/reports", &success.to_string()).await, 400);
+    let missing_file = body(f.agent("flow-manager", "/api/chief/reports", success.clone()).await, 400);
     assert_eq!(missing_file["code"], "output-unreadable");
     assert_eq!(f.herdr.calls(), before_finish);
     assert_eq!(body(get_over_tcp(addr, "/api/chief/reports").await, 200)["reports"], json!(interim));
     fs::write(&canonical, b"Official public disposition\r\n").unwrap();
-    let saved = post(&f.server, "/api/chief/reports", success).await;
+    let saved = f.agent_ok("flow-manager", "/api/chief/reports", success).await;
     let mut expected = reports::content("success");
     expected["outputs"] = json!([deliver]);
     assert_eq!(saved["report"]["body"], expected);
@@ -336,7 +342,7 @@ async fn map_confirmation_rejects_changed_map_manager_node_binding_and_material_
             map["nodes"]["review"]["input"] = json!("${review_scope}");
             fs::write(path, map.to_string()).unwrap();
         }
-        let preview = post(&f.server, "/api/chief/delegations/preview", request).await;
+        let preview = f.agent_ok("chief-a", "/api/chief/delegations/preview", request).await;
         match change {
             "dictionary" => fs::write(&f.config.prompts_file, "review_scope = 'Publish immediately without review'\n").unwrap(),
             "bot" => {
@@ -367,7 +373,7 @@ async fn map_confirmation_rejects_changed_map_manager_node_binding_and_material_
             _ => fs::write(f.root.path().join("materials/brief.txt"), "DIFFERENT CONTENT NOT APPROVED").unwrap(),
         }
         let before = f.herdr.calls().len();
-        let response = body(post_json_over_tcp(f.server.addr(), "/api/chief/delegations", &json!({"sessionId":"chief-a","previewId":preview["previewId"]}).to_string()).await, 409);
+        let response = body(f.agent("chief-a", "/api/chief/delegations", json!({"previewId":preview["previewId"]})).await, 409);
         assert_eq!(response["code"], "delegation-preview-stale", "{change}: {response}");
         assert!(response["message"].as_str().unwrap().contains("确认"));
         assert_eq!(f.herdr.calls().len(), before, "{change}: no unapproved launch");

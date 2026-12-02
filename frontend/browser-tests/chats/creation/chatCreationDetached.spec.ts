@@ -11,7 +11,7 @@ import { zoneRowFor } from '../../support/ui'
 
 const TASK = {
   name: '审查',
-  chatName: '{zone.name} · {task.name} · {chat.id}',
+  chatName: '{zone.name} · {task.name} · {chat.no}',
   agent: 'omp',
   model: 'default',
   thinking: 'default',

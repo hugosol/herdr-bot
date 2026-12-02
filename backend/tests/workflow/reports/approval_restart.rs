@@ -56,6 +56,12 @@ async fn request(panel: &Panel, route: &str, body: Value, expected: u16) -> Valu
     serde_json::from_str(&response.body).unwrap()
 }
 
+async fn agent(panel: &Panel, chat: &ChatCredentials, route: &str, body: Value, expected: u16) -> Value {
+    let response = agent_post(panel.addr, chat, route, body).await;
+    assert_eq!(response.status, expected, "{}", response.body);
+    serde_json::from_str(&response.body).unwrap()
+}
+
 // A cached flag or automatic startup reclaim would fail the full persisted
 // execution readback / denied old-authority checks after a confirmed OS exit.
 #[tokio::test]
@@ -80,12 +86,14 @@ async fn approved_execution_survives_actual_backend_exit_without_reclaim_or_inpu
     let first = Panel::start(&s, 1);
     s.herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"persist-manager"},"native_cwd":root}));
     let started = request(&first, "/api/scheduler/maps/work.json/runs", json!({"managerTaskId":s.manager_task,"zone":"manager","userInput":"One independent business input, never replay"}), 201).await;
-    request(&first, "/api/workflow/manager/prepare_inputs", json!({"sessionId":"persist-manager","fileInputs":[],"confirmed":true,"reason":"No required materials"}), 200).await;
+    let manager = s.chat("persist-manager");
+    agent(&first, &manager, "/api/workflow/manager/prepare_inputs", json!({"fileInputs":[],"confirmed":true,"reason":"No required materials"}), 200).await;
     s.herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"persist-node"},"native_cwd":root.join("node-zone")}));
-    let dispatched = request(&first, "/api/workflow/manager/dispatch", json!({"sessionId":"persist-manager","nodes":["A"]}), 200).await;
+    let dispatched = agent(&first, &manager, "/api/workflow/manager/dispatch", json!({"nodes":["A"]}), 200).await;
     let execution = &dispatched["snapshot"]["nodes"]["A"]["execution"];
-    request(&first, "/api/workflow/node/approve", json!({"sessionId":"persist-node","executionId":execution["id"],"source":"manual"}), 200).await;
-    let before = request(&first, "/api/workflow/manager/status", json!({"sessionId":"persist-manager"}), 200).await;
+    let node = s.chat("persist-node");
+    agent(&first, &node, "/api/workflow/node/approve", json!({"executionId":execution["id"],"source":"manual"}), 200).await;
+    let before = agent(&first, &manager, "/api/workflow/manager/status", json!({}), 200).await;
     assert_eq!(before["snapshot"]["nodes"]["A"]["execution"]["approved"], true);
     assert_eq!(before["snapshot"]["nodes"]["A"]["execution"]["approvalSource"], "manual");
     let calls = s.herdr.calls();
@@ -102,10 +110,14 @@ async fn approved_execution_survives_actual_backend_exit_without_reclaim_or_inpu
     assert_eq!(after["run"]["nodes"]["A"]["execution"]["autoApproved"], false);
     assert_eq!(after["reports"], before["reports"]);
     assert_eq!(after["managed"], false);
-    request(&second, "/api/workflow/manager/status", json!({"sessionId":"persist-manager"}), 403).await;
-    request(&second, "/api/workflow/manager/resume", json!({"sessionId":"persist-manager"}), 403).await;
-    request(&second, "/api/workflow/node/context", json!({"sessionId":"persist-node"}), 403).await;
-    request(&second, "/api/workflow/node/approve", json!({"sessionId":"persist-node","executionId":execution["id"],"source":"manual"}), 403).await;
+    for (chat, route, body) in [
+        (&manager, "/api/workflow/manager/status", json!({})),
+        (&manager, "/api/workflow/manager/resume", json!({})),
+        (&node, "/api/workflow/node/context", json!({})),
+        (&node, "/api/workflow/node/approve", json!({"executionId":execution["id"],"source":"manual"})),
+    ] {
+        assert_eq!(agent(&second, chat, route, body, 401).await["code"], "invalid-chat-credentials");
+    }
     assert_eq!(s.herdr.calls(), calls, "restart must neither launch nor replay input");
     println!("P14 oldPid={old_pid} confirmedExited=true newPid={} readback={after} calls={calls:?}", second.child.id());
     drop(second);

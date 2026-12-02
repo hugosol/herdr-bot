@@ -124,8 +124,7 @@ async fn node_dictionary_reads_latest_and_does_not_expand_run_user_input() {
     assert!(prompt.starts_with("/skill:teach fixed second\n\n"), "{prompt}");
     assert!(prompt.contains("literal ${not_in_dictionary}"), "{prompt}");
     assert!(prompt.contains(&format!("local: {}", material.display())) && !prompt.contains("UNEXPANDED-FILE-BODY"), "{prompt}");
-    let report = post_json_over_tcp(s.server.addr(), "/api/workflow/node/report",
-        &json!({"sessionId":"node-latest-dictionary","body":"report ${location} and $${unknown}","canComplete":false}).to_string()).await;
+    let report = s.agent("node-latest-dictionary", "/api/workflow/node/report", json!({"body":"report ${location} and $${unknown}","canComplete":false})).await;
     assert_eq!(report.status, 200, "{}", report.body);
     let report: Value = serde_json::from_str(&report.body).unwrap();
     assert_eq!(report["report"]["body"], "report ${location} and $${unknown}");

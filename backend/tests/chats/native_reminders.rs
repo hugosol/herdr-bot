@@ -47,7 +47,9 @@ async fn tui_loads_its_pane_state_extension_once_and_does_not_forward_panel_stat
             .collect();
         assert_eq!(reporters, [own_extension]);
         let session = format!("fixture-session-{}", tab["pane_id"].as_str().unwrap());
-        assert_panel_state_has_no_host_action(&server, &host, &session, &cwd).await;
+        let registration = host.chat_registration(&session);
+        assert_eq!(view["chatId"], registration.chat_id);
+        assert_panel_state_has_no_host_action(&server, &host, &session, &registration).await;
     }
 }
 
@@ -57,21 +59,18 @@ pub(super) async fn assert_panel_state_has_no_host_action(
     server: &TestServer,
     host: &HerdrFixture,
     session: &str,
-    cwd: &Path,
+    registration: &ChatCredentials,
 ) {
     let log = host.path().join("invocations.jsonl");
     let before = fs::read(&log).unwrap();
-    let post = |kind: &str, data: Value| json!({"kind":kind,"sessionId":session,"data":data}).to_string();
-    let endpoint = "/api/sessions/events";
-    let register = post("register", json!({"cwd":cwd}));
-    assert_eq!(post_json_over_tcp(server.addr(), endpoint, &register).await.status, 200);
     for value in ["working", "awaiting-input", "awaiting-input"] {
-        let state = post("state", json!({"value":value}));
-        assert_eq!(post_json_over_tcp(server.addr(), endpoint, &state).await.status, 200);
-        let mut feed = SseConnection::open(server.addr(), endpoint, &[]).await;
+        let response = registration.event(server.addr(), "state", Some(json!({"value":value}))).await;
+        assert_eq!(response.status, 200, "{}", response.body);
+        let mut feed = SseConnection::open(server.addr(), "/api/sessions/events", &[]).await;
         let snapshot = feed.next_frame_within(Duration::from_secs(2)).await.unwrap().json();
         let row = snapshot["sessions"].as_array().unwrap().iter()
-            .find(|row| row["sessionId"] == session).unwrap();
+            .find(|row| row["chatId"] == registration.chat_id).unwrap();
+        assert_eq!(row["sessionId"], session);
         assert_eq!(row["state"], value);
     }
     assert_eq!(fs::read(log).unwrap(), before, "panel state caused a second native path");

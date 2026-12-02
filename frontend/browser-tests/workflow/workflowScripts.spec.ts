@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { test, expect, type Page, type TestInfo } from '@playwright/test'
 import type { Request } from '@playwright/test'
-import { startServer, type E2EServer } from '../support/support'
+import { fixtureChatId, postWorkflowFixture, startServer, type E2EServer } from '../support/support'
 import { scriptFileGate } from './scriptFileGate'
 
 // Approved seam: delivered workflow page + public S1 actions/readback; only the
@@ -11,8 +11,8 @@ let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
 const manager = 'script-page-manager'
 async function post(page: Page, route: string, data: object, status = 200) {
-  const response = await page.request.post(`${server!.baseURL}${route}`, { data })
-  expect(response.status(), await response.text()).toBe(status)
+  const response = await postWorkflowFixture(server!, route, data)
+  expect(response.status, await response.clone().text()).toBe(status)
   return response.json()
 }
 async function read(page: Page, id: string) {
@@ -31,10 +31,10 @@ async function setup(page: Page) {
   await post(page, '/api/zones', { id: 'script-zone', path: zone })
   const tasks: Record<string, string> = {}
   for (const taskType of ['manager', 'normal']) {
-    const result = await post(page, '/api/tasks', { name: taskType, taskType, agent: 'omp', chatName: '{chat.id}', model: 'default', thinking: 'default', prompt: 'ISOLATED PAGE ACCEPTANCE' })
+    const result = await post(page, '/api/tasks', { name: taskType, taskType, agent: 'omp', chatName: '{chat.no}', model: 'default', thinking: 'default', prompt: 'ISOLATED PAGE ACCEPTANCE' })
     tasks[taskType] = result.tasks.find((task: { name: string }) => task.name === taskType).id
   }
-  const target = await post(page, '/api/tasks', { name: 'Unbound target', taskType: 'normal', agent: 'omp', chatName: '{chat.id}', model: 'default', thinking: 'default', prompt: 'READ ONLY TARGET' })
+  const target = await post(page, '/api/tasks', { name: 'Unbound target', taskType: 'normal', agent: 'omp', chatName: '{chat.no}', model: 'default', thinking: 'default', prompt: 'READ ONLY TARGET' })
   const targetId = target.tasks.find((task: { name: string }) => task.name === 'Unbound target').id
   const request = { schema_version: 1, kind: 'request', target: { type: 'task', task_id: targetId }, bot: { id: 'page-product', name: 'Page product' }, requirements: 'Read only', constraints: [], non_goals: [], resource_limits: [] }
   fs.writeFileSync(path.join(zone, 'request.json'), JSON.stringify(request))
@@ -51,7 +51,7 @@ async function setup(page: Page) {
   expect((await page.request.get(`${server.baseURL}/api/scheduler/maps/scripts.json`)).status()).toBe(200)
   server.setHerdrBehavior({ native_session: { source: 'herdr:omp', agent: 'omp', kind: 'id', value: manager }, native_cwd: zone })
   const run = await post(page, '/api/scheduler/maps/scripts.json/runs', { managerTaskId: tasks.manager, zone: 'script-zone', userInput: 'Only isolated blank creation' }, 201)
-  await post(page, '/api/workflow/manager/prepare_inputs', { sessionId: manager, fileInputs: [], confirmed: true, reason: 'Reviewed structured request' })
+  await post(page, '/api/workflow/manager/prepare_inputs', { chatId: fixtureChatId(server!, manager), fileInputs: [], confirmed: true, reason: 'Reviewed structured request' })
   return { id: run.id as string, zone, request, map, mapPath }
 }
 async function evidence(page: Page, info: TestInfo, id: string, name: string, definitions = true) {
@@ -81,7 +81,7 @@ test('P31 script result remains pending handoff until explicit complete @time-co
   const gate = await scriptFileGate(server!.storageFile)
   const catalogReads: Promise<void>[] = []
   try {
-    await post(page, '/api/workflow/manager/dispatch', { sessionId: manager, nodes: ['create'] })
+    await post(page, '/api/workflow/manager/dispatch', { chatId: fixtureChatId(server!, manager), nodes: ['create'] })
     await expect.poll(gate.reached, { timeout: 5000 }).toBe(true)
     // Two real reads compete with the two async HTTP workers. Blocking file IO
     // on those workers would prevent both the page refresh and independent S1
@@ -118,7 +118,7 @@ test('P31 script result remains pending handoff until explicit complete @time-co
   const graph = page.getByRole('group', { name: 'Map 依赖图', exact: true })
   await expect(graph.getByRole('button', { name: 'Consumer consume', exact: true })).toHaveAttribute('data-node-state', 'blocked')
   await evidence(page, info, s.id, 'saved-before-complete')
-  await post(page, '/api/workflow/manager/complete', { sessionId: manager, nodeId: 'create', reason: 'Accepted actual saved materials' })
+  await post(page, '/api/workflow/manager/complete', { chatId: fixtureChatId(server!, manager), nodeId: 'create', reason: 'Accepted actual saved materials' })
   await page.getByRole('button', { name: '刷新 Run', exact: true }).click()
   await expect(graph.getByRole('button', { name: 'Create blank create', exact: true })).toHaveAttribute('data-node-state', 'completed')
   await expect(graph.getByRole('button', { name: 'Consumer consume', exact: true })).toHaveAttribute('data-node-state', 'ready')
@@ -150,13 +150,13 @@ test('P31 script result remains pending handoff until explicit complete @time-co
     expect(writes).toEqual([])
   } finally { page.off('request', observe) }
   await page.getByText('运行背景 · 本次要求与管理者', { exact: true }).click()
-  await expect(page.getByRole('region', { name: '管理者 Chat', exact: true }).getByRole('button', { name: 'Resume', exact: true })).toBeVisible()
+  await expect(page.getByRole('region', { name: '管理者 Chat', exact: true }).getByRole('link', { name: '查看历史记录', exact: true })).toBeVisible()
   server!.setHerdrBehavior({ native_session: { source: 'herdr:omp', agent: 'omp', kind: 'id', value: 'script-page-consumer' }, native_cwd: s.zone })
-  await post(page, '/api/workflow/manager/dispatch', { sessionId: manager, nodes: ['consume'] })
+  await post(page, '/api/workflow/manager/dispatch', { chatId: fixtureChatId(server!, manager), nodes: ['consume'] })
   await page.getByRole('button', { name: '刷新 Run', exact: true }).click()
   await page.getByRole('group', { name: 'Map 依赖图', exact: true }).getByRole('button', { name: 'Consumer consume', exact: true }).click()
-  await expect(page.getByRole('region', { name: '当前执行 Chat', exact: true })).toContainText('script-page-consumer')
-  await expect(page.getByRole('region', { name: '当前执行 Chat', exact: true }).getByRole('button', { name: 'Resume', exact: true })).toBeVisible()
+  await expect(page.getByRole('region', { name: '当前执行 Chat', exact: true })).toContainText(fixtureChatId(server!, 'script-page-consumer'))
+  await expect(page.getByRole('region', { name: '当前执行 Chat', exact: true }).getByRole('link', { name: '查看历史记录', exact: true })).toBeVisible()
 })
 
 // P31/P5/P32: an old true leaking into a new attempt, current Bot replacing the
@@ -165,11 +165,11 @@ test('P31 script result remains pending handoff until explicit complete @time-co
 // material failure exercises each condition through public actions and the page.
 test('P31 retained success never grants retry eligibility or invents a Chat @time-contract', async ({ page }, info) => {
   const s = await setup(page)
-  await post(page, '/api/workflow/manager/dispatch', { sessionId: manager, nodes: ['create'] })
+  await post(page, '/api/workflow/manager/dispatch', { chatId: fixtureChatId(server!, manager), nodes: ['create'] })
   await expect.poll(async () => (await read(page, s.id)).reports.length).toBe(1)
   const first = await read(page, s.id)
   expect(first.reports[0].canComplete).toBe(true)
-  await post(page, '/api/workflow/manager/fail', { sessionId: manager, nodeId: 'create', reason: 'Explicit new authorized attempt after inspecting old materials' })
+  await post(page, '/api/workflow/manager/fail', { chatId: fixtureChatId(server!, manager), nodeId: 'create', reason: 'Explicit new authorized attempt after inspecting old materials' })
   const afterFail = await read(page, s.id)
   expect(afterFail.run.nodes.create.status).toBe('failed')
   await page.goto(`${server!.baseURL}/#workflow/${s.id}`)
@@ -183,7 +183,7 @@ test('P31 retained success never grants retry eligibility or invents a Chat @tim
   const gate = await scriptFileGate(targetMap)
   let executionId = ''
   try {
-    const retry = await post(page, '/api/workflow/manager/retry', { sessionId: manager, nodeId: 'create', confirmed: true, reason: 'User authorized a second distinct blank product' })
+    const retry = await post(page, '/api/workflow/manager/retry', { chatId: fixtureChatId(server!, manager), nodeId: 'create', confirmed: true, reason: 'User authorized a second distinct blank product' })
     executionId = retry.snapshot.nodes.create.execution.id
     expect(executionId).not.toBe(first.run.nodes.create.execution.id)
     await expect.poll(gate.reached, { timeout: 5000 }).toBe(true)
@@ -217,7 +217,7 @@ test('P31 retained success never grants retry eligibility or invents a Chat @tim
   expect(failed.reports[1].canComplete).toBe(false)
   expect(failed.reports[1].outputs.map((output: { id: string }) => output.id)).toEqual(['baseline'])
   expect(failed.run.nodes.create.status).toBe('running')
-  await post(page, '/api/workflow/manager/complete', { sessionId: manager, nodeId: 'create', reason: 'False report cannot complete' }, 409)
+  await post(page, '/api/workflow/manager/complete', { chatId: fixtureChatId(server!, manager), nodeId: 'create', reason: 'False report cannot complete' }, 409)
   await page.getByRole('button', { name: '刷新 Run', exact: true }).click()
   const execution = page.getByRole('region', { name: '当前执行事实', exact: true })
   await expect(execution).toContainText('业务执行已失败结束')
@@ -228,7 +228,7 @@ test('P31 retained success never grants retry eligibility or invents a Chat @tim
   await expect(execution).toContainText('succeeded')
   const reports = page.getByRole('region', { name: '当前执行适用报告', exact: true })
   await expect(reports).toContainText('create-blank-bot.ts')
-  await expect(reports.getByRole('button', { name: 'Resume', exact: true })).toHaveCount(0)
+  await expect(reports.getByRole('link', { name: '查看历史记录', exact: true })).toHaveCount(0)
   const history = page.getByRole('group', { name: '已保存旧执行事实', exact: true })
   await history.getByText(/旧执行历史/, { exact: false }).click()
   await expect(history).toContainText(first.run.nodes.create.execution.id)
@@ -236,6 +236,6 @@ test('P31 retained success never grants retry eligibility or invents a Chat @tim
   await expect(history).toContainText('业务执行已成功结束')
   await expect(history.locator('dt').filter({ hasText: /^approved$/ }).locator('+ dd')).toHaveText('true · 已批准')
   await expect(history.locator('dt').filter({ hasText: /^approvalSource$/ }).locator('+ dd')).toHaveText('auto · 自动批准（非用户 Yes）')
-  await expect(history.getByRole('button', { name: 'Resume', exact: true })).toHaveCount(0)
+  await expect(history.getByRole('link', { name: '查看历史记录', exact: true })).toHaveCount(0)
   await evidence(page, info, s.id, 'failed-partial-and-old-success')
 })

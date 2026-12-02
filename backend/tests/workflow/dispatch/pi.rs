@@ -7,7 +7,7 @@ async fn set_role(s: &Scenario, role: &str, host: &str, task_type: &str) -> Stri
     let tasks: Value = serde_json::from_str(&response.body).unwrap();
     let id = tasks["tasks"].as_array().unwrap().iter().find(|task| task["name"] == role).unwrap()["id"].as_str().unwrap().to_owned();
     let response = common::request_json_over_tcp(s.server.addr(), "PUT", &format!("/api/tasks/{id}"), Some(&json!({
-        "name":role,"taskType":task_type,"agent":host,"chatName":"{chat.id}",
+        "name":role,"taskType":task_type,"agent":host,"chatName":"{chat.no}",
         "model":"default","thinking":"default","skill":null,"prompt":"FIXED ROLE"
     }).to_string())).await;
     assert_eq!(response.status, 200, "{}", response.body);
@@ -25,12 +25,8 @@ async fn start(s: &Scenario, host: &str) -> Value {
     serde_json::from_str(&response.body).unwrap()
 }
 
-async fn action(s: &Scenario, name: &str, extra: Value, status: u16) -> Value {
-    let mut body = extra;
-    body["sessionId"] = json!("mixed-manager");
-    let response = post_json_over_tcp(s.server.addr(), &format!("/api/workflow/manager/{name}"), &body.to_string()).await;
-    assert_eq!(response.status, status, "{name}: {}", response.body);
-    serde_json::from_str(&response.body).unwrap()
+async fn action(s: &Scenario, name: &str, input: Value, status: u16) -> Value {
+    s.agent_body("mixed-manager", &format!("/api/workflow/manager/{name}"), input, status).await
 }
 
 #[tokio::test]
@@ -40,7 +36,7 @@ async fn role_hosts_launch_independently_and_history_preserves_each_actual_agent
         set_role(&s, "manager", manager, "manager").await;
         let node_task = set_role(&s, "node", node, "normal").await;
         let started = start(&s, manager).await;
-        assert_eq!(started["run"]["manager"]["sessionId"], "mixed-manager");
+        assert_eq!(started["run"]["manager"]["chatId"], s.chat("mixed-manager").chat_id);
         identity(&s, node, "mixed-node", true);
         let dispatched = s.dispatch("mixed-manager", &["A"]).await;
         assert_eq!(dispatched["snapshot"]["nodes"]["A"]["status"], "running");
@@ -57,16 +53,19 @@ async fn role_hosts_launch_independently_and_history_preserves_each_actual_agent
             assert!(args.contains(&json!(s.data.path().join(format!("{host}-{role}-chat.ts")))));
             assert!(!args.contains(&json!(s.data.path().join(format!("{host}-{other_role}-chat.ts")))));
         }
-        let history = get_over_tcp(s.server.addr(), "/api/sessions/history").await;
+        let history = get_over_tcp(s.server.addr(), "/api/chats/history").await;
         assert_eq!(history.status, 200, "{}", history.body);
         let history: Value = serde_json::from_str(&history.body).unwrap();
         let rows = history["sessions"].as_array().unwrap();
         for (id, host) in [("mixed-manager", manager), ("mixed-node", node)] {
-            assert_eq!(rows.iter().find(|row| row["sessionId"] == id).unwrap()["agentType"], host);
+            let chat_id = s.chat(id).chat_id;
+            let chat = rows.iter().find(|row| row["chatId"] == chat_id).unwrap();
+            assert_eq!(chat["agentType"], host);
+            assert!(chat["records"].as_array().unwrap().iter().any(|record| record["sessionId"] == id && record["agentType"] == host));
         }
-        let report = post_json_over_tcp(s.server.addr(), "/api/workflow/node/report", r#"{"sessionId":"mixed-node","body":"results/A.md; checked","canComplete":true}"#).await;
+        let report = s.agent("mixed-node", "/api/workflow/node/report", json!({"body":"results/A.md; checked","canComplete":true})).await;
         assert_eq!(report.status, 200, "{}", report.body);
-        let denied = post_json_over_tcp(s.server.addr(), "/api/workflow/node/report", r#"{"sessionId":"mixed-manager","body":"cannot impersonate node","canComplete":false}"#).await;
+        let denied = s.agent("mixed-manager", "/api/workflow/node/report", json!({"body":"cannot impersonate node","canComplete":false})).await;
         assert_eq!(denied.status, 403);
         assert_eq!(action(&s, "status", json!({}), 200).await["snapshot"]["nodes"]["A"]["execution"], *execution);
     }
@@ -77,8 +76,10 @@ async fn pi_reconciliation_reads_original_execution_after_task_host_changes_and_
     let s = Scenario::new().await;
     set_role(&s, "node", "pi", "normal").await;
     start(&s, "omp").await;
-    s.herdr.set_behavior(json!({"fail_agent_get":true}));
+    s.herdr.set_behavior(json!({"native_session":{"source":"herdr:pi","agent":"pi","kind":"id","value":"original-pi"},"native_cwd":s.data.path().join("node-zone"),"fail_agent_get_on_read":4}));
     let failed = s.dispatch("mixed-manager", &["A"]).await;
+    let original_chat = s.chat("original-pi");
+    assert_eq!(failed["snapshot"]["nodes"]["A"]["failure"]["effects"]["chatId"], original_chat.chat_id);
     assert_eq!(failed["snapshot"]["nodes"]["A"]["failure"]["stage"], "identity");
     let original = &failed["snapshot"]["nodes"]["A"]["execution"];
     assert_eq!(original["agent"], "pi");
@@ -90,11 +91,13 @@ async fn pi_reconciliation_reads_original_execution_after_task_host_changes_and_
     let execution = &reconciled["snapshot"]["nodes"]["A"]["execution"];
     assert_eq!(execution["id"], original["id"]);
     assert_eq!(execution["agent"], "pi");
-    assert_eq!(execution["chat"]["sessionId"], "original-pi");
+    assert_eq!(execution["chat"]["chatId"], original_chat.chat_id);
     let after = s.herdr.calls();
-    assert_eq!(after.len(), before.len() + 1);
-    assert_eq!(after.last().unwrap()["kind"], "agent_get");
-    assert_eq!(after.last().unwrap()["target"], failed["snapshot"]["nodes"]["A"]["failure"]["effects"]["agentName"]);
+    let lookup = &after[before.len()..];
+    assert_eq!(lookup.len(), 1);
+    assert_eq!(lookup[0]["kind"], "agent_get");
+    assert_eq!(lookup[0]["target"], failed["snapshot"]["nodes"]["A"]["failure"]["effects"]["agentName"]);
+    assert_eq!(execution["chat"]["paneId"], failed["snapshot"]["nodes"]["A"]["failure"]["effects"]["paneId"]);
     action(&s, "fail", json!({"nodeId":"A","reason":"Original execution unusable"}), 200).await;
     identity(&s, "omp", "retried-omp", true);
     let retried = action(&s, "retry", json!({"nodeId":"A","confirmed":true,"reason":"New host Task deliberately selected"}), 200).await;
@@ -127,5 +130,5 @@ async fn pi_roles_reject_wrong_native_host_and_whole_graph_rejects_wrong_task_ro
     let calls = s.herdr.calls();
     let rejected = action(&s, "reconcile_dispatch", json!({"nodeId":"A","finding":"created","reason":"Must not adopt wrong host"}), 409).await;
     assert_eq!(rejected["code"], "dispatch-chat-unverified");
-    assert_eq!(s.herdr.calls().len(), calls.len() + 1);
+    assert_eq!(s.herdr.calls(), calls, "a launch that never admitted a Chat has no target to inspect or claim");
 }

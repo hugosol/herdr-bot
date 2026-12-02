@@ -21,11 +21,12 @@ import { FakeSessionEventSource, resetFakeEventSources } from '../support/fakeSe
 const SERVER_TIME = 1_700_000_000_000
 
 /** wire 形状的会话视图。 */
-function wireSession(sessionId: string, overrides: Record<string, unknown> = {}) {
+function wireSession(chatId: string, overrides: Record<string, unknown> = {}) {
   return {
-    sessionId,
-    sessionName: `会话 ${sessionId}`,
-    cwd: `E:\\work\\${sessionId}`,
+    chatId,
+    sessionId: `native-${chatId}`,
+    sessionName: `会话 ${chatId}`,
+    cwd: `E:\\work\\${chatId}`,
     online: true,
     state: 'working',
     ...overrides,
@@ -39,13 +40,13 @@ function countingDown(seconds: number) {
     arrangementId: 'shutdown-7',
     deadline: SERVER_TIME + seconds * 1000,
     serverTime: SERVER_TIME,
-    monitoredSessionIds: [] as string[],
+    monitoredChatIds: [] as string[],
   }
 }
 
 /** 没有安排的权威状态。 */
 function idle() {
-  return { phase: 'none', serverTime: SERVER_TIME, monitoredSessionIds: [] as string[] }
+  return { phase: 'none', serverTime: SERVER_TIME, monitoredChatIds: [] as string[] }
 }
 
 /** 一个终局的权威状态。 */
@@ -54,7 +55,7 @@ function terminal(phase: 'cancelled' | 'issued' | 'failed') {
     phase,
     arrangementId: 'shutdown-7',
     serverTime: SERVER_TIME,
-    monitoredSessionIds: [] as string[],
+    monitoredChatIds: [] as string[],
   }
 }
 

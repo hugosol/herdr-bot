@@ -253,6 +253,27 @@ describe('变更审查 diff：HEAD 到最终本地内容', () => {
     expect(request?.searchParams.has('oldPath')).toBe(false)
   })
 
+  it('树与列表切换或折叠目录不改变选中项和已加载的 diff', async () => {
+    const user = userEvent.setup()
+    const calls = mockFetch(standardHandler)
+    render(<App />)
+    await openChanges(user)
+    await user.click(screen.getByTestId('change:src/modified.txt'))
+    const diff = await screen.findByTestId('diff-view')
+    const requestCount = calls.filter((call) => call.pathname === '/api/zones/diff').length
+
+    await user.click(screen.getByRole('button', { name: '目录 src' }))
+    expect(diff).toBeVisible()
+    await user.click(screen.getByRole('button', { name: '列表' }))
+    expect(screen.getByTestId('change:src/modified.txt')).toHaveAttribute('aria-current', 'true')
+    expect(screen.getByTestId('diff-view')).toBe(diff)
+    await user.click(screen.getByRole('button', { name: '树形' }))
+    await user.click(screen.getByRole('button', { name: '目录 src' }))
+    expect(screen.getByTestId('change:src/modified.txt')).toHaveAttribute('aria-current', 'true')
+    expect(screen.getByTestId('diff-view')).toBe(diff)
+    expect(calls.filter((call) => call.pathname === '/api/zones/diff')).toHaveLength(requestCount)
+  })
+
   it('重命名审查使用 Git 的旧路径读取旧侧', async () => {
     const user = userEvent.setup()
     const calls = mockFetch(standardHandler)
@@ -418,6 +439,7 @@ describe('窄屏变更审查：统一 diff 与明确返回', () => {
 
     expect(screen.getByTestId('changes-mobile')).toBeVisible()
     expect(screen.queryByTestId('diff-view')).toBeNull()
+    await user.click(screen.getByRole('button', { name: '列表' }))
 
     const list = screen.getByTestId('changes-list-scroll')
     list.scrollTop = 320
@@ -435,6 +457,7 @@ describe('窄屏变更审查：统一 diff 与明确返回', () => {
     expect(restored).toBeVisible()
     expect(restored.scrollTop).toBe(320)
     expect(screen.queryByTestId('diff-view')).toBeNull()
+    expect(screen.getByRole('button', { name: '列表' })).toHaveAttribute('aria-pressed', 'true')
   })
 
   it('窄屏下超限/二进制仍可见并显示限制说明', async () => {

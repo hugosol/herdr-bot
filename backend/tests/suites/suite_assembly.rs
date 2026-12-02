@@ -64,7 +64,7 @@ async fn resource_check_failure(locked: bool) {
     } else { None };
     if !locked { fs::remove_file(&entry).unwrap(); }
     let launch = post(&server, "/api/chats", json!({"zone":"owned", "taskId":id,
-        "chatId":preview["chatId"], "input":"must not start"})).await;
+        "chatNo":preview["chatNo"], "input":"must not start"})).await;
     assert_eq!(launch.status, 400, "{}", launch.body);
     assert!(launch.body.contains("entry.ts"), "{}", launch.body);
     assert!(herdr.calls().is_empty());
@@ -99,7 +99,7 @@ async fn launch_body(server: &TestServer, id: &Value) -> Value {
     let preview = post(server, "/api/chats/preview", json!({"zone":"owned", "taskId":id})).await;
     assert_eq!(preview.status, 200, "{}", preview.body);
     let preview: Value = serde_json::from_str(&preview.body).unwrap();
-    json!({"zone":"owned", "taskId":id, "chatId":preview["chatId"], "input":"observe publication"})
+    json!({"zone":"owned", "taskId":id, "chatNo":preview["chatNo"], "input":"observe publication"})
 }
 
 async fn starts(herdr: &common::HerdrFixture, count: usize) -> Vec<Value> {

@@ -1,20 +1,6 @@
-use std::net::SocketAddr;
-use axum::{extract::{ConnectInfo, FromRequestParts, Path}, http::request::Parts, response::{IntoResponse, Response}};
+use axum::{extract::{FromRequestParts, Path}, http::request::Parts, response::{IntoResponse, Response}};
 use crate::{runs, controllers::responses::HttpError};
 use super::CommandAction;
-
-pub(crate) struct LocalRunSource;
-
-impl<S: Send + Sync> FromRequestParts<S> for LocalRunSource {
-    type Rejection = Response;
-
-    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
-        let ConnectInfo(peer) = ConnectInfo::<SocketAddr>::from_request_parts(parts, state)
-            .await.map_err(IntoResponse::into_response)?;
-        runs::authorize_source(peer.ip()).map_err(|error| HttpError(error).into_response())?;
-        Ok(Self)
-    }
-}
 
 /// Rename rejects an invalid identity before reading its command body.
 pub(crate) struct RunId(pub(crate) String);
@@ -113,6 +99,16 @@ impl CommandAction for Locate {
 pub(crate) struct Rename;
 impl CommandAction for Rename {
     const ACTION: &'static str = "重命名 Run";
+}
+
+pub(crate) struct Prepare;
+impl CommandAction for Prepare {
+    const ACTION: &'static str = "预启动 Run";
+}
+
+pub(crate) struct SaveLaunchOptions;
+impl CommandAction for SaveLaunchOptions {
+    const ACTION: &'static str = "保存 Run 启动选项";
 }
 
 pub(crate) struct Start;

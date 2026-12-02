@@ -1,5 +1,4 @@
-//! Acceptance-only transparent CLI recorder with one explicit notification fault.
-//! Native hosts and Herdr remain installed programs; never used by product code.
+//! Acceptance CLI recorder with scoped external faults and optional receipt mutation.
 use serde_json::{json, Value};
 use std::{env, fs::{self, OpenOptions}, io::Write, process::{Command, Stdio}};
 
@@ -17,18 +16,28 @@ fn clock_ms() -> u64 { 0 }
 fn main() {
     let root = env::current_exe().unwrap().parent().unwrap().to_path_buf();
     let config: Value = serde_json::from_slice(&fs::read(root.join("recovery-proxy.json")).unwrap()).unwrap();
-    let args: Vec<String> = env::args().skip(1).collect();
-    let notification = args.first().is_some_and(|s| s == "agent")
-        && args.get(1).is_some_and(|s| s == "prompt")
-        && args.get(3).is_some_and(|s| s.starts_with("Chief report\nReport: "));
-    let rejected = notification && root.join("reject-notification").exists();
+    let args: Vec<_> = env::args_os().skip(1).collect();
+    let record_args: Vec<_> = args.iter().map(|arg| arg.to_string_lossy()).collect();
+    let mut child = Command::new(config["herdr"].as_str().unwrap());
+    if let Some(prefix) = config.get("herdrArgs") {
+        for arg in prefix.as_array().expect("herdrArgs must be an array") {
+            child.arg(arg.as_str().expect("herdrArgs must contain only strings"));
+        }
+    }
+    child.args(&args).stdin(Stdio::inherit());
+    let prompt = args.first().is_some_and(|s| s == "agent")
+        && args.get(1).is_some_and(|s| s == "prompt");
+    let notification = prompt && record_args.get(3).is_some_and(|s| s.starts_with("Chief report\nReport: "));
+    let workflow_notification = prompt && record_args.get(3).is_some_and(|s| s.starts_with("Workflow report\nRun: "));
+    let rejected = (notification && root.join("reject-notification").exists())
+        || (workflow_notification && root.join("reject-workflow-notification").exists());
     let calls = root.join("calls");
     fs::create_dir_all(&calls).unwrap();
     let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
     let name = format!("{at}-{}", std::process::id());
     let temporary = calls.join(format!("{name}.tmp"));
     let mut record = OpenOptions::new().create_new(true).write(true).open(&temporary).unwrap();
-    let bytes = serde_json::to_vec(&json!({"argv": args, "notification": notification, "rejected": rejected})).unwrap();
+    let bytes = serde_json::to_vec(&json!({"argv": record_args, "notification": notification, "workflowNotification": workflow_notification, "rejected": rejected})).unwrap();
     record.write_all(&bytes).unwrap();
     drop(record);
     fs::rename(temporary, calls.join(format!("{name}.json"))).unwrap();
@@ -36,9 +45,7 @@ fn main() {
         println!("{}", json!({"error":{"code":"acceptance-notification-rejected","message":"Explicit isolated external CLI fault before accepting input"}}));
         std::process::exit(1);
     }
-    let mut child = Command::new(config["herdr"].as_str().unwrap());
-    child.args(&args).stdin(Stdio::inherit());
-    let submission = args.starts_with(&["agent".into(), "prompt".into()]) || args.first().is_some_and(|arg| arg == "send");
+    let submission = prompt || args.first().is_some_and(|arg| arg == "send");
     if submission && config["recordSubmission"].as_bool() == Some(true) {
         let began = clock_ms();
         let output = child.output().unwrap();

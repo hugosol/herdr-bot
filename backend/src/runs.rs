@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
     path::PathBuf,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{SystemTime, UNIX_EPOCH},
 };
 use tokio::sync::Mutex;
 pub(crate) mod reports;
@@ -15,6 +15,8 @@ mod report_isolation_tests;
 pub(crate) mod recovery;
 pub(crate) mod retry;
 mod startup;
+pub(crate) mod prelaunch;
+pub(crate) mod map_launch;
 pub(crate) mod completion;
 mod operation;
 pub(crate) mod preparation;
@@ -24,7 +26,7 @@ pub(crate) mod script_output;
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ChatReference {
-    pub session_id: String,
+    pub chat_id: String,
     pub workspace_id: String,
     pub tab_id: String,
     pub pane_id: String,
@@ -141,6 +143,9 @@ pub struct Run {
     pub map: String,
     pub created_at: u64,
     pub manager_task_id: String,
+    // Only runs transitioned from preparation have a separate frozen Map.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) launch_options: Option<preflight::RunPreflightRequest>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<ParentExecution>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -160,27 +165,27 @@ pub struct Run {
     pub nodes: BTreeMap<String, NodeState>,
 }
 impl Run {
+    fn definition_path(&self, state: &AppState) -> PathBuf {
+        if self.launch_options.is_some() { Runs::frozen_map_path(state, &self.id) } else { Runs::map_path(state, &self.id) }
+    }
+
     pub(crate) fn manager_context<'a>(&'a self, state: &'a AppState) -> crate::prompts::ManagerContext<'a> {
         crate::prompts::ManagerContext {
             id: &self.id,
-            map: Runs::map_path(state, &self.id),
+            map: self.definition_path(state),
             files: self.prompt_files(state),
             input: &self.map_input,
         }
     }
 
     fn prompt_files<'a>(&self, state: &'a AppState) -> crate::prompts::RunFiles<'a> {
-        crate::prompts::RunFiles {
-            instructions: &state.run_instructions,
-            records: Runs::paths(state, &self.id),
-            materials: startup::material_directory(&self.zone, &self.id),
-        }
+        Runs::prompt_files(state, &self.id, &self.zone)
     }
 
-    fn session_claimed_by_other_execution(&self, session_id: &str, execution_id: &str) -> bool {
-        self.manager.as_ref().is_some_and(|chat| chat.session_id == session_id)
+    fn chat_claimed_by_other_execution(&self, chat_id: &str, execution_id: &str) -> bool {
+        self.manager.as_ref().is_some_and(|chat| chat.chat_id == chat_id)
             || self.nodes.values().any(|node| node.executions().any(|other| {
-                other.id != execution_id && other.chat().is_some_and(|chat| chat.session_id == session_id)
+                other.id != execution_id && other.chat().is_some_and(|chat| chat.chat_id == chat_id)
             }))
     }
 }
@@ -194,7 +199,7 @@ pub struct RunNaming {
 }
 
 impl RunNaming {
-    fn manager_title(&self) -> String {
+    pub(crate) fn manager_title(&self) -> String {
         let (current, ancestors) = self.map_path.split_last().expect("new Run has a Map title");
         if ancestors.is_empty() {
             format!("[M]{current}")
@@ -271,7 +276,11 @@ pub struct Effects {
     pub pane_id: Option<String>,
     pub agent_name: Option<String>,
     pub agent_started: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_start_outcome: Option<crate::herdr::AgentLaunchEffect>,
     pub session_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat_id: Option<String>,
     pub association_saved: bool,
     pub input_attempted: bool,
     pub input_submitted: bool,
@@ -292,6 +301,13 @@ pub struct StartupFailure {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub effects: Option<Effects>,
 }
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum SavedRun<T> {
+    Prepared(prelaunch::Preparation),
+    Execution(T),
+}
+
 #[derive(Default)]
 pub struct Runs {
     files: FileStore,
@@ -312,24 +328,42 @@ impl Runs {
     fn map_path(state: &AppState, id: &str) -> PathBuf {
         state.run_directory.join(id).join("map.json")
     }
+    fn frozen_map_path(state: &AppState, id: &str) -> PathBuf {
+        state.run_directory.join(id).join("map.frozen.json")
+    }
+    fn prompt_files<'a>(state: &'a AppState, id: &str, zone: &str) -> crate::prompts::RunFiles<'a> {
+        crate::prompts::RunFiles {
+            instructions: &state.run_instructions,
+            records: Self::paths(state, id),
+            materials: startup::material_directory(zone, id),
+        }
+    }
 
-    async fn read_map(&self, state: &AppState, run: &Run) -> Result<WorkflowMap, String> {
-        let path = Self::map_path(state, &run.id);
-        let source = self.files.with_async(std::slice::from_ref(&path), |access| {
-            let path = path.clone();
+    async fn read_map_source(&self, path: &std::path::Path) -> Result<String, String> {
+        self.files.with_async(&[path.to_path_buf()], |access| {
+            let path = path.to_owned();
             Box::pin(async move {
                 for ancestor in path.ancestors() {
                     let metadata = access.symlink_metadata(ancestor)?;
                     if crate::zones::browse::is_link_like(&metadata)
                         || !(if ancestor == path { metadata.is_file() } else { metadata.is_dir() }) {
-                        return Err(std::io::Error::other(format!("冻结定义路径不能经过链接或不匹配的文件类型：{}", ancestor.display())));
+                        return Err(std::io::Error::other(format!("Map 路径不能经过链接或不匹配的文件类型：{}", ancestor.display())));
                     }
                 }
                 access.read_to_string(&path)
             })
-        }).await.and_then(|result| result).map_err(|error| format!("冻结 Map {} 无法读取：{error}", path.display()))?;
-        let map = crate::scheduler::maps::parse_map(&source)
-            .map_err(|error| format!("冻结 Map {} 无效：{}", path.display(), error.message))?;
+        }).await.and_then(|result| result).map_err(|error| format!("Map {} 无法读取：{error}", path.display()))
+    }
+
+    async fn read_map_definition(&self, path: &std::path::Path) -> Result<WorkflowMap, String> {
+        let source = self.read_map_source(path).await?;
+        crate::scheduler::maps::parse_map(&source)
+            .map_err(|error| format!("Map {} 无效：{}", path.display(), error.message))
+    }
+
+    async fn read_map(&self, state: &AppState, run: &Run) -> Result<WorkflowMap, String> {
+        let path = run.definition_path(state);
+        let map = self.read_map_definition(&path).await?;
         if !map.nodes.keys().eq(run.nodes.keys()) {
             return Err(format!("冻结 Map {} 与已保存 Run 的节点标识不一致。", path.display()));
         }
@@ -337,7 +371,7 @@ impl Runs {
     }
 
     /// Recover role from persisted execution identity, including retired attempts.
-    pub(crate) async fn chat_role(&self, state: &AppState, session_id: &str, task_id: Option<&str>, agent: crate::tasks::Agent) -> Result<Option<crate::tasks::catalog::ExecutionRole>, String> {
+    pub(crate) async fn chat_role(&self, state: &AppState, chat_id: &str, task_id: Option<&str>, agent: crate::tasks::Agent) -> Result<Option<crate::tasks::catalog::ExecutionRole>, String> {
         let root = state.run_directory.clone();
         let entries = match self.files.with_async(&[root.clone()], move |access| Box::pin(async move { access.read_dir(&root) })).await.map_err(|e| e.to_string())? {
             Ok(entries) => entries,
@@ -357,8 +391,8 @@ impl Runs {
         for entry in entries {
             if !entry.file_type().map_err(|error| error.to_string())?.is_dir() { continue; }
             let id = entry.file_name().to_string_lossy().into_owned();
-            let run: RunChatAssociations = self.read_record(state, &id).await?;
-            if run.id != id { return Err(format!("Run {id} 保存身份不一致：{}。", run.id)); }
+            let SavedRun::Execution(run) = self.read_record::<RunChatAssociations>(state, &id).await? else { continue };
+            if run.id != id { return Err(identity_mismatch(&id, &run.id)); }
             let mut run_match = None;
             for (node_id, node) in run.nodes {
                 let mut matched = None;
@@ -366,7 +400,7 @@ impl Runs {
                     match (execution.kind, execution.task_id, execution.agent, execution.chat) {
                         (Some(_), None, None, None) if execution.child_run_id.is_none() => {},
                         (None, Some(source), Some(host), Some(chat)) => {
-                            if let Some(chat) = chat.filter(|chat| chat.session_id == session_id) {
+                            if let Some(chat) = chat.filter(|chat| chat.chat_id == chat_id) {
                                 if task_id.is_some_and(|id| id != source) || host != agent {
                                     return Err("原生 Chat 的持久执行关联与来源 Task 或 agent 不一致。".into());
                                 }
@@ -382,7 +416,7 @@ impl Runs {
                 }
             }
             if let Some(matched) = run_match { node_match = Some((id, matched)); }
-            if let Some(chat) = run.manager.filter(|chat| chat.session_id == session_id) {
+            if let Some(chat) = run.manager.filter(|chat| chat.chat_id == chat_id) {
                 if task_id.is_some_and(|id| id != run.manager_task_id) { return Err("原生 Chat 的持久角色关联与来源 Task 不一致。".into()); }
                 if manager_match.is_some() { return Err(INVALID_LINK.into()); }
                 manager_match = Some((run.id, run.parent, chat));
@@ -402,23 +436,43 @@ impl Runs {
     }
 
     pub(crate) async fn read(&self, state: &AppState, id: &str) -> Result<Run, String> {
-        let run: Run = self.read_record(state, id).await?;
-        if run.id != id {
-            return Err(format!("Run {id} 保存身份不一致：{}。", run.id));
+        match self.read_saved(state, id).await? {
+            SavedRun::Execution(run) => Ok(run),
+            SavedRun::Prepared(_) => Err(format!("Run {id} 尚未正式启动。")),
         }
-        Ok(run)
     }
 
-    async fn read_record<T: serde::de::DeserializeOwned + Send>(&self, state: &AppState, id: &str) -> Result<T, String> {
+    async fn read_saved(&self, state: &AppState, id: &str) -> Result<SavedRun<Run>, String> {
+        let saved = self.read_record::<Run>(state, id).await?;
+        if let SavedRun::Execution(run) = &saved && run.id != id {
+            return Err(identity_mismatch(id, &run.id));
+        }
+        Ok(saved)
+    }
+
+    async fn read_record<T: serde::de::DeserializeOwned + Send>(&self, state: &AppState, id: &str) -> Result<SavedRun<T>, String> {
         let paths = Self::paths(state, id);
+        let id = id.to_owned();
         self.files.with_async(&paths.clone(), move |access| Box::pin(async move {
-            // Required files are never silently recreated. JSONL is independently readable.
-            for path in &paths[1..] {
-                access.check_readable(path).map_err(|error| format!("{}：{error}", path.display()))?;
+            let saved = access.read_json(&paths[0])?;
+            match &saved {
+                SavedRun::Prepared(preparation) => {
+                    if preparation.id != id { return Err(identity_mismatch(&id, &preparation.id)); }
+                }
+                SavedRun::Execution(_) => {
+                    // Execution records require both independent journals.
+                    for path in &paths[1..] {
+                        access.check_readable(path).map_err(|error| format!("{}：{error}", path.display()))?;
+                    }
+                }
             }
-            access.read_json(&paths[0])
+            Ok(saved)
         })).await.map_err(|e| e.to_string())?
     }
+}
+
+fn identity_mismatch(expected: &str, saved: &str) -> String {
+    format!("Run {expected} 保存身份不一致：{saved}。")
 }
 
 pub(crate) enum RunOutcome {
@@ -428,10 +482,12 @@ pub(crate) enum RunOutcome {
 }
 pub(crate) enum RunError {
     Invalid(serde_json::Value),
+    Conflict(serde_json::Value),
     Forbidden(serde_json::Value),
     Failed(serde_json::Value),
     Preflight(crate::runs::preflight::PreflightFailure),
-    Task(crate::tasks::TaskError),
+    PreparedRejected { id: String, failure: preflight::PreflightFailure },
+    Authentication(crate::sessions::SessionEventError),
 }
 pub(crate) type RunResult = Result<RunOutcome, RunError>;
 #[derive(Clone, Copy)]
@@ -444,21 +500,48 @@ fn error(kind: FailureKind, code: &str, message: &str) -> RunError {
         FailureKind::Failed => RunError::Failed(value),
     }
 }
-pub(crate) fn authorize_source(source: std::net::IpAddr) -> Result<(), RunError> {
-    if crate::sessions::is_local_source(source) { Ok(()) }
-    else { Err(error(FailureKind::Forbidden, "forbidden", "运行工具只接受同机来源。")) }
+enum CommitError {
+    Failed(String),
+    Denied(RunError),
+}
+impl From<String> for CommitError {
+    fn from(message: String) -> Self { Self::Failed(message) }
+}
+impl From<&str> for CommitError {
+    fn from(message: &str) -> Self { Self::Failed(message.into()) }
+}
+impl From<crate::sessions::SessionEventError> for CommitError {
+    fn from(error: crate::sessions::SessionEventError) -> Self { Self::Denied(RunError::Authentication(error)) }
+}
+impl CommitError {
+    fn response(self, code: &str) -> RunError {
+        match self {
+            Self::Failed(message) => error(FailureKind::Failed, code, &message),
+            Self::Denied(error) => error,
+        }
+    }
+}
+
+async fn authorize_manager<'a>(state: &'a AppState, run: &Run) -> Result<tokio::sync::MutexGuard<'a, ()>, CommitError> {
+    let chat_id = state.caller_chat();
+    let membership = state.authorize_agent(chat_id).await?;
+    if !run.manager.as_ref().is_some_and(|manager| manager.chat_id == chat_id) {
+        return Err(CommitError::Denied(error(FailureKind::Forbidden, "manager-unassociated", "当前 Chat 已失去管理者归属。")));
+    }
+    Ok(membership)
 }
 async fn detail(state: &AppState, id: &str) -> Result<serde_json::Value, String> {
     let active = state.runs.active.lock().await;
     let managed = active.contains_key(id);
     let failure = active.get(id).cloned().flatten();
     drop(active);
-    let (run, read_error) = match state.runs.read(state, id).await {
-        Ok(run) => (Some(run), None),
+    let (run, read_error) = match state.runs.read_saved(state, id).await {
+        Ok(SavedRun::Prepared(preparation)) => return Ok(preparation.view(state)),
+        Ok(SavedRun::Execution(run)) => (Some(run), None),
         Err(error) if failure.is_some() => (None, Some(error)),
         Err(error) => return Err(error),
     };
-    let mut value = serde_json::json!({"id":id,"run":run,"managed":managed,"startupError":failure,"readError":read_error});
+    let mut value = serde_json::json!({"id":id,"kind":"execution","run":run,"managed":managed,"startupError":failure,"readError":read_error});
     if let Some(run) = &run {
         let paths = Runs::paths(state, id);
         state.runs.files.with_async(&paths.clone(), move |access| Box::pin(async move {
@@ -488,13 +571,15 @@ pub(crate) async fn list_runs(state: AppState) -> RunResult {
     }
     let mut runs = Vec::with_capacity(ids.len());
     for id in ids {
-        let (run, read_error) = match state.runs.read(&state, &id).await {
-            Ok(run) => (Some(run), None),
+        let (run, read_error) = match state.runs.read_saved(&state, &id).await {
+            Ok(SavedRun::Prepared(preparation)) => { runs.push(preparation.view(&state)); continue; }
+            Ok(SavedRun::Execution(run)) => (Some(run), None),
             Err(e) => (None, Some(e)),
         };
-        runs.push(serde_json::json!({"id":id,"run":run,"managed":active.contains_key(&id),"readError":read_error}));
+        runs.push(serde_json::json!({"id":id,"kind":"execution","run":run,"managed":active.contains_key(&id),"readError":read_error}));
     }
-    runs.sort_by(|a, b| b["run"]["createdAt"].as_u64().unwrap_or(0).cmp(&a["run"]["createdAt"].as_u64().unwrap_or(0)).then_with(|| a["id"].as_str().cmp(&b["id"].as_str())));
+    let created_at = |value: &serde_json::Value| value["run"]["createdAt"].as_u64().or_else(|| value["preparation"]["createdAt"].as_u64());
+    runs.sort_by(|a, b| created_at(b).cmp(&created_at(a)).then_with(|| a["id"].as_str().cmp(&b["id"].as_str())));
     Ok(RunOutcome::Value(serde_json::json!({"runs":runs,"pollIntervalSeconds":state.workflow_poll_interval_seconds})))
 }
 
@@ -512,10 +597,12 @@ pub(crate) async fn get_run(state: AppState, id: String) -> RunResult {
 
 pub(crate) async fn get_run_map(state: AppState, id: String) -> RunResult {
     validate_id(&id)?;
-    let run = state.runs.read(&state, &id).await
+    let saved = state.runs.read_saved(&state, &id).await
         .map_err(|message| error(FailureKind::Failed, "run-read-failed", &message))?;
-    let map = state.runs.read_map(&state, &run).await
-        .map_err(|message| error(FailureKind::Failed, "run-map-read-failed", &message))?;
+    let map = match saved {
+        SavedRun::Prepared(_) => state.runs.read_map_definition(&Runs::map_path(&state, &id)).await,
+        SavedRun::Execution(run) => state.runs.read_map(&state, &run).await,
+    }.map_err(|message| error(FailureKind::Failed, "run-map-read-failed", &message))?;
     let value = serde_json::to_value(map)
         .map_err(|cause| error(FailureKind::Failed, "run-map-read-failed", &cause.to_string()))?;
     Ok(RunOutcome::Value(value))
@@ -528,31 +615,9 @@ pub(crate) struct LocateRequest {
 }
 
 impl ChatReference {
-    fn location(&self) -> crate::herdr::NavigationTarget {
-        crate::herdr::NavigationTarget {
-            workspace_id: self.workspace_id.clone(), tab_id: self.tab_id.clone(), pane_id: self.pane_id.clone(),
-        }
+    async fn live_target(&self, state: &AppState) -> Result<std::sync::Arc<crate::herdr::LaunchTarget>, crate::chats::Error> {
+        state.sessions.target(&state.herdr, &self.chat_id).await.map_err(run_chat_lookup_failure)?.ok_or_else(run_chat_not_live)
     }
-
-    async fn saved_history(&self, state: &AppState) -> Result<crate::chats::history::HistorySelection, crate::chats::Error> {
-        use crate::chats::Error;
-        state.history.selection(&self.session_id).await
-            .map_err(|error| Error::Internal("history-unreadable", error.to_string()))?
-            .ok_or_else(|| Error::NotFound("run-chat-not-found", "找不到关联 Chat 的原生历史。".into()))
-    }
-
-    async fn app_target(&self, state: &AppState, location: &crate::herdr::NavigationTarget) -> Result<std::sync::Arc<crate::herdr::LaunchTarget>, crate::chats::Error> {
-        let selected = self.saved_history(state).await?;
-        let kind = run_agent(&selected)?;
-        let native = state.herdr.selected_native_id(kind, &selected).await.map_err(run_chat_lookup_failure)?;
-        state.launches.app_target_at(&state.herdr, kind, &native, location).await
-            .map_err(run_chat_lookup_failure)?.ok_or_else(run_chat_not_live)
-    }
-}
-
-fn run_agent(selected: &crate::chats::history::HistorySelection) -> Result<&str, crate::chats::Error> {
-    selected.agent_type.as_deref().filter(|kind| matches!(*kind, "omp" | "pi"))
-        .ok_or_else(|| crate::chats::Error::Invalid("unsupported-agent", "无法确定目标 Chat 的 agent 类型。".into()))
 }
 
 fn run_chat_lookup_failure(error: crate::herdr::HerdrError) -> crate::chats::Error {
@@ -577,17 +642,11 @@ pub(crate) async fn locate_chat(state: AppState, id: &str, input: LocateRequest)
             execution.and_then(NodeExecution::chat)
         }
     }.ok_or_else(|| Error::NotFound("run-chat-not-found", "没有所选 Run／执行的 Chat 关联；尚未定位。".into()))?;
-    let location = chat.location();
-    if state.herdr.is_app() {
-        let target = chat.app_target(&state, &location).await?;
-        state.herdr.focus_app_target(&target).await.map(drop)
-    } else {
-        let selected = chat.saved_history(&state).await?;
-        let targets = state.herdr.matching_targets(run_agent(&selected)?, &selected).await.map_err(run_chat_lookup_failure)?;
-        if !targets.contains(&location) { return Err(run_chat_not_live()); }
-        state.herdr.focus_target(&location).await
-    }.map_err(|error| Error::Internal("run-chat-focus-failed", error.message()))?;
-    Ok(serde_json::json!({"outcome":"located","target":location,"message":"已聚焦所选宿主内的 Run Chat；不保证 Windows 窗口置前。"}))
+    let target = chat.live_target(&state).await?;
+    if target.is_app() { state.herdr.focus_app_target(&target).await.map(drop) }
+    else { state.herdr.focus_target(&target.location).await }
+        .map_err(|error| Error::Internal("run-chat-focus-failed", error.message()))?;
+    Ok(serde_json::json!({"outcome":"located","target":target.location,"message":"已聚焦所选宿主内的 Run Chat；不保证 Windows 窗口置前。"}))
 }
 
 #[derive(Deserialize)]
@@ -624,141 +683,69 @@ pub(crate) async fn rename_run(state: AppState, id: String, input: RenameRequest
     }
 }
 
-pub(crate) async fn start_run(state: AppState, map: String, input: crate::runs::preflight::RunPreflightRequest) -> RunResult {
-    let checked = match crate::runs::preflight::check_run_preflight(&state, &map, &input).await {
-        Ok(v) => v,
-        Err(e) => return Err(RunError::Preflight(e)),
-    };
-    let task = match state.tasks.get(&input.manager_task_id).await {
-        Ok(v) => v,
-        Err(e) => return Err(RunError::Task(e)),
-    };
-    let suite_args = match state.tasks.prepare_environment(&task) {
-        Ok(args) => args,
-        Err(error) => return Err(RunError::Task(error)),
-    };
-    let mut preset = match state
-        .tasks
-        .catalog()
-        .and_then(|catalog| catalog.resolve(&task))
-    {
-        Ok(v) => v,
-        Err(e) => return Err(RunError::Task(e)),
-    };
-    preset.env.suite_args = suite_args;
-    crate::herdr::native_status::select_host(&state.herdr, &mut preset.env);
-    if let Err(message) = preset.env.check_entrypoints() {
-        return Err(error(
-            FailureKind::Failed,
-            "extension-entrypoint-invalid",
-            &message,
-        ));
-    }
-    let mut input = input;
-    let id = crate::chats::new_creation_id();
-    if let Some(github) = input.github_exploration.take() {
-        match startup::write_github_materials(&state, &checked.zone_bindings[&input.zone], &id, github).await {
-            Ok(binding) => input.file_inputs.push(binding),
-            Err(message) => return Err(error(FailureKind::Failed, "run-material-write-failed", &message)),
+pub(crate) async fn start_run(state: AppState, map: String, input: preflight::RunPreflightRequest) -> RunResult {
+    let prepared = prelaunch::prepare(&state, map, input, crate::chats::new_creation_id(), prelaunch::Origin::Scheduler).await?;
+    prelaunch::start(&state, prepared.id, None).await?.readback(&state).await
+}
+
+pub(crate) async fn validate_map_start(state: &AppState, map: &str, input: &preflight::RunPreflightRequest) -> Result<preflight::RunPreflight, RunError> {
+    let checked = preflight::check_run_preflight(state, map, input).await.map_err(RunError::Preflight)?;
+    preflight::manager_preset(state, &input.manager_task_id, crate::tasks::catalog::ExecutionRole::Manager).await.map_err(RunError::Preflight)?;
+    Ok(checked)
+}
+
+pub(crate) async fn start_map(state: &AppState, map: String, input: preflight::RunPreflightRequest, trigger_id: &str) -> Result<RootLaunch, RunError> {
+    let prepared = prelaunch::prepare(state, map, input, crate::chats::new_creation_id(), prelaunch::Origin::Trigger { trigger_id: trigger_id.to_owned() }).await?;
+    prelaunch::start(state, prepared.id, Some(prelaunch::AutomaticStart::Trigger)).await
+}
+
+pub(crate) struct RootLaunch {
+    pub(crate) id: String,
+    pub(crate) outcome: Result<(), map_launch::Error>,
+}
+
+impl RootLaunch {
+    pub(crate) async fn readback(self, state: &AppState) -> RunResult {
+        match detail(state, &self.id).await {
+            Ok(value) => Ok(RunOutcome::Started { failed: self.outcome.is_err(), value }),
+            Err(message) => Err(error(FailureKind::Failed, "run-read-failed", &message)),
         }
     }
-    let run = root_run(map, input, checked, &task, id);
-    launch_root(state, run, task, preset, None).await
 }
 
-pub(crate) struct PreparedRun {
-    pub(crate) run: Run,
-    map_source: String,
-}
-
-/// Construct a root Run from the same preflight for UI and chief delegation.
-/// Previewing allocates no records and never invents a parent execution.
-pub(crate) fn root_run(
-    map: String,
-    input: crate::runs::preflight::RunPreflightRequest,
-    checked: crate::runs::preflight::RunPreflight,
-    task: &crate::tasks::Task,
-    id: String,
-) -> PreparedRun {
-    let run = Run {
-        id,
-        name: Some(checked.naming.manager_title()),
-        naming: Some(checked.naming),
-        map,
-        created_at: SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_millis() as u64,
-        manager_task_id: task.id.clone(),
-        parent: None,
-        zone: checked.zone_bindings[&input.zone].clone(),
-        manager_zone_id: Some(input.zone),
-        zone_bindings: checked.zone_bindings,
-        workspace_name: checked.workspace_name,
-        map_input: MapInput { run_input: input.user_input, files: input.file_inputs },
-        map_output: MapOutput::default(),
-        inputs_ready: false,
-        manager: None,
-        status: "running".into(),
-        finished: None,
-        nodes: checked
-            .map.nodes
-            .into_keys()
-            .map(|id| {
-                (
-                    id,
-                    NodeState {
-                        status: "pending".into(),
-                        execution: None,
-                        failure: None,
-                        completion: None,
-                        auto_close_failure: None,
-                        previous_executions: Vec::new(),
-                    },
-                )
-            })
-            .collect(),
-    };
-    PreparedRun { run, map_source: checked.map_source }
-}
-
-pub(crate) async fn launch_root(
-    state: AppState,
-    prepared: PreparedRun,
+async fn run_root(
+    state: &AppState,
+    run: Run,
     task: crate::tasks::Task,
     preset: crate::tasks::catalog::ResolvedPreset,
     delegation: Option<crate::chief_delegation::Launch>,
-) -> RunResult {
-    let id = prepared.run.id.clone();
-    state.runs.active.lock().await.insert(id.clone(), None);
-    // Own accepted work independently of the browser request. A disconnected page
-    // must not cancel a started native Chat or cause an implicit retry.
+) -> RootLaunch {
+    use crate::herdr::AgentLaunchEffect;
+    let id = run.id.clone();
     let owned = state.clone();
-    let result = tokio::spawn(async move { startup::manager(&owned, prepared, task, preset, delegation).await }).await;
-    let failed = !matches!(result, Ok(Ok(())));
-    if let Err(join) = result {
-        startup::manager_interrupted(&state, &id, join).await;
-    }
-    match detail(&state, &id).await {
-        Ok(value) => Ok(RunOutcome::Started { failed, value }),
-        Err(message) => Err(error(
-            FailureKind::Failed,
-            "run-read-failed",
-            &message,
-        )),
-    }
+    let outcome = match tokio::spawn(async move { startup::manager(&owned, run, task, preset, delegation).await }).await {
+        Ok(outcome) => outcome,
+        Err(join) => {
+            let error = map_launch::Error::Unknown { effect: AgentLaunchEffect::Unknown, cause: map_launch::Cause::Interrupted(join) };
+            startup::manager_interrupted(state, &id, &error).await;
+            Err(error)
+        }
+    };
+    RootLaunch { id, outcome }
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct StatusRequest {
-    pub(crate) session_id: String,
+    pub(crate) chat_id: String,
 }
 pub(crate) async fn manager_status(state: AppState, input: StatusRequest) -> RunResult {
-    let run = manager_run(&state, &input.session_id).await?;
+    let run = manager_run(&state, &input.chat_id).await?;
     let map = state.runs.read_map(&state, &run).await
         .map_err(|message| error(FailureKind::Failed, "definition-read-failed", &message))?;
-    snapshot(&state, &run, &map, true).await.map(RunOutcome::Value)
-        .map_err(|message| error(FailureKind::Failed, "definition-read-failed", &message))
+    let value = snapshot(&state, &run, &map, true).await
+        .map_err(|message| error(FailureKind::Failed, "definition-read-failed", &message))?;
+    let _membership = state.authorize_agent(&input.chat_id).await.map_err(RunError::Authentication)?;
+    Ok(RunOutcome::Value(value))
 }
 
 fn nested_pair(child: &Run, parent: &Run, node_id: &str, execution: &NodeExecution) -> bool {
@@ -774,7 +761,8 @@ async fn nested_source(state: &AppState, child: &Run, execution: &NodeExecution)
         Some(task.id.as_str()) == execution.task_id() && Some(task.agent) == execution.agent() && task.task_type == crate::tasks::TaskType::Manager)
 }
 
-async fn manager_run(state: &AppState, session_id: &str) -> Result<Run, RunError> {
+async fn manager_run(state: &AppState, chat_id: &str) -> Result<Run, RunError> {
+    drop(state.authorize_agent(chat_id).await.map_err(RunError::Authentication)?);
     let ids = state
         .runs
         .active
@@ -795,14 +783,14 @@ async fn manager_run(state: &AppState, session_id: &str) -> Result<Run, RunError
             }
         };
         for (node_id, node) in &run.nodes {
-            for execution in node.executions().filter(|execution| execution.chat().is_some_and(|chat| chat.session_id == session_id)) {
+            for execution in node.executions().filter(|execution| execution.chat().is_some_and(|chat| chat.chat_id == chat_id)) {
                 node_associations.push((run.clone(), node_id.clone(), execution.clone()));
             }
         }
         if run
             .manager
             .as_ref()
-            .is_some_and(|manager| manager.session_id == session_id)
+            .is_some_and(|manager| manager.chat_id == chat_id)
         {
             if matched.is_some() {
                 return Err(error(
@@ -875,13 +863,13 @@ async fn snapshot(state: &AppState, run: &Run, map: &WorkflowMap, include_report
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct DispatchRequest {
-    pub(crate) session_id: String,
+    pub(crate) chat_id: String,
     pub(crate) nodes: Vec<String>,
     #[serde(default)]
     pub(crate) zone_ids: BTreeMap<String, String>,
 }
 pub(crate) async fn manager_dispatch(state: AppState, input: DispatchRequest) -> RunResult {
-    let run = match manager_run(&state, &input.session_id).await {
+    let run = match manager_run(&state, &input.chat_id).await {
         Ok(run) => run,
         Err(response) => return Err(response),
     };
@@ -908,6 +896,7 @@ pub(crate) async fn manager_dispatch(state: AppState, input: DispatchRequest) ->
             placements.insert(id.as_str(), placement);
         }
         let mut results = Vec::with_capacity(input.nodes.len());
+        drop(authorize_manager(&state, &run).await?);
         for id in &input.nodes {
             let mut reasons = blocked(&run, id, &map);
             if reasons.is_empty() {
@@ -924,15 +913,19 @@ pub(crate) async fn manager_dispatch(state: AppState, input: DispatchRequest) ->
                 None => (zones.remove(id.as_str()), None),
             };
             let target = crate::scheduler::dispatch_target(&state, &run, &map, id, zone).await;
-            results.push(startup::node(&state, &mut run, id, None, target, inputs).await);
+            match startup::node(&state, &mut run, id, None, target, inputs).await {
+                Ok(result) => results.push(result),
+                Err(error) if results.is_empty() => return Err(error),
+                Err(_) => results.push(serde_json::json!({"nodeId":id,"status":"rejected","reasons":["Chat 接入已撤销或离线；未派发。"]})),
+            }
         }
         let mut response = snapshot(&state, &run, &map, true).await?;
         response["results"] = serde_json::Value::Array(results);
-        Ok::<_, String>(response)
+        Ok::<_, CommitError>(response)
     }).await;
     match work {
         Ok(Ok(value)) => Ok(RunOutcome::Value(value)),
-        Ok(Err(message)) => Err(error(FailureKind::Failed, "dispatch-failed", &message)),
+        Ok(Err(error)) => Err(error.response("dispatch-failed")),
         Err(join) => Err(error(FailureKind::Failed, "dispatch-internal", &join.to_string())),
     }
 }

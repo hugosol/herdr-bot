@@ -94,51 +94,23 @@ impl ObservationServer {
         self.server.addr()
     }
 
-    async fn post_event(&self, body: String) -> HttpResponse {
-        post_json_over_tcp(self.addr(), EVENTS, &body).await
-    }
-
-    /// 注册（或重注册）一个会话。
-    async fn register(&self, session_id: &str) -> HttpResponse {
+    async fn register(&self, session_id: &str) -> common::ChatCredentials {
         self.register_in(session_id, r"C:\work").await
     }
 
-    /// 用指定工作目录注册：目录会出现在会话视图里，因此也决定每帧的大小。
-    async fn register_in(&self, session_id: &str, cwd: &str) -> HttpResponse {
-        self.post_event(
-            json!({"sessionId": session_id, "kind": "register", "data": {"cwd": cwd}}).to_string(),
-        )
-        .await
+    async fn register_in(&self, session_id: &str, cwd: &str) -> common::ChatCredentials {
+        common::ChatCredentials::register(self.addr(), session_id, json!({"cwd": cwd, "agentType": "pi"})).await
     }
 
-    /// 上报一次 agent 状态。
-    async fn state(&self, session_id: &str, value: &str) -> HttpResponse {
-        self.post_event(
-            json!({"sessionId": session_id, "kind": "state", "data": {"value": value}}).to_string(),
-        )
-        .await
+    async fn state(&self, chat: &common::ChatCredentials, value: &str) -> HttpResponse {
+        chat.event(self.addr(), "state", Some(json!({"value": value}))).await
     }
 
-    /// 一次心跳（刷新最后写入时间，不带状态）。
-    async fn heartbeat(&self, session_id: &str) -> HttpResponse {
-        self.post_event(
-            json!({"sessionId": session_id, "kind": "heartbeat", "data": {}}).to_string(),
-        )
-        .await
-    }
-
-    /// 注销一个会话。
-    async fn unregister(&self, session_id: &str) -> HttpResponse {
-        self.post_event(json!({"sessionId": session_id, "kind": "unregister"}).to_string())
-            .await
-    }
-
-    /// 提交一次监听命令：明确的目标选中值。
-    async fn monitor(&self, session_id: &str, selected: bool) -> HttpResponse {
+    async fn monitor(&self, chat: &common::ChatCredentials, selected: bool) -> HttpResponse {
         post_json_over_tcp(
             self.addr(),
             MONITOR,
-            &json!({"sessionId": session_id, "selected": selected}).to_string(),
+            &json!({"chatId": chat.chat_id, "selected": selected}).to_string(),
         )
         .await
     }
@@ -208,9 +180,9 @@ impl Observer {
     async fn next_remove(&mut self) -> String {
         let frame = self.connection.next_named_frame().await;
         frame.named("remove");
-        frame.json()["sessionId"]
+        frame.json()["chatId"]
             .as_str()
-            .expect("remove 帧必须带 sessionId")
+            .expect("remove 帧必须带 chatId")
             .to_string()
     }
 
@@ -314,7 +286,7 @@ fn shutdown_payload(frame: &SseFrame) -> Value {
 
 /// 关机状态里的权威监听集合。
 fn monitored_ids(view: &Value) -> Vec<String> {
-    view["monitoredSessionIds"]
+    view["monitoredChatIds"]
         .as_array()
         .unwrap_or_else(|| panic!("监听集合必须可读：{view}"))
         .iter()
@@ -323,25 +295,23 @@ fn monitored_ids(view: &Value) -> Vec<String> {
 }
 
 /// 会话列表里的身份，按帧里的顺序。
-fn session_ids(sessions: &[Value]) -> Vec<String> {
-    sessions
-        .iter()
-        .map(|view| {
-            view["sessionId"]
-                .as_str()
-                .expect("视图必须带 sessionId")
-                .to_string()
-        })
-        .collect()
+fn chat_ids(sessions: &[Value]) -> Vec<String> {
+    sessions.iter().map(|view| view["chatId"].as_str().expect("视图必须带 chatId").to_owned()).collect()
+}
+
+fn sorted_chat_ids(chats: &[&common::ChatCredentials]) -> Vec<String> {
+    let mut ids: Vec<_> = chats.iter().map(|chat| chat.chat_id.clone()).collect();
+    ids.sort_unstable();
+    ids
 }
 
 /// 首帧会话列表里某个会话的视图。
-fn session_of(sessions: &[Value], session_id: &str) -> Value {
+fn session_of(sessions: &[Value], chat: &common::ChatCredentials) -> Value {
     sessions
         .iter()
-        .find(|session| session["sessionId"] == json!(session_id))
+        .find(|session| session["chatId"] == chat.chat_id)
         .cloned()
-        .unwrap_or_else(|| panic!("首帧里应有会话 {session_id}：{sessions:?}"))
+        .unwrap_or_else(|| panic!("首帧里应有 Chat {}：{sessions:?}", chat.chat_id))
 }
 
 /// 一直读到一帧重发的快照（落后太多时服务端丢弃增量、重发当下全量）。
@@ -370,49 +340,51 @@ async fn the_first_valid_snapshot_carries_exactly_the_current_registry_and_shutd
     let server = ObservationServer::start(3600).await;
 
     // 三类身份：在线登记、离线暂留登记、已删除身份。
-    assert_ok(server.register("online").await);
-    assert_ok(server.state("online", "working").await);
-    assert_ok(server.register("retained").await);
-    assert_ok(server.state("retained", "awaiting-input").await);
-    assert_ok(server.register("deleted").await);
-    assert_ok(server.state("deleted", "working").await);
+    let online = server.register("online").await;
+    assert_ok(server.state(&online, "working").await);
+    let retained = server.register("retained").await;
+    assert_ok(server.state(&retained, "awaiting-input").await);
+    let deleted = server.register("deleted").await;
+    assert_ok(server.state(&deleted, "working").await);
 
     // t=11：超过缺省在线有效期 10 秒，三者都翻为离线暂留（登记都还在）。
     server.advance(Duration::from_secs(11));
     server.maintain().await;
     // 已删除身份：明确注销，登记不再存在。
-    assert_ok(server.unregister("deleted").await);
+    assert_ok(deleted.event(server.addr(), "unregister", None).await);
     // 让 online 在保留期内恢复在线（t=11 仍远小于两个窗口之和 40 秒）。
-    assert_ok(server.heartbeat("online").await);
+    assert_ok(online.event(server.addr(), "heartbeat", None).await);
     // 当前关机事实：online 是唯一被监听的会话（在线且工作中，因此不触发倒计时）。
-    assert_selected(&server.monitor("online", true).await, "online");
+    assert_selected(&server.monitor(&online, true).await, &online.chat_id);
 
     // 新观察连接的首个有效快照。
     let fresh = server.observe().await;
     let sessions = fresh.first_sessions();
     assert_eq!(
-        session_ids(&sessions),
-        vec!["online".to_string(), "retained".to_string()],
+        chat_ids(&sessions),
+        sorted_chat_ids(&[&online, &retained]),
         "首帧恰含在线登记与离线暂留登记，不含已删除身份：{sessions:?}"
     );
-    let online = session_of(&sessions, "online");
-    assert_eq!(online["online"], json!(true), "{online}");
-    assert_eq!(online["state"], json!("working"), "{online}");
-    let retained = session_of(&sessions, "retained");
+    let online_view = session_of(&sessions, &online);
+    assert_eq!(online_view["sessionId"], "online");
+    assert_eq!(online_view["online"], json!(true), "{online_view}");
+    assert_eq!(online_view["state"], json!("working"), "{online_view}");
+    let retained_view = session_of(&sessions, &retained);
+    assert_eq!(retained_view["sessionId"], "retained");
     assert_eq!(
-        retained["online"],
+        retained_view["online"],
         json!(false),
-        "暂留登记仍被观察：{retained}"
+        "暂留登记仍被观察：{retained_view}"
     );
     assert_eq!(
-        retained["state"],
+        retained_view["state"],
         json!("awaiting-input"),
-        "离线不改写最后上报状态：{retained}"
+        "离线不改写最后上报状态：{retained_view}"
     );
     let shutdown = fresh.first_shutdown();
     assert_eq!(
         monitored_ids(&shutdown),
-        vec!["online".to_string()],
+        vec![online.chat_id.clone()],
         "{shutdown}"
     );
     assert_eq!(shutdown["phase"], json!("none"), "{shutdown}");
@@ -422,21 +394,21 @@ async fn the_first_valid_snapshot_carries_exactly_the_current_registry_and_shutd
     );
 
     // 断线期间事实继续变化：注销暂留成员、注册新会话、撤销监听。
-    assert_ok(server.unregister("retained").await);
-    assert_ok(server.register("fresh").await);
-    assert_ok(server.state("fresh", "working").await);
-    assert_unselected(&server.monitor("online", false).await, "online");
+    assert_ok(retained.event(server.addr(), "unregister", None).await);
+    let fresh = server.register("fresh").await;
+    assert_ok(server.state(&fresh, "working").await);
+    assert_unselected(&server.monitor(&online, false).await, &online.chat_id);
 
     // 带游标的重连：读路径不认游标，首帧仍是当下全量，不重放、不依赖本地历史。
     let reconnected = Observer::open(server.addr(), &[("Last-Event-ID", "4711")]).await;
     let sessions = reconnected.first_sessions();
     assert_eq!(
-        session_ids(&sessions),
-        vec!["online".to_string(), "fresh".to_string()],
+        chat_ids(&sessions),
+        vec![online.chat_id.clone(), fresh.chat_id.clone()],
         "重连首帧恰含断线后的当前登记：{sessions:?}"
     );
     assert_eq!(
-        session_of(&sessions, "fresh")["online"],
+        session_of(&sessions, &fresh)["online"],
         json!(true),
         "{sessions:?}"
     );
@@ -456,11 +428,11 @@ async fn the_first_frame_of_a_new_connection_carries_the_active_arrangement() {
     let server = ObservationServer::start(3600).await;
     let mut early = server.observe().await;
 
-    assert_ok(server.register("m").await);
-    assert_ok(server.state("m", "working").await);
-    assert_selected(&server.monitor("m", true).await, "m");
+    let chat = server.register("m").await;
+    assert_ok(server.state(&chat, "working").await);
+    assert_selected(&server.monitor(&chat, true).await, &chat.chat_id);
     // 状态转为等待用户输入：非空全在线等待集合 → 形成唯一安排并消耗整组监听。
-    assert_ok(server.state("m", "awaiting-input").await);
+    assert_ok(server.state(&chat, "awaiting-input").await);
     let arranged = early.shutdown_until("counting-down").await;
     let arrangement_id = arranged["arrangementId"].clone();
     let deadline = arranged["deadline"].clone();
@@ -476,7 +448,7 @@ async fn the_first_frame_of_a_new_connection_carries_the_active_arrangement() {
     assert_eq!(shutdown["deadline"], deadline, "{shutdown}");
     assert!(shutdown["serverTime"].is_u64(), "{shutdown}");
     assert_eq!(monitored_ids(&shutdown), Vec::<String>::new(), "{shutdown}");
-    let session = session_of(&fresh.first_sessions(), "m");
+    let session = session_of(&fresh.first_sessions(), &chat);
     assert_eq!(session["state"], json!("awaiting-input"), "{session}");
     assert_eq!(session["online"], json!(true), "{session}");
     assert_eq!(server.double.calls(), 0, "安全 adapter 不得被调用");
@@ -494,25 +466,26 @@ async fn the_shared_stream_delivers_session_and_shutdown_changes_without_a_reloa
     assert_eq!(observer.first_shutdown()["phase"], json!("none"));
 
     // state 写入：新登记与状态变化各一帧 `upsert`（增量，不是全量）。
-    assert_ok(server.register("watch").await);
+    let watch = server.register("watch").await;
     let view = observer.next_upsert().await;
-    assert_eq!(view["sessionId"], json!("watch"));
+    assert_eq!(view["chatId"], watch.chat_id);
+    assert_eq!(view["sessionId"], "watch");
     assert_eq!(view["online"], json!(true));
     assert!(view.get("state").is_none(), "还没有状态：{view}");
-    assert_ok(server.state("watch", "working").await);
+    assert_ok(server.state(&watch, "working").await);
     assert_eq!(observer.next_upsert().await["state"], json!("working"));
 
     // 监听变化：一帧 `shutdown` 携带完整关机状态（当前集合）。
-    assert_selected(&server.monitor("watch", true).await, "watch");
+    assert_selected(&server.monitor(&watch, true).await, &watch.chat_id);
     let set = observer.next_shutdown().await;
-    assert_eq!(monitored_ids(&set), vec!["watch".to_string()], "{set}");
+    assert_eq!(monitored_ids(&set), vec![watch.chat_id.clone()], "{set}");
     assert_eq!(set["phase"], json!("none"), "{set}");
 
     // 离线维护：t=11 的维护把登记翻为离线，仍以增量 `upsert` 送达。
     server.advance(Duration::from_secs(11));
     server.maintain().await;
     let offline = observer.next_upsert().await;
-    assert_eq!(offline["sessionId"], json!("watch"));
+    assert_eq!(offline["chatId"], watch.chat_id);
     assert_eq!(
         offline["online"],
         json!(false),
@@ -521,21 +494,25 @@ async fn the_shared_stream_delivers_session_and_shutdown_changes_without_a_reloa
     assert_eq!(offline["state"], json!("working"), "{offline}");
 
     // 监听变化：撤销离线成员 → 集合清空（仍是一帧完整关机状态）。
-    assert_unselected(&server.monitor("watch", false).await, "watch");
+    assert_unselected(&server.monitor(&watch, false).await, &watch.chat_id);
     let cleared = observer.next_shutdown().await;
     assert_eq!(monitored_ids(&cleared), Vec::<String>::new(), "{cleared}");
 
-    // 监听裁定：新的在线工作中登记被监听，随后进入等待用户输入 → 形成安排并消耗整组监听。
-    assert_ok(server.register("other").await);
-    assert_eq!(observer.next_upsert().await["sessionId"], json!("other"));
-    assert_ok(server.state("other", "working").await);
-    assert_eq!(observer.next_upsert().await["state"], json!("working"));
-    assert_selected(&server.monitor("other", true).await, "other");
+    // t=11：有效心跳恢复同一登记，保留上次上报的工作状态。
+    assert_ok(watch.event(server.addr(), "heartbeat", None).await);
+    let recovered = observer.next_upsert().await;
+    assert_eq!(recovered["chatId"], watch.chat_id);
+    assert_eq!(recovered["sessionId"], "watch");
+    assert_eq!(recovered["online"], json!(true));
+    assert_eq!(recovered["state"], json!("working"));
+
+    // 重新监听后进入等待用户输入，形成安排并消耗整组监听。
+    assert_selected(&server.monitor(&watch, true).await, &watch.chat_id);
     assert_eq!(
         monitored_ids(&observer.next_shutdown().await),
-        vec!["other".to_string()]
+        vec![watch.chat_id.clone()]
     );
-    assert_ok(server.state("other", "awaiting-input").await);
+    assert_ok(server.state(&watch, "awaiting-input").await);
     assert_eq!(
         observer.next_upsert().await["state"],
         json!("awaiting-input")
@@ -548,20 +525,22 @@ async fn the_shared_stream_delivers_session_and_shutdown_changes_without_a_reloa
         "形成安排即消耗整组监听"
     );
 
-    // 登记清除：t=41 的维护清除 `watch`（离线已过两个窗口之和 40 秒）并把 `other` 翻为离线；
-    // 活动安排不受会话变化影响（既有规则），因此这里只有会话增量。
-    server.advance(Duration::from_secs(30));
+    // 自 t=11 的最后一次上报计算，t=22 翻为离线，t=52 清除登记。
+    // 活动安排不受会话变化影响，因此这里只有会话增量。
+    server.advance(Duration::from_secs(11));
     server.maintain().await;
     let flipped = observer.next_upsert().await;
-    assert_eq!(flipped["sessionId"], json!("other"));
+    assert_eq!(flipped["chatId"], watch.chat_id);
     assert_eq!(
         flipped["online"],
         json!(false),
         "维护把行翻为离线：{flipped}"
     );
+    server.advance(Duration::from_secs(30));
+    server.maintain().await;
     assert_eq!(
         observer.next_remove().await,
-        "watch",
+        watch.chat_id,
         "超过两个窗口之和的登记被清除"
     );
 
@@ -579,9 +558,9 @@ async fn writes_expiry_cleanup_and_adjudication_complete_without_any_reader() {
     let server = ObservationServer::start(3600).await;
 
     // 没有任何观察连接：正常调用仍要逐次完成。
-    assert_ok(server.register("a").await);
-    assert_ok(server.state("a", "working").await);
-    assert_selected(&server.monitor("a", true).await, "a");
+    let a = server.register("a").await;
+    assert_ok(server.state(&a, "working").await);
+    assert_selected(&server.monitor(&a, true).await, &a.chat_id);
 
     // 过期与清理（无观察者）。
     server.advance(Duration::from_secs(11));
@@ -590,20 +569,16 @@ async fn writes_expiry_cleanup_and_adjudication_complete_without_any_reader() {
     server.maintain().await;
 
     // 监听裁定（无观察者）：新登记 → 监听 → 等待用户输入 → 形成安排。
-    assert_ok(server.register("b").await);
-    assert_ok(server.state("b", "working").await);
-    assert_selected(&server.monitor("b", true).await, "b");
-    assert_ok(server.state("b", "awaiting-input").await);
+    let b = server.register("b").await;
+    assert_ok(server.state(&b, "working").await);
+    assert_selected(&server.monitor(&b, true).await, &b.chat_id);
+    assert_ok(server.state(&b, "awaiting-input").await);
 
     // 新观察者取得当前结果：首帧同时给出会话与关机事实（已清除的 `a` 不在其中）。
     let fresh = server.observe().await;
     let sessions = fresh.first_sessions();
-    assert_eq!(
-        session_ids(&sessions),
-        vec!["b".to_string()],
-        "{sessions:?}"
-    );
-    assert_eq!(session_of(&sessions, "b")["state"], json!("awaiting-input"));
+    assert_eq!(chat_ids(&sessions), vec![b.chat_id.clone()], "{sessions:?}");
+    assert_eq!(session_of(&sessions, &b)["state"], json!("awaiting-input"));
     let shutdown = fresh.first_shutdown();
     assert_eq!(shutdown["phase"], json!("counting-down"), "{shutdown}");
     assert_eq!(monitored_ids(&shutdown), Vec::<String>::new(), "{shutdown}");
@@ -617,8 +592,8 @@ async fn a_blocked_reader_never_blocks_writes_and_converges_via_the_bounded_buff
 
     // 每帧都很大：读者不读时服务端会堵在 socket 缓冲上，订阅者的有界缓冲（64 帧）必然溢出。
     let long_cwd = format!(r"C:\work\{}", "x".repeat(4000));
-    assert_ok(server.register_in("big", &long_cwd).await);
-    assert_ok(server.state("big", "working").await);
+    let big = server.register_in("big", &long_cwd).await;
+    assert_ok(server.state(&big, "working").await);
 
     let mut blocked = server.connect().await;
     let first = blocked.next_frame().await;
@@ -633,24 +608,24 @@ async fn a_blocked_reader_never_blocks_writes_and_converges_via_the_bounded_buff
         } else {
             "working"
         };
-        assert_ok(server.state("big", value).await);
+        assert_ok(server.state(&big, value).await);
     }
 
     // 监听裁定、过期与清理也在读者阻塞时完成。
-    assert_selected(&server.monitor("big", true).await, "big");
+    assert_selected(&server.monitor(&big, true).await, &big.chat_id);
     server.advance(Duration::from_secs(11));
     server.maintain().await;
     server.advance(Duration::from_secs(30));
     server.maintain().await;
-    assert_ok(server.register("z").await);
-    assert_ok(server.state("z", "working").await);
+    let z = server.register("z").await;
+    assert_ok(server.state(&z, "working").await);
 
     // 原落后观察者恢复：读到的快照就是当下（`big` 已被清除、`z` 存在、集合已清空）。
     let recovered = read_until_snapshot(&mut blocked, FLOOD).await;
     let sessions = snapshot_sessions(&recovered);
     assert_eq!(
-        session_ids(&sessions),
-        vec!["z".to_string()],
+        chat_ids(&sessions),
+        vec![z.chat_id.clone()],
         "落后的读者必须收敛到当下，而不是追赶历史：{sessions:?}"
     );
     let shutdown = shutdown_payload(&recovered);
@@ -659,7 +634,7 @@ async fn a_blocked_reader_never_blocks_writes_and_converges_via_the_bounded_buff
 
     // 新观察者取得同一份当前事实。
     let fresh = server.observe().await;
-    assert_eq!(session_ids(&fresh.first_sessions()), vec!["z".to_string()]);
+    assert_eq!(chat_ids(&fresh.first_sessions()), vec![z.chat_id]);
     assert_eq!(server.double.calls(), 0, "安全 adapter 不得被调用");
 
     // 手动开始意图同样不依赖任何读者（本票不驱动到期执行）。
@@ -677,19 +652,21 @@ async fn independent_readers_converge_on_the_same_instance_facts() {
     let mut page_one = server.observe().await;
     let mut page_two = server.observe().await;
 
-    assert_ok(server.register("a").await);
-    assert_ok(server.state("a", "working").await);
+    let a = server.register("a").await;
+    assert_ok(server.state(&a, "working").await);
     for observer in [&mut page_one, &mut page_two] {
-        assert_eq!(observer.next_upsert().await["sessionId"], json!("a"));
+        let view = observer.next_upsert().await;
+        assert_eq!(view["chatId"], a.chat_id);
+        assert_eq!(view["sessionId"], "a");
         assert_eq!(observer.next_upsert().await["state"], json!("working"));
     }
 
     // 一页发出监听命令：回执只回到这一页；另一页没有命令回执，只靠自己的观察连接收敛。
-    assert_selected(&server.monitor("a", true).await, "a");
+    assert_selected(&server.monitor(&a, true).await, &a.chat_id);
     for observer in [&mut page_one, &mut page_two] {
         assert_eq!(
             monitored_ids(&observer.next_shutdown().await),
-            vec!["a".to_string()]
+            vec![a.chat_id.clone()]
         );
     }
 
@@ -698,7 +675,7 @@ async fn independent_readers_converge_on_the_same_instance_facts() {
     server.maintain().await;
     for observer in [&mut page_one, &mut page_two] {
         let view = observer.next_upsert().await;
-        assert_eq!(view["sessionId"], json!("a"));
+        assert_eq!(view["chatId"], a.chat_id);
         assert_eq!(view["online"], json!(false), "{view}");
     }
 
@@ -706,7 +683,7 @@ async fn independent_readers_converge_on_the_same_instance_facts() {
     server.advance(Duration::from_secs(30));
     server.maintain().await;
     for observer in [&mut page_one, &mut page_two] {
-        assert_eq!(observer.next_remove().await, "a");
+        assert_eq!(observer.next_remove().await, a.chat_id);
         assert_eq!(
             monitored_ids(&observer.next_shutdown().await),
             Vec::<String>::new(),

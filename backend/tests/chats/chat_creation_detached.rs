@@ -42,6 +42,7 @@ fn config_with_operations(
     let mut config = common::config(script, operations);
     config.zones.registry_file = storage.path().join("zones.json");
     config.tasks.storage_file = storage.path().join("tasks.json");
+    config.sessions.history_file = storage.path().join("history.json");
     config.herdr = herdr_bot::HerdrConfig {
         executable: herdr.executable().to_path_buf(),
         ..herdr_bot::HerdrConfig::new("bot-playground")
@@ -117,7 +118,7 @@ fn create_body(zone: &str, task_id: &str, preview: &Value, input: &str) -> Strin
     json!({
         "zone": zone,
         "taskId": task_id,
-        "chatId": preview["chatId"],
+        "chatNo": preview["chatNo"],
         "input": input,
         "expectedName": preview["name"],
     })
@@ -212,7 +213,7 @@ fn call_kinds(herdr: &HerdrFixture) -> Vec<String> {
 fn default_task(name: &str) -> Value {
     json!({
         "name": name,
-        "chatName": "{zone.name} · {task.name} · {chat.id}",
+        "chatName": "{zone.name} · {task.name} · {chat.no}",
         "agent": "omp",
         "model": "default",
         "thinking": "default",
@@ -472,7 +473,7 @@ async fn concurrent_clients_get_independent_objects_and_inputs() {
     );
     assert_ne!(
         first["name"], second["name"],
-        "独立创建必须使用各自的短实例标识"
+        "独立创建必须使用各自的短编号"
     );
 
     let first = wait_stage(&server, first["id"].as_str().unwrap(), "succeeded").await;
@@ -613,7 +614,7 @@ async fn a_creation_blocked_before_readiness_does_not_queue_another() {
         &server,
         json!({
             "name": "启动受阻",
-            "chatName": "{zone.name} · {task.name} · {chat.id}",
+            "chatName": "{zone.name} · {task.name} · {chat.no}",
             "agent": "omp",
             "model": "deepseek-flash",
             "thinking": "high",
@@ -697,7 +698,7 @@ async fn concurrent_creations_keep_their_own_accepted_task_snapshots() {
         &server,
         json!({
             "name": "并发旧版 A",
-            "chatName": "{zone.name} · {task.name} · {chat.id}",
+            "chatName": "{zone.name} · {task.name} · {chat.no}",
             "agent": "omp",
             "model": "deepseek-flash",
             "thinking": "high",
@@ -710,7 +711,7 @@ async fn concurrent_creations_keep_their_own_accepted_task_snapshots() {
         &server,
         json!({
             "name": "并发旧版 B",
-            "chatName": "{zone.name} · {task.name} · {chat.id}",
+            "chatName": "{zone.name} · {task.name} · {chat.no}",
             "agent": "pi",
             "model": "gpt-6.1-sol",
             "thinking": "low",
@@ -759,7 +760,7 @@ async fn concurrent_creations_keep_their_own_accepted_task_snapshots() {
         &task_a_id,
         json!({
             "name": "并发新版 A",
-            "chatName": "{zone.name} · {task.name} · {chat.id}",
+            "chatName": "{zone.name} · {task.name} · {chat.no}",
             "agent": "pi",
             "model": "default",
             "thinking": "default",
@@ -773,7 +774,7 @@ async fn concurrent_creations_keep_their_own_accepted_task_snapshots() {
         &task_b_id,
         json!({
             "name": "并发新版 B",
-            "chatName": "{zone.name} · {task.name} · {chat.id}",
+            "chatName": "{zone.name} · {task.name} · {chat.no}",
             "agent": "omp",
             "model": "default",
             "thinking": "default",
@@ -867,8 +868,15 @@ label = '固定扩展'
 agent = 'omp'
 kind = 'fixed'
 entrypoint = '{}'
+[[extensions]]
+id = 'omp-connect-bot'
+label = 'Connect bot'
+agent = 'omp'
+kind = 'fixed'
+entrypoint = '{}'
 "#,
-            storage.path().join(fixed).display()
+            storage.path().join(fixed).display(),
+            storage.path().join(connect).display()
         ),
     )
     .expect("写入真实元数据");
@@ -885,12 +893,12 @@ entrypoint = '{}'
 fn snapshot_task(revision: &str) -> Value {
     match revision {
         "old" => json!({
-            "name": "旧快照", "chatName": "old-{task.name}-{chat.id}", "agent": "omp",
+            "name": "旧快照", "chatName": "old-{task.name}-{chat.no}", "agent": "omp",
             "model": "mapped-model", "thinking": "high", "skill": "mapped-skill",
             "prompt": "旧固定指示\n第二行",
         }),
         "new" => json!({
-            "name": "新快照", "chatName": "new-{task.name}-{chat.id}", "agent": "omp",
+            "name": "新快照", "chatName": "new-{task.name}-{chat.no}", "agent": "omp",
             "model": "mapped-model", "thinking": "low", "skill": "mapped-skill",
             "prompt": "新固定指示\n第二行",
         }),
@@ -982,7 +990,7 @@ async fn p36_accepted_creation_keeps_full_mapping_while_new_creation_finishes_in
         &new_start,
         &storage,
         &["--model", "new-provider/new-model", "--thinking", "low"],
-        &["new-fixed.ts"],
+        &["new-fixed.ts", "new-connect.ts"],
     );
     assert_eq!(
         common::prompt_body(&new_prompt),
@@ -1050,7 +1058,7 @@ async fn p36_accepted_creation_keeps_full_mapping_while_new_creation_finishes_in
         &old_start,
         &storage,
         &["--model", "old-provider/old-model", "--thinking", "high"],
-        &["old-fixed.ts"],
+        &["old-fixed.ts", "old-connect.ts"],
     );
     assert_ne!(old_start["name"], new_start["name"], "并发创建的 Herdr 控制对象必须独立");
     assert_eq!(
@@ -1090,7 +1098,7 @@ async fn p37_task_and_metadata_changes_leave_existing_chats_untouched() {
         &original_start,
         &storage,
         &["--model", "old-provider/old-model", "--thinking", "high"],
-        &["old-fixed.ts"],
+        &["old-fixed.ts", "old-connect.ts"],
     );
     assert_eq!(
         common::prompt_body(&original_prompt),
@@ -1116,7 +1124,7 @@ async fn p37_task_and_metadata_changes_leave_existing_chats_untouched() {
         &new_start,
         &storage,
         &["--model", "new-provider/new-model", "--thinking", "low"],
-        &["new-fixed.ts"],
+        &["new-fixed.ts", "new-connect.ts"],
     );
     assert_eq!(
         common::prompt_body(&new_prompt),
@@ -1262,22 +1270,27 @@ async fn concurrent_zone_creations_render_their_own_zone_names() {
     let one_finished = wait_stage(&server, one_id, "succeeded").await;
     let two_finished = wait_stage(&server, two_id, "succeeded").await;
 
-    let one_chat_id = one_preview["chatId"].as_str().expect("预览短标识");
-    let two_chat_id = two_preview["chatId"].as_str().expect("预览短标识");
+    let one_chat_no = one_preview["chatNo"].as_str().expect("预览短编号");
+    let two_chat_no = two_preview["chatNo"].as_str().expect("预览短编号");
     assert_eq!(
         one_finished["name"],
-        format!("one · 命名 · {one_chat_id}"),
+        format!("one · 命名 · {one_chat_no}"),
         "名称必须使用本次 zone 的末级目录名"
     );
     assert_eq!(
         two_finished["name"],
-        format!("two · 命名 · {two_chat_id}"),
+        format!("two · 命名 · {two_chat_no}"),
         "名称必须使用本次 zone 的末级目录名"
     );
     assert_eq!(zone_leaf(&one_path), "one");
     assert_eq!(zone_leaf(&two_path), "two");
+    assert_ne!(one_finished["chatId"], two_finished["chatId"]);
     for (view, expected_cwd) in [(&one_finished, &one_path), (&two_finished, &two_path)] {
         let (tab, _, prompt) = external_objects(&herdr, view);
+        let session = format!("fixture-session-{}", tab["pane_id"].as_str().unwrap());
+        let registration = herdr.chat_registration(&session);
+        assert_eq!(view["chatId"], registration.chat_id);
+        assert_ne!(registration.chat_id, session);
         assert_eq!(tab["label"], view["name"]);
         assert_eq!(&tab["cwd"], expected_cwd);
         assert_eq!(

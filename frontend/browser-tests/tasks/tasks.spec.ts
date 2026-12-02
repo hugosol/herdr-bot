@@ -1,10 +1,11 @@
 import fs from 'node:fs'
+import path from 'node:path'
 
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
 
 import { startServer, type TaskView, type E2EServer } from '../support/support'
-import { saveTask, serializedChatRule } from '../support/ui'
+import { jsonPost, saveTask, serializedChatRule } from '../support/ui'
 
 /** 只取 Task 字段，忽略后端生成的标识。 */
 function fieldsOf(task: TaskView) {
@@ -33,11 +34,75 @@ test.afterEach(async () => {
   server = null
 })
 
+test('Task default zone persists and is used only while registered', async ({ page }, testInfo) => {
+  server = await startServer()
+  const preferred = 'test/preferred'
+  const alternative = 'test/alternative'
+  for (const id of [preferred, alternative]) {
+    const directory = path.join(server.cwd, path.basename(id))
+    fs.mkdirSync(directory)
+    await jsonPost(server.baseURL, '/api/zones', { id, path: directory })
+  }
+
+  let launchRequests = 0
+  await page.route('**/api/chats', route => {
+    if (route.request().method() !== 'POST') return route.continue()
+    launchRequests++
+    return route.abort()
+  })
+  await page.goto(`${server.baseURL}?layout=expanded`)
+  await page.getByTestId('tab-tasks').click()
+  await createOpen(page)
+  const editor = page.getByTestId('task-dialog')
+  const defaultZone = editor.getByRole('combobox', { name: '默认 zone' })
+  await editor.getByTestId('task-name').fill('默认 zone 回归')
+  await defaultZone.selectOption(preferred)
+  await saveTask(page)
+  await expect(editor).toBeHidden()
+  expect((await server.getTasks()).tasks[0]).toMatchObject({ defaultZone: preferred })
+
+  const row = page.getByTestId('task-item')
+  await row.getByTestId('task-edit').click()
+  await expect(defaultZone.locator('option', { hasText: alternative })).toHaveCount(1)
+  await expect(defaultZone).toHaveValue(preferred)
+  await editor.screenshot({ path: testInfo.outputPath('task-default-zone.png') })
+  await editor.getByTestId('task-cancel').click()
+
+  const launch = page.getByTestId('chat-creation-dialog')
+  await row.getByTestId('task-create-chat').click()
+  await expect(launch.getByTestId('chat-zone')).toHaveValue(preferred)
+  await expect(launch.getByTestId('chat-create-submit')).toBeEnabled()
+  await launch.screenshot({ path: testInfo.outputPath('chat-default-zone.png') })
+  await launch.getByTestId('chat-create-close').click()
+
+  const unregistered = await page.request.delete(`${server.baseURL}/api/zones`, { data: { id: preferred } })
+  expect(unregistered.ok()).toBe(true)
+  expect((await server.getTasks()).tasks[0]).toMatchObject({ defaultZone: preferred })
+  await row.getByTestId('task-create-chat').click()
+  const launchZone = launch.getByTestId('chat-zone')
+  await expect(launchZone).toBeEnabled()
+  await expect(launchZone.locator('option', { hasText: alternative })).toHaveCount(1)
+  await expect(launchZone).toHaveValue('')
+  await expect(launch.getByTestId('chat-create-submit')).toBeDisabled()
+  await expect(launch.getByRole('alert')).toHaveCount(0)
+  await launch.getByTestId('chat-create-close').click()
+
+  await row.getByTestId('task-edit').click()
+  await expect(defaultZone).toHaveValue(preferred)
+  await defaultZone.selectOption('')
+  await saveTask(page)
+  await expect(editor).toBeHidden()
+  await row.getByTestId('task-edit').click()
+  await expect(defaultZone).toHaveValue('')
+  await editor.getByTestId('task-cancel').click()
+  expect(launchRequests).toBe(0)
+})
+
 test('真实浏览器新增、共享读取、编辑、删除完整 Task', async ({ page }) => {
   server = await startServer()
 
   const literal = { name: '发布检查',
-  chatName: '{zone.name} · {task.name} · {agent} · {chat.id}',
+  chatName: '{zone.name} · {task.name} · {agent} · {chat.no}',
   agent: 'pi',
     taskType: 'normal',
   model: 'deepseek-flash',
@@ -68,10 +133,10 @@ test('真实浏览器新增、共享读取、编辑、删除完整 Task', async 
   await page.getByTestId('insert-task-name').click()
   await expect.poll(() => serializedChatRule(chatName)).toBe('{zone.name}{task.name}')
   await page.getByTestId('insert-agent').click()
-  await page.getByTestId('insert-chat-id').click()
+  await page.getByTestId('insert-chat-no').click()
   await expect
     .poll(() => serializedChatRule(chatName))
-    .toBe('{zone.name}{task.name}{agent}{chat.id}')
+    .toBe('{zone.name}{task.name}{agent}{chat.no}')
   await expect(dialog.getByTestId('chat-name-preview')).toHaveText(
     'alpha发布检查ompa7f3c2',
   )
@@ -121,7 +186,7 @@ test('真实浏览器新增、共享读取、编辑、删除完整 Task', async 
     .toBe(literal.chatName)
   await expect(page.getByTestId('task-prompt')).toHaveValue(literal.prompt)
   await page.getByTestId('task-name').fill('发布检查（改）')
-  await page.getByTestId('task-chat-name').fill('{task.name} · {agent} · {chat.id}')
+  await page.getByTestId('task-chat-name').fill('{task.name} · {agent} · {chat.no}')
   await page.getByTestId('task-agent').selectOption('omp')
   await page.getByTestId('task-model').selectOption('gpt-6.1-sol')
   await page.getByTestId('task-thinking').selectOption('xhigh')
@@ -137,7 +202,7 @@ test('真实浏览器新增、共享读取、编辑、删除完整 Task', async 
   expect(afterEdit.tasks).toHaveLength(1)
   expect(afterEdit.tasks[0].id).toBe(saved.id)
   expect(fieldsOf(afterEdit.tasks[0])).toEqual({ name: '发布检查（改）',
-  chatName: '{task.name} · {agent} · {chat.id}',
+  chatName: '{task.name} · {agent} · {chat.no}',
   agent: 'omp',
     taskType: 'normal',
   model: 'gpt-6.1-sol',
@@ -285,7 +350,7 @@ test('保存失败不表示已保存；预先写定的 Task 经真实进程重�
   server = await startServer()
 
   const old = { name: '重启保留',
-  chatName: '{zone.name} · {task.name} · {chat.id}',
+  chatName: '{zone.name} · {task.name} · {chat.no}',
   agent: 'omp',
     taskType: 'normal',
   model: 'gpt-6.1-sol',

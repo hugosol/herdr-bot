@@ -25,13 +25,13 @@ struct LaunchFixture {
 }
 
 impl LaunchFixture {
-    async fn start(app: bool, agent: &str, behavior: Value) -> Self {
+    async fn start(app: bool, agent: &str, mut behavior: Value) -> Self {
         let host = HerdrFixture::new("initial-input-retry");
         let storage = TempDir::new("initial-input-storage");
+        behavior["manual_launch_events"] = json!(true);
         host.set_behavior(behavior);
         let clock = Arc::new(ManualClock::new());
         let mut config = config_with(&host, &storage);
-        config.sessions.history_file = storage.path().join("history.json");
         if app {
             fs::write(host.path().join("chat-app-mode"), "").unwrap();
             config.herdr.backend = herdr_bot::config::HerdrBackend::App;
@@ -75,9 +75,11 @@ impl LaunchFixture {
         post_json_over_tcp(self.server.addr(), "/api/sessions/events", &report.to_string()).await.status
     }
 
-    async fn ready(&self) {
+    async fn ready(&self) -> ChatCredentials {
         assert_eq!(self.event("launch_identity").await, 200);
+        let credentials = common::register_launch(self.server.addr(), SESSION, &self.report["data"]).await;
         assert_eq!(self.event("launch_ready").await, 200);
+        credentials
     }
 
     async fn stage(&self, key: &str) -> Value {
@@ -109,13 +111,14 @@ async fn initial_retry_runs_five_times_one_second_after_each_rejection() {
     // P20/P24–P26/P50/P52: advancing time while the first send awaits its
     // rejection and publishing duplicate/out-of-order ready events must not
     // make the second attempt early, reset its deadline, or start another job.
-    let f = LaunchFixture::start(false, "omp", json!({"manual_launch_events": true, "block_prompt": true,
+    let f = LaunchFixture::start(false, "omp", json!({"block_prompt": true,
         "prompt_gate": {"wait_for_file": "release-prompt"}})).await;
     assert_eq!(f.event("launch_ready").await, 200); // ready arrives before identity
     assert!(f.attempts().is_empty());
-    f.ready().await;
+    let admitted = f.ready().await;
     assert!(wait_until(Duration::from_secs(5), || f.attempts().len() == 1).await);
     f.clock.advance(Duration::from_secs(20));
+    assert_eq!(admitted.event(f.server.addr(), "heartbeat", None).await.status, 200);
     assert_eq!(creation(&f.server, &f.id).await["stage"], "submitting");
     fs::write(f.host.path().join("release-prompt"), "").unwrap();
 
@@ -133,7 +136,7 @@ async fn initial_retry_runs_five_times_one_second_after_each_rejection() {
 
     for attempt in 2..=6 {
         let reason = format!("modal attempt {attempt}");
-        f.host.set_behavior(json!({"manual_launch_events": true, "block_prompt": true, "block_reason": reason}));
+        f.host.set_behavior(json!({"block_prompt": true, "block_reason": reason}));
         f.clock.advance(Duration::from_millis(1));
         assert!(wait_until(Duration::from_secs(5), || f.attempts().len() == attempt).await);
         if attempt < 6 {
@@ -193,13 +196,13 @@ async fn initial_retry_in_app_uses_the_same_core_terminal_and_writes_only_once()
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn app_resume_locates_confirmed_launch_after_initial_input_rejection() {
+async fn app_resume_after_initial_input_rejection_requires_releasing_the_chat() {
     let mut f = LaunchFixture::start(true, "pi", json!({"block_prompt":true})).await;
     let cwd = f.report["data"]["cwd"].clone();
     let native = Path::new(cwd.as_str().unwrap()).join("native.jsonl");
     fs::write(&native, format!("{}\n", json!({"type":"session","id":SESSION,"cwd":cwd}))).unwrap();
     f.report["data"]["sessionFile"] = json!(native);
-    f.ready().await;
+    let registration = f.ready().await;
 
     // Exhaust the confirmed pre-write refusals without waiting on the wall clock.
     for attempt in 2..=6 {
@@ -209,31 +212,53 @@ async fn app_resume_locates_confirmed_launch_after_initial_input_rejection() {
         assert!(wait_until(Duration::from_secs(5), || f.attempts().len() == attempt).await);
     }
     let failed = f.stage("failed").await;
+    assert_eq!(failed["chatId"], registration.chat_id);
     assert_eq!(failed["inputOutcome"], "not-submitted");
     assert!(f.external_input().is_empty());
 
-    // Connect-bot registration supplies history independently of the failed creation.
     let address = f.server.addr();
-    let registration = post_json_over_tcp(address, "/api/sessions/events", &json!({
-        "sessionId":SESSION,"kind":"register","data":{"cwd":cwd,"agentType":"pi","sessionFile":native}
-    }).to_string()).await;
-    assert_eq!(registration.status, 200, "{}", registration.body);
-    let history = get_over_tcp(address, "/api/sessions/history").await;
+    let history = get_over_tcp(address, "/api/chats/history").await;
     assert_eq!(history.status, 200, "{}", history.body);
     let history: Value = serde_json::from_str(&history.body).unwrap();
-    assert_eq!(history["sessions"][0]["sessionId"], SESSION);
+    let recorded = &history["sessions"][0];
+    assert_eq!(recorded["chatId"], registration.chat_id);
+    assert_eq!(recorded["records"].as_array().unwrap().len(), 1);
+    assert_eq!(recorded["records"][0]["sessionId"], SESSION);
+    assert_eq!(recorded["records"][0]["agentType"], "pi");
 
-    let request = json!({"sessionId":SESSION}).to_string();
-    let response = tokio::time::timeout(
-        Duration::from_secs(8),
-        post_json_over_tcp(address, "/api/chats/resume", &request),
-    ).await.expect("Resume should locate the live target without starting another agent");
+    let request = registration.selection(SESSION, "pi").to_string();
+    let occupied = post_json_over_tcp(address, "/api/chats/resume", &request).await;
+    assert_eq!(occupied.status, 409, "{}", occupied.body);
+    assert_eq!(serde_json::from_str::<Value>(&occupied.body).unwrap()["code"], "chat-occupied");
+    f.assert_one_creation();
+
+    assert_eq!(registration.event(address, "unregister", None).await.status, 200);
+    f.host.set_behavior(json!({"launch_pid":43128}));
+    let pending = tokio::spawn(async move {
+        post_json_over_tcp(address, "/api/chats/resume", &request).await
+    });
+    let tabs = || common::read_json_lines(&f.host.path().join("app-tabs.jsonl"));
+    assert!(wait_until(Duration::from_secs(5), || tabs().len() == 2).await);
+    let restored_tab = tabs().pop().unwrap();
+    let argv = restored_tab["options"]["argv"].as_array().unwrap();
+    assert!(argv.windows(2).any(|args| args[0] == "--session" && args[1] == json!(native)));
+    let report = json!({"kind":"launch_identity", "sessionId":SESSION, "data":{
+        "launchId":argv[6], "targetId":argv[7], "agentType":"pi", "cwd":cwd,
+        "sessionFile":native, "pid":43128,
+    }});
+    assert_eq!(f.send_event(report.clone()).await, 200);
+    let new_registration = common::register_launch(address, SESSION, &report["data"]).await;
+    assert_eq!(new_registration.chat_id, registration.chat_id);
+    assert!(new_registration.token != registration.token, "Resume must issue fresh credentials");
+    let response = tokio::time::timeout(Duration::from_secs(8), pending).await.unwrap().unwrap();
     assert_eq!(response.status, 200, "{}", response.body);
     let resumed: Value = serde_json::from_str(&response.body).unwrap();
-    assert_eq!(resumed["outcome"], "located", "{resumed}");
-    assert_eq!(resumed["target"], json!({"workspaceId":"space-default","tabId":"tab-1","paneId":"pane-1"}));
-    f.assert_one_creation();
+    assert_eq!(resumed["outcome"], "restored", "{resumed}");
+    assert_eq!(resumed["target"], json!({"workspaceId":"space-default","tabId":"tab-2","paneId":"pane-2"}));
     assert_eq!(f.attempts().len(), 6, "Resume must not replay the initial input");
+    assert!(f.external_input().is_empty());
+    assert_eq!(tabs().len(), 2);
+    assert!(calls_of_kind(&f.host, "app_tab_close").is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -242,12 +267,12 @@ async fn initial_retry_cancels_for_ended_replaced_session_or_replaced_owner() {
     // in the same core process also revokes the launch. A silently replaced
     // foreground process must fail the final host inspection at expiry.
     for (app, agent, change) in [(false, "pi", "ended"), (true, "omp", "session"), (true, "pi", "owner"), (false, "omp", "official-session")] {
-        let mut behavior = json!({"manual_launch_events":true,"block_prompt":true});
+        let mut behavior = json!({"block_prompt":true});
         if change == "official-session" {
             behavior["native_session"] = json!({"source":"herdr:omp","agent":"omp","kind":"id","value":SESSION});
         }
         let f = LaunchFixture::start(app, agent, behavior).await;
-        f.ready().await;
+        let registration = f.ready().await;
         let waiting = f.stage("retrying").await;
         f.clock.advance(Duration::from_millis(500));
         match change {
@@ -258,16 +283,22 @@ async fn initial_retry_cancels_for_ended_replaced_session_or_replaced_owner() {
                 replacement["kind"] = json!("launch_ready");
                 assert_eq!(f.send_event(replacement.clone()).await, 409);
                 assert_eq!(creation(&f.server, &f.id).await, waiting, "unmatched ready cannot cancel");
+                let transitioned = registration.event(f.server.addr(), "session", Some(json!({
+                    "sessionId":replacement["sessionId"], "cwd":replacement["data"]["cwd"],
+                    "agentType":agent, "pid":replacement["data"]["pid"],
+                }))).await;
+                assert_eq!(transitioned.status, 200, "{}", transitioned.body);
                 replacement["kind"] = json!("launch_identity");
-                assert_eq!(f.send_event(replacement).await, 409, "never rebind to the new owner");
+                assert_eq!(f.send_event(replacement).await, 409, "never rebind the original launch");
             }
             "owner" => {
                 f.host.set_behavior(json!({"block_prompt":true,"launch_pid":43128}));
                 f.clock.advance(Duration::from_millis(500));
             }
             "official-session" => {
-                f.host.set_behavior(json!({"block_prompt":true,"native_session":{
-                    "source":"herdr:omp","agent":"omp","kind":"id","value":"replacement-native-session"
+                let alias = waiting["agentName"].as_str().unwrap();
+                f.host.set_behavior(json!({"block_prompt":true,"native_targets":{
+                    (alias):{"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"replacement-native-session"}},
                 }}));
                 f.clock.advance(Duration::from_millis(500));
             }

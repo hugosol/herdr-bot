@@ -2,7 +2,7 @@
 use crate::files::FileAccess;
 use crate::scheduler::{DirectoryError, object_array, with_definitions};
 use crate::scheduler::bots::{BotCatalog, read_bots};
-use crate::scheduler::maps::{WorkflowMap, InputRule, MapFileInput, ResolvedFile, parse_map, read_map, read_map_source};
+use crate::scheduler::maps::{WorkflowMap, InputRule, MapFileInput, ResolvedFile, check_child_interface, parse_map, read_map};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, path::Path};
 
@@ -22,19 +22,23 @@ pub(crate) fn check_input_file(path: &str) -> Result<(), String> {
     std::fs::File::open(path).map(drop).map_err(|error| format!("文件 {path} 不可读：{error}"))
 }
 
-/// Launch configuration is not a definition override or a Run allocation.
-#[derive(Deserialize)]
+/// User-selected launch options. Missing values are allowed until validation.
+#[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct RunPreflightRequest {
+    #[serde(default)]
     pub manager_task_id: String,
+    #[serde(default)]
     pub zone: String,
+    #[serde(default)]
     pub user_input: String,
     #[serde(default, deserialize_with = "object_array")]
     pub file_inputs: Vec<ResolvedFile>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub github_exploration: Option<GitHubExploration>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct GitHubExploration {
     #[serde(default)]
@@ -58,7 +62,7 @@ pub(crate) struct RunPreflight {
     #[serde(skip)]
     pub zone_bindings: BTreeMap<String, String>,
     #[serde(skip)]
-    pub(super) map_source: String,
+    pub(crate) map_source: String,
 }
 
 #[derive(Serialize)]
@@ -87,6 +91,18 @@ impl PreflightIssue {
 
 pub(crate) struct PreflightFailure(Vec<PreflightIssue>);
 impl PreflightFailure {
+    fn one(code: &'static str, target: &'static str, message: String) -> Self {
+        Self(vec![PreflightIssue::new(code, target, message)])
+    }
+
+    pub(super) fn map(code: &'static str, message: String) -> Self {
+        Self::one(code, "map", message)
+    }
+
+    fn directory(error: DirectoryError) -> Self {
+        Self::map(error.code, error.message)
+    }
+
     pub(crate) fn message(&self) -> String {
         self.0.iter().map(|issue| issue.message.as_str()).collect::<Vec<_>>().join("；")
     }
@@ -98,6 +114,21 @@ impl PreflightFailure {
             "issues": self.0,
         })
     }
+}
+
+pub(super) async fn manager_preset(
+    state: &crate::AppState, id: &str, role: crate::tasks::catalog::ExecutionRole,
+) -> Result<(crate::tasks::Task, crate::tasks::catalog::ResolvedPreset), PreflightFailure> {
+    let task_issue = |error: crate::tasks::TaskError| PreflightFailure::one(error.code(), "manager", error.message());
+    let task = state.tasks.get(id).await.map_err(task_issue)?;
+    if let Some(issue) = check_role(std::slice::from_ref(&task), id, crate::tasks::TaskType::Manager, "manager") {
+        return Err(PreflightFailure(vec![issue]));
+    }
+    let mut preset = state.tasks.catalog().and_then(|catalog| catalog.resolve_for_role(&task, role)).map_err(task_issue)?;
+    crate::herdr::native_status::select_host(&state.herdr, &mut preset.env);
+    preset.env.check_entrypoints().map_err(|message| PreflightFailure::one("extension-entrypoint-invalid", "manager", message))?;
+    state.tasks.validate_environment(&task).map_err(task_issue)?;
+    Ok((task, preset))
 }
 
 fn check_role(tasks: &[crate::tasks::Task], id: &str, role: crate::tasks::TaskType, target: &'static str) -> Option<PreflightIssue> {
@@ -130,6 +161,9 @@ fn check_map_calls(
     for (id, node) in &map.nodes {
         let node = &node.0;
         let first_issue = issues.len();
+        if id.is_empty() {
+            issues.push(PreflightIssue::new("node-invalid", "node", "node ID 不能为空。"));
+        }
         if node.end_node && bots.bots.iter().find(|bot| bot.id == node.bot_id).is_some_and(|bot| bot.script.is_some() || bot.map_file.is_some() || bot.task_id.is_none() || node.manager_task_id.is_some()) {
             issues.push(PreflightIssue::new("end-node-target-invalid", "node", "end_node 仅允许普通 Task Bot。"));
         }
@@ -171,6 +205,9 @@ fn check_map_calls(
                         match read_map(access, directory, target) {
                             Ok(child) if child.nodes.is_empty() => issues.push(PreflightIssue::new("map-empty", "map", format!("目标 Map {target} 为空，不能启动。"))),
                             Ok(child) => {
+                                if let Err(error) = check_child_interface(&child, target, &node.input_rule, &node.output_rule) {
+                                    issues.push(PreflightIssue::new(error.code, "node", error.message));
+                                }
                                 path.push(target.clone());
                                 check_map_calls(state, access, directory, &child, bots, tasks, zones, node.zone.fixed(), path, issues);
                                 path.pop();
@@ -248,19 +285,14 @@ pub(super) fn check_required_inputs(map: &WorkflowMap, files: &[ResolvedFile]) -
     None
 }
 
-fn github_material_issues(name: &str, declarations: &[MapFileInput], input: &RunPreflightRequest) -> Vec<PreflightIssue> {
-    let github = input.github_exploration.as_ref();
-    if name != "github-repository-exploration.json" {
-        return if github.is_some() {
-            vec![PreflightIssue::new("github-inputs-unsupported", "map", "此 Map 不接受 GitHub 探索表单输入。")]
-        } else { Vec::new() };
-    }
+fn github_material_issues(declarations: &[MapFileInput], input: &RunPreflightRequest) -> Vec<PreflightIssue> {
+    let Some(github) = input.github_exploration.as_ref() else { return Vec::new() };
     let mut issues = Vec::new();
     for (id, value) in [
-        ("github_url", github.map(|github| github.github_url.as_str())),
-        ("parent_directory", github.map(|github| github.parent_directory.as_str())),
+        ("github_url", &github.github_url),
+        ("parent_directory", &github.parent_directory),
     ] {
-        if value.is_none_or(|value| value.trim().is_empty()) {
+        if value.trim().is_empty() {
             let mut issue = PreflightIssue::new("github-clone-pair-required", "run-input", "GitHub 仓库链接和克隆父目录都必须填写。");
             issue.input_id = Some(id.into());
             issues.push(issue);
@@ -275,29 +307,41 @@ fn github_material_issues(name: &str, declarations: &[MapFileInput], input: &Run
     issues
 }
 
-/// Shared by the read-only form and the real launch operation. Every call reads
-/// current definitions, Task roles and registered roots; it never allocates a
-/// Run, Chat identity, Tab, or fallback binding. user_input remains opaque.
-pub(crate) async fn check_run_preflight(state: &crate::AppState, name: &str, input: &RunPreflightRequest) -> Result<RunPreflight, PreflightFailure> {
-    let map_directory = state.map_directory.clone();
-    let bot_directory = state.bot_directory.clone();
-    let map_name = name;
+pub(super) async fn read_source(state: &crate::AppState, name: &str) -> Result<Vec<u8>, PreflightFailure> {
+    let directory = state.map_directory.clone();
     let name = name.to_owned();
-    let root_name = name.clone();
-    let (map, map_source, bots) = tokio::task::spawn_blocking(move || with_definitions(
-        &[map_directory.clone(), bot_directory.clone()], "map-read-failed", |access| {
-        let source = read_map_source(access, &map_directory, &name)?;
-        let map = parse_map(&source)?;
-        let bots = if map.nodes.is_empty() { BotCatalog { bots: Vec::new(), problems: Vec::new() } } else { read_bots(access, &bot_directory)? };
-        Ok::<_, DirectoryError>((map, source, bots))
-    })).await.map_err(|error| PreflightFailure(vec![PreflightIssue::new("definition-read-failed", "map", error.to_string())]))?
-        .map_err(|error| PreflightFailure(vec![PreflightIssue::new(error.code, "map", error.message)]))?;
+    tokio::task::spawn_blocking(move || with_definitions(
+        std::slice::from_ref(&directory), "map-read-failed",
+        |access| crate::scheduler::maps::read_map_bytes(access, &directory, &name),
+    )).await.map_err(|error| PreflightFailure::map("definition-read-failed", error.to_string()))?
+        .map_err(PreflightFailure::directory)
+}
+
+pub(crate) async fn check_run_preflight(state: &crate::AppState, name: &str, input: &RunPreflightRequest) -> Result<RunPreflight, PreflightFailure> {
+    let source = String::from_utf8(read_source(state, name).await?)
+        .map_err(|error| PreflightFailure::map("map-read-failed", error.to_string()))?;
+    check_source(state, DefinitionRoot::Shared(name), source, input).await
+}
+
+pub(super) enum DefinitionRoot<'a> {
+    Shared(&'a str),
+    Copy { source_name: &'a str },
+}
+
+/// Inspect the provided root bytes and current references. This does not assemble
+/// an environment, allocate execution state, or rewrite any launch options.
+pub(super) async fn check_source(state: &crate::AppState, root: DefinitionRoot<'_>, map_source: String, input: &RunPreflightRequest) -> Result<RunPreflight, PreflightFailure> {
+    let (map_name, mut path) = match root {
+        DefinitionRoot::Shared(name) => (name, vec![name.to_owned()]),
+        DefinitionRoot::Copy { source_name } => (source_name, Vec::new()),
+    };
+    let map = parse_map(&map_source).map_err(PreflightFailure::directory)?;
     if map.nodes.is_empty() {
         return Err(PreflightFailure(vec![PreflightIssue::new("map-empty", "map", "空 Map 不能启动；请返回 Map 新增 node。")]));
     }
     let tasks = state.tasks.list().await.map_err(|error| PreflightFailure(vec![PreflightIssue::new(error.code(), "task", error.message())]))?;
     let zones = state.zones.list().await.map_err(|error| PreflightFailure(vec![PreflightIssue::new(error.code(), "zone", error.message())]))?;
-    let mut issues = github_material_issues(map_name, map.input_files(), input);
+    let mut issues = github_material_issues(map.input_files(), input);
     issues.extend(input_issues(map_name, map.input_files(), &input.file_inputs, false));
     if let Some(issue) = check_role(&tasks, &input.manager_task_id, crate::tasks::TaskType::Manager, "manager") { issues.push(issue); }
     let manager_zone = match check_zone(&zones, &input.zone, "manager") {
@@ -305,9 +349,10 @@ pub(crate) async fn check_run_preflight(state: &crate::AppState, name: &str, inp
         Err(issue) => { issues.push(issue); None },
     };
     with_definitions(&[state.map_directory.clone(), state.bot_directory.clone()], "map-read-failed", |access| {
-        check_map_calls(state, access, &state.map_directory, &map, &bots, &tasks, &zones, Some(&input.zone), &mut vec![root_name], &mut issues);
+        let bots = read_bots(access, &state.bot_directory)?;
+        check_map_calls(state, access, &state.map_directory, &map, &bots, &tasks, &zones, Some(&input.zone), &mut path, &mut issues);
         Ok(())
-    }).map_err(|error| PreflightFailure(vec![PreflightIssue::new(error.code, "map", error.message)]))?;
+    }).map_err(PreflightFailure::directory)?;
     if !issues.is_empty() { return Err(PreflightFailure(issues)); }
     let zone = manager_zone.expect("valid manager zone when no issues");
     let workspace_name = crate::herdr::placement::root_map_workspace_name(&zone).unwrap_or_default();

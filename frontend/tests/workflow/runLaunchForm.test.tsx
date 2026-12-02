@@ -8,7 +8,7 @@ const options = { agents: ['omp', 'pi'], models: ['default'], thinking: {}, skil
 const tasks: Task[] = (['omp', 'pi'] as const).flatMap(agent =>
   (['normal', 'manager', 'chief'] as const).map(taskType => ({
     id: `${agent}-${taskType}`, name: `${agent} ${taskType}`, agent, taskType,
-    chatName: '{chat.id}', model: 'default', thinking: 'default', skill: null, prompt: '',
+    chatName: '{chat.no}', model: 'default', thinking: 'default', skill: null, prompt: '',
   })))
 
 function response(body: unknown): Response {
@@ -38,7 +38,7 @@ it('sends GitHub clone fields separately from 本次要求 to both preflight and
   const link = screen.getByRole('textbox', { name: 'GitHub 仓库链接' })
   const parent = screen.getByRole('textbox', { name: '克隆父目录' })
   const preflight = screen.getByRole('button', { name: '校验启动配置' })
-  const launch = screen.getByRole('button', { name: '启动 Run' })
+  const launch = screen.getByRole('button', { name: '发起流程' })
   expect(link).toBeRequired()
   expect(parent).toBeRequired()
   await user.click(preflight)
@@ -62,7 +62,7 @@ it('sends GitHub clone fields separately from 本次要求 to both preflight and
   await user.type(requirements, '  **梳理 CLI 入口**\n\n只读检查。  ')
   await user.click(screen.getByRole('button', { name: '校验启动配置' }))
   expect(await screen.findByRole('status')).toHaveTextContent('配置校验通过')
-  await user.click(screen.getByRole('button', { name: '启动 Run' }))
+  await user.click(screen.getByRole('button', { name: '发起流程' }))
   await waitFor(() => expect(window.location.hash).toBe('#workflow/github-run'))
   const body = {
     managerTaskId: 'pi-manager', zone: 'test/pi-work', userInput: '  **梳理 CLI 入口**\n\n只读检查。  ',
@@ -99,7 +99,7 @@ it('lists both hosts’ manager Tasks only and sends the selected Pi manager unc
   await user.type(screen.getByRole('textbox', { name: '本次要求' }), 'Pi 原始要求')
   await user.click(screen.getByRole('button', { name: '校验启动配置' }))
   expect(await screen.findByRole('status')).toHaveTextContent('配置校验通过')
-  await user.click(screen.getByRole('button', { name: '启动 Run' }))
+  await user.click(screen.getByRole('button', { name: '发起流程' }))
   await waitFor(() => expect(window.location.hash).toBe('#workflow/pi-run'))
   expect(calls.filter(call => call.body !== null)).toEqual([
     { url: '/api/scheduler/maps/mixed.json/preflight', body: { managerTaskId: 'pi-manager', zone: 'test/pi-work', userInput: 'Pi 原始要求' } },

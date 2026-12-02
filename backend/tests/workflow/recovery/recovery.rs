@@ -11,16 +11,16 @@ async fn confirmed_recover_restores_original_execution_while_paused_without_rela
     let dispatched = s.dispatch("manager-recover", &["A"]).await;
     let original = dispatched["snapshot"]["nodes"]["A"]["execution"].clone();
     let root = s.config.scheduler.run_directory.join(started["id"].as_str().unwrap());
-    action(&s, "fail", json!({"sessionId":"manager-recover","nodeId":"A","reason":"Dependency unavailable"}), 200).await;
-    action(&s, "pause", json!({"sessionId":"manager-recover"}), 200).await;
+    s.agent_body("manager-recover", "/api/workflow/manager/fail", json!({"nodeId":"A","reason":"Dependency unavailable"}), 200).await;
+    s.agent_body("manager-recover", "/api/workflow/manager/pause", json!({}), 200).await;
     let before = fs::read(root.join("run.json")).unwrap();
     let history = fs::read(root.join("history.jsonl")).unwrap();
     let calls = s.herdr.calls();
-    let rejected = action(&s, "recover", json!({"sessionId":"manager-recover","nodeId":"A","confirmed":false,"reason":"Not yet checked"}), 409).await;
+    let rejected = s.agent_body("manager-recover", "/api/workflow/manager/recover", json!({"nodeId":"A","confirmed":false,"reason":"Not yet checked"}), 409).await;
     assert_eq!(rejected["code"], "recovery-confirmation-required");
     assert_eq!(fs::read(root.join("run.json")).unwrap(), before);
     assert_eq!(fs::read(root.join("history.jsonl")).unwrap(), history);
-    let recovered = action(&s, "recover", json!({"sessionId":"manager-recover","nodeId":"A","confirmed":true,"reason":"User restored dependency; original Chat can continue"}), 200).await;
+    let recovered = s.agent_body("manager-recover", "/api/workflow/manager/recover", json!({"nodeId":"A","confirmed":true,"reason":"User restored dependency; original Chat can continue"}), 200).await;
     assert_eq!(recovered["changed"], true);
     assert_eq!(recovered["snapshot"]["status"], "paused");
     assert_eq!(recovered["snapshot"]["nodes"]["A"]["status"], "running");
@@ -34,7 +34,7 @@ async fn confirmed_recover_restores_original_execution_while_paused_without_rela
     assert_eq!(events[4]["failure"]["message"], "Dependency unavailable");
     assert_eq!(events[4]["execution"], original);
     assert_eq!(events[4]["reason"], "User restored dependency; original Chat can continue");
-    let query = action(&s, "status", json!({"sessionId":"manager-recover"}), 200).await;
+    let query = s.agent_body("manager-recover", "/api/workflow/manager/status", json!({}), 200).await;
     assert_eq!(query["snapshot"], recovered["snapshot"]);
     assert_eq!(serde_json::from_slice::<Value>(&fs::read(root.join("run.json")).unwrap()).unwrap(), recovered["snapshot"]);
     tokio::time::sleep(Duration::from_millis(150)).await;
@@ -57,15 +57,15 @@ async fn dispatch_reconciliation_keeps_uncertain_failed_then_confirmed_absence_p
     let execution = dispatched["snapshot"]["nodes"]["A"]["execution"].clone();
     let root = s.config.scheduler.run_directory.join(started["id"].as_str().unwrap());
     let calls = s.herdr.calls();
-    let uncertain = action(&s, "reconcile_dispatch", json!({"sessionId":"manager-reconcile-absent","nodeId":"A","finding":"uncertain","reason":"User cannot confirm a Chat exists"}), 200).await;
+    let uncertain = s.agent_body("manager-reconcile-absent", "/api/workflow/manager/reconcile_dispatch", json!({"nodeId":"A","finding":"uncertain","reason":"User cannot confirm a Chat exists"}), 200).await;
     assert_eq!(uncertain["changed"], false);
     assert_eq!(uncertain["snapshot"], dispatched["snapshot"]);
     assert_eq!(uncertain["ready"], json!(["B"]));
-    let complete = action(&s, "complete", json!({"sessionId":"manager-reconcile-absent","nodeId":"A","reason":"Cannot bypass dispatch"}), 409).await;
+    let complete = s.agent_body("manager-reconcile-absent", "/api/workflow/manager/complete", json!({"nodeId":"A","reason":"Cannot bypass dispatch"}), 409).await;
     assert_eq!(complete["code"], "node-not-completable");
-    let recover = action(&s, "recover", json!({"sessionId":"manager-reconcile-absent","nodeId":"A","confirmed":true,"reason":"Cannot bypass reconciliation"}), 409).await;
+    let recover = s.agent_body("manager-reconcile-absent", "/api/workflow/manager/recover", json!({"nodeId":"A","confirmed":true,"reason":"Cannot bypass reconciliation"}), 409).await;
     assert_eq!(recover["code"], "node-not-recoverable");
-    let absent = action(&s, "reconcile_dispatch", json!({"sessionId":"manager-reconcile-absent","nodeId":"A","finding":"not_created","reason":"User inspected Herdr: startup was rejected, no native Chat"}), 200).await;
+    let absent = s.agent_body("manager-reconcile-absent", "/api/workflow/manager/reconcile_dispatch", json!({"nodeId":"A","finding":"not_created","reason":"User inspected Herdr: startup was rejected, no native Chat"}), 200).await;
     assert_eq!(absent["changed"], true);
     assert_eq!(absent["snapshot"]["nodes"]["A"]["status"], "pending");
     assert!(absent["snapshot"]["nodes"]["A"]["failure"].is_null());
@@ -93,15 +93,17 @@ async fn dispatch_reconciliation_keeps_uncertain_failed_then_confirmed_absence_p
 async fn created_dispatch_reconciliation_observes_original_host_identity_without_start_or_input() {
     let s = Scenario::new().await;
     let started = s.start("manager-reconcile-created").await;
-    s.herdr.set_behavior(json!({"fail_agent_get":true}));
+    s.herdr.set_behavior(json!({"fail_agent_get_on_read":4,"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"reconciled-native-A"},"native_cwd":s.data.path().join("node-zone")}));
     let dispatched = s.dispatch("manager-reconcile-created", &["A"]).await;
+    let original_chat = s.chat("reconciled-native-A");
+    assert_eq!(dispatched["snapshot"]["nodes"]["A"]["failure"]["effects"]["chatId"], original_chat.chat_id);
     assert_eq!(dispatched["snapshot"]["nodes"]["A"]["failure"]["stage"], "identity");
     let original = dispatched["snapshot"]["nodes"]["A"]["execution"].clone();
     assert!(original["chat"].is_null());
     let root = s.config.scheduler.run_directory.join(started["id"].as_str().unwrap());
     let calls = s.herdr.calls();
     s.herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"reconciled-native-A"},"native_cwd":s.data.path().join("node-zone")}));
-    let reconciled = action(&s, "reconcile_dispatch", json!({"sessionId":"manager-reconcile-created","nodeId":"A","finding":"created","reason":"User verified original Chat is present and usable"}), 200).await;
+    let reconciled = s.agent_body("manager-reconcile-created", "/api/workflow/manager/reconcile_dispatch", json!({"nodeId":"A","finding":"created","reason":"User verified original Chat is present and usable"}), 200).await;
     assert_eq!(reconciled["changed"], true);
     assert_eq!(reconciled["snapshot"]["nodes"]["A"]["status"], "running");
     assert!(reconciled["snapshot"]["nodes"]["A"]["failure"].is_null());
@@ -109,7 +111,7 @@ async fn created_dispatch_reconciliation_observes_original_host_identity_without
     assert_eq!(execution["id"], original["id"]);
     assert_eq!(execution["taskId"], original["taskId"]);
     assert_eq!(execution["zone"], original["zone"]);
-    assert_eq!(execution["chat"]["sessionId"], "reconciled-native-A");
+    assert_eq!(execution["chat"]["chatId"], original_chat.chat_id);
     assert_eq!(execution["chat"]["workspaceId"], "w-manager");
     for (key, effect) in [("agentName","agentName"),("tabId","tabId"),("paneId","paneId")] {
         assert_eq!(execution["chat"][key], dispatched["snapshot"]["nodes"]["A"]["failure"]["effects"][effect]);
@@ -130,7 +132,7 @@ async fn created_dispatch_reconciliation_observes_original_host_identity_without
     assert!(fs::read(root.join("messages.jsonl")).unwrap().is_empty());
     // Reconciliation did not submit input. An execution fail must not invent
     // startup effects simply because tracking is now running.
-    let failed = action(&s, "fail", json!({"sessionId":"manager-reconcile-created","nodeId":"A","reason":"User found the existing execution unusable"}), 200).await;
+    let failed = s.agent_body("manager-reconcile-created", "/api/workflow/manager/fail", json!({"nodeId":"A","reason":"User found the existing execution unusable"}), 200).await;
     assert!(failed["snapshot"]["nodes"]["A"]["failure"].get("effects").is_none());
     assert_eq!(failed["snapshot"]["nodes"]["A"]["execution"], *execution);
     assert_eq!(s.herdr.calls(), after);
@@ -151,28 +153,28 @@ async fn manual_failed_execution_handoff_unlocks_dependency_without_fabricating_
         approve_execution(&s, identity).await;
     }
     submit_report(&s, "manual-B", "B artifact ready", true).await;
-    action(&s, "complete", json!({"sessionId":"manager-manual","nodeId":"B","reason":"B artifact ready"}), 200).await;
-    let failed = action(&s, "fail", json!({"sessionId":"manager-manual","nodeId":"A","reason":"A execution interrupted"}), 200).await;
+    s.agent_body("manager-manual", "/api/workflow/manager/complete", json!({"nodeId":"B","reason":"B artifact ready"}), 200).await;
+    let failed = s.agent_body("manager-manual", "/api/workflow/manager/fail", json!({"nodeId":"A","reason":"A execution interrupted"}), 200).await;
     assert_eq!(failed["ready"], json!([]));
     let before = fs::read(root.join("run.json")).unwrap();
     let history = fs::read(root.join("history.jsonl")).unwrap();
     let calls = s.herdr.calls();
     for finding in ["created", "not_created", "uncertain"] {
-        let rejected = action(&s, "reconcile_dispatch", json!({"sessionId":"manager-manual","nodeId":"A","finding":finding,"reason":"Must not rewrite execution failure"}), 409).await;
+        let rejected = s.agent_body("manager-manual", "/api/workflow/manager/reconcile_dispatch", json!({"nodeId":"A","finding":finding,"reason":"Must not rewrite execution failure"}), 409).await;
         assert_eq!(rejected["code"], "node-not-dispatch-failed");
     }
     assert_eq!(fs::read(root.join("run.json")).unwrap(), before);
     assert_eq!(fs::read(root.join("history.jsonl")).unwrap(), history);
-    let denied = action(&s, "complete", json!({"sessionId":"manager-manual","nodeId":"A","reason":"Manager alone claims repaired results"}), 409).await;
+    let denied = s.agent_body("manager-manual", "/api/workflow/manager/complete", json!({"nodeId":"A","reason":"Manager alone claims repaired results"}), 409).await;
     assert_eq!(denied["code"], "report-not-completable");
-    let forced = post_json_over_tcp(s.server.addr(), "/api/workflow/manager/complete", &json!({"sessionId":"manager-manual","nodeId":"A","reason":"Bypass","force":true}).to_string()).await;
+    let forced = s.agent("manager-manual", "/api/workflow/manager/complete", json!({"nodeId":"A","reason":"Bypass","force":true})).await;
     assert_eq!(forced.status, 400);
     assert_eq!(fs::read(root.join("run.json")).unwrap(), before);
     assert_eq!(fs::read(root.join("history.jsonl")).unwrap(), history);
     assert_eq!(s.herdr.calls(), calls);
     let declaration = submit_report(&s, "manual-A", "Repaired result at results/A.md; manual review limitation", true).await;
     let calls = s.herdr.calls();
-    let complete = action(&s, "complete", json!({"sessionId":"manager-manual","nodeId":"A","reason":"User supplied repaired artifact at results/A.md; limitation: manual review only"}), 200).await;
+    let complete = s.agent_body("manager-manual", "/api/workflow/manager/complete", json!({"nodeId":"A","reason":"User supplied repaired artifact at results/A.md; limitation: manual review only"}), 200).await;
     assert_eq!(complete["snapshot"]["nodes"]["A"]["status"], "completed");
     assert_eq!(complete["snapshot"]["nodes"]["A"]["execution"], failed["snapshot"]["nodes"]["A"]["execution"]);
     assert_eq!(complete["snapshot"]["nodes"]["A"]["completion"]["reason"], "User supplied repaired artifact at results/A.md; limitation: manual review only");
@@ -189,19 +191,19 @@ async fn manual_failed_execution_handoff_unlocks_dependency_without_fabricating_
     assert_eq!(events[5]["after"], "completed");
     tokio::time::sleep(Duration::from_millis(150)).await;
     assert_eq!(s.herdr.calls(), calls);
-    let report = post_json_over_tcp(s.server.addr(), "/api/workflow/node/report", &json!({"sessionId":"manual-A","body":"Result: results/A.md. Limitation: manual review only.","canComplete":false}).to_string()).await;
+    let report = s.agent("manual-A", "/api/workflow/node/report", json!({"body":"Result: results/A.md. Limitation: manual review only.","canComplete":false})).await;
     assert_eq!(report.status, 200, "{}", report.body);
     let messages = common::read_json_lines(&root.join("messages.jsonl"));
     assert_eq!(messages.len(), 3);
     assert_eq!(messages[2]["body"], "Result: results/A.md. Limitation: manual review only.");
     assert_eq!(messages[2]["canComplete"], false);
-    assert_eq!(messages[2]["from"]["sessionId"], "manual-A");
-    assert_eq!(messages[2]["to"]["sessionId"], "manager-manual");
+    assert_eq!(messages[2]["from"]["chatId"], s.chat("manual-A").chat_id);
+    assert_eq!(messages[2]["to"]["chatId"], s.chat("manager-manual").chat_id);
     let after = s.herdr.calls();
-    assert_eq!(after.len(), calls.len() + 1);
+    assert_eq!(after[calls.len()..].iter().map(|call| call["kind"].as_str().unwrap()).collect::<Vec<_>>(), ["agent_get", "agent_prompt"]);
     assert_eq!(after.last().unwrap()["kind"], "agent_prompt");
     assert_eq!(after.last().unwrap()["target"], started["run"]["manager"]["agentName"]);
-    let status = action(&s, "status", json!({"sessionId":"manager-manual"}), 200).await;
+    let status = s.agent_body("manager-manual", "/api/workflow/manager/status", json!({}), 200).await;
     assert_eq!(status["snapshot"], complete["snapshot"]);
     assert_eq!(status["pendingReports"], json!({}));
 }
@@ -217,23 +219,22 @@ async fn terminal_run_rejects_failure_reconciliation_recovery_and_manual_handoff
         s.dispatch("manager-terminal-repair", &[node]).await;
         approve_execution(&s, &format!("terminal-{node}")).await;
         submit_report(&s, &format!("terminal-{node}"), "Verified handoff ready for terminal regression", true).await;
-        action(&s, "complete", json!({"sessionId":"manager-terminal-repair","nodeId":node,"reason":"Verified handoff"}), 200).await;
+        s.agent_body("manager-terminal-repair", "/api/workflow/manager/complete", json!({"nodeId":node,"reason":"Verified handoff"}), 200).await;
     }
-    let finished = action(&s, "finish", json!({"sessionId":"manager-terminal-repair"}), 200).await;
+    let finished = s.agent_body("manager-terminal-repair", "/api/workflow/manager/finish", json!({}), 200).await;
     let root = s.config.scheduler.run_directory.join(started["id"].as_str().unwrap());
     let first = fs::read(root.join("run.json")).unwrap();
     let history = fs::read(root.join("history.jsonl")).unwrap();
     let calls = s.herdr.calls();
     for (name, extra) in [("fail", json!({"reason":"overwrite"})), ("reconcile_dispatch", json!({"finding":"created","reason":"overwrite"})), ("recover", json!({"confirmed":true,"reason":"overwrite"})), ("complete", json!({"reason":"overwrite"}))] {
         let mut body = extra;
-        body["sessionId"] = json!("manager-terminal-repair");
         body["nodeId"] = json!("A");
-        let rejected = action(&s, name, body, 409).await;
+        let rejected = s.agent_body("manager-terminal-repair", &format!("/api/workflow/manager/{name}"), body, 409).await;
         assert_eq!(rejected["code"], "run-terminal");
         assert_eq!(rejected["changed"], false);
         assert_eq!(rejected["snapshot"], finished["snapshot"]);
     }
-    let query = action(&s, "status", json!({"sessionId":"manager-terminal-repair"}), 200).await;
+    let query = s.agent_body("manager-terminal-repair", "/api/workflow/manager/status", json!({}), 200).await;
     assert_eq!(query["snapshot"], finished["snapshot"]);
     tokio::time::sleep(Duration::from_millis(150)).await;
     assert_eq!(s.herdr.calls(), calls);
@@ -248,31 +249,43 @@ async fn terminal_run_rejects_failure_reconciliation_recovery_and_manual_handoff
 async fn reconciliation_rejects_unverified_or_conflicting_chat_facts_without_mutation() {
     let s = Scenario::new().await;
     let started = s.start("manager-reconcile-guard").await;
-    s.herdr.set_behavior(json!({"fail_agent_get":true}));
-    s.dispatch("manager-reconcile-guard", &["A"]).await;
+    s.herdr.set_behavior(json!({"fail_agent_get_on_read":4,"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"known-A"},"native_cwd":s.data.path().join("node-zone")}));
+    let original = s.dispatch("manager-reconcile-guard", &["A"]).await;
+    let target_a = original["results"][0]["effects"]["agentName"].as_str().unwrap();
+    assert_eq!(original["results"][0]["effects"]["chatId"], s.chat("known-A").chat_id);
     s.herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"known-B"},"native_cwd":s.data.path().join("node-zone"),"fail_prompt":true}));
-    s.dispatch("manager-reconcile-guard", &["B"]).await;
+    let original_b = s.dispatch("manager-reconcile-guard", &["B"]).await;
+    let target_b = original_b["results"][0]["effects"]["agentName"].as_str().unwrap();
     let root = s.config.scheduler.run_directory.join(started["id"].as_str().unwrap());
     let first = fs::read(root.join("run.json")).unwrap();
     let history = fs::read(root.join("history.jsonl")).unwrap();
     let calls = s.herdr.calls();
-    for (behavior, code) in [
-        (json!({"fail_agent_get":true}), "dispatch-chat-unverified"),
-        (json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"other-cwd"},"native_cwd":s.data.path()}), "dispatch-chat-mismatch"),
-        (json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"manager-reconcile-guard"},"native_cwd":s.data.path().join("node-zone")}), "dispatch-chat-mismatch"),
-        (json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"known-B"},"native_cwd":s.data.path().join("node-zone")}), "dispatch-chat-mismatch"),
-    ] {
-        s.herdr.set_behavior(behavior);
-        let rejected = action(&s, "reconcile_dispatch", json!({"sessionId":"manager-reconcile-guard","nodeId":"A","finding":"created","reason":"Inspect the original Chat"}), 409).await;
-        assert_eq!(rejected["code"], code);
+    let route = "/api/workflow/manager/reconcile_dispatch";
+    let inspect = || json!({"nodeId":"A","finding":"created","reason":"Inspect the original Chat"});
+    for control in [json!({"fail_agent_get":true}), json!({"native_cwd":s.data.path(),"foreground_cwd":s.data.path()})] {
+        s.herdr.set_behavior(json!({"native_targets":{(target_a):control}}));
+        let rejected = s.agent_body("manager-reconcile-guard", route, inspect(), 409).await;
+        assert_eq!(rejected["code"], "dispatch-chat-unverified");
+        assert_eq!(fs::read(root.join("run.json")).unwrap(), first);
     }
-    let rejected = action(&s, "reconcile_dispatch", json!({"sessionId":"manager-reconcile-guard","nodeId":"B","finding":"not_created","reason":"Must not erase known Chat"}), 409).await;
+    s.herdr.set_behavior(json!({}));
+    for other in ["manager-reconcile-guard", "known-B"] {
+        let mut wrong: Value = serde_json::from_slice(&first).unwrap();
+        wrong["nodes"]["A"]["failure"]["effects"]["chatId"] = json!(s.chat(other).chat_id);
+        fs::write(root.join("run.json"), wrong.to_string()).unwrap();
+        let wrong_bytes = fs::read(root.join("run.json")).unwrap();
+        let rejected = s.agent_body("manager-reconcile-guard", route, inspect(), 409).await;
+        assert_eq!(rejected["code"], "dispatch-chat-mismatch");
+        assert_eq!(fs::read(root.join("run.json")).unwrap(), wrong_bytes);
+    }
+    fs::write(root.join("run.json"), &first).unwrap();
+    let rejected = s.agent_body("manager-reconcile-guard", "/api/workflow/manager/reconcile_dispatch", json!({"nodeId":"B","finding":"not_created","reason":"Must not erase known Chat"}), 409).await;
     assert_eq!(rejected["code"], "dispatch-chat-already-known");
     // An already-associated submit failure can be reconciled only to that
     // exact session, not another native identity now returned by the host.
-    s.herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"replacement-B"},"native_cwd":s.data.path().join("node-zone")}));
-    let rejected = action(&s, "reconcile_dispatch", json!({"sessionId":"manager-reconcile-guard","nodeId":"B","finding":"created","reason":"Must retain original session"}), 409).await;
-    assert_eq!(rejected["code"], "dispatch-chat-mismatch");
+    s.herdr.set_behavior(json!({"native_targets":{(target_b):{"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"replacement-B"}}}}));
+    let rejected = s.agent_body("manager-reconcile-guard", route, json!({"nodeId":"B","finding":"created","reason":"Must retain original session"}), 409).await;
+    assert_eq!(rejected["code"], "dispatch-chat-unverified");
     tokio::time::sleep(Duration::from_millis(150)).await;
     assert_eq!(fs::read(root.join("run.json")).unwrap(), first);
     assert_eq!(fs::read(root.join("history.jsonl")).unwrap(), history);
@@ -294,6 +307,9 @@ async fn failure_actions_reject_wrong_role_unknown_fields_and_invalid_transition
     let first = fs::read(root.join("run.json")).unwrap();
     let history = fs::read(root.join("history.jsonl")).unwrap();
     let calls = s.herdr.calls();
+    let addr = s.server.addr();
+    let unrelated = ChatCredentials::register(addr, "unassociated", json!({"cwd":s.data.path(),"agentType":"omp"})).await;
+    let node = s.chat("node-repair-admission");
     for (name, extra, code) in [
         ("fail", json!({"reason":"Not started"}), "node-not-failable"),
         ("recover", json!({"confirmed":true,"reason":"Not failed"}), "node-not-recoverable"),
@@ -301,18 +317,18 @@ async fn failure_actions_reject_wrong_role_unknown_fields_and_invalid_transition
     ] {
         let mut body = extra;
         body["nodeId"] = json!("B");
-        for session in ["node-repair-admission", "unassociated"] {
-            body["sessionId"] = json!(session);
-            let rejected = action(&s, name, body.clone(), 403).await;
-            assert_eq!(rejected["code"], "manager-unassociated");
+        let path = format!("/api/workflow/manager/{name}");
+        for caller in [&node, &unrelated] {
+            let rejected = agent_post(addr, caller, &path, body.clone()).await;
+            assert_eq!(rejected.status, 403, "{}", rejected.body);
+            assert_eq!(serde_json::from_str::<Value>(&rejected.body).unwrap()["code"], "manager-unassociated");
         }
-        body["sessionId"] = json!("manager-repair-admission");
-        assert_eq!(action(&s, name, body.clone(), 409).await["code"], code);
+        assert_eq!(s.agent_body("manager-repair-admission", &path, body.clone(), 409).await["code"], code);
         body["runId"] = started["id"].clone();
-        assert_eq!(action(&s, name, body, 400).await["code"], "invalid-request");
+        assert_eq!(s.agent_body("manager-repair-admission", &path, body, 400).await["code"], "invalid-request");
     }
-    assert_eq!(action(&s, "fail", json!({"sessionId":"manager-repair-admission","nodeId":"A","reason":"  "}), 409).await["code"], "failure-reason-required");
-    assert_eq!(action(&s, "reconcile_dispatch", json!({"sessionId":"manager-repair-admission","nodeId":"A","finding":"running","reason":"Arbitrary status forbidden"}), 400).await["code"], "invalid-request");
+    assert_eq!(s.agent_body("manager-repair-admission", "/api/workflow/manager/fail", json!({"nodeId":"A","reason":"  "}), 409).await["code"], "failure-reason-required");
+    assert_eq!(s.agent_body("manager-repair-admission", "/api/workflow/manager/reconcile_dispatch", json!({"nodeId":"A","finding":"running","reason":"Arbitrary status forbidden"}), 400).await["code"], "invalid-request");
     assert_eq!(fs::read(root.join("run.json")).unwrap(), first);
     assert_eq!(fs::read(root.join("history.jsonl")).unwrap(), history);
     assert_eq!(s.herdr.calls(), calls);
@@ -338,31 +354,25 @@ async fn failure_actions_do_not_publish_uncommitted_state_or_success_history() {
         ("reconcile_dispatch", "B", json!({"finding":"not_created","reason":"User confirmed no Chat was created"}), "reconcile-dispatch-failed"),
     ] {
         let mut body = extra;
-        body["sessionId"] = json!("manager-repair-write");
         body["nodeId"] = json!(node);
+        let route = format!("/api/workflow/manager/{name}");
         let first = fs::read(&path).unwrap();
         let history = fs::read(root.join("history.jsonl")).unwrap();
         let original = fs::metadata(&path).unwrap().permissions();
         let mut readonly = original.clone();
         readonly.set_readonly(true);
         fs::set_permissions(&path, readonly).unwrap();
-        let response = post_json_over_tcp(s.server.addr(), &format!("/api/workflow/manager/{name}"), &body.to_string()).await;
+        let response = s.agent("manager-repair-write", &route, body.clone()).await;
         fs::set_permissions(&path, original).unwrap();
         assert_eq!(response.status, 500, "{}", response.body);
         assert_eq!(serde_json::from_str::<Value>(&response.body).unwrap()["code"], code);
         assert_eq!(fs::read(&path).unwrap(), first);
         assert_eq!(fs::read(root.join("history.jsonl")).unwrap(), history);
-        let query = action(&s, "status", json!({"sessionId":"manager-repair-write"}), 200).await;
+        let query = s.agent_body("manager-repair-write", "/api/workflow/manager/status", json!({}), 200).await;
         assert_eq!(query["snapshot"], serde_json::from_slice::<Value>(&first).unwrap());
-        assert_eq!(action(&s, name, body, 200).await["changed"], true);
+        assert_eq!(s.agent_body("manager-repair-write", &route, body, 200).await["changed"], true);
     }
     assert_eq!(s.herdr.calls(), calls);
-}
-
-async fn action(s: &Scenario, name: &str, body: Value, expected_status: u16) -> Value {
-    let response = post_json_over_tcp(s.server.addr(), &format!("/api/workflow/manager/{name}"), &body.to_string()).await;
-    assert_eq!(response.status, expected_status, "{}", response.body);
-    serde_json::from_str(&response.body).unwrap()
 }
 
 // P20.04/P38.02/P68.06. Contract source: execution failure retains the original
@@ -378,7 +388,7 @@ async fn execution_fail_preserves_original_chat_first_reason_and_history_without
     let original = dispatched["snapshot"]["nodes"]["A"]["execution"].clone();
     let root = s.config.scheduler.run_directory.join(started["id"].as_str().unwrap());
     let calls = s.herdr.calls();
-    let failed = action(&s, "fail", json!({"sessionId":"manager-failure","nodeId":"A","reason":"Build rejected: missing source artifact"}), 200).await;
+    let failed = s.agent_body("manager-failure", "/api/workflow/manager/fail", json!({"nodeId":"A","reason":"Build rejected: missing source artifact"}), 200).await;
     assert_eq!(failed["changed"], true);
     assert_eq!(failed["snapshot"]["status"], "running");
     assert_eq!(failed["snapshot"]["nodes"]["A"]["status"], "failed");
@@ -393,10 +403,10 @@ async fn execution_fail_preserves_original_chat_first_reason_and_history_without
     assert_eq!(events[2]["reason"], "Build rejected: missing source artifact");
     assert_eq!(events[2]["execution"], original);
     assert_eq!(events[2]["actor"], started["run"]["manager"]);
-    let repeated = action(&s, "fail", json!({"sessionId":"manager-failure","nodeId":"A","reason":"MUST NOT OVERWRITE"}), 200).await;
+    let repeated = s.agent_body("manager-failure", "/api/workflow/manager/fail", json!({"nodeId":"A","reason":"MUST NOT OVERWRITE"}), 200).await;
     assert_eq!(repeated["changed"], false);
     assert_eq!(repeated["snapshot"], failed["snapshot"]);
-    let query = action(&s, "status", json!({"sessionId":"manager-failure"}), 200).await;
+    let query = s.agent_body("manager-failure", "/api/workflow/manager/status", json!({}), 200).await;
     assert_eq!(query["snapshot"], serde_json::from_slice::<Value>(&first).unwrap());
     tokio::time::sleep(Duration::from_millis(150)).await;
     assert_eq!(s.herdr.calls(), calls);

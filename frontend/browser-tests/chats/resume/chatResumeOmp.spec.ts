@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
-import { startServer, type E2EServer } from '../../support/support'
+import { fixtureChatConnection, retireChat, startServer, type E2EServer } from '../../support/support'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
@@ -24,6 +24,8 @@ test('OMP history Resume confirms identity and focus without input, and exposes 
   expect(task.status).toBe(200)
   const register = await fetch(`${server.baseURL}/api/sessions/events`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sessionId: 'omp-browser-9ed4-exact', kind: 'register', data: { cwd, agentType: 'omp', sessionName: 'Historical OMP', sessionFile: native } }) })
   expect(register.status).toBe(200)
+  const connection = await register.json()
+  await retireChat(server, connection)
   server.setHerdrBehavior({ native_session: { agent: 'omp', source: 'herdr:omp', kind: 'path', value: native } })
   await page.goto(server.baseURL)
   await page.getByRole('button', { name: '查看历史会话' }).click()
@@ -40,9 +42,11 @@ test('OMP history Resume confirms identity and focus without input, and exposes 
   expect(server.herdrTabs()[0].cwd).toBe(cwd)
   const args = calls.find((c) => c.kind === 'agent_start')!.args as string[]
   expect(args.slice(-2)).toEqual(['--resume', native])
+  expect(args).toContain(path.join(path.dirname(server.configPath), 'extensions', 'omp-connect-bot.ts'))
   for (const forbidden of ['--restore', '--model', '--thinking', 'BOT INITIAL MUST NEVER BE SUBMITTED']) expect(args).not.toContain(forbidden)
   await page.screenshot({ path: test.info().outputPath('omp-resume-confirmed.png'), fullPage: true })
 
+  await retireChat(server, fixtureChatConnection(server, { chatId: connection.chatId }))
   server.setHerdrBehavior({ native_session: { agent: 'omp', source: 'herdr:omp', kind: 'id', value: 'different-omp-chat' } })
   const failed = page.waitForResponse((r) => r.url().endsWith('/api/chats/resume') && r.request().method() === 'POST')
   await row.getByRole('button', { name: 'Resume', exact: true }).click()
@@ -52,11 +56,7 @@ test('OMP history Resume confirms identity and focus without input, and exposes 
   expect(server.herdrTabs()).toHaveLength(2)
   expect(server.herdrCalls().filter((c) => c.kind === 'agent_focus')).toHaveLength(1)
 
-  server.setHerdrBehavior({ fail_agent_list: true })
-  await row.getByRole('button', { name: 'Resume', exact: true }).click()
-  await expect(row.getByRole('alert')).toContainText('Herdr 查找')
-  await expect(row.getByRole('alert')).toContainText('没有创建 Tab')
-  expect(server.herdrTabs()).toHaveLength(2)
+  expect(server.herdrCalls().filter((c) => c.kind === 'agent_list')).toHaveLength(0)
   expect(server.herdrCalls().some((c) => c.kind === 'agent_prompt')).toBe(false)
   await page.screenshot({ path: test.info().outputPath('omp-resume-failed.png'), fullPage: true })
 })

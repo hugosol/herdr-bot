@@ -1,0 +1,240 @@
+import fs from 'node:fs'
+import path from 'node:path'
+import { expect, test } from '@playwright/test'
+import { startServer } from '../support/support'
+
+test('browses configured Trigger definitions without changing files or executing a rule', async ({ page }, testInfo) => {
+  const server = await startServer({ separateCwd: true, herdr: {} })
+  try {
+    const configMetadata = path.join(path.dirname(server.configPath), 'meta-data')
+    const triggerFile = path.join(configMetadata, 'triggers.json')
+    const botFile = path.join(server.cwd, 'meta-data', 'bots', 'review.json')
+    const mapFile = path.join(server.cwd, 'meta-data', 'workflow-maps', 'review.json')
+    const input = '  collect outcomes\r\n\tkeep the original notes  '
+    const triggerBytes = JSON.stringify([
+      {
+        id: 'review-reminder', enabled: false, condition: { type: 'cron', expression: '15 9 * * 1', time_zone: 'Asia/Shanghai' },
+        action: { type: 'call_bot', bot_id: 'review', zone_id: 'review-zone', input, file_inputs: [{ id: 'notes', zone_id: 'source-zone', path: 'docs/notes.md' }] },
+        fallbacks: [
+          { on: { domain: 'map', error: 'AgentStartRejected' }, action: { type: 'send_message', target: { type: 'chat', chat_id: 'chat-archive' }, input: 'first fallback' } },
+          { on: { domain: 'chat', error: 'ChiefAbsent' }, action: { type: 'send_message', target: { type: 'current_chief' }, input: 'second fallback' } },
+        ],
+      },
+      { id: 'invalid-reminder', enabled: false, condition: { type: 'once', at: false }, action: { type: 'send_message', target: { type: 'current_chief' }, input: 'diagnose only' }, fallbacks: [] },
+    ], null, 2) + '\n'
+    const botBytes = JSON.stringify({ id: 'review', name: 'Review Bot', when: '', description: '', input_rule: '', output_rule: '', map_file: 'review.json' })
+    const mapBytes = JSON.stringify({ title: 'Review process', description: '', nodes: {} })
+    for (const [file, content] of [[triggerFile, triggerBytes], [botFile, botBytes], [mapFile, mapBytes]]) {
+      fs.mkdirSync(path.dirname(file), { recursive: true })
+      fs.writeFileSync(file, content)
+    }
+    await server.restart()
+    const writes: string[] = []
+    page.on('request', request => {
+      if (new URL(request.url()).pathname.startsWith('/api/') && request.method() !== 'GET') writes.push(`${request.method()} ${request.url()}`)
+    })
+
+    await page.goto(`${server.baseURL}?layout=expanded`)
+    const scheduler = page.getByRole('tab', { name: 'scheduler', exact: true })
+    await scheduler.click()
+    await page.keyboard.press('ArrowRight')
+    await expect(page.getByRole('tab', { name: 'trigger', exact: true })).toBeFocused()
+    const panel = page.getByRole('tabpanel', { name: 'trigger', exact: true })
+    await expect(panel.getByRole('button', { name: '重新加载规则' })).toBeVisible()
+    const row = panel.getByRole('button', { name: 'review-reminder', exact: true })
+    await expect(row).toContainText('Bot：Review Bot')
+    await expect(row).toContainText('Map：Review process')
+    await expect(row).toContainText('已停用')
+    const botBadge = row.getByText('调用 Bot', { exact: true })
+    const messageBadge = panel.getByRole('button', { name: 'invalid-reminder', exact: true }).getByText('发送消息', { exact: true })
+    await expect(botBadge).toBeVisible()
+    await expect(messageBadge).toBeVisible()
+    await expect(panel.getByRole('button', { name: 'invalid-reminder', exact: true })).toContainText('无效')
+    await page.screenshot({ path: testInfo.outputPath('trigger-desktop-list.png'), fullPage: true, animations: 'disabled' })
+
+    await row.click()
+    const detail = panel.getByRole('region', { name: 'review-reminder', exact: true })
+    await expect(detail.getByRole('heading', { name: 'review-reminder' })).toBeFocused()
+    await expect(detail.getByRole('region', { name: '触发条件' })).toContainText('Asia/Shanghai')
+    const initialInput = detail.getByLabel('本次要求')
+    await expect(initialInput).toBeVisible()
+    expect(await initialInput.textContent()).toBe(input)
+    await expect(detail.getByText('文件输入', { exact: true })).toHaveCount(0)
+    await expect(detail.getByText('无文件输入。', { exact: true })).toHaveCount(0)
+    const choices = detail.getByRole('list', { name: '有序降级' }).getByRole('listitem')
+    await expect(choices.nth(0)).toContainText('Chat：chat-archive')
+    await expect(choices.nth(0)).toContainText('first fallback')
+    await expect(choices.nth(1)).toContainText('当前 chief')
+    await expect(choices.nth(1)).toContainText('second fallback')
+    await page.screenshot({ path: testInfo.outputPath('trigger-desktop-detail.png'), fullPage: true, animations: 'disabled' })
+    await detail.getByRole('button', { name: /返回 Trigger 列表/ }).click()
+    await expect(row).toBeFocused()
+
+    await page.setViewportSize({ width: 320, height: 720 })
+    await page.getByRole('button', { name: '收起导航' }).click()
+    await expect(page.getByRole('tab', { name: 'trigger', exact: true })).toBeInViewport()
+    await expect(row).toBeVisible()
+    await page.screenshot({ path: testInfo.outputPath('trigger-mobile-list.png'), fullPage: true, animations: 'disabled' })
+    await panel.getByRole('button', { name: 'invalid-reminder', exact: true }).click()
+    const invalid = panel.getByRole('region', { name: 'invalid-reminder', exact: true })
+    await expect(invalid.getByRole('alert')).toBeVisible()
+    await expect(invalid.getByLabel('原始定义')).toContainText('"at": false')
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
+    await page.screenshot({ path: testInfo.outputPath('trigger-mobile-invalid-detail.png'), fullPage: true, animations: 'disabled' })
+
+    expect(writes).toEqual([])
+    for (const [file, content] of [[triggerFile, triggerBytes], [botFile, botBytes], [mapFile, mapBytes]]) {
+      expect(fs.readFileSync(file, 'utf8')).toBe(content)
+    }
+    expect(server.herdrCalls()).toEqual([])
+  } finally {
+    await server.cleanup()
+  }
+})
+
+test('edits and reloads Trigger rules without dispatching them', async ({ page, request }, testInfo) => {
+  const server = await startServer({ separateCwd: true, herdr: {} })
+  try {
+    const root = path.dirname(server.configPath)
+    const triggerFile = path.join(root, 'meta-data', 'triggers.json')
+    const zonePath = path.join(root, 'work')
+    fs.mkdirSync(zonePath, { recursive: true })
+    const zoneResponse = await request.post(`${server.baseURL}/api/zones`, { data: { id: 'work', path: zonePath } })
+    expect(zoneResponse.status()).toBe(200)
+
+    const botDirectory = path.join(server.cwd, 'meta-data', 'bots')
+    const mapDirectory = path.join(server.cwd, 'meta-data', 'workflow-maps')
+    fs.mkdirSync(botDirectory, { recursive: true })
+    fs.mkdirSync(mapDirectory, { recursive: true })
+    const botFields = { when: '', description: '', input_rule: '', output_rule: '' }
+    for (const [id, name, prompt] of [['first', 'First Task', 'first default'], ['second', 'Second Task', 'second default']]) {
+      const response = await request.post(`${server.baseURL}/api/tasks`, { data: {
+        name, taskType: 'normal', agent: 'omp', model: 'default', thinking: 'default', skill: null, prompt,
+        defaultZone: 'work', chatName: '{task.name} {chat.no}',
+      } })
+      expect(response.status()).toBe(200)
+      const tasks: { name: string; id: string }[] = (await response.json()).tasks
+      fs.writeFileSync(path.join(botDirectory, `${id}.json`), JSON.stringify({ ...botFields, id, name, task_id: tasks.find(task => task.name === name)!.id }))
+    }
+    fs.writeFileSync(path.join(botDirectory, 'diagram.json'), JSON.stringify({ ...botFields, id: 'diagram', name: 'Diagram Bot', map_file: 'diagram.json' }))
+    fs.writeFileSync(path.join(botDirectory, 'unbound.json'), JSON.stringify({ ...botFields, id: 'unbound', name: 'No target' }))
+    fs.writeFileSync(path.join(mapDirectory, 'diagram.json'), JSON.stringify({ title: 'Diagram', description: '', nodes: {} }))
+    fs.mkdirSync(path.dirname(triggerFile), { recursive: true })
+    const rules = [
+      { id: 'edit-me', enabled: false, condition: { type: 'startup' }, action: { type: 'call_bot', bot_id: 'first', zone_id: 'work', input: 'original input', file_inputs: [] }, fallbacks: [] },
+      { id: 'read-message', enabled: false, condition: { type: 'startup' }, action: { type: 'send_message', target: { type: 'current_chief' }, input: 'message is read only' }, fallbacks: [] },
+    ]
+    const original = JSON.stringify(rules)
+    fs.writeFileSync(triggerFile, original)
+    await server.restart()
+
+    await page.goto(`${server.baseURL}?layout=expanded`)
+    await page.getByRole('tab', { name: 'trigger', exact: true }).click()
+    const panel = page.getByRole('tabpanel', { name: 'trigger', exact: true })
+    await panel.getByRole('button', { name: 'edit-me', exact: true }).click()
+    const detail = panel.getByRole('region', { name: 'edit-me', exact: true })
+    const edit = detail.getByRole('button', { name: '编辑规则' })
+    const launch = detail.getByRole('button', { name: '编辑发起配置' })
+    const reload = panel.getByRole('button', { name: '重新加载规则' })
+    const dialog = page.getByRole('dialog', { name: '发起配置' })
+    await edit.click()
+    await expect(reload).toBeDisabled()
+    await launch.click()
+    await expect(dialog.getByLabel('发起类型')).toBeFocused()
+    await expect(dialog.getByLabel('Task prompt')).toHaveValue('first default')
+    await dialog.getByLabel('Task prompt').fill('discard this')
+    await page.keyboard.press('Escape')
+    await expect(dialog).toBeHidden()
+    await expect(launch).toBeFocused()
+    expect(fs.readFileSync(triggerFile, 'utf8')).toBe(original)
+
+    await launch.click()
+    await expect(dialog.getByRole('option', { name: 'No target' })).toHaveCount(0)
+    await dialog.getByLabel('发起类型').selectOption('map')
+    await dialog.getByLabel('Bot', { exact: true }).selectOption('diagram')
+    await expect(dialog.getByLabel('本次要求')).toHaveValue('')
+    await expect(dialog.getByLabel('Task prompt')).toHaveCount(0)
+    await dialog.getByLabel('发起类型').selectOption('task')
+    await dialog.getByLabel('Bot', { exact: true }).selectOption('first')
+    await expect(dialog.getByLabel('zone', { exact: true })).toHaveValue('work')
+    await dialog.getByLabel('Task prompt').fill('frozen instruction')
+    await dialog.getByLabel('初始 input（可为空）').fill('frozen input')
+    await dialog.getByLabel('本次 Chat 名称（可编辑规则）').fill('Scheduled {chat.no}')
+    await dialog.getByLabel('Herdr Workspace').selectOption('default')
+    await dialog.getByLabel('Bot', { exact: true }).selectOption('second')
+    await expect(dialog.getByLabel('Task prompt')).toHaveValue('frozen instruction')
+    await expect(dialog.getByLabel('初始 input（可为空）')).toHaveValue('frozen input')
+    await expect(dialog.getByLabel('本次 Chat 名称（可编辑规则）')).toHaveValue('Scheduled {chat.no}')
+    await dialog.getByLabel('zone', { exact: true }).selectOption('')
+    await dialog.getByRole('button', { name: '确认发起配置' }).click()
+    await expect(dialog.getByRole('alert')).toBeVisible()
+    await expect(dialog.getByLabel('Task prompt')).toHaveValue('frozen instruction')
+    await dialog.getByLabel('zone', { exact: true }).selectOption('work')
+    await dialog.screenshot({ path: testInfo.outputPath('trigger-launch-dialog.png'), animations: 'disabled' })
+    await dialog.getByRole('button', { name: '确认发起配置' }).click()
+    await expect(dialog).toBeHidden()
+    await expect(detail.getByLabel('Task prompt')).toHaveText('frozen instruction')
+    expect(fs.readFileSync(triggerFile, 'utf8')).toBe(original)
+
+    await detail.getByLabel('启用规则').check()
+    await detail.getByLabel('条件类型').selectOption('once')
+    await detail.getByLabel('时间（RFC3339）').fill('invalid time')
+    await detail.getByRole('button', { name: '保存规则' }).click()
+    await expect(panel.getByRole('alert')).toBeVisible()
+    await expect(detail.getByLabel('时间（RFC3339）')).toHaveValue('invalid time')
+    expect(fs.readFileSync(triggerFile, 'utf8')).toBe(original)
+    await detail.getByLabel('时间（RFC3339）').fill('2099-12-01T09:00:00Z')
+    await detail.getByRole('button', { name: '保存规则' }).click()
+    await expect(panel.getByText('规则已保存并生效。')).toBeVisible()
+    const primary = detail.getByRole('region', { name: '主动作' })
+    await expect(primary).toContainText('调用 Bot')
+    await expect(primary).toContainText('Second Task')
+    await expect(primary.getByLabel('Task prompt')).toHaveText('frozen instruction')
+    await expect(primary.getByLabel('初始输入')).toHaveText('frozen input')
+    await detail.screenshot({ path: testInfo.outputPath('trigger-readonly-snapshot.png'), animations: 'disabled' })
+    const saved = JSON.parse(fs.readFileSync(triggerFile, 'utf8'))
+    expect(saved[0]).toMatchObject({ enabled: true, condition: { type: 'once', at: '2099-12-01T09:00:00Z' }, action: {
+      bot_id: 'second', input: 'frozen input', task_launch: { agent: 'omp', suite: null, model: 'default', thinking: 'default', skill: null,
+        prompt: 'frozen instruction', chatNameRule: 'Scheduled {chat.no}', workspaceTarget: 'default' },
+    } })
+
+    await detail.getByRole('button', { name: /返回 Trigger 列表/ }).click()
+    await panel.getByRole('button', { name: 'read-message', exact: true }).click()
+    const message = panel.getByRole('region', { name: 'read-message', exact: true })
+    await message.getByRole('button', { name: '编辑规则' }).click()
+    await expect(message.getByText('发送消息', { exact: true })).toBeVisible()
+    await expect(message.getByLabel('消息正文')).toHaveValue('message is read only')
+    await message.getByLabel('消息正文').fill('discard this message')
+    await expect(message.getByRole('button', { name: '编辑发起配置' })).toHaveCount(0)
+    await message.getByLabel('启用规则').check()
+    await message.getByRole('button', { name: '取消编辑' }).click()
+    await expect(message.getByText('已停用')).toBeVisible()
+    expect(JSON.parse(fs.readFileSync(triggerFile, 'utf8'))[1]).toEqual(rules[1])
+
+    const externalRules = [saved[0], { ...rules[1], action: { ...rules[1].action, input: 'reloaded text' } }]
+    fs.writeFileSync(triggerFile, 'invalid JSON')
+    await reload.click()
+    await expect(panel.getByRole('alert')).toBeVisible()
+    await expect(message.getByLabel('消息正文')).toHaveText('message is read only')
+    fs.writeFileSync(triggerFile, JSON.stringify(externalRules))
+    await reload.click()
+    await expect(panel.getByText('规则已重新加载。')).toBeVisible()
+    await expect(message.getByLabel('消息正文')).toHaveText('reloaded text')
+    const body = '  修改正文\n\n保留空行与空格  '
+    for (const width of [1440, 768, 390]) {
+      await page.setViewportSize({ width, height: 900 })
+      await message.getByRole('button', { name: '编辑规则' }).click()
+      await message.getByRole('textbox', { name: '消息正文' }).fill(body)
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width)
+      await page.screenshot({ path: testInfo.outputPath('trigger-message-edit-' + width + '.png'), fullPage: true, animations: 'disabled' })
+      await message.getByRole('button', { name: '保存规则' }).click()
+      await expect(panel.getByText('规则已保存并生效。')).toBeVisible()
+      expect(await message.getByLabel('消息正文').textContent()).toBe(body)
+      const persisted = JSON.parse(fs.readFileSync(triggerFile, 'utf8'))
+      expect(persisted[1]).toEqual({ ...rules[1], action: { ...rules[1].action, input: body } })
+    }
+    expect(server.herdrCalls()).toEqual([])
+  } finally {
+    await server.cleanup()
+  }
+})

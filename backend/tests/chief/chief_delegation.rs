@@ -2,7 +2,7 @@
 //! adapter with a controlled external executable. No model or native-host claims.
 #[path = "../common/mod.rs"]
 mod common;
-use common::{HerdrFixture, HttpResponse, TempDir, get_over_tcp, post_json_over_tcp};
+use common::{ChatCredentials, HerdrFixture, HttpResponse, TempDir, get_over_tcp, post_json_over_tcp};
 #[path = "chief_delegation/process.rs"]
 mod process;
 #[path = "chief_delegation/map.rs"]
@@ -29,6 +29,10 @@ async fn post(server: &TestServer, path: &str, input: Value) -> Value {
         200,
     )
 }
+async fn agent_post(addr: std::net::SocketAddr, credentials: &ChatCredentials, path: &str, mut input: Value) -> HttpResponse {
+    input["chatId"] = json!(credentials.chat_id);
+    credentials.request(addr, "POST", path, Some(&input.to_string())).await
+}
 async fn terminal(server: &TestServer, id: &str) -> Value {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
     loop {
@@ -52,6 +56,7 @@ struct Fixture {
     worker: Value,
     herdr: HerdrFixture,
     root: TempDir,
+    app_registrations: std::sync::Mutex<std::collections::HashMap<String, ChatCredentials>>,
 }
 impl Fixture {
     async fn new() -> Self {
@@ -111,7 +116,7 @@ impl Fixture {
             ("entry", "chief", "Chief preset"),
             ("worker", "normal", "Worker preset"),
         ] {
-            let chat_name = if app && role == "chief" { "Same chief title" } else { "work {chat.id}" };
+            let chat_name = if app && role == "chief" { "Same chief title" } else { "work {chat.no}" };
             let result=post(&server,"/api/tasks",json!({"name":name,"taskType":role,"chatName":chat_name,"agent":agent,"model":"default","prompt":prompt})).await;
             tasks.push(
                 result["tasks"]
@@ -130,6 +135,7 @@ impl Fixture {
             config,
             server,
             worker: tasks[1].clone(),
+            app_registrations: Default::default(),
         };
         fixture.start_chief("chief-a", &tasks[0]).await;
         if !app {
@@ -148,7 +154,7 @@ impl Fixture {
         }
         let preview = post(&self.server, "/api/chats/preview", json!({"zone":"work-zone","taskId":task["id"]})).await;
         let started = body(post_json_over_tcp(self.server.addr(), "/api/chats",
-            &json!({"zone":"work-zone","taskId":task["id"],"chatId":preview["chatId"]}).to_string()).await, 202);
+            &json!({"zone":"work-zone","taskId":task["id"],"chatNo":preview["chatNo"]}).to_string()).await, 202);
         let id = started["id"].as_str().unwrap();
         if self.is_app() {
             let tab = self.app_tab(id).await;
@@ -157,9 +163,7 @@ impl Fixture {
         }
         let finished = terminal(&self.server, id).await;
         assert_eq!(finished["stage"], "succeeded", "{finished}");
-        post(&self.server, "/api/sessions/events", json!({"sessionId":session_id,"kind":"register","data":{
-            "cwd":self.root.path().join("work"),"agentType":task["agent"]
-        }})).await;
+        assert_eq!(finished["chatId"], self.chat(session_id).chat_id);
         finished
     }
 
@@ -179,9 +183,26 @@ impl Fixture {
 
     async fn app_event(&self, tab: &Value, session_id: &str, kind: &str) {
         let argv = &tab["options"]["argv"];
-        post(&self.server, "/api/sessions/events", json!({"sessionId":session_id,"kind":kind,"data":{
-            "launchId":argv[6],"targetId":argv[7],"agentType":argv[8],"cwd":tab["options"]["folder"],"pid":43127
-        }})).await;
+        let native_file = self.root.path().join(format!("{session_id}.jsonl"));
+        let file = native_file.is_file().then_some(native_file);
+        let addr = self.server.addr();
+        let report = json!({"sessionId":session_id,"kind":kind,"data":{
+            "launchId":argv[6],"targetId":argv[7],"agentType":argv[8],"cwd":tab["options"]["folder"],"pid":43127,"sessionFile":file
+        }});
+        let response = post_json_over_tcp(addr, "/api/sessions/events", &report.to_string()).await;
+        if kind == "launch_ended" {
+            assert_eq!(body(response, 409)["code"], "launch-mismatch");
+            return;
+        }
+        body(response, 200);
+        if kind == "launch_ready" {
+            let registered = ChatCredentials::register(addr, session_id, json!({
+                "launch":{"launchId":argv[6],"targetId":argv[7]},"agentType":argv[8],
+                "cwd":tab["options"]["folder"],"pid":43127,"sessionFile":file,"originalWorkspaceId":tab["space"]
+            })).await;
+            self.app_registrations.lock().unwrap().insert(session_id.to_owned(), registered.clone());
+            assert_eq!(registered.event(addr, "heartbeat", None).await.status, 200);
+        }
     }
     fn identity(&self, id: &str) {
         let file = self.root.path().join(format!("{id}.jsonl"));
@@ -190,17 +211,82 @@ impl Fixture {
             json!({"native_session":{"source":format!("herdr:{}", self.worker["agent"].as_str().unwrap()),"agent":self.worker["agent"],"kind":"path","value":file}}),
         );
     }
+    fn chat(&self, native_id: &str) -> ChatCredentials {
+        if let Some(chat) = self.app_registrations.lock().unwrap().get(native_id) {
+            return chat.clone();
+        }
+        self.herdr.chat_registration(native_id)
+    }
+    async fn admit(&self, native_id: &str) -> ChatCredentials {
+        ChatCredentials::register(self.server.addr(), native_id, json!({"cwd":self.root.path().join("work"),"agentType":self.worker["agent"]})).await
+    }
+    async fn agent(&self, native_id: &str, path: &str, input: Value) -> HttpResponse {
+        agent_post(self.server.addr(), &self.chat(native_id), path, input).await
+    }
+    async fn agent_ok(&self, native_id: &str, path: &str, input: Value) -> Value {
+        body(self.agent(native_id, path, input).await, 200)
+    }
+    async fn restore(&self, native_id: &str, previous: &ChatCredentials) -> ChatCredentials {
+        let agent = self.worker["agent"].as_str().unwrap();
+        self.identity(native_id);
+        let result = post(&self.server, "/api/chats/resume", previous.selection(native_id, agent)).await;
+        assert_eq!(result["outcome"], "restored", "{result}");
+        let restored = self.chat(native_id);
+        assert_eq!(restored.chat_id, previous.chat_id);
+        assert!(restored.token != previous.token);
+        restored
+    }
     fn request(&self) -> Value {
-        json!({"sessionId":"chief-a","botId":"brief-bot","zoneId":"work-zone","input":"Summarize only the supplied brief; do not publish.","materials":[{"id":"brief","zoneId":"material-zone","path":"brief.txt"}]})
+        json!({"chatId":self.chat("chief-a").chat_id,"botId":"brief-bot","zoneId":"work-zone","input":"Summarize only the supplied brief; do not publish.","materials":[{"id":"brief","zoneId":"material-zone","path":"brief.txt"}]})
     }
     async fn preview(&self) -> Value {
-        post(
-            &self.server,
-            "/api/chief/delegations/preview",
-            self.request(),
-        )
-        .await
+        body(self.agent("chief-a", "/api/chief/delegations/preview", self.request()).await, 200)
     }
+    async fn hide_bot(&self, id: &str) {
+        let draft = post(&self.server, "/api/scheduler/bots/edit", json!({"id":id})).await;
+        let mut content = draft["content"].clone();
+        content["visible"] = json!(false);
+        let saved = post(&self.server, "/api/scheduler/bots/save", json!({"id":id,"content":content.to_string(),"revision":draft["revision"]})).await;
+        assert_eq!(saved["visible"], false);
+    }
+}
+
+#[tokio::test]
+async fn chief_discovery_and_delegation_respect_current_bot_visibility() {
+    let f = Fixture::new().await;
+    let addr = f.server.addr();
+    let chief = f.chat("chief-a");
+    let planner = f.admit("planner").await;
+    let chief_route = "/api/agent/scheduler/bots";
+    let full_route = "/api/scheduler/bots";
+    let before = f.herdr.calls().len();
+    let catalog = body(chief.request(addr, "GET", chief_route, None).await, 200);
+    assert_eq!(catalog["bots"][0]["id"], "brief-bot");
+    assert_eq!(catalog["bots"][0]["visible"], true);
+    assert_eq!(body(planner.request(addr, "GET", chief_route, None).await, 409)["code"], "chief-not-current");
+    let preview = f.preview().await;
+    assert_eq!(preview["facts"]["bot"]["visible"], true);
+
+    let spare = json!({"name":"Spare capability","when":"","description":"","input_rule":"","output_rule":"","task_id":f.worker["id"]});
+    post(&f.server, "/api/scheduler/bots/save", json!({"id":"spare-bot","content":spare.to_string(),"revision":null})).await;
+    f.hide_bot("brief-bot").await;
+    let catalog = body(chief.request(addr, "GET", chief_route, None).await, 200);
+    let bots = catalog["bots"].as_array().unwrap();
+    assert_eq!(bots.len(), 1);
+    assert_eq!(bots[0]["id"], "spare-bot");
+    let full = body(get_over_tcp(addr, full_route).await, 200);
+    let bots = full["bots"].as_array().unwrap();
+    assert_eq!(bots.len(), 2);
+    assert!(bots.iter().any(|bot| bot["id"] == "brief-bot" && bot["visible"] == false));
+    assert_eq!(body(planner.request(addr, "GET", full_route, None).await, 200), full);
+
+    let hidden = f.agent("chief-a", "/api/chief/delegations/preview", f.request()).await;
+    assert_eq!(body(hidden, 409)["code"], "delegation-bot-hidden");
+    let commit = f.agent("chief-a", "/api/chief/delegations", json!({"previewId":preview["previewId"]})).await;
+    assert_eq!(body(commit, 409)["code"], "delegation-preview-stale");
+    let id = preview["previewId"].as_str().unwrap();
+    body(get_over_tcp(addr, &format!("/api/chief/delegations/{id}")).await, 404);
+    assert_eq!(f.herdr.calls().len(), before, "a hidden Bot must not launch");
 }
 
 // The preview is the approved S2 public boundary for explicit business facts.
@@ -230,24 +316,20 @@ async fn preview_rejects_incomplete_or_invalid_business_targets_and_materials() 
             "escaped-material" => request["materials"][0]["path"] = json!("../work/secret.txt"),
             _ => request["materials"][0]["path"] = json!("missing.txt"),
         }
-        let response = post_json_over_tcp(
-            f.server.addr(),
-            "/api/chief/delegations/preview",
-            &request.to_string(),
-        )
+        let response = f.agent("chief-a", "/api/chief/delegations/preview", request)
         .await;
         assert!(response.status >= 400, "{change}: {}", response.body);
     }
     for output_rule in [Value::Null, json!([["id"]]), json!([{"id":"name","path":"ignored"}])] {
         let mut request = f.request();
         request["outputRule"] = output_rule;
-        let response = post_json_over_tcp(f.server.addr(), "/api/chief/delegations/preview", &request.to_string()).await;
+        let response = f.agent("chief-a", "/api/chief/delegations/preview", request).await;
         assert_eq!(body(response, 400)["code"], "invalid-request");
     }
     for output_rule in [json!([{"id":"  "}]), json!([{"id":"same"},{"id":"same"}])] {
         let mut request = f.request();
         request["outputRule"] = output_rule;
-        let response = post_json_over_tcp(f.server.addr(), "/api/chief/delegations/preview", &request.to_string()).await;
+        let response = f.agent("chief-a", "/api/chief/delegations/preview", request).await;
         assert_eq!(body(response, 409)["code"], "invalid-output-id");
     }
     for role in ["manager", "chief"] {
@@ -264,20 +346,12 @@ async fn preview_rejects_incomplete_or_invalid_business_targets_and_materials() 
             .await,
             200,
         );
-        let response = post_json_over_tcp(
-            f.server.addr(),
-            "/api/chief/delegations/preview",
-            &f.request().to_string(),
-        )
+        let response = f.agent("chief-a", "/api/chief/delegations/preview", f.request())
         .await;
         assert_eq!(body(response, 409)["code"], "delegation-task-role");
     }
     fs::write(f.root.path().join("bots/worker.json"),json!({"id":"brief-bot","name":"Map only","when":"Flow","description":"Flow","input_rule":"Flow","output_rule":"","map_file":"flow.json"}).to_string()).unwrap();
-    let response = post_json_over_tcp(
-        f.server.addr(),
-        "/api/chief/delegations/preview",
-        &f.request().to_string(),
-    )
+    let response = f.agent("chief-a", "/api/chief/delegations/preview", f.request())
     .await;
     assert!(
         response.status >= 400,
@@ -286,7 +360,7 @@ async fn preview_rejects_incomplete_or_invalid_business_targets_and_materials() 
     fs::create_dir(f.root.path().join("scripts")).unwrap();
     fs::write(f.root.path().join("scripts/direct.ts"), "throw new Error('must not be started by chief');").unwrap();
     fs::write(f.root.path().join("bots/worker.json"), json!({"id":"brief-bot","name":"Script only","when":"","description":"","input_rule":"","output_rule":"","script":"direct.ts"}).to_string()).unwrap();
-    let response = post_json_over_tcp(f.server.addr(), "/api/chief/delegations/preview", &f.request().to_string()).await;
+    let response = f.agent("chief-a", "/api/chief/delegations/preview", f.request()).await;
     assert!(response.status >= 400, "chief cannot delegate a script: {}", response.body);
     assert_eq!(serde_json::from_str::<Value>(&response.body).unwrap()["code"], "bot-target-required");
     assert_eq!(f.herdr.calls().len(), before);
@@ -307,11 +381,7 @@ async fn malformed_native_reference_preserves_failure_without_repeated_identity_
         .filter(|call| call["kind"] == "agent_get")
         .count();
     let accepted = body(
-        post_json_over_tcp(
-            f.server.addr(),
-            "/api/chief/delegations",
-            &json!({"sessionId":"chief-a","previewId":preview["previewId"]}).to_string(),
-        )
+        f.agent("chief-a", "/api/chief/delegations", json!({"previewId":preview["previewId"]}))
         .await,
         202,
     );
@@ -342,7 +412,7 @@ async fn malformed_native_reference_preserves_failure_without_repeated_identity_
             .filter(|call| call["kind"] == "agent_get")
             .count()
             - before,
-        1,
+            1,
         "no repeated command after concrete identity failure"
     );
 }
@@ -375,11 +445,7 @@ async fn startup_failures_keep_real_association_and_uncertain_submission_feedbac
             .then(|| common::HistoryWriteBlock::new(&f.config.sessions.history_file));
         let before = common::read_json_lines(&f.herdr.path().join("submitted.jsonl")).len();
         let accepted = body(
-            post_json_over_tcp(
-                f.server.addr(),
-                "/api/chief/delegations",
-                &json!({"sessionId":"chief-a","previewId":preview["previewId"]}).to_string(),
-            )
+            f.agent("chief-a", "/api/chief/delegations", json!({"previewId":preview["previewId"]}))
             .await,
             202,
         );
@@ -413,10 +479,10 @@ async fn startup_failures_keep_real_association_and_uncertain_submission_feedbac
             assert_eq!(submits, 0, "{fault}: no business input accepted");
         }
         if matches!(fault, "fail_prompt" | "invalid_prompt_response") {
-            assert_eq!(record["sessionId"], "worker-a");
+            assert_eq!(record["chatId"], f.chat("worker-a").chat_id);
         } else {
             assert!(
-                record.get("sessionId").is_none(),
+                record.get("chatId").is_none(),
                 "{fault}: no invented sender identity"
             );
         }
@@ -431,12 +497,11 @@ async fn sender_is_durable_before_external_input_is_accepted() {
     for (app, agent) in [(true, "omp"), (true, "pi"), (false, "omp"), (false, "pi")] {
         let f = Fixture::with_host(app, agent).await;
         let current = body(get_over_tcp(f.server.addr(), "/api/chief").await, 200);
-        assert_eq!(current["current"]["sessionId"], "chief-a");
+        assert_eq!(current["current"]["chatId"], f.chat("chief-a").chat_id);
         assert_eq!(current["current"]["phase"], "registered");
         let before = f.herdr.calls().len();
-        let mut denied = f.request();
-        denied["sessionId"] = json!("unrelated-chat");
-        let denied = body(post_json_over_tcp(f.server.addr(), "/api/chief/delegations/preview", &denied.to_string()).await, 409);
+        let unrelated = f.admit("unrelated-chat").await;
+        let denied = body(agent_post(f.server.addr(), &unrelated, "/api/chief/delegations/preview", f.request()).await, 409);
         assert_eq!(denied["code"], "chief-not-current");
         let preview = f.preview().await;
         assert_eq!(f.herdr.calls().len(), before, "preview/denial must not launch work");
@@ -450,9 +515,7 @@ async fn sender_is_durable_before_external_input_is_accepted() {
         let mut behavior = if app { json!({}) } else { serde_json::from_slice(&fs::read(&settings).unwrap()).unwrap() };
         behavior["prompt_gate"] = json!({"wait_for_file":release,"timeout_ms":10000});
         f.herdr.set_behavior(behavior);
-        let accepted = body(post_json_over_tcp(f.server.addr(), "/api/chief/delegations", &json!({
-            "sessionId":"chief-a","previewId":preview["previewId"]
-        }).to_string()).await, 202);
+        let accepted = body(f.agent("chief-a", "/api/chief/delegations", json!({"previewId":preview["previewId"]})).await, 202);
         let id = accepted["id"].as_str().unwrap();
         let app_tab = if app {
             let tab = f.app_tab(id).await;
@@ -469,8 +532,9 @@ async fn sender_is_durable_before_external_input_is_accepted() {
         let observed = tokio::time::timeout(Duration::from_secs(5), async {
             loop {
                 if let Some(call) = f.herdr.calls().into_iter().find(|call| call["kind"] == sent_kind && call["text"] == prompt) {
-                    let record = get_over_tcp(f.server.addr(), "/api/chief/delegations?sessionId=worker-a").await;
-                    let history = get_over_tcp(f.server.addr(), "/api/sessions/history").await;
+                    let sender = f.chat("worker-a");
+                    let record = get_over_tcp(f.server.addr(), &format!("/api/chief/delegations?chatId={}", sender.chat_id)).await;
+                    let history = get_over_tcp(f.server.addr(), "/api/chats/history").await;
                     // The existing durable history format carries the source
                     // Task; the public history list deliberately omits it.
                     let persisted = fs::read(&f.config.sessions.history_file);
@@ -488,12 +552,14 @@ async fn sender_is_durable_before_external_input_is_accepted() {
         assert_eq!(submitted_before_release, 1, "only the chief input was accepted before release");
         let record = body(record, 200);
         assert_eq!(record["delegations"][0]["id"], id);
-        assert_eq!(record["delegations"][0]["sessionId"], "worker-a");
+        let sender = f.chat("worker-a");
+        assert_eq!(record["delegations"][0]["chatId"], sender.chat_id);
         assert_eq!(record["delegations"][0]["facts"], preview["facts"]);
         let history = body(history, 200);
-        let worker = history["sessions"].as_array().unwrap().iter().find(|chat| chat["sessionId"] == "worker-a").expect("worker history must be public before input");
+        let worker = history["sessions"].as_array().unwrap().iter().find(|chat| chat["chatId"] == sender.chat_id).expect("worker history must be public before input");
+        assert!(worker["records"].as_array().unwrap().iter().any(|record| record["sessionId"] == "worker-a" && record["agentType"] == agent));
         let persisted: Vec<Value> = serde_json::from_slice(&persisted.unwrap()).unwrap();
-        let stored_worker = persisted.iter().find(|chat| chat["sessionId"] == "worker-a").expect("worker history on disk before input");
+        let stored_worker = persisted.iter().find(|chat| chat["chatId"] == sender.chat_id).expect("worker history on disk before input");
         assert_eq!(stored_worker["sourceTaskId"], f.worker["id"]);
         assert_eq!(worker["agentType"], agent);
         assert!(common::same_path(std::path::Path::new(worker["cwd"].as_str().unwrap()), &f.root.path().join("work")));
@@ -527,11 +593,7 @@ async fn initial_association_storage_failure_rejects_without_any_external_launch
     );
     let before = f.herdr.calls().len();
     let rejected = body(
-        post_json_over_tcp(
-            f.server.addr(),
-            "/api/chief/delegations",
-            &json!({"sessionId":"chief-a","previewId":preview["previewId"]}).to_string(),
-        )
+        f.agent("chief-a", "/api/chief/delegations", json!({"previewId":preview["previewId"]}))
         .await,
         500,
     );
@@ -575,7 +637,7 @@ async fn revoked_chief_and_forged_payload_cannot_execute_a_saved_preview() {
         post_json_over_tcp(
             f.server.addr(),
             "/api/chats",
-            &json!({"zone":"work-zone","taskId":chief["id"],"chatId":name["chatId"]}).to_string(),
+            &json!({"zone":"work-zone","taskId":chief["id"],"chatNo":name["chatNo"]}).to_string(),
         )
         .await,
         202,
@@ -584,34 +646,16 @@ async fn revoked_chief_and_forged_payload_cannot_execute_a_saved_preview() {
         terminal(&f.server, started["id"].as_str().unwrap()).await["stage"],
         "succeeded"
     );
-    post(&f.server,"/api/sessions/events",json!({"sessionId":"chief-b","kind":"register","data":{"cwd":f.root.path().join("work"),"agentType":"pi"}})).await;
+    let unrelated = f.admit("unrelated-chat").await;
     let before = f.herdr.calls().len();
-    let old_preview = body(
-        post_json_over_tcp(
-            f.server.addr(),
-            "/api/chief/delegations/preview",
-            &f.request().to_string(),
-        )
-        .await,
-        409,
-    );
+    let old_preview = body(f.agent("chief-a", "/api/chief/delegations/preview", f.request()).await, 409);
     assert_eq!(old_preview["code"], "chief-not-current");
-    for session in ["chief-a", "chief-b", "unrelated-chat"] {
-        let denied = body(
-            post_json_over_tcp(
-                f.server.addr(),
-                "/api/chief/delegations",
-                &json!({"sessionId":session,"previewId":preview["previewId"]}).to_string(),
-            )
-            .await,
-            409,
-        );
+    for credentials in [f.chat("chief-a"), f.chat("chief-b"), unrelated] {
+        let denied = body(agent_post(f.server.addr(), &credentials, "/api/chief/delegations", json!({"previewId":preview["previewId"]})).await, 409);
         assert_eq!(denied["code"], "chief-not-current");
     }
-    let mut request = f.request();
-    request["sessionId"] = json!("chief-b");
-    let fresh = post(&f.server, "/api/chief/delegations/preview", request).await;
-    body(post_json_over_tcp(f.server.addr(),"/api/chief/delegations",&json!({"sessionId":"chief-b","previewId":fresh["previewId"],"input":"unapproved replacement"}).to_string()).await,400);
+    let fresh = body(f.agent("chief-b", "/api/chief/delegations/preview", f.request()).await, 200);
+    body(f.agent("chief-b", "/api/chief/delegations", json!({"previewId":fresh["previewId"],"input":"unapproved replacement"})).await, 400);
     assert_eq!(
         f.herdr.calls().len(),
         before,
@@ -629,7 +673,7 @@ async fn approval_rejects_changed_bot_task_or_zone_semantics_before_external_eff
         let preview = f.preview().await;
         match change {
             "bot" => {
-                let changed=post(&f.server,"/api/tasks",json!({"name":"different work","chatName":"different {chat.id}","agent":"pi","model":"default","prompt":"Different business"})).await;
+                let changed=post(&f.server,"/api/tasks",json!({"name":"different work","chatName":"different {chat.no}","agent":"pi","model":"default","prompt":"Different business"})).await;
                 let task = changed["tasks"].as_array().unwrap().last().unwrap();
                 let mut bot: Value = serde_json::from_str(
                     &fs::read_to_string(f.root.path().join("bots/worker.json")).unwrap(),
@@ -682,11 +726,7 @@ async fn approval_rejects_changed_bot_task_or_zone_semantics_before_external_eff
         }
         let before = f.herdr.calls().len();
         let rejected = body(
-            post_json_over_tcp(
-                f.server.addr(),
-                "/api/chief/delegations",
-                &json!({"sessionId":"chief-a","previewId":preview["previewId"]}).to_string(),
-            )
+            f.agent("chief-a", "/api/chief/delegations", json!({"previewId":preview["previewId"]}))
             .await,
             409,
         );
@@ -713,17 +753,17 @@ async fn task_bot_launches_independent_chat_with_previewed_input_and_durable_sen
     let before = f.herdr.calls().len();
     let mut request = f.request();
     request["outputRule"] = json!([]);
-    let empty = post(&f.server, "/api/chief/delegations/preview", request.clone()).await;
+    let empty = body(f.agent("chief-a", "/api/chief/delegations/preview", request.clone()).await, 200);
     assert!(empty["facts"]["request"].get("outputRule").is_none());
     request["outputRule"] = json!([{"id":"brief-result"}]);
-    let unconfirmed = post(&f.server, "/api/chief/delegations/preview", request.clone()).await;
+    let unconfirmed = body(f.agent("chief-a", "/api/chief/delegations/preview", request.clone()).await, 200);
     let unconfirmed_id = unconfirmed["previewId"].as_str().unwrap();
-    let override_attempt = json!({"sessionId":"chief-a","previewId":unconfirmed_id,"outputRule":[{"id":"unapproved"}]});
-    body(post_json_over_tcp(f.server.addr(), "/api/chief/delegations", &override_attempt.to_string()).await, 400);
-    let cancelled = json!({"sessionId":"chief-a","previewId":unconfirmed_id,"confirmed":false});
-    body(post_json_over_tcp(f.server.addr(), "/api/chief/delegations", &cancelled.to_string()).await, 400);
+    let override_attempt = json!({"previewId":unconfirmed_id,"outputRule":[{"id":"unapproved"}]});
+    body(f.agent("chief-a", "/api/chief/delegations", override_attempt).await, 400);
+    let cancelled = json!({"previewId":unconfirmed_id,"confirmed":false});
+    body(f.agent("chief-a", "/api/chief/delegations", cancelled).await, 400);
     body(get_over_tcp(f.server.addr(), &format!("/api/chief/delegations/{unconfirmed_id}")).await, 404);
-    let preview = post(&f.server, "/api/chief/delegations/preview", request.clone()).await;
+    let preview = body(f.agent("chief-a", "/api/chief/delegations/preview", request.clone()).await, 200);
     assert_eq!(f.herdr.calls().len(), before, "preview or cancellation cannot launch work");
     let facts = &preview["facts"];
     assert_eq!(facts["request"], request);
@@ -744,17 +784,13 @@ async fn task_bot_launches_independent_chat_with_previewed_input_and_durable_sen
             .starts_with("Worker preset\n\nSummarize only the supplied brief; do not publish.\n\n")
     );
     assert!(
-        prompt.contains("brief-bot") && prompt.contains("chief-a") && prompt.contains("brief.txt")
+        prompt.contains("brief-bot") && prompt.contains(&f.chat("chief-a").chat_id) && prompt.contains("brief.txt")
     );
     let output_section = "[Requested file outputs]\n[{\"id\":\"brief-result\"}]\n[/Requested file outputs]";
     assert!(prompt.contains(output_section), "{prompt}");
     assert!(prompt.contains("正式交付时按本次要求交接文件成果；Map 的公开文件成果取自已完成 Run。"));
     let accepted = body(
-        post_json_over_tcp(
-            f.server.addr(),
-            "/api/chief/delegations",
-            &json!({"sessionId":"chief-a","previewId":preview["previewId"]}).to_string(),
-        )
+        f.agent("chief-a", "/api/chief/delegations", json!({"previewId":preview["previewId"]}))
         .await,
         202,
     );
@@ -778,7 +814,7 @@ async fn task_bot_launches_independent_chat_with_previewed_input_and_durable_sen
         get_over_tcp(f.server.addr(), &format!("/api/chief/delegations/{id}")).await,
         200,
     );
-    assert_eq!(record["sessionId"], "worker-a");
+    assert_eq!(record["chatId"], f.chat("worker-a").chat_id);
     assert_eq!(record["facts"], *facts);
     assert_eq!(record["creation"]["stage"], "succeeded");
     assert!(
@@ -792,34 +828,16 @@ async fn task_bot_launches_independent_chat_with_previewed_input_and_durable_sen
         json!({"zone":"work-zone","taskId":f.worker["id"]}),
     )
     .await;
-    let ordinary=body(post_json_over_tcp(f.server.addr(),"/api/chats",&json!({"zone":"work-zone","taskId":f.worker["id"],"chatId":ordinary["chatId"],"input":"Separate ordinary work"}).to_string()).await,202);
+    let ordinary=body(post_json_over_tcp(f.server.addr(),"/api/chats",&json!({"zone":"work-zone","taskId":f.worker["id"],"chatNo":ordinary["chatNo"],"input":"Separate ordinary work"}).to_string()).await,202);
     assert_eq!(
         terminal(&f.server, ordinary["id"].as_str().unwrap()).await["stage"],
         "succeeded"
     );
-    tokio::time::timeout(Duration::from_secs(5), async {
-        loop {
-            let history = body(
-                get_over_tcp(f.server.addr(), "/api/sessions/history").await,
-                200,
-            );
-            if history["sessions"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|chat| chat["sessionId"] == "worker-b")
-            {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(25)).await;
-        }
-    })
-    .await
-    .expect("ordinary same-Task native identity must be independently recorded");
-    let unrelated = body(
-        get_over_tcp(f.server.addr(), "/api/chief/delegations?sessionId=worker-b").await,
-        200,
-    );
+    let ordinary_chat = f.chat("worker-b");
+    let history = body(get_over_tcp(f.server.addr(), "/api/chats/history").await, 200);
+    assert!(history["sessions"].as_array().unwrap().iter().any(|chat| chat["chatId"] == ordinary_chat.chat_id
+        && chat["records"].as_array().unwrap().iter().any(|record| record["sessionId"] == "worker-b")));
+    let unrelated = body(get_over_tcp(f.server.addr(), &format!("/api/chief/delegations?chatId={}", ordinary_chat.chat_id)).await, 200);
     assert_eq!(
         unrelated["delegations"],
         json!([]),
@@ -827,6 +845,7 @@ async fn task_bot_launches_independent_chat_with_previewed_input_and_durable_sen
     );
     // New backend instance re-reads real storage; Resume must retain the native
     // sender without creating another delegation or replaying business input.
+    let sender = f.chat("worker-a");
     f.identity("worker-a");
     drop(f.server);
     let recovered = TestServer::start(&f.config).await;
@@ -839,13 +858,11 @@ async fn task_bot_launches_independent_chat_with_previewed_input_and_durable_sen
     let resumed = post(
         &recovered,
         "/api/chats/resume",
-        json!({"sessionId":"worker-a"}),
+        sender.selection("worker-a", "pi"),
     )
     .await;
-    assert!(
-        ["restored", "located"].contains(&resumed["outcome"].as_str().unwrap()),
-        "{resumed}"
-    );
+    assert_eq!(resumed["outcome"], "restored", "{resumed}");
+    assert_eq!(f.herdr.chat_registration("worker-a").chat_id, sender.chat_id);
     assert_eq!(
         f.herdr
             .calls()
@@ -858,7 +875,7 @@ async fn task_bot_launches_independent_chat_with_previewed_input_and_durable_sen
     let after = body(
         get_over_tcp(
             recovered.addr(),
-            "/api/chief/delegations?sessionId=worker-a",
+            &format!("/api/chief/delegations?chatId={}", sender.chat_id),
         )
         .await,
         200,

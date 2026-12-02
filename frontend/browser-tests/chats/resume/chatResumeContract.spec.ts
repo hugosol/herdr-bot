@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
-import { startServer, type E2EServer } from '../../support/support'
+import { fixtureChatConnection, historyChat, registerChat, retireChat, startServer, type E2EServer } from '../../support/support'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
@@ -11,7 +11,7 @@ test.afterEach(async () => { await server?.cleanup(); server = null })
 // deduplicator keyed by display name would corrupt this literal set. Keep the
 // real disk, shipped process restart, page and HTTP path in the exercised path;
 // only the external Herdr environment is controlled. This is NOT H-Pi/H-OMP.
-for (const kind of ['pi', 'omp']) {
+for (const kind of ['pi', 'omp'] as const) {
   // P22 cross-path regression from real Herdr 0.9.5: its own readiness
   // deadline returns exit 1 + error.code=timeout, not an adapter timer expiry.
   // Treating all nonzero CLI exits as definite failure violates uncertainty;
@@ -21,6 +21,7 @@ for (const kind of ['pi', 'omp']) {
     const cwd = path.dirname(server.configPath)
     const register = await fetch(`${server.baseURL}/api/sessions/events`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sessionId: 'structured-timeout-native', kind: 'register', data: { cwd, agentType: kind, sessionName: 'Structured timeout' } }) })
     expect(register.status).toBe(200)
+    await retireChat(server, await register.json())
     await page.goto(server.baseURL)
     await page.getByRole('button', { name: '查看历史会话' }).click()
     const row = page.getByRole('row').filter({ hasText: 'Structured timeout' })
@@ -55,21 +56,22 @@ for (const kind of ['pi', 'omp']) {
     fs.writeFileSync(native, nativeBytes)
     const historyFile = path.join(root, 'session-history.json')
     const records = [
-      { sessionId: 'pi-contract-old-001', agentType: 'pi', sessionName: 'Same historical name', cwd, firstRecordedAt: 123, ...(kind === 'pi' ? { sessionFile: native } : {}) },
-      { sessionId: 'omp-contract-old-002', agentType: 'omp', sessionName: 'Same historical name', cwd, firstRecordedAt: 456, ...(kind === 'omp' ? { sessionFile: native } : {}) },
-      { sessionId: 'same-name-different-native-003', agentType: kind, sessionName: 'Same historical name', cwd, firstRecordedAt: 789 },
+      historyChat({ sessionId: 'pi-contract-old-001', agentType: 'pi', sessionName: 'Same historical name', cwd, firstRecordedAt: 123, ...(kind === 'pi' ? { sessionFile: native } : {}) }),
+      historyChat({ sessionId: 'omp-contract-old-002', agentType: 'omp', sessionName: 'Same historical name', cwd, firstRecordedAt: 456, ...(kind === 'omp' ? { sessionFile: native } : {}) }),
+      historyChat({ sessionId: 'same-name-different-native-003', agentType: kind, sessionName: 'Same historical name', cwd, firstRecordedAt: 789 }),
     ]
+    const chatId = `chat-${selected}`
     fs.writeFileSync(historyFile, JSON.stringify(records))
     await server.restart()
     const readHistory = async () => {
-      const reply = await fetch(`${server!.baseURL}/api/sessions/history`)
+      const reply = await fetch(`${server!.baseURL}/api/chats/history`)
       expect(reply.status).toBe(200)
       const body = await reply.json()
       expect(body.total).toBe(3)
-      expect(body.sessions.map((s: { sessionId: string }) => s.sessionId).sort()).toEqual([
+      expect(body.sessions.flatMap((s: { records: { sessionId: string }[] }) => s.records.map(record => record.sessionId)).sort()).toEqual([
         'omp-contract-old-002', 'pi-contract-old-001', 'same-name-different-native-003',
       ])
-      expect(body.sessions.find((s: { sessionId: string }) => s.sessionId === selected).firstRecordedAt).toBe(kind === 'pi' ? 123 : 456)
+      expect(body.sessions.find((s: { chatId: string }) => s.chatId === chatId).firstRecordedAt).toBe(kind === 'pi' ? 123 : 456)
       return body
     }
     await readHistory()
@@ -94,55 +96,36 @@ for (const kind of ['pi', 'omp']) {
     await readHistory()
     expect(JSON.parse(fs.readFileSync(historyFile, 'utf8'))).toEqual(records)
 
-    const event = async (eventKind: string, data: Record<string, unknown> = {}) => {
-      const reply = await fetch(`${server!.baseURL}/api/sessions/events`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sessionId: selected, kind: eventKind, data }) })
-      expect(reply.status).toBe(200)
-    }
-    await event('register', { agentType: kind, cwd, sessionFile: native, sessionName: 'Connected restored conversation', originalWorkspaceId: started.workspace_id })
-    await readHistory()
-    await event('unregister')
-    await readHistory()
+    const connection = fixtureChatConnection(server, { chatId })
+    const direct = () => fetch(`${server!.baseURL}/api/chats/resume`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chatId, sessionId: selected, agentType: kind }) })
+    const occupied = await direct()
+    expect(occupied.status).toBe(409)
+    expect((await occupied.json()).code).toBe('chat-occupied')
+    await expect(row.getByRole('button', { name: 'Resume', exact: true })).toBeDisabled()
+    const reused = await registerChat(server, selected, { agentType: kind, cwd, sessionFile: native, sessionName: 'Independent native reuse' })
+    expect(reused.chatId).not.toBe(chatId)
+    await retireChat(server, reused)
+    await retireChat(server, connection)
     await server.restart()
-    await readHistory()
-    // A registration is intentionally absent in the fresh process. Resume must
-    // still locate the loaded native conversation, without creating a copy.
-    server.setHerdrBehavior({ agents: [{ ...started, agent_session: { agent: kind, source: `herdr:${kind}`, kind: 'path', value: native } }] })
-    const direct = async () => fetch(`${server!.baseURL}/api/chats/resume`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sessionId: selected }) })
-    const locatedReply = await direct()
-    expect(locatedReply.status).toBe(200)
-    const located = await locatedReply.json()
-    expect(located.outcome).toBe('located')
-    expect(located.target).toEqual(restored.target)
+    const after = await (await fetch(`${server.baseURL}/api/chats/history`)).json()
+    expect(after.total).toBe(4)
+    expect(after.sessions.filter((entry: { records: { sessionId: string }[] }) => entry.records.some(record => record.sessionId === selected)).map((entry: { chatId: string }) => entry.chatId).sort()).toEqual([chatId, reused.chatId].sort())
+
+    server.setHerdrBehavior({ agents: [started], native_session: { agent: kind, source: `herdr:${kind}`, kind: 'path', value: native }, fail_agent_focus: true })
     await page.goto(server.baseURL)
     await page.getByRole('button', { name: '查看历史会话' }).click()
-    const locatedResponse = page.waitForResponse(r => r.url().endsWith('/api/chats/resume') && r.request().method() === 'POST')
-    await row.getByRole('button', { name: 'Resume', exact: true }).click()
-    expect(await (await locatedResponse).json()).toEqual(located)
-    await expect(row.getByRole('status')).toHaveText('已切换到当前herdr焦点')
-    await expect(row.locator('dl')).toHaveCount(0)
-    expect(JSON.parse(fs.readFileSync(path.join(root, 'herdr', 'focused.json'), 'utf8'))).toBe(started.pane_id)
-    await page.screenshot({ path: test.info().outputPath(`${kind}-cross-path-located.png`), fullPage: true })
-
-    // An actual refused external focus must agree across the two public paths;
-    // neither is allowed to reinterpret it as success or start a replacement.
-    server.setHerdrBehavior({ agents: [{ ...started, agent_session: { agent: kind, source: `herdr:${kind}`, kind: 'id', value: selected } }], fail_agent_focus: true })
-    const failedReply = await direct()
-    expect(failedReply.status).toBe(502)
-    const failed = await failedReply.json()
-    expect(failed.outcome).toBe('failed')
-    expect(failed.stage).toBe('focus')
     const failedResponse = page.waitForResponse(r => r.url().endsWith('/api/chats/resume') && r.request().method() === 'POST')
     await row.getByRole('button', { name: 'Resume', exact: true }).click()
     const pageFailure = await failedResponse
     expect(pageFailure.status()).toBe(502)
-    expect(await pageFailure.json()).toEqual(failed)
+    expect(await pageFailure.json()).toMatchObject({ outcome: 'failed', stage: 'focus' })
     await expect(row.getByRole('alert')).toContainText('聚焦')
     await expect(row.getByRole('status')).toHaveCount(0)
-    expect(server.herdrTabs()).toHaveLength(1)
-    expect(server.herdrCalls().filter(c => c.kind === 'agent_start')).toHaveLength(1)
+    expect(server.herdrTabs()).toHaveLength(2)
+    expect(server.herdrCalls().filter(c => c.kind === 'agent_start')).toHaveLength(2)
+    expect(server.herdrCalls().filter(c => c.kind === 'agent_list')).toHaveLength(0)
     expect(server.herdrCalls().some(c => c.kind === 'agent_prompt')).toBe(false)
     expect(fs.readFileSync(native, 'utf8')).toBe(nativeBytes)
-    await readHistory()
     await page.screenshot({ path: test.info().outputPath(`${kind}-cross-path-focus-failed.png`), fullPage: true })
   })
 }

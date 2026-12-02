@@ -10,13 +10,12 @@ type Snapshot = { id: string | null; entries: RunEntry[]; detail: RunDetail | nu
 // These reads belong to the same refresh cycle as the Run facts. Keeping them
 // here prevents a slow definition/catalog read overlapping the next poll.
 async function currentDefinition(detail: RunDetail, visible: () => boolean): Promise<CurrentDefinition | null> {
-  const run = detail.run
-  if (!run) return null
+  if (detail.kind === 'execution' && !detail.run) return null
   const current: CurrentDefinition = { map: null, mapError: null, bots: [], tasks: [], catalogErrors: [] }
   try {
-    current.map = await loadRunMap(run.id)
-  } catch (error) { current.mapError = error instanceof Error ? error.message : '冻结 Map 无法读取。' }
-  if (!visible()) return current
+    current.map = await loadRunMap(detail.id)
+  } catch (error) { current.mapError = error instanceof Error ? error.message : 'Map 无法读取。' }
+  if (detail.kind === 'prepared' || !visible()) return current
   try {
     const catalog = await listBots()
     current.bots = catalog.bots
@@ -39,6 +38,7 @@ export function useWorkflowRefresh(id: string | null, active: boolean) {
   useEffect(() => {
     let valid = true
     let waiting = false
+    let polling = true
     let timer: number | undefined
     const visible = () => valid && active && document.visibilityState === 'visible'
     const clear = () => { clearTimeout(timer); timer = undefined }
@@ -62,11 +62,12 @@ export function useWorkflowRefresh(id: string | null, active: boolean) {
           if (!visible()) return
           const detail = id ? await loadRun(id) : null
           if (!visible()) return
+          polling = detail?.kind !== 'prepared'
           // A script may be reading a real definition file while its execution
           // facts are already available. Do not hide those facts behind catalogs.
           if (detail && requestRevision === revision.current) {
             setSnapshot(previous => ({ id, entries: listing.runs, detail, at: previous?.id === id ? previous.at : null, definitionsPending: true,
-              current: previous?.id === id && previous.current ? previous.current : { map: null, mapError: null, bots: [], tasks: [], catalogErrors: [] },
+              current: previous?.id === id && previous.detail?.kind === detail.kind && previous.current ? previous.current : { map: null, mapError: null, bots: [], tasks: [], catalogErrors: [] },
             }))
           }
           const current = detail ? await currentDefinition(detail, visible) : null
@@ -80,7 +81,7 @@ export function useWorkflowRefresh(id: string | null, active: boolean) {
       }
       inFlight.current = request().finally(() => {
         inFlight.current = null
-        if (visible() && !waiting) {
+        if (polling && visible() && !waiting) {
           const due = Date.now() + interval.current
           const tick = () => {
             const remaining = due - Date.now()
@@ -106,7 +107,8 @@ export function useWorkflowRefresh(id: string | null, active: boolean) {
     revision.current += 1
     setSnapshot(previous => previous?.id === detail.id ? {
       ...previous, detail,
-      entries: previous.entries.map(entry => entry.id === detail.id ? { ...entry, run: detail.run, managed: detail.managed, readError: detail.readError } : entry),
+      current: previous.detail?.kind === detail.kind ? previous.current : null,
+      entries: previous.entries.map(entry => entry.id === detail.id ? detail : entry),
     } : previous)
   }
   return { snapshot, error, refresh: () => refresh.current(), updateRun }

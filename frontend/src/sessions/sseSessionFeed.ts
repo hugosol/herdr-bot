@@ -66,21 +66,23 @@ function toAgentState(value: unknown): AgentState | undefined {
 /**
  * 把 wire 上的一个会话视图映射成界面用的视图。
  *
- * `sessionId`/`cwd` 是必需字段，缺任一个就整帧丢弃（返回 `null`）——渲染半张卡比保留上一份快照更糟。
+ * `chatId`/`sessionId`/`cwd` 是必需字段，缺任一个就整帧丢弃（返回 `null`）——渲染半张卡比保留上一份快照更糟。
  * `state` 缺省即未知（界面显示中性占位），不发明 `unknown` 哨兵；`online` 只认 `true`。
  */
 function toSessionView(value: unknown): SessionView | null {
   if (typeof value !== 'object' || value === null) return null
   const record = value as Record<string, unknown>
+  const chatId = record.chatId
   const sessionId = record.sessionId
   const cwd = record.cwd
-  if (typeof sessionId !== 'string' || sessionId === '' || typeof cwd !== 'string') return null
+  if (typeof chatId !== 'string' || chatId === '' || typeof sessionId !== 'string' || sessionId === '' || typeof cwd !== 'string') return null
 
   const sessionName = typeof record.sessionName === 'string' ? record.sessionName : undefined
   const model = typeof record.model === 'string' ? record.model : undefined
   const state = toAgentState(record.state)
 
   return {
+    chatId,
     sessionId,
     cwd,
     online: record.online === true,
@@ -185,7 +187,7 @@ export function createSseSessionFeed(options: SseSessionFeedOptions = {}): Sessi
     if (name === 'upsert') {
       const session = toSessionView(payload.session)
       if (session === null) return
-      const at = snapshot.sessions.findIndex((known) => known.sessionId === session.sessionId)
+      const at = snapshot.sessions.findIndex((known) => known.chatId === session.chatId)
       // 已存在的行就地在原位更新（增量不该挪位），未知的行追加到末位——新注册的正是最后一行。
       const sessions =
         at === -1
@@ -196,9 +198,9 @@ export function createSseSessionFeed(options: SseSessionFeedOptions = {}): Sessi
     }
 
     if (name === 'remove') {
-      const sessionId = payload.sessionId
-      if (typeof sessionId !== 'string') return
-      const sessions = snapshot.sessions.filter((known) => known.sessionId !== sessionId)
+      const chatId = payload.chatId
+      if (typeof chatId !== 'string') return
+      const sessions = snapshot.sessions.filter((known) => known.chatId !== chatId)
       if (sessions.length === snapshot.sessions.length) return
       publish({ sessions, connection: snapshot.connection, shutdown: snapshot.shutdown })
       return

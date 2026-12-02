@@ -1,10 +1,7 @@
-import { useEffect, useState } from 'react'
-import { MapInputRequirements } from '../../scheduler/maps/MapInputRequirements'
-import { GroupOptions, useGroupRefresh } from '../../app/entityGroups'
-import { fetchTasks, type Task } from '../../controllers/taskController'
-import { fetchZones, type ZoneRegistration } from '../../controllers/zoneController'
+import { useState } from 'react'
+import { RunFileFields, RunLaunchFields, runLaunchDefaults, useRunLaunchCatalog } from './RunLaunchFields'
 import type { MapFileInput } from '../../controllers/schedulerController'
-import { preflightRun, startRun, type PreflightIssue, type RunPreflightInput, type RunPreflightResult } from '../../controllers/workflowController'
+import { preflightRun, prepareRun, startRun, type PreflightIssue, type RunPreflightInput, type RunPreflightResult } from '../../controllers/workflowController'
 
 type Props = {
   file: string
@@ -20,39 +17,14 @@ type Props = {
 
 /** Preflight and launch share the backend's whole-Map admission check. */
 export function RunLaunchForm({ file, declarations = [], requirements = '', active, onClose, onNode, onBot, onTask, onZones }: Props) {
-  const groupRevision = useGroupRefresh()
-  const [tasks, setTasks] = useState<Task[]>([])
-  const [zones, setZones] = useState<ZoneRegistration[]>([])
-  const [input, setInput] = useState<RunPreflightInput>(() => ({
-    managerTaskId: '', zone: '', userInput: '',
-    ...(file === 'github-repository-exploration.json' && {
-      githubExploration: { githubUrl: '', parentDirectory: '' },
-    }),
-  }))
-  const [loading, setLoading] = useState(true)
+  const githubDefaults = runLaunchDefaults(file)
+  const [input, setInput] = useState<RunPreflightInput>({ managerTaskId: '', zone: '', userInput: '', githubExploration: githubDefaults })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [result, setResult] = useState<RunPreflightResult | null>(null)
   const [revision, setRevision] = useState(0)
-
-  useEffect(() => {
-    if (!active) return
-    let cancelled = false
-    setLoading(true)
-    setError(null)
-    void Promise.all([fetchTasks(), fetchZones()]).then(([taskResult, zoneResult]) => {
-      if (cancelled) return
-      setLoading(false)
-      if (taskResult.kind !== 'ok' || zoneResult.kind !== 'ok') {
-        setError([taskResult, zoneResult].filter(value => value.kind !== 'ok').map(value => value.kind === 'rejected' ? value.message : '配置读取未取得有效响应，请手动刷新选项。').join('；'))
-        return
-      }
-      setTasks(taskResult.tasks.filter(task => task.taskType === 'manager'))
-      setZones(zoneResult.zones)
-      setResult(null)
-    })
-    return () => { cancelled = true }
-  }, [active, revision, groupRevision])
+  const { tasks, zones, loading, error: catalogError } = useRunLaunchCatalog(active, revision)
+  const fileDeclarations = input.githubExploration ? declarations.filter(declaration => declaration.id !== 'clone_request') : declarations
 
   function change(patch: Partial<RunPreflightInput>) {
     setInput(value => ({ ...value, ...patch }))
@@ -66,7 +38,7 @@ export function RunLaunchForm({ file, declarations = [], requirements = '', acti
     const missing = !fields.githubUrl.trim() ? 'github_url' : !fields.parentDirectory.trim() ? 'parent_directory' : null
     if (!missing) return true
     setError(missing === 'github_url' ? '请填写 GitHub 仓库链接。' : '请填写克隆父目录。')
-    document.getElementById(`run-file-input-${missing}`)?.focus()
+    document.getElementById(`run-github-field-${missing}`)?.focus()
     return false
   }
 
@@ -80,21 +52,21 @@ export function RunLaunchForm({ file, declarations = [], requirements = '', acti
     finally { setBusy(false) }
   }
 
-  async function launch() {
-    if (busy || loading || !githubFieldsValid()) return
+  async function submit(mode: 'prepare' | 'launch') {
+    if (busy || (mode === 'launch' && (loading || !githubFieldsValid()))) return
     setBusy(true)
     setError(null)
     setResult(null)
     try {
-      const result = await startRun(file, input)
-      if ('id' in result) window.location.hash = `workflow/${encodeURIComponent(result.id)}`
-      else setResult(result)
-    } catch (failure) { setError(failure instanceof Error ? failure.message : '启动未取得有效响应；不会自动重试，请先核实现场。') }
+      const response = await (mode === 'prepare' ? prepareRun(file, input) : startRun(file, input))
+      if ('id' in response) window.location.hash = `workflow/${encodeURIComponent(response.id)}`
+      else setResult(response)
+    } catch (failure) { setError(failure instanceof Error ? failure.message : '请求未取得有效响应；不会自动重试，请先核实现场。') }
     finally { setBusy(false) }
   }
 
   function correction(issue: PreflightIssue) {
-    if (issue.code === 'github-clone-pair-required') return <button type="button" onClick={() => document.getElementById(`run-file-input-${issue.inputId}`)?.focus()}>{issue.inputId === 'github_url' ? '补填 GitHub 仓库链接' : '补填克隆父目录'}</button>
+    if (issue.code === 'github-clone-pair-required') return <button type="button" onClick={() => document.getElementById(`run-github-field-${issue.inputId}`)?.focus()}>{issue.inputId === 'github_url' ? '补填 GitHub 仓库链接' : '补填克隆父目录'}</button>
     if (issue.target === 'run-input') return <button type="button" onClick={() => document.getElementById(`run-file-input-${issue.inputId}`)?.focus()}>修正文件输入 {issue.inputId}</button>
     if (issue.taskId) return <>
       <button type="button" onClick={() => onTask(issue.taskId)}>修正 Task {issue.taskId}</button>
@@ -111,48 +83,32 @@ export function RunLaunchForm({ file, declarations = [], requirements = '', acti
     return <button type="button" onClick={onClose}>返回 Map 修正</button>
   }
 
-  const workspaceName = zones.find(zone => zone.id === input.zone)?.path.replace(/[\\/]+$/, '').split(/[\\/]/).at(-1) ?? ''
   return <form className="scheduler-run-form" aria-label="发起 Run" noValidate={input.githubExploration !== undefined} onSubmit={event => { event.preventDefault(); void check() }}>
     <h3>发起 Run · {file}</h3>
-    <p>选择管理者配置并检查整张 Map。校验不创建 Run 或 Chat；启动 Run 会再次预检，保存本次要求并启动真实管理者，取得标识后进入只读详情。</p>
-    <label>管理者 Task<select aria-label="管理者 Task" value={input.managerTaskId} disabled={loading || busy} onChange={event => change({ managerTaskId: event.target.value })}>
-      <option value="">请选择管理者 Task</option>
-      <GroupOptions items={tasks} groupOf={task => task.group}>{task => <option key={task.id} value={task.id}>{task.name}</option>}</GroupOptions>
-    </select></label>
-    {!loading && tasks.length === 0 && <p>没有可选的 manager 类型 Task。<button type="button" onClick={() => onTask()}>管理 Task</button></p>}
-    <label>管理者 zone<select aria-label="管理者 zone" value={input.zone} disabled={loading || busy} onChange={event => change({ zone: event.target.value })}>
-      <option value="">请选择已登记 zone</option>
-      {zones.map(zone => <option key={zone.id} value={zone.id}>{zone.id} · {zone.path}</option>)}
-    </select></label>
-    {!loading && zones.length === 0 && <p>尚未登记 zone。<button type="button" onClick={onZones}>管理 zone 登记</button></p>}
-    <label>Workspace<input value={workspaceName} readOnly /></label>
-    <p>Workspace 从管理者 zone 目录名推导；不选择当前或默认 Workspace。实际目标可用性在启动时确认。</p>
-    {input.githubExploration ? <>
-      <div className="scheduler-github-fields">
-        <label>GitHub 仓库链接<input id="run-file-input-github_url" required value={input.githubExploration.githubUrl} disabled={busy} onChange={event => change({ githubExploration: { ...input.githubExploration!, githubUrl: event.target.value } })} placeholder="例如 https://github.com/owner/repo" /></label>
-        <label>克隆父目录<input id="run-file-input-parent_directory" required value={input.githubExploration.parentDirectory} disabled={busy} onChange={event => change({ githubExploration: { ...input.githubExploration!, parentDirectory: event.target.value } })} placeholder={'服务器已有目录，例如 D:\\repos'} /></label>
-      </div>
-      <p>GitHub 仓库链接和克隆父目录均为必填项。</p>
-    </> : null}
-    <label>本次要求<textarea value={input.userInput} disabled={busy} onChange={event => change({ userInput: event.target.value })} placeholder="可空，支持 Markdown；不改写 node 输入或 Task 固定指示。" /></label>
-    {requirements.trim() && <MapInputRequirements content={requirements} />}
-    {!input.githubExploration && <fieldset disabled={busy} aria-label="Run 文件输入绑定"><legend>本次文件输入</legend>
-      {declarations.length === 0 && <p>此 Map 无文件输入声明，无需绑定文件。</p>}
-      {declarations.map(declaration => <label key={declaration.id}>{declaration.description?.trim() || `文件输入 ${declaration.id}`}（{declaration.required ? '必需' : '可选'}）<input
-        id={`run-file-input-${declaration.id}`} value={input.fileInputs?.find(binding => binding.id === declaration.id)?.path ?? ''}
-        onChange={event => change({ fileInputs: [
-          ...(input.fileInputs ?? []).filter(binding => binding.id !== declaration.id),
-          ...(event.target.value === '' ? [] : [{ id: declaration.id, path: event.target.value }]),
-        ] })} placeholder="服务器已有文件的绝对路径" /></label>)}
-    </fieldset>}
+    <p>预启动只复制 Map、保存当前选项并前往 Workflow，可留空。发起流程会复制并校验 Map，校验通过后启动管理者。</p>
+    {githubDefaults && <label className="scheduler-rule-toggle"><input type="checkbox" checked={input.githubExploration !== undefined} disabled={busy} onChange={event => change({ githubExploration: event.target.checked ? githubDefaults : undefined })} /> 使用 GitHub 探索表单生成材料</label>}
+    <RunLaunchFields input={input} onChange={change} tasks={tasks} zones={zones} loading={loading} busy={busy}
+      requirements={requirements} prefix="run" manageTasks={() => onTask()} manageZones={onZones} />
+    {(!input.githubExploration || fileDeclarations.length > 0) && <RunFileFields declarations={fileDeclarations} disabled={busy} prefix="run"
+      pathFor={id => input.fileInputs?.find(binding => binding.id === id)?.path ?? ''}
+      onPath={(id, path) => change({ fileInputs: [
+        ...(input.fileInputs ?? []).filter(binding => binding.id !== id),
+        ...(path === '' ? [] : [{ id, path }]),
+      ] })} />}
     {loading && <p role="status">正在读取启动选项……</p>}
+    {catalogError && <p role="alert">{catalogError}</p>}
     {error && <p role="alert">{error}</p>}
-    {result?.kind === 'rejected' && <div role="alert"><p>{result.message}</p><ul>{result.issues.map((issue, index) => <li key={index}>
+    {result?.kind === 'rejected' && <div role="alert"><p>{result.message}</p>
+      {result.runId && <p><a href={`#workflow/${result.runId}`}>打开已预启动的 Run</a></p>}
+      <ul>{result.issues.map((issue, index) => <li key={index}>
       <p>{issue.nodeId && `node ${issue.nodeId}：`}{issue.message}</p><div className="scheduler-actions">{correction(issue)}</div>
     </li>)}</ul></div>}
     {result?.kind === 'valid' && <p role="status">配置校验通过，Workspace：{result.workspaceName}。尚未启动，未创建 Run 或 Chat。</p>}
+    <div className="scheduler-execution-row">
+      <button type="button" disabled={busy} onClick={() => void submit('prepare')}>预启动</button>
+      <button type="button" className="scheduler-execution-button" disabled={loading || busy} onClick={() => void submit('launch')}><span aria-hidden="true">▶</span> 发起流程</button>
+    </div>
     <div className="scheduler-actions">
-      <button type="button" disabled={loading || busy} onClick={() => void launch()}>启动 Run</button>
       <button type="submit" disabled={loading || busy}>{busy ? '正在处理……' : '校验启动配置'}</button>
       <button type="button" disabled={loading || busy} onClick={() => setRevision(value => value + 1)}>刷新启动选项</button>
       <button type="button" disabled={busy} onClick={onClose}>返回 Map</button>

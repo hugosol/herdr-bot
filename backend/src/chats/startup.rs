@@ -1,15 +1,24 @@
 //! Launch a new Chat or restore a selected native conversation. Business
 //! persistence and public progress belong to the callers, not to the launch.
 
-use std::{future::{Future, ready}, sync::Arc, time::Duration};
-
-use tokio::time::{Instant, sleep_until, timeout_at};
+use std::{future::{Future, ready}, sync::Arc};
 
 use crate::{
-    herdr::{HerdrClient, HerdrError, LaunchTarget, NativeSession, RestoreEvidence,
-        launch::{InitialInputError, InitialInputProgress, Launch, Launches}},
-    tasks::catalog::ResolvedPreset,
+    herdr::{HerdrClient, HerdrError, LaunchTarget, NativeSession,
+        launch::{InitialInputError, InitialInputProgress, Launch, Launches}, placement::WorkspaceTarget},
+    tasks::{Task, catalog::ResolvedPreset},
 };
+
+use super::{ChatLaunchEffect, history::{LaunchOptions, RecordSelector, TaskLaunch}};
+
+pub(crate) struct LaunchSelection<'a> {
+    pub(crate) zone_id: Option<&'a str>,
+    pub(crate) workspace_name: String,
+    pub(crate) workspace_target: Option<WorkspaceTarget>,
+    pub(crate) chat_name_rule: Option<&'a str>,
+    pub(crate) input: Option<String>,
+    pub(crate) retro: Option<RecordSelector>,
+}
 
 pub(crate) struct Destination<'a> {
     pub(crate) workspace: &'a str,
@@ -20,6 +29,8 @@ pub(crate) struct Destination<'a> {
 
 pub(crate) enum Progress<'a> {
     Tab(&'a LaunchTarget),
+    /// Legacy progress: proceeding to native ready verification. Use the
+    /// launch result, not this event, to determine the actual process effect.
     Started,
 }
 
@@ -29,23 +40,28 @@ pub(crate) enum StartError {
 }
 
 async fn start<F: Future<Output = ()> + Send>(
-    herdr: &HerdrClient, destination: &Destination<'_>, args: &[String], report: Option<&Launch>,
-    mut progress: impl FnMut(Progress<'_>) -> F,
-) -> Result<Arc<LaunchTarget>, StartError> {
+    herdr: &HerdrClient, destination: &Destination<'_>, args: &[String], launch: &Launch,
+    connect_bot_entrypoint: &str, mut progress: impl FnMut(Progress<'_>) -> F,
+) -> Result<(Arc<LaunchTarget>, ChatLaunchEffect), (StartError, ChatLaunchEffect)> {
+    let mut effect = ChatLaunchEffect::NotStarted;
     let target = herdr.launch_tab(destination.workspace, destination.cwd, destination.title,
-        destination.kind, args, report).await.map_err(StartError::Tab)?;
+        destination.kind, args, launch, connect_bot_entrypoint, &mut effect).await
+        .map_err(|error| (StartError::Tab(error), effect))?;
     progress(Progress::Tab(&target)).await;
-    if let Err(error) = target.start_agent(herdr, destination.kind, args).await {
-        return Err(StartError::Agent { target, error });
+    if let Err(error) = target.start_agent(herdr, destination.kind, args, &mut effect).await {
+        return Err((StartError::Agent { target, error }, effect));
     }
     progress(Progress::Started).await;
-    Ok(target)
+    Ok((target, effect))
 }
 
-pub(crate) enum TaskStartError {
-    Start(StartError),
-    Ready(HerdrError),
+pub(crate) struct TaskStartError {
+    pub(crate) kind: TaskStartFailure,
+    pub(crate) admitted: Option<(String, String)>,
+    pub(crate) effect: ChatLaunchEffect,
 }
+
+pub(crate) enum TaskStartFailure { Start(StartError), Ready(HerdrError) }
 
 pub(crate) struct StartedTask<'a> {
     herdr: &'a HerdrClient,
@@ -56,16 +72,56 @@ pub(crate) struct StartedTask<'a> {
 
 pub(crate) async fn start_task<'a, F: Future<Output = ()> + Send>(
     herdr: &'a HerdrClient, launches: &Arc<Launches>, destination: Destination<'_>, preset: &ResolvedPreset,
-    progress: impl FnMut(Progress<'_>) -> F,
+    task: &Task, selection: LaunchSelection<'_>, progress: impl FnMut(Progress<'_>) -> F,
 ) -> Result<StartedTask<'a>, TaskStartError> {
+    let connect_bot = preset.env.extensions.iter().find(|extension| extension.is_connect_bot())
+        .and_then(|extension| extension.entrypoint.to_str())
+        .ok_or_else(|| TaskStartError {
+            kind: TaskStartFailure::Start(StartError::Tab(HerdrError::NotStarted("缺少可用的 connect-bot 固定入口".into()))),
+            admitted: None,
+            effect: ChatLaunchEffect::NotStarted,
+        })?;
     let args = super::agent_launch_args(&preset.env, Some(&preset.trigger));
-    let launch = launches.begin(destination.kind, destination.cwd);
-    let target = start(herdr, &destination, &args, Some(&launch), progress).await.map_err(TaskStartError::Start)?;
-    let identity = launch.ready(herdr).await.map_err(TaskStartError::Ready)?;
+    let launch = launches.begin_task(destination.kind, destination.cwd, TaskLaunch {
+        title: destination.title.to_owned(),
+        workspace: destination.workspace.to_owned(),
+        task_id: task.id.clone(),
+        options: LaunchOptions {
+            agent: task.agent,
+            task_type: task.task_type,
+            role: preset.role,
+            trigger: task.trigger.clone(),
+            provider_model: preset.trigger.provider_model.clone(),
+            suite: task.env.suite.clone(),
+            zone_id: selection.zone_id.map(str::to_owned),
+            workspace_name: selection.workspace_name,
+            workspace_target: selection.workspace_target,
+            chat_name_rule: selection.chat_name_rule.map(str::to_owned),
+            input: selection.input,
+            retro: selection.retro,
+        },
+    }).map_err(|error| TaskStartError {
+        kind: TaskStartFailure::Start(StartError::Tab(error)), admitted: None, effect: ChatLaunchEffect::NotStarted,
+    })?;
+    let failed = |kind, effect| {
+        let (verified_start, admitted) = launch.start_evidence();
+        // A verified native owner is proof even before Chat admission.
+        let effect = if verified_start { ChatLaunchEffect::Started } else { effect };
+        TaskStartError { kind, effect, admitted }
+    };
+    let (target, effect) = start(herdr, &destination, &args, &launch, connect_bot, progress).await
+        .map_err(|(error, effect)| failed(TaskStartFailure::Start(error), effect))?;
+    let identity = launch.ready(herdr).await.map_err(|error| failed(TaskStartFailure::Ready(error), effect))?;
     Ok(StartedTask { herdr, launch, target, identity })
 }
 
 impl StartedTask<'_> {
+    pub(crate) fn chat_id(&self) -> &str { self.launch.chat_id() }
+
+    pub(crate) fn history_saved(&self) -> bool { self.launch.history_saved() }
+
+    pub(crate) fn initial_input(&self) -> &str { self.launch.initial_input().unwrap_or_default() }
+
     pub(crate) async fn submit_retrying<F: Future<Output = ()> + Send>(
         &self, text: &str, progress: impl FnMut(InitialInputProgress<'_>) -> F,
     ) -> Result<(), InitialInputError> {
@@ -82,118 +138,39 @@ impl StartedTask<'_> {
 pub(crate) enum RestoreError {
     Start(StartError),
     Unconfirmed { target: Arc<LaunchTarget>, detail: String },
-    Confirm { target: Arc<LaunchTarget>, error: ConfirmationError },
+    Confirm { target: Arc<LaunchTarget>, error: HerdrError },
     Focus { target: Arc<LaunchTarget>, error: HerdrError },
-}
-
-pub(crate) enum ConfirmationError {
-    Herdr(HerdrError),
-    NativeMismatch,
-    CwdMismatch,
-}
-
-impl From<HerdrError> for ConfirmationError {
-    fn from(error: HerdrError) -> Self { Self::Herdr(error) }
 }
 
 pub(crate) struct Restored {
     pub(crate) target: Arc<LaunchTarget>,
     pub(crate) actual_cwd: String,
-    pub(crate) confirmed: bool,
+}
+
+pub(crate) struct RestoreEnvironment {
+    pub(crate) args: Vec<String>,
+    pub(crate) connect_bot_entrypoint: String,
 }
 
 pub(crate) async fn restore(
     herdr: &HerdrClient, launches: &Arc<Launches>, destination: Destination<'_>,
-    id: &str, load: String, environment: Option<Vec<String>>,
+    chat_id: &str, id: &str, load: String, RestoreEnvironment { mut args, connect_bot_entrypoint }: RestoreEnvironment,
 ) -> Result<Restored, RestoreError> {
-    let configured = environment.is_some();
-    let mut args = environment.unwrap_or_default();
+    let file = std::path::Path::new(&load).is_absolute().then_some(load.as_str());
+    let launch = launches.begin_restore(chat_id, destination.kind, destination.cwd, id, file)
+        .map_err(|error| RestoreError::Start(StartError::Tab(error)))?;
     args.extend([if destination.kind == "omp" { "--resume" } else { "--session" }.into(), load]);
-    let expected = ExpectedNative {
-        id,
-        file: args.last().filter(|load| std::path::Path::new(load).is_absolute()).map(String::as_str),
-        cwd: destination.cwd,
+    let (target, _) = start(herdr, &destination, &args, &launch, &connect_bot_entrypoint, |_| ready(())).await
+        .map_err(|(error, _)| RestoreError::Start(error))?;
+    let native = match launch.restored(herdr).await {
+        Ok(native) => native,
+        Err(error @ HerdrError::Timeout(_)) => return Err(RestoreError::Unconfirmed { target, detail: error.message() }),
+        Err(error) => return Err(RestoreError::Confirm { target, error }),
     };
-    // TUI uses its official identity; App can only bind a reported owner when
-    // starting a configured environment. Native default discovery stays untouched.
-    let launch = (herdr.is_app() && configured).then(|| launches.begin_app_restore(destination.kind, destination.cwd));
-    let target = start(herdr, &destination, &args, launch.as_ref(), |_| ready(())).await.map_err(RestoreError::Start)?;
-    let confirm = |error| RestoreError::Confirm { target: target.clone(), error };
-    let unconfirmed = |detail| RestoreError::Unconfirmed { target: target.clone(), detail };
-    let focus_error = |error| RestoreError::Focus { target: target.clone(), error };
-    let (actual_cwd, confirmed) = if let Some(alias) = target.agent_name() {
-        let deadline = Instant::now() + Duration::from_secs(10);
-        let mut last_cwd = None;
-        let restored = loop {
-            match timeout_at(deadline, herdr.restored_session(alias, destination.kind, &target.location, deadline)).await {
-                Ok(Ok(RestoreEvidence::Identified(native))) => {
-                    expected.verify(&native).map_err(confirm)?;
-                    break (native.cwd, true);
-                }
-                Ok(Ok(RestoreEvidence::Unidentified(actual_cwd))) => last_cwd = actual_cwd,
-                Ok(Err(error)) => return Err(confirm(error.into())),
-                Err(_) => {},
-            }
-            let next = Instant::now() + Duration::from_millis(100);
-            if next >= deadline {
-                if !configured && let Some(actual_cwd) = last_cwd {
-                    if !recovery_cwd_matches(&actual_cwd, destination.cwd) {
-                        return Err(confirm(ConfirmationError::CwdMismatch));
-                    }
-                    break (actual_cwd, false);
-                }
-                return Err(unconfirmed("未取得可靠的原生会话身份。".into()));
-            }
-            sleep_until(next).await;
-        };
-        herdr.focus_target(&target.location).await.map_err(focus_error)?;
-        restored
-    } else {
-        let native = if let Some(launch) = &launch {
-            match launch.identity(herdr, |native| expected.verify(native)).await {
-                Ok(native) => Some(native),
-                Err(ConfirmationError::Herdr(error @ HerdrError::Timeout(_))) => return Err(unconfirmed(error.message())),
-                Err(error) => return Err(confirm(error)),
-            }
-        } else { None };
-        let core = herdr.focus_app_target(&target).await.map_err(focus_error)?;
-        match native {
-            Some(native) => (native.cwd, true),
-            None => {
-                let actual_cwd = core.pointer("/foreground/cwd").and_then(serde_json::Value::as_str)
-                    .or_else(|| core.get("cwd").and_then(serde_json::Value::as_str))
-                    .filter(|actual| recovery_cwd_matches(actual, destination.cwd))
-                    .ok_or_else(|| confirm(ConfirmationError::CwdMismatch))?;
-                (actual_cwd.to_owned(), false)
-            }
-        }
-    };
-    Ok(Restored { target, actual_cwd, confirmed })
+    let focused = if target.is_app() { herdr.focus_app_target(&target).await.map(drop) }
+        else { herdr.focus_target(&target.location).await };
+    focused.map_err(|error| RestoreError::Focus { target: target.clone(), error })?;
+    Ok(Restored { target, actual_cwd: native.cwd })
 }
 
-struct ExpectedNative<'a> {
-    id: &'a str,
-    file: Option<&'a str>,
-    cwd: Option<&'a str>,
-}
 
-impl ExpectedNative<'_> {
-    fn verify(&self, native: &NativeSession) -> Result<(), ConfirmationError> {
-        if native.session_id != self.id || !recovery_cwd_matches(&native.cwd, self.cwd)
-            || matches!((self.file, native.session_file.as_deref()), (Some(expected), Some(actual)) if !recovery_path_matches(std::path::Path::new(actual), expected))
-        {
-            return Err(ConfirmationError::NativeMismatch);
-        }
-        Ok(())
-    }
-}
-
-fn recovery_path_matches(actual: &std::path::Path, expected: &str) -> bool {
-    use crate::zones::{display_path, same_path};
-    same_path(&display_path(actual), &display_path(std::path::Path::new(expected)))
-}
-
-fn recovery_cwd_matches(actual: &str, expected: Option<&str>) -> bool {
-    let actual = std::path::Path::new(actual);
-    actual.is_absolute() && actual.is_dir() && expected.is_none_or(|cwd| recovery_path_matches(actual, cwd))
-}

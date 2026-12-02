@@ -120,7 +120,7 @@ pub(crate) struct MapNode {
     #[serde(default)]
     pub(crate) input_rule: Vec<InputRule>,
     #[serde(default, deserialize_with = "object_array")]
-    pub(super) output_rule: Vec<OutputRule>,
+    pub(crate) output_rule: Vec<OutputRule>,
     #[serde(default = "default_auto_approved")]
     pub(crate) auto_approved: bool,
     #[serde(default)]
@@ -148,6 +148,11 @@ pub(super) fn map_file_path(access: &FileAccess, directory: &Path, name: &str) -
         return Err(map_error("Map 文件不能是符号链接、重解析点或目录。"));
     }
     Ok(file)
+}
+
+pub(crate) fn read_map_bytes(access: &FileAccess, directory: &Path, name: &str) -> Result<Vec<u8>, DirectoryError> {
+    access.read(map_file_path(access, directory, name)?)
+        .map_err(|e| map_error(format!("Map 文件读取失败：{e}")))
 }
 
 pub(crate) fn read_map_source(access: &FileAccess, directory: &Path, name: &str) -> Result<String, DirectoryError> {
@@ -481,15 +486,15 @@ pub(crate) async fn edit_node(state: crate::AppState, name: String, identity: No
     }
 }
 
-fn check_child_interface(child: &WorkflowMap, target: &str, node: &MapNode) -> Result<(), DirectoryError> {
-    for input in &node.input_rule {
+pub(crate) fn check_child_interface(child: &WorkflowMap, target: &str, input_rule: &[InputRule], output_rule: &[OutputRule]) -> Result<(), DirectoryError> {
+    for input in input_rule {
         let id = input.id();
         if !child.input_files().iter().any(|file| file.id == id) {
             return Err(edit_error("node-map-input-unknown", format!("子 Map {target} 未声明同名公开输入 ID：{id}")));
         }
     }
     let outputs = child.map_output_rule.as_ref().map_or(&[][..], |rule| rule.files.as_slice());
-    for output in &node.output_rule {
+    for output in output_rule {
         if !outputs.iter().any(|file| file.id == output.id) {
             return Err(edit_error("node-map-output-unknown", format!("子 Map {target} 未声明同名公开输出 ID：{}", output.id)));
         }
@@ -544,7 +549,7 @@ pub(crate) async fn save_node(state: crate::AppState, name: String, draft: NodeS
             if has_bindings && let Some(target) = bot.and_then(|bot| bot.map_file.as_deref()) {
                 let child = read_map(access, &state.map_directory, target)
                     .map_err(|error| edit_error(error.code, format!("子 Map {target} 无法读取：{}", error.message)))?;
-                check_child_interface(&child, target, definition)?;
+                check_child_interface(&child, target, &definition.input_rule, &definition.output_rule)?;
             }
         }
         map.nodes.insert(draft.id, node);

@@ -8,7 +8,7 @@ import {
 
 import { NAMING_FIELDS } from './chatNaming'
 
-const TOKEN_PATTERN = /(\{(?:zone\.name|task\.name|agent|chat\.id)\})/
+const TOKEN_PATTERN = /(\{(?:zone\.name|task\.name|agent|chat\.no)\})/
 
 function tokenText(field: string): string {
   return `{${field}}`

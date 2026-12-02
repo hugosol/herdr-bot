@@ -35,7 +35,7 @@ export default async function script(context: Context) {
     if (original === null || typeof original !== "object" || !("id" in original) || original.id !== originalBot.id || (specification.bot?.id !== undefined && specification.bot.id !== originalBot.id)) fail("validate", "identity-conflict", "baseline Bot、request 与 revision 身份不一致。");
     if (!isDeepStrictEqual(original, originalBot)) fail("validate", "revision-conflict", "baseline 完整 Bot 与 revision.original 不一致。");
     if (originalBot.script !== undefined || originalBot.task_id !== target.task_id || originalBot.map_file !== target.map_file || !isDeepStrictEqual(specification.target, target)) fail("validate", "target-conflict", "baseline/request/唯一 Bot 绑定不一致。");
-    const candidate = { ...originalBot };
+    const candidate = { ...originalBot, visible: originalBot.visible ?? true };
     for (const [field, textId] of fields) {
       const input = files.find(file => file.id === textId)!;
       const text = await work.call("read_text", { path: input.path }, "parse", "invalid-format");

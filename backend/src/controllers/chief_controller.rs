@@ -3,6 +3,33 @@ use serde::Deserialize;
 use serde_json::json;
 use crate::{AppState, chief};
 use super::responses::HttpError;
+
+pub(crate) fn definition_routes(state: AppState) -> axum::Router<AppState> {
+    use axum::{Router, routing::get};
+    Router::new()
+        .route("/api/agent/scheduler/bots", get(super::bots_controller::list_chief_bots))
+        .route("/api/agent/tasks", get(super::tasks_controller::list_tasks))
+        .route("/api/agent/tasks/{id}", get(super::tasks_controller::get_task))
+        .route("/api/agent/scheduler/maps", get(super::scheduler_controller::list_maps))
+        .route("/api/agent/scheduler/maps/{name}", get(super::scheduler_controller::get_map))
+        .route("/api/agent/zones", get(super::zones_controller::list_zones))
+        .route_layer(axum::middleware::from_fn_with_state(state, require_chief))
+}
+
+async fn require_chief(
+    State(state): State<AppState>, auth: crate::sessions::AgentAuth,
+    request: axum::extract::Request, next: axum::middleware::Next,
+) -> Response {
+    let state = state.for_agent(auth);
+    if let Err(error) = chief::qualify(&state, state.caller_chat()).await {
+        return HttpError(error).into_response();
+    }
+    let response = next.run(request).await;
+    match chief::qualify(&state, state.caller_chat()).await {
+        Ok(_) => response,
+        Err(error) => HttpError(error).into_response(),
+    }
+}
 pub(crate) async fn get_current(State(state): State<AppState>) -> Response {
     match chief::get_current(&state).await { Ok(current) => Json(json!({"current":current})).into_response(), Err(error) => HttpError(error).into_response() }
 }
@@ -14,7 +41,10 @@ pub(crate) async fn release(State(state): State<AppState>, Json(input): Json<Rel
 }
 #[derive(Deserialize)]
 #[serde(rename_all="camelCase",deny_unknown_fields)]
-pub(crate) struct QualifyRequest { session_id: String }
-pub(crate) async fn qualify(State(state): State<AppState>, Json(input): Json<QualifyRequest>) -> Response {
-    match chief::qualify(&state, &input.session_id).await { Ok(current) => Json(json!({"current":current})).into_response(), Err(error) => HttpError(error).into_response() }
+pub(crate) struct QualifyRequest { chat_id: String }
+pub(crate) async fn qualify(State(state): State<AppState>, auth: crate::sessions::AgentAuth, Json(input): Json<QualifyRequest>) -> Response {
+    match chief::qualify(&state.for_agent(auth), &input.chat_id).await { Ok(current) => Json(json!({"current":current})).into_response(), Err(error) => HttpError(error).into_response() }
+}
+pub(crate) async fn locate(State(state): State<AppState>, _: super::extractors::system::ClosedOperation) -> Response {
+    match chief::locate(&state).await { Ok(value) => Json(value).into_response(), Err(error) => HttpError(error).into_response() }
 }

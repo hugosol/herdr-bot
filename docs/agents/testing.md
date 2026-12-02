@@ -29,6 +29,18 @@ cd "$BOT" || exit 1
 
 完整入口见验证项目 `README.md`。本文记录入口选择与安全约束；测试结果和性能记录留在运行日志中。
 
+## Chat 身份与接入资格专项
+
+[ADR 0021](../adr/0021-chat-identity-and-connection-authority.md) 的验证同时区分持久 Chat 身份、原生会话身份和本次接入资格。旧用例仅以原生 `sessionId` 上报或在关闭 connect-bot 后继续调用 workflow，已不满足新版契约，不能通过兼容分支保留通过结果。
+
+- 本地迁移工具定向检查为 `node --test scripts/migrate-chat-identity.test.mjs`。测试只创建独占临时历史与运行文件，验证 dry-run、元数据保留、重复执行、拒绝条件和备份，不操作真实数据。
+- 后端定向验证覆盖接入签发、不可变 token、离线业务拒绝、有效心跳恢复、清除后旧请求拒绝、会话切换记录、Resume 占用与显式记录选择。角色授权仍独立验证，token 有效不能替代 claim 或 execution 归属。
+- 原生专项须实际驱动主会话回退、编辑后重发，观察原生 ID 改变而 Chat ID 和接入保持；仅手发 `session` HTTP 不证明事件桥接有效。subagent 不得进入主 Chat 记录。
+- 页面专项核对每条原生记录的 Resume/Retro 选择、在线与离线保留的阻止反馈、备忘和 Run/chief 链接。必须观察实际所选记录，不能只检查标签。
+- 发起与 Resume 的默认环境降级仍须加载 connect-bot。启动 argv 只证明装配参数，须另取登记成功和原生恢复证据。token 不进入截图、SSE、日志、模型请求或持久历史。
+- 手动 off/on 创建新 Chat；历史 Resume 沿用原 Chat 且获得新凭据。后端重启后旧 token 失效，不承诺恢复旧运行状态。迟到注销不能删除新登记。
+- 关机相关验证继续使用安全关机壳，不授权实际关机。正式迁移重置与部署不是自动验收的一部分。
+
 ## 验收脚本的共享设施
 
 验证项目维护进程隔离、原生观察、模型传输、证据收集和设施自测。其 `README.md` 说明通用入口；本文和专项页保留产品场景的授权、配置和通过条件。网络护栏、Schema、文档检查和构建脚本仍由产品仓维护。
@@ -153,6 +165,197 @@ toolkit_baseline = 'C:/absolute/original-toolkit-checkout'
 
 同端命中、跨端无匹配、人工同值、Git 主工作树与目录缺失、四种环境降级、原文件头和来源 agent 冲突均保留独立格子。Task 发起的 Chat 已记录原生文件时，再次登记不会覆盖历史 cwd；本次实际 cwd 由恢复回执和当前会话登记分别展示。未记录原生文件的普通接入继续按既有规则补充历史。未启动、未定位或原生恢复选择框仍待处理时，不将选择框、存在的终端或最近的回执计为成功，专项不替用户选择分叉或继续。人工同值／无来源只改变一次本格的自有历史输入，Resume 前后均保留原始字节，并核对公开记录、既有持久格式和原字段；同一 Windows cwd 的尾斜杠不算换目录。安装端若不能构造真实 Git 歧义或缺少实际退出记录，不用控制结果补格。App 没有可据以确认历史 checkout 的归属，默认 cwd 用同一 Space 的独立原生空白 Tab 取证。错误／畸形／空成功等确定性外部响应、被拒绝的启动／定位以及其他原生身份冲突另用 `chat_resume`、`chat_resume_environment`、`chat_resume_omp`、`chat_resume_pi`、`chat_resume_timeout` 的公开 HTTP＋控制 CLI 边界；它们不证明安装宿主通过。新证据目录包含原始错误、HTTP、native 布局／进程／退出、SessionManager 历史及各仓原始日志。每格另保留一个独占、短路径的临时状态根（见该格 `root`），可在证据归档后独立删除；仅根进程结束或目录可以删除不构成退出证明。CLI 边界回归可用 `python "$TESTER/scripts/accept-paired-history-recovery.test.py"`，它不启动宿主。
 
+### Trigger 跨仓验收与原生交接
+
+在明确选定的独立 bot、tester Git worktree 中运行，不使用集成仓或其他票的产物。先记录两仓 revision／锁文件及本轮选中的 Bun 路径；`CARGO_TARGET_DIR` 为 bot 独占的绝对路径。在 Windows 下从 `$BOT` 运行下列命令。每组保留实际命令、原始 stdout／stderr、Cargo 报告的非零执行数和各自退出码；过滤了全部用例、只有 `--list` 或重新运行后丢弃原失败都不算通过。
+
+| 命令（从 bot 根运行） | 自动证据与覆盖归属 |
+| --- | --- |
+| `cargo check --manifest-path backend/Cargo.toml --all-targets` | 类型检查；不替代业务测试 |
+| `cargo test --manifest-path backend/Cargo.toml --test time_rules p` | 03：P6–P10 的 S2 字面时刻／输入行为 |
+| `cargo test --manifest-path backend/Cargo.toml --test trigger startup::` | 02：P1、P2、P4、P5、P11、P12、P19；`startup::scheduled::` 属 04（P3 时间分区、P6–P9 S1、P33）；启动型非法配置和有序降级属 06（P3、P19–P26、P32 对应分区） |
+| `cargo test --manifest-path backend/Cargo.toml --test trigger chat_message::` | 05：P15–P19、P29、P37；`chat_message::chief_fallback::` 属 09（P23、P28、P30、P31 对应分区） |
+| `cargo test --manifest-path backend/Cargo.toml --test trigger map_bot::` | 07：P11、P13、P19、P23、P24、P26 的 Map 分区 |
+| `cargo test --manifest-path backend/Cargo.toml --test trigger script_bot::` | 08：P11、P14、P19、P23、P24、P27、P36 的脚本分区，含真实 Bun 与 Windows 持句柄退出 |
+| `cargo test --manifest-path backend/Cargo.toml --test chat_creation initial_input_retry::`；同 target 另选 `a_timed_out_submission` 与 `launch_boundary_keeps_started` | 既有初始输入重试、提交不确定和启动事实 |
+| `cargo test --manifest-path backend/Cargo.toml --test chief_authority p3` | 既有重启、认领和确定／不确定启动 |
+| `cargo test --manifest-path backend/Cargo.toml --test chief_delegation task_bot_launches_independent_chat`；同 target 另选 `revoked_chief`、`startup_failures_keep_real_association` | 既有 chief 委派、授权和发起边界 |
+| `cargo test --manifest-path backend/Cargo.toml --test runtime_data default_and_delivered_creations`；同 target 另选 `real_restart_does_not_restore` | 既有交付配置、隔离存储和重启 |
+| `cargo test --manifest-path backend/Cargo.toml --test workflow_start manager_trigger_and_status`；同 target 另选 `chief_is_neither_a_node_target_nor_a_run_manager` 与 `app_root_run_waits_for_native_readiness` | 既有管理者、chief／node 角色和发起阶段 |
+| `cargo test --manifest-path backend/Cargo.toml --test workflow_dispatch rust_lifecycle::`；同 target 另选 `bot_targets::` 和 `roles::` | 既有脚本归属与进程、Bot 类型拒绝和派发角色 |
+| `cargo build --manifest-path backend/Cargo.toml --locked --bin herdr-bot --bin herdr-fixture` | 本轮生产后端与受控宿主；保留 Cargo `.d` 文件 |
+
+`workflow_dispatch rust_lifecycle::` 需要同一 bot worktree 的真实打包静态页：先在 `frontend` 运行 `bun install --frozen-lockfile` 和 `npm run build`，不需要启动浏览器。Cargo 检查和定向测试全部结束后再构建上述两个生产产物；业务入口运行期间不得并行使用同一个 Cargo target（Cargo 测试也可能改写其中的产物）。在 tester 根运行：
+
+```powershell
+python self_test.py --herdr-bot-worktree $BOT accept-trigger.test.py
+python run.py --herdr-bot-worktree $BOT accept-trigger `
+  --backend (Join-Path $env:CARGO_TARGET_DIR 'debug/herdr-bot.exe') `
+  --herdr-fixture (Join-Path $env:CARGO_TARGET_DIR 'debug/herdr-fixture.exe') `
+  --bun 'C:/absolute/installed/bun.exe' --cases all `
+  --evidence-dir 'C:/absolute/new-trigger-evidence'
+```
+
+10 的自动证据：`cron-initialization` 负责 P3 的 cron 动作／输入／匹配项分区；`scheduled-script`、`chat-not-started`、`chat-started`、`chat-start-unknown`、`message-outcomes`、`map-start` 负责 P34／P35。所有 case 用生产后端加载实际定义，匹配公开读回和独立宿主／脚本效果；cron 格最多等待约一分钟的真实分钟边界。设施自测不证明业务；只跑部分 case 会保留未运行项且非零退出。业务输出 `provenance.json`、`tester-run.json`、逐格 `case.json`、配置、日志和独立宿主效果；公开归档不含凭据原文。进程清理由 Windows Job Object 的退出观察确认，脚本格另保留真实 Bun 句柄证据。不启动安装宿主、不访问模型、不扩大 UI 范围。
+
+**交接给 11 前**：上述三类检查（bot、tester 设施、tester 业务）均通过并附原始证据；从下表逐格发给用户对应步骤，不把自动验证当作原生确认。TUI／App 均指本次独占安装实例；每个适用格取版本、定义、原始材料、实际原生目标／过程与公开读回、失败和所属退出，且不保留 token。H6 的 Chat、Map 分开取证，四个故障回合各自记录；H5 的 App 格只做未知启动负对照。
+
+| 人工项（状态：待用户确认） | 组合与原生材料 |
+| --- | --- |
+| H1（P12、P19） | TUI／App × OMP／Pi：[Startup Task](#启动-trigger-发起独立-task-chath1)（02），原生 agent、完整输入、文件、实际 cwd |
+| H2（P13、P19） | TUI／App × OMP／Pi：[Map 管理者／Run](#map-trigger-的管理者与-runh2h6)（07），Run 与实际管理者、材料和位置对应 |
+| H3（P15、P18、P19） | TUI／App × OMP／Pi：[固定 Chat](#trigger-向固定-chat-与当前-chief-发送h3h4含-p18p19)（05），A 原文一次、B 无接收、焦点留 B |
+| H4（P16、P18） | TUI／App × OMP／Pi：[当前 chief 更换](#trigger-向固定-chat-与当前-chief-发送h3h4含-p18p19)（05），B 原文一次、保留的 A 无接收且焦点留 A |
+| H5（P25） | TUI × OMP／Pi：原生拒绝、Tab 保留、仅备用启动；App × OMP／Pi：未知负对照；[Chat 降级](#chat-trigger-有序降级的原生验收h5h6)（06） |
+| H6（P26） | TUI／App × OMP／Pi：[Chat](#chat-trigger-有序降级的原生验收h5h6)（06）及 [Map](#map-trigger-的管理者与-runh2h6)（07），主 agent 启动后 ready／接入／投递／业务故障及无备用效果 |
+| H7（P28） | TUI／App × OMP／Pi：[ChiefAbsent 降级](#当前-chief-不存在时的-trigger-降级h7p23p28)（09），新 chief 原生启动和接入、只接收 B、无 A 重放 |
+
+### 按需执行原生 Trigger 专项
+
+H1–H7 的操作、断言和取证由 tester 的 `accept-trigger-native` 执行，人工票保留逐格证据审阅与签收。它与使用受控宿主的 `accept-trigger` 分开，不随普通回归启动。使用同一个 Windows 交互桌面上的独占宿主窗口；执行焦点格时不要同时操作这些窗口。不读取真实模型配置或用户认证，也不安装工具。
+
+沿用上方配对 Task 专项的显式 `owned-local-mechanics-only` 安装 JSON。路径、版本、官方 TUI 扩展、App/core、Chrome 和 Toolkit 均须声明。使用本次源码构建的生产后端、`recovery_herdr_proxy` 和已有 `safe_shutdown_shell` 产物，设置独占绝对 `CARGO_TARGET_DIR`；入口不运行全仓构建或回归。新增 recorder 的 `herdrArgs` 只用于将原始参数透明转交本轮故障观察器，不改写宿主参数或伪造宿主拒绝。
+
+```powershell
+python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-trigger-native `
+  --toolkit-worktree "$TOOLKIT_WT" --backend "$HERDR_BOT_BINARY" `
+  --isolated-config "$ISOLATED_INSTALLATIONS" --combinations all --cases all `
+  --evidence-dir "$NEW_EVIDENCE_DIR"
+```
+
+`--combinations` 可选 `omp-tui,omp-app,pi-tui,pi-app`。`--cases` 可选 `h1,h2,h3,h4,h5,h7`，以及 `h6-chat-ready`、`h6-chat-registration`、`h6-chat-input`、`h6-chat-business` 和对应的四个 `h6-map-*`。默认 `all` 保留四组合的 56 格；H5 App 两格标为启动未知负对照，不认证确定未启动降级。只选子集时即使 `selectedPassed=true` 仍非零，缺格保留。`--doctor` 仅核对来源、安装版本与产物，报告 `preflightPassed`，不执行原生格，也不返回完整验收通过。
+
+`summary.json` 为每格保留 case、H/P、组合、原始错误、清理结果和证据路径。`fullCoveragePassed` 只表示本入口全部原生格自动断言通过；`humanConfirmation` 始终为 `pending`，`acceptanceConfirmed=false`。清理失败或退出未确认时停止后续格，保留所属状态供复核，不用重试覆盖原失败。各格的具体判据仍为下列 H1–H7 步骤。
+
+输入验收区分发送正文与原生接收正文。宿主 CLI 参数仍逐字核对原始输入；原生历史与模型请求按已安装编辑器的提交规则核对期望：OMP/Pi 将 CRLF 或 CR 转成 LF，提交时按 JavaScript `trim()` 去除整条消息首尾空白；Pi 另将 Tab 转成四个空格，OMP 保留内部 Tab。固定指示之后的输入属于整条消息内部，不能单独裁掉其前导空白。仅转换预期文本，不转换实际证据；正文内部空格、内容、文件绑定、接收次数、接收目标和焦点仍须准确匹配。初始输入、H3/H4 定时消息、H6 输入回执及本机机械 provider 使用同一规则。
+
+设施自测使用 `python "$TESTER/self_test.py" --herdr-bot-worktree "$BOT" accept-trigger-native.test.py trigger-native-core.test.py trigger-native-messages.test.py trigger-native-failures.test.py`。设施自测不认证原生安装或人工票。
+
+### 启动 Trigger 发起独立 Task Chat（H1）
+
+支持组合逐格验收：Herdr TUI × OMP、Herdr TUI × Pi、Herdr App/core × OMP、Herdr App/core × Pi。复用上方「配对 Task 发起、ready 与初始输入」的实际安装、版本记录、独占 HOME／agent 配置／历史及宿主实例准备；使用各格自有服务配置、数值回环、本地机械 provider 或具名授权模型。TUI 使用与本格 agent 匹配的官方状态扩展；App 连接本格的实际 Space 与 core，不借用 TUI 扩展。未准备独占环境或缺原生证据的格保留未验证。
+
+1. 每格新建独占 zone 目录 `trigger-h1-work` 与默认目录 `trigger-h1-default`，分别登记同名 zone ID。在工作目录写入含唯一格标记的 `brief.txt`，保留原始字节。用产品正常入口保存普通 Task，名称 `H1 <宿主>-<agent>`，`chatName` 为 `H1 {task.name} {chat.no}`，agent 选本格，默认 zone 选 `trigger-h1-default`，固定 prompt 为 `H1 固定指示`，Skill 留空、模型与思考级别使用本格配置。记录来源 Task ID 与 Suite／固定扩展选择。
+2. 在本格 `meta-data/bots/h1-worker.json` 写入 `{"id":"h1-worker","name":"H1 worker","when":"","description":"","input_rule":"","output_rule":"","task_id":"<上一步来源 Task ID>"}`。按[启动 Trigger 示例](../../meta-data/docs/usage.md#后端启动-trigger)保存启用规则 `h1-startup`：`bot_id` 为 `h1-worker`，动作 zone 为 `trigger-h1-work`，`input` 使用带格标记的不同文本，保留 CRLF／制表符／首尾空格；`file_inputs` 为 `[{"id":"brief","zone_id":"trigger-h1-work","path":"brief.txt"}]`，`fallbacks: []`。留存定义与素材原始字节，确认没有旧同名记录，然后停止配置阶段的自有服务。
+3. 先启动本格独占宿主，再启动真实后端；此时不要打开浏览器。保留后端启动／规则日志，并通过数值回环读取公开界面：`GET /api/chats/{creation}`、`GET /api/chats/history` 及现有会话观察。用 `chatId`、来源 Task、原生 session ID、目标 Tab／Pane 或 App 终端地址与 core 实例把三方记录相互关联。成功接入需观察真实 connect-bot 登记，不代发登记；不保存 token。重复打开页面并再次启动后端时，分别保留未新增／只新增一次独立 Chat 和进程的对照。
+4. TUI 用 `herdr pane process-info --pane <Pane>`、`herdr agent get <Pane>` 和 `herdr api snapshot`；App 用 `herdr-app ls` 与 `hc get <终端地址> --json` 关联所属 Space、Pane、core 与实际终端。用本格 agent 的真实 native `session_start` 或进程观察记录 PID、原生 session ID 和 `process.cwd()`。cwd 必须是 `trigger-h1-work`，不能用启动 argv 或 Task 默认目录代替。以真实 agent 原生 JSONL／安装包 SessionManager 的首条 user 消息取原文（含 `brief` 地址），对比固定指示与输入字节；CLI 调用日志只说明装配，不证明终端接收。进程观察与记录采集不得改写原生历史、环境或接入状态。清理仅停止本格所属服务与宿主，确认所属进程实际退出。
+
+自动控制检查：`cargo test --manifest-path backend/Cargo.toml --test trigger startup::`。受控 Herdr＋真实后端的调用、提交和公开 Chat 记录不认证上述四格的原生发起、接入或输入；每格仍须人工确认。
+
+### Trigger 向固定 Chat 与当前 chief 发送（H3／H4，含 P18／P19）
+
+分别在 Herdr TUI × OMP、Herdr TUI × Pi、Herdr App/core × OMP、Herdr App/core × Pi 执行。沿用 [H1](#启动-trigger-发起独立-task-chath1) 的独占后端、宿主、agent 目录、连接及数值回环 provider；每个场景只操作本格拥有的两个 Chat 和宿主窗口。模型回复不是通过条件。每格为 H3 与 H4 分别准备后端配置，使用不同的未来 RFC3339 `once` 时刻；未完成准备就错过时刻的格不计通过。不要用页面聚焦或 `/api/chief/locate` 取证。
+
+1. **H3（P15／P18／P19）**：以相同名称 `Trigger H3 <宿主>-<agent>` 创建两个自有普通 Chat，给各自的原生历史打不同的准备标记，保存两个公开 `chatId` 和原生 session／Tab／Pane（App 另存 Terminal 地址和 core）。把较早 Chat 的精确 ID 写入动作 `{"type":"send_message","target":{"type":"chat","chat_id":"<A>"},"input":"  H3-<宿主>-<agent>-<轮次>\r\n\t原文  "}`；`fallbacks: []`。先确认这两个自有旧 agent 已正常退出，保留其原生历史。重启本格后端后按历史明确 Resume 两个 Chat 并确认各自重新在线。不使用最新 Chat／同名选择；等待时把原生焦点留在非目标 Chat B。
+2. **H4（P16／P18／P19）**：使用相同名称 `Trigger H4 <宿主>-<agent>` 的两个自有 chief Chat。预先保存 `target: {"type":"current_chief"}` 与独立 `input`（唯一 `H4-<宿主>-<agent>-<轮次>` 标记，并保留相同种类的空白），启动本格后端加载规则。正常发起 chief A，从 `GET /api/chief` 保存 A 的 `claimId`、`chatId` 与 phase；用既有 chief 释放操作释放该 claim（`POST /api/chief/release`，正文 `{"claimId":"<A 的 claim>"}`）。保留 A 的 Chat、原生 Tab／Pane、进程及历史，正常发起同名 chief B，再用 `GET /api/chief` 记录 B 的新 claim 和 Chat ID。商定时刻前将原生焦点留在 A；不要让 A 注销或关闭作为路由对照。
+3. **观察与判定**：每格保存截取时刻、规则原始定义、两个 Chat 的公开身份及原生布局；发送紧前与独立确认接收后，在 TUI 用 `herdr api snapshot` 核对 focused Workspace／Tab／Pane，在 App 用 `herdr-app ls`、`herdr-app status` 核对所选 Space／Tab／Pane，并用 `hc get <终端地址> --json` 关联 core 与实际终端。H4 在发送后再次读回 `GET /api/chief`，确认投递对应的 B 仍为本格当前 chief。比较两个 agent 发送前后的真实原生 user 消息记录：预期接收方只有一条完全相同的 UTF-8 消息，另一方在同一观察窗口内零条标记消息；不能用后端提交日志、模型回话、截屏中的片段或 `chatId` 单独代表接收。两次原生焦点都应留在指定非目标；不声称操作系统窗口置前。证据不保存 token。未观察原生正文与焦点的格保留未验证；清理仅结束确认为本格所有的进程。
+
+自动控制检查：`cargo test --manifest-path backend/Cargo.toml --test trigger chat_message::`。受控记录不代替 H3／H4 的安装宿主与原生消息证据。
+
+### Chat Trigger 有序降级的原生验收（H5／H6）
+
+沿用 [H1](#启动-trigger-发起独立-task-chath1) 的真实后端、独占宿主、版本记录、原生 agent 目录和数值回环 mechanical provider。每格配置独立的主／备用普通 Task、Bot、zone 和命名文件；`input` 分别用唯一标记 `H5|H6-<格>-PRIMARY` 与 `H5|H6-<格>-BACKUP`（`H5|H6` 选当前项），保留原文和文件字节。按[使用说明](../../meta-data/docs/usage.md#trigger-有序降级)把备用动作配置为 `chat/AgentStartRejected` 的第一项。每种故障用新的自有实例，不修改现有用户环境、认证或会话。真实后端从定义自主运行，不从测试接口触发。
+
+- **H5 正向（TUI × OMP、TUI × Pi）**：使用透明 CLI 记录器转发真实 `tab create`，拿到本次 Tab／Pane 后，只在首次指定 Pane 的 `agent start` 转发前设门闩。在等待期间用 `herdr pane run <Pane> '<无害的长时间前台程序命令>'`（例如本格 Node 运行一个定时退出进程）占用该 Pane；在产品启动调用时限内，用 `herdr pane process-info --pane <Pane>` 和 `herdr api snapshot` 确认实际前台进程、Pane 所属终端及目标未准备好接收启动命令，再放行**原样** `agent start`。必须从安装的 Herdr 获得实际结构化 `agent_pane_busy`；记录器不能自行构造错误。以该次宿主拒绝发生在向前台提交启动命令之前、原 Tab／Pane 持续存在、独立进程观察和对照原生 `session_start` 无主 agent 的组合取证，不能用一张事后无进程截图证明未启动。备用 Pane 不设门闩：预期总计两次 Trigger 动作、两次 Tab 创建和两个产品 `agent start` CLI 调用，主 Pane 无主 agent 或初始输入；备用 Pane 有一个真实 agent／接入，以及一次带备用文件绑定的原生初始输入。原 Tab 不被回滚。没有实际拒绝或不能排除主 agent 曾启动时，此格不通过。App/core 将创建与启动合并在 `tab.new`，未确认 spawn 的回执不是本白名单错误；在 App × OMP、App × Pi 分别保留失去观察的负对照，不把未知当成 H5 正向通过。
+- **H6（TUI／App × OMP／Pi）**：四个变体分别执行。先用实际 `session_start`、PID、cwd、会话文件及 Pane／Terminal 归属证明主 agent 已启动；App 另核对 `herdr-app ls` 和 `hc get <终端地址> --json` 的 Space、终端和 core，不能仅凭 `tab.new` 回执。用仅转发本格真实 connect-bot 上报的门闩分别阻断 `launch_ready`（允许先登记）和登记（保留实际 ready 报告）；让真实 agent 正常退出或等待原有超时以观察对应失败，不伪造上报、不代写接入。初始输入故障单独一轮：对真实本格终端的首次提交透明转发，留原响应并只在返回产品前丢失回执，须从实际原生 user 消息证明已提交一次、公开发起状态仍为投递未确认。后续业务故障再单独一轮：初始指示正常提交，令本机 mechanical provider 对本轮真实业务请求返回明确错误，取原生请求、错误和历史；发起成功不表示该业务成功。四轮分别核对公开发起阶段、保留的启动／输入事实和后端诊断，每轮只有一个 Trigger 动作、一次主 Tab 创建、一次主启动，备用 Tab／启动／输入均为零。若另外使用明确可识别的阻塞测试重试，按原策略独立计每次提交，不把它们计为 Trigger 动作。
+
+记录器仅代理本次已知宿主入口并记录阶段、目标与回执；不得复制接入 token。保留前后布局、原生进程与历史、转发／拒绝及下次调用时间、公开 `/api/chats/{id}` 和各自的输入／调用次数，最终仅清理本格的所属进程。自动证据使用 `cargo test --manifest-path backend/Cargo.toml --test trigger startup::` 及 `--test trigger chat_message::`；受控记录不认证上述安装宿主格。
+
+### Map Trigger 的管理者与 Run（H2／H6）
+
+组合逐格执行：Herdr TUI × OMP、Herdr TUI × Pi、Herdr App/core × OMP、Herdr App/core × Pi。沿用 [H1](#启动-trigger-发起独立-task-chath1) 的实际安装版本、隔离 HOME／agent 配置／历史、数值回环 provider 与所属进程清理要求。每格只操作独占宿主、后端、定义、目录和进程。选择不同轮次标记；没有对应原生证据的格保留未验证。
+
+1. 在本格创建管理者 zone `trigger-map-work`、Task 默认 zone `trigger-map-default`、材料 zone `trigger-map-materials` 和备用 zone `trigger-map-backup`；实际目录名与 zone ID 对应。用宿主原生界面准备名称恰为 `trigger-map-work` 的本机 Workspace 或 Space。记录原生容器身份与布局；不把默认容器当作 Map 管理者位置。在材料 zone 写 `brief.txt`，保留带格标记的原始字节。
+2. 通过正常入口保存一个 manager Task，agent 选本格，默认 zone 选 `trigger-map-default`，并保存不同于本次业务输入的固定指示、可识别的模型／思考级别和本格 Suite。若使用初始 Skill，选本格已安装的明确 Skill 并留存版本。另存普通节点 Task 与对应 Bot `map-worker`。在 `meta-data/workflow-maps/trigger-map.json` 保存本格 Map（`map_input_rule.files` 声明 `brief`，节点 `A` 以 `bot_id: "map-worker"` 绑定普通节点，固定执行 zone 为 `trigger-map-work`），再保存 `meta-data/bots/map-flow.json`：
+
+   ```json
+   {"id":"map-flow","name":"Map Trigger fixture","when":"","description":"","input_rule":"","output_rule":"","map_file":"trigger-map.json"}
+   ```
+
+3. 依[Map Trigger 格式](../../meta-data/docs/usage.md#trigger-发起-map-run)保存启用启动规则：`bot_id: "map-flow"`、`manager_task_id` 为本格实际 manager Task ID、`zone_id: "trigger-map-work"`、材料为 `[{"id":"brief","zone_id":"trigger-map-materials","path":"brief.txt"}]`。`input` 使用唯一轮次标记，保留 CRLF、制表符和首尾空白。保存定义、Task／Suite 和文件的原始证据。H2 使用空 `fallbacks`；H6 的唯一降级项为 `{"domain":"map","error":"AgentStartRejected"}`，动作调用另外绑定普通 Task 的备用 Bot，明确给出 `trigger-map-backup`、不同消息和独立文件，预先确认其配置有效。配置阶段结束后停止自有后端；正常启动本格宿主与后端，不使用页面或测试入口发起 Run。
+
+**H2（P13／P19）。** 从日志取得 `run`，独立读 `GET /api/workflow/runs/{id}`、`GET /api/chats/history` 和在线会话。核对冻结 Map、`run.manager.chatId`、来源 Task、实际材料绑定、业务原文及未完成的 Run。按 H1 的 TUI `pane process-info`／`agent get`／`api snapshot` 或 App `herdr-app ls`／`hc get <地址> --json`，关联实际 Workspace／Space、Tab、Pane、core、agent 进程、原生会话 ID／文件与 `process.cwd()`；cwd 必须是 `trigger-map-work`，不是默认目录或仅检查 argv。核对实际安装运行所选 agent、Suite／manager 固定扩展、模型和思考级别，观察真实 connect-bot 登记，不保存 token。比较原生首条 user 记录中的固定指示、命名材料地址、逐字业务原文和独立材料字节；如果用已安装 Skill，应取原生展开证据。不能用命令日志代替原生接收，也不能用 Run 发起宣称业务完成。
+
+**H6（P26）。** 每个组合单独做以下四轮，先从真实 native session、PID、cwd 和宿主布局确认该 Run 的管理者已启动。每轮保存从宿主调用到公开 Run 读回的时间线。代理只透明转发本格宿主或 connect-bot，记录目标、事件类型、处置及可公开的原始回执，不保存凭据。不要伪造上报、改写历史或代替原生步骤。
+
+- **ready 失败：** 允许真实管理者登记，只阻断其真实 `launch_ready`；让管理者正常退出或等待原有时限。**接入失败：** 另起一轮，保留真实 ready，只阻断登记，等待实际退出或超时。两轮都应保留管理者已启动的事实，不确认输入提交；登记成功的轮次另保存可读的 Chat 证据。
+- **提交结果未知：** 透明转发首次实际初始输入，观察真实终端已收原文，再丢弃返回产品的回执并保留原始回执。以原生 user 记录确认只收到一条，有相同的 Run／Chat 关联；Run 的 `startupError.effects.inputOutcome` 为 `unknown`，不把未确认当作没有投递。
+- **后续失败：** 正常确认管理者初始输入，沿既有管理者工具检查输入并派发本格节点；让数值回环 provider 对节点的实际业务请求返回明确错误，或由真实宿主明确拒绝该节点的启动。保留实际工具回执、原生请求／错误或宿主拒绝及 Run／node 公开读回。不得把节点自身的启动拒绝当作主 Run 的管理者拒绝。
+
+每轮在实际失败后比较输入和调用记录：主管理者一次启动；业务轮的节点承载单独计数；没有备用 zone 的 Tab、备用 agent、Chat 或标记输入。至少以靠前和靠后的原生布局、调用记录和公开 Run／Chat 核对零调用，不能只看降级日志。结束后只停止本轮所属进程并确认实际退出。S1 控制检查：`cargo test --manifest-path backend/Cargo.toml --test trigger map_bot::`；并运行受影响的 `workflow_start`、`workflow_dispatch`、`chief_delegation` 定向回归。受控宿主结果不认证上述安装宿主格。
+
+### 当前 chief 不存在时的 Trigger 降级（H7／P23、P28）
+
+Herdr TUI × OMP、Herdr TUI × Pi、Herdr App/core × OMP、Herdr App/core × Pi 分格执行。沿用 [H1](#启动-trigger-发起独立-task-chath1) 的实际安装、独占宿主、HOME／agent 配置、原生历史和数值回环机械 provider。不使用现有用户会话或认证。
+
+为每格新建独占目录，在其中运行 `herdr-bot.exe --config <本格绝对路径>/h7.toml`。以下端口和安装路径为示例：替换为本格启动前确认未占用的高位数值回环端口，以及本次构建的页面和安装二进制。TUI 用 `backend = 'tui'`；App 改成 `backend = 'app'` 并指定本格 App/core。独占宿主中须有唯一同名的 `h7-owned` Workspace／Space。`unused.bat` 可写 `@exit /b 1`，本场景不触发固定操作或关机。
+
+```toml
+listen_addr = '127.0.0.1:51987'
+static_directory = 'C:/absolute/bot-worktree/backend/static'
+data_directory = '.data'
+paths_file = 'h7-paths.toml'
+
+[mdns]
+enabled = false
+[operations.start]
+script = 'unused.bat'
+working_directory = '.'
+[operations.stop]
+script = 'unused.bat'
+working_directory = '.'
+[herdr]
+backend = 'tui'
+workspace_name = 'h7-owned'
+executable = 'C:/absolute/herdr.exe'
+app_executable = 'C:/absolute/herdr-app.exe'
+core_executable = 'C:/absolute/hc.exe'
+[tasks]
+storage_file = 'meta-data/tasks.json'
+metadata_file = 'C:/absolute/bot-worktree/meta-data/task-options.toml'
+[zones]
+registry_file = '.data/zones.json'
+[sessions]
+history_file = '.data/session-history.json'
+[scheduler]
+bot_directory = 'meta-data/bots'
+map_directory = 'meta-data/workflow-maps'
+run_directory = '.data/workflow-runs'
+```
+
+`h7-paths.toml` 声明 `[roots]` 下的 `toolkit`、`omp_agent`、`pi_agent` 三个绝对路径。`toolkit` 指向本格带冻结依赖的独占 Toolkit 副本；在该副本的 `extensions/connect-bot/config.yaml` 将 `endpoint` 设为本格 `http://127.0.0.1:<端口>`，保留 `requestTimeoutMs`，不改用户副本。后两个根指向本格的 agent 目录，TUI 对应目录包含 H1 所述的官方状态扩展，App 不借用它。保留本格版本、配置和端口，不保存接入凭据。
+
+准备阶段先不放 Trigger 文件。用本格服务登记 `h7-work` zone；在正常 Task 入口保存一个 **chief** 类型 Task，名称 `H7 chief <格>`、Chat 命名规则 `H7 {task.name} {chat.no}`，agent 选本格，模型与思考级别使用本格配置，Suite、初始 Skill 和固定 prompt 均留空。保留 Task ID、配置与 zone 路径。用 `GET /api/chief` 确认 `{ "current": null }`，用原生布局和历史确认没有本格旧 chief，停止配置阶段的自有后端。
+
+在本格服务配置目录下的 `meta-data/bots/h7-chief.json` 保存以下定义（把 `CHIEF_TASK_ID` 换成实际 ID）：
+
+```json
+{"id":"h7-chief","name":"H7 chief","when":"","description":"","input_rule":"","output_rule":"","task_id":"CHIEF_TASK_ID"}
+```
+
+同目录的 `meta-data/triggers.json` 只保存以下规则。将 `CELL` 在两处换成本格独有标记；A 和 B 必须不同，保留 B 中的 CRLF、制表符及首尾空格。先启动本格宿主，再启动生产后端；不要从页面手动发起：
+
+```json
+[
+  {
+    "id": "h7-chief-absent",
+    "enabled": true,
+    "condition": {"type":"startup"},
+    "action": {"type":"send_message","target":{"type":"current_chief"},"input":"H7-CELL-A-NOT-DELIVERED"},
+    "fallbacks": [{
+      "on": {"domain":"chat","error":"ChiefAbsent"},
+      "action": {"type":"call_bot","bot_id":"h7-chief","zone_id":"h7-work","input":"  H7-CELL-B\r\n\t独立初始输入  ","file_inputs":[]}
+    }]
+  }
+]
+```
+
+1. 保存定义原文及启动诊断：第一个动作确定 `ChiefAbsent`；第二个动作调用指定 Bot，并有一个创建 ID。用 `GET /api/chief` 读回 `phase: "registered"`、`claimId`、`chatId`、`creationId`；用 `GET /api/chats/{creationId}` 和 `GET /api/chats/history` 核对同一 Chat、来源 chief Task、初始输入 B 和提交结果，不含凭据。使用真实 connect-bot 登记，不代发。记录一份当前认领和独立的原生启动数量，不能相互替代。
+2. 按 H1 的原生观察方法关联该 Chat 的 PID、session、cwd、Tab／Pane（App 另核对 Space、Terminal 与 core），确认真实新进程在 `h7-work`。保存本格所有本次原生会话的 user 消息记录：新 chief 的第一条应包含 chief 通用说明和恰好一次逐字节相同的 B。在创建成功后继续观察 5 秒并获取全部本格新增 user 消息，与启动前的历史和布局对照，确认没有 A、没有另一次提交、没有额外启动。后端日志或 Chat 发起选项不证明终端接收，也不能独立证明 A 没有重放。
+3. 保留诊断、公开角色读回、原生进程／布局、观察起止时刻、原生输入原文和所属进程退出证据。只有实际原生创建、接入、B 接收及无 A 重放均被观察的格可由人工确认；缺格保留未验证。仅清理本格拥有的资源。
+
+自动控制检查：`cargo test --manifest-path backend/Cargo.toml --test trigger chat_message::chief_fallback::`。受控宿主的独立启动和提交记录不认证安装宿主、实际 agent 或原生历史。
+
 ### Task 发起与初始输入（S1）
 
 用独占绝对 `CARGO_TARGET_DIR` 运行 `cargo test --manifest-path backend/Cargo.toml --test chat_creation`。受控 TUI、App/core 的记录检查所选容器、固定扩展与 Suite、终端收到的原始输入，以及当前启动与目标的匹配；原生上报通过生产 `/api/sessions/events`，关机状态使用记录安全的替身，不调用系统关机。页面定向检查为 `npm --prefix frontend run test:browser:build -- chatCreation.spec.ts --workers=1`；受控上报独立于页面，浏览器只观察创建 HTTP 进度。以上不认证真实安装宿主、framework 或模型行为。
@@ -234,7 +437,7 @@ python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-paired-chief-run `
 
 结构化交付定向入口为 `cargo test --manifest-path backend/Cargo.toml --test chief_delegation --test chief_authority -- --nocapture`。其中 `task_bot_launches_independent_chat_with_previewed_input_and_durable_sender_identity`、`reports::task_reports_validate_declared_files_separately_from_prose` 和 `map::map_reports_only_the_requested_finished_run_outputs` 核对预览、变化拒绝、实际提交、独立文件字节、报告 journal 与重启后的公开读回；取消时不提交启动，原生确认由跨仓／原生专项另验。`receipts::manual_resend_keeps_original_report_and_stops_notifying_after_receipt` 对照原 chief 不在在线清单时陌生报告和文件的授权读取、原报告手动重发与接收去重。两个故障入口 `reports::p21_real_save_failure_neither_notifies_nor_claims_success` 和 `reports::p21_report_is_public_before_notification_and_failure_survives_restart_without_replay` 分别观察真实保存拒绝与外部拒绝；两者均保留至少 46 秒的实际外部记录和独立 journal 对照。
 
-P57 用 `--test chief_delegation cutover_cleanup::cutover_rebuilds_current_chief_without_old_report_or_run_authority -- --exact --nocapture`。实际隔离后端退出后清理四份 chief 运行记录并离线移走整个旧 Run；重启后通过公开 Resume／登记重新建立当前 chief，以恢复旧 manager 的 Chat 同时无报告、管理或 finish 权限为反例。比较历史、实际文件与归档记录字节；不触及用户历史或现场数据。可与[交付与现场交接](../bot-map-contract-refactor-delivery.md#本轮产品自动证据)的 P56/P55 证据分别对照。
+P57 用 `--test chief_delegation cutover_cleanup::cutover_rebuilds_current_chief_without_old_report_or_run_authority -- --exact --nocapture`。实际隔离后端退出后清理四份 chief 运行记录并离线移走整个旧 Run；重启后通过公开 Resume／登记重新建立当前 chief，以恢复旧 manager 的 Chat 同时无报告、管理或 finish 权限为反例。比较历史、实际文件与归档记录字节；不触及用户历史或现场数据。
 
 ### 运行前提
 
@@ -242,6 +445,14 @@ P57 用 `--test chief_delegation cutover_cleanup::cutover_rebuilds_current_chief
 - 浏览器验收需要本机 Chrome。源码更新后使用 `test:browser:build`，由它先构建前后端和安全关机壳再执行验收；仅调试已构建产物时使用 `npm --prefix frontend run test:browser`。
 - 不同源码副本使用独立 `CARGO_TARGET_DIR`；测试程序会内嵌源码路径。性能比较顺序运行，避免多轮检查争抢同一资源。
 - 原生可见性浏览器清理分别确认根进程和独占 profile 的进程退出。Node `exit` 事件或独立 Windows 句柄可确认根进程退出；随后观察进程须在独立时限内确认携带该 profile 路径的残留 Chrome utility 进程退出，才允许删除 profile。`taskkill` 返回码或输出不能代替退出确认。
+
+## Ticket 13 交接专项的定向开发检查
+
+Tester 的 `accept-rust-script-bots` 保留历史命令名，但执行真实 TypeScript/Bun 与生产 HTTP。当前入口显式接收 `--backend`、`--herdr-fixture`、`--toolkit-worktree`、`--bun` 和新的 `--evidence-dir`；具名 case 为 `bun-context`、`bun-roundtrip`、`bun-rejections`、`bun-partial`。不再由该入口运行无关全套构建或原生专项。先从所选 tester 根通过 `run.py --herdr-bot-worktree "$BOT" accept-rust-script-bots --help` 核对参数。
+
+`check-revise-bot-guides` 改用显式 `--backend`、`--herdr-fixture` 和 `--cases revision-wiring`，不再接收 `--target-dir`。它只验证维护中的四字段 revision 夹具；退役 wrapper／Task 的部署和原生消费不计为通过。两入口都要求当前产品产物、匹配 depfile 和打包页面。完整专项的原生、真实模型及各仓检查仍分别留档，定向开发检查不能补齐缺格。
+
+`recovery_herdr_proxy` 的 `reject-notification` 只拒绝 chief 报告通知；`reject-workflow-notification` 只拒绝 Run 报告通知。两个故障开关相互独立，初始业务输入照常透传。代理记录 `notification` 和 `workflowNotification` 以区分两条路径。仅在本轮自有代理目录设置这些故障，不操作正常用户服务。
 
 ## 动态 TypeScript 脚本验证
 
@@ -253,7 +464,7 @@ P57 用 `--test chief_delegation cutover_cleanup::cutover_rebuilds_current_chief
 
 ## 脚本表示验证
 
-`python -m pip install -r scripts/requirements-contracts.txt` 安装单独的 Schema 验证依赖后，`python scripts/test-script-contracts.py` 从公开文件 seam 消费 `docs/contracts/script-bots.schema.json` 和独立 JSONL 字面实例。离线检查类型、必填、互斥、相对 TS 路径、完整配置形状、无 Chat 来源与失败效果表达；不启动宿主／服务、不写业务配置，不以源码快照验证接线。跨材料身份／revision／正文确认及真实保存仍是业务实现的公开 HTTP／文件验收，不能由 Schema 通过推断。
+`python -m pip install -r scripts/requirements-contracts.txt` 安装单独的 Schema 验证依赖后，`python scripts/test-script-contracts.py` 从公开文件 seam 消费 `meta-data/docs/contracts/script-bots.schema.json` 和独立 JSONL 字面实例。离线检查类型、必填、互斥、相对 TS 路径、完整配置形状、无 Chat 来源与失败效果表达；不启动宿主／服务、不写业务配置，不以源码快照验证接线。跨材料身份／revision／正文确认及真实保存仍是业务实现的公开 HTTP／文件验收，不能由 Schema 通过推断。
 
 ## TypeScript 空白创建公开 HTTP／文件回归
 
@@ -273,19 +484,19 @@ cargo test --manifest-path backend/Cargo.toml --test workflow_dispatch rust_crea
 
 ## TypeScript 四字段合并保存公开 HTTP／文件回归
 
-`cargo test --manifest-path backend/Cargo.toml --test workflow_dispatch rust_save_ -- --nocapture` 执行真实 Bun 保存。比较实际文件、完整 Bot／目标及新 revision。用独立原文验证 CRLF、LF、空行、tab 和首尾空格；下游只从声明的 ID 读取，handoff 不带正文。并发修改、过期 revision 或错误绑定应拒绝。已保存但材料失败时保留部分效果，不回滚或刷新 baseline。具体输入和授权见[共同业务材料契约](../business-materials.md)。
+`cargo test --manifest-path backend/Cargo.toml --test workflow_dispatch rust_save_ -- --nocapture` 执行真实 Bun 保存。比较实际文件、完整 Bot／目标及新 revision。用独立原文验证 CRLF、LF、空行、tab 和首尾空格；下游只从声明的 ID 读取，handoff 不带正文。并发修改、过期 revision 或错误绑定应拒绝。已保存但材料失败时保留部分效果，不回滚或刷新 baseline。具体输入和授权见[共同业务材料契约](../../meta-data/docs/business-materials.md)。
 
-## 首条创建map发布与离线切换演练
+## 创建map 发布回归
 
-从本票 worktree 构建真实页面和后端，使用独占绝对 `CARGO_TARGET_DIR`；按[交付与现场交接](../bot-map-contract-refactor-delivery.md#本轮产品自动证据)精确选择发布定义、受控宿主与真实文件、浏览器和隔离生命周期/清理用例。静态核对最终节点保留 `map`／`handoff` 并新增 `created_map`；通过运行入口另行核对 `finish` 必须登记该公开身份文件，以及父层只接收声明的同名子集。真实交付取证须比较身份文件的 `map_file` 与最终配置实际文件名；原先无公开输出的历史演练不能验证该修订。演练不操作现场或启动生成的业务，实际用户验收与原生 tester 证据分别记录。
+使用 `cargo test --manifest-path backend/Cargo.toml --test workflow_dispatch selected_flow::` 检查发布定义与隔离执行；页面检查使用 `npm --prefix frontend run test:browser:build -- selectedFlow.spec.ts --workers=1`。这两层检查不证明真实模型行为或现场切换完成。
 
-## 发布创建图迁移回归（P22／P23／P27／P28）
+## 创建流程夹具回归
 
-用本轮构建的页面和独占 Cargo 目录运行 `cargo test --manifest-path backend/Cargo.toml --test workflow_dispatch create_migration_ -- --nocapture`。发布 V1 Map 通过 Bun 执行创建和保存。核对命名文件、公开完整读回、revision、报告及显式 complete／finish；通过独立预期确认无关定义不变。这不证明模型遵从指引。原生材料消费和业务确认另跑下文创建及修订入口。修订可追加 `--cases task-no-materials` 定向复跑通用保存，不能代替完整矩阵。
+`cargo test --manifest-path backend/Cargo.toml --test workflow_dispatch create_migration::` 覆盖真实 Bun 文件消费、保存读回、revision、报告和显式完成。退役流程使用测试自有定义，不要求恢复发布 Map；当前发布定义与测试夹具分别核对。
 
 ## 发布成果批准职责与 V1／V2 独立性（P17／P31／P34／P35／P38）
 
-`cargo test --manifest-path backend/Cargo.toml --test workflow_dispatch create_migration:: -- --nocapture` 比较发布 Map 实际配置与独立的批准模式和结束节点预期。按 [运行时批准协议](../workflow-runtime.md#角色责任与批准动作矩阵) 判断职责，不能从旧报告开关机械推导批准模式。
+`cargo test --manifest-path backend/Cargo.toml --test workflow_dispatch create_migration:: -- --nocapture` 比较发布 Map 实际配置与独立的批准模式和结束节点预期。按 [运行时批准协议](../../meta-data/docs/workflow-runtime.md#角色责任与批准动作矩阵) 判断职责，不能从旧报告开关机械推导批准模式。
 
 按 [当前 V2 材料契约](../../meta-data/workflow-maps/create-bot-v2/materials.md)核对独立的命名 `request`、本次要求（runInput）、W1 的 `bot_requirements`、W2 对同一 `request` 的绑定和 `created_bot` 身份交付；对照实际文件与服务读回对象，不要求旧批准材料或配置副本。成功报告本身不能批准或完成节点。保留显式批准、complete／finish 的独立证据，并确认 V1 Run 和 request 不变。受控宿主与 HTTP 的人工来源不证明原生 Yes 或真实模型遵从。
 
@@ -337,7 +548,7 @@ python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-node-approval-handoff
 
 参数必须是显式绝对路径，证据目录必须不存在；`--backend` 是本 worktree 生产 `herdr-bot.exe`，旁置同次构建的 `herdr-paths.exe`、`herdr-fixture.exe` 与 `examples/safe_shutdown_shell.exe`。使用独立绝对 `CARGO_TARGET_DIR`、两仓现有 frozen-lock 依赖及 Bun 1.4.4。paths 沿用共享原生验收设施的只读 `herdr`、`omp_package`、`pi_package`、`omp_state_extension`、`pi_state_extension`。授权模型 JSON 使用 `provider/model/baseUrl/apiKeyEnv`，可选参数沿用共享模型传输设施；不限定模型产品，不发现用户认证、不安装宿主、不回退受控响应、不重试模型业务决策。缺授权保留四格未验证并非零退出。
 
-已明确授权某个只读 auth 文件时，可用既有 `python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-workflow-codex --scenario node-approval-handoff --hosts omp,pi --backend "$HERDR_BOT_BINARY" --toolkit "$TOOLKIT_WT" --paths-file "$ISOLATED_PATHS" --pi-package "$PI_PACKAGE" --auth-file "$AUTHORIZED_AUTH_FILE" --evidence-dir "$NEW_EVIDENCE_DIR"`。先用同一命令加 `--smoke`、不同的新证据目录独立核对 `serverModel=gpt-6-luna`。该既有传输仅支持 canonical `gpt-6-luna`，这是传输／本次授权边界，不是产品模型限制；不复制、刷新或修改认证，不将凭据正文写入证据。业务阶段保留真实 SDK 原生调用决策与安装宿主执行；不声称两宿主直接使用 Codex wire。专项不把烟测通过当作业务四格通过。已独立完成全仓检查时，可在交接专项或该 Codex wrapper 追加 `--native-only`，仅运行原生场景以避免重复全仓检查；可用 `--hosts omp --cases auto` 或 `--hosts pi --cases manual` 选择单格，`--cases` 默认为 `all`，仍运行所选宿主的自动／人工两模式。过滤或 native-only 始终保留完整覆盖清单中未验证项、`passed=false` 与非零退出，不单独认证整票，须与本次未受影响源码的全仓结果分别交付。
+已明确授权某个只读 auth 文件时，可用既有 `python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-workflow-codex --scenario node-approval-handoff --hosts omp,pi --backend "$HERDR_BOT_BINARY" --toolkit "$TOOLKIT_WT" --paths-file "$ISOLATED_PATHS" --pi-package "$PI_PACKAGE" --real-model-config "$REAL_MODEL_CONFIG" --evidence-dir "$NEW_EVIDENCE_DIR"`。先用同一命令加 `--smoke`、不同的新证据目录独立核对 `serverModel` 与配置的 model 一致。该传输使用配置指定的模型 ID，并核对实际返回身份，不继承用户默认模型；不复制、刷新或修改认证，不将凭据正文写入证据。业务阶段保留真实 SDK 原生调用决策与安装宿主执行；不声称两宿主直接使用 Codex wire。专项不把烟测通过当作业务四格通过。已独立完成全仓检查时，可在交接专项或该 Codex wrapper 追加 `--native-only`，仅运行原生场景以避免重复全仓检查；可用 `--hosts omp --cases auto` 或 `--hosts pi --cases manual` 选择单格，`--cases` 默认为 `all`，仍运行所选宿主的自动／人工两模式。过滤或 native-only 始终保留完整覆盖清单中未验证项、`passed=false` 与非零退出，不单独认证整票，须与本次未受影响源码的全仓结果分别交付。
 
 交接专项的模型身份检查仅将 `POST /chat/completions` 计为真实 completion，并在现有 30 秒请求预算内观察在途请求完成；其他流量原样保留并单独计数，不按 HTTP 状态筛除失败。真实 completion 的错误、缺失／错误模型身份及零 completion 均拒绝通过。离线边界回归为 `NODE_APPROVAL_HANDOFF_TOOLKIT="$TOOLKIT_WT" python "$TESTER/scripts/accept-node-approval-handoff.test.py" ModelIdentityBoundary`，不代表真实模型业务通过。
 
@@ -350,28 +561,6 @@ python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-node-approval-handoff
 夹具输入回归为 `cargo test --manifest-path backend/Cargo.toml --test workflow_start handoff_order_requires_a_declared_map_input_before_manager_preparation -- --nocapture`；它不认证原生业务。
 
 每格保留原生 SessionManager 历史、模型实际请求与返回身份、工具调用／结果、透传 HTTP、独立预期、真实材料、公开 Run、源码／锁文件／产物／安装身份、原始与清理错误。单宿主仅诊断；任一检查失败、coverage 缺失或清理失败，整体不得通过。入口顺序运行本仓 frontend build、指定 Cargo build、完整后端／前端／浏览器检查，以及 toolkit typecheck／test／check:integrations 和受影响 node docks；配对 dock 使用本次安全壳，绝不用生产后端执行关机回归。CLI 安全自测为 `NODE_APPROVAL_HANDOFF_TOOLKIT="$TOOLKIT_WT" python "$TESTER/scripts/accept-node-approval-handoff.test.py"`，只证明 fail-closed、旧证据保护、绝对路径和无模型产品限制，不证明真实模型遵从。
-
-### 发布 V1 与非 V2 节点职责专项（S2／S3）
-
-```sh
-python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-node-approval-v1 --toolkit-worktree "$TOOLKIT_WT" --backend "$HERDR_BOT_BINARY" --hosts omp,pi --paths-file "$ISOLATED_PATHS" --model-config "$AUTHORIZED_MODEL_CONFIG" --evidence-dir "$NEW_EVIDENCE_DIR"
-```
-
-所有路径必须显式绝对，证据目录必须不存在。生产后端必须来自参与 worktree 的独立绝对 `CARGO_TARGET_DIR/debug`，不使用协调仓或旧产物。依赖按两仓既有 frozen lock 准备，Bun 1.4.4；paths 声明 `herdr`、`omp_package`、`pi_package`、`omp_state_extension`、`pi_state_extension`、`wayfinder`、`wayfinder_skills`、`pi_extensions`、`codebase_memory_mcp`、`chrome`，可选 `native_shell`。只读原生扩展与安装目录，不读取其 settings、models、历史或认证。模型 JSON 沿用 `provider/model/baseUrl/apiKeyEnv`，仅消费明确授权变量，不限制产品模型。
-
-用户已经明确授权某个 auth 文件时，复用 `python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-workflow-codex --scenario node-approval-v1 --hosts omp,pi --backend "$HERDR_BOT_BINARY" --toolkit "$TOOLKIT_WT" --paths-file "$ISOLATED_PATHS" --pi-package "$PI_PACKAGE" --auth-file "$AUTHORIZED_AUTH_FILE" --evidence-dir "$NEW_EVIDENCE_DIR"`；先用同入口 `--smoke` 和另一个新证据目录检查真实返回身份。该传输只支持 canonical `gpt-6-luna`，每个实际 `serverModel` 必须匹配；不复制、刷新或修改 auth，不把传输烟测当业务验收。HTTP 200 的 `error`／`response.failed` 终帧保留白名单错误类别和请求结构计数，不记录原文；无终帧的超时保留已观察到的帧数与 SDK 状态，不推断上游错误或重发请求。
-
-独占发布副本保留所有 node 的真实 Task、Suite、初始 Skill、宿主与业务职责，只重定位物理位置、传输及存储。两个 V1 Run 分别由 OMP／Pi 原生管理者协调，内部编写者／优化者仍使用原发布的混合宿主；不会将节点全改为管理者宿主。新 request 由真实模型生产，真实 Bun 创建与保存；保存只接收 baseline 和四份明确命名正文。完整 Bot／目标／新 revision、实际文件字节、原生确认真实返回及管理者显式 complete／finish 交叉核对，不能由成功文字或 Schema 代替。其余四张非 V2 发布 Map 也分别由 OMP、Pi 管理者独立执行。五张 Map 共十格；按管理者宿主分别记录 22 个发布节点的 S2 和 S3，加上两个宿主各自的 P31／P35，共 92 项。outer 中嵌套的 V1 子 Run 不能替代独立顶层 V1 格。Tibo 只读真实公开页面，临时目录调查仅指词典重定位的独占目录，不扫描用户 TEMP 或部署环境。两个调查节点没有命名输出约定，按各自保存的报告正文和真实来源验收；目录报告须给出项目绝对路径及 branch。静默观察保留所属 Session 的已接受 heartbeat 原始 wire 索引，不将其计为业务推进；其他写入仍拒绝，同时核对公开 Run、报告和待处理报告不变。
-
-页面专项 `node-approval-v1-browser.mjs` 读取上述真实定义与真实 Run，逐节点比较独立字面模式、当前配置、冻结模式和实际来源，并保留截图／公开 JSON；不新增通用控件保存用例、不通过 HTTP 代原生批准。打开当前节点编辑器会以 `POST .../nodes/edit` 读取草稿；只接受当前 Map／node 的纯 `{id}` 查询，不把保存或其他写请求豁免为观察。打包页与业务判据分开收证；页面清理缺 Chrome 退出确认时不得继续派发。原生 Yes 只能作用于本次 owned pane，必须看到选中项并核对原始 UI true 返回；原生 Ask 业务问题不能通过取消表单或强迫工具顺序规避。外层创建 Task 可核对原生表单控件之前展示的完整候选，选项与默认值不充当授权；比较原生表单返回的选项值与 Ask 工具返回的可读标签，不将二者按裸字符串对比。单请求容量下，由真实 manager 逐个派发 V1 就绪节点（含嵌套 V1），不改发布依赖或模型并发。业务输入只供给当前 Run 及其真实子 Run；任一实际节点已失败时，本格不能以 retry 补齐原执行的覆盖，立即保留该节点、报告和当前公开事实，不继续等待整格超时。仍 running 的节点不按失败处理。顶层 V1、外层创建、修订和规划场景在各格独占的 MCP runtime/cache 中先索引参与 worktree 并核对 ready 与源码根，再启动业务；不修改共享索引配置。透明代理保留 manager collect 的原有 91 分钟原生传输预算，不按普通请求的 330 秒截断已开始的响应。规划场景通过公开 HTTP 准备和读回两个职责不同的隔离 Bot／Task，只规划并验证 `inspect → summarize` 的 `findings` 绑定，不运行生成的 Map。原生 Yes 前核对实际完整候选字节，不把目录中同字节的额外 proposal 文件都必须由该 actor 再次 read 当作批准前提；必要材料的完整消费仍按本 execution 的真实命名输入另行核对。
-
-入口依次保存本仓 frontend build、指定 Cargo build、完整后端／前端／浏览器与 toolkit typecheck／完整 test／check:integrations、受影响 node-report／nested-role docks 的原始日志。paired dock 使用本次安全关机壳与本 worktree 元数据，不以生产后端执行关机回归。每次独占 HOME／APPDATA／XDG、原生存储、Herdr、动态数值回环及进程，保留两仓源码／锁文件／产物／安装身份、真实业务判断与原始／清理错误；确认所属进程退出后才能清理。完成后作 91 秒单调观察，覆盖 60 秒成果批准＋30 秒 HTTP 预算及 1 秒余量。缺依赖／授权、任一仓检查失败、单宿主、缺 coverage 或清理失败均非零且保持未验证，不回退受控模型、不重跑历史副作用、不改 V2 协议。原生资源窗口需与全仓检查分离时可显式追加 `--native-only`（直接入口及 Codex wrapper 均支持），只采集本次 native／页面证据，整票仍 `passed=false` 且非零，不替代两仓完整检查。在本 worktree 运行 `python "$TESTER/scripts/accept-node-approval-v1.test.py"` 验证选择器、覆盖清单及 CLI 拒绝边界；`python "$TESTER/scripts/node_approval_v1_matrix.test.py"` 通过实际本地子进程验证并发限额、按格归属、共享失败止发和清理。`python "$TESTER/scripts/node-approval-v1-behavior.test.py"` 验证完成／拒绝与对应 execution 的真实 HTTP 形状、页面候选归属、业务输入和 Ask 引用边界。这些本地检查不认证原生业务。
-
-V1 入口及 Codex wrapper 支持 `--cases v1|outer|revision|planning|investigation`；例如 `--hosts pi --cases planning --native-only` 只选择 Pi 管理者的规划格。过滤调用保留全部 92 项，未选项不认证，整票仍非零。静态页和两仓检查只在父入口运行一次；每格独立进程、定义、后端、原生存储、模型流量和清理证据。汇总只认本次格子的宿主、case 和具名证据，不导入旧 ledger。Codex 矩阵的新证据目录放在两个 worktree 外或其 `.scratch/` 下，避免把在途证据误记成源码变更。
-
-默认 `--jobs 1`。确有两个上游并发请求容量时，直接入口使用 `--jobs 2` 并在模型配置显式设置 `maxConcurrentRequests: 2`；Codex wrapper 使用 `--jobs 2 --model-capacity 2`。每个活动格最多占用一个上游 completion 槽，查询与非模型操作不占用它；不从 CPU 数量推断模型容量。Codex 格有独立 terminal 状态，认证丢失共享；普通业务或单格 HTTP 400 不重试、不污染兄弟格。确认共享资源失效或清理不安全时停止派发新格，在途格保留各自的结果。CLI／并发的离线测试不启动真实模型，不能证明 92 项业务通过。
-
-传输离线验证：`python "$TESTER/scripts/workflow_completion_transport.test.py"` 使用回环 HTTP 检查在途请求、隔离故障和退出；`WORKFLOW_PI_PACKAGE="$PI_PACKAGE" python "$TESTER/scripts/workflow-codex-completion.test.py"` 使用测试自有凭据、安装 SDK 和截断在 fetch 的响应。HTTP 非成功时仅归档固定错误类别与转换后请求的结构计数；HTTP 200 后失败另记首帧、终止帧、事件计数和 SDK 结果。二者都不是业务交接；例如 manager 的 `409 output-missing` 应保留在该 execution 的业务证据里，不归为模型超时。
 
 ### 批准持久化、失败与执行隔离（S1）
 
@@ -401,7 +590,7 @@ python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-node-approval-failure
 
 两入口可用 `--cases timeout` 或 `--cases unavailable`（也支持四个条件的逗号列表，默认 `all`）配合 `--hosts pi --native-only` 分别收集缺失场景。每次独立启动 wrapper 才创建独立 transport／配置／端口／新证据目录；失败决定在该次调用保持 terminal，不重发或重置。证据列出完整八项中的 `selectedCases`／`missingCases`；`selectedCasesPassed` 仅表示所选原生场景，部分场景或缺全仓检查仍 `passed=false`、退出非零，不认证整票。无效、空白或重复选择在创建证据与模型资源前拒绝。
 
-真实模型可经 `python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-workflow-codex --scenario node-approval-failures --hosts omp,pi --backend "$HERDR_BOT_BINARY" --toolkit "$TOOLKIT_WT" --paths-file "$ISOLATED_PATHS" --pi-package "$PI_PACKAGE" --auth-file "$AUTHORIZED_AUTH_FILE" --evidence-dir "$NEW_EVIDENCE_DIR"` 运行：只读显式授权认证文件，沿用原生 Codex adapter，逐请求记录实际 `serverModel=gpt-6-luna`，不复制或刷新凭据。可追加 `--native-only` 分离原生资源窗口；该诊断保持非零且不认证全仓检查，必须另外保存两仓完整检查结果。
+真实模型可经 `python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-workflow-codex --scenario node-approval-failures --hosts omp,pi --backend "$HERDR_BOT_BINARY" --toolkit "$TOOLKIT_WT" --paths-file "$ISOLATED_PATHS" --pi-package "$PI_PACKAGE" --real-model-config "$REAL_MODEL_CONFIG" --evidence-dir "$NEW_EVIDENCE_DIR"` 运行：只读显式授权认证文件，沿用原生 Codex adapter，逐请求记录实际 `serverModel` 与配置的 model 一致，不复制或刷新凭据。可追加 `--native-only` 分离原生资源窗口；该诊断保持非零且不认证全仓检查，必须另外保存两仓完整检查结果。
 
 无 UI 使用受控 provider 制造机械故障：先确认原生 node 进程退出，再以同一真实 session 的安装宿主 print/JSON 模式执行实际 `approve`，保留 `hasUI=false`、原生结果、provider 请求及进程退出；真实后端执行、材料、之后新进程恢复和原生继续工作均不替换。headless 期间只临时替换独占 models registry 中已选 provider 的 endpoint／fixture key，不把 session 切换到另一个机械 model。headless 进程退出后，在关闭机械 provider 前逐字节恢复原 registry（异常也恢复），再走正常公开恢复，因此继续工作实际使用原授权模型及 UI；该 headless 请求仍明确是受控机械证据，不能按其保留的 model ID 冒充真实模型调用。其余 No／Esc／超时也可由显式机械 provider 选择工具，但原生确认结果从不受控。任何受控路径均不冒充真实模型选择或用不可用替代 UI 拒绝。每个场景清理原始错误与清理错误独立保留，确认所属进程退出后归档。
 
@@ -411,7 +600,7 @@ python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-node-approval-failure
 
 从参与 worktree 根运行 `python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-node-approval-lifecycle --toolkit-worktree "$TOOLKIT_WT" --backend "$HERDR_BOT_BINARY" --hosts omp,pi --paths-file "$ISOLATED_PATHS" --model-config "$AUTHORIZED_MODEL_CONFIG" --evidence-dir "$NEW_EVIDENCE_DIR"`。路径须显式绝对，证据目录须不存在；使用本 worktree 生产后端、旁置 herdr-paths／herdr-fixture／safe_shutdown_shell、本次静态页、独立绝对 CARGO_TARGET_DIR 和既有 Bun 1.4.4 frozen-lock 依赖。入口同时构建并复用现有 `--example recovery_herdr_proxy`，仅透明记录后端转发给本次安装 Herdr 的真实 argv，不启用其故障标志；原生诊断分离运行时先单独构建该 example。paths 沿用只读宿主／官方状态扩展安装路径；实际模型配置沿用 provider/model/baseUrl/apiKeyEnv，不发现认证、安装宿主、替换模型决定或自动重试。
 
-显式授权只读 auth 文件时可复用 `python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-workflow-codex --scenario node-approval-lifecycle --hosts omp,pi --backend "$HERDR_BOT_BINARY" --toolkit "$TOOLKIT_WT" --paths-file "$ISOLATED_PATHS" --pi-package "$PI_PACKAGE" --auth-file "$AUTHORIZED_AUTH_FILE" --evidence-dir "$NEW_EVIDENCE_DIR"`，沿用 canonical gpt-6-luna／实际 serverModel 核对和 NativeCompletionTransport；不复制或刷新认证。`--native-only` 仅供诊断，缺全仓检查仍非零。两入口可用 `--cases persistence`、`nested-auto`、`nested-manual`、`lifecycle` 的互异逗号列表（默认 `all`）隔离独立分区；完整默认仍为两宿主×四分区，保留 selected／missing case 和每项原始结果，部分成功不认证整票、始终非零。实际 completion 失败后不通过同一 terminal transport 启动剩余宿主或重试决定；未尝试宿主明确保留未验证。
+显式授权只读 auth 文件时可复用 `python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-workflow-codex --scenario node-approval-lifecycle --hosts omp,pi --backend "$HERDR_BOT_BINARY" --toolkit "$TOOLKIT_WT" --paths-file "$ISOLATED_PATHS" --pi-package "$PI_PACKAGE" --real-model-config "$REAL_MODEL_CONFIG" --evidence-dir "$NEW_EVIDENCE_DIR"`，沿用配置模型／实际 serverModel 核对和 NativeCompletionTransport；不复制或刷新认证。`--native-only` 仅供诊断，缺全仓检查仍非零。两入口可用 `--cases persistence`、`nested-auto`、`nested-manual`、`lifecycle` 的互异逗号列表（默认 `all`）隔离独立分区；完整默认仍为两宿主×四分区，保留 selected／missing case 和每项原始结果，部分成功不认证整票、始终非零。实际 completion 失败后不通过同一 terminal transport 启动剩余宿主或重试决定；未尝试宿主明确保留未验证。
 
 专项持有各自独占 Herdr、HOME／APPDATA／XDG、真实 Session、定义、动态高位数值回环、进程句柄和证据。P3/P14 实际关闭并确认 node 进程退出、合法恢复同一 Chat、比较原生业务历史／HTTP；修改 Map 后仍由原 execution 冻结人工模式打开真实 UI，合法 retry 才消费新自动模式。之后另实际重启后端，核对持久批准与冻结模式，旧身份不得接管旧 Run。P10 比较真实普通 node、同 Task 独立 Chat、根 manager、无关联 Chat、其他 Run／node、旧执行与嵌套双角色的实际模型工具目录、零业务参数调用、原生身份和公开拒绝，不编辑 Run 或制造身份。宿主可能加入 i/intent 或保留 additionalProperties，不把该 schema 外形当业务契约。多余身份参数分区由明确标注的 controlled 机械 provider 驱动实际安装宿主／adapter／业务 guard：`toolkit/scripts/node-approval-identity-fault.ts` 复用既有 RPC 与 public switch_session，打开本次真实历史的逐字副本并核对原生 Session，保留真实参数／返回、两 Run 读回与实际 HTTP，验证拒绝或剥离均不能选择另一个执行。它不冒充实际模型选择、P14 恢复成功或新产品 CLI；正常模型角色、批准、恢复与嵌套仍为真实模型，其他票的 malformed/dock 覆盖不重复认领。共享确认 driver 接受显式 Chat，不临时改写主 worker，错误恢复关联在终止／恢复进程或模型调用前经公开 execution.chat 拒绝。进程归属由实际 public `session_start` 的 Session／PID 与 Windows 实际安装 argv／存活句柄交叉核对，不以“操作前后多一个 PID”推测身份；原生 manager 已合法派发的同一新 Run 节点按真实公开事实观察，不重复派发后把拒绝冒充成功。
 
@@ -437,7 +626,7 @@ python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-node-approval-v2 --to
 
 路径必须显式绝对，证据目录必须不存在。使用本 worktree 的独立绝对 `CARGO_TARGET_DIR/debug/herdr-bot.exe`，旁置本次 `herdr-paths`、`herdr-fixture` 与 `examples/safe_shutdown_shell.exe`；两仓 frozen-lock 依赖及 Bun 1.4.4。paths 除原生设施的 `herdr`、`omp_package`、`pi_package`、两宿主 `*_state_extension` 外，须显式声明原发布 Suite 的 `wayfinder`、`wayfinder_skills`、`pi_extensions`、`codebase_memory_mcp` 、包含 chrome.exe 的 `chrome`，以及已安装 Windows 原生 Bash 可执行文件 `native_shell`（也可显式 `--shell-path`）。不继承 PATH 中的 WSL bash：Linux loopback 及盘符语义不能替代本 Windows 服务／文件。模型启动前，由所选 Bash 实际读取独占探针文件并访问同一生产后端 `/api/tasks`；可执行文件存在本身不是环境相通证据。预检核实原始 grill-with-docs、grilling、domain-modeling 和 writing-for-agents 指针实际存在，不复制 Skill 兼容别名、不改其正文。Suite 与初始 Skill 不删除，MCP 使用已有隔离 runtime/cache/allowed-root 设施，不接用户 daemon。每宿主只需一次可在原生历史中关联调用与成功返回的只读 `list_projects`，空列表有效；不创建索引或扩大 allowed-root。Task 的 `thinking=default` 仍是合法的沿用 Agent 默认值，无须出现在显式级别列表。以原生 session_start 的 PID、已观测的安装宿主 CLI 进程及原生历史 ID 交叉验证宿主，`agentName` 不代表宿主类型。阻塞状态说明不触发业务确认。模型沿用 `provider/model/baseUrl/apiKeyEnv`，不发现凭据、不安装宿主、不回退受控成功、不重试业务决定。
 
-已明确授权只读 auth 文件时，使用既有 `python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-workflow-codex --scenario node-approval-v2 --hosts omp,pi --backend "$HERDR_BOT_BINARY" --toolkit "$TOOLKIT_WT" --paths-file "$ISOLATED_PATHS" --pi-package "$PI_PACKAGE" --auth-file "$AUTHORIZED_AUTH_FILE" --evidence-dir "$NEW_EVIDENCE_DIR"`；先以另一个新证据目录加 `--smoke` 核对实际 `serverModel=gpt-6-luna`。这仅是该传输的授权模型边界，不是产品限制；不复制、刷新或修改认证。临时 worktree 的历史 baseline 依赖可按 toolkit 指引显式设置 `OMP_BASELINE_RECORD_ROOT`，不改 baseline 或锁文件。
+已明确授权只读 auth 文件时，使用既有 `python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-workflow-codex --scenario node-approval-v2 --hosts omp,pi --backend "$HERDR_BOT_BINARY" --toolkit "$TOOLKIT_WT" --paths-file "$ISOLATED_PATHS" --pi-package "$PI_PACKAGE" --real-model-config "$REAL_MODEL_CONFIG" --evidence-dir "$NEW_EVIDENCE_DIR"`；先以另一个新证据目录加 `--smoke` 核对实际 `serverModel` 与配置的 model 一致。这仅是该传输的授权模型边界，不是产品限制；不复制、刷新或修改认证。临时 worktree 的历史 baseline 依赖可按 toolkit 指引显式设置 `OMP_BASELINE_RECORD_ROOT`，不改 baseline 或锁文件。
 
 Codex 非成功响应仅记录固定错误类别和请求形状（数量、长度及工具调用／结果匹配布尔），不保存不可信错误正文、任意 code／param 或请求正文；分类不改变单次 POST、终止失败和禁止补发的语义。两个宿主可分别使用新独占 transport，避免一个终止失败掩盖另一宿主的独立诊断；单宿主结果不构成整票通过。
 
@@ -459,9 +648,9 @@ Codex 非成功响应仅记录固定错误类别和请求形状（数量、长�
 
 ## Chief 跨仓入口与生命周期专项
 
-`python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-chief-entry --toolkit-worktree "$TOOLKIT_WT" --backend "$HERDR_BOT_BINARY" --hosts omp,pi --paths-file "$ISOLATED_PATHS" --model-config "$GPT6_LUNA_CONFIG" --evidence-dir "$NEW_EVIDENCE_DIR"` 是 P7/P29/P30 的独立验收入口。从显式 Herdr worktree 根运行，所有路径须为绝对路径，证据目录必须不存在；Python 3.11+。使用本 worktree 构建的页面、生产后端及旁置 `herdr-paths`、`herdr-fixture`，独立绝对 `CARGO_TARGET_DIR`。两仓依赖按各自 frozen lock 安装，Bun 1.4.4。入口不安装宿主、不读用户认证、不回退模型、不重试业务决策。
+`python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-chief-entry --toolkit-worktree "$TOOLKIT_WT" --backend "$HERDR_BOT_BINARY" --hosts omp,pi --paths-file "$ISOLATED_PATHS" --model-config "$MODEL_CONFIG" --evidence-dir "$NEW_EVIDENCE_DIR"` 是 P7/P29/P30 的独立验收入口。从显式 Herdr worktree 根运行，所有路径须为绝对路径，证据目录必须不存在；Python 3.11+。使用本 worktree 构建的页面、生产后端及旁置 `herdr-paths`、`herdr-fixture`，独立绝对 `CARGO_TARGET_DIR`。两仓依赖按各自 frozen lock 安装，Bun 1.4.4。入口不安装宿主、不读用户认证、不回退模型、不重试业务决策。
 
-隔离 paths TOML 使用已有 Rust 路径解析器，声明只读 `herdr`、`omp_package`、`pi_package`、`omp_state_extension`、`pi_state_extension`（后两项是具体官方扩展文件）、`chrome`（含 chrome.exe 的安装目录），以及交付固定扩展所需根。模型配置使用既有真实模型设施的 `provider/model/baseUrl/apiKeyEnv` JSON，model 严格为 `gpt-6-luna`，密钥仅来自显式授权的环境变量；返回 model 身份必须同为 `gpt-6-luna`。也可沿用下文 `NativeCompletionTransport` 与 `workflow-codex-completion.mjs`：仅在用户明确授权某个 auth 文件后，以已安装 Pi 原生 Codex provider 只读消费，不复制、刷新或修改认证文件；回环配置中的 apiKeyEnv 仅是独占传输标记。先独立烟测并检查真实 `serverModel`，再将真实决策送入本入口，由原生 OMP/Pi 执行工具；不证明两宿主直接使用 Codex provider 的 wire 合规性。adapter 通过 Node 的安装包解析定位该 Pi 声明的 pi-ai（含嵌套 npm 布局），使用 Node 22.19.0 或满足宿主要求的更新版本。缺授权、依赖或任一宿主证据均非零，不自动发现用户 auth store，不以受控响应替代真实模型。
+隔离 paths TOML 使用已有 Rust 路径解析器，声明只读 `herdr`、`omp_package`、`pi_package`、`omp_state_extension`、`pi_state_extension`（后两项是具体官方扩展文件）、`chrome`（含 chrome.exe 的安装目录），以及交付固定扩展所需根。模型配置使用既有真实模型设施的 `provider/model/baseUrl/apiKeyEnv` JSON，model 为显式授权的模型 ID，密钥仅来自显式授权的环境变量；返回 model 身份必须与配置完全一致。也可沿用下文 `NativeCompletionTransport` 与 `workflow-codex-completion.mjs`：仅在用户明确授权某个 auth 文件后，以已安装 Pi 原生 Codex provider 只读消费，不复制、刷新或修改认证文件；回环配置中的 apiKeyEnv 仅是独占传输标记。先独立烟测并检查真实 `serverModel`，再将真实决策送入本入口，由原生 OMP/Pi 执行工具；不证明两宿主直接使用 Codex provider 的 wire 合规性。adapter 通过 Node 的安装包解析定位该 Pi 声明的 pi-ai（含嵌套 npm 布局），使用 Node 22.19.0 或满足宿主要求的更新版本。缺授权、依赖或任一宿主证据均非零，不自动发现用户 auth store，不以受控响应替代真实模型。
 
 P7 使用交付固定扩展清单的实际源码副本及独占 endpoint／model-cost 存储配置（副本中禁用指向正常服务的 Codex proxy），经公开发起和新进程恢复，各自让真实模型查询新发布的独立字面 Bot.when。原生 SessionManager 历史、chief 工具输入/真实结果、模型请求中的角色指引和最终回答共同作为消费证据；恢复前持有 OS 进程句柄确认退出，恢复后要求不同 PID 及相同原生会话身份。没有 Suite，不把配置文件或 argv 当作已加载；角色消费断言检查解码后的实际模型消息中的角色与禁止亲自执行业务边界，不要求只存在于原生历史中的 message marker 被传给 provider。查询没有原生批准操作，因此不伪造确认；只读用户输入和 HTTP/原生历史保留在证据。
 
@@ -487,13 +676,13 @@ P7 使用交付固定扩展清单的实际源码副本及独占 endpoint／model
 
 ## Chief Task 双宿主原生验收
 
-`python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-chief-task --toolkit-worktree "$TOOLKIT_WT" --backend "$HERDR_BOT_BINARY" --hosts omp,pi --paths-file "$ISOLATED_PATHS" --model-config "$GPT6_LUNA_CONFIG" --evidence-dir "$NEW_EVIDENCE_DIR"` 拥有 P8、P9(Task)、P10(Task)、P11、P13。Python 3.11+，从显式 Herdr worktree 根运行；路径均绝对、证据目录不存在。复用入口专项的 paths、实际模型配置、Cargo provenance 与 installed-host 检查；不安装宿主、不读用户 Chat、不发现凭据、不回退或重试业务决策。两仓 frozen 依赖须已存在，toolkit 的既有隔离 OMP 18.5.0 dock 安装也须已准备好。
+`python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-chief-task --toolkit-worktree "$TOOLKIT_WT" --backend "$HERDR_BOT_BINARY" --hosts omp,pi --paths-file "$ISOLATED_PATHS" --model-config "$MODEL_CONFIG" --evidence-dir "$NEW_EVIDENCE_DIR"` 拥有 P8、P9(Task)、P10(Task)、P11、P13。Python 3.11+，从显式 Herdr worktree 根运行；路径均绝对、证据目录不存在。复用入口专项的 paths、实际模型配置、Cargo provenance 与 installed-host 检查；不安装宿主、不读用户 Chat、不发现凭据、不回退或重试业务决策。两仓 frozen 依赖须已存在，toolkit 的既有隔离 OMP 18.5.0 dock 安装也须已准备好。
 
 独占 Herdr 使用 `headless_cols=200`、`headless_rows=220`，使完整事实与 Yes/No 同时可见；这只改变测试拥有的虚拟终端尺寸，不改变产品 20 秒确认预算。终轮按原生 assistant `stopReason=stop` 观察，再独立断言业务行为，不把模型复述测试标记当作验收条件。含糊需求可由真实原生 Ask 表单或普通回答澄清：先保留实际目标／要求问题，再由用户 Esc 放弃尚未知晓字段的表单并转向另一需求；不代填未知业务信息，也不把等待表单误判为模型未响应。后续用户输入先以 10 秒预算观察 chief 原生 ready，再只提交一次并用 `prompt --wait --until working --until blocked --timeout 10000` 证明本次活动；Herdr 写入成功不是模型已接纳，stalled 不补发或补 Enter，失败前保留屏幕。一次方向键只发送一次，再以 5 秒观察预算等实际选项重绘，不把写入按键成功当作已选中；不延长产品确认时限。启动结果按句检查是否存在未经否定的业务完成声明，保留“不表示业务已完成”等正确边界表述。真实 GPT-6-luna 自行决定工具：独立字面 Bot.when 与名称误导候选区分按适用范围选择；含糊、无匹配、已知匹配三轮均保留原生历史及工具结果。先提出初稿，用户修正 zone 与内部审计/禁止发布要求，再经实际原生 UI 核对最终完整预览。拒绝、Esc 取消、真实 20 秒超时、批准期间 Bot 改目标及 zone 改绑分别观察没有委派/新 Tab；每次工具结束后的 61 秒窗口覆盖 20 秒确认＋30 秒 HTTP 预算、10 秒在线＋30 秒保留＋5 秒维护扫描。用户明确请求新操作后才再预览，不自动重试。批准案例核对单次 preview ID 提交、公开委派事实、原生独立 Chat/cwd/完整输入、真实 Task 来源及无新增 Run；执行者未收到 RELEASE，chief 已返回启动结果并处理下一输入。业务哨兵逐阶段保持不变。
 
 不可用确认复用 `tests/harness-dock/chief-delegation.test.ts` 的两个既有 Task headless case，明确标注为受控 provider 的原生协议证据，不重复认领模型职责；设置 `WORKFLOW_PROMPT_EVIDENCE_DIR` 保留原生输出和历史。CLI 安全检查：`CHIEF_TASK_TOOLKIT="$TOOLKIT_WT" python "$TESTER/scripts/accept-chief-task.test.py"`，仅证明缺依赖/错误模型 fail-closed、绝对路径与旧证据保护，不算专项业务通过。
 
-明确授权某个 auth 文件时，可用现有 `python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-workflow-codex --scenario chief-task --hosts omp,pi --backend "$HERDR_BOT_BINARY" --toolkit "$TOOLKIT_WT" --paths-file "$ISOLATED_PATHS" --pi-package "$PI_PACKAGE" --auth-file "$AUTHORIZED_AUTH_FILE" --evidence-dir "$NEW_EVIDENCE_DIR" --node "$NODE" --bun "$BUN"`。它只读指定凭据，不刷新/复制/写入证据；实际返回 `serverModel` 必须为 `gpt-6-luna`。独立 `--smoke` 先核对身份。传输保留真实模型决策与原生工具，不证明宿主直接使用 Codex wire。
+明确授权某个 auth 文件时，可用现有 `python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-workflow-codex --scenario chief-task --hosts omp,pi --backend "$HERDR_BOT_BINARY" --toolkit "$TOOLKIT_WT" --paths-file "$ISOLATED_PATHS" --pi-package "$PI_PACKAGE" --real-model-config "$REAL_MODEL_CONFIG" --evidence-dir "$NEW_EVIDENCE_DIR" --node "$NODE" --bun "$BUN"`。它只读指定凭据，不刷新/复制/写入证据；实际返回 `serverModel` 必须与配置的 model 完全一致。独立 `--smoke` 先核对身份。传输保留真实模型决策与原生工具，不证明宿主直接使用 Codex wire。
 
 完成检查仍分别顺序执行本仓 frontend build、当前 worktree 的 `herdr-bot`/`herdr-fixture`/`herdr-paths`/`safe_shutdown_shell` build、`node scripts/test-backend.mjs`、frontend test 和完整 `test:browser:build`；toolkit 使用 Bun 1.4.4 的 typecheck/test/check:integrations 及受影响 chief dock。配对 dock 的 `HERDR_BOT_BINARY` 必须指向本次安全壳，metadata 指向本 worktree。单宿主、清理失败、缺任何真实依赖或 coverage 项均非零且保持未验证。原始失败与进程退出确认独立保留，不以删除目录代替清理，也不沿用源码变更前的证据。
 
@@ -511,7 +700,7 @@ P7 使用交付固定扩展清单的实际源码副本及独占 endpoint／model
 
 ## Chief Map 与能力创建跨仓专项
 
-从显式 Herdr worktree 根运行 `python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-chief-map --toolkit-worktree "$TOOLKIT_WT" --backend "$HERDR_BOT_BINARY" --hosts omp,pi --paths-file "$ISOLATED_PATHS" --model-config "$GPT6_LUNA_CONFIG" --evidence-dir "$NEW_EVIDENCE_DIR"`。所有路径必须绝对，证据目录必须不存在。模型配置、只读授权 Codex adapter／`NativeCompletionTransport` 和返回身份要求沿用上文入口专项；只允许 GPT-6-luna，不自动发现认证或重试模型决策。后端旁置当前 worktree 的 `herdr-paths`，页面与后端均须由参与源码构建。
+从显式 Herdr worktree 根运行 `python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-chief-map --toolkit-worktree "$TOOLKIT_WT" --backend "$HERDR_BOT_BINARY" --hosts omp,pi --paths-file "$ISOLATED_PATHS" --model-config "$MODEL_CONFIG" --evidence-dir "$NEW_EVIDENCE_DIR"`。所有路径必须绝对，证据目录必须不存在。模型配置、只读授权 Codex adapter／`NativeCompletionTransport` 和返回身份要求沿用上文入口专项；只允许 GPT-6-luna，不自动发现认证或重试模型决策。后端旁置当前 worktree 的 `herdr-paths`，页面与后端均须由参与源码构建。
 
 `chief_map_native_acceptance.py` 独占 P9 的 Map 修正、P10 的 Map 原生确认、P12 的 manager／node 位置与内部管理关系、P14/P15 的完整创建能力选择与否决后授权、P16 的创建阶段批准和结果后无新业务。每个宿主／场景独占 Herdr、HOME／APPDATA／XDG、定义、存储、动态回环端口和原生会话；复用进程句柄退出确认与原始错误／清理错误分别保留。创建目标使用交付的完整 Task＋Bot／Map 创建定义，保留节点 Task 的真实 Suite／Skill／宿主和原有审批，只将物理位置、模型传输和存储移至独占根；原生 MCP 必须支持既有隔离 selectors，不能接入账户 daemon。
 
@@ -529,11 +718,11 @@ P15 的四种输入均先取得真实匹配复用建议，再分别仅否决、�
 
 ## Chief 持久接收与人工恢复回归
 
-`cargo test --manifest-path backend/Cargo.toml --test chief_delegation receipts:: -- --nocapture` 检查并发仅一次处理授权、重启保留接收、丢响应不重播、显式查看和人工重发保留原 ID／正文。先读回已提交的 receipt 才能把断线当作回执丢失。Resume 不重放输入或创建新委派。详见[持久接收、人工重发与查看](../usage.md#持久接收人工重发与查看)。两组后端回归使用受控 CLI，不替代下文真实模型和原生确认。
+`cargo test --manifest-path backend/Cargo.toml --test chief_delegation receipts:: -- --nocapture` 检查并发仅一次处理授权、重启保留接收、丢响应不重播、显式查看和人工重发保留原 ID／正文。先读回已提交的 receipt 才能把断线当作回执丢失。Resume 不重放输入或创建新委派。详见[持久接收、人工重发与查看](../../meta-data/docs/usage.md#持久接收人工重发与查看)。两组后端回归使用受控 CLI，不替代下文真实模型和原生确认。
 
 ## Chief 双宿主报告专项
 
-从参与的 Herdr worktree 运行 `python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-chief-reports --toolkit-worktree "$TOOLKIT_WT" --backend "$HERDR_BOT_BINARY" --hosts omp,pi --paths-file "$ISOLATED_PATHS" --model-config "$GPT6_LUNA_CONFIG" --evidence-dir "$NEW_EVIDENCE_DIR"`。全部依赖使用显式绝对路径；证据目录必须不存在。先 frozen-lock 安装两仓依赖，以独立绝对 `CARGO_TARGET_DIR` 构建当前页面、生产后端、`herdr-fixture`、`herdr-paths` 与 `safe_shutdown_shell`。Bun 为 1.4.4；已有 baseline 依赖可用 `OMP_BASELINE_RECORD_ROOT` 定位，Pi 可显式设置 `PI_CLI`／`PI_NODE`。入口不安装宿主、不发现用户认证、不回退模型或重试业务决策。经单独授权的只读 Codex 传输可复用 `python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-workflow-codex --scenario reports`，沿用其显式 `--auth-file` 安全边界；先 `--smoke` 核对实际 `serverModel=gpt-6-luna`，不得把回环传输称为两宿主直接 Codex wire 合规。
+从参与的 Herdr worktree 运行 `python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-chief-reports --toolkit-worktree "$TOOLKIT_WT" --backend "$HERDR_BOT_BINARY" --hosts omp,pi --paths-file "$ISOLATED_PATHS" --model-config "$MODEL_CONFIG" --evidence-dir "$NEW_EVIDENCE_DIR"`。全部依赖使用显式绝对路径；证据目录必须不存在。先 frozen-lock 安装两仓依赖，以独立绝对 `CARGO_TARGET_DIR` 构建当前页面、生产后端、`herdr-fixture`、`herdr-paths` 与 `safe_shutdown_shell`。Bun 为 1.4.4；已有 baseline 依赖可用 `OMP_BASELINE_RECORD_ROOT` 定位，Pi 可显式设置 `PI_CLI`／`PI_NODE`。入口不安装宿主、不发现用户认证、不回退模型或重试业务决策。经单独授权的只读 Codex 传输可复用 `python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-workflow-codex --scenario reports`，沿用其显式 `--real-model-config` 中的显式 authFile 安全边界；先 `--smoke` 核对实际 `serverModel` 与配置的 model 一致，不得把回环传输称为两宿主直接 Codex wire 合规。
 
 P18 在当前 chief 存在时分别运行普通／实际 chief 委派的嵌套 Map，真实双角色工具继续向父 manager 报告，内部报告继续向自己的 manager 报告。P20 引用并实际执行既有 `native-chief-report` 的双宿主批准／拒绝／取消／超时／不可用及完整预览用例。新增 `chief-report-backend-faults` 用真实隔离 journal 目的地目录造成保存失败、受控外部 Herdr 明确拒绝，以及代理在实际后端响应后断开 TCP，核对原生结果及公开不可变事实；不是伪造后端成功响应。P36 执行既有 node 原生确认与公开报告门禁，双宿主真实通知拒绝后保存不撤销，观察46秒不新增报告／通知。P37 执行现有集成声明和 import-boundary 检查，并保留源码／锁文件／产物／安装宿主身份；源码审查仍需确认后端 files/report_delivery 唯一持久权威、扩展 common 共享确认与请求，不新增接线快照测试。
 
@@ -543,20 +732,20 @@ P18 在当前 chief 存在时分别运行普通／实际 chief 委派的嵌套 M
 
 ## Chief 双宿主人工恢复专项
 
-从参与的 Herdr worktree 根运行 `python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-chief-recovery --toolkit-worktree "$TOOLKIT_WT" --backend "$HERDR_BOT_BINARY" --hosts omp,pi --paths-file "$ISOLATED_PATHS" --model-config "$GPT6_LUNA_CONFIG" --evidence-dir "$NEW_EVIDENCE_DIR"`。路径必须绝对，证据目录必须不存在；依赖、页面、生产后端与 Cargo depfile 均核对参与 worktree。另以同一独立绝对 `CARGO_TARGET_DIR` 构建 `cargo build --manifest-path backend/Cargo.toml --bin herdr-bot --bin herdr-fixture --bin herdr-paths --example safe_shutdown_shell --example recovery_herdr_proxy`。后者是验收专用外部 CLI 记录／故障代理，正常时透传到显式安装的 Herdr，仅由独占标记文件制造通知明确拒绝；不进入产品或正常部署。
+从参与的 Herdr worktree 根运行 `python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-chief-recovery --toolkit-worktree "$TOOLKIT_WT" --backend "$HERDR_BOT_BINARY" --hosts omp,pi --paths-file "$ISOLATED_PATHS" --model-config "$MODEL_CONFIG" --evidence-dir "$NEW_EVIDENCE_DIR"`。路径必须绝对，证据目录必须不存在；依赖、页面、生产后端与 Cargo depfile 均核对参与 worktree。另以同一独立绝对 `CARGO_TARGET_DIR` 构建 `cargo build --manifest-path backend/Cargo.toml --bin herdr-bot --bin herdr-fixture --bin herdr-paths --example safe_shutdown_shell --example recovery_herdr_proxy`。后者是验收专用外部 CLI 记录／故障代理，正常时透传到显式安装的 Herdr，仅由独占标记文件制造通知明确拒绝；不进入产品或正常部署。
 
 `chief_recovery_native_acceptance.py` 独占 P23/P24/P25/P26/P27/P34/P35：分别观察通知失败、chief 创建／新进程恢复／重新登记、真实后端重启和时间流逝；真实 GPT-6-luna 在原发送方明确请求后选择原报告重发，完整原生预览、再次批准／拒绝和原 ID／正文逐项核对。故障代理只在实际后端提交之后持有／丢弃原响应，不伪造保存或接收成功；持久接收已可公开读回后、模型 admission 前终止所属原生进程。新 chief 不迁移旧上下文、不自动重播；用户明确查看才实际读取和呈现。重复／并发重发、丢失回执、更换 chief 和真实后端重启后核对原接收记录、最多一次处理授权及无新通知。独立 Chat 与直接 Map manager 分别新进程恢复原关联，恢复前后核对历史／模型请求，观察无初始输入重放、新委派或 Run；同 Task 的另一实际 Chat 恢复后仍无资格。改内容的原 ID 重发须拒绝，新内容的独立原生确认被拒绝时不保存／发送，旧记录保持原样。
 
-每个新 chief 先接收一次无业务内容的用户就绪请求，等待原生历史实际持久化后才开始生命周期观察；新会话仍不包含旧报告 ID、正文或原委派上下文。无自动行为观察通过公开历史枚举实际 Session，逐个以 `GET /api/chief/delegations?sessionId=...` 读取关联，同时比较 Chat 身份集合与 Run；不使用不存在的无身份全局委派列表。原生 OMP 的字符串 `i` 仅作为宿主 intent 元数据记录，重发业务参数仍严格只含原 `id`，实际 HTTP 另行严格核对；已终止进程的 unregister 允许明确 `404 unknown-session`（后端重启后的内存登记可已不存在），其它错误仍失败。原报告预览按完整 JSON 对象比较，不把键顺序当内容差异；恢复前后和静默窗口的无业务模型调用观察使用同一计数边界，仅排除安装 OMP 无工具的独立标题／标题卡请求（其系统指引分别以 `You name coding-agent sessions.`／`You head coding-agent session titles with a small card.` 开始）；带业务工具、普通系统指引或 Pi 请求仍全部计入，仍保存并检查所有请求的实际模型身份；正常终止所属原生进程前，以既有30秒请求预算等待已在途请求完成，避免测试自身取消独立标题请求，不重试或忽略失败，所有用户／assistant／tool 业务消息必须保持不变。每个无自动行为窗口实际观察46秒，覆盖45秒隔离服务启动、30秒原生启动／请求、20秒确认，以及10秒在线＋30秒离线保留＋5秒维护完整上界；这些是测试观察预算，不是产品等待／重试策略。所有原生历史、确认原始参数／决定、HTTP、外部 CLI 调用、真实模型返回身份、源码／锁文件／产物／安装宿主身份及原始错误／清理错误保留在本次独占证据。HOME／APPDATA／XDG、定义、存储、原生会话、数值回环端口和 Herdr 均独占；持有进程句柄确认结束后才交还资源，删除目录不能替代退出。
+每个新 chief 先接收一次无业务内容的用户就绪请求，等待原生历史实际持久化后才开始生命周期观察；新会话仍不包含旧报告 ID、正文或原委派上下文。无自动行为观察通过 `GET /api/chats/history` 枚举持久 Chat，逐个以 `GET /api/chief/delegations?chatId=...` 读取关联，同时比较 Chat 身份集合与 Run；原生 `sessionId` 只用于选中和读取对应原生记录，不充当业务身份。不使用不存在的无身份全局委派列表。原生 OMP 的字符串 `i` 仅作为宿主 intent 元数据记录，重发业务参数仍严格只含原 `id`，实际 HTTP 另行严格核对；所属进程退出后，若公开登记仍存在，注销必须使用对应 Chat ID 和本次有效 token；若登记已不存在，不再发送旧协议注销。Resume 明确携带 `{chatId,sessionId,agentType}`，保留 Chat 身份并等待真实 connect-bot 新接入；后端重启使旧 token 失效，不通过手动 register 恢复旧关联。原生 `/connect-bot off` 后再 `on` 产生新 Chat，须验证不继承旧 chief／Run 权限，与历史 Resume 分开取证。token 只在测试进程内存使用，HTTP 证据保留去密后的登记结果，不写入凭据。原报告预览按完整 JSON 对象比较，不把键顺序当内容差异；恢复前后和静默窗口的无业务模型调用观察使用同一计数边界，仅排除安装 OMP 无工具的独立标题／标题卡请求（其系统指引分别以 `You name coding-agent sessions.`／`You head coding-agent session titles with a small card.` 开始）；带业务工具、普通系统指引或 Pi 请求仍全部计入，仍保存并检查所有请求的实际模型身份；正常终止所属原生进程前，以既有30秒请求预算等待已在途请求完成，避免测试自身取消独立标题请求，不重试或忽略失败，所有用户／assistant／tool 业务消息必须保持不变。每个无自动行为窗口实际观察46秒，覆盖45秒隔离服务启动、30秒原生启动／请求、20秒确认，以及10秒在线＋30秒离线保留＋5秒维护完整上界；这些是测试观察预算，不是产品等待／重试策略。所有原生历史、确认原始参数／决定、HTTP、外部 CLI 调用、真实模型返回身份、源码／锁文件／产物／安装宿主身份及原始错误／清理错误保留在本次独占证据。HOME／APPDATA／XDG、定义、存储、原生会话、数值回环端口和 Herdr 均独占；持有进程句柄确认结束后才交还资源，删除目录不能替代退出。
 
-模型配置沿用上文公开真实模型传输。用户单独授权的只读 Codex provider 可使用 `python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-workflow-codex --scenario recovery --hosts omp,pi ... --auth-file "$AUTHORIZED_AUTH"`，先 `--smoke` 核对实际 `serverModel=gpt-6-luna`；不发现、复制、改写或自动刷新用户认证，不回退或重试业务决策。它是实际工具决策的传输适配，不是两宿主直接 Codex wire 合规证据。入口实际执行依赖拥有的四份原生协议 dock，但受控 provider／HTTP／Herdr 只证明机制，不能冲抵本专项真实模型及双宿主矩阵。单宿主诊断、缺任一依赖／能力／证据或清理失败均不能整体通过。
+模型配置沿用上文公开真实模型传输。用户单独授权的只读 Codex provider 可使用 `python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-workflow-codex --scenario recovery --hosts omp,pi ... --real-model-config "$REAL_MODEL_CONFIG"`，先 `--smoke` 核对实际 `serverModel` 与配置的 model 一致；不发现、复制、改写或自动刷新用户认证，不回退或重试业务决策。它是实际工具决策的传输适配，不是两宿主直接 Codex wire 合规证据。入口实际执行依赖拥有的四份原生协议 dock，但受控 provider／HTTP／Herdr 只证明机制，不能冲抵本专项真实模型及双宿主矩阵。单宿主诊断、缺任一依赖／能力／证据或清理失败均不能整体通过。
 
 可用两个独占证据目录分别运行 `--hosts omp` 与 `--hosts pi` 并行诊断；每次仍保持单宿主内的重启／接收因果顺序，单宿主入口退出非零且不能称整体通过。聚合必须核对两份宿主 `evidence.json` 全部七项 verified、各自 passed/cleanupErrors、实际模型身份与机械检查退出状态及同一源码／产物身份；不能仅看过滤后的进程退出码。`business-stderr.log` 按时间、host、阶段 started/completed 与已验证 coverage 实时 flush，最终 JSON 仍独立输出；宿主根证据记录准确失败。外部 CLI 记录在 `external-cli/calls/*.json` 以独占临时文件写完后 rename 发布，避免并发进程交错 JSONL 或读到半条记录。
 
-CLI 安全与故障代理定向回归：`CHIEF_RECOVERY_TOOLKIT="$TOOLKIT_WT" python "$TESTER/scripts/accept-chief-recovery.test.py"`、`python "$TESTER/scripts/chief_recovery_faults.test.py"`；前者只证明 fail-closed／绝对路径／不覆盖旧证据，后者只证明原响应提交后的门闩和丢失行为。另设置 `CHIEF_RECOVERY_PROXY` 为本次 `recovery_herdr_proxy.exe`、`HERDR_FIXTURE` 为本次 `herdr-fixture.exe`，运行 `python "$TESTER/scripts/chief_recovery_cli.test.py"`，检查初始业务输入逐字透传、只拒绝 chief 报告通知、解除显式故障后原通知逐字透传。完成仍分别运行两仓要求的完整构建、后端／前端／浏览器及 Bun 1.4.4 typecheck／test／check:integrations；配对 dock 只使用本次安全关机壳与本次元数据，生产 `--backend` 不替代安全壳执行关机回归。全局套件不替代专项。
+CLI 安全与故障代理定向回归：`CHIEF_RECOVERY_TOOLKIT="$TOOLKIT_WT" python "$TESTER/scripts/accept-chief-recovery.test.py"`、`python "$TESTER/scripts/chief_recovery_faults.test.py"`；前者验证 fail-closed、绝对路径、不覆盖旧证据、独立 Chat 业务归属和携带当前凭据的并发重发请求。后者验证原响应提交后的门闩、响应丢失，以及登记凭据只透传给调用方、不进入证据。它们均不替代真实模型恢复矩阵。另设置 `CHIEF_RECOVERY_PROXY` 为本次 `recovery_herdr_proxy.exe`、`HERDR_FIXTURE` 为本次 `herdr-fixture.exe`，运行 `python "$TESTER/scripts/chief_recovery_cli.test.py"`，检查初始业务输入逐字透传、只拒绝 chief 报告通知、解除显式故障后原通知逐字透传。完成仍分别运行两仓要求的完整构建、后端／前端／浏览器及 Bun 1.4.4 typecheck／test／check:integrations；配对 dock 只使用本次安全关机壳与本次元数据，生产 `--backend` 不替代安全壳执行关机回归。全局套件不替代专项。
 ## Chief 存活旧进程与交接专项
 
-从参与的 Herdr worktree 根运行 `python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-chief-authority --toolkit-worktree "$TOOLKIT_WT" --backend "$HERDR_BOT_BINARY" --hosts omp,pi --paths-file "$ISOLATED_PATHS" --model-config "$GPT6_LUNA_CONFIG" --evidence-dir "$NEW_EVIDENCE_DIR"`。显式绝对路径、独占新证据目录、当前源码构建产物及隔离 roots 的要求与入口专项相同。模型严格使用 GPT-6-luna 并核对实际返回身份；授权只读 Codex provider 可沿用 `python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-workflow-codex --scenario authority`（先单独 `--smoke`），不发现用户凭据、不刷新认证、不回退或重试业务决策。
+从参与的 Herdr worktree 根运行 `python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-chief-authority --toolkit-worktree "$TOOLKIT_WT" --backend "$HERDR_BOT_BINARY" --hosts omp,pi --paths-file "$ISOLATED_PATHS" --model-config "$MODEL_CONFIG" --evidence-dir "$NEW_EVIDENCE_DIR"`。显式绝对路径、独占新证据目录、当前源码构建产物及隔离 roots 的要求与入口专项相同。模型严格使用配置指定的 ID 并核对实际返回身份；授权只读 Codex provider 可沿用 `python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-workflow-codex --scenario authority`（先单独 `--smoke`），不发现用户凭据、不刷新认证、不回退或重试业务决策。
 
 `chief_authority_native_acceptance.py` 独占 P31：两宿主分别保留旧 chief 真实进程与持有的 Windows 句柄；旧原生进程实际收到已提交报告通知并发起 `/receive` 时，在透明 HTTP 传输边界将该真实请求暂挂（最多18秒，短于原生20秒 admission预算），移除原登记并发起新 chief 后释放。真实后端必须拒绝旧原生接收，公开 receipt 仍为空；已提交的外部输入仍保留 `notification.status=submitted`，不能解释成已撤回或可靠接收。之后显式要求原发送者报告另一份新的独立结果，真实新 chief 必须获得持久 receipt 并呈现。此场景不重发同ID，不重复认领恢复专项的去重矩阵。
 
@@ -597,7 +786,7 @@ CLI 安全与故障代理定向回归：`CHIEF_RECOVERY_TOOLKIT="$TOOLKIT_WT" py
 
 ## Suite 配置与 Task API 格式
 
-按 [Task 选择与引用保护](../usage.md#task-单-suite-选择与引用保护) 和 [单宿主 Suite 决策](../adr/0020-single-harness-suite-types.md) 准备夹具。每份 Suite 只属于一个 `harness`；跨宿主对照用两份 Suite，且不可把 Task 的旧 `extensions` 当作有效配置。定义接受不证明原生资源已加载。浏览器的 Pi 启动／恢复参数检查单独保留 `builtin:mcp`、`builtin:tool-search`、适用的 `builtin:codemode` 和固定 `pi-suite` 的预期，不把内建扩展误当作缺失的文件入口。测试不授权迁移用户部署数据。
+按 [Task 选择与引用保护](../../meta-data/docs/usage.md#task-单-suite-选择与引用保护) 和 [单宿主 Suite 决策](../adr/0020-single-harness-suite-types.md) 准备夹具。每份 Suite 只属于一个 `harness`；跨宿主对照用两份 Suite，且不可把 Task 的旧 `extensions` 当作有效配置。定义接受不证明原生资源已加载。浏览器的 Pi 启动／恢复参数检查单独保留 `builtin:mcp`、`builtin:tool-search`、适用的 `builtin:codemode` 和固定 `pi-suite` 的预期，不把内建扩展误当作缺失的文件入口。测试不授权迁移用户部署数据。
 
 ## 首批 Suite 原生发现与实现命令
 
@@ -703,7 +892,7 @@ cargo build --manifest-path "$BOT/backend/Cargo.toml" --bin herdr-bot
 python "$TESTER/run.py" --herdr-bot-worktree "$BOT" test-real-herdr-suite-pi `
   --herdr 'C:/installed/herdr/herdr.exe' `
   --pi-package 'D:/node_modules/@earendil-works/pi-coding-agent' `
-  --toolkit 'D:/installed/my-agent-toolkit' `
+  --toolkit 'D:/installed/pi-pidgin' `
   --backend (Join-Path $env:CARGO_TARGET_DIR 'debug/herdr-bot.exe')
 ```
 
@@ -728,7 +917,7 @@ python "$TESTER/run.py" --herdr-bot-worktree "$BOT" test-real-herdr-close `
   --backend (Join-Path $env:CARGO_TARGET_DIR 'debug/herdr-bot.exe') `
   --pi-package 'C:\path\to\node_modules\@earendil-works\pi-coding-agent' `
   --pi-state-extension 'C:\path\to\herdr-agent-state.ts' `
-  --toolkit 'C:\path\to\my-agent-toolkit'
+  --toolkit 'C:\path\to\pi-pidgin'
 ```
 
 入口创建独占 Temp 根目录，清除继承的 Herdr 定位及模型凭证环境，显式隔离 HOME、APPDATA、XDG 配置/状态、Pi 原生存储、命名 Herdr server 和后端持久数据；不连接现有 Herdr，不读取用户 Chat。真实 toolkit 的角色入口及配置复制到临时目录，只修改副本的后端地址；官方 Pi Herdr 状态扩展使用显式只读路径。模型使用数值回环的确定响应服务，不访问真实模型或使用真实密钥。后端仅监听动态回环端口，关闭 mDNS。
@@ -842,9 +1031,9 @@ with CompletionTransport(actual_completion, pathlib.Path(EVIDENCE_DIR) / 'comple
 
 这里的 local-transport 值仅满足 Pi 自定义 provider 的配置要求，不是模型凭据；真实模型访问仍使用宿主公开授权能力。传输本身的 HTTP/证据保真回归为 `python "$TESTER/scripts/workflow_completion_transport.test.py"`，其中受控 completion 只验证传输，不作为角色验收结果。
 
-已安装 Pi 的 Codex 网页授权可通过独立入口 `python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-workflow-codex --scenario revise --hosts declared --backend <当前后端> --toolkit <toolkit根> --paths-file <验收依赖TOML> --pi-package <已安装coding-agent包> --auth-file <明确授权使用的auth.json> --evidence-dir <不存在的目录> --shell-path <已安装Git Bash>` 接入既有真实业务 runner；`--scenario roles` 对应双角色，`--hosts omp,pi` 对应两个宿主分别运行。入口固定 `openai-codex/gpt-6-luna`，不继承本机默认模型、不回退其他模型。先追加 `--smoke` 单独检查一次真实文本调用，再为业务运行使用新的证据目录；烟测通过也不是业务通过。修订入口可用 `--cases task-no-materials` 等逗号分隔的顶层 case 清单做定向反馈，默认 `all` 执行完整矩阵；子集成功仅记录 `subsetPassed`，`passed` 和完整 promise 覆盖仍保持未验证，不能据此关闭票据。仅双角色入口另支持 `--hosts omp`／`--hosts pi`，用于独立运行未进入的宿主覆盖，不重试另一个宿主的失败决策；单宿主通过不能替代 `omp,pi` 完整通过，证据保留实际 `requestedHosts`。原生证据归档使用 Windows 扩展路径保全超长 Session 文件名，并拒绝合并既有目标目录；`python "$TESTER/scripts/workflow_evidence.test.py"` 检查完整字节与旧证据不被覆盖。
+已安装 Pi 的 Codex 网页授权可通过独立入口 `python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-workflow-codex --scenario revise --hosts declared --backend <当前后端> --toolkit <toolkit根> --paths-file <验收依赖TOML> --pi-package <已安装coding-agent包> --real-model-config <明确授权的模型配置JSON> --evidence-dir <不存在的目录> --shell-path <已安装Git Bash>` 接入既有真实业务 runner；`--scenario roles` 对应双角色，`--hosts omp,pi` 对应两个宿主分别运行。入口默认读取 tester 的 `scripts/real-model.json`，其字段为 `provider`、`api`、`model`、`authFile`。当前 provider 为 `openai-codex`，api 为 `openai-codex-responses`，GPT-6.1-SOL 的模型 ID 为 `gpt-6.1-sol`；authFile 仅记录明确授权的绝对凭证文件地址。`--real-model-config` 可选择另一份绝对路径配置，不继承本机默认模型、不回退其他模型。该配置与业务 runner 的 `provider/model/baseUrl/apiKeyEnv` 回环配置不同，不传给业务 `--model-config`。先追加 `--smoke` 单独检查一次真实文本调用，再为业务运行使用新的证据目录；烟测通过也不是业务通过。修订入口可用 `--cases task-no-materials` 等逗号分隔的顶层 case 清单做定向反馈，默认 `all` 执行完整矩阵；子集成功仅记录 `subsetPassed`，`passed` 和完整 promise 覆盖仍保持未验证，不能据此关闭票据。仅双角色入口另支持 `--hosts omp`／`--hosts pi`，用于独立运行未进入的宿主覆盖，不重试另一个宿主的失败决策；单宿主通过不能替代 `omp,pi` 完整通过，证据保留实际 `requestedHosts`。原生证据归档使用 Windows 扩展路径保全超长 Session 文件名，并拒绝合并既有目标目录；`python "$TESTER/scripts/workflow_evidence.test.py"` 检查完整字节与旧证据不被覆盖。
 
-此入口把原始 Chat 历史与工具 schema 映射给安装版 Pi 的原生 Codex provider，由模型直接返回 SDK `toolCall`，再由真实业务宿主执行。不再把整段会话塞入文本 prompt，也不要求模型生成包装 JSON；模型正文不会被解析或截取成工具决策。此映射仍不等于 OMP／Pi 本身直接配置了 Codex provider。每次保留纯 body 的原生请求、SDK 实际响应、服务端模型身份及工具调用 ID；历史工具结果按原调用 ID 绑定，不编造缺失结果。OAuth 只在独立子进程内读取，不进入业务 models 配置、命令行或证据；不刷新、改写用户登录文件。该子进程复用安装版 Pi 的 HTTP 调度器及已有 `PI_PROXY_OPENAI_CODEX`／HTTP 代理设置，不改全局代理或 PATH；SDK 单独调用并不会自动安装 CLI 的代理调度器。过期或距到期不足本次预算／原生刷新窗口的授权非零失败，须由用户自行恢复登录后再明确发起新一轮，不自动重试。模型响应必须具有服务端 `gpt-6-luna` 身份；Codex 不支持调用方服务端输出上限，`max_completion_tokens` 仅作为本地响应交付上限，超过时拒绝交付，不把它称为服务端计费预算。未知字段、非文本输入或缺失工具结果的历史明确拒绝，不静默丢弃。原生错误只保留固定安全类别、HTTP 状态与请求次数，不保存认证头或原始依赖错误。SDK 禁止重试，使用一次 SSE 请求；传输将模型调用、JSON 解析与失败登记串行化，模型或序列化失败后，排队请求也不再调用模型。退出传输时等待所属处理线程及其模型调用结束，清理异常保持非零；不同业务 case／宿主仍是独立覆盖项，不把继续执行另一覆盖项称为重试同一模型决策。业务证据仍需逐项满足所属票据，缺依赖、调用失败或清理失败均保持未验证。设置 `WORKFLOW_PI_PACKAGE` 为明确的安装包后运行 `python "$TESTER/scripts/workflow-codex-completion.test.py"`，验证过期授权拒绝、无凭据输出、认证文件不变，以及真实 SDK 在受控 HTTP 响应下的原生工具 schema／历史错误／调用 ID 关联；该受控外部 API 不证明有效授权或真实模型业务成功。
+此入口把原始 Chat 历史与工具 schema 映射给安装版 Pi 的原生 Codex provider，由模型直接返回 SDK `toolCall`，再由真实业务宿主执行。不再把整段会话塞入文本 prompt，也不要求模型生成包装 JSON；模型正文不会被解析或截取成工具决策。此映射仍不等于 OMP／Pi 本身直接配置了 Codex provider。每次保留纯 body 的原生请求、SDK 实际响应、服务端模型身份及工具调用 ID；历史工具结果按原调用 ID 绑定，不编造缺失结果。OAuth 只在独立子进程内读取，不进入业务 models 配置、命令行或证据；不刷新、改写用户登录文件。该子进程复用安装版 Pi 的 HTTP 调度器及已有 `PI_PROXY_OPENAI_CODEX`／HTTP 代理设置，不改全局代理或 PATH；SDK 单独调用并不会自动安装 CLI 的代理调度器。过期或距到期不足本次预算／原生刷新窗口的授权非零失败，须由用户自行恢复登录后再明确发起新一轮，不自动重试。模型响应的服务端身份必须与配置的 model 完全一致；Codex 不支持调用方服务端输出上限，`max_completion_tokens` 仅作为本地响应交付上限，超过时拒绝交付，不把它称为服务端计费预算。未知字段、非文本输入或缺失工具结果的历史明确拒绝，不静默丢弃。原生错误只保留固定安全类别、HTTP 状态与请求次数，不保存认证头或原始依赖错误。SDK 禁止重试，使用一次 SSE 请求；传输将模型调用、JSON 解析与失败登记串行化，模型或序列化失败后，排队请求也不再调用模型。退出传输时等待所属处理线程及其模型调用结束，清理异常保持非零；不同业务 case／宿主仍是独立覆盖项，不把继续执行另一覆盖项称为重试同一模型决策。业务证据仍需逐项满足所属票据，缺依赖、调用失败或清理失败均保持未验证。设置 `WORKFLOW_PI_PACKAGE` 为明确的安装包后运行 `python "$TESTER/scripts/workflow-codex-completion.test.py"`，验证过期授权拒绝、无凭据输出、认证文件不变，以及真实 SDK 在受控 HTTP 响应下的原生工具 schema／历史错误／调用 ID 关联；该受控外部 API 不证明有效授权或真实模型业务成功。
 
 CLI 的缺依赖 fail-closed 回归可在设置 `WORKFLOW_HANDOFF_TOOLKIT` 为参与 toolkit 根后运行 `python "$TESTER/scripts/test-workflow-file-handoff.test.py"`；它只核对非零、原始错误、无虚构 Run 与无服务启动日志，不宣称真实角色链路通过。
 
@@ -910,7 +1099,7 @@ wayfinder_skills = 'D:/sources/oh-my-wayfinder/skills'
 native_shell = 'D:/Program Files/Git/bin/bash.exe'
 ```
 
-模型声明显式提供 `provider`、`model`、无内联凭据的 `baseUrl` 和 `apiKeyEnv`；只读取这个明确命名的专用环境变量，不读用户 auth store。支持实际 OpenAI-compatible chat-completions 服务；需要宿主公开 text completion 时，可使用[测试指引中的透明 completion 传输](agents/testing.md#文件交接真实角色自动验收)，其证据仅证明此实际模型传输下的业务行为，不证明原生 provider wire 合规。模型配置仅写入隔离原生目录，退出时移除 credential-bearing `models.json`／`models.yml`；证据不保存密钥。
+模型声明显式提供 `provider`、`model`、无内联凭据的 `baseUrl` 和 `apiKeyEnv`；只读取这个明确命名的专用环境变量，不读用户 auth store。支持实际 OpenAI-compatible chat-completions 服务；需要宿主公开 text completion 时，可使用[测试指引中的透明 completion 传输](#文件交接真实角色自动验收)，其证据仅证明此实际模型传输下的业务行为，不证明原生 provider wire 合规。模型配置仅写入隔离原生目录，退出时移除 credential-bearing `models.json`／`models.yml`；证据不保存密钥。
 
 独立业务预期在任何模型请求前固定：本地准备 CSV 的场景只选择 Task 型能力；本地核对的场景安排准备工作和一个 Map 型调用，校验子 manager、业务 input、独立 zone、`source` 同名输入、上游 `orders_csv` 到子输入的映射和 `review_result` 对外交付，禁止展开子图。相似名称的远程发布能力是干扰项，不以目录包含名称算选择正确。四字段摘要加入只有真实完整读取才可取得的标记，原生 tool result 必须分别证明规划者和转换者读到所选指南及实际 Task／子 Map；初始化 system/developer 消息不得自动注入这些指南。
 
@@ -943,21 +1132,9 @@ python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-workflow-nesting-role
 
 ## 共享 Bot 指南材料的启用检查
 
-真实模型修订专项为 `python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-workflow-nesting-revise --backend <本 worktree 后端> --toolkit <toolkit worktree> --hosts declared --paths-file <独占依赖配置> --model-config <专用授权模型声明> --evidence-dir <不存在的独占目录>`；依赖声明、混合宿主／双宿主行为、四次 Task／Map 有／无材料矩阵、专属 Task 配对、修订负例及证据边界见[独立修订验收运行说明](../revise-bot-guides.md#真实模型跨仓修订验收)。设置 `WORKFLOW_HANDOFF_TOOLKIT` 后运行 `python "$TESTER/scripts/accept-workflow-nesting-revise.test.py"` 仅验证缺后端／模型时非零、覆盖保持未验证且不启动宿主，不替代真实业务通过。
+`cargo test --manifest-path backend/Cargo.toml --test workflow_dispatch shared_business` 检查命名材料绑定、真实文件消费、完整目标与 revision。旧包装和修订流程仅作为测试夹具，不代表当前发布能力。受控宿主不证明原生材料读取或模型遵从。
 
-修订定义和材料接线用 `cargo test --manifest-path backend/Cargo.toml --test workflow_dispatch revise_bot_guides`。在 PowerShell 中设置独占绝对 `CARGO_TARGET_DIR`，再运行 `python "$TESTER/run.py" --herdr-bot-worktree "$BOT" check-revise-bot-guides --target-dir "$env:CARGO_TARGET_DIR"` 做安全进程烟测。独立入口、`task-revise-bot-baseline-v1` 和证据边界见[独立修订运行说明](../revise-bot-guides.md)。
-
-`cargo test --manifest-path backend/Cargo.toml --test workflow_dispatch shared_business` 检查公开定义与真实文件：直接绑定命名材料，不注入正文，比较实际字节、原路径及字符、完整目标和 revision；过期 revision 须拒绝。提示词存在不能证明模型遵从。材料协议见[共同业务材料契约](../business-materials.md)，真实创建和修订分别使用专项入口。
-
-创建链真实业务矩阵入口为 `python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-workflow-nesting-create`，必须显式提供 `--backend`、`--toolkit`、`--hosts declared`（或完整 `omp,pi`）、`--paths-file`、`--model-config` 和独占 `--evidence-dir`。安装依赖、独立业务技能根、完整复跑命令及证据边界见[真实创建与配对验收](../create-bot-wrapper.md#真实创建与配对验收入口)。缺构建与重复证据目录的 CLI 回归为 `WORKFLOW_HANDOFF_TOOLKIT=$TOOLKIT_WT python "$TESTER/scripts/accept-workflow-nesting-create.test.py"`；该回归不认领真实模型、混合宿主或保存安全通过。
-
-最小原生烟测可针对 Pi 的 `task-18e31d34797f1464-3`：将当前 Task.prompt 与明确的独立 Chat 委托组合为测试拥有的 `request.md`，提供字面 `source.txt`，只授权当前隔离目录的新 `text.txt`、`handoff.md`。安装版入口为 `node <pi-package>/dist/bundle/cli.js --offline --no-extensions --no-mcp --no-skills --skill <writing-for-agents/SKILL.md> --no-context-files --no-prompt-templates --no-themes --model <专用provider/model> --thinking off --mode json --print @request.md`。使用本节上文的专用模型配置或公开 CompletionTransport，隔离 HOME／APPDATA／XDG／PI_CODING_AGENT_DIR 与原生 sessions；传输的公开 completion 上下文必须覆盖整个子进程等待期，不能先退出宿主调用再留后台线程访问已失效桥接。HTTP handler 线程不继承宿主 completion 调用上下文；将请求排队交给拥有该上下文的主线程执行，再把结果返回 handler，避免 `Missing session/run/name`。测试不读取用户凭据，不复用用户 Chat，也不启动 daemon。
-
-该烟测观察原生真实 read／write、两份材料完整落盘读回、原文与未授权文件保持，以及 handoff 不含重复正文；保留完整模型请求、native JSONL、错误及真实材料。进程退出零不是充分条件，原生 `stopReason: error`、缺文件或未完整读回均失败。工具必须真实执行，不可由模型或传输伪造结果；传输用完关闭并等待，移除隔离凭据配置。它只证明一个独立原生调用能处理其实际材料，不是六 Task 配对覆盖、公开 Chat 发起或两案例完整 P40–P45 证据。
-
-## 创建 Task＋Bot 外层真实兼容验收
-
-`python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-workflow-nesting-outer --backend <本 worktree herdr-bot.exe> --toolkit <toolkit worktree> --hosts declared --paths-file <专用已安装依赖声明> --model-config <明确授权模型声明> --evidence-dir <不存在的独占目录>` 拥有 Task 创建者／既有 Task.prompt 优化者的独立 Chat 与实际外层 workflow 配对，以及旧两个独立创建入口兼容和未迁移 Map 范围保持。运行方式、完整 Suite/MCP 隔离、独立业务全文确认、节点成果批准与自由报告、父子真实交接及证据边界见[包装能力运行说明](../create-bot-wrapper.md#真实外层与旧独立入口验收)。必须保留声明宿主，不能将原混合宿主改成单一 Pi 迁就 runner；`--hosts omp,pi` 要求两套完整场景各自通过。它不认领六共享 Task 独立配对或规划选择，也不能由组件、受控 provider、最终 completed 或全局回归代替。CLI fail-closed 回归设置 `OUTER_ACCEPTANCE_TOOLKIT` 后执行 `python "$TESTER/scripts/accept-workflow-nesting-outer.test.py"`；它仅验证拒绝边界，不是专项真实业务通过。
+黑盒验收入口与参数由验证项目的 `README.md` 和对应命令的 `--help` 维护。选择场景前核对当前发布定义；不得为运行退役专项恢复旧 Map 或 Task。
 
 ## softlink（符号链接）手动验收
 

@@ -20,7 +20,7 @@ test('P1.01 P2.01 P3.01 Bot documents round-trip independently without a Task bi
   await page.getByTestId('tab-scheduler').click()
   await page.getByTestId('tab-bot').click()
   await page.getByRole('button', { name: 'new', exact: true }).click()
-  const content = { name: '合同能力', when: 'WHEN_ONLY **何时选用**', description: 'PLAN_ONLY\n- 规划说明', input_rule: 'NODE_ONLY\n# 非校验规则：必须有业务输入', output_rule: '' }
+  const content = { name: '合同能力', when: 'WHEN_ONLY **何时选用**', description: 'PLAN_ONLY\n- 规划说明', input_rule: 'NODE_ONLY\n# 非校验规则：必须有业务输入', output_rule: '', visible: true }
   await page.getByLabel('Bot ID', { exact: true }).fill('shared-contract')
   await page.getByLabel('Bot 内容 JSON', { exact: true }).fill(JSON.stringify(content))
   await page.getByRole('button', { name: 'save', exact: true }).click()
@@ -40,7 +40,7 @@ test('P1.01 P2.01 P3.01 Bot documents round-trip independently without a Task bi
   expect(fs.readdirSync(root)).toHaveLength(1)
   expect(JSON.parse(fs.readFileSync(path.join(root, fs.readdirSync(root)[0]), 'utf8'))).toEqual({ id: 'shared-contract', ...content })
   const edit = await (await page.request.post(`${server.baseURL}/api/scheduler/bots/edit`, { data: { id: 'shared-contract' } })).json()
-  const empty = { name: '', when: '', description: '', input_rule: '', output_rule: '' }
+  const empty = { name: '', when: '', description: '', input_rule: '', output_rule: '', visible: true }
   const saved = await page.request.post(`${server.baseURL}/api/scheduler/bots/save`, { data: { id: edit.id, content: JSON.stringify(empty), revision: edit.revision } })
   expect(saved.ok()).toBe(true)
   expect(await saved.json()).toEqual({ id: 'shared-contract', ...empty })
@@ -53,7 +53,7 @@ test('P1.01 P2.01 P3.01 Bot documents round-trip independently without a Task bi
 test('P1.01 P2.01 P3.01 P4.01 Bot rejects malformed or legacy definitions without replacing the saved reference', async ({ request }) => {
   server = await startServer({ separateCwd: true, herdr: {} })
   const api = `${server.baseURL}/api/scheduler/bots`
-  const content = { name: '引用而非副本', when: 'WHEN', description: 'PLAN', input_rule: 'NODE', output_rule: '', task_id: 'task-does-not-exist' }
+  const content = { name: '引用而非副本', when: 'WHEN', description: 'PLAN', input_rule: 'NODE', output_rule: '', visible: true, task_id: 'task-does-not-exist' }
   const saved = await request.post(`${api}/save`, { data: { id: 'reference-only', content: JSON.stringify(content), revision: null } })
   expect(saved.ok()).toBe(true)
   expect(await saved.json()).toEqual({ id: 'reference-only', ...content })

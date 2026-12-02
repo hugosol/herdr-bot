@@ -1,5 +1,7 @@
 import { expect, test } from '@playwright/test'
-import { startServer, type E2EServer } from '../../support/support'
+import fs from 'node:fs'
+import path from 'node:path'
+import { historyChat, registerChat, startServer, type E2EServer } from '../../support/support'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
@@ -15,13 +17,9 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
     const longName = 'Long native conversation name ' + '名称'.repeat(45)
     const longPath = 'C:/project/' + 'long-directory-'.repeat(16) + '/source'
     const workspaceId = 'workspace-' + 'stable-id-'.repeat(20)
-    for (const [sessionId, data] of [
-      ['history-long-full-id', { cwd: longPath, originalWorkspaceId: workspaceId, sessionName: longName, agentType: 'omp', model: 'SECRET-MODEL', sessionFile: 'C:/private/native.jsonl' }],
-      ['history-unknown-full-session-id-not-a-prefix', { cwd: '' }],
-    ] as const) {
-      const result = await fetch(`${server.baseURL}/api/sessions/events`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sessionId, kind: 'register', data }) })
-      expect(result.status).toBe(200)
-    }
+    const file = path.join(path.dirname(server.configPath), 'session-history.json')
+    fs.writeFileSync(file, JSON.stringify([historyChat({ sessionId: 'history-unknown-full-session-id-not-a-prefix', agentType: null, firstRecordedAt: 1 })]))
+    await registerChat(server, 'history-long-full-id', { cwd: longPath, originalWorkspaceId: workspaceId, sessionName: longName, agentType: 'omp', model: 'SECRET-MODEL', sessionFile: 'C:/private/native.jsonl' })
     await page.goto(server.baseURL)
     await expect(page.getByTestId('session-board')).toBeVisible()
     await page.getByRole('button', { name: '查看历史会话' }).click()
@@ -34,12 +32,15 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
     await expect(longRow.getByRole('cell').nth(1)).toHaveText('omp')
     await expect(longRow.getByRole('cell').nth(2)).toHaveText(workspaceId)
     await expect(longRow).not.toContainText(longPath)
-    await expect(longRow.locator('time')).toHaveAttribute('datetime', /\d{4}-\d{2}-\d{2}T/)
-    const missing = history.getByRole('row').filter({ hasText: 'history-unknown-full-session-id-not-a-prefix' })
-    await expect(missing.getByRole('cell').nth(0)).toHaveText('history-unknown-full-session-id-not-a-prefix')
+    await expect(longRow.getByRole('cell').nth(3).locator('time')).toHaveAttribute('datetime', /\d{4}-\d{2}-\d{2}T/)
+    await expect(longRow.getByRole('listitem').locator('time')).toHaveAttribute('datetime', /\d{4}-\d{2}-\d{2}T/)
+    const missing = history.getByRole('row').filter({ hasText: 'chat-history-unknown-full-session-id-not-a-prefix' })
+    await expect(missing.getByRole('cell').nth(0)).toHaveText('chat-history-unknown-full-session-id-not-a-prefix')
     await expect(missing.getByRole('cell').nth(1)).toHaveText('—')
     await expect(missing.getByRole('cell').nth(2)).toHaveText('未记录')
-    await expect(history).not.toContainText(/SECRET-MODEL|private\/native|keepAlive|在线|离线|关机|来源/)
+    await expect(missing.getByRole('button', { name: 'Resume' })).toBeDisabled()
+    await expect(missing.getByRole('button', { name: 'Retro' })).toBeDisabled()
+    await expect(history).not.toContainText(/SECRET-MODEL|private\/native|keepAlive|关机|来源/)
     await expect(history.getByRole('table').getByRole('button', { name: 'Resume', exact: true })).toHaveCount(2)
     await expect(history.getByRole('navigation', { name: '历史分页' })).toHaveCount(1)
     await expect(history.getByRole('textbox')).toHaveCount(0)
@@ -67,20 +68,14 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
 test('durable history survives refresh, browser closure and backend restart for independent device contexts', async ({ browser }) => {
   server = await startServer()
   const startedAt = Date.now()
-  for (const [sessionId, data] of [
-    ['durable-native-one-full-id', { cwd: 'C:/durable/one', sessionName: 'Durable one', agentType: 'pi' }],
-    ['durable-native-two-full-id', { cwd: 'C:/durable/two' }],
-  ] as const) {
-    const response = await fetch(`${server.baseURL}/api/sessions/events`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sessionId, kind: 'register', data }) })
-    expect(response.status).toBe(200)
-  }
-  const first = await fetch(`${server.baseURL}/api/sessions/history`).then((response) => response.json())
+  const one = await registerChat(server, 'durable-native-one-full-id', { cwd: 'C:/durable/one', sessionName: 'Durable one', agentType: 'pi' })
+  const two = await registerChat(server, 'durable-native-two-full-id', { cwd: 'C:/durable/two', agentType: 'omp' })
+  const first = await fetch(`${server.baseURL}/api/chats/history`).then((response) => response.json())
   const savedBy = Date.now()
   expect(first.sessions).toHaveLength(2)
-  const byId = [...first.sessions].sort((a, b) => a.sessionId.localeCompare(b.sessionId))
-  expect(byId[0]).toEqual({ sessionId: 'durable-native-one-full-id', sessionName: 'Durable one', agentType: 'pi', cwd: 'C:/durable/one', firstRecordedAt: expect.any(Number) })
-  expect(byId[1]).toEqual({ sessionId: 'durable-native-two-full-id', sessionName: null, agentType: null, cwd: 'C:/durable/two', firstRecordedAt: expect.any(Number) })
-  for (const record of byId) { expect(record.firstRecordedAt).toBeGreaterThanOrEqual(startedAt); expect(record.firstRecordedAt).toBeLessThanOrEqual(savedBy) }
+  expect(first.sessions.find((row: { chatId: string }) => row.chatId === one.chatId)).toMatchObject({ chatId: one.chatId, sessionName: 'Durable one', cwd: 'C:/durable/one', records: [{ sessionId: 'durable-native-one-full-id', agentType: 'pi' }] })
+  expect(first.sessions.find((row: { chatId: string }) => row.chatId === two.chatId)).toMatchObject({ chatId: two.chatId, sessionName: null, cwd: 'C:/durable/two', records: [{ sessionId: 'durable-native-two-full-id', agentType: 'omp' }] })
+  for (const chat of first.sessions) { expect(chat.firstRecordedAt).toBeGreaterThanOrEqual(startedAt); expect(chat.firstRecordedAt).toBeLessThanOrEqual(savedBy) }
   const desktop = await browser.newContext({ viewport: { width: 1280, height: 900 } })
   try {
     const page = await desktop.newPage()
@@ -91,9 +86,9 @@ test('durable history survives refresh, browser closure and backend restart for 
     await expect(page.getByRole('heading', { name: '当前会话', exact: true })).toBeVisible()
     await expect(page.getByRole('region', { name: '历史会话' })).toHaveCount(0)
   } finally { await desktop.close() }
-  expect(await fetch(`${server.baseURL}/api/sessions/history`).then((response) => response.json())).toEqual(first)
+  expect(await fetch(`${server.baseURL}/api/chats/history`).then((response) => response.json())).toEqual(first)
   await server.restart()
-  expect(await fetch(`${server.baseURL}/api/sessions/history`).then((response) => response.json())).toEqual(first)
+  expect(await fetch(`${server.baseURL}/api/chats/history`).then((response) => response.json())).toEqual(first)
   const mobile = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
   try {
     const reopened = await mobile.newPage()
@@ -106,12 +101,12 @@ test('durable history survives refresh, browser closure and backend restart for 
     const history = reopened.getByRole('region', { name: '历史会话' })
     await expect(history.getByRole('row')).toHaveCount(3)
     await expect(history.getByRole('row').filter({ hasText: 'Durable one' })).toBeVisible()
-    await expect(history.getByRole('row').filter({ hasText: 'durable-native-two-full-id' })).toBeVisible()
-    const readback = await reopened.request.get(`${url}/api/sessions/history`)
+    await expect(history.getByRole('row').filter({ hasText: two.chatId })).toBeVisible()
+    const readback = await reopened.request.get(`${url}/api/chats/history`)
     expect(readback.status()).toBe(200)
     expect(await readback.json()).toEqual(first)
     await reopened.reload()
     await expect(reopened.getByRole('heading', { name: '当前会话', exact: true })).toBeVisible()
-    expect(await fetch(`${server.baseURL}/api/sessions/history`).then((response) => response.json())).toEqual(first)
+    expect(await fetch(`${server.baseURL}/api/chats/history`).then((response) => response.json())).toEqual(first)
   } finally { await mobile.close() }
 })

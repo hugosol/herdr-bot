@@ -1,0 +1,232 @@
+use std::{collections::{BTreeMap, btree_map::Entry}, io::{self, ErrorKind}, path::Path};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, value::RawValue};
+use sha2::{Digest, Sha256};
+
+use crate::{AppState, files::{FileStore, PublishMode}};
+
+use super::{Action, ActionError, DefinitionError, IdentifiedDefinition, Rule};
+
+pub(crate) enum Error {
+    Read(io::Error),
+    File(serde_json::Error),
+    Write(io::Error),
+    Invalid { code: &'static str, message: String },
+    Conflict,
+    Unavailable,
+}
+
+impl Error {
+    fn invalid(code: &'static str, message: impl Into<String>) -> Self {
+        Self::Invalid { code, message: message.into() }
+    }
+}
+
+#[derive(Serialize)]
+pub(crate) struct DefinitionList {
+    revision: String,
+    items: Vec<DefinitionItem>,
+}
+
+#[derive(Serialize)]
+struct DefinitionItem {
+    index: usize,
+    definition: Value,
+    error: Option<&'static str>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Save {
+    revision: String,
+    index: usize,
+    definition: Box<RawValue>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ValidateAction {
+    action: Box<RawValue>,
+}
+
+fn read_bytes(result: io::Result<Vec<u8>>) -> Result<Option<Vec<u8>>, Error> {
+    match result {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(Error::Read(error)),
+    }
+}
+
+fn revision(bytes: Option<&[u8]>) -> String {
+    match bytes {
+        Some(bytes) => format!("{:x}", Sha256::digest(bytes)),
+        None => "missing".to_owned(),
+    }
+}
+
+fn entries(bytes: Option<&[u8]>) -> Result<Vec<&RawValue>, Error> {
+    serde_json::from_slice(bytes.unwrap_or(b"[]")).map_err(Error::File)
+}
+
+fn parse_entries(raw: &[&RawValue], revision: String, mut rules: Option<&mut Vec<(String, Rule)>>) -> Result<DefinitionList, Error> {
+    let mut items: Vec<DefinitionItem> = Vec::with_capacity(raw.len());
+    let mut identities = BTreeMap::new();
+    for (index, raw) in raw.iter().enumerate() {
+        let definition = serde_json::from_str(raw.get()).map_err(Error::File)?;
+        // Validate raw JSON first. Value collapses duplicate fields.
+        let error = match IdentifiedDefinition::parse(raw) {
+            Some(IdentifiedDefinition { id, rule }) => match identities.entry(id.clone()) {
+                Entry::Vacant(entry) => {
+                    entry.insert(index);
+                    match rule {
+                        Ok(rule) => {
+                            if let Some(rules) = rules.as_deref_mut() { rules.push((id, rule)); }
+                            None
+                        }
+                        Err(DefinitionError::Invalid(_)) => Some("definition-invalid"),
+                        Err(DefinitionError::Rejected(code)) => Some(code),
+                    }
+                }
+                Entry::Occupied(entry) => {
+                    let error = Some("duplicate-identity");
+                    items[*entry.get()].error = error;
+                    error
+                }
+            },
+            None => Some("identity-invalid"),
+        };
+        items.push(DefinitionItem { index, definition, error });
+    }
+    Ok(DefinitionList { revision, items })
+}
+
+pub(super) fn load_startup(path: &Path) -> Vec<(String, Rule)> {
+    let result = (|| {
+        let bytes = read_bytes(FileStore::default().read(path))?;
+        let mut rules = BTreeMap::new();
+        for (index, raw) in entries(bytes.as_deref())?.into_iter().enumerate() {
+            let Some(IdentifiedDefinition { id, rule }) = IdentifiedDefinition::parse(raw) else {
+                eprintln!("[trigger] definition={} identity-invalid", index + 1);
+                continue;
+            };
+            let rule = match rule {
+                Ok(rule) => Some(rule),
+                Err(DefinitionError::Invalid(error)) => {
+                    eprintln!("[trigger] rule={id} definition-invalid line={} column={}", error.line(), error.column());
+                    None
+                }
+                Err(DefinitionError::Rejected(code)) => {
+                    eprintln!("[trigger] rule={id} definition-rejected code={code}");
+                    None
+                }
+            };
+            match rules.entry(id) {
+                Entry::Occupied(mut duplicate) => {
+                    eprintln!("[trigger] rule={} duplicate-identity", duplicate.key());
+                    duplicate.insert(None);
+                }
+                Entry::Vacant(entry) => { entry.insert(rule); }
+            }
+        }
+        Ok(rules.into_iter().filter_map(|(id, rule)| rule.map(|rule| (id, rule))).collect())
+    })();
+    match result {
+        Ok(rules) => return rules,
+        Err(Error::Read(error)) => eprintln!("[trigger] definitions-read-failed: {error}"),
+        Err(Error::File(error)) => eprintln!("[trigger] definitions-invalid line={} column={}", error.line(), error.column()),
+        Err(_) => unreachable!("startup only reads definitions"),
+    }
+    Vec::new()
+}
+
+pub(crate) async fn list(state: &AppState) -> Result<DefinitionList, Error> {
+    let path = state.triggers.path.clone();
+    tokio::task::spawn_blocking(move || {
+        let bytes = read_bytes(FileStore::default().read(path))?;
+        let bytes = bytes.as_deref();
+        parse_entries(&entries(bytes)?, revision(bytes), None)
+    }).await.map_err(|error| Error::Read(io::Error::other(error)))?
+}
+
+pub(crate) async fn validate_action(state: &AppState, input: ValidateAction) -> Result<(), Error> {
+    let action: Action = serde_json::from_str(input.action.get())
+        .map_err(|error| Error::invalid("definition-invalid", format!("Trigger 动作格式无效：{error}")))?;
+    action.validate().map_err(|code| Error::invalid(code, format!("Trigger 动作无效：{code}")))?;
+    action.validate_launch(state, false).await.map_err(|error| Error::invalid(error.code, error.message))
+}
+
+pub(crate) async fn save(state: AppState, input: Save) -> Result<DefinitionList, Error> {
+    update(state, Some(input)).await
+}
+
+pub(crate) async fn reload(state: AppState) -> Result<DefinitionList, Error> {
+    update(state, None).await
+}
+
+async fn update(state: AppState, save: Option<Save>) -> Result<DefinitionList, Error> {
+    // After acceptance a dropped HTTP request cannot separate publication from activation.
+    tokio::spawn(async move {
+        let _edit = state.triggers.edit.lock().await;
+        if !state.triggers.is_running() { return Err(Error::Unavailable); }
+        let path = &state.triggers.path;
+        let bytes = read_bytes(FileStore::default().read(path))?;
+        let bytes = bytes.as_deref();
+        let current = revision(bytes);
+        if save.as_ref().is_some_and(|input| input.revision != current) { return Err(Error::Conflict); }
+        let mut raw = entries(bytes)?;
+        let edited_action = if let Some(input) = &save {
+            let before = raw.get_mut(input.index)
+                .ok_or_else(|| Error::invalid("trigger-index-invalid", "找不到此 Trigger 规则。"))?;
+            let changed = check_edit(before, &input.definition)?;
+            *before = &input.definition;
+            changed.then_some(input.index)
+        } else {
+            None
+        };
+        let mut rules = Vec::with_capacity(raw.len());
+        let mut list = parse_entries(&raw, current, Some(&mut rules))?;
+        if let Some((index, code)) = list.items.iter().find_map(|item| item.error.map(|code| (item.index, code))) {
+            return Err(Error::invalid(code, format!("Trigger 第 {} 条规则无效：{code}", index + 1)));
+        }
+        for (rule_index, (id, rule)) in rules.iter().enumerate() {
+            let actions = std::iter::once(&rule.actions.initial).chain(rule.actions.fallbacks.iter().map(|fallback| &fallback.action));
+            for (index, action) in actions.enumerate() {
+                let edited = index == 0 && edited_action == Some(rule_index);
+                action.validate_launch(&state, edited).await.map_err(|ActionError { code, message }| Error::invalid(code,
+                    format!("Trigger {id} 的第 {} 个动作无效：{message}", index + 1)))?;
+            }
+        }
+        let check = |observed: Option<&[u8]>| (observed == bytes).then_some(()).ok_or(Error::Conflict);
+        if save.is_some() {
+            let mut output = serde_json::to_vec_pretty(&raw).map_err(Error::File)?;
+            output.push(b'\n');
+            FileStore::default().with(std::slice::from_ref(path), |access| {
+                access.publish_checked(path, &output, PublishMode::Replace,
+                    |access| check(read_bytes(access.read(path))?.as_deref()), Error::Write)
+            }).map_err(Error::Write)??;
+            list.revision = revision(Some(&output));
+        } else {
+            check(read_bytes(FileStore::default().read(path))?.as_deref())?;
+        }
+        state.triggers.replace(rules).await?;
+        Ok(list)
+    }).await.map_err(|_| Error::Unavailable)?
+}
+
+fn check_edit(before: &RawValue, after: &RawValue) -> Result<bool, Error> {
+    if !IdentifiedDefinition::parse(before).is_some_and(|definition| definition.rule.is_ok()) {
+        return Err(Error::invalid("trigger-edit-read-only", "不能编辑无效的 Trigger 规则。"));
+    }
+    let before: Value = serde_json::from_str(before.get()).map_err(Error::File)?;
+    let after: Value = serde_json::from_str(after.get()).map_err(Error::File)?;
+    let original_action = &before["action"];
+    let updated_action = &after["action"];
+    if before["id"] != after["id"] || before["fallbacks"] != after["fallbacks"]
+        || original_action["type"] != updated_action["type"]
+        || (original_action["type"] == "send_message" && original_action["target"] != updated_action["target"])
+    {
+        return Err(Error::invalid("trigger-edit-read-only", "规则 ID、降级链、动作类型和消息接收目标不能修改。"));
+    }
+    Ok(original_action != updated_action)
+}

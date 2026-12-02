@@ -1,0 +1,22 @@
+{
+  "title": "Revise an existing Bot description",
+  "description": "Confirm a replacement description independently of the creation workflow.",
+  "map_input_rule": {"files":[{"id":"request","required":true}]},
+  "nodes": {
+    "draft": {
+      "title":"Prepare a revised description", "bot_id":"write-bot-plan-guide", "input":"Draft a revision for the existing Bot named in the request.",
+      "zone":"node", "blocked_by":[], "auto_approved":false,
+      "input_rule":[{"type":"run","id":"request","run_file_ref":"request"}],
+      "output_rule":[{"id":"text"}]
+    },
+    "replace": {
+      "title":"Replace the existing description", "bot_id":"replace-text", "input":"Apply the confirmed description only to the Bot named in the request.",
+      "zone":"node", "blocked_by":["draft"], "auto_approved":true,
+      "input_rule":[
+        {"type":"run","id":"request","run_file_ref":"request"},
+        {"type":"node","id":"description_text","source_node_ref":"draft","node_output_ref":"text"}
+      ],
+      "output_rule":[{"id":"saved"}]
+    }
+  }
+}

@@ -21,7 +21,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use common::sse::{SseConnection, SseFrame};
-use common::{HttpResponse, TestServer, post_json_over_tcp};
+use common::TestServer;
 use herdr_bot::PowerOff;
 use herdr_bot::sessions::SessionsState;
 use serde_json::{Value, json};
@@ -53,19 +53,13 @@ impl SseServer {
         }
     }
 
-    /// 经真 TCP 提交一条会话事件。
-    async fn post(&self, body: &str) -> HttpResponse {
-        post_json_over_tcp(self.server.addr(), "/api/sessions/events", body).await
+    async fn register(&self, id: &str, cwd: &str) -> common::ChatCredentials {
+        common::ChatCredentials::register(self.server.addr(), id, json!({"cwd":cwd,"agentType":"omp"})).await
     }
 
-    /// 提交一条必然被接受的会话事件。
-    async fn post_ok(&self, body: &str) {
-        let response = self.post(body).await;
-        assert_eq!(
-            response.status, 200,
-            "会话事件应被接受：{body} → {} {}",
-            response.status, response.body
-        );
+    async fn event(&self, chat: &common::ChatCredentials, kind: &str, data: Option<Value>) {
+        let response = chat.event(self.server.addr(), kind, data).await;
+        assert_eq!(response.status, 200, "{kind}: {}", response.body);
     }
 
     /// 建立一条真实的只读长连接。
@@ -84,22 +78,7 @@ impl SseServer {
     }
 }
 
-fn register(id: &str, cwd: &str) -> String {
-    json!({ "sessionId": id, "kind": "register", "data": { "cwd": cwd } }).to_string()
-}
 
-fn state(id: &str, value: &str) -> String {
-    json!({ "sessionId": id, "kind": "state", "data": { "value": value } }).to_string()
-}
-
-/// 纯心跳：只刷最后写入时间，不带状态。
-fn heartbeat(id: &str) -> String {
-    json!({ "sessionId": id, "kind": "heartbeat", "data": {} }).to_string()
-}
-
-fn unregister(id: &str) -> String {
-    json!({ "sessionId": id, "kind": "unregister" }).to_string()
-}
 
 /// 断言一个会话视图恰好是契约里的字段：可空字段缺省即省略，`pid`/`sessionFile` 永不下发。
 fn assert_view_shape(view: &Value) {
@@ -108,7 +87,7 @@ fn assert_view_shape(view: &Value) {
         assert!(
             matches!(
                 key.as_str(),
-                "sessionId" | "sessionName" | "cwd" | "model" | "online" | "state"
+                "chatId" | "sessionId" | "sessionName" | "agentType" | "cwd" | "model" | "online" | "state"
             ),
             "会话视图不得出现契约外的字段：{key}（视图：{view}）"
         );
@@ -117,6 +96,7 @@ fn assert_view_shape(view: &Value) {
         object["sessionId"].is_string(),
         "视图必须带 sessionId：{view}"
     );
+    assert!(object["chatId"].is_string(), "视图必须带 chatId：{view}");
     assert!(object["cwd"].is_string(), "视图必须带 cwd：{view}");
     assert!(object["online"].is_boolean(), "视图必须带 online：{view}");
     if let Some(state) = object.get("state") {
@@ -204,30 +184,17 @@ async fn the_snapshot_carries_every_view_in_registration_order() {
         ("session-y", "/work/upsilon"),
         ("session-c", "/work/gamma"),
     ];
+    let mut chats = Vec::new();
     for (id, cwd) in registrations {
-        server.post_ok(&register(id, cwd)).await;
+        let mut data = json!({"cwd":cwd,"agentType":"omp"});
+        if id == "session-a" {
+            data["sessionName"] = json!("一号会话");
+            data["model"] = json!("展示名模型");
+            data["sessionFile"] = json!("/sessions/a.jsonl");
+            data["pid"] = json!(4242);
+        }
+        chats.push(common::ChatCredentials::register(server.server.addr(), id, data).await);
     }
-    // 展示字段是可空的注册快照：给了才下发，`sessionFile`/`pid` 只存下备查。
-    server
-        .post_ok(
-            &json!({
-                "sessionId": "session-a",
-                "kind": "register",
-                "data": {
-                    "cwd": "/work/alpha",
-                    "sessionName": "一号会话",
-                    "model": "展示名模型",
-                    "sessionFile": "/sessions/a.jsonl",
-                    "pid": 4242
-                }
-            })
-            .to_string(),
-        )
-        .await;
-    // 重注册刷新注册时间：它因此排到最后。
-    server
-        .post_ok(&register("session-y", "/work/upsilon"))
-        .await;
 
     let mut connection = server.connect().await;
     let frame = connection.next_frame().await;
@@ -238,24 +205,12 @@ async fn the_snapshot_carries_every_view_in_registration_order() {
         .iter()
         .map(|view| view["sessionId"].as_str().expect("视图必须带 sessionId"))
         .collect();
-    // 顺序 = 最后一次 register 的时间升序：首次注册的顺序是 z、a、m、b、y、c，随后 a 与 y 各重注册
-    // 一次（重注册刷新注册时间），于是这两行按 a 之后、y 最后落到末位。
-    assert_eq!(
-        ids,
-        vec![
-            "session-z",
-            "session-m",
-            "session-b",
-            "session-c",
-            "session-a",
-            "session-y",
-        ],
-        "快照按注册顺序升序（每次 register 刷新注册时间）：{sessions:?}"
-    );
-
-    for view in &sessions {
+    assert_eq!(ids, registrations.map(|(id, _)| id));
+    for (view, chat) in sessions.iter().zip(&chats) {
         assert_view_shape(view);
-        assert_eq!(view["online"], json!(true), "刚注册的会话在线：{view}");
+        assert_eq!(view["chatId"], chat.chat_id);
+        assert_eq!(view["online"], true);
+        assert!(!frame.raw.contains(&chat.token));
     }
     let named = sessions
         .iter()
@@ -278,16 +233,15 @@ async fn the_snapshot_carries_every_view_in_registration_order() {
 #[tokio::test]
 async fn only_visible_changes_are_pushed_as_increments_after_the_snapshot() {
     let server = SseServer::start().await;
-    server.post_ok(&register("s-one", "/work/one")).await;
-    server.post_ok(&register("s-two", "/work/two")).await;
+    let one = server.register("s-one", "/work/one").await;
+    let two = server.register("s-two", "/work/two").await;
 
     let mut connection = server.connect().await;
     let snapshot = connection.next_frame().await;
     snapshot.named("snapshot");
     assert_eq!(snapshot_sessions(&snapshot).len(), 2, "快照含全部会话");
 
-    // 状态真变化 → 一帧 upsert，内容是变化后的那一个会话视图。
-    server.post_ok(&state("s-one", "working")).await;
+    server.event(&one, "state", Some(json!({"value":"working"}))).await;
     let frame = connection.next_named_frame().await;
     frame.named("upsert");
     let view = upsert_session(&frame);
@@ -296,34 +250,28 @@ async fn only_visible_changes_are_pushed_as_increments_after_the_snapshot() {
     assert_eq!(view["cwd"], json!("/work/one"));
 
     // 纯心跳只刷最后写入时间：状态没变，浏览器可见视图没变 → 不产生任何帧。
-    server.post_ok(&heartbeat("s-one")).await;
-    connection
-        .assert_no_named_frame_within(Duration::from_millis(300))
-        .await;
+    server.event(&one, "heartbeat", None).await;
+    connection.assert_no_named_frame_within(Duration::from_millis(300)).await;
 
-    // 同值状态重复上报同样不是可见变化。
-    server.post_ok(&state("s-one", "working")).await;
-    connection
-        .assert_no_named_frame_within(Duration::from_millis(300))
-        .await;
+    server.event(&one, "state", Some(json!({"value":"working"}))).await;
+    connection.assert_no_named_frame_within(Duration::from_millis(300)).await;
 
-    // 新注册的会话在快照之后只以增量出现，且还没有状态（不是 unknown 哨兵）。
-    server.post_ok(&register("s-three", "/work/three")).await;
+    let three = server.register("s-three", "/work/three").await;
     let frame = connection.next_named_frame().await;
     frame.named("upsert");
     let view = upsert_session(&frame);
-    assert_eq!(view["sessionId"], json!("s-three"));
+    assert_eq!(view["chatId"], three.chat_id);
+    assert_eq!(view["sessionId"], "s-three");
     assert_eq!(view["online"], json!(true));
     assert!(view.get("state").is_none(), "新会话还没有状态：{view}");
 
     // 注销是这里唯一的 remove：只带会话身份。
-    server.post_ok(&unregister("s-two")).await;
+    server.event(&two, "unregister", None).await;
     let frame = connection.next_named_frame().await;
     frame.named("remove");
-    assert_eq!(frame.json(), json!({ "sessionId": "s-two" }));
+    assert_eq!(frame.json(), json!({"chatId":two.chat_id}));
 
-    // 增量通道在两次「什么都不推」之后仍然活着：真变化照样到。
-    server.post_ok(&state("s-one", "idle")).await;
+    server.event(&one, "state", Some(json!({"value":"idle"}))).await;
     let frame = connection.next_named_frame().await;
     frame.named("upsert");
     assert_eq!(upsert_session(&frame)["state"], json!("idle"));
@@ -332,7 +280,7 @@ async fn only_visible_changes_are_pushed_as_increments_after_the_snapshot() {
 #[tokio::test]
 async fn reconnecting_converges_on_a_fresh_snapshot_and_ignores_any_cursor() {
     let server = SseServer::start().await;
-    server.post_ok(&register("s-one", "/work/one")).await;
+    let one = server.register("s-one", "/work/one").await;
 
     let mut first = server.connect().await;
     let snapshot = first.next_frame().await;
@@ -340,9 +288,8 @@ async fn reconnecting_converges_on_a_fresh_snapshot_and_ignores_any_cursor() {
     assert_eq!(snapshot_sessions(&snapshot).len(), 1);
     drop(first);
 
-    // 断线期间错过的写入：不补、不重放，靠重连的快照收敛。
-    server.post_ok(&state("s-one", "awaiting-input")).await;
-    server.post_ok(&register("s-two", "/work/two")).await;
+    server.event(&one, "state", Some(json!({"value":"awaiting-input"}))).await;
+    let two = server.register("s-two", "/work/two").await;
 
     // 带 `Last-Event-ID` 的重连与普通重连完全同形：读路径不认游标，第一帧仍是完整快照。
     let mut second = server.reconnect_with_last_event_id("4711").await;
@@ -366,10 +313,10 @@ async fn reconnecting_converges_on_a_fresh_snapshot_and_ignores_any_cursor() {
     );
 
     // 重连之后仍然只收增量。
-    server.post_ok(&state("s-two", "working")).await;
+    server.event(&two, "state", Some(json!({"value":"working"}))).await;
     let frame = second.next_named_frame().await;
     frame.named("upsert");
-    assert_eq!(upsert_session(&frame)["sessionId"], json!("s-two"));
+    assert_eq!(upsert_session(&frame)["chatId"], two.chat_id);
 }
 
 /// 把一帧应用到读者本地的视图表——这就是页面要做的事：快照全量替换，增量就地生效，
@@ -379,19 +326,19 @@ fn apply(views: &mut BTreeMap<String, Value>, frame: &SseFrame) {
         Some("snapshot") => {
             views.clear();
             for view in snapshot_sessions(frame) {
-                let id = view["sessionId"].as_str().expect("视图必须带 sessionId");
+                let id = view["chatId"].as_str().expect("视图必须带 chatId");
                 views.insert(id.to_string(), view);
             }
         }
         Some("upsert") => {
             let view = upsert_session(frame);
-            let id = view["sessionId"].as_str().expect("视图必须带 sessionId");
+            let id = view["chatId"].as_str().expect("视图必须带 chatId");
             views.insert(id.to_string(), view);
         }
         Some("remove") => {
-            let removed = frame.json()["sessionId"]
+            let removed = frame.json()["chatId"]
                 .as_str()
-                .expect("remove 帧必须带 sessionId")
+                .expect("remove 帧必须带 chatId")
                 .to_string();
             views.remove(&removed);
         }
@@ -403,23 +350,18 @@ fn apply(views: &mut BTreeMap<String, Value>, frame: &SseFrame) {
 #[tokio::test]
 async fn a_reader_converges_without_a_cursor_while_writes_are_in_flight() {
     let server = SseServer::start().await;
-    let ids = ["a", "b", "c", "d"];
-    for id in ids {
-        server.post_ok(&register(id, &format!("/work/{id}"))).await;
+    let mut chats = Vec::new();
+    for id in ["a", "b", "c", "d"] {
+        chats.push(server.register(id, &format!("/work/{id}")).await);
     }
 
-    // 写入与订阅同时进行：任务在读，另一个任务在灌状态变化。
+    let ids: Vec<_> = chats.iter().map(|chat| chat.chat_id.clone()).collect();
     let addr = server.server.addr();
     let writer = tokio::spawn(async move {
         for round in 0..30 {
-            let value = if round % 2 == 0 {
-                "working"
-            } else {
-                "awaiting-input"
-            };
-            for id in ids {
-                let response =
-                    post_json_over_tcp(addr, "/api/sessions/events", &state(id, value)).await;
+            let value = if round % 2 == 0 { "working" } else { "awaiting-input" };
+            for chat in &chats {
+                let response = chat.event(addr, "state", Some(json!({"value":value}))).await;
                 assert_eq!(response.status, 200, "写入应被接受：{}", response.body);
             }
         }
@@ -443,7 +385,7 @@ async fn a_reader_converges_without_a_cursor_while_writes_are_in_flight() {
     for id in ids {
         // 最后一轮（第 29 轮）是奇数轮 → awaiting-input。
         assert_eq!(
-            views.get(id).map(|view| &view["state"]),
+            views.get(&id).map(|view| &view["state"]),
             Some(&json!("awaiting-input")),
             "会话 {id} 的视图没有收敛到最新状态：{views:?}"
         );
@@ -456,12 +398,7 @@ async fn a_lagged_subscriber_gets_a_fresh_snapshot_instead_of_the_missed_increme
     // 每帧都很大：读者不读时，服务端写这条连接会很快堵在 socket 缓冲上，
     // 于是订阅者的有界缓冲（64 帧）必然溢出。
     let long_cwd = format!("/work/{}", "x".repeat(4000));
-    server
-        .post_ok(
-            &json!({ "sessionId": "s-big", "kind": "register", "data": { "cwd": long_cwd } })
-                .to_string(),
-        )
-        .await;
+    let chat = server.register("s-big", &long_cwd).await;
 
     let mut connection = server.connect().await;
     let snapshot = connection.next_frame().await;
@@ -477,7 +414,7 @@ async fn a_lagged_subscriber_gets_a_fresh_snapshot_instead_of_the_missed_increme
         } else {
             "awaiting-input"
         };
-        server.post_ok(&state("s-big", last)).await;
+        server.event(&chat, "state", Some(json!({"value":last}))).await;
     }
 
     // 落后太多时读路径丢弃错过的增量、重发一帧快照：读者于是直接收敛到当下，而不是去追历史。
@@ -511,7 +448,7 @@ async fn a_lagged_subscriber_gets_a_fresh_snapshot_instead_of_the_missed_increme
 async fn an_idle_read_path_keeps_alive_and_reports_stale_sessions_as_offline() {
     let server = SseServer::start().await;
     let registered_at = tokio::time::Instant::now();
-    server.post_ok(&register("s-idle", "/work/idle")).await;
+    let chat = server.register("s-idle", "/work/idle").await;
 
     let mut connection = server.connect().await;
     let first = connection.next_frame().await;
@@ -545,6 +482,7 @@ async fn an_idle_read_path_keeps_alive_and_reports_stale_sessions_as_offline() {
     stale.named("snapshot");
     let sessions = snapshot_sessions(&stale);
     assert_eq!(sessions.len(), 1, "离线行保留到登记被清除：{sessions:?}");
+    assert_eq!(sessions[0]["chatId"], chat.chat_id);
     assert_eq!(
         sessions[0]["online"],
         json!(false),

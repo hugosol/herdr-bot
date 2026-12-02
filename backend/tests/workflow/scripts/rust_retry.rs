@@ -2,10 +2,9 @@
 use super::*;
 
 async fn action(s: &Scenario, name: &str, extra: Value, status: u16) -> Value {
-    let mut body = json!({"sessionId":"failure-manager"});
-    if name != "collect" { body["nodeId"] = json!("create"); }
-    body.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
-    request(s, &format!("/api/workflow/manager/{name}"), body, status).await
+    let mut body = extra;
+    if name != "collect" && body.get("nodeId").is_none() { body["nodeId"] = json!("create"); }
+    s.agent_body("failure-manager", &format!("/api/workflow/manager/{name}"), body, status).await
 }
 async fn reports(s: &Scenario, run: &Value, count: usize) -> Value {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
@@ -96,7 +95,7 @@ async fn rust_retry_requires_explicit_failure_and_preserves_partial_effects_and_
     assert_eq!(consumed.last().unwrap()["files"]["baseline"], old_baseline);
     // A different authorized Bot identity is explicit input, never rollback or
     // deletion of the already-saved Bot to make retry look idempotent.
-    let tasks = request(&s, "/api/tasks", json!({"name":"Replacement review target","taskType":"normal","agent":"pi","chatName":"Replacement {chat.id}","model":"gpt-6.1-sol","thinking":"high","skill":null,"prompt":"只读替代目标，不修改。"}), 200).await;
+    let tasks = request(&s, "/api/tasks", json!({"name":"Replacement review target","taskType":"normal","agent":"pi","chatName":"Replacement {chat.no}","model":"gpt-6.1-sol","thinking":"high","skill":null,"prompt":"只读替代目标，不修改。"}), 200).await;
     let replacement = tasks["tasks"].as_array().unwrap().iter().find(|task| task["name"] == "Replacement review target").unwrap();
     input["target"]["task_id"] = replacement["id"].clone();
     input["bot"]["id"] = json!("invoice-review-replacement");

@@ -56,8 +56,8 @@ impl Decision {
     }
 }
 
-pub(super) async fn execute(state: AppState, session_id: &str, action: Action) -> RunResult {
-    let run = match manager_run(&state, session_id).await {
+pub(super) async fn execute(state: AppState, chat_id: &str, action: Action) -> RunResult {
+    let run = match manager_run(&state, chat_id).await {
         Ok(run) => run,
         Err(response) => return Err(response),
     };
@@ -73,10 +73,12 @@ pub(super) async fn execute(state: AppState, session_id: &str, action: Action) -
             Action::Complete { node_id, .. } => Some(node_id.clone()),
             _ => None,
         };
+        drop(authorize_manager(&state, &run).await?);
         let decision = action.apply(&state, &mut run, &map).await?;
+        let membership = authorize_manager(&state, &run).await?;
         let (changed, event) = match decision {
             Decision::Rejected { code, message } => return rejection(&state, &run, &map, code, &message).await,
-            Decision::Unchanged => return outcome(&state, &run, &map, false, None).await,
+            Decision::Unchanged => return outcome(&state, &run, &map, false, None).await.map_err(CommitError::from),
             Decision::HistoryOnly(event) => (false, event),
             Decision::Commit(event) => {
                 // save_run publishes the current fact and notifies observers
@@ -89,11 +91,12 @@ pub(super) async fn execute(state: AppState, session_id: &str, action: Action) -
             }
         };
         let history_error = record_transition(&state, &run.id, &event).await.err();
-        outcome(&state, &run, &map, changed, history_error).await
+        drop(membership);
+        outcome(&state, &run, &map, changed, history_error).await.map_err(CommitError::from)
     }).await;
     match work {
         Ok(Ok(response)) => Ok(response),
-        Ok(Err(message)) => Err(error(FailureKind::Failed, &format!("{name}-failed"), &message)),
+        Ok(Err(commit)) => Err(commit.response(&format!("{name}-failed"))),
         Err(join) => Err(error(FailureKind::Failed, &format!("{name}-internal"), &join.to_string())),
     }
 }
@@ -116,7 +119,7 @@ pub(super) fn history_feedback(value: &mut serde_json::Value, history_error: Opt
     value["historyError"] = serde_json::json!(history_error);
 }
 
-pub(super) async fn rejection(state: &AppState, run: &Run, map: &WorkflowMap, code: &str, message: &str) -> Result<RunOutcome, String> {
+pub(super) async fn rejection(state: &AppState, run: &Run, map: &WorkflowMap, code: &str, message: &str) -> Result<RunOutcome, CommitError> {
     let mut value = snapshot(state, run, map, true).await?;
     value["changed"] = serde_json::json!(false);
     value["code"] = serde_json::json!(code);

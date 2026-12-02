@@ -49,7 +49,7 @@ async fn setup(herdr: &HerdrFixture, root: &TempDir) -> (TestServer, String, Str
 }
 async fn begin(server: &TestServer, zone: &str, task: &str) -> String {
     let preview = post(server, "/api/chats/preview", json!({"zone":zone,"taskId":task})).await;
-    let accepted = post(server, "/api/chats", json!({"zone":zone,"taskId":task,"chatId":preview["chatId"],"expectedName":preview["name"],"input":"/settings"})).await;
+    let accepted = post(server, "/api/chats", json!({"zone":zone,"taskId":task,"chatNo":preview["chatNo"],"expectedName":preview["name"],"input":"/settings"})).await;
     accepted["id"].as_str().unwrap().to_owned()
 }
 async fn wait_creation(server: &TestServer, id: &str, stages: &[&str]) -> Value {
@@ -70,19 +70,17 @@ async fn create(server: &TestServer, zone: &str, task: &str) -> Value {
 async fn wait_history(server: &TestServer, id: &str) -> Value {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
     loop {
-        let history = get(server, "/api/sessions/history").await;
-        if let Some(row) = history["sessions"].as_array().unwrap().iter().find(|r| r["sessionId"] == id) { return row.clone(); }
+        let history = get(server, "/api/chats/history").await;
+        if let Some(row) = history["sessions"].as_array().unwrap().iter().find(|r| r["records"].as_array().unwrap().iter().any(|native| native["sessionId"] == id)) { return row.clone(); }
         assert!(tokio::time::Instant::now() < deadline, "missing exact native id {id}: {history}");
         tokio::time::sleep(Duration::from_millis(30)).await;
     }
 }
 
-// P01/P05/P17/P25: contract says the exact created native conversation is
-// collected without connect. A connect-only implementation or latest-file guess
-// misses this independently specified ID. A blank prefix and malformed body
-// ensure only header metadata is needed, not a first-line assumption/body import.
+// A blank prefix and malformed body distinguish exact native header selection
+// from a first-line assumption, body import, or selection of the newest file.
 #[tokio::test(flavor="multi_thread")]
-async fn pi_without_connect_collects_exact_header_and_leaves_current_and_old_files_untouched() {
+async fn managed_pi_collects_exact_header_and_leaves_native_files_untouched() {
     let herdr = HerdrFixture::new("pi-history");
     let root = TempDir::new("pi-history-storage");
     let native = root.path().join("exact-native.jsonl");
@@ -102,9 +100,14 @@ async fn pi_without_connect_collects_exact_header_and_leaves_current_and_old_fil
     assert_eq!(row["cwd"], zone);
     assert_eq!(row["sessionName"], "Pi Zone Name");
     assert_eq!(row["agentType"], "pi");
-    assert_eq!(get(&server, "/api/sessions/history").await["total"], 1);
+    assert_eq!(get(&server, "/api/chats/history").await["total"], 1);
     let mut observation = common::sse::SseConnection::open(server.addr(), "/api/sessions/events", &[]).await;
-    assert_eq!(observation.next_frame().await.json()["sessions"], json!([]));
+    let chat = herdr.chat_registration("pi-native-full-001");
+    assert_eq!(row["chatId"], chat.chat_id);
+    assert_eq!(created["chatId"], chat.chat_id);
+    let sessions = observation.next_frame().await.json()["sessions"].clone();
+    assert_eq!(sessions[0]["chatId"], chat.chat_id);
+    assert_eq!(sessions[0]["sessionId"], "pi-native-full-001");
     assert_eq!(fs::read(native).unwrap(), bytes);
     assert_eq!(fs::read(old).unwrap(), b"{\"type\":\"session\",\"id\":\"wrong-decoy\"}\n");
     assert_eq!(fs::read(attached.join("tool.bin")).unwrap(), b"\0old-pi-attached\xff\r\n");
@@ -133,12 +136,14 @@ async fn pi_exact_header_can_arrive_before_the_total_deadline() {
     let id = begin(&server, &zone, &task).await;
     wait_creation(&server, &id, &["initializing"]).await;
     tokio::time::sleep(Duration::from_secs(29)).await;
-    assert_eq!(get(&server, "/api/sessions/history").await["total"], 0);
+    assert_eq!(get(&server, "/api/chats/history").await["total"], 0);
     assert!(!herdr.calls().iter().any(|c| c["kind"] == "agent_prompt"));
     fs::write(&native, b"{\"type\":\"session\",\"id\":\"pi-header-at-29s\",\"cwd\":\"C:/late/exact\"}\n").unwrap();
-    common::report_ready(&server, &herdr, "pi", &zone, "pi-header-at-29s", Some(&native)).await;
+    let chat = common::report_ready(&server, &herdr, "pi", &zone, "pi-header-at-29s", Some(&native)).await;
     wait_creation(&server, &id, &["succeeded"]).await;
-    assert_eq!(wait_history(&server, "pi-header-at-29s").await["cwd"], zone);
+    let row = wait_history(&server, "pi-header-at-29s").await;
+    assert_eq!(row["chatId"], chat.chat_id);
+    assert_eq!(row["cwd"], zone);
     assert_eq!(herdr.calls().iter().filter(|c| c["kind"] == "agent_prompt").count(), 1);
 }
 
@@ -166,9 +171,7 @@ async fn pi_identity_budget_ends_reads_and_never_collects_late_identity() {
             let rejected = common::report_launch(&server, &herdr, "pi", &zone, "pi-too-late", Some(&native), "launch_identity").await;
             assert_eq!(rejected.status, 409, "{}", rejected.body);
         }
-        post(&server, "/api/sessions/events", json!({"sessionId":"current-timeout-control","kind":"register","data":{"cwd":"C:/current"}})).await;
-        post(&server, "/api/sessions/events", json!({"sessionId":"current-timeout-control","kind":"state","data":{"value":"working"}})).await;
-        post(&server, "/api/shutdown/monitor", json!({"sessionId":"current-timeout-control","selected":true})).await;
+        let control = common::register_working_monitor(server.addr(), "current-timeout-control", "pi").await;
         let mut before = common::sse::SseConnection::open(server.addr(), "/api/sessions/events", &[]).await;
         let before = before.next_frame().await.json();
         let expire = async {
@@ -189,11 +192,11 @@ async fn pi_identity_budget_ends_reads_and_never_collects_late_identity() {
         let late = common::report_launch(&server, &herdr, "pi", &zone, "pi-too-late", Some(&native), "launch_ready").await;
         assert_eq!(late.status, 409, "{}", late.body);
         tokio::time::sleep(Duration::from_millis(400)).await;
-        assert_eq!(get(&server, "/api/sessions/history").await["total"], 1, "{failure}");
+        assert_eq!(get(&server, "/api/chats/history").await["total"], 1, "{failure}");
         let mut after = common::sse::SseConnection::open(server.addr(), "/api/sessions/events", &[]).await;
         let after = after.next_frame().await.json();
         assert_eq!(after["sessions"], before["sessions"]);
-        assert_eq!(after["shutdown"]["monitoredSessionIds"], json!(["current-timeout-control"]));
+        assert_eq!(after["shutdown"]["monitoredChatIds"], json!([control.chat_id]));
         assert_eq!(after["shutdown"]["phase"], "none");
         assert_eq!(herdr.calls().iter().filter(|c| c["kind"] == "agent_get").count(), reads_at_expiry, "{failure}: reads after deadline");
         assert!(!herdr.calls().iter().any(|c| c["kind"] == "agent_prompt"));
@@ -221,22 +224,24 @@ async fn pi_pending_identity_does_not_hold_creation_or_current_state() {
     wait_history(&server, "pi-second-independent").await;
     assert_eq!(get(&server, &format!("/api/chats/{first}")).await, pending);
     assert_eq!(herdr.calls().iter().filter(|c| c["kind"] == "agent_prompt").count(), 1);
-    post(&server, "/api/sessions/events", json!({"sessionId":"current-untouched","kind":"register","data":{"cwd":"C:/current","agentType":"pi"}})).await;
-    post(&server, "/api/sessions/events", json!({"sessionId":"current-untouched","kind":"state","data":{"value":"working"}})).await;
-    post(&server, "/api/shutdown/monitor", json!({"sessionId":"current-untouched","selected":true})).await;
+    let control = common::register_working_monitor(server.addr(), "current-untouched", "pi").await;
     let mut observation = common::sse::SseConnection::open(server.addr(), "/api/sessions/events", &[]).await;
     let before = observation.next_frame().await.json();
-    assert_eq!(before["sessions"].as_array().unwrap().len(), 1);
-    assert_eq!(before["sessions"][0]["online"], true);
+    let before_rows = before["sessions"].as_array().unwrap();
+    assert_eq!(before_rows.len(), 2);
+    assert!(before_rows.iter().any(|row| row["chatId"] == control.chat_id && row["online"] == true && row["state"] == "working"));
     assert!(!release.exists());
-    herdr.set_behavior(json!({"native_session":{"source":"herdr:pi","agent":"pi","kind":"id","value":"pi-first-independent"}}));
     fs::write(release, b"release").unwrap();
     wait_creation(&server, &first, &["succeeded"]).await;
     wait_history(&server, "pi-first-independent").await;
     let mut after = common::sse::SseConnection::open(server.addr(), "/api/sessions/events", &[]).await;
     let after = after.next_frame().await.json();
-    assert_eq!(after["sessions"], before["sessions"]);
-    assert_eq!(after["shutdown"]["monitoredSessionIds"], json!(["current-untouched"]));
+    let rows = after["sessions"].as_array().unwrap();
+    assert_eq!(rows.len(), before_rows.len() + 1);
+    for row in before_rows { assert!(rows.contains(row)); }
+    let admitted = herdr.chat_registration("pi-first-independent");
+    assert!(rows.iter().any(|row| row["chatId"] == admitted.chat_id));
+    assert_eq!(after["shutdown"]["monitoredChatIds"], json!([control.chat_id]));
     assert_eq!(after["shutdown"]["phase"], "none");
     assert_eq!(herdr.calls().iter().filter(|c| c["kind"] == "agent_prompt").count(), 2);
 }
@@ -251,9 +256,7 @@ async fn pi_save_failure_does_not_retry_or_change_current_intent() {
     let release = root.path().join("release");
     herdr.set_behavior(json!({"native_session_gate":{"wait_for_file":release,"timeout_ms":60000},"native_session":{"source":"herdr:pi","agent":"pi","kind":"id","value":"pi-save-once"}}));
     let (server, zone, task) = setup(&herdr, &root).await;
-    post(&server, "/api/sessions/events", json!({"sessionId":"current-save-control","kind":"register","data":{"cwd":"C:/current","agentType":"pi"}})).await;
-    post(&server, "/api/sessions/events", json!({"sessionId":"current-save-control","kind":"state","data":{"value":"working"}})).await;
-    post(&server, "/api/shutdown/monitor", json!({"sessionId":"current-save-control","selected":true})).await;
+    let control = common::register_working_monitor(server.addr(), "current-save-control", "pi").await;
     let mut before = common::sse::SseConnection::open(server.addr(), "/api/sessions/events", &[]).await;
     let before = before.next_frame().await.json();
     let blocked = common::HistoryWriteBlock::new(&root.path().join("history.json"));
@@ -262,18 +265,23 @@ async fn pi_save_failure_does_not_retry_or_change_current_intent() {
     fs::write(release, b"release").unwrap();
     wait_creation(&server, &id, &["succeeded"]).await;
     tokio::time::sleep(Duration::from_millis(400)).await;
-    assert_eq!(get(&server, "/api/sessions/history").await["total"], 1);
+    assert_eq!(get(&server, "/api/chats/history").await["total"], 1);
     let calls = herdr.calls();
     assert_eq!(calls.iter().filter(|c| c["kind"] == "agent_prompt").count(), 1);
     drop(blocked);
     tokio::time::sleep(Duration::from_millis(400)).await;
-    let history = get(&server, "/api/sessions/history").await;
+    let history = get(&server, "/api/chats/history").await;
     assert_eq!(history["total"], 1);
-    assert_eq!(history["sessions"][0]["sessionId"], "current-save-control");
+    assert_eq!(history["sessions"][0]["chatId"], control.chat_id);
+    assert_eq!(history["sessions"][0]["records"][0]["sessionId"], "current-save-control");
     let mut after = common::sse::SseConnection::open(server.addr(), "/api/sessions/events", &[]).await;
     let after = after.next_frame().await.json();
-    assert_eq!(after["sessions"], before["sessions"]);
-    assert_eq!(after["shutdown"]["monitoredSessionIds"], json!(["current-save-control"]));
+    let admitted = herdr.chat_registration("pi-save-once");
+    let rows = after["sessions"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert!(rows.contains(&before["sessions"][0]));
+    assert!(rows.iter().any(|row| row["chatId"] == admitted.chat_id));
+    assert_eq!(after["shutdown"]["monitoredChatIds"], json!([control.chat_id]));
     assert_eq!(after["shutdown"]["phase"], "none");
     assert_eq!(herdr.calls(), calls);
     drop(server);
@@ -281,9 +289,9 @@ async fn pi_save_failure_does_not_retry_or_change_current_intent() {
     let mut restarted = common::sse::SseConnection::open(server.addr(), "/api/sessions/events", &[]).await;
     let restarted = restarted.next_frame().await.json();
     assert_eq!(restarted["sessions"], json!([]));
-    assert_eq!(restarted["shutdown"]["monitoredSessionIds"], json!([]));
+    assert_eq!(restarted["shutdown"]["monitoredChatIds"], json!([]));
     assert_eq!(restarted["shutdown"]["phase"], "none");
-    assert_eq!(get(&server, "/api/sessions/history").await["total"], 1);
+    assert_eq!(get(&server, "/api/chats/history").await["total"], 1);
 }
 
 // P26: an already-running countdown keeps the same arrangement/deadline
@@ -320,21 +328,24 @@ async fn pi_history_outcomes_never_cancel_or_reschedule_an_existing_countdown() 
             else { tokio::time::sleep(Duration::from_millis(400)).await; }
         }
         drop(blocked);
-        assert_eq!(get(&server, "/api/sessions/history").await["total"], if outcome == "success" { 1 } else { 0 }, "{outcome}");
+        assert_eq!(get(&server, "/api/chats/history").await["total"], if outcome == "success" { 1 } else { 0 }, "{outcome}");
         let mut after = common::sse::SseConnection::open(server.addr(), "/api/sessions/events", &[]).await;
         let after = after.next_frame().await.json();
-        for field in ["phase", "arrangementId", "deadline", "monitoredSessionIds"] {
+        for field in ["phase", "arrangementId", "deadline", "monitoredChatIds"] {
             assert_eq!(after["shutdown"][field], before["shutdown"][field], "{outcome}: {field}");
         }
-        assert_eq!(after["sessions"], json!([]));
+        let rows = after["sessions"].as_array().unwrap();
+        assert_eq!(rows.len(), usize::from(outcome != "timeout"));
+        if outcome != "timeout" {
+            assert_eq!(rows[0]["chatId"], herdr.chat_registration("pi-countdown-outcome").chat_id);
+        }
         let cancelled = common::post_over_tcp(server.addr(), "/api/shutdown/cancel").await;
         assert!((200..300).contains(&cancelled.status), "{}", cancelled.body);
     }
 }
-// P02: startup and submit rejection must not collect a zone record. A later
-// explicit register is independently allowed; same ID is not blacklisted.
+// A failed start leaves no record. Prompt failure retains the already admitted Chat.
 #[tokio::test(flavor="multi_thread")]
-async fn pi_unconfirmed_start_and_submit_never_collect_but_register_still_can() {
+async fn failed_pi_start_never_admits_but_prompt_failure_preserves_admitted_chat() {
     for failure in ["fail_agent_start", "fail_prompt"] {
         let herdr = HerdrFixture::new(failure);
         let root = TempDir::new(failure);
@@ -343,37 +354,45 @@ async fn pi_unconfirmed_start_and_submit_never_collect_but_register_still_can() 
         herdr.set_behavior(behavior);
         let (server, zone, task) = setup(&herdr, &root).await;
         assert_eq!(create(&server, &zone, &task).await["stage"], "failed");
-        assert_eq!(get(&server, "/api/sessions/history").await["total"], 0);
-        assert_eq!(herdr.calls().iter().filter(|c| c["kind"] == "agent_prompt").count(), usize::from(failure == "fail_prompt"));
-        post(&server, "/api/sessions/events", json!({"sessionId":"pi-unconfirmed-id","kind":"register","data":{"cwd":"C:/native/unconfirmed","sessionName":"Accepted connect","agentType":"pi"}})).await;
-        assert_eq!(wait_history(&server, "pi-unconfirmed-id").await["sessionName"], "Accepted connect");
-        assert_eq!(get(&server, "/api/sessions/history").await["total"], 1);
+        let admitted = usize::from(failure == "fail_prompt");
+        assert_eq!(get(&server, "/api/chats/history").await["total"], admitted);
+        assert_eq!(herdr.calls().iter().filter(|c| c["kind"] == "agent_prompt").count(), admitted);
+        let independent = common::ChatCredentials::register(server.addr(), "pi-unconfirmed-id", json!({"cwd":"C:/native/unconfirmed","sessionName":"Accepted connect","agentType":"pi"})).await;
+        let history = get(&server, "/api/chats/history").await;
+        assert_eq!(history["total"], admitted + 1);
+        let row = history["sessions"].as_array().unwrap().iter().find(|row| row["chatId"] == independent.chat_id).unwrap();
+        assert_eq!(row["records"][0]["sessionId"], "pi-unconfirmed-id");
+        assert_eq!(row["sessionName"], "Accepted connect");
     }
 }
 
-// P04/P09: connect may precede or follow zone collection. The independent
-// expected name is the Chat name, not whichever metadata arrived last.
 #[tokio::test(flavor="multi_thread")]
-async fn pi_zone_name_wins_chath_source_orders_and_survives_restart() {
+async fn pi_zone_title_survives_a_native_transition_and_independent_connects_after_restart() {
     let herdr = HerdrFixture::new("pi-name-priority");
     let root = TempDir::new("pi-name-priority-storage");
-    herdr.set_behavior(json!({"native_session":{"source":"herdr:pi","agent":"pi","kind":"id","value":"pi-priority-id"}}));
+    let native = "pi-priority-id";
+    herdr.set_behavior(json!({"native_session":{"source":"herdr:pi","agent":"pi","kind":"id","value":native}}));
     let (server, zone, task) = setup(&herdr, &root).await;
-    post(&server, "/api/sessions/events", json!({"sessionId":"pi-priority-id","kind":"register","data":{"cwd":"C:/connect/first","sessionName":"Connect first"}})).await;
+    let data = |name| json!({"cwd":"C:/connect","sessionName":name,"agentType":"pi"});
+    let first = common::ChatCredentials::register(server.addr(), native, data("Connect first")).await;
     assert_eq!(create(&server, &zone, &task).await["stage"], "succeeded");
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-    loop {
-        if wait_history(&server, "pi-priority-id").await["sessionName"] == "Pi Zone Name" { break; }
-        assert!(tokio::time::Instant::now() < deadline);
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    post(&server, "/api/sessions/events", json!({"sessionId":"pi-priority-id","kind":"register","data":{"cwd":"C:/connect/second","sessionName":"Connect later"}})).await;
-    assert_eq!(wait_history(&server, "pi-priority-id").await["sessionName"], "Pi Zone Name");
+    let managed = herdr.chat_registration(native);
+    assert_ne!(managed.chat_id, first.chat_id);
+    let transitioned = managed.event(server.addr(), "session", Some(json!({"sessionId":"native-switched","cwd":zone,"sessionName":"Another native title","agentType":"pi"}))).await;
+    assert_eq!(transitioned.status, 200, "{}", transitioned.body);
+    let second = common::ChatCredentials::register(server.addr(), native, data("Connect later")).await;
     drop(server);
     let server = start(&herdr, &root).await;
-    post(&server, "/api/sessions/events", json!({"sessionId":"pi-priority-id","kind":"register","data":{"cwd":"C:/connect/third","sessionName":"Connect after restart"}})).await;
-    let history = get(&server, "/api/sessions/history").await;
-    assert_eq!(history["total"], 1);
-    assert_eq!(history["sessions"][0]["sessionName"], "Pi Zone Name");
+    let third = common::ChatCredentials::register(server.addr(), native, data("Connect after restart")).await;
+    let history = get(&server, "/api/chats/history").await;
+    assert_eq!(history["total"], 4);
+    let rows = history["sessions"].as_array().unwrap();
+    for (chat, title) in [(&first,"Connect first"), (&second,"Connect later"), (&third,"Connect after restart"), (&managed,"Pi Zone Name")] {
+        let row = rows.iter().find(|row| row["chatId"] == chat.chat_id).unwrap();
+        assert_eq!(row["sessionName"], title);
+        assert_eq!(row["records"][0]["sessionId"], native);
+    }
+    let row = rows.iter().find(|row| row["chatId"] == managed.chat_id).unwrap();
+    assert_eq!(row["records"][1]["sessionId"], "native-switched");
 }
 

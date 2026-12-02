@@ -21,11 +21,12 @@ import { FakeSessionEventSource, resetFakeEventSources } from '../support/fakeSe
 const SERVER_TIME = 1_700_000_000_000
 
 /** wire 形状的会话视图：缺省是在线、工作中的会话。 */
-function wireSession(sessionId: string, overrides: Record<string, unknown> = {}) {
+function wireSession(chatId: string, overrides: Record<string, unknown> = {}) {
   return {
-    sessionId,
-    sessionName: `会话 ${sessionId}`,
-    cwd: `E:\\work\\${sessionId}`,
+    chatId,
+    sessionId: `native-${chatId}`,
+    sessionName: `会话 ${chatId}`,
+    cwd: `E:\\work\\${chatId}`,
     online: true,
     state: 'working',
     ...overrides,
@@ -38,24 +39,24 @@ function snapshot(sessions: unknown[], shutdown: unknown) {
 }
 
 /** 没有安排的权威关机状态。 */
-function idle(monitoredSessionIds: string[] = []) {
-  return { phase: 'none', serverTime: SERVER_TIME, monitoredSessionIds }
+function idle(monitoredChatIds: string[] = []) {
+  return { phase: 'none', serverTime: SERVER_TIME, monitoredChatIds }
 }
 
 /** 还差 `seconds` 秒到期的权威安排。 */
-function countingDown(seconds: number, monitoredSessionIds: string[] = []) {
+function countingDown(seconds: number, monitoredChatIds: string[] = []) {
   return {
     phase: 'counting-down',
     arrangementId: 'shutdown-8',
     deadline: SERVER_TIME + seconds * 1000,
     serverTime: SERVER_TIME,
-    monitoredSessionIds,
+    monitoredChatIds,
   }
 }
 
 /** 一个终局的权威关机状态。 */
-function terminal(phase: 'cancelled' | 'issued' | 'failed', monitoredSessionIds: string[] = []) {
-  return { phase, arrangementId: 'shutdown-8', serverTime: SERVER_TIME, monitoredSessionIds }
+function terminal(phase: 'cancelled' | 'issued' | 'failed', monitoredChatIds: string[] = []) {
+  return { phase, arrangementId: 'shutdown-8', serverTime: SERVER_TIME, monitoredChatIds }
 }
 
 /** 关机命令的传输替身：记录每次请求的地址，并按用例给定的答复返回。 */
@@ -181,7 +182,7 @@ describe('断线后只有一份完整首帧能恢复实况（P45）', () => {
         snapshot([wireSession('a'), wireSession('b')], {
           phase: 'paused',
           serverTime: SERVER_TIME,
-          monitoredSessionIds: [],
+          monitoredChatIds: [],
         }),
       )
     })
@@ -207,7 +208,7 @@ describe('断线后只有一份完整首帧能恢复实况（P45）', () => {
     // 断线期间错过的变化以增量到达：它们各只覆盖一个域，都不能冒充「完整恢复」。
     act(() => {
       source.emit('upsert', { session: wireSession('b') })
-      source.emit('remove', { sessionId: 'a' })
+      source.emit('remove', { chatId: 'a' })
       source.emit('shutdown', { shutdown: terminal('cancelled') })
     })
     expect(page(0).getByTestId('connection-banner')).toBeVisible()
@@ -360,7 +361,7 @@ describe('页面只提交用户明确的关机意图（P49）', () => {
     expect(calls).toEqual([])
 
     // 清除同样只在后端观察到达时发生。
-    act(() => source.emit('remove', { sessionId: 'a' }))
+    act(() => source.emit('remove', { chatId: 'a' }))
     expect(page(0).getByTestId('sessions-empty')).toBeVisible()
     expect(calls).toEqual([])
 

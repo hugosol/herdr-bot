@@ -7,31 +7,31 @@ use sha2::{Digest, Sha256};
 #[tokio::test]
 async fn cutover_rebuilds_current_chief_without_old_report_or_run_authority() {
     let (f, _, request) = map::map_fixture().await;
-    let preview = post(&f.server, "/api/chief/delegations/preview", request).await;
-    let commit = json!({"sessionId":"chief-a","previewId":preview["previewId"]}).to_string();
-    let started = body(post_json_over_tcp(f.server.addr(), "/api/chief/delegations", &commit).await, 201);
+    let preview = f.agent_ok("chief-a", "/api/chief/delegations/preview", request).await;
+    let started = body(f.agent("chief-a", "/api/chief/delegations", json!({"previewId":preview["previewId"]})).await, 201);
     let run_id = started["id"].as_str().unwrap();
     let outstanding = f.preview().await;
-    let unconfirmed = json!({"sessionId":"chief-a","previewId":outstanding["previewId"]}).to_string();
-    let manage = json!({"sessionId":"flow-manager"});
-    let status = post(&f.server, "/api/workflow/manager/status", manage.clone()).await;
+    let unconfirmed = json!({"previewId":outstanding["previewId"]});
+    let chief = f.chat("chief-a");
+    let manager = f.chat("flow-manager");
+    let status = f.agent_ok("flow-manager", "/api/workflow/manager/status", json!({})).await;
     assert_eq!(status["snapshot"]["id"], run_id);
     let artifact = f.root.path().join("work/retained-output.txt");
     fs::write(&artifact, b"Existing work preserved during cutover\r\n").unwrap();
     let mut content = reports::content("blocked");
     content["deliverables"] = json!([artifact]);
-    let submission = json!({"sessionId":"flow-manager","body":content}).to_string();
-    let saved = body(post_json_over_tcp(f.server.addr(), "/api/chief/reports", &submission).await, 200);
+    let submission = json!({"body":content});
+    let saved = f.agent_ok("flow-manager", "/api/chief/reports", submission.clone()).await;
     assert_eq!(saved["saved"], true);
     let report_id = saved["report"]["id"].as_str().unwrap();
     let receive = format!("/api/chief/reports/{report_id}/receive");
-    assert_eq!(post(&f.server, &receive, json!({"sessionId":"chief-a"})).await["process"], true);
-    let history = body(get_over_tcp(f.server.addr(), "/api/sessions/history").await, 200);
+    assert_eq!(f.agent_ok("chief-a", &receive, json!({})).await["process"], true);
+    let history = body(get_over_tcp(f.server.addr(), "/api/chats/history").await, 200);
     let root = f.root.path();
     let chat_files = ["history.json", "chief-a.jsonl", "flow-manager.jsonl", "materials/brief.txt", "zones.json", "work/retained-output.txt"];
     let bytes = chat_files.map(|name| fs::read(root.join(name)).unwrap());
     let online_run = f.config.scheduler.run_directory.join(run_id);
-    let records = ["run.json", "map.json", "history.jsonl", "messages.jsonl"];
+    let records = ["run.json", "map.json", "map.frozen.json", "history.jsonl", "messages.jsonl"];
     let run_bytes = records.map(|name| fs::read(online_run.join(name)).unwrap());
     let fresh_request = f.request();
     drop(f.server);
@@ -44,54 +44,70 @@ async fn cutover_rebuilds_current_chief_without_old_report_or_run_authority() {
     }
     let server = TestServer::start(&f.config).await;
     let addr = server.addr();
-    let chief_session = json!({"sessionId":"chief-a"});
     assert!(body(get_over_tcp(addr, "/api/chief").await, 200)["current"].is_null());
-    let not_current = body(post_json_over_tcp(addr, "/api/chief/qualify", &chief_session.to_string()).await, 409);
-    assert_eq!(not_current["code"], "chief-not-current");
+    let rejected = body(agent_post(addr, &chief, "/api/chief/qualify", json!({})).await, 401);
+    assert_eq!(rejected["code"], "invalid-chat-credentials");
     let prompt_count = f.herdr.calls().into_iter().filter(|call| call["kind"] == "agent_prompt").count();
     f.herdr.set_workspaces(json!([{"workspace_id":"cutover-resume","label":f.config.herdr.workspace_name}]));
-    for session in ["chief-a", "flow-manager"] {
+    for (session, previous) in [("chief-a", &chief), ("flow-manager", &manager)] {
         f.herdr.set_behavior(json!({"agents":[], "native_session":{"source":"herdr:pi","agent":"pi","kind":"path","value":root.join(format!("{session}.jsonl"))}}));
-        let resumed = post(&server, "/api/chats/resume", json!({"sessionId":session})).await;
+        let resumed = post(&server, "/api/chats/resume", previous.selection(session, "pi")).await;
         assert_eq!(resumed["outcome"], "restored", "{resumed}");
-        if session == "chief-a" {
-            let pending = body(get_over_tcp(addr, "/api/chief").await, 200);
-            assert_eq!(pending["current"]["phase"], "awaiting-registration");
-        }
-        post(&server, "/api/sessions/events", json!({"sessionId":session,"kind":"register","data":{"cwd":root.join("work"),"agentType":"pi"}})).await;
+        let registered = f.herdr.chat_registration(session);
+        assert_eq!(registered.chat_id, previous.chat_id);
+        assert!(registered.token != previous.token);
     }
-    let qualified = post(&server, "/api/chief/qualify", chief_session.clone()).await;
-    assert_eq!(qualified["current"]["sessionId"], "chief-a");
+    let current_history = body(get_over_tcp(addr, "/api/chats/history").await, 200);
+    assert_eq!(fs::read(root.join(chat_files[0])).unwrap(), bytes[0], "old Chat history unchanged before new Chief creation");
+    let old_chief = f.herdr.chat_registration("chief-a");
+    let manager = f.herdr.chat_registration("flow-manager");
+    let denied = body(agent_post(addr, &old_chief, "/api/chief/qualify", json!({})).await, 409);
+    assert_eq!(denied["code"], "chief-not-current");
+    assert_eq!(f.herdr.calls().iter().filter(|call| call["kind"] == "agent_prompt").count(), prompt_count, "historical recovery does not replay input");
+    let tasks = body(get_over_tcp(addr, "/api/tasks").await, 200);
+    let task = tasks["tasks"].as_array().unwrap().iter().find(|task| task["taskType"] == "chief").unwrap();
+    // Reuse the same native session evidence on the controlled host. A fresh
+    // explicit Chief launch must acquire a distinct durable Chat and claim.
+    f.herdr.set_behavior(json!({"agents":[], "native_session":{"source":"herdr:pi","agent":"pi","kind":"path","value":root.join("chief-a.jsonl")}}));
+    let fresh = post(&server, "/api/chats/preview", json!({"zone":"work-zone","taskId":task["id"]})).await;
+    let started = body(post_json_over_tcp(addr, "/api/chats", &json!({"zone":"work-zone","taskId":task["id"],"chatNo":fresh["chatNo"]}).to_string()).await, 202);
+    let finished = terminal(&server, started["id"].as_str().unwrap()).await;
+    assert_eq!(finished["stage"], "succeeded", "{finished}");
+    let chief = f.herdr.chat_registration("chief-a");
+    assert_ne!(chief.chat_id, old_chief.chat_id);
+    let qualified = body(agent_post(addr, &chief, "/api/chief/qualify", json!({})).await, 200);
+    assert_eq!(qualified["current"]["chatId"], chief.chat_id);
     assert_eq!(qualified["current"]["phase"], "registered");
     let before_rejections = f.herdr.calls();
-    let old_preview = body(post_json_over_tcp(addr, "/api/chief/delegations", &unconfirmed).await, 409);
+    let old_preview = body(agent_post(addr, &chief, "/api/chief/delegations", unconfirmed).await, 409);
     assert_eq!(old_preview["code"], "delegation-preview-missing");
-    assert_eq!(body(get_over_tcp(addr, "/api/chief/delegations?sessionId=flow-manager").await, 200)["delegations"], json!([]));
-    let denied = body(post_json_over_tcp(addr, "/api/chief/reports", &submission).await, 403);
+    assert_eq!(body(get_over_tcp(addr, &format!("/api/chief/delegations?chatId={}", manager.chat_id)).await, 200)["delegations"], json!([]));
+    let denied = body(agent_post(addr, &manager, "/api/chief/reports", submission).await, 403);
     assert_eq!(denied["code"], "chief-report-unassociated");
     for path in ["view", "receive", "resend"] {
-        let action = if path == "resend" { &manage } else { &chief_session };
-        let missing = body(post_json_over_tcp(addr, &format!("/api/chief/reports/{report_id}/{path}"), &action.to_string()).await, 404);
+        let caller = if path == "resend" { &manager } else { &chief };
+        let missing = body(agent_post(addr, caller, &format!("/api/chief/reports/{report_id}/{path}"), json!({})).await, 404);
         assert_eq!(missing["code"], "chief-report-not-found");
     }
-    let manager_denied = body(post_json_over_tcp(addr, "/api/workflow/manager/status", &manage.to_string()).await, 403);
+    let manager_denied = body(agent_post(addr, &manager, "/api/workflow/manager/status", json!({})).await, 403);
     assert_eq!(manager_denied["code"], "manager-unassociated");
-    let finish_denied = body(post_json_over_tcp(addr, "/api/workflow/manager/finish", &manage.to_string()).await, 403);
+    let finish_denied = body(agent_post(addr, &manager, "/api/workflow/manager/finish", json!({})).await, 403);
     assert_eq!(finish_denied["code"], "manager-unassociated");
     assert_eq!(body(get_over_tcp(addr, "/api/workflow/runs").await, 200)["runs"], json!([]));
     assert_eq!(body(get_over_tcp(addr, "/api/chief/reports").await, 200)["reports"], json!([]));
     assert_eq!(f.herdr.calls(), before_rejections);
-    assert_eq!(before_rejections.iter().filter(|call| call["kind"] == "agent_prompt").count(), prompt_count, "restore and registration must not replay business or reports");
-    let available = post(&server, "/api/chief/delegations/preview", fresh_request).await;
-    assert_eq!(available["facts"]["request"]["sessionId"], "chief-a");
+    assert_eq!(before_rejections.iter().filter(|call| call["kind"] == "agent_prompt").count(), prompt_count + 1, "only the new Chief's authorized initial input may be sent");
+    let available = body(agent_post(addr, &chief, "/api/chief/delegations/preview", fresh_request).await, 200);
+    assert_eq!(available["facts"]["request"]["chatId"], chief.chat_id);
     assert_ne!(available["previewId"], outstanding["previewId"]);
     assert_eq!(f.herdr.calls(), before_rejections);
-    let current_history = body(get_over_tcp(addr, "/api/sessions/history").await, 200);
-    for id in ["chief-a", "flow-manager"] {
-        assert!(history["sessions"].as_array().unwrap().iter().any(|row| row["sessionId"] == id));
-        assert!(current_history["sessions"].as_array().unwrap().iter().any(|row| row["sessionId"] == id));
+    for (session, credentials) in [("chief-a", old_chief), ("flow-manager", manager)] {
+        for history in [&history, &current_history] {
+            let chat = history["sessions"].as_array().unwrap().iter().find(|row| row["chatId"] == credentials.chat_id).unwrap();
+            assert!(chat["records"].as_array().unwrap().iter().any(|record| record["sessionId"] == session));
+        }
     }
-    for (name, expected) in chat_files.into_iter().zip(bytes) {
+    for (name, expected) in chat_files.into_iter().zip(bytes).skip(1) {
         assert_eq!(fs::read(root.join(name)).unwrap(), expected, "retained {name}");
     }
     for (name, expected) in records.into_iter().zip(run_bytes) {
@@ -113,16 +129,18 @@ async fn cutover_removes_only_chief_records_and_preserves_chat_zone_and_artifact
     fs::write(&artifact, artifact_bytes).unwrap();
     let mut report = reports::content("success");
     report["deliverables"] = json!([artifact]);
-    let saved = post(&f.server, "/api/chief/reports", json!({"sessionId":"worker-a","body":report})).await;
+    let saved = f.agent_ok("worker-a", "/api/chief/reports", json!({"body":report})).await;
     assert_eq!(saved["saved"], true);
     let id = saved["report"]["id"].as_str().unwrap();
-    let receipt = post(&f.server, &format!("/api/chief/reports/{id}/receive"), json!({"sessionId":"chief-a"})).await;
+    let receipt = f.agent_ok("chief-a", &format!("/api/chief/reports/{id}/receive"), json!({})).await;
     assert_eq!(receipt["process"], true);
-    assert_eq!(receipt["receipt"]["sessionId"], "chief-a");
-    let history = body(get_over_tcp(f.server.addr(), "/api/sessions/history").await, 200);
+    assert_eq!(receipt["receipt"]["chatId"], f.chat("chief-a").chat_id);
+    let history = body(get_over_tcp(f.server.addr(), "/api/chats/history").await, 200);
     let zones = body(get_over_tcp(f.server.addr(), "/api/zones").await, 200);
     for session in ["chief-a", "worker-a"] {
-        assert!(history["sessions"].as_array().unwrap().iter().any(|row| row["sessionId"] == session));
+        let credentials = f.chat(session);
+        let chat = history["sessions"].as_array().unwrap().iter().find(|row| row["chatId"] == credentials.chat_id).unwrap();
+        assert!(chat["records"].as_array().unwrap().iter().any(|record| record["sessionId"] == session));
     }
     let unrelated = f.root.path().join("history.other.json");
     fs::write(&unrelated, b"{\"unrelated\":true}\r\n").unwrap();
@@ -143,7 +161,7 @@ async fn cutover_removes_only_chief_records_and_preserves_chat_zone_and_artifact
     fs::remove_file(root.join("history.chief-reports.receipts.jsonl")).unwrap();
     let recovered = TestServer::start(&f.config).await;
     assert_eq!(body(get_over_tcp(recovered.addr(), "/api/chief/reports").await, 200)["reports"], json!([]));
-    assert_eq!(body(get_over_tcp(recovered.addr(), "/api/sessions/history").await, 200), history);
+    assert_eq!(body(get_over_tcp(recovered.addr(), "/api/chats/history").await, 200), history);
     assert_eq!(body(get_over_tcp(recovered.addr(), "/api/zones").await, 200), zones);
     for (name, bytes) in before {
         if retain.contains(&name) {

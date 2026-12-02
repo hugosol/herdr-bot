@@ -4,10 +4,11 @@ import { createSseSessionFeed } from '../../src/sessions/sseSessionFeed'
 import { FakeSessionEventSource, resetFakeEventSources } from '../support/fakeSessionEventSource'
 
 /** 各字段齐全的在线会话视图（wire 形状）。 */
-function wireSession(sessionId: string, overrides: Record<string, unknown> = {}) {
+function wireSession(chatId: string, overrides: Record<string, unknown> = {}) {
   return {
-    sessionId,
-    sessionName: `会话 ${sessionId}`,
+    chatId,
+    sessionId: `native-${chatId}`,
+    sessionName: `会话 ${chatId}`,
     cwd: 'E:\\Developer\\myhub\\herdr-bot',
     model: 'claude-sonnet-4-5',
     online: true,
@@ -18,7 +19,7 @@ function wireSession(sessionId: string, overrides: Record<string, unknown> = {})
 
 /** 一帧 `snapshot` 的载荷：会话快照 + **同一帧**里的权威关机状态（真实后端两半都带）。 */
 function snapshot(payload: { sessions: unknown[] }) {
-  return { ...payload, shutdown: { phase: 'none', serverTime: 0, monitoredSessionIds: [] } }
+  return { ...payload, shutdown: { phase: 'none', serverTime: 0, monitoredChatIds: [] } }
 }
 
 /** 建立一条订阅并返回新开的假连接（页面的真实路径：订阅即连线）。 */
@@ -43,11 +44,11 @@ describe('SSE 数据源接线', () => {
     expect(feed.getSnapshot().sessions).toEqual([])
 
     source.emit('snapshot', snapshot({ sessions: [wireSession('a'), wireSession('b')] }))
-    expect(feed.getSnapshot().sessions.map((session) => session.sessionId)).toEqual(['a', 'b'])
+    expect(feed.getSnapshot().sessions.map((session) => session.chatId)).toEqual(['a', 'b'])
 
     // 重连后的快照是「重置」而不是合并：断线期间注销的会话不能留在列表里。
     source.emit('snapshot', snapshot({ sessions: [wireSession('b')] }))
-    expect(feed.getSnapshot().sessions.map((session) => session.sessionId)).toEqual(['b'])
+    expect(feed.getSnapshot().sessions.map((session) => session.chatId)).toEqual(['b'])
 
     unsubscribe()
     expect(source.closed).toBe(true)
@@ -58,15 +59,15 @@ describe('SSE 数据源接线', () => {
     source.emit('snapshot', snapshot({ sessions: [wireSession('a'), wireSession('b', { state: 'idle' })] }))
 
     // 已存在的会话就地在原位更新（服务端按注册顺序下发，增量不该把行挪位）。
-    source.emit('upsert', { session: wireSession('a', { state: 'awaiting-input' }) })
-    expect(feed.getSnapshot().sessions.map((session) => [session.sessionId, session.state])).toEqual([
-      ['a', 'awaiting-input'],
-      ['b', 'idle'],
+    source.emit('upsert', { session: wireSession('a', { sessionId: 'native-fork', state: 'awaiting-input' }) })
+    expect(feed.getSnapshot().sessions.map((session) => [session.chatId, session.sessionId, session.state])).toEqual([
+      ['a', 'native-fork', 'awaiting-input'],
+      ['b', 'native-b', 'idle'],
     ])
 
     // 未知会话追加到末位——新注册的会话正是最后一行。
     source.emit('upsert', { session: wireSession('c', { online: false }) })
-    expect(feed.getSnapshot().sessions.map((session) => session.sessionId)).toEqual(['a', 'b', 'c'])
+    expect(feed.getSnapshot().sessions.map((session) => session.chatId)).toEqual(['a', 'b', 'c'])
   })
 
   it('snapshot 与 upsert 只认原生 pi/omp，缺省、未来值和非法类型归一化为未知', () => {
@@ -90,16 +91,15 @@ describe('SSE 数据源接线', () => {
     expect(feed.getSnapshot().connection).toBe('live')
   })
 
-  it('remove 按 sessionId 只删掉那一行', () => {
+  it('removes only the given Chat when two Chats share a native ID', () => {
     const { feed, source } = subscribed()
-    source.emit('snapshot', snapshot({ sessions: [wireSession('a'), wireSession('b'), wireSession('c')] }))
+    source.emit('snapshot', snapshot({ sessions: [wireSession('a'), wireSession('b', { sessionId: 'shared' }), wireSession('c', { sessionId: 'shared' })] }))
 
-    source.emit('remove', { sessionId: 'b' })
-    expect(feed.getSnapshot().sessions.map((session) => session.sessionId)).toEqual(['a', 'c'])
+    source.emit('remove', { chatId: 'b' })
+    expect(feed.getSnapshot().sessions.map((session) => session.chatId)).toEqual(['a', 'c'])
 
-    // 未知 sessionId 的 remove 不动列表（重复注销不该清掉别人的行）。
-    source.emit('remove', { sessionId: 'nope' })
-    expect(feed.getSnapshot().sessions.map((session) => session.sessionId)).toEqual(['a', 'c'])
+    source.emit('remove', { chatId: 'nope' })
+    expect(feed.getSnapshot().sessions.map((session) => session.chatId)).toEqual(['a', 'c'])
   })
 
   it('视图字段按契约映射：state 缺省或未知即「尚未同步」，online=false 即离线', () => {
@@ -110,20 +110,21 @@ describe('SSE 数据源接线', () => {
       snapshot({
         sessions: [
           // state 缺省：视图里就没有 state（界面据此显示中性占位「状态同步中…」）。
-          { sessionId: 'a', cwd: 'E:\\a', online: true },
+          { chatId: 'a', sessionId: 'native-a', cwd: 'E:\\a', online: true },
           // online 缺省按离线处理；非法状态值当作未知，不写进视图。
-          { sessionId: 'b', cwd: 'E:\\b', state: 'paused' },
+          { chatId: 'b', sessionId: 'native-b', cwd: 'E:\\b', state: 'paused' },
           // 可空字段原样带过（空白会话名由界面回退显示，数据源不做展示层加工）。
-          { sessionId: 'c', cwd: 'E:\\c', online: false, sessionName: '  ', model: 'claude-sonnet-4-5', state: 'idle' },
+          { chatId: 'c', sessionId: 'native-c', cwd: 'E:\\c', online: false, sessionName: '  ', model: 'claude-sonnet-4-5', state: 'idle' },
         ],
       }),
     )
 
     expect(feed.getSnapshot().sessions).toEqual([
-      { sessionId: 'a', cwd: 'E:\\a', online: true },
-      { sessionId: 'b', cwd: 'E:\\b', online: false },
+      { chatId: 'a', sessionId: 'native-a', cwd: 'E:\\a', online: true },
+      { chatId: 'b', sessionId: 'native-b', cwd: 'E:\\b', online: false },
       {
-        sessionId: 'c',
+        chatId: 'c',
+        sessionId: 'native-c',
         cwd: 'E:\\c',
         online: false,
         sessionName: '  ',
@@ -141,6 +142,8 @@ describe('SSE 数据源接线', () => {
     source.emitRaw('snapshot', '{ 这不是 JSON')
     // 视图缺必需字段：整帧不认（这里补上合法的关机状态，让被拒的原因确实是这一行会话）。
     source.emit('snapshot', snapshot({ sessions: [wireSession('b', { cwd: undefined })] }))
+    source.emit('upsert', { session: wireSession('b', { chatId: undefined }) })
+    source.emit('remove', { sessionId: 'native-a' })
     source.emitRaw('upsert', 'null')
     source.emit('remove', {})
 
@@ -157,7 +160,7 @@ describe('SSE 数据源接线', () => {
       const interrupted = feed.getSnapshot()
       expect(interrupted.connection).toBe('interrupted')
       // 事件不是「清空列表」，而是保留最后一帧并标注可能过期（降级标记由会话列表呈现）。
-      expect(interrupted.sessions.map((session) => session.sessionId)).toEqual(['a'])
+      expect(interrupted.sessions.map((session) => session.chatId)).toEqual(['a'])
 
       // 前端零轮询、零时钟逻辑：不管等多久都不会冒出第二条连接或新的帧，快照引用也不变。
       vi.runAllTimers()
@@ -173,7 +176,7 @@ describe('SSE 数据源接线', () => {
       // 一份完整的首帧快照才完成收敛。
       source.emit('snapshot', snapshot({ sessions: [wireSession('a'), wireSession('b')] }))
       expect(feed.getSnapshot().connection).toBe('live')
-      expect(feed.getSnapshot().sessions.map((session) => session.sessionId)).toEqual(['a', 'b'])
+      expect(feed.getSnapshot().sessions.map((session) => session.chatId)).toEqual(['a', 'b'])
     } finally {
       vi.useRealTimers()
     }

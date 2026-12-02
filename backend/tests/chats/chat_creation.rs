@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use common::sse::SseConnection;
 use common::{
-    HerdrFixture, HttpResponse, TempDir, TestServer, get_over_tcp, post_json_over_tcp,
+    ChatCredentials, HerdrFixture, HttpResponse, TempDir, TestServer, get_over_tcp, post_json_over_tcp,
     request_json_over_tcp, same_path, wait_until,
 };
 use serde_json::{Value, json};
@@ -33,6 +33,7 @@ fn config_with(herdr: &HerdrFixture, storage_dir: &TempDir) -> herdr_bot::Config
     config.zones.registry_file = storage_dir.path().join("zones.json");
     config.tasks.storage_file = storage_dir.path().join("tasks.json");
     config.prompts_file = storage_dir.path().join("prompts.local.toml");
+    config.sessions.history_file = storage_dir.path().join("history.json");
     config.herdr = herdr_bot::HerdrConfig {
         executable: herdr.executable().to_path_buf(),
         ..herdr_bot::HerdrConfig::new("bot-playground")
@@ -207,7 +208,7 @@ fn zone_leaf(path: &str) -> String {
 fn default_task() -> Value {
     json!({
         "name": "审查",
-        "chatName": "{zone.name} · {task.name} · {chat.id}",
+        "chatName": "{zone.name} · {task.name} · {chat.no}",
         "agent": "omp",
         "model": "default",
         "thinking": "default",
@@ -216,12 +217,12 @@ fn default_task() -> Value {
     })
 }
 
-/// 创建请求沿用预览的名称与短标识。
+/// 创建请求沿用预览的名称与短编号。
 fn create_body(zone: &str, task_id: &str, preview: &Value, input: &str) -> Value {
     json!({
         "zone": zone,
         "taskId": task_id,
-        "chatId": preview["chatId"],
+        "chatNo": preview["chatNo"],
         "input": input,
         "expectedName": preview["name"],
     })
@@ -271,7 +272,7 @@ async fn input_fixture(label: &str) -> InputFixture {
 fn input_task(skill: Option<&str>, prompt: &str) -> Value {
     json!({
         "name": "审查",
-        "chatName": "{zone.name} · {task.name} · {chat.id}",
+        "chatName": "{zone.name} · {task.name} · {chat.no}",
         "agent": "omp",
         "model": "default",
         "thinking": "default",
@@ -387,7 +388,7 @@ async fn creates_from_normal_and_git_zones_in_the_configured_workspace_with_zone
     let task = save_task(&server, default_task()).await;
     let task_id = task["id"].as_str().expect("Task标识");
 
-    // 两个 zone 各自创建一次；每次从公开预览取得本次名称与短标识。
+    // 两个 zone 各自创建一次；每次从公开预览取得本次名称与短编号。
     for (zone, input) in [
         (normal_path.as_str(), "普通任务：检查登录"),
         (git_path.as_str(), "Git 任务：检查差异"),
@@ -395,12 +396,12 @@ async fn creates_from_normal_and_git_zones_in_the_configured_workspace_with_zone
         let preview = preview(&server, zone, task_id).await;
         assert_eq!(preview.status, 200, "预览应成功：{}", preview.body);
         let preview: Value = serde_json::from_str(&preview.body).expect("预览响应是 JSON");
-        let chat_id = preview["chatId"].as_str().expect("预览必须有 chatId");
+        let chat_no = preview["chatNo"].as_str().expect("预览必须有 chatNo");
         assert!(
-            tasks_like_chat_id(chat_id),
-            "短实例标识必须是六个小写十六进制字符：{chat_id}"
+            is_six_lowercase_hex_characters(chat_no),
+            "短编号必须是六个小写十六进制字符：{chat_no}"
         );
-        let expected_name = format!("{} · 审查 · {chat_id}", zone_leaf(zone));
+        let expected_name = format!("{} · 审查 · {chat_no}", zone_leaf(zone));
         assert_eq!(
             preview["name"], expected_name,
             "预览名称必须是预写字面样式的实例"
@@ -441,12 +442,12 @@ async fn creates_from_normal_and_git_zones_in_the_configured_workspace_with_zone
         assert_eq!(finished["tabId"], last_tab["tab_id"]);
         assert_eq!(finished["paneId"], last_tab["pane_id"]);
         assert_ne!(
-            finished["tabId"], chat_id,
-            "task.id 是短实例标识，不是 Herdr Tab ID"
+            finished["tabId"], chat_no,
+            "chat.no 是显示名短编号，不是 Herdr Tab ID"
         );
         assert!(
-            expected_name.contains(chat_id),
-            "名称必须包含本次短实例标识：{expected_name}"
+            expected_name.contains(chat_no),
+            "名称必须包含本次短编号：{expected_name}"
         );
 
         let start = calls_of_kind(&herdr, "agent_start")
@@ -493,31 +494,31 @@ async fn per_create_rule_uses_preview_context_without_changing_the_task() {
     let storage = TempDir::new("task creation rule override storage");
     let server = TestServer::start(&config_with(&herdr, &storage)).await;
     // Replacement values deliberately contain recognized placeholders: they stay literal.
-    let zone_dir = storage.path().join("alpha-{task.name}-{chat.id}");
+    let zone_dir = storage.path().join("alpha-{task.name}-{chat.no}");
     fs::create_dir_all(&zone_dir).expect("创建 zone");
     let zone = register(&server, &zone_dir).await;
     let mut task = default_task();
-    task["name"] = json!("审查-{agent}-{chat.id}");
+    task["name"] = json!("审查-{agent}-{chat.no}");
     let saved = save_task(&server, task).await;
     let task_id = saved["id"].as_str().expect("Task标识");
     let response = preview(&server, &zone, task_id).await;
     assert_eq!(response.status, 200, "{}", response.body);
     let preview: Value = serde_json::from_str(&response.body).expect("预览 JSON");
-    let chat_id = preview["chatId"].as_str().expect("短标识");
-    assert_eq!(preview["zoneName"], "alpha-{task.name}-{chat.id}");
-    assert_eq!(preview["taskName"], "审查-{agent}-{chat.id}");
+    let chat_no = preview["chatNo"].as_str().expect("短编号");
+    assert_eq!(preview["zoneName"], "alpha-{task.name}-{chat.no}");
+    assert_eq!(preview["taskName"], "审查-{agent}-{chat.no}");
     assert_eq!(preview["chatNameRule"], saved["chatName"]);
     assert_eq!(preview["agent"], "omp");
     assert_eq!(
         preview["name"],
-        format!("alpha-{{task.name}}-{{chat.id}} · 审查-{{agent}}-{{chat.id}} · {chat_id}")
+        format!("alpha-{{task.name}}-{{chat.no}} · 审查-{{agent}}-{{chat.no}} · {chat_no}")
     );
     let expected = format!(
-        "自定 / {chat_id} / alpha-{{task.name}}-{{chat.id}} / 审查-{{agent}}-{{chat.id}} / omp / {{unknown}} / {chat_id}"
+        "自定 / {chat_no} / alpha-{{task.name}}-{{chat.no}} / 审查-{{agent}}-{{chat.no}} / omp / {{unknown}} / {chat_no}"
     );
     let mut body = create_body(&zone, task_id, &preview, "检查自定名称");
     body["chatNameRule"] =
-        json!("自定 / {chat.id} / {zone.name} / {task.name} / {agent} / {unknown} / {chat.id}");
+        json!("自定 / {chat.no} / {zone.name} / {task.name} / {agent} / {unknown} / {chat.no}");
     body["expectedName"] = json!(expected);
     let response = create(&server, body).await;
     assert_eq!(response.status, 202, "{}", response.body);
@@ -560,6 +561,40 @@ async fn per_create_rule_uses_preview_context_without_changing_the_task() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn rejects_legacy_chat_id_and_invalid_chat_no_before_launch() {
+    let fixture = input_fixture("chat number contract").await;
+    let task = save_task(&fixture.server, default_task()).await;
+    let task_id = task["id"].as_str().unwrap();
+    let response = preview(&fixture.server, &fixture.zone, task_id).await;
+    assert_eq!(response.status, 200, "{}", response.body);
+    let preview: Value = serde_json::from_str(&response.body).unwrap();
+    let chat_no = preview["chatNo"].as_str().expect("preview must return chatNo");
+    assert!(preview.get("chatId").is_none());
+
+    let zone = &fixture.zone;
+    for (body, code) in [
+        (
+            json!({"zone":zone,"taskId":task_id,"chatId":chat_no}),
+            "invalid-request",
+        ),
+        (
+            json!({"zone":zone,"taskId":task_id,"chatId":chat_no,"chatNo":chat_no}),
+            "invalid-request",
+        ),
+        (
+            json!({"zone":zone,"taskId":task_id,"chatNo":"A7F3C2"}),
+            "chat-no-invalid",
+        ),
+    ] {
+        let response = create(&fixture.server, body).await;
+        assert_eq!(response.status, 400, "{}", response.body);
+        let rejected: Value = serde_json::from_str(&response.body).unwrap();
+        assert_eq!(rejected["code"], code);
+    }
+    assert!(fixture.herdr.calls().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn rejects_invalid_or_mismatched_creation_rules_before_herdr_side_effects() {
     let herdr = HerdrFixture::new("task creation invalid rule");
     let storage = TempDir::new("task creation invalid rule storage");
@@ -573,7 +608,7 @@ async fn rejects_invalid_or_mismatched_creation_rules_before_herdr_side_effects(
         (" \t ", 400, "chat-name-rule-required"),
         ("first\nsecond", 400, "chat-name-rule-not-single-line"),
         ("first\rsecond", 400, "chat-name-rule-not-single-line"),
-        ("changed {chat.id}", 409, "name-preview-stale"),
+        ("changed {chat.no}", 409, "name-preview-stale"),
     ] {
         let mut body = create_body(&zone, &task_id, &preview, "不可提交");
         body["chatNameRule"] = json!(rule);
@@ -608,7 +643,7 @@ async fn rejects_invalid_or_mismatched_creation_rules_before_herdr_side_effects(
     assert_eq!(saved["chatName"], default_task()["chatName"]);
 }
 
-fn tasks_like_chat_id(value: &str) -> bool {
+fn is_six_lowercase_hex_characters(value: &str) -> bool {
     value.len() == 6
         && value
             .bytes()
@@ -665,7 +700,7 @@ async fn assert_launch_from_public_entry(
 ) -> Value {
     let task = json!({
         "name": format!("启动配置 {agent} {model} {thinking}"),
-        "chatName": "{zone.name} · {task.name} · {chat.id}",
+        "chatName": "{zone.name} · {task.name} · {chat.no}",
         "agent": agent,
         "model": model,
         "thinking": thinking,
@@ -905,6 +940,8 @@ async fn invalid_launch_overrides_are_rejected_before_side_effects_without_savin
             (json!({"thinking": "missing-thinking"}), "task-thinking-invalid"),
             (json!({"model": ""}), "task-model-invalid"),
             (json!({"thinking": ""}), "task-thinking-invalid"),
+            (json!({"skill": "missing-skill"}), "task-skill-invalid"),
+            (json!({"skill": ""}), "task-skill-invalid"),
         ];
         for (overrides, code) in cases {
             let mut body = create_body(&zone_path, task_id, &preview, "must not submit");
@@ -975,14 +1012,17 @@ async fn app_creation_places_only_after_a_valid_inventory_and_ignores_legacy_ter
         let tab = &common::read_json_lines(&host.path().join("app-tabs.jsonl"))[0];
         assert_eq!(tab["space"], space);
         let argv = &tab["options"]["argv"];
-        for kind in ["launch_identity", "launch_ready"] {
-            let report = json!({"kind":kind,"sessionId":"placement-native","data":{
-                "launchId":argv[6],"targetId":argv[7],"agentType":"omp","cwd":cwd,"pid":43127
-            }});
-            let response = post_json_over_tcp(server.addr(), "/api/sessions/events", &report.to_string()).await;
-            assert_eq!(response.status, 200, "{}", response.body);
-        }
+        let mut report = json!({"kind":"launch_identity", "sessionId":"placement-native", "data":{
+            "launchId":argv[6], "targetId":argv[7], "agentType":"omp", "cwd":cwd, "pid":43127,
+        }});
+        let response = post_json_over_tcp(server.addr(), "/api/sessions/events", &report.to_string()).await;
+        assert_eq!(response.status, 200, "{}", response.body);
+        let registration = common::register_launch(server.addr(), "placement-native", &report["data"]).await;
+        report["kind"] = json!("launch_ready");
+        let response = post_json_over_tcp(server.addr(), "/api/sessions/events", &report.to_string()).await;
+        assert_eq!(response.status, 200, "{}", response.body);
         let succeeded = wait_stage(&server, id, "succeeded").await;
+        assert_eq!(succeeded["chatId"], registration.chat_id);
         assert_eq!(succeeded["workspace"], initializing["workspace"]);
         let sent = calls_of_kind(&host, "core_send");
         assert_eq!(sent.len(), 1);
@@ -1109,50 +1149,61 @@ async fn app_launch_uses_task_environment_and_selected_terminal_without_tui_file
                 "omp-fixture":{"command":storage.path().join("mcp").join("controlled-omp"), "args":["./literal"]}
             }}));
         }
-        let paths = argv.iter().filter_map(Value::as_str).filter_map(|s| Path::new(s).file_name()?.to_str()).collect::<Vec<_>>();
+        let paths = argv[9..argv.len() - 1].iter().filter_map(Value::as_str).filter_map(|s| Path::new(s).file_name()?.to_str()).collect::<Vec<_>>();
         assert!(paths.contains(&format!("{agent}-test-suite.ts").as_str()), "{paths:?}");
-        assert!(paths.contains(&format!("{agent}-connect-bot.ts").as_str()), "{paths:?}");
+        let connect_bot = format!("{agent}-connect-bot.ts");
+        assert_eq!(paths.iter().filter(|name| **name == connect_bot.as_str()).count(), 1, "{paths:?}");
         assert!(paths.contains(&format!("{agent}-model-cost.ts").as_str()), "{paths:?}");
         assert!(!paths.iter().any(|name| name.contains("herdr-agent-state") || name.contains("not-installed")));
+        let session = format!("app-native-{agent}");
         let data = json!({"launchId":argv[6],"targetId":argv[7],"agentType":agent,"cwd":dir,"pid":43127});
-        let report = |kind: &str| json!({"kind":kind,"sessionId":format!("app-native-{agent}"),"data":data}).to_string();
+        let report = |kind: &str| json!({"kind":kind,"sessionId":session,"data":data});
         if agent == "omp" {
             for kind in ["launch_ready", "launch_ready"] {
-                assert_eq!(post_json_over_tcp(server.addr(), "/api/sessions/events", &report(kind)).await.status, 200);
+                assert_eq!(post_json_over_tcp(server.addr(), "/api/sessions/events", &report(kind).to_string()).await.status, 200);
             }
             assert_eq!(calls_of_kind(&host, "core_send").len(), index);
         } else {
             let stale = json!({"kind":"launch_ready","sessionId":"previous-pi-session","data":data}).to_string();
             assert_eq!(post_json_over_tcp(server.addr(), "/api/sessions/events", &stale).await.status, 200);
         }
-        assert_eq!(post_json_over_tcp(server.addr(), "/api/sessions/events", &report("launch_identity")).await.status, 200);
+        let identity = report("launch_identity");
         if agent == "pi" {
-            assert_eq!(creation(&server, id).await, at_init);
-            assert_eq!(calls_of_kind(&host, "core_send").len(), index);
-            assert_eq!(post_json_over_tcp(server.addr(), "/api/sessions/events", &report("launch_ready")).await.status, 200);
+            assert_eq!(post_json_over_tcp(server.addr(), "/api/sessions/events", &identity.to_string()).await.status, 200);
         }
-        assert_eq!(wait_stage(&server, id, "succeeded").await["inputSubmitted"], true);
+        let registration = common::register_launch(server.addr(), &session, &identity["data"]).await;
+        assert!(!wait_until(Duration::from_millis(200), || calls_of_kind(&host, "core_send").len() > index).await);
+        assert_eq!(creation(&server, id).await, at_init);
+        let last_gate = if agent == "omp" { identity } else { report("launch_ready") };
+        let response = post_json_over_tcp(server.addr(), "/api/sessions/events", &last_gate.to_string()).await;
+        assert_eq!(response.status, 200, "{}", response.body);
+        let result = wait_stage(&server, id, "succeeded").await;
+        assert_eq!(result["chatId"], registration.chat_id);
+        assert_eq!(result["inputSubmitted"], true);
         let invocation_log = host.path().join("invocations.jsonl");
         let before_ready_replay = fs::read(&invocation_log).unwrap();
-        assert_eq!(post_json_over_tcp(server.addr(), "/api/sessions/events", &report("launch_ready")).await.status, 200);
+        let replay = post_json_over_tcp(server.addr(), "/api/sessions/events", &report("launch_ready").to_string()).await;
+        assert!(matches!(replay.status, 200 | 409), "{}", replay.body);
         assert_eq!(fs::read(invocation_log).unwrap(), before_ready_replay, "replaying ready is not a native reminder");
         let sent = calls_of_kind(&host, "core_send");
         assert_eq!(sent.len(), index + 1);
         assert_eq!(sent[index]["terminal"], tab["terminal"]);
         assert_eq!(sent[index]["text"], "/skill:teach Literal {unknown}\n\nUser body\nsecond line");
         assert!(calls_of_kind(&host, "agent_prompt").is_empty());
-        native_reminders::assert_panel_state_has_no_host_action(&server, &host, &format!("app-native-{agent}"), &dir).await;
+        native_reminders::assert_panel_state_has_no_host_action(&server, &host, &session, &registration).await;
     }
 }
 
 // S1: public Chat HTTP, production session events, and recorded terminal input.
-// P19–P22/P50: even a successful TUI start cannot authorize input. A different
-// target token signaled before the legitimate owner must not unlock this Chat.
+// P19–P22/P50: native identity and readiness do not authorize input without
+// trusted Chat registration and an authenticated acknowledgment for the same launch.
 #[tokio::test(flavor = "multi_thread")]
 async fn initial_input_requires_the_current_launch_ready_and_is_sent_once() {
     let herdr = HerdrFixture::new("associated task launch");
     let storage = TempDir::new("associated task storage");
-    herdr.set_behavior(json!({"manual_launch_events":true}));
+    let cwd = storage.path().join("alpha");
+    let session = "native-associated-omp";
+    herdr.set_behavior(json!({"manual_launch_events":true,"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":session},"foreground_cwd":cwd,"launch_pid":43127}));
     struct NoPowerOff;
     impl herdr_bot::PowerOff for NoPowerOff {
         fn power_off(&self) -> Result<(), herdr_bot::PowerOffFailure> { panic!("launch must not authorize power-off") }
@@ -1174,9 +1225,6 @@ async fn initial_input_requires_the_current_launch_ready_and_is_sent_once() {
     };
     let launch = export_value("HERDR_BOT_LAUNCH_ID=");
     let target = export_value("HERDR_BOT_LAUNCH_TARGET_ID=");
-    let cwd = storage.path().join("alpha");
-    let session = "native-associated-omp";
-    herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":session}, "foreground_cwd":cwd,"launch_pid":43127}));
     let report = |session: &str, kind: &str, launch: &str, target: &str| json!({
         "sessionId":session,"kind":kind,"data":{"launchId":launch,"targetId":target,"agentType":"omp","cwd":cwd,"pid":43127}
     });
@@ -1197,40 +1245,74 @@ async fn initial_input_requires_the_current_launch_ready_and_is_sent_once() {
         .body(axum::body::Body::from(report(session, "launch_ready", &launch, &target).to_string())).unwrap()).await.unwrap();
     assert_eq!(remote_response.status(), 403);
 
-    let event = |id: &str, kind: &str, data: Value| json!({"sessionId":id,"kind":kind,"data":data});
-    for row in [session, "independent-local-session"] {
-        assert_eq!(post_json_over_tcp(server.addr(), "/api/sessions/events", &event(row,"register",json!({"cwd":cwd})).to_string()).await.status, 200);
-    }
-    assert_eq!(post_json_over_tcp(server.addr(), "/api/sessions/events", &event(session,"state",json!({"value":"working"})).to_string()).await.status, 200);
-    assert_eq!(post_json_over_tcp(server.addr(), "/api/shutdown/monitor", &json!({"sessionId":session,"selected":true}).to_string()).await.status, 200);
-    for (row, state) in [(session, "idle"), ("independent-local-session", "awaiting-input")] {
-        assert_eq!(post_json_over_tcp(server.addr(), "/api/sessions/events", &event(row,"state",json!({"value":state})).to_string()).await.status, 200);
+    let address = server.addr();
+    let unrelated = ChatCredentials::register(address, session, json!({"cwd":cwd,"agentType":"omp"})).await;
+    let other = ChatCredentials::register(address, "independent-local-session", json!({"cwd":cwd,"agentType":"omp"})).await;
+    assert_eq!(unrelated.event(address, "state", Some(json!({"value":"working"}))).await.status, 200);
+    let monitor = json!({"chatId":unrelated.chat_id,"selected":true});
+    assert_eq!(post_json_over_tcp(address, "/api/shutdown/monitor", &monitor.to_string()).await.status, 200);
+    for (registration, value) in [(&unrelated, "idle"), (&other, "awaiting-input")] {
+        assert_eq!(registration.event(address, "state", Some(json!({"value":value}))).await.status, 200);
     }
     clock.advance(Duration::from_secs(2));
     let snapshot = || async {
-        let mut stream = SseConnection::open(server.addr(), "/api/sessions/events", &[]).await;
+        let mut stream = SseConnection::open(address, "/api/sessions/events", &[]).await;
         let mut snapshot = stream.next_frame_within(Duration::from_secs(2)).await.unwrap().json();
         snapshot["shutdown"].as_object_mut().unwrap().remove("serverTime");
         snapshot
     };
     let before = snapshot().await;
-    let idle = before["sessions"].as_array().unwrap().iter().find(|row| row["sessionId"] == session).unwrap();
+    let idle = before["sessions"].as_array().unwrap().iter().find(|row| row["chatId"] == unrelated.chat_id).unwrap();
+    assert_eq!(idle["sessionId"], session);
     assert_eq!(idle["state"], "idle");
     assert_eq!(idle["online"], false);
     assert_eq!(before["shutdown"]["phase"], "none");
-    assert_eq!(before["shutdown"]["monitoredSessionIds"], json!([session]));
+    assert_eq!(before["shutdown"]["monitoredChatIds"], json!([unrelated.chat_id]));
     assert_eq!(creation(&server, &id).await["stage"], "initializing");
-    let identity = report(session,"launch_identity",&launch,&target).to_string();
-    assert_eq!(post_json_over_tcp(server.addr(), "/api/sessions/events", &identity).await.status, 200);
+    let identity = report(session, "launch_identity", &launch, &target);
+    assert_eq!(post_json_over_tcp(address, "/api/sessions/events", &identity.to_string()).await.status, 200);
     assert_eq!(creation(&server, &id).await["stage"], "initializing");
     assert!(calls_of_kind(&herdr, "agent_prompt").is_empty());
     for kind in ["launch_ready", "launch_identity", "launch_ready"] {
-        let response = post_json_over_tcp(server.addr(), "/api/sessions/events", &report(session,kind,&launch,&target).to_string()).await;
-        assert!(matches!(response.status, 200 | 409), "{}", response.body);
+        let response = post_json_over_tcp(address, "/api/sessions/events", &report(session, kind, &launch, &target).to_string()).await;
+        assert_eq!(response.status, 200, "{}", response.body);
     }
+    let wrong = json!({"kind":"register", "sessionId":session, "data":{
+        "cwd":cwd, "agentType":"omp", "pid":43127,
+        "launch":{"launchId":launch, "targetId":"wrong-target"},
+    }});
+    let rejected = post_json_over_tcp(address, "/api/sessions/events", &wrong.to_string()).await;
+    assert_eq!(rejected.status, 409, "{}", rejected.body);
+    assert_eq!(serde_json::from_str::<Value>(&rejected.body).unwrap()["code"], "launch-mismatch");
+    assert!(!wait_until(Duration::from_millis(300), || !calls_of_kind(&herdr, "agent_prompt").is_empty()).await);
+    assert_eq!(creation(&server, &id).await["stage"], "initializing");
+    assert_eq!(snapshot().await, before, "unrelated registration and rejected proof must not admit the launch");
+
+    let registration = ChatCredentials::register(address, session, json!({
+        "cwd":cwd, "agentType":"omp", "pid":43127,
+        "launch":{"launchId":launch, "targetId":target},
+    })).await;
+    let wrong_ack = post_json_over_tcp(address, "/api/sessions/events", &json!({
+        "kind":"heartbeat", "chatId":registration.chat_id,
+    }).to_string()).await;
+    assert_eq!(wrong_ack.status, 401, "{}", wrong_ack.body);
+    assert!(!wait_until(Duration::from_millis(300), || !calls_of_kind(&herdr, "agent_prompt").is_empty()).await);
+    assert_eq!(creation(&server, &id).await["stage"], "initializing");
+
+    let ack = registration.event(address, "heartbeat", None).await;
+    assert_eq!(ack.status, 200, "{}", ack.body);
     let result = wait_stage(&server, &id, "succeeded").await;
     assert_eq!(result["inputSubmitted"], true);
-    assert_eq!(snapshot().await, before);
+    assert_eq!(result["chatId"], registration.chat_id);
+    assert_ne!(registration.chat_id, session);
+    assert_ne!(registration.chat_id, unrelated.chat_id);
+    let mut after = snapshot().await;
+    let rows = after["sessions"].as_array_mut().unwrap();
+    let launched = rows.iter().position(|row| row["chatId"] == registration.chat_id).unwrap();
+    let launched = rows.remove(launched);
+    assert_eq!(launched["sessionId"], session);
+    assert_eq!(launched["online"], true);
+    assert_eq!(after, before, "admission must not change other Chats or shutdown selection");
     for _ in 0..2 { assert_eq!(creation(&server, &id).await, result); }
     let calls = calls_of_kind(&herdr, "agent_prompt");
     assert_eq!(calls.len(), 1);
@@ -1476,6 +1558,7 @@ async fn a_failed_agent_start_never_submits_input() {
     assert_eq!(failed["failure"]["stage"], "start");
     assert_eq!(failed["failure"]["code"], "herdr-command-failed");
     assert_eq!(failed["inputSubmitted"], false);
+    assert!(failed.get("chatId").is_none(), "a refused launch has no registered Chat");
     assert!(failed["tabId"].as_str().is_some());
     assert!(failed["paneId"].as_str().is_some());
     assert!(
@@ -1485,7 +1568,8 @@ async fn a_failed_agent_start_never_submits_input() {
     let message = failed["failure"]["message"]
         .as_str()
         .expect("失败必须有可读说明");
-    assert!(message.contains("Tab 与 Pane 已创建"), "{message}");
+    assert!(message.contains("Tab 与 Pane 已保留"), "{message}");
+    assert!(message.contains("agent 未启动"), "{message}");
     assert!(message.contains("没有提交初始指示"), "{message}");
 
     // 外部独立记录：Tab 已创建并保留，启动被拒绝后没有任何提交或清理动作。
@@ -1508,6 +1592,286 @@ async fn a_failed_agent_start_never_submits_input() {
         ],
         "启动失败后不得提交、重试、重建、关闭或删除现场"
     );
+}
+
+async fn launch_boundary_server(config: &herdr_bot::Config, host: &HerdrFixture) -> (TestServer, herdr_bot::AppState) {
+    let (app, state) = herdr_bot::app_with_state(
+        config, std::sync::Arc::new(herdr_bot::SystemPowerOff),
+        std::sync::Arc::new(herdr_bot::sessions::SessionsState::with_policy(config.sessions.policy())),
+    );
+    let server = TestServer::start_with_state(app, &state).await;
+    fs::write(host.path().join("launch_endpoint.txt"), server.addr().to_string()).unwrap();
+    (server, state)
+}
+
+async fn accept_rust_creation(
+    server: &TestServer, state: herdr_bot::AppState, zone: &str, task: &str, input: &str,
+) -> herdr_bot::chats::AcceptedChatCreation {
+    let preview = preview(server, zone, task).await;
+    assert_eq!(preview.status, 200, "{}", preview.body);
+    let preview = serde_json::from_str(&preview.body).unwrap();
+    let request = serde_json::from_value(create_body(zone, task, &preview, input)).unwrap();
+    herdr_bot::chats::create_chat(state, request).await.unwrap()
+}
+
+// Seam: the Rust entry behind POST /api/chats and the controlled host's
+// independent records. The host rejects before starting an agent (pane busy);
+// recording only the retained Tab would wrongly collapse this into Unknown.
+#[tokio::test(flavor = "multi_thread")]
+async fn launch_boundary_keeps_confirmed_agent_refusal_after_tab_creation() {
+    use herdr_bot::chats::{ChatLaunchEffect, ChatLaunchError};
+
+    let host = HerdrFixture::new("chat-launch-boundary");
+    host.set_behavior(json!({"fail_agent_start": true}));
+    let storage = TempDir::new("chat-launch-storage");
+    let (server, state) = launch_boundary_server(&config_with(&host, &storage), &host).await;
+    let (zone, task) = prepare_zone_and_task(&server, &storage).await;
+    let launch = accept_rust_creation(&server, state, &zone, &task, "must not send").await;
+    let id = launch.view.id.clone();
+    let error = launch.finish().await.unwrap_err();
+
+    assert_eq!(error.effect(), ChatLaunchEffect::NotStarted);
+    let ChatLaunchError::AgentStartRejected(diagnostic) = error else { panic!("{error:?}") };
+    assert!(diagnostic.message().contains("agent_pane_busy"));
+    let status = creation(&server, &id).await;
+    assert_eq!(status["failure"]["code"], "herdr-command-failed");
+    assert_eq!(status["tabId"], host.tabs()[0]["tab_id"]);
+    assert_eq!(host.tabs().len(), 1);
+    assert!(common::read_json_lines(&host.path().join("started.jsonl")).is_empty());
+    assert_eq!(call_kinds(&host), ["workspace_list", "tab_create", "agent_start"]);
+}
+
+// A timeout or plain nonzero exit can follow the host's actual start. Neither
+// exit status nor Tab existence is proof that another launch would be safe.
+#[tokio::test(flavor = "multi_thread")]
+async fn launch_boundary_keeps_lost_or_timed_out_start_reply_unknown() {
+    use herdr_bot::chats::{ChatLaunchDiagnostic, ChatLaunchEffect, ChatLaunchError};
+
+    for (behavior, code, detail) in [
+        (json!({"agent_start_fault":"lost-reply"}), "herdr-command-failed", "connection closed after the start"),
+        (json!({"timeout_agent_start":true}), "herdr-timeout", "agent start"),
+    ] {
+        let host = HerdrFixture::new(code);
+        host.set_behavior(behavior);
+        let storage = TempDir::new("chat-unknown-storage");
+        let (server, state) = launch_boundary_server(&config_with(&host, &storage), &host).await;
+        let (zone, task) = prepare_zone_and_task(&server, &storage).await;
+        let launch = accept_rust_creation(&server, state, &zone, &task, "must not send").await;
+        let id = launch.view.id.clone();
+        let error = launch.finish().await.unwrap_err();
+
+        let status = creation(&server, &id).await;
+        assert_eq!(status["failure"]["stage"], "start");
+        let started = common::read_json_lines(&host.path().join("started.jsonl"));
+        assert_eq!(started.len(), 1);
+        assert_eq!(started[0]["pane_id"], status["paneId"]);
+        assert_eq!(host.tabs().len(), 1);
+        assert_eq!(call_kinds(&host), ["workspace_list", "tab_create", "agent_start"]);
+        let ChatLaunchError::Unclassified { effect, diagnostic: ChatLaunchDiagnostic::Host(diagnostic) } = error
+            else { panic!("{error:?}") };
+        assert_eq!(diagnostic.code(), code);
+        assert!(diagnostic.message().contains(detail));
+        assert_eq!(effect, ChatLaunchEffect::Unknown);
+    }
+}
+
+// An independently verified native owner proves startup even if admission or
+// the host's own CLI reply has not arrived.
+#[tokio::test(flavor = "multi_thread")]
+async fn launch_boundary_keeps_verified_native_start_when_host_reply_is_lost() {
+    use herdr_bot::chats::ChatLaunchEffect;
+
+    for fault in ["lost-reply-after-admission", "lost-reply-after-identity"] {
+        let host = HerdrFixture::new(fault);
+        host.set_behavior(json!({"agent_start_fault":fault}));
+        let storage = TempDir::new("verified-start-storage");
+        let (server, state) = launch_boundary_server(&config_with(&host, &storage), &host).await;
+        let (zone, task) = prepare_zone_and_task(&server, &storage).await;
+        let launch = accept_rust_creation(&server, state, &zone, &task, "must not send").await;
+        let id = launch.view.id.clone();
+        let error = launch.finish().await.unwrap_err();
+
+        let status = creation(&server, &id).await;
+        assert_eq!(status["failure"]["stage"], "start");
+        assert_eq!(status["failure"]["code"], "herdr-command-failed");
+        let started = common::read_json_lines(&host.path().join("started.jsonl"));
+        assert_eq!(started.len(), 1);
+        assert_eq!(started[0]["pane_id"], status["paneId"]);
+        if fault == "lost-reply-after-admission" {
+            let session = format!("fixture-session-{}", started[0]["pane_id"].as_str().unwrap());
+            assert_eq!(status["chatId"], host.chat_registration(&session).chat_id);
+        } else {
+            assert!(status.get("chatId").is_none());
+            assert!(status["failure"]["message"].as_str().unwrap().contains("native identity accepted"));
+        }
+        assert!(calls_of_kind(&host, "agent_prompt").is_empty());
+        assert_eq!(error.effect(), ChatLaunchEffect::Started, "{fault}: {error:?}");
+    }
+}
+
+// Herdr TUI 0.9.5 emits agent_not_ready only after finding the named agent
+// blocked on the expected terminal. A failed CLI Result must retain that start.
+#[tokio::test(flavor = "multi_thread")]
+async fn launch_boundary_keeps_started_when_host_cannot_ready_agent() {
+    use herdr_bot::chats::{ChatLaunchDiagnostic, ChatLaunchEffect, ChatLaunchError};
+
+    let host = HerdrFixture::new("chat-host-ready-failure");
+    host.set_behavior(json!({"agent_start_fault":"not-ready"}));
+    let storage = TempDir::new("chat-host-ready-storage");
+    let (server, state) = launch_boundary_server(&config_with(&host, &storage), &host).await;
+    let (zone, task) = prepare_zone_and_task(&server, &storage).await;
+    let launch = accept_rust_creation(&server, state, &zone, &task, "must not send").await;
+    let id = launch.view.id.clone();
+    let error = launch.finish().await.unwrap_err();
+
+    let status = creation(&server, &id).await;
+    assert_eq!(status["failure"]["stage"], "start");
+    let started = common::read_json_lines(&host.path().join("started.jsonl"));
+    assert_eq!(started.len(), 1);
+    assert_eq!(started[0]["pane_id"], status["paneId"]);
+    assert_eq!(call_kinds(&host), ["workspace_list", "tab_create", "agent_start"]);
+    let ChatLaunchError::Unclassified { effect, diagnostic: ChatLaunchDiagnostic::Host(diagnostic) } = error
+        else { panic!("{error:?}") };
+    assert!(diagnostic.message().contains("agent_not_ready"));
+    assert_eq!(effect, ChatLaunchEffect::Started);
+}
+
+// App creates the Tab and starts the program in the same operation. A later
+// failed core observation must not erase the successful bootstrap spawn.
+#[tokio::test(flavor = "multi_thread")]
+async fn launch_boundary_keeps_app_spawn_when_core_observation_fails() {
+    use herdr_bot::chats::ChatLaunchEffect;
+
+    let host = HerdrFixture::new("app-launch-boundary");
+    fs::write(host.path().join("chat-app-mode"), "").unwrap();
+    host.set_behavior(json!({"fail_app_core_get": true}));
+    let storage = TempDir::new("app-launch-storage");
+    let mut config = config_with(&host, &storage);
+    config.herdr.backend = herdr_bot::HerdrBackend::App;
+    config.herdr.app_executable = host.executable().into();
+    config.herdr.core_executable = host.executable().into();
+    let (server, state) = launch_boundary_server(&config, &host).await;
+    let (zone, task) = prepare_zone_and_task(&server, &storage).await;
+    let launch = accept_rust_creation(&server, state, &zone, &task, "must not send").await;
+    let id = launch.view.id.clone();
+    let error = launch.finish().await.unwrap_err();
+
+    let status = creation(&server, &id).await;
+    assert_eq!(status["failure"]["stage"], "tab");
+    assert!(status["failure"]["message"].as_str().unwrap().contains("controlled core observation failure"));
+    let tabs = common::read_json_lines(&host.path().join("app-tabs.jsonl"));
+    let agents = common::read_json_lines(&host.path().join("app-started.jsonl"));
+    assert_eq!(tabs.len(), 1);
+    assert_eq!(agents.len(), 1);
+    assert_eq!(agents[0]["terminal"], tabs[0]["terminal"]);
+    assert!(calls_of_kind(&host, "core_send").is_empty());
+    assert!(calls_of_kind(&host, "app_tab_close").is_empty());
+    assert_eq!(error.effect(), ChatLaunchEffect::Started, "{error:?}");
+}
+
+// Remove the confirmed launch before readiness, before admission, or while
+// retrying. The public terminal result must retain the start in all three cases.
+#[tokio::test(flavor = "multi_thread")]
+async fn launch_boundary_keeps_started_through_admission_and_retry_cancellation() {
+    use herdr_bot::chats::{ChatLaunchDiagnostic, ChatLaunchEffect, ChatLaunchError};
+
+    for waiting_for in ["ready", "admission", "retry"] {
+        let host = HerdrFixture::new(waiting_for);
+        host.set_behavior(json!({"manual_launch_events": true, "block_prompt": true}));
+        let storage = TempDir::new("chat-connection-storage");
+        let (server, state) = launch_boundary_server(&config_with(&host, &storage), &host).await;
+        let (zone, task) = prepare_zone_and_task(&server, &storage).await;
+        let launch = accept_rust_creation(&server, state, &zone, &task, "no terminal write").await;
+        let id = launch.view.id.clone();
+        wait_stage(&server, &id, "initializing").await;
+        let started = common::read_json_lines(&host.path().join("started.jsonl"));
+        let correlation = common::read_json_lines(&host.path().join("tab-launches.jsonl"));
+        assert_eq!(started.len(), 1);
+        assert_eq!(correlation.len(), 1);
+        let native = "controlled-boundary-session";
+        let data = json!({"launchId":correlation[0]["launch"],"targetId":correlation[0]["target"],
+            "agentType":"omp","cwd":started[0]["cwd"],"pid":43127});
+        let addr = server.addr();
+        let report = |kind| {
+            let body = json!({"kind":kind,"sessionId":native,"data":data}).to_string();
+            async move { post_json_over_tcp(addr, "/api/sessions/events", &body).await }
+        };
+        assert_eq!(report("launch_identity").await.status, 200);
+        let registration = if waiting_for != "admission" {
+            Some(common::register_launch(server.addr(), native, &data).await)
+        } else { None };
+        if waiting_for != "ready" {
+            assert_eq!(report("launch_ready").await.status, 200);
+        }
+        if waiting_for == "retry" {
+            wait_stage(&server, &id, "retrying").await;
+        } else {
+            assert_eq!(creation(&server, &id).await["stage"], "initializing");
+        }
+        assert_eq!(report("launch_ended").await.status, 200);
+        let error = launch.finish().await.unwrap_err();
+        assert_eq!(error.effect(), ChatLaunchEffect::Started, "{waiting_for}: {error:?}");
+        let status = creation(&server, &id).await;
+        assert_eq!(status["stage"], "failed");
+        assert_eq!(status["chatId"].as_str(), registration.as_ref().map(|r| r.chat_id.as_str()));
+        assert_eq!(status["tabId"], started[0]["tab_id"]);
+        if waiting_for == "retry" {
+            assert!(matches!(error, ChatLaunchError::Unclassified { diagnostic: ChatLaunchDiagnostic::RetryCancelled { .. }, .. }));
+            assert_eq!(status["inputOutcome"], "not-submitted");
+        } else {
+            assert_eq!(status["failure"]["stage"], "start");
+            assert!(status["failure"]["message"].as_str().unwrap().contains("launch owner ended before input"));
+        }
+        assert_eq!(calls_of_kind(&host, "agent_start").len(), 1);
+        assert_eq!(calls_of_kind(&host, "agent_prompt").len(), usize::from(waiting_for == "retry"));
+        assert!(common::read_json_lines(&host.path().join("submitted.jsonl")).is_empty());
+    }
+}
+
+// A delivered business input with a lost reply and a failure before delivery
+// are different outcomes, but both come after observed agent startup.
+#[tokio::test(flavor = "multi_thread")]
+async fn launch_boundary_keeps_started_on_submit_and_business_errors() {
+    use herdr_bot::chats::{ChatLaunchDiagnostic, ChatLaunchEffect, ChatLaunchError};
+
+    for (task_prompt, expected_code) in [("", "herdr-command-failed"), ("${missing-resource}", "prompt-dictionary-invalid")] {
+        let host = HerdrFixture::new(expected_code);
+        host.set_behavior(json!({"prompt_fault":"disconnect"}));
+        let storage = TempDir::new("chat-business-storage");
+        let (server, state) = launch_boundary_server(&config_with(&host, &storage), &host).await;
+        let cwd = storage.path().join("alpha");
+        fs::create_dir(&cwd).unwrap();
+        let zone = register(&server, &cwd).await;
+        let task = save_task(&server, input_task(None, task_prompt)).await;
+        let input = "business input must not be replayed";
+        let launch = accept_rust_creation(&server, state, &zone, task["id"].as_str().unwrap(), input).await;
+        let id = launch.view.id.clone();
+        let error = launch.finish().await.unwrap_err();
+
+        let status = creation(&server, &id).await;
+        assert_eq!(status["failure"]["stage"], "submit");
+        assert_eq!(status["failure"]["code"], expected_code);
+        assert!(status["chatId"].is_string());
+        assert_eq!(calls_of_kind(&host, "agent_start").len(), 1);
+        let submitted = common::read_json_lines(&host.path().join("submitted.jsonl"));
+        assert_eq!(error.effect(), ChatLaunchEffect::Started);
+        match error {
+            ChatLaunchError::Unclassified { diagnostic: ChatLaunchDiagnostic::Host(diagnostic), .. } if task_prompt.is_empty() => {
+                assert!(diagnostic.message().contains("connection closed"));
+                assert_eq!(status["inputOutcome"], "unknown");
+                assert_eq!(calls_of_kind(&host, "agent_prompt").len(), 1);
+                assert_eq!(submitted.len(), 1);
+                assert_eq!(submitted[0]["text"], input);
+            }
+            ChatLaunchError::Unclassified { diagnostic: ChatLaunchDiagnostic::Prompt(diagnostic), .. } if !task_prompt.is_empty() => {
+                assert!(format!("{diagnostic:#}").contains("missing-resource"));
+                assert_eq!(status["inputOutcome"], "not-submitted");
+                assert!(calls_of_kind(&host, "agent_prompt").is_empty());
+                assert!(submitted.is_empty());
+            }
+            error => panic!("{error:?}"),
+        }
+    }
 }
 
 /// 当前模式只按 zone 根目录名匹配，不回退到默认或焦点 Workspace。
@@ -1594,7 +1958,7 @@ async fn workspace_retry_reuses_preview_but_preserves_independent_creation_recor
     assert_eq!(response.status, 202, "{}", response.body);
     let accepted: Value = serde_json::from_str(&response.body).unwrap();
     let failed_id = accepted["id"].as_str().unwrap();
-    assert_ne!(accepted["id"], preview["chatId"], "创建标识不是显示名短标识");
+    assert_ne!(accepted["id"], preview["chatNo"], "创建标识不是显示名短编号");
     let failed = wait_stage(&fixture.server, failed_id, "failed").await;
     assert_eq!(failed["failure"]["stage"], "workspace");
     assert_eq!(failed["failure"]["code"], "workspace-not-found");
@@ -1614,7 +1978,7 @@ async fn workspace_retry_reuses_preview_but_preserves_independent_creation_recor
         vec!["workspace_list", "workspace_list"]
     );
 
-    // 只改 Workspace；名称、chatId、Task 与 input 沿用同一次预览。
+    // 只改 Workspace；名称、chatNo、Task 与 input 沿用同一次预览。
     body["workspaceTarget"] = json!("default");
     let response = create(&fixture.server, body).await;
     assert_eq!(response.status, 202, "{}", response.body);
@@ -1887,9 +2251,9 @@ async fn a_public_request_cannot_override_the_configured_workspace() {
     assert_eq!(tabs[0]["workspace"], "w-target");
 }
 
-/// P43：创建 Chat 不自动登记 connect-bot 会话，也不修改关机监听或安排。
+/// P43: a managed Chat is visible in current sessions and history without opting into shutdown.
 #[tokio::test(flavor = "multi_thread")]
-async fn creating_a_chat_does_not_register_sessions_or_change_shutdown_state() {
+async fn creating_a_chat_registers_the_launch_without_changing_shutdown_state() {
     let herdr = HerdrFixture::new("task creation isolation");
     let storage = TempDir::new("task creation isolation storage");
     let server = TestServer::start(&config_with(&herdr, &storage)).await;
@@ -1908,9 +2272,19 @@ async fn creating_a_chat_does_not_register_sessions_or_change_shutdown_state() {
     .await;
     let accepted: Value = serde_json::from_str(&response.body).expect("创建回执是 JSON");
     let id = accepted["id"].as_str().expect("创建标识");
-    wait_stage(&server, id, "succeeded").await;
+    let finished = wait_stage(&server, id, "succeeded").await;
+    let tab = &herdr.tabs()[0];
+    let session = format!("fixture-session-{}", tab["pane_id"].as_str().unwrap());
+    let registration = herdr.chat_registration(&session);
+    assert_eq!(finished["chatId"], registration.chat_id);
+    assert_ne!(registration.chat_id, session);
+    let chat_no = preview["chatNo"].as_str().expect("preview must return chatNo");
+    assert!(is_six_lowercase_hex_characters(chat_no));
+    assert_eq!(finished["name"], format!("alpha · 审查 · {chat_no}"));
+    assert_ne!(finished["chatId"], chat_no, "the display number is not a persistent Chat ID");
+    assert!(finished.get("chatNo").is_none());
+    assert!(!finished.to_string().contains(registration.token.as_str()));
 
-    // 独立读取公开观察流的快照：没有新增会话，也没有监听或倒计时。
     let mut connection = SseConnection::open(server.addr(), "/api/sessions/events", &[]).await;
     assert_eq!(connection.status, 200);
     let frame = connection
@@ -1919,15 +2293,33 @@ async fn creating_a_chat_does_not_register_sessions_or_change_shutdown_state() {
         .expect("观察流必须在时限内给出首帧");
     frame.named("snapshot");
     let snapshot = frame.json();
-    assert_eq!(
-        snapshot["sessions"],
-        json!([]),
-        "创建 Chat 不应产生 connect-bot 登记"
-    );
-    assert_eq!(snapshot["shutdown"]["monitoredSessionIds"], json!([]));
+    let rows = snapshot["sessions"].as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["chatId"], registration.chat_id);
+    assert_eq!(rows[0]["sessionId"], session);
+    assert_eq!(rows[0]["online"], true);
+    assert!(!snapshot.to_string().contains(registration.token.as_str()));
+    assert_eq!(snapshot["shutdown"]["monitoredChatIds"], json!([]));
     assert_eq!(snapshot["shutdown"]["phase"], "none");
     assert!(snapshot["shutdown"].get("arrangementId").is_none());
     assert!(snapshot["shutdown"].get("deadline").is_none());
+
+    let history = get_over_tcp(server.addr(), "/api/chats/history").await;
+    assert_eq!(history.status, 200, "{}", history.body);
+    assert!(!history.body.contains(registration.token.as_str()));
+    let history: Value = serde_json::from_str(&history.body).unwrap();
+    assert_eq!(history["total"], 1);
+    let chat = &history["sessions"][0];
+    assert_eq!(chat["chatId"], registration.chat_id);
+    assert_eq!(chat["sessionName"], finished["name"]);
+    assert_eq!(chat["originalWorkspaceId"], tab["workspace"]);
+    assert_eq!(chat["records"].as_array().unwrap().len(), 1);
+    assert_eq!(chat["records"][0]["sessionId"], session);
+    assert_eq!(chat["records"][0]["agentType"], "omp");
+    let saved = fs::read_to_string(storage.path().join("history.json")).unwrap();
+    assert!(!saved.contains(registration.token.as_str()));
+    let saved: Value = serde_json::from_str(&saved).unwrap();
+    assert_eq!(saved[0]["sourceTaskId"], task_id);
 }
 
 /// P49（名称侧）：引号、中文、空格与 Shell 特殊字符的名称经生产调用包装层原样到达外部，
@@ -1951,7 +2343,7 @@ async fn a_name_with_shell_special_characters_reaches_herdr_verbatim() {
         &server,
         json!({
             "name": task_name,
-            "chatName": "{zone.name} · {task.name} · {chat.id}",
+            "chatName": "{zone.name} · {task.name} · {chat.no}",
             "agent": "pi",
             "model": "default",
             "thinking": "default",
@@ -1964,8 +2356,8 @@ async fn a_name_with_shell_special_characters_reaches_herdr_verbatim() {
     let preview_response = preview(&server, &zone_path, task_id).await;
     assert_eq!(preview_response.status, 200, "{}", preview_response.body);
     let preview: Value = serde_json::from_str(&preview_response.body).expect("预览响应是 JSON");
-    let chat_id = preview["chatId"].as_str().expect("预览必须有 chatId");
-    let expected = format!("alpha · {task_name} · {chat_id}");
+    let chat_no = preview["chatNo"].as_str().expect("预览必须有 chatNo");
+    let expected = format!("alpha · {task_name} · {chat_no}");
     assert_eq!(preview["name"], expected);
 
     let response = create(
@@ -2048,7 +2440,7 @@ async fn a_stale_preview_is_rejected_instead_of_silently_renaming() {
     // 另一个客户端在预览之后编辑 Task；本次创建仍携带旧预览的名称。
     let edited = json!({
         "name": "发布检查",
-        "chatName": "{zone.name} · {task.name} · {chat.id}",
+        "chatName": "{zone.name} · {task.name} · {chat.no}",
         "agent": "omp",
         "model": "default",
         "thinking": "default",
@@ -2179,6 +2571,37 @@ async fn both_skills_submit_one_native_skill_invocation_with_the_full_body() {
     );
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn per_launch_skill_override_replaces_clears_and_inherits_without_saving() {
+    let inputs = input_fixture("launch skill override").await;
+    for agent in ["omp", "pi"] {
+        let mut task = input_task(Some("teach"), PREWRITTEN_PROMPT);
+        task["agent"] = json!(agent);
+        let saved = save_task(&inputs.server, task).await;
+        let task_id = saved["id"].as_str().unwrap();
+        for (overrides, expected) in [
+            (json!({"skill": "code-review"}), PREWRITTEN_CODE_REVIEW_BODY),
+            (json!({"skill": null}), PREWRITTEN_PLAIN_BODY),
+            (json!({}), PREWRITTEN_TEACH_BODY),
+        ] {
+            let response = preview(&inputs.server, &inputs.zone, task_id).await;
+            assert_eq!(response.status, 200, "{}", response.body);
+            let preview: Value = serde_json::from_str(&response.body).unwrap();
+            let mut body = create_body(&inputs.zone, task_id, &preview, PREWRITTEN_INPUT);
+            body.as_object_mut().unwrap().extend(overrides.as_object().unwrap().clone());
+            let response = create(&inputs.server, body).await;
+            assert_eq!(response.status, 202, "{}", response.body);
+            let accepted: Value = serde_json::from_str(&response.body).unwrap();
+            let finished = wait_stage(&inputs.server, accepted["id"].as_str().unwrap(), "succeeded").await;
+            assert_eq!(finished["inputSubmitted"], true);
+            let prompt = calls_of_kind(&inputs.herdr, "agent_prompt").pop().unwrap();
+            assert_eq!(common::prompt_body(&prompt), expected);
+            assert_eq!(read_task(&inputs.server, task_id).await, saved);
+        }
+    }
+    assert_eq!(calls_of_kind(&inputs.herdr, "agent_prompt").len(), 6);
+}
+
 /// P22 / P30：无 Skill 时正文只由固定 prompt 与本次 input 组成，不补 Skill 前缀；
 /// 空 prompt、空 input 与两者都多行的样例分别按预写字面值保真。
 #[tokio::test(flavor = "multi_thread")]
@@ -2224,6 +2647,51 @@ async fn an_empty_trigger_starts_a_ready_chat_without_submitting_a_prompt() {
         assert!(calls_of_kind(&inputs.herdr, "agent_prompt").is_empty());
     }
     assert_eq!(calls_of_kind(&inputs.herdr, "agent_start").len(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn creation_prompt_override_is_used_and_recorded_without_changing_task() {
+    let inputs = input_fixture("one-time prompt override").await;
+    let task = save_task(&inputs.server, input_task(None, "保存的固定指示")).await;
+    let task_id = task["id"].as_str().unwrap();
+
+    for (prompt, input) in [("重跑固定指示", "本次输入"), ("", "")] {
+        let preview_response = preview(&inputs.server, &inputs.zone, task_id).await;
+        assert_eq!(preview_response.status, 200, "{}", preview_response.body);
+        let preview: Value = serde_json::from_str(&preview_response.body).unwrap();
+        let mut body = create_body(&inputs.zone, task_id, &preview, input);
+        body["prompt"] = json!(prompt);
+        let response = create(&inputs.server, body).await;
+        assert_eq!(response.status, 202, "{}", response.body);
+        let accepted: Value = serde_json::from_str(&response.body).unwrap();
+        let finished = wait_stage(&inputs.server, accepted["id"].as_str().unwrap(), "succeeded").await;
+        assert_eq!(finished["inputSubmitted"], !prompt.is_empty());
+
+        let chat_id = finished["chatId"].as_str().unwrap();
+        let history = get_over_tcp(
+            inputs.server.addr(),
+            &format!("/api/chats/history?chatId={chat_id}"),
+        )
+        .await;
+        assert_eq!(history.status, 200, "{}", history.body);
+        let history: Value = serde_json::from_str(&history.body).unwrap();
+        assert_eq!(history["total"], 1);
+        let chat = &history["sessions"][0];
+        assert_eq!(chat["sourceTaskId"], task_id);
+        let options = &chat["launchOptions"];
+        assert_eq!(options["agent"], "omp");
+        assert_eq!(options["zoneId"], inputs.zone);
+        assert_eq!(options["workspaceTarget"], "default");
+        assert_eq!(options["input"], input);
+        assert_eq!(options["trigger"], json!({
+            "model": "default", "thinking": "default", "skill": null, "prompt": prompt,
+        }));
+    }
+
+    let prompts = calls_of_kind(&inputs.herdr, "agent_prompt");
+    assert_eq!(prompts.len(), 1);
+    assert_eq!(common::prompt_body(&prompts[0]), "重跑固定指示\n\n本次输入");
+    assert_eq!(read_task(&inputs.server, task_id).await["prompt"], "保存的固定指示");
 }
 
 /// P31：Skill-only 仍从公开入口进入既定提交，正文是单独的 Skill 调用；不补造 prompt 或 input。

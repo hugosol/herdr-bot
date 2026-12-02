@@ -8,7 +8,7 @@ import { showMapDirectory } from '../../support/ui'
 // cancelling or refusing Map deletion leaves both definitions byte-preserved.
 test('Map node manager is editable and referenced Map deletion is refused without unbinding', async ({ page }) => {
   server = await startServer({ separateCwd: true, herdr: {} })
-  const response = await page.request.post(`${server.baseURL}/api/tasks`, { data: { name: 'Literal manager', taskType: 'manager', agent: 'omp', chatName: '{chat.id}', model: 'default', thinking: 'default', skill: null, prompt: 'MANAGER' } })
+  const response = await page.request.post(`${server.baseURL}/api/tasks`, { data: { name: 'Literal manager', taskType: 'manager', agent: 'omp', chatName: '{chat.no}', model: 'default', thinking: 'default', skill: null, prompt: 'MANAGER' } })
   expect(response.ok()).toBe(true)
   const manager = (await response.json()).tasks.find((item: { name: string }) => item.name === 'Literal manager')
   const maps = path.join(server.cwd, 'meta-data/workflow-maps'), bots = path.join(server.cwd, 'meta-data/bots')
@@ -53,7 +53,7 @@ test.afterEach(async () => { await server?.cleanup(); server = null })
 // alternative targets. A JSON-only addition cannot pass the form/reload check.
 test('P01 task and Map targets save through forms and reload without dual-binding overwrite', async ({ page }) => {
   server = await startServer({ separateCwd: true, herdr: {} })
-  const taskResponse = await page.request.post(`${server.baseURL}/api/tasks`, { data: { name: 'Literal worker', taskType: 'normal', agent: 'omp', chatName: '{chat.id}', model: 'default', thinking: 'default', skill: null, prompt: 'WORKER' } })
+  const taskResponse = await page.request.post(`${server.baseURL}/api/tasks`, { data: { name: 'Literal worker', taskType: 'normal', agent: 'omp', chatName: '{chat.no}', model: 'default', thinking: 'default', skill: null, prompt: 'WORKER' } })
   expect(taskResponse.ok()).toBe(true)
   const task = (await taskResponse.json()).tasks.find((item: { name: string }) => item.name === 'Literal worker')
   const maps = path.join(server.cwd, 'meta-data/workflow-maps')
@@ -63,7 +63,7 @@ test('P01 task and Map targets save through forms and reload without dual-bindin
   await page.getByTestId('tab-bot').click()
   await page.getByRole('button', { name: 'new', exact: true }).click()
   await page.getByLabel('Bot ID', { exact: true }).fill('literal-capability')
-  await page.getByLabel('Bot 内容 JSON', { exact: true }).fill(JSON.stringify({ name: 'Literal capability', when: '', description: '', input_rule: '', output_rule: '' }))
+  await page.getByLabel('Bot 内容 JSON', { exact: true }).fill(JSON.stringify({ name: 'Literal capability', visible: false, when: '', description: '', input_rule: '', output_rule: '' }))
   await page.getByRole('combobox', { name: 'Task', exact: true }).selectOption(`task:${task.id}`)
   await page.getByRole('button', { name: 'save', exact: true }).click()
   await expect(page.getByRole('region', { name: 'Bot 预览', exact: true })).toContainText('Literal worker')
@@ -73,7 +73,7 @@ test('P01 task and Map targets save through forms and reload without dual-bindin
   await page.getByRole('button', { name: 'edit', exact: true }).click()
   await expect(page.getByRole('combobox', { name: 'Task', exact: true })).toHaveValue(`task:${task.id}`)
   await page.getByRole('combobox', { name: 'Map', exact: true }).selectOption('literal-child.json')
-  expect(JSON.parse(await page.getByLabel('Bot 内容 JSON', { exact: true }).inputValue())).toEqual({ name: 'Literal capability', when: '', description: '', input_rule: '', output_rule: '', map_file: 'literal-child.json' })
+  expect(JSON.parse(await page.getByLabel('Bot 内容 JSON', { exact: true }).inputValue())).toEqual({ name: 'Literal capability', visible: false, when: '', description: '', input_rule: '', output_rule: '', map_file: 'literal-child.json' })
   await page.getByRole('button', { name: 'save', exact: true }).click()
   await expect(page.getByRole('region', { name: 'Bot 预览', exact: true })).toContainText('literal-child.json')
   await page.reload()

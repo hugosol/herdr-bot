@@ -96,12 +96,12 @@ async fn preview(server: &TestServer, zone: &str, task_id: &str) -> Value {
     serde_json::from_str(&response.body).expect("预览响应是 JSON")
 }
 
-/// 创建请求沿用预览的名称与短标识。
+/// 创建请求沿用预览的名称与短编号。
 fn create_body(zone: &str, task_id: &str, preview: &Value, input: &str) -> Value {
     json!({
         "zone": zone,
         "taskId": task_id,
-        "chatId": preview["chatId"],
+        "chatNo": preview["chatNo"],
         "input": input,
         "expectedName": preview["name"],
     })
@@ -156,6 +156,63 @@ async fn create_succeeded(
     let accepted: Value = serde_json::from_str(&response.body).expect("创建回执是 JSON");
     let id = accepted["id"].as_str().expect("创建回执必须有生命周期标识");
     wait_stage(server, id, "succeeded").await
+}
+
+#[tokio::test]
+async fn retro_reads_the_explicit_record_and_creates_a_separate_chat() {
+    let storage = TempDir::new("retro identity");
+    let herdr = HerdrFixture::new("retro identity");
+    let mut config = config_with(&herdr, &storage);
+    config.sessions.history_file = storage.path().join("history.json");
+    let selected = storage.path().join("selected.jsonl");
+    let decoy = storage.path().join("other.jsonl");
+    for (file, native_id) in [(&selected, "selected-native"), (&decoy, "other-native")] {
+        let header = json!({"type":"session","id":native_id,"cwd":storage.path()});
+        fs::write(file, format!("{header}\n")).unwrap();
+    }
+    fs::write(&config.sessions.history_file, json!([{
+        "chatId":"historical-chat", "sessionName":"History", "agentType":"pi", "cwd":storage.path(), "firstRecordedAt":1,
+        "records":[
+            {"sessionId":"selected-native", "agentType":"pi", "sessionFile":selected, "firstRecordedAt":1},
+            {"sessionId":"other-native", "agentType":"pi", "sessionFile":decoy, "firstRecordedAt":2}
+        ]
+    }]).to_string()).unwrap();
+    let server = TestServer::start(&config).await;
+    let zone = register(&server, storage.path()).await;
+    let task = save_task(&server, task("pi", "Analyze history", "Analysis Chat")).await;
+    let task_id = task["id"].as_str().unwrap();
+    let preview = preview(&server, &zone, task_id).await;
+    let mut request = create_body(&zone, task_id, &preview, "Look for recovery decisions");
+    request["retro"] = common::chat_selection("historical-chat", "selected-native", "omp");
+    let before = herdr.calls();
+    let wrong = create(&server, request.clone()).await;
+    assert_eq!(wrong.status, 404, "{}", wrong.body);
+    assert_eq!(serde_json::from_str::<Value>(&wrong.body).unwrap()["code"], "unknown-chat");
+    assert_eq!(herdr.calls(), before);
+    request["retro"] = common::chat_selection("historical-chat", "selected-native", "pi");
+    let accepted = create(&server, request).await;
+    assert_eq!(accepted.status, 202, "{}", accepted.body);
+    let accepted: Value = serde_json::from_str(&accepted.body).unwrap();
+    let created = wait_stage(&server, accepted["id"].as_str().unwrap(), "succeeded").await;
+    let prompts = calls_of_kind(&herdr, "agent_prompt");
+    assert_eq!(prompts.len(), 1);
+    let delivered = common::prompt_body(&prompts[0]);
+    assert!(delivered.contains("selected-native"), "{delivered}");
+    assert!(delivered.contains(&serde_json::to_string(&selected).unwrap()), "{delivered}");
+    assert!(delivered.contains("Look for recovery decisions"), "{delivered}");
+    assert!(!delivered.contains("other-native"), "{delivered}");
+    assert!(!delivered.contains(&serde_json::to_string(&decoy).unwrap()), "{delivered}");
+    assert_ne!(created["chatId"], "historical-chat");
+    let public_history = get_over_tcp(server.addr(), "/api/chats/history").await;
+    assert_eq!(public_history.status, 200);
+    let history: Value = serde_json::from_str(&public_history.body).unwrap();
+    assert_eq!(history["total"], 2);
+    assert!(history["sessions"].as_array().unwrap().iter().any(|row| row["chatId"] == created["chatId"]));
+    let stored: Vec<Value> = serde_json::from_slice(&fs::read(&config.sessions.history_file).unwrap()).unwrap();
+    let row = stored.iter().find(|row| row["chatId"] == created["chatId"]).unwrap();
+    assert_eq!(row["launchOptions"]["input"], "Look for recovery decisions");
+    assert_eq!(row["launchOptions"]["retro"], common::chat_selection("historical-chat", "selected-native", "pi"));
+    assert!(!row["launchOptions"].to_string().contains("用户补充的复盘方向"));
 }
 
 fn control_calls(herdr: &HerdrFixture) -> Vec<Value> {
@@ -241,6 +298,10 @@ async fn each_agent_keeps_its_native_storage_selection_without_allocating_direct
         assert_eq!(args[0], "--no-extensions", "不得覆盖 agent 原生存储选择：{args:?}");
         assert!(args[1..].chunks(2).all(|pair| pair.len() == 2 && pair[0] == "--extension"),
             "默认Task只显式选择扩展：{args:?}");
+        let expected = format!("{}-connect-bot.ts", start["agent_kind"].as_str().unwrap());
+        assert_eq!(args[1..].chunks_exact(2).filter(|pair| {
+            Path::new(&pair[1]).file_name().and_then(|name| name.to_str()) == Some(expected.as_str())
+        }).count(), 1, "{args:?}");
     }
     assert!(!storage.path().join("bot-sessions").exists(), "不得预分配原生目录");
     assert_eq!(fs::read(&old_conversation).unwrap(), b"{\"type\":\"session\",\"id\":\"old\"}\n");
@@ -575,7 +636,7 @@ async fn editing_and_deleting_a_task_does_not_touch_an_existing_chat() {
     let zone_path = register(&server, &zone).await;
     let task = save_task(
         &server,
-        task("omp", "保留Task", "{zone.name} · {chat.id}"),
+        task("omp", "保留Task", "{zone.name} · {chat.no}"),
     )
     .await;
     let task_id = task["id"].as_str().expect("Task标识");

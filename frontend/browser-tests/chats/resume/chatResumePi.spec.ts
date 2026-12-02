@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
-import { startServer, type E2EServer } from '../../support/support'
+import { fixtureChatConnection, retireChat, startServer, type E2EServer } from '../../support/support'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
@@ -21,6 +21,8 @@ test('unavailable Pi file visibly selects the exact ID and retains degradation o
     } }),
   })
   expect(register.status).toBe(200)
+  const connection = await register.json()
+  await retireChat(server, connection)
   server.setHerdrBehavior({ fail_agent_start: true })
   await page.goto(server.baseURL)
   await page.getByRole('button', { name: '查看历史会话' }).click()
@@ -56,6 +58,8 @@ test('Pi Resume shows confirmed default-workspace fallback and visible failure, 
   expect(task.status).toBe(200)
   const register = await fetch(`${server.baseURL}/api/sessions/events`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sessionId: 'pi-browser-exact', kind: 'register', data: { cwd, agentType: 'pi', sessionName: 'Historical Pi', sessionFile: native } }) })
   expect(register.status).toBe(200)
+  const connection = await register.json()
+  await retireChat(server, connection)
   server.setHerdrBehavior({ native_session: { agent: 'pi', source: 'herdr:pi', kind: 'path', value: native } })
   await page.goto(server.baseURL)
   await page.getByRole('button', { name: '查看历史会话' }).click()
@@ -82,29 +86,23 @@ test('Pi Resume shows confirmed default-workspace fallback and visible failure, 
   expect(server.herdrTabs()[0].cwd).toBe(cwd)
   expect((calls.find((c) => c.kind === 'agent_start')!.args as string[])).toContain('--session')
   expect((calls.find((c) => c.kind === 'agent_start')!.args as string[])).not.toContain('--model')
+  expect(calls.find((c) => c.kind === 'agent_start')!.args).toContain(path.join(path.dirname(server.configPath), 'extensions', 'pi-connect-bot.ts'))
   await page.screenshot({ path: test.info().outputPath('pi-resume-confirmed-fallback.png'), fullPage: true })
 
+  await expect(row.getByRole('button', { name: 'Resume', exact: true })).toBeDisabled()
+  const blocked = await fetch(`${server.baseURL}/api/chats/resume`, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ chatId: connection.chatId, sessionId: 'pi-browser-exact', agentType: 'pi' }),
+  })
+  expect(blocked.status).toBe(409)
+  expect((await blocked.json()).code).toBe('chat-occupied')
+  await retireChat(server, fixtureChatConnection(server, { chatId: connection.chatId }))
   server.setHerdrBehavior({ fail_workspace_list: true })
   await row.getByRole('button', { name: 'Resume', exact: true }).click()
   await expect(row.getByRole('alert')).toContainText('workspace')
   await expect(row.getByRole('alert')).toContainText('尚未确认恢复成功')
   expect(server.herdrTabs()).toHaveLength(1)
   await page.screenshot({ path: test.info().outputPath('pi-resume-failed.png'), fullPage: true })
-
-  // P11: even unusable latest startup configuration cannot block locating an
-  // existing identity. Same-name/same-cwd decoy is deliberately a different ID.
-  fs.writeFileSync(server.metadataFile, 'not valid TOML [')
-  server.setHerdrBehavior({ agents: [
-    { agent: 'pi', name: 'Historical Pi', cwd, workspace_id: 'w-decoy', tab_id: 'w-decoy:t1', pane_id: 'w-decoy:p1', agent_session: { agent: 'pi', source: 'herdr:pi', kind: 'id', value: 'different-pi-native' } },
-    { agent: 'pi', name: 'Historical Pi', cwd, workspace_id: result.target.workspaceId, tab_id: result.target.tabId, pane_id: result.target.paneId, agent_session: { agent: 'pi', source: 'herdr:pi', kind: 'id', value: 'pi-browser-exact' } },
-  ] })
-  const locatedResponse = page.waitForResponse(r => r.url().endsWith('/api/chats/resume') && r.request().method() === 'POST')
-  await row.getByRole('button', { name: 'Resume', exact: true }).click()
-  const located = await (await locatedResponse).json()
-  expect(located.outcome).toBe('located')
-  expect(located.target).toEqual(result.target)
-  await expect(row.getByRole('status')).toContainText('已切换到当前herdr焦点')
-  expect(server.herdrTabs()).toHaveLength(1)
   expect(server.herdrCalls().filter(call => call.kind === 'agent_start')).toHaveLength(1)
   expect(server.herdrCalls().some(call => call.kind === 'agent_prompt')).toBe(false)
 })

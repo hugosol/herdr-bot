@@ -21,7 +21,7 @@ pub(super) fn publish_binding(argv: &Value, terminal: &Value, pid: u64) {
     if flag(&behavior, "missing_app_binding") { return; }
     let nonce = if flag(&behavior, "wrong_app_binding_nonce") { json!("another-launch") } else { argv[5].clone() };
     let terminal = if flag(&behavior, "wrong_app_binding_terminal") { json!("another-terminal") } else { terminal.clone() };
-    std::fs::write(receipt, json!({"nonce":nonce,"terminal":terminal,"socket":socket(),"pid":pid}).to_string()).unwrap();
+    std::fs::write(receipt, json!({"nonce":nonce,"terminal":terminal,"socket":socket(),"pid":pid,"agentStarted":true}).to_string()).unwrap();
 }
 
 pub(super) fn require_bound_core() {
@@ -102,10 +102,14 @@ pub(super) fn dispatch(args: &[String]) {
                 "terminal":behavior().get("app_terminal").cloned().unwrap_or_else(|| json!(format!("t{n}"))),"options":launch});
             publish_binding(&tab["options"]["argv"], &tab["terminal"], behavior()["launch_pid"].as_u64().unwrap_or(43127));
             record("app-tabs.jsonl", tab.clone());
+            record("app-started.jsonl", json!({"terminal":tab["terminal"],"agent":tab["options"]["argv"][8]}));
             output(tab);
         }
         ["get", terminal, "--json"] => {
             require_bound_core();
+            if flag(&behavior(), "fail_app_core_get") {
+                fail("core_get_failed", "controlled core observation failure");
+            }
             if *terminal == "t-unrelated" && data_dir().join("app-unrelated-terminal").is_file() {
                 output(json!({"address":terminal,"state":"live","pid":43128}));
                 return;

@@ -84,9 +84,9 @@ async fn rename_during_startup_survives_late_association_and_workflow_writes() {
     assert_eq!(started.status, 201, "{}", started.body);
     let started: Value = serde_json::from_str(&started.body).unwrap();
     assert_eq!(started["run"]["name"], "Startup name");
-    assert_eq!(started["run"]["manager"]["sessionId"], "rename-manager");
+    assert_eq!(started["run"]["manager"]["chatId"], s.chat("rename-manager").chat_id);
     for action in ["pause", "resume"] {
-        let response = post_json_over_tcp(s.server.addr(), &format!("/api/workflow/manager/{action}"), r#"{"sessionId":"rename-manager"}"#).await;
+        let response = s.agent("rename-manager", &format!("/api/workflow/manager/{action}"), json!({})).await;
         assert_eq!(response.status, 200, "{}", response.body);
         assert_eq!(serde_json::from_str::<Value>(&response.body).unwrap()["snapshot"]["name"], "Startup name");
     }
@@ -114,7 +114,7 @@ async fn rename_waits_for_in_flight_dispatch_and_retains_its_committed_facts() {
     assert_eq!(rename(&s, id, json!({"name":"Before dispatch"})).await.status, 200);
     let release = s.data.path().join("rename-dispatch-release");
     s.herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"rename-node-A"},"native_cwd":s.data.path().join("node-zone"),"prompt_gate":{"wait_for_file":release,"timeout_ms":30000}}));
-    let dispatch = common::OpenJsonRequest::submit(s.server.addr(), "/api/workflow/manager/dispatch", r#"{"sessionId":"rename-dispatch-manager","nodes":["A"]}"#).await;
+    let dispatch = agent_open(s.server.addr(), &s.chat("rename-dispatch-manager"), "/api/workflow/manager/dispatch", json!({"nodes":["A"]})).await;
     assert!(common::wait_until(Duration::from_secs(5), || s.herdr.calls().iter().filter(|call| call["kind"] == "agent_prompt").count() == 2).await);
     let addr = s.server.addr();
     let path = format!("/api/workflow/runs/{id}");
@@ -135,7 +135,7 @@ async fn rename_waits_for_in_flight_dispatch_and_retains_its_committed_facts() {
     let mut expected = dispatched["snapshot"].clone();
     expected["name"] = json!("After dispatch");
     assert_eq!(renamed["run"], expected);
-    let paused = post_json_over_tcp(addr, "/api/workflow/manager/pause", r#"{"sessionId":"rename-dispatch-manager"}"#).await;
+    let paused = s.agent("rename-dispatch-manager", "/api/workflow/manager/pause", json!({})).await;
     assert_eq!(paused.status, 200, "{}", paused.body);
     let paused: Value = serde_json::from_str(&paused.body).unwrap();
     assert_eq!(paused["snapshot"]["name"], "After dispatch");
@@ -151,9 +151,9 @@ async fn independent_records_read_current_facts_without_replaying_history() {
     let s = Scenario::new().await;
     let root = s.config.scheduler.run_directory.join("independent-records");
     fs::create_dir_all(&root).unwrap();
-    let manager = json!({"sessionId":"fixture-manager","workspaceId":"w-fixture","tabId":"tm","paneId":"pm","agentName":"am"});
-    let old_chat = json!({"sessionId":"fixture-old","workspaceId":"w-fixture","tabId":"to","paneId":"po","agentName":"ao"});
-    let chat = json!({"sessionId":"fixture-current","workspaceId":"w-fixture","tabId":"tc","paneId":"pc","agentName":"ac"});
+    let manager = json!({"chatId":"fixture-manager","workspaceId":"w-fixture","tabId":"tm","paneId":"pm","agentName":"am"});
+    let old_chat = json!({"chatId":"fixture-old","workspaceId":"w-fixture","tabId":"to","paneId":"po","agentName":"ao"});
+    let chat = json!({"chatId":"fixture-current","workspaceId":"w-fixture","tabId":"tc","paneId":"pc","agentName":"ac"});
     let current = json!({"id":"independent-records","map":"work.json","createdAt":100,"managerTaskId":"fixture-manager-task","zone":"C:/fixture/manager","workspaceName":"fixture-workspace","mapInput":{"runInput":"INDEPENDENT-INPUT","files":[]},"manager":manager,"status":"paused","finished":null,"nodes":{
         "A":{"status":"failed","execution":{"id":"execution-current","taskId":"fixture-node-task","agent":"omp","zone":"C:/fixture/node","autoApproved":true,"approved":false,"approvalSource":null,"chat":chat},"failure":{"stage":"execution","message":"CURRENT dependency unavailable"},"completion":null,"previousExecutions":[{"execution":{"id":"execution-old","taskId":"fixture-node-task","agent":"omp","zone":"C:/fixture/node","autoApproved":true,"approved":false,"approvalSource":null,"chat":old_chat},"failure":{"stage":"execution","message":"OLD artifact invalid"}}]},
         "B":{"status":"completed","execution":null,"failure":null,"completion":{"id":"completion-fixture","at":120,"actor":manager,"reason":"User supplied verified results/B.md; manual limitation retained"},"previousExecutions":[]}
@@ -205,7 +205,7 @@ async fn operated_records_preserve_old_execution_recovery_completion_and_reports
     assert_ne!(retried["snapshot"]["nodes"]["A"]["execution"]["id"], old["id"]);
     let mut reports = Vec::new();
     for (session, text) in [("records-new-A", "NEW results/A.md; verified"), ("records-old-A", "OLD late cleanup; not new handoff")] {
-        let response = post_json_over_tcp(s.server.addr(), "/api/workflow/node/report", &json!({"sessionId":session,"body":text,"canComplete":session == "records-new-A"}).to_string()).await;
+        let response = s.agent(&session, "/api/workflow/node/report", json!({"body":text,"canComplete":session == "records-new-A"})).await;
         assert_eq!(response.status, 200, "{}", response.body);
         let body: Value = serde_json::from_str(&response.body).unwrap();
         assert_eq!(body["saved"], true);
@@ -236,16 +236,12 @@ async fn operated_records_preserve_old_execution_recovery_completion_and_reports
     assert_eq!(["run.json", "history.jsonl", "messages.jsonl"].map(|name| fs::read(root.join(name)).unwrap()), before);
     let mut names = fs::read_dir(&root).unwrap().map(|entry| entry.unwrap().file_name().into_string().unwrap()).collect::<Vec<_>>();
     names.sort();
-    assert_eq!(names, vec!["history.jsonl", "map.json", "messages.jsonl", "run.json"]);
+    assert_eq!(names, vec!["history.jsonl", "map.frozen.json", "map.json", "messages.jsonl", "run.json"]);
     println!("P46.01 operated detail={detail} history={events:?} files={names:?}");
 }
 
-async fn action(s: &Scenario, name: &str, extra: Value, status: u16) -> Value {
-    let mut body = extra;
-    body["sessionId"] = json!("records-manager");
-    let response = post_json_over_tcp(s.server.addr(), &format!("/api/workflow/manager/{name}"), &body.to_string()).await;
-    assert_eq!(response.status, status, "{}", response.body);
-    serde_json::from_str(&response.body).unwrap()
+async fn action(s: &Scenario, name: &str, body: Value, status: u16) -> Value {
+    s.agent_body("records-manager", &format!("/api/workflow/manager/{name}"), body, status).await
 }
 
 // P43.01 (contract literal): a failed current-state commit cannot become a
@@ -349,7 +345,7 @@ async fn batch_history_failure_explains_each_committed_target_without_stopping_b
     fs::set_permissions(&path, readonly).unwrap();
     let release = s.data.path().join("records-A-prompt-release");
     s.herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"records-batch-A"},"native_cwd":s.data.path().join("node-zone"),"prompt_gate":{"wait_for_file":release,"timeout_ms":10000}}));
-    let request = common::OpenJsonRequest::submit(s.server.addr(), "/api/workflow/manager/dispatch", &json!({"sessionId":"records-manager","nodes":["A","B"]}).to_string()).await;
+    let request = agent_open(s.server.addr(), &s.chat("records-manager"), "/api/workflow/manager/dispatch", json!({"nodes":["A","B"]})).await;
     assert!(common::wait_until(Duration::from_secs(5), || s.herdr.calls().iter().filter(|call| call["kind"] == "agent_prompt").count() == 2).await);
     s.herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"records-batch-B"},"native_cwd":s.data.path().join("node-zone")}));
     fs::write(release, b"release").unwrap();

@@ -74,6 +74,65 @@ export type E2EServer = {
   cleanup: () => Promise<void>
 }
 
+export type ChatConnection = { chatId: string; token: string }
+
+export function fixtureChatConnection(server: E2EServer, select: { sessionId: string } | { chatId: string }): ChatConnection {
+  const receipts = readHerdrRecords(path.join(path.dirname(server.configPath), 'herdr', 'chat-registrations.jsonl'))
+  const match = receipts.findLast(row => 'chatId' in select ? row.chatId === select.chatId : row.sessionId === select.sessionId)
+  if (typeof match?.chatId !== 'string' || typeof match.token !== 'string') {
+    throw new Error(`No trusted registration for ${JSON.stringify(select)}`)
+  }
+  return { chatId: match.chatId, token: match.token }
+}
+
+export function fixtureChatId(server: E2EServer, sessionId: string): string {
+  return fixtureChatConnection(server, { sessionId }).chatId
+}
+
+export function postWorkflowFixture(server: E2EServer, route: string, data: object): Promise<Response> {
+  if (route.startsWith('/api/workflow/manager/') || route.startsWith('/api/workflow/node/')) {
+    if (!('chatId' in data) || typeof data.chatId !== 'string') throw new Error(`Missing Chat actor for ${route}`)
+    return postChatAgent(server, route, fixtureChatConnection(server, { chatId: data.chatId }), data)
+  }
+  return fetch(`${server.baseURL}${route}`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(data),
+  })
+}
+
+export function postChatAgent(server: E2EServer, route: string, { chatId, token }: ChatConnection, data: object): Promise<Response> {
+  return fetch(`${server.baseURL}${route}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-herdr-chat-id': chatId, authorization: `Bearer ${token}` },
+    body: JSON.stringify({ ...data, chatId }),
+  })
+}
+
+export async function confirmChatAdmission(server: E2EServer, connection: ChatConnection): Promise<void> {
+  const response = await postChatAgent(server, '/api/sessions/events', connection, { kind: 'heartbeat' })
+  if (!response.ok) throw new Error(`Chat admission heartbeat rejected: ${response.status} ${await response.text()}`)
+}
+
+export async function retireChat(server: E2EServer, connection: ChatConnection): Promise<void> {
+  const response = await postChatAgent(server, '/api/sessions/events', connection, { kind: 'unregister' })
+  if (!response.ok) throw new Error(`Chat unregister rejected: ${response.status} ${await response.text()}`)
+}
+
+export async function registerChat(server: E2EServer, sessionId: string, data: object): Promise<ChatConnection> {
+  const response = await fetch(`${server.baseURL}/api/sessions/events`, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ kind: 'register', sessionId, data }),
+  })
+  if (!response.ok) throw new Error(`Chat registration rejected: ${response.status} ${await response.text()}`)
+  const { chatId, token } = await response.json()
+  if (typeof chatId !== 'string' || typeof token !== 'string') throw new Error('Missing registration credentials')
+  return { chatId, token }
+}
+
+export function historyChat(record: { sessionId: string; agentType: 'omp' | 'pi' | null; sessionName?: string | null; cwd?: string | null; firstRecordedAt: number; sessionFile?: string | null }, metadata: { chatId?: string; originalWorkspaceId?: string; sourceTaskId?: string; memo?: string; [key: string]: unknown } = {}) {
+  const { sessionName, agentType, cwd, firstRecordedAt, sessionId } = record
+  return { chatId: `chat-${sessionId}`, sessionName, agentType, cwd, firstRecordedAt, records: [record], ...metadata }
+}
+
 /** Update scheduler fixture settings without introducing a second TOML table. */
 export function configureScheduler(server: E2EServer, values: Record<string, string | number>): void {
   const lines = fs.readFileSync(server.configPath, 'utf8').split('\n')

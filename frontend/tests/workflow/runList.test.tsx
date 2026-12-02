@@ -1,12 +1,12 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { RunList } from '../../src/workflow/RunList'
-import type { RunEntry } from '../../src/controllers/workflowController'
+import type { ExecutionRunEntry } from '../../src/controllers/workflowController'
 
-function entry(id: string, createdAt: number, map = 'alpha.json', status = 'running', managed = true): RunEntry {
-  return { id, managed, readError: null, run: { map, createdAt, status, nodes: { a: { status: 'completed' }, b: { status: 'pending' } } } }
+function entry(id: string, createdAt: number, map = 'alpha.json', status = 'running', managed = true): ExecutionRunEntry {
+  return { id, kind: 'execution', managed, readError: null, run: { map, createdAt, status, nodes: { a: { status: 'completed' }, b: { status: 'pending' } } } }
 }
-const unreadable: RunEntry = { id: 'broken-run', managed: false, readError: 'invalid saved JSON', run: null }
+const unreadable: ExecutionRunEntry = { id: 'broken-run', kind: 'execution', managed: false, readError: 'invalid saved JSON', run: null }
 
 function visibleIds() {
   return screen.queryAllByRole('row').map(row => within(row).getByRole('link').getAttribute('href'))

@@ -15,6 +15,13 @@ pub async fn list_bots(axum::extract::State(state): axum::extract::State<crate::
     result(scheduler::bots::list_bots(state).await)
 }
 
+pub(crate) async fn list_chief_bots(axum::extract::State(state): axum::extract::State<crate::AppState>, _: BotList) -> Response {
+    result(scheduler::bots::list_bots(state).await.map(|mut catalog| {
+        catalog.bots.retain(|bot| bot.visible);
+        catalog
+    }))
+}
+
 pub async fn check_bot_delete(
     axum::extract::State(state): axum::extract::State<crate::AppState>,
     Json(identity): Json<BotIdentity>,

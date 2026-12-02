@@ -8,11 +8,12 @@ import { createSseSessionFeed } from '../../src/sessions/sseSessionFeed'
 import { FakeSessionEventSource, resetFakeEventSources } from '../support/fakeSessionEventSource'
 
 /** wire 形状的会话视图。 */
-function wireSession(sessionId: string, sessionName: string, overrides: Record<string, unknown> = {}) {
+function wireSession(chatId: string, sessionName: string, overrides: Record<string, unknown> = {}) {
   return {
-    sessionId,
+    chatId,
+    sessionId: `native-${chatId}`,
     sessionName,
-    cwd: `E:\\Developer\\myhub\\${sessionId}`,
+    cwd: `E:\\Developer\\myhub\\${chatId}`,
     model: 'claude-sonnet-4-5',
     online: true,
     state: 'working',
@@ -24,7 +25,7 @@ function wireSession(sessionId: string, sessionName: string, overrides: Record<s
 function snapshot(sessions: unknown[]) {
   return {
     sessions,
-    shutdown: { phase: 'none', monitoredSessionIds: [] as string[], serverTime: Date.now() },
+    shutdown: { phase: 'none', monitoredChatIds: [] as string[], serverTime: Date.now() },
   }
 }
 

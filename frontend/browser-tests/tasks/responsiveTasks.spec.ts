@@ -42,7 +42,7 @@ for (const profile of [
       actions.push(`screenshot ${name}; no page overflow; dialog within viewport`)
     }
     const draft = {
-      name: 'P49 发布巡检', chatName: '巡检 {zone.name}{task.name}{agent}{chat.id}',
+      name: 'P49 发布巡检', chatName: '巡检 {zone.name}{task.name}{agent}{chat.no}',
       agent: 'omp', taskType: 'normal', model: 'gpt-6.1-sol', thinking: 'high', skill: 'code-review',
       prompt: '第一行：检查发布\n第二行：保留中文、"引号" 与 C:\\alpha',
     }
@@ -54,7 +54,7 @@ for (const profile of [
       const rule = page.getByTestId('task-chat-name')
       await rule.fill('巡检 ')
       await rule.press('End')
-      for (const field of ['insert-zone-name', 'insert-task-name', 'insert-agent', 'insert-chat-id']) await action(field)
+      for (const field of ['insert-zone-name', 'insert-task-name', 'insert-agent', 'insert-chat-no']) await action(field)
       await expect(dialog.getByTestId('chat-name-preview')).toHaveText('巡检 alphaP49 发布巡检ompa7f3c2')
       await page.getByTestId('task-model').selectOption('gpt-6.1-sol')
       await page.getByTestId('task-thinking').selectOption('high')
@@ -88,7 +88,7 @@ for (const profile of [
 
       await action('task-edit')
       await page.getByTestId('task-name').fill('P49 编辑后巡检')
-      await rule.fill('编辑 {zone.name} / {task.name} / {agent} / {chat.id}')
+      await rule.fill('编辑 {zone.name} / {task.name} / {agent} / {chat.no}')
       await page.getByTestId('task-agent').selectOption('pi')
       await expect(page.getByTestId('task-model')).toHaveValue('default')
       await expect(page.getByTestId('task-thinking')).toHaveValue('default')
@@ -102,7 +102,7 @@ for (const profile of [
       await expect(page.getByTestId('task-thinking')).toHaveValue('off')
       await action('task-next')
       await action('task-next')
-      const edited = { ...saved, name: 'P49 编辑后巡检', chatName: '编辑 {zone.name} / {task.name} / {agent} / {chat.id}', agent: 'pi', model: 'deepseek-flash', thinking: 'off', skill: 'teach', prompt: '编辑第一行\n编辑第二行' }
+      const edited = { ...saved, name: 'P49 编辑后巡检', chatName: '编辑 {zone.name} / {task.name} / {agent} / {chat.no}', agent: 'pi', model: 'deepseek-flash', thinking: 'off', skill: 'teach', prompt: '编辑第一行\n编辑第二行' }
       const originalMode = fs.statSync(server.storageFile).mode
       fs.chmodSync(server.storageFile, 0o444)
       try {

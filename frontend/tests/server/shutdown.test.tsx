@@ -17,7 +17,7 @@ function countingDown(seconds: number, receivedAt: number): ShutdownView {
     arrangementId: 'shutdown-1',
     deadline: SERVER_TIME + seconds * 1000,
     serverTime: SERVER_TIME,
-    monitoredSessionIds: [],
+    monitoredChatIds: [],
     receivedAt,
   }
 }
@@ -28,7 +28,7 @@ function cancelled(receivedAt: number): ShutdownView {
     phase: 'cancelled',
     arrangementId: 'shutdown-1',
     serverTime: SERVER_TIME,
-    monitoredSessionIds: [],
+    monitoredChatIds: [],
     receivedAt,
   }
 }
@@ -96,7 +96,7 @@ describe('手动关机走后端权威倒计时', () => {
       jsonResponse(200, {
         outcome: 'counting-down',
         shutdown: {
-          monitoredSessionIds: [],
+          monitoredChatIds: [],
           arrangementId: 'shutdown-1',
           phase: 'counting-down',
           deadline: SERVER_TIME + 10_000,
@@ -289,7 +289,7 @@ describe('手动关机走后端权威倒计时', () => {
       phase: 'issued',
       arrangementId: 'shutdown-9',
       serverTime: SERVER_TIME,
-      monitoredSessionIds: [],
+      monitoredChatIds: [],
       receivedAt: Date.now(),
     }
     const { feed } = shutdownFeed(issued)

@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { zoneRowFor } from '../support/ui'
 import { expect, test, type Page } from '@playwright/test'
-import { startServer, type E2EServer } from '../support/support'
+import { fixtureChatConnection, postChatAgent, registerChat, retireChat, startServer, type ChatConnection, type E2EServer } from '../support/support'
 
 // Approved S1/S2; external Herdr is controlled, never a P7/model oracle.
 // P29 violation: claiming only after registration or per zone/Task lets both
@@ -109,7 +109,7 @@ async function prepare(host: 'omp' | 'pi', promise: string) {
     const cwd = path.join(server.cwd, name)
     fs.mkdirSync(cwd)
     await request('/api/zones', { id: `entry/${name}`, path: cwd })
-    const result = await request('/api/tasks', { name: `entry-${name}`, taskType: 'chief', agent: host, chatName: '{chat.id}', model: 'default', thinking: 'default', skill: null, prompt: '', suite: null })
+    const result = await request('/api/tasks', { name: `entry-${name}`, taskType: 'chief', agent: host, chatName: '{chat.no}', model: 'default', thinking: 'default', skill: null, prompt: '', suite: null })
     tasks.push(result.tasks.find((task: { name: string }) => task.name === `entry-${name}`).id)
   }
   return tasks
@@ -146,8 +146,12 @@ async function snapshot() {
     return value
   } finally { await reader.cancel() }
 }
-async function register(host: string, id: string, cwd: string, native: string) {
-  return request('/api/sessions/events', { sessionId: id, kind: 'register', data: { agentType: host, cwd, sessionFile: native, sessionName: id } })
+async function agent(connection: ChatConnection, endpoint: string, data: object, status = 200) {
+  const response = await postChatAgent(server!, endpoint, connection, data)
+  const result = await response.json()
+  ;(report.http as unknown[]).push({ endpoint, chatId: connection.chatId, body: data, status: response.status, result, at: Date.now() })
+  expect(response.status, JSON.stringify(result)).toBe(status)
+  return result
 }
 
 for (const host of hosts) {
@@ -161,10 +165,10 @@ for (const host of hosts) {
     fs.writeFileSync(priorFile, JSON.stringify({ type: 'session', version: 3, id: prior, cwd: priorCwd }) + '\n')
     server!.setHerdrBehavior({ native_session: { source: `herdr:${host}`, agent: host, kind: 'path', value: priorFile } })
     const priorPreview = await request('/api/chats/preview', { taskId: tasks[1], zone: 'entry/beta' })
-    const priorStart = await request('/api/chats', { taskId: tasks[1], zone: 'entry/beta', chatId: priorPreview.chatId, input: '原 chief 身份预置' }, 202)
+    const priorStart = await request('/api/chats', { taskId: tasks[1], zone: 'entry/beta', chatNo: priorPreview.chatNo, input: '原 chief 身份预置' }, 202)
     await expect.poll(async () => (await request('/api/chats/' + priorStart.id)).stage, { timeout: 20000 }).toBe('succeeded')
-    await register(host, prior, priorCwd, priorFile)
-    await request('/api/sessions/events', { sessionId: prior, kind: 'unregister' })
+    const priorConnection = fixtureChatConnection(server!, { sessionId: prior })
+    await retireChat(server!, priorConnection)
     const baselineStarts = server!.herdrCalls().filter(call => call.kind === 'agent_start').length
     const context = await browser.newContext()
     const gate = path.join(server!.cwd, 'release-chief-start')
@@ -188,7 +192,7 @@ for (const host of hosts) {
       await expect.poll(() => server!.herdrCalls().some(call => call.kind === 'tab_create')).toBe(true)
       const claim = (await request('/api/chief')).current
       expect(claim.creationId).toBe(accepted.id)
-      expect(claim.sessionId).toBeUndefined()
+      expect(claim.chatId).toBeUndefined()
       for (const p of [page, other]) {
         await p.getByTestId('chat-create-close').click()
         await p.getByRole('button', { name: 'chief bot', exact: true }).click()
@@ -197,18 +201,20 @@ for (const host of hosts) {
       }
       const previews = await Promise.all(tasks.map((taskId, index) => request('/api/chats/preview', { taskId, zone: `entry/${index ? 'beta' : 'alpha'}` })))
       await Promise.all([
-        ...tasks.map((taskId, index) => request('/api/chats', { taskId, zone: `entry/${index ? 'beta' : 'alpha'}`, chatId: previews[index].chatId, input: '并发公开调用' }, 409)),
-        request('/api/sessions/events', { sessionId: prior, kind: 'register', data: { agentType: host, cwd: priorCwd, sessionFile: priorFile } }, 409),
-        request('/api/chats/resume', { sessionId: prior }, 409),
+        ...tasks.map((taskId, index) => request('/api/chats', { taskId, zone: `entry/${index ? 'beta' : 'alpha'}`, chatNo: previews[index].chatNo, input: '并发公开调用' }, 409)),
+        request('/api/chats/resume', { chatId: priorConnection.chatId, sessionId: prior, agentType: host }, 409),
       ])
       fs.writeFileSync(gate, 'release')
       await expect.poll(async () => (await request('/api/chats/' + accepted.id)).stage, { timeout: 20000 }).toBe('succeeded')
       const cwd = path.join(server!.cwd, winnerBody.zone.endsWith('alpha') ? 'alpha' : 'beta')
-      await register(host, id, cwd, native)
-      expect((await request('/api/chief/qualify', { sessionId: id })).current.sessionId).toBe(id)
-      await request('/api/chief/qualify', { sessionId: prior }, 409)
+      const connection = fixtureChatConnection(server!, { sessionId: id })
+      const independent = await registerChat(server!, id, { agentType: host, cwd, sessionFile: native, sessionName: id })
+      expect(independent.chatId).not.toBe(connection.chatId)
+      expect((await agent(connection, '/api/chief/qualify', {})).current.chatId).toBe(connection.chatId)
+      await agent(independent, '/api/chief/qualify', {}, 409)
+      await agent(priorConnection, '/api/chief/qualify', {}, 401)
       expect(server!.herdrCalls().filter(call => call.kind === 'agent_start')).toHaveLength(baselineStarts + 1)
-      expect((await request('/api/chief')).current.sessionId).toBe(id)
+      expect((await request('/api/chief')).current.chatId).toBe(connection.chatId)
       await page.screenshot({ path: info.outputPath('exclusive-chief.png'), fullPage: true })
     } finally {
       fs.writeFileSync(gate, 'release-even-on-failure')
@@ -235,9 +241,9 @@ for (const host of hosts) {
       fs.writeFileSync(native, JSON.stringify({ type: 'session', version: 3, id, cwd }) + '\n')
       server!.setHerdrBehavior({ native_session: { source: `herdr:${host}`, agent: host, kind: 'path', value: native } })
       const preview = await request('/api/chats/preview', { taskId, zone: 'entry/alpha' })
-      const started = await request('/api/chats', { taskId, zone: 'entry/alpha', chatId: preview.chatId, input: '生命周期验收' }, 202)
+      const started = await request('/api/chats', { taskId, zone: 'entry/alpha', chatNo: preview.chatNo, input: '生命周期验收' }, 202)
       await expect.poll(async () => (await request('/api/chats/' + started.id)).stage, { timeout: 20000 }).toBe('succeeded')
-      await register(host, id, cwd, native)
+      const connection = fixtureChatConnection(server!, { sessionId: id })
       let lastReport = performance.now()
       server!.setHerdrBehavior({ agents: [{ agent: host, workspace_id: 'w-target', tab_id: 'retained-tab', pane_id: 'retained-pane', agent_session: { source: `herdr:${host}`, agent: host, kind: 'id', value: id } }] })
       for (const p of [page, other]) { observe(p); await p.goto(server!.baseURL) }
@@ -247,26 +253,28 @@ for (const host of hosts) {
       expect(offlineAt).toBeGreaterThan(10000)
       expect(offlineAt).toBeLessThan(40000)
       for (const p of [page, other]) {
-        const located = p.waitForResponse(response => response.url().endsWith('/api/chats/resume'))
+        const located = p.waitForResponse(response => response.url().endsWith('/api/chief/locate'))
         await p.getByRole('button', { name: 'chief bot', exact: true }).click()
         const reply = await located
-        expect(reply.status()).toBe(200)
-        const value = await reply.json()
-        expect(value.outcome).toBe('located')
-        await expect(p.getByText(value.message, { exact: true })).toBeVisible()
+        expect(reply.status()).toBe(404)
+        expect((await reply.json()).code).toBe('chief-unavailable')
         await expect(p.getByTestId('chat-creation-dialog')).toHaveCount(0)
+        await p.getByRole('link', { name: '查看历史记录' }).click()
+        await expect(p.getByText('此 Chat 已离线，但登记仍保留，暂不能 Resume。')).toBeVisible()
+        await expect(p.getByRole('button', { name: 'Resume' })).toBeDisabled()
       }
-      expect((await request('/api/chief')).current.sessionId).toBe(id)
-      await request('/api/chats', { taskId, zone: 'entry/alpha', chatId: (await request('/api/chats/preview', { taskId, zone: 'entry/alpha' })).chatId, input: '不得另建' }, 409)
-      await request('/api/sessions/events', { sessionId: id, kind: 'heartbeat' })
+      expect((await request('/api/chief')).current.chatId).toBe(connection.chatId)
+      await request('/api/chats/resume', { chatId: connection.chatId, sessionId: id, agentType: host }, 409)
+      await request('/api/chats', { taskId, zone: 'entry/alpha', chatNo: (await request('/api/chats/preview', { taskId, zone: 'entry/alpha' })).chatNo, input: '不得另建' }, 409)
+      await agent(connection, '/api/sessions/events', { kind: 'heartbeat' })
       lastReport = performance.now()
-      expect((await snapshot()).sessions.find((row: { sessionId: string }) => row.sessionId === id).online).toBe(true)
-      expect((await request('/api/chief/qualify', { sessionId: id })).current.sessionId).toBe(id)
+      expect((await snapshot()).sessions.find((row: { chatId: string }) => row.chatId === connection.chatId).online).toBe(true)
+      expect((await agent(connection, '/api/chief/qualify', {})).current.chatId).toBe(connection.chatId)
       await expect.poll(async () => (await request('/api/chief')).current, { timeout: 46000, intervals: [250] }).toBeNull()
       const removedAt = performance.now() - lastReport
       expect(removedAt).toBeGreaterThan(40000)
       expect((await snapshot()).sessions.some((row: { sessionId: string }) => row.sessionId === id)).toBe(false)
-      await request('/api/chief/qualify', { sessionId: id }, 409)
+      await agent(connection, '/api/chief/qualify', {}, 401)
       for (const p of [page, other]) {
         await p.getByRole('button', { name: 'chief bot', exact: true }).click()
         const available = p.getByTestId('chat-creation-dialog')
@@ -277,12 +285,13 @@ for (const host of hosts) {
         await expect(available.getByTestId('chat-create-submit')).toBeEnabled()
         await available.getByTestId('chat-create-close').click()
       }
-      // Explicit user recovery is permitted after removal. This is navigation of
-      // a controlled still-existing process, not a claim about process exit.
-      await request('/api/chats/resume', { sessionId: id })
-      await register(host, id, cwd, native)
-      expect((await request('/api/chief')).current.sessionId).toBe(id)
-      await request('/api/sessions/events', { sessionId: id, kind: 'unregister' })
+      server!.setHerdrBehavior({ native_session: { source: `herdr:${host}`, agent: host, kind: 'path', value: native } })
+      const restored = await request('/api/chats/resume', { chatId: connection.chatId, sessionId: id, agentType: host })
+      expect(restored.outcome).toBe('restored')
+      const recovered = fixtureChatConnection(server!, { sessionId: id })
+      expect(recovered.chatId).toBe(connection.chatId)
+      expect((await request('/api/chief')).current.chatId).toBe(connection.chatId)
+      await retireChat(server!, recovered)
       expect((await request('/api/chief')).current).toBeNull()
       await page.getByRole('button', { name: 'chief bot', exact: true }).click()
       const available = page.getByTestId('chat-creation-dialog')

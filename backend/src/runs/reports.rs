@@ -72,7 +72,7 @@ pub(super) async fn summary(state: &AppState, run: &Run, include_reports: bool) 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct ReportRequest {
-    pub(crate) session_id: String,
+    pub(crate) chat_id: String,
     pub(crate) body: String,
     pub(crate) can_complete: bool,
     #[serde(default, deserialize_with = "crate::scheduler::object_array")]
@@ -80,7 +80,8 @@ pub(crate) struct ReportRequest {
 }
 
 // Retained execution identities may append history, never control current work.
-async fn node_run(state: &AppState, session_id: &str) -> Result<(Run, String, String), RunError> {
+async fn node_run(state: &AppState, chat_id: &str) -> Result<(Run, String, String), RunError> {
+    drop(state.authorize_agent(chat_id).await.map_err(RunError::Authentication)?);
     let ids: Vec<_> = state.runs.active.lock().await.keys().cloned().collect();
     let mut matched = None;
     let mut managers = Vec::new();
@@ -93,12 +94,12 @@ async fn node_run(state: &AppState, session_id: &str) -> Result<(Run, String, St
                 continue;
             }
         };
-        if run.manager.as_ref().is_some_and(|chat| chat.session_id == session_id) {
+        if run.manager.as_ref().is_some_and(|chat| chat.chat_id == chat_id) {
             managers.push(run.clone());
         }
         for (node_id, node) in &run.nodes {
             for execution in node.executions() {
-                if execution.chat().is_some_and(|chat| chat.session_id == session_id) {
+                if execution.chat().is_some_and(|chat| chat.chat_id == chat_id) {
                     if execution.end_node {
                         return Err(error(FailureKind::Forbidden, "end-node-no-authority", "end Chat 不具有节点报告权限。"));
                     }
@@ -136,24 +137,25 @@ async fn node_run(state: &AppState, session_id: &str) -> Result<(Run, String, St
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct ContextRequest {
-    pub(crate) session_id: String,
+    pub(crate) chat_id: String,
 }
 
 pub(crate) async fn node_context(state: AppState, input: ContextRequest) -> RunResult {
-    let (run, node_id, execution_id) = match node_run(&state, &input.session_id).await {
+    let (run, node_id, execution_id) = match node_run(&state, &input.chat_id).await {
         Ok(binding) => binding,
         Err(response) => return Err(response),
     };
     let Some(execution) = run.nodes[&node_id].executions().find(|execution| execution.id == execution_id) else {
         return Err(error(FailureKind::Forbidden, "node-unassociated", "当前原生身份没有唯一的节点执行归属。"));
     };
+    let _membership = state.authorize_agent(&input.chat_id).await.map_err(RunError::Authentication)?;
     Ok(RunOutcome::Value(serde_json::json!({"runId":run.id,"nodeId":node_id,"executionId":execution_id,"autoApproved":execution.auto_approved,"approved":execution.approved,"approvalSource":execution.approval_source})))
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct ApproveRequest {
-    pub(crate) session_id: String,
+    pub(crate) chat_id: String,
     pub(crate) execution_id: String,
     pub(crate) source: ApprovalSource,
 }
@@ -161,7 +163,7 @@ pub(crate) struct ApproveRequest {
 // Native confirmation happens in the official host, never while holding a Run
 // permit. The execution ID comes from context, not a model-selected target.
 pub(crate) async fn node_approve(state: AppState, input: ApproveRequest) -> RunResult {
-    let (binding, node_id, execution_id) = node_run(&state, &input.session_id).await?;
+    let (binding, node_id, execution_id) = node_run(&state, &input.chat_id).await?;
     if input.execution_id != execution_id {
         return Err(error(FailureKind::Invalid, "approval-execution-mismatch", "确认所针对的执行与会话归属不一致。"));
     }
@@ -174,7 +176,7 @@ pub(crate) async fn node_approve(state: AppState, input: ApproveRequest) -> RunR
             return Err(error(FailureKind::Invalid, "run-terminal", "Run 已结束，不接受批准。"));
         }
         let node = run.nodes.get_mut(&node_id).ok_or_else(|| error(FailureKind::Forbidden, "node-unassociated", "节点关联已改变。"))?;
-        let execution = node.execution.as_mut().filter(|execution| execution.id == execution_id && execution.chat().is_some_and(|chat| chat.session_id == input.session_id))
+        let execution = node.execution.as_mut().filter(|execution| execution.id == execution_id && execution.chat().is_some_and(|chat| chat.chat_id == input.chat_id))
             .ok_or_else(|| error(FailureKind::Invalid, "approval-execution-stale", "该确认不属于当前执行；请重新取得上下文。"))?;
         if execution.end_node || !matches!(node.status.as_str(), "running" | "failed") || node.failure.as_ref().is_some_and(|failure| failure.stage != "execution") {
             return Err(error(FailureKind::Invalid, "node-not-approvable", "当前节点不能批准。"));
@@ -190,6 +192,7 @@ pub(crate) async fn node_approve(state: AppState, input: ApproveRequest) -> RunR
         if input.source != expected {
             return Err(error(FailureKind::Invalid, "approval-source-mismatch", "批准来源必须与本次执行冻结的模式一致。"));
         }
+        let _membership = state.authorize_agent(&input.chat_id).await.map_err(RunError::Authentication)?;
         let changed = !execution.approved;
         if changed {
             execution.approved = true;
@@ -202,6 +205,7 @@ pub(crate) async fn node_approve(state: AppState, input: ApproveRequest) -> RunR
 }
 
 pub(crate) async fn node_report(state: AppState, input: ReportRequest) -> RunResult {
+    if state.caller_chat() != input.chat_id { return Err(RunError::Authentication(crate::sessions::SessionEventError::InvalidCredentials)); }
     let mut ids = std::collections::BTreeSet::new();
     for file in &input.outputs {
         if file.id.trim().is_empty() || !ids.insert(&file.id) {
@@ -211,7 +215,7 @@ pub(crate) async fn node_report(state: AppState, input: ReportRequest) -> RunRes
             return Err(error(FailureKind::Invalid, "invalid-output-path", &format!("输出 {} 必须使用本机绝对文件地址。", file.id)));
         }
     }
-    let (run, node_id, execution_id) = match node_run(&state, &input.session_id).await {
+    let (run, node_id, execution_id) = match node_run(&state, &input.chat_id).await {
         Ok(binding) => binding,
         Err(response) => return Err(response),
     };
@@ -247,11 +251,12 @@ pub(crate) async fn node_report(state: AppState, input: ReportRequest) -> RunRes
         input.outputs
     };
     let work = submit(state, run.id, node_id, execution_id, ReportSubmission {
-        origin: ReportOrigin::Chat(input.session_id), body: input.body, can_complete: input.can_complete, outputs,
+        origin: ReportOrigin::Chat(input.chat_id), body: input.body, can_complete: input.can_complete, outputs,
     }).await;
     match work {
         Ok(submitted) => Ok(RunOutcome::Value(serde_json::json!({"saved":true,"report":submitted.report,"notification":submitted.notification,"diagnostic":submitted.diagnostic,"guidance":"报告已保存。不要仅因通知失败重复 report；报告不等于完成，管理者仍须显式交接。"}))),
         Err(SubmitError::Save(message)) => Err(RunError::Failed(serde_json::json!({"code":"report-save-failed","message":message,"saved":false,"notification":{"status":"not-attempted"}}))),
+        Err(SubmitError::Authentication(error)) => Err(RunError::Authentication(error)),
         Err(SubmitError::Internal(join)) => Err(error(FailureKind::Failed, "report-internal", &join.to_string())),
     }
 }
@@ -282,8 +287,12 @@ pub(super) async fn submit(state: AppState, run_id: String, node_id: String, exe
                 }
                 if file.path.contains('\0') || !std::path::Path::new(&file.path).is_absolute() { return Err("输出必须为本机绝对路径。".into()); }
             }
+            let membership = match &input.origin {
+                ReportOrigin::Chat(chat_id) => Some(state.authorize_agent(chat_id).await?),
+                ReportOrigin::Script(_) => None,
+            };
             let (from, source, lifecycle_changed) = match input.origin {
-                ReportOrigin::Chat(session) => (Some(execution.chat().filter(|chat| chat.session_id == session).ok_or("当前执行关联已改变。")?.clone()), None, false),
+                ReportOrigin::Chat(chat_id) => (Some(execution.chat().filter(|chat| chat.chat_id == chat_id).ok_or("当前执行关联已改变。")?.clone()), None, false),
                 ReportOrigin::Script(lifecycle) => {
                     let ExecutionTarget::Script(script) = &mut execution.target else { return Err("脚本报告不能归属 Chat 执行。".into()); };
                     let succeeded = matches!(lifecycle, Lifecycle::Succeeded { .. });
@@ -307,23 +316,23 @@ pub(super) async fn submit(state: AppState, run_id: String, node_id: String, exe
             };
             let paths = Runs::paths(&state, &run.id);
             let owned = state.clone();
-            state.runs.files.with_async(&paths.clone(), move |access| Box::pin(async move {
+            let report = state.runs.files.with_async(&paths.clone(), move |access| Box::pin(async move {
                 access.append_jsonl::<Report>(&paths[2], &report)?;
                 owned.runs.changed(&run.id, true).await;
                 Ok::<_, String>(report)
-            })).await.map_err(|e| e.to_string())??
+            })).await.map_err(|e| e.to_string())??;
+            drop(membership);
+            report
         };
         let text = format!("Workflow report\nRun: {}\nnode: {}\nReport: {}\n\n{}", report.run_id, report.node_id, report.id, report.body);
         let diagnostic = serde_json::json!({"event":"workflow-report-delivery","runId":report.run_id,"reportId":report.id,"targetChat":report.to});
         // Resolve the exact manager only after committing the report. A failed
         // lookup or failed send never changes or schedules the saved report.
         use crate::report_delivery::{Notification, NotificationTarget};
-        let target = if state.herdr.is_app() {
-            report.to.app_target(&state, &report.to.location()).await.map(NotificationTarget::App)
-                .map_err(|error| Notification::not_attempted(format!("未确认已保存报告的 App 管理者目标：{error:?}")))
-        } else {
-            Ok(NotificationTarget::Tui(report.to.agent_name.clone()))
-        };
+        let target = report.to.live_target(&state).await.map(|target| {
+            if target.is_app() { NotificationTarget::App(target) }
+            else { NotificationTarget::Tui(target.agent_name().expect("TUI target alias").to_owned()) }
+        }).map_err(|error| Notification::not_attempted(format!("未确认已保存报告的管理者目标：{error:?}")));
         Ok(SavedReport { report, target, text, diagnostic })
     }).await
 }

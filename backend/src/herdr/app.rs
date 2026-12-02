@@ -8,14 +8,15 @@ use serde_json::{Value, json};
 
 use super::{
     NavigationTarget,
-    client::{CreatedTab, HerdrError, QUERY_TIMEOUT, WorkspaceInventory, nonempty, run_cli, run_bound_core_cli},
-    launch::process_is_descendant,
+    client::{AgentLaunchEffect, CreatedTab, HerdrError, QUERY_TIMEOUT, WorkspaceInventory, nonempty, run_cli, run_bound_core_cli},
+    launch::{Bootstrap, process_is_descendant},
 };
 
 #[path = "app_navigation.rs"]
 mod navigation;
 #[path = "app_receipt.rs"]
 mod receipt;
+pub(crate) use receipt::nonce;
 use receipt::Receipt;
 
 const LIST: &str = "herdr-app ls";
@@ -38,13 +39,11 @@ pub(super) struct AppTerminal {
     nonce: String,
     root_pid: u32,
     bootstrap_pid: u32,
-    correlation: Option<(String, String)>,
+    correlation: (String, String),
 }
 
 impl AppTerminal {
-    pub(super) fn reported_bootstrap_pid(&self) -> Option<u32> {
-        self.correlation.as_ref().map(|_| self.bootstrap_pid)
-    }
+    pub(super) fn bootstrap_pid(&self) -> u32 { self.bootstrap_pid }
 }
 
 impl AppHost {
@@ -68,7 +67,7 @@ impl AppHost {
 
     pub(super) async fn create(
         &self, space_id: &str, cwd: Option<&str>, name: &str, agent: &str, args: &[String],
-        correlation: Option<(&str, &str)>,
+        bootstrap: Bootstrap<'_>, effect: &mut AgentLaunchEffect,
     ) -> Result<(CreatedTab, AppTerminal), HerdrError> {
         let spaces = self.spaces().await?;
         let space = find_id(&spaces, space_id).ok_or_else(|| denied("所选 App Space 不再存在或 ID 不唯一"))?;
@@ -78,12 +77,17 @@ impl AppHost {
         array(space, "tabs", LIST)?;
 
         let receipt = Receipt::new()?;
-        let mut request = json!({ "space": space_id, "name": name, "focus": false, "argv": receipt.argv(agent, args, correlation)? });
+        let mut request = json!({ "space": space_id, "name": name, "focus": false, "argv": receipt.argv(agent, args, bootstrap)? });
         if let Some(cwd) = cwd {
             request["folder"] = cwd.into();
         }
         let request = request.to_string();
-        let created = run_cli(&self.executable, CREATE_TAB, &["do", "tab.new", &request], Duration::from_secs(20)).await?;
+        let created = run_cli(&self.executable, CREATE_TAB, &["do", "tab.new", &request], Duration::from_secs(20)).await;
+        if !matches!(created, Err(HerdrError::NotStarted(_))) {
+            // App tab.new itself can launch the program, even without a reply.
+            *effect = AgentLaunchEffect::Unknown;
+        }
+        let created = created?;
         let tab_id = required(&created, "tab")?;
         let terminal = required(&created, "terminal")?;
         if required(&created, "space")? != space_id || !local_address(terminal) {
@@ -97,14 +101,17 @@ impl AppHost {
         if !local_endpoint(&receipt.socket) {
             return Err(unexpected(CREATE_TAB, "启动回执未提供本机 core 端点"));
         }
+        if receipt.agent_started {
+            *effect = AgentLaunchEffect::Started;
+        }
         // App has already acknowledged creation. A failed observation does not
         // prove absence and must not authorize another tab.new attempt.
         let after_create = |error: HerdrError| unexpected(CREATE_TAB, &error.message());
         let status = self.core_status(&receipt.socket).await.map_err(after_create)?;
         let (core_id, core_pid) = core_identity(&status)?;
         let record = self.core_get(&receipt.socket, terminal).await.map_err(after_create)?;
-        let correlation = correlation.map(|(launch, target)| (launch.into(), target.into()));
-        let root_pid = verify_process(&record, terminal, &receipt.nonce, receipt.pid, correlation.as_ref()).await?;
+        let correlation = (bootstrap.launch_id.to_owned(), bootstrap.target_id.to_owned());
+        let root_pid = verify_process(&record, terminal, &receipt.nonce, receipt.pid, &correlation).await?;
         Ok((CreatedTab { tab_id: tab_id.into(), pane_id: pane_id.into() }, AppTerminal {
             endpoint: receipt.socket, core_id: core_id.into(), core_pid, address: receipt.terminal,
             nonce: receipt.nonce, root_pid, bootstrap_pid: receipt.pid, correlation,
@@ -132,7 +139,7 @@ impl AppHost {
         if bound_pane(&spaces, &location.workspace_id, &location.tab_id, &target.address)? != location.pane_id {
             return Err(unexpected(LIST, "启动 Pane 与终端的关联已改变"));
         }
-        verify_process(&record, &target.address, &target.nonce, target.bootstrap_pid, target.correlation.as_ref()).await?;
+        verify_process(&record, &target.address, &target.nonce, target.bootstrap_pid, &target.correlation).await?;
         Ok(Some(record))
     }
 
@@ -219,7 +226,7 @@ fn pid(value: &Value) -> Option<u32> {
 }
 
 async fn verify_process(
-    record: &Value, terminal: &str, nonce: &str, bootstrap_pid: u32, correlation: Option<&(String, String)>,
+    record: &Value, terminal: &str, nonce: &str, bootstrap_pid: u32, correlation: &(String, String),
 ) -> Result<u32, HerdrError> {
     let argv = record.get("argv").and_then(Value::as_array)
         .ok_or_else(|| unexpected(CORE_GET, "终端缺少启动程序 argv"))?;
@@ -230,7 +237,7 @@ async fn verify_process(
         })
     });
     if nonempty(record.get("address")) != Some(terminal) || nonempty(record.get("state")) != Some("live")
-        || !has_token(nonce) || correlation.is_some_and(|(launch, target)| !has_token(launch) || !has_token(target))
+        || !has_token(nonce) || !has_token(&correlation.0) || !has_token(&correlation.1)
     {
         return Err(unexpected(CORE_GET, "终端未运行本次 App 启动程序"));
     }

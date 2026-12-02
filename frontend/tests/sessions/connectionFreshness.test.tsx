@@ -8,9 +8,10 @@ import type { ConnectionStatus, SessionFeed, SessionFeedSnapshot, SessionView } 
 import { NO_SHUTDOWN } from '../../src/server/shutdown/shutdownView'
 
 /** 造一个会话；只写这条用例关心的字段，其余走缺省值。 */
-function session(sessionId: string, sessionName: string, rest: Partial<SessionView> = {}): SessionView {
+function session(chatId: string, sessionName: string, rest: Partial<SessionView> = {}): SessionView {
   return {
-    sessionId,
+    chatId,
+    sessionId: `native-${chatId}`,
     sessionName,
     cwd: 'E:\\Developer\\myhub\\herdr-bot',
     online: true,

@@ -74,6 +74,10 @@ id = 'expert-translate'
 label = '/expert-translate'
 native_name = 'expert-translate'
 [[skills]]
+id = 'pdf-book-translate'
+label = '/pdf-book-translate'
+native_name = 'pdf-book-translate'
+[[skills]]
 id = 'retro'
 label = '/retro'
 native_name = 'retro'

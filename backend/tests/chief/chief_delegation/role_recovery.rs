@@ -1,18 +1,15 @@
-//! P42 S1: the worker's saved delegation, not its normal Task type, owns
-//! chief-report. Observe both normal assembly and native default discovery.
+//! P42 S1: saved delegation owns chief-report even when the source Task is unreadable.
 use super::*;
 use std::path::Path;
 
 #[tokio::test]
-async fn p42_resume_keeps_chief_delegation_with_or_without_its_role_resource() {
+async fn p42_resume_keeps_chief_delegation_without_reading_its_task() {
     for app in [false, true] {
         for agent in ["omp", "pi"] {
             let f = Fixture::with_host(app, agent).await;
             let addr = f.server.addr();
             let preview = f.preview().await;
-            let accepted = body(post_json_over_tcp(addr, "/api/chief/delegations", &json!({
-                "sessionId":"chief-a","previewId":preview["previewId"]
-            }).to_string()).await, 202);
+            let accepted = body(f.agent("chief-a", "/api/chief/delegations", json!({"previewId":preview["previewId"]})).await, 202);
             let id = accepted["id"].as_str().unwrap();
             if app {
                 let tab = f.app_tab(id).await;
@@ -21,13 +18,23 @@ async fn p42_resume_keeps_chief_delegation_with_or_without_its_role_resource() {
             }
             let creation = terminal(&f.server, id).await;
             assert_eq!(creation["stage"], "succeeded", "{creation}");
-            let delegations = || async {
-                body(get_over_tcp(addr, "/api/chief/delegations?sessionId=worker-a").await, 200)
-            };
+            let original = f.chat("worker-a");
+            let history: Vec<Value> = serde_json::from_slice(&fs::read(&f.config.sessions.history_file).unwrap()).unwrap();
+            let options = &history.iter().find(|row| row["chatId"] == original.chat_id).unwrap()["launchOptions"];
+            assert_eq!(options["agent"], agent);
+            assert_eq!(options["role"], "chiefDelegated");
+            assert_eq!(options["taskType"], "normal");
+            assert!(options.get("input").is_none());
+            let chief = f.chat("chief-a");
+            let chief_options = &history.iter().find(|row| row["chatId"] == chief.chat_id).unwrap()["launchOptions"];
+            assert_eq!(chief_options["taskType"], "chief");
+            assert_eq!(chief_options["role"], "chief");
+            let filter = format!("/api/chief/delegations?chatId={}", original.chat_id);
+            let delegations = || async { body(get_over_tcp(addr, &filter).await, 200) };
             let record = delegations().await;
             assert_eq!(record["delegations"].as_array().unwrap().len(), 1);
             assert_eq!(record["delegations"][0]["id"], id);
-            assert_eq!(record["delegations"][0]["sessionId"], "worker-a");
+            assert_eq!(record["delegations"][0]["chatId"], original.chat_id);
             assert!(record["delegations"][0].get("runId").is_none());
             let delegation_file = f.config.sessions.history_file.with_extension("delegations.json");
             let saved_delegations = fs::read(&delegation_file).unwrap();
@@ -43,16 +50,25 @@ async fn p42_resume_keeps_chief_delegation_with_or_without_its_role_resource() {
             let app_log = f.herdr.path().join("app-tabs.jsonl");
             let role_id = format!("{agent}-chief-report");
 
-            for degraded in [false, true] {
-                if degraded {
+            for scenario in ["readable", "damaged-task", "legacy"] {
+                if scenario == "damaged-task" {
                     fs::write(&f.config.tasks.storage_file, "unreadable task environment").unwrap();
                 }
+                if scenario == "legacy" {
+                    let mut legacy = history.clone();
+                    let row = legacy.iter_mut().find(|row| row["chatId"] == original.chat_id).unwrap();
+                    row.as_object_mut().unwrap().remove("launchOptions").unwrap();
+                    fs::write(&f.config.sessions.history_file, json!(legacy).to_string()).unwrap();
+                }
+                let previous = f.chat("worker-a");
+                assert_eq!(previous.event(addr, "unregister", None).await.status, 200);
                 let offset = f.herdr.calls().len();
                 let (argv, result) = if app {
                     let tabs = common::read_json_lines(&app_log);
                     f.app_event(tabs.last().unwrap(), "worker-a", "launch_ended").await;
+                    let selection = previous.selection("worker-a", agent).to_string();
                     let resume = tokio::spawn(async move {
-                        post_json_over_tcp(addr, "/api/chats/resume", r#"{"sessionId":"worker-a"}"#).await
+                        post_json_over_tcp(addr, "/api/chats/resume", &selection).await
                     });
                     let mut tab = None;
                     assert!(common::wait_until(Duration::from_secs(5), || {
@@ -60,22 +76,27 @@ async fn p42_resume_keeps_chief_delegation_with_or_without_its_role_resource() {
                         tab.is_some()
                     }).await, "App did not create the resumed Chat");
                     let tab = tab.unwrap();
-                    if !degraded {
-                        f.app_event(&tab, "worker-a", "launch_identity").await;
-                    }
+                    f.app_event(&tab, "worker-a", "launch_identity").await;
+                    f.app_event(&tab, "worker-a", "launch_ready").await;
                     let result = body(resume.await.unwrap(), 200);
                     assert_eq!(result["target"]["paneId"], tab["pane"]);
                     (tab["options"]["argv"].clone(), result)
                 } else {
-                    let result = post(&f.server, "/api/chats/resume", json!({"sessionId":"worker-a"})).await;
+                    let result = post(&f.server, "/api/chats/resume", previous.selection("worker-a", agent)).await;
                     let calls = f.herdr.calls();
                     let starts: Vec<_> = calls[offset..].iter().filter(|call| call["kind"] == "agent_start").collect();
                     assert_eq!(starts.len(), 1);
                     assert_eq!(starts[0]["agent_kind"], agent);
                     (starts[0]["args"].clone(), result)
                 };
-                assert_eq!(result["outcome"], if app && degraded {"unconfirmed"} else {"restored"}, "{result}");
+                assert_eq!(result["outcome"], "restored", "{result}");
+                let restored = f.chat("worker-a");
+                assert_eq!(restored.chat_id, previous.chat_id);
+                assert!(restored.token != previous.token);
                 let args = argv.as_array().unwrap();
+                let args = if app { &args[9..args.len() - 1] } else { args.as_slice() };
+                let connect = format!("{agent}-connect-bot.ts");
+                assert_eq!(args.iter().filter(|arg| arg.as_str().is_some_and(|path| path.ends_with(&connect))).count(), 1);
                 let flag = if agent == "omp" { "--resume" } else { "--session" };
                 let load = if app { json!("worker-a") } else { json!(f.root.path().join("worker-a.jsonl")) };
                 assert_eq!(args[args.len() - 2..], [json!(flag), load]);
@@ -84,12 +105,12 @@ async fn p42_resume_keeps_chief_delegation_with_or_without_its_role_resource() {
                     .filter(|name| ["chief-report.ts", "manager-chat.ts", "node-chat.ts"].iter().any(|suffix| name.ends_with(suffix)))
                     .collect();
                 let role_warnings = result["degradations"].as_array().unwrap();
-                if degraded {
+                if scenario == "legacy" {
                     assert!(roles.is_empty());
                     assert!(!args.contains(&json!("--no-extensions")));
                     assert!(role_warnings.iter().any(|item| {
                         let reason = item["reason"].as_str().unwrap();
-                        item["element"] == "extension" && reason.contains(&role_id) && reason.contains("未显式装配")
+                        item["element"] == "extension" && reason.contains(&role_id) && reason.contains("未装配")
                     }), "{result}");
                 } else {
                     assert_eq!(roles, [format!("{role_id}.ts")]);

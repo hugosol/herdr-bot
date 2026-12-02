@@ -64,7 +64,7 @@ pub enum ShutdownPhase {
 #[serde(rename_all = "camelCase")]
 pub struct ShutdownView {
     /// 当前完成后关机监听集合；没有监听时就是权威的空集合。
-    pub monitored_session_ids: Vec<String>,
+    pub monitored_chat_ids: Vec<String>,
     /// 相关安排标识；从未有过安排时省略。它只用于观察与区分结果，不用于取消目标校验。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub arrangement_id: Option<String>,
@@ -220,7 +220,7 @@ impl ShutdownState {
     /// 集合变化后在同一把锁内立即重判：撤销或新增都可能让非空集合立即形成安排（P30、P31）。
     pub async fn set_monitoring(
         self: &Arc<Self>,
-        session_id: &str,
+        chat_id: &str,
         selected: bool,
     ) -> Result<ShutdownView, MonitorRefusal> {
         // 资格与状态都按「命令到达时」的当前快照裁定：页面曾经看到什么不参与判定。
@@ -232,13 +232,13 @@ impl ShutdownState {
             let server_time = epoch_millis();
             let Some(row) = views
                 .iter()
-                .find(|session| session.session_id == session_id)
+                .find(|session| session.chat_id == chat_id)
             else {
                 return Err(MonitorRefusal::UnknownSession);
             };
 
             if selected {
-                if inner.monitored.contains(session_id) {
+                if inner.monitored.contains(chat_id) {
                     // 重申同一个目标值：集合不变，也不重置任何安排。
                     return Ok(view_locked(&inner, server_time));
                 }
@@ -248,9 +248,9 @@ impl ShutdownState {
                 if !row.online || row.state != Some(StateValue::Working) {
                     return Err(MonitorRefusal::NotEligible);
                 }
-                inner.monitored.insert(session_id.to_string());
+                inner.monitored.insert(chat_id.to_string());
                 true
-            } else if inner.monitored.remove(session_id) {
+            } else if inner.monitored.remove(chat_id) {
                 false
             } else {
                 // 撤销一个没有在监听的会话：无副作用的重申。
@@ -263,15 +263,15 @@ impl ShutdownState {
             let verified = self.sessions.snapshot().await;
             match verified
                 .iter()
-                .find(|session| session.session_id == session_id)
+                .find(|session| session.chat_id == chat_id)
             {
                 Some(row) if row.online && row.state == Some(StateValue::Working) => verified,
                 Some(_) => {
-                    self.discard_pending_addition(session_id).await;
+                    self.discard_pending_addition(chat_id).await;
                     return Err(MonitorRefusal::NotEligible);
                 }
                 None => {
-                    self.discard_pending_addition(session_id).await;
+                    self.discard_pending_addition(chat_id).await;
                     return Err(MonitorRefusal::UnknownSession);
                 }
             }
@@ -298,9 +298,9 @@ impl ShutdownState {
     }
 
     /// 撤销一次还没有发布的暂存新增：登记在命令处理期间消失了，集合里不留幽灵成员。
-    async fn discard_pending_addition(&self, session_id: &str) {
+    async fn discard_pending_addition(&self, chat_id: &str) {
         let mut inner = self.inner.lock().await;
-        inner.monitored.remove(session_id);
+        inner.monitored.remove(chat_id);
     }
 
     /// 会话状态可能已经变化：按最新快照重判一次监听集合。
@@ -350,7 +350,7 @@ impl ShutdownState {
         let before = inner.monitored.len();
         inner
             .monitored
-            .retain(|id| views.iter().any(|session| &session.session_id == id));
+            .retain(|id| views.iter().any(|session| &session.chat_id == id));
         let removed = inner.monitored.len() != before;
 
         // 自动触发条件：集合**非空**，且全部成员**当前都在线并等待用户输入**。
@@ -358,7 +358,7 @@ impl ShutdownState {
         let all_ready = !inner.monitored.is_empty()
             && inner.monitored.iter().all(|id| {
                 views.iter().any(|session| {
-                    &session.session_id == id
+                    &session.chat_id == id
                         && session.online
                         && session.state == Some(StateValue::AwaitingInput)
                 })
@@ -546,7 +546,7 @@ fn view_locked(inner: &Inner, server_time: u64) -> ShutdownView {
         },
     };
     ShutdownView {
-        monitored_session_ids: inner.monitored.iter().cloned().collect(),
+        monitored_chat_ids: inner.monitored.iter().cloned().collect(),
         arrangement_id,
         phase,
         deadline,

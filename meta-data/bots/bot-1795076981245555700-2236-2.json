@@ -1,6 +1,7 @@
 {
   "id": "github-repository-exploration",
   "name": "开源项目仓库探索",
+  "visible": true,
   "when": "需要理解本地仓库的代码、结构或工作机制时。",
   "description": "## 能力职责\n围绕用户指定方向探索本地仓库代码，并结合仓库证据交流发现。",
   "input_rule": "可访问的本地仓库目录、探索目标、关注范围、操作限制及必要参考材料。",

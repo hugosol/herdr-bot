@@ -21,7 +21,7 @@ use crate::config::{HerdrBackend, HerdrConfig};
 use super::app::AppHost;
 
 use super::identity::{
-    candidate_native_id, native_error, native_header_or_pending, read_native_id,
+    native_error, native_header_or_pending, read_native_id,
     saved_pending_native_session,
 };
 
@@ -75,6 +75,15 @@ pub struct CreatedTab {
     pub pane_id: String,
 }
 
+/// The agent process effect, separate from placement or readiness.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentLaunchEffect {
+    NotStarted,
+    Started,
+    Unknown,
+}
+
 /// Herdr 控制失败：每个类别都说明失败发生在哪个控制步骤，不把未知说成确定。
 #[derive(Debug, Clone)]
 pub enum HerdrError {
@@ -90,11 +99,18 @@ pub enum HerdrError {
     WorkspaceAmbiguous { name: String, matches: usize },
     /// Closing the selected Tab would also close other workspaces.
     UnsafeCloseScope,
+    NativeSessionMismatch,
     /// Herdr 明确返回了失败。
     CommandFailed {
         command: &'static str,
         message: String,
     },
+    /// The input command exited without a host error receipt; a write may have happened.
+    UnconfirmedSubmission { command: &'static str, message: String },
+    /// The TUI refused agent start because the target pane was not an available shell.
+    AgentStartRejected { message: String },
+    /// The TUI observed the started agent blocked before it became ready.
+    AgentStartedNotReady { message: String },
     /// The input operation explicitly rejected a blocked target before writing.
     InputBlocked { command: &'static str, message: String },
     /// Herdr 成功退出但响应缺少本 adapter 需要的对象标识。
@@ -113,7 +129,9 @@ impl HerdrError {
             Self::WorkspaceNotFound { .. } => "workspace-not-found",
             Self::WorkspaceAmbiguous { .. } => "workspace-ambiguous",
             Self::UnsafeCloseScope => "close-scope-denied",
-            Self::CommandFailed { .. } => "herdr-command-failed",
+            Self::NativeSessionMismatch => "native-session-mismatch",
+            Self::CommandFailed { .. } | Self::UnconfirmedSubmission { .. }
+            | Self::AgentStartRejected { .. } | Self::AgentStartedNotReady { .. } => "herdr-command-failed",
             Self::InputBlocked { .. } => "herdr-input-blocked",
             Self::UnexpectedResponse { .. } => "herdr-unexpected-response",
         }
@@ -140,6 +158,13 @@ impl HerdrError {
                 )
             }
             Self::UnsafeCloseScope => "关闭此 Tab 会扩大到 worktree group；未发送关闭命令。".into(),
+            Self::NativeSessionMismatch => "已观察到的原生会话标识或文件与所选历史记录不一致。".into(),
+            Self::AgentStartRejected { message } | Self::AgentStartedNotReady { message } => {
+                format!("Herdr 的 agent start 失败：{message}")
+            }
+            Self::UnconfirmedSubmission { command, message } => {
+                format!("Herdr 的 {command} 未返回可确认的回执，无法确定提交结果：{message}")
+            }
             Self::CommandFailed { command, message } | Self::InputBlocked { command, message } => {
                 format!("Herdr 的 {command} 失败：{message}")
             }
@@ -271,20 +296,23 @@ impl HerdrClient {
     /// pane first and passes the same launch correlation through its env.
     pub(crate) async fn launch_tab(
         &self, workspace: &str, cwd: Option<&str>, label: &str,
-        kind: &str, args: &[String], launch: Option<&super::launch::Launch>,
+        kind: &str, args: &[String], launch: &super::launch::Launch, connect_bot_entrypoint: &str,
+        effect: &mut AgentLaunchEffect,
     ) -> Result<std::sync::Arc<LaunchTarget>, HerdrError> {
-        let correlation = launch.map(super::launch::Launch::correlation);
+        let bootstrap = launch.bootstrap(connect_bot_entrypoint);
         let (tab, control) = match &self.host {
             Host::Tui(_) => {
-                let env = correlation.map(|(launch_id, target_id)| [
-                    format!("{}={launch_id}", super::launch::LAUNCH_ID_ENV),
-                    format!("{}={target_id}", super::launch::TARGET_ID_ENV),
-                ]);
-                let tab = self.create_tui_tab(workspace, cwd, label, env.as_ref().map_or(&[], |env| &env[..])).await?;
+                use super::launch::{LAUNCH_ID_ENV, TARGET_ID_ENV, CONNECT_BOT_ENTRYPOINT_ENV};
+                let env = [
+                    format!("{LAUNCH_ID_ENV}={}", bootstrap.launch_id),
+                    format!("{TARGET_ID_ENV}={}", bootstrap.target_id),
+                    format!("{CONNECT_BOT_ENTRYPOINT_ENV}={}", bootstrap.connect_bot_entrypoint),
+                ];
+                let tab = self.create_tui_tab(workspace, cwd, label, &env).await?;
                 (tab, LaunchControl::Tui { alias: crate::chats::new_agent_name() })
             }
             Host::App(app) => {
-                let (tab, terminal) = app.create(workspace, cwd, label, kind, args, correlation).await?;
+                let (tab, terminal) = app.create(workspace, cwd, label, kind, args, bootstrap, effect).await?;
                 (tab, LaunchControl::App { terminal })
             }
         };
@@ -292,7 +320,7 @@ impl HerdrClient {
             location: NavigationTarget { workspace_id: workspace.into(), tab_id: tab.tab_id, pane_id: tab.pane_id },
             control,
         });
-        if let Some(launch) = launch { launch.bind_target(target.clone()); }
+        launch.bind_target(std::sync::Arc::clone(&target));
         Ok(target)
     }
 
@@ -332,14 +360,15 @@ impl HerdrClient {
 
     /// 在已存在的 pane 中启动 agent，并等待 Herdr 确认它已可交互。
     ///
-    /// 返回成功就是“目标 agent 可以接收输入”的确认；失败或超时都不得继续提交初始指示。
+    /// Only a matching acknowledgement proves this agent started; the caller
+    /// still verifies the native owner and connect-bot before submitting input.
     pub async fn start_agent(
         &self,
         name: &str,
         kind: &str,
         pane_id: &str,
         args: &[String],
-    ) -> Result<(), HerdrError> {
+    ) -> Result<AgentLaunchEffect, HerdrError> {
         let mut command = vec![
             "agent".to_string(),
             "start".to_string(),
@@ -357,13 +386,18 @@ impl HerdrClient {
         }
 
         let value = self.run("agent start", &command, START_TIMEOUT).await?;
-        value
-            .pointer("/result/agent")
-            .ok_or_else(|| HerdrError::UnexpectedResponse {
-                command: "agent start",
-                detail: "响应缺少 result.agent".to_string(),
-            })?;
-        Ok(())
+        let agent = value.pointer("/result/agent").ok_or_else(|| HerdrError::UnexpectedResponse {
+            command: "agent start",
+            detail: "响应缺少 result.agent".to_string(),
+        })?;
+        let confirmed = value.pointer("/result/type").and_then(Value::as_str) == Some("agent_started")
+            && nonempty(agent.get("name")) == Some(name)
+            && nonempty(agent.get("agent")) == Some(kind)
+            && nonempty(agent.get("pane_id")) == Some(pane_id)
+            && agent.get("interactive_ready").and_then(Value::as_bool) == Some(true);
+        // Keep the legacy flow into ready verification when result.agent is
+        // present but cannot on its own prove the start.
+        Ok(if confirmed { AgentLaunchEffect::Started } else { AgentLaunchEffect::Unknown })
     }
 
     /// 把合成后的初始指示作为一次提交交给目标 agent。
@@ -402,32 +436,12 @@ impl HerdrClient {
             let identity = tokio::task::spawn_blocking(move || native_header_or_pending(path, allow_title, deadline, pending)).await
                 .map_err(|error| native_error(&format!("native identity reader failed: {error}")))??;
             if identity.session_id != session_id {
-                return Err(native_error("saved startup path belongs to another native session"));
+                return Err(HerdrError::NativeSessionMismatch);
             }
         }
         if Path::new(session_id).is_absolute() {
             Ok(std::borrow::Cow::Owned(read_native_id(session_id, kind).await?))
         } else { Ok(std::borrow::Cow::Borrowed(session_id)) }
-    }
-
-    /// Query the live TUI inventory on every attempt; names, cwd and
-    /// registration liveness are never native conversation identities.
-    pub(crate) async fn matching_targets(&self, kind: &str, selected: &crate::chats::history::HistorySelection) -> Result<Vec<NavigationTarget>, HerdrError> {
-        let value = self.run("agent list", &["agent".into(), "list".into()], QUERY_TIMEOUT).await?;
-        let entries = value.pointer("/result/agents").and_then(Value::as_array)
-            .ok_or_else(|| native_error("agent list response has no result.agents array"))?;
-        let id = self.selected_native_id(kind, selected).await?;
-        let mut targets = Vec::new();
-        for entry in entries {
-            if entry.get("agent").and_then(Value::as_str) != Some(kind) { continue; }
-            let Some(candidate) = candidate_native_id(entry, kind, selected).await? else { continue; };
-            if candidate == id { targets.push(NavigationTarget::from_agent(entry)?); }
-        }
-        // Opaque public IDs, lexicographically ordered; independent of enumeration
-        // and of display labels. Include all three location components.
-        targets.sort();
-        targets.dedup();
-        Ok(targets)
     }
 
     pub(crate) async fn focus_target(&self, target: &NavigationTarget) -> Result<(), HerdrError> {
@@ -579,9 +593,10 @@ pub(super) async fn run_cli(
             } else {
                 detail
             };
-            return Err(HerdrError::CommandFailed {
-                command: command_name,
-                message: detail,
+            return Err(if matches!(command_name, "agent prompt" | "hc send") {
+                HerdrError::UnconfirmedSubmission { command: command_name, message: detail }
+            } else {
+                HerdrError::CommandFailed { command: command_name, message: detail }
             });
         }
 
@@ -629,7 +644,7 @@ pub(crate) struct LaunchTarget {
     control: LaunchControl,
 }
 
-pub(super) enum LaunchVerificationError {
+pub(crate) enum LaunchVerificationError {
     Ended,
     Unproven(HerdrError),
     OfficialIdentity(HerdrError),
@@ -651,7 +666,7 @@ impl From<LaunchVerificationError> for HerdrError {
 }
 
 impl LaunchTarget {
-    pub(super) fn is_app(&self) -> bool { matches!(self.control, LaunchControl::App { .. }) }
+    pub(crate) fn is_app(&self) -> bool { matches!(self.control, LaunchControl::App { .. }) }
 
     pub(crate) fn agent_name(&self) -> Option<&str> {
         match &self.control {
@@ -660,9 +675,18 @@ impl LaunchTarget {
         }
     }
 
-    pub(crate) async fn start_agent(&self, herdr: &HerdrClient, kind: &str, args: &[String]) -> Result<(), HerdrError> {
+    pub(crate) async fn start_agent(
+        &self, herdr: &HerdrClient, kind: &str, args: &[String], effect: &mut AgentLaunchEffect,
+    ) -> Result<(), HerdrError> {
         if let LaunchControl::Tui { alias } = &self.control {
-            herdr.start_agent(alias, kind, &self.location.pane_id, args).await?;
+            let started = herdr.start_agent(alias, kind, &self.location.pane_id, args).await;
+            *effect = match &started {
+                Ok(effect) => *effect,
+                Err(HerdrError::NotStarted(_) | HerdrError::AgentStartRejected { .. }) => AgentLaunchEffect::NotStarted,
+                Err(HerdrError::AgentStartedNotReady { .. }) => AgentLaunchEffect::Started,
+                Err(_) => AgentLaunchEffect::Unknown,
+            };
+            started?;
         }
         Ok(())
     }
@@ -674,8 +698,8 @@ impl LaunchTarget {
         self.submit_observed(herdr, text).await
     }
 
-    /// Initial input calls this after verifying the launch owner and host.
-    pub(super) async fn submit_observed(&self, herdr: &HerdrClient, text: &str) -> Result<(), HerdrError> {
+    /// Submit after the caller verifies the owner and host. No navigation or additional lookup.
+    pub(crate) async fn submit_observed(&self, herdr: &HerdrClient, text: &str) -> Result<(), HerdrError> {
         match (&self.control, &herdr.host) {
             (LaunchControl::Tui { alias }, Host::Tui(_)) => {
                 let value = herdr.prompt_once(alias, text).await?;
@@ -694,8 +718,8 @@ impl LaunchTarget {
         }
     }
 
-    pub(super) async fn verify(&self, herdr: &HerdrClient, kind: &str, cwd: &str, pid: u32, id: &str, file: Option<&str>) -> Result<super::NativeSession, LaunchVerificationError> {
-        let valid_cwd = |path: &str| crate::zones::same_path(path, cwd);
+    pub(crate) async fn verify(&self, herdr: &HerdrClient, kind: &str, cwd: &str, pid: u32, id: &str, file: Option<&str>) -> Result<super::NativeSession, LaunchVerificationError> {
+        let valid_cwd = |path: &str| super::launch::same_launch_path(path, cwd);
         match (&self.control, &herdr.host) {
             (LaunchControl::Tui { alias }, Host::Tui(_)) => {
                 let observation = herdr.run("agent get", &["agent".into(), "get".into(), alias.clone()], QUERY_TIMEOUT).await?;
@@ -716,13 +740,13 @@ impl LaunchTarget {
                 if agent.get("agent_session").is_some_and(|value| !value.is_null()) {
                     // The pane/process is independently matched. A bad official
                     // reference is a host failure, not just an unusable report.
-                    let official = super::identity::native_from_agent(agent, kind, tokio::time::Instant::now() + QUERY_TIMEOUT, true, true)
+                    let official = super::identity::native_from_agent(agent, kind, tokio::time::Instant::now() + QUERY_TIMEOUT)
                         .await.map_err(LaunchVerificationError::OfficialIdentity)?;
                     if !valid_cwd(&official.cwd) {
                         return Err(LaunchVerificationError::OfficialIdentity(native_error("official TUI identity cwd conflicts with launch directory")));
                     }
                     if official.session_id != id
-                        || matches!((official.session_file.as_deref(), file), (Some(a), Some(b)) if !crate::zones::same_path(a,b))
+                        || matches!((official.session_file.as_deref(), file), (Some(a), Some(b)) if !super::launch::same_launch_path(a,b))
                     {
                         return Err(native_error("official TUI identity conflicts with launch report").into());
                     }
@@ -730,7 +754,7 @@ impl LaunchTarget {
                 }
             }
             (LaunchControl::App { terminal }, Host::App(app)) => {
-                let bootstrap_pid = terminal.reported_bootstrap_pid().ok_or_else(|| native_error("App launch did not request native reports"))?;
+                let bootstrap_pid = terminal.bootstrap_pid();
                 let record = app.observe_owner(&self.location, terminal).await?
                     .ok_or(LaunchVerificationError::Ended)?;
                 if !nonempty(record.get("cwd")).is_some_and(valid_cwd) {
@@ -767,6 +791,11 @@ fn response_error(command: &'static str, error: &Value) -> HerdrError {
     // Only these documented host errors guarantee a pre-write block. In
     // particular, agent_prompt_failed can follow partial terminal input.
     match (command, code, kind) {
+        // agent_pane_busy is emitted before the TUI writes the launch command.
+        // agent_start_failed and transport errors can occur after that write.
+        ("agent start", Some("agent_pane_busy"), None) => HerdrError::AgentStartRejected { message },
+        // agent_not_ready comes from observing the named agent blocked on the expected terminal.
+        ("agent start", Some("agent_not_ready"), None) => HerdrError::AgentStartedNotReady { message },
         ("agent prompt", Some("agent_blocked"), None) | ("hc send", None, Some("blocked")) => {
             HerdrError::InputBlocked { command, message }
         }

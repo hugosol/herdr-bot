@@ -73,12 +73,7 @@ fn local_nic_ipv4() -> Option<Ipv4Addr> {
 
 /// 一条 `register` 事件；展示字段只需一个必填的 `cwd`。
 fn register(session_id: &str, cwd: &str) -> String {
-    json!({"sessionId": session_id, "kind": "register", "data": {"cwd": cwd}}).to_string()
-}
-
-/// 一条 `heartbeat` 事件。
-fn heartbeat(session_id: &str) -> String {
-    json!({"sessionId": session_id, "kind": "heartbeat", "data": {}}).to_string()
+    json!({"sessionId":session_id,"kind":"register","data":{"cwd":cwd,"agentType":"omp"}}).to_string()
 }
 
 /// 响应体必须是 JSON 对象。
@@ -196,7 +191,7 @@ async fn same_host_access_via_local_nic_address_is_accepted() {
     );
 }
 
-/// 局域网来源的写入被拒绝，且不建行——被拒的 `register` 之后，本机来源的同会话 `heartbeat` 仍报未知会话。
+/// 局域网来源的登记被拒绝，随后本机读取也看不到登记。
 #[tokio::test]
 async fn lan_source_write_is_forbidden_and_creates_no_session() {
     let sessions = Arc::new(SessionsState::new());
@@ -222,18 +217,8 @@ async fn lan_source_write_is_forbidden_and_creates_no_session() {
         "拒绝响应应沿用 {{code, message}} 形状：{body}"
     );
 
-    // 拒绝发生在建行之前：这条会话在本机来源看来仍不存在。
-    let afterwards =
-        post_json_over_tcp(server.addr(), "/api/sessions/events", &heartbeat("lan-1")).await;
-    assert_eq!(
-        afterwards.status, 404,
-        "被拒的 register 不得建行：{} {}",
-        afterwards.status, afterwards.body
-    );
-    assert_eq!(
-        body_of(afterwards.status, &afterwards.body)["code"],
-        "unknown-session"
-    );
+    let mut reader = common::sse::SseConnection::open(server.addr(), "/api/sessions/events", &[]).await;
+    assert_eq!(reader.next_event("snapshot").await.json()["sessions"], json!([]));
 }
 
 /// 读取（页面 + SSE）对局域网全开、无 token：局域网来源既读得到打包页面，也收得到本机写入的会话。
@@ -256,6 +241,7 @@ async fn reads_are_open_to_lan_sources() {
         written.status, written.body
     );
 
+    let chat = common::ChatCredentials::from_registration(&written);
     let lan = from_source(&app, LAN_SOURCE);
 
     let (status, page) = send(lan.clone(), "GET", "/", String::new()).await;
@@ -271,8 +257,6 @@ async fn reads_are_open_to_lan_sources() {
         frame.contains("event: snapshot"),
         "首帧必须是快照：{frame:?}"
     );
-    assert!(
-        frame.contains("lan-read-1"),
-        "首帧快照里应有本机写入的会话：{frame:?}"
-    );
+    assert!(frame.contains("lan-read-1") && frame.contains(&chat.chat_id));
+    assert!(!frame.contains(&chat.token));
 }

@@ -1,6 +1,6 @@
 import { expect, type Page } from '@playwright/test'
 import fs from 'node:fs'
-import type { E2EServer } from '../../support/support'
+import { confirmChatAdmission, registerChat, type E2EServer } from '../../support/support'
 import { zoneRowFor } from '../../support/ui'
 
 export async function beginZoneChat(page: Page, server: E2EServer, zone: string) {
@@ -32,13 +32,20 @@ export function launchReporter(server: E2EServer, agentType: 'omp' | 'pi', cwd: 
   const targetId = env('HERDR_BOT_LAUNCH_TARGET_ID')
   expect(launchId).toBeTruthy()
   expect(targetId).toBeTruthy()
-  return async (kind: 'launch_identity' | 'launch_ready', status = 200) => {
+  const facts = { agentType, cwd, pid: 43127, sessionFile }
+  const report = async (kind: 'launch_identity' | 'launch_ready', status = 200) => {
     const response = await fetch(`${server.baseURL}/api/sessions/events`, {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ kind, sessionId, data: { launchId, targetId, agentType, cwd, pid: 43127, sessionFile } }),
+      body: JSON.stringify({ kind, sessionId, data: { ...facts, launchId, targetId } }),
     })
     expect(response.status, await response.text()).toBe(status)
   }
+  report.register = async (extra: { sessionName?: string } = {}) => {
+    const connection = await registerChat(server, sessionId, { ...facts, ...extra, launch: { launchId, targetId } })
+    await confirmChatAdmission(server, connection)
+    return connection
+  }
+  return report
 }
 
 export async function readCreation(server: E2EServer, id: string) {
