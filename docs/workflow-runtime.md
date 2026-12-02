@@ -139,10 +139,10 @@ Write-Output "产物字节符合独立预期：$artifact"
 
 ### 节点公共 Prompt 的部署要求
 
-node-chat 的实际工具与公共 Prompt 属于独立 my-agent-toolkit 交付。其 `PromptDeclaration` 应使用 `first-enabled-run` 注入本节报告职责：何时交接、简短正文及限制、必填 boolean can_complete 和可选命名 outputs、报告不等于完成、保存与通知分离、仅通知失败不要重复 report；不以工具 description 代替注入。部署仍须将固定 node 角色入口接到公共 Session/HTTP/Prompt 与自动启用策略，配置稳定 endpoint 与预算，不依赖 node cwd；业务请求依赖有效 connect-bot 接入。本仓库的 HTTP 协议、静态入口配置或说明文字都不构成外部扩展已装配、原生工具实际调用或 Prompt 已注入的证据。
+node-chat 的实际工具与公共 Prompt 属于独立 pi-pidgin 交付。其 `PromptDeclaration` 应使用 `first-enabled-run` 注入本节报告职责：何时交接、简短正文及限制、必填 boolean can_complete 和可选命名 outputs、报告不等于完成、保存与通知分离、仅通知失败不要重复 report；不以工具 description 代替注入。部署仍须将固定 node 角色入口接到公共 Session/HTTP/Prompt 与自动启用策略，配置稳定 endpoint 与预算，不依赖 node cwd；业务请求依赖有效 connect-bot 接入。本仓库的 HTTP 协议、静态入口配置或说明文字都不构成外部扩展已装配、原生工具实际调用或 Prompt 已注入的证据。
 
 ## 收取报告、等待与取消
 
 ### 角色调用方及公共能力的部署边界
 
-角色入口 `manager-chat.ts` 与 `node-chat.ts` 由 my-agent-toolkit 提供。按部署的 Task 元数据加载对应宿主的入口，使用公共 Prompt、Session 和 HTTP 能力，并从共享 Chat 接入上下文取得当前凭据；connect-bot 关闭或资格失效时拒绝业务请求。公共 `HttpRequestOptions.signal` 传入工具生命周期的 `AbortSignal`，调用方区分 `cancelled`、后端正常 `timeout` 和请求失败。使用稳定的配置基准、有效 endpoint 与完整请求预算，不从 node cwd 推导。入口能找到或类型支持取消，不证明本次原生工具已接线；真实加载、指引注入、工具中断与 Chat 退出须分别观察。
+角色入口 `manager-chat.ts` 与 `node-chat.ts` 由 pi-pidgin 提供。按部署的 Task 元数据加载对应宿主的入口，使用公共 Prompt、Session 和 HTTP 能力，并从共享 Chat 接入上下文取得当前凭据；connect-bot 关闭或资格失效时拒绝业务请求。公共 `HttpRequestOptions.signal` 传入工具生命周期的 `AbortSignal`，调用方区分 `cancelled`、后端正常 `timeout` 和请求失败。使用稳定的配置基准、有效 endpoint 与完整请求预算，不从 node cwd 推导。入口能找到或类型支持取消，不证明本次原生工具已接线；真实加载、指引注入、工具中断与 Chat 退出须分别观察。

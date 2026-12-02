@@ -4,7 +4,7 @@
 
 - 用户：从[日常使用](../meta-data/docs/usage.md)进入 [scheduler 定义与发起](../meta-data/docs/scheduler.md)，在 [workflow 观察与故障速查](../meta-data/docs/workflow-runtime.md#故障处理速查先看现场再向管理者表达意图)处理现场。
 - 接入维护者：[运行接口、记录与配置](../meta-data/docs/workflow-runtime.md#公开接口与持久字段参考)，以及同页各动作、report、collect 协议。
-- 角色扩展维护者：[角色动作矩阵](../meta-data/docs/workflow-runtime.md#角色责任与批准动作矩阵)、[公共调用方与取消边界](../meta-data/docs/workflow-runtime.md#角色调用方及公共能力的部署边界)。实际源码在独立 my-agent-toolkit，不能用本文或入口文件存在代替部署与注入证据。
+- 角色扩展维护者：[角色动作矩阵](../meta-data/docs/workflow-runtime.md#角色责任与批准动作矩阵)、[公共调用方与取消边界](../meta-data/docs/workflow-runtime.md#角色调用方及公共能力的部署边界)。实际源码在独立 pi-pidgin，不能用本文或入口文件存在代替部署与注入证据。
 - 验证者：[测试安全与入口](agents/testing.md)、[单节点真实闭环](workflow-runtime.md#单节点真实宿主闭环验收)、[真实双材料汇合与通知取证](workflow-fan-in-acceptance.md)、[故障指南实演与 H2](workflow-runtime.md#可重复演练与-h2-证据要求)。
 
 ## 需求与责任

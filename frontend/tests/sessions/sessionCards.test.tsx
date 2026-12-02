@@ -67,13 +67,13 @@ describe('会话列表（卡片流）', () => {
       ...WORKING,
       chatId: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
       sessionName: '   ',
-      cwd: 'E:\\Developer\\myhub\\my-agent-toolkit\\',
+      cwd: 'E:\\Developer\\myhub\\pi-pidgin\\',
     }
 
     await showSessions([unnamed, blank])
 
     const names = screen.getAllByTestId('session-name').map((node) => node.textContent)
-    expect(names).toEqual(['herdr-bot · 3f9c1a72', 'my-agent-toolkit · aaaaaaaa'])
+    expect(names).toEqual(['herdr-bot · 3f9c1a72', 'pi-pidgin · aaaaaaaa'])
   })
 
   it('model 缺省或为空时隐藏该字段', async () => {
