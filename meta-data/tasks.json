@@ -347,6 +347,18 @@
       "skill": "expert-translate",
       "prompt": "使用Scrapling的MCP浏览网页\n每次启动前，用browser_load_state加载E:\\Developer\\tools\\ScraplingStates\\login-state.json获取登录状态，然后使用以下scrapling参数获取页面上的文章\n```json\n   {\n     \"headless\": true,\n     \"real_chrome\": true,\n     \"proxy\": \"http://127.0.0.1:10808\",\n     \"additional_args\": {\n       \"args\": [\"--autoplay-policy=no-user-gesture-required\"]\n     }\n   }\n ```\n然后使用科技类翻译大师翻译以下文章，生成html结果：",
       "suite": "scrapling-pi"
+    },
+    {
+      "id": "task-18ed538a71591708-0",
+      "name": "翻译office文档",
+      "defaultZone": "default/bot-playground",
+      "chatName": "{zone.name} · {task.name} · {chat.no}",
+      "agent": "omp",
+      "taskType": "normal",
+      "model": "gpt-6-astra",
+      "thinking": "medium",
+      "skill": "grill-with-docs",
+      "prompt": "请对这个office文件执行翻译工作，先复制一份文件的副本，然后对文件的内容进行翻译，之后把翻译后的内容复制进副本中，这样就能保持文件的格式和原来一致，不需要处理图片"
     }
   ]
 }
