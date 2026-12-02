@@ -316,8 +316,8 @@ async fn manual_agent_and_suite_overrides_survive_switch_and_restart() {
     let history_path = root.path().join("history.json");
     let raw = "  \t保留\r\n\n  ";
     let mut primary = None;
-    for (session, input, suite) in [("native-raw-options", Some(raw), None),
-        ("native-empty-options", Some(""), Some("chosen-pi")), ("native-no-input", None, None)] {
+    for (index, (session, input, suite)) in [("native-raw-options", Some(raw), None),
+        ("native-empty-options", Some(""), Some("chosen-pi")), ("native-no-input", None, None)].into_iter().enumerate() {
         let file = native(root.path(), &herdr, "pi", session);
         let preview = post(&panel, preview_url, json!({"zone":"chat-zone","taskId":source,"agent":"pi","suite":suite})).await;
         let mut request = json!({"zone":"chat-zone","taskId":source,"agent":"pi","suite":suite,
@@ -344,11 +344,13 @@ async fn manual_agent_and_suite_overrides_survive_switch_and_restart() {
             "workspaceTarget":"default","chatNameRule":"{agent} {chat.no}"});
         if let Some(input) = input { expected["input"] = json!(input); }
         assert_eq!(row["launchOptions"], expected);
+        let listed = history(&panel, index + 1).await;
+        let listed_chat = listed["sessions"].as_array().unwrap().iter().find(|row| row["chatId"] == chat.chat_id).unwrap();
+        assert_eq!(listed_chat["launchOptions"], expected);
         if session == "native-raw-options" { primary = Some((chat, file, expected)); }
     }
     assert_eq!(fs::read(&task_path).unwrap(), untouched);
     assert_eq!(read(&panel, &format!("/api/tasks/{source}")).await["task"], saved["tasks"][0]);
-    assert!(history(&panel, 3).await["sessions"].as_array().unwrap().iter().all(|row| row.get("launchOptions").is_none()));
     let (chat, file, expected) = primary.unwrap();
     let switched = chat.event(panel.addr, "session", Some(json!({"sessionId":"native-options-next","agentType":"pi","cwd":root.path()}))).await;
     assert_eq!(switched.status, 200, "{}", switched.body);
