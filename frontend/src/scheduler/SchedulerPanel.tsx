@@ -75,6 +75,7 @@ export function SchedulerPanel({ active, view, onViewChange, navigationGuard, on
   const [mapGroup, setMapGroup] = useState('all')
   const [botFilter, setBotFilter] = useState('')
   const [botGroup, setBotGroup] = useState('all')
+  const [visibleOnly, setVisibleOnly] = useState(false)
   const botListPosition = useRef({ top: 0, button: null as HTMLButtonElement | null })
   const deleteMapDialog = useRef<HTMLDialogElement>(null)
   const cancelMapDeletion = useRef<HTMLButtonElement>(null)
@@ -121,7 +122,7 @@ export function SchedulerPanel({ active, view, onViewChange, navigationGuard, on
       && `${listing.titles?.[name] ?? ''} ${name} ${listing.groups?.[name] ?? '未分组'}`.toLocaleLowerCase().includes(filter.toLocaleLowerCase())) : []
   const botGroups = bots.kind === 'ready' ? [...new Set(bots.bots.flatMap(item => item.group == null ? [] : [item.group]))].sort() : []
   const visibleBots = bots.kind === 'ready'
-    ? bots.bots.filter((item) => (botGroup === 'all' || (botGroup === 'ungrouped' ? item.group == null : item.group === botGroup.slice(6)))
+    ? bots.bots.filter((item) => (!visibleOnly || item.visible) && (botGroup === 'all' || (botGroup === 'ungrouped' ? item.group == null : item.group === botGroup.slice(6)))
       && `${item.name} ${item.id} ${item.group ?? '未分组'}`.toLocaleLowerCase().includes(botFilter.toLocaleLowerCase())) : []
   const botDetailOpen = botId !== null || draft !== null
   useEffect(() => {
@@ -250,7 +251,7 @@ export function SchedulerPanel({ active, view, onViewChange, navigationGuard, on
             </select></label>
           </div>
           {bots.kind === 'ready' && <>
-            <div className="scheduler-bot-list-meta"><p className="scheduler-filter-count" role="status">显示 {visibleBots.length} / {bots.bots.length} 个 Bot</p>{(botFilter || botGroup !== 'all') && <button type="button" onClick={() => { setBotFilter(''); setBotGroup('all') }}>清除筛选</button>}</div>
+            <div className="scheduler-bot-list-meta"><p className="scheduler-filter-count" role="status">显示 {visibleBots.length} / {bots.bots.length} 个 Bot</p><button type="button" className="scheduler-bot-visibility" aria-label="仅显示 visible Bot" aria-pressed={visibleOnly} onClick={() => setVisibleOnly(value => !value)}><span className="scheduler-bot-visibility-square" aria-hidden="true" />visible</button>{(botFilter || botGroup !== 'all') && <button type="button" onClick={() => { setBotFilter(''); setBotGroup('all'); setVisibleOnly(false) }}>清除筛选</button>}</div>
             {bots.bots.length === 0 && !bots.problems?.length && <p data-testid="scheduler-bot-empty">共享 Bot 目录没有 Bot JSON 文件。</p>}
             {bots.bots.length > 0 && visibleBots.length === 0 && <p>没有匹配的 Bot。清除筛选可查看全部。</p>}
             <EntityGroups items={visibleBots} groupOf={item => item.group} listClass="scheduler-map-list">{(item) => <li key={item.id}>

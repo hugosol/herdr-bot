@@ -110,6 +110,7 @@
 .scheduler-bot-page .scheduler-filter { font-size: 14px; }
 .scheduler-bot-page .scheduler-filter :is(input, select) { width: 100%; min-width: 0; min-height: 44px; padding: 10px; background: var(--bot-ground); color: var(--bot-ink); border: 1px solid var(--bot-control); border-radius: 0; font: inherit; }
 .scheduler-bot-page input::placeholder { color: var(--scheduler-muted); opacity: 1; }
+.scheduler-bot-list-meta .scheduler-bot-visibility { margin: 0 0 0 auto; flex-shrink: 0; }
 .scheduler-bot-list-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 48px; }
 .scheduler-bot-page .scheduler-filter-count { font-size: 12px; font-variant-numeric: tabular-nums; margin: 12px 0; }
 .scheduler-bot-page .entity-group { margin: 0 0 20px; }
