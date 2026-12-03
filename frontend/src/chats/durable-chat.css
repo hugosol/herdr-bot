@@ -1,6 +1,6 @@
 /* NieR's bone frame holds a raised reading sheet. Desktop grid:
    228px conversation list + 8px inset + remaining sheet = available width. */
-.app-layout:has(.panel--durable) { height: 100dvh; min-height: 0; display: flex; flex-direction: column; }
+.app-layout:has(.panel--durable) { position: fixed; inset-inline: 0; top: var(--conversation-top, 0px); height: var(--conversation-height, 100dvh); min-height: 0; display: flex; flex-direction: column; container: durable-viewport / size; }
 .app-layout:has(.panel--durable) .layout-header { flex: none; }
 .app-layout:has(.panel--durable) .layout-shell { flex: 1; min-height: 0; overflow: hidden; }
 .panel.panel--durable { width: 100%; max-width: 1440px; height: 100%; min-height: 0; padding: 16px 24px 24px; overflow: hidden; }
@@ -121,10 +121,13 @@
   .durable-composer-footer { gap: 8px; }
   .durable-conversation-alerts p { margin-inline: 16px; }
 }
-@media (max-height: 600px) {
-  .panel.panel--durable { padding-block: 4px; }
+@container durable-viewport (max-height: 600px) {
+  .panel.panel--durable { padding-block: 4px; overflow-y: auto; }
+  .panel--durable #panel-durable { height: auto; min-height: 100%; }
+  #durable-panel-conversation:not([hidden]) { height: auto; flex: 1; }
+  .durable-workspace { min-height: 360px; }
   .durable-conversation-header { padding-block: 4px; }
-  .durable-composer { max-height: 50%; padding-block: 4px; }
+  .durable-composer { max-height: none; padding-block: 4px; }
   #panel-durable .durable-composer textarea { height: 56px; min-height: 48px; }
   .durable-composer label, .durable-composer-footer > span { display: none; }
 }

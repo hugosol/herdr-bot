@@ -352,6 +352,58 @@ it('pi-durable:reconnect retries an unknown submission only by explicit action a
   expect(calls[3].requestId).not.toBe(calls[0].requestId)
 })
 
+it('pi-durable:viewport follows keyboard resize and pan, preserves zoom, and releases listeners outside the conversation', async () => {
+  const viewport = Object.assign(new EventTarget(), { height: 844, offsetTop: 0, scale: 1 })
+  vi.stubGlobal('visualViewport', viewport)
+  const user = openApp()
+  await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
+  const shell = screen.getByRole('main').closest('.app-layout') as HTMLElement
+  const height = () => shell.style.getPropertyValue('--conversation-height')
+  expect(height()).toBe('844px')
+  act(() => {
+    viewport.height = 390
+    viewport.dispatchEvent(new Event('resize'))
+    viewport.offsetTop = 80
+    viewport.dispatchEvent(new Event('scroll'))
+  })
+  expect(height()).toBe('390px')
+  expect(shell.style.getPropertyValue('--conversation-top')).toBe('80px')
+  act(() => {
+    viewport.scale = 2
+    viewport.height = 195
+    viewport.offsetTop = 120
+    viewport.dispatchEvent(new Event('resize'))
+    viewport.dispatchEvent(new Event('scroll'))
+  })
+  expect(height()).toBe('390px')
+  expect(shell.style.getPropertyValue('--conversation-top')).toBe('80px')
+  act(() => {
+    viewport.scale = 1
+    viewport.height = 844
+    viewport.offsetTop = 0
+    viewport.dispatchEvent(new Event('resize'))
+  })
+  expect(height()).toBe('844px')
+  await user.click(screen.getByRole('tab', { name: '历史' }))
+  expect(height()).toBe('')
+  act(() => viewport.dispatchEvent(new Event('resize')))
+  expect(height()).toBe('')
+  await user.click(screen.getByRole('tab', { name: '对话' }))
+  expect(height()).toBe('844px')
+  await user.click(screen.getByTestId('server-button'))
+  expect(height()).toBe('')
+})
+
+it('pi-durable:viewport remains usable without the visual viewport API', async () => {
+  vi.stubGlobal('visualViewport', undefined)
+  const user = openApp()
+  await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
+  await launch(user, 'Alpha')
+  await user.type(screen.getByRole('textbox', { name: '消息' }), 'Draft without viewport API')
+  expect(screen.getByRole('textbox', { name: '消息' })).toHaveValue('Draft without viewport API')
+  expect(screen.getByRole('button', { name: '发送' })).toBeEnabled()
+})
+
 afterEach(() => {
   vi.unstubAllGlobals()
   resetFakeEventSources()

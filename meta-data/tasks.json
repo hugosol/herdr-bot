@@ -371,6 +371,18 @@
       "thinking": "high",
       "skill": null,
       "prompt": ""
+    },
+    {
+      "id": "task-18edbca69cdf1910-0",
+      "name": "ModernWeb指南",
+      "chatName": "{zone.name} · {task.name} · {chat.no}",
+      "agent": "omp",
+      "taskType": "normal",
+      "model": "gpt-6-astra",
+      "thinking": "medium",
+      "skill": "modern-web-guidance",
+      "prompt": "请审查给定页面的代码，只报告问题，先不修改代码",
+      "suite": "modern-web-guidance-omp"
     }
   ]
 }

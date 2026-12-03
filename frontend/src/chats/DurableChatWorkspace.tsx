@@ -93,7 +93,7 @@ function TranscriptViewport({ transcript, snapshot, active }: {
         following.current = element.scrollHeight - element.scrollTop - element.clientHeight < 64
         setReadingEarlier(!following.current)
       }}>
-      <ol className="durable-transcript" aria-label="对话正文" ref={content}>
+      <ol className="durable-transcript" role="list" aria-label="对话正文" ref={content}>
         {transcript && <DurableTranscriptRows transcript={transcript} />}
         {snapshot?.streamingText && <li className="durable-message" data-role="assistant">
           <span className="durable-message-role">助手（生成中）</span>

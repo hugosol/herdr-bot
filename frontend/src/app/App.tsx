@@ -119,6 +119,29 @@ export default function App({
   const navViewport = useRef<HTMLDivElement>(null)
   const schedulerTab = tab === 'scheduler' || tab === 'bot'
   const visibleTabs: readonly TabKey[] = layout === 'expanded' ? TAB_ORDER : TAB_GROUPS[group]
+  const appLayout = useRef<HTMLDivElement>(null)
+  const conversationVisible = durableActive && durableView === 'conversation' && !serverOpen
+
+  useEffect(() => {
+    const viewport = window.visualViewport
+    const element = appLayout.current
+    if (!conversationVisible || !viewport || !element) return
+    const update = () => {
+      // Zoom must magnify the existing layout, not reflow it to the zoomed viewport.
+      if (viewport.scale !== 1) return
+      element.style.setProperty('--conversation-height', viewport.height + 'px')
+      element.style.setProperty('--conversation-top', viewport.offsetTop + 'px')
+    }
+    update()
+    viewport.addEventListener('resize', update)
+    viewport.addEventListener('scroll', update)
+    return () => {
+      viewport.removeEventListener('resize', update)
+      viewport.removeEventListener('scroll', update)
+      element.style.removeProperty('--conversation-height')
+      element.style.removeProperty('--conversation-top')
+    }
+  }, [conversationVisible])
 
   useEffect(() => {
     const url = new URL(window.location.href)
@@ -314,7 +337,7 @@ export default function App({
   const feedback = feedbackFor(state)
 
   return (
-    <div className={navigationFade ? 'app-layout navigation-fade' : 'app-layout'} data-layout={layout} data-group={group}>
+    <div ref={appLayout} className={navigationFade ? 'app-layout navigation-fade' : 'app-layout'} data-layout={layout} data-group={group}>
       <header className="layout-header">
         <div className="layout-header-start">
           <button type="button" data-action="layout" aria-label={layout === 'compact' ? '展开导航' : '收起导航'} aria-expanded={layout === 'expanded'} onClick={() => { setNavigationFade(true); setLayout(layout === 'compact' ? 'expanded' : 'compact') }}>

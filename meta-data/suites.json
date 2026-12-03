@@ -2,6 +2,25 @@
   "suites": [
     {
       "harness": "omp",
+      "id": "modern-web-guidance-omp",
+      "name": "Modern Web Guidance · OMP",
+      "skills": [
+        {
+          "kind": "skill",
+          "path": "${features.suite.repositories.modern_web_guidance}/dist/skills-cli/skills/modern-web-guidance"
+        }
+      ],
+      "extensions": [],
+      "mcp": [
+        "codebase-memory-mcp"
+      ],
+      "lsp": [
+        "typescript-language-server"
+      ],
+      "dap": []
+    },
+    {
+      "harness": "omp",
       "id": "artideck-omp",
       "name": "Artideck · OMP",
       "skills": [
