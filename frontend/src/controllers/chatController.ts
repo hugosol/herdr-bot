@@ -162,13 +162,8 @@ async function request<T>(
   if (response.ok && valid(body)) {
     return { kind: 'ok', value: body }
   }
-  if (!response.ok) {
-    const error = isErrorBody(body) ? body : (
-      typeof body === 'object' && body !== null && 'status' in body && body.status === 'failed' && 'failure' in body
-        ? body.failure
-        : null
-    )
-    if (isErrorBody(error)) return { kind: 'rejected', code: error.code, message: error.message }
+  if (!response.ok && isErrorBody(body)) {
+    return { kind: 'rejected', code: body.code, message: body.message }
   }
   return { kind: 'unreachable' }
 }
@@ -199,6 +194,42 @@ export function createChat(input: {
   retro?: NativeRecordSelector
 } & Partial<TaskSelection>): Promise<ChatResult<ChatCreation>> {
   return request('/api/chats', jsonInit('POST', input), isCreation)
+}
+
+export type DurableChat = {
+  chatId: string
+  runId: string
+  name: string
+  status: 'ready'
+  conversationId: number
+  initialInputFailure?: { code: string; message: string }
+}
+
+export async function launchDurableChat(input: {
+  zoneId: string
+  taskId: string
+  chatNo: string
+  expectedName: string
+  chatNameRule: string
+  model: string
+  thinking: string
+  prompt?: string
+  input: string
+}): Promise<ChatResult<DurableChat>> {
+  try {
+    const response = await fetch('/api/chats/pi-durable', jsonInit('POST', input))
+    const body = await response.json()
+    if (body?.status === 'ready' && typeof body.chatId === 'string' && typeof body.runId === 'string' &&
+        typeof body.name === 'string' && Number.isSafeInteger(body.conversationId) && body.conversationId > 0 &&
+        (response.status === 201 || (response.status === 502 && isErrorBody(body.initialInputFailure)))) {
+      return { kind: 'ok', value: body }
+    }
+    if (!response.ok) {
+      const error = body?.status === 'failed' ? body.failure : body
+      if (isErrorBody(error)) return { kind: 'rejected', code: error.code, message: error.message }
+    }
+  } catch { /* An absent or malformed response cannot confirm initialization. */ }
+  return { kind: 'unreachable' }
 }
 
 /** 读取同一次创建当前阶段；成功只在后端确认就绪与提交之后出现。 */

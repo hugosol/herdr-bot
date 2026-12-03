@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::{oneshot, watch};
 use windows_sys::Win32::{Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT}, System::Threading::{GetExitCodeProcess, GetProcessId, WaitForSingleObject}};
 
-use crate::{AppState, Config, config::PiDurableConfig, controllers::{rejected, responses::HttpError}, files::{FileStore, PublishMode}, windows_owned_runtime::WindowsOwnedRuntime};
+use crate::{AppState, Config, chats, tasks::{Agent, TaskType, TriggerConfig}, config::PiDurableConfig, controllers::{rejected, responses::HttpError}, files::{FileStore, PublishMode}, windows_owned_runtime::WindowsOwnedRuntime};
 
 // Readiness includes cold Node module loading, model setup, and opening SQLite.
 const READY_TIMEOUT: Duration = Duration::from_secs(30);
@@ -50,6 +50,10 @@ impl Runtime {
     fn get(&self, id: &str) -> Option<Arc<Chat>> {
         self.chats.lock().unwrap().get(id).cloned()
     }
+
+    pub(crate) fn contains_chat(&self, id: &str) -> bool {
+        self.chats.lock().unwrap().contains_key(id)
+    }
 }
 
 struct Chat {
@@ -74,9 +78,114 @@ struct Launch {
     thinking: Thinking,
 }
 
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum LaunchRequest { Task(TaskRequest), Direct(Launch) }
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct TaskRequest {
+    task_id: String,
+    zone_id: Option<String>,
+    chat_no: Option<String>,
+    expected_name: Option<String>,
+    chat_name_rule: Option<String>,
+    model: Option<String>,
+    thinking: Option<String>,
+    prompt: Option<String>,
+    input: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TaskLaunchOptions {
+    agent: Agent,
+    #[serde(flatten)]
+    trigger: TriggerConfig,
+    chat_name_rule: String,
+    input: Option<String>,
+}
+
+struct PreparedLaunch {
+    launch: Launch,
+    cwd: String,
+    source_task_id: Option<String>,
+    launch_options: Option<TaskLaunchOptions>,
+    initial_input: String,
+}
+
+impl LaunchRequest {
+    async fn prepare(self, state: &AppState) -> Result<PreparedLaunch, chats::Error> {
+        use chats::Error;
+        let (mut launch, cwd, source_task_id, launch_options, initial_input) = match self {
+            Self::Direct(launch) => {
+                let cwd = chats::chat_zone(state, &launch.zone_id).await?;
+                (launch, cwd, None, None, String::new())
+            }
+            Self::Task(input) => {
+                let mut task = state.tasks.get(&input.task_id).await.map_err(|error| Error::Task(error, ""))?;
+                if task.agent != Agent::PiDurable || task.task_type != TaskType::Normal {
+                    return Err(Error::Invalid("durable-task-required", "此入口仅支持 pi-durable 普通 Task。".into()));
+                }
+                if task.env.suite.is_some() || task.trigger.skill.is_some() {
+                    return Err(Error::Invalid("durable-options-unsupported", "pi-durable 不支持 Suite、扩展或初始 Skill；请修正来源 Task。".into()));
+                }
+                let zone_id = input.zone_id.as_deref().or(task.default_zone.as_deref()).unwrap_or_default();
+                let cwd = chats::chat_zone(state, zone_id).await?;
+                let zone_id = zone_id.trim().to_owned();
+                if let Some(prompt) = input.prompt { task.trigger.prompt = prompt; }
+                if let Some(model) = input.model { task.trigger.model = model; }
+                if let Some(thinking) = input.thinking { task.trigger.thinking = thinking; }
+                if let Some(rule) = input.chat_name_rule { task.chat_name = rule; }
+                if task.chat_name.trim().is_empty() || task.chat_name.contains(['\r', '\n']) {
+                    return Err(Error::Invalid("invalid-chat-name-rule", "命名规则必须为非空单行文本。".into()));
+                }
+                let chat_no = input.chat_no.unwrap_or_else(chats::new_chat_no);
+                if !chats::is_valid_chat_no(&chat_no) {
+                    return Err(Error::Invalid("chat-no-invalid", "短编号必须为 6 个小写十六进制字符。".into()));
+                }
+                let name = chats::render_chat_name(&task.chat_name, &cwd, &task, &chat_no);
+                if input.expected_name.is_some_and(|expected| expected != name) {
+                    return Err(Error::Conflict("name-preview-stale", "本次名称已不同；请重新预览后再发起。".into()));
+                }
+                let resolved = state.tasks.catalog().and_then(|catalog| catalog.resolve_trigger(&task))
+                    .map_err(|error| Error::Task(error, ""))?;
+                let model = resolved.provider_model.ok_or_else(|| Error::Invalid("invalid-model", "pi-durable 必须选择明确的模型。".into()))?;
+                let thinking = Thinking::parse(resolved.thinking.as_deref().unwrap_or("off"))
+                    .ok_or_else(|| Error::Invalid("unsupported-durable-thinking", "pi-durable 不支持该思考级别。".into()))?;
+                let initial = state.prompts.task(&task.trigger.prompt, None, input.input.as_deref().unwrap_or_default(), &[])
+                    .map_err(|error| Error::Invalid("prompt-dictionary-invalid", error.to_string()))?;
+                if initial.len() > MAX_INPUT {
+                    return Err(Error::Invalid("invalid-durable-input", "初始指示和输入合计不得超过 64 KiB。".into()));
+                }
+                let options = TaskLaunchOptions { agent: task.agent, trigger: task.trigger, chat_name_rule: task.chat_name, input: input.input };
+                (Launch { zone_id, name, model, thinking }, cwd, Some(task.id), Some(options), initial)
+            }
+        };
+        if launch.name.trim().is_empty() || launch.name.contains(['\r', '\n']) {
+            return Err(Error::Invalid("invalid-chat-name", "Chat 名称必须为非空单行文本。".into()));
+        }
+        if !launch.model.split_once('/').is_some_and(|(provider, model)| !provider.is_empty() && !model.is_empty()) {
+            return Err(Error::Invalid("invalid-model", "请选择 provider/model 格式的模型。".into()));
+        }
+        launch.zone_id = launch.zone_id.trim().to_owned();
+        Ok(PreparedLaunch { launch, cwd, source_task_id, launch_options, initial_input })
+    }
+}
+
 #[derive(Clone, Copy, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum Thinking { #[default] Off, Minimal, Low, Medium, High, Xhigh }
+
+impl Thinking {
+    fn parse(value: &str) -> Option<Self> {
+        match value {
+            "off" => Some(Self::Off), "minimal" => Some(Self::Minimal), "low" => Some(Self::Low),
+            "medium" => Some(Self::Medium), "high" => Some(Self::High), "xhigh" => Some(Self::Xhigh),
+            _ => None,
+        }
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -96,6 +205,12 @@ struct View {
     pid: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     failure: Option<Failure>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source_task_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    launch_options: Option<TaskLaunchOptions>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    initial_input_failure: Option<InputResult>,
     messages: VecDeque<Message>,
     #[serde(skip_serializing_if = "Option::is_none")]
     input_failure: Option<InputFailure>,
@@ -212,6 +327,10 @@ struct Metadata<'a> {
     cwd: &'a str,
     #[serde(flatten)]
     launch: &'a Launch,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source_task_id: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    launch_options: Option<&'a TaskLaunchOptions>,
 }
 
 pub(crate) fn routes() -> Router<AppState> {
@@ -222,19 +341,13 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/api/chats/pi-durable/{id}/events", get(events))
 }
 
-async fn launch(State(state): State<AppState>, Json(input): Json<Launch>) -> Response {
-    if input.name.trim().is_empty() || input.name.contains(['\r', '\n']) {
-        return rejected(StatusCode::BAD_REQUEST, "invalid-chat-name", "Chat 名称必须为非空单行文本。");
-    }
-    if !input.model.split_once('/').is_some_and(|(provider, model)| !provider.is_empty() && !model.is_empty()) {
-        return rejected(StatusCode::BAD_REQUEST, "invalid-model", "请选择 provider/model 格式的模型。");
-    }
+async fn launch(State(state): State<AppState>, Json(request): Json<LaunchRequest>) -> Response {
+    let PreparedLaunch { launch: input, cwd, source_task_id, launch_options, initial_input } = match request.prepare(&state).await {
+        Ok(launch) => launch,
+        Err(error) => return HttpError(error).into_response(),
+    };
     let Some(config) = state.pi_durable.config.clone() else {
         return rejected(StatusCode::SERVICE_UNAVAILABLE, "durable-not-configured", "未配置 pi-durable 运行环境。");
-    };
-    let cwd = match crate::chats::chat_zone(&state, &input.zone_id).await {
-        Ok(cwd) => cwd,
-        Err(error) => return HttpError(error).into_response(),
     };
     let (Ok(id), Ok(run_id)) = (crate::herdr::secure_id(), crate::herdr::secure_id()) else {
         return rejected(StatusCode::INTERNAL_SERVER_ERROR, "durable-identity-failed", "无法分配 Chat 运行身份。");
@@ -243,6 +356,7 @@ async fn launch(State(state): State<AppState>, Json(input): Json<Launch>) -> Res
         chat_id: id.clone(), run_id: run_id.clone(), conversation_id: None,
         name: input.name.clone(), zone_id: input.zone_id.clone(), status: Status::Starting,
         pid: None, failure: None, messages: VecDeque::new(), input_failure: None,
+        source_task_id, launch_options, initial_input_failure: None,
     };
     let (status, mut observer) = watch::channel(initial);
     let chat = Arc::new(Chat {
@@ -260,11 +374,18 @@ async fn launch(State(state): State<AppState>, Json(input): Json<Launch>) -> Res
         }
         if tokio::time::timeout(READY_TIMEOUT, ready.wait_for(|view| view.status != Status::Starting)).await.is_err() {
             let _ = tokio::task::spawn_blocking(move || chat.timeout()).await;
+            return;
+        }
+        if !initial_input.trim().is_empty() && chat.status.borrow().status == Status::Ready {
+            let (_, result) = chat.dispatch_input("initial", &initial_input).await;
+            if matches!(result, InputResult::Failed { .. }) {
+                chat.status.send_modify(|view| view.initial_input_failure = Some(result));
+            }
         }
     });
     let _ = startup.await;
     let view = observer.borrow_and_update();
-    let status = if view.status == Status::Ready { StatusCode::CREATED } else { StatusCode::BAD_GATEWAY };
+    let status = if view.status == Status::Ready && view.initial_input_failure.is_none() { StatusCode::CREATED } else { StatusCode::BAD_GATEWAY };
     (status, Json(&*view)).into_response()
 }
 
@@ -329,19 +450,27 @@ async fn submit_input(State(state): State<AppState>, ChatPath(id): ChatPath<Stri
     {
         return rejected(StatusCode::BAD_REQUEST, "invalid-durable-input", "输入与请求标识必须非空，分别不得超过 64 KiB 和 128 字节。");
     }
-    let command_id = chat.next_command.fetch_add(1, Ordering::Relaxed);
-    let (tx, rx) = oneshot::channel();
-    chat.pending.lock().unwrap().insert(command_id, tx);
-    let _pending = Pending { id: command_id, entries: &chat.pending };
-    let stdin = Arc::clone(&chat.stdin);
-    let command = InputCommand { command_id, request_id: &input.request_id, text: &input.text };
-    let bytes = encode_command(&command).expect("serializable input command");
-    let write = tokio::task::spawn_blocking(move || write_pipe(&stdin, &bytes));
-    let result = tokio::time::timeout(INPUT_TIMEOUT, async {
-        write.await.ok()?.ok()?;
-        rx.await.ok()
-    }).await;
-    let (status, result) = match result {
+    let (status, result) = chat.dispatch_input(&input.request_id, &input.text).await;
+    (status, Json(InputReceipt {
+        chat_id: &chat.id, run_id: &chat.run_id, request_id: &input.request_id, result,
+    })).into_response()
+}
+
+impl Chat {
+    async fn dispatch_input(&self, request_id: &str, text: &str) -> (StatusCode, InputResult) {
+        let command_id = self.next_command.fetch_add(1, Ordering::Relaxed);
+        let (tx, rx) = oneshot::channel();
+        self.pending.lock().unwrap().insert(command_id, tx);
+        let _pending = Pending { id: command_id, entries: &self.pending };
+        let stdin = Arc::clone(&self.stdin);
+        let command = InputCommand { command_id, request_id, text };
+        let bytes = encode_command(&command).expect("serializable input command");
+        let write = tokio::task::spawn_blocking(move || write_pipe(&stdin, &bytes));
+        let result = tokio::time::timeout(INPUT_TIMEOUT, async {
+            write.await.ok()?.ok()?;
+            rx.await.ok()
+        }).await;
+        match result {
         Ok(Some(Some(submission_id))) => (StatusCode::ACCEPTED, InputResult::Admitted { submission_id }),
         Ok(Some(None)) => (StatusCode::BAD_GATEWAY, InputResult::Failed {
             code: "durable-input-rejected", message: "原生对话拒绝提交输入。",
@@ -349,10 +478,8 @@ async fn submit_input(State(state): State<AppState>, ChatPath(id): ChatPath<Stri
         _ => (StatusCode::BAD_GATEWAY, InputResult::Failed {
             code: "durable-input-unconfirmed", message: "未确认输入是否提交；不自动重发。",
         }),
-    };
-    (status, Json(InputReceipt {
-        chat_id: &chat.id, run_id: &chat.run_id, request_id: &input.request_id, result,
-    })).into_response()
+        }
+    }
 }
 
 fn not_found() -> Response {
@@ -428,9 +555,15 @@ impl Chat {
                 {
                     return Err(FailureCode::InvalidProtocol.failure());
                 }
-                let metadata = Metadata { chat_id: &self.id, conversation_id, cwd: &self.cwd, launch: &self.launch };
                 let path = storage.join("chat.json");
-                let bytes = serde_json::to_vec(&metadata).expect("serializable Chat metadata");
+                let bytes = {
+                    let view = self.status.borrow();
+                    let metadata = Metadata {
+                        chat_id: &self.id, conversation_id, cwd: &self.cwd, launch: &self.launch,
+                        source_task_id: view.source_task_id.as_deref(), launch_options: view.launch_options.as_ref(),
+                    };
+                    serde_json::to_vec(&metadata).expect("serializable Chat metadata")
+                };
                 FileStore.with(std::slice::from_ref(&path), |files| {
                     files.publish_checked(&path, &bytes, PublishMode::Create, |_| Ok(()), |error| error)
                 }).and_then(|result| result).map_err(|error| FailureCode::StorageInitialization.io(error))?;

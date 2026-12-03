@@ -8,7 +8,7 @@
 import { isSuite, type Suite } from './suiteController'
 
 export type TaskType = 'normal' | 'manager' | 'chief'
-export type TaskAgent = 'omp' | 'pi'
+export type TaskAgent = 'omp' | 'pi' | 'pi-durable'
 export type TaskModel = string
 export type TaskThinking = string
 export type TaskSkill = string

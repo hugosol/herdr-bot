@@ -317,6 +317,8 @@ async fn prepare_creation(
     }
     let zone = chat_zone(state, &input.zone).await?;
     let mut task = state.tasks.get(&input.task_id).await.map_err(task_preparation_error)?;
+    task.agent.require_herdr().map_err(task_preparation_error)?;
+    if let Some(agent) = input.agent { agent.require_herdr().map_err(task_preparation_error)?; }
     let file_inputs = match source {
         CreationSource::Manual => Vec::new(),
         CreationSource::Bot(files) => match task.task_type {

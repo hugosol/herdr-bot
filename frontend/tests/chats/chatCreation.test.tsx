@@ -1,3 +1,4 @@
+/// <reference lib="es2024.promise" />
 import { act, render, screen, within } from '@testing-library/react'
 import userEvent, { type UserEvent } from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -87,7 +88,7 @@ async function openDialog(user: UserEvent, rowIndex = 1) {
 }
 
 /** 打开弹窗后创建立即进入指定的失败结果；用于检查页面侧的失败表述。 */
-function mockCreationFailure(failed: Record<string, unknown>, rejected?: Response) {
+function mockCreationFailure(failed: Record<string, unknown>) {
   return mockFetch((url, method) => {
     if (url === '/api/zones' && method === 'GET') {
       return jsonResponse(200, { zones: [{ id: 'test/alpha', path: 'C:\\work\\alpha' }] })
@@ -105,7 +106,7 @@ function mockCreationFailure(failed: Record<string, unknown>, rejected?: Respons
       return jsonResponse(200, PREVIEW)
     }
     if (url === '/api/chats' && method === 'POST') {
-      return rejected ?? jsonResponse(202, creation('starting'))
+      return jsonResponse(202, creation('starting'))
     }
     if (url === '/api/chats/bc-1' && method === 'GET') {
       return jsonResponse(200, failed)
@@ -123,17 +124,82 @@ async function submitCreation(user: UserEvent) {
   return dialog
 }
 
+it('pi-durable:launch selects each new initialized Chat and keeps failed attempts out of the tabs', async () => {
+  // S1 / P3, P5, P10: even identically named launches have distinct IDs; pending or failed initialization is not a tab.
+  const user = userEvent.setup()
+  window.history.replaceState(null, '', '/?layout=expanded')
+  const preset = { ...TASK, id: 'pi-durable-test', name: 'pi-durable-test', agent: 'pi-durable',
+    chatName: '{zone.name} · {task.name}', defaultZone: 'test/alpha', model: 'pi-model', thinking: 'high', prompt: '固定指示' }
+  let pending = Promise.withResolvers<Response>()
+  const answer = (response: Response) => { pending.resolve(response); pending = Promise.withResolvers<Response>() }
+  const { calls } = mockFetch((url, method) => {
+    if (url === '/api/tasks') return jsonResponse(200, { tasks: [preset], options: {
+      agents: ['pi', 'pi-durable'], models: ['pi-model'], thinking: { 'pi-durable': { 'pi-model': ['high'] } }, skills: ['teach'],
+    } })
+    if (url === '/api/zones') return jsonResponse(200, { zones: [{ id: 'test/alpha', path: 'C:\\work\\alpha' }] })
+    if (url === '/api/chats/preview') return jsonResponse(200, {
+      ...PREVIEW, agent: 'pi-durable', zoneName: 'alpha', taskId: 'pi-durable-test', taskName: 'pi-durable-test',
+      chatNameRule: '{zone.name} · {task.name}', name: 'alpha · pi-durable-test',
+    })
+    if (url === '/api/chats/pi-durable' && method === 'POST') return pending.promise
+    if (url.startsWith('/api/chats/history')) return jsonResponse(200, { chats: [], hasMore: false })
+    return jsonResponse(404, {})
+  })
+  render(<App />)
+  await user.click(screen.getByRole('tab', { name: 'task' }))
+  await user.click(await screen.findByTestId('task-create-chat'))
+  const submit = async () => {
+    expect(await screen.findByText('alpha · pi-durable-test', { selector: 'output' })).toBeVisible()
+    await user.click(screen.getByTestId('chat-create-submit'))
+  }
+  await submit()
+  expect(screen.getByRole('tab', { name: 'task' })).toHaveAttribute('aria-selected', 'true')
+  expect(screen.queryByRole('tab', { name: 'alpha · pi-durable-test' })).not.toBeInTheDocument()
+  expect(calls.find(call => call.url === '/api/chats/pi-durable' && call.method === 'POST')).toMatchObject({
+    body: expect.stringContaining('"zoneId":"test/alpha"'),
+  })
+  await act(() => answer(jsonResponse(201, { chatId: 'first', runId: 'run-first', name: 'alpha · pi-durable-test', status: 'ready', conversationId: 1 })))
+  expect(screen.getByRole('tab', { name: 'pi-durable' })).toHaveAttribute('aria-selected', 'true')
+  expect(screen.getByRole('tab', { name: 'alpha · pi-durable-test' })).toHaveAttribute('aria-selected', 'true')
+  await user.click(screen.getByRole('button', { name: '发起 Chat' }))
+  await submit()
+  await act(() => answer(jsonResponse(201, { chatId: 'second', runId: 'run-second', name: 'alpha · pi-durable-test', status: 'ready', conversationId: 1 })))
+  const tabs = within(screen.getByRole('tablist', { name: 'pi-durable Chats' })).getAllByRole('tab')
+  expect(tabs).toHaveLength(2)
+  expect(tabs[0]).toHaveAttribute('aria-selected', 'false')
+  expect(tabs[1]).toHaveAttribute('aria-selected', 'true')
+  await user.click(screen.getByRole('button', { name: '发起 Chat' }))
+  await submit()
+  await act(() => answer(jsonResponse(502, { status: 'failed', failure: { code: 'initialization-timeout', message: '未在时限内确认 pi-durable 对话就绪。' } })))
+  expect(await screen.findByRole('alert')).toHaveTextContent('未在时限内确认 pi-durable 对话就绪。')
+  expect(within(screen.getByRole('tablist', { name: 'pi-durable Chats' })).getAllByRole('tab')).toHaveLength(2)
+})
+
 it('pi-durable:auth_errors displays a failed startup in the launch alert, not as an unknown result', async () => {
   // S1: a definitive HTTP failure must not read like a lost response; exercise
   // the existing launch form and its real HTTP consumer at their network seam.
   const user = userEvent.setup()
-  mockCreationFailure({}, jsonResponse(502, {
-    chatId: 'owned-chat', runId: 'owned-run', status: 'failed',
-    failure: { code: 'auth-missing', message: '指定的 Pi 认证文件没有所选 provider 的凭据。' },
-  }))
+  window.history.replaceState(null, '', '/?layout=expanded')
+  const preset = { ...TASK, agent: 'pi-durable', defaultZone: 'test/alpha', chatName: 'Auth feedback', model: 'pi-model', thinking: 'medium' }
+  mockFetch((url, method) => {
+    if (url === '/api/tasks') return jsonResponse(200, { tasks: [preset], options: {
+      agents: ['pi-durable'], models: ['pi-model'], thinking: { 'pi-durable': { 'pi-model': ['medium'] } }, skills: [],
+    } })
+    if (url === '/api/zones') return jsonResponse(200, { zones: [{ id: 'test/alpha', path: PREVIEW.zone }] })
+    if (url === '/api/chats/preview') return jsonResponse(200, { ...PREVIEW, agent: 'pi-durable' })
+    if (url === '/api/chats/pi-durable' && method === 'POST') return jsonResponse(502, {
+      chatId: 'owned-chat', runId: 'owned-run', status: 'failed',
+      failure: { code: 'auth-missing', message: '指定的 Pi 认证文件没有所选 provider 的凭据。' },
+    })
+    return jsonResponse(404, {})
+  })
 
   render(<App />)
-  const dialog = within(await submitCreation(user))
+  await user.click(screen.getByRole('tab', { name: 'task' }))
+  await user.click(await screen.findByTestId('task-create-chat'))
+  const dialog = within(screen.getByTestId('chat-creation-dialog'))
+  expect(await dialog.findByText(PREVIEW.name, { selector: 'output' })).toBeVisible()
+  await user.click(dialog.getByTestId('chat-create-submit'))
   expect(await dialog.findByTestId('chat-request-error')).toHaveTextContent('指定的 Pi 认证文件没有所选 provider 的凭据。')
   expect(dialog.queryByTestId('chat-create-success')).not.toBeInTheDocument()
 })

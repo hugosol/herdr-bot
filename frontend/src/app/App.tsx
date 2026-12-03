@@ -9,6 +9,8 @@ import { SuitesPanel } from '../suites/SuitesPanel'
 import { ZonesPanel } from '../zones/ZonesPanel'
 import { ChatPanel, selectedHistoryChatId } from '../chats/ChatPanel'
 import { ChiefEntry } from '../chats/ChiefEntry'
+import { ChatCreationDialog } from '../chats/ChatCreationDialog'
+import type { DurableChat } from '../controllers/chatController'
 import { SchedulerPanel } from '../scheduler/SchedulerPanel'
 import { TriggerPanel } from '../triggers/TriggerPanel'
 import { ConfigPanel } from '../config/ConfigPanel'
@@ -39,17 +41,18 @@ const OPERATION_LABELS: Record<OperationName, string> = {
 type FeedbackKind = 'idle' | 'completed' | 'failed' | 'busy' | 'unreachable'
 
 const TAB_GROUPS = {
-  work: ['sessions', 'files', 'workflow'],
+  work: ['durable', 'sessions', 'files', 'workflow'],
   config: ['tasks', 'suite', 'bot', 'scheduler', 'trigger', 'config'],
 } as const
 const TAB_ORDER = [...TAB_GROUPS.work, ...TAB_GROUPS.config]
 type TabKey = (typeof TAB_ORDER)[number]
 type NavigationGroup = keyof typeof TAB_GROUPS
 const TAB_LABELS: Record<TabKey, string> = {
-  sessions: 'chat', files: 'zone', workflow: 'workflow',
+  durable: 'pi-durable', sessions: 'chat', files: 'zone', workflow: 'workflow',
   tasks: 'task', suite: 'suite', bot: 'bot', scheduler: 'scheduler', trigger: 'trigger', config: 'config',
 }
 const TAB_ICONS: Record<TabKey, string> = {
+  durable: 'M4 4h16v12H9l-5 4V4Zm5 5 2 2-2 2m4 0h3',
   sessions: 'M4 4h16v12H9l-5 4V4Z',
   files: 'M3 6h7l2 2h9v12H3V6Z',
   workflow: 'm12 3 9 9-9 9-9-9 9-9Z',
@@ -92,6 +95,9 @@ export default function App({
   const [initialReader] = useState(selectedReaderLocation)
   const initialTab: TabKey = initialReader ? 'files' : initialRunId ? 'workflow' : 'sessions'
   const [tab, setTab] = useState<TabKey>(initialTab)
+  const [durableLaunchOpen, setDurableLaunchOpen] = useState(false)
+  const [durableChats, setDurableChats] = useState<DurableChat[]>([])
+  const [durableSelected, setDurableSelected] = useState<string | null>(null)
   const [layout, setLayout] = useState<'compact' | 'expanded'>(() => new URL(window.location.href).searchParams.get('layout') === 'expanded' ? 'expanded' : 'compact')
   const [group, setGroup] = useState<NavigationGroup>('work')
   const lastTabs = useRef<Record<NavigationGroup, TabKey>>({ work: initialTab, config: 'tasks' })
@@ -139,6 +145,12 @@ export default function App({
     setGroup(nextGroup)
     setTab(next)
     return true
+  }
+
+  function openDurableChat(chat: DurableChat) {
+    setDurableChats(current => current.some(item => item.chatId === chat.chatId) ? current : [...current, chat])
+    setDurableSelected(chat.chatId)
+    selectTab('durable', false)
   }
 
   useEffect(() => {
@@ -288,6 +300,27 @@ export default function App({
 
       {/* 分区内容常驻、只切换可见性：切走再切回不会丢掉已提交操作的结果反馈，
           关机的整屏接管也不会被切 tab 打断。 */}
+      <div id="panel-durable" role="tabpanel" aria-labelledby="tab-durable" className="tabpanel" hidden={serverOpen || tab !== 'durable'}>
+        <h1 className="nier-page-title"><NierTitleText>pi-durable</NierTitleText></h1>
+        <button type="button" className="zone-register" onClick={() => setDurableLaunchOpen(true)}>发起 Chat</button>
+        {durableChats.length === 0 ? <p>尚无打开的 pi-durable Chat。</p> : <>
+          <div className="durable-chat-tabs" role="tablist" aria-label="pi-durable Chats">
+            {durableChats.map(chat => <button key={chat.chatId} type="button" role="tab"
+              className="zone-dialog__cancel" id={`durable-tab-${chat.chatId}`}
+              aria-selected={durableSelected === chat.chatId} aria-controls={`durable-chat-${chat.chatId}`}
+              onClick={() => setDurableSelected(chat.chatId)}>{chat.name}</button>)}
+          </div>
+          {durableChats.map(chat => <section key={chat.chatId} role="tabpanel" id={`durable-chat-${chat.chatId}`}
+            aria-labelledby={`durable-tab-${chat.chatId}`} hidden={durableSelected !== chat.chatId}>
+            <h2>{chat.name}</h2>
+            <p>已确认初始化。</p>
+            {chat.initialInputFailure && <p role="alert">{chat.initialInputFailure.message}</p>}
+          </section>)}
+        </>}
+        {durableLaunchOpen && <ChatCreationDialog durableOnly useTaskDefaultZone
+          onDurableLaunched={openDurableChat} onClose={() => setDurableLaunchOpen(false)} />}
+      </div>
+
       <div
         id="panel-sessions"
         role="tabpanel"
@@ -308,7 +341,7 @@ export default function App({
         data-testid="panel-tasks"
         hidden={serverOpen || tab !== 'tasks'}
       >
-        <TasksPanel active={!serverOpen && tab === 'tasks'} editRequest={taskEditRequest} onEditRequestHandled={() => setTaskEditRequest(null)}
+        <TasksPanel onDurableLaunched={openDurableChat} active={!serverOpen && tab === 'tasks'} editRequest={taskEditRequest} onEditRequestHandled={() => setTaskEditRequest(null)}
           detailRequest={taskDetailRequest}
           onBot={(id) => { setTaskEditRequest(null); setSchedulerNavigationRequest({ kind: 'bot', id }); selectTab('bot', false) }} />
       </div>
@@ -325,7 +358,7 @@ export default function App({
         data-testid="panel-files"
         hidden={serverOpen || tab !== 'files'}
       >
-        <ZonesPanel active={!serverOpen && tab === 'files'} watchFeed={zoneWatchFeed} />
+        <ZonesPanel onDurableLaunched={openDurableChat} active={!serverOpen && tab === 'files'} watchFeed={zoneWatchFeed} />
       </div>
 
       <div

@@ -106,10 +106,12 @@ impl ExtensionScope {
 
     pub(crate) fn required_ids(self, agent: Agent) -> impl Iterator<Item = &'static str> {
         FIXED_CAPABILITIES.into_iter().filter_map(move |(capability, omp, pi)| {
-            (capability != FixedCapability::Chief && capability.enabled(self)).then_some(match agent {
-                Agent::Omp => omp,
-                Agent::Pi => pi,
-            })
+            if capability == FixedCapability::Chief || !capability.enabled(self) { return None; }
+            match agent {
+                Agent::Omp => Some(omp),
+                Agent::Pi => Some(pi),
+                Agent::PiDurable => None,
+            }
         })
     }
 }
@@ -287,6 +289,9 @@ impl Catalog {
             }
         }
         for extension in &self.extensions {
+            if extension.agent == Agent::PiDurable {
+                return Err(format!("pi-durable 不支持扩展 {}", extension.id));
+            }
             if let Some((agent, _)) = extension.capability() {
                 if extension.agent != agent || extension.kind != ExtensionKind::Fixed {
                     return Err(format!("角色扩展 {} 必须属于对应 agent 且为固定扩展", extension.id));
@@ -303,6 +308,7 @@ impl Catalog {
             // launch rejects it below; Resume can skip it without losing peers.
         }
         for agent in &self.agents {
+            if agent.id == Agent::PiDurable { continue; }
             if !self
                 .extensions
                 .iter()
@@ -364,6 +370,7 @@ impl Catalog {
             }
         }
         if let Some(skill) = skill {
+            if agent == Agent::PiDurable { return Err(TaskError::DurableOptionsUnsupported); }
             if !self.skills.iter().any(|v| v.id == skill) {
                 return Err(TaskError::UnknownSkill(skill.into()));
             }
@@ -428,19 +435,21 @@ impl Catalog {
     }
 
     pub(crate) fn resolve_for_scope(&self, task: &Task, scope: ExtensionScope) -> Result<ResolvedPreset, TaskError> {
+        task.agent.require_herdr()?;
+        let trigger = self.resolve_trigger(task)?;
+        Ok(ResolvedPreset { role: scope.role, env: self.resolve_env(task.agent, scope)?, trigger })
+    }
+
+    pub(crate) fn resolve_trigger(&self, task: &Task) -> Result<ResolvedTriggerConfig, TaskError> {
         self.validate_selection(task.agent, &task.trigger.model, &task.trigger.thinking, task.trigger.skill.as_deref())?;
-        Ok(ResolvedPreset {
-            role: scope.role,
-            env: self.resolve_env(task.agent, scope)?,
-            trigger: ResolvedTriggerConfig {
-                provider_model: self.models.iter()
-                    .find(|v| v.id == task.trigger.model)
-                    .and_then(|v| v.provider_model.clone()),
-                thinking: (task.trigger.thinking != "default").then(|| task.trigger.thinking.clone()),
-                native_skill: task.trigger.skill.as_ref()
-                    .and_then(|id| self.skills.iter().find(|v| &v.id == id))
-                    .map(|v| v.native_name.clone()),
-            },
+        Ok(ResolvedTriggerConfig {
+            provider_model: self.models.iter()
+                .find(|v| v.id == task.trigger.model)
+                .and_then(|v| v.provider_model.clone()),
+            thinking: (task.trigger.thinking != "default").then(|| task.trigger.thinking.clone()),
+            native_skill: task.trigger.skill.as_ref()
+                .and_then(|id| self.skills.iter().find(|v| &v.id == id))
+                .map(|v| v.native_name.clone()),
         })
     }
 

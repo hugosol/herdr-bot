@@ -52,6 +52,9 @@ impl Fixture {
             core.chat.pi-durable.node = './wrong-node.exe'
             core.chat.pi-durable.data_directory = 'wrong-storage'
             core.chat.pi-durable.auth_file = 'auth.json'
+            core.chat.agents.omp = 'owned-omp'
+            core.chat.agents.pi = 'owned-pi'
+            core.chat.toolkit = 'owned-toolkit'
             mdns.enabled = false
             zones.registry_file = 'zones.json'
             operations.start.script = './unused.bat'
@@ -305,6 +308,272 @@ async fn expect_launch_failure(fixture: &Fixture, server: &TestServer, code: &st
     assert_ne!(failed["chatId"].as_str().unwrap(), failed["runId"].as_str().unwrap());
     assert_eq!(view(server, failed["chatId"].as_str().unwrap()).await, failed);
     failed
+}
+
+mod launch {
+    use super::*;
+
+    #[tokio::test]
+    async fn saves_pi_durable_as_a_task_agent() {
+        // S1 / P2: a new selectable agent must survive a public save and independent read.
+        // A catalog-only implementation (or fallback to Pi) cannot pass both observations.
+        let fixture = Fixture::new();
+        let source = fixture.config_source(&node());
+        fs::create_dir_all(fixture.path("meta-data")).unwrap();
+        fs::write(fixture.path("meta-data/task-options.toml"), include_str!("../../../meta-data/task-options.toml")).unwrap();
+        let server = TestServer::start(&Config::load(&source).unwrap()).await;
+        let saved = post_json_over_tcp(server.addr(), "/api/tasks", &json!({
+            "name":"Owned launch Task", "chatName":"{task.name} at {zone.name}", "agent":"pi-durable",
+            "taskType":"normal", "model":"gpt-6.2-sol", "thinking":"medium", "prompt":"Fixed launch directive"
+        }).to_string()).await;
+        assert_eq!(saved.status, 200, "{}", saved.body);
+        let saved: Value = serde_json::from_str(&saved.body).unwrap();
+        assert!(saved["options"]["agents"].as_array().unwrap().contains(&json!("pi-durable")));
+        let id = saved["tasks"][0]["id"].as_str().unwrap();
+        let read = get_over_tcp(server.addr(), &format!("/api/tasks/{id}")).await;
+        assert_eq!(read.status, 200, "{}", read.body);
+        let task: Value = serde_json::from_str(&read.body).unwrap();
+        assert_eq!(task["task"]["agent"], "pi-durable");
+        assert_eq!(task["task"]["thinking"], "medium");
+        drop(server);
+        fixture.close();
+    }
+
+    #[tokio::test]
+    async fn rejects_incompatible_task_and_direct_launch_options() {
+        // S1 / P8: use a valid Pi Suite and known Skill to distinguish lack of
+        // durable support from a missing option; exercise direct callers too.
+        let fixture = Fixture::new();
+        let source = fixture.config_source(&node());
+        fs::create_dir_all(fixture.path("meta-data")).unwrap();
+        fs::write(fixture.path("meta-data/task-options.toml"), include_str!("../../../meta-data/task-options.toml")).unwrap();
+        fs::write(fixture.path("meta-data/suites.json"), json!({"suites":[{
+            "id":"pi-tools","name":"Fixture · Pi","harness":"pi","skills":[],"extensions":[],"mcp":[],"prompts":[],"codemode":"on"
+        }]}).to_string()).unwrap();
+        let server = TestServer::start(&Config::load(&source).unwrap()).await;
+        let original = json!({"name":"Fixture", "chatName":"Fixture", "agent":"pi-durable", "model":"gpt-6.2-sol"});
+        for (field, value) in [("suite", json!("pi-tools")), ("skill", json!("teach")), ("extensions", json!(["pi-connect-bot"]))] {
+            let mut task = original.clone();
+            task[field] = value.clone();
+            let response = post_json_over_tcp(server.addr(), "/api/tasks", &task.to_string()).await;
+            assert_eq!(response.status, 400, "{field}: {}", response.body);
+            let mut direct = json!({"zoneId":"zone", "name":"Fixture", "model":"fixture/mechanical"});
+            direct[field] = value;
+            let response = post_json_over_tcp(server.addr(), CREATE, &direct.to_string()).await;
+            assert_eq!(response.status, 422, "{field}: {}", response.body);
+        }
+        let legacy = post_json_over_tcp(server.addr(), "/api/tasks", &json!({
+            "name":"Existing Pi Task", "chatName":"Fixture", "agent":"pi", "skill":"teach", "suite":"pi-tools"
+        }).to_string()).await;
+        assert_eq!(legacy.status, 200, "{}", legacy.body);
+        let saved: Value = serde_json::from_str(&legacy.body).unwrap();
+        let route = format!("/api/tasks/{}", saved["tasks"][0]["id"].as_str().unwrap());
+        for change in [original.clone(), json!({"name":"Fixture", "chatName":"Fixture", "agent":"pi-durable", "model":"gpt-6.2-sol", "suite":null})] {
+            let response = super::super::common::request_json_over_tcp(server.addr(), "PUT", &route, Some(&change.to_string())).await;
+            assert_eq!(response.status, 400, "omission cannot clear previous choices: {}", response.body);
+        }
+        let read = get_over_tcp(server.addr(), &route).await;
+        let task: Value = serde_json::from_str(&read.body).unwrap();
+        assert_eq!(task["task"]["agent"], "pi");
+        assert_eq!(task["task"]["suite"], "pi-tools");
+        assert_eq!(task["task"]["skill"], "teach");
+        let mut explicit = original.clone();
+        explicit["suite"] = Value::Null;
+        explicit["skill"] = Value::Null;
+        let changed = super::super::common::request_json_over_tcp(server.addr(), "PUT", &route, Some(&explicit.to_string())).await;
+        assert_eq!(changed.status, 200, "explicit removal: {}", changed.body);
+        let mut stored = original;
+        stored["id"] = json!("incompatible");
+        stored["taskType"] = json!("normal");
+        stored["thinking"] = json!("medium");
+        stored["prompt"] = json!("");
+        stored["suite"] = json!("pi-tools");
+        stored["skill"] = json!("teach");
+        fs::write(fixture.path("meta-data/tasks.json"), json!({"tasks":[stored]}).to_string()).unwrap();
+        let reply = post_json_over_tcp(server.addr(), CREATE, r#"{"taskId":"incompatible","zoneId":"zone"}"#).await;
+        assert_eq!(reply.status, 400, "{}", reply.body);
+        assert_eq!(serde_json::from_str::<Value>(&reply.body).unwrap()["code"], "durable-options-unsupported");
+        assert!(!fixture.path("local/sqlite-root").exists());
+        drop(server);
+        fixture.close();
+    }
+
+    #[tokio::test]
+    async fn rejects_durable_through_chief_scheduler_workflow_and_trigger() {
+        // S1/S2 / P49: configured targets reach each public entry, not an
+        // earlier missing-target rejection. Any fallback into Herdr is observable.
+        let fixture = Fixture::new();
+        let source = fixture.config_source(&node());
+        let host = super::super::common::HerdrFixture::new("durable-no-herdr");
+        let mut config = Config::load(&source).unwrap();
+        config.herdr.backend = herdr_bot::config::HerdrBackend::Tui;
+        config.herdr.executable = host.executable().to_owned();
+        fs::create_dir_all(fixture.path("meta-data")).unwrap();
+        fs::write(fixture.path("meta-data/task-options.toml"), include_str!("../../../meta-data/task-options.toml")).unwrap();
+        let task = |id, agent, role, model| json!({"id":id,"name":id,"chatName":"{chat.no}","agent":agent,
+            "taskType":role,"model":model,"thinking":"default","skill":null,"prompt":""});
+        fs::write(fixture.path("meta-data/tasks.json"), json!({"tasks":[
+            task("chief-bot", "pi-durable", "chief", "gpt-6.2-sol"),
+            task("manager", "omp", "manager", "default"),
+            task("durable-manager", "pi-durable", "manager", "gpt-6.2-sol"),
+            task("durable-worker", "pi-durable", "normal", "gpt-6.2-sol")
+        ]}).to_string()).unwrap();
+        for relative in ["owned-omp/extensions/herdr-omp-agent-state.ts", "owned-toolkit/entrypoints/omp/model-cost.ts",
+            "owned-toolkit/entrypoints/omp-auto/manager-chat.ts", "owned-toolkit/entrypoints/omp-auto/connect-bot.ts"] {
+            let path = fixture.path(relative);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, "export default function() {};").unwrap();
+        }
+        fs::create_dir_all(&config.scheduler.bot_directory).unwrap();
+        fs::write(config.scheduler.bot_directory.join("worker.json"), json!({"id":"worker", "name":"Worker",
+            "when":"", "description":"", "input_rule":"", "output_rule":"", "task_id":"durable-worker"}).to_string()).unwrap();
+        fs::create_dir_all(&config.scheduler.map_directory).unwrap();
+        fs::write(config.scheduler.map_directory.join("owned.json"), json!({"title":"Owned", "description":"", "nodes":{
+            "A":{"title":"Worker", "bot_id":"worker", "input":"", "blocked_by":[], "zone":"selected"}
+        }}).to_string()).unwrap();
+        let server = TestServer::start(&config).await;
+        let response = post_json_over_tcp(server.addr(), "/api/zones", &json!({"id":"selected", "path":fixture.path("zone")}).to_string()).await;
+        assert_eq!(response.status, 200, "{}", response.body);
+        let chief = post_json_over_tcp(server.addr(), "/api/chats", r#"{"zone":"selected","taskId":"chief-bot","chatNo":"a7f3c2"}"#).await;
+        assert_eq!(chief.status, 400, "{}", chief.body);
+        assert_eq!(serde_json::from_str::<Value>(&chief.body).unwrap()["code"], "durable-execution-unsupported");
+        let claim = get_over_tcp(server.addr(), "/api/chief").await;
+        assert_eq!(serde_json::from_str::<Value>(&claim.body).unwrap(), json!({"current":null}));
+        for (manager, route, target) in [("manager", "preflight", "task"), ("manager", "runs", "task"), ("durable-manager", "runs", "manager")] {
+            let run = post_json_over_tcp(server.addr(), &format!("/api/scheduler/maps/owned.json/{route}"),
+                &json!({"managerTaskId":manager,"zone":"selected"}).to_string()).await;
+            assert_eq!(run.status, 400, "{}", run.body);
+            let body: Value = serde_json::from_str(&run.body).unwrap();
+            assert!(body["issues"].as_array().unwrap().iter().any(|issue| issue["code"] == "durable-execution-unsupported" && issue["target"] == target), "{body}");
+        }
+        let trigger = post_json_over_tcp(server.addr(), "/api/triggers/validate-action", &json!({"action":{
+            "type":"call_bot", "bot_id":"worker", "zone_id":"selected", "input":"Do not run", "file_inputs":[],
+            "task_launch":{"agent":"omp", "suite":null, "model":"default", "thinking":"default", "skill":null,
+                "prompt":"", "chatNameRule":"{chat.no}", "workspaceTarget":"default"}
+        }}).to_string()).await;
+        assert_eq!(trigger.status, 400, "{}", trigger.body);
+        assert_eq!(serde_json::from_str::<Value>(&trigger.body).unwrap()["code"], "durable-execution-unsupported");
+        assert!(host.calls().is_empty(), "{:?}", host.calls());
+        assert!(host.tabs().is_empty());
+        assert!(!fixture.path("local/sqlite-root").exists());
+        drop(server);
+        drop(host);
+        fixture.close();
+    }
+
+    #[tokio::test]
+    async fn starts_preset_with_defaults_and_independent_overrides() {
+        // S1/S2/S3 / P3, P5–P7, P10, P45: the public launch runs real Node and durable.
+        // A missing override or silent trimming is exposed by independent request text and model capture.
+        let fixture = Fixture::new();
+        let source = fixture.config_source(&node());
+        fs::create_dir_all(fixture.path("meta-data")).unwrap();
+        fs::write(fixture.path("meta-data/tasks.json"), include_str!("../../../meta-data/tasks.json")).unwrap();
+        let catalog = include_str!("../../../meta-data/task-options.toml")
+            .replace("openai-codex/gpt-6.2-sol", "fixture/mechanical")
+            .replace("openai-codex/gpt-6.2-astra", "fixture/other")
+            .replace("openai-codex/gpt-6.1-sol", "fixture/missing");
+        fs::write(fixture.path("meta-data/task-options.toml"), catalog).unwrap();
+        let (received, mut requests) = tokio::sync::mpsc::unbounded_channel();
+        let provider = TestServer::start_app(axum::Router::new().route("/v1/chat/completions", axum::routing::post(move |axum::Json(body): axum::Json<Value>| {
+            let received = received.clone();
+            async move {
+                received.send(body).unwrap();
+                ([("content-type", "text/event-stream")], concat!(
+                    "data: {\"id\":\"owned-answer\",\"object\":\"chat.completion.chunk\",\"created\":1,\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"fixture answer\"},\"finish_reason\":\"stop\"}]}\n\n",
+                    "data: [DONE]\n\n"
+                ))
+            }
+        }))).await;
+        fs::write(fixture.path("models.json"), json!({"providers":{"fixture":{
+            "baseUrl":format!("http://{}/v1", provider.addr()), "api":"openai-completions",
+            "models":[
+                {"id":"mechanical", "reasoning":true, "compat":{"supportsReasoningEffort":true}},
+                {"id":"other", "reasoning":true, "compat":{"supportsReasoningEffort":true}}
+            ]
+        }}}).to_string()).unwrap();
+        let server = TestServer::start(&Config::load(&source).unwrap()).await;
+        let preset = get_over_tcp(server.addr(), "/api/tasks/pi-durable-test").await;
+        assert_eq!(preset.status, 200, "{}", preset.body);
+        let task: Value = serde_json::from_str(&preset.body).unwrap();
+        assert_eq!(task["task"]["agent"], "pi-durable");
+        for zone in ["north", "south"] {
+            fs::create_dir(fixture.path(zone)).unwrap();
+            let response = post_json_over_tcp(server.addr(), "/api/zones", &json!({"id":zone, "path":fixture.path(zone)}).to_string()).await;
+            assert_eq!(response.status, 200, "{}", response.body);
+        }
+        let saved = super::super::common::request_json_over_tcp(server.addr(), "PUT", "/api/tasks/pi-durable-test", Some(&json!({
+            "name":"pi-durable-test", "agent":"pi-durable", "taskType":"normal", "defaultZone":"north",
+            "chatName":"{zone.name} · {task.name} · {agent} · {chat.no}", "prompt":"Default directive",
+            "model":"gpt-6.2-sol", "thinking":"medium"
+        }).to_string())).await;
+        assert_eq!(saved.status, 200, "{}", saved.body);
+        let mut owned = Vec::new();
+        for (input, name, zone, model, thinking, text) in [
+            (json!({"taskId":"pi-durable-test", "chatNo":"a7f3c2"}),
+                "north · pi-durable-test · pi-durable · a7f3c2", "north", "mechanical", "medium", "Default directive"),
+            (json!({"taskId":"pi-durable-test", "zoneId":"south", "chatNo":"00a1b2", "chatNameRule":"{zone.name} · overridden · {chat.no}",
+                "prompt":"New directive\nLine two", "input":"  Typed input\t尾  ", "model":"gpt-6.2-astra", "thinking":"high"}),
+                "south · overridden · 00a1b2", "south", "other", "high", "New directive\nLine two\n\n  Typed input\t尾  "),
+        ] {
+            let response = timeout(WAIT, post_json_over_tcp(server.addr(), CREATE, &input.to_string())).await.unwrap();
+            assert_eq!(response.status, 201, "{}", response.body);
+            let chat: Value = serde_json::from_str(&response.body).unwrap();
+            let process = OwnedNode::open(&chat);
+            let id = chat["chatId"].as_str().unwrap().to_owned();
+            assert_eq!(chat["name"], name);
+            assert_eq!(chat["status"], "ready");
+            let actual = view(&server, &id).await;
+            assert_eq!(actual["sourceTaskId"], "pi-durable-test");
+            assert_eq!(actual["zoneId"], zone);
+            assert_eq!(actual["launchOptions"]["thinking"], thinking);
+            let request = timeout(WAIT, requests.recv()).await.unwrap().unwrap();
+            assert_eq!(request["model"], model);
+            assert_eq!(request["reasoning_effort"], thinking);
+            let user_messages: Vec<_> = request["messages"].as_array().unwrap().iter().filter(|m| m["role"] == "user").collect();
+            assert_eq!(user_messages.len(), 1);
+            assert_eq!(user_messages[0]["content"], text);
+            let storage = fixture.path("local/sqlite-root").join(&id);
+            let metadata: Value = serde_json::from_slice(&fs::read(storage.join("chat.json")).unwrap()).unwrap();
+            assert_eq!(metadata["launchOptions"], actual["launchOptions"]);
+            assert_eq!(metadata["sourceTaskId"], "pi-durable-test");
+            assert_eq!(Path::new(metadata["cwd"].as_str().unwrap()).canonicalize().unwrap(), fixture.path(zone).canonicalize().unwrap());
+            assert_eq!(metadata["model"], if zone == "north" { "fixture/mechanical" } else { "fixture/other" });
+            if zone == "north" {
+                assert_eq!(actual["launchOptions"], json!({"agent":"pi-durable", "model":"gpt-6.2-sol", "thinking":"medium",
+                    "skill":null, "prompt":"Default directive", "chatNameRule":"{zone.name} · {task.name} · {agent} · {chat.no}", "input":null}));
+            } else {
+                assert_eq!(actual["launchOptions"], json!({"agent":"pi-durable", "model":"gpt-6.2-astra", "thinking":"high",
+                    "skill":null, "prompt":"New directive\nLine two", "chatNameRule":"{zone.name} · overridden · {chat.no}", "input":"  Typed input\t尾  "}));
+            }
+            assert!(!owned.iter().any(|(previous, _)| previous == &id));
+            owned.push((id, process));
+        }
+        let history = get_over_tcp(server.addr(), "/api/chats/history").await;
+        assert_eq!(history.status, 200, "{}", history.body);
+        for (id, _) in &owned { assert!(!history.body.contains(id)); }
+        // A Trigger must not acquire durable access by naming an active Chat.
+        let trigger = post_json_over_tcp(server.addr(), "/api/triggers/validate-action", &json!({"action":{
+            "type":"send_message", "target":{"type":"chat", "chat_id":owned[0].0}, "input":"not authorized here"
+        }}).to_string()).await;
+        assert_eq!(trigger.status, 400, "{}", trigger.body);
+        assert_eq!(serde_json::from_str::<Value>(&trigger.body).unwrap()["code"], "durable-execution-unsupported");
+        // A catalog-valid model that the native runtime cannot open must not
+        // produce an initialized Chat or actually send the proposed prompt.
+        let failed = timeout(WAIT, post_json_over_tcp(server.addr(), CREATE, &json!({
+            "taskId":"pi-durable-test", "model":"gpt-6.1-sol", "thinking":"low", "input":"Must not reach provider"
+        }).to_string())).await.unwrap();
+        assert_eq!(failed.status, 502, "{}", failed.body);
+        let failed: Value = serde_json::from_str(&failed.body).unwrap();
+        assert_eq!(failed["failure"]["code"], "model-configuration");
+        assert!(failed.get("conversationId").is_none());
+        assert!(failed.get("pid").is_none());
+        assert!(!fixture.path("local/sqlite-root").join(failed["chatId"].as_str().unwrap()).join("chat.json").exists());
+        assert!(requests.try_recv().is_err());
+        drop((server, provider));
+        for (_, process) in owned { process.assert_exited().await; }
+        fixture.close();
+    }
 }
 
 struct OwnedNode(OwnedHandle);

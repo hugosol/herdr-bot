@@ -79,6 +79,7 @@ pub(crate) async fn dispatch_target<'a>(state: &crate::AppState, run: &crate::ru
         _ => return Err("Bot 执行目标或节点 manager 配置无效".into()),
     };
     let task = state.tasks.get(task_id).await.map_err(|e| e.message())?;
+    task.agent.require_herdr().map_err(|error| error.message())?;
     if task.task_type != required_role {
         return Err("node 的执行 Task 类型与目标不一致".into());
     }

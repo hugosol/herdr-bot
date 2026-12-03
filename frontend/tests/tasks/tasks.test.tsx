@@ -490,6 +490,32 @@ describe('Task tab：读取与展示', () => {
     expect(await screen.findByTestId('task-feedback')).toHaveAttribute('data-kind', 'success')
   })
 
+  it('pi-durable:launch disables Suite, extensions and Skill without silently dropping prior selections', async () => {
+    // S1 / P8: changing the agent while editing a valid Pi Task must not erase its choices to make the save pass.
+    const user = userEvent.setup()
+    const suite = { id: 'pi-tools', name: '场景工具 · Pi', harness: 'pi', skills: [], extensions: [], mcp: [], prompts: [], codemode: 'on' }
+    const options = { ...OPTIONS, agents: ['omp', 'pi', 'pi-durable'], suites: [suite], mcp: [],
+      thinking: { ...OPTIONS.thinking, 'pi-durable': { 'gpt-6.1-sol': ['high'] } } }
+    const { calls } = mockTaskFetch(() => jsonResponse(200, {
+      tasks: [{ ...TASK, agent: 'pi', skill: 'teach', suite: suite.id }], options,
+    }))
+    render(<App />)
+    await openTasks(user)
+    await user.click(await screen.findByTestId('task-edit'))
+    const dialog = screen.getByTestId('task-dialog')
+    await user.selectOptions(within(dialog).getByTestId('task-agent'), 'pi-durable')
+    expect(within(dialog).getByTestId('task-skill')).toBeDisabled()
+    expect(within(dialog).getByTestId('task-skill')).toHaveValue('teach')
+    await user.click(within(dialog).getByTestId('task-next'))
+    expect(within(dialog).getByTestId('task-suite')).toBeDisabled()
+    expect(within(dialog).getByTestId('task-suite')).toHaveValue('pi-tools')
+    expect(within(dialog).getByText('pi-durable 不支持扩展选择。')).toBeVisible()
+    expect(within(dialog).queryByRole('checkbox')).not.toBeInTheDocument()
+    await user.click(within(dialog).getByTestId('task-next'))
+    expect(within(dialog).getByTestId('save-task')).toBeDisabled()
+    expect(calls.some(call => call.method === 'PUT')).toBe(false)
+  })
+
   it('新增 Task 时插入四个命名占位符、查看示例并保存完整字面值', async () => {
     const user = userEvent.setup()
     const prompt = '第一行\n第二行：保留 "引号" 与反斜杠 \\'

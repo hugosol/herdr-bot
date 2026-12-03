@@ -5,6 +5,7 @@ import { indexBotsByTask, isTaskVisible } from './taskVisibility'
 import { modelCompatibility } from './TaskModelControls'
 import { TaskSelectionControls, TaskSuiteControl, skillUnavailable, suiteCompatibility } from './TaskSelectionControls'
 import { ChatCreationDialog } from '../chats/ChatCreationDialog'
+import type { DurableChat } from '../controllers/chatController'
 import { NierTitleText } from '../app/NierTitleText'
 import { EditableTitle } from '../app/EditableTitle'
 import {
@@ -94,7 +95,8 @@ function draftFrom(task: Task): TaskInput {
  * Task 由后端持久保存，电脑与手机读取同一份。页面不缓存列表：每次进入 task 入口都重新读取，
  * 保存/删除成功后才用后端返回的完整列表更新界面；保存失败不表示已保存。
  */
-export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRequest, onBot }: {
+export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRequest, onBot, onDurableLaunched }: {
+  onDurableLaunched?: (chat: DurableChat) => void
   active: boolean
   editRequest: { id: string } | null
   onEditRequestHandled: () => void
@@ -346,7 +348,7 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
       return
     }
 
-    if (suiteMismatch) return
+    if (blockedSelection) return
 
     if (draft.name.trim() === '') {
       setFormError('请填写 Task 显示名。')
@@ -385,9 +387,13 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
     ? { modelUnavailable: false, thinkingUnavailable: false }
     : modelCompatibility(draft, data.options)
   const suiteState = data ? suiteCompatibility(draft, data.options) : null
-  const suiteMismatch = suiteState?.agentMismatch ?? false
+  const durable = draft.agent === 'pi-durable'
+  const unsupportedRole = durable && draft.taskType !== 'normal'
+  const blockedSelection = !!suiteState?.agentMismatch || (durable &&
+    (unsupportedRole || draft.suite != null || draft.skill !== null || modelUnavailable || thinkingUnavailable))
   const selectionErrors = [
     ...(suiteState?.issue ? [suiteState.issue] : []),
+    ...(unsupportedRole ? ['pi-durable 仅支持普通 Task'] : []),
     ...(modelUnavailable ? [`model「${draft.model}」不可用`] : []),
     ...(thinkingUnavailable ? [`thinking「${draft.thinking}」不可用`] : []),
     ...(data && skillUnavailable(draft, data.options) ? [`Skill「${draft.skill}」不可用`] : []),
@@ -555,7 +561,7 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
           </div>
         ))}
 
-      {launchTaskId !== null && <ChatCreationDialog useTaskDefaultZone initialTaskId={launchTaskId} onClose={() => setLaunchTaskId(null)} />}
+      {launchTaskId !== null && <ChatCreationDialog useTaskDefaultZone initialTaskId={launchTaskId} onDurableLaunched={onDurableLaunched} onClose={() => setLaunchTaskId(null)} />}
 
       {deleteTarget !== null && (
         <dialog
@@ -676,10 +682,10 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
                 <select id="task-type" data-testid="task-type" className="zone-form__input zone-form__select"
                   value={draft.taskType} onChange={(event) => changeType(event.target.value as TaskInput['taskType'])} disabled={saving}>
                   <option value="normal">普通（normal）</option>
-                  <option value="manager">流程管理者（manager）</option>
-                  <option value="chief">需求分流者（chief）</option>
+                  <option value="manager" disabled={durable}>流程管理者（manager）</option>
+                  <option value="chief" disabled={durable}>需求分流者（chief）</option>
                 </select>
-                <p className="task-hint">普通 Task 支持独立启动和 Bot 节点绑定；manager 专用于流程管理；chief 用于需求分流，不可作为节点或 Run 管理者。三种类型均支持 omp 和 pi，节点角色仅在实际流程执行时加载。</p>
+                <p className="task-hint">{durable ? 'pi-durable 仅支持用户独立发起 Chat。' : '普通 Task 支持独立启动和 Bot 节点绑定；manager 专用于流程管理；chief 用于需求分流，不可作为节点或 Run 管理者。三种类型均支持 omp 和 pi，节点角色仅在实际流程执行时加载。'}</p>
 
                 <TaskSelectionControls value={draft} options={data.options} prefix="task" disabled={saving}
                   notice={notice} onNotice={setNotice} onChange={patch => setDraft(current => ({ ...current, ...patch }))} />
@@ -713,7 +719,7 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
               <TaskSuiteControl value={draft} options={data.options} prefix="task" disabled={saving}
                 onChange={suite => setDraft(current => ({ ...current, suite }))} />
               <p>Suite 不替代初始 Skill、固定 prompt、模型或命名规则。切换 Agent 不会自动更换 Suite。</p>
-              <p>扩展自动发现：关闭。创建时仅加载对应 Agent 的固定项与所选 Suite 声明。</p>
+              <p>{durable ? 'pi-durable 不支持扩展选择。' : '扩展自动发现：关闭。创建时仅加载对应 Agent 的固定项与所选 Suite 声明。'}</p>
             </section>}
 
             {step === 3 && <section data-testid="task-summary" aria-label="确认保存摘要">
@@ -764,7 +770,7 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
                 type="submit"
                 className="zone-register"
                 data-testid="save-task"
-                disabled={saving || suiteMismatch}
+                disabled={saving || blockedSelection}
               >
                 {saving ? '正在保存……' : '保存'}
               </button> : <button type="submit" className="zone-register"

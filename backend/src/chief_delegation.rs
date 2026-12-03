@@ -270,6 +270,7 @@ async fn resolve(
         .get(task_id)
         .await
         .map_err(Error::Task)?;
+    task.agent.require_herdr().map_err(Error::Task)?;
     if task.task_type != if map_file.is_some() { TaskType::Manager } else { TaskType::Normal } {
         return Err(rejected(
             "delegation-task-role",

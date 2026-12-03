@@ -10,6 +10,16 @@ pub(crate) enum Target {
     CurrentChief,
 }
 
+impl Target {
+    pub(crate) fn require_herdr(&self, _state: &AppState) -> Result<(), crate::tasks::TaskError> {
+        #[cfg(windows)]
+        if let Self::Chat { chat_id } = self && _state.pi_durable.contains_chat(chat_id) {
+            return Err(crate::tasks::TaskError::DurableExecutionUnsupported);
+        }
+        Ok(())
+    }
+}
+
 /// Only `ChiefAbsent` means there is no current chief claim and can be used as
 /// a fallback candidate. In particular, a claim known to exist is never absent
 /// merely because its Chat or native target cannot currently be used.
@@ -23,6 +33,7 @@ pub(crate) enum MessageError {
     ChiefChanged,
     ChiefLookup(chief::Error),
     ChatUnavailable,
+    DurableUnsupported,
     HostLookup(HerdrError),
     SendRejected(HerdrError),
     SendUncertain(HerdrError),
@@ -62,6 +73,7 @@ impl MessageError {
                 _ => "chief-authority-failed",
             }),
             Self::ChatUnavailable => ("chat-unavailable", "-"),
+            Self::DurableUnsupported => ("durable-execution-unsupported", "-"),
             Self::HostLookup(error) => ("message-lookup-failed", error.code()),
             Self::SendRejected(error) => ("message-send-rejected", error.code()),
             Self::SendUncertain(error) => ("message-send-uncertain", error.code()),
@@ -70,6 +82,7 @@ impl MessageError {
 }
 
 pub(crate) async fn send(state: &AppState, recipient: &Target, text: &str) -> Result<(), MessageError> {
+    recipient.require_herdr(state).map_err(|_| MessageError::DurableUnsupported)?;
     let claim = match recipient {
         Target::Chat { .. } => None,
         Target::CurrentChief => {
