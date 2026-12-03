@@ -90,12 +90,16 @@ async fn session_identity_fork_groups_unreadable_and_invalid_storage_are_never_o
     let root = TempDir::new("connect-history-unreadable");
     let config = config(&root);
     let server = start(&config).await;
-    let _ = ChatCredentials::from_registration(&register(&server, "preserved-native-id", "Exact original", "root").await);
+    let chat = ChatCredentials::from_registration(&register(&server, "preserved-native-id", "Exact original", "root").await);
     let original = std::fs::read(&config.sessions.history_file).unwrap();
     let expected = history(&server).await;
     let locked = std::fs::OpenOptions::new().read(true).write(true).share_mode(0).open(&config.sessions.history_file).unwrap();
     denied(&get_over_tcp(server.addr(), "/api/chats/history").await, 500, "history-unreadable");
-    denied(&register(&server, "preserved-native-id", "Must not replace", "root").await, 500, "history-save-failed");
+    let update = chat.event(server.addr(), "session", Some(json!({
+        "sessionId":"preserved-native-id", "agentType":"omp", "cwd":"C:/literal/project", "sessionName":"Must not replace",
+    }))).await;
+    denied(&update, 500, "history-save-failed");
+    denied(&register(&server, "unexpected-new-id", "Must not save", "root").await, 500, "history-save-failed");
     drop(locked);
     assert_eq!(std::fs::read(&config.sessions.history_file).unwrap(), original);
     let mut mixed: Value = serde_json::from_slice(&original).unwrap();
