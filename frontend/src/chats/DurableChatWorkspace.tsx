@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { observeDurableChats, operateDurableChat, sendDurableInput, type DurableChat, type DurableSnapshot, type DurableTranscript } from '../controllers/chatController'
+import { fetchDurableTranscript, observeDurableChats, operateDurableChat, sendDurableInput, type DurableChat, type DurableSnapshot, type DurableTranscript } from '../controllers/chatController'
 
 type ToolSummary = NonNullable<DurableSnapshot['tools']>[number]
 const COMMAND_SUMMARY_LIMIT = 120
@@ -53,36 +53,120 @@ export function DurableTranscriptRows({ transcript, historical = false }: { tran
   return rows
 }
 
+function mergeMessages(left: DurableTranscript['messages'], right: DurableTranscript['messages']) {
+  const [base, extra] = left.length >= right.length ? [left, right] : [right, left]
+  // Snapshots normally repeat a bounded tail. Search the shorter list and
+  // avoid copying the transcript unless at least one entry is new to it.
+  let missing: DurableTranscript['messages'] | undefined
+  for (const message of extra) {
+    let lo = 0
+    let hi = base.length
+    while (lo < hi) {
+      const mid = Math.floor((lo + hi) / 2)
+      if (base[mid].entryId < message.entryId) lo = mid + 1
+      else hi = mid
+    }
+    if (base[lo]?.entryId !== message.entryId) (missing ??= []).push(message)
+  }
+  return missing ? base.concat(missing).sort((a, b) => a.entryId - b.entryId) : base
+}
+
+function mergeTranscript(older: DurableTranscript | undefined, newer: DurableTranscript): DurableTranscript {
+  if (!older) return { messages: newer.messages, tools: newer.tools }
+  const messages = mergeMessages(older.messages, newer.messages)
+  if (!older.tools?.length) return { messages, tools: newer.tools }
+  if (!newer.tools?.length) return { messages, tools: older.tools }
+  const identity = (row: ToolSummary) => `${row.conversationId}:${row.entryId}:${row.callId}`
+  const tools = new Map(older.tools.map(row => [identity(row), row]))
+  for (const row of newer.tools) {
+    const key = identity(row)
+    // The SQLite read and the live snapshot travel independently. A stale
+    // progress frame cannot undo a terminal result already observed.
+    const previous = tools.get(key)
+    if (previous?.status === 'done' && (row.status !== 'done' || (previous.isError !== undefined && row.isError === undefined))) continue
+    tools.set(key, row)
+  }
+  return { messages, tools: [...tools.values()].sort((left, right) => left.entryId - right.entryId) }
+}
+
+type PendingInput = { requestId: string; text: string }
+const pendingKey = (chat: DurableChat) => `pi-durable:pending:${chat.chatId}:${chat.runId}`
+const UNKNOWN_INPUT = '未确认输入是否提交；不自动重发。'
+
+function storedInput(key: string): PendingInput | undefined {
+  const value = JSON.parse(localStorage.getItem(key) ?? 'null')
+  if (value && typeof value.requestId === 'string' && typeof value.text === 'string') return value
+}
+
+function forgetInput(key: string, requestId?: string) {
+  try {
+    if (!requestId || storedInput(key)?.requestId === requestId) localStorage.removeItem(key)
+  } catch { /* The server's receipt remains authoritative. */ }
+}
+
 function Composer({ chat, unavailable }: { chat: DurableChat; unavailable: boolean }) {
+  const key = pendingKey(chat)
+  const [pending, setPending] = useState(() => {
+    try { return storedInput(key) } catch { return undefined }
+  })
   const [draft, setDraft] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const disabled = submitting || unavailable
   const inputId = 'durable-input-' + chat.chatId
 
-  async function submit() {
+  async function submit(retry?: PendingInput) {
+    let input: PendingInput
+    if (retry) input = retry
+    else {
+      try {
+        const previous = storedInput(key)
+        if (previous) {
+          setPending(previous)
+          setError(null)
+          return
+        }
+        const requestId = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('')
+        input = { requestId, text: draft }
+        // Keep only dispatched text, and save it before the network request so
+        // a reload or page close cannot turn a lost response into a new send.
+        localStorage.setItem(key, JSON.stringify(input))
+      } catch {
+        setError('无法保存本次请求标识；未发送消息。')
+        return
+      }
+    }
     setSubmitting(true)
     setError(null)
-    // Random request identity is scoped to this dispatch. The same run's
-    // composer owns its receipt, even after another Chat becomes selected.
-    const requestId = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('')
-    const result = await sendDurableInput(chat, requestId, draft)
+    const result = await sendDurableInput(chat, input.requestId, input.text)
     setSubmitting(false)
-    if (result.kind === 'ok') setDraft('')
-    else setError(result.kind === 'rejected' ? result.message : '未确认输入是否提交；不自动重发。')
+    if (result.kind === 'ok') {
+      forgetInput(key, input.requestId)
+      setPending(undefined)
+      if (!retry) setDraft('')
+    } else if (!retry && result.kind === 'rejected') {
+      forgetInput(key, input.requestId)
+      setError(result.message)
+    } else {
+      if (!retry) setDraft('')
+      setPending(input)
+      if (result.kind === 'rejected') setError(result.message)
+    }
   }
 
   return <form className="durable-composer" onSubmit={event => {
     event.preventDefault()
-    if (!disabled && draft.trim() !== '') void submit()
+    if (!disabled && !pending && draft.trim() !== '') void submit()
   }}>
     <label htmlFor={inputId}>消息</label>
-    <textarea className="zone-form__input" id={inputId} rows={3} value={draft} disabled={disabled}
+    <textarea className="zone-form__input" id={inputId} rows={3} value={pending?.text ?? draft} disabled={disabled || Boolean(pending)}
       onChange={event => setDraft(event.target.value)} />
-    <button type="submit" className="zone-register" disabled={disabled || draft.trim() === ''}>
+    <button type="submit" className="zone-register" disabled={disabled || Boolean(pending) || draft.trim() === ''}>
       {submitting ? '提交中…' : '发送'}
     </button>
-    {error && <p className="zone-feedback" role="alert">{error}</p>}
+    {pending && <button type="button" className="zone-dialog__cancel" disabled={disabled}
+      onClick={() => void submit(pending)}>按同一请求重传</button>}
+    {(error || pending) && <p className="zone-feedback" role="alert">{pending && UNKNOWN_INPUT}{pending && error && ' '}{error}</p>}
   </form>
 }
 
@@ -109,11 +193,13 @@ export function DurableChatWorkspace({ chats, selectedId, onSelect, onReleased }
   onSelect: (id: string) => void
   onReleased: (chatId: string, runId: string) => void
 }) {
-  const [snapshots, setSnapshots] = useState<Record<string, DurableSnapshot>>({})
+  const [views, setViews] = useState<Record<string, { snapshot?: DurableSnapshot; transcript?: DurableTranscript; historyError?: string }>>({})
   const [operations, setOperations] = useState<Record<string, Operations>>({})
 
-  function forget(chatId: string, runId: string) {
-    setSnapshots(({ [runId]: _, ...current }) => current)
+  function forget(chat: DurableChat) {
+    const { chatId, runId } = chat
+    forgetInput(pendingKey(chat))
+    setViews(({ [runId]: _, ...current }) => current)
     setOperations(({ [runId]: _, ...current }) => current)
     onReleased(chatId, runId)
   }
@@ -122,7 +208,7 @@ export function DurableChatWorkspace({ chats, selectedId, onSelect, onReleased }
     setOperations(current => ({ ...current, [chat.runId]: { ...current[chat.runId], [kind]: { pending: true } } }))
     const result = await operateDurableChat(chat, kind)
     if (result.kind === 'ok' && kind === 'release') {
-      forget(chat.chatId, chat.runId)
+      forget(chat)
       return
     }
     const error = result.kind === 'rejected' ? result.message : result.kind === 'unreachable'
@@ -133,20 +219,46 @@ export function DurableChatWorkspace({ chats, selectedId, onSelect, onReleased }
   // The feed observes every open run and is independent of selection.
   useEffect(() => {
     if (chats.length === 0) return
-    return observeDurableChats(chats, (runId, snapshot) => {
+    let connection = 0
+    let observing = true
+    const retired = new Set<string>()
+    const stop = observeDurableChats(chats, (runId, snapshot) => {
+      if (!observing || retired.has(runId)) return
       if (snapshot.status === 'released') {
         const chat = chats.find(item => item.runId === runId)
-        if (chat) forget(chat.chatId, runId)
+        if (chat) {
+          retired.add(runId)
+          forget(chat)
+        }
         return
       }
-      setSnapshots(current => ({ ...current, [runId]: snapshot }))
+      setViews(current => ({ ...current, [runId]: {
+        ...current[runId], snapshot, transcript: mergeTranscript(current[runId]?.transcript, snapshot),
+      } }))
+    }, () => {
+      const started = ++connection
+      for (const { chatId, runId, conversationId } of chats) {
+        void fetchDurableTranscript(chatId).then(result => {
+          if (!observing || started !== connection || retired.has(runId)) return
+          setViews(current => {
+            const view = current[runId]
+            if (result.kind !== 'ok' || result.value.conversationId !== conversationId) {
+              const historyError = result.kind === 'rejected' ? result.message : '无法补齐此 Chat 的持久正文。'
+              return { ...current, [runId]: { ...view, historyError } }
+            }
+            const transcript = view?.transcript ? mergeTranscript(result.value, view.transcript) : result.value
+            return { ...current, [runId]: { snapshot: view?.snapshot, transcript } }
+          })
+        })
+      }
     })
+    return () => { observing = false; stop() }
   }, [chats, onReleased])
   if (chats.length === 0) return <p>尚无打开的 pi-durable Chat。</p>
   return <>
     <div className="durable-chat-tabs" role="tablist" aria-label="pi-durable Chats">
       {chats.map(chat => {
-        const feedback = tabFeedback(snapshots[chat.runId], chat, operations[chat.runId])
+        const feedback = tabFeedback(views[chat.runId]?.snapshot, chat, operations[chat.runId])
         const statusId = 'durable-status-' + chat.chatId
         return <button key={chat.chatId} type="button" role="tab"
           className="zone-dialog__cancel" id={'durable-tab-' + chat.chatId}
@@ -159,7 +271,7 @@ export function DurableChatWorkspace({ chats, selectedId, onSelect, onReleased }
       })}
     </div>
     {chats.map(chat => {
-      const snapshot = snapshots[chat.runId]
+      const { snapshot, transcript, historyError } = views[chat.runId] ?? {}
       const operation = operations[chat.runId]
       const aborting = operation?.abort?.pending || snapshot?.status === 'aborting'
       const releasing = operation?.release?.pending || snapshot?.status === 'releasing'
@@ -179,8 +291,9 @@ export function DurableChatWorkspace({ chats, selectedId, onSelect, onReleased }
         {chat.initialInputFailure && <p role="alert">{chat.initialInputFailure.message}</p>}
         {failure && <p role="alert">{failure.message}{failure.exitUnconfirmed && ' 尚未确认进程树退出，仍保留占用。'}</p>}
         {snapshot?.inputFailure && <p role="alert">{snapshot.inputFailure.message}</p>}
+        {historyError && <p role="alert">{historyError}</p>}
         <ol className="durable-transcript" aria-label="对话正文">
-          {snapshot && <DurableTranscriptRows transcript={snapshot} />}
+          {transcript && <DurableTranscriptRows transcript={transcript} />}
           {snapshot?.streamingText && <li><span>助手（生成中）</span><p>{snapshot.streamingText}</p></li>}
         </ol>
         <Composer chat={chat} unavailable={unavailable} />
