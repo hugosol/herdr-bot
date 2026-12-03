@@ -169,6 +169,8 @@ for (const host of hosts) {
     await expect.poll(async () => (await request('/api/chats/' + priorStart.id)).stage, { timeout: 20000 }).toBe('succeeded')
     const priorConnection = fixtureChatConnection(server!, { sessionId: prior })
     await retireChat(server!, priorConnection)
+    const priorClaim = (await request('/api/chief')).current
+    await request('/api/chief/release', { claimId: priorClaim.claimId })
     const baselineStarts = server!.herdrCalls().filter(call => call.kind === 'agent_start').length
     const context = await browser.newContext()
     const gate = path.join(server!.cwd, 'release-chief-start')
@@ -270,20 +272,17 @@ for (const host of hosts) {
       await agent(connection, '/api/sessions/events', { kind: 'heartbeat' })
       expect((await snapshot()).sessions.find((row: { chatId: string }) => row.chatId === connection.chatId).online).toBe(true)
       expect((await agent(connection, '/api/chief/qualify', {})).current.chatId).toBe(connection.chatId)
-      await expect.poll(async () => (await request('/api/chief')).current, { timeout: 46000, intervals: [250] }).toBeNull()
+      const retainedClaim = (await request('/api/chief')).current
+      await expect.poll(async () => (await snapshot()).sessions.some((row: { sessionId: string }) => row.sessionId === id), { timeout: 46000, intervals: [250] }).toBe(false)
       const removedAt = performance.now() - lastReport
       expect(removedAt).toBeGreaterThan(40000)
-      expect((await snapshot()).sessions.some((row: { sessionId: string }) => row.sessionId === id)).toBe(false)
+      expect((await request('/api/chief')).current).toEqual(retainedClaim)
       await agent(connection, '/api/chief/qualify', {}, 401)
       for (const p of [page, other]) {
+        const locating = p.waitForResponse(response => response.url().endsWith('/api/chief/locate'))
         await p.getByRole('button', { name: 'chief bot', exact: true }).click()
-        const available = p.getByTestId('chat-creation-dialog')
-        await expect(available).toBeVisible()
-        await available.getByTestId('task').selectOption(taskId)
-        await available.getByTestId('chat-zone').selectOption('entry/alpha')
-        await available.getByTestId('chat-input').fill('可发起但本次不提交')
-        await expect(available.getByTestId('chat-create-submit')).toBeEnabled()
-        await available.getByTestId('chat-create-close').click()
+        expect((await locating).status()).toBe(404)
+        await expect(p.getByTestId('chat-creation-dialog')).toHaveCount(0)
       }
       server!.setHerdrBehavior({ native_session: { source: `herdr:${host}`, agent: host, kind: 'path', value: native } })
       const restored = await request('/api/chats/resume', { chatId: connection.chatId, sessionId: id, agentType: host })
@@ -292,16 +291,18 @@ for (const host of hosts) {
       expect(recovered.chatId).toBe(connection.chatId)
       expect((await request('/api/chief')).current.chatId).toBe(connection.chatId)
       await retireChat(server!, recovered)
+      expect((await request('/api/chief')).current).toEqual(retainedClaim)
+      await request('/api/chief/release', { claimId: retainedClaim.claimId })
       expect((await request('/api/chief')).current).toBeNull()
       await page.getByRole('button', { name: 'chief bot', exact: true }).click()
       const available = page.getByTestId('chat-creation-dialog')
       await expect(available).toBeVisible()
       await available.getByTestId('task').selectOption(taskId)
       await available.getByTestId('chat-zone').selectOption('entry/alpha')
-      await available.getByTestId('chat-input').fill('注销后可创建但本次不提交')
+      await available.getByTestId('chat-input').fill('释放当前 chief 后可创建但本次不提交')
       await expect(available.getByTestId('chat-create-submit')).toBeEnabled()
       ;(report.observations as unknown[]).push({ offlineAtMs: offlineAt, removedAtMs: removedAt, beforeAndAfterHeartbeat: true, explicitUnregister: true, processExitInferred: false })
-      await page.screenshot({ path: info.outputPath('chief-available-after-unregister.png'), fullPage: true })
+      await page.screenshot({ path: info.outputPath('chief-available-after-release.png'), fullPage: true })
     } finally { await context.close() }
   })
 }

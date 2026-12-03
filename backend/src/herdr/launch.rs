@@ -103,7 +103,7 @@ struct Pending {
     state: watch::Sender<State>,
 }
 
-struct Registered { owner: Owner, chat_id: String, token_seen: bool }
+struct Registered { owner: Owner, chat_id: String, stamp: crate::sessions::AgentStamp, token_seen: bool }
 
 enum Origin {
     Task(TaskLaunch),
@@ -334,8 +334,8 @@ impl Admission {
         self.pending.state.send_modify(|state| state.admission_claimed = false);
     }
 
-    pub(crate) fn confirm(self, chat_id: &str) -> ManagedRegistration {
-        self.pending.state.send_modify(|state| state.registered = Some(Registered { owner: self.owner, chat_id: chat_id.into(), token_seen: false }));
+    pub(crate) fn confirm(self, chat_id: &str, stamp: crate::sessions::AgentStamp) -> ManagedRegistration {
+        self.pending.state.send_modify(|state| state.registered = Some(Registered { owner: self.owner, chat_id: chat_id.into(), stamp, token_seen: false }));
         ManagedRegistration { target: self.target, startup: Arc::downgrade(&self.pending), acknowledged: false }
     }
 }
@@ -489,17 +489,26 @@ impl Launch {
         if self.pending.restore().is_some_and(|selected| !selected.matches(&identity) || ExpectedSession::pending_file(&identity)) {
             return Err(HerdrError::NativeSessionMismatch);
         }
-        if !self.launches.sessions.is_current_native(chat_id, &owner.session_id, self.pending.kind, owner.pid).await {
-            return Err(native_error("Chat registration is not online for the launch owner"));
-        }
-        let state = self.pending.state.borrow();
-        if let Some(error) = &state.identity_failure { return Err(error.clone()); }
-        if state.retry == Retry::OwnerChanged { return Err(state.retry_invalidation()); }
-        if state.closed || owner.ended(&state) { return Err(native_error("launch owner ended before input")); }
-        if !state.registered.as_ref().is_some_and(|registration| registration.token_seen && registration.owner.same_session(owner)) {
-            return Err(native_error("Chat registration is no longer valid for the launch owner"));
-        }
+        self.require_admission(chat_id).await?;
         Ok(identity)
+    }
+
+    pub(crate) async fn require_admission(&self, chat_id: &str) -> Result<(), HerdrError> {
+        let stamp = {
+            let state = self.pending.state.borrow();
+            if let Some(error) = &state.identity_failure { return Err(error.clone()); }
+            if state.retry == Retry::OwnerChanged { return Err(state.retry_invalidation()); }
+            let registration = state.registered.as_ref().filter(|row| row.chat_id == chat_id && row.token_seen)
+                .ok_or_else(|| native_error("Chat registration is no longer valid for the launch owner"))?;
+            if state.closed || registration.owner.ended(&state)
+                || state.owner.as_ref().is_none_or(|owner| !registration.owner.same_session(owner))
+            {
+                return Err(native_error("launch owner ended before input"));
+            }
+            registration.stamp
+        };
+        self.launches.sessions.recheck(chat_id, stamp).await
+            .map_err(|_| native_error("Chat registration is not online for the launch owner"))
     }
 }
 

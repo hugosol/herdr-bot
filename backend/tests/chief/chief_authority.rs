@@ -131,7 +131,7 @@ async fn finished(panel: &Panel, id: &str) -> Value {
 // Hold managed startup at the external CLI while different live/recovering
 // callers compete, then inspect public authority and authorization results.
 #[tokio::test(flavor="multi_thread",worker_threads=4)]
-async fn p32_real_restart_serializes_live_registration_and_resume_before_external_completion() {
+async fn session_identity_fork_groups_p32_real_restart_preserves_claim_and_serializes_resume() {
     let root = TempDir::new("chief P32"); let herdr = HerdrFixture::new("chief P32 CLI");
     configure(root.path(),&herdr); let mut panel = Panel::start(root.path(), &herdr);
     let (zone_a,task_a) = setup(&panel,root.path(),"alpha").await;
@@ -149,14 +149,18 @@ async fn p32_real_restart_serializes_live_registration_and_resume_before_externa
         assert_eq!(active["phase"], "registered");
         if id == "native-a" {
             assert_eq!(chat.event(panel.addr, "unregister", None).await.status, 200);
-            assert_eq!(current(&panel).await, Value::Null);
+            assert_eq!(current(&panel).await, active, "unregister releases only admission");
+            post(&panel, "/api/chief/release", json!({"claimId":active["claimId"]})).await;
         }
     }
     let first = herdr.chat_registration("native-a");
     let second = herdr.chat_registration("native-b");
+    let persisted = current(&panel).await;
     panel.stop();
     let mut panel = Panel::start(root.path(), &herdr);
-    assert_eq!(current(&panel).await, Value::Null, "registrations are transient across restart");
+    assert_eq!(current(&panel).await, persisted, "only admission is transient across restart");
+    assert_eq!(qualify(panel.addr, &second).await.status, 401);
+    post(&panel, "/api/chief/release", json!({"claimId":persisted["claimId"]})).await;
     let gate = root.path().join("release-start");
     let mut behavior = launch_behavior("native-a");
     behavior["agent_start_gate"] = json!({"wait_for_file":gate,"timeout_ms":10000});
@@ -179,7 +183,7 @@ async fn p32_real_restart_serializes_live_registration_and_resume_before_externa
     assert!(entered, "resume must reach external start");
     let (state, unrelated, restore) = competing.unwrap();
     assert_eq!(state["chatId"], first.chat_id);
-    assert_eq!(unrelated.chat_id, second.chat_id, "manual registration retains the historical group without acquiring the occupied chief role");
+    assert_eq!(unrelated.chat_id, second.chat_id, "manual registration preserves the group, not revoked authority");
     assert_eq!(restore.status, 409, "{}", restore.body);
     assert_eq!(value(resumed)["outcome"], "restored");
     let first_restored = herdr.chat_registration("native-a");
@@ -215,8 +219,10 @@ async fn p32_real_restart_serializes_live_registration_and_resume_before_externa
         assert_eq!(occupied.status, 409, "{}", occupied.body);
     }
     clock.advance(Duration::from_secs(30)); sessions.scan_expired().await;
-    assert_eq!(value(get_over_tcp(addr, "/api/chief").await)["current"], Value::Null);
-    assert_eq!(qualify(addr, &online).await.status, 401, "removed membership revokes subsequent consumer authorization");
+    assert_eq!(value(get_over_tcp(addr, "/api/chief").await), retained);
+    assert_eq!(qualify(addr, &online).await.status, 401, "removed admission revokes subsequent consumer authorization");
+    value(post_json_over_tcp(addr, "/api/chief/release", &json!({"claimId":retained["current"]["claimId"]}).to_string()).await);
+    assert_eq!(unrelated.event(addr, "unregister", None).await.status, 401, "restart also retired the unrelated token");
     let prompts_before = herdr.calls().iter().filter(|call| call["kind"] == "agent_prompt").count();
     herdr.set_behavior(launch_behavior("native-b"));
     let restored = value(post_json_over_tcp(addr, "/api/chats/resume", &second.selection("native-b", "pi").to_string()).await);

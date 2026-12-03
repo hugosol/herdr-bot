@@ -567,7 +567,7 @@ pub(crate) async fn commit(state: AppState, input: CommitRequest) -> Result<Outc
                 retro_input: None,
                 retro: None,
             },
-            None,
+            &state.chief,
             Some(launch),
         )
         .await;

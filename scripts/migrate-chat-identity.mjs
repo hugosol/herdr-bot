@@ -1,124 +1,229 @@
-import { constants, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { closeSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
-import { dirname, extname, isAbsolute, relative, resolve, sep } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
 
-function object(value) {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
-}
-
-function nonempty(value) {
-  return typeof value === 'string' && value.trim().length > 0
-}
-
-function within(parent, child) {
-  const rel = relative(parent, child)
-  return rel === '' || (!rel.startsWith(`..${sep}`) && rel !== '..' && !isAbsolute(rel))
-}
+const VERSION = 1
+const MAINTENANCE = 'Ordinary history writers stopped as declared by operator; no process check was performed.'
 
 function checkedPath(value, label) {
-  if (!nonempty(value) || !isAbsolute(value)) throw new Error(`${label} must be an absolute path`)
+  if (!value || !isAbsolute(value)) throw new Error(`${label} must be an absolute path`)
   const path = resolve(value)
-  let current = path
-  while (true) {
-    if (existsSync(current) && lstatSync(current).isSymbolicLink()) throw new Error(`${label} cannot traverse a symbolic link: ${current}`)
-    const parent = dirname(current)
-    if (parent === current) break
-    current = parent
+  const ancestors = [path]
+  for (let current = path; dirname(current) !== current;) {
+    current = dirname(current)
+    ancestors.push(current)
+  }
+  for (const current of ancestors.reverse()) {
+    let info
+    try { info = lstatSync(current) } catch (error) {
+      if (error.code !== 'ENOENT') throw error
+      break
+    }
+    if (info.isSymbolicLink()) throw new Error(`${label} cannot traverse a symbolic link: ${current}`)
   }
   return path
 }
 
-export function migrationPlan({ history, runDirectory }) {
-  history = checkedPath(history, 'history')
-  runDirectory = checkedPath(runDirectory, 'run-directory')
-  if (within(runDirectory, history)) throw new Error('History must not be inside the Run directory')
-  const records = JSON.parse(readFileSync(history, 'utf8'))
-  if (!Array.isArray(records)) throw new Error('History must contain a JSON array')
-  const ids = new Set()
-  let legacy = 0
-  for (const record of records) {
-    if (!object(record)) throw new Error('History entries must be objects')
-    if ('sourceBotId' in record) throw new Error('Migrate sourceBotId to sourceTaskId before this cutover')
-    if ('chatId' in record) {
-      if (!nonempty(record.chatId) || ids.has(record.chatId) || !Array.isArray(record.records)) throw new Error('Invalid or duplicate migrated Chat identity')
-      if ('sessionId' in record || 'sessionFile' in record || 'startupIdentityPath' in record) throw new Error('Migrated Chat still contains top-level native identity')
-      if (record.records.some(native => !object(native) || !nonempty(native.sessionId))) throw new Error('Invalid migrated native record')
-      ids.add(record.chatId)
-    } else {
-      if (!nonempty(record.sessionId) || 'records' in record) throw new Error('Invalid legacy history entry')
-      legacy++
+function parseHistory(bytes) {
+  let source, input
+  try {
+    source = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
+    input = JSON.parse(source, (key, value, context) => {
+      if (typeof value === 'string' && !value.isWellFormed()) throw new Error('Invalid Unicode')
+      if (typeof value === 'number') {
+        // Match the backend's integer wire format, including timestamps beyond 2^53.
+        if (key === 'firstRecordedAt') return /^\d{1,20}$/.test(context.source) ? BigInt(context.source) : null
+        if (key === 'version' && context.source !== String(VERSION)) return null
+      }
+      return value
+    })
+  } catch (error) {
+    throw new Error('Invalid history: malformed JSON or UTF-8', { cause: error })
+  }
+  // JSON.parse keeps only the last repeated property; that would hide a
+  // conflicting format marker or identity. Scan keys in the validated JSON.
+  const objects = []
+  for (const [token] of source.matchAll(/"[^"\\]*(?:\\.[^"\\]*)*"\s*:?|[{}]/g)) {
+    if (token === '{') objects.push(new Set())
+    else if (token === '}') objects.pop()
+    else if (token.endsWith(':')) {
+      const key = JSON.parse(token.slice(0, -1))
+      if (!key.isWellFormed()) throw new Error('Invalid history: malformed JSON object key')
+      const fields = objects.at(-1)
+      if (fields.has(key)) throw new Error('Invalid history: duplicate JSON field ' + key)
+      fields.add(key)
     }
   }
-  if (legacy && legacy !== records.length) throw new Error('Mixed legacy and migrated history requires inspection; refusing runtime reset')
-  const suffix = extname(history)
-  const stem = suffix ? history.slice(0, -suffix.length) : history
-  const candidates = [
-    { source: `${stem}.chief.json`, backup: 'chief.json', directory: false },
-    { source: `${stem}.delegations.json`, backup: 'delegations.json', directory: false },
-    { source: `${stem}.chief-reports.jsonl`, backup: 'chief-reports.jsonl', directory: false },
-    { source: `${stem}.chief-reports.receipts.jsonl`, backup: 'chief-reports.receipts.jsonl', directory: false },
-    { source: runDirectory, backup: 'runs', directory: true },
-  ]
-  for (const item of candidates) {
-    checkedPath(item.source, 'runtime data')
-    if (existsSync(item.source) && lstatSync(item.source).isDirectory() !== item.directory) throw new Error(`Unexpected runtime path type: ${item.source}`)
-  }
-  for (const item of candidates.filter(item => !item.directory)) {
-    if (within(runDirectory, item.source)) throw new Error('Run directory overlaps chief runtime data')
-  }
-  return { history, runDirectory, records, legacy, resets: legacy ? candidates.filter(item => existsSync(item.source)) : [] }
+  return input
 }
 
-export function applyMigration(plan, { backupDirectory, confirmedStopped = false }) {
-  if (!confirmedStopped) throw new Error('Stop the backend and old managed instances, then supply --confirm-stopped')
-  if (!plan.legacy) return { outcome: 'unchanged', chats: plan.records.length, resetPaths: [] }
-  const backup = checkedPath(backupDirectory, 'backup-directory')
-  if (existsSync(backup)) throw new Error('Backup directory must not exist')
-  if (within(plan.runDirectory, backup) || within(backup, plan.history) || within(backup, plan.runDirectory)) throw new Error('Backup directory overlaps migration inputs')
-  const original = readFileSync(plan.history)
-  if (JSON.stringify(JSON.parse(original.toString('utf8'))) !== JSON.stringify(plan.records)) throw new Error('History changed after planning; no changes made')
-  const mapping = []
-  const migrated = plan.records.map(record => {
-    const { sessionId, sessionFile, startupIdentityPath, ...metadata } = record
-    const chatId = randomUUID()
-    mapping.push({ sessionId, agentType: record.agentType ?? null, chatId })
-    return {
-      ...metadata,
-      chatId,
-      records: [{
-        sessionId,
-        agentType: record.agentType ?? null,
-        cwd: record.cwd ?? null,
-        sessionName: record.sessionName ?? null,
-        firstRecordedAt: record.firstRecordedAt,
-        ...(sessionFile == null ? {} : { sessionFile }),
-        ...(startupIdentityPath == null ? {} : { startupIdentityPath }),
-      }],
-    }
-  })
-  mkdirSync(backup, { recursive: false })
-  const manifest = { version: 1, phase: 'prepared', history: plan.history, runDirectory: plan.runDirectory, moved: [], mapping }
-  const manifestPath = resolve(backup, 'migration.json')
-  const saveManifest = () => writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`)
-  copyFileSync(plan.history, resolve(backup, 'history.json'), constants.COPYFILE_EXCL)
-  saveManifest()
-  const staged = `${plan.history}.chat-migration-${randomUUID()}.tmp`
-  try {
-    writeFileSync(staged, `${JSON.stringify(migrated, null, 2)}\n`, { flag: 'wx' })
-    for (const item of plan.resets) {
-      renameSync(item.source, resolve(backup, item.backup))
-      manifest.moved.push(item)
-      saveManifest()
-    }
-    renameSync(staged, plan.history)
-    manifest.phase = 'completed'
-    saveManifest()
-  } catch (error) {
-    if (existsSync(staged)) rmSync(staged)
-    throw new Error(`Migration stopped; keep the backend stopped and inspect ${manifestPath}: ${error.message}`, { cause: error })
+const object = value => value !== null && typeof value === 'object' && !Array.isArray(value)
+const text = value => typeof value === 'string'
+const id = value => text(value) && value.trim().length > 0
+const timestamp = value => typeof value === 'bigint' && value <= 0xffffffffffffffffn
+const oneOf = (...values) => value => values.includes(value)
+
+function validate(value, location, required, optional = {}) {
+  if (!object(value)) throw new Error('Invalid history: ' + location + ' must be an object')
+  for (const [key, check] of Object.entries(required)) {
+    if (!Object.hasOwn(value, key) || !check(value[key], location + '.' + key)) invalidField(location, key)
   }
-  return { outcome: 'migrated', chats: migrated.length, backupDirectory: backup, resetPaths: manifest.moved.map(item => item.source) }
+  for (const key of Object.keys(value)) {
+    if (Object.hasOwn(required, key)) continue
+    if (!Object.hasOwn(optional, key) || (value[key] !== null && !optional[key](value[key], location + '.' + key))) {
+      invalidField(location, key)
+    }
+  }
+  return true
+}
+
+function invalidField(location, key) {
+  throw new Error('Invalid history: unexpected or invalid ' + location + '.' + key)
+}
+
+const identity = { agentType: id, sessionId: id }
+const chat = { chatId: id, firstRecordedAt: timestamp }
+const native = { sessionId: id, firstRecordedAt: timestamp }
+const nativeMetadata = { cwd: text, sessionName: text, sessionFile: text, startupIdentityPath: text }
+
+function launchOptions(value, location) {
+  return validate(value, location, {
+    agent: oneOf('omp', 'pi', 'pi-durable'),
+    taskType: oneOf('normal', 'manager', 'chief'),
+    role: oneOf('standalone', 'chiefDelegated', 'manager', 'node', 'nestedManager', 'chief'),
+    workspaceName: text,
+    trigger: (trigger, field) => validate(trigger, field, { model: text, thinking: text, prompt: text }, { skill: text }),
+  }, {
+    providerModel: text, suite: text, zoneId: text, workspaceTarget: oneOf('default', 'current'),
+    chatNameRule: text, input: text,
+    retro: (selector, field) => validate(selector, field, { ...identity, chatId: id }),
+  })
+}
+
+function noMixedFormat() {
+  throw new Error('Mixed history formats; migration will not guess at ownership')
+}
+
+function validateLegacy(chats) {
+  const ids = new Set()
+  const grouped = chats.some(row => object(row) && Array.isArray(row.records))
+  const required = { ...chat, records: Array.isArray }
+  const options = { memo: text, sessionName: text, agentType: id, cwd: text, nameFromZone: value => typeof value === 'boolean',
+    sourceTaskId: text, launchOptions, originalWorkspaceId: text }
+  const legacyNativeMetadata = { ...nativeMetadata, agentType: id }
+  for (const [i, row] of chats.entries()) {
+    const field = 'legacy Chat[' + i + ']'
+    if (grouped && object(row) && ('version' in row || 'sessionId' in row || ('chatId' in row && !('records' in row)))) noMixedFormat()
+    validate(row, field, required, options)
+    if (row.nameFromZone === null) invalidField(field, 'nameFromZone')
+    if (ids.has(row.chatId)) invalidField(field, 'chatId (duplicate)')
+    ids.add(row.chatId)
+    for (const [j, session] of row.records.entries()) {
+      if (object(session) && 'chatId' in session) noMixedFormat()
+      validate(session, field + '.records[' + j + ']', native, legacyNativeMetadata)
+    }
+  }
+}
+
+function identityKey(agentType, sessionId) {
+  return JSON.stringify([agentType, sessionId])
+}
+
+function validateCurrent(catalog) {
+  if (object(catalog) && Object.hasOwn(catalog, 'version') && catalog.version !== VERSION) {
+    throw new Error('Unsupported ordinary history version')
+  }
+  validate(catalog, 'catalog', { version: value => value === VERSION, chats: Array.isArray, sessions: Array.isArray })
+  const chats = new Set()
+  const roots = new Map()
+  const chatOptions = { memo: text, root: (root, location) => validate(root, location, identity) }
+  for (const [i, row] of catalog.chats.entries()) {
+    const field = 'Chat[' + i + ']'
+    if (object(row) && 'records' in row) noMixedFormat()
+    validate(row, field, chat, chatOptions)
+    if (chats.has(row.chatId)) invalidField(field, 'chatId')
+    chats.add(row.chatId)
+    if (row.root) {
+      const key = identityKey(row.root.agentType, row.root.sessionId)
+      if (roots.has(key)) invalidField(field, 'root')
+      roots.set(key, row.chatId)
+    }
+  }
+  const seen = new Set()
+  const currentNative = { ...native, agentType: id }
+  const currentNativeMetadata = { ...nativeMetadata, chatId: id, launchTitle: text, sourceTaskId: text, launchOptions, originalWorkspaceId: text }
+  for (const [i, row] of catalog.sessions.entries()) {
+    const field = 'session[' + i + ']'
+    if (object(row) && 'records' in row) noMixedFormat()
+    validate(row, field, currentNative, currentNativeMetadata)
+    const key = identityKey(row.agentType, row.sessionId)
+    if (seen.has(key)) invalidField(field, 'identity (duplicate)')
+    seen.add(key)
+    if (row.chatId && (!chats.has(row.chatId) || (roots.has(key) && roots.get(key) !== row.chatId))) invalidField(field, 'chatId')
+  }
+}
+
+function convert(chats) {
+  const groups = []
+  const winners = new Map()
+  for (const { chatId, firstRecordedAt, memo, records } of chats) {
+    groups.push({ chatId, firstRecordedAt, memo })
+    for (const record of records) {
+      const agentType = record.agentType ?? 'unknown'
+      const key = identityKey(agentType, record.sessionId)
+      const previous = winners.get(key)
+      if (!previous || record.firstRecordedAt > previous.firstRecordedAt) {
+        winners.set(key, { ...record, agentType, chatId })
+      }
+    }
+  }
+  return { version: VERSION, chats: groups, sessions: Array.from(winners.values()) }
+}
+
+function writeNew(path, bytes) {
+  const fd = openSync(path, 'wx')
+  try {
+    try {
+      writeFileSync(fd, bytes)
+      fsyncSync(fd)
+    } finally {
+      closeSync(fd)
+    }
+  } catch (error) {
+    removeAfterFailure(path, error)
+  }
+}
+
+function removeAfterFailure(path, error, remove = rmSync) {
+  try { remove(path) } catch (cleanup) {
+    throw new Error(`${error.message}; could not remove ${path}: ${cleanup.message}`, { cause: error })
+  }
+  throw error
+}
+
+function saveBackup(directory, original) {
+  try {
+    mkdirSync(directory)
+    try { writeNew(join(directory, 'history.json'), original) } catch (error) {
+      removeAfterFailure(directory, error, rmdirSync)
+    }
+  } catch (error) {
+    throw new Error(`Could not save original history to backup directory ${directory}: ${error.message}`, { cause: error })
+  }
+}
+
+function replaceHistory(history, catalog, backupDirectory) {
+  const staged = join(dirname(history), `.chat-history-migration-${randomUUID()}.tmp`)
+  const recovery = `keep history writers stopped; original backup: ${join(backupDirectory, 'history.json')}`
+  try {
+    const json = JSON.stringify(catalog, (_, value) => typeof value === 'bigint' ? JSON.rawJSON(value.toString()) : value, 2)
+    writeNew(staged, `${json}\n`)
+  } catch (error) {
+    throw new Error(`History staging failed: ${error.message}; ${recovery}`, { cause: error })
+  }
+  try { renameSync(staged, history) } catch (error) {
+    removeAfterFailure(staged, new Error(`Could not replace ordinary history: ${error.message}; ${recovery}`, { cause: error }))
+  }
 }
 
 function optionsOf(argv) {
@@ -128,10 +233,10 @@ function optionsOf(argv) {
     if (arg === '--apply') options.apply = true
     else if (arg === '--confirm-stopped') options.confirmedStopped = true
     else if (arg === '--help') options.help = true
-    else if (['--history', '--run-directory', '--backup-directory'].includes(arg)) {
+    else if (arg === '--history' || arg === '--backup-directory') {
       const value = argv[++i]
       if (!value || value.startsWith('--')) throw new Error(`Missing value for ${arg}`)
-      const key = { '--history': 'history', '--run-directory': 'runDirectory', '--backup-directory': 'backupDirectory' }[arg]
+      const key = arg === '--history' ? 'history' : 'backupDirectory'
       if (key in options) throw new Error(`Repeated option ${arg}`)
       options[key] = value
     } else throw new Error(`Unknown option ${arg}`)
@@ -139,22 +244,38 @@ function optionsOf(argv) {
   return options
 }
 
-export function main(argv) {
+function main(argv) {
   const options = optionsOf(argv)
   if (options.help) {
-    console.log('Usage: node scripts/migrate-chat-identity.mjs --history <absolute-file> --run-directory <absolute-directory> [--apply --confirm-stopped --backup-directory <new-absolute-directory>]')
-    console.log('Without --apply, print the exact proposed changes without writing. Read docs/chat-identity-migration.md before applying. Never run against an active backend.')
+    console.log('Usage: node scripts/migrate-chat-identity.mjs --history <absolute-file> [--apply --confirm-stopped --backup-directory <new-absolute-directory>]')
+    console.log('Without --apply, print the plan without writing. Read docs/chat-identity-migration.md before applying.')
+    console.log('Apply only in a maintenance window with all ordinary history writers stopped. --confirm-stopped is an operator declaration, not a process check. This is not an online migration.')
     return
   }
-  const plan = migrationPlan(options)
-  const result = options.apply ? applyMigration(plan, options) : {
-    outcome: 'plan', history: plan.history, chats: plan.records.length, legacyChats: plan.legacy,
-    resetPaths: plan.resets.map(item => item.source),
-    note: plan.legacy ? 'Apply migrates history and moves only listed runtime data to a new backup directory.' : 'No legacy Chat entries; no history or runtime data will be changed.',
+  if (options.apply && !options.confirmedStopped) throw new Error('Stop all ordinary history writers in a maintenance window, then supply --confirm-stopped')
+  const history = checkedPath(options.history, 'history')
+  if (!lstatSync(history).isFile()) throw new Error('History must be a regular file')
+  const original = readFileSync(history)
+  const input = parseHistory(original)
+  const legacy = Array.isArray(input)
+  if (legacy) validateLegacy(input)
+  else validateCurrent(input)
+  const catalog = legacy ? convert(input) : input
+  const counts = { chats: catalog.chats.length, sessions: catalog.sessions.length }
+  if (!options.apply || !legacy) {
+    const result = options.apply
+      ? { outcome: 'unchanged', ...counts, maintenance: MAINTENANCE }
+      : { outcome: 'plan', ...counts, willMigrate: legacy }
+    console.log(JSON.stringify(result))
+    return
   }
-  console.log(JSON.stringify(result, null, 2))
+  const backupDirectory = checkedPath(options.backupDirectory, 'backup-directory')
+  saveBackup(backupDirectory, original)
+  replaceHistory(history, catalog, backupDirectory)
+  console.log(JSON.stringify({ outcome: 'migrated', ...counts, backupDirectory, maintenance: MAINTENANCE }))
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  try { main(process.argv.slice(2)) } catch (error) { console.error(error.message); process.exitCode = 1 }
+try { main(process.argv.slice(2)) } catch (error) {
+  console.error(error.message)
+  process.exitCode = 1
 }

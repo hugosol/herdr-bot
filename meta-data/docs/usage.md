@@ -136,7 +136,7 @@ Map 型 Bot 使用其定义中的 `map_file` 绑定。`call_bot` 动作须另填
 
 要发送消息，把规则的 `action` 写成 `{"type":"send_message","target":{"type":"chat","chat_id":"<完整 Chat ID>"},"input":"原文"}`。固定目标使用精确 Chat ID，不按名称或最近会话选择。也可以写 `"target":{"type":"current_chief"}`，在本次动作执行时使用后端认可的当前 chief。
 
-发送要求有当前有效且可核验的在线 Herdr 目标；不 Resume、不切换宿主焦点，不自动重发。`input` 是完整消息，保留首尾空白与换行，不拼接 Task 指示。宿主确认提交不代表对方已读，发送结果不确定不表示未投递。只有确定没有当前 chief 才是 `ChiefAbsent`；离线、发起／恢复中、占位或查询失败都不是不存在。后端重启后不从历史或旧进程恢复 chief 资格，旧接入凭据也不能重新登记。
+发送要求有当前有效且可核验的在线 Herdr 目标；不 Resume、不切换宿主焦点，不自动重发。`input` 是完整消息，保留首尾空白与换行，不拼接 Task 指示。宿主确认提交不代表对方已读，发送结果不确定不表示未投递。只有确定没有当前 chief 才是 `ChiefAbsent`；离线、发起／恢复中、占位或查询失败都不是不存在。后端重启保留当前 chief 角色，但清除在线接入；在该 Chat 获得新接入前，投递结果为离线而不是不存在。旧接入凭据不能重新登记。
 
 ## Trigger 有序降级
 
@@ -592,14 +592,14 @@ chief 先呈现已核实的复用方案。用户拒绝复用时，由用户决�
 chief Task 经既有 `POST /api/chats` 发起，通过 `POST /api/chief/locate` 定位，并经 `POST /api/chats/resume` 显式选择原生记录恢复；所有入口共享同一占位，不按浏览器、zone 或 Task 分区。占位先持久保存再调用 Herdr；chief 启动须在提交初始输入前确认真实原生身份并保存来源。普通会话的名称、客户端声明角色或同名 Task 不授予 chief 资格。
 
 - `GET /api/chief` 返回 `{current: null}` 或 `{current: {claimId, creationId?, chatId?, phase}}`。`claimId` 是本次授权身份，不是密码；`creationId` 对应既有创建进度，`chatId` 仅在原生身份已确认或用户明确恢复该历史 Chat 时出现。
-- `phase` 为 `starting`（新发起）、`resuming`（恢复占位）、`awaiting-registration`（身份已确认，等待登记）、`registered`（当前登记保留）或 `uncertain`（已尝试的外部效果未确认）。不能把无 `chatId` 的占位或 `uncertain` 当作“没有 chief”再次发起。
-- `POST /api/chief/qualify` 接受 `{chatId}`，只有当前 `registered` 身份返回 `{current: {...}}`；其余返回 `409 chief-not-current`。委派与报告接收消费者在实际授权点重新判断，不缓存先前的成功回执，不以工具存在或 Task 类型代替当前资格。
-- 已有 `POST /api/sessions/events` 的 register / unregister 与维护扫描共同维护资格。离线但仍保留的登记继续占位；超过在线与离线窗口并被扫描清除，或明确 unregister，才释放其授权。旧进程不被强制终止，旧 token 不能恢复资格，普通手动重新接入也不继承 chief 身份；可由用户显式 Resume 重新竞争空位。
+- `phase` 为 `starting`（新发起）、`resuming`（恢复占位）、`awaiting-registration`（身份已确认，等待登记）、`registered`（Chat 的角色已确认，不代表在线）或 `uncertain`（已尝试的外部效果未确认）。不能把无 `chatId` 的占位或 `uncertain` 当作“没有 chief”再次发起。
+- `POST /api/chief/qualify` 接受 `{chatId}`，要求本次有效的在线接入凭据，且该 Chat 持有已确认的当前 chief 角色，才返回 `{current: {...}}`。委派与报告接收在实际授权点重新判断，不缓存先前的成功回执，不以工具存在或 Task 类型代替当前资格。
+- 同一原生 session 与同一 Chat 各最多有一条有效登记。离线保留期间仍占用，但不能执行业务；有效心跳可恢复在线。注销或保留期结束只解除接入占用，不释放 Chat 的 chief 角色。该 Chat 重新接入后使用新凭据，保持原有的当前角色；旧凭据不能复活。
 - `POST /api/chief/release` 接受当前 `{claimId}`，明确注销该授权，返回 `{current:null, released:{...}}`；陈旧 claim 返回 `409 chief-not-current`。这也用于用户检查不确定的外部现场后明确解除尚未绑定的占位。不会终止进程、删除原生 Chat 或把不确定效果改称未发生；已解除的事实仍保存在权威记录中。
 
 冲突的发起／恢复／登记返回 `409 chief-occupied`，不排队或自动重试。明确的外部启动拒绝释放未绑定占位；超时、不可理解响应或无法观察外部命令结束保留占位与不确定事实。权威存储失败返回 `chief-storage-failed`，不当作空状态继续启动。
 
-权威记录位于 `sessions.history_file` 同目录、以 `chief.json` 替换其扩展名的独立文件（如 `history.json` → `history.chief.json`），使用既有原子持久化。后端重启清空会话登记和接入 token；旧 token 不能复权，原 chief 只能通过明确的历史 Resume 重新接入并竞争空位。尚未完成登记的发起／恢复占位跨重启保留，避免把外部结果不明当作未创建。这里只约束后端认可的有效职责，不承诺唯一存活进程，也不迁移对话上下文。
+权威记录位于 `sessions.history_file` 同目录、以 `chief.json` 替换其扩展名的独立文件（如 `history.json` → `history.chief.json`），使用既有原子持久化。后端重启清空会话登记和接入 token，但不清除已经确认的当前 chief。未重新接入前，该 Chat 不能执行业务。尚未完成登记的发起／恢复占位跨重启保留，避免把外部结果不明当作未创建。这里只约束后端认可的有效职责，不承诺唯一存活进程，也不迁移对话上下文。
 
 ## Task 类型与固定角色扩展
 
@@ -660,7 +660,7 @@ Task 配置分为两组：
 
 登记使用本次接入的不可变 token。在线时允许经角色授权的业务请求；离线保留期暂停业务权限并阻止 Resume，匹配 token 的心跳可以恢复在线。有效 off、超期清除和后端重启撤销旧资格。手动重新 connect 创建新 Chat；历史 Resume 明确沿用原 Chat 并获得新 token。已有接入时重复 connect 不创建第二条登记。
 
-不增加存活进程账本，不保证后端重启后恢复旧运行状态。登记清除后旧进程可能仍存活，但旧 token 不能刷新、注销或操作新的登记。首次升级按[离线迁移命令](../../docs/chat-identity-migration.md#离线迁移命令)保留 Chat 历史并备份重置旧 Run、chief 运行数据。
+不增加存活进程账本，不保证后端重启后恢复旧运行状态。登记清除后旧进程可能仍存活，但旧 token 不能刷新、注销或操作新的登记。升级到 ADR 0022 的普通会话历史格式时，先在维护窗口停止所有普通历史写入方，再按[离线迁移命令](../../docs/chat-identity-migration.md#离线迁移命令)备份并转换历史；保留原 Chat ID、备忘及 Run、chief、委派与报告等业务数据，不操作裸连 Chat 或原生会话文件。
 
 ## 历史 Chat Retro
 

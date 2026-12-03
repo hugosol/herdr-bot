@@ -80,7 +80,7 @@ impl Drop for OwnedProcess {
 // backend restart. A sender that consults history or guesses from live host
 // inventory would contact the old target. Old credentials must not re-register.
 #[tokio::test]
-async fn restart_does_not_recover_chief_from_history_or_old_credentials() {
+async fn session_identity_fork_groups_restart_retains_offline_chief_without_recovering_credentials() {
     let fixture = Fixture::new();
     let backend = fixture.start().await;
     let chief = task(&fixture, &backend, "chief").await;
@@ -115,15 +115,15 @@ async fn restart_does_not_recover_chief_from_history_or_old_credentials() {
     fixture.definitions(json!([rule("after-restart", json!({"type":"startup"}), json!({"type":"current_chief"}), MESSAGE)]));
     let backend = fixture.start_with_behavior(behavior).await;
     // Let the startup Trigger be the first authority consumer after boot.
-    action_outcome(&fixture, "after-restart", "chief-absent").await;
-    assert!(current(&backend).await.is_null());
+    action_outcome(&fixture, "after-restart", "chief-offline").await;
+    assert_eq!(current(&backend).await["chatId"], old.chat_id);
     assert_eq!(qualify(&backend, &old).await, 401);
     assert_eq!(old.event(backend.addr, "heartbeat", None).await.status, 401);
     let replay = json!({"kind":"register", "sessionId":"previous-chief",
         "data":{"agentType":"pi", "cwd":fixture.path().join("selected")}});
     assert_eq!(old.request(backend.addr, "POST", "/api/sessions/events", Some(&replay.to_string())).await.status, 401);
     assert_eq!(qualify(&backend, &old).await, 401);
-    assert!(current(&backend).await.is_null());
+    assert_eq!(current(&backend).await["chatId"], old.chat_id);
     assert!(old_owner.0.try_wait().unwrap().is_none(), "old observed process survived backend restart");
     assert_eq!(fixture.host.calls().len(), calls_before, "no old target lookup or prompt");
     assert_eq!(fixture.submitted(), submissions_before);
@@ -406,6 +406,8 @@ async fn pending_restoration_is_not_chief_absence() {
     let backend = fixture.start().await;
     let chief = task(&fixture, &backend, "chief").await;
     let (old, _) = start_chat(&fixture, &backend, &chief, "restoring").await;
+    let claim = current(&backend).await;
+    ok(post_json_over_tcp(backend.addr, "/api/chief/release", &json!({"claimId":claim["claimId"]}).to_string()).await);
     let submissions_before = fixture.submitted();
     drop(backend);
     schedule(&fixture, once_after(4), json!({"type":"current_chief"}));
@@ -517,8 +519,8 @@ async fn ambiguous_send_does_not_reclassify_or_replay_the_message() {
     drop(backend);
 
     let backend = fixture.start().await;
-    action_outcome(&fixture, "load-witness", "chief-absent").await;
-    assert!(current(&backend).await.is_null());
+    action_outcome(&fixture, "load-witness", "chief-offline").await;
+    assert_eq!(current(&backend).await, claim);
     assert!(!crate::common::wait_until(window, || {
         fs::read_to_string(fixture.path().join("backend.stderr")).unwrap().contains("rule=deliver ")
     }).await, "the expired invocation cannot resume on restart");

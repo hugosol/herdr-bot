@@ -138,7 +138,8 @@ fn register(session_id: &str) -> String {
     json!({
         "sessionId": session_id,
         "kind": "register",
-        "data": { "cwd": "C:/work/agent", "agentType":"omp", "forkSources":[{"kind":"root","sessionId":session_id}] },
+        "data": { "cwd": "C:/work/agent", "agentType":"omp",
+                    "forkSources":[{"kind":"root","sessionId":session_id}] },
     })
     .to_string()
 }
@@ -588,7 +589,8 @@ impl Panel {
             .post_json(json!({
                 "sessionId": session_id,
                 "kind": "register",
-                "data": { "cwd": "C:/work/agent", "agentType":"omp", "forkSources":[{"kind":"root","sessionId":session_id}] },
+                "data": { "cwd": "C:/work/agent", "agentType":"omp",
+                    "forkSources":[{"kind":"root","sessionId":session_id}] },
             }))
             .await;
         assert_eq!(response.status, 200, "注册应被接受：{}", response.body);

@@ -203,7 +203,8 @@ async fn agent_type_round_trips_through_upserts_and_snapshots() {
     let mut server = SessionServer::start().await;
     for (index, agent_type) in ["pi", "omp"].into_iter().enumerate() {
         let response = server.post(&json!({
-            "sessionId":"native", "kind":"register", "data":{"cwd":"C:/work","agentType":agent_type,"forkSources":[{"kind":"root","sessionId":"native"}]},
+            "sessionId":"native", "kind":"register", "data":{"cwd":"C:/work","agentType":agent_type,
+                "forkSources":[{"kind":"root","sessionId":"native"}]},
         }).to_string()).await;
         let chat = registration(&response, index + 1);
         let view = upsert_view(server.take_frame());
@@ -225,8 +226,8 @@ async fn register_keeps_optional_fields_out_of_the_view_unless_present() {
 
     let response = server
         .post(
-            r#"{"sessionId":"s1","kind":"register","data":{"cwd":"C:/work","agentType":"omp","forkSources":[{"kind":"root","sessionId":"s1"}],"sessionName":"面板调试",
-                "sessionFile":"C:/s.jsonl","model":"opus-4.6","pid":4242}}"#,
+            r#"{"sessionId":"s1","kind":"register","data":{"cwd":"C:/work","agentType":"omp","sessionName":"面板调试",
+                "sessionFile":"C:/s.jsonl","model":"opus-4.6","pid":4242,"forkSources":[{"kind":"root","sessionId":"s1"}]}}"#,
         )
         .await;
     let first = registration(&response, 1);
@@ -236,7 +237,7 @@ async fn register_keeps_optional_fields_out_of_the_view_unless_present() {
     }));
 
     let response = server.post(
-        r#"{"sessionId":"s2","kind":"register","data":{"cwd":"C:/w2","agentType":"pi","forkSources":[{"kind":"root","sessionId":"s2"}],"sessionName":null,"model":null}}"#,
+        r#"{"sessionId":"s2","kind":"register","data":{"cwd":"C:/w2","agentType":"pi","sessionName":null,"model":null,"forkSources":[{"kind":"root","sessionId":"s2"}]}}"#,
     ).await;
     let second = registration(&response, 2);
     assert_eq!(upsert_view(server.take_frame()), json!({
@@ -257,7 +258,7 @@ async fn registration_cannot_adopt_a_chat_by_supplying_its_id() {
 }
 
 #[tokio::test]
-async fn manual_registration_with_the_same_native_id_cannot_displace_a_live_connection() {
+async fn session_identity_fork_groups_duplicate_registration_does_not_publish_or_reset_state() {
     let mut server = SessionServer::start().await;
     let first = server.register("native").await;
     server.take_frame();
@@ -292,7 +293,7 @@ async fn state_and_heartbeat_upsert_the_state_idempotently() {
 }
 
 #[tokio::test]
-async fn unregister_removes_the_row_and_a_later_register_builds_a_new_one() {
+async fn session_identity_fork_groups_unregister_removes_only_admission_and_reconnect_reuses_group() {
     let mut server = SessionServer::start().await;
     let first = server.register("s1").await;
     server.take_frame();

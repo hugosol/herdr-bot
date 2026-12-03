@@ -134,6 +134,59 @@ fn register(session_id: &str, session_file: Option<&str>) -> String {
     json!({ "sessionId": session_id, "kind": "register", "data": data }).to_string()
 }
 
+// S1 / P22-P23: elapsed online time denies business, not occupancy; only a
+// valid heartbeat restores online, and expiry finally lets a sibling enter.
+#[tokio::test]
+async fn session_identity_fork_groups_offline_retention_then_releases_both_identities() {
+    let server = LifecycleServer::start().await;
+    let addr = server.server.addr();
+    let register = |session: &str, fork_sources: Value| json!({"kind":"register","sessionId":session,"data":{
+        "agentType":"omp","cwd":"C:/work/agent","forkSources":fork_sources
+    }}).to_string();
+    let root = register("retained", json!([{"kind":"root","sessionId":"retained"}]));
+    let sibling = register("sibling", json!([{"kind":"fork","sessionId":"sibling","parentSessionId":"retained"}]));
+    let event = "/api/sessions/events";
+    let first = common::ChatCredentials::from_registration(&post_json_over_tcp(addr, event, &root).await);
+    let mut observer = server.observe().await;
+    server.advance(Duration::from_secs(11));
+    server.maintain().await;
+    assert_eq!(observer.next_event("upsert").await.json()["session"]["online"], false);
+    for request in [&root, &sibling] {
+        let response = post_json_over_tcp(addr, event, request).await;
+        assert_eq!(response.status, 409, "{}", response.body);
+        assert_eq!(serde_json::from_str::<Value>(&response.body).unwrap()["code"], "chat-occupied");
+    }
+    let claim = json!({"chatId":first.chat_id}).to_string();
+    let qualify = || first.request(addr, "POST", "/api/chief/qualify", Some(&claim));
+    let response = qualify().await;
+    assert_eq!(response.status, 409);
+    assert_eq!(serde_json::from_str::<Value>(&response.body).unwrap()["code"], "chat-offline");
+    assert_accepted(&first.event(addr, "heartbeat", None).await);
+    assert_eq!(observer.next_event("upsert").await.json()["session"]["online"], true);
+    assert_eq!(serde_json::from_str::<Value>(&qualify().await.body).unwrap()["code"], "chief-not-current");
+
+    server.advance(Duration::from_secs(41));
+    server.maintain().await;
+    assert_eq!(observer.next_event("remove").await.json()["chatId"], first.chat_id);
+    assert!(server.read_sessions().await.is_empty());
+    assert_eq!(first.event(addr, "heartbeat", None).await.status, 401);
+    let next = common::ChatCredentials::from_registration(&post_json_over_tcp(addr, event, &sibling).await);
+    assert_eq!(next.chat_id, first.chat_id);
+    assert!(next.token != first.token, "new admission must issue a new token");
+    assert_eq!(first.event(addr, "heartbeat", None).await.status, 401);
+    assert_accepted(&next.event(addr, "state", Some(json!({"value":"awaiting-input"}))).await);
+    let observed = server.read_sessions().await;
+    assert_eq!(observed.len(), 1);
+    assert_eq!(observed[0]["sessionId"], "sibling");
+    assert_eq!(observed[0]["state"], "awaiting-input");
+    server.advance(Duration::from_secs(9));
+    assert_eq!(first.event(addr, "heartbeat", None).await.status, 401);
+    server.advance(Duration::from_secs(2));
+    assert_eq!(server.read_sessions().await[0]["online"], false, "stale heartbeat must not extend the new deadline");
+    assert_accepted(&next.event(addr, "heartbeat", None).await);
+    assert_eq!(server.read_sessions().await[0]["online"], true);
+}
+
 /// 读到指定的命名事件为止（跳过 keep-alive 注释帧）；超时即用例失败。
 ///
 /// 慢用例里两个窗口串起来约 45 秒，期间必然出现 keep-alive，因此不能只取「下一帧」。
