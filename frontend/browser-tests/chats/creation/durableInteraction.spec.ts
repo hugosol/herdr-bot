@@ -295,3 +295,227 @@ test('pi-durable:interaction follows two real Chats across tab switches, streame
     await provider.close()
   }
 })
+
+test('pi-durable:reconnect refreshes, reconnects and reopens a real page without restarting or replaying input', async ({ page, context }, testInfo) => {
+  const name = 'Owned reconnect Chat'
+  const initial = 'Owned reconnect initial instruction'
+  const question = 'Identical bytes, independent input after recovery'
+  const firstReply = 'Initial browser reply.'
+  const toolReply = 'Reply committed during the SSE gap.'
+  const nextReply = 'A separate browser reply.'
+  const captured: string[][] = []
+  const provider = await startLoopbackHttpServer(async (request, response) => {
+    if (request.method !== 'POST' || request.url !== '/v1/chat/completions' || request.headers.authorization !== 'Bearer ' + FIXTURE_KEY) {
+      response.writeHead(400).end()
+      return
+    }
+    const buffers: Buffer[] = []
+    for await (const buffer of request) buffers.push(buffer)
+    const { messages } = JSON.parse(Buffer.concat(buffers).toString()) as { messages: { role: string; content: string }[] }
+    const users = messages.filter(message => message.role === 'user').map(message => message.content)
+    captured.push(users)
+    response.writeHead(200, { 'content-type': 'text/event-stream' })
+    if (users.length === 2 && !messages.some(message => message.role === 'tool')) {
+      const frame = (delta: object, finish: string | null) => 'data: ' + JSON.stringify({ id: 'owned-reconnect', object: 'chat.completion.chunk',
+        created: 1, model: 'mechanical', choices: [{ index: 0, delta, finish_reason: finish }] }) + '\n\n'
+      response.end(frame({ role: 'assistant', tool_calls: [{ index: 0, id: 'owned-read', type: 'function',
+        function: { name: 'read', arguments: '{"path":"owned.txt"}' } }] }, null) + frame({}, 'tool_calls') + 'data: [DONE]\n\n')
+      return
+    }
+    response.end(chunk(users.length === 1 ? firstReply : users.length === 2 ? toolReply : nextReply) + chunk('', true) + 'data: [DONE]\n\n')
+  })
+  try {
+    const server = await startServer()
+    let confirmExit: (() => Promise<void>) | undefined
+    try {
+      const directory = path.dirname(server.localConfigPath)
+      fs.writeFileSync(path.join(directory, 'owned.txt'), 'reconnect fixture\n')
+      fs.writeFileSync(path.join(directory, 'auth.json'), JSON.stringify({ fixture: { type: 'api_key', key: FIXTURE_KEY } }))
+      fs.writeFileSync(path.join(directory, 'models.json'), JSON.stringify({ providers: { fixture: {
+        baseUrl: provider.baseURL + '/v1', api: 'openai-completions', models: [{ id: 'mechanical' }],
+      } } }))
+      const project = fileURLToPath(new URL('../../../../', import.meta.url))
+      fs.appendFileSync(server.localConfigPath, '\nproject = ' + JSON.stringify(project) + '\n[core.chat.pi-durable]\nnode = ' +
+        JSON.stringify(process.execPath) + "\nauth_file = 'auth.json'\ndata_directory = 'durable'\n")
+      fs.writeFileSync(server.metadataFile, fs.readFileSync(server.metadataFile, 'utf8').replace('openai-codex/gpt-6.2-sol', 'fixture/mechanical'))
+      await server.restart()
+      await jsonPost(server.baseURL, '/api/zones', { id: 'owned-reconnect', path: directory })
+      await jsonPost(server.baseURL, '/api/tasks', {
+        name, chatName: name, agent: 'pi-durable', defaultZone: 'owned-reconnect',
+        model: 'gpt-6.2-sol', thinking: 'medium', skill: null, prompt: initial,
+      })
+      const { tasks } = await server.getTasks()
+
+      // The page uses real HTTP. Only the browser-facing connections are
+      // interrupted; no injected SSE frames or substitute product responses.
+      const streams = new Set<() => void>()
+      let gate: PromiseWithResolvers<void> | undefined
+      let streamAttempts = 0
+      let lostReceipt = false
+      let lostStatus: number | undefined
+      const inputs: { requestId: string; runId: string; text: string }[] = []
+      let launches = 0
+      let resumes = 0
+      const relay = await startLoopbackHttpServer(async (request, response) => {
+        const pathname = request.url ?? '/'
+        const isStream = pathname.startsWith(CHATS + '/events?')
+        const isInput = request.method === 'POST' && pathname.endsWith('/input')
+        if (request.method === 'POST' && pathname === CHATS) launches++
+        if (request.method === 'POST' && pathname.endsWith('/resume')) resumes++
+        const controller = new AbortController()
+        const disconnect = () => response.destroy()
+        response.once('close', () => { controller.abort(); streams.delete(disconnect) })
+        try {
+          if (isStream) {
+            streamAttempts++
+            await gate?.promise
+            if (controller.signal.aborted) return
+            streams.add(disconnect)
+          }
+          const headers = new Headers()
+          if (request.headers['content-type']) headers.set('content-type', request.headers['content-type'])
+          const buffers: Buffer[] = []
+          if (request.method === 'POST') for await (const buffer of request) buffers.push(buffer)
+          const body = buffers.length ? Buffer.concat(buffers) : undefined
+          if (isInput) inputs.push(JSON.parse(body!.toString()))
+          const upstream = await fetch(server.baseURL + pathname, { method: request.method, headers, body, signal: controller.signal })
+          if (isInput && lostReceipt) {
+            lostReceipt = false
+            lostStatus = upstream.status
+            const receipt = await upstream.text()
+            // Forward the genuine status and start of the body, then drop
+            // the connection. Chrome cannot retry an unstarted response.
+            response.writeHead(upstream.status, {
+              'content-type': upstream.headers.get('content-type')!, 'content-length': Buffer.byteLength(receipt),
+            })
+            response.write(receipt.slice(0, 1), () => response.socket?.end())
+            return
+          }
+          response.writeHead(upstream.status, { 'content-type': upstream.headers.get('content-type') ?? 'application/octet-stream' })
+          if (upstream.body) for await (const data of upstream.body) response.write(data)
+          response.end()
+        } catch (error) {
+          if (!controller.signal.aborted) response.destroy(error instanceof Error ? error : undefined)
+        }
+      })
+      let current = page
+      try {
+        const panel = () => current.getByRole('tabpanel', { name, exact: true })
+        const open = () => current.getByRole('tab', { name: 'pi-durable', exact: true }).click()
+        const screenshot = async (stage: string) => {
+          const output = testInfo.outputPath(stage + '.png')
+          await current.screenshot({ path: output, fullPage: true })
+          await testInfo.attach(stage, { path: output, contentType: 'image/png' })
+        }
+        await current.goto(relay.baseURL)
+        await open()
+        await current.getByRole('button', { name: '发起 Chat' }).click()
+        const dialog = current.getByTestId('chat-creation-dialog')
+        await dialog.getByRole('combobox', { name: 'Task', exact: true }).selectOption(tasks.find(task => task.name === name)!.id)
+        const receipt = current.waitForResponse(reply => reply.url() === relay.baseURL + CHATS && reply.request().method() === 'POST', { timeout: 35_000 })
+        await dialog.getByTestId('chat-create-submit').click()
+        const launch = await receipt
+        expect(launch.status(), await launch.text()).toBe(201)
+        const { chatId, runId, conversationId, pid } = await launch.json()
+        confirmExit = await holdNode(pid)
+        const identity = { chatId, runId, conversationId, pid }
+        const chatUrl = server.baseURL + CHATS + '/' + chatId
+        const expectRun = async () => {
+          const active = await context.request.get(chatUrl)
+          expect(active.ok(), await active.text()).toBe(true)
+          expect(await active.json()).toMatchObject(identity)
+          expect([launches, resumes]).toEqual([1, 0])
+        }
+        const history = async () => {
+          const result = await context.request.get(server.baseURL + CHATS + '/history/' + chatId)
+          expect(result.ok(), await result.text()).toBe(true)
+          return await result.json() as { messages: { role: string; text: string }[]; tools?: { path: string; status: string }[] }
+        }
+        const nativeInputs = async () => (await history()).messages.filter(message => message.role === 'user').map(message => message.text)
+        await expect(panel().getByText(firstReply)).toBeVisible()
+        expect(captured).toEqual([[initial]])
+        expect(await nativeInputs()).toEqual([initial])
+
+        await current.reload()
+        await open()
+        await expect(panel().getByText(initial, { exact: true })).toBeVisible()
+        await expect(panel().getByText(firstReply)).toBeVisible()
+        await expectRun()
+        expect(captured).toEqual([[initial]])
+        expect(await nativeInputs()).toEqual([initial])
+        await screenshot('after-refresh')
+
+        await expect.poll(() => streams.size).toBe(1)
+        const previousAttempts = streamAttempts
+        gate = Promise.withResolvers<void>()
+        for (const disconnect of streams) disconnect()
+        lostReceipt = true
+        await panel().getByRole('textbox', { name: '消息' }).fill(question)
+        await panel().getByRole('button', { name: '发送' }).click()
+        await expect(panel().getByRole('alert')).toContainText('未确认输入是否提交')
+        expect(lostStatus).toBe(202)
+        await expect.poll(async () => (await history()).messages.at(-1)?.text).toBe(toolReply)
+        await expect(panel().getByText(toolReply)).toHaveCount(0)
+        await expect.poll(() => streamAttempts).toBeGreaterThan(previousAttempts)
+        const recovered = current.waitForResponse(result => result.url() === relay.baseURL + CHATS + '/history/' + chatId)
+        gate.resolve()
+        gate = undefined
+        expect((await recovered).ok()).toBe(true)
+        await expect(panel().getByText(toolReply)).toBeVisible()
+        const expectTool = async () => {
+          const tool = panel().getByRole('listitem').filter({ hasText: 'owned.txt' })
+          await expect(tool.getByText('done', { exact: true })).toBeVisible()
+        }
+        await expectTool()
+        const firstRounds = [[initial], [initial, question], [initial, question]]
+        await expectRun()
+        expect(captured).toEqual(firstRounds)
+        expect(await nativeInputs()).toEqual([initial, question])
+        expect(inputs).toHaveLength(1)
+        await screenshot('after-event-reconnect')
+
+        await current.close()
+        current = await context.newPage()
+        await current.goto(relay.baseURL)
+        await open()
+        await expect(panel().getByText(firstReply)).toBeVisible()
+        await expect(panel().getByText(toolReply)).toBeVisible()
+        await expectTool()
+        await expect(panel().getByRole('alert')).toContainText('未确认输入是否提交')
+        await expectRun()
+        expect(captured).toEqual(firstRounds)
+        expect(await nativeInputs()).toEqual([initial, question])
+        expect(inputs).toHaveLength(1)
+        await screenshot('after-page-reopen')
+
+        await panel().getByRole('button', { name: '按同一请求重传' }).click()
+        await expect(panel().getByRole('alert')).toHaveCount(0)
+        expect(inputs).toEqual([inputs[0], inputs[0]])
+        expect(captured).toEqual(firstRounds)
+        expect(await nativeInputs()).toEqual([initial, question])
+        await panel().getByRole('textbox', { name: '消息' }).fill(question)
+        await panel().getByRole('button', { name: '发送' }).click()
+        await expect(panel().getByText(nextReply)).toBeVisible()
+        expect(inputs[2]).toMatchObject({ runId, text: question })
+        expect(inputs[2].requestId).not.toBe(inputs[0].requestId)
+        expect(captured).toEqual([...firstRounds, [initial, question, question]])
+        expect(await nativeInputs()).toEqual([initial, question, question])
+        await expectRun()
+        await panel().getByRole('button', { name: '释放会话' }).click()
+        await expect(panel()).toHaveCount(0)
+      } finally {
+        gate?.resolve()
+        await current.close()
+        await relay.close()
+      }
+    } finally {
+      try { await server.stop() }
+      finally {
+        await confirmExit?.()
+        await server.cleanup()
+      }
+    }
+  } finally {
+    await provider.close()
+  }
+})
