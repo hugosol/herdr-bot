@@ -134,7 +134,12 @@ it('pi-durable:launch selects each new initialized Chat and keeps failed attempt
   const preset = { ...TASK, id: 'pi-durable-test', name: 'pi-durable-test', agent: 'pi-durable',
     chatName: '{zone.name} · {task.name}', defaultZone: 'test/alpha', model: 'pi-model', thinking: 'high', prompt: '固定指示' }
   let pending = Promise.withResolvers<Response>()
-  const answer = (response: Response) => { pending.resolve(response); pending = Promise.withResolvers<Response>() }
+  const activeChats: unknown[] = []
+  const answer = (status: number, body: unknown) => {
+    if (status === 201) activeChats.push(body)
+    pending.resolve(jsonResponse(status, body))
+    pending = Promise.withResolvers<Response>()
+  }
   const { calls } = mockFetch((url, method) => {
     if (url === '/api/tasks') return jsonResponse(200, { tasks: [preset], options: {
       agents: ['pi', 'pi-durable'], models: ['pi-model'], thinking: { 'pi-durable': { 'pi-model': ['high'] } }, skills: ['teach'],
@@ -146,7 +151,7 @@ it('pi-durable:launch selects each new initialized Chat and keeps failed attempt
     })
     if (url === '/api/chats/pi-durable') {
       if (method === 'POST') return pending.promise
-      return jsonResponse(200, { chats: [] })
+      if (method === 'GET') return jsonResponse(200, { chats: [...activeChats] })
     }
     if (url.startsWith('/api/chats/history')) return jsonResponse(200, { chats: [], hasMore: false })
     return jsonResponse(404, {})
@@ -164,20 +169,21 @@ it('pi-durable:launch selects each new initialized Chat and keeps failed attempt
   expect(calls.find(call => call.url === '/api/chats/pi-durable' && call.method === 'POST')).toMatchObject({
     body: expect.stringContaining('"zoneId":"test/alpha"'),
   })
-  await act(() => answer(jsonResponse(201, { chatId: 'first', runId: 'run-first', name: 'alpha · pi-durable-test', status: 'ready', conversationId: 1 })))
+  await act(() => answer(201, { chatId: 'first', runId: 'run-first', name: 'alpha · pi-durable-test', status: 'ready', conversationId: 1 }))
   expect(screen.getByRole('tab', { name: 'pi-durable' })).toHaveAttribute('aria-selected', 'true')
   expect(screen.getByRole('tab', { name: 'alpha · pi-durable-test' })).toHaveAttribute('aria-selected', 'true')
   await user.click(screen.getByRole('button', { name: '发起 Chat' }))
   await submit()
-  await act(() => answer(jsonResponse(201, { chatId: 'second', runId: 'run-second', name: 'alpha · pi-durable-test', status: 'ready', conversationId: 1 })))
+  await act(() => answer(201, { chatId: 'second', runId: 'run-second', name: 'alpha · pi-durable-test', status: 'ready', conversationId: 1 }))
   const tabs = within(screen.getByRole('tablist', { name: 'pi-durable Chats' })).getAllByRole('tab')
   expect(tabs).toHaveLength(2)
   expect(tabs[0]).toHaveAttribute('aria-selected', 'false')
   expect(tabs[1]).toHaveAttribute('aria-selected', 'true')
   await user.click(screen.getByRole('button', { name: '发起 Chat' }))
   await submit()
-  await act(() => answer(jsonResponse(502, { status: 'failed', failure: { code: 'initialization-timeout', message: '未在时限内确认 pi-durable 对话就绪。' } })))
-  expect(await screen.findByRole('alert')).toHaveTextContent('未在时限内确认 pi-durable 对话就绪。')
+  await act(() => answer(502, { status: 'failed', failure: { code: 'initialization-timeout', message: '未在时限内确认 pi-durable 对话就绪。' } }))
+  const dialog = within(screen.getByTestId('chat-creation-dialog'))
+  expect(await dialog.findByRole('alert')).toHaveTextContent('未在时限内确认 pi-durable 对话就绪。')
   expect(within(screen.getByRole('tablist', { name: 'pi-durable Chats' })).getAllByRole('tab')).toHaveLength(2)
 })
 
