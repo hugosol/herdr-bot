@@ -159,7 +159,7 @@ test('Pi history save failure does not admit the launch or trigger a write retry
   expect((await history()).sessions).toEqual([])
   expect(fs.readFileSync(historyFile, 'utf8')).toBe(original)
   expect(server!.herdrCalls().filter(c => c.kind === 'agent_get')).toHaveLength(reads)
-  expect(await readCreation(server!, id)).toMatchObject({ stage: 'initializing', inputSubmitted: false })
+  expect(await readCreation(server!, id)).toMatchObject({ stage: 'failed', failure: { code: 'history-save-failed' }, inputSubmitted: false })
   expect(server!.herdrCalls().filter(c => c.kind === 'agent_prompt')).toHaveLength(0)
   const after = await currentSnapshot(server!)
   expect(after.sessions).toEqual(before.sessions)

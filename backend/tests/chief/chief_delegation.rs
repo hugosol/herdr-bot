@@ -435,9 +435,50 @@ async fn malformed_native_reference_preserves_failure_without_repeated_identity_
     );
 }
 
-// Independent outcome: the existing Chat lifecycle distinguishes a rejected
-// submission from an accepted input whose response is unreadable. A wrapper that
-// reports success, drops failure details or guesses sender identity must fail.
+// P29, public HTTP: a trusted standalone launch must not take over a chief
+// group, even when it found the right native ancestor. A plain re-entry does
+// not request a promotion or replacement and can use the existing claim.
+#[tokio::test]
+async fn session_identity_fork_groups_managed_conflict_preserves_chief_for_manual_reentry() {
+    let f = Fixture::with_host(true, "pi").await;
+    let addr = f.server.addr();
+    let chief = f.chat("chief-a");
+    let claim = body(get_over_tcp(addr, "/api/chief").await, 200)["current"].clone();
+    assert_eq!(chief.event(addr, "unregister", None).await.status, 200);
+    let preview = post(&f.server, "/api/chats/preview", json!({"zone":"work-zone","taskId":f.worker["id"]})).await;
+    let accepted = body(post_json_over_tcp(addr, "/api/chats", &json!({
+        "zone":"work-zone","taskId":f.worker["id"],"chatNo":preview["chatNo"],"input":"must not be sent"
+    }).to_string()).await, 202);
+    let id = accepted["id"].as_str().unwrap();
+    let tab = f.app_tab(id).await;
+    f.app_event(&tab, "conflicting-fork", "launch_identity").await;
+    let argv = &tab["options"]["argv"];
+    let fork = json!([{"kind":"fork","sessionId":"conflicting-fork","parentSessionId":"chief-a"}]);
+    let registration = json!({"sessionId":"conflicting-fork","kind":"register","data":{
+        "launch":{"launchId":argv[6],"targetId":argv[7]},"agentType":"pi","cwd":tab["options"]["folder"],
+        "pid":43127,"forkSources":fork
+    }});
+    let response = post_json_over_tcp(addr, "/api/sessions/events", &registration.to_string()).await;
+    assert_eq!(response.status, 409, "conflicting role must not receive registration credentials");
+    let denied = body(response, 409);
+    assert_eq!(denied["code"], "chat-role-conflict");
+    assert!(denied.get("token").is_none());
+    let failed = terminal(&f.server, id).await;
+    assert_eq!(failed["failure"]["code"], "chat-role-conflict");
+    assert!(failed.get("chatId").is_none());
+    assert_eq!(failed["inputSubmitted"], false);
+    assert_eq!(body(get_over_tcp(addr, "/api/chief").await, 200)["current"], claim);
+
+    let manual = ChatCredentials::register(addr, "conflicting-fork", json!({
+        "cwd":f.root.path().join("work"),"agentType":"pi","forkSources":fork
+    })).await;
+    assert_eq!(manual.chat_id, chief.chat_id);
+    let qualified = body(agent_post(addr, &manual, "/api/chief/qualify", json!({})).await, 200);
+    assert_eq!(qualified["current"], claim);
+    assert_eq!(common::read_json_lines(&f.herdr.path().join("submitted.jsonl")).len(), 1);
+}
+
+// Distinguish a refused submission from an unreadable response after write.
 #[tokio::test]
 async fn startup_failures_keep_real_association_and_uncertain_submission_feedback() {
     for fault in [

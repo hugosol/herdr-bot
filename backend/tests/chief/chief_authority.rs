@@ -126,6 +126,39 @@ async fn finished(panel: &Panel, id: &str) -> Value {
     }}).await.unwrap()
 }
 
+// P20: a fresh admission in the chief group can use the live claim, but
+// neither a grouped session without credentials nor a revoked claim can.
+#[tokio::test]
+async fn session_identity_fork_groups_chief_requires_current_claim_and_admission() {
+    let root = TempDir::new("chief claim across a fork");
+    let herdr = HerdrFixture::new("chief claim HTTP CLI");
+    configure(root.path(), &herdr);
+    let panel = Panel::start(root.path(), &herdr);
+    let (zone, task) = setup(&panel, root.path(), "chief-office").await;
+    let cwd = root.path().join(&zone);
+    let native_file = root.path().join("original-chief.jsonl");
+    fs::write(&native_file, format!("{}\n", json!({"type":"session","version":3,"id":"original-chief","cwd":cwd}))).unwrap();
+    herdr.set_behavior(json!({"native_session":{"source":"herdr:pi","agent":"pi","kind":"path","value":native_file}}));
+    let created = value(launch(&panel, &zone, &task).await);
+    assert_eq!(finished(&panel, created["id"].as_str().unwrap()).await["stage"], "succeeded");
+    let old = herdr.chat_registration("original-chief");
+    let claim = current(&panel).await;
+    assert_eq!(old.event(panel.addr, "unregister", None).await.status, 200);
+    let fork = ChatCredentials::register(panel.addr, "chief-fork", json!({"cwd":cwd,"agentType":"pi",
+        "forkSources":[{"kind":"fork","sessionId":"chief-fork","parentSessionId":"original-chief"}]})).await;
+    assert_eq!(fork.chat_id, old.chat_id);
+    assert_eq!(value(qualify(panel.addr, &fork).await)["current"], claim);
+    assert_eq!(qualify(panel.addr, &old).await.status, 401);
+    assert_eq!(post_json_over_tcp(panel.addr, "/api/chief/qualify", &json!({"chatId":fork.chat_id}).to_string()).await.status, 401);
+    let impostor = ChatCredentials::register(panel.addr, "pretend-chief", json!({"cwd":cwd,"agentType":"pi",
+        "sessionName":"chief-office","model":"chief"})).await;
+    assert_eq!(qualify(panel.addr, &impostor).await.status, 409);
+    post(&panel, "/api/chief/release", json!({"claimId":claim["claimId"]})).await;
+    assert_eq!(fork.event(panel.addr, "heartbeat", None).await.status, 200);
+    assert_eq!(qualify(panel.addr, &fork).await.status, 409);
+    assert!(current(&panel).await.is_null());
+}
+
 // P32 oracle: backend restart clears registrations, not trusted Chat provenance.
 // A plausible violation reserves only per Task or only after external startup.
 // Hold managed startup at the external CLI while different live/recovering

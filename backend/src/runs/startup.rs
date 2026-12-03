@@ -152,7 +152,16 @@ pub(super) async fn manager(
     });
     let mut message = result.as_ref().err().map(map_launch::Error::message);
     if let Some(launch) = &delegation
-        && let Err(error) = launch.finish_run(&run, &effects, message.as_deref())
+        && let Err(error) = launch.finish_run(&run, &effects, result.as_ref().err().zip(message.as_deref()).map(|(error, message)| {
+            use crate::chats::{Failure, FailureStage};
+            let stage = match stage {
+                "workspace" => FailureStage::Workspace,
+                "tab" => FailureStage::Tab,
+                "submit" => FailureStage::Submit,
+                _ => FailureStage::Start,
+            };
+            Failure { stage, code: error.code().into(), message: message.into() }
+        }))
     {
         let cause = format!("最终委派状态无法保存：{error}；先前失败：{message:?}。现场保留，不自动重试。");
         message = Some(cause.clone());
@@ -439,6 +448,7 @@ async fn protocol(
     let kind = task.agent.label();
     use crate::chats::startup::{self, Destination, LaunchSelection, Progress};
     let selection = LaunchSelection {
+        role: crate::herdr::launch::LaunchRole::Business,
         zone_id: match &role {
             Role::Manager => run.manager_zone_id.as_deref(),
             Role::Node { target, .. } => Some(target.zone_id.as_str()),
@@ -531,7 +541,10 @@ async fn protocol(
     }
     drop(membership);
     drop(operation);
-    *stage = "history";
+    *stage = "ready";
+    started.ready().await.map_err(|error| ProtocolError::Launch(map_launch::Error::Unknown {
+        effect: AgentLaunchEffect::Started, cause: map_launch::Cause::Host(error),
+    }))?;
     *stage = "submit";
     let text = if let Some(launch) = delegation {
         std::borrow::Cow::Borrowed(launch.prompt.as_str())

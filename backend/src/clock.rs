@@ -15,7 +15,9 @@ pub(crate) async fn sleep_until(clock: &dyn Clock, deadline: Instant) {
     if let Some(mut updates) = clock.updates() {
         let _ = updates.wait_for(|now| *now >= deadline).await;
     } else {
-        tokio::time::sleep_until(deadline.into()).await;
+        // Map the remaining budget onto the runtime clock; a paused or
+        // advanced Tokio runtime does not share the process clock's epoch.
+        tokio::time::sleep(deadline.saturating_duration_since(clock.now())).await;
     }
 }
 

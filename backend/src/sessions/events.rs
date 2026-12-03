@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{AppState, chats::history::{ForkSource, Registration}, herdr::{launch::{LaunchCorrelation, Phase, Report}, secure_id}};
+use crate::{AppState, chats::history::{ForkSource, RecordedGroup, Registration}, herdr::{HerdrError, launch::{LaunchCorrelation, LaunchRole, Phase, Report}, secure_id}, tasks::{Agent, catalog::ExecutionRole}};
 
 use super::{Credentials, Observation, SessionRow, StateValue};
 
@@ -102,12 +102,23 @@ pub(crate) enum SessionEventError {
     LaunchMismatch,
     AlreadyRegistered,
     HistorySaveFailed,
+    RoleConflict,
+    RoleUnverified,
     Ungrouped,
     EntropyUnavailable,
     Chief(Box<crate::chief::Error>),
 }
 
 impl SessionEventError {
+    pub(crate) fn launch_denial(&self) -> Option<(&'static str, &'static str)> {
+        match self {
+            Self::HistorySaveFailed => Some(("history-save-failed", "无法保存本次原生会话记录；未授予接入资格。")),
+            Self::RoleConflict => Some(("chat-role-conflict", "本次发起的预期业务角色与已有 Chat 关联冲突；原角色保留，未授予接入资格。")),
+            Self::RoleUnverified => Some(("chat-role-unverified", "无法核实已有 Chat 的业务关联；未授予接入资格。")),
+            _ => None,
+        }
+    }
+
     pub(crate) fn credential_code(&self) -> &'static str {
         if matches!(self, Self::Offline) { "chat-offline" } else { "invalid-chat-credentials" }
     }
@@ -136,6 +147,19 @@ pub(crate) async fn accept_event(state: &AppState, event: SessionEvent, credenti
     Ok(SessionEventAccepted::Accepted { outcome: "accepted" })
 }
 
+async fn verify_launch_role(state: &AppState, chat_id: &str, role: LaunchRole, agent: Agent) -> Result<(), SessionEventError> {
+    let chief = state.chief.is_known(chat_id).map_err(|_| SessionEventError::RoleUnverified)?;
+    if chief && !matches!(role, LaunchRole::Chief) { return Err(SessionEventError::RoleConflict); }
+    let delegated = state.delegations.sender(chat_id).map_err(|_| SessionEventError::RoleUnverified)?.is_some();
+    if delegated { return Err(SessionEventError::RoleConflict); }
+    let association = state.runs.chat_association(state, chat_id, None, agent).await
+        .map_err(|error| { eprintln!("cannot verify managed Chat role: {error}"); SessionEventError::RoleUnverified })?;
+    if association.is_some_and(|association| !matches!(role, LaunchRole::Standalone) || association.role != ExecutionRole::Standalone) {
+        return Err(SessionEventError::RoleConflict);
+    }
+    Ok(())
+}
+
 async fn register(state: &AppState, session_id: String, data: RegisterData) -> Result<SessionEventAccepted, SessionEventError> {
     let RegisterData { native, launch, original_workspace_id, fork_sources, extra } = data;
     if !extra.is_empty() { return Err(SessionEventError::InvalidNativeSession); }
@@ -148,29 +172,40 @@ async fn register(state: &AppState, session_id: String, data: RegisterData) -> R
     };
     let accepted = {
         let _membership = state.chief.membership.lock().await;
-        let mut inner = state.sessions.inner.lock().await;
-        if inner.rows.values().any(|row| row.is_native(&native.agent_type, &session_id)) {
+        if state.sessions.inner.lock().await.rows.values().any(|row| row.is_native(&native.agent_type, &session_id)) {
             return Err(SessionEventError::AlreadyRegistered);
         }
         if let Some(admission) = &admission {
             admission.claim().map_err(|_| SessionEventError::AlreadyRegistered)?;
         }
-        let qualify = || {
+        let qualified = async {
             let registration = native.registration(&session_id, original_workspace_id.as_deref());
-            let chat_id = match &admission {
+            let RecordedGroup { chat_id, is_new } = match &admission {
                 Some(admission) => admission.save_history(&state.history, registration, &fork_sources),
-                None => state.history.register(registration, &fork_sources),
+                None => state.history.register(registration, &fork_sources)
+                    .map(|group| group.map(|chat_id| RecordedGroup { chat_id, is_new: false })),
             }.map_err(|_| SessionEventError::HistorySaveFailed)?.ok_or(SessionEventError::Ungrouped)?;
-            if inner.rows.contains_key(&chat_id) { return Err(SessionEventError::AlreadyRegistered); }
+            if state.sessions.inner.lock().await.rows.contains_key(&chat_id) { return Err(SessionEventError::AlreadyRegistered); }
+            if !is_new && let Some(role) = admission.as_ref().and_then(|admission| admission.role()) {
+                let agent = if native.agent_type == "pi" { Agent::Pi } else { Agent::Omp };
+                verify_launch_role(state, &chat_id, role, agent).await?;
+            }
             let token = secure_id().map_err(|_| SessionEventError::EntropyUnavailable)?;
             if admission.as_ref().is_some_and(|admission| admission.is_restore()) {
                 state.chief.register(&chat_id).map_err(|error| SessionEventError::Chief(Box::new(error)))?;
             }
             Ok((chat_id, token))
-        };
-        let (chat_id, token) = qualify().inspect_err(|_| {
-            if let Some(admission) = &admission { admission.release_claim(); }
+        }.await;
+        let (chat_id, token) = qualified.inspect_err(|error| {
+            if let Some(admission) = &admission {
+                if let Some((code, message)) = error.launch_denial() {
+                    admission.reject(HerdrError::ChatAdmission { code, message });
+                } else {
+                    admission.release_claim();
+                }
+            }
         })?;
+        let mut inner = state.sessions.inner.lock().await;
         let now = state.sessions.now();
         let stamp = super::AgentStamp { generation: inner.next_generation, native_revision: 0 };
         inner.next_generation += 1;

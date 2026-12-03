@@ -806,6 +806,9 @@ pub(crate) async fn run_creation(
     };
     let CreationSelection { zone_id, workspace_target, input, file_inputs, retro_input, retro } = selection;
     let launch_selection = LaunchSelection {
+        role: if authority.is_some() { herdr::launch::LaunchRole::Chief }
+            else if delegation.is_some() { herdr::launch::LaunchRole::Business }
+            else { herdr::launch::LaunchRole::Standalone },
         zone_id: Some(&zone_id), workspace_name: workspace.label, workspace_target,
         chat_name_rule: Some(&task.chat_name), input, retro,
     };
@@ -817,19 +820,15 @@ pub(crate) async fn run_creation(
             if let Some((chat_id, _)) = error.admitted { job.lock().await.chat_id = Some(chat_id); }
             let (stage, diagnostic) = match error.kind {
                 TaskStartFailure::Start(StartError::Tab(error)) => (FailureStage::Tab, error),
-                TaskStartFailure::Start(StartError::Agent { error, .. }) | TaskStartFailure::Ready(error) => (FailureStage::Start, error),
+                TaskStartFailure::Start(StartError::Agent { error, .. }) | TaskStartFailure::Admission(error) => (FailureStage::Start, error),
             };
             return Err(fail(&job, stage, diagnostic, authority, error.effect).await);
         }
     };
     let identity = &started.identity;
     let chat_id = started.chat_id();
-    let creation_id = {
-        let mut view = job.lock().await;
-        view.chat_id = Some(chat_id.to_owned());
-        view.id.clone()
-    };
     if authority.is_some() || delegation.is_some() {
+        let creation_id = job.lock().await.id.clone();
         let (bound, delegated) = {
             let _membership = role_authority.membership.lock().await;
             let admission = started.require_admission().await;
@@ -862,10 +861,18 @@ pub(crate) async fn run_creation(
             return Err(ChatLaunchError::unclassified(Started, ChatLaunchDiagnostic::Binding(failure)));
         }
     }
-    {
-        let mut view = job.lock().await;
-        view.stage = Stage::Submitting;
+    job.lock().await.chat_id = Some(chat_id.to_owned());
+    if let Err(error) = started.ready().await {
+        return Err(fail(&job, FailureStage::Start, error, authority, Started).await);
     }
+    if let Some(chief) = authority {
+        let _membership = chief.membership.lock().await;
+        if chief.qualify(chat_id).is_err() {
+            let error = HerdrError::ChatAdmission { code: "chief-not-current", message: "本次发起已失去当前 chief 角色；未提交初始输入。" };
+            return Err(fail(&job, FailureStage::Start, error, authority, Started).await);
+        }
+    }
+    job.lock().await.stage = Stage::Submitting;
     let composed;
     let text = if let Some(delegation) = &delegation {
         delegation.prompt.as_str()
@@ -948,10 +955,12 @@ async fn fail(
         || (matches!(stage,FailureStage::Tab | FailureStage::Start)
             && matches!(error, HerdrError::CommandFailed { .. } | HerdrError::AgentStartRejected { .. }
                 | HerdrError::AgentStartedNotReady { .. } | HerdrError::NotStarted(_)));
-    let outcome = (stage == FailureStage::Submit).then(|| match error {
-        HerdrError::InputBlocked { .. } | HerdrError::NotStarted(_) => UnconfirmedInput::NotSubmitted,
-        _ => UnconfirmedInput::Unknown,
-    });
+    let outcome = match (stage, &error) {
+        (FailureStage::Start, HerdrError::ChatAdmission { .. })
+        | (FailureStage::Submit, HerdrError::InputBlocked { .. } | HerdrError::NotStarted(_)) => Some(UnconfirmedInput::NotSubmitted),
+        (FailureStage::Submit, _) => Some(UnconfirmedInput::Unknown),
+        _ => None,
+    };
     record_failure(job, chief, definite, outcome, Failure {
         stage,
         code: error.code().to_string(),

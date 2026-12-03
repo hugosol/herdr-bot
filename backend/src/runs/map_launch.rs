@@ -34,7 +34,7 @@ impl Error {
             TaskStartFailure::Start(StartError::Agent { error: error @ HerdrError::AgentStartRejected { .. }, .. })
                 if effect == AgentLaunchEffect::NotStarted => Self::AgentStartRejected(error),
             TaskStartFailure::Start(StartError::Tab(error) | StartError::Agent { error, .. })
-            | TaskStartFailure::Ready(error) => Self::Unknown { effect, cause: Cause::Host(error) },
+            | TaskStartFailure::Admission(error) => Self::Unknown { effect, cause: Cause::Host(error) },
         }
     }
 

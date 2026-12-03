@@ -7,7 +7,7 @@ mod common;
 mod app_roles;
 use common::{ChatCredentials, HerdrFixture, TempDir, TestServer, get_over_tcp, post_json_over_tcp};
 use serde_json::{Value, json};
-use std::{fs, net::SocketAddr, path::Path};
+use std::{fs, net::SocketAddr, path::Path, time::Duration};
 
 async fn agent_post(addr: SocketAddr, chat: &ChatCredentials, path: &str, body: Value) -> common::HttpResponse {
     chat.request(addr, "POST", path, Some(&body.to_string())).await
@@ -143,7 +143,7 @@ async fn fixture_with_host(agent: &str, app: bool) -> (TempDir, HerdrFixture, he
 // App/core boundary. A legacy TUI-only launch or a launch that sends from the
 // create reply/identity event would fail before the first business turn.
 #[tokio::test]
-async fn app_root_run_waits_for_native_readiness_and_persists_before_business_input() {
+async fn session_identity_fork_groups_app_root_run_waits_for_native_readiness_and_persists_before_business_input() {
     for ready_first in [false, true] {
         app_root_run_with_gate_order(ready_first).await;
     }
@@ -195,7 +195,16 @@ async fn app_root_run_with_gate_order(ready_first: bool) {
     assert_pending().await;
     run_reply(chat.event(addr, "heartbeat", None).await, 200);
     if !ready_first {
-        assert_pending().await;
+        let associated = tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                let manager = read_run().await["run"]["manager"].clone();
+                if !manager.is_null() { break manager; }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        }).await.expect("a confirmed manager is visible during role context preparation");
+        assert_eq!(associated["chatId"], chat.chat_id);
+        assert!(!start.is_finished());
+        assert!(send().is_empty(), "the associated manager must still wait for readiness to receive input");
         ready().await;
     }
     let started = start.await.unwrap();
