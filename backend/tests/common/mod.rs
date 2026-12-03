@@ -501,6 +501,25 @@ pub async fn register_launch(addr: SocketAddr, id: &str, report: &serde_json::Va
     chat
 }
 
+pub async fn report_history_write_failure(addr: SocketAddr, herdr: &HerdrFixture, agent: &str, cwd: &str, id: &str) {
+    assert!(wait_until(Duration::from_secs(5), || herdr.path().join("started.jsonl").is_file()).await);
+    let report = launch_report_data(herdr, agent, cwd, None);
+    for kind in ["launch_identity", "launch_ready"] {
+        let body = serde_json::json!({"kind":kind,"sessionId":id,"data":report});
+        let response = post_json_over_tcp(addr, "/api/sessions/events", &body.to_string()).await;
+        assert_eq!(response.status, 200, "{}", response.body);
+    }
+    let register = serde_json::json!({"kind":"register", "sessionId":id, "data":{
+        "cwd":cwd, "agentType":agent, "pid":report["pid"], "forkSources":[{"kind":"root","sessionId":id}],
+        "launch":{"launchId":report["launchId"], "targetId":report["targetId"]},
+    }});
+    let response = post_json_over_tcp(addr, "/api/sessions/events", &register.to_string()).await;
+    assert_eq!(response.status, 500, "{}", response.body);
+    let body: serde_json::Value = serde_json::from_str(&response.body).unwrap();
+    assert_eq!(body["code"], "history-save-failed");
+    assert!(body.get("token").is_none());
+}
+
 pub async fn report_launch(server: &TestServer, herdr: &HerdrFixture, agent: &str, cwd: &str, id: &str, file: Option<&Path>, kind: &str) -> HttpResponse {
     let data = launch_report_data(herdr, agent, cwd, file);
     let body = serde_json::json!({"kind":kind,"sessionId":id,"data":data});

@@ -118,18 +118,18 @@ async fn retry_startup_failures_keep_both_attempts_and_do_not_rollback() {
         let retried = action(&s, "retry", retry_body(), 200).await;
         let node = &retried["snapshot"]["nodes"]["A"];
         assert_eq!(retried["result"]["status"], "failed");
-        assert_eq!(node["failure"]["stage"], stage);
+        assert_eq!(node["failure"]["stage"], if stage == "history" { "identity" } else { stage });
         assert_ne!(node["execution"]["id"], old["id"]);
         assert_eq!(node["previousExecutions"][0]["execution"], old);
         assert_eq!(node["previousExecutions"][0]["failure"]["message"], "Original execution left partial output");
         let effects = &retried["result"]["effects"];
         assert_eq!(effects["agentStarted"], true);
-        assert_eq!(effects["associationSaved"], stage != "identity");
+        assert_eq!(effects["associationSaved"], stage == "submit");
         assert_eq!(effects["inputAttempted"], stage == "submit");
         assert_eq!(effects["inputSubmitted"], false);
         assert_ne!(effects["agentName"], old["chat"]["agentName"]);
         assert_ne!(effects["tabId"], old["chat"]["tabId"]);
-        if stage != "identity" { assert_eq!(node["execution"]["chat"]["chatId"], s.chat("retry-submit-failure").chat_id); }
+        if stage == "submit" { assert_eq!(node["execution"]["chat"]["chatId"], s.chat("retry-submit-failure").chat_id); }
         else { assert!(node["execution"]["chat"].is_null()); }
         assert_eq!(common::read_json_lines(&s.herdr.path().join("started.jsonl")).len(), 3);
         let events = common::read_json_lines(&root.join("history.jsonl"));
@@ -275,24 +275,15 @@ async fn uncertain_dispatch_cannot_retry_until_original_chat_is_reconciled() {
         let native_id = "reconciled-original";
         let cwd = s.data.path().join("node-zone");
         let native = json!({"source":"herdr:omp","agent":"omp","kind":"id","value":native_id});
-        let history = &s.config.sessions.history_file;
-        let original_history = fs::read(history).unwrap();
-        if admitted {
-            fs::remove_file(history).unwrap();
-            fs::create_dir(history).unwrap();
-        }
-        let mut observed_native = native.clone();
-        if !admitted { observed_native["source"] = json!("untrusted"); }
-        s.herdr.set_behavior(json!({"native_session":observed_native,"native_cwd":cwd}));
+        let mut behavior = json!({"native_session":native,"native_cwd":cwd});
+        if admitted { behavior["fail_agent_get_on_read"] = json!(4); }
+        else { behavior["native_session"]["source"] = json!("untrusted"); }
+        s.herdr.set_behavior(behavior);
         let failed = s.dispatch("retry-manager", &["A"]).await;
-        if admitted {
-            fs::remove_dir(history).unwrap();
-            fs::write(history, original_history).unwrap();
-        }
         let root = s.config.scheduler.run_directory.join(started["id"].as_str().unwrap());
         let result = &failed["results"][0];
         let original = &failed["snapshot"]["nodes"]["A"]["execution"];
-        assert_eq!(result["failure"]["stage"], if admitted { "history" } else { "identity" });
+        assert_eq!(result["failure"]["stage"], "identity");
         let calls = s.herdr.calls();
         assert_eq!(action(&s, "retry", retry_body(), 409).await["code"], "dispatch-reconciliation-required");
         let uncertain = action(&s, "reconcile_dispatch", json!({"nodeId":"A","finding":"uncertain","reason":"No verified disposition yet"}), 200).await;
@@ -323,6 +314,7 @@ async fn uncertain_dispatch_cannot_retry_until_original_chat_is_reconciled() {
         assert_eq!(fs::read(root.join("history.jsonl")).unwrap(), bytes);
         let registration = s.chat(native_id);
         assert_eq!(result["effects"]["chatId"], registration.chat_id);
+        s.herdr.set_behavior(json!({"native_session":native,"native_cwd":cwd}));
         let reconciled = action(&s, "reconcile_dispatch", claim, 200).await;
         let retained = &reconciled["snapshot"]["nodes"]["A"]["execution"];
         assert_eq!(retained["id"], original["id"]);
@@ -333,7 +325,7 @@ async fn uncertain_dispatch_cannot_retry_until_original_chat_is_reconciled() {
         assert_eq!(retry["result"]["status"], "running");
         assert_ne!(retry["snapshot"]["nodes"]["A"]["execution"]["id"], original["id"]);
         assert_eq!(retry["snapshot"]["nodes"]["A"]["previousExecutions"][0]["execution"], *retained);
-        assert!(common::read_json_lines(&root.join("history.jsonl")).iter().any(|event| event["action"] == "reconcile_dispatch" && event["failure"]["stage"] == "history"));
+        assert!(common::read_json_lines(&root.join("history.jsonl")).iter().any(|event| event["action"] == "reconcile_dispatch" && event["failure"]["stage"] == "identity"));
     }
 }
 

@@ -132,11 +132,11 @@ async fn failed_omp_start_never_admits_but_prompt_failure_preserves_admitted_cha
         let admitted = usize::from(failure == "fail_prompt");
         assert_eq!(read(&server,"/api/chats/history").await["total"], admitted);
         assert_eq!(herdr.calls().iter().filter(|c| c["kind"] == "agent_prompt").count(), admitted);
-        let independent = common::ChatCredentials::register(server.addr(), "omp-rejected-native-id", json!({"cwd":"C:/accepted","sessionName":"Independent connect","agentType":"omp"})).await;
+        let independent = common::ChatCredentials::register(server.addr(), "omp-independent-id", json!({"cwd":"C:/accepted","sessionName":"Independent connect","agentType":"omp"})).await;
         let history = history_count(&server, admitted + 1).await;
         let row = history["sessions"].as_array().unwrap().iter().find(|row| row["chatId"] == independent.chat_id).unwrap();
-        assert_eq!(row["records"][0]["sessionId"], "omp-rejected-native-id");
-        assert_eq!(row["sessionName"], "Independent connect");
+        assert_eq!(row["records"][0]["sessionId"], "omp-independent-id");
+        assert_eq!(row["records"][0]["sessionName"], "Independent connect");
     }
 }
 
@@ -178,8 +178,8 @@ async fn pending_omp_identity_does_not_hold_creation_registration_or_current_sta
     let pending_chat = herdr.chat_registration("omp-pending-exact-id");
     let pending = history["sessions"].as_array().unwrap().iter().find(|r| r["chatId"]==pending_chat.chat_id).unwrap();
     assert_eq!(pending["records"][0]["sessionId"], "omp-pending-exact-id");
-    assert_eq!(pending["cwd"],zone);
-    assert!(pending["sessionName"].as_str().unwrap().starts_with("OMP exact "));
+    assert_eq!(pending["records"][0]["cwd"],zone);
+    assert!(pending["records"][0]["launchTitle"].as_str().unwrap().starts_with("OMP exact "));
     let after = current(&server).await;
     let after_rows = after["sessions"].as_array().unwrap();
     assert_eq!(after_rows.len(), before.len() + 1);
@@ -285,8 +285,7 @@ async fn omp_total_deadline_ends_missing_unreadable_and_pending_identity_without
 async fn omp_save_failure_is_one_shot_and_does_not_persist_current_shutdown_intent() {
     let root = TempDir::new("omp-one-shot-save");
     let herdr = HerdrFixture::new("omp-one-shot-save-herdr");
-    let release = root.path().join("release");
-    herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"omp-not-saved"},"native_session_gate":{"wait_for_file":release,"timeout_ms":60000}}));
+    herdr.set_behavior(json!({"manual_launch_events":true,"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"omp-not-saved"}}));
     let config = configuration(&root,&herdr);
     let server = start(&config).await;
     let (zone,task) = setup(&server,&root).await;
@@ -294,20 +293,13 @@ async fn omp_save_failure_is_one_shot_and_does_not_persist_current_shutdown_inte
     let before = current(&server).await;
     let blocked = common::HistoryWriteBlock::new(&config.sessions.history_file);
     let accepted = create(&server,&zone,&task).await;
-    wait_get(&herdr).await;
-    fs::write(release,b"release").unwrap();
-    let done = terminal(&server,accepted["id"].as_str().unwrap()).await;
-    assert_eq!(done["stage"],"succeeded");
+    common::report_history_write_failure(server.addr(), &herdr, "omp", &zone, "omp-not-saved").await;
     let history = read(&server,"/api/chats/history").await;
     assert_eq!(history["total"],1);
     assert_eq!(history["sessions"][0]["chatId"], control.chat_id);
     let calls = herdr.calls();
-    assert_eq!(calls.iter().filter(|c| c["kind"] == "agent_prompt").count(), 1);
+    assert!(!calls.iter().any(|c| c["kind"] == "agent_prompt"));
     drop(blocked);
-    let admitted = herdr.chat_registration("omp-not-saved");
-    let change = admitted.event(server.addr(), "session", Some(json!({"sessionId":"after-failed-history","agentType":"omp","cwd":root.path()}))).await;
-    assert_eq!(change.status, 500, "{}", change.body);
-    assert_eq!(serde_json::from_str::<Value>(&change.body).unwrap()["code"], "history-save-failed");
     assert_eq!(read(&server,"/api/chats/history").await["total"],1);
     tokio::time::pause();
     tokio::time::advance(Duration::from_secs(3600)).await;
@@ -315,12 +307,10 @@ async fn omp_save_failure_is_one_shot_and_does_not_persist_current_shutdown_inte
     tokio::task::yield_now().await;
     tokio::time::resume();
     assert_eq!(read(&server,"/api/chats/history").await["total"],1);
-    assert_eq!(herdr.calls(),calls);
+    assert!(!herdr.calls().iter().any(|c| c["kind"] == "agent_prompt"));
+    assert_eq!(read(&server, &format!("/api/chats/{}", accepted["id"].as_str().unwrap())).await["stage"], "failed");
     let after = current(&server).await;
-    let rows = after["sessions"].as_array().unwrap();
-    assert_eq!(rows.len(), 2);
-    assert!(rows.contains(&before["sessions"][0]));
-    assert!(rows.iter().any(|row| row["chatId"] == admitted.chat_id));
+    assert_eq!(after["sessions"], before["sessions"]);
     assert_eq!(after["shutdown"]["monitoredChatIds"],json!([control.chat_id]));
     assert_eq!(after["shutdown"]["phase"],"none");
     drop(server);
@@ -341,7 +331,7 @@ async fn omp_history_outcomes_do_not_retime_or_persist_an_existing_countdown() {
         let root = TempDir::new("omp-existing-countdown");
         let herdr = HerdrFixture::new("omp-existing-countdown-herdr");
         let release = root.path().join("release");
-        herdr.set_behavior(json!({"manual_launch_events":outcome == "identity-timeout","native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"omp-countdown-history"},"native_session_gate":{"wait_for_file":release,"timeout_ms":60000}}));
+        herdr.set_behavior(json!({"manual_launch_events":outcome != "success","native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"omp-countdown-history"},"native_session_gate":{"wait_for_file":release,"timeout_ms":60000}}));
         let mut config = configuration(&root,&herdr);
         config.shutdown.countdown_seconds = herdr_bot::CountdownSeconds::new(3600).unwrap();
         let server = start(&config).await;
@@ -361,13 +351,14 @@ async fn omp_history_outcomes_do_not_retime_or_persist_an_existing_countdown() {
             tokio::time::resume();
             assert_eq!(terminal(&server,creation).await["stage"],"failed");
         } else {
-            wait_get(&herdr).await;
-            let _blocked = (outcome == "save-failure")
-                .then(|| common::HistoryWriteBlock::new(&config.sessions.history_file));
             fs::write(&release,b"release").unwrap();
-            assert_eq!(terminal(&server,creation).await["stage"],"succeeded");
-            if outcome == "success" { history_count(&server,1).await; }
-            else { tokio::time::sleep(Duration::from_millis(350)).await; }
+            if outcome == "success" {
+                assert_eq!(terminal(&server,creation).await["stage"],"succeeded");
+                history_count(&server,1).await;
+            } else {
+                let _blocked = common::HistoryWriteBlock::new(&config.sessions.history_file);
+                common::report_history_write_failure(server.addr(), &herdr, "omp", &zone, "omp-countdown-history").await;
+            }
         }
         assert_eq!(read(&server,"/api/chats/history").await["total"], if outcome == "success" { 1 } else { 0 }, "{outcome}");
         let after = current(&server).await;
@@ -376,8 +367,8 @@ async fn omp_history_outcomes_do_not_retime_or_persist_an_existing_countdown() {
         assert_eq!(after["shutdown"]["deadline"],before["shutdown"]["deadline"]);
         assert_eq!(after["shutdown"]["monitoredChatIds"],json!([]));
         let rows = after["sessions"].as_array().unwrap();
-        assert_eq!(rows.len(), usize::from(outcome != "identity-timeout"));
-        if outcome != "identity-timeout" {
+        assert_eq!(rows.len(), usize::from(outcome == "success"));
+        if outcome == "success" {
             assert_eq!(rows[0]["chatId"], herdr.chat_registration("omp-countdown-history").chat_id);
         }
         common::post_over_tcp(server.addr(),"/api/shutdown/cancel").await;

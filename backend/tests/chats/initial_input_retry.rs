@@ -287,7 +287,11 @@ async fn initial_retry_cancels_for_ended_replaced_session_or_replaced_owner() {
                     "sessionId":replacement["sessionId"], "cwd":replacement["data"]["cwd"],
                     "agentType":agent, "pid":replacement["data"]["pid"],
                 }))).await;
-                assert_eq!(transitioned.status, 200, "{}", transitioned.body);
+                assert_eq!(transitioned.status, 400, "{}", transitioned.body);
+                assert_eq!(registration.event(f.server.addr(), "unregister", None).await.status, 200);
+                ChatCredentials::register(f.server.addr(), replacement["sessionId"].as_str().unwrap(), json!({
+                    "cwd":replacement["data"]["cwd"], "agentType":agent, "pid":replacement["data"]["pid"],
+                })).await;
                 replacement["kind"] = json!("launch_identity");
                 assert_eq!(f.send_event(replacement).await, 409, "never rebind the original launch");
             }

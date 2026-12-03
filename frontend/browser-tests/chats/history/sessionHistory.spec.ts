@@ -73,8 +73,8 @@ test('durable history survives refresh, browser closure and backend restart for 
   const first = await fetch(`${server.baseURL}/api/chats/history`).then((response) => response.json())
   const savedBy = Date.now()
   expect(first.sessions).toHaveLength(2)
-  expect(first.sessions.find((row: { chatId: string }) => row.chatId === one.chatId)).toMatchObject({ chatId: one.chatId, sessionName: 'Durable one', cwd: 'C:/durable/one', records: [{ sessionId: 'durable-native-one-full-id', agentType: 'pi' }] })
-  expect(first.sessions.find((row: { chatId: string }) => row.chatId === two.chatId)).toMatchObject({ chatId: two.chatId, sessionName: null, cwd: 'C:/durable/two', records: [{ sessionId: 'durable-native-two-full-id', agentType: 'omp' }] })
+  expect(first.sessions.find((row: { chatId: string }) => row.chatId === one.chatId)).toMatchObject({ chatId: one.chatId, records: [{ sessionId: 'durable-native-one-full-id', agentType: 'pi', sessionName: 'Durable one', cwd: 'C:/durable/one' }] })
+  expect(first.sessions.find((row: { chatId: string }) => row.chatId === two.chatId)).toMatchObject({ chatId: two.chatId, records: [{ sessionId: 'durable-native-two-full-id', agentType: 'omp', sessionName: null, cwd: 'C:/durable/two' }] })
   for (const chat of first.sessions) { expect(chat.firstRecordedAt).toBeGreaterThanOrEqual(startedAt); expect(chat.firstRecordedAt).toBeLessThanOrEqual(savedBy) }
   const desktop = await browser.newContext({ viewport: { width: 1280, height: 900 } })
   try {

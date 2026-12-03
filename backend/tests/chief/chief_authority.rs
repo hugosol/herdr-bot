@@ -179,7 +179,7 @@ async fn p32_real_restart_serializes_live_registration_and_resume_before_externa
     assert!(entered, "resume must reach external start");
     let (state, unrelated, restore) = competing.unwrap();
     assert_eq!(state["chatId"], first.chat_id);
-    assert_ne!(unrelated.chat_id, second.chat_id, "manual registration cannot inherit a historical chief");
+    assert_eq!(unrelated.chat_id, second.chat_id, "manual registration retains the historical group without acquiring the occupied chief role");
     assert_eq!(restore.status, 409, "{}", restore.body);
     assert_eq!(value(resumed)["outcome"], "restored");
     let first_restored = herdr.chat_registration("native-a");

@@ -11,7 +11,7 @@ test('history read failure is visible and cannot impersonate a fresh successful 
   try {
     const registered = await fetch(`${server.baseURL}/api/sessions/events`, {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ sessionId: 'browser-preserved-native-id', kind: 'register', data: { cwd: 'C:/literal/browser', sessionName: 'Preserved conversation', agentType: 'pi' } }),
+      body: JSON.stringify({ sessionId: 'browser-preserved-native-id', kind: 'register', data: { cwd: 'C:/literal/browser', sessionName: 'Preserved conversation', agentType: 'pi', forkSources: [{ kind: 'root', sessionId: 'browser-preserved-native-id' }] } }),
     })
     expect(registered.status).toBe(200)
     await page.goto(server.baseURL)

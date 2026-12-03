@@ -92,7 +92,10 @@ test('三步新增和编辑保留完整草稿，摘要与公开持久结果一�
   expect(creation.chatId).toEqual(expect.any(String))
   expect(creation.chatId).not.toBe(preview.chatNo)
   const history = await (await fetch(`${server.baseURL}/api/chats/history`)).json()
-  expect(history.sessions).toContainEqual(expect.objectContaining({ chatId: creation.chatId, sessionName: preview.name }))
+  expect(history.sessions).toContainEqual(expect.objectContaining({
+    chatId: creation.chatId,
+    records: [expect.objectContaining({ launchTitle: preview.name })],
+  }))
   const calls = server.herdrCalls().filter((call) => call.kind !== 'agent_get')
   const tabs = server.herdrTabs()
 

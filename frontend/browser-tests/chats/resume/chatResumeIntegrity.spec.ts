@@ -101,15 +101,15 @@ for (const agent of ['pi', 'omp'] as const) {
       }
       if (policy === 'filtered') {
         for (const text of ['Secondary fixed marker', 'optional', '入口不存在', '跳过', '仍关闭扩展自动发现']) await expect(status).toContainText(text)
-        await expect(status).not.toContainText('仅显式加载必需的 connect-bot')
+        await expect(status).not.toContainText('显式加载必需的 connect-bot')
       } else {
-        for (const text of ['缺少来源 Task', '仅显式加载必需的 connect-bot', '不回放来源 Task']) await expect(status).toContainText(text)
+        for (const text of ['缺少来源 Task', '显式加载必需的 connect-bot', '不回放来源 Task']) await expect(status).toContainText(text)
         await expect(status).not.toContainText('跳过此扩展')
       }
       expect(result.target.workspaceId).toBe('w-fallback')
       const calls = server!.herdrCalls().slice(offset)
       expect(calls.filter(c => c.kind === 'agent_start')).toHaveLength(1)
-      expect(calls.find(c => c.kind === 'agent_start')!.args).toEqual(['--no-extensions', ...(policy === 'filtered' ? [...(agent === 'pi' ? ['--extension', 'builtin:mcp', '--extension', 'builtin:tool-search', '--extension', 'builtin:codemode'] : []), '--extension', s.fixed] : []), '--extension', s.connect, agent === 'pi' ? '--session' : '--resume', s.id])
+      expect(calls.find(c => c.kind === 'agent_start')!.args).toEqual([...(policy === 'filtered' ? ['--no-extensions', ...(agent === 'pi' ? ['--extension', 'builtin:mcp', '--extension', 'builtin:tool-search', '--extension', 'builtin:codemode'] : []), '--extension', s.fixed] : []), '--extension', s.connect, agent === 'pi' ? '--session' : '--resume', s.id])
       // History rendering may independently resolve Workspace labels.
       const effects = calls.filter(c => c.kind !== 'workspace_list')
       expect(effects[0].kind).toBe('tab_create')
@@ -134,8 +134,8 @@ for (const agent of ['pi', 'omp'] as const) {
       server!.setHerdrBehavior({ ...s.identity,
         ...(fault === 'start' ? { fail_agent_start: true } : {}),
         ...(fault === 'mismatch' ? { native_session: { agent, source: `herdr:${agent}`, kind: 'id', value: 'different-native-chat' } } : {}),
-        ...(fault === 'confirm' ? { native_session: null } : {}),
-        ...(fault === 'focus' ? { fail_agent_focus: true } : {}),
+        ...(fault === 'confirm' ? { manual_launch_events: true } : {}),
+        ...(fault === 'focus' ? { fail_agent_focus: true, native_session: { ...s.identity.native_session, kind: 'path', value: s.native } } : {}),
       })
       const historyBefore = fs.readFileSync(s.historyFile)
       const nativeBefore = fs.readFileSync(s.native)
@@ -161,7 +161,7 @@ for (const agent of ['pi', 'omp'] as const) {
       expect(result.target).toEqual({ workspaceId: 'w-target', tabId: server!.herdrTabs().at(-1)!.tab_id, paneId: server!.herdrTabs().at(-1)!.pane_id })
       if (fault === 'confirm') {
         expect(result.progress).toEqual({ tabCreated: true, startSubmitted: true, conversationConfirmed: false, focused: false })
-        expect(calls.some(c => c.kind === 'agent_get')).toBe(true)
+        expect(calls.some(c => c.kind === 'agent_focus')).toBe(false)
       }
       expect(fs.readFileSync(s.historyFile)).toEqual(historyBefore)
       expect(fs.readFileSync(s.native)).toEqual(nativeBefore)
@@ -196,7 +196,7 @@ for (const agent of ['pi', 'omp'] as const) {
       expect(result.fallback).toBe(false)
       const alert = row.getByRole('alert')
       await expect(alert).toContainText('尚未确认恢复成功')
-      for (const text of ['已回退到', '仅显式加载必需的 connect-bot', '已确认恢复同一']) await expect(alert).not.toContainText(text)
+      for (const text of ['已回退到', '显式加载必需的 connect-bot', '已确认恢复同一']) await expect(alert).not.toContainText(text)
       if (stop === 'session') {
         await expect(alert).not.toContainText('跳过此扩展')
         await expect(alert).not.toContainText('精确原生 ID')
@@ -233,7 +233,7 @@ for (const agent of ['pi', 'omp'] as const) {
       expect((await duplicate.json()).code).toBe('resume-in-progress')
       // The owner is still externally blocked when the duplicate has completed.
       expect(fs.existsSync(release)).toBe(false)
-      expect(server!.herdrCalls().slice(offset).filter(c => c.kind === 'agent_list')).toHaveLength(1)
+      expect(server!.herdrCalls().slice(offset).filter(c => c.kind === 'tab_create')).toHaveLength(1)
       fs.writeFileSync(release, 'release')
       const response = await pending
       const result = await response.json()
@@ -244,7 +244,7 @@ for (const agent of ['pi', 'omp'] as const) {
       expect(result.progress).toEqual({ tabCreated: true, startSubmitted: true, conversationConfirmed: false, focused: false })
       expect(result.degradations.map((d: { element: string }) => d.element)).toEqual([policy === 'filtered' ? 'extension' : 'extensions'])
       const alert = row.getByRole('alert')
-      for (const text of ['恢复存在降级', '启动结果未确认', '不能据此判断未启动', '不自动关闭', policy === 'filtered' ? 'Secondary fixed marker' : '仅显式加载必需的 connect-bot']) await expect(alert).toContainText(text)
+      for (const text of ['恢复存在降级', '启动结果未确认', '不能据此判断未启动', '不自动关闭', policy === 'filtered' ? 'Secondary fixed marker' : '显式加载必需的 connect-bot']) await expect(alert).toContainText(text)
       await expect(alert).not.toContainText('已确认恢复同一')
       const startedFile = path.join(s.root, 'herdr', 'started.jsonl')
       const started = JSON.parse(fs.readFileSync(startedFile, 'utf8').trim().split('\n').at(-1)!)
@@ -266,7 +266,7 @@ for (const agent of ['pi', 'omp'] as const) {
       expect(calls.filter(c => c.kind === 'tab_create')).toHaveLength(1)
       expect(calls.filter(c => c.kind === 'agent_start')).toHaveLength(1)
       expect(calls.filter(c => c.kind === 'agent_focus')).toHaveLength(0)
-      expect(calls.find(c => c.kind === 'agent_start')!.args).toEqual(['--no-extensions', ...(policy === 'filtered' ? [...(agent === 'pi' ? ['--extension', 'builtin:mcp', '--extension', 'builtin:tool-search', '--extension', 'builtin:codemode'] : []), '--extension', s.fixed] : []), '--extension', s.connect, agent === 'pi' ? '--session' : '--resume', s.native])
+      expect(calls.find(c => c.kind === 'agent_start')!.args).toEqual([...(policy === 'filtered' ? ['--no-extensions', ...(agent === 'pi' ? ['--extension', 'builtin:mcp', '--extension', 'builtin:tool-search', '--extension', 'builtin:codemode'] : []), '--extension', s.fixed] : []), '--extension', s.connect, agent === 'pi' ? '--session' : '--resume', s.native])
       expect(calls.every(c => ['workspace_list', 'agent_list', 'tab_create', 'agent_start', 'agent_focus'].includes(String(c.kind)))).toBe(true)
       expect(server!.herdrTabs().at(-1)!.pane_id).toBe(started.pane_id)
       await saveEvidence(page, info, `${agent}-${policy}-retry-refused`, { failure, calls, retainedTarget: started })

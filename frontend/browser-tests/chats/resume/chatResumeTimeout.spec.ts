@@ -16,7 +16,7 @@ for (const kind of ['pi', 'omp'] as const) {
     fs.mkdirSync(cwd)
     const register = await fetch(`${server.baseURL}/api/sessions/events`, {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ sessionId: 'timeout-browser-native', kind: 'register', data: { cwd, agentType: kind, sessionName: `Unconfirmed ${kind}` } }),
+      body: JSON.stringify({ sessionId: 'timeout-browser-native', kind: 'register', data: { cwd, agentType: kind, sessionName: `Unconfirmed ${kind}`, forkSources: [{ kind: 'root', sessionId: 'timeout-browser-native' }] } }),
     })
     expect(register.status).toBe(200)
     const connection = await register.json()
