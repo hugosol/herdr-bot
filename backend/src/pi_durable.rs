@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::{oneshot, watch};
 use windows_sys::Win32::{Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT}, System::Threading::{GetExitCodeProcess, GetProcessId, WaitForSingleObject}};
 
-use crate::{AppState, Config, chats, tasks::{Agent, TaskType, TriggerConfig}, config::PiDurableConfig, controllers::{rejected, responses::HttpError}, files::{FileStore, PublishMode}, windows_owned_runtime::WindowsOwnedRuntime};
+use crate::{AppState, Config, chats, tasks::{Agent, TaskType, TriggerConfig}, config::PiDurableConfig, controllers::{rejected, responses::HttpError}, files::{FileStore, PublishMode}, windows_owned_runtime::{StorageLease, WindowsOwnedRuntime}};
 
 // Readiness includes cold Node module loading, model setup, and opening SQLite.
 const READY_TIMEOUT: Duration = Duration::from_secs(30);
@@ -32,6 +32,9 @@ const INPUT_TIMEOUT: Duration = Duration::from_secs(5);
 const MESSAGE_WINDOW: usize = 100;
 const MAX_INPUT: usize = 64 * 1024;
 const DATABASE: &str = "conversation.sqlite";
+const METADATA: &str = "chat.json";
+
+mod history;
 
 const ABORT_TIMEOUT: Duration = Duration::from_secs(3);
 
@@ -64,6 +67,7 @@ struct Chat {
     run_id: String,
     launch: Launch,
     cwd: String,
+    resume_conversation: Option<u64>,
     status: watch::Sender<View>,
     process: Mutex<Option<WindowsOwnedRuntime>>,
     stdin: Arc<Mutex<Option<PipeWriter>>>,
@@ -99,7 +103,7 @@ struct TaskRequest {
     input: Option<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct TaskLaunchOptions {
     agent: Agent,
@@ -192,7 +196,7 @@ impl Thinking {
 
 #[derive(Clone, Copy, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
-enum Status { Starting, Ready, Aborting, Releasing, Released, ReleaseUnconfirmed, Failed }
+enum Status { Starting, Ready, Aborting, Releasing, Released, ReleaseUnconfirmed, Failed, Occupied }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -311,7 +315,8 @@ impl InputFailureCode {
 enum FailureCode {
     NodeNotFound, NodeStartFailed, CliNotFound, RuntimeVersion, RuntimeDependency,
     AuthFile, AuthMissing, AuthInvalid, ModelConfiguration, StorageInitialization, InitializationTimeout,
-    ProcessExited, InvalidProtocol, ObservationFailed,
+    ProcessExited, InvalidProtocol, ObservationFailed, StorageMissing, StorageCorrupt, StorageIncomplete,
+    StorageOccupied, CwdUnavailable,
 }
 
 #[derive(Serialize)]
@@ -340,6 +345,11 @@ impl FailureCode {
             Self::AuthInvalid => "无法使用指定文件中所选 provider 的 Pi 凭据。",
             Self::ModelConfiguration => "找不到所选模型，或模型配置无效。",
             Self::StorageInitialization => "无法初始化 pi-durable 对话存储。",
+            Self::StorageMissing => "找不到原 pi-durable 数据库。",
+            Self::StorageCorrupt => "原 pi-durable 对话存储损坏或无法读取。",
+            Self::StorageIncomplete => "原 pi-durable 对话存储未完整初始化。",
+            Self::StorageOccupied => "此 Chat 的运行存储已被占用，尚不能恢复。",
+            Self::CwdUnavailable => "原工作目录不可用；未在其他目录恢复此 Chat。",
             Self::InitializationTimeout => "未在时限内确认 pi-durable 对话就绪。",
             Self::ProcessExited => "pi-durable 进程已退出。",
             Self::InvalidProtocol => "pi-durable 宿主返回了无效的协议回执。",
@@ -358,6 +368,8 @@ struct Init<'a> {
     cwd: &'a str,
     auth_file: &'a Path,
     database: &'a Path,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    conversation_id: Option<u64>,
     model: &'a str,
     thinking: Thinking,
 }
@@ -375,6 +387,7 @@ struct Frame {
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 enum RuntimeEvent {
     Ready { conversation_id: u64, pid: u32 },
+    HistoryEnd { conversation_id: u64 },
     Conversation { messages: Vec<Message>, tools: Vec<ToolSummary>, streaming_text: String, working: bool },
     InputAccepted { command_id: u64, submission_id: u64 },
     InputRejected { command_id: u64 },
@@ -384,24 +397,27 @@ enum RuntimeEvent {
     Error { code: FailureCode },
 }
 
-#[derive(Serialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Metadata<'a> {
-    chat_id: &'a str,
+struct Metadata<S, L, O> {
+    chat_id: S,
     conversation_id: u64,
-    cwd: &'a str,
+    cwd: S,
     #[serde(flatten)]
-    launch: &'a Launch,
+    launch: L,
     #[serde(skip_serializing_if = "Option::is_none")]
-    source_task_id: Option<&'a str>,
+    source_task_id: Option<S>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    launch_options: Option<&'a TaskLaunchOptions>,
+    launch_options: Option<O>,
 }
 
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/chats/pi-durable", post(launch))
+        .route("/api/chats/pi-durable/history", get(history::list))
+        .route("/api/chats/pi-durable/history/{id}", get(history::read))
         .route("/api/chats/pi-durable/{id}", get(read_chat))
+        .route("/api/chats/pi-durable/{id}/resume", post(resume))
         .route("/api/chats/pi-durable/{id}/input", post(submit_input))
         .route("/api/chats/pi-durable/{id}/abort", post(abort_chat))
         .route("/api/chats/pi-durable/{id}/release", post(release_chat))
@@ -410,31 +426,71 @@ pub(crate) fn routes() -> Router<AppState> {
 }
 
 async fn launch(State(state): State<AppState>, Json(request): Json<LaunchRequest>) -> Response {
-    let PreparedLaunch { launch: input, cwd, source_task_id, launch_options, initial_input } = match request.prepare(&state).await {
+    let prepared = match request.prepare(&state).await {
         Ok(launch) => launch,
         Err(error) => return HttpError(error).into_response(),
     };
-    let Some(config) = state.pi_durable.config.clone() else {
-        return rejected(StatusCode::SERVICE_UNAVAILABLE, "durable-not-configured", "未配置 pi-durable 运行环境。");
+    let runtime = state.pi_durable;
+    let Some(config) = runtime.config.clone() else { return not_configured(); };
+    let Ok(id) = crate::herdr::secure_id() else { return identity_failed(); };
+    let PreparedLaunch { launch, cwd, source_task_id, launch_options, initial_input } = prepared;
+    let metadata = Metadata { chat_id: id, conversation_id: 0, cwd, launch, source_task_id, launch_options };
+    let Ok(chat) = Chat::new(metadata, None) else { return identity_failed(); };
+    runtime.chats.lock().unwrap().insert(chat.id.clone(), Arc::clone(&chat));
+    startup(runtime, chat, config, initial_input).await
+}
+
+async fn resume(State(state): State<AppState>, ChatPath(id): ChatPath<String>) -> Response {
+    let runtime = state.pi_durable;
+    let Some(config) = runtime.config.clone() else { return not_configured(); };
+    if !history::valid_id(&id) { return not_found(); }
+    if let Some(chat) = runtime.get(&id) { return existing_run(&chat); }
+    let storage = config.data_directory.join(&id);
+    let load = tokio::task::spawn_blocking(move || {
+        if !storage.exists() { return None; }
+        Some(history::load(&storage, &id))
+    }).await;
+    let metadata = match load {
+        Ok(Some(Ok(metadata))) => metadata,
+        Ok(Some(Err(failure))) => return (StatusCode::BAD_GATEWAY, Json(failure)).into_response(),
+        Ok(None) => return not_found(),
+        Err(_) => return (StatusCode::BAD_GATEWAY, Json(FailureCode::StorageCorrupt.failure())).into_response(),
     };
-    let (Ok(id), Ok(run_id)) = (crate::herdr::secure_id(), crate::herdr::secure_id()) else {
-        return rejected(StatusCode::INTERNAL_SERVER_ERROR, "durable-identity-failed", "无法分配 Chat 运行身份。");
-    };
-    let initial = View {
-        chat_id: id.clone(), run_id: run_id.clone(), conversation_id: None,
-        name: input.name.clone(), zone_id: input.zone_id.clone(), status: Status::Starting,
-        pid: None, failure: None, messages: VecDeque::new(), tools: Vec::new(), streaming_text: String::new(),
-        working: false, input_completed: None, input_failure: None,
-        abort: None, abort_completed: false, abort_failure: None, release_failure: None,
-        source_task_id, launch_options, initial_input_failure: None,
-    };
-    let (status, mut observer) = watch::channel(initial);
-    let chat = Arc::new(Chat {
-        id: id.clone(), run_id, launch: input, cwd, status, process: Mutex::new(None),
-        stdin: Arc::default(), next_command: AtomicU64::new(1), pending: Mutex::default(),
-    });
-    state.pi_durable.chats.lock().unwrap().insert(id, Arc::clone(&chat));
-    let cli = state.pi_durable.cli.clone();
+    let original = metadata.conversation_id;
+    let Ok(chat) = Chat::new(metadata, Some(original)) else { return identity_failed(); };
+    {
+        use std::collections::hash_map::Entry;
+        match runtime.chats.lock().unwrap().entry(chat.id.clone()) {
+            Entry::Occupied(entry) => return existing_run(entry.get()),
+            Entry::Vacant(entry) => { entry.insert(Arc::clone(&chat)); }
+        }
+    }
+    startup(runtime, chat, config, String::new()).await
+}
+
+fn existing_run(chat: &Chat) -> Response {
+    let view = chat.status.borrow();
+    if matches!(view.status, Status::Ready | Status::Aborting) {
+        return Json(&*view).into_response();
+    }
+    occupied()
+}
+
+fn occupied() -> Response {
+    rejected(StatusCode::CONFLICT, "durable-chat-occupied", "此 Chat 的运行存储已被占用，尚不能恢复。")
+}
+
+fn not_configured() -> Response {
+    rejected(StatusCode::SERVICE_UNAVAILABLE, "durable-not-configured", "未配置 pi-durable 运行环境。")
+}
+
+fn identity_failed() -> Response {
+    rejected(StatusCode::INTERNAL_SERVER_ERROR, "durable-identity-failed", "无法分配 Chat 运行身份。")
+}
+
+async fn startup(runtime: Arc<Runtime>, chat: Arc<Chat>, config: PiDurableConfig, initial_input: String) -> Response {
+    let mut observer = chat.status.subscribe();
+    let cli = runtime.cli.clone();
     // Once accepted, startup owns its deadline even if the HTTP caller disconnects.
     let startup = tokio::spawn(async move {
         let mut ready = chat.status.subscribe();
@@ -443,8 +499,8 @@ async fn launch(State(state): State<AppState>, Json(request): Json<LaunchRequest
             chat.fail(FailureCode::ProcessExited.failure());
         }
         if tokio::time::timeout(READY_TIMEOUT, ready.wait_for(|view| view.status != Status::Starting)).await.is_err() {
-            let _ = tokio::task::spawn_blocking(move || chat.timeout()).await;
-            return;
+            let job = Arc::clone(&chat);
+            let _ = tokio::task::spawn_blocking(move || job.timeout()).await;
         }
         if !initial_input.trim().is_empty() && chat.status.borrow().status == Status::Ready {
             let (_, result) = chat.dispatch_input("initial", &initial_input).await;
@@ -452,9 +508,19 @@ async fn launch(State(state): State<AppState>, Json(request): Json<LaunchRequest
                 chat.status.send_modify(|view| view.initial_input_failure = Some(result));
             }
         }
+        if chat.resume_conversation.is_some() {
+            let mut chats = runtime.chats.lock().unwrap();
+            let failed = chat.status.borrow().failure.as_ref().is_some_and(|failure| !failure.exit_unconfirmed);
+            if failed && chats.get(&chat.id).is_some_and(|current| Arc::ptr_eq(current, &chat)) {
+                chats.remove(&chat.id);
+            }
+        }
     });
     let _ = startup.await;
     let view = observer.borrow_and_update();
+    if view.failure.as_ref().is_some_and(|failure| matches!(failure.code, FailureCode::StorageOccupied)) {
+        return occupied();
+    }
     let status = if view.status == Status::Ready && view.initial_input_failure.is_none() { StatusCode::CREATED } else { StatusCode::BAD_GATEWAY };
     (status, Json(&*view)).into_response()
 }
@@ -507,6 +573,7 @@ struct Input {
 enum Command<'a> {
     Input { command_id: u64, request_id: &'a str, text: &'a str },
     Abort { command_id: u64 },
+    Resume,
 }
 
 #[derive(Serialize)]
@@ -708,6 +775,23 @@ fn not_found() -> Response {
 }
 
 impl Chat {
+    fn new(metadata: history::StoredChat, resume_conversation: Option<u64>) -> io::Result<Arc<Self>> {
+        let Metadata { chat_id: id, launch, cwd, source_task_id, launch_options, .. } = metadata;
+        let run_id = crate::herdr::secure_id()?;
+        let initial = View {
+            chat_id: id.clone(), run_id: run_id.clone(), conversation_id: resume_conversation,
+            name: launch.name.clone(), zone_id: launch.zone_id.clone(), status: Status::Starting,
+            pid: None, failure: None, messages: VecDeque::new(), tools: Vec::new(), streaming_text: String::new(),
+            working: false, input_completed: None, input_failure: None,
+            abort: None, abort_completed: false, abort_failure: None, release_failure: None,
+            source_task_id, launch_options, initial_input_failure: None,
+        };
+        Ok(Arc::new(Self {
+            id, run_id, launch, cwd, resume_conversation, status: watch::Sender::new(initial), process: Mutex::new(None),
+            stdin: Arc::default(), next_command: AtomicU64::new(1), pending: Mutex::default(),
+        }))
+    }
+
     fn start(self: Arc<Self>, config: PiDurableConfig, cli: &Path) {
         if let Err(failure) = self.start_process(config, cli) { self.fail(failure); }
     }
@@ -716,13 +800,24 @@ impl Chat {
         let Some(executable) = resolve_node(&config.node) else { return Err(FailureCode::NodeNotFound.failure()); };
         if !cli.is_file() { return Err(FailureCode::CliNotFound.failure()); }
         let storage = config.data_directory.join(&self.id);
-        FileStore.with(std::slice::from_ref(&storage), |files| {
-            files.create_dir_all(&config.data_directory)?;
-            files.create_dir(&storage)
-        }).and_then(|result| result).map_err(|error| FailureCode::StorageInitialization.io(error))?;
+        let cwd = Path::new(&self.cwd);
+        if self.resume_conversation.is_some() {
+            if !cwd.is_dir() { return Err(FailureCode::CwdUnavailable.failure()); }
+        } else {
+            FileStore.with(std::slice::from_ref(&storage), |files| {
+                files.create_dir_all(&config.data_directory)?;
+                files.create_dir(&storage)
+            }).and_then(|result| result).map_err(|error| FailureCode::StorageInitialization.io(error))?;
+        }
 
-        let mut process = WindowsOwnedRuntime::spawn(&executable, Path::new(&self.cwd), &[cli.as_os_str()])
+        let reservation = StorageLease::claim(&storage).map_err(|error| match error.kind() {
+            io::ErrorKind::AlreadyExists => FailureCode::StorageOccupied.io(error),
+            io::ErrorKind::NotFound if self.resume_conversation.is_some() => FailureCode::StorageMissing.io(error),
+            _ => FailureCode::StorageInitialization.io(error),
+        })?;
+        let mut process = WindowsOwnedRuntime::spawn_claimed(&executable, cwd, &[cli.as_os_str()], reservation)
             .map_err(|error| match error.kind() {
+                _ if self.resume_conversation.is_some() && !cwd.is_dir() => FailureCode::CwdUnavailable.io(error),
                 io::ErrorKind::NotFound => FailureCode::NodeNotFound.io(error),
                 _ => FailureCode::NodeStartFailed.io(error),
             })?;
@@ -732,7 +827,8 @@ impl Chat {
         tokio::task::spawn_blocking(move || io::copy(&mut stderr, &mut io::sink()));
         let init = Init {
             chat_id: &self.id, run_id: &self.run_id, cwd: &self.cwd, auth_file: &config.auth_file,
-            database: &storage.join(DATABASE), model: &self.launch.model, thinking: self.launch.thinking,
+            database: &storage.join(DATABASE), conversation_id: self.resume_conversation,
+            model: &self.launch.model, thinking: self.launch.thinking,
         };
         let bytes = encode_command(&init).expect("serializable Chat initialization");
         *self.stdin.lock().unwrap() = Some(stdin);
@@ -759,9 +855,8 @@ impl Chat {
     }
 
     fn event(&self, frame: Frame, storage: &Path) -> Result<(), Failure> {
-        if frame.chat_id != self.id || frame.run_id != self.run_id {
-            return Err(FailureCode::InvalidProtocol.failure());
-        }
+        if frame.chat_id != self.id { return Err(FailureCode::InvalidProtocol.failure()); }
+        if frame.run_id != self.run_id { return Ok(()); }
         match frame.event {
             RuntimeEvent::Ready { conversation_id, pid } if conversation_id != 0 && pid != 0 => {
                 // Serialize timeout and initialization; never publish metadata for a timed-out startup.
@@ -776,18 +871,24 @@ impl Chat {
                 {
                     return Err(FailureCode::InvalidProtocol.failure());
                 }
-                let path = storage.join("chat.json");
-                let bytes = {
-                    let view = self.status.borrow();
-                    let metadata = Metadata {
-                        chat_id: &self.id, conversation_id, cwd: &self.cwd, launch: &self.launch,
-                        source_task_id: view.source_task_id.as_deref(), launch_options: view.launch_options.as_ref(),
+                if let Some(original) = self.resume_conversation {
+                    if conversation_id != original { return Err(FailureCode::StorageIncomplete.failure()); }
+                    let command = encode_command(&Command::Resume).expect("serializable Resume command");
+                    write_pipe(&self.stdin, &command).map_err(|error| FailureCode::InvalidProtocol.io(error))?;
+                } else {
+                    let path = storage.join(METADATA);
+                    let bytes = {
+                        let view = self.status.borrow();
+                        let metadata = Metadata {
+                            chat_id: self.id.as_str(), conversation_id, cwd: self.cwd.as_str(), launch: &self.launch,
+                            source_task_id: view.source_task_id.as_deref(), launch_options: view.launch_options.as_ref(),
+                        };
+                        serde_json::to_vec(&metadata).expect("serializable Chat metadata")
                     };
-                    serde_json::to_vec(&metadata).expect("serializable Chat metadata")
-                };
-                FileStore.with(std::slice::from_ref(&path), |files| {
-                    files.publish_checked(&path, &bytes, PublishMode::Create, |_| Ok(()), |error| error)
-                }).and_then(|result| result).map_err(|error| FailureCode::StorageInitialization.io(error))?;
+                    FileStore.with(std::slice::from_ref(&path), |files| {
+                        files.publish_checked(&path, &bytes, PublishMode::Create, |_| Ok(()), |error| error)
+                    }).and_then(|result| result).map_err(|error| FailureCode::StorageInitialization.io(error))?;
+                }
                 self.status.send_modify(|view| {
                     view.conversation_id = Some(conversation_id);
                     view.pid = Some(pid);
@@ -812,28 +913,25 @@ impl Chat {
                 });
                 Ok(())
             }
-            event if matches!(self.status.borrow().status, Status::Ready | Status::Aborting) => {
-                match event {
-                    RuntimeEvent::Conversation { messages, tools, streaming_text, working } => self.status.send_modify(|view| {
-                        for message in messages {
-                            if view.messages.len() == MESSAGE_WINDOW { view.messages.pop_front(); }
-                            view.messages.push_back(message);
-                        }
-                        for tool in tools {
-                            // The active round is at the end; keep the native call order
-                            // as slots advance and serialize the same rows for each reader.
-                            let existing = view.tools.iter_mut().rev()
-                                .take_while(|row| row.entry_id >= tool.entry_id)
-                                .find(|row| row.identity() == tool.identity());
-                            if let Some(existing) = existing {
-                                *existing = tool;
-                            } else {
-                                view.tools.push(tool);
-                            }
-                        }
+            RuntimeEvent::Conversation { messages, tools, streaming_text, working } => {
+                self.status.send_if_modified(|view| {
+                    let restoring = self.resume_conversation.is_some() && view.status == Status::Starting;
+                    if !restoring && !matches!(view.status, Status::Ready | Status::Aborting) { return false; }
+                    for message in messages {
+                        if view.messages.len() == MESSAGE_WINDOW { view.messages.pop_front(); }
+                        view.messages.push_back(message);
+                    }
+                    merge_tools(&mut view.tools, tools);
+                    if !restoring {
                         view.streaming_text = streaming_text;
                         view.working = working;
-                    }),
+                    }
+                    true
+                });
+                Ok(())
+            }
+            event if matches!(self.status.borrow().status, Status::Ready | Status::Aborting) => {
+                match event {
                     RuntimeEvent::InputAccepted { command_id, submission_id } if submission_id != 0 => {
                         self.complete_input(command_id, Some(submission_id));
                     }
@@ -898,6 +996,17 @@ impl Chat {
             view.streaming_text.clear();
         });
         self.pending.lock().unwrap().clear();
+    }
+}
+
+fn merge_tools(rows: &mut Vec<ToolSummary>, summaries: Vec<ToolSummary>) {
+    for tool in summaries {
+        // The active round is at the end; preserve the native call order.
+        let existing = rows.iter_mut().rev()
+            .take_while(|row| row.entry_id >= tool.entry_id)
+            .find(|row| row.identity() == tool.identity());
+        if let Some(existing) = existing { *existing = tool; }
+        else { rows.push(tool); }
     }
 }
 

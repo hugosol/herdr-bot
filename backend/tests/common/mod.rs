@@ -609,6 +609,22 @@ impl Drop for TestServer {
     }
 }
 
+/// Reserve a numeric high Windows port for a separate owned backend process.
+#[cfg(windows)]
+pub fn reserve_high_loopback() -> std::net::TcpListener {
+    static NEXT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
+    let reservation = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let start = (std::process::id() as u16).wrapping_add(reservation.wrapping_mul(64));
+    (0_u16..64).find_map(|offset| {
+        let port = 49152 | (start.wrapping_add(offset) & 0x3fff);
+        match std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)) {
+            Ok(listener) => Some(listener),
+            Err(error) if matches!(error.kind(), std::io::ErrorKind::AddrInUse | std::io::ErrorKind::PermissionDenied) => None,
+            Err(error) => panic!("loopback port reservation failed: {error}"),
+        }
+    }).expect("available high loopback port")
+}
+
 /// 一次真实 HTTP 请求的响应。
 #[derive(Debug, Clone)]
 pub struct HttpResponse {

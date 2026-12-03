@@ -35,6 +35,132 @@ function toolSummary(conversationId, entryId, call) {
   }
 }
 
+// Live and historical reads use the same transcript projection. Only the
+// active run contributes volatile working/streaming flags.
+function transcript(conversationId) {
+  let lastEntry = 0;
+  const round = new Map();
+  return (entries, live) => {
+    const messages = [];
+    const changedTools = new Set();
+    for (const entry of entries) {
+      if (entry.id <= lastEntry) continue;
+      lastEntry = entry.id;
+      if (entry.kind === 'pi.assistant') round.clear();
+      if (entry.kind === 'pi.tool-result') {
+        for (const message of entry.model ?? []) {
+          const tool = round.get(message.toolCallId);
+          if (tool) {
+            tool.status = 'done';
+            tool.isError = message.isError;
+            changedTools.add(tool);
+          }
+        }
+        continue;
+      }
+      if (entry.kind !== 'pi.user' && entry.kind !== 'pi.assistant') continue;
+      for (const message of entry.model ?? []) {
+        if (message.role === 'assistant') {
+          for (const part of message.content) {
+            if (part.type !== 'toolCall') continue;
+            const tool = toolSummary(conversationId, entry.id, part);
+            if (tool) {
+              round.set(tool.callId, tool);
+              changedTools.add(tool);
+            }
+          }
+        }
+        if (message.role !== 'user' && message.role !== 'assistant') continue;
+        if (message.stopReason === 'error' || message.stopReason === 'aborted') continue;
+        const text = messageText(message.content);
+        if (text) messages.push({ entryId: entry.id, role: message.role, text });
+      }
+    }
+    for (const slot of live?.tools ?? []) {
+      const tool = round.get(slot.callId);
+      if (tool && tool.status !== 'done' && tool.status !== slot.status) {
+        tool.status = slot.status;
+        changedTools.add(tool);
+      }
+    }
+    return { messages, tools: [...changedTools] };
+  };
+}
+
+class StorageError extends Error {}
+
+async function storedDocument(db, kind) {
+  const { apply } = await import('@earendil-works/chord/delta');
+  const base = db.prepare(`SELECT d.id, r.seq, r.version, r.content FROM documents d
+    JOIN document_revisions r ON r.document_id = d.id
+    WHERE d.kind = ? AND d.scope_kind = 'conversation' AND d.owner_id = ?
+    AND d.retired_at IS NULL AND r.kind = 'base' ORDER BY r.seq DESC LIMIT 1`).get(JSON.stringify(kind), init.conversationId);
+  if (!base) throw new StorageError('storage-incomplete');
+  let value = JSON.parse(base.content);
+  const revisions = db.prepare('SELECT kind, version, content FROM document_revisions WHERE document_id = ? AND seq > ? ORDER BY seq');
+  for (const revision of revisions.iterate(base.id, base.seq)) {
+    if (revision.kind !== 'delta' || revision.version !== base.version) throw new StorageError('storage-corrupt');
+    value = apply(value, JSON.parse(revision.content));
+  }
+  return value;
+}
+
+// pi-durable 1.7's SQLite adapter always runs a write transaction for
+// migrations, even over a read-only connection. Read history directly from
+// the pinned storage format; never open a Harness or a provider to view it.
+async function existingDatabase(expectedAgent) {
+  const readOnly = expectedAgent === undefined;
+  let db;
+  try {
+    const file = await stat(database);
+    if (!file.isFile() || file.size === 0) throw new StorageError('storage-incomplete');
+    const [{ DatabaseSync }, { CURRENT_SQLITE_SCHEMA_VERSION }] = await Promise.all([
+      import('node:sqlite'), import('@earendil-works/pi-durable/storage/sqlite'),
+    ]);
+    const { pathToFileURL } = await import('node:url');
+    const uri = pathToFileURL(database);
+    // Suppress SQLite's implicit CREATE on Resume even if the file disappears
+    // between the existence check and open.
+    uri.searchParams.set('mode', readOnly ? 'ro' : 'rw');
+    db = new DatabaseSync(uri.href, { readOnly, timeout: 3000 });
+    db.exec('BEGIN');
+    const tables = db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table'");
+    const present = new Set(tables.all().map(row => row.name));
+    for (const table of ['durable_schema', 'durable_metadata', 'record_ids', 'conversations', 'entries',
+      'tasks', 'submissions', 'documents', 'document_revisions']) {
+      if (!present.has(table)) throw new StorageError('storage-incomplete');
+    }
+    const schema = db.prepare('SELECT version FROM durable_schema WHERE singleton = 1').get();
+    const metadata = db.prepare('SELECT next_id, next_seq FROM durable_metadata WHERE singleton = 1').get();
+    const row = db.prepare('SELECT record FROM conversations WHERE id = ?').get(init.conversationId);
+    // This host creates one root per Chat, and doesn't support switching or forking it.
+    const root = row && JSON.parse(row.record);
+    const docs = db.prepare(`SELECT DISTINCT d.kind FROM documents d JOIN document_revisions r ON d.id = r.document_id
+      WHERE d.scope_kind = 'conversation' AND d.owner_id = ? AND d.retired_at IS NULL AND r.kind = 'base'
+      AND d.kind IN ('"pi.agent"', '"pi.live"', '"pi.inbox"', '"pi.usage"', '"pi.provider"')`).all(init.conversationId);
+    if (schema?.version !== CURRENT_SQLITE_SCHEMA_VERSION || !metadata || !root || root.id !== init.conversationId || root.parent || docs.length !== 5) {
+      throw new StorageError('storage-incomplete');
+    }
+    if (!readOnly) {
+      const actual = await storedDocument(db, 'pi.agent');
+      if (actual?.cwd !== cwd || actual.model?.provider !== expectedAgent.provider ||
+          actual.model?.modelId !== expectedAgent.modelId || actual.thinkingLevel !== thinking) {
+        throw new StorageError('storage-incomplete');
+      }
+      if (db.prepare('PRAGMA quick_check(1)').get().quick_check !== 'ok') throw new StorageError('storage-corrupt');
+      db.exec('COMMIT');
+    }
+    return db;
+  } catch (error) {
+    db?.close();
+    if (error instanceof StorageError) throw error;
+    if (error.code === 'ENOENT' || ((error.errcode & 0xff) === 14 && !(await stat(database).catch(() => null)))) {
+      throw new StorageError('storage-missing');
+    }
+    throw new StorageError('storage-corrupt');
+  }
+}
+
 class MissingCredential extends Error {}
 
 function requireUsableCredential(credential) {
@@ -73,16 +199,45 @@ let failure = 'runtime-version';
 try {
   if (process.versions.node !== packageManifest.engines.node) throw new Error();
   failure = 'runtime-dependency';
+  const { default: durablePackage } = await import('@earendil-works/pi-durable/package.json', { with: { type: 'json' } });
+  if (durablePackage.version !== packageManifest.dependencies['@earendil-works/pi-durable']) throw new Error();
+  if (process.argv[2] === '--history') {
+    failure = 'storage-corrupt';
+    const { conversationId } = init;
+    const db = await existingDatabase();
+    try {
+      const rows = db.prepare('SELECT record FROM entries WHERE conversation_id = ? ORDER BY id').iterate(conversationId);
+      const project = transcript(conversationId);
+      for (const { record } of rows) {
+        const projected = project([JSON.parse(record)]);
+        if (projected.messages.length || projected.tools.length) {
+          await send({ type: 'conversation', ...projected, streamingText: '', working: false });
+        }
+      }
+      const final = project([], await storedDocument(db, 'pi.live'));
+      if (final.tools.length) await send({ type: 'conversation', ...final, streamingText: '', working: false });
+    } finally {
+      db.close();
+    }
+    await send({ type: 'historyEnd', conversationId });
+  } else {
+    await run();
+  }
+} catch (error) {
+  await send({ type: 'error', code: error instanceof StorageError ? error.message : failure });
+  process.exit(1);
+}
+
+async function run() {
   const [
-    { BACKGROUND_CONTEXT: context }, { ModelRuntime }, { lazyStream }, { createRegistry, Harness, LiveDoc },
-    { NodeExecutionEnv }, { CodingTools }, { openNodeSqliteStorage }, { version },
+    { BACKGROUND_CONTEXT: context }, { createRegistry, Harness, LiveDoc }, { NodeSqliteDatabase, openNodeSqliteStorage },
+    { ModelRuntime }, { lazyStream }, { NodeExecutionEnv }, { CodingTools },
   ] = await Promise.all([
-    import('@earendil-works/chord/context'), import('@earendil-works/pi-coding-agent'), import('@earendil-works/pi-ai'),
-    import('@earendil-works/pi-durable'), import('@earendil-works/pi-durable/env/node'),
-    import('@earendil-works/pi-durable/tools'), import('@earendil-works/pi-durable/storage/sqlite/node'),
-    import('@earendil-works/pi-durable/package.json', { with: { type: 'json' } }).then(module => module.default),
+    import('@earendil-works/chord/context'), import('@earendil-works/pi-durable'),
+    import('@earendil-works/pi-durable/storage/sqlite/node'), import('@earendil-works/pi-coding-agent'),
+    import('@earendil-works/pi-ai'), import('@earendil-works/pi-durable/env/node'), import('@earendil-works/pi-durable/tools'),
   ]);
-  if (version !== packageManifest.dependencies['@earendil-works/pi-durable']) throw new Error();
+  const registry = createRegistry();
 
   failure = 'auth-file';
   if (!(await stat(authFile)).isFile()) throw new Error();
@@ -130,22 +285,45 @@ try {
     throw error;
   }
 
-  failure = 'storage-initialization';
-  const registry = createRegistry();
+  const { conversationId } = init;
+  const resumed = conversationId !== undefined;
+  failure = resumed ? 'storage-corrupt' : 'storage-initialization';
   registry.install(CodingTools);
-  const harness = await Harness.open(await openNodeSqliteStorage(database), {
+  let storage;
+  if (resumed) {
+    const { SqliteStorage } = await import('@earendil-works/pi-durable/storage/sqlite');
+    const db = await existingDatabase({ provider, modelId });
+    try {
+      db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL');
+    } catch (error) {
+      db.close();
+      throw error;
+    }
+    storage = await SqliteStorage.open(new NodeSqliteDatabase(db));
+  } else {
+    storage = await openNodeSqliteStorage(database);
+  }
+  const harness = await Harness.open(storage, {
     models, registry, env: target => new NodeExecutionEnv({ cwd: target.cwd ?? cwd }),
   }, context);
   try {
-    const root = await harness.root(context, { agent: { cwd, model: { provider, modelId }, thinkingLevel: thinking } });
-    const watch = await root.watch(context);
-    let lastEntry = 0;
+    const root = resumed ? await harness.conversation(conversationId, context)
+      : await harness.root(context, { agent: { cwd, model: { provider, modelId }, thinkingLevel: thinking } });
+    if (!root) throw new StorageError('storage-incomplete');
+    const watch = await root.watch(context, { min: 100 });
+    const project = transcript(root.id);
     let previousText = '';
-    let wasWorking = false;
-    // Native result entries carry the call ID, not the assistant entry ID.
-    // Model tool rounds settle before the next assistant entry; LiveDoc.tools
-    // is for that same round. The summary retains the originating entry ID.
-    const round = new Map();
+    let previousWorking = false;
+    let scheduled = !resumed;
+    if (resumed) {
+      // A normal long transcript need not fit in one JSON-lines frame.
+      for (const entry of watch.value.entries) {
+        const restored = project([entry]);
+        if (restored.messages.length || restored.tools.length) {
+          await send({ type: 'conversation', ...restored, streamingText: '', working: false });
+        }
+      }
+    }
     await send({ type: 'ready', conversationId: root.id, pid: process.pid });
     watch.start(async call => {
       if (call.kind === 'failed') {
@@ -153,57 +331,16 @@ try {
         return;
       }
       const { entries, docs } = call.value;
-      const messages = [];
-      const changedTools = new Set();
-      for (const entry of entries) {
-        if (entry.id <= lastEntry) continue;
-        lastEntry = entry.id;
-        if (entry.kind === 'pi.assistant') round.clear();
-        if (entry.kind === 'pi.tool-result') {
-          for (const message of entry.model ?? []) {
-            const tool = round.get(message.toolCallId);
-            if (tool) {
-              tool.status = 'done';
-              tool.isError = message.isError;
-              changedTools.add(tool);
-            }
-          }
-          continue;
-        }
-        if (entry.kind !== 'pi.user' && entry.kind !== 'pi.assistant') continue;
-        for (const message of entry.model ?? []) {
-          if (message.role === 'assistant') {
-            for (const part of message.content) {
-              if (part.type !== 'toolCall') continue;
-              const tool = toolSummary(root.id, entry.id, part);
-              if (tool) {
-                round.set(tool.callId, tool);
-                changedTools.add(tool);
-              }
-            }
-          }
-          if (message.role !== 'user' && message.role !== 'assistant') continue;
-          if (message.stopReason === 'error' || message.stopReason === 'aborted') continue;
-          const text = messageText(message.content);
-          if (text) messages.push({ entryId: entry.id, role: message.role, text });
-        }
-      }
-      const live = docs[LiveDoc.definition.kind];
-      for (const slot of live?.tools ?? []) {
-        const tool = round.get(slot.callId);
-        if (tool && tool.status !== slot.status) {
-          tool.status = slot.status;
-          changedTools.add(tool);
-        }
-      }
+      const live = scheduled ? docs[LiveDoc.definition.kind] : undefined;
+      const projected = project(entries, live);
       const working = live?.run !== undefined;
       const streamingText = messageText(live?.generation?.message?.content);
-      if (messages.length !== 0 || changedTools.size !== 0 || streamingText !== previousText || working !== wasWorking) {
+      if (projected.messages.length || projected.tools.length || streamingText !== previousText || working !== previousWorking) {
         previousText = streamingText;
-        wasWorking = working;
+        previousWorking = working;
         // A final native commit replaces the partial and appends the committed
         // message in one snapshot, with no transient duplicate assistant row.
-        await send({ type: 'conversation', messages, tools: [...changedTools], streamingText, working });
+        await send({ type: 'conversation', ...projected, streamingText, working });
       }
     });
     failure = 'invalid-protocol';
@@ -211,6 +348,12 @@ try {
       const line = await input.next();
       if (line.done) break;
       const { type, commandId, requestId, text } = JSON.parse(line.value);
+      if (!scheduled) {
+        if (type !== 'resume') throw new Error();
+        scheduled = true;
+        harness.resume();
+        continue;
+      }
       if (type === 'abort') {
         let aborted = false;
         try {
@@ -246,7 +389,4 @@ try {
     await harness.close(context);
     await models.settleCredentialWrites();
   }
-} catch {
-  await send({ type: 'error', code: failure });
-  process.exit(1);
 }

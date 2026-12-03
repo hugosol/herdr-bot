@@ -36,6 +36,122 @@ async function holdNode(pid: number) {
   }
 }
 
+test('pi-durable:history_resume opens persisted history, restores the same conversation and focuses an already open Chat', async ({ page }, testInfo) => {
+  const captured: string[][] = []
+  const provider = await startLoopbackHttpServer(async (request, response) => {
+    if (request.method !== 'POST' || request.url !== '/v1/chat/completions' || request.headers.authorization !== 'Bearer ' + FIXTURE_KEY) {
+      response.writeHead(400).end()
+      return
+    }
+    const input: Buffer[] = []
+    for await (const buffer of request) input.push(buffer)
+    const body = JSON.parse(Buffer.concat(input).toString('utf8')) as { messages: { role: string; content: string }[] }
+    captured.push(body.messages.filter(message => message.role === 'user').map(message => message.content))
+    response.writeHead(200, { 'content-type': 'text/event-stream' })
+    response.end(chunk('Committed browser answer.') + chunk('', true) + 'data: [DONE]\n\n')
+  })
+  const held: (() => Promise<void>)[] = []
+  try {
+    const server = await startServer()
+    try {
+      const directory = path.dirname(server.localConfigPath)
+      const zone = path.join(directory, 'owned-history-zone')
+      fs.mkdirSync(zone)
+      fs.writeFileSync(path.join(directory, 'auth.json'), JSON.stringify({ fixture: { type: 'api_key', key: FIXTURE_KEY } }))
+      fs.writeFileSync(path.join(directory, 'models.json'), JSON.stringify({ providers: { fixture: {
+        baseUrl: provider.baseURL + '/v1', api: 'openai-completions', models: [{ id: 'mechanical' }],
+      } } }))
+      const project = fileURLToPath(new URL('../../../../', import.meta.url))
+      fs.appendFileSync(server.localConfigPath, '\nproject = ' + JSON.stringify(project) + '\n[core.chat.pi-durable]\nnode = ' +
+        JSON.stringify(process.execPath) + "\nauth_file = 'auth.json'\ndata_directory = 'durable'\n")
+      await server.restart()
+      await jsonPost(server.baseURL, '/api/zones', { id: 'history-zone', path: zone })
+      const launch = await page.request.post(server.baseURL + CHATS, { data: {
+        zoneId: 'history-zone', name: 'Browser history Chat', model: 'fixture/mechanical',
+      } })
+      expect(launch.status(), await launch.text()).toBe(201)
+      const original = await launch.json() as { chatId: string; conversationId: number; runId: string; pid: number }
+      held.push(await holdNode(original.pid))
+      const name = 'Browser history Chat'
+      const pathFor = CHATS + '/' + original.chatId
+      const history = page.getByRole('region', { name: 'pi-durable 历史' })
+      const chatTab = page.getByRole('tab', { name, exact: true })
+      const active = page.getByRole('tabpanel', { name, exact: true })
+      const resume = async (expected: number) => {
+        const receipt = page.waitForResponse(response => response.url() === server.baseURL + pathFor + '/resume')
+        await history.getByRole('button', { name: `Resume ${name}` }).click()
+        const response = await receipt
+        expect(response.status(), await response.text()).toBe(expected)
+        return await response.json() as typeof original
+      }
+      const release = async () => {
+        const receipt = page.waitForResponse(response => response.url() === server.baseURL + pathFor + '/release')
+        await active.getByRole('button', { name: '释放会话' }).click()
+        expect((await receipt).status()).toBe(200)
+        await expect(chatTab).toHaveCount(0)
+      }
+
+      await page.goto(server.baseURL)
+      await page.getByRole('button', { name: 'pi-durable 历史' }).click()
+      expect(await resume(200)).toMatchObject(original)
+      const text = 'Persisted browser question'
+      await active.getByRole('textbox', { name: '消息' }).fill(text)
+      await active.getByRole('button', { name: '发送' }).click()
+      await expect(active.getByText('Committed browser answer.')).toBeVisible()
+      await release()
+      await held.shift()!()
+      await page.getByRole('button', { name: '查看历史' }).click()
+      await history.getByRole('button', { name, exact: true }).click()
+      await expect(history.getByText('已释放 · 只读历史')).toBeVisible()
+      await expect(history.getByText(text)).toBeVisible()
+      await expect(history.getByText('Committed browser answer.')).toBeVisible()
+      const releasedScreenshot = testInfo.outputPath('released-history.png')
+      await page.screenshot({ path: releasedScreenshot })
+      await testInfo.attach('released-history', { path: releasedScreenshot, contentType: 'image/png' })
+      expect(captured).toEqual([[text]])
+
+      await server.restart()
+      await page.goto(server.baseURL)
+      await page.getByRole('button', { name: 'pi-durable 历史' }).click()
+      await history.getByRole('button', { name, exact: true }).click()
+      await expect(history.getByText('Committed browser answer.')).toBeVisible()
+      const restored = await resume(201)
+      held.push(await holdNode(restored.pid))
+      expect(restored.chatId).toBe(original.chatId)
+      expect(restored.conversationId).toBe(original.conversationId)
+      expect(restored.runId).not.toBe(original.runId)
+      await expect(chatTab).toHaveAttribute('aria-selected', 'true')
+      await expect(active.getByText('Committed browser answer.')).toBeVisible()
+      await active.getByRole('textbox', { name: '消息' }).fill('keep this draft')
+      await page.getByRole('button', { name: '查看历史' }).click()
+      expect(await resume(200)).toMatchObject(restored)
+      await expect(chatTab).toHaveCount(1)
+      await expect(active.getByRole('textbox', { name: '消息' })).toHaveValue('keep this draft')
+      expect(captured).toEqual([[text]])
+      await release()
+      await held.shift()!()
+
+      fs.renameSync(zone, path.join(directory, 'moved-history-zone'))
+      await page.getByRole('button', { name: '查看历史' }).click()
+      await resume(502)
+      await expect(history.getByRole('alert')).toContainText('原工作目录不可用')
+      await history.getByRole('button', { name, exact: true }).click()
+      await expect(history.getByText('Committed browser answer.')).toBeVisible()
+      await expect(chatTab).toHaveCount(0)
+      expect(captured).toEqual([[text]])
+      const refusedScreenshot = testInfo.outputPath('history-resume-refused.png')
+      await page.screenshot({ path: refusedScreenshot })
+      await testInfo.attach('history-resume-refused', { path: refusedScreenshot, contentType: 'image/png' })
+    } finally {
+      await server.stop()
+      await Promise.all(held.splice(0).map(confirm => confirm()))
+      await server.cleanup()
+    }
+  } finally {
+    await provider.close()
+  }
+})
+
 test('pi-durable:interaction follows two real Chats across tab switches, streamed text and background outcomes', async ({ page }, testInfo) => {
   // S1/S2/S3: the actual page and provider requests agree about the recipient,
   // even when the original tab is no longer selected; gates prevent final-only evidence.

@@ -15,7 +15,9 @@ test('renamed imports cannot bypass listener checks', () => {
 })
 
 test('registered infrastructure exception does not cover another function', () => {
-  assert.deepEqual(inspect('backend/tests/common/mod.rs', 'async fn bind_app_on() { TcpListener::bind(address); }'), [])
+  for (const name of ['bind_app_on', 'reserve_high_loopback']) {
+    assert.deepEqual(inspect('backend/tests/common/mod.rs', `async fn ${name}() { TcpListener::bind(address); }`), [])
+  }
   assert.match(inspect('backend/tests/common/mod.rs', 'async fn accidental() { TcpListener::bind(address); }').join('\n'), /Direct network listener/)
 })
 

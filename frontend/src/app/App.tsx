@@ -11,6 +11,7 @@ import { ChatPanel, selectedHistoryChatId } from '../chats/ChatPanel'
 import { ChiefEntry } from '../chats/ChiefEntry'
 import { ChatCreationDialog } from '../chats/ChatCreationDialog'
 import { DurableChatWorkspace } from '../chats/DurableChatWorkspace'
+import { DurableChatHistory } from '../chats/DurableChatHistory'
 import type { DurableChat } from '../controllers/chatController'
 import { SchedulerPanel } from '../scheduler/SchedulerPanel'
 import { TriggerPanel } from '../triggers/TriggerPanel'
@@ -97,6 +98,8 @@ export default function App({
   const initialTab: TabKey = initialReader ? 'files' : initialRunId ? 'workflow' : 'sessions'
   const [tab, setTab] = useState<TabKey>(initialTab)
   const [durableLaunchOpen, setDurableLaunchOpen] = useState(false)
+  const [durableHistoryOpen, setDurableHistoryOpen] = useState(false)
+  const retiredDurableRuns = useRef(new Set<string>())
   const [durable, setDurable] = useState<{ chats: DurableChat[]; selectedId: string | null }>({ chats: [], selectedId: null })
   const [layout, setLayout] = useState<'compact' | 'expanded'>(() => new URL(window.location.href).searchParams.get('layout') === 'expanded' ? 'expanded' : 'compact')
   const [group, setGroup] = useState<NavigationGroup>('work')
@@ -148,16 +151,23 @@ export default function App({
   }
 
   function openDurableChat(chat: DurableChat) {
-    setDurable(current => ({
-      chats: current.chats.some(item => item.chatId === chat.chatId)
-        ? current.chats.map(item => item.chatId === chat.chatId ? chat : item)
-        : [...current.chats, chat],
-      selectedId: chat.chatId,
-    }))
+    if (retiredDurableRuns.current.has(chat.runId)) return
+    setDurable(current => {
+      if (retiredDurableRuns.current.has(chat.runId)) return current
+      const existing = current.chats.find(item => item.chatId === chat.chatId)
+      if (existing?.runId === chat.runId) {
+        return current.selectedId === chat.chatId ? current : { ...current, selectedId: chat.chatId }
+      }
+      return {
+        chats: existing ? current.chats.map(item => item === existing ? chat : item) : [...current.chats, chat],
+        selectedId: chat.chatId,
+      }
+    })
     selectTab('durable', false)
   }
 
   const removeDurableRun = useCallback((chatId: string, runId: string) => {
+    retiredDurableRuns.current.add(runId)
     setDurable(current => {
       const index = current.chats.findIndex(chat => chat.chatId === chatId && chat.runId === runId)
       if (index === -1) return current
@@ -319,7 +329,9 @@ export default function App({
       <div id="panel-durable" role="tabpanel" aria-labelledby="tab-durable" className="tabpanel" hidden={serverOpen || tab !== 'durable'}>
         <h1 className="nier-page-title"><NierTitleText>pi-durable</NierTitleText></h1>
         <button type="button" className="zone-register" onClick={() => setDurableLaunchOpen(true)}>发起 Chat</button>
-        <button type="button" className="zone-dialog__cancel" onClick={() => selectTab('sessions')}>查看历史</button>
+        <button type="button" className="zone-dialog__cancel" onClick={() => {
+          if (selectTab('sessions')) setDurableHistoryOpen(true)
+        }}>查看历史</button>
         <DurableChatWorkspace chats={durable.chats} selectedId={durable.selectedId} onReleased={removeDurableRun}
           onSelect={selectedId => setDurable(current => ({ ...current, selectedId }))} />
         {durableLaunchOpen && <ChatCreationDialog durableOnly useTaskDefaultZone
@@ -335,6 +347,9 @@ export default function App({
         hidden={serverOpen || tab !== 'sessions'}
       >
         <h1 className="nier-page-title"><NierTitleText>Chat</NierTitleText></h1>
+        <button type="button" className="zone-dialog__cancel" aria-expanded={durableHistoryOpen} aria-controls="durable-history"
+          onClick={() => setDurableHistoryOpen(open => !open)}>pi-durable 历史</button>
+        {durableHistoryOpen && <DurableChatHistory active={!serverOpen && tab === 'sessions'} onResume={openDurableChat} />}
         <ChatPanel feed={sessionFeed} historyChatId={historyChatId ?? undefined} onCloseHistoryLink={() => { window.location.hash = '' }} />
       </div>
 

@@ -3,8 +3,12 @@
 mod auth_errors;
 #[path = "interaction.rs"]
 mod interaction;
+#[path = "history_resume.rs"]
+mod history_resume;
 #[path = "tools.rs"]
 mod tools;
+#[path = "windows_exit.rs"]
+mod windows_exit;
 
 use super::common::{TestServer, get_over_tcp, post_json_over_tcp};
 use herdr_bot::Config;

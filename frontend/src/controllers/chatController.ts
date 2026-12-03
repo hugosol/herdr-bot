@@ -200,9 +200,10 @@ export type DurableChat = {
   chatId: string
   runId: string
   name: string
-  status: 'ready'
+  status: 'ready' | 'aborting' | 'failed'
   conversationId: number
   initialInputFailure?: { code: string; message: string }
+  failure?: { code: string; message: string; exitUnconfirmed?: boolean }
 }
 
 export async function launchDurableChat(input: {
@@ -259,7 +260,7 @@ export type DurableSnapshot = {
   abortFailure?: { code: string; message: string }
   releaseFailure?: { code: string; message: string }
   inputFailure?: { requestId: string; code: string; message: string }
-  failure?: { code: string; message: string }
+  failure?: DurableChat['failure']
 }
 
 const toolStatuses = { pending: true, running: true, sleeping: true, waiting: true, done: true }
@@ -280,23 +281,83 @@ function isDurableTool(value: unknown): value is DurableTool {
   }
 }
 
+function isTranscript(value: unknown): value is DurableTranscript {
+  if (typeof value !== 'object' || value === null) return false
+  const view = value as Record<string, unknown>
+  return Array.isArray(view.messages) && view.messages.every(message => message && Number.isSafeInteger(message.entryId) &&
+    (message.role === 'user' || message.role === 'assistant') && isString(message.text)) &&
+    (view.tools === undefined || (Array.isArray(view.tools) && view.tools.every(isDurableTool)))
+}
+
 function isDurableSnapshot(value: unknown): value is DurableSnapshot & Pick<DurableChat, 'chatId' | 'runId'> {
   if (typeof value !== 'object' || value === null) return false
   const view = value as Record<string, unknown>
   return isString(view.chatId) && isString(view.runId) && DURABLE_STATUSES.some(status => view.status === status) &&
-    Array.isArray(view.messages) && view.messages.every(message => message && Number.isSafeInteger(message.entryId) &&
-      (message.role === 'user' || message.role === 'assistant') && isString(message.text)) &&
-    (view.tools === undefined || (Array.isArray(view.tools) && view.tools.every(isDurableTool))) &&
     typeof view.working === 'boolean' && isNullableString(view.streamingText) && isNullableString(view.inputCompleted) &&
     (view.inputFailure === undefined || (isErrorBody(view.inputFailure) &&
       'requestId' in view.inputFailure && isString(view.inputFailure.requestId))) &&
     (view.abortCompleted === undefined || typeof view.abortCompleted === 'boolean') &&
     (view.abortFailure === undefined || isErrorBody(view.abortFailure)) &&
     (view.releaseFailure === undefined || isErrorBody(view.releaseFailure)) &&
-    (view.failure === undefined || isErrorBody(view.failure))
+    (view.failure === undefined || isErrorBody(view.failure)) && isTranscript(view)
 }
 
-const durableChatUrl = (chatId: string) => '/api/chats/pi-durable/' + encodeURIComponent(chatId)
+const durableBase = '/api/chats/pi-durable'
+const durableChatUrl = (chatId: string) => durableBase + '/' + encodeURIComponent(chatId)
+const durableHistoryUrl = durableBase + '/history'
+
+export type DurableHistoryItem = {
+  chatId: string
+  name: string
+  conversationId: number
+  status: DurableSnapshot['status'] | 'starting' | 'occupied'
+}
+
+export type DurableTranscript = Pick<DurableSnapshot, 'messages' | 'tools'>
+export type DurableHistoryTranscript = DurableHistoryItem & DurableTranscript
+
+function isHistoryItem(value: unknown): value is DurableHistoryItem {
+  if (!value || typeof value !== 'object') return false
+  const item = value as Record<string, unknown>
+  return isString(item.chatId) && isString(item.name) && typeof item.conversationId === 'number' &&
+    Number.isSafeInteger(item.conversationId) && item.conversationId > 0 &&
+    (item.status === 'starting' || item.status === 'occupied' || DURABLE_STATUSES.some(status => item.status === status))
+}
+
+export function fetchDurableHistory() {
+  return request(durableHistoryUrl, undefined, (value): value is { chats: DurableHistoryItem[] } => {
+    return Boolean(value && typeof value === 'object' && 'chats' in value && Array.isArray(value.chats) && value.chats.every(isHistoryItem))
+  })
+}
+
+export function fetchDurableTranscript(chatId: string) {
+  return request(durableHistoryUrl + '/' + encodeURIComponent(chatId), undefined, (value): value is DurableHistoryTranscript => {
+    return isHistoryItem(value) && value.chatId === chatId && isTranscript(value)
+  })
+}
+
+export async function resumeDurableChat(chatId: string): Promise<ChatResult<DurableChat>> {
+  try {
+    const response = await fetch(durableChatUrl(chatId) + '/resume', { method: 'POST' })
+    const body = await response.json()
+    if (isHistoryItem(body) && body.chatId === chatId && 'runId' in body && isString(body.runId)) {
+      if ((response.status === 200 || response.status === 201) && (body.status === 'ready' || body.status === 'aborting')) {
+        return { kind: 'ok', value: body as DurableChat }
+      }
+      // The native startup was not confirmed, and Windows hasn't confirmed
+      // exit either. Keep this run visible so the user can release it.
+      if (response.status === 502 && body.status === 'failed' && 'failure' in body && isErrorBody(body.failure) &&
+          'exitUnconfirmed' in body.failure && body.failure.exitUnconfirmed === true) {
+        return { kind: 'ok', value: body as DurableChat }
+      }
+    }
+    if (!response.ok) {
+      const error = body?.status === 'failed' ? body.failure : body
+      if (isErrorBody(error)) return { kind: 'rejected', code: error.code, message: error.message }
+    }
+  } catch { /* An absent or malformed response cannot confirm Resume. */ }
+  return { kind: 'unreachable' }
+}
 
 export function sendDurableInput(chat: Pick<DurableChat, 'chatId' | 'runId'>, requestId: string, text: string): Promise<ChatResult<{ submissionId: number }>> {
   return request(durableChatUrl(chat.chatId) + '/input', jsonInit('POST', { runId: chat.runId, requestId, text }),
