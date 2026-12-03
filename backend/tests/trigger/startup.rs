@@ -200,14 +200,14 @@ async fn startup_uses_one_snapshot_per_backend_run_without_a_browser() {
     assert!(!wait_until(Duration::from_millis(350), || fixture.host.tabs().len() != 1).await);
     let first = ok(get_over_tcp(backend.addr, "/api/chats/history").await);
     assert_eq!(first["total"], 1);
-    assert_eq!(first["sessions"][0]["sourceTaskId"], first_task);
+    assert_eq!(first["sessions"][0]["records"][0]["sourceTaskId"], first_task);
     drop(backend);
 
     let backend = fixture.start().await;
     assert!(wait_until(DEADLINE, || fixture.submitted().len() == 2).await, "{:?}", fixture.host.calls());
     let history = ok(get_over_tcp(backend.addr, "/api/chats/history").await);
     assert_eq!(history["total"], 2);
-    let next = history["sessions"].as_array().unwrap().iter().find(|row| row["sourceTaskId"] == next_task).unwrap();
+    let next = history["sessions"].as_array().unwrap().iter().find(|row| row["records"][0]["sourceTaskId"] == next_task).unwrap();
     assert_ne!(next["chatId"], first["sessions"][0]["chatId"]);
     assert_eq!(next["records"][0]["agentType"], "pi");
     assert_eq!(next["records"][0]["cwd"], json!(fixture.path().join("selected")));
@@ -270,11 +270,11 @@ async fn startup_preserves_named_files_input_and_task_environment() {
     }
     let history = ok(get_over_tcp(backend.addr, "/api/chats/history").await);
     assert_eq!(history["total"], 1);
-    let chat = &history["sessions"][0];
-    assert_eq!(chat["sourceTaskId"], source_task);
-    assert_eq!(chat["launchOptions"]["zoneId"], "selected");
-    assert_eq!(chat["launchOptions"]["suite"], "startup-omp");
-    assert_eq!(chat["launchOptions"]["input"], FIRST);
+    let native = &history["sessions"][0]["records"][0];
+    assert_eq!(native["sourceTaskId"], source_task);
+    assert_eq!(native["launchOptions"]["zoneId"], "selected");
+    assert_eq!(native["launchOptions"]["suite"], "startup-omp");
+    assert_eq!(native["launchOptions"]["input"], FIRST);
 }
 
 // P11/P19: a known valid worker is used in each negative definition. If a bad

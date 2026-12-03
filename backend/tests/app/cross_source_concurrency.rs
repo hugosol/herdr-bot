@@ -29,11 +29,6 @@ async fn snapshot(server: &TestServer) -> Value {
     let mut stream = common::sse::SseConnection::open(server.addr(), "/api/sessions/events", &[]).await;
     stream.next_event("snapshot").await.json()
 }
-async fn register(server: &TestServer, id: &str, data: Value) -> (common::ChatCredentials, Value) {
-    let response = post_json_over_tcp(server.addr(), "/api/sessions/events", &json!({"kind":"register","sessionId":id,"data":data}).to_string()).await;
-    let chat = common::ChatCredentials::from_registration(&response);
-    (chat, serde_json::from_str(&response.body).unwrap())
-}
 async fn event(server: &TestServer, chat: &common::ChatCredentials, kind: &str, data: Option<Value>) {
     let response = chat.event(server.addr(), kind, data).await;
     assert_eq!(response.status, 200, "{}", response.body);
@@ -77,8 +72,8 @@ async fn wait_finished(server: &TestServer, path: &str) {
     }).await.expect("managed Chat finishes after the native identity gate is released");
 }
 
-// A failed history write must not invalidate the admitted Chat or disturb another
-// Chat's monitoring and active countdown, even when they share a native ID.
+// A failed history write must not admit a new Chat or disturb another Chat's
+// existing monitoring and active countdown.
 #[tokio::test]
 async fn cross_source_write_failures_preserve_keep_alive_monitoring_and_countdown_for_pi_and_omp() {
     for (agent, id) in [("pi", "pi-357dc800-2546-4095-baaa-000000000011"), ("omp", "omp-357dc800-2546-4095-baaa-000000000012")] {
@@ -103,35 +98,35 @@ async fn cross_source_write_failures_preserve_keep_alive_monitoring_and_countdow
         let first = tasks["tasks"][0]["id"].as_str().unwrap();
         let renamed = post(&server, "/api/tasks", json!({"name":"Cross source renamed", "chatName":"Zone final literal", "agent":agent,"model":"default","thinking":"default","skill":null,"prompt":""})).await;
         let renamed = renamed["tasks"].as_array().unwrap().iter().find(|t| t["name"] == "Cross source renamed").unwrap()["id"].as_str().unwrap();
-        let (chat, registered) = register(&server, id, json!({"cwd":"C:/current","sessionName":"Connect first literal","agentType":agent})).await;
-        assert_eq!(registered["historySaved"], true);
+        let chat = common::ChatCredentials::register(server.addr(), id, json!({"cwd":"C:/current","sessionName":"Connect first literal","agentType":agent})).await;
         let original = by_chat(&history(&server).await, &chat.chat_id).clone();
         event(&server, &chat, "state", Some(json!({"value":"working"}))).await;
         post(&server, "/api/shutdown/monitor", json!({"chatId":chat.chat_id,"selected":true})).await;
         let mut managed_ids = Vec::new();
         for (round, task, name) in [(1,first,"Zone first literal"), (2,renamed,"Zone final literal")] {
             let release = root.path().join(format!("release-{round}"));
-            fixture.set_behavior(json!({"native_session":{"source":format!("herdr:{agent}"),"agent":agent,"kind":"id","value":id},"native_session_gate":{"wait_for_file":release,"timeout_ms":40000}}));
+            let managed_native = format!("{id}-managed-{round}");
+            fixture.set_behavior(json!({"native_session":{"source":format!("herdr:{agent}"),"agent":agent,"kind":"id","value":managed_native},"native_session_gate":{"wait_for_file":release,"timeout_ms":40000}}));
             let pending = create_pending(&server,&fixture,zone,task).await;
             clock.advance(Duration::from_secs(9));
             event(&server, &chat, "heartbeat", None).await;
             let intent_before_failure = snapshot(&server).await;
             let blocked = common::HistoryWriteBlock::new(&config.sessions.history_file);
-            let (failed_chat, failed) = register(&server, id, json!({"cwd":"C:/current","sessionName":"Failed connect admission","agentType":agent})).await;
-            assert_eq!(failed["outcome"], "registered");
-            assert_eq!(failed["historySaved"], false);
-            assert_eq!(failed["historyWarning"]["code"], "history-save-failed");
-            assert_ne!(failed_chat.chat_id, chat.chat_id);
-            event(&server, &failed_chat, "state", Some(json!({"value":"working"}))).await;
+            let failed_native = format!("{id}-failed-{round}");
+            let receipt = post_json_over_tcp(server.addr(), "/api/sessions/events", &json!({
+                "kind":"register", "sessionId":failed_native, "data":{"cwd":"C:/current","sessionName":"Failed connect admission","agentType":agent,
+                    "forkSources":[{"kind":"root","sessionId":failed_native}]}
+            }).to_string()).await;
+            assert_eq!(receipt.status, 500);
+            let failed: Value = serde_json::from_str(&receipt.body).unwrap();
+            assert_eq!(failed["code"], "history-save-failed");
+            assert!(failed.get("token").is_none());
             clock.advance(Duration::from_secs(2));
             let current = snapshot(&server).await;
             for field in ["phase", "monitoredChatIds", "arrangementId", "deadline"] {
                 assert_eq!(current["shutdown"][field], intent_before_failure["shutdown"][field], "failed history preserves shutdown {field}");
             }
-            let admitted = by_chat(&current, &failed_chat.chat_id);
-            assert_eq!(admitted["sessionId"], id);
-            assert_eq!(admitted["online"], true);
-            assert_eq!(admitted["state"], "working");
+            assert!(!current["sessions"].as_array().unwrap().iter().any(|row| row["sessionId"] == failed_native));
             let original_row = by_chat(&current, &chat.chat_id);
             assert_eq!(original_row["sessionId"], id);
             assert_eq!(original_row["online"], true);
@@ -143,26 +138,24 @@ async fn cross_source_write_failures_preserve_keep_alive_monitoring_and_countdow
                 assert_eq!(current["shutdown"]["phase"], "counting-down");
                 assert_eq!(current["shutdown"]["monitoredChatIds"], json!([]));
             }
-            event(&server, &failed_chat, "unregister", None).await;
             drop(blocked);
             fs::write(&release,b"identity ready").unwrap();
             wait_finished(&server, &pending).await;
-            let managed = fixture.chat_registration(id);
+            let managed = fixture.chat_registration(&managed_native);
             assert_ne!(managed.chat_id, chat.chat_id);
-            assert_ne!(managed.chat_id, failed_chat.chat_id);
             assert!(!managed_ids.contains(&managed.chat_id));
             managed_ids.push(managed.chat_id.clone());
             let saved = history(&server).await;
             assert_eq!(saved["total"], 1 + round);
             assert_eq!(*by_chat(&saved, &chat.chat_id), original);
             let saved_managed = by_chat(&saved, &managed.chat_id);
-            assert_eq!(saved_managed["sessionName"], name);
+            assert_eq!(saved_managed["records"][0]["launchTitle"], name);
             assert_eq!(saved_managed["records"].as_array().unwrap().len(), 1);
-            assert_eq!(saved_managed["records"][0]["sessionId"], id);
+            assert_eq!(saved_managed["records"][0]["sessionId"], managed_native);
             assert_eq!(saved_managed["records"][0]["agentType"], agent);
             let after = snapshot(&server).await;
             assert_eq!(by_chat(&after, &chat.chat_id), original_row, "managed launch must not mutate the existing Chat");
-            assert_eq!(by_chat(&after, &managed.chat_id)["sessionId"], id);
+            assert_eq!(by_chat(&after, &managed.chat_id)["sessionId"], managed_native);
             for field in ["phase", "monitoredChatIds", "arrangementId", "deadline"] {
                 assert_eq!(after["shutdown"][field], current["shutdown"][field], "managed history never changes shutdown {field}");
             }

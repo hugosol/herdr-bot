@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{AppState, herdr::{launch::{LaunchCorrelation, Phase, Report}, secure_id}};
+use crate::{AppState, chats::history::{ForkSource, Registration}, herdr::{launch::{LaunchCorrelation, Phase, Report}, secure_id}};
 
 use super::{Credentials, Observation, SessionRow, StateValue};
 
@@ -27,6 +27,8 @@ pub(crate) struct RegisterData {
     native: NativeFacts,
     original_workspace_id: Option<String>,
     launch: Option<LaunchCorrelation>,
+    #[serde(default)]
+    fork_sources: Vec<ForkSource>,
     #[serde(flatten)]
     extra: std::collections::BTreeMap<String, serde::de::IgnoredAny>,
 }
@@ -60,9 +62,9 @@ impl NativeFacts {
         Ok(())
     }
 
-    fn record(&self, state: &AppState, chat_id: &str, session_id: &str, workspace: Option<&str>) -> std::io::Result<()> {
-        state.history.register(chat_id, session_id, self.session_name.as_deref(), &self.agent_type,
-            &self.cwd, self.session_file.as_deref(), workspace)
+    fn registration<'a>(&'a self, session_id: &'a str, workspace: Option<&'a str>) -> Registration<'a> {
+        Registration { session_id, agent_type: &self.agent_type, cwd: &self.cwd,
+            session_name: self.session_name.as_deref(), session_file: self.session_file.as_deref(), original_workspace_id: workspace }
     }
 }
 
@@ -82,12 +84,7 @@ pub(crate) struct RegisterAccepted {
     token: String,
     online_count: usize,
     history_saved: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    history_warning: Option<HistoryWarning>,
 }
-
-#[derive(Serialize)]
-struct HistoryWarning { code: &'static str, message: &'static str }
 
 #[derive(Serialize)]
 #[serde(untagged)]
@@ -105,6 +102,7 @@ pub(crate) enum SessionEventError {
     LaunchMismatch,
     AlreadyRegistered,
     HistorySaveFailed,
+    Ungrouped,
     EntropyUnavailable,
     Chief(Box<crate::chief::Error>),
 }
@@ -138,7 +136,7 @@ pub(crate) async fn accept_event(state: &AppState, event: SessionEvent, credenti
 }
 
 async fn register(state: &AppState, session_id: String, data: RegisterData) -> Result<SessionEventAccepted, SessionEventError> {
-    let RegisterData { native, launch, original_workspace_id, extra } = data;
+    let RegisterData { native, launch, original_workspace_id, fork_sources, extra } = data;
     if !extra.is_empty() { return Err(SessionEventError::InvalidNativeSession); }
     native.validate(&session_id)?;
     let admission = match launch {
@@ -147,34 +145,32 @@ async fn register(state: &AppState, session_id: String, data: RegisterData) -> R
             .map_err(|_| SessionEventError::LaunchMismatch)?),
         None => None,
     };
-    let chat_id = match &admission {
-        Some(admission) => admission.chat_id().to_owned(),
-        None => secure_id().map_err(|_| SessionEventError::EntropyUnavailable)?,
-    };
-    let token = secure_id().map_err(|_| SessionEventError::EntropyUnavailable)?;
     let accepted = {
         let _membership = state.chief.membership.lock().await;
         let mut inner = state.sessions.inner.lock().await;
-        if inner.rows.contains_key(&chat_id) { return Err(SessionEventError::AlreadyRegistered); }
         if let Some(admission) = &admission {
             admission.claim().map_err(|_| SessionEventError::AlreadyRegistered)?;
-            if admission.is_restore() && let Err(error) = state.chief.register(&chat_id) {
-                admission.release_claim();
-                return Err(SessionEventError::Chief(Box::new(error)));
-            }
         }
-        let history_error = match &admission {
-            Some(admission) => admission.save_history(&state.history, native.session_name.as_deref()),
-            None => native.record(state, &chat_id, &session_id, original_workspace_id.as_deref()),
-        }.err();
-        let history_warning = history_error.map(|error| {
-            eprintln!("history save failed for chat={chat_id}: {error}");
-            HistoryWarning { code: "history-save-failed", message: "接入成功，但本次历史记录未保存。" }
-        });
+        let qualify = || {
+            let registration = native.registration(&session_id, original_workspace_id.as_deref());
+            let chat_id = match &admission {
+                Some(admission) => admission.save_history(&state.history, registration, &fork_sources),
+                None => state.history.register(registration, &fork_sources),
+            }.map_err(|_| SessionEventError::HistorySaveFailed)?.ok_or(SessionEventError::Ungrouped)?;
+            if inner.rows.contains_key(&chat_id) { return Err(SessionEventError::AlreadyRegistered); }
+            let token = secure_id().map_err(|_| SessionEventError::EntropyUnavailable)?;
+            if admission.as_ref().is_some_and(|admission| admission.is_restore()) {
+                state.chief.register(&chat_id).map_err(|error| SessionEventError::Chief(Box::new(error)))?;
+            }
+            Ok((chat_id, token))
+        };
+        let (chat_id, token) = qualify().inspect_err(|_| {
+            if let Some(admission) = &admission { admission.release_claim(); }
+        })?;
         let now = state.sessions.now();
         let stamp = super::AgentStamp { generation: inner.next_generation, native_revision: 0 };
         inner.next_generation += 1;
-        let managed = admission.map(|admission| admission.confirm(history_warning.is_none()));
+        let managed = admission.map(|admission| admission.confirm(&chat_id));
         let row = SessionRow {
             chat_id: chat_id.clone(), token: token.clone(), managed,
             session_id, cwd: native.cwd, session_name: native.session_name, agent_type: Some(native.agent_type),
@@ -186,7 +182,7 @@ async fn register(state: &AppState, session_id: String, data: RegisterData) -> R
         debug_assert!(old.is_none());
         state.sessions.hub.publish(Observation::SessionUpsert(view));
         let online_count = inner.rows.values().filter(|row| state.sessions.policy.is_online(row.last_seen, now)).count();
-        RegisterAccepted { outcome: "registered", chat_id, token, online_count, history_saved: history_warning.is_none(), history_warning }
+        RegisterAccepted { outcome: "registered", chat_id, token, online_count, history_saved: true }
     };
     state.shutdown.sessions_changed().await;
     Ok(SessionEventAccepted::Registered(accepted))
@@ -230,23 +226,18 @@ async fn apply(state: &AppState, event: SessionEvent, credentials: Credentials<'
         Change::Session(SessionData { session_id, native, extra }) => {
             if !extra.is_empty() { return Err(SessionEventError::InvalidNativeSession); }
             native.validate(&session_id)?;
-            // An unsaved managed launch cannot become a legacy Chat on session switch.
-            if row.managed.as_ref().is_some_and(|managed| !managed.history_saved) {
-                return Err(SessionEventError::HistorySaveFailed);
+            // Updating metadata cannot move a live token to another native identity.
+            if row.session_id != session_id || row.agent_type.as_deref() != Some(&native.agent_type) {
+                return Err(SessionEventError::InvalidNativeSession);
             }
-            native.record(state, &chat_id, &session_id, None).map_err(|error| {
-                eprintln!("native history save failed chat={chat_id}: {error}");
-                SessionEventError::HistorySaveFailed
-            })?;
-            changed |= row.session_id != session_id || row.agent_type.as_deref() != Some(native.agent_type.as_str())
-                || row.cwd != native.cwd || row.session_name != native.session_name || row.model != native.model;
-            if row.session_id != session_id || row.agent_type.as_deref() != Some(native.agent_type.as_str()) || row.pid != native.pid {
+            state.history.register(native.registration(&session_id, None), &[])
+                .map_err(|_| SessionEventError::HistorySaveFailed)?;
+            changed |= row.cwd != native.cwd || row.session_name != native.session_name || row.model != native.model;
+            if row.pid != native.pid {
                 row.stamp.native_revision += 1;
                 changed |= row.state.take().is_some();
                 if let Some(managed) = &row.managed { managed.revoke(); }
             }
-            row.session_id = session_id;
-            row.agent_type = Some(native.agent_type);
             row.cwd = native.cwd;
             row.session_name = native.session_name;
             row.session_file = native.session_file;

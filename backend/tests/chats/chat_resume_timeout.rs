@@ -14,10 +14,10 @@ fn setup(root: &TempDir, herdr: &HerdrFixture, kind: &str) -> herdr_bot::Config 
     config.herdr.executable = herdr.executable().to_owned();
     config.sessions.history_file = root.path().join("history.json");
     config.tasks.storage_file = root.path().join("tasks.json");
-    std::fs::write(&config.sessions.history_file, json!([{
-        "chatId":"timeout-chat","agentType":kind,"firstRecordedAt":1,
-        "records":[{"sessionId":"timeout-native","agentType":kind,"cwd":root.path(),"firstRecordedAt":1}]
-    }]).to_string()).unwrap();
+    std::fs::write(&config.sessions.history_file, json!({"version":1,
+        "chats":[{"chatId":"timeout-chat","firstRecordedAt":1}],
+        "sessions":[{"chatId":"timeout-chat","sessionId":"timeout-native","agentType":kind,"cwd":root.path(),"firstRecordedAt":1}]
+    }).to_string()).unwrap();
     config
 }
 async fn resume(addr: SocketAddr, kind: &str) -> common::HttpResponse {

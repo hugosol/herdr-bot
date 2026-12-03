@@ -267,7 +267,7 @@ async fn live_edit_task_snapshot_clears_defaults_and_keeps_named_input_files() {
     assert!(!fixture.path().join(".data/suites").exists());
     let history = ok(get_over_tcp(backend.addr(), "/api/chats/history").await);
     let chat = &history["sessions"][0];
-    let chat_no = chat["sessionName"]
+    let chat_no = chat["records"][0]["launchTitle"]
         .as_str()
         .unwrap()
         .strip_prefix("Snapshot Chat ")
@@ -275,8 +275,8 @@ async fn live_edit_task_snapshot_clears_defaults_and_keeps_named_input_files() {
     assert_eq!(chat_no.len(), 6);
     assert!(chat_no.bytes().all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f')));
     assert_ne!(chat["chatId"].as_str().unwrap(), chat_no);
-    assert_eq!(chat["sourceTaskId"], source_task);
-    let launch = &chat["launchOptions"];
+    assert_eq!(chat["records"][0]["sourceTaskId"], source_task);
+    let launch = &chat["records"][0]["launchOptions"];
     assert_eq!(launch["workspaceTarget"], "current");
     assert_eq!(launch["workspaceName"], "selected");
     assert_eq!(launch["suite"], Value::Null);

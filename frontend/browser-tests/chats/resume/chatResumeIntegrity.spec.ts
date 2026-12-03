@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test, type Page, type TestInfo, type Locator } from '@playwright/test'
-import { fixtureChatId, historyChat, startServer, type E2EServer } from '../../support/support'
+import { fixtureChatId, historyCatalog, historyChat, startServer, type E2EServer } from '../../support/support'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
@@ -52,7 +52,7 @@ async function prepare(agent: 'omp' | 'pi', policy: Policy): Promise<Scenario> {
     fs.unlinkSync(optional)
   } else {
     // Independently prewritten legacy history; no source is invented by reads.
-    fs.writeFileSync(historyFile, JSON.stringify([historyChat({ sessionId: id, sessionName: name, agentType: agent, cwd, sessionFile: native, firstRecordedAt: 123 }, { originalWorkspaceId: 'w-target' })]))
+    fs.writeFileSync(historyFile, JSON.stringify(historyCatalog([historyChat({ sessionId: id, sessionName: name, agentType: agent, cwd, sessionFile: native, firstRecordedAt: 123 }, { originalWorkspaceId: 'w-target' })])))
   }
   await server.restart()
   server.setHerdrBehavior(identity)

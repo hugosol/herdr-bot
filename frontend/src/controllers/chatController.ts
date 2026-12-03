@@ -417,11 +417,17 @@ export type NativeRecordSelector = { chatId: string; sessionId: string; agentTyp
 
 export type NativeSessionRecord = {
   sessionId: string
-  agentType: string | null
-  cwd?: string | null
-  sessionName?: string | null
+  agentType: string
+  cwd: string | null
+  sessionName: string | null
+  launchTitle?: string
   firstRecordedAt: number
-  sessionDirectory?: string | null
+  sessionFile?: string
+  sessionDirectory?: string
+  sourceTaskId?: string
+  launchOptions?: HistoryLaunchOptions
+  originalWorkspaceId?: string
+  originalWorkspaceName?: string
 }
 
 export type HistoryLaunchOptions = {
@@ -441,14 +447,8 @@ export type HistoryLaunchOptions = {
 }
 
 export type HistoryChat = {
-  chatId: string
-  sourceTaskId?: string | null
-  launchOptions?: HistoryLaunchOptions | null
-  sessionName: string | null
-  agentType?: string | null
-  cwd?: string | null
-  originalWorkspaceId?: string | null
-  originalWorkspaceName?: string | null
+  chatId?: string
+  root?: Pick<NativeSessionRecord, 'agentType' | 'sessionId'>
   memo?: string
   firstRecordedAt: number
   records: NativeSessionRecord[]

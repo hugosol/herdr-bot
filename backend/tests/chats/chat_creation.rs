@@ -2318,15 +2318,15 @@ async fn creating_a_chat_registers_the_launch_without_changing_shutdown_state() 
     assert_eq!(history["total"], 1);
     let chat = &history["sessions"][0];
     assert_eq!(chat["chatId"], registration.chat_id);
-    assert_eq!(chat["sessionName"], finished["name"]);
-    assert_eq!(chat["originalWorkspaceId"], tab["workspace"]);
+    assert_eq!(chat["records"][0]["launchTitle"], finished["name"]);
+    assert_eq!(chat["records"][0]["originalWorkspaceId"], tab["workspace"]);
     assert_eq!(chat["records"].as_array().unwrap().len(), 1);
     assert_eq!(chat["records"][0]["sessionId"], session);
     assert_eq!(chat["records"][0]["agentType"], "omp");
     let saved = fs::read_to_string(storage.path().join("history.json")).unwrap();
     assert!(!saved.contains(registration.token.as_str()));
     let saved: Value = serde_json::from_str(&saved).unwrap();
-    assert_eq!(saved[0]["sourceTaskId"], task_id);
+    assert_eq!(saved["sessions"][0]["sourceTaskId"], task_id);
 }
 
 /// P49（名称侧）：引号、中文、空格与 Shell 特殊字符的名称经生产调用包装层原样到达外部，
@@ -2683,9 +2683,9 @@ async fn creation_prompt_override_is_used_and_recorded_without_changing_task() {
         assert_eq!(history.status, 200, "{}", history.body);
         let history: Value = serde_json::from_str(&history.body).unwrap();
         assert_eq!(history["total"], 1);
-        let chat = &history["sessions"][0];
-        assert_eq!(chat["sourceTaskId"], task_id);
-        let options = &chat["launchOptions"];
+        let native = &history["sessions"][0]["records"][0];
+        assert_eq!(native["sourceTaskId"], task_id);
+        let options = &native["launchOptions"];
         assert_eq!(options["agent"], "omp");
         assert_eq!(options["zoneId"], inputs.zone);
         assert_eq!(options["workspaceTarget"], "default");

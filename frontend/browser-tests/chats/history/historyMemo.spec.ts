@@ -17,7 +17,7 @@ for (const width of [1280, 390]) {
     fs.writeFileSync(native, nativeBytes)
     const registered = await fetch(`${server.baseURL}/api/sessions/events`, {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ sessionId, kind: 'register', data: { sessionName: 'Shared memo chat', cwd: root, sessionFile: native, agentType: 'pi' } }),
+      body: JSON.stringify({ sessionId, kind: 'register', data: { sessionName: 'Shared memo chat', cwd: root, sessionFile: native, agentType: 'pi', forkSources: [{ kind: 'root', sessionId }] } }),
     })
     expect(registered.status).toBe(200)
     const { chatId } = await registered.json()

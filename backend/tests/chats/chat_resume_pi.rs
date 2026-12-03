@@ -16,10 +16,10 @@ fn setup(root: &TempDir, herdr: &HerdrFixture, file: Option<&Path>) -> herdr_bot
     let integration = root.path().join("required-pi-integration.ts");
     std::fs::write(&integration,"throw new Error('must not execute during validation')").unwrap();
     std::fs::write(&config.tasks.metadata_file,format!("skills = []\n[[agents]]\nid = 'pi'\nlabel = 'Pi'\n[[models]]\nid = 'default'\nlabel = 'Default'\n[[models]]\nid = 'task-model'\nlabel = 'Task Model'\nprovider_model = 'task-provider/task-model'\nthinking = {{ pi = ['high'] }}\n[[extensions]]\nid = 'pi-connect-bot'\nlabel = 'Required connection'\nagent = 'pi'\nkind = 'fixed'\nentrypoint = '{}'\n",integration.display())).unwrap();
-    std::fs::write(&config.sessions.history_file, json!([{
-        "chatId":"pi-history-chat","sessionName":"Old Pi","agentType":"pi","cwd":root.path(),"firstRecordedAt":1,
-        "records":[{"sessionId":"pi-old-exact","agentType":"pi","cwd":root.path(),"sessionFile":file,"firstRecordedAt":1}]
-    }]).to_string()).unwrap();
+    std::fs::write(&config.sessions.history_file, json!({"version":1,
+        "chats":[{"chatId":"pi-history-chat","firstRecordedAt":1}],
+        "sessions":[{"chatId":"pi-history-chat","sessionId":"pi-old-exact","sessionName":"Old Pi","agentType":"pi","cwd":root.path(),"sessionFile":file,"firstRecordedAt":1}]
+    }).to_string()).unwrap();
     config
 }
 async fn resume(config: &herdr_bot::Config) -> common::HttpResponse {
@@ -115,13 +115,17 @@ async fn unrecognized_agent_type_never_starts_a_process() {
         let herdr = HerdrFixture::new("pi-invalid-history");
         let config = setup(&root,&herdr,None);
         let mut records: Value = serde_json::from_slice(&std::fs::read(&config.sessions.history_file).unwrap()).unwrap();
-        records[0]["agentType"] = kind.clone();
-        records[0]["records"][0]["agentType"] = kind;
+        records["sessions"][0]["agentType"] = kind.clone();
         std::fs::write(&config.sessions.history_file,records.to_string()).unwrap();
         let reply = resume(&config).await;
         let body: Value = serde_json::from_str(&reply.body).unwrap();
-        assert_eq!(reply.status, 404, "{body}");
-        assert_eq!(body["code"], "unknown-chat");
+        if kind.is_null() {
+            assert_eq!(reply.status, 500, "{body}");
+            assert_eq!(body["code"], "history-unreadable");
+        } else {
+            assert_eq!(reply.status, 404, "{body}");
+            assert_eq!(body["code"], "unknown-chat");
+        }
         assert!(herdr.calls().is_empty());
         assert!(herdr.tabs().is_empty());
     }
@@ -181,7 +185,7 @@ async fn unavailable_file_reports_exact_id_strategy_without_changing_the_result(
     let missing = root.path().join("unavailable.jsonl");
     let config = setup(&root, &herdr, Some(&missing));
     let mut records: Value = serde_json::from_slice(&std::fs::read(&config.sessions.history_file).unwrap()).unwrap();
-    records[0]["originalWorkspaceId"] = json!("w-target");
+    records["sessions"][0]["originalWorkspaceId"] = json!("w-target");
     std::fs::write(&config.sessions.history_file, records.to_string()).unwrap();
     herdr.set_behavior(json!({"native_session":{"agent":"pi","source":"herdr:pi","kind":"id","value":"pi-old-exact"}}));
     let reply = resume(&config).await;

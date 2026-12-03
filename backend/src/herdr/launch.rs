@@ -3,7 +3,7 @@
 
 use std::{collections::HashMap, future::Future, path::Path, sync::{Arc, Mutex, Weak}, time::{Duration, Instant}};
 
-use crate::chats::history::TaskLaunch;
+use crate::chats::history::{ForkSource, History, RecordSelector, Registration, TaskLaunch};
 use serde::Deserialize;
 use tokio::sync::watch;
 
@@ -96,7 +96,6 @@ struct State {
 }
 
 struct Pending {
-    chat_id: String,
     target_id: String,
     kind: &'static str,
     cwd: Option<String>,
@@ -104,7 +103,7 @@ struct Pending {
     state: watch::Sender<State>,
 }
 
-struct Registered { owner: Owner, history_saved: bool, token_seen: bool }
+struct Registered { owner: Owner, chat_id: String, token_seen: bool }
 
 enum Origin {
     Task(TaskLaunch),
@@ -117,7 +116,7 @@ impl Pending {
     }
 }
 
-struct ExpectedSession { id: String, file: Option<String> }
+struct ExpectedSession { chat_id: String, id: String, file: Option<String> }
 
 impl ExpectedSession {
     fn matches(&self, native: &NativeSession) -> bool {
@@ -142,7 +141,6 @@ pub(crate) struct ManagedRegistration {
     target: Arc<LaunchTarget>,
     startup: Weak<Pending>,
     acknowledged: bool,
-    pub(crate) history_saved: bool,
 }
 
 impl ManagedRegistration {
@@ -183,19 +181,18 @@ impl Launches {
     }
 
     pub(crate) fn begin_task(self: &Arc<Self>, kind: &'static str, cwd: Option<&str>, task: TaskLaunch) -> Result<Launch, HerdrError> {
-        let chat_id = super::secure_id().map_err(|error| HerdrError::NotStarted(format!("Chat identity unavailable: {error}")))?;
-        self.track(chat_id, kind, cwd, Origin::Task(task))
+        self.track(kind, cwd, Origin::Task(task))
     }
 
     pub(crate) fn begin_restore(self: &Arc<Self>, chat_id: &str, kind: &'static str, cwd: Option<&str>, session_id: &str, file: Option<&str>) -> Result<Launch, HerdrError> {
-        self.track(chat_id.to_owned(), kind, cwd, Origin::Restore(ExpectedSession { id: session_id.to_owned(), file: file.map(str::to_owned) }))
+        self.track(kind, cwd, Origin::Restore(ExpectedSession { chat_id: chat_id.to_owned(), id: session_id.to_owned(), file: file.map(str::to_owned) }))
     }
 
-    fn track(self: &Arc<Self>, chat_id: String, kind: &'static str, cwd: Option<&str>, origin: Origin) -> Result<Launch, HerdrError> {
+    fn track(self: &Arc<Self>, kind: &'static str, cwd: Option<&str>, origin: Origin) -> Result<Launch, HerdrError> {
         let generate = || super::secure_id().map_err(|error| HerdrError::NotStarted(format!("launch entropy unavailable: {error}")));
         let id = generate()?;
         let pending = Arc::new(Pending {
-            chat_id, target_id: generate()?, kind, cwd: cwd.map(str::to_owned), origin,
+            target_id: generate()?, kind, cwd: cwd.map(str::to_owned), origin,
             state: watch::channel(State::default()).0,
         });
         self.pending.lock().unwrap().insert(id.clone(), Arc::clone(&pending));
@@ -311,14 +308,14 @@ impl Launches {
 }
 
 impl Admission {
-    pub(crate) fn chat_id(&self) -> &str { &self.pending.chat_id }
-
     pub(crate) fn is_restore(&self) -> bool { self.pending.restore().is_some() }
 
-    pub(crate) fn save_history(&self, history: &crate::chats::history::History, native_name: Option<&str>) -> std::io::Result<()> {
+    pub(crate) fn save_history(&self, history: &History, registration: Registration<'_>, sources: &[ForkSource]) -> std::io::Result<Option<String>> {
         match &self.pending.origin {
-            Origin::Task(task) => history.record_zone(self.chat_id(), &self.native, self.pending.kind, native_name, task),
-            Origin::Restore(_) => Ok(()),
+            Origin::Task(task) => history.record_zone(&self.native, self.pending.kind, registration.session_name, task, sources),
+            Origin::Restore(expected) => history.selection(&RecordSelector { chat_id: expected.chat_id.clone(),
+                agent_type: self.pending.kind.into(), session_id: expected.id.clone() })
+                .map(|selected| selected.map(|selected| selected.chat_id)),
         }
     }
 
@@ -337,9 +334,9 @@ impl Admission {
         self.pending.state.send_modify(|state| state.admission_claimed = false);
     }
 
-    pub(crate) fn confirm(self, history_saved: bool) -> ManagedRegistration {
-        self.pending.state.send_modify(|state| state.registered = Some(Registered { owner: self.owner, history_saved, token_seen: false }));
-        ManagedRegistration { target: self.target, startup: Arc::downgrade(&self.pending), acknowledged: false, history_saved }
+    pub(crate) fn confirm(self, chat_id: &str) -> ManagedRegistration {
+        self.pending.state.send_modify(|state| state.registered = Some(Registered { owner: self.owner, chat_id: chat_id.into(), token_seen: false }));
+        ManagedRegistration { target: self.target, startup: Arc::downgrade(&self.pending), acknowledged: false }
     }
 }
 
@@ -378,16 +375,10 @@ impl Owner {
 }
 
 impl Launch {
-    pub(crate) fn chat_id(&self) -> &str { &self.pending.chat_id }
-
     pub(crate) fn start_evidence(&self) -> (bool, Option<(String, String)>) {
         let state = self.pending.state.borrow();
-        let admitted = state.registered.as_ref().map(|registered| (self.chat_id().to_owned(), registered.owner.session_id.clone()));
+        let admitted = state.registered.as_ref().map(|registered| (registered.chat_id.clone(), registered.owner.session_id.clone()));
         (state.identity || state.early_ready.is_some() || admitted.is_some(), admitted)
-    }
-
-    pub(crate) fn history_saved(&self) -> bool {
-        self.pending.state.borrow().registered.as_ref().is_some_and(|registered| registered.history_saved)
     }
 
     pub(crate) fn initial_input(&self) -> Option<&str> {
@@ -405,17 +396,17 @@ impl Launch {
         self.pending.state.send_modify(|state| state.target = Some(target));
     }
 
-    pub(crate) async fn ready(&self, herdr: &HerdrClient) -> Result<NativeSession, HerdrError> {
+    pub(crate) async fn ready(&self, herdr: &HerdrClient) -> Result<(NativeSession, String), HerdrError> {
         self.wait_for(herdr, true).await
     }
 
     pub(crate) async fn restored(&self, herdr: &HerdrClient) -> Result<NativeSession, HerdrError> {
-        self.wait_for(herdr, false).await
+        self.wait_for(herdr, false).await.map(|(native, _)| native)
     }
 
-    async fn wait_for(&self, herdr: &HerdrClient, require_ready: bool) -> Result<NativeSession, HerdrError> {
+    async fn wait_for(&self, herdr: &HerdrClient, require_ready: bool) -> Result<(NativeSession, String), HerdrError> {
         let mut receiver = self.pending.state.subscribe();
-        let (owner, target) = {
+        let (owner, target, chat_id) = {
             let state = tokio::time::timeout(READY_TIMEOUT, receiver.wait_for(|state| {
                 state.identity_failure.is_some() || state.closed || state.owner.as_ref().is_some_and(|owner| owner.ended(state) ||
                     state.identity && (!require_ready || state.ready) && state.registered.as_ref().is_some_and(|registration| registration.token_seen && registration.owner.same_session(owner)))
@@ -424,9 +415,10 @@ impl Launch {
             if let Some(error) = &state.identity_failure { return Err(error.clone()); }
             let owner = state.owner.as_ref().ok_or_else(|| native_error("launch closed before Chat registration"))?;
             if owner.ended(&state) || state.closed { return Err(native_error("launch owner ended before input")); }
-            (owner.clone(), state.target.clone().expect("verified launch target"))
+            let registration = state.registered.as_ref().expect("verified launch registration");
+            (owner.clone(), state.target.clone().expect("verified launch target"), registration.chat_id.clone())
         };
-        self.verify(herdr, &target, &owner).await
+        self.verify(herdr, &target, &owner, &chat_id).await.map(|native| (native, chat_id))
     }
 
     /// Submit to the verified launch; only a pre-write block permits another attempt.
@@ -483,16 +475,21 @@ impl Launch {
     }
 
     pub(crate) async fn current(&self, herdr: &HerdrClient, target: &LaunchTarget) -> Result<(), HerdrError> {
-        let owner = self.pending.state.borrow().owner.clone().ok_or_else(|| native_error("no launch owner"))?;
-        self.verify(herdr, target, &owner).await.map(drop)
+        let (owner, chat_id) = {
+            let state = self.pending.state.borrow();
+            let owner = state.owner.clone().ok_or_else(|| native_error("no launch owner"))?;
+            let registration = state.registered.as_ref().ok_or_else(|| native_error("no launch registration"))?;
+            (owner, registration.chat_id.clone())
+        };
+        self.verify(herdr, target, &owner, &chat_id).await.map(drop)
     }
 
-    async fn verify(&self, herdr: &HerdrClient, target: &LaunchTarget, owner: &Owner) -> Result<NativeSession, HerdrError> {
+    async fn verify(&self, herdr: &HerdrClient, target: &LaunchTarget, owner: &Owner, chat_id: &str) -> Result<NativeSession, HerdrError> {
         let identity = target.verify(herdr, self.pending.kind, &owner.cwd, owner.pid, &owner.session_id, owner.session_file.as_deref()).await?;
         if self.pending.restore().is_some_and(|selected| !selected.matches(&identity) || ExpectedSession::pending_file(&identity)) {
             return Err(HerdrError::NativeSessionMismatch);
         }
-        if !self.launches.sessions.is_current_native(self.chat_id(), &owner.session_id, self.pending.kind, owner.pid).await {
+        if !self.launches.sessions.is_current_native(chat_id, &owner.session_id, self.pending.kind, owner.pid).await {
             return Err(native_error("Chat registration is not online for the launch owner"));
         }
         let state = self.pending.state.borrow();

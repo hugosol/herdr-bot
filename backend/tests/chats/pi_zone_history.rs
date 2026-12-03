@@ -97,9 +97,9 @@ async fn managed_pi_collects_exact_header_and_leaves_native_files_untouched() {
     let created = create(&server, &zone, &task).await;
     assert_eq!(created["stage"], "succeeded");
     let row = wait_history(&server, "pi-native-full-001").await;
-    assert_eq!(row["cwd"], zone);
-    assert_eq!(row["sessionName"], "Pi Zone Name");
-    assert_eq!(row["agentType"], "pi");
+    assert_eq!(row["records"][0]["cwd"], zone);
+    assert_eq!(row["records"][0]["launchTitle"], "Pi Zone Name");
+    assert_eq!(row["records"][0]["agentType"], "pi");
     assert_eq!(get(&server, "/api/chats/history").await["total"], 1);
     let mut observation = common::sse::SseConnection::open(server.addr(), "/api/sessions/events", &[]).await;
     let chat = herdr.chat_registration("pi-native-full-001");
@@ -362,7 +362,7 @@ async fn failed_pi_start_never_admits_but_prompt_failure_preserves_admitted_chat
         assert_eq!(history["total"], admitted + 1);
         let row = history["sessions"].as_array().unwrap().iter().find(|row| row["chatId"] == independent.chat_id).unwrap();
         assert_eq!(row["records"][0]["sessionId"], "pi-unconfirmed-id");
-        assert_eq!(row["sessionName"], "Accepted connect");
+        assert_eq!(row["records"][0]["sessionName"], "Accepted connect");
     }
 }
 

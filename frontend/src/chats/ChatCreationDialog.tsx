@@ -8,7 +8,7 @@ import {
   previewChat,
   type ChatCreation,
   type ChatPreview,
-  type HistoryChat,
+  type NativeSessionRecord,
   type NativeRecordSelector,
 } from '../controllers/chatController'
 import { listBots } from '../controllers/botController'
@@ -69,7 +69,7 @@ function failureOutcomeText(creation: ChatCreation): string {
  * 成功与失败都留在弹窗里，由用户关闭，
  * 不自动切换会话列表。
  */
-export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 'default/bot-playground' : '', initialTaskId = chief ? 'chief-bot' : '', useTaskDefaultZone = false, durableOnly = false, retro, rerun, onClose, onDurableLaunched }: { useTaskDefaultZone?: boolean; durableOnly?: boolean; onDurableLaunched?: (chat: DurableChat) => void; chief?: boolean; zone?: string; initialTaskId?: string; retro?: { selector: NativeRecordSelector; cwd: string | null; sessionDirectory?: string | null }; rerun?: HistoryChat; onClose: () => void }) {
+export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 'default/bot-playground' : '', initialTaskId = chief ? 'chief-bot' : '', useTaskDefaultZone = false, durableOnly = false, retro, rerun, onClose, onDurableLaunched }: { useTaskDefaultZone?: boolean; durableOnly?: boolean; onDurableLaunched?: (chat: DurableChat) => void; chief?: boolean; zone?: string; initialTaskId?: string; retro?: { selector: NativeRecordSelector; cwd: string | null; sessionDirectory?: string | null }; rerun?: NativeSessionRecord; onClose: () => void }) {
   const allowDurable = onDurableLaunched !== undefined && !chief && !retro && !rerun
   const history = rerun?.launchOptions
   const startingTaskId = rerun === undefined ? initialTaskId : rerun.sourceTaskId ?? ''

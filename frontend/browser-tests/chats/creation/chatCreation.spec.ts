@@ -255,8 +255,8 @@ test('Chat 单次切换 agent 和 Suite 后保存实际启动选项，不修改 
 
   const historyFile = path.join(root, 'session-history.json')
   const history = JSON.parse(fs.readFileSync(historyFile, 'utf8'))
-  expect(history).toEqual([expect.objectContaining({
-    sessionName: '审查 · pi', agentType: 'pi', sourceTaskId: task.id,
+  expect(history.sessions).toEqual([expect.objectContaining({
+    launchTitle: '审查 · pi', agentType: 'pi', sourceTaskId: task.id,
     launchOptions: expect.objectContaining({
       agent: 'pi', suite: 'pi-launch', taskType: 'normal', role: 'standalone',
       input, zoneId: zones.normal, workspaceTarget: 'default', chatNameRule: '{task.name} · {agent}',

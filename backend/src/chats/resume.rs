@@ -162,7 +162,7 @@ async fn restore_with_feedback(state: &AppState, selected: &crate::chats::histor
         feedback.record(item.element, item.reason, item.strategy);
     }
     let workspace = mapped.workspace;
-    let name = selected.session_name.as_deref().unwrap_or(if kind == "omp" { "Resume OMP Chat" } else { "Resume Pi Chat" });
+    let name = selected.display_title.as_deref().unwrap_or(if kind == "omp" { "Resume OMP Chat" } else { "Resume Pi Chat" });
     state.chief.restoring_effect(&selected.chat_id, false).map_err(Error::Chief)?;
     let restored_chat = match startup::restore(&state.herdr, &state.launches,
         Destination { workspace: &workspace.id, cwd, title: name, kind }, &selected.chat_id, &id, load, environment).await

@@ -195,7 +195,6 @@ pub enum ChatLaunchDiagnostic {
 
 #[derive(Debug)]
 pub struct ChatBindingFailure {
-    history_saved: bool,
     chief: Result<(), crate::chief::Error>,
     delegation: Result<(), std::io::Error>,
 }
@@ -830,12 +829,10 @@ pub(crate) async fn run_creation(
         view.chat_id = Some(chat_id.to_owned());
         view.id.clone()
     };
-    let history_saved = started.history_saved();
-
     if chief.is_some() || delegation.is_some() {
         let bound = if let Some((chief,sessions)) = &chief {
             let _membership = chief.membership.lock().await;
-            if history_saved && sessions.occupied(chat_id).await {
+            if sessions.occupied(chat_id).await {
                 chief.bind(&creation_id, chat_id)
             } else {
                 Err(crate::chief::Error::NotCurrent)
@@ -844,23 +841,21 @@ pub(crate) async fn run_creation(
         let delegated = if let Some(delegation) = &delegation {
             if !crate::zones::same_path(&identity.cwd,&zone) {
                 Err(std::io::Error::other(format!("实际 cwd {} 与批准目录 {} 不同",identity.cwd,zone)))
-            } else if history_saved {
-                delegation.store.bind(&delegation.id, chat_id)
-            } else { Err(std::io::Error::other("Chat history was not saved")) }
+            } else { delegation.store.bind(&delegation.id, chat_id) }
         } else { Ok(()) };
-        if !history_saved || bound.is_err() || delegated.is_err() {
+        if bound.is_err() || delegated.is_err() {
             let mut view = job.lock().await;
             if let Some(chief) = authority {
                 if let Err(error) = chief.creation_failed(&creation_id,false) { eprintln!("chief binding failure persistence failed: {error:?}"); }
             }
             view.stage=Stage::Failed;
             view.input_outcome = Some(UnconfirmedInput::NotSubmitted);
-            let failure = ChatBindingFailure { history_saved, chief: bound, delegation: delegated };
+            let failure = ChatBindingFailure { chief: bound, delegation: delegated };
             view.failure = Some(Failure {
                 stage: FailureStage::Submit,
                 code: if delegation.is_some() { "delegation-binding-failed" } else { "chief-binding-failed" }.into(),
-                message: format!("身份保存或绑定失败：historySaved={}, authority={:?}, delegation={:?}；agent 已启动，未提交初始输入，保留现场。",
-                    failure.history_saved, failure.chief, failure.delegation),
+                message: format!("身份绑定失败：authority={:?}, delegation={:?}；agent 已启动，未提交初始输入，保留现场。",
+                    failure.chief, failure.delegation),
             });
             return Err(ChatLaunchError::unclassified(Started, ChatLaunchDiagnostic::Binding(failure)));
         }

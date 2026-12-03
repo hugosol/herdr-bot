@@ -66,6 +66,7 @@ pub(crate) enum TaskStartFailure { Start(StartError), Ready(HerdrError) }
 pub(crate) struct StartedTask<'a> {
     herdr: &'a HerdrClient,
     launch: Launch,
+    chat_id: String,
     pub(crate) target: Arc<LaunchTarget>,
     pub(crate) identity: NativeSession,
 }
@@ -111,14 +112,12 @@ pub(crate) async fn start_task<'a, F: Future<Output = ()> + Send>(
     };
     let (target, effect) = start(herdr, &destination, &args, &launch, connect_bot, progress).await
         .map_err(|(error, effect)| failed(TaskStartFailure::Start(error), effect))?;
-    let identity = launch.ready(herdr).await.map_err(|error| failed(TaskStartFailure::Ready(error), effect))?;
-    Ok(StartedTask { herdr, launch, target, identity })
+    let (identity, chat_id) = launch.ready(herdr).await.map_err(|error| failed(TaskStartFailure::Ready(error), effect))?;
+    Ok(StartedTask { herdr, launch, chat_id, target, identity })
 }
 
 impl StartedTask<'_> {
-    pub(crate) fn chat_id(&self) -> &str { self.launch.chat_id() }
-
-    pub(crate) fn history_saved(&self) -> bool { self.launch.history_saved() }
+    pub(crate) fn chat_id(&self) -> &str { &self.chat_id }
 
     pub(crate) fn initial_input(&self) -> &str { self.launch.initial_input().unwrap_or_default() }
 

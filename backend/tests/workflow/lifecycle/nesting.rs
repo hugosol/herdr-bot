@@ -121,7 +121,7 @@ async fn nested_chat_names_use_titles_frozen_at_each_run_creation() {
         let chat_id = s.chat(id).chat_id;
         let chat = sessions.iter().find(|row| row["chatId"] == chat_id)
             .unwrap_or_else(|| panic!("missing Chat for {id} from history: {history}"));
-        assert_eq!(chat["sessionName"], name, "Chat history for {id}");
+        assert_eq!(chat["records"][0]["launchTitle"], name, "Chat history for {id}");
         assert!(chat["records"].as_array().unwrap().iter().any(|record| record["sessionId"] == id && record["agentType"] == "omp"));
     }
 }

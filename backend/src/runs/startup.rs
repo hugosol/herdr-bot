@@ -525,7 +525,6 @@ async fn protocol(
         launch.store.bind(&launch.id, chat_id).map_err(|error| error.to_string())?;
     }
     *stage = "history";
-    if !started.history_saved() { return Err("受管 Chat 已接入，但 Chat 历史未保存；未提交业务输入。".into()); }
     *stage = "submit";
     let text = if let Some(launch) = delegation {
         std::borrow::Cow::Borrowed(launch.prompt.as_str())

@@ -38,9 +38,9 @@ async fn dual_role_current_and_retired_chat_resume_preserves_all_facts_and_uses_
     let retried = s.agent_body("resume-root", "/api/workflow/manager/retry", json!({"nodeId":"A","confirmed":true,"reason":"Authorized independent retry"}), 200).await;
     let current = &retried["snapshot"]["nodes"]["A"]["execution"];
     assert_ne!(current["childRunId"], old["childRunId"]);
-    let history: Vec<Value> = serde_json::from_slice(&fs::read(&s.config.sessions.history_file).unwrap()).unwrap();
+    let history: Value = serde_json::from_slice(&fs::read(&s.config.sessions.history_file).unwrap()).unwrap();
     for execution in [&old, current] {
-        let row = history.iter().find(|row| row["chatId"] == execution["chat"]["chatId"]).unwrap();
+        let row = history["sessions"].as_array().unwrap().iter().find(|row| row["chatId"] == execution["chat"]["chatId"]).unwrap();
         assert_eq!(row["launchOptions"]["role"], "nestedManager");
         assert_eq!(row["launchOptions"]["trigger"]["prompt"], "MANAGER-FIXED");
         assert!(row["launchOptions"].get("input").is_none());

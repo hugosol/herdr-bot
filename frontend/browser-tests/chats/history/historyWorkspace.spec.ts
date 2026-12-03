@@ -20,6 +20,7 @@ test('Resume returns to the persisted original workspace and explains deleted-or
     method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ sessionId: 'pi-workspace-browser-001', kind: 'register', data: {
       cwd, agentType: 'pi', sessionName: 'Remembered Workspace', sessionFile: native, originalWorkspaceId: 'w-other',
+      forkSources: [{ kind: 'root', sessionId: 'pi-workspace-browser-001' }],
     } }),
   })
   expect(reply.status).toBe(200)
@@ -61,6 +62,6 @@ test('Resume returns to the persisted original workspace and explains deleted-or
   await server.restart()
   const history = await (await fetch(`${server.baseURL}/api/chats/history`)).json()
   expect(history.sessions).toMatchObject([{ chatId, records: [{ sessionId: 'pi-workspace-browser-001', agentType: 'pi' }] }])
-  expect(history.sessions[0].originalWorkspaceId).toBe('w-other')
+  expect(history.sessions[0].records[0].originalWorkspaceId).toBe('w-other')
   expect(fs.readFileSync(native, 'utf8')).toBe(bytes)
 })

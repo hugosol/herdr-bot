@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
-import { historyChat, registerChat, startServer, type E2EServer } from '../../support/support'
+import { historyCatalog, historyChat, registerChat, startServer, type E2EServer } from '../../support/support'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
@@ -18,7 +18,7 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
     const longPath = 'C:/project/' + 'long-directory-'.repeat(16) + '/source'
     const workspaceId = 'workspace-' + 'stable-id-'.repeat(20)
     const file = path.join(path.dirname(server.configPath), 'session-history.json')
-    fs.writeFileSync(file, JSON.stringify([historyChat({ sessionId: 'history-unknown-full-session-id-not-a-prefix', agentType: null, firstRecordedAt: 1 })]))
+    fs.writeFileSync(file, JSON.stringify(historyCatalog([historyChat({ sessionId: 'history-unknown-full-session-id-not-a-prefix', agentType: 'unknown', firstRecordedAt: 1 })])))
     await registerChat(server, 'history-long-full-id', { cwd: longPath, originalWorkspaceId: workspaceId, sessionName: longName, agentType: 'omp', model: 'SECRET-MODEL', sessionFile: 'C:/private/native.jsonl' })
     await page.goto(server.baseURL)
     await expect(page.getByTestId('session-board')).toBeVisible()
@@ -31,7 +31,7 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
     await expect(longRow.getByRole('cell').nth(0)).toHaveText(longName)
     await expect(longRow.getByRole('cell').nth(1)).toHaveText('omp')
     await expect(longRow.getByRole('cell').nth(2)).toHaveText(workspaceId)
-    await expect(longRow).not.toContainText(longPath)
+    await expect(longRow.getByRole('listitem')).toContainText(longPath)
     await expect(longRow.getByRole('cell').nth(3).locator('time')).toHaveAttribute('datetime', /\d{4}-\d{2}-\d{2}T/)
     await expect(longRow.getByRole('listitem').locator('time')).toHaveAttribute('datetime', /\d{4}-\d{2}-\d{2}T/)
     const missing = history.getByRole('row').filter({ hasText: 'chat-history-unknown-full-session-id-not-a-prefix' })
