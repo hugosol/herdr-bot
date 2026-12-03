@@ -26,6 +26,53 @@ const page = {
 
 afterEach(() => vi.unstubAllGlobals())
 
+// Page + HTTP seam (P12/P14): the catalog supplies independent records, not
+// a group-wide default. A sibling's facts must not appear on a record without them.
+it('shows independent metadata in each Chat and one row per ungrouped session', async () => {
+  const group = {
+    ...page.sessions[0],
+    records: [
+      { ...page.sessions[0].records[0], cwd: 'C:/root', sessionFile: 'C:/history/root.jsonl', sourceTaskId: 'task-root', launchOptions: { agent: 'omp', trigger: { model: 'root-model' } } },
+      { ...page.sessions[0].records[1], cwd: 'C:/fork', sessionFile: 'C:/history/fork.jsonl', sourceTaskId: 'task-fork', launchOptions: { agent: 'omp', trigger: { model: 'fork-model' } } },
+      { ...page.sessions[0].records[2], cwd: 'C:/independent' },
+    ],
+  }
+  const catalog = { ...page, total: 4, sessions: [group, page.sessions[1], {
+    chatId: 'other-chat', firstRecordedAt: now, records: [{ sessionId: 'other', agentType: 'pi', sessionName: 'Other Chat record', firstRecordedAt: now }],
+  }, {
+    firstRecordedAt: now, records: [{ sessionId: 'second-ungrouped', agentType: 'omp', sessionName: 'Second ungrouped record', firstRecordedAt: now }],
+  }] }
+  vi.stubGlobal('fetch', async (url: string) => {
+    if (url === '/api/chats/history?page=1') return Response.json(catalog)
+    throw new Error(`Unexpected request ${url}`)
+  })
+  const source = new FakeSessionEventSource('/api/sessions/events')
+  render(<App sessionFeed={createSseSessionFeed({ eventSourceFactory: () => source })} />)
+  await userEvent.setup().click(screen.getByRole('button', { name: '查看历史会话' }))
+  const table = await screen.findByRole('table', { name: '历史会话目录' })
+  const rows = within(table).getAllByRole('row').slice(1).map(row => within(row))
+  expect(rows).toHaveLength(4)
+  const [original, edited, independent] = rows[0].getAllByRole('listitem').map(item => within(item))
+  expect(original.getByText('C:/root')).toBeVisible()
+  expect(original.getByText('C:/history/root.jsonl')).toBeVisible()
+  expect(original.getByText('task-root')).toBeVisible()
+  expect(original.getByText('root-model')).toBeVisible()
+  expect(edited.getByText('Edited version')).toBeVisible()
+  expect(edited.getByText('C:/fork')).toBeVisible()
+  expect(edited.getByText('C:/history/fork.jsonl')).toBeVisible()
+  expect(edited.getByText('task-fork')).toBeVisible()
+  expect(edited.getByText('fork-model')).toBeVisible()
+  expect(independent.getByText('Independent Pi record')).toBeVisible()
+  expect(independent.getByText('未记录可靠发起选项')).toBeVisible()
+  expect(independent.queryByText('task-root')).not.toBeInTheDocument()
+  expect(rows[1].getByText('Ungrouped record')).toBeVisible()
+  expect(rows[2].getByText('Other Chat record')).toBeVisible()
+  expect(rows[3].getByText('Second ungrouped record')).toBeVisible()
+  expect(rows[1].queryByRole('button', { name: '新增备忘' })).not.toBeInTheDocument()
+  expect(rows[2].getByRole('button', { name: '新增备忘' })).toBeVisible()
+  expect(rows[3].queryByRole('button', { name: '新增备忘' })).not.toBeInTheDocument()
+})
+
 it('offers actions per record, blocks Resume during retained registration and sends only the selected record afterward', async () => {
   const resumeRequests: unknown[] = []
   vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {

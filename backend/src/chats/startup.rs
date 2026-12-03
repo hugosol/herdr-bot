@@ -31,7 +31,7 @@ pub(crate) struct Destination<'a> {
 pub(crate) enum Progress<'a> {
     Tab(&'a LaunchTarget),
     /// The host returned; waiting for native identity and Chat admission.
-    Started,
+    Started(ChatLaunchEffect),
 }
 
 pub(crate) enum StartError {
@@ -113,7 +113,7 @@ pub(crate) async fn start_task<'a, F: Future<Output = ()> + Send>(
     let (target, effect) = start(herdr, &destination, &args, &launch, connect_bot, &mut progress).await
         .map_err(|(error, effect)| failed(TaskStartFailure::Start(error), effect))?;
     let deadline = launch.readiness_deadline();
-    progress(Progress::Started).await;
+    progress(Progress::Started(effect)).await;
     let (identity, chat_id) = launch.admitted(herdr, deadline).await.map_err(|error| failed(TaskStartFailure::Admission(error), effect))?;
     Ok(StartedTask { herdr, launch, deadline, chat_id, target, identity })
 }

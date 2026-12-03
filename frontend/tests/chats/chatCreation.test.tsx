@@ -382,6 +382,23 @@ it('没有启动快照的历史会话可以手动补齐并创建', async () => {
   })
 })
 
+// P31: a known source Task is not evidence of its then-current defaults.
+it('Rerun requires a fresh Task choice when the record only knows its source', async () => {
+  const user = userEvent.setup()
+  const { calls } = mockHistoryLaunch({ sourceTaskId: TASK.id }, () => [
+    { ...TASK, prompt: '仅属于当前 Task 的指示' },
+  ])
+  const dialog = await openHistoryRerun(user)
+  expect(await dialog.findByText('来源 Task「tpl-1」已记录，但没有可靠发起选项；请为本次发起选择 Task。')).toBeVisible()
+  expect(dialog.getByTestId('task')).toHaveValue('')
+  expect(dialog.getByTestId('chat-zone')).toHaveValue('')
+  expect(dialog.queryByText('Task prompt')).not.toBeInTheDocument()
+  expect(calls.some(call => call.url === '/api/chats/preview' || call.url === '/api/chats')).toBe(false)
+  await user.selectOptions(dialog.getByTestId('task'), TASK.id)
+  await user.click(dialog.getByText('Task prompt'))
+  expect(dialog.getByText('仅属于当前 Task 的指示')).toBeVisible()
+})
+
 it('来源 Task 删除后可手动补齐，保留空 prompt 与原先的 Retro 选择', async () => {
   const user = userEvent.setup()
   const retro = { chatId: 'retro-source', sessionId: 'retro-native', agentType: 'omp' } as const
@@ -1126,14 +1143,19 @@ describe('从 zone 发起 Chat：名称预览与阶段', () => {
     mockCreationFailure(creation('failed', {
       tabId: 'w-target:t9',
       paneId: 'w-target:p9',
+      agentStartOutcome: 'started',
       inputOutcome: 'not-submitted',
       failure: { stage: 'start', code: 'herdr-timeout', message: '未收到 Chat 接入确认。' },
     }))
 
     render(<App />)
     const dialog = within(await submitCreation(user))
-    expect(await dialog.findByTestId('chat-create-failure')).toHaveTextContent('未确认 agent 初始化和 Chat 接入')
-    expect(dialog.getByTestId('chat-create-failure')).toHaveTextContent('初始指示尚未提交；不会自动重发')
+    // Page + HTTP seam (P45): a terminal alone cannot establish either fact.
+    expect(await dialog.findByTestId('chat-create-failure')).toHaveTextContent('初始指示尚未提交；不会自动重发')
+    const facts = within(dialog.getByTestId('chat-result'))
+    expect(facts.getByText('agent 已启动', { exact: true })).toBeVisible()
+    expect(facts.getByText('Chat 接入未确认', { exact: true })).toBeVisible()
+    expect(facts.getByText('初始指示未提交', { exact: true })).toBeVisible()
     expect(dialog.getByTestId('chat-result-pane')).toHaveTextContent('w-target:p9')
     expect(dialog.queryByTestId('chat-create-success')).not.toBeInTheDocument()
   })

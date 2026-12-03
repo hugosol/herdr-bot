@@ -71,7 +71,10 @@ test('两宿主固定集合准确显式启动，固定项不可取消，创建�
       await form.getByTestId('chat-create-submit').click()
       await expect(page.getByTestId('chat-create-success')).toBeVisible()
       await expect(page.getByTestId('tab-files')).toHaveAttribute('aria-selected', 'true')
-      await expect(form).not.toContainText('已接入')
+      const launch = form.getByTestId('chat-result')
+      await expect(launch.getByText('agent 已启动', { exact: true })).toBeVisible()
+      await expect(launch.getByText('Chat 已接入', { exact: true })).toBeVisible()
+      await expect(launch.getByText('初始指示已提交', { exact: true })).toBeVisible()
       await page.getByTestId('chat-create-close').click()
     } else {
       await finish(await create(zone, saved.id))

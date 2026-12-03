@@ -560,6 +560,9 @@ pub struct ChatCreationView {
     /// 后端生成的 agent 控制别名；未开始启动时不出现。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent_name: Option<String>,
+    /// The host's startup evidence, independent of terminal placement and Chat admission.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent_start_outcome: Option<ChatLaunchEffect>,
     /// 只有初始指示提交被确认后才为 true；失败时不把未知说成已提交。
     pub input_submitted: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -584,6 +587,7 @@ impl ChatCreationView {
             tab_id: None,
             pane_id: None,
             agent_name: None,
+            agent_start_outcome: None,
             input_submitted: false,
             input_outcome: None,
             retry_reason: None,
@@ -762,7 +766,7 @@ pub(crate) async fn run_creation(
         Err(error) => {
             let code = error.code();
             let message = error.message();
-            record_failure(&job, authority, true, None, Failure {
+            record_failure(&job, authority, true, NotStarted, UnconfirmedInput::NotSubmitted, Failure {
                 stage: FailureStage::Workspace,
                 code: code.into(),
                 message: format!("{message} 本次没有新建 Tab，也没有启动 agent。"),
@@ -788,9 +792,9 @@ pub(crate) async fn run_creation(
     use startup::{Destination, LaunchSelection, Progress, StartError, TaskStartFailure};
     let kind = task.agent.label();
     let progress = |event: Progress<'_>| {
-        let tab = match event {
-            Progress::Tab(target) => Some((target.location.tab_id.clone(), target.location.pane_id.clone(), target.agent_name().map(str::to_owned))),
-            Progress::Started => None,
+        let (tab, start_outcome) = match event {
+            Progress::Tab(target) => (Some((target.location.tab_id.clone(), target.location.pane_id.clone(), target.agent_name().map(str::to_owned))), None),
+            Progress::Started(effect) => (None, Some(effect)),
         };
         let job = job.as_ref();
         async move {
@@ -800,6 +804,7 @@ pub(crate) async fn run_creation(
                 view.pane_id = Some(pane_id);
                 view.agent_name = alias;
             } else {
+                view.agent_start_outcome = start_outcome;
                 view.stage = Stage::Initializing;
             }
         }
@@ -827,6 +832,11 @@ pub(crate) async fn run_creation(
     };
     let identity = &started.identity;
     let chat_id = started.chat_id();
+    {
+        let mut view = job.lock().await;
+        view.agent_start_outcome = Some(Started);
+        view.chat_id = Some(chat_id.to_owned());
+    }
     if authority.is_some() || delegation.is_some() {
         let creation_id = job.lock().await.id.clone();
         let (bound, delegated) = {
@@ -861,7 +871,6 @@ pub(crate) async fn run_creation(
             return Err(ChatLaunchError::unclassified(Started, ChatLaunchDiagnostic::Binding(failure)));
         }
     }
-    job.lock().await.chat_id = Some(chat_id.to_owned());
     if let Err(error) = started.ready().await {
         return Err(fail(&job, FailureStage::Start, error, authority, Started).await);
     }
@@ -929,7 +938,7 @@ pub(crate) async fn run_creation(
                 return Err(fail(&job, FailureStage::Submit, error, authority, Started).await);
             }
             Err(InitialInputError::RetryCancelled { blocked, reason }) => {
-                record_failure(&job, authority, false, Some(UnconfirmedInput::NotSubmitted), Failure {
+                record_failure(&job, authority, false, Started, UnconfirmedInput::NotSubmitted, Failure {
                     stage: FailureStage::Submit,
                     code: "initial-input-retry-cancelled".into(),
                     message: format!("{} 初始指示未提交；原启动目标不再有效或无法确认，已取消重试。{}", blocked.message(), reason.message()),
@@ -956,12 +965,11 @@ async fn fail(
             && matches!(error, HerdrError::CommandFailed { .. } | HerdrError::AgentStartRejected { .. }
                 | HerdrError::AgentStartedNotReady { .. } | HerdrError::NotStarted(_)));
     let outcome = match (stage, &error) {
-        (FailureStage::Start, HerdrError::ChatAdmission { .. })
-        | (FailureStage::Submit, HerdrError::InputBlocked { .. } | HerdrError::NotStarted(_)) => Some(UnconfirmedInput::NotSubmitted),
-        (FailureStage::Submit, _) => Some(UnconfirmedInput::Unknown),
-        _ => None,
+        (FailureStage::Submit, HerdrError::InputBlocked { .. } | HerdrError::NotStarted(_)) => UnconfirmedInput::NotSubmitted,
+        (FailureStage::Submit, _) => UnconfirmedInput::Unknown,
+        _ => UnconfirmedInput::NotSubmitted,
     };
-    record_failure(job, chief, definite, outcome, Failure {
+    record_failure(job, chief, definite, effect, outcome, Failure {
         stage,
         code: error.code().to_string(),
         message: stage_message(stage, &error, outcome, effect),
@@ -976,7 +984,7 @@ async fn fail(
 
 async fn record_failure(
     job: &Mutex<ChatCreationView>, chief: Option<&crate::chief::Authority>, definite: bool,
-    outcome: Option<UnconfirmedInput>, failure: Failure,
+    effect: ChatLaunchEffect, outcome: UnconfirmedInput, failure: Failure,
 ) {
     let mut view = job.lock().await;
     if let Some(chief) = chief {
@@ -987,7 +995,8 @@ async fn record_failure(
     if !view.stage.is_terminal() {
         view.stage = Stage::Failed;
         view.failure = Some(failure);
-        view.input_outcome = outcome;
+        view.agent_start_outcome = Some(effect);
+        view.input_outcome = Some(outcome);
         view.retry_reason = None;
     }
 }
@@ -996,7 +1005,7 @@ async fn record_failure(
 ///
 /// 同一阶段里，“明确被拒绝”和“超时/响应不可理解”是两种不同事实：前者可以说提交失败，
 /// 后者只能说明结果未确认，不能把它表述成确定未发送。已经取得的对象标识不会被撤销。
-fn stage_message(stage: FailureStage, error: &HerdrError, input: Option<UnconfirmedInput>, effect: ChatLaunchEffect) -> String {
+fn stage_message(stage: FailureStage, error: &HerdrError, input: UnconfirmedInput, effect: ChatLaunchEffect) -> String {
     let base = error.message();
     let outcome_unknown = matches!(
         error,
@@ -1016,7 +1025,7 @@ fn stage_message(stage: FailureStage, error: &HerdrError, input: Option<Unconfir
             };
             format!("{base} Tab 与 Pane 已保留；{launch}，没有提交初始指示。")
         }
-        FailureStage::Submit if matches!(input, Some(UnconfirmedInput::Unknown)) => format!(
+        FailureStage::Submit if matches!(input, UnconfirmedInput::Unknown) => format!(
             "{base} agent 已就绪；初始指示的投递结果未确认，不能据此断定未发送。Tab、Pane 与 agent 已保留。"
         ),
         FailureStage::Submit => {

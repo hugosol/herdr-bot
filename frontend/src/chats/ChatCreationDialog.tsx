@@ -52,7 +52,7 @@ function failureOutcomeText(creation: ChatCreation): string {
     case 'tab':
       return '没有继续启动 agent；已经产生的对象如果存在会保留，不会自动删除或重建。'
     case 'start':
-      return '现场已保留：Tab 与 Pane 已创建。未确认 agent 初始化和 Chat 接入，初始指示尚未提交；不会自动重发。'
+      return '已取得的目标保留供检查。初始指示尚未提交；不会自动重发。'
     case 'submit':
       return creation.inputOutcome === 'not-submitted'
         ? '现场已存在：初始指示未提交，不会自动重发。'
@@ -77,7 +77,8 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
   const initialCwd = retro?.cwd
   const groupRevision = useGroupRefresh()
   const [tasks, setTasks] = useState<Task[] | null>(null)
-  const [taskChoice, setTaskId] = useState<string | null>(rerun === undefined && startingTaskId === '' ? null : startingTaskId)
+  const [taskChoice, setTaskId] = useState<string | null>(rerun === undefined && startingTaskId === '' ? null
+    : rerun !== undefined && history === undefined ? '' : startingTaskId)
   const taskId = taskChoice ?? ''
   const [zone, setZone] = useState(history?.zoneId ?? initialZone)
   const [zones, setZones] = useState<ZoneRegistration[] | null>(null)
@@ -336,6 +337,7 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
         onSubmit={(event) => void submit(event)}
       >
         <h2 className="zone-dialog__title">发起 Chat</h2>
+        {rerun && <p>重新发起来源：{rerun.agentType} · <code>{rerun.sessionId}</code>。不继承原 workflow 执行。</p>}
         {retroSelector !== undefined && <dl className="chat-result" aria-label="复盘记录">
           <div><dt>原生会话</dt><dd>{retroSelector.agentType} · <code>{retroSelector.sessionId}</code></dd></div>
           {retro !== undefined && <>
@@ -403,6 +405,8 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
 
         {tasks !== null && !selectedTask && startingTaskId && !tasks.some(task => task.id === startingTaskId) && <p role="status">{rerun === undefined ? '默认' : '来源'} Task「{startingTaskId}」不存在或不可选，请选择。</p>}
         {tasks !== null && !selectedTask && rerun !== undefined && startingTaskId === '' && <p role="status">历史记录未保存来源 Task，请选择。</p>}
+        {tasks !== null && !selectedTask && history === undefined && rerun !== undefined && tasks.some(task => task.id === startingTaskId) &&
+          <p role="status">来源 Task「{startingTaskId}」已记录，但没有可靠发起选项；请为本次发起选择 Task。</p>}
 
         {selection && options && <>
           <TaskSelectionControls value={selection} options={{ ...options, agents: durable ? ['pi-durable'] : options.agents.filter(agent => agent !== 'pi-durable') }} prefix="chat" disabled={disabled}
@@ -485,6 +489,16 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
               <dt>zone</dt>
               <dd data-testid="chat-result-zone">{creation.zone}</dd>
             </div>
+            <div>
+              <dt>启动</dt>
+              <dd>{creation.agentStartOutcome === 'started' ? 'agent 已启动'
+                : creation.agentStartOutcome === 'not_started' ? 'agent 未启动' : 'agent 启动未确认'}</dd>
+            </div>
+            <div><dt>接入</dt><dd>{creation.chatId ? 'Chat 已接入' : 'Chat 接入未确认'}</dd></div>
+            <div><dt>初始指示</dt><dd>{creation.inputSubmitted ? '初始指示已提交'
+              : creation.inputOutcome === 'unknown' ? '初始指示投递结果未确认'
+              : creation.inputOutcome === 'not-submitted' ? '初始指示未提交'
+              : creation.stage === 'succeeded' ? '没有初始指示，等待用户输入' : '初始指示尚无提交确认'}</dd></div>
             {creation.workspace !== undefined && (
               <div>
                 <dt>选定的 Herdr {creation.workspace.kind}</dt>

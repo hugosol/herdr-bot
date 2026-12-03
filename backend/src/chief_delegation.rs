@@ -199,6 +199,8 @@ impl Launch {
             let record = records.iter_mut().find(|record| record.id == self.id)
                 .ok_or_else(|| io::Error::other("delegation missing"))?;
             record.creation.stage = chats::Stage::Failed;
+            record.creation.agent_start_outcome = Some(chats::ChatLaunchEffect::NotStarted);
+            record.creation.input_outcome = Some(chats::UnconfirmedInput::NotSubmitted);
             record.creation.failure = Some(chats::Failure {
                 stage: chats::FailureStage::Start, code: code.to_owned(), message: message.to_owned(),
             });
@@ -213,6 +215,7 @@ impl Launch {
         view.tab_id = effects.tab_id.clone();
         view.pane_id = effects.pane_id.clone();
         view.agent_name = effects.agent_name.clone();
+        view.agent_start_outcome = effects.agent_start_outcome;
         view.input_submitted = effects.input_submitted;
         if failure.is_some() {
             view.input_outcome = match effects.input_outcome {
