@@ -25,6 +25,16 @@ cargo build --release --manifest-path backend\Cargo.toml
 
 运行 Windows 上的 pi-durable 裸连 Chat 前，另用 Node.js **24.18.0** 执行 `npm --prefix pi-durable ci --engine-strict`。部署时保留项目根下的 `pi-durable/` 及其锁定依赖；配置 `[core.chat.pi-durable]` 的 `node`、`auth_file`、`data_directory`，见 [配置样例](config.example.toml)。模型使用 `provider/model`；自定义 provider 沿用 Pi，在所选认证文件同目录的 `models.json` 配置。裸连运行不需要 herdr-app 或 connect-bot，不适用于 chief 或 workflow。此运行路径仅支持 Windows；Linux 尚未适配或验收。见 [平台支持与工具权限](docs/usage.md#pi-durable-平台支持与工具权限)。
 
+### pi-durable 版本基线与升级
+
+当前集成基线：**Node.js 24.18.0、pi-durable 1.7.0**。配套的 `@earendil-works/pi-ai`、`@earendil-works/pi-coding-agent` 和 `@earendil-works/chord` 均固定为 **1.7.0**。这些是本项目的依赖基线，不表示上游 API 已稳定，也不替代真实模型的人工兼容性验收。
+
+上游源码基线：[`earendil-works/pi`](https://github.com/earendil-works/pi)，Tag `v1.7.0`，完整 commit **`fb0fe823539f6d04850f6e34748c01f01f212e1f`**；pi-durable 源码位于该提交的 [`packages/durable`](https://github.com/earendil-works/pi/tree/fb0fe823539f6d04850f6e34748c01f01f212e1f/packages/durable)。源码追溯以此 SHA 为准，不以可能移动的标签或最新分支替代；升级时同步更新版本、Tag 和 commit 基线。
+
+版本权威来源为 [`pi-durable/package.json`](pi-durable/package.json) 中的精确版本及 [`pi-durable/package-lock.json`](pi-durable/package-lock.json) 中的完整依赖锁定。日常部署只执行 `npm --prefix pi-durable ci --engine-strict`，不要使用 `latest`、`^`、`~` 或通过 `npm update` 顺带升级此宿主。
+
+升级须作为独立、显式的兼容性变更：先审查上游 API 与存储格式变化，同步更新包清单、锁文件及本节基线，再通过受影响的发起、认证、工具、中止、持久恢复和重连定向验收。未经验证，不将新版作为部署基线；涉及真实认证或模型兼容性的检查仍需授权并明确记录结果。
+
 可在产品控制台按 Ctrl+C 或 Ctrl+Break 正常退出后端；该操作不是退出单个 Chat。
 
 裸连的最小交互使用 `POST /api/chats/pi-durable`（`zoneId`、`name`、`model`，可选 `thinking`）；只有原生对话与元数据均就绪才返回 `201`。`GET /api/chats/pi-durable` 列出活动实例；`GET /api/chats/pi-durable/{chatId}` 和同一路径下的 `/events` 读取当前视图，`GET /api/chats/pi-durable/history/{chatId}` 只读持久正文。`POST /api/chats/pi-durable/{chatId}/input` 携带 `runId`、`requestId`、`text`；`202` 只表示 SQLite 已接纳输入，模型是否回答以观察结果为准。回执未知时只能按原请求标识和原文重传，不为同次提交生成新标识。

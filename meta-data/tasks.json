@@ -363,11 +363,12 @@
     {
       "id": "pi-durable-test",
       "name": "pi-durable-test",
+      "defaultZone": "default/bot-playground",
       "chatName": "{zone.name} · {task.name} · {chat.no}",
       "agent": "pi-durable",
       "taskType": "normal",
-      "model": "gpt-6.2-sol",
-      "thinking": "medium",
+      "model": "gpt-6-luna",
+      "thinking": "high",
       "skill": null,
       "prompt": ""
     }
