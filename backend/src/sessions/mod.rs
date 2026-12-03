@@ -6,7 +6,8 @@
 //! （当前登记的读路径只做只读转发，不重放、不落盘，herdr-bot 重启即清空）。
 //! 另由 [`crate::chats::history`] 为通过协议与来源校验的 register 保存持久元数据；历史不恢复当前登记或关机意图。
 //!
-//! 登记以 Chat ID 为键。注册签发一次性登记凭据，后续事件校验同一次登记的 token；原生会话切换不改变 Chat ID。
+//! 每个原生身份（agent 类型与 session ID）和每个 Chat 同时最多有一条登记。
+//! 原生身份切换、注销或过期结束旧登记，不转移其 token，也不清除持久 Chat 角色。
 //!
 //! 在线与否只由服务端判定：[`SessionPolicy::is_online`] 是唯一判定式，[`SessionPolicy`] 是唯一的阈值来源
 //! （启动期由 `[sessions]` 配置给出，缺省在线有效期 10 秒、离线保留期 30 秒），快照（读路径）、写入与
@@ -188,6 +189,10 @@ struct SessionRow {
 }
 
 impl SessionRow {
+    fn is_native(&self, agent_type: &str, session_id: &str) -> bool {
+        self.session_id == session_id && self.agent_type.as_deref() == Some(agent_type)
+    }
+
     /// 从当前行取出浏览器可见视图。
     ///
     /// `online` 按 [`SessionPolicy::is_online`] 现算（与写入、维护同一判定），因此维护还没把旗标翻过来时，
@@ -337,9 +342,6 @@ impl SessionsState {
         let mut expired = Vec::new();
         for (chat_id, row) in inner.rows.iter_mut() {
             if policy.is_expired(row.last_seen, now) {
-                if let Some(chief) = chief && let Err(error) = chief.remove(chat_id) {
-                    eprintln!("chief expiry persistence failed chat={chat_id}: {error:?}");
-                }
                 expired.push(chat_id.clone());
                 continue;
             }
@@ -361,13 +363,6 @@ impl SessionsState {
 
     pub(crate) async fn occupied(&self, chat_id: &str) -> bool {
         self.inner.lock().await.rows.contains_key(chat_id)
-    }
-
-    pub(crate) async fn is_current_native(&self, chat_id: &str, session_id: &str, kind: &str, pid: u32) -> bool {
-        self.inner.lock().await.rows.get(chat_id).is_some_and(|row| {
-            row.session_id == session_id && row.agent_type.as_deref() == Some(kind) && row.pid == Some(pid)
-                && self.policy.is_online(row.last_seen, self.now())
-        })
     }
 
     pub(crate) async fn current(&self, chat_id: &str) -> Option<SessionView> {
@@ -411,11 +406,11 @@ impl SessionsState {
         Ok(AgentAuth { chat_id: row.chat_id.clone(), stamp: row.stamp })
     }
 
-    pub(crate) async fn recheck(&self, auth: &AgentAuth) -> Result<(), SessionEventError> {
+    pub(crate) async fn recheck(&self, chat_id: &str, stamp: AgentStamp) -> Result<(), SessionEventError> {
         let inner = self.inner.lock().await;
         let now = self.now();
-        let row = inner.rows.get(&auth.chat_id)
-            .filter(|row| row.stamp == auth.stamp && !self.policy.is_expired(row.last_seen, now))
+        let row = inner.rows.get(chat_id)
+            .filter(|row| row.stamp == stamp && !self.policy.is_expired(row.last_seen, now))
             .ok_or(SessionEventError::InvalidCredentials)?;
         if !self.policy.is_online(row.last_seen, now) { return Err(SessionEventError::Offline); }
         Ok(())

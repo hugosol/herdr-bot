@@ -185,7 +185,7 @@ impl AppState {
         let auth = self.agent.as_ref().filter(|auth| auth.chat_id == chat_id)
             .ok_or(sessions::SessionEventError::InvalidCredentials)?;
         let membership = self.chief.membership.lock().await;
-        self.sessions.recheck(auth).await?;
+        self.sessions.recheck(chat_id, auth.stamp).await?;
         Ok(membership)
     }
 

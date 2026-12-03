@@ -6,7 +6,11 @@ use super::{extractors::system::{LocalSessionSource, SessionEventBody}, response
 use crate::{AppState, sessions::{self, SessionView, observation::{Observation, ObservationEvent}}, shutdown::ShutdownView};
 
 pub(crate) async fn post_session_event(State(state): State<AppState>, _: LocalSessionSource, headers: HeaderMap, SessionEventBody(event): SessionEventBody) -> Response {
-    match sessions::accept_event(&state, event, super::extractors::system::credentials(&headers)).await {
+    let credentials = match super::extractors::system::credentials(&headers) {
+        Ok(credentials) => credentials,
+        Err(error) => return HttpError(error).into_response(),
+    };
+    match sessions::accept_event(&state, event, credentials).await {
         Ok(accepted) => ([(axum::http::header::CACHE_CONTROL, "no-store")], Json(accepted)).into_response(),
         Err(error) => HttpError(error).into_response(),
     }

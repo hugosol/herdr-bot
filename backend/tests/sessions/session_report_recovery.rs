@@ -622,7 +622,7 @@ async fn unregister_removes_immediately_online_and_while_retained() {
 
 /// 使用同一原生会话重新手动接入不会恢复旧 Chat 的监听资格。
 #[tokio::test]
-async fn reconnecting_the_same_native_session_does_not_restore_old_monitoring() {
+async fn session_identity_fork_groups_reconnecting_the_same_native_session_does_not_restore_old_monitoring() {
     let server = ReportServer::start().await;
     let first = server.register("sess-mon").await;
     assert_accepted(&server.state(&first, "working").await);
@@ -644,7 +644,7 @@ async fn reconnecting_the_same_native_session_does_not_restore_old_monitoring() 
     assert_eq!(server.double.calls(), 0);
 
     let second = server.register("sess-mon").await;
-    assert_ne!(first.chat_id, second.chat_id);
+    assert_eq!(first.chat_id, second.chat_id);
     assert!(first.token != second.token, "manual reconnect must issue a new token");
     let rebuilt = server.read_sessions().await;
     assert_eq!(rebuilt.len(), 1, "register 重建登记：{rebuilt:?}");
@@ -663,9 +663,9 @@ async fn reconnecting_the_same_native_session_does_not_restore_old_monitoring() 
     assert_eq!(server.double.calls(), 0);
 }
 
-/// 保留期内用原 token 恢复；清除后拒绝旧凭据，下一次手动接入签发独立 Chat 和 token。
+/// 保留期内用原 token 恢复；清除后拒绝旧凭据，下一次接入复用分组并签发新 token。
 #[tokio::test]
-async fn the_extension_event_shape_refreshes_rejects_and_reregisters() {
+async fn session_identity_fork_groups_extension_events_refresh_reject_and_readmit() {
     let server = ReportServer::start().await;
 
     let first = server.register("ext-1").await;
@@ -694,7 +694,7 @@ async fn the_extension_event_shape_refreshes_rejects_and_reregisters() {
     );
 
     let second = server.register("ext-1").await;
-    assert_ne!(first.chat_id, second.chat_id);
+    assert_eq!(first.chat_id, second.chat_id);
     assert!(first.token != second.token, "manual reconnect must issue a new token");
     let reregistered = server.read_sessions().await;
     assert_eq!(reregistered.len(), 1);

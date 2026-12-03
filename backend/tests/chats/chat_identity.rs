@@ -287,6 +287,95 @@ async fn session_identity_fork_groups_keeps_each_forks_native_and_launch_facts()
     assert!(!bytes.contains(&manual.token));
 }
 
+// S1 / P17: concurrent registrations and a later duplicate all target the same
+// identity. A loser must not overwrite the winning registration's native facts.
+#[tokio::test]
+async fn session_identity_fork_groups_duplicate_registration_cannot_overwrite_the_winner() {
+    let root = TempDir::new("duplicate admission");
+    let herdr = HerdrFixture::new("duplicate admission");
+    let mut config = config_with(&herdr, &root);
+    config.sessions.history_file = root.path().join("history.json");
+    let server = TestServer::start(&config).await;
+    let addr = server.addr();
+    let request = |name: &str| json!({"kind":"register","sessionId":"same-native","data":{
+        "agentType":"pi","cwd":root.path(),"sessionName":name,
+        "forkSources":[{"kind":"root","sessionId":"same-native"}]
+    }}).to_string();
+    let first = request("first contender");
+    let second = request("second contender");
+    let (first, second) = tokio::join!(
+        post_json_over_tcp(addr, "/api/sessions/events", &first),
+        post_json_over_tcp(addr, "/api/sessions/events", &second),
+    );
+    let (accepted, rejected, expected_name) = if first.status == 200 {
+        (first, second, "first contender")
+    } else {
+        (second, first, "second contender")
+    };
+    assert_eq!(accepted.status, 200, "{}", accepted.body);
+    assert_eq!(rejected.status, 409, "{}", rejected.body);
+    let winner = common::ChatCredentials::from_registration(&accepted);
+    let duplicate = post_json_over_tcp(addr, "/api/sessions/events", &request("late duplicate")).await;
+    assert_eq!(duplicate.status, 409, "{}", duplicate.body);
+    assert_eq!(winner.event(addr, "heartbeat", None).await.status, 200);
+    let response = get_over_tcp(addr, "/api/chats/history").await;
+    let history: Value = serde_json::from_str(&response.body).unwrap();
+    assert_eq!(history["total"], 1);
+    assert_eq!(history["sessions"][0]["chatId"], winner.chat_id);
+    let records = history["sessions"][0]["records"].as_array().unwrap();
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0]["sessionName"], expected_name);
+}
+
+// S1 / P18: two unrecorded siblings race with the same confirmed root.
+// A loser may have history, but must not get another Chat or later get queued.
+#[tokio::test]
+async fn session_identity_fork_groups_only_one_sibling_can_admit_to_the_group() {
+    let root = TempDir::new("sibling admission");
+    let herdr = HerdrFixture::new("sibling admission");
+    let mut config = config_with(&herdr, &root);
+    config.sessions.history_file = root.path().join("history.json");
+    let server = TestServer::start(&config).await;
+    let addr = server.addr();
+    let root_chat = common::ChatCredentials::register(addr, "seed", json!({
+        "agentType":"pi","cwd":root.path()
+    })).await;
+    assert_eq!(root_chat.event(addr, "unregister", None).await.status, 200);
+    let request = |id: &str| json!({"kind":"register","sessionId":id,"data":{
+        "agentType":"pi","cwd":root.path(),
+        "forkSources":[{"kind":"fork","sessionId":id,"parentSessionId":"seed"}]
+    }}).to_string();
+    let left_request = request("fork-left");
+    let right_request = request("fork-right");
+    let (left, right) = tokio::join!(
+        post_json_over_tcp(addr, "/api/sessions/events", &left_request),
+        post_json_over_tcp(addr, "/api/sessions/events", &right_request),
+    );
+    let (accepted, rejected, loser, winning_id) = if left.status == 200 {
+        (left, right, right_request, "fork-left")
+    } else {
+        (right, left, left_request, "fork-right")
+    };
+    let winner = common::ChatCredentials::from_registration(&accepted);
+    assert_eq!(winner.chat_id, root_chat.chat_id);
+    assert_eq!(rejected.status, 409, "{}", rejected.body);
+    assert_eq!(serde_json::from_str::<Value>(&rejected.body).unwrap()["code"], "chat-occupied");
+    let mut stream = common::sse::SseConnection::open(addr, "/api/sessions/events", &[]).await;
+    let snapshot = stream.next_event("snapshot").await.json();
+    assert_eq!(snapshot["sessions"].as_array().unwrap().len(), 1);
+    assert_eq!(snapshot["sessions"][0]["sessionId"], winning_id);
+    assert_eq!(winner.event(addr, "unregister", None).await.status, 200);
+    assert_eq!(stream.next_event("remove").await.json()["chatId"], winner.chat_id);
+    let mut fresh_stream = common::sse::SseConnection::open(addr, "/api/sessions/events", &[]).await;
+    assert_eq!(fresh_stream.next_event("snapshot").await.json()["sessions"], json!([]));
+    let accepted = post_json_over_tcp(addr, "/api/sessions/events", &loser).await;
+    assert_eq!(common::ChatCredentials::from_registration(&accepted).chat_id, root_chat.chat_id);
+    let history = get_over_tcp(addr, "/api/chats/history").await;
+    let history: Value = serde_json::from_str(&history.body).unwrap();
+    assert_eq!(history["total"], 1);
+    assert_eq!(history["sessions"][0]["records"].as_array().unwrap().len(), 3);
+}
+
 fn control_calls(herdr: &HerdrFixture) -> Vec<Value> {
     // Zone history observes native identity without controlling the Chat.
     herdr.calls().into_iter().filter(|call| call["kind"] != "agent_get").collect()

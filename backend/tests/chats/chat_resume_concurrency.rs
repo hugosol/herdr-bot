@@ -133,10 +133,58 @@ async fn other_chats_and_separate_instances_are_not_blocked_by_an_active_resume(
     assert_eq!(independent_host.tabs().len(), 1);
 }
 
+// A Resume may start the selected session without having acquired admission.
+// The first qualified registration wins even while Resume is still in flight.
+#[tokio::test]
+async fn session_identity_fork_groups_pending_resume_cannot_preempt_an_admitted_session() {
+    let root = TempDir::new("Resume registration race");
+    let herdr = HerdrFixture::new("Resume registration race");
+    let config = setup(&root, &herdr);
+    herdr.set_behavior(json!({
+        "manual_launch_events":true,
+        "native_session":{"source":"herdr:pi","agent":"pi","kind":"id","value":"native-shared"},
+        "native_cwd":root.path()
+    }));
+    let server = start(&config, &herdr).await;
+    let addr = server.addr();
+    let recovering = tokio::spawn(resume(addr, "chat-one", "native-shared"));
+    wait_call(&herdr, "agent_start", 1).await;
+    assert!(common::wait_until(Duration::from_secs(3), || !common::read_json_lines(&herdr.path().join("started.jsonl")).is_empty()).await);
+    let cwd = root.path().to_str().unwrap();
+    let id = "native-shared";
+    let evidence = common::report_launch(&server, &herdr, "pi", cwd, id, None, "launch_identity").await;
+    assert_eq!(evidence.status, 200, "{}", evidence.body);
+    let winner = common::ChatCredentials::register(addr, id, json!({"cwd":cwd,"agentType":"pi","sessionName":"winning manual admission"})).await;
+    assert_eq!(winner.chat_id, "chat-one");
+    let launches = common::read_json_lines(&herdr.path().join("tab-launches.jsonl"));
+    let launch = &launches[0];
+    let command = json!({"kind":"register","sessionId":id,"data":{
+        "cwd":cwd,"agentType":"pi","pid":43127,"sessionName":"recovery contender",
+        "launch":{"launchId":launch["launch"],"targetId":launch["target"]}
+    }}).to_string();
+    let rejected = post_json_over_tcp(addr, "/api/sessions/events", &command).await;
+    assert_eq!(rejected.status, 409, "{}", rejected.body);
+    assert_eq!(serde_json::from_str::<Value>(&rejected.body).unwrap()["code"], "chat-occupied");
+    let ended = common::report_launch(&server, &herdr, "pi", cwd, id, None, "launch_ended").await;
+    assert_eq!(ended.status, 200, "{}", ended.body);
+    let result = tokio::time::timeout(Duration::from_secs(3), recovering).await.unwrap().unwrap();
+    let result: Value = serde_json::from_str(&result.body).unwrap();
+    assert_eq!(result["outcome"], "failed");
+    assert_eq!(result["stage"], "confirm");
+    let rejected_resume = resume(addr, "chat-one", "native-branch").await;
+    assert_eq!(serde_json::from_str::<Value>(&rejected_resume.body).unwrap()["code"], "chat-occupied");
+    assert_eq!(winner.event(addr, "heartbeat", None).await.status, 200);
+    let mut observer = common::sse::SseConnection::open(addr, "/api/sessions/events", &[]).await;
+    let sessions = observer.next_event("snapshot").await.json();
+    assert_eq!(sessions["sessions"].as_array().unwrap().len(), 1);
+    assert_eq!(sessions["sessions"][0]["sessionName"], "winning manual admission");
+    assert_eq!(herdr.tabs().len(), 1, "losing requests must not spawn another terminal");
+}
+
 // The same Chat stays busy on a different record and through the pending
 // connection. After admission the registration itself blocks further Resume.
 #[tokio::test]
-async fn duplicate_requests_during_tab_start_and_admission_are_rejected_not_queued() {
+async fn session_identity_fork_groups_duplicate_requests_during_tab_start_and_admission_are_rejected_not_queued() {
     let root = TempDir::new("Resume concurrency");
     let herdr = HerdrFixture::new("resume-concurrency");
     let config = setup(&root, &herdr);

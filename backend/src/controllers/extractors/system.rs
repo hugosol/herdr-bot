@@ -50,12 +50,20 @@ impl<S: Send + Sync> FromRequestParts<S> for LocalSessionSource {
     }
 }
 
-pub(crate) fn credentials(headers: &HeaderMap) -> Option<sessions::Credentials<'_>> {
-    let id = headers.get("x-herdr-chat-id")?.to_str().ok()?;
-    let token = headers.get(AUTHORIZATION)?.to_str().ok()?.strip_prefix("Bearer ")?;
-    if id.is_empty() || token.is_empty() || headers.get_all("x-herdr-chat-id").iter().nth(1).is_some()
-        || headers.get_all(AUTHORIZATION).iter().nth(1).is_some() { return None; }
-    Some(sessions::Credentials { chat_id: id, token })
+pub(crate) fn credentials(headers: &HeaderMap) -> Result<Option<sessions::Credentials<'_>>, sessions::SessionEventError> {
+    let mut ids = headers.get_all("x-herdr-chat-id").iter();
+    let mut tokens = headers.get_all(AUTHORIZATION).iter();
+    let (id, token) = (ids.next(), tokens.next());
+    if id.is_none() && token.is_none() { return Ok(None); }
+    let chat_id = id.and_then(|value| value.to_str().ok()).filter(|id| !id.is_empty());
+    let token = token.and_then(|value| value.to_str().ok()).and_then(|value| value.strip_prefix("Bearer "))
+        .filter(|token| !token.is_empty());
+    match (chat_id, token) {
+        (Some(chat_id), Some(token)) if ids.next().is_none() && tokens.next().is_none() => {
+            Ok(Some(sessions::Credentials { chat_id, token }))
+        }
+        _ => Err(sessions::SessionEventError::InvalidCredentials),
+    }
 }
 
 impl FromRequestParts<crate::AppState> for sessions::AgentAuth {
@@ -63,11 +71,9 @@ impl FromRequestParts<crate::AppState> for sessions::AgentAuth {
 
     async fn from_request_parts(parts: &mut Parts, state: &crate::AppState) -> Result<Self, Self::Rejection> {
         LocalSessionSource::from_request_parts(parts, state).await?;
-        let auth = credentials(&parts.headers).ok_or(sessions::SessionEventError::InvalidCredentials);
-        match auth {
-            Ok(credentials) => state.sessions.authenticate(credentials).await,
-            Err(error) => Err(error),
-        }.map_err(|error| HttpError(error).into_response())
+        let credentials = credentials(&parts.headers).and_then(|auth| auth.ok_or(sessions::SessionEventError::InvalidCredentials))
+            .map_err(|error| HttpError(error).into_response())?;
+        state.sessions.authenticate(credentials).await.map_err(|error| HttpError(error).into_response())
     }
 }
 

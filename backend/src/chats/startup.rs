@@ -119,6 +119,10 @@ pub(crate) async fn start_task<'a, F: Future<Output = ()> + Send>(
 impl StartedTask<'_> {
     pub(crate) fn chat_id(&self) -> &str { &self.chat_id }
 
+    pub(crate) async fn require_admission(&self) -> Result<(), HerdrError> {
+        self.launch.require_admission(&self.chat_id).await
+    }
+
     pub(crate) fn initial_input(&self) -> &str { self.launch.initial_input().unwrap_or_default() }
 
     pub(crate) async fn submit_retrying<F: Future<Output = ()> + Send>(
