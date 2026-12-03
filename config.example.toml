@@ -31,6 +31,13 @@ toolkit = 'E:/projects/pi-pidgin'
 omp = 'C:/Users/your-user/.omp/agent'
 pi = 'C:/Users/your-user/.pi/agent'
 
+# Windows 裸连 Chat（可选）。node 可使用 PATH 上的程序名；普通相对路径
+# 以声明该键的 TOML 文件为基准，也可引用已配置的路径根。
+# [core.chat.pi-durable]
+# node = 'C:/Program Files/nodejs/node.exe' # Node.js 24.18.0
+# auth_file = '${core.chat.agents.pi}/auth.json'
+# data_directory = '${core.roots.data}/pi-durable'
+
 [core.operations]
 streaming = 'E:/projects/my-streaming'
 

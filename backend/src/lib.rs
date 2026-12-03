@@ -63,6 +63,8 @@ pub mod trigger;
 pub mod suites;
 #[cfg(windows)]
 pub mod windows_owned_runtime;
+#[cfg(windows)]
+mod pi_durable;
 pub mod zones;
 
 use std::io;
@@ -147,6 +149,8 @@ pub struct AppState {
     pub herdr: Arc<herdr::HerdrClient>,
     /// 已接受创建的进程内生命周期；只供提交创建的页面轮询同一次创建，不是 Chat 列表。
     pub chat_creations: Arc<chats::ChatCreations>,
+    #[cfg(windows)]
+    pi_durable: Arc<pi_durable::Runtime>,
     pub(crate) launches: Arc<herdr::launch::Launches>,
     /// 同一历史 Chat 的实例内 Resume 资格；立即拒绝重复请求，不排队，与会话登记独立。
     pub(crate) resume_executions: Arc<resume::ResumeExecutions>,
@@ -328,6 +332,8 @@ pub fn app_with_state(
         runs: Arc::new(runs::Runs::default()),
         herdr: Arc::new(herdr::HerdrClient::new(&config.herdr)),
         chat_creations: Arc::new(chats::ChatCreations::new()),
+        #[cfg(windows)]
+        pi_durable: Arc::new(pi_durable::Runtime::new(config)),
         resume_executions: Arc::new(resume::ResumeExecutions::default()),
         create_parent_directory: config.zones.create_parent_directory.clone(),
         preview_limit_bytes: config.zones.preview_limit_bytes.get(),
@@ -344,7 +350,10 @@ pub fn app_with_state(
     // "/" 由目录索引提供 index.html；页面没有前端路由，未知路径即 404。
     let page = ServeDir::new(&config.static_directory);
 
-    let router = Router::new()
+    let router = Router::new();
+    #[cfg(windows)]
+    let router = router.merge(pi_durable::routes());
+    let router = router
         // 只有这两个操作名可用；执行目标与工作目录只来自服务端配置。
         .route("/api/operations/start", post(controllers::server_controller::start_operation))
         .route("/api/operations/stop", post(controllers::server_controller::stop_operation))

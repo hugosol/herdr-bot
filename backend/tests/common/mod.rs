@@ -438,6 +438,7 @@ pub fn config_with_countdown(
         },
         // 目标 Herdr Workspace 必须显式；不需要创建 Chat 的用例取一个固定的合法名称。
         herdr: herdr_bot::HerdrConfig::new("bot-playground"),
+        pi_durable: None,
         // Git 命令时限在这些用例里取缺省 300 秒；需要更短时限的用例自己改写。
         git: herdr_bot::GitConfig::default(),
         scheduler: herdr_bot::SchedulerConfig::default(),

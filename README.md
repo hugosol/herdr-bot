@@ -13,7 +13,7 @@ Windows 上的 agent 对话主界面，本机浏览器与局域网设备访问�
 
 ## 构建与运行
 
-构建需要支持 Rust 2024 edition 的工具链、Node.js（含 npm）及 [前端 `packageManager` 指定的 Bun 1.4.4](frontend/package.json)。项目没有声明经验证的最低 Rust 或 Node.js 版本。发起 Chat 另需已运行的 Herdr 和已安装的目标 agent。运行[动态 TypeScript 脚本](meta-data/docs/usage.md#动态-typescript-脚本)要求后端的 `PATH` 中有 Bun，服务不会打包或安装它。
+构建需要支持 Rust 2024 edition 的工具链、Node.js（含 npm）及 [前端 `packageManager` 指定的 Bun 1.4.4](frontend/package.json)。项目没有声明经验证的最低 Rust 或 Node.js 版本。Herdr 托管 Chat 另需已运行的 Herdr 和已安装的目标 agent。运行[动态 TypeScript 脚本](meta-data/docs/usage.md#动态-typescript-脚本)要求后端的 `PATH` 中有 Bun，服务不会打包或安装它。
 
 在仓库根构建：
 
@@ -22,6 +22,10 @@ bun install --cwd=frontend --frozen-lockfile
 npm --prefix frontend run build
 cargo build --release --manifest-path backend\Cargo.toml
 ```
+
+运行 Windows 上的 pi-durable 裸连 Chat 前，另用 Node.js **24.18.0** 执行 `npm --prefix pi-durable ci --engine-strict`。部署时保留项目根下的 `pi-durable/` 及其锁定依赖；配置 `[core.chat.pi-durable]` 的 `node`、`auth_file`、`data_directory`，见 [配置样例](config.example.toml)。模型使用 `provider/model`；自定义 provider 沿用 Pi，在所选认证文件同目录的 `models.json` 配置。裸连运行不需要 herdr-app 或 connect-bot，不适用于 chief 或 workflow。此运行路径仅支持 Windows，不表示已交付 tabs 或 Resume。
+
+裸连的最小交互使用 `POST /api/chats/pi-durable`（`zoneId`、`name`、`model`，可选 `thinking`）；只有原生对话与元数据均就绪才返回 `201`。`GET /api/chats/pi-durable/{chatId}` 和同一路径下的 `/events` 读取当前运行及近期正文。`POST /api/chats/pi-durable/{chatId}/input` 携带 `runId`、`requestId`、`text`；`202` 只表示 SQLite 已接纳输入，模型是否回答以观察结果为准。未确认回执不会自动重发。
 
 每个 worktree 单独执行冻结安装。Bun 共享依赖缓存，不共享构建产物；如设置 `BUN_INSTALL_CACHE_DIR`，各 worktree 使用同一目录。清空共享缓存会使引用它的安装失效。更新依赖用 Bun，并提交 `frontend/package.json` 与 `frontend/bun.lock`；测试用 npm 脚本，保留网络护栏。
 
