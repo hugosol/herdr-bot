@@ -169,6 +169,8 @@ for (const host of hosts) {
     await expect.poll(async () => (await request('/api/chats/' + priorStart.id)).stage, { timeout: 20000 }).toBe('succeeded')
     const priorConnection = fixtureChatConnection(server!, { sessionId: prior })
     await retireChat(server!, priorConnection)
+    const priorClaim = (await request('/api/chief')).current
+    await request('/api/chief/release', { claimId: priorClaim.claimId })
     const baselineStarts = server!.herdrCalls().filter(call => call.kind === 'agent_start').length
     const context = await browser.newContext()
     const gate = path.join(server!.cwd, 'release-chief-start')
@@ -208,7 +210,7 @@ for (const host of hosts) {
       await expect.poll(async () => (await request('/api/chats/' + accepted.id)).stage, { timeout: 20000 }).toBe('succeeded')
       const cwd = path.join(server!.cwd, winnerBody.zone.endsWith('alpha') ? 'alpha' : 'beta')
       const connection = fixtureChatConnection(server!, { sessionId: id })
-      const independent = await registerChat(server!, id, { agentType: host, cwd, sessionFile: native, sessionName: id })
+      const independent = await registerChat(server!, `${id}-independent`, { agentType: host, cwd })
       expect(independent.chatId).not.toBe(connection.chatId)
       expect((await agent(connection, '/api/chief/qualify', {})).current.chatId).toBe(connection.chatId)
       await agent(independent, '/api/chief/qualify', {}, 409)
