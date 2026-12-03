@@ -47,7 +47,7 @@ pub struct Config {
     pub data_directory: PathBuf,
     /// Axum 监听地址，例如 `0.0.0.0:8787`（非回环，局域网可达）。
     pub listen_addr: String,
-    /// Optional proxy URL supplied to trusted TypeScript scripts.
+    /// Optional proxy URL supplied to trusted TypeScript scripts and pi-durable hosts.
     #[serde(default, deserialize_with = "deserialize_proxy")]
     pub proxy: Option<String>,
     /// 固定脚本操作绑定。

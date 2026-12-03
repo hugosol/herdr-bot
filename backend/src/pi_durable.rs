@@ -43,6 +43,7 @@ type PendingInputs = Mutex<HashMap<u64, oneshot::Sender<Option<u64>>>>;
 pub(crate) struct Runtime {
     config: Option<PiDurableConfig>,
     cli: PathBuf,
+    proxy: Option<String>,
     chats: Mutex<HashMap<String, Arc<Chat>>>,
 }
 
@@ -50,7 +51,7 @@ impl Runtime {
     pub(crate) fn new(config: &Config) -> Self {
         let cli = config.roots.resolve(Path::new("${core.roots.project}/pi-durable/cli.mjs"), &config.base_directory)
             .unwrap_or_else(|_| config.base_directory.join("pi-durable/cli.mjs"));
-        Self { config: config.pi_durable.clone(), cli, chats: Mutex::default() }
+        Self { config: config.pi_durable.clone(), cli, proxy: config.proxy.clone(), chats: Mutex::default() }
     }
 
     fn get(&self, id: &str) -> Option<Arc<Chat>> {
@@ -316,7 +317,7 @@ enum FailureCode {
     NodeNotFound, NodeStartFailed, CliNotFound, RuntimeVersion, RuntimeDependency,
     AuthFile, AuthMissing, AuthInvalid, ModelConfiguration, StorageInitialization, InitializationTimeout,
     ProcessExited, InvalidProtocol, ObservationFailed, StorageMissing, StorageCorrupt, StorageIncomplete,
-    StorageOccupied, CwdUnavailable,
+    StorageOccupied, CwdUnavailable, ProxyConfiguration,
 }
 
 #[derive(Serialize)]
@@ -340,6 +341,7 @@ impl FailureCode {
             Self::CliNotFound => "找不到 pi-durable 命令行宿主。",
             Self::RuntimeVersion => "配置的 Node 版本与 pi-durable 宿主要求不符。",
             Self::RuntimeDependency => "无法加载 pi-durable 宿主的固定版本依赖。",
+            Self::ProxyConfiguration => "无法配置 pi-durable 代理；features.server.proxy 必须使用 HTTP 代理。",
             Self::AuthFile => "找不到或无法读取配置的 Pi 认证文件。",
             Self::AuthMissing => "指定的 Pi 认证文件没有所选 provider 的凭据。",
             Self::AuthInvalid => "无法使用指定文件中所选 provider 的 Pi 凭据。",
@@ -367,6 +369,7 @@ struct Init<'a> {
     run_id: &'a str,
     cwd: &'a str,
     auth_file: &'a Path,
+    proxy: Option<&'a str>,
     database: &'a Path,
     #[serde(skip_serializing_if = "Option::is_none")]
     conversation_id: Option<u64>,
@@ -491,11 +494,12 @@ fn identity_failed() -> Response {
 async fn startup(runtime: Arc<Runtime>, chat: Arc<Chat>, config: PiDurableConfig, initial_input: String) -> Response {
     let mut observer = chat.status.subscribe();
     let cli = runtime.cli.clone();
+    let proxy = runtime.proxy.clone();
     // Once accepted, startup owns its deadline even if the HTTP caller disconnects.
     let startup = tokio::spawn(async move {
         let mut ready = chat.status.subscribe();
         let job = Arc::clone(&chat);
-        if tokio::task::spawn_blocking(move || job.start(config, &cli)).await.is_err() {
+        if tokio::task::spawn_blocking(move || job.start(config, &cli, proxy.as_deref())).await.is_err() {
             chat.fail(FailureCode::ProcessExited.failure());
         }
         if tokio::time::timeout(READY_TIMEOUT, ready.wait_for(|view| view.status != Status::Starting)).await.is_err() {
@@ -829,11 +833,11 @@ impl Chat {
         }))
     }
 
-    fn start(self: Arc<Self>, config: PiDurableConfig, cli: &Path) {
-        if let Err(failure) = self.start_process(config, cli) { self.fail(failure); }
+    fn start(self: Arc<Self>, config: PiDurableConfig, cli: &Path, proxy: Option<&str>) {
+        if let Err(failure) = self.start_process(config, cli, proxy) { self.fail(failure); }
     }
 
-    fn start_process(self: &Arc<Self>, config: PiDurableConfig, cli: &Path) -> Result<(), Failure> {
+    fn start_process(self: &Arc<Self>, config: PiDurableConfig, cli: &Path, proxy: Option<&str>) -> Result<(), Failure> {
         let Some(executable) = resolve_node(&config.node) else { return Err(FailureCode::NodeNotFound.failure()); };
         if !cli.is_file() { return Err(FailureCode::CliNotFound.failure()); }
         let storage = config.data_directory.join(&self.id);
@@ -864,7 +868,7 @@ impl Chat {
         tokio::task::spawn_blocking(move || io::copy(&mut stderr, &mut io::sink()));
         let init = Init {
             chat_id: &self.id, run_id: &self.run_id, cwd: &self.cwd, auth_file: &config.auth_file,
-            database: &storage.join(DATABASE), conversation_id: self.resume_conversation,
+            proxy, database: &storage.join(DATABASE), conversation_id: self.resume_conversation,
             model: &self.launch.model, thinking: self.launch.thinking,
         };
         let bytes = encode_command(&init).expect("serializable Chat initialization");

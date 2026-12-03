@@ -42,6 +42,8 @@ pi = 'C:/Users/your-user/.pi/agent'
 streaming = 'E:/projects/my-streaming'
 
 [features.server]
+# 同时供动态脚本和 pi-durable 使用。启用 pi-durable 时使用 HTTP 代理，不能用 SOCKS。
+# pi-durable 的模型 HTTP(S)、WebSocket 和 OAuth 刷新统一走代理，不按 NO_PROXY 绕过。
 # proxy = 'http://127.0.0.1:10808'
 
 # 各依赖可位于不同磁盘。以下示例不表示已经安装。

@@ -2,6 +2,7 @@ import { stat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import packageManifest from './package.json' with { type: 'json' };
+import { configureProxy } from './proxy.mjs';
 
 // Stdout is a UTF-8 JSON-lines protocol, not an agent terminal. Errors are
 // deliberately categorized here; exceptions can contain provider credentials.
@@ -229,6 +230,9 @@ try {
 }
 
 async function run() {
+  failure = 'proxy-configuration';
+  configureProxy(init.proxy);
+  failure = 'runtime-dependency';
   const [
     { BACKGROUND_CONTEXT: context }, { createRegistry, Harness, LiveDoc }, { NodeSqliteDatabase, openNodeSqliteStorage },
     { ModelRuntime }, { lazyStream }, { NodeExecutionEnv }, { CodingTools },

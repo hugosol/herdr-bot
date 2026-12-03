@@ -25,6 +25,8 @@ cargo build --release --manifest-path backend\Cargo.toml
 
 运行 Windows 上的 pi-durable 裸连 Chat 前，另用 Node.js **24.18.0** 执行 `npm --prefix pi-durable ci --engine-strict`。部署时保留项目根下的 `pi-durable/` 及其锁定依赖；配置 `[core.chat.pi-durable]` 的 `node`、`auth_file`、`data_directory`，见 [配置样例](config.example.toml)。模型使用 `provider/model`；自定义 provider 沿用 Pi，在所选认证文件同目录的 `models.json` 配置。裸连运行不需要 herdr-app 或 connect-bot，不适用于 chief 或 workflow。此运行路径仅支持 Windows；Linux 尚未适配或验收。见 [平台支持与工具权限](docs/usage.md#pi-durable-平台支持与工具权限)。
 
+pi-durable 复用 `[features.server].proxy`（例如 `http://127.0.0.1:10808`）。配置后，所有 provider 的模型 HTTP(S)、WebSocket 和 OAuth 刷新请求统一经由该代理；不沿用 `NO_PROXY` 绕过项，代理失败不会回退直连。此宿主不支持 SOCKS 代理，配置不兼容会明确拒绝启动。未配置时不启用这项统一代理策略。代理只在 pi-durable 子进程内设置；`bash` 启动的程序继承代理环境变量，但是否遵守由程序决定，不构成网络隔离。修改代理后需重启后端，并重新发起或 Resume Chat；不会自动重发失败输入。
+
 ### pi-durable 版本基线与升级
 
 当前集成基线：**Node.js 24.18.0、pi-durable 1.7.0**。配套的 `@earendil-works/pi-ai`、`@earendil-works/pi-coding-agent` 和 `@earendil-works/chord` 均固定为 **1.7.0**。这些是本项目的依赖基线，不表示上游 API 已稳定，也不替代真实模型的人工兼容性验收。

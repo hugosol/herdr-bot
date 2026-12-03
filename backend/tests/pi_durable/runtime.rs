@@ -1,6 +1,8 @@
 //! Approved seams: S1 public Chat HTTP/SSE, S2 real Node/SQLite, S3 loopback provider.
 #[path = "auth_errors.rs"]
 mod auth_errors;
+#[path = "proxy.rs"]
+mod proxy;
 #[path = "interaction.rs"]
 mod interaction;
 #[path = "history_resume.rs"]
