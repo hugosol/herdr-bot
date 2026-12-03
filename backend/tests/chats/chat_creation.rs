@@ -1253,7 +1253,7 @@ async fn initial_input_requires_the_current_launch_ready_and_is_sent_once() {
     assert_eq!(remote_response.status(), 403);
 
     let address = server.addr();
-    let unrelated = ChatCredentials::register(address, session, json!({"cwd":cwd,"agentType":"omp"})).await;
+    let unrelated = ChatCredentials::register(address, "unrelated-local-session", json!({"cwd":cwd,"agentType":"omp"})).await;
     let other = ChatCredentials::register(address, "independent-local-session", json!({"cwd":cwd,"agentType":"omp"})).await;
     assert_eq!(unrelated.event(address, "state", Some(json!({"value":"working"}))).await.status, 200);
     let monitor = json!({"chatId":unrelated.chat_id,"selected":true});
@@ -1270,7 +1270,7 @@ async fn initial_input_requires_the_current_launch_ready_and_is_sent_once() {
     };
     let before = snapshot().await;
     let idle = before["sessions"].as_array().unwrap().iter().find(|row| row["chatId"] == unrelated.chat_id).unwrap();
-    assert_eq!(idle["sessionId"], session);
+    assert_eq!(idle["sessionId"], "unrelated-local-session");
     assert_eq!(idle["state"], "idle");
     assert_eq!(idle["online"], false);
     assert_eq!(before["shutdown"]["phase"], "none");

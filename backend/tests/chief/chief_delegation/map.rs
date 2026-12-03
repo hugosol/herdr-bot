@@ -34,7 +34,7 @@ async fn map_sender_is_saved_before_input_and_internal_node_keeps_workflow_gates
     let history = body(get_over_tcp(addr, "/api/chats/history").await, 200);
     let manager_history = history["sessions"].as_array().unwrap().iter().find(|row| row["chatId"] == manager_chat.chat_id).unwrap();
     assert!(manager_history["records"].as_array().unwrap().iter().any(|record| record["sessionId"] == "flow-manager" && record["agentType"] == "pi"));
-    assert_eq!(manager_history["sessionName"], "[M]Review flow");
+    assert_eq!(manager_history["records"][0]["launchTitle"], "[M]Review flow");
     let observed = body(observed.expect("Map prompt gate must be reached"), 200);
     assert_eq!(observed["delegations"][0]["runId"], started["id"]);
     assert_eq!(observed["delegations"][0]["chatId"], manager_chat.chat_id);

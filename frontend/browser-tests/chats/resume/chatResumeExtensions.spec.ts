@@ -64,7 +64,7 @@ for (const agent of ['pi', 'omp']) {
 
     await retireChat(server, fixtureChatConnection(server, { sessionId: id }))
     fs.unlinkSync(fixed)
-    server.setHerdrBehavior({ native_session: null })
+    server.setHerdrBehavior({ ...identity, manual_launch_events: true })
     const emptyBefore = server.herdrCalls().length
     const emptyResponse = page.waitForResponse(r => r.url().endsWith('/api/chats/resume') && r.request().method() === 'POST')
     await row.getByRole('button', { name: 'Resume', exact: true }).click()

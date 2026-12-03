@@ -66,14 +66,13 @@ async fn cutover_rebuilds_current_chief_without_old_report_or_run_authority() {
     assert_eq!(f.herdr.calls().iter().filter(|call| call["kind"] == "agent_prompt").count(), prompt_count, "historical recovery does not replay input");
     let tasks = body(get_over_tcp(addr, "/api/tasks").await, 200);
     let task = tasks["tasks"].as_array().unwrap().iter().find(|task| task["taskType"] == "chief").unwrap();
-    // Reuse the same native session evidence on the controlled host. A fresh
-    // explicit Chief launch must acquire a distinct durable Chat and claim.
-    f.herdr.set_behavior(json!({"agents":[], "native_session":{"source":"herdr:pi","agent":"pi","kind":"path","value":root.join("chief-a.jsonl")}}));
+    // A new native root is distinct from the previously recovered Chief session.
+    f.herdr.set_behavior(json!({"agents":[], "native_session":{"source":"herdr:pi","agent":"pi","kind":"id","value":"fresh-chief"}}));
     let fresh = post(&server, "/api/chats/preview", json!({"zone":"work-zone","taskId":task["id"]})).await;
     let started = body(post_json_over_tcp(addr, "/api/chats", &json!({"zone":"work-zone","taskId":task["id"],"chatNo":fresh["chatNo"]}).to_string()).await, 202);
     let finished = terminal(&server, started["id"].as_str().unwrap()).await;
     assert_eq!(finished["stage"], "succeeded", "{finished}");
-    let chief = f.herdr.chat_registration("chief-a");
+    let chief = f.herdr.chat_registration("fresh-chief");
     assert_ne!(chief.chat_id, old_chief.chat_id);
     let qualified = body(agent_post(addr, &chief, "/api/chief/qualify", json!({})).await, 200);
     assert_eq!(qualified["current"]["chatId"], chief.chat_id);

@@ -66,13 +66,15 @@ struct ReportServer {
     shutdown: Arc<ShutdownState>,
     clock: Arc<ManualClock>,
     double: Arc<RecordingPowerOff>,
+    _storage: common::TempDir,
 }
 
 impl ReportServer {
     /// 缺省策略（10／30 秒）＋受控时刻的实例。
     async fn start() -> Self {
         let clock = Arc::new(ManualClock::new());
-        let config = common::config(Path::new("unused.bat"), Path::new("."));
+        let storage = common::TempDir::new("session report history");
+        let config = common::config(Path::new("unused.bat"), storage.path());
         let sessions = Arc::new(SessionsState::with_policy_and_clock(
             SessionPolicy::default(),
             clock.clone(),
@@ -87,6 +89,7 @@ impl ReportServer {
             shutdown: state.shutdown,
             clock,
             double,
+            _storage: storage,
         }
     }
 

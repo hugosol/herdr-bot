@@ -455,7 +455,9 @@ async fn startup_failures_keep_real_association_and_uncertain_submission_feedbac
         .unwrap();
         if fault == "wrong-cwd" {
             behavior["native_cwd"] = json!(f.root.path().join("materials"));
-        } else if fault != "history-write" {
+        } else if fault == "history-write" {
+            behavior["manual_launch_events"] = json!(true);
+        } else {
             behavior[fault] = json!(true);
         }
         f.herdr.set_behavior(behavior);
@@ -468,6 +470,19 @@ async fn startup_failures_keep_real_association_and_uncertain_submission_feedbac
             202,
         );
         let id = accepted["id"].as_str().unwrap();
+        if fault == "history-write" {
+            tokio::time::timeout(Duration::from_secs(5), async { loop {
+                let view = body(get_over_tcp(f.server.addr(), &format!("/api/chats/{id}")).await, 200);
+                if view["stage"] == "initializing" { break; }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }}).await.unwrap();
+            common::report_history_write_failure(f.server.addr(), &f.herdr, "pi", f.root.path().join("work").to_str().unwrap(), "worker-a").await;
+            let record = body(get_over_tcp(f.server.addr(), &format!("/api/chief/delegations/{id}")).await, 200);
+            assert!(record.get("chatId").is_none(), "failed persistence cannot associate a sender");
+            assert_eq!(record["creation"]["inputSubmitted"], false);
+            assert_eq!(common::read_json_lines(&f.herdr.path().join("submitted.jsonl")).len(), before);
+            continue;
+        }
         let view = terminal(&f.server, id).await;
         assert_eq!(view["stage"], "failed", "{fault}: {view}");
         assert_eq!(view["inputSubmitted"], false);
@@ -553,8 +568,7 @@ async fn sender_is_durable_before_external_input_is_accepted() {
                     let sender = f.chat("worker-a");
                     let record = get_over_tcp(f.server.addr(), &format!("/api/chief/delegations?chatId={}", sender.chat_id)).await;
                     let history = get_over_tcp(f.server.addr(), "/api/chats/history").await;
-                    // The existing durable history format carries the source
-                    // Task; the public history list deliberately omits it.
+                    // Compare the public and persisted source Task before input.
                     let persisted = fs::read(&f.config.sessions.history_file);
                     return (call, record, history, persisted);
                 }
@@ -575,11 +589,11 @@ async fn sender_is_durable_before_external_input_is_accepted() {
         assert_eq!(record["delegations"][0]["facts"], preview["facts"]);
         let history = body(history, 200);
         let worker = history["sessions"].as_array().unwrap().iter().find(|chat| chat["chatId"] == sender.chat_id).expect("worker history must be public before input");
-        assert!(worker["records"].as_array().unwrap().iter().any(|record| record["sessionId"] == "worker-a" && record["agentType"] == agent));
-        let persisted: Vec<Value> = serde_json::from_slice(&persisted.unwrap()).unwrap();
-        let stored_worker = persisted.iter().find(|chat| chat["chatId"] == sender.chat_id).expect("worker history on disk before input");
+        let worker = worker["records"].as_array().unwrap().iter().find(|record| record["sessionId"] == "worker-a" && record["agentType"] == agent).unwrap();
+        let persisted: Value = serde_json::from_slice(&persisted.unwrap()).unwrap();
+        let stored_worker = persisted["sessions"].as_array().unwrap().iter().find(|record| record["sessionId"] == "worker-a" && record["chatId"] == sender.chat_id).expect("worker history on disk before input");
         assert_eq!(stored_worker["sourceTaskId"], f.worker["id"]);
-        assert_eq!(worker["agentType"], agent);
+        assert_eq!(worker["sourceTaskId"], f.worker["id"]);
         assert!(common::same_path(std::path::Path::new(worker["cwd"].as_str().unwrap()), &f.root.path().join("work")));
         if let Some(tab) = app_tab {
             assert_eq!(call["terminal"], tab["terminal"]);

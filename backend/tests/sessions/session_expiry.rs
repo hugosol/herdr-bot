@@ -41,13 +41,15 @@ struct LifecycleServer {
     sessions: Arc<SessionsState>,
     shutdown: Arc<ShutdownState>,
     clock: Arc<ManualClock>,
+    _storage: common::TempDir,
 }
 
 impl LifecycleServer {
     /// 默认策略（10／30 秒）＋受控时刻的实例。
     async fn start() -> Self {
         let clock = Arc::new(ManualClock::new());
-        let config = common::config(Path::new("unused.bat"), Path::new("."));
+        let storage = common::TempDir::new("expiry history");
+        let config = common::config(Path::new("unused.bat"), storage.path());
         let sessions = Arc::new(SessionsState::with_policy_and_clock(
             SessionPolicy::default(),
             clock.clone(),
@@ -59,6 +61,7 @@ impl LifecycleServer {
             sessions,
             shutdown: state.shutdown,
             clock,
+            _storage: storage,
         }
     }
 
@@ -426,7 +429,8 @@ async fn unregister_removes_immediately_and_a_restart_starts_empty() {
 /// 这一遍跑的是后台任务本身（[`spawn_expiry_scan`]），不是把时刻注入某一次扫描；删除也不由前端计时。
 #[tokio::test]
 async fn the_real_maintenance_loop_publishes_offline_then_removal_after_the_default_windows() {
-    let config = common::config(Path::new("unused.bat"), Path::new("."));
+    let storage = common::TempDir::new("maintenance history");
+    let config = common::config(Path::new("unused.bat"), storage.path());
     let sessions = Arc::new(SessionsState::new());
     let (app, state) =
         herdr_bot::app_with_state(&config, Arc::new(NeverPowerOff), Arc::clone(&sessions));

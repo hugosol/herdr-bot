@@ -427,7 +427,7 @@ async fn restarting_the_process_clears_monitoring_and_the_automatic_arrangement(
 
     // 同一个新进程里再建立一次**自动倒计时**（成员进入等待用户输入即触发）。
     let chat = restarted.register_working("sess-a").await;
-    assert_ne!(chat.chat_id, original.chat_id);
+    assert_eq!(chat.chat_id, original.chat_id);
     let monitored = restarted.monitor(&chat.chat_id, true).await;
     assert_eq!(monitored["monitoredChatIds"], json!([chat.chat_id]));
     let awaiting = chat.event(restarted.addr(), "state", Some(json!({"value": "awaiting-input"}))).await;

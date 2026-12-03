@@ -201,7 +201,6 @@ test('P19 completed Chat restoration opens a new Tab without recreating completi
   const root = path.join(server!.cwd, '.data/workflow-runs', runId)
   const files = ['run.json', 'history.jsonl', 'messages.jsonl']
   const saved = files.map(file => fs.readFileSync(path.join(root, file), 'utf8'))
-  await retireChat(server!, fixtureChatConnection(server!, { chatId: execution.chat.chatId }))
   host('lifecycle-resume-completed', zone)
   const offset = server!.herdrCalls().length
   const resumed = await post(page, '/api/chats/resume', { chatId: execution.chat.chatId, sessionId: 'lifecycle-resume-completed', agentType: 'omp' })
@@ -260,8 +259,8 @@ for (const enabled of [true, false]) {
     const completed = await approveAndComplete(page, 'A')
     expect(completed.nodes.A.execution).toEqual({ ...execution, approved: true, approvalSource: 'auto' })
     expect(completed.nodes.A.previousExecutions).toEqual([])
-    if (enabled) await expectClosed(execution.chat.tabId, 1)
-    await noMoreCloses(page, enabled ? [['tab', 'close', execution.chat.tabId]] : [])
+    if (enabled) await expectClosed(resumed.target.tabId, 1)
+    await noMoreCloses(page, enabled ? [['tab', 'close', resumed.target.tabId]] : [])
     fs.writeFileSync(info.outputPath(`unfinished-resume-${enabled}.json`), JSON.stringify({ observationMs, execution, resumed, completed, calls: server!.herdrCalls() }, null, 2))
   })
 }

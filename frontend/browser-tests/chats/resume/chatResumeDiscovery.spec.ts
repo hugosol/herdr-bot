@@ -154,11 +154,11 @@ for (const agent of ['pi', 'omp'] as const) {
       expect(response.status()).toBe(200)
       expect((await response.json()).outcome).toBe('restored')
       const feedback = row.getByRole('status')
-      for (const text of [source, invalidSuite ? 'Suite 配置' : 'env config', '仅显式加载必需的 connect-bot', '已确认恢复同一']) {
+      for (const text of [source, invalidSuite ? 'Suite 配置' : 'env config', '显式加载必需的 connect-bot', '已确认恢复同一']) {
         await expect(feedback).toContainText(text)
       }
       expect(server.herdrTabs()).toHaveLength(1)
-      expect(server.herdrCalls().filter(call => call.kind === 'agent_start').map(call => call.args)).toEqual([['--no-extensions', '--extension', path.join(root, 'extensions', `${agent}-connect-bot.ts`), agent === 'pi' ? '--session' : '--resume', native]])
+      expect(server.herdrCalls().filter(call => call.kind === 'agent_start').map(call => call.args)).toEqual([['--extension', path.join(root, 'extensions', `${agent}-connect-bot.ts`), agent === 'pi' ? '--session' : '--resume', native]])
       expect(server.herdrCalls().some(call => ['agent_prompt', 'agent_input'].includes(String(call.kind)))).toBe(false)
       expect(fs.readFileSync(historyFile, 'utf8')).toBe(bytes)
       expect(fs.readFileSync(mechanism.endsWith('unreadable') ? path.join(affected, 'preserve.txt') : affected, 'utf8')).toBe(mechanism.endsWith('unreadable') ? 'Do not repair' : damaged)
@@ -183,7 +183,7 @@ test('history reads and page resolve renamed Workspace without persistent enrich
     for (let i = 0; i < 3; i++) {
       const response = await fetch(`${server.baseURL}/api/chats/history`)
       expect(response.status).toBe(200)
-      const row = (await response.json()).sessions[0]
+      const row = (await response.json()).sessions[0].records[0]
       expect(row.originalWorkspaceId).toBe('w-stable')
       expect(row.originalWorkspaceName).toBe(label ?? undefined)
     }

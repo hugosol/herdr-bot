@@ -398,6 +398,7 @@ async fn publication_scenarios(resources: bool) {
         config.suites.definition_file = root.path().join("suites.json");
         config.suites.mcp_directory = root.path().join("mcp");
         config.suites.generated_directory = root.path().join("generated");
+        config.sessions.history_file = root.path().join("history.json");
         config.herdr.executable = herdr.executable().to_owned();
         config.suites.lsp_directory = root.path().join("lsp");
         for (id, command) in [("PUBLICATION-A-193", "MCP-A-461"), ("PUBLICATION-B-827", "MCP-B-902")] {

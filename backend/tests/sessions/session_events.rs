@@ -36,11 +36,13 @@ struct SessionServer {
     server: TestServer,
     sessions: Arc<SessionsState>,
     frames: broadcast::Receiver<Observation>,
+    _storage: common::TempDir,
 }
 
 impl SessionServer {
     async fn start() -> Self {
-        let config = common::config(Path::new("unused.bat"), Path::new("."));
+        let storage = common::TempDir::new("session event history");
+        let config = common::config(Path::new("unused.bat"), storage.path());
         let sessions = Arc::new(SessionsState::new());
         let frames = sessions.observation().subscribe();
         let app =
@@ -49,6 +51,7 @@ impl SessionServer {
             server: TestServer::start_app(app).await,
             sessions,
             frames,
+            _storage: storage,
         }
     }
 
@@ -261,8 +264,9 @@ async fn session_identity_fork_groups_duplicate_registration_does_not_publish_or
     server.take_frame();
     assert_outcome(&server.event(&first, "state", Some(json!({"value":"awaiting-input"}))).await, "accepted");
     let original = upsert_view(server.take_frame());
-    let duplicate = json!({"kind":"register","sessionId":"native","data":{"agentType":"omp","cwd":"C:/work"}});
-    assert_rejected(&server.post(&duplicate.to_string()).await, 409, "chat-occupied");
+
+    let duplicate = server.post(r#"{"sessionId":"native","kind":"register","data":{"cwd":"C:/different","agentType":"omp"}}"#).await;
+    assert_rejected(&duplicate, 409, "chat-occupied");
     server.assert_no_frame();
     assert_eq!(serde_json::to_value(server.sessions.snapshot().await).unwrap(), json!([original]));
     assert_outcome(&server.event(&first, "heartbeat", None).await, "accepted");
@@ -423,7 +427,7 @@ async fn unknown_session_paths_are_unknown_endpoint() {
         let response = post_json_over_tcp(
             server.server.addr(),
             path,
-            r#"{"sessionId":"s1","kind":"register","data":{"cwd":"C:/work","agentType":"omp"}}"#,
+            r#"{"sessionId":"s1","kind":"register","data":{"cwd":"C:/work","agentType":"omp","forkSources":[{"kind":"root","sessionId":"s1"}]}}"#,
         )
         .await;
         assert_eq!(response.status, 404, "路径 {path}：{}", response.body);

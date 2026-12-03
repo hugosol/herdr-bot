@@ -17,7 +17,7 @@ test('browser presents authoritative busy rejection and only runs again on a fre
   fs.writeFileSync(native, `${JSON.stringify({ type: 'session', id: 'concurrent-browser', cwd })}\n`)
   const registered = await fetch(`${server.baseURL}/api/sessions/events`, {
     method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ sessionId: 'concurrent-browser', kind: 'register', data: { cwd, agentType: 'pi', sessionName: 'Concurrent Chat', sessionFile: native } }),
+    body: JSON.stringify({ sessionId: 'concurrent-browser', kind: 'register', data: { cwd, agentType: 'pi', sessionName: 'Concurrent Chat', sessionFile: native, forkSources: [{ kind: 'root', sessionId: 'concurrent-browser' }] } }),
   })
   expect(registered.status).toBe(200)
   const connection = await registered.json()

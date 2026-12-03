@@ -130,6 +130,7 @@ struct CountdownServer {
     shutdown: Arc<ShutdownState>,
     clock: Arc<ManualClock>,
     double: Arc<RecordingPowerOff>,
+    _storage: common::TempDir,
 }
 
 impl CountdownServer {
@@ -146,9 +147,10 @@ impl CountdownServer {
 
     async fn start_with(countdown_seconds: u32, double: Arc<RecordingPowerOff>) -> Self {
         let clock = Arc::new(ManualClock::new());
+        let storage = common::TempDir::new("countdown persistence");
         let config = common::config_with_countdown(
             Path::new("unused.bat"),
-            Path::new("."),
+            storage.path(),
             countdown_seconds,
         );
         let sessions = Arc::new(SessionsState::with_policy_and_clock(
@@ -163,6 +165,7 @@ impl CountdownServer {
             shutdown: state.shutdown,
             clock,
             double,
+            _storage: storage,
         }
     }
 
@@ -584,7 +587,7 @@ async fn an_active_countdown_survives_member_offline_deletion_unregister_and_res
 
     // ④ 成员重新工作：回到在线工作中也不改变已经开始的安排。
     let new_c = server.register_working("c").await;
-    assert_ne!(new_c.chat_id, chats[2].chat_id);
+    assert_eq!(new_c.chat_id, chats[2].chat_id);
     assert_arrangement_unchanged(&server, &arrangement_id, &deadline, "成员重新工作").await;
 
     // 到期只经安全 adapter 观察执行：恰好一次，且结果仍属于同一安排。

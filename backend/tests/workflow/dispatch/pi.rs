@@ -60,7 +60,7 @@ async fn role_hosts_launch_independently_and_history_preserves_each_actual_agent
         for (id, host) in [("mixed-manager", manager), ("mixed-node", node)] {
             let chat_id = s.chat(id).chat_id;
             let chat = rows.iter().find(|row| row["chatId"] == chat_id).unwrap();
-            assert_eq!(chat["agentType"], host);
+            assert_eq!(chat["root"]["agentType"], host);
             assert!(chat["records"].as_array().unwrap().iter().any(|record| record["sessionId"] == id && record["agentType"] == host));
         }
         let report = s.agent("mixed-node", "/api/workflow/node/report", json!({"body":"results/A.md; checked","canComplete":true})).await;
