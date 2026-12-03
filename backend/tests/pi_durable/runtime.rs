@@ -1,4 +1,7 @@
 //! Approved seams: S1 public Chat HTTP/SSE, S2 real Node/SQLite, S3 loopback provider.
+#[path = "auth_errors.rs"]
+mod auth_errors;
+
 use super::common::{TestServer, get_over_tcp, post_json_over_tcp};
 use herdr_bot::Config;
 use serde_json::{Value, json};
@@ -180,7 +183,9 @@ async fn accepts_input_and_observes_native_answer_over_sse() {
     assert_eq!(receipt["runId"], chat["runId"]);
     assert_eq!(receipt["requestId"], "first-input");
     assert!(receipt["submissionId"].as_u64().is_some());
-    let (request, authorized) = timeout(WAIT, requests.recv()).await.unwrap().unwrap();
+    let Ok(Some((request, authorized))) = timeout(WAIT, requests.recv()).await else {
+        panic!("the selected provider did not receive the input; Chat: {}", view(&server, chat_id).await);
+    };
     assert!(authorized, "Pi auth selection did not reach the controlled provider");
     assert_eq!(request["model"], "mechanical");
     let user = request["messages"].as_array().unwrap().iter().find(|m| m["role"] == "user").unwrap();
@@ -221,7 +226,7 @@ async fn accepts_input_and_observes_native_answer_over_sse() {
 }
 
 #[tokio::test]
-async fn preserves_unexpected_node_exit_on_the_original_run() {
+async fn auth_errors_preserves_unexpected_node_exit_on_the_original_run() {
     // P43: an already initialized Chat must not stay ready or lose the
     // independent process failure. Inject exit through the retained Node handle.
     let fixture = Fixture::new();
@@ -243,7 +248,9 @@ async fn preserves_unexpected_node_exit_on_the_original_run() {
     assert_eq!(failed["runId"], chat["runId"]);
     assert_eq!(failed["conversationId"], chat["conversationId"]);
     assert_eq!(failed["status"], "failed");
-    assert_eq!(failed["failure"], json!({"code":"process-exited", "exitCode":23}));
+    assert_eq!(failed["failure"]["code"], "process-exited");
+    assert_eq!(failed["failure"]["exitCode"], 23);
+    assert_eq!(failed["failure"]["message"], "pi-durable 进程已退出。");
     assert_eq!(view(&server, id).await, failed);
     let reply = post_json_over_tcp(server.addr(), &format!("{CREATE}/{id}/input"), &json!({
         "runId": chat["runId"], "requestId":"after-exit", "text":"Do not submit"
@@ -255,7 +262,7 @@ async fn preserves_unexpected_node_exit_on_the_original_run() {
 }
 
 #[tokio::test]
-async fn missing_configured_node_does_not_fall_back_to_path() {
+async fn auth_errors_missing_configured_node_does_not_fall_back_to_path() {
     // P33/P43: PATH contains a working Node, but the explicit configuration
     // is authoritative. Falling back would wrongly accept this launch.
     let fixture = Fixture::new();
@@ -270,7 +277,7 @@ async fn missing_configured_node_does_not_fall_back_to_path() {
 }
 
 #[tokio::test]
-async fn unusable_data_root_does_not_publish_initialized_chat() {
+async fn auth_errors_unusable_data_root_does_not_publish_initialized_chat() {
     // P33/P43: the local override names a file, not a directory. Neither
     // the main-config location nor an in-memory database may stand in for it.
     let fixture = Fixture::new();

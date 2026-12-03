@@ -162,8 +162,13 @@ async function request<T>(
   if (response.ok && valid(body)) {
     return { kind: 'ok', value: body }
   }
-  if (!response.ok && isErrorBody(body)) {
-    return { kind: 'rejected', code: body.code, message: body.message }
+  if (!response.ok) {
+    const error = isErrorBody(body) ? body : (
+      typeof body === 'object' && body !== null && 'status' in body && body.status === 'failed' && 'failure' in body
+        ? body.failure
+        : null
+    )
+    if (isErrorBody(error)) return { kind: 'rejected', code: error.code, message: error.message }
   }
   return { kind: 'unreachable' }
 }
