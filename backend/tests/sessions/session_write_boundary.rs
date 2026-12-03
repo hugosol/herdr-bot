@@ -73,7 +73,8 @@ fn local_nic_ipv4() -> Option<Ipv4Addr> {
 
 /// 一条 `register` 事件；展示字段只需一个必填的 `cwd`。
 fn register(session_id: &str, cwd: &str) -> String {
-    json!({"sessionId":session_id,"kind":"register","data":{"cwd":cwd,"agentType":"omp"}}).to_string()
+    json!({"sessionId":session_id,"kind":"register","data":{"cwd":cwd,"agentType":"omp",
+        "forkSources":[{"kind":"root","sessionId":session_id}]}}).to_string()
 }
 
 /// 响应体必须是 JSON 对象。
@@ -132,6 +133,66 @@ async fn first_sse_frame(app: Router, uri: &str) -> (StatusCode, String) {
         frame.extend_from_slice(&chunk);
     }
     (status, String::from_utf8_lossy(&frame).into_owned())
+}
+
+// S1 / P21, P47: only the admission response may contain the token. Old
+// mutations name the new registration's Chat but must not update or remove it.
+#[tokio::test]
+async fn session_identity_fork_groups_stale_credentials_do_not_mutate_or_leak() {
+    let sessions = Arc::new(SessionsState::new());
+    let app = app_with(&sessions);
+    let server = TestServer::start_app(app.clone()).await;
+    let addr = server.addr();
+    let event = "/api/sessions/events";
+    let admission = |id| json!({"kind":"register","sessionId":id,"data":{
+        "agentType":"omp","cwd":"C:/work","forkSources":[{"kind":"root","sessionId":id}]
+    }}).to_string();
+    let first = post_json_over_tcp(addr, event, &admission("initial")).await;
+    let old = common::ChatCredentials::from_registration(&first);
+    assert!(first.headers.iter().any(|(name, value)| name == "cache-control" && value == "no-store"));
+    assert_eq!(old.event(addr, "unregister", None).await.status, 200);
+    let mut stream = common::sse::SseConnection::open(addr, event, &[]).await;
+    let _ = stream.next_event("snapshot").await;
+    let fresh = common::ChatCredentials::register(addr, "fork", json!({"agentType":"omp","cwd":"C:/work",
+        "forkSources":[{"kind":"fork","sessionId":"fork","parentSessionId":"initial"}]
+    })).await;
+    assert_eq!(fresh.chat_id, old.chat_id);
+    assert!(fresh.token != old.token, "a new admission must get a fresh token");
+    let upsert = stream.next_event("upsert").await.json();
+    assert_eq!(upsert["session"]["sessionId"], "fork");
+    // A partial Authorization header is still a credential attempt. It must
+    // not become an anonymous retry to register a different native identity.
+    let malformed = app.clone().layer(MockConnectInfo(addr)).oneshot(Request::builder()
+        .method("POST").uri(event).header("authorization", format!("Bearer {}", old.token))
+        .body(Body::from(admission("stranger"))).unwrap()).await.unwrap();
+    assert_eq!(malformed.status(), StatusCode::UNAUTHORIZED,
+        "malformed credentials must not be treated as an anonymous bootstrap");
+    let malformed_body = axum::body::to_bytes(malformed.into_body(), 8192).await.unwrap();
+    assert!(!String::from_utf8_lossy(&malformed_body).contains(&old.token));
+    let rejected = [
+        old.event(addr, "heartbeat", Some(json!({"value":"working"}))).await,
+        old.event(addr, "unregister", None).await,
+        post_json_over_tcp(addr, event, &json!({"kind":"unregister","chatId":fresh.chat_id}).to_string()).await,
+    ];
+    for response in rejected {
+        assert_eq!(response.status, 401);
+        assert_eq!(body_of(response.status, &response.body)["code"], "invalid-chat-credentials");
+        assert!(!response.body.contains(&old.token) && !response.body.contains(&fresh.token));
+        assert!(response.headers.iter().all(|(_, value)| !value.contains(&old.token) && !value.contains(&fresh.token)));
+    }
+    let (status, frame) = first_sse_frame(from_source(&app, LAN_SOURCE), event).await;
+    assert_eq!(status, StatusCode::OK);
+    let history = common::get_over_tcp(addr, "/api/chats/history").await;
+    assert_eq!(history.status, 200);
+    let mut observer = common::sse::SseConnection::open(addr, event, &[]).await;
+    let snapshot = observer.next_event("snapshot").await.json();
+    assert_eq!(snapshot["sessions"].as_array().unwrap().len(), 1);
+    assert_eq!(snapshot["sessions"][0]["sessionId"], "fork");
+    assert!(snapshot["sessions"][0]["state"].is_null());
+    for public in [history.body, frame, upsert.to_string()] {
+        assert!(!public.contains(&fresh.token) && !public.contains(&old.token));
+    }
+    assert_eq!(fresh.event(addr, "heartbeat", None).await.status, 200);
 }
 
 /// 回环来源（真 TCP）的写入被接受：这也是「运行入口与测试基座都改用带连接信息的 make-service」的

@@ -200,7 +200,8 @@ async fn agent_type_round_trips_through_upserts_and_snapshots() {
     let mut server = SessionServer::start().await;
     for (index, agent_type) in ["pi", "omp"].into_iter().enumerate() {
         let response = server.post(&json!({
-            "sessionId":"native", "kind":"register", "data":{"cwd":"C:/work","agentType":agent_type},
+            "sessionId":"native", "kind":"register", "data":{"cwd":"C:/work","agentType":agent_type,
+                "forkSources":[{"kind":"root","sessionId":"native"}]},
         }).to_string()).await;
         let chat = registration(&response, index + 1);
         let view = upsert_view(server.take_frame());
@@ -223,7 +224,7 @@ async fn register_keeps_optional_fields_out_of_the_view_unless_present() {
     let response = server
         .post(
             r#"{"sessionId":"s1","kind":"register","data":{"cwd":"C:/work","agentType":"omp","sessionName":"面板调试",
-                "sessionFile":"C:/s.jsonl","model":"opus-4.6","pid":4242}}"#,
+                "sessionFile":"C:/s.jsonl","model":"opus-4.6","pid":4242,"forkSources":[{"kind":"root","sessionId":"s1"}]}}"#,
         )
         .await;
     let first = registration(&response, 1);
@@ -233,7 +234,7 @@ async fn register_keeps_optional_fields_out_of_the_view_unless_present() {
     }));
 
     let response = server.post(
-        r#"{"sessionId":"s2","kind":"register","data":{"cwd":"C:/w2","agentType":"pi","sessionName":null,"model":null}}"#,
+        r#"{"sessionId":"s2","kind":"register","data":{"cwd":"C:/w2","agentType":"pi","sessionName":null,"model":null,"forkSources":[{"kind":"root","sessionId":"s2"}]}}"#,
     ).await;
     let second = registration(&response, 2);
     assert_eq!(upsert_view(server.take_frame()), json!({
@@ -254,29 +255,17 @@ async fn registration_cannot_adopt_a_chat_by_supplying_its_id() {
 }
 
 #[tokio::test]
-async fn manual_registration_with_the_same_native_id_creates_an_independent_chat() {
+async fn session_identity_fork_groups_duplicate_registration_does_not_publish_or_reset_state() {
     let mut server = SessionServer::start().await;
     let first = server.register("native").await;
     server.take_frame();
     assert_outcome(&server.event(&first, "state", Some(json!({"value":"awaiting-input"}))).await, "accepted");
     let original = upsert_view(server.take_frame());
-
-    let second = server.register("native").await;
-    assert_ne!(first.chat_id, second.chat_id);
-    assert!(first.token != second.token, "independent registrations need different tokens");
-    let fresh = upsert_view(server.take_frame());
-    assert_eq!(fresh["chatId"], second.chat_id);
-    assert_eq!(fresh["sessionId"], original["sessionId"]);
-    assert!(fresh.get("state").is_none());
-    let snapshot = serde_json::to_value(server.sessions.snapshot().await).unwrap();
-    assert!(snapshot.as_array().unwrap().contains(&original));
-
-    let mut forged = second.clone();
-    forged.token = first.token;
-    let response = server.event(&forged, "unregister", None).await;
-    assert_rejected(&response, 401, "invalid-chat-credentials");
+    let duplicate = json!({"kind":"register","sessionId":"native","data":{"agentType":"omp","cwd":"C:/work"}});
+    assert_rejected(&server.post(&duplicate.to_string()).await, 409, "chat-occupied");
     server.assert_no_frame();
-    assert_outcome(&server.event(&second, "heartbeat", None).await, "accepted");
+    assert_eq!(serde_json::to_value(server.sessions.snapshot().await).unwrap(), json!([original]));
+    assert_outcome(&server.event(&first, "heartbeat", None).await, "accepted");
 }
 
 /// state 与带状态的心跳都写进同一个状态字段；同值（含纯心跳）不产生任何可见变化。
@@ -300,7 +289,7 @@ async fn state_and_heartbeat_upsert_the_state_idempotently() {
 }
 
 #[tokio::test]
-async fn unregister_removes_the_row_and_a_later_register_builds_a_new_one() {
+async fn session_identity_fork_groups_unregister_removes_only_admission_and_reconnect_reuses_group() {
     let mut server = SessionServer::start().await;
     let first = server.register("s1").await;
     server.take_frame();
@@ -310,7 +299,7 @@ async fn unregister_removes_the_row_and_a_later_register_builds_a_new_one() {
     server.assert_no_frame();
 
     let next = server.register("s1").await;
-    assert_ne!(first.chat_id, next.chat_id);
+    assert_eq!(first.chat_id, next.chat_id);
     assert!(first.token != next.token, "manual reconnect must issue a new token");
     assert_eq!(upsert_view(server.take_frame())["chatId"], next.chat_id);
     assert_rejected(&server.event(&first, "unregister", None).await, 401, "invalid-chat-credentials");

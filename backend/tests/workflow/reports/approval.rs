@@ -264,6 +264,79 @@ async fn start_and_dispatch(s: &Scenario) {
     s.dispatch("approval-manager", &["A"]).await;
 }
 
+// S1 / P21: an old token still names the same Chat and the correct execution.
+// Neither that token nor the bare identifiers may approve or append a report.
+#[tokio::test]
+async fn session_identity_fork_groups_retired_agent_cannot_write_approval_or_report() {
+    let s = dispatched(true, json!([])).await;
+    let addr = s.server.addr();
+    let old = s.chat("approval-node");
+    let context = agent(&s, "approval-node", "/api/workflow/node/context", json!({}), 200).await;
+    let approval = "/api/workflow/node/approve";
+    let report = "/api/workflow/node/report";
+    let requests = [
+        (approval, json!({"executionId":context["executionId"],"source":"auto"})),
+        (report, json!({"body":"Must not be stored","canComplete":false})),
+    ];
+    // 100 Continue proves the old header was authenticated before we withhold
+    // the last byte of each body. Both commands reach the handler after handoff.
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut in_flight = Vec::new();
+    for (route, command) in &requests {
+        let mut body = command.clone();
+        body["chatId"] = json!(old.chat_id);
+        let body = body.to_string();
+        let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let header = format!("POST {route} HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nx-herdr-chat-id: {}\r\nAuthorization: Bearer {}\r\nExpect: 100-continue\r\nConnection: close\r\n\r\n", body.len(), old.chat_id, old.token);
+        stream.write_all(header.as_bytes()).await.unwrap();
+        let mut acknowledged = [0; 25];
+        tokio::time::timeout(Duration::from_secs(2), stream.read_exact(&mut acknowledged)).await.unwrap().unwrap();
+        assert_eq!(&acknowledged, b"HTTP/1.1 100 Continue\r\n\r\n");
+        stream.write_all(&body.as_bytes()[..body.len()-1]).await.unwrap();
+        in_flight.push((stream, body.as_bytes()[body.len()-1]));
+    }
+    assert_eq!(old.event(addr, "unregister", None).await.status, 200);
+    let fresh = ChatCredentials::register(addr, "approval-fork", json!({
+        "agentType":"omp", "cwd":s.data.path().join("node-zone"),
+        "forkSources":[{"kind":"fork","sessionId":"approval-fork","parentSessionId":"approval-node"}]
+    })).await;
+    assert_eq!(fresh.chat_id, old.chat_id);
+    assert!(fresh.token != old.token, "fork admission must issue a new token");
+    assert_eq!(agent_post(addr, &fresh, "/api/workflow/node/context", json!({})).await.status, 200);
+    let before = status(&s).await;
+    assert_eq!(before["snapshot"]["nodes"]["A"]["execution"]["approved"], false);
+    let calls = s.herdr.calls();
+    for (mut stream, final_byte) in in_flight {
+        stream.write_all(&[final_byte]).await.unwrap();
+        let mut response = Vec::new();
+        tokio::time::timeout(Duration::from_secs(2), stream.read_to_end(&mut response)).await.unwrap().unwrap();
+        let response = std::str::from_utf8(&response).unwrap();
+        assert!(response.starts_with("HTTP/1.1 401"));
+        assert!(response.contains("invalid-chat-credentials") && !response.contains(&old.token));
+    }
+    for (route, command) in requests {
+        let denied = agent_post(addr, &old, route, command.clone()).await;
+        assert_eq!(denied.status, 401, "{}", denied.body);
+        let mut bare = command;
+        bare["chatId"] = json!(fresh.chat_id);
+        assert_eq!(post_json_over_tcp(addr, route, &bare.to_string()).await.status, 401);
+    }
+    let wrong_execution = agent_post(addr, &fresh, approval, json!({"executionId":"not-the-execution","source":"auto"})).await;
+    assert_eq!(serde_json::from_str::<Value>(&wrong_execution.body).unwrap()["code"], "approval-execution-mismatch");
+    assert_eq!(status(&s).await, before);
+    assert_eq!(s.herdr.calls(), calls);
+
+    let approved = agent_post(addr, &fresh, approval, json!({"executionId":context["executionId"],"source":"auto"})).await;
+    assert_eq!(approved.status, 200, "{}", approved.body);
+    let reported = agent_post(addr, &fresh, report, json!({"body":"New admission's report","canComplete":false})).await;
+    assert_eq!(reported.status, 200, "{}", reported.body);
+    let after = status(&s).await;
+    assert_eq!(after["snapshot"]["nodes"]["A"]["execution"]["approved"], true);
+    assert_eq!(after["reports"].as_array().unwrap().len(), 1);
+    assert_eq!(after["reports"][0]["body"], "New admission's report");
+    assert_eq!(after["reports"][0]["executionId"], context["executionId"]);
+}
+
 // P21/P18/P19: a ready report cannot substitute for approval; approval alone
 // cannot advance the graph. Observe the public snapshot and real host calls.
 #[tokio::test]

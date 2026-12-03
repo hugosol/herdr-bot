@@ -421,7 +421,7 @@ async fn accept_creation(state: AppState, prepared: PreparedCreation) -> Result<
             preset,
             scenario,
             selection,
-            chief.map(|chief|(chief,Arc::clone(&state.sessions))),
+            &state.chief,
             None,
         )
         .await
@@ -744,12 +744,12 @@ pub(crate) async fn run_creation(
     preset: crate::tasks::catalog::ResolvedPreset,
     scenario: placement::Scenario<'_>,
     selection: CreationSelection,
-    chief: Option<(Arc<crate::chief::Authority>, Arc<crate::sessions::SessionsState>)>,
+    role_authority: &crate::chief::Authority,
     delegation: Option<crate::chief_delegation::Launch>,
 ) -> Result<(), ChatLaunchError> {
     use ChatLaunchEffect::{NotStarted, Started};
 
-    let authority = chief.as_ref().map(|(authority,_)|authority.as_ref());
+    let authority = (task.task_type == tasks::TaskType::Chief).then_some(role_authority);
     let mapping = match scenario.directory(&herdr).await {
         Ok(mapping) => mapping,
         Err(error) => return Err(fail(&job, FailureStage::Workspace, error, authority, NotStarted).await),
@@ -829,20 +829,22 @@ pub(crate) async fn run_creation(
         view.chat_id = Some(chat_id.to_owned());
         view.id.clone()
     };
-    if chief.is_some() || delegation.is_some() {
-        let bound = if let Some((chief,sessions)) = &chief {
-            let _membership = chief.membership.lock().await;
-            if sessions.occupied(chat_id).await {
-                chief.bind(&creation_id, chat_id)
-            } else {
-                Err(crate::chief::Error::NotCurrent)
-            }
-        } else { Ok(()) };
-        let delegated = if let Some(delegation) = &delegation {
-            if !crate::zones::same_path(&identity.cwd,&zone) {
-                Err(std::io::Error::other(format!("实际 cwd {} 与批准目录 {} 不同",identity.cwd,zone)))
-            } else { delegation.store.bind(&delegation.id, chat_id) }
-        } else { Ok(()) };
+    if authority.is_some() || delegation.is_some() {
+        let (bound, delegated) = {
+            let _membership = role_authority.membership.lock().await;
+            let admission = started.require_admission().await;
+            let bound = if let Some(chief) = authority {
+                if admission.is_ok() { chief.bind(&creation_id, chat_id) }
+                else { Err(crate::chief::Error::NotCurrent) }
+            } else { Ok(()) };
+            let delegated = if let Some(delegation) = &delegation {
+                if let Err(error) = admission { Err(std::io::Error::other(error.message())) }
+                else if !crate::zones::same_path(&identity.cwd,&zone) {
+                    Err(std::io::Error::other(format!("实际 cwd {} 与批准目录 {} 不同",identity.cwd,zone)))
+                } else { delegation.store.bind(&delegation.id, chat_id) }
+            } else { Ok(()) };
+            (bound, delegated)
+        };
         if bound.is_err() || delegated.is_err() {
             let mut view = job.lock().await;
             if let Some(chief) = authority {
@@ -870,7 +872,7 @@ pub(crate) async fn run_creation(
     } else {
         let skill = preset.trigger.native_skill.as_deref();
         let input = retro_input.as_deref().unwrap_or_else(|| started.initial_input());
-        let message = if chief.is_some() {
+        let message = if authority.is_some() {
             prompts.chief(&task.trigger.prompt, skill, input, &file_inputs)
         } else {
             prompts.task(&task.trigger.prompt, skill, input, &file_inputs)

@@ -130,6 +130,7 @@ pub(crate) async fn accept_event(state: &AppState, event: SessionEvent, credenti
             return Ok(SessionEventAccepted::Accepted { outcome: "accepted" });
         }
     };
+    if credentials.is_some() { return Err(SessionEventError::InvalidCredentials); }
     state.launches.accept(&state.herdr, launch.0, launch.1, launch.2).await
         .map_err(|_| SessionEventError::LaunchMismatch)?;
     Ok(SessionEventAccepted::Accepted { outcome: "accepted" })
@@ -148,6 +149,9 @@ async fn register(state: &AppState, session_id: String, data: RegisterData) -> R
     let accepted = {
         let _membership = state.chief.membership.lock().await;
         let mut inner = state.sessions.inner.lock().await;
+        if inner.rows.values().any(|row| row.is_native(&native.agent_type, &session_id)) {
+            return Err(SessionEventError::AlreadyRegistered);
+        }
         if let Some(admission) = &admission {
             admission.claim().map_err(|_| SessionEventError::AlreadyRegistered)?;
         }
@@ -170,7 +174,7 @@ async fn register(state: &AppState, session_id: String, data: RegisterData) -> R
         let now = state.sessions.now();
         let stamp = super::AgentStamp { generation: inner.next_generation, native_revision: 0 };
         inner.next_generation += 1;
-        let managed = admission.map(|admission| admission.confirm(&chat_id));
+        let managed = admission.map(|admission| admission.confirm(&chat_id, stamp));
         let row = SessionRow {
             chat_id: chat_id.clone(), token: token.clone(), managed,
             session_id, cwd: native.cwd, session_name: native.session_name, agent_type: Some(native.agent_type),
@@ -209,8 +213,7 @@ async fn apply(state: &AppState, event: SessionEvent, credentials: Credentials<'
     if matches!(change, Change::Remove) {
         let row = inner.rows.remove(&chat_id).expect("authorized row");
         if let Some(managed) = row.managed { managed.revoke(); }
-        sessions.hub.publish(Observation::SessionRemove { chat_id: chat_id.clone() });
-        if let Err(error) = state.chief.remove(&chat_id) { eprintln!("chief removal persistence failed chat={chat_id}: {error:?}"); }
+        sessions.hub.publish(Observation::SessionRemove { chat_id });
         return Ok(());
     }
     let row = inner.rows.get_mut(&chat_id).expect("authorized row");
@@ -227,7 +230,7 @@ async fn apply(state: &AppState, event: SessionEvent, credentials: Credentials<'
             if !extra.is_empty() { return Err(SessionEventError::InvalidNativeSession); }
             native.validate(&session_id)?;
             // Updating metadata cannot move a live token to another native identity.
-            if row.session_id != session_id || row.agent_type.as_deref() != Some(&native.agent_type) {
+            if !row.is_native(&native.agent_type, &session_id) {
                 return Err(SessionEventError::InvalidNativeSession);
             }
             state.history.register(native.registration(&session_id, None), &[])

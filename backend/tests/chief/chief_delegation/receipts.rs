@@ -284,6 +284,10 @@ async fn pending_resend_rechecks_receipt_and_chief_after_external_inventory() {
 }
 
 async fn replacement_chief(f: &Fixture, id: &str) {
+    let current = body(get_over_tcp(f.server.addr(), "/api/chief").await, 200);
+    if let Some(claim) = current["current"]["claimId"].as_str() {
+        post(&f.server, "/api/chief/release", json!({"claimId":claim})).await;
+    }
     let tasks = body(get_over_tcp(f.server.addr(), "/api/tasks").await, 200);
     let task = tasks["tasks"].as_array().unwrap().iter().find(|task| task["name"] == "entry").unwrap();
     f.start_chief(id, task).await;

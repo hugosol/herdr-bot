@@ -101,7 +101,8 @@ async fn task_reports_validate_declared_files_separately_from_prose() {
 async fn p21_no_chief_report_is_saved_and_survives_actual_backend_restart() {
     let f = Fixture::new().await;
     let delegation = delegated(&f).await;
-    assert_eq!(f.chat("chief-a").event(f.server.addr(), "unregister", None).await.status, 200);
+    let current = body(get_over_tcp(f.server.addr(), "/api/chief").await, 200);
+    post(&f.server, "/api/chief/release", json!({"claimId":current["current"]["claimId"]})).await;
     let before = prompts(&f);
     let saved = body(f.agent("worker-a", "/api/chief/reports", json!({"body":content("blocked")})).await, 200);
     assert_eq!(saved["saved"], true);

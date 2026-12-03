@@ -1,7 +1,7 @@
 //! Backend-wide chief authority. Reservations precede external effects; a
 //! trusted admission can bind a Chat to a claim. Agent tools require both
 //! the claim and the current online registration.
-use std::{collections::BTreeSet, io, path::PathBuf, sync::Mutex};
+use std::{collections::BTreeSet, io, path::PathBuf};
 use serde::{Deserialize, Serialize};
 use crate::{AppState, files::FileStore};
 
@@ -27,17 +27,15 @@ struct Ledger {
 pub(crate) struct Authority {
     file: PathBuf,
     files: FileStore,
-    initialized: Mutex<bool>,
     /// Orders local business authorization commits with registration revocation.
     /// External Herdr calls never hold it.
     pub membership: tokio::sync::Mutex<()>,
 }
 impl Authority {
     pub fn new(file: PathBuf) -> Self {
-        Self { file, files: FileStore, initialized:Mutex::new(false), membership:tokio::sync::Mutex::new(()) }
+        Self { file, files: FileStore, membership:tokio::sync::Mutex::new(()) }
     }
     fn with<T>(&self, operation: impl FnOnce(&mut Ledger) -> Result<T, Error>) -> Result<T, Error> {
-        let mut initialized = self.initialized.lock().unwrap_or_else(|error|error.into_inner());
         self.files.with(std::slice::from_ref(&self.file), |access| {
             let mut ledger: Ledger = match access.read(&self.file) {
                 Ok(bytes) => serde_json::from_slice(&bytes).map_err(io::Error::other)?,
@@ -45,18 +43,12 @@ impl Authority {
                 Err(error) => return Err(error.into()),
             };
             let before = serde_json::to_vec(&ledger).map_err(io::Error::other)?;
-            if !*initialized && ledger.current.as_ref().is_some_and(|claim|claim.phase=="registered") {
-                // ADR-0006: backend restart clears registrations. Provenance and
-                // revocation remain, so concurrent callers must acquire anew.
-                ledger.current = None;
-            }
             let result = operation(&mut ledger);
             let after = serde_json::to_vec(&ledger).map_err(io::Error::other)?;
             if before != after {
                 if let Some(parent) = self.file.parent() { access.create_dir_all(parent)?; }
                 access.replace(&self.file,&after)?;
             }
-            *initialized = true;
             result
         }).map_err(Error::from)?
     }
@@ -88,8 +80,12 @@ impl Authority {
     }
     pub fn reserve_resume(&self, chat_id: &str) -> Result<String,Error> {
         self.with(|ledger| {
-            if ledger.current.as_ref().is_some_and(|current| current.chat_id.as_deref() != Some(chat_id) || current.phase != "registered") {
-                return Err(Error::Occupied);
+            if let Some(current) = &ledger.current {
+                return if current.chat_id.as_deref() == Some(chat_id) && current.phase == "registered" {
+                    Ok(current.claim_id.clone())
+                } else {
+                    Err(Error::Occupied)
+                };
             }
             let claim_id = crate::chats::new_creation_id();
             ledger.current = Some(Claim { claim_id:claim_id.clone(), creation_id:None,chat_id:Some(chat_id.into()),phase:"resuming".into() });
@@ -123,12 +119,6 @@ impl Authority {
             let claim = ledger.current.as_mut().filter(|claim| claim.chat_id.as_deref() == Some(chat_id))
                 .ok_or(Error::NotCurrent)?;
             claim.phase = "registered".into();
-            Ok(())
-        })
-    }
-    pub fn remove(&self, chat_id: &str) -> Result<(),Error> {
-        self.with(|ledger| {
-            if ledger.current.as_ref().is_some_and(|claim|claim.chat_id.as_deref()==Some(chat_id)) { ledger.current=None; }
             Ok(())
         })
     }

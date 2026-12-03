@@ -489,6 +489,13 @@ async fn protocol(
         // App launches the native agent directly; navigation never uses a TUI alias there.
         agent_name: effects.agent_name.clone().unwrap_or_else(|| kind.to_owned()),
     };
+    // Manager initialization and ordinary Run operations acquire in the same order.
+    let manager_lock = if matches!(&role, Role::Manager) {
+        Some(state.runs.operations.lock().await.entry(run.id.clone()).or_default().clone())
+    } else { None };
+    let operation = match &manager_lock { Some(lock) => Some(lock.lock().await), None => None };
+    let membership = state.chief.membership.lock().await;
+    started.require_admission().await.map_err(|error| error.message())?;
     if let Some(child) = child.as_deref_mut() {
         child.manager = Some(chat.clone());
         *stage = "child-association";
@@ -503,8 +510,6 @@ async fn protocol(
         Role::Manager => {
             // Merge names saved while host startup was pending, under the same
             // operation lock as rename. No file coordination spans host calls.
-            let lock = state.runs.operations.lock().await.entry(run.id.clone()).or_default().clone();
-            let _operation = lock.lock().await;
             let paths = Runs::paths(state, &run.id);
             let mut associated = run.clone();
             let association_paths = paths.clone();
@@ -524,6 +529,8 @@ async fn protocol(
         *stage = "delegation-association";
         launch.store.bind(&launch.id, chat_id).map_err(|error| error.to_string())?;
     }
+    drop(membership);
+    drop(operation);
     *stage = "history";
     *stage = "submit";
     let text = if let Some(launch) = delegation {
