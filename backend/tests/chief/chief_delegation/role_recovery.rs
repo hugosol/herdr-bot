@@ -24,14 +24,14 @@ async fn p42_resume_keeps_chief_delegation_without_reading_its_task() {
             });
             assert_eq!(workflow_extensions(&argv), [format!("{agent}-chief-report.ts")]);
             let original = f.chat("worker-a");
-            let history: Vec<Value> = serde_json::from_slice(&fs::read(&f.config.sessions.history_file).unwrap()).unwrap();
-            let options = &history.iter().find(|row| row["chatId"] == original.chat_id).unwrap()["launchOptions"];
+            let history: Value = serde_json::from_slice(&fs::read(&f.config.sessions.history_file).unwrap()).unwrap();
+            let options = &history["sessions"].as_array().unwrap().iter().find(|row| row["chatId"] == original.chat_id).unwrap()["launchOptions"];
             assert_eq!(options["agent"], agent);
             assert_eq!(options["role"], "standalone");
             assert_eq!(options["taskType"], "normal");
             assert!(options.get("input").is_none());
             let chief = f.chat("chief-a");
-            let chief_options = &history.iter().find(|row| row["chatId"] == chief.chat_id).unwrap()["launchOptions"];
+            let chief_options = &history["sessions"].as_array().unwrap().iter().find(|row| row["chatId"] == chief.chat_id).unwrap()["launchOptions"];
             assert_eq!(chief_options["taskType"], "chief");
             assert_eq!(chief_options["role"], "chief");
             let filter = format!("/api/chief/delegations?chatId={}", original.chat_id);
@@ -61,7 +61,7 @@ async fn p42_resume_keeps_chief_delegation_without_reading_its_task() {
                 }
                 if matches!(scenario, "legacy-role" | "legacy") {
                     let mut legacy = history.clone();
-                    let row = legacy.iter_mut().find(|row| row["chatId"] == original.chat_id).unwrap();
+                    let row = legacy["sessions"].as_array_mut().unwrap().iter_mut().find(|row| row["chatId"] == original.chat_id).unwrap();
                     if scenario == "legacy-role" {
                         row["launchOptions"]["role"] = json!("chiefDelegated");
                     } else {

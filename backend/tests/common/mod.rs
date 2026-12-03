@@ -704,7 +704,10 @@ impl ChatCredentials {
         serde_json::from_str(&response.body).expect("public registration credentials")
     }
 
-    pub async fn register(addr: SocketAddr, session_id: &str, data: serde_json::Value) -> Self {
+    /// The fixture represents an explicitly observed root unless the caller supplies a source chain.
+    pub async fn register(addr: SocketAddr, session_id: &str, mut data: serde_json::Value) -> Self {
+        data.as_object_mut().expect("registration data").entry("forkSources").or_insert_with(||
+            serde_json::json!([{"kind":"root","sessionId":session_id}]));
         let body = serde_json::json!({"kind":"register", "sessionId":session_id, "data":data});
         Self::from_registration(&post_json_over_tcp(addr, "/api/sessions/events", &body.to_string()).await)
     }

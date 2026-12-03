@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import App from '../../src/app/App'
 import { announceGroupChange } from '../../src/app/entityGroups'
 import { ChatCreationDialog } from '../../src/chats/ChatCreationDialog'
-import { previewChat, type HistoryChat } from '../../src/controllers/chatController'
+import { previewChat, type NativeSessionRecord } from '../../src/controllers/chatController'
 import type { Task, TaskOptions } from '../../src/controllers/taskController'
 import { FakeSessionEventSource, resetFakeEventSources } from '../support/fakeSessionEventSource'
 
@@ -274,10 +274,12 @@ it('Bot 目录失败不会把 Task 当作无关联 Bot 放行', async () => {
   expect(screen.getByTestId('chat-create-submit')).toBeDisabled()
 })
 
-function mockHistoryLaunch(history: Partial<HistoryChat>, getTasks: () => Task[] = () => [TASK], options = RERUN_OPTIONS) {
+function mockHistoryLaunch(history: Partial<NativeSessionRecord>, getTasks: () => Task[] = () => [TASK], options = RERUN_OPTIONS) {
   return mockFetch((url, method, body) => {
     if (url === '/api/chats/history?page=1') return jsonResponse(200, {
-      sessions: [{ chatId: 'past-chat', sessionName: '历史 Chat', firstRecordedAt: 1_700_000_000_000, records: [], ...history }],
+      sessions: [{ chatId: 'past-chat', firstRecordedAt: 1_700_000_000_000, records: [
+        { sessionId: 'own-native-history', agentType: 'pi', firstRecordedAt: 1_700_000_000_000, sessionName: '历史会话', cwd: null, ...history },
+      ] }],
       page: 1, pageSize: 50, total: 1, totalPages: 1,
     })
     if (url === '/api/zones') return jsonResponse(200, { zones: [{ id: 'test/alpha', path: PREVIEW.zone }] })
@@ -313,7 +315,6 @@ it('Rerun 使用历史快照及本次覆盖，分组刷新不丢失选择或改�
   let taskName = TASK.name
   const { calls } = mockHistoryLaunch({
     sourceTaskId: TASK.id, launchOptions,
-    records: [{ sessionId: 'own-native-history', agentType: 'pi', firstRecordedAt: 1_700_000_000_000 }],
   }, () => [{ ...TASK, name: taskName, prompt: 'Task 后来保存的 prompt', skill: 'teach', suite: 'omp-tools' }])
   const dialog = await openHistoryRerun(user)
   const summary = dialog.getByText('Task prompt', { selector: 'summary' })
@@ -353,7 +354,7 @@ it('Rerun 使用历史快照及本次覆盖，分组刷新不丢失选择或改�
   expect(calls.some(call => call.url === '/api/chats/resume')).toBe(false)
 })
 
-it('没有启动快照或原生记录的历史 Chat 可以手动补齐并创建', async () => {
+it('没有启动快照的历史会话可以手动补齐并创建', async () => {
   const user = userEvent.setup()
   const { calls } = mockHistoryLaunch({ agentType: 'pi', cwd: PREVIEW.zone }, () => [{ ...TASK, prompt: '当前 Task prompt' }])
   const dialog = await openHistoryRerun(user)

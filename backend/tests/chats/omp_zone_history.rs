@@ -101,9 +101,9 @@ async fn managed_omp_records_exact_header_after_title_without_changing_native_fi
     assert_eq!(done["stage"],"succeeded");
     let history = history_count(&server,1).await;
     assert_eq!(history["sessions"][0]["records"][0]["sessionId"],"omp-exact-full-native-id-001");
-    assert_eq!(history["sessions"][0]["cwd"],zone);
-    assert_eq!(history["sessions"][0]["sessionName"],done["name"]);
-    assert_eq!(history["sessions"][0]["agentType"],"omp");
+    assert_eq!(history["sessions"][0]["records"][0]["cwd"],zone);
+    assert_eq!(history["sessions"][0]["records"][0]["launchTitle"],done["name"]);
+    assert_eq!(history["sessions"][0]["records"][0]["agentType"],"omp");
     let chat = herdr.chat_registration("omp-exact-full-native-id-001");
     assert_eq!(history["sessions"][0]["chatId"], chat.chat_id);
     assert_eq!(done["chatId"], chat.chat_id);
@@ -210,7 +210,7 @@ async fn omp_header_at_29_seconds_is_recorded_before_the_total_budget_expires() 
     let history = history_count(&server,1).await;
     assert_eq!(history["sessions"][0]["chatId"], chat.chat_id);
     assert_eq!(history["sessions"][0]["records"][0]["sessionId"],"omp-header-at-29-seconds");
-    assert_eq!(history["sessions"][0]["cwd"],zone);
+    assert_eq!(history["sessions"][0]["records"][0]["cwd"],zone);
 }
 
 async fn wait_get(herdr: &HerdrFixture) {

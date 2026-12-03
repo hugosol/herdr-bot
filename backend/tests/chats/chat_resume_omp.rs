@@ -17,10 +17,10 @@ fn setup(root: &TempDir, herdr: &HerdrFixture, file: Option<&Path>) -> herdr_bot
     let integration = root.path().join("required-omp-integration.ts");
     std::fs::write(&integration,"throw new Error('validation must not execute extensions')").unwrap();
     std::fs::write(&config.tasks.metadata_file,format!("skills = []\n[[agents]]\nid = 'omp'\nlabel = 'OMP'\n[[models]]\nid = 'default'\nlabel = 'Default'\n[[models]]\nid = 'task-model'\nlabel = 'Task Model'\nprovider_model = 'task-provider/task-model'\nthinking = {{ omp = ['high'] }}\n[[extensions]]\nid = 'omp-connect-bot'\nlabel = 'Required connection'\nagent = 'omp'\nkind = 'fixed'\nentrypoint = '{}'\n",integration.display())).unwrap();
-    std::fs::write(&config.sessions.history_file, json!([{
-        "chatId":"omp-history-chat","sessionName":"Old OMP","agentType":"omp","cwd":root.path(),"firstRecordedAt":1,
-        "records":[{"sessionId":"omp-old-3b9f-exact","agentType":"omp","cwd":root.path(),"sessionFile":file,"firstRecordedAt":1}]
-    }]).to_string()).unwrap();
+    std::fs::write(&config.sessions.history_file, json!({"version":1,
+        "chats":[{"chatId":"omp-history-chat","firstRecordedAt":1}],
+        "sessions":[{"chatId":"omp-history-chat","sessionId":"omp-old-3b9f-exact","sessionName":"Old OMP","agentType":"omp","cwd":root.path(),"sessionFile":file,"firstRecordedAt":1}]
+    }).to_string()).unwrap();
     config
 }
 async fn resume(config: &herdr_bot::Config) -> common::HttpResponse {
@@ -221,12 +221,12 @@ const STARTUP_FILENAME: &str = "2026-10-29T02-02-16-097Z_01a18564-c4a1-700b-81b2
 
 fn startup_history(root: &TempDir, herdr: &HerdrFixture, file: &Path, with_provenance: bool) -> herdr_bot::Config {
     let config = setup(root, herdr, Some(file));
-    let mut record = json!({"sessionId":STARTUP_UUID,"agentType":"omp","cwd":root.path(),"sessionFile":file,"firstRecordedAt":1});
+    let mut record = json!({"chatId":"omp-history-chat","sessionId":STARTUP_UUID,"sessionName":"New OMP before first write",
+        "agentType":"omp","cwd":root.path(),"sessionFile":file,"firstRecordedAt":1});
     if with_provenance { record["startupIdentityPath"] = json!(file); }
-    std::fs::write(&config.sessions.history_file, json!([{
-        "chatId":"omp-history-chat","sessionName":"New OMP before first write","agentType":"omp","cwd":root.path(),
-        "firstRecordedAt":1,"records":[record]
-    }]).to_string()).unwrap();
+    std::fs::write(&config.sessions.history_file, json!({"version":1,
+        "chats":[{"chatId":"omp-history-chat","firstRecordedAt":1}],"sessions":[record]
+    }).to_string()).unwrap();
     config
 }
 
@@ -284,11 +284,11 @@ async fn omp_unmanaged_startup_path_variants_do_not_affect_resume() {
             let reply = post_json_over_tcp(server.addr(), "/api/sessions/events", &json!({"kind":"register","sessionId":STARTUP_UUID,"data":forged}).to_string()).await;
             assert_eq!(reply.status, 400, "{}", reply.body);
             assert_eq!(serde_json::from_str::<Value>(&reply.body).unwrap()["code"], "invalid-native-session");
-            let external = common::ChatCredentials::register(server.addr(), STARTUP_UUID, data).await;
+            let external = common::ChatCredentials::register(server.addr(), "external-without-startup-proof", data).await;
             assert_ne!(external.chat_id, "omp-history-chat");
             let history: Value = serde_json::from_slice(&std::fs::read(&config.sessions.history_file).unwrap()).unwrap();
-            let external_record = history.as_array().unwrap().iter().find(|row| row["chatId"] == external.chat_id).unwrap();
-            assert!(external_record["records"][0].get("startupIdentityPath").is_none());
+            let external_record = history["sessions"].as_array().unwrap().iter().find(|row| row["chatId"] == external.chat_id).unwrap();
+            assert!(external_record.get("startupIdentityPath").is_none());
         }
         let candidate_file = match fault {
             "different-path" => {

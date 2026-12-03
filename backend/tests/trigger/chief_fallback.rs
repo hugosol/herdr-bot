@@ -89,8 +89,8 @@ async fn absent_chief_starts_bound_chief_with_only_the_fallback_input() {
     let history = ok(get_over_tcp(backend.addr, "/api/chats/history").await);
     assert_eq!(history["total"], 1);
     assert_eq!(history["sessions"][0]["chatId"], chat.chat_id);
-    assert_eq!(history["sessions"][0]["sourceTaskId"], chief);
-    assert_eq!(history["sessions"][0]["launchOptions"]["input"], B);
+    assert_eq!(history["sessions"][0]["records"][0]["sourceTaskId"], chief);
+    assert_eq!(history["sessions"][0]["records"][0]["launchOptions"]["input"], B);
     let started = crate::common::read_json_lines(&fixture.host.path().join("started.jsonl"));
     assert_eq!(started.len(), 1);
     assert!(!crate::common::wait_until(std::time::Duration::from_millis(300), || fixture.submitted().len() > 1).await,

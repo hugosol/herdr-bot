@@ -16,10 +16,10 @@ fn config(root: &TempDir, herdr: &HerdrFixture) -> herdr_bot::Config {
     config
 }
 fn history(config: &herdr_bot::Config, kind: &str, id: &str, file: Option<&Path>) {
-    std::fs::write(&config.sessions.history_file, json!([{
-        "chatId":"history-chat","sessionName":"Same name","agentType":kind,"firstRecordedAt":123,
-        "records":[{"sessionId":id,"agentType":kind,"cwd":file.and_then(Path::parent),"firstRecordedAt":123,"sessionFile":file}]
-    }]).to_string()).unwrap();
+    std::fs::write(&config.sessions.history_file, json!({"version":1,
+        "chats":[{"chatId":"history-chat","firstRecordedAt":123}],
+        "sessions":[{"chatId":"history-chat","sessionId":id,"sessionName":"Same name","agentType":kind,"cwd":file.and_then(Path::parent),"firstRecordedAt":123,"sessionFile":file}]
+    }).to_string()).unwrap();
 }
 fn agent(kind: &str, reference_kind: &str, value: &str, workspace: &str, tab: &str, pane: &str) -> Value {
     json!({"agent":kind,"name":"same-name","cwd":"C:/same cwd","agent_status":"working",
@@ -93,10 +93,10 @@ async fn query_and_focus_failures_never_report_success_or_start_copies() {
         let root = TempDir::new("resume-failures");
         let herdr = HerdrFixture::new("resume-failures");
         let mut config = config(&root,&herdr);
-        std::fs::write(&config.sessions.history_file, json!([{
-            "chatId":"history-chat","agentType":"pi","firstRecordedAt":123,
-            "records":[{"sessionId":"native-one","agentType":"pi","cwd":root.path(),"firstRecordedAt":123}]
-        }]).to_string()).unwrap();
+        std::fs::write(&config.sessions.history_file, json!({"version":1,
+            "chats":[{"chatId":"history-chat","firstRecordedAt":123}],
+            "sessions":[{"chatId":"history-chat","sessionId":"native-one","agentType":"pi","cwd":root.path(),"firstRecordedAt":123}]
+        }).to_string()).unwrap();
         let mut behavior = json!({"native_session":{"agent":"pi","source":"herdr:pi","kind":"id","value":"native-one"}});
         match fault {
             "malformed" => herdr.set_workspaces(json!({"label":"not an inventory array"})),
@@ -160,15 +160,15 @@ async fn resume_loads_each_selected_record_and_rejects_cross_chat_or_agent_selec
     let herdr = HerdrFixture::new("resume-record-selection");
     let config = config(&root, &herdr);
     let selections = [("omp", "native-shared", "older-omp.jsonl"), ("pi", "native-shared", "pi.jsonl"), ("omp", "native-other", "newer-omp.jsonl")];
-    let records: Vec<_> = selections.iter().enumerate().map(|(index, (agent, session, name))| {
+    let mut records: Vec<_> = selections.iter().enumerate().map(|(index, (agent, session, name))| {
         let file = root.path().join(name);
         std::fs::write(&file, format!("{}\n", json!({"type":"session","id":session,"cwd":root.path()}))).unwrap();
-        json!({"sessionId":session,"agentType":agent,"cwd":root.path(),"sessionFile":file,"firstRecordedAt":index+1})
+        json!({"chatId":"history-chat","sessionId":session,"agentType":agent,"cwd":root.path(),"sessionFile":file,"firstRecordedAt":index+1})
     }).collect();
-    let bytes = serde_json::to_vec_pretty(&json!([
-        {"chatId":"history-chat","firstRecordedAt":1,"records":records},
-        {"chatId":"different-chat","firstRecordedAt":2,"records":[{"sessionId":"foreign","agentType":"pi","firstRecordedAt":2}]}
-    ])).unwrap();
+    records.push(json!({"chatId":"different-chat","sessionId":"foreign","agentType":"pi","firstRecordedAt":2}));
+    let bytes = serde_json::to_vec_pretty(&json!({"version":1,"sessions":records,
+        "chats":[{"chatId":"history-chat","firstRecordedAt":1},{"chatId":"different-chat","firstRecordedAt":2}]
+    })).unwrap();
     std::fs::write(&config.sessions.history_file, &bytes).unwrap();
     let server = start_tui(&config).await;
     let history = get_over_tcp(server.addr(), "/api/chats/history").await;
@@ -370,11 +370,11 @@ async fn unavailable_cwd_restores_exact_native_identity_in_configured_default_wo
             let native = root.path().join("original native.jsonl");
             let native_bytes = format!("{}\n", json!({"type":"session","version":3,"id":"native-fallback-exact","cwd":old}));
             std::fs::write(&native, &native_bytes).unwrap();
-            let history_bytes = format!("  {}\n", json!([{
-                "chatId":"history-chat","sessionName":"Fallback Chat","agentType":kind,"originalWorkspaceId":"w-original",
-                "memo":"preserve unchanged","firstRecordedAt":123,"futureMetadata":{"opaque":true},
-                "records":[{"sessionId":"native-fallback-exact","agentType":kind,"cwd":if scenario == "missing" { Value::Null } else { json!(old) },"sessionFile":native,"firstRecordedAt":123}]
-            }]));
+            let history_bytes = format!("  {}\n", json!({"version":1,
+                "chats":[{"chatId":"history-chat","memo":"preserve unchanged","firstRecordedAt":123}],
+                "sessions":[{"chatId":"history-chat","sessionId":"native-fallback-exact","sessionName":"Fallback Chat","agentType":kind,
+                    "originalWorkspaceId":"w-original","cwd":if scenario == "missing" { Value::Null } else { json!(old) },"sessionFile":native,"firstRecordedAt":123}]
+            }));
             std::fs::write(&config.sessions.history_file, &history_bytes).unwrap();
             herdr.set_workspaces(json!([
                 {"workspace_id":"w-original","label":"Original workspace","cwd":root.path(),"worktree":{"checkout_path":root.path().join("different checkout"),"repo_root":root.path()}},
@@ -428,9 +428,9 @@ async fn fallback_registration_keeps_the_original_task_history_directory() {
     let file = root.path().join("native.jsonl");
     let native = format!("{}\n", json!({"type":"session","id":"resume-existing","cwd":old}));
     std::fs::write(&file, &native).unwrap();
-    let record = json!([{"chatId":"history-chat","sessionName":"Original Task Chat","nameFromZone":true,
-        "agentType":"omp","cwd":old,"sourceTaskId":"missing-task","originalWorkspaceId":"original-app","firstRecordedAt":123,
-        "records":[{"sessionId":"resume-existing","agentType":"omp","cwd":old,"sessionFile":file,"firstRecordedAt":123}]}]);
+    let record = json!({"version":1,"chats":[{"chatId":"history-chat","firstRecordedAt":123}],
+        "sessions":[{"chatId":"history-chat","sessionId":"resume-existing","sessionName":"Original Task Chat",
+            "agentType":"omp","cwd":old,"sourceTaskId":"missing-task","originalWorkspaceId":"original-app","sessionFile":file,"firstRecordedAt":123}]});
     std::fs::write(&config.sessions.history_file, record.to_string()).unwrap();
     herdr.set_workspaces(json!([{"workspace_id":"w-default","label":"bot-playground"}]));
     herdr.set_behavior(json!({"default_cwd":actual,
@@ -503,10 +503,9 @@ async fn app_resume_selects_only_the_current_hosts_space_and_directory() {
             let git = std::process::Command::new("git").args(["init", "--quiet"]).arg(root.path()).output().unwrap();
             assert!(git.status.success(), "{}", String::from_utf8_lossy(&git.stderr));
         }
-        let mut row = json!({"chatId":"history-chat","agentType":"pi","cwd":cwd,"firstRecordedAt":123,
-            "records":[{"sessionId":"resume-native","agentType":"pi","cwd":cwd,"firstRecordedAt":123}]});
+        let mut row = json!({"chatId":"history-chat","sessionId":"resume-native","agentType":"pi","cwd":cwd,"firstRecordedAt":123});
         if let Some(id) = original { row["originalWorkspaceId"] = json!(id); }
-        let bytes = format!("  {}\n", json!([row]));
+        let bytes = format!("  {}\n", json!({"version":1,"chats":[{"chatId":"history-chat","firstRecordedAt":123}],"sessions":[row]}));
         std::fs::write(&config.sessions.history_file, &bytes).unwrap();
         let decoy_name = if name == "bot-playground" { "Second configured name" } else { "bot-playground" };
         let mut spaces = vec![
@@ -608,9 +607,9 @@ async fn app_original_lookup_fault_never_falls_back_to_a_valid_default() {
         } else {
             json!({"spaces":[{"id":"space-bad"},{"id":"space-default","name":"bot-playground","tabs":[]}]})
         }}}));
-        let bytes = json!([{"chatId":"history-chat","agentType":"pi","cwd":root.path(),
-            "originalWorkspaceId":"space-original","firstRecordedAt":123,
-            "records":[{"sessionId":"app-fault","agentType":"pi","cwd":root.path(),"firstRecordedAt":123}]}]).to_string();
+        let bytes = json!({"version":1,"chats":[{"chatId":"history-chat","firstRecordedAt":123}],
+            "sessions":[{"chatId":"history-chat","sessionId":"app-fault","agentType":"pi","cwd":root.path(),
+                "originalWorkspaceId":"space-original","firstRecordedAt":123}]}).to_string();
         std::fs::write(&config.sessions.history_file, &bytes).unwrap();
         let server = TestServer::start_app(herdr_bot::app_with_power_off(&config, Arc::new(NeverPowerOff))).await;
         let before = common::get_over_tcp(server.addr(), "/api/chats/history").await;
@@ -689,13 +688,13 @@ async fn app_resume_with_correlated_identity(agent: &str, scenario: &str) {
     let stored: Value = serde_json::from_str(&stored.body).unwrap();
     let native = cwd.join("history-native.jsonl");
     std::fs::write(&native, format!("{}\n", json!({"type":"session","id":"app-owner","cwd":cwd}))).unwrap();
-    let bytes = json!([{"chatId":"history-chat","agentType":agent,"cwd":cwd,
-        "sourceTaskId":stored["tasks"][0]["id"],"originalWorkspaceId":"tui:w12","firstRecordedAt":123,
-        "records":[{"sessionId":"app-owner","agentType":agent,"cwd":cwd,"sessionFile":native,"firstRecordedAt":123}]}]).to_string();
+    let bytes = json!({"version":1,"chats":[{"chatId":"history-chat","firstRecordedAt":123}],
+        "sessions":[{"chatId":"history-chat","sessionId":"app-owner","agentType":agent,"cwd":cwd,"sessionFile":native,
+            "sourceTaskId":stored["tasks"][0]["id"],"originalWorkspaceId":"tui:w12","firstRecordedAt":123}]}).to_string();
     std::fs::write(&config.sessions.history_file, &bytes).unwrap();
     let address = server.addr();
     let before = common::get_over_tcp(address, "/api/chats/history").await;
-    assert_eq!(serde_json::from_str::<Value>(&before.body).unwrap()["sessions"][0]["originalWorkspaceId"], "tui:w12");
+    assert_eq!(serde_json::from_str::<Value>(&before.body).unwrap()["sessions"][0]["records"][0]["originalWorkspaceId"], "tui:w12");
     let started = tokio::spawn(request_resume(address, chat_selection("history-chat", "app-owner", agent)));
     let report_file = if matches!(scenario, "wrong-id" | "header-conflict") {
         let path = cwd.join("different-native.jsonl");
@@ -850,8 +849,9 @@ async fn exact_worktree_metadata_proves_main_root_before_default_cwd_fallback() 
             }
             let native = root.path().join("original.jsonl");
             std::fs::write(&native, format!("{}\n", json!({"type":"session","id":"native-main-root","cwd":old}))).unwrap();
-            let bytes = json!([{"chatId":"history-chat","agentType":kind,"cwd":old,"originalWorkspaceId":"w-original","firstRecordedAt":123,
-                "records":[{"sessionId":"native-main-root","agentType":kind,"cwd":old,"sessionFile":native,"firstRecordedAt":123}]}]).to_string();
+            let bytes = json!({"version":1,"chats":[{"chatId":"history-chat","firstRecordedAt":123}],
+                "sessions":[{"chatId":"history-chat","sessionId":"native-main-root","agentType":kind,"cwd":old,
+                    "originalWorkspaceId":"w-original","sessionFile":native,"firstRecordedAt":123}]}).to_string();
             std::fs::write(&config.sessions.history_file, &bytes).unwrap();
             // repo_root is only a Herdr hint and can name the deleted checkout.
             // The shared Git directory, not that hint, proves the main root.

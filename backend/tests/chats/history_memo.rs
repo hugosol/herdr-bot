@@ -14,12 +14,13 @@ fn config(root: &TempDir, herdr: &HerdrFixture) -> herdr_bot::Config {
     let mut config = common::config(Path::new("unused.bat"), root.path());
     config.sessions.history_file = root.path().join("history.json");
     config.herdr.executable = herdr.executable().to_owned();
-    std::fs::write(&config.sessions.history_file, json!([
-        {"chatId":"chat-one","sessionName":"Legacy","agentType":"pi","cwd":root.path(),"firstRecordedAt":1,"originalWorkspaceId":"w-target",
-         "records":[{"sessionId":"native-one","agentType":"pi","cwd":root.path(),"firstRecordedAt":1}]},
-        {"chatId":"chat-two","sessionName":"Legacy","agentType":"pi","cwd":root.path(),"firstRecordedAt":2,
-         "records":[{"sessionId":"native-two","agentType":"pi","cwd":root.path(),"firstRecordedAt":2}]}
-    ]).to_string()).unwrap();
+    std::fs::write(&config.sessions.history_file, json!({"version":1,
+        "chats":[{"chatId":"chat-one","firstRecordedAt":1}, {"chatId":"chat-two","firstRecordedAt":2}],
+        "sessions":[
+            {"chatId":"chat-one","sessionId":"native-one","agentType":"pi","cwd":root.path(),"firstRecordedAt":1,"originalWorkspaceId":"w-target"},
+            {"chatId":"chat-two","sessionId":"native-two","agentType":"pi","cwd":root.path(),"firstRecordedAt":2}
+        ]
+    }).to_string()).unwrap();
     config
 }
 async fn read(server: &TestServer) -> Value {
@@ -32,7 +33,7 @@ async fn save(server: &TestServer, id: &str, memo: &str) -> common::HttpResponse
         Some(&json!({"chatId":id,"memo":memo}).to_string())).await
 }
 #[tokio::test]
-async fn legacy_memo_is_optional_and_lan_browser_can_save_exact_text_and_clear_it() {
+async fn memo_is_optional_and_lan_browser_can_save_exact_text_and_clear_it() {
     let root = TempDir::new("memo legacy LAN");
     let herdr = HerdrFixture::new("memo legacy LAN");
     let config = config(&root, &herdr);
@@ -88,18 +89,18 @@ async fn workspace_labels_use_one_inventory_and_fail_without_losing_saved_ids_or
     assert_eq!(save(&server, "chat-one", "note").await.status, 200);
     herdr.set_workspaces(json!([{"workspace_id":"w-target","label":"Renamed workspace"}]));
     let first = read(&server).await;
-    assert_eq!(first["sessions"][1]["originalWorkspaceName"], "Renamed workspace");
-    assert!(first["sessions"][0].get("originalWorkspaceName").is_none());
+    assert_eq!(first["sessions"][1]["records"][0]["originalWorkspaceName"], "Renamed workspace");
+    assert!(first["sessions"][0]["records"][0].get("originalWorkspaceName").is_none());
     assert_eq!(herdr.calls().iter().filter(|call| call["kind"] == "workspace_list").count(), 1);
     herdr.set_behavior(json!({"fail_workspace_list":true}));
     let degraded = read(&server).await;
-    assert!(degraded["sessions"][1].get("originalWorkspaceName").is_none());
-    assert_eq!(degraded["sessions"][1]["originalWorkspaceId"], "w-target");
+    assert!(degraded["sessions"][1]["records"][0].get("originalWorkspaceName").is_none());
+    assert_eq!(degraded["sessions"][1]["records"][0]["originalWorkspaceId"], "w-target");
     assert_eq!(degraded["sessions"][1]["memo"], "note");
     herdr.set_behavior(json!({}));
     herdr.set_workspaces(json!([]));
     assert_eq!(read(&server).await, degraded);
-    std::fs::write(&config.sessions.history_file, b"[]").unwrap();
+    std::fs::write(&config.sessions.history_file, br#"{"version":1,"chats":[],"sessions":[]}"#).unwrap();
     let count = herdr.calls().len();
     assert_eq!(read(&server).await["total"], 0);
     assert_eq!(herdr.calls().len(), count, "empty pages never query Herdr");

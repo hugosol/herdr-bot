@@ -54,10 +54,10 @@ async fn end_node_waits_for_every_node_then_explicit_finish_preserves_open_runni
     let dispatched = s.dispatch("end-manager", &["end"]).await;
     assert_eq!(dispatched["canFinish"], true);
     let execution = dispatched["snapshot"]["nodes"]["end"]["execution"].clone();
-    let history: Vec<Value> = serde_json::from_slice(&fs::read(&s.config.sessions.history_file).unwrap()).unwrap();
+    let history: Value = serde_json::from_slice(&fs::read(&s.config.sessions.history_file).unwrap()).unwrap();
     for (session, role) in [("end-chat", "standalone"), ("end-work", "node")] {
         let chat = s.chat(session);
-        let options = &history.iter().find(|row| row["chatId"] == chat.chat_id).unwrap()["launchOptions"];
+        let options = &history["sessions"].as_array().unwrap().iter().find(|row| row["chatId"] == chat.chat_id).unwrap()["launchOptions"];
         assert_eq!(options["agent"], "omp");
         assert_eq!(options["taskType"], "normal");
         assert_eq!(options["role"], role);

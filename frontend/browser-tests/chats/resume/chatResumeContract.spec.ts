@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
-import { fixtureChatConnection, historyChat, registerChat, retireChat, startServer, type E2EServer } from '../../support/support'
+import { fixtureChatConnection, historyCatalog, historyChat, registerChat, retireChat, startServer, type E2EServer } from '../../support/support'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
@@ -61,7 +61,7 @@ for (const kind of ['pi', 'omp'] as const) {
       historyChat({ sessionId: 'same-name-different-native-003', agentType: kind, sessionName: 'Same historical name', cwd, firstRecordedAt: 789 }),
     ]
     const chatId = `chat-${selected}`
-    fs.writeFileSync(historyFile, JSON.stringify(records))
+    fs.writeFileSync(historyFile, JSON.stringify(historyCatalog(records)))
     await server.restart()
     const readHistory = async () => {
       const reply = await fetch(`${server!.baseURL}/api/chats/history`)

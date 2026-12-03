@@ -11,15 +11,17 @@ const cwd = 'C:/private/project'
 const now = 1_700_000_000_000
 const page = {
   sessions: [{
-    chatId, sessionName: 'Long-running Chat', firstRecordedAt: now,
+    chatId, root: { agentType: 'omp', sessionId: 'original-native' }, firstRecordedAt: now,
     records: [
       { sessionId: 'original-native', agentType: 'omp', sessionName: 'Original version', firstRecordedAt: now },
       { sessionId: 'fork-native', agentType: 'omp', sessionName: 'Edited version', firstRecordedAt: now + 1 },
       { sessionId: 'fork-native', agentType: 'pi', sessionName: 'Independent Pi record', firstRecordedAt: now + 2 },
-      { sessionId: 'old-unknown', agentType: null, sessionName: 'Unsupported record', firstRecordedAt: now },
     ],
+  }, {
+    firstRecordedAt: now,
+    records: [{ sessionId: 'ungrouped', agentType: 'pi', sessionName: 'Ungrouped record', firstRecordedAt: now }],
   }],
-  page: 1, pageSize: 50, total: 1, totalPages: 1,
+  page: 1, pageSize: 50, total: 2, totalPages: 1,
 }
 
 afterEach(() => vi.unstubAllGlobals())
@@ -43,12 +45,13 @@ it('offers actions per record, blocks Resume during retained registration and se
   await user.click(screen.getByRole('button', { name: '查看历史会话' }))
   const records = await screen.findAllByRole('listitem')
   expect(records).toHaveLength(4)
-  const [original, edited, pi, unknown] = records.map(record => within(record))
+  const [original, edited, pi, ungrouped] = records.map(record => within(record))
   expect(edited.getByText('Edited version')).toBeVisible()
   expect(pi.getByText('Independent Pi record')).toBeVisible()
   expect(edited.getByRole('button', { name: 'Retro' })).toBeEnabled()
-  expect(unknown.getByRole('button', { name: 'Resume' })).toBeDisabled()
-  expect(unknown.getByRole('button', { name: 'Retro' })).toBeDisabled()
+  expect(ungrouped.getByText('Ungrouped record')).toBeVisible()
+  expect(ungrouped.getByRole('button', { name: 'Resume' })).toBeDisabled()
+  expect(ungrouped.getByRole('button', { name: 'Retro' })).toBeDisabled()
   expect(original.getByRole('button', { name: 'Resume' })).toBeDisabled()
   expect(screen.getByText('此 Chat 已在线接入，不能 Resume。')).toBeVisible()
 

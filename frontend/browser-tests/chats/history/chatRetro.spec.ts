@@ -107,7 +107,7 @@ test('Retro leaves missing Task and missing or ambiguous zone unselected', async
   server = await startServer({ herdr: {} })
   const root = path.dirname(server.configPath)
   const saved = await post('/api/tasks', { name: 'Other task', agent: 'omp', chatName: 'Other {chat.no}', model: 'default', thinking: 'default', skill: null, prompt: '' })
-  await post('/api/sessions/events', { sessionId: 'missing-defaults', kind: 'register', data: { agentType: 'pi', cwd: root, sessionName: 'Missing defaults' } })
+  await registerChat(server, 'missing-defaults', { agentType: 'pi', cwd: root, sessionName: 'Missing defaults' })
   await page.goto(server.baseURL)
   await page.getByRole('button', { name: '查看历史会话' }).click()
   const retro = page.getByRole('row').filter({ hasText: 'Missing defaults' }).getByRole('button', { name: 'Retro', exact: true })

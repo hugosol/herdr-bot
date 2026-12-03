@@ -64,8 +64,8 @@ async fn p42_default_environment_names_unassembled_node_role_and_keeps_run() {
         assert_eq!(execution["chat"]["chatId"], original.chat_id);
         assert_eq!(before["runs"].as_array().unwrap().len(), 1);
         let history_file = &s.config.sessions.history_file;
-        let mut history: Vec<Value> = serde_json::from_slice(&fs::read(history_file).unwrap()).unwrap();
-        let node = history.iter_mut().find(|entry| entry["chatId"] == original.chat_id).unwrap();
+        let mut history: Value = serde_json::from_slice(&fs::read(history_file).unwrap()).unwrap();
+        let node = history["sessions"].as_array_mut().unwrap().iter_mut().find(|entry| entry["chatId"] == original.chat_id).unwrap();
         let node = node.as_object_mut().unwrap();
         assert_eq!(node.remove("launchOptions").unwrap()["role"], "node");
         if missing_source {

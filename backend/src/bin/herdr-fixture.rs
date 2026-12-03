@@ -358,7 +358,7 @@ fn agent_start(args: &[String]) {
         started["actual_cwd"] = json!(env::current_dir().unwrap());
     }
     let mut observation = serde_json::Map::new();
-    for key in ["native_session", "native_cwd", "foreground_cwd", "launch_pid",
+    for key in ["native_session", "native_cwd", "foreground_cwd", "launch_pid", "fork_sources", "session_name",
         "native_session_pending_reads", "native_session_delay_ms", "native_session_gate", "fail_agent_get",
         "fail_agent_get_on_read"] {
         if let Some(value) = behavior.get(key) {
@@ -591,8 +591,9 @@ fn report_launch(settings: &Value, agent: &Value) {
             eprintln!("connection closed after native identity accepted by backend");
             process::exit(1);
         }
+        let fork_sources = setting("fork_sources").cloned().unwrap_or_else(|| json!([{"kind":"root","sessionId":id}]));
         let register = json!({"cwd":agent["cwd"],"agentType":agent["agent"],"sessionFile":file,"pid":pid,
-            "originalWorkspaceId":agent["workspace_id"],"launch":{"launchId":launch,"targetId":target}});
+            "forkSources":fork_sources,"sessionName":setting("session_name"),"originalWorkspaceId":agent["workspace_id"],"launch":{"launchId":launch,"targetId":target}});
         let request = NativeEvent { kind: "register", session_id: &id, data: &register };
         if let Some(SessionEventResponse::Registered { chat_id, token }) = post_session_event(peer, &request, None) {
             let registration = ChatRegistration { session_id: &id, chat_id, token };

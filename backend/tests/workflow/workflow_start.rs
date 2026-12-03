@@ -20,15 +20,13 @@ fn managed_chat(herdr: &HerdrFixture, session: &str) -> ChatCredentials {
 }
 
 fn history_chat<'a>(history: &'a Value, chat: &ChatCredentials) -> &'a Value {
-    history.as_array().unwrap().iter().find(|row| row["chatId"] == chat.chat_id).unwrap()
+    history["sessions"].as_array().unwrap().iter().find(|row| row["chatId"] == chat.chat_id).unwrap()
 }
 
-fn native_record<'a>(chat: &'a Value, session: &str, agent: &str) -> &'a Value {
-    let records = chat["records"].as_array().unwrap();
-    assert_eq!(records.len(), 1);
-    assert_eq!(records[0]["sessionId"], session);
-    assert_eq!(records[0]["agentType"], agent);
-    &records[0]
+fn native_record<'a>(record: &'a Value, session: &str, agent: &str) -> &'a Value {
+    assert_eq!(record["sessionId"], session);
+    assert_eq!(record["agentType"], agent);
+    record
 }
 
 fn assert_connect_bot(args: &[Value], agent: &str) {

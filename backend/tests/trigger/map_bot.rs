@@ -119,9 +119,9 @@ async fn starts_bound_map_and_submits_its_own_requirements_to_the_manager() {
     assert_eq!(history["total"], 1);
     let chat = &history["sessions"][0];
     assert_eq!(chat["chatId"], run["manager"]["chatId"]);
-    assert_eq!(chat["sourceTaskId"], manager);
-    assert_eq!(chat["launchOptions"]["zoneId"], "selected");
-    assert_eq!(chat["launchOptions"]["suite"], "map-omp");
+    assert_eq!(chat["records"][0]["sourceTaskId"], manager);
+    assert_eq!(chat["records"][0]["launchOptions"]["zoneId"], "selected");
+    assert_eq!(chat["records"][0]["launchOptions"]["suite"], "map-omp");
 
     let calls = fixture.host.calls();
     let native = calls.iter().find(|call| call["kind"] == "agent_start").unwrap();

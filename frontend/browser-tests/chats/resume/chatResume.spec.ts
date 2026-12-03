@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
-import { historyChat, registerChat, retireChat, startServer, type E2EServer } from '../../support/support'
+import { historyCatalog, historyChat, registerChat, retireChat, startServer, type E2EServer } from '../../support/support'
 
 // S1/P20/P24: real page receives backend failures, not client-side fabricated
 // success. Each external fault remains on the production adapter path.
@@ -13,7 +13,7 @@ test('delivered mobile page reports the selected record mismatch without trying 
   fs.writeFileSync(native, `${JSON.stringify({ type: 'session', id: 'other-native', cwd })}\n`)
   const record = historyChat({ sessionId: 'native-browser', cwd, agentType: 'pi', sessionName: 'Failure Chat', firstRecordedAt: 1, sessionFile: native })
   const later = { sessionId: 'later-native', cwd, agentType: 'pi' as const, sessionName: 'Another record', firstRecordedAt: 2 }
-  fs.writeFileSync(path.join(path.dirname(server.configPath), 'session-history.json'), JSON.stringify([{ ...record, records: [...record.records, later] }]))
+  fs.writeFileSync(path.join(path.dirname(server.configPath), 'session-history.json'), JSON.stringify(historyCatalog([record, historyChat(later, { chatId: record.chatId })])))
   await page.goto(server.baseURL)
   await page.getByRole('button', { name: '查看历史会话' }).click()
   const selected = page.getByRole('listitem').filter({ hasText: 'Failure Chat' })
@@ -39,7 +39,9 @@ test('retired Chat permits Resume after restart while unsupported records remain
   await retireChat(server, connection)
   const historyFile = path.join(path.dirname(server.configPath), 'session-history.json')
   const saved = JSON.parse(fs.readFileSync(historyFile, 'utf8'))
-  saved.push(historyChat({ sessionId: 'legacy-native', sessionName: 'Legacy Chat', agentType: null, cwd, firstRecordedAt: 1 }))
+  const unsupported = historyCatalog([historyChat({ sessionId: 'legacy-native', sessionName: 'Legacy Chat', agentType: 'unknown', cwd, firstRecordedAt: 1 })])
+  saved.chats.push(...unsupported.chats)
+  saved.sessions.push(...unsupported.sessions)
   fs.writeFileSync(historyFile, JSON.stringify(saved))
   await server.restart()
   server.setHerdrBehavior({ native_session: { agent: 'pi', source: 'herdr:pi', kind: 'id', value: 'native-browser' } })
@@ -82,7 +84,7 @@ for (const agent of ['omp', 'pi'] as const) {
     const nativeBytes = `${JSON.stringify({ type: 'session', version: 3, id, cwd: deleted })}\n`
     fs.writeFileSync(native, nativeBytes)
     const historyFile = path.join(root, 'session-history.json')
-    const bytes = `  ${JSON.stringify([historyChat({ sessionId: id, sessionName: 'Deleted cwd history', agentType: agent, cwd: deleted, sessionFile: native, firstRecordedAt: 123 }, { originalWorkspaceId: 'w-original', memo: 'Keep exact bytes', futureMetadata: { opaque: true } })])}\n`
+    const bytes = `  ${JSON.stringify(historyCatalog([historyChat({ sessionId: id, sessionName: 'Deleted cwd history', agentType: agent, cwd: deleted, sessionFile: native, firstRecordedAt: 123 }, { originalWorkspaceId: 'w-original', memo: 'Keep exact bytes' })]))}\n`
     fs.writeFileSync(historyFile, bytes)
     await server.restart()
     server.setHerdrBehavior({ default_cwd: actual, native_session: { agent, source: `herdr:${agent}`, kind: 'path', value: native } })

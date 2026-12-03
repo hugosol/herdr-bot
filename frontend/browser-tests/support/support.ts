@@ -123,7 +123,7 @@ export async function retireChat(server: E2EServer, connection: ChatConnection):
 export async function registerChat(server: E2EServer, sessionId: string, data: object): Promise<ChatConnection> {
   const response = await fetch(`${server.baseURL}/api/sessions/events`, {
     method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ kind: 'register', sessionId, data }),
+    body: JSON.stringify({ kind: 'register', sessionId, data: { forkSources: [{ kind: 'root', sessionId }], ...data } }),
   })
   if (!response.ok) throw new Error(`Chat registration rejected: ${response.status} ${await response.text()}`)
   const { chatId, token } = await response.json()
@@ -131,9 +131,29 @@ export async function registerChat(server: E2EServer, sessionId: string, data: o
   return { chatId, token }
 }
 
-export function historyChat(record: { sessionId: string; agentType: 'omp' | 'pi' | null; sessionName?: string | null; cwd?: string | null; firstRecordedAt: number; sessionFile?: string | null }, metadata: { chatId?: string; originalWorkspaceId?: string; sourceTaskId?: string; memo?: string; [key: string]: unknown } = {}) {
-  const { sessionName, agentType, cwd, firstRecordedAt, sessionId } = record
-  return { chatId: `chat-${sessionId}`, sessionName, agentType, cwd, firstRecordedAt, records: [record], ...metadata }
+type HistoryFixtureSession = {
+  sessionId: string
+  agentType: 'omp' | 'pi' | 'unknown'
+  sessionName?: string | null
+  cwd?: string | null
+  firstRecordedAt: number
+  sessionFile?: string | null
+}
+
+type HistoryFixtureMetadata = { chatId?: string; originalWorkspaceId?: string; sourceTaskId?: string; memo?: string }
+
+export function historyChat(record: HistoryFixtureSession, metadata: HistoryFixtureMetadata = {}) {
+  return { ...record, ...metadata, chatId: metadata.chatId ?? `chat-${record.sessionId}` }
+}
+
+export function historyCatalog(records: (HistoryFixtureSession & HistoryFixtureMetadata & { chatId: string })[]) {
+  const chats = new Map<string, { chatId: string; firstRecordedAt: number; root: { agentType: string; sessionId: string }; memo?: string }>()
+  const sessions = records.map(({ memo, ...record }) => {
+    const { chatId, firstRecordedAt, agentType, sessionId } = record
+    if (!chats.has(chatId)) chats.set(chatId, { chatId, firstRecordedAt, root: { agentType, sessionId }, memo })
+    return record
+  })
+  return { version: 1, chats: [...chats.values()], sessions }
 }
 
 /** Update scheduler fixture settings without introducing a second TOML table. */

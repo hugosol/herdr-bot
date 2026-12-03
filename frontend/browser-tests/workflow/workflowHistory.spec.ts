@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { test, expect, type Page, type Locator, type TestInfo } from '@playwright/test'
-import { fixtureChatConnection, fixtureChatId, historyChat, postWorkflowFixture, retireChat, startServer, type E2EServer } from '../support/support'
+import { fixtureChatConnection, fixtureChatId, historyCatalog, historyChat, postWorkflowFixture, retireChat, startServer, type E2EServer } from '../support/support'
 import { expectNoHorizontalOverflow } from '../support/ui'
 
 let server: E2EServer | null = null
@@ -10,7 +10,7 @@ const reference = (chatId: string) => ({ chatId, workspaceId: 'saved-workspace',
 const target = (id: string, pane: string) => ({ agent: 'omp', name: `decoy-name-${id}`, workspace_id: 'live-workspace', tab_id: `live-tab-${pane}`, pane_id: pane, focused: false, agent_session: { source: 'herdr:omp', agent: 'omp', kind: 'id', value: id } })
 async function fixture(condition: 'missing' | 'invalid' | 'mismatch' = 'missing') {
   server = await startServer({ separateCwd: true, herdr: { behavior: { agents: [target('manager-native', 'manager-pane'), target('current-native', 'current-pane'), target('old-native', 'old-pane'), target('wrong-native', 'decoy-pane')] } } })
-  fs.writeFileSync(path.join(path.dirname(server.configPath), 'session-history.json'), JSON.stringify(['manager-native', 'current-native', 'old-native'].map(sessionId => historyChat({ sessionId, agentType: 'omp', cwd: server!.cwd, sessionName: 'Same display name', firstRecordedAt: 1000 }))))
+  fs.writeFileSync(path.join(path.dirname(server.configPath), 'session-history.json'), JSON.stringify(historyCatalog(['manager-native', 'current-native', 'old-native'].map(sessionId => historyChat({ sessionId, agentType: 'omp', cwd: server!.cwd, sessionName: 'Same display name', firstRecordedAt: 1000 })))))
   const directory = path.join(server.cwd, '.data/workflow-runs/history-run')
   fs.mkdirSync(directory, { recursive: true })
   if (condition !== 'missing') {
@@ -168,7 +168,7 @@ test('P15.04 P53.01 P68.09 workflow Resume keeps launch model and thinking with 
   const initialStart = initialCalls.filter(call => call.kind === 'agent_start').at(-1)!
   expect((initialStart.args as string[]).slice(0, 4)).toEqual(['--model', 'openai-codex/gpt-6.1-sol', '--thinking', 'high'])
   const sourceHistory = JSON.parse(fs.readFileSync(path.join(root, 'session-history.json'), 'utf8'))
-  expect(sourceHistory.find((chat: { chatId: string }) => chat.chatId === node.chatId).sourceTaskId).toBe(nodeTask.id)
+  expect(sourceHistory.sessions.find((chat: { chatId: string }) => chat.chatId === node.chatId).sourceTaskId).toBe(nodeTask.id)
   const edited = await fetch(`${host.baseURL}/api/tasks/${nodeTask.id}`, {
     method: 'PUT', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ ...nodeConfig, name: 'Renamed source', model: 'deepseek-flash', thinking: 'max', skill: 'code-review', prompt: 'REPLACEMENT INITIAL' }),

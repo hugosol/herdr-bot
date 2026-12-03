@@ -140,7 +140,7 @@ test('Pi save-failed is correlated in server diagnostics only and ends without r
   const before = await currentSnapshot(server!)
   const historyFile = path.join(path.dirname(server!.storageFile), 'session-history.json')
   // Keep empty history readable while denying publication at its destination.
-  fs.writeFileSync(historyFile, '[]')
+  fs.writeFileSync(historyFile, JSON.stringify({ version: 1, chats: [], sessions: [] }))
   const protectedPath = process.platform === 'win32' ? historyFile : path.dirname(historyFile)
   const originalMode = fs.statSync(protectedPath).mode
   fs.chmodSync(protectedPath, process.platform === 'win32' ? 0o444 : 0o555)

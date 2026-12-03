@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
-import { historyChat, registerChat, startServer, type E2EServer } from '../../support/support'
+import { historyCatalog, historyChat, registerChat, startServer, type E2EServer } from '../../support/support'
 
 // Approved seams: S1 real delivered browser and S2 independent HTTP client.
 // Disk fixtures are time-boundary inputs, not an assertion side channel.
@@ -10,12 +10,12 @@ test.afterEach(async () => { await server?.cleanup(); server = null })
 
 function seed(count: number) {
   const file = path.join(path.dirname(server!.configPath), 'session-history.json')
-  fs.writeFileSync(file, JSON.stringify(Array.from({ length: count }, (_, i) => historyChat({
+  fs.writeFileSync(file, JSON.stringify(historyCatalog(Array.from({ length: count }, (_, i) => historyChat({
     sessionId: `native-${String(i + 1).padStart(3, '0')}`,
     sessionName: `Conversation ${i + 1}`,
     agentType: 'omp', cwd: 'C:/project/' + 'long-directory-'.repeat(18),
     firstRecordedAt: 946684800000 + (i + 1) * 1000, sessionFile: null,
-  }))))
+  })))))
   return file
 }
 

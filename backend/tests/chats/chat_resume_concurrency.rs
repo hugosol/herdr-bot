@@ -15,13 +15,14 @@ fn setup(root: &TempDir, herdr: &HerdrFixture) -> herdr_bot::Config {
     config.herdr.executable = herdr.executable().to_owned();
     config.sessions.history_file = root.path().join("history.json");
     config.tasks.storage_file = root.path().join("tasks.json");
-    std::fs::write(&config.sessions.history_file, json!([
-        {"chatId":"chat-one","sessionName":"First Chat","agentType":"pi","firstRecordedAt":1,
-            "records":[{"sessionId":"native-shared","agentType":"pi","cwd":root.path(),"firstRecordedAt":1},
-                       {"sessionId":"native-branch","agentType":"pi","cwd":root.path(),"firstRecordedAt":2}]},
-        {"chatId":"chat-two","sessionName":"Second Chat","agentType":"pi","firstRecordedAt":2,
-            "records":[{"sessionId":"native-shared","agentType":"pi","cwd":root.path(),"firstRecordedAt":2}]}
-    ]).to_string()).unwrap();
+    std::fs::write(&config.sessions.history_file, json!({"version":1,
+        "chats":[{"chatId":"chat-one","firstRecordedAt":1},{"chatId":"chat-two","firstRecordedAt":2}],
+        "sessions":[
+            {"chatId":"chat-one","sessionId":"native-shared","agentType":"pi","cwd":root.path(),"firstRecordedAt":1},
+            {"chatId":"chat-one","sessionId":"native-branch","agentType":"pi","cwd":root.path(),"firstRecordedAt":2},
+            {"chatId":"chat-two","sessionId":"native-secondary","agentType":"pi","cwd":root.path(),"firstRecordedAt":2}
+        ]
+    }).to_string()).unwrap();
     config
 }
 async fn resume(addr: SocketAddr, chat_id: &str, session_id: &str) -> common::HttpResponse {
@@ -108,19 +109,21 @@ async fn other_chats_and_separate_instances_are_not_blocked_by_an_active_resume(
     let addr = server.addr();
     let first = tokio::spawn(resume(addr, "chat-one", "native-shared"));
     wait_call(&herdr, "agent_start", 1).await;
-    herdr.set_behavior(behavior.clone());
+    let mut secondary = behavior.clone();
+    secondary["native_session"]["value"] = json!("native-secondary");
+    herdr.set_behavior(secondary);
     let independent_host = HerdrFixture::new("separate-resume-instance");
     independent_host.set_behavior(behavior);
     let mut independent_config = config.clone();
     independent_config.herdr.executable = independent_host.executable().to_owned();
     let second_instance = start(&independent_config, &independent_host).await;
-    for (requester, chat) in [(addr, "chat-two"), (second_instance.addr(), "chat-one")] {
-        let reply = tokio::time::timeout(Duration::from_secs(8), resume(requester, chat, "native-shared"))
+    for (requester, chat, session) in [(addr, "chat-two", "native-secondary"), (second_instance.addr(), "chat-one", "native-shared")] {
+        let reply = tokio::time::timeout(Duration::from_secs(8), resume(requester, chat, session))
             .await.expect("unrelated operations must not wait for the held Chat");
         assert_eq!(reply.status, 200, "{}", reply.body);
         assert_eq!(serde_json::from_str::<Value>(&reply.body).unwrap()["outcome"], "restored");
     }
-    assert_eq!(herdr.chat_registration("native-shared").chat_id, "chat-two");
+    assert_eq!(herdr.chat_registration("native-secondary").chat_id, "chat-two");
     assert_eq!(independent_host.chat_registration("native-shared").chat_id, "chat-one");
     std::fs::write(&release, b"release").unwrap();
     let reply = first.await.unwrap();
