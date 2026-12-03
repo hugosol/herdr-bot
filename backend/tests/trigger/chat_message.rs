@@ -406,6 +406,8 @@ async fn pending_restoration_is_not_chief_absence() {
     let backend = fixture.start().await;
     let chief = task(&fixture, &backend, "chief").await;
     let (old, _) = start_chat(&fixture, &backend, &chief, "restoring").await;
+    let claim = current(&backend).await;
+    ok(post_json_over_tcp(backend.addr, "/api/chief/release", &json!({"claimId":claim["claimId"]}).to_string()).await);
     let submissions_before = fixture.submitted();
     drop(backend);
     schedule(&fixture, once_after(4), json!({"type":"current_chief"}));
@@ -517,8 +519,8 @@ async fn ambiguous_send_does_not_reclassify_or_replay_the_message() {
     drop(backend);
 
     let backend = fixture.start().await;
-    action_outcome(&fixture, "load-witness", "chief-absent").await;
-    assert!(current(&backend).await.is_null());
+    action_outcome(&fixture, "load-witness", "chief-offline").await;
+    assert_eq!(current(&backend).await, claim);
     assert!(!crate::common::wait_until(window, || {
         fs::read_to_string(fixture.path().join("backend.stderr")).unwrap().contains("rule=deliver ")
     }).await, "the expired invocation cannot resume on restart");

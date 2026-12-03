@@ -186,8 +186,8 @@ async fn concurrent_trigger_calls_cannot_replace_a_starting_or_registered_chief(
     assert_eq!(ok(get_over_tcp(backend.addr, "/api/chats/history").await)["total"], 1);
 }
 
-// P30: restart clears an old registration, not the old native process. A
-// distinct claim and launch are allowed without adopting or closing that owner.
+// Restart revokes admission, not the claim or the native process. After
+// explicit release, fallback can launch a distinct chief without closing the old owner.
 #[tokio::test]
 async fn trigger_claim_is_independent_of_an_old_process_after_restart() {
     let fixture = Fixture::new();
@@ -210,6 +210,12 @@ async fn trigger_claim_is_independent_of_an_old_process_after_restart() {
     let old_claim = active_chief(&backend, &old).await;
     let old_target = last_started_alias(&fixture);
     let submissions_before = fixture.submitted();
+    drop(backend);
+
+    let backend = fixture.start().await;
+    assert_eq!(current(&backend).await, old_claim);
+    assert_eq!(qualify(&backend, &old).await, 401);
+    ok(post_json_over_tcp(backend.addr, "/api/chief/release", &json!({"claimId":old_claim["claimId"]}).to_string()).await);
     drop(backend);
 
     fixture.definitions(json!([fall_back_to_chief("chief-after-restart")]));

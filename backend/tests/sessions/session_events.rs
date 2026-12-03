@@ -187,7 +187,7 @@ async fn register_reports_online_count_and_publishes_the_view() {
     let mut server = SessionServer::start().await;
 
     let response = server
-        .post(r#"{"sessionId":"s1","kind":"register","data":{"cwd":"C:/work","agentType":"omp"}}"#)
+        .post(r#"{"sessionId":"s1","kind":"register","data":{"cwd":"C:/work","agentType":"omp","forkSources":[{"kind":"root","sessionId":"s1"}]}}"#)
         .await;
     let chat = registration(&response, 1);
     assert_eq!(upsert_view(server.take_frame()), json!({
@@ -380,7 +380,7 @@ async fn oversized_event_payload_is_rejected() {
     let small_cwd = "a".repeat(8_000);
     let response = server
         .post(&format!(
-            r#"{{"sessionId":"s1","kind":"register","data":{{"agentType":"omp","cwd":"{small_cwd}"}}}}"#
+            r#"{{"sessionId":"s1","kind":"register","data":{{"agentType":"omp","cwd":"{small_cwd}","forkSources":[{{"kind":"root","sessionId":"s1"}}]}}}}"#
         ))
         .await;
     assert_eq!(response.status, 200, "8KB 以内必须照常接受");
@@ -404,13 +404,13 @@ async fn query_strings_are_rejected_as_unexpected_parameters() {
     let with_body = post_json_over_tcp(
         server.server.addr(),
         "/api/sessions/events?proxy=false",
-        r#"{"sessionId":"s1","kind":"register","data":{"cwd":"C:/work","agentType":"omp"}}"#,
+        r#"{"sessionId":"s1","kind":"register","data":{"cwd":"C:/work","agentType":"omp","forkSources":[{"kind":"root","sessionId":"s1"}]}}"#,
     )
     .await;
     assert_rejected(&with_body, 400, "unexpected-parameters");
 
     // 被拒绝的请求没有建行。
-    let response = server.post(r#"{"sessionId":"s1","kind":"register","data":{"cwd":"C:/work","agentType":"omp"}}"#).await;
+    let response = server.post(r#"{"sessionId":"s1","kind":"register","data":{"cwd":"C:/work","agentType":"omp","forkSources":[{"kind":"root","sessionId":"s1"}]}}"#).await;
     registration(&response, 1);
 }
 
