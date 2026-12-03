@@ -41,14 +41,86 @@ async function launch(user: UserEvent, name: string) {
   return screen.findByRole('tab', { name })
 }
 
-function emitSnapshot(chat: typeof alpha, update: object) {
+function chatSource(chat: typeof alpha) {
   const source = FakeSessionEventSource.instances.find(item => {
     const url = new URL(item.url, window.location.href)
     return !item.closed && url.pathname === base + '/events' && url.searchParams.get('ids')?.split(',').includes(chat.chatId)
   })
   expect(source, `missing SSE for ${chat.chatId}`).toBeDefined()
-  act(() => source?.emit('snapshot', { ...chat, ...update }))
+  return source!
 }
+
+function emitSnapshot(chat: typeof alpha, update: object) {
+  act(() => chatSource(chat).emit('snapshot', { ...chat, ...update }))
+}
+
+it('pi-durable:tools updates the original row through all native states and restores history without duplicates', async () => {
+  // S1 view fixture only (P28/P30), not evidence of tool execution. A view
+  // appending snapshots, keying by state/callId alone, or translating native
+  // statuses cannot preserve the original row through progress and replay.
+  const user = openApp()
+  await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
+  await launch(user, 'Alpha')
+  const transcript = within(screen.getByRole('list', { name: '对话正文' }))
+  const current = { conversationId: 1, entryId: 8, callId: 'same-call', name: 'read', path: 'left/same.txt' }
+  const earlier = { ...current, entryId: 3, path: 'right/same.txt', status: 'done', isError: false }
+  function update(status: string, isError?: boolean) {
+    emitSnapshot(alpha, { working: status !== 'done', tools: [earlier, { ...current, status, isError }] })
+  }
+  const rowFor = (file: string) => transcript.getByText(file, { exact: true }).closest('li')!
+  update('pending')
+  const row = rowFor('left/same.txt')
+  expect(within(row).getByText('pending', { exact: true })).toBeVisible()
+  for (const status of ['running', 'sleeping', 'waiting']) {
+    update(status)
+    expect(rowFor('left/same.txt')).toBe(row)
+    expect(within(row).getByText(status, { exact: true })).toBeVisible()
+  }
+  update('done', true)
+  expect(within(row).getByText('done', { exact: true })).toBeVisible()
+  expect(within(row).getByText('错误', { exact: true })).toBeVisible()
+  expect(within(rowFor('right/same.txt')).queryByText('错误')).not.toBeInTheDocument()
+  act(() => { chatSource(alpha).fail(); chatSource(alpha).open() })
+  update('done', true)
+  expect(transcript.getAllByRole('listitem')).toEqual([rowFor('right/same.txt'), row])
+})
+
+it('pi-durable:tools shows only the approved single-line fields and does not treat done as success', async () => {
+  // S1/P29/P31/P32: fixed examples distinguish preserving the pipeline
+  // from program-only output, clipping from wrapping, and an absent result
+  // from a successful one. Payload sentinels remain valid assistant text.
+  const user = openApp()
+  await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
+  await launch(user, 'Alpha')
+  const transcript = within(screen.getByRole('list', { name: '对话正文' }))
+  const tool = { conversationId: 1, entryId: 2, status: 'done', isError: false }
+  const payload = ['private-write', 'private-old', 'private-new', 'private-result', 'private-stdout', 'private-stderr']
+  const short = "printf 'a  b' |\r\n  sed 's/a/A/'\n\t| tee output.txt"
+  const longPrefix = 'printf %s "' + 'x'.repeat(108)
+  emitSnapshot(alpha, { working: false, tools: [
+    { ...tool, callId: 'r', name: 'read', path: 'left/same.txt', offset: 2, limit: 1, result: payload[3] },
+    { ...tool, callId: 'w', name: 'write', path: 'right/same.txt', content: payload[0] },
+    { ...tool, callId: 'e', name: 'edit', path: 'edits/same.txt', edits: [{ oldText: payload[1], newText: payload[2] }] },
+    { ...tool, callId: 'b1', name: 'bash', command: short, timeout: 3, isError: undefined, stdout: payload[4], stderr: payload[5] },
+    { ...tool, callId: 'b2', name: 'bash', command: longPrefix + '" | tee discarded.txt' },
+  ], messages: [{ entryId: 3, role: 'assistant', text: payload.join(' ') }] })
+  const [read, write, edit, shell, clipped, answer] = transcript.getAllByRole('listitem')
+  expect(within(read).getByText('left/same.txt', { exact: true })).toBeVisible()
+  expect(within(read).getByText('offset=2', { exact: true })).toBeVisible()
+  expect(within(read).getByText('limit=1', { exact: true })).toBeVisible()
+  expect(within(write).getByText('right/same.txt', { exact: true })).toBeVisible()
+  expect(within(edit).getByText('edits/same.txt', { exact: true })).toBeVisible()
+  expect(shell.querySelector('code')?.textContent).toBe("printf 'a  b' | sed 's/a/A/' | tee output.txt")
+  expect(within(shell).getByText('timeout=3s', { exact: true })).toBeVisible()
+  expect(within(shell).getByText('done', { exact: true })).toBeVisible()
+  expect(within(shell).getByText('结果未确认', { exact: true })).toBeVisible()
+  expect(clipped.querySelector('code')?.textContent).toBe(longPrefix + '…')
+  expect(within(clipped).queryByText(/timeout|结果未确认|错误/)).not.toBeInTheDocument()
+  for (const row of [read, write, edit, shell, clipped]) {
+    for (const sentinel of payload) expect(row).not.toHaveTextContent(sentinel)
+  }
+  expect(answer).toHaveTextContent(payload.join(' '))
+})
 
 afterEach(() => {
   vi.unstubAllGlobals()

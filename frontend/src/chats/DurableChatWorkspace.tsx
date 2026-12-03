@@ -1,6 +1,58 @@
 import { useEffect, useState } from 'react'
 import { observeDurableChats, sendDurableInput, type DurableChat, type DurableSnapshot } from '../controllers/chatController'
 
+type ToolSummary = NonNullable<DurableSnapshot['tools']>[number]
+const COMMAND_SUMMARY_LIMIT = 120
+
+function commandSummary(command: string) {
+  const line = command.replace(/[\r\n\u2028\u2029]+[ \t]*/g, ' ')
+  if (line.length <= COMMAND_SUMMARY_LIMIT) return line
+  let prefixEnd = 0
+  let characters = 0
+  for (const character of line) {
+    characters++
+    if (characters > COMMAND_SUMMARY_LIMIT) return line.slice(0, prefixEnd) + '…'
+    if (characters < COMMAND_SUMMARY_LIMIT) prefixEnd += character.length
+  }
+  return line
+}
+
+function toolRow(tool: ToolSummary) {
+  const argument = tool.name === 'bash' ? commandSummary(tool.command ?? '') : tool.path
+  const result = tool.status !== 'done' ? null
+    : tool.isError === true ? '错误' : tool.isError === undefined ? '结果未确认' : null
+  return <li className="durable-tool" key={`tool:${tool.conversationId}:${tool.entryId}:${tool.callId}`}>
+    <span>{tool.name}</span>
+    <code>{argument}</code>
+    {tool.name === 'read' && tool.offset !== undefined && <small>offset={tool.offset}</small>}
+    {tool.name === 'read' && tool.limit !== undefined && <small>limit={tool.limit}</small>}
+    {tool.name === 'bash' && tool.timeout !== undefined && <small>timeout={tool.timeout}s</small>}
+    <span>{tool.status}</span>
+    {result && <span className="durable-tool-result">{result}</span>}
+  </li>
+}
+
+function transcriptRows(snapshot: DurableSnapshot) {
+  const rows = []
+  const { messages, tools } = snapshot
+  let toolIndex = 0
+  let tool = tools?.[toolIndex]
+  for (const message of messages) {
+    while (tool && tool.entryId < message.entryId) {
+      rows.push(toolRow(tool))
+      tool = tools?.[++toolIndex]
+    }
+    rows.push(<li key={message.entryId}>
+      <span>{message.role === 'user' ? '用户' : '助手'}</span><p>{message.text}</p>
+    </li>)
+  }
+  while (tool) {
+    rows.push(toolRow(tool))
+    tool = tools?.[++toolIndex]
+  }
+  return rows
+}
+
 function Composer({ chat, unavailable }: { chat: DurableChat; unavailable: boolean }) {
   const [draft, setDraft] = useState('')
   const [submitting, setSubmitting] = useState(false)
@@ -81,9 +133,7 @@ export function DurableChatWorkspace({ chats, selectedId, onSelect }: {
         {snapshot?.failure && <p role="alert">{snapshot.failure.message}</p>}
         {snapshot?.inputFailure && <p role="alert">{snapshot.inputFailure.message}</p>}
         <ol className="durable-transcript" aria-label="对话正文">
-          {snapshot?.messages.map(message => <li key={message.entryId}>
-            <span>{message.role === 'user' ? '用户' : '助手'}</span><p>{message.text}</p>
-          </li>)}
+          {snapshot && transcriptRows(snapshot)}
           {snapshot?.streamingText && <li><span>助手（生成中）</span><p>{snapshot.streamingText}</p></li>}
         </ol>
         <Composer chat={chat} unavailable={snapshot?.status === 'failed'} />

@@ -3,6 +3,8 @@
 mod auth_errors;
 #[path = "interaction.rs"]
 mod interaction;
+#[path = "tools.rs"]
+mod tools;
 
 use super::common::{TestServer, get_over_tcp, post_json_over_tcp};
 use herdr_bot::Config;

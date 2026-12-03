@@ -234,14 +234,45 @@ export async function launchDurableChat(input: {
 
 type DurableMessage = { entryId: number; role: 'user' | 'assistant'; text: string }
 
+type DurableTool = {
+  conversationId: number
+  entryId: number
+  callId: string
+  status: 'pending' | 'running' | 'sleeping' | 'waiting' | 'done'
+  isError?: boolean
+} & (
+  | { name: 'read'; path?: string; offset?: number; limit?: number }
+  | { name: 'write' | 'edit'; path?: string }
+  | { name: 'bash'; command?: string; timeout?: number }
+)
+
 export type DurableSnapshot = {
   status: 'ready' | 'failed'
   messages: DurableMessage[]
+  tools?: DurableTool[]
   streamingText?: string
   working: boolean
   inputCompleted?: string
   inputFailure?: { requestId: string; code: string; message: string }
   failure?: { code: string; message: string }
+}
+
+const toolStatuses = { pending: true, running: true, sleeping: true, waiting: true, done: true }
+const optionalToolNumber = (value: unknown) => value === undefined || (typeof value === 'number' && Number.isFinite(value))
+
+function isDurableTool(value: unknown): value is DurableTool {
+  if (typeof value !== 'object' || value === null) return false
+  const tool = value as Record<string, unknown>
+  if (!Number.isSafeInteger(tool.conversationId) || !Number.isSafeInteger(tool.entryId) || !isString(tool.callId) ||
+      !isString(tool.status) || !Object.hasOwn(toolStatuses, tool.status) ||
+      (tool.isError !== undefined && typeof tool.isError !== 'boolean')) return false
+  switch (tool.name) {
+    case 'read': return isNullableString(tool.path) && optionalToolNumber(tool.offset) && optionalToolNumber(tool.limit)
+    case 'write':
+    case 'edit': return isNullableString(tool.path)
+    case 'bash': return isNullableString(tool.command) && optionalToolNumber(tool.timeout)
+    default: return false
+  }
 }
 
 function isDurableSnapshot(value: unknown): value is DurableSnapshot & Pick<DurableChat, 'chatId' | 'runId'> {
@@ -250,6 +281,7 @@ function isDurableSnapshot(value: unknown): value is DurableSnapshot & Pick<Dura
   return isString(view.chatId) && isString(view.runId) && (view.status === 'ready' || view.status === 'failed') &&
     Array.isArray(view.messages) && view.messages.every(message => message && Number.isSafeInteger(message.entryId) &&
       (message.role === 'user' || message.role === 'assistant') && isString(message.text)) &&
+    (view.tools === undefined || (Array.isArray(view.tools) && view.tools.every(isDurableTool))) &&
     typeof view.working === 'boolean' && isNullableString(view.streamingText) && isNullableString(view.inputCompleted) &&
     (view.inputFailure === undefined || (isErrorBody(view.inputFailure) &&
       'requestId' in view.inputFailure && isString(view.inputFailure.requestId))) &&
