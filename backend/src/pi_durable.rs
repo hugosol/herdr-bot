@@ -12,11 +12,12 @@ use std::{
 
 use axum::{
     Json, Router,
-    extract::{Path as ChatPath, State},
+    extract::{Path as ChatPath, Query, State},
     http::StatusCode,
     response::{IntoResponse, Response, sse::{Event, KeepAlive, Sse}},
     routing::{get, post},
 };
+use futures_util::{Stream, StreamExt, stream};
 use serde::{Deserialize, Serialize};
 use tokio::sync::{oneshot, watch};
 use windows_sys::Win32::{Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT}, System::Threading::{GetExitCodeProcess, GetProcessId, WaitForSingleObject}};
@@ -212,6 +213,11 @@ struct View {
     #[serde(skip_serializing_if = "Option::is_none")]
     initial_input_failure: Option<InputResult>,
     messages: VecDeque<Message>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    streaming_text: String,
+    working: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    input_completed: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     input_failure: Option<InputFailure>,
 }
@@ -312,9 +318,10 @@ struct Frame {
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 enum RuntimeEvent {
     Ready { conversation_id: u64, pid: u32 },
-    Message { message: Message },
+    Conversation { messages: Vec<Message>, streaming_text: String, working: bool },
     InputAccepted { command_id: u64, submission_id: u64 },
     InputRejected { command_id: u64 },
+    InputCompleted { request_id: String },
     InputFailed { request_id: String, code: InputFailureCode },
     Error { code: FailureCode },
 }
@@ -339,6 +346,7 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/api/chats/pi-durable/{id}", get(read_chat))
         .route("/api/chats/pi-durable/{id}/input", post(submit_input))
         .route("/api/chats/pi-durable/{id}/events", get(events))
+        .route("/api/chats/pi-durable/events", get(workspace_events))
 }
 
 async fn launch(State(state): State<AppState>, Json(request): Json<LaunchRequest>) -> Response {
@@ -355,7 +363,8 @@ async fn launch(State(state): State<AppState>, Json(request): Json<LaunchRequest
     let initial = View {
         chat_id: id.clone(), run_id: run_id.clone(), conversation_id: None,
         name: input.name.clone(), zone_id: input.zone_id.clone(), status: Status::Starting,
-        pid: None, failure: None, messages: VecDeque::new(), input_failure: None,
+        pid: None, failure: None, messages: VecDeque::new(), streaming_text: String::new(),
+        working: false, input_completed: None, input_failure: None,
         source_task_id, launch_options, initial_input_failure: None,
     };
     let (status, mut observer) = watch::channel(initial);
@@ -396,14 +405,32 @@ async fn read_chat(State(state): State<AppState>, ChatPath(id): ChatPath<String>
 
 async fn events(State(state): State<AppState>, ChatPath(id): ChatPath<String>) -> Response {
     let Some(chat) = state.pi_durable.get(&id) else { return not_found(); };
-    let stream = futures_util::stream::unfold((chat.status.subscribe(), true), |(mut status, first)| async move {
+    Sse::new(snapshots(chat.status.subscribe())).keep_alive(KeepAlive::default()).into_response()
+}
+
+#[derive(Deserialize)]
+struct WorkspaceEvents { ids: String }
+
+async fn workspace_events(State(state): State<AppState>, Query(query): Query<WorkspaceEvents>) -> Response {
+    // A browser has a finite connection pool per origin. Multiplex the open
+    // Chats rather than taking one durable HTTP connection per tab.
+    let observers: Vec<_> = {
+        let chats = state.pi_durable.chats.lock().unwrap();
+        query.ids.split(',').filter_map(|id| chats.get(id).map(|chat| chat.status.subscribe())).collect()
+    };
+    if observers.is_empty() { return not_found(); }
+    let events = stream::select_all(observers.into_iter().map(|observer| snapshots(observer).boxed()));
+    Sse::new(events).keep_alive(KeepAlive::default()).into_response()
+}
+
+fn snapshots(status: watch::Receiver<View>) -> impl Stream<Item = Result<Event, Infallible>> {
+    stream::unfold((status, true), |(mut status, first)| async move {
         if !first && status.changed().await.is_err() { return None; }
         let data = serde_json::to_string(&*status.borrow_and_update()).expect("serializable Chat view");
         let mut event = Event::default().event("snapshot").data(data);
         if first { event = event.retry(Duration::from_secs(2)); }
-        Some((Ok::<_, Infallible>(event), (status, false)))
-    });
-    Sse::new(stream).keep_alive(KeepAlive::default()).into_response()
+        Some((Ok(event), (status, false)))
+    })
 }
 
 #[derive(Deserialize)]
@@ -577,15 +604,24 @@ impl Chat {
             RuntimeEvent::Error { code } => Err(code.failure()),
             event if self.status.borrow().status == Status::Ready => {
                 match event {
-                    RuntimeEvent::Message { message } => self.status.send_modify(|view| {
-                        if view.messages.len() == MESSAGE_WINDOW { view.messages.pop_front(); }
-                        view.messages.push_back(message);
+                    RuntimeEvent::Conversation { messages, streaming_text, working } => self.status.send_modify(|view| {
+                        for message in messages {
+                            if view.messages.len() == MESSAGE_WINDOW { view.messages.pop_front(); }
+                            view.messages.push_back(message);
+                        }
+                        view.streaming_text = streaming_text;
+                        view.working = working;
                     }),
                     RuntimeEvent::InputAccepted { command_id, submission_id } if submission_id != 0 => {
                         self.complete_input(command_id, Some(submission_id));
                     }
                     RuntimeEvent::InputRejected { command_id } => self.complete_input(command_id, None),
+                    RuntimeEvent::InputCompleted { request_id } => self.status.send_modify(|view| {
+                        view.input_completed = Some(request_id);
+                        view.input_failure = None;
+                    }),
                     RuntimeEvent::InputFailed { request_id, code } => self.status.send_modify(|view| {
+                        view.input_completed = None;
                         view.input_failure = Some(InputFailure { request_id, message: code.message(), code });
                     }),
                     _ => return Err(FailureCode::InvalidProtocol.failure()),
@@ -632,7 +668,12 @@ impl Chat {
                 failure.exit_unconfirmed = true;
             }
         }
-        self.status.send_modify(|view| { view.status = Status::Failed; view.failure = Some(failure); });
+        self.status.send_modify(|view| {
+            view.status = Status::Failed;
+            view.failure = Some(failure);
+            view.working = false;
+            view.streaming_text.clear();
+        });
         self.pending.lock().unwrap().clear();
     }
 }

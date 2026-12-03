@@ -9,6 +9,7 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import net from 'node:net'
+import { createServer, type RequestListener } from 'node:http'
 import { randomInt } from 'node:crypto'
 import path from 'node:path'
 import readline from 'node:readline'
@@ -192,6 +193,24 @@ async function browserListenAddress(address: string): Promise<string> {
     if (await promise) return `${host}:${port}`
   }
   throw new Error('无法为浏览器夹具分配安全的动态端口')
+}
+
+/** A controlled HTTP dependency for browser scenarios, never exposed off-machine. */
+export async function startLoopbackHttpServer(listener: RequestListener) {
+  const address = await browserListenAddress('127.0.0.1:0')
+  const port = Number(address.slice(address.lastIndexOf(':') + 1))
+  const server = createServer(listener)
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(port, '127.0.0.1', () => resolve())
+  })
+  return {
+    baseURL: 'http://' + address,
+    close: () => new Promise<void>((resolve, reject) => {
+      server.close(error => error ? reject(error) : resolve())
+      server.closeAllConnections()
+    }),
+  }
 }
 
 function writeConfig(

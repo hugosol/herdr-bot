@@ -232,6 +232,54 @@ export async function launchDurableChat(input: {
   return { kind: 'unreachable' }
 }
 
+type DurableMessage = { entryId: number; role: 'user' | 'assistant'; text: string }
+
+export type DurableSnapshot = {
+  status: 'ready' | 'failed'
+  messages: DurableMessage[]
+  streamingText?: string
+  working: boolean
+  inputCompleted?: string
+  inputFailure?: { requestId: string; code: string; message: string }
+  failure?: { code: string; message: string }
+}
+
+function isDurableSnapshot(value: unknown): value is DurableSnapshot & Pick<DurableChat, 'chatId' | 'runId'> {
+  if (typeof value !== 'object' || value === null) return false
+  const view = value as Record<string, unknown>
+  return isString(view.chatId) && isString(view.runId) && (view.status === 'ready' || view.status === 'failed') &&
+    Array.isArray(view.messages) && view.messages.every(message => message && Number.isSafeInteger(message.entryId) &&
+      (message.role === 'user' || message.role === 'assistant') && isString(message.text)) &&
+    typeof view.working === 'boolean' && isNullableString(view.streamingText) && isNullableString(view.inputCompleted) &&
+    (view.inputFailure === undefined || (isErrorBody(view.inputFailure) &&
+      'requestId' in view.inputFailure && isString(view.inputFailure.requestId))) &&
+    (view.failure === undefined || isErrorBody(view.failure))
+}
+
+const durableChatUrl = (chatId: string) => '/api/chats/pi-durable/' + encodeURIComponent(chatId)
+
+export function sendDurableInput(chat: Pick<DurableChat, 'chatId' | 'runId'>, requestId: string, text: string): Promise<ChatResult<{ submissionId: number }>> {
+  return request(durableChatUrl(chat.chatId) + '/input', jsonInit('POST', { runId: chat.runId, requestId, text }),
+    (value): value is { submissionId: number } => {
+      if (typeof value !== 'object' || value === null) return false
+      const receipt = value as Record<string, unknown>
+      return receipt.chatId === chat.chatId && receipt.runId === chat.runId && receipt.requestId === requestId &&
+        typeof receipt.submissionId === 'number' && Number.isSafeInteger(receipt.submissionId) && receipt.submissionId > 0
+    })
+}
+
+export function observeDurableChats(chats: readonly DurableChat[], receive: (runId: string, snapshot: DurableSnapshot) => void) {
+  const expectedRuns = new Map(chats.map(chat => [chat.chatId, chat.runId]))
+  const query = new URLSearchParams({ ids: [...expectedRuns.keys()].join(',') })
+  const source = new EventSource('/api/chats/pi-durable/events?' + query)
+  source.addEventListener('snapshot', event => {
+    let value: unknown
+    try { value = JSON.parse(event.data) } catch { return }
+    if (isDurableSnapshot(value) && expectedRuns.get(value.chatId) === value.runId) receive(value.runId, value)
+  })
+  return () => source.close()
+}
+
 /** 读取同一次创建当前阶段；成功只在后端确认就绪与提交之后出现。 */
 export function fetchChatCreation(id: string): Promise<ChatResult<ChatCreation>> {
   return request(`/api/chats/${encodeURIComponent(id)}`, undefined, isCreation)

@@ -10,7 +10,7 @@ const infrastructure = new Map([
   ['backend/tests/common/mod.rs', new Set(['bind_app_on'])],
   ['backend/tests/server/mdns_conflict.rs', new Set(['start', 'local_publishable_ipv4', 'hostname_is_answered', 'browse_http_instances'])],
   ['backend/tests/server/mdns_failure.rs', new Set(['local_publishable_ipv4', 'resolved_addresses', 'browse_http_instances'])],
-  ['frontend/browser-tests/support/support.ts', new Set(['browserListenAddress'])],
+  ['frontend/browser-tests/support/support.ts', new Set(['browserListenAddress', 'startLoopbackHttpServer'])],
 ])
 const manualRustTests = new Map([
   ['backend/tests/sessions/session_write_boundary.rs', new Set(['same_host_access_via_local_nic_address_is_accepted'])],

@@ -1,6 +1,8 @@
 //! Approved seams: S1 public Chat HTTP/SSE, S2 real Node/SQLite, S3 loopback provider.
 #[path = "auth_errors.rs"]
 mod auth_errors;
+#[path = "interaction.rs"]
+mod interaction;
 
 use super::common::{TestServer, get_over_tcp, post_json_over_tcp};
 use herdr_bot::Config;
