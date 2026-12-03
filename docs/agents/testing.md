@@ -31,6 +31,8 @@ cd "$BOT" || exit 1
 
 ## Chat 身份与接入资格专项
 
+本节描述 ADR 0021 当前实现的验收要求。已接受但尚未实现的 [ADR 0022](../adr/0022-session-identity-and-fork-groups.md) 采用新的重连、fork 分组及输入就绪规则；新验收范围见[改造清单](../chat-identity-migration.md)。实现时同步迁移受影响断言，旧用例通过不证明新契约已实现。
+
 [ADR 0021](../adr/0021-chat-identity-and-connection-authority.md) 的验证同时区分持久 Chat 身份、原生会话身份和本次接入资格。旧用例仅以原生 `sessionId` 上报或在关闭 connect-bot 后继续调用 workflow，已不满足新版契约，不能通过兼容分支保留通过结果。
 
 - 本地迁移工具定向检查为 `node --test scripts/migrate-chat-identity.test.mjs`。测试只创建独占临时历史与运行文件，验证 dry-run、元数据保留、重复执行、拒绝条件和备份，不操作真实数据。
