@@ -14,5 +14,5 @@
     },
     "fallbacks": []
   },
-  {"action":{"input":"提醒我喝水","target":{"type":"current_chief"},"type":"send_message"},"condition":{"type":"cron","expression":"0 * * * *","time_zone":"UTC"},"enabled":true,"fallbacks":[],"id":"hourly-chief-hi"}
+  {"action":{"input":"提醒我喝水","target":{"type":"current_chief"},"type":"send_message"},"condition":{"type":"cron","expression":"0 * * * *","time_zone":"UTC"},"enabled":false,"fallbacks":[],"id":"hourly-chief-hi"}
 ]
