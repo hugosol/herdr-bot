@@ -87,7 +87,7 @@ async function openDialog(user: UserEvent, rowIndex = 1) {
 }
 
 /** 打开弹窗后创建立即进入指定的失败结果；用于检查页面侧的失败表述。 */
-function mockCreationFailure(failed: Record<string, unknown>) {
+function mockCreationFailure(failed: Record<string, unknown>, rejected?: Response) {
   return mockFetch((url, method) => {
     if (url === '/api/zones' && method === 'GET') {
       return jsonResponse(200, { zones: [{ id: 'test/alpha', path: 'C:\\work\\alpha' }] })
@@ -105,7 +105,7 @@ function mockCreationFailure(failed: Record<string, unknown>) {
       return jsonResponse(200, PREVIEW)
     }
     if (url === '/api/chats' && method === 'POST') {
-      return jsonResponse(202, creation('starting'))
+      return rejected ?? jsonResponse(202, creation('starting'))
     }
     if (url === '/api/chats/bc-1' && method === 'GET') {
       return jsonResponse(200, failed)
@@ -122,6 +122,21 @@ async function submitCreation(user: UserEvent) {
   await user.click(within(dialog).getByTestId('chat-create-submit'))
   return dialog
 }
+
+it('pi-durable:auth_errors displays a failed startup in the launch alert, not as an unknown result', async () => {
+  // S1: a definitive HTTP failure must not read like a lost response; exercise
+  // the existing launch form and its real HTTP consumer at their network seam.
+  const user = userEvent.setup()
+  mockCreationFailure({}, jsonResponse(502, {
+    chatId: 'owned-chat', runId: 'owned-run', status: 'failed',
+    failure: { code: 'auth-missing', message: '指定的 Pi 认证文件没有所选 provider 的凭据。' },
+  }))
+
+  render(<App />)
+  const dialog = within(await submitCreation(user))
+  expect(await dialog.findByTestId('chat-request-error')).toHaveTextContent('指定的 Pi 认证文件没有所选 provider 的凭据。')
+  expect(dialog.queryByTestId('chat-create-success')).not.toBeInTheDocument()
+})
 
 const RERUN_OPTIONS: TaskOptions = {
   agents: ['omp', 'pi'],
