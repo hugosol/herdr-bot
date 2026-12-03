@@ -136,6 +136,7 @@ fn check_role(tasks: &[crate::tasks::Task], id: &str, role: crate::tasks::TaskTy
     let role_name = if role == TaskType::Manager { "manager" } else { "normal" };
     let mut issue = match tasks.iter().find(|task| task.id == id) {
         None => PreflightIssue::new("task-missing", target, format!("Task {id} 不存在；请在 task 入口配置并修正引用。")),
+        Some(task) if let Err(error) = task.agent.require_herdr() => PreflightIssue::new(error.code(), target, error.message()),
         Some(task) if task.task_type != role => PreflightIssue::new("task-role-invalid", target, format!("Task {id} 必须是 {role_name} 类型；请回到此 Task 修正。")),
         Some(_) => return None,
     };

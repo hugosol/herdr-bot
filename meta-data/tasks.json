@@ -359,6 +359,17 @@
       "thinking": "medium",
       "skill": "grill-with-docs",
       "prompt": "请对这个office文件执行翻译工作，先复制一份文件的副本，然后对文件的内容进行翻译，之后把翻译后的内容复制进副本中，这样就能保持文件的格式和原来一致，不需要处理图片"
+    },
+    {
+      "id": "pi-durable-test",
+      "name": "pi-durable-test",
+      "chatName": "{zone.name} · {task.name} · {chat.no}",
+      "agent": "pi-durable",
+      "taskType": "normal",
+      "model": "gpt-6.2-sol",
+      "thinking": "medium",
+      "skill": null,
+      "prompt": ""
     }
   ]
 }

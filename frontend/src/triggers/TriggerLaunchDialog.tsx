@@ -185,7 +185,7 @@ export function TriggerLaunchDialog({ action, metadata, onConfirm, onClose }: {
             setDraft(value => value.kind === 'map' ? { ...value, zone: patch.zone ?? value.zone, manager: patch.managerTaskId ?? value.manager,
               input: patch.userInput ?? value.input, github: patch.githubExploration ?? value.github } : value)
             setError(null)
-          }} tasks={[...metadata.tasks.values()].filter(task => task.taskType === 'manager')} zones={zones ?? []} loading={zones === null}
+          }} tasks={[...metadata.tasks.values()].filter(task => task.taskType === 'manager' && task.agent !== 'pi-durable')} zones={zones ?? []} loading={zones === null}
           busy={busy} prefix="trigger" requirements={loadedMap && 'definition' in loadedMap ? loadedMap.definition.map_input_rule?.description ?? '' : ''} />
         {github && !mapNeedsGithub && <button type="button" disabled={busy} onClick={() => {
           setDraft({ ...draft, github: undefined }); setError(null)

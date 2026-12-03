@@ -523,6 +523,12 @@ Task 页以紧凑清单展示名称、用途、Agent、模型／思考级别与 
 模型和可用思考级别以当前 [Task 选项目录](../task-options.toml)为准。`default` 沿用 agent 默认值，不显式指定思考级别。修改选项目录后，下次打开编辑、保存或发起 Chat 时重新读取，无需重启。
 删除 Task 时先询问是否删除，取消不发出删除请求；删除不影响已经发起的 Chat。
 
+## 从 Task 发起 pi-durable Chat
+
+将普通 Task 的 agent 设为 `pi-durable`，或使用交付的 `pi-durable-test`。从 Task、zone 或顶层 `pi-durable` 入口点击「发起 Chat」，选择已登记的 zone 和明确的模型；可覆盖本次的命名规则、初始指示、模型和思考级别，不改写 Task。确认初始化后才新增并自动选中该 Chat 的 tab；初始输入投递未确认时会提示，不会自动重发。
+
+pi-durable 不使用 Herdr，不兼容 Pi Suite、可选扩展或初始 Skill，也不能用于 chief、workflow、scheduler 或 Trigger。已有的不兼容选择需显式移除。顶层入口位于 chat 前；普通打开或刷新仍默认进入 chat，已有 HTML 阅读链接继续恢复到原位置。旧 chat 列表不展示 pi-durable Chat。
+
 ## HTML 阅读位置恢复
 
 在 zone 中选择 HTML 文件并点击“阅读 HTML”，链接会记录 zone、当前文件及滚动位置。刷新、手机浏览器恢复页面或直接打开同一链接时，会自动进入该文件的阅读模式并恢复滚动位置。阅读中打开 zone 内其他 HTML 文件时，链接随之更新；滚动停止后更新位置，不新增浏览器历史记录。

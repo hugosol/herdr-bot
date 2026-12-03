@@ -22,9 +22,15 @@ describe('App navigation', () => {
     expect(screen.queryByRole('link', { name: '返回全部 Run' })).not.toBeInTheDocument()
   })
 
-  it('defaults to Chat with only work entries visible and one active page', () => {
+  it('pi-durable:launch places durable before chat without changing the default on reload', async () => {
+    // P1/P45: inserting the entry first must not make it the default.
+    const user = userEvent.setup()
+    const page = render(<App />)
+    expect(within(screen.getByRole('tablist')).getAllByRole('tab').map(tab => tab.textContent)).toEqual(['pi-durable', 'chat', 'zone', 'workflow'])
+    await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
+    expect(screen.getByRole('tab', { name: 'pi-durable' })).toHaveAttribute('aria-selected', 'true')
+    page.unmount()
     render(<App />)
-    expect(within(screen.getByRole('tablist')).getAllByRole('tab').map(tab => tab.textContent)).toEqual(['chat', 'zone', 'workflow'])
     expect(screen.getByRole('tab', { name: 'chat' })).toHaveAttribute('aria-selected', 'true')
     expect(screen.getAllByRole('tabpanel')).toHaveLength(1)
     expect(screen.getByTestId('panel-sessions')).toBeVisible()
@@ -42,11 +48,11 @@ describe('App navigation', () => {
     await user.keyboard('{ArrowRight}')
     expect(screen.getByRole('tab', { name: 'workflow' })).toHaveFocus()
     await user.keyboard('{ArrowRight}')
-    expect(screen.getByRole('tab', { name: 'chat' })).toHaveFocus()
+    expect(screen.getByRole('tab', { name: 'pi-durable' })).toHaveFocus()
     await user.keyboard('{ArrowLeft}')
     expect(screen.getByRole('tab', { name: 'workflow' })).toHaveFocus()
     await user.keyboard('{Home}')
-    expect(screen.getByRole('tab', { name: 'chat' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tab', { name: 'pi-durable' })).toHaveAttribute('aria-selected', 'true')
     await user.keyboard('{End}')
     expect(screen.getByRole('tab', { name: 'workflow' })).toHaveAttribute('aria-selected', 'true')
   })

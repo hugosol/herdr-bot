@@ -196,6 +196,41 @@ export function createChat(input: {
   return request('/api/chats', jsonInit('POST', input), isCreation)
 }
 
+export type DurableChat = {
+  chatId: string
+  runId: string
+  name: string
+  status: 'ready'
+  conversationId: number
+  initialInputFailure?: { code: string; message: string }
+}
+
+export async function launchDurableChat(input: {
+  zoneId: string
+  taskId: string
+  chatNo: string
+  expectedName: string
+  chatNameRule: string
+  model: string
+  thinking: string
+  prompt?: string
+  input: string
+}): Promise<ChatResult<DurableChat>> {
+  try {
+    const response = await fetch('/api/chats/pi-durable', jsonInit('POST', input))
+    const body = await response.json()
+    if (body?.status === 'ready' && typeof body.chatId === 'string' && typeof body.runId === 'string' &&
+        typeof body.name === 'string' && Number.isSafeInteger(body.conversationId) && body.conversationId > 0 &&
+        (response.status === 201 || (response.status === 502 && isErrorBody(body.initialInputFailure)))) {
+      return { kind: 'ok', value: body }
+    }
+    if (!response.ok && isErrorBody(body)) return { kind: 'rejected', code: body.code, message: body.message }
+    const code = body?.failure?.code
+    if (!response.ok && typeof code === 'string') return { kind: 'rejected', code, message: `pi-durable 发起失败：${code}。` }
+  } catch { /* An absent or malformed response cannot confirm initialization. */ }
+  return { kind: 'unreachable' }
+}
+
 /** 读取同一次创建当前阶段；成功只在后端确认就绪与提交之后出现。 */
 export function fetchChatCreation(id: string): Promise<ChatResult<ChatCreation>> {
   return request(`/api/chats/${encodeURIComponent(id)}`, undefined, isCreation)

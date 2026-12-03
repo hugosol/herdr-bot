@@ -31,6 +31,8 @@ impl IntoResponse for TaskErrorContext<'_> {
             | TaskError::ThinkingRequiresDefaultModel
             | TaskError::ThinkingUnsupported { .. }
             | TaskError::UnknownSkill(_)
+            | TaskError::DurableOptionsUnsupported
+            | TaskError::DurableExecutionUnsupported
             | TaskError::InvalidSuite(_) => StatusCode::BAD_REQUEST,
         };
         crate::controllers::rejected_owned(status, error.code(), format!("{}{context}", error.message()))

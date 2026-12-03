@@ -182,7 +182,7 @@ export function eligibleBot(bot: Bot, metadata: TriggerMetadata, kind: BotKind):
   switch (kind) {
     case 'task': {
       const task = metadata.tasks.get(bot.task_id ?? '')
-      return task?.taskType === 'normal' || task?.taskType === 'chief'
+      return task?.agent !== 'pi-durable' && (task?.taskType === 'normal' || task?.taskType === 'chief')
     }
     case 'map': return metadata.maps?.files.includes(bot.map_file ?? '') ?? false
     case 'script': return true

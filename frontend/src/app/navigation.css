@@ -1,4 +1,15 @@
-/* Outer navigation only; page panels retain their existing styles and dimensions. */
+/* Outer navigation and durable Chat tab strip. */
+.durable-chat-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-block: 12px;
+}
+
+.durable-chat-tabs [role="tab"][aria-selected="true"] {
+  color: var(--nier-ground);
+  background: var(--nier-ink);
+}
 .app-layout {
   --layout-sidebar: 90px;
   width: 100%;

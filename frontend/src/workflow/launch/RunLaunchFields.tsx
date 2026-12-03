@@ -28,7 +28,7 @@ export function useRunLaunchCatalog(active: boolean, revision: number) {
       if (!valid) return
       const message = [tasks, zones].flatMap(result => result.kind === 'ok' ? [] : [result.kind === 'rejected' ? result.message : '启动选项读取失败。'])
       setCatalog({
-        tasks: tasks.kind === 'ok' ? tasks.tasks.filter(task => task.taskType === 'manager') : [],
+        tasks: tasks.kind === 'ok' ? tasks.tasks.filter(task => task.taskType === 'manager' && task.agent !== 'pi-durable') : [],
         zones: zones.kind === 'ok' ? zones.zones : [],
         loading: false, error: message.length ? message.join('；') : null,
       })
