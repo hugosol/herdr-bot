@@ -43,8 +43,8 @@ impl PowerOff for NeverPowerOff {
 const LAN_SOURCE: &str = "203.0.113.7:40000";
 
 /// 与会话用例同一份装配：路由注册与交付运行时一致，会话表由用例持有。
-fn app_with(sessions: &Arc<SessionsState>) -> Router {
-    let config = common::config(Path::new("unused.bat"), Path::new("."));
+fn app_with(sessions: &Arc<SessionsState>, storage: &common::TempDir) -> Router {
+    let config = common::config(Path::new("unused.bat"), storage.path());
     herdr_bot::app_with_sessions(&config, Arc::new(NeverPowerOff), Arc::clone(sessions))
 }
 
@@ -139,8 +139,9 @@ async fn first_sse_frame(app: Router, uri: &str) -> (StatusCode, String) {
 // mutations name the new registration's Chat but must not update or remove it.
 #[tokio::test]
 async fn session_identity_fork_groups_stale_credentials_do_not_mutate_or_leak() {
+    let storage = common::TempDir::new("stale credential history");
     let sessions = Arc::new(SessionsState::new());
-    let app = app_with(&sessions);
+    let app = app_with(&sessions, &storage);
     let server = TestServer::start_app(app.clone()).await;
     let addr = server.addr();
     let event = "/api/sessions/events";
@@ -199,8 +200,9 @@ async fn session_identity_fork_groups_stale_credentials_do_not_mutate_or_leak() 
 /// 端到端证明——少了那层装配，handler 取不到来源，回执不会是 200。
 #[tokio::test]
 async fn loopback_source_write_is_accepted() {
+    let storage = common::TempDir::new("session write boundary history");
     let sessions = Arc::new(SessionsState::new());
-    let server = TestServer::start_app(app_with(&sessions)).await;
+    let server = TestServer::start_app(app_with(&sessions, &storage)).await;
 
     let response = post_json_over_tcp(
         server.addr(),
@@ -229,10 +231,11 @@ async fn same_host_access_via_local_nic_address_is_accepted() {
         return;
     };
 
+    let storage = common::TempDir::new("session write boundary history");
     let sessions = Arc::new(SessionsState::new());
     // 监听在网卡地址上：同机连这个地址时，TCP 源地址就是那个网卡地址（不是 127.0.0.1）。
     let server =
-        TestServer::start_manual_app_on(SocketAddr::from((address, 0)), app_with(&sessions)).await;
+        TestServer::start_manual_app_on(SocketAddr::from((address, 0)), app_with(&sessions, &storage)).await;
 
     let response = post_json_over_tcp(
         server.addr(),
@@ -255,8 +258,9 @@ async fn same_host_access_via_local_nic_address_is_accepted() {
 /// 局域网来源的登记被拒绝，随后本机读取也看不到登记。
 #[tokio::test]
 async fn lan_source_write_is_forbidden_and_creates_no_session() {
+    let storage = common::TempDir::new("session write boundary history");
     let sessions = Arc::new(SessionsState::new());
-    let app = app_with(&sessions);
+    let app = app_with(&sessions, &storage);
     let server = TestServer::start_app(app.clone()).await;
 
     let (status, body) = send(
@@ -285,8 +289,9 @@ async fn lan_source_write_is_forbidden_and_creates_no_session() {
 /// 读取（页面 + SSE）对局域网全开、无 token：局域网来源既读得到打包页面，也收得到本机写入的会话。
 #[tokio::test]
 async fn reads_are_open_to_lan_sources() {
+    let storage = common::TempDir::new("session write boundary history");
     let sessions = Arc::new(SessionsState::new());
-    let app = app_with(&sessions);
+    let app = app_with(&sessions, &storage);
     let server = TestServer::start_app(app.clone()).await;
 
     // 先用本机来源写入一行；读路径随后应把它原样交给局域网来源的读者。

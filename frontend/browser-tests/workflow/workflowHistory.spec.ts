@@ -265,7 +265,7 @@ test('P53.01 P68.09 manager current old Resume failures and unknown outcomes nev
   await page.goto(`${server.baseURL}/#workflow/history-run`)
   const details = page.getByRole('region', { name: '当前节点详情', exact: true })
   const cases = [
-    { scope: page.getByRole('region', { name: '管理者 Chat', exact: true }), id: 'manager-native', behavior: { fail_agent_focus: true }, code: 'herdr-command-failed', text: 'Herdr 聚焦失败', outcome: 'failed' },
+    { scope: page.getByRole('region', { name: '管理者 Chat', exact: true }), id: 'manager-native', behavior: { fail_agent_focus: true }, code: 'herdr-command-failed', text: 'Herdr 的 agent focus 失败', outcome: 'failed' },
     { scope: details.getByRole('region', { name: '旧执行 Chat', exact: true }), id: 'old-native', behavior: { fail_workspace_list: true }, code: 'herdr-command-failed', text: '尚未确认恢复成功', outcome: 'failed' },
     { scope: details.getByRole('region', { name: '当前执行 Chat', exact: true }), id: 'current-native', behavior: { timeout_agent_start: true }, code: 'restore-unconfirmed', text: '启动结果未确认', outcome: 'unconfirmed' },
   ]

@@ -1270,7 +1270,7 @@ async fn manager_trigger_and_status_follow_committed_identity() {
     assert_eq!(unauthenticated["code"], "invalid-chat-credentials");
     let status = run_reply(agent_post(addr, &manager, status_url, manager_body.clone()).await, 200);
     assert_eq!(status["snapshot"], committed);
-    let unassociated = ChatCredentials::register(addr, "trigger-native-04", json!({"cwd":data.path(),"agentType":"omp"})).await;
+    let unassociated = ChatCredentials::register(addr, "trigger-native-decoy", json!({"cwd":data.path(),"agentType":"omp"})).await;
     assert_ne!(unassociated.chat_id, manager.chat_id);
     let denied = run_reply(agent_post(addr, &unassociated, status_url, json!({"chatId":unassociated.chat_id})).await, 403);
     assert_eq!(denied["code"], "manager-unassociated");
@@ -1708,7 +1708,7 @@ async fn association_failure_never_submits_and_exposes_real_started_effects() {
 // A failed Chat-history write follows a committed Run association, but must
 // still stop before initial input. Only the startup diagnostic is process-local.
 #[tokio::test]
-async fn manager_history_failure_retains_saved_identity_without_initial_prompt() {
+async fn manager_history_failure_leaves_no_admitted_identity_or_initial_prompt() {
     let (data, herdr, config, server, zone, ids) = fixture().await;
     let release = data.path().join("history-identity-release");
     herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"manager-history-failed"},"native_cwd":data.path(),"native_session_gate":{"wait_for_file":release,"timeout_ms":10000}}));
@@ -1729,18 +1729,17 @@ async fn manager_history_failure_retains_saved_identity_without_initial_prompt()
     assert_eq!(response.status, 500, "{}", response.body);
     let failure: Value = serde_json::from_str(&response.body).unwrap();
     let error = &failure["startupError"];
-    assert_eq!(error["stage"], "history");
-    let manager = managed_chat(&herdr, "manager-history-failed");
-    assert_eq!(error["effects"]["chatId"], manager.chat_id);
-    assert_eq!(error["effects"]["sessionId"], "manager-history-failed");
+    assert_eq!(error["stage"], "identity");
+    assert!(error["effects"]["chatId"].is_null());
+    assert!(error["effects"]["sessionId"].is_null());
     assert_eq!(error["effects"]["agentStarted"], true);
-    assert_eq!(error["effects"]["associationSaved"], true);
+    assert_eq!(error["effects"]["associationSaved"], false);
     assert_eq!(error["effects"]["inputAttempted"], false);
     assert_eq!(error["effects"]["inputSubmitted"], false);
     let id = failure["id"].as_str().unwrap();
     let root = config.scheduler.run_directory.join(id);
     let saved: Value = serde_json::from_slice(&fs::read(root.join("run.json")).unwrap()).unwrap();
-    assert_eq!(saved["manager"]["chatId"], manager.chat_id);
+    assert!(saved["manager"].is_null());
     assert!(saved.get("startupError").is_none());
     assert_eq!(fs::read(root.join("history.jsonl")).unwrap(), b"");
     assert!(history.is_dir(), "failed history publication must not replace the fault");
@@ -1763,9 +1762,11 @@ async fn manager_history_failure_retains_saved_identity_without_initial_prompt()
 
 #[tokio::test]
 async fn valid_empty_bot_documents_start_manager_and_preserve_literal_requirements() {
-    let (_data, herdr, config, server, zone, ids) = fixture().await;
+    let (data, herdr, config, server, zone, ids) = fixture().await;
     let mut previous_chat = None;
-    for requirements in ["", "# 本次独立标记\n\n- 保留  空格\n末尾\n"] {
+    for (index, requirements) in ["", "# 本次独立标记\n\n- 保留  空格\n末尾\n"].into_iter().enumerate() {
+        let session = format!("manager-native-requirements-{index}");
+        herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":session},"native_cwd":data.path()}));
         let response = post_json_over_tcp(
             server.addr(),
             "/api/scheduler/maps/work.json/runs",
@@ -1776,11 +1777,11 @@ async fn valid_empty_bot_documents_start_manager_and_preserve_literal_requiremen
         let body: Value = serde_json::from_str(&response.body).unwrap();
         let id = body["run"]["id"].as_str().unwrap();
         assert_eq!(body["run"]["mapInput"]["runInput"], requirements);
-        let manager = managed_chat(&herdr, "manager-native-04");
+        let manager = managed_chat(&herdr, &session);
         assert_eq!(body["run"]["manager"]["chatId"], manager.chat_id);
         assert_ne!(previous_chat.as_deref(), Some(manager.chat_id.as_str()));
         let history: Value = serde_json::from_slice(&fs::read(&config.sessions.history_file).unwrap()).unwrap();
-        native_record(history_chat(&history, &manager), "manager-native-04", "omp");
+        native_record(history_chat(&history, &manager), &session, "omp");
         previous_chat = Some(manager.chat_id);
         assert_eq!(body["run"]["manager"]["workspaceId"], "w-manager");
         assert_eq!(body["run"]["managerTaskId"], ids[0]);

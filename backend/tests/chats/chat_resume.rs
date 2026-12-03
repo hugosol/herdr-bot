@@ -30,16 +30,23 @@ fn agent(kind: &str, reference_kind: &str, value: &str, workspace: &str, tab: &s
 // observed as an ID or a path, but a different loaded ID cannot be admitted.
 #[tokio::test]
 async fn identity_expressions_match_only_the_same_native_conversation() {
-    for (saved_as_path, candidate) in [(false,"native-one"), (false,"different-native"), (true,"native-one"), (true,"different-native")] {
+    for (observed_as_path, candidate) in [(false,"native-one"), (false,"different-native"), (true,"native-one"), (true,"different-native")] {
         let root = TempDir::new("resume-expressions");
         let herdr = HerdrFixture::new("resume-expressions");
         let config = config(&root, &herdr);
         let native = root.path().join("omp.jsonl");
-        std::fs::write(&native, format!("{{\"type\":\"title\",\"title\":\"Same name\"}}\n{}\n", json!({"type":"session","id":"native-one","cwd":root.path()}))).unwrap();
-        let selected = if saved_as_path { native.to_str().unwrap() } else { "native-one" };
-        history(&config, "omp", selected, Some(&native));
-        let reference = if candidate == "native-one" { json!({"agent":"omp","source":"herdr:omp","kind":"path","value":native}) }
-            else { json!({"agent":"omp","source":"herdr:omp","kind":"id","value":candidate}) };
+        let write_native = |file: &Path, id| std::fs::write(file, format!("{{\"type\":\"title\",\"title\":\"Same name\"}}\n{}\n", json!({"type":"session","id":id,"cwd":root.path()}))).unwrap();
+        write_native(&native, "native-one");
+        let selected = "native-one";
+        history(&config, "omp", selected, observed_as_path.then_some(native.as_path()));
+        let reference = if observed_as_path {
+            let observed_file = if candidate == selected { native } else {
+                let other = root.path().join("other.jsonl");
+                write_native(&other, candidate);
+                other
+            };
+            json!({"agent":"omp","source":"herdr:omp","kind":"path","value":observed_file})
+        } else { json!({"agent":"omp","source":"herdr:omp","kind":"id","value":candidate}) };
         herdr.set_behavior(json!({"native_session":reference}));
         let server = start_tui(&config).await;
         let reply = resume(&server, selected, "omp").await;
@@ -533,7 +540,7 @@ async fn app_resume_selects_only_the_current_hosts_space_and_directory() {
         let before = common::get_over_tcp(server.addr(), "/api/chats/history").await;
         assert_eq!(before.status, 200);
         let history: Value = serde_json::from_str(&before.body).unwrap();
-        assert_eq!(history["sessions"][0].get("originalWorkspaceId").and_then(Value::as_str), original);
+        assert_eq!(history["sessions"][0]["records"][0].get("originalWorkspaceId").and_then(Value::as_str), original);
         let offset = app.calls().len();
         let addr = server.addr();
         let pending = tokio::spawn(request_resume(addr, chat_selection("history-chat", "resume-native", "pi")));

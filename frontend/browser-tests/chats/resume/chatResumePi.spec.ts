@@ -17,7 +17,7 @@ test('unavailable Pi file visibly selects the exact ID and retains degradation o
   const register = await fetch(`${server.baseURL}/api/sessions/events`, {
     method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ sessionId: 'pi-page-exact-id', kind: 'register', data: {
-      cwd, agentType: 'pi', sessionName: 'Exact ID fallback', sessionFile: missing, originalWorkspaceId: 'w-target',
+      cwd, agentType: 'pi', sessionName: 'Exact ID fallback', sessionFile: missing, originalWorkspaceId: 'w-target', forkSources: [{ kind: 'root', sessionId: 'pi-page-exact-id' }],
     } }),
   })
   expect(register.status).toBe(200)
@@ -56,7 +56,7 @@ test('Pi Resume shows confirmed default-workspace fallback and visible failure, 
   fs.writeFileSync(native, `${JSON.stringify({ type: 'session', id: 'pi-browser-exact', cwd })}\n`)
   const task = await fetch(`${server.baseURL}/api/tasks`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Different Bot', chatName: 'New Bot Chat', agent: 'pi', model: 'gpt-6.1-sol', thinking: 'high', prompt: 'BOT INITIAL MUST NEVER BE SUBMITTED' }) })
   expect(task.status).toBe(200)
-  const register = await fetch(`${server.baseURL}/api/sessions/events`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sessionId: 'pi-browser-exact', kind: 'register', data: { cwd, agentType: 'pi', sessionName: 'Historical Pi', sessionFile: native } }) })
+  const register = await fetch(`${server.baseURL}/api/sessions/events`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sessionId: 'pi-browser-exact', kind: 'register', data: { cwd, agentType: 'pi', sessionName: 'Historical Pi', sessionFile: native, forkSources: [{ kind: 'root', sessionId: 'pi-browser-exact' }] } }) })
   expect(register.status).toBe(200)
   const connection = await register.json()
   await retireChat(server, connection)

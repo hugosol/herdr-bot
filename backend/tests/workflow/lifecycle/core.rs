@@ -387,13 +387,13 @@ async fn reports_and_observed_chat_lifecycle_never_replace_explicit_handoff() {
         assert_eq!(s.herdr.calls(), calls);
         println!("P29.01/P68.03: observationWindowMs=150 event={kind} calls={calls:?} query={query}");
     }
-    let manual = ChatCredentials::register(addr, "node-lifecycle-A", json!({"cwd":s.data.path().join("node-zone"),"agentType":"omp"})).await;
+    let manual = ChatCredentials::register(addr, "node-lifecycle-decoy", json!({"cwd":s.data.path().join("node-zone"),"agentType":"omp"})).await;
     assert_ne!(manual.chat_id, node_a.chat_id);
     let context = "/api/workflow/node/context";
     let denied = agent_post(addr, &manual, context, json!({})).await;
     assert_eq!(denied.status, 403, "{}", denied.body);
     assert_eq!(manual.event(addr, "unregister", None).await.status, 200);
-    // Only a selected history Resume can continue the original Run role.
+    // Restore the selected branch and issue a new token for the original Run role.
     let resumed = post_json_over_tcp(addr, "/api/chats/resume", &node_a.selection("node-lifecycle-A", "omp").to_string()).await;
     assert_eq!(resumed.status, 200, "{}", resumed.body);
     assert_eq!(serde_json::from_str::<Value>(&resumed.body).unwrap()["outcome"], "restored");

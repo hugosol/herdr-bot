@@ -118,18 +118,18 @@ async fn retry_startup_failures_keep_both_attempts_and_do_not_rollback() {
         let retried = action(&s, "retry", retry_body(), 200).await;
         let node = &retried["snapshot"]["nodes"]["A"];
         assert_eq!(retried["result"]["status"], "failed");
-        assert_eq!(node["failure"]["stage"], stage);
+        assert_eq!(node["failure"]["stage"], if stage == "history" { "identity" } else { stage });
         assert_ne!(node["execution"]["id"], old["id"]);
         assert_eq!(node["previousExecutions"][0]["execution"], old);
         assert_eq!(node["previousExecutions"][0]["failure"]["message"], "Original execution left partial output");
         let effects = &retried["result"]["effects"];
         assert_eq!(effects["agentStarted"], true);
-        assert_eq!(effects["associationSaved"], stage != "identity");
+        assert_eq!(effects["associationSaved"], stage == "submit");
         assert_eq!(effects["inputAttempted"], stage == "submit");
         assert_eq!(effects["inputSubmitted"], false);
         assert_ne!(effects["agentName"], old["chat"]["agentName"]);
         assert_ne!(effects["tabId"], old["chat"]["tabId"]);
-        if stage != "identity" { assert_eq!(node["execution"]["chat"]["chatId"], s.chat("retry-submit-failure").chat_id); }
+        if stage == "submit" { assert_eq!(node["execution"]["chat"]["chatId"], s.chat("retry-submit-failure").chat_id); }
         else { assert!(node["execution"]["chat"].is_null()); }
         assert_eq!(common::read_json_lines(&s.herdr.path().join("started.jsonl")).len(), 3);
         let events = common::read_json_lines(&root.join("history.jsonl"));
@@ -347,6 +347,7 @@ async fn session_identity_fork_groups_uncertain_dispatch_cannot_retry_until_orig
         assert_eq!(fs::read(root.join("history.jsonl")).unwrap(), bytes);
         let registration = confirmed.unwrap();
         assert_eq!(result["effects"]["chatId"], registration.chat_id);
+        s.herdr.set_behavior(json!({"native_session":native,"native_cwd":cwd}));
         let reconciled = action(&s, "reconcile_dispatch", claim, 200).await;
         let retained = &reconciled["snapshot"]["nodes"]["A"]["execution"];
         assert_eq!(retained["id"], original["id"]);

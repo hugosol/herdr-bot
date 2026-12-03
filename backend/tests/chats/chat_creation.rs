@@ -1180,7 +1180,16 @@ async fn app_launch_uses_task_environment_and_selected_terminal_without_tui_file
         }
         let registration = common::register_launch(server.addr(), &session, &identity["data"]).await;
         assert!(!wait_until(Duration::from_millis(200), || calls_of_kind(&host, "core_send").len() > index).await);
-        assert_eq!(creation(&server, id).await, at_init);
+        let mut expected = at_init;
+        if agent == "pi" {
+            tokio::time::timeout(Duration::from_secs(3), async {
+                while creation(&server, id).await["chatId"] != registration.chat_id {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            }).await.expect("admission is visible while native readiness is still withheld");
+            expected["chatId"] = json!(registration.chat_id);
+        }
+        assert_eq!(creation(&server, id).await, expected);
         let last_gate = if agent == "omp" { identity } else { report("launch_ready") };
         let response = post_json_over_tcp(server.addr(), "/api/sessions/events", &last_gate.to_string()).await;
         assert_eq!(response.status, 200, "{}", response.body);

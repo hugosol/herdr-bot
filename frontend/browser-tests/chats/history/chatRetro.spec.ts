@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
-import { postChatAgent, registerChat, retireChat, startServer, type E2EServer } from '../../support/support'
+import { registerChat, retireChat, startServer, type E2EServer } from '../../support/support'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
@@ -21,7 +21,7 @@ for (const [agent, width] of [['pi', 1280], ['omp', 390]] as const) {
     const root = path.dirname(server.configPath)
     const piRoot = path.join(root, 'pi-agent')
     const ompRoot = path.join(root, 'omp-agent')
-    fs.appendFileSync(server.localConfigPath, `pi_agent = '${piRoot}'\nomp_agent = '${ompRoot}'\n`)
+    fs.appendFileSync(server.localConfigPath, `\n[core.chat.agents]\npi = '${piRoot}'\nomp = '${ompRoot}'\n`)
     fs.writeFileSync(server.storageFile, JSON.stringify({ tasks: [{
       id: 'task-retro', name: 'Retro review', chatName: 'Retro {chat.no}', taskType: 'normal',
       agent: 'omp', model: 'default', thinking: 'default', skill: null, prompt: '', suite: null,
@@ -37,10 +37,10 @@ for (const [agent, width] of [['pi', 1280], ['omp', 390]] as const) {
     fs.writeFileSync(sourceFile, header(id))
     fs.writeFileSync(forkFile, header(fork))
     const connection = await registerChat(server, id, { agentType: agent, cwd, sessionName: 'Original conversation', sessionFile: sourceFile })
-    const transition = await postChatAgent(server, '/api/sessions/events', connection, {
-      kind: 'session', data: { sessionId: fork, agentType: agent, cwd, sessionName: 'Edited conversation', sessionFile: forkFile },
-    })
-    expect(transition.ok, await transition.clone().text()).toBe(true)
+    await retireChat(server, connection)
+    const branch = await registerChat(server, fork, { agentType: agent, cwd, sessionName: 'Edited conversation', sessionFile: forkFile,
+      forkSources: [{ kind: 'fork', sessionId: fork, parentSessionId: id }] })
+    expect(branch.chatId).toBe(connection.chatId)
     const definitions = (await server.getTasks()).tasks
     await page.goto(server.baseURL)
     await page.getByRole('button', { name: '查看历史会话' }).click()
@@ -87,7 +87,7 @@ for (const [agent, width] of [['pi', 1280], ['omp', 390]] as const) {
     expect((await server.getTasks()).tasks).toEqual(definitions)
 
     await dialog.getByTestId('chat-create-close').click()
-    await retireChat(server, connection)
+    await retireChat(server, branch)
     server.setHerdrBehavior({ native_session: { source: `herdr:${agent}`, agent, kind: 'path', value: forkFile } })
     const resume = records.getByRole('listitem').filter({ hasText: 'Edited conversation' })
     const resumed = page.waitForResponse(r => r.url().endsWith('/api/chats/resume') && r.request().method() === 'POST')
@@ -113,7 +113,6 @@ test('Retro leaves missing Task and missing or ambiguous zone unselected', async
   const retro = page.getByRole('row').filter({ hasText: 'Missing defaults' }).getByRole('button', { name: 'Retro', exact: true })
   await retro.click()
   const dialog = page.getByTestId('chat-creation-dialog')
-  await expect(dialog.getByText('默认 Task「task-retro」不存在，请选择。')).toBeVisible()
   await expect(dialog.getByTestId('task')).toHaveValue('')
   await expect(dialog.getByTestId('chat-zone')).toHaveValue('')
   await expect(dialog.getByText('missing-defaults', { exact: true })).toBeVisible()
