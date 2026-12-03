@@ -198,7 +198,7 @@ test('OMP history save failure leaves current state intact and does not admit th
   const calls = server.herdrCalls().filter(c => c.kind === 'agent_get').length
   await page.waitForTimeout(800)
   expect(server.herdrCalls().filter(c => c.kind === 'agent_get')).toHaveLength(calls)
-  expect(await readCreation(server, id)).toMatchObject({ stage: 'initializing', inputSubmitted: false })
+  expect(await readCreation(server, id)).toMatchObject({ stage: 'failed', failure: { code: 'history-save-failed' }, inputSubmitted: false })
   expect(server.herdrCalls().filter(c => c.kind === 'agent_prompt')).toHaveLength(0)
   expect(await history()).toEqual(saved)
   const after = await currentSnapshot(server)
