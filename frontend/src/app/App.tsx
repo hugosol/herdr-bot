@@ -98,7 +98,7 @@ export default function App({
   const initialTab: TabKey = initialReader ? 'files' : initialRunId ? 'workflow' : 'sessions'
   const [tab, setTab] = useState<TabKey>(initialTab)
   const [durableLaunchOpen, setDurableLaunchOpen] = useState(false)
-  const [durableHistoryOpen, setDurableHistoryOpen] = useState(false)
+  const [durableView, setDurableView] = useState<'conversation' | 'history'>('conversation')
   const retiredDurableRuns = useRef(new Set<string>())
   const [durable, setDurable] = useState<{ chats: DurableChat[]; selectedId: string | null }>({ chats: [], selectedId: null })
   const [durableDiscoveryError, setDurableDiscoveryError] = useState<string>()
@@ -182,6 +182,7 @@ export default function App({
         selectedId: chat.chatId,
       }
     })
+    setDurableView('conversation')
     selectTab('durable', false)
   }
 
@@ -341,19 +342,35 @@ export default function App({
           </div>
           </div>
         </nav>
-        <main className={!serverOpen && (tab === 'files' || tab === 'tasks' || tab === 'config') ? 'panel panel--wide layout-content' : 'panel layout-content'}>
+        <main className={!serverOpen && (tab === 'files' || tab === 'tasks' || tab === 'config' || (tab === 'durable' && durableView === 'history')) ? 'panel panel--wide layout-content' : 'panel layout-content'}>
 
       {/* 分区内容常驻、只切换可见性：切走再切回不会丢掉已提交操作的结果反馈，
           关机的整屏接管也不会被切 tab 打断。 */}
       <div id="panel-durable" role="tabpanel" aria-labelledby="tab-durable" className="tabpanel" hidden={serverOpen || tab !== 'durable'}>
         <h1 className="nier-page-title"><NierTitleText>pi-durable</NierTitleText></h1>
-        <button type="button" className="zone-register" onClick={() => setDurableLaunchOpen(true)}>发起 Chat</button>
-        <button type="button" className="zone-dialog__cancel" onClick={() => {
-          if (selectTab('sessions')) setDurableHistoryOpen(true)
-        }}>查看历史</button>
-        {durableDiscoveryError && <p role="alert">{durableDiscoveryError}</p>}
-        <DurableChatWorkspace chats={durable.chats} selectedId={durable.selectedId} onReleased={removeDurableRun}
-          onSelect={selectedId => setDurable(current => ({ ...current, selectedId }))} />
+        <div className="durable-chat-tabs" role="tablist" aria-label="pi-durable 视图" onKeyDown={event => {
+          if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
+          event.preventDefault()
+          const next = event.key === 'Home' ? 'conversation' : event.key === 'End' ? 'history'
+            : durableView === 'conversation' ? 'history' : 'conversation'
+          setDurableView(next)
+          document.getElementById('durable-view-' + next)?.focus()
+        }}>
+          {(['conversation', 'history'] as const).map(view => <button key={view} type="button" role="tab" className="zone-dialog__cancel"
+            id={'durable-view-' + view} aria-selected={durableView === view} aria-controls={'durable-panel-' + view}
+            tabIndex={durableView === view ? 0 : -1} onClick={() => setDurableView(view)}>
+            {view === 'conversation' ? '对话' : '历史'}
+          </button>)}
+        </div>
+        <div id="durable-panel-conversation" role="tabpanel" aria-labelledby="durable-view-conversation" hidden={durableView !== 'conversation'}>
+          <button type="button" className="zone-register" onClick={() => setDurableLaunchOpen(true)}>发起 Chat</button>
+          {durableDiscoveryError && <p role="alert">{durableDiscoveryError}</p>}
+          <DurableChatWorkspace chats={durable.chats} selectedId={durable.selectedId} onReleased={removeDurableRun}
+            onSelect={selectedId => setDurable(current => ({ ...current, selectedId }))} />
+        </div>
+        <div id="durable-panel-history" role="tabpanel" aria-labelledby="durable-view-history" hidden={durableView !== 'history'}>
+          <DurableChatHistory active={!serverOpen && tab === 'durable' && durableView === 'history'} onResume={openDurableChat} />
+        </div>
         {durableLaunchOpen && <ChatCreationDialog durableOnly useTaskDefaultZone
           onDurableLaunched={openDurableChat} onClose={() => setDurableLaunchOpen(false)} />}
       </div>
@@ -367,9 +384,6 @@ export default function App({
         hidden={serverOpen || tab !== 'sessions'}
       >
         <h1 className="nier-page-title"><NierTitleText>Chat</NierTitleText></h1>
-        <button type="button" className="zone-dialog__cancel" aria-expanded={durableHistoryOpen} aria-controls="durable-history"
-          onClick={() => setDurableHistoryOpen(open => !open)}>pi-durable 历史</button>
-        {durableHistoryOpen && <DurableChatHistory active={!serverOpen && tab === 'sessions'} onResume={openDurableChat} />}
         <ChatPanel feed={sessionFeed} historyChatId={historyChatId ?? undefined} onCloseHistoryLink={() => { window.location.hash = '' }} />
       </div>
 

@@ -95,8 +95,8 @@ it('pi-durable:abort_release keeps pending and failed operations on their run, t
   expect(betaTab).not.toHaveTextContent('已中止')
   await user.click(button('释放会话'))
   expect(screen.getByText('尚无打开的 pi-durable Chat。')).toBeVisible()
-  await user.click(button('查看历史'))
-  expect(screen.getByRole('tab', { name: 'chat' })).toHaveAttribute('aria-selected', 'true')
+  await user.click(screen.getByRole('tab', { name: '历史' }))
+  expect(screen.getByRole('tab', { name: 'pi-durable' })).toHaveAttribute('aria-selected', 'true')
   expect(calls).toEqual([
     [base + '/alpha/abort', 'run-alpha'], [base + '/alpha/release', 'run-alpha'],
     [base + '/alpha/release', 'run-alpha'], [base + '/beta/release', 'run-beta'],
@@ -110,7 +110,7 @@ function emitSnapshot(chat: typeof alpha, update: object) {
 it('pi-durable:history_resume reads released history and focuses the right run without accepting old events or receipts', async () => {
   // S1/P18/P22/P25: history must be reachable after release, never
   // show persisted native tool status as active, or reopen a departed run.
-  const released = { chatId: 'alpha', conversationId: 1, name: 'Alpha', status: 'released' }
+  const released = { chatId: 'alpha', zoneId: 'history-zone', conversationId: 1, name: 'Alpha', status: 'released' }
   const reopened = { ...alpha, runId: 'run-alpha-reopened' }
   const history = { ...released, working: false, messages: [{ entryId: 5, role: 'assistant', text: 'Committed Alpha reply' }],
     tools: [{ conversationId: 1, entryId: 4, callId: 'archived-tool', name: 'read', path: 'owned.txt', status: 'running' }] }
@@ -133,8 +133,10 @@ it('pi-durable:history_resume reads released history and focuses the right run w
   await user.click(screen.getByRole('button', { name: '释放会话' }))
   emitSnapshot(alpha, { status: 'released', working: false })
   expect(tab('Beta')).toHaveAttribute('aria-selected', 'true')
-  await user.click(screen.getByRole('button', { name: '查看历史' }))
+  await user.click(screen.getByRole('tab', { name: '历史' }))
   const section = within(await screen.findByRole('region', { name: 'pi-durable 历史' }))
+  expect(await section.findByRole('cell', { name: /history-zone/ })).toBeVisible()
+  expect(section.getByRole('button', { name: 'Resume Alpha' })).toBeVisible()
   await user.click(await section.findByRole('button', { name: 'Alpha' }))
   const committed = await section.findByText('Committed Alpha reply')
   expect(committed).toBeVisible()
@@ -155,11 +157,49 @@ it('pi-durable:history_resume reads released history and focuses the right run w
   await user.click(screen.getByRole('textbox', { name: '消息' }))
   await user.paste('Retain this draft')
   await user.click(tab('Beta'))
-  await user.click(screen.getByRole('button', { name: '查看历史' }))
+  await user.click(screen.getByRole('tab', { name: '历史' }))
   await user.click(await section.findByRole('button', { name: 'Resume Alpha' }))
   expect(await screen.findByRole('tab', { name: 'Alpha', selected: true })).toBeVisible()
   expect(screen.getAllByRole('tab', { name: 'Alpha' })).toHaveLength(1)
   expect(screen.getByRole('textbox', { name: '消息' })).toHaveValue('Retain this draft')
+})
+
+it('pi-durable history searches names, zones and IDs without resuming, and keeps only the selected transcript open', async () => {
+  const records = [
+    { ...alpha, chatId: 'chat-alpha-123', zoneId: 'Project-One', status: 'released' },
+    { ...beta, chatId: 'chat-beta-456', zoneId: 'Project-Two', status: 'released' },
+  ]
+  const calls: string[] = []
+  const user = openApp((url) => {
+    calls.push(url)
+    if (url === base + '/history') return Response.json({ chats: records })
+    const item = records.find(record => url === base + '/history/' + record.chatId)
+    if (item) return Response.json({ ...item, messages: [{ entryId: 1, role: 'assistant', text: `${item.name} saved reply` }] })
+  })
+  await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
+  await user.click(screen.getByRole('tab', { name: '历史' }))
+  const search = await screen.findByRole('searchbox', { name: '查找历史' })
+  for (const query of [' ALPHA ', 'project-one', 'alpha-123']) {
+    await user.clear(search)
+    await user.type(search, query)
+    expect(screen.getByRole('button', { name: 'Alpha' })).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Beta' })).not.toBeInTheDocument()
+    expect(screen.getByText('1 / 2 条 Chat')).toBeVisible()
+  }
+  await user.clear(search)
+  await user.type(search, 'not-present')
+  expect(screen.getByText('没有匹配的历史。试试其他名称、zone 或 Chat ID。')).toBeVisible()
+  await user.click(screen.getByRole('button', { name: '清空搜索' }))
+  const alphaButton = screen.getByRole('button', { name: 'Alpha' })
+  await user.click(alphaButton)
+  expect(await screen.findByText('Alpha saved reply')).toBeVisible()
+  await user.click(screen.getByRole('button', { name: 'Beta' }))
+  expect(await screen.findByText('Beta saved reply')).toBeVisible()
+  expect(screen.queryByText('Alpha saved reply')).not.toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: '收起正文' }))
+  expect(screen.queryByText('Beta saved reply')).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Beta' })).toHaveFocus()
+  expect(calls.some(url => url.endsWith('/resume'))).toBe(false)
 })
 
 it('pi-durable:tools updates the original row through all native states and restores history without duplicates', async () => {
@@ -243,7 +283,7 @@ it('pi-durable:reconnect attaches an active run read-only and fills the SSE gap 
     if (init?.method === 'POST') writes.push(url)
     if (url === base && !init?.method) return Response.json({ chats: [alpha] })
     if (url === base + '/history/alpha') return Response.json({
-      ...alpha, messages: disconnectedHistory ? [old, gap] : [old],
+      ...alpha, zoneId: 'history-zone', messages: disconnectedHistory ? [old, gap] : [old],
       tools: [{ ...tool, status: disconnectedHistory ? 'done' : 'running', ...(disconnectedHistory ? { isError: true } : {}) }],
     })
   })

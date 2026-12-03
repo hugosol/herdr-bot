@@ -307,6 +307,7 @@ const durableChatUrl = (chatId: string) => durableBase + '/' + encodeURIComponen
 const durableHistoryUrl = durableBase + '/history'
 
 export type DurableHistoryItem = {
+  zoneId: string
   chatId: string
   name: string
   conversationId: number
@@ -316,7 +317,7 @@ export type DurableHistoryItem = {
 export type DurableTranscript = Pick<DurableSnapshot, 'messages' | 'tools'>
 export type DurableHistoryTranscript = DurableHistoryItem & DurableTranscript
 
-function isHistoryItem(value: unknown): value is DurableHistoryItem {
+function isHistoryItem(value: unknown): value is Omit<DurableHistoryItem, 'zoneId'> {
   if (!value || typeof value !== 'object') return false
   const item = value as Record<string, unknown>
   return isString(item.chatId) && isString(item.name) && typeof item.conversationId === 'number' &&
@@ -335,13 +336,13 @@ export function fetchActiveDurableChats() {
 
 export function fetchDurableHistory() {
   return request(durableHistoryUrl, undefined, (value): value is { chats: DurableHistoryItem[] } => {
-    return Boolean(value && typeof value === 'object' && 'chats' in value && Array.isArray(value.chats) && value.chats.every(isHistoryItem))
+    return Boolean(value && typeof value === 'object' && 'chats' in value && Array.isArray(value.chats) && value.chats.every(chat => isHistoryItem(chat) && 'zoneId' in chat && isString(chat.zoneId)))
   })
 }
 
 export function fetchDurableTranscript(chatId: string) {
   return request(durableHistoryUrl + '/' + encodeURIComponent(chatId), { cache: 'no-store' }, (value): value is DurableHistoryTranscript => {
-    return isHistoryItem(value) && value.chatId === chatId && isTranscript(value)
+    return isHistoryItem(value) && 'zoneId' in value && isString(value.zoneId) && value.chatId === chatId && isTranscript(value)
   })
 }
 
