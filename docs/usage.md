@@ -4,6 +4,14 @@
 
 安装和启动见 [README](../README.md#构建与运行)。本机访问 `http://127.0.0.1:<端口>/`。局域网设备使用服务启动日志中的 `http://herdr-bot.local:<端口>/`；名称无法解析时，使用服务主机的局域网 IPv4 地址。手机上的 `127.0.0.1` 指向手机自身。服务没有身份验证，只在可信局域网使用。
 
+## pi-durable 平台支持与工具权限
+
+pi-durable 裸连 Chat 目前仅支持 Windows；Linux 尚未适配或验收。未来适配建议使用 systemd/cgroup 管理进程树。整个服务位于同一个 cgroup 并不等于能按 Chat 单独隔离和释放：结束整个组也会影响其他 Chat。应为每个 Chat 建立独立的 cgroup 边界，并确认所属后代已退出后再解除占用。Linux 的 `PR_SET_PDEATHSIG` 只向设置过它的直接子进程通知父进程退出，不会自动传递给全部后代，不能替代完整的进程树清理。
+
+工具以服务账户的权限在主机上执行，没有权限沙箱；选择 zone 只是选择工作目录，不限制可访问的文件、命令或网络。强制结束进程不是副作用回滚：已发生的写入、命令或外部请求不会被撤销，尚未持久化的对话片段可能丢失。不要依赖释放来撤销操作或保证零数据丢失。
+
+裸连不使用 Pi Suite、扩展或 connect-bot，也不获得 chief 或 workflow 的 agent 权限。Herdr 托管路径仍须通过 connect-bot 确认接入；启动了 agent 或找到了原生会话，不代表发起或 Resume 已成功。接入未确认时应先检查保留的 Herdr 现场，系统不会自动重复启动。
+
 ## 本机根目录与解析规则
 
 首次部署时，将 [`config.example.toml`](../config.example.toml) 复制为 `config.local.toml`，按机器实际位置填写 `[core.roots]`、监听地址、代理和 `[core.herdr]`，不要覆盖已有本机配置。共享的 `herdr-bot.toml` 通过顶层 `local_file` 指定本机文件，位置相对服务配置目录。服务不会回退到样例；显式指定的本机文件缺失时拒绝启动。隔离部署可以省略 `local_file`，将全部设置放在自己的服务 TOML 中。

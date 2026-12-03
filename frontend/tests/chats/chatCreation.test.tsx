@@ -144,7 +144,10 @@ it('pi-durable:launch selects each new initialized Chat and keeps failed attempt
       ...PREVIEW, agent: 'pi-durable', zoneName: 'alpha', taskId: 'pi-durable-test', taskName: 'pi-durable-test',
       chatNameRule: '{zone.name} · {task.name}', name: 'alpha · pi-durable-test',
     })
-    if (url === '/api/chats/pi-durable' && method === 'POST') return pending.promise
+    if (url === '/api/chats/pi-durable') {
+      if (method === 'POST') return pending.promise
+      return jsonResponse(200, { chats: [] })
+    }
     if (url.startsWith('/api/chats/history')) return jsonResponse(200, { chats: [], hasMore: false })
     return jsonResponse(404, {})
   })
