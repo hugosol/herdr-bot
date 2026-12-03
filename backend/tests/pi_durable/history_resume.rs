@@ -92,6 +92,72 @@ async fn reads_committed_sqlite_without_a_writer_after_release_and_restart() {
     fixture.close();
 }
 
+#[tokio::test]
+async fn session_identity_fork_groups_offline_history_migration_keeps_the_real_durable_conversation() {
+    // S1/S5: replacing the ordinary catalog must neither import nor damage the
+    // real conversation, its native storage, or its ability to resume.
+    let fixture = Fixture::new();
+    let executable = node();
+    let source = fixture.config_source(&executable);
+    let (provider, mut requests) = answer_provider().await;
+    fixture.configure_model(&format!("http://{}/v1", provider.addr()));
+    let history_file = fixture.path("ordinary.json");
+    let text = fs::read_to_string(&source).unwrap();
+    fs::write(&source, format!("{text}\nsessions.history_file = 'ordinary.json'\n")).unwrap();
+    let config = Config::load(&source).unwrap();
+    let server = TestServer::start(&config).await;
+    let chat = body(fixture.launch(&server).await, 201);
+    let id = chat["chatId"].as_str().unwrap();
+    let process = OwnedNode::open(&chat);
+    send(&server, &chat, "before-migration", QUESTION).await;
+    timeout(WAIT, requests.recv()).await.unwrap().unwrap();
+    committed(&server, id, "before-migration").await;
+    body(operate(&server, &chat, "release").await, 200);
+    process.assert_exited().await;
+    drop(server);
+
+    let storage = fixture.path("local/sqlite-root").join(id);
+    let snapshot = || {
+        let mut files = fs::read_dir(&storage).unwrap().map(|entry| {
+            let entry = entry.unwrap();
+            (entry.file_name(), fs::read(entry.path()).unwrap())
+        }).collect::<Vec<_>>();
+        files.sort_by(|a, b| a.0.cmp(&b.0));
+        files
+    };
+    let before = snapshot();
+    for name in ["chat.json", "conversation.sqlite"] {
+        assert!(before.iter().any(|(file, bytes)| file == name && !bytes.is_empty()));
+    }
+    let legacy = br#"[{"chatId":"ordinary-group","firstRecordedAt":1,"records":[{"agentType":"omp","sessionId":"ordinary-session","firstRecordedAt":2}]}]"#;
+    fs::write(&history_file, legacy).unwrap();
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/migrate-chat-identity.mjs");
+    let backup = fixture.path("backup");
+    let result = Command::new(executable).arg(script).arg("--history").arg(&history_file)
+        .args(["--apply", "--confirm-stopped", "--backup-directory"]).arg(&backup).output().unwrap();
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    assert_eq!(fs::read(backup.join("history.json")).unwrap(), legacy);
+    assert_eq!(snapshot(), before, "migration rewrote the durable directory");
+
+    let server = TestServer::start(&config).await;
+    let ordinary = body(get_over_tcp(server.addr(), "/api/chats/history").await, 200);
+    assert_eq!(ordinary["total"], 1);
+    assert_eq!(ordinary["sessions"][0]["chatId"], "ordinary-group");
+    let list = body(get_over_tcp(server.addr(), HISTORY).await, 200);
+    assert_eq!(list["chats"].as_array().unwrap().len(), 1);
+    assert_eq!(list["chats"][0]["chatId"], id);
+    let reopened = body(resume(&server, id).await, 201);
+    let reopened_process = OwnedNode::open(&reopened);
+    assert_eq!(reopened["conversationId"], chat["conversationId"]);
+    assert_eq!(transcript(&reopened), [("user", QUESTION), ("assistant", ANSWER)]);
+    assert_ne!(reopened["runId"], chat["runId"]);
+    assert!(requests.try_recv().is_err(), "Resume replayed the original input");
+    body(operate(&server, &reopened, "release").await, 200);
+    reopened_process.assert_exited().await;
+    drop((server, provider));
+    fixture.close();
+}
+
 async fn resume(server: &TestServer, id: &str) -> super::super::common::HttpResponse {
     timeout(LAUNCH_WAIT, post_json_over_tcp(server.addr(), &format!("{CREATE}/{id}/resume"), "{}")).await.unwrap()
 }
