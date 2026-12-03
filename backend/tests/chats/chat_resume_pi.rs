@@ -68,7 +68,7 @@ async fn pi_history_loads_file_in_recorded_cwd_then_focuses_without_input_or_tas
 // P10/P12/P14: never load a different file or replace it with a blank launch.
 // Missing Task fixed entries are not a precondition for source-less discovery.
 #[tokio::test]
-async fn wrong_session_file_fails_before_creation() {
+async fn session_identity_fork_groups_pi_rejects_a_mismatched_session_header() {
     let root = TempDir::new("Pi invalid restoration settings");
     let herdr = HerdrFixture::new("pi-invalid-settings");
     let native = root.path().join("another.jsonl");
@@ -175,54 +175,32 @@ async fn pi_file_identity_does_not_hide_an_incorrect_actual_target_cwd() {
     assert!(!herdr.calls().iter().any(|c| c["kind"] == "agent_focus"));
 }
 
-// P14/P15, S2/S3: independent missing-file sample and retained original Workspace.
-// Violation: exact-ID loading works but silently hides why the file was replaced.
-// Observe both the actual load reference and the public degradation facts.
+// Public Resume rejects a missing recorded Pi file even when the launcher
+// would accept the same bare ID. An ID-only record still uses that exact ID.
 #[tokio::test]
-async fn unavailable_file_reports_exact_id_strategy_without_changing_the_result() {
-    let root = TempDir::new("Pi visible exact ID fallback");
-    let herdr = HerdrFixture::new("pi-visible-id-fallback");
+async fn session_identity_fork_groups_pi_distinguishes_missing_file_from_id_only_history() {
+    let root = TempDir::new("Pi exact selected file");
+    let herdr = HerdrFixture::new("pi-resume-file-or-id");
     let missing = root.path().join("unavailable.jsonl");
     let config = setup(&root, &herdr, Some(&missing));
-    let mut records: Value = serde_json::from_slice(&std::fs::read(&config.sessions.history_file).unwrap()).unwrap();
-    records["sessions"][0]["originalWorkspaceId"] = json!("w-target");
-    std::fs::write(&config.sessions.history_file, records.to_string()).unwrap();
     herdr.set_behavior(json!({"native_session":{"agent":"pi","source":"herdr:pi","kind":"id","value":"pi-old-exact"}}));
+    let reply = resume(&config).await;
+    assert_eq!(reply.status, 502, "{}", reply.body);
+    let body: Value = serde_json::from_str(&reply.body).unwrap();
+    assert_eq!(body["stage"], "session");
+    assert_eq!(body["code"], "native-session-file-missing");
+    assert!(herdr.calls().is_empty());
+    assert!(!missing.exists(), "Resume must not repair the native file");
+
+    let config = setup(&root, &herdr, None);
     let reply = resume(&config).await;
     assert_eq!(reply.status, 200, "{}", reply.body);
     let body: Value = serde_json::from_str(&reply.body).unwrap();
     assert_eq!(body["outcome"], "restored");
-    let items = body["degradations"].as_array().expect("visible degradation facts");
-    assert_eq!(items.len(), 2);
-    assert_eq!(items[1]["element"], "extensions");
-    assert!(items[1]["strategy"].as_str().unwrap().contains("connect-bot"));
-    assert_eq!(items[0]["element"], "session-file");
-    assert!(items[0]["reason"].as_str().unwrap().contains(missing.to_str().unwrap()));
-    assert!(items[0]["strategy"].as_str().unwrap().contains("pi-old-exact"));
-    assert!(body["message"].as_str().unwrap().contains("精确原生 ID"));
+    assert_eq!(body["degradations"][0]["element"], "session-file");
     let calls = herdr.calls();
     let start = calls.iter().find(|c| c["kind"] == "agent_start").unwrap();
     assert_eq!(start["args"], json!(["--extension", root.path().join("required-pi-integration.ts"), "--session", "pi-old-exact"]));
     assert_eq!(herdr.chat_registration("pi-old-exact").chat_id, "pi-history-chat");
-    assert!(!missing.exists(), "Resume must not repair the native file");
-}
-
-// P10: a missing file may fall back to the exact ID, not an arbitrary newest
-// session. These two inputs are independent from the file-preference sample.
-#[tokio::test]
-async fn pi_id_only_and_unavailable_file_restore_the_exact_native_id() {
-    for with_missing_file in [false,true] {
-        let root = TempDir::new("Pi ID fallback spaces");
-        let herdr = HerdrFixture::new("pi-resume-id");
-        let missing = root.path().join("missing.jsonl");
-        let config = setup(&root,&herdr,with_missing_file.then_some(missing.as_path()));
-        herdr.set_behavior(json!({"native_session":{"agent":"pi","source":"herdr:pi","kind":"id","value":"pi-old-exact"}}));
-        let reply = resume(&config).await;
-        assert_eq!(reply.status,200,"{}",reply.body);
-        assert_eq!(serde_json::from_str::<Value>(&reply.body).unwrap()["outcome"],"restored");
-        let calls = herdr.calls();
-        let start = calls.iter().find(|c| c["kind"] == "agent_start").unwrap();
-        assert!(start["args"].as_array().unwrap().windows(2).any(|w| w == [json!("--session"),json!("pi-old-exact")]));
-        assert!(!calls.iter().any(|c| c["kind"] == "agent_prompt"));
-    }
+    assert!(!calls.iter().any(|c| c["kind"] == "agent_prompt"));
 }

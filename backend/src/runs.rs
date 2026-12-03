@@ -650,8 +650,7 @@ pub(crate) async fn locate_chat(state: AppState, id: &str, input: LocateRequest)
         }
     }.ok_or_else(|| Error::NotFound("run-chat-not-found", "没有所选 Run／执行的 Chat 关联；尚未定位。".into()))?;
     let target = chat.live_target(&state).await?;
-    if target.is_app() { state.herdr.focus_app_target(&target).await.map(drop) }
-    else { state.herdr.focus_target(&target.location).await }
+    target.focus_observed(&state.herdr).await
         .map_err(|error| Error::Internal("run-chat-focus-failed", error.message()))?;
     Ok(serde_json::json!({"outcome":"located","target":target.location,"message":"已聚焦所选宿主内的 Run Chat；不保证 Windows 窗口置前。"}))
 }

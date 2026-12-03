@@ -1,6 +1,6 @@
 //! Immutable chief reports. Delegation provenance grants sender eligibility;
 //! current chief authority chooses the recipient, independently of the report.
-use crate::{AppState, files::FileStore, report_delivery::{Notification, NotificationTarget, SavedReport, SubmitError, save_and_notify}};
+use crate::{AppState, files::FileStore, report_delivery::{Notification, SavedReport, SubmitError, save_and_notify}};
 use crate::scheduler::{maps::{OutputRule, ResolvedFile}, object_array};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -194,7 +194,7 @@ pub(crate) async fn submit(state: AppState, mut input: Submission) -> Result<ser
     }
 }
 
-async fn recipient(state: &AppState, report_id: &str) -> Result<NotificationTarget, Notification> {
+async fn recipient(state: &AppState, report_id: &str) -> Result<std::sync::Arc<crate::herdr::LaunchTarget>, Notification> {
     match state.chief_reports.receipt(report_id) {
         Ok(Some(_)) => return Err(Notification::not_attempted("报告已可靠接收；未再次通知，也不表示已呈现或验收。")),
         Ok(None) => {},
@@ -204,12 +204,13 @@ async fn recipient(state: &AppState, report_id: &str) -> Result<NotificationTarg
         .filter(|claim| claim.phase == "registered")
         .ok_or_else(|| Notification::not_attempted("没有可接收的当前 chief；报告仍已保存。"))?;
     let chat_id = claim.chat_id.as_deref().ok_or_else(|| Notification::not_attempted("当前 chief 尚无真实 Chat 身份。"))?;
-    let target = state.sessions.target(&state.herdr, chat_id).await
-        .map_err(|error| Notification::not_attempted(error.message()))?
-        .ok_or_else(|| Notification::not_attempted("当前 chief 没有在线的 Herdr 目标；未发起通知。"))?;
-    let target = if target.is_app() { NotificationTarget::App(target) }
-        else { NotificationTarget::Tui(target.location.pane_id.clone()) };
-    // Inventory may await external work. Never use a stale claim after lookup.
+    let unavailable = || Notification::not_attempted("当前 chief 没有已确认的在线 Herdr 目标；未发起通知。");
+    let verified = state.sessions.verify_target(&state.herdr, chat_id).await
+        .map_err(|error| Notification::not_attempted(error.message()))?.ok_or_else(unavailable)?;
+    // The lookup awaited external work. Check both current admission and
+    // chief claim before authorizing a notification to that exact target.
+    let _membership = state.chief.membership.lock().await;
+    let target = state.sessions.current_target(chat_id, verified).await.ok_or_else(unavailable)?;
     let eligible = state.chief.authorize(chat_id, |current| {
         if current.claim_id != claim.claim_id { return Err(crate::chief::Error::NotCurrent); }
         // The receipt commit also holds chief authorization: this is ordered

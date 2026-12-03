@@ -328,11 +328,8 @@ pub(super) async fn submit(state: AppState, run_id: String, node_id: String, exe
         let diagnostic = serde_json::json!({"event":"workflow-report-delivery","runId":report.run_id,"reportId":report.id,"targetChat":report.to});
         // Resolve the exact manager only after committing the report. A failed
         // lookup or failed send never changes or schedules the saved report.
-        use crate::report_delivery::{Notification, NotificationTarget};
-        let target = report.to.live_target(&state).await.map(|target| {
-            if target.is_app() { NotificationTarget::App(target) }
-            else { NotificationTarget::Tui(target.agent_name().expect("TUI target alias").to_owned()) }
-        }).map_err(|error| Notification::not_attempted(format!("未确认已保存报告的管理者目标：{error:?}")));
+        let target = report.to.live_target(&state).await
+            .map_err(|error| crate::report_delivery::Notification::not_attempted(format!("未确认已保存报告的管理者目标：{error:?}")));
         Ok(SavedReport { report, target, text, diagnostic })
     }).await
 }

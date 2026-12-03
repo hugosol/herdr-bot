@@ -1,7 +1,7 @@
 //! Resume navigation verifies both the bound core terminal and the exact App
 //! pane. A successful command alone does not establish the App's focus.
 
-use super::{AppHost, AppTerminal, QUERY_TIMEOUT, nonempty, run_cli, unexpected};
+use super::{AppHost, QUERY_TIMEOUT, nonempty, run_cli, unexpected};
 use crate::herdr::{HerdrError, NavigationTarget};
 use serde_json::{Value, json};
 
@@ -9,10 +9,7 @@ const FOCUS: &str = "herdr-app pane.focus";
 const STATUS: &str = "herdr-app status";
 
 impl AppHost {
-    pub(in crate::herdr) async fn focus_bound_pane(
-        &self, target: &NavigationTarget, terminal: &AppTerminal,
-    ) -> Result<Value, HerdrError> {
-        let record = self.observe_launch(target, terminal).await?;
+    pub(in crate::herdr) async fn focus_observed_pane(&self, target: &NavigationTarget) -> Result<(), HerdrError> {
         let args = json!({"pane": target.pane_id}).to_string();
         let reply = run_cli(&self.executable, FOCUS, &["do", "pane.focus", &args], QUERY_TIMEOUT).await?;
         if reply.get("ok").and_then(Value::as_bool) != Some(true) {
@@ -25,6 +22,6 @@ impl AppHost {
         {
             return Err(unexpected(STATUS, "App 当前焦点与目标 Space、Tab 或 Pane 不一致"));
         }
-        Ok(record)
+        Ok(())
     }
 }

@@ -134,12 +134,12 @@ impl StartedTask<'_> {
     pub(crate) async fn submit_once(&self, text: &str, attempting: impl FnOnce()) -> Result<(), HerdrError> {
         self.launch.current(self.herdr, &self.target).await?;
         attempting();
-        self.target.submit(self.herdr, text).await
+        self.target.submit_observed(self.herdr, text).await
     }
 }
 
 pub(crate) enum RestoreError {
-    Start(StartError),
+    Start { error: StartError, effect: ChatLaunchEffect },
     Unconfirmed { target: Arc<LaunchTarget>, detail: String },
     Confirm { target: Arc<LaunchTarget>, error: HerdrError },
     Focus { target: Arc<LaunchTarget>, error: HerdrError },
@@ -157,22 +157,20 @@ pub(crate) struct RestoreEnvironment {
 
 pub(crate) async fn restore(
     herdr: &HerdrClient, launches: &Arc<Launches>, destination: Destination<'_>,
-    chat_id: &str, id: &str, load: String, RestoreEnvironment { mut args, connect_bot_entrypoint }: RestoreEnvironment,
+    chat_id: &str, id: &str, load: &str, RestoreEnvironment { mut args, connect_bot_entrypoint }: RestoreEnvironment,
 ) -> Result<Restored, RestoreError> {
-    let file = std::path::Path::new(&load).is_absolute().then_some(load.as_str());
+    let file = std::path::Path::new(load).is_absolute().then_some(load);
     let launch = launches.begin_restore(chat_id, destination.kind, destination.cwd, id, file)
-        .map_err(|error| RestoreError::Start(StartError::Tab(error)))?;
-    args.extend([if destination.kind == "omp" { "--resume" } else { "--session" }.into(), load]);
+        .map_err(|error| RestoreError::Start { error: StartError::Tab(error), effect: ChatLaunchEffect::NotStarted })?;
+    args.extend([if destination.kind == "omp" { "--resume" } else { "--session" }.into(), load.to_owned()]);
     let (target, _) = start(herdr, &destination, &args, &launch, &connect_bot_entrypoint, |_| ready(())).await
-        .map_err(|(error, _)| RestoreError::Start(error))?;
+        .map_err(|(error, effect)| RestoreError::Start { error, effect })?;
     let native = match launch.restored(herdr).await {
         Ok(native) => native,
         Err(error @ HerdrError::Timeout(_)) => return Err(RestoreError::Unconfirmed { target, detail: error.message() }),
         Err(error) => return Err(RestoreError::Confirm { target, error }),
     };
-    let focused = if target.is_app() { herdr.focus_app_target(&target).await.map(drop) }
-        else { herdr.focus_target(&target.location).await };
-    focused.map_err(|error| RestoreError::Focus { target: target.clone(), error })?;
+    target.focus_observed(herdr).await.map_err(|error| RestoreError::Focus { target: target.clone(), error })?;
     Ok(Restored { target, actual_cwd: native.cwd })
 }
 

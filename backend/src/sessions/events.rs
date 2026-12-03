@@ -174,7 +174,18 @@ async fn register(state: &AppState, session_id: String, data: RegisterData) -> R
         let now = state.sessions.now();
         let stamp = super::AgentStamp { generation: inner.next_generation, native_revision: 0 };
         inner.next_generation += 1;
-        let managed = admission.map(|admission| admission.confirm(&chat_id, stamp));
+        let managed = match admission {
+            Some(admission) => {
+                if let Some(pid) = native.pid { inner.retired_targets.remove(&pid); }
+                Some(admission.confirm(&chat_id, stamp))
+            }
+            None => native.pid.and_then(|pid| {
+                let std::collections::hash_map::Entry::Occupied(entry) = inner.retired_targets.entry(pid) else { return None; };
+                let candidate = entry.get();
+                if candidate.kind != native.agent_type || state.sessions.policy.is_expired(candidate.released_at, now) { return None; }
+                Some(crate::herdr::launch::ManagedRegistration::rebound(entry.remove().target))
+            }),
+        };
         let row = SessionRow {
             chat_id: chat_id.clone(), token: token.clone(), managed,
             session_id, cwd: native.cwd, session_name: native.session_name, agent_type: Some(native.agent_type),
@@ -212,7 +223,11 @@ async fn apply(state: &AppState, event: SessionEvent, credentials: Credentials<'
     sessions.checked(&inner, credentials, now, online_required)?;
     if matches!(change, Change::Remove) {
         let row = inner.rows.remove(&chat_id).expect("authorized row");
-        if let Some(managed) = row.managed { managed.revoke(); }
+        if let Some(target) = row.managed.and_then(|managed| managed.release_target())
+            && let (Some(pid), Some(kind)) = (row.pid, row.agent_type)
+        {
+            inner.retired_targets.insert(pid, super::RetiredTarget { kind, target, released_at: now });
+        }
         sessions.hub.publish(Observation::SessionRemove { chat_id });
         return Ok(());
     }
@@ -239,7 +254,7 @@ async fn apply(state: &AppState, event: SessionEvent, credentials: Credentials<'
             if row.pid != native.pid {
                 row.stamp.native_revision += 1;
                 changed |= row.state.take().is_some();
-                if let Some(managed) = &row.managed { managed.revoke(); }
+                if let Some(managed) = row.managed.take() { managed.revoke(); }
             }
             row.cwd = native.cwd;
             row.session_name = native.session_name;
