@@ -41,7 +41,7 @@ async function holdProcess(pid: number) {
   }
 }
 
-test('pi-durable:tools displays real tool calls as single lines in the packaged page', async ({ page }, testInfo) => {
+test('pi-durable:tools displays compact real tool calls with expandable parameters in the packaged page', async ({ page }, testInfo) => {
   // S1/S2/S3: no injected page frames. A gated Bash gives time to see the
   // very same row advance on the real EventSource; bytes are checked on disk.
   const calls = [
@@ -122,6 +122,7 @@ test('pi-durable:tools displays real tool calls as single lines in the packaged 
       await expect(transcript.getByText('Controlled browser turn finished.')).toBeVisible()
       await expect(bash.getByText('done', { exact: true })).toBeVisible()
       await expect(transcript.getByText('done', { exact: true })).toHaveCount(5)
+      await transcript.locator('details').filter({ has: page.getByText('source.txt', { exact: true }) }).locator('summary').click()
       await expect(transcript.getByText('offset=2', { exact: true })).toBeVisible()
       await expect(transcript.getByText('limit=1', { exact: true })).toBeVisible()
       await expect(transcript.getByText('left/same.txt', { exact: true })).toBeVisible()
@@ -137,9 +138,9 @@ test('pi-durable:tools displays real tool calls as single lines in the packaged 
         const line = row.getBoundingClientRect()
         return {
           clipped: command.scrollWidth > command.clientWidth,
-          fits: [...row.children].every(element => {
+          fits: [...row.querySelector('summary')!.children].every(element => {
             const rect = element.getBoundingClientRect()
-            return rect.right <= line.right && rect.height < 26
+            return rect.right <= line.right && rect.left >= line.left
           }),
         }
       })

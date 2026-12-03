@@ -98,6 +98,12 @@ test('pi-durable:history_resume opens persisted history, restores the same conve
       await expect(history.getByText(original.chatId, { exact: true })).toBeVisible()
       await expect(history.getByRole('cell', { name: 'history-zone', exact: true })).toBeVisible()
       expect(await resume(200)).toMatchObject(original)
+      await expect(active.getByText('模型：fixture/mechanical', { exact: true })).toBeVisible()
+      await expect(active.getByText('思考强度：off', { exact: true })).toBeVisible()
+      await page.reload()
+      await page.getByRole('tab', { name: 'pi-durable', exact: true }).click()
+      await expect(active.getByText('模型：fixture/mechanical', { exact: true })).toBeVisible()
+      await expect(active.getByText('思考强度：off', { exact: true })).toBeVisible()
       const text = 'Persisted browser question'
       await active.getByRole('textbox', { name: '消息' }).fill(text)
       await active.getByRole('button', { name: '发送' }).click()
@@ -142,6 +148,8 @@ test('pi-durable:history_resume opens persisted history, restores the same conve
       expect(restored.chatId).toBe(original.chatId)
       expect(restored.conversationId).toBe(original.conversationId)
       expect(restored.runId).not.toBe(original.runId)
+      await expect(active.getByText('模型：fixture/mechanical', { exact: true })).toBeVisible()
+      await expect(active.getByText('思考强度：off', { exact: true })).toBeVisible()
       await expect(chatTab).toHaveAttribute('aria-selected', 'true')
       await expect(active.getByText('Committed browser answer.')).toBeVisible()
       await active.getByRole('textbox', { name: '消息' }).fill('keep this draft')
@@ -247,6 +255,16 @@ test('pi-durable:interaction follows two real Chats across tab switches, streame
         nodes.push(await holdNode(launch.pid))
         await expect(tab(name)).toHaveAttribute('aria-selected', 'true')
         await expect(draft(name)).toHaveValue('')
+        await expect(panel(name).getByText('模型：fixture/mechanical', { exact: true })).toBeVisible()
+        await expect(panel(name).getByText('思考强度：medium', { exact: true })).toBeVisible()
+        if (name === 'Alpha') for (const width of [1440, 768, 390]) {
+          await page.setViewportSize({ width, height: 900 })
+          const metadata = panel(name).locator('.durable-model-settings')
+          await expect(metadata).toBeVisible()
+          expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+          await page.screenshot({ path: testInfo.outputPath(`model-settings-${width}.png`) })
+        }
+        await page.setViewportSize({ width: 1280, height: 900 })
         return launch.chatId as string
       }
       const alphaId = await openChat('Alpha')

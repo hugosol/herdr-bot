@@ -5,8 +5,8 @@ import App from '../../src/app/App'
 import { FakeSessionEventSource, resetFakeEventSources } from '../support/fakeSessionEventSource'
 
 const base = '/api/chats/pi-durable'
-const alpha = { chatId: 'alpha', runId: 'run-alpha', conversationId: 1, name: 'Alpha', status: 'ready', messages: [] }
-const beta = { chatId: 'beta', runId: 'run-beta', conversationId: 1, name: 'Beta', status: 'ready', messages: [] }
+const alpha = { chatId: 'alpha', runId: 'run-alpha', conversationId: 1, name: 'Alpha', model: 'fixture/alpha-model', thinking: 'high', status: 'ready', messages: [] }
+const beta = { chatId: 'beta', runId: 'run-beta', conversationId: 1, name: 'Beta', model: 'fixture/beta-model', thinking: 'off', status: 'ready', messages: [] }
 const launches = [alpha, beta]
 
 function openApp(onFetch?: (url: string, init?: RequestInit) => Response | Promise<Response> | undefined) {
@@ -75,7 +75,12 @@ it('pi-durable:abort_release keeps pending and failed operations on their run, t
   const alphaTab = await launch(user, 'Alpha')
   const betaTab = await launch(user, 'Beta')
   const button = (name: string) => screen.getByRole('button', { name })
+  expect(screen.getByText('模型：fixture/beta-model')).toBeVisible()
+  expect(screen.getByText('思考强度：off')).toBeVisible()
   await user.click(alphaTab)
+  expect(screen.getByText('模型：fixture/alpha-model')).toBeVisible()
+  expect(screen.getByText('思考强度：high')).toBeVisible()
+  expect(screen.getByText('模型：fixture/beta-model')).not.toBeVisible()
   emitSnapshot(alpha, { working: true })
   await user.click(button('中止'))
   expect(alphaTab).toHaveTextContent('中止中')
@@ -254,6 +259,8 @@ it('pi-durable:tools shows only the approved single-line fields and does not tre
   ], messages: [{ entryId: 3, role: 'assistant', text: payload.join(' ') }] })
   const [read, write, edit, shell, clipped, answer] = transcript.getAllByRole('listitem')
   expect(within(read).getByText('left/same.txt', { exact: true })).toBeVisible()
+  await user.click(read.querySelector('summary')!)
+  await user.click(shell.querySelector('summary')!)
   expect(within(read).getByText('offset=2', { exact: true })).toBeVisible()
   expect(within(read).getByText('limit=1', { exact: true })).toBeVisible()
   expect(within(write).getByText('right/same.txt', { exact: true })).toBeVisible()
@@ -431,4 +438,53 @@ it('pi-durable:interaction surfaces progress, background success and background 
   await user.click(betaTab)
   expect(screen.getByRole('alert')).toHaveTextContent('Beta model declined')
   expect(screen.queryByText('Wrong run text')).not.toBeInTheDocument()
+})
+
+it('keeps Enter as a newline and sends the same draft with Ctrl or Meta Enter, but not during composition', async () => {
+  const inputs: { text: string; requestId: string }[] = []
+  const user = openApp((url, init) => {
+    if (url !== base + '/alpha/input') return
+    const input = JSON.parse(String(init?.body))
+    inputs.push(input)
+    return Response.json({ ...input, chatId: alpha.chatId, submissionId: inputs.length })
+  })
+  await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
+  await launch(user, 'Alpha')
+  const input = screen.getByRole('textbox', { name: '消息' })
+  await user.type(input, 'First line{Enter}Second line')
+  expect(input).toHaveValue('First line\nSecond line')
+  expect(inputs).toEqual([])
+  act(() => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, isComposing: true, bubbles: true })) })
+  expect(inputs).toEqual([])
+  await user.keyboard('{Control>}{Enter}{/Control}')
+  expect(inputs.map(item => item.text)).toEqual(['First line\nSecond line'])
+  expect(await screen.findByRole('status')).toHaveTextContent('输入已接纳')
+  await user.type(input, 'Next question')
+  await user.keyboard('{Meta>}{Enter}{/Meta}')
+  expect(inputs.map(item => item.text)).toEqual(['First line\nSecond line', 'Next question'])
+  expect(inputs[0].requestId).not.toBe(inputs[1].requestId)
+  await user.keyboard('{Control>}{Enter}{/Control}')
+  expect(inputs).toHaveLength(2)
+})
+
+it('renders assistant Markdown safely while preserving literal user text and visible collapsed tool errors', async () => {
+  const user = openApp()
+  await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
+  await launch(user, 'Alpha')
+  emitSnapshot(alpha, { working: false, messages: [
+    { entryId: 1, role: 'user', text: '**Keep these markers**' },
+    { entryId: 3, role: 'assistant', text: '# Findings\n\n**Read carefully**\n\n```ts\nconst answer = 42\n```\n\n<script>window.bad = true</script>\n\n[unsafe](javascript:alert(1))' },
+  ], tools: [{ conversationId: 1, entryId: 2, callId: 'failed-read', name: 'read', path: 'missing.txt', offset: 4, status: 'done', isError: true }] })
+  expect(screen.getByText('**Keep these markers**')).toBeVisible()
+  expect(screen.getByRole('heading', { name: 'Findings', level: 3 })).toBeVisible()
+  expect(screen.getByText('Read carefully').tagName).toBe('STRONG')
+  expect(screen.getByText('const answer = 42').closest('pre')).not.toBeNull()
+  const body = screen.getByRole('list', { name: '对话正文' })
+  expect(body.querySelector('script')).toBeNull()
+  expect(body.querySelector('a')?.getAttribute('href')).not.toContain('javascript:')
+  const tool = screen.getByText('missing.txt').closest('li')!
+  expect(within(tool).getByText('错误')).toBeVisible()
+  expect(within(tool).getByText('offset=4')).not.toBeVisible()
+  await user.click(tool.querySelector('summary')!)
+  expect(within(tool).getByText('offset=4')).toBeVisible()
 })

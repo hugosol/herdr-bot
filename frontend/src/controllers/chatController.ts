@@ -197,6 +197,8 @@ export function createChat(input: {
 }
 
 export type DurableChat = {
+  model: string
+  thinking: string
   chatId: string
   runId: string
   name: string

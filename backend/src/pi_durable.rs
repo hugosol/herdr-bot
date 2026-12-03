@@ -208,6 +208,8 @@ struct View {
     conversation_id: Option<u64>,
     name: String,
     zone_id: String,
+    model: String,
+    thinking: Thinking,
     status: Status,
     #[serde(skip_serializing_if = "Option::is_none")]
     pid: Option<u32>,
@@ -536,6 +538,8 @@ struct ActiveChat<'a> {
     run_id: &'a str,
     conversation_id: u64,
     name: &'a str,
+    model: &'a str,
+    thinking: Thinking,
     status: Status,
     pid: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -558,7 +562,8 @@ async fn active_chats(State(state): State<AppState>) -> Response {
         if !active { return None; }
         Some(ActiveChat {
             chat_id: &view.chat_id, run_id: &view.run_id, conversation_id: view.conversation_id?,
-            name: &view.name, status: view.status, pid: view.pid, failure: view.failure.as_ref(),
+            name: &view.name, model: &view.model, thinking: view.thinking,
+            status: view.status, pid: view.pid, failure: view.failure.as_ref(),
             initial_input_failure: view.initial_input_failure.as_ref(),
         })
     }).collect();
@@ -822,6 +827,7 @@ impl Chat {
         let initial = View {
             chat_id: id.clone(), run_id: run_id.clone(), conversation_id: resume_conversation,
             name: launch.name.clone(), zone_id: launch.zone_id.clone(), status: Status::Starting,
+            model: launch.model.clone(), thinking: launch.thinking,
             pid: None, failure: None, messages: VecDeque::new(), tools: Vec::new(), streaming_text: String::new(),
             working: false, input_completed: None, input_failure: None,
             abort: None, abort_completed: false, abort_failure: None, release_failure: None,
