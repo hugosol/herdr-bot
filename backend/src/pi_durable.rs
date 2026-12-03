@@ -413,7 +413,7 @@ struct Metadata<S, L, O> {
 
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
-        .route("/api/chats/pi-durable", post(launch))
+        .route("/api/chats/pi-durable", get(active_chats).post(launch))
         .route("/api/chats/pi-durable/history", get(history::list))
         .route("/api/chats/pi-durable/history/{id}", get(history::read))
         .route("/api/chats/pi-durable/{id}", get(read_chat))
@@ -523,6 +523,43 @@ async fn startup(runtime: Arc<Runtime>, chat: Arc<Chat>, config: PiDurableConfig
     }
     let status = if view.status == Status::Ready && view.initial_input_failure.is_none() { StatusCode::CREATED } else { StatusCode::BAD_GATEWAY };
     (status, Json(&*view)).into_response()
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ActiveChat<'a> {
+    chat_id: &'a str,
+    run_id: &'a str,
+    conversation_id: u64,
+    name: &'a str,
+    status: Status,
+    pid: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    failure: Option<&'a Failure>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    initial_input_failure: Option<&'a InputResult>,
+}
+
+async fn active_chats(State(state): State<AppState>) -> Response {
+    #[derive(Serialize)]
+    struct Listing<'a> { chats: Vec<ActiveChat<'a>> }
+    let registry = state.pi_durable.chats.lock().unwrap();
+    let views: Vec<_> = registry.values().map(|chat| chat.status.borrow()).collect();
+    let mut chats: Vec<_> = views.iter().filter_map(|view| {
+        let active = match view.status {
+            Status::Ready | Status::Aborting | Status::Releasing | Status::ReleaseUnconfirmed => true,
+            Status::Failed => view.failure.as_ref().is_some_and(|failure| failure.exit_unconfirmed),
+            _ => false,
+        };
+        if !active { return None; }
+        Some(ActiveChat {
+            chat_id: &view.chat_id, run_id: &view.run_id, conversation_id: view.conversation_id?,
+            name: &view.name, status: view.status, pid: view.pid, failure: view.failure.as_ref(),
+            initial_input_failure: view.initial_input_failure.as_ref(),
+        })
+    }).collect();
+    chats.sort_unstable_by_key(|chat| chat.chat_id);
+    Json(Listing { chats }).into_response()
 }
 
 async fn read_chat(State(state): State<AppState>, ChatPath(id): ChatPath<String>) -> Response {

@@ -12,7 +12,7 @@ import { ChiefEntry } from '../chats/ChiefEntry'
 import { ChatCreationDialog } from '../chats/ChatCreationDialog'
 import { DurableChatWorkspace } from '../chats/DurableChatWorkspace'
 import { DurableChatHistory } from '../chats/DurableChatHistory'
-import type { DurableChat } from '../controllers/chatController'
+import { fetchActiveDurableChats, type DurableChat } from '../controllers/chatController'
 import { SchedulerPanel } from '../scheduler/SchedulerPanel'
 import { TriggerPanel } from '../triggers/TriggerPanel'
 import { ConfigPanel } from '../config/ConfigPanel'
@@ -101,6 +101,8 @@ export default function App({
   const [durableHistoryOpen, setDurableHistoryOpen] = useState(false)
   const retiredDurableRuns = useRef(new Set<string>())
   const [durable, setDurable] = useState<{ chats: DurableChat[]; selectedId: string | null }>({ chats: [], selectedId: null })
+  const [durableDiscoveryError, setDurableDiscoveryError] = useState<string>()
+  const durableActive = tab === 'durable'
   const [layout, setLayout] = useState<'compact' | 'expanded'>(() => new URL(window.location.href).searchParams.get('layout') === 'expanded' ? 'expanded' : 'compact')
   const [group, setGroup] = useState<NavigationGroup>('work')
   const lastTabs = useRef<Record<NavigationGroup, TabKey>>({ work: initialTab, config: 'tasks' })
@@ -149,6 +151,23 @@ export default function App({
     setTab(next)
     return true
   }
+
+  useEffect(() => {
+    if (!durableActive) return
+    let current = true
+    void fetchActiveDurableChats().then(result => {
+      if (!current) return
+      setDurableDiscoveryError(result.kind === 'rejected' ? result.message : result.kind === 'unreachable' ? '无法读取活动 pi-durable Chat。' : undefined)
+      if (result.kind !== 'ok') return
+      setDurable(state => {
+        const existing = new Set(state.chats.map(chat => chat.chatId))
+        const additions = result.value.chats.filter(chat => !existing.has(chat.chatId) && !retiredDurableRuns.current.has(chat.runId))
+        if (additions.length === 0) return state
+        return { chats: [...state.chats, ...additions], selectedId: state.selectedId ?? additions[0].chatId }
+      })
+    })
+    return () => { current = false }
+  }, [durableActive])
 
   function openDurableChat(chat: DurableChat) {
     if (retiredDurableRuns.current.has(chat.runId)) return
@@ -332,6 +351,7 @@ export default function App({
         <button type="button" className="zone-dialog__cancel" onClick={() => {
           if (selectTab('sessions')) setDurableHistoryOpen(true)
         }}>查看历史</button>
+        {durableDiscoveryError && <p role="alert">{durableDiscoveryError}</p>}
         <DurableChatWorkspace chats={durable.chats} selectedId={durable.selectedId} onReleased={removeDurableRun}
           onSelect={selectedId => setDurable(current => ({ ...current, selectedId }))} />
         {durableLaunchOpen && <ChatCreationDialog durableOnly useTaskDefaultZone

@@ -26,6 +26,7 @@ function openApp(onFetch?: (url: string, init?: RequestInit) => Response | Promi
     if (url === '/api/zones') return Response.json({ zones: [{ id: 'zone', path: 'C:\\owned' }] })
     if (url === '/api/chats/preview') return Response.json({ chatNo: 'a7f3c2', name: 'Preset', zone: 'C:\\owned',
       taskId: 'preset', agent: 'pi-durable', chatNameRule: '{task.name}', taskName: 'Preset', zoneName: 'zone' })
+    if (url === base && !init?.method) return Response.json({ chats: [] })
     if (url === base && init?.method === 'POST' && launch < launches.length) return Response.json(launches[launch++], { status: 201 })
     if (url.startsWith('/api/chats/history')) return Response.json({ chats: [], hasMore: false })
     return Response.json({}, { status: 404 })
@@ -227,6 +228,81 @@ it('pi-durable:tools shows only the approved single-line fields and does not tre
     for (const sentinel of payload) expect(row).not.toHaveTextContent(sentinel)
   }
   expect(answer).toHaveTextContent(payload.join(' '))
+})
+
+it('pi-durable:reconnect attaches an active run read-only and fills the SSE gap without stale tool state', async () => {
+  // S1/P15: a fresh page gets an active run, not a launch receipt. Current
+  // snapshots deliberately omit the older history and lag the tool commit.
+  const old = { entryId: 1, role: 'user', text: 'Already stored before this page opened' }
+  const gap = { entryId: 4, role: 'assistant', text: 'Committed while SSE was disconnected' }
+  const latest = { entryId: 9, role: 'user', text: 'Newest live tail, after the gap' }
+  const tool = { conversationId: 1, entryId: 3, callId: 'tool-3', name: 'read', path: 'owned.txt' }
+  const writes: string[] = []
+  let disconnectedHistory = false
+  const user = openApp((url, init) => {
+    if (init?.method === 'POST') writes.push(url)
+    if (url === base && !init?.method) return Response.json({ chats: [alpha] })
+    if (url === base + '/history/alpha') return Response.json({
+      ...alpha, messages: disconnectedHistory ? [old, gap] : [old],
+      tools: [{ ...tool, status: disconnectedHistory ? 'done' : 'running', ...(disconnectedHistory ? { isError: true } : {}) }],
+    })
+  })
+  await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
+  const panel = within(await screen.findByRole('tabpanel', { name: 'Alpha' }))
+  const source = chatSource(alpha)
+  emitSnapshot(alpha, { working: true, messages: [], tools: [{ ...tool, status: 'running' }] })
+  act(() => source.open())
+  expect(await panel.findByText(old.text)).toBeVisible()
+  expect(panel.queryByText(gap.text)).not.toBeInTheDocument()
+  act(() => source.fail())
+  emitSnapshot(alpha, { working: true, messages: [latest], tools: [{ ...tool, status: 'running' }] })
+  disconnectedHistory = true
+  act(() => source.open())
+  expect(await panel.findByText(gap.text)).toBeVisible()
+  emitSnapshot(alpha, { working: true, messages: [gap], tools: [{ ...tool, status: 'running' }] })
+  expect(panel.getAllByText(gap.text)).toHaveLength(1)
+  const row = within(panel.getByText('owned.txt').closest('li')!)
+  expect(row.getByText('done')).toBeVisible()
+  expect(row.getByText('错误')).toBeVisible()
+  expect(panel.getAllByRole('listitem').map(row => row.textContent)).toEqual([
+    expect.stringContaining(old.text), expect.stringContaining('owned.txt'),
+    expect.stringContaining(gap.text), expect.stringContaining(latest.text),
+  ])
+  expect(writes).toEqual([])
+})
+
+it('pi-durable:reconnect retries an unknown submission only by explicit action and keeps independent inputs distinct', async () => {
+  // S1/P42: simulate a server that processed the first POST but whose receipt
+  // was lost. A second click must not send the original text under a new ID.
+  const calls: { runId: string; requestId: string; text: string }[] = []
+  const user = openApp((url, init) => {
+    if (url !== base + '/alpha/input') return
+    const input = JSON.parse(String(init?.body)) as typeof calls[number]
+    calls.push(input)
+    if (calls.length === 1) return Promise.reject(new TypeError('connection lost'))
+    if (calls.length === 2) return Response.json({ code: 'durable-input-unconfirmed', message: '未确认输入是否提交；不自动重发。' }, { status: 502 })
+    return Response.json({ ...input, chatId: 'alpha', submissionId: calls.length === 3 ? 8 : 9 }, { status: 202 })
+  })
+  await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
+  await launch(user, 'Alpha')
+  const textbox = screen.getByRole('textbox', { name: '消息' })
+  const send = screen.getByRole('button', { name: '发送' })
+  await user.type(textbox, 'Same text, separate intentions')
+  await user.click(send)
+  expect(await screen.findByRole('alert')).toHaveTextContent('未确认输入是否提交')
+  expect(calls).toHaveLength(1)
+  expect(send).toBeDisabled()
+  const retry = screen.getByRole('button', { name: '按同一请求重传' })
+  await user.click(retry)
+  expect(await screen.findByRole('alert')).toHaveTextContent('未确认输入是否提交')
+  expect(calls[1]).toEqual(calls[0])
+  await user.click(retry)
+  expect(calls[2]).toEqual(calls[0])
+  expect(textbox).toHaveValue('')
+  await user.type(textbox, 'Same text, separate intentions')
+  await user.click(send)
+  expect(calls[3]).toMatchObject({ runId: alpha.runId, text: 'Same text, separate intentions' })
+  expect(calls[3].requestId).not.toBe(calls[0].requestId)
 })
 
 afterEach(() => {

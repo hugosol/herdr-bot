@@ -200,7 +200,7 @@ export type DurableChat = {
   chatId: string
   runId: string
   name: string
-  status: 'ready' | 'aborting' | 'failed'
+  status: 'ready' | 'aborting' | 'releasing' | 'release-unconfirmed' | 'failed'
   conversationId: number
   initialInputFailure?: { code: string; message: string }
   failure?: { code: string; message: string; exitUnconfirmed?: boolean }
@@ -324,6 +324,15 @@ function isHistoryItem(value: unknown): value is DurableHistoryItem {
     (item.status === 'starting' || item.status === 'occupied' || DURABLE_STATUSES.some(status => item.status === status))
 }
 
+export function fetchActiveDurableChats() {
+  return request(durableBase, { cache: 'no-store' }, (value): value is { chats: DurableChat[] } => {
+    return Boolean(value && typeof value === 'object' && 'chats' in value && Array.isArray(value.chats) &&
+      value.chats.every(chat => isHistoryItem(chat) && 'runId' in chat && isString(chat.runId) &&
+        (chat.status === 'ready' || chat.status === 'aborting' || chat.status === 'releasing' ||
+          chat.status === 'release-unconfirmed' || chat.status === 'failed')))
+  })
+}
+
 export function fetchDurableHistory() {
   return request(durableHistoryUrl, undefined, (value): value is { chats: DurableHistoryItem[] } => {
     return Boolean(value && typeof value === 'object' && 'chats' in value && Array.isArray(value.chats) && value.chats.every(isHistoryItem))
@@ -331,7 +340,7 @@ export function fetchDurableHistory() {
 }
 
 export function fetchDurableTranscript(chatId: string) {
-  return request(durableHistoryUrl + '/' + encodeURIComponent(chatId), undefined, (value): value is DurableHistoryTranscript => {
+  return request(durableHistoryUrl + '/' + encodeURIComponent(chatId), { cache: 'no-store' }, (value): value is DurableHistoryTranscript => {
     return isHistoryItem(value) && value.chatId === chatId && isTranscript(value)
   })
 }
@@ -359,14 +368,17 @@ export async function resumeDurableChat(chatId: string): Promise<ChatResult<Dura
   return { kind: 'unreachable' }
 }
 
-export function sendDurableInput(chat: Pick<DurableChat, 'chatId' | 'runId'>, requestId: string, text: string): Promise<ChatResult<{ submissionId: number }>> {
-  return request(durableChatUrl(chat.chatId) + '/input', jsonInit('POST', { runId: chat.runId, requestId, text }),
+const DURABLE_INPUT_REJECTIONS = new Set(['durable-chat-not-found', 'durable-run-not-ready', 'invalid-durable-input', 'durable-input-rejected'])
+
+export async function sendDurableInput(chat: Pick<DurableChat, 'chatId' | 'runId'>, requestId: string, text: string): Promise<ChatResult<{ submissionId: number }>> {
+  const result = await request(durableChatUrl(chat.chatId) + '/input', jsonInit('POST', { runId: chat.runId, requestId, text }),
     (value): value is { submissionId: number } => {
       if (typeof value !== 'object' || value === null) return false
       const receipt = value as Record<string, unknown>
       return receipt.chatId === chat.chatId && receipt.runId === chat.runId && receipt.requestId === requestId &&
         typeof receipt.submissionId === 'number' && Number.isSafeInteger(receipt.submissionId) && receipt.submissionId > 0
     })
+  return result.kind === 'rejected' && !DURABLE_INPUT_REJECTIONS.has(result.code) ? { kind: 'unreachable' } : result
 }
 
 export function operateDurableChat(chat: Pick<DurableChat, 'chatId' | 'runId'>, operation: 'abort' | 'release') {
@@ -379,10 +391,12 @@ export function operateDurableChat(chat: Pick<DurableChat, 'chatId' | 'runId'>, 
     })
 }
 
-export function observeDurableChats(chats: readonly DurableChat[], receive: (runId: string, snapshot: DurableSnapshot) => void) {
+export function observeDurableChats(chats: readonly DurableChat[], receive: (runId: string, snapshot: DurableSnapshot) => void, reconnect: () => void) {
   const expectedRuns = new Map(chats.map(chat => [chat.chatId, chat.runId]))
   const query = new URLSearchParams({ ids: [...expectedRuns.keys()].join(',') })
-  const source = new EventSource('/api/chats/pi-durable/events?' + query)
+  const source = new EventSource(durableBase + '/events?' + query)
+  // EventSource fires open both on the initial connection and after reconnecting.
+  source.addEventListener('open', reconnect)
   source.addEventListener('snapshot', event => {
     let value: unknown
     try { value = JSON.parse(event.data) } catch { return }
