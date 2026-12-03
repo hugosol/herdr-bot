@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { WorkflowRunGraph } from './WorkflowRunGraph'
 import { orderedMapNodeIds } from '../scheduler/maps/mapNodeOrder'
 import { WorkflowStatus } from './WorkflowStatus'
+import { WorkflowLaunchEffects } from './WorkflowLaunchEffects'
 import type { CurrentDefinition } from './useWorkflowRefresh'
 import type { Execution, FileAddress, Report, Run } from '../controllers/workflowController'
 import { RunChatReference } from './RunChatReference'
@@ -132,7 +133,7 @@ export function RunCurrentView({ run, reports, current, managed }: { run: Run; r
             {node.completion && <section aria-label="交接完成说明" className="workflow-journal-entry workflow-completion"><span className="workflow-journal-dot" aria-hidden="true" /><h3>完成说明</h3><dl><dt>id</dt><dd><code>{node.completion.id}</code></dd><dt>reason</dt><dd>{node.completion.reason}</dd><dt>at</dt><dd><FactTime at={node.completion.at} /></dd></dl></section>}
           </div>
           {node.autoCloseFailure && <p className="workflow-alert" role="alert">自动关闭失败：{node.autoCloseFailure.message} 节点完成事实未撤销。</p>}
-          {node.failure && <section aria-label="节点失败" className="workflow-failure"><h3>失败原因 · stage: {node.failure.stage}</h3><p>message: {node.failure.message}</p>{node.failure.effects && <dl>{Object.entries(node.failure.effects).map(([key, value]) => <div key={key}><dt>{key}</dt><dd>{String(value ?? '未知')}</dd></div>)}</dl>}</section>}
+          {node.failure && <section aria-label="节点失败" className="workflow-failure"><h3>失败原因 · stage: {node.failure.stage}</h3><p>message: {node.failure.message}</p>{node.failure.effects && <WorkflowLaunchEffects effects={node.failure.effects} />}</section>}
           <details className="workflow-node-definition" key={`definition-${nodeId}`} aria-label="冻结节点定义"><summary>冻结节点定义</summary>
             {definition ? <>
               <dl><dt>bot_id</dt><dd className="workflow-reference">{bot?.name ? `${bot.name} · ${bot.id}` : definition.bot_id}</dd><dt>task_id</dt><dd className="workflow-reference">{bot?.task_id ? taskName(bot.task_id) : '当前 Bot 无可读 Task 绑定。'}</dd><dt>zone</dt><dd className="workflow-path">{typeof definition.zone === 'string' ? definition.zone || '未绑定 zone' : definition.zone.input_id === undefined ? 'dynamic · 每次执行时指定' : `dynamic · 来自节点输入 ${definition.zone.input_id}`}</dd><dt>end_node</dt><dd>{String(definition.end_node ?? false)}</dd>{definition.end_node ? <><dt>成果批准</dt><dd>不适用（结束节点）</dd></> : <><dt>auto_approved</dt><dd>{definition.auto_approved === undefined ? '省略（默认 true）' : String(definition.auto_approved)}</dd><dt>auto_close</dt><dd>{String(definition.auto_close ?? false)}</dd></>}<dt>input</dt><dd><pre className="workflow-prose">{definition.input}</pre></dd><dt>input_rule</dt><dd><pre>{JSON.stringify(definition.input_rule ?? [], null, 2)}</pre></dd><dt>output_rule</dt><dd><pre>{JSON.stringify(definition.output_rule ?? [], null, 2)}</pre></dd><dt>blocked_by</dt><dd>{definition.blocked_by.length ? definition.blocked_by.map(id => nodeNames[id] ?? id).join('、') : '无前置依赖。'}</dd></dl>

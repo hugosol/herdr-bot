@@ -6,7 +6,7 @@ import path from 'node:path'
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
 
-import { confirmChatAdmission, registerChat, startServer, type E2EServer } from '../../support/support'
+import { confirmChatAdmission, fixtureChatConnection, registerChat, startServer, type E2EServer } from '../../support/support'
 import { zoneRowFor } from '../../support/ui'
 
 const TASK = {
@@ -468,7 +468,7 @@ test('P28 P50 原进程被替换时页面显示取消且不向新 owner 提交',
   expect(terminalInputs(backend)).toEqual([])
 })
 
-test('P27 P50 外部输入已发生但响应不明确，页面不声称未发送', { tag: '@time-contract' }, async ({ page }) => {
+test('session-identity-fork-groups: P45 外部输入已发生但响应不明确，页面不声称未发送', { tag: '@time-contract' }, async ({ page }, info) => {
   const backend = server = await startServer({ herdr: { behavior: { invalid_prompt_response: true } } })
   const zones = await prepareZones(backend.baseURL)
   await prepareTask(backend.baseURL)
@@ -480,13 +480,18 @@ test('P27 P50 外部输入已发生但响应不明确，页面不声称未发送
   await expect(failure).toContainText('初始指示的投递结果未确认')
   await expect(failure).not.toContainText('初始指示未提交')
   await expect(dialog.getByTestId('chat-create-success')).toHaveCount(0)
+  const facts = dialog.getByTestId('chat-result')
+  await expect(facts.getByText('agent 已启动', { exact: true })).toBeVisible()
+  await expect(facts.getByText('Chat 已接入', { exact: true })).toBeVisible()
+  await expect(facts.getByText('初始指示投递结果未确认', { exact: true })).toBeVisible()
   expect(terminalInputs(backend)).toEqual([{ target: callsOfKind('agent_prompt')[0].target, text: '已写入但没有确认' }])
+  await page.screenshot({ path: info.outputPath('input-result-unconfirmed.png'), fullPage: true })
   expect(callsOfKind('agent_prompt')).toHaveLength(1)
   expect(backend.herdrTabs()).toHaveLength(1)
 })
 
-test('P24 P25 P26 P50 明确未提交时页面显示重试等待，第六次阻塞后停止', { tag: '@time-contract' }, async ({ page }) => {
-  server = await startServer({ herdr: { behavior: { block_prompt: true } } })
+test('session-identity-fork-groups: P45 P47 明确未提交时页面显示重试等待，第六次阻塞后停止', { tag: '@time-contract' }, async ({ page }) => {
+  server = await startServer({ herdr: { behavior: { block_prompt: true, native_session: { source: 'herdr:omp', agent: 'omp', kind: 'id', value: 'failure-controlled-native' } } } })
   const zones = await prepareZones(server.baseURL)
   await prepareTask(server.baseURL)
   await page.goto(server.baseURL)
@@ -498,14 +503,26 @@ test('P24 P25 P26 P50 明确未提交时页面显示重试等待，第六次阻�
 
   const stage = dialog.getByTestId('chat-create-stage')
   await expect(stage).toContainText(/初始指示未提交，1 秒后重试（最多重试 5 次）：.*controlled modal/)
+  const nativeId = 'failure-controlled-native'
+  const { chatId, token } = fixtureChatConnection(server, { sessionId: nativeId })
   expect(terminalInputs(server)).toEqual([])
   await expect(dialog.getByTestId('chat-create-submit')).toBeDisabled()
+  expect((await page.content()).includes(token), 'retrying page exposes a registration credential').toBe(false)
   await page.screenshot({ path: test.info().outputPath('initial-input-retrying.png'), fullPage: true })
 
   const failure = dialog.getByTestId('chat-create-failure')
   await expect(failure).toContainText('controlled modal', { timeout: 10_000 })
   await expect(failure).toContainText('初始指示未提交，不会自动重发')
   await expect(dialog.getByTestId('chat-create-success')).toHaveCount(0)
+  const facts = dialog.getByTestId('chat-result')
+  await expect(facts.getByText('agent 已启动', { exact: true })).toBeVisible()
+  await expect(facts.getByText('Chat 已接入', { exact: true })).toBeVisible()
+  await expect(facts.getByText('初始指示未提交', { exact: true })).toBeVisible()
+  expect((await page.content()).includes(token), 'failure page exposes a registration credential').toBe(false)
+  expect(server.diagnostics().includes(token), 'failure diagnostics expose a registration credential').toBe(false)
+  const history = await page.request.get(`${server.baseURL}/api/chats/history?chatId=${encodeURIComponent(chatId)}`)
+  expect(history.ok()).toBe(true)
+  expect((await history.json()).sessions).toMatchObject([{ chatId, records: [{ sessionId: nativeId }] }])
   await page.screenshot({ path: test.info().outputPath('initial-input-retries-exhausted.png'), fullPage: true })
 
   // The external host rejected all six attempts at the same target without creating a new Tab.

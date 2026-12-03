@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { test, expect } from '@playwright/test'
-import { configureScheduler, fixtureChatId, postWorkflowFixture, startServer, type E2EServer } from '../support/support'
+import { configureScheduler, fixtureChatConnection, fixtureChatId, postWorkflowFixture, startServer, type E2EServer } from '../support/support'
 import { expectNoHorizontalOverflow } from '../support/ui'
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
@@ -384,7 +384,7 @@ test('P12 invalid direct start preserves a prepared Run without external effects
 
 // P45/P54 violation: showing startup success, hiding the real Chat, or losing
 // process-local error on page refresh. Controlled failure is not native-host proof.
-test('P45 P54 startup failure and real partial effects survive browser refresh @time-contract', async ({ page }, info) => {
+test('session-identity-fork-groups: P45 P54 startup failure and real partial effects survive browser refresh @time-contract', async ({ page }, info) => {
   const { server, zone, ids } = await fixture()
   server.setHerdrBehavior({ native_session: { source: 'herdr:omp', agent: 'omp', kind: 'id', value: 'failed-manager-04' }, fail_prompt: true })
   const response = await page.request.post(`${server.baseURL}/api/scheduler/maps/launch.json/runs`, { data: { managerTaskId: ids.manager, zone, userInput: '' } })
@@ -393,9 +393,12 @@ test('P45 P54 startup failure and real partial effects survive browser refresh @
   expect(detail.startupError.stage).toBe('submit')
   await page.goto(`${server.baseURL}/#workflow/${detail.id}`)
   await expect(page.getByRole('alert', { name: '管理者启动错误' })).toContainText('已发生的外部效果未回滚')
-  const chatId = fixtureChatId(server, 'failed-manager-04')
+  const { chatId, token } = fixtureChatConnection(server, { sessionId: 'failed-manager-04' })
   expect(detail.run.manager.chatId).toBe(chatId)
   const diagnostic = page.getByRole('alert', { name: '管理者启动错误', exact: true })
+  await expect(diagnostic.getByText('agent 已启动', { exact: true })).toBeVisible()
+  await expect(diagnostic.getByText('Chat 已接入', { exact: true })).toBeVisible()
+  await expect(diagnostic.getByText('初始指示未提交', { exact: true })).toBeVisible()
   await expect(diagnostic.locator('dt').filter({ hasText: /^sessionId$/ }).locator('+ dd')).toHaveText('failed-manager-04')
   await expect(diagnostic.locator('dt').filter({ hasText: /^chatId$/ }).locator('+ dd')).toHaveText(chatId)
   await page.locator('.workflow-run-background > summary').click()
@@ -420,7 +423,10 @@ test('P45 P54 startup failure and real partial effects survive browser refresh @
   expect(server.herdrCalls()).toEqual(calls)
   expect(server.diagnostics()).toContain(`run=${detail.id}`)
   expect(server.diagnostics()).toContain('stage=submit')
-  fs.writeFileSync(info.outputPath('failure-effects-and-calls.json'), JSON.stringify({ detail, calls, diagnostics: server.diagnostics() }, null, 2))
+  const evidence = JSON.stringify({ detail, calls, diagnostics: server.diagnostics() }, null, 2)
+  expect(evidence.includes(token), 'workflow diagnostics expose a registration credential').toBe(false)
+  expect((await page.content()).includes(token), 'workflow failure page exposes a registration credential').toBe(false)
+  fs.writeFileSync(info.outputPath('failure-effects-and-calls.json'), evidence)
   await page.screenshot({ path: info.outputPath('startup-error-refresh.png') })
 })
 

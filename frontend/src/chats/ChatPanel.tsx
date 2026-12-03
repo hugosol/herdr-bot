@@ -110,14 +110,22 @@ function HistoryPanel({ feed, chatId }: { feed: SessionFeed; chatId?: string }) 
           <td data-label="原生会话记录"><div>
             {occupancy !== undefined && <p aria-live="polite">{occupancy ? '此 Chat 已在线接入，不能 Resume。' : '此 Chat 已离线，但登记仍保留，暂不能 Resume。'}</p>}
             {chat.records.length === 0 ? '尚无原生会话记录' : <ul className="history-records" aria-label="原生会话记录">{chat.records.map((record) => {
-              const { sessionId, agentType, sessionName, launchTitle, cwd, firstRecordedAt, sessionFile, originalWorkspaceId, originalWorkspaceName } = record
+              const { sessionId, agentType, sessionName, launchTitle, cwd, firstRecordedAt, sessionFile, sourceTaskId, launchOptions, originalWorkspaceId, originalWorkspaceName } = record
               const selector: NativeRecordSelector | null = chatId !== undefined && (agentType === 'omp' || agentType === 'pi')
                 ? { chatId, sessionId, agentType } : null
               return <li key={JSON.stringify([agentType, sessionId])}>
                 {(sessionName ?? launchTitle) && <div>{sessionName ?? launchTitle}</div>}
-                <div>{agentType} · <code title={sessionId}>{sessionId.slice(0, 8)}</code> · <RecordedAt at={firstRecordedAt} /></div>
+                <div>{agentType} · <code>{sessionId}</code> · <RecordedAt at={firstRecordedAt} /></div>
                 {cwd && <div>{cwd}</div>}
+                {sessionFile && <div>原生会话文件：<code>{sessionFile}</code></div>}
                 {originalWorkspaceId && <div>{originalWorkspaceName ?? originalWorkspaceId}</div>}
+                {sourceTaskId && <div>来源 Task：<code>{sourceTaskId}</code></div>}
+                {launchOptions ? <div>发起选项：<code>{launchOptions.agent}</code>
+                  {launchOptions.suite && <> · Suite <code>{launchOptions.suite}</code></>}
+                  {launchOptions.trigger?.model && <> · 模型 <code>{launchOptions.trigger.model}</code></>}
+                  {launchOptions.trigger?.thinking && <> · 思考级别 <code>{launchOptions.trigger.thinking}</code></>}
+                  {launchOptions.trigger?.skill && <> · Skill <code>{launchOptions.trigger.skill}</code></>}
+                </div> : <div>未记录可靠发起选项</div>}
                 <div className="history-record__actions">
                   <button type="button" className="history-resume" onClick={() => setLaunch({ rerun: record })}>Rerun</button>
                   {selector ? <ResumeChat record={selector} disabled={occupancy !== undefined} /> : <button type="button" className="history-resume" disabled>Resume</button>}

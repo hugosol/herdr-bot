@@ -10,6 +10,7 @@ import type { TaskSelection } from './taskController'
 
 export type ChatCreationStage = 'starting' | 'initializing' | 'submitting' | 'retrying' | 'succeeded' | 'failed'
 export type ChatFailureStage = 'workspace' | 'tab' | 'start' | 'submit'
+export type AgentStartOutcome = 'started' | 'not_started' | 'unknown'
 
 export type ChatPreview = {
   chatNo: string
@@ -46,6 +47,7 @@ export type ChatCreation = {
   tabId?: string
   paneId?: string
   agentName?: string
+  agentStartOutcome?: AgentStartOutcome
   inputSubmitted: boolean
   inputOutcome?: 'not-submitted' | 'unknown'
   retryReason?: string
@@ -127,6 +129,7 @@ function isCreation(value: unknown): value is ChatCreation {
     isNullableString(creation.tabId) &&
     isNullableString(creation.paneId) &&
     isNullableString(creation.agentName) &&
+    (creation.agentStartOutcome === undefined || creation.agentStartOutcome === 'started' || creation.agentStartOutcome === 'not_started' || creation.agentStartOutcome === 'unknown') &&
     typeof creation.inputSubmitted === 'boolean' &&
     (creation.inputOutcome === undefined || creation.inputOutcome === 'not-submitted' || creation.inputOutcome === 'unknown') &&
     (creation.stage !== 'retrying' || (creation.inputOutcome === 'not-submitted' && isString(creation.retryReason))) &&

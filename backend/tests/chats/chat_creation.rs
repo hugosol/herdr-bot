@@ -1653,6 +1653,8 @@ async fn launch_boundary_keeps_confirmed_agent_refusal_after_tab_creation() {
     assert!(diagnostic.message().contains("agent_pane_busy"));
     let status = creation(&server, &id).await;
     assert_eq!(status["failure"]["code"], "herdr-command-failed");
+    assert_eq!(status["agentStartOutcome"], "not_started");
+    assert_eq!(status["inputOutcome"], "not-submitted");
     assert_eq!(status["tabId"], host.tabs()[0]["tab_id"]);
     assert_eq!(host.tabs().len(), 1);
     assert!(common::read_json_lines(&host.path().join("started.jsonl")).is_empty());
@@ -1680,6 +1682,8 @@ async fn launch_boundary_keeps_lost_or_timed_out_start_reply_unknown() {
 
         let status = creation(&server, &id).await;
         assert_eq!(status["failure"]["stage"], "start");
+        assert_eq!(status["agentStartOutcome"], "unknown");
+        assert_eq!(status["inputOutcome"], "not-submitted");
         let started = common::read_json_lines(&host.path().join("started.jsonl"));
         assert_eq!(started.len(), 1);
         assert_eq!(started[0]["pane_id"], status["paneId"]);
@@ -1712,6 +1716,8 @@ async fn launch_boundary_keeps_verified_native_start_when_host_reply_is_lost() {
         let status = creation(&server, &id).await;
         assert_eq!(status["failure"]["stage"], "start");
         assert_eq!(status["failure"]["code"], "herdr-command-failed");
+        assert_eq!(status["agentStartOutcome"], "started");
+        assert_eq!(status["inputOutcome"], "not-submitted");
         let started = common::read_json_lines(&host.path().join("started.jsonl"));
         assert_eq!(started.len(), 1);
         assert_eq!(started[0]["pane_id"], status["paneId"]);
@@ -1744,6 +1750,8 @@ async fn launch_boundary_keeps_started_when_host_cannot_ready_agent() {
 
     let status = creation(&server, &id).await;
     assert_eq!(status["failure"]["stage"], "start");
+    assert_eq!(status["agentStartOutcome"], "started");
+    assert_eq!(status["inputOutcome"], "not-submitted");
     let started = common::read_json_lines(&host.path().join("started.jsonl"));
     assert_eq!(started.len(), 1);
     assert_eq!(started[0]["pane_id"], status["paneId"]);

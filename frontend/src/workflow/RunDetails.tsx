@@ -6,6 +6,7 @@ import { RunCurrentView } from './RunCurrentView'
 import { useWorkflowRefresh } from './useWorkflowRefresh'
 import { RunChatReference } from './RunChatReference'
 import { WorkflowStatus } from './WorkflowStatus'
+import { WorkflowLaunchEffects } from './WorkflowLaunchEffects'
 import { PreparedRunView } from './PreparedRunView'
 
 export function selectedRunId(): string | null {
@@ -88,7 +89,7 @@ export function RunDetails({ id, active }: { id: string | null; active: boolean 
       {execution?.startupError && <section className="workflow-alert" role="alert" aria-label="管理者启动错误">
         <h3>管理者启动失败 · stage: {execution.startupError.stage}</h3><p>message: {execution.startupError.message}</p>
         <p>已发生的外部效果未回滚；不会自动重试。请先核实下列真实引用，再决定如何处理。</p>
-        <dl>{Object.entries(execution.startupError.effects ?? {}).map(([key, value]) => <div key={key}><dt>{key}</dt><dd>{String(value ?? '未知')}</dd></div>)}</dl>
+        {execution.startupError.effects && <WorkflowLaunchEffects effects={execution.startupError.effects} />}
       </section>}
       {execution?.readError && <p className="workflow-alert" role="alert">运行记录读取失败：{execution.readError}</p>}
       {run && execution && <>

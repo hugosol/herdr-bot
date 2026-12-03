@@ -1,4 +1,5 @@
 import type { InputRule, OutputRule, WorkflowMap } from './schedulerController'
+import type { AgentStartOutcome } from './chatController'
 
 export type RunFileInput = { id: string; path: string }
 export type RunPreflightInput = {
@@ -58,7 +59,24 @@ export type FileAddress = { id: string; path: string }
 export type ScriptLifecycle = { status: 'running'; startedAt: number } | { status: 'succeeded'; startedAt: number; endedAt: number } | { status: 'failed'; startedAt: number; endedAt: number; failure: unknown }
 type ExecutionFiles = { id: string; zone: string; zoneId?: string; inputRule: InputRule[] | null; outputRule: OutputRule[] | null; inputs: FileAddress[] | null; autoApproved: boolean; approved: boolean; approvalSource: 'auto' | 'manual' | null; autoClose?: boolean; endNode?: boolean }
 export type Execution = ExecutionFiles & ({ kind: 'typescript'; script: string; lifecycle: ScriptLifecycle; taskId?: never; agent?: never; chat?: never; childRunId?: never } | { kind: 'rust_script'; rustScript: string; lifecycle: ScriptLifecycle; taskId?: never; agent?: never; chat?: never; childRunId?: never } | { kind?: never; taskId: string; agent: 'omp' | 'pi'; chat: ChatReference | null; childRunId?: string })
-export type Failure = { stage: string; message: string; effects?: Record<string, unknown> }
+export type LaunchEffects = {
+  recordsInitialized: boolean
+  childRunId?: string | null
+  childRecordsInitialized: boolean
+  workspaceId: string | null
+  tabId: string | null
+  paneId: string | null
+  agentName: string | null
+  agentStarted: boolean
+  agentStartOutcome?: AgentStartOutcome
+  sessionId: string | null
+  chatId?: string | null
+  associationSaved: boolean
+  inputAttempted: boolean
+  inputSubmitted: boolean
+  inputOutcome?: 'submitted' | 'rejected' | 'unknown'
+}
+export type Failure = { stage: string; message: string; effects?: LaunchEffects }
 export type NodeState = {
   status: string
   execution: Execution | null

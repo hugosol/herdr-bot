@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
-import { registerChat, retireChat, startServer, type E2EServer } from '../../support/support'
+import { registerChat, retireChat, startServer, type ChatConnection, type E2EServer } from '../../support/support'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
@@ -15,13 +15,10 @@ async function post(endpoint: string, body: unknown) {
 }
 
 for (const [agent, width] of [['pi', 1280], ['omp', 390]] as const) {
-  test(`Retro selects one ${agent} record and creates a new Chat at ${width}px`, async ({ page }, info) => {
+  test(`session-identity-fork-groups: Retro and Resume select one same-name ${agent} record at ${width}px`, async ({ page }, info) => {
     await page.setViewportSize({ width, height: 900 })
     server = await startServer({ herdr: {} })
     const root = path.dirname(server.configPath)
-    const piRoot = path.join(root, 'pi-agent')
-    const ompRoot = path.join(root, 'omp-agent')
-    fs.appendFileSync(server.localConfigPath, `\n[core.chat.agents]\npi = '${piRoot}'\nomp = '${ompRoot}'\n`)
     fs.writeFileSync(server.storageFile, JSON.stringify({ tasks: [{
       id: 'task-retro', name: 'Retro review', chatName: 'Retro {chat.no}', taskType: 'normal',
       agent: 'omp', model: 'default', thinking: 'default', skill: null, prompt: '', suite: null,
@@ -29,16 +26,16 @@ for (const [agent, width] of [['pi', 1280], ['omp', 390]] as const) {
     await server.restart()
     const zones = await post('/api/zones', { id: 'test/history', path: root })
     const cwd = zones.zones[0].path as string
-    const id = `original-${agent}`
-    const fork = `edited-${agent}`
+    const id = `same-native-prefix-original-${agent}`
+    const fork = `same-native-prefix-fork-${agent}`
     const sourceFile = path.join(root, `${id}.jsonl`)
     const forkFile = path.join(root, `${fork}.jsonl`)
     const header = (sessionId: string) => `${JSON.stringify({ type: 'session', version: 3, id: sessionId, cwd })}\n`
     fs.writeFileSync(sourceFile, header(id))
     fs.writeFileSync(forkFile, header(fork))
-    const connection = await registerChat(server, id, { agentType: agent, cwd, sessionName: 'Original conversation', sessionFile: sourceFile })
+    const connection = await registerChat(server, id, { agentType: agent, cwd, sessionName: 'Same conversation title', sessionFile: sourceFile })
     await retireChat(server, connection)
-    const branch = await registerChat(server, fork, { agentType: agent, cwd, sessionName: 'Edited conversation', sessionFile: forkFile,
+    const branch = await registerChat(server, fork, { agentType: agent, cwd, sessionName: 'Same conversation title', sessionFile: forkFile,
       forkSources: [{ kind: 'fork', sessionId: fork, parentSessionId: id }] })
     expect(branch.chatId).toBe(connection.chatId)
     const definitions = (await server.getTasks()).tasks
@@ -46,7 +43,7 @@ for (const [agent, width] of [['pi', 1280], ['omp', 390]] as const) {
     await page.getByRole('button', { name: '查看历史会话' }).click()
     const records = page.getByRole('list', { name: '原生会话记录' })
     await expect(records.getByRole('listitem')).toHaveCount(2)
-    const selected = records.getByRole('listitem').filter({ hasText: 'Original conversation' })
+    const selected = records.getByRole('listitem').filter({ has: page.getByText(id, { exact: true }) })
     await expect(selected.getByRole('button', { name: 'Resume' })).toBeDisabled()
     const retro = selected.getByRole('button', { name: 'Retro', exact: true })
     await expect(retro).toBeEnabled()
@@ -59,7 +56,7 @@ for (const [agent, width] of [['pi', 1280], ['omp', 390]] as const) {
     await expect(dialog.getByTestId('chat-zone')).toHaveValue('test/history')
     const source = dialog.getByLabel('复盘记录')
     await expect(source.getByText(id, { exact: true })).toBeVisible()
-    await expect(source.getByText(path.join(agent === 'pi' ? piRoot : ompRoot, 'sessions'), { exact: true })).toBeVisible()
+    await expect(source.getByText(sourceFile, { exact: true })).toBeVisible()
     await expect(source).not.toContainText(fork)
     expect(server.herdrTabs()).toEqual([])
     await dialog.getByTestId('chat-input').fill('仅分析失败原因。')
@@ -89,9 +86,54 @@ for (const [agent, width] of [['pi', 1280], ['omp', 390]] as const) {
     await dialog.getByTestId('chat-create-close').click()
     await retireChat(server, branch)
     server.setHerdrBehavior({ native_session: { source: `herdr:${agent}`, agent, kind: 'path', value: forkFile } })
-    const resume = records.getByRole('listitem').filter({ hasText: 'Edited conversation' })
+    const resume = records.getByRole('listitem').filter({ has: page.getByText(fork, { exact: true }) })
+    const resumeButton = resume.getByRole('button', { name: 'Resume', exact: true })
+    for (const [replacement, code] of [[null, 'native-session-file-missing'], [header(id), 'native-session-mismatch']] as const) {
+      if (replacement === null) fs.unlinkSync(forkFile)
+      else fs.writeFileSync(forkFile, replacement)
+      const rejected = page.waitForResponse(r => r.url().endsWith('/api/chats/resume') && r.request().method() === 'POST')
+      await resumeButton.click()
+      const reply = await rejected
+      expect(reply.request().postDataJSON()).toEqual({ chatId: connection.chatId, sessionId: fork, agentType: agent })
+      expect(reply.ok()).toBe(false)
+      expect((await reply.json()).code).toBe(code)
+      await expect(resume.getByRole('alert')).toBeVisible()
+      await expect(selected.getByRole('alert')).toHaveCount(0)
+      expect(server.herdrTabs()).toHaveLength(1)
+
+      await resume.getByRole('button', { name: 'Retro', exact: true }).click()
+      const rejectedRetro = page.waitForResponse(r => r.url().endsWith('/api/chats') && r.request().method() === 'POST')
+      await dialog.locator('#chat-workspace-target').selectOption('default')
+      await dialog.getByTestId('chat-create-submit').click()
+      const retroReply = await rejectedRetro
+      expect(retroReply.request().postDataJSON().retro).toEqual({ chatId: connection.chatId, sessionId: fork, agentType: agent })
+      expect(retroReply.ok()).toBe(false)
+      expect((await retroReply.json()).code).toBe(code)
+      await expect(dialog.getByTestId('chat-request-error')).toBeVisible()
+      expect(server.herdrTabs()).toHaveLength(1)
+      await dialog.getByTestId('chat-create-close').click()
+    }
+    fs.writeFileSync(forkFile, header(fork))
+    // A sibling acquires the group after the user clicks but before the
+    // request reaches the backend. The same selected identity must be refused.
+    let reclaimed: ChatConnection | undefined
+    await page.route('**/api/chats/resume', async route => {
+      reclaimed = await registerChat(server!, id, { agentType: agent, cwd, sessionName: 'Same conversation title', sessionFile: sourceFile })
+      await route.continue()
+    }, { times: 1 })
+    const occupied = page.waitForResponse(r => r.url().endsWith('/api/chats/resume') && r.request().method() === 'POST')
+    await resumeButton.click()
+    const occupiedReply = await occupied
+    expect(occupiedReply.request().postDataJSON()).toEqual({ chatId: connection.chatId, sessionId: fork, agentType: agent })
+    expect(occupiedReply.status()).toBe(409)
+    expect((await occupiedReply.json()).code).toBe('chat-occupied')
+    await expect(resume.getByRole('alert')).toContainText('仍有登记')
+    expect(server.herdrTabs()).toHaveLength(1)
+    if (reclaimed === undefined) throw new Error('The controlled sibling never acquired the group')
+    await retireChat(server, reclaimed)
+
     const resumed = page.waitForResponse(r => r.url().endsWith('/api/chats/resume') && r.request().method() === 'POST')
-    await resume.getByRole('button', { name: 'Resume' }).click()
+    await resumeButton.click()
     const restored = await resumed
     expect(restored.request().postDataJSON()).toEqual({ chatId: connection.chatId, sessionId: fork, agentType: agent })
     expect((await restored.json()).outcome).toBe('restored')

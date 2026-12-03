@@ -468,7 +468,7 @@ async fn protocol(
                     effects.agent_name = target.agent_name().map(str::to_owned);
                     *stage = "start";
                 }
-                Progress::Started => *stage = "identity",
+                Progress::Started(_) => *stage = "identity",
             }
             std::future::ready(())
         }).await.map_err(|error| {

@@ -44,7 +44,7 @@ async function resume(page: Page, scope: Locator, chatId: string, sessionId: str
   })
   await link.click()
   expect((await (await history).json()).sessions.map((chat: { chatId: string }) => chat.chatId)).toEqual([chatId])
-  const record = page.getByRole('listitem').filter({ has: page.locator(`code[title="${sessionId}"]`) })
+  const record = page.getByRole('listitem').filter({ has: page.getByText(sessionId, { exact: true }) })
   const response = page.waitForResponse(reply => reply.url().endsWith('/api/chats/resume') && reply.request().method() === 'POST')
   await record.getByRole('button', { name: 'Resume', exact: true }).click()
   const reply = await response
