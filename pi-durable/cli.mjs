@@ -13,6 +13,13 @@ const { chatId, runId, cwd, authFile, database, model, thinking } = init;
 const send = (frame) => new Promise((resolve, reject) => {
   process.stdout.write(`${JSON.stringify({ chatId, runId, ...frame })}\n`, error => error ? reject(error) : resolve());
 });
+function messageText(content) {
+  if (typeof content === 'string') return content;
+  let text = '';
+  for (const part of content ?? []) if (part.type === 'text') text += part.text;
+  return text;
+}
+
 class MissingCredential extends Error {}
 
 function requireUsableCredential(credential) {
@@ -52,7 +59,7 @@ try {
   if (process.versions.node !== packageManifest.engines.node) throw new Error();
   failure = 'runtime-dependency';
   const [
-    { BACKGROUND_CONTEXT: context }, { ModelRuntime }, { lazyStream }, { createRegistry, Harness },
+    { BACKGROUND_CONTEXT: context }, { ModelRuntime }, { lazyStream }, { createRegistry, Harness, LiveDoc },
     { NodeExecutionEnv }, { CodingTools }, { openNodeSqliteStorage }, { version },
   ] = await Promise.all([
     import('@earendil-works/chord/context'), import('@earendil-works/pi-coding-agent'), import('@earendil-works/pi-ai'),
@@ -118,22 +125,35 @@ try {
     const root = await harness.root(context, { agent: { cwd, model: { provider, modelId }, thinkingLevel: thinking } });
     const watch = await root.watch(context);
     let lastEntry = 0;
+    let previousText = '';
+    let wasWorking = false;
     watch.start(async call => {
       if (call.kind === 'failed') {
         await send({ type: 'error', code: 'observation-failed' });
         return;
       }
-      for (const entry of call.value.entries) {
+      const { entries, docs } = call.value;
+      const messages = [];
+      for (const entry of entries) {
         if (entry.id <= lastEntry) continue;
         lastEntry = entry.id;
         if (entry.kind !== 'pi.user' && entry.kind !== 'pi.assistant') continue;
         for (const message of entry.model ?? []) {
           if (message.role !== 'user' && message.role !== 'assistant') continue;
           if (message.stopReason === 'error' || message.stopReason === 'aborted') continue;
-          const text = typeof message.content === 'string' ? message.content :
-            message.content.filter(part => part.type === 'text').map(part => part.text).join('');
-          if (text) await send({ type: 'message', message: { entryId: entry.id, role: message.role, text } });
+          const text = messageText(message.content);
+          if (text) messages.push({ entryId: entry.id, role: message.role, text });
         }
+      }
+      const live = docs[LiveDoc.definition.kind];
+      const working = live?.run !== undefined;
+      const streamingText = messageText(live?.generation?.message?.content);
+      if (messages.length !== 0 || streamingText !== previousText || working !== wasWorking) {
+        previousText = streamingText;
+        wasWorking = working;
+        // A final native commit replaces the partial and appends the committed
+        // message in one snapshot, with no transient duplicate assistant row.
+        await send({ type: 'conversation', messages, streamingText, working });
       }
     });
     await send({ type: 'ready', conversationId: root.id, pid: process.pid });
@@ -152,7 +172,7 @@ try {
       await send({ type: 'inputAccepted', commandId, submissionId: submission.id });
       void submission.wait(context).then(
         result => {
-          if (result.status !== 'unanswered') return;
+          if (result.status === 'done') return send({ type: 'inputCompleted', requestId });
           let code = 'input-unanswered';
           if (result.reason === 'model_error') {
             code = result.detail === 'auth-invalid' || result.detail === 'auth-refresh-failed'

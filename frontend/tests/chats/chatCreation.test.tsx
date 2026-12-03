@@ -8,6 +8,7 @@ import { announceGroupChange } from '../../src/app/entityGroups'
 import { ChatCreationDialog } from '../../src/chats/ChatCreationDialog'
 import { previewChat, type HistoryChat } from '../../src/controllers/chatController'
 import type { Task, TaskOptions } from '../../src/controllers/taskController'
+import { FakeSessionEventSource, resetFakeEventSources } from '../support/fakeSessionEventSource'
 
 function jsonResponse(status: number, body: unknown): Response {
   return {
@@ -69,6 +70,7 @@ function creation(stage: string, extra: Record<string, unknown> = {}) {
 
 afterEach(() => {
   vi.unstubAllGlobals()
+  resetFakeEventSources()
 })
 
 it.each([
@@ -126,6 +128,7 @@ async function submitCreation(user: UserEvent) {
 
 it('pi-durable:launch selects each new initialized Chat and keeps failed attempts out of the tabs', async () => {
   // S1 / P3, P5, P10: even identically named launches have distinct IDs; pending or failed initialization is not a tab.
+  vi.stubGlobal('EventSource', FakeSessionEventSource)
   const user = userEvent.setup()
   window.history.replaceState(null, '', '/?layout=expanded')
   const preset = { ...TASK, id: 'pi-durable-test', name: 'pi-durable-test', agent: 'pi-durable',

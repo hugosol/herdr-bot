@@ -1,0 +1,139 @@
+import { act, render, screen, within } from '@testing-library/react'
+import userEvent, { type UserEvent } from '@testing-library/user-event'
+import { afterEach, expect, it, vi } from 'vitest'
+import App from '../../src/app/App'
+import { FakeSessionEventSource, resetFakeEventSources } from '../support/fakeSessionEventSource'
+
+const base = '/api/chats/pi-durable'
+const alpha = { chatId: 'alpha', runId: 'run-alpha', conversationId: 1, name: 'Alpha', status: 'ready', messages: [] }
+const beta = { chatId: 'beta', runId: 'run-beta', conversationId: 1, name: 'Beta', status: 'ready', messages: [] }
+const launches = [alpha, beta]
+
+function openApp(onFetch?: (url: string, init?: RequestInit) => Response | Promise<Response> | undefined) {
+  window.history.replaceState(null, '', '/')
+  vi.stubGlobal('EventSource', FakeSessionEventSource)
+  let launch = 0
+  vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input)
+    const custom = onFetch?.(url, init)
+    if (custom) return custom
+    if (url === '/api/tasks') return Response.json({
+      tasks: [{ id: 'preset', name: 'Preset', agent: 'pi-durable', taskType: 'normal', defaultZone: 'zone',
+        chatName: '{task.name}', model: 'fixture/model', thinking: 'medium', skill: null, prompt: '' }],
+      options: { agents: ['pi-durable'], models: ['fixture/model'], thinking: { 'pi-durable': { 'fixture/model': ['medium'] } }, skills: [] },
+    })
+    if (url === '/api/scheduler/bots') return Response.json({ bots: [] })
+    if (url === '/api/zones') return Response.json({ zones: [{ id: 'zone', path: 'C:\\owned' }] })
+    if (url === '/api/chats/preview') return Response.json({ chatNo: 'a7f3c2', name: 'Preset', zone: 'C:\\owned',
+      taskId: 'preset', agent: 'pi-durable', chatNameRule: '{task.name}', taskName: 'Preset', zoneName: 'zone' })
+    if (url === base && init?.method === 'POST' && launch < launches.length) return Response.json(launches[launch++], { status: 201 })
+    if (url.startsWith('/api/chats/history')) return Response.json({ chats: [], hasMore: false })
+    return Response.json({}, { status: 404 })
+  }))
+  render(<App />)
+  return userEvent.setup()
+}
+
+async function launch(user: UserEvent, name: string) {
+  await user.click(screen.getByRole('button', { name: '发起 Chat' }))
+  expect(await screen.findByText('Preset', { selector: 'output' })).toBeVisible()
+  await user.click(screen.getByTestId('chat-create-submit'))
+  return screen.findByRole('tab', { name })
+}
+
+function emitSnapshot(chat: typeof alpha, update: object) {
+  const source = FakeSessionEventSource.instances.find(item => {
+    const url = new URL(item.url, window.location.href)
+    return !item.closed && url.pathname === base + '/events' && url.searchParams.get('ids')?.split(',').includes(chat.chatId)
+  })
+  expect(source, `missing SSE for ${chat.chatId}`).toBeDefined()
+  act(() => source?.emit('snapshot', { ...chat, ...update }))
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+  resetFakeEventSources()
+})
+
+it('pi-durable:interaction renders native user text and replaces the live partial with a single final answer', async () => {
+  // S1/P14: a final-only UI or one appending snapshots would hide the literal
+  // partial while generation is open or duplicate text at the final commit.
+  const user = openApp()
+  await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
+  await launch(user, 'Alpha')
+  const panel = within(screen.getByRole('tabpanel', { name: 'Alpha' }))
+  const question = { entryId: 1, role: 'user', text: 'Fixed first question' }
+  emitSnapshot(alpha, { working: true, messages: [question], streamingText: 'A partial' })
+  expect(panel.getByText('Fixed first question')).toBeVisible()
+  expect(panel.getByText('A partial')).toBeVisible()
+  emitSnapshot(alpha, { working: false, messages: [question, { entryId: 2, role: 'assistant', text: 'A partial and the end.' }] })
+  expect(panel.queryByText('A partial')).not.toBeInTheDocument()
+  expect(panel.getAllByText('A partial and the end.')).toHaveLength(1)
+})
+
+it('pi-durable:interaction keeps draft and delayed send feedback on their original Chat', async () => {
+  // S1/P12/P18: distinguish fixed drafts by text, Chat and run, then finish
+  // Alpha's request after selecting Beta. A shared draft or selected-tab
+  // callback would clear Beta's draft or show Alpha's rejection on Beta.
+  let finishAlpha!: (response: Response) => void
+  const pendingAlpha = new Promise<Response>(resolve => { finishAlpha = resolve })
+  const calls: { url: string; runId: string; requestId: string; text: string }[] = []
+  const user = openApp((url, init) => {
+    if (!url.endsWith('/input')) return
+    const input = JSON.parse(String(init?.body))
+    calls.push({ url, ...input })
+    if (url.includes('/alpha/')) return pendingAlpha
+    return Response.json({ chatId: 'beta', runId: 'run-beta', requestId: input.requestId, submissionId: 42 }, { status: 202 })
+  })
+  await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
+  const alphaTab = await launch(user, 'Alpha')
+  const draft = () => screen.getByRole('textbox', { name: '消息' })
+  await user.type(draft(), 'Alpha fixed draft')
+  const betaTab = await launch(user, 'Beta')
+  expect(draft()).toHaveValue('')
+  await user.type(draft(), 'Beta fixed draft')
+  await user.click(alphaTab)
+  expect(draft()).toHaveValue('Alpha fixed draft')
+  await user.click(screen.getByRole('button', { name: '发送' }))
+  await user.click(betaTab)
+  await act(() => finishAlpha(Response.json({ code: 'durable-run-not-ready', message: 'Alpha rejected this send' }, { status: 409 })))
+  expect(screen.getByText('Alpha rejected this send')).not.toBeVisible()
+  expect(draft()).toHaveValue('Beta fixed draft')
+  await user.click(screen.getByRole('button', { name: '发送' }))
+  expect(draft()).toHaveValue('')
+  await user.click(alphaTab)
+  expect(screen.getByRole('alert')).toHaveTextContent('Alpha rejected this send')
+  expect(draft()).toHaveValue('Alpha fixed draft')
+  expect(calls.map(({ url, runId, text }) => [url, runId, text])).toEqual([
+    ['/api/chats/pi-durable/alpha/input', 'run-alpha', 'Alpha fixed draft'],
+    ['/api/chats/pi-durable/beta/input', 'run-beta', 'Beta fixed draft'],
+  ])
+})
+
+it('pi-durable:interaction surfaces progress, background success and background failure on the receiving tab', async () => {
+  // S1/P11/P13/P18: the selected Chat differs at both settlements; a
+  // snapshot carrying the wrong run must not change the tab or its transcript.
+  const user = openApp()
+  await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
+  const alphaTab = await launch(user, 'Alpha')
+  const betaTab = await launch(user, 'Beta')
+  emitSnapshot(alpha, { working: true, streamingText: 'Alpha background text' })
+  expect(alphaTab).toHaveTextContent('处理中')
+  expect(betaTab).not.toHaveTextContent('处理中')
+  expect(screen.queryByText('Alpha background text')).not.toBeVisible()
+  emitSnapshot(alpha, { working: false, inputCompleted: 'a-1', messages: [{ entryId: 4, role: 'assistant', text: 'Alpha finished' }] })
+  expect(alphaTab).toHaveTextContent('已完成')
+  expect(betaTab).not.toHaveTextContent('已完成')
+  expect(betaTab).toHaveAttribute('aria-selected', 'true')
+  await user.click(alphaTab)
+  expect(screen.getByText('Alpha finished')).toBeVisible()
+  emitSnapshot(beta, { working: false, inputFailure: { requestId: 'b-1', code: 'model-failed', message: 'Beta model declined' } })
+  expect(betaTab).toHaveTextContent('失败')
+  expect(alphaTab).toHaveTextContent('已完成')
+  expect(alphaTab).toHaveAttribute('aria-selected', 'true')
+  emitSnapshot(beta, { runId: 'different-run', working: false, messages: [{ entryId: 8, role: 'assistant', text: 'Wrong run text' }], inputCompleted: 'wrong' })
+  expect(betaTab).toHaveTextContent('失败')
+  await user.click(betaTab)
+  expect(screen.getByRole('alert')).toHaveTextContent('Beta model declined')
+  expect(screen.queryByText('Wrong run text')).not.toBeInTheDocument()
+})

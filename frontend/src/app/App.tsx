@@ -10,6 +10,7 @@ import { ZonesPanel } from '../zones/ZonesPanel'
 import { ChatPanel, selectedHistoryChatId } from '../chats/ChatPanel'
 import { ChiefEntry } from '../chats/ChiefEntry'
 import { ChatCreationDialog } from '../chats/ChatCreationDialog'
+import { DurableChatWorkspace } from '../chats/DurableChatWorkspace'
 import type { DurableChat } from '../controllers/chatController'
 import { SchedulerPanel } from '../scheduler/SchedulerPanel'
 import { TriggerPanel } from '../triggers/TriggerPanel'
@@ -303,20 +304,7 @@ export default function App({
       <div id="panel-durable" role="tabpanel" aria-labelledby="tab-durable" className="tabpanel" hidden={serverOpen || tab !== 'durable'}>
         <h1 className="nier-page-title"><NierTitleText>pi-durable</NierTitleText></h1>
         <button type="button" className="zone-register" onClick={() => setDurableLaunchOpen(true)}>发起 Chat</button>
-        {durableChats.length === 0 ? <p>尚无打开的 pi-durable Chat。</p> : <>
-          <div className="durable-chat-tabs" role="tablist" aria-label="pi-durable Chats">
-            {durableChats.map(chat => <button key={chat.chatId} type="button" role="tab"
-              className="zone-dialog__cancel" id={`durable-tab-${chat.chatId}`}
-              aria-selected={durableSelected === chat.chatId} aria-controls={`durable-chat-${chat.chatId}`}
-              onClick={() => setDurableSelected(chat.chatId)}>{chat.name}</button>)}
-          </div>
-          {durableChats.map(chat => <section key={chat.chatId} role="tabpanel" id={`durable-chat-${chat.chatId}`}
-            aria-labelledby={`durable-tab-${chat.chatId}`} hidden={durableSelected !== chat.chatId}>
-            <h2>{chat.name}</h2>
-            <p>已确认初始化。</p>
-            {chat.initialInputFailure && <p role="alert">{chat.initialInputFailure.message}</p>}
-          </section>)}
-        </>}
+        <DurableChatWorkspace chats={durableChats} selectedId={durableSelected} onSelect={setDurableSelected} />
         {durableLaunchOpen && <ChatCreationDialog durableOnly useTaskDefaultZone
           onDurableLaunched={openDurableChat} onClose={() => setDurableLaunchOpen(false)} />}
       </div>

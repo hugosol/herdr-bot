@@ -10,6 +10,52 @@
   color: var(--nier-ground);
   background: var(--nier-ink);
 }
+.durable-tab-status {
+  margin-inline-start: 0.5em;
+  padding: 0.05em 0.35em;
+  border: 1px solid currentColor;
+  font-size: 0.85em;
+}
+
+.durable-tab-status[data-kind="failure"] {
+  font-weight: 700;
+}
+
+.durable-transcript {
+  list-style: none;
+  padding: 0;
+}
+
+.durable-transcript li {
+  padding: 8px 12px;
+  margin-block: 8px;
+  border-inline-start: 2px solid var(--nier-line);
+}
+
+.durable-transcript li span {
+  font-weight: 600;
+}
+
+.durable-transcript p {
+  margin: 4px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.durable-composer {
+  display: grid;
+  gap: 8px;
+}
+
+.durable-composer textarea {
+  width: 100%;
+  resize: vertical;
+}
+
+.durable-composer button {
+  justify-self: start;
+}
+
 .app-layout {
   --layout-sidebar: 90px;
   width: 100%;
