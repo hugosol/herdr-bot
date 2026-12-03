@@ -101,7 +101,7 @@ for (const agent of ['omp', 'pi'] as const) {
     identity('standalone-normal')
     const preview = await post('/api/chats/preview', { taskId: task.id, zone })
     const chat = await post('/api/chats', { taskId: task.id, zone, chatNo: preview.chatNo, input: 'STANDALONE INPUT' }, 202)
-    await expect.poll(async () => (await (await fetch(`${host.baseURL}/api/chats/${chat.no}`)).json()).stage).toBe('succeeded')
+    await expect.poll(async () => (await (await fetch(`${host.baseURL}/api/chats/${chat.id}`)).json()).stage).toBe('succeeded')
     const nativeBuiltins = agent === 'pi' ? ['--extension', 'builtin:mcp', '--extension', 'builtin:tool-search', '--extension', 'builtin:codemode'] : []
     const entries = [`${agent}-herdr-agent-state`, `${agent}-model-cost`, ...(agent === 'pi' ? ['pi-suite'] : []), `${agent}-connect-bot`]
     expect(host.herdrCalls().filter(call => call.kind === 'agent_start').at(-1)!.args).toEqual(['--no-extensions', ...nativeBuiltins, ...entries.flatMap(id => ['--extension', path.join(root, 'extensions', `${id}.ts`)])])
@@ -117,7 +117,14 @@ for (const agent of ['omp', 'pi'] as const) {
     expect(host.herdrCalls().filter(call => call.kind === 'agent_start').at(-1)!.args).toEqual(['--no-extensions', ...nativeBuiltins, ...[...entries.slice(0, -1), `${agent}-node-chat`, `${agent}-connect-bot`].flatMap(id => ['--extension', path.join(root, 'extensions', `${id}.ts`)])])
     expect((await host.getTasks()).tasks.find(item => item.id === task.id)).toEqual(task)
     const history = JSON.parse(fs.readFileSync(path.join(root, 'session-history.json'), 'utf8'))
-    expect(history.filter((item: { sourceTaskId: string }) => item.sourceTaskId === task.id)).toHaveLength(2)
+    const taskSessions = history.sessions
+      .filter((item: { sourceTaskId: string }) => item.sourceTaskId === task.id)
+      .map(({ sessionId, chatId }: { sessionId: string; chatId: string }) => [sessionId, chatId])
+      .sort()
+    expect(taskSessions).toEqual([
+      ['shared-node', fixtureChatId(host, 'shared-node')],
+      ['standalone-normal', fixtureChatId(host, 'standalone-normal')],
+    ])
     await page.goto(`${host.baseURL}/#workflow/${run.id}`)
     await expect(page.getByRole('region', { name: '当前执行 Chat', exact: true })).toContainText(fixtureChatId(host, 'shared-node'))
     const evidence = info.outputPath(`${agent}-shared-normal-contexts.json`)
