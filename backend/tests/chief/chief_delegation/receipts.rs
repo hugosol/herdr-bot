@@ -53,8 +53,8 @@ async fn manual_resend_keeps_original_report_and_stops_notifying_after_receipt()
         agent["agent"] = json!("pi");
         agent["agent_session"] = json!({"source":"herdr:pi","agent":"pi","kind":"path","value":f.root.path().join(format!("{identity}.jsonl"))});
     }
-    let target = current["pane_id"].clone();
-    assert_ne!(target, original["pane_id"]);
+    let target = current["name"].clone();
+    assert_ne!(target, original["name"]);
     f.herdr.set_behavior(json!({"agents":[current]}));
     let before_resend = prompts(&f);
     let view = format!("/api/chief/reports/{id}/view");
