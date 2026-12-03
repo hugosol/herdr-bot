@@ -59,7 +59,8 @@ for (const [agent, width] of [['pi', 1280], ['omp', 390]] as const) {
     await expect(dialog.getByTestId('chat-zone')).toHaveValue('test/history')
     const source = dialog.getByLabel('复盘记录')
     await expect(source.getByText(id, { exact: true })).toBeVisible()
-    await expect(source.getByText(path.join(agent === 'pi' ? piRoot : ompRoot, 'sessions'), { exact: true })).toBeVisible()
+    await expect(source.getByText(cwd, { exact: true })).toBeVisible()
+    await expect(source.getByText(sourceFile, { exact: true })).toBeVisible()
     await expect(source).not.toContainText(fork)
     expect(server.herdrTabs()).toEqual([])
     await dialog.getByTestId('chat-input').fill('仅分析失败原因。')
@@ -82,7 +83,12 @@ for (const [agent, width] of [['pi', 1280], ['omp', 390]] as const) {
     expect(prompts[0]).not.toContain(fork)
     const history = await (await fetch(`${server.baseURL}/api/chats/history`)).json()
     expect(history.sessions).toHaveLength(2)
-    expect(history.sessions.filter((chat: { chatId: string }) => chat.chatId === connection.chatId)).toHaveLength(1)
+    const original = history.sessions.find((chat: { chatId: string }) => chat.chatId === connection.chatId)
+    expect(original?.records).toHaveLength(2)
+    expect(original?.records).toEqual(expect.arrayContaining([
+      expect.objectContaining({ sessionId: id, agentType: agent, sessionFile: sourceFile }),
+      expect.objectContaining({ sessionId: fork, agentType: agent, sessionFile: forkFile }),
+    ]))
     expect(server.herdrTabs()).toHaveLength(1)
     expect((await server.getTasks()).tasks).toEqual(definitions)
 
