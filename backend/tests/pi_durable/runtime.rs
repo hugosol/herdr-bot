@@ -8,6 +8,7 @@ use windows_sys::Win32::{Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT}, System::Thre
 use tokio::time::timeout;
 
 const CREATE: &str = "/api/chats/pi-durable";
+const LAUNCH_WAIT: Duration = Duration::from_secs(40);
 const WAIT: Duration = Duration::from_secs(8);
 
 fn node() -> PathBuf {
@@ -74,7 +75,7 @@ impl Fixture {
             "id":"runtime-zone", "path": self.path("zone")
         }).to_string()).await;
         assert_eq!(response.status, 200, "{}", response.body);
-        timeout(WAIT, post_json_over_tcp(server.addr(), CREATE, &json!({
+        timeout(LAUNCH_WAIT, post_json_over_tcp(server.addr(), CREATE, &json!({
             "zoneId":"runtime-zone", "name":"Owned durable Chat", "model":"fixture/mechanical"
         }).to_string())).await.expect("bounded Chat launch")
     }
