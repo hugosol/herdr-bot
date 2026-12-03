@@ -100,7 +100,8 @@ test('pi-durable:interaction follows two real Chats across tab switches, streame
         await page.getByRole('button', { name: '发起 Chat' }).click()
         const dialog = page.getByTestId('chat-creation-dialog')
         await dialog.getByRole('combobox', { name: 'Task', exact: true }).selectOption(tasks.find(task => task.name === name)!.id)
-        const receipt = page.waitForResponse(reply => reply.url() === server.baseURL + CHATS && reply.request().method() === 'POST', { timeout: 5000 })
+        // Allow the backend's 30-second initialization deadline to settle before ending the scenario.
+        const receipt = page.waitForResponse(reply => reply.url() === server.baseURL + CHATS && reply.request().method() === 'POST', { timeout: 35_000 })
         await dialog.getByTestId('chat-create-submit').click()
         const response = await receipt
         const launch = await response.json()
