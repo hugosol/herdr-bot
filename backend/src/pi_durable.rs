@@ -23,7 +23,8 @@ use windows_sys::Win32::{Foundation::WAIT_OBJECT_0, System::Threading::{GetExitC
 
 use crate::{AppState, Config, config::PiDurableConfig, controllers::{rejected, responses::HttpError}, files::{FileStore, PublishMode}, windows_owned_runtime::WindowsOwnedRuntime};
 
-const READY_TIMEOUT: Duration = Duration::from_secs(5);
+// Readiness includes cold Node module loading, model setup, and opening SQLite.
+const READY_TIMEOUT: Duration = Duration::from_secs(30);
 const EXIT_TIMEOUT: Duration = Duration::from_secs(3);
 const MAX_FRAME: u64 = 4 * 1024 * 1024;
 const INPUT_TIMEOUT: Duration = Duration::from_secs(5);
