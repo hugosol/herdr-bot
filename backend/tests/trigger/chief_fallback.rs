@@ -16,8 +16,10 @@ async fn save_bot_as(backend: &Backend, id: &str, task_id: &Value) {
     let saved = ok(post_json_over_tcp(backend.addr, "/api/scheduler/bots/save", &json!({
         "id":id, "content":content.to_string()
     }).to_string()).await);
-    assert_eq!(saved, json!({"id":id, "name":"chief fallback", "when":"",
-        "description":"", "input_rule":"", "output_rule":"", "task_id":task_id}));
+    assert_eq!(saved["id"], id);
+    for (field, expected) in content.as_object().unwrap() {
+        assert_eq!(&saved[field], expected, "saved Bot field {field}");
+    }
 }
 
 // Empty strings are valid summaries, not absent fields or permission to
