@@ -4,7 +4,7 @@
 
 当前目标采用 [ADR 0022](adr/0022-session-identity-and-fork-groups.md)，已接受但尚未实现。session 承担原生身份和运行目标，Chat 承担持久分组及业务角色归属，本次接入凭据控制执行资格。重连复用记录，fork 按真实来源归组；统一在 `input` 入口等待初始化、接入和角色上下文就绪。
 
-当前状态仅为设计接受，功能实施、真实迁移和部署尚未完成。pi-durable 的代码、历史格式、独立数据目录和占用规则不变。下方 ADR 0021 的原实施记录仅供追溯，旧迁移命令和运行账本重置流程不能用于本次升级。
+当前状态仅为设计接受，功能实施、真实迁移和部署尚未完成。pi-durable 的代码、历史格式、独立数据目录和占用规则不变。下方 ADR 0021 的原实施记录仅供追溯，旧运行账本重置流程不能用于本次升级。
 
 ## 本次实施范围
 
@@ -48,11 +48,33 @@
 - 保留不重复的 session、原有 Chat ID、备忘及业务引用。允许舍弃落选重复项中的冲突数据，不做字段级拼接或整个 Chat 的权限合并。
 - 旧分组不重新按 fork 关系整理，旧 Run、chief 和报告账本不按 ADR 0021 的旧流程重置。
 - 旧 Chat 配置不作为每个分支独立确认的发起事实；保留可追溯来源，无可靠事实可留空。
-- 迁移应能重复执行，失败不能部分替换历史。新执行入口在实施时提供，下面的旧命令不能代替它。
+- 迁移应能重复执行，失败不能部分替换历史。操作入口见下节。
+
+## 离线迁移命令
+
+从部署配置确认 `sessions.history_file` 解析后的普通历史绝对路径，使用 Node.js 24 在仓库根执行。不要将裸连 Chat 的目录、原生会话文件或业务账本作为输入，也不要把备份放入这些数据目录。命令不猜测部署路径。
+
+可先打印计划，确认是否需要转换及转换后的 Chat、session 数量。不创建备份或改写文件：
+
+```powershell
+node scripts/migrate-chat-identity.mjs --history 'C:/deployment/data/history.json'
+```
+
+**实际转换仅限维护窗口。** 停止后端及其他所有普通历史写入方，并保持停止直到迁移、校验和版本切换完成。`--confirm-stopped` 只是操作者声明，不扫描或停止进程；原子替换不是在线迁移。备份目录的父目录须存在，目录本身在首次转换时须不存在：
+
+```powershell
+node scripts/migrate-chat-identity.mjs --history 'C:/deployment/data/history.json' --apply --confirm-stopped --backup-directory 'C:/backups/ordinary-history-v1'
+```
+
+成功后输出 `migrated`。备份目录的 `history.json` 保留输入的原始字节；普通历史改为独立保存 session 和 Chat 分组的版本化目录。按 agent 类型和 session ID 去重，以首次收录时间较晚的整条记录和归属为准，同时间取文件中首条。Chat ID、备忘、非重复记录及现有业务引用保留；即使某个 Chat 的记录全部因去重落选，也保留该 Chat。旧组级发起配置可通过备份中的原 Chat ID 追溯，不赋予任何分支。Run、chief、委派、报告、裸连 Chat 数据及原生文件均不读取或改写。
+
+已完成的新格式再次执行为 `unchanged`，不会创建或覆盖备份；新增合法记录后也无需再迁移。混合格式、未知版本和损坏文件会明确拒绝，不尝试修复。写入或替换失败时，保持写入方停止，保留当前历史和已完成的备份，根据错误核对文件，不删除现有备份。若需回退版本，在确认没有后续写入并留存当前文件后，使用备份的 `history.json` 恢复普通历史；不恢复或重置业务账本。
+
+仅在所有协议参与方有匹配版本时切换。以上命令和定向测试不授权实际迁移或部署。
 
 ## 历史方案说明
 
-以下全部内容保留 ADR 0021 的原计划、旧实现记录和旧命令，不是本次待实施契约或执行授权。
+以下全部内容保留 ADR 0021 的原计划和旧实现记录，不是本次待实施契约或执行授权。
 
 
 目标是让 OMP 回退编辑后的原生会话仍归入同一个 Chat，并允许用户明确选择会话记录进行 Resume 或 Retro。Chat 业务身份采用 `chat_id`，接入资格采用现有登记表中的不可变 token；不增加进程管理系统。
@@ -198,34 +220,6 @@ P1 与 P2 的功能代码已实现。下方保留原始实施、验收与发布�
 - [ ] 以秒级小样本迁移探针核对重复执行、失败恢复和条目保留；每个输入只获得一个稳定 Chat ID。记录前后耗时，不在真实数据上反复试跑。
 - [ ] 不新增周期性全历史扫描或进程扫描；心跳仍走现有登记路径。验收不得用全量慢基准替代定向探针。
 - [ ] 发布演示和数据重置清单经用户审阅后执行正式切换。
-
-## 离线迁移命令
-
-迁移入口为 `scripts/migrate-chat-identity.mjs`。先从部署配置确定已解析的 `sessions.history_file` 和 `scheduler.run_directory`，显式传入绝对路径；命令不读取用户原生会话正文，也不猜测部署目录。
-
-先打印计划，不写入任何文件：
-
-```powershell
-node scripts/migrate-chat-identity.mjs --history 'C:/deployment/data/history.json' --run-directory 'C:/deployment/data/runs'
-```
-
-核对计划后，停止被升级的后端和旧受管实例。备份目录的父目录须已存在，备份目录本身必须不存在，且不能位于 Run 目录内。明确执行：
-
-```powershell
-node scripts/migrate-chat-identity.mjs --history 'C:/deployment/data/history.json' --run-directory 'C:/deployment/data/runs' --apply --confirm-stopped --backup-directory 'C:/backups/chat-identity-cutover'
-```
-
-命令为每条旧历史生成一个 `chatId`，把原生身份移入 `records`，保留标题、备忘、来源 Task 和原位置。旧历史保存在备份目录的 `history.json`，身份对应关系及操作阶段写入 `migration.json`。
-
-仅下列存在的旧运行数据移入备份，不删除其内容：
-
-- 历史文件以 `chief.json` 替换扩展名所得的 chief 账本。
-- 同样规则得到的 `delegations.json`、`chief-reports.jsonl`、`chief-reports.receipts.jsonl`。
-- 显式传入的 Run 目录。
-
-不移动 Task、Map、Bot 定义或 agent 原生文件。已经迁移的历史再次执行返回 `unchanged`，不会重置新 Run 或新 chief。空历史也不触发运行数据重置；旧新格式混合、重复 Chat ID、路径重叠或计划后历史变化均拒绝。
-
-迁移不是跨文件事务。失败时保持后端停止，保留备份和移动记录，不盲目重跑。根据 `migration.json` 和备份目录中的实际内容核对已移动项，先确保目标没有新数据，再恢复原历史及运行文件。进程被强制终止时可能留下临时文件或尚未记录的最后一步移动，不能仅凭阶段标签推断全部效果。
 
 ## 实现与验证记录
 

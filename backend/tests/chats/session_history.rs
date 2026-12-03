@@ -303,3 +303,40 @@ async fn session_identity_fork_groups_restores_history_but_not_registration_or_s
     assert_eq!(std::fs::read(&native).unwrap(), b"old native body must remain exact\n");
     assert_eq!(std::fs::read(&sidecar).unwrap(), b"old notes");
 }
+
+// S5 to public history: exercise actual command output, not a hand-written
+// versioned catalog. Wrong ownership or fabricated source fields fail readback.
+#[tokio::test]
+async fn session_identity_fork_groups_reads_offline_migration_through_history_http() {
+    let root = TempDir::new("history-offline-migration");
+    let config = config(&root);
+    std::fs::write(&config.sessions.history_file, br#"[
+        {"chatId":"older-chat","firstRecordedAt":10,"memo":"keep older Chat",
+         "records":[{"sessionId":"same-id","agentType":"omp","firstRecordedAt":10,"cwd":"C:/discard"},
+                    {"sessionId":"same-id","agentType":"pi","firstRecordedAt":12,"cwd":"C:/pi"}]},
+        {"chatId":"newer-chat","firstRecordedAt":20,"memo":"keep newer Chat","sourceTaskId":"group-only",
+         "records":[{"sessionId":"same-id","agentType":"omp","firstRecordedAt":20,"sessionName":"winning native"}]}
+    ]"#).unwrap();
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/migrate-chat-identity.mjs");
+    let result = std::process::Command::new("node").arg(script)
+        .arg("--history").arg(&config.sessions.history_file)
+        .args(["--apply", "--confirm-stopped", "--backup-directory"]).arg(root.path().join("backup"))
+        .output().expect("run offline migration with Node");
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    let server = start(&config).await;
+    let catalog = history(&server).await;
+    assert_eq!(catalog["total"], 2);
+    let omp = row_for(&catalog, "same-id", "omp");
+    assert_eq!(omp["chatId"], "newer-chat");
+    assert_eq!(omp["memo"], "keep newer Chat");
+    assert_eq!(omp["records"].as_array().unwrap().len(), 1);
+    assert_eq!(omp["records"][0]["sessionName"], "winning native");
+    assert!(omp["records"][0]["cwd"].is_null());
+    assert!(omp["records"][0].get("sourceTaskId").is_none());
+    assert!(omp.get("root").is_none());
+    let pi = row_for(&catalog, "same-id", "pi");
+    assert_eq!(pi["chatId"], "older-chat");
+    assert_eq!(pi["memo"], "keep older Chat");
+    assert_eq!(pi["records"].as_array().unwrap().len(), 1);
+    assert_eq!(pi["records"][0]["cwd"], "C:/pi");
+}
