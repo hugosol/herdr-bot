@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { observeDurableChats, operateDurableChat, sendDurableInput, type DurableChat, type DurableSnapshot } from '../controllers/chatController'
+import { observeDurableChats, operateDurableChat, sendDurableInput, type DurableChat, type DurableSnapshot, type DurableTranscript } from '../controllers/chatController'
 
 type ToolSummary = NonNullable<DurableSnapshot['tools']>[number]
 const COMMAND_SUMMARY_LIMIT = 120
@@ -17,7 +17,7 @@ function commandSummary(command: string) {
   return line
 }
 
-function toolRow(tool: ToolSummary) {
+function toolRow(tool: ToolSummary, historical: boolean) {
   const argument = tool.name === 'bash' ? commandSummary(tool.command ?? '') : tool.path
   const result = tool.status !== 'done' ? null
     : tool.isError === true ? '错误' : tool.isError === undefined ? '结果未确认' : null
@@ -27,19 +27,19 @@ function toolRow(tool: ToolSummary) {
     {tool.name === 'read' && tool.offset !== undefined && <small>offset={tool.offset}</small>}
     {tool.name === 'read' && tool.limit !== undefined && <small>limit={tool.limit}</small>}
     {tool.name === 'bash' && tool.timeout !== undefined && <small>timeout={tool.timeout}s</small>}
-    <span>{tool.status}</span>
+    <span>{historical ? '历史状态：' + tool.status : tool.status}</span>
     {result && <span className="durable-tool-result">{result}</span>}
   </li>
 }
 
-function transcriptRows(snapshot: DurableSnapshot) {
+export function DurableTranscriptRows({ transcript, historical = false }: { transcript: DurableTranscript; historical?: boolean }) {
   const rows = []
-  const { messages, tools } = snapshot
+  const { messages, tools } = transcript
   let toolIndex = 0
   let tool = tools?.[toolIndex]
   for (const message of messages) {
     while (tool && tool.entryId < message.entryId) {
-      rows.push(toolRow(tool))
+      rows.push(toolRow(tool, historical))
       tool = tools?.[++toolIndex]
     }
     rows.push(<li key={message.entryId}>
@@ -47,7 +47,7 @@ function transcriptRows(snapshot: DurableSnapshot) {
     </li>)
   }
   while (tool) {
-    rows.push(toolRow(tool))
+    rows.push(toolRow(tool, historical))
     tool = tools?.[++toolIndex]
   }
   return rows
@@ -94,8 +94,8 @@ function tabFeedback(snapshot: DurableSnapshot | undefined, launch: DurableChat,
   if (operations?.release?.pending || snapshot?.status === 'releasing') return { kind: 'working', text: '释放中' }
   if (snapshot?.abortCompleted) return { kind: 'completed', text: '已中止' }
   if (operations?.abort?.error || snapshot?.abortFailure) return { kind: 'failure', text: '中止未确认' }
-  if (operations?.abort?.pending || snapshot?.status === 'aborting') return { kind: 'working', text: '中止中' }
-  if (snapshot?.status === 'failed') return { kind: 'failure', text: '失败' }
+  if (operations?.abort?.pending || (snapshot?.status ?? launch.status) === 'aborting') return { kind: 'working', text: '中止中' }
+  if ((snapshot?.status ?? launch.status) === 'failed') return { kind: 'failure', text: '失败' }
   if (snapshot?.working) return { kind: 'working', text: '处理中' }
   if (snapshot?.inputFailure) return { kind: 'failure', text: '失败' }
   if (snapshot?.inputCompleted) return { kind: 'completed', text: '已完成' }
@@ -165,7 +165,8 @@ export function DurableChatWorkspace({ chats, selectedId, onSelect, onReleased }
       const releasing = operation?.release?.pending || snapshot?.status === 'releasing'
       const releaseError = operation?.release?.error ?? snapshot?.releaseFailure?.message
       const abortError = snapshot?.abortCompleted ? undefined : operation?.abort?.error ?? snapshot?.abortFailure?.message
-      const unavailable = Boolean(aborting || releasing || releaseError || (snapshot && snapshot.status !== 'ready'))
+      const unavailable = Boolean(aborting || releasing || releaseError || (snapshot?.status ?? chat.status) !== 'ready')
+      const failure = snapshot?.failure ?? chat.failure
       return <section key={chat.runId} role="tabpanel" id={'durable-chat-' + chat.chatId}
         aria-labelledby={'durable-tab-' + chat.chatId} hidden={selectedId !== chat.chatId}>
         <h2>{chat.name}</h2>
@@ -176,10 +177,10 @@ export function DurableChatWorkspace({ chats, selectedId, onSelect, onReleased }
         {releaseError && <p role="alert">{releaseError}</p>}
         {abortError && <p role="alert">{abortError}</p>}
         {chat.initialInputFailure && <p role="alert">{chat.initialInputFailure.message}</p>}
-        {snapshot?.failure && <p role="alert">{snapshot.failure.message}</p>}
+        {failure && <p role="alert">{failure.message}{failure.exitUnconfirmed && ' 尚未确认进程树退出，仍保留占用。'}</p>}
         {snapshot?.inputFailure && <p role="alert">{snapshot.inputFailure.message}</p>}
         <ol className="durable-transcript" aria-label="对话正文">
-          {snapshot && transcriptRows(snapshot)}
+          {snapshot && <DurableTranscriptRows transcript={snapshot} />}
           {snapshot?.streamingText && <li><span>助手（生成中）</span><p>{snapshot.streamingText}</p></li>}
         </ol>
         <Composer chat={chat} unavailable={unavailable} />

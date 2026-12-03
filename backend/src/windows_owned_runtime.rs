@@ -1,17 +1,18 @@
 //! Windows process ownership for one Chat runtime. No HTTP or CLI entry point.
 
 use std::ffi::OsStr;
+use std::fs::{File, OpenOptions};
 use std::io::{self, PipeReader, PipeWriter};
 use std::mem::{size_of, size_of_val};
-use std::os::windows::ffi::OsStrExt;
+use std::os::windows::{ffi::OsStrExt, fs::OpenOptionsExt};
 use std::os::windows::io::{AsHandle, AsRawHandle, BorrowedHandle, FromRawHandle, OwnedHandle};
 use std::path::Path;
 use std::ptr::{null, null_mut};
 use std::thread;
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{
-    ERROR_INSUFFICIENT_BUFFER, HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation, WAIT_OBJECT_0,
-    WAIT_TIMEOUT,
+    DUPLICATE_SAME_ACCESS, DuplicateHandle, ERROR_INSUFFICIENT_BUFFER, ERROR_SHARING_VIOLATION,
+    HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows_sys::Win32::System::JobObjects::{
     CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
@@ -21,7 +22,7 @@ use windows_sys::Win32::System::JobObjects::{
 };
 use windows_sys::Win32::System::Threading::{
     CREATE_NO_WINDOW, CREATE_SUSPENDED, CreateProcessW, DeleteProcThreadAttributeList,
-    EXTENDED_STARTUPINFO_PRESENT, InitializeProcThreadAttributeList,
+    EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess, InitializeProcThreadAttributeList,
     LPPROC_THREAD_ATTRIBUTE_LIST, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROC_THREAD_ATTRIBUTE_JOB_LIST,
     PROCESS_INFORMATION, ResumeThread, STARTF_USESTDHANDLES, STARTUPINFOEXW,
     UpdateProcThreadAttribute, WaitForSingleObject,
@@ -33,15 +34,52 @@ use windows_sys::Win32::System::Threading::{
 pub struct WindowsOwnedRuntime {
     job: OwnedHandle,
     process: OwnedHandle,
+    _lease: Option<StorageLease>,
     pub stdin: Option<PipeWriter>,
     pub stdout: Option<PipeReader>,
     pub stderr: Option<PipeReader>,
+}
+
+/// A share-deny lease is tied to the open file, not the lock file's contents
+/// or the spelling of its path. The empty on-disk file never signifies ownership.
+pub(crate) struct StorageLease(File);
+
+impl StorageLease {
+    const NAME: &str = "writer.lock";
+    const SHARING_VIOLATION: i32 = ERROR_SHARING_VIOLATION as i32;
+
+    pub(crate) fn claim(storage: &Path) -> io::Result<Self> {
+        OpenOptions::new().write(true).create(true).truncate(false).share_mode(0)
+            .open(storage.join(Self::NAME)).map(Self).map_err(|error| {
+                if error.raw_os_error() == Some(Self::SHARING_VIOLATION) { io::ErrorKind::AlreadyExists.into() }
+                else { error }
+            })
+    }
+
+    pub(crate) fn occupied(storage: &Path) -> io::Result<bool> {
+        // Open and immediately drop a read handle without creating or writing
+        // anything. A writer's exclusive sharing mode refuses it.
+        match File::open(storage.join(Self::NAME)) {
+            Ok(_) => Ok(false),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(error) if error.raw_os_error() == Some(Self::SHARING_VIOLATION) => Ok(true),
+            Err(error) => Err(error),
+        }
+    }
 }
 
 impl WindowsOwnedRuntime {
     /// Launch a configured native executable directly, with piped stdio and the
     /// backend environment. Both paths must be absolute; no shell or PATH lookup.
     pub fn spawn(executable: &Path, cwd: &Path, args: &[&OsStr]) -> io::Result<Self> {
+        Self::spawn_with(executable, cwd, args, None)
+    }
+
+    pub(crate) fn spawn_claimed(executable: &Path, cwd: &Path, args: &[&OsStr], lease: StorageLease) -> io::Result<Self> {
+        Self::spawn_with(executable, cwd, args, Some(lease))
+    }
+
+    fn spawn_with(executable: &Path, cwd: &Path, args: &[&OsStr], lease: Option<StorageLease>) -> io::Result<Self> {
         if !executable.is_absolute() || !cwd.is_absolute() {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "需要绝对的可执行文件及工作目录路径"));
         }
@@ -88,7 +126,19 @@ impl WindowsOwnedRuntime {
         let initial_thread = unsafe { OwnedHandle::from_raw_handle(process.hThread) };
         let process = unsafe { OwnedHandle::from_raw_handle(process.hProcess) };
         drop((attributes, child_in, child_out, child_err));
-        let runtime = Self { job, process, stdin: Some(stdin), stdout: Some(stdout), stderr: Some(stderr) };
+        let runtime = Self { job, process, _lease: lease, stdin: Some(stdin), stdout: Some(stdout), stderr: Some(stderr) };
+        if let Some(lease) = runtime._lease.as_ref() {
+            // The writer must keep the share denial after backend death. Do
+            // not mark the file inheritable, even briefly: another simultaneous
+            // spawn could inherit it and prevent cleanup of an unrelated Chat.
+            let mut remote_handle = null_mut();
+            // SAFETY: The suspended process and source file are owned by runtime.
+            // The returned handle belongs solely to the suspended child.
+            win32(unsafe {
+                DuplicateHandle(GetCurrentProcess(), lease.0.as_raw_handle(), runtime.process.as_raw_handle(),
+                    &mut remote_handle, 0, 0, DUPLICATE_SAME_ACCESS)
+            })?;
+        }
 
         // SAFETY: The live initial thread belongs to the process in this Job.
         let suspended = unsafe { ResumeThread(initial_thread.as_raw_handle()) };
