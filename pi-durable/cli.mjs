@@ -20,6 +20,21 @@ function messageText(content) {
   return text;
 }
 
+// Project only summary fields. The native argument objects and result/progress
+// payloads belong to the model, not to the JSON-lines or page views.
+function toolSummary(conversationId, entryId, call) {
+  const { id: callId, name, arguments: args } = call;
+  const identity = { conversationId, entryId, callId, name, status: 'pending' };
+  const string = value => typeof value === 'string' ? value : undefined;
+  const number = value => Number.isFinite(value) ? value : undefined;
+  switch (name) {
+    case 'read': return { ...identity, path: string(args.path), offset: number(args.offset), limit: number(args.limit) };
+    case 'write':
+    case 'edit': return { ...identity, path: string(args.path) };
+    case 'bash': return { ...identity, command: string(args.command), timeout: number(args.timeout) };
+  }
+}
+
 class MissingCredential extends Error {}
 
 function requireUsableCredential(credential) {
@@ -127,6 +142,11 @@ try {
     let lastEntry = 0;
     let previousText = '';
     let wasWorking = false;
+    // Native result entries carry the call ID, not the assistant entry ID.
+    // Model tool rounds settle before the next assistant entry; LiveDoc.tools
+    // is for that same round. The summary retains the originating entry ID.
+    const round = new Map();
+    await send({ type: 'ready', conversationId: root.id, pid: process.pid });
     watch.start(async call => {
       if (call.kind === 'failed') {
         await send({ type: 'error', code: 'observation-failed' });
@@ -134,11 +154,34 @@ try {
       }
       const { entries, docs } = call.value;
       const messages = [];
+      const changedTools = new Set();
       for (const entry of entries) {
         if (entry.id <= lastEntry) continue;
         lastEntry = entry.id;
+        if (entry.kind === 'pi.assistant') round.clear();
+        if (entry.kind === 'pi.tool-result') {
+          for (const message of entry.model ?? []) {
+            const tool = round.get(message.toolCallId);
+            if (tool) {
+              tool.status = 'done';
+              tool.isError = message.isError;
+              changedTools.add(tool);
+            }
+          }
+          continue;
+        }
         if (entry.kind !== 'pi.user' && entry.kind !== 'pi.assistant') continue;
         for (const message of entry.model ?? []) {
+          if (message.role === 'assistant') {
+            for (const part of message.content) {
+              if (part.type !== 'toolCall') continue;
+              const tool = toolSummary(root.id, entry.id, part);
+              if (tool) {
+                round.set(tool.callId, tool);
+                changedTools.add(tool);
+              }
+            }
+          }
           if (message.role !== 'user' && message.role !== 'assistant') continue;
           if (message.stopReason === 'error' || message.stopReason === 'aborted') continue;
           const text = messageText(message.content);
@@ -146,17 +189,23 @@ try {
         }
       }
       const live = docs[LiveDoc.definition.kind];
+      for (const slot of live?.tools ?? []) {
+        const tool = round.get(slot.callId);
+        if (tool && tool.status !== slot.status) {
+          tool.status = slot.status;
+          changedTools.add(tool);
+        }
+      }
       const working = live?.run !== undefined;
       const streamingText = messageText(live?.generation?.message?.content);
-      if (messages.length !== 0 || streamingText !== previousText || working !== wasWorking) {
+      if (messages.length !== 0 || changedTools.size !== 0 || streamingText !== previousText || working !== wasWorking) {
         previousText = streamingText;
         wasWorking = working;
         // A final native commit replaces the partial and appends the committed
         // message in one snapshot, with no transient duplicate assistant row.
-        await send({ type: 'conversation', messages, streamingText, working });
+        await send({ type: 'conversation', messages, tools: [...changedTools], streamingText, working });
       }
     });
-    await send({ type: 'ready', conversationId: root.id, pid: process.pid });
     failure = 'invalid-protocol';
     for (;;) {
       const line = await input.next();

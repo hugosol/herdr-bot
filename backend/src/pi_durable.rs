@@ -215,6 +215,8 @@ struct View {
     #[serde(skip_serializing_if = "Option::is_none")]
     initial_input_failure: Option<InputResult>,
     messages: VecDeque<Message>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    tools: Vec<ToolSummary>,
     #[serde(skip_serializing_if = "String::is_empty")]
     streaming_text: String,
     working: bool,
@@ -239,6 +241,50 @@ struct Message { entry_id: u64, role: Role, text: String }
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 enum Role { User, Assistant }
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ToolSummary {
+    conversation_id: u64,
+    entry_id: u64,
+    call_id: String,
+    status: ToolStatus,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    is_error: Option<bool>,
+    #[serde(flatten)]
+    tool: ToolArguments,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum ToolStatus { Pending, Running, Sleeping, Waiting, Done }
+
+#[derive(Deserialize, Serialize)]
+#[serde(tag = "name", rename_all = "lowercase")]
+enum ToolArguments {
+    Read {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        path: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        offset: Option<f64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        limit: Option<f64>,
+    },
+    Write { #[serde(skip_serializing_if = "Option::is_none")] path: Option<String> },
+    Edit { #[serde(skip_serializing_if = "Option::is_none")] path: Option<String> },
+    Bash {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        command: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        timeout: Option<f64>,
+    },
+}
+
+impl ToolSummary {
+    fn identity(&self) -> (u64, u64, &str) {
+        (self.conversation_id, self.entry_id, &self.call_id)
+    }
+}
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -329,7 +375,7 @@ struct Frame {
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 enum RuntimeEvent {
     Ready { conversation_id: u64, pid: u32 },
-    Conversation { messages: Vec<Message>, streaming_text: String, working: bool },
+    Conversation { messages: Vec<Message>, tools: Vec<ToolSummary>, streaming_text: String, working: bool },
     InputAccepted { command_id: u64, submission_id: u64 },
     InputRejected { command_id: u64 },
     InputCompleted { request_id: String },
@@ -377,7 +423,7 @@ async fn launch(State(state): State<AppState>, Json(request): Json<LaunchRequest
     let initial = View {
         chat_id: id.clone(), run_id: run_id.clone(), conversation_id: None,
         name: input.name.clone(), zone_id: input.zone_id.clone(), status: Status::Starting,
-        pid: None, failure: None, messages: VecDeque::new(), streaming_text: String::new(),
+        pid: None, failure: None, messages: VecDeque::new(), tools: Vec::new(), streaming_text: String::new(),
         working: false, input_completed: None, input_failure: None,
         abort: None, abort_completed: false, abort_failure: None, release_failure: None,
         source_task_id, launch_options, initial_input_failure: None,
@@ -768,10 +814,22 @@ impl Chat {
             }
             event if matches!(self.status.borrow().status, Status::Ready | Status::Aborting) => {
                 match event {
-                    RuntimeEvent::Conversation { messages, streaming_text, working } => self.status.send_modify(|view| {
+                    RuntimeEvent::Conversation { messages, tools, streaming_text, working } => self.status.send_modify(|view| {
                         for message in messages {
                             if view.messages.len() == MESSAGE_WINDOW { view.messages.pop_front(); }
                             view.messages.push_back(message);
+                        }
+                        for tool in tools {
+                            // The active round is at the end; keep the native call order
+                            // as slots advance and serialize the same rows for each reader.
+                            let existing = view.tools.iter_mut().rev()
+                                .take_while(|row| row.entry_id >= tool.entry_id)
+                                .find(|row| row.identity() == tool.identity());
+                            if let Some(existing) = existing {
+                                *existing = tool;
+                            } else {
+                                view.tools.push(tool);
+                            }
                         }
                         view.streaming_text = streaming_text;
                         view.working = working;

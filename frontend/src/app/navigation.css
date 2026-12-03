@@ -42,6 +42,26 @@
   overflow-wrap: anywhere;
 }
 
+.durable-tool {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5em;
+  white-space: nowrap;
+}
+
+.durable-tool code {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+
+.durable-tool-result {
+  border: 1px solid currentColor;
+  padding-inline: 0.3em;
+  font-size: 0.85em;
+}
+
 .durable-composer {
   display: grid;
   gap: 8px;
