@@ -170,15 +170,17 @@ impl Delegations {
                 return Err(io::Error::other("delegation identity changed"));
             }
             record.chat_id = Some(chat_id.into());
+            record.creation.chat_id.clone_from(&record.chat_id);
             Ok(())
         })
     }
-    fn finish(&self, creation: ChatCreationView) -> io::Result<()> {
+    fn finish(&self, mut creation: ChatCreationView) -> io::Result<()> {
         self.access(true, |records| {
             let record = records
                 .iter_mut()
                 .find(|r| r.id == creation.id)
                 .ok_or_else(|| io::Error::other("delegation missing"))?;
+            creation.chat_id.clone_from(&record.chat_id);
             record.creation = creation;
             Ok(())
         })
@@ -204,15 +206,22 @@ impl Launch {
         })
     }
 
-    pub fn finish_run(&self, run: &crate::runs::Run, effects: &crate::runs::Effects, failure: Option<&str>) -> io::Result<()> {
+    pub fn finish_run(&self, run: &crate::runs::Run, effects: &crate::runs::Effects, failure: Option<chats::Failure>) -> io::Result<()> {
+        use crate::{chats::UnconfirmedInput, runs::InputOutcome};
         let mut view = ChatCreationView::starting(self.id.clone(), self.name.clone(), run.zone.clone(), run.manager_task_id.clone());
         view.stage = if failure.is_some() { chats::Stage::Failed } else { chats::Stage::Succeeded };
         view.tab_id = effects.tab_id.clone();
         view.pane_id = effects.pane_id.clone();
         view.agent_name = effects.agent_name.clone();
-        view.chat_id = effects.chat_id.clone();
         view.input_submitted = effects.input_submitted;
-        view.failure = failure.map(|message| chats::Failure { stage: chats::FailureStage::Submit, code: "run-startup-failed".into(), message: message.to_owned() });
+        if failure.is_some() {
+            view.input_outcome = match effects.input_outcome {
+                Some(InputOutcome::Unknown) => Some(UnconfirmedInput::Unknown),
+                Some(InputOutcome::Submitted) => None,
+                Some(InputOutcome::Rejected) | None => Some(UnconfirmedInput::NotSubmitted),
+            };
+        }
+        view.failure = failure;
         self.store.finish(view)
     }
 }

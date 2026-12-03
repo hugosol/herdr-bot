@@ -100,6 +100,7 @@ pub enum HerdrError {
     /// Closing the selected Tab would also close other workspaces.
     UnsafeCloseScope,
     NativeSessionMismatch,
+    ChatAdmission { code: &'static str, message: &'static str },
     /// Herdr 明确返回了失败。
     CommandFailed {
         command: &'static str,
@@ -130,6 +131,7 @@ impl HerdrError {
             Self::WorkspaceAmbiguous { .. } => "workspace-ambiguous",
             Self::UnsafeCloseScope => "close-scope-denied",
             Self::NativeSessionMismatch => "native-session-mismatch",
+            Self::ChatAdmission { code, .. } => code,
             Self::CommandFailed { .. } | Self::UnconfirmedSubmission { .. }
             | Self::AgentStartRejected { .. } | Self::AgentStartedNotReady { .. } => "herdr-command-failed",
             Self::InputBlocked { .. } => "herdr-input-blocked",
@@ -159,6 +161,7 @@ impl HerdrError {
             }
             Self::UnsafeCloseScope => "关闭此 Tab 会扩大到 worktree group；未发送关闭命令。".into(),
             Self::NativeSessionMismatch => "已观察到的原生会话标识或文件与所选历史记录不一致。".into(),
+            Self::ChatAdmission { message, .. } => (*message).into(),
             Self::AgentStartRejected { message } | Self::AgentStartedNotReady { message } => {
                 format!("Herdr 的 agent start 失败：{message}")
             }

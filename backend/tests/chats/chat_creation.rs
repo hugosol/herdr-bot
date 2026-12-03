@@ -1205,7 +1205,7 @@ async fn app_launch_uses_task_environment_and_selected_terminal_without_tui_file
 // P19–P22/P50: native identity and readiness do not authorize input without
 // trusted Chat registration and an authenticated acknowledgment for the same launch.
 #[tokio::test(flavor = "multi_thread")]
-async fn initial_input_requires_the_current_launch_ready_and_is_sent_once() {
+async fn session_identity_fork_groups_initial_input_requires_the_current_launch_ready_and_is_sent_once() {
     let herdr = HerdrFixture::new("associated task launch");
     let storage = TempDir::new("associated task storage");
     let cwd = storage.path().join("alpha");
@@ -1253,7 +1253,8 @@ async fn initial_input_requires_the_current_launch_ready_and_is_sent_once() {
     assert_eq!(remote_response.status(), 403);
 
     let address = server.addr();
-    let unrelated = ChatCredentials::register(address, session, json!({"cwd":cwd,"agentType":"omp"})).await;
+    let unrelated_session = "unrelated-local-session";
+    let unrelated = ChatCredentials::register(address, unrelated_session, json!({"cwd":cwd,"agentType":"omp"})).await;
     let other = ChatCredentials::register(address, "independent-local-session", json!({"cwd":cwd,"agentType":"omp"})).await;
     assert_eq!(unrelated.event(address, "state", Some(json!({"value":"working"}))).await.status, 200);
     let monitor = json!({"chatId":unrelated.chat_id,"selected":true});
@@ -1270,7 +1271,7 @@ async fn initial_input_requires_the_current_launch_ready_and_is_sent_once() {
     };
     let before = snapshot().await;
     let idle = before["sessions"].as_array().unwrap().iter().find(|row| row["chatId"] == unrelated.chat_id).unwrap();
-    assert_eq!(idle["sessionId"], session);
+    assert_eq!(idle["sessionId"], unrelated_session);
     assert_eq!(idle["state"], "idle");
     assert_eq!(idle["online"], false);
     assert_eq!(before["shutdown"]["phase"], "none");
@@ -1299,6 +1300,7 @@ async fn initial_input_requires_the_current_launch_ready_and_is_sent_once() {
         "cwd":cwd, "agentType":"omp", "pid":43127,
         "launch":{"launchId":launch, "targetId":target},
     })).await;
+    assert!(creation(&server, &id).await.get("chatId").is_none(), "unconfirmed credentials do not bind the launch");
     let wrong_ack = post_json_over_tcp(address, "/api/sessions/events", &json!({
         "kind":"heartbeat", "chatId":registration.chat_id,
     }).to_string()).await;
@@ -1779,7 +1781,7 @@ async fn launch_boundary_keeps_app_spawn_when_core_observation_fails() {
 // Remove the confirmed launch before readiness, before admission, or while
 // retrying. The public terminal result must retain the start in all three cases.
 #[tokio::test(flavor = "multi_thread")]
-async fn launch_boundary_keeps_started_through_admission_and_retry_cancellation() {
+async fn session_identity_fork_groups_launch_boundary_keeps_started_through_admission_and_retry_cancellation() {
     use herdr_bot::chats::{ChatLaunchDiagnostic, ChatLaunchEffect, ChatLaunchError};
 
     for waiting_for in ["ready", "admission", "retry"] {

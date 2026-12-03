@@ -37,6 +37,11 @@ pub(crate) struct TaskLaunch {
     pub(crate) options: LaunchOptions,
 }
 
+pub(crate) struct RecordedGroup {
+    pub(crate) chat_id: String,
+    pub(crate) is_new: bool,
+}
+
 const HISTORY_VERSION: u8 = 1;
 const MAX_SOURCE_IDENTITIES: usize = 64;
 const PAGE_SIZE: usize = 50;
@@ -224,24 +229,25 @@ impl History {
 
     pub(crate) fn record_zone(&self, native: &crate::herdr::NativeSession, agent_type: &str,
         native_name: Option<&str>, launch: &TaskLaunch, sources: &[ForkSource],
-    ) -> io::Result<Option<String>> {
+    ) -> io::Result<Option<RecordedGroup>> {
         self.record(Registration { session_id: &native.session_id, session_name: native_name,
             agent_type, cwd: &native.cwd, session_file: native.session_file.as_deref(),
             original_workspace_id: Some(&launch.workspace) }, sources, Some(launch), native.startup_identity_path.as_deref())
     }
 
     pub(crate) fn register(&self, registration: Registration<'_>, sources: &[ForkSource]) -> io::Result<Option<String>> {
-        self.record(registration, sources, None, None)
+        self.record(registration, sources, None, None).map(|group| group.map(|group| group.chat_id))
     }
 
     fn record(&self, registration: Registration<'_>, sources: &[ForkSource], launch: Option<&TaskLaunch>,
         startup_identity_path: Option<&str>,
-    ) -> io::Result<Option<String>> {
+    ) -> io::Result<Option<RecordedGroup>> {
         let Registration { session_id, agent_type, cwd, session_name, session_file, original_workspace_id } = registration;
         self.files.with(std::slice::from_ref(&self.file), |access| {
             let mut catalog = self.read_scoped(access)?;
             let now = self.clock.unix_millis();
             let index = catalog.sessions.iter().position(|record| record.session_id == session_id && record.agent_type == agent_type);
+            let group_count = catalog.chats.len();
             let chat_id = match index.and_then(|index| catalog.sessions[index].chat_id.as_ref()) {
                 Some(chat_id) => Some(chat_id.clone()),
                 None => catalog.group(agent_type, session_id, sources, now)?,
@@ -272,7 +278,7 @@ impl History {
                 changed = true;
             }
             if changed { self.save(access, &catalog)?; }
-            Ok(chat_id)
+            Ok(chat_id.map(|chat_id| RecordedGroup { chat_id, is_new: catalog.chats.len() > group_count }))
         })?
     }
 

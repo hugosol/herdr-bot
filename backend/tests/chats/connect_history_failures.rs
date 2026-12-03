@@ -42,6 +42,138 @@ fn denied(response: &HttpResponse, status: u16, code: &str) {
     assert!(body.get("chatId").is_none());
 }
 
+struct ManagedLaunch {
+    server: TestServer,
+    host: common::HerdrFixture,
+    clock: Arc<herdr_bot::clock::ManualClock>,
+    id: String,
+    cwd: std::path::PathBuf,
+    correlation: Value,
+    history_file: std::path::PathBuf,
+}
+
+impl ManagedLaunch {
+    const SESSION: &'static str = "managed-fault-native";
+
+    async fn start(root: &TempDir) -> Self {
+        let host = common::HerdrFixture::new("managed HTTP registration fault");
+        host.set_behavior(json!({"manual_launch_events":true}));
+        let mut config = config(root);
+        config.tasks.storage_file = root.path().join("tasks.json");
+        config.zones.registry_file = root.path().join("zones.json");
+        config.herdr.executable = host.executable().to_owned();
+        let clock = Arc::new(herdr_bot::clock::ManualClock::new());
+        let sessions = Arc::new(herdr_bot::sessions::SessionsState::with_policy_and_clock(
+            herdr_bot::sessions::SessionPolicy::from_seconds(120, 120), clock.clone()));
+        let server = TestServer::start_app(herdr_bot::app_with_sessions(&config, Arc::new(NeverPowerOff), sessions)).await;
+        let addr = server.addr();
+        let post = |path: &'static str, data: Value, status| async move {
+            let response = post_json_over_tcp(addr, path, &data.to_string()).await;
+            assert_eq!(response.status, status, "{}", response.body);
+            serde_json::from_str::<Value>(&response.body).unwrap()
+        };
+        let cwd = root.path().join("work");
+        std::fs::create_dir(&cwd).unwrap();
+        post("/api/zones", json!({"path":cwd,"id":"work"}), 200).await;
+        let task = post("/api/tasks", json!({"name":"launch receipt fixture","agent":"omp","model":"default","chatName":"fault {chat.no}","prompt":"no input before confirmation"}), 200).await;
+        let task_id = &task["tasks"][0]["id"];
+        let preview = post("/api/chats/preview", json!({"zone":"work","taskId":task_id}), 200).await;
+        let accepted = post("/api/chats", json!({"zone":"work","taskId":task_id,"chatNo":preview["chatNo"]}), 202).await;
+        let id = accepted["id"].as_str().unwrap().to_owned();
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while Self::read(&server, &id).await["stage"] != "initializing" {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        }).await.expect("launch reaches identity boundary");
+        let correlation = common::read_json_lines(&host.path().join("tab-launches.jsonl")).pop().unwrap();
+        let launch = Self { server, host, clock, id, cwd, correlation, history_file: config.sessions.history_file };
+        launch.report("launch_identity").await;
+        launch
+    }
+
+    async fn read(server: &TestServer, id: &str) -> Value {
+        let response = get_over_tcp(server.addr(), &format!("/api/chats/{id}")).await;
+        assert_eq!(response.status, 200, "{}", response.body);
+        serde_json::from_str(&response.body).unwrap()
+    }
+
+    async fn report(&self, kind: &str) {
+        let response = common::report_launch(&self.server, &self.host, "omp", self.cwd.to_str().unwrap(), Self::SESSION, None, kind).await;
+        assert_eq!(response.status, 200, "{}", response.body);
+    }
+
+    fn registration(&self, source: &str) -> String {
+        json!({"kind":"register","sessionId":Self::SESSION,"data":{
+            "cwd":self.cwd,"agentType":"omp","pid":43127,"forkSources":[{"kind":source,"sessionId":Self::SESSION}],
+            "launch":{"launchId":self.correlation["launch"],"targetId":self.correlation["target"]}
+        }}).to_string()
+    }
+
+    async fn failed(&self, code: &str) {
+        let failed = tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            loop {
+                let view = Self::read(&self.server, &self.id).await;
+                if view["stage"] == "failed" { break view; }
+                assert_ne!(view["stage"], "succeeded");
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        }).await.expect("startup explicitly reports failed admission");
+        assert_eq!(failed["failure"]["code"], code);
+        assert_eq!(failed["inputSubmitted"], false);
+        assert_eq!(failed["inputOutcome"], "not-submitted");
+        assert!(failed.get("chatId").is_none());
+        assert!(self.host.calls().iter().all(|call| call["kind"] != "agent_prompt"));
+    }
+}
+
+// P46: exercise real history publication after saving an unresolved native
+// identity. Failure cannot turn the job ready or write the group later.
+#[tokio::test]
+async fn session_identity_fork_groups_managed_group_write_failure_does_not_admit_or_retry() {
+    let root = TempDir::new("managed group publication failure");
+    let launch = ManagedLaunch::start(&root).await;
+    let addr = launch.server.addr();
+    denied(&post_json_over_tcp(addr, "/api/sessions/events", &launch.registration("unknown")).await, 409, "session-ungrouped");
+    let before = history(&launch.server).await;
+    assert!(before["sessions"][0].get("chatId").is_none());
+    let blocked = common::HistoryWriteBlock::new(&launch.history_file);
+    denied(&post_json_over_tcp(addr, "/api/sessions/events", &launch.registration("root")).await, 500, "history-save-failed");
+    launch.failed("history-save-failed").await;
+    drop(blocked);
+    launch.clock.advance(std::time::Duration::from_secs(60));
+    let mut feed = common::sse::SseConnection::open(addr, "/api/sessions/events", &[]).await;
+    assert_eq!(feed.next_event("snapshot").await.json()["sessions"], json!([]));
+    assert_eq!(history(&launch.server).await, before);
+}
+
+// P46: the client never reads the registration response. Independent SSE and
+// history prove the actual write went through, but native ready alone cannot
+// prove receipt, establish a business association, or release input.
+#[tokio::test]
+async fn session_identity_fork_groups_committed_registration_without_receipt_stays_unready() {
+    let root = TempDir::new("managed registration lost receipt");
+    let launch = ManagedLaunch::start(&root).await;
+    let addr = launch.server.addr();
+    launch.report("launch_ready").await;
+    let mut feed = common::sse::SseConnection::open(addr, "/api/sessions/events", &[]).await;
+    assert_eq!(feed.next_event("snapshot").await.json()["sessions"], json!([]));
+    let request = common::OpenJsonRequest::submit(addr, "/api/sessions/events", &launch.registration("root")).await;
+    let registered = feed.next_event("upsert").await.json();
+    request.abort();
+    assert_eq!(registered["session"]["sessionId"], ManagedLaunch::SESSION);
+    let chat_id = &registered["session"]["chatId"];
+    let saved = history(&launch.server).await;
+    assert_eq!(saved["sessions"][0]["chatId"], *chat_id);
+    assert_eq!(saved["sessions"][0]["records"][0]["sessionId"], ManagedLaunch::SESSION);
+    launch.clock.advance(std::time::Duration::from_secs(31));
+    launch.failed("registration-unconfirmed").await;
+    let mut fresh = common::sse::SseConnection::open(addr, "/api/sessions/events", &[]).await;
+    let status = fresh.next_event("snapshot").await.json();
+    assert_eq!(status["sessions"].as_array().unwrap().len(), 1);
+    assert_eq!(status["sessions"][0]["chatId"], *chat_id, "lost receipt must not erase the admission");
+    assert_eq!(history(&launch.server).await, saved);
+}
+
 struct ServerClock(AtomicU64);
 impl herdr_bot::clock::Clock for ServerClock {
     fn now(&self) -> std::time::Instant { std::time::Instant::now() }
@@ -90,7 +222,8 @@ async fn session_identity_fork_groups_unreadable_and_invalid_storage_are_never_o
     let root = TempDir::new("connect-history-unreadable");
     let config = config(&root);
     let server = start(&config).await;
-    let _ = ChatCredentials::from_registration(&register(&server, "preserved-native-id", "Exact original", "root").await);
+    let original_chat = ChatCredentials::from_registration(&register(&server, "preserved-native-id", "Exact original", "root").await);
+    assert_eq!(original_chat.event(server.addr(), "unregister", None).await.status, 200);
     let original = std::fs::read(&config.sessions.history_file).unwrap();
     let expected = history(&server).await;
     let locked = std::fs::OpenOptions::new().read(true).write(true).share_mode(0).open(&config.sessions.history_file).unwrap();

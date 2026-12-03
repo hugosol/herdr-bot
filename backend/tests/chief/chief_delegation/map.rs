@@ -69,9 +69,34 @@ async fn map_sender_is_saved_before_input_and_internal_node_keeps_workflow_gates
     body(f.agent("flow-manager", "/api/workflow/manager/complete", json!({"nodeId":"review","reason":"No handoff report exists"})).await, 409);
 }
 
-// These Map paths reuse the production Run protocol. A failure must keep the
-// real Run/Chat effects and rejected/unknown input outcome instead of launching
-// a stand-alone manager or reporting business success.
+// P46: the delegated Run and its accepted launch remain independently
+// readable, but a failed durable group cannot become a manager or sender.
+#[tokio::test]
+async fn session_identity_fork_groups_delegated_map_reports_group_failure_before_input() {
+    let (f, _, request) = map_fixture().await;
+    let addr = f.server.addr();
+    let preview = f.agent_ok("chief-a", "/api/chief/delegations/preview", request).await;
+    let persisted = fs::read(&f.config.sessions.history_file).unwrap();
+    let _block = common::HistoryWriteBlock::new(&f.config.sessions.history_file);
+    let started = body(f.agent("chief-a", "/api/chief/delegations", json!({"previewId":preview["previewId"]})).await, 500);
+    let id = started["id"].as_str().unwrap();
+    let run = body(get_over_tcp(addr, &format!("/api/workflow/runs/{id}")).await, 200);
+    assert!(run["run"]["manager"].is_null());
+    assert_eq!(run["startupError"]["effects"]["agentStarted"], true);
+    assert_eq!(run["startupError"]["effects"]["inputAttempted"], false);
+    let delegation = body(get_over_tcp(addr, &format!("/api/chief/delegations/{id}")).await, 200);
+    assert_eq!(delegation["runId"], id);
+    assert!(delegation.get("chatId").is_none());
+    assert!(delegation["creation"].get("chatId").is_none());
+    assert_eq!(delegation["creation"]["failure"]["code"], "history-save-failed");
+    assert_eq!(delegation["creation"]["failure"]["stage"], "start");
+    assert_eq!(delegation["creation"]["inputOutcome"], "not-submitted");
+    assert_eq!(fs::read(&f.config.sessions.history_file).unwrap(), persisted);
+    assert_eq!(common::read_json_lines(&f.herdr.path().join("submitted.jsonl")).len(), 1);
+}
+
+// A failed Map launch retains the real Run/Chat and rejected/unknown input
+// outcome, rather than launching a standalone manager or claiming success.
 #[tokio::test]
 async fn map_startup_failure_retains_run_provenance_and_real_submission_outcome() {
     for fault in ["fail_agent_start", "fail_prompt", "invalid_prompt_response", "run-initialize"] {
@@ -256,6 +281,64 @@ async fn map_fixture_with_manager(f: Fixture, suite: Option<&str>) -> (Fixture, 
     f.herdr.set_workspaces(json!([{"workspace_id":"flow-workspace","label":"work"}]));
     f.identity("flow-manager");
     (f, manager, request)
+}
+
+// P20: fresh fork admissions follow the saved Chat roles, not native ID or
+// model/task labels. Exercise the frozen execution through the real approval
+// endpoint and independently read the Run to detect unauthorized writes.
+#[tokio::test]
+async fn session_identity_fork_groups_manager_and_node_keep_distinct_execution_authority() {
+    let (f, _, request) = map_fixture().await;
+    let addr = f.server.addr();
+    let preview = f.agent_ok("chief-a", "/api/chief/delegations/preview", request).await;
+    let started = body(f.agent("chief-a", "/api/chief/delegations", json!({"previewId":preview["previewId"]})).await, 201);
+    let manager = f.chat("flow-manager");
+    assert_eq!(manager.event(addr, "unregister", None).await.status, 200);
+    let manager_fork = ChatCredentials::register(addr, "manager-fork", json!({
+        "cwd":f.root.path().join("work"),"agentType":"pi",
+        "forkSources":[{"kind":"fork","sessionId":"manager-fork","parentSessionId":"flow-manager"}]
+    })).await;
+    assert_eq!(manager_fork.chat_id, manager.chat_id);
+    let status = body(agent_post(addr, &manager_fork, "/api/workflow/manager/status", json!({})).await, 200);
+    assert_eq!(status["snapshot"]["id"], started["id"]);
+    assert_eq!(agent_post(addr, &manager, "/api/workflow/manager/status", json!({})).await.status, 401);
+    assert_eq!(agent_post(addr, &manager_fork, "/api/workflow/node/context", json!({})).await.status, 403);
+    body(agent_post(addr, &manager_fork, "/api/workflow/manager/prepare_inputs", json!({
+        "fileInputs":started["run"]["mapInput"]["files"],"confirmed":true,"reason":"Reviewed the original brief"
+    })).await, 200);
+
+    let cwd = f.root.path().join("materials");
+    let session_file = f.root.path().join("role-worker.jsonl");
+    fs::write(&session_file, format!("{}\n", json!({"type":"session","version":3,"id":"role-worker","cwd":cwd}))).unwrap();
+    f.herdr.set_behavior(json!({"native_session":{"source":"herdr:pi","agent":"pi","kind":"path","value":session_file},"native_cwd":cwd}));
+    let dispatched = body(agent_post(addr, &manager_fork, "/api/workflow/manager/dispatch", json!({"nodes":["review"]})).await, 200);
+    let execution = &dispatched["snapshot"]["nodes"]["review"]["execution"];
+    let worker = f.chat("role-worker");
+    assert_eq!(worker.event(addr, "unregister", None).await.status, 200);
+    let worker_fork = ChatCredentials::register(addr, "worker-fork", json!({"cwd":cwd,"agentType":"pi",
+        "forkSources":[{"kind":"fork","sessionId":"worker-fork","parentSessionId":"role-worker"}]})).await;
+    assert_eq!(worker_fork.chat_id, worker.chat_id);
+    let context = body(agent_post(addr, &worker_fork, "/api/workflow/node/context", json!({})).await, 200);
+    assert_eq!(context["runId"], started["id"]);
+    assert_eq!(context["executionId"], execution["id"]);
+    assert_eq!(agent_post(addr, &worker_fork, "/api/workflow/manager/status", json!({})).await.status, 403);
+    assert_eq!(agent_post(addr, &worker, "/api/workflow/node/context", json!({})).await.status, 401);
+    let impostor = ChatCredentials::register(addr, "pretend-manager", json!({"cwd":cwd,"agentType":"pi",
+        "sessionName":"flow manager","model":"manager"})).await;
+    assert_eq!(agent_post(addr, &impostor, "/api/workflow/manager/status", json!({})).await.status, 403);
+    let approve = |credentials: &ChatCredentials, execution_id: &Value| {
+        let credentials = credentials.clone();
+        let data = json!({"executionId":execution_id,"source":"auto"});
+        async move { agent_post(addr, &credentials, "/api/workflow/node/approve", data).await }
+    };
+    assert_eq!(approve(&impostor, &execution["id"]).await.status, 403);
+    let wrong = body(approve(&worker_fork, &json!("another-execution")).await, 400);
+    assert_eq!(wrong["code"], "approval-execution-mismatch");
+    let detail = format!("/api/workflow/runs/{}", started["id"].as_str().unwrap());
+    let approved = |run: Value| run["run"]["nodes"]["review"]["execution"]["approved"].clone();
+    assert_eq!(approved(body(get_over_tcp(addr, &detail).await, 200)), false);
+    assert_eq!(body(approve(&worker_fork, &execution["id"]).await, 200)["approved"], true);
+    assert_eq!(approved(body(get_over_tcp(addr, &detail).await, 200)), true);
 }
 
 // Approved seam S2: preview/commit, public Run and sender provenance, external
