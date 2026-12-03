@@ -13,15 +13,49 @@ const { chatId, runId, cwd, authFile, database, model, thinking } = init;
 const send = (frame) => new Promise((resolve, reject) => {
   process.stdout.write(`${JSON.stringify({ chatId, runId, ...frame })}\n`, error => error ? reject(error) : resolve());
 });
+class MissingCredential extends Error {}
+
+function requireUsableCredential(credential) {
+  if (credential === undefined) throw new MissingCredential();
+  const present = value => typeof value === 'string' && value.trim().length > 0;
+  if (credential?.type === 'api_key' && present(credential.key)) return credential;
+  if (credential?.type === 'oauth' && present(credential.access) && present(credential.refresh) && Number.isFinite(credential.expires)) {
+    return credential;
+  }
+  throw new Error();
+}
+
+async function* suppressAuthDiagnostics(events) {
+  for await (const event of events) {
+    if (event.type === 'error' && event.error.stopReason === 'error') {
+      // Pi 1.7 emits SDK error messages, not HTTP status fields. Only inspect
+      // SDK prefixes, never free-form provider bodies or OAuth causes.
+      const detail = event.error.errorMessage ?? '';
+      let code;
+      if (detail.startsWith('OAuth refresh failed for ') || detail.startsWith('Credential store modify failed for ')) {
+        code = 'auth-refresh-failed';
+      } else if (/^(?:40[13]\b|[^():\r\n]+ \(40[13]\):)/.test(detail) ||
+          /^(?:API key auth failed for |Credential store read failed for |Provider is not configured: |OAuth auth derivation failed for )/.test(detail)) {
+        code = 'auth-invalid';
+      }
+      if (code) {
+        yield { ...event, error: { ...event.error, errorMessage: code } };
+        continue;
+      }
+    }
+    yield event;
+  }
+}
+
 let failure = 'runtime-version';
 try {
   if (process.versions.node !== packageManifest.engines.node) throw new Error();
   failure = 'runtime-dependency';
   const [
-    { BACKGROUND_CONTEXT: context }, { ModelRuntime }, { createRegistry, Harness },
+    { BACKGROUND_CONTEXT: context }, { ModelRuntime }, { lazyStream }, { createRegistry, Harness },
     { NodeExecutionEnv }, { CodingTools }, { openNodeSqliteStorage }, { version },
   ] = await Promise.all([
-    import('@earendil-works/chord/context'), import('@earendil-works/pi-coding-agent'),
+    import('@earendil-works/chord/context'), import('@earendil-works/pi-coding-agent'), import('@earendil-works/pi-ai'),
     import('@earendil-works/pi-durable'), import('@earendil-works/pi-durable/env/node'),
     import('@earendil-works/pi-durable/tools'), import('@earendil-works/pi-durable/storage/sqlite/node'),
     import('@earendil-works/pi-durable/package.json', { with: { type: 'json' } }).then(module => module.default),
@@ -30,16 +64,49 @@ try {
 
   failure = 'auth-file';
   if (!(await stat(authFile)).isFile()) throw new Error();
-  failure = 'model-configuration';
-  const models = await ModelRuntime.create({
-    authPath: authFile,
-    modelsPath: join(dirname(authFile), 'models.json'),
-    refreshOnCreate: false,
-  });
+  // Pi 1.7.0 exposes CredentialStore injection, but not its file adapter at
+  // the package root. Use the exact pinned adapter, including its file lock.
+  failure = 'runtime-dependency';
+  const { AuthStorage } = await import(new URL('./core/auth-storage.js', import.meta.resolve('@earendil-works/pi-coding-agent')));
+  const store = AuthStorage.create(authFile);
   const separator = model.indexOf('/');
   const provider = model.slice(0, separator);
   const modelId = model.slice(separator + 1);
-  if (models.getError() || !models.getModel(provider, modelId)) throw new Error();
+  const credentials = {
+    async read(id, options) {
+      // ModelRuntime normally falls back to ambient credentials on undefined.
+      return requireUsableCredential(await store.read(id, options));
+    },
+    list: store.list.bind(store),
+    modify(id, update, options) {
+      return store.modify(id, async current => {
+        const next = await update(current);
+        // Validate rotation output inside the SDK's locked transaction.
+        return next === undefined ? undefined : requireUsableCredential(next);
+      }, options);
+    },
+    delete: store.delete.bind(store),
+  };
+  failure = 'model-configuration';
+  const models = await ModelRuntime.create({
+    credentials,
+    modelsPath: join(dirname(authFile), 'models.json'),
+    refreshOnCreate: false,
+  });
+  if (models.getError() || !models.getPhysicalModel(provider, modelId)) throw new Error();
+  for (const operation of ['streamSimple', 'streamDeferred']) {
+    const stream = models[operation].bind(models);
+    models[operation] = (selected, request, options) => lazyStream(
+      selected, async () => suppressAuthDiagnostics(stream(selected, request, options)), undefined, options?.signal,
+    );
+  }
+  failure = 'auth-invalid';
+  try {
+    await credentials.read(provider, { signal: AbortSignal.timeout(3000) });
+  } catch (error) {
+    if (error instanceof MissingCredential) failure = 'auth-missing';
+    throw error;
+  }
 
   failure = 'storage-initialization';
   const registry = createRegistry();
@@ -84,12 +151,21 @@ try {
       }
       await send({ type: 'inputAccepted', commandId, submissionId: submission.id });
       void submission.wait(context).then(
-        result => result.status === 'unanswered' && send({ type: 'inputFailed', requestId }),
-        () => send({ type: 'inputFailed', requestId }),
+        result => {
+          if (result.status !== 'unanswered') return;
+          let code = 'input-unanswered';
+          if (result.reason === 'model_error') {
+            code = result.detail === 'auth-invalid' || result.detail === 'auth-refresh-failed'
+              ? result.detail : 'model-failed';
+          }
+          return send({ type: 'inputFailed', requestId, code });
+        },
+        () => send({ type: 'inputFailed', requestId, code: 'input-unanswered' }),
       ).catch(() => {}); // Pipe failure is handled by the owning backend.
     }
   } finally {
     await harness.close(context);
+    await models.settleCredentialWrites();
   }
 } catch {
   await send({ type: 'error', code: failure });

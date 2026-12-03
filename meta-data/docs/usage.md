@@ -40,6 +40,14 @@ Chat 命名规则支持 `{zone.name}`、`{task.name}`、`{agent}`、`{chat.no}`�
 
 升级时同步更新页面、调用方及现有 Task／Trigger 发起配置中的名称模板，将旧占位符 `{chat.id}` 改为 `{chat.no}`；旧占位符不再展开，旧的预览／创建请求字段不提供别名。已经创建的 Chat 名称、历史身份和原生会话记录不重写。
 
+## pi-durable 的本机认证
+
+裸连 Chat 使用服务配置的 `core.chat.pi-durable.node`、`auth_file` 和 `data_directory`。路径遵循上文的本机 TOML 覆盖、相对路径和 `${core.roots.*}` 引用规则。部署时在项目根运行 `npm --prefix pi-durable ci`。当前宿主要求 Node `24.18.0`，锁定 `@earendil-works/pi-durable`、`@earendil-works/pi-coding-agent` 和 `@earendil-works/pi-ai` `1.7.0`。
+
+`auth_file` 指向现有 Pi `auth.json`，按 provider 保存带 `key` 的 `api_key` 或 OAuth (`access`、`refresh`、`expires`，毫秒时间戳) 记录；不要把密钥粘贴进服务 TOML。OAuth 刷新由 Pi 锁定并写回同一文件，因此配置 OAuth 时服务需能更新该文件，并在同一目录取得锁。各 Chat 共享这份凭据，不复制 token。若所选模型使用自定义 Pi `models.json`，从认证文件所在目录读取。
+
+缺少所选 provider 的凭据时不会启动 Chat；已初始化的 Chat 也可能在某次请求中遇到 provider 拒绝凭据或 OAuth 刷新失败。已接收用户输入不表示模型已回答。失败不会切换到其他 provider、用模拟回答替代，或把凭据写进页面错误。受控检查验证了 OpenAI-compatible Completions、Radius OAuth 刷新及实际 token 轮换；这不确认真实账号或其模型可用。
+
 ## Trigger 页面
 
 在主界面 Scheduler 右侧打开 Trigger，查看当前配置文件中的触发配置，包括禁用项。列表显示配置 ID、启用状态、Bot 名称、目标类型与名称及触发条件摘要；消息动作显示接收目标。点击一项查看完整触发条件、初始发送信息、zone 及按顺序排列的降级配置。文件输入在编辑发起配置时查看。无法解析的配置或目标引用会显示错误，不代表已生效或执行成功。

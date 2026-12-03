@@ -19,16 +19,18 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::{oneshot, watch};
-use windows_sys::Win32::{Foundation::WAIT_OBJECT_0, System::Threading::{GetExitCodeProcess, GetProcessId, WaitForSingleObject}};
+use windows_sys::Win32::{Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT}, System::Threading::{GetExitCodeProcess, GetProcessId, WaitForSingleObject}};
 
 use crate::{AppState, Config, chats, tasks::{Agent, TaskType, TriggerConfig}, config::PiDurableConfig, controllers::{rejected, responses::HttpError}, files::{FileStore, PublishMode}, windows_owned_runtime::WindowsOwnedRuntime};
 
-const READY_TIMEOUT: Duration = Duration::from_secs(5);
+// Readiness includes cold Node module loading, model setup, and opening SQLite.
+const READY_TIMEOUT: Duration = Duration::from_secs(30);
 const EXIT_TIMEOUT: Duration = Duration::from_secs(3);
 const MAX_FRAME: u64 = 4 * 1024 * 1024;
 const INPUT_TIMEOUT: Duration = Duration::from_secs(5);
 const MESSAGE_WINDOW: usize = 100;
 const MAX_INPUT: usize = 64 * 1024;
+const DATABASE: &str = "conversation.sqlite";
 
 type PendingInputs = Mutex<HashMap<u64, oneshot::Sender<Option<u64>>>>;
 
@@ -224,13 +226,28 @@ enum Role { User, Assistant }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct InputFailure { request_id: String, code: &'static str }
+struct InputFailure { request_id: String, code: InputFailureCode, message: &'static str }
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+enum InputFailureCode { InputUnanswered, AuthInvalid, AuthRefreshFailed, ModelFailed }
+
+impl InputFailureCode {
+    fn message(&self) -> &'static str {
+        match self {
+            Self::InputUnanswered => "本次输入未得到回答。",
+            Self::AuthInvalid => "所选 provider 拒绝了 Pi 凭据。",
+            Self::AuthRefreshFailed => "无法刷新所选 provider 的 Pi OAuth 凭据。",
+            Self::ModelFailed => "所选模型未能完成本次请求。",
+        }
+    }
+}
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 enum FailureCode {
     NodeNotFound, NodeStartFailed, CliNotFound, RuntimeVersion, RuntimeDependency,
-    AuthFile, ModelConfiguration, StorageInitialization, InitializationTimeout,
+    AuthFile, AuthMissing, AuthInvalid, ModelConfiguration, StorageInitialization, InitializationTimeout,
     ProcessExited, InvalidProtocol, ObservationFailed,
 }
 
@@ -238,6 +255,7 @@ enum FailureCode {
 #[serde(rename_all = "camelCase")]
 struct Failure {
     code: FailureCode,
+    message: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     os_error: Option<i32>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -247,7 +265,25 @@ struct Failure {
 }
 
 impl FailureCode {
-    fn failure(self) -> Failure { Failure { code: self, os_error: None, exit_code: None, exit_unconfirmed: false } }
+    fn failure(self) -> Failure {
+        let message = match self {
+            Self::NodeNotFound => "找不到配置的 Node 可执行程序。",
+            Self::NodeStartFailed => "无法启动受管 Node 进程。",
+            Self::CliNotFound => "找不到 pi-durable 命令行宿主。",
+            Self::RuntimeVersion => "配置的 Node 版本与 pi-durable 宿主要求不符。",
+            Self::RuntimeDependency => "无法加载 pi-durable 宿主的固定版本依赖。",
+            Self::AuthFile => "找不到或无法读取配置的 Pi 认证文件。",
+            Self::AuthMissing => "指定的 Pi 认证文件没有所选 provider 的凭据。",
+            Self::AuthInvalid => "无法使用指定文件中所选 provider 的 Pi 凭据。",
+            Self::ModelConfiguration => "找不到所选模型，或模型配置无效。",
+            Self::StorageInitialization => "无法初始化 pi-durable 对话存储。",
+            Self::InitializationTimeout => "未在时限内确认 pi-durable 对话就绪。",
+            Self::ProcessExited => "pi-durable 进程已退出。",
+            Self::InvalidProtocol => "pi-durable 宿主返回了无效的协议回执。",
+            Self::ObservationFailed => "无法继续观察 pi-durable 对话。",
+        };
+        Failure { code: self, message, os_error: None, exit_code: None, exit_unconfirmed: false }
+    }
     fn io(self, error: io::Error) -> Failure { Failure { os_error: error.raw_os_error(), ..self.failure() } }
 }
 
@@ -279,7 +315,7 @@ enum RuntimeEvent {
     Message { message: Message },
     InputAccepted { command_id: u64, submission_id: u64 },
     InputRejected { command_id: u64 },
-    InputFailed { request_id: String },
+    InputFailed { request_id: String, code: InputFailureCode },
     Error { code: FailureCode },
 }
 
@@ -475,7 +511,7 @@ impl Chat {
         tokio::task::spawn_blocking(move || io::copy(&mut stderr, &mut io::sink()));
         let init = Init {
             chat_id: &self.id, run_id: &self.run_id, cwd: &self.cwd, auth_file: &config.auth_file,
-            database: &storage.join("conversation.sqlite"), model: &self.launch.model, thinking: self.launch.thinking,
+            database: &storage.join(DATABASE), model: &self.launch.model, thinking: self.launch.thinking,
         };
         let bytes = encode_command(&init).expect("serializable Chat initialization");
         *self.stdin.lock().unwrap() = Some(stdin);
@@ -511,9 +547,11 @@ impl Chat {
                 let process = self.process.lock().unwrap();
                 if self.status.borrow().status != Status::Starting
                     || !process.as_ref().is_some_and(|process| {
+                        let handle = process.as_handle().as_raw_handle();
                         // SAFETY: the owned handle identifies the only Node of this Chat.
-                        unsafe { GetProcessId(process.as_handle().as_raw_handle()) == pid }
+                        unsafe { GetProcessId(handle) == pid && WaitForSingleObject(handle, 0) == WAIT_TIMEOUT }
                     })
+                    || !storage.join(DATABASE).is_file()
                 {
                     return Err(FailureCode::InvalidProtocol.failure());
                 }
@@ -547,8 +585,8 @@ impl Chat {
                         self.complete_input(command_id, Some(submission_id));
                     }
                     RuntimeEvent::InputRejected { command_id } => self.complete_input(command_id, None),
-                    RuntimeEvent::InputFailed { request_id } => self.status.send_modify(|view| {
-                        view.input_failure = Some(InputFailure { request_id, code: "input-unanswered" });
+                    RuntimeEvent::InputFailed { request_id, code } => self.status.send_modify(|view| {
+                        view.input_failure = Some(InputFailure { request_id, message: code.message(), code });
                     }),
                     _ => return Err(FailureCode::InvalidProtocol.failure()),
                 }
