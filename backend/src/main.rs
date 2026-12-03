@@ -112,21 +112,30 @@ async fn main() -> anyhow::Result<()> {
     // 会话事件的写入来源校验要拿到 TCP 对端地址，因此交给服务的是带连接信息的 make-service：
     // 只有它会把 `ConnectInfo<SocketAddr>` 放进请求，缺了它写入端点在运行时取不到来源。
     // 读取路径（页面与 SSE）不读连接信息，这一层装配对它们没有可见影响。
-    let serve_result = axum::serve(
-        listener,
-        app.into_make_service_with_connect_info::<SocketAddr>(),
-    )
-    .await
-    .context("Axum 服务异常退出");
+    let server = axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>());
+    #[cfg(windows)]
+    let serve_result = {
+        use tokio::signal::windows::{ctrl_break, ctrl_c};
+        let mut interrupt = ctrl_c().context("监听 Ctrl+C 失败")?;
+        let mut break_signal = ctrl_break().context("监听 Ctrl+Break 失败")?;
+        // SSE connections are long lived. Stop accepting requests on a console
+        // stop rather than waiting for clients to disconnect before exiting.
+        tokio::select! {
+            result = async { server.await } => result,
+            _ = interrupt.recv() => Ok(()),
+            _ = break_signal.recv() => Ok(()),
+        }
+    };
+    #[cfg(not(windows))]
+    let serve_result = server.await;
 
     // 进程正常退出时 best-effort 关闭 mDNS responder；关机路径不特殊注销记录（见 ADR 0001）。
-    // 这里不引入信号处理，也不等待脚本：服务退出不牵连脚本、不牵连执行资格。
     if let Some(mdns) = mdns {
         mdns.shutdown();
         println!("[herdr-bot] mDNS 发布已关闭");
     }
 
-    serve_result
+    serve_result.context("Axum 服务异常退出")
 }
 
 /// 解析 `--config <path>`；缺省使用当前目录下的 `herdr-bot.toml`。
