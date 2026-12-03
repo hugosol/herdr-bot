@@ -16,33 +16,23 @@ test('pi-durable:auth_errors shows a real structured authentication refusal in t
     } } }))
     const project = fileURLToPath(new URL('../../../../', import.meta.url))
     fs.appendFileSync(server.localConfigPath, `project = ${JSON.stringify(project)}\n[core.chat.pi-durable]\nnode = ${JSON.stringify(process.execPath)}\nauth_file = 'auth.json'\ndata_directory = 'durable'\n`)
+    fs.writeFileSync(server.metadataFile, fs.readFileSync(server.metadataFile, 'utf8')
+      .replace('openai-codex/gpt-6.2-sol', 'fixture/mechanical'))
     await server.restart()
     const zone = 'owned-auth-errors'
     await jsonPost(server.baseURL, '/api/zones', { id: zone, path: directory })
     await jsonPost(server.baseURL, '/api/tasks', {
-      name: 'Auth feedback', chatName: 'Auth feedback', agent: 'omp', model: 'default', thinking: 'default', skill: null, prompt: '',
+      name: 'Auth feedback', chatName: 'Auth feedback', agent: 'pi-durable', model: 'gpt-6.2-sol', thinking: 'medium', skill: null, prompt: '',
     })
     const { tasks } = await server.getTasks()
     const task = tasks.find(entry => entry.name === 'Auth feedback')!
-
-    // Exercise the existing launch UI's response handling in real Chrome. At
-    // the network seam deliver the actual failure from the public direct-Chat
-    // endpoint; Task routing and the new durable workspace are separate work.
-    await page.route('**/api/chats', async route => {
-      if (route.request().method() !== 'POST') return route.continue()
-      const response = await route.fetch({
-        url: `${server.baseURL}/api/chats/pi-durable`,
-        postData: { zoneId: zone, name: 'Owned browser Chat', model: 'fixture/mechanical' },
-      })
-      await route.fulfill({ response })
-    })
 
     await page.goto(server.baseURL)
     await page.getByTestId('tab-files').click()
     await zoneRowFor(page, zone).getByTestId('zone-create-chat').click()
     const dialog = page.getByTestId('chat-creation-dialog')
     await dialog.getByRole('combobox', { name: 'Task', exact: true }).selectOption(task.id)
-    const submission = page.waitForResponse(response => response.url() === `${server.baseURL}/api/chats` && response.request().method() === 'POST')
+    const submission = page.waitForResponse(response => response.url() === `${server.baseURL}/api/chats/pi-durable` && response.request().method() === 'POST')
     await dialog.getByTestId('chat-create-submit').click()
     const response = await submission
     expect(response.status()).toBe(502)

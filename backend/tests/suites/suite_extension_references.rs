@@ -58,8 +58,7 @@ fn connect_bot_loads_once_with_or_without_suite_for_each_host_and_execution_role
     ]}).to_string()).unwrap();
     let runtime = Tasks::new(root.path().join("tasks.json"), common::test_metadata_file(), Default::default(),
         Arc::new(Suites::new(suite_file, root.path().join("mcp"), root.path().join("lsp"), root.path().join("dap"), root.path().join("generated"))));
-    for agent in [Agent::Omp, Agent::Pi] {
-        let compatible = match agent { Agent::Omp => "web-omp", Agent::Pi => "web-pi" };
+    for (agent, compatible) in [(Agent::Omp, "web-omp"), (Agent::Pi, "web-pi")] {
         for suite in [None, Some(compatible)] {
             let mut selected = task();
             selected.agent = agent;

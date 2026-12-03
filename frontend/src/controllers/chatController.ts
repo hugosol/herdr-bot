@@ -162,13 +162,8 @@ async function request<T>(
   if (response.ok && valid(body)) {
     return { kind: 'ok', value: body }
   }
-  if (!response.ok) {
-    const error = isErrorBody(body) ? body : (
-      typeof body === 'object' && body !== null && 'status' in body && body.status === 'failed' && 'failure' in body
-        ? body.failure
-        : null
-    )
-    if (isErrorBody(error)) return { kind: 'rejected', code: error.code, message: error.message }
+  if (!response.ok && isErrorBody(body)) {
+    return { kind: 'rejected', code: body.code, message: body.message }
   }
   return { kind: 'unreachable' }
 }
@@ -229,9 +224,10 @@ export async function launchDurableChat(input: {
         (response.status === 201 || (response.status === 502 && isErrorBody(body.initialInputFailure)))) {
       return { kind: 'ok', value: body }
     }
-    if (!response.ok && isErrorBody(body)) return { kind: 'rejected', code: body.code, message: body.message }
-    const code = body?.failure?.code
-    if (!response.ok && typeof code === 'string') return { kind: 'rejected', code, message: `pi-durable 发起失败：${code}。` }
+    if (!response.ok) {
+      const error = body?.status === 'failed' ? body.failure : body
+      if (isErrorBody(error)) return { kind: 'rejected', code: error.code, message: error.message }
+    }
   } catch { /* An absent or malformed response cannot confirm initialization. */ }
   return { kind: 'unreachable' }
 }
