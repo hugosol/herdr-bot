@@ -161,7 +161,17 @@ try {
     for (;;) {
       const line = await input.next();
       if (line.done) break;
-      const { commandId, requestId, text } = JSON.parse(line.value);
+      const { type, commandId, requestId, text } = JSON.parse(line.value);
+      if (type === 'abort') {
+        let aborted = false;
+        try {
+          await root.abort(context);
+          aborted = true;
+        } catch { /* Report native failure without exposing an exception. */ }
+        await send({ type: 'abortFinished', commandId, aborted });
+        continue;
+      }
+      if (type !== 'input') throw new Error();
       let submission;
       try {
         submission = await root.submit({ type: 'input', requestId, content: text, whenBusy: 'followUp' }, context);
@@ -173,7 +183,7 @@ try {
       void submission.wait(context).then(
         result => {
           if (result.status === 'done') return send({ type: 'inputCompleted', requestId });
-          let code = 'input-unanswered';
+          let code = result.reason === 'aborted' ? 'input-aborted' : 'input-unanswered';
           if (result.reason === 'model_error') {
             code = result.detail === 'auth-invalid' || result.detail === 'auth-refresh-failed'
               ? result.detail : 'model-failed';

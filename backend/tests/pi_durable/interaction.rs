@@ -5,6 +5,9 @@ use futures_util::StreamExt;
 use std::{convert::Infallible, sync::Arc};
 use tokio::sync::{Notify, mpsc};
 
+#[path = "abort_release.rs"]
+mod abort_release;
+
 #[tokio::test]
 async fn renders_partial_assistant_text_before_the_provider_finishes() {
     // S1/S2/S3, P14: a final-only projection cannot expose the literal
