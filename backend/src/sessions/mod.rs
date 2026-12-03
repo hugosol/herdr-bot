@@ -232,7 +232,17 @@ pub struct SessionsState {
 
 struct Inner {
     rows: HashMap<String, SessionRow>,
+    retired_targets: HashMap<u32, RetiredTarget>,
     next_generation: u64,
+}
+
+/// A released process may register another native session. This is only a
+/// candidate for fresh host verification; it does not occupy a Chat/session
+/// or grant access to the former registration.
+struct RetiredTarget {
+    kind: String,
+    target: Arc<crate::herdr::LaunchTarget>,
+    released_at: Instant,
 }
 
 /// 一把锁的临界区内取出的全量视图：按注册顺序升序。
@@ -276,6 +286,7 @@ impl SessionsState {
             clock,
             inner: Mutex::new(Inner {
                 rows: HashMap::new(),
+                retired_targets: HashMap::new(),
                 next_generation: 0,
             }),
             hub: Arc::new(Hub::new()),
@@ -338,6 +349,7 @@ impl SessionsState {
         let now = self.now();
         // 整次扫描在一把锁内完成：map 读写与广播发送都不跨 `.await`，广播顺序与可见变化的发生顺序一致。
         let mut inner = self.inner.lock().await;
+        inner.retired_targets.retain(|_, target| !policy.is_expired(target.released_at, now));
         let mut flipped = Vec::new();
         let mut expired = Vec::new();
         for (chat_id, row) in inner.rows.iter_mut() {
@@ -361,8 +373,9 @@ impl SessionsState {
         }
     }
 
-    pub(crate) async fn occupied(&self, chat_id: &str) -> bool {
-        self.inner.lock().await.rows.contains_key(chat_id)
+    pub(crate) async fn occupied(&self, chat_id: &str, kind: &str, session_id: &str) -> bool {
+        let inner = self.inner.lock().await;
+        inner.rows.contains_key(chat_id) || inner.rows.values().any(|row| row.is_native(kind, session_id))
     }
 
     pub(crate) async fn current(&self, chat_id: &str) -> Option<SessionView> {
@@ -391,12 +404,13 @@ impl SessionsState {
             Err(crate::herdr::LaunchVerificationError::Ended) => return Ok(None),
             Err(error) => return Err(error.into()),
         }
-        Ok(Some(VerifiedTarget { target, stamp }))
+        Ok(Some(VerifiedTarget { target, stamp, cwd, session_file }))
     }
 
     pub(crate) async fn current_target(&self, chat_id: &str, verified: VerifiedTarget) -> Option<Arc<crate::herdr::LaunchTarget>> {
         let inner = self.inner.lock().await;
         inner.rows.get(chat_id).is_some_and(|row| row.stamp == verified.stamp
+            && row.cwd == verified.cwd && row.session_file == verified.session_file
             && self.policy.is_online(row.last_seen, self.now())).then_some(verified.target)
     }
 
@@ -478,6 +492,8 @@ pub(crate) struct AgentStamp {
 pub(crate) struct VerifiedTarget {
     target: Arc<crate::herdr::LaunchTarget>,
     stamp: AgentStamp,
+    cwd: String,
+    session_file: Option<String>,
 }
 
 pub(crate) struct AgentAuth {

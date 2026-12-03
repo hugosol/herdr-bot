@@ -54,7 +54,7 @@ function RecordedAt({ at }: { at: number }) {
 
 type HistoryLaunch =
   | { rerun: NativeSessionRecord; retro?: never }
-  | { rerun?: never; initialTaskId: 'task-retro'; retro: { selector: NativeRecordSelector; cwd: string | null; sessionDirectory?: string | null } }
+  | { rerun?: never; initialTaskId: 'task-retro'; retro: { selector: NativeRecordSelector; cwd: string | null; sessionFile?: string } }
 
 function HistoryPanel({ feed, chatId }: { feed: SessionFeed; chatId?: string }) {
   const [launch, setLaunch] = useState<HistoryLaunch | null>(null)
@@ -110,7 +110,7 @@ function HistoryPanel({ feed, chatId }: { feed: SessionFeed; chatId?: string }) 
           <td data-label="原生会话记录"><div>
             {occupancy !== undefined && <p aria-live="polite">{occupancy ? '此 Chat 已在线接入，不能 Resume。' : '此 Chat 已离线，但登记仍保留，暂不能 Resume。'}</p>}
             {chat.records.length === 0 ? '尚无原生会话记录' : <ul className="history-records" aria-label="原生会话记录">{chat.records.map((record) => {
-              const { sessionId, agentType, sessionName, launchTitle, cwd, firstRecordedAt, sessionDirectory, originalWorkspaceId, originalWorkspaceName } = record
+              const { sessionId, agentType, sessionName, launchTitle, cwd, firstRecordedAt, sessionFile, originalWorkspaceId, originalWorkspaceName } = record
               const selector: NativeRecordSelector | null = chatId !== undefined && (agentType === 'omp' || agentType === 'pi')
                 ? { chatId, sessionId, agentType } : null
               return <li key={JSON.stringify([agentType, sessionId])}>
@@ -121,7 +121,7 @@ function HistoryPanel({ feed, chatId }: { feed: SessionFeed; chatId?: string }) 
                 <div className="history-record__actions">
                   <button type="button" className="history-resume" onClick={() => setLaunch({ rerun: record })}>Rerun</button>
                   {selector ? <ResumeChat record={selector} disabled={occupancy !== undefined} /> : <button type="button" className="history-resume" disabled>Resume</button>}
-                  <button type="button" className="history-resume" disabled={selector === null} onClick={() => { if (selector !== null) setLaunch({ initialTaskId: 'task-retro', retro: { selector, cwd: cwd ?? null, sessionDirectory } }) }}>Retro</button>
+                  <button type="button" className="history-resume" disabled={selector === null} onClick={() => { if (selector !== null) setLaunch({ initialTaskId: 'task-retro', retro: { selector, cwd: cwd ?? null, sessionFile } }) }}>Retro</button>
                   {selector === null && <p>{chatId === undefined ? '尚未确定 Chat 分组。' : '未记录受支持的 agent 类型，不能恢复或复盘。'}</p>}
                 </div>
               </li>

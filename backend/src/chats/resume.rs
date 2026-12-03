@@ -47,8 +47,8 @@ pub(crate) async fn post_resume(state: AppState, request: RecordSelector) -> Res
         return Err(Error::Conflict( "resume-in-progress",
             "同一 Chat 已有 Resume 正在执行；本次请求未执行，也不会排队。请等待完成后由用户重新发起。".into()));
     };
-    if state.sessions.occupied(&selected.chat_id).await {
-        return Err(Error::Conflict("chat-occupied", "Chat 仍有登记（包括离线保留期）；清除登记后才能恢复。".into()));
+    if state.sessions.occupied(&selected.chat_id, &request.agent_type, &selected.session_id).await {
+        return Err(Error::Conflict("chat-occupied", "所选原生会话或所属 Chat 仍有登记（包括离线保留期）；清除登记后才能恢复。".into()));
     }
     let source = match (selected.launch_options.as_ref(), selected.source_task_id.as_deref()) {
         (None, Some(id)) => Some(state.tasks.get(id).await),
@@ -84,40 +84,33 @@ async fn resume_selected(state: &AppState, selected: &crate::chats::history::His
     restore_history(state, selected, kind, source).await
 }
 
-async fn verify_saved_file(file: &str, kind: &str, id: &str) -> Result<bool, (&'static str, String)> {
+async fn verified_saved_file<'a>(selected: &'a super::history::HistorySelection, kind: &str) -> Result<Option<&'a str>, (&'static str, String)> {
+    let Some(file) = selected.session_file.as_deref().or(selected.startup_identity_path.as_deref())
+        .or_else(|| std::path::Path::new(&selected.session_id).is_absolute().then_some(selected.session_id.as_str()))
+        else { return Ok(None); };
     match crate::herdr::read_existing_native_id(file, kind).await {
-        Ok(Some(file_id)) if file_id == id => Ok(true),
+        Ok(Some(file_id)) if file_id == selected.session_id => Ok(Some(file)),
         Ok(Some(_)) => Err(("native-session-mismatch", "历史会话文件属于另一原生对话。".into())),
-        Ok(None) => Ok(false),
+        Ok(None) => Err(("native-session-file-missing", format!("所选历史会话文件不存在：{file}。"))),
         Err(error) => Err((error.code(), format!("读取历史会话文件失败：{}", error.message()))),
     }
 }
 
 pub(super) async fn retro_input(state: &AppState, selector: &RecordSelector, input: &str) -> Result<String, Error> {
     let kind = selector.agent_type.as_str();
-    let index = match kind {
-        "pi" => 0,
-        "omp" => 1,
-        _ => return Err(Error::Invalid("unsupported-agent", "所选历史记录的 agent 类型不受支持。".into())),
-    };
+    if !matches!(kind, "pi" | "omp") {
+        return Err(Error::Invalid("unsupported-agent", "所选历史记录的 agent 类型不受支持。".into()));
+    }
     let selected = state.history.selection(selector)
         .map_err(|error| Error::Internal("history-unreadable", format!("读取历史会话失败：{error}")))?
         .ok_or_else(|| Error::NotFound("unknown-chat", "找不到所选历史 Chat 的原生记录。".into()))?;
-    let id = state.herdr.selected_native_id(kind, &selected).await
-        .map_err(|error| Error::Invalid(error.code(), error.message()))?;
-    let file = selected.session_file.as_deref().or_else(|| std::path::Path::new(&selected.session_id).is_absolute().then_some(selected.session_id.as_str()));
-    let reference = if let Some(file) = file {
-        match verify_saved_file(file, kind, &id).await {
-            Ok(true) => format!("原生会话文件：{}", json!(file)),
-            Ok(false) => return Err(Error::NotFound("native-session-file-missing", "所选原生会话文件不存在。".into())),
-            Err((code, message)) => return Err(Error::Invalid(code, message)),
-        }
-    } else {
-        let directory = state.native_session_directories[index].as_deref()
-            .ok_or_else(|| Error::NotFound("native-session-file-missing", "没有所选原生会话文件或配置的目录。".into()))?;
-        format!("仅在原生会话目录 {} 中查找完全匹配此 ID 的记录（必须校验文件头）；没有匹配时停止。", json!(directory))
+    let file = match verified_saved_file(&selected, kind).await {
+        Ok(Some(file)) => file,
+        Ok(None) => return Err(Error::NotFound("native-session-file-missing", "所选记录未保存可核验的原生会话文件。".into())),
+        Err((code @ "native-session-file-missing", message)) => return Err(Error::NotFound(code, message)),
+        Err((code, message)) => return Err(Error::Invalid(code, message)),
     };
-    Ok(format!("用户补充的复盘方向（不改变目标）：\n{input}\n\n复盘目标仅为服务器验证属于所选 Chat 的这一条记录。Agent：{kind}，原生 ID：{}。{reference}", json!(id)))
+    Ok(format!("用户补充的复盘方向（不改变目标）：\n{input}\n\n复盘目标仅为服务器验证属于所选 Chat 的这一条记录。Agent：{kind}，原生 ID：{}。原生会话文件：{}。读取时核对文件头中的原生 ID；不一致时停止。", json!(selected.session_id), json!(file)))
 }
 
 fn agent_label(kind: &str) -> &'static str {
@@ -145,8 +138,14 @@ async fn restore_with_feedback(state: &AppState, selected: &crate::chats::histor
         feedback.record(item.element, item.reason, item.strategy);
     }
     let cwd = placement.directory.as_deref();
-    let (id, load) = match feedback.native_load(&state.herdr, selected, kind).await {
-        Ok(identity) => identity,
+    let id = selected.session_id.as_str();
+    let load = match verified_saved_file(selected, kind).await {
+        Ok(Some(file)) => file,
+        Ok(None) => {
+            feedback.record("session-file", "历史记录未提供会话文件。".into(),
+                format!("仅使用精确原生 ID {id} 加载同一对话；不扫描、改写或修复原生文件。"));
+            id
+        }
         Err((code, message)) => return restore_failure(feedback, label, "session", code, &message, None),
     };
     let environment = match feedback.environment_args(state, selected, kind, source).await {
@@ -165,22 +164,22 @@ async fn restore_with_feedback(state: &AppState, selected: &crate::chats::histor
     let name = selected.display_title.as_deref().unwrap_or(if kind == "omp" { "Resume OMP Chat" } else { "Resume Pi Chat" });
     state.chief.restoring_effect(&selected.chat_id, false).map_err(Error::Chief)?;
     let restored_chat = match startup::restore(&state.herdr, &state.launches,
-        Destination { workspace: &workspace.id, cwd, title: name, kind }, &selected.chat_id, &id, load, environment).await
+        Destination { workspace: &workspace.id, cwd, title: name, kind }, &selected.chat_id, id, load, environment).await
     {
         Ok(restored_chat) => restored_chat,
-        Err(RestoreError::Start(start)) => {
+        Err(RestoreError::Start { error: start, effect }) => {
             let (stage, error, target) = match start {
                 StartError::Tab(error) => ("tab", error, None),
                 StartError::Agent { target, error } => ("start", error, Some(target)),
             };
-            if matches!(error, HerdrError::Timeout(_)) {
+            if effect == super::ChatLaunchEffect::Unknown || matches!(error, HerdrError::Timeout(_)) {
                 let (location, alias) = match &target {
                     Some(target) => (json!(target.location), target.agent_name()),
                     None => (json!({"workspaceId":workspace.id}), None),
                 };
                 return startup_unconfirmed(feedback, label, stage, &error.message(), location, alias);
             }
-            if matches!(error, HerdrError::CommandFailed { .. } | HerdrError::NotStarted(_)) {
+            if effect == super::ChatLaunchEffect::NotStarted {
                 state.chief.restoring_effect(&selected.chat_id, true).map_err(Error::Chief)?;
             }
             return restore_failure(feedback, label, stage, error.code(), &error.message(), target.as_ref().map(|target| &target.location));
@@ -328,19 +327,6 @@ mod degradation {
             env
         }
 
-        pub(super) async fn native_load(&mut self, herdr: &crate::herdr::HerdrClient, selected: &crate::chats::history::HistorySelection, kind: &str) -> Result<(String, String), (&'static str, String)> {
-            let is_path = std::path::Path::new(&selected.session_id).is_absolute();
-            let id = herdr.selected_native_id(kind, selected).await.map_err(|error| (error.code(), error.message()))?.into_owned();
-            let reason = if let Some(file) = selected.session_file.as_deref() {
-                if verify_saved_file(file, kind, &id).await? { return Ok((id, file.to_owned())); }
-                format!("找不到历史会话文件 {file}。")
-            } else if is_path {
-                return Ok((id, selected.session_id.clone()));
-            } else { "历史记录未提供会话文件。".into() };
-            self.record("session-file", reason, format!("仅使用精确原生 ID {id} 加载同一对话；不扫描、改写或修复原生文件。"));
-            Ok((id.clone(), id))
-        }
-
         pub(super) fn response(&self, success: bool, mut value: serde_json::Value) -> Result<Value, Error> {
             value["fallback"] = json!(self.items.iter().any(|item| matches!(item.element, "workspace" | "cwd")));
             value["degradations"] = json!(self.items);
@@ -367,7 +353,7 @@ fn startup_unconfirmed(feedback: &degradation::Feedback, label: &str, stage: &st
     feedback.response(false, json!({"outcome":"unconfirmed","stage":stage,"code":"restore-unconfirmed",
         "target":target,"agentName":agent_name,
         "progress":{"tabCreated":(stage != "tab").then_some(true),"startSubmitted":stage != "tab","conversationConfirmed":false,"focused":false},
-        "message":format!("{label} 启动结果未确认（{stage} 阶段等待超时）：{detail} 创建 Tab 或提交启动命令不等于已确认加载正确对话并完成聚焦，不能据此判断未启动。已取得的目标保留供检查，不自动关闭、终止、再次创建、启动或提交输入。请检查 Herdr 与当前 Chat 接入状态；本次操作不会重试。")
+        "message":format!("{label} 启动结果未确认（{stage} 阶段）：{detail} 创建 Tab 或提交启动命令不等于已确认加载正确对话并完成聚焦，不能据此判断未启动。已取得的目标保留供检查，不自动关闭、终止、再次创建、启动或提交输入。请检查 Herdr 与当前 Chat 接入状态；本次操作不会重试。")
     }))
 }
 

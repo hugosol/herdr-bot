@@ -36,7 +36,7 @@ async fn wait_call(herdr: &HerdrFixture, kind: &str, count: usize) {
 // Workspace lookup cannot invent the Tab/Pane IDs of a timed-out create. A
 // plausible violation reports definite failure or loses the known destination.
 #[tokio::test]
-async fn pi_and_omp_mutating_command_timeouts_expose_only_observed_destination() {
+async fn session_identity_fork_groups_pi_and_omp_mutating_timeouts_expose_only_observed_destination() {
     for kind in ["pi", "omp"] {
         for stage in ["tab", "start"] {
             let root = TempDir::new("Resume mutating timeout");
@@ -85,6 +85,27 @@ async fn pi_and_omp_mutating_command_timeouts_expose_only_observed_destination()
     }
 }
 
+// Public Resume + controlled launcher: losing the receipt after dispatch is
+// not a pre-start rejection and must not trigger a second external attempt.
+#[tokio::test]
+async fn session_identity_fork_groups_lost_start_reply_is_unconfirmed_without_replay() {
+    for kind in ["omp", "pi"] {
+        let root = TempDir::new("Resume lost start reply");
+        let herdr = HerdrFixture::new("Resume lost start reply");
+        let config = setup(&root, &herdr, kind);
+        herdr.set_behavior(json!({"agent_start_fault":"lost-reply"}));
+        let server = TestServer::start_app(herdr_bot::app_with_power_off(&config, Arc::new(NeverPowerOff))).await;
+        let reply = resume(server.addr(), kind).await;
+        assert_eq!(reply.status, 502, "{kind}: {}", reply.body);
+        let body: Value = serde_json::from_str(&reply.body).unwrap();
+        assert_eq!(body["outcome"], "unconfirmed", "{kind}: {body}");
+        assert_eq!(body["stage"], "start");
+        assert_eq!(body["code"], "restore-unconfirmed");
+        assert_eq!(body["target"]["paneId"], herdr.tabs()[0]["pane_id"]);
+        assert_retained(&herdr);
+    }
+}
+
 async fn busy(addr: SocketAddr, kind: &str) {
     let reply = tokio::time::timeout(Duration::from_secs(3), resume(addr, kind)).await.expect("duplicates must not queue");
     assert_eq!(reply.status, 409, "{}", reply.body);
@@ -101,7 +122,7 @@ fn assert_retained(herdr: &HerdrFixture) {
 // A live target without native evidence or admission is incomplete. No retry
 // is automatic. An explicit later request may start anew.
 #[tokio::test]
-async fn pi_and_omp_missing_evidence_retains_target_without_focus_or_replay() {
+async fn session_identity_fork_groups_missing_evidence_retains_target_without_focus_or_replay() {
     for (kind, report_native) in [("pi", false), ("pi", true), ("omp", false), ("omp", true)] {
         let root = TempDir::new("Resume uncertain startup");
         let herdr = HerdrFixture::new("resume-timeout");

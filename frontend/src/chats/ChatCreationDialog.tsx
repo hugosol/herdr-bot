@@ -69,7 +69,7 @@ function failureOutcomeText(creation: ChatCreation): string {
  * 成功与失败都留在弹窗里，由用户关闭，
  * 不自动切换会话列表。
  */
-export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 'default/bot-playground' : '', initialTaskId = chief ? 'chief-bot' : '', useTaskDefaultZone = false, durableOnly = false, retro, rerun, onClose, onDurableLaunched }: { useTaskDefaultZone?: boolean; durableOnly?: boolean; onDurableLaunched?: (chat: DurableChat) => void; chief?: boolean; zone?: string; initialTaskId?: string; retro?: { selector: NativeRecordSelector; cwd: string | null; sessionDirectory?: string | null }; rerun?: NativeSessionRecord; onClose: () => void }) {
+export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 'default/bot-playground' : '', initialTaskId = chief ? 'chief-bot' : '', useTaskDefaultZone = false, durableOnly = false, retro, rerun, onClose, onDurableLaunched }: { useTaskDefaultZone?: boolean; durableOnly?: boolean; onDurableLaunched?: (chat: DurableChat) => void; chief?: boolean; zone?: string; initialTaskId?: string; retro?: { selector: NativeRecordSelector; cwd: string | null; sessionFile?: string }; rerun?: NativeSessionRecord; onClose: () => void }) {
   const allowDurable = onDurableLaunched !== undefined && !chief && !retro && !rerun
   const history = rerun?.launchOptions
   const startingTaskId = rerun === undefined ? initialTaskId : rerun.sourceTaskId ?? ''
@@ -340,7 +340,7 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
           <div><dt>原生会话</dt><dd>{retroSelector.agentType} · <code>{retroSelector.sessionId}</code></dd></div>
           {retro !== undefined && <>
             <div><dt>历史目录</dt><dd>{retro.cwd ?? '未记录'}</dd></div>
-            <div><dt>原生会话根目录</dt><dd>{retro.sessionDirectory ?? '未配置'}</dd></div>
+            {retro.sessionFile && <div><dt>原生会话文件</dt><dd>{retro.sessionFile}</dd></div>}
           </>}
         </dl>}
         {durable || durableOnly ? <p className="zone-dialog__hint">pi-durable 直接在所选 zone 启动独立 Chat，不使用 Herdr、Suite、扩展或 Skill。</p> : <p className="zone-dialog__hint">

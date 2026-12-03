@@ -20,10 +20,7 @@ use crate::config::{HerdrBackend, HerdrConfig};
 
 use super::app::AppHost;
 
-use super::identity::{
-    native_error, native_header_or_pending, read_native_id,
-    saved_pending_native_session,
-};
+use super::identity::native_error;
 
 /// 查询命令的时限：Workspace 列表必须很快返回，否则按 Herdr 不可达处理。
 pub(super) const QUERY_TIMEOUT: Duration = Duration::from_secs(15);
@@ -403,48 +400,12 @@ impl HerdrClient {
         Ok(if confirmed { AgentLaunchEffect::Started } else { AgentLaunchEffect::Unknown })
     }
 
-    /// 把合成后的初始指示作为一次提交交给目标 agent。
-    ///
-    /// 不使用 `--wait`：创建成功只要求提交被确认，不等待模型完成一轮任务。超时或错误都不重试。
-    pub async fn prompt(&self, target: &str, text: &str) -> Result<(), HerdrError> {
-        let value = self.prompt_once(target, text).await.map_err(|error| match error {
-            HerdrError::InputBlocked { command, message } => HerdrError::CommandFailed { command, message },
-            error => error,
-        })?;
-        value
-            .pointer("/result/agent")
-            .ok_or_else(|| HerdrError::UnexpectedResponse {
-                command: "agent prompt",
-                detail: "响应缺少 result.agent".to_string(),
-            })?;
-        Ok(())
-    }
-
     async fn prompt_once(&self, target: &str, text: &str) -> Result<Value, HerdrError> {
         self.run(
             "agent prompt",
             &["agent".into(), "prompt".into(), target.into(), text.into()],
             PROMPT_TIMEOUT,
         ).await
-    }
-
-    /// Verify the selected historical identity without querying either host.
-    pub(crate) async fn selected_native_id<'a>(&self, kind: &str, selected: &'a crate::chats::history::HistorySelection) -> Result<std::borrow::Cow<'a, str>, HerdrError> {
-        let session_id = selected.session_id.as_str();
-        if matches!(kind, "omp" | "pi") && let Some(path) = selected.startup_identity_path.as_ref() {
-            let path = PathBuf::from(path);
-            let pending = saved_pending_native_session(selected);
-            let deadline = tokio::time::Instant::now() + QUERY_TIMEOUT;
-            let allow_title = kind == "omp";
-            let identity = tokio::task::spawn_blocking(move || native_header_or_pending(path, allow_title, deadline, pending)).await
-                .map_err(|error| native_error(&format!("native identity reader failed: {error}")))??;
-            if identity.session_id != session_id {
-                return Err(HerdrError::NativeSessionMismatch);
-            }
-        }
-        if Path::new(session_id).is_absolute() {
-            Ok(std::borrow::Cow::Owned(read_native_id(session_id, kind).await?))
-        } else { Ok(std::borrow::Cow::Borrowed(session_id)) }
     }
 
     pub(crate) async fn focus_target(&self, target: &NavigationTarget) -> Result<(), HerdrError> {
@@ -459,13 +420,6 @@ impl HerdrClient {
             return Err(HerdrError::UnexpectedResponse { command: "agent focus", detail: "target navigation was not confirmed".into() });
         }
         Ok(())
-    }
-
-    pub(crate) async fn focus_app_target(&self, target: &LaunchTarget) -> Result<Value, HerdrError> {
-        match (&self.host, &target.control) {
-            (Host::App(app), LaunchControl::App { terminal, .. }) => app.focus_bound_pane(&target.location, terminal).await,
-            _ => Err(HerdrError::UnexpectedResponse { command: "App navigation", detail: "目标没有当前 App/core 的终端关联".into() }),
-        }
     }
 
     pub(crate) async fn close_app_target(&self, target: &LaunchTarget) -> Result<(), HerdrError> {
@@ -694,11 +648,14 @@ impl LaunchTarget {
         Ok(())
     }
 
-    pub(crate) async fn submit(&self, herdr: &HerdrClient, text: &str) -> Result<(), HerdrError> {
-        if let (LaunchControl::App { terminal }, Host::App(app)) = (&self.control, &herdr.host) {
-            app.observe_launch(&self.location, terminal).await?;
+    /// Focus after the caller verifies the host and commits authorization for
+    /// this admission. Do not insert another host read before the command.
+    pub(crate) async fn focus_observed(&self, herdr: &HerdrClient) -> Result<(), HerdrError> {
+        match (&self.control, &herdr.host) {
+            (LaunchControl::Tui { .. }, Host::Tui(_)) => herdr.focus_target(&self.location).await,
+            (LaunchControl::App { .. }, Host::App(app)) => app.focus_observed_pane(&self.location).await,
+            _ => Err(native_error("launch target host changed")),
         }
-        self.submit_observed(herdr, text).await
     }
 
     /// Submit after the caller verifies the owner and host. No navigation or additional lookup.

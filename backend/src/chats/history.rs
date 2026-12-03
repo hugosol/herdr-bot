@@ -219,12 +219,21 @@ impl History {
     }
 
     pub(crate) fn selection(&self, selector: &RecordSelector) -> io::Result<Option<HistorySelection>> {
-        Ok(self.read()?.sessions.into_iter().find(|record| record.session_id == selector.session_id
-            && record.agent_type == selector.agent_type && record.chat_id.as_deref() == Some(&selector.chat_id))
-            .map(|record| HistorySelection { chat_id: selector.chat_id.clone(), session_id: record.session_id, agent_type: Some(record.agent_type),
-                cwd: record.cwd, session_file: record.session_file, startup_identity_path: record.startup_identity_path,
-                display_title: record.session_name.or(record.launch_title), original_workspace_id: record.original_workspace_id,
-                source_task_id: record.source_task_id, launch_options: record.launch_options }))
+        let catalog = self.read()?;
+        let mut records = catalog.sessions.into_iter().filter(|record| record.session_id == selector.session_id && record.agent_type == selector.agent_type);
+        let Some(record) = records.next() else { return Ok(None); };
+        if records.next().is_some() {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "duplicate native identity in ordinary history"));
+        }
+        let Some(chat_id) = record.chat_id.filter(|chat| chat == &selector.chat_id) else { return Ok(None); };
+        let mut groups = catalog.chats.iter().filter(|chat| chat.chat_id == chat_id);
+        if groups.next().is_none() || groups.next().is_some() {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "native record has no unique Chat group in ordinary history"));
+        }
+        Ok(Some(HistorySelection { chat_id, session_id: record.session_id, agent_type: Some(record.agent_type),
+            cwd: record.cwd, session_file: record.session_file, startup_identity_path: record.startup_identity_path,
+            display_title: record.session_name.or(record.launch_title), original_workspace_id: record.original_workspace_id,
+            source_task_id: record.source_task_id, launch_options: record.launch_options }))
     }
 
     pub(crate) fn record_zone(&self, native: &crate::herdr::NativeSession, agent_type: &str,
@@ -354,8 +363,6 @@ struct SessionView<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     session_file: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    session_directory: Option<&'a Path>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     source_task_id: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     launch_options: Option<&'a LaunchOptions>,
@@ -406,11 +413,6 @@ pub(crate) async fn get_history(state: &AppState, query: HistoryQuery) -> Result
             launch_options: record.launch_options.as_ref(), original_workspace_id: record.original_workspace_id.as_deref(),
             original_workspace_name: record.original_workspace_id.as_deref()
                 .and_then(|id| labels.iter().find(|workspace| workspace.id == id)).map(|workspace| workspace.label.as_str()),
-            session_directory: match record.agent_type.as_str() {
-                "pi" => state.native_session_directories[0].as_deref(),
-                "omp" => state.native_session_directories[1].as_deref(),
-                _ => None,
-            },
         }).collect(),
     }).collect();
     Ok(serde_json::json!({"sessions": sessions, "page": page, "pageSize": PAGE_SIZE, "total": total, "totalPages": total_pages}))
