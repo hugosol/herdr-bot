@@ -50,6 +50,58 @@ function chatSource(chat: typeof alpha) {
   return source!
 }
 
+it('pi-durable:abort_release keeps pending and failed operations on their run, then selects an adjacent tab after confirmed exit', async () => {
+  // S1/P16/P18/P20/P21/P50: a receipt cannot remove its selected sibling,
+  // and neither an in-flight abort nor an unconfirmed release says success.
+  let finishAbort!: (response: Response) => void
+  let finishRelease!: (response: Response) => void
+  const abort = new Promise<Response>(resolve => { finishAbort = resolve })
+  const release = new Promise<Response>(resolve => { finishRelease = resolve })
+  const calls: [string, string][] = []
+  let releases = 0
+  const user = openApp((url, init) => {
+    if (!url.endsWith('/abort') && !url.endsWith('/release')) return
+    const { runId } = JSON.parse(String(init?.body))
+    calls.push([url, runId])
+    if (url.endsWith('/abort')) return abort
+    if (url.includes('/alpha/')) {
+      if (++releases === 1) return release
+      return Response.json({ chatId: 'alpha', runId: 'run-alpha', outcome: 'released' })
+    }
+    return Response.json({ chatId: 'beta', runId: 'run-beta', outcome: 'released' })
+  })
+  await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
+  const alphaTab = await launch(user, 'Alpha')
+  const betaTab = await launch(user, 'Beta')
+  const button = (name: string) => screen.getByRole('button', { name })
+  await user.click(alphaTab)
+  emitSnapshot(alpha, { working: true })
+  await user.click(button('中止'))
+  expect(alphaTab).toHaveTextContent('中止中')
+  expect(alphaTab).not.toHaveTextContent('已中止')
+  expect(screen.getByRole('textbox', { name: '消息' })).toBeDisabled()
+  await user.click(button('释放会话'))
+  await user.click(betaTab)
+  await act(() => finishRelease(Response.json({ code: 'durable-release-unconfirmed', message: '未确认 Alpha 进程树退出' }, { status: 502 })))
+  expect(betaTab).toHaveAttribute('aria-selected', 'true')
+  expect(betaTab).not.toHaveTextContent('失败')
+  await user.click(alphaTab)
+  expect(screen.getByText('未确认 Alpha 进程树退出')).toBeVisible()
+  await user.click(button('释放会话'))
+  expect(screen.queryByRole('tab', { name: 'Alpha' })).not.toBeInTheDocument()
+  expect(betaTab).toHaveAttribute('aria-selected', 'true')
+  await act(() => finishAbort(Response.json({ chatId: 'alpha', runId: 'run-alpha', outcome: 'aborted' })))
+  expect(betaTab).not.toHaveTextContent('已中止')
+  await user.click(button('释放会话'))
+  expect(screen.getByText('尚无打开的 pi-durable Chat。')).toBeVisible()
+  await user.click(button('查看历史'))
+  expect(screen.getByRole('tab', { name: 'chat' })).toHaveAttribute('aria-selected', 'true')
+  expect(calls).toEqual([
+    [base + '/alpha/abort', 'run-alpha'], [base + '/alpha/release', 'run-alpha'],
+    [base + '/alpha/release', 'run-alpha'], [base + '/beta/release', 'run-beta'],
+  ])
+})
+
 function emitSnapshot(chat: typeof alpha, update: object) {
   act(() => chatSource(chat).emit('snapshot', { ...chat, ...update }))
 }

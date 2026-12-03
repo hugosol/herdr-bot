@@ -33,6 +33,8 @@ const MESSAGE_WINDOW: usize = 100;
 const MAX_INPUT: usize = 64 * 1024;
 const DATABASE: &str = "conversation.sqlite";
 
+const ABORT_TIMEOUT: Duration = Duration::from_secs(3);
+
 type PendingInputs = Mutex<HashMap<u64, oneshot::Sender<Option<u64>>>>;
 
 pub(crate) struct Runtime {
@@ -189,8 +191,8 @@ impl Thinking {
 }
 
 #[derive(Clone, Copy, PartialEq, Serialize)]
-#[serde(rename_all = "lowercase")]
-enum Status { Starting, Ready, Failed }
+#[serde(rename_all = "kebab-case")]
+enum Status { Starting, Ready, Aborting, Releasing, Released, ReleaseUnconfirmed, Failed }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -222,6 +224,14 @@ struct View {
     input_completed: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     input_failure: Option<InputFailure>,
+    #[serde(skip)]
+    abort: Option<(u64, oneshot::Sender<bool>)>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    abort_completed: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    abort_failure: Option<OperationError>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    release_failure: Option<OperationError>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -282,12 +292,13 @@ struct InputFailure { request_id: String, code: InputFailureCode, message: &'sta
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
-enum InputFailureCode { InputUnanswered, AuthInvalid, AuthRefreshFailed, ModelFailed }
+enum InputFailureCode { InputUnanswered, InputAborted, AuthInvalid, AuthRefreshFailed, ModelFailed }
 
 impl InputFailureCode {
     fn message(&self) -> &'static str {
         match self {
             Self::InputUnanswered => "本次输入未得到回答。",
+            Self::InputAborted => "本次输入已因中止取消。",
             Self::AuthInvalid => "所选 provider 拒绝了 Pi 凭据。",
             Self::AuthRefreshFailed => "无法刷新所选 provider 的 Pi OAuth 凭据。",
             Self::ModelFailed => "所选模型未能完成本次请求。",
@@ -369,6 +380,7 @@ enum RuntimeEvent {
     InputRejected { command_id: u64 },
     InputCompleted { request_id: String },
     InputFailed { request_id: String, code: InputFailureCode },
+    AbortFinished { command_id: u64, aborted: bool },
     Error { code: FailureCode },
 }
 
@@ -391,6 +403,8 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/api/chats/pi-durable", post(launch))
         .route("/api/chats/pi-durable/{id}", get(read_chat))
         .route("/api/chats/pi-durable/{id}/input", post(submit_input))
+        .route("/api/chats/pi-durable/{id}/abort", post(abort_chat))
+        .route("/api/chats/pi-durable/{id}/release", post(release_chat))
         .route("/api/chats/pi-durable/{id}/events", get(events))
         .route("/api/chats/pi-durable/events", get(workspace_events))
 }
@@ -411,6 +425,7 @@ async fn launch(State(state): State<AppState>, Json(request): Json<LaunchRequest
         name: input.name.clone(), zone_id: input.zone_id.clone(), status: Status::Starting,
         pid: None, failure: None, messages: VecDeque::new(), tools: Vec::new(), streaming_text: String::new(),
         working: false, input_completed: None, input_failure: None,
+        abort: None, abort_completed: false, abort_failure: None, release_failure: None,
         source_task_id, launch_options, initial_input_failure: None,
     };
     let (status, mut observer) = watch::channel(initial);
@@ -488,8 +503,11 @@ struct Input {
 }
 
 #[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct InputCommand<'a> { command_id: u64, request_id: &'a str, text: &'a str }
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+enum Command<'a> {
+    Input { command_id: u64, request_id: &'a str, text: &'a str },
+    Abort { command_id: u64 },
+}
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -536,16 +554,30 @@ impl Chat {
         self.pending.lock().unwrap().insert(command_id, tx);
         let _pending = Pending { id: command_id, entries: &self.pending };
         let stdin = Arc::clone(&self.stdin);
-        let command = InputCommand { command_id, request_id, text };
+        let status = self.status.clone();
+        let command = Command::Input { command_id, request_id, text };
         let bytes = encode_command(&command).expect("serializable input command");
-        let write = tokio::task::spawn_blocking(move || write_pipe(&stdin, &bytes));
+        let write = tokio::task::spawn_blocking(move || -> io::Result<bool> {
+            let mut stdin = stdin.lock().unwrap();
+            // Admission and pipe ordering share the writer lock: an input
+            // can precede the abort command but cannot slip in behind it.
+            if status.borrow().status != Status::Ready { return Ok(false); }
+            stdin.as_mut().ok_or(io::ErrorKind::BrokenPipe)?.write_all(&bytes)?;
+            status.send_if_modified(|view| std::mem::take(&mut view.abort_completed));
+            Ok(true)
+        });
         let result = tokio::time::timeout(INPUT_TIMEOUT, async {
-            write.await.ok()?.ok()?;
-            rx.await.ok()
+            match write.await.ok()?.ok()? {
+                true => rx.await.ok().map(Ok),
+                false => Some(Err(())),
+            }
         }).await;
         match result {
-        Ok(Some(Some(submission_id))) => (StatusCode::ACCEPTED, InputResult::Admitted { submission_id }),
-        Ok(Some(None)) => (StatusCode::BAD_GATEWAY, InputResult::Failed {
+        Ok(Some(Ok(Some(submission_id)))) => (StatusCode::ACCEPTED, InputResult::Admitted { submission_id }),
+        Ok(Some(Err(()))) => (StatusCode::CONFLICT, InputResult::Failed {
+            code: "durable-run-not-ready", message: "该 Chat 运行实例不接受输入。",
+        }),
+        Ok(Some(Ok(None))) => (StatusCode::BAD_GATEWAY, InputResult::Failed {
             code: "durable-input-rejected", message: "原生对话拒绝提交输入。",
         }),
         _ => (StatusCode::BAD_GATEWAY, InputResult::Failed {
@@ -553,6 +585,122 @@ impl Chat {
         }),
         }
     }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RunRequest { run_id: String }
+
+#[derive(Clone, Copy, Serialize)]
+struct OperationError { code: &'static str, message: &'static str }
+
+impl OperationError {
+    fn response(self, status: StatusCode) -> Response { rejected(status, self.code, self.message) }
+}
+
+const ABORT_REJECTED: OperationError = OperationError {
+    code: "durable-abort-failed", message: "原生对话未能中止；仍可释放会话。",
+};
+const ABORT_UNCONFIRMED: OperationError = OperationError {
+    code: "durable-abort-unconfirmed", message: "尚未确认中止；仍可释放会话。",
+};
+
+const RELEASE_UNCONFIRMED: OperationError = OperationError {
+    code: "durable-release-unconfirmed", message: "未确认进程树退出；已保留此 Chat 的占用。",
+};
+
+fn run_receipt(chat: &Chat, outcome: &'static str) -> Response {
+    Json(serde_json::json!({"chatId": chat.id, "runId": chat.run_id, "outcome": outcome})).into_response()
+}
+
+async fn abort_chat(State(state): State<AppState>, ChatPath(id): ChatPath<String>, Json(run): Json<RunRequest>) -> Response {
+    let Some(chat) = state.pi_durable.get(&id) else { return not_found(); };
+    if run.run_id != chat.run_id {
+        return rejected(StatusCode::CONFLICT, "durable-run-mismatch", "该操作不属于此 Chat 的运行实例。");
+    }
+    let command_id = chat.next_command.fetch_add(1, Ordering::Relaxed);
+    let (sender, receiver) = oneshot::channel();
+    let mut sender = Some(sender);
+    if !chat.status.send_if_modified(|view| {
+        if view.status != Status::Ready { return false; }
+        view.status = Status::Aborting;
+        view.abort = Some((command_id, sender.take().unwrap()));
+        view.abort_completed = false;
+        view.abort_failure = None;
+        true
+    }) {
+        return rejected(StatusCode::CONFLICT, "durable-abort-unavailable", "该 Chat 运行实例当前不可中止。");
+    }
+    // Dispatch and track completion even when the HTTP client goes away.
+    let abort = tokio::spawn(async move {
+        let writer = Arc::clone(&chat.stdin);
+        let bytes = encode_command(&Command::Abort { command_id }).expect("serializable abort command");
+        let write = tokio::task::spawn_blocking(move || write_pipe(&writer, &bytes));
+        match tokio::time::timeout(ABORT_TIMEOUT, async {
+            write.await.ok()?.ok()?;
+            receiver.await.ok()
+        }).await {
+            Ok(Some(true)) => run_receipt(&chat, "aborted"),
+            Ok(Some(false)) => ABORT_REJECTED.response(StatusCode::BAD_GATEWAY),
+            _ => {
+                chat.status.send_if_modified(|view| {
+                    if !view.abort.as_ref().is_some_and(|(expected, _)| *expected == command_id) { return false; }
+                    // A late native reply may still complete this operation.
+                    view.abort_failure = Some(ABORT_UNCONFIRMED);
+                    true
+                });
+                ABORT_UNCONFIRMED.response(StatusCode::BAD_GATEWAY)
+            }
+        }
+    });
+    abort.await.unwrap_or_else(|_| ABORT_UNCONFIRMED.response(StatusCode::BAD_GATEWAY))
+}
+
+async fn release_chat(State(state): State<AppState>, ChatPath(id): ChatPath<String>, Json(run): Json<RunRequest>) -> Response {
+    let runtime = state.pi_durable;
+    let Some(chat) = runtime.get(&id) else { return not_found(); };
+    if run.run_id != chat.run_id {
+        return rejected(StatusCode::CONFLICT, "durable-run-mismatch", "该操作不属于此 Chat 的运行实例。");
+    }
+    // Kernel termination must not wait on the native command loop or on an
+    // HTTP caller remaining connected. Keep the map entry while it owns the Job.
+    tokio::task::spawn_blocking(move || {
+        let mut process = chat.process.lock().unwrap();
+        if !chat.status.send_if_modified(|view| {
+            if !matches!(view.status, Status::Ready | Status::Aborting | Status::Failed | Status::ReleaseUnconfirmed) { return false; }
+            view.status = Status::Releasing;
+            view.release_failure = None;
+            view.abort.take();
+            true
+        }) {
+            return rejected(StatusCode::CONFLICT, "durable-release-unavailable", "该 Chat 运行实例当前不可释放。");
+        }
+        if let Some(child) = process.as_ref()
+            && let Err(error) = child.release(EXIT_TIMEOUT)
+        {
+            eprintln!("[herdr-bot] 无法确认 pi-durable 进程树退出（Chat {}）：{error}", chat.id);
+            chat.status.send_modify(|view| {
+                view.status = Status::ReleaseUnconfirmed;
+                view.release_failure = Some(RELEASE_UNCONFIRMED);
+                view.working = false;
+                view.streaming_text.clear();
+            });
+            return RELEASE_UNCONFIRMED.response(StatusCode::BAD_GATEWAY);
+        }
+        process.take();
+        chat.stdin.lock().unwrap().take();
+        chat.pending.lock().unwrap().clear();
+        let mut chats = runtime.chats.lock().unwrap();
+        // Publish while holding the registry lock so subsequent recovery
+        // cannot claim the Chat before the old run has its terminal state.
+        chat.status.send_modify(|view| {
+            view.status = Status::Released;
+            view.working = false;
+            view.streaming_text.clear();
+        });
+        chats.remove(&id);
+        run_receipt(&chat, "released")
+    }).await.unwrap_or_else(|_| RELEASE_UNCONFIRMED.response(StatusCode::BAD_GATEWAY))
 }
 
 fn not_found() -> Response {
@@ -648,7 +796,23 @@ impl Chat {
                 Ok(())
             }
             RuntimeEvent::Error { code } => Err(code.failure()),
-            event if self.status.borrow().status == Status::Ready => {
+            RuntimeEvent::AbortFinished { command_id, aborted } => {
+                self.status.send_if_modified(|view| {
+                    if !view.abort.as_ref().is_some_and(|(expected, _)| *expected == command_id) { return false; }
+                    let (_, sender) = view.abort.take().unwrap();
+                    view.status = Status::Ready;
+                    view.abort_completed = aborted;
+                    view.abort_failure = (!aborted).then_some(ABORT_REJECTED);
+                    if aborted {
+                        view.working = false;
+                        view.streaming_text.clear();
+                    }
+                    let _ = sender.send(aborted);
+                    true
+                });
+                Ok(())
+            }
+            event if matches!(self.status.borrow().status, Status::Ready | Status::Aborting) => {
                 match event {
                     RuntimeEvent::Conversation { messages, tools, streaming_text, working } => self.status.send_modify(|view| {
                         for message in messages {
@@ -708,7 +872,7 @@ impl Chat {
     }
 
     fn fail_owned(&self, process: &mut Option<WindowsOwnedRuntime>, mut failure: Failure) {
-        if self.status.borrow().status == Status::Failed { return; }
+        if matches!(self.status.borrow().status, Status::Failed | Status::Releasing | Status::Released | Status::ReleaseUnconfirmed) { return; }
         if let Some(child) = process.as_ref() {
             if matches!(failure.code, FailureCode::ProcessExited) {
                 // Preserve the real exit code before cleanup could terminate the Job.
@@ -728,6 +892,7 @@ impl Chat {
         }
         self.status.send_modify(|view| {
             view.status = Status::Failed;
+            view.abort.take();
             view.failure = Some(failure);
             view.working = false;
             view.streaming_text.clear();

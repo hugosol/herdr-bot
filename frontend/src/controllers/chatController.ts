@@ -234,6 +234,8 @@ export async function launchDurableChat(input: {
 
 type DurableMessage = { entryId: number; role: 'user' | 'assistant'; text: string }
 
+const DURABLE_STATUSES = ['ready', 'aborting', 'releasing', 'released', 'release-unconfirmed', 'failed'] as const
+
 type DurableTool = {
   conversationId: number
   entryId: number
@@ -247,12 +249,15 @@ type DurableTool = {
 )
 
 export type DurableSnapshot = {
-  status: 'ready' | 'failed'
+  status: typeof DURABLE_STATUSES[number]
   messages: DurableMessage[]
   tools?: DurableTool[]
   streamingText?: string
   working: boolean
   inputCompleted?: string
+  abortCompleted?: boolean
+  abortFailure?: { code: string; message: string }
+  releaseFailure?: { code: string; message: string }
   inputFailure?: { requestId: string; code: string; message: string }
   failure?: { code: string; message: string }
 }
@@ -278,13 +283,16 @@ function isDurableTool(value: unknown): value is DurableTool {
 function isDurableSnapshot(value: unknown): value is DurableSnapshot & Pick<DurableChat, 'chatId' | 'runId'> {
   if (typeof value !== 'object' || value === null) return false
   const view = value as Record<string, unknown>
-  return isString(view.chatId) && isString(view.runId) && (view.status === 'ready' || view.status === 'failed') &&
+  return isString(view.chatId) && isString(view.runId) && DURABLE_STATUSES.some(status => view.status === status) &&
     Array.isArray(view.messages) && view.messages.every(message => message && Number.isSafeInteger(message.entryId) &&
       (message.role === 'user' || message.role === 'assistant') && isString(message.text)) &&
     (view.tools === undefined || (Array.isArray(view.tools) && view.tools.every(isDurableTool))) &&
     typeof view.working === 'boolean' && isNullableString(view.streamingText) && isNullableString(view.inputCompleted) &&
     (view.inputFailure === undefined || (isErrorBody(view.inputFailure) &&
       'requestId' in view.inputFailure && isString(view.inputFailure.requestId))) &&
+    (view.abortCompleted === undefined || typeof view.abortCompleted === 'boolean') &&
+    (view.abortFailure === undefined || isErrorBody(view.abortFailure)) &&
+    (view.releaseFailure === undefined || isErrorBody(view.releaseFailure)) &&
     (view.failure === undefined || isErrorBody(view.failure))
 }
 
@@ -297,6 +305,16 @@ export function sendDurableInput(chat: Pick<DurableChat, 'chatId' | 'runId'>, re
       const receipt = value as Record<string, unknown>
       return receipt.chatId === chat.chatId && receipt.runId === chat.runId && receipt.requestId === requestId &&
         typeof receipt.submissionId === 'number' && Number.isSafeInteger(receipt.submissionId) && receipt.submissionId > 0
+    })
+}
+
+export function operateDurableChat(chat: Pick<DurableChat, 'chatId' | 'runId'>, operation: 'abort' | 'release') {
+  const outcome = operation === 'abort' ? 'aborted' : 'released'
+  return request(durableChatUrl(chat.chatId) + '/' + operation, jsonInit('POST', { runId: chat.runId }),
+    (value): value is { outcome: typeof outcome } => {
+      if (typeof value !== 'object' || value === null) return false
+      const receipt = value as Record<string, unknown>
+      return receipt.chatId === chat.chatId && receipt.runId === chat.runId && receipt.outcome === outcome
     })
 }
 
