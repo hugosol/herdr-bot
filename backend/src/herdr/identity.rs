@@ -48,10 +48,6 @@ pub(super) async fn native_from_agent(agent: &Value, kind: &str, deadline: tokio
         }
 }
 
-pub(crate) async fn read_native_id(path: &str, kind: &str) -> Result<String, HerdrError> {
-    Ok(read_native_file(path, kind).await?.require(None)?.session_id)
-}
-
 pub(crate) async fn read_existing_native_id(path: &str, kind: &str) -> Result<Option<String>, HerdrError> {
     Ok(match read_native_file(path, kind).await? {
         NativeHeader::Present(native) => Some(native.session_id),
@@ -68,16 +64,8 @@ async fn read_native_file(path: &str, kind: &str) -> Result<NativeHeader, HerdrE
         .map_err(|error| native_error(&format!("native identity reader failed: {error}")))?
 }
 
-pub(super) fn saved_pending_native_session(selected: &crate::chats::history::HistorySelection) -> Option<NativeSession> {
-    if !matches!(selected.agent_type.as_deref(), Some("omp" | "pi")) { return None; }
-    let path = Path::new(selected.startup_identity_path.as_deref()?);
-    pending_native_session(path, selected.cwd.as_deref())
-        .filter(|identity| identity.session_id == selected.session_id)
-}
-
 /// OMP and Pi default native filenames embed the already-minted session ID. This
-/// is only evidence for a new launch or an exact persisted startup mapping;
-/// it must never turn an arbitrary missing history file into a live identity.
+/// is evidence for a new live session, not for restoring a history file.
 fn pending_native_session(path: &Path, cwd: Option<&str>) -> Option<NativeSession> {
     if !path.is_absolute() { return None; }
     let cwd = cwd.filter(|cwd| Path::new(cwd).is_absolute())?;

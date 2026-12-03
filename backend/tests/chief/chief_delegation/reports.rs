@@ -172,8 +172,8 @@ async fn p21_report_is_public_before_notification_and_failure_survives_restart_w
     assert_eq!(result["notification"]["status"], "failed");
     assert_eq!(report["body"], expected);
     let call = f.herdr.calls().into_iter().filter(|call| call["kind"] == "agent_prompt").last().unwrap();
-    let chief_pane = f.herdr.tabs()[0]["pane_id"].clone();
-    assert_eq!(call["target"], chief_pane, "route by current chief native identity, never sender or display name");
+    let started = common::read_json_lines(&f.herdr.path().join("started.jsonl"));
+    assert_eq!(call["target"], started[0]["name"], "route by the exact observed chief target, never sender or display name");
     assert!(call["text"].as_str().unwrap().contains(report["id"].as_str().unwrap()));
     assert_eq!(common::read_json_lines(&journal), [report.clone()]);
     let chief = f.chat("chief-a");
@@ -332,7 +332,8 @@ async fn report_targets_current_chief_and_preserves_saved_fact_when_acknowledgem
         assert_eq!(result["saved"], true);
         assert_eq!(result["notification"]["status"], "uncertain");
         let accepted = common::read_json_lines(&f.herdr.path().join("submitted.jsonl"));
-        assert_eq!(accepted.last().unwrap()["target"], target);
+        let selected = starts.iter().find(|start| start["pane_id"] == target).unwrap();
+        assert_eq!(accepted.last().unwrap()["target"], selected["name"]);
         assert_eq!(prompts(&f), before + 1);
         assert_eq!(body(get_over_tcp(f.server.addr(), &format!("/api/chief/reports/{}", result["report"]["id"].as_str().unwrap())).await, 200), result["report"]);
         println!("current-chief TUI/{agent} uncertain input outcome={result}");
@@ -435,6 +436,47 @@ async fn app_failed_notification_keeps_one_report_without_redispatch_or_replay()
         println!("P40/P52 App/{agent} report={report_id} attempts=1 observationMs={} samples={samples}", started.elapsed().as_millis());
     }
     tokio::join!(observe("omp"), observe("pi"));
+}
+
+// Public report submission exercises the real target resolver and send adapter.
+// The host switch invalidates the still-registered A. After B admits, an
+// ambiguous host reply must not confirm B's receipt or replay the submission.
+#[tokio::test]
+async fn session_identity_fork_groups_report_refuses_stale_session_and_verifies_the_current_receipt() {
+    let f = Fixture::with_host(false, "omp").await;
+    delegated(&f).await;
+    let old = f.chat("chief-a");
+    let pane = &common::read_json_lines(&f.herdr.path().join("started.jsonl"))[0];
+    let alias = pane["name"].as_str().unwrap();
+    let cwd = pane["actual_cwd"].as_str().unwrap();
+    let branch = f.root.path().join("chief-fork.jsonl");
+    fs::write(&branch, format!("{}\n", json!({"type":"session","id":"chief-fork","cwd":cwd}))).unwrap();
+    f.herdr.set_behavior(json!({"prompt_fault":"ambiguous-ack","native_targets":{(alias):{
+        "native_session":{"source":"herdr:omp","agent":"omp","kind":"path","value":branch}
+    }}}));
+    let before = prompts(&f);
+    let submit = || f.agent("worker-a", "/api/chief/reports", json!({"body":content("success")}));
+    let stale = body(submit().await, 200);
+    assert_eq!(stale["saved"], true);
+    assert_eq!(stale["notification"]["status"], "not-attempted");
+    assert_eq!(prompts(&f), before);
+
+    let addr = f.server.addr();
+    assert_eq!(old.event(addr, "unregister", None).await.status, 200);
+    let current = common::ChatCredentials::register(addr, "chief-fork", json!({"agentType":"omp","cwd":cwd,"sessionFile":branch,"pid":43127,
+        "forkSources":[{"kind":"fork","sessionId":"chief-fork","parentSessionId":"chief-a"}]})).await;
+    assert_eq!(current.chat_id, old.chat_id);
+    assert_eq!(current.event(addr, "heartbeat", None).await.status, 200);
+    let submitted = body(submit().await, 200);
+    assert_eq!(submitted["saved"], true);
+    assert_eq!(submitted["notification"]["status"], "uncertain");
+    let calls = f.herdr.calls();
+    let call = calls.iter().filter(|call| call["kind"] == "agent_prompt").last().unwrap();
+    assert_eq!(call["target"], alias);
+    let text = call["text"].as_str().unwrap();
+    assert!(text.contains(submitted["report"]["id"].as_str().unwrap()));
+    assert!(!text.contains(stale["report"]["id"].as_str().unwrap()));
+    assert_eq!(prompts(&f), before + 1);
 }
 
 async fn replace_chief(f: &Fixture) -> Value {

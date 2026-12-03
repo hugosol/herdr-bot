@@ -219,3 +219,70 @@ async fn lan_source_manages_tasks_and_creates_chats_but_cannot_write_session_eve
     );
     assert_eq!(body_of(status, &body)["code"], "forbidden");
 }
+
+// Public browser creation + controlled CLI input. The selected startup file
+// has since materialized; a later, identically named record shares its cwd.
+// Sending a directory search instead of the selected verified file is wrong.
+#[tokio::test]
+async fn session_identity_fork_groups_retro_submits_only_the_selected_verified_file() {
+    let root = common::TempDir::new("retro selected record");
+    let herdr = common::HerdrFixture::new("retro selected record");
+    let mut config = common::config(root.path().join("unused.bat").as_path(), root.path());
+    config.zones.registry_file = root.path().join("zones.json");
+    config.tasks.storage_file = root.path().join("tasks.json");
+    config.sessions.history_file = root.path().join("history.json");
+    config.herdr.executable = herdr.executable().to_owned();
+    let selected_id = "01a18564-c4a1-700b-81b2-4ffb35f043ed";
+    let selected = root.path().join(format!("2026-10-29T02-02-16-097Z_{selected_id}.jsonl"));
+    let decoy = root.path().join("later-same-name.jsonl");
+    let header = |id: &str| format!("{}\n", json!({"type":"session","id":id,"cwd":root.path()}));
+    fs::write(&selected, header(selected_id)).unwrap();
+    fs::write(&decoy, header("later-decoy")).unwrap();
+    fs::write(&config.sessions.history_file, json!({"version":1,
+        "chats":[{"chatId":"retro-group","firstRecordedAt":1},{"chatId":"foreign-group","firstRecordedAt":3}],
+        "sessions":[
+            {"chatId":"retro-group","sessionId":selected_id,"agentType":"omp","sessionName":"same name","cwd":root.path(),"startupIdentityPath":selected,"firstRecordedAt":1},
+            {"chatId":"retro-group","sessionId":"later-decoy","agentType":"omp","sessionName":"same name","cwd":root.path(),"sessionFile":decoy,"firstRecordedAt":2}
+        ]
+    }).to_string()).unwrap();
+    let app = herdr_bot::app_with_power_off(&config, Arc::new(NeverPowerOff));
+    let local = common::TestServer::start_app(app.clone()).await;
+    fs::write(herdr.path().join("launch_endpoint.txt"), local.addr().to_string()).unwrap();
+    let lan = from_source(&app, LAN_SOURCE);
+    let post = |uri: &'static str, value: Value| {
+        let lan = lan.clone();
+        async move { send(lan, "POST", uri, Some(&value.to_string())).await }
+    };
+    let (status, response) = post("/api/zones", json!({"id":root.path(),"path":root.path()})).await;
+    assert_eq!(status, StatusCode::OK, "{response}");
+    let zone = body_of(status, &response)["zones"][0]["id"].clone();
+    let (status, response) = post("/api/tasks", json!({"name":"Retro ticket fixture","chatName":"Retro on demand","agent":"omp","model":"default","thinking":"default","prompt":""})).await;
+    assert_eq!(status, StatusCode::OK, "{response}");
+    let task = body_of(status, &response)["tasks"][0]["id"].clone();
+    let (status, response) = post("/api/chats/preview", json!({"zone":zone,"taskId":task})).await;
+    assert_eq!(status, StatusCode::OK, "{response}");
+    let chat_no = body_of(status, &response)["chatNo"].clone();
+    let request = |chat, agent| json!({"zone":zone,"taskId":task,"chatNo":chat_no,"input":"Review the exact selected session",
+        "retro":common::chat_selection(chat, selected_id, agent)});
+    for (chat, kind) in [("foreign-group", "omp"), ("retro-group", "pi")] {
+        let (status, response) = post("/api/chats", request(chat, kind)).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{response}");
+    }
+    fs::write(&selected, header("later-decoy")).unwrap();
+    let (status, response) = post("/api/chats", request("retro-group", "omp")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{response}");
+    assert_eq!(body_of(status, &response)["code"], "native-session-mismatch");
+    assert!(herdr.calls().is_empty());
+
+    fs::write(&selected, header(selected_id)).unwrap();
+    let (status, response) = post("/api/chats", request("retro-group", "omp")).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{response}");
+    let submitted = herdr.path().join("submitted.jsonl");
+    assert!(common::wait_until(std::time::Duration::from_secs(4), || !common::read_json_lines(&submitted).is_empty()).await);
+    let messages = common::read_json_lines(&submitted);
+    let text = messages[0]["text"].as_str().unwrap();
+    assert!(text.contains(&json!(selected).to_string()), "Retro omitted the verified file: {text}");
+    assert!(text.contains(selected_id));
+    assert!(!text.contains("later-same-name.jsonl"));
+    assert!(!text.contains("查找"), "Retro must not defer selection to a directory search");
+}

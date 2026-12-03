@@ -423,7 +423,6 @@ export type NativeSessionRecord = {
   launchTitle?: string
   firstRecordedAt: number
   sessionFile?: string
-  sessionDirectory?: string
   sourceTaskId?: string
   launchOptions?: HistoryLaunchOptions
   originalWorkspaceId?: string

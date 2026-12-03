@@ -69,7 +69,9 @@ pub mod zones;
 
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
+#[cfg(test)]
+use std::path::Path;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use axum::Router;
@@ -112,7 +114,6 @@ pub struct AppState {
     /// 持久历史目录，与当前会话登记和临时关机意图独立。
     pub history: Arc<history::History>,
     /// Default native history roots for Retro reference text (Pi, OMP).
-    pub(crate) native_session_directories: [Option<PathBuf>; 2],
     pub(crate) chief: Arc<chief::Authority>,
     pub(crate) delegations: Arc<chief_delegation::Delegations>,
     pub(crate) chief_reports: Arc<chief_reports::Reports>,
@@ -304,8 +305,6 @@ pub fn app_with_state(
         stop_operation: ScriptOperation::new(stop.script.clone(), stop.working_directory.clone()),
         execution: Arc::new(Mutex::new(())),
         history: Arc::new(history::History::new(config.sessions.history_file.clone(), sessions.clock())),
-        native_session_directories: ["${core.chat.agents.pi}/sessions", "${core.chat.agents.omp}/sessions"]
-            .map(|path| config.roots.resolve(Path::new(path), Path::new(".")).ok()),
         chief,
         delegations: Arc::new(chief_delegation::Delegations::new(config.sessions.history_file.with_extension("delegations.json"))),
         chief_reports: Arc::new(chief_reports::Reports::new(config.sessions.history_file.with_extension("chief-reports.jsonl"))),

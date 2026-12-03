@@ -146,6 +146,15 @@ pub(crate) struct ManagedRegistration {
 impl ManagedRegistration {
     pub(crate) fn target(&self) -> Option<&Arc<LaunchTarget>> { self.acknowledged.then_some(&self.target) }
 
+    pub(crate) fn rebound(target: Arc<LaunchTarget>) -> Self {
+        Self { target, startup: Weak::new(), acknowledged: false }
+    }
+
+    pub(crate) fn release_target(self) -> Option<Arc<LaunchTarget>> {
+        self.revoke();
+        self.acknowledged.then_some(self.target)
+    }
+
     pub(crate) fn acknowledge(&mut self) {
         if self.acknowledged { return; }
         self.acknowledged = true;
