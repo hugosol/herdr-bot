@@ -2676,6 +2676,19 @@ async fn an_empty_trigger_starts_a_ready_chat_without_submitting_a_prompt() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn session_identity_fork_groups_waits_for_the_started_tui_agent_kind() {
+    let inputs = input_fixture("late TUI agent kind").await;
+    inputs.herdr.set_behavior(json!({"agent_kind_pending_reads": 2}));
+    let mut task = input_task(None, "");
+    task["agent"] = json!("pi");
+    let finished = create_with(&inputs, task, "Only submit once", "succeeded").await;
+    assert_eq!(finished["inputSubmitted"], true, "{finished}");
+    let prompts = calls_of_kind(&inputs.herdr, "agent_prompt");
+    assert_eq!(prompts.len(), 1);
+    assert_eq!(common::prompt_body(&prompts[0]), "Only submit once");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn creation_prompt_override_is_used_and_recorded_without_changing_task() {
     let inputs = input_fixture("one-time prompt override").await;
     let task = save_task(&inputs.server, input_task(None, "保存的固定指示")).await;

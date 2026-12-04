@@ -360,7 +360,7 @@ fn agent_start(args: &[String]) {
     let mut observation = serde_json::Map::new();
     for key in ["native_session", "native_cwd", "foreground_cwd", "launch_pid", "fork_sources", "session_name",
         "native_session_pending_reads", "native_session_delay_ms", "native_session_gate", "fail_agent_get",
-        "fail_agent_get_on_read"] {
+        "fail_agent_get_on_read", "agent_kind_pending_reads"] {
         if let Some(value) = behavior.get(key) {
             observation.insert(key.into(), value.clone());
         }
@@ -477,6 +477,9 @@ fn agent_get(args: &[String]) {
     let pending = setting("native_session_pending_reads").and_then(Value::as_u64)
         .is_some_and(|limit| read_number() <= limit);
     agent["agent_session"] = if pending { Value::Null } else { setting("native_session").cloned().unwrap_or(Value::Null) };
+    if setting("agent_kind_pending_reads").and_then(Value::as_u64).is_some_and(|limit| read_number() <= limit) {
+        agent["agent"] = Value::Null;
+    }
     if let Some(cwd) = setting("native_cwd") { agent["cwd"] = cwd.clone(); }
     agent["foreground_cwd"] = setting("foreground_cwd").cloned().unwrap_or_else(|| agent["cwd"].clone());
     output(json!({"result":{"agent":agent}}));
