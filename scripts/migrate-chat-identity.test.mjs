@@ -111,7 +111,8 @@ test('P49: chooses the later whole record or the first whole record on ties, per
 // its business references and distinct memo cannot be moved to the winner.
 test('P50: preserves all Chat IDs and memos, unique native records and business-file bytes', t => {
   const f = fixture(t, [
-    { chatId: 'manager-chat', firstRecordedAt: 10, memo: 'manager note', records: [
+    { chatId: 'manager-chat', firstRecordedAt: 10, memo: 'manager note', sessionName: 'manager title',
+      originalWorkspaceId: 'manager-space', records: [
       { sessionId: 'duplicate', agentType: 'omp', firstRecordedAt: 10 },
     ] },
     { chatId: 'chief-chat', firstRecordedAt: 30, memo: 'chief note', records: [
@@ -133,8 +134,8 @@ test('P50: preserves all Chat IDs and memos, unique native records and business-
   for (const [name, bytes] of Object.entries(business)) assert.deepEqual(readFileSync(join(f.root, name)), Buffer.from(bytes))
   const { chats, sessions } = JSON.parse(readFileSync(f.history, 'utf8'))
   assert.deepEqual(chats, [
-    { chatId: 'manager-chat', firstRecordedAt: 10, memo: 'manager note' },
-    { chatId: 'chief-chat', firstRecordedAt: 30, memo: 'chief note' },
+    { chatId: 'manager-chat', firstRecordedAt: 10, memo: 'manager note', title: 'manager title', originalWorkspaceId: 'manager-space' },
+    { chatId: 'chief-chat', firstRecordedAt: 30, memo: 'chief note', agentType: 'omp' },
   ])
   assert.deepEqual(sessions.find(row => row.sessionId === 'unique'), {
     sessionId: 'unique', agentType: 'omp', chatId: 'chief-chat', firstRecordedAt: 31, cwd: 'C:/unique', sessionName: 'native title',
@@ -142,26 +143,136 @@ test('P50: preserves all Chat IDs and memos, unique native records and business-
   })
 })
 
+const oldMetadata = {
+  sourceTaskId: 'group-task', originalWorkspaceId: 'old-workspace',
+  sessionName: 'group title', nameFromZone: false, cwd: 'C:/group', agentType: 'omp',
+  launchOptions: { agent: 'omp', taskType: 'normal', role: 'standalone', workspaceName: 'old-space',
+    trigger: { model: 'old-model', thinking: 'off', prompt: 'old prompt' }, input: null },
+}
+
 // S5: the old group has launch metadata but no evidence binding it to either
 // branch. Copying it, even to just the first branch, would fabricate facts.
-test('P51: old group configuration stays in the original backup, not on migrated branches', t => {
+test('P51: preserves old configuration on the Chat without inventing a root', t => {
   const f = fixture(t, [{
-    chatId: 'group', firstRecordedAt: 10, sourceTaskId: 'group-task', originalWorkspaceId: 'old-workspace',
-    sessionName: 'group title', nameFromZone: true, cwd: 'C:/group', agentType: 'omp',
-    launchOptions: { agent: 'omp', taskType: 'normal', role: 'standalone', workspaceName: 'old-space',
-      trigger: { model: 'old-model', thinking: 'off', prompt: 'old prompt' }, input: 'old input' },
+    chatId: 'group', firstRecordedAt: 10, ...oldMetadata,
     records: [
       { sessionId: 'branch-a', agentType: 'omp', firstRecordedAt: 10 },
       { sessionId: 'branch-b', agentType: null, firstRecordedAt: 20, cwd: 'C:/own' },
     ],
   }])
   success(apply(f))
-  const { sessions } = JSON.parse(readFileSync(f.history, 'utf8'))
+  const { chats, sessions } = JSON.parse(readFileSync(f.history, 'utf8'))
+  const { sessionName, ...snapshot } = oldMetadata
+  assert.deepEqual(chats, [{ chatId: 'group', firstRecordedAt: 10, title: sessionName, ...snapshot }])
   assert.deepEqual(sessions, [
     { sessionId: 'branch-a', chatId: 'group', agentType: 'omp', firstRecordedAt: 10 },
     { sessionId: 'branch-b', chatId: 'group', agentType: 'unknown', firstRecordedAt: 20, cwd: 'C:/own' },
   ])
   assert.deepEqual(readFileSync(join(f.backup, 'history.json')), f.original)
+})
+
+test('version 1 upgrade flattens snapshots in place by Chat ID and leaves sessions whole', t => {
+  const root = { agentType: 'pi', sessionId: 'root' }
+  const sessions = [
+    { chatId: 'group', sessionId: 'root', agentType: 'omp', firstRecordedAt: 102,
+      cwd: 'C:/branch', originalWorkspaceId: 'branch-workspace' },
+    { chatId: 'group', ...root, firstRecordedAt: 250, cwd: 'C:/root', originalWorkspaceId: 'root-workspace',
+      sourceTaskId: 'native-task', sessionName: 'native title', launchTitle: 'native launch title',
+      launchOptions: { ...oldMetadata.launchOptions, agent: 'pi', workspaceName: 'native-workspace' } },
+    { sessionId: 'unresolved', agentType: 'pi', firstRecordedAt: 251, chatId: null, cwd: null },
+  ]
+  const f = fixture(t, { version: 1, sessions, chats: [
+    { chatId: 'group', firstRecordedAt: 100, memo: '现有备忘', root, title: 'group title',
+      cwd: null, originalWorkspaceId: 'normal-workspace', nameFromZone: false, legacyMetadata: {
+        sessionName: 'group title', agentType: 'omp', cwd: null, sourceTaskId: 'group-task', launchOptions: oldMetadata.launchOptions,
+      } },
+    { chatId: 'empty', firstRecordedAt: 110, memo: 'empty memo', legacyMetadata: oldMetadata },
+    { chatId: 'nulls', firstRecordedAt: 120, legacyMetadata: {
+      agentType: null, sessionName: null, cwd: null, originalWorkspaceId: null, sourceTaskId: null, launchOptions: null,
+    } },
+  ] })
+  assert.deepEqual(success(run(f, [])), { outcome: 'plan', chats: 3, sessions: 3, willMigrate: true })
+  assertUnchanged(f)
+  assert.equal(success(apply(f)).outcome, 'migrated')
+  const upgraded = readFileSync(f.history)
+  const { sessionName, ...snapshot } = oldMetadata
+  assert.deepEqual(JSON.parse(upgraded), { version: 1, sessions, chats: [
+    { chatId: 'group', firstRecordedAt: 100, memo: '现有备忘', root, title: 'group title', cwd: 'C:/root', agentType: 'omp',
+      originalWorkspaceId: 'normal-workspace', nameFromZone: false, sourceTaskId: 'group-task', launchOptions: oldMetadata.launchOptions },
+    { chatId: 'empty', firstRecordedAt: 110, memo: 'empty memo', title: sessionName, ...snapshot },
+    { chatId: 'nulls', firstRecordedAt: 120 },
+  ] })
+  assert.deepEqual(success(run(f, [])), { outcome: 'plan', chats: 3, sessions: 3, willMigrate: false })
+  assert.equal(success(run(f, ['--apply', '--confirm-stopped'])).outcome, 'unchanged')
+  assert.deepEqual(readFileSync(f.history), upgraded)
+  assert.deepEqual(readFileSync(join(f.backup, 'history.json')), f.original)
+})
+
+test('unmarked version 1 fills display fields from one earliest member, not a mix of branches', t => {
+  const detachedRoot = { agentType: 'omp', sessionId: 'missing-root' }
+  const sessions = [
+    { chatId: 'group', sessionId: 'later', agentType: 'omp', firstRecordedAt: 40,
+      sessionName: 'later native title', cwd: 'C:/later', originalWorkspaceId: 'later-workspace' },
+    { chatId: 'group', sessionId: 'z-first-tie', agentType: 'pi', firstRecordedAt: 30,
+      sessionName: null, launchTitle: 'earliest launch title', cwd: null, originalWorkspaceId: 'first-workspace',
+      sourceTaskId: 'native-task', launchOptions: oldMetadata.launchOptions },
+    { chatId: 'group', sessionId: 'a-second-tie', agentType: 'omp', firstRecordedAt: 30,
+      sessionName: 'second native title', cwd: 'C:/second-tie', originalWorkspaceId: 'second-workspace' },
+    { ...detachedRoot, firstRecordedAt: 1, cwd: 'C:/detached' },
+  ]
+  const f = fixture(t, { version: 1, sessions, chats: [
+    { chatId: 'group', firstRecordedAt: 100, root: detachedRoot, title: null },
+  ] })
+  assert.deepEqual(success(run(f, [])), { outcome: 'plan', chats: 1, sessions: 4, willMigrate: true })
+  assertUnchanged(f)
+  assert.equal(success(apply(f)).outcome, 'migrated')
+  assert.deepEqual(JSON.parse(readFileSync(f.history, 'utf8')), { version: 1, sessions, chats: [
+    { chatId: 'group', firstRecordedAt: 100, root: detachedRoot, title: 'earliest launch title', agentType: 'pi',
+      originalWorkspaceId: 'first-workspace' },
+  ] })
+})
+
+test('version 1 upgrade saves exact current bytes before attempting replacement', t => {
+  const f = fixture(t, { version: 1, chats: [
+    { chatId: 'old-chat', firstRecordedAt: 100, memo: '更新后的备忘', legacyMetadata: { sessionName: 'legacy title' } },
+  ], sessions: [] })
+  const nodeArgs = preload((fs, { history, backupFile, original }) => {
+    const rename = fs.renameSync
+    fs.renameSync = (from, to) => {
+      if (to !== history) return rename(from, to)
+      if (fs.readFileSync(backupFile).toString('base64') !== original) throw new Error('wrong backup bytes')
+      throw new Error('injected replacement denial after checking exact current backup')
+    }
+  }, { history: f.history, backupFile: join(f.backup, 'history.json'), original: f.original.toString('base64') })
+  const rejected = apply(f, nodeArgs)
+  assert.equal(rejected.status, 1)
+  assert.match(rejected.stderr, /injected replacement denial after checking exact current backup/)
+  assert.deepEqual(readFileSync(f.history), f.original)
+  assert.deepEqual(readFileSync(join(f.backup, 'history.json')), f.original)
+})
+
+test('version 1 upgrade rejects malformed metadata and conflicting non-null values before backup', async t => {
+  for (const [name, fields, diagnostic] of [
+    ['null legacy block', { legacyMetadata: null }, /invalid.*legacyMetadata/i],
+    ['invalid legacy flag', { legacyMetadata: { nameFromZone: null } }, /invalid.*nameFromZone/i],
+    ['unknown legacy field', { legacyMetadata: { title: 'not an old field' } }, /invalid.*legacyMetadata\.title/i],
+    ['malformed legacy launch options', { legacyMetadata: { launchOptions: [] } }, /invalid.*launchOptions/i],
+    ['invalid normal title', { title: true, legacyMetadata: { sessionName: 'old title' } }, /invalid.*title/i],
+    ['different titles', { title: 'normal title', legacyMetadata: { sessionName: 'old title' } }, /conflicting.*old-chat.*title/i],
+    ['different booleans', { nameFromZone: false, legacyMetadata: { nameFromZone: true } }, /conflicting.*old-chat.*nameFromZone/i],
+    ['different launch snapshots', {
+      launchOptions: oldMetadata.launchOptions,
+      legacyMetadata: { launchOptions: { ...oldMetadata.launchOptions, workspaceName: 'other-space' } },
+    }, /conflicting.*old-chat.*launchOptions/i],
+  ]) {
+    await t.test(name, t => {
+      const f = fixture(t, { version: 1, sessions: [], chats: [{ chatId: 'old-chat', firstRecordedAt: 100, ...fields }] })
+      const result = apply(f)
+      assert.equal(result.status, 1)
+      assert.match(result.stderr, diagnostic)
+      assertUnchanged(f)
+    })
+  }
 })
 
 // S5: rerunning must not rewrite an already migrated file, even if the
@@ -174,10 +285,13 @@ test('P52: reruns preserve established memberships and subsequently recorded ses
   assert.deepEqual(readFileSync(f.history), completed)
   const later = Buffer.from(`{
     "version": 1,
-    "chats": [{"chatId":"old-chat","memo":"旧备忘","firstRecordedAt":100}],
+    "chats": [{"chatId":"old-chat","memo":"旧备忘","firstRecordedAt":100,
+      "title":"normal title","agentType":"omp","cwd":"C:/group","originalWorkspaceId":"group-space",
+      "root":{"agentType":"omp","sessionId":"new-native"}}],
     "sessions": [
       {"sessionId":"old-native","agentType":"omp","chatId":"old-chat","firstRecordedAt":101},
       {"sessionId":"new-native","agentType":"omp","chatId":"old-chat","firstRecordedAt":102,"cwd":"C:/new",
+       "sessionName":"new native title","originalWorkspaceId":"new-space",
        "launchOptions":{"agent":"omp","taskType":"normal","role":"standalone","workspaceName":"new",
          "trigger":{"model":"model","thinking":"off","skill":null,"prompt":"new prompt"},"providerModel":null}},
       {"sessionId":"unresolved","agentType":"pi","firstRecordedAt":103,"cwd":null,"sessionName":null}

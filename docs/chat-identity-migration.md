@@ -14,7 +14,7 @@
 2. **框架与原生适配。** pi-pidgin 统一每次进入 session 的只读初始化、退出清理、有限重试和总超时规则。同步迁移所有受影响扩展，不保留 connect-bot 专用的另一套初始化。Pi 当前未落盘会话补充可信内存身份取证，不改 `forkSource` 的三种结果语义。
 3. **接入与角色就绪。** connect-bot 保留业务写入职责，身份切换先释放再申请；herdr-bot 原子检查 session 与 Chat 独占资格。发起选项和预期角色先由可信启动关联保存，分组及资格确认后建立业务关联，不在只读初始化重试中重复登记。
 4. **输入与调用方。** 框架在 `input` 入口等待完整就绪；失败、超时和身份切换明确拒绝旧输入。同步 chief、manager、node、报告、发起与恢复消费者。重连和 fork 不重放初始任务或 Skill，管理命令不被就绪等待阻塞。
-5. **历史与页面。** 普通历史文件支持 session 独立记录和 Chat 分组，保留现有分组展示及逐条操作；未分组记录单独展示。来源 Task、发起选项、目录和标题归具体会话，不由最后接入者覆盖整组。
+5. **历史与页面。** 普通历史文件分别保存 Chat 自身的标题、agent、工作目录、Workspace 和发起配置，以及 session 各自的原生事实。分组列表直接读取 Chat 信息，不从根或其他成员临时拼接；逐条操作仍明确选择 session，不把组级配置当成每个分支的发起事实。未分组记录单独展示，新分支不覆盖已有分组信息。
 6. **迁移与发布。** 先备份普通历史，按新规则转换并验证重复执行、写入失败和引用保留，再安排匹配版本切换。正式数据操作与部署需要另行授权。
 
 主要涉及 herdr-bot 的 `backend/src/chats/`、`backend/src/sessions/`、发起关联、角色授权及 `frontend/src/chats/`、相关 controllers；pi-pidgin 的 framework 生命周期、OMP/Pi adapter、connect-bot、workflow-chat 及其他受初始化契约影响的扩展。路径和调用方以实施时的引用追踪为准。
@@ -66,9 +66,17 @@ node scripts/migrate-chat-identity.mjs --history 'C:/deployment/data/history.jso
 node scripts/migrate-chat-identity.mjs --history 'C:/deployment/data/history.json' --apply --confirm-stopped --backup-directory 'C:/backups/ordinary-history-v1'
 ```
 
-成功后输出 `migrated`。备份目录的 `history.json` 保留输入的原始字节；普通历史改为独立保存 session 和 Chat 分组的版本化目录。按 agent 类型和 session ID 去重，以首次收录时间较晚的整条记录和归属为准，同时间取文件中首条。Chat ID、备忘、非重复记录及现有业务引用保留；即使某个 Chat 的记录全部因去重落选，也保留该 Chat。旧组级发起配置可通过备份中的原 Chat ID 追溯，不赋予任何分支。Run、chief、委派、报告、裸连 Chat 数据及原生文件均不读取或改写。
+成功后输出 `migrated`。备份目录的 `history.json` 保留输入的原始字节；普通历史改为独立保存 session 和 Chat 分组的版本化目录。按 agent 类型和 session ID 去重，以首次收录时间较晚的整条记录和归属为准，同时间取文件中首条。Chat ID、备忘、非重复记录及现有业务引用保留；即使某个 Chat 的记录全部因去重落选，也保留该 Chat。旧组级标题及其他信息按原 Chat ID 一次性写入 Chat 的正式字段；不保留旧数据专用字段或运行时适配分支，也不改变 session 的原生事实和实际操作目标。Run、chief、委派、报告、裸连 Chat 数据及原生文件均不读取或改写。
 
 已完成的新格式再次执行为 `unchanged`，不会创建或覆盖备份；新增合法记录后也无需再迁移。混合格式、未知版本和损坏文件会明确拒绝，不尝试修复。写入或替换失败时，保持写入方停止，保留当前历史和已完成的备份，根据错误核对文件，不删除现有备份。若需回退版本，在确认没有后续写入并留存当前文件后，使用备份的 `history.json` 恢复普通历史；不恢复或重置业务账本。
+
+### 统一 Chat 信息
+
+同一迁移命令也整理已迁移的版本化历史，无需单独的元数据恢复命令。Chat 使用正式字段 `title`、`agentType`、`cwd`、`originalWorkspaceId`、`sourceTaskId`、`launchOptions` 和 `nameFromZone`。新建 Chat 直接保存这些字段，页面不区分新旧 Chat，也不显示旧记录标记。
+
+离线整理将先前保存的 `legacyMetadata` 展开到正式字段并删除该字段；旧 `sessionName` 转为 Chat 的 `title`。缺少的展示信息从同一条代表记录取得：优先选已有根对应的 session，否则选首次收录时间最早的成员，同时间按文件顺序选取。没有可信值就留空；不拼接不同分支，不补造根，不把 Chat 的名称、Workspace 或发起配置写入 session。
+
+先用上面的预览命令检查计划，再在停服维护窗口使用 `--apply --confirm-stopped` 和一个新的备份目录执行。当前历史的原始字节会先备份；整理完成后重新运行返回 `unchanged`，文件字节不变。旧元数据与已存在的正式字段冲突时拒绝迁移，不静默覆盖。运行中的后端只接受统一结构，不自动整理旧格式，因此必须在启动新版后端前完成离线迁移。
 
 仅在所有协议参与方有匹配版本时切换。以上命令和定向测试不授权实际迁移或部署。
 

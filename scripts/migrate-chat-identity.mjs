@@ -1,6 +1,7 @@
 import { closeSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 
 const VERSION = 1
 const MAINTENANCE = 'Ordinary history writers stopped as declared by operator; no process check was performed.'
@@ -104,12 +105,25 @@ function noMixedFormat() {
   throw new Error('Mixed history formats; migration will not guess at ownership')
 }
 
+const sharedGroupFields = {
+  agentType: id, cwd: text, originalWorkspaceId: text, sourceTaskId: text, launchOptions,
+  nameFromZone: value => typeof value === 'boolean',
+}
+const groupFields = { title: text, ...sharedGroupFields }
+const groupKeys = Object.keys(groupFields)
+const oldGroupFields = { sessionName: text, ...sharedGroupFields }
+
+function validateLegacyMetadata(value, location) {
+  validate(value, location, {}, oldGroupFields)
+  if (value.nameFromZone === null) invalidField(location, 'nameFromZone')
+  return true
+}
+
 function validateLegacy(chats) {
   const ids = new Set()
   const grouped = chats.some(row => object(row) && Array.isArray(row.records))
   const required = { ...chat, records: Array.isArray }
-  const options = { memo: text, sessionName: text, agentType: id, cwd: text, nameFromZone: value => typeof value === 'boolean',
-    sourceTaskId: text, launchOptions, originalWorkspaceId: text }
+  const options = { ...oldGroupFields, memo: text }
   const legacyNativeMetadata = { ...nativeMetadata, agentType: id }
   for (const [i, row] of chats.entries()) {
     const field = 'legacy Chat[' + i + ']'
@@ -129,18 +143,20 @@ function identityKey(agentType, sessionId) {
   return JSON.stringify([agentType, sessionId])
 }
 
-function validateCurrent(catalog) {
+function validateCatalog(catalog, allowOldMetadata = false) {
   if (object(catalog) && Object.hasOwn(catalog, 'version') && catalog.version !== VERSION) {
     throw new Error('Unsupported ordinary history version')
   }
   validate(catalog, 'catalog', { version: value => value === VERSION, chats: Array.isArray, sessions: Array.isArray })
   const chats = new Set()
   const roots = new Map()
-  const chatOptions = { memo: text, root: (root, location) => validate(root, location, identity) }
+  const chatOptions = { memo: text, root: (root, location) => validate(root, location, identity), ...groupFields }
+  if (allowOldMetadata) chatOptions.legacyMetadata = validateLegacyMetadata
   for (const [i, row] of catalog.chats.entries()) {
     const field = 'Chat[' + i + ']'
     if (object(row) && 'records' in row) noMixedFormat()
     validate(row, field, chat, chatOptions)
+    if (row.legacyMetadata === null) invalidField(field, 'legacyMetadata')
     if (chats.has(row.chatId)) invalidField(field, 'chatId')
     chats.add(row.chatId)
     if (row.root) {
@@ -166,18 +182,86 @@ function validateCurrent(catalog) {
 function convert(chats) {
   const groups = []
   const winners = new Map()
-  for (const { chatId, firstRecordedAt, memo, records } of chats) {
-    groups.push({ chatId, firstRecordedAt, memo })
+  for (const row of chats) {
+    const { chatId, firstRecordedAt, memo, records } = row
+    const group = { chatId, firstRecordedAt }
+    if (memo !== undefined) group.memo = memo
+    for (const key of groupKeys) {
+      const value = oldGroupValue(row, key)
+      if (value != null) group[key] = value
+    }
+    groups.push(group)
     for (const record of records) {
       const agentType = record.agentType ?? 'unknown'
       const key = identityKey(agentType, record.sessionId)
       const previous = winners.get(key)
       if (!previous || record.firstRecordedAt > previous.firstRecordedAt) {
+        // Keep surviving records in file order, including replacement winners.
+        winners.delete(key)
         winners.set(key, { ...record, agentType, chatId })
       }
     }
   }
   return { version: VERSION, chats: groups, sessions: Array.from(winners.values()) }
+}
+
+function oldGroupValue(row, key) {
+  return row?.[key === 'title' ? 'sessionName' : key]
+}
+
+function matchesRoot(record, root) {
+  return root != null && record.agentType === root.agentType && record.sessionId === root.sessionId
+}
+
+function representativeMembers(catalog) {
+  const roots = new Map()
+  for (const group of catalog.chats) if (group.root) roots.set(group.chatId, group.root)
+  const members = new Map()
+  for (const record of catalog.sessions) {
+    if (record.chatId == null) continue
+    const previous = members.get(record.chatId)
+    const root = roots.get(record.chatId)
+    if (!previous || matchesRoot(record, root) ||
+        (!matchesRoot(previous, root) && record.firstRecordedAt < previous.firstRecordedAt)) {
+      members.set(record.chatId, record)
+    }
+  }
+  return members
+}
+
+function memberDisplayValue(member, key) {
+  if (!member) return undefined
+  switch (key) {
+    case 'title': return member.sessionName ?? member.launchTitle
+    case 'agentType':
+    case 'cwd':
+    case 'originalWorkspaceId': return member[key]
+  }
+}
+
+function unifiedGroups(catalog) {
+  const members = representativeMembers(catalog)
+  return catalog.chats.map(({ legacyMetadata, ...group }) => {
+    const member = members.get(group.chatId)
+    for (const key of groupKeys) {
+      const previous = oldGroupValue(legacyMetadata, key)
+      if (group[key] != null) {
+        if (previous != null && !isDeepStrictEqual(group[key], previous)) {
+          throw new Error(`Conflicting legacy metadata for Chat ${JSON.stringify(group.chatId)}: ${key}`)
+        }
+        continue
+      }
+      const value = previous ?? memberDisplayValue(member, key)
+      if (value != null) group[key] = value
+    }
+    return group
+  })
+}
+
+function checkedFile(value, label) {
+  const path = checkedPath(value, label)
+  if (!lstatSync(path).isFile()) throw new Error(`${label} must be a regular file`)
+  return path
 }
 
 function writeNew(path, bytes) {
@@ -253,19 +337,22 @@ function main(argv) {
     return
   }
   if (options.apply && !options.confirmedStopped) throw new Error('Stop all ordinary history writers in a maintenance window, then supply --confirm-stopped')
-  const history = checkedPath(options.history, 'history')
-  if (!lstatSync(history).isFile()) throw new Error('History must be a regular file')
+  const history = checkedFile(options.history, 'history')
   const original = readFileSync(history)
   const input = parseHistory(original)
   const legacy = Array.isArray(input)
   if (legacy) validateLegacy(input)
-  else validateCurrent(input)
+  else validateCatalog(input, true)
   const catalog = legacy ? convert(input) : input
-  const counts = { chats: catalog.chats.length, sessions: catalog.sessions.length }
-  if (!options.apply || !legacy) {
+  const chats = unifiedGroups(catalog)
+  const willMigrate = legacy || !isDeepStrictEqual(catalog.chats, chats)
+  catalog.chats = chats
+  validateCatalog(catalog)
+  const counts = { chats: chats.length, sessions: catalog.sessions.length }
+  if (!options.apply || !willMigrate) {
     const result = options.apply
       ? { outcome: 'unchanged', ...counts, maintenance: MAINTENANCE }
-      : { outcome: 'plan', ...counts, willMigrate: legacy }
+      : { outcome: 'plan', ...counts, willMigrate }
     console.log(JSON.stringify(result))
     return
   }

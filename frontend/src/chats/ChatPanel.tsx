@@ -91,19 +91,22 @@ function HistoryPanel({ feed, chatId }: { feed: SessionFeed; chatId?: string }) 
     {state.kind === 'loaded' && state.sessions.length > 0 ? <table className="history-table" aria-label="历史会话目录">
       <thead><tr><th>名称</th><th>agent 类型</th><th>Workspace</th><th>首次收录时间</th><th>备忘</th><th>原生会话记录</th></tr></thead>
       <tbody>{state.sessions.map((chat) => {
-        const { chatId, root } = chat
-        const rootRecord = root === undefined ? undefined : chat.records.find(record => record.agentType === root.agentType && record.sessionId === root.sessionId)
+        const { chatId } = chat
         const ungrouped = chatId === undefined ? chat.records[0] : undefined
         const occupancy = chatId === undefined ? undefined : registered.get(chatId)
-        const name = rootRecord?.sessionName ?? rootRecord?.launchTitle ?? chatId ?? '未分组'
-        const agent = root?.agentType ?? ungrouped?.agentType
-        const workspace = rootRecord ?? ungrouped
+        const name = chatId === undefined
+          ? ungrouped?.sessionName || ungrouped?.launchTitle || '未分组'
+          : chat.title || chatId
+        const agent = chat.agentType ?? ungrouped?.agentType
+        const agentLabel = agent === 'omp' || agent === 'pi' ? agent : '—'
+        const workspaceId = chat.originalWorkspaceId ?? ungrouped?.originalWorkspaceId
+        const workspaceName = chat.originalWorkspaceName ?? ungrouped?.originalWorkspaceName
         return <tr key={chatId ?? JSON.stringify([ungrouped?.agentType, ungrouped?.sessionId])}>
           <td data-label="名称"><div>{name}</div></td>
-          <td data-label="agent 类型">{agent === 'omp' || agent === 'pi' ? agent : '—'}</td>
-          <td data-label="Workspace"><div>{workspace?.originalWorkspaceId ? <>
-            {workspace.originalWorkspaceName && <span className="history-workspace-name">{workspace.originalWorkspaceName}</span>}
-            <span>{workspace.originalWorkspaceId}</span>
+          <td data-label="agent 类型">{agentLabel}</td>
+          <td data-label="Workspace"><div>{workspaceId ? <>
+            {workspaceName && <span className="history-workspace-name">{workspaceName}</span>}
+            <span>{workspaceId}</span>
           </> : '未记录'}</div></td>
           <td data-label="首次收录时间"><RecordedAt at={chat.firstRecordedAt} /></td>
           <td data-label="备忘">{chatId === undefined ? '—' : <HistoryMemo chatId={chatId} title={name} initialMemo={chat.memo} />}</td>

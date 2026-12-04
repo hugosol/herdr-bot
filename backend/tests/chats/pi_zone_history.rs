@@ -392,5 +392,8 @@ async fn pi_launch_title_survives_reconnect_and_restart_without_overwriting_nati
     assert_eq!(record["sessionId"], native);
     assert_eq!(record["sessionName"], "Connect after restart");
     assert_eq!(record["launchTitle"], "Pi Zone Name");
+    assert_eq!(row["title"], "Connect after restart");
+    assert_eq!(row["sourceTaskId"], task);
+    assert_eq!(row["launchOptions"]["chatNameRule"], "Pi Zone Name");
 }
 

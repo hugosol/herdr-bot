@@ -147,10 +147,16 @@ export function historyChat(record: HistoryFixtureSession, metadata: HistoryFixt
 }
 
 export function historyCatalog(records: (HistoryFixtureSession & HistoryFixtureMetadata & { chatId: string })[]) {
-  const chats = new Map<string, { chatId: string; firstRecordedAt: number; root: { agentType: string; sessionId: string }; memo?: string }>()
+  const chats = new Map<string, {
+    chatId: string; firstRecordedAt: number; root: { agentType: string; sessionId: string }; memo?: string
+    title?: string | null; agentType: string; cwd?: string | null; originalWorkspaceId?: string; sourceTaskId?: string
+  }>()
   const sessions = records.map(({ memo, ...record }) => {
-    const { chatId, firstRecordedAt, agentType, sessionId } = record
-    if (!chats.has(chatId)) chats.set(chatId, { chatId, firstRecordedAt, root: { agentType, sessionId }, memo })
+    const { chatId, firstRecordedAt, agentType, sessionId, sessionName, cwd, originalWorkspaceId, sourceTaskId } = record
+    if (!chats.has(chatId)) chats.set(chatId, {
+      chatId, firstRecordedAt, root: { agentType, sessionId }, memo,
+      title: sessionName, agentType, cwd, originalWorkspaceId, sourceTaskId,
+    })
     return record
   })
   return { version: 1, chats: [...chats.values()], sessions }

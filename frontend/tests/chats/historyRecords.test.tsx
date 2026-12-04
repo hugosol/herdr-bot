@@ -11,7 +11,7 @@ const cwd = 'C:/private/project'
 const now = 1_700_000_000_000
 const page = {
   sessions: [{
-    chatId, root: { agentType: 'omp', sessionId: 'original-native' }, firstRecordedAt: now,
+    chatId, title: 'Original Chat', agentType: 'omp', root: { agentType: 'omp', sessionId: 'original-native' }, firstRecordedAt: now,
     records: [
       { sessionId: 'original-native', agentType: 'omp', sessionName: 'Original version', firstRecordedAt: now },
       { sessionId: 'fork-native', agentType: 'omp', sessionName: 'Edited version', firstRecordedAt: now + 1 },
@@ -65,12 +65,76 @@ it('shows independent metadata in each Chat and one row per ungrouped session', 
   expect(independent.getByText('Independent Pi record')).toBeVisible()
   expect(independent.getByText('未记录可靠发起选项')).toBeVisible()
   expect(independent.queryByText('task-root')).not.toBeInTheDocument()
-  expect(rows[1].getByText('Ungrouped record')).toBeVisible()
-  expect(rows[2].getByText('Other Chat record')).toBeVisible()
-  expect(rows[3].getByText('Second ungrouped record')).toBeVisible()
+  expect(within(rows[1].getByRole('listitem')).getByText('Ungrouped record')).toBeVisible()
+  expect(within(rows[2].getByRole('listitem')).getByText('Other Chat record')).toBeVisible()
+  expect(within(rows[3].getByRole('listitem')).getByText('Second ungrouped record')).toBeVisible()
   expect(rows[1].queryByRole('button', { name: '新增备忘' })).not.toBeInTheDocument()
   expect(rows[2].getByRole('button', { name: '新增备忘' })).toBeVisible()
   expect(rows[3].queryByRole('button', { name: '新增备忘' })).not.toBeInTheDocument()
+})
+
+it('shows normal Chat metadata without assigning it to branch actions', async () => {
+  const catalog = { ...page, sessions: [{
+    chatId, firstRecordedAt: now,
+    title: 'Chat title', agentType: 'omp', originalWorkspaceId: 'original-workspace',
+    sourceTaskId: 'group-task-not-a-branch', launchOptions: { agent: 'omp', trigger: { model: 'group-model' } },
+    records: [
+      { sessionId: 'left', agentType: 'omp', sessionName: 'Native left', firstRecordedAt: now },
+      { sessionId: 'right', agentType: 'pi', sessionName: 'Native right', firstRecordedAt: now + 1 },
+    ],
+  }] }
+  const resumeRequests: unknown[] = []
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    if (url === '/api/chats/history?page=1') return Response.json(catalog)
+    if (url === '/api/chats/resume') {
+      resumeRequests.push(JSON.parse(String(init?.body)))
+      return Response.json({ outcome: 'unconfirmed', message: 'Waiting for selected native session' })
+    }
+    throw new Error(`Unexpected request ${url}`)
+  })
+  const source = new FakeSessionEventSource('/api/sessions/events')
+  render(<App sessionFeed={createSseSessionFeed({ eventSourceFactory: () => source })} />)
+  const user = userEvent.setup()
+  await user.click(screen.getByRole('button', { name: '查看历史会话' }))
+  const table = await screen.findByRole('table', { name: '历史会话目录' })
+  const row = within(table).getAllByRole('row')[1]
+  expect(row.querySelector('[data-label="名称"]')).toHaveTextContent(/^Chat title$/)
+  expect(row.querySelector('[data-label="agent 类型"]')).toHaveTextContent('omp')
+  expect(row.querySelector('[data-label="Workspace"]')).toHaveTextContent('original-workspace')
+  const branches = within(row).getAllByRole('listitem').map(item => within(item))
+  for (const branch of branches) {
+    expect(branch.getByText('未记录可靠发起选项')).toBeVisible()
+    expect(branch.queryByText('group-task-not-a-branch')).not.toBeInTheDocument()
+    expect(branch.queryByText('group-model')).not.toBeInTheDocument()
+    expect(branch.queryByText('original-workspace')).not.toBeInTheDocument()
+  }
+  await user.click(branches[1].getByRole('button', { name: 'Resume' }))
+  await branches[1].findByRole('alert')
+  expect(resumeRequests).toEqual([{ chatId, sessionId: 'right', agentType: 'pi' }])
+})
+
+it('keeps a rootless Chat summary independent from its sole member and shows ungrouped native facts', async () => {
+  const catalog = { ...page, sessions: [{
+    chatId, title: 'Chat display title', agentType: 'omp', originalWorkspaceId: 'group-workspace', firstRecordedAt: now,
+    records: [{ sessionId: 'only', agentType: 'pi', sessionName: 'Sole native title', originalWorkspaceId: 'sole-workspace', firstRecordedAt: now }],
+  }, page.sessions[1]] }
+  vi.stubGlobal('fetch', async (url: string) => {
+    if (url === '/api/chats/history?page=1') return Response.json(catalog)
+    throw new Error(`Unexpected request ${url}`)
+  })
+  const source = new FakeSessionEventSource('/api/sessions/events')
+  render(<App sessionFeed={createSseSessionFeed({ eventSourceFactory: () => source })} />)
+  await userEvent.setup().click(screen.getByRole('button', { name: '查看历史会话' }))
+  const table = await screen.findByRole('table', { name: '历史会话目录' })
+  const rows = within(table).getAllByRole('row').slice(1)
+  expect(rows[0].querySelector('[data-label="名称"]')).toHaveTextContent('Chat display title')
+  expect(rows[0].querySelector('[data-label="agent 类型"]')).toHaveTextContent('omp')
+  expect(rows[0].querySelector('[data-label="Workspace"]')).toHaveTextContent('group-workspace')
+  expect(within(rows[0]).getByRole('listitem')).toHaveTextContent('Sole native title')
+  expect(within(rows[0]).getByRole('listitem')).toHaveTextContent('sole-workspace')
+  expect(rows[1].querySelector('[data-label="名称"]')).toHaveTextContent('Ungrouped record')
+  expect(rows[1].querySelector('[data-label="agent 类型"]')).toHaveTextContent('pi')
+  expect(within(rows[1]).getByRole('button', { name: 'Resume' })).toBeDisabled()
 })
 
 it('offers actions per record, blocks Resume during retained registration and sends only the selected record afterward', async () => {

@@ -451,6 +451,14 @@ export type HistoryLaunchOptions = {
 export type HistoryChat = {
   chatId?: string
   root?: Pick<NativeSessionRecord, 'agentType' | 'sessionId'>
+  title?: string | null
+  agentType?: string | null
+  cwd?: string | null
+  originalWorkspaceId?: string | null
+  originalWorkspaceName?: string | null
+  sourceTaskId?: string | null
+  launchOptions?: HistoryLaunchOptions | null
+  nameFromZone?: boolean | null
   memo?: string
   firstRecordedAt: number
   records: NativeSessionRecord[]

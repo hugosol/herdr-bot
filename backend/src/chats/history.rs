@@ -61,7 +61,7 @@ struct SessionIdentity {
     session_id: String,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ChatRecord {
     chat_id: String,
@@ -70,6 +70,20 @@ struct ChatRecord {
     root: Option<SessionIdentity>,
     #[serde(skip_serializing_if = "Option::is_none")]
     memo: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    agent_type: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cwd: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    original_workspace_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source_task_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    launch_options: Option<LaunchOptions>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    name_from_zone: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -151,7 +165,7 @@ impl Catalog {
                 Some(ForkSource::Root { .. }) => {
                     let chat_id = crate::herdr::secure_id().map_err(io::Error::other)?;
                     self.chats.push(ChatRecord { chat_id: chat_id.clone(), first_recorded_at: now,
-                        root: Some(SessionIdentity { agent_type: agent.into(), session_id: current.into() }), memo: None });
+                        root: Some(SessionIdentity { agent_type: agent.into(), session_id: current.into() }), ..ChatRecord::default() });
                     return Ok(Some(chat_id));
                 }
                 _ => break,
@@ -279,15 +293,38 @@ impl History {
             if !anchored { changed |= update(&mut record.session_file, session_file); }
             changed |= update(&mut record.session_name, session_name);
             if record.original_workspace_id.is_none() { changed |= update(&mut record.original_workspace_id, original_workspace_id); }
-            if let Some(launch) = launch.filter(|_| record.launch_options.is_none()) {
+            let launch = launch.filter(|_| record.launch_options.is_none());
+            if let Some(launch) = launch {
                 update(&mut record.source_task_id, Some(&launch.task_id));
                 update(&mut record.launch_title, Some(&launch.title));
                 update(&mut record.startup_identity_path, startup_identity_path.filter(|path| Some(*path) == session_file));
                 record.launch_options = Some(launch.options.clone());
                 changed = true;
             }
+            let is_new = catalog.chats.len() > group_count;
+            if let Some(chat) = chat_id.as_ref().and_then(|id| catalog.chats.iter_mut().find(|chat| &chat.chat_id == id)) {
+                // A first fork may seed display facts, but only the root can refresh them.
+                if is_new || chat.root.as_ref().is_some_and(|root| root.agent_type == agent_type && root.session_id == session_id) {
+                    let title = if is_new || launch.is_some() || chat.title.is_none() {
+                        record.session_name.as_deref().or(record.launch_title.as_deref())
+                    } else {
+                        session_name
+                    };
+                    changed |= update(&mut chat.title, title);
+                    changed |= update(&mut chat.agent_type, Some(&record.agent_type));
+                    changed |= update(&mut chat.cwd, record.cwd.as_deref());
+                    changed |= update(&mut chat.original_workspace_id, record.original_workspace_id.as_deref());
+                    if is_new || launch.is_some() {
+                        changed |= update(&mut chat.source_task_id, record.source_task_id.as_deref());
+                        if let Some(options) = &record.launch_options {
+                            chat.launch_options = Some(options.clone());
+                            changed = true;
+                        }
+                    }
+                }
+            }
             if changed { self.save(access, &catalog)?; }
-            Ok(chat_id.map(|chat_id| RecordedGroup { chat_id, is_new: catalog.chats.len() > group_count }))
+            Ok(chat_id.map(|chat_id| RecordedGroup { chat_id, is_new }))
         })?
     }
 
@@ -346,6 +383,22 @@ struct GroupView<'a> {
     root: Option<&'a SessionIdentity>,
     #[serde(skip_serializing_if = "Option::is_none")]
     memo: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    title: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    agent_type: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cwd: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    original_workspace_id: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    original_workspace_name: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source_task_id: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    launch_options: Option<&'a LaunchOptions>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    name_from_zone: Option<bool>,
     first_recorded_at: u64,
     records: Vec<SessionView<'a>>,
 }
@@ -399,21 +452,37 @@ pub(crate) async fn get_history(state: &AppState, query: HistoryQuery) -> Result
     let page = query.page.unwrap_or(1).clamp(1, total_pages);
     let first = (page - 1) * PAGE_SIZE;
     let rows = &rows[first..(first + PAGE_SIZE).min(total)];
-    let labels = if rows.iter().any(|(_, records, _)| records.iter().any(|record| record.original_workspace_id.is_some())) {
+    let labels = if rows.iter().any(|(chat, records, _)| chat.is_some_and(|chat| chat.original_workspace_id.is_some())
+        || records.iter().any(|record| record.original_workspace_id.is_some())) {
         state.herdr.workspace_labels().await.unwrap_or_default()
     } else { Vec::new() };
-    let sessions: Vec<_> = rows.iter().map(|(chat, records, first_recorded_at)| GroupView {
-        chat_id: chat.map(|chat| chat.chat_id.as_str()), root: chat.and_then(|chat| chat.root.as_ref()),
-        memo: chat.and_then(|chat| chat.memo.as_deref()), first_recorded_at: *first_recorded_at,
-        records: records.iter().map(|record| SessionView {
-            session_id: &record.session_id, agent_type: &record.agent_type, cwd: record.cwd.as_deref(),
-            session_name: record.session_name.as_deref(), launch_title: record.launch_title.as_deref(),
-            first_recorded_at: record.first_recorded_at,
-            session_file: record.session_file.as_deref(), source_task_id: record.source_task_id.as_deref(),
-            launch_options: record.launch_options.as_ref(), original_workspace_id: record.original_workspace_id.as_deref(),
-            original_workspace_name: record.original_workspace_id.as_deref()
-                .and_then(|id| labels.iter().find(|workspace| workspace.id == id)).map(|workspace| workspace.label.as_str()),
-        }).collect(),
+    let workspace_name = |id: Option<&str>| id
+        .and_then(|id| labels.iter().find(|workspace| workspace.id == id)).map(|workspace| workspace.label.as_str());
+    let sessions: Vec<_> = rows.iter().map(|(chat, records, first_recorded_at)| {
+        let (title, agent_type, cwd, original_workspace_id, source_task_id, launch_options) = match chat {
+            Some(chat) => (chat.title.as_deref(), chat.agent_type.as_deref(), chat.cwd.as_deref(),
+                chat.original_workspace_id.as_deref(), chat.source_task_id.as_deref(), chat.launch_options.as_ref()),
+            None => {
+                let record = records[0];
+                (record.session_name.as_deref().or(record.launch_title.as_deref()), Some(record.agent_type.as_str()),
+                    record.cwd.as_deref(), record.original_workspace_id.as_deref(), record.source_task_id.as_deref(), record.launch_options.as_ref())
+            }
+        };
+        GroupView {
+            chat_id: chat.map(|chat| chat.chat_id.as_str()), root: chat.and_then(|chat| chat.root.as_ref()),
+            memo: chat.and_then(|chat| chat.memo.as_deref()), first_recorded_at: *first_recorded_at,
+            title, agent_type, cwd, original_workspace_id, source_task_id, launch_options,
+            name_from_zone: chat.and_then(|chat| chat.name_from_zone),
+            original_workspace_name: workspace_name(original_workspace_id),
+            records: records.iter().map(|record| SessionView {
+                session_id: &record.session_id, agent_type: &record.agent_type, cwd: record.cwd.as_deref(),
+                session_name: record.session_name.as_deref(), launch_title: record.launch_title.as_deref(),
+                first_recorded_at: record.first_recorded_at,
+                session_file: record.session_file.as_deref(), source_task_id: record.source_task_id.as_deref(),
+                launch_options: record.launch_options.as_ref(), original_workspace_id: record.original_workspace_id.as_deref(),
+                original_workspace_name: workspace_name(record.original_workspace_id.as_deref()),
+            }).collect(),
+        }
     }).collect();
     Ok(serde_json::json!({"sessions": sessions, "page": page, "pageSize": PAGE_SIZE, "total": total, "totalPages": total_pages}))
 }

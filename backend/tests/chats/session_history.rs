@@ -4,7 +4,7 @@ mod common;
 
 use std::{path::Path, sync::Arc, time::Duration};
 use axum::{body::{Body, to_bytes}, extract::connect_info::MockConnectInfo, http::Request};
-use common::{ChatCredentials, HttpResponse, TempDir, TestServer, get_over_tcp, post_json_over_tcp};
+use common::{ChatCredentials, HttpResponse, TempDir, TestServer, get_over_tcp, post_json_over_tcp, request_json_over_tcp};
 use herdr_bot::{Config, PowerOff, PowerOffFailure};
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -68,7 +68,7 @@ async fn session_identity_fork_groups_saves_unresolved_identity_without_qualific
     let entry = &body["sessions"][0];
     let time = entry["firstRecordedAt"].as_u64().unwrap();
     assert!(time > 0);
-    assert_eq!(*entry, json!({"firstRecordedAt":time,"records":[{"sessionId":"native-full-id-001",
+    assert_eq!(*entry, json!({"firstRecordedAt":time,"agentType":"omp","cwd":"C:/known/project","records":[{"sessionId":"native-full-id-001",
         "cwd":"C:/known/project","agentType":"omp","sessionName":null,"firstRecordedAt":time}]}));
     let mut feed = common::sse::SseConnection::open(server.addr(), "/api/sessions/events", &[]).await;
     let snapshot = feed.next_event("snapshot").await.json();
@@ -315,6 +315,9 @@ async fn session_identity_fork_groups_reads_offline_migration_through_history_ht
          "records":[{"sessionId":"same-id","agentType":"omp","firstRecordedAt":10,"cwd":"C:/discard"},
                     {"sessionId":"same-id","agentType":"pi","firstRecordedAt":12,"cwd":"C:/pi"}]},
         {"chatId":"newer-chat","firstRecordedAt":20,"memo":"keep newer Chat","sourceTaskId":"group-only",
+         "agentType":"pi","cwd":null,"sessionName":"old group title","originalWorkspaceId":"old-workspace","nameFromZone":false,
+         "launchOptions":{"agent":"pi","taskType":"normal","role":"standalone","workspaceName":"old-space",
+                          "trigger":{"model":"old-model","thinking":"off","prompt":"old prompt"},"input":null},
          "records":[{"sessionId":"same-id","agentType":"omp","firstRecordedAt":20,"sessionName":"winning native"}]}
     ]"#).unwrap();
     let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/migrate-chat-identity.mjs");
@@ -331,12 +334,105 @@ async fn session_identity_fork_groups_reads_offline_migration_through_history_ht
     assert_eq!(omp["memo"], "keep newer Chat");
     assert_eq!(omp["records"].as_array().unwrap().len(), 1);
     assert_eq!(omp["records"][0]["sessionName"], "winning native");
-    assert!(omp["records"][0]["cwd"].is_null());
-    assert!(omp["records"][0].get("sourceTaskId").is_none());
+    let native = &omp["records"][0];
+    assert_eq!(native["agentType"], "omp");
+    assert!(native["cwd"].is_null());
+    for group_only in ["sourceTaskId", "launchOptions", "originalWorkspaceId", "legacyMetadata"] {
+        assert!(native.get(group_only).is_none(), "unexpected {group_only} in {native}");
+    }
     assert!(omp.get("root").is_none());
+    assert_eq!(omp["title"], "old group title");
+    assert_eq!(omp["sourceTaskId"], "group-only");
+    assert_eq!(omp["agentType"], "pi");
+    assert!(omp.get("cwd").is_none());
+    assert_eq!(omp["originalWorkspaceId"], "old-workspace");
+    assert_eq!(omp["nameFromZone"], false);
+    assert_eq!(omp["launchOptions"]["workspaceName"], "old-space");
+    assert_eq!(omp["launchOptions"]["trigger"]["model"], "old-model");
+    assert!(omp.get("legacyMetadata").is_none());
     let pi = row_for(&catalog, "same-id", "pi");
     assert_eq!(pi["chatId"], "older-chat");
     assert_eq!(pi["memo"], "keep older Chat");
     assert_eq!(pi["records"].as_array().unwrap().len(), 1);
     assert_eq!(pi["records"][0]["cwd"], "C:/pi");
+    assert!(pi.get("title").is_none());
+
+    let memo = json!({"chatId":"newer-chat","memo":"new memo after migration"});
+    let response = request_json_over_tcp(server.addr(), "PUT", "/api/chats/history/memo", Some(&memo.to_string())).await;
+    assert_eq!(response.status, 200, "{}", response.body);
+    drop(server);
+    let restarted = start(&config).await;
+    let catalog = history(&restarted).await;
+    let saved = row_for(&catalog, "same-id", "omp");
+    let mut expected = omp.clone();
+    expected["memo"] = json!("new memo after migration");
+    assert_eq!(saved, &expected);
+}
+
+#[tokio::test]
+async fn session_identity_fork_groups_rejects_runtime_legacy_metadata() {
+    let root = TempDir::new("history-runtime-schema");
+    let config = config(&root);
+    let bytes = br#"{"version":1,"chats":[{"chatId":"old","firstRecordedAt":1,"legacyMetadata":{"sessionName":"Old title"}}],"sessions":[]}"#;
+    std::fs::write(&config.sessions.history_file, bytes).unwrap();
+    let server = start(&config).await;
+    let response = get_over_tcp(server.addr(), "/api/chats/history").await;
+    assert_eq!(response.status, 500, "{}", response.body);
+    let error: Value = serde_json::from_str(&response.body).unwrap();
+    assert_eq!(error["code"], "history-unreadable");
+    let memo = json!({"chatId":"old","memo":"must not be written"});
+    let response = request_json_over_tcp(server.addr(), "PUT", "/api/chats/history/memo", Some(&memo.to_string())).await;
+    assert_eq!(response.status, 500, "{}", response.body);
+    assert_eq!(std::fs::read(&config.sessions.history_file).unwrap().as_slice(), bytes);
+}
+
+#[tokio::test]
+async fn session_identity_fork_groups_only_root_refreshes_existing_chat_metadata() {
+    let root = TempDir::new("history-root-metadata");
+    let config = config(&root);
+    let server = start(&config).await;
+    let fork_sources = |id| json!([
+        {"kind":"fork","sessionId":id,"parentSessionId":"root"},
+        {"kind":"root","sessionId":"root"}
+    ]);
+    let facts = |title, cwd, workspace, sources| json!({
+        "agentType":"omp","sessionName":title,"cwd":cwd,"originalWorkspaceId":workspace,"forkSources":sources
+    });
+    let first = ChatCredentials::register(server.addr(), "first-fork",
+        facts("First fork", "C:/first", "first-workspace", fork_sources("first-fork"))).await;
+    let initial = history(&server).await;
+    let row = row_for(&initial, "first-fork", "omp");
+    assert_eq!(row["title"], "First fork");
+    assert_eq!(row["cwd"], "C:/first");
+    assert_eq!(row["originalWorkspaceId"], "first-workspace");
+    assert_eq!(row["records"].as_array().unwrap().len(), 1);
+    assert_eq!(row["records"][0]["sessionId"], "first-fork");
+    assert_eq!(first.event(server.addr(), "unregister", None).await.status, 200);
+    let owner = ChatCredentials::register(server.addr(), "root",
+        facts("Root title", "C:/root", "root-workspace", owns_root("root"))).await;
+    assert_eq!(owner.chat_id, first.chat_id);
+    assert_eq!(owner.event(server.addr(), "unregister", None).await.status, 200);
+    let second = ChatCredentials::register(server.addr(), "second-fork",
+        facts("Second fork", "C:/second", "second-workspace", fork_sources("second-fork"))).await;
+    assert_eq!(second.chat_id, owner.chat_id);
+    let current = history(&server).await;
+    let row = row_for(&current, "second-fork", "omp");
+    assert_eq!(row["title"], "Root title");
+    assert_eq!(row["cwd"], "C:/root");
+    assert_eq!(row["originalWorkspaceId"], "root-workspace");
+    let fork = &row["records"][2];
+    assert_eq!(fork["sessionName"], "Second fork");
+    assert_eq!(fork["originalWorkspaceId"], "second-workspace");
+    assert_eq!(second.event(server.addr(), "unregister", None).await.status, 200);
+    let refreshed = ChatCredentials::register(server.addr(), "root",
+        facts("Root renamed", "C:/renamed", "root-workspace", owns_root("root"))).await;
+    assert_eq!(refreshed.chat_id, owner.chat_id);
+    drop(server);
+    let restarted = start(&config).await;
+    let durable = history(&restarted).await;
+    let row = row_for(&durable, "root", "omp");
+    assert_eq!(row["title"], "Root renamed");
+    assert_eq!(row["cwd"], "C:/renamed");
+    assert_eq!(row["originalWorkspaceId"], "root-workspace");
+    assert_eq!(row["records"][2], *fork);
 }
