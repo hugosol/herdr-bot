@@ -351,7 +351,11 @@ pub fn app_with_state(
 
     let router = Router::new();
     #[cfg(windows)]
-    let router = router.merge(pi_durable::routes());
+    let router = {
+        let host = Arc::new(state.clone());
+        state.pi_durable.attach(&host);
+        router.merge(pi_durable::routes()).layer(axum::Extension(host))
+    };
     let router = router
         // 只有这两个操作名可用；执行目标与工作目录只来自服务端配置。
         .route("/api/operations/start", post(controllers::server_controller::start_operation))
@@ -392,13 +396,15 @@ pub fn app_with_state(
         .route("/api/scheduler/maps/{name}/title", get(controllers::scheduler_controller::edit_map_title).post(controllers::scheduler_controller::save_map_title))
         .route("/api/scheduler/maps/{name}/preflight", post(controllers::scheduler_controller::preflight_run))
         .route("/api/scheduler/maps/{name}/prepare", post(controllers::runs_controller::prepare_run))
-        .route("/api/scheduler/maps/{name}/runs", post(controllers::runs_controller::start_run))
+        .route("/api/scheduler/maps/{name}/launch-preview", post(controllers::runs_controller::preview_map_launch))
+        .route("/api/workflow/launches/{id}/commit", post(controllers::runs_controller::commit_map_launch))
+        .route("/api/workflow/launches/{id}", get(controllers::runs_controller::map_launch_receipt))
         .route("/api/workflow/runs", get(controllers::runs_controller::list_runs))
         .route("/api/workflow/runs/{id}", get(controllers::runs_controller::get_run).patch(controllers::runs_controller::rename_run))
         .route("/api/workflow/runs/{id}/map", get(controllers::runs_controller::get_run_map))
         .route("/api/workflow/runs/{id}/launch-options", axum::routing::put(controllers::runs_controller::save_launch_options))
         .route("/api/workflow/runs/{id}/validate", post(controllers::runs_controller::validate_prepared_run))
-        .route("/api/workflow/runs/{id}/start", post(controllers::runs_controller::start_prepared_run))
+        .route("/api/workflow/runs/{id}/launch-preview", post(controllers::runs_controller::preview_prepared_launch))
         .route("/api/workflow/runs/{id}/locate", post(controllers::runs_controller::locate_chat))
         .route("/api/workflow/manager/status", post(controllers::runs_controller::manager_status))
         .route("/api/workflow/manager/prepare_inputs", post(controllers::runs_controller::manager_prepare_inputs))

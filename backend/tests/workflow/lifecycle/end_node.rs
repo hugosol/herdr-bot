@@ -192,7 +192,7 @@ async fn github_launch_preserves_clone_request_and_delivers_run_input_to_end_cha
         (no_parent, &["parent_directory"]),
         (duplicate, &[]),
     ] {
-        for entry in ["preflight", "runs"] {
+        for entry in ["preflight", "launch-preview"] {
             let rejected = post_json_over_tcp(addr, &format!("{base}/{entry}"), &invalid.to_string()).await;
             assert_eq!(rejected.status, 400, "{}", rejected.body);
             let body: Value = serde_json::from_str(&rejected.body).unwrap();
@@ -257,8 +257,8 @@ async fn github_launch_preserves_clone_request_and_delivers_run_input_to_end_cha
     assert_eq!(manual_preparation.status, 201, "{}", manual_preparation.body);
     let prepared: Value = serde_json::from_str(&manual_preparation.body).unwrap();
     let manual_id = prepared["id"].as_str().unwrap();
-    let started = post_json_over_tcp(addr, &format!("/api/workflow/runs/{manual_id}/start"), "{}").await;
-    assert_eq!(started.status, 201, "{}", started.body);
+    let started = common::launch_map(addr, &format!("/api/workflow/runs/{manual_id}/launch-preview"), "{}").await;
+    assert_eq!(started.status, 200, "{}", started.body);
     let started: Value = serde_json::from_str(&started.body).unwrap();
     assert_eq!(started["run"]["mapInput"]["files"], manual_only["fileInputs"]);
     assert!(!directory.with_file_name(manual_id).exists(), "ordinary input must not generate adapter material");
@@ -486,8 +486,8 @@ async fn end_node_definition_rejects_multiple_downstream_and_non_task_targets() 
         }
         fs::write(&path, definition.to_string()).unwrap();
         let before = s.herdr.calls();
-        let response = post_json_over_tcp(s.server.addr(), "/api/scheduler/maps/work.json/runs", &json!({"managerTaskId":s.manager_task,"zone":s.zone,"userInput":"business"}).to_string()).await;
-        assert_ne!(response.status, 201, "{variant}: {}", response.body);
+        let response = common::launch_map(s.server.addr(), "/api/scheduler/maps/work.json/launch-preview", &json!({"managerTaskId":s.manager_task,"zone":s.zone,"userInput":"business"}).to_string()).await;
+        assert_ne!(response.status, 200, "{variant}: {}", response.body);
         assert_eq!(s.herdr.calls(), before);
     }
 }

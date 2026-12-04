@@ -13,7 +13,7 @@ async fn rename(s: &Scenario, id: &str, body: Value) -> common::HttpResponse {
 #[tokio::test]
 async fn historical_run_rename_trims_preserves_records_and_survives_restart() {
     let s = Scenario::new().await;
-    let original = json!({"id":"rename-history","map":"removed-map.json","createdAt":100,"managerTaskId":"retired-task","zone":"C:/historical","workspaceName":"old-workspace","mapInput":{"runInput":"original input","files":[]},"manager":null,"status":"completed","finished":null,"nodes":{}});
+    let original = json!({"id":"rename-history","map":"removed-map.json","createdAt":100,"origin":{"kind":"scheduler"},"managerTaskId":"retired-task","zone":"C:/historical","workspaceName":"old-workspace","mapInput":{"runInput":"original input","files":[]},"manager":null,"status":"completed","finished":null,"nodes":{}});
     for id in ["rename-history", "rename-duplicate"] {
         let root = s.config.scheduler.run_directory.join(id);
         fs::create_dir_all(&root).unwrap();
@@ -66,7 +66,7 @@ async fn rename_during_startup_survives_late_association_and_workflow_writes() {
     let s = Scenario::new().await;
     let release = s.data.path().join("rename-start-release");
     s.herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"rename-manager"},"native_cwd":s.data.path(),"native_session_gate":{"wait_for_file":release,"timeout_ms":30000}}));
-    let pending = common::OpenJsonRequest::submit(s.server.addr(), "/api/scheduler/maps/work.json/runs", &json!({"managerTaskId":s.manager_task,"zone":s.zone,"userInput":"original input"}).to_string()).await;
+    let pending = common::launch_commit(s.server.addr(), "/api/scheduler/maps/work.json/launch-preview", &json!({"managerTaskId":s.manager_task,"zone":s.zone,"userInput":"original input"}).to_string()).await;
     assert!(common::wait_until(Duration::from_secs(5), || s.herdr.calls().iter().any(|call| call["kind"] == "agent_get")).await);
     let list = get_over_tcp(s.server.addr(), "/api/workflow/runs").await;
     let list: Value = serde_json::from_str(&list.body).unwrap();
@@ -154,7 +154,7 @@ async fn independent_records_read_current_facts_without_replaying_history() {
     let manager = json!({"chatId":"fixture-manager","workspaceId":"w-fixture","tabId":"tm","paneId":"pm","agentName":"am"});
     let old_chat = json!({"chatId":"fixture-old","workspaceId":"w-fixture","tabId":"to","paneId":"po","agentName":"ao"});
     let chat = json!({"chatId":"fixture-current","workspaceId":"w-fixture","tabId":"tc","paneId":"pc","agentName":"ac"});
-    let current = json!({"id":"independent-records","map":"work.json","createdAt":100,"managerTaskId":"fixture-manager-task","zone":"C:/fixture/manager","workspaceName":"fixture-workspace","mapInput":{"runInput":"INDEPENDENT-INPUT","files":[]},"manager":manager,"status":"paused","finished":null,"nodes":{
+    let current = json!({"id":"independent-records","map":"work.json","createdAt":100,"origin":{"kind":"scheduler"},"managerTaskId":"fixture-manager-task","zone":"C:/fixture/manager","workspaceName":"fixture-workspace","mapInput":{"runInput":"INDEPENDENT-INPUT","files":[]},"manager":manager,"status":"paused","finished":null,"nodes":{
         "A":{"status":"failed","execution":{"id":"execution-current","taskId":"fixture-node-task","agent":"omp","zone":"C:/fixture/node","autoApproved":true,"approved":false,"approvalSource":null,"chat":chat},"failure":{"stage":"execution","message":"CURRENT dependency unavailable"},"completion":null,"previousExecutions":[{"execution":{"id":"execution-old","taskId":"fixture-node-task","agent":"omp","zone":"C:/fixture/node","autoApproved":true,"approved":false,"approvalSource":null,"chat":old_chat},"failure":{"stage":"execution","message":"OLD artifact invalid"}}]},
         "B":{"status":"completed","execution":null,"failure":null,"completion":{"id":"completion-fixture","at":120,"actor":manager,"reason":"User supplied verified results/B.md; manual limitation retained"},"previousExecutions":[]}
     }});

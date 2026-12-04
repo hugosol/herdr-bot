@@ -68,18 +68,17 @@ struct Prepared {
     preset: ResolvedPreset,
     chat_no: String,
     run: Option<MapPreview>,
-    material_contents: Vec<Vec<u8>>,
 }
 struct MapPreview {
     file: String,
-    source: String,
-    title: String,
     options: crate::runs::preflight::RunPreflightRequest,
+    checked: crate::runs::launch::Checked,
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct Record {
     pub(crate) id: String,
+    claim_id: String,
     facts: Facts,
     creation: ChatCreationView,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -99,7 +98,8 @@ impl Record {
 pub(crate) struct Delegations {
     file: PathBuf,
     files: FileStore,
-    previews: Mutex<HashMap<String, (Prepared, crate::sessions::AgentStamp, String)>>,
+    previews: Mutex<HashMap<String, (Prepared, crate::sessions::AgentStamp, String, std::time::Instant)>>,
+    commits: tokio::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
 }
 impl Delegations {
     pub fn new(file: PathBuf) -> Self {
@@ -107,6 +107,7 @@ impl Delegations {
             file,
             files: FileStore,
             previews: Mutex::new(HashMap::new()),
+            commits: Default::default(),
         }
     }
     fn access<T>(
@@ -279,33 +280,7 @@ async fn resolve(
         })),
     };
     let bot = serde_json::to_value(&bot).expect("Bot serialization");
-    let task = state
-        .tasks
-        .get(task_id)
-        .await
-        .map_err(Error::Task)?;
-    task.agent.require_herdr().map_err(Error::Task)?;
-    if task.task_type != if map_file.is_some() { TaskType::Manager } else { TaskType::Normal } {
-        return Err(rejected(
-            "delegation-task-role",
-            "Task 型 Bot 必须使用普通 Task；Map 型 Bot 必须明确使用 manager Task。",
-        ));
-    }
-    state
-        .tasks
-        .validate_suite(&task)
-        .map_err(Error::Task)?;
-    let mut preset = state
-        .tasks
-        .catalog()
-        .and_then(|catalog| catalog.resolve_for_scope(&task,
-            ExtensionScope::from(ExecutionRole::from(task.task_type)).with_chief_report()))
-        .map_err(Error::Task)?;
-    crate::herdr::native_status::select_host(&state.herdr, &mut preset.env);
-    preset
-        .env
-        .check_entrypoints()
-        .map_err(|error| rejected("extension-entrypoint-invalid", error))?;
+
     let mut materials = Vec::with_capacity(request.materials.len());
     for material in &request.materials {
         if material.id.trim().is_empty() || materials.iter().any(|m: &Material| m.id == material.id)
@@ -332,95 +307,43 @@ async fn resolve(
         materials: Vec::new(),
         output_rule: request.output_rule.clone(),
     };
-    let mut material_contents = Vec::new();
-    let run = if let Some(file) = map_file {
-        use crate::scheduler::maps::MapParameterFormat;
-
-        let input = crate::runs::preflight::RunPreflightRequest {
-            manager_task_id: task.id.clone(), zone: request.zone_id.clone(), user_input: request.input.clone(),
+    let (task, preset, run) = if let Some(file) = map_file {
+        use crate::runs::launch::{self, Manager, Scope};
+        let options = crate::runs::preflight::RunPreflightRequest {
+            manager_task_id: task_id.to_owned(), zone: request.zone_id.clone(), user_input: request.input.clone(),
             file_inputs: materials.iter().map(|m| crate::scheduler::maps::ResolvedFile { id: m.id.clone(), path: m.path.clone() }).collect(),
             github_exploration: None,
         };
-        let checked = crate::runs::preflight::check_run_preflight(state, file, &input).await.map_err(Error::Preflight)?;
-        let public = checked.map.map_output_rule.as_ref().map_or(&[][..], |rule| rule.files.as_slice());
-        if let Some(unknown) = request.output_rule.iter().find(|rule| !public.iter().any(|file| file.id == rule.id)) {
-            return Err(rejected("undeclared-output", format!("Map 未声明本次委派所需的公开文件输出 {}。", unknown.id)));
+        let checked = launch::inspect(state, file, None, &options, Scope::ChiefNative, None, &request.output_rule).await.map_err(Error::Preflight)?;
+        for declared in checked.run.map.input_files().iter().filter(|input| input.required && input.parameters.is_some()) {
+            if !checked.parameters.contains_key(&declared.id) {
+                return Err(rejected("delegation-parameter-required", format!("缺少必需的参数文件 {}。", declared.id)));
+            }
         }
-        let declarations = checked.map.input_files();
-        if let Some(missing) = declarations.iter().find(|declared| declared.required && declared.parameters.is_some()
-            && !materials.iter().any(|material| material.id == declared.id))
-        {
-            return Err(rejected("delegation-parameter-required", format!("缺少必需的参数文件 {}。", missing.id)));
-        }
-        for (material, supplied) in materials.iter().zip(&request.materials) {
-            let format = declarations.iter().find(|declared| declared.id == material.id).and_then(|declared| declared.parameters);
-            let contents = std::fs::read(&material.path).map_err(|error| {
-                rejected("delegation-material-invalid", format!("材料 {} 无法读取：{error}", material.id))
-            })?;
-            let value = match format {
-                Some(MapParameterFormat::Json) => {
-                    let value = serde_json::from_slice(&contents).map_err(|error| {
-                        rejected("delegation-parameter-invalid", format!("参数文件 {} 必须是有效的 JSON：{error}", material.id))
-                    })?;
-                    material_contents.push(contents);
-                    value
-                }
-                Some(MapParameterFormat::Text) => Value::String(String::from_utf8(contents).map_err(|error| {
-                    rejected("delegation-parameter-invalid", format!("参数文件 {} 必须是 UTF-8 文本：{error}", material.id))
-                })?),
-                None => {
-                    material_contents.push(contents);
-                    business_inputs.materials.push(supplied.clone());
-                    continue;
-                }
-            };
-            business_inputs.parameters.insert(material.id.clone(), value);
-        }
-        state.tasks.validate_environment(&task).map_err(Error::Task)?;
-        Some(MapPreview { file: file.to_owned(), source: checked.map_source, title: checked.naming.manager_title(), options: input })
+        business_inputs.parameters.extend(checked.parameters.iter().map(|(id, value)| (id.clone(), value.clone())));
+        business_inputs.materials.extend(request.materials.iter().filter(|m| !checked.parameters.contains_key(&m.id)).cloned());
+        let Manager::Native(preset) = &checked.manager else { unreachable!("native chief scope") };
+        (checked.task.clone(), preset.clone(), Some(MapPreview { file: file.to_owned(), options, checked }))
     } else {
+        let task = state.tasks.get(task_id).await.map_err(Error::Task)?;
+        task.agent.require_herdr().map_err(Error::Task)?;
+        if task.task_type != TaskType::Normal {
+            return Err(rejected("delegation-task-role", "Task 型 Bot 必须使用普通 Task。"));
+        }
+        state.tasks.validate_suite(&task).map_err(Error::Task)?;
+        let mut preset = state.tasks.catalog().and_then(|catalog| catalog.resolve_for_scope(&task,
+            ExtensionScope::from(ExecutionRole::Standalone).with_chief_report())).map_err(Error::Task)?;
+        crate::herdr::native_status::select_host(&state.herdr, &mut preset.env);
+        preset.env.check_entrypoints().map_err(|error| rejected("extension-entrypoint-invalid", error))?;
         business_inputs.materials.clone_from(&request.materials);
-        None
+        (task, preset, None)
     };
-    let name = run.as_ref().map(|prepared| prepared.title.clone())
+    let name = run.as_ref().map(|prepared| prepared.checked.run.naming.manager_title())
         .unwrap_or_else(|| chats::render_chat_name(&task.chat_name, &cwd, &task, chat_no));
     if name.trim().is_empty() || name.contains(['\n', '\r']) {
         return Err(rejected("chat-name-required", "命名规则必须生成有效单行名称。"));
     }
-    let map = if let Some(file) = map_file {
-        let closure = crate::scheduler::delegation_map_definition(state, file, &request.zone_id).map_err(Error::Directory)?;
-        let mut tasks = std::collections::BTreeMap::new();
-        let prompts = &state.prompts;
-        let mut bot_meaning = std::collections::BTreeMap::new();
-        for (key, field) in [
-            ("when", crate::prompts::Field::BotWhen),
-            ("description", crate::prompts::Field::BotDescription),
-            ("input_rule", crate::prompts::Field::BotInputRule),
-            ("output_rule", crate::prompts::Field::BotOutputRule),
-        ] {
-            bot_meaning.insert(key, prompts.render(field, bot[key].as_str().expect("validated Bot guidance"))
-                .map_err(|error| rejected("prompt-dictionary-invalid", error.to_string()))?);
-        }
-        for id in closure.task_ids {
-            let task = state.tasks.get(&id).await.map_err(Error::Task)?;
-            let mut preset = state.tasks.catalog().and_then(|catalog| catalog.resolve(&task)).map_err(Error::Task)?;
-            crate::herdr::native_status::select_host(&state.herdr, &mut preset.env);
-            let (fixed, instructions) = prompts.task_definition(&task.trigger.prompt)
-                .map_err(|error| rejected("prompt-dictionary-invalid", error.to_string()))?;
-            tasks.insert(id, json!({"task":task,"renderedPrompt":fixed,"promptInstructions":instructions,"launchArgs":chats::agent_launch_args(&preset.env, Some(&preset.trigger))}));
-        }
-        let mut bindings = std::collections::BTreeMap::new();
-        for id in closure.zone_ids {
-            bindings.insert(id.clone(), chats::chat_zone(state, &id).await.map_err(Error::Chat)?);
-        }
-        let mut direct_materials = Vec::new();
-        for (zone, relative) in closure.files {
-            let path = crate::zones::browse::checked_file(&bindings[&zone], &relative).map_err(|error| Error::Chat(chats::Error::Browse(error)))?;
-            direct_materials.push(json!({"zoneId":zone,"path":path}));
-            material_contents.push(std::fs::read(&path).map_err(|e| rejected("delegation-material-invalid", e.to_string()))?);
-        }
-        Some(json!({"file":file,"definitions":closure.definitions,"rootBotMeaning":bot_meaning,"tasks":tasks,"zoneBindings":bindings,"directMaterials":direct_materials}))
-    } else { None };
+    let map = run.as_ref().map(|run| run.checked.display(&run.options, &run.file, &request.output_rule));
     let fixed = &task.trigger.prompt;
     let skill = preset.trigger.native_skill.as_deref();
     let prompt = if let Some(prepared) = &run {
@@ -451,7 +374,6 @@ async fn resolve(
             business_inputs: Some(business_inputs),
         },
         run,
-        material_contents,
         preset,
         chat_no: chat_no.to_owned(),
     })
@@ -469,13 +391,12 @@ pub(crate) async fn preview(state: &AppState, input: DispatchRequest) -> Result<
     if state.chief.qualify(chat_id).map_err(Error::Chief)?.claim_id != claim.claim_id {
         return Err(Error::Chief(crate::chief::Error::NotCurrent));
     }
-    let response = json!({"previewId":id,"facts":prepared.facts});
-    state
-        .delegations
-        .previews
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .insert(id, (prepared, state.caller().stamp, claim.claim_id));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(crate::runs::launch::PREVIEW_MS);
+    let expires_at = crate::runs::launch::now() + crate::runs::launch::PREVIEW_MS;
+    let response = json!({"previewId":id,"expiresAt":expires_at,"facts":prepared.facts});
+    let mut previews = state.delegations.previews.lock().unwrap_or_else(|e| e.into_inner());
+    previews.retain(|_, (_, _, _, deadline)| *deadline > std::time::Instant::now());
+    previews.insert(id, (prepared, state.caller().stamp, claim.claim_id, deadline));
     Ok(response)
 }
 #[derive(Deserialize)]
@@ -485,12 +406,43 @@ pub(crate) struct CommitRequest {
     preview_id: String,
 }
 pub(crate) async fn commit(state: AppState, input: CommitRequest) -> Result<Outcome, Error> {
+    tokio::spawn(commit_owned(state, input)).await.map_err(|error| Error::Storage(io::Error::other(error)))?
+}
+
+async fn commit_owned(state: AppState, input: CommitRequest) -> Result<Outcome, Error> {
+    crate::chief::qualify(&state, &input.chat_id).await.map_err(Error::Chief)?;
+    let lock = state.delegations.commits.lock().await.entry(input.preview_id.clone()).or_default().clone();
+    let _operation = lock.lock().await;
     let claim_id = crate::chief::qualify(&state, &input.chat_id).await.map_err(Error::Chief)?.claim_id;
+    match get(&state, &input.preview_id) {
+        Ok(record) => {
+            if record.claim_id != claim_id || record.facts.request.chat_id != input.chat_id {
+                return Err(rejected("chief-not-current", "获准发起不属于当前 chief claim。"));
+            }
+            return match record.run_id {
+                Some(id) if state.runs.read(&state, &id).await.is_ok() => {
+                    let crate::runs::RunOutcome::Value(value) = crate::runs::get_run(state, id).await.map_err(Error::Run)? else {
+                        unreachable!("Run detail returns a value")
+                    };
+                    let failed = matches!(record.creation.stage, chats::Stage::Failed);
+                    Ok(Outcome::Run(crate::runs::RunOutcome::Started { failed, value }))
+                }
+                Some(_) => Err(rejected("delegation-launch-unknown", "尚未确认该预览的 Run 接纳；不会重新发起。")),
+                None => Ok(Outcome::Created(record.creation)),
+            };
+        }
+        Err(Error::NotFound) => (),
+        Err(error) => return Err(error),
+    }
     let mut prepared = {
         let mut previews = state.delegations.previews.lock().unwrap_or_else(|error| error.into_inner());
-        let Some((prepared, stamp, owner_claim)) = previews.get(&input.preview_id) else {
-            return Err(rejected("delegation-preview-missing", "预览不存在或已使用；请重新核实并确认。"));
+        let Some((prepared, stamp, owner_claim, deadline)) = previews.get(&input.preview_id) else {
+            return Err(rejected("delegation-preview-missing", "预览不存在或已过期；请重新核实并确认。"));
         };
+        if *deadline <= std::time::Instant::now() {
+            previews.remove(&input.preview_id);
+            return Err(rejected("delegation-preview-expired", "委派预览已过期；请重新预览。"));
+        }
         if *stamp != state.caller().stamp || *owner_claim != claim_id || prepared.facts.request.chat_id != input.chat_id {
             return Err(rejected("chief-not-current", "预览不属于当前接入、原生会话和 chief claim。"));
         }
@@ -511,8 +463,7 @@ pub(crate) async fn commit(state: AppState, input: CommitRequest) -> Result<Outc
     };
     let approved_args = chats::agent_launch_args(&prepared.preset.env, Some(&prepared.preset.trigger));
     if fresh.facts != prepared.facts
-        || fresh.material_contents != prepared.material_contents
-        || fresh.run.as_ref().map(|map| &map.source) != prepared.run.as_ref().map(|map| &map.source)
+        || fresh.run.as_ref().map(|map| map.checked.evidence(&map.options)) != prepared.run.as_ref().map(|map| map.checked.evidence(&map.options))
         || chats::agent_launch_args(&fresh.preset.env, Some(&fresh.preset.trigger)) != approved_args
     {
         return Err(rejected(
@@ -535,7 +486,7 @@ pub(crate) async fn commit(state: AppState, input: CommitRequest) -> Result<Outc
         state.chief.authorize(&input.chat_id, |claim| {
             if claim.claim_id != claim_id { return Err(crate::chief::Error::NotCurrent); }
             Ok(state.delegations.insert(Record {
-                id: input.preview_id.clone(), facts: prepared.facts.clone(), creation: view.clone(), chat_id: None,
+                id: input.preview_id.clone(), claim_id: claim_id.clone(), facts: prepared.facts.clone(), creation: view.clone(), chat_id: None,
                 run_id: prepared.run.as_ref().map(|_| input.preview_id.clone()),
             }))
         }).map_err(Error::Chief)?.map_err(Error::Storage)?;
@@ -543,17 +494,15 @@ pub(crate) async fn commit(state: AppState, input: CommitRequest) -> Result<Outc
     if let Some(map) = prepared.run {
         let launch = Launch { store: Arc::clone(&state.delegations), id: input.preview_id.clone(),
             prompt: prepared.facts.prompt, name: prepared.facts.name };
-        if let Err(message) = prelaunch::prepare_copy(&state, map.file, map.options, input.preview_id.clone(),
-            prelaunch::Origin::Chief { delegation_id: input.preview_id.clone() }, map.source.into_bytes()).await
-        {
-            launch.fail_before_run("run-prepare-failed", &message).map_err(Error::Storage)?;
-            return Err(Error::Run(prelaunch::preparation_error(&message)));
-        }
-        let authority = prelaunch::AutomaticStart::Chief {
-            launch, approved_source: fresh.run.expect("confirmed Map preview").source,
-            task: prepared.facts.task, cwd: prepared.facts.cwd, args: approved_args,
+        let preparation = match prelaunch::prepare_copy(&state, map.file, map.options, input.preview_id.clone(),
+            prelaunch::Origin::Chief { delegation_id: input.preview_id.clone() }, map.checked.run.map_source.as_bytes().to_owned()).await {
+            Ok(preparation) => preparation,
+            Err(message) => {
+                launch.fail_before_run("run-prepare-failed", &message).map_err(Error::Storage)?;
+                return Err(Error::Run(prelaunch::preparation_error(&message)));
+            }
         };
-        let started = prelaunch::start(&state, input.preview_id, Some(authority)).await.map_err(Error::Run)?;
+        let started = prelaunch::commit_chief(&state, preparation, map.checked, launch).await.map_err(Error::Run)?;
         return started.readback(&state).await.map(Outcome::Run).map_err(Error::Run);
     }
     let job = state.chat_creations.insert(view.clone()).await;

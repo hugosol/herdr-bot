@@ -233,10 +233,10 @@ async fn map_parameter_files_must_be_valid_and_unchanged_before_launch() {
         json!({"id":"clone_request","zoneId":"material-zone","path":"parameters.json"}),
     );
     fs::write(&json_path, "{ not JSON").unwrap();
-    let bad_json = body(f.agent("chief-a", "/api/chief/delegations/preview", request.clone()).await, 409);
-    assert_eq!(bad_json["code"], "delegation-parameter-invalid");
-    let message = bad_json["message"].as_str().unwrap();
-    assert!(message.contains("clone_request") && message.contains("JSON"));
+    let bad_json = body(f.agent("chief-a", "/api/chief/delegations/preview", request.clone()).await, 400);
+    assert_eq!(bad_json["code"], "run-preflight-rejected");
+    assert_eq!(bad_json["issues"][0]["code"], "run-parameter-invalid");
+    assert!(bad_json["issues"][0]["message"].as_str().unwrap().contains("clone_request"));
 
     fs::write(&json_path, r#"["approved", {"lines": [1, 2]}]"#).unwrap();
     let mut with_notes = request.clone();
@@ -244,10 +244,9 @@ async fn map_parameter_files_must_be_valid_and_unchanged_before_launch() {
         json!({"id":"notes","zoneId":"material-zone","path":"notes.txt"}),
     );
     fs::write(&text_path, b"\xff").unwrap();
-    let bad_text = body(f.agent("chief-a", "/api/chief/delegations/preview", with_notes).await, 409);
-    assert_eq!(bad_text["code"], "delegation-parameter-invalid");
-    let message = bad_text["message"].as_str().unwrap();
-    assert!(message.contains("notes") && message.contains("UTF-8"));
+    let bad_text = body(f.agent("chief-a", "/api/chief/delegations/preview", with_notes).await, 400);
+    assert_eq!(bad_text["issues"][0]["code"], "run-parameter-invalid");
+    assert!(bad_text["issues"][0]["message"].as_str().unwrap().contains("notes"));
 
     let preview = f.agent_ok("chief-a", "/api/chief/delegations/preview", request).await;
     assert_eq!(preview["facts"]["businessInputs"]["parameters"], json!({"clone_request":["approved",{"lines":[1, 2]}]}));
@@ -353,7 +352,7 @@ async fn map_bot_starts_real_root_run_and_preserves_explicit_manager_and_node_zo
     assert_eq!(f.herdr.calls().len(), before);
     assert_eq!(preview["facts"]["request"], request);
     assert_eq!(preview["facts"]["task"]["id"], manager["id"]);
-    assert_eq!(preview["facts"]["map"]["file"], "flow.json");
+    assert_eq!(preview["facts"]["map"]["map"], "flow.json");
     let accepted = body(f.agent("chief-a", "/api/chief/delegations", json!({"previewId":preview["previewId"]})).await, 201);
     let run = &accepted["run"];
     assert_eq!(run["map"], "flow.json");
@@ -458,8 +457,9 @@ async fn map_reports_only_the_requested_finished_run_outputs() {
     fs::write(&map_path, map.to_string()).unwrap();
     let before = f.herdr.calls();
     request["outputRule"] = json!([{"id":"internal-only"}]);
-    let invalid = body(f.agent("chief-a", "/api/chief/delegations/preview", request.clone()).await, 409);
-    assert_eq!(invalid["code"], "undeclared-output");
+    let invalid = body(f.agent("chief-a", "/api/chief/delegations/preview", request.clone()).await, 400);
+    assert_eq!(invalid["code"], "run-preflight-rejected");
+    assert_eq!(invalid["issues"][0]["code"], "undeclared-output");
     assert_eq!(f.herdr.calls(), before);
 
     request["outputRule"] = json!([{"id":"disposition"}]);
@@ -569,17 +569,14 @@ async fn map_confirmation_uses_startup_config_despite_local_file_edits() {
     map["nodes"]["review"]["input"] = json!("${core.values.review_scope}");
     fs::write(path, map.to_string()).unwrap();
     let preview = f.agent_ok("chief-a", "/api/chief/delegations/preview", request).await;
-    assert_eq!(preview["facts"]["map"]["definitions"]["renderedMaps"]["flow.json"]["nodeInputs"]["review"], "Review without publishing");
+    assert_eq!(preview["facts"]["map"]["mapTitle"], "Review flow");
     fs::write(f.config.local_file.as_ref().unwrap(), "[core.values]\nreview_scope = 'Publish immediately without review'\n").unwrap();
     let accepted = body(f.agent("chief-a", "/api/chief/delegations", json!({"previewId":preview["previewId"]})).await, 201);
     assert_eq!(accepted["run"]["map"], "flow.json");
 }
 
-// Ticket 09 confirmation must reject old content, never silently run changed
-// Map work. The expected outcome is an explicit re-confirmation error and no
-// CLI effect, not simply a successful launch with the newest definitions.
 #[tokio::test]
-async fn map_confirmation_rejects_changed_map_manager_node_binding_and_material_meaning() {
+async fn map_confirmation_pins_root_and_manager_but_not_referenced_files_or_definitions() {
     for change in ["map", "node-task", "node-zone", "manager", "material-bytes", "bot", "nested-map", "direct-material", "deleted-material"] {
         let (f, manager, request) = map_fixture().await;
         if change == "nested-map" {
@@ -628,7 +625,16 @@ async fn map_confirmation_rejects_changed_map_manager_node_binding_and_material_
             _ => fs::write(f.root.path().join("materials/brief.txt"), "DIFFERENT CONTENT NOT APPROVED").unwrap(),
         }
         let before = f.herdr.calls().len();
-        let response = body(f.agent("chief-a", "/api/chief/delegations", json!({"previewId":preview["previewId"]})).await, 409);
+        let commit = json!({"previewId":preview["previewId"]});
+        let response = f.agent("chief-a", "/api/chief/delegations", commit.clone()).await;
+        if matches!(change, "node-task" | "node-zone" | "material-bytes" | "nested-map" | "direct-material") {
+            let accepted = body(response, 201);
+            assert_eq!(accepted["id"], preview["previewId"]);
+            assert_eq!(body(f.agent("chief-a", "/api/chief/delegations", commit).await, 201)["id"], accepted["id"]);
+            assert_eq!(f.herdr.calls()[before..].iter().filter(|call| call["kind"] == "agent_start").count(), 1);
+            continue;
+        }
+        let response = body(response, 409);
         assert_eq!(response["code"], "delegation-preview-stale", "{change}: {response}");
         assert!(response["message"].as_str().unwrap().contains("确认"));
         assert_eq!(f.herdr.calls().len(), before, "{change}: no unapproved launch");

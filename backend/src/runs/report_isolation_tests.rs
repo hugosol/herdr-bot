@@ -78,7 +78,7 @@ impl Fixture {
     }
     async fn start(&self, manager: &str) -> Value {
         self.native(manager);
-        let run = self.post("/api/scheduler/maps/isolation.json/runs", json!({"managerTaskId":self.manager,"zone":"isolation","userInput":"Isolated report ordering"}), 201).await;
+        let run = common::launch_row(self.server.addr(), "/api/scheduler/maps/isolation.json/launch-preview", json!({"managerTaskId":self.manager,"zone":"isolation","userInput":"Isolated report ordering"}), 200).await;
         self.action(manager, "prepare_inputs", json!({"fileInputs":[],"confirmed":true,"reason":"Actual named request inspected"}), 200).await;
         run
     }

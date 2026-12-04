@@ -1,6 +1,18 @@
 {
   "tasks": [
     {
+      "id": "durable-chief-bot",
+      "name": "durable-chief-bot",
+      "group": "meta-task",
+      "chatName": "chat with durable chief bot",
+      "agent": "pi-durable",
+      "taskType": "chief",
+      "model": "gpt-6.1-sol",
+      "thinking": "medium",
+      "skill": null,
+      "prompt": ""
+    },
+    {
       "id": "chief-bot",
       "name": "chief-bot",
       "group": "meta-task",
@@ -383,6 +395,19 @@
       "skill": "modern-web-guidance",
       "prompt": "请审查给定页面的代码，只报告问题，先不修改代码",
       "suite": "modern-web-guidance-omp"
+    },
+    {
+      "id": "task-18ee08eb121a3bd4-0",
+      "name": "pi-durable-manager",
+      "group": "meta-task",
+      "defaultZone": "default/bot-playground",
+      "chatName": "{zone.name} · {task.name} · {chat.no}",
+      "agent": "pi-durable",
+      "taskType": "manager",
+      "model": "gpt-6.1-sol",
+      "thinking": "medium",
+      "skill": null,
+      "prompt": ""
     }
   ]
 }

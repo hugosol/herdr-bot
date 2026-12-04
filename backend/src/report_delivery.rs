@@ -26,6 +26,11 @@ impl Notification {
     pub(crate) fn not_attempted(reason: impl Into<String>) -> Self {
         Self { status: "not-attempted", reason: reason.into() }
     }
+
+    #[cfg(windows)]
+    pub(crate) fn durable_submitted() -> Self {
+        Self { status: "submitted", reason: "已写入当前 durable chief 的专用通道；不代表可靠接收、已呈现或已阅读。".into() }
+    }
 }
 
 #[derive(Serialize)]
@@ -72,7 +77,10 @@ pub(crate) async fn save_and_notify<T: Send + 'static>(
                     (Notification { status, reason: error.message() }, error.code())
                 }
             },
-            Err(notification) => (notification, "no-authorized-recipient"),
+            Err(notification) => {
+                let reason = if notification.status == "submitted" { "durable-pipe-submitted" } else { "no-authorized-recipient" };
+                (notification, reason)
+            },
         };
         diagnostic["result"] = notification.status.into();
         diagnostic["reason"] = diagnostic_reason.into();

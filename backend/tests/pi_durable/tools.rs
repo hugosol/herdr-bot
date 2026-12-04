@@ -150,10 +150,15 @@ async fn tools_execute_in_zone_and_reconnect_to_the_same_native_calls() {
     drop(events);
     let mut fresh = SseConnection::open(server.addr(), &event_path, &[]).await;
     assert_eq!(snapshot(&mut fresh, |view| view["inputCompleted"] == "do-tools").await["tools"], final_view["tools"]);
-    let encoded = final_view["tools"].to_string();
-    for sentinel in ["write-body-hidden", EDIT_BEFORE, EDIT_AFTER, READ_RESULT, STDOUT, STDERR] {
-        assert!(!encoded.contains(sentinel), "summary disclosed {sentinel}");
-    }
+    let write_args: Value = serde_json::from_str(tools[1]["argumentsText"].as_str().unwrap()).unwrap();
+    assert_eq!(write_args["content"], WRITE_BODY);
+    let edit_args: Value = serde_json::from_str(tools[2]["argumentsText"].as_str().unwrap()).unwrap();
+    assert_eq!(edit_args["edits"][0], json!({"oldText":EDIT_BEFORE,"newText":EDIT_AFTER}));
+    assert!(tools[0]["resultText"].as_str().unwrap().contains(READ_RESULT));
+    let bash_result = tools[3]["resultText"].as_str().unwrap();
+    assert!(bash_result.contains(STDOUT) && bash_result.contains(STDERR));
+    assert!(tools[4]["errorText"].as_str().unwrap().contains("missing.txt"));
+    assert!(tools.iter().all(|tool| !tool["summary"].as_str().unwrap().contains('\n')));
     drop((fresh, server, provider));
     process.assert_exited().await;
     fixture.close();

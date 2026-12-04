@@ -143,8 +143,20 @@ _Avoid_: 业务授权, Chat 独占, 无效会话
 _Avoid_: 普通登记, Chat 类型, 模型自报角色
 
 **裸连 Chat**:
-由 herdr-bot 直接管理的 pi-durable 对话，具有独立的原生对话和运行占用，不通过 connect-bot，也不因此取得 chief 或 workflow 权限。它不采用 connect-bot 的会话分组生命周期。
+由 herdr-bot 直接管理、不承担 chief 或 Map 管理职责的 pi-durable 对话，具有独立的原生对话和运行占用，不通过 connect-bot。它不采用 connect-bot 的会话分组生命周期。
 _Avoid_: connect-bot 断开后的会话, 手动重连, 未分组会话
+
+**durable 编排运行**:
+承载 chief 委派或 scheduler 直接发起的 Map 调用及其派生工作的持久运行记录，包含各管理会话及外部执行关联。它跨进程恢复，不等于一次模型回答、一个进程或一张 Map 的单次调用。
+_Avoid_: 进程运行实例, 单次 Round, 单个 Map Run
+
+**Map 调用**:
+durable 编排运行中对一张 Map 的一次具体执行，具有独立输入、管理会话、节点执行及结果，可包含嵌套 Map 调用。管理会话空闲不表示调用完成，成功结束需要显式完成操作。
+_Avoid_: Map 定义, manager 回答完成, 独立后端 Run 记录
+
+**节点执行尝试**:
+某次 Map 调用中一个节点的一次执行身份，关联本次派发输入、外部执行或子 Map 调用及收到的报告。重新执行产生新的尝试，旧报告不转归新尝试。
+_Avoid_: node 定义, 原生会话 ID, 最新报告
 
 **Chat 备忘**:
 用户为某个 Chat 手动维护的一份文字说明，由同一 herdr-bot 实例的访问设备共享；它不是聊天正文，也不是发给 agent 的指示。
@@ -223,7 +235,7 @@ _Avoid_: 运行实例, 自动依赖集合, 已验证的完整发布包
 _Avoid_: Task 列表, agent 列表, Bot 执行器
 
 **scheduler 入口**:
-主界面浏览和编辑服务级 Map、依赖图及共享 Bot 能力说明，并显式发起 Run 的 tab；静态定义的保存与实际运行是不同动作。
+主界面浏览和编辑服务级 Map、依赖图及共享 Bot 能力说明，并显式发起 Map 的 tab；静态定义的保存与实际运行是不同动作。
 _Avoid_: 执行器, 运行监控, zone 计划
 
 **Map**:

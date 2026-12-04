@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import { launchNativeMap } from '../support/mapLaunch'
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
 import { fixtureChatConnection, postChatAgent, postWorkflowFixture, registerChat, retireChat, startServer, type E2EServer } from '../support/support'
@@ -35,7 +36,7 @@ test('session-identity-fork-groups: P12 P31 P45 Rerun preserves selected facts b
     return { native_session: { source: 'herdr:omp', agent: 'omp', kind: 'path', value: file }, session_name: sessionName }
   }
   host.setHerdrBehavior(native('rerun-managed-manager', 'Manager control'))
-  const run = await post('/api/scheduler/maps/rerun.json/runs', { managerTaskId: managerTask, zone, userInput: '' }, 201)
+  const run = await launchNativeMap(host, 'rerun.json', { managerTaskId: managerTask, zone, userInput: '' })
   const manager = fixtureChatConnection(host, { sessionId: 'rerun-managed-manager' })
   await post('/api/workflow/manager/prepare_inputs', { chatId: manager.chatId, fileInputs: [], confirmed: true, reason: 'Verified empty inputs' })
   const originalId = 'rerun-managed-worker'

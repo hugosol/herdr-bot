@@ -1,43 +1,44 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import Markdown from 'react-markdown'
 import './durable-chat.css'
-import { fetchDurableTranscript, observeDurableChats, operateDurableChat, sendDurableInput, type DurableChat, type DurableSnapshot, type DurableTranscript } from '../controllers/chatController'
+import { OperationConfirmation } from './OperationConfirmation'
+import { confirmDurableOperation, type DurableConfirmation, fetchDurableTranscript, observeDurableChats, operateDurableChat, sendDurableInput, type DurableChat, type DurableSnapshot, type DurableTranscript } from '../controllers/chatController'
 
 type ToolSummary = NonNullable<DurableSnapshot['tools']>[number]
-const COMMAND_SUMMARY_LIMIT = 120
 const markdownComponents = { h1: 'h3', h2: 'h3' } as const
 
-function commandSummary(command: string) {
-  const line = command.replace(/[\r\n\u2028\u2029]+[ \t]*/g, ' ')
-  if (line.length <= COMMAND_SUMMARY_LIMIT) return line
-  let prefixEnd = 0
-  let characters = 0
-  for (const character of line) {
-    characters++
-    if (characters > COMMAND_SUMMARY_LIMIT) return line.slice(0, prefixEnd) + '…'
-    if (characters < COMMAND_SUMMARY_LIMIT) prefixEnd += character.length
-  }
-  return line
+function ToolDetail({ label, text, truncated }: { label: string; text: string; truncated?: boolean }) {
+  return <section aria-label={label}>
+    <h4>{label}{truncated && <small>（已截断）</small>}</h4>
+    <pre>{text}</pre>
+  </section>
 }
 
 function toolRow(tool: ToolSummary, historical: boolean) {
-  const argument = tool.name === 'bash' ? commandSummary(tool.command ?? '') : tool.path
+  const description = (tool.summary ?? tool.command ?? tool.path)?.replace(/[\r\n\u2028\u2029]+[ \t]*/g, ' ')
   const result = tool.status !== 'done' ? null
     : tool.isError === true ? '错误' : tool.isError === undefined ? '结果未确认' : null
+  const hasDetails = tool.argumentsText !== undefined || tool.resultText !== undefined || tool.errorText !== undefined
+    || tool.offset !== undefined || tool.limit !== undefined || tool.timeout !== undefined || tool.command !== undefined
   return <li className="durable-tool" data-error={tool.isError === true} key={`tool:${tool.conversationId}:${tool.entryId}:${tool.callId}`}>
     <details>
       <summary>
         <span className="durable-tool-name">{tool.name}</span>
-        <code>{argument || '查看参数'}</code>
+        {description && description !== tool.name && <code>{description}</code>}
         <span className="durable-tool-status">{historical ? '历史状态：' + tool.status : tool.status}</span>
         {result && <span className="durable-tool-result">{result}</span>}
       </summary>
-      <div className="durable-tool-detail">
-        {tool.name === 'bash' && tool.command !== argument && <pre>{tool.command}</pre>}
-        {tool.name === 'read' && tool.offset !== undefined && <small>offset={tool.offset}</small>}
-        {tool.name === 'read' && tool.limit !== undefined && <small>limit={tool.limit}</small>}
-        {tool.name === 'bash' && tool.timeout !== undefined && <small>timeout={tool.timeout}s</small>}
-      </div>
+      {hasDetails && <div className="durable-tool-detail" role="region" aria-label="工具详情" tabIndex={0}>
+        {tool.argumentsText !== undefined ? <ToolDetail label="参数" text={tool.argumentsText} truncated={tool.argumentsTruncated} />
+          : <>
+            {tool.command !== undefined && <ToolDetail label="参数" text={tool.command} />}
+            {tool.offset !== undefined && <small>offset={tool.offset}</small>}
+            {tool.limit !== undefined && <small>limit={tool.limit}</small>}
+            {tool.timeout !== undefined && <small>timeout={tool.timeout}s</small>}
+          </>}
+        {tool.resultText !== undefined && <ToolDetail label="结果" text={tool.resultText} truncated={tool.resultTruncated} />}
+        {tool.errorText !== undefined && <ToolDetail label="错误详情" text={tool.errorText} truncated={tool.errorTruncated} />}
+      </div>}
     </details>
   </li>
 }
@@ -239,10 +240,101 @@ function Composer({ chat, unavailable }: { chat: DurableChat; unavailable: boole
   </form>
 }
 
+type ConfirmationDecision =
+  | { kind: 'submitting' }
+  | { kind: 'uncertain'; message: string }
+  | { kind: 'closed'; message: string; error?: boolean }
+
+const definitiveConfirmationRejections = {
+  'durable-chat-not-found': true,
+  'durable-run-mismatch': true,
+  'durable-operation-conflict': true,
+  'durable-operation-forbidden': true,
+}
+
+const UNKNOWN_CONFIRMATION = '未确认审核结果；不自动重发。'
+
+function ConfirmationQueue({ chat, confirmations, active }: {
+  chat: DurableChat; confirmations?: DurableConfirmation[]; active: boolean
+}) {
+  const key = `pi-durable:confirmations:${chat.runId}`
+  const [decisions, setDecisions] = useState(() => {
+    const restored = new Map<string, ConfirmationDecision>()
+    try {
+      const ids: unknown = JSON.parse(sessionStorage.getItem(key) ?? '[]')
+      if (Array.isArray(ids)) for (const id of ids) {
+        if (typeof id === 'string') restored.set(id, { kind: 'uncertain', message: UNKNOWN_CONFIRMATION })
+      }
+    } catch { /* Unreadable approval state is not used. */ }
+    return restored
+  })
+  const attempted = useRef<Set<string> | null>(null)
+  const [shown, setShown] = useState<{ id: string; expiresAt: number }>()
+  const [notice, setNotice] = useState<{ message: string; error?: boolean }>()
+  const queue = confirmations?.filter(item => decisions.get(item.confirmationId)?.kind !== 'closed')
+  const confirmation = queue?.find(item => item.confirmationId === shown?.id) ?? queue?.[0]
+  const id = confirmation?.confirmationId
+  const expiresAt = confirmation?.expiresAt
+  useLayoutEffect(() => {
+    if (shown?.id === id) return
+    if (shown && !decisions.has(shown.id)) {
+      setNotice({ message: Date.now() >= shown.expiresAt ? '本次审核已过期。' : '本次审核已取消。' })
+    }
+    setShown(id !== undefined && expiresAt !== undefined ? { id, expiresAt } : undefined)
+  }, [id, expiresAt, shown, decisions])
+  const decision = id ? decisions.get(id) : undefined
+
+  function record(id: string, outcome: ConfirmationDecision) {
+    setDecisions(current => new Map(current).set(id, outcome))
+    if (outcome.kind === 'closed') setNotice(outcome)
+    else if (outcome.kind === 'uncertain') setNotice({ message: outcome.message, error: true })
+  }
+
+  async function decide(approved: boolean) {
+    if (!confirmation || !id || !active || decision?.kind === 'submitting') return
+    if (decision?.kind === 'uncertain') {
+      record(id, { kind: 'closed', message: decision.message, error: true })
+      return
+    }
+    if (Date.now() >= confirmation.expiresAt) {
+      record(id, { kind: 'closed', message: '本次审核已过期。' })
+      return
+    }
+    const sent = attempted.current ??= new Set(decisions.keys())
+    if (sent.has(id)) return
+    sent.add(id)
+    try {
+      sessionStorage.setItem(key, JSON.stringify([...sent]))
+    } catch {
+      record(id, { kind: 'closed', message: '无法保存本次审核标识；未提交审核。', error: true })
+      return
+    }
+    setNotice(undefined)
+    record(id, { kind: 'submitting' })
+    const receipt = await confirmDurableOperation(chat, id, approved)
+    if (receipt.kind === 'ok') {
+      record(id, { kind: 'closed', message: approved ? '批准已提交，不代表业务已完成。' : '已拒绝本次操作。' })
+    } else if (receipt.kind === 'rejected' && Object.hasOwn(definitiveConfirmationRejections, receipt.code)) {
+      record(id, { kind: 'closed', message: receipt.message, error: true })
+    } else {
+      record(id, { kind: 'uncertain', message: UNKNOWN_CONFIRMATION })
+    }
+  }
+
+  return <>
+    {active && confirmation && <OperationConfirmation key={id}
+      title={confirmation.title} message={confirmation.message} expiresAt={confirmation.expiresAt}
+      busy={decision?.kind === 'submitting'} error={decision?.kind === 'uncertain' ? decision.message : null}
+      approveDisabled={decision?.kind === 'uncertain'} onApprove={() => void decide(true)} onReject={() => void decide(false)} />}
+    {notice && !(active && decision?.kind === 'uncertain') && <p role={notice.error ? 'alert' : 'status'}>{notice.message}</p>}
+  </>
+}
+
 type Operation = { pending?: boolean; error?: string }
 type Operations = Partial<Record<'abort' | 'release', Operation>>
 
 function tabFeedback(snapshot: DurableSnapshot | undefined, launch: DurableChat, operations?: Operations) {
+  if (snapshot?.confirmations?.length && snapshot.status === 'ready') return { kind: 'working', text: '等待审核' }
   if (operations?.release?.error || snapshot?.releaseFailure) return { kind: 'failure', text: '释放未确认' }
   if (operations?.release?.pending || snapshot?.status === 'releasing') return { kind: 'working', text: '释放中' }
   if (snapshot?.abortCompleted) return { kind: 'completed', text: '已中止' }
@@ -251,14 +343,16 @@ function tabFeedback(snapshot: DurableSnapshot | undefined, launch: DurableChat,
   if ((snapshot?.status ?? launch.status) === 'failed') return { kind: 'failure', text: '失败' }
   if (snapshot?.working) return { kind: 'working', text: '处理中' }
   if (snapshot?.inputFailure) return { kind: 'failure', text: '失败' }
-  if (snapshot?.inputCompleted) return { kind: 'completed', text: '已完成' }
+  if (snapshot?.workflow?.calls.some(call => call.status === 'active')) return { kind: 'working', text: '流程未结束' }
+  if (snapshot?.inputCompleted) return { kind: 'completed', text: snapshot.workflow ? '本轮已回复' : '已完成' }
   if (launch.initialInputFailure) return { kind: 'failure', text: '失败' }
   return null
 }
 
-export function DurableChatWorkspace({ chats, selectedId, onSelect, onReleased }: {
+export function DurableChatWorkspace({ chats, selectedId, active = true, onSelect, onReleased }: {
   chats: DurableChat[]
   selectedId: string | null
+  active?: boolean
   onSelect: (id: string) => void
   onReleased: (chatId: string, runId: string) => void
 }) {
@@ -392,8 +486,18 @@ export function DurableChatWorkspace({ chats, selectedId, onSelect, onReleased }
         {failure && <p role="alert">{failure.message}{failure.exitUnconfirmed && ' 尚未确认进程树退出，仍保留占用。'}</p>}
         {snapshot?.inputFailure && <p role="alert">{snapshot.inputFailure.message}</p>}
         {historyError && <p role="alert">{historyError}</p>}
+        {snapshot?.workflow && snapshot.workflow.calls.length > 0 && <details className="durable-workflow">
+          <summary>Map 调用 · {snapshot.workflow.calls.length}</summary>
+          <p>会话空闲不表示流程结束。外部节点不会随内部取消自动停止。</p>
+          {snapshot.workflow.calls.map(call => <section key={call.callId} aria-label={call.mapTitle + ' ' + call.callId}>
+            <h3>{call.mapTitle} · {call.status === 'finished' ? '已结束' : call.status === 'cancelled' ? '已取消' : '执行中'}</h3>
+            <small>{call.callId}{call.parentCallId && ' · 父调用 ' + call.parentCallId}</small>
+            <ul>{call.nodes.map(node => <li key={node.nodeId}>{node.nodeId} · {node.status}</li>)}</ul>
+          </section>)}
+        </details>}
+        <ConfirmationQueue chat={chat} confirmations={snapshot?.confirmations} active={active && selectedId === chat.chatId && !unavailable} />
         </div>
-        <TranscriptViewport transcript={transcript} snapshot={snapshot} active={selectedId === chat.chatId} />
+        <TranscriptViewport transcript={transcript} snapshot={snapshot} active={active && selectedId === chat.chatId} />
         <Composer chat={chat} unavailable={unavailable} />
       </section>
     })}

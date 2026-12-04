@@ -35,6 +35,9 @@ const DATABASE: &str = "conversation.sqlite";
 const METADATA: &str = "chat.json";
 
 mod history;
+mod map;
+pub(crate) use map::{check_map_runtime, map_receipt, start_map, supported_thinking};
+pub(crate) mod workflow;
 
 const ABORT_TIMEOUT: Duration = Duration::from_secs(3);
 
@@ -45,17 +48,30 @@ pub(crate) struct Runtime {
     cli: PathBuf,
     proxy: Option<String>,
     chats: Mutex<HashMap<String, Arc<Chat>>>,
+    host: std::sync::OnceLock<std::sync::Weak<AppState>>,
+    workflow: Option<workflow::Workflow>,
 }
 
 impl Runtime {
     pub(crate) fn new(config: &Config) -> Self {
         let cli = config.roots.resolve(Path::new("${core.roots.project}/pi-durable/cli.mjs"), &config.base_directory)
             .unwrap_or_else(|_| config.base_directory.join("pi-durable/cli.mjs"));
-        Self { config: config.pi_durable.clone(), cli, proxy: config.proxy.clone(), chats: Mutex::default() }
+        Self { config: config.pi_durable.clone(), cli, proxy: config.proxy.clone(), chats: Mutex::default(),
+            host: std::sync::OnceLock::new(), workflow: config.pi_durable.as_ref().map(workflow::Workflow::new) }
     }
+
+    pub(crate) fn attach(&self, state: &Arc<AppState>) { let _ = self.host.set(Arc::downgrade(state)); }
 
     fn get(&self, id: &str) -> Option<Arc<Chat>> {
         self.chats.lock().unwrap().get(id).cloned()
+    }
+
+    pub(crate) fn is_chief(&self, id: &str) -> bool {
+        self.get(id).is_some_and(|chat| chat.purpose == Some(Purpose::Chief) && chat.ready())
+    }
+
+    pub(crate) fn revoke_chief(&self, id: &str) {
+        if let Some(chat) = self.get(id).filter(|chat| chat.purpose == Some(Purpose::Chief)) { chat.confirmations.cancel_all(&chat); }
     }
 
     pub(crate) fn contains_chat(&self, id: &str) -> bool {
@@ -63,17 +79,29 @@ impl Runtime {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Purpose { Chief, Manager }
+
 struct Chat {
     id: String,
     run_id: String,
     launch: Launch,
     cwd: String,
+    purpose: Option<Purpose>,
+    instructions: Option<String>,
     resume_conversation: Option<u64>,
+    map_plan: Option<serde_json::Value>,
+    launch_run_id: Option<String>,
+    receipts: Mutex<HashMap<u64, oneshot::Sender<(String, Option<MapReceipt>)>>>,
     status: watch::Sender<View>,
     process: Mutex<Option<WindowsOwnedRuntime>>,
     stdin: Arc<Mutex<Option<PipeWriter>>>,
     next_command: AtomicU64,
     pending: PendingInputs,
+    confirmations: workflow::Confirmations,
+    chief: Arc<crate::chief::Authority>,
+    chief_claim: Mutex<Option<String>>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -102,6 +130,7 @@ struct TaskRequest {
     thinking: Option<String>,
     prompt: Option<String>,
     input: Option<String>,
+    purpose: Option<Purpose>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -120,20 +149,26 @@ struct PreparedLaunch {
     source_task_id: Option<String>,
     launch_options: Option<TaskLaunchOptions>,
     initial_input: String,
+    purpose: Option<Purpose>,
 }
 
 impl LaunchRequest {
     async fn prepare(self, state: &AppState) -> Result<PreparedLaunch, chats::Error> {
         use chats::Error;
-        let (mut launch, cwd, source_task_id, launch_options, initial_input) = match self {
+        let (mut launch, cwd, source_task_id, launch_options, initial_input, purpose) = match self {
             Self::Direct(launch) => {
                 let cwd = chats::chat_zone(state, &launch.zone_id).await?;
-                (launch, cwd, None, None, String::new())
+                (launch, cwd, None, None, String::new(), None)
             }
             Self::Task(input) => {
                 let mut task = state.tasks.get(&input.task_id).await.map_err(|error| Error::Task(error, ""))?;
-                if task.agent != Agent::PiDurable || task.task_type != TaskType::Normal {
-                    return Err(Error::Invalid("durable-task-required", "此入口仅支持 pi-durable 普通 Task。".into()));
+                let expected = match input.purpose {
+                    Some(Purpose::Chief) => TaskType::Chief,
+                    Some(Purpose::Manager) => return Err(Error::Invalid("durable-manager-map-required", "durable manager 必须通过 Map 发起。".into())),
+                    None => TaskType::Normal,
+                };
+                if task.agent != Agent::PiDurable || task.task_type != expected {
+                    return Err(Error::Invalid("durable-task-required", "实际 Task 的 agent 与角色必须匹配所选发起入口。".into()));
                 }
                 if task.env.suite.is_some() || task.trigger.skill.is_some() {
                     return Err(Error::Invalid("durable-options-unsupported", "pi-durable 不支持 Suite、扩展或初始 Skill；请修正来源 Task。".into()));
@@ -161,13 +196,16 @@ impl LaunchRequest {
                 let model = resolved.provider_model.ok_or_else(|| Error::Invalid("invalid-model", "pi-durable 必须选择明确的模型。".into()))?;
                 let thinking = Thinking::parse(resolved.thinking.as_deref().unwrap_or("off"))
                     .ok_or_else(|| Error::Invalid("unsupported-durable-thinking", "pi-durable 不支持该思考级别。".into()))?;
-                let initial = state.prompts.task(&task.trigger.prompt, None, input.input.as_deref().unwrap_or_default(), &[])
-                    .map_err(|error| Error::Invalid("prompt-dictionary-invalid", error.to_string()))?;
+                let user_input = input.input.as_deref().unwrap_or_default();
+                let initial = if input.purpose.is_some() { user_input.to_owned() } else {
+                    state.prompts.task(&task.trigger.prompt, None, user_input, &[])
+                        .map_err(|error| Error::Invalid("prompt-dictionary-invalid", error.to_string()))?
+                };
                 if initial.len() > MAX_INPUT {
                     return Err(Error::Invalid("invalid-durable-input", "初始指示和输入合计不得超过 64 KiB。".into()));
                 }
                 let options = TaskLaunchOptions { agent: task.agent, trigger: task.trigger, chat_name_rule: task.chat_name, input: input.input };
-                (Launch { zone_id, name, model, thinking }, cwd, Some(task.id), Some(options), initial)
+                (Launch { zone_id, name, model, thinking }, cwd, Some(task.id), Some(options), initial, input.purpose)
             }
         };
         if launch.name.trim().is_empty() || launch.name.contains(['\r', '\n']) {
@@ -177,7 +215,7 @@ impl LaunchRequest {
             return Err(Error::Invalid("invalid-model", "请选择 provider/model 格式的模型。".into()));
         }
         launch.zone_id = launch.zone_id.trim().to_owned();
-        Ok(PreparedLaunch { launch, cwd, source_task_id, launch_options, initial_input })
+        Ok(PreparedLaunch { launch, cwd, source_task_id, launch_options, initial_input, purpose })
     }
 }
 
@@ -206,6 +244,8 @@ struct View {
     run_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     conversation_id: Option<u64>,
+    #[serde(skip_serializing)]
+    anchor_conversation_id: Option<u64>,
     name: String,
     zone_id: String,
     model: String,
@@ -221,6 +261,12 @@ struct View {
     launch_options: Option<TaskLaunchOptions>,
     #[serde(skip_serializing_if = "Option::is_none")]
     initial_input_failure: Option<InputResult>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    purpose: Option<Purpose>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    confirmations: Vec<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    workflow: Option<serde_json::Value>,
     messages: VecDeque<Message>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     tools: Vec<ToolSummary>,
@@ -258,34 +304,36 @@ struct ToolSummary {
     status: ToolStatus,
     #[serde(skip_serializing_if = "Option::is_none")]
     is_error: Option<bool>,
-    #[serde(flatten)]
-    tool: ToolArguments,
+    name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    command: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    offset: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    limit: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    timeout: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    summary: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    arguments_text: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    arguments_truncated: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    result_text: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    result_truncated: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error_text: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error_truncated: Option<bool>,
 }
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 enum ToolStatus { Pending, Running, Sleeping, Waiting, Done }
-
-#[derive(Deserialize, Serialize)]
-#[serde(tag = "name", rename_all = "lowercase")]
-enum ToolArguments {
-    Read {
-        #[serde(skip_serializing_if = "Option::is_none")]
-        path: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        offset: Option<f64>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        limit: Option<f64>,
-    },
-    Write { #[serde(skip_serializing_if = "Option::is_none")] path: Option<String> },
-    Edit { #[serde(skip_serializing_if = "Option::is_none")] path: Option<String> },
-    Bash {
-        #[serde(skip_serializing_if = "Option::is_none")]
-        command: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        timeout: Option<f64>,
-    },
-}
 
 impl ToolSummary {
     fn identity(&self) -> (u64, u64, &str) {
@@ -319,7 +367,7 @@ enum FailureCode {
     NodeNotFound, NodeStartFailed, CliNotFound, RuntimeVersion, RuntimeDependency,
     AuthFile, AuthMissing, AuthInvalid, ModelConfiguration, StorageInitialization, InitializationTimeout,
     ProcessExited, InvalidProtocol, ObservationFailed, StorageMissing, StorageCorrupt, StorageIncomplete,
-    StorageOccupied, CwdUnavailable, ProxyConfiguration,
+    StorageOccupied, CwdUnavailable, ProxyConfiguration, ChiefRegistrationFailed, WorkflowIncompatible,
 }
 
 #[derive(Serialize)]
@@ -352,12 +400,14 @@ impl FailureCode {
             Self::StorageMissing => "找不到原 pi-durable 数据库。",
             Self::StorageCorrupt => "原 pi-durable 对话存储损坏或无法读取。",
             Self::StorageIncomplete => "原 pi-durable 对话存储未完整初始化。",
+            Self::WorkflowIncompatible => "原 pi-durable workflow 与当前 Map 发起格式不兼容；未修改历史存储。",
             Self::StorageOccupied => "此 Chat 的运行存储已被占用，尚不能恢复。",
             Self::CwdUnavailable => "原工作目录不可用；未在其他目录恢复此 Chat。",
             Self::InitializationTimeout => "未在时限内确认 pi-durable 对话就绪。",
             Self::ProcessExited => "pi-durable 进程已退出。",
             Self::InvalidProtocol => "pi-durable 宿主返回了无效的协议回执。",
             Self::ObservationFailed => "无法继续观察 pi-durable 对话。",
+            Self::ChiefRegistrationFailed => "无法登记当前 pi-durable chief；可能已存在另一 chief。",
         };
         Failure { code: self, message, os_error: None, exit_code: None, exit_unconfirmed: false }
     }
@@ -375,8 +425,30 @@ struct Init<'a> {
     database: &'a Path,
     #[serde(skip_serializing_if = "Option::is_none")]
     conversation_id: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    manager_conversation_id: Option<u64>,
     model: &'a str,
     thinking: Thinking,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    workflow: Option<WorkflowInit<'a>>,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "mode", rename_all = "kebab-case", rename_all_fields = "camelCase")]
+enum WorkflowInit<'a> {
+    Chief { module_path: &'a Path, #[serde(skip_serializing_if = "Option::is_none")] instructions: Option<&'a str> },
+    ManagerStart { module_path: &'a Path, launch_id: &'a str, plan: &'a serde_json::Value },
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct MapReceipt { launch_id: String, call_id: String, conversation_id: u64, anchor_conversation_id: u64 }
+impl MapReceipt {
+    fn matches(&self, launch: &str) -> bool {
+        self.launch_id == launch && self.call_id == format!("map-{launch}")
+            && self.conversation_id != 0 && self.anchor_conversation_id != 0
+            && self.conversation_id != self.anchor_conversation_id
+    }
 }
 
 #[derive(Deserialize)]
@@ -391,9 +463,12 @@ struct Frame {
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 enum RuntimeEvent {
-    Ready { conversation_id: u64, pid: u32 },
+    Ready { conversation_id: u64, manager_conversation_id: Option<u64>, pid: u32 },
+    MapLaunchResult { command_id: u64, launch_id: String, receipt: Option<MapReceipt> },
     HistoryEnd { conversation_id: u64 },
-    Conversation { messages: Vec<Message>, tools: Vec<ToolSummary>, streaming_text: String, working: bool },
+    Conversation { conversation_id: Option<u64>, messages: Vec<Message>, tools: Vec<ToolSummary>, streaming_text: String, working: bool },
+    Operation { operation_id: String, conversation_id: u64, operation: serde_json::Value },
+    Workflow { calls: Vec<serde_json::Value> },
     InputAccepted { command_id: u64, submission_id: u64 },
     InputRejected { command_id: u64 },
     InputCompleted { request_id: String },
@@ -407,6 +482,12 @@ enum RuntimeEvent {
 struct Metadata<S, L, O> {
     chat_id: S,
     conversation_id: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    anchor_conversation_id: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    launch_run_id: Option<S>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    workflow_version: Option<u8>,
     cwd: S,
     #[serde(flatten)]
     launch: L,
@@ -414,6 +495,10 @@ struct Metadata<S, L, O> {
     source_task_id: Option<S>,
     #[serde(skip_serializing_if = "Option::is_none")]
     launch_options: Option<O>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    purpose: Option<Purpose>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    instructions: Option<S>,
 }
 
 pub(crate) fn routes() -> Router<AppState> {
@@ -424,6 +509,7 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/api/chats/pi-durable/{id}", get(read_chat))
         .route("/api/chats/pi-durable/{id}/resume", post(resume))
         .route("/api/chats/pi-durable/{id}/input", post(submit_input))
+        .route("/api/chats/pi-durable/{id}/confirm", post(workflow::confirm))
         .route("/api/chats/pi-durable/{id}/abort", post(abort_chat))
         .route("/api/chats/pi-durable/{id}/release", post(release_chat))
         .route("/api/chats/pi-durable/{id}/events", get(events))
@@ -438,22 +524,33 @@ async fn launch(State(state): State<AppState>, Json(request): Json<LaunchRequest
     let runtime = state.pi_durable;
     let Some(config) = runtime.config.clone() else { return not_configured(); };
     let Ok(id) = crate::herdr::secure_id() else { return identity_failed(); };
-    let PreparedLaunch { launch, cwd, source_task_id, launch_options, initial_input } = prepared;
-    let metadata = Metadata { chat_id: id, conversation_id: 0, cwd, launch, source_task_id, launch_options };
-    let Ok(chat) = Chat::new(metadata, None) else { return identity_failed(); };
+    let PreparedLaunch { launch, cwd, source_task_id, launch_options, initial_input, purpose } = prepared;
+    if let Err(response) = check_purpose(purpose, &config, &state.chief, &id) { return response; }
+    let instructions = if purpose.is_some() {
+        let fixed = &launch_options.as_ref().expect("chief uses a Task").trigger.prompt;
+        match state.prompts.chief(fixed, None, "", &[]) {
+            Ok(instructions) if instructions.len() <= MAX_INPUT => Some(instructions),
+            Ok(_) => return rejected(StatusCode::BAD_REQUEST, "invalid-durable-input", "初始指示不得超过 64 KiB。"),
+            Err(error) => return HttpError(chats::Error::Invalid("prompt-dictionary-invalid", error.to_string())).into_response(),
+        }
+    } else { None };
+    let metadata = Metadata { chat_id: id, conversation_id: 0, anchor_conversation_id: None, launch_run_id: None,
+        workflow_version: purpose.map(|_| 2), cwd, launch, source_task_id, launch_options, purpose, instructions };
+    let Ok(chat) = Chat::new(metadata, None, None, state.chief) else { return identity_failed(); };
     runtime.chats.lock().unwrap().insert(chat.id.clone(), Arc::clone(&chat));
     startup(runtime, chat, config, initial_input).await
 }
 
 async fn resume(State(state): State<AppState>, ChatPath(id): ChatPath<String>) -> Response {
-    let runtime = state.pi_durable;
+    let runtime = Arc::clone(&state.pi_durable);
     let Some(config) = runtime.config.clone() else { return not_configured(); };
     if !history::valid_id(&id) { return not_found(); }
     if let Some(chat) = runtime.get(&id) { return existing_run(&chat); }
     let storage = config.data_directory.join(&id);
+    let metadata_runtime = Arc::clone(&runtime);
     let load = tokio::task::spawn_blocking(move || {
         if !storage.exists() { return None; }
-        Some(history::load(&storage, &id))
+        Some(history::load_available(&metadata_runtime, &storage, &id))
     }).await;
     let metadata = match load {
         Ok(Some(Ok(metadata))) => metadata,
@@ -461,8 +558,15 @@ async fn resume(State(state): State<AppState>, ChatPath(id): ChatPath<String>) -
         Ok(None) => return not_found(),
         Err(_) => return (StatusCode::BAD_GATEWAY, Json(FailureCode::StorageCorrupt.failure())).into_response(),
     };
-    let original = metadata.conversation_id;
-    let Ok(chat) = Chat::new(metadata, Some(original)) else { return identity_failed(); };
+    let original = metadata.anchor_conversation_id.unwrap_or(metadata.conversation_id);
+    if let Err(response) = check_purpose(metadata.purpose, &config, &state.chief, &metadata.chat_id) { return response; }
+    let map_plan = if metadata.purpose == Some(Purpose::Manager) {
+        match workflow::saved_scheduler_plan(&state, &metadata.chat_id) {
+            Ok(plan) => Some(plan),
+            Err(error) => return (StatusCode::BAD_GATEWAY, Json(error)).into_response(),
+        }
+    } else { None };
+    let Ok(chat) = Chat::new(metadata, Some(original), map_plan, state.chief) else { return identity_failed(); };
     {
         use std::collections::hash_map::Entry;
         match runtime.chats.lock().unwrap().entry(chat.id.clone()) {
@@ -485,6 +589,19 @@ fn occupied() -> Response {
     rejected(StatusCode::CONFLICT, "durable-chat-occupied", "此 Chat 的运行存储已被占用，尚不能恢复。")
 }
 
+fn check_purpose(purpose: Option<Purpose>, config: &PiDurableConfig, chief: &crate::chief::Authority, id: &str) -> Result<(), Response> {
+    if purpose.is_none() { return Ok(()); }
+    if config.runtime_module.as_ref().is_none_or(|path| !path.is_file()) {
+        return Err(rejected(StatusCode::SERVICE_UNAVAILABLE, "durable-workflow-not-configured", "未配置可加载的 pi-durable workflow 模块。"));
+    }
+    if purpose == Some(Purpose::Manager) { return Ok(()); }
+    match chief.current() {
+        Ok(Some(claim)) if claim.chat_id.as_deref() != Some(id) => Err(HttpError(chats::Error::Chief(crate::chief::Error::Occupied)).into_response()),
+        Err(error) => Err(HttpError(chats::Error::Chief(error)).into_response()),
+        _ => Ok(()),
+    }
+}
+
 fn not_configured() -> Response {
     rejected(StatusCode::SERVICE_UNAVAILABLE, "durable-not-configured", "未配置 pi-durable 运行环境。")
 }
@@ -497,11 +614,12 @@ async fn startup(runtime: Arc<Runtime>, chat: Arc<Chat>, config: PiDurableConfig
     let mut observer = chat.status.subscribe();
     let cli = runtime.cli.clone();
     let proxy = runtime.proxy.clone();
+    let host = runtime.host.get().cloned().unwrap_or_default();
     // Once accepted, startup owns its deadline even if the HTTP caller disconnects.
     let startup = tokio::spawn(async move {
         let mut ready = chat.status.subscribe();
         let job = Arc::clone(&chat);
-        if tokio::task::spawn_blocking(move || job.start(config, &cli, proxy.as_deref())).await.is_err() {
+        if tokio::task::spawn_blocking(move || job.start(config, &cli, proxy.as_deref(), host)).await.is_err() {
             chat.fail(FailureCode::ProcessExited.failure());
         }
         if tokio::time::timeout(READY_TIMEOUT, ready.wait_for(|view| view.status != Status::Starting)).await.is_err() {
@@ -514,7 +632,7 @@ async fn startup(runtime: Arc<Runtime>, chat: Arc<Chat>, config: PiDurableConfig
                 chat.status.send_modify(|view| view.initial_input_failure = Some(result));
             }
         }
-        if chat.resume_conversation.is_some() {
+        if chat.resume_conversation.is_some() || chat.purpose == Some(Purpose::Manager) {
             let mut chats = runtime.chats.lock().unwrap();
             let failed = chat.status.borrow().failure.as_ref().is_some_and(|failure| !failure.exit_unconfirmed);
             if failed && chats.get(&chat.id).is_some_and(|current| Arc::ptr_eq(current, &chat)) {
@@ -745,6 +863,7 @@ async fn abort_chat(State(state): State<AppState>, ChatPath(id): ChatPath<String
         return rejected(StatusCode::CONFLICT, "durable-abort-unavailable", "该 Chat 运行实例当前不可中止。");
     }
     // Dispatch and track completion even when the HTTP client goes away.
+    chat.confirmations.cancel_all(&chat);
     let abort = tokio::spawn(async move {
         let writer = Arc::clone(&chat.stdin);
         let bytes = encode_command(&Command::Abort { command_id }).expect("serializable abort command");
@@ -803,6 +922,7 @@ async fn release_chat(State(state): State<AppState>, ChatPath(id): ChatPath<Stri
         process.take();
         chat.stdin.lock().unwrap().take();
         chat.pending.lock().unwrap().clear();
+        chat.close_workflow();
         let mut chats = runtime.chats.lock().unwrap();
         // Publish while holding the registry lock so subsequent recovery
         // cannot claim the Chat before the old run has its terminal state.
@@ -821,29 +941,56 @@ fn not_found() -> Response {
 }
 
 impl Chat {
-    fn new(metadata: history::StoredChat, resume_conversation: Option<u64>) -> io::Result<Arc<Self>> {
-        let Metadata { chat_id: id, launch, cwd, source_task_id, launch_options, .. } = metadata;
+    fn new(metadata: history::StoredChat, resume_conversation: Option<u64>, map_plan: Option<serde_json::Value>, chief: Arc<crate::chief::Authority>) -> io::Result<Arc<Self>> {
+        let Metadata { chat_id: id, conversation_id, launch_run_id, launch, cwd, source_task_id, launch_options, purpose, instructions, .. } = metadata;
         let run_id = crate::herdr::secure_id()?;
         let initial = View {
-            chat_id: id.clone(), run_id: run_id.clone(), conversation_id: resume_conversation,
+            chat_id: id.clone(), run_id: run_id.clone(), conversation_id: resume_conversation.map(|_| conversation_id),
+            anchor_conversation_id: resume_conversation,
             name: launch.name.clone(), zone_id: launch.zone_id.clone(), status: Status::Starting,
             model: launch.model.clone(), thinking: launch.thinking,
             pid: None, failure: None, messages: VecDeque::new(), tools: Vec::new(), streaming_text: String::new(),
             working: false, input_completed: None, input_failure: None,
             abort: None, abort_completed: false, abort_failure: None, release_failure: None,
-            source_task_id, launch_options, initial_input_failure: None,
+            source_task_id, launch_options, initial_input_failure: None, purpose, confirmations: Vec::new(), workflow: None,
         };
         Ok(Arc::new(Self {
-            id, run_id, launch, cwd, resume_conversation, status: watch::Sender::new(initial), process: Mutex::new(None),
+            id, run_id, launch, cwd, purpose, instructions, resume_conversation, map_plan, launch_run_id, receipts: Mutex::default(),
+            status: watch::Sender::new(initial), process: Mutex::new(None),
             stdin: Arc::default(), next_command: AtomicU64::new(1), pending: Mutex::default(),
+            confirmations: workflow::Confirmations::default(), chief, chief_claim: Mutex::default(),
         }))
     }
 
-    fn start(self: Arc<Self>, config: PiDurableConfig, cli: &Path, proxy: Option<&str>) {
-        if let Err(failure) = self.start_process(config, cli, proxy) { self.fail(failure); }
+    fn ready(&self) -> bool { self.status.borrow().status == Status::Ready }
+    fn anchor(&self) -> Option<u64> { self.status.borrow().anchor_conversation_id }
+
+    fn metadata(&self, conversation_id: u64, anchor_conversation_id: Option<u64>) -> Vec<u8> {
+        let view = self.status.borrow();
+        serde_json::to_vec(&Metadata { chat_id: self.id.as_str(), conversation_id, anchor_conversation_id,
+            launch_run_id: (self.purpose == Some(Purpose::Manager)).then(|| self.launch_run_id.as_deref().unwrap_or(&self.run_id)),
+            workflow_version: self.purpose.map(|_| 2), cwd: self.cwd.as_str(), launch: &self.launch,
+            source_task_id: view.source_task_id.as_deref(), launch_options: view.launch_options.as_ref(),
+            purpose: self.purpose, instructions: self.instructions.as_deref(),
+        }).expect("serializable Chat metadata")
     }
 
-    fn start_process(self: &Arc<Self>, config: PiDurableConfig, cli: &Path, proxy: Option<&str>) -> Result<(), Failure> {
+    async fn send_frame(&self, frame: serde_json::Value) -> io::Result<()> {
+        let stdin = self.stdin.clone();
+        let bytes = encode_command(&frame).map_err(io::Error::other)?;
+        tokio::task::spawn_blocking(move || write_pipe(&stdin, &bytes)).await.map_err(io::Error::other)?
+    }
+
+    fn close_workflow(&self) {
+        self.confirmations.cancel_all(self);
+        if let Some(claim) = self.chief_claim.lock().unwrap().take() { let _ = self.chief.release(&claim); }
+    }
+
+    fn start(self: Arc<Self>, config: PiDurableConfig, cli: &Path, proxy: Option<&str>, host: std::sync::Weak<AppState>) {
+        if let Err(failure) = self.start_process(config, cli, proxy, host) { self.fail(failure); }
+    }
+
+    fn start_process(self: &Arc<Self>, config: PiDurableConfig, cli: &Path, proxy: Option<&str>, host: std::sync::Weak<AppState>) -> Result<(), Failure> {
         let Some(executable) = resolve_node(&config.node) else { return Err(FailureCode::NodeNotFound.failure()); };
         if !cli.is_file() { return Err(FailureCode::CliNotFound.failure()); }
         let storage = config.data_directory.join(&self.id);
@@ -853,7 +1000,11 @@ impl Chat {
         } else {
             FileStore.with(std::slice::from_ref(&storage), |files| {
                 files.create_dir_all(&config.data_directory)?;
-                files.create_dir(&storage)
+                files.create_dir(&storage)?;
+                if self.purpose == Some(Purpose::Manager) {
+                    files.create(&storage.join(map::PENDING_METADATA), &self.metadata(0, None))?;
+                }
+                Ok(())
             }).and_then(|result| result).map_err(|error| FailureCode::StorageInitialization.io(error))?;
         }
 
@@ -875,7 +1026,15 @@ impl Chat {
         let init = Init {
             chat_id: &self.id, run_id: &self.run_id, cwd: &self.cwd, auth_file: &config.auth_file,
             proxy, database: &storage.join(DATABASE), conversation_id: self.resume_conversation,
+            manager_conversation_id: if self.purpose == Some(Purpose::Manager) { self.status.borrow().conversation_id } else { None },
             model: &self.launch.model, thinking: self.launch.thinking,
+            workflow: self.purpose.map(|purpose| {
+                let module_path = config.runtime_module.as_deref().expect("workflow module validated");
+                match purpose {
+                    Purpose::Chief => WorkflowInit::Chief { module_path, instructions: self.instructions.as_deref() },
+                    Purpose::Manager => WorkflowInit::ManagerStart { module_path, launch_id: &self.id, plan: self.map_plan.as_ref().expect("standalone plan validated") },
+                }
+            }),
         };
         let bytes = encode_command(&init).expect("serializable Chat initialization");
         *self.stdin.lock().unwrap() = Some(stdin);
@@ -894,18 +1053,23 @@ impl Chat {
             loop {
                 let frame = read_frame(&mut reader, &mut line);
                 let Some(chat) = weak.upgrade() else { return; };
-                let result = frame.and_then(|frame| chat.event(frame, &storage));
+                let result = frame.and_then(|frame| chat.event(frame, &storage, &host));
                 if let Err(failure) = result { chat.fail(failure); return; }
             }
         });
         Ok(())
     }
 
-    fn event(&self, frame: Frame, storage: &Path) -> Result<(), Failure> {
+    fn event(self: &Arc<Self>, frame: Frame, storage: &Path, host: &std::sync::Weak<AppState>) -> Result<(), Failure> {
         if frame.chat_id != self.id { return Err(FailureCode::InvalidProtocol.failure()); }
         if frame.run_id != self.run_id { return Ok(()); }
         match frame.event {
-            RuntimeEvent::Ready { conversation_id, pid } if conversation_id != 0 && pid != 0 => {
+            RuntimeEvent::Ready { conversation_id, manager_conversation_id, pid } if conversation_id != 0 && pid != 0 => {
+                let visible = match (self.purpose, manager_conversation_id) {
+                    (Some(Purpose::Manager), Some(manager)) if manager != 0 && manager != conversation_id => manager,
+                    (Some(Purpose::Manager), _) | (_, Some(_)) => return Err(FailureCode::InvalidProtocol.failure()),
+                    (_, None) => conversation_id,
+                };
                 // Serialize timeout and initialization; never publish metadata for a timed-out startup.
                 let process = self.process.lock().unwrap();
                 if self.status.borrow().status != Status::Starting
@@ -918,29 +1082,36 @@ impl Chat {
                 {
                     return Err(FailureCode::InvalidProtocol.failure());
                 }
-                if let Some(original) = self.resume_conversation {
-                    if conversation_id != original { return Err(FailureCode::StorageIncomplete.failure()); }
-                    let command = encode_command(&Command::Resume).expect("serializable Resume command");
-                    write_pipe(&self.stdin, &command).map_err(|error| FailureCode::InvalidProtocol.io(error))?;
-                } else {
-                    let path = storage.join(METADATA);
-                    let bytes = {
-                        let view = self.status.borrow();
-                        let metadata = Metadata {
-                            chat_id: self.id.as_str(), conversation_id, cwd: self.cwd.as_str(), launch: &self.launch,
-                            source_task_id: view.source_task_id.as_deref(), launch_options: view.launch_options.as_ref(),
-                        };
-                        serde_json::to_vec(&metadata).expect("serializable Chat metadata")
-                    };
+                if self.resume_conversation.is_some_and(|original| conversation_id != original || self.status.borrow().conversation_id != Some(visible)) {
+                    return Err(FailureCode::StorageIncomplete.failure());
+                }
+                if self.purpose == Some(Purpose::Chief) {
+                    let claim = self.chief.register_durable(&self.id).map_err(|_| FailureCode::ChiefRegistrationFailed.failure())?;
+                    *self.chief_claim.lock().unwrap() = Some(claim);
+                }
+                let path = storage.join(METADATA);
+                if self.resume_conversation.is_none() || self.purpose == Some(Purpose::Manager) && !path.is_file() {
+                    let bytes = self.metadata(visible, manager_conversation_id.map(|_| conversation_id));
                     FileStore.with(std::slice::from_ref(&path), |files| {
                         files.publish_checked(&path, &bytes, PublishMode::Create, |_| Ok(()), |error| error)
                     }).and_then(|result| result).map_err(|error| FailureCode::StorageInitialization.io(error))?;
                 }
                 self.status.send_modify(|view| {
-                    view.conversation_id = Some(conversation_id);
+                    view.conversation_id = Some(visible);
+                    view.anchor_conversation_id = Some(conversation_id);
                     view.pid = Some(pid);
                     view.status = Status::Ready;
                 });
+                if self.resume_conversation.is_some() {
+                    let command = encode_command(&Command::Resume).expect("serializable Resume command");
+                    write_pipe(&self.stdin, &command).map_err(|error| FailureCode::InvalidProtocol.io(error))?;
+                }
+                Ok(())
+            }
+            RuntimeEvent::MapLaunchResult { command_id, launch_id, receipt } => {
+                if let Some(sender) = self.receipts.lock().unwrap().remove(&command_id) {
+                    let _ = sender.send((launch_id, receipt));
+                }
                 Ok(())
             }
             RuntimeEvent::Error { code } => Err(code.failure()),
@@ -960,9 +1131,19 @@ impl Chat {
                 });
                 Ok(())
             }
-            RuntimeEvent::Conversation { messages, tools, streaming_text, working } => {
+            RuntimeEvent::Operation { operation_id, conversation_id, operation } => {
+                let state = host.upgrade().ok_or_else(|| FailureCode::InvalidProtocol.failure())?;
+                tokio::spawn(workflow::handle(state, self.clone(), operation_id, conversation_id, operation));
+                Ok(())
+            }
+            RuntimeEvent::Workflow { calls } if self.purpose.is_some() => {
+                self.status.send_modify(|view| view.workflow = Some(serde_json::json!({"calls":calls})));
+                Ok(())
+            }
+            RuntimeEvent::Conversation { conversation_id, messages, tools, streaming_text, working } => {
                 self.status.send_if_modified(|view| {
                     let restoring = self.resume_conversation.is_some() && view.status == Status::Starting;
+                    if conversation_id.is_some() && view.conversation_id != conversation_id { return false; }
                     if !restoring && !matches!(view.status, Status::Ready | Status::Aborting) { return false; }
                     for message in messages {
                         if view.messages.len() == MESSAGE_WINDOW { view.messages.pop_front(); }
@@ -1043,6 +1224,7 @@ impl Chat {
             view.streaming_text.clear();
         });
         self.pending.lock().unwrap().clear();
+        self.close_workflow();
     }
 }
 

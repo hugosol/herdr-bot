@@ -1,4 +1,4 @@
-import { act, render, screen, within } from '@testing-library/react'
+import { act, cleanup, render, screen, within } from '@testing-library/react'
 import userEvent, { type UserEvent } from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 import App from '../../src/app/App'
@@ -238,43 +238,38 @@ it('pi-durable:tools updates the original row through all native states and rest
   expect(transcript.getAllByRole('listitem')).toEqual([rowFor('right/same.txt'), row])
 })
 
-it('pi-durable:tools shows only the approved single-line fields and does not treat done as success', async () => {
-  // S1/P29/P31/P32: fixed examples distinguish preserving the pipeline
-  // from program-only output, clipping from wrapping, and an absent result
-  // from a successful one. Payload sentinels remain valid assistant text.
+it('pi-durable:tools accepts registered names and renders only bounded detail after expansion', async () => {
   const user = openApp()
   await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
   await launch(user, 'Alpha')
   const transcript = within(screen.getByRole('list', { name: '对话正文' }))
-  const tool = { conversationId: 1, entryId: 2, status: 'done', isError: false }
-  const payload = ['private-write', 'private-old', 'private-new', 'private-result', 'private-stdout', 'private-stderr']
-  const short = "printf 'a  b' |\r\n  sed 's/a/A/'\n\t| tee output.txt"
-  const longPrefix = 'printf %s "' + 'x'.repeat(108)
+  const tool = { conversationId: 1, entryId: 2, status: 'done' }
+  const errorText = 'Search outcome uncertain. ' + 'e'.repeat(1974)
+  const resultText = 'Receipt accepted. ' + 'r'.repeat(7982)
   emitSnapshot(alpha, { working: false, tools: [
-    { ...tool, callId: 'r', name: 'read', path: 'left/same.txt', offset: 2, limit: 1, result: payload[3] },
-    { ...tool, callId: 'w', name: 'write', path: 'right/same.txt', content: payload[0] },
-    { ...tool, callId: 'e', name: 'edit', path: 'edits/same.txt', edits: [{ oldText: payload[1], newText: payload[2] }] },
-    { ...tool, callId: 'b1', name: 'bash', command: short, timeout: 3, isError: undefined, stdout: payload[4], stderr: payload[5] },
-    { ...tool, callId: 'b2', name: 'bash', command: longPrefix + '" | tee discarded.txt' },
-  ], messages: [{ entryId: 3, role: 'assistant', text: payload.join(' ') }] })
-  const [read, write, edit, shell, clipped, answer] = transcript.getAllByRole('listitem')
-  expect(within(read).getByText('left/same.txt', { exact: true })).toBeVisible()
-  await user.click(read.querySelector('summary')!)
-  await user.click(shell.querySelector('summary')!)
-  expect(within(read).getByText('offset=2', { exact: true })).toBeVisible()
-  expect(within(read).getByText('limit=1', { exact: true })).toBeVisible()
-  expect(within(write).getByText('right/same.txt', { exact: true })).toBeVisible()
-  expect(within(edit).getByText('edits/same.txt', { exact: true })).toBeVisible()
-  expect(shell.querySelector('code')?.textContent).toBe("printf 'a  b' | sed 's/a/A/' | tee output.txt")
-  expect(within(shell).getByText('timeout=3s', { exact: true })).toBeVisible()
-  expect(within(shell).getByText('done', { exact: true })).toBeVisible()
-  expect(within(shell).getByText('结果未确认', { exact: true })).toBeVisible()
-  expect(clipped.querySelector('code')?.textContent).toBe(longPrefix + '…')
-  expect(within(clipped).queryByText(/timeout|结果未确认|错误/)).not.toBeInTheDocument()
-  for (const row of [read, write, edit, shell, clipped]) {
-    for (const sentinel of payload) expect(row).not.toHaveTextContent(sentinel)
-  }
-  expect(answer).toHaveTextContent(payload.join(' '))
+    { ...tool, callId: 'delegation', name: 'chief_delegate', summary: 'Bot workflow · Map · 已接纳', isError: false,
+      argumentsText: '{"botId":"workflow"}', resultText, resultTruncated: true },
+    { ...tool, callId: 'search', name: 'custom_search', isError: true,
+      argumentsText: '{"query":"owned"}', errorText, errorTruncated: true },
+    { ...tool, callId: 'shell', name: 'bash', command: 'echo one\n  echo two' },
+  ] })
+  const [delegate, search, shell] = transcript.getAllByRole('listitem')
+  expect(within(delegate).getByText('Bot workflow · Map · 已接纳')).toBeVisible()
+  expect(delegate).not.toHaveTextContent('已完成')
+  expect(within(search).getByText('custom_search')).toBeVisible()
+  expect(within(search).getByText('错误')).toBeVisible()
+  expect(shell.querySelector('code')?.textContent).toBe('echo one echo two')
+  expect(within(shell).getByText('结果未确认')).toBeVisible()
+  expect(within(search).getByText(/^Search outcome uncertain/)).not.toBeVisible()
+  await user.click(delegate.querySelector('summary')!)
+  await user.click(search.querySelector('summary')!)
+  const result = within(delegate).getByRole('region', { name: '结果' })
+  expect(result).toHaveTextContent('已截断')
+  expect(result.querySelector('pre')?.textContent).toBe(resultText)
+  const failure = within(search).getByRole('region', { name: '错误详情' })
+  expect(failure).toHaveTextContent('已截断')
+  expect(failure.querySelector('pre')?.textContent).toBe(errorText)
+  expect(within(search).getByRole('region', { name: '参数' })).toHaveTextContent('{"query":"owned"}')
 })
 
 it('pi-durable:reconnect attaches an active run read-only and fills the SSE gap without stale tool state', async () => {
@@ -407,6 +402,7 @@ it('pi-durable:viewport remains usable without the visual viewport API', async (
 afterEach(() => {
   vi.unstubAllGlobals()
   resetFakeEventSources()
+  sessionStorage.clear()
 })
 
 it('pi-durable:interaction renders native user text and replaces the live partial with a single final answer', async () => {
@@ -517,6 +513,193 @@ it('keeps Enter as a newline and sends the same draft with Ctrl or Meta Enter, b
   expect(inputs[0].requestId).not.toBe(inputs[1].requestId)
   await user.keyboard('{Control>}{Enter}{/Control}')
   expect(inputs).toHaveLength(2)
+})
+
+it('requires explicit durable approval, binds its run and never retries an uncertain receipt', async () => {
+  const submissions: object[] = []
+  const confirm = (url: string, init?: RequestInit) => {
+    if (url === base + '/alpha/confirm') {
+      submissions.push(JSON.parse(String(init?.body)))
+      return Promise.reject(new Error('response lost'))
+    }
+  }
+  const user = openApp(confirm)
+  await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
+  await launch(user, 'Alpha')
+  const expiresAt = Date.now() + 60_000
+  const message = '仓库 example/project\n' + 'x'.repeat(9000) + '\n只读探索，不修改仓库'
+  const pending = [{ confirmationId: 'approval-1', title: '委派 GitHub 探索', message, expiresAt },
+    { confirmationId: 'approval-2', title: '第二个审核', message: '独立参数', expiresAt }]
+  await user.type(screen.getByRole('textbox', { name: '消息' }), '同意')
+  emitSnapshot(alpha, { working: true, confirmations: pending })
+  const approval = within(screen.getByRole('dialog', { name: '委派 GitHub 探索' }))
+  expect(approval.getByLabelText('完整操作预览').textContent).toBe(message)
+  expect(screen.queryByRole('dialog', { name: '第二个审核' })).not.toBeInTheDocument()
+  expect(submissions).toEqual([])
+  await user.click(approval.getByRole('button', { name: '批准本次操作' }))
+  expect(await approval.findByRole('alert')).toHaveTextContent('未确认审核结果；不自动重发。')
+  expect(approval.getByRole('button', { name: '批准本次操作' })).toBeDisabled()
+  expect(approval.queryByRole('button', { name: '拒绝本次操作' })).not.toBeInTheDocument()
+  await user.click(approval.getByRole('button', { name: '关闭' }))
+  expect(screen.getByRole('dialog', { name: '第二个审核' })).toBeVisible()
+  emitSnapshot(alpha, { working: false, confirmations: pending })
+  expect(screen.queryByRole('dialog', { name: '委派 GitHub 探索' })).not.toBeInTheDocument()
+
+  cleanup()
+  const reloaded = openApp((url, init) => url === base && !init?.method ? Response.json({ chats: [alpha] }) : confirm(url, init))
+  await reloaded.click(screen.getByRole('tab', { name: 'pi-durable' }))
+  await screen.findByRole('tab', { name: 'Alpha' })
+  emitSnapshot(alpha, { working: false, confirmations: pending })
+  const restored = within(screen.getByRole('dialog', { name: '委派 GitHub 探索' }))
+  expect(restored.getByRole('alert')).toHaveTextContent('未确认审核结果；不自动重发。')
+  expect(restored.getByRole('button', { name: '批准本次操作' })).toBeDisabled()
+  await reloaded.click(restored.getByRole('button', { name: '关闭' }))
+  expect(submissions).toEqual([{ runId: alpha.runId, confirmationId: 'approval-1', approved: true }])
+})
+
+it('refuses an explicit operation and prevents expired or stale-run approval', async () => {
+  const submissions: object[] = []
+  const user = openApp((url, init) => {
+    if (url === base + '/alpha/confirm') {
+      const body = JSON.parse(String(init?.body))
+      submissions.push(body)
+      return Response.json({ chatId: alpha.chatId, ...body })
+    }
+  })
+  await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
+  await launch(user, 'Alpha')
+  const confirmation = { confirmationId: 'deny-1', title: '发送 chief 报告', message: '完整报告正文', expiresAt: Date.now() + 60_000 }
+  emitSnapshot(alpha, { working: false, confirmations: [confirmation] })
+  await user.click(screen.getByRole('button', { name: '拒绝本次操作' }))
+  expect(await screen.findByText('已拒绝本次操作。')).toBeVisible()
+  expect(submissions).toEqual([{ runId: alpha.runId, confirmationId: 'deny-1', approved: false }])
+  emitSnapshot(alpha, { working: false, confirmations: [{ ...confirmation, confirmationId: 'expired', expiresAt: Date.now() - 1 }] })
+  const expired = within(screen.getByRole('dialog', { name: '发送 chief 报告' }))
+  expect(expired.getByRole('status')).toHaveTextContent('本次审核已过期。')
+  expect(expired.getByRole('button', { name: '批准本次操作' })).toBeDisabled()
+  await user.click(expired.getByRole('button', { name: '关闭' }))
+  expect(submissions).toHaveLength(1)
+
+  const queued = [{ ...confirmation, confirmationId: 'escape', title: 'Esc 待审核' },
+    { ...confirmation, confirmationId: 'cancel', title: '宿主待取消' }]
+  emitSnapshot(alpha, { working: true, confirmations: queued })
+  const dialog = screen.getByRole('dialog', { name: 'Esc 待审核' })
+  act(() => dialog.dispatchEvent(new Event('cancel', { cancelable: true })))
+  expect(await screen.findByRole('dialog', { name: '宿主待取消' })).toBeVisible()
+  expect(submissions).toEqual([
+    { runId: alpha.runId, confirmationId: 'deny-1', approved: false },
+    { runId: alpha.runId, confirmationId: 'escape', approved: false },
+  ])
+  emitSnapshot(alpha, { working: false, confirmations: [] })
+  act(() => chatSource(alpha).emit('snapshot', { ...alpha, runId: 'old-run', working: false,
+    confirmations: [{ ...confirmation, title: '旧进程的审核' }] }))
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  expect(screen.getByText('本次审核已取消。')).toBeVisible()
+  expect(submissions).toHaveLength(2)
+})
+
+it('keeps nested Maps active while managers are idle and only shows explicit finished calls as ended', async () => {
+  const user = openApp()
+  await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
+  const tab = await launch(user, 'Alpha')
+  const parent = { callId: 'map1', mapTitle: '父流程', conversationId: 2, status: 'active',
+    nodes: [{ nodeId: 'child', status: 'waiting-child' }] }
+  const child = { callId: 'map2', parentCallId: 'map1', mapTitle: '子流程', conversationId: 3, status: 'active',
+    nodes: [{ nodeId: 'worker', status: 'launched' }] }
+  emitSnapshot(alpha, { working: false, inputCompleted: 'manager-round', workflow: { calls: [parent, child] } })
+  expect(tab).toHaveTextContent('流程未结束')
+  await user.click(screen.getByText('Map 调用 · 2'))
+  expect(screen.getByRole('heading', { name: '子流程 · 执行中' })).toBeVisible()
+  emitSnapshot(alpha, { working: false, workflow: { calls: [parent, { ...child, status: 'finished',
+    nodes: [{ nodeId: 'worker', status: 'completed' }] }] } })
+  expect(screen.getByRole('heading', { name: '子流程 · 已结束' })).toBeVisible()
+  expect(screen.getByRole('heading', { name: '父流程 · 执行中' })).toBeVisible()
+  expect(tab).toHaveTextContent('流程未结束')
+})
+
+it('launches the selected durable chief Task from the shared chief entry', async () => {
+  let submitted: Record<string, unknown> | undefined
+  const user = openApp((url, init) => {
+    if (url === '/api/chief') return Response.json({ current: null })
+    if (url === '/api/tasks') return Response.json({
+      tasks: [{ id: 'durable-chief-bot', name: 'Durable chief', agent: 'pi-durable', taskType: 'chief', defaultZone: 'zone',
+        chatName: '{task.name}', model: 'fixture/model', thinking: 'medium', skill: null, prompt: '' }],
+      options: { agents: ['pi-durable'], models: ['fixture/model'], thinking: { 'pi-durable': { 'fixture/model': ['medium'] } }, skills: [] },
+    })
+    if (url === '/api/chats/preview') return Response.json({ chatNo: 'a7f3c2', name: 'Durable chief', zone: 'C:\\owned',
+      taskId: 'durable-chief-bot', agent: 'pi-durable', chatNameRule: '{task.name}', taskName: 'Durable chief', zoneName: 'zone' })
+    if (url === base && init?.method === 'POST') {
+      submitted = JSON.parse(String(init.body))
+      return Response.json(alpha, { status: 201 })
+    }
+  })
+  await user.click(screen.getByRole('button', { name: 'chief bot' }))
+  await screen.findByRole('option', { name: 'Durable chief（pi-durable）' })
+  await user.selectOptions(screen.getByTestId('task'), 'durable-chief-bot')
+  await user.selectOptions(screen.getByTestId('chat-zone'), 'zone')
+  expect(await screen.findByText('Durable chief', { selector: 'output' })).toBeVisible()
+  await user.click(screen.getByTestId('chat-create-submit'))
+  expect(await screen.findByRole('tab', { name: 'Alpha', selected: true })).toBeVisible()
+  expect(submitted).toMatchObject({ taskId: 'durable-chief-bot', purpose: 'chief', zoneId: 'zone' })
+})
+
+it.each([
+  ['chief-bot', 'omp'],
+  ['durable-chief-bot', 'pi-durable'],
+])('selects %s in the shared chief dialog without hiding either chief Task', async (taskId, agent) => {
+  const user = openApp((url) => {
+    if (url === '/api/chief') return Response.json({ current: null })
+    if (url === '/api/scheduler/bots') return Response.json({ bots: [
+      { id: 'omp-chief', name: 'OMP chief', task_id: 'chief-bot', visible: false, when: '', description: '', input_rule: '', output_rule: '' },
+      { id: 'durable-chief', name: 'Durable chief', task_id: 'durable-chief-bot', visible: false, when: '', description: '', input_rule: '', output_rule: '' },
+    ] })
+    if (url === '/api/tasks') return Response.json({
+      tasks: [
+        { id: 'chief-bot', name: 'OMP chief', agent: 'omp', taskType: 'chief', chatName: '{task.name}', model: 'fixture/model', thinking: 'medium', skill: null, prompt: '' },
+        { id: 'durable-chief-bot', name: 'Durable chief', agent: 'pi-durable', taskType: 'chief', chatName: '{task.name}', model: 'fixture/model', thinking: 'medium', skill: null, prompt: '' },
+      ],
+      options: { agents: ['omp', 'pi-durable'], models: ['fixture/model'],
+        thinking: { omp: { 'fixture/model': ['medium'] }, 'pi-durable': { 'fixture/model': ['medium'] } }, skills: [] },
+    })
+  })
+  await user.click(screen.getByRole('button', { name: 'chief bot' }))
+  const tasks = await screen.findByTestId('task')
+  await vi.waitFor(() => expect(tasks).toHaveValue('chief-bot'))
+  expect(within(tasks).getAllByRole('option').map(option => (option as HTMLOptionElement).value)).toEqual(['', 'chief-bot', 'durable-chief-bot'])
+  await user.selectOptions(tasks, 'durable-chief-bot')
+  await user.selectOptions(tasks, taskId)
+  expect(tasks).toHaveValue(taskId)
+  expect(screen.getByTestId('chat-agent')).toHaveValue(agent)
+  expect(within(screen.getByTestId('chat-agent')).getAllByRole('option').map(option => (option as HTMLOptionElement).value)).toEqual([agent])
+})
+
+it('opens the current native chief from the shared button without creating another Chat', async () => {
+  const calls: string[] = []
+  const user = openApp((url) => {
+    calls.push(url)
+    if (url === '/api/chief') return Response.json({ current: { phase: 'registered', chatId: 'native-chief' } })
+    if (url === '/api/chief/locate') return Response.json({ outcome: 'located', message: 'Opened native chief' })
+  })
+  await user.click(screen.getByRole('button', { name: 'chief bot' }))
+  expect(await screen.findByText('Opened native chief')).toBeVisible()
+  expect(calls.filter(url => url === '/api/chief/locate')).toHaveLength(1)
+  expect(screen.queryByTestId('chat-create-submit')).not.toBeInTheDocument()
+  expect(screen.queryByRole('tab', { name: 'Alpha' })).not.toBeInTheDocument()
+})
+
+it('opens the current durable chief instead of locating or creating an external agent', async () => {
+  const calls: string[] = []
+  const user = openApp((url) => {
+    calls.push(url)
+    if (url === '/api/chief') return Response.json({ current: { phase: 'registered', chatId: alpha.chatId,
+      target: { kind: 'pi-durable', chatId: alpha.chatId } } })
+    if (url === base) return Response.json({ chats: [alpha] })
+  })
+  await user.click(screen.getByRole('button', { name: 'chief bot' }))
+  expect(await screen.findByRole('tab', { name: 'Alpha', selected: true })).toBeVisible()
+  expect(screen.getByRole('tab', { name: 'pi-durable' })).toHaveAttribute('aria-selected', 'true')
+  expect(calls).not.toContain('/api/chief/locate')
+  expect(screen.queryByTestId('chat-create-submit')).not.toBeInTheDocument()
 })
 
 it('renders assistant Markdown safely while preserving literal user text and visible collapsed tool errors', async () => {

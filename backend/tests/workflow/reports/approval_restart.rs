@@ -50,12 +50,6 @@ impl Drop for Panel {
         }
     }
 }
-async fn request(panel: &Panel, route: &str, body: Value, expected: u16) -> Value {
-    let response = post_json_over_tcp(panel.addr, route, &body.to_string()).await;
-    assert_eq!(response.status, expected, "{}", response.body);
-    serde_json::from_str(&response.body).unwrap()
-}
-
 async fn agent(panel: &Panel, chat: &ChatCredentials, route: &str, body: Value, expected: u16) -> Value {
     let response = agent_post(panel.addr, chat, route, body).await;
     assert_eq!(response.status, expected, "{}", response.body);
@@ -85,7 +79,7 @@ async fn approved_execution_survives_actual_backend_exit_without_reclaim_or_inpu
     fs::write(root.join("approval-panel.toml"), toml::to_string(&config).unwrap()).unwrap();
     let first = Panel::start(&s, 1);
     s.herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"persist-manager"},"native_cwd":root}));
-    let started = request(&first, "/api/scheduler/maps/work.json/runs", json!({"managerTaskId":s.manager_task,"zone":"manager","userInput":"One independent business input, never replay"}), 201).await;
+    let started = common::launch_row(first.addr, "/api/scheduler/maps/work.json/launch-preview", json!({"managerTaskId":s.manager_task,"zone":"manager","userInput":"One independent business input, never replay"}), 200).await;
     let manager = s.chat("persist-manager");
     agent(&first, &manager, "/api/workflow/manager/prepare_inputs", json!({"fileInputs":[],"confirmed":true,"reason":"No required materials"}), 200).await;
     s.herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"persist-node"},"native_cwd":root.join("node-zone")}));

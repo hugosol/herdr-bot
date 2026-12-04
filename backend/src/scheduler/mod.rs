@@ -99,7 +99,7 @@ async fn dispatch_zone(state: &crate::AppState, run: &crate::runs::Run, declarat
     Ok((id.to_owned(), registered_dispatch_root(state, id).await?))
 }
 
-async fn registered_dispatch_root(state: &crate::AppState, id: &str) -> Result<String, String> {
+pub(crate) async fn registered_dispatch_root(state: &crate::AppState, id: &str) -> Result<String, String> {
     let zones = state.zones.list().await.map_err(|error| error.message())?;
     let zone = zones.into_iter().find(|zone| zone.id == id).ok_or_else(|| format!("zone {id} 未登记"))?;
     crate::zones::browse::checked_root(&zone.path).map_err(|error| error.message())?;
@@ -143,76 +143,6 @@ pub(crate) async fn validate_zone_selections<'a>(state: &crate::AppState, run: &
         }
     }
     Ok(resolved)
-}
-/// Selected definition closure for chief confirmation; unrelated catalog edits
-/// must not invalidate approval. Preflight owns cycle/role/binding validation.
-pub(crate) struct DelegationMapDefinition {
-    pub definitions: serde_json::Value,
-    pub task_ids: std::collections::BTreeSet<String>,
-    pub zone_ids: std::collections::BTreeSet<String>,
-    pub files: Vec<(String, String)>,
-}
-
-pub(crate) fn delegation_map_definition(
-    state: &crate::AppState, file: &str, manager_zone: &str,
-) -> Result<DelegationMapDefinition, DirectoryError> {
-    let prompts = &state.prompts;
-    with_definitions(&[state.map_directory.clone(), state.bot_directory.clone()], "map-read-failed", |access| {
-        let catalog = read_bots(access, &state.bot_directory)?;
-        let mut maps = BTreeMap::new();
-        let mut bots = BTreeMap::new();
-        let mut rendered = BTreeMap::new();
-        let mut task_ids = std::collections::BTreeSet::new();
-        let mut zone_ids = std::collections::BTreeSet::from([manager_zone.to_owned()]);
-        let mut files = Vec::new();
-        let mut pending = vec![(file.to_owned(), Some(manager_zone.to_owned()))];
-        let mut visited = std::collections::BTreeSet::new();
-        while let Some((file, manager_zone)) = pending.pop() {
-            if !visited.insert((file.clone(), manager_zone.clone())) { continue; }
-            let map = read_map(access, &state.map_directory, &file)?;
-            let mut node_inputs = BTreeMap::new();
-            for (id, node) in &map.nodes {
-                node_inputs.insert(id.clone(), prompts.render(crate::prompts::Field::NodeInput, &node.0.input)
-                    .map_err(|error| edit_error("prompt-dictionary-invalid", error.to_string()))?);
-            }
-            rendered.insert(file.clone(), serde_json::json!({
-                "description":prompts.render(crate::prompts::Field::MapDescription, &map.description)
-                    .map_err(|error| edit_error("prompt-dictionary-invalid", error.to_string()))?,
-                "nodeInputs":node_inputs
-            }));
-            for node in map.nodes.values().map(|node| &node.0) {
-                if let Some(zone) = node.zone.fixed() { zone_ids.insert(zone.to_owned()); }
-                let bot = catalog.bots.iter().find(|bot| bot.id == node.bot_id)
-                    .ok_or_else(|| edit_error("bot-not-found", "Map 的 Bot 已变化；请重新预览并确认。"))?;
-                let mut value = serde_json::to_value(bot).expect("Bot serialization");
-                value.as_object_mut().expect("Bot object").remove("visible");
-                let mut meanings = BTreeMap::new();
-                for (key, field, source) in [
-                    ("when", crate::prompts::Field::BotWhen, &bot.when),
-                    ("description", crate::prompts::Field::BotDescription, &bot.description),
-                    ("input_rule", crate::prompts::Field::BotInputRule, &bot.input_rule),
-                    ("output_rule", crate::prompts::Field::BotOutputRule, &bot.output_rule),
-                ] {
-                    meanings.insert(key, prompts.render(field, source).map_err(|error| edit_error("prompt-dictionary-invalid", error.to_string()))?);
-                }
-                value["rendered"] = serde_json::to_value(meanings).expect("rendered Bot serialization");
-                bots.insert(bot.id.clone(), value);
-                if let Some(task) = &bot.task_id { task_ids.insert(task.clone()); }
-                if let Some(task) = &node.manager_task_id { task_ids.insert(task.clone()); }
-                if let Some(child) = &bot.map_file { pending.push((child.clone(), node.zone.fixed().map(str::to_owned))); }
-                for rule in &node.input_rule {
-                    if let InputRule::File { path, zone_id, .. } = rule {
-                        if let Some(zone) = zone_id.as_deref().or(manager_zone.as_deref()) {
-                            zone_ids.insert(zone.to_owned());
-                            files.push((zone.to_owned(), path.clone()));
-                        }
-                    }
-                }
-            }
-            maps.insert(file, serde_json::to_value(&map).expect("Map serialization"));
-        }
-        Ok(DelegationMapDefinition { definitions: serde_json::json!({"maps":maps,"bots":bots,"renderedMaps":rendered}), task_ids, zone_ids, files })
-    })
 }
 // Each definition operation owns its directory scope through final checks and commit.
 // External editors do not participate, so publication still rechecks revisions.

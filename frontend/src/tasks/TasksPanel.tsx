@@ -388,12 +388,10 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
     : modelCompatibility(draft, data.options)
   const suiteState = data ? suiteCompatibility(draft, data.options) : null
   const durable = draft.agent === 'pi-durable'
-  const unsupportedRole = durable && draft.taskType !== 'normal'
   const blockedSelection = !!suiteState?.agentMismatch || (durable &&
-    (unsupportedRole || draft.suite != null || draft.skill !== null || modelUnavailable || thinkingUnavailable))
+    (draft.suite != null || draft.skill !== null || modelUnavailable || thinkingUnavailable))
   const selectionErrors = [
     ...(suiteState?.issue ? [suiteState.issue] : []),
-    ...(unsupportedRole ? ['pi-durable 仅支持普通 Task'] : []),
     ...(modelUnavailable ? [`model「${draft.model}」不可用`] : []),
     ...(thinkingUnavailable ? [`thinking「${draft.thinking}」不可用`] : []),
     ...(data && skillUnavailable(draft, data.options) ? [`Skill「${draft.skill}」不可用`] : []),
@@ -682,10 +680,10 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
                 <select id="task-type" data-testid="task-type" className="zone-form__input zone-form__select"
                   value={draft.taskType} onChange={(event) => changeType(event.target.value as TaskInput['taskType'])} disabled={saving}>
                   <option value="normal">普通（normal）</option>
-                  <option value="manager" disabled={durable}>流程管理者（manager）</option>
-                  <option value="chief" disabled={durable}>需求分流者（chief）</option>
+                  <option value="manager">流程管理者（manager）</option>
+                  <option value="chief">需求分流者（chief）</option>
                 </select>
-                <p className="task-hint">{durable ? 'pi-durable 仅支持用户独立发起 Chat。' : '普通 Task 支持独立启动和 Bot 节点绑定；manager 专用于流程管理；chief 用于需求分流，不可作为节点或 Run 管理者。三种类型均支持 omp 和 pi，节点角色仅在实际流程执行时加载。'}</p>
+                <p className="task-hint">{durable ? 'pi-durable 的 chief 用于人工确认后的 Bot 委派，manager 用于 Map 内部管理会话；普通 Task 用于独立对话。' : '普通 Task 支持独立启动和 Bot 节点绑定；manager 专用于流程管理；chief 用于需求分流，不可作为节点或 Run 管理者。三种类型均支持 omp 和 pi，节点角色仅在实际流程执行时加载。'}</p>
 
                 <TaskSelectionControls value={draft} options={data.options} prefix="task" disabled={saving}
                   notice={notice} onNotice={setNotice} onChange={patch => setDraft(current => ({ ...current, ...patch }))} />

@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import { launchNativeMap } from '../support/mapLaunch'
 import path from 'node:path'
 import { test, expect, type Page, type Locator, type TestInfo } from '@playwright/test'
 import { fixtureChatConnection, fixtureChatId, historyCatalog, historyChat, postWorkflowFixture, retireChat, startServer, type E2EServer } from '../support/support'
@@ -154,7 +155,7 @@ test('P15.04 P53.01 P68.09 workflow Resume keeps launch model and thinking with 
     return file
   }
   native('real-dispatch-manager')
-  const { id } = await post('/api/scheduler/maps/resume.json/runs', { managerTaskId: managerTask.id, zone, userInput: 'RUN INPUT ONLY' }, 201)
+  const { id } = await launchNativeMap(host, 'resume.json', { managerTaskId: managerTask.id, zone, userInput: 'RUN INPUT ONLY' })
   const managerChatId = fixtureChatId(host, 'real-dispatch-manager')
   await post('/api/workflow/manager/prepare_inputs', { chatId: managerChatId, fileInputs: [{ id: 'real-brief', path: brief }], confirmed: true, reason: 'Reviewed history fixture inputs' })
   const sessionFile = native('real-dispatch-node')

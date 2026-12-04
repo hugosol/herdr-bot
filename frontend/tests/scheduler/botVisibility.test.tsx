@@ -30,7 +30,7 @@ function setup({ rejectSave = false, staleVisible = false } = {}) {
       default: throw new Error(`Unexpected request: ${url}`)
     }
   })
-  render(<SchedulerPanel active view="bot" onViewChange={() => {}} onTask={() => {}} onZones={() => {}} />)
+  render(<SchedulerPanel onDurableLaunched={vi.fn()} active view="bot" onViewChange={() => {}} onTask={() => {}} onZones={() => {}} />)
   const user = userEvent.setup()
   async function openDetail() {
     const list = screen.getByRole('region', { name: '共享 Bot 列表' })
@@ -61,7 +61,7 @@ it('filters visible Bots without saving, combines search and groups, and clears 
   const fetcher = vi.fn(async (url: string) => new Response(JSON.stringify(url === '/api/scheduler/bots'
     ? { bots } : { tasks: [], options: { agents: [], models: [], skills: [], thinking: {} } })))
   vi.stubGlobal('fetch', fetcher)
-  render(<SchedulerPanel active view="bot" onViewChange={() => {}} onTask={() => {}} onZones={() => {}} />)
+  render(<SchedulerPanel onDurableLaunched={vi.fn()} active view="bot" onViewChange={() => {}} onTask={() => {}} onZones={() => {}} />)
   const user = userEvent.setup()
   const list = within(screen.getByRole('region', { name: '共享 Bot 列表' }))
   const toggle = await list.findByRole('button', { name: '仅显示 visible Bot' })

@@ -136,7 +136,7 @@ impl Lifecycle {
         }
         fs::write(s.root.path().join("maps/work.json"), json!({"title":"Lifecycle acceptance","description":"Independent ready scripts","nodes":nodes}).to_string()).unwrap();
         s.get("/api/scheduler/maps/work.json").await;
-        let started = s.post("/api/scheduler/maps/work.json/runs", json!({"managerTaskId":manager["id"],"zone":"manager","userInput":"Only explicit dispatch creates work"}), 201).await;
+        let started = common::launch_row(s.backend.addr, "/api/scheduler/maps/work.json/launch-preview", json!({"managerTaskId":manager["id"],"zone":"manager","userInput":"Only explicit dispatch creates work"}), 200).await;
         s.run_id = started["id"].as_str().unwrap().to_owned();
         s.action("prepare_inputs", json!({"fileInputs":[],"confirmed":true,"reason":"Reviewed two exact request file bindings"}), 200).await;
         s

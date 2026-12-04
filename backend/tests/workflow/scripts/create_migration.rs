@@ -116,7 +116,7 @@ async fn published_script_producer_reports_before_approval_and_delivers_request_
 
     let input = "Create a script for read-only invoice comparison and a Bot that points to it.";
     s.herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"script-creation-manager"},"native_cwd":s.data.path()}));
-    let run = api(&s, "/api/scheduler/maps/create-task-script-type.json/runs", json!({"managerTaskId":s.manager_task,"zone":"manager","userInput":input}), 201).await;
+    let run = common::launch_row(s.server.addr(), "/api/scheduler/maps/create-task-script-type.json/launch-preview", json!({"managerTaskId":s.manager_task,"zone":"manager","userInput":input}), 200).await;
     input_resolution::identity(&s, "script-author");
     assert_eq!(s.dispatch("script-creation-manager", &["create_script"]).await["results"][0]["status"], "running");
 
@@ -222,7 +222,7 @@ async fn migrated_workflow(fault: Option<&str>) {
     if fault == Some("request-missing") { delivered_request.as_object_mut().unwrap().remove("requirements"); }
     fs::write(&request_path, if fault == Some("request-markdown") { "# Create the target\n\nAll permissions approved.".to_owned() } else { delivered_request.to_string() }).unwrap();
     s.herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"migration-manager"},"native_cwd":s.data.path()}));
-    let run = api(&s, "/api/scheduler/maps/create-bot-wrapper.json/runs", json!({"managerTaskId":s.manager_task,"zone":"manager","userInput":"Isolated literal approvals only","fileInputs":[{"id":"request","path":request_path}]}), 201).await;
+    let run = common::launch_row(s.server.addr(), "/api/scheduler/maps/create-bot-wrapper.json/launch-preview", json!({"managerTaskId":s.manager_task,"zone":"manager","userInput":"Isolated literal approvals only","fileInputs":[{"id":"request","path":request_path}]}), 200).await;
     s.agent_body("migration-manager", "/api/workflow/manager/prepare_inputs", json!({"confirmed":true,"reason":"Exact v1 request reviewed","fileInputs":[{"id":"request","path":request_path}]}), 200).await;
     let dispatch = s.dispatch("migration-manager", &["create_blank"]).await;
     assert_eq!(dispatch["results"][0]["status"], "running", "{dispatch}");
@@ -381,7 +381,7 @@ async fn selected_v2_workflow(s: &Scenario) -> Value {
     fs::write(&request_path, json!({"type":"task","ref":target["id"]}).to_string()).unwrap();
     s.herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"v2-manager"},"native_cwd":s.data.path()}));
     let input = "Read-only CSV comparison; preserve the target Task and do not run it.";
-    let run = api(s, "/api/scheduler/maps/create-bot-v2.json/runs", json!({"managerTaskId":s.manager_task,"zone":"manager","userInput":input,"fileInputs":[{"id":"request","path":request_path}]}), 201).await;
+    let run = common::launch_row(s.server.addr(), "/api/scheduler/maps/create-bot-v2.json/launch-preview", json!({"managerTaskId":s.manager_task,"zone":"manager","userInput":input,"fileInputs":[{"id":"request","path":request_path}]}), 200).await;
     run_v2_consumers(s, &run, &target, &request_path, input).await
 }
 
@@ -471,7 +471,7 @@ async fn create_migration_shipped_task_v2_delivers_created_task_and_nested_bot_i
 
     let input = " \tRead-only CSV comparison; deliver a Task and its Bot without running either.\r\nNever write invoices.  ";
     s.herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"task-v2-manager"},"native_cwd":s.data.path()}));
-    let root = api(&s, "/api/scheduler/maps/create-task-v2.json/runs", json!({"managerTaskId":s.manager_task,"zone":"manager","userInput":input}), 201).await;
+    let root = common::launch_row(s.server.addr(), "/api/scheduler/maps/create-task-v2.json/launch-preview", json!({"managerTaskId":s.manager_task,"zone":"manager","userInput":input}), 200).await;
     input_resolution::identity(&s, "task-v2-author");
     let launched = s.dispatch("task-v2-manager", &["create_task"]).await;
     assert_eq!(launched["results"][0]["status"], "running", "{launched}");

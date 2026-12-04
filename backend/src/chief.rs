@@ -113,6 +113,21 @@ impl Authority {
             Ok(())
         })
     }
+    #[cfg(windows)]
+    pub(crate) fn register_durable(&self, chat_id: &str) -> Result<String, Error> {
+        self.with(|ledger| {
+            if let Some(claim) = &ledger.current {
+                if claim.chat_id.as_deref() == Some(chat_id) && claim.phase == "registered" {
+                    return Ok(claim.claim_id.clone());
+                }
+                return Err(Error::Occupied);
+            }
+            let claim_id = crate::chats::new_creation_id();
+            ledger.current = Some(Claim { claim_id: claim_id.clone(), creation_id: None, chat_id: Some(chat_id.into()), phase: "registered".into() });
+            ledger.known.insert(chat_id.into());
+            Ok(claim_id)
+        })
+    }
     pub fn register(&self, chat_id: &str) -> Result<(),Error> {
         self.with(|ledger| {
             if !ledger.known.contains(chat_id) { return Ok(()); }
@@ -154,7 +169,10 @@ pub(crate) async fn get_current(state: &AppState) -> Result<Option<Claim>, Error
 }
 pub(crate) async fn release(state: &AppState, claim_id: &str) -> Result<Claim, Error> {
     let _membership = state.chief.membership.lock().await;
-    state.chief.release(claim_id)
+    let released = state.chief.release(claim_id)?;
+    #[cfg(windows)]
+    if let Some(id) = &released.chat_id { state.pi_durable.revoke_chief(id); }
+    Ok(released)
 }
 pub(crate) async fn qualify(state: &AppState, chat_id: &str) -> Result<Claim, Error> {
     let _membership = state.authorize_agent(chat_id).await.map_err(Error::Authentication)?;

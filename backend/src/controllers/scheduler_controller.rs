@@ -117,9 +117,9 @@ pub async fn preflight_run(
     axum::extract::Path(name): axum::extract::Path<String>,
     input: CommandJson<runs::preflight::RunPreflightRequest, PreflightRun>,
 ) -> Response {
-    match runs::validate_map_start(&state, &name, &input.value).await {
-        Ok(checked) => Json(checked).into_response(),
-        Err(error) => HttpError(error).into_response(),
+    match runs::launch::inspect(&state, &name, None, &input.value, runs::launch::Scope::Scheduler, None, &[]).await {
+        Ok(checked) => Json(checked.run).into_response(),
+        Err(failure) => HttpError(runs::RunError::Preflight(failure)).into_response(),
     }
 }
 

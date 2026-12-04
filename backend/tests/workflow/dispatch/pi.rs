@@ -20,8 +20,8 @@ fn identity(s: &Scenario, host: &str, session: &str, node: bool) {
 
 async fn start(s: &Scenario, host: &str) -> Value {
     identity(s, host, "mixed-manager", false);
-    let response = post_json_over_tcp(s.server.addr(), "/api/scheduler/maps/work.json/runs", &json!({"managerTaskId":s.manager_task,"zone":s.zone,"userInput":"MIXED USER INPUT"}).to_string()).await;
-    assert_eq!(response.status, 201, "{}", response.body);
+    let response = common::launch_map(s.server.addr(), "/api/scheduler/maps/work.json/launch-preview", &json!({"managerTaskId":s.manager_task,"zone":s.zone,"userInput":"MIXED USER INPUT"}).to_string()).await;
+    assert_eq!(response.status, 200, "{}", response.body);
     serde_json::from_str(&response.body).unwrap()
 }
 
@@ -113,14 +113,14 @@ async fn pi_roles_reject_wrong_native_host_and_whole_graph_rejects_wrong_task_ro
     set_role(&s, "manager", "pi", "manager").await;
     set_role(&s, "node", "pi", "manager").await;
     let before = s.herdr.calls();
-    let response = post_json_over_tcp(s.server.addr(), "/api/scheduler/maps/work.json/runs", &json!({"managerTaskId":s.manager_task,"zone":s.zone,"userInput":""}).to_string()).await;
+    let response = common::launch_map(s.server.addr(), "/api/scheduler/maps/work.json/launch-preview", &json!({"managerTaskId":s.manager_task,"zone":s.zone,"userInput":""}).to_string()).await;
     assert_eq!(response.status, 400, "{}", response.body);
     assert!(response.body.contains("task-role-invalid"));
     assert_eq!(s.herdr.calls(), before, "preflight must not start any host");
     set_role(&s, "node", "pi", "normal").await;
     identity(&s, "omp", "wrong-manager-host", false);
-    let response = post_json_over_tcp(s.server.addr(), "/api/scheduler/maps/work.json/runs", &json!({"managerTaskId":s.manager_task,"zone":s.zone,"userInput":""}).to_string()).await;
-    assert_eq!(response.status, 500, "{}", response.body);
+    let response = common::launch_map(s.server.addr(), "/api/scheduler/maps/work.json/launch-preview", &json!({"managerTaskId":s.manager_task,"zone":s.zone,"userInput":""}).to_string()).await;
+    assert_eq!(response.status, 200, "{}", response.body);
     assert!(!s.herdr.calls().iter().any(|call| call["kind"] == "agent_prompt"));
     start(&s, "pi").await;
     identity(&s, "omp", "wrong-node-host", true);

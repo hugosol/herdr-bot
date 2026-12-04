@@ -1,0 +1,229 @@
+const DETAIL_LIMIT = 8000;
+const ERROR_LIMIT = 2000;
+const SUMMARY_LIMIT = 500;
+
+function prefix(text, limit) {
+  if (text.length <= limit) return text;
+  const last = text.charCodeAt(limit - 1);
+  return text.slice(0, last >= 0xd800 && last <= 0xdbff ? limit - 1 : limit);
+}
+
+function bounded(value, limit) {
+  if (typeof value === 'string') return [prefix(value, limit), value.length > limit];
+
+  let text = '';
+  let truncated = false;
+  function append(chunk) {
+    const remaining = limit - text.length;
+    truncated = chunk.length > remaining;
+    text += prefix(chunk, remaining);
+  }
+  function jsonString(value) {
+    // JSON escaping can only grow a string. Encode no more than can fit.
+    const remaining = limit - text.length;
+    if (value.length <= remaining) {
+      append(JSON.stringify(value));
+    } else {
+      append(JSON.stringify(prefix(value, remaining)).slice(0, -1));
+      truncated = true;
+    }
+  }
+  function visit(value) {
+    if (typeof value === 'string') {
+      jsonString(value);
+    } else if (Array.isArray(value)) {
+      append('[');
+      for (let i = 0; !truncated && i < value.length; i++) {
+        if (i > 0) append(',');
+        if (!truncated) visit(value[i]);
+      }
+      if (!truncated) append(']');
+    } else if (value !== null && typeof value === 'object') {
+      append('{');
+      let first = true;
+      for (const key in value) {
+        if (truncated) break;
+        if (!Object.hasOwn(value, key) || value[key] === undefined) continue;
+        if (!first) append(',');
+        first = false;
+        if (!truncated) jsonString(key);
+        if (!truncated) append(':');
+        if (!truncated) visit(value[key]);
+      }
+      if (!truncated) append('}');
+    } else {
+      append(JSON.stringify(value));
+    }
+  }
+  visit(value);
+  return [text, truncated];
+}
+
+function messageText(content) {
+  if (typeof content === 'string') return content;
+  let text = '';
+  for (const part of content ?? []) if (part.type === 'text') text += part.text;
+  return text;
+}
+
+function line(value) {
+  if (typeof value !== 'string') return undefined;
+  const short = value.length > SUMMARY_LIMIT ? prefix(value, SUMMARY_LIMIT - 1) + '…' : value;
+  return short.replace(/[\r\n\u2028\u2029]+[ \t]*/g, ' ').trim();
+}
+
+const definitionKinds = { bots: 'Bot', maps: 'Map', tasks: 'Task', zones: '位置' };
+const targetKinds = { map: 'Map', task: 'Task', chat: 'Chat', script: '脚本' };
+const dispatchStatuses = { accepted: '已接纳', launched: '已启动', succeeded: '执行成功', failed: '派发失败', unknown: '派发结果未确认' };
+const notificationStatuses = { submitted: '投递已提交', failed: '投递失败', uncertain: '投递未确认', 'not-attempted': '未投递' };
+
+function join(...parts) {
+  return line(parts.map(line).filter(Boolean).join(' · '));
+}
+
+function label(labels, key) {
+  if (typeof key === 'string' && Object.hasOwn(labels, key)) return labels[key];
+}
+
+function summarize(name, args) {
+  switch (name) {
+    case 'chief_definitions': return join('查询', label(definitionKinds, args.kind) ?? args.kind, args.id);
+    case 'chief_delegate': return join('Bot', args.botId, args.zoneId);
+    case 'run': {
+      const nodes = Array.isArray(args.nodes) ? args.nodes : [];
+      const nodeLabels = nodes.slice(0, 4).map(line).filter(Boolean).join(', ');
+      return join(args.action, args.nodeId ?? nodeLabels, nodes.length > 4 ? `共 ${nodes.length} 个节点` : undefined);
+    }
+    case 'chief_report': return join('向 chief 提交报告', args.body?.result);
+    case 'chief_resend_report': return join('向 chief 重发报告', args.id);
+    case 'chief_read_report': return join('读取报告', args.id);
+    case 'read': case 'write': case 'edit': return line(args.path);
+    case 'bash': return line(args.command);
+  }
+}
+
+function reportDisposition(result) {
+  if (result.saved === true) return '已保存';
+  if (result.saved === false) return '未保存';
+}
+
+function businessResult(tool, text) {
+  switch (tool.name) {
+    case 'chief_delegate': case 'run': case 'chief_report': case 'chief_resend_report': case 'chief_read_report':
+      break;
+    default: return tool.summary;
+  }
+  if (typeof text !== 'string' || text.length > DETAIL_LIMIT) return tool.summary;
+  let result;
+  try { result = JSON.parse(text); } catch { return tool.summary; }
+  if (!result || typeof result !== 'object') return tool.summary;
+
+  if (result.code === 'confirmation-refused' || result.code === 'action-refused' || result.approved === false) {
+    return join(tool.summary, '已拒绝');
+  }
+  if (result.uncertain === true || result.code === 'launch-unknown' || result.code === 'report-result-uncertain' || result.code === 'workflow-unavailable') {
+    return join(tool.summary, '结果未确认');
+  }
+
+  switch (tool.name) {
+    case 'chief_delegate': {
+      const type = result.targetKind ?? (typeof result.callId === 'string' ? 'map' : undefined);
+      return join(tool.summary, label(targetKinds, type), label(dispatchStatuses, result.status));
+    }
+    case 'run': return join(tool.summary, result.mapTitle);
+    case 'chief_report': case 'chief_resend_report': return join(tool.summary, tool.name === 'chief_report' ? result.report?.id : undefined,
+      reportDisposition(result), label(notificationStatuses, result.notification?.status));
+    case 'chief_read_report': {
+      const report = result.report ?? result;
+      return join(tool.summary, report.body?.result, report.body?.summary);
+    }
+  }
+}
+
+function projectCall(conversationId, entryId, call) {
+  const { id: callId, name, arguments: args } = call;
+  const tool = { conversationId, entryId, callId, name, status: 'pending', summary: summarize(name, args ?? {}) ?? line(name) };
+  if (args === undefined) return tool;
+  const [argumentsText, argumentsTruncated] = bounded(args, DETAIL_LIMIT);
+  tool.argumentsText = argumentsText;
+  if (argumentsTruncated) tool.argumentsTruncated = true;
+  if (name === 'bash') {
+    if (typeof args?.command === 'string') tool.command = prefix(args.command, DETAIL_LIMIT);
+    if (Number.isFinite(args?.timeout)) tool.timeout = args.timeout;
+  } else if (name === 'read' || name === 'write' || name === 'edit') {
+    if (typeof args?.path === 'string') tool.path = prefix(args.path, DETAIL_LIMIT);
+    if (name === 'read') {
+      if (Number.isFinite(args?.offset)) tool.offset = args.offset;
+      if (Number.isFinite(args?.limit)) tool.limit = args.limit;
+    }
+  }
+  return tool;
+}
+
+function projectResult(tool, message) {
+  const { content, details, isError } = message;
+  const firstText = typeof content === 'string' ? content : content?.[0]?.type === 'text' ? content[0].text : undefined;
+  const projected = { ...tool, status: 'done', isError, summary: businessResult(tool, firstText) };
+  const payload = details === undefined
+    ? (typeof content === 'string' || content?.length === 1 ? firstText ?? content : content)
+    : { content, details };
+  if (payload !== undefined) {
+    const [text, truncated] = bounded(payload, isError ? ERROR_LIMIT : DETAIL_LIMIT);
+    if (isError) {
+      projected.errorText = text;
+      if (truncated) projected.errorTruncated = true;
+    } else {
+      projected.resultText = text;
+      if (truncated) projected.resultTruncated = true;
+    }
+  }
+  return projected;
+}
+
+export function toolTranscript(conversationId) {
+  let lastEntry = 0;
+  const round = new Map();
+  const key = tool => `${tool.entryId}:${tool.callId}`;
+  return (entries, live) => {
+    const messages = [];
+    const changedTools = new Map();
+    for (const entry of entries) {
+      if (entry.id <= lastEntry) continue;
+      lastEntry = entry.id;
+      if (entry.kind === 'pi.assistant') round.clear();
+      if (entry.kind === 'pi.tool-result') {
+        for (const message of entry.model ?? []) {
+          const tool = round.get(message.toolCallId);
+          if (!tool) continue;
+          round.delete(message.toolCallId);
+          changedTools.set(key(tool), projectResult(tool, message));
+        }
+        continue;
+      }
+      if (entry.kind !== 'pi.user' && entry.kind !== 'pi.assistant') continue;
+      for (const message of entry.model ?? []) {
+        if (message.role === 'assistant') {
+          for (const part of message.content) {
+            if (part.type !== 'toolCall') continue;
+            const tool = projectCall(conversationId, entry.id, part);
+            round.set(tool.callId, tool);
+            changedTools.set(key(tool), tool);
+          }
+        }
+        if (message.role !== 'user' && message.role !== 'assistant') continue;
+        if (message.stopReason === 'error' || message.stopReason === 'aborted') continue;
+        const text = messageText(message.content);
+        if (text) messages.push({ entryId: entry.id, role: message.role, text });
+      }
+    }
+    for (const slot of live?.tools ?? []) {
+      const tool = round.get(slot.callId);
+      if (tool && tool.status !== slot.status) {
+        const updated = { ...tool, status: slot.status };
+        round.set(slot.callId, updated);
+        changedTools.set(key(tool), updated);
+      }
+    }
+    return { messages, tools: [...changedTools.values()] };
+  };
+}

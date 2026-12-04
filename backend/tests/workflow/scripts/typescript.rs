@@ -222,7 +222,7 @@ async fn typescript_definition_rejects_manual_approval_and_round_trips_auto() {
     map["nodes"]["custom"]["auto_approved"] = json!(false);
     fs::write(s.config.scheduler.map_directory.join("work.json"), map.to_string()).unwrap();
     let calls = s.herdr.calls();
-    for suffix in ["preflight", "runs"] {
+    for suffix in ["preflight", "launch-preview"] {
         let response = post_json_over_tcp(s.server.addr(), &format!("/api/scheduler/maps/work.json/{suffix}"), &json!({"managerTaskId":s.manager_task,"zone":s.zone,"userInput":""}).to_string()).await;
         assert_eq!(response.status, 400, "{}", response.body);
         assert!(serde_json::from_str::<Value>(&response.body).unwrap()["issues"].as_array().unwrap().iter().any(|issue| issue["code"] == "script-policy-invalid"));

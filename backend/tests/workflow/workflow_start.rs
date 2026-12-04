@@ -138,7 +138,67 @@ async fn fixture_with_host(agent: &str, app: bool) -> (TempDir, HerdrFixture, he
     (data, herdr, config, server, zone, ids)
 }
 
-// S1: public Run/start and session-event HTTP; actual native header, public
+#[tokio::test]
+async fn map_launch_preview_refusal_expiry_and_edits_prevent_start() {
+    let (_data, herdr, config, server, zone, ids) = fixture().await;
+    let addr = server.addr();
+    let requirement = format!("{} FINAL UNABRIDGED REQUIREMENT", "scope ".repeat(1600));
+    let options = json!({"managerTaskId":ids[0],"zone":zone,"userInput":requirement}).to_string();
+    let path = "/api/scheduler/maps/work.json/launch-preview";
+    let refused = post_json_over_tcp(addr, path, &options).await;
+    let commit = common::launch_commit_path(&refused);
+    let refused = run_reply(refused, 200);
+    let preview: Value = serde_json::from_str(refused["message"].as_str().unwrap()).unwrap();
+    assert_eq!(preview["businessInput"], requirement);
+    assert_eq!(preview["managerTaskId"], ids[0]);
+    assert_eq!(run_reply(get_over_tcp(addr, commit.trim_end_matches("/commit")).await, 409)["code"], "launch-pending");
+    assert_eq!(run_reply(post_json_over_tcp(addr, &commit, r#"{"approved":false}"#).await, 409)["code"], "launch-not-approved");
+    assert_eq!(run_reply(post_json_over_tcp(addr, &commit, r#"{"approved":true}"#).await, 409)["code"], "launch-not-approved");
+
+    let waiting = post_json_over_tcp(addr, path, &options).await;
+    let commit = common::launch_commit_path(&waiting);
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(121)).await;
+    tokio::time::resume();
+    assert_eq!(run_reply(post_json_over_tcp(addr, &commit, r#"{"approved":true}"#).await, 409)["code"], "launch-preview-expired");
+
+    let waiting = post_json_over_tcp(addr, path, &options).await;
+    let commit = common::launch_commit_path(&waiting);
+    let source = config.scheduler.map_directory.join("work.json");
+    let mut edited: Value = serde_json::from_slice(&fs::read(&source).unwrap()).unwrap();
+    edited["title"] = "Changed after preview".into();
+    fs::write(source, edited.to_string()).unwrap();
+    assert_eq!(run_reply(post_json_over_tcp(addr, &commit, r#"{"approved":true}"#).await, 409)["code"], "launch-preview-stale");
+    assert_eq!(run_reply(get_over_tcp(addr, "/api/workflow/runs").await, 200)["runs"], json!([]));
+    assert!(herdr.calls().is_empty());
+}
+
+#[tokio::test]
+async fn map_launch_query_recovers_original_native_receipt_after_client_disconnect() {
+    let (_data, herdr, config, server, zone, ids) = fixture().await;
+    let addr = server.addr();
+    let options = json!({"managerTaskId":ids[0],"zone":zone,"userInput":"Approve once"});
+    let response = post_json_over_tcp(addr, "/api/scheduler/maps/work.json/launch-preview", &options.to_string()).await;
+    assert_eq!(response.status, 200, "{}", response.body);
+    let commit = common::launch_commit_path(&response);
+    let approved = r#"{"approved":true}"#;
+    let connection = common::OpenJsonRequest::submit(addr, &commit, approved).await;
+    assert!(common::wait_until(Duration::from_secs(5), || herdr.calls().iter().any(|call| call["kind"] == "agent_start")).await);
+    drop(connection);
+    let receipt_url = commit.trim_end_matches("/commit");
+    let first = run_reply(get_over_tcp(addr, receipt_url).await, 200);
+    assert_eq!(first["kind"], "native");
+    assert_eq!(run_reply(post_json_over_tcp(addr, &commit, approved).await, 200), first);
+    let runs = run_reply(get_over_tcp(addr, "/api/workflow/runs").await, 200);
+    assert_eq!(runs["runs"].as_array().unwrap().len(), 1);
+    assert_eq!(runs["runs"][0]["id"], first["runId"]);
+    assert_eq!(herdr.calls().iter().filter(|call| call["kind"] == "agent_start").count(), 1);
+    drop(server);
+    let restarted = TestServer::start(&config).await;
+    assert_eq!(run_reply(get_over_tcp(restarted.addr(), receipt_url).await, 200), first);
+}
+
+// S1: public Map launch approval and session-event HTTP; actual native header, public
 // Run/detail, durable Chat history, and receive-side command at the external
 // App/core boundary. A legacy TUI-only launch or a launch that sends from the
 // create reply/identity event would fail before the first business turn.
@@ -157,7 +217,7 @@ async fn app_root_run_with_gate_order(ready_first: bool) {
     let addr = server.addr();
     let manager = ids[0].clone();
     let start = tokio::spawn(async move {
-        post_json_over_tcp(addr, "/api/scheduler/maps/work.json/runs",
+        common::launch_map(addr, "/api/scheduler/maps/work.json/launch-preview",
             &json!({"managerTaskId":manager,"zone":zone,"userInput":"Root business before any other turn"}).to_string()).await
     });
     let tab = app_tab(&herdr, 1).await;
@@ -208,7 +268,7 @@ async fn app_root_run_with_gate_order(ready_first: bool) {
         ready().await;
     }
     let started = start.await.unwrap();
-    assert_eq!(started.status, 201, "{}", started.body);
+    assert_eq!(started.status, 200, "{}", started.body);
     let saved = read_run().await;
     let manager = &saved["run"]["manager"];
     assert_eq!(manager["chatId"], chat.chat_id);
@@ -236,7 +296,7 @@ async fn app_run_locate_checks_the_saved_target_and_actual_pane_focus() {
     let (data, herdr, _, server, zone, ids) = fixture_with_host("pi", true).await;
     let pending = start_fixture_run(&server, ids[0].clone(), zone);
     let (tab, manager) = app_launch(&server, &herdr, 1, "pi", "app-locate-manager", &data.path().join("alpha")).await;
-    let run = run_reply(pending.await.unwrap(), 201);
+    let run = run_reply(pending.await.unwrap(), 200);
     assert_eq!(run["run"]["manager"]["chatId"], manager.chat_id);
     let route = format!("/api/workflow/runs/{}/locate", run["id"].as_str().unwrap());
     let wrong = run_reply(post_json_over_tcp(server.addr(), &route, r#"{"executionId":"unknown-execution"}"#).await, 404);
@@ -255,7 +315,7 @@ async fn app_run_locate_checks_the_saved_target_and_actual_pane_focus() {
 #[tokio::test]
 async fn tui_run_locate_does_not_focus_a_same_identity_decoy() {
     let (data, herdr, _, server, zone, ids) = fixture().await;
-    let pending = run_reply(start_fixture_run(&server, ids[0].clone(), zone).await.unwrap(), 201);
+    let pending = run_reply(start_fixture_run(&server, ids[0].clone(), zone).await.unwrap(), 200);
     let manager = managed_chat(&herdr, "manager-native-04");
     assert_eq!(pending["run"]["manager"]["chatId"], manager.chat_id);
     let tab = common::read_json_lines(&herdr.path().join("started.jsonl")).pop().unwrap();
@@ -297,7 +357,7 @@ async fn app_run_report_failure_preserves_public_readback_without_replaying() {
     let cwd = data.path().join("alpha");
     let pending = start_fixture_run(&server, ids[0].clone(), zone);
     let (manager_tab, manager) = app_launch(&server, &herdr, 1, "omp", "report-manager", &cwd).await;
-    let started = run_reply(pending.await.unwrap(), 201);
+    let started = run_reply(pending.await.unwrap(), 200);
     prepare_run(&server, &manager).await;
     let run_id = started["id"].as_str().unwrap();
     let root = config.scheduler.run_directory.join(run_id);
@@ -369,7 +429,7 @@ async fn app_nested_manager_and_end_chat_keep_separate_run_roles() {
     }}).to_string()).unwrap();
     let pending = start_fixture_run(&server, ids[0].clone(), zone);
     let (_, parent_manager) = app_launch(&server, &herdr, 1, "pi", "parent-manager", &cwd).await;
-    let started = run_reply(pending.await.unwrap(), 201);
+    let started = run_reply(pending.await.unwrap(), 200);
     let parent_id = started["id"].as_str().unwrap();
     prepare_run(&server, &parent_manager).await;
 
@@ -550,7 +610,7 @@ async fn precise_auto_close_app_targets_tab_and_confirms_only_tab_scope() {
         }}).to_string()).unwrap();
         let start = start_fixture_run(&server, ids[0].clone(), zone);
         let (manager, manager_chat) = app_launch(&server, &herdr, 1, "omp", "close-app-manager", &cwd).await;
-        let started = run_reply(start.await.unwrap(), 201);
+        let started = run_reply(start.await.unwrap(), 200);
         prepare_run(&server, &manager_chat).await;
         let dispatch = dispatch_node(&server, &manager_chat, "A");
         let (node, node_chat) = app_launch(&server, &herdr, 2, "omp", "close-app-worker", &cwd).await;
@@ -667,7 +727,7 @@ fn dispatch_node(server: &TestServer, manager: &ChatCredentials, node: &str) -> 
 fn start_fixture_run(server: &TestServer, manager: String, zone: String) -> tokio::task::JoinHandle<common::HttpResponse> {
     let addr = server.addr();
     tokio::spawn(async move {
-        post_json_over_tcp(addr, "/api/scheduler/maps/work.json/runs",
+        common::launch_map(addr, "/api/scheduler/maps/work.json/launch-preview",
             &json!({"managerTaskId":manager,"zone":zone,"userInput":"App Run requirement"}).to_string()).await
     })
 }
@@ -804,7 +864,7 @@ async fn formal_start_revalidates_and_freezes_the_same_run_before_host_effects()
     let map = config.scheduler.run_directory.join(id).join("map.json");
     let frozen = map.with_file_name("map.frozen.json");
     let base = format!("/api/workflow/runs/{id}");
-    let start = format!("{base}/start");
+    let start = format!("{base}/launch-preview");
     run_reply(post_json_over_tcp(server.addr(), &format!("{base}/validate"), "{}").await, 200);
     fs::write(&map, b"malformed after validation").unwrap();
     assert_eq!(run_reply(post_json_over_tcp(server.addr(), &start, "{}").await, 400)["code"], "run-preflight-rejected");
@@ -820,7 +880,7 @@ async fn formal_start_revalidates_and_freezes_the_same_run_before_host_effects()
     let blocked_journal = map.with_file_name("messages.jsonl");
     fs::write(&map, edited.to_string()).unwrap();
     fs::create_dir(&blocked_journal).unwrap();
-    assert_eq!(run_reply(post_json_over_tcp(server.addr(), &start, "{}").await, 500)["code"], "run-freeze-failed");
+    assert_eq!(run_reply(common::launch_map(server.addr(), &start, "{}").await, 500)["code"], "run-freeze-failed");
     assert!(frozen.is_file(), "freeze error occurred after writing the uncommitted definition");
     assert_eq!(run_reply(get_over_tcp(server.addr(), &base).await, 200), prepared);
     assert!(herdr.calls().is_empty());
@@ -830,7 +890,7 @@ async fn formal_start_revalidates_and_freezes_the_same_run_before_host_effects()
     fs::write(&map, &exact_bytes).unwrap();
     let release = data.path().join("release-formal-start");
     herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"staged-manager"},"native_cwd":data.path(),"native_session_gate":{"wait_for_file":release,"timeout_ms":30000}}));
-    let pending = common::OpenJsonRequest::submit(server.addr(), &start, "{}").await;
+    let pending = common::launch_commit(server.addr(), &start, "{}").await;
     assert!(common::wait_until(std::time::Duration::from_secs(5), || herdr.calls().iter().any(|call| call["kind"] == "agent_get")).await);
     assert_eq!(fs::read(&frozen).unwrap(), exact_bytes.as_bytes());
     let second = tokio::time::timeout(std::time::Duration::from_secs(3), post_json_over_tcp(server.addr(), &start, "{}")).await.unwrap();
@@ -839,7 +899,7 @@ async fn formal_start_revalidates_and_freezes_the_same_run_before_host_effects()
     assert_eq!(run_reply(common::request_json_over_tcp(server.addr(), "PUT", &options_path, Some("{}")).await, 409)["code"], "run-already-started");
     fs::write(&map, b"invalid external post-start update").unwrap();
     fs::write(&release, b"continue").unwrap();
-    let started = run_reply(pending.response().await, 201);
+    let started = run_reply(pending.response().await, 200);
     assert_eq!(started["id"], id);
     assert_eq!(started["kind"], "execution");
     assert_eq!(started["run"]["name"], "[M]Edited launch title");
@@ -915,11 +975,11 @@ async fn edited_run_can_call_its_shared_source_without_masking_real_cycles() {
     fs::write(candidate, &wrapper).unwrap();
     run_reply(post_json_over_tcp(server.addr(), &format!("{base}/validate"), "{}").await, 200);
     fs::write(&source, &wrapper).unwrap();
-    let rejected = run_reply(post_json_over_tcp(server.addr(), &format!("{base}/start"), "{}").await, 400);
+    let rejected = run_reply(post_json_over_tcp(server.addr(), &format!("{base}/launch-preview"), "{}").await, 400);
     assert!(rejected["issues"].as_array().unwrap().iter().any(|issue| issue["code"] == "map-call-cycle" && issue["callChain"] == json!(["work.json","work.json"])));
     assert!(herdr.calls().is_empty());
     fs::write(&source, &original).unwrap();
-    let started = run_reply(post_json_over_tcp(server.addr(), &format!("{base}/start"), "{}").await, 201);
+    let started = run_reply(common::launch_map(server.addr(), &format!("{base}/launch-preview"), "{}").await, 200);
     assert_eq!(started["id"], prepared["id"]);
     assert_eq!(started["run"]["nodes"]["call"]["status"], "pending");
 }
@@ -945,7 +1005,7 @@ async fn chief_is_neither_a_node_target_nor_a_run_manager() {
             "chatName":"{chat.no}", "model":"default", "thinking":"default", "skill":null,"prompt":""});
         let changed = common::request_json_over_tcp(server.addr(), "PUT", &route, Some(&task.to_string())).await;
         assert_eq!(changed.status, 200, "{}", changed.body);
-        for action in ["preflight", "runs"] {
+        for action in ["preflight", "launch-preview"] {
             let rejected = post_json_over_tcp(server.addr(), &format!("/api/scheduler/maps/work.json/{action}"), &input.to_string()).await;
             assert_eq!(rejected.status, 400, "{target} {invalid}: {}", rejected.body);
             let body: Value = serde_json::from_str(&rejected.body).unwrap();
@@ -1028,7 +1088,7 @@ async fn root_runs_preserve_named_bindings_separately_from_business_text() {
         assert_eq!(preflight.status, 200, "{}", preflight.body);
         let native_session = format!("named-manager-{index}");
         herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":native_session},"native_cwd":data.path()}));
-        let started = run_reply(post_json_over_tcp(server.addr(), &format!("/api/scheduler/maps/{name}/runs"), &input.to_string()).await, 201);
+        let started = run_reply(common::launch_map(server.addr(), &format!("/api/scheduler/maps/{name}/launch-preview"), &input.to_string()).await, 200);
         let id = started["id"].as_str().unwrap().to_owned();
         let manager = managed_chat(&herdr, &native_session);
         assert_eq!(started["run"]["manager"]["chatId"], manager.chat_id);
@@ -1054,9 +1114,9 @@ async fn handoff_order_requires_a_declared_map_input_before_manager_preparation(
     let (data, herdr, _config, server, zone, ids) = fixture().await;
     let order = data.path().join("order.json");
     fs::write(&order, br#"{"quantity":7,"unitPriceCents":1200,"discountPercent":null}"#).unwrap();
-    let started = post_json_over_tcp(server.addr(), "/api/scheduler/maps/work.json/runs",
+    let started = common::launch_map(server.addr(), "/api/scheduler/maps/work.json/launch-preview",
         &json!({"managerTaskId":ids[0],"zone":zone,"userInput":"Discuss this order; discount is still unknown."}).to_string()).await;
-    assert_eq!(started.status, 201, "{}", started.body);
+    assert_eq!(started.status, 200, "{}", started.body);
     let first: Value = serde_json::from_str(&started.body).unwrap();
     let manager = managed_chat(&herdr, "manager-native-04");
     assert_eq!(first["run"]["manager"]["chatId"], manager.chat_id);
@@ -1082,9 +1142,9 @@ async fn handoff_order_requires_a_declared_map_input_before_manager_preparation(
     let published: Value = serde_json::from_str(&published.body).unwrap();
     assert_eq!(published["map_input_rule"]["files"], declarations);
     herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"handoff-input-manager"},"native_cwd":data.path()}));
-    let corrected = post_json_over_tcp(server.addr(), "/api/scheduler/maps/work.json/runs",
+    let corrected = common::launch_map(server.addr(), "/api/scheduler/maps/work.json/launch-preview",
         &json!({"managerTaskId":ids[0],"zone":zone,"userInput":"Discuss this order; discount is still unknown.","fileInputs":bindings}).to_string()).await;
-    assert_eq!(corrected.status, 201, "{}", corrected.body);
+    assert_eq!(corrected.status, 200, "{}", corrected.body);
     let corrected: Value = serde_json::from_str(&corrected.body).unwrap();
     let manager = managed_chat(&herdr, "handoff-input-manager");
     assert_eq!(corrected["run"]["manager"]["chatId"], manager.chat_id);
@@ -1117,20 +1177,14 @@ async fn invalid_root_input_ids_reject_preflight_and_start_without_host_effects(
         (json!([{"id":"brief","path":file},{"id":"alien","path":file}]), "run-input-undeclared", "alien"),
         (json!([{"id":"brief","path":file},{"id":"brief","path":file}]), "run-input-duplicate", "brief"),
     ] {
-        for action in ["preflight", "runs"] {
+        for action in ["preflight", "launch-preview"] {
             let rejected = post_json_over_tcp(server.addr(), &format!("/api/scheduler/maps/work.json/{action}"), &json!({"managerTaskId":ids[0],"zone":zone,"userInput":format!("brief {}",file.display()),"fileInputs":bindings}).to_string()).await;
             assert_eq!(rejected.status, 400, "{}", rejected.body);
             let body: Value = serde_json::from_str(&rejected.body).unwrap();
             assert!(body["issues"].as_array().unwrap().iter().any(|issue| issue["code"] == code && issue["inputId"] == input_id && issue["target"] == "run-input"), "{body}");
             assert!(herdr.calls().is_empty());
-            if action == "runs" {
-                let id = body["runId"].as_str().unwrap();
-                let preserved = run_reply(get_over_tcp(server.addr(), &format!("/api/workflow/runs/{id}")).await, 200);
-                assert_eq!(preserved["kind"], "prepared");
-                assert_eq!(preserved["preparation"]["launchOptions"]["fileInputs"], bindings);
-            } else {
-                assert!(body.get("runId").is_none());
-            }
+            assert!(body.get("runId").is_none());
+            assert_eq!(run_reply(get_over_tcp(server.addr(), "/api/workflow/runs").await, 200)["runs"], json!([]));
         }
     }
 }
@@ -1148,7 +1202,7 @@ async fn roots_without_files_and_omitted_optional_inputs_start_with_empty_bindin
         fs::write(&map_path, serde_json::to_vec(&map).unwrap()).unwrap();
         let mut input = json!({"managerTaskId":ids[0],"zone":zone,"userInput":"optional: no file was supplied"});
         if let Some(bindings) = bindings { input["fileInputs"] = bindings; }
-        let started = run_reply(post_json_over_tcp(server.addr(), "/api/scheduler/maps/work.json/runs", &input.to_string()).await, 201);
+        let started = run_reply(common::launch_map(server.addr(), "/api/scheduler/maps/work.json/launch-preview", &input.to_string()).await, 200);
         let manager = managed_chat(&herdr, "manager-native-04");
         let detail_url = format!("/api/workflow/runs/{}", started["id"].as_str().unwrap());
         let detail = run_reply(get_over_tcp(server.addr(), &detail_url).await, 200);
@@ -1183,9 +1237,9 @@ async fn manager_trigger_and_status_follow_committed_identity() {
     let addr = server.addr();
     let manager = ids[0].clone();
     let request = tokio::spawn(async move {
-        post_json_over_tcp(
+        common::launch_map(
             addr,
-            "/api/scheduler/maps/work.json/runs",
+            "/api/scheduler/maps/work.json/launch-preview",
             &json!({"managerTaskId":manager,"zone":zone,"userInput":"LAST-USER-MARKER"})
                 .to_string(),
         )
@@ -1279,7 +1333,7 @@ async fn manager_trigger_and_status_follow_committed_identity() {
     let invented = agent_post(addr, &manager, status_url, json!({"chatId":manager.chat_id,"runId":original["id"]})).await;
     assert_eq!(invented.status, 400);
     fs::write(prompt_release, b"release").unwrap();
-    assert_eq!(request.await.unwrap().status, 201);
+    assert_eq!(request.await.unwrap().status, 200);
     let frozen: Value = serde_json::from_slice(&frozen_at_launch.expect("map.frozen.json must already exist when Herdr enters agent_start")).unwrap();
     assert_eq!(frozen["title"], "map");
     assert_eq!(frozen["description"], "MAP-BODY-NOT-INJECTED");
@@ -1321,7 +1375,7 @@ async fn missing_canonical_omp_files_commit_manager_and_node_identity_before_ins
     let manager_task = ids[0].clone();
     let manager_zone = zone.clone();
     let request = tokio::spawn(async move {
-        post_json_over_tcp(addr, "/api/scheduler/maps/work.json/runs", &json!({
+        common::launch_map(addr, "/api/scheduler/maps/work.json/launch-preview", &json!({
             "managerTaskId":manager_task,"zone":manager_zone,"userInput":"missing native startup"
         }).to_string()).await
     });
@@ -1346,7 +1400,7 @@ async fn missing_canonical_omp_files_commit_manager_and_node_identity_before_ins
     assert_eq!(record["startupIdentityPath"], json!(manager_file));
     assert!(!manager_file.exists(), "startup must not manufacture the native file");
     fs::write(release, b"release").unwrap();
-    let started = run_reply(request.await.unwrap(), 201);
+    let started = run_reply(request.await.unwrap(), 200);
     assert_eq!(started["run"]["manager"]["chatId"], manager.chat_id);
     let status = run_reply(agent_post(server.addr(), &manager, "/api/workflow/manager/status",
         json!({"chatId":manager.chat_id})).await, 200);
@@ -1399,9 +1453,9 @@ async fn missing_canonical_omp_files_commit_manager_and_node_identity_before_ins
 async fn missing_pi_node_file_still_submits_initial_instructions_after_association() {
     let (data, herdr, config, server, zone, ids) = fixture_for_agent("pi").await;
     herdr.set_behavior(json!({"native_session":{"source":"herdr:pi","agent":"pi","kind":"id","value":"pi-manager"},"native_cwd":data.path()}));
-    let started = post_json_over_tcp(server.addr(), "/api/scheduler/maps/work.json/runs",
+    let started = common::launch_map(server.addr(), "/api/scheduler/maps/work.json/launch-preview",
         &json!({"managerTaskId":ids[0],"zone":zone,"userInput":""}).to_string()).await;
-    assert_eq!(started.status, 201, "{}", started.body);
+    assert_eq!(started.status, 200, "{}", started.body);
     let run: Value = serde_json::from_str(&started.body).unwrap();
     let manager = managed_chat(&herdr, "pi-manager");
     assert_eq!(run["run"]["manager"]["chatId"], manager.chat_id);
@@ -1442,10 +1496,10 @@ async fn existing_omp_file_header_takes_precedence_over_canonical_filename() {
     let contents = format!("{}\n", json!({"type":"session","id":"actual-header-identity","cwd":data.path()}));
     fs::write(&file, &contents).unwrap();
     herdr.set_behavior(json!({"native_session":{"agent":"omp","source":"herdr:omp","kind":"path","value":file}}));
-    let response = post_json_over_tcp(server.addr(), "/api/scheduler/maps/work.json/runs", &json!({
+    let response = common::launch_map(server.addr(), "/api/scheduler/maps/work.json/launch-preview", &json!({
         "managerTaskId":ids[0],"zone":zone,"userInput":""
     }).to_string()).await;
-    assert_eq!(response.status, 201, "{}", response.body);
+    assert_eq!(response.status, 200, "{}", response.body);
     let started: Value = serde_json::from_str(&response.body).unwrap();
     let manager = managed_chat(&herdr, "actual-header-identity");
     assert_eq!(started["run"]["manager"]["chatId"], manager.chat_id);
@@ -1498,11 +1552,11 @@ async fn invalid_native_paths_and_existing_header_errors_never_submit_instructio
             "native_cwd":if case == "missing-cwd" { Value::Null } else { json!(data.path()) },
             "manual_launch_events":true
         }));
-        let pending = common::OpenJsonRequest::submit(server.addr(), "/api/scheduler/maps/work.json/runs",
+        let pending = common::launch_commit(server.addr(), "/api/scheduler/maps/work.json/launch-preview",
             &json!({"managerTaskId":ids[0],"zone":zone,"userInput":""}).to_string()).await;
         reject_tui_launch_identity(&server, &herdr, data.path()).await;
         let response = pending.response().await;
-        assert_eq!(response.status, 500, "{case}: {}", response.body);
+        assert_eq!(response.status, 200, "{case}: {}", response.body);
         assert!(!herdr.path().join("chat-registrations.jsonl").exists(), "{case}: invalid startup must not register");
         let failure: Value = serde_json::from_str(&response.body).unwrap();
         assert_eq!(failure["startupError"]["stage"], "identity", "{case}: {}", response.body);
@@ -1533,9 +1587,9 @@ async fn manager_waits_for_late_native_identity_without_restarting_or_replaying_
         "native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"late-manager-identity"},
         "native_cwd":data.path()
     }));
-    let response = post_json_over_tcp(server.addr(), "/api/scheduler/maps/work.json/runs",
+    let response = common::launch_map(server.addr(), "/api/scheduler/maps/work.json/launch-preview",
         &json!({"managerTaskId":ids[0],"zone":zone,"userInput":"Initialize once after identity"}).to_string()).await;
-    assert_eq!(response.status, 201, "{}", response.body);
+    assert_eq!(response.status, 200, "{}", response.body);
     let body: Value = serde_json::from_str(&response.body).unwrap();
     let manager = managed_chat(&herdr, "late-manager-identity");
     assert_eq!(body["run"]["manager"]["chatId"], manager.chat_id);
@@ -1554,10 +1608,10 @@ async fn manager_identity_wait_expires_without_restarting_or_submitting_input() 
     herdr.set_behavior(json!({"native_session":null,"manual_launch_events":true}));
     let started = std::time::Instant::now();
     let response = tokio::time::timeout(std::time::Duration::from_secs(40),
-        post_json_over_tcp(server.addr(), "/api/scheduler/maps/work.json/runs",
+        common::launch_map(server.addr(), "/api/scheduler/maps/work.json/launch-preview",
             &json!({"managerTaskId":ids[0],"zone":zone,"userInput":"Do not send without identity"}).to_string())
     ).await.expect("identity acquisition must terminate within its bounded startup budget");
-    assert_eq!(response.status, 500, "{}", response.body);
+    assert_eq!(response.status, 200, "{}", response.body);
     assert!(started.elapsed() >= std::time::Duration::from_secs(30), "missing identity must get the full acquisition window");
     let body: Value = serde_json::from_str(&response.body).unwrap();
     assert_eq!(body["startupError"]["stage"], "identity");
@@ -1585,9 +1639,9 @@ async fn initialization_and_identity_failures_stop_before_initial_instructions()
         if stage == "submit" {
             herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"submit-failure-chat"},"native_cwd":data.path(),"fail_prompt":true}));
         }
-        let pending = common::OpenJsonRequest::submit(
+        let pending = common::launch_commit(
             server.addr(),
-            "/api/scheduler/maps/work.json/runs",
+            "/api/scheduler/maps/work.json/launch-preview",
             &json!({"managerTaskId":ids[0],"zone":zone,"userInput":""}).to_string(),
         ).await;
         let response = if stage == "identity" {
@@ -1601,7 +1655,7 @@ async fn initialization_and_identity_failures_stop_before_initial_instructions()
         } else {
             pending.response().await
         };
-        let detail = run_reply(response, 500);
+        let detail = run_reply(response, if stage == "initialize" { 500 } else { 200 });
         if stage == "initialize" {
             assert_eq!(detail["code"], "run-prepare-failed");
             assert!(detail.get("id").is_none());
@@ -1627,7 +1681,7 @@ async fn initialization_and_identity_failures_stop_before_initial_instructions()
         assert_eq!(fs::read(root.join("history.jsonl")).unwrap(), b"");
         assert_eq!(fs::read(root.join("messages.jsonl")).unwrap(), b"");
         assert_eq!(fs::read(root.join("map.frozen.json")).unwrap(), fs::read(config.scheduler.map_directory.join("work.json")).unwrap());
-        let formal = post_json_over_tcp(server.addr(), &format!("/api/workflow/runs/{}/start", detail["id"].as_str().unwrap()), "{}").await;
+        let formal = post_json_over_tcp(server.addr(), &format!("/api/workflow/runs/{}/launch-preview", detail["id"].as_str().unwrap()), "{}").await;
         assert_eq!(run_reply(formal, 409)["code"], "run-already-started");
         assert_eq!(herdr.calls(), calls);
         let refreshed = get_over_tcp(
@@ -1653,9 +1707,9 @@ async fn association_failure_never_submits_and_exposes_real_started_effects() {
     herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"association-failure-chat"},"native_cwd":data.path(),"native_session_gate":{"wait_for_file":release,"timeout_ms":10000}}));
     let addr = server.addr();
     let request = tokio::spawn(async move {
-        post_json_over_tcp(
+        common::launch_map(
             addr,
-            "/api/scheduler/maps/work.json/runs",
+            "/api/scheduler/maps/work.json/launch-preview",
             &json!({"managerTaskId":ids[0],"zone":zone,"userInput":""}).to_string(),
         )
         .await
@@ -1683,7 +1737,7 @@ async fn association_failure_never_submits_and_exposes_real_started_effects() {
     fs::create_dir(root.join("run.json")).unwrap();
     fs::write(release, b"release").unwrap();
     let response = request.await.unwrap();
-    assert_eq!(response.status, 500);
+    assert_eq!(response.status, 200);
     let failure: Value = serde_json::from_str(&response.body).unwrap();
     assert_eq!(failure["id"], id, "{}", response.body);
     assert_eq!(failure["startupError"]["stage"], "association");
@@ -1712,9 +1766,9 @@ async fn manager_history_failure_leaves_no_admitted_identity_or_initial_prompt()
     let (data, herdr, config, server, zone, ids) = fixture().await;
     let release = data.path().join("history-identity-release");
     herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"manager-history-failed"},"native_cwd":data.path(),"native_session_gate":{"wait_for_file":release,"timeout_ms":10000}}));
-    let request = common::OpenJsonRequest::submit(
+    let request = common::launch_commit(
         server.addr(),
-        "/api/scheduler/maps/work.json/runs",
+        "/api/scheduler/maps/work.json/launch-preview",
         &json!({"managerTaskId":ids[0],"zone":zone,"userInput":""}).to_string(),
     ).await;
     assert!(common::wait_until(std::time::Duration::from_secs(5), || {
@@ -1726,7 +1780,7 @@ async fn manager_history_failure_leaves_no_admitted_identity_or_initial_prompt()
     fs::create_dir_all(history).unwrap();
     fs::write(release, b"release").unwrap();
     let response = request.response().await;
-    assert_eq!(response.status, 500, "{}", response.body);
+    assert_eq!(response.status, 200, "{}", response.body);
     let failure: Value = serde_json::from_str(&response.body).unwrap();
     let error = &failure["startupError"];
     assert_eq!(error["stage"], "identity");
@@ -1767,13 +1821,13 @@ async fn valid_empty_bot_documents_start_manager_and_preserve_literal_requiremen
     for (index, requirements) in ["", "# 本次独立标记\n\n- 保留  空格\n末尾\n"].into_iter().enumerate() {
         let session = format!("manager-native-requirements-{index}");
         herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":session},"native_cwd":data.path()}));
-        let response = post_json_over_tcp(
+        let response = common::launch_map(
             server.addr(),
-            "/api/scheduler/maps/work.json/runs",
+            "/api/scheduler/maps/work.json/launch-preview",
             &json!({"managerTaskId":ids[0],"zone":zone,"userInput":requirements}).to_string(),
         )
         .await;
-        assert_eq!(response.status, 201, "{}", response.body);
+        assert_eq!(response.status, 200, "{}", response.body);
         let body: Value = serde_json::from_str(&response.body).unwrap();
         let id = body["run"]["id"].as_str().unwrap();
         assert_eq!(body["run"]["mapInput"]["runInput"], requirements);

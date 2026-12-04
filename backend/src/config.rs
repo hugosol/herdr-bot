@@ -93,6 +93,8 @@ pub struct PiDurableConfig {
     pub node: PathBuf,
     pub auth_file: PathBuf,
     pub data_directory: PathBuf,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime_module: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -890,6 +892,10 @@ impl Config {
         if let Some(durable) = &mut config.pi_durable {
             let key = "core.chat.pi-durable.node";
             durable.node = roots.command(&durable.node, base_for(key)).with_context(|| format!("解析配置路径 {key} 失败"))?;
+            if let Some(path) = &mut durable.runtime_module {
+                let key = "core.chat.pi-durable.runtime_module";
+                *path = roots.resolve(path, base_for(key)).with_context(|| format!("解析配置路径 {key} 失败"))?;
+            }
             for (key, path) in [
                 ("core.chat.pi-durable.data_directory", &mut durable.data_directory),
                 ("core.chat.pi-durable.auth_file", &mut durable.auth_file),

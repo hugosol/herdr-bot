@@ -219,7 +219,7 @@ async fn selected_flow_executes_by_stable_identity_without_inventory_gate() {
     let input = "Fixture only: prepare an inventory note; do not run the generated Map.";
     let manager_task = "task-18e2c2827c484128-0";
     assert!(tasks["tasks"].as_array().unwrap().iter().any(|task| task["id"] == manager_task && task["taskType"] == "manager"));
-    let start = post(&s, "/api/scheduler/maps/plan_workflow.json/runs", json!({"managerTaskId":manager_task,"zone":"manager","userInput":input}), 201).await;
+    let start = common::launch_row(s.server.addr(), "/api/scheduler/maps/plan_workflow.json/launch-preview", json!({"managerTaskId":manager_task,"zone":"manager","userInput":input}), 200).await;
     let run = format!("/api/workflow/runs/{}", start["id"].as_str().unwrap());
     let current = read(&s, &run).await;
     assert_eq!(current["run"]["mapInput"], json!({"runInput":input,"files":[]}));

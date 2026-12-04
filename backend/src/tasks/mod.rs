@@ -178,9 +178,8 @@ impl TaskInput {
             _ => return Err(TaskError::InvalidTaskType),
         };
 
-        if agent == Agent::PiDurable {
-            if task_type != TaskType::Normal { return Err(TaskError::DurableExecutionUnsupported); }
-            if matches!(&self.suite, Some(Some(_))) { return Err(TaskError::DurableOptionsUnsupported); }
+        if agent == Agent::PiDurable && matches!(&self.suite, Some(Some(_))) {
+            return Err(TaskError::DurableOptionsUnsupported);
         }
 
         let model = self
@@ -331,7 +330,7 @@ impl TaskError {
                 format!("Skill 不在当前选项目录中，收到：{value}；可不选 Skill。")
             }
             Self::DurableOptionsUnsupported => "pi-durable 不支持 Suite、扩展或初始 Skill。".into(),
-            Self::DurableExecutionUnsupported => "pi-durable 仅支持用户独立发起普通 Chat；不支持 Herdr、chief、workflow、scheduler 或 Trigger 执行。".into(),
+            Self::DurableExecutionUnsupported => "pi-durable 不支持原生 Herdr 或 Trigger 执行；请使用专用 durable 入口。".into(),
             Self::InvalidSuite(detail) => detail.clone(),
             Self::Metadata(detail) => detail.clone(),
             Self::NotFound => "目标Task不存在：可能已被删除。".to_string(),

@@ -214,6 +214,7 @@ export type DurableChat = {
 export async function launchDurableChat(input: {
   zoneId: string
   taskId: string
+  purpose?: 'chief'
   chatNo: string
   expectedName: string
   chatNameRule: string
@@ -246,15 +247,44 @@ type DurableTool = {
   conversationId: number
   entryId: number
   callId: string
+  name: string
   status: 'pending' | 'running' | 'sleeping' | 'waiting' | 'done'
   isError?: boolean
-} & (
-  | { name: 'read'; path?: string; offset?: number; limit?: number }
-  | { name: 'write' | 'edit'; path?: string }
-  | { name: 'bash'; command?: string; timeout?: number }
-)
+  summary?: string
+  argumentsText?: string
+  argumentsTruncated?: boolean
+  resultText?: string
+  resultTruncated?: boolean
+  errorText?: string
+  errorTruncated?: boolean
+  path?: string
+  command?: string
+  offset?: number
+  limit?: number
+  timeout?: number
+}
+
+export type DurableConfirmation = {
+  confirmationId: string
+  title: string
+  message: string
+  expiresAt: number
+}
+
+export type DurableWorkflow = {
+  calls: {
+    callId: string
+    parentCallId?: string
+    mapTitle: string
+    conversationId?: number
+    status: 'active' | 'finished' | 'cancelled'
+    nodes: { nodeId: string; status: 'pending' | 'planning' | 'accepted' | 'launched' | 'succeeded' | 'failed' | 'unknown' | 'waiting-child' | 'completed'; attemptId?: string }[]
+  }[]
+}
 
 export type DurableSnapshot = {
+  workflow?: DurableWorkflow
+  confirmations?: DurableConfirmation[]
   status: typeof DURABLE_STATUSES[number]
   messages: DurableMessage[]
   tools?: DurableTool[]
@@ -270,20 +300,20 @@ export type DurableSnapshot = {
 
 const toolStatuses = { pending: true, running: true, sleeping: true, waiting: true, done: true }
 const optionalToolNumber = (value: unknown) => value === undefined || (typeof value === 'number' && Number.isFinite(value))
+const optionalToolFlag = (value: unknown) => value === undefined || typeof value === 'boolean'
+const boundedToolText = (value: unknown, limit: number) => value === undefined || (isString(value) && value.length <= limit)
 
 function isDurableTool(value: unknown): value is DurableTool {
   if (typeof value !== 'object' || value === null) return false
   const tool = value as Record<string, unknown>
-  if (!Number.isSafeInteger(tool.conversationId) || !Number.isSafeInteger(tool.entryId) || !isString(tool.callId) ||
-      !isString(tool.status) || !Object.hasOwn(toolStatuses, tool.status) ||
-      (tool.isError !== undefined && typeof tool.isError !== 'boolean')) return false
-  switch (tool.name) {
-    case 'read': return isNullableString(tool.path) && optionalToolNumber(tool.offset) && optionalToolNumber(tool.limit)
-    case 'write':
-    case 'edit': return isNullableString(tool.path)
-    case 'bash': return isNullableString(tool.command) && optionalToolNumber(tool.timeout)
-    default: return false
-  }
+  return Number.isSafeInteger(tool.conversationId) && Number.isSafeInteger(tool.entryId) && isString(tool.callId) &&
+    isString(tool.name) && tool.name.length > 0 && isString(tool.status) && Object.hasOwn(toolStatuses, tool.status) &&
+    isNullableString(tool.summary) && optionalToolFlag(tool.isError) &&
+    boundedToolText(tool.argumentsText, 8000) && optionalToolFlag(tool.argumentsTruncated) &&
+    boundedToolText(tool.resultText, 8000) && optionalToolFlag(tool.resultTruncated) &&
+    boundedToolText(tool.errorText, 2000) && optionalToolFlag(tool.errorTruncated) &&
+    isNullableString(tool.path) && isNullableString(tool.command) && optionalToolNumber(tool.offset) &&
+    optionalToolNumber(tool.limit) && optionalToolNumber(tool.timeout)
 }
 
 function isTranscript(value: unknown): value is DurableTranscript {
@@ -292,6 +322,23 @@ function isTranscript(value: unknown): value is DurableTranscript {
   return Array.isArray(view.messages) && view.messages.every(message => message && Number.isSafeInteger(message.entryId) &&
     (message.role === 'user' || message.role === 'assistant') && isString(message.text)) &&
     (view.tools === undefined || (Array.isArray(view.tools) && view.tools.every(isDurableTool)))
+}
+
+function isDurableWorkflow(value: unknown): value is DurableWorkflow {
+  if (!value || typeof value !== 'object' || !('calls' in value) || !Array.isArray(value.calls)) return false
+  const nodeStatuses = ['pending', 'planning', 'accepted', 'launched', 'succeeded', 'failed', 'unknown', 'waiting-child', 'completed']
+  return value.calls.every(call => call && isString(call.callId) && isString(call.mapTitle) &&
+    isNullableString(call.parentCallId) && ['active', 'finished', 'cancelled'].includes(call.status) &&
+    (call.conversationId === undefined || (Number.isSafeInteger(call.conversationId) && call.conversationId > 0)) &&
+    Array.isArray(call.nodes) && call.nodes.every((node: Record<string, unknown>) => node &&
+      isString(node.nodeId) && isString(node.status) && nodeStatuses.includes(node.status) && isNullableString(node.attemptId)))
+}
+
+function isDurableConfirmation(value: unknown): value is DurableConfirmation {
+  if (!value || typeof value !== "object") return false
+  const item = value as Record<string, unknown>
+  return isString(item.confirmationId) && item.confirmationId.length > 0 && isString(item.title) &&
+    isString(item.message) && typeof item.expiresAt === "number" && Number.isFinite(item.expiresAt)
 }
 
 function isDurableSnapshot(value: unknown): value is DurableSnapshot & Pick<DurableChat, 'chatId' | 'runId'> {
@@ -304,7 +351,9 @@ function isDurableSnapshot(value: unknown): value is DurableSnapshot & Pick<Dura
     (view.abortCompleted === undefined || typeof view.abortCompleted === 'boolean') &&
     (view.abortFailure === undefined || isErrorBody(view.abortFailure)) &&
     (view.releaseFailure === undefined || isErrorBody(view.releaseFailure)) &&
-    (view.failure === undefined || isErrorBody(view.failure)) && isTranscript(view)
+    (view.failure === undefined || isErrorBody(view.failure)) &&
+    (view.workflow === undefined || isDurableWorkflow(view.workflow)) &&
+    (view.confirmations === undefined || (Array.isArray(view.confirmations) && view.confirmations.every(isDurableConfirmation))) && isTranscript(view)
 }
 
 const durableBase = '/api/chats/pi-durable'
@@ -385,6 +434,16 @@ export async function sendDurableInput(chat: Pick<DurableChat, 'chatId' | 'runId
         typeof receipt.submissionId === 'number' && Number.isSafeInteger(receipt.submissionId) && receipt.submissionId > 0
     })
   return result.kind === 'rejected' && !DURABLE_INPUT_REJECTIONS.has(result.code) ? { kind: 'unreachable' } : result
+}
+
+export function confirmDurableOperation(chat: Pick<DurableChat, 'chatId' | 'runId'>, confirmationId: string, approved: boolean) {
+  return request(durableChatUrl(chat.chatId) + '/confirm', jsonInit('POST', { runId: chat.runId, confirmationId, approved }),
+    (value): value is { confirmationId: string; approved: boolean } => {
+      if (!value || typeof value !== 'object') return false
+      const receipt = value as Record<string, unknown>
+      return receipt.chatId === chat.chatId && receipt.runId === chat.runId &&
+        receipt.confirmationId === confirmationId && receipt.approved === approved
+    })
 }
 
 export function operateDurableChat(chat: Pick<DurableChat, 'chatId' | 'runId'>, operation: 'abort' | 'release') {
@@ -518,6 +577,7 @@ export async function resumeChat(record: NativeRecordSelector): Promise<ChatResu
 export type ChiefOpenResult =
   | { kind: 'absent' }
   | { kind: 'starting' }
+  | { kind: 'durable'; chat: DurableChat }
   | { kind: 'located'; message: string }
   | { kind: 'unavailable'; chatId: string; message: string }
 
@@ -530,6 +590,13 @@ export async function openChiefChat(): Promise<ChiefOpenResult> {
   if (body.current === null) return { kind: 'absent' }
   if (typeof body.current?.phase !== 'string') throw new Error('unconfirmed authority')
   if (body.current.phase !== 'registered') return { kind: 'starting' }
+  if (body.current.target?.kind === 'pi-durable' && typeof body.current.target.chatId === 'string') {
+    const active = await fetchActiveDurableChats()
+    if (active.kind !== 'ok') throw new Error('unconfirmed durable chief')
+    const chat = active.value.chats.find(item => item.chatId === body.current.target.chatId)
+    return chat ? { kind: 'durable', chat }
+      : { kind: 'unavailable', chatId: body.current.target.chatId, message: '当前 durable chief 不在线，请从 pi-durable 历史恢复。' }
+  }
   if (typeof body.current.chatId === 'string') {
     const reply = await fetch('/api/chief/locate', { method: 'POST' })
     const result: unknown = await reply.json()

@@ -2,10 +2,10 @@ use super::*;
 
 async fn start_unprepared(s: &Scenario, session: &str) -> Value {
     native(s, session);
-    let response = post_json_over_tcp(s.server.addr(), "/api/scheduler/maps/work.json/runs", &json!({
+    let response = common::launch_map(s.server.addr(), "/api/scheduler/maps/work.json/launch-preview", &json!({
         "managerTaskId":s.manager_task, "zone":s.zone, "userInput":"Freeze the graph for this Run"
     }).to_string()).await;
-    assert_eq!(response.status, 201, "{}", response.body);
+    assert_eq!(response.status, 200, "{}", response.body);
     serde_json::from_str(&response.body).unwrap()
 }
 

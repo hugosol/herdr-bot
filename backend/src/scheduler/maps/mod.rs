@@ -122,7 +122,7 @@ pub(crate) struct MapNode {
     pub(crate) bot_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) manager_task_id: Option<String>,
-    pub(super) input: String,
+    pub(crate) input: String,
     #[serde(default)]
     pub(crate) input_rule: Vec<InputRule>,
     #[serde(default, deserialize_with = "object_array")]

@@ -34,7 +34,21 @@ pub(super) fn load(storage: &Path, id: &str) -> Result<StoredChat, Failure> {
     if metadata.chat_id != id || metadata.conversation_id == 0 || !Path::new(&metadata.cwd).is_absolute() {
         return Err(FailureCode::StorageIncomplete.failure());
     }
+    if metadata.purpose.is_some() && metadata.workflow_version != Some(2) {
+        return Err(FailureCode::WorkflowIncompatible.failure());
+    }
+    if metadata.purpose == Some(Purpose::Manager)
+        && (metadata.anchor_conversation_id.is_none_or(|anchor| anchor == 0 || anchor == metadata.conversation_id) || metadata.launch_run_id.is_none()) {
+        return Err(FailureCode::StorageIncomplete.failure());
+    }
     Ok(metadata)
+}
+
+pub(super) fn load_available(runtime: &Runtime, storage: &Path, id: &str) -> Result<StoredChat, Failure> {
+    match load(storage, id) {
+        Err(failure) if matches!(failure.code, FailureCode::StorageIncomplete) && storage.join(map::PENDING_METADATA).is_file() => map::recover_metadata(runtime, storage, id),
+        result => result,
+    }
 }
 
 fn status(runtime: &Runtime, storage: &Path, id: &str) -> Status {
@@ -58,8 +72,8 @@ pub(super) async fn list(State(state): State<AppState>) -> Response {
             let id = entry.file_name();
             let id = id.to_str().filter(|id| valid_id(id))?;
             let path = entry.path();
-            let metadata = load(&path, id).ok()?;
-            let created = fs::metadata(path.join(METADATA)).and_then(|file| file.modified()).ok();
+            let metadata = load_available(&runtime, &path, id).ok()?;
+            let created = fs::metadata(path.join(METADATA)).or_else(|_| fs::metadata(path.join(map::PENDING_METADATA))).and_then(|file| file.modified()).ok();
             Some((created, HistoryItem { status: status(&runtime, &path, id), metadata }))
         }).collect();
         chats.sort_unstable_by(|(left_time, left), (right_time, right)| {
@@ -78,7 +92,7 @@ pub(super) async fn read(State(state): State<AppState>, ChatPath(id): ChatPath<S
     match tokio::task::spawn_blocking(move || {
         let storage = config.data_directory.join(&id);
         if !storage.exists() { return Ok(not_found()); }
-        let metadata = load(&storage, &id)?;
+        let metadata = load_available(&runtime, &storage, &id)?;
         let executable = resolve_node(&config.node).ok_or_else(|| FailureCode::NodeNotFound.failure())?;
         let cli = &runtime.cli;
         if !cli.is_file() { return Err(FailureCode::CliNotFound.failure()); }
@@ -109,8 +123,9 @@ fn read_transcript(reader: &mut WindowsOwnedRuntime, storage: &Path, chat: &Stor
     tokio::task::spawn_blocking(move || io::copy(&mut stderr, &mut io::sink()));
     let run_id = crate::herdr::secure_id().map_err(|_| FailureCode::ObservationFailed.failure())?;
     let mut stdin = reader.stdin.take().unwrap();
-    let init = serde_json::json!({"chatId":chat.chat_id, "runId":run_id,
-        "database":storage.join(DATABASE), "conversationId":chat.conversation_id});
+    let mut init = serde_json::json!({"chatId":chat.chat_id, "runId":run_id,
+        "database":storage.join(DATABASE), "conversationId":chat.anchor_conversation_id.unwrap_or(chat.conversation_id)});
+    if chat.anchor_conversation_id.is_some() { init["managerConversationId"] = chat.conversation_id.into(); }
     stdin.write_all(&encode_command(&init).unwrap()).map_err(|error| FailureCode::ObservationFailed.io(error))?;
     drop(stdin);
     let mut stdout = BufReader::new(reader.stdout.take().unwrap());

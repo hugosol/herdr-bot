@@ -470,8 +470,8 @@ async fn multilevel_local_ids_bind_only_the_owning_run() {
         fs::write(&path, body).unwrap();
         native(&s, "omp", root_session, "");
         let root_input = " \t根要求 ${not-a-dictionary-key}\r\n\r\n第二行  ";
-        let response = post_json_over_tcp(s.server.addr(), "/api/scheduler/maps/work.json/runs", &json!({"managerTaskId":s.manager_task,"zone":"manager","userInput":root_input,"fileInputs":[{"id":"outer","path":path}]}).to_string()).await;
-        assert_eq!(response.status, 201, "{}", response.body);
+        let response = common::launch_map(s.server.addr(), "/api/scheduler/maps/work.json/launch-preview", &json!({"managerTaskId":s.manager_task,"zone":"manager","userInput":root_input,"fileInputs":[{"id":"outer","path":path}]}).to_string()).await;
+        assert_eq!(response.status, 200, "{}", response.body);
         native(&s, "omp", child_session, "node-zone");
         let parent = s.dispatch(root_session, &["A"]).await;
         let child_id = parent["snapshot"]["nodes"]["A"]["execution"]["childRunId"].as_str().unwrap();
@@ -515,7 +515,7 @@ async fn nested_input_keeps_empty_and_single_source_bytes() {
     map["nodes"]["B"]["input"] = json!(node_only);
     fs::write(path, map.to_string()).unwrap();
     native(&s, "omp", "empty-input-root", "");
-    ui_request(&s, "/api/scheduler/maps/work.json/runs", json!({"managerTaskId":s.manager_task,"zone":"manager","userInput":""}), 201).await;
+    common::launch_row(s.server.addr(), "/api/scheduler/maps/work.json/launch-preview", json!({"managerTaskId":s.manager_task,"zone":"manager","userInput":""}), 200).await;
     for (node, session, expected) in [("A", "empty-input-child", ""), ("B", "node-only-input-child", node_only)] {
         native(&s, "omp", session, "node-zone");
         let launch = s.dispatch("empty-input-root", &[node]).await;

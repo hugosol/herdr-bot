@@ -40,7 +40,20 @@
 #panel-durable .durable-chat-actions button { min-height: 44px; min-width: 0; margin: 0; padding: 8px 12px; border: 1px solid var(--nier-line); background: transparent; color: var(--nier-ink); font-size: 14px; }
 .durable-conversation-alerts { max-height: 25%; overflow-y: auto; flex: none; }
 .durable-conversation-alerts:empty { display: none; }
-.durable-conversation-alerts p { margin: 8px 24px; padding: 8px 12px; font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; color: var(--nier-negative); background: var(--nier-negative-bg); }
+.durable-conversation-alerts > p { margin: 8px 24px; padding: 8px 12px; font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+.durable-conversation-alerts > p[role="alert"] { color: var(--nier-negative); background: var(--nier-negative-bg); }
+.durable-workflow { margin: 12px 24px; font-size: 14px; }
+.durable-workflow summary { cursor: pointer; padding: 8px 0; }
+.durable-workflow h3 { font-size: 14px; margin: 12px 0 4px; }
+.durable-workflow small { overflow-wrap: anywhere; }
+.operation-confirmation { box-sizing: border-box; width: min(680px, calc(100% - 32px)); max-height: calc(100dvh - 32px); padding: 20px; overflow-y: auto; border: 1px solid var(--nier-line); border-radius: 12px; color: var(--nier-ink); background: var(--nier-raised); }
+.operation-confirmation::backdrop { background: rgb(0 0 0 / .48); }
+.operation-confirmation h2 { margin: 0 0 12px; font-size: 18px; overflow-wrap: anywhere; }
+.operation-confirmation pre { box-sizing: border-box; max-height: 55dvh; overflow-y: auto; overscroll-behavior: contain; margin: 0; padding: 12px; background: var(--nier-surface); white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.5 var(--nier-code-font); }
+.operation-confirmation p { margin: 12px 0; font-size: 14px; overflow-wrap: anywhere; }
+.operation-confirmation [role="alert"] { color: var(--nier-negative); }
+.operation-confirmation-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.operation-confirmation button { min-height: 44px; padding: 8px 12px; font-size: 14px; }
 .durable-timeline { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 .durable-transcript-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable both-edges; overflow-anchor: none; }
 .durable-transcript { list-style: none; padding: 24px; margin: 0 auto; max-width: 800px; box-sizing: border-box; }
@@ -64,17 +77,18 @@
 .durable-markdown a { color: var(--nier-info); text-underline-offset: 3px; }
 .durable-markdown img { max-width: 100%; height: auto; }
 .durable-tool { font-size: 12px; background: var(--nier-surface); border-radius: 8px; }
-.durable-tool summary { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; min-height: 44px; box-sizing: border-box; padding: 12px; cursor: pointer; }
+.durable-tool summary { display: flex; align-items: baseline; gap: 8px; min-height: 44px; box-sizing: border-box; padding: 12px; cursor: pointer; }
 .durable-tool summary::before { content: '›'; flex: none; font-size: 14px; }
 .durable-tool details[open] summary::before { content: '⌄'; }
+.durable-tool summary > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .durable-tool-name { font-weight: 600; }
-.durable-tool summary code { min-width: 40px; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: pre; font-family: var(--nier-code-font); font-size: 12px; }
-.durable-tool details[open] summary code { white-space: pre-wrap; overflow-wrap: anywhere; }
-.durable-tool-status { flex: none; color: var(--nier-muted); }
+.durable-tool summary code { flex: 1 1 0; white-space: pre; font-family: var(--nier-code-font); font-size: 12px; }
+.durable-tool-status { color: var(--nier-muted); }
 .durable-tool-result { color: var(--nier-negative); font-weight: 600; }
-.durable-tool-detail { padding: 0 12px 12px; overflow-wrap: anywhere; }
-.durable-tool-detail pre { padding: 8px 0; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-.durable-tool-detail small { display: inline-block; font-size: 12px; margin-right: 12px; }
+.durable-tool-detail { box-sizing: border-box; max-height: 320px; overflow-y: auto; overscroll-behavior: contain; padding: 0 12px 12px; }
+.durable-tool-detail h4 { margin: 8px 0 0; font-size: 12px; }
+.durable-tool-detail pre { overflow: visible; padding: 8px 0; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.durable-tool-detail small { font-size: inherit; }
 .durable-transcript-empty { margin: 24px; font-size: 14px; color: var(--nier-muted); }
 .durable-jump { display: flex; justify-content: center; padding: 4px 12px; flex: none; background: var(--nier-raised); }
 #panel-durable .durable-jump button { min-height: 36px; padding: 6px 16px; background: var(--nier-surface); color: var(--nier-info); border: 0; font-size: 14px; }

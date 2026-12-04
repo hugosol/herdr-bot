@@ -425,7 +425,7 @@ async fn rejects_direct_map_selection_unapproved_matches_and_invalid_preflight()
         assert_eq!(row["kind"], "prepared");
         assert_eq!(row["preparation"]["mode"], "automatic");
         let id = row["id"].as_str().unwrap();
-        let denied = post_json_over_tcp(backend.addr, &format!("/api/workflow/runs/{id}/start"), "{}").await;
+        let denied = post_json_over_tcp(backend.addr, &format!("/api/workflow/runs/{id}/launch-preview"), "{}").await;
         assert_eq!(denied.status, 409, "{}", denied.body);
     }
     assert_eq!(ok(get_over_tcp(backend.addr, "/api/chats/history").await)["total"], 0);

@@ -81,8 +81,8 @@ async fn manager_authorization_rejects_cross_run_current_and_old_node_identity_c
         }
         // A separate native identity does not grant permission to copy a Chat association.
         s.herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"collision-manager"},"native_cwd":s.data.path()}));
-        let response = post_json_over_tcp(s.server.addr(), "/api/scheduler/maps/work.json/runs", &json!({"managerTaskId":s.manager_task,"zone":s.zone,"userInput":"MANAGER-USER-SECRET"}).to_string()).await;
-        assert_eq!(response.status, 201, "{}", response.body);
+        let response = common::launch_map(s.server.addr(), "/api/scheduler/maps/work.json/launch-preview", &json!({"managerTaskId":s.manager_task,"zone":s.zone,"userInput":"MANAGER-USER-SECRET"}).to_string()).await;
+        assert_eq!(response.status, 200, "{}", response.body);
         let conflicting: Value = serde_json::from_str(&response.body).unwrap();
         let independent = s.chat("collision-manager");
         assert_ne!(independent.chat_id, node.chat_id);

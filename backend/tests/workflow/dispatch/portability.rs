@@ -63,7 +63,7 @@ async fn absolute_escaping_and_backslash_file_rules_are_rejected_before_run_allo
     let s = Scenario::new().await;
     for path in ["../escape.txt", "/absolute.txt", "C:/absolute.txt", "folder\\\\file.txt", "folder/../escape.txt"] {
         edit_map(&s, |map| map["nodes"]["A"]["input_rule"] = json!([{ "type":"file", "id":"input", "path":path }]));
-        let response = post_json_over_tcp(s.server.addr(), "/api/scheduler/maps/work.json/runs", &json!({"managerTaskId":s.manager_task,"zone":"manager","userInput":""}).to_string()).await;
+        let response = common::launch_map(s.server.addr(), "/api/scheduler/maps/work.json/launch-preview", &json!({"managerTaskId":s.manager_task,"zone":"manager","userInput":""}).to_string()).await;
         assert_eq!(response.status, 400, "{path}: {}", response.body);
         assert!(s.herdr.calls().is_empty(), "unsafe file definition must not launch: {path}");
     }
@@ -109,8 +109,8 @@ async fn node_uses_startup_config_and_does_not_expand_run_user_input() {
     let mut tasks: Value = serde_json::from_str(&fs::read_to_string(&s.config.tasks.storage_file).unwrap()).unwrap();
     for task in tasks["tasks"].as_array_mut().unwrap() { task["prompt"] = json!("fixed ${core.values.location}"); }
     fs::write(&s.config.tasks.storage_file, serde_json::to_vec_pretty(&tasks).unwrap()).unwrap();
-    let started = post_json_over_tcp(s.server.addr(), "/api/scheduler/maps/work.json/runs", &json!({"managerTaskId":s.manager_task,"zone":"manager","userInput":"literal ${not_in_dictionary}"}).to_string()).await;
-    assert_eq!(started.status, 201, "{}", started.body);
+    let started = common::launch_map(s.server.addr(), "/api/scheduler/maps/work.json/launch-preview", &json!({"managerTaskId":s.manager_task,"zone":"manager","userInput":"literal ${not_in_dictionary}"}).to_string()).await;
+    assert_eq!(started.status, 200, "{}", started.body);
     let manager_prompt = s.herdr.calls().into_iter().find(|call| call["kind"] == "agent_prompt").unwrap()["text"].as_str().unwrap().to_owned();
     assert!(manager_prompt.contains("fixed first"), "{manager_prompt}");
     assert!(manager_prompt.contains("literal ${not_in_dictionary}"), "{manager_prompt}");

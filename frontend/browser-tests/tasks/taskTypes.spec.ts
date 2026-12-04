@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import { launchNativeMap } from '../support/mapLaunch'
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
 import { fixtureChatId, postWorkflowFixture, startServer, type E2EServer } from '../support/support'
@@ -110,7 +111,7 @@ for (const agent of ['omp', 'pi'] as const) {
     fs.writeFileSync(path.join(maps, 'shared.json'), JSON.stringify({ title: 'Shared Task', description: '', nodes: { A: { title: 'Shared node', bot_id: 'worker', input: 'WORKFLOW INPUT', zone, blocked_by: [] } } }))
     fs.writeFileSync(path.join(bots, 'worker.json'), JSON.stringify({ id: 'worker', name: 'Worker', when: '', description: '', input_rule: '', output_rule: '', task_id: task.id }))
     identity('shared-manager')
-    const run = await post('/api/scheduler/maps/shared.json/runs', { managerTaskId: manager.id, zone, userInput: 'MANAGER INPUT' }, 201)
+    const run = await launchNativeMap(host, 'shared.json', { managerTaskId: manager.id, zone, userInput: 'MANAGER INPUT' })
     await post('/api/workflow/manager/prepare_inputs', { chatId: fixtureChatId(host, 'shared-manager'), fileInputs: [], confirmed: true, reason: 'Reviewed shared task fixture inputs' })
     identity('shared-node')
     expect((await post('/api/workflow/manager/dispatch', { chatId: fixtureChatId(host, 'shared-manager'), nodes: ['A'] })).results[0].status).toBe('running')

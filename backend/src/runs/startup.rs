@@ -328,10 +328,11 @@ async fn prepare_child(state: &AppState, parent: &mut Run, node_id: &str, map: &
     *stage = "child-preflight";
     let lock = state.runs.operations.lock().await.entry(preparation.id.clone()).or_default().clone();
     let _operation = lock.lock().await;
-    let (checked, checked_task, preset) = prelaunch::check_current(state, &preparation, None).await.map_err(|failure| failure.message())?;
-    crate::scheduler::maps::check_child_interface(&checked.map, map, target.input_rule, target.output_rule).map_err(|error| error.message)?;
-    if checked_task != *task { return Err("子 Run 的管理者 Task 已变化；未启动本次执行。".into()); }
-    let (mut child, source) = preparation.into_execution(checked);
+    let checked = prelaunch::check_current(state, &preparation, launch::Scope::ParentNative).await.map_err(|failure| failure.message())?;
+    crate::scheduler::maps::check_child_interface(&checked.run.map, map, target.input_rule, target.output_rule).map_err(|error| error.message)?;
+    if checked.task != *task { return Err("子 Run 的管理者 Task 已变化；未启动本次执行。".into()); }
+    let launch::Manager::Native(preset) = checked.manager else { unreachable!("native parent scope") };
+    let (mut child, source) = preparation.into_execution(checked.run);
     if let Some(parent_naming) = &parent.naming {
         let naming = child.naming.as_mut().expect("validated Map naming");
         let mut path = parent_naming.map_path.clone();

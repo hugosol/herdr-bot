@@ -478,18 +478,21 @@ impl Catalog {
 
 /// A creation snapshot keeps launch-only actions separate from session resources.
 /// The persisted Task and HTTP representation do not change format.
+#[derive(Clone, Deserialize, Serialize)]
 pub struct ResolvedPreset {
     pub(crate) role: ExecutionRole,
     pub trigger: ResolvedTriggerConfig,
     pub env: ResolvedEnvConfig,
 }
 
+#[derive(Clone, Deserialize, Serialize)]
 pub struct ResolvedTriggerConfig {
     pub provider_model: Option<String>,
     pub thinking: Option<String>,
     pub native_skill: Option<String>,
 }
 
+#[derive(Clone, Deserialize, Serialize)]
 pub struct ResolvedEnvConfig {
     pub extensions: Vec<ExtensionOption>,
     pub suite_args: Vec<String>,

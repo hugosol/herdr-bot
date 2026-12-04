@@ -1,0 +1,282 @@
+use super::*;
+
+const MODULE: &str = r#"
+import {existsSync, readFileSync, writeFileSync} from 'node:fs';
+import {dirname, join} from 'node:path';
+import {fileURLToPath} from 'node:url';
+const here = dirname(fileURLToPath(import.meta.url));
+const checkpoint = (name, data) => writeFileSync(join(here, name + '.json'), JSON.stringify(data));
+async function gate(name) {
+  const deadline = Date.now() + 8000;
+  while (!existsSync(join(here, name))) {
+    if (Date.now() >= deadline) throw new Error('gate timed out: ' + name);
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+}
+export function createDurableWorkflow({host, context}) {
+  let id, harness;
+  const op = operation => host(id, operation);
+  const getRejection = async operation => {
+    try { return {unexpected: await op(operation)}; } catch (error) { return {code: error.code}; }
+  };
+  const launch = planId => ({type: 'launch', planId, attemptId: 'stable-execution'});
+  async function exercise() {
+    const parent = await op({type:'planBot',botId:'parent-map',zoneId:'runtime-zone',managerTaskId:'manager',
+      request:{input:'Original chief requirement',parameters:{note:'raw text\n"unchanged"'},files:[]}});
+    const approved = await op({type:'confirmDelegation',planId:parent.planId,confirmationId:'map-approve'});
+    const callId = `map-${approved.plan.planId}`;
+    checkpoint('root-map', {callId, origin:approved.plan.origin});
+    const manager = await harness.createConversation({ ownership:{kind:'ownerless'} }, context);
+    await host(manager.id,{type:'registerMap',callId,planId:parent.planId});
+    const parameters = {note:parent.request.parameters.note};
+    const childRequest = {type:'planNode',callId,nodeId:'child',attemptId:'child-attempt',request:{input:'Distinct node delegation',parameters,files:[]}};
+    checkpoint('wrong-manager',await getRejection(childRequest));
+    await gate('dispatch-child');
+    const child = await host(manager.id,childRequest);
+    checkpoint('planned-child', {title:child.map.title});
+    await gate('retry-child');
+    const replay = await host(manager.id,childRequest);
+    checkpoint('reused-child', {first:child.planId, repeated:replay.planId, title:replay.map.title});
+    const nested = await harness.createConversation({ ownership:{kind:'ownerless'} }, context);
+    checkpoint('nested',await host(nested.id,{type:'registerMap',callId:'nested-call',planId:child.planId}));
+    const work = await host(nested.id,{type:'planNode',callId:'nested-call',nodeId:'work',attemptId:'nested-text',request:{input:'Read text',parameters,files:[]}});
+    await host(nested.id,{type:'launch',planId:work.planId,attemptId:'nested-text'});
+    const {planId} = await op({type:'planBot', botId:'proof-script', zoneId:'runtime-zone',
+      request:{input:'Frozen request',parameters:{seed:{mark:'named material'}},files:[]},outputRule:[{id:'result'}]});
+    checkpoint('refusal', await getRejection(launch(planId)));
+    const confirm = confirmationId => op({type:'confirmDelegation', planId, confirmationId});
+    checkpoint('rejected', await confirm('refuse'));
+    await op({type:'cancelConfirmation', confirmationId:'withdrawn'});
+    checkpoint('withdrawn', await confirm('withdrawn'));
+    checkpoint('granted', await confirm('approve'));
+    checkpoint('plan', {planId});
+    checkpoint('admitted', await Promise.all([op(launch(planId)), op(launch(planId))]));
+  }
+  return {
+    extensions: [],
+    attach(value) { harness = value; },
+    async openChief(root) { id = root.id; },
+    onChange() {
+      if (!existsSync(join(here, 'plan.json'))) void exercise().catch(error => checkpoint('error', {message:error.message,code:error.code}));
+      return () => {};
+    },
+    async recover() {
+      const {planId} = JSON.parse(readFileSync(join(here, 'plan.json'), 'utf8'));
+      checkpoint('recovered', {attempt:await op(launch(planId)), facts:await op({type:'executionFacts'})});
+    },
+    async deliver(conversationId, event) {
+      if (conversationId !== id) return;
+      if (event.type === 'execution' && ['succeeded','failed','unknown'].includes(event.status)) checkpoint('terminal', event);
+      if (event.source === 'chief') {
+        const request = {type:'receiveChiefReport',requestId:event.requestId};
+        checkpoint('receive', {reportId:event.reportId,first:await op(request),duplicate:await op(request)});
+        void (async () => {
+          const deadline = Date.now() + 8000;
+          while (!existsSync(join(here,'authority-revoked'))) {
+            if (Date.now() >= deadline) return;
+            await new Promise(resolve => setTimeout(resolve,20));
+          }
+          checkpoint('revoked-receive',await getRejection(request));
+        })();
+      }
+      await op({type:'ackEvent', requestId:event.requestId, stage:'accepted'});
+      if (event.source === 'chief') {
+        const {planId} = await op({type:'planBot',botId:'proof-script',zoneId:'runtime-zone',request:{input:'New pending work'}});
+        void op({type:'confirmDelegation',planId,confirmationId:'revoked-pending'})
+          .then(result => checkpoint('revoked-confirmation',result))
+          .catch(error => checkpoint('revoked-confirmation',{code:error.code}));
+      }
+    },
+  };
+}
+"#;
+
+const SCRIPT: &str = r#"
+import {appendFileSync, existsSync, writeFileSync} from 'node:fs';
+import {join} from 'node:path';
+export default async ({zone, inputs, host}) => {
+  const note = inputs.find(input => input.id === 'note');
+  if (note) {
+    const text = await host('read_text', {path:note.path});
+    writeFileSync(join(zone, '..', 'nested-text.json'), JSON.stringify(text));
+    return {status:'success', outputs:[]};
+  }
+  appendFileSync(join(zone, 'executed.log'), 'one launch\n');
+  const seed = inputs.find(input => input.id === 'seed');
+  const document = await host('read_json', {path:seed.path});
+  writeFileSync(join(zone, '..', 'script-running.json'), 'true');
+  const deadline = Date.now() + 15000;
+  while (!existsSync(join(zone, 'finish.ok'))) {
+    if (Date.now() >= deadline) throw new Error('isolated restart gate timed out');
+    await Bun.sleep(20);
+  }
+  const result = await host('material', {id:'result', document});
+  return {status:'success', outputs:[result]};
+};
+"#;
+
+fn body(response: super::super::common::HttpResponse, status: u16) -> Value {
+    assert_eq!(response.status, status, "{}", response.body);
+    serde_json::from_str(&response.body).unwrap()
+}
+
+async fn checkpoint(fixture: &Fixture, name: &str) -> Value {
+    timeout(WAIT, async {
+        loop {
+            assert!(!fixture.path("error.json").exists(), "{}", fs::read_to_string(fixture.path("error.json")).unwrap_or_default());
+            if let Ok(bytes) = fs::read(fixture.path(&format!("{name}.json"))) {
+                if let Ok(value) = serde_json::from_slice(&bytes) { return value; }
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }).await.unwrap_or_else(|_| panic!("workflow did not reach {name}"))
+}
+
+async fn pending(server: &TestServer, id: &str, confirmation_id: &str) -> Value {
+    timeout(WAIT, async {
+        loop {
+            let snapshot = view(server, id).await;
+            if let Some(item) = snapshot["confirmations"].as_array().and_then(|items| items.iter().find(|item| item["confirmationId"] == confirmation_id)) {
+                return item.clone();
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }).await.unwrap_or_else(|_| panic!("confirmation was not exposed: {confirmation_id}"))
+}
+
+#[tokio::test]
+async fn confirmation_replay_never_reexecutes_an_admitted_script() {
+    let fixture = Fixture::new();
+    let source = fixture.config_source(&node());
+    fixture.configure_model("http://127.0.0.1:1/v1");
+    fs::write(fixture.path("workflow.mjs"), MODULE).unwrap();
+    let mut config = Config::load(&source).unwrap();
+    config.pi_durable.as_mut().unwrap().runtime_module = Some(fixture.path("workflow.mjs"));
+    fs::create_dir_all(fixture.path("meta-data")).unwrap();
+    fs::write(fixture.path("meta-data/task-options.toml"), include_str!("../../../meta-data/task-options.toml").replace("openai-codex/gpt-6.2-sol", "fixture/mechanical")).unwrap();
+    let task = |id, role| json!({"id":id,"name":id,"chatName":id,"agent":"pi-durable","taskType":role,
+        "model":"gpt-6.2-sol","thinking":"medium","skill":null,"prompt":"Controlled workflow test"});
+    fs::write(fixture.path("meta-data/tasks.json"), json!({"tasks":[task("chief-bot","chief"),task("manager","manager")]}).to_string()).unwrap();
+    fs::create_dir_all(&config.scheduler.bot_directory).unwrap();
+    fs::create_dir_all(&config.scheduler.map_directory).unwrap();
+    let bot = |id| json!({"id":id,"name":id,"when":"","description":"","input_rule":"","output_rule":""});
+    for (id, field, binding) in [("proof-script","script","owned.ts"),("parent-map","map_file","parent.json"),("child-map","map_file","child.json")] {
+        let mut definition = bot(id);
+        definition[field] = binding.into();
+        fs::write(config.scheduler.bot_directory.join(format!("{id}.json")), definition.to_string()).unwrap();
+    }
+    let mut child_node = json!({"title":"Nested delegate","bot_id":"child-map","manager_task_id":"manager",
+        "input":"Distinct node delegation","blocked_by":[],"zone":"runtime-zone",
+        "input_rule":[{"id":"note","type":"run","run_file_ref":"note"}]});
+    let map_input = json!({"files":[{"id":"note","required":true,"parameters":"text"}]});
+    fs::write(config.scheduler.map_directory.join("parent.json"), json!({"title":"Parent","description":"","map_input_rule":map_input,"nodes":{"child":child_node}}).to_string()).unwrap();
+    child_node["bot_id"] = "proof-script".into();
+    child_node.as_object_mut().unwrap().remove("manager_task_id");
+    fs::write(config.scheduler.map_directory.join("child.json"), json!({"title":"Child","description":"","map_input_rule":map_input,"nodes":{"work":child_node}}).to_string()).unwrap();
+    let scripts = config.scheduler.bot_directory.parent().unwrap().join("scripts");
+    fs::create_dir_all(&scripts).unwrap();
+    fs::write(scripts.join("owned.ts"), SCRIPT).unwrap();
+    let server = TestServer::start(&config).await;
+    body(post_json_over_tcp(server.addr(), "/api/zones", &json!({"id":"runtime-zone","path":fixture.path("zone")}).to_string()).await, 200);
+    body(post_json_over_tcp(server.addr(), CREATE, r#"{"taskId":"chief-bot","zoneId":"runtime-zone"}"#).await, 400);
+    let launch_request = r#"{"taskId":"chief-bot","zoneId":"runtime-zone","purpose":"chief"}"#;
+    let chat = body(post_json_over_tcp(server.addr(), CREATE, launch_request).await, 201);
+    let id = chat["chatId"].as_str().unwrap();
+    let run = &chat["runId"];
+    let process = OwnedNode::open(&chat);
+    let chief = body(get_over_tcp(server.addr(), "/api/chief").await, 200);
+    assert_eq!(chief["current"]["target"], json!({"kind":"pi-durable","chatId":id}));
+    let confirm_url = format!("{CREATE}/{id}/confirm");
+    let confirmation = |run: &Value, key, approved| json!({"runId":run,"confirmationId":key,"approved":approved}).to_string();
+    pending(&server, id, "map-approve").await;
+    body(post_json_over_tcp(server.addr(), &confirm_url, &confirmation(run, "map-approve", true)).await, 200);
+    let root = checkpoint(&fixture, "root-map").await;
+    assert_eq!(root["origin"], "chief");
+    let parent_file = config.scheduler.map_directory.join("parent.json");
+    let child_file = config.scheduler.map_directory.join("child.json");
+    let live_child_file = config.scheduler.map_directory.join("child-live.json");
+    let mut live: Value = serde_json::from_slice(&fs::read(&child_file).unwrap()).unwrap();
+    live["title"] = "Child picked at dispatch".into();
+    fs::write(&live_child_file, live.to_string()).unwrap();
+    let child_bot = config.scheduler.bot_directory.join("child-map.json");
+    let mut changed: Value = serde_json::from_slice(&fs::read(&child_bot).unwrap()).unwrap();
+    changed["map_file"] = "child-live.json".into();
+    fs::write(&child_bot, changed.to_string()).unwrap();
+    fs::write(&parent_file, r#"{"title":"Changed parent","description":"","nodes":{}}"#).unwrap();
+    fs::write(fixture.path("dispatch-child"), "").unwrap();
+    assert_eq!(checkpoint(&fixture, "planned-child").await["title"], "Child picked at dispatch");
+    live["title"] = "Later child edit".into();
+    fs::write(&live_child_file, live.to_string()).unwrap();
+    fs::write(fixture.path("retry-child"), "").unwrap();
+    let reused = checkpoint(&fixture, "reused-child").await;
+    assert_eq!(reused["first"], reused["repeated"]);
+    assert_eq!(reused["title"], "Child picked at dispatch");
+    let nested = checkpoint(&fixture, "nested").await;
+    assert_eq!(nested["origin"], "parent");
+    assert_eq!(nested["request"]["input"], "Distinct node delegation");
+    assert_eq!(nested["background"], format!("Map {} request:\nOriginal chief requirement", root["callId"].as_str().unwrap()));
+    assert_eq!(checkpoint(&fixture, "nested-text").await, "raw text\n\"unchanged\"");
+    assert_eq!(checkpoint(&fixture, "wrong-manager").await["code"], "durable-operation-forbidden");
+    assert_eq!(checkpoint(&fixture, "refusal").await["code"], "durable-operation-forbidden");
+    let display = pending(&server, id, "refuse").await;
+    assert_eq!(display["request"]["parameters"]["seed"], json!({"mark":"named material"}));
+    let wrong_run = json!("another-runtime");
+    body(post_json_over_tcp(server.addr(), &confirm_url, &confirmation(&wrong_run, "refuse", true)).await, 409);
+    assert_eq!(body(post_json_over_tcp(server.addr(), &confirm_url, &confirmation(run, "refuse", false)).await, 200)["approved"], false);
+    assert_eq!(checkpoint(&fixture, "rejected").await["approved"], false);
+    assert_eq!(checkpoint(&fixture, "withdrawn").await["approved"], false);
+    body(post_json_over_tcp(server.addr(), &confirm_url, &confirmation(run, "withdrawn", true)).await, 409);
+    assert!(!fixture.path("zone/executed.log").exists());
+    pending(&server, id, "approve").await;
+    let approval = confirmation(run, "approve", true);
+    let (left, right) = tokio::join!(post_json_over_tcp(server.addr(), &confirm_url, &approval), post_json_over_tcp(server.addr(), &confirm_url, &approval));
+    assert_eq!(body(left, 200), body(right, 200));
+    body(post_json_over_tcp(server.addr(), &confirm_url, &confirmation(run, "approve", false)).await, 409);
+    let admitted = checkpoint(&fixture, "admitted").await;
+    assert_eq!(admitted[0]["attemptId"], admitted[1]["attemptId"]);
+    checkpoint(&fixture, "script-running").await;
+    let release = format!("{CREATE}/{id}/release");
+    body(post_json_over_tcp(server.addr(), &release, &json!({"runId":run}).to_string()).await, 200);
+    process.assert_exited().await;
+
+    let resumed = body(post_json_over_tcp(server.addr(), &format!("{CREATE}/{id}/resume"), "{}").await, 201);
+    assert_ne!(resumed["runId"], *run);
+    body(post_json_over_tcp(server.addr(), &confirm_url, &approval).await, 409);
+    let recovered = checkpoint(&fixture, "recovered").await;
+    assert_eq!(recovered["attempt"]["status"], "launched");
+    assert!(recovered["facts"]["events"].as_array().unwrap().iter().any(|frame| frame["event"]["status"] == "launched"));
+    fs::write(fixture.path("zone/finish.ok"), "").unwrap();
+    let terminal = checkpoint(&fixture, "terminal").await;
+    assert_eq!(terminal["attemptId"], "stable-execution");
+    assert_eq!(terminal["status"], "succeeded");
+    let received = checkpoint(&fixture, "receive").await;
+    assert_eq!(received["first"], json!({"received":true,"process":true}));
+    assert_eq!(received["duplicate"], json!({"received":true,"process":false}));
+    let receipt_url = format!("/api/chief/reports/{}/receipt", received["reportId"].as_str().unwrap());
+    let receipt = body(get_over_tcp(server.addr(), &receipt_url).await, 200);
+    assert_eq!(receipt["received"], true);
+    assert_eq!(receipt["accepted"], true);
+    pending(&server, id, "revoked-pending").await;
+    let chief = body(get_over_tcp(server.addr(), "/api/chief").await, 200);
+    body(post_json_over_tcp(server.addr(), "/api/chief/release", &json!({"claimId":chief["current"]["claimId"]}).to_string()).await, 200);
+    body(post_json_over_tcp(server.addr(), &confirm_url, &confirmation(&resumed["runId"], "revoked-pending", true)).await, 409);
+    assert_eq!(checkpoint(&fixture, "revoked-confirmation").await["approved"], false);
+    fs::write(fixture.path("authority-revoked"), "").unwrap();
+    assert_eq!(checkpoint(&fixture, "revoked-receive").await["code"], "durable-operation-forbidden");
+    assert_eq!(fs::read_to_string(fixture.path("zone/executed.log")).unwrap(), "one launch\n");
+    assert!(!config.scheduler.run_directory.exists(), "durable external work must not create a Map Run");
+    let process = OwnedNode::open(&resumed);
+    body(post_json_over_tcp(server.addr(), &release, &json!({"runId":resumed["runId"]}).to_string()).await, 200);
+    process.assert_exited().await;
+    drop(server);
+
+    let restarted = TestServer::start(&config).await;
+    let reports = body(get_over_tcp(restarted.addr(), "/api/chief/reports").await, 200);
+    let report = &reports["reports"][0];
+    assert_eq!(report["body"]["result"], "success");
+    let output = &report["body"]["outputs"][0];
+    assert_eq!(output["id"], "result");
+    assert_eq!(serde_json::from_slice::<Value>(&fs::read(output["path"].as_str().unwrap()).unwrap()).unwrap(), json!({"mark":"named material"}));
+    drop(restarted);
+    fixture.close();
+}

@@ -40,6 +40,7 @@ test('nested dispatch launches node-local manager and exposes success and requir
   await page.getByRole('combobox', { name: '管理者 zone' }).selectOption('root-zone')
   await page.getByRole('textbox', { name: '本次要求', exact: true }).fill('ROOT independent background')
   await page.getByRole('button', { name: '发起流程', exact: true }).click()
+  await page.getByRole('dialog').getByRole('button', { name: '批准本次操作', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Run 详情', exact: true })).toBeVisible()
   const rootId = page.url().split('#workflow/')[1]
   await expect(page.getByRole('region', { name: '当前执行事实', exact: true })).toContainText('动态 zone 尚未指定')

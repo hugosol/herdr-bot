@@ -9,6 +9,7 @@ use std::{io::{Read, Write}, path::{Path, Component}, process::{Command, Stdio},
 
 pub(super) fn now() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64 }
 
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 pub(crate) struct PreparedScript { path: PathBuf, source: String }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -146,11 +147,11 @@ use crate::scheduler::maps::ResolvedFile;
 use std::process::ExitStatus;
 
 pub(crate) struct Outcome {
-    failure: Option<Value>,
-    outputs: Vec<ResolvedFile>,
+    pub(crate) failure: Option<Value>,
+    pub(crate) outputs: Vec<ResolvedFile>,
     pid: Option<u32>,
     pub(crate) exit: Option<ExitStatus>,
-    exit_confirmed: bool,
+    pub(crate) exit_confirmed: bool,
 }
 
 impl Outcome {
@@ -387,6 +388,55 @@ pub(crate) async fn launch_standalone(state: AppState, script: String, zone: Str
             Err(ScriptLaunchError::Unknown { failure, pid: outcome.pid, exit: outcome.exit })
         }
     }
+}
+
+#[cfg(windows)]
+pub(crate) struct DurableInvocation {
+    pub(crate) call_id: Option<String>,
+    pub(crate) attempt_id: String,
+    pub(crate) cwd: String,
+    pub(crate) material_zone: String,
+    pub(crate) input: String,
+    pub(crate) inputs: Vec<ResolvedFile>,
+    pub(crate) parameters: std::collections::BTreeMap<String, Value>,
+    pub(crate) text_parameters: std::collections::BTreeSet<String>,
+    pub(crate) output_rule: Vec<crate::scheduler::maps::OutputRule>,
+}
+
+#[cfg(windows)]
+pub(crate) struct DurableScript {
+    pub(crate) started: tokio::sync::oneshot::Receiver<u32>,
+    pub(crate) result: tokio::task::JoinHandle<Result<Outcome, String>>,
+}
+
+#[cfg(windows)]
+pub(crate) fn run_durable(state: AppState, mut request: DurableInvocation, prepared: PreparedScript) -> DurableScript {
+    use sha2::{Digest, Sha256};
+    let (sender, started) = tokio::sync::oneshot::channel();
+    let runtime = tokio::runtime::Handle::current();
+    let result = tokio::task::spawn_blocking(move || {
+        crate::zones::browse::checked_root(&request.cwd).map_err(|error| error.message())?;
+        let directory = Path::new(&request.material_zone).join(".manager-zone").join(".workflow-durable")
+            .join(format!("{:x}", Sha256::digest(request.attempt_id.as_bytes())));
+        for (index, (id, document)) in request.parameters.into_iter().enumerate() {
+            let publish = |extension, bytes: &[u8]| crate::scheduler::bots::script_host::publish_material(
+                &request.material_zone, &directory, &format!("parameter-{index}.{extension}"), bytes).map_err(|error| error.to_string());
+            let path = if request.text_parameters.contains(&id) {
+                publish("txt", document.as_str().ok_or("text parameter is not a string")?.as_bytes())?
+            } else {
+                let bytes = serde_json::to_vec_pretty(&document).map_err(|error| error.to_string())?;
+                publish("json", &bytes)?
+            };
+            request.inputs.push(ResolvedFile { id, path });
+        }
+        let invocation = Invocation {
+            run_id: request.call_id.as_deref(), execution_id: &request.attempt_id, zone: &request.cwd,
+            input: &request.input, inputs: &request.inputs, output_rule: &request.output_rule,
+            material_zone: &request.material_zone, output_directory: directory,
+        };
+        Ok(execute(&state, invocation, prepared, runtime, Weak::new(), |pid| { let _ = sender.send(pid); }))
+    });
+    DurableScript { started, result }
 }
 
 pub(super) fn launch(state: AppState, run: Run, node_id: String, prepared: PreparedScript, input: String) {

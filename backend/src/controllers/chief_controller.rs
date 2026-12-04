@@ -31,7 +31,19 @@ async fn require_chief(
     }
 }
 pub(crate) async fn get_current(State(state): State<AppState>) -> Response {
-    match chief::get_current(&state).await { Ok(current) => Json(json!({"current":current})).into_response(), Err(error) => HttpError(error).into_response() }
+    match chief::get_current(&state).await {
+        Ok(current) => {
+            let mut value = json!({"current":current});
+            #[cfg(windows)]
+            if let Some(chat_id) = current.as_ref().and_then(|claim| claim.chat_id.as_deref())
+                && state.pi_durable.is_chief(chat_id)
+            {
+                value["current"]["target"] = json!({"kind":"pi-durable","chatId":chat_id});
+            }
+            Json(value).into_response()
+        }
+        Err(error) => HttpError(error).into_response(),
+    }
 }
 #[derive(Deserialize)]
 #[serde(rename_all="camelCase",deny_unknown_fields)]

@@ -346,7 +346,7 @@ export default function App({
           <p className="layout-brand">herdr-bot</p>
         </div>
         <div className="layout-header-actions">
-        <ChiefEntry />
+        <ChiefEntry onDurableLaunched={openDurableChat} />
         <button type="button" data-action="server" data-testid={serverOpen ? 'server-back' : 'server-button'} ref={serverBackRef} onClick={() => { if (serverOpen) setServerOpen(false); else if (!schedulerTab || schedulerNavigationGuard.current?.() !== false) setServerOpen(true) }}>{serverOpen ? '返回' : 'server'}</button>
         </div>
       </header>
@@ -390,7 +390,7 @@ export default function App({
         </div>
         <div id="durable-panel-conversation" role="tabpanel" aria-labelledby="durable-view-conversation" hidden={durableView !== 'conversation'}>
           {durableDiscoveryError && <p role="alert">{durableDiscoveryError}</p>}
-          <DurableChatWorkspace chats={durable.chats} selectedId={durable.selectedId} onReleased={removeDurableRun}
+          <DurableChatWorkspace active={!serverOpen && tab === 'durable' && durableView === 'conversation'} chats={durable.chats} selectedId={durable.selectedId} onReleased={removeDurableRun}
             onSelect={selectedId => setDurable(current => ({ ...current, selectedId }))} />
         </div>
         <div id="durable-panel-history" role="tabpanel" aria-labelledby="durable-view-history" hidden={durableView !== 'history'}>
@@ -448,7 +448,7 @@ export default function App({
         data-testid="panel-scheduler"
         hidden={serverOpen || !schedulerTab}
       >
-        <SchedulerPanel active={!serverOpen && schedulerTab} view={tab === 'bot' ? 'bot' : 'map'}
+        <SchedulerPanel onDurableLaunched={openDurableChat} active={!serverOpen && schedulerTab} view={tab === 'bot' ? 'bot' : 'map'}
           navigationRequest={schedulerNavigationRequest}
           onNavigateTask={(id) => { setTaskEditRequest(null); setTaskDetailRequest({ id }); selectTab('tasks', false) }}
           onViewChange={(view) => { selectTab(view === 'bot' ? 'bot' : 'scheduler', false) }} navigationGuard={schedulerNavigationGuard}
@@ -465,7 +465,7 @@ export default function App({
       </div>
 
       <div id="panel-workflow" role="tabpanel" aria-labelledby="tab-workflow" className="tabpanel" hidden={serverOpen || tab !== 'workflow'}>
-        <RunDetails id={runId} active={!serverOpen && tab === 'workflow'} />
+        <RunDetails id={runId} active={!serverOpen && tab === 'workflow'} onDurableLaunched={openDurableChat} />
       </div>
 
       <section

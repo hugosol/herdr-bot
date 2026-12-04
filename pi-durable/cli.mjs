@@ -1,8 +1,11 @@
 import { stat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { createHostChannel } from './host-channel.mjs';
 import { createInterface } from 'node:readline';
 import packageManifest from './package.json' with { type: 'json' };
 import { configureProxy } from './proxy.mjs';
+import { toolTranscript } from './tool-transcript.mjs';
 
 // Stdout is a UTF-8 JSON-lines protocol, not an agent terminal. Errors are
 // deliberately categorized here; exceptions can contain provider credentials.
@@ -10,10 +13,14 @@ const input = createInterface({ input: process.stdin, crlfDelay: Infinity })[Sym
 const command = await input.next();
 if (command.done) process.exit(1);
 const init = JSON.parse(command.value);
-const { chatId, runId, cwd, authFile, database, model, thinking } = init;
-const send = (frame) => new Promise((resolve, reject) => {
-  process.stdout.write(`${JSON.stringify({ chatId, runId, ...frame })}\n`, error => error ? reject(error) : resolve());
+const { chatId, runId, cwd, authFile, database, model, thinking, managerConversationId } = init;
+const MAX_FRAME = 4 * 1024 * 1024;
+const encode = frame => `${JSON.stringify({ chatId, runId, ...frame })}\n`;
+const write = line => new Promise((resolve, reject) => {
+  process.stdout.write(line, error => error ? reject(error) : resolve());
 });
+const send = frame => write(encode(frame));
+
 function messageText(content) {
   if (typeof content === 'string') return content;
   let text = '';
@@ -21,84 +28,30 @@ function messageText(content) {
   return text;
 }
 
-// Project only summary fields. The native argument objects and result/progress
-// payloads belong to the model, not to the JSON-lines or page views.
-function toolSummary(conversationId, entryId, call) {
-  const { id: callId, name, arguments: args } = call;
-  const identity = { conversationId, entryId, callId, name, status: 'pending' };
-  const string = value => typeof value === 'string' ? value : undefined;
-  const number = value => Number.isFinite(value) ? value : undefined;
-  switch (name) {
-    case 'read': return { ...identity, path: string(args.path), offset: number(args.offset), limit: number(args.limit) };
-    case 'write':
-    case 'edit': return { ...identity, path: string(args.path) };
-    case 'bash': return { ...identity, command: string(args.command), timeout: number(args.timeout) };
-  }
-}
-
-// Live and historical reads use the same transcript projection. Only the
-// active run contributes volatile working/streaming flags.
-function transcript(conversationId) {
-  let lastEntry = 0;
-  const round = new Map();
-  return (entries, live) => {
-    const messages = [];
-    const changedTools = new Set();
-    for (const entry of entries) {
-      if (entry.id <= lastEntry) continue;
-      lastEntry = entry.id;
-      if (entry.kind === 'pi.assistant') round.clear();
-      if (entry.kind === 'pi.tool-result') {
-        for (const message of entry.model ?? []) {
-          const tool = round.get(message.toolCallId);
-          if (tool) {
-            tool.status = 'done';
-            tool.isError = message.isError;
-            changedTools.add(tool);
-          }
-        }
-        continue;
-      }
-      if (entry.kind !== 'pi.user' && entry.kind !== 'pi.assistant') continue;
-      for (const message of entry.model ?? []) {
-        if (message.role === 'assistant') {
-          for (const part of message.content) {
-            if (part.type !== 'toolCall') continue;
-            const tool = toolSummary(conversationId, entry.id, part);
-            if (tool) {
-              round.set(tool.callId, tool);
-              changedTools.add(tool);
-            }
-          }
-        }
-        if (message.role !== 'user' && message.role !== 'assistant') continue;
-        if (message.stopReason === 'error' || message.stopReason === 'aborted') continue;
-        const text = messageText(message.content);
-        if (text) messages.push({ entryId: entry.id, role: message.role, text });
-      }
-    }
-    for (const slot of live?.tools ?? []) {
-      const tool = round.get(slot.callId);
-      if (tool && tool.status !== 'done' && tool.status !== slot.status) {
-        tool.status = slot.status;
-        changedTools.add(tool);
-      }
-    }
-    return { messages, tools: [...changedTools] };
-  };
+async function sendConversation({ messages, tools }, streamingText = '', working = false) {
+  const flags = { type: 'conversation', streamingText, working };
+  const line = encode({ ...flags, messages, tools });
+  if (Buffer.byteLength(line) < MAX_FRAME) return write(line);
+  const interim = { ...flags, streamingText: '' };
+  for (const message of messages) await send({ ...interim, messages: [message], tools: [] });
+  for (const tool of tools) await send({ ...interim, messages: [], tools: [tool] });
+  if (streamingText) await send({ ...flags, messages: [], tools: [] });
 }
 
 class StorageError extends Error {}
 
-async function storedDocument(db, kind) {
-  const { apply } = await import('@earendil-works/chord/delta');
+async function storedDocument(db, kind, ownerId, expectedVersion) {
   const base = db.prepare(`SELECT d.id, r.seq, r.version, r.content FROM documents d
     JOIN document_revisions r ON r.document_id = d.id
-    WHERE d.kind = ? AND d.scope_kind = 'conversation' AND d.owner_id = ?
-    AND d.retired_at IS NULL AND r.kind = 'base' ORDER BY r.seq DESC LIMIT 1`).get(JSON.stringify(kind), init.conversationId);
-  if (!base) throw new StorageError('storage-incomplete');
+    WHERE d.kind = ? AND d.scope_kind = ? AND d.owner_id = ? AND d.family = 0
+    AND d.retired_at IS NULL AND r.kind = 'base' ORDER BY r.seq DESC LIMIT 1`).get(
+      JSON.stringify(kind), ownerId === undefined ? 'session' : 'conversation', ownerId ?? 0,
+    );
+  if (!base) return undefined;
+  if (expectedVersion !== undefined && base.version !== expectedVersion) throw new StorageError('storage-incompatible');
   let value = JSON.parse(base.content);
   const revisions = db.prepare('SELECT kind, version, content FROM document_revisions WHERE document_id = ? AND seq > ? ORDER BY seq');
+  const { apply } = await import('@earendil-works/chord/delta');
   for (const revision of revisions.iterate(base.id, base.seq)) {
     if (revision.kind !== 'delta' || revision.version !== base.version) throw new StorageError('storage-corrupt');
     value = apply(value, JSON.parse(revision.content));
@@ -107,9 +60,9 @@ async function storedDocument(db, kind) {
 }
 
 // pi-durable 1.7's SQLite adapter always runs a write transaction for
-// migrations, even over a read-only connection. Read history directly from
-// the pinned storage format; never open a Harness or a provider to view it.
-async function existingDatabase(expectedAgent) {
+// migrations, even over a read-only connection. Use read-only SQLite directly
+// for history and launch receipts without opening a Harness or provider.
+async function existingDatabase({ expectedAgent, receiptOnly = false } = {}) {
   const readOnly = expectedAgent === undefined;
   let db;
   try {
@@ -118,7 +71,6 @@ async function existingDatabase(expectedAgent) {
     const [{ DatabaseSync }, { CURRENT_SQLITE_SCHEMA_VERSION }] = await Promise.all([
       import('node:sqlite'), import('@earendil-works/pi-durable/storage/sqlite'),
     ]);
-    const { pathToFileURL } = await import('node:url');
     const uri = pathToFileURL(database);
     // Suppress SQLite's implicit CREATE on Resume even if the file disappears
     // between the existence check and open.
@@ -133,17 +85,32 @@ async function existingDatabase(expectedAgent) {
     }
     const schema = db.prepare('SELECT version FROM durable_schema WHERE singleton = 1').get();
     const metadata = db.prepare('SELECT next_id, next_seq FROM durable_metadata WHERE singleton = 1').get();
-    const row = db.prepare('SELECT record FROM conversations WHERE id = ?').get(init.conversationId);
-    // This host creates one root per Chat, and doesn't support switching or forking it.
-    const root = row && JSON.parse(row.record);
-    const docs = db.prepare(`SELECT DISTINCT d.kind FROM documents d JOIN document_revisions r ON d.id = r.document_id
+    if (schema?.version !== CURRENT_SQLITE_SCHEMA_VERSION || !metadata) throw new StorageError('storage-incomplete');
+    const directory = await storedDocument(db, 'workflow.directory', undefined, 2);
+    if (receiptOnly) return { db, directory };
+
+    const { conversationId: anchorId } = init;
+    const getConversation = db.prepare('SELECT record FROM conversations WHERE id = ?');
+    const rootRow = getConversation.get(anchorId);
+    const root = rootRow && JSON.parse(rootRow.record);
+    if (!root || root.id !== anchorId || root.parent || root.owner) throw new StorageError('storage-incomplete');
+    const visibleId = managerConversationId ?? anchorId;
+    const standalone = directory?.standaloneLaunchId;
+    if (standalone !== undefined) {
+      const receipt = directory.launches[standalone];
+      const row = getConversation.get(visibleId);
+      const manager = row && JSON.parse(row.record);
+      if (receipt?.anchorConversationId !== anchorId || managerConversationId !== receipt.conversationId || manager?.owner?.conversationId !== anchorId) {
+        throw new StorageError('storage-incomplete');
+      }
+    } else if (managerConversationId !== undefined) throw new StorageError('storage-incomplete');
+
+    const docs = db.prepare(`SELECT DISTINCT d.kind FROM documents d JOIN document_revisions r ON r.document_id = d.id
       WHERE d.scope_kind = 'conversation' AND d.owner_id = ? AND d.retired_at IS NULL AND r.kind = 'base'
-      AND d.kind IN ('"pi.agent"', '"pi.live"', '"pi.inbox"', '"pi.usage"', '"pi.provider"')`).all(init.conversationId);
-    if (schema?.version !== CURRENT_SQLITE_SCHEMA_VERSION || !metadata || !root || root.id !== init.conversationId || root.parent || docs.length !== 5) {
-      throw new StorageError('storage-incomplete');
-    }
+      AND d.kind IN ('"pi.agent"', '"pi.live"', '"pi.inbox"', '"pi.usage"', '"pi.provider"')`).all(visibleId);
+    if (docs.length !== 5) throw new StorageError('storage-incomplete');
     if (!readOnly) {
-      const actual = await storedDocument(db, 'pi.agent');
+      const actual = await storedDocument(db, 'pi.agent', visibleId);
       if (actual?.cwd !== cwd || actual.model?.provider !== expectedAgent.provider ||
           actual.model?.modelId !== expectedAgent.modelId || actual.thinkingLevel !== thinking) {
         throw new StorageError('storage-incomplete');
@@ -151,7 +118,7 @@ async function existingDatabase(expectedAgent) {
       if (db.prepare('PRAGMA quick_check(1)').get().quick_check !== 'ok') throw new StorageError('storage-corrupt');
       db.exec('COMMIT');
     }
-    return db;
+    return { db, visibleId };
   } catch (error) {
     db?.close();
     if (error instanceof StorageError) throw error;
@@ -204,23 +171,30 @@ try {
   if (durablePackage.version !== packageManifest.dependencies['@earendil-works/pi-durable']) throw new Error();
   if (process.argv[2] === '--history') {
     failure = 'storage-corrupt';
-    const { conversationId } = init;
-    const db = await existingDatabase();
+    const { db, visibleId } = await existingDatabase();
     try {
-      const rows = db.prepare('SELECT record FROM entries WHERE conversation_id = ? ORDER BY id').iterate(conversationId);
-      const project = transcript(conversationId);
+      const rows = db.prepare('SELECT record FROM entries WHERE conversation_id = ? ORDER BY id').iterate(visibleId);
+      const project = toolTranscript(visibleId);
       for (const { record } of rows) {
         const projected = project([JSON.parse(record)]);
-        if (projected.messages.length || projected.tools.length) {
-          await send({ type: 'conversation', ...projected, streamingText: '', working: false });
-        }
+        if (projected.messages.length || projected.tools.length) await sendConversation(projected);
       }
-      const final = project([], await storedDocument(db, 'pi.live'));
-      if (final.tools.length) await send({ type: 'conversation', ...final, streamingText: '', working: false });
+      const final = project([], await storedDocument(db, 'pi.live', visibleId));
+      if (final.tools.length) await sendConversation(final);
     } finally {
       db.close();
     }
-    await send({ type: 'historyEnd', conversationId });
+    await send({ type: 'historyEnd', conversationId: visibleId });
+  } else if (process.argv[2] === '--map-launch') {
+    failure = 'storage-corrupt';
+    const { launchId, commandId } = init;
+    const { db, directory } = await existingDatabase({ receiptOnly: true });
+    try {
+      const receipt = directory && Object.hasOwn(directory.launches, launchId) ? directory.launches[launchId] : null;
+      await send({ type: 'mapLaunchResult', commandId, launchId, receipt });
+    } finally {
+      db.close();
+    }
   } else {
     await run();
   }
@@ -234,13 +208,14 @@ async function run() {
   configureProxy(init.proxy);
   failure = 'runtime-dependency';
   const [
-    { BACKGROUND_CONTEXT: context }, { createRegistry, Harness, LiveDoc }, { NodeSqliteDatabase, openNodeSqliteStorage },
+    { BACKGROUND_CONTEXT: context }, sdk, { NodeSqliteDatabase, openNodeSqliteStorage },
     { ModelRuntime }, { lazyStream }, { NodeExecutionEnv }, { CodingTools },
   ] = await Promise.all([
     import('@earendil-works/chord/context'), import('@earendil-works/pi-durable'),
     import('@earendil-works/pi-durable/storage/sqlite/node'), import('@earendil-works/pi-coding-agent'),
     import('@earendil-works/pi-ai'), import('@earendil-works/pi-durable/env/node'), import('@earendil-works/pi-durable/tools'),
   ]);
+  const { createRegistry, Harness, LiveDoc } = sdk;
   const registry = createRegistry();
 
   failure = 'auth-file';
@@ -293,10 +268,19 @@ async function run() {
   const resumed = conversationId !== undefined;
   failure = resumed ? 'storage-corrupt' : 'storage-initialization';
   registry.install(CodingTools);
+  const channel = createHostChannel(input, send);
+  let workflow;
+  if (init.workflow) {
+    failure = 'runtime-dependency';
+    const { createDurableWorkflow } = await import(pathToFileURL(init.workflow.modulePath).href);
+    workflow = createDurableWorkflow({ sdk, host: channel.operation, context, baseExtensions: [CodingTools] });
+    for (const extension of workflow.extensions) registry.install(extension);
+  }
+  failure = resumed ? 'storage-corrupt' : 'storage-initialization';
   let storage;
   if (resumed) {
     const { SqliteStorage } = await import('@earendil-works/pi-durable/storage/sqlite');
-    const db = await existingDatabase({ provider, modelId });
+    const { db } = await existingDatabase({ expectedAgent: { provider, modelId } });
     try {
       db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL');
     } catch (error) {
@@ -310,25 +294,40 @@ async function run() {
   const harness = await Harness.open(storage, {
     models, registry, env: target => new NodeExecutionEnv({ cwd: target.cwd ?? cwd }),
   }, context);
+  let stopWorkflow;
   try {
+    workflow?.attach(harness);
     const root = resumed ? await harness.conversation(conversationId, context)
       : await harness.root(context, { agent: { cwd, model: { provider, modelId }, thinkingLevel: thinking } });
     if (!root) throw new StorageError('storage-incomplete');
-    const watch = await root.watch(context, { min: 100 });
-    const project = transcript(root.id);
+    let visible = root;
+    if (workflow) {
+      const { mode, launchId, plan, instructions } = init.workflow;
+      if (mode === 'manager-start') {
+        const receipt = await workflow.openStandalone(root, resumed ? { launchId, conversationId: managerConversationId } : { launchId, plan });
+        visible = await harness.conversation(receipt.conversationId, context);
+        if (!visible) throw new StorageError('storage-incomplete');
+      } else if (mode === 'chief') {
+        await workflow.openChief(root, { instructions });
+      } else {
+        failure = 'invalid-protocol';
+        throw new Error();
+      }
+    }
+    const receiveHostEvents = () => workflow && channel.onEvent((target, event) => workflow.deliver(target, event));
+    const watch = await visible.watch(context, { min: 100 });
+    const project = toolTranscript(visible.id);
     let previousText = '';
     let previousWorking = false;
     let scheduled = !resumed;
     if (resumed) {
-      // A normal long transcript need not fit in one JSON-lines frame.
       for (const entry of watch.value.entries) {
         const restored = project([entry]);
-        if (restored.messages.length || restored.tools.length) {
-          await send({ type: 'conversation', ...restored, streamingText: '', working: false });
-        }
+        if (restored.messages.length || restored.tools.length) await sendConversation(restored);
       }
     }
-    await send({ type: 'ready', conversationId: root.id, pid: process.pid });
+    await send({ type: 'ready', conversationId: root.id, ...(visible.id !== root.id && { managerConversationId: visible.id }), pid: process.pid });
+    if (workflow) stopWorkflow = workflow.onChange(snapshot => send({ type: 'workflow', ...snapshot }));
     watch.start(async call => {
       if (call.kind === 'failed') {
         await send({ type: 'error', code: 'observation-failed' });
@@ -344,18 +343,27 @@ async function run() {
         previousWorking = working;
         // A final native commit replaces the partial and appends the committed
         // message in one snapshot, with no transient duplicate assistant row.
-        await send({ type: 'conversation', ...projected, streamingText, working });
+        await sendConversation(projected, streamingText, working);
       }
     });
+    if (!resumed) {
+      receiveHostEvents();
+      if (visible.id !== root.id) harness.resume();
+    }
     failure = 'invalid-protocol';
-    for (;;) {
-      const line = await input.next();
-      if (line.done) break;
-      const { type, commandId, requestId, text } = JSON.parse(line.value);
+    for await (const command of channel.commands()) {
+      const { type, commandId, requestId, text, launchId } = command;
+      if (type === 'mapLaunch' && workflow) {
+        const receipt = await workflow.mapLaunch(launchId);
+        await send({ type: 'mapLaunchResult', commandId, launchId, receipt });
+        continue;
+      }
       if (!scheduled) {
         if (type !== 'resume') throw new Error();
         scheduled = true;
+        receiveHostEvents();
         harness.resume();
+        await workflow?.recover();
         continue;
       }
       if (type === 'abort') {
@@ -370,7 +378,7 @@ async function run() {
       if (type !== 'input') throw new Error();
       let submission;
       try {
-        submission = await root.submit({ type: 'input', requestId, content: text, whenBusy: 'followUp' }, context);
+        submission = await visible.submit({ type: 'input', requestId, content: text, whenBusy: 'followUp' }, context);
       } catch {
         await send({ type: 'inputRejected', commandId });
         continue;
@@ -390,6 +398,7 @@ async function run() {
       ).catch(() => {}); // Pipe failure is handled by the owning backend.
     }
   } finally {
+    stopWorkflow?.();
     await harness.close(context);
     await models.settleCredentialWrites();
   }

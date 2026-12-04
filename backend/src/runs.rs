@@ -16,6 +16,7 @@ pub(crate) mod recovery;
 pub(crate) mod retry;
 mod startup;
 pub(crate) mod prelaunch;
+pub(crate) mod launch;
 pub(crate) mod map_launch;
 pub(crate) mod completion;
 mod operation;
@@ -143,6 +144,7 @@ pub struct Run {
     pub map: String,
     pub created_at: u64,
     pub manager_task_id: String,
+    pub(crate) origin: prelaunch::Origin,
     // Only runs transitioned from preparation have a separate frozen Map.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) launch_options: Option<preflight::RunPreflightRequest>,
@@ -320,6 +322,7 @@ pub struct Runs {
     operations: Mutex<BTreeMap<String, std::sync::Arc<Mutex<()>>>>,
     signals: Mutex<BTreeMap<String, std::sync::Arc<collect::Signals>>>,
     script_output: script_output::Store,
+    launch_epoch: std::sync::OnceLock<(String, tokio::time::Instant)>,
 }
 impl Runs {
     fn paths(state: &AppState, id: &str) -> [PathBuf; 3] {
@@ -579,7 +582,10 @@ pub(crate) async fn list_runs(state: AppState) -> RunResult {
     let mut runs = Vec::with_capacity(ids.len());
     for id in ids {
         let (run, read_error) = match state.runs.read_saved(&state, &id).await {
-            Ok(SavedRun::Prepared(preparation)) => { runs.push(preparation.view(&state)); continue; }
+            Ok(SavedRun::Prepared(preparation)) => {
+                if !prelaunch::consumed_durable(&state, &id) { runs.push(preparation.view(&state)); }
+                continue;
+            }
             Ok(SavedRun::Execution(run)) => (Some(run), None),
             Err(e) => (None, Some(e)),
         };
@@ -698,20 +704,13 @@ pub(crate) async fn rename_run(state: AppState, id: String, input: RenameRequest
     }
 }
 
-pub(crate) async fn start_run(state: AppState, map: String, input: preflight::RunPreflightRequest) -> RunResult {
-    let prepared = prelaunch::prepare(&state, map, input, crate::chats::new_creation_id(), prelaunch::Origin::Scheduler).await?;
-    prelaunch::start(&state, prepared.id, None).await?.readback(&state).await
-}
-
 pub(crate) async fn validate_map_start(state: &AppState, map: &str, input: &preflight::RunPreflightRequest) -> Result<preflight::RunPreflight, RunError> {
-    let checked = preflight::check_run_preflight(state, map, input).await.map_err(RunError::Preflight)?;
-    preflight::manager_preset(state, &input.manager_task_id, crate::tasks::catalog::ExecutionRole::Manager.into()).await.map_err(RunError::Preflight)?;
-    Ok(checked)
+    launch::inspect(state, map, None, input, launch::Scope::Trigger, None, &[]).await.map(|checked| checked.run).map_err(RunError::Preflight)
 }
 
 pub(crate) async fn start_map(state: &AppState, map: String, input: preflight::RunPreflightRequest, trigger_id: &str) -> Result<RootLaunch, RunError> {
-    let prepared = prelaunch::prepare(state, map, input, crate::chats::new_creation_id(), prelaunch::Origin::Trigger { trigger_id: trigger_id.to_owned() }).await?;
-    prelaunch::start(state, prepared.id, Some(prelaunch::AutomaticStart::Trigger)).await
+    let prepared = prelaunch::prepare(&state, map, input, crate::chats::new_creation_id(), prelaunch::Origin::Trigger { trigger_id: trigger_id.to_owned() }).await?;
+    prelaunch::start_trigger(state, prepared).await
 }
 
 pub(crate) struct RootLaunch {

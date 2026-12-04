@@ -8,7 +8,7 @@
 
 在 **pi-durable** 入口通过 **对话** 和 **历史** 子 tab 切换。历史列表展示 chatId、名称、状态、zoneId 和 conversationId；点击名称查看正文，点击 **Resume** 返回对话。普通 pi 和 OMP 的历史仍在 **chat** 入口。
 
-对话页在 PC 上并排显示会话列表与正文；手机和平板通过 **切换会话** 展开列表。输入区保持在正文下方，Enter 换行，Ctrl／⌘ + Enter 发送；切换 Chat 保留各自草稿。向上阅读时不自动跟随新回复，点击 **回到最新** 恢复跟随。助手回复支持 Markdown，工具记录可展开查看参数，工具错误始终保留在摘要中。
+对话页在 PC 上并排显示会话列表与正文；手机和平板通过 **切换会话** 展开列表。输入区保持在正文下方，Enter 换行，Ctrl／⌘ + Enter 发送；切换 Chat 保留各自草稿。向上阅读时不自动跟随新回复，点击 **回到最新** 恢复跟随。助手回复支持 Markdown。全部工具调用都显示单行摘要，展开后查看参数、结果或错误；未知工具也不会隐藏。参数和结果各最多显示 8,000 字符，错误最多显示 2,000 字符，截断处有提示。详情最高 320px，内部滚动；原始持久记录不截断。工具结束不等于业务完成。
 
 **中止**停止当前轮次，**释放会话**结束运行并等待退出确认；释放不删除持久历史。输入已接纳不等于模型已回答；提交结果未知时不自动重发，只能点击 **按同一请求重传**，沿用原请求标识与原文。
 
@@ -17,6 +17,35 @@ pi-durable 裸连 Chat 目前仅支持 Windows；Linux 尚未适配或验收。�
 工具以服务账户的权限在主机上执行，没有权限沙箱；选择 zone 只是选择工作目录，不限制可访问的文件、命令或网络。强制结束进程不是副作用回滚：已发生的写入、命令或外部请求不会被撤销，尚未持久化的对话片段可能丢失。不要依赖释放来撤销操作或保证零数据丢失。
 
 裸连不使用 Pi Suite、扩展或 connect-bot，也不获得 chief 或 workflow 的 agent 权限。Herdr 托管路径仍须通过 connect-bot 确认接入；启动了 agent 或找到了原生会话，不代表发起或 Resume 已成功。接入未确认时应先检查保留的 Herdr 现场，系统不会自动重复启动。
+
+### durable chief 与 Map 编排
+
+普通裸连 Chat 不加载业务角色。要使用 durable chief，在配对的 pi-pidgin 仓库构建角色运行模块：
+
+```sh
+bun run build:durable-workflow --outfile C:/deployment/pi-pidgin/durable-workflow.mjs
+```
+
+在 herdr-bot 的现有本机配置中补充模块地址，保留原来的 Node、模型认证和存储配置，然后重启后端：
+
+```toml
+[core.chat.pi-durable]
+runtime_module = 'C:/deployment/pi-pidgin/durable-workflow.mjs'
+```
+
+创建 `agent=pi-durable`、类型为 chief 的 Task，选择明确模型与思考级别，不选择 Suite 或初始 Skill。顶部只有一个 **chief bot** 按钮；没有当前 chief 时，在同一个弹窗选择原 OMP `chief-bot` Task 或独立的 pi-durable `durable-chief-bot` Task，按所选 Task 使用对应启动路径。专用 chief 入口允许选择隐藏 Bot 所关联的 chief Task，普通 Task 列表仍遵守可见性设置。后端仍只有一个当前 chief；已有 chief 时直接打开对应会话，不另建或自动替换。Map 的管理者使用独立的 `agent=pi-durable`、类型为 manager 的 Task；它用于内部管理会话，不从普通 Chat 发起窗口直接启动。
+
+chief 委派和管理者向 chief 发送报告时，页面弹出只读确认窗口，显示待审核的完整操作。审批预览不受工具记录的字符上限影响，可以滚动查看。点击 **批准本次操作** 或 **拒绝本次操作**；聊天中回复同意不替代审核。审核绑定本次运行实例及具体内容，过期、取消或失去对应资格后不能继续批准。审核沿用本服务的可信局域网、无用户认证边界，不是对任意本机进程的安全沙箱。
+
+scheduler 的管理者列表包含全部 manager 类型 Task。选择 pi-durable manager 后，先查看确认预览；批准后自动预启动并执行，进入真正的管理者对话与 Map 状态，不需要再点击开始。单独点击预启动仍可保存和编辑本次 Map 副本。scheduler 直接发起不依赖 chief，不加载 chief-report。
+
+chief 与 scheduler 共用 Map 发起流程。chief 委派的 Map 留在原 durable 运行中，由 chief Conversation 拥有；嵌套 Map 由父 Map Task 拥有。scheduler 则创建独立运行。Map 定义仍声明业务节点、依赖和输入输出。只保存本次 Map 自身的副本，Bot、Task 在节点派发时解析，子 Map 在实际调用时取得自己的副本，不在父 Map 启动时冻结整棵引用树。durable 持久保存每次调用及管理会话，不另建后端执行 Run。外部 Pi、OMP 和脚本通过 herdr-bot 发起；报告由后端保存并投递到对应 durable 身份。命名 JSON 和文本参数在调用中按值保存，在外部文件接口处生成实际材料。
+
+管理者通过 `run` 的 `action` 显式派发、交接和结束流程，不注册 `collect`。报告到达后触发继续处理。**Map 调用**区域区分执行中、已结束和已取消；对话空闲、一次回答结束或节点进程退出均不代表 Map 完成。只有经规则校验的 `run(action="finish")` 才提交成功终态。结束节点将真实 Chat 交给用户后，Map 可以结束，Chat 可以继续。
+
+发起回执不确定时，点击 **核实启动结果** 查询同一次发起，不自动重新派发。批准、接纳、管理者启动和 Map 完成分别记录。恢复沿用原 Map 调用和已接纳的外部执行尝试，不重复派发；尚未接纳的审批请求不在重启后自动重放。外部效果不确定时保留不确定事实，不自动重做。内部取消向子 Map 传播，但不会同步停止已经发起的外部 Pi、OMP 或脚本；迟到报告不能重新开启已取消的流程。报告已保存、durable 已接纳和用户已看到结果是不同事实。chief 报告不在恢复时自动重投，呈现中断时显式读取原报告。
+
+当前角色模块复用 framework 的角色与工具声明，不是支持全部 framework capability 的通用 durable adapter。旧运行数据不作兼容或迁移，也不自动删除；不兼容记录不能按新格式恢复执行。自动停滞诊断和外部执行取消不在此版本范围内。
 
 ## 本机根目录与解析规则
 

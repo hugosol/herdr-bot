@@ -9,6 +9,7 @@ import { MapNodeDetails } from './maps/MapNodeDetails'
 import { BotPreview } from './bots/BotPreview'
 import { BotTargetSelect } from './bots/BotTargetSelect'
 import { RunLaunchForm } from '../workflow/launch/RunLaunchForm'
+import type { DurableChat } from '../controllers/chatController'
 import { MapRulesEditor, MapRulesSummary } from './maps/MapRulesEditor'
 import { EditableTitle } from '../app/EditableTitle'
 import { fetchTasks, type TaskResult } from '../controllers/taskController'
@@ -17,7 +18,7 @@ import { loadMapTitle, saveMapTitle } from '../controllers/schedulerController'
 import './scheduler.css'
 import './scheduler-workspace.css'
 
-export function SchedulerPanel({ active, view, onViewChange, navigationGuard, onTask, onZones, navigationRequest, onNavigateTask }: { navigationRequest?: { kind: 'bot' | 'map'; id: string } | null; onNavigateTask?: (id: string) => void; active: boolean; view: 'bot' | 'map'; onViewChange: (view: 'bot' | 'map') => void; navigationGuard?: RefObject<(() => boolean) | null>; onTask: (id?: string) => void; onZones: () => void }) {
+export function SchedulerPanel({ active, view, onViewChange, navigationGuard, onTask, onZones, navigationRequest, onNavigateTask, onDurableLaunched }: { onDurableLaunched: (chat: DurableChat) => void; navigationRequest?: { kind: 'bot' | 'map'; id: string } | null; onNavigateTask?: (id: string) => void; active: boolean; view: 'bot' | 'map'; onViewChange: (view: 'bot' | 'map') => void; navigationGuard?: RefObject<(() => boolean) | null>; onTask: (id?: string) => void; onZones: () => void }) {
   const botView = view === 'bot'
   const editorState = useSchedulerEditor({ active, view, onViewChange })
   const { listing, bots, file, preview, selectedId, botId, draft, editingBusy, editError, returnProblem, deleteMapTarget, deletingMap, deleteMapError,
@@ -312,7 +313,7 @@ export function SchedulerPanel({ active, view, onViewChange, navigationGuard, on
           </>}
         </div>}
         {rulesOpen && file && !botView && !draft && <MapRulesEditor key={file} file={file} onClose={() => setRulesOpen(false)} onSaved={() => { setRulesOpen(false); refreshAll() }} />}
-        {launchOpen && file && <div id="scheduler-run-launch" hidden={botView || draft !== null}><RunLaunchForm key={file} file={file} declarations={map?.map_input_rule?.files} requirements={map?.map_input_rule?.description} active={active && !botView && !draft}
+        {launchOpen && file && <div id="scheduler-run-launch" hidden={botView || draft !== null}><RunLaunchForm key={file} file={file} onDurableLaunched={onDurableLaunched} declarations={map?.map_input_rule?.files} requirements={map?.map_input_rule?.description} active={active && !botView && !draft}
           onClose={() => { setLaunchOpen(false); void returnToMap() }}
           onNode={(id) => { selectNode(id); void beginEdit(id, 'node') }}
           onBot={(id) => { openBot(id); if (bots.kind === 'ready' && bots.bots.some(bot => bot.id === id)) void beginEdit(id, 'Bot') }}

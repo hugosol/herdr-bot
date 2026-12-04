@@ -249,14 +249,14 @@ it('Task 候选按关联 Bot 聚合可见性，不按 Bot 名称或顺序判断'
   expect(select).toHaveValue('unbound')
 })
 
-it.each([false, true])('隐藏默认 Task 不被选中，chief=%s', async chief => {
+it('普通发起入口不选中隐藏的默认 Task', async () => {
   mockFetch(url => url === '/api/tasks'
-    ? jsonResponse(200, { tasks: [{ ...TASK, taskType: chief ? 'chief' : 'normal' }], options: RERUN_OPTIONS })
+    ? jsonResponse(200, { tasks: [{ ...TASK, taskType: 'normal' }], options: RERUN_OPTIONS })
     : jsonResponse(200, { zones: [] }), () => jsonResponse(200, { bots: [{
       id: 'hidden', name: 'hidden', task_id: TASK.id, visible: false,
       when: '', description: '', input_rule: '', output_rule: '',
     }] }))
-  render(<ChatCreationDialog chief={chief} initialTaskId={TASK.id} onClose={() => {}} />)
+  render(<ChatCreationDialog initialTaskId={TASK.id} onClose={() => {}} />)
   expect(await screen.findByText('默认 Task「tpl-1」不存在或不可选，请选择。')).toBeVisible()
   expect(screen.getByRole('combobox', { name: 'Task' })).toHaveValue('')
   expect(screen.getByRole('option', { name: '没有可用的 Task' })).toBeInTheDocument()

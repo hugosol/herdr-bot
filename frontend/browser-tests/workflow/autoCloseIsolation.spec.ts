@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import { launchNativeMap } from '../support/mapLaunch'
 import path from 'node:path'
 import { test, expect, type Page, type JSHandle } from '@playwright/test'
 import { fixtureChatId, postWorkflowFixture, startServer, type E2EServer } from '../support/support'
@@ -35,7 +36,7 @@ async function scenario(page: Page) {
   } }))
   const native = (id: string) => ({ native_session: { source: 'herdr:omp', agent: 'omp', kind: 'id', value: id }, native_cwd: zone })
   host.setHerdrBehavior(native('isolation-manager'))
-  const started = await post('/api/scheduler/maps/isolation.json/runs', { managerTaskId: tasks.manager, zone: 'test/zone', userInput: '验收关闭隔离' }, 201)
+  const started = await launchNativeMap(host, 'isolation.json', { managerTaskId: tasks.manager, zone: 'test/zone', userInput: '验收关闭隔离' })
   await post('/api/workflow/manager/prepare_inputs', { chatId: fixtureChatId(server!, 'isolation-manager'), fileInputs: [], confirmed: true, reason: 'Reviewed empty fixture input requirements' })
   host.setHerdrBehavior(native('isolation-node-A'))
   const dispatched = await post('/api/workflow/manager/dispatch', { chatId: fixtureChatId(server!, 'isolation-manager'), nodes: ['A'] })

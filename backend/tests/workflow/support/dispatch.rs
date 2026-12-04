@@ -129,8 +129,8 @@ impl Scenario {
     }
     async fn start(&self, identity: &str) -> Value {
         self.herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":identity},"native_cwd":self.data.path()}));
-        let response = post_json_over_tcp(self.server.addr(), "/api/scheduler/maps/work.json/runs", &json!({"managerTaskId":self.manager_task,"zone":self.zone,"userInput":"MANAGER-USER-SECRET"}).to_string()).await;
-        assert_eq!(response.status, 201, "{}", response.body);
+        let response = common::launch_map(self.server.addr(), "/api/scheduler/maps/work.json/launch-preview", &json!({"managerTaskId":self.manager_task,"zone":self.zone,"userInput":"MANAGER-USER-SECRET"}).to_string()).await;
+        assert_eq!(response.status, 200, "{}", response.body);
         let mut started: Value = serde_json::from_str(&response.body).unwrap();
         started["run"] = self.prepare_fixture(identity).await.expect("new fixture run is not prepared yet");
         started

@@ -70,7 +70,7 @@ function failureOutcomeText(creation: ChatCreation): string {
  * 不自动切换会话列表。
  */
 export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 'default/bot-playground' : '', initialTaskId = chief ? 'chief-bot' : '', useTaskDefaultZone = false, durableOnly = false, retro, rerun, onClose, onDurableLaunched }: { useTaskDefaultZone?: boolean; durableOnly?: boolean; onDurableLaunched?: (chat: DurableChat) => void; chief?: boolean; zone?: string; initialTaskId?: string; retro?: { selector: NativeRecordSelector; cwd: string | null; sessionFile?: string }; rerun?: NativeSessionRecord; onClose: () => void }) {
-  const allowDurable = onDurableLaunched !== undefined && !chief && !retro && !rerun
+  const allowDurable = onDurableLaunched !== undefined && !retro && !rerun
   const history = rerun?.launchOptions
   const startingTaskId = rerun === undefined ? initialTaskId : rerun.sourceTaskId ?? ''
   const retroSelector = retro?.selector ?? history?.retro ?? undefined
@@ -120,8 +120,8 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
         const botsByTask = indexBotsByTask(catalog.bots)
         const available = result.tasks.filter(task =>
           (!chief || task.taskType === 'chief') &&
-          (task.agent === 'pi-durable' ? allowDurable && task.taskType === 'normal' : !durableOnly) &&
-          isTaskVisible(botsByTask.get(task.id)),
+          (task.agent === 'pi-durable' ? allowDurable && task.taskType !== 'manager' : !durableOnly) &&
+          (chief || isTaskVisible(botsByTask.get(task.id))),
         )
         setTasks(available)
         setOptions(result.options)
@@ -284,6 +284,7 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
       const result = await launchDurableChat({
         zoneId: zone, taskId: preview.taskId, chatNo: preview.chatNo, expectedName: name,
         chatNameRule, input, model: selection.model, thinking: selection.thinking, prompt: override.prompt,
+        ...(selectedTask?.taskType === 'chief' ? { purpose: 'chief' as const } : {}),
       })
       setSubmitting(false)
       if (result.kind === 'ok') {
@@ -345,7 +346,7 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
             {retro.sessionFile && <div><dt>原生会话文件</dt><dd>{retro.sessionFile}</dd></div>}
           </>}
         </dl>}
-        {durable || durableOnly ? <p className="zone-dialog__hint">pi-durable 直接在所选 zone 启动独立 Chat，不使用 Herdr、Suite、扩展或 Skill。</p> : <p className="zone-dialog__hint">
+        {durable || durableOnly ? <p className="zone-dialog__hint">pi-durable 在所选 zone 启动对话，按 Task 角色加载固定能力，不使用 Suite 或初始 Skill。外部节点仍由 herdr-bot 发起。</p> : <p className="zone-dialog__hint">
           新 Chat 会在 Herdr 中新建独立 Tab；默认使用服务端配置，当前按 zone 目录名匹配。
           无论选择哪项，都以所选 zone 的目录作为工作目录。
           创建前检查对应 agent 的固定扩展和所选 Suite 的扩展入口存在、为文件且可读；关闭扩展自动发现。
