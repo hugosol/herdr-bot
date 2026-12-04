@@ -1,68 +1,109 @@
-//! Resume restores an explicitly selected native record into an unoccupied Chat.
-use super::{Error, history::RecordSelector};
+//! Restore a selected native record with native and, when needed, business admission.
+use super::{Error, history::{HistorySelection, LaunchOptions, RecordSelector}, startup::RestoreEnvironment};
 use serde_json::Value;
 use serde_json::json;
 use crate::{AppState, herdr::HerdrError, tasks::{Task, TaskError}};
-use std::{collections::HashSet, sync::{Arc, Mutex}};
+use std::sync::{Arc, Mutex};
 
 type SourceTask = Option<Result<Task, TaskError>>;
 
-/// Exact saved Chat identities share a non-waiting permit within one app instance.
-/// Only selected history records enter this map; unrelated Chats never share a permit.
+/// Each accepted native restore holds a permit; only business restores also conflict by Chat.
 #[derive(Default)]
 pub(crate) struct ResumeExecutions {
-    chats: Mutex<HashSet<String>>,
+    pending: Mutex<Vec<Arc<PendingResume>>>,
+}
+
+struct PendingResume {
+    selection: RecordSelector,
+    business: bool,
 }
 
 struct ResumePermit {
     executions: Arc<ResumeExecutions>,
-    chat_id: String,
+    pending: Arc<PendingResume>,
 }
 
 impl ResumeExecutions {
-    fn try_qualify(self: &Arc<Self>, chat_id: &str) -> Option<ResumePermit> {
-        let mut chats = self.chats.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        if chats.contains(chat_id) { return None; }
-        chats.insert(chat_id.to_owned());
-        Some(ResumePermit { executions: self.clone(), chat_id: chat_id.to_owned() })
+    fn try_qualify(self: &Arc<Self>, selection: RecordSelector, business: bool) -> Option<ResumePermit> {
+        let mut pending = self.pending.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if pending.iter().any(|active| {
+            let other = &active.selection;
+            (other.agent_type == selection.agent_type && other.session_id == selection.session_id)
+                || (business && active.business && other.chat_id == selection.chat_id)
+        }) { return None; }
+        let admitted = Arc::new(PendingResume { selection, business });
+        pending.push(admitted.clone());
+        Some(ResumePermit { executions: self.clone(), pending: admitted })
     }
 }
 
 impl Drop for ResumePermit {
     fn drop(&mut self) {
-        self.executions.chats.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).remove(&self.chat_id);
+        self.executions.pending.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+            .retain(|pending| !Arc::ptr_eq(pending, &self.pending));
     }
 }
 
-pub(crate) async fn post_resume(state: AppState, request: RecordSelector) -> Result<Value, Error> {
-    if !matches!(request.agent_type.as_str(), "omp" | "pi") {
-        return Err(Error::Invalid("unsupported-agent", "无法确定受支持的 agent 类型；尚未恢复。".into()));
+#[derive(Clone, Copy)]
+pub(super) struct EnvironmentSelection<'a> {
+    pub(super) chat_id: &'a str,
+    pub(super) source_task_id: Option<&'a str>,
+    pub(super) launch_options: Option<&'a LaunchOptions>,
+}
+
+impl EnvironmentSelection<'_> {
+    async fn source(self, state: &AppState) -> SourceTask {
+        match (self.launch_options, self.source_task_id) {
+            (None, Some(id)) => Some(state.tasks.get(id).await),
+            _ => None,
+        }
     }
+
+    pub(super) async fn plans_business(self, state: &AppState, kind: &str) -> bool {
+        if !matches!(kind, "omp" | "pi") || (self.launch_options.is_none() && self.source_task_id.is_none()) { return false; }
+        let source = self.source(state).await;
+        degradation::Feedback::default().environment_args(state, self, kind, &source).await
+            .is_ok_and(|environment| environment.business)
+    }
+}
+
+type EnvironmentPlan = Result<RestoreEnvironment, (&'static str, String)>;
+
+pub(crate) async fn post_resume(state: AppState, request: RecordSelector) -> Result<Value, Error> {
+    let kind = match request.agent_type.as_str() {
+        "pi" => "pi",
+        "omp" => "omp",
+        _ => return Err(Error::Invalid("unsupported-agent", "无法确定受支持的 agent 类型；尚未恢复。".into())),
+    };
     let selected = match state.history.selection(&request) {
         Ok(Some(selected)) => selected,
         Ok(None) => return Err(Error::NotFound( "unknown-chat", "找不到所选历史 Chat。".into())),
         Err(error) => return Err(Error::Internal( "history-unreadable", format!("读取历史会话失败：{error}"))),
     };
-    let Some(permit) = state.resume_executions.try_qualify(&selected.chat_id) else {
-        return Err(Error::Conflict( "resume-in-progress",
-            "同一 Chat 已有 Resume 正在执行；本次请求未执行，也不会排队。请等待完成后由用户重新发起。".into()));
+    let selection = EnvironmentSelection {
+        chat_id: &selected.chat_id, source_task_id: selected.source_task_id.as_deref(), launch_options: selected.launch_options.as_ref(),
     };
-    if state.sessions.occupied(&selected.chat_id, &request.agent_type, &selected.session_id).await {
-        return Err(Error::Conflict("chat-occupied", "所选原生会话或所属 Chat 仍有登记（包括离线保留期）；清除登记后才能恢复。".into()));
+    let source = selection.source(&state).await;
+    let mut settings = degradation::Feedback::default();
+    let mut environment = settings.environment_args(&state, selection, kind, &source).await;
+    let business = environment.as_ref().is_ok_and(|environment| environment.business);
+    let Some(permit) = state.resume_executions.try_qualify(request, business) else {
+        return Err(Error::Conflict("resume-in-progress",
+            "所选会话或所属 Chat 已有冲突的 Resume 正在执行；本次请求不会排队。".into()));
+    };
+    if let Err(error) = state.sessions.check_occupancy(&selected.chat_id, kind, &selected.session_id, business).await {
+        let (code, message) = error.launch_denial().expect("occupancy denial");
+        return Err(Error::Conflict(code, format!("{message}包括离线保留期；清除登记后才能恢复。")));
     }
-    let source = match (selected.launch_options.as_ref(), selected.source_task_id.as_deref()) {
-        (None, Some(id)) => Some(state.tasks.get(id).await),
-        _ => None,
-    };
-    let known_chief = state.chief.is_known(&selected.chat_id).map_err(Error::Chief)?;
-    let chief_claim = if known_chief {
-        Some(state.chief.reserve_resume(&selected.chat_id).map_err(Error::Chief)?)
+    let chief_claim = if let Ok(environment) = &mut environment && environment.chief {
+        environment.chief = state.chief.is_known(&selected.chat_id).map_err(Error::Chief)?;
+        if environment.chief { Some(state.chief.reserve_resume(&selected.chat_id).map_err(Error::Chief)?) } else { None }
     } else { None };
     // The accepted operation owns its permit, not the HTTP connection. Dropping
     // the request detaches this task rather than releasing a still-active Resume.
     match tokio::spawn(async move {
         let _permit = permit;
-        let response = resume_selected(&state, &selected, &source).await;
+        let response = restore_history(&state, &selected, kind, environment, settings).await;
         if let Some(claim) = chief_claim {
             let confirmed = response.as_ref().is_ok_and(|value| value["outcome"] == "restored");
             if let Err(error) = state.chief.resume_finished(&claim, confirmed) { return Err(Error::Chief(error)); }
@@ -73,15 +114,6 @@ pub(crate) async fn post_resume(state: AppState, request: RecordSelector) -> Res
         Err(_) => Err(Error::Internal( "resume-result-unavailable",
             "无法确认 Resume 执行结果；请检查 Herdr 后再重试。".into())),
     }
-}
-
-async fn resume_selected(state: &AppState, selected: &crate::chats::history::HistorySelection, source: &SourceTask) -> Result<Value, Error> {
-    let kind = match selected.agent_type.as_deref() {
-        Some("pi") => "pi",
-        Some("omp") => "omp",
-        _ => return Err(Error::Invalid( "unsupported-agent", "无法确定受支持的 agent 类型；尚未恢复。".into())),
-    };
-    restore_history(state, selected, kind, source).await
 }
 
 async fn verified_saved_file<'a>(selected: &'a super::history::HistorySelection, kind: &str) -> Result<Option<&'a str>, (&'static str, String)> {
@@ -117,12 +149,12 @@ fn agent_label(kind: &str) -> &'static str {
     if kind == "omp" { "OMP" } else { "Pi" }
 }
 
-async fn restore_history(state: &AppState, selected: &crate::chats::history::HistorySelection, kind: &'static str, source: &SourceTask) -> Result<Value, Error> {
+async fn restore_history(state: &AppState, selected: &HistorySelection, kind: &'static str, environment: EnvironmentPlan, settings: degradation::Feedback) -> Result<Value, Error> {
     let mut feedback = degradation::Feedback::for_host(state.herdr.workspace_kind());
-    restore_with_feedback(state, selected, kind, source, &mut feedback).await
+    restore_with_feedback(state, selected, kind, environment, settings, &mut feedback).await
 }
 
-async fn restore_with_feedback(state: &AppState, selected: &crate::chats::history::HistorySelection, kind: &'static str, source: &SourceTask, feedback: &mut degradation::Feedback) -> Result<Value, Error> {
+async fn restore_with_feedback(state: &AppState, selected: &HistorySelection, kind: &'static str, environment: EnvironmentPlan, settings: degradation::Feedback, feedback: &mut degradation::Feedback) -> Result<Value, Error> {
     use super::startup::{self, Destination, RestoreError, StartError};
     let label = agent_label(kind);
     let scenario = crate::herdr::placement::Scenario::Resume {
@@ -143,12 +175,13 @@ async fn restore_with_feedback(state: &AppState, selected: &crate::chats::histor
         Ok(Some(file)) => file,
         Ok(None) => {
             feedback.record("session-file", "历史记录未提供会话文件。".into(),
-                format!("仅使用精确原生 ID {id} 加载同一对话；不扫描、改写或修复原生文件。"));
+                format!("使用所选原生 ID {id} 请求恢复；实际运行身份另行核验，不改写或修复原生文件。"));
             id
         }
         Err((code, message)) => return restore_failure(feedback, label, "session", code, &message, None),
     };
-    let environment = match feedback.environment_args(state, selected, kind, source).await {
+    feedback.add_settings(settings);
+    let environment = match environment {
         Ok(environment) => environment,
         Err((code, message)) => return restore_failure(feedback, label, "settings", code, &message, None),
     };
@@ -162,7 +195,8 @@ async fn restore_with_feedback(state: &AppState, selected: &crate::chats::histor
     }
     let workspace = mapped.workspace;
     let name = selected.display_title.as_deref().unwrap_or(if kind == "omp" { "Resume OMP Chat" } else { "Resume Pi Chat" });
-    state.chief.restoring_effect(&selected.chat_id, false).map_err(Error::Chief)?;
+    let restores_chief = environment.chief;
+    if restores_chief { state.chief.restoring_effect(&selected.chat_id, false).map_err(Error::Chief)?; }
     let restored_chat = match startup::restore(&state.herdr, &state.launches,
         Destination { workspace: &workspace.id, cwd, title: name, kind }, &selected.chat_id, id, load, environment).await
     {
@@ -179,7 +213,7 @@ async fn restore_with_feedback(state: &AppState, selected: &crate::chats::histor
                 };
                 return startup_unconfirmed(feedback, label, stage, &error.message(), location, alias);
             }
-            if effect == super::ChatLaunchEffect::NotStarted {
+            if restores_chief && effect == super::ChatLaunchEffect::NotStarted {
                 state.chief.restoring_effect(&selected.chat_id, true).map_err(Error::Chief)?;
             }
             return restore_failure(feedback, label, stage, error.code(), &error.message(), target.as_ref().map(|target| &target.location));
@@ -198,8 +232,14 @@ async fn restore_with_feedback(state: &AppState, selected: &crate::chats::histor
     let actual_cwd = &restored_chat.actual_cwd;
     let trigger_feedback = if selected.launch_options.is_some() { "未重放初始 prompt、Skill 或输入。" }
         else { "未重放发起配置或提交输入。" };
+    let restored_identity = if restored_chat.session_id == id {
+        format!("已确认恢复同一 {label} 原生对话")
+    } else {
+        format!("已确认续接所选 {label} 对话，实际原生会话：{}", restored_chat.session_id)
+    };
     feedback.response(true, json!({"outcome":"restored","stage":"focused","target":target.location,"matchCount":0,"actualCwd":actual_cwd,
-        "chatId":selected.chat_id,"sessionId":id,"message":format!("已确认恢复同一 {label} 原生对话、完成 Chat 接入并定位到 Herdr 目标，实际工作目录：{actual_cwd}。不表示 Windows 窗口已置前。{trigger_feedback}") }))
+        "chatId":selected.chat_id,"sessionId":restored_chat.session_id,"sessionFile":restored_chat.session_file,
+        "requestedSessionId":id,"message":format!("{restored_identity}、完成 Chat 接入并定位到 Herdr 目标，实际工作目录：{actual_cwd}。不表示 Windows 窗口已置前。{trigger_feedback}") }))
 }
 
 // Recovery policy and feedback live together, independently of history enrichment.
@@ -207,7 +247,7 @@ async fn restore_with_feedback(state: &AppState, selected: &crate::chats::histor
 mod degradation {
     use super::*;
     use serde::Serialize;
-    use crate::{chats::startup::RestoreEnvironment, tasks::{Agent, catalog::{ExecutionRole, ExtensionScope}}};
+    use crate::tasks::{Agent, catalog::{ExecutionRole, ExtensionScope}};
 
     #[derive(Serialize)]
     struct Item {
@@ -226,16 +266,18 @@ mod degradation {
             self.items.push(Item { element, reason, strategy });
         }
 
+        pub(super) fn add_settings(&mut self, settings: Self) { self.items.extend(settings.items); }
+
         fn fallback_environment(&mut self, reason: String, agent: Agent, associated_scope: Option<ExtensionScope>, entrypoint: &str) -> RestoreEnvironment {
             self.record("extensions", reason,
                 "保持 agent 原生默认扩展发现，并显式加载必需的 connect-bot；不回放来源 Task 的其他扩展或 Suite 资源。".into());
             for id in associated_scope.into_iter().flat_map(|scope| scope.required_ids(agent)) {
                 self.record("extension", format!("当前恢复未装配角色扩展「{id}」。"), "不改变原执行归属。".into());
             }
-            RestoreEnvironment { args: vec!["--extension".into(), entrypoint.to_owned()], connect_bot_entrypoint: entrypoint.to_owned() }
+            RestoreEnvironment { business: false, chief: false, args: vec!["--extension".into(), entrypoint.to_owned()], connect_bot_entrypoint: entrypoint.to_owned() }
         }
 
-        pub(super) async fn environment_args(&mut self, state: &AppState, selected: &crate::chats::history::HistorySelection, kind: &str, source: &SourceTask) -> Result<RestoreEnvironment, (&'static str, String)> {
+        pub(super) async fn environment_args(&mut self, state: &AppState, selected: EnvironmentSelection<'_>, kind: &str, source: &SourceTask) -> EnvironmentPlan {
             let agent = if kind == "omp" { Agent::Omp } else { Agent::Pi };
             if selected.launch_options.as_ref().is_some_and(|options| options.agent != agent) {
                 return Err(("launch-agent-mismatch", "发起时的 agent 类型与所选历史不一致；尚未恢复。".into()));
@@ -247,24 +289,41 @@ mod degradation {
             if matches!(source, Some(Ok(task)) if task.agent != agent) {
                 return Err(("task-agent-mismatch", "来源 Task 的 agent 类型与所选历史不一致；尚未恢复。".into()));
             }
-            // Execution ownership comes from saved Chat identity even when the
-            // current environment cannot be read or assembled.
-            let source_id = selected.source_task_id.as_deref();
-            let association = state.runs.chat_association(state, &selected.chat_id, source_id, agent).await
-                .map_err(|message| ("execution-association-invalid", message))?;
-            let report_candidate = match &association {
-                None => Some((ExecutionRole::Standalone, None)),
-                Some(run) if run.role == ExecutionRole::Manager => Some((run.role, Some(run.run_id.as_str()))),
+            // Group membership alone is not provenance for loading role tools. A
+            // verified native launch carries its own role; legacy records with a
+            // saved source may resolve the matching persisted execution role.
+            let source_id = selected.source_task_id;
+            let recorded_role = selected.launch_options.map(|options| options.role);
+            let delegation = match source_id {
+                Some(id) if matches!(recorded_role, None | Some(ExecutionRole::Standalone | ExecutionRole::Manager)) =>
+                    state.delegations.sender(selected.chat_id)
+                        .map_err(|error| ("chief-delegation-storage", error.to_string()))?
+                        .filter(|record| record.source_task_id() == id),
                 _ => None,
             };
-            let associated_scope = match report_candidate {
-                Some((role, run_id)) if state.delegations.sender(&selected.chat_id)
-                    .map_err(|error| ("chief-delegation-storage", error.to_string()))?
-                    .is_some_and(|record| record.run_id.as_deref() == run_id) =>
-                        Some(ExtensionScope::from(role).with_chief_report()),
-                _ => association.map(|run| run.role.into()),
-            };
-            if let Some(options) = &selected.launch_options {
+            let workflow_role = recorded_role.filter(|role| matches!(role,
+                ExecutionRole::Manager | ExecutionRole::Node | ExecutionRole::NestedManager));
+            let requires_execution = matches!(workflow_role, Some(ExecutionRole::Node | ExecutionRole::NestedManager));
+            let delegated_run = delegation.as_ref().and_then(|record| record.run_id.as_deref());
+            let association = if workflow_role.is_some() || delegated_run.is_some() || (source_id.is_some() && recorded_role.is_none()) {
+                state.runs.chat_association(state, selected.chat_id, source_id, agent).await
+                    .map_err(|message| ("execution-association-invalid", message))?
+            } else { None };
+            if (requires_execution && (source_id.is_none() || association.is_none()))
+                || workflow_role.zip(association.as_ref()).is_some_and(|(expected, run)| run.role != expected)
+                || delegated_run.is_some_and(|expected| association.as_ref().is_none_or(|run| run.run_id != expected || run.role != ExecutionRole::Manager))
+            {
+                return Err(("execution-association-invalid", "所选原生会话的发起角色与持久 Run 执行关联不一致。".into()));
+            }
+            let role = recorded_role.or_else(|| association.as_ref().map(|run| run.role));
+            let report = delegation.as_ref().is_some_and(|record| match (role, &association) {
+                (None | Some(ExecutionRole::Standalone), None) => record.run_id.is_none(),
+                (Some(ExecutionRole::Manager), Some(run)) => run.role == ExecutionRole::Manager && record.run_id.as_deref() == Some(run.run_id.as_str()),
+                _ => false,
+            });
+            let associated_scope = if report { Some(ExtensionScope::from(role.unwrap_or(ExecutionRole::Standalone)).with_chief_report()) }
+                else { role.map(ExtensionScope::from) };
+            if let Some(options) = selected.launch_options {
                 let suite = state.tasks.resolve_environment_suite(options.suite.as_deref(), agent)
                     .map_err(|error| (error.code(), error.message()))?;
                 let suite_args = state.tasks.prepare_selected_environment(suite.as_ref(), agent)
@@ -274,6 +333,7 @@ mod degradation {
                 let env = self.environment(&catalog, agent, scope, suite_args, &state.herdr);
                 let thinking = (options.trigger.thinking != "default").then_some(options.trigger.thinking.as_str());
                 return Ok(RestoreEnvironment {
+                    business: env.has_business_tools(), chief: env.has_chief_tools(),
                     args: crate::chats::agent_args(&env, options.provider_model.as_deref(), thinking),
                     connect_bot_entrypoint: entrypoint.to_owned(),
                 });
@@ -299,6 +359,7 @@ mod degradation {
             let scope = associated_scope.unwrap_or_else(|| ExecutionRole::from(task.task_type).into());
             let env = self.environment(&catalog, agent, scope, suite_args, &state.herdr);
             Ok(RestoreEnvironment {
+                business: env.has_business_tools(), chief: env.has_chief_tools(),
                 args: crate::chats::agent_launch_args(&env, None), connect_bot_entrypoint: entrypoint.to_owned(),
             })
         }

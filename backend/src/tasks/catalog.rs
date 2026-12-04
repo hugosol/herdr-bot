@@ -496,6 +496,14 @@ pub struct ResolvedEnvConfig {
 }
 
 impl ResolvedEnvConfig {
+    pub(crate) fn has_business_tools(&self) -> bool {
+        self.extensions.iter().any(|extension| extension.capability().is_some())
+    }
+
+    pub(crate) fn has_chief_tools(&self) -> bool {
+        self.extensions.iter().any(|extension| matches!(extension.capability(), Some((_, FixedCapability::Chief))))
+    }
+
     /// Inspect this creation's extension files or directory roots for readability.
     /// Directory discovery and package interpretation remain owned by the target agent.
     /// Never import, execute, or probe extension services.

@@ -137,10 +137,36 @@ it('keeps a rootless Chat summary independent from its sole member and shows ung
   expect(within(rows[1]).getByRole('button', { name: 'Resume' })).toBeDisabled()
 })
 
+it('allows ordinary sibling Resume while retaining same-native exclusion across online and offline states', async () => {
+  vi.stubGlobal('fetch', async (url: string) => {
+    if (url === '/api/chats/history?page=1') return Response.json(page)
+    throw new Error(`Unexpected request ${url}`)
+  })
+  const source = new FakeSessionEventSource('/api/sessions/events')
+  render(<App sessionFeed={createSseSessionFeed({ eventSourceFactory: () => source })} />)
+  const current = { chatId, sessionId: 'fork-native', agentType: 'omp', business: false, cwd, online: true }
+  act(() => source.emit('snapshot', { sessions: [current], shutdown: { phase: 'none', serverTime: now, monitoredChatIds: [] } }))
+  await userEvent.setup().click(screen.getByRole('button', { name: '查看历史会话' }))
+  const [original, edited, pi] = (await screen.findAllByRole('listitem')).map(item => within(item))
+  expect(original.getByRole('button', { name: 'Resume' })).toBeEnabled()
+  expect(edited.getByRole('button', { name: 'Resume' })).toBeDisabled()
+  expect(pi.getByRole('button', { name: 'Resume' })).toBeEnabled()
+  act(() => source.emit('upsert', { session: { ...current, online: false } }))
+  expect(edited.getByRole('button', { name: 'Resume' })).toBeDisabled()
+  expect(original.getByRole('button', { name: 'Resume' })).toBeEnabled()
+  act(() => source.emit('remove', { chatId, sessionId: current.sessionId, agentType: current.agentType }))
+  act(() => source.emit('upsert', { session: { ...current, sessionId: 'business-sibling', business: true } }))
+  expect(original.getByRole('button', { name: 'Resume' })).toBeEnabled()
+  expect(edited.getByRole('button', { name: 'Resume' })).toBeEnabled()
+  expect(pi.getByRole('button', { name: 'Resume' })).toBeEnabled()
+})
+
 it('offers actions per record, blocks Resume during retained registration and sends only the selected record afterward', async () => {
   const resumeRequests: unknown[] = []
   vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
-    if (url === '/api/chats/history?page=1') return Response.json(page)
+    if (url === '/api/chats/history?page=1') return Response.json({ ...page, sessions: [{
+      ...page.sessions[0], records: page.sessions[0].records.map(record => ({ ...record, business: record.agentType === 'omp' })),
+    }, page.sessions[1]] })
     if (url === '/api/chats/resume') {
       resumeRequests.push(JSON.parse(String(init?.body)))
       return Response.json({ outcome: 'unconfirmed', message: '终端已打开，但接入未确认', target: { paneId: 'pane-7' } })
@@ -149,7 +175,7 @@ it('offers actions per record, blocks Resume during retained registration and se
   })
   const source = new FakeSessionEventSource('/api/sessions/events')
   const feed = createSseSessionFeed({ eventSourceFactory: () => source })
-  const current = { chatId, sessionId: 'fork-native', cwd, online: true }
+  const current = { chatId, sessionId: 'fork-native', agentType: 'omp', business: true, cwd, online: true }
   render(<App sessionFeed={feed} />)
   act(() => source.emit('snapshot', { sessions: [current], shutdown: { phase: 'none', serverTime: now, monitoredChatIds: [] } }))
   const user = userEvent.setup()
@@ -164,13 +190,16 @@ it('offers actions per record, blocks Resume during retained registration and se
   expect(ungrouped.getByRole('button', { name: 'Resume' })).toBeDisabled()
   expect(ungrouped.getByRole('button', { name: 'Retro' })).toBeDisabled()
   expect(original.getByRole('button', { name: 'Resume' })).toBeDisabled()
-  expect(screen.getByText('此 Chat 已在线接入，不能 Resume。')).toBeVisible()
+  expect(edited.getByText('此原生会话已在线接入，不能 Resume。')).toBeVisible()
+  expect(original.getByText('此 Chat 已有业务会话接入，不能 Resume。')).toBeVisible()
+  expect(pi.getByRole('button', { name: 'Resume' })).toBeEnabled()
 
   act(() => source.emit('upsert', { session: { ...current, online: false } }))
-  expect(screen.getByText('此 Chat 已离线，但登记仍保留，暂不能 Resume。')).toBeVisible()
+  expect(edited.getByText('此原生会话已离线，但登记仍保留，暂不能 Resume。')).toBeVisible()
+  expect(original.getByText('此 Chat 的业务接入仍在离线保留期，暂不能 Resume。')).toBeVisible()
   expect(edited.getByRole('button', { name: 'Resume' })).toBeDisabled()
   expect(resumeRequests).toEqual([])
-  act(() => source.emit('remove', { chatId }))
+  act(() => source.emit('remove', { chatId, sessionId: 'fork-native', agentType: 'omp' }))
   await user.click(edited.getByRole('button', { name: 'Resume' }))
   expect(await edited.findByRole('alert')).toHaveTextContent('终端已打开，但接入未确认')
   expect(edited.getByText('pane-7')).toBeVisible()

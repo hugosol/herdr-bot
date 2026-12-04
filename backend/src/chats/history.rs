@@ -193,7 +193,6 @@ pub(crate) struct HistoryQuery {
 pub(crate) struct HistorySelection {
     pub chat_id: String,
     pub session_id: String,
-    pub agent_type: Option<String>,
     pub cwd: Option<String>,
     pub session_file: Option<String>,
     pub startup_identity_path: Option<String>,
@@ -244,10 +243,22 @@ impl History {
         if groups.next().is_none() || groups.next().is_some() {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "native record has no unique Chat group in ordinary history"));
         }
-        Ok(Some(HistorySelection { chat_id, session_id: record.session_id, agent_type: Some(record.agent_type),
+        Ok(Some(HistorySelection { chat_id, session_id: record.session_id,
             cwd: record.cwd, session_file: record.session_file, startup_identity_path: record.startup_identity_path,
             display_title: record.session_name.or(record.launch_title), original_workspace_id: record.original_workspace_id,
             source_task_id: record.source_task_id, launch_options: record.launch_options }))
+    }
+
+    pub(crate) fn launched_standalone(&self, chat_id: &str, kind: &str, task_id: &str) -> io::Result<Option<RecordSelector>> {
+        let catalog = self.read()?;
+        let mut candidates = catalog.sessions.into_iter().filter(|record| {
+            record.chat_id.as_deref() == Some(chat_id) && record.agent_type == kind
+                && record.source_task_id.as_deref() == Some(task_id)
+                && record.launch_options.as_ref().is_some_and(|options| options.role == ExecutionRole::Standalone)
+        });
+        let Some(record) = candidates.next() else { return Ok(None); };
+        if candidates.next().is_some() { return Ok(None); }
+        Ok(Some(RecordSelector { chat_id: chat_id.to_owned(), agent_type: record.agent_type, session_id: record.session_id }))
     }
 
     pub(crate) fn record_zone(&self, native: &crate::herdr::NativeSession, agent_type: &str,
@@ -255,15 +266,19 @@ impl History {
     ) -> io::Result<Option<RecordedGroup>> {
         self.record(Registration { session_id: &native.session_id, session_name: native_name,
             agent_type, cwd: &native.cwd, session_file: native.session_file.as_deref(),
-            original_workspace_id: Some(&launch.workspace) }, sources, Some(launch), native.startup_identity_path.as_deref())
+            original_workspace_id: Some(&launch.workspace) }, sources, Some(launch), native.startup_identity_path.as_deref(), None)
     }
 
     pub(crate) fn register(&self, registration: Registration<'_>, sources: &[ForkSource]) -> io::Result<Option<String>> {
-        self.record(registration, sources, None, None).map(|group| group.map(|group| group.chat_id))
+        self.record(registration, sources, None, None, None).map(|group| group.map(|group| group.chat_id))
+    }
+
+    pub(crate) fn record_restore(&self, registration: Registration<'_>, selected: &RecordSelector) -> io::Result<Option<RecordedGroup>> {
+        self.record(registration, &[], None, None, Some(selected))
     }
 
     fn record(&self, registration: Registration<'_>, sources: &[ForkSource], launch: Option<&TaskLaunch>,
-        startup_identity_path: Option<&str>,
+        startup_identity_path: Option<&str>, restore: Option<&RecordSelector>,
     ) -> io::Result<Option<RecordedGroup>> {
         let Registration { session_id, agent_type, cwd, session_name, session_file, original_workspace_id } = registration;
         self.files.with(std::slice::from_ref(&self.file), |access| {
@@ -271,9 +286,23 @@ impl History {
             let now = self.clock.unix_millis();
             let index = catalog.sessions.iter().position(|record| record.session_id == session_id && record.agent_type == agent_type);
             let group_count = catalog.chats.len();
+            if let Some(selected) = restore {
+                let sources = catalog.sessions.iter().filter(|record| record.agent_type == selected.agent_type && record.session_id == selected.session_id);
+                if sources.count() != 1 || !catalog.sessions.iter().any(|record| record.agent_type == selected.agent_type
+                    && record.session_id == selected.session_id && record.chat_id.as_deref() == Some(&selected.chat_id))
+                    || catalog.chats.iter().filter(|chat| chat.chat_id == selected.chat_id).count() != 1
+                    || catalog.sessions.iter().filter(|record| record.agent_type == agent_type && record.session_id == session_id).count() > 1
+                    || index.and_then(|index| catalog.sessions[index].chat_id.as_ref()).is_some_and(|chat| chat != &selected.chat_id)
+                {
+                    return Err(io::Error::new(io::ErrorKind::InvalidData, "continuation restore conflicts with historical Chat ownership"));
+                }
+            }
             let chat_id = match index.and_then(|index| catalog.sessions[index].chat_id.as_ref()) {
                 Some(chat_id) => Some(chat_id.clone()),
-                None => catalog.group(agent_type, session_id, sources, now)?,
+                None => match restore {
+                    Some(selected) => Some(selected.chat_id.clone()),
+                    None => catalog.group(agent_type, session_id, sources, now)?,
+                },
             };
             let record = match index {
                 Some(index) => &mut catalog.sessions[index],
@@ -406,6 +435,7 @@ struct GroupView<'a> {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct SessionView<'a> {
+    business: bool,
     session_id: &'a str,
     agent_type: &'a str,
     cwd: Option<&'a str>,
@@ -458,7 +488,8 @@ pub(crate) async fn get_history(state: &AppState, query: HistoryQuery) -> Result
     } else { Vec::new() };
     let workspace_name = |id: Option<&str>| id
         .and_then(|id| labels.iter().find(|workspace| workspace.id == id)).map(|workspace| workspace.label.as_str());
-    let sessions: Vec<_> = rows.iter().map(|(chat, records, first_recorded_at)| {
+    let mut sessions = Vec::with_capacity(rows.len());
+    for (chat, records, first_recorded_at) in rows {
         let (title, agent_type, cwd, original_workspace_id, source_task_id, launch_options) = match chat {
             Some(chat) => (chat.title.as_deref(), chat.agent_type.as_deref(), chat.cwd.as_deref(),
                 chat.original_workspace_id.as_deref(), chat.source_task_id.as_deref(), chat.launch_options.as_ref()),
@@ -468,21 +499,30 @@ pub(crate) async fn get_history(state: &AppState, query: HistoryQuery) -> Result
                     record.cwd.as_deref(), record.original_workspace_id.as_deref(), record.source_task_id.as_deref(), record.launch_options.as_ref())
             }
         };
-        GroupView {
-            chat_id: chat.map(|chat| chat.chat_id.as_str()), root: chat.and_then(|chat| chat.root.as_ref()),
-            memo: chat.and_then(|chat| chat.memo.as_deref()), first_recorded_at: *first_recorded_at,
-            title, agent_type, cwd, original_workspace_id, source_task_id, launch_options,
-            name_from_zone: chat.and_then(|chat| chat.name_from_zone),
-            original_workspace_name: workspace_name(original_workspace_id),
-            records: records.iter().map(|record| SessionView {
-                session_id: &record.session_id, agent_type: &record.agent_type, cwd: record.cwd.as_deref(),
+        let mut record_views = Vec::with_capacity(records.len());
+        for record in records {
+            let business = if let Some(chat) = chat {
+                super::resume::EnvironmentSelection {
+                    chat_id: &chat.chat_id, source_task_id: record.source_task_id.as_deref(), launch_options: record.launch_options.as_ref(),
+                }.plans_business(state, &record.agent_type).await
+            } else { false };
+            record_views.push(SessionView {
+                business, session_id: &record.session_id, agent_type: &record.agent_type, cwd: record.cwd.as_deref(),
                 session_name: record.session_name.as_deref(), launch_title: record.launch_title.as_deref(),
                 first_recorded_at: record.first_recorded_at,
                 session_file: record.session_file.as_deref(), source_task_id: record.source_task_id.as_deref(),
                 launch_options: record.launch_options.as_ref(), original_workspace_id: record.original_workspace_id.as_deref(),
                 original_workspace_name: workspace_name(record.original_workspace_id.as_deref()),
-            }).collect(),
+            });
         }
-    }).collect();
+        sessions.push(GroupView {
+            chat_id: chat.map(|chat| chat.chat_id.as_str()), root: chat.and_then(|chat| chat.root.as_ref()),
+            memo: chat.and_then(|chat| chat.memo.as_deref()), first_recorded_at: *first_recorded_at,
+            title, agent_type, cwd, original_workspace_id, source_task_id, launch_options,
+            name_from_zone: chat.and_then(|chat| chat.name_from_zone),
+            original_workspace_name: workspace_name(original_workspace_id),
+            records: record_views,
+        });
+    }
     Ok(serde_json::json!({"sessions": sessions, "page": page, "pageSize": PAGE_SIZE, "total": total, "totalPages": total_pages}))
 }

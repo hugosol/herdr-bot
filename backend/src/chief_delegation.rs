@@ -89,6 +89,8 @@ pub(crate) struct Record {
 }
 
 impl Record {
+    pub(crate) fn source_task_id(&self) -> &str { &self.facts.task.id }
+
     pub(crate) fn output_rule(&self) -> &[OutputRule] {
         &self.facts.request.output_rule
     }

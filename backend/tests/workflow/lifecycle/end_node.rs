@@ -76,11 +76,14 @@ async fn end_node_waits_for_every_node_then_explicit_finish_preserves_open_runni
     for literal in ["NODE-FIXED", "END-BUSINESS-LITERAL", "MANAGER-USER-SECRET", "brief.txt"] { assert!(prompt.contains(literal), "{prompt}"); }
     for forbidden in ["运行说明", "当前状态", "执行历史", "报告记录", "[Report policy control]", "[Output rules]"] { assert!(!prompt.contains(forbidden), "{prompt}"); }
     let report = s.agent("end-chat", "/api/workflow/node/report", json!({"body":"No workflow authority","canComplete":true})).await;
-    assert_eq!(report.status, 403, "{}", report.body);
+    assert_eq!(report.status, 401, "{}", report.body);
+    assert_eq!(serde_json::from_str::<Value>(&report.body).unwrap()["code"], "invalid-chat-credentials");
     let context = s.agent("end-chat", "/api/workflow/node/context", json!({})).await;
-    assert_eq!(context.status, 403, "{}", context.body);
+    assert_eq!(context.status, 401, "{}", context.body);
+    assert_eq!(serde_json::from_str::<Value>(&context.body).unwrap()["code"], "invalid-chat-credentials");
     let approval = s.agent("end-chat", "/api/workflow/node/approve", json!({"executionId":execution["id"],"source":"manual"})).await;
-    assert_eq!(approval.status, 403, "{}", approval.body);
+    assert_eq!(approval.status, 401, "{}", approval.body);
+    assert_eq!(serde_json::from_str::<Value>(&approval.body).unwrap()["code"], "invalid-chat-credentials");
     action(&s, "end-manager", "complete", json!({"nodeId":"end","reason":"Not a workflow completion"}), 409).await;
     // P21 (S1/S4): issuing the handoff is not a substitute for the required file.
     let rejected = action(&s, "end-manager", "finish", json!({}), 409).await;
@@ -328,7 +331,8 @@ async fn public_finish_rejects_each_bad_binding_and_preserves_first_delivery() {
         assert_eq!(paths.each_ref().map(|path| fs::read(path).unwrap()), before);
     }
     let output = json!({"files":[correct,good_receipt]});
-    action(&s, "public-finish-end", "finish", json!({"mapOutput":output}), 403).await;
+    let denied = action(&s, "public-finish-end", "finish", json!({"mapOutput":output}), 401).await;
+    assert_eq!(denied["code"], "invalid-chat-credentials");
     let finished = action(&s, "public-finish-manager", "finish", json!({"mapOutput":output}), 200).await;
     assert_eq!(finished["snapshot"]["mapOutput"], output);
     assert_eq!(finished["snapshot"]["status"], "completed");

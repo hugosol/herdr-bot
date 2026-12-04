@@ -110,7 +110,7 @@ run_instructions = '{}'
         }
         assert!(reads[0]["reports"][0].get("canComplete").is_none());
         assert_eq!(reads[0]["reports"][0]["outputs"], json!([]));
-        let native = json!({"cwd":s.data.path(),"agentType":"omp"});
+        let native = json!({"cwd":s.data.path(),"business":true,"agentType":"omp"});
         let new_manager = ChatCredentials::register(panel.addr, "legacy-manager", native.clone()).await;
         let new_node = ChatCredentials::register(panel.addr, "legacy-node", native).await;
         for (chat, status) in [(&manager, 401), (&new_manager, 403)] {

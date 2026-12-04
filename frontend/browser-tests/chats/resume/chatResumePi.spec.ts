@@ -92,7 +92,7 @@ test('Pi Resume shows confirmed default-workspace fallback and visible failure, 
     body: JSON.stringify({ chatId: connection.chatId, sessionId: 'pi-browser-exact', agentType: 'pi' }),
   })
   expect(blocked.status).toBe(409)
-  expect((await blocked.json()).code).toBe('chat-occupied')
+  expect((await blocked.json()).code).toBe('session-occupied')
   await retireChat(server, fixtureChatConnection(server, { chatId: connection.chatId }))
   server.setHerdrBehavior({ fail_workspace_list: true })
   await row.getByRole('button', { name: 'Resume', exact: true }).click()

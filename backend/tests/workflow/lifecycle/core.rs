@@ -202,7 +202,7 @@ async fn pause_resume_reject_non_manager_and_caller_supplied_ownership_without_e
     let addr = s.server.addr();
     let node = s.chat("node-eligibility-owner");
     let manager = s.chat("manager-eligibility-owner");
-    let unassociated = ChatCredentials::register(addr, "unassociated", json!({"cwd":s.data.path(),"agentType":"omp"})).await;
+    let unassociated = ChatCredentials::register(addr, "unassociated", json!({"cwd":s.data.path(),"business":true,"agentType":"omp"})).await;
     for action in ["pause", "resume"] {
         for (chat, body, expected) in [
             (&node, json!({}), 403),
@@ -387,7 +387,7 @@ async fn reports_and_observed_chat_lifecycle_never_replace_explicit_handoff() {
         assert_eq!(s.herdr.calls(), calls);
         println!("P29.01/P68.03: observationWindowMs=150 event={kind} calls={calls:?} query={query}");
     }
-    let manual = ChatCredentials::register(addr, "node-lifecycle-decoy", json!({"cwd":s.data.path().join("node-zone"),"agentType":"omp"})).await;
+    let manual = ChatCredentials::register(addr, "node-lifecycle-decoy", json!({"cwd":s.data.path().join("node-zone"),"business":true,"agentType":"omp"})).await;
     assert_ne!(manual.chat_id, node_a.chat_id);
     let context = "/api/workflow/node/context";
     let denied = agent_post(addr, &manual, context, json!({})).await;

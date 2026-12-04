@@ -431,7 +431,7 @@ async fn app_nested_manager_and_end_chat_keep_separate_run_roles() {
     let history: Value = serde_json::from_str(sent[2]["observedFiles"][2].as_str().unwrap()).unwrap();
     native_record(history_chat(&history, &end_chat), "user-end-chat", "pi");
     run_reply(agent_post(server.addr(), &end_chat, "/api/workflow/node/report",
-        json!({"chatId":end_chat.chat_id,"body":"Not a reporting node","canComplete":true})).await, 403);
+        json!({"chatId":end_chat.chat_id,"body":"Not a reporting node","canComplete":true})).await, 401);
     let finished = run_reply(agent_post(server.addr(), &child_manager, "/api/workflow/manager/finish",
         json!({"chatId":child_manager.chat_id})).await, 200);
     assert_eq!(finished["snapshot"]["finished"]["reason"], "handed-to-user");
@@ -1270,7 +1270,7 @@ async fn manager_trigger_and_status_follow_committed_identity() {
     assert_eq!(unauthenticated["code"], "invalid-chat-credentials");
     let status = run_reply(agent_post(addr, &manager, status_url, manager_body.clone()).await, 200);
     assert_eq!(status["snapshot"], committed);
-    let unassociated = ChatCredentials::register(addr, "trigger-native-decoy", json!({"cwd":data.path(),"agentType":"omp"})).await;
+    let unassociated = ChatCredentials::register(addr, "trigger-native-decoy", json!({"cwd":data.path(),"agentType":"omp","business":true})).await;
     assert_ne!(unassociated.chat_id, manager.chat_id);
     let denied = run_reply(agent_post(addr, &unassociated, status_url, json!({"chatId":unassociated.chat_id})).await, 403);
     assert_eq!(denied["code"], "manager-unassociated");

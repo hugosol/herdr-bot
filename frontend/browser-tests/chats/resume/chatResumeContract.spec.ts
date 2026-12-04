@@ -100,7 +100,7 @@ for (const kind of ['pi', 'omp'] as const) {
     const direct = () => fetch(`${server!.baseURL}/api/chats/resume`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chatId, sessionId: selected, agentType: kind }) })
     const occupied = await direct()
     expect(occupied.status).toBe(409)
-    expect((await occupied.json()).code).toBe('chat-occupied')
+    expect((await occupied.json()).code).toBe('session-occupied')
     await expect(row.getByRole('button', { name: 'Resume', exact: true })).toBeDisabled()
     await retireChat(server, connection)
     const reused = await registerChat(server, selected, { agentType: kind, cwd, sessionFile: native, sessionName: 'Independent native reuse' })

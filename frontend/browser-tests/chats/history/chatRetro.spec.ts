@@ -44,7 +44,8 @@ for (const [agent, width] of [['pi', 1280], ['omp', 390]] as const) {
     const records = page.getByRole('list', { name: '原生会话记录' })
     await expect(records.getByRole('listitem')).toHaveCount(2)
     const selected = records.getByRole('listitem').filter({ has: page.getByText(id, { exact: true }) })
-    await expect(selected.getByRole('button', { name: 'Resume' })).toBeDisabled()
+    await expect(selected.getByRole('button', { name: 'Resume' })).toBeEnabled()
+    await expect(records.getByRole('listitem').filter({ has: page.getByText(fork, { exact: true }) }).getByRole('button', { name: 'Resume' })).toBeDisabled()
     const retro = selected.getByRole('button', { name: 'Retro', exact: true })
     await expect(retro).toBeEnabled()
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
@@ -120,11 +121,11 @@ for (const [agent, width] of [['pi', 1280], ['omp', 390]] as const) {
       await dialog.getByTestId('chat-create-close').click()
     }
     fs.writeFileSync(forkFile, header(fork))
-    // A sibling acquires the group after the user clicks but before the
-    // request reaches the backend. The same selected identity must be refused.
+    // The selected native session is acquired after the user clicks but before
+    // the request reaches the backend. Other ordinary siblings remain independent.
     let reclaimed: ChatConnection | undefined
     await page.route('**/api/chats/resume', async route => {
-      reclaimed = await registerChat(server!, id, { agentType: agent, cwd, sessionName: 'Same conversation title', sessionFile: sourceFile })
+      reclaimed = await registerChat(server!, fork, { agentType: agent, cwd, sessionName: 'Same conversation title', sessionFile: forkFile })
       await route.continue()
     }, { times: 1 })
     const occupied = page.waitForResponse(r => r.url().endsWith('/api/chats/resume') && r.request().method() === 'POST')
@@ -132,7 +133,7 @@ for (const [agent, width] of [['pi', 1280], ['omp', 390]] as const) {
     const occupiedReply = await occupied
     expect(occupiedReply.request().postDataJSON()).toEqual({ chatId: connection.chatId, sessionId: fork, agentType: agent })
     expect(occupiedReply.status()).toBe(409)
-    expect((await occupiedReply.json()).code).toBe('chat-occupied')
+    expect((await occupiedReply.json()).code).toBe('session-occupied')
     await expect(resume.getByRole('alert')).toContainText('仍有登记')
     expect(server.herdrTabs()).toHaveLength(1)
     if (reclaimed === undefined) throw new Error('The controlled sibling never acquired the group')

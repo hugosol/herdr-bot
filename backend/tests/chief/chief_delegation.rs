@@ -236,7 +236,7 @@ impl Fixture {
         self.herdr.chat_registration(native_id)
     }
     async fn admit(&self, native_id: &str) -> ChatCredentials {
-        ChatCredentials::register(self.server.addr(), native_id, json!({"cwd":self.root.path().join("work"),"agentType":self.worker["agent"]})).await
+        ChatCredentials::register(self.server.addr(), native_id, json!({"cwd":self.root.path().join("work"),"agentType":self.worker["agent"],"business":true})).await
     }
     async fn agent(&self, native_id: &str, path: &str, input: Value) -> HttpResponse {
         agent_post(self.server.addr(), &self.chat(native_id), path, input).await
@@ -435,9 +435,8 @@ async fn malformed_native_reference_preserves_failure_without_repeated_identity_
     );
 }
 
-// P29, public HTTP: a trusted standalone launch must not take over a chief
-// group, even when it found the right native ancestor. A plain re-entry does
-// not request a promotion or replacement and can use the existing claim.
+// A managed standalone launch cannot claim protected scope in a chief group.
+// A new, explicitly business-scoped re-entry may use the original claim.
 #[tokio::test]
 async fn session_identity_fork_groups_managed_conflict_preserves_chief_for_manual_reentry() {
     let f = Fixture::with_host(true, "pi").await;
@@ -456,7 +455,7 @@ async fn session_identity_fork_groups_managed_conflict_preserves_chief_for_manua
     let fork = json!([{"kind":"fork","sessionId":"conflicting-fork","parentSessionId":"chief-a"}]);
     let registration = json!({"sessionId":"conflicting-fork","kind":"register","data":{
         "launch":{"launchId":argv[6],"targetId":argv[7]},"agentType":"pi","cwd":tab["options"]["folder"],
-        "pid":43127,"forkSources":fork
+        "pid":43127,"forkSources":fork,"business":true
     }});
     let response = post_json_over_tcp(addr, "/api/sessions/events", &registration.to_string()).await;
     assert_eq!(response.status, 409, "conflicting role must not receive registration credentials");
@@ -470,7 +469,7 @@ async fn session_identity_fork_groups_managed_conflict_preserves_chief_for_manua
     assert_eq!(body(get_over_tcp(addr, "/api/chief").await, 200)["current"], claim);
 
     let manual = ChatCredentials::register(addr, "conflicting-fork", json!({
-        "cwd":f.root.path().join("work"),"agentType":"pi","forkSources":fork
+        "cwd":f.root.path().join("work"),"agentType":"pi","forkSources":fork,"business":true
     })).await;
     assert_eq!(manual.chat_id, chief.chat_id);
     let qualified = body(agent_post(addr, &manual, "/api/chief/qualify", json!({})).await, 200);

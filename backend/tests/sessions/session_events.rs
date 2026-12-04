@@ -194,7 +194,7 @@ async fn register_reports_online_count_and_publishes_the_view() {
         .await;
     let chat = registration(&response, 1);
     assert_eq!(upsert_view(server.take_frame()), json!({
-        "chatId":chat.chat_id, "sessionId":"s1", "agentType":"omp", "cwd":"C:/work", "online":true,
+        "chatId":chat.chat_id, "sessionId":"s1", "agentType":"omp", "cwd":"C:/work", "business":false, "online":true,
     }));
 }
 
@@ -233,7 +233,7 @@ async fn register_keeps_optional_fields_out_of_the_view_unless_present() {
     let first = registration(&response, 1);
     assert_eq!(upsert_view(server.take_frame()), json!({
         "chatId":first.chat_id, "sessionId":"s1", "agentType":"omp", "sessionName":"面板调试",
-        "cwd":"C:/work", "model":"opus-4.6", "online":true,
+        "cwd":"C:/work", "model":"opus-4.6", "business":false, "online":true,
     }));
 
     let response = server.post(
@@ -241,7 +241,7 @@ async fn register_keeps_optional_fields_out_of_the_view_unless_present() {
     ).await;
     let second = registration(&response, 2);
     assert_eq!(upsert_view(server.take_frame()), json!({
-        "chatId":second.chat_id, "sessionId":"s2", "agentType":"pi", "cwd":"C:/w2", "online":true,
+        "chatId":second.chat_id, "sessionId":"s2", "agentType":"pi", "cwd":"C:/w2", "business":false, "online":true,
     }));
 }
 
@@ -266,7 +266,7 @@ async fn session_identity_fork_groups_duplicate_registration_does_not_publish_or
     let original = upsert_view(server.take_frame());
 
     let duplicate = server.post(r#"{"sessionId":"native","kind":"register","data":{"cwd":"C:/different","agentType":"omp"}}"#).await;
-    assert_rejected(&duplicate, 409, "chat-occupied");
+    assert_rejected(&duplicate, 409, "session-occupied");
     server.assert_no_frame();
     assert_eq!(serde_json::to_value(server.sessions.snapshot().await).unwrap(), json!([original]));
     assert_outcome(&server.event(&first, "heartbeat", None).await, "accepted");
@@ -283,7 +283,7 @@ async fn state_and_heartbeat_upsert_the_state_idempotently() {
         let response = server.event(&chat, kind, Some(json!({"value":value}))).await;
         assert_outcome(&response, "accepted");
         assert_eq!(upsert_view(server.take_frame()), json!({
-            "chatId":chat.chat_id, "sessionId":"s1", "agentType":"omp", "cwd":"C:/work", "online":true, "state":value,
+            "chatId":chat.chat_id, "sessionId":"s1", "agentType":"omp", "cwd":"C:/work", "business":false, "online":true, "state":value,
         }));
     }
     for data in [Some(json!({"value":"awaiting-input"})), None] {
@@ -298,7 +298,7 @@ async fn session_identity_fork_groups_unregister_removes_only_admission_and_reco
     let first = server.register("s1").await;
     server.take_frame();
     assert_outcome(&server.event(&first, "unregister", None).await, "accepted");
-    assert_eq!(server.take_frame(), Observation::SessionRemove { chat_id: first.chat_id.clone() });
+    assert_eq!(server.take_frame(), Observation::SessionRemove { chat_id: first.chat_id.clone(), agent_type: "omp".into(), session_id: "s1".into() });
     assert_rejected(&server.event(&first, "heartbeat", None).await, 401, "invalid-chat-credentials");
     server.assert_no_frame();
 

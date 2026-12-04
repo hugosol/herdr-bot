@@ -314,11 +314,19 @@ async fn session_identity_fork_groups_duplicate_registration_cannot_overwrite_th
     };
     assert_eq!(accepted.status, 200, "{}", accepted.body);
     assert_eq!(rejected.status, 409, "{}", rejected.body);
+    assert_eq!(serde_json::from_str::<Value>(&rejected.body).unwrap()["code"], "session-occupied");
     let winner = common::ChatCredentials::from_registration(&accepted);
-    let duplicate = post_json_over_tcp(addr, "/api/sessions/events", &request("late duplicate")).await;
+    let other = common::ChatCredentials::register(addr, "other-root", json!({"agentType":"pi","cwd":root.path()})).await;
+    assert_ne!(other.chat_id, winner.chat_id);
+    let duplicate_request = json!({"kind":"register","sessionId":"same-native","data":{
+        "agentType":"pi","cwd":root.path(),"business":true,
+        "forkSources":[{"kind":"fork","sessionId":"same-native","parentSessionId":"other-root"}]
+    }}).to_string();
+    let duplicate = post_json_over_tcp(addr, "/api/sessions/events", &duplicate_request).await;
     assert_eq!(duplicate.status, 409, "{}", duplicate.body);
+    assert_eq!(serde_json::from_str::<Value>(&duplicate.body).unwrap()["code"], "session-occupied");
     assert_eq!(winner.event(addr, "heartbeat", None).await.status, 200);
-    let response = get_over_tcp(addr, "/api/chats/history").await;
+    let response = get_over_tcp(addr, &format!("/api/chats/history?chatId={}", winner.chat_id)).await;
     let history: Value = serde_json::from_str(&response.body).unwrap();
     assert_eq!(history["total"], 1);
     assert_eq!(history["sessions"][0]["chatId"], winner.chat_id);
@@ -327,10 +335,10 @@ async fn session_identity_fork_groups_duplicate_registration_cannot_overwrite_th
     assert_eq!(records[0]["sessionName"], expected_name);
 }
 
-// S1 / P18: two unrecorded siblings race with the same confirmed root.
-// A loser may have history, but must not get another Chat or later get queued.
+// Two protected siblings race with the same root. The loser may have history,
+// but must not obtain admission or a new Chat.
 #[tokio::test]
-async fn session_identity_fork_groups_only_one_sibling_can_admit_to_the_group() {
+async fn session_identity_fork_groups_only_one_business_sibling_can_admit_to_the_group() {
     let root = TempDir::new("sibling admission");
     let herdr = HerdrFixture::new("sibling admission");
     let mut config = config_with(&herdr, &root);
@@ -342,7 +350,7 @@ async fn session_identity_fork_groups_only_one_sibling_can_admit_to_the_group() 
     })).await;
     assert_eq!(root_chat.event(addr, "unregister", None).await.status, 200);
     let request = |id: &str| json!({"kind":"register","sessionId":id,"data":{
-        "agentType":"pi","cwd":root.path(),
+        "agentType":"pi","cwd":root.path(),"business":true,
         "forkSources":[{"kind":"fork","sessionId":id,"parentSessionId":"seed"}]
     }}).to_string();
     let left_request = request("fork-left");
@@ -364,8 +372,9 @@ async fn session_identity_fork_groups_only_one_sibling_can_admit_to_the_group() 
     let snapshot = stream.next_event("snapshot").await.json();
     assert_eq!(snapshot["sessions"].as_array().unwrap().len(), 1);
     assert_eq!(snapshot["sessions"][0]["sessionId"], winning_id);
+    assert_eq!(snapshot["sessions"][0]["business"], true);
     assert_eq!(winner.event(addr, "unregister", None).await.status, 200);
-    assert_eq!(stream.next_event("remove").await.json()["chatId"], winner.chat_id);
+    assert_eq!(stream.next_event("remove").await.json(), json!({"chatId":winner.chat_id,"agentType":"pi","sessionId":winning_id}));
     let mut fresh_stream = common::sse::SseConnection::open(addr, "/api/sessions/events", &[]).await;
     assert_eq!(fresh_stream.next_event("snapshot").await.json()["sessions"], json!([]));
     let accepted = post_json_over_tcp(addr, "/api/sessions/events", &loser).await;

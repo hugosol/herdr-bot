@@ -204,7 +204,7 @@ async fn offline_archive_keeps_every_original_byte_without_online_roles_or_histo
         let response = get_over_tcp(s.server.addr(), &format!("/api/workflow/runs/old-native-run{suffix}")).await;
         assert!(!matches!(response.status, 200..=299), "{}", response.body);
     }
-    let legacy = ChatCredentials::register(s.server.addr(), "legacy-manager", json!({"cwd":s.data.path(),"agentType":"omp"})).await;
+    let legacy = ChatCredentials::register(s.server.addr(), "legacy-manager", json!({"cwd":s.data.path(),"business":true,"agentType":"omp"})).await;
     let denied = agent_post(s.server.addr(), &legacy, "/api/workflow/manager/status", json!({})).await;
     assert_eq!(denied.status, 403, "{}", denied.body);
     assert_eq!(serde_json::from_str::<Value>(&denied.body).unwrap()["code"], "manager-unassociated");

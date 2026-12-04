@@ -48,7 +48,7 @@ async fn drafts_confirmation_authority_and_replacement_preserve_the_gate() {
     }
     s.agent_body("prepare-manager", "/api/workflow/manager/retry", json!({"nodeId":"A","confirmed":true,"reason":"Not a preparation"}), 409).await;
     let addr = s.server.addr();
-    let stranger = ChatCredentials::register(addr, "stranger", json!({"cwd":s.data.path(),"agentType":"omp"})).await;
+    let stranger = ChatCredentials::register(addr, "stranger", json!({"cwd":s.data.path(),"business":true,"agentType":"omp"})).await;
     let denied = agent_post(addr, &stranger, "/api/workflow/manager/prepare_inputs", json!({"fileInputs":[],"confirmed":false,"reason":""})).await;
     assert_eq!(denied.status, 403, "{}", denied.body);
     assert_eq!(serde_json::from_str::<Value>(&denied.body).unwrap()["code"], "manager-unassociated");

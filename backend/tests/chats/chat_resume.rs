@@ -308,7 +308,7 @@ async fn session_identity_fork_groups_online_and_retained_offline_registration_b
         assert_eq!(snapshot["sessions"][0]["online"], online);
         let reply = request_resume(addr, selection.clone()).await;
         assert_eq!(reply.status, 409, "{}", reply.body);
-        assert_eq!(serde_json::from_str::<Value>(&reply.body).unwrap()["code"], "chat-occupied");
+        assert_eq!(serde_json::from_str::<Value>(&reply.body).unwrap()["code"], "session-occupied");
         assert!(herdr.calls().is_empty());
     }
     assert_eq!(old.event(addr, "unregister", None).await.status, 200);
@@ -337,7 +337,9 @@ async fn session_identity_fork_groups_locate_rejects_the_old_identity_and_resolv
     let b = root.path().join("selected-b.jsonl");
     let records: Vec<_> = [("native-a", &a), ("native-b", &b)].into_iter().map(|(id, file)| {
         std::fs::write(file, format!("{}\n", json!({"type":"session","id":id,"cwd":root.path()}))).unwrap();
-        json!({"chatId":"history-chat","sessionId":id,"sessionName":"Same name","agentType":"omp","cwd":root.path(),"sessionFile":file,"firstRecordedAt":1})
+        json!({"chatId":"history-chat","sessionId":id,"sessionName":"Same name","agentType":"omp","cwd":root.path(),"sessionFile":file,"firstRecordedAt":1,
+            "launchOptions":{"agent":"omp","taskType":"chief","role":"chief","workspaceName":"bot-playground",
+                "trigger":{"model":"default","thinking":"default","prompt":""},"providerModel":null,"suite":null}})
     }).collect();
     std::fs::write(&config.sessions.history_file, json!({"version":1,"sessions":records,
         "chats":[{"chatId":"history-chat","firstRecordedAt":1}]}).to_string()).unwrap();
@@ -374,7 +376,7 @@ async fn session_identity_fork_groups_locate_rejects_the_old_identity_and_resolv
     let pending = tokio::spawn(common::post_over_tcp(addr, "/api/chief/locate"));
     assert!(common::wait_until(std::time::Duration::from_secs(2), || herdr.calls().iter().skip(before).any(|call| call["kind"] == "agent_get")).await);
     assert_eq!(old.event(addr, "unregister", None).await.status, 200);
-    let current = ChatCredentials::register(addr, "native-b", json!({"agentType":"omp","cwd":root.path(),"sessionFile":b,"pid":43127})).await;
+    let current = ChatCredentials::register(addr, "native-b", json!({"agentType":"omp","business":true,"cwd":root.path(),"sessionFile":b,"pid":43127})).await;
     assert_eq!(current.chat_id, old.chat_id);
     assert_ne!(current.token, old.token);
     assert_eq!(current.event(addr, "heartbeat", None).await.status, 200);
@@ -878,7 +880,7 @@ async fn app_resume_with_correlated_identity(agent: &str, scenario: &str) {
         let core_offset = core.calls().len();
         let response = resume(&server, "app-owner", agent).await;
         assert_eq!(response.status, 409, "{scenario}: {}", response.body);
-        assert_eq!(serde_json::from_str::<Value>(&response.body).unwrap()["code"], "chat-occupied");
+        assert_eq!(serde_json::from_str::<Value>(&response.body).unwrap()["code"], "session-occupied");
         assert_eq!(app.calls().len(), offset);
         assert_eq!(core.calls().len(), core_offset);
         assert_eq!(credentials.event(address, "unregister", None).await.status, 200);
@@ -915,7 +917,7 @@ async fn app_resume_with_correlated_identity(agent: &str, scenario: &str) {
     let core_calls = core.calls().len();
     let occupied = resume(&server, "app-owner", agent).await;
     assert_eq!(occupied.status, 409, "{}", occupied.body);
-    assert_eq!(serde_json::from_str::<Value>(&occupied.body).unwrap()["code"], "chat-occupied");
+    assert_eq!(serde_json::from_str::<Value>(&occupied.body).unwrap()["code"], "session-occupied");
     assert_eq!(app.calls().len(), calls.len());
     assert_eq!(core.calls().len(), core_calls);
     assert!(common::read_json_lines(&tui.path().join("invocations.jsonl")).is_empty());

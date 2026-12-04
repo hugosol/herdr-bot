@@ -384,7 +384,7 @@ async fn script_lifecycle_real_restart_preserves_finished_and_interrupted_facts_
     assert_eq!(list["runs"][0]["id"], s.run_id);
     assert_eq!(list["runs"][0]["managed"], false);
     let stale = s.herdr.chat_registration("script-lifecycle-manager");
-    let fresh = ChatCredentials::register(s.backend.addr, "script-lifecycle-decoy", json!({"cwd":s.root.path(),"agentType":"pi"})).await;
+    let fresh = ChatCredentials::register(s.backend.addr, "script-lifecycle-decoy", json!({"cwd":s.root.path(),"business":true,"agentType":"pi"})).await;
     assert_ne!(fresh.chat_id, stale.chat_id);
     // Old credentials are invalid; an unrelated admitted Chat also lacks the Run role.
     for (action, fields) in [

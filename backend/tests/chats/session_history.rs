@@ -68,7 +68,7 @@ async fn session_identity_fork_groups_saves_unresolved_identity_without_qualific
     let entry = &body["sessions"][0];
     let time = entry["firstRecordedAt"].as_u64().unwrap();
     assert!(time > 0);
-    assert_eq!(*entry, json!({"firstRecordedAt":time,"agentType":"omp","cwd":"C:/known/project","records":[{"sessionId":"native-full-id-001",
+    assert_eq!(*entry, json!({"firstRecordedAt":time,"agentType":"omp","cwd":"C:/known/project","records":[{"sessionId":"native-full-id-001","business":false,
         "cwd":"C:/known/project","agentType":"omp","sessionName":null,"firstRecordedAt":time}]}));
     let mut feed = common::sse::SseConnection::open(server.addr(), "/api/sessions/events", &[]).await;
     let snapshot = feed.next_event("snapshot").await.json();
@@ -168,10 +168,14 @@ async fn session_identity_fork_groups_concurrent_forks_converge_on_one_unregiste
     let mut granted = Vec::new();
     for task in tasks {
         let result = tokio::time::timeout(Duration::from_secs(2), task).await.unwrap().unwrap();
-        if result.status == 200 { granted.push(ChatCredentials::from_registration(&result)); }
-        else { rejected(&result, "chat-occupied"); }
+        assert_eq!(result.status, 200, "{}", result.body);
+        granted.push(ChatCredentials::from_registration(&result));
     }
-    assert_eq!(granted.len(), 1);
+    assert!(granted.iter().all(|credentials| credentials.chat_id == granted[0].chat_id));
+    assert_eq!(granted.iter().map(|credentials| &credentials.token).collect::<std::collections::HashSet<_>>().len(), 3);
+    let mut observer = common::sse::SseConnection::open(server.addr(), "/api/sessions/events", &[]).await;
+    let snapshot = observer.next_event("snapshot").await.json();
+    assert_eq!(snapshot["sessions"].as_array().unwrap().len(), 3);
     drop(server);
     let restarted = start(&config).await;
     let catalog = history(&restarted).await;

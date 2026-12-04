@@ -90,7 +90,7 @@ test('concurrent registrations allow one connection per native identity and reta
       })
       const body = await response.json()
       if (sessionId === 'shared-native-0001' && response.status() === 409) {
-        expect(body.code).toBe('chat-occupied')
+        expect(body.code).toBe('session-occupied')
         return null
       }
       expect(response.status()).toBe(200)
@@ -231,7 +231,7 @@ for (const agent of ['pi', 'omp'] as const) {
           body: JSON.stringify({ kind: 'register', sessionId: id, data: connectData }),
         })
         expect(duplicate.status).toBe(409)
-        expect((await duplicate.json()).code).toBe('chat-occupied')
+        expect((await duplicate.json()).code).toBe('session-occupied')
       }
       fs.writeFileSync(gate, 'ready')
       await waitForCreation(creation, 'succeeded')

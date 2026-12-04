@@ -101,7 +101,7 @@ pub(crate) async fn start_task<'a, F: Future<Output = ()> + Send>(
             input: selection.input,
             retro: selection.retro,
         },
-    }, selection.role).map_err(|error| TaskStartError {
+    }, selection.role, preset.env.has_business_tools()).map_err(|error| TaskStartError {
         kind: TaskStartFailure::Start(StartError::Tab(error)), admitted: None, effect: ChatLaunchEffect::NotStarted,
     })?;
     let failed = |kind, effect| {
@@ -154,19 +154,23 @@ pub(crate) enum RestoreError {
 pub(crate) struct Restored {
     pub(crate) target: Arc<LaunchTarget>,
     pub(crate) actual_cwd: String,
+    pub(crate) session_id: String,
+    pub(crate) session_file: Option<String>,
 }
 
 pub(crate) struct RestoreEnvironment {
+    pub(crate) business: bool,
+    pub(crate) chief: bool,
     pub(crate) args: Vec<String>,
     pub(crate) connect_bot_entrypoint: String,
 }
 
 pub(crate) async fn restore(
     herdr: &HerdrClient, launches: &Arc<Launches>, destination: Destination<'_>,
-    chat_id: &str, id: &str, load: &str, RestoreEnvironment { mut args, connect_bot_entrypoint }: RestoreEnvironment,
+    chat_id: &str, id: &str, load: &str, RestoreEnvironment { mut args, connect_bot_entrypoint, business, chief }: RestoreEnvironment,
 ) -> Result<Restored, RestoreError> {
     let file = std::path::Path::new(load).is_absolute().then_some(load);
-    let launch = launches.begin_restore(chat_id, destination.kind, destination.cwd, id, file)
+    let launch = launches.begin_restore(chat_id, destination.kind, destination.cwd, id, file, business, chief)
         .map_err(|error| RestoreError::Start { error: StartError::Tab(error), effect: ChatLaunchEffect::NotStarted })?;
     args.extend([if destination.kind == "omp" { "--resume" } else { "--session" }.into(), load.to_owned()]);
     let (target, _) = start(herdr, &destination, &args, &launch, &connect_bot_entrypoint, &mut |_| ready(())).await
@@ -177,7 +181,7 @@ pub(crate) async fn restore(
         Err(error) => return Err(RestoreError::Confirm { target, error }),
     };
     target.focus_observed(herdr).await.map_err(|error| RestoreError::Focus { target: target.clone(), error })?;
-    Ok(Restored { target, actual_cwd: native.cwd })
+    Ok(Restored { target, actual_cwd: native.cwd, session_id: native.session_id, session_file: native.session_file })
 }
 
 

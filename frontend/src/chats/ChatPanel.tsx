@@ -61,10 +61,7 @@ function HistoryPanel({ feed, chatId }: { feed: SessionFeed; chatId?: string }) 
   const [page, setPage] = useState(1)
   const [state, setState] = useState<HistoryState>({ kind: 'loading' })
   const snapshot = useSessionFeedSnapshot(feed)
-  const registered = new Map<string, boolean>()
-  if (snapshot.connection === 'live') {
-    for (const current of snapshot.sessions) registered.set(current.chatId, current.online)
-  }
+  const registered = snapshot.connection === 'live' ? snapshot.sessions : []
   const navigate = (target: number) => {
     setState({ kind: 'loading' })
     setPage(target)
@@ -93,7 +90,6 @@ function HistoryPanel({ feed, chatId }: { feed: SessionFeed; chatId?: string }) 
       <tbody>{state.sessions.map((chat) => {
         const { chatId } = chat
         const ungrouped = chatId === undefined ? chat.records[0] : undefined
-        const occupancy = chatId === undefined ? undefined : registered.get(chatId)
         const name = chatId === undefined
           ? ungrouped?.sessionName || ungrouped?.launchTitle || '未分组'
           : chat.title || chatId
@@ -111,9 +107,11 @@ function HistoryPanel({ feed, chatId }: { feed: SessionFeed; chatId?: string }) 
           <td data-label="首次收录时间"><RecordedAt at={chat.firstRecordedAt} /></td>
           <td data-label="备忘">{chatId === undefined ? '—' : <HistoryMemo chatId={chatId} title={name} initialMemo={chat.memo} />}</td>
           <td data-label="原生会话记录"><div>
-            {occupancy !== undefined && <p aria-live="polite">{occupancy ? '此 Chat 已在线接入，不能 Resume。' : '此 Chat 已离线，但登记仍保留，暂不能 Resume。'}</p>}
             {chat.records.length === 0 ? '尚无原生会话记录' : <ul className="history-records" aria-label="原生会话记录">{chat.records.map((record) => {
               const { sessionId, agentType, sessionName, launchTitle, cwd, firstRecordedAt, sessionFile, sourceTaskId, launchOptions, originalWorkspaceId, originalWorkspaceName } = record
+              const sameSession = registered.find(current => current.agentType === agentType && current.sessionId === sessionId)
+              const businessOccupancy = record.business ? registered.find(current => current.chatId === chatId && current.business) : undefined
+              const occupancy = sameSession ?? businessOccupancy
               const selector: NativeRecordSelector | null = chatId !== undefined && (agentType === 'omp' || agentType === 'pi')
                 ? { chatId, sessionId, agentType } : null
               return <li key={JSON.stringify([agentType, sessionId])}>
@@ -129,6 +127,9 @@ function HistoryPanel({ feed, chatId }: { feed: SessionFeed; chatId?: string }) 
                   {launchOptions.trigger?.thinking && <> · 思考级别 <code>{launchOptions.trigger.thinking}</code></>}
                   {launchOptions.trigger?.skill && <> · Skill <code>{launchOptions.trigger.skill}</code></>}
                 </div> : <div>未记录可靠发起选项</div>}
+                {occupancy && <p aria-live="polite">{sameSession
+                  ? occupancy.online ? '此原生会话已在线接入，不能 Resume。' : '此原生会话已离线，但登记仍保留，暂不能 Resume。'
+                  : occupancy.online ? '此 Chat 已有业务会话接入，不能 Resume。' : '此 Chat 的业务接入仍在离线保留期，暂不能 Resume。'}</p>}
                 <div className="history-record__actions">
                   <button type="button" className="history-resume" onClick={() => setLaunch({ rerun: record })}>Rerun</button>
                   {selector ? <ResumeChat record={selector} disabled={occupancy !== undefined} /> : <button type="button" className="history-resume" disabled>Resume</button>}

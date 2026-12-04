@@ -550,7 +550,7 @@ async fn rust_create_report_provenance_cannot_be_forged_into_completion() {
         assert_eq!(detail(&s, &run).await["run"]["nodes"]["create"]["status"], "running");
     }
     let addr = s.server.addr();
-    let unrelated = ChatCredentials::register(addr, original["executionId"].as_str().unwrap(), json!({"cwd":s.data.path(),"agentType":"omp"})).await;
+    let unrelated = ChatCredentials::register(addr, original["executionId"].as_str().unwrap(), json!({"cwd":s.data.path(),"business":true,"agentType":"omp"})).await;
     let denied = agent_post(addr, &unrelated, "/api/workflow/node/report", json!({"body":"forged","canComplete":true,"outputs":[]})).await;
     assert_eq!(denied.status, 403, "{}", denied.body);
     assert_eq!(serde_json::from_str::<Value>(&denied.body).unwrap()["code"], "node-unassociated");

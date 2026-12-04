@@ -32,7 +32,7 @@ async fn source_matrix_enforces_local_transport_and_session_association_separate
     let calls = s.herdr.calls();
     let manager_chat = s.chat("source-manager");
     let node = s.chat("source-node");
-    let unrelated = ChatCredentials::register(s.server.addr(), "source-unassociated", json!({"cwd":s.data.path(),"agentType":"omp"})).await;
+    let unrelated = ChatCredentials::register(s.server.addr(), "source-unassociated", json!({"cwd":s.data.path(),"business":true,"agentType":"omp"})).await;
     for source in ["127.0.0.1:40000", "[::1]:40000"] {
         let (status, value) = from_source(&s, source, &manager_chat, "/api/workflow/manager/status", json!({})).await;
         assert_eq!(status, 200, "{source}: {value}");
@@ -197,7 +197,7 @@ async fn two_run_role_and_retained_execution_matrix_rejects_scope_forgery() {
     let bytes: Vec<_> = paths.iter().map(|path| fs::read(path).unwrap()).collect();
     let calls = s.herdr.calls();
     let addr = s.server.addr();
-    let unrelated = ChatCredentials::register(addr, "security-unassociated", json!({"cwd":s.data.path(),"agentType":"omp"})).await;
+    let unrelated = ChatCredentials::register(addr, "security-unassociated", json!({"cwd":s.data.path(),"business":true,"agentType":"omp"})).await;
     let node_old = s.chat("security-node-old");
     let node_current = s.chat("security-node-current");
     let other_node = s.chat("security-node-other-run");

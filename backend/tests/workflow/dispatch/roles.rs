@@ -93,10 +93,13 @@ async fn p42_default_environment_names_unassembled_node_role_and_keeps_run() {
         assert_eq!(restored.chat_id, original.chat_id);
         assert!(restored.token != original.token);
         assert!(!calls.iter().any(|call| matches!(call["kind"].as_str(), Some("agent_prompt" | "agent_input"))));
-        assert!(result["degradations"].as_array().unwrap().iter().any(|item| {
+        let degraded = result["degradations"].as_array().unwrap();
+        assert!(degraded.iter().any(|item| item["element"] == "extensions"));
+        assert_eq!(degraded.iter().any(|item| {
             item["element"] == "extension" && item["reason"].as_str().unwrap().contains(&format!("{agent}-node-chat"))
-        }), "{result}");
-        assert!(result["degradations"].as_array().unwrap().iter().any(|item| item["reason"].as_str().unwrap().contains("未装配")), "{result}");
+        }), !missing_source, "{result}");
+        let unqualified = agent_post(s.server.addr(), &restored, "/api/workflow/node/context", json!({})).await;
+        assert_eq!(unqualified.status, 401, "{}", unqualified.body);
     }
 }
 

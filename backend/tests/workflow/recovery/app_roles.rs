@@ -109,7 +109,7 @@ async fn p42_app_resume_preserves_original_run_roles_and_ownership() {
         for session in ["original-end", "original-standalone"] {
             let chat = &restored[session].1;
             let response = agent_post(addr, chat, "/api/workflow/node/context", json!({"chatId":chat.chat_id})).await;
-            assert_eq!(response.status, 403, "{agent}/{session}: {}", response.body);
+            assert_eq!(response.status, 401, "{agent}/{session}: {}", response.body);
         }
 
         let (tab, nested) = &restored["original-nested"];

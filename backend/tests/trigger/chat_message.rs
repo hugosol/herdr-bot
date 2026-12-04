@@ -267,7 +267,7 @@ async fn due_rule_resolves_the_replacement_chief_without_focusing() {
     let latest = ChatCredentials::register(backend.addr, "recent-decoy", json!({
         "agentType":"pi", "cwd":fixture.path().join("selected"), "sessionName":"Same title"
     })).await;
-    assert_eq!(qualify(&backend, &latest).await, 409);
+    assert_eq!(qualify(&backend, &latest).await, 401);
     let calls_before = fixture.host.calls().len();
     let focus_before = focus_snapshot(&fixture);
     let submissions_before = fixture.submitted().len();

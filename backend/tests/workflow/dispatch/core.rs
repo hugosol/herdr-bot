@@ -394,7 +394,7 @@ async fn manager_query_derives_ready_targets_and_rejects_unassociated_dispatch()
     assert_eq!(query["canFinish"],false);
     let calls = s.herdr.calls();
     let addr = s.server.addr();
-    let stranger = ChatCredentials::register(addr, "stranger", json!({"cwd":s.data.path(),"agentType":"omp"})).await;
+    let stranger = ChatCredentials::register(addr, "stranger", json!({"cwd":s.data.path(),"business":true,"agentType":"omp"})).await;
     let response = agent_post(addr, &stranger, "/api/workflow/manager/dispatch", json!({"nodes":["A"]})).await;
     assert_eq!(response.status, 403, "{}", response.body);
     assert_eq!(serde_json::from_str::<Value>(&response.body).unwrap()["code"], "manager-unassociated");

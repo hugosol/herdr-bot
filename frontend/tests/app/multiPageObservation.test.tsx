@@ -25,6 +25,7 @@ function wireSession(chatId: string, sessionName: string, overrides: Record<stri
   return {
     chatId,
     sessionId: `native-${chatId}`,
+    agentType: 'omp',
     sessionName,
     cwd: `E:\\work\\${chatId}`,
     online: true,
@@ -172,8 +173,8 @@ describe('多页面经由各自的观察连接收敛', () => {
 
     // 登记清除：移除登记，并把不再存在的成员移出集合同步反映于两页。
     act(() => {
-      pageA.source.emit('remove', { chatId: 'a' })
-      pageB.source.emit('remove', { chatId: 'a' })
+      pageA.source.emit('remove', { chatId: 'a', sessionId: 'native-a', agentType: 'omp' })
+      pageB.source.emit('remove', { chatId: 'a', sessionId: 'native-a', agentType: 'omp' })
     })
     for (const page of [pageA, pageB]) {
       expect(within(page.container).getAllByTestId('session-name').map((node) => node.textContent)).toEqual([

@@ -130,3 +130,44 @@ test('normal Chat metadata persists independently of native branch facts', async
     await page.screenshot({ path: info.outputPath(`unified-chat-metadata-${width}.png`), fullPage: true })
   }
 })
+
+test('ordinary same-Chat sessions retain independent cards and Resume availability', async ({ page }, info) => {
+  const host = server = await startServer({ herdr: {} })
+  const directory = path.dirname(host.configPath)
+  const registration = (sessionId: string, sessionName: string) => {
+    const cwd = path.join(directory, sessionId)
+    const sessionFile = path.join(cwd, 'session.jsonl')
+    fs.mkdirSync(cwd)
+    fs.writeFileSync(sessionFile, JSON.stringify({ type: 'session', id: sessionId, cwd }) + '\n')
+    return { agentType: 'omp', business: false, cwd, sessionName, sessionFile }
+  }
+  const main = await registerChat(host, 'scope-root', registration('scope-root', 'Scope root'))
+  const fork = await registerChat(host, 'scope-fork', {
+    ...registration('scope-fork', 'Scope fork'),
+    forkSources: [{ kind: 'fork', sessionId: 'scope-fork', parentSessionId: 'scope-root' }],
+  })
+  const available = await registerChat(host, 'scope-available', {
+    ...registration('scope-available', 'Scope available'),
+    forkSources: [{ kind: 'fork', sessionId: 'scope-available', parentSessionId: 'scope-root' }],
+  })
+  expect(fork.chatId).toBe(main.chatId)
+  expect(available.chatId).toBe(main.chatId)
+  await retireChat(host, available)
+  await page.goto(host.baseURL)
+  await expect(page.getByTestId('session-card')).toHaveCount(2)
+  await expect(page.getByTestId('session-native-id')).toHaveText(['scope-root', 'scope-fork'])
+  await page.getByRole('button', { name: '查看历史会话' }).click()
+  const row = page.getByRole('table', { name: '历史会话目录' }).getByRole('row').filter({ has: page.getByText('Scope root', { exact: true }) })
+  const record = (id: string) => row.getByRole('listitem').filter({ has: page.locator('code').filter({ hasText: new RegExp(`^${id}$`) }) })
+  await expect(record('scope-root').getByRole('button', { name: 'Resume' })).toBeDisabled()
+  await expect(record('scope-fork').getByRole('button', { name: 'Resume' })).toBeDisabled()
+  await expect(record('scope-available').getByRole('button', { name: 'Resume' })).toBeEnabled()
+  await retireChat(host, main)
+  await expect(record('scope-root').getByRole('button', { name: 'Resume' })).toBeEnabled()
+  await expect(record('scope-fork').getByRole('button', { name: 'Resume' })).toBeDisabled()
+  for (const width of [1440, 768, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    await expect(record('scope-available').getByRole('button', { name: 'Resume' })).toBeEnabled()
+    await page.screenshot({ path: info.outputPath(`ordinary-session-scope-${width}.png`), fullPage: true })
+  }
+})

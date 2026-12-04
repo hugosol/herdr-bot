@@ -227,7 +227,9 @@ async fn p17_only_actual_independent_chat_or_direct_manager_can_submit_chief_rep
     assert_eq!(ordinary["stage"], "succeeded", "{ordinary}");
     let before = prompts(&f);
     let unrelated = f.admit("unknown-chat").await;
-    for sender in [unrelated, f.chat("same-task-other-chat"), f.chat("internal-reviewer"), f.chat("chief-a")] {
+    let ordinary = agent_post(f.server.addr(), &f.chat("same-task-other-chat"), "/api/chief/reports", json!({"body":content("success")})).await;
+    assert_eq!(body(ordinary, 401)["code"], "invalid-chat-credentials");
+    for sender in [unrelated, f.chat("internal-reviewer"), f.chat("chief-a")] {
         let denied = body(agent_post(f.server.addr(), &sender, "/api/chief/reports", json!({"body":content("success")})).await, 403);
         assert_eq!(denied["code"], "chief-report-unassociated", "{denied}");
     }
@@ -463,7 +465,7 @@ async fn session_identity_fork_groups_report_refuses_stale_session_and_verifies_
 
     let addr = f.server.addr();
     assert_eq!(old.event(addr, "unregister", None).await.status, 200);
-    let current = common::ChatCredentials::register(addr, "chief-fork", json!({"agentType":"omp","cwd":cwd,"sessionFile":branch,"pid":43127,
+    let current = common::ChatCredentials::register(addr, "chief-fork", json!({"agentType":"omp","cwd":cwd,"sessionFile":branch,"pid":43127,"business":true,
         "forkSources":[{"kind":"fork","sessionId":"chief-fork","parentSessionId":"chief-a"}]})).await;
     assert_eq!(current.chat_id, old.chat_id);
     assert_eq!(current.event(addr, "heartbeat", None).await.status, 200);

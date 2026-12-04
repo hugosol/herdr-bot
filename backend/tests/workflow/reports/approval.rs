@@ -126,13 +126,13 @@ async fn approval_only_changes_the_callers_current_execution() {
     let current = &retry["snapshot"]["nodes"]["A"]["execution"];
     let calls = s.herdr.calls();
     let addr = s.server.addr();
-    let unassociated = ChatCredentials::register(addr, "approval-unassociated", json!({"cwd":s.data.path(),"agentType":"omp"})).await;
+    let unassociated = ChatCredentials::register(addr, "approval-unassociated", json!({"cwd":s.data.path(),"business":true,"agentType":"omp"})).await;
     let context_route = "/api/workflow/node/context";
     let approve_route = "/api/workflow/node/approve";
-    for chat in [s.chat("independent-chat"), s.chat("approval-manager"), s.chat("other-manager"), unassociated] {
+    for (chat, expected) in [(s.chat("independent-chat"), 401), (s.chat("approval-manager"), 403), (s.chat("other-manager"), 403), (unassociated, 403)] {
         for (route, body) in [(context_route, json!({})), (approve_route, json!({"executionId":current["id"],"source":"auto"}))] {
             let refused = agent_post(addr, &chat, route, body).await;
-            assert_eq!(refused.status, 403, "{}", refused.body);
+            assert_eq!(refused.status, expected, "{}", refused.body);
         }
     }
     let node = s.chat("current-node");
@@ -297,7 +297,7 @@ async fn session_identity_fork_groups_retired_agent_cannot_write_approval_or_rep
     }
     assert_eq!(old.event(addr, "unregister", None).await.status, 200);
     let fresh = ChatCredentials::register(addr, "approval-fork", json!({
-        "agentType":"omp", "cwd":s.data.path().join("node-zone"),
+        "business":true,"agentType":"omp", "cwd":s.data.path().join("node-zone"),
         "forkSources":[{"kind":"fork","sessionId":"approval-fork","parentSessionId":"approval-node"}]
     })).await;
     assert_eq!(fresh.chat_id, old.chat_id);

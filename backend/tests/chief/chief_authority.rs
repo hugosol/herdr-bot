@@ -94,7 +94,8 @@ metadata_file = 'options.toml'
 history_file = 'history.json'
 "#,herdr.executable().display())).unwrap();
     fs::write(root.join("fixed.ts"),"export default function () {}\n").unwrap();
-    fs::write(root.join("options.toml"),"skills = []\n[[agents]]\nid = 'pi'\nlabel = 'Pi'\n[[models]]\nid = 'default'\nlabel = 'Default'\n[[extensions]]\nid = 'pi-connect-bot'\nlabel = 'Connect Bot'\nagent = 'pi'\nkind = 'fixed'\nentrypoint = 'fixed.ts'\n").unwrap();
+    fs::write(root.join("pi-chief-chat.ts"),"export default function () {}\n").unwrap();
+    fs::write(root.join("options.toml"),"skills = []\n[[agents]]\nid = 'pi'\nlabel = 'Pi'\n[[models]]\nid = 'default'\nlabel = 'Default'\n[[extensions]]\nid = 'pi-connect-bot'\nlabel = 'Connect Bot'\nagent = 'pi'\nkind = 'fixed'\nentrypoint = 'fixed.ts'\n[[extensions]]\nid = 'pi-chief-chat'\nlabel = 'Chief'\nagent = 'pi'\nkind = 'fixed'\nentrypoint = 'pi-chief-chat.ts'\n").unwrap();
 }
 fn value(response: common::HttpResponse) -> Value {
     assert!([200,202].contains(&response.status),"{} {}",response.status,response.body);
@@ -143,8 +144,40 @@ async fn session_identity_fork_groups_chief_requires_current_claim_and_admission
     assert_eq!(finished(&panel, created["id"].as_str().unwrap()).await["stage"], "succeeded");
     let old = herdr.chat_registration("original-chief");
     let claim = current(&panel).await;
+    let ordinary = ChatCredentials::register(panel.addr, "ordinary-sibling", json!({"cwd":cwd,"agentType":"pi","sessionName":"chief-office",
+        "forkSources":[{"kind":"fork","sessionId":"ordinary-sibling","parentSessionId":"original-chief"}]})).await;
+    assert_eq!(ordinary.chat_id, old.chat_id);
+    assert_ne!(ordinary.token, old.token);
+    let caller = json!({"chatId":ordinary.chat_id}).to_string();
+    for route in ["/api/chief/qualify", "/api/chief/delegations/preview", "/api/chief/reports", "/api/workflow/manager/status", "/api/workflow/node/context"] {
+        let response = ordinary.request(panel.addr, "POST", route, Some(&caller)).await;
+        assert_eq!(response.status, 401, "{route}: {}", response.body);
+        assert_eq!(serde_json::from_str::<Value>(&response.body).unwrap()["code"], "invalid-chat-credentials");
+    }
+    assert_eq!(value(qualify(panel.addr, &old).await)["current"], claim);
+    let history = value(get_over_tcp(panel.addr, "/api/chats/history").await);
+    let records = history["sessions"][0]["records"].as_array().unwrap();
+    assert!(records.iter().any(|row| row["sessionId"] == "original-chief" && row["business"] == true));
+    assert!(records.iter().any(|row| row["sessionId"] == "ordinary-sibling" && row["business"] == false));
+    let memo = json!({"chatId":old.chat_id,"memo":"preserve the shared chief memo"}).to_string();
+    assert_eq!(common::request_json_over_tcp(panel.addr, "PUT", "/api/chats/history/memo", Some(&memo)).await.status, 200);
+    assert_eq!(ordinary.event(panel.addr, "unregister", None).await.status, 200);
+    herdr.set_behavior(json!({"native_session":{"source":"herdr:pi","agent":"pi","kind":"id","value":"ordinary-sibling"},"native_cwd":cwd}));
+    let resumed = value(post_json_over_tcp(panel.addr, "/api/chats/resume", &ordinary.selection("ordinary-sibling", "pi").to_string()).await);
+    assert_eq!(resumed["outcome"], "restored");
+    let resumed_ordinary = herdr.chat_registration("ordinary-sibling");
+    assert_eq!(resumed_ordinary.chat_id, old.chat_id);
+    assert_ne!(resumed_ordinary.token, ordinary.token);
+    assert_eq!(qualify(panel.addr, &resumed_ordinary).await.status, 401);
+    assert_eq!(value(qualify(panel.addr, &old).await)["current"], claim);
+    let after = value(get_over_tcp(panel.addr, "/api/chats/history").await);
+    assert_eq!(after["sessions"][0]["memo"], "preserve the shared chief memo");
+    assert_eq!(after["sessions"][0]["records"].as_array().unwrap(), records);
     assert_eq!(old.event(panel.addr, "unregister", None).await.status, 200);
-    let fork = ChatCredentials::register(panel.addr, "chief-fork", json!({"cwd":cwd,"agentType":"pi",
+    assert_eq!(resumed_ordinary.event(panel.addr, "heartbeat", None).await.status, 200);
+    let locate = common::post_over_tcp(panel.addr, "/api/chief/locate").await;
+    assert_eq!(locate.status, 404, "an ordinary target cannot substitute for the missing chief: {}", locate.body);
+    let fork = ChatCredentials::register(panel.addr, "chief-fork", json!({"cwd":cwd,"agentType":"pi","business":true,
         "forkSources":[{"kind":"fork","sessionId":"chief-fork","parentSessionId":"original-chief"}]})).await;
     assert_eq!(fork.chat_id, old.chat_id);
     assert_eq!(value(qualify(panel.addr, &fork).await)["current"], claim);
@@ -152,7 +185,7 @@ async fn session_identity_fork_groups_chief_requires_current_claim_and_admission
     assert_eq!(post_json_over_tcp(panel.addr, "/api/chief/qualify", &json!({"chatId":fork.chat_id}).to_string()).await.status, 401);
     let impostor = ChatCredentials::register(panel.addr, "pretend-chief", json!({"cwd":cwd,"agentType":"pi",
         "sessionName":"chief-office","model":"chief"})).await;
-    assert_eq!(qualify(panel.addr, &impostor).await.status, 409);
+    assert_eq!(qualify(panel.addr, &impostor).await.status, 401);
     post(&panel, "/api/chief/release", json!({"claimId":claim["claimId"]})).await;
     assert_eq!(fork.event(panel.addr, "heartbeat", None).await.status, 200);
     assert_eq!(qualify(panel.addr, &fork).await.status, 409);
@@ -223,7 +256,7 @@ async fn session_identity_fork_groups_p32_real_restart_preserves_claim_and_seria
     assert_eq!(first_restored.chat_id, first.chat_id);
     assert!(first_restored.token != first.token);
     assert_eq!(value(qualify(addr, &first_restored).await)["current"]["chatId"], first.chat_id);
-    assert_eq!(qualify(addr, &unrelated).await.status, 409);
+    assert_eq!(qualify(addr, &unrelated).await.status, 401);
     assert_eq!(qualify(addr, &second).await.status, 401);
     panel.stop();
 

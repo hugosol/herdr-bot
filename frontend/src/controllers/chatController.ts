@@ -419,6 +419,8 @@ export function fetchChatCreation(id: string): Promise<ChatResult<ChatCreation>>
 export type NativeRecordSelector = { chatId: string; sessionId: string; agentType: 'omp' | 'pi' }
 
 export type NativeSessionRecord = {
+  /** Whether restoring this record loads protected business tools. */
+  business?: boolean
   sessionId: string
   agentType: string
   cwd: string | null

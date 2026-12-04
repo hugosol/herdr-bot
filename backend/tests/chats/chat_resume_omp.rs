@@ -75,6 +75,149 @@ async fn omp_file_resumes_in_historical_cwd_without_task_overrides_or_input_then
     assert!(common::same_path(Path::new(actual[0]["actual_cwd"].as_str().unwrap()),root.path()));
 }
 
+
+// A continuation changes the running identity, not the selected historical record.
+#[tokio::test]
+async fn omp_continuation_resume_registers_actual_identity_and_preserves_selected_history() {
+    for (links, existing, saved_file) in [(1, false, true), (3, false, true), (1, true, true), (63, false, true), (1, false, false)] {
+        let root = TempDir::new("OMP continuation restore");
+        let herdr = HerdrFixture::new("omp-continuation-restore");
+        let original = native_file(&root);
+        let config = setup(&root, &herdr, saved_file.then_some(original.as_path()));
+        let mut parent = "omp-old-3b9f-exact".to_owned();
+        let mut actual_file = original.clone();
+        for index in 0..links {
+            let id = format!("continued-{index}");
+            actual_file = root.path().join(format!("continued-{index}.jsonl"));
+            std::fs::write(&actual_file, format!("{}\n{}\n", json!({"type":"title","title":"Continued"}),
+                json!({"type":"session","id":id,"cwd":root.path(),"parentSession":parent,"continuationOf":parent}))).unwrap();
+            parent = id;
+        }
+        if existing || !saved_file {
+            let mut history: Value = serde_json::from_slice(&std::fs::read(&config.sessions.history_file).unwrap()).unwrap();
+            if !saved_file { history["sessions"][0].as_object_mut().unwrap().remove("sessionFile"); }
+            if existing {
+                history["sessions"].as_array_mut().unwrap().push(json!({"agentType":"omp","sessionId":parent,"chatId":"omp-history-chat","firstRecordedAt":7}));
+            }
+            std::fs::write(&config.sessions.history_file, history.to_string()).unwrap();
+        }
+        let before: Value = serde_json::from_slice(&std::fs::read(&config.sessions.history_file).unwrap()).unwrap();
+        let original_bytes = std::fs::read(&original).unwrap();
+        herdr.set_behavior(json!({"session_name":"Actual continued session",
+            "native_session":{"agent":"omp","source":"herdr:omp","kind":"path","value":actual_file}}));
+        let reply = resume(&config).await;
+        assert_eq!(reply.status, 200, "links={links} existing={existing}: {}", reply.body);
+        let body: Value = serde_json::from_str(&reply.body).unwrap();
+        assert_eq!(body["outcome"], "restored");
+        assert_eq!(body["sessionId"], parent);
+        assert_eq!(body["sessionFile"], json!(actual_file));
+        assert_eq!(body["requestedSessionId"], "omp-old-3b9f-exact");
+        assert!(body["message"].as_str().unwrap().contains("已确认续接所选 OMP 对话"));
+        assert!(body["message"].as_str().unwrap().contains(&parent));
+        assert_eq!(herdr.chat_registration(&parent).chat_id, "omp-history-chat");
+        let after: Value = serde_json::from_slice(&std::fs::read(&config.sessions.history_file).unwrap()).unwrap();
+        assert_eq!(after["chats"], before["chats"]);
+        assert_eq!(after["sessions"][0], before["sessions"][0]);
+        let records = after["sessions"].as_array().unwrap();
+        assert_eq!(records.len(), 2);
+        let actual = records.iter().find(|record| record["sessionId"] == parent).unwrap();
+        assert_eq!(actual["sessionFile"], json!(actual_file));
+        assert_eq!(actual["sessionName"], "Actual continued session");
+        if existing { assert_eq!(actual["firstRecordedAt"], 7); }
+        assert_eq!(std::fs::read(&original).unwrap(), original_bytes);
+        let calls = herdr.calls();
+        assert_eq!(calls.iter().filter(|call| call["kind"] == "agent_focus").count(), 1);
+        assert!(!calls.iter().any(|call| call["kind"] == "agent_prompt"));
+        assert_eq!(calls.iter().find(|call| call["kind"] == "agent_start").unwrap()["args"].as_array().unwrap().last().unwrap(),
+            &if saved_file { json!(original) } else { json!("omp-old-3b9f-exact") });
+    }
+}
+
+#[tokio::test]
+async fn omp_continuation_resume_rejects_unproven_chains_without_focus_or_history_changes() {
+    for fault in ["ordinary-fork", "unrelated", "missing-parent", "cycle", "duplicate-id", "other-directory", "malformed-parent", "too-long", "conflicting-chat"] {
+        let root = TempDir::new("OMP invalid continuation");
+        let herdr = HerdrFixture::new("omp-invalid-continuation");
+        let original = native_file(&root);
+        let config = setup(&root, &herdr, Some(&original));
+        let mut actual_file = root.path().join("continued.jsonl");
+        let mut actual = json!({"type":"session","id":"continued","cwd":root.path(),"continuationOf":"omp-old-3b9f-exact"});
+        match fault {
+            "ordinary-fork" => { actual.as_object_mut().unwrap().remove("continuationOf"); actual["parentSession"] = json!("omp-old-3b9f-exact"); },
+            "unrelated" => {
+                actual["continuationOf"] = json!("unrelated");
+                std::fs::write(root.path().join("unrelated.jsonl"), format!("{}\n", json!({"type":"session","id":"unrelated","cwd":root.path()}))).unwrap();
+            },
+            "missing-parent" => actual["continuationOf"] = json!("missing"),
+            "cycle" => {
+                actual["continuationOf"] = json!("cycle");
+                std::fs::write(root.path().join("cycle.jsonl"), format!("{}\n", json!({"type":"session","id":"cycle","cwd":root.path(),"continuationOf":"continued"}))).unwrap();
+            },
+            "duplicate-id" => {
+                std::fs::write(root.path().join("duplicate.jsonl"), format!("{}\n", json!({"type":"session","id":"omp-old-3b9f-exact","cwd":root.path()}))).unwrap();
+            },
+            "other-directory" => {
+                let directory = root.path().join("other");
+                std::fs::create_dir(&directory).unwrap();
+                actual_file = directory.join("continued.jsonl");
+            },
+            "malformed-parent" => actual["continuationOf"] = json!(42),
+            "too-long" => {
+                let mut parent = "omp-old-3b9f-exact".to_owned();
+                for index in 0..63 {
+                    let id = format!("intermediate-{index}");
+                    std::fs::write(root.path().join(format!("{id}.jsonl")), format!("{}\n", json!({"type":"session","id":id,"cwd":root.path(),"continuationOf":parent}))).unwrap();
+                    parent = id;
+                }
+                actual["continuationOf"] = json!(parent);
+            },
+            "conflicting-chat" => {
+                let mut history: Value = serde_json::from_slice(&std::fs::read(&config.sessions.history_file).unwrap()).unwrap();
+                history["chats"].as_array_mut().unwrap().push(json!({"chatId":"other-chat","firstRecordedAt":1}));
+                history["sessions"].as_array_mut().unwrap().push(json!({"agentType":"omp","sessionId":"continued","chatId":"other-chat","firstRecordedAt":1}));
+                std::fs::write(&config.sessions.history_file, history.to_string()).unwrap();
+            },
+            _ => unreachable!(),
+        }
+        std::fs::write(&actual_file, format!("{actual}\n")).unwrap();
+        let before = std::fs::read(&config.sessions.history_file).unwrap();
+        herdr.set_behavior(json!({"native_session":{"agent":"omp","source":"herdr:omp","kind":"path","value":actual_file}}));
+        let reply = resume(&config).await;
+        assert_eq!(reply.status, 502, "{fault}: {}", reply.body);
+        let body: Value = serde_json::from_str(&reply.body).unwrap();
+        assert_eq!(body["stage"], "confirm", "{fault}: {body}");
+        assert_eq!(body["code"], if fault == "conflicting-chat" { "history-save-failed" } else { "native-session-mismatch" }, "{fault}: {body}");
+        assert_eq!(std::fs::read(&config.sessions.history_file).unwrap(), before, "{fault}");
+        assert_eq!(herdr.tabs().len(), 1);
+        assert!(!herdr.calls().iter().any(|call| matches!(call["kind"].as_str(), Some("agent_focus" | "agent_prompt"))));
+    }
+}
+
+#[tokio::test]
+async fn omp_continuation_resume_cannot_duplicate_an_admitted_actual_session() {
+    let root = TempDir::new("OMP occupied continuation");
+    let herdr = HerdrFixture::new("omp-occupied-continuation");
+    let original = native_file(&root);
+    let continued = root.path().join("continued.jsonl");
+    std::fs::write(&continued, format!("{}\n", json!({"type":"session","id":"continued","cwd":root.path(),"continuationOf":"omp-old-3b9f-exact"}))).unwrap();
+    let config = setup(&root, &herdr, Some(&original));
+    let server = TestServer::start_app(herdr_bot::app_with_power_off(&config, Arc::new(NeverPowerOff))).await;
+    std::fs::write(config.herdr.executable.with_file_name("launch_endpoint.txt"), server.addr().to_string()).unwrap();
+    let registered = post_json_over_tcp(server.addr(), "/api/sessions/events", &json!({"kind":"register","sessionId":"continued","data":{
+        "agentType":"omp","cwd":root.path(),"sessionFile":continued,
+        "forkSources":[{"kind":"fork","sessionId":"continued","parentSessionId":"omp-old-3b9f-exact"}]
+    }}).to_string()).await;
+    assert_eq!(registered.status, 200, "{}", registered.body);
+    let before = std::fs::read(&config.sessions.history_file).unwrap();
+    herdr.set_behavior(json!({"native_session":{"agent":"omp","source":"herdr:omp","kind":"path","value":continued}}));
+    let selected = common::chat_selection("omp-history-chat", "omp-old-3b9f-exact", "omp");
+    let reply = post_json_over_tcp(server.addr(), "/api/chats/resume", &selected.to_string()).await;
+    assert_eq!(reply.status, 502, "{}", reply.body);
+    assert_eq!(serde_json::from_str::<Value>(&reply.body).unwrap()["code"], "session-occupied");
+    assert_eq!(std::fs::read(&config.sessions.history_file).unwrap(), before);
+    assert!(!herdr.calls().iter().any(|call| matches!(call["kind"].as_str(), Some("agent_focus" | "agent_prompt"))));
+}
+
 // A different native conversation must fail before creating a target, even
 // though an unavailable historical cwd can now use the explicit fallback.
 #[tokio::test]

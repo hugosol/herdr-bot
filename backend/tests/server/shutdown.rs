@@ -455,7 +455,7 @@ async fn the_first_frame_carries_sessions_and_shutdown_state_and_session_deltas_
     assert_eq!(response.status, 200, "注销应被接受：{}", response.body);
     let remove = observer.next_named().await;
     remove.named("remove");
-    assert_eq!(remove.json(), json!({"chatId": chat.chat_id}));
+    assert_eq!(remove.json(), json!({"chatId":chat.chat_id,"agentType":"pi","sessionId":"s-manual"}));
 }
 
 /// 验收 P37、P46、P31：一次手动开始意图建立唯一安排，整个生命周期以完整关机状态事件下发，

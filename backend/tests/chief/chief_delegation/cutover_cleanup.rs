@@ -160,7 +160,15 @@ async fn cutover_removes_only_chief_records_and_preserves_chat_zone_and_artifact
     fs::remove_file(root.join("history.chief-reports.receipts.jsonl")).unwrap();
     let recovered = TestServer::start(&f.config).await;
     assert_eq!(body(get_over_tcp(recovered.addr(), "/api/chief/reports").await, 200)["reports"], json!([]));
-    assert_eq!(body(get_over_tcp(recovered.addr(), "/api/chats/history").await, 200), history);
+    // Removing the delegation also removes its report tool from a future restore.
+    // Persisted history stays byte-identical; only this derived tool scope changes.
+    let mut expected_history = history;
+    let worker = expected_history["sessions"].as_array_mut().unwrap().iter_mut()
+        .flat_map(|chat| chat["records"].as_array_mut().unwrap())
+        .find(|record| record["sessionId"] == "worker-a").unwrap();
+    assert_eq!(worker["business"], true);
+    worker["business"] = json!(false);
+    assert_eq!(body(get_over_tcp(recovered.addr(), "/api/chats/history").await, 200), expected_history);
     assert_eq!(body(get_over_tcp(recovered.addr(), "/api/zones").await, 200), zones);
     for (name, bytes) in before {
         if retain.contains(&name) {

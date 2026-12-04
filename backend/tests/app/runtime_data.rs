@@ -589,7 +589,7 @@ async fn session_identity_fork_groups_restart_revokes_admission_not_history_or_c
     assert_eq!(body(get_over_tcp(restarted.addr, "/api/chats/history").await), history);
 
     let fresh = common::ChatCredentials::register(restarted.addr, "chief-native", json!({
-        "agentType":"pi","cwd":zone,"sessionFile":native_file
+        "agentType":"pi","cwd":zone,"sessionFile":native_file,"business":true
     })).await;
     assert_eq!(fresh.chat_id, old.chat_id);
     assert!(fresh.token != old.token, "restart must issue fresh credentials");

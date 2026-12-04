@@ -63,7 +63,7 @@ export default async function(context) {
     assert_eq!(node["status"], "running");
     assert_eq!(node["lines"], json!(["one", "two", "three", "four", "partial "]));
     assert!(node["lastOutputAt"].as_u64().unwrap() <= first["observedAt"].as_u64().unwrap());
-    let unrelated = ChatCredentials::register(s.server.addr(), "unassociated", json!({"cwd":s.data.path(),"agentType":"omp"})).await;
+    let unrelated = ChatCredentials::register(s.server.addr(), "unassociated", json!({"cwd":s.data.path(),"business":true,"agentType":"omp"})).await;
     let denied = agent_post(s.server.addr(), &unrelated, LOGS, json!({})).await;
     assert_eq!(denied.status, 403, "{}", denied.body);
     assert_eq!(serde_json::from_str::<Value>(&denied.body).unwrap()["code"], "manager-unassociated");

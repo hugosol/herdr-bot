@@ -622,6 +622,14 @@ pub(crate) struct LocateRequest {
 }
 
 impl ChatReference {
+    async fn end_node_target(&self, state: &AppState, execution: &NodeExecution) -> Result<std::sync::Arc<crate::herdr::LaunchTarget>, crate::chats::Error> {
+        let (Some(task), Some(agent)) = (execution.task_id(), execution.agent()) else { return Err(run_chat_not_live()); };
+        let native = state.history.launched_standalone(&self.chat_id, agent.label(), task)
+            .map_err(|error| crate::chats::Error::Internal("run-chat-lookup-failed", error.to_string()))?
+            .ok_or_else(run_chat_not_live)?;
+        state.sessions.native_target(&state.herdr, native).await.map_err(run_chat_lookup_failure)?.ok_or_else(run_chat_not_live)
+    }
+
     async fn live_target(&self, state: &AppState) -> Result<std::sync::Arc<crate::herdr::LaunchTarget>, crate::chats::Error> {
         state.sessions.target(&state.herdr, &self.chat_id).await.map_err(run_chat_lookup_failure)?.ok_or_else(run_chat_not_live)
     }
@@ -638,18 +646,19 @@ fn run_chat_not_live() -> crate::chats::Error {
 pub(crate) async fn locate_chat(state: AppState, id: &str, input: LocateRequest) -> Result<serde_json::Value, crate::chats::Error> {
     use crate::chats::Error;
     let run = state.runs.read(&state, id).await.map_err(|message| Error::Internal("run-read-failed", message))?;
-    let chat = match input.execution_id {
-        None => run.manager.as_ref(),
+    let (chat, end_node) = match input.execution_id {
+        None => (run.manager.as_ref(), None),
         Some(id) => {
             let mut executions = run.nodes.values().flat_map(NodeState::executions).filter(|execution| execution.id == id);
             let execution = executions.next();
             if executions.next().is_some() {
                 return Err(Error::Conflict("run-chat-ambiguous", "同一执行 ID 有多个保存关联；尚未定位。".into()));
             }
-            execution.and_then(NodeExecution::chat)
+            (execution.and_then(NodeExecution::chat), execution.filter(|execution| execution.end_node))
         }
-    }.ok_or_else(|| Error::NotFound("run-chat-not-found", "没有所选 Run／执行的 Chat 关联；尚未定位。".into()))?;
-    let target = chat.live_target(&state).await?;
+    };
+    let chat = chat.ok_or_else(|| Error::NotFound("run-chat-not-found", "没有所选 Run／执行的 Chat 关联；尚未定位。".into()))?;
+    let target = if let Some(execution) = end_node { chat.end_node_target(&state, execution).await? } else { chat.live_target(&state).await? };
     target.focus_observed(&state.herdr).await
         .map_err(|error| Error::Internal("run-chat-focus-failed", error.message()))?;
     Ok(serde_json::json!({"outcome":"located","target":target.location,"message":"已聚焦所选宿主内的 Run Chat；不保证 Windows 窗口置前。"}))

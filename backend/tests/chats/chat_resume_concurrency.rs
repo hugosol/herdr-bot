@@ -79,7 +79,7 @@ async fn explicit_failures_release_the_permit_without_replaying_resume() {
         if stage == "focus" {
             let occupied = resume(addr, "chat-one", "native-shared").await;
             assert_eq!(occupied.status, 409, "{}", occupied.body);
-            assert_eq!(serde_json::from_str::<Value>(&occupied.body).unwrap()["code"], "chat-occupied");
+            assert_eq!(serde_json::from_str::<Value>(&occupied.body).unwrap()["code"], "session-occupied");
             assert_eq!(herdr.chat_registration("native-shared").event(addr, "unregister", None).await.status, 200);
         }
         herdr.set_behavior(json!({"native_session":native,"native_cwd":root.path()}));
@@ -92,11 +92,10 @@ async fn explicit_failures_release_the_permit_without_replaying_resume() {
     }
 }
 
-// P16 is keyed by Chat and app instance, not a global mutex or a distributed lock.
-// While the first Chat is held at start, another Chat in this same instance and
-// the same Chat in a separate instance must both complete before its release.
+// A held ordinary Resume does not block a same-Chat sibling, another Chat, or a
+// different backend instance. They complete before the first release.
 #[tokio::test]
-async fn other_chats_and_separate_instances_are_not_blocked_by_an_active_resume() {
+async fn ordinary_siblings_other_chats_and_separate_instances_restore_in_parallel() {
     let root = TempDir::new("Independent Resume scopes");
     let herdr = HerdrFixture::new("independent-resume-scopes");
     let config = setup(&root, &herdr);
@@ -109,27 +108,30 @@ async fn other_chats_and_separate_instances_are_not_blocked_by_an_active_resume(
     let addr = server.addr();
     let first = tokio::spawn(resume(addr, "chat-one", "native-shared"));
     wait_call(&herdr, "agent_start", 1).await;
-    let mut secondary = behavior.clone();
-    secondary["native_session"]["value"] = json!("native-secondary");
-    herdr.set_behavior(secondary);
     let independent_host = HerdrFixture::new("separate-resume-instance");
-    independent_host.set_behavior(behavior);
+    independent_host.set_behavior(behavior.clone());
     let mut independent_config = config.clone();
     independent_config.herdr.executable = independent_host.executable().to_owned();
     let second_instance = start(&independent_config, &independent_host).await;
-    for (requester, chat, session) in [(addr, "chat-two", "native-secondary"), (second_instance.addr(), "chat-one", "native-shared")] {
+    for (requester, chat, session) in [(addr, "chat-one", "native-branch"), (addr, "chat-two", "native-secondary"), (second_instance.addr(), "chat-one", "native-shared")] {
+        if requester == addr {
+            let mut secondary = behavior.clone();
+            secondary["native_session"]["value"] = json!(session);
+            herdr.set_behavior(secondary);
+        }
         let reply = tokio::time::timeout(Duration::from_secs(8), resume(requester, chat, session))
             .await.expect("unrelated operations must not wait for the held Chat");
         assert_eq!(reply.status, 200, "{}", reply.body);
         assert_eq!(serde_json::from_str::<Value>(&reply.body).unwrap()["outcome"], "restored");
     }
+    assert_eq!(herdr.chat_registration("native-branch").chat_id, "chat-one");
     assert_eq!(herdr.chat_registration("native-secondary").chat_id, "chat-two");
     assert_eq!(independent_host.chat_registration("native-shared").chat_id, "chat-one");
     std::fs::write(&release, b"release").unwrap();
     let reply = first.await.unwrap();
     assert_eq!(reply.status, 200, "{}", reply.body);
     assert_eq!(herdr.chat_registration("native-shared").chat_id, "chat-one");
-    assert_eq!(herdr.tabs().len(), 2);
+    assert_eq!(herdr.tabs().len(), 3);
     assert_eq!(independent_host.tabs().len(), 1);
 }
 
@@ -164,15 +166,15 @@ async fn session_identity_fork_groups_pending_resume_cannot_preempt_an_admitted_
     }}).to_string();
     let rejected = post_json_over_tcp(addr, "/api/sessions/events", &command).await;
     assert_eq!(rejected.status, 409, "{}", rejected.body);
-    assert_eq!(serde_json::from_str::<Value>(&rejected.body).unwrap()["code"], "chat-occupied");
+    assert_eq!(serde_json::from_str::<Value>(&rejected.body).unwrap()["code"], "session-occupied");
     let ended = common::report_launch(&server, &herdr, "pi", cwd, id, None, "launch_ended").await;
     assert_eq!(ended.status, 200, "{}", ended.body);
     let result = tokio::time::timeout(Duration::from_secs(3), recovering).await.unwrap().unwrap();
     let result: Value = serde_json::from_str(&result.body).unwrap();
     assert_eq!(result["outcome"], "failed");
     assert_eq!(result["stage"], "confirm");
-    let rejected_resume = resume(addr, "chat-one", "native-branch").await;
-    assert_eq!(serde_json::from_str::<Value>(&rejected_resume.body).unwrap()["code"], "chat-occupied");
+    let rejected_resume = resume(addr, "chat-one", "native-shared").await;
+    assert_eq!(serde_json::from_str::<Value>(&rejected_resume.body).unwrap()["code"], "session-occupied");
     assert_eq!(winner.event(addr, "heartbeat", None).await.status, 200);
     let mut observer = common::sse::SseConnection::open(addr, "/api/sessions/events", &[]).await;
     let sessions = observer.next_event("snapshot").await.json();
@@ -181,13 +183,19 @@ async fn session_identity_fork_groups_pending_resume_cannot_preempt_an_admitted_
     assert_eq!(herdr.tabs().len(), 1, "losing requests must not spawn another terminal");
 }
 
-// The same Chat stays busy on a different record and through the pending
-// connection. After admission the registration itself blocks further Resume.
+// A protected restore excludes another protected record in one Chat through
+// startup and admission. The scope comes from actual configured tools.
 #[tokio::test]
-async fn session_identity_fork_groups_duplicate_requests_during_tab_start_and_admission_are_rejected_not_queued() {
+async fn protected_sibling_resumes_are_rejected_during_start_and_admission_not_queued() {
     let root = TempDir::new("Resume concurrency");
     let herdr = HerdrFixture::new("resume-concurrency");
     let config = setup(&root, &herdr);
+    let mut history: Value = serde_json::from_slice(&std::fs::read(&config.sessions.history_file).unwrap()).unwrap();
+    for record in &mut history["sessions"].as_array_mut().unwrap()[..2] {
+        record["launchOptions"] = json!({"agent":"pi","taskType":"manager","role":"manager",
+            "trigger":{"model":"default","thinking":"default","skill":null,"prompt":""},"workspaceName":"bot-playground"});
+    }
+    std::fs::write(&config.sessions.history_file, history.to_string()).unwrap();
     let tab_release = root.path().join("release-tab");
     let start_release = root.path().join("release-start");
     herdr.set_behavior(json!({
@@ -230,6 +238,9 @@ async fn session_identity_fork_groups_duplicate_requests_during_tab_start_and_ad
     let occupied = resume(addr, "chat-one", "native-branch").await;
     assert_eq!(occupied.status, 409, "{}", occupied.body);
     assert_eq!(serde_json::from_str::<Value>(&occupied.body).unwrap()["code"], "chat-occupied");
+    let response = common::get_over_tcp(addr, "/api/chats/history?chatId=chat-one").await;
+    let history: Value = serde_json::from_str(&response.body).unwrap();
+    assert!(history["sessions"][0]["records"].as_array().unwrap().iter().all(|row| row["business"] == true));
     assert_eq!(herdr.calls().iter().filter(|c| c["kind"] == "agent_start").count(), 1);
     assert_eq!(herdr.tabs().len(), 1, "rejected requests leave no delayed restoration copy");
 }

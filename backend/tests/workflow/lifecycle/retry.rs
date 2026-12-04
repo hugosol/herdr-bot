@@ -217,7 +217,7 @@ async fn paused_retry_requires_explicit_resume_and_human_confirmation() {
         assert_eq!(action(&s, "retry", body, 409).await["code"], "retry-confirmation-required");
     }
     let addr = s.server.addr();
-    let stranger = ChatCredentials::register(addr, "stranger", json!({"cwd":s.data.path(),"agentType":"omp"})).await;
+    let stranger = ChatCredentials::register(addr, "stranger", json!({"cwd":s.data.path(),"business":true,"agentType":"omp"})).await;
     for chat in [&s.chat("retry-old"), &stranger] {
         let denied = agent_post(addr, chat, "/api/workflow/manager/retry", retry_body()).await;
         assert_eq!(denied.status, 403, "{}", denied.body);
@@ -334,7 +334,7 @@ async fn session_identity_fork_groups_uncertain_dispatch_cannot_retry_until_orig
             let observed: Value = serde_json::from_slice(&observed.stdout).unwrap();
             assert_eq!(observed["result"]["agent"]["agent_session"], native);
             let calls = s.herdr.calls();
-            let manual = ChatCredentials::register(s.server.addr(), native_id, json!({"cwd":cwd,"agentType":"omp"})).await;
+            let manual = ChatCredentials::register(s.server.addr(), native_id, json!({"cwd":cwd,"business":true,"agentType":"omp"})).await;
             let denied = agent_post(s.server.addr(), &manual, "/api/workflow/node/context", json!({})).await;
             assert_eq!(denied.status, 403, "{}", denied.body);
             assert!(result["effects"]["chatId"].is_null());

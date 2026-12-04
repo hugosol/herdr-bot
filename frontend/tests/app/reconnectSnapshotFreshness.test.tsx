@@ -25,6 +25,7 @@ function wireSession(chatId: string, overrides: Record<string, unknown> = {}) {
   return {
     chatId,
     sessionId: `native-${chatId}`,
+    agentType: 'omp',
     sessionName: `会话 ${chatId}`,
     cwd: `E:\\work\\${chatId}`,
     online: true,
@@ -208,7 +209,7 @@ describe('断线后只有一份完整首帧能恢复实况（P45）', () => {
     // 断线期间错过的变化以增量到达：它们各只覆盖一个域，都不能冒充「完整恢复」。
     act(() => {
       source.emit('upsert', { session: wireSession('b') })
-      source.emit('remove', { chatId: 'a' })
+      source.emit('remove', { chatId: 'a', sessionId: 'native-a', agentType: 'omp' })
       source.emit('shutdown', { shutdown: terminal('cancelled') })
     })
     expect(page(0).getByTestId('connection-banner')).toBeVisible()
@@ -361,7 +362,7 @@ describe('页面只提交用户明确的关机意图（P49）', () => {
     expect(calls).toEqual([])
 
     // 清除同样只在后端观察到达时发生。
-    act(() => source.emit('remove', { chatId: 'a' }))
+    act(() => source.emit('remove', { chatId: 'a', sessionId: 'native-a', agentType: 'omp' }))
     expect(page(0).getByTestId('sessions-empty')).toBeVisible()
     expect(calls).toEqual([])
 

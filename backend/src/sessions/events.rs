@@ -28,6 +28,8 @@ pub(crate) struct RegisterData {
     original_workspace_id: Option<String>,
     launch: Option<LaunchCorrelation>,
     #[serde(default)]
+    business: bool,
+    #[serde(default)]
     fork_sources: Vec<ForkSource>,
     #[serde(flatten)]
     extra: std::collections::BTreeMap<String, serde::de::IgnoredAny>,
@@ -100,7 +102,8 @@ pub(crate) enum SessionEventError {
     Offline,
     InvalidNativeSession,
     LaunchMismatch,
-    AlreadyRegistered,
+    SessionOccupied,
+    ChatOccupied,
     HistorySaveFailed,
     RoleConflict,
     RoleUnverified,
@@ -112,6 +115,8 @@ pub(crate) enum SessionEventError {
 impl SessionEventError {
     pub(crate) fn launch_denial(&self) -> Option<(&'static str, &'static str)> {
         match self {
+            Self::SessionOccupied => Some(("session-occupied", "该原生会话仍有登记。")),
+            Self::ChatOccupied => Some(("chat-occupied", "该 Chat 仍有业务登记。")),
             Self::HistorySaveFailed => Some(("history-save-failed", "无法保存本次原生会话记录；未授予接入资格。")),
             Self::RoleConflict => Some(("chat-role-conflict", "本次发起的预期业务角色与已有 Chat 关联冲突；原角色保留，未授予接入资格。")),
             Self::RoleUnverified => Some(("chat-role-unverified", "无法核实已有 Chat 的业务关联；未授予接入资格。")),
@@ -161,7 +166,7 @@ async fn verify_launch_role(state: &AppState, chat_id: &str, role: LaunchRole, a
 }
 
 async fn register(state: &AppState, session_id: String, data: RegisterData) -> Result<SessionEventAccepted, SessionEventError> {
-    let RegisterData { native, launch, original_workspace_id, fork_sources, extra } = data;
+    let RegisterData { native, launch, original_workspace_id, fork_sources, extra, business: declared_business } = data;
     if !extra.is_empty() { return Err(SessionEventError::InvalidNativeSession); }
     native.validate(&session_id)?;
     let admission = match launch {
@@ -170,13 +175,18 @@ async fn register(state: &AppState, session_id: String, data: RegisterData) -> R
             .map_err(|_| SessionEventError::LaunchMismatch)?),
         None => None,
     };
+    let business = admission.as_ref().map_or(declared_business, |admission| admission.business());
     let accepted = {
         let _membership = state.chief.membership.lock().await;
         if state.sessions.inner.lock().await.rows.values().any(|row| row.is_native(&native.agent_type, &session_id)) {
-            return Err(SessionEventError::AlreadyRegistered);
+            if let Some(admission) = &admission {
+                let (code, message) = SessionEventError::SessionOccupied.launch_denial().expect("native occupancy denial");
+                admission.reject(HerdrError::ChatAdmission { code, message });
+            }
+            return Err(SessionEventError::SessionOccupied);
         }
         if let Some(admission) = &admission {
-            admission.claim().map_err(|_| SessionEventError::AlreadyRegistered)?;
+            admission.claim().map_err(|_| SessionEventError::SessionOccupied)?;
         }
         let qualified = async {
             let registration = native.registration(&session_id, original_workspace_id.as_deref());
@@ -185,13 +195,14 @@ async fn register(state: &AppState, session_id: String, data: RegisterData) -> R
                 None => state.history.register(registration, &fork_sources)
                     .map(|group| group.map(|chat_id| RecordedGroup { chat_id, is_new: false })),
             }.map_err(|_| SessionEventError::HistorySaveFailed)?.ok_or(SessionEventError::Ungrouped)?;
-            if state.sessions.inner.lock().await.rows.contains_key(&chat_id) { return Err(SessionEventError::AlreadyRegistered); }
-            if !is_new && let Some(role) = admission.as_ref().and_then(|admission| admission.role()) {
+            if admission.is_some() && declared_business && !business { return Err(SessionEventError::RoleConflict); }
+            if business && state.sessions.inner.lock().await.business_row(&chat_id).is_some() { return Err(SessionEventError::ChatOccupied); }
+            if business && !is_new && let Some(role) = admission.as_ref().and_then(|admission| admission.role()) {
                 let agent = if native.agent_type == "pi" { Agent::Pi } else { Agent::Omp };
                 verify_launch_role(state, &chat_id, role, agent).await?;
             }
             let token = secure_id().map_err(|_| SessionEventError::EntropyUnavailable)?;
-            if admission.as_ref().is_some_and(|admission| admission.is_restore()) {
+            if admission.as_ref().is_some_and(|admission| admission.restores_chief()) {
                 state.chief.register(&chat_id).map_err(|error| SessionEventError::Chief(Box::new(error)))?;
             }
             Ok((chat_id, token))
@@ -222,13 +233,13 @@ async fn register(state: &AppState, session_id: String, data: RegisterData) -> R
             }),
         };
         let row = SessionRow {
-            chat_id: chat_id.clone(), token: token.clone(), managed,
-            session_id, cwd: native.cwd, session_name: native.session_name, agent_type: Some(native.agent_type),
+            chat_id: chat_id.clone(), token: token.clone(), managed, business,
+            session_id, cwd: native.cwd, session_name: native.session_name, agent_type: native.agent_type,
             session_file: native.session_file, model: native.model, pid: native.pid, state: None,
             last_seen: now, online: true, registered_at: now, stamp,
         };
         let view = row.view(now, state.sessions.policy);
-        let old = inner.rows.insert(chat_id.clone(), row);
+        let old = inner.rows.insert(stamp.generation, row);
         debug_assert!(old.is_none());
         state.sessions.hub.publish(Observation::SessionUpsert(view));
         let online_count = inner.rows.values().filter(|row| state.sessions.policy.is_online(row.last_seen, now)).count();
@@ -255,18 +266,16 @@ async fn apply(state: &AppState, event: SessionEvent, credentials: Credentials<'
     let sessions = &state.sessions;
     let mut inner = sessions.inner.lock().await;
     let now = sessions.now();
-    sessions.checked(&inner, credentials, now, online_required)?;
+    let generation = sessions.checked(&inner, credentials, now, online_required)?.stamp.generation;
     if matches!(change, Change::Remove) {
-        let row = inner.rows.remove(&chat_id).expect("authorized row");
-        if let Some(target) = row.managed.and_then(|managed| managed.release_target())
-            && let (Some(pid), Some(kind)) = (row.pid, row.agent_type)
-        {
-            inner.retired_targets.insert(pid, super::RetiredTarget { kind, target, released_at: now });
+        let row = inner.rows.remove(&generation).expect("authorized row");
+        if let Some(target) = row.managed.and_then(|managed| managed.release_target()) && let Some(pid) = row.pid {
+            inner.retired_targets.insert(pid, super::RetiredTarget { kind: row.agent_type.clone(), target, released_at: now });
         }
-        sessions.hub.publish(Observation::SessionRemove { chat_id });
+        sessions.hub.publish(Observation::SessionRemove { chat_id, agent_type: row.agent_type, session_id: row.session_id });
         return Ok(());
     }
-    let row = inner.rows.get_mut(&chat_id).expect("authorized row");
+    let row = inner.rows.get_mut(&generation).expect("authorized row");
     let mut changed = !sessions.policy.is_online(row.last_seen, now);
     match change {
         Change::Status(value) => {

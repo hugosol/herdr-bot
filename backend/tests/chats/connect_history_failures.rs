@@ -210,7 +210,7 @@ async fn session_identity_fork_groups_explicit_retry_allocates_only_the_first_sa
     assert_eq!(after["sessions"], json!([{
         "chatId":chat.chat_id, "firstRecordedAt":1_700_000_002_000u64, "root":{"agentType":"omp","sessionId":"native-id"},
         "title":"Recovered update", "agentType":"omp", "cwd":"C:/literal/project",
-        "records":[{"sessionId":"native-id","sessionName":"Recovered update","agentType":"omp","cwd":"C:/literal/project","firstRecordedAt":1_700_000_002_000u64}]
+        "records":[{"sessionId":"native-id","sessionName":"Recovered update","agentType":"omp","cwd":"C:/literal/project","business":false,"firstRecordedAt":1_700_000_002_000u64}]
     }]));
 }
 

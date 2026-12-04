@@ -59,9 +59,9 @@ describe('SSE 数据源接线', () => {
     source.emit('snapshot', snapshot({ sessions: [wireSession('a'), wireSession('b', { state: 'idle' })] }))
 
     // 已存在的会话就地在原位更新（服务端按注册顺序下发，增量不该把行挪位）。
-    source.emit('upsert', { session: wireSession('a', { sessionId: 'native-fork', state: 'awaiting-input' }) })
+    source.emit('upsert', { session: wireSession('a', { state: 'awaiting-input' }) })
     expect(feed.getSnapshot().sessions.map((session) => [session.chatId, session.sessionId, session.state])).toEqual([
-      ['a', 'native-fork', 'awaiting-input'],
+      ['a', 'native-a', 'awaiting-input'],
       ['b', 'native-b', 'idle'],
     ])
 
@@ -85,21 +85,33 @@ describe('SSE 数据源接线', () => {
       'pi', 'omp', undefined, undefined, undefined, undefined, undefined,
     ])
     source.emit('upsert', { session: wireSession('pi', { agentType: 'omp' }) })
-    expect(feed.getSnapshot().sessions[0].agentType).toBe('omp')
+    expect(feed.getSnapshot().sessions[0].agentType).toBe('pi')
+    expect(feed.getSnapshot().sessions.at(-1)?.agentType).toBe('omp')
     source.emit('upsert', { session: wireSession('pi', { agentType: 'future-harness' }) })
-    expect(feed.getSnapshot().sessions[0]).not.toHaveProperty('agentType')
+    expect(feed.getSnapshot().sessions.at(-1)).not.toHaveProperty('agentType')
+    expect(feed.getSnapshot().sessions[0].agentType).toBe('pi')
     expect(feed.getSnapshot().connection).toBe('live')
   })
 
-  it('removes only the given Chat when two Chats share a native ID', () => {
+  it('keeps same-Chat siblings and cross-agent IDs when one native registration is removed', () => {
     const { feed, source } = subscribed()
-    source.emit('snapshot', snapshot({ sessions: [wireSession('a'), wireSession('b', { sessionId: 'shared' }), wireSession('c', { sessionId: 'shared' })] }))
-
-    source.emit('remove', { chatId: 'b' })
-    expect(feed.getSnapshot().sessions.map((session) => session.chatId)).toEqual(['a', 'c'])
-
-    source.emit('remove', { chatId: 'nope' })
-    expect(feed.getSnapshot().sessions.map((session) => session.chatId)).toEqual(['a', 'c'])
+    source.emit('snapshot', snapshot({ sessions: [
+      wireSession('a', { sessionId: 'shared', agentType: 'omp', business: false }),
+      wireSession('c', { sessionId: 'shared', agentType: 'pi', business: true }),
+    ] }))
+    source.emit('upsert', { session: wireSession('a', { sessionId: 'fork', agentType: 'omp', business: false }) })
+    expect(feed.getSnapshot().sessions.map(row => [row.chatId, row.sessionId, row.agentType, row.business])).toEqual([
+      ['a', 'shared', 'omp', false], ['c', 'shared', 'pi', true], ['a', 'fork', 'omp', false],
+    ])
+    source.emit('upsert', { session: wireSession('a', { sessionId: 'fork', agentType: 'omp', business: false, state: 'awaiting-input' }) })
+    expect(feed.getSnapshot().sessions[0].state).toBe('working')
+    expect(feed.getSnapshot().sessions[2].state).toBe('awaiting-input')
+    source.emit('remove', { chatId: 'a', sessionId: 'shared', agentType: 'omp' })
+    expect(feed.getSnapshot().sessions.map(row => [row.chatId, row.sessionId, row.agentType])).toEqual([
+      ['c', 'shared', 'pi'], ['a', 'fork', 'omp'],
+    ])
+    source.emit('remove', { chatId: 'nope', sessionId: 'fork', agentType: 'omp' })
+    expect(feed.getSnapshot().sessions.map(row => row.sessionId)).toEqual(['shared', 'fork'])
   })
 
   it('视图字段按契约映射：state 缺省或未知即「尚未同步」，online=false 即离线', () => {

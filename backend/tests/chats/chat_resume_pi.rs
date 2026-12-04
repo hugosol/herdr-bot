@@ -65,6 +65,24 @@ async fn pi_history_loads_file_in_recorded_cwd_then_focuses_without_input_or_tas
     assert!(common::same_path(Path::new(actual[0]["actual_cwd"].as_str().unwrap()),root.path()));
 }
 
+#[tokio::test]
+async fn pi_resume_does_not_accept_omp_continuation_links() {
+    let root = TempDir::new("Pi rejects continuation links");
+    let herdr = HerdrFixture::new("pi-invalid-continuation");
+    let original = root.path().join("original.jsonl");
+    let continued = root.path().join("continued.jsonl");
+    std::fs::write(&original, format!("{}\n", json!({"type":"session","id":"pi-old-exact","cwd":root.path()}))).unwrap();
+    std::fs::write(&continued, format!("{}\n", json!({"type":"session","id":"continued-pi","cwd":root.path(),"continuationOf":"pi-old-exact"}))).unwrap();
+    let config = setup(&root, &herdr, Some(&original));
+    let before = std::fs::read(&config.sessions.history_file).unwrap();
+    herdr.set_behavior(json!({"native_session":{"agent":"pi","source":"herdr:pi","kind":"path","value":continued}}));
+    let reply = resume(&config).await;
+    assert_eq!(reply.status, 502, "{}", reply.body);
+    assert_eq!(serde_json::from_str::<Value>(&reply.body).unwrap()["code"], "native-session-mismatch");
+    assert_eq!(std::fs::read(&config.sessions.history_file).unwrap(), before);
+    assert!(!herdr.calls().iter().any(|call| matches!(call["kind"].as_str(), Some("agent_focus" | "agent_prompt"))));
+}
+
 // P10/P12/P14: never load a different file or replace it with a blank launch.
 // Missing Task fixed entries are not a precondition for source-less discovery.
 #[tokio::test]

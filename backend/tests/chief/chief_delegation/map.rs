@@ -295,7 +295,7 @@ async fn session_identity_fork_groups_manager_and_node_keep_distinct_execution_a
     let manager = f.chat("flow-manager");
     assert_eq!(manager.event(addr, "unregister", None).await.status, 200);
     let manager_fork = ChatCredentials::register(addr, "manager-fork", json!({
-        "cwd":f.root.path().join("work"),"agentType":"pi",
+        "cwd":f.root.path().join("work"),"agentType":"pi","business":true,
         "forkSources":[{"kind":"fork","sessionId":"manager-fork","parentSessionId":"flow-manager"}]
     })).await;
     assert_eq!(manager_fork.chat_id, manager.chat_id);
@@ -315,7 +315,7 @@ async fn session_identity_fork_groups_manager_and_node_keep_distinct_execution_a
     let execution = &dispatched["snapshot"]["nodes"]["review"]["execution"];
     let worker = f.chat("role-worker");
     assert_eq!(worker.event(addr, "unregister", None).await.status, 200);
-    let worker_fork = ChatCredentials::register(addr, "worker-fork", json!({"cwd":cwd,"agentType":"pi",
+    let worker_fork = ChatCredentials::register(addr, "worker-fork", json!({"cwd":cwd,"agentType":"pi","business":true,
         "forkSources":[{"kind":"fork","sessionId":"worker-fork","parentSessionId":"role-worker"}]})).await;
     assert_eq!(worker_fork.chat_id, worker.chat_id);
     let context = body(agent_post(addr, &worker_fork, "/api/workflow/node/context", json!({})).await, 200);
@@ -324,7 +324,7 @@ async fn session_identity_fork_groups_manager_and_node_keep_distinct_execution_a
     assert_eq!(agent_post(addr, &worker_fork, "/api/workflow/manager/status", json!({})).await.status, 403);
     assert_eq!(agent_post(addr, &worker, "/api/workflow/node/context", json!({})).await.status, 401);
     let impostor = ChatCredentials::register(addr, "pretend-manager", json!({"cwd":cwd,"agentType":"pi",
-        "sessionName":"flow manager","model":"manager"})).await;
+        "sessionName":"flow manager","model":"manager","business":true})).await;
     assert_eq!(agent_post(addr, &impostor, "/api/workflow/manager/status", json!({})).await.status, 403);
     let approve = |credentials: &ChatCredentials, execution_id: &Value| {
         let credentials = credentials.clone();

@@ -39,6 +39,10 @@ use crate::sessions::observation::{Hub, Observation};
 use crate::sessions::{SessionView, SessionsState, StateValue};
 use crate::shutdown::power_off::{PowerOff, PowerOffFailure, ShutdownOutcome};
 
+fn has_working_session(views: &[SessionView], chat_id: &str) -> bool {
+    views.iter().any(|row| row.chat_id == chat_id && row.online && row.state == Some(StateValue::Working))
+}
+
 /// 关机安排的阶段：调用者可据此区分「没有安排」「还在倒计时」「执行已开始」与三种终局。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -213,94 +217,48 @@ impl ShutdownState {
     /// [`MonitorRefusal::CountdownActive`]。已经监听的会话再次提交选中值只是重申（不反向翻转、也不重置
     /// 任何安排）；提交未选中值表示撤销，撤销未监听的会话是无副作用的重申。
     ///
-    /// 新增会在暂存之后**核对一次**：命令处理期间登记可能被清除或注销，这时集合里不能留下不存在的身份
-    /// （P40）。核对失败就撤销这次尚未发布的暂存改动，并按当前事实给出拒绝——因此没有任何观察者
-    /// 看到过幽灵成员，也不需要等下一遍维护修复。
-    ///
-    /// 集合变化后在同一把锁内立即重判：撤销或新增都可能让非空集合立即形成安排（P30、P31）。
+    /// 在同一份当前登记下变更并重判监听集合，避免根据已经过时的成员状态安排关机。
     pub async fn set_monitoring(
         self: &Arc<Self>,
         chat_id: &str,
         selected: bool,
     ) -> Result<ShutdownView, MonitorRefusal> {
-        // 资格与状态都按「命令到达时」的当前快照裁定：页面曾经看到什么不参与判定。
-        let views = self.sessions.snapshot().await;
-
-        // 这次命令的集合改动；此时还没有发布任何帧，因此失败时可以原样撤销。
-        let added = {
-            let mut inner = self.inner.lock().await;
+        let mut inner = self.inner.lock().await;
+        let (view, created) = self.sessions.with_snapshot(|views| {
             let server_time = epoch_millis();
-            let Some(row) = views
-                .iter()
-                .find(|session| session.chat_id == chat_id)
-            else {
+            if !views.iter().any(|row| row.chat_id == chat_id) {
                 return Err(MonitorRefusal::UnknownSession);
-            };
+            }
 
             if selected {
                 if inner.monitored.contains(chat_id) {
                     // 重申同一个目标值：集合不变，也不重置任何安排。
-                    return Ok(view_locked(&inner, server_time));
+                    return Ok((view_locked(&inner, server_time), None));
                 }
                 if inner.active.is_some() {
                     return Err(MonitorRefusal::CountdownActive);
                 }
-                if !row.online || row.state != Some(StateValue::Working) {
+                if !has_working_session(&views, chat_id) {
                     return Err(MonitorRefusal::NotEligible);
                 }
                 inner.monitored.insert(chat_id.to_string());
-                true
-            } else if inner.monitored.remove(chat_id) {
-                false
-            } else {
-                // 撤销一个没有在监听的会话：无副作用的重申。
-                return Ok(view_locked(&inner, server_time));
+            } else if !inner.monitored.remove(chat_id) {
+                return Ok((view_locked(&inner, server_time), None));
             }
-        };
 
-        // 新增之后核对一次：集合里不能留下在这次命令处理期间已经不存在的登记。
-        let views = if added {
-            let verified = self.sessions.snapshot().await;
-            match verified
-                .iter()
-                .find(|session| session.chat_id == chat_id)
-            {
-                Some(row) if row.online && row.state == Some(StateValue::Working) => verified,
-                Some(_) => {
-                    self.discard_pending_addition(chat_id).await;
-                    return Err(MonitorRefusal::NotEligible);
-                }
-                None => {
-                    self.discard_pending_addition(chat_id).await;
-                    return Err(MonitorRefusal::UnknownSession);
-                }
-            }
-        } else {
-            views
-        };
-
-        let (view, created) = {
-            let mut inner = self.inner.lock().await;
-            let server_time = epoch_millis();
             // 集合变了：同一把锁内重判，移出与自动触发都不会漏。
             let (judged, created) = self.judge_locked(&mut inner, &views, server_time);
             // 集合变化**本身**也是一次可见变化：重判没有额外变化时，仍要下发当前集合，
             // 否则其他前端看不到这次新增或撤销。
             let view = judged.unwrap_or_else(|| view_locked(&inner, server_time));
             self.hub.publish(Observation::Shutdown(view.clone()));
-            (view, created)
-        };
-
+            Ok((view, created))
+        }).await?;
+        drop(inner);
         if let Some(created) = created {
             self.spawn_expiry(created);
         }
         Ok(view)
-    }
-
-    /// 撤销一次还没有发布的暂存新增：登记在命令处理期间消失了，集合里不留幽灵成员。
-    async fn discard_pending_addition(&self, chat_id: &str) {
-        let mut inner = self.inner.lock().await;
-        inner.monitored.remove(chat_id);
     }
 
     /// 会话状态可能已经变化：按最新快照重判一次监听集合。
@@ -309,22 +267,18 @@ impl ShutdownState {
     /// 「没有事件的那些变化」（上报过期、登记被清除）也会被发现。没有监听成员时什么也不用看——
     /// 空集合既不触发安排，也没有可移出的成员。
     pub async fn sessions_changed(self: &Arc<Self>) -> Option<ShutdownView> {
-        {
-            let inner = self.inner.lock().await;
-            if inner.monitored.is_empty() {
-                return None;
-            }
+        let mut inner = self.inner.lock().await;
+        if inner.monitored.is_empty() {
+            return None;
         }
-
-        let views = self.sessions.snapshot().await;
-        let (published, created) = {
-            let mut inner = self.inner.lock().await;
+        let (published, created) = self.sessions.with_snapshot(|views| {
             let (published, created) = self.judge_locked(&mut inner, &views, epoch_millis());
             if let Some(view) = &published {
                 self.hub.publish(Observation::Shutdown(view.clone()));
             }
             (published, created)
-        };
+        }).await;
+        drop(inner);
         if let Some(created) = created {
             self.spawn_expiry(created);
         }
@@ -357,10 +311,8 @@ impl ShutdownState {
         // 离线成员不满足条件（哪怕它最后上报的是等待用户输入）；成员的历史状态不参与判定。
         let all_ready = !inner.monitored.is_empty()
             && inner.monitored.iter().all(|id| {
-                views.iter().any(|session| {
-                    &session.chat_id == id
-                        && session.online
-                        && session.state == Some(StateValue::AwaitingInput)
+                views.iter().filter(|session| &session.chat_id == id).all(|session| {
+                    session.online && session.state == Some(StateValue::AwaitingInput)
                 })
             });
 

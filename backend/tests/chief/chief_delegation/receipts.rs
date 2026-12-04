@@ -138,7 +138,7 @@ async fn restored_independent_sender_and_direct_manager_resend_original_without_
         if let Some(independent) = independent {
             f.restore("same-task-other-chat", &independent).await;
             let denied = f.agent("same-task-other-chat", &format!("{path}/resend"), json!({})).await;
-            assert_eq!(denied.status, 403, "{}", denied.body);
+            assert_eq!(denied.status, 401, "{}", denied.body);
         }
         assert_eq!(prompts(&f), before_resume, "neither resumed Chat replays its original input");
         assert_eq!(body(get_over_tcp(f.server.addr(), &filter).await, 200), delegations);

@@ -101,8 +101,10 @@ pub(crate) async fn send(state: &AppState, recipient: &Target, text: &str) -> Re
         Target::CurrentChief => claim.as_ref().and_then(|claim| claim.chat_id.as_ref())
             .ok_or(MessageError::ChiefOccupied)?,
     };
-    let verified = state.sessions.verify_target(&state.herdr, chat_id).await
-        .map_err(MessageError::HostLookup)?;
+    let verified = match recipient {
+        Target::Chat { .. } => state.sessions.verify_chat_target(&state.herdr, chat_id).await,
+        Target::CurrentChief => state.sessions.verify_target(&state.herdr, chat_id).await,
+    }.map_err(MessageError::HostLookup)?;
     let target = {
         // The native lookup awaited external I/O. Commit authorization only
         // after checking the same live registration and the same chief claim.

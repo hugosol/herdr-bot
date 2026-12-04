@@ -100,6 +100,7 @@ struct Pending {
     kind: &'static str,
     cwd: Option<String>,
     origin: Origin,
+    business: bool,
     state: watch::Sender<State>,
 }
 
@@ -119,13 +120,16 @@ impl Pending {
     }
 }
 
-struct ExpectedSession { chat_id: String, id: String, file: Option<String> }
+struct ExpectedSession { chat_id: String, id: String, file: Option<String>, chief: bool }
 
 impl ExpectedSession {
-    fn matches(&self, native: &NativeSession) -> bool {
-        native.session_id == self.id && self.file.as_deref().is_none_or(|selected| {
-            native.session_file.as_deref().is_some_and(|path| same_launch_path(path, selected))
-        })
+    async fn matches(&self, native: &NativeSession, kind: &str) -> bool {
+        if native.session_id == self.id {
+            return self.file.as_deref().is_none_or(|selected| {
+                native.session_file.as_deref().is_some_and(|path| same_launch_path(path, selected))
+            });
+        }
+        kind == "omp" && super::identity::omp_continues(&self.id, self.file.as_deref(), native).await
     }
 
     fn pending_file(native: &NativeSession) -> bool {
@@ -192,19 +196,19 @@ impl Launches {
         Self { pending: Mutex::new(HashMap::new()), clock: sessions.clock(), sessions }
     }
 
-    pub(crate) fn begin_task(self: &Arc<Self>, kind: &'static str, cwd: Option<&str>, facts: TaskLaunch, role: LaunchRole) -> Result<Launch, HerdrError> {
-        self.track(kind, cwd, Origin::Task { facts, role })
+    pub(crate) fn begin_task(self: &Arc<Self>, kind: &'static str, cwd: Option<&str>, facts: TaskLaunch, role: LaunchRole, business: bool) -> Result<Launch, HerdrError> {
+        self.track(kind, cwd, Origin::Task { facts, role }, business)
     }
 
-    pub(crate) fn begin_restore(self: &Arc<Self>, chat_id: &str, kind: &'static str, cwd: Option<&str>, session_id: &str, file: Option<&str>) -> Result<Launch, HerdrError> {
-        self.track(kind, cwd, Origin::Restore(ExpectedSession { chat_id: chat_id.to_owned(), id: session_id.to_owned(), file: file.map(str::to_owned) }))
+    pub(crate) fn begin_restore(self: &Arc<Self>, chat_id: &str, kind: &'static str, cwd: Option<&str>, session_id: &str, file: Option<&str>, business: bool, chief: bool) -> Result<Launch, HerdrError> {
+        self.track(kind, cwd, Origin::Restore(ExpectedSession { chat_id: chat_id.to_owned(), id: session_id.to_owned(), file: file.map(str::to_owned), chief }), business)
     }
 
-    fn track(self: &Arc<Self>, kind: &'static str, cwd: Option<&str>, origin: Origin) -> Result<Launch, HerdrError> {
+    fn track(self: &Arc<Self>, kind: &'static str, cwd: Option<&str>, origin: Origin, business: bool) -> Result<Launch, HerdrError> {
         let generate = || super::secure_id().map_err(|error| HerdrError::NotStarted(format!("launch entropy unavailable: {error}")));
         let id = generate()?;
         let pending = Arc::new(Pending {
-            target_id: generate()?, kind, cwd: cwd.map(str::to_owned), origin,
+            target_id: generate()?, kind, cwd: cwd.map(str::to_owned), origin, business,
             state: watch::channel(State::default()).0,
         });
         self.pending.lock().unwrap().insert(id.clone(), Arc::clone(&pending));
@@ -219,13 +223,15 @@ impl Launches {
         if launch.target_id != pending.target_id || kind != pending.kind || pid == 0 || !Path::new(cwd).is_absolute()
             || pending.cwd.as_deref().is_some_and(|expected| !same_launch_path(cwd, expected))
             || session_file.is_some_and(|path| !Path::new(path).is_absolute())
-            || pending.restore().is_some_and(|selected| selected.id != session_id || !Path::new(cwd).is_dir())
+            || pending.restore().is_some() && !Path::new(cwd).is_dir()
         { return Err(()); }
         let mut receiver = pending.state.subscribe();
         let target = tokio::time::timeout(READY_TIMEOUT, receiver.wait_for(|state| state.target.is_some() || state.closed))
             .await.map_err(|_| ())?.map_err(|_| ())?.target.clone().ok_or(())?;
         let native = target.verify(herdr, kind, cwd, pid, session_id, session_file).await.map_err(|_| ())?;
-        if pending.restore().is_some_and(|selected| !selected.matches(&native) || ExpectedSession::pending_file(&native)) { return Err(()); }
+        if let Some(selected) = pending.restore() {
+            if ExpectedSession::pending_file(&native) || !selected.matches(&native, kind).await { return Err(()); }
+        }
         let owner = Owner { session_id: session_id.to_owned(), pid, cwd: cwd.to_owned(), session_file: session_file.map(str::to_owned) };
         Ok(Admission { pending, target, owner, native })
     }
@@ -271,7 +277,9 @@ impl Launches {
         let verified = target.verify(herdr, pending.kind, &owner.cwd, owner.pid, &owner.session_id, owner.session_file.as_deref()).await;
         let (error, terminal) = match verified {
             Ok(_) if wrong_kind => (Some(native_error("reported recovery agent type conflicts with the selected Chat")), true),
-            Ok(native) if pending.restore().is_some_and(|selected| !selected.matches(&native)) => (Some(HerdrError::NativeSessionMismatch), true),
+            Ok(native) if {
+                if let Some(selected) = pending.restore() { !selected.matches(&native, pending.kind).await } else { false }
+            } => (Some(HerdrError::NativeSessionMismatch), true),
             Ok(native) if pending.restore().is_some() && ExpectedSession::pending_file(&native) => return Err(()),
             Ok(_) => (None, false),
             Err(LaunchVerificationError::OfficialIdentity(error)) => (Some(error), true),
@@ -320,7 +328,9 @@ impl Launches {
 }
 
 impl Admission {
-    pub(crate) fn is_restore(&self) -> bool { self.pending.restore().is_some() }
+    pub(crate) fn business(&self) -> bool { self.pending.business }
+
+    pub(crate) fn restores_chief(&self) -> bool { self.pending.restore().is_some_and(|expected| expected.chief) }
 
     pub(crate) fn role(&self) -> Option<LaunchRole> {
         match &self.pending.origin {
@@ -332,9 +342,15 @@ impl Admission {
     pub(crate) fn save_history(&self, history: &History, registration: Registration<'_>, sources: &[ForkSource]) -> std::io::Result<Option<RecordedGroup>> {
         match &self.pending.origin {
             Origin::Task { facts, .. } => history.record_zone(&self.native, self.pending.kind, registration.session_name, facts, sources),
-            Origin::Restore(expected) => history.selection(&RecordSelector { chat_id: expected.chat_id.clone(),
-                agent_type: self.pending.kind.into(), session_id: expected.id.clone() })
-                .map(|selected| selected.map(|selected| RecordedGroup { chat_id: selected.chat_id, is_new: false })),
+            Origin::Restore(expected) => {
+                let selected = RecordSelector { chat_id: expected.chat_id.clone(),
+                    agent_type: self.pending.kind.into(), session_id: expected.id.clone() };
+                if self.native.session_id == expected.id {
+                    history.selection(&selected).map(|selected| selected.map(|selected| RecordedGroup { chat_id: selected.chat_id, is_new: false }))
+                } else {
+                    history.record_restore(registration, &selected)
+                }
+            },
         }
     }
 
@@ -530,8 +546,10 @@ impl Launch {
 
     async fn verify(&self, herdr: &HerdrClient, target: &LaunchTarget, owner: &Owner, chat_id: &str) -> Result<NativeSession, HerdrError> {
         let identity = target.verify(herdr, self.pending.kind, &owner.cwd, owner.pid, &owner.session_id, owner.session_file.as_deref()).await?;
-        if self.pending.restore().is_some_and(|selected| !selected.matches(&identity) || ExpectedSession::pending_file(&identity)) {
-            return Err(HerdrError::NativeSessionMismatch);
+        if let Some(selected) = self.pending.restore() {
+            if ExpectedSession::pending_file(&identity) || !selected.matches(&identity, self.pending.kind).await {
+                return Err(HerdrError::NativeSessionMismatch);
+            }
         }
         self.require_admission(chat_id).await?;
         Ok(identity)
