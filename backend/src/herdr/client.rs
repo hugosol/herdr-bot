@@ -5,9 +5,9 @@
 //! 不会被解释成命令。选择 CLI 而不是直接连 socket 只是一个 adapter 选择；对上层而言，它只暴露
 //! Workspace 查询、Tab 创建、agent 启动/就绪、原生身份查找、已有目标聚焦与初始输入提交。
 //!
-//! 所有命令都是一次调用：失败、超时或无法解析都不自动重试，也不回退到其他 Workspace。成功响应
-//! 只表示 Herdr 接受了那一步；`agent.start` 的 CLI 语义是目标 agent 已可交互，`agent.prompt`
-//! 只表示提交被接受，不表示模型完成任务。
+//! 写命令不会因失败、超时或无法解析而自动重放，也不回退到其他 Workspace。成功响应只表示
+//! Herdr 接受了那一步；`agent.start` 的 CLI 语义是目标 agent 已可交互，`agent.prompt`
+//! 只表示提交被接受，不表示模型完成任务。只读核验可以等待同一目标尚未发布的 agent 类型。
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -682,11 +682,33 @@ impl LaunchTarget {
         let valid_cwd = |path: &str| super::launch::same_launch_path(path, cwd);
         match (&self.control, &herdr.host) {
             (LaunchControl::Tui { alias }, Host::Tui(_)) => {
-                let observation = herdr.run("agent get", &["agent".into(), "get".into(), alias.clone()], QUERY_TIMEOUT).await?;
-                let agent = observation.pointer("/result/agent").ok_or_else(|| native_error("missing launched agent"))?;
-                if NavigationTarget::from_agent(agent)? != self.location || nonempty(agent.get("agent")) != Some(kind) {
-                    return Err(native_error("TUI launch has another target or agent").into());
-                }
+                let args = ["agent".into(), "get".into(), alias.clone()];
+                let mut deadline = None;
+                let agent = loop {
+                    let timeout = deadline.map_or(QUERY_TIMEOUT, |end: tokio::time::Instant| {
+                        end.saturating_duration_since(tokio::time::Instant::now())
+                    });
+                    let mut observation = herdr.run("agent get", &args, timeout).await?;
+                    let agent = observation.pointer_mut("/result/agent").map(Value::take)
+                        .ok_or_else(|| native_error("missing launched agent"))?;
+                    if NavigationTarget::from_agent(&agent)? != self.location {
+                        return Err(native_error("TUI launch resolves to a different navigation target").into());
+                    }
+                    match agent.get("agent") {
+                        Some(Value::String(observed)) if observed == kind => break agent,
+                        None | Some(Value::Null) => {},
+                        _ => return Err(native_error("TUI launch reports a different agent kind").into()),
+                    }
+                    // The correlated pane can exist before Herdr publishes its agent kind.
+                    // Wait only for that missing fact; never reuse a prior target observation.
+                    let now = tokio::time::Instant::now();
+                    let end = *deadline.get_or_insert(now + Duration::from_secs(3));
+                    let next = now + Duration::from_millis(100);
+                    if next >= end {
+                        return Err(native_error("TUI launch did not publish an agent kind").into());
+                    }
+                    tokio::time::sleep_until(next).await;
+                };
                 let process = herdr.run("pane process-info", &["pane".into(), "process-info".into(), "--pane".into(), self.location.pane_id.clone()], QUERY_TIMEOUT).await?;
                 let pane = process.pointer("/result/process_info").ok_or_else(|| native_error("missing pane process information"))?;
                 if nonempty(pane.get("pane_id")) != Some(self.location.pane_id.as_str())
@@ -700,7 +722,7 @@ impl LaunchTarget {
                 if agent.get("agent_session").is_some_and(|value| !value.is_null()) {
                     // The pane/process is independently matched. A bad official
                     // reference is a host failure, not just an unusable report.
-                    let official = super::identity::native_from_agent(agent, kind, tokio::time::Instant::now() + QUERY_TIMEOUT)
+                    let official = super::identity::native_from_agent(&agent, kind, tokio::time::Instant::now() + QUERY_TIMEOUT)
                         .await.map_err(LaunchVerificationError::OfficialIdentity)?;
                     if !valid_cwd(&official.cwd) {
                         return Err(LaunchVerificationError::OfficialIdentity(native_error("official TUI identity cwd conflicts with launch directory")));
