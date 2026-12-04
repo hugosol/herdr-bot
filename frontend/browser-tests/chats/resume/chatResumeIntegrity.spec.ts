@@ -76,14 +76,14 @@ async function saveEvidence(page: Page, info: TestInfo, label: string, evidence:
   await info.attach(label, { path: file, contentType: 'application/json' })
 }
 
-// P15 combined slice. Independent contract outcome: all three actual choices
-// survive to confirmed success. Plausible violation: last fallback overwrites
-// earlier reasons, or filtered mode silently becomes native discovery.
+// P15: restore the selected native file while composing the extension and
+// Workspace degradations. Neither fallback can replace the native target.
 for (const agent of ['pi', 'omp'] as const) {
   for (const policy of ['filtered', 'discovery'] as const) {
-    test(`${agent} ${policy} combines exact ID and deleted Workspace without losing a degradation`, async ({ page }, info) => {
+    test(`${agent} ${policy} retains the exact native file through Workspace and extension degradations`, async ({ page }, info) => {
       const s = await prepare(agent, policy)
-      fs.unlinkSync(s.native)
+      const nativeBefore = fs.readFileSync(s.native)
+      server!.setHerdrBehavior({ ...s.identity, native_session: { ...s.identity.native_session, kind: 'path', value: s.native } })
       fs.writeFileSync(path.join(s.root, 'herdr', 'workspaces.json'), JSON.stringify([{ workspace_id: 'w-fallback', label: 'bot-playground', focused: true }]))
       const historyBefore = fs.readFileSync(s.historyFile)
       const row = await openHistory(page, s)
@@ -92,9 +92,9 @@ for (const agent of ['pi', 'omp'] as const) {
       const result = await response.json()
       expect(response.status()).toBe(200)
       expect(result.outcome).toBe('restored')
-      expect(result.degradations.map((d: { element: string }) => d.element)).toEqual(['session-file', policy === 'filtered' ? 'extension' : 'extensions', 'workspace'])
+      expect(result.degradations.map((d: { element: string }) => d.element)).toEqual([policy === 'filtered' ? 'extension' : 'extensions', 'workspace'])
       const status = row.getByRole('status')
-      for (const text of ['恢复存在降级', s.native, `精确原生 ID ${s.id}`, '当前宿主未找到原 Workspace', 'w-target', '唯一默认 Workspace', 'w-fallback', '已确认恢复同一']) await expect(status).toContainText(text)
+      for (const text of ['恢复存在降级', '当前宿主未找到原 Workspace', 'w-target', '唯一默认 Workspace', 'w-fallback', '已确认恢复同一']) await expect(status).toContainText(text)
       for (const item of result.degradations) {
         await expect(status).toContainText(item.reason)
         await expect(status).toContainText(item.strategy)
@@ -109,7 +109,7 @@ for (const agent of ['pi', 'omp'] as const) {
       expect(result.target.workspaceId).toBe('w-fallback')
       const calls = server!.herdrCalls().slice(offset)
       expect(calls.filter(c => c.kind === 'agent_start')).toHaveLength(1)
-      expect(calls.find(c => c.kind === 'agent_start')!.args).toEqual([...(policy === 'filtered' ? ['--no-extensions', ...(agent === 'pi' ? ['--extension', 'builtin:mcp', '--extension', 'builtin:tool-search', '--extension', 'builtin:codemode'] : []), '--extension', s.fixed] : []), '--extension', s.connect, agent === 'pi' ? '--session' : '--resume', s.id])
+      expect(calls.find(c => c.kind === 'agent_start')!.args).toEqual([...(policy === 'filtered' ? ['--no-extensions', ...(agent === 'pi' ? ['--extension', 'builtin:mcp', '--extension', 'builtin:tool-search', '--extension', 'builtin:codemode'] : []), '--extension', s.fixed] : []), '--extension', s.connect, agent === 'pi' ? '--session' : '--resume', s.native])
       // History rendering may independently resolve Workspace labels.
       const effects = calls.filter(c => c.kind !== 'workspace_list')
       expect(effects[0].kind).toBe('tab_create')
@@ -118,8 +118,8 @@ for (const agent of ['pi', 'omp'] as const) {
       expect(effects.slice(2, -1).every(c => c.kind === 'agent_get')).toBe(true)
       expect(effects.at(-1)?.kind).toBe('agent_focus')
       expect(fs.readFileSync(s.historyFile)).toEqual(historyBefore)
-      expect(fs.existsSync(s.native)).toBe(false)
-      await saveEvidence(page, info, `${agent}-${policy}-combined`, { result, calls, historyUnchanged: true, nativeStillAbsent: true })
+      expect(fs.readFileSync(s.native)).toEqual(nativeBefore)
+      await saveEvidence(page, info, `${agent}-${policy}-combined`, { result, calls, historyUnchanged: true, nativeUnchanged: true })
     })
   }
 }
@@ -180,7 +180,6 @@ for (const agent of ['pi', 'omp'] as const) {
       if (stop === 'session') {
         fs.writeFileSync(s.native, `${JSON.stringify({ type: 'session', version: 3, id: 'another-native-chat', cwd: s.cwd })}\n`)
       } else {
-        fs.unlinkSync(s.native)
         if (stop === 'workspace-query') server!.setHerdrBehavior({ ...s.identity, fail_workspace_list: true })
         else fs.writeFileSync(path.join(s.root, 'herdr', 'workspaces.json'), JSON.stringify([{ workspace_id: 'w-other', label: 'Not the configured default' }]))
       }
@@ -192,16 +191,15 @@ for (const agent of ['pi', 'omp'] as const) {
       expect(result.outcome).toBe('failed')
       expect(result.stage).toBe(stop === 'session' ? 'session' : 'workspace')
       expect(result.code).toBe(stop === 'session' ? 'native-session-mismatch' : stop === 'workspace-query' ? 'herdr-command-failed' : 'workspace-not-found')
-      expect(result.degradations.map((d: { element: string }) => d.element)).toEqual(stop === 'session' ? [] : ['session-file', 'extension'])
+      expect(result.degradations.map((d: { element: string }) => d.element)).toEqual(stop === 'session' ? [] : ['extension'])
       expect(result.fallback).toBe(false)
       const alert = row.getByRole('alert')
       await expect(alert).toContainText('尚未确认恢复成功')
-      for (const text of ['已回退到', '显式加载必需的 connect-bot', '已确认恢复同一']) await expect(alert).not.toContainText(text)
+      for (const text of ['已回退到', '显式加载必需的 connect-bot', '已确认恢复同一', '精确原生 ID']) await expect(alert).not.toContainText(text)
       if (stop === 'session') {
         await expect(alert).not.toContainText('跳过此扩展')
-        await expect(alert).not.toContainText('精确原生 ID')
       } else {
-        for (const text of ['精确原生 ID', 'Secondary fixed marker', '入口不存在', '跳过']) await expect(alert).toContainText(text)
+        for (const text of ['Secondary fixed marker', '入口不存在', '跳过']) await expect(alert).toContainText(text)
       }
       const calls = server!.herdrCalls().slice(offset)
       expect(calls.filter(c => c.kind === 'agent_list')).toHaveLength(0)
