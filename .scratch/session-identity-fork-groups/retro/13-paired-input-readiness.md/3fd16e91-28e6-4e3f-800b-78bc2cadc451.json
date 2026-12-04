@@ -1,0 +1,61 @@
+{
+  "feature": "session-identity-fork-groups",
+  "ticket": "13-paired-input-readiness.md",
+  "run_id": "3fd16e91-28e6-4e3f-800b-78bc2cadc451",
+  "parent_session_id": "01a23d92-2cf0-7097-98f1-9a88dbb09a98",
+  "parent_session_file": "C:\\Users\\hugos\\.omp\\agent\\sessions\\--E--Developer-myhub-herdr-bot--\\2026-12-03T20-21-59-664Z_01a23d92-2cf0-7097-98f1-9a88dbb09a98.jsonl",
+  "workspace": "E:\\Developer\\myhub\\herdr-bot",
+  "tool_call_id": "b5bd8670-dcb1-4133-b3f1-c7d00a4bb3ff",
+  "started_at": "2026-12-03T22:48:42.635Z",
+  "tdd_status": "completed",
+  "retro_status": "skipped",
+  "tdd_finished_at": "2026-12-03T23:31:41.119Z",
+  "tdd_result": {
+    "index": 0,
+    "id": "13-paired-input-readinessmd-b5bd8670-dcb1-4133-b",
+    "agent": "tdd",
+    "agentSource": "user",
+    "task": "Complete assignment thoroughly:\n\n在当前 worktree 实现唯一票据：E:\\Developer\\myhub\\herdr-bot\\.scratch\\session-identity-fork-groups\\implementation\\13-paired-input-readiness.md。\n本票唯一实现代理拥有下列全部仓库 worktrees；先读取每个 worktree 的项目指令，可在任意列出的仓库完成本票，勿修改未列出的仓库：\n[\n  {\n    \"repository\": \"bot\",\n    \"branch\": \"hyper/session-identity-fork-groups/13-paired-input-readiness-6366e9-fa845e94eeea\",\n    \"cwd\": \"C:\\\\Users\\\\hugos\\\\AppData\\\\Local\\\\Temp\\\\hyper-ticket-wBu3Nh\"\n  },\n  {\n    \"repository\": \"toolkit\",\n    \"branch\": \"hyper/session-identity-fork-groups/13-paired-input-readiness-6366e9-be45453e4513\",\n    \"cwd\": \"C:\\\\Users\\\\hugos\\\\AppData\\\\Local\\\\Temp\\\\hyper-ticket-X98uK2\"\n  },\n  {\n    \"repository\": \"tester\",\n    \"branch\": \"hyper/session-identity-fork-groups/13-paired-input-readiness-6366e9-089b94077061\",\n    \"cwd\": \"C:\\\\Users\\\\hugos\\\\AppData\\\\Local\\\\Temp\\\\hyper-ticket-JIESTF\"\n  }\n]\n协调仓集成分支：dev\nspec：E:\\Developer\\myhub\\herdr-bot\\.scratch\\session-identity-fork-groups\\spec.md\ncontract：E:\\Developer\\myhub\\herdr-bot\\.scratch\\session-identity-fork-groups\\contract.md\n这是本票首次执行。\n遵守 tdd skill，自行负责本票验收并报告实际验证与未完成事项。完成后尽快提交本票实现，交出 worktree，由独立集成子代理接管。不要修改其他票据或工作流报告，不操作集成分支工作区，不自行合入集成分支，不调用 retro、不派发其他票据。不得 reset 丢弃既有工作。",
+    "assignment": "在当前 worktree 实现唯一票据：E:\\Developer\\myhub\\herdr-bot\\.scratch\\session-identity-fork-groups\\implementation\\13-paired-input-readiness.md。\n本票唯一实现代理拥有下列全部仓库 worktrees；先读取每个 worktree 的项目指令，可在任意列出的仓库完成本票，勿修改未列出的仓库：\n[\n  {\n    \"repository\": \"bot\",\n    \"branch\": \"hyper/session-identity-fork-groups/13-paired-input-readiness-6366e9-fa845e94eeea\",\n    \"cwd\": \"C:\\\\Users\\\\hugos\\\\AppData\\\\Local\\\\Temp\\\\hyper-ticket-wBu3Nh\"\n  },\n  {\n    \"repository\": \"toolkit\",\n    \"branch\": \"hyper/session-identity-fork-groups/13-paired-input-readiness-6366e9-be45453e4513\",\n    \"cwd\": \"C:\\\\Users\\\\hugos\\\\AppData\\\\Local\\\\Temp\\\\hyper-ticket-X98uK2\"\n  },\n  {\n    \"repository\": \"tester\",\n    \"branch\": \"hyper/session-identity-fork-groups/13-paired-input-readiness-6366e9-089b94077061\",\n    \"cwd\": \"C:\\\\Users\\\\hugos\\\\AppData\\\\Local\\\\Temp\\\\hyper-ticket-JIESTF\"\n  }\n]\n协调仓集成分支：dev\nspec：E:\\Developer\\myhub\\herdr-bot\\.scratch\\session-identity-fork-groups\\spec.md\ncontract：E:\\Developer\\myhub\\herdr-bot\\.scratch\\session-identity-fork-groups\\contract.md\n这是本票首次执行。\n遵守 tdd skill，自行负责本票验收并报告实际验证与未完成事项。完成后尽快提交本票实现，交出 worktree，由独立集成子代理接管。不要修改其他票据或工作流报告，不操作集成分支工作区，不自行合入集成分支，不调用 retro、不派发其他票据。不得 reset 丢弃既有工作。",
+    "description": "Implement paired input readiness ticket",
+    "lastIntent": "Committing paired tester evidence implementation",
+    "exitCode": 0,
+    "output": "Tester 实现已提交为 `99ae5f4ab8`，未修改 bot、toolkit 或 pi-durable。**票据 13 未通过自动验收。**\n\n- 真实 OMP/Pi 矩阵执行 **42 格：30 通过、12 失败**，退出码 1。双宿主的三阶段首次放行、失败与超时拒绝、失败后明确重试、等待中原生切换、fork/Resume、普通请求和输入触发的自动压缩均有通过证据。\n- **P43 的 12 格失败**：两种已安装宿主都将 `/connect-bot` 和 `/connect-bot off` 排在挂起输入之后。旧输入先超时；10 格随后观察到管理命令生效及新输入执行，两个接入阶段重试格未观察到新请求。未找到可让同一原生命令绕过队列的公开入口，未修改宿主安装。\n- 证据扫描覆盖 46 次 token 签发，未发现泄露；84 个 Windows Job 退出记录，无清理错误。未经 `input` 的内部请求、自动续跑和扩展触发不在验证范围。\n\nbot 的两个定向目标分别 **2、6 通过**，前端与 Cargo 构建成功；toolkit 类型与集成检查通过，清除继承的启动环境后定向 **56 通过**；tester 本票自测 **4 通过**，受影响设施另 **7 通过**。\n\n完整矩阵和逐格证据见 `%TEMP%\\s13-input-current\\summary.json`。各仓命令、原始输出及退出码保留在 `%TEMP%\\s13-check-{bot,toolkit,tester}`。P32/P33 真实模型试用材料见 `verification/session-identity-input-human.md`；6 格仍待 16/17 用户签收。",
+    "stderr": "",
+    "truncated": false,
+    "durationMs": 2578199,
+    "tokens": 514855,
+    "requests": 165,
+    "contextTokens": 299526,
+    "contextWindow": 922000,
+    "modelOverride": [
+      "openai-codex/gpt-6.2-sol:high"
+    ],
+    "resolvedModel": "openai-codex/gpt-6.2-sol:high",
+    "resolvedModelIdentity": "openai-codex/gpt-6.2-sol",
+    "resolvedThinkingLevel": "high",
+    "aborted": false,
+    "usage": {
+      "input": 452031,
+      "output": 62824,
+      "cacheRead": 35196160,
+      "cacheWrite": 0,
+      "totalTokens": 35711015,
+      "reasoningTokens": 15530,
+      "cost": {
+        "input": 0.9040620000000003,
+        "output": 0.6282399999999996,
+        "cacheRead": 3.519615999999999,
+        "cacheWrite": 0,
+        "total": 5.051917999999999
+      }
+    },
+    "outputPath": "C:\\Users\\hugos\\.omp\\agent\\sessions\\--E--Developer-myhub-herdr-bot--\\2026-12-03T20-21-59-664Z_01a23d92-2cf0-7097-98f1-9a88dbb09a98\\13-paired-input-readinessmd-b5bd8670-dcb1-4133-b.md",
+    "outputMeta": {
+      "lineCount": 9,
+      "charCount": 742
+    }
+  },
+  "agent": "tdd",
+  "agent_id": "13-paired-input-readinessmd-b5bd8670-dcb1-4133-b"
+}
