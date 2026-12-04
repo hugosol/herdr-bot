@@ -6,44 +6,41 @@ import { fixtureChatConnection, retireChat, startServer, type E2EServer } from '
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
 
-// P14/P15: S1/S2/S3, original Workspace is present, only the file is missing.
-// A silent ID fallback would still restore, but would omit the known reason and
-// selected exact identity from the delivered page. Start refusal must stay failed.
-test('unavailable Pi file visibly selects the exact ID and retains degradation on start refusal', async ({ page }) => {
+// The selected record names a file. Its absence must not broaden the target to a bare ID.
+test('unavailable selected Pi file is reported without launching by ID', async ({ page }) => {
   server = await startServer({ herdr: {} })
-  const cwd = path.join(path.dirname(server.configPath), 'exact ID cwd')
+  const cwd = path.join(path.dirname(server.configPath), 'selected Pi cwd')
   fs.mkdirSync(cwd)
   const missing = path.join(cwd, 'unavailable-native.jsonl')
   const register = await fetch(`${server.baseURL}/api/sessions/events`, {
     method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ sessionId: 'pi-page-exact-id', kind: 'register', data: {
-      cwd, agentType: 'pi', sessionName: 'Exact ID fallback', sessionFile: missing, originalWorkspaceId: 'w-target', forkSources: [{ kind: 'root', sessionId: 'pi-page-exact-id' }],
+      cwd, agentType: 'pi', sessionName: 'Selected Pi history', sessionFile: missing, originalWorkspaceId: 'w-target', forkSources: [{ kind: 'root', sessionId: 'pi-page-exact-id' }],
     } }),
   })
   expect(register.status).toBe(200)
   const connection = await register.json()
   await retireChat(server, connection)
-  server.setHerdrBehavior({ fail_agent_start: true })
+  const history = path.join(path.dirname(server.configPath), 'session-history.json')
+  const historyBefore = fs.readFileSync(history)
   await page.goto(server.baseURL)
   await page.getByRole('button', { name: '查看历史会话' }).click()
-  const row = page.getByRole('row').filter({ hasText: 'Exact ID fallback' })
+  const row = page.getByRole('row').filter({ hasText: 'Selected Pi history' })
+  const offset = server.herdrCalls().length
   const response = page.waitForResponse(r => r.url().endsWith('/api/chats/resume') && r.request().method() === 'POST')
   await row.getByRole('button', { name: 'Resume', exact: true }).click()
-  const result = await (await response).json()
-  expect(result.outcome).toBe('failed')
-  expect(result.stage).toBe('start')
-  expect(result.degradations).toHaveLength(2)
-  expect(result.degradations[0].element).toBe('session-file')
-  await expect(row.getByRole('alert')).toContainText(missing)
-  await expect(row.getByRole('alert')).toContainText('精确原生 ID pi-page-exact-id')
-  await expect(row.getByRole('alert')).toContainText('尚未确认恢复成功')
-  expect(server.herdrTabs()).toHaveLength(1)
-  const starts = server.herdrCalls().filter(call => call.kind === 'agent_start')
-  expect(starts).toHaveLength(1)
-  expect(starts[0].args).toEqual(expect.arrayContaining(['--session', 'pi-page-exact-id']))
-  expect(server.herdrCalls().some(call => call.kind === 'agent_prompt')).toBe(false)
+  const rejected = await response
+  expect(rejected.status()).toBe(502)
+  expect(await rejected.json()).toMatchObject({ outcome: 'failed', stage: 'session', code: 'native-session-file-missing', degradations: [] })
+  const alert = row.getByRole('alert')
+  await expect(alert).toContainText(missing)
+  await expect(alert).toContainText('尚未确认恢复成功')
+  await expect(alert).not.toContainText('精确原生 ID')
+  expect(server.herdrTabs()).toHaveLength(0)
+  expect(server.herdrCalls().slice(offset).filter(call => call.kind !== 'workspace_list')).toEqual([])
+  expect(fs.readFileSync(history)).toEqual(historyBefore)
   expect(fs.existsSync(missing)).toBe(false)
-  await page.screenshot({ path: test.info().outputPath('exact-id-fallback-start-refused.png'), fullPage: true })
+  await page.screenshot({ path: test.info().outputPath('selected-native-file-missing.png'), fullPage: true })
 })
 
 // S1/S2/S3: no browser mocks; the page sends the real Resume request and
