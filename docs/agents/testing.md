@@ -664,11 +664,13 @@ P7 使用交付固定扩展清单的实际源码副本及独占 endpoint／model
 
 ## Chief 权威的进程与失败回归
 
-`cargo test --manifest-path backend/Cargo.toml --test chief_authority -- --nocapture` 经公开 HTTP、真实独占后端进程及生产 CLI adapter 验证 P32/P33。`session_identity_fork_groups_p32_real_restart_preserves_claim_and_serializes_resume` 正常发起两份不同 zone／Task 的 chief 历史、注销、实际终止并重启后端，在外部 Herdr 查询门闩处保持 Resume 未完成，让存活登记与另一恢复调用竞争，核对当前权威与 qualify 的胜负；再次实际重启验证被替代身份不能复权。附带 S2 开发回归以实际默认 10 秒在线／30 秒保留策略和受控时刻验证离线占位、扫描移除及消费者失权，不替代 07 的浏览器 P29/P30 或 20 的原生交接 P31 全验收。
+`cargo test --manifest-path backend/Cargo.toml --test chief_authority -- --nocapture` 经公开 HTTP、真实独占后端进程及生产 CLI adapter 验证 chief 生命周期。正常发起两份不同 zone／Task 的 chief 历史、注销、实际终止并重启后端，确认当前 chief 为空且历史保留。自动重连、旧凭据和心跳不能恢复 chief 身份；明确 Resume 才能取得新身份。在外部 Herdr 查询门闩处保持 Resume 未完成，让另一恢复调用竞争，核对单一当前 chief 与 qualify 的胜负。附带 S2 开发回归以实际默认 10 秒在线／30 秒保留策略和受控时刻验证离线占位、扫描移除及消费者失权，不替代 07 的浏览器 P29/P30 或 20 的原生交接 P31 全验收。
 
-`p33_definite_start_failure_frees_slot_but_uncertain_external_start_survives_restart` 验证明确启动拒绝后能重试；受控 Herdr 已接受启动却返回 readiness timeout 时，保留 `uncertain`，实际重启后仍拒绝第二次外部启动；陈旧注销拒绝，明确解除当前 claim 返回原不确定事实并允许下一次合法发起。这些外部响应只证明协议与故障处理，不证明真实 Herdr／OMP／Pi 加载或 GPT-6-luna 的业务职责；本专项没有真实模型请求。
+启动失败回归验证明确启动拒绝后能重试；受控 Herdr 已接受启动却返回 readiness timeout 时，在本次服务运行内保留 `uncertain` 并拒绝另建。实际重启后清空占位，允许新的显式发起，不自动重放旧请求；陈旧 claim 不能解除新占位。这些外部响应只证明协议与故障处理，不证明真实 Herdr／OMP／Pi 加载或 GPT-6-luna 的业务职责；本专项没有真实模型请求。
 
 每例独占原子临时目录、定义、历史、权威存储、HOME／APPDATA／XDG 和数值回环动态端口。后端 stdout 持续消费，stderr 落在该例独占目录；Drop 终止并 wait 所属后端，确认结束再删除临时目录，不接触正常服务或用户 Chat。进程启动预算 30 秒，创建完成 20 秒，外部查询进入 5 秒、门闩 10 秒、释放后 Resume 完成 15 秒；不新增产品等待／重试策略。本专项是 S2 进程与公开操作证据，不以受控 CLI 充当 S3 原生宿主证据。完成检查仍需本 worktree 独立绝对 `CARGO_TARGET_DIR`、本 worktree 构建静态页及 `node scripts/test-backend.mjs`；真实 HTTP／进程检查另按入口要求运行 `npm --prefix frontend run test:browser:build`。
+
+浏览器重启回归为 `npm --prefix frontend run test:browser -- chiefEntry.spec.ts --grep "restart clears chief authority" --workers=1`，运行前构建本 worktree 的后端。它通过真实按钮发起 chief，重启隔离后端，确认历史仍在且按钮重新打开创建窗口，再发起不同 chief。不使用用户会话或真实模型。
 
 ## chief 独立 Task Chat 委派回归
 

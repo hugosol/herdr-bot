@@ -99,11 +99,15 @@ async fn task_reports_validate_declared_files_separately_from_prose() {
 // A notification prerequisite or in-memory-only save would fail this readback.
 #[tokio::test]
 async fn p21_no_chief_report_is_saved_and_survives_actual_backend_restart() {
-    let f = Fixture::new().await;
+    let mut f = Fixture::new().await;
     let delegation = delegated(&f).await;
-    let current = body(get_over_tcp(f.server.addr(), "/api/chief").await, 200);
-    post(&f.server, "/api/chief/release", json!({"claimId":current["current"]["claimId"]})).await;
+    let worker = f.chat("worker-a");
     let before = prompts(&f);
+    drop(f.server);
+    f.server = TestServer::start(&f.config).await;
+    assert_eq!(body(get_over_tcp(f.server.addr(), "/api/chief").await, 200), json!({"current":null}));
+    f.restore("worker-a", &worker).await;
+    assert_eq!(body(get_over_tcp(f.server.addr(), "/api/chief").await, 200), json!({"current":null}));
     let saved = body(f.agent("worker-a", "/api/chief/reports", json!({"body":content("blocked")})).await, 200);
     assert_eq!(saved["saved"], true);
     assert_eq!(saved["notification"]["status"], "not-attempted");

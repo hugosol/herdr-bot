@@ -66,6 +66,37 @@ async function prepare(defaultZone = true) {
   return cwd
 }
 
+test('restart clears chief authority and the button launches a new chief without deleting history', async ({ page }, info) => {
+  const cwd = await prepare()
+  const launchFromButton = async (sessionId: string) => {
+    const native = path.join(server!.cwd, `${sessionId}.jsonl`)
+    fs.writeFileSync(native, JSON.stringify({ type: 'session', version: 3, id: sessionId, cwd }) + '\n')
+    server!.setHerdrBehavior({ native_session: { source: 'herdr:omp', agent: 'omp', kind: 'path', value: native } })
+    await page.getByRole('button', { name: 'chief bot', exact: true }).click()
+    const dialog = page.getByTestId('chat-creation-dialog')
+    await expect(dialog).toBeVisible()
+    await expect(dialog.getByTestId('chat-create-submit')).toBeEnabled()
+    await dialog.getByTestId('chat-create-submit').click()
+    await expect(dialog.getByTestId('chat-create-success')).toBeVisible()
+    await dialog.getByTestId('chat-create-close').click()
+    return (await (await fetch(`${server!.baseURL}/api/chief`)).json()).current
+  }
+  await page.goto(server!.baseURL)
+  const original = await launchFromButton('chief-before-restart')
+  expect(original.phase).toBe('registered')
+  await server!.restart()
+  expect(await (await fetch(`${server!.baseURL}/api/chief`)).json()).toEqual({ current: null })
+  const history = await (await fetch(`${server!.baseURL}/api/chats/history`)).json()
+  expect(history.sessions).toEqual(expect.arrayContaining([expect.objectContaining({ chatId: original.chatId })]))
+  await page.goto(server!.baseURL)
+  const replacement = await launchFromButton('chief-after-restart')
+  expect(replacement.phase).toBe('registered')
+  expect(replacement.chatId).not.toBe(original.chatId)
+  expect(replacement.claimId).not.toBe(original.claimId)
+  expect(server!.herdrCalls().filter(call => call.kind === 'agent_start')).toHaveLength(2)
+  await page.screenshot({ path: info.outputPath('chief-after-restart.png'), fullPage: true })
+})
+
 // Approved S1/S2. P1/P4 literals are contract values, not computed from Task data.
 // A header-only decoration, misplaced button, or Task-name-derived Chat default
 // would fail the real click/hit-test or the independently specified values.

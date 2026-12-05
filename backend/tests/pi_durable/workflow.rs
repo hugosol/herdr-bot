@@ -1,4 +1,5 @@
 use super::*;
+use super::history_resume::Backend;
 
 const MODULE: &str = r#"
 import {existsSync, readFileSync, writeFileSync} from 'node:fs';
@@ -132,10 +133,10 @@ async fn checkpoint(fixture: &Fixture, name: &str) -> Value {
     }).await.unwrap_or_else(|_| panic!("workflow did not reach {name}"))
 }
 
-async fn pending(server: &TestServer, id: &str, confirmation_id: &str) -> Value {
+async fn pending(server: &Backend, id: &str, confirmation_id: &str) -> Value {
     timeout(WAIT, async {
         loop {
-            let snapshot = view(server, id).await;
+            let snapshot = body(get_over_tcp(server.addr(), &format!("{CREATE}/{id}")).await, 200);
             if let Some(item) = snapshot["confirmations"].as_array().and_then(|items| items.iter().find(|item| item["confirmationId"] == confirmation_id)) {
                 return item.clone();
             }
@@ -149,9 +150,12 @@ async fn confirmation_replay_never_reexecutes_an_admitted_script() {
     let fixture = Fixture::new();
     let source = fixture.config_source(&node());
     fixture.configure_model("http://127.0.0.1:1/v1");
-    fs::write(fixture.path("workflow.mjs"), MODULE).unwrap();
-    let mut config = Config::load(&source).unwrap();
-    config.pi_durable.as_mut().unwrap().runtime_module = Some(fixture.path("workflow.mjs"));
+    let module = fixture.path("workflow.mjs");
+    fs::write(&module, MODULE).unwrap();
+    let module = toml::Value::String(module.to_str().unwrap().to_owned());
+    let config_text = fs::read_to_string(&source).unwrap();
+    fs::write(&source, format!("{config_text}\ncore.chat.pi-durable.runtime_module = {module}\n")).unwrap();
+    let config = Config::load(&source).unwrap();
     fs::create_dir_all(fixture.path("meta-data")).unwrap();
     fs::write(fixture.path("meta-data/task-options.toml"), include_str!("../../../meta-data/task-options.toml").replace("openai-codex/gpt-6.2-sol", "fixture/mechanical")).unwrap();
     let task = |id, role| json!({"id":id,"name":id,"chatName":id,"agent":"pi-durable","taskType":role,
@@ -176,7 +180,7 @@ async fn confirmation_replay_never_reexecutes_an_admitted_script() {
     let scripts = config.scheduler.bot_directory.parent().unwrap().join("scripts");
     fs::create_dir_all(&scripts).unwrap();
     fs::write(scripts.join("owned.ts"), SCRIPT).unwrap();
-    let server = TestServer::start(&config).await;
+    let server = Backend::start(&fixture, &source).await;
     body(post_json_over_tcp(server.addr(), "/api/zones", &json!({"id":"runtime-zone","path":fixture.path("zone")}).to_string()).await, 200);
     body(post_json_over_tcp(server.addr(), CREATE, r#"{"taskId":"chief-bot","zoneId":"runtime-zone"}"#).await, 400);
     let launch_request = r#"{"taskId":"chief-bot","zoneId":"runtime-zone","purpose":"chief"}"#;
@@ -268,15 +272,40 @@ async fn confirmation_replay_never_reexecutes_an_admitted_script() {
     let process = OwnedNode::open(&resumed);
     body(post_json_over_tcp(server.addr(), &release, &json!({"runId":resumed["runId"]}).to_string()).await, 200);
     process.assert_exited().await;
-    drop(server);
 
-    let restarted = TestServer::start(&config).await;
+    // Stop the backend while a resumed durable chief owns a live claim.
+    let resume_url = format!("{CREATE}/{id}/resume");
+    let active = body(post_json_over_tcp(server.addr(), &resume_url, "{}").await, 201);
+    let process = OwnedNode::open(&active);
+    let before_restart = body(get_over_tcp(server.addr(), "/api/chief").await, 200);
+    assert_eq!(before_restart["current"]["target"], json!({"kind":"pi-durable","chatId":id}));
+    let old_claim = before_restart["current"]["claimId"].as_str().unwrap();
+    drop(server);
+    process.assert_exited().await;
+
+    let restarted = Backend::start(&fixture, &source).await;
+    assert_eq!(body(get_over_tcp(restarted.addr(), "/api/chief").await, 200), json!({"current":null}));
+    assert_eq!(get_over_tcp(restarted.addr(), &format!("{CREATE}/{id}")).await.status, 404);
+    let history = body(get_over_tcp(restarted.addr(), &format!("{CREATE}/history/{id}")).await, 200);
+    assert_eq!(history["chatId"], id);
+    assert_eq!(history["conversationId"], chat["conversationId"]);
+    assert_eq!(history["purpose"], "chief");
+    assert_eq!(body(get_over_tcp(restarted.addr(), &receipt_url).await, 200), receipt);
     let reports = body(get_over_tcp(restarted.addr(), "/api/chief/reports").await, 200);
     let report = &reports["reports"][0];
     assert_eq!(report["body"]["result"], "success");
     let output = &report["body"]["outputs"][0];
     assert_eq!(output["id"], "result");
     assert_eq!(serde_json::from_slice::<Value>(&fs::read(output["path"].as_str().unwrap()).unwrap()).unwrap(), json!({"mark":"named material"}));
+    let resumed = body(post_json_over_tcp(restarted.addr(), &resume_url, "{}").await, 201);
+    let process = OwnedNode::open(&resumed);
+    assert_eq!(resumed["chatId"], id);
+    assert_eq!(resumed["conversationId"], chat["conversationId"]);
+    assert_ne!(resumed["runId"], active["runId"]);
+    let current = body(get_over_tcp(restarted.addr(), "/api/chief").await, 200);
+    assert_eq!(current["current"]["target"], before_restart["current"]["target"]);
+    assert_ne!(current["current"]["claimId"].as_str().unwrap(), old_claim);
     drop(restarted);
+    process.assert_exited().await;
     fixture.close();
 }

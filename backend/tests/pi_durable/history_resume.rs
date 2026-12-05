@@ -247,13 +247,15 @@ async fn resumes_same_conversation_with_the_actual_options_and_never_replays_ini
     fixture.close();
 }
 
-struct Backend {
+pub(super) struct Backend {
     process: std::process::Child,
     addr: std::net::SocketAddr,
 }
 
 impl Backend {
-    async fn start(fixture: &Fixture, source: &Path) -> Self {
+    pub(super) fn addr(&self) -> std::net::SocketAddr { self.addr }
+
+    pub(super) async fn start(fixture: &Fixture, source: &Path) -> Self {
         // Reserve a numeric high loopback port; only this owned child binds it.
         let listener = super::super::common::reserve_high_loopback();
         let addr = listener.local_addr().unwrap();

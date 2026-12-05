@@ -27,7 +27,7 @@ _Avoid_: agent 类型, Run 角色绑定, Chat 类型
 _Avoid_: manager, Bot 能力定义, 业务执行者
 
 **当前 chief**:
-同一后端服务当前唯一认可的 chief Chat，具有委派与接收报告职责。该身份不由进程是否存活、窗口位置或是否为原委派者决定。见[当前 chief 的后端权威](meta-data/docs/usage.md#当前-chief-的后端权威)。
+同一后端服务在本次运行期间唯一认可的 chief Chat，具有委派与接收报告职责。服务重启清空该身份，新建或明确恢复 chief 对话后重新取得；历史 chief 用途、进程存活或自动重连不授予该身份。见[当前 chief 的后端权威](meta-data/docs/usage.md#当前-chief-的后端权威)。
 _Avoid_: 唯一存活进程, 最近打开的 chief 窗口
 
 **chief 报告**:

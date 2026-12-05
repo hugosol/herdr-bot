@@ -553,10 +553,8 @@ async fn snapshot(panel: &Panel) -> Value {
     frame.json()
 }
 
-// S1 / P27: only the in-memory admission is revoked by a real restart. The
-// chief's persisted claim, session history, and Chat reference must not reset.
 #[tokio::test]
-async fn session_identity_fork_groups_restart_revokes_admission_not_history_or_chief_claim() {
+async fn session_identity_fork_groups_restart_revokes_admission_and_chief_but_preserves_history() {
     let root = TempDir::new("isolated admission restart");
     let herdr = HerdrFixture::new("isolated admission restart");
     configure(root.path(), &herdr, None);
@@ -585,7 +583,7 @@ async fn session_identity_fork_groups_restart_revokes_admission_not_history_or_c
     assert_eq!(snapshot(&restarted).await["sessions"], json!([]));
     assert_eq!(old.event(restarted.addr, "heartbeat", None).await.status, 401);
     assert_eq!(old.request(restarted.addr, "POST", "/api/chief/qualify", Some(&qualify)).await.status, 401);
-    assert_eq!(body(get_over_tcp(restarted.addr, "/api/chief").await), current);
+    assert_eq!(body(get_over_tcp(restarted.addr, "/api/chief").await), json!({"current":null}));
     assert_eq!(body(get_over_tcp(restarted.addr, "/api/chats/history").await), history);
 
     let fresh = common::ChatCredentials::register(restarted.addr, "chief-native", json!({
@@ -593,7 +591,9 @@ async fn session_identity_fork_groups_restart_revokes_admission_not_history_or_c
     })).await;
     assert_eq!(fresh.chat_id, old.chat_id);
     assert!(fresh.token != old.token, "restart must issue fresh credentials");
-    assert_eq!(body(fresh.request(restarted.addr, "POST", "/api/chief/qualify", Some(&qualify)).await), current);
+    assert_eq!(fresh.request(restarted.addr, "POST", "/api/chief/qualify", Some(&qualify)).await.status, 409);
+    assert_eq!(fresh.event(restarted.addr, "heartbeat", None).await.status, 200);
+    assert_eq!(body(get_over_tcp(restarted.addr, "/api/chief").await), json!({"current":null}));
     // The ordinary startup workspace lookup is not a scan of agent processes.
     assert!(herdr.calls()[calls..].iter().all(|call| call["kind"] == "workspace_list"));
     let after_restart_log = restarted.finish();

@@ -140,6 +140,7 @@ async fn restored_independent_sender_and_direct_manager_resend_original_without_
             let denied = f.agent("same-task-other-chat", &format!("{path}/resend"), json!({})).await;
             assert_eq!(denied.status, 401, "{}", denied.body);
         }
+        assert_eq!(body(get_over_tcp(f.server.addr(), "/api/chief").await, 200), json!({"current":null}));
         assert_eq!(prompts(&f), before_resume, "neither resumed Chat replays its original input");
         assert_eq!(body(get_over_tcp(f.server.addr(), &filter).await, 200), delegations);
         let runs_after = body(get_over_tcp(f.server.addr(), "/api/workflow/runs").await, 200);
@@ -396,8 +397,13 @@ async fn concurrent_receivers_grant_processing_once_and_preserve_receipt_after_r
     let receipt = results[0]["receipt"].clone();
     drop(f.server);
     f.server = TestServer::start(&f.config).await;
-    f.restore("chief-a", &chief).await;
+    assert_eq!(body(get_over_tcp(f.server.addr(), "/api/chief").await, 200), json!({"current":null}));
     assert_eq!(body(get_over_tcp(f.server.addr(), &receipt_path).await, 200), json!({"received":true,"receipt":receipt}));
+    assert_eq!(body(get_over_tcp(f.server.addr(), "/api/chief/reports").await, 200)["reports"], json!([sent["report"]]));
+    f.restore("chief-a", &chief).await; // Explicit public Resume, not reconnect.
+    let current = body(get_over_tcp(f.server.addr(), "/api/chief").await, 200);
+    assert_eq!(current["current"]["chatId"], chief.chat_id);
+    assert_ne!(current["current"]["claimId"], receipt["claimId"]);
     let duplicate = f.agent_ok("chief-a", &receive_path, json!({})).await;
     assert_eq!(duplicate["received"], true);
     assert_eq!(duplicate["process"], false);

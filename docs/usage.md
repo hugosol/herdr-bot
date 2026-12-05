@@ -33,7 +33,7 @@ bun run build:durable-workflow --outfile C:/deployment/pi-pidgin/durable-workflo
 runtime_module = 'C:/deployment/pi-pidgin/durable-workflow.mjs'
 ```
 
-创建 `agent=pi-durable`、类型为 chief 的 Task，选择明确模型与思考级别，不选择 Suite 或初始 Skill。顶部只有一个 **chief bot** 按钮；没有当前 chief 时，在同一个弹窗选择原 OMP `chief-bot` Task 或独立的 pi-durable `durable-chief-bot` Task，按所选 Task 使用对应启动路径。专用 chief 入口允许选择隐藏 Bot 所关联的 chief Task，普通 Task 列表仍遵守可见性设置。后端仍只有一个当前 chief；已有 chief 时直接打开对应会话，不另建或自动替换。Map 的管理者使用独立的 `agent=pi-durable`、类型为 manager 的 Task；它用于内部管理会话，不从普通 Chat 发起窗口直接启动。
+创建 `agent=pi-durable`、类型为 chief 的 Task，选择明确模型与思考级别，不选择 Suite 或初始 Skill。顶部只有一个 **chief bot** 按钮；没有当前 chief 时，在同一个弹窗选择原 OMP `chief-bot` Task 或独立的 pi-durable `durable-chief-bot` Task，按所选 Task 使用对应启动路径。专用 chief 入口允许选择隐藏 Bot 所关联的 chief Task，普通 Task 列表仍遵守可见性设置。后端在本次运行期间只有一个当前 chief；已有 chief 时直接打开对应会话，不另建或自动替换。后端重启清空当前 chief 身份，保留历史对话、委派和报告。此时可新建 chief，或从 pi-durable 历史明确 Resume 原 chief；不会因旧进程存活或自动重连恢复身份。Map 的管理者使用独立的 `agent=pi-durable`、类型为 manager 的 Task；它用于内部管理会话，不从普通 Chat 发起窗口直接启动。
 
 chief 委派和管理者向 chief 发送报告时，页面弹出只读确认窗口，显示待审核的完整操作。审批预览不受工具记录的字符上限影响，可以滚动查看。点击 **批准本次操作** 或 **拒绝本次操作**；聊天中回复同意不替代审核。审核绑定本次运行实例及具体内容，过期、取消或失去对应资格后不能继续批准。审核沿用本服务的可信局域网、无用户认证边界，不是对任意本机进程的安全沙箱。
 

@@ -1,6 +1,6 @@
 //! S2: real backend processes and production CLI adapter; controlled Herdr only.
-//! P33 oracle: definite start rejection frees the slot; timeout after external
-//! start keeps an uncertain reservation, including after killing the backend.
+//! P33 oracle: a definite start rejection frees the slot. An unknown start
+//! reserves the slot until explicit release or backend restart.
 #[path = "../common/mod.rs"]
 mod common;
 use common::{ChatCredentials, HerdrFixture, TempDir, get_over_tcp, post_json_over_tcp};
@@ -192,12 +192,10 @@ async fn session_identity_fork_groups_chief_requires_current_claim_and_admission
     assert!(current(&panel).await.is_null());
 }
 
-// P32 oracle: backend restart clears registrations, not trusted Chat provenance.
-// A plausible violation reserves only per Task or only after external startup.
-// Hold managed startup at the external CLI while different live/recovering
-// callers compete, then inspect public authority and authorization results.
+// P32: restart clears current authority, including for a legacy ledger, but
+// retains chief history. A new Resume must reserve before calling the host.
 #[tokio::test(flavor="multi_thread",worker_threads=4)]
-async fn session_identity_fork_groups_p32_real_restart_preserves_claim_and_serializes_resume() {
+async fn session_identity_fork_groups_p32_real_restart_clears_claim_and_serializes_resume() {
     let root = TempDir::new("chief P32"); let herdr = HerdrFixture::new("chief P32 CLI");
     configure(root.path(),&herdr); let mut panel = Panel::start(root.path(), &herdr);
     let (zone_a,task_a) = setup(&panel,root.path(),"alpha").await;
@@ -221,12 +219,41 @@ async fn session_identity_fork_groups_p32_real_restart_preserves_claim_and_seria
     }
     let first = herdr.chat_registration("native-a");
     let second = herdr.chat_registration("native-b");
-    let persisted = current(&panel).await;
+    let previous = current(&panel).await;
+    let history = value(get_over_tcp(panel.addr, "/api/chats/history").await);
     panel.stop();
+    let config = herdr_bot::Config::load(&root.path().join("panel.toml")).unwrap();
+    let ledger_file = config.sessions.history_file.with_extension("chief.json");
+    let mut legacy: Value = serde_json::from_slice(&fs::read(&ledger_file).unwrap()).unwrap();
+    legacy["current"] = previous.clone();
+    fs::write(&ledger_file, legacy.to_string()).unwrap();
     let mut panel = Panel::start(root.path(), &herdr);
-    assert_eq!(current(&panel).await, persisted, "only admission is transient across restart");
+    assert!(current(&panel).await.is_null());
+    assert_eq!(value(get_over_tcp(panel.addr, "/api/chats/history").await), history);
     assert_eq!(qualify(panel.addr, &second).await.status, 401);
-    post(&panel, "/api/chief/release", json!({"claimId":persisted["claimId"]})).await;
+    assert_eq!(second.event(panel.addr, "heartbeat", None).await.status, 401);
+
+    let cwd_b = root.path().join("beta");
+    let manual = ChatCredentials::register(panel.addr, "native-b", json!({
+        "cwd":cwd_b,"agentType":"pi","business":true
+    })).await;
+    assert_eq!(manual.chat_id, second.chat_id);
+    assert_ne!(manual.token, second.token);
+    assert_eq!(manual.event(panel.addr, "heartbeat", None).await.status, 200);
+    let rejected = qualify(panel.addr, &manual).await;
+    assert_eq!(rejected.status, 409, "{}", rejected.body);
+    assert_eq!(serde_json::from_str::<Value>(&rejected.body).unwrap()["code"], "chief-not-current");
+    assert!(current(&panel).await.is_null());
+    assert_eq!(manual.event(panel.addr, "unregister", None).await.status, 200);
+    let unrelated = ChatCredentials::register(panel.addr, "ordinary-b", json!({
+        "cwd":cwd_b,"agentType":"pi",
+        "forkSources":[{"kind":"fork","sessionId":"ordinary-b","parentSessionId":"native-b"}]
+    })).await;
+    assert_eq!(unrelated.chat_id, second.chat_id);
+    assert_eq!(unrelated.event(panel.addr, "heartbeat", None).await.status, 200);
+    assert_eq!(qualify(panel.addr, &unrelated).await.status, 401);
+    assert!(current(&panel).await.is_null());
+
     let gate = root.path().join("release-start");
     let mut behavior = launch_behavior("native-a");
     behavior["agent_start_gate"] = json!({"wait_for_file":gate,"timeout_ms":10000});
@@ -238,29 +265,30 @@ async fn session_identity_fork_groups_p32_real_restart_preserves_claim_and_seria
     let entered = common::wait_until(Duration::from_secs(5), || herdr.calls()[before..].iter().any(|call| call["kind"] == "agent_start")).await;
     let competing = if entered {
         let state = current(&panel).await;
-        let register = ChatCredentials::register(addr, "native-b", json!({"cwd":root.path().join("beta"),"agentType":"pi"}));
         let selection = second.selection("native-b", "pi").to_string();
-        let restore = post_json_over_tcp(addr, "/api/chats/resume", &selection);
-        let (unrelated, restore) = tokio::join!(register, restore);
-        Some((state, unrelated, restore))
+        let restore = post_json_over_tcp(addr, "/api/chats/resume", &selection).await;
+        Some((state, restore))
     } else { None };
     fs::write(&gate, "release").unwrap();
     let resumed = tokio::time::timeout(Duration::from_secs(15), resume).await.unwrap().unwrap();
     assert!(entered, "resume must reach external start");
-    let (state, unrelated, restore) = competing.unwrap();
+    let (state, restore) = competing.unwrap();
     assert_eq!(state["chatId"], first.chat_id);
-    assert_eq!(unrelated.chat_id, second.chat_id, "manual registration preserves the group, not revoked authority");
+    assert_ne!(state["claimId"], previous["claimId"]);
     assert_eq!(restore.status, 409, "{}", restore.body);
+    assert_eq!(serde_json::from_str::<Value>(&restore.body).unwrap()["code"], "chief-occupied");
     assert_eq!(value(resumed)["outcome"], "restored");
     let first_restored = herdr.chat_registration("native-a");
     assert_eq!(first_restored.chat_id, first.chat_id);
-    assert!(first_restored.token != first.token);
-    assert_eq!(value(qualify(addr, &first_restored).await)["current"]["chatId"], first.chat_id);
+    assert_ne!(first_restored.token, first.token);
+    let active = value(qualify(addr, &first_restored).await)["current"].clone();
+    assert_eq!(active["claimId"], state["claimId"]);
+    assert_eq!(active["chatId"], first.chat_id);
+    assert_eq!(active["phase"], "registered");
     assert_eq!(qualify(addr, &unrelated).await.status, 401);
     assert_eq!(qualify(addr, &second).await.status, 401);
     panel.stop();
 
-    let config = herdr_bot::Config::load(&root.path().join("panel.toml")).unwrap();
     let clock = std::sync::Arc::new(herdr_bot::clock::ManualClock::new());
     let sessions = std::sync::Arc::new(herdr_bot::sessions::SessionsState::with_policy_and_clock(config.sessions.policy(), clock.clone()));
     struct NeverPowerOff;
@@ -270,6 +298,7 @@ async fn session_identity_fork_groups_p32_real_restart_preserves_claim_and_seria
     let server = common::TestServer::start_app(herdr_bot::app_with_sessions(&config, std::sync::Arc::new(NeverPowerOff), sessions.clone())).await;
     let addr = server.addr();
     fs::write(herdr.path().join("launch_endpoint.txt"), addr.to_string()).unwrap();
+    assert!(value(get_over_tcp(addr, "/api/chief").await)["current"].is_null());
     assert_eq!(qualify(addr, &first_restored).await.status, 401, "backend restart revokes the previous connection");
     herdr.set_behavior(launch_behavior("native-a"));
     let restored = value(post_json_over_tcp(addr, "/api/chats/resume", &first.selection("native-a", "pi").to_string()).await);
@@ -301,7 +330,7 @@ async fn session_identity_fork_groups_p32_real_restart_preserves_claim_and_seria
 }
 
 #[tokio::test]
-async fn p33_definite_start_failure_frees_slot_but_uncertain_external_start_survives_restart() {
+async fn p33_definite_start_failure_frees_slot_and_restart_clears_uncertain_claim() {
     let root = TempDir::new("chief P33"); let herdr = HerdrFixture::new("chief P33 CLI");
     configure(root.path(),&herdr); let mut panel = Panel::start(root.path(), &herdr);
     let (zone,task) = setup(&panel,root.path(),"first").await;
@@ -317,18 +346,63 @@ async fn p33_definite_start_failure_frees_slot_but_uncertain_external_start_surv
     let uncertain = current(&panel).await;
     assert_eq!(uncertain["phase"],"uncertain");
     let starts = herdr.calls().iter().filter(|call|call["kind"]=="agent_start").count();
-    panel.stop(); let panel = Panel::start(root.path(), &herdr);
-    assert_eq!(current(&panel).await,uncertain);
     let rejected = launch(&panel,&zone,&task).await;
     assert_eq!(rejected.status,409,"{}",rejected.body);
     assert_eq!(serde_json::from_str::<Value>(&rejected.body).unwrap()["code"],"chief-occupied");
-    assert_eq!(herdr.calls().iter().filter(|call|call["kind"]=="agent_start").count(),starts,"no second external start");
-    let stale = post_json_over_tcp(panel.addr,"/api/chief/release",&json!({"claimId":"stale-claim"}).to_string()).await;
-    assert_eq!(stale.status,409,"stale browser must not revoke a replacement: {}",stale.body);
-    let released = post(&panel,"/api/chief/release",json!({"claimId":uncertain["claimId"]})).await;
-    assert_eq!(released["released"],uncertain,"explicit revocation must retain and report the uncertain fact");
-    assert_eq!(current(&panel).await,Value::Null);
-    herdr.set_behavior(json!({"fail_agent_start":true}));
+    assert_eq!(current(&panel).await,uncertain);
+    assert_eq!(herdr.calls().iter().filter(|call|call["kind"]=="agent_start").count(),starts,"no second external start in this backend");
+
+    panel.stop();
+    let panel = Panel::start(root.path(), &herdr);
+    assert!(current(&panel).await.is_null());
+    let native_file = root.path().join("replacement.jsonl");
+    let cwd = root.path().join(&zone);
+    fs::write(&native_file, format!("{}\n", json!({"type":"session","version":3,"id":"replacement","cwd":cwd}))).unwrap();
+    herdr.set_behavior(json!({"native_session":{"source":"herdr:pi","agent":"pi","kind":"path","value":native_file}}));
     let next = value(launch(&panel,&zone,&task).await);
-    assert_eq!(finished(&panel,next["id"].as_str().unwrap()).await["failure"]["code"],"herdr-command-failed");
+    assert_eq!(finished(&panel,next["id"].as_str().unwrap()).await["stage"],"succeeded");
+    let active = current(&panel).await;
+    let replacement = herdr.chat_registration("replacement");
+    assert_eq!(active["chatId"],replacement.chat_id);
+    assert_ne!(active["claimId"],uncertain["claimId"]);
+    let stale = post_json_over_tcp(panel.addr,"/api/chief/release",&json!({"claimId":uncertain["claimId"]}).to_string()).await;
+    assert_eq!(stale.status,409,"stale browser must not revoke a replacement: {}",stale.body);
+    assert_eq!(value(qualify(panel.addr, &replacement).await)["current"], active);
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn p33_failed_ledger_write_cannot_publish_or_release_authority() {
+    let root = TempDir::new("chief ledger write failure");
+    let herdr = HerdrFixture::new("chief ledger write failure CLI");
+    configure(root.path(), &herdr);
+    let config = herdr_bot::Config::load(&root.path().join("panel.toml")).unwrap();
+    let ledger_file = config.sessions.history_file.with_extension("chief.json");
+    fs::write(&ledger_file, r#"{"known":[],"retired":[]}"#).unwrap();
+    let blocked = common::HistoryWriteBlock::new(&ledger_file);
+    let panel = Panel::start(root.path(), &herdr);
+    let (zone, task) = setup(&panel, root.path(), "blocked-chief").await;
+    let native_file = root.path().join("blocked.jsonl");
+    let cwd = root.path().join(&zone);
+    fs::write(&native_file, format!("{}\n", json!({"type":"session","version":3,"id":"blocked","cwd":cwd}))).unwrap();
+    herdr.set_behavior(json!({"native_session":{"source":"herdr:pi","agent":"pi","kind":"path","value":native_file}}));
+    let created = value(launch(&panel, &zone, &task).await);
+    let failed = finished(&panel, created["id"].as_str().unwrap()).await;
+    assert_eq!(failed["failure"]["code"], "chief-binding-failed");
+    let uncertain = current(&panel).await;
+    assert_eq!(uncertain["phase"], "uncertain");
+    assert!(uncertain.get("chatId").is_none());
+    let chat = herdr.chat_registration("blocked");
+    let denied = qualify(panel.addr, &chat).await;
+    assert_eq!(denied.status, 409, "{}", denied.body);
+    assert_eq!(serde_json::from_str::<Value>(&denied.body).unwrap()["code"], "chief-not-current");
+
+    let release = json!({"claimId":uncertain["claimId"]});
+    let failed = post_json_over_tcp(panel.addr, "/api/chief/release", &release.to_string()).await;
+    assert_eq!(failed.status, 500, "{}", failed.body);
+    assert_eq!(serde_json::from_str::<Value>(&failed.body).unwrap()["code"], "chief-storage-failed");
+    assert_eq!(current(&panel).await, uncertain);
+    drop(blocked);
+    assert_eq!(post(&panel, "/api/chief/release", release).await["released"], uncertain);
+    assert!(current(&panel).await.is_null());
 }
