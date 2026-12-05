@@ -163,7 +163,7 @@
       "thinking": "medium",
       "skill": "improve-codebase-architecture",
       "prompt": "使用 improve-codebase-architecture 时，直接在当前对话中展示候选、讨论方案，不创建或打开 HTML 报告；其余流程遵循 Skill。",
-      "suite": "codebase-exploration-omp"
+      "suite": "pstack-grilling-suite-omp"
     },
     {
       "id": "task-18e44b3c39532a38-0",
@@ -387,6 +387,7 @@
     {
       "id": "task-18edbca69cdf1910-0",
       "name": "ModernWeb指南",
+      "group": "developer",
       "chatName": "{zone.name} · {task.name} · {chat.no}",
       "agent": "omp",
       "taskType": "normal",
