@@ -341,11 +341,11 @@ pub fn read_json_lines(path: &Path) -> Vec<serde_json::Value> {
     }
 }
 
-/// Expose the business payload, excluding optional dictionary guidance, for
+/// Expose the business payload, excluding optional config guidance, for
 /// independent literal launch assertions.
 pub fn prompt_body(prompt: &serde_json::Value) -> &str {
     let text = prompt["text"].as_str().expect("prompt text");
-    let marker = "[Prompt dictionary instructions]";
+    let marker = "[Prompt config instructions]";
     let Some(start) = text.find(marker) else { return text; };
     let prefix = &text[..start];
     if let Some(body) = prefix.strip_suffix("\n\n") { body }
@@ -360,6 +360,15 @@ pub fn prompt_body(prompt: &serde_json::Value) -> &str {
 /// 需要驱动实际到期的用例用 [`config_with_countdown`]。
 pub fn config(script: &Path, working_directory: &Path) -> herdr_bot::Config {
     config_with_countdown(script, working_directory, 10)
+}
+
+pub fn load_local_config(mut config: herdr_bot::Config, directory: &Path, local: &str) -> herdr_bot::Config {
+    let local_file = Path::new("config.local.toml");
+    std::fs::write(directory.join(local_file), local).unwrap();
+    config.local_file = Some(local_file.into());
+    let main = directory.join("herdr-bot.toml");
+    std::fs::write(&main, toml::to_string(&config.to_document().unwrap()).unwrap()).unwrap();
+    herdr_bot::Config::load(&main).unwrap()
 }
 
 /// Isolated extension files retain the delivered catalog IDs without machine paths.
@@ -389,9 +398,10 @@ pub fn config_with_countdown(
         working_directory: working_directory.to_path_buf(),
     };
     herdr_bot::Config {
-        paths_file: None,
-        prompts_file: working_directory.join("prompts.local.toml"),
+        local_file: None,
         roots: herdr_bot::paths::Roots::default(),
+        values: Default::default(),
+        source: Default::default(),
         base_directory: repo_fixtures_dir().parent().unwrap().to_path_buf(),
         static_directory: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("static"),
         data_directory: working_directory.join(".data"),
@@ -428,6 +438,7 @@ pub fn config_with_countdown(
         },
         // 目标 Herdr Workspace 必须显式；不需要创建 Chat 的用例取一个固定的合法名称。
         herdr: herdr_bot::HerdrConfig::new("bot-playground"),
+        pi_durable: None,
         // Git 命令时限在这些用例里取缺省 300 秒；需要更短时限的用例自己改写。
         git: herdr_bot::GitConfig::default(),
         scheduler: herdr_bot::SchedulerConfig::default(),
@@ -488,6 +499,25 @@ pub async fn register_launch(addr: SocketAddr, id: &str, report: &serde_json::Va
     let confirmation = chat.event(addr, "heartbeat", None).await;
     assert_eq!(confirmation.status, 200, "{}", confirmation.body);
     chat
+}
+
+pub async fn report_history_write_failure(addr: SocketAddr, herdr: &HerdrFixture, agent: &str, cwd: &str, id: &str) {
+    assert!(wait_until(Duration::from_secs(5), || herdr.path().join("started.jsonl").is_file()).await);
+    let report = launch_report_data(herdr, agent, cwd, None);
+    for kind in ["launch_identity", "launch_ready"] {
+        let body = serde_json::json!({"kind":kind,"sessionId":id,"data":report});
+        let response = post_json_over_tcp(addr, "/api/sessions/events", &body.to_string()).await;
+        assert_eq!(response.status, 200, "{}", response.body);
+    }
+    let register = serde_json::json!({"kind":"register", "sessionId":id, "data":{
+        "cwd":cwd, "agentType":agent, "pid":report["pid"], "forkSources":[{"kind":"root","sessionId":id}],
+        "launch":{"launchId":report["launchId"], "targetId":report["targetId"]},
+    }});
+    let response = post_json_over_tcp(addr, "/api/sessions/events", &register.to_string()).await;
+    assert_eq!(response.status, 500, "{}", response.body);
+    let body: serde_json::Value = serde_json::from_str(&response.body).unwrap();
+    assert_eq!(body["code"], "history-save-failed");
+    assert!(body.get("token").is_none());
 }
 
 pub async fn report_launch(server: &TestServer, herdr: &HerdrFixture, agent: &str, cwd: &str, id: &str, file: Option<&Path>, kind: &str) -> HttpResponse {
@@ -598,6 +628,22 @@ impl Drop for TestServer {
     }
 }
 
+/// Reserve a numeric high Windows port for a separate owned backend process.
+#[cfg(windows)]
+pub fn reserve_high_loopback() -> std::net::TcpListener {
+    static NEXT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
+    let reservation = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let start = (std::process::id() as u16).wrapping_add(reservation.wrapping_mul(64));
+    (0_u16..64).find_map(|offset| {
+        let port = 49152 | (start.wrapping_add(offset) & 0x3fff);
+        match std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)) {
+            Ok(listener) => Some(listener),
+            Err(error) if matches!(error.kind(), std::io::ErrorKind::AddrInUse | std::io::ErrorKind::PermissionDenied) => None,
+            Err(error) => panic!("loopback port reservation failed: {error}"),
+        }
+    }).expect("available high loopback port")
+}
+
 /// 一次真实 HTTP 请求的响应。
 #[derive(Debug, Clone)]
 pub struct HttpResponse {
@@ -661,6 +707,45 @@ pub async fn post_json_over_tcp(addr: SocketAddr, path: &str, body: &str) -> Htt
     request_json_over_tcp(addr, "POST", path, Some(body)).await
 }
 
+pub async fn launch_map(addr: SocketAddr, preview_path: &str, body: &str) -> HttpResponse {
+    let preview = post_json_over_tcp(addr, preview_path, body).await;
+    if preview.status != 200 { return preview; }
+    let result = post_json_over_tcp(addr, &launch_commit_path(&preview), r#"{"approved":true}"#).await;
+    launched_run_detail(addr, result).await
+}
+
+pub async fn launch_row(addr: SocketAddr, preview_path: &str, options: serde_json::Value, status: u16) -> serde_json::Value {
+    let response = launch_map(addr, preview_path, &options.to_string()).await;
+    assert_eq!(response.status, status, "{}", response.body);
+    serde_json::from_str(&response.body).unwrap()
+}
+
+pub async fn launch_commit(addr: SocketAddr, preview_path: &str, body: &str) -> OpenMapLaunch {
+    let preview = post_json_over_tcp(addr, preview_path, body).await;
+    assert_eq!(preview.status, 200, "{}", preview.body);
+    let connection = OpenJsonRequest::submit(addr, &launch_commit_path(&preview), r#"{"approved":true}"#).await;
+    OpenMapLaunch { addr, connection }
+}
+
+pub struct OpenMapLaunch { addr: SocketAddr, connection: OpenJsonRequest }
+impl OpenMapLaunch {
+    pub async fn response(self) -> HttpResponse {
+        launched_run_detail(self.addr, self.connection.response().await).await
+    }
+}
+
+pub fn launch_commit_path(preview: &HttpResponse) -> String {
+    let value: serde_json::Value = serde_json::from_str(&preview.body).unwrap();
+    format!("/api/workflow/launches/{}/commit", value["previewId"].as_str().unwrap())
+}
+
+async fn launched_run_detail(addr: SocketAddr, result: HttpResponse) -> HttpResponse {
+    if result.status != 200 { return result; }
+    let receipt: serde_json::Value = serde_json::from_str(&result.body).unwrap();
+    assert_eq!(receipt["kind"], "native");
+    get_over_tcp(addr, &format!("/api/workflow/runs/{}", receipt["runId"].as_str().unwrap())).await
+}
+
 #[derive(Clone, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatCredentials {
@@ -677,7 +762,10 @@ impl ChatCredentials {
         serde_json::from_str(&response.body).expect("public registration credentials")
     }
 
-    pub async fn register(addr: SocketAddr, session_id: &str, data: serde_json::Value) -> Self {
+    /// The fixture represents an explicitly observed root unless the caller supplies a source chain.
+    pub async fn register(addr: SocketAddr, session_id: &str, mut data: serde_json::Value) -> Self {
+        data.as_object_mut().expect("registration data").entry("forkSources").or_insert_with(||
+            serde_json::json!([{"kind":"root","sessionId":session_id}]));
         let body = serde_json::json!({"kind":"register", "sessionId":session_id, "data":data});
         Self::from_registration(&post_json_over_tcp(addr, "/api/sessions/events", &body.to_string()).await)
     }

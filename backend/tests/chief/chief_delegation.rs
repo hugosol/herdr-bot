@@ -19,6 +19,16 @@ use process::TestServer;
 use serde_json::{Value, json};
 use std::{fs, time::Duration};
 
+fn workflow_extensions(argv: &Value) -> Vec<&str> {
+    let mut extensions: Vec<_> = argv.as_array().unwrap().windows(2)
+        .filter(|pair| pair[0] == "--extension")
+        .filter_map(|pair| std::path::Path::new(pair[1].as_str()?).file_name()?.to_str())
+        .filter(|name| ["manager-chat.ts", "node-chat.ts", "chief-report.ts"].iter().any(|suffix| name.ends_with(suffix)))
+        .collect();
+    extensions.sort_unstable();
+    extensions
+}
+
 fn body(response: HttpResponse, status: u16) -> Value {
     assert_eq!(response.status, status, "{}", response.body);
     serde_json::from_str(&response.body).unwrap()
@@ -64,6 +74,10 @@ impl Fixture {
     }
 
     async fn with_host(app: bool, agent: &str) -> Self {
+        Self::with_host_and_local(app, agent, None).await
+    }
+
+    async fn with_host_and_local(app: bool, agent: &str, local: Option<&str>) -> Self {
         let root = TempDir::new("chief delegation S1");
         let herdr = HerdrFixture::new("chief delegation CLI");
         let mut config = common::config(&root.path().join("unused.bat"), root.path());
@@ -72,7 +86,11 @@ impl Fixture {
         config.tasks.storage_file = root.path().join("tasks.json");
         config.zones.registry_file = root.path().join("zones.json");
         config.sessions.history_file = root.path().join("history.json");
-        config.prompts_file = root.path().join("prompts.toml");
+        if let Some(local) = local {
+            let file = root.path().join("config.local.toml");
+            fs::write(&file, local).unwrap();
+            config.local_file = Some(file);
+        }
         config.scheduler.bot_directory = root.path().join("bots");
         config.scheduler.map_directory = root.path().join("maps");
         config.scheduler.run_directory = root.path().join("runs");
@@ -218,7 +236,7 @@ impl Fixture {
         self.herdr.chat_registration(native_id)
     }
     async fn admit(&self, native_id: &str) -> ChatCredentials {
-        ChatCredentials::register(self.server.addr(), native_id, json!({"cwd":self.root.path().join("work"),"agentType":self.worker["agent"]})).await
+        ChatCredentials::register(self.server.addr(), native_id, json!({"cwd":self.root.path().join("work"),"agentType":self.worker["agent"],"business":true})).await
     }
     async fn agent(&self, native_id: &str, path: &str, input: Value) -> HttpResponse {
         agent_post(self.server.addr(), &self.chat(native_id), path, input).await
@@ -417,9 +435,49 @@ async fn malformed_native_reference_preserves_failure_without_repeated_identity_
     );
 }
 
-// Independent outcome: the existing Chat lifecycle distinguishes a rejected
-// submission from an accepted input whose response is unreadable. A wrapper that
-// reports success, drops failure details or guesses sender identity must fail.
+// A managed standalone launch cannot claim protected scope in a chief group.
+// A new, explicitly business-scoped re-entry may use the original claim.
+#[tokio::test]
+async fn session_identity_fork_groups_managed_conflict_preserves_chief_for_manual_reentry() {
+    let f = Fixture::with_host(true, "pi").await;
+    let addr = f.server.addr();
+    let chief = f.chat("chief-a");
+    let claim = body(get_over_tcp(addr, "/api/chief").await, 200)["current"].clone();
+    assert_eq!(chief.event(addr, "unregister", None).await.status, 200);
+    let preview = post(&f.server, "/api/chats/preview", json!({"zone":"work-zone","taskId":f.worker["id"]})).await;
+    let accepted = body(post_json_over_tcp(addr, "/api/chats", &json!({
+        "zone":"work-zone","taskId":f.worker["id"],"chatNo":preview["chatNo"],"input":"must not be sent"
+    }).to_string()).await, 202);
+    let id = accepted["id"].as_str().unwrap();
+    let tab = f.app_tab(id).await;
+    f.app_event(&tab, "conflicting-fork", "launch_identity").await;
+    let argv = &tab["options"]["argv"];
+    let fork = json!([{"kind":"fork","sessionId":"conflicting-fork","parentSessionId":"chief-a"}]);
+    let registration = json!({"sessionId":"conflicting-fork","kind":"register","data":{
+        "launch":{"launchId":argv[6],"targetId":argv[7]},"agentType":"pi","cwd":tab["options"]["folder"],
+        "pid":43127,"forkSources":fork,"business":true
+    }});
+    let response = post_json_over_tcp(addr, "/api/sessions/events", &registration.to_string()).await;
+    assert_eq!(response.status, 409, "conflicting role must not receive registration credentials");
+    let denied = body(response, 409);
+    assert_eq!(denied["code"], "chat-role-conflict");
+    assert!(denied.get("token").is_none());
+    let failed = terminal(&f.server, id).await;
+    assert_eq!(failed["failure"]["code"], "chat-role-conflict");
+    assert!(failed.get("chatId").is_none());
+    assert_eq!(failed["inputSubmitted"], false);
+    assert_eq!(body(get_over_tcp(addr, "/api/chief").await, 200)["current"], claim);
+
+    let manual = ChatCredentials::register(addr, "conflicting-fork", json!({
+        "cwd":f.root.path().join("work"),"agentType":"pi","forkSources":fork,"business":true
+    })).await;
+    assert_eq!(manual.chat_id, chief.chat_id);
+    let qualified = body(agent_post(addr, &manual, "/api/chief/qualify", json!({})).await, 200);
+    assert_eq!(qualified["current"], claim);
+    assert_eq!(common::read_json_lines(&f.herdr.path().join("submitted.jsonl")).len(), 1);
+}
+
+// Distinguish a refused submission from an unreadable response after write.
 #[tokio::test]
 async fn startup_failures_keep_real_association_and_uncertain_submission_feedback() {
     for fault in [
@@ -437,7 +495,9 @@ async fn startup_failures_keep_real_association_and_uncertain_submission_feedbac
         .unwrap();
         if fault == "wrong-cwd" {
             behavior["native_cwd"] = json!(f.root.path().join("materials"));
-        } else if fault != "history-write" {
+        } else if fault == "history-write" {
+            behavior["manual_launch_events"] = json!(true);
+        } else {
             behavior[fault] = json!(true);
         }
         f.herdr.set_behavior(behavior);
@@ -450,6 +510,19 @@ async fn startup_failures_keep_real_association_and_uncertain_submission_feedbac
             202,
         );
         let id = accepted["id"].as_str().unwrap();
+        if fault == "history-write" {
+            tokio::time::timeout(Duration::from_secs(5), async { loop {
+                let view = body(get_over_tcp(f.server.addr(), &format!("/api/chats/{id}")).await, 200);
+                if view["stage"] == "initializing" { break; }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }}).await.unwrap();
+            common::report_history_write_failure(f.server.addr(), &f.herdr, "pi", f.root.path().join("work").to_str().unwrap(), "worker-a").await;
+            let record = body(get_over_tcp(f.server.addr(), &format!("/api/chief/delegations/{id}")).await, 200);
+            assert!(record.get("chatId").is_none(), "failed persistence cannot associate a sender");
+            assert_eq!(record["creation"]["inputSubmitted"], false);
+            assert_eq!(common::read_json_lines(&f.herdr.path().join("submitted.jsonl")).len(), before);
+            continue;
+        }
         let view = terminal(&f.server, id).await;
         assert_eq!(view["stage"], "failed", "{fault}: {view}");
         assert_eq!(view["inputSubmitted"], false);
@@ -535,8 +608,7 @@ async fn sender_is_durable_before_external_input_is_accepted() {
                     let sender = f.chat("worker-a");
                     let record = get_over_tcp(f.server.addr(), &format!("/api/chief/delegations?chatId={}", sender.chat_id)).await;
                     let history = get_over_tcp(f.server.addr(), "/api/chats/history").await;
-                    // The existing durable history format carries the source
-                    // Task; the public history list deliberately omits it.
+                    // Compare the public and persisted source Task before input.
                     let persisted = fs::read(&f.config.sessions.history_file);
                     return (call, record, history, persisted);
                 }
@@ -557,11 +629,11 @@ async fn sender_is_durable_before_external_input_is_accepted() {
         assert_eq!(record["delegations"][0]["facts"], preview["facts"]);
         let history = body(history, 200);
         let worker = history["sessions"].as_array().unwrap().iter().find(|chat| chat["chatId"] == sender.chat_id).expect("worker history must be public before input");
-        assert!(worker["records"].as_array().unwrap().iter().any(|record| record["sessionId"] == "worker-a" && record["agentType"] == agent));
-        let persisted: Vec<Value> = serde_json::from_slice(&persisted.unwrap()).unwrap();
-        let stored_worker = persisted.iter().find(|chat| chat["chatId"] == sender.chat_id).expect("worker history on disk before input");
+        let worker = worker["records"].as_array().unwrap().iter().find(|record| record["sessionId"] == "worker-a" && record["agentType"] == agent).unwrap();
+        let persisted: Value = serde_json::from_slice(&persisted.unwrap()).unwrap();
+        let stored_worker = persisted["sessions"].as_array().unwrap().iter().find(|record| record["sessionId"] == "worker-a" && record["chatId"] == sender.chat_id).expect("worker history on disk before input");
         assert_eq!(stored_worker["sourceTaskId"], f.worker["id"]);
-        assert_eq!(worker["agentType"], agent);
+        assert_eq!(worker["sourceTaskId"], f.worker["id"]);
         assert!(common::same_path(std::path::Path::new(worker["cwd"].as_str().unwrap()), &f.root.path().join("work")));
         if let Some(tab) = app_tab {
             assert_eq!(call["terminal"], tab["terminal"]);
@@ -755,6 +827,10 @@ async fn task_bot_launches_independent_chat_with_previewed_input_and_durable_sen
     request["outputRule"] = json!([]);
     let empty = body(f.agent("chief-a", "/api/chief/delegations/preview", request.clone()).await, 200);
     assert!(empty["facts"]["request"].get("outputRule").is_none());
+    assert_eq!(empty["facts"]["businessInputs"], json!({
+        "userInput":"Summarize only the supplied brief; do not publish.",
+        "materials":[{"id":"brief","zoneId":"material-zone","path":"brief.txt"}]
+    }));
     request["outputRule"] = json!([{"id":"brief-result"}]);
     let unconfirmed = body(f.agent("chief-a", "/api/chief/delegations/preview", request.clone()).await, 200);
     let unconfirmed_id = unconfirmed["previewId"].as_str().unwrap();
@@ -767,6 +843,7 @@ async fn task_bot_launches_independent_chat_with_previewed_input_and_durable_sen
     assert_eq!(f.herdr.calls().len(), before, "preview or cancellation cannot launch work");
     let facts = &preview["facts"];
     assert_eq!(facts["request"], request);
+    assert_eq!(facts["businessInputs"]["outputRule"], json!([{"id":"brief-result"}]));
     assert_eq!(facts["bot"]["id"], "brief-bot");
     assert_eq!(facts["task"]["id"], f.worker["id"]);
     assert!(common::same_path(
@@ -885,4 +962,12 @@ async fn task_bot_launches_independent_chat_with_previewed_input_and_durable_sen
         json!([record]),
         "association survives backend replacement and actual Resume"
     );
+    let mut legacy = record;
+    legacy["facts"].as_object_mut().unwrap().remove("businessInputs");
+    fs::write(
+        f.config.sessions.history_file.with_extension("delegations.json"),
+        json!([legacy]).to_string(),
+    ).unwrap();
+    let legacy_readback = body(get_over_tcp(recovered.addr(), &format!("/api/chief/delegations/{id}")).await, 200);
+    assert_eq!(legacy_readback, legacy);
 }

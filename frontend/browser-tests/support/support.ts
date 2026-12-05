@@ -9,6 +9,7 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import net from 'node:net'
+import { createServer, type RequestListener } from 'node:http'
 import { randomInt } from 'node:crypto'
 import path from 'node:path'
 import readline from 'node:readline'
@@ -22,6 +23,7 @@ const targetDirectory = process.env.CARGO_TARGET_DIR
 const binary = path.join(targetDirectory, 'debug', 'herdr-bot.exe')
 const fixtures = path.join(repoRoot, 'fixtures', 'operations')
 const herdrFixtureBinary = path.join(targetDirectory, 'debug', 'herdr-fixture.exe')
+const localConfigName = 'config.local.toml'
 
 export type TaskView = {
   id: string
@@ -60,6 +62,7 @@ export type E2EServer = {
   storageFile: string
   metadataFile: string
   configPath: string
+  localConfigPath: string
   cwd: string
   /** Actual delivered backend stdout/stderr; diagnostic observation only. */
   diagnostics: () => string
@@ -120,7 +123,7 @@ export async function retireChat(server: E2EServer, connection: ChatConnection):
 export async function registerChat(server: E2EServer, sessionId: string, data: object): Promise<ChatConnection> {
   const response = await fetch(`${server.baseURL}/api/sessions/events`, {
     method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ kind: 'register', sessionId, data }),
+    body: JSON.stringify({ kind: 'register', sessionId, data: { forkSources: [{ kind: 'root', sessionId }], ...data } }),
   })
   if (!response.ok) throw new Error(`Chat registration rejected: ${response.status} ${await response.text()}`)
   const { chatId, token } = await response.json()
@@ -128,9 +131,35 @@ export async function registerChat(server: E2EServer, sessionId: string, data: o
   return { chatId, token }
 }
 
-export function historyChat(record: { sessionId: string; agentType: 'omp' | 'pi' | null; sessionName?: string | null; cwd?: string | null; firstRecordedAt: number; sessionFile?: string | null }, metadata: { chatId?: string; originalWorkspaceId?: string; sourceTaskId?: string; memo?: string; [key: string]: unknown } = {}) {
-  const { sessionName, agentType, cwd, firstRecordedAt, sessionId } = record
-  return { chatId: `chat-${sessionId}`, sessionName, agentType, cwd, firstRecordedAt, records: [record], ...metadata }
+type HistoryFixtureSession = {
+  sessionId: string
+  agentType: 'omp' | 'pi' | 'unknown'
+  sessionName?: string | null
+  cwd?: string | null
+  firstRecordedAt: number
+  sessionFile?: string | null
+}
+
+type HistoryFixtureMetadata = { chatId?: string; originalWorkspaceId?: string; sourceTaskId?: string; memo?: string }
+
+export function historyChat(record: HistoryFixtureSession, metadata: HistoryFixtureMetadata = {}) {
+  return { ...record, ...metadata, chatId: metadata.chatId ?? `chat-${record.sessionId}` }
+}
+
+export function historyCatalog(records: (HistoryFixtureSession & HistoryFixtureMetadata & { chatId: string })[]) {
+  const chats = new Map<string, {
+    chatId: string; firstRecordedAt: number; root: { agentType: string; sessionId: string }; memo?: string
+    title?: string | null; agentType: string; cwd?: string | null; originalWorkspaceId?: string; sourceTaskId?: string
+  }>()
+  const sessions = records.map(({ memo, ...record }) => {
+    const { chatId, firstRecordedAt, agentType, sessionId, sessionName, cwd, originalWorkspaceId, sourceTaskId } = record
+    if (!chats.has(chatId)) chats.set(chatId, {
+      chatId, firstRecordedAt, root: { agentType, sessionId }, memo,
+      title: sessionName, agentType, cwd, originalWorkspaceId, sourceTaskId,
+    })
+    return record
+  })
+  return { version: 1, chats: [...chats.values()], sessions }
 }
 
 /** Update scheduler fixture settings without introducing a second TOML table. */
@@ -192,6 +221,24 @@ async function browserListenAddress(address: string): Promise<string> {
   throw new Error('无法为浏览器夹具分配安全的动态端口')
 }
 
+/** A controlled HTTP dependency for browser scenarios, never exposed off-machine. */
+export async function startLoopbackHttpServer(listener: RequestListener) {
+  const address = await browserListenAddress('127.0.0.1:0')
+  const port = Number(address.slice(address.lastIndexOf(':') + 1))
+  const server = createServer(listener)
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(port, '127.0.0.1', () => resolve())
+  })
+  return {
+    baseURL: 'http://' + address,
+    close: () => new Promise<void>((resolve, reject) => {
+      server.close(error => error ? reject(error) : resolve())
+      server.closeAllConnections()
+    }),
+  }
+}
+
 function writeConfig(
   directory: string,
   storage: string,
@@ -200,15 +247,15 @@ function writeConfig(
   cwd: string,
 ): string {
   const configPath = path.join(directory, 'herdr-bot.toml')
-  const herdrLines = ['[herdr]', `workspace_name = '${herdr.workspaceName}'`]
+  const herdrLines = ['[core.herdr]', `workspace_name = '${herdr.workspaceName}'`]
   if (herdr.executable !== undefined) {
     herdrLines.push(`executable = '${herdr.executable}'`)
   }
   fs.writeFileSync(
     configPath,
     [
-      `listen_addr = "${listenAddr}"`,
-      `paths_file = '${path.join(directory, 'paths.toml')}'`,
+      `core.server.listen_addr = "${listenAddr}"`,
+      `local_file = '${localConfigName}'`,
       `static_directory = '${path.join(repoRoot, 'backend', 'static')}'`,
       `data_directory = '${path.join(cwd, '.data')}'`,
       '',
@@ -381,14 +428,15 @@ async function startServerImpl(options: StartServerOptions, listenAddr: string):
     // Real isolated entry files: browser acceptance must not depend on a developer toolkit installation.
     const extensionDirectory = path.join(directory, 'extensions')
     fs.mkdirSync(extensionDirectory)
-    fs.writeFileSync(path.join(directory, 'paths.toml'), `[roots]\nbrowser_extensions = '${extensionDirectory}'\n`)
+    const localConfigPath = path.join(directory, localConfigName)
+    fs.writeFileSync(localConfigPath, `[core.roots]\nbrowser_extensions = '${extensionDirectory}'\n`)
     const metadata = fs.readFileSync(path.join(repoRoot, 'meta-data', 'task-options.toml'), 'utf8')
     fs.writeFileSync(metadataFile, metadata.replace(/(\[\[extensions\]\][\s\S]*?entrypoint = )'[^']+'/g, (_line, prefix: string) => {
       const id = prefix.match(/^id = '([^']+)'/m)![1]
       const relative = `${id}.ts`
       const entrypoint = path.join(extensionDirectory, relative)
       fs.writeFileSync(entrypoint, `import fs from 'node:fs'; fs.writeFileSync(${JSON.stringify(path.join(directory, 'extension-executed'))}, ${JSON.stringify(relative)}); throw new Error('FILE CHECK MUST NOT EXECUTE')\n`)
-      return `${prefix}'\${roots.browser_extensions}/${relative}'`
+      return `${prefix}'\${core.roots.browser_extensions}/${relative}'`
     }))
     if (options.herdr !== undefined) {
       if (!fs.existsSync(herdrFixtureBinary)) {
@@ -441,7 +489,7 @@ async function startServerImpl(options: StartServerOptions, listenAddr: string):
           if (!listenAddr.endsWith(':0') || !bindCollision || attempt >= 31) throw error
           const address = await browserListenAddress(listenAddr)
           const config = fs.readFileSync(configPath, 'utf8')
-          fs.writeFileSync(configPath, config.replace(/^listen_addr = "[^"]*"/m, `listen_addr = "${address}"`))
+          fs.writeFileSync(configPath, config.replace(/^core\.server\.listen_addr = "[^"]*"/m, `core.server.listen_addr = "${address}"`))
           continue
         }
         await waitForTasks(`http://${localHost}:${running.port}`)
@@ -464,6 +512,7 @@ async function startServerImpl(options: StartServerOptions, listenAddr: string):
       storageFile,
       metadataFile,
       configPath,
+      localConfigPath,
       cwd,
       diagnostics() { return running?.diagnostics() ?? '' },
       async getTasks() {

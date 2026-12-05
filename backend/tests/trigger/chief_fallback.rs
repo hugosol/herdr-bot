@@ -16,8 +16,10 @@ async fn save_bot_as(backend: &Backend, id: &str, task_id: &Value) {
     let saved = ok(post_json_over_tcp(backend.addr, "/api/scheduler/bots/save", &json!({
         "id":id, "content":content.to_string()
     }).to_string()).await);
-    assert_eq!(saved, json!({"id":id, "name":"chief fallback", "when":"",
-        "description":"", "input_rule":"", "output_rule":"", "task_id":task_id}));
+    assert_eq!(saved["id"], id);
+    for (field, expected) in content.as_object().unwrap() {
+        assert_eq!(&saved[field], expected, "saved Bot field {field}");
+    }
 }
 
 // Empty strings are valid summaries, not absent fields or permission to
@@ -87,8 +89,8 @@ async fn absent_chief_starts_bound_chief_with_only_the_fallback_input() {
     let history = ok(get_over_tcp(backend.addr, "/api/chats/history").await);
     assert_eq!(history["total"], 1);
     assert_eq!(history["sessions"][0]["chatId"], chat.chat_id);
-    assert_eq!(history["sessions"][0]["sourceTaskId"], chief);
-    assert_eq!(history["sessions"][0]["launchOptions"]["input"], B);
+    assert_eq!(history["sessions"][0]["records"][0]["sourceTaskId"], chief);
+    assert_eq!(history["sessions"][0]["records"][0]["launchOptions"]["input"], B);
     let started = crate::common::read_json_lines(&fixture.host.path().join("started.jsonl"));
     assert_eq!(started.len(), 1);
     assert!(!crate::common::wait_until(std::time::Duration::from_millis(300), || fixture.submitted().len() > 1).await,
@@ -184,8 +186,8 @@ async fn concurrent_trigger_calls_cannot_replace_a_starting_or_registered_chief(
     assert_eq!(ok(get_over_tcp(backend.addr, "/api/chats/history").await)["total"], 1);
 }
 
-// P30: restart clears an old registration, not the old native process. A
-// distinct claim and launch are allowed without adopting or closing that owner.
+// Restart clears authority and admission without closing the native process.
+// ChiefAbsent fallback can launch a distinct chief while that process survives.
 #[tokio::test]
 async fn trigger_claim_is_independent_of_an_old_process_after_restart() {
     let fixture = Fixture::new();
@@ -208,6 +210,13 @@ async fn trigger_claim_is_independent_of_an_old_process_after_restart() {
     let old_claim = active_chief(&backend, &old).await;
     let old_target = last_started_alias(&fixture);
     let submissions_before = fixture.submitted();
+    drop(backend);
+
+    let backend = fixture.start().await;
+    assert_eq!(current(&backend).await, Value::Null);
+    assert_eq!(qualify(&backend, &old).await, 401);
+    assert_eq!(old.event(backend.addr, "heartbeat", None).await.status, 401);
+    assert_eq!(current(&backend).await, Value::Null);
     drop(backend);
 
     fixture.definitions(json!([fall_back_to_chief("chief-after-restart")]));

@@ -1,19 +1,21 @@
 # 使用说明
 
+本文描述当前实现。connect-bot 的 session 身份、fork 分组和输入就绪新契约见 [ADR 0022](../../docs/adr/0022-session-identity-and-fork-groups.md)，已接受但尚未实现；不能将下文的旧重连、切换规则当作新方案。pi-durable 行为不变。
+
 ## 本机根目录与解析规则
 
-- 各根可指向不同磁盘上的绝对目录，也可引用其他根，例如 `data = '${roots.project}/.data'`。`${roots.name}` 只允许作为路径开头，后接可选的 `/相对位置`；不展开环境变量或提示词。根未定义、循环引用、空路径、非法表达式或指定根文件缺失，都会明确失败。
+- 各根可指向不同磁盘上的绝对目录，也可引用其他根，例如 `data = '${core.roots.project}/.data'`。`${core.roots.name}` 只允许作为路径开头，后接可选的 `/相对位置`；不展开环境变量或提示词。根未定义、循环引用、空路径、非法表达式或指定根文件缺失，都会明确失败。
 - 普通相对路径以声明它的配置文件目录为基准。根相对根文件，服务配置路径相对服务 TOML，Task 扩展 `entrypoint` 相对选项目录 TOML。扩展路径交给 agent 前转为绝对路径，不受启动 cwd 或 Chat zone 影响。
 - 服务启动时解析根快照。改根或服务路径后重启。Task 选项目录按使用时重新读取，但仍使用本次启动的根快照。
-- 裸程序名（如 `herdr`）从 `PATH` 查找；显式程序路径按声明文件解析。Git、Windows 工具和语言服务由本机环境提供。交付的集中 `codebase-memory-mcp` 定义用 `${roots.codebase_memory_mcp}/codebase-memory-mcp.exe` 定位程序，不依赖 PATH。若项目另有原生 `.omp/mcp.json`，它可按 OMP 原生优先级覆盖同名定义，不经过 herdr-bot 的根解析。
+- 裸程序名（如 `herdr`）从 `PATH` 查找；显式程序路径按声明文件解析。Git、Windows 工具和语言服务由本机环境提供。交付的集中 `codebase-memory-mcp` 定义用 `${features.suite.mcp.codebase_memory_mcp}/codebase-memory-mcp.exe` 定位程序，不依赖 PATH。若项目另有原生 `.omp/mcp.json`，它可按 OMP 原生优先级覆盖同名定义，不经过 herdr-bot 的根解析。
 
-## 本机提示词词典
+## 提示词配置引用
 
-服务 TOML 的 `prompts_file` 默认 `prompts.local.toml`，相对服务配置目录。将 [`prompts.example.toml`](../../prompts.example.toml) 复制为本机文件并填写实际路径和 API URL，不覆盖已有配置。词典只为提示词提供参考信息，不解析程序路径、不设置执行目录，也不修改 Toolkit 扩展的实际连接配置。不要写入不应暴露给 agent 的密钥。
+提示词词典已合并为提示词配置引用，不再使用独立文件。服务启动时合并 `herdr-bot.toml` 与 `local_file` 指定的本机 TOML，程序和提示词共用这份已加载配置。项目路径直接引用 `${core.roots.project}`，仅供提示词使用的参考文字可写在本机文件的 `[core.values]`，例如 `${core.values.api_url}`。提示词引用不设置 zone 执行目录，也不修改 Toolkit 扩展的连接配置。不要写入不应暴露给 agent 的密钥。
 
-- Task 固定 prompt、Bot 的 `when`、`description`、`input_rule`、`output_rule`、Map 的 `description` 和 node 的 `input` 保存 `${key}` 原文。系统装配每条初始消息时读取一份最新词典快照，同条消息的 Task 固定设定、节点委托及词典说明共用该快照；仅替换一次，不递归解释词典值。`$${key}` 输出字面量 `${key}`；临时输入、Run 本次要求、报告和 agent 产物不替换。改词典不用重启。
-- agent 直接读定义仍会看到标签。只有替换前的 Task 固定 prompt 含未转义、完整闭合的 `${key}` 时，系统发起的 Chat（含流程派发）才收到词典绝对路径和读取说明。其他消息段、替换值、转义或未闭合标签不触发说明。系统不会改写原定义或自动注入 Bot 能力摘要。
-- 词典不完整时允许保存定义。发送时遇到未知标签会报告字段和标签并停止发送。缺失文件视为空词典；非法 TOML 或不可读文件报错，不猜值。
+- Task 固定 prompt、Bot 的 `when`、`description`、`input_rule`、`output_rule`、Map 的 `description` 和 node 的 `input` 保存 `${key}` 原文。引用已加载配置中的标量键，仅替换一次，不递归解释替换值。`$${key}` 输出字面量 `${key}`；临时输入、Run 本次要求、报告和 agent 产物不替换。修改配置后须重启。
+- agent 直接读定义仍会看到标签。只有替换前的 Task 固定 prompt 含未转义、完整闭合的 `${key}` 时，系统发起的 Chat（含流程派发）才收到配置读取说明，通过 `GET /api/config` 查询已加载值，不重新读取磁盘文件来猜测生效值。其他消息段、替换值、转义或未闭合标签不触发说明。系统不会改写原定义或自动注入 Bot 能力摘要。
+- 引用暂缺键时允许保存定义。发送时遇到未知标签、不可引用的表或数组会报告字段和标签并停止发送，不猜值。非法服务配置或显式指定的本机文件缺失会阻止启动。
 
 ## 定义数据与运行数据
 
@@ -30,7 +32,7 @@ bot_directory = 'meta-data/bots'
 run_directory = '.data/workflow-runs'
 ```
 
-Run、Chat 历史和 zone 登记是本机运行数据，默认在 `.data`。Map 保存[稳定 zone ID 与直接文件引用](../../docs#跨-server-使用-zone-与定义)，由执行 server 的本机登记解析。程序根、zone 绑定和提示词词典各自独立；共享定义不意味着同步文件或迁移历史。
+Run、Chat 历史和 zone 登记是本机运行数据，默认在 `.data`。Map 保存[稳定 zone ID 与直接文件引用](../../docs#跨-server-使用-zone-与定义)，由执行 server 的本机登记解析。程序路径与提示词引用共用配置，zone 绑定独立保存；共享定义不意味着同步文件或迁移历史。
 
 ## Chat 显示编号与身份
 
@@ -39,6 +41,14 @@ Chat 命名规则支持 `{zone.name}`、`{task.name}`、`{agent}`、`{chat.no}`�
 发起预览返回 `chatNo`，手动创建请求原样提交该 `chatNo`，保持预览名称与实际名称一致。创建结果、历史、chief 和 Run 关联中的 `chatId` 仍是持久 Chat 身份，与显示编号无关。
 
 升级时同步更新页面、调用方及现有 Task／Trigger 发起配置中的名称模板，将旧占位符 `{chat.id}` 改为 `{chat.no}`；旧占位符不再展开，旧的预览／创建请求字段不提供别名。已经创建的 Chat 名称、历史身份和原生会话记录不重写。
+
+## pi-durable 的本机认证
+
+裸连 Chat 使用服务配置的 `core.chat.pi-durable.node`、`auth_file` 和 `data_directory`。路径遵循上文的本机 TOML 覆盖、相对路径和 `${core.roots.*}` 引用规则。部署时在项目根运行 `npm --prefix pi-durable ci`。当前宿主要求 Node `24.18.0`，锁定 `@earendil-works/pi-durable`、`@earendil-works/pi-coding-agent` 和 `@earendil-works/pi-ai` `1.7.0`。
+
+`auth_file` 指向现有 Pi `auth.json`，按 provider 保存带 `key` 的 `api_key` 或 OAuth (`access`、`refresh`、`expires`，毫秒时间戳) 记录；不要把密钥粘贴进服务 TOML。OAuth 刷新由 Pi 锁定并写回同一文件，因此配置 OAuth 时服务需能更新该文件，并在同一目录取得锁。各 Chat 共享这份凭据，不复制 token。若所选模型使用自定义 Pi `models.json`，从认证文件所在目录读取。
+
+缺少所选 provider 的凭据时不会启动 Chat；已初始化的 Chat 也可能在某次请求中遇到 provider 拒绝凭据或 OAuth 刷新失败。已接收用户输入不表示模型已回答。失败不会切换到其他 provider、用模拟回答替代，或把凭据写进页面错误。受控检查验证了 OpenAI-compatible Completions、Radius OAuth 刷新及实际 token 轮换；这不确认真实账号或其模型可用。
 
 ## Trigger 页面
 
@@ -126,7 +136,7 @@ Map 型 Bot 使用其定义中的 `map_file` 绑定。`call_bot` 动作须另填
 
 要发送消息，把规则的 `action` 写成 `{"type":"send_message","target":{"type":"chat","chat_id":"<完整 Chat ID>"},"input":"原文"}`。固定目标使用精确 Chat ID，不按名称或最近会话选择。也可以写 `"target":{"type":"current_chief"}`，在本次动作执行时使用后端认可的当前 chief。
 
-发送要求有当前有效且可核验的在线 Herdr 目标；不 Resume、不切换宿主焦点，不自动重发。`input` 是完整消息，保留首尾空白与换行，不拼接 Task 指示。宿主确认提交不代表对方已读，发送结果不确定不表示未投递。只有确定没有当前 chief 才是 `ChiefAbsent`；离线、发起／恢复中、占位或查询失败都不是不存在。后端重启后不从历史或旧进程恢复 chief 资格，旧接入凭据也不能重新登记。
+发送要求有当前有效且可核验的在线 Herdr 目标；不 Resume、不切换宿主焦点，不自动重发。`input` 是完整消息，保留首尾空白与换行，不拼接 Task 指示。宿主确认提交不代表对方已读，发送结果不确定不表示未投递。只有确定没有当前 chief 才是 `ChiefAbsent`；离线、发起／恢复中、占位或查询失败都不是不存在。后端重启清空当前 chief 和在线接入；新建或明确 Resume chief 前，投递结果为 `ChiefAbsent`，已有降级规则可据此发起新的 chief。自动重连不恢复 chief 身份，旧接入凭据不能重新登记。
 
 ## Trigger 有序降级
 
@@ -204,7 +214,9 @@ Trigger 的 `call_bot` 也可以通过 `bot_id` 引用脚本型 Bot，不能在�
 
 agent 请求必须携带当前接入的 `x-herdr-chat-id` 与 `Authorization: Bearer <token>`，正文的 `chatId` 与头部一致。后端先验证在线接入，再验证 chief、委派或 Run 归属；token 不替代角色权限。关闭 connect-bot、离线保留或接入失效时拒绝业务请求，页面查看历史不需要 agent token。
 
-两宿主的 `omp-chief-report`／`pi-chief-report` 固定入口只装配到 chief 实际委派的独立普通 Chat；普通 Task 的其他独立 Chat 不因此获得报告角色。预览、批准后启动及新进程恢复均沿用该真实关联，不把独立发送者伪装成 workflow node。直接 Map manager 由 manager-chat 提供同名 `chief_report`；内部 node 继续使用自己的 `report`。原生工具每次展示完整报告并单独确认，固定入口存在不授予后端报告资格。Suite 固定扩展区将该适用角色显示为“chief委派独立Chat”，它不是新的 Task 类型。
+`omp-chief-report` 和 `pi-chief-report` 是独立固定扩展。后端只为 chief 直接委派的 Task Chat 或 Map 管理者装配对应入口。直接受委派的 Map 管理者同时加载 manager-chat，以保留 Run 管理工具。普通独立 Chat、未受委派的管理者、子 Run 管理者和内部节点不加载 chief-report。子 Run 管理者仍以父节点身份用 `report` 向父 Run 的管理者交接。内部节点用 `report` 向本 Run 的管理者交接。
+
+新进程 Resume 按同一 Chat 的已保存委派和执行关联装配 chief-report，不根据当前 Task 或 Suite 选择推断。Suite 固定扩展区显示“chief 直接委派的 Chat”，这不是 Task 类型，也不是可选项。原生工具每次展示完整报告并单独确认。固定入口存在不等于后端授权。
 
 `POST /api/chief/reports` 是同机工具的报告提交入口。请求只接受 `chatId` 和 `body`；后端按真实委派记录授权独立 Chat 或直接 Map manager，不按 Task 名称、扩展是否加载或调用者提供的 Bot／Run／收件人参数授权。Map 内部节点仍用 `/api/workflow/node/report` 向自己的 manager 报告。
 
@@ -215,7 +227,7 @@ agent 请求必须携带当前接入的 `x-herdr-chat-id` 与 `Authorization: Be
 - **Task 委派**：用 `outputs` 提交文件绑定。每个 ID 必须属于委派时确认的 `outputRule`，且不可重复；地址必须是合法、可读的文件。`success` 必须交齐，`failure`／`blocked` 可省略文件或仅登记有效的部分成果。
 - **Map 委派**：不在报告中填写文件地址。成功报告需要交付本次约定的文件时，后端从已显式结束的关联 Run 的 `mapOutput.files` 读取所需同名子集，拒绝报告覆盖地址。Map 自己仍须交齐全部公开文件才能 finish。未结束时可无文件报告失败／受阻；无文件要求的成功报告也不以 finish 为前提。报告不结束 Run、不自动推进，也不增加 `canComplete` 或进度分类。
 
-后端先将报告保存至历史目录旁的 `*.chief-reports.jsonl`，释放文件协调后才按当前有效 chief 的原生会话身份定位，并只在 `[herdr].backend` 选定的宿主尝试一次通知。TUI 使用匹配的 Pane，App 使用已核对归属的 App Pane 与 core 终端；不会按标题、原分派者或另一个宿主补选目标。没有 chief、定位失败或通知失败都不撤销报告。响应分别包含 `saved`、`report`、`notification.status`／`reason` 和诊断写入状态；通知状态为 `submitted`（Herdr 确认输入提交）、`failed`（明确未提交）、`uncertain`（外部效果不可确认）或 `not-attempted`（未发起通知）。`submitted` 不等于可靠接收、已呈现、用户已读或业务验收。真实保存失败返回非成功状态、`saved:false` 和 `not-attempted`，不发送通知；HTTP 回执丢失时先查询持久事实，不应再次提交而制造另一份报告。
+后端先将报告保存至历史目录旁的 `*.chief-reports.jsonl`，释放文件协调后才按当前有效 chief 的原生会话身份定位，并只在 `[core.herdr].backend` 选定的宿主尝试一次通知。TUI 使用匹配的 Pane，App 使用已核对归属的 App Pane 与 core 终端；不会按标题、原分派者或另一个宿主补选目标。没有 chief、定位失败或通知失败都不撤销报告。响应分别包含 `saved`、`report`、`notification.status`／`reason` 和诊断写入状态；通知状态为 `submitted`（Herdr 确认输入提交）、`failed`（明确未提交）、`uncertain`（外部效果不可确认）或 `not-attempted`（未发起通知）。`submitted` 不等于可靠接收、已呈现、用户已读或业务验收。真实保存失败返回非成功状态、`saved:false` 和 `not-attempted`，不发送通知；HTTP 回执丢失时先查询持久事实，不应再次提交而制造另一份报告。
 
 `GET /api/chief/reports` 返回全部已存报告；`?chatId=<发送方 Chat 身份>` 过滤发送方。`GET /api/chief/reports/{id}` 读取同一稳定报告，包括新 chief 没有原始委派上下文时。原报告只读；没有更新／删除入口。初始化、后端重启、会话恢复和时间流逝均不扫描或补投；本入口没有后台重试。接收确认与用户明确批准的人工重发使用原报告 ID／内容，不应重新提交业务报告。
 
@@ -244,14 +256,14 @@ agent 请求必须携带当前接入的 `x-herdr-chat-id` 与 `Authorization: Be
 
 在每台 server 准备本地目录，再登记相同的稳定 ID。推荐使用 `namespace/name`，无仓库来源时可用 `default/bot-playground`。登记使用 `{ "id": "team/repository", "path": "D:/work/repository" }`。系统不按 Git remote 猜名称或克隆目录。每个 ID 在同一 server 只绑定一个目录，多个 ID 可共用目录。改绑时按 ID 取消登记再重新登记；不删除目录，只影响新 Run。Map 可在绑定未齐时保存，启动前要补齐，Run 历史不保证可跨 server 恢复。
 
-直接文件输入使用 zone 内相对路径。省略 `zone_id` 时使用本次 Run 的 manager zone，不是 node zone；文件不自动同步。使用 [scheduler 文件规则](scheduler.md#文件输入与输出规则)声明直接文件、Run 输入或上游输出，按[统一文件交接约定](workflow-runtime.md#统一文件交接约定)核实实际可读性。另按服务器配置[本机提示词词典](../../docs#本机提示词词典)，不要用词典代替 zone 登记。
+直接文件输入使用 zone 内相对路径。省略 `zone_id` 时使用本次 Run 的 manager zone，不是 node zone；文件不自动同步。使用 [scheduler 文件规则](scheduler.md#文件输入与输出规则)声明直接文件、Run 输入或上游输出，按[统一文件交接约定](workflow-runtime.md#统一文件交接约定)核实实际可读性。另按服务器配置[本机提示词词典](../../docs#提示词配置引用)，不要用词典代替 zone 登记。
 
 ### chief 委派独立 Task Chat
 
 Task 型 Bot 委派使用公开 HTTP：
 
 1. 当前有效 chief 调用 `POST /api/chief/delegations/preview`，明确提供 `chatId`、`botId`、`zoneId`、本次业务 `input`，以及 `materials: [{id, zoneId, path}]`；可提供本次文件要求 `outputRule: [{id}]`（工具参数为 `output_rule`）。输出 ID 必须非空且唯一，空规则省略，不是 Bot 的文字 `output_rule` 或 Task 的静态接口。材料的 `path` 为对应已登记 zone 内的相对文件路径；即使与执行 zone 相同，也要显式指定。空业务输入、重复材料 ID、不可读／越界材料、冲突 Bot、没有 Task 目标或目标非普通 Task 均拒绝。
-2. 返回 `previewId` 与完整 `facts`：原始请求、真实 Bot／Task 定义、解析后的执行 cwd、材料地址、Chat 名称和将提交的完整 `prompt`。工具应完整呈现这些事实（含本次文件要求）并取得本次原生批准；此 HTTP 预览不是批准本身，也不会创建 Herdr Tab。取消或拒绝时工具不提交启动。原生确认的接线与两宿主真实效果属于 toolkit 和跨仓验收。
+2. 返回 `previewId` 与完整 `facts`，另以 `facts.businessInputs` 提供本次业务输入。原生确认框显示 Bot 名称、Task 型、zone 与实际目录，以及 `businessInputs` 中的 `userInput` 原文、普通材料的原始位置和本次输出要求。业务字段使用英文字段名，嵌套对象缩进、数组逐项、多行文本保留原文。不展示完整定义、固定指示、拼装后的 prompt、内部身份或 HTTP JSON。HTTP 预览不是批准，也不会创建 Herdr Tab。取消或拒绝时不提交启动。
 3. 只在批准后调用 `POST /api/chief/delegations`，请求仅含 `{chatId, previewId}`。预览单次消费，不能附带替换业务输入或 `outputRule`。批准的 `outputRule` 随原请求持久保存在委派的 `facts.request`，并给到实际执行 Chat。提交时重新核对 chief 权威及 Bot／Task、zone／材料绑定、提示词词典产生的完整文本和模型／扩展选择；批准期间含义发生变化则拒绝并要求重新预览确认，不会执行旧目标或替代工作。预览仅在本次后端进程内有效，重启后须重新确认。
 4. `202` 回执沿用普通 Chat 创建的形状与 `id`，通过 `GET /api/chats/{id}` 观察启动。只有 Herdr 就绪、真实原生身份及来源历史／委派关联保存、批准文本投递已确认后才是 `succeeded`；它只表示发起成功，**不表示业务完成**，不等待模型完成业务。失败保留现有阶段、类别、Tab／Pane／agent 与投递结果不确定说明，不自动清理或重试。
 
@@ -263,8 +275,9 @@ Task 型 Bot 委派使用公开 HTTP：
 
 chief 不直接委派脚本型 Bot。Map 型 Bot 使用同一组委派 HTTP 操作，不把它转换成没有 Run 的 manager Chat：
 
-- 预览请求明确提供 `chatId`、Map 型 `botId`、本次业务 `input`、manager 的 `zoneId`、`managerTaskId` 和 `materials: [{id, zoneId, path}]`。manager 必须是 manager 类型 Task，不能省略或从名称猜测；Task 型 Bot 则不接受 `managerTaskId`。材料 ID 对应目标 Map 的 `map_input_rule.files`，必需材料可以在启动管理者后准备；不接受未声明的材料 ID 或非法／不可读的实际文件。文件解析及预检复用既有 zone／Run 输入规则。`outputRule` 只接受 `map_output_rule.files` 的同名子集；没有请求的 Map 公开成果仍是该 Map 自己的必交项。
-- `facts.task` 是明确选择的 manager，`facts.map.file` 是 Bot 实际引用的 Map，`facts.map.definitions` 包含所选 Map／嵌套 Map／Bot 定义，`tasks`、`zoneBindings`、`directMaterials` 展示内部执行预设、位置和直接材料。`facts.prompt` 是完整、已组装的 manager 初始输入。预览不创建 Run 或 Chat；必须完整展示后取得本次原生批准。
+- 预览请求明确提供 `chatId`、Map 型 `botId`、本次业务 `input`、manager 的 `zoneId`、`managerTaskId` 和 `materials: [{id, zoneId, path}]`。manager 必须是 manager 类型 Task，不能省略或从名称猜测；Task 型 Bot 则不接受 `managerTaskId`。材料 ID 对应目标 Map 的 `map_input_rule.files`。普通必需材料可以在启动管理者后准备；声明 `parameters: "json"` 或 `parameters: "text"` 的必需参数文件必须在预览前提供，以便用户核对实际参数。不接受未声明的材料 ID、非法／不可读的文件或格式无效的参数内容。文件解析及预检复用既有 zone／Run 输入规则。`outputRule` 只接受 `map_output_rule.files` 的同名子集；没有请求的 Map 公开成果仍是该 Map 自己的必交项。
+- 确认框显示 Bot 名称、Map 型、manager zone 与实际目录，以及 `facts.businessInputs`。其中 `userInput` 是本次要求，`parameters` 按参数文件 ID 包含真实 JSON 值或 UTF-8 原文，普通 `materials` 仅保留调用方提供的位置，`outputRule` 是本次输出要求；没有内容的可选区块省略。参数内容完整展示，不以参数文件路径、description 或模型摘要替代。例如 GitHub 仓库探索展示 `clone_request` 内的 `github_url`、`parent_directory` 和本次探索要求。
+- 后端仍保留完整 `facts.task`、`facts.map` 与 `facts.prompt` 用于核验，不将其全部放进确认框。参数文件类型由 Map 的输入声明确定，不按 Map 名称或文件扩展名推断。预览不创建 Run 或 Chat，必须取得本次原生批准。
 - 批准后提交仍只含 `{chatId, previewId}`。重新检查所选定义闭包及提示词词典解析后的业务含义、manager、内部 Task／zone、材料绑定及材料当前字节；变化或失效返回 `409 delegation-preview-stale`，保留原因并要求重新预览确认，既不悄悄执行更新后的工作，也不重试启动。未关联的定义改动不要求重新确认。这个检查不冻结执行后的文件，之后的改动仍由实际执行者观察。
 - Map 提交复用既有 Run 发起协议，完成启动返回 `201` 的 Run detail（`id`、`run` 等），不是 Task 的 `202` Chat 轮询回执。通过 `GET /api/workflow/runs/{id}` 读取运行事实；启动失败保持既有 `500`、`startupError`／`readError` 和真实外部效果，不声称回滚。Run 记录初始化失败时不启动 manager。
 - 委派记录增加 `runId`，实际 manager 的 Chat 身份在业务输入投递前保存为 `chatId`；`creation` 是最后可靠保存的启动结果，Run detail 保留具体阶段与投递结果。记录、Run manager 和原生 Chat 可互相核对，报告／恢复消费者使用真实 `chatId` 查询关联。内部 node 不因此获得 chief 委派关联。
@@ -279,7 +292,7 @@ chief 不直接委派脚本型 Bot。Map 型 Bot 使用同一组委派 HTTP 操�
 
 自举组 `meta-map`、`meta-bot`、`meta-task` 从创建 Task、Bot 和 Map 的图出发，递归纳入节点使用的 Bot、这些 Bot 的 Map 或 Task 目标，以及节点显式引用的 manager Task。共享定义只归类一次，不纳入反向调用者。这些标签不表示初始化包，不包含 Suite、技能、zone 或本机依赖。
 
-Bot 详情页的 **visible** 方块显示当前开放状态，蓝色为 `true`，灰色为 `false`；点击即保存切换，不必进入 edit。它控制 chief 是否能发现并直接委派该 Bot，默认开启。保存失败时保留原显示并提示错误。编辑页也使用 **visible** 标签。关闭后，Bot 仍留在管理列表中，可继续编辑或重新开放；规划者、Map 内部执行、Trigger 和用户手动调用不受影响。可以只开放上层 Map 的 Bot，关闭内部步骤 Bot。chief 在预览后、提交前遇到开放状态关闭时拒绝本次委派，不撤销已经接受的执行。字段规则见[Bot 定义](scheduler.md#定义职责与唯一格式)。
+Bot 详情页的 **visible** 方块显示当前开放状态，蓝色为 `true`，灰色为 `false`；点击即保存切换，不必进入 edit。它控制 chief 是否能发现并直接委派该 Bot，默认开启。保存失败时保留原显示并提示错误。编辑页也使用 **visible** 标签。关闭后，Bot 仍留在管理列表中，可继续编辑或重新开放。发起 Chat 的 Task 下拉列表只显示没有关联 Bot、或至少一个关联 Bot 的 `visible` 为 `true` 的 Task；关联按 Bot 的 `task_id` 判断，省略 `visible` 默认开启。关联 Bot 全部关闭时，该 Task 不出现在候选列表中。Task 页使用相同可见性规则：每次进入时默认按下 **visible**，只显示可见 Task；取消按下则显示全部，仍叠加搜索和 Agent 筛选。不可见 Task 不显示“发起 Chat”按钮，但仍可编辑、分组和删除。“清除筛选”清空搜索并取消所有筛选；从 Bot 跳转到 Task 时也取消筛选并展开目标详情。这不限制规划者选用、Map 内部执行、Trigger 或历史 Chat 恢复，也不增加后端调用权限限制。可以只开放上层 Map 的 Bot，关闭内部步骤 Bot。chief 在预览后、提交前遇到开放状态关闭时拒绝本次委派，不撤销已经接受的执行。字段规则见[Bot 定义](scheduler.md#定义职责与唯一格式)。
 
 Bot 列表支持同时按分组和名称、ID 或组名搜索。组没有成员时仍保留筛选条件和空结果提示。窄屏使用“返回 Bot 列表”回到原浏览位置，筛选保持不变。
 
@@ -334,7 +347,7 @@ workflow 在当前执行事实中显示已保存的自动关闭失败；节点�
 
 Suite 页面统一展示全局只读的 **Task 固定扩展**，各 Suite 的扩展则按宿主逐行配置入口路径，不提供可选扩展勾选目录。固定区按 OMP／Pi 分组，展示名称、当前解析后的入口路径和适用执行角色；无需先选择某个 Suite 即可查看。Task 编辑页不再重复展示固定列表，仍保留 Suite 选择器。这只是展示位置迁移：未选择 Suite 的 Task 仍按既有宿主／角色规则加载固定扩展，固定区不是某个 Suite 的专属配置，也不表示扩展已运行或连接成功。
 
-`connect-bot` 已加入两宿主的固定扩展，分别使用 `${roots.toolkit}/entrypoints/omp-auto/connect-bot.ts` 和 `${roots.toolkit}/entrypoints/pi-auto/connect-bot.ts`；不再是 Suite 可选项。它与其他无角色限定的固定扩展一样适用于普通独立 Chat、manager 与 workflow node，不新增角色例外。herdr-bot 发起和 Resume 必须加载并启用此集成，收到有效登记回执才是已接入；来源 Task 或 Suite 降级也不能省略。原生回退、fork、`/new` 或切换历史会话保持 Chat 身份和本次接入，追加主会话记录，不收录 subagent。可用 `/connect-bot off` 退出管理；随后手动接入新建 Chat，不继承旧 chief 或 Run 权限。历史 Resume 沿用选中 Chat，获取新接入凭据。失败不会自动重试，不要同时加载 manual 和 auto 两个入口。
+`connect-bot` 已加入两宿主的固定扩展，分别使用 `${core.chat.toolkit}/entrypoints/omp-auto/connect-bot.ts` 和 `${core.chat.toolkit}/entrypoints/pi-auto/connect-bot.ts`；不再是 Suite 可选项。它与其他无角色限定的固定扩展一样适用于普通独立 Chat、manager 与 workflow node，不新增角色例外。herdr-bot 发起和 Resume 必须加载并启用此集成，收到有效登记回执才是已接入；来源 Task 或 Suite 降级也不能省略。原生回退、fork、`/new` 或切换历史会话保持 Chat 身份和本次接入，追加主会话记录，不收录 subagent。可用 `/connect-bot off` 退出管理；随后手动接入新建 Chat，不继承旧 chief 或 Run 权限。历史 Resume 沿用选中 Chat，获取新接入凭据。失败不会自动重试，不要同时加载 manual 和 auto 两个入口。
 
 在 `suite` 按 OMP 或 Pi 筛选。打开 Suite 可读资源概览；选择“编辑 Suite”修改并保存。OMP 区分“目录合集”和“单 skill”，Pi 只选单技能目录。在资源项打开“详细”不会改变选择。删除需确认，读取失败可重新读取。
 
@@ -346,7 +359,7 @@ OMP 发起或以新进程恢复有 Suite 的 Chat 时，会按 `lsp` ID 读取�
 
 声明本身不是已启用或运行的状态。OMP 根据项目标记、本地／PATH 可执行程序和原生优先级决定可用集合；程序缺失时不会启动。TypeScript 服务还需要兼容的 TypeScript 运行环境，Java 需要兼容 JDK 和完整 JDT LS 安装，Rustup 代理需要既有工具链组件，Python 服务需要相应 Node/Python 环境。Herdr-bot 不安装这些依赖、不修改系统 PATH、不把缺失或初始化失败显示为运行成功。在 Chat 中调用原生 `xd://lsp` 的 `capabilities` 和 `status` 观察初始化及 `ready`；`configured, not started` 仅表示可发现，不能当作运行证据。缺依赖时保留阻塞和未验证结论，专项入口见[测试指引](../../docs/agents/testing.md#omp-suite-四语言-lsp-真实验收)。
 
-部署可在 `herdr-bot.toml` 指定以下位置；普通相对路径相对该配置文件，支持既有 `${roots.name}` 路径根，改路径后重启后端：
+部署可在 `herdr-bot.toml` 指定以下位置；普通相对路径相对该配置文件，支持既有 `${core.roots.name}` 路径根，改路径后重启后端：
 
 ```toml
 [suites]
@@ -369,10 +382,10 @@ generated_directory = '.data/suites'
       "name": "评审工具 · OMP",
       "harness": "omp",
       "skills": [
-        { "kind": "collection", "path": "${roots.skills}" },
-        { "kind": "skill", "path": "${roots.toolkit}/pstack-suite/generated/skills/deslop" }
+        { "kind": "collection", "path": "${core.roots.skills}" },
+        { "kind": "skill", "path": "${core.chat.toolkit}/pstack-suite/generated/skills/deslop" }
       ],
-      "extensions": ["${roots.toolkit}/entrypoints/omp-auto/codebase-tools.ts"],
+      "extensions": ["${core.chat.toolkit}/entrypoints/omp-auto/codebase-tools.ts"],
       "mcp": ["catalog-search"],
       "lsp": ["rust-analyzer"],
       "dap": []
@@ -381,8 +394,8 @@ generated_directory = '.data/suites'
       "id": "review-tools-pi",
       "name": "评审工具 · Pi",
       "harness": "pi",
-      "skills": ["${roots.skills}/code-review"],
-      "extensions": ["${roots.toolkit}/entrypoints/pi-auto/codebase-tools.ts"],
+      "skills": ["${core.roots.skills}/code-review"],
+      "extensions": ["${core.chat.toolkit}/entrypoints/pi-auto/codebase-tools.ts"],
       "mcp": ["catalog-search"],
       "prompts": ["../prompts/review.md"],
       "codemode": "on"
@@ -415,7 +428,7 @@ OMP 通过原生 `--config` 应用 `omp-skills.json` 的局部覆盖，不改全
 
 技能列表隔离不改变原生扩展、agent、MCP、LSP 或项目指令，不是文件访问沙箱，也不复制认证或改变模型／会话位置。明确选择空集合或没有有效技能的 Suite 使用空白名单与 `enabled: false`，不回退；**不选 Suite** 则不传技能覆盖，保留原生技能行为。正文及资源按原路径读取；已有会话中的历史正文不会被追溯替换，运行中的进程不保证自动重发现元数据。
 
-生成位置默认 `.data/suites`，相对服务 TOML，可使用 `${roots.name}`；交付配置使用 `${roots.suite_resources}`。每次入口只有在资源检查和配置生成完整后才交给 Herdr，不原地改写已经交出的清单，不持有文件协调锁执行 Herdr。生成目录不是 Suite 权威副本、资源源码或认证目录，不要把它作为手工维护入口。源技能、资源或生成位置不可读／不可写时，公开启动返回 `400 task-suite-invalid` 及具体 Suite／路径原因；不创建 Tab，不以空环境启动，不自动提权、启用开发者模式或复制／junction 替代。清理失败另行保留在错误说明中。
+生成位置默认 `.data/suites`，相对服务 TOML，可使用 `${core.roots.name}`；交付配置使用 `${core.roots.suite_resources}`。每次入口只有在资源检查和配置生成完整后才交给 Herdr，不原地改写已经交出的清单，不持有文件协调锁执行 Herdr。生成目录不是 Suite 权威副本、资源源码或认证目录，不要把它作为手工维护入口。源技能、资源或生成位置不可读／不可写时，公开启动返回 `400 task-suite-invalid` 及具体 Suite／路径原因；不创建 Tab，不以空环境启动，不自动提权、启用开发者模式或复制／junction 替代。清理失败另行保留在错误说明中。
 
 同一次启动的技能及适用宿主的 LSP／MCP／Pi 配置共用独占新建的 `<suite-id>/<本次装配>` 目录，全部写好才发布启动参数。同 Suite 或不同 Suite 的并发启动各用自己的完整目录，不会改写或清理已经交付给另一启动的产物；协调范围在进入 Herdr 前结束。资源检查失败不创建半套输出；创建后失败仅删除本次确实新建的配置目录，不删除技能源路径，也不扫描删除生成根中的未拥有文件。清理失败会与原始失败一起反馈，不新增跨文件事务或跨进程写入协议。
 
@@ -449,7 +462,7 @@ Suite 的 `mcp`、`lsp`、`dap` 只保存引用，不保存配置副本；空数
 
 选择 Suite 发起或新进程恢复 Chat 时，后端把引用的集中定义发布为只含 `.mcp.json` 的独占资源包，通过原生 `--extension` 追加给 OMP。不向项目写入配置，不替换整个 agent 配置目录，也不建立另一套 MCP manager；连接、工具、资源列举／读取、服务器 prompts、通知刷新、instructions 与 `/mcp` 管理交互均由原生 OMP 提供。Suite 本地 prompt templates 的省略不影响 MCP 服务器 prompts。
 
-MCP 的 `command` 支持 `${roots.name}`；`./`、`../` 等路径式命令及 `cwd` 相对 **MCP 选项文件** 所在目录解析，不随 Chat cwd 或生成位置改变。裸命令仍由 PATH 查找，其余原生连接字段原样交给 OMP；命令参数仍遵循服务器／宿主语义，不逐个猜测为文件路径。
+MCP 的 `command` 支持 `${core.roots.name}`；`./`、`../` 等路径式命令及 `cwd` 相对 **MCP 选项文件** 所在目录解析，不随 Chat cwd 或生成位置改变。裸命令仍由 PATH 查找，其余原生连接字段原样交给 OMP；命令参数仍遵循服务器／宿主语义，不逐个猜测为文件路径。
 
 不读取或合并用户／项目 MCP 配置；同名胜者、异名等价连接去重、不同参数的独立连接、项目 `enabled: false` 及用户 `disabledServers` 都遵循 OMP 原生规则。合法的覆盖或禁用不是失效引用，不强制 Suite 胜出或重启服务器。空 MCP 清单不生成额外包，用户与项目原生服务器照常可用。
 
@@ -457,7 +470,7 @@ MCP 的 `command` 支持 `${roots.name}`；`./`、`../` 等路径式命令及 `c
 
 ### OMP Suite 调试器（DAP）
 
-例如 `meta-data/dap/codelldb.json` 定义 CodeLLDB；OMP Suite 用 `dap: ["codelldb"]` 引用，Pi 不接受 `dap`。`config.languages` 是适配器声明，不是逐语言实测保证。OMP Suite 省略 `dap` 等同空数组；交付的「代码实现 · OMP」（`code-implementation-omp`）选择 CodeLLDB，使用前需配置本机 `roots.codelldb`。
+例如 `meta-data/dap/codelldb.json` 定义 CodeLLDB；OMP Suite 用 `dap: ["codelldb"]` 引用，Pi 不接受 `dap`。`config.languages` 是适配器声明，不是逐语言实测保证。OMP Suite 省略 `dap` 等同空数组；交付的「代码实现 · OMP」（`code-implementation-omp`）选择 CodeLLDB，使用前需配置本机 `features.suite.dap.codelldb`。
 
 使用交付的 [CodeLLDB 配置](../dap/codelldb.json)，其中包括 stdio 连接与 `launchDefaults.terminal: "console"`。
 
@@ -505,11 +518,11 @@ Task 编辑第二步提供 **Suite（至多一个）** 单选，只提供当前 
 
 OMP 集合新增有效直接子技能会参与后续发现，不承诺固定技能数量。探索的两种 Suite 独立选择同一集中 `codebase-memory-mcp` 定义；Pi 不含 LSP。实际资源发现与命令消费仍须对应宿主验收，不能从声明或迁移成功推断。
 
-`pstack-omp` 是 OMP 专用 Suite，不叠加探索／实现 Suite 或其他场景技能集合，也不替代 Task 固定扩展、模型、初始指示或项目指令。将 `[roots].toolkit` 指向包含 `pstack-suite` 交付资源的 Toolkit，再用选中此 Suite 的 Task 发起 Chat。herdr-bot 加载已生成的技能、持续模式入口和 OMP persona 目录，不生成资源，不写全局角色模型，不热更新已有进程。维护、角色绑定和待迁移专题见 Toolkit 的 `pstack-suite/README.md`。
+`pstack-omp` 是 OMP 专用 Suite，不叠加探索／实现 Suite 或其他场景技能集合，也不替代 Task 固定扩展、模型、初始指示或项目指令。将 `[core.roots].toolkit` 指向包含 `pstack-suite` 交付资源的 Toolkit，再用选中此 Suite 的 Task 发起 Chat。herdr-bot 加载已生成的技能、持续模式入口和 OMP persona 目录，不生成资源，不写全局角色模型，不热更新已有进程。维护、角色绑定和待迁移专题见 Toolkit 的 `pstack-suite/README.md`。
 
 新 pstack 会话默认启用持续模式，`/poteto-mode` 切换并保存会话状态；`/skill:poteto-mode` 只调用一次技能。并行委派使用 OMP 原生子代理，不创建 herdr Map。Suite 和模式开关不授予宿主、外部工具、合并或部署权限。工作树隔离不是权限沙箱，也不代表有云执行、外部事件唤醒或会话退出后的持久调度。
 
-`web-access-pi` 与 `codebase-exploration-pi` 的 `extensions` 均直接声明 `${roots.pi_extensions}/pi-web-access/index.ts`，能力不是某个 Suite 专属的开关，不从包 manifest 推导入口。依赖须事先准备，启动不执行 npm 安装或更新。网页访问 Suite 的技能、模板、集中 MCP 选择为空，仍保留 Task 固定扩展与原生 MCP 合并行为，不改变 Task 模型、思考级别或初始提示词。工具指引和模型提示由 `pi-web-access` 扩展提供；注册不证明工具、搜索服务或凭据可用。源码入口与发布包 `./dist` 不可直接互换。
+`web-access-pi` 与 `codebase-exploration-pi` 的 `extensions` 均直接声明 `${features.suite.extensions.pi_extensions}/pi-web-access/index.ts`，能力不是某个 Suite 专属的开关，不从包 manifest 推导入口。依赖须事先准备，启动不执行 npm 安装或更新。网页访问 Suite 的技能、模板、集中 MCP 选择为空，仍保留 Task 固定扩展与原生 MCP 合并行为，不改变 Task 模型、思考级别或初始提示词。工具指引和模型提示由 `pi-web-access` 扩展提供；注册不证明工具、搜索服务或凭据可用。源码入口与发布包 `./dist` 不可直接互换。
 
 ## Task 模型与删除
 
@@ -519,6 +532,18 @@ Task 页以紧凑清单展示名称、用途、Agent、模型／思考级别与 
 
 模型和可用思考级别以当前 [Task 选项目录](../task-options.toml)为准。`default` 沿用 agent 默认值，不显式指定思考级别。修改选项目录后，下次打开编辑、保存或发起 Chat 时重新读取，无需重启。
 删除 Task 时先询问是否删除，取消不发出删除请求；删除不影响已经发起的 Chat。
+
+## 从 Task 发起 pi-durable Chat
+
+将普通 Task 的 agent 设为 `pi-durable`，或使用交付的 `pi-durable-test`。从 Task、zone 或顶层 `pi-durable` 入口点击「发起 Chat」，选择已登记的 zone 和明确的模型；可覆盖本次的命名规则、初始指示、模型和思考级别，不改写 Task。确认初始化后才新增并自动选中该 Chat 的 tab；初始输入投递未确认时会提示，不会自动重发。
+
+pi-durable 不使用 Herdr，不兼容 Pi Suite、可选扩展或初始 Skill，也不能用于 chief、workflow、scheduler 或 Trigger。已有的不兼容选择需显式移除。顶层入口位于 chat 前；普通打开或刷新仍默认进入 chat，已有 HTML 阅读链接继续恢复到原位置。旧 chat 列表不展示 pi-durable Chat。
+
+对话标题下显示该 Chat 的模型（provider/model）和思考强度；切换、刷新或 Resume 后仍对应所选 Chat，不跟随 Task 后续修改。
+
+刷新或重新打开浏览器后，进入 `pi-durable` 即可重新看到活动 Chat；不用点 Resume 或重新发起。页面读取持久正文来补齐观察中断期间的消息和工具结果。若输入回执未确认，页面显示「未确认输入是否提交」，不会自动补发；可点击「按同一请求重传」，不会重复追加已经接纳的输入。待确认的原文和请求标识暂存在当前浏览器，以便关页再打开后仍能重传；未提交的草稿不跨刷新保存。
+
+Chat 中每次 `read`、`write`、`edit` 或 `bash` 调用只显示一行，保留路径或单行命令及适用的范围／超时；长命令会省略，工具正文和输出不会显示。状态使用原生值，`done` 仅表示结束，错误和未确认的结果会单独标记。工具以服务用户权限执行；zone 只决定工作目录，不是沙箱。
 
 ## HTML 阅读位置恢复
 
@@ -542,7 +567,7 @@ Zone 行与 Task 行的“发起 Chat”打开同一个弹窗，zone 与 Task �
 
 名称预览与创建请求均接受可选 `agent` 和 `suite`。省略时沿用 Task，`suite: null` 表示本次不选 Suite。创建请求还接受本次固定指示 `prompt`，省略时沿用 Task，空字符串表示本次不提交固定指示；不修改保存的 Task。自动发起的 node、manager 和 chief 委派仍使用其 Task 配置，不继承其他手动 Chat 的覆盖值。
 
-Task 发起时，当前容器按 zone 根目录名匹配，默认容器按 `[herdr].workspace_name` 匹配；App 使用 Space，TUI 使用 Workspace。普通独立 Chat 在 App 的有效清单中确认当前目标不存在时，可回退到配置的唯一默认 Space；目标歧义、畸形清单或查询失败不会触发兜底。TUI、chief、Run 节点和嵌套 Map 保持各自原有位置规则。创建状态的 `workspace` 在位置选定后提供实际容器及可选降级原因，页面独立展示该位置，不表示 Tab 已创建或输入已提交。所选宿主启动目标后，页面会显示“正在初始化输入”，直到后端确认本次原生会话的输入管线已就绪。初始指示只经该目标终端提交，沿用命令、Skill 和模板的原生交互语义。`inputSubmitted: true` 只表示后端已确认终端提交，不表示模型已读或完成；初始化也不改变会话的在线状态或关机监听。
+Task 发起时，当前容器按 zone 根目录名匹配，默认容器按 `[core.herdr].workspace_name` 匹配；App 使用 Space，TUI 使用 Workspace。普通独立 Chat 在 App 的有效清单中确认当前目标不存在时，可回退到配置的唯一默认 Space；目标歧义、畸形清单或查询失败不会触发兜底。TUI、chief、Run 节点和嵌套 Map 保持各自原有位置规则。创建状态的 `workspace` 在位置选定后提供实际容器及可选降级原因，页面独立展示该位置，不表示 Tab 已创建或输入已提交。所选宿主启动目标后，页面会显示“正在初始化输入”，直到后端确认本次原生会话的输入管线已就绪。初始指示只经该目标终端提交，沿用命令、Skill 和模板的原生交互语义。`inputSubmitted: true` 只表示后端已确认终端提交，不表示模型已读或完成；初始化也不改变会话的在线状态或关机监听。
 
 只有宿主明确证明在写入前因 blocked 拒绝初始指示时，后端才会重试。每次从收到该拒绝起等待至少 1 秒，并在重试前核对原 Tab、进程和原生会话仍匹配；最多重试 5 次（含首次提交共 6 次尝试）。页面在等待时显示本次拒绝的原因，刷新不会重新发起 Chat；目标退出或更换会话／进程时取消，不创建替代 Tab。若第 6 次仍明确被拒绝，则保留现场与最后一次拒绝的原因，不再发送。超时、断线、部分输入、响应不明确或 `started:false` 都可能已经产生输入效果，只显示投递结果未确认，不自动重发。恢复与报告通知不使用此重试规则。
 
@@ -564,17 +589,19 @@ chief 先呈现已核实的复用方案。用户拒绝复用时，由用户决�
 
 ## 当前 chief 的后端权威
 
-chief Task 经既有 `POST /api/chats` 发起，通过 `POST /api/chief/locate` 定位，并经 `POST /api/chats/resume` 显式选择原生记录恢复；所有入口共享同一占位，不按浏览器、zone 或 Task 分区。占位先持久保存再调用 Herdr；chief 启动须在提交初始输入前确认真实原生身份并保存来源。普通会话的名称、客户端声明角色或同名 Task 不授予 chief 资格。
+chief Task 经既有 `POST /api/chats` 发起，通过 `POST /api/chief/locate` 定位，并经 `POST /api/chats/resume` 显式选择原生记录恢复；所有入口共享同一占位，不按浏览器、zone 或 Task 分区。占位先在本次服务运行中取得再调用 Herdr；chief 启动须在提交初始输入前确认真实原生身份并保存来源。普通会话的名称、客户端声明角色或同名 Task 不授予 chief 资格。
 
 - `GET /api/chief` 返回 `{current: null}` 或 `{current: {claimId, creationId?, chatId?, phase}}`。`claimId` 是本次授权身份，不是密码；`creationId` 对应既有创建进度，`chatId` 仅在原生身份已确认或用户明确恢复该历史 Chat 时出现。
-- `phase` 为 `starting`（新发起）、`resuming`（恢复占位）、`awaiting-registration`（身份已确认，等待登记）、`registered`（当前登记保留）或 `uncertain`（已尝试的外部效果未确认）。不能把无 `chatId` 的占位或 `uncertain` 当作“没有 chief”再次发起。
-- `POST /api/chief/qualify` 接受 `{chatId}`，只有当前 `registered` 身份返回 `{current: {...}}`；其余返回 `409 chief-not-current`。委派与报告接收消费者在实际授权点重新判断，不缓存先前的成功回执，不以工具存在或 Task 类型代替当前资格。
-- 已有 `POST /api/sessions/events` 的 register / unregister 与维护扫描共同维护资格。离线但仍保留的登记继续占位；超过在线与离线窗口并被扫描清除，或明确 unregister，才释放其授权。旧进程不被强制终止，旧 token 不能恢复资格，普通手动重新接入也不继承 chief 身份；可由用户显式 Resume 重新竞争空位。
+- `phase` 为 `starting`（新发起）、`resuming`（恢复占位）、`awaiting-registration`（身份已确认，等待登记）、`registered`（Chat 的角色已确认，不代表在线）或 `uncertain`（已尝试的外部效果未确认）。不能把无 `chatId` 的占位或 `uncertain` 当作“没有 chief”再次发起。
+- `POST /api/chief/qualify` 接受 `{chatId}`，要求本次有效的在线接入凭据，且该 Chat 持有已确认的当前 chief 角色，才返回 `{current: {...}}`。委派与报告接收在实际授权点重新判断，不缓存先前的成功回执，不以工具存在或 Task 类型代替当前资格。
+- 同一原生 session 最多有一条有效登记，同一 Chat 最多有一条业务登记。离线保留期间仍占用，但不能执行业务；有效心跳可恢复在线。同一次服务运行中，注销或保留期结束只解除接入占用，不释放当前 chief 身份。服务重启后，即使原进程仍存活或重新接入，也不能自动恢复该身份；必须新建 chief 或从历史明确 Resume。旧凭据不能复活。
 - `POST /api/chief/release` 接受当前 `{claimId}`，明确注销该授权，返回 `{current:null, released:{...}}`；陈旧 claim 返回 `409 chief-not-current`。这也用于用户检查不确定的外部现场后明确解除尚未绑定的占位。不会终止进程、删除原生 Chat 或把不确定效果改称未发生；已解除的事实仍保存在权威记录中。
 
 冲突的发起／恢复／登记返回 `409 chief-occupied`，不排队或自动重试。明确的外部启动拒绝释放未绑定占位；超时、不可理解响应或无法观察外部命令结束保留占位与不确定事实。权威存储失败返回 `chief-storage-failed`，不当作空状态继续启动。
 
-权威记录位于 `sessions.history_file` 同目录、以 `chief.json` 替换其扩展名的独立文件（如 `history.json` → `history.chief.json`），使用既有原子持久化。后端重启清空会话登记和接入 token；旧 token 不能复权，原 chief 只能通过明确的历史 Resume 重新接入并竞争空位。尚未完成登记的发起／恢复占位跨重启保留，避免把外部结果不明当作未创建。这里只约束后端认可的有效职责，不承诺唯一存活进程，也不迁移对话上下文。
+当前 chief 身份及发起／恢复占位只在本次服务运行中有效，后端重启后 `GET /api/chief` 返回 `{current:null}`。旧 chief 的进程存活、自动重连或心跳都不能重新取得身份；用户可以新建 chief，或从历史明确 Resume，成功后取得新的授权身份。不确定占位也随重启清空，但这不证明先前外部启动未发生，不会自动重试旧请求或终止旧进程。
+
+历史 chief 归属与已释放记录仍位于 `sessions.history_file` 同目录、以 `chief.json` 替换其扩展名的独立文件（如 `history.json` → `history.chief.json`），使用既有原子持久化。旧文件中的当前身份不再恢复。重启不清除 Chat 历史、委派、执行关联、报告或接收确认；没有当前 chief 时，合法报告仍保存，但不通知或自动补投。这些规则同时适用于原生 chief 和 pi-durable chief，不承诺唯一存活进程，也不迁移对话上下文。
 
 ## Task 类型与固定角色扩展
 
@@ -586,7 +613,7 @@ chief Task 经既有 `POST /api/chats` 发起，通过 `POST /api/chief/locate` 
 
 扩展入口位置仍位于 `meta-data/task-options.toml`；代码按稳定 ID `omp-manager-chat`、`pi-manager-chat`、`omp-node-chat`、`pi-node-chat` 识别固定角色，元数据不再支持 `taskType` 适用规则。实际工具、Prompt 和原生扩展运行能力须由 pi-pidgin 及宿主环境提供；配置保存或页面展示成功不代表原生加载已验证。缺失或不可用入口在发起时明确报错；Resume 沿既有规则报告扩展降级，不伪称已加载。
 
-需要新进程的 Resume 使用 Chat 已记录的发起选项；缺少记录的旧 Chat 才读取来源 Task 的最新环境。执行角色仍由原 Chat 的持久 Run／node／chief 委派关联决定，包含 retry 前保留的旧执行。子 Run 管理者保留管理者与父节点双角色；结束节点保留执行关联，但与独立普通 Chat 一样不加载节点角色。不能装配会话环境而改用原生默认发现时，反馈会列出未显式装配的原角色扩展；默认发现不代表这些扩展已加载，也不改变原执行归属。Resume 不新建 Run、执行或委派，不重放初始消息、Skill 或 input，也不接管或跨宿主迁移 Run。有发起选项记录时重新应用已保存的 model、thinking；不冻结 Suite 资源内容，也不热更新现有进程。
+需要新进程的 Resume 使用 Chat 已记录的发起选项；缺少记录的旧 Chat 才读取来源 Task 的最新环境。执行归属沿用原 Chat 的持久 Run 和节点关联，包括 retry 前保留的旧执行。报告能力单独按保存的 chief 委派关联装配。子 Run 管理者保留管理者与父节点双角色；结束节点保留执行关联，但与独立普通 Chat 一样不加载节点角色。不能装配会话环境而改用原生默认发现时，反馈会列出未显式装配的原角色扩展；默认发现不代表这些扩展已加载，也不改变原执行归属。Resume 不新建 Run、执行或委派，不重放初始消息、Skill 或 input，也不接管或跨宿主迁移 Run。有发起选项记录时重新应用已保存的 model、thinking；不冻结 Suite 资源内容，也不热更新现有进程。
 
 ### 数据格式要求
 
@@ -631,27 +658,27 @@ Task 配置分为两组：
 
 ## Chat 身份与接入生命周期
 
-`chatId` 是 herdr-bot 的持久化对话身份。每个 Chat 保存多条原生会话记录，同一原生身份在 Chat 内去重，但可以被不同 Chat 收录。接入期间回退编辑或切换原生会话不会新建 Chat；原生聊天文件不由 herdr-bot 改写。备忘、来源 Task、Run 和 chief 关联属于 Chat，而不是某条原生记录。
+`chatId` 是持久分组身份。原生会话以 agent 类型和原生 session ID 区分，最多归属一个 Chat；没有可靠分组证据时保留为未分组。来源 Task 和实际发起选项属于具体记录，备忘、Run 和 chief 角色属于 Chat。切换原生会话不能沿用旧接入，也不能仅凭曾在同一个终端运行就继承分组。
 
-登记使用本次接入的不可变 token。在线时允许经角色授权的业务请求；离线保留期暂停业务权限并阻止 Resume，匹配 token 的心跳可以恢复在线。有效 off、超期清除和后端重启撤销旧资格。手动重新 connect 创建新 Chat；历史 Resume 明确沿用原 Chat 并获得新 token。已有接入时重复 connect 不创建第二条登记。
+原生会话与 Chat 都只允许一个有效登记。本次接入使用独立 token；离线保留期暂停业务操作并阻止 Resume，匹配 token 的心跳可以恢复在线。注销成功、超期清除和后端重启撤销旧资格。已知原生会话重新接入或恢复时仍沿用原分组。消息投递和定位只核验唯一的当前在线登记和对应宿主目标；原登记失效、会话已切换或目标无法核实，都不会按名称、目录或历史顺序改选。
 
-不增加存活进程账本，不保证后端重启后恢复旧运行状态。登记清除后旧进程可能仍存活，但旧 token 不能刷新、注销或操作新的登记。首次升级按[离线迁移命令](../../docs/chat-identity-migration.md#离线迁移命令)保留 Chat 历史并备份重置旧 Run、chief 运行数据。
+不增加存活进程账本，不保证后端重启后恢复旧运行状态。登记清除后旧进程可能仍存活，但旧 token 不能刷新、注销或操作新的登记。升级到 ADR 0022 的普通会话历史格式时，先在维护窗口停止所有普通历史写入方，再按[离线迁移命令](../../docs/chat-identity-migration.md#离线迁移命令)备份并转换历史；保留原 Chat ID、备忘及 Run、chief、委派与报告等业务数据，不操作裸连 Chat 或原生会话文件。
 
 ## 历史 Chat Retro
 
 历史 Chat 下每条原生会话记录的 `Retro` 打开既有发起 Chat 弹窗，明确选择该记录，不恢复原会话，也不自动提交。Task 默认选择 ID 为 `task-retro` 的预设；缺失时留空提示，允许改选，不自动创建。zone 仅在历史 cwd 与当前登记目录唯一匹配时默认选择；缺失或多个 zone 共用该目录时由用户选择。
 
-请求携带 `retro: {chatId, sessionId, agentType}`，后端验证记录属于选中的 Chat，并将选定记录绑定到实际复盘输入；编辑业务 input 不改变该绑定。初始 input 预填所选记录的 agent 类型、session ID、cwd 与默认 session 根目录。根目录取启动期 `paths_file` 中的 `roots.pi_agent` 或 `roots.omp_agent` 并拼接 `sessions`，按会话保存在默认位置的约定供 Retro 查找；不扫描或读取聊天正文，不要求具体文件地址，不经过提示词词典替换。对应根未配置或 agent 类型未知时，输入标注需补充。修改根配置后需重启后端；本次选择和 input 不修改 Task 预设或历史记录。
+请求携带 `retro: {chatId, sessionId, agentType}`。后端核对 Chat 归属、agent 类型和所选文件的原生会话头，复盘输入只引用核验通过的这一份文件；编辑复盘方向不改变目标。文件未记录、缺失、损坏或与身份不符时不发起复盘，不按名称、目录或记录顺序查找替代会话。本次选择和输入都不修改 Task 预设或历史。
 
 ## 历史 Chat Resume
 
-在 `chat` 历史中展开具体 Chat，从其原生会话记录选择 `Resume`。请求为 `{chatId, sessionId, agentType}`，后端校验记录归属及原生身份，不自动选择“最新分支”。该 Chat 仍在登记表中时，在线和离线保留期都阻止恢复；登记清除后允许新进程恢复，不核实旧进程是否已经退出。恢复沿用 Chat 身份、获得新 token，不自动继续中断任务，也不重放初始消息、Skill 调用或 input。
+在 `chat` 历史中展开具体 Chat，从其原生会话记录选择 `Resume`。请求为 `{chatId, sessionId, agentType}`，后端校验记录归属及原生身份，不自动选择“最新分支”。所选 session 或其所属 Chat 仍有登记时，在线和离线保留期都阻止恢复；登记清除后允许新进程恢复，不核实旧进程是否已经退出。恢复沿用 Chat 身份、获得新 token，不自动继续中断任务，也不重放初始消息、Skill 调用或 input。
 
-新启动的 omp / pi 会话可能尚未写入原生文件；pi 在首次用户或助手消息出现后才创建文件。herdr-bot 可按[受限原生路径规则](../../docs/adr/0014-unpersisted-omp-startup-identity.md)保存身份及预期路径，但这不代表文件已落盘或当前可从磁盘恢复。历史文件中的内部 `startupIdentityPath` 仅由可信发起流程写入，普通 register 上报不能设置或覆盖；历史列表不公开该字段。恢复仍以明确选择的原生记录为准，不把任意缺失文件当作可恢复的完整历史。实际读取对应文件时若发现身份冲突，明确拒绝，不跳过冲突后启动替代 Chat、不改绑历史；不新增后台落盘检查。允许恢复时按精确 ID 加载并确认，未确认所选原生会话和有效接入不报告完整成功。
+新启动的 omp / pi 会话可能尚未写入原生文件；pi 在首次用户或助手消息出现后才创建文件。herdr-bot 可按[受限原生路径规则](../../docs/adr/0014-unpersisted-omp-startup-identity.md)保存身份及预期路径，但这不代表文件已落盘或当前可从磁盘恢复。历史文件中的内部 `startupIdentityPath` 仅由可信发起流程写入，普通 register 上报不能设置或覆盖；历史列表不公开该字段。所选记录已保存文件地址时，缺失、损坏或文件头身份不符都拒绝恢复，不改用其他文件或退回到按 ID 启动。只有未保存文件地址的记录可按精确原生 ID 加载。未核实实际原生会话和有效接入不报告完整成功；不新增后台落盘检查。
 
 新进程优先使用有效的历史绝对工作目录。目录不可用时，只有 TUI 的 worktree 元数据能把历史 checkout 精确关联到 Git 元数据目录，并核实唯一、有效的主工作树，才回退到该目录；App 不提供这项归属证据，也不会按 Space 或目录名称猜测 Git 归属。无法可靠找回目录时，在配置的默认容器（TUI Workspace／App Space）中新建 Tab，不指定工作目录，由当前宿主选择并显示实际目录，两端的结果可能不同。
 
-使用明确的工作目录时，原容器 ID 只在当前宿主中原样查找；另一端恰好有同值 ID 时也会使用这个匹配。只有 ID 缺失或成功查询确认无匹配时才回退，命令失败或畸形响应不会触发兜底。默认容器必须唯一、精确匹配 `[herdr].workspace_name`，不会使用当前焦点、任取第一项或自动创建容器。选择容器不改变 zone 绑定或历史原位置。
+使用明确的工作目录时，原容器 ID 只在当前宿主中原样查找；另一端恰好有同值 ID 时也会使用这个匹配。只有 ID 缺失或成功查询确认无匹配时才回退，命令失败或畸形响应不会触发兜底。默认容器必须唯一、精确匹配 `[core.herdr].workspace_name`，不会使用当前焦点、任取第一项或自动创建容器。选择容器不改变 zone 绑定或历史原位置。
 
 恢复成功前必须核实同一原生会话身份。显式指定目录时，还必须确认实际目录与指定目录相同；交给 Herdr 选目录时，必须观察到有效的实际目录。位置回退与实际工作目录会在页面显示，身份或目录核实失败不会报告成功。Resume 不执行代码 checkout，不弹出目录回退确认，也不改写 herdr-bot 历史记录（包括旧 cwd、Workspace、备忘与来源信息）；回退只影响本次恢复。herdr-bot 不直接改写原生聊天文件，agent 自身恢复时的原生存储行为仍由 agent 管理。
 

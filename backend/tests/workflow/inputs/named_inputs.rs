@@ -146,7 +146,7 @@ async fn deleting_a_named_input_source_is_rejected_without_cascading() {
 // either body instead of just addresses would be observable at the real host.
 #[tokio::test]
 async fn dispatch_receives_background_direct_addresses_and_run_scoped_material_location() {
-    let s = Scenario::new().await;
+    let s = Scenario::with_local("[core.roots]\nbusiness_rules = 'delivery-rules.md'\n").await;
     let file = s.data.path().join("private-source.txt");
     fs::write(&file, "FILE-BODY-SENSITIVE-9204").unwrap();
     let remote = s.data.path().join("node-zone").join("remote.txt");
@@ -154,9 +154,8 @@ async fn dispatch_receives_background_direct_addresses_and_run_scoped_material_l
     let inputs = json!([{"id":"brief","type":"file","path":"private-source.txt"}, {"id":"remote","type":"file","path":"remote.txt","zone_id":"node"}]);
     let rules = s.data.path().join("delivery-rules.md");
     fs::write(&rules, "BUSINESS-RULES-BODY-4935").unwrap();
-    fs::write(&s.config.prompts_file, format!("business_rules = '{}'\n", rules.display())).unwrap();
     let mut editor = draft(&s).await;
-    editor["content"]["input"] = json!("NODE-INPUT\n第二行\n交付本阶段成果前，读取 ${business_rules}，核对本节点成果是否满足交接条件。");
+    editor["content"]["input"] = json!("NODE-INPUT\n第二行\n交付本阶段成果前，读取 ${core.roots.business_rules}，核对本节点成果是否满足交接条件。");
     let response = save(&s, &editor, inputs).await;
     assert_eq!(response.status, 200, "{}", response.body);
     let map_path = s.config.scheduler.map_directory.join("work.json");

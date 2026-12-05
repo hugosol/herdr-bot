@@ -55,20 +55,20 @@ test('OMP managed startup survives page closure and retirement keeps history', {
   expect(await readCreation(server, id)).toMatchObject({ stage: 'initializing', inputSubmitted: false })
   const connection = await report.register({ sessionName: 'Connect name must not override Chat' })
   await expect.poll(() => readCreation(server!, id)).toMatchObject({ chatId: connection.chatId, stage: 'succeeded', inputSubmitted: true })
-  await expect.poll(async () => (await history()).sessions).toMatchObject([{ chatId: connection.chatId, sessionName: name, cwd: zone.path, records: [{ sessionId }] }])
+  await expect.poll(async () => (await history()).sessions).toMatchObject([{ chatId: connection.chatId, records: [{ sessionId, sessionName: 'Connect name must not override Chat', launchTitle: name, cwd: zone.path }] }])
   expect((await currentSnapshot(server)).sessions).toMatchObject([{ chatId: connection.chatId, sessionId }])
   const fresh = await browser.newPage()
   try {
     await fresh.goto(server.baseURL)
     await expect(fresh.getByTestId('session-board')).toContainText('Connect name must not override Chat')
     await fresh.getByRole('button', { name: '查看历史会话' }).click()
-    await expect(fresh.getByRole('region', { name: '历史会话' })).toContainText(name)
+    await expect(fresh.getByRole('region', { name: '历史会话' })).toContainText('Connect name must not override Chat')
     await expect(fresh.getByRole('button', { name: 'Resume' })).toBeDisabled()
     await retireChat(server, connection)
     await fresh.getByRole('button', { name: '查看当前会话' }).click()
     await expect(fresh.getByTestId('session-board')).not.toContainText('Connect name must not override Chat')
     await fresh.getByRole('button', { name: '查看历史会话' }).click()
-    await expect(fresh.getByRole('region', { name: '历史会话' })).toContainText(name)
+    await expect(fresh.getByRole('region', { name: '历史会话' })).toContainText('Connect name must not override Chat')
     expect((await history()).sessions).toHaveLength(1)
     expect(server.herdrCalls().filter(c => c.kind === 'agent_prompt')).toHaveLength(1)
     expect(server.diagnostics()).not.toContain(`creation=${id}`)
@@ -99,7 +99,7 @@ test('OMP exact header becoming readable at 29 seconds records once', { tag: '@t
   const connection = await report.register()
   await report('launch_ready')
   await expect.poll(() => readCreation(server!, id)).toMatchObject({ chatId: connection.chatId, stage: 'succeeded', inputSubmitted: true })
-  await expect.poll(async () => (await history()).sessions).toMatchObject([{ chatId: connection.chatId, cwd: zone.path, records: [{ sessionId }] }])
+  await expect.poll(async () => (await history()).sessions).toMatchObject([{ chatId: connection.chatId, records: [{ sessionId, cwd: zone.path }] }])
   const reads = server.herdrCalls().filter(c => c.kind === 'agent_get').length
   await delay(400)
   expect(server.herdrCalls().filter(c => c.kind === 'agent_get')).toHaveLength(reads)
@@ -168,7 +168,7 @@ for (const failure of ['missing', 'wrong-agent', 'unreadable-header'] as const) 
 
 // P19/P22/P26/P30: real write failure, not a fake receipt. Restoring writable
 // storage cannot autonomously retry; creation and live registration stay intact.
-test('OMP history save failure leaves creation and current state intact and never retries the write', { tag: '@time-contract' }, async ({ page }) => {
+test('OMP history save failure leaves current state intact and does not admit the launch', { tag: '@time-contract' }, async ({ page }) => {
   const sessionId = 'omp-save-failure-id'
   const control = 'unrelated-live-omp'
   server = await startServer({ safeShutdown: true, herdr: { behavior: { manual_launch_events: true, native_session: native(sessionId) } } })
@@ -187,16 +187,10 @@ test('OMP history save failure leaves creation and current state intact and neve
   const original = fs.readFileSync(historyFile)
   fs.rmSync(historyFile)
   fs.mkdirSync(historyFile)
-  let warning: string
-  let chatId: string
   try {
-    expect(server.herdrCalls().filter(c => c.kind === 'agent_prompt')).toHaveLength(0)
-    ;({ chatId } = await report.register())
-    warning = `zone-history creation=${id} kind=omp chat=${chatId} save-failed:`
     await report('launch_ready')
-    await expect(dialog.getByTestId('chat-create-success')).toHaveText('创建成功，初始指示已提交')
-    await expect(dialog).not.toContainText(/历史收录|历史保存|save-failed/)
-    await expect.poll(() => server!.diagnostics()).toContain(warning)
+    await report.expectHistoryWriteFailure()
+    await expect(dialog.getByTestId('chat-create-success')).toHaveCount(0)
   } finally {
     fs.rmdirSync(historyFile)
     fs.writeFileSync(historyFile, original)
@@ -204,14 +198,13 @@ test('OMP history save failure leaves creation and current state intact and neve
   const calls = server.herdrCalls().filter(c => c.kind === 'agent_get').length
   await page.waitForTimeout(800)
   expect(server.herdrCalls().filter(c => c.kind === 'agent_get')).toHaveLength(calls)
-  expect(server.herdrCalls().filter(c => c.kind === 'agent_prompt')).toHaveLength(1)
-  expect(server.diagnostics().split(warning)).toHaveLength(2)
+  expect(await readCreation(server, id)).toMatchObject({ stage: 'failed', failure: { code: 'history-save-failed' }, inputSubmitted: false })
+  expect(server.herdrCalls().filter(c => c.kind === 'agent_prompt')).toHaveLength(0)
   expect(await history()).toEqual(saved)
   const after = await currentSnapshot(server)
-  expect(after.sessions).toEqual([...before.sessions, expect.objectContaining({ chatId, sessionId, online: true })])
+  expect(after.sessions).toEqual(before.sessions)
   expect(after.shutdown).toMatchObject({ phase: 'none', monitoredChatIds: [controlChat.chatId] })
   await dialog.getByTestId('chat-create-close').click()
   await page.getByRole('tab', { name: 'chat', exact: true }).click()
   await expect(page.getByTestId('session-board')).toContainText('Current stays')
-  await test.info().attach('actual-backend-warning', { body: server.diagnostics().split('\n').find(line => line.includes(warning))!, contentType: 'text/plain' })
 })

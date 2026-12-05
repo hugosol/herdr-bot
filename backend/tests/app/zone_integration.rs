@@ -450,7 +450,7 @@ async fn lan_caller_can_browse_and_commit_but_cannot_write_sessions_or_run_comma
     let local = post_json_over_tcp(
         server.addr(),
         "/api/sessions/events",
-        &json!({"sessionId": "local-1", "kind": "register", "data": {"cwd": "C:\\work", "agentType": "pi"}})
+        &json!({"sessionId": "local-1", "kind": "register", "data": {"cwd": "C:\\work", "agentType": "pi", "forkSources": [{"kind": "root", "sessionId": "local-1"}]}})
             .to_string(),
     )
     .await;

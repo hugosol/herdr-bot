@@ -308,7 +308,7 @@ async fn failure_actions_reject_wrong_role_unknown_fields_and_invalid_transition
     let history = fs::read(root.join("history.jsonl")).unwrap();
     let calls = s.herdr.calls();
     let addr = s.server.addr();
-    let unrelated = ChatCredentials::register(addr, "unassociated", json!({"cwd":s.data.path(),"agentType":"omp"})).await;
+    let unrelated = ChatCredentials::register(addr, "unassociated", json!({"cwd":s.data.path(),"business":true,"agentType":"omp"})).await;
     let node = s.chat("node-repair-admission");
     for (name, extra, code) in [
         ("fail", json!({"reason":"Not started"}), "node-not-failable"),

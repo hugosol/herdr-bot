@@ -99,11 +99,11 @@ impl Lifecycle {
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
         common::install_bot_scripts(&root.path().join("bots"));
         let config = json!({
-            "listen_addr":"127.0.0.1:0", "data_directory":root.path().join("data"),
-            "static_directory":repo.join("backend/static"), "prompts_file":root.path().join("prompts.toml"),
+            "data_directory":root.path().join("data"),
+            "static_directory":repo.join("backend/static"),
             "mdns":{"enabled":false},
             "operations":{"start":{"script":"unused.bat","working_directory":root.path()},"stop":{"script":"unused.bat","working_directory":root.path()}},
-            "herdr":{"workspace_name":"lifecycle","executable":herdr.executable()},
+            "core": {"server":{"listen_addr":"127.0.0.1:0"}, "herdr":{"workspace_name":"lifecycle","executable":herdr.executable()}},
             "tasks":{"storage_file":root.path().join("tasks.json"),"metadata_file":root.path().join("options.toml")},
             "zones":{"registry_file":root.path().join("zones.json")},
             "sessions":{"history_file":root.path().join("history.json"),"online_timeout_seconds":120},
@@ -136,7 +136,7 @@ impl Lifecycle {
         }
         fs::write(s.root.path().join("maps/work.json"), json!({"title":"Lifecycle acceptance","description":"Independent ready scripts","nodes":nodes}).to_string()).unwrap();
         s.get("/api/scheduler/maps/work.json").await;
-        let started = s.post("/api/scheduler/maps/work.json/runs", json!({"managerTaskId":manager["id"],"zone":"manager","userInput":"Only explicit dispatch creates work"}), 201).await;
+        let started = common::launch_row(s.backend.addr, "/api/scheduler/maps/work.json/launch-preview", json!({"managerTaskId":manager["id"],"zone":"manager","userInput":"Only explicit dispatch creates work"}), 200).await;
         s.run_id = started["id"].as_str().unwrap().to_owned();
         s.action("prepare_inputs", json!({"fileInputs":[],"confirmed":true,"reason":"Reviewed two exact request file bindings"}), 200).await;
         s
@@ -384,10 +384,9 @@ async fn script_lifecycle_real_restart_preserves_finished_and_interrupted_facts_
     assert_eq!(list["runs"][0]["id"], s.run_id);
     assert_eq!(list["runs"][0]["managed"], false);
     let stale = s.herdr.chat_registration("script-lifecycle-manager");
-    let fresh = ChatCredentials::register(s.backend.addr, "script-lifecycle-manager", json!({"cwd":s.root.path(),"agentType":"pi"})).await;
+    let fresh = ChatCredentials::register(s.backend.addr, "script-lifecycle-decoy", json!({"cwd":s.root.path(),"business":true,"agentType":"pi"})).await;
     assert_ne!(fresh.chat_id, stale.chat_id);
-    // Old credentials are invalid. An admitted Chat sharing only the native
-    // ID must independently fail the Run's role authorization.
+    // Old credentials are invalid; an unrelated admitted Chat also lacks the Run role.
     for (action, fields) in [
         ("status", json!({})),
         ("prepare_inputs", json!({"fileInputs":[],"confirmed":true,"reason":"Old manager cannot prepare"})),

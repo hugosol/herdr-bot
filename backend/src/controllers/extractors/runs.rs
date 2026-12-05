@@ -111,7 +111,3 @@ impl CommandAction for SaveLaunchOptions {
     const ACTION: &'static str = "保存 Run 启动选项";
 }
 
-pub(crate) struct Start;
-impl CommandAction for Start {
-    const ACTION: &'static str = "发起 Run";
-}

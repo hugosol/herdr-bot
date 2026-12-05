@@ -6,7 +6,9 @@ import { RunCurrentView } from './RunCurrentView'
 import { useWorkflowRefresh } from './useWorkflowRefresh'
 import { RunChatReference } from './RunChatReference'
 import { WorkflowStatus } from './WorkflowStatus'
+import { WorkflowLaunchEffects } from './WorkflowLaunchEffects'
 import { PreparedRunView } from './PreparedRunView'
+import type { DurableChat } from '../controllers/chatController'
 
 export function selectedRunId(): string | null {
   // The explicit list route must clear selection, including on browser Back.
@@ -49,7 +51,7 @@ function RunTitle({ id, title, onSaved }: { id: string; title: string; onSaved: 
   </>
 }
 
-export function RunDetails({ id, active }: { id: string | null; active: boolean }) {
+export function RunDetails({ id, active, onDurableLaunched }: { id: string | null; active: boolean; onDurableLaunched: (chat: DurableChat) => void }) {
   const { snapshot, error, refresh, updateRun } = useWorkflowRefresh(id, active)
   const detail = snapshot?.id === id ? snapshot.detail : null
   const execution = detail?.kind === 'execution' ? detail : null
@@ -83,12 +85,12 @@ export function RunDetails({ id, active }: { id: string | null; active: boolean 
     <div hidden={id !== null}><RunList active={active && id === null} entries={snapshot?.entries ?? null} error={error} onOpen={() => { listScroll.current = window.scrollY }} /></div>
     {id && <>
       {!detail && !error && <p>正在加载 Run 详情…</p>}
-      {preparation && <PreparedRunView key={preparation.id} preparation={preparation} map={snapshot?.current?.map ?? null} mapError={snapshot?.current?.mapError} active={active} refreshRevision={refreshRevision} onSaved={updated => { updateRun(updated); refresh() }} />}
+      {preparation && <PreparedRunView onDurableLaunched={onDurableLaunched} key={preparation.id} preparation={preparation} map={snapshot?.current?.map ?? null} mapError={snapshot?.current?.mapError} active={active} refreshRevision={refreshRevision} onSaved={updated => { updateRun(updated); refresh() }} />}
       {execution && !execution.managed && <p className="workflow-alert">历史现场 / 未接管：执行现场只读取已保存事实，Run 名称仍可重命名。重启前的 Run 不能修改状态、report 或 collect；不提供自动或手动接管。普通 Chat Resume 不恢复 Run 管理。</p>}
       {execution?.startupError && <section className="workflow-alert" role="alert" aria-label="管理者启动错误">
         <h3>管理者启动失败 · stage: {execution.startupError.stage}</h3><p>message: {execution.startupError.message}</p>
         <p>已发生的外部效果未回滚；不会自动重试。请先核实下列真实引用，再决定如何处理。</p>
-        <dl>{Object.entries(execution.startupError.effects ?? {}).map(([key, value]) => <div key={key}><dt>{key}</dt><dd>{String(value ?? '未知')}</dd></div>)}</dl>
+        {execution.startupError.effects && <WorkflowLaunchEffects effects={execution.startupError.effects} />}
       </section>}
       {execution?.readError && <p className="workflow-alert" role="alert">运行记录读取失败：{execution.readError}</p>}
       {run && execution && <>

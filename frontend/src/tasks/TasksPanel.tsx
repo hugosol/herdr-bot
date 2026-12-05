@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 
 import { ChatNameRuleEditor } from './ChatNameRuleEditor'
+import { indexBotsByTask, isTaskVisible } from './taskVisibility'
 import { modelCompatibility } from './TaskModelControls'
 import { TaskSelectionControls, TaskSuiteControl, skillUnavailable, suiteCompatibility } from './TaskSelectionControls'
 import { ChatCreationDialog } from '../chats/ChatCreationDialog'
+import type { DurableChat } from '../controllers/chatController'
 import { NierTitleText } from '../app/NierTitleText'
 import { EditableTitle } from '../app/EditableTitle'
 import {
@@ -93,7 +95,8 @@ function draftFrom(task: Task): TaskInput {
  * Task 由后端持久保存，电脑与手机读取同一份。页面不缓存列表：每次进入 task 入口都重新读取，
  * 保存/删除成功后才用后端返回的完整列表更新界面；保存失败不表示已保存。
  */
-export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRequest, onBot }: {
+export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRequest, onBot, onDurableLaunched }: {
+  onDurableLaunched?: (chat: DurableChat) => void
   active: boolean
   editRequest: { id: string } | null
   onEditRequestHandled: () => void
@@ -122,19 +125,11 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
   const [launchTaskId, setLaunchTaskId] = useState<string | null>(null)
   const [query, setQuery] = useState('')
   const [agentFilter, setAgentFilter] = useState('all')
+  const [visibleOnly, setVisibleOnly] = useState(true)
   const [bots, setBots] = useState<Bot[] | null>(null)
   const [botFailure, setBotFailure] = useState<string | null>(null)
   const [botRefresh, setBotRefresh] = useState(0)
-  const botsByTask = useMemo(() => {
-    const links = new Map<string, Bot[]>()
-    for (const bot of bots ?? []) {
-      if (!bot.task_id) continue
-      const linked = links.get(bot.task_id)
-      if (linked) linked.push(bot)
-      else links.set(bot.task_id, [bot])
-    }
-    return links
-  }, [bots])
+  const botsByTask = useMemo(() => indexBotsByTask(bots ?? []), [bots])
   const [detailId, setDetailId] = useState<string | null>(null)
   const [renameContext, setRenameContext] = useState(0)
   const targetDetail = useRef<HTMLDetailsElement>(null)
@@ -168,12 +163,17 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
   }, [active, botRefresh])
 
   useEffect(() => {
+    if (active) setVisibleOnly(true)
+  }, [active])
+
+  useEffect(() => {
     if (!detailRequest) return
     setRenameContext(value => value + 1)
     discardDraft()
     setDetailId(null)
     setQuery('')
     setAgentFilter('all')
+    setVisibleOnly(false)
     setLoading(true)
     let cancelled = false
     void fetchTasks().then(result => {
@@ -203,7 +203,7 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
     if (group instanceof HTMLDetailsElement) group.open = true
     element.querySelector('summary')?.focus({ preventScroll: true })
     element.scrollIntoView?.({ block: 'nearest' })
-  }, [active, data, detailId])
+  }, [active, data, detailId, bots])
 
   function discardDraft() {
     editorRequest.current += 1
@@ -348,7 +348,7 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
       return
     }
 
-    if (suiteMismatch) return
+    if (blockedSelection) return
 
     if (draft.name.trim() === '') {
       setFormError('请填写 Task 显示名。')
@@ -387,7 +387,9 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
     ? { modelUnavailable: false, thinkingUnavailable: false }
     : modelCompatibility(draft, data.options)
   const suiteState = data ? suiteCompatibility(draft, data.options) : null
-  const suiteMismatch = suiteState?.agentMismatch ?? false
+  const durable = draft.agent === 'pi-durable'
+  const blockedSelection = !!suiteState?.agentMismatch || (durable &&
+    (draft.suite != null || draft.skill !== null || modelUnavailable || thinkingUnavailable))
   const selectionErrors = [
     ...(suiteState?.issue ? [suiteState.issue] : []),
     ...(modelUnavailable ? [`model「${draft.model}」不可用`] : []),
@@ -397,6 +399,7 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
 
   const normalizedQuery = query.trim().toLocaleLowerCase()
   const visibleTasks = (data?.tasks ?? []).filter(task =>
+    (!visibleOnly || (bots !== null && isTaskVisible(botsByTask.get(task.id)))) &&
     (agentFilter === 'all' || task.agent === agentFilter) &&
     (!normalizedQuery || [task.name, task.agent, task.taskType, task.model, task.skill ?? '', task.suite ?? '',
       data?.options.suites?.find(suite => suite.id === task.suite)?.name ?? '']
@@ -433,9 +436,13 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
             {data.options.agents.map(agent => <option key={agent} value={agent}>{data.options.labels?.agents?.[agent] ?? agent}</option>)}
           </select>
         </label>
+        <button type="button" className="tasks__visibility scheduler-bot-visibility" aria-label="仅显示 visible Task"
+          aria-pressed={visibleOnly} onClick={() => setVisibleOnly(value => !value)}>
+          <span className="scheduler-bot-visibility-square" aria-hidden="true" />visible
+        </button>
         <p className="tasks__count" role="status">{visibleTasks.length} / {data.tasks.length} 个 Task</p>
-        {(query || agentFilter !== 'all') && <button className="tasks__reset" type="button"
-          onClick={() => { setQuery(''); setAgentFilter('all') }}>清除筛选</button>}
+        {(query || agentFilter !== 'all' || visibleOnly) && <button className="tasks__reset" type="button"
+          onClick={() => { setQuery(''); setAgentFilter('all'); setVisibleOnly(false) }}>清除筛选</button>}
       </div>}
 
       {feedback !== null && (
@@ -472,7 +479,8 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
           </p>
         ) : (
           <div data-testid="task-list">
-            {visibleTasks.length === 0 && <p className="tasks__empty">没有匹配的 Task。试试其他关键词，或清除筛选。</p>}
+            {visibleOnly && bots === null && botFailure === null && <p role="status">正在读取关联 Bot……</p>}
+            {visibleTasks.length === 0 && (!visibleOnly || bots !== null) && <p className="tasks__empty">没有匹配的 Task。试试其他关键词，或清除筛选。</p>}
             {<EntityGroups items={visibleTasks} groupOf={task => task.group} listClass="task-list">{(task) => {
               const { issue } = suiteCompatibility(task, data.options)
               return <li
@@ -506,8 +514,8 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
                         disabled={bots === null || botFailure !== null || unique === null || !onBot || saving || deleting !== null}
                         onClick={() => { if (unique && onBot) { discardDraft(); onBot(unique.id) } }}><EntityLinkLabel kind="bot" name={label} /></button>
                     })()}
-                    <button type="button" className="zone-dialog__cancel task-item__launch chat-launch-button" data-testid="task-create-chat"
-                      disabled={saving || deleting !== null} onClick={() => setLaunchTaskId(task.id)}>发起 Chat</button>
+                    {bots !== null && isTaskVisible(botsByTask.get(task.id)) && <button type="button" className="zone-dialog__cancel task-item__launch chat-launch-button" data-testid="task-create-chat"
+                      disabled={saving || deleting !== null} onClick={() => setLaunchTaskId(task.id)}>发起 Chat</button>}
                     <GroupButton name={task.name} group={task.group} names={data.tasks.map(item => item.group)} disabled={saving || deleting !== null} onSave={async group => { const result = await updateTaskGroup(task.id, group); if (result.kind !== 'ok') throw new Error(describeFailure(result, '分组保存')); setData({ tasks: result.tasks, options: result.options }) }} />
                     <button type="button" className="zone-dialog__cancel task-item__edit" data-testid="task-edit"
                       disabled={saving || deleting !== null} onClick={() => openEdit(task)}>编辑</button>
@@ -551,7 +559,7 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
           </div>
         ))}
 
-      {launchTaskId !== null && <ChatCreationDialog useTaskDefaultZone initialTaskId={launchTaskId} onClose={() => setLaunchTaskId(null)} />}
+      {launchTaskId !== null && <ChatCreationDialog useTaskDefaultZone initialTaskId={launchTaskId} onDurableLaunched={onDurableLaunched} onClose={() => setLaunchTaskId(null)} />}
 
       {deleteTarget !== null && (
         <dialog
@@ -675,7 +683,7 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
                   <option value="manager">流程管理者（manager）</option>
                   <option value="chief">需求分流者（chief）</option>
                 </select>
-                <p className="task-hint">普通 Task 支持独立启动和 Bot 节点绑定；manager 专用于流程管理；chief 用于需求分流，不可作为节点或 Run 管理者。三种类型均支持 omp 和 pi，节点角色仅在实际流程执行时加载。</p>
+                <p className="task-hint">{durable ? 'pi-durable 的 chief 用于人工确认后的 Bot 委派，manager 用于 Map 内部管理会话；普通 Task 用于独立对话。' : '普通 Task 支持独立启动和 Bot 节点绑定；manager 专用于流程管理；chief 用于需求分流，不可作为节点或 Run 管理者。三种类型均支持 omp 和 pi，节点角色仅在实际流程执行时加载。'}</p>
 
                 <TaskSelectionControls value={draft} options={data.options} prefix="task" disabled={saving}
                   notice={notice} onNotice={setNotice} onChange={patch => setDraft(current => ({ ...current, ...patch }))} />
@@ -709,7 +717,7 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
               <TaskSuiteControl value={draft} options={data.options} prefix="task" disabled={saving}
                 onChange={suite => setDraft(current => ({ ...current, suite }))} />
               <p>Suite 不替代初始 Skill、固定 prompt、模型或命名规则。切换 Agent 不会自动更换 Suite。</p>
-              <p>扩展自动发现：关闭。创建时仅加载对应 Agent 的固定项与所选 Suite 声明。</p>
+              <p>{durable ? 'pi-durable 不支持扩展选择。' : '扩展自动发现：关闭。创建时仅加载对应 Agent 的固定项与所选 Suite 声明。'}</p>
             </section>}
 
             {step === 3 && <section data-testid="task-summary" aria-label="确认保存摘要">
@@ -760,7 +768,7 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
                 type="submit"
                 className="zone-register"
                 data-testid="save-task"
-                disabled={saving || suiteMismatch}
+                disabled={saving || blockedSelection}
               >
                 {saving ? '正在保存……' : '保存'}
               </button> : <button type="submit" className="zone-register"

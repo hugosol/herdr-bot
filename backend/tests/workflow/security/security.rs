@@ -32,7 +32,7 @@ async fn source_matrix_enforces_local_transport_and_session_association_separate
     let calls = s.herdr.calls();
     let manager_chat = s.chat("source-manager");
     let node = s.chat("source-node");
-    let unrelated = ChatCredentials::register(s.server.addr(), "source-unassociated", json!({"cwd":s.data.path(),"agentType":"omp"})).await;
+    let unrelated = ChatCredentials::register(s.server.addr(), "source-unassociated", json!({"cwd":s.data.path(),"business":true,"agentType":"omp"})).await;
     for source in ["127.0.0.1:40000", "[::1]:40000"] {
         let (status, value) = from_source(&s, source, &manager_chat, "/api/workflow/manager/status", json!({})).await;
         assert_eq!(status, 200, "{source}: {value}");
@@ -79,12 +79,12 @@ async fn manager_authorization_rejects_cross_run_current_and_old_node_identity_c
             s.herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"collision-replacement"},"native_cwd":s.data.path().join("node-zone")}));
             s.agent_body("collision-original-manager", "/api/workflow/manager/retry", json!({"nodeId":"A","confirmed":true,"reason":"Human approved independent attempt"}), 200).await;
         }
-        // Sharing a native observer ID is valid. Copying a Chat association is not.
-        s.herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"collision-node"},"native_cwd":s.data.path()}));
-        let response = post_json_over_tcp(s.server.addr(), "/api/scheduler/maps/work.json/runs", &json!({"managerTaskId":s.manager_task,"zone":s.zone,"userInput":"MANAGER-USER-SECRET"}).to_string()).await;
-        assert_eq!(response.status, 201, "{}", response.body);
+        // A separate native identity does not grant permission to copy a Chat association.
+        s.herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"collision-manager"},"native_cwd":s.data.path()}));
+        let response = common::launch_map(s.server.addr(), "/api/scheduler/maps/work.json/launch-preview", &json!({"managerTaskId":s.manager_task,"zone":s.zone,"userInput":"MANAGER-USER-SECRET"}).to_string()).await;
+        assert_eq!(response.status, 200, "{}", response.body);
         let conflicting: Value = serde_json::from_str(&response.body).unwrap();
-        let independent = s.chat("collision-node");
+        let independent = s.chat("collision-manager");
         assert_ne!(independent.chat_id, node.chat_id);
         assert_eq!(conflicting["run"]["manager"]["chatId"], independent.chat_id);
         assert_eq!(manager(&s, &node, "status", json!({}), 403).await["code"], "manager-unassociated");
@@ -197,7 +197,7 @@ async fn two_run_role_and_retained_execution_matrix_rejects_scope_forgery() {
     let bytes: Vec<_> = paths.iter().map(|path| fs::read(path).unwrap()).collect();
     let calls = s.herdr.calls();
     let addr = s.server.addr();
-    let unrelated = ChatCredentials::register(addr, "security-unassociated", json!({"cwd":s.data.path(),"agentType":"omp"})).await;
+    let unrelated = ChatCredentials::register(addr, "security-unassociated", json!({"cwd":s.data.path(),"business":true,"agentType":"omp"})).await;
     let node_old = s.chat("security-node-old");
     let node_current = s.chat("security-node-current");
     let other_node = s.chat("security-node-other-run");

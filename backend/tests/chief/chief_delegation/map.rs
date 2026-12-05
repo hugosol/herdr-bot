@@ -34,7 +34,7 @@ async fn map_sender_is_saved_before_input_and_internal_node_keeps_workflow_gates
     let history = body(get_over_tcp(addr, "/api/chats/history").await, 200);
     let manager_history = history["sessions"].as_array().unwrap().iter().find(|row| row["chatId"] == manager_chat.chat_id).unwrap();
     assert!(manager_history["records"].as_array().unwrap().iter().any(|record| record["sessionId"] == "flow-manager" && record["agentType"] == "pi"));
-    assert_eq!(manager_history["sessionName"], "[M]Review flow");
+    assert_eq!(manager_history["records"][0]["launchTitle"], "[M]Review flow");
     let observed = body(observed.expect("Map prompt gate must be reached"), 200);
     assert_eq!(observed["delegations"][0]["runId"], started["id"]);
     assert_eq!(observed["delegations"][0]["chatId"], manager_chat.chat_id);
@@ -50,7 +50,11 @@ async fn map_sender_is_saved_before_input_and_internal_node_keeps_workflow_gates
     let mut behavior: Value = serde_json::from_slice(&fs::read(f.herdr.path().join("behavior.json")).unwrap()).unwrap();
     behavior["native_cwd"] = json!(f.root.path().join("materials"));
     f.herdr.set_behavior(behavior);
+    let offset = f.herdr.calls().len();
     let dispatched = f.agent_ok("flow-manager", "/api/workflow/manager/dispatch", manager).await;
+    let calls = f.herdr.calls();
+    let start = calls[offset..].iter().find(|call| call["kind"] == "agent_start").unwrap();
+    assert_eq!(workflow_extensions(&start["args"]), ["pi-node-chat.ts"]);
     let execution = &dispatched["snapshot"]["nodes"]["review"]["execution"];
     let worker = f.chat("internal-reviewer");
     assert_eq!(execution["chat"]["chatId"], worker.chat_id, "{dispatched}");
@@ -65,9 +69,34 @@ async fn map_sender_is_saved_before_input_and_internal_node_keeps_workflow_gates
     body(f.agent("flow-manager", "/api/workflow/manager/complete", json!({"nodeId":"review","reason":"No handoff report exists"})).await, 409);
 }
 
-// These Map paths reuse the production Run protocol. A failure must keep the
-// real Run/Chat effects and rejected/unknown input outcome instead of launching
-// a stand-alone manager or reporting business success.
+// P46: the delegated Run and its accepted launch remain independently
+// readable, but a failed durable group cannot become a manager or sender.
+#[tokio::test]
+async fn session_identity_fork_groups_delegated_map_reports_group_failure_before_input() {
+    let (f, _, request) = map_fixture().await;
+    let addr = f.server.addr();
+    let preview = f.agent_ok("chief-a", "/api/chief/delegations/preview", request).await;
+    let persisted = fs::read(&f.config.sessions.history_file).unwrap();
+    let _block = common::HistoryWriteBlock::new(&f.config.sessions.history_file);
+    let started = body(f.agent("chief-a", "/api/chief/delegations", json!({"previewId":preview["previewId"]})).await, 500);
+    let id = started["id"].as_str().unwrap();
+    let run = body(get_over_tcp(addr, &format!("/api/workflow/runs/{id}")).await, 200);
+    assert!(run["run"]["manager"].is_null());
+    assert_eq!(run["startupError"]["effects"]["agentStarted"], true);
+    assert_eq!(run["startupError"]["effects"]["inputAttempted"], false);
+    let delegation = body(get_over_tcp(addr, &format!("/api/chief/delegations/{id}")).await, 200);
+    assert_eq!(delegation["runId"], id);
+    assert!(delegation.get("chatId").is_none());
+    assert!(delegation["creation"].get("chatId").is_none());
+    assert_eq!(delegation["creation"]["failure"]["code"], "history-save-failed");
+    assert_eq!(delegation["creation"]["failure"]["stage"], "start");
+    assert_eq!(delegation["creation"]["inputOutcome"], "not-submitted");
+    assert_eq!(fs::read(&f.config.sessions.history_file).unwrap(), persisted);
+    assert_eq!(common::read_json_lines(&f.herdr.path().join("submitted.jsonl")).len(), 1);
+}
+
+// A failed Map launch retains the real Run/Chat and rejected/unknown input
+// outcome, rather than launching a standalone manager or claiming success.
 #[tokio::test]
 async fn map_startup_failure_retains_run_provenance_and_real_submission_outcome() {
     for fault in ["fail_agent_start", "fail_prompt", "invalid_prompt_response", "run-initialize"] {
@@ -127,6 +156,7 @@ async fn map_accepts_missing_required_materials_but_rejects_invalid_supplied_mat
     let mut incomplete = request.clone();
     incomplete["materials"] = json!([]);
     let preview = f.agent_ok("chief-a", "/api/chief/delegations/preview", incomplete).await;
+    assert_eq!(preview["facts"]["businessInputs"], json!({"userInput":request["input"]}));
     assert_eq!(f.herdr.calls().len(), before);
     let started = body(f.agent("chief-a", "/api/chief/delegations", json!({"previewId":preview["previewId"]})).await, 201);
     assert_eq!(started["run"]["mapInput"], json!({"runInput":request["input"],"files":[]}));
@@ -135,9 +165,110 @@ async fn map_accepts_missing_required_materials_but_rejects_invalid_supplied_mat
     assert_eq!(started["run"]["nodes"]["review"]["status"], "pending");
 }
 
+fn declare_parameter_files(f: &Fixture) {
+    let path = f.config.scheduler.map_directory.join("flow.json");
+    let mut map: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    map["map_input_rule"]["files"] = json!([
+        {"id":"brief","required":true,"description":"Ordinary attachment"},
+        {"id":"clone_request","required":true,"parameters":"json","description":"JSON launch values"},
+        {"id":"notes","required":false,"parameters":"text","description":"Text launch values"},
+        {"id":"unused","required":false,"parameters":"json"}
+    ]);
+    map["map_output_rule"] = json!({"files":[{"id":"review-result","description":"Final result"}]});
+    fs::write(path, map.to_string()).unwrap();
+}
+
+#[tokio::test]
+async fn map_business_inputs_show_complete_parameter_values_and_attachment_locations() {
+    let (f, _, mut request) = map_fixture().await;
+    declare_parameter_files(&f);
+    let dir = f.root.path().join("materials");
+    fs::write(dir.join("attachment.json"), b"\xff ordinary business file").unwrap();
+    fs::write(dir.join("generated-731.txt"), br#"{
+        "github_url": "git@github.com:example/owned-repo.git",
+        "parent_directory": "/work/repositories",
+        "options": {"include": ["src", {"note": "first\nsecond", "depth": 2}], "skip": false}
+    }"#).unwrap();
+    fs::write(dir.join("generated-904.json"), b"Line one\r\nLine two\n\n  Keep indentation\t").unwrap();
+    request["input"] = json!("Inspect the repository.\n\n  Keep it read-only.");
+    request["materials"] = json!([
+        {"id":"brief","zoneId":"material-zone","path":"attachment.json"},
+        {"id":"clone_request","zoneId":"material-zone","path":"generated-731.txt"},
+        {"id":"notes","zoneId":"material-zone","path":"generated-904.json"}
+    ]);
+    request["outputRule"] = json!([{"id":"review-result"}]);
+    let before = f.herdr.calls().len();
+    let preview = f.agent_ok("chief-a", "/api/chief/delegations/preview", request).await;
+    assert_eq!(preview["facts"]["businessInputs"], json!({
+        "userInput":"Inspect the repository.\n\n  Keep it read-only.",
+        "parameters":{
+            "clone_request":{
+                "github_url":"git@github.com:example/owned-repo.git",
+                "parent_directory":"/work/repositories",
+                "options":{"include":["src",{"note":"first\nsecond","depth":2}],"skip":false}
+            },
+            "notes":"Line one\r\nLine two\n\n  Keep indentation\t"
+        },
+        "materials":[{"id":"brief","zoneId":"material-zone","path":"attachment.json"}],
+        "outputRule":[{"id":"review-result"}]
+    }));
+    assert_eq!(f.herdr.calls().len(), before);
+    let started = body(f.agent("chief-a", "/api/chief/delegations", json!({"previewId":preview["previewId"]})).await, 201);
+    assert_eq!(started["run"]["managerZoneId"], "work-zone");
+}
+
+#[tokio::test]
+async fn map_parameter_files_must_be_valid_and_unchanged_before_launch() {
+    let (f, _, mut request) = map_fixture().await;
+    declare_parameter_files(&f);
+    let dir = f.root.path().join("materials");
+    let json_path = dir.join("parameters.json");
+    let text_path = dir.join("notes.txt");
+    let before = f.herdr.calls().len();
+    let missing = body(f.agent("chief-a", "/api/chief/delegations/preview", request.clone()).await, 409);
+    assert_eq!(missing["code"], "delegation-parameter-required");
+    assert!(missing["message"].as_str().unwrap().contains("clone_request"));
+
+    request["materials"].as_array_mut().unwrap().push(
+        json!({"id":"clone_request","zoneId":"material-zone","path":"parameters.json"}),
+    );
+    fs::write(&json_path, "{ not JSON").unwrap();
+    let bad_json = body(f.agent("chief-a", "/api/chief/delegations/preview", request.clone()).await, 400);
+    assert_eq!(bad_json["code"], "run-preflight-rejected");
+    assert_eq!(bad_json["issues"][0]["code"], "run-parameter-invalid");
+    assert!(bad_json["issues"][0]["message"].as_str().unwrap().contains("clone_request"));
+
+    fs::write(&json_path, r#"["approved", {"lines": [1, 2]}]"#).unwrap();
+    let mut with_notes = request.clone();
+    with_notes["materials"].as_array_mut().unwrap().push(
+        json!({"id":"notes","zoneId":"material-zone","path":"notes.txt"}),
+    );
+    fs::write(&text_path, b"\xff").unwrap();
+    let bad_text = body(f.agent("chief-a", "/api/chief/delegations/preview", with_notes).await, 400);
+    assert_eq!(bad_text["issues"][0]["code"], "run-parameter-invalid");
+    assert!(bad_text["issues"][0]["message"].as_str().unwrap().contains("notes"));
+
+    let preview = f.agent_ok("chief-a", "/api/chief/delegations/preview", request).await;
+    assert_eq!(preview["facts"]["businessInputs"]["parameters"], json!({"clone_request":["approved",{"lines":[1, 2]}]}));
+    fs::write(&json_path, r#"["approved", {"lines": [1, 3]}]"#).unwrap();
+    let commit = json!({"previewId":preview["previewId"]});
+    let stale = body(f.agent("chief-a", "/api/chief/delegations", commit.clone()).await, 409);
+    assert_eq!(stale["code"], "delegation-preview-stale");
+    let used = body(f.agent("chief-a", "/api/chief/delegations", commit).await, 409);
+    assert_eq!(used["code"], "delegation-preview-missing");
+    assert_eq!(f.herdr.calls().len(), before);
+    assert_eq!(body(get_over_tcp(f.server.addr(), "/api/workflow/runs").await, 200)["runs"], json!([]));
+}
+
 pub(super) async fn map_fixture() -> (Fixture, Value, Value) {
-    let f = Fixture::new().await;
-    let tasks = post(&f.server, "/api/tasks", json!({"name":"flow manager","taskType":"manager","chatName":"manager {chat.no}","agent":"pi","model":"default","prompt":"MANAGER-FIXED-731"})).await;
+    map_fixture_with_manager(Fixture::new().await, None).await
+}
+
+async fn map_fixture_with_manager(f: Fixture, suite: Option<&str>) -> (Fixture, Value, Value) {
+    let tasks = post(&f.server, "/api/tasks", json!({
+        "name":"flow manager","taskType":"manager","chatName":"manager {chat.no}",
+        "agent":f.worker["agent"],"model":"default","prompt":"MANAGER-FIXED-731","suite":suite
+    })).await;
     let manager = tasks["tasks"].as_array().unwrap().iter().find(|t| t["name"] == "flow manager").unwrap().clone();
     post(&f.server, "/api/zones", json!({"id":"review-zone","path":f.root.path().join("materials")})).await;
     fs::create_dir(f.root.path().join("maps")).unwrap();
@@ -149,6 +280,64 @@ pub(super) async fn map_fixture() -> (Fixture, Value, Value) {
     f.herdr.set_workspaces(json!([{"workspace_id":"flow-workspace","label":"work"}]));
     f.identity("flow-manager");
     (f, manager, request)
+}
+
+// P20: fresh fork admissions follow the saved Chat roles, not native ID or
+// model/task labels. Exercise the frozen execution through the real approval
+// endpoint and independently read the Run to detect unauthorized writes.
+#[tokio::test]
+async fn session_identity_fork_groups_manager_and_node_keep_distinct_execution_authority() {
+    let (f, _, request) = map_fixture().await;
+    let addr = f.server.addr();
+    let preview = f.agent_ok("chief-a", "/api/chief/delegations/preview", request).await;
+    let started = body(f.agent("chief-a", "/api/chief/delegations", json!({"previewId":preview["previewId"]})).await, 201);
+    let manager = f.chat("flow-manager");
+    assert_eq!(manager.event(addr, "unregister", None).await.status, 200);
+    let manager_fork = ChatCredentials::register(addr, "manager-fork", json!({
+        "cwd":f.root.path().join("work"),"agentType":"pi","business":true,
+        "forkSources":[{"kind":"fork","sessionId":"manager-fork","parentSessionId":"flow-manager"}]
+    })).await;
+    assert_eq!(manager_fork.chat_id, manager.chat_id);
+    let status = body(agent_post(addr, &manager_fork, "/api/workflow/manager/status", json!({})).await, 200);
+    assert_eq!(status["snapshot"]["id"], started["id"]);
+    assert_eq!(agent_post(addr, &manager, "/api/workflow/manager/status", json!({})).await.status, 401);
+    assert_eq!(agent_post(addr, &manager_fork, "/api/workflow/node/context", json!({})).await.status, 403);
+    body(agent_post(addr, &manager_fork, "/api/workflow/manager/prepare_inputs", json!({
+        "fileInputs":started["run"]["mapInput"]["files"],"confirmed":true,"reason":"Reviewed the original brief"
+    })).await, 200);
+
+    let cwd = f.root.path().join("materials");
+    let session_file = f.root.path().join("role-worker.jsonl");
+    fs::write(&session_file, format!("{}\n", json!({"type":"session","version":3,"id":"role-worker","cwd":cwd}))).unwrap();
+    f.herdr.set_behavior(json!({"native_session":{"source":"herdr:pi","agent":"pi","kind":"path","value":session_file},"native_cwd":cwd}));
+    let dispatched = body(agent_post(addr, &manager_fork, "/api/workflow/manager/dispatch", json!({"nodes":["review"]})).await, 200);
+    let execution = &dispatched["snapshot"]["nodes"]["review"]["execution"];
+    let worker = f.chat("role-worker");
+    assert_eq!(worker.event(addr, "unregister", None).await.status, 200);
+    let worker_fork = ChatCredentials::register(addr, "worker-fork", json!({"cwd":cwd,"agentType":"pi","business":true,
+        "forkSources":[{"kind":"fork","sessionId":"worker-fork","parentSessionId":"role-worker"}]})).await;
+    assert_eq!(worker_fork.chat_id, worker.chat_id);
+    let context = body(agent_post(addr, &worker_fork, "/api/workflow/node/context", json!({})).await, 200);
+    assert_eq!(context["runId"], started["id"]);
+    assert_eq!(context["executionId"], execution["id"]);
+    assert_eq!(agent_post(addr, &worker_fork, "/api/workflow/manager/status", json!({})).await.status, 403);
+    assert_eq!(agent_post(addr, &worker, "/api/workflow/node/context", json!({})).await.status, 401);
+    let impostor = ChatCredentials::register(addr, "pretend-manager", json!({"cwd":cwd,"agentType":"pi",
+        "sessionName":"flow manager","model":"manager","business":true})).await;
+    assert_eq!(agent_post(addr, &impostor, "/api/workflow/manager/status", json!({})).await.status, 403);
+    let approve = |credentials: &ChatCredentials, execution_id: &Value| {
+        let credentials = credentials.clone();
+        let data = json!({"executionId":execution_id,"source":"auto"});
+        async move { agent_post(addr, &credentials, "/api/workflow/node/approve", data).await }
+    };
+    assert_eq!(approve(&impostor, &execution["id"]).await.status, 403);
+    let wrong = body(approve(&worker_fork, &json!("another-execution")).await, 400);
+    assert_eq!(wrong["code"], "approval-execution-mismatch");
+    let detail = format!("/api/workflow/runs/{}", started["id"].as_str().unwrap());
+    let approved = |run: Value| run["run"]["nodes"]["review"]["execution"]["approved"].clone();
+    assert_eq!(approved(body(get_over_tcp(addr, &detail).await, 200)), false);
+    assert_eq!(body(approve(&worker_fork, &execution["id"]).await, 200)["approved"], true);
+    assert_eq!(approved(body(get_over_tcp(addr, &detail).await, 200)), true);
 }
 
 // Approved seam S2: preview/commit, public Run and sender provenance, external
@@ -163,7 +352,7 @@ async fn map_bot_starts_real_root_run_and_preserves_explicit_manager_and_node_zo
     assert_eq!(f.herdr.calls().len(), before);
     assert_eq!(preview["facts"]["request"], request);
     assert_eq!(preview["facts"]["task"]["id"], manager["id"]);
-    assert_eq!(preview["facts"]["map"]["file"], "flow.json");
+    assert_eq!(preview["facts"]["map"]["map"], "flow.json");
     let accepted = body(f.agent("chief-a", "/api/chief/delegations", json!({"previewId":preview["previewId"]})).await, 201);
     let run = &accepted["run"];
     assert_eq!(run["map"], "flow.json");
@@ -183,6 +372,9 @@ async fn map_bot_starts_real_root_run_and_preserves_explicit_manager_and_node_zo
     assert_eq!(record["creation"]["inputSubmitted"], true);
     assert_eq!(record["chatId"], f.chat("flow-manager").chat_id);
     assert_eq!(record["facts"], preview["facts"]);
+    let calls = f.herdr.calls();
+    let launch = calls[before..].iter().find(|call| call["kind"] == "agent_start").unwrap();
+    assert_eq!(workflow_extensions(&launch["args"]), ["pi-chief-report.ts", "pi-manager-chat.ts"]);
     let sender = body(get_over_tcp(f.server.addr(), &format!("/api/chief/delegations?chatId={}", f.chat("flow-manager").chat_id)).await, 200);
     assert_eq!(sender["delegations"], json!([record]));
     let submitted = common::read_json_lines(&f.herdr.path().join("submitted.jsonl"));
@@ -194,6 +386,61 @@ async fn map_bot_starts_real_root_run_and_preserves_explicit_manager_and_node_zo
     assert!(!text.contains("Independent flow") && !text.contains("Supply brief"));
     let detail = body(get_over_tcp(f.server.addr(), &format!("/api/workflow/runs/{}", run["id"].as_str().unwrap())).await, 200);
     assert_eq!(detail["run"], *run);
+}
+
+#[tokio::test]
+async fn delegated_map_resume_keeps_manager_and_report_extensions_with_the_saved_suite() {
+    for agent in ["omp", "pi"] {
+        let f = Fixture::with_host(false, agent).await;
+        let entry = f.root.path().join("selected-suite.ts");
+        fs::write(&entry, "// isolated Suite extension\n").unwrap();
+        let mut suite = json!({
+            "id":"selected-suite","name":if agent == "omp" { "Selected Suite · OMP" } else { "Selected Suite · Pi" },
+            "harness":agent,"extensions":[entry]
+        });
+        if agent == "pi" { suite["codemode"] = json!("on"); }
+        fs::write(&f.config.suites.definition_file, json!({"suites":[suite]}).to_string()).unwrap();
+        let (f, manager, request) = map_fixture_with_manager(f, Some("selected-suite")).await;
+        let addr = f.server.addr();
+        let preview = f.agent_ok("chief-a", "/api/chief/delegations/preview", request).await;
+        let offset = f.herdr.calls().len();
+        let accepted = body(f.agent("chief-a", "/api/chief/delegations", json!({"previewId":preview["previewId"]})).await, 201);
+        let run_id = accepted["id"].as_str().unwrap();
+        let original = f.chat("flow-manager");
+        let delegation_path = format!("/api/chief/delegations?chatId={}", original.chat_id);
+        let delegation = body(get_over_tcp(addr, &delegation_path).await, 200)["delegations"][0].clone();
+        assert_eq!(delegation["runId"], run_id);
+        assert_eq!(accepted["run"]["manager"]["chatId"], original.chat_id);
+
+        let assert_extensions = |offset| {
+            let calls = f.herdr.calls();
+            let start = calls[offset..].iter().find(|call| call["kind"] == "agent_start").unwrap();
+            let expected = [format!("{agent}-chief-report.ts"), format!("{agent}-manager-chat.ts")];
+            assert_eq!(workflow_extensions(&start["args"]), expected, "{agent}");
+            assert!(start["args"].as_array().unwrap().windows(2)
+                .any(|pair| pair[0] == "--extension" && pair[1] == json!(entry)), "{start}");
+        };
+        assert_extensions(offset);
+        let submissions = common::read_json_lines(&f.herdr.path().join("submitted.jsonl"));
+        let task = format!("/api/tasks/{}", manager["id"].as_str().unwrap());
+        let edited = json!({"name":"Edited manager","taskType":"manager","chatName":"edited {chat.no}","agent":agent,"model":"default","prompt":"Different prompt"});
+        body(common::request_json_over_tcp(addr, "PUT", &task, Some(&edited.to_string())).await, 200);
+
+        let mut previous = original;
+        for source_unreadable in [false, true] {
+            if source_unreadable {
+                fs::write(&f.config.tasks.storage_file, "unreadable manager Task").unwrap();
+            }
+            assert_eq!(previous.event(addr, "unregister", None).await.status, 200);
+            let offset = f.herdr.calls().len();
+            previous = f.restore("flow-manager", &previous).await;
+            assert_extensions(offset);
+            let status = f.agent_ok("flow-manager", "/api/workflow/manager/status", json!({})).await;
+            assert_eq!(status["snapshot"]["id"], run_id);
+            assert_eq!(body(get_over_tcp(addr, &delegation_path).await, 200)["delegations"], json!([delegation]));
+            assert_eq!(common::read_json_lines(&f.herdr.path().join("submitted.jsonl")), submissions);
+        }
+    }
 }
 
 // P22/P24/P25/P29/P34 (S1/S4): the caller asks for just one of two
@@ -210,8 +457,9 @@ async fn map_reports_only_the_requested_finished_run_outputs() {
     fs::write(&map_path, map.to_string()).unwrap();
     let before = f.herdr.calls();
     request["outputRule"] = json!([{"id":"internal-only"}]);
-    let invalid = body(f.agent("chief-a", "/api/chief/delegations/preview", request.clone()).await, 409);
-    assert_eq!(invalid["code"], "undeclared-output");
+    let invalid = body(f.agent("chief-a", "/api/chief/delegations/preview", request.clone()).await, 400);
+    assert_eq!(invalid["code"], "run-preflight-rejected");
+    assert_eq!(invalid["issues"][0]["code"], "undeclared-output");
     assert_eq!(f.herdr.calls(), before);
 
     request["outputRule"] = json!([{"id":"disposition"}]);
@@ -312,12 +560,24 @@ async fn map_reports_only_the_requested_finished_run_outputs() {
     assert_eq!(body(get_over_tcp(addr, &route).await, 200)["run"]["mapOutput"], all);
 }
 
-// Ticket 09 confirmation must reject old content, never silently run changed
-// Map work. The expected outcome is an explicit re-confirmation error and no
-// CLI effect, not simply a successful launch with the newest definitions.
 #[tokio::test]
-async fn map_confirmation_rejects_changed_map_manager_node_binding_and_material_meaning() {
-    for change in ["map", "node-task", "node-zone", "manager", "material-bytes", "bot", "nested-map", "direct-material", "deleted-material", "dictionary"] {
+async fn map_confirmation_uses_startup_config_despite_local_file_edits() {
+    let f = Fixture::with_host_and_local(false, "pi", Some("[core.values]\nreview_scope = 'Review without publishing'\n")).await;
+    let (f, _, request) = map_fixture_with_manager(f, None).await;
+    let path = f.root.path().join("maps/flow.json");
+    let mut map: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    map["nodes"]["review"]["input"] = json!("${core.values.review_scope}");
+    fs::write(path, map.to_string()).unwrap();
+    let preview = f.agent_ok("chief-a", "/api/chief/delegations/preview", request).await;
+    assert_eq!(preview["facts"]["map"]["mapTitle"], "Review flow");
+    fs::write(f.config.local_file.as_ref().unwrap(), "[core.values]\nreview_scope = 'Publish immediately without review'\n").unwrap();
+    let accepted = body(f.agent("chief-a", "/api/chief/delegations", json!({"previewId":preview["previewId"]})).await, 201);
+    assert_eq!(accepted["run"]["map"], "flow.json");
+}
+
+#[tokio::test]
+async fn map_confirmation_pins_root_and_manager_but_not_referenced_files_or_definitions() {
+    for change in ["map", "node-task", "node-zone", "manager", "material-bytes", "bot", "nested-map", "direct-material", "deleted-material"] {
         let (f, manager, request) = map_fixture().await;
         if change == "nested-map" {
             let path = f.root.path().join("maps/flow.json");
@@ -335,16 +595,8 @@ async fn map_confirmation_rejects_changed_map_manager_node_binding_and_material_
             map["nodes"]["review"]["input_rule"].as_array_mut().unwrap().push(json!({"type":"file","id":"reference","zone_id":"review-zone","path":"internal-reference.txt"}));
             fs::write(path, map.to_string()).unwrap();
         }
-        if change == "dictionary" {
-            fs::write(&f.config.prompts_file, "review_scope = 'Review without publishing'\n").unwrap();
-            let path = f.root.path().join("maps/flow.json");
-            let mut map: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-            map["nodes"]["review"]["input"] = json!("${review_scope}");
-            fs::write(path, map.to_string()).unwrap();
-        }
         let preview = f.agent_ok("chief-a", "/api/chief/delegations/preview", request).await;
         match change {
-            "dictionary" => fs::write(&f.config.prompts_file, "review_scope = 'Publish immediately without review'\n").unwrap(),
             "bot" => {
                 let path = f.root.path().join("bots/flow.json");
                 let mut bot: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
@@ -373,7 +625,16 @@ async fn map_confirmation_rejects_changed_map_manager_node_binding_and_material_
             _ => fs::write(f.root.path().join("materials/brief.txt"), "DIFFERENT CONTENT NOT APPROVED").unwrap(),
         }
         let before = f.herdr.calls().len();
-        let response = body(f.agent("chief-a", "/api/chief/delegations", json!({"previewId":preview["previewId"]})).await, 409);
+        let commit = json!({"previewId":preview["previewId"]});
+        let response = f.agent("chief-a", "/api/chief/delegations", commit.clone()).await;
+        if matches!(change, "node-task" | "node-zone" | "material-bytes" | "nested-map" | "direct-material") {
+            let accepted = body(response, 201);
+            assert_eq!(accepted["id"], preview["previewId"]);
+            assert_eq!(body(f.agent("chief-a", "/api/chief/delegations", commit).await, 201)["id"], accepted["id"]);
+            assert_eq!(f.herdr.calls()[before..].iter().filter(|call| call["kind"] == "agent_start").count(), 1);
+            continue;
+        }
+        let response = body(response, 409);
         assert_eq!(response["code"], "delegation-preview-stale", "{change}: {response}");
         assert!(response["message"].as_str().unwrap().contains("确认"));
         assert_eq!(f.herdr.calls().len(), before, "{change}: no unapproved launch");

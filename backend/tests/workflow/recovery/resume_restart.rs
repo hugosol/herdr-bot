@@ -38,9 +38,9 @@ async fn dual_role_current_and_retired_chat_resume_preserves_all_facts_and_uses_
     let retried = s.agent_body("resume-root", "/api/workflow/manager/retry", json!({"nodeId":"A","confirmed":true,"reason":"Authorized independent retry"}), 200).await;
     let current = &retried["snapshot"]["nodes"]["A"]["execution"];
     assert_ne!(current["childRunId"], old["childRunId"]);
-    let history: Vec<Value> = serde_json::from_slice(&fs::read(&s.config.sessions.history_file).unwrap()).unwrap();
+    let history: Value = serde_json::from_slice(&fs::read(&s.config.sessions.history_file).unwrap()).unwrap();
     for execution in [&old, current] {
-        let row = history.iter().find(|row| row["chatId"] == execution["chat"]["chatId"]).unwrap();
+        let row = history["sessions"].as_array().unwrap().iter().find(|row| row["chatId"] == execution["chat"]["chatId"]).unwrap();
         assert_eq!(row["launchOptions"]["role"], "nestedManager");
         assert_eq!(row["launchOptions"]["trigger"]["prompt"], "MANAGER-FIXED");
         assert!(row["launchOptions"].get("input").is_none());
@@ -129,7 +129,7 @@ async fn legacy_execution_approval_schema_does_not_block_chat_resume() {
 // Keep real persisted conflicts in path and observe rejection before startup.
 #[tokio::test]
 async fn dual_role_resume_rejects_broken_parent_duplicate_identity_and_wrong_source_without_starting() {
-    for fault in ["wrong-parent", "duplicate", "wrong-source", "missing-manager", "invalid-json"] {
+    for fault in ["wrong-parent", "duplicate", "wrong-source", "missing-source", "missing-manager", "invalid-json"] {
         let s = Scenario::new().await;
         nested(&s).await;
         let root = s.start("invalid-root").await;
@@ -164,16 +164,44 @@ async fn dual_role_resume_rejects_broken_parent_duplicate_identity_and_wrong_sou
                 parent["nodes"]["A"]["execution"]["taskId"] = json!("not-the-source-task");
                 fs::write(path, parent.to_string()).unwrap();
             }
+            "missing-source" => {
+                let path = &s.config.sessions.history_file;
+                let mut history: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+                let record = history["sessions"].as_array_mut().unwrap().iter_mut()
+                    .find(|record| record["sessionId"] == "invalid-child").unwrap();
+                record.as_object_mut().unwrap().remove("sourceTaskId").unwrap();
+                fs::write(path, history.to_string()).unwrap();
+            }
             _ => unreachable!(),
         }
         let before = facts(&s);
+        let history = fs::read(&s.config.sessions.history_file).unwrap();
         let offset = s.herdr.calls().len();
         let child = s.chat("invalid-child");
-        assert_eq!(child.event(s.server.addr(), "unregister", None).await.status, 200);
+        let addr = s.server.addr();
+        assert_eq!(child.event(addr, "unregister", None).await.status, 200);
         let rejected = request(&s, "/api/chats/resume", child.selection("invalid-child", "omp"), 502).await;
         assert_eq!(rejected["code"], "execution-association-invalid", "{fault}: {rejected}");
         assert_eq!(rejected["stage"], "settings");
         assert_eq!(facts(&s), before);
+        assert_eq!(fs::read(&s.config.sessions.history_file).unwrap(), history);
         assert!(!s.herdr.calls()[offset..].iter().any(|call| matches!(call["kind"].as_str(), Some("tab_create" | "agent_start" | "agent_prompt" | "agent_input"))), "{fault}: invalid identity started a Chat");
+
+        if fault == "wrong-parent" {
+            let ordinary = ChatCredentials::register(addr, "ordinary-sibling", json!({
+                "agentType":"omp", "business":false, "cwd":s.data.path().join("node-zone"),
+                "forkSources":[{"kind":"fork","sessionId":"ordinary-sibling","parentSessionId":"invalid-child"}]
+            })).await;
+            assert_eq!(ordinary.chat_id, child.chat_id);
+            assert_eq!(ordinary.event(addr, "unregister", None).await.status, 200);
+            native(&s, "ordinary-sibling");
+            s.herdr.set_workspaces(json!([{"workspace_id":"ordinary-restore","label":s.config.herdr.workspace_name}]));
+            let restored = request(&s, "/api/chats/resume", ordinary.selection("ordinary-sibling", "omp"), 200).await;
+            assert_eq!(restored["outcome"], "restored");
+            assert_eq!(restored["chatId"], child.chat_id);
+            let reconnected = s.chat("ordinary-sibling");
+            assert_eq!(agent_post(addr, &reconnected, "/api/workflow/node/context", json!({})).await.status, 401);
+            assert_eq!(facts(&s), before);
+        }
     }
 }

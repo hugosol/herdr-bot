@@ -16,8 +16,8 @@ pub(super) async fn declare_inputs(s: &Scenario, inputs: Value) {
 
 async fn start_inputs(s: &Scenario, manager: &str, files: Value) -> Value {
     s.herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":manager},"native_cwd":s.data.path()}));
-    let response = post_json_over_tcp(s.server.addr(), "/api/scheduler/maps/work.json/runs", &json!({"managerTaskId":s.manager_task,"zone":s.zone,"userInput":"business only","fileInputs":files}).to_string()).await;
-    assert_eq!(response.status, 201, "{}", response.body);
+    let response = common::launch_map(s.server.addr(), "/api/scheduler/maps/work.json/launch-preview", &json!({"managerTaskId":s.manager_task,"zone":s.zone,"userInput":"business only","fileInputs":files}).to_string()).await;
+    assert_eq!(response.status, 200, "{}", response.body);
     let started = serde_json::from_str(&response.body).unwrap();
     let _ = s.prepare_fixture(manager).await;
     started
@@ -65,22 +65,13 @@ async fn root_input_readability_rejects_missing_and_locked_optional_files() {
     let lock = fs::OpenOptions::new().read(true).share_mode(0).open(&locked).unwrap();
     assert!(fs::File::open(&locked).is_err());
     for path in [s.data.path().join("root-missing.txt"), locked, s.data.path().to_path_buf(), std::path::PathBuf::from("relative.txt")] {
-        for entry in ["preflight", "runs"] {
+        for entry in ["preflight", "launch-preview"] {
             let response = post_json_over_tcp(s.server.addr(), &format!("/api/scheduler/maps/work.json/{entry}"), &json!({"managerTaskId":s.manager_task,"zone":s.zone,"userInput":"no discovery","fileInputs":[{"id":"optional","path":path}]}).to_string()).await;
             assert_eq!(response.status, 400, "{entry} {path:?}: {}", response.body);
             let body: Value = serde_json::from_str(&response.body).unwrap();
             assert!(body["issues"].as_array().unwrap().iter().any(|issue| issue["code"] == "run-input-unreadable" && issue["inputId"] == "optional"), "{body}");
             assert!(s.herdr.calls().is_empty());
-            if entry == "runs" {
-                let id = body["runId"].as_str().unwrap();
-                let saved = get_over_tcp(s.server.addr(), &format!("/api/workflow/runs/{id}")).await;
-                assert_eq!(saved.status, 200, "{}", saved.body);
-                let saved: Value = serde_json::from_str(&saved.body).unwrap();
-                assert_eq!(saved["kind"], "prepared");
-                assert_eq!(saved["preparation"]["launchOptions"]["fileInputs"], json!([{"id":"optional","path":path}]));
-            } else {
-                assert!(body.get("runId").is_none());
-            }
+            assert!(body.get("runId").is_none());
         }
     }
     drop(lock);
@@ -294,7 +285,7 @@ async fn root_and_direct_sources_reject_real_junction_traversal() {
     let linked = junction.join("material.txt");
     assert_eq!(fs::read(&linked).unwrap(), b"OUTSIDE");
     declare_inputs(&s, json!([{"id":"optional","required":false}])).await;
-    for entry in ["preflight", "runs"] {
+    for entry in ["preflight", "launch-preview"] {
         let response = post_json_over_tcp(s.server.addr(), &format!("/api/scheduler/maps/work.json/{entry}"), &json!({"managerTaskId":s.manager_task,"zone":s.zone,"userInput":"","fileInputs":[{"id":"optional","path":linked}]}).to_string()).await;
         assert_eq!(response.status, 400, "{}", response.body);
         assert!(s.herdr.calls().is_empty());

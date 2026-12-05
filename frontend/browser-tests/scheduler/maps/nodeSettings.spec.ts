@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import { launchNativeMap } from '../../support/mapLaunch'
 import { openNodeJson } from '../../support/ui'
 import path from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
@@ -192,7 +193,7 @@ test('P3 P36 frozen Map mode and retry approval facts remain distinct', async ({
   }
   const native = (sessionId: string) => server!.setHerdrBehavior({ native_session: { source: 'herdr:omp', agent: 'omp', kind: 'id', value: sessionId }, native_cwd: zone })
   native('settings-manager')
-  const started = await post('/api/scheduler/maps/settings.json/runs', { managerTaskId: tasks.manager, zone: 'test/zone', userInput: 'Inspect approval facts without business redispatch' }, 201)
+  const started = await launchNativeMap(server!, 'settings.json', { managerTaskId: tasks.manager, zone: 'test/zone', userInput: 'Inspect approval facts without business redispatch' })
   await post('/api/workflow/manager/prepare_inputs', { chatId: fixtureChatId(server!, 'settings-manager'), fileInputs: [], confirmed: true, reason: 'No named materials required' })
   native('settings-manual')
   const dispatched = await post('/api/workflow/manager/dispatch', { chatId: fixtureChatId(server!, 'settings-manager'), nodes: ['A'] })

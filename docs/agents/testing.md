@@ -31,15 +31,17 @@ cd "$BOT" || exit 1
 
 ## Chat 身份与接入资格专项
 
+本节描述 ADR 0021 当前实现的验收要求。已接受但尚未实现的 [ADR 0022](../adr/0022-session-identity-and-fork-groups.md) 采用新的重连、fork 分组及输入就绪规则；新验收范围见[改造清单](../chat-identity-migration.md)。实现时同步迁移受影响断言，旧用例通过不证明新契约已实现。
+
 [ADR 0021](../adr/0021-chat-identity-and-connection-authority.md) 的验证同时区分持久 Chat 身份、原生会话身份和本次接入资格。旧用例仅以原生 `sessionId` 上报或在关闭 connect-bot 后继续调用 workflow，已不满足新版契约，不能通过兼容分支保留通过结果。
 
-- 本地迁移工具定向检查为 `node --test scripts/migrate-chat-identity.test.mjs`。测试只创建独占临时历史与运行文件，验证 dry-run、元数据保留、重复执行、拒绝条件和备份，不操作真实数据。
+- ADR 0022 离线迁移定向检查为 `node --test scripts/migrate-chat-identity.test.mjs` 和 `cargo test --manifest-path backend/Cargo.toml --test session_history session_identity_fork_groups`。前者用独占临时文件验证原字节备份、去重、业务数据保留、重跑、阶段故障及维护确认；后者从公开历史 HTTP 读回命令的实际产物。不操作真实数据或生产写入进程。
 - 后端定向验证覆盖接入签发、不可变 token、离线业务拒绝、有效心跳恢复、清除后旧请求拒绝、会话切换记录、Resume 占用与显式记录选择。角色授权仍独立验证，token 有效不能替代 claim 或 execution 归属。
 - 原生专项须实际驱动主会话回退、编辑后重发，观察原生 ID 改变而 Chat ID 和接入保持；仅手发 `session` HTTP 不证明事件桥接有效。subagent 不得进入主 Chat 记录。
 - 页面专项核对每条原生记录的 Resume/Retro 选择、在线与离线保留的阻止反馈、备忘和 Run/chief 链接。必须观察实际所选记录，不能只检查标签。
 - 发起与 Resume 的默认环境降级仍须加载 connect-bot。启动 argv 只证明装配参数，须另取登记成功和原生恢复证据。token 不进入截图、SSE、日志、模型请求或持久历史。
 - 手动 off/on 创建新 Chat；历史 Resume 沿用原 Chat 且获得新凭据。后端重启后旧 token 失效，不承诺恢复旧运行状态。迟到注销不能删除新登记。
-- 关机相关验证继续使用安全关机壳，不授权实际关机。正式迁移重置与部署不是自动验收的一部分。
+- 关机相关验证继续使用安全关机壳，不授权实际关机。正式迁移与部署不由自动验收授权。
 
 ## 验收脚本的共享设施
 
@@ -145,7 +147,7 @@ python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-paired-history-recove
 `$paths` 是另建的 TOML，只声明安装位置，不复制任何 agent 的常用配置、历史或认证。将下列绝对路径替换为本机实际安装值：
 
 ```toml
-[roots]
+[core.roots]
 herdr = 'C:/absolute/installed-herdr-directory'
 herdr_app = 'C:/absolute/installed-herdr-app-directory'
 herdr_core = 'C:/absolute/installed-core-directory'
@@ -291,10 +293,10 @@ Herdr TUI × OMP、Herdr TUI × Pi、Herdr App/core × OMP、Herdr App/core × P
 为每格新建独占目录，在其中运行 `herdr-bot.exe --config <本格绝对路径>/h7.toml`。以下端口和安装路径为示例：替换为本格启动前确认未占用的高位数值回环端口，以及本次构建的页面和安装二进制。TUI 用 `backend = 'tui'`；App 改成 `backend = 'app'` 并指定本格 App/core。独占宿主中须有唯一同名的 `h7-owned` Workspace／Space。`unused.bat` 可写 `@exit /b 1`，本场景不触发固定操作或关机。
 
 ```toml
-listen_addr = '127.0.0.1:51987'
+core.server.listen_addr = '127.0.0.1:51987'
 static_directory = 'C:/absolute/bot-worktree/backend/static'
 data_directory = '.data'
-paths_file = 'h7-paths.toml'
+local_file = 'h7-config.toml'
 
 [mdns]
 enabled = false
@@ -304,7 +306,7 @@ working_directory = '.'
 [operations.stop]
 script = 'unused.bat'
 working_directory = '.'
-[herdr]
+[core.herdr]
 backend = 'tui'
 workspace_name = 'h7-owned'
 executable = 'C:/absolute/herdr.exe'
@@ -323,7 +325,7 @@ map_directory = 'meta-data/workflow-maps'
 run_directory = '.data/workflow-runs'
 ```
 
-`h7-paths.toml` 声明 `[roots]` 下的 `toolkit`、`omp_agent`、`pi_agent` 三个绝对路径。`toolkit` 指向本格带冻结依赖的独占 Toolkit 副本；在该副本的 `extensions/connect-bot/config.yaml` 将 `endpoint` 设为本格 `http://127.0.0.1:<端口>`，保留 `requestTimeoutMs`，不改用户副本。后两个根指向本格的 agent 目录，TUI 对应目录包含 H1 所述的官方状态扩展，App 不借用它。保留本格版本、配置和端口，不保存接入凭据。
+`h7-paths.toml` 声明 `[core.roots]` 下的 `toolkit`、`omp_agent`、`pi_agent` 三个绝对路径。`toolkit` 指向本格带冻结依赖的独占 Toolkit 副本；在该副本的 `extensions/connect-bot/config.yaml` 将 `endpoint` 设为本格 `http://127.0.0.1:<端口>`，保留 `requestTimeoutMs`，不改用户副本。后两个根指向本格的 agent 目录，TUI 对应目录包含 H1 所述的官方状态扩展，App 不借用它。保留本格版本、配置和端口，不保存接入凭据。
 
 准备阶段先不放 Trigger 文件。用本格服务登记 `h7-work` zone；在正常 Task 入口保存一个 **chief** 类型 Task，名称 `H7 chief <格>`、Chat 命名规则 `H7 {task.name} {chat.no}`，agent 选本格，模型与思考级别使用本格配置，Suite、初始 Skill 和固定 prompt 均留空。保留 Task ID、配置与 zone 路径。用 `GET /api/chief` 确认 `{ "current": null }`，用原生布局和历史确认没有本格旧 chief，停止配置阶段的自有后端。
 
@@ -654,7 +656,7 @@ Codex 非成功响应仅记录固定错误类别和请求形状（数量、长�
 
 P7 使用交付固定扩展清单的实际源码副本及独占 endpoint／model-cost 存储配置（副本中禁用指向正常服务的 Codex proxy），经公开发起和新进程恢复，各自让真实模型查询新发布的独立字面 Bot.when。原生 SessionManager 历史、chief 工具输入/真实结果、模型请求中的角色指引和最终回答共同作为消费证据；恢复前持有 OS 进程句柄确认退出，恢复后要求不同 PID 及相同原生会话身份。没有 Suite，不把配置文件或 argv 当作已加载；角色消费断言检查解码后的实际模型消息中的角色与禁止亲自执行业务边界，不要求只存在于原生历史中的 message marker 被传给 provider。查询没有原生批准操作，因此不伪造确认；只读用户输入和 HTTP/原生历史保留在证据。
 
-`frontend/browser-tests/chief/chiefEntryAcceptance.spec.ts` 独占 P29/P30 的 S1/S2 场景。两个真实 browser context 同时从普通/专用入口发起不同 zone/Task，真实外部 CLI 门闩在登记前保持启动未完成，再叠加公开并发调用；仅一个 202、唯一公开权威和 qualify 胜者。P30 显式配置 10 秒在线、30 秒离线保留，沿用生产 5 秒扫描；真实单调时间观察离线（16 秒预算）和移除（46 秒预算），跨浏览器核对保留期不可另建、心跳恢复、超期可创建及明确注销。登记移除和页面反馈不证明旧进程结束，也不新增产品等待策略。浏览器的外部 Herdr 与原生引用受控，不能充当 P7 原生模型证据。
+`frontend/browser-tests/chief/chiefEntryAcceptance.spec.ts` 独占 P29/P30 的 S1/S2 场景。两个真实 browser context 同时从普通/专用入口发起不同 zone/Task，真实外部 CLI 门闩在登记前保持启动未完成，再叠加公开并发调用；仅一个 202、唯一公开权威和 qualify 胜者。P30 显式配置 10 秒在线、30 秒离线保留，沿用生产 5 秒扫描；真实单调时间观察离线（16 秒预算）和移除（46 秒预算），跨浏览器核对保留期不可另建、心跳恢复、超期只释放接入、Resume 保留 claim，以及主动注销后仍需显式释放角色才可另建 chief。登记移除和页面反馈不证明旧进程结束，也不新增产品等待策略。浏览器的外部 Herdr 与原生引用受控，不能充当 P7 原生模型证据。
 
 定向反馈：`npm --prefix frontend run test:browser:build -- chiefEntryAcceptance.spec.ts --workers=1`；CLI 安全回归：设置 `CHIEF_ENTRY_TOOLKIT` 为参与 toolkit worktree 后运行 `python "$TESTER/scripts/accept-chief-entry.test.py"`。后者只证明缺依赖 fail-closed、拒绝相对路径及不覆盖旧证据，不证明业务通过。完整专项逐项记录原始错误/清理错误、源码与锁文件/安装身份、HTTP、配置阈值与实际观察；退出并确认所属进程结束后才清理。
 
@@ -662,11 +664,13 @@ P7 使用交付固定扩展清单的实际源码副本及独占 endpoint／model
 
 ## Chief 权威的进程与失败回归
 
-`cargo test --manifest-path backend/Cargo.toml --test chief_authority -- --nocapture` 经公开 HTTP、真实独占后端进程及生产 CLI adapter 验证 P32/P33。`p32_real_restart_serializes_live_registration_and_resume_before_external_completion` 正常发起两份不同 zone／Task 的 chief 历史、注销、实际终止并重启后端，在外部 Herdr 查询门闩处保持 Resume 未完成，让存活登记与另一恢复调用竞争，核对当前权威与 qualify 的胜负；再次实际重启验证被替代身份不能复权。附带 S2 开发回归以实际默认 10 秒在线／30 秒保留策略和受控时刻验证离线占位、扫描移除及消费者失权，不替代 07 的浏览器 P29/P30 或 20 的原生交接 P31 全验收。
+`cargo test --manifest-path backend/Cargo.toml --test chief_authority -- --nocapture` 经公开 HTTP、真实独占后端进程及生产 CLI adapter 验证 chief 生命周期。正常发起两份不同 zone／Task 的 chief 历史、注销、实际终止并重启后端，确认当前 chief 为空且历史保留。自动重连、旧凭据和心跳不能恢复 chief 身份；明确 Resume 才能取得新身份。在外部 Herdr 查询门闩处保持 Resume 未完成，让另一恢复调用竞争，核对单一当前 chief 与 qualify 的胜负。附带 S2 开发回归以实际默认 10 秒在线／30 秒保留策略和受控时刻验证离线占位、扫描移除及消费者失权，不替代 07 的浏览器 P29/P30 或 20 的原生交接 P31 全验收。
 
-`p33_definite_start_failure_frees_slot_but_uncertain_external_start_survives_restart` 验证明确启动拒绝后能重试；受控 Herdr 已接受启动却返回 readiness timeout 时，保留 `uncertain`，实际重启后仍拒绝第二次外部启动；陈旧注销拒绝，明确解除当前 claim 返回原不确定事实并允许下一次合法发起。这些外部响应只证明协议与故障处理，不证明真实 Herdr／OMP／Pi 加载或 GPT-6-luna 的业务职责；本专项没有真实模型请求。
+启动失败回归验证明确启动拒绝后能重试；受控 Herdr 已接受启动却返回 readiness timeout 时，在本次服务运行内保留 `uncertain` 并拒绝另建。实际重启后清空占位，允许新的显式发起，不自动重放旧请求；陈旧 claim 不能解除新占位。这些外部响应只证明协议与故障处理，不证明真实 Herdr／OMP／Pi 加载或 GPT-6-luna 的业务职责；本专项没有真实模型请求。
 
 每例独占原子临时目录、定义、历史、权威存储、HOME／APPDATA／XDG 和数值回环动态端口。后端 stdout 持续消费，stderr 落在该例独占目录；Drop 终止并 wait 所属后端，确认结束再删除临时目录，不接触正常服务或用户 Chat。进程启动预算 30 秒，创建完成 20 秒，外部查询进入 5 秒、门闩 10 秒、释放后 Resume 完成 15 秒；不新增产品等待／重试策略。本专项是 S2 进程与公开操作证据，不以受控 CLI 充当 S3 原生宿主证据。完成检查仍需本 worktree 独立绝对 `CARGO_TARGET_DIR`、本 worktree 构建静态页及 `node scripts/test-backend.mjs`；真实 HTTP／进程检查另按入口要求运行 `npm --prefix frontend run test:browser:build`。
+
+浏览器重启回归为 `npm --prefix frontend run test:browser -- chiefEntry.spec.ts --grep "restart clears chief authority" --workers=1`，运行前构建本 worktree 的后端。它通过真实按钮发起 chief，重启隔离后端，确认历史仍在且按钮重新打开创建窗口，再发起不同 chief。不使用用户会话或真实模型。
 
 ## chief 独立 Task Chat 委派回归
 
@@ -945,7 +949,7 @@ python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-workflow-nesting-file
   --shell-path 'D:/Program Files/Git/bin/bash.exe'
 ```
 
-依赖声明是验收专属 TOML，使用 `[roots]` 下已安装的 `herdr`、`pi_package`、`pi_agent`（只读 `extensions/herdr-agent-state.ts`）及 `chrome`（包含 `chrome.exe` 的目录）。`--chrome <绝对chrome.exe路径>` 可显式选择已经安装的独立 Chromium；不自动发现或下载替代浏览器。Google Chrome 在完全隔离 Windows known-folder 环境中可能将显式独占 profile 误判为默认目录而拒绝调试，此时保留失败，不添加绕过调试限制的 feature flag、不借用用户 profile。已安装 Chromium 的成功只记录该实际浏览器身份，不覆盖 Chrome 失败。不安装宿主、不改 PATH、不读取用户认证。真实模型配置沿用下节的专用 `provider/model/baseUrl/apiKeyEnv` 声明或公开 `CompletionTransport`，不允许确定响应替代。后端必须来自同一独立绝对 `CARGO_TARGET_DIR`；两仓源码根、revision/diff、锁文件、后端身份、已安装依赖及真实 OS 进程均保留。缺依赖非零，不能以准备完成作为通过。
+依赖声明是验收专属 TOML，使用 `[core.roots]` 下已安装的 `herdr`、`pi_package`、`pi_agent`（只读 `extensions/herdr-agent-state.ts`）及 `chrome`（包含 `chrome.exe` 的目录）。`--chrome <绝对chrome.exe路径>` 可显式选择已经安装的独立 Chromium；不自动发现或下载替代浏览器。Google Chrome 在完全隔离 Windows known-folder 环境中可能将显式独占 profile 误判为默认目录而拒绝调试，此时保留失败，不添加绕过调试限制的 feature flag、不借用用户 profile。已安装 Chromium 的成功只记录该实际浏览器身份，不覆盖 Chrome 失败。不安装宿主、不改 PATH、不读取用户认证。真实模型配置沿用下节的专用 `provider/model/baseUrl/apiKeyEnv` 声明或公开 `CompletionTransport`，不允许确定响应替代。后端必须来自同一独立绝对 `CARGO_TARGET_DIR`；两仓源码根、revision/diff、锁文件、后端身份、已安装依赖及真实 OS 进程均保留。缺依赖非零，不能以准备完成作为通过。
 
 场景两次经真实浏览器分别提交独立业务文字和不同文件字节，运行 root → middle → leaf 命名重映射，再让子交付分别进入普通执行者及另一子流程。实际 native read 调用与对应 tool result、原生 Session/Run/执行身份、输入绑定和交付字节共同作为证据，不只比地址。根空输入与嵌套空输入执行者不得读取或猜测材料路径，可选 appendix 明确缺席。首次 leaf 执行者实际停轮等待业务 release 后，driver 原地改写已派发文件；另一次实际派发后删除输入，再明确 release，真实执行者必须保留读取错误、报告不可完成，1.25 秒窗口内不修复或重试。release 是记录在原生历史的显式业务输入，不编辑运行记录，也不替模型选择工具。
 
@@ -960,7 +964,7 @@ python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-workflow-nesting-file
 提供**专用验收配置** `isolated-paths.toml`，不得指向用户业务、现有 Session 或用户 agent 配置。路径根仍经 `herdr-paths` 解析；例如：
 
 ```toml
-[roots]
+[core.roots]
 herdr = 'C:/installed/herdr'
 pi_package = 'D:/node_modules/@earendil-works/pi-coding-agent'
 # 仅只读加载此根下 extensions/herdr-agent-state.ts，不复制用户状态。
@@ -1088,7 +1092,7 @@ python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-workflow-nesting-plan
 依赖文件只声明已安装程序、只读集成入口和规划技能来源，不指向用户认证或业务配置。入口通过同目录本 worktree 的 `herdr-paths.exe` 解析根引用；不会安装宿主、提权或改全局 PATH。所需根：
 
 ```toml
-[roots]
+[core.roots]
 herdr = 'D:/installed/herdr'
 pi_package = 'D:/node_modules/@earendil-works/pi-coding-agent'
 omp_package = 'D:/node_modules/@oh-my-pi/pi-coding-agent'

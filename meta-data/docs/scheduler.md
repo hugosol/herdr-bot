@@ -89,7 +89,9 @@ Bot 摘要修订与 V1 创建的命名接线见[共同业务材料契约](busine
 
 点击“编辑 Map 公开规则”，分别启用、编辑或移除输入和输出规则。`map_input_rule` 与 `map_output_rule` 均可整体省略；启用的对象内 `description` 缺省为空字符串，`files` 缺省为空数组。总体 Markdown 说明写跨文件或非文件要求，不是自动业务校验器。各文件的纯文本 `description` 可省略（等同空字符串），不解析 Markdown。禁止以 `null` 代替对象、数组、字符串或布尔值；未知字段拒绝。
 
-输入文件项为 `{id,required,description?}`，必须显式填写布尔 `required`；输出文件项为 `{id,description?}`，不接受 `required`，声明即必交。ID 必须非空且各侧独立唯一；输入和输出可以同名。规则不填写实际文件地址。只需交接对话或传达完成状态时，可以只填写输出说明，不声明任何输出文件。
+输入文件项为 `{id,required,description?,parameters?}`，必须显式填写布尔 `required`；输出文件项为 `{id,description?}`，不接受 `required`，声明即必交。ID 必须非空且各侧独立唯一；输入和输出可以同名。规则不填写实际文件地址。只需交接对话或传达完成状态时，可以只填写输出说明，不声明任何输出文件。
+
+用 `parameters: "json"` 声明承载 JSON 参数的输入文件，用 `parameters: "text"` 声明承载 UTF-8 文本参数的输入文件。chief 委派预览按文件 ID 展示完整参数内容。未声明 `parameters` 的文件只展示用户提供的位置，不根据扩展名读取内容。chief 委派在请求确认前拒绝缺少必需参数文件、参数文件不可读或格式错误的情况；未提供的可选参数不展示。
 
 基于 Map 执行的父 node，其 `input_rule` 内的本地 `id` 对接子 Map 同名公开输入（不使用来源 ID），`output_rule` 只选子 Map 公开输出的所需子集。保存时拒绝子 Map 未声明的 ID；公开输出和内部节点输出无需同名，不配置静态导出映射，也不按子节点位置寻址。
 
@@ -176,11 +178,11 @@ Map 可为一个 node 设置 `end_node: true`（省略为 `false`）。该节点
 
 ## 从选中 Map 校验启动配置
 
-在 scheduler 选择 Map，点击“+ 发起 Run”。发起表单提供 **manager 类型的管理者 Task（omp 或 pi）**、已登记的管理者 zone、只读 Workspace、可空的 Markdown“本次要求”及按当前 Map 声明填写的独立文件绑定。Workspace 由管理者 zone 末级目录名推导，不能临时指定当前／默认 Workspace。此表单不逐项覆盖 node；需要临时修改 node、依赖或公开规则时，先预启动，再编辑本次 Map 副本。
+在 scheduler 选择 Map，点击“开始”。发起表单提供 **全部 manager 类型的管理者 Task（omp、pi 或 pi-durable）**、已登记的管理者 zone、只读 Workspace、可空的 Markdown“本次要求”及按当前 Map 声明填写的独立文件绑定。Workspace 由管理者 zone 末级目录名推导，不能临时指定当前／默认 Workspace。此表单不逐项覆盖 node；需要临时修改 node、依赖或公开规则时，先预启动，再编辑本次 Map 副本。
 
-“校验启动配置”调用真实后端整图预检，**校验通过不表示已经启动**，此检查不创建 Run、Tab 或 Chat。直接发起先创建待启动记录和 Map 副本，再校验副本，通过后冻结配置、初始化运行记录，并在配置选择的 TUI Workspace 或 App Space 启动真实管理者。选择预启动则停在准备阶段，跳转 workflow 详情后可修改副本及发起参数，执行只读校验或正式启动。后端先核实本次终端的原生身份和输入就绪，再保存 Run、必要的委派关联及 Chat 历史，最后提交初始指示。取得 Run ID 后进入可刷新、可重新进入的 workflow 详情；待启动详情提供准备操作，开始执行后只读观察，读取详情不会再次启动。部署前必须交付 manager-chat 外部角色扩展，配置入口存在不代表原生加载已验收。运行路径、工具协议、错误部分效果及配置见[Map Run 运行说明](workflow-runtime.md)。Workspace 在表单里只展示推导名称，实际目标由启动链路向 Herdr 核实。
+“校验启动配置”调用真实后端整图预检，**校验通过不表示已经启动**，此检查不创建 Run、Tab 或 Chat。点击“发起流程”先显示完整只读预览，用户批准后自动预启动并执行。Pi/OMP 在配置选择的 TUI Workspace 或 App Space 启动管理者；pi-durable 创建独立 Map 调用并打开管理者对话，不占用 chief 身份。预览失败不创建执行，启动结果不确定时只核实原发起身份，不自动重发。选择预启动则停在准备阶段，跳转 workflow 详情后可修改副本及发起参数，执行只读校验或正式启动。后端先核实本次终端的原生身份和输入就绪，再保存 Run、必要的委派关联及 Chat 历史，最后提交初始指示。取得 Run ID 后进入可刷新、可重新进入的 workflow 详情；待启动详情提供准备操作，开始执行后只读观察，读取详情不会再次启动。部署前必须交付 manager-chat 外部角色扩展，配置入口存在不代表原生加载已验收。运行路径、工具协议、错误部分效果及配置见[Map Run 运行说明](workflow-runtime.md)。Workspace 在表单里只展示推导名称，实际目标由启动链路向 Herdr 核实。
 
-scheduler 只读预检读取当前来源 Map；待启动校验与正式启动读取本次副本。两者均读取共享 Bot、Task 与 zone 登记及真实目录，检查全部 node（包含尚有前置依赖的 node），而不是只检查当前可派发项。空 Map、非法图、缺失／无效 Bot、未绑定或不存在的 Task、错误用途／非法 agent、缺失登记或已失效的 zone 都拒绝。管理者必须使用 manager Task，node 经 Bot 的 `task_id` 必须引用普通（normal）Task，同一 Task 也可从 zone 独立发起；两种角色均支持 omp/pi；不制造默认绑定，也不把 Bot 能力摘要、Task.prompt 或 node.input 的业务质量当成启动门禁。
+scheduler 只读预检读取当前来源 Map；待启动校验与正式启动读取本次副本。两者均读取共享 Bot、Task 与 zone 登记及真实目录，检查全部 node（包含尚有前置依赖的 node），而不是只检查当前可派发项。空 Map、非法图、缺失／无效 Bot、未绑定或不存在的 Task、错误用途／非法 agent、缺失登记或已失效的 zone 都拒绝。管理者必须使用 manager Task，node 经 Bot 的 `task_id` 必须引用普通（normal）Task，同一 Task 也可从 zone 独立发起；管理者支持 omp/pi/pi-durable，普通节点仍使用原生 omp/pi；不制造默认绑定，也不把 Bot 能力摘要、Task.prompt 或 node.input 的业务质量当成启动门禁。
 
 脚本型 Bot 检查目标路径、实际脚本与节点设置，不要求 Task 或 `manager_task_id`。缺失脚本、混合目标或不适用设置明确定位 Bot 或 node，不启动 Chat 或脚本；正式启动校验失败保留待启动记录。预检不运行脚本，也不判断业务请求或脚本依赖能否完成操作；普通节点的实际材料在派发时另行检查。
 
@@ -204,7 +206,7 @@ map_directory = 'meta-data/workflow-maps'
 bot_directory = 'meta-data/bots'
 ```
 
-默认值如上；普通相对路径按**服务配置文件所在目录**解析，绝对路径也可用；支持 `${roots.name}/relative` 前缀引用本机根，详见 [本机根目录](usage.md#本机根目录与解析规则)。首次读取创建缺失目录及父目录，保留已有文件，不安装示例。只扫描直接包含的 JSON 文件（后缀不分大小写），不递归。配置改变需重启，文件内容改变可“刷新全部”。目录创建／读取失败与正常空态分开报告。
+默认值如上；普通相对路径按**服务配置文件所在目录**解析，绝对路径也可用；支持 `${core.roots.name}/relative` 前缀引用本机根，详见 [本机根目录](usage.md#本机根目录与解析规则)。首次读取创建缺失目录及父目录，保留已有文件，不安装示例。只扫描直接包含的 JSON 文件（后缀不分大小写），不递归。配置改变需重启，文件内容改变可“刷新全部”。目录创建／读取失败与正常空态分开报告。
 
 Map 以文件名标识，列表优先显示定义中的 `title`；空白或不可读时显示文件名，同名标题不合并。列表按文件修改时间倒序，同时间按文件名升序，刷新重新读取标题与顺序。
 

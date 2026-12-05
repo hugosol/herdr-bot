@@ -8,6 +8,9 @@ label = 'oh-my-pi'
 [[agents]]
 id = 'pi'
 label = 'Pi'
+[[agents]]
+id = 'pi-durable'
+label = 'pi-durable'
 
 [[models]]
 id = 'default'
@@ -17,33 +20,33 @@ label = 'Default Model'
 id = 'gpt-6.2-sol'
 label = 'GPT-6.2-Sol'
 provider_model = 'openai-codex/gpt-6.2-sol'
-thinking = { omp = ['low', 'medium', 'high', 'xhigh', 'max'], pi = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'] }
+thinking = { omp = ['low', 'medium', 'high', 'xhigh', 'max'], pi = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'], pi-durable = ['minimal', 'low', 'medium', 'high', 'xhigh'] }
 [[models]]
 id = 'gpt-6.2-astra'
 label = 'GPT-6.2-Astra'
 provider_model = 'openai-codex/gpt-6.2-astra'
-thinking = { omp = ['low', 'medium', 'high', 'xhigh', 'max'], pi = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'] }
+thinking = { omp = ['low', 'medium', 'high', 'xhigh', 'max'], pi = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'], pi-durable = ['minimal', 'low', 'medium', 'high', 'xhigh'] }
 [[models]]
 id = 'gpt-6.1-sol'
 label = 'GPT-6.1-Sol'
 provider_model = 'openai-codex/gpt-6.1-sol'
 # 能力来自具体模型，不是 CLI 接受的所有级别。
-thinking = { omp = ['low', 'medium', 'high', 'xhigh', 'max'], pi = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'] }
+thinking = { omp = ['low', 'medium', 'high', 'xhigh', 'max'], pi = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'], pi-durable = ['minimal', 'low', 'medium', 'high', 'xhigh'] }
 [[models]]
 id = 'gpt-6-luna'
 label = 'GPT-6-Luna'
 provider_model = 'openai-codex/gpt-6-luna'
-thinking = { omp = ['low', 'medium', 'high', 'xhigh', 'max'], pi = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] }
+thinking = { omp = ['low', 'medium', 'high', 'xhigh', 'max'], pi = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'], pi-durable = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh'] }
 [[models]]
 id = 'gpt-6-astra'
 label = 'GPT-6-Astra'
 provider_model = 'openai-codex/gpt-6-astra'
-thinking = { omp = ['low', 'medium', 'high', 'xhigh', 'max'], pi = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'] }
+thinking = { omp = ['low', 'medium', 'high', 'xhigh', 'max'], pi = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'], pi-durable = ['minimal', 'low', 'medium', 'high', 'xhigh'] }
 [[models]]
 id = 'deepseek-flash'
 label = 'DeepSeek-Flash'
 provider_model = 'deepseek/deepseek-flash'
-thinking = { omp = ['low', 'high', 'max'], pi = ['off', 'low', 'high', 'max'] }
+thinking = { omp = ['low', 'high', 'max'], pi = ['off', 'low', 'high', 'max'], pi-durable = ['off', 'low', 'high'] }
 
 [[skills]]
 id = 'grill-with-docs'
@@ -85,6 +88,10 @@ native_name = 'retro'
 id = 'design-taste-frontend'
 label = '/design-taste-frontend'
 native_name = 'design-taste-frontend'
+[[skills]]
+id = 'modern-web-guidance'
+label = '/modern-web-guidance'
+native_name = 'modern-web-guidance'
 
 # 相同显示名称在两个 Agent 下是不同稳定标识，不隐式继承。
 # --no-extensions 会关闭默认发现，因此显式保留 Herdr 官方状态与会话引用上报。
@@ -93,27 +100,27 @@ id = 'omp-herdr-agent-state'
 label = 'herdr-agent-state'
 agent = 'omp'
 kind = 'fixed'
-entrypoint = '${roots.omp_agent}/extensions/herdr-omp-agent-state.ts'
+entrypoint = '${core.chat.agents.omp}/extensions/herdr-omp-agent-state.ts'
 [[extensions]]
 id = 'omp-model-cost'
 label = 'model-cost'
 agent = 'omp'
 kind = 'fixed'
-entrypoint = '${roots.toolkit}/entrypoints/omp/model-cost.ts'
-# Stable manager-chat/node-chat/chief-chat/chief-report IDs have code-owned execution-role applicability.
-# chief-report is only for an actual chief-delegated standalone Chat, not all normal Tasks.
+entrypoint = '${core.chat.toolkit}/entrypoints/omp/model-cost.ts'
+# Code selects manager-chat, node-chat, and chief-chat by execution role.
+# Code selects chief-report separately, only for a directly chief-delegated Task Chat or Map manager.
 [[extensions]]
 id = 'omp-chief-report'
 label = 'chief-report'
 agent = 'omp'
 kind = 'fixed'
-entrypoint = '${roots.toolkit}/entrypoints/omp-auto/chief-report.ts'
+entrypoint = '${core.chat.toolkit}/entrypoints/omp-auto/chief-report.ts'
 [[extensions]]
 id = 'pi-chief-report'
 label = 'chief-report'
 agent = 'pi'
 kind = 'fixed'
-entrypoint = '${roots.toolkit}/entrypoints/pi-auto/chief-report.ts'
+entrypoint = '${core.chat.toolkit}/entrypoints/pi-auto/chief-report.ts'
 # Role entries load only for their execution role, never unrelated normal Tasks.
 # Entrypoints remain configurable; saving a Task does not verify native loading.
 [[extensions]]
@@ -121,68 +128,68 @@ id = 'omp-manager-chat'
 label = 'manager-chat'
 agent = 'omp'
 kind = 'fixed'
-entrypoint = '${roots.toolkit}/entrypoints/omp-auto/manager-chat.ts'
+entrypoint = '${core.chat.toolkit}/entrypoints/omp-auto/manager-chat.ts'
 [[extensions]]
 id = 'omp-node-chat'
 label = 'node-chat'
 agent = 'omp'
 kind = 'fixed'
-entrypoint = '${roots.toolkit}/entrypoints/omp-auto/node-chat.ts'
+entrypoint = '${core.chat.toolkit}/entrypoints/omp-auto/node-chat.ts'
 [[extensions]]
 id = 'omp-chief-chat'
 label = 'chief-chat'
 agent = 'omp'
 kind = 'fixed'
-entrypoint = '${roots.toolkit}/entrypoints/omp-auto/chief-chat.ts'
+entrypoint = '${core.chat.toolkit}/entrypoints/omp-auto/chief-chat.ts'
 
 [[extensions]]
 id = 'omp-connect-bot'
 label = 'connect-bot'
 agent = 'omp'
 kind = 'fixed'
-entrypoint = '${roots.toolkit}/entrypoints/omp-auto/connect-bot.ts'
+entrypoint = '${core.chat.toolkit}/entrypoints/omp-auto/connect-bot.ts'
 
 [[extensions]]
 id = 'pi-herdr-agent-state'
 label = 'herdr-agent-state'
 agent = 'pi'
 kind = 'fixed'
-entrypoint = '${roots.pi_agent}/extensions/herdr-agent-state.ts'
+entrypoint = '${core.chat.agents.pi}/extensions/herdr-agent-state.ts'
 [[extensions]]
 id = 'pi-model-cost'
 label = 'model-cost'
 agent = 'pi'
 kind = 'fixed'
-entrypoint = '${roots.toolkit}/entrypoints/pi/model-cost.ts'
+entrypoint = '${core.chat.toolkit}/entrypoints/pi/model-cost.ts'
 [[extensions]]
 id = 'pi-suite'
 label = 'pi-suite'
 agent = 'pi'
 kind = 'fixed'
-entrypoint = '${roots.toolkit}/entrypoints/pi/pi-suite.ts'
+entrypoint = '${core.chat.toolkit}/entrypoints/pi/pi-suite.ts'
 [[extensions]]
 id = 'pi-manager-chat'
 label = 'manager-chat'
 agent = 'pi'
 kind = 'fixed'
-entrypoint = '${roots.toolkit}/entrypoints/pi-auto/manager-chat.ts'
+entrypoint = '${core.chat.toolkit}/entrypoints/pi-auto/manager-chat.ts'
 [[extensions]]
 id = 'pi-node-chat'
 label = 'node-chat'
 agent = 'pi'
 kind = 'fixed'
-entrypoint = '${roots.toolkit}/entrypoints/pi-auto/node-chat.ts'
+entrypoint = '${core.chat.toolkit}/entrypoints/pi-auto/node-chat.ts'
 [[extensions]]
 id = 'pi-chief-chat'
 label = 'chief-chat'
 agent = 'pi'
 kind = 'fixed'
-entrypoint = '${roots.toolkit}/entrypoints/pi-auto/chief-chat.ts'
+entrypoint = '${core.chat.toolkit}/entrypoints/pi-auto/chief-chat.ts'
 
 [[extensions]]
 id = 'pi-connect-bot'
 label = 'connect-bot'
 agent = 'pi'
 kind = 'fixed'
-entrypoint = '${roots.toolkit}/entrypoints/pi-auto/connect-bot.ts'
+entrypoint = '${core.chat.toolkit}/entrypoints/pi-auto/connect-bot.ts'
 

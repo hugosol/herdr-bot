@@ -30,7 +30,7 @@ function setup({ rejectSave = false, staleVisible = false } = {}) {
       default: throw new Error(`Unexpected request: ${url}`)
     }
   })
-  render(<SchedulerPanel active view="bot" onViewChange={() => {}} onTask={() => {}} onZones={() => {}} />)
+  render(<SchedulerPanel onDurableLaunched={vi.fn()} active view="bot" onViewChange={() => {}} onTask={() => {}} onZones={() => {}} />)
   const user = userEvent.setup()
   async function openDetail() {
     const list = screen.getByRole('region', { name: '共享 Bot 列表' })
@@ -51,6 +51,46 @@ function setup({ rejectSave = false, staleVisible = false } = {}) {
     },
   }
 }
+
+it('filters visible Bots without saving, combines search and groups, and clears an empty result', async () => {
+  const bots = [
+    { ...legacy, id: 'open', name: 'Open review', visible: true, group: 'Review' },
+    { ...legacy, id: 'closed', name: 'Closed review', visible: false, group: 'Review' },
+    { ...legacy, id: 'other', name: 'Other Bot', visible: true, group: 'Other' },
+  ]
+  const fetcher = vi.fn(async (url: string) => new Response(JSON.stringify(url === '/api/scheduler/bots'
+    ? { bots } : { tasks: [], options: { agents: [], models: [], skills: [], thinking: {} } })))
+  vi.stubGlobal('fetch', fetcher)
+  render(<SchedulerPanel onDurableLaunched={vi.fn()} active view="bot" onViewChange={() => {}} onTask={() => {}} onZones={() => {}} />)
+  const user = userEvent.setup()
+  const list = within(screen.getByRole('region', { name: '共享 Bot 列表' }))
+  const toggle = await list.findByRole('button', { name: '仅显示 visible Bot' })
+  expect(toggle).toHaveAttribute('aria-pressed', 'false')
+  expect(list.getAllByRole('listitem')).toHaveLength(3)
+  const requests = fetcher.mock.calls.length
+  await user.click(toggle)
+  expect(toggle).toHaveAttribute('aria-pressed', 'true')
+  expect(list.queryByRole('button', { name: 'Closed review · closed' })).not.toBeInTheDocument()
+  expect(list.getByRole('status')).toHaveTextContent('显示 2 / 3 个 Bot')
+  await user.click(toggle)
+  expect(list.getByRole('button', { name: 'Closed review · closed' })).toBeInTheDocument()
+  toggle.focus()
+  await user.keyboard(' ')
+  expect(toggle).toHaveAttribute('aria-pressed', 'true')
+  await user.selectOptions(list.getByRole('combobox', { name: '分组' }), 'group:Review')
+  expect(list.getByRole('status')).toHaveTextContent('显示 1 / 3 个 Bot')
+  await user.type(list.getByRole('searchbox'), 'Closed')
+  expect(list.getByText('没有匹配的 Bot。清除筛选可查看全部。')).toBeInTheDocument()
+  await user.click(toggle)
+  expect(list.getByRole('button', { name: 'Closed review · closed' })).toBeInTheDocument()
+  await user.click(toggle)
+  await user.click(list.getByRole('button', { name: '清除筛选' }))
+  expect(toggle).toHaveAttribute('aria-pressed', 'false')
+  expect(list.getByRole('searchbox')).toHaveValue('')
+  expect(list.getByRole('combobox', { name: '分组' })).toHaveValue('all')
+  expect(list.getByRole('status')).toHaveTextContent('显示 3 / 3 个 Bot')
+  expect(fetcher.mock.calls).toHaveLength(requests)
+})
 
 it('toggles visible directly from details and preserves all other Bot fields', async () => {
   const editor = setup()

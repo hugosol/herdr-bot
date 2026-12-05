@@ -107,26 +107,32 @@ async fn invoke(state: &crate::AppState, zone: &str, directory: &Path, operation
             if request.id.is_empty() || request.id == "." || request.id == ".." || request.id.contains(['/', '\\', ':', '\0']) {
                 return Err(failure("material-write-failed", "材料 ID 必须是单个文件名。"));
             }
-            let path = directory.join(format!("{}.json", request.id));
-            let result = (|| -> Result<Value, Value> {
             let bytes = serde_json::to_vec_pretty(&request.document).map_err(|error| failure("material-write-failed", error))?;
-            with_definitions(&[PathBuf::from(zone)], "material-write-failed", |access| {
-                crate::zones::browse::checked_root(zone).map_err(|error| edit_error("material-write-failed", error.message()))?;
-                prepare_directory(access, directory)?;
-                access.publish_checked(&path, &bytes, PublishMode::Create,
-                    |access| prepare_directory(access, directory).map(|_| ()),
-                    |error| edit_error("material-write-failed", error.to_string()))
-            }).map_err(|error| failure(error.code, error.message))?;
-            let read = FileStore::default().read(&path).map_err(|error| failure("material-read-back-failed", error))?;
-            if read != bytes { return Err(failure("material-read-back-failed", "材料完整读回不一致。")); }
-            Ok(json!({"id":request.id,"path":crate::zones::display_path(&path)}))
-            })();
-            result.map_err(|mut error| {
-                error["path"] = json!(crate::zones::display_path(&path));
-                error
-            })
+            let path = publish_material(zone, directory, &format!("{}.json", request.id), &bytes)?;
+            Ok(json!({"id":request.id,"path":path}))
         }
         _ => Err(failure("unknown-operation", format!("未知宿主操作：{operation}"))),
+    }
+}
+
+pub(crate) fn publish_material(zone: &str, directory: &Path, name: &str, bytes: &[u8]) -> Result<String, Value> {
+    let path = directory.join(name);
+    let display = crate::zones::display_path(&path);
+    let result = (|| {
+        with_definitions(&[PathBuf::from(zone)], "material-write-failed", |access| {
+            crate::zones::browse::checked_root(zone).map_err(|error| edit_error("material-write-failed", error.message()))?;
+            prepare_directory(access, directory)?;
+            access.publish_checked(&path, bytes, PublishMode::Create,
+                |access| prepare_directory(access, directory).map(|_| ()),
+                |error| edit_error("material-write-failed", error.to_string()))
+        }).map_err(|error| failure(error.code, error.message))?;
+        let saved = FileStore::default().read(&path).map_err(|error| failure("material-read-back-failed", error))?;
+        if saved != bytes { return Err(failure("material-read-back-failed", "材料完整读回不一致。")); }
+        Ok(())
+    })();
+    match result {
+        Ok(()) => Ok(display),
+        Err(mut error) => { error["path"] = json!(display); Err(error) }
     }
 }
 

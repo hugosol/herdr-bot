@@ -455,7 +455,7 @@ async fn the_first_frame_carries_sessions_and_shutdown_state_and_session_deltas_
     assert_eq!(response.status, 200, "注销应被接受：{}", response.body);
     let remove = observer.next_named().await;
     remove.named("remove");
-    assert_eq!(remove.json(), json!({"chatId": chat.chat_id}));
+    assert_eq!(remove.json(), json!({"chatId":chat.chat_id,"agentType":"pi","sessionId":"s-manual"}));
 }
 
 /// 验收 P37、P46、P31：一次手动开始意图建立唯一安排，整个生命周期以完整关机状态事件下发，
@@ -569,7 +569,7 @@ async fn the_configured_three_seconds_drives_the_actual_expiry_output() {
 #[tokio::test]
 async fn a_legacy_config_without_a_shutdown_section_arranges_the_default_ten_seconds() {
     let legacy = r#"
-listen_addr = "0.0.0.0:0"
+core.server.listen_addr = "0.0.0.0:0"
 
 [operations.start]
 script = 'unused.bat'
@@ -579,11 +579,11 @@ working_directory = '.'
 script = 'unused.bat'
 working_directory = '.'
 
-[herdr]
+[core.herdr]
 workspace_name = 'bot-playground'
 "#;
     let config =
-        herdr_bot::Config::from_toml(legacy).expect("缺 [shutdown] 段的旧配置必须仍可加载");
+        herdr_bot::Config::from_toml_at(legacy, std::path::Path::new("shutdown-defaults.toml")).expect("缺 [shutdown] 段的旧配置必须仍可加载");
 
     let server = ShutdownServer::start_with_config(config, RecordingPowerOff::succeeding()).await;
     let response = server.start_shutdown().await;

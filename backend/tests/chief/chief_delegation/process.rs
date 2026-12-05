@@ -18,18 +18,21 @@ impl TestServer {
         let config_file = root.join(format!("process-{index}.toml"));
         let stderr = root.join(format!("stderr-{index}.log"));
         let stdout = root.join(format!("stdout-{index}.log"));
-        let input = json!({
-            "listen_addr":"127.0.0.1:0", "static_directory":config.static_directory,
-            "data_directory":config.data_directory,"prompts_file":config.prompts_file,
+        let mut input = json!({
+            "static_directory":config.static_directory,
+            "data_directory":config.data_directory,
             "mdns":{"enabled":false},
             "operations":{
                 "start":{"script":config.operations.start.script,"working_directory":root},
                 "stop":{"script":config.operations.stop.script,"working_directory":root}
             },
-            "herdr":{
-                "backend":if config.herdr.backend == herdr_bot::config::HerdrBackend::App { "app" } else { "tui" },
-                "workspace_name":config.herdr.workspace_name,"executable":config.herdr.executable,
-                "app_executable":config.herdr.app_executable,"core_executable":config.herdr.core_executable
+            "core": {
+                "server": {"listen_addr":"127.0.0.1:0"},
+                "herdr":{
+                    "backend":if config.herdr.backend == herdr_bot::config::HerdrBackend::App { "app" } else { "tui" },
+                    "workspace_name":config.herdr.workspace_name,"executable":config.herdr.executable,
+                    "app_executable":config.herdr.app_executable,"core_executable":config.herdr.core_executable
+                }
             },
             "zones":{"registry_file":config.zones.registry_file},
             "tasks":{"storage_file":config.tasks.storage_file,"metadata_file":config.tasks.metadata_file},
@@ -40,6 +43,9 @@ impl TestServer {
                 "lsp_directory":config.suites.lsp_directory,"dap_directory":config.suites.dap_directory,
                 "generated_directory":config.suites.generated_directory}
         });
+        if let Some(local) = &config.local_file {
+            input["local_file"] = json!(local);
+        }
         fs::write(&config_file, toml::to_string(&input).unwrap()).unwrap();
         let child = Command::new(env!("CARGO_BIN_EXE_herdr-bot"))
             .args(["--config"])

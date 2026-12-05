@@ -67,6 +67,8 @@ function SessionCard({ session, waiting, monitoring }: SessionCardProps) {
     <article
       className={`session-card${session.online ? '' : ' is-offline'}${waiting ? ' is-waiting' : ''}`}
       data-testid="session-card"
+      data-session-id={session.sessionId}
+      data-agent-type={session.agentType}
       data-keepalive={keepAlive}
       data-state={state}
       data-waiting={waiting ? 'true' : undefined}
@@ -109,6 +111,7 @@ function SessionCard({ session, waiting, monitoring }: SessionCardProps) {
         <span className="session-card__cwd" data-testid="session-cwd">
           {session.cwd}
         </span>
+        <code data-testid="session-native-id">{session.sessionId}</code>
         {session.model?.trim() ? (
           <span className="session-card__model" data-testid="session-model">
             {session.model}
@@ -211,11 +214,11 @@ export function SessionsPanel({ feed }: { feed: SessionFeed }) {
     const stillWaitingForOthers =
       selected &&
       session.state === 'awaiting-input' &&
-      [...monitored].some((id) => {
-        if (id === session.chatId) return false
-        const other = snapshot.sessions.find((candidate) => candidate.chatId === id)
-        return other !== undefined && (!other.online || other.state !== 'awaiting-input')
-      })
+      snapshot.sessions.some((other) =>
+        monitored.has(other.chatId) &&
+        other !== session &&
+        (!other.online || other.state !== 'awaiting-input'),
+      )
 
     return {
       selected,
@@ -332,7 +335,7 @@ export function SessionsPanel({ feed }: { feed: SessionFeed }) {
               </h2>
               {waiting.map((session) => (
                 <SessionCard
-                  key={session.chatId}
+                  key={JSON.stringify([session.agentType, session.sessionId])}
                   session={session}
                   waiting
                   monitoring={monitoringFor(session)}
@@ -343,7 +346,7 @@ export function SessionsPanel({ feed }: { feed: SessionFeed }) {
 
           {rest.map((session) => (
             <SessionCard
-              key={session.chatId}
+              key={JSON.stringify([session.agentType, session.sessionId])}
               session={session}
               waiting={false}
               monitoring={monitoringFor(session)}

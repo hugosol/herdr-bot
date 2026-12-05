@@ -53,7 +53,7 @@ $config = Join-Path $demo 'preview.toml'
 $metadata = (Get-Content -Raw "$repo/meta-data/task-options.toml") -replace '(?m)^entrypoint = .*$', "entrypoint = '$demo/preview-extension.ts'"
 $metadata | Set-Content -Encoding utf8 (Join-Path $demo 'task-options.toml')
 @"
-listen_addr = '127.0.0.1:0'
+core.server.listen_addr = '127.0.0.1:0'
 static_directory = '$repo/backend/static'
 [mdns]
 enabled = false
@@ -63,7 +63,7 @@ working_directory = '$repo/fixtures/operations'
 [operations.stop]
 script = '$repo/fixtures/operations/success.bat'
 working_directory = '$repo/fixtures/operations'
-[herdr]
+[core.herdr]
 workspace_name = 'scheduler-preview-unused'
 [tasks]
 storage_file = 'meta-data/tasks.json'

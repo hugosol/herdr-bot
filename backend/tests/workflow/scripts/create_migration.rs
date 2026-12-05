@@ -7,6 +7,11 @@ const V1_WRAPPER: &str = include_str!("../../../../fixtures/workflow-create-migr
 const V1_REVISION: &str = include_str!("../../../../fixtures/workflow-create-migration/revise-bot.json");
 
 fn root() -> std::path::PathBuf { std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_owned() }
+
+async fn published_workflow_scenario() -> Scenario {
+    let local = format!("[core.roots]\nproject = {}\nmeta_data = '${{core.roots.project}}/meta-data'\n[core.values]\napi_url = 'http://127.0.0.1'\n", json!(root()));
+    Scenario::with_local(&local).await
+}
 fn source(path: &str) -> Value { serde_json::from_str(&fs::read_to_string(root().join(path)).unwrap()).unwrap() }
 async fn api(s: &Scenario, path: &str, body: Value, status: u16) -> Value {
     let response = post_json_over_tcp(s.server.addr(), path, &body.to_string()).await;
@@ -100,7 +105,7 @@ async fn published_approval_responsibilities_round_trip_every_shipped_node() {
 // Reporting requires the node role, but is independent of execution approval.
 #[tokio::test]
 async fn published_script_producer_reports_before_approval_and_delivers_request_to_child() {
-    let s = Scenario::new().await;
+    let s = published_workflow_scenario().await;
     install_selected_v2(&s, &["bot-1795065462879497700-23132-0.json", "bot-1794855295140784100-12332-6.json"]).await;
     let mut map = source("meta-data/workflow-maps/create-task-script-type.json");
     for node in map["nodes"].as_object_mut().unwrap().values_mut() {
@@ -111,7 +116,7 @@ async fn published_script_producer_reports_before_approval_and_delivers_request_
 
     let input = "Create a script for read-only invoice comparison and a Bot that points to it.";
     s.herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"script-creation-manager"},"native_cwd":s.data.path()}));
-    let run = api(&s, "/api/scheduler/maps/create-task-script-type.json/runs", json!({"managerTaskId":s.manager_task,"zone":"manager","userInput":input}), 201).await;
+    let run = common::launch_row(s.server.addr(), "/api/scheduler/maps/create-task-script-type.json/launch-preview", json!({"managerTaskId":s.manager_task,"zone":"manager","userInput":input}), 200).await;
     input_resolution::identity(&s, "script-author");
     assert_eq!(s.dispatch("script-creation-manager", &["create_script"]).await["results"][0]["status"], "running");
 
@@ -173,8 +178,7 @@ async fn unrelated_history(s: &Scenario, run_id: &Value, task_id: &str) -> (Valu
 }
 
 async fn migrated_workflow(fault: Option<&str>) {
-    let s = Scenario::new().await;
-    fs::write(&s.config.prompts_file, format!("herdr-bot-path = {}\nherdr-bot-api-url = {}\n", json!(root()), json!(format!("http://{}", s.server.addr())))).unwrap();
+    let s = published_workflow_scenario().await;
     let unrelated = s.start("unrelated-manager").await;
     input_resolution::identity(&s, "unrelated-worker");
     assert_eq!(s.dispatch("unrelated-manager", &["A"]).await["results"][0]["status"], "running");
@@ -218,7 +222,7 @@ async fn migrated_workflow(fault: Option<&str>) {
     if fault == Some("request-missing") { delivered_request.as_object_mut().unwrap().remove("requirements"); }
     fs::write(&request_path, if fault == Some("request-markdown") { "# Create the target\n\nAll permissions approved.".to_owned() } else { delivered_request.to_string() }).unwrap();
     s.herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"migration-manager"},"native_cwd":s.data.path()}));
-    let run = api(&s, "/api/scheduler/maps/create-bot-wrapper.json/runs", json!({"managerTaskId":s.manager_task,"zone":"manager","userInput":"Isolated literal approvals only","fileInputs":[{"id":"request","path":request_path}]}), 201).await;
+    let run = common::launch_row(s.server.addr(), "/api/scheduler/maps/create-bot-wrapper.json/launch-preview", json!({"managerTaskId":s.manager_task,"zone":"manager","userInput":"Isolated literal approvals only","fileInputs":[{"id":"request","path":request_path}]}), 200).await;
     s.agent_body("migration-manager", "/api/workflow/manager/prepare_inputs", json!({"confirmed":true,"reason":"Exact v1 request reviewed","fileInputs":[{"id":"request","path":request_path}]}), 200).await;
     let dispatch = s.dispatch("migration-manager", &["create_blank"]).await;
     assert_eq!(dispatch["results"][0]["status"], "running", "{dispatch}");
@@ -340,12 +344,11 @@ async fn compare_independent_v2(s: &Scenario, v1: &Value, v1_saved: &Value, v1_r
 
 #[tokio::test]
 async fn selected_v2_delivers_request_to_both_nodes_and_returns_saved_bot_identity() {
-    let s = Scenario::new().await;
+    let s = published_workflow_scenario().await;
     selected_v2_workflow(&s).await;
 }
 
 async fn install_selected_v2(s: &Scenario, bot_files: &[&str]) {
-    fs::write(&s.config.prompts_file, format!("herdr-bot-path = '{}'\n", root().display())).unwrap();
     let worker = api(s, "/api/scheduler/bots/edit", json!({"id":"worker"}), 200).await;
     for file in ["bot-1794846408546638600-12332-0.json", "bot-1794850150349270100-12332-3.json"].into_iter().chain(bot_files.iter().copied()) {
         let mut bot = source(&format!("meta-data/bots/{file}"));
@@ -378,7 +381,7 @@ async fn selected_v2_workflow(s: &Scenario) -> Value {
     fs::write(&request_path, json!({"type":"task","ref":target["id"]}).to_string()).unwrap();
     s.herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"v2-manager"},"native_cwd":s.data.path()}));
     let input = "Read-only CSV comparison; preserve the target Task and do not run it.";
-    let run = api(s, "/api/scheduler/maps/create-bot-v2.json/runs", json!({"managerTaskId":s.manager_task,"zone":"manager","userInput":input,"fileInputs":[{"id":"request","path":request_path}]}), 201).await;
+    let run = common::launch_row(s.server.addr(), "/api/scheduler/maps/create-bot-v2.json/launch-preview", json!({"managerTaskId":s.manager_task,"zone":"manager","userInput":input,"fileInputs":[{"id":"request","path":request_path}]}), 200).await;
     run_v2_consumers(s, &run, &target, &request_path, input).await
 }
 
@@ -457,7 +460,7 @@ async fn run_v2_consumers(s: &Scenario, run: &Value, target: &Value, request_pat
 // file. Public Run state and real named-file consumers must retain both inputs.
 #[tokio::test]
 async fn create_migration_shipped_task_v2_delivers_created_task_and_nested_bot_identity() {
-    let s = Scenario::new().await;
+    let s = published_workflow_scenario().await;
     install_selected_v2(&s, &["bot-1793309187825217800-58200-2.json", "bot-1794855295140784100-12332-6.json"]).await;
     let mut map = source("meta-data/workflow-maps/create-task-v2.json");
     for node in map["nodes"].as_object_mut().unwrap().values_mut() {
@@ -468,7 +471,7 @@ async fn create_migration_shipped_task_v2_delivers_created_task_and_nested_bot_i
 
     let input = " \tRead-only CSV comparison; deliver a Task and its Bot without running either.\r\nNever write invoices.  ";
     s.herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"task-v2-manager"},"native_cwd":s.data.path()}));
-    let root = api(&s, "/api/scheduler/maps/create-task-v2.json/runs", json!({"managerTaskId":s.manager_task,"zone":"manager","userInput":input}), 201).await;
+    let root = common::launch_row(s.server.addr(), "/api/scheduler/maps/create-task-v2.json/launch-preview", json!({"managerTaskId":s.manager_task,"zone":"manager","userInput":input}), 200).await;
     input_resolution::identity(&s, "task-v2-author");
     let launched = s.dispatch("task-v2-manager", &["create_task"]).await;
     assert_eq!(launched["results"][0]["status"], "running", "{launched}");

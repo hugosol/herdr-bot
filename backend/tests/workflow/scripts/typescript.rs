@@ -63,7 +63,7 @@ export default async function(context) {
     assert_eq!(node["status"], "running");
     assert_eq!(node["lines"], json!(["one", "two", "three", "four", "partial "]));
     assert!(node["lastOutputAt"].as_u64().unwrap() <= first["observedAt"].as_u64().unwrap());
-    let unrelated = ChatCredentials::register(s.server.addr(), "unassociated", json!({"cwd":s.data.path(),"agentType":"omp"})).await;
+    let unrelated = ChatCredentials::register(s.server.addr(), "unassociated", json!({"cwd":s.data.path(),"business":true,"agentType":"omp"})).await;
     let denied = agent_post(s.server.addr(), &unrelated, LOGS, json!({})).await;
     assert_eq!(denied.status, 403, "{}", denied.body);
     assert_eq!(serde_json::from_str::<Value>(&denied.body).unwrap()["code"], "manager-unassociated");
@@ -222,7 +222,7 @@ async fn typescript_definition_rejects_manual_approval_and_round_trips_auto() {
     map["nodes"]["custom"]["auto_approved"] = json!(false);
     fs::write(s.config.scheduler.map_directory.join("work.json"), map.to_string()).unwrap();
     let calls = s.herdr.calls();
-    for suffix in ["preflight", "runs"] {
+    for suffix in ["preflight", "launch-preview"] {
         let response = post_json_over_tcp(s.server.addr(), &format!("/api/scheduler/maps/work.json/{suffix}"), &json!({"managerTaskId":s.manager_task,"zone":s.zone,"userInput":""}).to_string()).await;
         assert_eq!(response.status, 400, "{}", response.body);
         assert!(serde_json::from_str::<Value>(&response.body).unwrap()["issues"].as_array().unwrap().iter().any(|issue| issue["code"] == "script-policy-invalid"));

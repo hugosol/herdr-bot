@@ -13,8 +13,6 @@ pub(crate) async fn error_response(error: Error) -> Response {
         Error::Chat(error) => HttpError(error).into_response(),
         Error::Task(error) => HttpError(error).into_response(),
         Error::Directory(error) => HttpError(error).into_response(),
-        Error::Definition(crate::scheduler::DelegationDefinitionError::Directory(error)) => HttpError(error).into_response(),
-        Error::Definition(crate::scheduler::DelegationDefinitionError::Prompt(message)) => rejected_owned(StatusCode::CONFLICT,"prompt-dictionary-invalid",message),
         Error::Preflight(error) => HttpError(error).into_response(),
         Error::Run(error) => HttpError(error).into_response(),
         Error::NotFound => rejected_owned(StatusCode::NOT_FOUND,"delegation-not-found","委派记录不存在。".into()),

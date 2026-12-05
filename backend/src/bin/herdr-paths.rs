@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
-use herdr_bot::paths::Roots;
+use herdr_bot::{Config, paths::Roots};
 
 fn main() {
     if let Err(error) = run() {
@@ -14,12 +14,17 @@ fn main() {
 
 fn run() -> Result<()> {
     let mut args = std::env::args_os().skip(1);
-    if args.next().as_deref() != Some(std::ffi::OsStr::new("--paths")) {
-        bail!("usage: herdr-paths --paths <file>");
+    const USAGE: &str = "usage: herdr-paths --config <main-file> | --paths <dependency-roots-file>";
+    let option = args.next().context(USAGE)?;
+    let file = PathBuf::from(args.next().context(USAGE)?);
+    if args.next().is_some() {
+        bail!(USAGE);
     }
-    let file = args.next().context("usage: herdr-paths --paths <file>")?;
-    if args.next().is_some() { bail!("usage: herdr-paths --paths <file>"); }
-    let roots = Roots::load(&PathBuf::from(file))?;
+    let roots = match option.to_str() {
+        Some("--config") => Config::load(&file)?.roots,
+        Some("--paths") => Roots::load(&file)?,
+        _ => bail!(USAGE),
+    };
     let stdout = std::io::stdout();
     serde_json::to_writer(stdout.lock(), &roots).context("写入路径根 JSON 失败")?;
     Ok(())

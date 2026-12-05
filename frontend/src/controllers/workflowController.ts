@@ -1,4 +1,5 @@
 import type { InputRule, OutputRule, WorkflowMap } from './schedulerController'
+import type { AgentStartOutcome, DurableChat } from './chatController'
 
 export type RunFileInput = { id: string; path: string }
 export type RunPreflightInput = {
@@ -43,14 +44,56 @@ export function validatePreparedRun(id: string): Promise<RunPreflightResult> {
   return validateLaunch(`${runPath(id)}/validate`, { method: 'POST' })
 }
 
-export async function startRun(file: string, input: RunPreflightInput): Promise<{ id: string } | LaunchRejection> {
-  const response = await fetch(`${schedulerMapPath(file)}/runs`, jsonRequest('POST', input))
-  const value: LaunchReply = await response.json()
-  // Startup failures also carry a Run ID and belong on its refreshable detail.
-  if (typeof value?.id === 'string') return { id: value.id }
+export type MapLaunchPreview = { previewId: string; title: string; message: string; expiresAt: number }
+export type MapLaunchResult = { kind: 'native'; runId: string } | { kind: 'durable'; chat: DurableChat }
+export type MapLaunchReceipt = { kind: 'accepted'; result: MapLaunchResult } | { kind: 'rejected' | 'uncertain'; message: string }
+
+async function launchPreview(url: string, command: RequestInit): Promise<MapLaunchPreview | LaunchRejection> {
+  const response = await fetch(url, command)
+  const value = await response.json()
+  if (response.ok && typeof value?.previewId === 'string' && value.previewId.length > 0 &&
+      typeof value.title === 'string' && typeof value.message === 'string' && Number.isFinite(value.expiresAt)) return value
   const rejection = launchRejection(value)
   if (rejection) return rejection
-  throw new Error(value?.message ?? `启动未取得有效响应：HTTP ${response.status}；不会自动重试，请先核实现场。`)
+  throw new Error(value?.message ?? '未取得有效发起预览；尚未请求批准或执行。')
+}
+
+export function previewMapLaunch(file: string, input: RunPreflightInput): Promise<MapLaunchPreview | LaunchRejection> {
+  return launchPreview(`${schedulerMapPath(file)}/launch-preview`, jsonRequest('POST', input))
+}
+
+export function previewPreparedMapLaunch(id: string): Promise<MapLaunchPreview | LaunchRejection> {
+  return launchPreview(`${runPath(id)}/launch-preview`, { method: 'POST' })
+}
+
+function isMapLaunchResult(value: unknown): value is MapLaunchResult {
+  if (!value || typeof value !== 'object') return false
+  if ('kind' in value && value.kind === 'native') return 'runId' in value && typeof value.runId === 'string' && value.runId.length > 0
+  if (!('kind' in value) || value.kind !== 'durable' || !('chat' in value) || !value.chat || typeof value.chat !== 'object') return false
+  const chat = value.chat as Record<string, unknown>
+  return ['chatId', 'runId', 'name', 'model', 'thinking'].every(key => typeof chat[key] === 'string') &&
+    Number.isSafeInteger(chat.conversationId) && (chat.conversationId as number) > 0 &&
+    ['ready', 'aborting', 'releasing', 'release-unconfirmed', 'failed'].includes(String(chat.status))
+}
+
+async function mapLaunchReceipt(previewId: string, command?: RequestInit): Promise<MapLaunchReceipt> {
+  try {
+    const response = await fetch(`/api/workflow/launches/${encodeURIComponent(previewId)}${command ? "/commit" : ""}`, command)
+    const value = await response.json()
+    if (response.ok && isMapLaunchResult(value)) return { kind: 'accepted', result: value }
+    if (!response.ok && typeof value?.code === 'string' && typeof value.message === 'string') {
+      return { kind: !command || value.code === 'launch-pending' || value.code === 'launch-unknown' || response.status >= 500 ? 'uncertain' : 'rejected', message: value.message }
+    }
+  } catch { /* The request may already have been accepted; query its original identity. */ }
+  return { kind: 'uncertain', message: '未确认启动结果；不会自动重发。请按原发起身份核实结果。' }
+}
+
+export function commitMapLaunch(previewId: string): Promise<MapLaunchReceipt> {
+  return mapLaunchReceipt(previewId, jsonRequest('POST', { approved: true }))
+}
+
+export function queryMapLaunch(previewId: string): Promise<MapLaunchReceipt> {
+  return mapLaunchReceipt(previewId)
 }
 
 export type ChatReference = { chatId: string; workspaceId: string; tabId: string; paneId: string; agentName: string }
@@ -58,7 +101,24 @@ export type FileAddress = { id: string; path: string }
 export type ScriptLifecycle = { status: 'running'; startedAt: number } | { status: 'succeeded'; startedAt: number; endedAt: number } | { status: 'failed'; startedAt: number; endedAt: number; failure: unknown }
 type ExecutionFiles = { id: string; zone: string; zoneId?: string; inputRule: InputRule[] | null; outputRule: OutputRule[] | null; inputs: FileAddress[] | null; autoApproved: boolean; approved: boolean; approvalSource: 'auto' | 'manual' | null; autoClose?: boolean; endNode?: boolean }
 export type Execution = ExecutionFiles & ({ kind: 'typescript'; script: string; lifecycle: ScriptLifecycle; taskId?: never; agent?: never; chat?: never; childRunId?: never } | { kind: 'rust_script'; rustScript: string; lifecycle: ScriptLifecycle; taskId?: never; agent?: never; chat?: never; childRunId?: never } | { kind?: never; taskId: string; agent: 'omp' | 'pi'; chat: ChatReference | null; childRunId?: string })
-export type Failure = { stage: string; message: string; effects?: Record<string, unknown> }
+export type LaunchEffects = {
+  recordsInitialized: boolean
+  childRunId?: string | null
+  childRecordsInitialized: boolean
+  workspaceId: string | null
+  tabId: string | null
+  paneId: string | null
+  agentName: string | null
+  agentStarted: boolean
+  agentStartOutcome?: AgentStartOutcome
+  sessionId: string | null
+  chatId?: string | null
+  associationSaved: boolean
+  inputAttempted: boolean
+  inputSubmitted: boolean
+  inputOutcome?: 'submitted' | 'rejected' | 'unknown'
+}
+export type Failure = { stage: string; message: string; effects?: LaunchEffects }
 export type NodeState = {
   status: string
   execution: Execution | null
@@ -84,15 +144,6 @@ export function prepareRun(file: string, input: RunPreflightInput): Promise<Prep
 
 export function savePreparedLaunchOptions(id: string, input: RunPreflightInput): Promise<PreparedRunDetail> {
   return readJSON(`${runPath(id)}/launch-options`, jsonRequest('PUT', input))
-}
-
-export async function startPreparedRun(id: string): Promise<ExecutionRunDetail | LaunchRejection> {
-  const response = await fetch(`${runPath(id)}/start`, { method: 'POST' })
-  const value = await response.json()
-  if (value?.kind === 'execution' && value.id === id) return value
-  const rejection = launchRejection(value)
-  if (rejection) return rejection
-  throw new Error(value?.message ?? `启动未取得有效响应：HTTP ${response.status}；不会自动重试，请先核实现场。`)
 }
 
 async function readJSON<T>(url: string, init?: RequestInit): Promise<T> {

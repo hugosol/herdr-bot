@@ -39,14 +39,14 @@ impl Clock for HistoryClock {
 fn seed(root: &TempDir, count: usize, tied: bool) -> herdr_bot::Config {
     let mut config = common::config(Path::new("unused.bat"), root.path());
     config.sessions.history_file = root.path().join("history.json");
-    let records: Vec<_> = (1..=count).map(|number| {
+    let (chats, sessions): (Vec<_>, Vec<_>) = (1..=count).map(|number| {
         let time = if tied { 946684800000_u64 } else { 946684800000 + number as u64 * 1000 };
-        json!({"chatId":format!("chat-{number:03}"), "sessionName":format!("Conversation {number}"),
-            "agentType":"omp", "cwd":root.path(), "firstRecordedAt":time,
-            "records":[{"sessionId":format!("native-{number:03}"),"agentType":"omp","cwd":root.path(),"firstRecordedAt":time}]
-        })
-    }).collect();
-    std::fs::write(&config.sessions.history_file, serde_json::to_vec(&records).unwrap()).unwrap();
+        let chat_id = format!("chat-{number:03}");
+        (json!({"chatId":chat_id,"firstRecordedAt":time}), json!({"chatId":chat_id,
+            "sessionId":format!("native-{number:03}"),"sessionName":format!("Conversation {number}"),
+            "agentType":"omp","cwd":root.path(),"firstRecordedAt":time}))
+    }).unzip();
+    std::fs::write(&config.sessions.history_file, json!({"version":1,"chats":chats,"sessions":sessions}).to_string()).unwrap();
     config
 }
 
@@ -123,7 +123,7 @@ async fn equal_first_times_have_stable_pages_and_an_exact_complete_set() {
 }
 
 #[tokio::test]
-async fn heartbeat_and_native_transition_do_not_promote_old_history() {
+async fn heartbeat_and_fork_registration_do_not_promote_old_history() {
     use herdr_bot::sessions::SessionsState;
     let root = TempDir::new("history-fixed-order");
     let config = seed(&root, 0, false);
@@ -135,17 +135,20 @@ async fn heartbeat_and_native_transition_do_not_promote_old_history() {
     clock.advance(Duration::from_secs(1));
     let second = common::ChatCredentials::register(server.addr(), "native-002", json!({"cwd":"C:/other","agentType":"omp"})).await;
     clock.advance(Duration::from_secs(1));
-    for (kind, data) in [("heartbeat", None), ("session", Some(json!({"sessionId":"native-next","cwd":"C:/updated","agentType":"pi","sessionName":"Updated metadata"})))] {
-        let response = first.event(server.addr(), kind, data).await;
-        assert_eq!(response.status, 200, "{}", response.body);
-        let result = page(&server, 1).await;
-        assert_eq!(ids(&result), [second.chat_id.as_str(), first.chat_id.as_str()]);
-        assert_eq!(result["sessions"][1]["firstRecordedAt"], first_time);
-    }
+    assert_eq!(first.event(server.addr(), "heartbeat", None).await.status, 200);
+    assert_eq!(ids(&page(&server, 1).await), [second.chat_id.as_str(), first.chat_id.as_str()]);
+    assert_eq!(first.event(server.addr(), "unregister", None).await.status, 200);
+    let fork = common::ChatCredentials::register(server.addr(), "native-next", json!({
+        "cwd":"C:/updated", "agentType":"omp", "sessionName":"Updated metadata",
+        "forkSources":[{"kind":"fork","sessionId":"native-next","parentSessionId":"native-001"}]
+    })).await;
+    assert_eq!(fork.chat_id, first.chat_id);
     let result = page(&server, 1).await;
-    assert_eq!(result["sessions"][1]["sessionName"], "Updated metadata");
-    assert_eq!(result["sessions"][1]["cwd"], "C:/old");
+    assert_eq!(ids(&result), [second.chat_id.as_str(), first.chat_id.as_str()]);
+    assert_eq!(result["sessions"][1]["firstRecordedAt"], first_time);
+    assert_eq!(result["sessions"][1]["records"][0]["cwd"], "C:/old");
     assert_eq!(result["sessions"][1]["records"][1]["cwd"], "C:/updated");
+    assert_eq!(result["sessions"][1]["records"][1]["sessionName"], "Updated metadata");
 }
 
 async fn all_history(server: &TestServer) -> Vec<Value> {

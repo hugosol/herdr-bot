@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import { launchNativeMap } from '../support/mapLaunch'
 import path from 'node:path'
 import { expect, test, type Page, type TestInfo } from '@playwright/test'
 import { fixtureChatId, postWorkflowFixture, startServer, type E2EServer } from '../support/support'
@@ -47,6 +48,7 @@ async function nestedFixture(page: Page) {
   await page.getByRole('combobox', { name: '管理者 zone' }).selectOption('zone')
   await page.getByRole('textbox', { name: '本次要求', exact: true }).fill('ROOT NAVIGATION INPUT')
   await page.getByRole('button', { name: '发起流程', exact: true }).click()
+  await page.getByRole('dialog').getByRole('button', { name: '批准本次操作', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Run 详情', exact: true })).toBeVisible()
   const rootId = page.url().split('#workflow/')[1]
   await post('/api/workflow/manager/prepare_inputs', { chatId: fixtureChatId(host, 'navigation-root'), fileInputs: [], confirmed: true, reason: 'Reviewed navigation fixture inputs' })
@@ -171,7 +173,7 @@ for (const condition of ['missing', 'unreadable'] as const) {
   test(`P36 ${condition} child target reports its real read failure rather than opening a same-named Run`, async ({ page }, info) => {
     const { host, rootId, post, native, old } = await nestedFixture(page)
     native('navigation-decoy')
-    const decoy = await post('/api/scheduler/maps/root.json/runs', { managerTaskId: old.taskId, zone: 'zone', userInput: 'DECOY MUST NOT OPEN' }, 201)
+    const decoy = await launchNativeMap(host, 'root.json', { managerTaskId: old.taskId, zone: 'zone', userInput: 'DECOY MUST NOT OPEN' })
     await host.stop()
     const runRoot = path.join(host.cwd, '.data/workflow-runs')
     const target = path.join(runRoot, old.childRunId, 'run.json')

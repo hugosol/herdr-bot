@@ -28,6 +28,8 @@
 .tasks__toolbar input, .tasks__toolbar select { width: 100%; min-height: 40px; padding: 8px 12px; border: 1px solid var(--task-line); border-radius: 2px; background: var(--task-surface); color: var(--task-ink); font-size: 14px; color-scheme: light; }
 .tasks__toolbar input::placeholder { color: var(--task-muted); }
 .tasks__count { margin: 0 0 10px auto; color: var(--task-muted); }
+.tasks__visibility { display: inline-flex; align-items: center; gap: .5rem; min-height: 40px; padding: 8px 12px; border: 1px solid var(--task-line); background: transparent; color: var(--task-ink); cursor: pointer; }
+.tasks__visibility[aria-pressed="true"] { border-color: var(--nier-border); background: var(--nier-control); }
 .tasks__reset { min-height: 40px; border: 0; background: transparent; color: var(--task-accent); cursor: pointer; }
 .tasks .task-list { gap: 0; }
 .tasks .task-item { padding: 20px 0 12px; border: 0; border-bottom: 1px solid var(--task-line); border-radius: 0; background: transparent; }

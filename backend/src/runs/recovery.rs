@@ -72,21 +72,26 @@ pub(super) async fn reconcile(state: &AppState, run: &mut Run, node_id: String, 
             let (Some(execution), Some(chat_id), Some(workspace), Some(tab), Some(pane)) = (execution.as_ref(), effects.chat_id.as_ref(), effects.workspace_id.as_ref(), effects.tab_id.as_ref(), effects.pane_id.as_ref()) else {
                 return Decision::reject("dispatch-chat-unverified", "缺少原派发受管 Chat 关联；保持 failed，不猜测身份。");
             };
-            let target = match state.sessions.target(&state.herdr, chat_id).await {
-                Ok(Some(target)) => target,
+            let native = if execution.end_node {
+                let Some(native) = execution.agent().map(|agent| agent.label()).zip(effects.session_id.as_deref()) else {
+                    return Decision::reject("dispatch-chat-unverified", "缺少原结束节点的精确原生会话；保持 failed。");
+                };
+                Some(native)
+            } else { None };
+            let (target, current) = match state.sessions.target_registration(&state.herdr, chat_id, native).await {
+                Ok(Some(registration)) => registration,
                 Ok(None) => return Decision::reject("dispatch-chat-unverified", "原派发 Chat 不在线；保持 failed。"),
                 Err(error) => return Decision::reject("dispatch-chat-unverified", format!("未确认原 Chat：{}；保持 failed。", error.message())),
             };
-            let current = state.sessions.current(chat_id).await.ok_or("原 Chat 不再在线")?;
             if !crate::zones::same_path(&current.cwd, &execution.zone) || target.location.workspace_id != *workspace
                 || target.location.tab_id != *tab || target.location.pane_id != *pane
-                || current.agent_type.as_deref() != execution.agent().map(|agent| agent.label())
+                || Some(current.agent_type.as_str()) != execution.agent().map(|agent| agent.label())
                 || execution.chat().is_some_and(|chat| chat.chat_id != *chat_id)
                 || run.chat_claimed_by_other_execution(chat_id, &execution.id) {
                 return Decision::reject("dispatch-chat-mismatch", "原 Chat 的身份或 zone 不一致，或已属于其他执行；保持 failed，不替换执行。");
             }
             let chat = ChatReference { chat_id: chat_id.clone(), workspace_id: workspace.clone(), tab_id: tab.clone(), pane_id: pane.clone(),
-                agent_name: target.agent_name().or(current.agent_type.as_deref()).expect("verified agent type").to_owned() };
+                agent_name: target.agent_name().unwrap_or(&current.agent_type).to_owned() };
             if let Some(child_id) = execution.child_run_id() {
                 let lock = state.runs.operations.lock().await.entry(child_id.clone()).or_default().clone();
                 let _child_operation = lock.lock().await;

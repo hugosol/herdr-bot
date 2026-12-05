@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type TouchEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type TouchEvent } from 'react'
 import './navigation.css'
 import { ENTITY_ICON_PATHS } from './EntityLinkLabel'
 import { NierTitleText } from './NierTitleText'
@@ -9,8 +9,13 @@ import { SuitesPanel } from '../suites/SuitesPanel'
 import { ZonesPanel } from '../zones/ZonesPanel'
 import { ChatPanel, selectedHistoryChatId } from '../chats/ChatPanel'
 import { ChiefEntry } from '../chats/ChiefEntry'
+import { ChatCreationDialog } from '../chats/ChatCreationDialog'
+import { DurableChatWorkspace } from '../chats/DurableChatWorkspace'
+import { DurableChatHistory } from '../chats/DurableChatHistory'
+import { fetchActiveDurableChats, type DurableChat } from '../controllers/chatController'
 import { SchedulerPanel } from '../scheduler/SchedulerPanel'
 import { TriggerPanel } from '../triggers/TriggerPanel'
+import { ConfigPanel } from '../config/ConfigPanel'
 import { RunDetails, selectedRunId } from '../workflow/RunDetails'
 import { EMPTY_SESSION_FEED, type SessionFeed } from '../sessions/sessionFeed'
 import { ShutdownControl } from '../server/shutdown/ShutdownControl'
@@ -38,17 +43,18 @@ const OPERATION_LABELS: Record<OperationName, string> = {
 type FeedbackKind = 'idle' | 'completed' | 'failed' | 'busy' | 'unreachable'
 
 const TAB_GROUPS = {
-  work: ['sessions', 'files', 'workflow'],
-  config: ['tasks', 'suite', 'bot', 'scheduler', 'trigger'],
+  work: ['durable', 'sessions', 'files', 'workflow'],
+  config: ['tasks', 'suite', 'bot', 'scheduler', 'trigger', 'config'],
 } as const
 const TAB_ORDER = [...TAB_GROUPS.work, ...TAB_GROUPS.config]
 type TabKey = (typeof TAB_ORDER)[number]
 type NavigationGroup = keyof typeof TAB_GROUPS
 const TAB_LABELS: Record<TabKey, string> = {
-  sessions: 'chat', files: 'zone', workflow: 'workflow',
-  tasks: 'task', suite: 'suite', bot: 'bot', scheduler: 'scheduler', trigger: 'trigger',
+  durable: 'pi-durable', sessions: 'chat', files: 'zone', workflow: 'workflow',
+  tasks: 'task', suite: 'suite', bot: 'bot', scheduler: 'scheduler', trigger: 'trigger', config: 'config',
 }
 const TAB_ICONS: Record<TabKey, string> = {
+  durable: 'M4 4h16v12H9l-5 4V4Zm5 5 2 2-2 2m4 0h3',
   sessions: 'M4 4h16v12H9l-5 4V4Z',
   files: 'M3 6h7l2 2h9v12H3V6Z',
   workflow: 'm12 3 9 9-9 9-9-9 9-9Z',
@@ -57,6 +63,7 @@ const TAB_ICONS: Record<TabKey, string> = {
   bot: ENTITY_ICON_PATHS.bot,
   scheduler: ENTITY_ICON_PATHS.map,
   trigger: 'M13 3 5 14h6l-1 7 9-11h-6l1-7Z',
+  config: 'M5 3h10l4 4v14H5V3Zm10 0v4h4M8 11h8m-8 4h8m-8 3h5',
 }
 
 type Feedback = {
@@ -90,6 +97,12 @@ export default function App({
   const [initialReader] = useState(selectedReaderLocation)
   const initialTab: TabKey = initialReader ? 'files' : initialRunId ? 'workflow' : 'sessions'
   const [tab, setTab] = useState<TabKey>(initialTab)
+  const [durableLaunchOpen, setDurableLaunchOpen] = useState(false)
+  const [durableView, setDurableView] = useState<'conversation' | 'history'>('conversation')
+  const retiredDurableRuns = useRef(new Set<string>())
+  const [durable, setDurable] = useState<{ chats: DurableChat[]; selectedId: string | null }>({ chats: [], selectedId: null })
+  const [durableDiscoveryError, setDurableDiscoveryError] = useState<string>()
+  const durableActive = tab === 'durable'
   const [layout, setLayout] = useState<'compact' | 'expanded'>(() => new URL(window.location.href).searchParams.get('layout') === 'expanded' ? 'expanded' : 'compact')
   const [group, setGroup] = useState<NavigationGroup>('work')
   const lastTabs = useRef<Record<NavigationGroup, TabKey>>({ work: initialTab, config: 'tasks' })
@@ -106,6 +119,29 @@ export default function App({
   const navViewport = useRef<HTMLDivElement>(null)
   const schedulerTab = tab === 'scheduler' || tab === 'bot'
   const visibleTabs: readonly TabKey[] = layout === 'expanded' ? TAB_ORDER : TAB_GROUPS[group]
+  const appLayout = useRef<HTMLDivElement>(null)
+  const conversationVisible = durableActive && durableView === 'conversation' && !serverOpen
+
+  useEffect(() => {
+    const viewport = window.visualViewport
+    const element = appLayout.current
+    if (!conversationVisible || !viewport || !element) return
+    const update = () => {
+      // Zoom must magnify the existing layout, not reflow it to the zoomed viewport.
+      if (viewport.scale !== 1) return
+      element.style.setProperty('--conversation-height', viewport.height + 'px')
+      element.style.setProperty('--conversation-top', viewport.offsetTop + 'px')
+    }
+    update()
+    viewport.addEventListener('resize', update)
+    viewport.addEventListener('scroll', update)
+    return () => {
+      viewport.removeEventListener('resize', update)
+      viewport.removeEventListener('scroll', update)
+      element.style.removeProperty('--conversation-height')
+      element.style.removeProperty('--conversation-top')
+    }
+  }, [conversationVisible])
 
   useEffect(() => {
     const url = new URL(window.location.href)
@@ -138,6 +174,53 @@ export default function App({
     setTab(next)
     return true
   }
+
+  useEffect(() => {
+    if (!durableActive) return
+    let current = true
+    void fetchActiveDurableChats().then(result => {
+      if (!current) return
+      setDurableDiscoveryError(result.kind === 'rejected' ? result.message : result.kind === 'unreachable' ? '无法读取活动 pi-durable Chat。' : undefined)
+      if (result.kind !== 'ok') return
+      setDurable(state => {
+        const existing = new Set(state.chats.map(chat => chat.chatId))
+        const additions = result.value.chats.filter(chat => !existing.has(chat.chatId) && !retiredDurableRuns.current.has(chat.runId))
+        if (additions.length === 0) return state
+        return { chats: [...state.chats, ...additions], selectedId: state.selectedId ?? additions[0].chatId }
+      })
+    })
+    return () => { current = false }
+  }, [durableActive])
+
+  function openDurableChat(chat: DurableChat) {
+    if (retiredDurableRuns.current.has(chat.runId)) return
+    setDurable(current => {
+      if (retiredDurableRuns.current.has(chat.runId)) return current
+      const existing = current.chats.find(item => item.chatId === chat.chatId)
+      if (existing?.runId === chat.runId) {
+        return current.selectedId === chat.chatId ? current : { ...current, selectedId: chat.chatId }
+      }
+      return {
+        chats: existing ? current.chats.map(item => item === existing ? chat : item) : [...current.chats, chat],
+        selectedId: chat.chatId,
+      }
+    })
+    setDurableView('conversation')
+    selectTab('durable', false)
+  }
+
+  const removeDurableRun = useCallback((chatId: string, runId: string) => {
+    retiredDurableRuns.current.add(runId)
+    setDurable(current => {
+      const index = current.chats.findIndex(chat => chat.chatId === chatId && chat.runId === runId)
+      if (index === -1) return current
+      const adjacent = current.chats[index + 1] ?? current.chats[index - 1]
+      return {
+        chats: current.chats.filter(chat => chat.runId !== runId),
+        selectedId: current.selectedId === chatId ? adjacent?.chatId ?? null : current.selectedId,
+      }
+    })
+  }, [])
 
   useEffect(() => {
     const navigate = () => {
@@ -254,7 +337,7 @@ export default function App({
   const feedback = feedbackFor(state)
 
   return (
-    <div className={navigationFade ? 'app-layout navigation-fade' : 'app-layout'} data-layout={layout} data-group={group}>
+    <div ref={appLayout} className={navigationFade ? 'app-layout navigation-fade' : 'app-layout'} data-layout={layout} data-group={group}>
       <header className="layout-header">
         <div className="layout-header-start">
           <button type="button" data-action="layout" aria-label={layout === 'compact' ? '展开导航' : '收起导航'} aria-expanded={layout === 'expanded'} onClick={() => { setNavigationFade(true); setLayout(layout === 'compact' ? 'expanded' : 'compact') }}>
@@ -263,7 +346,7 @@ export default function App({
           <p className="layout-brand">herdr-bot</p>
         </div>
         <div className="layout-header-actions">
-        <ChiefEntry />
+        <ChiefEntry onDurableLaunched={openDurableChat} />
         <button type="button" data-action="server" data-testid={serverOpen ? 'server-back' : 'server-button'} ref={serverBackRef} onClick={() => { if (serverOpen) setServerOpen(false); else if (!schedulerTab || schedulerNavigationGuard.current?.() !== false) setServerOpen(true) }}>{serverOpen ? '返回' : 'server'}</button>
         </div>
       </header>
@@ -282,10 +365,41 @@ export default function App({
           </div>
           </div>
         </nav>
-        <main className={!serverOpen && (tab === 'files' || tab === 'tasks') ? 'panel panel--wide layout-content' : 'panel layout-content'}>
+        <main className={!serverOpen && tab === 'durable' && durableView === 'conversation' ? 'panel panel--durable layout-content' : !serverOpen && (tab === 'files' || tab === 'tasks' || tab === 'config' || (tab === 'durable' && durableView === 'history')) ? 'panel panel--wide layout-content' : 'panel layout-content'}>
 
       {/* 分区内容常驻、只切换可见性：切走再切回不会丢掉已提交操作的结果反馈，
           关机的整屏接管也不会被切 tab 打断。 */}
+      <div id="panel-durable" role="tabpanel" aria-labelledby="tab-durable" className="tabpanel" hidden={serverOpen || tab !== 'durable'}>
+        <div className="durable-page-heading">
+        <h1>pi-durable</h1>
+        <div className="durable-chat-tabs durable-view-tabs" role="tablist" aria-label="pi-durable 视图" onKeyDown={event => {
+          if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
+          event.preventDefault()
+          const next = event.key === 'Home' ? 'conversation' : event.key === 'End' ? 'history'
+            : durableView === 'conversation' ? 'history' : 'conversation'
+          setDurableView(next)
+          document.getElementById('durable-view-' + next)?.focus()
+        }}>
+          {(['conversation', 'history'] as const).map(view => <button key={view} type="button" role="tab" className="zone-dialog__cancel"
+            id={'durable-view-' + view} aria-selected={durableView === view} aria-controls={'durable-panel-' + view}
+            tabIndex={durableView === view ? 0 : -1} onClick={() => setDurableView(view)}>
+            {view === 'conversation' ? '对话' : '历史'}
+          </button>)}
+        </div>
+        {durableView === 'conversation' && <button type="button" className="zone-register durable-launch" onClick={() => setDurableLaunchOpen(true)}>发起 Chat</button>}
+        </div>
+        <div id="durable-panel-conversation" role="tabpanel" aria-labelledby="durable-view-conversation" hidden={durableView !== 'conversation'}>
+          {durableDiscoveryError && <p role="alert">{durableDiscoveryError}</p>}
+          <DurableChatWorkspace active={!serverOpen && tab === 'durable' && durableView === 'conversation'} chats={durable.chats} selectedId={durable.selectedId} onReleased={removeDurableRun}
+            onSelect={selectedId => setDurable(current => ({ ...current, selectedId }))} />
+        </div>
+        <div id="durable-panel-history" role="tabpanel" aria-labelledby="durable-view-history" hidden={durableView !== 'history'}>
+          <DurableChatHistory active={!serverOpen && tab === 'durable' && durableView === 'history'} onResume={openDurableChat} />
+        </div>
+        {durableLaunchOpen && <ChatCreationDialog durableOnly useTaskDefaultZone
+          onDurableLaunched={openDurableChat} onClose={() => setDurableLaunchOpen(false)} />}
+      </div>
+
       <div
         id="panel-sessions"
         role="tabpanel"
@@ -306,7 +420,7 @@ export default function App({
         data-testid="panel-tasks"
         hidden={serverOpen || tab !== 'tasks'}
       >
-        <TasksPanel active={!serverOpen && tab === 'tasks'} editRequest={taskEditRequest} onEditRequestHandled={() => setTaskEditRequest(null)}
+        <TasksPanel onDurableLaunched={openDurableChat} active={!serverOpen && tab === 'tasks'} editRequest={taskEditRequest} onEditRequestHandled={() => setTaskEditRequest(null)}
           detailRequest={taskDetailRequest}
           onBot={(id) => { setTaskEditRequest(null); setSchedulerNavigationRequest({ kind: 'bot', id }); selectTab('bot', false) }} />
       </div>
@@ -323,7 +437,7 @@ export default function App({
         data-testid="panel-files"
         hidden={serverOpen || tab !== 'files'}
       >
-        <ZonesPanel active={!serverOpen && tab === 'files'} watchFeed={zoneWatchFeed} />
+        <ZonesPanel onDurableLaunched={openDurableChat} active={!serverOpen && tab === 'files'} watchFeed={zoneWatchFeed} />
       </div>
 
       <div
@@ -334,7 +448,7 @@ export default function App({
         data-testid="panel-scheduler"
         hidden={serverOpen || !schedulerTab}
       >
-        <SchedulerPanel active={!serverOpen && schedulerTab} view={tab === 'bot' ? 'bot' : 'map'}
+        <SchedulerPanel onDurableLaunched={openDurableChat} active={!serverOpen && schedulerTab} view={tab === 'bot' ? 'bot' : 'map'}
           navigationRequest={schedulerNavigationRequest}
           onNavigateTask={(id) => { setTaskEditRequest(null); setTaskDetailRequest({ id }); selectTab('tasks', false) }}
           onViewChange={(view) => { selectTab(view === 'bot' ? 'bot' : 'scheduler', false) }} navigationGuard={schedulerNavigationGuard}
@@ -346,8 +460,12 @@ export default function App({
         <TriggerPanel active={tab === 'trigger'} />
       </div>
 
+      <div id="panel-config" role="tabpanel" aria-labelledby="tab-config" className="tabpanel" tabIndex={0} hidden={serverOpen || tab !== 'config'}>
+        {!serverOpen && tab === 'config' && <ConfigPanel />}
+      </div>
+
       <div id="panel-workflow" role="tabpanel" aria-labelledby="tab-workflow" className="tabpanel" hidden={serverOpen || tab !== 'workflow'}>
-        <RunDetails id={runId} active={!serverOpen && tab === 'workflow'} />
+        <RunDetails id={runId} active={!serverOpen && tab === 'workflow'} onDurableLaunched={openDurableChat} />
       </div>
 
       <section

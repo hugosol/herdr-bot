@@ -162,9 +162,9 @@ impl Suite {
     }
 
     fn validate(&self) -> Result<(), SuiteError> {
-        let name_suffix = match self.harness() {
-            Agent::Omp => " · OMP",
-            Agent::Pi => " · Pi",
+        let name_suffix = match self {
+            Self::Omp { .. } => " · OMP",
+            Self::Pi { .. } => " · Pi",
         };
         let id = self.id();
         if !safe_id(id) {

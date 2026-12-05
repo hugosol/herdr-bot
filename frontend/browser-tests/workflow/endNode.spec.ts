@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import { launchNativeMap } from '../support/mapLaunch'
 import path from 'node:path'
 import { expect, test, type Page, type TestInfo } from '@playwright/test'
 import { fixtureChatId, postWorkflowFixture, startServer, type E2EServer } from '../support/support'
@@ -65,7 +66,7 @@ test('end-node edits round-trip and dispatch hands an open Chat to the user with
   await page.getByRole('button', { name: '放弃编辑', exact: true }).click()
 
   server.setHerdrBehavior({ native_session: { source: 'herdr:omp', agent: 'omp', kind: 'id', value: manager }, native_cwd: zone })
-  const started = await post(page, '/api/scheduler/maps/end-node.json/runs', { managerTaskId: tasks.manager, zone: 'end/zone', userInput: 'Handoff only after all other work' }, 201)
+  const started = await launchNativeMap(server, 'end-node.json', { managerTaskId: tasks.manager, zone: 'end/zone', userInput: 'Handoff only after all other work' })
   await post(page, '/api/workflow/manager/prepare_inputs', { chatId: fixtureChatId(server!, manager), fileInputs: [], confirmed: true, reason: 'Reviewed fixture inputs' })
   await page.goto(`${server.baseURL}/#workflow/${started.id}`)
   const graph = page.getByRole('group', { name: 'Map 依赖图', exact: true })

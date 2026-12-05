@@ -118,18 +118,18 @@ async fn retry_startup_failures_keep_both_attempts_and_do_not_rollback() {
         let retried = action(&s, "retry", retry_body(), 200).await;
         let node = &retried["snapshot"]["nodes"]["A"];
         assert_eq!(retried["result"]["status"], "failed");
-        assert_eq!(node["failure"]["stage"], stage);
+        assert_eq!(node["failure"]["stage"], if stage == "history" { "identity" } else { stage });
         assert_ne!(node["execution"]["id"], old["id"]);
         assert_eq!(node["previousExecutions"][0]["execution"], old);
         assert_eq!(node["previousExecutions"][0]["failure"]["message"], "Original execution left partial output");
         let effects = &retried["result"]["effects"];
         assert_eq!(effects["agentStarted"], true);
-        assert_eq!(effects["associationSaved"], stage != "identity");
+        assert_eq!(effects["associationSaved"], stage == "submit");
         assert_eq!(effects["inputAttempted"], stage == "submit");
         assert_eq!(effects["inputSubmitted"], false);
         assert_ne!(effects["agentName"], old["chat"]["agentName"]);
         assert_ne!(effects["tabId"], old["chat"]["tabId"]);
-        if stage != "identity" { assert_eq!(node["execution"]["chat"]["chatId"], s.chat("retry-submit-failure").chat_id); }
+        if stage == "submit" { assert_eq!(node["execution"]["chat"]["chatId"], s.chat("retry-submit-failure").chat_id); }
         else { assert!(node["execution"]["chat"].is_null()); }
         assert_eq!(common::read_json_lines(&s.herdr.path().join("started.jsonl")).len(), 3);
         let events = common::read_json_lines(&root.join("history.jsonl"));
@@ -217,7 +217,7 @@ async fn paused_retry_requires_explicit_resume_and_human_confirmation() {
         assert_eq!(action(&s, "retry", body, 409).await["code"], "retry-confirmation-required");
     }
     let addr = s.server.addr();
-    let stranger = ChatCredentials::register(addr, "stranger", json!({"cwd":s.data.path(),"agentType":"omp"})).await;
+    let stranger = ChatCredentials::register(addr, "stranger", json!({"cwd":s.data.path(),"business":true,"agentType":"omp"})).await;
     for chat in [&s.chat("retry-old"), &stranger] {
         let denied = agent_post(addr, chat, "/api/workflow/manager/retry", retry_body()).await;
         assert_eq!(denied.status, 403, "{}", denied.body);
@@ -268,31 +268,55 @@ async fn terminal_run_rejects_retry_without_new_chat_or_record_changes() {
 // P41.01: retry confirmation does not erase uncertain effects. Reconciliation
 // can retain an admitted Chat, but cannot adopt an unadmitted native session.
 #[tokio::test]
-async fn uncertain_dispatch_cannot_retry_until_original_chat_is_reconciled() {
+async fn session_identity_fork_groups_uncertain_dispatch_cannot_retry_until_original_chat_is_reconciled() {
     for admitted in [false, true] {
         let s = Scenario::new().await;
         let started = s.start("retry-manager").await;
         let native_id = "reconciled-original";
         let cwd = s.data.path().join("node-zone");
         let native = json!({"source":"herdr:omp","agent":"omp","kind":"id","value":native_id});
-        let history = &s.config.sessions.history_file;
-        let original_history = fs::read(history).unwrap();
-        if admitted {
-            fs::remove_file(history).unwrap();
-            fs::create_dir(history).unwrap();
-        }
         let mut observed_native = native.clone();
         if !admitted { observed_native["source"] = json!("untrusted"); }
-        s.herdr.set_behavior(json!({"native_session":observed_native,"native_cwd":cwd}));
-        let failed = s.dispatch("retry-manager", &["A"]).await;
-        if admitted {
-            fs::remove_dir(history).unwrap();
-            fs::write(history, original_history).unwrap();
-        }
-        let root = s.config.scheduler.run_directory.join(started["id"].as_str().unwrap());
+        s.herdr.set_behavior(json!({"native_session":observed_native,"native_cwd":cwd,"manual_launch_events":admitted}));
+        let run_id = started["id"].as_str().unwrap();
+        let (failed, confirmed) = if admitted {
+            let addr = s.server.addr();
+            let external_starts = || common::read_json_lines(&s.herdr.path().join("started.jsonl")).len();
+            let before = external_starts();
+            let pending = agent_open(addr, &s.chat("retry-manager"), "/api/workflow/manager/dispatch", json!({"nodes":["A"]})).await;
+            assert!(common::wait_until(Duration::from_secs(3), || external_starts() > before).await);
+            let cwd = cwd.to_str().unwrap();
+            let event = |kind| common::report_launch(&s.server, &s.herdr, "omp", cwd, native_id, None, kind);
+            assert_eq!(event("launch_identity").await.status, 200);
+            let reports = common::read_json_lines(&s.herdr.path().join("tab-launches.jsonl"));
+            let launch = reports.last().unwrap();
+            let chat = common::register_launch(addr, native_id, &json!({
+                "launchId":launch["launch"],"targetId":launch["target"],"agentType":"omp","cwd":cwd,"pid":43127
+            })).await;
+            // Keep the real admission and its target, but end managed startup
+            // without returning ready or submitting initial input.
+            let detail = format!("/api/workflow/runs/{run_id}");
+            tokio::time::timeout(Duration::from_secs(3), async {
+                loop {
+                    let response = get_over_tcp(addr, &detail).await;
+                    assert_eq!(response.status, 200, "{}", response.body);
+                    let readback: Value = serde_json::from_str(&response.body).unwrap();
+                    if readback["run"]["nodes"]["A"]["execution"]["chat"]["chatId"] == chat.chat_id { break; }
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            }).await.expect("the verified Chat is associated before readiness");
+            assert_eq!(event("launch_ended").await.status, 200);
+            let response = pending.response().await;
+            assert_eq!(response.status, 200, "{}", response.body);
+            (serde_json::from_str::<Value>(&response.body).unwrap(), Some(chat))
+        } else {
+            (s.dispatch("retry-manager", &["A"]).await, None)
+        };
+        let root = s.config.scheduler.run_directory.join(run_id);
         let result = &failed["results"][0];
         let original = &failed["snapshot"]["nodes"]["A"]["execution"];
-        assert_eq!(result["failure"]["stage"], if admitted { "history" } else { "identity" });
+        assert_eq!(result["failure"]["stage"], if admitted { "ready" } else { "identity" });
+        assert_eq!(result["effects"]["inputAttempted"], false);
         let calls = s.herdr.calls();
         assert_eq!(action(&s, "retry", retry_body(), 409).await["code"], "dispatch-reconciliation-required");
         let uncertain = action(&s, "reconcile_dispatch", json!({"nodeId":"A","finding":"uncertain","reason":"No verified disposition yet"}), 200).await;
@@ -310,7 +334,7 @@ async fn uncertain_dispatch_cannot_retry_until_original_chat_is_reconciled() {
             let observed: Value = serde_json::from_slice(&observed.stdout).unwrap();
             assert_eq!(observed["result"]["agent"]["agent_session"], native);
             let calls = s.herdr.calls();
-            let manual = ChatCredentials::register(s.server.addr(), native_id, json!({"cwd":cwd,"agentType":"omp"})).await;
+            let manual = ChatCredentials::register(s.server.addr(), native_id, json!({"cwd":cwd,"business":true,"agentType":"omp"})).await;
             let denied = agent_post(s.server.addr(), &manual, "/api/workflow/node/context", json!({})).await;
             assert_eq!(denied.status, 403, "{}", denied.body);
             assert!(result["effects"]["chatId"].is_null());
@@ -321,8 +345,9 @@ async fn uncertain_dispatch_cannot_retry_until_original_chat_is_reconciled() {
             continue;
         }
         assert_eq!(fs::read(root.join("history.jsonl")).unwrap(), bytes);
-        let registration = s.chat(native_id);
+        let registration = confirmed.unwrap();
         assert_eq!(result["effects"]["chatId"], registration.chat_id);
+        s.herdr.set_behavior(json!({"native_session":native,"native_cwd":cwd}));
         let reconciled = action(&s, "reconcile_dispatch", claim, 200).await;
         let retained = &reconciled["snapshot"]["nodes"]["A"]["execution"];
         assert_eq!(retained["id"], original["id"]);
@@ -333,7 +358,7 @@ async fn uncertain_dispatch_cannot_retry_until_original_chat_is_reconciled() {
         assert_eq!(retry["result"]["status"], "running");
         assert_ne!(retry["snapshot"]["nodes"]["A"]["execution"]["id"], original["id"]);
         assert_eq!(retry["snapshot"]["nodes"]["A"]["previousExecutions"][0]["execution"], *retained);
-        assert!(common::read_json_lines(&root.join("history.jsonl")).iter().any(|event| event["action"] == "reconcile_dispatch" && event["failure"]["stage"] == "history"));
+        assert!(common::read_json_lines(&root.join("history.jsonl")).iter().any(|event| event["action"] == "reconcile_dispatch" && event["failure"]["stage"] == "ready"));
     }
 }
 

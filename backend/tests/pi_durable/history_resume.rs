@@ -1,0 +1,692 @@
+//! S1: public Chat HTTP; S2: real Windows Node/SQLite and process handles;
+//! S3: owned loopback provider. A read must reconstruct committed bytes,
+//! not start another runtime or serve the departed run's cached watch.
+use super::*;
+use axum::{Json, Router, routing::post};
+
+const HISTORY: &str = "/api/chats/pi-durable/history";
+const QUESTION: &str = "Original stored question";
+const ANSWER: &str = "A committed answer.";
+
+fn body(response: super::super::common::HttpResponse, status: u16) -> Value {
+    assert_eq!(response.status, status, "{}", response.body);
+    serde_json::from_str(&response.body).unwrap()
+}
+
+async fn send(server: &TestServer, chat: &Value, request_id: &str, text: &str) -> Value {
+    let id = chat["chatId"].as_str().unwrap();
+    body(post_json_over_tcp(server.addr(), &format!("{CREATE}/{id}/input"), &json!({
+        "runId":chat["runId"], "requestId":request_id, "text":text,
+    }).to_string()).await, 202)
+}
+
+async fn operate(server: &TestServer, chat: &Value, operation: &str) -> super::super::common::HttpResponse {
+    let id = chat["chatId"].as_str().unwrap();
+    post_json_over_tcp(server.addr(), &format!("{CREATE}/{id}/{operation}"), &json!({"runId":chat["runId"]}).to_string()).await
+}
+
+async fn answer_provider() -> (TestServer, tokio::sync::mpsc::UnboundedReceiver<Value>) {
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    let provider = TestServer::start_app(Router::new().route("/v1/chat/completions", post(move |Json(request): Json<Value>| {
+        let tx = tx.clone();
+        async move {
+            tx.send(request).unwrap();
+            ([ ("content-type", "text/event-stream") ], concat!(
+                "data: {\"id\":\"owned-answer\",\"object\":\"chat.completion.chunk\",\"created\":1,\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"A committed answer.\"},\"finish_reason\":\"stop\"}]}\n\n",
+                "data: [DONE]\n\n"
+            ))
+        }
+    }))).await;
+    (provider, rx)
+}
+
+fn transcript(chat: &Value) -> Vec<(&str, &str)> {
+    chat["messages"].as_array().unwrap().iter().map(|entry| (
+        entry["role"].as_str().unwrap(), entry["text"].as_str().unwrap(),
+    )).collect()
+}
+
+async fn committed(server: &TestServer, id: &str, request_id: &str) -> Value {
+    timeout(WAIT, async {
+        loop {
+            let current = view(server, id).await;
+            if current["inputCompleted"] == request_id { return current; }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }).await.expect("provider response committed")
+}
+
+#[tokio::test]
+async fn reads_committed_sqlite_without_a_writer_after_release_and_restart() {
+    let fixture = Fixture::new();
+    let source = fixture.config_source(&node());
+    let (provider, mut requests) = answer_provider().await;
+    fixture.configure_model(&format!("http://{}/v1", provider.addr()));
+    let config = Config::load(&source).unwrap();
+    let server = TestServer::start(&config).await;
+    let chat = body(fixture.launch(&server).await, 201);
+    let id = chat["chatId"].as_str().unwrap();
+    let process = OwnedNode::open(&chat);
+    send(&server, &chat, "first", QUESTION).await;
+    timeout(WAIT, requests.recv()).await.unwrap().unwrap();
+    let before = committed(&server, id, "first").await;
+    let expected = vec![("user", QUESTION), ("assistant", ANSWER)];
+    assert_eq!(transcript(&before), expected);
+    assert_eq!(body(operate(&server, &chat, "release").await, 200)["outcome"], "released");
+    process.assert_exited().await;
+
+    fs::remove_file(fixture.path("auth.json")).unwrap();
+    for backend in [server, TestServer::start(&config).await] {
+        let list = body(get_over_tcp(backend.addr(), HISTORY).await, 200);
+        assert_eq!(list["chats"][0]["chatId"], id);
+        let history = body(get_over_tcp(backend.addr(), &format!("{HISTORY}/{id}")).await, 200);
+        assert_eq!(history["chatId"], id);
+        assert_eq!(history["conversationId"], chat["conversationId"]);
+        assert_eq!(history["status"], "released");
+        assert_eq!(history["working"], false);
+        assert!(history.get("pid").is_none());
+        assert_eq!(transcript(&history), expected);
+        assert!(requests.try_recv().is_err(), "viewing committed history used the provider");
+    }
+    drop(provider);
+    fixture.close();
+}
+
+#[tokio::test]
+async fn session_identity_fork_groups_offline_history_migration_keeps_the_real_durable_conversation() {
+    // S1/S5: replacing the ordinary catalog must neither import nor damage the
+    // real conversation, its native storage, or its ability to resume.
+    let fixture = Fixture::new();
+    let executable = node();
+    let source = fixture.config_source(&executable);
+    let (provider, mut requests) = answer_provider().await;
+    fixture.configure_model(&format!("http://{}/v1", provider.addr()));
+    let history_file = fixture.path("ordinary.json");
+    let text = fs::read_to_string(&source).unwrap();
+    fs::write(&source, format!("{text}\nsessions.history_file = 'ordinary.json'\n")).unwrap();
+    let config = Config::load(&source).unwrap();
+    let server = TestServer::start(&config).await;
+    let chat = body(fixture.launch(&server).await, 201);
+    let id = chat["chatId"].as_str().unwrap();
+    let process = OwnedNode::open(&chat);
+    send(&server, &chat, "before-migration", QUESTION).await;
+    timeout(WAIT, requests.recv()).await.unwrap().unwrap();
+    committed(&server, id, "before-migration").await;
+    body(operate(&server, &chat, "release").await, 200);
+    process.assert_exited().await;
+    drop(server);
+
+    let storage = fixture.path("local/sqlite-root").join(id);
+    let snapshot = || {
+        let mut files = fs::read_dir(&storage).unwrap().map(|entry| {
+            let entry = entry.unwrap();
+            (entry.file_name(), fs::read(entry.path()).unwrap())
+        }).collect::<Vec<_>>();
+        files.sort_by(|a, b| a.0.cmp(&b.0));
+        files
+    };
+    let before = snapshot();
+    for name in ["chat.json", "conversation.sqlite"] {
+        assert!(before.iter().any(|(file, bytes)| file == name && !bytes.is_empty()));
+    }
+    let legacy = br#"[{"chatId":"ordinary-group","firstRecordedAt":1,"records":[{"agentType":"omp","sessionId":"ordinary-session","firstRecordedAt":2}]}]"#;
+    fs::write(&history_file, legacy).unwrap();
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/migrate-chat-identity.mjs");
+    let backup = fixture.path("backup");
+    let result = Command::new(executable).arg(script).arg("--history").arg(&history_file)
+        .args(["--apply", "--confirm-stopped", "--backup-directory"]).arg(&backup).output().unwrap();
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    assert_eq!(fs::read(backup.join("history.json")).unwrap(), legacy);
+    assert_eq!(snapshot(), before, "migration rewrote the durable directory");
+
+    let server = TestServer::start(&config).await;
+    let ordinary = body(get_over_tcp(server.addr(), "/api/chats/history").await, 200);
+    assert_eq!(ordinary["total"], 1);
+    assert_eq!(ordinary["sessions"][0]["chatId"], "ordinary-group");
+    let list = body(get_over_tcp(server.addr(), HISTORY).await, 200);
+    assert_eq!(list["chats"].as_array().unwrap().len(), 1);
+    assert_eq!(list["chats"][0]["chatId"], id);
+    let reopened = body(resume(&server, id).await, 201);
+    let reopened_process = OwnedNode::open(&reopened);
+    assert_eq!(reopened["conversationId"], chat["conversationId"]);
+    assert_eq!(transcript(&reopened), [("user", QUESTION), ("assistant", ANSWER)]);
+    assert_ne!(reopened["runId"], chat["runId"]);
+    assert!(requests.try_recv().is_err(), "Resume replayed the original input");
+    body(operate(&server, &reopened, "release").await, 200);
+    reopened_process.assert_exited().await;
+    drop((server, provider));
+    fixture.close();
+}
+
+async fn resume(server: &TestServer, id: &str) -> super::super::common::HttpResponse {
+    timeout(LAUNCH_WAIT, post_json_over_tcp(server.addr(), &format!("{CREATE}/{id}/resume"), "{}")).await.unwrap()
+}
+
+fn users(request: &Value) -> Vec<&str> {
+    request["messages"].as_array().unwrap().iter().filter(|message| message["role"] == "user")
+        .map(|message| message["content"].as_str().unwrap()).collect()
+}
+
+async fn save_task(server: &TestServer, model: &str, thinking: &str, prompt: &str) {
+    let response = super::super::common::request_json_over_tcp(server.addr(), "PUT", "/api/tasks/pi-durable-test", Some(&json!({
+        "name":"pi-durable-test", "agent":"pi-durable", "taskType":"normal", "defaultZone":"runtime-zone",
+        "chatName":"Original name", "model":model, "thinking":thinking, "prompt":prompt,
+    }).to_string())).await;
+    assert_eq!(response.status, 200, "{}", response.body);
+}
+
+#[tokio::test]
+async fn resumes_same_conversation_with_the_actual_options_and_never_replays_initial_input() {
+    // P23/P24/P25/P18: current Task defaults would produce a different
+    // provider request; an old run's input and release could damage the new one.
+    let fixture = Fixture::new();
+    let source = fixture.config_source(&node());
+    fs::create_dir(fixture.path("meta-data")).unwrap();
+    fs::write(fixture.path("meta-data/tasks.json"), include_str!("../../../meta-data/tasks.json")).unwrap();
+    fs::write(fixture.path("meta-data/task-options.toml"), include_str!("../../../meta-data/task-options.toml")
+        .replace("openai-codex/gpt-6.2-sol", "fixture/mechanical")
+        .replace("openai-codex/gpt-6.2-astra", "fixture/changed")).unwrap();
+    let (provider, mut requests) = answer_provider().await;
+    fs::write(fixture.path("models.json"), json!({"providers":{"fixture":{
+        "baseUrl":format!("http://{}/v1", provider.addr()), "api":"openai-completions", "models":[
+            {"id":"mechanical", "reasoning":true, "compat":{"supportsReasoningEffort":true}},
+            {"id":"changed", "reasoning":true, "compat":{"supportsReasoningEffort":true}},
+        ],
+    }}}).to_string()).unwrap();
+    let server = TestServer::start(&Config::load(&source).unwrap()).await;
+    body(post_json_over_tcp(server.addr(), "/api/zones", &json!({
+        "id":"runtime-zone", "path":fixture.path("zone"),
+    }).to_string()).await, 200);
+    save_task(&server, "gpt-6.2-astra", "low", "Ignored preset prompt").await;
+    let old = body(post_json_over_tcp(server.addr(), CREATE, &json!({
+        "taskId":"pi-durable-test", "input":"Typed once", "prompt":"Actual directive",
+        "thinking":"high", "model":"gpt-6.2-sol",
+    }).to_string()).await, 201);
+    let id = old["chatId"].as_str().unwrap();
+    let process = OwnedNode::open(&old);
+    let initial = timeout(WAIT, requests.recv()).await.unwrap().unwrap();
+    assert_eq!(users(&initial), ["Actual directive\n\nTyped once"]);
+    assert_eq!(initial["model"], "mechanical");
+    assert_eq!(initial["reasoning_effort"], "high");
+    let before = committed(&server, id, "initial").await;
+    assert_eq!(transcript(&before), [("user", "Actual directive\n\nTyped once"), ("assistant", ANSWER)]);
+    save_task(&server, "gpt-6.2-astra", "low", "Different current directive").await;
+    body(operate(&server, &old, "release").await, 200);
+    process.assert_exited().await;
+
+    let reopened = body(resume(&server, id).await, 201);
+    let reopened_process = OwnedNode::open(&reopened);
+    for field in ["chatId", "conversationId", "name", "sourceTaskId", "launchOptions"] {
+        assert_eq!(reopened[field], old[field], "{field} changed on Resume");
+    }
+    assert_ne!(reopened["runId"], old["runId"]);
+    assert_eq!(transcript(&reopened), transcript(&before));
+    let focused = body(resume(&server, id).await, 200);
+    assert_eq!(focused["runId"], reopened["runId"]);
+    assert_eq!(focused["pid"], reopened["pid"]);
+    assert_eq!(body(operate(&server, &old, "release").await, 409)["code"], "durable-run-mismatch");
+    let stale = post_json_over_tcp(server.addr(), &format!("{CREATE}/{id}/input"), &json!({
+        "runId":old["runId"], "requestId":"stale", "text":"Must not reach the new run",
+    }).to_string()).await;
+    assert_eq!(stale.status, 409, "{}", stale.body);
+    send(&server, &reopened, "next", "New follow-up").await;
+    let follow_up = timeout(WAIT, requests.recv()).await.unwrap().unwrap();
+    assert_eq!(users(&follow_up), ["Actual directive\n\nTyped once", "New follow-up"]);
+    assert_eq!(follow_up["model"], "mechanical");
+    assert_eq!(follow_up["reasoning_effort"], "high");
+    committed(&server, id, "next").await;
+    assert!(requests.try_recv().is_err(), "Resume replayed initial input");
+    let history = body(get_over_tcp(server.addr(), HISTORY).await, 200);
+    assert_eq!(history["chats"].as_array().unwrap().len(), 1);
+    let previous_history = get_over_tcp(server.addr(), "/api/chats/history").await;
+    assert_eq!(previous_history.status, 200);
+    assert!(!previous_history.body.contains(id), "durable Chat leaked into Herdr history");
+    body(operate(&server, &reopened, "release").await, 200);
+    reopened_process.assert_exited().await;
+    drop((server, provider));
+    fixture.close();
+}
+
+pub(super) struct Backend {
+    process: std::process::Child,
+    addr: std::net::SocketAddr,
+}
+
+impl Backend {
+    pub(super) fn addr(&self) -> std::net::SocketAddr { self.addr }
+
+    pub(super) async fn start(fixture: &Fixture, source: &Path) -> Self {
+        // Reserve a numeric high loopback port; only this owned child binds it.
+        let listener = super::super::common::reserve_high_loopback();
+        let addr = listener.local_addr().unwrap();
+        let saved = fixture.path(&format!("backend-{}.toml", addr.port()));
+        let config = fs::read_to_string(source).unwrap().replace("127.0.0.1:49152", &addr.to_string());
+        fs::write(&saved, config).unwrap();
+        fs::create_dir_all(fixture.path("meta-data")).unwrap();
+        let options = fixture.path("meta-data/task-options.toml");
+        if !options.is_file() { fs::write(options, include_str!("../../../meta-data/task-options.toml")).unwrap(); }
+        let log = fixture.path(&format!("backend-{}.log", addr.port()));
+        let output = fs::File::create(&log).unwrap();
+        drop(listener);
+        let process = Command::new(env!("CARGO_BIN_EXE_herdr-bot")).args(["--config"]).arg(saved)
+            .current_dir(fixture.root.path()).stdout(output.try_clone().unwrap()).stderr(output).spawn().unwrap();
+        let mut backend = Self { process, addr };
+        timeout(WAIT, async {
+            while tokio::net::TcpStream::connect(addr).await.is_err() {
+                assert!(backend.process.try_wait().unwrap().is_none(), "{}", fs::read_to_string(&log).unwrap());
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        }).await.unwrap_or_else(|_| panic!("backend listening timeout: {}", fs::read_to_string(log).unwrap()));
+        backend
+    }
+
+    fn terminate(&mut self) {
+        self.process.kill().unwrap();
+        // Child owns the Windows process handle acquired at spawn.
+        assert!(!self.process.wait().unwrap().success());
+    }
+}
+
+impl Drop for Backend {
+    fn drop(&mut self) {
+        if self.process.try_wait().unwrap().is_none() { self.terminate(); }
+    }
+}
+
+#[tokio::test]
+async fn refuses_concurrent_writers_while_starting_and_across_backends() {
+    // P26: the first private wrapper delays importing the real CLI, so no
+    // Harness can have said Ready when independent callers try to take over.
+    // A real second backend prevents a process-local mutex from passing.
+    let fixture = Fixture::new();
+    let source = fixture.config_source(&node());
+    let (provider, mut requests) = answer_provider().await;
+    fixture.configure_model(&format!("http://{}/v1", provider.addr()));
+    let override_file = fixture.path("local/override.toml");
+    let gate = fixture.path("gate");
+    let observation = fixture.path("started.txt");
+    let retired = fixture.path("retired.json");
+    let project = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let wrapper = fixture.path("pi-durable/cli.mjs");
+    fs::create_dir(wrapper.parent().unwrap()).unwrap();
+    fs::write(&wrapper, format!(r#"
+        import {{ existsSync, appendFileSync, readFileSync }} from 'node:fs';
+        import {{ pathToFileURL }} from 'node:url';
+        const gate = {};
+        if (existsSync(gate)) {{
+          appendFileSync({}, String(process.pid) + '\n');
+          while (existsSync(gate)) await new Promise(resolve => setTimeout(resolve, 20));
+          const old = JSON.parse(readFileSync({}, 'utf8'));
+          process.stdout.write(JSON.stringify({{ ...old, type: 'conversation',
+            messages: [{{ entryId: 999, role: 'assistant', text: 'Late retired transcript' }}],
+            tools: [], streamingText: 'Late retired partial', working: true }}) + '\n');
+        }}
+        await import(pathToFileURL({}));
+    "#, json!(gate), json!(observation), json!(retired), json!(project.join("pi-durable/cli.mjs")))).unwrap();
+    fs::write(&override_file, fs::read_to_string(&override_file).unwrap().replace(
+        &toml::Value::String(project.to_str().unwrap().into()).to_string(),
+        &toml::Value::String(fixture.root.path().to_str().unwrap().into()).to_string(),
+    )).unwrap();
+    let first = TestServer::start(&Config::load(&source).unwrap()).await;
+    let original = body(fixture.launch(&first).await, 201);
+    let id = original["chatId"].as_str().unwrap();
+    let old = OwnedNode::open(&original);
+    fs::write(retired, json!({"chatId":id, "runId":original["runId"]}).to_string()).unwrap();
+    body(operate(&first, &original, "release").await, 200);
+    old.assert_exited().await;
+    let second = Backend::start(&fixture, &source).await;
+    fs::write(&gate, "hold real Node before readiness").unwrap();
+    let first_addr = first.addr();
+    let route = format!("{CREATE}/{id}/resume");
+    let start_route = route.clone();
+    let starting = tokio::spawn(async move { post_json_over_tcp(first_addr, &start_route, "{}").await });
+    let held_pid = timeout(WAIT, async {
+        loop {
+            if let Ok(pid) = fs::read_to_string(&observation).unwrap_or_default().trim().parse::<u32>() { break pid; }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }).await.unwrap();
+    let held = OwnedNode::open(&json!({"pid":held_pid}));
+    assert_eq!(view(&first, id).await["status"], "starting");
+    let local = resume(&first, id).await;
+    // Do not hang the test fixture if the contender wrongly starts a Node.
+    let contender = timeout(Duration::from_secs(2), post_json_over_tcp(second.addr, &route, "{}")).await;
+    fs::remove_file(gate).unwrap();
+    let winner = body(timeout(WAIT, starting).await.unwrap().unwrap(), 201);
+    assert_eq!(body(local, 409)["code"], "durable-chat-occupied");
+    assert_eq!(body(contender.expect("a second backend must reject before it starts Node"), 409)["code"], "durable-chat-occupied");
+    assert_eq!(winner["pid"], held_pid);
+    assert!(transcript(&winner).is_empty());
+    assert_eq!(winner["working"], false);
+    assert!(winner.get("streamingText").is_none());
+    assert_eq!(body(get_over_tcp(second.addr, HISTORY).await, 200)["chats"][0]["status"], "occupied");
+    assert_eq!(fs::read_to_string(&observation).unwrap().lines().count(), 1);
+    assert_eq!(body(post_json_over_tcp(second.addr, &route, "{}").await, 409)["code"], "durable-chat-occupied");
+    body(operate(&first, &winner, "release").await, 200);
+    held.assert_exited().await;
+    let transferred = body(post_json_over_tcp(second.addr, &route, "{}").await, 201);
+    let transferred_node = OwnedNode::open(&transferred);
+    assert_eq!(transferred["conversationId"], original["conversationId"]);
+    assert_ne!(transferred["runId"], winner["runId"]);
+    assert!(requests.try_recv().is_err());
+    drop(second);
+    transferred_node.assert_exited().await;
+    drop((first, provider));
+    fixture.close();
+}
+
+#[tokio::test]
+async fn refuses_resume_during_release_and_keeps_the_writer_until_exit_is_confirmed() {
+    // P21/P26: the real Windows exit event is withheld after termination
+    // begins. Neither a local operation nor a new backend can take the store.
+    let fixture = Fixture::new();
+    let source = fixture.config_source(&node());
+    let (provider, mut requests) = answer_provider().await;
+    fixture.configure_model(&format!("http://{}/v1", provider.addr()));
+    let first = TestServer::start(&Config::load(&source).unwrap()).await;
+    let chat = body(fixture.launch(&first).await, 201);
+    let id = chat["chatId"].as_str().unwrap();
+    let old = OwnedNode::open(&chat);
+    let other = Backend::start(&fixture, &source).await;
+    let (attached, ready) = tokio::sync::oneshot::channel();
+    let (exiting, exit_held) = tokio::sync::oneshot::channel();
+    let (continue_exit, gate) = std::sync::mpsc::channel();
+    let pid = chat["pid"].as_u64().unwrap() as u32;
+    let debug = std::thread::spawn(move || super::windows_exit::hold_windows_exit(pid, attached, exiting, gate));
+    timeout(WAIT, ready).await.unwrap().unwrap();
+    let addr = first.addr();
+    let release_path = format!("{CREATE}/{id}/release");
+    let run = json!({"runId":chat["runId"]}).to_string();
+    let releasing = tokio::spawn(async move { post_json_over_tcp(addr, &release_path, &run).await });
+    timeout(WAIT, exit_held).await.unwrap().unwrap();
+    assert_eq!(view(&first, id).await["status"], "releasing");
+    let path = format!("{CREATE}/{id}/resume");
+    assert_eq!(body(resume(&first, id).await, 409)["code"], "durable-chat-occupied");
+    assert_eq!(body(post_json_over_tcp(other.addr, &path, "{}").await, 409)["code"], "durable-chat-occupied");
+    let failure = body(timeout(WAIT, releasing).await.unwrap().unwrap(), 502);
+    assert_eq!(failure["code"], "durable-release-unconfirmed");
+    assert_eq!(unsafe { WaitForSingleObject(old.0.as_raw_handle(), 0) }, WAIT_TIMEOUT);
+    assert_eq!(view(&first, id).await["status"], "release-unconfirmed");
+    assert_eq!(body(resume(&first, id).await, 409)["code"], "durable-chat-occupied");
+    continue_exit.send(()).unwrap();
+    debug.join().unwrap();
+    old.assert_exited().await;
+    assert_eq!(body(post_json_over_tcp(other.addr, &path, "{}").await, 409)["code"], "durable-chat-occupied");
+    assert_eq!(body(operate(&first, &chat, "release").await, 200)["outcome"], "released");
+    let reopened = body(post_json_over_tcp(other.addr, &path, "{}").await, 201);
+    let new = OwnedNode::open(&reopened);
+    assert_eq!(reopened["chatId"], id);
+    assert_ne!(reopened["runId"], chat["runId"]);
+    assert!(requests.try_recv().is_err());
+    drop(other);
+    new.assert_exited().await;
+    drop((first, provider));
+    fixture.close();
+}
+
+const WORK: &str = "Run the owned waiting tool";
+
+async fn waiting_tool(fixture: &Fixture) -> (TestServer, tokio::sync::mpsc::UnboundedReceiver<Value>) {
+    // This tool writes one line per actual execution, then waits on an owned
+    // gate. Provider requests and tool effects are independent observations.
+    fs::write(fixture.path("zone/waiting.cjs"), r#"
+        const fs = require('node:fs');
+        fs.appendFileSync('tool-effects.txt', String(process.pid) + '\n');
+        const gate = setInterval(() => { if (!fs.existsSync('keep-waiting')) clearInterval(gate); }, 25);
+    "#).unwrap();
+    fs::write(fixture.path("zone/keep-waiting"), "hold first tool instance").unwrap();
+    let node = node().to_str().unwrap().replace('\\', "/").replace('\'', "'\\''");
+    let command = format!("'{node}' waiting.cjs");
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    let provider = TestServer::start_app(Router::new().route("/v1/chat/completions", post(move |Json(request): Json<Value>| {
+        let (tx, command) = (tx.clone(), command.clone());
+        async move {
+            let messages = request["messages"].as_array().unwrap();
+            let needs_tool = users(&request).last() == Some(&WORK) && messages.last().unwrap()["role"] == "user";
+            let (delta, reason) = if needs_tool {
+                (json!({"role":"assistant", "tool_calls":[{"index":0,"id":"owned_waiting_tool","type":"function",
+                    "function":{"name":"bash","arguments":json!({"command":command,"timeout":30}).to_string()}}]}), "tool_calls")
+            } else {
+                (json!({"role":"assistant", "content":ANSWER}), "stop")
+            };
+            tx.send(request).unwrap();
+            ([ ("content-type", "text/event-stream") ], format!("data: {}\n\ndata: [DONE]\n\n", json!({
+                "id":"owned-stream", "object":"chat.completion.chunk", "created":1,
+                "choices":[{"index":0,"delta":delta,"finish_reason":reason}],
+            })))
+        }
+    }))).await;
+    fixture.configure_model(&format!("http://{}/v1", provider.addr()));
+    (provider, rx)
+}
+
+async fn actual_launch(addr: std::net::SocketAddr, fixture: &Fixture) -> Value {
+    body(post_json_over_tcp(addr, "/api/zones", &json!({"id":"runtime-zone", "path":fixture.path("zone")}).to_string()).await, 200);
+    body(post_json_over_tcp(addr, CREATE, &json!({
+        "zoneId":"runtime-zone", "name":"Crash and abort fixture", "model":"fixture/mechanical",
+    }).to_string()).await, 201)
+}
+
+async fn actual_input(addr: std::net::SocketAddr, chat: &Value, key: &str, text: &str) {
+    let id = chat["chatId"].as_str().unwrap();
+    body(post_json_over_tcp(addr, &format!("{CREATE}/{id}/input"), &json!({
+        "runId":chat["runId"], "requestId":key, "text":text,
+    }).to_string()).await, 202);
+}
+
+async fn actual_view(addr: std::net::SocketAddr, id: &str, matches: impl Fn(&Value) -> bool) -> Value {
+    timeout(WAIT, async {
+        loop {
+            let current = body(get_over_tcp(addr, &format!("{CREATE}/{id}")).await, 200);
+            if matches(&current) { return current; }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }).await.expect("owned runtime view did not reach expected state")
+}
+
+async fn wait_for_tool(fixture: &Fixture) -> (String, OwnedNode) {
+    let marker = fixture.path("zone/tool-effects.txt");
+    timeout(WAIT, async {
+        loop {
+            let effects = fs::read_to_string(&marker).unwrap_or_default();
+            if let Some(pid) = effects.lines().next().and_then(|line| line.parse::<u32>().ok()) {
+                let tool = OwnedNode::open(&json!({"pid":pid}));
+                assert_eq!(tool.image().canonicalize().unwrap(), node().canonicalize().unwrap());
+                return (effects, tool);
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }).await.expect("the real tool did not create its marker")
+}
+
+#[tokio::test]
+async fn crash_commits_remain_readable_and_only_explicit_resume_continues_pending_tools() {
+    // P22/P27: the first backend really dies while Node and a tool are live.
+    // Looking at the stored assistant/user entries must not re-run that tool.
+    let fixture = Fixture::new();
+    let source = fixture.config_source(&node());
+    let (provider, mut requests) = waiting_tool(&fixture).await;
+    let mut first = Backend::start(&fixture, &source).await;
+    let chat = actual_launch(first.addr, &fixture).await;
+    let id = chat["chatId"].as_str().unwrap();
+    let node = OwnedNode::open(&chat);
+    actual_input(first.addr, &chat, "committed", QUESTION).await;
+    assert_eq!(users(&timeout(WAIT, requests.recv()).await.unwrap().unwrap()), [QUESTION]);
+    let saved = actual_view(first.addr, id, |view| view["inputCompleted"] == "committed").await;
+    let expected = [("user", QUESTION), ("assistant", ANSWER)];
+    assert_eq!(transcript(&saved), expected);
+    actual_input(first.addr, &chat, "waiting", WORK).await;
+    assert_eq!(users(&timeout(WAIT, requests.recv()).await.unwrap().unwrap()), [QUESTION, WORK]);
+    let (effects, tool) = wait_for_tool(&fixture).await;
+    first.terminate();
+    node.assert_exited().await;
+    tool.assert_exited().await;
+    fs::remove_file(fixture.path("zone/keep-waiting")).unwrap();
+
+    let restarted = Backend::start(&fixture, &source).await;
+    let list = body(get_over_tcp(restarted.addr, HISTORY).await, 200);
+    assert_eq!(list["chats"][0]["chatId"], id);
+    let history = body(get_over_tcp(restarted.addr, &format!("{HISTORY}/{id}")).await, 200);
+    assert_eq!(&transcript(&history)[..2], expected);
+    assert_eq!(transcript(&history).last(), Some(&("user", WORK)));
+    assert_eq!(history["working"], false);
+    assert_eq!(history["tools"][0]["command"], format!("'{}' waiting.cjs", super::node().to_str().unwrap().replace('\\', "/").replace('\'', "'\\''")));
+    assert_eq!(fs::read_to_string(fixture.path("zone/tool-effects.txt")).unwrap(), effects);
+    assert!(requests.try_recv().is_err());
+    assert_eq!(get_over_tcp(restarted.addr, &format!("{CREATE}/{id}")).await.status, 404);
+
+    let resumed = body(post_json_over_tcp(restarted.addr, &format!("{CREATE}/{id}/resume"), "{}").await, 201);
+    let current = OwnedNode::open(&resumed);
+    let continuation = timeout(WAIT, requests.recv()).await.unwrap().unwrap();
+    assert_eq!(users(&continuation), [QUESTION, WORK]);
+    assert!(continuation["messages"].as_array().unwrap().iter().any(|message| message["role"] == "tool"));
+    let done = actual_view(restarted.addr, id, |view| view["messages"].as_array().is_some_and(|messages| messages.len() == 4)).await;
+    assert_eq!(transcript(&done), [("user", QUESTION), ("assistant", ANSWER), ("user", WORK), ("assistant", ANSWER)]);
+    let after = fs::read_to_string(fixture.path("zone/tool-effects.txt")).unwrap();
+    assert!(after.starts_with(&effects), "previous tool effects must remain on disk");
+    assert!(requests.try_recv().is_err());
+    drop(restarted);
+    current.assert_exited().await;
+    drop((first, provider));
+    fixture.close();
+}
+
+#[tokio::test]
+async fn confirmed_abort_does_not_rerun_requests_or_tools_after_resume() {
+    // P46: abort a genuinely running native tool and independently read its
+    // append-only effect before and after restart/Resume and a new question.
+    let fixture = Fixture::new();
+    let source = fixture.config_source(&node());
+    let (provider, mut requests) = waiting_tool(&fixture).await;
+    let server = Backend::start(&fixture, &source).await;
+    let chat = actual_launch(server.addr, &fixture).await;
+    let old = OwnedNode::open(&chat);
+    let id = chat["chatId"].as_str().unwrap();
+    let path = format!("{CREATE}/{id}");
+    let run = json!({"runId":chat["runId"]}).to_string();
+    actual_input(server.addr, &chat, "abort-me", WORK).await;
+    assert_eq!(users(&timeout(WAIT, requests.recv()).await.unwrap().unwrap()), [WORK]);
+    let (effects, tool) = wait_for_tool(&fixture).await;
+    assert_eq!(body(post_json_over_tcp(server.addr, &format!("{path}/abort"), &run).await, 200)["outcome"], "aborted");
+    body(post_json_over_tcp(server.addr, &format!("{path}/release"), &run).await, 200);
+    old.assert_exited().await;
+    tool.assert_exited().await;
+    drop(server);
+    fs::remove_file(fixture.path("zone/keep-waiting")).unwrap();
+
+    let restarted = Backend::start(&fixture, &source).await;
+    let resumed = body(post_json_over_tcp(restarted.addr, &format!("{path}/resume"), "{}").await, 201);
+    let current = OwnedNode::open(&resumed);
+    actual_input(restarted.addr, &resumed, "fresh", "A fresh question after abort").await;
+    let request = timeout(WAIT, requests.recv()).await.unwrap().unwrap();
+    assert_eq!(users(&request).last(), Some(&"A fresh question after abort"));
+    actual_view(restarted.addr, id, |view| view["inputCompleted"] == "fresh").await;
+    assert_eq!(fs::read_to_string(fixture.path("zone/tool-effects.txt")).unwrap(), effects);
+    assert!(requests.try_recv().is_err());
+    let run = json!({"runId":resumed["runId"]}).to_string();
+    body(post_json_over_tcp(restarted.addr, &format!("{path}/release"), &run).await, 200);
+    current.assert_exited().await;
+    drop((restarted, provider));
+    fixture.close();
+}
+
+#[tokio::test]
+async fn rejects_missing_original_working_directory_but_keeps_committed_history() {
+    // P47: the durable runtime has a real pending task when the original cwd
+    // vanishes. Resuming from another directory could run the provider again.
+    let fixture = Fixture::new();
+    let source = fixture.config_source(&node());
+    let (provider, mut requests) = waiting_tool(&fixture).await;
+    let server = TestServer::start(&Config::load(&source).unwrap()).await;
+    let chat = body(fixture.launch(&server).await, 201);
+    let id = chat["chatId"].as_str().unwrap();
+    let node = OwnedNode::open(&chat);
+    send(&server, &chat, "work", WORK).await;
+    assert_eq!(users(&timeout(WAIT, requests.recv()).await.unwrap().unwrap()), [WORK]);
+    let (effects, tool) = wait_for_tool(&fixture).await;
+    body(operate(&server, &chat, "release").await, 200);
+    node.assert_exited().await;
+    tool.assert_exited().await;
+    fs::rename(fixture.path("zone"), fixture.path("moved-zone")).unwrap();
+    let refused = body(resume(&server, id).await, 502);
+    assert_eq!(refused["failure"]["code"], "cwd-unavailable");
+    assert!(refused.get("pid").is_none());
+    let history = body(get_over_tcp(server.addr(), &format!("{HISTORY}/{id}")).await, 200);
+    assert_eq!(history["status"], "released");
+    assert_eq!(transcript(&history), [("user", WORK)]);
+    assert_eq!(fs::read_to_string(fixture.path("moved-zone/tool-effects.txt")).unwrap(), effects);
+    assert!(!fixture.path("tool-effects.txt").exists());
+    assert!(requests.try_recv().is_err());
+    drop((server, provider));
+    fixture.close();
+}
+
+#[tokio::test]
+async fn rejects_missing_corrupt_or_incomplete_sqlite_without_replacing_records() {
+    // P48: all three inputs began as separate real Chats. Invalid SQLite must
+    // not be recreated, migrated, or silently replaced by a fresh conversation.
+    let fixture = Fixture::new();
+    let source = fixture.config_source(&node());
+    let (provider, mut requests) = answer_provider().await;
+    fixture.configure_model(&format!("http://{}/v1", provider.addr()));
+    let server = TestServer::start(&Config::load(&source).unwrap()).await;
+    body(post_json_over_tcp(server.addr(), "/api/zones", &json!({
+        "id":"runtime-zone", "path": fixture.path("zone"),
+    }).to_string()).await, 200);
+    for defect in ["missing", "corrupt", "incomplete"] {
+        let chat = body(post_json_over_tcp(server.addr(), CREATE, &json!({
+            "zoneId":"runtime-zone", "name":defect, "model":"fixture/mechanical",
+        }).to_string()).await, 201);
+        let id = chat["chatId"].as_str().unwrap();
+        let process = OwnedNode::open(&chat);
+        body(operate(&server, &chat, "release").await, 200);
+        process.assert_exited().await;
+        let storage = fixture.path("local/sqlite-root").join(id);
+        let database = storage.join("conversation.sqlite");
+        let metadata = storage.join("chat.json");
+        let before_metadata = fs::read(&metadata).unwrap();
+        let before_database = match defect {
+            "missing" => { fs::remove_file(&database).unwrap(); None }
+            "corrupt" => {
+                // A surviving valid WAL could reconstruct the old pages over
+                // the damaged database. This fault is intentionally unrecoverable.
+                for sidecar in ["conversation.sqlite-wal", "conversation.sqlite-shm"] {
+                    match fs::remove_file(storage.join(sidecar)) {
+                        Ok(()) => (),
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
+                        Err(error) => panic!("remove test-owned SQLite sidecar: {error}"),
+                    }
+                }
+                let bytes = b"not a SQLite database; keep unchanged".to_vec();
+                fs::write(&database, &bytes).unwrap();
+                Some(bytes)
+            }
+            "incomplete" => {
+                let result = Command::new(node()).args(["--input-type=module", "-e", r#"
+                    import { DatabaseSync } from 'node:sqlite';
+                    const db = new DatabaseSync(process.argv[1]);
+                    db.exec('DELETE FROM conversations; PRAGMA wal_checkpoint(TRUNCATE)');
+                    db.close();
+                "#]).arg(&database).output().unwrap();
+                assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+                Some(fs::read(&database).unwrap())
+            }
+            _ => unreachable!(),
+        };
+        let response = body(resume(&server, id).await, 502);
+        assert_eq!(response["failure"]["code"], format!("storage-{defect}"));
+        assert!(response.get("pid").is_none());
+        assert_eq!(fs::read(&metadata).unwrap(), before_metadata);
+        assert_eq!(fs::read(&database).ok(), before_database);
+        let history_error = body(get_over_tcp(server.addr(), &format!("{HISTORY}/{id}")).await, 502);
+        assert_eq!(history_error["code"], format!("storage-{defect}"));
+    }
+    let history = body(get_over_tcp(server.addr(), HISTORY).await, 200);
+    let items = history["chats"].as_array().unwrap();
+    assert_eq!(items.len(), 3);
+    for name in ["missing", "corrupt", "incomplete"] { assert!(items.iter().any(|chat| chat["name"] == name)); }
+    assert_eq!(fs::read_dir(fixture.path("local/sqlite-root")).unwrap().count(), 3);
+    assert!(requests.try_recv().is_err());
+    drop((server, provider));
+    fixture.close();
+}

@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
-import { fixtureChatConnection, historyChat, registerChat, retireChat, startServer, type E2EServer } from '../../support/support'
+import { fixtureChatConnection, historyCatalog, historyChat, registerChat, retireChat, startServer, type E2EServer } from '../../support/support'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
@@ -19,7 +19,7 @@ for (const kind of ['pi', 'omp'] as const) {
   test(`${kind} structured Herdr startup timeout stays unconfirmed on HTTP and page`, async ({ page }) => {
     server = await startServer({ herdr: { behavior: { timeout_agent_start: true } } })
     const cwd = path.dirname(server.configPath)
-    const register = await fetch(`${server.baseURL}/api/sessions/events`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sessionId: 'structured-timeout-native', kind: 'register', data: { cwd, agentType: kind, sessionName: 'Structured timeout' } }) })
+    const register = await fetch(`${server.baseURL}/api/sessions/events`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sessionId: 'structured-timeout-native', kind: 'register', data: { cwd, agentType: kind, sessionName: 'Structured timeout', forkSources: [{ kind: 'root', sessionId: 'structured-timeout-native' }] } }) })
     expect(register.status).toBe(200)
     await retireChat(server, await register.json())
     await page.goto(server.baseURL)
@@ -61,7 +61,7 @@ for (const kind of ['pi', 'omp'] as const) {
       historyChat({ sessionId: 'same-name-different-native-003', agentType: kind, sessionName: 'Same historical name', cwd, firstRecordedAt: 789 }),
     ]
     const chatId = `chat-${selected}`
-    fs.writeFileSync(historyFile, JSON.stringify(records))
+    fs.writeFileSync(historyFile, JSON.stringify(historyCatalog(records)))
     await server.restart()
     const readHistory = async () => {
       const reply = await fetch(`${server!.baseURL}/api/chats/history`)
@@ -94,22 +94,22 @@ for (const kind of ['pi', 'omp'] as const) {
     expect(JSON.parse(fs.readFileSync(path.join(root, 'herdr', 'focused.json'), 'utf8'))).toBe(started.pane_id)
     expect(server.herdrCalls().some(call => call.kind === 'agent_prompt')).toBe(false)
     await readHistory()
-    expect(JSON.parse(fs.readFileSync(historyFile, 'utf8'))).toEqual(records)
+    expect(JSON.parse(fs.readFileSync(historyFile, 'utf8'))).toEqual(historyCatalog(records))
 
     const connection = fixtureChatConnection(server, { chatId })
     const direct = () => fetch(`${server!.baseURL}/api/chats/resume`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chatId, sessionId: selected, agentType: kind }) })
     const occupied = await direct()
     expect(occupied.status).toBe(409)
-    expect((await occupied.json()).code).toBe('chat-occupied')
+    expect((await occupied.json()).code).toBe('session-occupied')
     await expect(row.getByRole('button', { name: 'Resume', exact: true })).toBeDisabled()
-    const reused = await registerChat(server, selected, { agentType: kind, cwd, sessionFile: native, sessionName: 'Independent native reuse' })
-    expect(reused.chatId).not.toBe(chatId)
-    await retireChat(server, reused)
     await retireChat(server, connection)
+    const reused = await registerChat(server, selected, { agentType: kind, cwd, sessionFile: native, sessionName: 'Independent native reuse' })
+    expect(reused.chatId).toBe(chatId)
+    await retireChat(server, reused)
     await server.restart()
     const after = await (await fetch(`${server.baseURL}/api/chats/history`)).json()
-    expect(after.total).toBe(4)
-    expect(after.sessions.filter((entry: { records: { sessionId: string }[] }) => entry.records.some(record => record.sessionId === selected)).map((entry: { chatId: string }) => entry.chatId).sort()).toEqual([chatId, reused.chatId].sort())
+    expect(after.total).toBe(3)
+    expect(after.sessions.filter((entry: { records: { sessionId: string }[] }) => entry.records.some(record => record.sessionId === selected)).map((entry: { chatId: string }) => entry.chatId).sort()).toEqual([chatId])
 
     server.setHerdrBehavior({ agents: [started], native_session: { agent: kind, source: `herdr:${kind}`, kind: 'path', value: native }, fail_agent_focus: true })
     await page.goto(server.baseURL)
@@ -119,7 +119,7 @@ for (const kind of ['pi', 'omp'] as const) {
     const pageFailure = await failedResponse
     expect(pageFailure.status()).toBe(502)
     expect(await pageFailure.json()).toMatchObject({ outcome: 'failed', stage: 'focus' })
-    await expect(row.getByRole('alert')).toContainText('聚焦')
+    await expect(row.getByRole('alert')).toContainText('agent focus')
     await expect(row.getByRole('status')).toHaveCount(0)
     expect(server.herdrTabs()).toHaveLength(2)
     expect(server.herdrCalls().filter(c => c.kind === 'agent_start')).toHaveLength(2)

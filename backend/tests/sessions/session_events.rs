@@ -36,11 +36,13 @@ struct SessionServer {
     server: TestServer,
     sessions: Arc<SessionsState>,
     frames: broadcast::Receiver<Observation>,
+    _storage: common::TempDir,
 }
 
 impl SessionServer {
     async fn start() -> Self {
-        let config = common::config(Path::new("unused.bat"), Path::new("."));
+        let storage = common::TempDir::new("session event history");
+        let config = common::config(Path::new("unused.bat"), storage.path());
         let sessions = Arc::new(SessionsState::new());
         let frames = sessions.observation().subscribe();
         let app =
@@ -49,6 +51,7 @@ impl SessionServer {
             server: TestServer::start_app(app).await,
             sessions,
             frames,
+            _storage: storage,
         }
     }
 
@@ -187,11 +190,11 @@ async fn register_reports_online_count_and_publishes_the_view() {
     let mut server = SessionServer::start().await;
 
     let response = server
-        .post(r#"{"sessionId":"s1","kind":"register","data":{"cwd":"C:/work","agentType":"omp"}}"#)
+        .post(r#"{"sessionId":"s1","kind":"register","data":{"cwd":"C:/work","agentType":"omp","forkSources":[{"kind":"root","sessionId":"s1"}]}}"#)
         .await;
     let chat = registration(&response, 1);
     assert_eq!(upsert_view(server.take_frame()), json!({
-        "chatId":chat.chat_id, "sessionId":"s1", "agentType":"omp", "cwd":"C:/work", "online":true,
+        "chatId":chat.chat_id, "sessionId":"s1", "agentType":"omp", "cwd":"C:/work", "business":false, "online":true,
     }));
 }
 
@@ -200,7 +203,8 @@ async fn agent_type_round_trips_through_upserts_and_snapshots() {
     let mut server = SessionServer::start().await;
     for (index, agent_type) in ["pi", "omp"].into_iter().enumerate() {
         let response = server.post(&json!({
-            "sessionId":"native", "kind":"register", "data":{"cwd":"C:/work","agentType":agent_type},
+            "sessionId":"native", "kind":"register", "data":{"cwd":"C:/work","agentType":agent_type,
+                "forkSources":[{"kind":"root","sessionId":"native"}]},
         }).to_string()).await;
         let chat = registration(&response, index + 1);
         let view = upsert_view(server.take_frame());
@@ -223,21 +227,21 @@ async fn register_keeps_optional_fields_out_of_the_view_unless_present() {
     let response = server
         .post(
             r#"{"sessionId":"s1","kind":"register","data":{"cwd":"C:/work","agentType":"omp","sessionName":"面板调试",
-                "sessionFile":"C:/s.jsonl","model":"opus-4.6","pid":4242}}"#,
+                "sessionFile":"C:/s.jsonl","model":"opus-4.6","pid":4242,"forkSources":[{"kind":"root","sessionId":"s1"}]}}"#,
         )
         .await;
     let first = registration(&response, 1);
     assert_eq!(upsert_view(server.take_frame()), json!({
         "chatId":first.chat_id, "sessionId":"s1", "agentType":"omp", "sessionName":"面板调试",
-        "cwd":"C:/work", "model":"opus-4.6", "online":true,
+        "cwd":"C:/work", "model":"opus-4.6", "business":false, "online":true,
     }));
 
     let response = server.post(
-        r#"{"sessionId":"s2","kind":"register","data":{"cwd":"C:/w2","agentType":"pi","sessionName":null,"model":null}}"#,
+        r#"{"sessionId":"s2","kind":"register","data":{"cwd":"C:/w2","agentType":"pi","sessionName":null,"model":null,"forkSources":[{"kind":"root","sessionId":"s2"}]}}"#,
     ).await;
     let second = registration(&response, 2);
     assert_eq!(upsert_view(server.take_frame()), json!({
-        "chatId":second.chat_id, "sessionId":"s2", "agentType":"pi", "cwd":"C:/w2", "online":true,
+        "chatId":second.chat_id, "sessionId":"s2", "agentType":"pi", "cwd":"C:/w2", "business":false, "online":true,
     }));
 }
 
@@ -254,29 +258,18 @@ async fn registration_cannot_adopt_a_chat_by_supplying_its_id() {
 }
 
 #[tokio::test]
-async fn manual_registration_with_the_same_native_id_creates_an_independent_chat() {
+async fn session_identity_fork_groups_duplicate_registration_does_not_publish_or_reset_state() {
     let mut server = SessionServer::start().await;
     let first = server.register("native").await;
     server.take_frame();
     assert_outcome(&server.event(&first, "state", Some(json!({"value":"awaiting-input"}))).await, "accepted");
     let original = upsert_view(server.take_frame());
 
-    let second = server.register("native").await;
-    assert_ne!(first.chat_id, second.chat_id);
-    assert!(first.token != second.token, "independent registrations need different tokens");
-    let fresh = upsert_view(server.take_frame());
-    assert_eq!(fresh["chatId"], second.chat_id);
-    assert_eq!(fresh["sessionId"], original["sessionId"]);
-    assert!(fresh.get("state").is_none());
-    let snapshot = serde_json::to_value(server.sessions.snapshot().await).unwrap();
-    assert!(snapshot.as_array().unwrap().contains(&original));
-
-    let mut forged = second.clone();
-    forged.token = first.token;
-    let response = server.event(&forged, "unregister", None).await;
-    assert_rejected(&response, 401, "invalid-chat-credentials");
+    let duplicate = server.post(r#"{"sessionId":"native","kind":"register","data":{"cwd":"C:/different","agentType":"omp"}}"#).await;
+    assert_rejected(&duplicate, 409, "session-occupied");
     server.assert_no_frame();
-    assert_outcome(&server.event(&second, "heartbeat", None).await, "accepted");
+    assert_eq!(serde_json::to_value(server.sessions.snapshot().await).unwrap(), json!([original]));
+    assert_outcome(&server.event(&first, "heartbeat", None).await, "accepted");
 }
 
 /// state 与带状态的心跳都写进同一个状态字段；同值（含纯心跳）不产生任何可见变化。
@@ -290,7 +283,7 @@ async fn state_and_heartbeat_upsert_the_state_idempotently() {
         let response = server.event(&chat, kind, Some(json!({"value":value}))).await;
         assert_outcome(&response, "accepted");
         assert_eq!(upsert_view(server.take_frame()), json!({
-            "chatId":chat.chat_id, "sessionId":"s1", "agentType":"omp", "cwd":"C:/work", "online":true, "state":value,
+            "chatId":chat.chat_id, "sessionId":"s1", "agentType":"omp", "cwd":"C:/work", "business":false, "online":true, "state":value,
         }));
     }
     for data in [Some(json!({"value":"awaiting-input"})), None] {
@@ -300,17 +293,17 @@ async fn state_and_heartbeat_upsert_the_state_idempotently() {
 }
 
 #[tokio::test]
-async fn unregister_removes_the_row_and_a_later_register_builds_a_new_one() {
+async fn session_identity_fork_groups_unregister_removes_only_admission_and_reconnect_reuses_group() {
     let mut server = SessionServer::start().await;
     let first = server.register("s1").await;
     server.take_frame();
     assert_outcome(&server.event(&first, "unregister", None).await, "accepted");
-    assert_eq!(server.take_frame(), Observation::SessionRemove { chat_id: first.chat_id.clone() });
+    assert_eq!(server.take_frame(), Observation::SessionRemove { chat_id: first.chat_id.clone(), agent_type: "omp".into(), session_id: "s1".into() });
     assert_rejected(&server.event(&first, "heartbeat", None).await, 401, "invalid-chat-credentials");
     server.assert_no_frame();
 
     let next = server.register("s1").await;
-    assert_ne!(first.chat_id, next.chat_id);
+    assert_eq!(first.chat_id, next.chat_id);
     assert!(first.token != next.token, "manual reconnect must issue a new token");
     assert_eq!(upsert_view(server.take_frame())["chatId"], next.chat_id);
     assert_rejected(&server.event(&first, "unregister", None).await, 401, "invalid-chat-credentials");
@@ -391,7 +384,7 @@ async fn oversized_event_payload_is_rejected() {
     let small_cwd = "a".repeat(8_000);
     let response = server
         .post(&format!(
-            r#"{{"sessionId":"s1","kind":"register","data":{{"agentType":"omp","cwd":"{small_cwd}"}}}}"#
+            r#"{{"sessionId":"s1","kind":"register","data":{{"agentType":"omp","cwd":"{small_cwd}","forkSources":[{{"kind":"root","sessionId":"s1"}}]}}}}"#
         ))
         .await;
     assert_eq!(response.status, 200, "8KB 以内必须照常接受");
@@ -415,13 +408,13 @@ async fn query_strings_are_rejected_as_unexpected_parameters() {
     let with_body = post_json_over_tcp(
         server.server.addr(),
         "/api/sessions/events?proxy=false",
-        r#"{"sessionId":"s1","kind":"register","data":{"cwd":"C:/work","agentType":"omp"}}"#,
+        r#"{"sessionId":"s1","kind":"register","data":{"cwd":"C:/work","agentType":"omp","forkSources":[{"kind":"root","sessionId":"s1"}]}}"#,
     )
     .await;
     assert_rejected(&with_body, 400, "unexpected-parameters");
 
     // 被拒绝的请求没有建行。
-    let response = server.post(r#"{"sessionId":"s1","kind":"register","data":{"cwd":"C:/work","agentType":"omp"}}"#).await;
+    let response = server.post(r#"{"sessionId":"s1","kind":"register","data":{"cwd":"C:/work","agentType":"omp","forkSources":[{"kind":"root","sessionId":"s1"}]}}"#).await;
     registration(&response, 1);
 }
 
@@ -434,7 +427,7 @@ async fn unknown_session_paths_are_unknown_endpoint() {
         let response = post_json_over_tcp(
             server.server.addr(),
             path,
-            r#"{"sessionId":"s1","kind":"register","data":{"cwd":"C:/work","agentType":"omp"}}"#,
+            r#"{"sessionId":"s1","kind":"register","data":{"cwd":"C:/work","agentType":"omp","forkSources":[{"kind":"root","sessionId":"s1"}]}}"#,
         )
         .await;
         assert_eq!(response.status, 404, "路径 {path}：{}", response.body);

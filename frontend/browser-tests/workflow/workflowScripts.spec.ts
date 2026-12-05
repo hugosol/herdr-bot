@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import { launchNativeMap } from '../support/mapLaunch'
 import path from 'node:path'
 import { test, expect, type Page, type TestInfo } from '@playwright/test'
 import type { Request } from '@playwright/test'
@@ -50,7 +51,7 @@ async function setup(page: Page) {
   fs.writeFileSync(mapPath, JSON.stringify(map))
   expect((await page.request.get(`${server.baseURL}/api/scheduler/maps/scripts.json`)).status()).toBe(200)
   server.setHerdrBehavior({ native_session: { source: 'herdr:omp', agent: 'omp', kind: 'id', value: manager }, native_cwd: zone })
-  const run = await post(page, '/api/scheduler/maps/scripts.json/runs', { managerTaskId: tasks.manager, zone: 'script-zone', userInput: 'Only isolated blank creation' }, 201)
+  const run = await launchNativeMap(server, 'scripts.json', { managerTaskId: tasks.manager, zone: 'script-zone', userInput: 'Only isolated blank creation' })
   await post(page, '/api/workflow/manager/prepare_inputs', { chatId: fixtureChatId(server!, manager), fileInputs: [], confirmed: true, reason: 'Reviewed structured request' })
   return { id: run.id as string, zone, request, map, mapPath }
 }

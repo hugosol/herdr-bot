@@ -86,6 +86,7 @@ function toSessionView(value: unknown): SessionView | null {
     sessionId,
     cwd,
     online: record.online === true,
+    ...(typeof record.business === 'boolean' ? { business: record.business } : {}),
     ...(sessionName === undefined ? {} : { sessionName }),
     ...(model === undefined ? {} : { model }),
     ...(record.agentType === 'pi' || record.agentType === 'omp' ? { agentType: record.agentType } : {}),
@@ -187,7 +188,7 @@ export function createSseSessionFeed(options: SseSessionFeedOptions = {}): Sessi
     if (name === 'upsert') {
       const session = toSessionView(payload.session)
       if (session === null) return
-      const at = snapshot.sessions.findIndex((known) => known.chatId === session.chatId)
+      const at = snapshot.sessions.findIndex((known) => known.agentType === session.agentType && known.sessionId === session.sessionId)
       // 已存在的行就地在原位更新（增量不该挪位），未知的行追加到末位——新注册的正是最后一行。
       const sessions =
         at === -1
@@ -198,9 +199,10 @@ export function createSseSessionFeed(options: SseSessionFeedOptions = {}): Sessi
     }
 
     if (name === 'remove') {
-      const chatId = payload.chatId
-      if (typeof chatId !== 'string') return
-      const sessions = snapshot.sessions.filter((known) => known.chatId !== chatId)
+      const { chatId, agentType, sessionId } = payload
+      if (typeof chatId !== 'string' || typeof agentType !== 'string' || typeof sessionId !== 'string') return
+      const kind = agentType === 'pi' || agentType === 'omp' ? agentType : undefined
+      const sessions = snapshot.sessions.filter((known) => !(known.chatId === chatId && known.agentType === kind && known.sessionId === sessionId))
       if (sessions.length === snapshot.sessions.length) return
       publish({ sessions, connection: snapshot.connection, shutdown: snapshot.shutdown })
       return

@@ -73,10 +73,12 @@ workflow 区分冻结定义与已保存执行。有执行时读 `autoApproved`�
 | --- | --- |
 | `POST /api/scheduler/maps/{filename}/preflight` | `managerTaskId`、`zone`、`userInput` 三个字符串及可选 `fileInputs: [{id,path}]`；文件 ID 只属于当前 Map 的 `map_input_rule.files` 接口，必需项可暂缺；未声明／重复 ID 或已提供文件不可读仍拒绝。请求的 `zone` 是稳定 ID，空要求传 `""`。整图检查成功返回 `workspaceName`，不创建 Run/Chat。 |
 | `POST /api/scheduler/maps/{filename}/prepare` | 保存可不完整的发起参数，分配 ID、创建目录并复制 Map；HTTP 201 返回待启动详情，不启动 Chat 或脚本。 |
-| `POST /api/scheduler/maps/{filename}/runs` | 直接发起，连续执行预启动与正式启动；最终校验读取本次副本。完成启动返回 HTTP 201 详情包；校验失败保留待启动记录，启动阶段失败可返回 HTTP 500 详情包及 `startupError`。不能忽略非 2xx 响应正文或盲目再次发起。 |
+| `POST /api/scheduler/maps/{filename}/launch-preview` | 发起参数同预检。返回 `previewId,title,message,expiresAt`，不启动管理者。调用者填写参数，用户查看完整只读预览后决定是否批准。 |
 | `PUT /api/workflow/runs/{id}/launch-options` | 保存待启动 Run 的发起参数，字段同预启动；允许不完整，正式启动接受后拒绝修改。 |
 | `POST /api/workflow/runs/{id}/validate` | 无请求体；只读校验当前副本与已保存的发起参数，无执行效果。通过不免除正式启动的再次校验。 |
-| `POST /api/workflow/runs/{id}/start` | 无请求体；重新读取并校验当前副本和参数，通过后冻结同一份内容并启动管理者。拒绝重复启动，不把启动阶段失败退回待启动。 |
+| `POST /api/workflow/runs/{id}/launch-preview` | 无请求体。读取已保存的预启动副本和发起参数，返回同样的确认预览。 |
+| `POST /api/workflow/launches/{previewId}/commit` | `{"approved":true}`。核实批准内容未变化后，自动预启动并执行。返回 `{"kind":"native","runId":"..."}` 或 `{"kind":"durable","chat":{...}}`。原生启动部分失败仍通过 Run 详情读取 `startupError`，不能把有回执误认为业务成功。重复提交沿用原发起身份，不新建第二次执行。 |
+| `GET /api/workflow/launches/{previewId}` | 只读核实原发起结果。返回实际执行目标，或明确的 pending/unknown 错误。回执未确认时使用此接口，不重新创建预览或重发业务。 |
 | `GET /api/workflow/runs` | 返回 `runs` 数组及有效 `pollIntervalSeconds`。`kind: "prepared"` 项含 `preparation` 和 `managed:false`；`kind: "execution"` 项保留可空 `run`、`managed`、`readError`。按创建时间倒序，同时间以 ID 排序；不可读项明确错误，不假造空 Run。 |
 | `GET /api/workflow/runs/{id}` | 待启动详情为 `kind:"prepared"`，`preparation` 含 `id,map,createdAt,mapPath,launchOptions`，无节点执行事实；候选 Map 错误不阻止读取准备信息。执行详情为 `kind:"execution"`，保留 `id`、可空 `run`、`managed`、`startupError`、`readError` 及可读时的 `reports`、`pendingReports`。必要记录不可读明确失败。 |
 | `GET /api/workflow/runs/{id}/map` | 待启动时读取当前候选 `map.json`；正式启动后读取冻结定义。返回普通 Map 格式；文件缺失、不可解析或执行节点身份不对应时明确报错，原 Map 不作回退。详情与准备信息独立读取。 |
@@ -138,7 +140,7 @@ Map 型 Bot 只保存 `map_file`，不固化管理者。具体 node 的 `manager
 
 父 execution 的可选 `childRunId` 与子 Run 的可选 `parent: {runId,nodeId,executionId}` 保存双向执行关联；普通执行／根 Run 省略它们，旧非嵌套记录仍可读取。两侧真实 Chat 引用相同、来源 Task／agent 一致且关联唯一时，该子 manager 才同时拥有子 Run 的管理者与父 execution 的节点角色。OMP／Pi 启动装配各自的 manager-chat 和 node-chat；没有新增 Task 类型或普遍放宽身份唯一性。`run`／`collect` 只定位子 Run，`context`／`report` 只定位关联的父 execution，包括保留的旧 execution；`approve` 也只批准真实父 execution，但旧子 manager 不能批准 retry 后的新 execution，旧执行的批准请求按陈旧执行拒绝。批准请求的 executionId 只校验已取得上下文，不能选择其他归属。请求不能指定其他 Run／execution／接收者来选择身份；同 Run 混用、缺少／错误／多重关联和复用原生 Session 仍拒绝。
 
-父 Run 的 `mapInput.runInput` 与调用子 Map 的父节点 `node.input` 组合为子 Run 新的 `mapInput.runInput`：两者均非空时按“父 Run 本次要求”和“调用节点委托”分段，只有一项非空时直接保留该项原文。每层重复同一规则，祖先输入继续保留；不拼入子 Map 其他节点的委托，不同步任何 Chat 后续对话。组合不替换用户原文中的词典变量，也不改变文件绑定。后续内部节点按通用机制取得所属 Run 背景与各自委托。
+父 Run 的 `mapInput.runInput` 与调用子 Map 的父节点 `node.input` 组合为子 Run 新的 `mapInput.runInput`：两者均非空时按“父 Run 本次要求”和“调用节点委托”分段，只有一项非空时直接保留该项原文。每层重复同一规则，祖先输入继续保留；不拼入子 Map 其他节点的委托，不同步任何 Chat 后续对话。组合不替换用户原文中的配置引用，也不改变文件绑定。后续内部节点按通用机制取得所属 Run 背景与各自委托。
 
 父节点本次已经解析的 `inputs: [{id,path}]` 按**本地 id 同名**作为子 Run 的 `mapInput.files`。例如上游输出 `upstream-result` 被父 node 规则绑定为 `child-material` 时，子接口必须声明 `child-material`，而不是上游输出名。每层只解析所属 Run 的输入；同名跨 Map／Run 不串材料。空接口和可选缺席合法，不生成占位路径；即使子接口必需项暂缺，也可启动子管理者；子 Run 同样从 `inputsReady=false` 开始，须由子管理者澄清、补齐并确认后，才能派发任何内部业务节点。父 execution 已冻结的 inputs 不因子 Run 后续绑定而改变。
 
@@ -176,13 +178,13 @@ Map 型 Bot 只保存 `map_file`，不固化管理者。具体 node 的 `manager
 
 根 Run 的 Map 文件输入声明与本次实际文件绑定分开维护，操作见 [Map 公开输入与输出规则](scheduler.md#map-公开输入与输出规则)。本次要求只传递业务文字，不编码 Run／execution 身份或文件发现协议；`mapInput.runInput` 和 `mapInput.files` 在运行背景分段显示，重新进入详情及后端重启后仍读持久事实。未提供即缺席，包括必需文件尚缺时也可启动管理者；不会生成占位地址或默认路径。已保存地址不承诺源文件正文不再变化。
 
-在 scheduler 选中 Map，可以直接发起，也可以先预启动。直接发起连续完成预启动与正式启动；预启动只分配身份和复制 Map，成功后进入 workflow 详情。待启动详情允许保存管理者 Task、zone、本次要求及文件输入，展示副本路径和只读图，并提供刷新、校验与正式启动。用户在外部编辑副本并保存后手动刷新；不提供 Map 编辑器。副本损坏时图区域显示错误，准备信息仍可读取。
+在 scheduler 选中 Map，可以直接发起，也可以先预启动。直接发起先展示完整确认预览，批准后连续完成预启动与正式启动，不再等待二次点击；预启动只分配身份和复制 Map，成功后进入 workflow 详情。待启动详情允许保存管理者 Task、zone、本次要求及文件输入，展示副本路径和只读图，并提供刷新、校验与正式启动。用户在外部编辑副本并保存后手动刷新；不提供 Map 编辑器。副本损坏时图区域显示错误，准备信息仍可读取。
 
-正式启动要求 manager 类型的 omp 或 pi Task 与已登记 zone。Workspace 名称来自管理者 zone 的目录名，不退回默认或当前 Workspace。独立校验不执行工作；正式启动重新校验当前副本及参数，失败保留同一待启动记录，通过后才生成节点事实、名称和固定位置绑定并冻结配置。三份 Bot 文档允许空文本，不是业务质量门禁。chief、Trigger 与子 Run 自动连续完成相同阶段，不等待人工编辑。
+正式启动要求 manager 类型的 Task 与已登记 zone。Pi/OMP 使用后端 Run，pi-durable 使用独立的 durable Map 调用，不伪造 chief 委派。Workspace 名称来自管理者 zone 的目录名，不退回默认或当前 Workspace。独立校验不执行工作；正式启动重新校验当前副本及参数，失败保留同一待启动记录，通过后才生成节点事实、名称和固定位置绑定并冻结配置。三份 Bot 文档允许空文本，不是业务质量门禁。chief、Trigger 与子 Run 自动连续完成相同阶段，不等待人工编辑。
 
 启动前请确认角色 Task 的固定扩展入口与所选宿主匹配，已在部署的 pi-pidgin 中交付并可加载；各宿主不自动续接其他会话，且管理者能按绝对路径读取 Map、本说明及运行记录。原 Map 的编辑只影响之后预启动复制的 Run；正在使用的 Bot、Task 等引用不是运行环境快照。本服务对已提供的实际文件输入在根启动、输入准备与节点派发前检查存在且可打开；管理者另行负责输入语义核实，服务端不自动探测业务内容正确性或持续可用性，也不修改原生会话目录。缺失扩展入口会明确拒绝启动，不用空扩展代替。
 
-auto `connect-bot` 是发起与 Resume 的必需集成，manager 与 node 必须完成有效接入后才能执行业务请求。它不替代 Run 关联与角色授权；共享接入 token 不向模型暴露。关闭接入或进入离线保留期后，角色请求必须拒绝；原生会话切换保持 Chat 接入，但仍取消旧原生请求和审批。固定入口与适用角色统一在 Suite 页面只读查看，未选择 Suite 也加载。
+在原生 Pi/OMP 路径，auto `connect-bot` 是发起与 Resume 的必需集成，manager 与 node 必须完成有效接入后才能执行业务请求。它不替代 Run 关联与角色授权；共享接入 token 不向模型暴露。关闭接入或进入离线保留期后，角色请求必须拒绝；原生会话切换保持 Chat 接入，但仍取消旧原生请求和审批。固定入口与适用角色统一在 Suite 页面只读查看，未选择 Suite 也加载。
 
 新启动的原生会话身份及其独立性由宿主保证。首次节点派发、合法 retry 和嵌套 Map 节点启动均不扫描历史 Run 排重；保留官方身份来源、类型、路径／文件头及 cwd 校验，保存当前执行关联后才提交 Task.prompt 与 node.input。无关历史 Run 不可解析不阻断该启动路径；不因此迁移旧记录、补批准字段或自动恢复失败执行。已有 Chat 恢复、派发核实及报告／批准等操作的身份归属校验保持不变。
 
@@ -284,7 +286,7 @@ Map 的 `map_input_rule.description` 只承载非文件的总体要求，非空�
 
 普通 Task 型目标沿 node、Bot、normal Task 解析完整 task launch config 和 env config，在本次解析的 zone 创建独立原生 Chat。固定 zone 沿用 Run 快照，动态 zone 按本次人工选择或输入材料解析；位置必须仍安全、可用。目标 Workspace 只取已保存的管理者实际 Workspace ID；目标不存在或查询失败即报错，不按目录名重选，不退回当前/默认 Workspace。新 Chat 的业务身份必须不同于本 Run 的管理者及已有 node Chat，宿主返回的 cwd 必须与本次保存的 zone 实际路径一致。真实关联保存前不提交初始指示；运行文件锁不跨宿主调用。
 
-节点初始输入按原有 Skill → Task 固定 prompt → 本次 input 组合规则提交。本次 input 包含自身 node 标识/名称、运行说明及三份记录的绝对路径，并在业务原文外提供独立策略控制段，明确本次 `auto_approved: true|false` 及行为定义，另以独立背景段给出 `mapInput.runInput`，命名文件输入段只给地址，最后提供经本机词典单次替换的 node.input。节点按其中的条件式指引在适用时读取业务资料，后端不展开正文，也不为管理者注入 Map 专属验收要求。Task 固定 prompt 与 node.input 使用同一词典快照，不替换本次业务原文、规则 JSON、文件地址、报告或产物；不附 Bot 文档、完整 Map、上游聊天或文件正文。只有替换前的 Task 固定 prompt 含未转义且闭合的 `${key}` 时，系统才追加字典路径，供 agent 直接读取原始定义时使用。`$${key}`、未闭合写法、用户或其他消息段与替换值均不触发。管理者与节点均获知管理者 zone 下 `.manager-zone/.workflow/<Run ID>` 的中间资料位置；该位置按 Run 区分、与 node 执行 zone 解耦，不建立背景副本、每 node 子目录或输出预分配协议，不限制业务产物的地址，也不是输出登记白名单。框架不替节点创建业务文件或读取其正文。node 应主动按需读取说明与记录，在自身 zone 工作；记录路径可以位于 zone 外，不按 cwd 推导替代路径，也不增加可读性门禁。node 不得通过自行退出、停轮或报告假定完成交接，流程推进由管理者显式决定。
+节点初始输入按原有 Skill → Task 固定 prompt → 本次 input 组合规则提交。本次 input 包含自身 node 标识/名称、运行说明及三份记录的绝对路径，并在业务原文外提供独立策略控制段，明确本次 `auto_approved: true|false` 及行为定义，另以独立背景段给出 `mapInput.runInput`，命名文件输入段只给地址，最后提供经已加载配置单次替换的 node.input。节点按其中的条件式指引在适用时读取业务资料，后端不展开正文，也不为管理者注入 Map 专属验收要求。Task 固定 prompt 与 node.input 使用同一启动配置快照，不替换本次业务原文、规则 JSON、文件地址、报告或产物；不附 Bot 文档、完整 Map、上游聊天或文件正文。只有替换前的 Task 固定 prompt 含未转义且闭合的 `${key}` 时，系统才追加字典路径，供 agent 直接读取原始定义时使用。`$${key}`、未闭合写法、用户或其他消息段与替换值均不触发。管理者与节点均获知管理者 zone 下 `.manager-zone/.workflow/<Run ID>` 的中间资料位置；该位置按 Run 区分、与 node 执行 zone 解耦，不建立背景副本、每 node 子目录或输出预分配协议，不限制业务产物的地址，也不是输出登记白名单。框架不替节点创建业务文件或读取其正文。node 应主动按需读取说明与记录，在自身 zone 工作；记录路径可以位于 zone 外，不按 cwd 推导替代路径，也不增加可读性门禁。node 不得通过自行退出、停轮或报告假定完成交接，流程推进由管理者显式决定。
 
 派发读取 Map 的 `input_rule`／`output_rule` 数组，并固定为本次执行的 `inputRule`／`outputRule`；`type: file` 使用本次 Run 已确定的 zone 绑定解析相对 `path`，可选 `zone_id` 缺省时使用 manager zone，并检查文件存在、可读及 zone 安全边界；`type: run` 只按本 Run 的 `mapInput.files` 解析 `run_file_ref` 引用的本 Map 已声明文件项，用本地 `id` 重命名，未提供可选项明确缺席，不接受其他 Run 选择；`type: node` 按 `source_node_ref` 定位同 Run 的提供方节点，在其当前 execution 的输出中查找 `node_output_ref`。输出 ID 是逻辑交接标识，不是文件名。解析只取 `messages.jsonl` 中适用执行的报告 `outputs: [{id,path}]`，按追加顺序累积覆盖；省略保留，新 execution 不继承，旧执行迟到报告不污染当前执行。不解析报告正文、扫描目录或聊天，也不另存输出 registry。保存报告成功即可解析，不等待通知，通知失败不使地址失效；所有解析出的实际地址在本次派发前仍须存在且可打开，失败不启动对应消费者。
 

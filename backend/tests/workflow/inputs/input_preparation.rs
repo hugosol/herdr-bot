@@ -15,7 +15,7 @@ async fn prepare(s: &Scenario, files: Value, confirmed: bool, reason: &str, expe
 #[tokio::test]
 async fn fileless_runs_require_explicit_preparation_before_business_dispatch() {
     let s = Scenario::new().await;
-    let started = post_json_over_tcp(s.server.addr(), "/api/scheduler/maps/work.json/runs", &json!({"managerTaskId":s.manager_task,"zone":s.zone,"userInput":"approved business scope; no inferred bindings"}).to_string()).await;
+    let started = common::launch_map(s.server.addr(), "/api/scheduler/maps/work.json/launch-preview", &json!({"managerTaskId":s.manager_task,"zone":s.zone,"userInput":"approved business scope; no inferred bindings"}).to_string()).await;
     assert_eq!(started.status, 201, "{}", started.body);
     // The fixture's initial native identity is manager-05; use the associated
     // identity rather than selecting a Run in manager requests.
@@ -38,8 +38,8 @@ async fn drafts_confirmation_authority_and_replacement_preserve_the_gate() {
     declare_inputs(&s, json!([{"id":"brief","required":true},{"id":"approval","required":true}])).await;
     save_node(&s, "B", json!([{"id":"local","type":"run","run_file_ref":"brief"}]), json!([])).await;
     s.herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"prepare-manager"},"native_cwd":s.data.path()}));
-    let started = post_json_over_tcp(s.server.addr(), "/api/scheduler/maps/work.json/runs", &json!({"managerTaskId":s.manager_task,"zone":s.zone,"userInput":"Business text is not semantic approval"}).to_string()).await;
-    assert_eq!(started.status, 201, "{}", started.body);
+    let started = common::launch_map(s.server.addr(), "/api/scheduler/maps/work.json/launch-preview", &json!({"managerTaskId":s.manager_task,"zone":s.zone,"userInput":"Business text is not semantic approval"}).to_string()).await;
+    assert_eq!(started.status, 200, "{}", started.body);
     assert_eq!(snapshot(&s).await["inputsReady"], false);
     let calls = s.herdr.calls();
     for nodes in [json!(["A"]), json!(["A","B"])] {
@@ -48,7 +48,7 @@ async fn drafts_confirmation_authority_and_replacement_preserve_the_gate() {
     }
     s.agent_body("prepare-manager", "/api/workflow/manager/retry", json!({"nodeId":"A","confirmed":true,"reason":"Not a preparation"}), 409).await;
     let addr = s.server.addr();
-    let stranger = ChatCredentials::register(addr, "stranger", json!({"cwd":s.data.path(),"agentType":"omp"})).await;
+    let stranger = ChatCredentials::register(addr, "stranger", json!({"cwd":s.data.path(),"business":true,"agentType":"omp"})).await;
     let denied = agent_post(addr, &stranger, "/api/workflow/manager/prepare_inputs", json!({"fileInputs":[],"confirmed":false,"reason":""})).await;
     assert_eq!(denied.status, 403, "{}", denied.body);
     assert_eq!(serde_json::from_str::<Value>(&denied.body).unwrap()["code"], "manager-unassociated");

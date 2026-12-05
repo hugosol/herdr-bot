@@ -25,6 +25,13 @@ fn main() {
         }
     }
     child.args(&args).stdin(Stdio::inherit());
+    let selected_session = if args.first().is_some_and(|arg| arg == "agent")
+        && args.get(1).is_some_and(|arg| arg == "start") {
+        fs::read_to_string(root.join("selected-session")).ok()
+    } else { None };
+    if let Some(file) = &selected_session {
+        child.args(["--session", file.trim()]);
+    }
     let prompt = args.first().is_some_and(|s| s == "agent")
         && args.get(1).is_some_and(|s| s == "prompt");
     let notification = prompt && record_args.get(3).is_some_and(|s| s.starts_with("Chief report\nReport: "));
@@ -37,7 +44,7 @@ fn main() {
     let name = format!("{at}-{}", std::process::id());
     let temporary = calls.join(format!("{name}.tmp"));
     let mut record = OpenOptions::new().create_new(true).write(true).open(&temporary).unwrap();
-    let bytes = serde_json::to_vec(&json!({"argv": record_args, "notification": notification, "workflowNotification": workflow_notification, "rejected": rejected})).unwrap();
+    let bytes = serde_json::to_vec(&json!({"argv": record_args, "notification": notification, "workflowNotification": workflow_notification, "rejected": rejected, "selectedSession": selected_session})).unwrap();
     record.write_all(&bytes).unwrap();
     drop(record);
     fs::rename(temporary, calls.join(format!("{name}.json"))).unwrap();
@@ -58,6 +65,11 @@ fn main() {
         fs::create_dir_all(&receipts).unwrap();
         fs::write(receipts.join(format!("{name}.tmp")), serde_json::to_vec(&record).unwrap()).unwrap();
         fs::rename(receipts.join(format!("{name}.tmp")), receipts.join(format!("{name}.json"))).unwrap();
+        if output.status.success() && config["dropSubmissionReceipt"].as_bool() == Some(true) {
+            // The installed host already acted. A successful process exit with
+            // no reply is unconfirmed, not a pre-send rejection.
+            return;
+        }
         if started_false {
             let mut response: Value = serde_json::from_slice(&output.stdout).unwrap();
             response["started"] = false.into();

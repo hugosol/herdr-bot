@@ -8,7 +8,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Catalog {
     pub agents: Vec<AgentOption>,
@@ -16,13 +16,13 @@ pub struct Catalog {
     pub skills: Vec<SkillOption>,
     pub extensions: Vec<ExtensionOption>,
 }
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct AgentOption {
     pub id: Agent,
     pub label: String,
 }
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ModelOption {
     pub id: String,
@@ -31,7 +31,7 @@ pub struct ModelOption {
     #[serde(default)]
     pub thinking: BTreeMap<String, Vec<String>>,
 }
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct SkillOption {
     pub id: String,
@@ -76,11 +76,64 @@ pub(crate) struct FixedExtensionOption {
 /// Runtime context is supplied by the launch owner, never by extension metadata.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub enum ExecutionRole { Standalone, Manager, Node, NestedManager, Chief, ChiefDelegated }
+pub enum ExecutionRole {
+    #[serde(alias = "chiefDelegated")]
+    Standalone,
+    Manager,
+    Node,
+    NestedManager,
+    Chief,
+}
 
 impl From<TaskType> for ExecutionRole {
     fn from(task_type: TaskType) -> Self {
         match task_type { TaskType::Normal => Self::Standalone, TaskType::Manager => Self::Manager, TaskType::Chief => Self::Chief }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct ExtensionScope {
+    role: ExecutionRole,
+    chief_report: bool,
+}
+
+impl From<ExecutionRole> for ExtensionScope {
+    fn from(role: ExecutionRole) -> Self { Self { role, chief_report: false } }
+}
+
+impl ExtensionScope {
+    pub(crate) fn with_chief_report(self) -> Self { Self { chief_report: true, ..self } }
+
+    pub(crate) fn required_ids(self, agent: Agent) -> impl Iterator<Item = &'static str> {
+        FIXED_CAPABILITIES.into_iter().filter_map(move |(capability, omp, pi)| {
+            if capability == FixedCapability::Chief || !capability.enabled(self) { return None; }
+            match agent {
+                Agent::Omp => Some(omp),
+                Agent::Pi => Some(pi),
+                Agent::PiDurable => None,
+            }
+        })
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FixedCapability { Manager, Node, Chief, ChiefReport }
+
+const FIXED_CAPABILITIES: [(FixedCapability, &str, &str); 4] = [
+    (FixedCapability::Manager, "omp-manager-chat", "pi-manager-chat"),
+    (FixedCapability::Node, "omp-node-chat", "pi-node-chat"),
+    (FixedCapability::Chief, "omp-chief-chat", "pi-chief-chat"),
+    (FixedCapability::ChiefReport, "omp-chief-report", "pi-chief-report"),
+];
+
+impl FixedCapability {
+    fn enabled(self, scope: ExtensionScope) -> bool {
+        match self {
+            Self::Manager => matches!(scope.role, ExecutionRole::Manager | ExecutionRole::NestedManager),
+            Self::Node => matches!(scope.role, ExecutionRole::Node | ExecutionRole::NestedManager),
+            Self::Chief => scope.role == ExecutionRole::Chief,
+            Self::ChiefReport => scope.chief_report,
+        }
     }
 }
 
@@ -99,17 +152,32 @@ impl Catalog {
             }
             extension.entrypoint = roots.resolve(&extension.entrypoint, path.parent().unwrap_or_else(|| Path::new(".")))
                 .map_err(|error| TaskError::Metadata(format!("扩展 {} 路径：{error:#}", extension.id)))?;
-            let roles = [(ExecutionRole::Standalone, "standalone"), (ExecutionRole::Manager, "manager"), (ExecutionRole::Node, "node"), (ExecutionRole::Chief, "chief"), (ExecutionRole::ChiefDelegated, "chief-delegated")]
-                .into_iter().filter_map(|(role, name)| extension.applies_to(extension.agent, role).then_some(name)).collect();
+            let roles = [
+                (ExecutionRole::Standalone.into(), "standalone"),
+                (ExecutionRole::Manager.into(), "manager"),
+                (ExecutionRole::Node.into(), "node"),
+                (ExecutionRole::Chief.into(), "chief"),
+                (ExtensionScope::from(ExecutionRole::Standalone).with_chief_report(), "chief-delegated"),
+            ].into_iter().filter_map(|(scope, name)| extension.applies_to(extension.agent, scope).then_some(name)).collect();
             options.push(FixedExtensionOption { extension, roles });
         }
         Ok(options)
     }
 
+    pub(super) fn load_source(path: &Path, roots: &crate::paths::Roots) -> Result<toml::Table, TaskError> {
+        let raw = Self::read(path)?;
+        Self::parse_paths(path, roots, false, &raw)?;
+        toml::from_str(&raw)
+            .map_err(|error| TaskError::Metadata(format!("选项元数据 {}：TOML：{error}", path.display())))
+    }
+
+    fn read(path: &Path) -> Result<String, TaskError> {
+        crate::files::FileStore::default().read_to_string(path)
+            .map_err(|error| TaskError::Metadata(format!("选项元数据 {}：读取失败：{error}", path.display())))
+    }
+
     fn load_paths(path: &Path, roots: &crate::paths::Roots, preserve_roots: bool) -> Result<Self, TaskError> {
-        let raw = crate::files::FileStore::default().read_to_string(path)
-            .map_err(|error| TaskError::Metadata(format!("选项元数据 {}：读取失败：{error}", path.display())))?;
-        Self::parse_paths(path, roots, preserve_roots, &raw)
+        Self::parse_paths(path, roots, preserve_roots, &Self::read(path)?)
     }
 
     fn parse_paths(path: &Path, roots: &crate::paths::Roots, preserve_roots: bool, raw: &str) -> Result<Self, TaskError> {
@@ -121,7 +189,7 @@ impl Catalog {
                 if !extension.entrypoint.as_os_str().is_empty() {
                     let resolved = roots.resolve(&extension.entrypoint, base)
                         .map_err(|error| format!("扩展 {} 路径：{error:#}", extension.id))?;
-                    if !preserve_roots || !extension.entrypoint.to_string_lossy().starts_with("${roots.") {
+                    if !preserve_roots || !extension.entrypoint.to_string_lossy().starts_with("${") {
                         extension.entrypoint = resolved;
                     }
                 }
@@ -221,7 +289,10 @@ impl Catalog {
             }
         }
         for extension in &self.extensions {
-            if let Some((agent, _)) = extension.role() {
+            if extension.agent == Agent::PiDurable {
+                return Err(format!("pi-durable 不支持扩展 {}", extension.id));
+            }
+            if let Some((agent, _)) = extension.capability() {
                 if extension.agent != agent || extension.kind != ExtensionKind::Fixed {
                     return Err(format!("角色扩展 {} 必须属于对应 agent 且为固定扩展", extension.id));
                 }
@@ -237,6 +308,7 @@ impl Catalog {
             // launch rejects it below; Resume can skip it without losing peers.
         }
         for agent in &self.agents {
+            if agent.id == Agent::PiDurable { continue; }
             if !self
                 .extensions
                 .iter()
@@ -298,6 +370,7 @@ impl Catalog {
             }
         }
         if let Some(skill) = skill {
+            if agent == Agent::PiDurable { return Err(TaskError::DurableOptionsUnsupported); }
             if !self.skills.iter().any(|v| v.id == skill) {
                 return Err(TaskError::UnknownSkill(skill.into()));
             }
@@ -358,19 +431,25 @@ impl Catalog {
     }
 
     pub fn resolve_for_role(&self, task: &Task, role: ExecutionRole) -> Result<ResolvedPreset, TaskError> {
+        self.resolve_for_scope(task, role.into())
+    }
+
+    pub(crate) fn resolve_for_scope(&self, task: &Task, scope: ExtensionScope) -> Result<ResolvedPreset, TaskError> {
+        task.agent.require_herdr()?;
+        let trigger = self.resolve_trigger(task)?;
+        Ok(ResolvedPreset { role: scope.role, env: self.resolve_env(task.agent, scope)?, trigger })
+    }
+
+    pub(crate) fn resolve_trigger(&self, task: &Task) -> Result<ResolvedTriggerConfig, TaskError> {
         self.validate_selection(task.agent, &task.trigger.model, &task.trigger.thinking, task.trigger.skill.as_deref())?;
-        Ok(ResolvedPreset {
-            role,
-            env: self.resolve_env(task.agent, role)?,
-            trigger: ResolvedTriggerConfig {
-                provider_model: self.models.iter()
-                    .find(|v| v.id == task.trigger.model)
-                    .and_then(|v| v.provider_model.clone()),
-                thinking: (task.trigger.thinking != "default").then(|| task.trigger.thinking.clone()),
-                native_skill: task.trigger.skill.as_ref()
-                    .and_then(|id| self.skills.iter().find(|v| &v.id == id))
-                    .map(|v| v.native_name.clone()),
-            },
+        Ok(ResolvedTriggerConfig {
+            provider_model: self.models.iter()
+                .find(|v| v.id == task.trigger.model)
+                .and_then(|v| v.provider_model.clone()),
+            thinking: (task.trigger.thinking != "default").then(|| task.trigger.thinking.clone()),
+            native_skill: task.trigger.skill.as_ref()
+                .and_then(|id| self.skills.iter().find(|v| &v.id == id))
+                .map(|v| v.native_name.clone()),
         })
     }
 
@@ -381,24 +460,17 @@ impl Catalog {
 
     /// Resolve only the current session environment. Trigger choices may have
     /// become invalid since the Task was saved and are deliberately not consulted.
-    pub fn resolve_env(&self, agent: Agent, role: ExecutionRole) -> Result<ResolvedEnvConfig, TaskError> {
+    fn resolve_env(&self, agent: Agent, scope: ExtensionScope) -> Result<ResolvedEnvConfig, TaskError> {
         self.connect_bot(agent)?;
-        let required: &[ExecutionRole] = match role {
-            ExecutionRole::Standalone | ExecutionRole::Chief => &[],
-            ExecutionRole::NestedManager => &[ExecutionRole::Manager, ExecutionRole::Node],
-            ExecutionRole::Manager => &[ExecutionRole::Manager],
-            ExecutionRole::Node => &[ExecutionRole::Node],
-            ExecutionRole::ChiefDelegated => &[ExecutionRole::ChiefDelegated],
-        };
-        for required in required {
-            if !self.extensions.iter().any(|extension| extension.role() == Some((agent, *required))) {
-                return Err(TaskError::Metadata("当前目录缺少执行角色对应的固定扩展。".into()));
+        for id in scope.required_ids(agent) {
+            if !self.extensions.iter().any(|extension| extension.id == id) {
+                return Err(TaskError::Metadata(format!("当前目录缺少必需的固定扩展「{id}」。")));
             }
         }
         Ok(ResolvedEnvConfig {
             suite_args: Vec::new(),
             extensions: self.extensions.iter().filter(|extension| {
-                extension.applies_to(agent, role) && extension.kind == ExtensionKind::Fixed
+                extension.applies_to(agent, scope) && extension.kind == ExtensionKind::Fixed
             }).cloned().collect(),
         })
     }
@@ -406,24 +478,35 @@ impl Catalog {
 
 /// A creation snapshot keeps launch-only actions separate from session resources.
 /// The persisted Task and HTTP representation do not change format.
+#[derive(Clone, Deserialize, Serialize)]
 pub struct ResolvedPreset {
     pub(crate) role: ExecutionRole,
     pub trigger: ResolvedTriggerConfig,
     pub env: ResolvedEnvConfig,
 }
 
+#[derive(Clone, Deserialize, Serialize)]
 pub struct ResolvedTriggerConfig {
     pub provider_model: Option<String>,
     pub thinking: Option<String>,
     pub native_skill: Option<String>,
 }
 
+#[derive(Clone, Deserialize, Serialize)]
 pub struct ResolvedEnvConfig {
     pub extensions: Vec<ExtensionOption>,
     pub suite_args: Vec<String>,
 }
 
 impl ResolvedEnvConfig {
+    pub(crate) fn has_business_tools(&self) -> bool {
+        self.extensions.iter().any(|extension| extension.capability().is_some())
+    }
+
+    pub(crate) fn has_chief_tools(&self) -> bool {
+        self.extensions.iter().any(|extension| matches!(extension.capability(), Some((_, FixedCapability::Chief))))
+    }
+
     /// Inspect this creation's extension files or directory roots for readability.
     /// Directory discovery and package interpretation remain owned by the target agent.
     /// Never import, execute, or probe extension services.
@@ -441,23 +524,16 @@ impl ExtensionOption {
         matches!((self.agent, self.id.as_str()), (Agent::Omp, "omp-connect-bot") | (Agent::Pi, "pi-connect-bot"))
     }
 
-    fn role(&self) -> Option<(Agent, ExecutionRole)> {
-        match self.id.as_str() {
-            "omp-manager-chat" => Some((Agent::Omp, ExecutionRole::Manager)),
-            "pi-manager-chat" => Some((Agent::Pi, ExecutionRole::Manager)),
-            "omp-node-chat" => Some((Agent::Omp, ExecutionRole::Node)),
-            "pi-node-chat" => Some((Agent::Pi, ExecutionRole::Node)),
-            "omp-chief-chat" => Some((Agent::Omp, ExecutionRole::Chief)),
-            "pi-chief-chat" => Some((Agent::Pi, ExecutionRole::Chief)),
-            "omp-chief-report" => Some((Agent::Omp, ExecutionRole::ChiefDelegated)),
-            "pi-chief-report" => Some((Agent::Pi, ExecutionRole::ChiefDelegated)),
-            _ => None,
-        }
+    fn capability(&self) -> Option<(Agent, FixedCapability)> {
+        FIXED_CAPABILITIES.into_iter().find_map(|(capability, omp, pi)| {
+            if self.id == omp { Some((Agent::Omp, capability)) }
+            else if self.id == pi { Some((Agent::Pi, capability)) }
+            else { None }
+        })
     }
 
-    pub fn applies_to(&self, agent: Agent, role: ExecutionRole) -> bool {
-        self.agent == agent && self.role().is_none_or(|required| required == (agent, role)
-            || role == ExecutionRole::NestedManager && matches!(required.1, ExecutionRole::Manager | ExecutionRole::Node))
+    pub(crate) fn applies_to(&self, agent: Agent, scope: ExtensionScope) -> bool {
+        self.agent == agent && self.capability().is_none_or(|(_, capability)| capability.enabled(scope))
     }
 
     /// Check availability only; the agent remains responsible for loading.

@@ -48,15 +48,57 @@ pub(super) async fn native_from_agent(agent: &Value, kind: &str, deadline: tokio
         }
 }
 
-pub(crate) async fn read_native_id(path: &str, kind: &str) -> Result<String, HerdrError> {
-    Ok(read_native_file(path, kind).await?.require(None)?.session_id)
-}
-
 pub(crate) async fn read_existing_native_id(path: &str, kind: &str) -> Result<Option<String>, HerdrError> {
     Ok(match read_native_file(path, kind).await? {
         NativeHeader::Present(native) => Some(native.session_id),
         NativeHeader::Missing(_) => None,
     })
+}
+
+/// Only OMP's explicit continuation links can change a restore's native target.
+/// Read metadata in the observed file's directory, never transcripts or global history.
+pub(super) async fn omp_continues(selected_id: &str, selected_file: Option<&str>, actual: &NativeSession) -> bool {
+    let Some(actual_file) = actual.session_file.as_deref() else { return false; };
+    let selected_id = selected_id.to_owned();
+    let selected_file = selected_file.map(PathBuf::from);
+    let actual_id = actual.session_id.clone();
+    let actual_file = PathBuf::from(actual_file);
+    let deadline = tokio::time::Instant::now() + QUERY_TIMEOUT;
+    tokio::task::spawn_blocking(move || {
+        use std::collections::{HashMap, HashSet};
+        let actual_file = actual_file.canonicalize().ok()?;
+        let directory = actual_file.parent()?;
+        let selected_file = match selected_file {
+            Some(file) => {
+                let file = file.canonicalize().ok()?;
+                if file.parent() != Some(directory) { return None; }
+                Some(file)
+            }
+            None => None,
+        };
+        let mut headers = HashMap::new();
+        for entry in std::fs::read_dir(directory).ok()? {
+            if tokio::time::Instant::now() >= deadline { return None; }
+            let entry = entry.ok()?;
+            if !entry.file_type().ok()?.is_file() || entry.path().extension().is_none_or(|ext| ext != "jsonl") { continue; }
+            let Ok((NativeHeader::Present(native), parent)) = read_native_metadata(entry.path(), true, deadline) else { continue; };
+            // Duplicate IDs cannot establish which native file a link refers to.
+            headers.entry(native.session_id).and_modify(|header| *header = None)
+                .or_insert(Some((entry.path(), parent)));
+        }
+        let mut current = actual_id;
+        let mut visited = HashSet::new();
+        for _ in 0..64 {
+            if tokio::time::Instant::now() >= deadline || !visited.insert(current.clone()) { return None; }
+            let (file, parent) = headers.get(&current)?.as_ref()?;
+            if visited.len() == 1 && file != &actual_file { return None; }
+            if current == selected_id {
+                return selected_file.as_ref().is_none_or(|selected| selected == file).then_some(());
+            }
+            current = parent.as_ref()?.clone();
+        }
+        None
+    }).await.is_ok_and(|result| result.is_some())
 }
 
 async fn read_native_file(path: &str, kind: &str) -> Result<NativeHeader, HerdrError> {
@@ -68,16 +110,8 @@ async fn read_native_file(path: &str, kind: &str) -> Result<NativeHeader, HerdrE
         .map_err(|error| native_error(&format!("native identity reader failed: {error}")))?
 }
 
-pub(super) fn saved_pending_native_session(selected: &crate::chats::history::HistorySelection) -> Option<NativeSession> {
-    if !matches!(selected.agent_type.as_deref(), Some("omp" | "pi")) { return None; }
-    let path = Path::new(selected.startup_identity_path.as_deref()?);
-    pending_native_session(path, selected.cwd.as_deref())
-        .filter(|identity| identity.session_id == selected.session_id)
-}
-
 /// OMP and Pi default native filenames embed the already-minted session ID. This
-/// is only evidence for a new launch or an exact persisted startup mapping;
-/// it must never turn an arbitrary missing history file into a live identity.
+/// is evidence for a new live session, not for restoring a history file.
 fn pending_native_session(path: &Path, cwd: Option<&str>) -> Option<NativeSession> {
     if !path.is_absolute() { return None; }
     let cwd = cwd.filter(|cwd| Path::new(cwd).is_absolute())?;
@@ -138,13 +172,17 @@ impl NativeHeader {
 }
 
 fn read_native_header(path: PathBuf, allow_title_metadata: bool, deadline: tokio::time::Instant) -> Result<NativeHeader, HerdrError> {
+    read_native_metadata(path, allow_title_metadata, deadline).map(|(header, _)| header)
+}
+
+fn read_native_metadata(path: PathBuf, allow_title_metadata: bool, deadline: tokio::time::Instant) -> Result<(NativeHeader, Option<String>), HerdrError> {
     use std::io::Read;
     if tokio::time::Instant::now() >= deadline {
         return Err(native_error("native identity acquisition deadline expired"));
     }
     let mut file = match std::fs::File::open(&path) {
         Ok(file) => file,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(NativeHeader::Missing(error)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok((NativeHeader::Missing(error), None)),
         Err(error) => return Err(native_error(&format!("native header unavailable: {error}"))),
     };
     let mut line = Vec::with_capacity(512);
@@ -175,7 +213,8 @@ fn read_native_header(path: PathBuf, allow_title_metadata: bool, deadline: tokio
             Some("session") => {
                 let id = nonempty(metadata.get("id")).ok_or_else(|| native_error("native header has no ID"))?;
                 let cwd = nonempty(metadata.get("cwd")).ok_or_else(|| native_error("native header has no cwd"))?;
-                return Ok(NativeHeader::Present(NativeSession { session_id: id.to_owned(), cwd: cwd.to_owned(), session_file: Some(path.to_string_lossy().into_owned()), startup_identity_path: None }));
+                let continuation = allow_title_metadata.then(|| nonempty(metadata.get("continuationOf"))).flatten().map(str::to_owned);
+                return Ok((NativeHeader::Present(NativeSession { session_id: id.to_owned(), cwd: cwd.to_owned(), session_file: Some(path.to_string_lossy().into_owned()), startup_identity_path: None }), continuation));
             }
             _ => return Err(native_error("expected native session header, not conversation content")),
         }

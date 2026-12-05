@@ -1,7 +1,8 @@
 import fs from 'node:fs'
+import { launchNativeMap } from '../support/mapLaunch'
 import path from 'node:path'
 import { test, expect, type Page, type Locator, type TestInfo } from '@playwright/test'
-import { fixtureChatConnection, fixtureChatId, historyChat, postWorkflowFixture, retireChat, startServer, type E2EServer } from '../support/support'
+import { fixtureChatConnection, fixtureChatId, historyCatalog, historyChat, postWorkflowFixture, retireChat, startServer, type E2EServer } from '../support/support'
 import { expectNoHorizontalOverflow } from '../support/ui'
 
 let server: E2EServer | null = null
@@ -10,7 +11,7 @@ const reference = (chatId: string) => ({ chatId, workspaceId: 'saved-workspace',
 const target = (id: string, pane: string) => ({ agent: 'omp', name: `decoy-name-${id}`, workspace_id: 'live-workspace', tab_id: `live-tab-${pane}`, pane_id: pane, focused: false, agent_session: { source: 'herdr:omp', agent: 'omp', kind: 'id', value: id } })
 async function fixture(condition: 'missing' | 'invalid' | 'mismatch' = 'missing') {
   server = await startServer({ separateCwd: true, herdr: { behavior: { agents: [target('manager-native', 'manager-pane'), target('current-native', 'current-pane'), target('old-native', 'old-pane'), target('wrong-native', 'decoy-pane')] } } })
-  fs.writeFileSync(path.join(path.dirname(server.configPath), 'session-history.json'), JSON.stringify(['manager-native', 'current-native', 'old-native'].map(sessionId => historyChat({ sessionId, agentType: 'omp', cwd: server!.cwd, sessionName: 'Same display name', firstRecordedAt: 1000 }))))
+  fs.writeFileSync(path.join(path.dirname(server.configPath), 'session-history.json'), JSON.stringify(historyCatalog(['manager-native', 'current-native', 'old-native'].map(sessionId => historyChat({ sessionId, agentType: 'omp', cwd: server!.cwd, sessionName: 'Same display name', firstRecordedAt: 1000 })))))
   const directory = path.join(server.cwd, '.data/workflow-runs/history-run')
   fs.mkdirSync(directory, { recursive: true })
   if (condition !== 'missing') {
@@ -44,7 +45,7 @@ async function resume(page: Page, scope: Locator, chatId: string, sessionId: str
   })
   await link.click()
   expect((await (await history).json()).sessions.map((chat: { chatId: string }) => chat.chatId)).toEqual([chatId])
-  const record = page.getByRole('listitem').filter({ has: page.locator(`code[title="${sessionId}"]`) })
+  const record = page.getByRole('listitem').filter({ has: page.getByText(sessionId, { exact: true }) })
   const response = page.waitForResponse(reply => reply.url().endsWith('/api/chats/resume') && reply.request().method() === 'POST')
   await record.getByRole('button', { name: 'Resume', exact: true }).click()
   const reply = await response
@@ -154,7 +155,7 @@ test('P15.04 P53.01 P68.09 workflow Resume keeps launch model and thinking with 
     return file
   }
   native('real-dispatch-manager')
-  const { id } = await post('/api/scheduler/maps/resume.json/runs', { managerTaskId: managerTask.id, zone, userInput: 'RUN INPUT ONLY' }, 201)
+  const { id } = await launchNativeMap(host, 'resume.json', { managerTaskId: managerTask.id, zone, userInput: 'RUN INPUT ONLY' })
   const managerChatId = fixtureChatId(host, 'real-dispatch-manager')
   await post('/api/workflow/manager/prepare_inputs', { chatId: managerChatId, fileInputs: [{ id: 'real-brief', path: brief }], confirmed: true, reason: 'Reviewed history fixture inputs' })
   const sessionFile = native('real-dispatch-node')
@@ -168,7 +169,7 @@ test('P15.04 P53.01 P68.09 workflow Resume keeps launch model and thinking with 
   const initialStart = initialCalls.filter(call => call.kind === 'agent_start').at(-1)!
   expect((initialStart.args as string[]).slice(0, 4)).toEqual(['--model', 'openai-codex/gpt-6.1-sol', '--thinking', 'high'])
   const sourceHistory = JSON.parse(fs.readFileSync(path.join(root, 'session-history.json'), 'utf8'))
-  expect(sourceHistory.find((chat: { chatId: string }) => chat.chatId === node.chatId).sourceTaskId).toBe(nodeTask.id)
+  expect(sourceHistory.sessions.find((chat: { chatId: string }) => chat.chatId === node.chatId).sourceTaskId).toBe(nodeTask.id)
   const edited = await fetch(`${host.baseURL}/api/tasks/${nodeTask.id}`, {
     method: 'PUT', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ ...nodeConfig, name: 'Renamed source', model: 'deepseek-flash', thinking: 'max', skill: 'code-review', prompt: 'REPLACEMENT INITIAL' }),
@@ -178,7 +179,7 @@ test('P15.04 P53.01 P68.09 workflow Resume keeps launch model and thinking with 
   fs.mkdirSync(latest)
   const extensionIds = ['omp-herdr-agent-state', 'omp-model-cost', 'omp-node-chat', 'omp-connect-bot']
   for (const entry of extensionIds) fs.writeFileSync(path.join(latest, `${entry}.ts`), "throw new Error('controlled fixture never loads extensions')\n")
-  const metadata = fs.readFileSync(host.metadataFile, 'utf8').replaceAll('${roots.browser_extensions}', latest)
+  const metadata = fs.readFileSync(host.metadataFile, 'utf8').replaceAll('${core.roots.browser_extensions}', latest)
   fs.writeFileSync(host.metadataFile, metadata)
   const directory = path.join(host.cwd, '.data/workflow-runs', id)
   const files = ['run.json', 'history.jsonl', 'messages.jsonl']
@@ -265,7 +266,7 @@ test('P53.01 P68.09 manager current old Resume failures and unknown outcomes nev
   await page.goto(`${server.baseURL}/#workflow/history-run`)
   const details = page.getByRole('region', { name: '当前节点详情', exact: true })
   const cases = [
-    { scope: page.getByRole('region', { name: '管理者 Chat', exact: true }), id: 'manager-native', behavior: { fail_agent_focus: true }, code: 'herdr-command-failed', text: 'Herdr 聚焦失败', outcome: 'failed' },
+    { scope: page.getByRole('region', { name: '管理者 Chat', exact: true }), id: 'manager-native', behavior: { fail_agent_focus: true }, code: 'herdr-command-failed', text: 'Herdr 的 agent focus 失败', outcome: 'failed' },
     { scope: details.getByRole('region', { name: '旧执行 Chat', exact: true }), id: 'old-native', behavior: { fail_workspace_list: true }, code: 'herdr-command-failed', text: '尚未确认恢复成功', outcome: 'failed' },
     { scope: details.getByRole('region', { name: '当前执行 Chat', exact: true }), id: 'current-native', behavior: { timeout_agent_start: true }, code: 'restore-unconfirmed', text: '启动结果未确认', outcome: 'unconfirmed' },
   ]

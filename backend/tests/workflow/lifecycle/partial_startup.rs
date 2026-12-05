@@ -127,7 +127,7 @@ async fn partial_child_not_created_is_distinct_from_registered_without_chat() {
     assert_eq!(preparation["mode"], "automatic");
     assert_eq!(preparation["origin"]["parent"]["runId"], root["id"]);
     assert_eq!(preparation["origin"]["parent"]["nodeId"], "A");
-    let start = format!("/api/workflow/runs/{}/start", draft["id"].as_str().unwrap());
+    let start = format!("/api/workflow/runs/{}/launch-preview", draft["id"].as_str().unwrap());
     let denied = post_json_over_tcp(s.server.addr(), &start, "{}").await;
     assert_eq!(denied.status, 409, "{}", denied.body);
     let observed = action(&s, "absent-root", "reconcile_dispatch", json!({"nodeId":"A","finding":"uncertain","reason":"Observe preflight rejection"}), 200).await;

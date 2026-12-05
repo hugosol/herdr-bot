@@ -7,16 +7,16 @@ use std::{fs, path::Path};
 
 fn configuration(root: &Path) -> herdr_bot::Config {
     let fixtures = common::repo_fixtures_dir().join("operations");
-    herdr_bot::Config::from_toml(&format!(
+    herdr_bot::Config::from_toml_at(&format!(
         r#"
-listen_addr = "127.0.0.1:0"
+core.server.listen_addr = "127.0.0.1:0"
 [operations.start]
 script = '{}'
 working_directory = '{}'
 [operations.stop]
 script = '{}'
 working_directory = '{}'
-[herdr]
+[core.herdr]
 workspace_name = 'catalog-test'
 [tasks]
 storage_file = '{}'
@@ -28,7 +28,7 @@ metadata_file = '{}'
         fixtures.display(),
         root.join("tasks.json").display(),
         root.join("options.toml").display()
-    ))
+    ), &root.join("catalog-test.toml"))
     .unwrap()
 }
 
@@ -44,7 +44,7 @@ fn startup_rejects_missing_unreadable_syntax_duplicate_and_contradictory_metadat
         &config,
         format!(
             r#"
-listen_addr = '127.0.0.1:0'
+core.server.listen_addr = '127.0.0.1:0'
 [mdns]
 enabled = false
 [operations.start]
@@ -53,7 +53,7 @@ working_directory = '{}'
 [operations.stop]
 script = '{}'
 working_directory = '{}'
-[herdr]
+[core.herdr]
 workspace_name = 'startup-catalog'
 [tasks]
 metadata_file = '{}'
@@ -69,8 +69,8 @@ metadata_file = '{}'
     for (name, content, reason) in [
         ("missing", None, "读取失败"),
         ("syntax", Some("[[models".to_owned()), "TOML"),
-        ("unknown-root", Some(CATALOG.replace("C:/catalog/omp-cost.ts", "${roots.absent}/fixed.ts")), "absent"),
-        ("embedded-root", Some(CATALOG.replace("C:/catalog/omp-cost.ts", "prefix/${roots.absent}/fixed.ts")), "路径"),
+        ("unknown-root", Some(CATALOG.replace("C:/catalog/omp-cost.ts", "${core.roots.absent}/fixed.ts")), "absent"),
+        ("embedded-root", Some(CATALOG.replace("C:/catalog/omp-cost.ts", "prefix/${core.roots.absent}/fixed.ts")), "路径"),
         (
             "duplicate",
             Some(format!(
@@ -151,7 +151,7 @@ async fn configuration_reads_its_metadata_directory_from_an_unrelated_process_cw
     fs::write(dir.path().join("meta-data/task-options.toml"), CATALOG).unwrap();
     // A decoy beside the config must not be used.
     fs::write(dir.path().join("chat-options.toml"), "not TOML").unwrap();
-    let delivered = String::from("listen_addr = '127.0.0.1:0'\n[operations.start]\nscript = 'unused.bat'\nworking_directory = '.'\n[operations.stop]\nscript = 'unused.bat'\nworking_directory = '.'\n[herdr]\nworkspace_name = 'isolated metadata'\n[tasks]\nmetadata_file = 'meta-data/task-options.toml'\n");
+    let delivered = String::from("core.server.listen_addr = '127.0.0.1:0'\n[operations.start]\nscript = 'unused.bat'\nworking_directory = '.'\n[operations.stop]\nscript = 'unused.bat'\nworking_directory = '.'\n[core.herdr]\nworkspace_name = 'isolated metadata'\n[tasks]\nmetadata_file = 'meta-data/task-options.toml'\n");
     let unrelated_cwd = TempDir::new("metadata unrelated cwd");
     let config_path = dir.path().join("herdr-bot.toml");
     let defaulted = delivered.replace("metadata_file = 'meta-data/task-options.toml'", "");
@@ -210,12 +210,9 @@ async fn configuration_reads_its_metadata_directory_from_an_unrelated_process_cw
 #[tokio::test]
 async fn metadata_paths_use_the_metadata_directory_and_startup_roots_snapshot() {
     let root = TempDir::new("catalog rooted paths");
-    let root_file = root.path().join("paths.toml");
-    fs::write(&root_file, "[roots]\nextensions = 'original extensions'\n").unwrap();
-    let mut config = configuration(root.path());
-    config.roots = herdr_bot::paths::Roots::load(&root_file).unwrap();
-    fs::write(&root_file, "[roots]\nextensions = 'changed extensions'\n").unwrap();
-    fs::write(root.path().join("options.toml"), CATALOG.replace("C:/catalog/omp-cost.ts", "${roots.extensions}/fixed.ts")).unwrap();
+    let config = common::load_local_config(configuration(root.path()), root.path(), "[core.roots]\nextensions = 'original extensions'\n");
+    fs::write(config.local_file.as_ref().unwrap(), "[core.roots]\nextensions = 'changed extensions'\n").unwrap();
+    fs::write(root.path().join("options.toml"), CATALOG.replace("C:/catalog/omp-cost.ts", "${core.roots.extensions}/fixed.ts")).unwrap();
     let server = TestServer::start_app(herdr_bot::app(&config)).await;
     let response = get_over_tcp(server.addr(), "/api/tasks").await;
     assert_eq!(response.status, 200, "{}", response.body);

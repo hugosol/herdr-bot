@@ -1,0 +1,1268 @@
+//! Managed direct Chats use a private Windows Job and a structured Node pipe.
+use std::{
+    collections::{HashMap, VecDeque},
+    convert::Infallible,
+    ffi::{OsStr, OsString},
+    io::{self, BufRead, BufReader, PipeWriter, Read, Write},
+    os::windows::io::{AsHandle, AsRawHandle},
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, atomic::{AtomicU64, Ordering}},
+    time::Duration,
+};
+
+use axum::{
+    Json, Router,
+    extract::{Path as ChatPath, Query, State},
+    http::StatusCode,
+    response::{IntoResponse, Response, sse::{Event, KeepAlive, Sse}},
+    routing::{get, post},
+};
+use futures_util::{Stream, StreamExt, stream};
+use serde::{Deserialize, Serialize};
+use tokio::sync::{oneshot, watch};
+use windows_sys::Win32::{Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT}, System::Threading::{GetExitCodeProcess, GetProcessId, WaitForSingleObject}};
+
+use crate::{AppState, Config, chats, tasks::{Agent, TaskType, TriggerConfig}, config::PiDurableConfig, controllers::{rejected, responses::HttpError}, files::{FileStore, PublishMode}, windows_owned_runtime::{StorageLease, WindowsOwnedRuntime}};
+
+// Readiness includes cold Node module loading, model setup, and opening SQLite.
+const READY_TIMEOUT: Duration = Duration::from_secs(30);
+const EXIT_TIMEOUT: Duration = Duration::from_secs(3);
+const MAX_FRAME: u64 = 4 * 1024 * 1024;
+const INPUT_TIMEOUT: Duration = Duration::from_secs(5);
+const MESSAGE_WINDOW: usize = 100;
+const MAX_INPUT: usize = 64 * 1024;
+const DATABASE: &str = "conversation.sqlite";
+const METADATA: &str = "chat.json";
+
+mod history;
+mod map;
+pub(crate) use map::{check_map_runtime, map_receipt, start_map, supported_thinking};
+pub(crate) mod workflow;
+
+const ABORT_TIMEOUT: Duration = Duration::from_secs(3);
+
+type PendingInputs = Mutex<HashMap<u64, oneshot::Sender<Option<u64>>>>;
+
+pub(crate) struct Runtime {
+    config: Option<PiDurableConfig>,
+    cli: PathBuf,
+    proxy: Option<String>,
+    chats: Mutex<HashMap<String, Arc<Chat>>>,
+    host: std::sync::OnceLock<std::sync::Weak<AppState>>,
+    workflow: Option<workflow::Workflow>,
+}
+
+impl Runtime {
+    pub(crate) fn new(config: &Config) -> Self {
+        let cli = config.roots.resolve(Path::new("${core.roots.project}/pi-durable/cli.mjs"), &config.base_directory)
+            .unwrap_or_else(|_| config.base_directory.join("pi-durable/cli.mjs"));
+        Self { config: config.pi_durable.clone(), cli, proxy: config.proxy.clone(), chats: Mutex::default(),
+            host: std::sync::OnceLock::new(), workflow: config.pi_durable.as_ref().map(workflow::Workflow::new) }
+    }
+
+    pub(crate) fn attach(&self, state: &Arc<AppState>) { let _ = self.host.set(Arc::downgrade(state)); }
+
+    fn get(&self, id: &str) -> Option<Arc<Chat>> {
+        self.chats.lock().unwrap().get(id).cloned()
+    }
+
+    pub(crate) fn is_chief(&self, id: &str) -> bool {
+        self.get(id).is_some_and(|chat| chat.purpose == Some(Purpose::Chief) && chat.ready())
+    }
+
+    pub(crate) fn revoke_chief(&self, id: &str) {
+        if let Some(chat) = self.get(id).filter(|chat| chat.purpose == Some(Purpose::Chief)) { chat.confirmations.cancel_all(&chat); }
+    }
+
+    pub(crate) fn contains_chat(&self, id: &str) -> bool {
+        self.chats.lock().unwrap().contains_key(id)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Purpose { Chief, Manager }
+
+struct Chat {
+    id: String,
+    run_id: String,
+    launch: Launch,
+    cwd: String,
+    purpose: Option<Purpose>,
+    instructions: Option<String>,
+    resume_conversation: Option<u64>,
+    map_plan: Option<serde_json::Value>,
+    launch_run_id: Option<String>,
+    receipts: Mutex<HashMap<u64, oneshot::Sender<(String, Option<MapReceipt>)>>>,
+    status: watch::Sender<View>,
+    process: Mutex<Option<WindowsOwnedRuntime>>,
+    stdin: Arc<Mutex<Option<PipeWriter>>>,
+    next_command: AtomicU64,
+    pending: PendingInputs,
+    confirmations: workflow::Confirmations,
+    chief: Arc<crate::chief::Authority>,
+    chief_claim: Mutex<Option<String>>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Launch {
+    zone_id: String,
+    name: String,
+    model: String,
+    #[serde(default)]
+    thinking: Thinking,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum LaunchRequest { Task(TaskRequest), Direct(Launch) }
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct TaskRequest {
+    task_id: String,
+    zone_id: Option<String>,
+    chat_no: Option<String>,
+    expected_name: Option<String>,
+    chat_name_rule: Option<String>,
+    model: Option<String>,
+    thinking: Option<String>,
+    prompt: Option<String>,
+    input: Option<String>,
+    purpose: Option<Purpose>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TaskLaunchOptions {
+    agent: Agent,
+    #[serde(flatten)]
+    trigger: TriggerConfig,
+    chat_name_rule: String,
+    input: Option<String>,
+}
+
+struct PreparedLaunch {
+    launch: Launch,
+    cwd: String,
+    source_task_id: Option<String>,
+    launch_options: Option<TaskLaunchOptions>,
+    initial_input: String,
+    purpose: Option<Purpose>,
+}
+
+impl LaunchRequest {
+    async fn prepare(self, state: &AppState) -> Result<PreparedLaunch, chats::Error> {
+        use chats::Error;
+        let (mut launch, cwd, source_task_id, launch_options, initial_input, purpose) = match self {
+            Self::Direct(launch) => {
+                let cwd = chats::chat_zone(state, &launch.zone_id).await?;
+                (launch, cwd, None, None, String::new(), None)
+            }
+            Self::Task(input) => {
+                let mut task = state.tasks.get(&input.task_id).await.map_err(|error| Error::Task(error, ""))?;
+                let expected = match input.purpose {
+                    Some(Purpose::Chief) => TaskType::Chief,
+                    Some(Purpose::Manager) => return Err(Error::Invalid("durable-manager-map-required", "durable manager 必须通过 Map 发起。".into())),
+                    None => TaskType::Normal,
+                };
+                if task.agent != Agent::PiDurable || task.task_type != expected {
+                    return Err(Error::Invalid("durable-task-required", "实际 Task 的 agent 与角色必须匹配所选发起入口。".into()));
+                }
+                if task.env.suite.is_some() || task.trigger.skill.is_some() {
+                    return Err(Error::Invalid("durable-options-unsupported", "pi-durable 不支持 Suite、扩展或初始 Skill；请修正来源 Task。".into()));
+                }
+                let zone_id = input.zone_id.as_deref().or(task.default_zone.as_deref()).unwrap_or_default();
+                let cwd = chats::chat_zone(state, zone_id).await?;
+                let zone_id = zone_id.trim().to_owned();
+                if let Some(prompt) = input.prompt { task.trigger.prompt = prompt; }
+                if let Some(model) = input.model { task.trigger.model = model; }
+                if let Some(thinking) = input.thinking { task.trigger.thinking = thinking; }
+                if let Some(rule) = input.chat_name_rule { task.chat_name = rule; }
+                if task.chat_name.trim().is_empty() || task.chat_name.contains(['\r', '\n']) {
+                    return Err(Error::Invalid("invalid-chat-name-rule", "命名规则必须为非空单行文本。".into()));
+                }
+                let chat_no = input.chat_no.unwrap_or_else(chats::new_chat_no);
+                if !chats::is_valid_chat_no(&chat_no) {
+                    return Err(Error::Invalid("chat-no-invalid", "短编号必须为 6 个小写十六进制字符。".into()));
+                }
+                let name = chats::render_chat_name(&task.chat_name, &cwd, &task, &chat_no);
+                if input.expected_name.is_some_and(|expected| expected != name) {
+                    return Err(Error::Conflict("name-preview-stale", "本次名称已不同；请重新预览后再发起。".into()));
+                }
+                let resolved = state.tasks.catalog().and_then(|catalog| catalog.resolve_trigger(&task))
+                    .map_err(|error| Error::Task(error, ""))?;
+                let model = resolved.provider_model.ok_or_else(|| Error::Invalid("invalid-model", "pi-durable 必须选择明确的模型。".into()))?;
+                let thinking = Thinking::parse(resolved.thinking.as_deref().unwrap_or("off"))
+                    .ok_or_else(|| Error::Invalid("unsupported-durable-thinking", "pi-durable 不支持该思考级别。".into()))?;
+                let user_input = input.input.as_deref().unwrap_or_default();
+                let initial = if input.purpose.is_some() { user_input.to_owned() } else {
+                    state.prompts.task(&task.trigger.prompt, None, user_input, &[])
+                        .map_err(|error| Error::Invalid("prompt-dictionary-invalid", error.to_string()))?
+                };
+                if initial.len() > MAX_INPUT {
+                    return Err(Error::Invalid("invalid-durable-input", "初始指示和输入合计不得超过 64 KiB。".into()));
+                }
+                let options = TaskLaunchOptions { agent: task.agent, trigger: task.trigger, chat_name_rule: task.chat_name, input: input.input };
+                (Launch { zone_id, name, model, thinking }, cwd, Some(task.id), Some(options), initial, input.purpose)
+            }
+        };
+        if launch.name.trim().is_empty() || launch.name.contains(['\r', '\n']) {
+            return Err(Error::Invalid("invalid-chat-name", "Chat 名称必须为非空单行文本。".into()));
+        }
+        if !launch.model.split_once('/').is_some_and(|(provider, model)| !provider.is_empty() && !model.is_empty()) {
+            return Err(Error::Invalid("invalid-model", "请选择 provider/model 格式的模型。".into()));
+        }
+        launch.zone_id = launch.zone_id.trim().to_owned();
+        Ok(PreparedLaunch { launch, cwd, source_task_id, launch_options, initial_input, purpose })
+    }
+}
+
+#[derive(Clone, Copy, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Thinking { #[default] Off, Minimal, Low, Medium, High, Xhigh }
+
+impl Thinking {
+    fn parse(value: &str) -> Option<Self> {
+        match value {
+            "off" => Some(Self::Off), "minimal" => Some(Self::Minimal), "low" => Some(Self::Low),
+            "medium" => Some(Self::Medium), "high" => Some(Self::High), "xhigh" => Some(Self::Xhigh),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+enum Status { Starting, Ready, Aborting, Releasing, Released, ReleaseUnconfirmed, Failed, Occupied }
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct View {
+    chat_id: String,
+    run_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    conversation_id: Option<u64>,
+    #[serde(skip_serializing)]
+    anchor_conversation_id: Option<u64>,
+    name: String,
+    zone_id: String,
+    model: String,
+    thinking: Thinking,
+    status: Status,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pid: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    failure: Option<Failure>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source_task_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    launch_options: Option<TaskLaunchOptions>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    initial_input_failure: Option<InputResult>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    purpose: Option<Purpose>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    confirmations: Vec<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    workflow: Option<serde_json::Value>,
+    messages: VecDeque<Message>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    tools: Vec<ToolSummary>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    streaming_text: String,
+    working: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    input_completed: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    input_failure: Option<InputFailure>,
+    #[serde(skip)]
+    abort: Option<(u64, oneshot::Sender<bool>)>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    abort_completed: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    abort_failure: Option<OperationError>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    release_failure: Option<OperationError>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Message { entry_id: u64, role: Role, text: String }
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Role { User, Assistant }
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ToolSummary {
+    conversation_id: u64,
+    entry_id: u64,
+    call_id: String,
+    status: ToolStatus,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    is_error: Option<bool>,
+    name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    command: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    offset: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    limit: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    timeout: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    summary: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    arguments_text: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    arguments_truncated: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    result_text: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    result_truncated: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error_text: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error_truncated: Option<bool>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum ToolStatus { Pending, Running, Sleeping, Waiting, Done }
+
+impl ToolSummary {
+    fn identity(&self) -> (u64, u64, &str) {
+        (self.conversation_id, self.entry_id, &self.call_id)
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct InputFailure { request_id: String, code: InputFailureCode, message: &'static str }
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+enum InputFailureCode { InputUnanswered, InputAborted, AuthInvalid, AuthRefreshFailed, ModelFailed }
+
+impl InputFailureCode {
+    fn message(&self) -> &'static str {
+        match self {
+            Self::InputUnanswered => "本次输入未得到回答。",
+            Self::InputAborted => "本次输入已因中止取消。",
+            Self::AuthInvalid => "所选 provider 拒绝了 Pi 凭据。",
+            Self::AuthRefreshFailed => "无法刷新所选 provider 的 Pi OAuth 凭据。",
+            Self::ModelFailed => "所选模型未能完成本次请求。",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+enum FailureCode {
+    NodeNotFound, NodeStartFailed, CliNotFound, RuntimeVersion, RuntimeDependency,
+    AuthFile, AuthMissing, AuthInvalid, ModelConfiguration, StorageInitialization, InitializationTimeout,
+    ProcessExited, InvalidProtocol, ObservationFailed, StorageMissing, StorageCorrupt, StorageIncomplete,
+    StorageOccupied, CwdUnavailable, ProxyConfiguration, ChiefRegistrationFailed, WorkflowIncompatible,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Failure {
+    code: FailureCode,
+    message: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    os_error: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    exit_code: Option<u32>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    exit_unconfirmed: bool,
+}
+
+impl FailureCode {
+    fn failure(self) -> Failure {
+        let message = match self {
+            Self::NodeNotFound => "找不到配置的 Node 可执行程序。",
+            Self::NodeStartFailed => "无法启动受管 Node 进程。",
+            Self::CliNotFound => "找不到 pi-durable 命令行宿主。",
+            Self::RuntimeVersion => "配置的 Node 版本与 pi-durable 宿主要求不符。",
+            Self::RuntimeDependency => "无法加载 pi-durable 宿主的固定版本依赖。",
+            Self::ProxyConfiguration => "无法配置 pi-durable 代理；features.server.proxy 必须使用 HTTP 代理。",
+            Self::AuthFile => "找不到或无法读取配置的 Pi 认证文件。",
+            Self::AuthMissing => "指定的 Pi 认证文件没有所选 provider 的凭据。",
+            Self::AuthInvalid => "无法使用指定文件中所选 provider 的 Pi 凭据。",
+            Self::ModelConfiguration => "找不到所选模型，或模型配置无效。",
+            Self::StorageInitialization => "无法初始化 pi-durable 对话存储。",
+            Self::StorageMissing => "找不到原 pi-durable 数据库。",
+            Self::StorageCorrupt => "原 pi-durable 对话存储损坏或无法读取。",
+            Self::StorageIncomplete => "原 pi-durable 对话存储未完整初始化。",
+            Self::WorkflowIncompatible => "原 pi-durable workflow 与当前 Map 发起格式不兼容；未修改历史存储。",
+            Self::StorageOccupied => "此 Chat 的运行存储已被占用，尚不能恢复。",
+            Self::CwdUnavailable => "原工作目录不可用；未在其他目录恢复此 Chat。",
+            Self::InitializationTimeout => "未在时限内确认 pi-durable 对话就绪。",
+            Self::ProcessExited => "pi-durable 进程已退出。",
+            Self::InvalidProtocol => "pi-durable 宿主返回了无效的协议回执。",
+            Self::ObservationFailed => "无法继续观察 pi-durable 对话。",
+            Self::ChiefRegistrationFailed => "无法登记当前 pi-durable chief；可能已存在另一 chief。",
+        };
+        Failure { code: self, message, os_error: None, exit_code: None, exit_unconfirmed: false }
+    }
+    fn io(self, error: io::Error) -> Failure { Failure { os_error: error.raw_os_error(), ..self.failure() } }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Init<'a> {
+    chat_id: &'a str,
+    run_id: &'a str,
+    cwd: &'a str,
+    auth_file: &'a Path,
+    proxy: Option<&'a str>,
+    database: &'a Path,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    conversation_id: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    manager_conversation_id: Option<u64>,
+    model: &'a str,
+    thinking: Thinking,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    workflow: Option<WorkflowInit<'a>>,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "mode", rename_all = "kebab-case", rename_all_fields = "camelCase")]
+enum WorkflowInit<'a> {
+    Chief { module_path: &'a Path, #[serde(skip_serializing_if = "Option::is_none")] instructions: Option<&'a str> },
+    ManagerStart { module_path: &'a Path, launch_id: &'a str, plan: &'a serde_json::Value },
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct MapReceipt { launch_id: String, call_id: String, conversation_id: u64, anchor_conversation_id: u64 }
+impl MapReceipt {
+    fn matches(&self, launch: &str) -> bool {
+        self.launch_id == launch && self.call_id == format!("map-{launch}")
+            && self.conversation_id != 0 && self.anchor_conversation_id != 0
+            && self.conversation_id != self.anchor_conversation_id
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Frame {
+    chat_id: String,
+    run_id: String,
+    #[serde(flatten)]
+    event: RuntimeEvent,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+enum RuntimeEvent {
+    Ready { conversation_id: u64, manager_conversation_id: Option<u64>, pid: u32 },
+    MapLaunchResult { command_id: u64, launch_id: String, receipt: Option<MapReceipt> },
+    HistoryEnd { conversation_id: u64 },
+    Conversation { conversation_id: Option<u64>, messages: Vec<Message>, tools: Vec<ToolSummary>, streaming_text: String, working: bool },
+    Operation { operation_id: String, conversation_id: u64, operation: serde_json::Value },
+    Workflow { calls: Vec<serde_json::Value> },
+    InputAccepted { command_id: u64, submission_id: u64 },
+    InputRejected { command_id: u64 },
+    InputCompleted { request_id: String },
+    InputFailed { request_id: String, code: InputFailureCode },
+    AbortFinished { command_id: u64, aborted: bool },
+    Error { code: FailureCode },
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Metadata<S, L, O> {
+    chat_id: S,
+    conversation_id: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    anchor_conversation_id: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    launch_run_id: Option<S>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    workflow_version: Option<u8>,
+    cwd: S,
+    #[serde(flatten)]
+    launch: L,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source_task_id: Option<S>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    launch_options: Option<O>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    purpose: Option<Purpose>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    instructions: Option<S>,
+}
+
+pub(crate) fn routes() -> Router<AppState> {
+    Router::new()
+        .route("/api/chats/pi-durable", get(active_chats).post(launch))
+        .route("/api/chats/pi-durable/history", get(history::list))
+        .route("/api/chats/pi-durable/history/{id}", get(history::read))
+        .route("/api/chats/pi-durable/{id}", get(read_chat))
+        .route("/api/chats/pi-durable/{id}/resume", post(resume))
+        .route("/api/chats/pi-durable/{id}/input", post(submit_input))
+        .route("/api/chats/pi-durable/{id}/confirm", post(workflow::confirm))
+        .route("/api/chats/pi-durable/{id}/abort", post(abort_chat))
+        .route("/api/chats/pi-durable/{id}/release", post(release_chat))
+        .route("/api/chats/pi-durable/{id}/events", get(events))
+        .route("/api/chats/pi-durable/events", get(workspace_events))
+}
+
+async fn launch(State(state): State<AppState>, Json(request): Json<LaunchRequest>) -> Response {
+    let prepared = match request.prepare(&state).await {
+        Ok(launch) => launch,
+        Err(error) => return HttpError(error).into_response(),
+    };
+    let runtime = state.pi_durable;
+    let Some(config) = runtime.config.clone() else { return not_configured(); };
+    let Ok(id) = crate::herdr::secure_id() else { return identity_failed(); };
+    let PreparedLaunch { launch, cwd, source_task_id, launch_options, initial_input, purpose } = prepared;
+    if let Err(response) = check_purpose(purpose, &config, &state.chief, &id) { return response; }
+    let instructions = if purpose.is_some() {
+        let fixed = &launch_options.as_ref().expect("chief uses a Task").trigger.prompt;
+        match state.prompts.chief(fixed, None, "", &[]) {
+            Ok(instructions) if instructions.len() <= MAX_INPUT => Some(instructions),
+            Ok(_) => return rejected(StatusCode::BAD_REQUEST, "invalid-durable-input", "初始指示不得超过 64 KiB。"),
+            Err(error) => return HttpError(chats::Error::Invalid("prompt-dictionary-invalid", error.to_string())).into_response(),
+        }
+    } else { None };
+    let metadata = Metadata { chat_id: id, conversation_id: 0, anchor_conversation_id: None, launch_run_id: None,
+        workflow_version: purpose.map(|_| 2), cwd, launch, source_task_id, launch_options, purpose, instructions };
+    let Ok(chat) = Chat::new(metadata, None, None, state.chief) else { return identity_failed(); };
+    runtime.chats.lock().unwrap().insert(chat.id.clone(), Arc::clone(&chat));
+    startup(runtime, chat, config, initial_input).await
+}
+
+async fn resume(State(state): State<AppState>, ChatPath(id): ChatPath<String>) -> Response {
+    let runtime = Arc::clone(&state.pi_durable);
+    let Some(config) = runtime.config.clone() else { return not_configured(); };
+    if !history::valid_id(&id) { return not_found(); }
+    if let Some(chat) = runtime.get(&id) { return existing_run(&chat); }
+    let storage = config.data_directory.join(&id);
+    let metadata_runtime = Arc::clone(&runtime);
+    let load = tokio::task::spawn_blocking(move || {
+        if !storage.exists() { return None; }
+        Some(history::load_available(&metadata_runtime, &storage, &id))
+    }).await;
+    let metadata = match load {
+        Ok(Some(Ok(metadata))) => metadata,
+        Ok(Some(Err(failure))) => return (StatusCode::BAD_GATEWAY, Json(failure)).into_response(),
+        Ok(None) => return not_found(),
+        Err(_) => return (StatusCode::BAD_GATEWAY, Json(FailureCode::StorageCorrupt.failure())).into_response(),
+    };
+    let original = metadata.anchor_conversation_id.unwrap_or(metadata.conversation_id);
+    if let Err(response) = check_purpose(metadata.purpose, &config, &state.chief, &metadata.chat_id) { return response; }
+    let map_plan = if metadata.purpose == Some(Purpose::Manager) {
+        match workflow::saved_scheduler_plan(&state, &metadata.chat_id) {
+            Ok(plan) => Some(plan),
+            Err(error) => return (StatusCode::BAD_GATEWAY, Json(error)).into_response(),
+        }
+    } else { None };
+    let Ok(chat) = Chat::new(metadata, Some(original), map_plan, state.chief) else { return identity_failed(); };
+    {
+        use std::collections::hash_map::Entry;
+        match runtime.chats.lock().unwrap().entry(chat.id.clone()) {
+            Entry::Occupied(entry) => return existing_run(entry.get()),
+            Entry::Vacant(entry) => { entry.insert(Arc::clone(&chat)); }
+        }
+    }
+    startup(runtime, chat, config, String::new()).await
+}
+
+fn existing_run(chat: &Chat) -> Response {
+    let view = chat.status.borrow();
+    if matches!(view.status, Status::Ready | Status::Aborting) {
+        return Json(&*view).into_response();
+    }
+    occupied()
+}
+
+fn occupied() -> Response {
+    rejected(StatusCode::CONFLICT, "durable-chat-occupied", "此 Chat 的运行存储已被占用，尚不能恢复。")
+}
+
+fn check_purpose(purpose: Option<Purpose>, config: &PiDurableConfig, chief: &crate::chief::Authority, id: &str) -> Result<(), Response> {
+    if purpose.is_none() { return Ok(()); }
+    if config.runtime_module.as_ref().is_none_or(|path| !path.is_file()) {
+        return Err(rejected(StatusCode::SERVICE_UNAVAILABLE, "durable-workflow-not-configured", "未配置可加载的 pi-durable workflow 模块。"));
+    }
+    if purpose == Some(Purpose::Manager) { return Ok(()); }
+    match chief.current() {
+        Ok(Some(claim)) if claim.chat_id.as_deref() != Some(id) => Err(HttpError(chats::Error::Chief(crate::chief::Error::Occupied)).into_response()),
+        Err(error) => Err(HttpError(chats::Error::Chief(error)).into_response()),
+        _ => Ok(()),
+    }
+}
+
+fn not_configured() -> Response {
+    rejected(StatusCode::SERVICE_UNAVAILABLE, "durable-not-configured", "未配置 pi-durable 运行环境。")
+}
+
+fn identity_failed() -> Response {
+    rejected(StatusCode::INTERNAL_SERVER_ERROR, "durable-identity-failed", "无法分配 Chat 运行身份。")
+}
+
+async fn startup(runtime: Arc<Runtime>, chat: Arc<Chat>, config: PiDurableConfig, initial_input: String) -> Response {
+    let mut observer = chat.status.subscribe();
+    let cli = runtime.cli.clone();
+    let proxy = runtime.proxy.clone();
+    let host = runtime.host.get().cloned().unwrap_or_default();
+    // Once accepted, startup owns its deadline even if the HTTP caller disconnects.
+    let startup = tokio::spawn(async move {
+        let mut ready = chat.status.subscribe();
+        let job = Arc::clone(&chat);
+        if tokio::task::spawn_blocking(move || job.start(config, &cli, proxy.as_deref(), host)).await.is_err() {
+            chat.fail(FailureCode::ProcessExited.failure());
+        }
+        if tokio::time::timeout(READY_TIMEOUT, ready.wait_for(|view| view.status != Status::Starting)).await.is_err() {
+            let job = Arc::clone(&chat);
+            let _ = tokio::task::spawn_blocking(move || job.timeout()).await;
+        }
+        if !initial_input.trim().is_empty() && chat.status.borrow().status == Status::Ready {
+            let (_, result) = chat.dispatch_input("initial", &initial_input).await;
+            if matches!(result, InputResult::Failed { .. }) {
+                chat.status.send_modify(|view| view.initial_input_failure = Some(result));
+            }
+        }
+        if chat.resume_conversation.is_some() || chat.purpose == Some(Purpose::Manager) {
+            let mut chats = runtime.chats.lock().unwrap();
+            let failed = chat.status.borrow().failure.as_ref().is_some_and(|failure| !failure.exit_unconfirmed);
+            if failed && chats.get(&chat.id).is_some_and(|current| Arc::ptr_eq(current, &chat)) {
+                chats.remove(&chat.id);
+            }
+        }
+    });
+    let _ = startup.await;
+    let view = observer.borrow_and_update();
+    if view.failure.as_ref().is_some_and(|failure| matches!(failure.code, FailureCode::StorageOccupied)) {
+        return occupied();
+    }
+    let status = if view.status == Status::Ready && view.initial_input_failure.is_none() { StatusCode::CREATED } else { StatusCode::BAD_GATEWAY };
+    (status, Json(&*view)).into_response()
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ActiveChat<'a> {
+    chat_id: &'a str,
+    run_id: &'a str,
+    conversation_id: u64,
+    name: &'a str,
+    model: &'a str,
+    thinking: Thinking,
+    status: Status,
+    pid: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    failure: Option<&'a Failure>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    initial_input_failure: Option<&'a InputResult>,
+}
+
+async fn active_chats(State(state): State<AppState>) -> Response {
+    #[derive(Serialize)]
+    struct Listing<'a> { chats: Vec<ActiveChat<'a>> }
+    let registry = state.pi_durable.chats.lock().unwrap();
+    let views: Vec<_> = registry.values().map(|chat| chat.status.borrow()).collect();
+    let mut chats: Vec<_> = views.iter().filter_map(|view| {
+        let active = match view.status {
+            Status::Ready | Status::Aborting | Status::Releasing | Status::ReleaseUnconfirmed => true,
+            Status::Failed => view.failure.as_ref().is_some_and(|failure| failure.exit_unconfirmed),
+            _ => false,
+        };
+        if !active { return None; }
+        Some(ActiveChat {
+            chat_id: &view.chat_id, run_id: &view.run_id, conversation_id: view.conversation_id?,
+            name: &view.name, model: &view.model, thinking: view.thinking,
+            status: view.status, pid: view.pid, failure: view.failure.as_ref(),
+            initial_input_failure: view.initial_input_failure.as_ref(),
+        })
+    }).collect();
+    chats.sort_unstable_by_key(|chat| chat.chat_id);
+    Json(Listing { chats }).into_response()
+}
+
+async fn read_chat(State(state): State<AppState>, ChatPath(id): ChatPath<String>) -> Response {
+    let Some(chat) = state.pi_durable.get(&id) else { return not_found(); };
+    Json(&*chat.status.borrow()).into_response()
+}
+
+async fn events(State(state): State<AppState>, ChatPath(id): ChatPath<String>) -> Response {
+    let Some(chat) = state.pi_durable.get(&id) else { return not_found(); };
+    Sse::new(snapshots(chat.status.subscribe())).keep_alive(KeepAlive::default()).into_response()
+}
+
+#[derive(Deserialize)]
+struct WorkspaceEvents { ids: String }
+
+async fn workspace_events(State(state): State<AppState>, Query(query): Query<WorkspaceEvents>) -> Response {
+    // A browser has a finite connection pool per origin. Multiplex the open
+    // Chats rather than taking one durable HTTP connection per tab.
+    let observers: Vec<_> = {
+        let chats = state.pi_durable.chats.lock().unwrap();
+        query.ids.split(',').filter_map(|id| chats.get(id).map(|chat| chat.status.subscribe())).collect()
+    };
+    if observers.is_empty() { return not_found(); }
+    let events = stream::select_all(observers.into_iter().map(|observer| snapshots(observer).boxed()));
+    Sse::new(events).keep_alive(KeepAlive::default()).into_response()
+}
+
+fn snapshots(status: watch::Receiver<View>) -> impl Stream<Item = Result<Event, Infallible>> {
+    stream::unfold((status, true), |(mut status, first)| async move {
+        if !first && status.changed().await.is_err() { return None; }
+        let data = serde_json::to_string(&*status.borrow_and_update()).expect("serializable Chat view");
+        let mut event = Event::default().event("snapshot").data(data);
+        if first { event = event.retry(Duration::from_secs(2)); }
+        Some((Ok(event), (status, false)))
+    })
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Input {
+    run_id: String,
+    request_id: String,
+    text: String,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+enum Command<'a> {
+    Input { command_id: u64, request_id: &'a str, text: &'a str },
+    Abort { command_id: u64 },
+    Resume,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct InputReceipt<'a> {
+    chat_id: &'a str,
+    run_id: &'a str,
+    request_id: &'a str,
+    #[serde(flatten)]
+    result: InputResult,
+}
+
+#[derive(Serialize)]
+#[serde(untagged, rename_all_fields = "camelCase")]
+enum InputResult {
+    Admitted { submission_id: u64 },
+    Failed { code: &'static str, message: &'static str },
+}
+
+struct Pending<'a> { id: u64, entries: &'a PendingInputs }
+impl Drop for Pending<'_> {
+    fn drop(&mut self) { self.entries.lock().unwrap().remove(&self.id); }
+}
+
+async fn submit_input(State(state): State<AppState>, ChatPath(id): ChatPath<String>, Json(input): Json<Input>) -> Response {
+    let Some(chat) = state.pi_durable.get(&id) else { return not_found(); };
+    if input.run_id != chat.run_id || chat.status.borrow().status != Status::Ready {
+        return rejected(StatusCode::CONFLICT, "durable-run-not-ready", "该 Chat 运行实例不接受输入。");
+    }
+    if input.text.trim().is_empty() || input.text.len() > MAX_INPUT
+        || input.request_id.trim().is_empty() || input.request_id.len() > 128
+    {
+        return rejected(StatusCode::BAD_REQUEST, "invalid-durable-input", "输入与请求标识必须非空，分别不得超过 64 KiB 和 128 字节。");
+    }
+    let (status, result) = chat.dispatch_input(&input.request_id, &input.text).await;
+    (status, Json(InputReceipt {
+        chat_id: &chat.id, run_id: &chat.run_id, request_id: &input.request_id, result,
+    })).into_response()
+}
+
+impl Chat {
+    async fn dispatch_input(&self, request_id: &str, text: &str) -> (StatusCode, InputResult) {
+        let command_id = self.next_command.fetch_add(1, Ordering::Relaxed);
+        let (tx, rx) = oneshot::channel();
+        self.pending.lock().unwrap().insert(command_id, tx);
+        let _pending = Pending { id: command_id, entries: &self.pending };
+        let stdin = Arc::clone(&self.stdin);
+        let status = self.status.clone();
+        let command = Command::Input { command_id, request_id, text };
+        let bytes = encode_command(&command).expect("serializable input command");
+        let write = tokio::task::spawn_blocking(move || -> io::Result<bool> {
+            let mut stdin = stdin.lock().unwrap();
+            // Admission and pipe ordering share the writer lock: an input
+            // can precede the abort command but cannot slip in behind it.
+            if status.borrow().status != Status::Ready { return Ok(false); }
+            stdin.as_mut().ok_or(io::ErrorKind::BrokenPipe)?.write_all(&bytes)?;
+            status.send_if_modified(|view| std::mem::take(&mut view.abort_completed));
+            Ok(true)
+        });
+        let result = tokio::time::timeout(INPUT_TIMEOUT, async {
+            match write.await.ok()?.ok()? {
+                true => rx.await.ok().map(Ok),
+                false => Some(Err(())),
+            }
+        }).await;
+        match result {
+        Ok(Some(Ok(Some(submission_id)))) => (StatusCode::ACCEPTED, InputResult::Admitted { submission_id }),
+        Ok(Some(Err(()))) => (StatusCode::CONFLICT, InputResult::Failed {
+            code: "durable-run-not-ready", message: "该 Chat 运行实例不接受输入。",
+        }),
+        Ok(Some(Ok(None))) => (StatusCode::BAD_GATEWAY, InputResult::Failed {
+            code: "durable-input-rejected", message: "原生对话拒绝提交输入。",
+        }),
+        _ => (StatusCode::BAD_GATEWAY, InputResult::Failed {
+            code: "durable-input-unconfirmed", message: "未确认输入是否提交；不自动重发。",
+        }),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RunRequest { run_id: String }
+
+#[derive(Clone, Copy, Serialize)]
+struct OperationError { code: &'static str, message: &'static str }
+
+impl OperationError {
+    fn response(self, status: StatusCode) -> Response { rejected(status, self.code, self.message) }
+}
+
+const ABORT_REJECTED: OperationError = OperationError {
+    code: "durable-abort-failed", message: "原生对话未能中止；仍可释放会话。",
+};
+const ABORT_UNCONFIRMED: OperationError = OperationError {
+    code: "durable-abort-unconfirmed", message: "尚未确认中止；仍可释放会话。",
+};
+
+const RELEASE_UNCONFIRMED: OperationError = OperationError {
+    code: "durable-release-unconfirmed", message: "未确认进程树退出；已保留此 Chat 的占用。",
+};
+
+fn run_receipt(chat: &Chat, outcome: &'static str) -> Response {
+    Json(serde_json::json!({"chatId": chat.id, "runId": chat.run_id, "outcome": outcome})).into_response()
+}
+
+async fn abort_chat(State(state): State<AppState>, ChatPath(id): ChatPath<String>, Json(run): Json<RunRequest>) -> Response {
+    let Some(chat) = state.pi_durable.get(&id) else { return not_found(); };
+    if run.run_id != chat.run_id {
+        return rejected(StatusCode::CONFLICT, "durable-run-mismatch", "该操作不属于此 Chat 的运行实例。");
+    }
+    let command_id = chat.next_command.fetch_add(1, Ordering::Relaxed);
+    let (sender, receiver) = oneshot::channel();
+    let mut sender = Some(sender);
+    if !chat.status.send_if_modified(|view| {
+        if view.status != Status::Ready { return false; }
+        view.status = Status::Aborting;
+        view.abort = Some((command_id, sender.take().unwrap()));
+        view.abort_completed = false;
+        view.abort_failure = None;
+        true
+    }) {
+        return rejected(StatusCode::CONFLICT, "durable-abort-unavailable", "该 Chat 运行实例当前不可中止。");
+    }
+    // Dispatch and track completion even when the HTTP client goes away.
+    chat.confirmations.cancel_all(&chat);
+    let abort = tokio::spawn(async move {
+        let writer = Arc::clone(&chat.stdin);
+        let bytes = encode_command(&Command::Abort { command_id }).expect("serializable abort command");
+        let write = tokio::task::spawn_blocking(move || write_pipe(&writer, &bytes));
+        match tokio::time::timeout(ABORT_TIMEOUT, async {
+            write.await.ok()?.ok()?;
+            receiver.await.ok()
+        }).await {
+            Ok(Some(true)) => run_receipt(&chat, "aborted"),
+            Ok(Some(false)) => ABORT_REJECTED.response(StatusCode::BAD_GATEWAY),
+            _ => {
+                chat.status.send_if_modified(|view| {
+                    if !view.abort.as_ref().is_some_and(|(expected, _)| *expected == command_id) { return false; }
+                    // A late native reply may still complete this operation.
+                    view.abort_failure = Some(ABORT_UNCONFIRMED);
+                    true
+                });
+                ABORT_UNCONFIRMED.response(StatusCode::BAD_GATEWAY)
+            }
+        }
+    });
+    abort.await.unwrap_or_else(|_| ABORT_UNCONFIRMED.response(StatusCode::BAD_GATEWAY))
+}
+
+async fn release_chat(State(state): State<AppState>, ChatPath(id): ChatPath<String>, Json(run): Json<RunRequest>) -> Response {
+    let runtime = state.pi_durable;
+    let Some(chat) = runtime.get(&id) else { return not_found(); };
+    if run.run_id != chat.run_id {
+        return rejected(StatusCode::CONFLICT, "durable-run-mismatch", "该操作不属于此 Chat 的运行实例。");
+    }
+    // Kernel termination must not wait on the native command loop or on an
+    // HTTP caller remaining connected. Keep the map entry while it owns the Job.
+    tokio::task::spawn_blocking(move || {
+        let mut process = chat.process.lock().unwrap();
+        if !chat.status.send_if_modified(|view| {
+            if !matches!(view.status, Status::Ready | Status::Aborting | Status::Failed | Status::ReleaseUnconfirmed) { return false; }
+            view.status = Status::Releasing;
+            view.release_failure = None;
+            view.abort.take();
+            true
+        }) {
+            return rejected(StatusCode::CONFLICT, "durable-release-unavailable", "该 Chat 运行实例当前不可释放。");
+        }
+        if let Some(child) = process.as_ref()
+            && let Err(error) = child.release(EXIT_TIMEOUT)
+        {
+            eprintln!("[herdr-bot] 无法确认 pi-durable 进程树退出（Chat {}）：{error}", chat.id);
+            chat.status.send_modify(|view| {
+                view.status = Status::ReleaseUnconfirmed;
+                view.release_failure = Some(RELEASE_UNCONFIRMED);
+                view.working = false;
+                view.streaming_text.clear();
+            });
+            return RELEASE_UNCONFIRMED.response(StatusCode::BAD_GATEWAY);
+        }
+        process.take();
+        chat.stdin.lock().unwrap().take();
+        chat.pending.lock().unwrap().clear();
+        chat.close_workflow();
+        let mut chats = runtime.chats.lock().unwrap();
+        // Publish while holding the registry lock so subsequent recovery
+        // cannot claim the Chat before the old run has its terminal state.
+        chat.status.send_modify(|view| {
+            view.status = Status::Released;
+            view.working = false;
+            view.streaming_text.clear();
+        });
+        chats.remove(&id);
+        run_receipt(&chat, "released")
+    }).await.unwrap_or_else(|_| RELEASE_UNCONFIRMED.response(StatusCode::BAD_GATEWAY))
+}
+
+fn not_found() -> Response {
+    rejected(StatusCode::NOT_FOUND, "durable-chat-not-found", "找不到此 pi-durable Chat 运行实例。")
+}
+
+impl Chat {
+    fn new(metadata: history::StoredChat, resume_conversation: Option<u64>, map_plan: Option<serde_json::Value>, chief: Arc<crate::chief::Authority>) -> io::Result<Arc<Self>> {
+        let Metadata { chat_id: id, conversation_id, launch_run_id, launch, cwd, source_task_id, launch_options, purpose, instructions, .. } = metadata;
+        let run_id = crate::herdr::secure_id()?;
+        let initial = View {
+            chat_id: id.clone(), run_id: run_id.clone(), conversation_id: resume_conversation.map(|_| conversation_id),
+            anchor_conversation_id: resume_conversation,
+            name: launch.name.clone(), zone_id: launch.zone_id.clone(), status: Status::Starting,
+            model: launch.model.clone(), thinking: launch.thinking,
+            pid: None, failure: None, messages: VecDeque::new(), tools: Vec::new(), streaming_text: String::new(),
+            working: false, input_completed: None, input_failure: None,
+            abort: None, abort_completed: false, abort_failure: None, release_failure: None,
+            source_task_id, launch_options, initial_input_failure: None, purpose, confirmations: Vec::new(), workflow: None,
+        };
+        Ok(Arc::new(Self {
+            id, run_id, launch, cwd, purpose, instructions, resume_conversation, map_plan, launch_run_id, receipts: Mutex::default(),
+            status: watch::Sender::new(initial), process: Mutex::new(None),
+            stdin: Arc::default(), next_command: AtomicU64::new(1), pending: Mutex::default(),
+            confirmations: workflow::Confirmations::default(), chief, chief_claim: Mutex::default(),
+        }))
+    }
+
+    fn ready(&self) -> bool { self.status.borrow().status == Status::Ready }
+    fn anchor(&self) -> Option<u64> { self.status.borrow().anchor_conversation_id }
+
+    fn metadata(&self, conversation_id: u64, anchor_conversation_id: Option<u64>) -> Vec<u8> {
+        let view = self.status.borrow();
+        serde_json::to_vec(&Metadata { chat_id: self.id.as_str(), conversation_id, anchor_conversation_id,
+            launch_run_id: (self.purpose == Some(Purpose::Manager)).then(|| self.launch_run_id.as_deref().unwrap_or(&self.run_id)),
+            workflow_version: self.purpose.map(|_| 2), cwd: self.cwd.as_str(), launch: &self.launch,
+            source_task_id: view.source_task_id.as_deref(), launch_options: view.launch_options.as_ref(),
+            purpose: self.purpose, instructions: self.instructions.as_deref(),
+        }).expect("serializable Chat metadata")
+    }
+
+    async fn send_frame(&self, frame: serde_json::Value) -> io::Result<()> {
+        let stdin = self.stdin.clone();
+        let bytes = encode_command(&frame).map_err(io::Error::other)?;
+        tokio::task::spawn_blocking(move || write_pipe(&stdin, &bytes)).await.map_err(io::Error::other)?
+    }
+
+    fn close_workflow(&self) {
+        self.confirmations.cancel_all(self);
+        if let Some(claim) = self.chief_claim.lock().unwrap().take() { let _ = self.chief.release(&claim); }
+    }
+
+    fn start(self: Arc<Self>, config: PiDurableConfig, cli: &Path, proxy: Option<&str>, host: std::sync::Weak<AppState>) {
+        if let Err(failure) = self.start_process(config, cli, proxy, host) { self.fail(failure); }
+    }
+
+    fn start_process(self: &Arc<Self>, config: PiDurableConfig, cli: &Path, proxy: Option<&str>, host: std::sync::Weak<AppState>) -> Result<(), Failure> {
+        let Some(executable) = resolve_node(&config.node) else { return Err(FailureCode::NodeNotFound.failure()); };
+        if !cli.is_file() { return Err(FailureCode::CliNotFound.failure()); }
+        let storage = config.data_directory.join(&self.id);
+        let cwd = Path::new(&self.cwd);
+        if self.resume_conversation.is_some() {
+            if !cwd.is_dir() { return Err(FailureCode::CwdUnavailable.failure()); }
+        } else {
+            FileStore.with(std::slice::from_ref(&storage), |files| {
+                files.create_dir_all(&config.data_directory)?;
+                files.create_dir(&storage)?;
+                if self.purpose == Some(Purpose::Manager) {
+                    files.create(&storage.join(map::PENDING_METADATA), &self.metadata(0, None))?;
+                }
+                Ok(())
+            }).and_then(|result| result).map_err(|error| FailureCode::StorageInitialization.io(error))?;
+        }
+
+        let reservation = StorageLease::claim(&storage).map_err(|error| match error.kind() {
+            io::ErrorKind::AlreadyExists => FailureCode::StorageOccupied.io(error),
+            io::ErrorKind::NotFound if self.resume_conversation.is_some() => FailureCode::StorageMissing.io(error),
+            _ => FailureCode::StorageInitialization.io(error),
+        })?;
+        let mut process = WindowsOwnedRuntime::spawn_claimed(&executable, cwd, &[cli.as_os_str()], reservation)
+            .map_err(|error| match error.kind() {
+                _ if self.resume_conversation.is_some() && !cwd.is_dir() => FailureCode::CwdUnavailable.io(error),
+                io::ErrorKind::NotFound => FailureCode::NodeNotFound.io(error),
+                _ => FailureCode::NodeStartFailed.io(error),
+            })?;
+        let stdout = process.stdout.take().unwrap();
+        let mut stderr = process.stderr.take().unwrap();
+        let stdin = process.stdin.take().unwrap();
+        tokio::task::spawn_blocking(move || io::copy(&mut stderr, &mut io::sink()));
+        let init = Init {
+            chat_id: &self.id, run_id: &self.run_id, cwd: &self.cwd, auth_file: &config.auth_file,
+            proxy, database: &storage.join(DATABASE), conversation_id: self.resume_conversation,
+            manager_conversation_id: if self.purpose == Some(Purpose::Manager) { self.status.borrow().conversation_id } else { None },
+            model: &self.launch.model, thinking: self.launch.thinking,
+            workflow: self.purpose.map(|purpose| {
+                let module_path = config.runtime_module.as_deref().expect("workflow module validated");
+                match purpose {
+                    Purpose::Chief => WorkflowInit::Chief { module_path, instructions: self.instructions.as_deref() },
+                    Purpose::Manager => WorkflowInit::ManagerStart { module_path, launch_id: &self.id, plan: self.map_plan.as_ref().expect("standalone plan validated") },
+                }
+            }),
+        };
+        let bytes = encode_command(&init).expect("serializable Chat initialization");
+        *self.stdin.lock().unwrap() = Some(stdin);
+        *self.process.lock().unwrap() = Some(process);
+        let writer = Arc::clone(&self.stdin);
+        let weak = Arc::downgrade(self);
+        tokio::task::spawn_blocking(move || {
+            if write_pipe(&writer, &bytes).is_err() {
+                if let Some(chat) = weak.upgrade() { chat.fail(FailureCode::ProcessExited.failure()); }
+            }
+        });
+        let weak = Arc::downgrade(self);
+        tokio::task::spawn_blocking(move || {
+            let mut reader = BufReader::new(stdout);
+            let mut line = Vec::new();
+            loop {
+                let frame = read_frame(&mut reader, &mut line);
+                let Some(chat) = weak.upgrade() else { return; };
+                let result = frame.and_then(|frame| chat.event(frame, &storage, &host));
+                if let Err(failure) = result { chat.fail(failure); return; }
+            }
+        });
+        Ok(())
+    }
+
+    fn event(self: &Arc<Self>, frame: Frame, storage: &Path, host: &std::sync::Weak<AppState>) -> Result<(), Failure> {
+        if frame.chat_id != self.id { return Err(FailureCode::InvalidProtocol.failure()); }
+        if frame.run_id != self.run_id { return Ok(()); }
+        match frame.event {
+            RuntimeEvent::Ready { conversation_id, manager_conversation_id, pid } if conversation_id != 0 && pid != 0 => {
+                let visible = match (self.purpose, manager_conversation_id) {
+                    (Some(Purpose::Manager), Some(manager)) if manager != 0 && manager != conversation_id => manager,
+                    (Some(Purpose::Manager), _) | (_, Some(_)) => return Err(FailureCode::InvalidProtocol.failure()),
+                    (_, None) => conversation_id,
+                };
+                // Serialize timeout and initialization; never publish metadata for a timed-out startup.
+                let process = self.process.lock().unwrap();
+                if self.status.borrow().status != Status::Starting
+                    || !process.as_ref().is_some_and(|process| {
+                        let handle = process.as_handle().as_raw_handle();
+                        // SAFETY: the owned handle identifies the only Node of this Chat.
+                        unsafe { GetProcessId(handle) == pid && WaitForSingleObject(handle, 0) == WAIT_TIMEOUT }
+                    })
+                    || !storage.join(DATABASE).is_file()
+                {
+                    return Err(FailureCode::InvalidProtocol.failure());
+                }
+                if self.resume_conversation.is_some_and(|original| conversation_id != original || self.status.borrow().conversation_id != Some(visible)) {
+                    return Err(FailureCode::StorageIncomplete.failure());
+                }
+                if self.purpose == Some(Purpose::Chief) {
+                    let claim = self.chief.register_durable(&self.id).map_err(|_| FailureCode::ChiefRegistrationFailed.failure())?;
+                    *self.chief_claim.lock().unwrap() = Some(claim);
+                }
+                let path = storage.join(METADATA);
+                if self.resume_conversation.is_none() || self.purpose == Some(Purpose::Manager) && !path.is_file() {
+                    let bytes = self.metadata(visible, manager_conversation_id.map(|_| conversation_id));
+                    FileStore.with(std::slice::from_ref(&path), |files| {
+                        files.publish_checked(&path, &bytes, PublishMode::Create, |_| Ok(()), |error| error)
+                    }).and_then(|result| result).map_err(|error| FailureCode::StorageInitialization.io(error))?;
+                }
+                self.status.send_modify(|view| {
+                    view.conversation_id = Some(visible);
+                    view.anchor_conversation_id = Some(conversation_id);
+                    view.pid = Some(pid);
+                    view.status = Status::Ready;
+                });
+                if self.resume_conversation.is_some() {
+                    let command = encode_command(&Command::Resume).expect("serializable Resume command");
+                    write_pipe(&self.stdin, &command).map_err(|error| FailureCode::InvalidProtocol.io(error))?;
+                }
+                Ok(())
+            }
+            RuntimeEvent::MapLaunchResult { command_id, launch_id, receipt } => {
+                if let Some(sender) = self.receipts.lock().unwrap().remove(&command_id) {
+                    let _ = sender.send((launch_id, receipt));
+                }
+                Ok(())
+            }
+            RuntimeEvent::Error { code } => Err(code.failure()),
+            RuntimeEvent::AbortFinished { command_id, aborted } => {
+                self.status.send_if_modified(|view| {
+                    if !view.abort.as_ref().is_some_and(|(expected, _)| *expected == command_id) { return false; }
+                    let (_, sender) = view.abort.take().unwrap();
+                    view.status = Status::Ready;
+                    view.abort_completed = aborted;
+                    view.abort_failure = (!aborted).then_some(ABORT_REJECTED);
+                    if aborted {
+                        view.working = false;
+                        view.streaming_text.clear();
+                    }
+                    let _ = sender.send(aborted);
+                    true
+                });
+                Ok(())
+            }
+            RuntimeEvent::Operation { operation_id, conversation_id, operation } => {
+                let state = host.upgrade().ok_or_else(|| FailureCode::InvalidProtocol.failure())?;
+                tokio::spawn(workflow::handle(state, self.clone(), operation_id, conversation_id, operation));
+                Ok(())
+            }
+            RuntimeEvent::Workflow { calls } if self.purpose.is_some() => {
+                self.status.send_modify(|view| view.workflow = Some(serde_json::json!({"calls":calls})));
+                Ok(())
+            }
+            RuntimeEvent::Conversation { conversation_id, messages, tools, streaming_text, working } => {
+                self.status.send_if_modified(|view| {
+                    let restoring = self.resume_conversation.is_some() && view.status == Status::Starting;
+                    if conversation_id.is_some() && view.conversation_id != conversation_id { return false; }
+                    if !restoring && !matches!(view.status, Status::Ready | Status::Aborting) { return false; }
+                    for message in messages {
+                        if view.messages.len() == MESSAGE_WINDOW { view.messages.pop_front(); }
+                        view.messages.push_back(message);
+                    }
+                    merge_tools(&mut view.tools, tools);
+                    if !restoring {
+                        view.streaming_text = streaming_text;
+                        view.working = working;
+                    }
+                    true
+                });
+                Ok(())
+            }
+            event if matches!(self.status.borrow().status, Status::Ready | Status::Aborting) => {
+                match event {
+                    RuntimeEvent::InputAccepted { command_id, submission_id } if submission_id != 0 => {
+                        self.complete_input(command_id, Some(submission_id));
+                    }
+                    RuntimeEvent::InputRejected { command_id } => self.complete_input(command_id, None),
+                    RuntimeEvent::InputCompleted { request_id } => self.status.send_modify(|view| {
+                        view.input_completed = Some(request_id);
+                        view.input_failure = None;
+                    }),
+                    RuntimeEvent::InputFailed { request_id, code } => self.status.send_modify(|view| {
+                        view.input_completed = None;
+                        view.input_failure = Some(InputFailure { request_id, message: code.message(), code });
+                    }),
+                    _ => return Err(FailureCode::InvalidProtocol.failure()),
+                }
+                Ok(())
+            }
+            _ => Err(FailureCode::InvalidProtocol.failure()),
+        }
+    }
+
+    fn complete_input(&self, id: u64, result: Option<u64>) {
+        if let Some(sender) = self.pending.lock().unwrap().remove(&id) {
+            let _ = sender.send(result);
+        }
+    }
+
+    fn timeout(&self) {
+        let mut process = self.process.lock().unwrap();
+        if self.status.borrow().status == Status::Starting {
+            self.fail_owned(&mut process, FailureCode::InitializationTimeout.failure());
+        }
+    }
+
+    fn fail(&self, failure: Failure) {
+        self.fail_owned(&mut self.process.lock().unwrap(), failure);
+    }
+
+    fn fail_owned(&self, process: &mut Option<WindowsOwnedRuntime>, mut failure: Failure) {
+        if matches!(self.status.borrow().status, Status::Failed | Status::Releasing | Status::Released | Status::ReleaseUnconfirmed) { return; }
+        if let Some(child) = process.as_ref() {
+            if matches!(failure.code, FailureCode::ProcessExited) {
+                // Preserve the real exit code before cleanup could terminate the Job.
+                let handle = child.as_handle().as_raw_handle();
+                let mut code = 0;
+                // SAFETY: the Job still owns this live process handle. EOF can precede signaling.
+                if unsafe { WaitForSingleObject(handle, 100) == WAIT_OBJECT_0 && GetExitCodeProcess(handle, &mut code) != 0 } {
+                    failure.exit_code = Some(code);
+                }
+            }
+            if child.release(EXIT_TIMEOUT).is_ok() {
+                process.take();
+                self.stdin.lock().unwrap().take();
+            } else {
+                failure.exit_unconfirmed = true;
+            }
+        }
+        self.status.send_modify(|view| {
+            view.status = Status::Failed;
+            view.abort.take();
+            view.failure = Some(failure);
+            view.working = false;
+            view.streaming_text.clear();
+        });
+        self.pending.lock().unwrap().clear();
+        self.close_workflow();
+    }
+}
+
+fn merge_tools(rows: &mut Vec<ToolSummary>, summaries: Vec<ToolSummary>) {
+    for tool in summaries {
+        // The active round is at the end; preserve the native call order.
+        let existing = rows.iter_mut().rev()
+            .take_while(|row| row.entry_id >= tool.entry_id)
+            .find(|row| row.identity() == tool.identity());
+        if let Some(existing) = existing { *existing = tool; }
+        else { rows.push(tool); }
+    }
+}
+
+fn resolve_node(node: &Path) -> Option<PathBuf> {
+    if node.is_absolute() { return Some(node.to_path_buf()); }
+    let mut name = OsString::from(node.as_os_str());
+    if node.extension().is_none() { name.push(OsStr::new(".exe")); }
+    std::env::split_paths(&std::env::var_os("PATH")?)
+        .filter(|directory| directory.is_absolute())
+        .map(|directory| directory.join(&name)).find(|candidate| candidate.is_file())
+}
+
+fn write_pipe(writer: &Mutex<Option<PipeWriter>>, bytes: &[u8]) -> io::Result<()> {
+    writer.lock().unwrap().as_mut().ok_or(io::ErrorKind::BrokenPipe)?.write_all(bytes)
+}
+
+fn encode_command(value: &impl Serialize) -> serde_json::Result<Vec<u8>> {
+    let mut line = serde_json::to_vec(value)?;
+    line.push(b'\n');
+    Ok(line)
+}
+
+fn read_frame(reader: &mut impl BufRead, line: &mut Vec<u8>) -> Result<Frame, Failure> {
+    line.clear();
+    match reader.take(MAX_FRAME).read_until(b'\n', line) {
+        Ok(0) | Err(_) => Err(FailureCode::ProcessExited.failure()),
+        Ok(_) if line.last() == Some(&b'\n') => serde_json::from_slice(line).map_err(|_| FailureCode::InvalidProtocol.failure()),
+        Ok(_) => Err(FailureCode::InvalidProtocol.failure()),
+    }
+}

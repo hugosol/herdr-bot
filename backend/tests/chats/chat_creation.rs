@@ -32,7 +32,6 @@ fn config_with(herdr: &HerdrFixture, storage_dir: &TempDir) -> herdr_bot::Config
     let mut config = common::config(&script, &operations);
     config.zones.registry_file = storage_dir.path().join("zones.json");
     config.tasks.storage_file = storage_dir.path().join("tasks.json");
-    config.prompts_file = storage_dir.path().join("prompts.local.toml");
     config.sessions.history_file = storage_dir.path().join("history.json");
     config.herdr = herdr_bot::HerdrConfig {
         executable: herdr.executable().to_path_buf(),
@@ -254,9 +253,15 @@ struct InputFixture {
 }
 
 async fn input_fixture(label: &str) -> InputFixture {
+    input_fixture_with_local(label, "").await
+}
+
+async fn input_fixture_with_local(label: &str, local: &str) -> InputFixture {
     let herdr = HerdrFixture::new(label);
     let storage = TempDir::new(&format!("{label} storage"));
-    let server = TestServer::start(&config_with(&herdr, &storage)).await;
+    let config = config_with(&herdr, &storage);
+    let config = if local.is_empty() { config } else { common::load_local_config(config, storage.path(), local) };
+    let server = TestServer::start(&config).await;
     let directory = storage.path().join("alpha");
     fs::create_dir_all(&directory).expect("创建 zone");
     let zone = register(&server, &directory).await;
@@ -309,46 +314,48 @@ async fn create_with(
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn dictionary_renders_only_fixed_fields_and_reloads_between_messages() {
-    let inputs = input_fixture("prompt dictionary latest snapshot").await;
-    let path = inputs._storage.path().join("prompts.local.toml");
-    fs::write(&path, "herdr-bot-path = 'D:/first/${literal}'\n").unwrap();
-    let raw = "repo=${herdr-bot-path}; escaped=$${missing}";
-    let user = "user ${missing} $${herdr-bot-path}";
+async fn config_renders_only_fixed_fields_and_stays_frozen_between_messages() {
+    let inputs = input_fixture_with_local("prompt config snapshot", "[core.values]\nrepo = 'D:/first/${literal}'\n").await;
+    let path = inputs._storage.path().join("config.local.toml");
+    let raw = "repo=${core.values.repo}; escaped=$${missing}";
+    let user = "user ${missing} $${core.values.repo}";
     let saved = save_task(&inputs.server, input_task(None, raw)).await;
     assert_eq!(saved["prompt"], raw, "definitions stay raw");
     create_with(&inputs, input_task(None, raw), user, "succeeded").await;
-    fs::write(&path, "herdr-bot-path = 'E:/second'\n").unwrap();
+    fs::write(&path, "[core.values]\nrepo = 'E:/second'\n").unwrap();
     create_with(&inputs, input_task(None, raw), user, "succeeded").await;
     let prompts = calls_of_kind(&inputs.herdr, "agent_prompt");
     assert_eq!(prompts.len(), 2);
-    assert_eq!(common::prompt_body(&prompts[0]), format!("repo=D:/first/${{literal}}; escaped=${{missing}}\n\n{user}"));
-    assert_eq!(common::prompt_body(&prompts[1]), format!("repo=E:/second; escaped=${{missing}}\n\n{user}"));
+    let expected = format!("repo=D:/first/${{literal}}; escaped=${{missing}}\n\n{user}");
     for prompt in prompts {
-        assert!(prompt["text"].as_str().unwrap().contains(path.to_str().unwrap()));
+        assert_eq!(common::prompt_body(&prompt), expected);
+        let text = prompt["text"].as_str().unwrap();
+        assert!(text.contains(&format!("GET http://{}/api/config", inputs.server.addr())));
+        assert!(!text.contains(path.to_str().unwrap()));
     }
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn dictionary_guidance_requires_a_reference_in_the_raw_task_prompt() {
-    let inputs = input_fixture("conditional prompt dictionary guidance").await;
-    fs::write(inputs._storage.path().join("prompts.local.toml"), "repo = 'resolved'\n").unwrap();
+async fn config_guidance_requires_a_reference_in_the_raw_task_prompt() {
+    let inputs = input_fixture_with_local("conditional prompt config guidance", "[core.roots]\nproject = 'resolved-project'\n").await;
     for (raw, input, expected) in [
         ("/hyper-auto-coding ", "suite-cli-research", "/hyper-auto-coding \n\nsuite-cli-research"),
-        ("plain", "${repo} $${repo}", "plain\n\n${repo} $${repo}"),
-        ("$${repo}", "", "${repo}"),
-        ("${repo", "", "${repo"),
-        ("$${repo} ${open", "", "${repo} ${open"),
+        ("plain", "${core.roots.project} $${core.roots.project}", "plain\n\n${core.roots.project} $${core.roots.project}"),
+        ("$${core.roots.project}", "", "${core.roots.project}"),
+        ("${core.roots.project", "", "${core.roots.project"),
+        ("$${core.roots.project} ${open", "", "${core.roots.project} ${open"),
     ] {
         create_with(&inputs, input_task(None, raw), input, "succeeded").await;
         let prompts = calls_of_kind(&inputs.herdr, "agent_prompt");
         assert_eq!(prompts.last().unwrap()["text"], expected, "raw Task prompt: {raw:?}");
     }
-    create_with(&inputs, input_task(None, "$${missing} ${repo}"), "", "succeeded").await;
+    create_with(&inputs, input_task(None, "$${missing} ${core.roots.project}"), "", "succeeded").await;
     let prompts = calls_of_kind(&inputs.herdr, "agent_prompt");
-    let text = prompts.last().unwrap()["text"].as_str().unwrap();
-    assert!(text.starts_with("${missing} resolved\n\n[Prompt dictionary instructions]"));
-    assert!(text.contains(inputs._storage.path().join("prompts.local.toml").to_str().unwrap()));
+    let prompt = prompts.last().unwrap();
+    let project = inputs._storage.path().join("resolved-project");
+    assert_eq!(common::prompt_body(prompt), format!("${{missing}} {}", project.display()));
+    let text = prompt["text"].as_str().unwrap();
+    assert!(text.contains(&format!("GET http://{}/api/config", inputs.server.addr())));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1173,7 +1180,16 @@ async fn app_launch_uses_task_environment_and_selected_terminal_without_tui_file
         }
         let registration = common::register_launch(server.addr(), &session, &identity["data"]).await;
         assert!(!wait_until(Duration::from_millis(200), || calls_of_kind(&host, "core_send").len() > index).await);
-        assert_eq!(creation(&server, id).await, at_init);
+        let mut expected = at_init;
+        if agent == "pi" {
+            tokio::time::timeout(Duration::from_secs(3), async {
+                while creation(&server, id).await["chatId"] != registration.chat_id {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            }).await.expect("admission is visible while native readiness is still withheld");
+            expected["chatId"] = json!(registration.chat_id);
+        }
+        assert_eq!(creation(&server, id).await, expected);
         let last_gate = if agent == "omp" { identity } else { report("launch_ready") };
         let response = post_json_over_tcp(server.addr(), "/api/sessions/events", &last_gate.to_string()).await;
         assert_eq!(response.status, 200, "{}", response.body);
@@ -1198,7 +1214,7 @@ async fn app_launch_uses_task_environment_and_selected_terminal_without_tui_file
 // P19–P22/P50: native identity and readiness do not authorize input without
 // trusted Chat registration and an authenticated acknowledgment for the same launch.
 #[tokio::test(flavor = "multi_thread")]
-async fn initial_input_requires_the_current_launch_ready_and_is_sent_once() {
+async fn session_identity_fork_groups_initial_input_requires_the_current_launch_ready_and_is_sent_once() {
     let herdr = HerdrFixture::new("associated task launch");
     let storage = TempDir::new("associated task storage");
     let cwd = storage.path().join("alpha");
@@ -1246,7 +1262,8 @@ async fn initial_input_requires_the_current_launch_ready_and_is_sent_once() {
     assert_eq!(remote_response.status(), 403);
 
     let address = server.addr();
-    let unrelated = ChatCredentials::register(address, session, json!({"cwd":cwd,"agentType":"omp"})).await;
+    let unrelated_session = "unrelated-local-session";
+    let unrelated = ChatCredentials::register(address, unrelated_session, json!({"cwd":cwd,"agentType":"omp"})).await;
     let other = ChatCredentials::register(address, "independent-local-session", json!({"cwd":cwd,"agentType":"omp"})).await;
     assert_eq!(unrelated.event(address, "state", Some(json!({"value":"working"}))).await.status, 200);
     let monitor = json!({"chatId":unrelated.chat_id,"selected":true});
@@ -1263,7 +1280,7 @@ async fn initial_input_requires_the_current_launch_ready_and_is_sent_once() {
     };
     let before = snapshot().await;
     let idle = before["sessions"].as_array().unwrap().iter().find(|row| row["chatId"] == unrelated.chat_id).unwrap();
-    assert_eq!(idle["sessionId"], session);
+    assert_eq!(idle["sessionId"], unrelated_session);
     assert_eq!(idle["state"], "idle");
     assert_eq!(idle["online"], false);
     assert_eq!(before["shutdown"]["phase"], "none");
@@ -1292,6 +1309,7 @@ async fn initial_input_requires_the_current_launch_ready_and_is_sent_once() {
         "cwd":cwd, "agentType":"omp", "pid":43127,
         "launch":{"launchId":launch, "targetId":target},
     })).await;
+    assert!(creation(&server, &id).await.get("chatId").is_none(), "unconfirmed credentials do not bind the launch");
     let wrong_ack = post_json_over_tcp(address, "/api/sessions/events", &json!({
         "kind":"heartbeat", "chatId":registration.chat_id,
     }).to_string()).await;
@@ -1635,6 +1653,8 @@ async fn launch_boundary_keeps_confirmed_agent_refusal_after_tab_creation() {
     assert!(diagnostic.message().contains("agent_pane_busy"));
     let status = creation(&server, &id).await;
     assert_eq!(status["failure"]["code"], "herdr-command-failed");
+    assert_eq!(status["agentStartOutcome"], "not_started");
+    assert_eq!(status["inputOutcome"], "not-submitted");
     assert_eq!(status["tabId"], host.tabs()[0]["tab_id"]);
     assert_eq!(host.tabs().len(), 1);
     assert!(common::read_json_lines(&host.path().join("started.jsonl")).is_empty());
@@ -1662,6 +1682,8 @@ async fn launch_boundary_keeps_lost_or_timed_out_start_reply_unknown() {
 
         let status = creation(&server, &id).await;
         assert_eq!(status["failure"]["stage"], "start");
+        assert_eq!(status["agentStartOutcome"], "unknown");
+        assert_eq!(status["inputOutcome"], "not-submitted");
         let started = common::read_json_lines(&host.path().join("started.jsonl"));
         assert_eq!(started.len(), 1);
         assert_eq!(started[0]["pane_id"], status["paneId"]);
@@ -1694,6 +1716,8 @@ async fn launch_boundary_keeps_verified_native_start_when_host_reply_is_lost() {
         let status = creation(&server, &id).await;
         assert_eq!(status["failure"]["stage"], "start");
         assert_eq!(status["failure"]["code"], "herdr-command-failed");
+        assert_eq!(status["agentStartOutcome"], "started");
+        assert_eq!(status["inputOutcome"], "not-submitted");
         let started = common::read_json_lines(&host.path().join("started.jsonl"));
         assert_eq!(started.len(), 1);
         assert_eq!(started[0]["pane_id"], status["paneId"]);
@@ -1726,6 +1750,8 @@ async fn launch_boundary_keeps_started_when_host_cannot_ready_agent() {
 
     let status = creation(&server, &id).await;
     assert_eq!(status["failure"]["stage"], "start");
+    assert_eq!(status["agentStartOutcome"], "started");
+    assert_eq!(status["inputOutcome"], "not-submitted");
     let started = common::read_json_lines(&host.path().join("started.jsonl"));
     assert_eq!(started.len(), 1);
     assert_eq!(started[0]["pane_id"], status["paneId"]);
@@ -1772,7 +1798,7 @@ async fn launch_boundary_keeps_app_spawn_when_core_observation_fails() {
 // Remove the confirmed launch before readiness, before admission, or while
 // retrying. The public terminal result must retain the start in all three cases.
 #[tokio::test(flavor = "multi_thread")]
-async fn launch_boundary_keeps_started_through_admission_and_retry_cancellation() {
+async fn session_identity_fork_groups_launch_boundary_keeps_started_through_admission_and_retry_cancellation() {
     use herdr_bot::chats::{ChatLaunchDiagnostic, ChatLaunchEffect, ChatLaunchError};
 
     for waiting_for in ["ready", "admission", "retry"] {
@@ -2311,15 +2337,15 @@ async fn creating_a_chat_registers_the_launch_without_changing_shutdown_state() 
     assert_eq!(history["total"], 1);
     let chat = &history["sessions"][0];
     assert_eq!(chat["chatId"], registration.chat_id);
-    assert_eq!(chat["sessionName"], finished["name"]);
-    assert_eq!(chat["originalWorkspaceId"], tab["workspace"]);
+    assert_eq!(chat["records"][0]["launchTitle"], finished["name"]);
+    assert_eq!(chat["records"][0]["originalWorkspaceId"], tab["workspace"]);
     assert_eq!(chat["records"].as_array().unwrap().len(), 1);
     assert_eq!(chat["records"][0]["sessionId"], session);
     assert_eq!(chat["records"][0]["agentType"], "omp");
     let saved = fs::read_to_string(storage.path().join("history.json")).unwrap();
     assert!(!saved.contains(registration.token.as_str()));
     let saved: Value = serde_json::from_str(&saved).unwrap();
-    assert_eq!(saved[0]["sourceTaskId"], task_id);
+    assert_eq!(saved["sessions"][0]["sourceTaskId"], task_id);
 }
 
 /// P49（名称侧）：引号、中文、空格与 Shell 特殊字符的名称经生产调用包装层原样到达外部，
@@ -2650,6 +2676,19 @@ async fn an_empty_trigger_starts_a_ready_chat_without_submitting_a_prompt() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn session_identity_fork_groups_waits_for_the_started_tui_agent_kind() {
+    let inputs = input_fixture("late TUI agent kind").await;
+    inputs.herdr.set_behavior(json!({"agent_kind_pending_reads": 2}));
+    let mut task = input_task(None, "");
+    task["agent"] = json!("pi");
+    let finished = create_with(&inputs, task, "Only submit once", "succeeded").await;
+    assert_eq!(finished["inputSubmitted"], true, "{finished}");
+    let prompts = calls_of_kind(&inputs.herdr, "agent_prompt");
+    assert_eq!(prompts.len(), 1);
+    assert_eq!(common::prompt_body(&prompts[0]), "Only submit once");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn creation_prompt_override_is_used_and_recorded_without_changing_task() {
     let inputs = input_fixture("one-time prompt override").await;
     let task = save_task(&inputs.server, input_task(None, "保存的固定指示")).await;
@@ -2676,9 +2715,9 @@ async fn creation_prompt_override_is_used_and_recorded_without_changing_task() {
         assert_eq!(history.status, 200, "{}", history.body);
         let history: Value = serde_json::from_str(&history.body).unwrap();
         assert_eq!(history["total"], 1);
-        let chat = &history["sessions"][0];
-        assert_eq!(chat["sourceTaskId"], task_id);
-        let options = &chat["launchOptions"];
+        let native = &history["sessions"][0]["records"][0];
+        assert_eq!(native["sourceTaskId"], task_id);
+        let options = &native["launchOptions"];
         assert_eq!(options["agent"], "omp");
         assert_eq!(options["zoneId"], inputs.zone);
         assert_eq!(options["workspaceTarget"], "default");

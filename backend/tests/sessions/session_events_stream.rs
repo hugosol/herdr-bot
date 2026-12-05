@@ -87,7 +87,7 @@ fn assert_view_shape(view: &Value) {
         assert!(
             matches!(
                 key.as_str(),
-                "chatId" | "sessionId" | "sessionName" | "agentType" | "cwd" | "model" | "online" | "state"
+                "chatId" | "sessionId" | "sessionName" | "agentType" | "cwd" | "model" | "online" | "state" | "business"
             ),
             "会话视图不得出现契约外的字段：{key}（视图：{view}）"
         );
@@ -98,6 +98,7 @@ fn assert_view_shape(view: &Value) {
     );
     assert!(object["chatId"].is_string(), "视图必须带 chatId：{view}");
     assert!(object["cwd"].is_string(), "视图必须带 cwd：{view}");
+    assert!(object["business"].is_boolean(), "视图必须带 business：{view}");
     assert!(object["online"].is_boolean(), "视图必须带 online：{view}");
     if let Some(state) = object.get("state") {
         assert!(
@@ -269,7 +270,7 @@ async fn only_visible_changes_are_pushed_as_increments_after_the_snapshot() {
     server.event(&two, "unregister", None).await;
     let frame = connection.next_named_frame().await;
     frame.named("remove");
-    assert_eq!(frame.json(), json!({"chatId":two.chat_id}));
+    assert_eq!(frame.json(), json!({"chatId":two.chat_id,"agentType":"omp","sessionId":"s-two"}));
 
     server.event(&one, "state", Some(json!({"value":"idle"}))).await;
     let frame = connection.next_named_frame().await;
@@ -321,26 +322,24 @@ async fn reconnecting_converges_on_a_fresh_snapshot_and_ignores_any_cursor() {
 
 /// 把一帧应用到读者本地的视图表——这就是页面要做的事：快照全量替换，增量就地生效，
 /// 注释帧（keep-alive）什么也不改。整个过程不需要事件日志，也不需要游标。
-fn apply(views: &mut BTreeMap<String, Value>, frame: &SseFrame) {
+fn native_key(view: &Value) -> (String, String) {
+    (view["agentType"].as_str().expect("agentType").into(), view["sessionId"].as_str().expect("sessionId").into())
+}
+
+fn apply(views: &mut BTreeMap<(String, String), Value>, frame: &SseFrame) {
     match frame.event.as_deref() {
         Some("snapshot") => {
             views.clear();
             for view in snapshot_sessions(frame) {
-                let id = view["chatId"].as_str().expect("视图必须带 chatId");
-                views.insert(id.to_string(), view);
+                views.insert(native_key(&view), view);
             }
         }
         Some("upsert") => {
             let view = upsert_session(frame);
-            let id = view["chatId"].as_str().expect("视图必须带 chatId");
-            views.insert(id.to_string(), view);
+            views.insert(native_key(&view), view);
         }
         Some("remove") => {
-            let removed = frame.json()["chatId"]
-                .as_str()
-                .expect("remove 帧必须带 chatId")
-                .to_string();
-            views.remove(&removed);
+            views.remove(&native_key(&frame.json()));
         }
         None => {}
         other => panic!("读路径不得下发该命名事件：{other:?}"),
@@ -355,7 +354,7 @@ async fn a_reader_converges_without_a_cursor_while_writes_are_in_flight() {
         chats.push(server.register(id, &format!("/work/{id}")).await);
     }
 
-    let ids: Vec<_> = chats.iter().map(|chat| chat.chat_id.clone()).collect();
+    let ids = ["a", "b", "c", "d"].map(|id| ("omp".to_owned(), id.to_owned()));
     let addr = server.server.addr();
     let writer = tokio::spawn(async move {
         for round in 0..30 {
@@ -387,7 +386,7 @@ async fn a_reader_converges_without_a_cursor_while_writes_are_in_flight() {
         assert_eq!(
             views.get(&id).map(|view| &view["state"]),
             Some(&json!("awaiting-input")),
-            "会话 {id} 的视图没有收敛到最新状态：{views:?}"
+            "会话 {id:?} 的视图没有收敛到最新状态：{views:?}"
         );
     }
 }

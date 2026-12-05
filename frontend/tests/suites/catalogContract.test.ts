@@ -8,7 +8,7 @@ const omp = {
 } satisfies Suite
 const pi = {
   id: 'source-tools-pi', name: '源入口工具 · Pi', harness: 'pi', skills: ['../skills/review'],
-  extensions: ['../pi/entry.ts', '${roots.toolkit}/pi/extra.ts'], prompts: ['../prompts/review.md'], codemode: 'only', mcp: [],
+  extensions: ['../pi/entry.ts', '${core.chat.toolkit}/pi/extra.ts'], prompts: ['../prompts/review.md'], codemode: 'only', mcp: [],
 } satisfies Suite
 const catalog = {
   suites: [omp, pi],

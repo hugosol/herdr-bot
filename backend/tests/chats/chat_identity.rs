@@ -159,7 +159,7 @@ async fn create_succeeded(
 }
 
 #[tokio::test]
-async fn retro_reads_the_explicit_record_and_creates_a_separate_chat() {
+async fn session_identity_fork_groups_retro_reads_the_explicit_record_and_creates_a_separate_chat() {
     let storage = TempDir::new("retro identity");
     let herdr = HerdrFixture::new("retro identity");
     let mut config = config_with(&herdr, &storage);
@@ -170,13 +170,13 @@ async fn retro_reads_the_explicit_record_and_creates_a_separate_chat() {
         let header = json!({"type":"session","id":native_id,"cwd":storage.path()});
         fs::write(file, format!("{header}\n")).unwrap();
     }
-    fs::write(&config.sessions.history_file, json!([{
-        "chatId":"historical-chat", "sessionName":"History", "agentType":"pi", "cwd":storage.path(), "firstRecordedAt":1,
-        "records":[
-            {"sessionId":"selected-native", "agentType":"pi", "sessionFile":selected, "firstRecordedAt":1},
-            {"sessionId":"other-native", "agentType":"pi", "sessionFile":decoy, "firstRecordedAt":2}
+    fs::write(&config.sessions.history_file, json!({"version":1,
+        "chats":[{"chatId":"historical-chat","firstRecordedAt":1}],
+        "sessions":[
+            {"chatId":"historical-chat","sessionId":"selected-native","agentType":"pi","sessionFile":selected,"firstRecordedAt":1},
+            {"chatId":"historical-chat","sessionId":"other-native","agentType":"pi","sessionFile":decoy,"firstRecordedAt":2}
         ]
-    }]).to_string()).unwrap();
+    }).to_string()).unwrap();
     let server = TestServer::start(&config).await;
     let zone = register(&server, storage.path()).await;
     let task = save_task(&server, task("pi", "Analyze history", "Analysis Chat")).await;
@@ -208,11 +208,181 @@ async fn retro_reads_the_explicit_record_and_creates_a_separate_chat() {
     let history: Value = serde_json::from_str(&public_history.body).unwrap();
     assert_eq!(history["total"], 2);
     assert!(history["sessions"].as_array().unwrap().iter().any(|row| row["chatId"] == created["chatId"]));
-    let stored: Vec<Value> = serde_json::from_slice(&fs::read(&config.sessions.history_file).unwrap()).unwrap();
-    let row = stored.iter().find(|row| row["chatId"] == created["chatId"]).unwrap();
+    let stored: Value = serde_json::from_slice(&fs::read(&config.sessions.history_file).unwrap()).unwrap();
+    let row = stored["sessions"].as_array().unwrap().iter().find(|row| row["chatId"] == created["chatId"]).unwrap();
     assert_eq!(row["launchOptions"]["input"], "Look for recovery decisions");
     assert_eq!(row["launchOptions"]["retro"], common::chat_selection("historical-chat", "selected-native", "pi"));
     assert!(!row["launchOptions"].to_string().contains("用户补充的复盘方向"));
+}
+
+// S1/P12: two verified launches into the same group and a manual fork with no
+// launch facts. Group-level inheritance or latest-write-wins loses one launch.
+#[tokio::test]
+async fn session_identity_fork_groups_keeps_each_forks_native_and_launch_facts() {
+    let storage = TempDir::new("group launch facts");
+    let herdr = HerdrFixture::new("group launch facts");
+    let mut config = config_with(&herdr, &storage);
+    config.sessions.history_file = storage.path().join("history.json");
+    let server = TestServer::start(&config).await;
+    let mut samples = Vec::new();
+    let mut group = None;
+    for (id, title, input) in [("confirmed-root", "Root title", "First task input"), ("managed-fork", "Managed fork title", "Second task input")] {
+        let cwd = storage.path().join(id);
+        fs::create_dir(&cwd).unwrap();
+        let native_file = cwd.join("native.jsonl");
+        fs::write(&native_file, format!("{}\n", json!({"type":"session","id":id,"cwd":cwd}))).unwrap();
+        let source = if id == "confirmed-root" { json!([{"kind":"root","sessionId":id}]) }
+            else { json!([{"kind":"fork","sessionId":id,"parentSessionId":"confirmed-root"}]) };
+        let native_name = (id == "confirmed-root").then_some("Observed native title");
+        herdr.set_behavior(json!({"native_session":{"agent":"pi","source":"herdr:pi","kind":"path","value":native_file},
+            "fork_sources":source,"session_name":native_name}));
+        let zone = register(&server, &cwd).await;
+        let task = save_task(&server, task("pi", title, title)).await;
+        let task_id = task["id"].as_str().unwrap();
+        let created = create_succeeded(&server, &zone, task_id, input).await;
+        let registration = herdr.chat_registration(id);
+        assert_eq!(created["chatId"], registration.chat_id);
+        if let Some(group) = &group { assert_eq!(&registration.chat_id, group); }
+        else { group = Some(registration.chat_id.clone()); }
+        assert_eq!(registration.event(server.addr(), "unregister", None).await.status, 200);
+        samples.push((id, native_name, title, cwd, native_file, task_id.to_owned(), input, registration.token));
+    }
+    let manual_cwd = storage.path().join("manual");
+    fs::create_dir(&manual_cwd).unwrap();
+    let manual_file = manual_cwd.join("manual.jsonl");
+    fs::write(&manual_file, format!("{}\n", json!({"type":"session","id":"manual-fork","cwd":manual_cwd}))).unwrap();
+    let manual = common::ChatCredentials::register(server.addr(), "manual-fork", json!({
+        "cwd":manual_cwd,"sessionName":"Manual fork title","sessionFile":manual_file,"agentType":"pi",
+        "forkSources":[{"kind":"fork","sessionId":"manual-fork","parentSessionId":"managed-fork"}]
+    })).await;
+    assert_eq!(Some(&manual.chat_id), group.as_ref());
+    let response = get_over_tcp(server.addr(), &format!("/api/chats/history?chatId={}", manual.chat_id)).await;
+    assert_eq!(response.status, 200, "{}", response.body);
+    let public: Value = serde_json::from_str(&response.body).unwrap();
+    let bytes = fs::read_to_string(&config.sessions.history_file).unwrap();
+    let stored: Value = serde_json::from_str(&bytes).unwrap();
+    assert_eq!(public["sessions"][0]["records"].as_array().unwrap().len(), 3);
+    assert_eq!(stored["chats"].as_array().unwrap().len(), 1);
+    assert_eq!(stored["sessions"].as_array().unwrap().len(), 3);
+    for records in [&public["sessions"][0]["records"], &stored["sessions"]] {
+        let find = |id: &str| records.as_array().unwrap().iter().find(|record| record["sessionId"] == id).unwrap();
+        for (id, native_name, launch_title, cwd, file, task_id, input, token) in samples.iter().rev() {
+            let row = find(id);
+            assert_eq!(row["sessionName"], json!(native_name));
+            assert_eq!(row["launchTitle"], *launch_title);
+            assert_eq!(row["cwd"], json!(cwd));
+            assert_eq!(row["sessionFile"], json!(file));
+            assert_eq!(row["sourceTaskId"], *task_id);
+            assert_eq!(row["launchOptions"]["input"], *input);
+            assert!(!bytes.contains(token));
+        }
+        let row = find("manual-fork");
+        assert_eq!(row["sessionName"], "Manual fork title");
+        assert_eq!(row["cwd"], json!(manual_cwd));
+        assert_eq!(row["sessionFile"], json!(manual_file));
+        assert!(row.get("sourceTaskId").is_none());
+        assert!(row.get("launchOptions").is_none());
+        assert!(row.get("launchTitle").is_none());
+    }
+    assert!(!bytes.contains(&manual.token));
+}
+
+// S1 / P17: concurrent registrations and a later duplicate all target the same
+// identity. A loser must not overwrite the winning registration's native facts.
+#[tokio::test]
+async fn session_identity_fork_groups_duplicate_registration_cannot_overwrite_the_winner() {
+    let root = TempDir::new("duplicate admission");
+    let herdr = HerdrFixture::new("duplicate admission");
+    let mut config = config_with(&herdr, &root);
+    config.sessions.history_file = root.path().join("history.json");
+    let server = TestServer::start(&config).await;
+    let addr = server.addr();
+    let request = |name: &str| json!({"kind":"register","sessionId":"same-native","data":{
+        "agentType":"pi","cwd":root.path(),"sessionName":name,
+        "forkSources":[{"kind":"root","sessionId":"same-native"}]
+    }}).to_string();
+    let first = request("first contender");
+    let second = request("second contender");
+    let (first, second) = tokio::join!(
+        post_json_over_tcp(addr, "/api/sessions/events", &first),
+        post_json_over_tcp(addr, "/api/sessions/events", &second),
+    );
+    let (accepted, rejected, expected_name) = if first.status == 200 {
+        (first, second, "first contender")
+    } else {
+        (second, first, "second contender")
+    };
+    assert_eq!(accepted.status, 200, "{}", accepted.body);
+    assert_eq!(rejected.status, 409, "{}", rejected.body);
+    assert_eq!(serde_json::from_str::<Value>(&rejected.body).unwrap()["code"], "session-occupied");
+    let winner = common::ChatCredentials::from_registration(&accepted);
+    let other = common::ChatCredentials::register(addr, "other-root", json!({"agentType":"pi","cwd":root.path()})).await;
+    assert_ne!(other.chat_id, winner.chat_id);
+    let duplicate_request = json!({"kind":"register","sessionId":"same-native","data":{
+        "agentType":"pi","cwd":root.path(),"business":true,
+        "forkSources":[{"kind":"fork","sessionId":"same-native","parentSessionId":"other-root"}]
+    }}).to_string();
+    let duplicate = post_json_over_tcp(addr, "/api/sessions/events", &duplicate_request).await;
+    assert_eq!(duplicate.status, 409, "{}", duplicate.body);
+    assert_eq!(serde_json::from_str::<Value>(&duplicate.body).unwrap()["code"], "session-occupied");
+    assert_eq!(winner.event(addr, "heartbeat", None).await.status, 200);
+    let response = get_over_tcp(addr, &format!("/api/chats/history?chatId={}", winner.chat_id)).await;
+    let history: Value = serde_json::from_str(&response.body).unwrap();
+    assert_eq!(history["total"], 1);
+    assert_eq!(history["sessions"][0]["chatId"], winner.chat_id);
+    let records = history["sessions"][0]["records"].as_array().unwrap();
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0]["sessionName"], expected_name);
+}
+
+// Two protected siblings race with the same root. The loser may have history,
+// but must not obtain admission or a new Chat.
+#[tokio::test]
+async fn session_identity_fork_groups_only_one_business_sibling_can_admit_to_the_group() {
+    let root = TempDir::new("sibling admission");
+    let herdr = HerdrFixture::new("sibling admission");
+    let mut config = config_with(&herdr, &root);
+    config.sessions.history_file = root.path().join("history.json");
+    let server = TestServer::start(&config).await;
+    let addr = server.addr();
+    let root_chat = common::ChatCredentials::register(addr, "seed", json!({
+        "agentType":"pi","cwd":root.path()
+    })).await;
+    assert_eq!(root_chat.event(addr, "unregister", None).await.status, 200);
+    let request = |id: &str| json!({"kind":"register","sessionId":id,"data":{
+        "agentType":"pi","cwd":root.path(),"business":true,
+        "forkSources":[{"kind":"fork","sessionId":id,"parentSessionId":"seed"}]
+    }}).to_string();
+    let left_request = request("fork-left");
+    let right_request = request("fork-right");
+    let (left, right) = tokio::join!(
+        post_json_over_tcp(addr, "/api/sessions/events", &left_request),
+        post_json_over_tcp(addr, "/api/sessions/events", &right_request),
+    );
+    let (accepted, rejected, loser, winning_id) = if left.status == 200 {
+        (left, right, right_request, "fork-left")
+    } else {
+        (right, left, left_request, "fork-right")
+    };
+    let winner = common::ChatCredentials::from_registration(&accepted);
+    assert_eq!(winner.chat_id, root_chat.chat_id);
+    assert_eq!(rejected.status, 409, "{}", rejected.body);
+    assert_eq!(serde_json::from_str::<Value>(&rejected.body).unwrap()["code"], "chat-occupied");
+    let mut stream = common::sse::SseConnection::open(addr, "/api/sessions/events", &[]).await;
+    let snapshot = stream.next_event("snapshot").await.json();
+    assert_eq!(snapshot["sessions"].as_array().unwrap().len(), 1);
+    assert_eq!(snapshot["sessions"][0]["sessionId"], winning_id);
+    assert_eq!(snapshot["sessions"][0]["business"], true);
+    assert_eq!(winner.event(addr, "unregister", None).await.status, 200);
+    assert_eq!(stream.next_event("remove").await.json(), json!({"chatId":winner.chat_id,"agentType":"pi","sessionId":winning_id}));
+    let mut fresh_stream = common::sse::SseConnection::open(addr, "/api/sessions/events", &[]).await;
+    assert_eq!(fresh_stream.next_event("snapshot").await.json()["sessions"], json!([]));
+    let accepted = post_json_over_tcp(addr, "/api/sessions/events", &loser).await;
+    assert_eq!(common::ChatCredentials::from_registration(&accepted).chat_id, root_chat.chat_id);
+    let history = get_over_tcp(addr, "/api/chats/history").await;
+    let history: Value = serde_json::from_str(&history.body).unwrap();
+    assert_eq!(history["total"], 1);
+    assert_eq!(history["sessions"][0]["records"].as_array().unwrap().len(), 3);
 }
 
 fn control_calls(herdr: &HerdrFixture) -> Vec<Value> {

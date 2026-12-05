@@ -38,7 +38,7 @@ test('P3 manages an unreferenced Suite through the main interface and authoritat
     const row = group.getByRole('listitem').filter({ hasText: extension.id })
     await expect(row).toContainText(extension.label)
     await expect(row).toContainText(extension.entrypoint)
-    await expect(row).toContainText(`适用：${extension.roles.map(role => ({ standalone: '普通独立Chat', manager: '管理者', node: 'workflow节点', chief: '需求分流者', 'chief-delegated': 'chief委派独立Chat' })[role]).join('、')}`)
+    await expect(row).toContainText(`适用：${extension.roles.map(role => ({ standalone: '普通独立Chat', manager: '管理者', node: 'workflow节点', chief: '需求分流者', 'chief-delegated': 'chief 直接委派的 Chat' })[role]).join('、')}`)
   }
   await page.setViewportSize({ width: 390, height: 844 })
   expect(await fixed.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
@@ -51,16 +51,16 @@ test('P3 manages an unreferenced Suite through the main interface and authoritat
   await expect(page.getByRole('checkbox', { name: /connect-bot/ })).toHaveCount(0)
   await page.getByLabel('Suite ID', { exact: true }).fill('review-tools')
   await page.getByLabel('Suite 名称', { exact: true }).fill('评审工具')
-  await page.getByLabel('目录合集', { exact: true }).fill('${roots.skills}/review-collection\n../shared/research')
-  await page.getByLabel('OMP extension（每行一个具体路径）', { exact: true }).fill('${roots.toolkit}/extensions/review')
+  await page.getByLabel('目录合集', { exact: true }).fill('${core.roots.skills}/review-collection\n../shared/research')
+  await page.getByLabel('OMP extension（每行一个具体路径）', { exact: true }).fill('${core.chat.toolkit}/extensions/review')
   await expect(page.getByLabel('Prompt templates（每行一个路径）', { exact: true })).toHaveCount(0)
   await expect(page.getByLabel('适用宿主', { exact: true })).toHaveValue('omp')
   await page.getByRole('checkbox', { name: 'Rust', exact: true }).check()
   await page.getByRole('checkbox', { name: 'Catalog Search', exact: true }).check()
   await page.getByRole('button', { name: '保存 Suite', exact: true }).click()
   const expected = { id: 'review-tools', name: '评审工具 · OMP', harness: 'omp',
-    skills: [{ kind: 'collection', path: '${roots.skills}/review-collection' }, { kind: 'collection', path: '../shared/research' }],
-    extensions: ['${roots.toolkit}/extensions/review'], lsp: ['rust'], mcp: ['catalog-search'], dap: [] }
+    skills: [{ kind: 'collection', path: '${core.roots.skills}/review-collection' }, { kind: 'collection', path: '../shared/research' }],
+    extensions: ['${core.chat.toolkit}/extensions/review'], lsp: ['rust'], mcp: ['catalog-search'], dap: [] }
   await expect(list.getByRole('button', { name: '评审工具 · OMP · review-tools', exact: true })).toBeVisible()
   expect(JSON.parse(fs.readFileSync(definitions, 'utf8'))).toEqual({ suites: [expected] })
   expect(fs.readFileSync(mcp, 'utf8')).toBe(catalogBytes)
@@ -71,7 +71,7 @@ test('P3 manages an unreferenced Suite through the main interface and authoritat
   await expect(page.getByLabel('Suite ID', { exact: true })).toBeDisabled()
   await expect(page.getByLabel('适用宿主', { exact: true })).toBeDisabled()
   await expect(page.getByLabel('适用宿主', { exact: true })).toHaveValue('omp')
-  await expect(page.getByLabel('目录合集', { exact: true })).toHaveValue('${roots.skills}/review-collection\n../shared/research')
+  await expect(page.getByLabel('目录合集', { exact: true })).toHaveValue('${core.roots.skills}/review-collection\n../shared/research')
   await expect(page.getByRole('checkbox', { name: 'Catalog Search', exact: true })).toBeChecked()
   const updated = { ...expected, name: '更新后的评审工具 · OMP' }
   await page.getByLabel('Suite 名称', { exact: true }).fill(updated.name)
@@ -107,8 +107,8 @@ test('P4 re-reads and restarts from the same externally maintained Suite authori
     fs.mkdirSync(directory, { recursive: true })
     fs.writeFileSync(path.join(directory, 'suites.json'), '{"suites":[]}\n')
   }
-  fs.appendFileSync(path.join(configDirectory, 'paths.toml'), `authority = '${authority}'\n`)
-  fs.appendFileSync(server.configPath, "\n[suites]\ndefinition_file = '${roots.authority}/user-suites.json'\nlsp_directory = 'shared definitions with spaces/languages'\n")
+  fs.appendFileSync(server.localConfigPath, `authority = '${authority}'\n`)
+  fs.appendFileSync(server.configPath, "\n[suites]\ndefinition_file = '${core.roots.authority}/user-suites.json'\nlsp_directory = 'shared definitions with spaces/languages'\n")
   await server.restart()
   await page.goto(`${server.baseURL}?layout=expanded`)
   await page.getByTestId('tab-suite').click()
@@ -154,7 +154,7 @@ test('extension paths and central MCP choices remain independent across Suite id
   server = await startServer({ separateCwd: true })
   const authority = path.join(path.dirname(server.configPath), 'meta-data')
   const definitions = path.join(authority, 'suites.json')
-  const firstPi = ['${roots.browser_extensions}/shared.ts', '../source packages/pi-entry.ts']
+  const firstPi = ['${core.roots.browser_extensions}/shared.ts', '../source packages/pi-entry.ts']
   const secondPi = ['../second source/pi-entry.ts']
   const omp = ['../omp native package', '../omp source/entry.ts']
   const ompSuite = { id: 'first-omp', name: 'first · OMP', harness: 'omp', skills: [], extensions: omp, lsp: [], mcp: ['search'], dap: [] }

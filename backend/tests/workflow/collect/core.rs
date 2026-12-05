@@ -238,7 +238,7 @@ async fn collect_rejects_unassociated_node_and_forged_scope_without_external_cal
     s.dispatch("manager-collect-identity", &["A"]).await;
     let calls = s.herdr.calls();
     let addr = s.server.addr();
-    let unrelated = ChatCredentials::register(addr, "unknown", json!({"cwd":s.data.path(),"agentType":"omp"})).await;
+    let unrelated = ChatCredentials::register(addr, "unknown", json!({"cwd":s.data.path(),"business":true,"agentType":"omp"})).await;
     for (caller, body, code, status) in [
         (unrelated, json!({}), "manager-unassociated", 403),
         (s.chat("node-collect-identity"), json!({}), "manager-unassociated", 403),

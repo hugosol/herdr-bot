@@ -1,0 +1,173 @@
+import { expect, test } from '@playwright/test'
+import fs from 'node:fs'
+import path from 'node:path'
+import { registerChat, retireChat, startServer, type E2EServer } from '../../support/support'
+
+let server: E2EServer | null = null
+test.afterEach(async () => { await server?.cleanup(); server = null })
+
+test('session-identity-fork-groups: P12 P13 P14 P47 groups, separate ungrouped rows and shared memo after reload', async ({ page }, info) => {
+  const host = server = await startServer({ herdr: {} })
+  const root = path.dirname(host.configPath)
+  const registration = (sessionId: string, sessionName: string) => {
+    const cwd = path.join(root, sessionId)
+    const sessionFile = path.join(cwd, 'session.jsonl')
+    fs.mkdirSync(cwd)
+    fs.writeFileSync(sessionFile, JSON.stringify({ type: 'session', id: sessionId, cwd }) + '\n')
+    return { agentType: 'omp', cwd, sessionName, sessionFile }
+  }
+  const main = registration('memo-main', 'Main branch')
+  const first = await registerChat(host, 'memo-main', main)
+  await retireChat(host, first)
+  const fork = registration('memo-fork', 'Edited branch')
+  const branch = await registerChat(host, 'memo-fork', {
+    ...fork, forkSources: [{ kind: 'fork', sessionId: 'memo-fork', parentSessionId: 'memo-main' }],
+  })
+  expect(branch.chatId).toBe(first.chatId)
+  const other = await registerChat(host, 'other-root', registration('other-root', 'Other group'))
+  for (const sessionId of ['unresolved-one', 'unresolved-two']) {
+    const reply = await fetch(`${host.baseURL}/api/sessions/events`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({
+        kind: 'register', sessionId, data: { ...registration(sessionId, sessionId), forkSources: [{ kind: 'unknown', sessionId }] },
+      }),
+    })
+    expect(reply.status).toBe(409)
+    expect((await reply.json()).code).toBe('session-ungrouped')
+  }
+
+  const tokens = [first.token, branch.token, other.token]
+  const containsCredential = (text: string) => tokens.some(token => text.includes(token))
+  const browserDiagnostics: string[] = []
+  page.on('console', message => browserDiagnostics.push(message.text()))
+  page.on('pageerror', error => browserDiagnostics.push(error.message))
+  const read = async () => {
+    const reply = await page.request.get(`${host.baseURL}/api/chats/history`)
+    expect(reply.ok()).toBe(true)
+    const text = await reply.text()
+    expect(containsCredential(text), 'history response exposes a registration credential').toBe(false)
+    return JSON.parse(text).sessions
+  }
+  const before = await read()
+  const group = before.find((entry: { chatId?: string }) => entry.chatId === first.chatId)
+  expect(group.records.map((record: { sessionId: string }) => record.sessionId).sort()).toEqual(['memo-fork', 'memo-main'])
+  expect(before.filter((entry: { chatId?: string }) => entry.chatId === undefined).map((entry: { records: { sessionId: string }[] }) => entry.records.map(record => record.sessionId))).toEqual(expect.arrayContaining([['unresolved-one'], ['unresolved-two']]))
+
+  await page.goto(host.baseURL)
+  await page.getByRole('button', { name: '查看历史会话' }).click()
+  const table = page.getByRole('table', { name: '历史会话目录' })
+  const row = table.getByRole('row').filter({ has: page.getByRole('cell', { name: 'Main branch', exact: true }) })
+  await expect(table.getByRole('row')).toHaveCount(5)
+  for (const record of [main, fork]) {
+    const item = row.getByRole('listitem').filter({ hasText: record.sessionName })
+    await expect(item.getByText(record.cwd, { exact: true })).toBeVisible()
+    await expect(item.getByText(record.sessionFile, { exact: true })).toBeVisible()
+  }
+  for (const name of ['unresolved-one', 'unresolved-two']) {
+    const standalone = table.getByRole('row').filter({ has: page.getByText(name, { exact: true }) })
+    await expect(standalone.getByRole('listitem')).toHaveCount(1)
+    await expect(standalone.locator('[data-label="名称"]')).toHaveText(name)
+    await expect(standalone.getByRole('button', { name: '新增备忘' })).toHaveCount(0)
+  }
+
+  await row.getByRole('button', { name: '新增备忘' }).click()
+  const memo = 'Shared for both branches\n第二行'
+  await row.getByRole('textbox').fill(memo)
+  await row.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(row.locator('.history-memo__text')).toHaveText(memo)
+  const after = await read()
+  expect(after.find((entry: { chatId?: string }) => entry.chatId === first.chatId)).toEqual({ ...group, memo })
+  expect(after.filter((entry: { chatId?: string }) => entry.chatId !== first.chatId)).toEqual(before.filter((entry: { chatId?: string }) => entry.chatId !== first.chatId))
+  await page.reload()
+  await page.getByRole('button', { name: '查看历史会话' }).click()
+  await expect(row.locator('.history-memo__text')).toHaveText(memo)
+  await expect(row.getByRole('listitem')).toHaveCount(2)
+  expect(containsCredential(await page.content()), 'history page exposes a registration credential').toBe(false)
+  expect(containsCredential(browserDiagnostics.join('\n') + host.diagnostics()), 'diagnostics expose a registration credential').toBe(false)
+  await page.screenshot({ path: info.outputPath('grouped-history-memo-reloaded.png'), fullPage: true })
+})
+
+test('normal Chat metadata persists independently of native branch facts', async ({ page }, info) => {
+  const host = server = await startServer({ herdr: {} })
+  const file = path.join(path.dirname(host.configPath), 'session-history.json')
+  const chat = {
+    chatId: 'recovered-chat', firstRecordedAt: 100,
+    title: 'Chat display title', agentType: 'omp', originalWorkspaceId: 'group-workspace',
+    cwd: 'C:/group', sourceTaskId: 'group-task',
+  }
+  const records = [
+    { chatId: 'recovered-chat', sessionId: 'native-a', agentType: 'omp', sessionName: 'Native A', firstRecordedAt: 100, cwd: 'C:/branch/a' },
+    { chatId: 'recovered-chat', sessionId: 'native-b', agentType: 'pi', sessionName: 'Native B', firstRecordedAt: 101, cwd: 'C:/branch/b' },
+  ]
+  fs.writeFileSync(file, JSON.stringify({
+    version: 1, chats: [chat], sessions: records,
+  }))
+  await page.goto(host.baseURL)
+  await page.getByRole('button', { name: '查看历史会话' }).click()
+  const table = page.getByRole('table', { name: '历史会话目录' })
+  const row = table.getByRole('row').filter({ has: page.getByText('Chat display title', { exact: true }) })
+  await expect(row.locator('[data-label="名称"]')).toContainText('Chat display title')
+  await expect(row.locator('[data-label="名称"]')).toHaveText('Chat display title')
+  await expect(row.locator('[data-label="agent 类型"]')).toHaveText('omp')
+  await expect(row.locator('[data-label="Workspace"]')).toHaveText('group-workspace')
+  await expect(row.getByRole('listitem')).toHaveCount(2)
+  await expect(row.getByRole('listitem').getByText('group-task', { exact: true })).toHaveCount(0)
+  await expect(row.getByRole('listitem').getByText('group-workspace', { exact: true })).toHaveCount(0)
+  await row.getByRole('button', { name: '新增备忘' }).click()
+  await row.getByRole('textbox').fill('Memo after recovery')
+  await row.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(row.locator('.history-memo__text')).toHaveText('Memo after recovery')
+  const saved = JSON.parse(fs.readFileSync(file, 'utf8'))
+  expect(saved.chats[0]).toEqual({ ...chat, memo: 'Memo after recovery' })
+  expect(saved.chats[0].root).toBeUndefined()
+  expect(saved.sessions).toEqual(records)
+  await page.reload()
+  await page.getByRole('button', { name: '查看历史会话' }).click()
+  await expect(row.locator('[data-label="名称"]')).toContainText('Chat display title')
+  for (const width of [1440, 768, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    await expect(row.locator('[data-label="名称"]')).toHaveText('Chat display title')
+    await expect(row.locator('[data-label="Workspace"]')).toHaveText('group-workspace')
+    await page.screenshot({ path: info.outputPath(`unified-chat-metadata-${width}.png`), fullPage: true })
+  }
+})
+
+test('ordinary same-Chat sessions retain independent cards and Resume availability', async ({ page }, info) => {
+  const host = server = await startServer({ herdr: {} })
+  const directory = path.dirname(host.configPath)
+  const registration = (sessionId: string, sessionName: string) => {
+    const cwd = path.join(directory, sessionId)
+    const sessionFile = path.join(cwd, 'session.jsonl')
+    fs.mkdirSync(cwd)
+    fs.writeFileSync(sessionFile, JSON.stringify({ type: 'session', id: sessionId, cwd }) + '\n')
+    return { agentType: 'omp', business: false, cwd, sessionName, sessionFile }
+  }
+  const main = await registerChat(host, 'scope-root', registration('scope-root', 'Scope root'))
+  const fork = await registerChat(host, 'scope-fork', {
+    ...registration('scope-fork', 'Scope fork'),
+    forkSources: [{ kind: 'fork', sessionId: 'scope-fork', parentSessionId: 'scope-root' }],
+  })
+  const available = await registerChat(host, 'scope-available', {
+    ...registration('scope-available', 'Scope available'),
+    forkSources: [{ kind: 'fork', sessionId: 'scope-available', parentSessionId: 'scope-root' }],
+  })
+  expect(fork.chatId).toBe(main.chatId)
+  expect(available.chatId).toBe(main.chatId)
+  await retireChat(host, available)
+  await page.goto(host.baseURL)
+  await expect(page.getByTestId('session-card')).toHaveCount(2)
+  await expect(page.getByTestId('session-native-id')).toHaveText(['scope-root', 'scope-fork'])
+  await page.getByRole('button', { name: '查看历史会话' }).click()
+  const row = page.getByRole('table', { name: '历史会话目录' }).getByRole('row').filter({ has: page.getByText('Scope root', { exact: true }) })
+  const record = (id: string) => row.getByRole('listitem').filter({ has: page.locator('code').filter({ hasText: new RegExp(`^${id}$`) }) })
+  await expect(record('scope-root').getByRole('button', { name: 'Resume' })).toBeDisabled()
+  await expect(record('scope-fork').getByRole('button', { name: 'Resume' })).toBeDisabled()
+  await expect(record('scope-available').getByRole('button', { name: 'Resume' })).toBeEnabled()
+  await retireChat(host, main)
+  await expect(record('scope-root').getByRole('button', { name: 'Resume' })).toBeEnabled()
+  await expect(record('scope-fork').getByRole('button', { name: 'Resume' })).toBeDisabled()
+  for (const width of [1440, 768, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    await expect(record('scope-available').getByRole('button', { name: 'Resume' })).toBeEnabled()
+    await page.screenshot({ path: info.outputPath(`ordinary-session-scope-${width}.png`), fullPage: true })
+  }
+})

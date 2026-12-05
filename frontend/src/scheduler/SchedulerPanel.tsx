@@ -9,6 +9,7 @@ import { MapNodeDetails } from './maps/MapNodeDetails'
 import { BotPreview } from './bots/BotPreview'
 import { BotTargetSelect } from './bots/BotTargetSelect'
 import { RunLaunchForm } from '../workflow/launch/RunLaunchForm'
+import type { DurableChat } from '../controllers/chatController'
 import { MapRulesEditor, MapRulesSummary } from './maps/MapRulesEditor'
 import { EditableTitle } from '../app/EditableTitle'
 import { fetchTasks, type TaskResult } from '../controllers/taskController'
@@ -17,7 +18,7 @@ import { loadMapTitle, saveMapTitle } from '../controllers/schedulerController'
 import './scheduler.css'
 import './scheduler-workspace.css'
 
-export function SchedulerPanel({ active, view, onViewChange, navigationGuard, onTask, onZones, navigationRequest, onNavigateTask }: { navigationRequest?: { kind: 'bot' | 'map'; id: string } | null; onNavigateTask?: (id: string) => void; active: boolean; view: 'bot' | 'map'; onViewChange: (view: 'bot' | 'map') => void; navigationGuard?: RefObject<(() => boolean) | null>; onTask: (id?: string) => void; onZones: () => void }) {
+export function SchedulerPanel({ active, view, onViewChange, navigationGuard, onTask, onZones, navigationRequest, onNavigateTask, onDurableLaunched }: { onDurableLaunched: (chat: DurableChat) => void; navigationRequest?: { kind: 'bot' | 'map'; id: string } | null; onNavigateTask?: (id: string) => void; active: boolean; view: 'bot' | 'map'; onViewChange: (view: 'bot' | 'map') => void; navigationGuard?: RefObject<(() => boolean) | null>; onTask: (id?: string) => void; onZones: () => void }) {
   const botView = view === 'bot'
   const editorState = useSchedulerEditor({ active, view, onViewChange })
   const { listing, bots, file, preview, selectedId, botId, draft, editingBusy, editError, returnProblem, deleteMapTarget, deletingMap, deleteMapError,
@@ -75,6 +76,7 @@ export function SchedulerPanel({ active, view, onViewChange, navigationGuard, on
   const [mapGroup, setMapGroup] = useState('all')
   const [botFilter, setBotFilter] = useState('')
   const [botGroup, setBotGroup] = useState('all')
+  const [visibleOnly, setVisibleOnly] = useState(false)
   const botListPosition = useRef({ top: 0, button: null as HTMLButtonElement | null })
   const deleteMapDialog = useRef<HTMLDialogElement>(null)
   const cancelMapDeletion = useRef<HTMLButtonElement>(null)
@@ -121,7 +123,7 @@ export function SchedulerPanel({ active, view, onViewChange, navigationGuard, on
       && `${listing.titles?.[name] ?? ''} ${name} ${listing.groups?.[name] ?? '未分组'}`.toLocaleLowerCase().includes(filter.toLocaleLowerCase())) : []
   const botGroups = bots.kind === 'ready' ? [...new Set(bots.bots.flatMap(item => item.group == null ? [] : [item.group]))].sort() : []
   const visibleBots = bots.kind === 'ready'
-    ? bots.bots.filter((item) => (botGroup === 'all' || (botGroup === 'ungrouped' ? item.group == null : item.group === botGroup.slice(6)))
+    ? bots.bots.filter((item) => (!visibleOnly || item.visible) && (botGroup === 'all' || (botGroup === 'ungrouped' ? item.group == null : item.group === botGroup.slice(6)))
       && `${item.name} ${item.id} ${item.group ?? '未分组'}`.toLocaleLowerCase().includes(botFilter.toLocaleLowerCase())) : []
   const botDetailOpen = botId !== null || draft !== null
   useEffect(() => {
@@ -250,7 +252,7 @@ export function SchedulerPanel({ active, view, onViewChange, navigationGuard, on
             </select></label>
           </div>
           {bots.kind === 'ready' && <>
-            <div className="scheduler-bot-list-meta"><p className="scheduler-filter-count" role="status">显示 {visibleBots.length} / {bots.bots.length} 个 Bot</p>{(botFilter || botGroup !== 'all') && <button type="button" onClick={() => { setBotFilter(''); setBotGroup('all') }}>清除筛选</button>}</div>
+            <div className="scheduler-bot-list-meta"><p className="scheduler-filter-count" role="status">显示 {visibleBots.length} / {bots.bots.length} 个 Bot</p><button type="button" className="scheduler-bot-visibility" aria-label="仅显示 visible Bot" aria-pressed={visibleOnly} onClick={() => setVisibleOnly(value => !value)}><span className="scheduler-bot-visibility-square" aria-hidden="true" />visible</button>{(botFilter || botGroup !== 'all') && <button type="button" onClick={() => { setBotFilter(''); setBotGroup('all'); setVisibleOnly(false) }}>清除筛选</button>}</div>
             {bots.bots.length === 0 && !bots.problems?.length && <p data-testid="scheduler-bot-empty">共享 Bot 目录没有 Bot JSON 文件。</p>}
             {bots.bots.length > 0 && visibleBots.length === 0 && <p>没有匹配的 Bot。清除筛选可查看全部。</p>}
             <EntityGroups items={visibleBots} groupOf={item => item.group} listClass="scheduler-map-list">{(item) => <li key={item.id}>
@@ -311,7 +313,7 @@ export function SchedulerPanel({ active, view, onViewChange, navigationGuard, on
           </>}
         </div>}
         {rulesOpen && file && !botView && !draft && <MapRulesEditor key={file} file={file} onClose={() => setRulesOpen(false)} onSaved={() => { setRulesOpen(false); refreshAll() }} />}
-        {launchOpen && file && <div id="scheduler-run-launch" hidden={botView || draft !== null}><RunLaunchForm key={file} file={file} declarations={map?.map_input_rule?.files} requirements={map?.map_input_rule?.description} active={active && !botView && !draft}
+        {launchOpen && file && <div id="scheduler-run-launch" hidden={botView || draft !== null}><RunLaunchForm key={file} file={file} onDurableLaunched={onDurableLaunched} declarations={map?.map_input_rule?.files} requirements={map?.map_input_rule?.description} active={active && !botView && !draft}
           onClose={() => { setLaunchOpen(false); void returnToMap() }}
           onNode={(id) => { selectNode(id); void beginEdit(id, 'node') }}
           onBot={(id) => { openBot(id); if (bots.kind === 'ready' && bots.bots.some(bot => bot.id === id)) void beginEdit(id, 'Bot') }}

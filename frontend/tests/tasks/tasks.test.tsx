@@ -3,6 +3,7 @@ import userEvent, { type UserEvent } from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import App from '../../src/app/App'
+import { TasksPanel } from '../../src/tasks/TasksPanel'
 
 beforeEach(() => {
   window.history.replaceState(null, '', '/?layout=expanded')
@@ -23,6 +24,7 @@ type RecordedCall = { url: string; method: string; body: string | null }
 function mockTaskFetch(
   reply: (url: string, method: string, body: string | null) => Promise<Response> | Response,
   loadZones: () => Promise<Response> | Response = () => jsonResponse(200, { zones: [] }),
+  loadBots: () => Promise<Response> | Response = () => jsonResponse(200, { bots: [] }),
 ) {
   const calls: RecordedCall[] = []
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -30,6 +32,7 @@ function mockTaskFetch(
     const method = init?.method ?? 'GET'
     const body = typeof init?.body === 'string' ? init.body : null
     calls.push({ url, method, body })
+    if (url === '/api/scheduler/bots') return loadBots()
     return url === '/api/zones' && method === 'GET' ? loadZones() : reply(url, method, body)
   })
   vi.stubGlobal('fetch', fetchMock)
@@ -65,6 +68,60 @@ const REGISTERED_ZONES = [
   { id: 'test/beta', path: 'C:\\work\\beta' },
   { id: 'test/gamma', path: 'C:\\work\\gamma' },
 ]
+
+it('Task 可见性筛选与按钮一致，详情跳转取消筛选，重新进入恢复默认', async () => {
+  const user = userEvent.setup()
+  const tasks = [TASK, SECOND_TASK]
+  mockTaskFetch(url => url === '/api/tasks'
+    ? jsonResponse(200, { tasks, options: OPTIONS }) : jsonResponse(404, {}), undefined,
+    () => jsonResponse(200, { bots: [{
+      id: 'hidden', name: 'hidden', task_id: TASK.id, visible: false,
+      when: '', description: '', input_rule: '', output_rule: '',
+    }] }))
+  const props = { active: true, editRequest: null, onEditRequestHandled: () => {} }
+  const { rerender } = render(<TasksPanel {...props} />)
+  const toggle = await screen.findByRole('button', { name: '仅显示 visible Task' })
+  expect(toggle).toHaveAttribute('aria-pressed', 'true')
+  await screen.findByRole('heading', { name: SECOND_TASK.name })
+  expect(screen.queryByRole('heading', { name: TASK.name })).not.toBeInTheDocument()
+  await user.click(toggle)
+  const hidden = (await screen.findByRole('heading', { name: TASK.name })).closest('li')!
+  expect(within(hidden).queryByTestId('task-create-chat')).not.toBeInTheDocument()
+  expect(within(hidden).getByTestId('task-edit')).toBeEnabled()
+  expect(within(hidden).getByTestId('task-delete')).toBeEnabled()
+  await user.click(toggle)
+  await user.type(screen.getByRole('searchbox', { name: '搜索 Task' }), SECOND_TASK.name)
+  rerender(<TasksPanel {...props} detailRequest={{ id: TASK.id }} />)
+  await vi.waitFor(() => expect(toggle).toHaveAttribute('aria-pressed', 'false'))
+  expect(screen.getByRole('searchbox', { name: '搜索 Task' })).toHaveValue('')
+  const target = (await screen.findByRole('heading', { name: TASK.name })).closest('li')!
+  await vi.waitFor(() => expect(target.querySelector('details')).toHaveAttribute('open'))
+  expect(within(target).queryByTestId('task-create-chat')).not.toBeInTheDocument()
+  rerender(<TasksPanel {...props} active={false} />)
+  rerender(<TasksPanel {...props} />)
+  await vi.waitFor(() => expect(toggle).toHaveAttribute('aria-pressed', 'true'))
+  await screen.findByRole('heading', { name: SECOND_TASK.name })
+  expect(screen.queryByRole('heading', { name: TASK.name })).not.toBeInTheDocument()
+})
+
+it('Bot 关联未读到或读取失败时不显示发起按钮，仍可取消筛选管理 Task', async () => {
+  const user = userEvent.setup()
+  let settle!: (response: Response) => void
+  const pending = new Promise<Response>(resolve => { settle = resolve })
+  mockTaskFetch(url => url === '/api/tasks'
+    ? jsonResponse(200, { tasks: [TASK], options: OPTIONS }) : jsonResponse(404, {}), undefined, () => pending)
+  render(<TasksPanel active editRequest={null} onEditRequestHandled={() => {}} />)
+  const toggle = await screen.findByRole('button', { name: '仅显示 visible Task' })
+  expect(await screen.findByText('正在读取关联 Bot……')).toBeVisible()
+  expect(screen.queryByTestId('task-create-chat')).not.toBeInTheDocument()
+  await user.click(toggle)
+  expect(await screen.findByRole('heading', { name: TASK.name })).toBeVisible()
+  expect(screen.getByTestId('task-edit')).toBeEnabled()
+  expect(screen.queryByTestId('task-create-chat')).not.toBeInTheDocument()
+  await act(async () => settle(jsonResponse(503, { message: 'Bot 不可用' })))
+  expect(await screen.findByTestId('task-bot-error')).toHaveTextContent('Bot 不可用')
+  expect(screen.queryByTestId('task-create-chat')).not.toBeInTheDocument()
+})
 
 async function openTasks(user: UserEvent) {
   await user.click(screen.getByTestId('tab-tasks'))
@@ -431,6 +488,32 @@ describe('Task tab：读取与展示', () => {
     await saveTask(user, dialog)
     expect(JSON.parse(calls.find(call => call.method === 'PUT')!.body!)).toEqual({ ...original, id: undefined, taskType: 'chief', defaultZone: null })
     expect(await screen.findByTestId('task-feedback')).toHaveAttribute('data-kind', 'success')
+  })
+
+  it('pi-durable:launch disables Suite, extensions and Skill without silently dropping prior selections', async () => {
+    // S1 / P8: changing the agent while editing a valid Pi Task must not erase its choices to make the save pass.
+    const user = userEvent.setup()
+    const suite = { id: 'pi-tools', name: '场景工具 · Pi', harness: 'pi', skills: [], extensions: [], mcp: [], prompts: [], codemode: 'on' }
+    const options = { ...OPTIONS, agents: ['omp', 'pi', 'pi-durable'], suites: [suite], mcp: [],
+      thinking: { ...OPTIONS.thinking, 'pi-durable': { 'gpt-6.1-sol': ['high'] } } }
+    const { calls } = mockTaskFetch(() => jsonResponse(200, {
+      tasks: [{ ...TASK, agent: 'pi', skill: 'teach', suite: suite.id }], options,
+    }))
+    render(<App />)
+    await openTasks(user)
+    await user.click(await screen.findByTestId('task-edit'))
+    const dialog = screen.getByTestId('task-dialog')
+    await user.selectOptions(within(dialog).getByTestId('task-agent'), 'pi-durable')
+    expect(within(dialog).getByTestId('task-skill')).toBeDisabled()
+    expect(within(dialog).getByTestId('task-skill')).toHaveValue('teach')
+    await user.click(within(dialog).getByTestId('task-next'))
+    expect(within(dialog).getByTestId('task-suite')).toBeDisabled()
+    expect(within(dialog).getByTestId('task-suite')).toHaveValue('pi-tools')
+    expect(within(dialog).getByText('pi-durable 不支持扩展选择。')).toBeVisible()
+    expect(within(dialog).queryByRole('checkbox')).not.toBeInTheDocument()
+    await user.click(within(dialog).getByTestId('task-next'))
+    expect(within(dialog).getByTestId('save-task')).toBeDisabled()
+    expect(calls.some(call => call.method === 'PUT')).toBe(false)
   })
 
   it('新增 Task 时插入四个命名占位符、查看示例并保存完整字面值', async () => {

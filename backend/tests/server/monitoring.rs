@@ -530,9 +530,9 @@ async fn removing_a_member_rejudges_the_set_immediately() {
         "剩下的 b 仍在工作：{without_c}"
     );
 
-    // 以同一个原生 ID 重新接入创建新 Chat，不恢复旧监听。
+    // 以同一个原生 ID 重新接入原 Chat，不恢复旧监听。
     let c = server.register("c").await;
-    assert_ne!(c.chat_id, original_c.chat_id);
+    assert_eq!(c.chat_id, original_c.chat_id);
     assert_accepted(&server.state(&c, "working").await);
     assert_eq!(
         server.authoritative_set().await,
@@ -1205,9 +1205,9 @@ async fn a_removed_registration_never_leaves_a_monitored_identity() {
     assert_refused(&server.state(&previous, "awaiting-input").await, 401, "invalid-chat-credentials");
     assert!(server.authoritative_set().await.is_empty());
 
-    // 4) 同一原生会话重新接入创建新 Chat。随后由维护清除该 Chat 和监听。
+    // 4) 同一原生会话重新接入原 Chat。随后由维护清除登记和监听。
     let expired = server.register("gone").await;
-    assert_ne!(expired.chat_id, previous.chat_id);
+    assert_eq!(expired.chat_id, previous.chat_id);
     assert_accepted(&server.state(&expired, "working").await);
     assert_selected(&server.monitor(&expired.chat_id, true).await, &expired.chat_id);
     server.advance(Duration::from_secs(41));
@@ -1221,7 +1221,7 @@ async fn a_removed_registration_never_leaves_a_monitored_identity() {
 
     // 5) 清除后再次接入不恢复已经移出的监听，旧注销也不影响新登记。
     let current = server.register("gone").await;
-    assert_ne!(current.chat_id, expired.chat_id);
+    assert_eq!(current.chat_id, expired.chat_id);
     assert_refused(&server.unregister(&expired).await, 401, "invalid-chat-credentials");
     assert_accepted(&server.state(&current, "working").await);
     assert!(

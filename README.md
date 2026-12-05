@@ -8,11 +8,12 @@ Windows 上的 agent 对话主界面，本机浏览器与局域网设备访问�
 - **task** 管理发起 Chat 的可复用预设。**suite** 管理 Pi 或 OMP 的场景工具集。
 - **zone** 登记服务主机的目录，浏览文件、审查 Git 变更，并在该目录发起 Chat。
 - **bot** 管理共享能力。**scheduler** 编辑 Map 与 node，校验定义并发起 Run。**workflow** 查看 Run 状态、批准和报告，或恢复关联的 Chat。
+- **config** 按 TOML 文件只读查看配置键和值，位于 **trigger** 右侧。
 - **server** 调用预先配置的启动或停止脚本，也可安排手动关机。
 
 ## 构建与运行
 
-构建需要支持 Rust 2024 edition 的工具链、Node.js（含 npm）及 [前端 `packageManager` 指定的 Bun 1.4.4](frontend/package.json)。项目没有声明经验证的最低 Rust 或 Node.js 版本。发起 Chat 另需已运行的 Herdr 和已安装的目标 agent。运行[动态 TypeScript 脚本](meta-data/docs/usage.md#动态-typescript-脚本)要求后端的 `PATH` 中有 Bun，服务不会打包或安装它。
+构建需要支持 Rust 2024 edition 的工具链、Node.js（含 npm）及 [前端 `packageManager` 指定的 Bun 1.4.4](frontend/package.json)。项目没有声明经验证的最低 Rust 或 Node.js 版本。Herdr 托管 Chat 另需已运行的 Herdr 和已安装的目标 agent。运行[动态 TypeScript 脚本](meta-data/docs/usage.md#动态-typescript-脚本)要求后端的 `PATH` 中有 Bun，服务不会打包或安装它。
 
 在仓库根构建：
 
@@ -22,9 +23,27 @@ npm --prefix frontend run build
 cargo build --release --manifest-path backend\Cargo.toml
 ```
 
+运行 Windows 上的 pi-durable 裸连 Chat 前，另用 Node.js **24.18.0** 执行 `npm --prefix pi-durable ci --engine-strict`。部署时保留项目根下的 `pi-durable/` 及其锁定依赖；配置 `[core.chat.pi-durable]` 的 `node`、`auth_file`、`data_directory`，见 [配置样例](config.example.toml)。模型使用 `provider/model`；自定义 provider 沿用 Pi，在所选认证文件同目录的 `models.json` 配置。裸连运行不需要 herdr-app 或 connect-bot，不适用于 chief 或 workflow。此运行路径仅支持 Windows；Linux 尚未适配或验收。见 [平台支持与工具权限](docs/usage.md#pi-durable-平台支持与工具权限)。
+
+pi-durable 复用 `[features.server].proxy`（例如 `http://127.0.0.1:10808`）。配置后，所有 provider 的模型 HTTP(S)、WebSocket 和 OAuth 刷新请求统一经由该代理；不沿用 `NO_PROXY` 绕过项，代理失败不会回退直连。此宿主不支持 SOCKS 代理，配置不兼容会明确拒绝启动。未配置时不启用这项统一代理策略。代理只在 pi-durable 子进程内设置；`bash` 启动的程序继承代理环境变量，但是否遵守由程序决定，不构成网络隔离。修改代理后需重启后端，并重新发起或 Resume Chat；不会自动重发失败输入。
+
+### pi-durable 版本基线与升级
+
+当前集成基线：**Node.js 24.18.0、pi-durable 1.7.0**。配套的 `@earendil-works/pi-ai`、`@earendil-works/pi-coding-agent` 和 `@earendil-works/chord` 均固定为 **1.7.0**。这些是本项目的依赖基线，不表示上游 API 已稳定，也不替代真实模型的人工兼容性验收。
+
+上游源码基线：[`earendil-works/pi`](https://github.com/earendil-works/pi)，Tag `v1.7.0`，完整 commit **`fb0fe823539f6d04850f6e34748c01f01f212e1f`**；pi-durable 源码位于该提交的 [`packages/durable`](https://github.com/earendil-works/pi/tree/fb0fe823539f6d04850f6e34748c01f01f212e1f/packages/durable)。源码追溯以此 SHA 为准，不以可能移动的标签或最新分支替代；升级时同步更新版本、Tag 和 commit 基线。
+
+版本权威来源为 [`pi-durable/package.json`](pi-durable/package.json) 中的精确版本及 [`pi-durable/package-lock.json`](pi-durable/package-lock.json) 中的完整依赖锁定。日常部署只执行 `npm --prefix pi-durable ci --engine-strict`，不要使用 `latest`、`^`、`~` 或通过 `npm update` 顺带升级此宿主。
+
+升级须作为独立、显式的兼容性变更：先审查上游 API 与存储格式变化，同步更新包清单、锁文件及本节基线，再通过受影响的发起、认证、工具、中止、持久恢复和重连定向验收。未经验证，不将新版作为部署基线；涉及真实认证或模型兼容性的检查仍需授权并明确记录结果。
+
+可在产品控制台按 Ctrl+C 或 Ctrl+Break 正常退出后端；该操作不是退出单个 Chat。
+
+裸连的最小交互使用 `POST /api/chats/pi-durable`（`zoneId`、`name`、`model`，可选 `thinking`）；只有原生对话与元数据均就绪才返回 `201`。`GET /api/chats/pi-durable` 列出活动实例；`GET /api/chats/pi-durable/{chatId}` 和同一路径下的 `/events` 读取当前视图，`GET /api/chats/pi-durable/history/{chatId}` 只读持久正文。`POST /api/chats/pi-durable/{chatId}/input` 携带 `runId`、`requestId`、`text`；`202` 只表示 SQLite 已接纳输入，模型是否回答以观察结果为准。回执未知时只能按原请求标识和原文重传，不为同次提交生成新标识。
+
 每个 worktree 单独执行冻结安装。Bun 共享依赖缓存，不共享构建产物；如设置 `BUN_INSTALL_CACHE_DIR`，各 worktree 使用同一目录。清空共享缓存会使引用它的安装失效。更新依赖用 Bun，并提交 `frontend/package.json` 与 `frontend/bun.lock`；测试用 npm 脚本，保留网络护栏。
 
-首次运行前，将 [`paths.example.toml`](paths.example.toml) 复制为仓库根的 `paths.local.toml`，按本机调整根目录，不覆盖已有配置。服务不会回退到样例文件。检查 [`herdr-bot.toml`](herdr-bot.toml) 的监听地址及 [Herdr 宿主与默认容器](docs/usage.md#选择-herdr-宿主)。使用提示词标签时，配置[本机提示词词典](meta-data/docs/usage.md#本机提示词词典)。
+首次运行前，将 [`config.example.toml`](config.example.toml) 复制为仓库根的 `config.local.toml`，按本机填写根目录、监听地址及 [Herdr 宿主与默认容器](docs/usage.md#选择-herdr-宿主)，不要覆盖已有配置。服务不会回退到样例文件。[提示词直接引用配置键](meta-data/docs/usage.md#提示词配置引用)，不再维护独立词典。旧部署先按[配置迁移说明](docs/usage.md#本机根目录与解析规则)迁移。
 
 已有部署先读[从旧定义布局升级](docs/usage.md#从旧定义布局升级)，并分清[定义数据与运行数据](meta-data/docs/usage.md#定义数据与运行数据)的存放位置。修改[本机根目录或服务路径](meta-data/docs/usage.md#本机根目录与解析规则)后重启。
 

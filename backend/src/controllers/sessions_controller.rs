@@ -6,7 +6,11 @@ use super::{extractors::system::{LocalSessionSource, SessionEventBody}, response
 use crate::{AppState, sessions::{self, SessionView, observation::{Observation, ObservationEvent}}, shutdown::ShutdownView};
 
 pub(crate) async fn post_session_event(State(state): State<AppState>, _: LocalSessionSource, headers: HeaderMap, SessionEventBody(event): SessionEventBody) -> Response {
-    match sessions::accept_event(&state, event, super::extractors::system::credentials(&headers)).await {
+    let credentials = match super::extractors::system::credentials(&headers) {
+        Ok(credentials) => credentials,
+        Err(error) => return HttpError(error).into_response(),
+    };
+    match sessions::accept_event(&state, event, credentials).await {
         Ok(accepted) => ([(axum::http::header::CACHE_CONTROL, "no-store")], Json(accepted)).into_response(),
         Err(error) => HttpError(error).into_response(),
     }
@@ -55,8 +59,9 @@ struct UpsertData {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct RemoveData {
-    /// 被注销的会话身份。
     chat_id: String,
+    agent_type: String,
+    session_id: String,
 }
 
 /// `shutdown` 帧的内容：完整关机状态（与首帧里的那一份同一形状）。
@@ -88,8 +93,8 @@ fn frame_event(frame: Observation) -> Event {
         Observation::SessionUpsert(view) => {
             named_event(UPSERT_EVENT, &UpsertData { session: view })
         }
-        Observation::SessionRemove { chat_id } => {
-            named_event(REMOVE_EVENT, &RemoveData { chat_id })
+        Observation::SessionRemove { chat_id, agent_type, session_id } => {
+            named_event(REMOVE_EVENT, &RemoveData { chat_id, agent_type, session_id })
         }
         Observation::Shutdown(view) => {
             named_event(SHUTDOWN_EVENT, &ShutdownData { shutdown: view })

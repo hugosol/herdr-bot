@@ -15,6 +15,8 @@ use serde_json::{Value, json};
 struct Panel {
     child: Child,
     addr: SocketAddr,
+    log: Arc<Mutex<Vec<u8>>>,
+    readers: Vec<std::thread::JoinHandle<()>>,
 }
 
 fn command(root: &Path) -> Command {
@@ -42,12 +44,13 @@ impl Panel {
     fn start(root: &Path, herdr: &HerdrFixture) -> Self {
         let mut child = command(root).spawn().expect("start real application");
         let log = Arc::new(Mutex::new(Vec::new()));
+        let mut readers = Vec::new();
         for source in [
             Box::new(child.stdout.take().unwrap()) as Box<dyn std::io::Read + Send>,
             Box::new(child.stderr.take().unwrap()) as Box<dyn std::io::Read + Send>,
         ] {
             let log = Arc::clone(&log);
-            std::thread::spawn(move || {
+            readers.push(std::thread::spawn(move || {
                 let mut source = source;
                 let mut buffer = [0; 4096];
                 while let Ok(n) = source.read(&mut buffer) {
@@ -56,7 +59,7 @@ impl Panel {
                     }
                     log.lock().unwrap().extend_from_slice(&buffer[..n]);
                 }
-            });
+            }));
         }
         let deadline = Instant::now() + Duration::from_secs(30);
         loop {
@@ -68,7 +71,7 @@ impl Panel {
                     .parse()
                     .ok()
             }) {
-                let panel = Self { child, addr };
+                let panel = Self { child, addr, log, readers };
                 fs::write(herdr.path().join("launch_endpoint.txt"), addr.to_string()).unwrap();
                 return panel;
             }
@@ -83,12 +86,23 @@ impl Panel {
             std::thread::sleep(Duration::from_millis(25));
         }
     }
+
+    fn finish(mut self) -> String {
+        self.child.kill().expect("stop owned backend");
+        self.child.wait().expect("confirm owned backend exited");
+        for reader in self.readers.drain(..) {
+            reader.join().expect("drain owned backend output");
+        }
+        String::from_utf8_lossy(&self.log.lock().unwrap()).into_owned()
+    }
 }
 
 impl Drop for Panel {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        if !self.readers.is_empty() {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
     }
 }
 
@@ -97,11 +111,11 @@ fn configure(root: &Path, herdr: &HerdrFixture, storage: Option<&str>) {
     let script = fixtures.join("operations/success.bat");
     let operations = fixtures.join("operations");
     let mut config = format!(
-        "listen_addr = '127.0.0.1:0'\n\n\
+        "core.server.listen_addr = '127.0.0.1:0'\n\n\
          [operations.start]\nscript = '{}'\nworking_directory = '{}'\n\n\
          [operations.stop]\nscript = '{}'\nworking_directory = '{}'\n\n\
          [mdns]\nenabled = false\n\n\
-         [herdr]\nworkspace_name = 'bot-playground'\nexecutable = '{}'\n",
+         [core.herdr]\nworkspace_name = 'bot-playground'\nexecutable = '{}'\n",
         script.display(),
         operations.display(),
         script.display(),
@@ -117,27 +131,21 @@ fn configure(root: &Path, herdr: &HerdrFixture, storage: Option<&str>) {
 fn configure_delivery(root: &Path, herdr: &HerdrFixture) {
     let roots = toml::Table::from_iter([
         ("project".into(), toml::Value::String(root.to_string_lossy().into_owned())),
-        ("data".into(), toml::Value::String(root.join(".data").to_string_lossy().into_owned())),
-        ("suite_resources".into(), toml::Value::String(root.join(".data/suites").to_string_lossy().into_owned())),
+        ("meta_data".into(), toml::Value::String("${core.roots.project}/meta-data".into())),
+        ("data".into(), toml::Value::String("${core.roots.project}/.data".into())),
+        ("suite_resources".into(), toml::Value::String("${core.roots.data}/suites".into())),
         ("zone_parent".into(), toml::Value::String(root.to_string_lossy().into_owned())),
     ]);
-    fs::write(root.join("paths.test.toml"), toml::to_string(&toml::Table::from_iter([("roots".into(), toml::Value::Table(roots))])).unwrap()).unwrap();
     let mut config: toml::Value = toml::from_str(include_str!("../../../herdr-bot.toml")).unwrap();
-    config["paths_file"] = toml::Value::String("paths.test.toml".into());
-    config["listen_addr"] = toml::Value::String("127.0.0.1:0".into());
-    let mut mdns = toml::Table::new();
-    mdns.insert("enabled".into(), toml::Value::Boolean(false));
-    config
-        .as_table_mut()
-        .unwrap()
-        .insert("mdns".into(), toml::Value::Table(mdns));
-    // The delivered configuration may select App; this fixture owns only TUI.
-    // Pin both the host and its executable so no installed App/core is contacted.
-    config["herdr"]["backend"] = toml::Value::String("tui".into());
-    config["herdr"].as_table_mut().unwrap().insert(
-        "executable".into(),
-        toml::Value::String(herdr.executable().to_string_lossy().into_owned()),
-    );
+    let local = json!({
+        "core": {
+            "server": {"listen_addr": "127.0.0.1:0"},
+            "herdr": {"backend": "tui", "workspace_name": "bot-playground", "executable": herdr.executable()},
+            "roots": roots,
+        },
+        "mdns": {"enabled": false},
+    });
+    fs::write(root.join(config["local_file"].as_str().unwrap()), toml::to_string(&local).unwrap()).unwrap();
     let operations = common::repo_fixtures_dir().join("operations");
     for name in ["start", "stop"] {
         config["operations"][name]["script"] = toml::Value::String(
@@ -514,6 +522,7 @@ fn delivered_ignore_rules_exclude_runtime_and_temporary_files_but_not_metadata()
         "bot-templates.json.tmp",
         "bot-sessions/old/context.jsonl",
         "meta-data/task-options.toml",
+        "config.local.toml",
     ] {
         let path = root.path().join(file);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -542,6 +551,56 @@ async fn snapshot(panel: &Panel) -> Value {
     let frame = connection.next_frame().await;
     frame.named("snapshot");
     frame.json()
+}
+
+#[tokio::test]
+async fn session_identity_fork_groups_restart_revokes_admission_and_chief_but_preserves_history() {
+    let root = TempDir::new("isolated admission restart");
+    let herdr = HerdrFixture::new("isolated admission restart");
+    configure(root.path(), &herdr, None);
+    let native_file = root.path().join("chief.jsonl");
+    fs::write(&native_file, format!("{}\n", json!({"type":"session","id":"chief-native","cwd":root.path()}))).unwrap();
+    herdr.set_behavior(json!({"native_session":{"source":"herdr:pi","agent":"pi","kind":"path","value":native_file}}));
+    let panel = Panel::start(root.path(), &herdr);
+    let zone = root.path();
+    body(post_json_over_tcp(panel.addr, "/api/zones", &json!({"id":zone,"path":zone}).to_string()).await);
+    let saved = body(post_json_over_tcp(panel.addr, "/api/tasks", &json!({
+        "name":"Restart chief","taskType":"chief","agent":"pi","chatName":"Chief {chat.no}","model":"default"
+    }).to_string()).await);
+    let created = create(&panel, zone, &saved["tasks"][0]).await;
+    let old = herdr.chat_registration("chief-native");
+    let qualify = json!({"chatId":old.chat_id}).to_string();
+    let current = body(old.request(panel.addr, "POST", "/api/chief/qualify", Some(&qualify)).await);
+    assert_eq!(current["current"]["chatId"], created["chatId"]);
+    assert_eq!(current["current"]["phase"], "registered");
+    let history = body(get_over_tcp(panel.addr, "/api/chats/history").await);
+    assert_eq!(history["sessions"][0]["records"][0]["sessionId"], "chief-native");
+    assert_eq!(snapshot(&panel).await["sessions"][0]["chatId"], old.chat_id);
+    let calls = herdr.calls().len();
+    let before_restart_log = panel.finish();
+
+    let restarted = Panel::start(root.path(), &herdr);
+    assert_eq!(snapshot(&restarted).await["sessions"], json!([]));
+    assert_eq!(old.event(restarted.addr, "heartbeat", None).await.status, 401);
+    assert_eq!(old.request(restarted.addr, "POST", "/api/chief/qualify", Some(&qualify)).await.status, 401);
+    assert_eq!(body(get_over_tcp(restarted.addr, "/api/chief").await), json!({"current":null}));
+    assert_eq!(body(get_over_tcp(restarted.addr, "/api/chats/history").await), history);
+
+    let fresh = common::ChatCredentials::register(restarted.addr, "chief-native", json!({
+        "agentType":"pi","cwd":zone,"sessionFile":native_file,"business":true
+    })).await;
+    assert_eq!(fresh.chat_id, old.chat_id);
+    assert!(fresh.token != old.token, "restart must issue fresh credentials");
+    assert_eq!(fresh.request(restarted.addr, "POST", "/api/chief/qualify", Some(&qualify)).await.status, 409);
+    assert_eq!(fresh.event(restarted.addr, "heartbeat", None).await.status, 200);
+    assert_eq!(body(get_over_tcp(restarted.addr, "/api/chief").await), json!({"current":null}));
+    // The ordinary startup workspace lookup is not a scan of agent processes.
+    assert!(herdr.calls()[calls..].iter().all(|call| call["kind"] == "workspace_list"));
+    let after_restart_log = restarted.finish();
+    assert!(after_restart_log.contains("invalid-chat-credentials"), "rejected requests must reach the real backend log");
+    for log in [&before_restart_log, &after_restart_log] {
+        assert!(!log.contains(&old.token) && !log.contains(&fresh.token), "backend output leaked admission credentials");
+    }
 }
 
 // P48. Establish real session/monitor/countdown intent and an externally blocked creation

@@ -61,11 +61,17 @@ pub mod tasks;
 pub mod time_rules;
 pub mod trigger;
 pub mod suites;
+#[cfg(windows)]
+pub mod windows_owned_runtime;
+#[cfg(windows)]
+mod pi_durable;
 pub mod zones;
 
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
+#[cfg(test)]
+use std::path::Path;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use axum::Router;
@@ -108,7 +114,6 @@ pub struct AppState {
     /// 持久历史目录，与当前会话登记和临时关机意图独立。
     pub history: Arc<history::History>,
     /// Default native history roots for Retro reference text (Pi, OMP).
-    pub(crate) native_session_directories: [Option<PathBuf>; 2],
     pub(crate) chief: Arc<chief::Authority>,
     pub(crate) delegations: Arc<chief_delegation::Delegations>,
     pub(crate) chief_reports: Arc<chief_reports::Reports>,
@@ -135,6 +140,7 @@ pub struct AppState {
     pub run_directory: PathBuf,
     pub run_instructions: PathBuf,
     pub prompts: prompts::PromptDictionary,
+    config_view: Arc<config::StartupView>,
     pub collect_wait: Duration,
     pub workflow_poll_interval_seconds: u32,
     pub runs: Arc<runs::Runs>,
@@ -144,6 +150,8 @@ pub struct AppState {
     pub herdr: Arc<herdr::HerdrClient>,
     /// 已接受创建的进程内生命周期；只供提交创建的页面轮询同一次创建，不是 Chat 列表。
     pub chat_creations: Arc<chats::ChatCreations>,
+    #[cfg(windows)]
+    pi_durable: Arc<pi_durable::Runtime>,
     pub(crate) launches: Arc<herdr::launch::Launches>,
     /// 同一历史 Chat 的实例内 Resume 资格；立即拒绝重复请求，不排队，与会话登记独立。
     pub(crate) resume_executions: Arc<resume::ResumeExecutions>,
@@ -163,7 +171,7 @@ pub struct AppState {
     ///
     /// 每个已登记 zone 只有一条真实监听和一份节流状态；它只观察本地状态，不触发远端 fetch。
     pub zone_watch: Arc<watch::ZoneWatchManager>,
-    script_service_url: Arc<OnceLock<String>>,
+    bound_service: Arc<OnceLock<BoundService>>,
     proxy: Option<Arc<str>>,
     agent: Option<Arc<sessions::AgentAuth>>,
 }
@@ -178,7 +186,7 @@ impl AppState {
         let auth = self.agent.as_ref().filter(|auth| auth.chat_id == chat_id)
             .ok_or(sessions::SessionEventError::InvalidCredentials)?;
         let membership = self.chief.membership.lock().await;
-        self.sessions.recheck(auth).await?;
+        self.sessions.recheck(chat_id, auth.stamp).await?;
         Ok(membership)
     }
 
@@ -187,20 +195,27 @@ impl AppState {
     }
 
     fn caller_chat(&self) -> &str { &self.caller().chat_id }
-    /// Attach the actual bound HTTP listener before serving workflow scripts.
+    /// Attach the bound HTTP listener before launching workflow scripts or templated prompts.
     /// All router/state clones share one origin; a second attachment is rejected.
     pub fn attach_listener(&self, listener: &tokio::net::TcpListener) -> io::Result<()> {
-        let addr = listener.local_addr()?;
-        self.script_service_url
-            .set(http_origin(addr))
-            .map_err(|_| io::Error::new(io::ErrorKind::AlreadyExists, "脚本服务已登记 HTTP 监听器"))
+        let origin = http_origin(listener.local_addr()?);
+        let config_instructions = prompts::config_instructions(&origin);
+        self.bound_service
+            .set(BoundService { origin, config_instructions })
+            .map_err(|_| io::Error::new(io::ErrorKind::AlreadyExists, "服务已登记 HTTP 监听器"))
     }
 
-    fn script_service_url(&self) -> io::Result<&str> {
-        self.script_service_url.get().map(String::as_str).ok_or_else(|| {
-            io::Error::new(io::ErrorKind::NotConnected, "脚本服务未登记已绑定的 HTTP 监听器")
+    fn service_origin(&self) -> io::Result<&str> {
+        self.bound_service.get().map(|service| service.origin.as_str()).ok_or_else(|| {
+            io::Error::new(io::ErrorKind::NotConnected, "服务未登记已绑定的 HTTP 监听器")
         })
     }
+}
+
+#[derive(Debug)]
+pub(crate) struct BoundService {
+    origin: String,
+    config_instructions: String,
 }
 
 fn http_origin(addr: SocketAddr) -> String {
@@ -214,7 +229,7 @@ fn http_origin(addr: SocketAddr) -> String {
 
 /// 构造使用真实关机动作、新建空会话表的应用：固定操作接口 + 关机端点 + 会话事件接口 + 打包页面。
 ///
-/// 本函数固定空表，供不执行 workflow 脚本的调用方使用。要启动支持 workflow 脚本的服务，使用
+/// 本函数固定空表，供不执行 workflow 脚本或提示词模板的调用方使用。需要这些能力时使用
 /// [`app_with_state`] 并在开始服务前通过 [`AppState::attach_listener`] 登记已绑定的监听器。
 pub fn app(config: &Config) -> Router {
     app_with_power_off(config, Arc::new(SystemPowerOff))
@@ -279,16 +294,17 @@ pub fn app_with_state(
     let chief = Arc::new(chief::Authority::new(config.sessions.history_file.with_extension("chief.json")));
     sessions.attach_chief(Arc::clone(&chief));
     let (start, stop) = config.operations.selected(config.herdr.backend);
+    let (config_view, prompt_values) = config::StartupView::capture(config);
+    let bound_service = Arc::new(OnceLock::new());
+    let prompts = prompts::PromptDictionary::new(prompt_values, Arc::clone(&bound_service));
     let state = AppState {
-        script_service_url: Arc::new(OnceLock::new()),
+        bound_service,
         proxy: config.proxy.as_deref().map(Arc::from),
         agent: None,
         start_operation: ScriptOperation::new(start.script.clone(), start.working_directory.clone()),
         stop_operation: ScriptOperation::new(stop.script.clone(), stop.working_directory.clone()),
         execution: Arc::new(Mutex::new(())),
         history: Arc::new(history::History::new(config.sessions.history_file.clone(), sessions.clock())),
-        native_session_directories: ["${roots.pi_agent}/sessions", "${roots.omp_agent}/sessions"]
-            .map(|path| config.roots.resolve(Path::new(path), Path::new(".")).ok()),
         chief,
         delegations: Arc::new(chief_delegation::Delegations::new(config.sessions.history_file.with_extension("delegations.json"))),
         chief_reports: Arc::new(chief_reports::Reports::new(config.sessions.history_file.with_extension("chief-reports.jsonl"))),
@@ -308,12 +324,15 @@ pub fn app_with_state(
         triggers: Arc::new(trigger::Runtime::new(&config.base_directory)),
         run_directory: std::path::absolute(&config.scheduler.run_directory).expect("resolve Run root"),
         run_instructions: std::path::absolute(&config.scheduler.run_instructions).expect("resolve Run instructions"),
-        prompts: prompts::PromptDictionary::new(config.prompts_file.clone()),
+        prompts,
+        config_view: Arc::new(config_view),
         collect_wait: config.scheduler.collect_wait_seconds.duration(),
         workflow_poll_interval_seconds: config.scheduler.workflow_poll_interval_seconds.get(),
         runs: Arc::new(runs::Runs::default()),
         herdr: Arc::new(herdr::HerdrClient::new(&config.herdr)),
         chat_creations: Arc::new(chats::ChatCreations::new()),
+        #[cfg(windows)]
+        pi_durable: Arc::new(pi_durable::Runtime::new(config)),
         resume_executions: Arc::new(resume::ResumeExecutions::default()),
         create_parent_directory: config.zones.create_parent_directory.clone(),
         preview_limit_bytes: config.zones.preview_limit_bytes.get(),
@@ -330,7 +349,14 @@ pub fn app_with_state(
     // "/" 由目录索引提供 index.html；页面没有前端路由，未知路径即 404。
     let page = ServeDir::new(&config.static_directory);
 
-    let router = Router::new()
+    let router = Router::new();
+    #[cfg(windows)]
+    let router = {
+        let host = Arc::new(state.clone());
+        state.pi_durable.attach(&host);
+        router.merge(pi_durable::routes()).layer(axum::Extension(host))
+    };
+    let router = router
         // 只有这两个操作名可用；执行目标与工作目录只来自服务端配置。
         .route("/api/operations/start", post(controllers::server_controller::start_operation))
         .route("/api/operations/stop", post(controllers::server_controller::stop_operation))
@@ -354,6 +380,8 @@ pub fn app_with_state(
         .route("/api/suites", get(controllers::suites_controller::list).post(controllers::suites_controller::create))
         .route("/api/suites/resources/{kind}/{id}", axum::routing::put(controllers::suites_controller::update_resource))
         .route("/api/suites/{id}", get(controllers::suites_controller::get).put(controllers::suites_controller::update).delete(controllers::suites_controller::delete))
+        .route("/api/config", get(controllers::config_controller::get))
+        .route("/api/config/source", get(controllers::config_controller::get_source))
         .route("/api/triggers", get(controllers::trigger_controller::list))
         .route("/api/triggers/save", post(controllers::trigger_controller::save))
         .route("/api/triggers/reload", post(controllers::trigger_controller::reload))
@@ -368,13 +396,15 @@ pub fn app_with_state(
         .route("/api/scheduler/maps/{name}/title", get(controllers::scheduler_controller::edit_map_title).post(controllers::scheduler_controller::save_map_title))
         .route("/api/scheduler/maps/{name}/preflight", post(controllers::scheduler_controller::preflight_run))
         .route("/api/scheduler/maps/{name}/prepare", post(controllers::runs_controller::prepare_run))
-        .route("/api/scheduler/maps/{name}/runs", post(controllers::runs_controller::start_run))
+        .route("/api/scheduler/maps/{name}/launch-preview", post(controllers::runs_controller::preview_map_launch))
+        .route("/api/workflow/launches/{id}/commit", post(controllers::runs_controller::commit_map_launch))
+        .route("/api/workflow/launches/{id}", get(controllers::runs_controller::map_launch_receipt))
         .route("/api/workflow/runs", get(controllers::runs_controller::list_runs))
         .route("/api/workflow/runs/{id}", get(controllers::runs_controller::get_run).patch(controllers::runs_controller::rename_run))
         .route("/api/workflow/runs/{id}/map", get(controllers::runs_controller::get_run_map))
         .route("/api/workflow/runs/{id}/launch-options", axum::routing::put(controllers::runs_controller::save_launch_options))
         .route("/api/workflow/runs/{id}/validate", post(controllers::runs_controller::validate_prepared_run))
-        .route("/api/workflow/runs/{id}/start", post(controllers::runs_controller::start_prepared_run))
+        .route("/api/workflow/runs/{id}/launch-preview", post(controllers::runs_controller::preview_prepared_launch))
         .route("/api/workflow/runs/{id}/locate", post(controllers::runs_controller::locate_chat))
         .route("/api/workflow/manager/status", post(controllers::runs_controller::manager_status))
         .route("/api/workflow/manager/prepare_inputs", post(controllers::runs_controller::manager_prepare_inputs))
@@ -492,33 +522,33 @@ mod script_service_origin {
 
     #[tokio::test]
     async fn shares_actual_ephemeral_origin_and_refuses_missing_or_replaced_listener() {
-        let config = Config::from_toml(r#"
-listen_addr = "127.0.0.1:0"
+        let config = Config::from_toml_at(r#"
+core.server.listen_addr = "127.0.0.1:0"
 [operations.start]
 script = "unused.bat"
 working_directory = "."
 [operations.stop]
 script = "unused.bat"
 working_directory = "."
-[herdr]
+[core.herdr]
 workspace_name = "script-origin-test"
-"#).unwrap();
+"#, Path::new("script-origin.toml")).unwrap();
         let sessions = Arc::new(sessions::SessionsState::with_policy(config.sessions.policy()));
         let (_, state) = app_with_state(&config, Arc::new(SystemPowerOff), sessions);
         let clone = state.clone();
-        assert_eq!(clone.script_service_url().unwrap_err().kind(), io::ErrorKind::NotConnected);
+        assert_eq!(clone.service_origin().unwrap_err().kind(), io::ErrorKind::NotConnected);
 
         let listener = TcpListener::bind(&config.listen_addr).await.unwrap();
         let port = listener.local_addr().unwrap().port();
         assert_ne!(port, 0);
         state.attach_listener(&listener).unwrap();
         let expected = format!("http://127.0.0.1:{port}");
-        assert_eq!(clone.script_service_url().unwrap(), expected);
+        assert_eq!(clone.service_origin().unwrap(), expected);
 
         let replacement = TcpListener::bind("127.0.0.1:0").await.unwrap();
         assert_ne!(replacement.local_addr().unwrap().port(), port);
         assert_eq!(clone.attach_listener(&replacement).unwrap_err().kind(), io::ErrorKind::AlreadyExists);
-        assert_eq!(state.script_service_url().unwrap(), expected);
+        assert_eq!(state.service_origin().unwrap(), expected);
     }
 }
 

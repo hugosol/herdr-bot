@@ -64,8 +64,8 @@ async fn p42_default_environment_names_unassembled_node_role_and_keeps_run() {
         assert_eq!(execution["chat"]["chatId"], original.chat_id);
         assert_eq!(before["runs"].as_array().unwrap().len(), 1);
         let history_file = &s.config.sessions.history_file;
-        let mut history: Vec<Value> = serde_json::from_slice(&fs::read(history_file).unwrap()).unwrap();
-        let node = history.iter_mut().find(|entry| entry["chatId"] == original.chat_id).unwrap();
+        let mut history: Value = serde_json::from_slice(&fs::read(history_file).unwrap()).unwrap();
+        let node = history["sessions"].as_array_mut().unwrap().iter_mut().find(|entry| entry["chatId"] == original.chat_id).unwrap();
         let node = node.as_object_mut().unwrap();
         assert_eq!(node.remove("launchOptions").unwrap()["role"], "node");
         if missing_source {
@@ -93,10 +93,13 @@ async fn p42_default_environment_names_unassembled_node_role_and_keeps_run() {
         assert_eq!(restored.chat_id, original.chat_id);
         assert!(restored.token != original.token);
         assert!(!calls.iter().any(|call| matches!(call["kind"].as_str(), Some("agent_prompt" | "agent_input"))));
-        assert!(result["degradations"].as_array().unwrap().iter().any(|item| {
+        let degraded = result["degradations"].as_array().unwrap();
+        assert!(degraded.iter().any(|item| item["element"] == "extensions"));
+        assert_eq!(degraded.iter().any(|item| {
             item["element"] == "extension" && item["reason"].as_str().unwrap().contains(&format!("{agent}-node-chat"))
-        }), "{result}");
-        assert!(result["degradations"].as_array().unwrap().iter().any(|item| item["reason"].as_str().unwrap().contains("未装配")), "{result}");
+        }), !missing_source, "{result}");
+        let unqualified = agent_post(s.server.addr(), &restored, "/api/workflow/node/context", json!({})).await;
+        assert_eq!(unqualified.status, 401, "{}", unqualified.body);
     }
 }
 
@@ -129,7 +132,7 @@ fn assert_role(s: &Scenario, offset: usize, host: &str, node: bool, resume: bool
 #[tokio::test]
 async fn same_normal_task_uses_standalone_node_and_persisted_resume_roles_for_both_hosts() {
     for host in ["omp", "pi"] {
-        let s = Scenario::new().await;
+        let s = Scenario::with_local("[core.roots]\nimplementation = 'implementation.md'\n").await;
         s.herdr.set_workspaces(json!([
             {"workspace_id":"w-manager","label":s.data.path().file_name().unwrap().to_str().unwrap()},
             {"workspace_id":"w-default","label":"bot-playground"}
@@ -141,10 +144,9 @@ async fn same_normal_task_uses_standalone_node_and_persisted_resume_roles_for_bo
         let mut task = task.clone();
         task.as_object_mut().unwrap().remove("id");
         task["agent"] = json!(host);
-        task["prompt"] = json!("NODE-FIXED: read ${implementation}");
+        task["prompt"] = json!("NODE-FIXED: read ${core.roots.implementation}");
         let implementation = s.data.path().join("implementation.md");
         fs::write(&implementation, "IMPLEMENTATION-BODY-9247").unwrap();
-        fs::write(&s.config.prompts_file, format!("implementation = '{}'\n", implementation.display())).unwrap();
         let response = common::request_json_over_tcp(s.server.addr(), "PUT", &format!("/api/tasks/{id}"), Some(&task.to_string())).await;
         assert_eq!(response.status, 200, "{}", response.body);
         let zone = "node";

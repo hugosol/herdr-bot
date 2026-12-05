@@ -1,6 +1,6 @@
 //! 启动期配置决定会话登记的两个独立窗口（契约 P1–P7）。
 //!
-//! 走交付运行时同一份装配：启动输入经 [`herdr_bot::Config::from_toml`] 解析（配置进入实例的唯一入口），
+//! 走交付运行时同一份装配：启动输入经 [`herdr_bot::Config::from_toml_at`] 解析（配置进入实例的唯一入口），
 //! 窗口策略只由 `config.sessions.policy()` 注入会话表；会话事件经真实 TCP 写入，登记经真实 SSE 读取
 //! （页面收到的就是这些帧），时刻由受控时钟精确驱动。
 //!
@@ -43,12 +43,12 @@ impl PowerOff for NeverPowerOff {
 /// 关机倒计时取一个很长的值：这些用例只在会话窗口上做判定，万一形成了安排也在很久之后到期。
 fn config_text(sessions: &str) -> String {
     format!(
-        "listen_addr = \"127.0.0.1:0\"\n\n\
+        "core.server.listen_addr = \"127.0.0.1:0\"\n\n\
          [operations.start]\nscript = 'unused.bat'\nworking_directory = '.'\n\n\
          [operations.stop]\nscript = 'unused.bat'\nworking_directory = '.'\n\n\
          [shutdown]\ncountdown_seconds = 3600\n\n\
          [mdns]\nenabled = false\n\n\
-         [herdr]\nworkspace_name = 'bot-playground'\n\n\
+         [core.herdr]\nworkspace_name = 'bot-playground'\n\n\
          {sessions}"
     )
 }
@@ -67,7 +67,7 @@ impl WindowServer {
     async fn start(sessions: &str) -> Self {
         let storage = TempDir::new("session window history");
         let mut config =
-            herdr_bot::Config::from_toml(&config_text(sessions)).expect("启动输入必须可解析");
+            herdr_bot::Config::from_toml_at(&config_text(sessions), &storage.path().join("panel.toml")).expect("启动输入必须可解析");
         config.sessions.history_file = storage.path().join("history.json");
         let clock = Arc::new(ManualClock::new());
         let sessions = Arc::new(SessionsState::with_policy_and_clock(
@@ -138,7 +138,8 @@ fn register(session_id: &str) -> String {
     json!({
         "sessionId": session_id,
         "kind": "register",
-        "data": { "cwd": "C:/work/agent", "agentType":"omp" },
+        "data": { "cwd": "C:/work/agent", "agentType":"omp",
+                    "forkSources":[{"kind":"root","sessionId":session_id}] },
     })
     .to_string()
 }
@@ -221,7 +222,7 @@ async fn assert_window_boundaries(sessions: &str, online: u64, retention: u64) {
 async fn the_default_windows_apply_when_the_sessions_section_is_absent() {
     // 先确认这一份启动输入确实没有给出任何会话窗口。
     let config =
-        herdr_bot::Config::from_toml(&config_text("")).expect("缺 [sessions] 段仍必须可解析");
+        herdr_bot::Config::from_toml_at(&config_text(""), Path::new("session-defaults.toml")).expect("缺 [sessions] 段仍必须可解析");
     assert_eq!(config.sessions.online_timeout_seconds.get(), 10);
     assert_eq!(config.sessions.offline_retention_seconds.get(), 30);
 
@@ -274,9 +275,9 @@ async fn the_smallest_legal_windows_take_effect_as_configured() {
 #[tokio::test]
 async fn the_largest_legal_windows_are_kept_instead_of_falling_back_to_defaults() {
     // 解析层：字段被如实保留。
-    let config = herdr_bot::Config::from_toml(&config_text(
+    let config = herdr_bot::Config::from_toml_at(&config_text(
         "[sessions]\nonline_timeout_seconds = 4294967295\noffline_retention_seconds = 4294967295\n",
-    ))
+    ), Path::new("session-window-bounds.toml"))
     .expect("两个合法上界都必须可解析");
     assert_eq!(config.sessions.online_timeout_seconds.get(), 4294967295);
     assert_eq!(config.sessions.offline_retention_seconds.get(), 4294967295);
@@ -320,9 +321,9 @@ async fn the_two_largest_windows_sum_without_overflow_or_early_expiry() {
     const TOTAL_WINDOW_SECONDS: u64 = 8589934590;
 
     // 「启动成功」：两个上界都能被这份启动输入接受。
-    let config = herdr_bot::Config::from_toml(&config_text(
+    let config = herdr_bot::Config::from_toml_at(&config_text(
         "[sessions]\nonline_timeout_seconds = 4294967295\noffline_retention_seconds = 4294967295\n",
-    ))
+    ), Path::new("session-window-bounds.toml"))
     .expect("两个合法上界都必须可启动");
     assert_eq!(config.sessions.online_timeout_seconds.get(), 4294967295);
     assert_eq!(config.sessions.offline_retention_seconds.get(), 4294967295);
@@ -482,12 +483,12 @@ fn process_config_text(sessions: &str, history_file: &Path) -> String {
     let metadata_file = toml::Value::String(metadata_file.to_string_lossy().into_owned());
     let history_file = toml::Value::String(history_file.to_string_lossy().into_owned());
     format!(
-        "listen_addr = \"127.0.0.1:0\"\n\n\
+        "core.server.listen_addr = \"127.0.0.1:0\"\n\n\
          [operations.start]\nscript = 'unused.bat'\nworking_directory = '.'\n\n\
          [operations.stop]\nscript = 'unused.bat'\nworking_directory = '.'\n\n\
          [shutdown]\ncountdown_seconds = 3600\n\n\
          [mdns]\nenabled = false\n\n\
-         [herdr]\nworkspace_name = 'bot-playground'\n\n\
+         [core.herdr]\nworkspace_name = 'bot-playground'\n\n\
          [tasks]\nmetadata_file = {metadata_file}\n\n\
          {sessions}\nhistory_file = {history_file}\n"
     )
@@ -588,7 +589,8 @@ impl Panel {
             .post_json(json!({
                 "sessionId": session_id,
                 "kind": "register",
-                "data": { "cwd": "C:/work/agent", "agentType":"omp" },
+                "data": { "cwd": "C:/work/agent", "agentType":"omp",
+                    "forkSources":[{"kind":"root","sessionId":session_id}] },
             }))
             .await;
         assert_eq!(response.status, 200, "注册应被接受：{}", response.body);

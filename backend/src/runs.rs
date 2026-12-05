@@ -16,6 +16,7 @@ pub(crate) mod recovery;
 pub(crate) mod retry;
 mod startup;
 pub(crate) mod prelaunch;
+pub(crate) mod launch;
 pub(crate) mod map_launch;
 pub(crate) mod completion;
 mod operation;
@@ -143,6 +144,7 @@ pub struct Run {
     pub map: String,
     pub created_at: u64,
     pub manager_task_id: String,
+    pub(crate) origin: prelaunch::Origin,
     // Only runs transitioned from preparation have a separate frozen Map.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) launch_options: Option<preflight::RunPreflightRequest>,
@@ -212,6 +214,11 @@ impl RunNaming {
         let title = self.node_titles.get(id).map(String::as_str).unwrap_or(current_title);
         format!("{title}-{}", self.map_path.join("/"))
     }
+}
+
+pub(crate) struct ChatRunAssociation {
+    pub(crate) run_id: String,
+    pub(crate) role: crate::tasks::catalog::ExecutionRole,
 }
 
 // Resume needs durable identity, not the business schema of each Run.
@@ -315,6 +322,7 @@ pub struct Runs {
     operations: Mutex<BTreeMap<String, std::sync::Arc<Mutex<()>>>>,
     signals: Mutex<BTreeMap<String, std::sync::Arc<collect::Signals>>>,
     script_output: script_output::Store,
+    launch_epoch: std::sync::OnceLock<(String, tokio::time::Instant)>,
 }
 impl Runs {
     fn paths(state: &AppState, id: &str) -> [PathBuf; 3] {
@@ -370,8 +378,8 @@ impl Runs {
         Ok(map)
     }
 
-    /// Recover role from persisted execution identity, including retired attempts.
-    pub(crate) async fn chat_role(&self, state: &AppState, chat_id: &str, task_id: Option<&str>, agent: crate::tasks::Agent) -> Result<Option<crate::tasks::catalog::ExecutionRole>, String> {
+    /// Recover the persisted execution association, including retired attempts.
+    pub(crate) async fn chat_association(&self, state: &AppState, chat_id: &str, task_id: Option<&str>, agent: crate::tasks::Agent) -> Result<Option<ChatRunAssociation>, String> {
         let root = state.run_directory.clone();
         let entries = match self.files.with_async(&[root.clone()], move |access| Box::pin(async move { access.read_dir(&root) })).await.map_err(|e| e.to_string())? {
             Ok(entries) => entries,
@@ -425,12 +433,14 @@ impl Runs {
         use crate::tasks::catalog::ExecutionRole;
         match (manager_match, node_match) {
             (None, None) => Ok(None),
-            (Some((_, None, _)), None) => Ok(Some(ExecutionRole::Manager)),
-            (None, Some((_, node))) if node.child_run_id.is_none() => Ok(Some(if node.end_node { ExecutionRole::Standalone } else { ExecutionRole::Node })),
+            (Some((run_id, None, _)), None) => Ok(Some(ChatRunAssociation { run_id, role: ExecutionRole::Manager })),
+            (None, Some((run_id, node))) if node.child_run_id.is_none() => Ok(Some(ChatRunAssociation {
+                run_id, role: if node.end_node { ExecutionRole::Standalone } else { ExecutionRole::Node },
+            })),
             (Some((child_id, Some(link), manager)), Some((parent_id, node)))
                 if child_id != parent_id && link.run_id == parent_id && link.node_id == node.node_id
                     && link.execution_id == node.execution_id && node.child_run_id.as_deref() == Some(child_id.as_str())
-                    && manager == node.chat => Ok(Some(ExecutionRole::NestedManager)),
+                    && manager == node.chat => Ok(Some(ChatRunAssociation { run_id: child_id, role: ExecutionRole::NestedManager })),
             _ => Err(INVALID_LINK.into()),
         }
     }
@@ -572,7 +582,10 @@ pub(crate) async fn list_runs(state: AppState) -> RunResult {
     let mut runs = Vec::with_capacity(ids.len());
     for id in ids {
         let (run, read_error) = match state.runs.read_saved(&state, &id).await {
-            Ok(SavedRun::Prepared(preparation)) => { runs.push(preparation.view(&state)); continue; }
+            Ok(SavedRun::Prepared(preparation)) => {
+                if !prelaunch::consumed_durable(&state, &id) { runs.push(preparation.view(&state)); }
+                continue;
+            }
             Ok(SavedRun::Execution(run)) => (Some(run), None),
             Err(e) => (None, Some(e)),
         };
@@ -615,6 +628,14 @@ pub(crate) struct LocateRequest {
 }
 
 impl ChatReference {
+    async fn end_node_target(&self, state: &AppState, execution: &NodeExecution) -> Result<std::sync::Arc<crate::herdr::LaunchTarget>, crate::chats::Error> {
+        let (Some(task), Some(agent)) = (execution.task_id(), execution.agent()) else { return Err(run_chat_not_live()); };
+        let native = state.history.launched_standalone(&self.chat_id, agent.label(), task)
+            .map_err(|error| crate::chats::Error::Internal("run-chat-lookup-failed", error.to_string()))?
+            .ok_or_else(run_chat_not_live)?;
+        state.sessions.native_target(&state.herdr, native).await.map_err(run_chat_lookup_failure)?.ok_or_else(run_chat_not_live)
+    }
+
     async fn live_target(&self, state: &AppState) -> Result<std::sync::Arc<crate::herdr::LaunchTarget>, crate::chats::Error> {
         state.sessions.target(&state.herdr, &self.chat_id).await.map_err(run_chat_lookup_failure)?.ok_or_else(run_chat_not_live)
     }
@@ -631,20 +652,20 @@ fn run_chat_not_live() -> crate::chats::Error {
 pub(crate) async fn locate_chat(state: AppState, id: &str, input: LocateRequest) -> Result<serde_json::Value, crate::chats::Error> {
     use crate::chats::Error;
     let run = state.runs.read(&state, id).await.map_err(|message| Error::Internal("run-read-failed", message))?;
-    let chat = match input.execution_id {
-        None => run.manager.as_ref(),
+    let (chat, end_node) = match input.execution_id {
+        None => (run.manager.as_ref(), None),
         Some(id) => {
             let mut executions = run.nodes.values().flat_map(NodeState::executions).filter(|execution| execution.id == id);
             let execution = executions.next();
             if executions.next().is_some() {
                 return Err(Error::Conflict("run-chat-ambiguous", "同一执行 ID 有多个保存关联；尚未定位。".into()));
             }
-            execution.and_then(NodeExecution::chat)
+            (execution.and_then(NodeExecution::chat), execution.filter(|execution| execution.end_node))
         }
-    }.ok_or_else(|| Error::NotFound("run-chat-not-found", "没有所选 Run／执行的 Chat 关联；尚未定位。".into()))?;
-    let target = chat.live_target(&state).await?;
-    if target.is_app() { state.herdr.focus_app_target(&target).await.map(drop) }
-    else { state.herdr.focus_target(&target.location).await }
+    };
+    let chat = chat.ok_or_else(|| Error::NotFound("run-chat-not-found", "没有所选 Run／执行的 Chat 关联；尚未定位。".into()))?;
+    let target = if let Some(execution) = end_node { chat.end_node_target(&state, execution).await? } else { chat.live_target(&state).await? };
+    target.focus_observed(&state.herdr).await
         .map_err(|error| Error::Internal("run-chat-focus-failed", error.message()))?;
     Ok(serde_json::json!({"outcome":"located","target":target.location,"message":"已聚焦所选宿主内的 Run Chat；不保证 Windows 窗口置前。"}))
 }
@@ -683,20 +704,13 @@ pub(crate) async fn rename_run(state: AppState, id: String, input: RenameRequest
     }
 }
 
-pub(crate) async fn start_run(state: AppState, map: String, input: preflight::RunPreflightRequest) -> RunResult {
-    let prepared = prelaunch::prepare(&state, map, input, crate::chats::new_creation_id(), prelaunch::Origin::Scheduler).await?;
-    prelaunch::start(&state, prepared.id, None).await?.readback(&state).await
-}
-
 pub(crate) async fn validate_map_start(state: &AppState, map: &str, input: &preflight::RunPreflightRequest) -> Result<preflight::RunPreflight, RunError> {
-    let checked = preflight::check_run_preflight(state, map, input).await.map_err(RunError::Preflight)?;
-    preflight::manager_preset(state, &input.manager_task_id, crate::tasks::catalog::ExecutionRole::Manager).await.map_err(RunError::Preflight)?;
-    Ok(checked)
+    launch::inspect(state, map, None, input, launch::Scope::Trigger, None, &[]).await.map(|checked| checked.run).map_err(RunError::Preflight)
 }
 
 pub(crate) async fn start_map(state: &AppState, map: String, input: preflight::RunPreflightRequest, trigger_id: &str) -> Result<RootLaunch, RunError> {
-    let prepared = prelaunch::prepare(state, map, input, crate::chats::new_creation_id(), prelaunch::Origin::Trigger { trigger_id: trigger_id.to_owned() }).await?;
-    prelaunch::start(state, prepared.id, Some(prelaunch::AutomaticStart::Trigger)).await
+    let prepared = prelaunch::prepare(&state, map, input, crate::chats::new_creation_id(), prelaunch::Origin::Trigger { trigger_id: trigger_id.to_owned() }).await?;
+    prelaunch::start_trigger(state, prepared).await
 }
 
 pub(crate) struct RootLaunch {

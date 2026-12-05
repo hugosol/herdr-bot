@@ -196,7 +196,7 @@ async fn report_rejects_non_node_identity_and_caller_supplied_ownership() {
     let calls = s.herdr.calls();
     let manager = s.chat("manager-reject");
     let node = s.chat("node-reject");
-    let unassociated = ChatCredentials::register(s.server.addr(), "unassociated", json!({"cwd":s.data.path(),"agentType":"omp"})).await;
+    let unassociated = ChatCredentials::register(s.server.addr(), "unassociated", json!({"cwd":s.data.path(),"business":true,"agentType":"omp"})).await;
     for (chat, body, expected) in [
         (&manager, json!({"body":"manager cannot report","canComplete":false}), 403),
         (&unassociated, json!({"body":"no binding","canComplete":false}), 403),

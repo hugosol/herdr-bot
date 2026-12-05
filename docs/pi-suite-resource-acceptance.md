@@ -29,7 +29,7 @@ roots or authentication directory. These roots are read-only installed program
 locations, not alternative implementations:
 
 ```toml
-[roots]
+[core.roots]
 herdr = 'C:/installed/herdr'
 pi_package = 'D:/node_modules/@earendil-works/pi-coding-agent'
 omp_package = 'D:/node_modules/@oh-my-pi/pi-coding-agent'

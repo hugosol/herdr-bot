@@ -2,16 +2,35 @@
   "suites": [
     {
       "harness": "omp",
+      "id": "modern-web-guidance-omp",
+      "name": "Modern Web Guidance · OMP",
+      "skills": [
+        {
+          "kind": "skill",
+          "path": "${features.suite.repositories.modern_web_guidance}/dist/skills-cli/skills/modern-web-guidance"
+        }
+      ],
+      "extensions": [],
+      "mcp": [
+        "codebase-memory-mcp"
+      ],
+      "lsp": [
+        "typescript-language-server"
+      ],
+      "dap": []
+    },
+    {
+      "harness": "omp",
       "id": "artideck-omp",
       "name": "Artideck · OMP",
       "skills": [
         {
           "kind": "collection",
-          "path": "${roots.artideck}/skills"
+          "path": "${features.suite.repositories.artideck}/skills"
         }
       ],
       "extensions": [
-        "${roots.artideck}/.omp/extensions/ryugi.ts"
+        "${features.suite.repositories.artideck}/.omp/extensions/ryugi.ts"
       ],
       "mcp": [
         "codebase-memory-mcp"
@@ -28,7 +47,7 @@
       "name": "Scrapling · Pi",
       "skills": [],
       "extensions": [
-        "${roots.pi_extensions}/pi-web-access/index.ts"
+        "${features.suite.extensions.pi_extensions}/pi-web-access/index.ts"
       ],
       "mcp": [
         "scrapling"
@@ -43,11 +62,11 @@
       "skills": [
         {
           "kind": "skill",
-          "path": "E:/Developer/myhub/UI-skills/impeccable/.omp/skills/impeccable"
+          "path": "${features.suite.skills.ui_skills}/impeccable/.omp/skills/impeccable"
         }
       ],
       "extensions": [
-        "${roots.toolkit}/entrypoints/omp-auto/codebase-tools.ts"
+        "${core.chat.toolkit}/entrypoints/omp-auto/codebase-tools.ts"
       ],
       "mcp": [
         "codebase-memory-mcp"
@@ -66,7 +85,7 @@
       "name": "网页访问 · Pi",
       "skills": [],
       "extensions": [
-        "${roots.pi_extensions}/pi-web-access/index.ts"
+        "${features.suite.extensions.pi_extensions}/pi-web-access/index.ts"
       ],
       "mcp": [],
       "prompts": [],
@@ -79,23 +98,23 @@
       "skills": [
         {
           "kind": "collection",
-          "path": "${roots.wayfinder_skills}"
+          "path": "${features.suite.skills.wayfinder_skills}"
         },
         {
           "kind": "collection",
-          "path": "${roots.wayfinder}/dependent-skills/codebase-exploration"
+          "path": "${features.suite.skills.wayfinder}/dependent-skills/codebase-exploration"
         },
         {
           "kind": "skill",
-          "path": "${roots.expert_translate}"
+          "path": "${features.suite.skills.expert_translate}"
         },
         {
           "kind": "skill",
-          "path": "${roots.pdf_book_translate}"
+          "path": "${features.suite.skills.pdf_book_translate}"
         }
       ],
       "extensions": [
-        "${roots.toolkit}/entrypoints/omp-auto/codebase-tools.ts"
+        "${core.chat.toolkit}/entrypoints/omp-auto/codebase-tools.ts"
       ],
       "mcp": [
         "codebase-memory-mcp"
@@ -113,30 +132,30 @@
       "id": "codebase-exploration-pi",
       "name": "代码库探索 · Pi",
       "skills": [
-        "${roots.wayfinder}/dependent-skills/codebase-exploration/grill-with-docs",
-        "${roots.wayfinder}/dependent-skills/codebase-exploration/teach",
-        "${roots.wayfinder_skills}/code-review",
-        "${roots.wayfinder_skills}/wayfinder",
-        "${roots.wayfinder}/dependent-skills/codebase-exploration/writing-for-agents",
-        "${roots.wayfinder}/dependent-skills/codebase-exploration/improve-codebase-architecture",
-        "${roots.expert_translate}",
-        "${roots.pdf_book_translate}",
-        "${roots.wayfinder}/dependent-skills/codebase-exploration/grilling",
-        "${roots.wayfinder}/dependent-skills/codebase-exploration/domain-modeling",
-        "${roots.wayfinder}/dependent-skills/codebase-exploration/codebase-design",
-        "${roots.wayfinder}/dependent-skills/codebase-exploration/research",
-        "${roots.wayfinder_skills}/prototype",
-        "${roots.wayfinder_skills}/lighthouse",
-        "${roots.wayfinder_skills}/backtracer",
-        "${roots.wayfinder_skills}/setup-matt-pocock-skills",
-        "${roots.wayfinder_skills}/to-contract",
-        "${roots.wayfinder_skills}/to-spec",
-        "${roots.wayfinder_skills}/to-tickets",
-        "${roots.wayfinder}/dependent-skills/codebase-exploration/retro"
+        "${features.suite.skills.wayfinder}/dependent-skills/codebase-exploration/grill-with-docs",
+        "${features.suite.skills.wayfinder}/dependent-skills/codebase-exploration/teach",
+        "${features.suite.skills.wayfinder_skills}/code-review",
+        "${features.suite.skills.wayfinder_skills}/wayfinder",
+        "${features.suite.skills.wayfinder}/dependent-skills/codebase-exploration/writing-for-agents",
+        "${features.suite.skills.wayfinder}/dependent-skills/codebase-exploration/improve-codebase-architecture",
+        "${features.suite.skills.expert_translate}",
+        "${features.suite.skills.pdf_book_translate}",
+        "${features.suite.skills.wayfinder}/dependent-skills/codebase-exploration/grilling",
+        "${features.suite.skills.wayfinder}/dependent-skills/codebase-exploration/domain-modeling",
+        "${features.suite.skills.wayfinder}/dependent-skills/codebase-exploration/codebase-design",
+        "${features.suite.skills.wayfinder}/dependent-skills/codebase-exploration/research",
+        "${features.suite.skills.wayfinder_skills}/prototype",
+        "${features.suite.skills.wayfinder_skills}/lighthouse",
+        "${features.suite.skills.wayfinder_skills}/backtracer",
+        "${features.suite.skills.wayfinder_skills}/setup-matt-pocock-skills",
+        "${features.suite.skills.wayfinder_skills}/to-contract",
+        "${features.suite.skills.wayfinder_skills}/to-spec",
+        "${features.suite.skills.wayfinder_skills}/to-tickets",
+        "${features.suite.skills.wayfinder}/dependent-skills/codebase-exploration/retro"
       ],
       "extensions": [
-        "${roots.toolkit}/entrypoints/pi-auto/codebase-tools.ts",
-        "${roots.pi_extensions}/pi-web-access/index.ts"
+        "${core.chat.toolkit}/entrypoints/pi-auto/codebase-tools.ts",
+        "${features.suite.extensions.pi_extensions}/pi-web-access/index.ts"
       ],
       "mcp": [
         "codebase-memory-mcp"
@@ -151,16 +170,16 @@
       "skills": [
         {
           "kind": "collection",
-          "path": "${roots.wayfinder_skills}"
+          "path": "${features.suite.skills.wayfinder_skills}"
         },
         {
           "kind": "collection",
-          "path": "${roots.wayfinder}/dependent-skills/code-implementation"
+          "path": "${features.suite.skills.wayfinder}/dependent-skills/code-implementation"
         }
       ],
       "extensions": [
-        "${roots.toolkit}/entrypoints/omp-auto/codebase-tools.ts",
-        "${roots.wayfinder}/extensions"
+        "${core.chat.toolkit}/entrypoints/omp-auto/codebase-tools.ts",
+        "${features.suite.skills.wayfinder}/extensions"
       ],
       "mcp": [
         "codebase-memory-mcp"
@@ -182,13 +201,13 @@
       "skills": [
         {
           "kind": "collection",
-          "path": "${roots.toolkit}/pstack-suite/generated/skills"
+          "path": "${core.chat.toolkit}/pstack-suite/generated/skills"
         }
       ],
       "extensions": [
-        "${roots.toolkit}/pstack-suite/omp.ts",
-        "${roots.toolkit}/pstack-suite/generated",
-        "${roots.toolkit}/entrypoints/omp-auto/codebase-tools.ts"
+        "${core.chat.toolkit}/pstack-suite/omp.ts",
+        "${core.chat.toolkit}/pstack-suite/generated",
+        "${core.chat.toolkit}/entrypoints/omp-auto/codebase-tools.ts"
       ],
       "mcp": [
         "codebase-memory-mcp"
@@ -210,41 +229,41 @@
       "skills": [
         {
           "kind": "collection",
-          "path": "${roots.toolkit}/pstack-suite/generated/skills"
+          "path": "${core.chat.toolkit}/pstack-suite/generated/skills"
         },
         {
           "kind": "skill",
-          "path": "${roots.matt_pocock_skills}/engineering/grill-with-docs"
+          "path": "${features.suite.skills.matt_pocock_skills}/engineering/grill-with-docs"
         },
         {
           "kind": "skill",
-          "path": "${roots.matt_pocock_skills}/productivity/grilling"
+          "path": "${features.suite.skills.matt_pocock_skills}/productivity/grilling"
         },
         {
           "kind": "skill",
-          "path": "${roots.matt_pocock_skills}/engineering/domain-modeling"
+          "path": "${features.suite.skills.matt_pocock_skills}/engineering/domain-modeling"
         },
         {
           "kind": "skill",
-          "path": "${roots.wayfinder}/skills/to-spec"
+          "path": "${features.suite.skills.wayfinder}/skills/to-spec"
         },
         {
           "kind": "skill",
-          "path": "${roots.wayfinder}/skills/to-contract"
+          "path": "${features.suite.skills.wayfinder}/skills/to-contract"
         },
         {
           "kind": "skill",
-          "path": "${roots.matt_pocock_skills}/engineering/improve-codebase-architecture"
+          "path": "${features.suite.skills.matt_pocock_skills}/engineering/improve-codebase-architecture"
         },
         {
           "kind": "skill",
-          "path": "${roots.matt_pocock_skills}/engineering/codebase-design"
+          "path": "${features.suite.skills.matt_pocock_skills}/engineering/codebase-design"
         }
       ],
       "extensions": [
-        "${roots.toolkit}/pstack-suite/omp.ts",
-        "${roots.toolkit}/pstack-suite/generated",
-        "${roots.toolkit}/entrypoints/omp-auto/codebase-tools.ts"
+        "${core.chat.toolkit}/pstack-suite/omp.ts",
+        "${core.chat.toolkit}/pstack-suite/generated",
+        "${core.chat.toolkit}/entrypoints/omp-auto/codebase-tools.ts"
       ],
       "mcp": [
         "codebase-memory-mcp"
@@ -276,19 +295,19 @@
       "skills": [
         {
           "kind": "skill",
-          "path": "E:/Developer/myhub/UI-skills/taste-skill/skills/taste-skill"
+          "path": "${features.suite.skills.ui_skills}/taste-skill/skills/taste-skill"
         },
         {
           "kind": "collection",
-          "path": "${roots.wayfinder_skills}"
+          "path": "${features.suite.skills.wayfinder_skills}"
         },
         {
           "kind": "collection",
-          "path": "${roots.wayfinder}/dependent-skills/codebase-exploration"
+          "path": "${features.suite.skills.wayfinder}/dependent-skills/codebase-exploration"
         }
       ],
       "extensions": [
-        "${roots.toolkit}/entrypoints/omp-auto/codebase-tools.ts"
+        "${core.chat.toolkit}/entrypoints/omp-auto/codebase-tools.ts"
       ],
       "mcp": [
         "codebase-memory-mcp"

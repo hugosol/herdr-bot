@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import { launchNativeMap } from '../support/mapLaunch'
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
 import { fixtureChatId, postWorkflowFixture, startServer, type E2EServer } from '../support/support'
@@ -101,7 +102,7 @@ for (const agent of ['omp', 'pi'] as const) {
     identity('standalone-normal')
     const preview = await post('/api/chats/preview', { taskId: task.id, zone })
     const chat = await post('/api/chats', { taskId: task.id, zone, chatNo: preview.chatNo, input: 'STANDALONE INPUT' }, 202)
-    await expect.poll(async () => (await (await fetch(`${host.baseURL}/api/chats/${chat.no}`)).json()).stage).toBe('succeeded')
+    await expect.poll(async () => (await (await fetch(`${host.baseURL}/api/chats/${chat.id}`)).json()).stage).toBe('succeeded')
     const nativeBuiltins = agent === 'pi' ? ['--extension', 'builtin:mcp', '--extension', 'builtin:tool-search', '--extension', 'builtin:codemode'] : []
     const entries = [`${agent}-herdr-agent-state`, `${agent}-model-cost`, ...(agent === 'pi' ? ['pi-suite'] : []), `${agent}-connect-bot`]
     expect(host.herdrCalls().filter(call => call.kind === 'agent_start').at(-1)!.args).toEqual(['--no-extensions', ...nativeBuiltins, ...entries.flatMap(id => ['--extension', path.join(root, 'extensions', `${id}.ts`)])])
@@ -110,14 +111,21 @@ for (const agent of ['omp', 'pi'] as const) {
     fs.writeFileSync(path.join(maps, 'shared.json'), JSON.stringify({ title: 'Shared Task', description: '', nodes: { A: { title: 'Shared node', bot_id: 'worker', input: 'WORKFLOW INPUT', zone, blocked_by: [] } } }))
     fs.writeFileSync(path.join(bots, 'worker.json'), JSON.stringify({ id: 'worker', name: 'Worker', when: '', description: '', input_rule: '', output_rule: '', task_id: task.id }))
     identity('shared-manager')
-    const run = await post('/api/scheduler/maps/shared.json/runs', { managerTaskId: manager.id, zone, userInput: 'MANAGER INPUT' }, 201)
+    const run = await launchNativeMap(host, 'shared.json', { managerTaskId: manager.id, zone, userInput: 'MANAGER INPUT' })
     await post('/api/workflow/manager/prepare_inputs', { chatId: fixtureChatId(host, 'shared-manager'), fileInputs: [], confirmed: true, reason: 'Reviewed shared task fixture inputs' })
     identity('shared-node')
     expect((await post('/api/workflow/manager/dispatch', { chatId: fixtureChatId(host, 'shared-manager'), nodes: ['A'] })).results[0].status).toBe('running')
     expect(host.herdrCalls().filter(call => call.kind === 'agent_start').at(-1)!.args).toEqual(['--no-extensions', ...nativeBuiltins, ...[...entries.slice(0, -1), `${agent}-node-chat`, `${agent}-connect-bot`].flatMap(id => ['--extension', path.join(root, 'extensions', `${id}.ts`)])])
     expect((await host.getTasks()).tasks.find(item => item.id === task.id)).toEqual(task)
     const history = JSON.parse(fs.readFileSync(path.join(root, 'session-history.json'), 'utf8'))
-    expect(history.filter((item: { sourceTaskId: string }) => item.sourceTaskId === task.id)).toHaveLength(2)
+    const taskSessions = history.sessions
+      .filter((item: { sourceTaskId: string }) => item.sourceTaskId === task.id)
+      .map(({ sessionId, chatId }: { sessionId: string; chatId: string }) => [sessionId, chatId])
+      .sort()
+    expect(taskSessions).toEqual([
+      ['shared-node', fixtureChatId(host, 'shared-node')],
+      ['standalone-normal', fixtureChatId(host, 'standalone-normal')],
+    ])
     await page.goto(`${host.baseURL}/#workflow/${run.id}`)
     await expect(page.getByRole('region', { name: '当前执行 Chat', exact: true })).toContainText(fixtureChatId(host, 'shared-node'))
     const evidence = info.outputPath(`${agent}-shared-normal-contexts.json`)

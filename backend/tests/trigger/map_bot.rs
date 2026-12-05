@@ -119,9 +119,9 @@ async fn starts_bound_map_and_submits_its_own_requirements_to_the_manager() {
     assert_eq!(history["total"], 1);
     let chat = &history["sessions"][0];
     assert_eq!(chat["chatId"], run["manager"]["chatId"]);
-    assert_eq!(chat["sourceTaskId"], manager);
-    assert_eq!(chat["launchOptions"]["zoneId"], "selected");
-    assert_eq!(chat["launchOptions"]["suite"], "map-omp");
+    assert_eq!(chat["records"][0]["sourceTaskId"], manager);
+    assert_eq!(chat["records"][0]["launchOptions"]["zoneId"], "selected");
+    assert_eq!(chat["records"][0]["launchOptions"]["suite"], "map-omp");
 
     let calls = fixture.host.calls();
     let native = calls.iter().find(|call| call["kind"] == "agent_start").unwrap();
@@ -425,7 +425,7 @@ async fn rejects_direct_map_selection_unapproved_matches_and_invalid_preflight()
         assert_eq!(row["kind"], "prepared");
         assert_eq!(row["preparation"]["mode"], "automatic");
         let id = row["id"].as_str().unwrap();
-        let denied = post_json_over_tcp(backend.addr, &format!("/api/workflow/runs/{id}/start"), "{}").await;
+        let denied = post_json_over_tcp(backend.addr, &format!("/api/workflow/runs/{id}/launch-preview"), "{}").await;
         assert_eq!(denied.status, 409, "{}", denied.body);
     }
     assert_eq!(ok(get_over_tcp(backend.addr, "/api/chats/history").await)["total"], 0);

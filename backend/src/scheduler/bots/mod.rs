@@ -12,7 +12,7 @@ pub(crate) struct Bot {
     pub(crate) id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     group: Option<String>,
-    name: String,
+    pub(crate) name: String,
     #[serde(default = "default_visible")]
     pub(crate) visible: bool,
     pub(super) when: String,

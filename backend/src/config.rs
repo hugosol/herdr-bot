@@ -5,31 +5,39 @@
 //! 时长（`[shutdown] countdown_seconds`）同样是启动期配置：配置在进程启动时读取一次，运行中改写文件
 //! 不会被重新读取（没有热加载），非法值在启动时就被拒绝。
 
-use crate::files::FileStore;
+pub(crate) mod keys;
+mod view;
+pub(crate) use view::{ConfigFile, StartupView};
+
+use crate::{files::FileStore, paths::Roots};
+use std::collections::BTreeSet;
 use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Context;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde::de::{self, Deserializer};
 
 use crate::sessions::{DEFAULT_OFFLINE_RETENTION_SECONDS, DEFAULT_ONLINE_SECONDS, SessionPolicy};
 use crate::zones::DEFAULT_REGISTRY_FILE;
 
 /// herdr-bot 主界面运行配置。
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
-    /// Machine-local roots file, relative to this configuration file.
+    /// Optional machine-local overrides, relative to the main configuration file.
     #[serde(default)]
-    pub paths_file: Option<PathBuf>,
-    /// Independent machine-local prompt dictionary, re-read for each message.
-    #[serde(default = "prompts_file_by_default")]
-    pub prompts_file: PathBuf,
-    /// Immutable startup snapshot of machine roots.
+    pub local_file: Option<PathBuf>,
+    /// Resolved startup roots. The loader parses and resolves their definitions separately.
+    #[serde(skip_deserializing)]
+    pub roots: Roots,
+    /// Deployment-defined prompt text and other scalar values.
+    #[serde(default, deserialize_with = "deserialize_values")]
+    pub values: toml::Table,
     #[serde(skip)]
-    pub roots: crate::paths::Roots,
+    pub source: ConfigSource,
     /// Absolute directory of the configuration source.
     #[serde(skip)]
     pub base_directory: PathBuf,
@@ -39,7 +47,7 @@ pub struct Config {
     pub data_directory: PathBuf,
     /// Axum 监听地址，例如 `0.0.0.0:8787`（非回环，局域网可达）。
     pub listen_addr: String,
-    /// Optional proxy URL supplied to trusted TypeScript scripts.
+    /// Optional proxy URL supplied to trusted TypeScript scripts and pi-durable hosts.
     #[serde(default, deserialize_with = "deserialize_proxy")]
     pub proxy: Option<String>,
     /// 固定脚本操作绑定。
@@ -64,17 +72,74 @@ pub struct Config {
     /// Authoritative Suite definitions and read-only central MCP catalog.
     #[serde(default)]
     pub suites: SuitesConfig,
-    /// Herdr 控制设置；整个 `[herdr]` 段必须显式配置目标 Workspace 名称。
+    /// Herdr 控制设置；整个 `[core.herdr]` 段必须显式配置目标 Workspace 名称。
     ///
     /// 这一段不是后备缺省：默认 Workspace 由部署者明确指定，缺失、空串或纯空白都会让
     /// 进程启动失败，而不是落到任何猜测出来的位置。
     pub herdr: HerdrConfig,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pi_durable: Option<PiDurableConfig>,
     /// Git 命令执行设置；整个 `[git]` 段可缺省，缺省每条命令最多执行 300 秒。
     #[serde(default)]
     pub git: GitConfig,
     /// Service-level definition directories, relative to the configuration file.
     #[serde(default)]
     pub scheduler: SchedulerConfig,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct PiDurableConfig {
+    pub node: PathBuf,
+    pub auth_file: PathBuf,
+    pub data_directory: PathBuf,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime_module: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ConfigSource {
+    files: Arc<[ConfigFile]>,
+    local_keys: BTreeSet<String>,
+}
+
+fn merge_local(main: &mut toml::Table, local: toml::Table, parent: &str, keys: &mut BTreeSet<String>) {
+    for (name, value) in local {
+        let key = view::field_key(parent, &name);
+        if let toml::Value::Table(value) = value {
+            if value.is_empty() {
+                keys.insert(key.clone());
+            }
+            let entry = main.entry(name).or_insert_with(|| toml::Value::Table(toml::Table::new()));
+            if !entry.is_table() {
+                *entry = toml::Value::Table(toml::Table::new());
+            }
+            merge_local(entry.as_table_mut().expect("table merge target"), value, &key, keys);
+        } else {
+            keys.insert(key);
+            main.insert(name, value);
+        }
+    }
+}
+
+fn deserialize_values<'de, D>(deserializer: D) -> Result<toml::Table, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    fn supported(value: &toml::Value) -> bool {
+        match value {
+            toml::Value::Datetime(_) => false,
+            toml::Value::Float(number) => number.is_finite(),
+            toml::Value::Table(values) => values.values().all(supported),
+            toml::Value::Array(values) => values.iter().all(supported),
+            _ => true,
+        }
+    }
+    let values = toml::Table::deserialize(deserializer)?;
+    if !values.values().all(supported) {
+        return Err(de::Error::custom("[core.values] 只支持字符串、有限数字、布尔值及其数组或表"));
+    }
+    Ok(values)
 }
 
 fn deserialize_proxy<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
@@ -125,10 +190,6 @@ fn valid_proxy_url(value: &str) -> bool {
         })
 }
 
-fn prompts_file_by_default() -> PathBuf {
-    PathBuf::from("prompts.local.toml")
-}
-
 fn static_directory_by_default() -> PathBuf {
     PathBuf::from("backend/static")
 }
@@ -137,7 +198,7 @@ fn data_directory_by_default() -> PathBuf {
     PathBuf::from(".data")
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct SchedulerConfig {
     pub map_directory: PathBuf,
@@ -150,7 +211,7 @@ pub struct SchedulerConfig {
 }
 
 /// Backend collect deadline, independent of connect-bot's reporting budget.
-#[derive(Debug, Clone, Copy, Deserialize)]
+#[derive(Debug, Clone, Copy, Deserialize, Serialize)]
 #[serde(try_from = "u64")]
 pub struct CollectWaitSeconds(u64);
 impl CollectWaitSeconds {
@@ -181,11 +242,11 @@ impl Default for SchedulerConfig {
     }
 }
 
-/// Herdr 控制设置（`[herdr]` 段）。
+/// Herdr 控制设置（`[core.herdr]` 段）。
 ///
 /// 默认按 `workspace_name` 精确查找唯一的 Herdr Workspace；本次选择“当前”时按 zone 根目录名匹配。
 /// `executable` 是生产调用 `herdr` CLI 的路径，缺省按 `PATH` 查找；它不改变目标 Workspace 的归属。
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct HerdrConfig {
     /// 目标 Herdr Workspace 的显示名，必须显式配置且非空白。
@@ -204,7 +265,7 @@ pub struct HerdrConfig {
     pub core_executable: PathBuf,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum HerdrBackend {
     #[default]
@@ -241,7 +302,7 @@ fn core_executable_by_default() -> PathBuf {
 ///
 /// 这是本功能的执行时限：每条 Git 命令只允许运行到这里配置的时长。超过时限时停止本次执行并
 /// 中断后续步骤；它不是 Git 自己的退出结果，页面会明确标出这是本功能取消的命令。
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct GitConfig {
     /// 每条 Git 命令的执行时限；缺省 300 秒。
@@ -266,7 +327,7 @@ fn status_cache_ttl_seconds_by_default() -> StatusCacheTtlSeconds {
 }
 
 /// 成功 Git 状态的缓存有效期（秒）；正整数，缺省 10 秒，仅在启动时读取。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(try_from = "u32")]
 pub struct StatusCacheTtlSeconds(u32);
 
@@ -306,7 +367,7 @@ fn command_timeout_seconds_by_default() -> CommandTimeoutSeconds {
 /// 每条 Git 命令的执行时限（秒）：合法范围 1..=u32::MAX。
 ///
 /// 缺省 300 秒；零、负数、小数、字符串或拼错的字段名都会让启动失败，而不是静默回退。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(try_from = "u32")]
 pub struct CommandTimeoutSeconds(u32);
 
@@ -341,7 +402,7 @@ impl TryFrom<u32> for CommandTimeoutSeconds {
 ///
 /// 登记列表由后端以文件持久保存，电脑与手机读取同一份列表；普通相对路径以配置文件目录为基准。
 /// 登记文件不存在表示还没有任何登记，不是错误。
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ZonesConfig {
     /// 登记文件路径；缺省 `.data/zones.json`。
@@ -370,7 +431,7 @@ impl Default for ZonesConfig {
 }
 
 /// Authority, central catalog and rebuildable output locations are deployment settings.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct SuitesConfig {
     pub definition_file: PathBuf,
@@ -395,7 +456,7 @@ impl Default for SuitesConfig {
 ///
 /// Task 由后端以文件持久保存，电脑与手机读取同一份；普通相对路径以配置文件目录为基准。
 /// 存储文件不存在表示还没有任何 Task，不是错误。
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct TasksConfig {
     /// Task 存储文件路径；缺省 `meta-data/tasks.json`。
@@ -441,7 +502,7 @@ fn preview_limit_bytes_by_default() -> PreviewLimitBytes {
 ///
 /// 解析本身承担范围检查：零会让任何文件都不可预览，负数、小数、字符串、布尔值都无法解析成
 /// 无符号整数——每种情形都让**启动失败**，不做静默回退，也不用缺省值掩盖写错的配置。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct PreviewLimitBytes(u64);
 
 impl PreviewLimitBytes {
@@ -482,7 +543,7 @@ fn refresh_interval_seconds_by_default() -> RefreshIntervalSeconds {
 ///
 /// 零会让窗口立刻结束、节流形同虚设；负数、小数、字符串与超过上界的值都无法解析成这个类型。
 /// 每种非法情形都让**启动失败**，不静默回退到缺省值。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct RefreshIntervalSeconds(u32);
 
 impl RefreshIntervalSeconds {
@@ -520,7 +581,7 @@ impl<'de> Deserialize<'de> for RefreshIntervalSeconds {
 ///
 /// 倒计时时长在**启动期**读取一次：它是服务端拥有的配置，手动关机与完成后关机监听共用同一个值，
 /// 前端不再持有倒计时时长。运行中改写配置文件不会被重新读取（没有热加载），非法值在启动时就被拒绝。
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ShutdownConfig {
     /// 手动与完成后关机共用的倒计时秒数；缺省 10 秒。
@@ -546,7 +607,7 @@ fn countdown_seconds_by_default() -> CountdownSeconds {
 /// 解析本身承担范围检查：零不是合法倒计时时长（会让关机立刻发生，等于没有安全窗口），
 /// 负数、小数与超过 `u32` 上界的值都无法解析成这个类型——三种情形都让**启动失败**，
 /// 不做静默回退，也不用缺省值掩盖写错的配置。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct CountdownSeconds(u32);
 
 impl CountdownSeconds {
@@ -589,7 +650,7 @@ impl<'de> Deserialize<'de> for CountdownSeconds {
 /// 两个窗口在**启动期**读取一次，分别给出「登记最近一次上报仍算在线」与「上报过期后登记仍保留」的时长；
 /// 快照（读路径）、写入与维护扫描共用 [`SessionsConfig::policy`] 转换出的同一份 [`SessionPolicy`]，
 /// 运行中改写配置文件不会被重新读取（没有热加载），非法值在启动时就被拒绝。
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct SessionsConfig {
     /// 持久历史元数据位置；不保存当前登记、监听或倒计时。
@@ -645,7 +706,7 @@ fn offline_retention_seconds_by_default() -> SessionWindowSeconds {
 /// 解析本身承担范围检查：零会让窗口失去意义，负数、小数、字符串、布尔值与超过 `u32` 上界的值都无法
 /// 解析成这个类型——每一种情形都让**启动失败**，不做静默回退，也不用缺省值掩盖写错的配置。
 /// 出错的字段名由解析器在错误里给出（TOML 错误会指出出错的键），因此两个窗口共用这一个类型。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct SessionWindowSeconds(u32);
 
 impl SessionWindowSeconds {
@@ -675,7 +736,7 @@ impl<'de> Deserialize<'de> for SessionWindowSeconds {
 }
 
 /// mDNS 发布设置（`[mdns]` 段）。
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct MdnsConfig {
     /// 是否在启动时发布 mDNS 主机名与服务记录；缺省为 `true`。
@@ -701,7 +762,7 @@ fn mdns_enabled_by_default() -> bool {
 }
 
 /// herdr-bot 主界面允许执行的固定操作集合：只有“启动”与“停止”两个，目标只能来自配置。
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Operations {
     /// “启动”操作。
@@ -713,7 +774,7 @@ pub struct Operations {
     pub app: Option<AppOperationBindings>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct AppOperationBindings {
     pub start: OperationBinding,
@@ -730,7 +791,7 @@ impl Operations {
 }
 
 /// 一个固定操作的服务端绑定：批处理文件与其执行工作目录。
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct OperationBinding {
     pub script: PathBuf,
@@ -748,19 +809,42 @@ impl Config {
 
     /// Parse a configuration with an explicit source file and resolve its startup paths.
     pub fn from_toml_at(raw: &str, source: &Path) -> anyhow::Result<Config> {
-        let mut config = Self::from_toml(raw)?;
-        let source = crate::paths::Roots::default().resolve(source, &std::env::current_dir()?)?;
-        config.base_directory = source.parent().context("配置文件没有父目录")?.to_path_buf();
-        if let Some(path) = &config.paths_file {
-            let path = crate::paths::Roots::default().resolve(path, &config.base_directory)
-                .context("解析 paths_file 失败（路径根文件不能引用尚未加载的根）")?;
-            config.roots = crate::paths::Roots::load(&path)?;
-            config.paths_file = Some(path);
+        let source = Roots::default().resolve(source, &std::env::current_dir()?)?;
+        source.to_str().context("配置文件路径必须是 UTF-8")?;
+        let base = source.parent().context("配置文件没有父目录")?;
+        let mut merged: toml::Table = toml::from_str(raw)?;
+        let local_file = merged.get("local_file").map(|value| -> anyhow::Result<PathBuf> {
+            let path = value.as_str().context("local_file 必须是路径字符串")?;
+            Roots::default().resolve(Path::new(path), base).context("解析 local_file 失败")
+        }).transpose()?;
+        let mut files = vec![ConfigFile::from_source(&source, &merged)];
+        let mut local_keys = BTreeSet::new();
+        if let Some(path) = &local_file {
+            let raw = FileStore::default().read_to_string(path)
+                .with_context(|| format!("读取本机配置文件失败：{}", path.display()))?;
+            let local: toml::Table = toml::from_str(&raw)
+                .with_context(|| format!("解析本机配置文件失败：{}", path.display()))?;
+            if local.contains_key("local_file") {
+                anyhow::bail!("本机配置文件 {} 不能声明 local_file", path.display());
+            }
+            files.push(ConfigFile::from_source(path, &local));
+            merge_local(&mut merged, local, "", &mut local_keys);
         }
-        config.prompts_file = crate::paths::Roots::default().resolve(&config.prompts_file, &config.base_directory)
-            .context("解析 prompts_file 失败（提示词词典路径不依赖路径根）")?;
+        let (merged, roots) = keys::into_runtime(merged)?;
+        let mut config: Config = toml::Value::Table(merged).try_into().with_context(|| {
+            if let Some(path) = &local_file {
+                format!("合并本机配置文件 {} 后的服务配置无效", path.display())
+            } else {
+                "服务配置无效".into()
+            }
+        })?;
+        config.validate()?;
+        config.local_file = local_file;
+        let local_base = config.local_file.as_deref().and_then(Path::parent).unwrap_or(base);
+        let base_for = |key: &str| if local_keys.contains(key) { local_base } else { base };
+        config.roots = Roots::from_definitions(roots, |name| base_for(&keys::source_key(name)))
+            .context("解析配置路径根失败")?;
         let roots = &config.roots;
-        let base = &config.base_directory;
         for (name, path) in [
             ("operations.start.script", &mut config.operations.start.script),
             ("operations.start.working_directory", &mut config.operations.start.working_directory),
@@ -782,7 +866,7 @@ impl Config {
             ("static_directory", &mut config.static_directory),
             ("data_directory", &mut config.data_directory),
         ] {
-            *path = roots.resolve(path, base).with_context(|| format!("解析配置路径 {name} 失败"))?;
+            *path = roots.resolve(path, base_for(name)).with_context(|| format!("解析配置路径 {name} 失败"))?;
         }
         if let Some(app) = &mut config.operations.app {
             for (name, path) in [
@@ -791,35 +875,62 @@ impl Config {
                 ("operations.app.stop.script", &mut app.stop.script),
                 ("operations.app.stop.working_directory", &mut app.stop.working_directory),
             ] {
-                *path = roots.resolve(path, base).with_context(|| format!("解析配置路径 {name} 失败"))?;
+                *path = roots.resolve(path, base_for(name)).with_context(|| format!("解析配置路径 {name} 失败"))?;
             }
         }
         if let Some(path) = &mut config.zones.create_parent_directory {
-            *path = roots.resolve(path, base).context("解析配置路径 zones.create_parent_directory 失败")?;
+            let name = "zones.create_parent_directory";
+            *path = roots.resolve(path, base_for(name)).with_context(|| format!("解析配置路径 {name} 失败"))?;
         }
         for (name, path) in [
-            ("herdr.executable", &mut config.herdr.executable),
-            ("herdr.app_executable", &mut config.herdr.app_executable),
-            ("herdr.core_executable", &mut config.herdr.core_executable),
+            ("core.herdr.executable", &mut config.herdr.executable),
+            ("core.herdr.app_executable", &mut config.herdr.app_executable),
+            ("core.herdr.core_executable", &mut config.herdr.core_executable),
         ] {
-            *path = roots.command(path, base).with_context(|| format!("解析配置路径 {name} 失败"))?;
+            *path = roots.command(path, base_for(name)).with_context(|| format!("解析配置路径 {name} 失败"))?;
         }
+        if let Some(durable) = &mut config.pi_durable {
+            let key = "core.chat.pi-durable.node";
+            durable.node = roots.command(&durable.node, base_for(key)).with_context(|| format!("解析配置路径 {key} 失败"))?;
+            if let Some(path) = &mut durable.runtime_module {
+                let key = "core.chat.pi-durable.runtime_module";
+                *path = roots.resolve(path, base_for(key)).with_context(|| format!("解析配置路径 {key} 失败"))?;
+            }
+            for (key, path) in [
+                ("core.chat.pi-durable.data_directory", &mut durable.data_directory),
+                ("core.chat.pi-durable.auth_file", &mut durable.auth_file),
+            ] {
+                *path = roots.resolve(path, base_for(key)).with_context(|| format!("解析配置路径 {key} 失败"))?;
+            }
+        }
+        config.base_directory = base.to_path_buf();
+        config.source = ConfigSource { files: files.into(), local_keys };
         Ok(config)
     }
 
-    /// Raw TOML parser: paths remain unresolved. Use `load` or `from_toml_at` for a deployment.
-    /// 解析 TOML 配置文本，并拒绝没有明确目标 Workspace 的部署。
-    ///
-    /// `[herdr] workspace_name` 缺失由 TOML 反序列化直接拒绝；空串与纯空白在这里拒绝，避免把
-    /// 空白当作一个可能匹配到其他 Workspace 的名称。合法值去掉首尾空白后按字面保存。
-    pub fn from_toml(raw: &str) -> anyhow::Result<Config> {
-        let mut config: Config = toml::from_str(raw)?;
-        config.herdr.workspace_name = config.herdr.workspace_name.trim().to_string();
-        if config.herdr.workspace_name.is_empty() {
+    fn validate(&mut self) -> anyhow::Result<()> {
+        let name = self.herdr.workspace_name.trim();
+        if name.is_empty() {
             anyhow::bail!(
-                "[herdr] workspace_name 不能为空或纯空白：必须在服务端配置中明确指定目标 Herdr Workspace。"
+                "[core.herdr] workspace_name 不能为空或纯空白：必须在服务端配置中明确指定目标 Herdr Workspace。"
             );
         }
+        if name.len() != self.herdr.workspace_name.len() {
+            self.herdr.workspace_name = name.to_owned();
+        }
+        Ok(())
+    }
+
+    pub fn to_document(&self) -> Result<toml::Table, toml::ser::Error> {
+        let table = toml::Table::try_from(self)?;
+        Ok(keys::from_runtime(table))
+    }
+
+    #[cfg(test)]
+    fn from_toml(raw: &str) -> anyhow::Result<Config> {
+        let (table, _) = keys::into_runtime(toml::from_str(raw)?)?;
+        let mut config: Config = toml::Value::Table(table).try_into()?;
+        config.validate()?;
         Ok(config)
     }
 }
@@ -828,9 +939,9 @@ impl Config {
 mod tests {
     use super::*;
 
-    /// 除 `[herdr]` 外的最小合法配置；用于观察 `[herdr]` 段本身的缺失与字段校验。
+    /// 除 `[core.herdr]` 外的最小合法配置；用于观察 `[core.herdr]` 段本身的缺失与字段校验。
     const BASE_CONFIG: &str = r#"
-listen_addr = "0.0.0.0:8787"
+core.server.listen_addr = "0.0.0.0:8787"
 
 [operations.start]
 script = 'C:\start.bat'
@@ -843,7 +954,7 @@ working_directory = 'C:\work'
 
     /// 旧配置（没有任何 `[mdns]` 段）必须仍能解析，且缺段等于默认启用、地址自动选择。
     const LEGACY_CONFIG: &str = r#"
-listen_addr = "0.0.0.0:8787"
+core.server.listen_addr = "0.0.0.0:8787"
 
 [operations.start]
 script = 'C:\start.bat'
@@ -853,7 +964,7 @@ working_directory = 'C:\work'
 script = 'C:\stop.bat'
 working_directory = 'C:\work'
 
-[herdr]
+[core.herdr]
 workspace_name = 'bot-playground'
 "#;
 
@@ -865,7 +976,7 @@ workspace_name = 'bot-playground'
             "socks5://localhost:1/",
             "SOCKS5H://proxy-1.example.:65535",
         ] {
-            let raw = format!("proxy = '{url}'\n{LEGACY_CONFIG}");
+            let raw = format!("features.server.proxy = '{url}'\n{LEGACY_CONFIG}");
             assert_eq!(Config::from_toml(&raw).unwrap().proxy.as_deref(), Some(url));
         }
     }
@@ -895,7 +1006,7 @@ workspace_name = 'bot-playground'
             "'http://127.0.0.1:10808/#'",
             "' http://127.0.0.1:10808'",
         ] {
-            let raw = format!("proxy = {value}\n{LEGACY_CONFIG}");
+            let raw = format!("features.server.proxy = {value}\n{LEGACY_CONFIG}");
             let error = Config::from_toml(&raw).expect_err(value);
             assert!(error.to_string().contains("proxy"), "{value}: {error}");
         }
@@ -1417,10 +1528,10 @@ workspace_name = 'bot-playground'
         );
     }
 
-    /// 目标 Workspace 没有代码缺省值：整个 `[herdr]` 段缺失时启动配置必须失败。
+    /// 目标 Workspace 没有代码缺省值：整个 `[core.herdr]` 段缺失时启动配置必须失败。
     #[test]
     fn config_without_herdr_section_is_rejected() {
-        let error = Config::from_toml(BASE_CONFIG).expect_err("[herdr] 缺失必须让启动配置失败");
+        let error = Config::from_toml(BASE_CONFIG).expect_err("[core.herdr] 缺失必须让启动配置失败");
         assert!(
             error.to_string().contains("herdr"),
             "解析错误应指出缺失的段，实际：{error}"
@@ -1431,7 +1542,7 @@ workspace_name = 'bot-playground'
     #[test]
     fn herdr_workspace_name_must_be_explicit_and_non_blank() {
         for literal in ["''", "'   '", "\"\\t\\n\"", "\" \\t \""] {
-            let raw = format!("{BASE_CONFIG}\n[herdr]\nworkspace_name = {literal}\n");
+            let raw = format!("{BASE_CONFIG}\n[core.herdr]\nworkspace_name = {literal}\n");
             let error = Config::from_toml(&raw)
                 .err()
                 .unwrap_or_else(|| panic!("workspace_name = {literal} 必须让启动配置失败"));
@@ -1441,16 +1552,16 @@ workspace_name = 'bot-playground'
             );
         }
 
-        let raw = format!("{BASE_CONFIG}\n[herdr]\nworkspace_name = '  explicit-target  '\n");
+        let raw = format!("{BASE_CONFIG}\n[core.herdr]\nworkspace_name = '  explicit-target  '\n");
         let config = Config::from_toml(&raw).expect("合法显式名称必须可解析");
         assert_eq!(config.herdr.workspace_name, "explicit-target");
         assert_eq!(config.herdr.executable, PathBuf::from("herdr"));
     }
 
-    /// 拼错 `[herdr]` 字段或段内未知字段必须明确失败，不能悄悄忽略。
+    /// 拼错 `[core.herdr]` 字段或段内未知字段必须明确失败，不能悄悄忽略。
     #[test]
     fn misspelled_herdr_field_is_rejected() {
-        let raw = format!("{BASE_CONFIG}\n[herdr]\nworkspace = 'bot-playground'\n");
+        let raw = format!("{BASE_CONFIG}\n[core.herdr]\nworkspace = 'bot-playground'\n");
         let error = Config::from_toml(&raw).expect_err("写错的字段名必须导致解析失败");
         assert!(
             error.to_string().contains("unknown field")

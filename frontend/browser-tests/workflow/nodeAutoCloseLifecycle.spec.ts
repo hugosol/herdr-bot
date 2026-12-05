@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import { launchNativeMap } from '../support/mapLaunch'
 import path from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
 import { fixtureChatConnection, fixtureChatId, postWorkflowFixture, retireChat, startServer, type E2EServer } from '../support/support'
@@ -61,7 +62,7 @@ async function setup(page: Page, a = false, b = true) {
   const node = { title: 'Worker', bot_id: 'worker', input: 'NODE-LIFECYCLE-INPUT', output_rule: [], zone: 'test/zone', blocked_by: [] }
   fs.writeFileSync(path.join(mapRoot, 'lifecycle.json'), JSON.stringify({ title: 'Lifecycle', description: 'Isolated auto-close lifecycle', nodes: { A: { ...node, auto_close: a }, B: { ...node, auto_close: b } } }))
   host(manager, zone)
-  const started = await post(page, '/api/scheduler/maps/lifecycle.json/runs', { managerTaskId: ids.manager, zone: 'test/zone', userInput: 'LIFECYCLE-MANAGER-INPUT' }, 201)
+  const started = await launchNativeMap(server, 'lifecycle.json', { managerTaskId: ids.manager, zone: 'test/zone', userInput: 'LIFECYCLE-MANAGER-INPUT' })
   await post(page, '/api/workflow/manager/prepare_inputs', { chatId: fixtureChatId(server!, manager), fileInputs: [], confirmed: true, reason: 'Reviewed empty lifecycle fixture requirements' })
   return { zone, runId: started.id as string }
 }
@@ -201,7 +202,6 @@ test('P19 completed Chat restoration opens a new Tab without recreating completi
   const root = path.join(server!.cwd, '.data/workflow-runs', runId)
   const files = ['run.json', 'history.jsonl', 'messages.jsonl']
   const saved = files.map(file => fs.readFileSync(path.join(root, file), 'utf8'))
-  await retireChat(server!, fixtureChatConnection(server!, { chatId: execution.chat.chatId }))
   host('lifecycle-resume-completed', zone)
   const offset = server!.herdrCalls().length
   const resumed = await post(page, '/api/chats/resume', { chatId: execution.chat.chatId, sessionId: 'lifecycle-resume-completed', agentType: 'omp' })
@@ -260,8 +260,8 @@ for (const enabled of [true, false]) {
     const completed = await approveAndComplete(page, 'A')
     expect(completed.nodes.A.execution).toEqual({ ...execution, approved: true, approvalSource: 'auto' })
     expect(completed.nodes.A.previousExecutions).toEqual([])
-    if (enabled) await expectClosed(execution.chat.tabId, 1)
-    await noMoreCloses(page, enabled ? [['tab', 'close', execution.chat.tabId]] : [])
+    if (enabled) await expectClosed(resumed.target.tabId, 1)
+    await noMoreCloses(page, enabled ? [['tab', 'close', resumed.target.tabId]] : [])
     fs.writeFileSync(info.outputPath(`unfinished-resume-${enabled}.json`), JSON.stringify({ observationMs, execution, resumed, completed, calls: server!.herdrCalls() }, null, 2))
   })
 }

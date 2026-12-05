@@ -38,14 +38,14 @@ never point it at a user auth/config directory. Resolve roots using the delivere
 `herdr-paths` binary, not a second TOML/root-reference implementation.
 
 ```toml
-[roots]
+[core.roots]
 herdr = 'C:/installed/herdr'
 pi_package = 'D:/node_modules/@earendil-works/pi-coding-agent'
 omp_package = 'D:/node_modules/@oh-my-pi/pi-coding-agent'
 pi_state_extension = 'D:/readonly-integrations/herdr-agent-state.ts'
 omp_state_extension = 'D:/readonly-integrations/herdr-omp-agent-state.ts'
 wayfinder = 'D:/sources/oh-my-wayfinder'
-wayfinder_skills = '${roots.wayfinder}/skills'
+wayfinder_skills = '${features.suite.skills.wayfinder}/skills'
 # Current exploration Pi also loads this local source package, with dependencies prepared.
 pi_extensions = 'D:/sources/pi-extension'
 ```
@@ -92,8 +92,8 @@ supplied toolkit. Suite `extensions` declare native source paths directly;
 relative entries resolve from the Suite declaration directory. Extensions
 are passed directly to the host without package links, generated manifests or
 package.json expansion. For this initial delivery matrix, the independent oracle
-expects exactly two collection directories in each target OMP Suite: `${roots.wayfinder_skills}` and
-`${roots.wayfinder}/dependent-skills/<suite-id>`. Wayfinder's own skills remain in
+expects exactly two collection directories in each target OMP Suite: `${features.suite.skills.wayfinder_skills}` and
+`${features.suite.skills.wayfinder}/dependent-skills/<suite-id>`. Wayfinder's own skills remain in
 `skills`; external dependencies are complete ordinary-file copies in
 `dependent-skills/codebase-exploration` (nine skills) and
 `dependent-skills/code-implementation` (four skills), with shared dependencies

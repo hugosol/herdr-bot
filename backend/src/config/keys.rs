@@ -1,0 +1,104 @@
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+use anyhow::{Context, Result, bail};
+use toml::{Table, Value};
+
+const FIELDS: [(&str, &str); 5] = [
+    ("listen_addr", "core.server.listen_addr"),
+    ("herdr", "core.herdr"),
+    ("pi_durable", "core.chat.pi-durable"),
+    ("values", "core.values"),
+    ("proxy", "features.server.proxy"),
+];
+const PATH_GROUPS: [&str; 7] = [
+    "core.roots", "core.chat.agents", "features.suite.skills", "features.suite.mcp",
+    "features.suite.dap", "features.suite.extensions", "features.suite.repositories",
+];
+const PATH_FIELDS: [&str; 3] = [
+    "core.chat.toolkit", "core.operations.streaming", "features.cleanup.temp",
+];
+
+fn take(table: &mut Table, path: &str) -> Result<Option<Value>> {
+    let Some((head, tail)) = path.split_once('.') else { return Ok(table.remove(path)); };
+    let Some(value) = table.get_mut(head) else { return Ok(None); };
+    let child = value.as_table_mut().with_context(|| format!("配置 {head} 必须是表"))?;
+    let value = take(child, tail)?;
+    if child.is_empty() { table.remove(head); }
+    Ok(value)
+}
+
+fn put(table: &mut Table, path: &str, value: Value) {
+    if let Some((head, tail)) = path.split_once('.') {
+        let child = table.entry(head.to_owned()).or_insert_with(|| Value::Table(Table::new()));
+        put(child.as_table_mut().expect("configuration groups are tables"), tail, value);
+    } else {
+        table.insert(path.to_owned(), value);
+    }
+}
+
+pub(crate) fn take_paths(table: &mut Table) -> Result<BTreeMap<String, PathBuf>> {
+    let mut paths = BTreeMap::new();
+    for group in PATH_GROUPS {
+        if let Some(value) = take(table, group)? {
+            let entries: BTreeMap<String, PathBuf> = value.try_into()
+                .with_context(|| format!("配置 {group} 必须是路径名称与字符串的表"))?;
+            for (name, path) in entries {
+                if name.is_empty() { bail!("路径根名称不能为空"); }
+                paths.insert(format!("{group}.{name}"), path);
+            }
+        }
+    }
+    for key in PATH_FIELDS {
+        if let Some(value) = take(table, key)? {
+            paths.insert(key.to_owned(), value.try_into().with_context(|| format!("配置 {key} 必须是路径字符串"))?);
+        }
+    }
+    Ok(paths)
+}
+
+pub(super) fn into_runtime(mut table: Table) -> Result<(Table, BTreeMap<String, PathBuf>)> {
+    for key in FIELDS.iter().map(|(key, _)| *key).chain(std::iter::once("roots")) {
+        if table.contains_key(key) { bail!("旧配置键 {key} 已移除，请使用 core / features 分组"); }
+    }
+    let paths = take_paths(&mut table)?;
+    for (field, key) in FIELDS {
+        if let Some(value) = take(&mut table, key)? { table.insert(field.to_owned(), value); }
+    }
+    for group in ["core", "features"] {
+        if table.contains_key(group) { bail!("配置 {group} 含未知字段"); }
+    }
+    Ok((table, paths))
+}
+
+pub(super) fn source_key(key: &str) -> String {
+    for group in PATH_GROUPS {
+        if let Some(name) = key.strip_prefix(group).and_then(|tail| tail.strip_prefix('.')) {
+            return super::view::field_key(group, name);
+        }
+    }
+    key.to_owned()
+}
+
+pub(super) fn from_runtime(mut table: Table) -> Table {
+    for (field, key) in FIELDS {
+        if let Some(value) = table.remove(field) { put(&mut table, key, value); }
+    }
+    if let Some(Value::Table(paths)) = table.remove("roots") {
+        for (key, value) in paths {
+            if let Some((group, name)) = PATH_GROUPS.iter().find_map(|group|
+                key.strip_prefix(group).and_then(|tail| tail.strip_prefix('.')).map(|name| (*group, name))) {
+                let mut entries = match take(&mut table, group).expect("configuration groups are tables") {
+                    Some(Value::Table(entries)) => entries,
+                    None => Table::new(),
+                    _ => unreachable!("configuration path groups are tables"),
+                };
+                entries.insert(name.to_owned(), value);
+                put(&mut table, group, Value::Table(entries));
+            } else {
+                put(&mut table, &key, value);
+            }
+        }
+    }
+    table
+}

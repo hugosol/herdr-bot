@@ -35,7 +35,7 @@
     "create_task": {
       "title": "创建 Task 并准备 V2 委托",
       "bot_id": "create-task",
-      "input": "交付 created_task 或 request 前，读取 ${herdr-bot-path}/meta-data/workflow-maps/create-task-v2/materials.md 中对应章节；写入交接文件前，读取同文档「材料写入授权」。",
+      "input": "交付 created_task 或 request 前，读取 ${core.roots.meta_data}/workflow-maps/create-task-v2/materials.md 中对应章节；写入交接文件前，读取同文档「材料写入授权」。",
       "input_rule": [],
       "output_rule": [
         {

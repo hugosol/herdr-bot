@@ -30,6 +30,8 @@ pub const DEFAULT_STORAGE_FILE: &str = "meta-data/tasks.json";
 pub enum Agent {
     Omp,
     Pi,
+    #[serde(rename = "pi-durable")]
+    PiDurable,
 }
 
 impl Agent {
@@ -38,7 +40,12 @@ impl Agent {
         match self {
             Agent::Omp => "omp",
             Agent::Pi => "pi",
+            Agent::PiDurable => "pi-durable",
         }
+    }
+
+    pub(crate) fn require_herdr(self) -> Result<(), TaskError> {
+        if self == Self::PiDurable { Err(TaskError::DurableExecutionUnsupported) } else { Ok(()) }
     }
 }
 
@@ -94,7 +101,7 @@ pub struct EnvConfig {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TaskInput {
     name: Option<String>,
-    #[serde(default, deserialize_with = "group_change")]
+    #[serde(default, deserialize_with = "nullable_change")]
     group: Option<Option<String>>,
     default_zone: Option<String>,
     chat_name: Option<String>,
@@ -102,9 +109,11 @@ pub struct TaskInput {
     task_type: Option<String>,
     model: Option<String>,
     thinking: Option<String>,
-    skill: Option<String>,
+    #[serde(default, deserialize_with = "nullable_change")]
+    skill: Option<Option<String>>,
     prompt: Option<String>,
-    suite: Option<String>,
+    #[serde(default, deserialize_with = "nullable_change")]
+    suite: Option<Option<String>>,
 }
 
 /// 校验后的 Task 字段（不含标识）。
@@ -117,16 +126,16 @@ struct TaskFields {
     task_type: TaskType,
     model: String,
     thinking: String,
-    skill: Option<String>,
+    skill: Option<Option<String>>,
     prompt: String,
-    suite: Option<String>,
+    suite: Option<Option<String>>,
 }
 
 pub(crate) fn valid_group(group: Option<&str>) -> bool {
     group.is_none_or(|name| !name.is_empty() && name.trim() == name)
 }
 
-fn group_change<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<Option<String>>, D::Error> {
+fn nullable_change<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<Option<String>>, D::Error> {
     Option::<String>::deserialize(deserializer).map(Some)
 }
 
@@ -169,6 +178,10 @@ impl TaskInput {
             _ => return Err(TaskError::InvalidTaskType),
         };
 
+        if agent == Agent::PiDurable && matches!(&self.suite, Some(Some(_))) {
+            return Err(TaskError::DurableOptionsUnsupported);
+        }
+
         let model = self
             .model
             .as_deref()
@@ -183,13 +196,11 @@ impl TaskInput {
             .filter(|v| !v.is_empty())
             .unwrap_or("default")
             .to_owned();
-        let skill = self
-            .skill
-            .as_deref()
+        let skill = self.skill.map(|value| value.as_deref()
             .map(str::trim)
             .filter(|v| !v.is_empty())
-            .map(|v| v.strip_prefix('/').unwrap_or(v).to_owned());
-        catalog.validate_selection(agent, &model, &thinking, skill.as_deref())?;
+            .map(|v| v.strip_prefix('/').unwrap_or(v).to_owned()));
+        catalog.validate_selection(agent, &model, &thinking, skill.as_ref().and_then(|value| value.as_deref()))?;
 
         if !valid_group(self.group.as_ref().and_then(|group| group.as_deref())) {
             return Err(TaskError::InvalidGroup);
@@ -230,6 +241,8 @@ pub enum TaskError {
         supported: Vec<String>,
     },
     UnknownSkill(String),
+    DurableOptionsUnsupported,
+    DurableExecutionUnsupported,
     InvalidSuite(String),
     Metadata(String),
     NotFound,
@@ -254,6 +267,8 @@ impl TaskError {
             Self::ThinkingRequiresDefaultModel => "task-thinking-requires-default-model",
             Self::ThinkingUnsupported { .. } => "task-thinking-unsupported",
             Self::UnknownSkill(_) => "task-skill-invalid",
+            Self::DurableOptionsUnsupported => "durable-options-unsupported",
+            Self::DurableExecutionUnsupported => "durable-execution-unsupported",
             Self::InvalidSuite(_) => "task-suite-invalid",
             Self::Metadata(_) => "metadata-invalid",
             Self::NotFound => "task-not-found",
@@ -314,6 +329,8 @@ impl TaskError {
             Self::UnknownSkill(value) => {
                 format!("Skill 不在当前选项目录中，收到：{value}；可不选 Skill。")
             }
+            Self::DurableOptionsUnsupported => "pi-durable 不支持 Suite、扩展或初始 Skill。".into(),
+            Self::DurableExecutionUnsupported => "pi-durable 不支持原生 Herdr 或 Trigger 执行；请使用专用 durable 入口。".into(),
             Self::InvalidSuite(detail) => detail.clone(),
             Self::Metadata(detail) => detail.clone(),
             Self::NotFound => "目标Task不存在：可能已被删除。".to_string(),
@@ -350,8 +367,16 @@ impl Tasks {
         }
     }
 
+    pub(crate) fn metadata_file(&self) -> &Path {
+        &self.metadata_file
+    }
+
     pub fn catalog(&self) -> Result<crate::tasks::catalog::Catalog, TaskError> {
         crate::tasks::catalog::Catalog::load(&self.metadata_file, &self.roots)
+    }
+
+    pub(crate) fn catalog_source(&self) -> Result<toml::Table, TaskError> {
+        catalog::Catalog::load_source(&self.metadata_file, &self.roots)
     }
 
     pub(crate) fn suite_extensions(&self) -> Result<Vec<catalog::FixedExtensionOption>, TaskError> {
@@ -408,7 +433,7 @@ impl Tasks {
         let fields = input.validate(&self.catalog()?)?;
 
         self.change(|access, tasks| {
-            let _ = self.suites.resolve_selection(access, fields.suite.as_deref(), fields.agent)?;
+            let _ = self.suites.resolve_selection(access, fields.suite.as_ref().and_then(|value| value.as_deref()), fields.agent)?;
             let id = next_id(tasks);
             tasks.push(Task {
                 id,
@@ -421,10 +446,10 @@ impl Tasks {
                 trigger: TriggerConfig {
                     model: fields.model,
                     thinking: fields.thinking,
-                    skill: fields.skill,
+                    skill: fields.skill.flatten(),
                     prompt: fields.prompt,
                 },
-                env: EnvConfig { suite: fields.suite },
+                env: EnvConfig { suite: fields.suite.flatten() },
             });
             Ok(())
         })
@@ -439,11 +464,17 @@ impl Tasks {
         let fields = input.validate(&self.catalog()?)?;
 
         self.change(|access, tasks| {
-            let _ = self.suites.resolve_selection(access, fields.suite.as_deref(), fields.agent)?;
+            let _ = self.suites.resolve_selection(access, fields.suite.as_ref().and_then(|value| value.as_deref()), fields.agent)?;
             let target = tasks
                 .iter_mut()
                 .find(|task| task.id == id)
                 .ok_or(TaskError::NotFound)?;
+            if fields.agent == Agent::PiDurable && (
+                fields.suite.is_none() && target.env.suite.is_some()
+                || fields.skill.is_none() && target.trigger.skill.is_some()
+            ) {
+                return Err(TaskError::DurableOptionsUnsupported);
+            }
             target.name = fields.name;
             if let Some(group) = fields.group { target.group = group; }
             target.default_zone = fields.default_zone;
@@ -453,10 +484,10 @@ impl Tasks {
             target.trigger = TriggerConfig {
                 model: fields.model,
                 thinking: fields.thinking,
-                skill: fields.skill,
+                skill: fields.skill.flatten(),
                 prompt: fields.prompt,
             };
-            target.env = EnvConfig { suite: fields.suite };
+            target.env = EnvConfig { suite: fields.suite.flatten() };
             Ok(())
         })
     }

@@ -2,7 +2,7 @@
 //!
 //! 它模仿 herdr CLI 的命令行形状与新行分隔 JSON 响应，并按自己的可执行文件所在目录读取
 //! `workspaces.json` / `behavior.json`、写下 `calls.jsonl` 与 `tabs.jsonl`。测试把本二进制复制
-//! 到独立临时目录后，把 `[herdr] executable` 指向副本：于是 herdr-bot 走的是**同一套生产调用
+//! 到独立临时目录后，把 `[core.herdr] executable` 指向副本：于是 herdr-bot 走的是**同一套生产调用
 //! 包装层**（逐参数启动、无 Shell），而外部记录来自这个独立进程，不由 herdr-bot 的计算路径生成。
 //!
 //! 支持的命令与行为：
@@ -358,9 +358,9 @@ fn agent_start(args: &[String]) {
         started["actual_cwd"] = json!(env::current_dir().unwrap());
     }
     let mut observation = serde_json::Map::new();
-    for key in ["native_session", "native_cwd", "foreground_cwd", "launch_pid",
+    for key in ["native_session", "native_cwd", "foreground_cwd", "launch_pid", "fork_sources", "session_name",
         "native_session_pending_reads", "native_session_delay_ms", "native_session_gate", "fail_agent_get",
-        "fail_agent_get_on_read"] {
+        "fail_agent_get_on_read", "agent_kind_pending_reads"] {
         if let Some(value) = behavior.get(key) {
             observation.insert(key.into(), value.clone());
         }
@@ -380,7 +380,14 @@ fn agent_start(args: &[String]) {
         }
         _ => {}
     }
-    report_launch(&behavior, &started);
+    let business = extra.windows(2).any(|pair| pair[0] == "--extension" &&
+        std::path::Path::new(&pair[1]).components().any(|component| {
+            let name = component.as_os_str().to_string_lossy();
+            let id = name.trim_end_matches(".ts");
+            ["chief-chat", "chief-report", "manager-chat", "node-chat"].iter()
+                .any(|role| id == *role || id.strip_prefix(kind.as_str()).and_then(|id| id.strip_prefix('-')) == Some(*role))
+        }));
+    report_launch(&behavior, &started, business);
     if behavior["agent_start_fault"] == "lost-reply-after-admission" {
         eprintln!("connection closed after the native owner reported admission");
         process::exit(1);
@@ -477,6 +484,9 @@ fn agent_get(args: &[String]) {
     let pending = setting("native_session_pending_reads").and_then(Value::as_u64)
         .is_some_and(|limit| read_number() <= limit);
     agent["agent_session"] = if pending { Value::Null } else { setting("native_session").cloned().unwrap_or(Value::Null) };
+    if setting("agent_kind_pending_reads").and_then(Value::as_u64).is_some_and(|limit| read_number() <= limit) {
+        agent["agent"] = Value::Null;
+    }
     if let Some(cwd) = setting("native_cwd") { agent["cwd"] = cwd.clone(); }
     agent["foreground_cwd"] = setting("foreground_cwd").cloned().unwrap_or_else(|| agent["cwd"].clone());
     output(json!({"result":{"agent":agent}}));
@@ -561,7 +571,7 @@ fn write_private_record(path: PathBuf, value: &impl serde::Serialize, append: bo
     file.write_all(&bytes).expect("write private fixture receipt");
 }
 
-fn report_launch(settings: &Value, agent: &Value) {
+fn report_launch(settings: &Value, agent: &Value, business: bool) {
     if flag(settings, "manual_launch_events") { return; }
     let Some(peer) = launch_endpoint() else { return; };
     let pane = agent["pane_id"].as_str().unwrap();
@@ -591,8 +601,9 @@ fn report_launch(settings: &Value, agent: &Value) {
             eprintln!("connection closed after native identity accepted by backend");
             process::exit(1);
         }
-        let register = json!({"cwd":agent["cwd"],"agentType":agent["agent"],"sessionFile":file,"pid":pid,
-            "originalWorkspaceId":agent["workspace_id"],"launch":{"launchId":launch,"targetId":target}});
+        let fork_sources = setting("fork_sources").cloned().unwrap_or_else(|| json!([{"kind":"root","sessionId":id}]));
+        let register = json!({"cwd":agent["cwd"],"agentType":agent["agent"],"sessionFile":file,"pid":pid,"business":business,
+            "forkSources":fork_sources,"sessionName":setting("session_name"),"originalWorkspaceId":agent["workspace_id"],"launch":{"launchId":launch,"targetId":target}});
         let request = NativeEvent { kind: "register", session_id: &id, data: &register };
         if let Some(SessionEventResponse::Registered { chat_id, token }) = post_session_event(peer, &request, None) {
             let registration = ChatRegistration { session_id: &id, chat_id, token };

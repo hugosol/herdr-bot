@@ -55,21 +55,21 @@ test('Pi managed startup survives page close and retains history after retiremen
   expect(await readCreation(server!, id)).toMatchObject({ stage: 'initializing', inputSubmitted: false })
   const connection = await report.register({ sessionName: 'Connect display name' })
   await expect.poll(() => readCreation(server!, id)).toMatchObject({ chatId: connection.chatId, stage: 'succeeded', inputSubmitted: true })
-  await expect.poll(async () => (await history()).sessions).toMatchObject([{ chatId: connection.chatId, cwd: zone.path, records: [{ sessionId }] }])
+  await expect.poll(async () => (await history()).sessions).toMatchObject([{ chatId: connection.chatId, records: [{ sessionId, cwd: zone.path, sessionName: 'Connect display name', launchTitle: 'Pi Browser Chat' }] }])
   expect((await currentSnapshot(server!)).sessions).toMatchObject([{ chatId: connection.chatId, sessionId }])
   const reopened = await browser.newPage()
   try {
     await reopened.goto(server!.baseURL)
     await expect(reopened.getByTestId('session-board')).toContainText('Connect display name')
     await reopened.getByRole('button', { name: '查看历史会话' }).click()
-    await expect(reopened.getByRole('row').filter({ hasText: 'Pi Browser Chat' })).toBeVisible()
+    await expect(reopened.getByRole('row').filter({ hasText: 'Connect display name' })).toBeVisible()
     await expect(reopened.getByRole('button', { name: 'Resume' })).toBeDisabled()
     await reopened.screenshot({ path: testInfo.outputPath('pi-history-managed.png'), fullPage: true })
     await retireChat(server!, connection)
     await reopened.getByRole('button', { name: '查看当前会话' }).click()
     await expect(reopened.getByTestId('session-board')).not.toContainText('Connect display name')
     await reopened.getByRole('button', { name: '查看历史会话' }).click()
-    await expect(reopened.getByRole('row').filter({ hasText: 'Pi Browser Chat' })).toBeVisible()
+    await expect(reopened.getByRole('row').filter({ hasText: 'Connect display name' })).toBeVisible()
     expect(server!.herdrCalls().filter(c => c.kind === 'agent_prompt')).toHaveLength(1)
   } finally { await reopened.close() }
 })
@@ -131,7 +131,7 @@ for (const failure of ['missing-identity', 'unreadable-header'] as const) {
 }
 
 // The disk fault must reach the real writer but never affect the accepted prompt.
-test('Pi save-failed is correlated in server diagnostics only and ends without retry', { tag: '@time-contract' }, async ({ page }, info) => {
+test('Pi history save failure does not admit the launch or trigger a write retry', { tag: '@time-contract' }, async ({ page }, info) => {
   const sessionId = 'pi-browser-save-failure'
   const zone = await prepare({ native_session: nativeId(sessionId) })
   const { id, dialog } = await beginZoneChat(page, server!, zone.id)
@@ -140,34 +140,29 @@ test('Pi save-failed is correlated in server diagnostics only and ends without r
   const before = await currentSnapshot(server!)
   const historyFile = path.join(path.dirname(server!.storageFile), 'session-history.json')
   // Keep empty history readable while denying publication at its destination.
-  fs.writeFileSync(historyFile, '[]')
+  const original = JSON.stringify({ version: 1, chats: [], sessions: [] })
+  fs.writeFileSync(historyFile, original)
   const protectedPath = process.platform === 'win32' ? historyFile : path.dirname(historyFile)
   const originalMode = fs.statSync(protectedPath).mode
   fs.chmodSync(protectedPath, process.platform === 'win32' ? 0o444 : 0o555)
-  let warning: string
-  let chatId: string
   try {
-    expect(server!.herdrCalls().filter(c => c.kind === 'agent_prompt')).toHaveLength(0)
-    ;({ chatId } = await report.register())
-    warning = `zone-history creation=${id} kind=pi chat=${chatId} save-failed:`
     await report('launch_ready')
-    await expect(dialog.getByTestId('chat-create-success')).toHaveText('创建成功，初始指示已提交')
-    await expect(dialog).not.toContainText(/历史|收录|超时|保存失败|save-failed/)
-    await expect.poll(() => server!.diagnostics()).toContain(warning)
+    await report.expectHistoryWriteFailure()
+    await expect(dialog.getByTestId('chat-create-success')).toHaveCount(0)
     const response = await fetch(`${server!.baseURL}/api/chats/history`)
     expect(response.status).toBe(200)
     expect((await response.json()).sessions).toEqual([])
-    expect(fs.readFileSync(historyFile, 'utf8')).toBe('[]')
+    expect(fs.readFileSync(historyFile, 'utf8')).toBe(original)
   } finally { fs.chmodSync(protectedPath, originalMode) }
   const reads = server!.herdrCalls().filter(c => c.kind === 'agent_get').length
   await page.waitForTimeout(600)
   expect((await history()).sessions).toEqual([])
-  expect(fs.readFileSync(historyFile, 'utf8')).toBe('[]')
+  expect(fs.readFileSync(historyFile, 'utf8')).toBe(original)
   expect(server!.herdrCalls().filter(c => c.kind === 'agent_get')).toHaveLength(reads)
-  expect(server!.herdrCalls().filter(c => c.kind === 'agent_prompt')).toHaveLength(1)
+  expect(await readCreation(server!, id)).toMatchObject({ stage: 'failed', failure: { code: 'history-save-failed' }, inputSubmitted: false })
+  expect(server!.herdrCalls().filter(c => c.kind === 'agent_prompt')).toHaveLength(0)
   const after = await currentSnapshot(server!)
-  expect(after.sessions).toEqual([...before.sessions, expect.objectContaining({ chatId, sessionId, online: true })])
+  expect(after.sessions).toEqual(before.sessions)
   expect(after.shutdown).toMatchObject({ phase: 'none', monitoredChatIds: [] })
-  expect(server!.diagnostics().split(warning)).toHaveLength(2)
   await info.attach('delivered-server-diagnostics', { body: server!.diagnostics(), contentType: 'text/plain' })
 })

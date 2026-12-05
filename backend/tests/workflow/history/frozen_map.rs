@@ -2,10 +2,10 @@ use super::*;
 
 async fn start_unprepared(s: &Scenario, session: &str) -> Value {
     native(s, session);
-    let response = post_json_over_tcp(s.server.addr(), "/api/scheduler/maps/work.json/runs", &json!({
+    let response = common::launch_map(s.server.addr(), "/api/scheduler/maps/work.json/launch-preview", &json!({
         "managerTaskId":s.manager_task, "zone":s.zone, "userInput":"Freeze the graph for this Run"
     }).to_string()).await;
-    assert_eq!(response.status, 201, "{}", response.body);
+    assert_eq!(response.status, 200, "{}", response.body);
     serde_json::from_str(&response.body).unwrap()
 }
 
@@ -204,7 +204,7 @@ async fn offline_archive_keeps_every_original_byte_without_online_roles_or_histo
         let response = get_over_tcp(s.server.addr(), &format!("/api/workflow/runs/old-native-run{suffix}")).await;
         assert!(!matches!(response.status, 200..=299), "{}", response.body);
     }
-    let legacy = ChatCredentials::register(s.server.addr(), "legacy-manager", json!({"cwd":s.data.path(),"agentType":"omp"})).await;
+    let legacy = ChatCredentials::register(s.server.addr(), "legacy-manager", json!({"cwd":s.data.path(),"business":true,"agentType":"omp"})).await;
     let denied = agent_post(s.server.addr(), &legacy, "/api/workflow/manager/status", json!({})).await;
     assert_eq!(denied.status, 403, "{}", denied.body);
     assert_eq!(serde_json::from_str::<Value>(&denied.body).unwrap()["code"], "manager-unassociated");

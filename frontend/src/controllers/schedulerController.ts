@@ -1,7 +1,7 @@
 import type { BotRevision } from './botController'
 
 type MapFileRule = { id: string; description?: string }
-export type MapFileInput = MapFileRule & { required: boolean }
+export type MapFileInput = MapFileRule & { required: boolean; parameters?: 'json' | 'text' }
 type MapRule<File> = { description?: string; files?: File[] }
 type MapRules = { map_input_rule?: MapRule<MapFileInput>; map_output_rule?: MapRule<MapFileRule> }
 type MapRulesDraft = MapRules & { revision: BotRevision }
@@ -61,7 +61,8 @@ function isMapRule(value: unknown, input: boolean): boolean {
     if (!file || typeof file !== 'object' || Array.isArray(file) || typeof file.id !== 'string' || !file.id.trim() || ids.has(file.id)) return false
     ids.add(file.id)
     return (!('description' in file) || typeof file.description === 'string') && (!input || typeof file.required === 'boolean') &&
-      Object.keys(file).every(key => key === 'id' || key === 'description' || (input && key === 'required'))
+      (!('parameters' in file) || (input && (file.parameters === 'json' || file.parameters === 'text'))) &&
+      Object.keys(file).every(key => key === 'id' || key === 'description' || (input && (key === 'required' || key === 'parameters')))
   })
 }
 

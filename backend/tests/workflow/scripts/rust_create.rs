@@ -325,7 +325,7 @@ async fn rust_create_map_target_preserves_complete_definition_and_named_run_sour
     map["nodes"]["create"]["input_rule"] = json!([{"id":"request","type":"run","run_file_ref":"submission"}]);
     fs::write(root, map.to_string()).unwrap();
     s.herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"map-rust-manager"},"native_cwd":s.data.path()}));
-    let run = request(&s, "/api/scheduler/maps/work.json/runs", json!({"managerTaskId":s.manager_task,"zone":s.zone,"userInput":"Create definition only","fileInputs":[{"id":"submission","path":path}]}), 201).await;
+    let run = common::launch_row(s.server.addr(), "/api/scheduler/maps/work.json/launch-preview", json!({"managerTaskId":s.manager_task,"zone":s.zone,"userInput":"Create definition only","fileInputs":[{"id":"submission","path":path}]}), 200).await;
     s.dispatch("map-rust-manager", &["create"]).await;
     let read = ended(&s, &run).await;
     assert_eq!(read["reports"][0]["canComplete"], true, "{read}");
@@ -550,7 +550,7 @@ async fn rust_create_report_provenance_cannot_be_forged_into_completion() {
         assert_eq!(detail(&s, &run).await["run"]["nodes"]["create"]["status"], "running");
     }
     let addr = s.server.addr();
-    let unrelated = ChatCredentials::register(addr, original["executionId"].as_str().unwrap(), json!({"cwd":s.data.path(),"agentType":"omp"})).await;
+    let unrelated = ChatCredentials::register(addr, original["executionId"].as_str().unwrap(), json!({"cwd":s.data.path(),"business":true,"agentType":"omp"})).await;
     let denied = agent_post(addr, &unrelated, "/api/workflow/node/report", json!({"body":"forged","canComplete":true,"outputs":[]})).await;
     assert_eq!(denied.status, 403, "{}", denied.body);
     assert_eq!(serde_json::from_str::<Value>(&denied.body).unwrap()["code"], "node-unassociated");
@@ -590,7 +590,7 @@ async fn rust_create_enforces_automatic_policy_and_declared_delivery_ids() {
             let before = s.herdr.calls();
             let rejected = request(&s, "/api/scheduler/maps/work.json/preflight", json!({"managerTaskId":s.manager_task,"zone":s.zone,"userInput":""}), 400).await;
             assert!(rejected["issues"].as_array().unwrap().iter().any(|issue| issue["code"] == "script-policy-invalid"));
-            request(&s, "/api/scheduler/maps/work.json/runs", json!({"managerTaskId":s.manager_task,"zone":s.zone,"userInput":""}), 400).await;
+            common::launch_row(s.server.addr(), "/api/scheduler/maps/work.json/launch-preview", json!({"managerTaskId":s.manager_task,"zone":s.zone,"userInput":""}), 400).await;
             assert_eq!(s.herdr.calls(), before);
         }
         let catalog = get_over_tcp(s.server.addr(), "/api/scheduler/bots").await;

@@ -98,7 +98,7 @@ test('pstack P1: only OMP can select, save and launch the shipped pstack Suite',
   fs.mkdirSync(autoExtensions, { recursive: true })
   fs.writeFileSync(path.join(autoExtensions, 'codebase-tools.ts'), '// Controlled CLI does not execute extensions.\n')
   // Native commands are projected, not executed by this controlled host.
-  fs.appendFileSync(path.join(root, 'paths.toml'), `toolkit = '${toolkit}'\ncodebase_memory_mcp = '${path.join(root, 'codebase-memory')}'\ncodelldb = '${path.join(root, 'codelldb')}'\n`)
+  fs.appendFileSync(server.localConfigPath, `toolkit = '${toolkit}'\ncodebase_memory_mcp = '${path.join(root, 'codebase-memory')}'\ncodelldb = '${path.join(root, 'codelldb')}'\n`)
   const zonePath = path.join(root, 'pstack-zone')
   fs.mkdirSync(zonePath)
   execFileSync('git', ['init', '--quiet', zonePath])

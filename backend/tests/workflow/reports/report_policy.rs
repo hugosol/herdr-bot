@@ -39,7 +39,7 @@ async fn approval_mode_is_frozen_recovery_keeps_approval_and_retry_reads_run_map
     let context = s.agent("policy-old", route, json!({})).await;
     assert_eq!(context.status, 200, "{}", context.body);
     assert_eq!(serde_json::from_str::<Value>(&context.body).unwrap(), json!({"runId":started["id"],"nodeId":"A","executionId":initial["id"],"autoApproved":false,"approved":false,"approvalSource":null}));
-    let unassociated = ChatCredentials::register(s.server.addr(), "policy-unassociated", json!({"cwd":s.data.path(),"agentType":"omp"})).await;
+    let unassociated = ChatCredentials::register(s.server.addr(), "policy-unassociated", json!({"cwd":s.data.path(),"business":true,"agentType":"omp"})).await;
     for chat in [&s.chat("policy-manager"), &unassociated] {
         let refused = agent_post(s.server.addr(), chat, route, json!({})).await;
         assert_eq!(refused.status, 403, "{}", refused.body);

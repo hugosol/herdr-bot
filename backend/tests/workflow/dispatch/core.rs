@@ -297,7 +297,7 @@ async fn association_write_failure_exposes_native_chat_without_submitting_or_cla
 }
 
 #[tokio::test]
-async fn node_history_failure_retains_saved_identity_without_initial_prompt() {
+async fn node_history_failure_leaves_no_admitted_identity_or_initial_prompt() {
     let s = Scenario::new().await;
     let started = s.start("manager-history").await;
     let release = s.data.path().join("history-identity-release");
@@ -316,18 +316,17 @@ async fn node_history_failure_retains_saved_identity_without_initial_prompt() {
     let batch: Value = serde_json::from_str(&response.body).unwrap();
     let result = &batch["results"][0];
     assert_eq!(result["status"], "failed");
-    assert_eq!(result["failure"]["stage"], "history");
-    assert_eq!(result["effects"]["sessionId"], "node-history-failed");
+    assert_eq!(result["failure"]["stage"], "identity");
+    assert!(result["effects"]["sessionId"].is_null());
     assert_eq!(result["effects"]["agentStarted"], true);
-    assert_eq!(result["effects"]["associationSaved"], true);
+    assert_eq!(result["effects"]["associationSaved"], false);
     assert_eq!(result["effects"]["inputAttempted"], false);
     assert_eq!(result["effects"]["inputSubmitted"], false);
     let root = s.config.scheduler.run_directory.join(started["id"].as_str().unwrap());
     let saved: Value = serde_json::from_slice(&fs::read(root.join("run.json")).unwrap()).unwrap();
     assert_eq!(saved, batch["snapshot"]);
-    let node = s.chat("node-history-failed");
-    assert_eq!(result["effects"]["chatId"], node.chat_id);
-    assert_eq!(saved["nodes"]["A"]["execution"]["chat"]["chatId"], node.chat_id);
+    assert!(result["effects"]["chatId"].is_null());
+    assert!(saved["nodes"]["A"]["execution"]["chat"].is_null());
     assert_eq!(saved["nodes"]["A"]["failure"], result["failure"]);
     assert_eq!(common::read_json_lines(&root.join("history.jsonl"))[1]["failure"], result["failure"]);
     assert!(s.config.sessions.history_file.is_dir());
@@ -395,7 +394,7 @@ async fn manager_query_derives_ready_targets_and_rejects_unassociated_dispatch()
     assert_eq!(query["canFinish"],false);
     let calls = s.herdr.calls();
     let addr = s.server.addr();
-    let stranger = ChatCredentials::register(addr, "stranger", json!({"cwd":s.data.path(),"agentType":"omp"})).await;
+    let stranger = ChatCredentials::register(addr, "stranger", json!({"cwd":s.data.path(),"business":true,"agentType":"omp"})).await;
     let response = agent_post(addr, &stranger, "/api/workflow/manager/dispatch", json!({"nodes":["A"]})).await;
     assert_eq!(response.status, 403, "{}", response.body);
     assert_eq!(serde_json::from_str::<Value>(&response.body).unwrap()["code"], "manager-unassociated");

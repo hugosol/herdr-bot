@@ -1,99 +1,249 @@
-//! Approved S2 seam: delivered router over HTTP; expected records are independent literals.
+//! S1: real TCP registration, history, and observation; file evidence uses owned temp storage.
 #[path = "../common/mod.rs"]
 mod common;
-use std::{path::Path, sync::Arc};
-use common::{TestServer, TempDir, get_over_tcp, post_json_over_tcp};
-use herdr_bot::{PowerOff, PowerOffFailure};
-use serde_json::{Value, json};
+
+use std::{path::Path, sync::Arc, time::Duration};
 use axum::{body::{Body, to_bytes}, extract::connect_info::MockConnectInfo, http::Request};
+use common::{ChatCredentials, HttpResponse, TempDir, TestServer, get_over_tcp, post_json_over_tcp, request_json_over_tcp};
+use herdr_bot::{Config, PowerOff, PowerOffFailure};
+use serde_json::{Value, json};
 use tower::ServiceExt;
+
 struct NeverPowerOff;
 impl PowerOff for NeverPowerOff {
     fn power_off(&self) -> Result<(), PowerOffFailure> { panic!("history never powers off") }
 }
 
-// P03: an accepted register must be independently readable as history. A plausible
-// violation is updating only the transient registration; GET distinguishes that.
-#[tokio::test]
-async fn accepted_register_is_readable_as_history_without_optional_metadata() {
-    let root = TempDir::new("history-register");
+fn config(root: &TempDir) -> Config {
     let mut config = common::config(Path::new("unused.bat"), root.path());
     config.sessions.history_file = root.path().join("history.json");
-    let server = TestServer::start_app(herdr_bot::app_with_power_off(&config, Arc::new(NeverPowerOff))).await;
-    let chat = common::ChatCredentials::register(server.addr(), "native-full-id-001", json!({"cwd":"C:/known/project","agentType":"omp"})).await;
+    config
+}
+
+async fn start(config: &Config) -> TestServer {
+    TestServer::start_app(herdr_bot::app_with_power_off(config, Arc::new(NeverPowerOff))).await
+}
+
+async fn history(server: &TestServer) -> Value {
     let response = get_over_tcp(server.addr(), "/api/chats/history").await;
     assert_eq!(response.status, 200, "{}", response.body);
-    assert!(!response.body.contains(&chat.token));
-    let body: Value = serde_json::from_str(&response.body).unwrap();
-    assert_eq!(body["sessions"].as_array().unwrap().len(), 1);
+    serde_json::from_str(&response.body).unwrap()
+}
+
+async fn register(server: &TestServer, id: &str, agent: &str, sources: Value) -> HttpResponse {
+    post_json_over_tcp(server.addr(), "/api/sessions/events", &json!({
+        "kind":"register", "sessionId":id, "data":{
+            "cwd":"C:/known/project", "agentType":agent, "sessionName":"Same title", "forkSources":sources
+        }
+    }).to_string()).await
+}
+
+fn owns_root(id: &str) -> Value { json!([{"kind":"root","sessionId":id}]) }
+
+fn rejected(response: &HttpResponse, expected: &str) {
+    assert_eq!(response.status, 409, "{}", response.body);
+    let denial: Value = serde_json::from_str(&response.body).unwrap();
+    assert_eq!(denial["code"], expected);
+    assert!(denial.get("token").is_none());
+}
+
+fn row_for<'a>(catalog: &'a Value, id: &str, agent: &str) -> &'a Value {
+    catalog["sessions"].as_array().unwrap().iter().find(|row| row["records"].as_array().unwrap().iter()
+        .any(|record| record["sessionId"] == id && record["agentType"] == agent)).unwrap()
+}
+
+// P03: no source is not a root. A random Chat or a session kept only in memory
+// would fail the independent history and observation readbacks.
+#[tokio::test]
+async fn session_identity_fork_groups_saves_unresolved_identity_without_qualification() {
+    let root = TempDir::new("history-register");
+    let config = config(&root);
+    let server = start(&config).await;
+    let denied = post_json_over_tcp(server.addr(), "/api/sessions/events", &json!({
+        "kind":"register", "sessionId":"native-full-id-001", "data":{"cwd":"C:/known/project","agentType":"omp"}
+    }).to_string()).await;
+    rejected(&denied, "session-ungrouped");
+    let body = history(&server).await;
+    assert_eq!(body["total"], 1);
     let entry = &body["sessions"][0];
     let time = entry["firstRecordedAt"].as_u64().unwrap();
     assert!(time > 0);
-    assert_eq!(*entry, json!({"chatId":chat.chat_id,"cwd":"C:/known/project","agentType":"omp",
-        "sessionName":null,"firstRecordedAt":time,"records":[{"sessionId":"native-full-id-001",
-            "cwd":"C:/known/project","agentType":"omp","sessionName":null,"firstRecordedAt":time}]}));
+    assert_eq!(*entry, json!({"firstRecordedAt":time,"agentType":"omp","cwd":"C:/known/project","records":[{"sessionId":"native-full-id-001","business":false,
+        "cwd":"C:/known/project","agentType":"omp","sessionName":null,"firstRecordedAt":time}]}));
+    let mut feed = common::sse::SseConnection::open(server.addr(), "/api/sessions/events", &[]).await;
+    let snapshot = feed.next_event("snapshot").await.json();
+    assert_eq!(snapshot["sessions"], json!([]));
 }
 
+// P01/P02/P47: duplicate-ID/reconnect and latest-source-wins bugs would leave
+// extra rows or move A. Same title/cwd and another agent are independent controls.
 #[tokio::test]
-async fn native_transitions_keep_the_token_and_collect_distinct_agent_and_native_pairs() {
-    use common::sse::SseConnection;
-    let root = TempDir::new("history-merge");
-    let mut config = common::config(Path::new("unused.bat"), root.path());
-    config.sessions.history_file = root.path().join("history.json");
-    let server = TestServer::start_app(herdr_bot::app_with_power_off(&config, Arc::new(NeverPowerOff))).await;
-    let one = common::ChatCredentials::register(server.addr(), "native-shared-prefix-001", json!({"cwd":"C:/initial","agentType":"omp","sessionName":"Original"})).await;
-    let two = common::ChatCredentials::register(server.addr(), "native-shared-prefix-001", json!({"cwd":"C:/independent","agentType":"omp"})).await;
+async fn session_identity_fork_groups_keeps_composite_identity_and_known_membership_after_restart() {
+    let root = TempDir::new("history-durable-groups");
+    let config = config(&root);
+    let server = start(&config).await;
+    let one = ChatCredentials::from_registration(&register(&server, "native-a", "omp", owns_root("native-a")).await);
+    let two = ChatCredentials::from_registration(&register(&server, "native-b", "omp", owns_root("native-b")).await);
+    let pi = ChatCredentials::from_registration(&register(&server, "native-a", "pi", owns_root("native-a")).await);
     assert_ne!(one.chat_id, two.chat_id);
-    let url = format!("/api/chats/history?chatId={}", one.chat_id);
-    let found = get_over_tcp(server.addr(), &url).await;
-    assert_eq!(found.status, 200, "{}", found.body);
-    let before: Value = serde_json::from_str(&found.body).unwrap();
-    assert_eq!(before["total"], 1);
-    assert_eq!(before["sessions"][0]["chatId"], one.chat_id);
-    for (id, agent, cwd, name) in [
-        ("native-shared-prefix-002", "omp", "C:/fork", "Fork"),
-        ("native-shared-prefix-002", "omp", "C:/updated", "Fork updated"),
-        ("native-shared-prefix-001", "pi", "C:/same-id-on-pi", "Pi session"),
-        ("native-shared-prefix-001", "omp", "C:/initial", "Original"),
-    ] {
-        let changed = one.event(server.addr(), "session", Some(json!({"sessionId":id,"agentType":agent,"cwd":cwd,"sessionName":name}))).await;
-        assert_eq!(changed.status, 200, "{}", changed.body);
+    assert_ne!(one.chat_id, pi.chat_id);
+    assert_ne!(two.chat_id, pi.chat_id);
+    let conflict = json!([{"kind":"fork","sessionId":"native-a","parentSessionId":"native-b"}]);
+    let before = history(&server).await;
+    assert_eq!(one.event(server.addr(), "unregister", None).await.status, 200);
+    let returned = ChatCredentials::from_registration(&register(&server, "native-a", "omp", conflict.clone()).await);
+    assert_eq!(returned.chat_id, one.chat_id);
+    drop(server);
+    let server = start(&config).await;
+    assert_eq!(history(&server).await, before);
+    let after_restart = ChatCredentials::from_registration(&register(&server, "native-a", "omp", conflict).await);
+    assert_eq!(after_restart.chat_id, one.chat_id);
+    let catalog = history(&server).await;
+    assert_eq!(catalog, before);
+    assert_eq!(catalog["total"], 3);
+    for (id, agent, chat) in [("native-a", "omp", &one), ("native-b", "omp", &two), ("native-a", "pi", &pi)] {
+        let row = row_for(&catalog, id, agent);
+        assert_eq!(row["chatId"], chat.chat_id);
+        assert_eq!(row["root"], json!({"sessionId":id,"agentType":agent}));
+        assert_eq!(row["records"].as_array().unwrap().len(), 1);
+        assert_eq!(row["records"][0]["sessionName"], "Same title");
+        assert_eq!(row["records"][0]["cwd"], "C:/known/project");
     }
-    assert_eq!(one.event(server.addr(), "heartbeat", None).await.status, 200);
-    let invalid = one.event(server.addr(), "session", Some(json!({"sessionId":"invalid","agentType":"omp","cwd":" "}))).await;
-    assert_eq!(invalid.status, 400);
-    let mut observe = SseConnection::open(server.addr(), "/api/sessions/events", &[]).await;
-    let snapshot = observe.next_event("snapshot").await.json();
-    let current = snapshot["sessions"].as_array().unwrap().iter().find(|r| r["chatId"] == one.chat_id).unwrap();
-    assert_eq!(current["sessionId"], "native-shared-prefix-001");
-    assert_eq!(current["agentType"], "omp");
-    assert_eq!(current["online"], true);
-    let body: Value = serde_json::from_str(&get_over_tcp(server.addr(), "/api/chats/history").await.body).unwrap();
-    let chats = body["sessions"].as_array().unwrap();
-    assert_eq!(chats.len(), 2);
-    let one = chats.iter().find(|r| r["chatId"] == one.chat_id).unwrap();
-    let two = chats.iter().find(|r| r["chatId"] == two.chat_id).unwrap();
-    assert_eq!(one["cwd"], "C:/initial");
-    assert_eq!(one["firstRecordedAt"], before["sessions"][0]["firstRecordedAt"]);
-    let records = one["records"].as_array().unwrap();
-    assert_eq!(records.len(), 3);
-    for (session, agent, cwd) in [("native-shared-prefix-001","omp","C:/initial"), ("native-shared-prefix-002","omp","C:/updated"), ("native-shared-prefix-001","pi","C:/same-id-on-pi")] {
-        let record = records.iter().find(|r| r["sessionId"] == session && r["agentType"] == agent).unwrap();
-        assert_eq!(record["cwd"], cwd);
-    }
-    assert_eq!(records[0]["firstRecordedAt"], before["sessions"][0]["records"][0]["firstRecordedAt"]);
-    assert_eq!(two["records"].as_array().unwrap().len(), 1);
-    assert_eq!(two["records"][0]["sessionId"], "native-shared-prefix-001");
-    assert_eq!(two["records"][0]["cwd"], "C:/independent");
+    let bytes = std::fs::read_to_string(&config.sessions.history_file).unwrap();
+    let saved: Value = serde_json::from_str(&bytes).unwrap();
+    assert_eq!(saved["chats"].as_array().unwrap().len(), 3);
+    assert_eq!(saved["sessions"].as_array().unwrap().len(), 3);
+    for chat in [one, two, pi, returned, after_restart] { assert!(!bytes.contains(&chat.token)); }
 }
 
-// P03/P27: protocol and source refusal must leave the exact history set unchanged.
-// Only the socket address is substituted; request parsing and source policy stay real.
+// P04/P05: a fork passes a never-registered middle session and must prefer a
+// previously assigned ancestor over conflicting evidence at that ancestor.
 #[tokio::test]
-async fn rejected_sources_missing_required_fields_and_non_register_events_never_collect() {
+async fn session_identity_fork_groups_follows_unregistered_middle_but_stops_at_known_ancestor() {
+    let root = TempDir::new("history-known-ancestor");
+    let config = config(&root);
+    let server = start(&config).await;
+    let owner = ChatCredentials::from_registration(&register(&server, "root", "omp", owns_root("root")).await);
+    assert_eq!(owner.event(server.addr(), "unregister", None).await.status, 200);
+    let known = ChatCredentials::from_registration(&register(&server, "known", "omp", json!([
+        {"kind":"fork","sessionId":"known","parentSessionId":"root"}
+    ])).await);
+    assert_eq!(known.chat_id, owner.chat_id);
+    assert_eq!(known.event(server.addr(), "unregister", None).await.status, 200);
+    let fork = ChatCredentials::from_registration(&register(&server, "leaf", "omp", json!([
+        {"kind":"fork","sessionId":"leaf","parentSessionId":"middle"},
+        {"kind":"fork","sessionId":"middle","parentSessionId":"known"},
+        {"kind":"fork","sessionId":"known","parentSessionId":"different-root"},
+        {"kind":"root","sessionId":"different-root"}
+    ])).await);
+    assert_eq!(fork.chat_id, owner.chat_id);
+    let catalog = history(&server).await;
+    assert_eq!(catalog["total"], 1);
+    let group = &catalog["sessions"][0];
+    assert_eq!(group["chatId"], owner.chat_id);
+    assert_eq!(group["root"], json!({"agentType":"omp","sessionId":"root"}));
+    assert_eq!(group["records"].as_array().unwrap().iter().map(|r| r["sessionId"].as_str().unwrap()).collect::<Vec<_>>(), ["root", "known", "leaf"]);
+}
+
+// P05/P06: concurrent independent HTTP requests with one known root must all
+// persist membership without requiring each to acquire the occupied Chat.
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn session_identity_fork_groups_concurrent_forks_converge_on_one_unregistered_root() {
+    let root = TempDir::new("history-root-race");
+    let config = config(&root);
+    let server = Arc::new(start(&config).await);
+    let release = Arc::new(tokio::sync::Barrier::new(4));
+    let mut tasks = Vec::new();
+    for id in ["left", "right", "third"] {
+        let (server, release) = (server.clone(), release.clone());
+        tasks.push(tokio::spawn(async move {
+            release.wait().await;
+            register(&server, id, "pi", json!([
+                {"kind":"fork","sessionId":id,"parentSessionId":"unregistered-root"},
+                {"kind":"root","sessionId":"unregistered-root"}
+            ])).await
+        }));
+    }
+    release.wait().await;
+    let mut granted = Vec::new();
+    for task in tasks {
+        let result = tokio::time::timeout(Duration::from_secs(2), task).await.unwrap().unwrap();
+        assert_eq!(result.status, 200, "{}", result.body);
+        granted.push(ChatCredentials::from_registration(&result));
+    }
+    assert!(granted.iter().all(|credentials| credentials.chat_id == granted[0].chat_id));
+    assert_eq!(granted.iter().map(|credentials| &credentials.token).collect::<std::collections::HashSet<_>>().len(), 3);
+    let mut observer = common::sse::SseConnection::open(server.addr(), "/api/sessions/events", &[]).await;
+    let snapshot = observer.next_event("snapshot").await.json();
+    assert_eq!(snapshot["sessions"].as_array().unwrap().len(), 3);
+    drop(server);
+    let restarted = start(&config).await;
+    let catalog = history(&restarted).await;
+    assert_eq!(catalog["total"], 1);
+    let group = &catalog["sessions"][0];
+    assert_eq!(group["chatId"], granted[0].chat_id);
+    assert_eq!(group["root"], json!({"agentType":"pi","sessionId":"unregistered-root"}));
+    let mut ids: Vec<_> = group["records"].as_array().unwrap().iter().map(|r| r["sessionId"].as_str().unwrap()).collect();
+    ids.sort_unstable();
+    assert_eq!(ids, ["left", "right", "third"]);
+    let entered = ChatCredentials::from_registration(&register(&restarted, "unregistered-root", "pi", json!([])).await);
+    assert_eq!(entered.chat_id, granted[0].chat_id, "the durable root association works without re-querying source");
+}
+
+// P07/P08: stopping alone is insufficient; every unresolved sample survives
+// restart without a group and an explicit retry must upgrade the same record.
+#[tokio::test]
+async fn session_identity_fork_groups_bounds_unavailable_sources_then_allows_explicit_retry() {
+    let root = TempDir::new("history-bounded-source");
+    let config = config(&root);
+    let server = start(&config).await;
+    for (id, sources) in [
+        ("unknown", json!([{"kind":"unknown","sessionId":"unknown"}])),
+        ("unreadable", json!([
+            {"kind":"fork","sessionId":"unreadable","parentSessionId":"unreadable-parent"},
+            {"kind":"unknown","sessionId":"unreadable-parent","reason":"unreadable"}
+        ])),
+        ("query-failed", json!([{"kind":"unknown","sessionId":"query-failed","reason":"queryFailed"}])),
+        ("cycle", json!([
+            {"kind":"fork","sessionId":"cycle","parentSessionId":"cycle-parent"},
+            {"kind":"fork","sessionId":"cycle-parent","parentSessionId":"cycle"}
+        ])),
+    ] {
+        let reply = tokio::time::timeout(Duration::from_secs(2), register(&server, id, "omp", sources)).await.unwrap();
+        rejected(&reply, "session-ungrouped");
+    }
+    let mut over_limit: Vec<_> = (0..64).map(|index| json!({
+        "kind":"fork", "sessionId":format!("depth-{index}"), "parentSessionId":format!("depth-{}", index + 1)
+    })).collect();
+    over_limit.push(json!({"kind":"root","sessionId":"depth-64"}));
+    let reply = tokio::time::timeout(Duration::from_secs(2), register(&server, "depth-0", "omp", json!(over_limit))).await.unwrap();
+    rejected(&reply, "session-ungrouped");
+    drop(server);
+    let server = start(&config).await;
+    let old = history(&server).await;
+    assert_eq!(old["total"], 5);
+    for id in ["unknown", "unreadable", "query-failed", "cycle", "depth-0"] {
+        assert!(row_for(&old, id, "omp").get("chatId").is_none());
+    }
+    let original_time = row_for(&old, "unknown", "omp")["records"][0]["firstRecordedAt"].clone();
+    let recovered = ChatCredentials::from_registration(&register(&server, "unknown", "omp", owns_root("unknown")).await);
+    let new = history(&server).await;
+    assert_eq!(new["total"], 5);
+    let row = row_for(&new, "unknown", "omp");
+    assert_eq!(row["chatId"], recovered.chat_id);
+    assert_eq!(row["records"].as_array().unwrap().len(), 1);
+    assert_eq!(row["records"][0]["firstRecordedAt"], original_time);
+    assert_eq!(row["root"], json!({"agentType":"omp","sessionId":"unknown"}));
+    let file: Value = serde_json::from_slice(&std::fs::read(&config.sessions.history_file).unwrap()).unwrap();
+    assert_eq!(file["chats"].as_array().unwrap().len(), 1);
+    assert_eq!(file["sessions"].as_array().unwrap().len(), 5);
+}
+
+// Rejected write sources and status-only reports must still leave history empty.
+#[tokio::test]
+async fn session_identity_fork_groups_rejects_invalid_write_sources_without_collecting_history() {
     let root = TempDir::new("history-boundary");
-    let mut config = common::config(Path::new("unused.bat"), root.path());
-    config.sessions.history_file = root.path().join("history.json");
+    let config = config(&root);
     let app = herdr_bot::app_with_power_off(&config, Arc::new(NeverPowerOff));
     let server = TestServer::start_app(app.clone()).await;
     for (event, status) in [
@@ -109,34 +259,31 @@ async fn rejected_sources_missing_required_fields_and_non_register_events_never_
     assert_eq!(rejected.status(), 403);
     let rejected: Value = serde_json::from_slice(&to_bytes(rejected.into_body(), 8192).await.unwrap()).unwrap();
     assert_eq!(rejected["code"], "forbidden");
-    let before = get_over_tcp(server.addr(), "/api/chats/history").await;
-    assert_eq!(serde_json::from_str::<Value>(&before.body).unwrap(), json!({"sessions":[],"page":1,"pageSize":50,"total":0,"totalPages":1}));
-    let accepted = common::ChatCredentials::register(server.addr(), "accepted-local", json!({"cwd":"C:/known","agentType":"pi"})).await;
+    assert_eq!(history(&server).await, json!({"sessions":[],"page":1,"pageSize":50,"total":0,"totalPages":1}));
+    let accepted = ChatCredentials::from_registration(&register(&server, "accepted-local", "pi", owns_root("accepted-local")).await);
     let read = lan.oneshot(Request::builder().uri("/api/chats/history").body(Body::empty()).unwrap()).await.unwrap();
     assert_eq!(read.status(), 200);
     let read: Value = serde_json::from_slice(&to_bytes(read.into_body(), 8192).await.unwrap()).unwrap();
-    assert_eq!(read["sessions"].as_array().unwrap().len(), 1);
+    assert_eq!(read["total"], 1);
     assert_eq!(read["sessions"][0]["chatId"], accepted.chat_id);
     assert_eq!(read["sessions"][0]["records"][0]["sessionId"], "accepted-local");
     assert!(!read.to_string().contains(&accepted.token));
 }
 
-// P25/P26: native files on disk are not an import trigger. Accepted explicit
-// registration collects the old ID; restart preserves history, never transient intent.
+// Native files are not an import trigger. Restart preserves exact history but
+// neither the active registration nor shutdown intent.
 #[tokio::test]
-async fn explicit_register_survives_restart_without_restoring_current_or_shutdown_intent() {
+async fn session_identity_fork_groups_restores_history_but_not_registration_or_shutdown_intent() {
     use common::sse::SseConnection;
     let root = TempDir::new("history-restart");
     let native = root.path().join("old-native.jsonl");
     let sidecar = root.path().join("old-native.notes");
     std::fs::write(&native, b"old native body must remain exact\n").unwrap();
     std::fs::write(&sidecar, b"old notes").unwrap();
-    let mut config = common::config(Path::new("unused.bat"), root.path());
-    config.sessions.history_file = root.path().join("history.json");
-    let server = TestServer::start_app(herdr_bot::app_with_power_off(&config, Arc::new(NeverPowerOff))).await;
-    let empty = get_over_tcp(server.addr(), "/api/chats/history").await;
-    assert_eq!(serde_json::from_str::<Value>(&empty.body).unwrap(), json!({"sessions":[],"page":1,"pageSize":50,"total":0,"totalPages":1}));
-    let chat = common::ChatCredentials::register(server.addr(), "old-native-exact-id", json!({"cwd":"C:/old","agentType":"omp","sessionName":"Original","sessionFile":native})).await;
+    let config = config(&root);
+    let server = start(&config).await;
+    assert_eq!(history(&server).await["total"], 0);
+    let chat = ChatCredentials::register(server.addr(), "old-native-exact-id", json!({"cwd":"C:/old","agentType":"omp","sessionName":"Original","sessionFile":native})).await;
     assert_eq!(chat.event(server.addr(), "state", Some(json!({"value":"working"}))).await.status, 200);
     let monitor = post_json_over_tcp(server.addr(), "/api/shutdown/monitor", &json!({"chatId":chat.chat_id,"selected":true}).to_string()).await;
     assert_eq!(monitor.status, 200, "{}", monitor.body);
@@ -144,19 +291,13 @@ async fn explicit_register_survives_restart_without_restoring_current_or_shutdow
     let snapshot: Value = before.next_event("snapshot").await.json();
     assert_eq!(snapshot["sessions"].as_array().unwrap().len(), 1);
     assert_eq!(snapshot["shutdown"]["monitoredChatIds"], json!([chat.chat_id]));
-    assert_eq!(chat.event(server.addr(), "session", Some(json!({"sessionId":"next-native-id","cwd":"C:/updated","agentType":"omp","sessionName":"Updated"}))).await.status, 200);
-    let mut updated = SseConnection::open(server.addr(), "/api/sessions/events", &[]).await;
-    let snapshot: Value = updated.next_event("snapshot").await.json();
-    assert!(snapshot["sessions"][0]["state"].is_null(), "a new native session needs its own state report");
-    assert_eq!(snapshot["sessions"][0]["sessionId"], "next-native-id");
-    assert_eq!(snapshot["shutdown"]["monitoredChatIds"], json!([chat.chat_id]));
-    let expected: Value = serde_json::from_str(&get_over_tcp(server.addr(), "/api/chats/history").await.body).unwrap();
-    assert_eq!(expected["sessions"][0]["sessionName"], "Updated");
-    assert_eq!(common::post_over_tcp(server.addr(), "/api/shutdown/start").await.status, 200);
-    drop(before); drop(updated); drop(server);
-    let restarted = TestServer::start_app(herdr_bot::app_with_power_off(&config, Arc::new(NeverPowerOff))).await;
-    let actual: Value = serde_json::from_str(&get_over_tcp(restarted.addr(), "/api/chats/history").await.body).unwrap();
-    assert_eq!(actual, expected);
+    let switched = chat.event(server.addr(), "session", Some(json!({"sessionId":"next-native-id","cwd":"C:/updated","agentType":"omp","sessionName":"Updated"}))).await;
+    assert_eq!(switched.status, 400, "one token cannot move to another native session");
+    let expected = history(&server).await;
+    assert_eq!(expected["sessions"][0]["records"][0]["sessionName"], "Original");
+    drop(before); drop(server);
+    let restarted = start(&config).await;
+    assert_eq!(history(&restarted).await, expected);
     let mut feed = SseConnection::open(restarted.addr(), "/api/sessions/events", &[]).await;
     let snapshot: Value = feed.next_event("snapshot").await.json();
     assert_eq!(snapshot["sessions"], json!([]));
@@ -165,4 +306,137 @@ async fn explicit_register_survives_restart_without_restoring_current_or_shutdow
     assert_eq!(snapshot["shutdown"]["phase"], "none");
     assert_eq!(std::fs::read(&native).unwrap(), b"old native body must remain exact\n");
     assert_eq!(std::fs::read(&sidecar).unwrap(), b"old notes");
+}
+
+// S5 to public history: exercise actual command output, not a hand-written
+// versioned catalog. Wrong ownership or fabricated source fields fail readback.
+#[tokio::test]
+async fn session_identity_fork_groups_reads_offline_migration_through_history_http() {
+    let root = TempDir::new("history-offline-migration");
+    let config = config(&root);
+    std::fs::write(&config.sessions.history_file, br#"[
+        {"chatId":"older-chat","firstRecordedAt":10,"memo":"keep older Chat",
+         "records":[{"sessionId":"same-id","agentType":"omp","firstRecordedAt":10,"cwd":"C:/discard"},
+                    {"sessionId":"same-id","agentType":"pi","firstRecordedAt":12,"cwd":"C:/pi"}]},
+        {"chatId":"newer-chat","firstRecordedAt":20,"memo":"keep newer Chat","sourceTaskId":"group-only",
+         "agentType":"pi","cwd":null,"sessionName":"old group title","originalWorkspaceId":"old-workspace","nameFromZone":false,
+         "launchOptions":{"agent":"pi","taskType":"normal","role":"standalone","workspaceName":"old-space",
+                          "trigger":{"model":"old-model","thinking":"off","prompt":"old prompt"},"input":null},
+         "records":[{"sessionId":"same-id","agentType":"omp","firstRecordedAt":20,"sessionName":"winning native"}]}
+    ]"#).unwrap();
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/migrate-chat-identity.mjs");
+    let result = std::process::Command::new("node").arg(script)
+        .arg("--history").arg(&config.sessions.history_file)
+        .args(["--apply", "--confirm-stopped", "--backup-directory"]).arg(root.path().join("backup"))
+        .output().expect("run offline migration with Node");
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    let server = start(&config).await;
+    let catalog = history(&server).await;
+    assert_eq!(catalog["total"], 2);
+    let omp = row_for(&catalog, "same-id", "omp");
+    assert_eq!(omp["chatId"], "newer-chat");
+    assert_eq!(omp["memo"], "keep newer Chat");
+    assert_eq!(omp["records"].as_array().unwrap().len(), 1);
+    assert_eq!(omp["records"][0]["sessionName"], "winning native");
+    let native = &omp["records"][0];
+    assert_eq!(native["agentType"], "omp");
+    assert!(native["cwd"].is_null());
+    for group_only in ["sourceTaskId", "launchOptions", "originalWorkspaceId", "legacyMetadata"] {
+        assert!(native.get(group_only).is_none(), "unexpected {group_only} in {native}");
+    }
+    assert!(omp.get("root").is_none());
+    assert_eq!(omp["title"], "old group title");
+    assert_eq!(omp["sourceTaskId"], "group-only");
+    assert_eq!(omp["agentType"], "pi");
+    assert!(omp.get("cwd").is_none());
+    assert_eq!(omp["originalWorkspaceId"], "old-workspace");
+    assert_eq!(omp["nameFromZone"], false);
+    assert_eq!(omp["launchOptions"]["workspaceName"], "old-space");
+    assert_eq!(omp["launchOptions"]["trigger"]["model"], "old-model");
+    assert!(omp.get("legacyMetadata").is_none());
+    let pi = row_for(&catalog, "same-id", "pi");
+    assert_eq!(pi["chatId"], "older-chat");
+    assert_eq!(pi["memo"], "keep older Chat");
+    assert_eq!(pi["records"].as_array().unwrap().len(), 1);
+    assert_eq!(pi["records"][0]["cwd"], "C:/pi");
+    assert!(pi.get("title").is_none());
+
+    let memo = json!({"chatId":"newer-chat","memo":"new memo after migration"});
+    let response = request_json_over_tcp(server.addr(), "PUT", "/api/chats/history/memo", Some(&memo.to_string())).await;
+    assert_eq!(response.status, 200, "{}", response.body);
+    drop(server);
+    let restarted = start(&config).await;
+    let catalog = history(&restarted).await;
+    let saved = row_for(&catalog, "same-id", "omp");
+    let mut expected = omp.clone();
+    expected["memo"] = json!("new memo after migration");
+    assert_eq!(saved, &expected);
+}
+
+#[tokio::test]
+async fn session_identity_fork_groups_rejects_runtime_legacy_metadata() {
+    let root = TempDir::new("history-runtime-schema");
+    let config = config(&root);
+    let bytes = br#"{"version":1,"chats":[{"chatId":"old","firstRecordedAt":1,"legacyMetadata":{"sessionName":"Old title"}}],"sessions":[]}"#;
+    std::fs::write(&config.sessions.history_file, bytes).unwrap();
+    let server = start(&config).await;
+    let response = get_over_tcp(server.addr(), "/api/chats/history").await;
+    assert_eq!(response.status, 500, "{}", response.body);
+    let error: Value = serde_json::from_str(&response.body).unwrap();
+    assert_eq!(error["code"], "history-unreadable");
+    let memo = json!({"chatId":"old","memo":"must not be written"});
+    let response = request_json_over_tcp(server.addr(), "PUT", "/api/chats/history/memo", Some(&memo.to_string())).await;
+    assert_eq!(response.status, 500, "{}", response.body);
+    assert_eq!(std::fs::read(&config.sessions.history_file).unwrap().as_slice(), bytes);
+}
+
+#[tokio::test]
+async fn session_identity_fork_groups_only_root_refreshes_existing_chat_metadata() {
+    let root = TempDir::new("history-root-metadata");
+    let config = config(&root);
+    let server = start(&config).await;
+    let fork_sources = |id| json!([
+        {"kind":"fork","sessionId":id,"parentSessionId":"root"},
+        {"kind":"root","sessionId":"root"}
+    ]);
+    let facts = |title, cwd, workspace, sources| json!({
+        "agentType":"omp","sessionName":title,"cwd":cwd,"originalWorkspaceId":workspace,"forkSources":sources
+    });
+    let first = ChatCredentials::register(server.addr(), "first-fork",
+        facts("First fork", "C:/first", "first-workspace", fork_sources("first-fork"))).await;
+    let initial = history(&server).await;
+    let row = row_for(&initial, "first-fork", "omp");
+    assert_eq!(row["title"], "First fork");
+    assert_eq!(row["cwd"], "C:/first");
+    assert_eq!(row["originalWorkspaceId"], "first-workspace");
+    assert_eq!(row["records"].as_array().unwrap().len(), 1);
+    assert_eq!(row["records"][0]["sessionId"], "first-fork");
+    assert_eq!(first.event(server.addr(), "unregister", None).await.status, 200);
+    let owner = ChatCredentials::register(server.addr(), "root",
+        facts("Root title", "C:/root", "root-workspace", owns_root("root"))).await;
+    assert_eq!(owner.chat_id, first.chat_id);
+    assert_eq!(owner.event(server.addr(), "unregister", None).await.status, 200);
+    let second = ChatCredentials::register(server.addr(), "second-fork",
+        facts("Second fork", "C:/second", "second-workspace", fork_sources("second-fork"))).await;
+    assert_eq!(second.chat_id, owner.chat_id);
+    let current = history(&server).await;
+    let row = row_for(&current, "second-fork", "omp");
+    assert_eq!(row["title"], "Root title");
+    assert_eq!(row["cwd"], "C:/root");
+    assert_eq!(row["originalWorkspaceId"], "root-workspace");
+    let fork = &row["records"][2];
+    assert_eq!(fork["sessionName"], "Second fork");
+    assert_eq!(fork["originalWorkspaceId"], "second-workspace");
+    assert_eq!(second.event(server.addr(), "unregister", None).await.status, 200);
+    let refreshed = ChatCredentials::register(server.addr(), "root",
+        facts("Root renamed", "C:/renamed", "root-workspace", owns_root("root"))).await;
+    assert_eq!(refreshed.chat_id, owner.chat_id);
+    drop(server);
+    let restarted = start(&config).await;
+    let durable = history(&restarted).await;
+    let row = row_for(&durable, "root", "omp");
+    assert_eq!(row["title"], "Root renamed");
+    assert_eq!(row["cwd"], "C:/renamed");
+    assert_eq!(row["originalWorkspaceId"], "root-workspace");
+    assert_eq!(row["records"][2], *fork);
 }

@@ -315,7 +315,11 @@ impl CallBot {
 
 impl Action {
     async fn validate_launch(&self, state: &AppState, edited: bool) -> Result<(), ActionError> {
-        let Self::CallBot(call) = self else { return Ok(()); };
+        let call = match self {
+            Self::CallBot(call) => call,
+            Self::SendMessage { target, .. } => return target.require_herdr(state)
+                .map_err(|error| ActionError::new(error.code(), error.message())),
+        };
         match call.prepare(state).await? {
             PreparedCall::Task(_) if edited && call.task_launch.is_none() =>
                 Err(ActionError::new("task-launch-required", "修改 Task 型 Bot 的动作时必须保存完整的发起选项。")),
@@ -444,7 +448,12 @@ async fn execute_action(
     };
     let launch = match chat.launch(state.clone(), call.task_launch.as_ref()).await {
         Ok(launch) => launch,
-        Err(_) => return diagnostic.stop("chat-preparation-rejected", ChatLaunchEffect::NotStarted, None),
+        Err(error) => {
+            let error = ActionError::from(error);
+            diagnostic.record("chat-preparation-rejected", ChatLaunchEffect::NotStarted, None, None,
+                if error.code == "durable-execution-unsupported" { error.code } else { "-" });
+            return None;
+        }
     };
     let creation_id = launch.view.id.clone();
     match launch.finish().await {

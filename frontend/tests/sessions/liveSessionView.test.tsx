@@ -38,6 +38,28 @@ afterEach(() => {
 })
 
 describe('主界面接线（真实 SSE 数据源）', () => {
+  it('keeps same-Chat native cards independent through status changes and unregister', async () => {
+    const feed = createSseSessionFeed({ eventSourceFactory: url => new FakeSessionEventSource(url) })
+    render(<App sessionFeed={feed} />)
+    await userEvent.setup().click(screen.getByTestId('tab-sessions'))
+    const source = FakeSessionEventSource.instances.at(-1)!
+    const root = wireSession('shared-chat', 'Root session', { agentType: 'omp', sessionId: 'root-native', business: false })
+    const fork = wireSession('shared-chat', 'Fork session', { agentType: 'omp', sessionId: 'fork-native', business: false })
+    act(() => source.emit('snapshot', snapshot([root, fork])))
+    expect(screen.getAllByTestId('session-card')).toHaveLength(2)
+    const card = (name: string) => within(screen.getByText(name).closest('article')!)
+    expect(card('Root session').getByTestId('session-native-id')).toHaveTextContent('root-native')
+    expect(card('Fork session').getByTestId('session-native-id')).toHaveTextContent('fork-native')
+    act(() => source.emit('upsert', { session: { ...fork, state: 'awaiting-input' } }))
+    expect(card('Root session').getByTestId('session-state')).toHaveTextContent('工作中')
+    expect(card('Fork session').getByTestId('session-state')).toHaveTextContent('等待用户输入')
+    act(() => source.emit('shutdown', { shutdown: { phase: 'none', serverTime: 0, monitoredChatIds: ['shared-chat'] } }))
+    expect(card('Fork session').getByTestId('monitor-note')).toHaveTextContent('正在等待其他被监听会话')
+    act(() => source.emit('remove', { chatId: 'shared-chat', sessionId: 'fork-native', agentType: 'omp' }))
+    expect(screen.queryByText('Fork session')).not.toBeInTheDocument()
+    expect(card('Root session').getByTestId('session-state')).toHaveTextContent('工作中')
+  })
+
   it('打开即实况：帧驱动会话列表收敛，断线保留快照并标过期，重连后自动对齐', async () => {
     // 组件不得直接依赖全局 EventSource：真用它就当场抛错。真实接线走注入的工厂，默认工厂只在
     // `main.tsx` 的运行时里生效。

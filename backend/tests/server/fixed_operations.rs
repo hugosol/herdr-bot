@@ -57,8 +57,8 @@ async fn selected_backend_uses_its_own_fixed_operation_pair() {
     let (success, failure) = scripts(&tree);
     for (backend, start_exit, stop_exit) in [("", 0, 3), ("backend = 'tui'", 0, 3), ("backend = 'app'", 3, 0)] {
         let config = herdr_bot::Config::from_toml_at(&format!(r#"
-listen_addr = '127.0.0.1:0'
-[herdr]
+core.server.listen_addr = '127.0.0.1:0'
+[core.herdr]
 workspace_name = 'literal-target'
 {backend}
 [operations.start]

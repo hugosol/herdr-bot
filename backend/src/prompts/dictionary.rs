@@ -1,9 +1,9 @@
-//! Machine-local prompt values. Read one fresh snapshot per outgoing message;
-//! render only explicitly typed definition fields, never user input or reports.
-use std::{collections::BTreeMap, io, path::PathBuf};
+//! Render only explicitly typed definition fields, never user input or reports.
+use std::{borrow::Cow, collections::BTreeMap, sync::{Arc, OnceLock}};
+
+use crate::BoundService;
 
 use anyhow::Context;
-use crate::files::FileStore;
 
 #[derive(Debug, Clone, Copy)]
 pub enum Field {
@@ -32,129 +32,107 @@ impl Field {
 
 #[derive(Debug, Clone)]
 pub struct PromptDictionary {
-    path: PathBuf,
-}
-
-pub struct Snapshot {
-    path: PathBuf,
-    values: BTreeMap<String, String>,
+    values: Arc<BTreeMap<String, String>>,
+    service: Arc<OnceLock<BoundService>>,
 }
 
 impl PromptDictionary {
-    pub fn new(path: PathBuf) -> Self {
-        Self { path: std::path::absolute(path).expect("resolve prompt dictionary path") }
+    pub(crate) fn new(values: BTreeMap<String, String>, service: Arc<OnceLock<BoundService>>) -> Self {
+        Self { values: Arc::new(values), service }
     }
 
-    /// An absent optional local dictionary is empty; other I/O and syntax errors
-    /// remain errors even when the current message contains no placeholders.
-    pub fn snapshot(&self) -> anyhow::Result<Snapshot> {
-        let raw = match FileStore::default().read_to_string(&self.path) {
-            Ok(raw) => raw,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
-            Err(error) => return Err(error).with_context(|| format!("读取提示词词典失败：{}", self.path.display())),
+    /// Substituted values and escaped placeholders are literal, never rescanned.
+    pub fn render<'a>(&self, field: Field, source: &'a str) -> anyhow::Result<Cow<'a, str>> {
+        self.render_source(field, source).map(|(rendered, _)| rendered)
+    }
+
+    fn render_source<'a>(&self, field: Field, source: &'a str) -> anyhow::Result<(Cow<'a, str>, bool)> {
+        let mut rendered = String::new();
+        let mut cursor = 0;
+        let mut referenced = false;
+        for (start, end, escaped) in placeholders(source) {
+            if rendered.capacity() == 0 {
+                rendered.reserve(source.len());
+            }
+            rendered.push_str(&source[cursor..start]);
+            if escaped {
+                rendered.push_str(&source[start + 1..end]);
+            } else {
+                let key = &source[start + 2..end - 1];
+                let value = self.values.get(key).with_context(|| format!(
+                    "提示词字段 {} 缺少可用的服务配置标量键 {:?}；请检查 GET /api/config，不猜测值。",
+                    field.name(), key))?;
+                rendered.push_str(value);
+                referenced = true;
+            }
+            cursor = end;
+        }
+        if cursor == 0 {
+            return Ok((Cow::Borrowed(source), false));
+        }
+        rendered.push_str(&source[cursor..]);
+        Ok((Cow::Owned(rendered), referenced))
+    }
+
+    pub(crate) fn task_definition<'a>(&self, task_prompt: &'a str) -> anyhow::Result<(Cow<'a, str>, &str)> {
+        let (fixed, referenced) = self.render_source(Field::TaskPrompt, task_prompt)?;
+        let instructions = if referenced {
+            self.service.get().context("服务未登记已绑定的 HTTP 监听器，无法提供提示词配置地址")?.config_instructions.as_str()
+        } else {
+            ""
         };
-        let values = toml::from_str(&raw)
-            .with_context(|| format!("解析提示词词典失败（仅支持平铺字符串值）：{}", self.path.display()))?;
-        Ok(Snapshot { path: self.path.clone(), values })
+        Ok((fixed, instructions))
     }
 }
 
-impl Snapshot {
-    /// Scan the source once. Substituted values and escaped placeholders are
-    /// literal text and are never scanned again. Unclosed syntax stays literal.
-    pub fn render(&self, field: Field, source: &str) -> anyhow::Result<String> {
-        let mut rendered = String::with_capacity(source.len());
-        let mut rest = source;
-        while let Some(start) = rest.find('$') {
-            rendered.push_str(&rest[..start]);
-            rest = &rest[start..];
-            let escaped = rest.starts_with("$${");
-            let prefix = if escaped { 3 } else if rest.starts_with("${") { 2 } else {
-                rendered.push('$');
-                rest = &rest[1..];
-                continue;
-            };
-            let Some(end) = rest[prefix..].find('}').map(|end| prefix + end) else {
-                rendered.push_str(rest);
-                return Ok(rendered);
-            };
-            if escaped {
-                rendered.push_str(&rest[1..=end]);
-            } else {
-                let key = &rest[prefix..end];
-                let value = self.values.get(key).with_context(|| format!(
-                    "提示词字段 {} 缺少词典键 {:?}（{}）；请配置该键，不猜测值。",
-                    field.name(), key, self.path.display()))?;
-                rendered.push_str(value);
-            }
-            rest = &rest[end + 1..];
-        }
-        rendered.push_str(rest);
-        Ok(rendered)
-    }
+pub(crate) fn config_instructions(origin: &str) -> String {
+    const GUIDANCE: &str = "使用启动时加载的主配置和本机配置条目，不直接读取磁盘配置。直接读取 Task.prompt、Bot.when/description/input_rule/output_rule、Map.description 或 node.input 原始定义时，按条目的 key 查找实际使用的 ${key} 标量值；$${key} 表示字面 ${key}。只扫描原文一次，替换值不递归，不执行表达式或命令。后端合成的正文已完成替换，不再插值。用户 Chat 输入、Run mapInput.runInput、文件地址、报告、输出和任意文件内容不插值。保存定义保留原始占位符；缺少可用标量键或条目值被隐藏时，停止并报告字段和键，不猜测路径或地址。Bot/Map 原始定义中的指南不代表都应自动执行。";
+    format!("[Prompt config instructions]\n读取当前 herdr-bot 服务的 `GET {origin}/api/config`。{GUIDANCE}\n[/Prompt config instructions]")
+}
 
-    pub fn instructions(&self, task_prompt: &str) -> String {
-        // Match render's single-pass syntax, before interpolation: escaped and
-        // unclosed placeholders are literal text, not dictionary references.
-        let mut rest = task_prompt;
-        let referenced = loop {
-            let Some(start) = rest.find('$') else { break false; };
-            rest = &rest[start..];
+fn placeholders(source: &str) -> impl Iterator<Item = (usize, usize, bool)> + '_ {
+    let mut cursor = 0;
+    std::iter::from_fn(move || {
+        while let Some(offset) = source[cursor..].find('$') {
+            let start = cursor + offset;
+            let rest = &source[start..];
             let escaped = rest.starts_with("$${");
             let prefix = if escaped { 3 } else if rest.starts_with("${") { 2 } else {
-                rest = &rest[1..];
+                cursor = start + 1;
                 continue;
             };
-            let Some(end) = rest[prefix..].find('}').map(|end| prefix + end) else { break false; };
-            if !escaped { break true; }
-            rest = &rest[end + 1..];
-        };
-        if !referenced { return String::new(); }
-        format!("[Prompt dictionary instructions]\n本机提示词词典：{}\n词典是平铺字符串 TOML。直接读取 Task.prompt、Bot.when/description/input_rule/output_rule、Map.description 或 node.input 原始定义时，对实际使用的字段按同一次最新词典快照解析 ${{key}}；$${{key}} 表示字面 ${{key}}。只扫描原文一次，替换值不递归，不执行表达式或命令。后端已合成的正文已完成替换，不再插值。用户 Chat 输入、Run mapInput.runInput、文件地址、报告、输出与任意文件内容都不插值。保存定义保留原始占位符，允许暂缺键；词典文件缺失视为空词典，无模板字段仍可使用；实际使用字段缺少键时停止并报告字段和键，不猜测路径或地址。Bot/Map 文件直接读取保持原文，不代表所有指南都应自动执行。\n[/Prompt dictionary instructions]", self.path.display())
-    }
+            let Some(end) = rest[prefix..].find('}') else {
+                cursor = source.len();
+                return None;
+            };
+            cursor = start + prefix + end + 1;
+            return Some((start, cursor, escaped));
+        }
+        None
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn snapshot() -> Snapshot {
-        let path = std::env::temp_dir().join(format!("herdr-prompt-values-{}.toml", crate::chats::new_creation_id()));
-        FileStore::default().with(&[path.clone()], |access| access.write(&path,
-            "repo = 'D:/工作/${not-expanded}'\napi = 'http://127.0.0.1:4321'\n".as_bytes())).unwrap().unwrap();
-        let snapshot = PromptDictionary::new(path.clone()).snapshot().unwrap();
-        FileStore::default().with(&[path.clone()], |access| access.remove_file(&path)).unwrap().unwrap();
-        snapshot
-    }
-
     #[test]
     fn renders_once_and_preserves_escaped_keys_and_literal_syntax() {
-        assert_eq!(snapshot().render(Field::TaskPrompt, "${repo} $${missing} ${api} $x ${open").unwrap(),
+        let dictionary = PromptDictionary::new(BTreeMap::from([
+            ("core.values.repo".into(), "D:/工作/${not-expanded}".into()),
+            ("core.values.api".into(), "http://127.0.0.1:4321".into()),
+        ]), Arc::default());
+        assert_eq!(dictionary.render(Field::TaskPrompt, "${core.values.repo} $${missing} ${core.values.api} $x ${open").unwrap(),
             "D:/工作/${not-expanded} ${missing} http://127.0.0.1:4321 $x ${open");
     }
 
     #[test]
     fn every_known_field_reports_its_missing_key() {
+        let dictionary = PromptDictionary::new(BTreeMap::new(), Arc::default());
         for field in [Field::TaskPrompt, Field::BotWhen, Field::BotDescription, Field::BotInputRule, Field::BotOutputRule, Field::MapDescription, Field::NodeInput] {
-            let message = snapshot().render(field, "${unknown}").unwrap_err().to_string();
+            let message = dictionary.render(field, "${unknown}").unwrap_err().to_string();
             assert!(message.contains(field.name()));
             assert!(message.contains("unknown"));
         }
-    }
-
-    #[test]
-    fn snapshots_reload_without_changing_existing_message_values() {
-        let path = std::env::temp_dir().join(format!("herdr-prompt-dictionary-{}.toml", crate::chats::new_creation_id()));
-        let dictionary = PromptDictionary::new(path.clone());
-        assert_eq!(dictionary.snapshot().unwrap().render(Field::TaskPrompt, "plain").unwrap(), "plain");
-        let files = FileStore::default();
-        files.with(&[path.clone()], |access| access.write(&path, b"repo = 'first'")).unwrap().unwrap();
-        let first = dictionary.snapshot().unwrap();
-        files.with(&[path.clone()], |access| access.write(&path, b"repo = 'second'")).unwrap().unwrap();
-        assert_eq!(first.render(Field::TaskPrompt, "${repo}").unwrap(), "first");
-        assert_eq!(dictionary.snapshot().unwrap().render(Field::TaskPrompt, "${repo}").unwrap(), "second");
-        files.with(&[path.clone()], |access| access.write(&path, b"repo = 42")).unwrap().unwrap();
-        assert!(dictionary.snapshot().is_err());
-        files.with(&[path.clone()], |access| access.remove_file(&path)).unwrap().unwrap();
     }
 }

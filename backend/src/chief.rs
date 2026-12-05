@@ -3,7 +3,7 @@
 //! the claim and the current online registration.
 use std::{collections::BTreeSet, io, path::PathBuf, sync::Mutex};
 use serde::{Deserialize, Serialize};
-use crate::{AppState, files::FileStore};
+use crate::{AppState, files::{FileAccess, FileStore}};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -18,126 +18,141 @@ pub(crate) struct Claim {
 #[derive(Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Ledger {
-    current: Option<Claim>,
     known: BTreeSet<String>,
     /// Explicit release revokes authority, not the observed external outcome.
     retired: Vec<Claim>,
+    #[serde(rename = "current", skip_serializing)]
+    _legacy_current: Option<serde::de::IgnoredAny>,
 }
 
 pub(crate) struct Authority {
     file: PathBuf,
     files: FileStore,
-    initialized: Mutex<bool>,
+    current: Mutex<Option<Claim>>,
     /// Orders local business authorization commits with registration revocation.
     /// External Herdr calls never hold it.
     pub membership: tokio::sync::Mutex<()>,
 }
 impl Authority {
     pub fn new(file: PathBuf) -> Self {
-        Self { file, files: FileStore, initialized:Mutex::new(false), membership:tokio::sync::Mutex::new(()) }
+        Self { file, files: FileStore, current: Mutex::new(None), membership: tokio::sync::Mutex::new(()) }
     }
-    fn with<T>(&self, operation: impl FnOnce(&mut Ledger) -> Result<T, Error>) -> Result<T, Error> {
-        let mut initialized = self.initialized.lock().unwrap_or_else(|error|error.into_inner());
+    fn with<T>(&self, operation: impl FnOnce(&mut Option<Claim>, Ledger, &FileAccess) -> Result<T, Error>) -> Result<T, Error> {
         self.files.with(std::slice::from_ref(&self.file), |access| {
-            let mut ledger: Ledger = match access.read(&self.file) {
+            let ledger = match access.read(&self.file) {
                 Ok(bytes) => serde_json::from_slice(&bytes).map_err(io::Error::other)?,
                 Err(error) if error.kind() == io::ErrorKind::NotFound => Ledger::default(),
                 Err(error) => return Err(error.into()),
             };
-            let before = serde_json::to_vec(&ledger).map_err(io::Error::other)?;
-            if !*initialized && ledger.current.as_ref().is_some_and(|claim|claim.phase=="registered") {
-                // ADR-0006: backend restart clears registrations. Provenance and
-                // revocation remain, so concurrent callers must acquire anew.
-                ledger.current = None;
-            }
-            let result = operation(&mut ledger);
-            let after = serde_json::to_vec(&ledger).map_err(io::Error::other)?;
-            if before != after {
-                if let Some(parent) = self.file.parent() { access.create_dir_all(parent)?; }
-                access.replace(&self.file,&after)?;
-            }
-            *initialized = true;
-            result
+            // Keep the file lease through the runtime transition or authorization commit.
+            let mut current = self.current.lock().unwrap();
+            operation(&mut current, ledger, access)
         }).map_err(Error::from)?
     }
-    pub fn current(&self) -> Result<Option<Claim>,Error> { self.with(|ledger|Ok(ledger.current.clone())) }
+    fn persist(&self, access: &FileAccess, ledger: &Ledger) -> Result<(), Error> {
+        let bytes = serde_json::to_vec(ledger).map_err(io::Error::other)?;
+        if let Some(parent) = self.file.parent() { access.create_dir_all(parent)?; }
+        access.replace(&self.file, &bytes)?;
+        Ok(())
+    }
+    fn remember(&self, access: &FileAccess, mut ledger: Ledger, chat_id: &str) -> Result<(), Error> {
+        if !ledger.known.contains(chat_id) {
+            ledger.known.insert(chat_id.into());
+            self.persist(access, &ledger)?;
+        }
+        Ok(())
+    }
+    pub fn current(&self) -> Result<Option<Claim>,Error> { self.with(|current, _, _| Ok(current.clone())) }
     pub fn reserve_creation(&self, creation_id: &str) -> Result<(),Error> {
-        self.with(|ledger| {
-            if ledger.current.is_some() { return Err(Error::Occupied); }
-            ledger.current = Some(Claim { claim_id: crate::chats::new_creation_id(), creation_id: Some(creation_id.into()),chat_id:None,phase:"starting".into() });
+        self.with(|current, _, _| {
+            if current.is_some() { return Err(Error::Occupied); }
+            *current = Some(Claim { claim_id: crate::chats::new_creation_id(), creation_id: Some(creation_id.into()),chat_id:None,phase:"starting".into() });
             Ok(())
         })
     }
     pub fn creation_failed(&self, creation_id: &str, definite: bool) -> Result<(),Error> {
-        self.with(|ledger| {
-            let Some(claim) = ledger.current.as_mut().filter(|claim|claim.creation_id.as_deref()==Some(creation_id)) else { return Ok(()); };
-            if definite && claim.chat_id.is_none() { ledger.current = None; }
+        self.with(|current, _, _| {
+            let Some(claim) = current.as_mut().filter(|claim|claim.creation_id.as_deref()==Some(creation_id)) else { return Ok(()); };
+            if definite && claim.chat_id.is_none() { *current = None; }
             else if claim.phase != "registered" { claim.phase = "uncertain".into(); }
             Ok(())
         })
     }
     pub fn bind(&self, creation_id: &str, chat_id: &str) -> Result<(),Error> {
-        self.with(|ledger| {
-            let Some(claim) = ledger.current.as_mut().filter(|claim|claim.creation_id.as_deref()==Some(creation_id)) else { return Err(Error::NotCurrent); };
+        self.with(|current, ledger, access| {
+            let Some(claim) = current.as_mut().filter(|claim|claim.creation_id.as_deref()==Some(creation_id)) else { return Err(Error::NotCurrent); };
             if claim.chat_id.as_deref().is_some_and(|id|id!=chat_id) { return Err(Error::NotCurrent); }
+            self.remember(access, ledger, chat_id)?;
             claim.chat_id = Some(chat_id.into());
             claim.phase = "registered".into();
-            ledger.known.insert(chat_id.into());
             Ok(())
         })
     }
     pub fn reserve_resume(&self, chat_id: &str) -> Result<String,Error> {
-        self.with(|ledger| {
-            if ledger.current.as_ref().is_some_and(|current| current.chat_id.as_deref() != Some(chat_id) || current.phase != "registered") {
-                return Err(Error::Occupied);
+        self.with(|current, ledger, _| {
+            if let Some(claim) = current.as_ref() {
+                return if claim.chat_id.as_deref() == Some(chat_id) && claim.phase == "registered" {
+                    Ok(claim.claim_id.clone())
+                } else {
+                    Err(Error::Occupied)
+                };
             }
+            if !ledger.known.contains(chat_id) { return Err(Error::NotCurrent); }
             let claim_id = crate::chats::new_creation_id();
-            ledger.current = Some(Claim { claim_id:claim_id.clone(), creation_id:None,chat_id:Some(chat_id.into()),phase:"resuming".into() });
-            ledger.known.insert(chat_id.into());
+            *current = Some(Claim { claim_id:claim_id.clone(), creation_id:None,chat_id:Some(chat_id.into()),phase:"resuming".into() });
             Ok(claim_id)
         })
     }
-    pub fn is_known(&self, chat_id: &str) -> Result<bool,Error> { self.with(|ledger|Ok(ledger.known.contains(chat_id))) }
+    pub fn is_known(&self, chat_id: &str) -> Result<bool,Error> { self.with(|_, ledger, _| Ok(ledger.known.contains(chat_id))) }
     pub fn restoring_effect(&self, chat_id: &str, definite_failure: bool) -> Result<(),Error> {
-        self.with(|ledger| {
-            if !ledger.known.contains(chat_id) { return Ok(()); }
-            let Some(claim) = ledger.current.as_mut().filter(|claim|claim.chat_id.as_deref()==Some(chat_id)) else { return Err(Error::NotCurrent); };
+        self.with(|current, ledger, _| {
+            if !ledger.known.contains(chat_id) { return Err(Error::NotCurrent); }
+            let Some(claim) = current.as_mut().filter(|claim|claim.chat_id.as_deref()==Some(chat_id)) else { return Err(Error::NotCurrent); };
             if claim.phase!="registered" {
-                if definite_failure { ledger.current=None; }
+                if definite_failure { *current = None; }
                 else { claim.phase="uncertain".into(); }
             }
             Ok(())
         })
     }
     pub fn resume_finished(&self, claim_id: &str, success: bool) -> Result<(),Error> {
-        self.with(|ledger| {
-            let Some(claim) = ledger.current.as_mut().filter(|claim|claim.claim_id==claim_id) else { return if success { Err(Error::NotCurrent) } else { Ok(()) }; };
+        self.with(|current, _, _| {
+            let Some(claim) = current.as_ref().filter(|claim|claim.claim_id==claim_id) else { return if success { Err(Error::NotCurrent) } else { Ok(()) }; };
             if success && claim.phase != "registered" { return Err(Error::NotCurrent); }
-            if !success && claim.phase == "resuming" { ledger.current = None; }
+            if !success && claim.phase == "resuming" { *current = None; }
             Ok(())
         })
     }
+    #[cfg(windows)]
+    pub(crate) fn register_durable(&self, chat_id: &str) -> Result<String, Error> {
+        self.with(|current, ledger, access| {
+            if let Some(claim) = current.as_ref() {
+                if claim.chat_id.as_deref() == Some(chat_id) && claim.phase == "registered" {
+                    return Ok(claim.claim_id.clone());
+                }
+                return Err(Error::Occupied);
+            }
+            self.remember(access, ledger, chat_id)?;
+            let claim_id = crate::chats::new_creation_id();
+            *current = Some(Claim { claim_id: claim_id.clone(), creation_id: None, chat_id: Some(chat_id.into()), phase: "registered".into() });
+            Ok(claim_id)
+        })
+    }
     pub fn register(&self, chat_id: &str) -> Result<(),Error> {
-        self.with(|ledger| {
-            if !ledger.known.contains(chat_id) { return Ok(()); }
-            let claim = ledger.current.as_mut().filter(|claim| claim.chat_id.as_deref() == Some(chat_id))
+        self.with(|current, ledger, _| {
+            if !ledger.known.contains(chat_id) { return Err(Error::NotCurrent); }
+            let claim = current.as_mut().filter(|claim| claim.chat_id.as_deref() == Some(chat_id))
                 .ok_or(Error::NotCurrent)?;
             claim.phase = "registered".into();
             Ok(())
         })
     }
-    pub fn remove(&self, chat_id: &str) -> Result<(),Error> {
-        self.with(|ledger| {
-            if ledger.current.as_ref().is_some_and(|claim|claim.chat_id.as_deref()==Some(chat_id)) { ledger.current=None; }
-            Ok(())
-        })
-    }
     pub fn release(&self, claim_id:&str) -> Result<Claim,Error> {
-        self.with(|ledger| {
-            if !ledger.current.as_ref().is_some_and(|claim|claim.claim_id==claim_id) { return Err(Error::NotCurrent); }
-            let claim=ledger.current.take().expect("matched current claim");
+        self.with(|current, mut ledger, access| {
+            let claim = current.as_ref().filter(|claim|claim.claim_id==claim_id).ok_or(Error::NotCurrent)?;
             ledger.retired.push(claim.clone());
-            Ok(claim)
+            self.persist(access, &ledger)?;
+            Ok(current.take().expect("matched current claim"))
         })
     }
     /// Consumers must call this at the actual dispatch/receipt authorization
@@ -149,8 +164,8 @@ impl Authority {
     /// operation must not await or perform external effects: an authorization
     /// already committed here is not a promise to retract external input.
     pub fn authorize<T>(&self, chat_id: &str, operation: impl FnOnce(&Claim) -> Result<T, Error>) -> Result<T, Error> {
-        self.with(|ledger| {
-            let claim = ledger.current.as_ref().filter(|claim| claim.chat_id.as_deref()==Some(chat_id) && claim.phase=="registered").ok_or(Error::NotCurrent)?;
+        self.with(|current, _, _| {
+            let claim = current.as_ref().filter(|claim| claim.chat_id.as_deref()==Some(chat_id) && claim.phase=="registered").ok_or(Error::NotCurrent)?;
             operation(claim)
         })
     }
@@ -164,7 +179,10 @@ pub(crate) async fn get_current(state: &AppState) -> Result<Option<Claim>, Error
 }
 pub(crate) async fn release(state: &AppState, claim_id: &str) -> Result<Claim, Error> {
     let _membership = state.chief.membership.lock().await;
-    state.chief.release(claim_id)
+    let released = state.chief.release(claim_id)?;
+    #[cfg(windows)]
+    if let Some(id) = &released.chat_id { state.pi_durable.revoke_chief(id); }
+    Ok(released)
 }
 pub(crate) async fn qualify(state: &AppState, chat_id: &str) -> Result<Claim, Error> {
     let _membership = state.authorize_agent(chat_id).await.map_err(Error::Authentication)?;
@@ -174,16 +192,19 @@ pub(crate) async fn qualify(state: &AppState, chat_id: &str) -> Result<Claim, Er
 pub(crate) async fn locate(state: &AppState) -> Result<serde_json::Value, crate::chats::Error> {
     use crate::chats::Error;
     let unavailable = || Error::NotFound("chief-unavailable", "当前 chief 没有已确认的在线 Herdr 目标。".into());
-    let claim = state.chief.current().map_err(Error::Chief)?
+    let claim = get_current(state).await.map_err(Error::Chief)?
         .filter(|claim| claim.phase == "registered").ok_or_else(unavailable)?;
     let chat_id = claim.chat_id.as_deref().ok_or_else(unavailable)?;
-    let target = state.sessions.target(&state.herdr, chat_id).await
+    let verified = state.sessions.verify_target(&state.herdr, chat_id).await
         .map_err(|error| Error::Internal("chief-lookup-failed", error.message()))?.ok_or_else(unavailable)?;
-    if !state.chief.current().map_err(Error::Chief)?.is_some_and(|current| current.claim_id == claim.claim_id) {
-        return Err(unavailable());
-    }
-    if target.is_app() { state.herdr.focus_app_target(&target).await.map(drop) }
-    else { state.herdr.focus_target(&target.location).await }
+    let target = {
+        let _membership = state.chief.membership.lock().await;
+        if !state.chief.current().map_err(Error::Chief)?.is_some_and(|current| current.claim_id == claim.claim_id && current.phase == "registered") {
+            return Err(unavailable());
+        }
+        state.sessions.current_target(chat_id, verified).await.ok_or_else(unavailable)?
+    };
+    target.focus_observed(&state.herdr).await
         .map_err(|error| Error::Internal("chief-focus-failed", error.message()))?;
     Ok(serde_json::json!({"outcome":"located","target":target.location,"matchCount":1,"message":"已切换到当前 chief 的 Herdr 焦点。"}))
 }

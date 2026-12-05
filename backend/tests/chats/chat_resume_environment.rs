@@ -37,7 +37,7 @@ impl Drop for Panel {
     fn drop(&mut self) { let _ = self.child.kill(); let _ = self.child.wait(); }
 }
 fn configure(root: &Path, herdr: &HerdrFixture) {
-    fs::write(root.join("panel.toml"), format!(r#"listen_addr = '127.0.0.1:0'
+    fs::write(root.join("panel.toml"), format!(r#"core.server.listen_addr = '127.0.0.1:0'
 [operations.start]
 script = 'unused.bat'
 working_directory = '.'
@@ -46,7 +46,7 @@ script = 'unused.bat'
 working_directory = '.'
 [mdns]
 enabled = false
-[herdr]
+[core.herdr]
 workspace_name = 'bot-playground'
 executable = '{}'
 [zones]
@@ -253,10 +253,11 @@ async fn restore_uses_frozen_model_and_suite_id_with_current_resources() {
         let legacy_id = "native-legacy-current-task";
         let legacy_file = native(root.path(), &herdr, agent, legacy_id);
         let history_file = root.path().join("history.json");
-        let mut rows: Vec<Value> = serde_json::from_slice(&fs::read(&history_file).unwrap()).unwrap();
-        rows.push(json!({"chatId":"legacy-with-source","sessionName":"Legacy","agentType":agent,
-            "cwd":root.path(),"firstRecordedAt":123,"sourceTaskId":id,"originalWorkspaceId":result["target"]["workspaceId"],
-            "records":[{"sessionId":legacy_id,"agentType":agent,"cwd":root.path(),"sessionFile":legacy_file,"firstRecordedAt":123}]}));
+        let mut rows: Value = serde_json::from_slice(&fs::read(&history_file).unwrap()).unwrap();
+        rows["chats"].as_array_mut().unwrap().push(json!({"chatId":"legacy-with-source","firstRecordedAt":123}));
+        rows["sessions"].as_array_mut().unwrap().push(json!({"chatId":"legacy-with-source","sessionId":legacy_id,
+            "sessionName":"Legacy","agentType":agent,"cwd":root.path(),"sessionFile":legacy_file,"firstRecordedAt":123,
+            "sourceTaskId":id,"originalWorkspaceId":result["target"]["workspaceId"]}));
         fs::write(history_file, json!(rows).to_string()).unwrap();
         let offset = herdr.calls().len();
         let legacy = post(&panel, "/api/chats/resume", chat_selection("legacy-with-source", legacy_id, agent)).await;
@@ -316,8 +317,8 @@ async fn manual_agent_and_suite_overrides_survive_switch_and_restart() {
     let history_path = root.path().join("history.json");
     let raw = "  \t保留\r\n\n  ";
     let mut primary = None;
-    for (session, input, suite) in [("native-raw-options", Some(raw), None),
-        ("native-empty-options", Some(""), Some("chosen-pi")), ("native-no-input", None, None)] {
+    for (index, (session, input, suite)) in [("native-raw-options", Some(raw), None),
+        ("native-empty-options", Some(""), Some("chosen-pi")), ("native-no-input", None, None)].into_iter().enumerate() {
         let file = native(root.path(), &herdr, "pi", session);
         let preview = post(&panel, preview_url, json!({"zone":"chat-zone","taskId":source,"agent":"pi","suite":suite})).await;
         let mut request = json!({"zone":"chat-zone","taskId":source,"agent":"pi","suite":suite,
@@ -335,8 +336,8 @@ async fn manual_agent_and_suite_overrides_survive_switch_and_restart() {
         assert_eq!(args.contains(&json!(pi_extension)), suite.is_some());
         let chat = herdr.chat_registration(session);
         assert_eq!(done["chatId"], chat.chat_id);
-        let rows: Vec<Value> = serde_json::from_slice(&fs::read(&history_path).unwrap()).unwrap();
-        let row = rows.iter().find(|row| row["chatId"] == chat.chat_id).unwrap();
+        let rows: Value = serde_json::from_slice(&fs::read(&history_path).unwrap()).unwrap();
+        let row = rows["sessions"].as_array().unwrap().iter().find(|row| row["chatId"] == chat.chat_id).unwrap();
         assert_eq!(row["sourceTaskId"], source);
         let mut expected = json!({"agent":"pi","taskType":"normal","role":"standalone",
             "trigger":{"model":"pi-model","thinking":"high","skill":null,"prompt":"INITIAL ONLY"},
@@ -344,22 +345,28 @@ async fn manual_agent_and_suite_overrides_survive_switch_and_restart() {
             "workspaceTarget":"default","chatNameRule":"{agent} {chat.no}"});
         if let Some(input) = input { expected["input"] = json!(input); }
         assert_eq!(row["launchOptions"], expected);
+        let listed = history(&panel, index + 1).await;
+        let listed_chat = listed["sessions"].as_array().unwrap().iter().find(|row| row["chatId"] == chat.chat_id).unwrap();
+        assert_eq!(listed_chat["records"][0]["launchOptions"], expected);
         if session == "native-raw-options" { primary = Some((chat, file, expected)); }
     }
     assert_eq!(fs::read(&task_path).unwrap(), untouched);
     assert_eq!(read(&panel, &format!("/api/tasks/{source}")).await["task"], saved["tasks"][0]);
-    assert!(history(&panel, 3).await["sessions"].as_array().unwrap().iter().all(|row| row.get("launchOptions").is_none()));
     let (chat, file, expected) = primary.unwrap();
-    let switched = chat.event(panel.addr, "session", Some(json!({"sessionId":"native-options-next","agentType":"pi","cwd":root.path()}))).await;
-    assert_eq!(switched.status, 200, "{}", switched.body);
+    assert_eq!(chat.event(panel.addr, "unregister", None).await.status, 200);
+    let fork = ChatCredentials::register(panel.addr, "native-options-next", json!({"agentType":"pi","cwd":root.path(),
+        "forkSources":[{"kind":"fork","sessionId":"native-options-next","parentSessionId":"native-raw-options"}]
+    })).await;
+    assert_eq!(fork.chat_id, chat.chat_id);
     let removed = request_json_over_tcp(panel.addr, "DELETE", &format!("/api/tasks/{source}"), None).await;
     assert_eq!(removed.status, 200, "{}", removed.body);
     drop(panel);
     let before = fs::read(&history_path).unwrap();
-    let rows: Vec<Value> = serde_json::from_slice(&before).unwrap();
-    let row = rows.iter().find(|row| row["chatId"] == chat.chat_id).unwrap();
-    assert_eq!(row["records"].as_array().unwrap().len(), 2);
-    assert_eq!(row["launchOptions"], expected);
+    let catalog: Value = serde_json::from_slice(&before).unwrap();
+    let rows: Vec<_> = catalog["sessions"].as_array().unwrap().iter().filter(|row| row["chatId"] == chat.chat_id).collect();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows.iter().find(|row| row["sessionId"] == "native-raw-options").unwrap()["launchOptions"], expected);
+    assert!(rows.iter().find(|row| row["sessionId"] == "native-options-next").unwrap().get("launchOptions").is_none());
 
     herdr.set_behavior(json!({"native_session":{"source":"herdr:pi","agent":"pi","kind":"path","value":file}}));
     let panel = Panel::start(root.path(), &herdr);
@@ -575,7 +582,7 @@ async fn invalid_model_or_initial_skill_does_not_block_environment_restoration()
     }
 }
 
-// Sharing a native ID grants no authority over another Chat's source or memo.
+// Sharing a name, cwd, and native ID prefix does not share source or memo.
 // Exercise both registration orders and a write while creation awaits evidence.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn intake_orders_and_concurrent_writes_preserve_each_chats_source_time_and_memo() {
@@ -587,6 +594,10 @@ async fn intake_orders_and_concurrent_writes_preserve_each_chats_source_time_and
         let id = "native-shared-full-prefix-001";
         let file = native(root.path(), &herdr, "omp", id);
         let original_native = fs::read(&file).unwrap();
+        let manual_id = "native-shared-full-prefix-002";
+        let manual_file = root.path().join("manual.jsonl");
+        let manual_bytes = format!("{}\n", json!({"type":"session","id":manual_id,"cwd":root.path()}));
+        fs::write(&manual_file, &manual_bytes).unwrap();
         let panel = Panel::start(root.path(), &herdr);
         let zones = post(&panel, "/api/zones", json!({"id":root.path(),"path":root.path()})).await;
         let zone = zones["zones"][0]["id"].as_str().unwrap();
@@ -594,7 +605,7 @@ async fn intake_orders_and_concurrent_writes_preserve_each_chats_source_time_and
         let source_a = saved["tasks"][0]["id"].as_str().unwrap();
         let saved = post(&panel, "/api/tasks", task("omp", "Same display name")).await;
         let source_b = saved["tasks"][1]["id"].as_str().unwrap();
-        let external_data = json!({"cwd":root.path(),"sessionName":"Same name","agentType":"omp","sessionFile":file,
+        let external_data = json!({"cwd":root.path(),"sessionName":"Same name","agentType":"omp","sessionFile":manual_file,
             "originalWorkspaceId":"w-target"});
         let mut forged = external_data.clone();
         forged["sourceTaskId"] = json!(source_b);
@@ -603,13 +614,13 @@ async fn intake_orders_and_concurrent_writes_preserve_each_chats_source_time_and
         assert_eq!(serde_json::from_str::<Value>(&reply.body).unwrap()["code"], "invalid-native-session");
         let (managed, manual) = match order {
             "register-first" => {
-                let manual = ChatCredentials::register(panel.addr, id, external_data).await;
+                let manual = ChatCredentials::register(panel.addr, manual_id, external_data).await;
                 create(&panel, zone, source_a).await;
                 (herdr.chat_registration(id), manual)
             }
             "creation-first" => {
                 create(&panel, zone, source_a).await;
-                (herdr.chat_registration(id), ChatCredentials::register(panel.addr, id, external_data).await)
+                (herdr.chat_registration(id), ChatCredentials::register(panel.addr, manual_id, external_data).await)
             }
             _ => {
                 let release = root.path().join("release-native");
@@ -618,7 +629,7 @@ async fn intake_orders_and_concurrent_writes_preserve_each_chats_source_time_and
                 let pending = accept_creation(&panel, zone, source_a).await;
                 assert!(common::wait_until(Duration::from_secs(5), || herdr.calls().iter().any(|c| c["kind"] == "agent_get")).await);
                 assert!(!herdr.calls().iter().any(|c| c["kind"] == "agent_prompt"));
-                let manual = ChatCredentials::register(panel.addr, id, external_data).await;
+                let manual = ChatCredentials::register(panel.addr, manual_id, external_data).await;
                 fs::write(&release, b"release").unwrap();
                 finish_creation(&panel, &pending).await;
                 (herdr.chat_registration(id), manual)
@@ -630,8 +641,10 @@ async fn intake_orders_and_concurrent_writes_preserve_each_chats_source_time_and
             .map(|row| (row["chatId"].clone(), row["firstRecordedAt"].clone())).collect();
         memo(&panel, &managed.chat_id, "first memo\n保留").await;
         memo(&panel, &manual.chat_id, "independent memo").await;
+        let other_id = "native-shared-full-prefix-003";
+        native(root.path(), &herdr, "omp", other_id);
         create(&panel, zone, source_b).await;
-        let other_managed = herdr.chat_registration(id);
+        let other_managed = herdr.chat_registration(other_id);
         assert_ne!(other_managed.chat_id, managed.chat_id);
         assert_ne!(other_managed.chat_id, manual.chat_id);
         let before = history(&panel, 3).await;
@@ -639,7 +652,9 @@ async fn intake_orders_and_concurrent_writes_preserve_each_chats_source_time_and
 
         let panel = Panel::start(root.path(), &herdr);
         assert_eq!(read(&panel, "/api/chats/history").await, before);
-        for (chat, memo_text) in [(&managed, "first memo\n保留"), (&manual, "independent memo")] {
+        for (chat, id, file, memo_text) in [(&managed, id, &file, "first memo\n保留"),
+            (&manual, manual_id, &manual_file, "independent memo")] {
+            herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"path","value":file}}));
             let row = before["sessions"].as_array().unwrap().iter().find(|row| row["chatId"] == chat.chat_id).unwrap();
             assert_eq!(row["memo"], memo_text);
             assert_eq!(row["firstRecordedAt"], first_times.iter().find(|(chat_id, _)| chat_id == &row["chatId"]).unwrap().1);
@@ -664,6 +679,7 @@ async fn intake_orders_and_concurrent_writes_preserve_each_chats_source_time_and
         }
         assert_eq!(read(&panel, "/api/chats/history").await, before);
         assert_eq!(fs::read(&file).unwrap(), original_native);
+        assert_eq!(fs::read_to_string(&manual_file).unwrap(), manual_bytes);
     }
 }
 
@@ -688,16 +704,17 @@ async fn missing_source_and_deleted_task_load_only_connect_bot_without_guessing(
                     "originalWorkspaceId":"w-target"
                 })).await.chat_id
             } else {
-                let mut record = json!({"chatId":"migrated-chat","sessionName":"Same name","agentType":agent,"cwd":root.path(),
-                    "firstRecordedAt":123,"originalWorkspaceId":"w-target",
-                    "records":[{"sessionId":id,"agentType":agent,"cwd":root.path(),"firstRecordedAt":123,"sessionFile":file}]});
+                let mut record = json!({"chatId":"migrated-chat","sessionId":id,"sessionName":"Same name","agentType":agent,
+                    "cwd":root.path(),"firstRecordedAt":123,"originalWorkspaceId":"w-target","sessionFile":file});
                 if scenario == "deleted" {
                     record["sourceTaskId"] = json!(source);
                     let reply = request_json_over_tcp(panel.addr, "DELETE", &format!("/api/tasks/{source}"), None).await;
                     assert_eq!(reply.status, 200, "{}", reply.body);
                     post(&panel, "/api/tasks", task(agent, "Same name")).await;
                 }
-                fs::write(root.path().join("history.json"), json!([record]).to_string()).unwrap();
+                fs::write(root.path().join("history.json"), json!({"version":1,
+                    "chats":[{"chatId":"migrated-chat","firstRecordedAt":123}],"sessions":[record]
+                }).to_string()).unwrap();
                 "migrated-chat".to_owned()
             };
             drop(panel);
@@ -734,12 +751,11 @@ async fn history_reads_only_resolve_workspace_names_without_any_persistent_enric
     catalog(root.path(), "pi", "read-only", true);
     let catalog_bytes = fs::read(root.path().join("options.toml")).unwrap();
     let history_file = root.path().join("history.json");
-    let bytes = serde_json::to_vec_pretty(&json!([{
-        "chatId":"migrated-independent-chat","sessionName":"Same name","agentType":"pi",
-        "cwd":root.path(),"firstRecordedAt":123,"originalWorkspaceId":"w-stable","memo":"  unchanged\n备注  ",
-        "records":[{"sessionId":"native-independent-001","agentType":"pi","cwd":root.path(),"firstRecordedAt":123}],
-        "futureMetadata":{"opaque":"preserved unknown extension"}
-    }])).unwrap();
+    let bytes = serde_json::to_vec_pretty(&json!({"version":1,
+        "chats":[{"chatId":"migrated-independent-chat","firstRecordedAt":123,"memo":"  unchanged\n备注  "}],
+        "sessions":[{"chatId":"migrated-independent-chat","sessionId":"native-independent-001","sessionName":"Same name",
+            "agentType":"pi","cwd":root.path(),"firstRecordedAt":123,"originalWorkspaceId":"w-stable"}]
+    })).unwrap();
     fs::write(&history_file, &bytes).unwrap();
     let modified = fs::metadata(&history_file).unwrap().modified().unwrap();
     for label in [Some("Original name"), Some("Renamed live name"), None] {
@@ -754,10 +770,10 @@ async fn history_reads_only_resolve_workspace_names_without_any_persistent_enric
             let row = &view["sessions"][0];
             assert_eq!(row["chatId"], "migrated-independent-chat");
             assert_eq!(row["records"][0]["sessionId"], "native-independent-001");
-            assert_eq!(row["originalWorkspaceId"], "w-stable");
-            assert_eq!(row["originalWorkspaceName"], json!(label));
+            assert_eq!(row["records"][0]["originalWorkspaceId"], "w-stable");
+            assert_eq!(row["records"][0]["originalWorkspaceName"], json!(label));
             assert_eq!(row["memo"], "  unchanged\n备注  ");
-            assert!(row.get("sourceTaskId").is_none());
+            assert!(row["records"][0].get("sourceTaskId").is_none());
             assert_eq!(fs::read(&history_file).unwrap(), bytes);
             assert_eq!(fs::metadata(&history_file).unwrap().modified().unwrap(), modified);
             assert_eq!(fs::read(root.path().join("options.toml")).unwrap(), catalog_bytes);
@@ -845,10 +861,10 @@ async fn resume_distinguishes_snapshot_failures_from_legacy_degradation() {
             let preview = post(&panel,"/api/chats/preview",json!({"zone":zone,"taskId":source})).await;
             let path = root.path().join("history.json");
             let history_bytes = fs::read(&path).unwrap();
-            let mut rows: Vec<Value> = serde_json::from_slice(&history_bytes).unwrap();
-            assert_eq!(rows[0]["sourceTaskId"], source);
+            let mut rows: Value = serde_json::from_slice(&history_bytes).unwrap();
+            assert_eq!(rows["sessions"][0]["sourceTaskId"], source);
             let history_bytes = if mechanism == "suite-invalid-legacy" {
-                rows[0].as_object_mut().unwrap().remove("launchOptions").unwrap();
+                rows["sessions"][0].as_object_mut().unwrap().remove("launchOptions").unwrap();
                 let legacy = serde_json::to_vec(&rows).unwrap();
                 fs::write(&path, &legacy).unwrap();
                 legacy

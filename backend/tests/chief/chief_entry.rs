@@ -78,6 +78,11 @@ async fn shipped_chief_fixed_entries_are_chief_only_in_public_catalog_launch_and
             assert_eq!(restored.chat_id, admitted.chat_id);
             assert!(restored.token != admitted.token, "Resume must issue a new connection token");
             assert_eq!(restored.event(server.addr(), "unregister", None).await.status, 200);
+            if kind == "chief" {
+                let current = get(&server, "/api/chief").await;
+                assert_eq!(current["current"]["chatId"], restored.chat_id);
+                post(&server, "/api/chief/release", json!({"claimId":current["current"]["claimId"]}), 200).await;
+            }
         }
     }
 }

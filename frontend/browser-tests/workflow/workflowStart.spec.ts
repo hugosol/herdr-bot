@@ -1,7 +1,8 @@
 import fs from 'node:fs'
+import { launchNativeMap } from '../support/mapLaunch'
 import path from 'node:path'
 import { test, expect } from '@playwright/test'
-import { configureScheduler, fixtureChatId, postWorkflowFixture, startServer, type E2EServer } from '../support/support'
+import { configureScheduler, fixtureChatConnection, fixtureChatId, postWorkflowFixture, startServer, type E2EServer } from '../support/support'
 import { expectNoHorizontalOverflow } from '../support/ui'
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
@@ -73,6 +74,7 @@ test('nesting P08 P09 P11 root named inputs are edited, rejected and rebound thr
     if (index === 0) expect(server.herdrCalls()).toEqual([])
     server.setHerdrBehavior({ native_session: { source: 'herdr:omp', agent: 'omp', kind: 'id', value: `browser-named-${index}` } })
     await page.getByRole('button', { name: '发起流程', exact: true }).click()
+    await page.getByRole('dialog').getByRole('button', { name: '批准本次操作', exact: true }).click()
     await expect(page.getByRole('heading', { name: 'Run 详情', exact: true })).toBeVisible()
     const id = page.url().split('#workflow/')[1]; runIds.push(id)
     const detail = await (await page.request.get(`${server.baseURL}/api/workflow/runs/${id}`)).json()
@@ -135,7 +137,7 @@ test('GitHub launch writes the clone request and preserves 本次要求 as Run b
 
   const launchRequests: string[] = []
   page.on('request', request => {
-    if (request.method() === 'POST' && /\/github-repository-exploration\.json\/(preflight|runs)$/.test(request.url())) launchRequests.push(request.url())
+    if (request.method() === 'POST' && /\/github-repository-exploration\.json\/(preflight|launch-preview)$/.test(request.url())) launchRequests.push(request.url())
   })
   await expect(link).toHaveAttribute('required', '')
   await expect(parent).toHaveAttribute('required', '')
@@ -167,12 +169,12 @@ test('GitHub launch writes the clone request and preserves 本次要求 as Run b
 
   fs.writeFileSync(materials, 'occupied')
   await submit.click()
+  await page.getByRole('dialog').getByRole('button', { name: '批准本次操作', exact: true }).click()
   await expect(page.getByRole('alert', { name: '管理者启动错误', exact: true })).toContainText('未发起管理者 Chat')
   const failedId = page.url().split('#workflow/')[1]
   const failed = await (await page.request.get(`${server.baseURL}/api/workflow/runs/${failedId}`)).json()
   expect(failed.kind).toBe('execution')
   expect(failed.startupError.stage).toBe('materials')
-  expect((await page.request.post(`${server.baseURL}/api/workflow/runs/${failedId}/start`)).status()).toBe(409)
   expect(server.herdrCalls()).toEqual([])
   expect(fs.readFileSync(materials, 'utf8')).toBe('occupied')
   fs.unlinkSync(materials)
@@ -186,6 +188,7 @@ test('GitHub launch writes the clone request and preserves 本次要求 as Run b
   await parent.fill(parentDirectory)
   await requirements.fill(direction)
   await submit.click()
+  await page.getByRole('dialog').getByRole('button', { name: '批准本次操作', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Run 详情', exact: true })).toBeVisible()
   const id = page.url().split('#workflow/')[1]
   const { run } = await (await page.request.get(`${server.baseURL}/api/workflow/runs/${id}`)).json()
@@ -223,9 +226,7 @@ test('P28.04 P49.01 P68.08 real restart preserves facts but rejects old Run tool
   map.nodes.C = { ...map.nodes.A, title: 'C' }
   fs.writeFileSync(mapPath, JSON.stringify(map))
   const post = (route: string, data: object) => postWorkflowFixture(server, route, data)
-  const started = await post('/api/scheduler/maps/launch.json/runs', { managerTaskId: ids.manager, zone, userInput: '保存原始现场' })
-  expect(started.status).toBe(201)
-  const { id } = await started.json()
+  const { id } = await launchNativeMap(server, 'launch.json', { managerTaskId: ids.manager, zone, userInput: '保存原始现场' })
   const managerChatId = fixtureChatId(server, 'browser-manager-04')
   expect((await post('/api/workflow/manager/prepare_inputs', { chatId: managerChatId, fileInputs: [], confirmed: true, reason: 'Reviewed restart fixture inputs' })).status).toBe(200)
   for (const nodeId of ['A', 'B']) {
@@ -304,9 +305,7 @@ test('P28.04 P49.01 P68.08 real restart preserves facts but rejects old Run tool
 test('P54.02 real restart drops manager startup errors without rewriting business facts @time-contract', async ({ page }, info) => {
   const { server, zone, ids } = await fixture()
   server.setHerdrBehavior({ native_session: { source: 'herdr:omp', agent: 'omp', kind: 'id', value: 'failed-manager-restart' }, fail_prompt: true })
-  const response = await page.request.post(`${server.baseURL}/api/scheduler/maps/launch.json/runs`, { data: { managerTaskId: ids.manager, zone, userInput: '不应出现在诊断里的本次要求' } })
-  expect(response.status()).toBe(500)
-  const before = await response.json()
+  const before = await launchNativeMap(server, 'launch.json', { managerTaskId: ids.manager, zone, userInput: '不应出现在诊断里的本次要求' })
   expect(before.startupError.stage).toBe('submit')
   expect(before.run.manager.chatId).toBe(fixtureChatId(server, 'failed-manager-restart'))
   await page.goto(`${server.baseURL}/#workflow/${before.id}`)
@@ -360,7 +359,7 @@ test('P54.02 real restart drops manager startup errors without rewriting busines
   await page.screenshot({ path: info.outputPath('restart-no-manager-error.png') })
 })
 
-test('P12 invalid direct start preserves a prepared Run without external effects', async ({ page }, info) => {
+test('P12 invalid launch preview does not create a Run or external effects', async ({ page }, info) => {
   const { server } = await fixture()
   await page.goto(`${server.baseURL}?layout=expanded`)
   await page.getByRole('tab', { name: 'scheduler', exact: true }).click()
@@ -370,32 +369,28 @@ test('P12 invalid direct start preserves a prepared Run without external effects
   await expect(page.getByRole('form', { name: '发起 Run' })).toContainText('启动预检未通过')
   expect(page.url()).not.toContain('#workflow/')
   expect(server.herdrCalls()).toEqual([])
-  await page.getByRole('link', { name: '打开已预启动的 Run', exact: true }).click()
-  await expect(page.getByRole('form', { name: 'Run 发起配置', exact: true })).toBeVisible()
-  const id = page.url().split('#workflow/')[1]
-  const detail = await (await page.request.get(`${server.baseURL}/api/workflow/runs/${id}`)).json()
-  expect(detail.kind).toBe('prepared')
-  expect(detail.preparation.id).toBe(id)
-  expect(detail.preparation.map).toBe('launch.json')
-  expect(detail.run).toBeUndefined()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  const listing = await (await page.request.get(`${server.baseURL}/api/workflow/runs`)).json()
+  expect(listing.runs).toEqual([])
   expect(server.herdrCalls()).toEqual([])
   fs.writeFileSync(info.outputPath('rejected-start-external-calls.json'), JSON.stringify(server.herdrCalls()))
 })
 
 // P45/P54 violation: showing startup success, hiding the real Chat, or losing
 // process-local error on page refresh. Controlled failure is not native-host proof.
-test('P45 P54 startup failure and real partial effects survive browser refresh @time-contract', async ({ page }, info) => {
+test('session-identity-fork-groups: P45 P54 startup failure and real partial effects survive browser refresh @time-contract', async ({ page }, info) => {
   const { server, zone, ids } = await fixture()
   server.setHerdrBehavior({ native_session: { source: 'herdr:omp', agent: 'omp', kind: 'id', value: 'failed-manager-04' }, fail_prompt: true })
-  const response = await page.request.post(`${server.baseURL}/api/scheduler/maps/launch.json/runs`, { data: { managerTaskId: ids.manager, zone, userInput: '' } })
-  expect(response.status()).toBe(500)
-  const detail = await response.json()
+  const detail = await launchNativeMap(server, 'launch.json', { managerTaskId: ids.manager, zone, userInput: '' })
   expect(detail.startupError.stage).toBe('submit')
   await page.goto(`${server.baseURL}/#workflow/${detail.id}`)
   await expect(page.getByRole('alert', { name: '管理者启动错误' })).toContainText('已发生的外部效果未回滚')
-  const chatId = fixtureChatId(server, 'failed-manager-04')
+  const { chatId, token } = fixtureChatConnection(server, { sessionId: 'failed-manager-04' })
   expect(detail.run.manager.chatId).toBe(chatId)
   const diagnostic = page.getByRole('alert', { name: '管理者启动错误', exact: true })
+  await expect(diagnostic.getByText('agent 已启动', { exact: true })).toBeVisible()
+  await expect(diagnostic.getByText('Chat 已接入', { exact: true })).toBeVisible()
+  await expect(diagnostic.getByText('初始指示未提交', { exact: true })).toBeVisible()
   await expect(diagnostic.locator('dt').filter({ hasText: /^sessionId$/ }).locator('+ dd')).toHaveText('failed-manager-04')
   await expect(diagnostic.locator('dt').filter({ hasText: /^chatId$/ }).locator('+ dd')).toHaveText(chatId)
   await page.locator('.workflow-run-background > summary').click()
@@ -420,7 +415,10 @@ test('P45 P54 startup failure and real partial effects survive browser refresh @
   expect(server.herdrCalls()).toEqual(calls)
   expect(server.diagnostics()).toContain(`run=${detail.id}`)
   expect(server.diagnostics()).toContain('stage=submit')
-  fs.writeFileSync(info.outputPath('failure-effects-and-calls.json'), JSON.stringify({ detail, calls, diagnostics: server.diagnostics() }, null, 2))
+  const evidence = JSON.stringify({ detail, calls, diagnostics: server.diagnostics() }, null, 2)
+  expect(evidence.includes(token), 'workflow diagnostics expose a registration credential').toBe(false)
+  expect((await page.content()).includes(token), 'workflow failure page exposes a registration credential').toBe(false)
+  fs.writeFileSync(info.outputPath('failure-effects-and-calls.json'), evidence)
   await page.screenshot({ path: info.outputPath('startup-error-refresh.png') })
 })
 
@@ -438,6 +436,7 @@ test('P9 P10 P12 P67 P68 manager Run opens refreshable read-only details @time-c
   const requirements = '# 浏览器原文\n\n- 不可改写  空格\n末尾\n'
   await page.getByRole('textbox', { name: '本次要求' }).fill(requirements)
   await page.getByRole('button', { name: '发起流程', exact: true }).click()
+  await page.getByRole('dialog').getByRole('button', { name: '批准本次操作', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Run 详情' })).toBeVisible()
   const url = page.url()
   expect(url).toContain('#workflow/')

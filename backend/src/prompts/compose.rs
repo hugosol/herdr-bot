@@ -2,30 +2,30 @@ use std::borrow::Cow;
 
 use crate::scheduler::maps::{OutputRule, ResolvedFile};
 
-use super::{Field, PromptDictionary, Snapshot, context::{self, ChiefDelegationContext, ManagerContext, NodeContext}, roles};
+use super::{Field, PromptDictionary, context::{self, ChiefDelegationContext, ManagerContext, NodeContext}, roles};
 
 impl PromptDictionary {
     pub(crate) fn task(&self, fixed: &str, skill: Option<&str>, input: &str, files: &[ResolvedFile]) -> anyhow::Result<String> {
-        self.assemble(fixed, skill, "", files, |_| Ok(Cow::Borrowed(input)))
+        self.assemble(fixed, skill, "", files, || Ok(Cow::Borrowed(input)))
     }
 
     pub(crate) fn chief(&self, fixed: &str, skill: Option<&str>, input: &str, files: &[ResolvedFile]) -> anyhow::Result<String> {
-        self.assemble(fixed, skill, roles::CHIEF, files, |_| Ok(Cow::Borrowed(input)))
+        self.assemble(fixed, skill, roles::CHIEF, files, || Ok(Cow::Borrowed(input)))
     }
 
     pub(crate) fn manager(&self, fixed: &str, skill: Option<&str>, facts: &ManagerContext<'_>, chief_outputs: Option<&[OutputRule]>) -> anyhow::Result<String> {
-        self.assemble(fixed, skill, "", &[], |_| Ok(Cow::Owned(context::manager(facts, chief_outputs))))
+        self.assemble(fixed, skill, "", &[], || Ok(Cow::Owned(context::manager(facts, chief_outputs))))
     }
 
     pub(crate) fn node(&self, fixed: &str, skill: Option<&str>, facts: &NodeContext<'_>) -> anyhow::Result<String> {
-        self.assemble(fixed, skill, "", &[], |snapshot| {
-            let input = snapshot.render(Field::NodeInput, facts.input)?;
+        self.assemble(fixed, skill, "", &[], || {
+            let input = self.render(Field::NodeInput, facts.input)?;
             Ok(Cow::Owned(context::node(facts, &input)?))
         })
     }
 
     pub(crate) fn chief_delegated_task(&self, fixed: &str, skill: Option<&str>, facts: &ChiefDelegationContext<'_>, input: &str) -> anyhow::Result<String> {
-        self.assemble(fixed, skill, "", &[], |_| Ok(Cow::Owned(context::chief_delegated_task(facts, input))))
+        self.assemble(fixed, skill, "", &[], || Ok(Cow::Owned(context::chief_delegated_task(facts, input))))
     }
 
     fn assemble<'a>(
@@ -34,17 +34,15 @@ impl PromptDictionary {
         skill: Option<&str>,
         role: &str,
         files: &[ResolvedFile],
-        input: impl FnOnce(&Snapshot) -> anyhow::Result<Cow<'a, str>>,
+        input: impl FnOnce() -> anyhow::Result<Cow<'a, str>>,
     ) -> anyhow::Result<String> {
-        let snapshot = self.snapshot()?;
-        let fixed = snapshot.render(Field::TaskPrompt, task_prompt)?;
-        let input = input(&snapshot)?;
-        let instructions = snapshot.instructions(task_prompt);
+        let (fixed, instructions) = self.task_definition(task_prompt)?;
+        let input = input()?;
         let mut materials = String::new();
         if !files.is_empty() {
             context::write_named_files(&mut materials, files);
         }
-        Ok(join(skill, [fixed.as_ref(), role, &materials, &input, &instructions]))
+        Ok(join(skill, [fixed.as_ref(), role, &materials, &input, instructions]))
     }
 }
 

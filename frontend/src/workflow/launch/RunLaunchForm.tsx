@@ -1,7 +1,9 @@
 import { useState } from 'react'
 import { RunFileFields, RunLaunchFields, runLaunchDefaults, useRunLaunchCatalog } from './RunLaunchFields'
 import type { MapFileInput } from '../../controllers/schedulerController'
-import { preflightRun, prepareRun, startRun, type PreflightIssue, type RunPreflightInput, type RunPreflightResult } from '../../controllers/workflowController'
+import { preflightRun, prepareRun, previewMapLaunch, type MapLaunchPreview, type PreflightIssue, type RunPreflightInput, type RunPreflightResult } from '../../controllers/workflowController'
+import type { DurableChat } from '../../controllers/chatController'
+import { MapLaunchConfirmation } from './MapLaunchConfirmation'
 
 type Props = {
   file: string
@@ -13,13 +15,16 @@ type Props = {
   onBot: (id: string) => void
   onTask: (id?: string) => void
   onZones: () => void
+  onDurableLaunched: (chat: DurableChat) => void
 }
 
 /** Preflight and launch share the backend's whole-Map admission check. */
-export function RunLaunchForm({ file, declarations = [], requirements = '', active, onClose, onNode, onBot, onTask, onZones }: Props) {
+export function RunLaunchForm({ file, declarations = [], requirements = '', active, onClose, onNode, onBot, onTask, onZones, onDurableLaunched }: Props) {
   const githubDefaults = runLaunchDefaults(file)
   const [input, setInput] = useState<RunPreflightInput>({ managerTaskId: '', zone: '', userInput: '', githubExploration: githubDefaults })
-  const [busy, setBusy] = useState(false)
+  const [working, setBusy] = useState(false)
+  const [preview, setPreview] = useState<MapLaunchPreview | null>(null)
+  const busy = working || preview !== null
   const [error, setError] = useState<string | null>(null)
   const [result, setResult] = useState<RunPreflightResult | null>(null)
   const [revision, setRevision] = useState(0)
@@ -58,9 +63,14 @@ export function RunLaunchForm({ file, declarations = [], requirements = '', acti
     setError(null)
     setResult(null)
     try {
-      const response = await (mode === 'prepare' ? prepareRun(file, input) : startRun(file, input))
-      if ('id' in response) window.location.hash = `workflow/${encodeURIComponent(response.id)}`
-      else setResult(response)
+      if (mode === 'prepare') {
+        const prepared = await prepareRun(file, input)
+        window.location.hash = `workflow/${encodeURIComponent(prepared.id)}`
+      } else {
+        const response = await previewMapLaunch(file, input)
+        if ('previewId' in response) setPreview(response)
+        else setResult(response)
+      }
     } catch (failure) { setError(failure instanceof Error ? failure.message : '请求未取得有效响应；不会自动重试，请先核实现场。') }
     finally { setBusy(false) }
   }
@@ -84,8 +94,13 @@ export function RunLaunchForm({ file, declarations = [], requirements = '', acti
   }
 
   return <form className="scheduler-run-form" aria-label="发起 Run" noValidate={input.githubExploration !== undefined} onSubmit={event => { event.preventDefault(); void check() }}>
-    <h3>发起 Run · {file}</h3>
-    <p>预启动只复制 Map、保存当前选项并前往 Workflow，可留空。发起流程会复制并校验 Map，校验通过后启动管理者。</p>
+    {preview && <MapLaunchConfirmation active={active} key={preview.previewId} preview={preview} onClose={() => setPreview(null)} onStarted={result => {
+      setPreview(null)
+      if (result.kind === 'durable') onDurableLaunched(result.chat)
+      else window.location.hash = `workflow/${encodeURIComponent(result.runId)}`
+    }} />}
+    <h3>发起 Map · {file}</h3>
+    <p>预启动只复制 Map 并保存当前选项，可留空。发起流程先显示确认预览，批准后自动预启动并执行；管理者按所选 Task 的 agent 启动。</p>
     {githubDefaults && <label className="scheduler-rule-toggle"><input type="checkbox" checked={input.githubExploration !== undefined} disabled={busy} onChange={event => change({ githubExploration: event.target.checked ? githubDefaults : undefined })} /> 使用 GitHub 探索表单生成材料</label>}
     <RunLaunchFields input={input} onChange={change} tasks={tasks} zones={zones} loading={loading} busy={busy}
       requirements={requirements} prefix="run" manageTasks={() => onTask()} manageZones={onZones} />

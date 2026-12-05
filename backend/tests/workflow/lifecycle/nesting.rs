@@ -121,7 +121,7 @@ async fn nested_chat_names_use_titles_frozen_at_each_run_creation() {
         let chat_id = s.chat(id).chat_id;
         let chat = sessions.iter().find(|row| row["chatId"] == chat_id)
             .unwrap_or_else(|| panic!("missing Chat for {id} from history: {history}"));
-        assert_eq!(chat["sessionName"], name, "Chat history for {id}");
+        assert_eq!(chat["records"][0]["launchTitle"], name, "Chat history for {id}");
         assert!(chat["records"].as_array().unwrap().iter().any(|record| record["sessionId"] == id && record["agentType"] == "omp"));
     }
 }
@@ -457,12 +457,11 @@ async fn upstream_output_uses_parent_local_id_for_the_child_interface() {
 // distinguish both violations through public execution facts.
 #[tokio::test]
 async fn multilevel_local_ids_bind_only_the_owning_run() {
-    let s = Scenario::new().await;
+    let s = Scenario::with_local("[core.values]\nnested_probe = 'rendered in the calling node only'\n").await;
     nested(&s, &s.manager_task, "OUTER");
     let maps = &s.config.scheduler.map_directory;
-    fs::write(&s.config.prompts_file, "nested_probe = 'rendered in the calling node only'\n").unwrap();
     fs::write(s.config.scheduler.bot_directory.join("leaf.json"), json!({"id":"leaf","name":"Leaf","when":"","description":"","input_rule":"","output_rule":"","map_file":"leaf.json"}).to_string()).unwrap();
-    fs::write(maps.join("work.json"), json!({"title":"Root","description":"","map_input_rule":{"files":[{"id":"outer","required":true}]},"nodes":{"A":{"title":"Call","bot_id":"nested","manager_task_id":s.manager_task,"input":" \tOUTER ${nested_probe}\r\n  ","zone":"node","blocked_by":[],"input_rule":[{"type":"run","id":"shared","run_file_ref":"outer"}]}}}).to_string()).unwrap();
+    fs::write(maps.join("work.json"), json!({"title":"Root","description":"","map_input_rule":{"files":[{"id":"outer","required":true}]},"nodes":{"A":{"title":"Call","bot_id":"nested","manager_task_id":s.manager_task,"input":" \tOUTER ${core.values.nested_probe}\r\n  ","zone":"node","blocked_by":[],"input_rule":[{"type":"run","id":"shared","run_file_ref":"outer"}]}}}).to_string()).unwrap();
     fs::write(maps.join("inner.json"), json!({"title":"Middle","description":"","map_input_rule":{"files":[{"id":"shared","required":true}]},"nodes":{"A":{"title":"Call leaf","bot_id":"leaf","manager_task_id":s.manager_task,"input":"MIDDLE","zone":"manager","blocked_by":[],"input_rule":[{"type":"run","id":"shared","run_file_ref":"shared"}]}}}).to_string()).unwrap();
     fs::write(maps.join("leaf.json"), json!({"title":"Leaf","description":"","map_input_rule":{"files":[{"id":"shared","required":true}]},"nodes":{"A":{"title":"Consume","bot_id":"worker","input":"LEAF","zone":"node","blocked_by":[],"input_rule":[{"type":"run","id":"local","run_file_ref":"shared"}]}}}).to_string()).unwrap();
     let mut children = Vec::new();
@@ -471,15 +470,15 @@ async fn multilevel_local_ids_bind_only_the_owning_run() {
         fs::write(&path, body).unwrap();
         native(&s, "omp", root_session, "");
         let root_input = " \t根要求 ${not-a-dictionary-key}\r\n\r\n第二行  ";
-        let response = post_json_over_tcp(s.server.addr(), "/api/scheduler/maps/work.json/runs", &json!({"managerTaskId":s.manager_task,"zone":"manager","userInput":root_input,"fileInputs":[{"id":"outer","path":path}]}).to_string()).await;
-        assert_eq!(response.status, 201, "{}", response.body);
+        let response = common::launch_map(s.server.addr(), "/api/scheduler/maps/work.json/launch-preview", &json!({"managerTaskId":s.manager_task,"zone":"manager","userInput":root_input,"fileInputs":[{"id":"outer","path":path}]}).to_string()).await;
+        assert_eq!(response.status, 200, "{}", response.body);
         native(&s, "omp", child_session, "node-zone");
         let parent = s.dispatch(root_session, &["A"]).await;
         let child_id = parent["snapshot"]["nodes"]["A"]["execution"]["childRunId"].as_str().unwrap();
         let child = detail(&s, child_id).await;
         let child_input = concat!(
             "[父 Run 本次要求]\n \t根要求 ${not-a-dictionary-key}\r\n\r\n第二行  \n[/父 Run 本次要求]\n\n",
-            "[调用节点委托]\n \tOUTER ${nested_probe}\r\n  \n[/调用节点委托]",
+            "[调用节点委托]\n \tOUTER ${core.values.nested_probe}\r\n  \n[/调用节点委托]",
         );
         assert_eq!(child["run"]["mapInput"], json!({"runInput":child_input,"files":[{"id":"shared","path":path}]}));
         assert_eq!(child["run"]["inputsReady"], false, "parent preparation does not attest the child's business scope");
@@ -516,7 +515,7 @@ async fn nested_input_keeps_empty_and_single_source_bytes() {
     map["nodes"]["B"]["input"] = json!(node_only);
     fs::write(path, map.to_string()).unwrap();
     native(&s, "omp", "empty-input-root", "");
-    ui_request(&s, "/api/scheduler/maps/work.json/runs", json!({"managerTaskId":s.manager_task,"zone":"manager","userInput":""}), 201).await;
+    common::launch_row(s.server.addr(), "/api/scheduler/maps/work.json/launch-preview", json!({"managerTaskId":s.manager_task,"zone":"manager","userInput":""}), 200).await;
     for (node, session, expected) in [("A", "empty-input-child", ""), ("B", "node-only-input-child", node_only)] {
         native(&s, "omp", session, "node-zone");
         let launch = s.dispatch("empty-input-root", &[node]).await;

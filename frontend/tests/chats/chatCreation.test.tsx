@@ -1,3 +1,4 @@
+/// <reference lib="es2024.promise" />
 import { act, render, screen, within } from '@testing-library/react'
 import userEvent, { type UserEvent } from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -5,8 +6,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import App from '../../src/app/App'
 import { announceGroupChange } from '../../src/app/entityGroups'
 import { ChatCreationDialog } from '../../src/chats/ChatCreationDialog'
-import { previewChat, type HistoryChat } from '../../src/controllers/chatController'
+import { previewChat, type NativeSessionRecord } from '../../src/controllers/chatController'
 import type { Task, TaskOptions } from '../../src/controllers/taskController'
+import { FakeSessionEventSource, resetFakeEventSources } from '../support/fakeSessionEventSource'
 
 function jsonResponse(status: number, body: unknown): Response {
   return {
@@ -20,6 +22,7 @@ type RecordedCall = { url: string; method: string; body: string | null }
 
 function mockFetch(
   reply: (url: string, method: string, body: string | null) => Promise<Response> | Response,
+  loadBots: () => Promise<Response> | Response = () => jsonResponse(200, { bots: [] }),
 ) {
   const calls: RecordedCall[] = []
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -27,7 +30,7 @@ function mockFetch(
     const method = init?.method ?? 'GET'
     const body = typeof init?.body === 'string' ? init.body : null
     calls.push({ url, method, body })
-    return reply(url, method, body)
+    return url === '/api/scheduler/bots' ? loadBots() : reply(url, method, body)
   })
   vi.stubGlobal('fetch', fetchMock)
   return { calls, fetchMock }
@@ -67,6 +70,7 @@ function creation(stage: string, extra: Record<string, unknown> = {}) {
 
 afterEach(() => {
   vi.unstubAllGlobals()
+  resetFakeEventSources()
 })
 
 it.each([
@@ -122,6 +126,96 @@ async function submitCreation(user: UserEvent) {
   return dialog
 }
 
+it('pi-durable:launch selects each new initialized Chat and keeps failed attempts out of the tabs', async () => {
+  // S1 / P3, P5, P10: even identically named launches have distinct IDs; pending or failed initialization is not a tab.
+  vi.stubGlobal('EventSource', FakeSessionEventSource)
+  const user = userEvent.setup()
+  window.history.replaceState(null, '', '/?layout=expanded')
+  const preset = { ...TASK, id: 'pi-durable-test', name: 'pi-durable-test', agent: 'pi-durable',
+    chatName: '{zone.name} · {task.name}', defaultZone: 'test/alpha', model: 'pi-model', thinking: 'high', prompt: '固定指示' }
+  let pending = Promise.withResolvers<Response>()
+  const activeChats: unknown[] = []
+  const answer = (status: number, body: unknown) => {
+    if (status === 201) activeChats.push(body)
+    pending.resolve(jsonResponse(status, body))
+    pending = Promise.withResolvers<Response>()
+  }
+  const { calls } = mockFetch((url, method) => {
+    if (url === '/api/tasks') return jsonResponse(200, { tasks: [preset], options: {
+      agents: ['pi', 'pi-durable'], models: ['pi-model'], thinking: { 'pi-durable': { 'pi-model': ['high'] } }, skills: ['teach'],
+    } })
+    if (url === '/api/zones') return jsonResponse(200, { zones: [{ id: 'test/alpha', path: 'C:\\work\\alpha' }] })
+    if (url === '/api/chats/preview') return jsonResponse(200, {
+      ...PREVIEW, agent: 'pi-durable', zoneName: 'alpha', taskId: 'pi-durable-test', taskName: 'pi-durable-test',
+      chatNameRule: '{zone.name} · {task.name}', name: 'alpha · pi-durable-test',
+    })
+    if (url === '/api/chats/pi-durable') {
+      if (method === 'POST') return pending.promise
+      if (method === 'GET') return jsonResponse(200, { chats: [...activeChats] })
+    }
+    if (url.startsWith('/api/chats/history')) return jsonResponse(200, { chats: [], hasMore: false })
+    return jsonResponse(404, {})
+  })
+  render(<App />)
+  await user.click(screen.getByRole('tab', { name: 'task' }))
+  await user.click(await screen.findByTestId('task-create-chat'))
+  const submit = async () => {
+    expect(await screen.findByText('alpha · pi-durable-test', { selector: 'output' })).toBeVisible()
+    await user.click(screen.getByTestId('chat-create-submit'))
+  }
+  await submit()
+  expect(screen.getByRole('tab', { name: 'task' })).toHaveAttribute('aria-selected', 'true')
+  expect(screen.queryByRole('tab', { name: 'alpha · pi-durable-test' })).not.toBeInTheDocument()
+  expect(calls.find(call => call.url === '/api/chats/pi-durable' && call.method === 'POST')).toMatchObject({
+    body: expect.stringContaining('"zoneId":"test/alpha"'),
+  })
+  await act(() => answer(201, { chatId: 'first', runId: 'run-first', name: 'alpha · pi-durable-test', status: 'ready', conversationId: 1 }))
+  expect(screen.getByRole('tab', { name: 'pi-durable' })).toHaveAttribute('aria-selected', 'true')
+  expect(screen.getByRole('tab', { name: 'alpha · pi-durable-test' })).toHaveAttribute('aria-selected', 'true')
+  await user.click(screen.getByRole('button', { name: '发起 Chat' }))
+  await submit()
+  await act(() => answer(201, { chatId: 'second', runId: 'run-second', name: 'alpha · pi-durable-test', status: 'ready', conversationId: 1 }))
+  const tabs = within(screen.getByRole('tablist', { name: 'pi-durable Chats' })).getAllByRole('tab')
+  expect(tabs).toHaveLength(2)
+  expect(tabs[0]).toHaveAttribute('aria-selected', 'false')
+  expect(tabs[1]).toHaveAttribute('aria-selected', 'true')
+  await user.click(screen.getByRole('button', { name: '发起 Chat' }))
+  await submit()
+  await act(() => answer(502, { status: 'failed', failure: { code: 'initialization-timeout', message: '未在时限内确认 pi-durable 对话就绪。' } }))
+  const dialog = within(screen.getByTestId('chat-creation-dialog'))
+  expect(await dialog.findByRole('alert')).toHaveTextContent('未在时限内确认 pi-durable 对话就绪。')
+  expect(within(screen.getByRole('tablist', { name: 'pi-durable Chats' })).getAllByRole('tab')).toHaveLength(2)
+})
+
+it('pi-durable:auth_errors displays a failed startup in the launch alert, not as an unknown result', async () => {
+  // S1: a definitive HTTP failure must not read like a lost response; exercise
+  // the existing launch form and its real HTTP consumer at their network seam.
+  const user = userEvent.setup()
+  window.history.replaceState(null, '', '/?layout=expanded')
+  const preset = { ...TASK, agent: 'pi-durable', defaultZone: 'test/alpha', chatName: 'Auth feedback', model: 'pi-model', thinking: 'medium' }
+  mockFetch((url, method) => {
+    if (url === '/api/tasks') return jsonResponse(200, { tasks: [preset], options: {
+      agents: ['pi-durable'], models: ['pi-model'], thinking: { 'pi-durable': { 'pi-model': ['medium'] } }, skills: [],
+    } })
+    if (url === '/api/zones') return jsonResponse(200, { zones: [{ id: 'test/alpha', path: PREVIEW.zone }] })
+    if (url === '/api/chats/preview') return jsonResponse(200, { ...PREVIEW, agent: 'pi-durable' })
+    if (url === '/api/chats/pi-durable' && method === 'POST') return jsonResponse(502, {
+      chatId: 'owned-chat', runId: 'owned-run', status: 'failed',
+      failure: { code: 'auth-missing', message: '指定的 Pi 认证文件没有所选 provider 的凭据。' },
+    })
+    return jsonResponse(404, {})
+  })
+
+  render(<App />)
+  await user.click(screen.getByRole('tab', { name: 'task' }))
+  await user.click(await screen.findByTestId('task-create-chat'))
+  const dialog = within(screen.getByTestId('chat-creation-dialog'))
+  expect(await dialog.findByText(PREVIEW.name, { selector: 'output' })).toBeVisible()
+  await user.click(dialog.getByTestId('chat-create-submit'))
+  expect(await dialog.findByTestId('chat-request-error')).toHaveTextContent('指定的 Pi 认证文件没有所选 provider 的凭据。')
+  expect(dialog.queryByTestId('chat-create-success')).not.toBeInTheDocument()
+})
+
 const RERUN_OPTIONS: TaskOptions = {
   agents: ['omp', 'pi'],
   models: ['default', 'pi-model'],
@@ -129,10 +223,63 @@ const RERUN_OPTIONS: TaskOptions = {
   skills: ['teach'],
 }
 
-function mockHistoryLaunch(history: Partial<HistoryChat>, getTasks: () => Task[] = () => [TASK], options = RERUN_OPTIONS) {
+
+it('Task 候选按关联 Bot 聚合可见性，不按 Bot 名称或顺序判断', async () => {
+  const cases = [
+    { id: 'hidden', flags: [false] },
+    { id: 'unbound', flags: [] },
+    { id: 'visible', flags: [true] },
+    { id: 'mixed', flags: [false, true] },
+    { id: 'reversed', flags: [true, false] },
+    { id: 'all-hidden', flags: [false, false] },
+  ]
+  const tasks = cases.map(({ id }) => ({ ...TASK, id, name: id }))
+  const bots = cases.flatMap(({ id, flags }) => flags.map((visible, index) => ({
+    id: id + index, name: 'unbound', task_id: id, visible,
+    when: '', description: '', input_rule: '', output_rule: '',
+  })))
+  mockFetch(url => url === '/api/tasks'
+    ? jsonResponse(200, { tasks, options: RERUN_OPTIONS })
+    : jsonResponse(200, { zones: [] }), () => jsonResponse(200, { bots }))
+  render(<ChatCreationDialog onClose={() => {}} />)
+  const select = screen.getByRole('combobox', { name: 'Task' })
+  await vi.waitFor(() => expect(select).toBeEnabled())
+  expect(within(select).getAllByRole('option').map(option => (option as HTMLOptionElement).value))
+    .toEqual(['', 'unbound', 'visible', 'mixed', 'reversed'])
+  expect(select).toHaveValue('unbound')
+})
+
+it('普通发起入口不选中隐藏的默认 Task', async () => {
+  mockFetch(url => url === '/api/tasks'
+    ? jsonResponse(200, { tasks: [{ ...TASK, taskType: 'normal' }], options: RERUN_OPTIONS })
+    : jsonResponse(200, { zones: [] }), () => jsonResponse(200, { bots: [{
+      id: 'hidden', name: 'hidden', task_id: TASK.id, visible: false,
+      when: '', description: '', input_rule: '', output_rule: '',
+    }] }))
+  render(<ChatCreationDialog initialTaskId={TASK.id} onClose={() => {}} />)
+  expect(await screen.findByText('默认 Task「tpl-1」不存在或不可选，请选择。')).toBeVisible()
+  expect(screen.getByRole('combobox', { name: 'Task' })).toHaveValue('')
+  expect(screen.getByRole('option', { name: '没有可用的 Task' })).toBeInTheDocument()
+  expect(screen.getByTestId('chat-create-submit')).toBeDisabled()
+})
+
+it('Bot 目录失败不会把 Task 当作无关联 Bot 放行', async () => {
+  mockFetch(url => url === '/api/tasks'
+    ? jsonResponse(200, { tasks: [TASK], options: RERUN_OPTIONS })
+    : jsonResponse(200, { zones: [] }), () => jsonResponse(503, { message: 'Bot 目录读取失败' }))
+  render(<ChatCreationDialog onClose={() => {}} />)
+  expect(await screen.findByTestId('chat-load-error')).toHaveTextContent('Bot 目录读取失败')
+  expect(screen.getByRole('combobox', { name: 'Task' })).toBeDisabled()
+  expect(screen.queryByRole('option', { name: '审查（omp）' })).not.toBeInTheDocument()
+  expect(screen.getByTestId('chat-create-submit')).toBeDisabled()
+})
+
+function mockHistoryLaunch(history: Partial<NativeSessionRecord>, getTasks: () => Task[] = () => [TASK], options = RERUN_OPTIONS) {
   return mockFetch((url, method, body) => {
     if (url === '/api/chats/history?page=1') return jsonResponse(200, {
-      sessions: [{ chatId: 'past-chat', sessionName: '历史 Chat', firstRecordedAt: 1_700_000_000_000, records: [], ...history }],
+      sessions: [{ chatId: 'past-chat', firstRecordedAt: 1_700_000_000_000, records: [
+        { sessionId: 'own-native-history', agentType: 'pi', firstRecordedAt: 1_700_000_000_000, sessionName: '历史会话', cwd: null, ...history },
+      ] }],
       page: 1, pageSize: 50, total: 1, totalPages: 1,
     })
     if (url === '/api/zones') return jsonResponse(200, { zones: [{ id: 'test/alpha', path: PREVIEW.zone }] })
@@ -168,7 +315,6 @@ it('Rerun 使用历史快照及本次覆盖，分组刷新不丢失选择或改�
   let taskName = TASK.name
   const { calls } = mockHistoryLaunch({
     sourceTaskId: TASK.id, launchOptions,
-    records: [{ sessionId: 'own-native-history', agentType: 'pi', firstRecordedAt: 1_700_000_000_000 }],
   }, () => [{ ...TASK, name: taskName, prompt: 'Task 后来保存的 prompt', skill: 'teach', suite: 'omp-tools' }])
   const dialog = await openHistoryRerun(user)
   const summary = dialog.getByText('Task prompt', { selector: 'summary' })
@@ -208,7 +354,7 @@ it('Rerun 使用历史快照及本次覆盖，分组刷新不丢失选择或改�
   expect(calls.some(call => call.url === '/api/chats/resume')).toBe(false)
 })
 
-it('没有启动快照或原生记录的历史 Chat 可以手动补齐并创建', async () => {
+it('没有启动快照的历史会话可以手动补齐并创建', async () => {
   const user = userEvent.setup()
   const { calls } = mockHistoryLaunch({ agentType: 'pi', cwd: PREVIEW.zone }, () => [{ ...TASK, prompt: '当前 Task prompt' }])
   const dialog = await openHistoryRerun(user)
@@ -236,6 +382,23 @@ it('没有启动快照或原生记录的历史 Chat 可以手动补齐并创建'
   })
 })
 
+// P31: a known source Task is not evidence of its then-current defaults.
+it('Rerun requires a fresh Task choice when the record only knows its source', async () => {
+  const user = userEvent.setup()
+  const { calls } = mockHistoryLaunch({ sourceTaskId: TASK.id }, () => [
+    { ...TASK, prompt: '仅属于当前 Task 的指示' },
+  ])
+  const dialog = await openHistoryRerun(user)
+  expect(await dialog.findByText('来源 Task「tpl-1」已记录，但没有可靠发起选项；请为本次发起选择 Task。')).toBeVisible()
+  expect(dialog.getByTestId('task')).toHaveValue('')
+  expect(dialog.getByTestId('chat-zone')).toHaveValue('')
+  expect(dialog.queryByText('Task prompt')).not.toBeInTheDocument()
+  expect(calls.some(call => call.url === '/api/chats/preview' || call.url === '/api/chats')).toBe(false)
+  await user.selectOptions(dialog.getByTestId('task'), TASK.id)
+  await user.click(dialog.getByText('Task prompt'))
+  expect(dialog.getByText('仅属于当前 Task 的指示')).toBeVisible()
+})
+
 it('来源 Task 删除后可手动补齐，保留空 prompt 与原先的 Retro 选择', async () => {
   const user = userEvent.setup()
   const retro = { chatId: 'retro-source', sessionId: 'retro-native', agentType: 'omp' } as const
@@ -244,7 +407,7 @@ it('来源 Task 删除后可手动补齐，保留空 prompt 与原先的 Retro �
     launchOptions: { agent: 'pi', zoneId: 'test/alpha', chatNameRule: '历史复盘', trigger: { prompt: '' }, retro },
   }, () => [{ ...TASK, prompt: '不应用于本次的 Task prompt' }])
   const dialog = await openHistoryRerun(user)
-  expect(await dialog.findByText('来源 Task「deleted-task」不存在，请选择。')).toBeVisible()
+  expect(await dialog.findByText('来源 Task「deleted-task」不存在或不可选，请选择。')).toBeVisible()
   expect(dialog.getByText('retro-native')).toBeVisible()
   const task = dialog.getByRole('combobox', { name: 'Task' })
   expect(task).toHaveValue('')
@@ -980,14 +1143,19 @@ describe('从 zone 发起 Chat：名称预览与阶段', () => {
     mockCreationFailure(creation('failed', {
       tabId: 'w-target:t9',
       paneId: 'w-target:p9',
+      agentStartOutcome: 'started',
       inputOutcome: 'not-submitted',
       failure: { stage: 'start', code: 'herdr-timeout', message: '未收到 Chat 接入确认。' },
     }))
 
     render(<App />)
     const dialog = within(await submitCreation(user))
-    expect(await dialog.findByTestId('chat-create-failure')).toHaveTextContent('未确认 agent 初始化和 Chat 接入')
-    expect(dialog.getByTestId('chat-create-failure')).toHaveTextContent('初始指示尚未提交；不会自动重发')
+    // Page + HTTP seam (P45): a terminal alone cannot establish either fact.
+    expect(await dialog.findByTestId('chat-create-failure')).toHaveTextContent('初始指示尚未提交；不会自动重发')
+    const facts = within(dialog.getByTestId('chat-result'))
+    expect(facts.getByText('agent 已启动', { exact: true })).toBeVisible()
+    expect(facts.getByText('Chat 接入未确认', { exact: true })).toBeVisible()
+    expect(facts.getByText('初始指示未提交', { exact: true })).toBeVisible()
     expect(dialog.getByTestId('chat-result-pane')).toHaveTextContent('w-target:p9')
     expect(dialog.queryByTestId('chat-create-success')).not.toBeInTheDocument()
   })

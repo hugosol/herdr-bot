@@ -218,7 +218,8 @@ async fn successful_start_is_not_retried_after_a_later_business_failure() {
     assert_eq!(view["chatId"], chat.chat_id);
     let request = json!({"chatId":chat.chat_id}).to_string();
     let later = chat.request(backend.addr, "POST", "/api/chief/qualify", Some(&request)).await;
-    assert_eq!(later.status, 409, "{}", later.body);
+    assert_eq!(later.status, 401, "{}", later.body);
+    assert_eq!(serde_json::from_str::<Value>(&later.body).unwrap()["code"], "invalid-chat-credentials");
     assert_eq!(ok(get_over_tcp(backend.addr, "/api/chief").await)["current"], Value::Null);
     no_more_launches(&fixture, 1).await;
     assert_eq!(host_count(&fixture, "agent_prompt"), 1);

@@ -1,0 +1,561 @@
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { expect, test } from '@playwright/test'
+import { startLoopbackHttpServer, startServer } from '../../support/support'
+import { jsonPost } from '../../support/ui'
+
+const CHATS = '/api/chats/pi-durable'
+const A = 'Alpha fixed draft'
+const B = 'Beta fixed draft'
+const FOLLOW_UP = 'Alpha second question'
+const FIXTURE_KEY = 'owned-browser-interaction-key'
+const OTHER_CHATS = ['Gamma', 'Delta', 'Epsilon', 'Zeta']
+
+function chunk(content: string, stop = false) {
+  const delta = stop ? {} : { role: 'assistant', content }
+  return 'data: ' + JSON.stringify({ id: 'controlled', object: 'chat.completion.chunk', created: 1, model: 'mechanical',
+    choices: [{ index: 0, delta, finish_reason: stop ? 'stop' : null }] }) + '\n\n'
+}
+
+async function holdNode(pid: number) {
+  expect(Number.isSafeInteger(pid) && pid > 0).toBe(true)
+  const script = "$ErrorActionPreference='Stop'; $p=[Diagnostics.Process]::GetProcessById(" + pid +
+    "); $null=$p.Handle; [Console]::WriteLine('held'); $null=[Console]::ReadLine(); if (!$p.WaitForExit(8000)) { exit 1 }"
+  const observer = spawn('powershell.exe', ['-NoProfile', '-Command', script], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] })
+  const finished = once(observer, 'close')
+  const opened = once(observer.stdout, 'data')
+  const first = await Promise.race([opened, finished])
+  expect(String(first[0]).trim()).toBe('held')
+  return async () => {
+    observer.stdin.end()
+    const [code] = await finished
+    expect(code, 'pre-acquired Node process handle must signal').toBe(0)
+  }
+}
+
+test('pi-durable:history_resume opens persisted history, restores the same conversation and focuses an already open Chat', async ({ page }, testInfo) => {
+  const captured: string[][] = []
+  const provider = await startLoopbackHttpServer(async (request, response) => {
+    if (request.method !== 'POST' || request.url !== '/v1/chat/completions' || request.headers.authorization !== 'Bearer ' + FIXTURE_KEY) {
+      response.writeHead(400).end()
+      return
+    }
+    const input: Buffer[] = []
+    for await (const buffer of request) input.push(buffer)
+    const body = JSON.parse(Buffer.concat(input).toString('utf8')) as { messages: { role: string; content: string }[] }
+    captured.push(body.messages.filter(message => message.role === 'user').map(message => message.content))
+    response.writeHead(200, { 'content-type': 'text/event-stream' })
+    response.end(chunk('Committed browser answer.') + chunk('', true) + 'data: [DONE]\n\n')
+  })
+  const held: (() => Promise<void>)[] = []
+  try {
+    const server = await startServer()
+    try {
+      const directory = path.dirname(server.localConfigPath)
+      const zone = path.join(directory, 'owned-history-zone')
+      fs.mkdirSync(zone)
+      fs.writeFileSync(path.join(directory, 'auth.json'), JSON.stringify({ fixture: { type: 'api_key', key: FIXTURE_KEY } }))
+      fs.writeFileSync(path.join(directory, 'models.json'), JSON.stringify({ providers: { fixture: {
+        baseUrl: provider.baseURL + '/v1', api: 'openai-completions', models: [{ id: 'mechanical' }],
+      } } }))
+      const project = fileURLToPath(new URL('../../../../', import.meta.url))
+      fs.appendFileSync(server.localConfigPath, '\nproject = ' + JSON.stringify(project) + '\n[core.chat.pi-durable]\nnode = ' +
+        JSON.stringify(process.execPath) + "\nauth_file = 'auth.json'\ndata_directory = 'durable'\n")
+      await server.restart()
+      await jsonPost(server.baseURL, '/api/zones', { id: 'history-zone', path: zone })
+      const launch = await page.request.post(server.baseURL + CHATS, { data: {
+        zoneId: 'history-zone', name: 'Browser history Chat', model: 'fixture/mechanical',
+      } })
+      expect(launch.status(), await launch.text()).toBe(201)
+      const original = await launch.json() as { chatId: string; conversationId: number; runId: string; pid: number }
+      held.push(await holdNode(original.pid))
+      const name = 'Browser history Chat'
+      const pathFor = CHATS + '/' + original.chatId
+      const history = page.getByRole('region', { name: 'pi-durable 历史' })
+      const chatTab = page.getByRole('tab', { name, exact: true })
+      const active = page.getByRole('tabpanel', { name, exact: true })
+      const resume = async (expected: number) => {
+        const receipt = page.waitForResponse(response => response.url() === server.baseURL + pathFor + '/resume')
+        await history.getByRole('button', { name: `Resume ${name}` }).click()
+        const response = await receipt
+        expect(response.status(), await response.text()).toBe(expected)
+        return await response.json() as typeof original
+      }
+      const release = async () => {
+        const receipt = page.waitForResponse(response => response.url() === server.baseURL + pathFor + '/release')
+        await active.getByRole('button', { name: '释放会话' }).click()
+        expect((await receipt).status()).toBe(200)
+        await expect(chatTab).toHaveCount(0)
+      }
+
+      await page.goto(server.baseURL)
+      await page.getByRole('tab', { name: 'pi-durable', exact: true }).click()
+      await page.getByRole('tab', { name: '历史', exact: true }).click()
+      await history.locator('summary').click()
+      await expect(history.getByText(original.chatId, { exact: true })).toBeVisible()
+      await expect(history.getByRole('cell', { name: 'history-zone', exact: true })).toBeVisible()
+      expect(await resume(200)).toMatchObject(original)
+      await expect(active.getByText('模型：fixture/mechanical', { exact: true })).toBeVisible()
+      await expect(active.getByText('思考强度：off', { exact: true })).toBeVisible()
+      await page.reload()
+      await page.getByRole('tab', { name: 'pi-durable', exact: true }).click()
+      await expect(active.getByText('模型：fixture/mechanical', { exact: true })).toBeVisible()
+      await expect(active.getByText('思考强度：off', { exact: true })).toBeVisible()
+      const text = 'Persisted browser question'
+      await active.getByRole('textbox', { name: '消息' }).fill(text)
+      await active.getByRole('button', { name: '发送' }).click()
+      await expect(active.getByText('Committed browser answer.')).toBeVisible()
+      await release()
+      await held.shift()!()
+      await page.getByRole('tab', { name: '历史', exact: true }).click()
+      await history.getByRole('button', { name, exact: true }).click()
+      await expect(history.getByText('已释放 · 只读历史')).toBeVisible()
+      await expect(history.getByText(text)).toBeVisible()
+      await expect(history.getByText('Committed browser answer.')).toBeVisible()
+      for (const width of [1440, 768, 390]) {
+        await page.setViewportSize({ width, height: width === 390 ? 844 : 900 })
+        await expect(history.getByText('Committed browser answer.')).toBeVisible()
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+        const rowBox = await history.locator('.durable-history-row').boundingBox()
+        const actionBox = await history.getByRole('button', { name: `Resume ${name}` }).boundingBox()
+        expect(actionBox!.x + actionBox!.width).toBeLessThanOrEqual(rowBox!.x + rowBox!.width)
+        await history.getByRole('button', { name: '收起正文' }).click()
+        await expect(history.getByText('Committed browser answer.')).toHaveCount(0)
+        const search = history.getByRole('searchbox', { name: '查找历史' })
+        await search.fill(original.chatId)
+        await expect(history.getByText('1 / 1 条 Chat')).toBeVisible()
+        await history.getByRole('button', { name: '清空搜索' }).click()
+        await history.getByRole('button', { name, exact: true }).click()
+        await expect(history.getByText('Committed browser answer.')).toBeVisible()
+        const screenshot = testInfo.outputPath(`released-history-${width}.png`)
+        await page.screenshot({ path: screenshot, fullPage: true })
+        await testInfo.attach(`released-history-${width}`, { path: screenshot, contentType: 'image/png' })
+      }
+      await page.setViewportSize({ width: 1280, height: 900 })
+      expect(captured).toEqual([[text]])
+
+      await server.restart()
+      await page.goto(server.baseURL)
+      await page.getByRole('tab', { name: 'pi-durable', exact: true }).click()
+      await page.getByRole('tab', { name: '历史', exact: true }).click()
+      await history.getByRole('button', { name, exact: true }).click()
+      await expect(history.getByText('Committed browser answer.')).toBeVisible()
+      const restored = await resume(201)
+      held.push(await holdNode(restored.pid))
+      expect(restored.chatId).toBe(original.chatId)
+      expect(restored.conversationId).toBe(original.conversationId)
+      expect(restored.runId).not.toBe(original.runId)
+      await expect(active.getByText('模型：fixture/mechanical', { exact: true })).toBeVisible()
+      await expect(active.getByText('思考强度：off', { exact: true })).toBeVisible()
+      await expect(chatTab).toHaveAttribute('aria-selected', 'true')
+      await expect(active.getByText('Committed browser answer.')).toBeVisible()
+      await active.getByRole('textbox', { name: '消息' }).fill('keep this draft')
+      await page.getByRole('tab', { name: '历史', exact: true }).click()
+      expect(await resume(200)).toMatchObject(restored)
+      await expect(chatTab).toHaveCount(1)
+      await expect(active.getByRole('textbox', { name: '消息' })).toHaveValue('keep this draft')
+      expect(captured).toEqual([[text]])
+      await release()
+      await held.shift()!()
+
+      fs.renameSync(zone, path.join(directory, 'moved-history-zone'))
+      await page.getByRole('tab', { name: '历史', exact: true }).click()
+      await resume(502)
+      await expect(history.getByRole('alert')).toContainText('原工作目录不可用')
+      await expect(history.getByRole('button', { name, exact: true })).toHaveAttribute('aria-expanded', 'true')
+      await expect(history.getByText('Committed browser answer.')).toBeVisible()
+      await expect(chatTab).toHaveCount(0)
+      expect(captured).toEqual([[text]])
+      const refusedScreenshot = testInfo.outputPath('history-resume-refused.png')
+      await page.screenshot({ path: refusedScreenshot })
+      await testInfo.attach('history-resume-refused', { path: refusedScreenshot, contentType: 'image/png' })
+    } finally {
+      await server.stop()
+      await Promise.all(held.splice(0).map(confirm => confirm()))
+      await server.cleanup()
+    }
+  } finally {
+    await provider.close()
+  }
+})
+
+test('pi-durable:interaction follows two real Chats across tab switches, streamed text and background outcomes', async ({ page }, testInfo) => {
+  // S1/S2/S3: the actual page and provider requests agree about the recipient,
+  // even when the original tab is no longer selected; gates prevent final-only evidence.
+  page.setDefaultTimeout(5000)
+  const allowAlphaPartial = Promise.withResolvers<void>()
+  const allowAlphaFinish = Promise.withResolvers<void>()
+  const allowBetaFailure = Promise.withResolvers<void>()
+  const captured: string[][] = []
+  const provider = await startLoopbackHttpServer(async (request, response) => {
+    if (request.method !== 'POST' || request.url !== '/v1/chat/completions' || request.headers.authorization !== 'Bearer ' + FIXTURE_KEY) {
+      response.writeHead(400).end()
+      return
+    }
+    const buffers: Buffer[] = []
+    for await (const buffer of request) buffers.push(buffer)
+    const body = JSON.parse(Buffer.concat(buffers).toString('utf8')) as { messages: { role: string; content: string }[] }
+    const users = body.messages.filter(message => message.role === 'user').map(message => message.content)
+    captured.push(users)
+    if (users.at(-1) === B) {
+      await allowBetaFailure.promise
+      response.writeHead(400, { 'content-type': 'application/json' }).end(JSON.stringify({ error: { message: 'Controlled rejection' } }))
+      return
+    }
+    response.writeHead(200, { 'content-type': 'text/event-stream' })
+    if (users.at(-1) === A) {
+      await allowAlphaPartial.promise
+      response.write(chunk('Alpha partial'))
+      await allowAlphaFinish.promise
+      response.write(chunk(' and final.'))
+    } else {
+      response.write(chunk('Alpha follow-up answer.'))
+    }
+    response.end(chunk('', true) + 'data: [DONE]\n\n')
+  })
+  const nodes: (() => Promise<void>)[] = []
+  try {
+    const server = await startServer()
+    try {
+      const directory = path.dirname(server.localConfigPath)
+      fs.writeFileSync(path.join(directory, 'auth.json'), JSON.stringify({ fixture: { type: 'api_key', key: FIXTURE_KEY } }))
+      fs.writeFileSync(path.join(directory, 'models.json'), JSON.stringify({ providers: { fixture: {
+        baseUrl: provider.baseURL + '/v1', api: 'openai-completions', models: [{ id: 'mechanical' }],
+      } } }))
+      const project = fileURLToPath(new URL('../../../../', import.meta.url))
+      fs.appendFileSync(server.localConfigPath, '\nproject = ' + JSON.stringify(project) + '\n[core.chat.pi-durable]\nnode = ' +
+        JSON.stringify(process.execPath) + "\nauth_file = 'auth.json'\ndata_directory = 'durable'\n")
+      fs.writeFileSync(server.metadataFile, fs.readFileSync(server.metadataFile, 'utf8').replace('openai-codex/gpt-6.2-sol', 'fixture/mechanical'))
+      await server.restart()
+      const zone = 'owned-browser-parallel'
+      await jsonPost(server.baseURL, '/api/zones', { id: zone, path: directory })
+      for (const name of ['Alpha', 'Beta', ...OTHER_CHATS]) await jsonPost(server.baseURL, '/api/tasks', {
+        name, chatName: name, agent: 'pi-durable', defaultZone: zone, model: 'gpt-6.2-sol', thinking: 'medium', skill: null, prompt: '',
+      })
+      const { tasks } = await server.getTasks()
+      await page.goto(server.baseURL)
+      await page.getByRole('tab', { name: 'pi-durable' }).click()
+      const tab = (name: string) => page.getByRole('tab', { name, exact: true })
+      const panel = (name: string) => page.getByRole('tabpanel', { name, exact: true })
+      const draft = (name: string) => panel(name).getByRole('textbox', { name: '消息' })
+      const send = (name: string) => panel(name).getByRole('button', { name: '发送' }).click()
+      const openChat = async (name: string) => {
+        await page.getByRole('button', { name: '发起 Chat' }).click()
+        const dialog = page.getByTestId('chat-creation-dialog')
+        await dialog.getByRole('combobox', { name: 'Task', exact: true }).selectOption(tasks.find(task => task.name === name)!.id)
+        // Allow the backend's 30-second initialization deadline to settle before ending the scenario.
+        const receipt = page.waitForResponse(reply => reply.url() === server.baseURL + CHATS && reply.request().method() === 'POST', { timeout: 35_000 })
+        await dialog.getByTestId('chat-create-submit').click()
+        const response = await receipt
+        const launch = await response.json()
+        expect(response.status(), JSON.stringify(launch)).toBe(201)
+        nodes.push(await holdNode(launch.pid))
+        await expect(tab(name)).toHaveAttribute('aria-selected', 'true')
+        await expect(draft(name)).toHaveValue('')
+        await expect(panel(name).getByText('模型：fixture/mechanical', { exact: true })).toBeVisible()
+        await expect(panel(name).getByText('思考强度：medium', { exact: true })).toBeVisible()
+        if (name === 'Alpha') for (const width of [1440, 768, 390]) {
+          await page.setViewportSize({ width, height: 900 })
+          const metadata = panel(name).locator('.durable-model-settings')
+          await expect(metadata).toBeVisible()
+          expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+          await page.screenshot({ path: testInfo.outputPath(`model-settings-${width}.png`) })
+        }
+        await page.setViewportSize({ width: 1280, height: 900 })
+        return launch.chatId as string
+      }
+      const alphaId = await openChat('Alpha')
+      await draft('Alpha').fill(A)
+      await openChat('Beta')
+      await draft('Beta').fill(B)
+
+      await tab('Alpha').click()
+      await expect(draft('Alpha')).toHaveValue(A)
+      await send('Alpha')
+      await tab('Beta').click()
+      await expect(draft('Beta')).toHaveValue(B)
+      await expect.poll(() => captured).toEqual([[A]])
+      await expect(tab('Alpha')).toContainText('处理中')
+      allowAlphaPartial.resolve()
+      await expect.poll(async () => {
+        const observed = await page.request.get(server.baseURL + CHATS + '/' + alphaId)
+        return (await observed.json()).streamingText
+      }).toBe('Alpha partial')
+      await expect(tab('Beta')).toHaveAttribute('aria-selected', 'true')
+      await send('Beta')
+      await tab('Alpha').click()
+      await expect.poll(() => captured).toEqual([[A], [B]])
+      await expect(panel('Alpha').getByText(A, { exact: true })).toBeVisible()
+      await expect(panel('Alpha').getByText('Alpha partial', { exact: true })).toBeVisible()
+      await expect(panel('Alpha').getByText('Alpha partial and final.', { exact: true })).toHaveCount(0)
+      allowBetaFailure.resolve()
+      await expect(tab('Beta')).toContainText('失败')
+      await expect(tab('Alpha')).not.toContainText('失败')
+      const partialScreenshot = testInfo.outputPath('partial-and-background-failure.png')
+      await page.screenshot({ path: partialScreenshot })
+      await testInfo.attach('partial-and-background-failure', { path: partialScreenshot, contentType: 'image/png' })
+
+      await tab('Beta').click()
+      await expect(panel('Beta').getByText(B, { exact: true })).toBeVisible()
+      await expect(panel('Beta').getByRole('alert')).toHaveText('所选模型未能完成本次请求。')
+      allowAlphaFinish.resolve()
+      await expect(tab('Alpha')).toContainText('已完成')
+      await expect(tab('Beta')).toHaveAttribute('aria-selected', 'true')
+      const successScreenshot = testInfo.outputPath('background-success-on-alpha.png')
+      await page.screenshot({ path: successScreenshot })
+      await testInfo.attach('background-success-on-alpha', { path: successScreenshot, contentType: 'image/png' })
+      await tab('Alpha').click()
+      await expect(panel('Alpha').getByText('Alpha partial and final.', { exact: true })).toBeVisible()
+      await expect(panel('Alpha').getByText('Alpha partial', { exact: true })).toHaveCount(0)
+      // P11/P14: persistent observation must leave HTTP room for later
+      // launches and turns, rather than using up Chrome's per-origin pool.
+      for (const name of OTHER_CHATS) await openChat(name)
+      await tab('Alpha').click()
+      await draft('Alpha').fill(FOLLOW_UP)
+      await send('Alpha')
+      await expect(panel('Alpha').getByText('Alpha follow-up answer.', { exact: true })).toBeVisible()
+      expect(captured).toEqual([[A], [B], [A, FOLLOW_UP]])
+      const providerHistory = testInfo.outputPath('provider-user-history.json')
+      fs.writeFileSync(providerHistory, JSON.stringify(captured, null, 2))
+      await testInfo.attach('provider-user-history', { path: providerHistory, contentType: 'application/json' })
+    } finally {
+      try { await server.stop() }
+      finally {
+        await Promise.all(nodes.map(waitForExit => waitForExit()))
+        await server.cleanup()
+      }
+    }
+  } finally {
+    allowAlphaPartial.resolve()
+    allowAlphaFinish.resolve()
+    allowBetaFailure.resolve()
+    await provider.close()
+  }
+})
+
+test('pi-durable:reconnect refreshes, reconnects and reopens a real page without restarting or replaying input', async ({ page, context }, testInfo) => {
+  const name = 'Owned reconnect Chat'
+  const initial = 'Owned reconnect initial instruction'
+  const question = 'Identical bytes, independent input after recovery'
+  const firstReply = 'Initial browser reply.'
+  const toolReply = 'Reply committed during the SSE gap.'
+  const nextReply = 'A separate browser reply.'
+  const captured: string[][] = []
+  const provider = await startLoopbackHttpServer(async (request, response) => {
+    if (request.method !== 'POST' || request.url !== '/v1/chat/completions' || request.headers.authorization !== 'Bearer ' + FIXTURE_KEY) {
+      response.writeHead(400).end()
+      return
+    }
+    const buffers: Buffer[] = []
+    for await (const buffer of request) buffers.push(buffer)
+    const { messages } = JSON.parse(Buffer.concat(buffers).toString()) as { messages: { role: string; content: string }[] }
+    const users = messages.filter(message => message.role === 'user').map(message => message.content)
+    captured.push(users)
+    response.writeHead(200, { 'content-type': 'text/event-stream' })
+    if (users.length === 2 && !messages.some(message => message.role === 'tool')) {
+      const frame = (delta: object, finish: string | null) => 'data: ' + JSON.stringify({ id: 'owned-reconnect', object: 'chat.completion.chunk',
+        created: 1, model: 'mechanical', choices: [{ index: 0, delta, finish_reason: finish }] }) + '\n\n'
+      response.end(frame({ role: 'assistant', tool_calls: [{ index: 0, id: 'owned-read', type: 'function',
+        function: { name: 'read', arguments: '{"path":"owned.txt"}' } }] }, null) + frame({}, 'tool_calls') + 'data: [DONE]\n\n')
+      return
+    }
+    response.end(chunk(users.length === 1 ? firstReply : users.length === 2 ? toolReply : nextReply) + chunk('', true) + 'data: [DONE]\n\n')
+  })
+  try {
+    const server = await startServer()
+    let confirmExit: (() => Promise<void>) | undefined
+    try {
+      const directory = path.dirname(server.localConfigPath)
+      fs.writeFileSync(path.join(directory, 'owned.txt'), 'reconnect fixture\n')
+      fs.writeFileSync(path.join(directory, 'auth.json'), JSON.stringify({ fixture: { type: 'api_key', key: FIXTURE_KEY } }))
+      fs.writeFileSync(path.join(directory, 'models.json'), JSON.stringify({ providers: { fixture: {
+        baseUrl: provider.baseURL + '/v1', api: 'openai-completions', models: [{ id: 'mechanical' }],
+      } } }))
+      const project = fileURLToPath(new URL('../../../../', import.meta.url))
+      fs.appendFileSync(server.localConfigPath, '\nproject = ' + JSON.stringify(project) + '\n[core.chat.pi-durable]\nnode = ' +
+        JSON.stringify(process.execPath) + "\nauth_file = 'auth.json'\ndata_directory = 'durable'\n")
+      fs.writeFileSync(server.metadataFile, fs.readFileSync(server.metadataFile, 'utf8').replace('openai-codex/gpt-6.2-sol', 'fixture/mechanical'))
+      await server.restart()
+      await jsonPost(server.baseURL, '/api/zones', { id: 'owned-reconnect', path: directory })
+      await jsonPost(server.baseURL, '/api/tasks', {
+        name, chatName: name, agent: 'pi-durable', defaultZone: 'owned-reconnect',
+        model: 'gpt-6.2-sol', thinking: 'medium', skill: null, prompt: initial,
+      })
+      const { tasks } = await server.getTasks()
+
+      // The page uses real HTTP. Only the browser-facing connections are
+      // interrupted; no injected SSE frames or substitute product responses.
+      const streams = new Set<() => void>()
+      let gate: PromiseWithResolvers<void> | undefined
+      let streamAttempts = 0
+      let lostReceipt = false
+      let lostStatus: number | undefined
+      const inputs: { requestId: string; runId: string; text: string }[] = []
+      let launches = 0
+      let resumes = 0
+      const relay = await startLoopbackHttpServer(async (request, response) => {
+        const pathname = request.url ?? '/'
+        const isStream = pathname.startsWith(CHATS + '/events?')
+        const isInput = request.method === 'POST' && pathname.endsWith('/input')
+        if (request.method === 'POST' && pathname === CHATS) launches++
+        if (request.method === 'POST' && pathname.endsWith('/resume')) resumes++
+        const controller = new AbortController()
+        const disconnect = () => response.destroy()
+        response.once('close', () => { controller.abort(); streams.delete(disconnect) })
+        try {
+          if (isStream) {
+            streamAttempts++
+            await gate?.promise
+            if (controller.signal.aborted) return
+            streams.add(disconnect)
+          }
+          const headers = new Headers()
+          if (request.headers['content-type']) headers.set('content-type', request.headers['content-type'])
+          const buffers: Buffer[] = []
+          if (request.method === 'POST') for await (const buffer of request) buffers.push(buffer)
+          const body = buffers.length ? Buffer.concat(buffers) : undefined
+          if (isInput) inputs.push(JSON.parse(body!.toString()))
+          const upstream = await fetch(server.baseURL + pathname, { method: request.method, headers, body, signal: controller.signal })
+          if (isInput && lostReceipt) {
+            lostReceipt = false
+            lostStatus = upstream.status
+            const receipt = await upstream.text()
+            // Forward the genuine status and start of the body, then drop
+            // the connection. Chrome cannot retry an unstarted response.
+            response.writeHead(upstream.status, {
+              'content-type': upstream.headers.get('content-type')!, 'content-length': Buffer.byteLength(receipt),
+            })
+            response.write(receipt.slice(0, 1), () => response.socket?.end())
+            return
+          }
+          response.writeHead(upstream.status, { 'content-type': upstream.headers.get('content-type') ?? 'application/octet-stream' })
+          if (upstream.body) for await (const data of upstream.body) response.write(data)
+          response.end()
+        } catch (error) {
+          if (!controller.signal.aborted) response.destroy(error instanceof Error ? error : undefined)
+        }
+      })
+      let current = page
+      try {
+        const panel = () => current.getByRole('tabpanel', { name, exact: true })
+        const open = () => current.getByRole('tab', { name: 'pi-durable', exact: true }).click()
+        const screenshot = async (stage: string) => {
+          const output = testInfo.outputPath(stage + '.png')
+          await current.screenshot({ path: output, fullPage: true })
+          await testInfo.attach(stage, { path: output, contentType: 'image/png' })
+        }
+        await current.goto(relay.baseURL)
+        await open()
+        await current.getByRole('button', { name: '发起 Chat' }).click()
+        const dialog = current.getByTestId('chat-creation-dialog')
+        await dialog.getByRole('combobox', { name: 'Task', exact: true }).selectOption(tasks.find(task => task.name === name)!.id)
+        const receipt = current.waitForResponse(reply => reply.url() === relay.baseURL + CHATS && reply.request().method() === 'POST', { timeout: 35_000 })
+        await dialog.getByTestId('chat-create-submit').click()
+        const launch = await receipt
+        expect(launch.status(), await launch.text()).toBe(201)
+        const { chatId, runId, conversationId, pid } = await launch.json()
+        confirmExit = await holdNode(pid)
+        const identity = { chatId, runId, conversationId, pid }
+        const chatUrl = server.baseURL + CHATS + '/' + chatId
+        const expectRun = async () => {
+          const active = await context.request.get(chatUrl)
+          expect(active.ok(), await active.text()).toBe(true)
+          expect(await active.json()).toMatchObject(identity)
+          expect([launches, resumes]).toEqual([1, 0])
+        }
+        const history = async () => {
+          const result = await context.request.get(server.baseURL + CHATS + '/history/' + chatId)
+          expect(result.ok(), await result.text()).toBe(true)
+          return await result.json() as { messages: { role: string; text: string }[]; tools?: { path: string; status: string }[] }
+        }
+        const nativeInputs = async () => (await history()).messages.filter(message => message.role === 'user').map(message => message.text)
+        await expect(panel().getByText(firstReply)).toBeVisible()
+        expect(captured).toEqual([[initial]])
+        expect(await nativeInputs()).toEqual([initial])
+
+        await current.reload()
+        await open()
+        await expect(panel().getByText(initial, { exact: true })).toBeVisible()
+        await expect(panel().getByText(firstReply)).toBeVisible()
+        await expectRun()
+        expect(captured).toEqual([[initial]])
+        expect(await nativeInputs()).toEqual([initial])
+        await screenshot('after-refresh')
+
+        await expect.poll(() => streams.size).toBe(1)
+        const previousAttempts = streamAttempts
+        gate = Promise.withResolvers<void>()
+        for (const disconnect of streams) disconnect()
+        lostReceipt = true
+        await panel().getByRole('textbox', { name: '消息' }).fill(question)
+        await panel().getByRole('button', { name: '发送' }).click()
+        await expect(panel().getByRole('alert')).toContainText('未确认输入是否提交')
+        expect(lostStatus).toBe(202)
+        await expect.poll(async () => (await history()).messages.at(-1)?.text).toBe(toolReply)
+        await expect(panel().getByText(toolReply)).toHaveCount(0)
+        await expect.poll(() => streamAttempts).toBeGreaterThan(previousAttempts)
+        const recovered = current.waitForResponse(result => result.url() === relay.baseURL + CHATS + '/history/' + chatId)
+        gate.resolve()
+        gate = undefined
+        expect((await recovered).ok()).toBe(true)
+        await expect(panel().getByText(toolReply)).toBeVisible()
+        const expectTool = async () => {
+          const tool = panel().getByRole('listitem').filter({ hasText: 'owned.txt' })
+          await expect(tool.getByText('done', { exact: true })).toBeVisible()
+        }
+        await expectTool()
+        const firstRounds = [[initial], [initial, question], [initial, question]]
+        await expectRun()
+        expect(captured).toEqual(firstRounds)
+        expect(await nativeInputs()).toEqual([initial, question])
+        expect(inputs).toHaveLength(1)
+        await screenshot('after-event-reconnect')
+
+        await current.close()
+        current = await context.newPage()
+        await current.goto(relay.baseURL)
+        await open()
+        await expect(panel().getByText(firstReply)).toBeVisible()
+        await expect(panel().getByText(toolReply)).toBeVisible()
+        await expectTool()
+        await expect(panel().getByRole('alert')).toContainText('未确认输入是否提交')
+        await expectRun()
+        expect(captured).toEqual(firstRounds)
+        expect(await nativeInputs()).toEqual([initial, question])
+        expect(inputs).toHaveLength(1)
+        await screenshot('after-page-reopen')
+
+        await panel().getByRole('button', { name: '按同一请求重传' }).click()
+        await expect(panel().getByRole('alert')).toHaveCount(0)
+        expect(inputs).toEqual([inputs[0], inputs[0]])
+        expect(captured).toEqual(firstRounds)
+        expect(await nativeInputs()).toEqual([initial, question])
+        await panel().getByRole('textbox', { name: '消息' }).fill(question)
+        await panel().getByRole('button', { name: '发送' }).click()
+        await expect(panel().getByText(nextReply)).toBeVisible()
+        expect(inputs[2]).toMatchObject({ runId, text: question })
+        expect(inputs[2].requestId).not.toBe(inputs[0].requestId)
+        expect(captured).toEqual([...firstRounds, [initial, question, question]])
+        expect(await nativeInputs()).toEqual([initial, question, question])
+        await expectRun()
+        await panel().getByRole('button', { name: '释放会话' }).click()
+        await expect(panel()).toHaveCount(0)
+      } finally {
+        gate?.resolve()
+        await current.close()
+        await relay.close()
+      }
+    } finally {
+      try { await server.stop() }
+      finally {
+        await confirmExit?.()
+        await server.cleanup()
+      }
+    }
+  } finally {
+    await provider.close()
+  }
+})

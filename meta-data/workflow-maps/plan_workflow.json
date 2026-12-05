@@ -14,7 +14,7 @@
     "generate_map": {
       "title": "概要方案转换为业务 Map",
       "bot_id": "plan-to-map",
-      "input": "交付本阶段成果前，读取 ${herdr-bot-path}/meta-data/workflow-maps/plan_workflow/planning-deliverables.md「创建 Map 的整图交接」中的「Map 转换」，核对本节点成果是否满足交接条件。",
+      "input": "交付本阶段成果前，读取 ${core.roots.meta_data}/workflow-maps/plan_workflow/planning-deliverables.md「创建 Map 的整图交接」中的「Map 转换」，核对本节点成果是否满足交接条件。",
       "input_rule": [
         {
           "type": "node",
@@ -39,7 +39,7 @@
     "optimize_map": {
       "title": "prompt优化者——Map维度",
       "bot_id": "bot-task-18e65aed740825f8-0",
-      "input": "依据 outline 优化 map 对应的服务配置。允许修改目标 Map、关联 Task、Bot、子 Map 及共同文档中的提示词；共享对象的具体修改范围由用户在本 Chat 中确认。交付本阶段成果前，读取 ${herdr-bot-path}/meta-data/workflow-maps/plan_workflow/planning-deliverables.md「创建 Map 的整图交接」中的「整图优化」，核对本节点成果是否满足交接条件。",
+      "input": "依据 outline 优化 map 对应的服务配置。允许修改目标 Map、关联 Task、Bot、子 Map 及共同文档中的提示词；共享对象的具体修改范围由用户在本 Chat 中确认。交付本阶段成果前，读取 ${core.roots.meta_data}/workflow-maps/plan_workflow/planning-deliverables.md「创建 Map 的整图交接」中的「整图优化」，核对本节点成果是否满足交接条件。",
       "input_rule": [
         {
           "type": "node",
@@ -76,7 +76,7 @@
     "outline": {
       "title": "概要规划与用户确认",
       "bot_id": "outline-planning",
-      "input": "交付本阶段成果前，读取 ${herdr-bot-path}/meta-data/workflow-maps/plan_workflow/planning-deliverables.md「创建 Map 的整图交接」中的「概要规划」，核对本节点成果是否满足交接条件。",
+      "input": "交付本阶段成果前，读取 ${core.roots.meta_data}/workflow-maps/plan_workflow/planning-deliverables.md「创建 Map 的整图交接」中的「概要规划」，核对本节点成果是否满足交接条件。",
       "input_rule": [],
       "output_rule": [
         {

@@ -41,13 +41,15 @@ struct LifecycleServer {
     sessions: Arc<SessionsState>,
     shutdown: Arc<ShutdownState>,
     clock: Arc<ManualClock>,
+    _storage: common::TempDir,
 }
 
 impl LifecycleServer {
     /// 默认策略（10／30 秒）＋受控时刻的实例。
     async fn start() -> Self {
         let clock = Arc::new(ManualClock::new());
-        let config = common::config(Path::new("unused.bat"), Path::new("."));
+        let storage = common::TempDir::new("expiry history");
+        let config = common::config(Path::new("unused.bat"), storage.path());
         let sessions = Arc::new(SessionsState::with_policy_and_clock(
             SessionPolicy::default(),
             clock.clone(),
@@ -59,6 +61,7 @@ impl LifecycleServer {
             sessions,
             shutdown: state.shutdown,
             clock,
+            _storage: storage,
         }
     }
 
@@ -124,10 +127,115 @@ fn register(session_id: &str, session_file: Option<&str>) -> String {
     let mut data = serde_json::Map::new();
     data.insert("cwd".to_string(), json!("C:/work/agent"));
     data.insert("agentType".to_string(), json!("omp"));
+    data.insert("forkSources".to_string(), json!([{"kind":"root","sessionId":session_id}]));
     if let Some(session_file) = session_file {
         data.insert("sessionFile".to_string(), json!(session_file));
     }
     json!({ "sessionId": session_id, "kind": "register", "data": data }).to_string()
+}
+
+#[tokio::test]
+async fn same_chat_siblings_keep_independent_heartbeats_expiry_and_monitoring() {
+    let server = LifecycleServer::start().await;
+    let addr = server.server.addr();
+    let old = server.register("older", None).await;
+    let working = Some(json!({"value":"working"}));
+    assert_accepted(&old.event(addr, "state", working.clone()).await);
+    server.advance(Duration::from_secs(5));
+    let new = common::ChatCredentials::register(addr, "newer", json!({
+        "cwd":"C:/work/agent","agentType":"omp",
+        "forkSources":[{"kind":"fork","sessionId":"newer","parentSessionId":"older"}]
+    })).await;
+    assert_eq!(new.chat_id, old.chat_id);
+    assert_accepted(&new.event(addr, "state", working.clone()).await);
+    let mut observer = server.observe().await;
+    let monitor = json!({"chatId":old.chat_id,"selected":true}).to_string();
+    assert_accepted(&post_json_over_tcp(addr, "/api/shutdown/monitor", &monitor).await);
+    observer.next_event("shutdown").await;
+    assert_accepted(&new.event(addr, "heartbeat", Some(json!({"value":"awaiting-input"}))).await);
+    assert_eq!(observer.next_event("upsert").await.json()["session"]["sessionId"], "newer");
+    let view = server.shutdown.snapshot().await;
+    assert_eq!(view.monitored_chat_ids, [old.chat_id.clone()]);
+    assert!(view.arrangement_id.is_none(), "an awaiting sibling cannot schedule shutdown while another is working");
+    server.advance(Duration::from_secs(6));
+    server.maintain().await;
+    let offline = observer.next_event("upsert").await.json();
+    assert_eq!(offline["session"]["sessionId"], "older");
+    assert_eq!(offline["session"]["online"], false);
+    assert!(server.shutdown.snapshot().await.arrangement_id.is_none(), "retention still blocks shutdown");
+    for step in 0..5 {
+        server.advance(Duration::from_secs(6));
+        assert_accepted(&new.event(addr, "heartbeat", working.clone()).await);
+        if step == 0 {
+            let changed = observer.next_event("upsert").await.json();
+            assert_eq!(changed["session"]["sessionId"], "newer");
+            assert_eq!(changed["session"]["state"], "working");
+        }
+    }
+    server.maintain().await;
+    assert_eq!(observer.next_event("remove").await.json(), json!({"chatId":old.chat_id,"agentType":"omp","sessionId":"older"}));
+    assert_eq!(old.event(addr, "unregister", None).await.status, 401);
+    assert_eq!(server.shutdown.snapshot().await.monitored_chat_ids, [new.chat_id.clone()]);
+    let active = server.read_sessions().await;
+    assert_eq!(active.len(), 1);
+    assert_eq!(active[0]["sessionId"], "newer");
+    assert_eq!(active[0]["online"], true);
+    assert_accepted(&new.event(addr, "unregister", None).await);
+    assert_eq!(observer.next_event("remove").await.json(), json!({"chatId":new.chat_id,"agentType":"omp","sessionId":"newer"}));
+    assert!(server.shutdown.snapshot().await.monitored_chat_ids.is_empty());
+}
+
+// S1 / P22-P23: elapsed online time denies business, not occupancy; only a
+// valid heartbeat restores online, and expiry finally lets a sibling enter.
+#[tokio::test]
+async fn session_identity_fork_groups_offline_retention_then_releases_both_identities() {
+    let server = LifecycleServer::start().await;
+    let addr = server.server.addr();
+    let register = |session: &str, fork_sources: Value| json!({"kind":"register","sessionId":session,"data":{
+        "agentType":"omp","cwd":"C:/work/agent","forkSources":fork_sources,"business":true
+    }}).to_string();
+    let root = register("retained", json!([{"kind":"root","sessionId":"retained"}]));
+    let sibling = register("sibling", json!([{"kind":"fork","sessionId":"sibling","parentSessionId":"retained"}]));
+    let event = "/api/sessions/events";
+    let first = common::ChatCredentials::from_registration(&post_json_over_tcp(addr, event, &root).await);
+    let mut observer = server.observe().await;
+    server.advance(Duration::from_secs(11));
+    server.maintain().await;
+    assert_eq!(observer.next_event("upsert").await.json()["session"]["online"], false);
+    for (request, code) in [(&root, "session-occupied"), (&sibling, "chat-occupied")] {
+        let response = post_json_over_tcp(addr, event, request).await;
+        assert_eq!(response.status, 409, "{}", response.body);
+        assert_eq!(serde_json::from_str::<Value>(&response.body).unwrap()["code"], code);
+    }
+    let claim = json!({"chatId":first.chat_id}).to_string();
+    let qualify = || first.request(addr, "POST", "/api/chief/qualify", Some(&claim));
+    let response = qualify().await;
+    assert_eq!(response.status, 409);
+    assert_eq!(serde_json::from_str::<Value>(&response.body).unwrap()["code"], "chat-offline");
+    assert_accepted(&first.event(addr, "heartbeat", None).await);
+    assert_eq!(observer.next_event("upsert").await.json()["session"]["online"], true);
+    assert_eq!(serde_json::from_str::<Value>(&qualify().await.body).unwrap()["code"], "chief-not-current");
+
+    server.advance(Duration::from_secs(41));
+    server.maintain().await;
+    assert_eq!(observer.next_event("remove").await.json(), json!({"chatId":first.chat_id,"agentType":"omp","sessionId":"retained"}));
+    assert!(server.read_sessions().await.is_empty());
+    assert_eq!(first.event(addr, "heartbeat", None).await.status, 401);
+    let next = common::ChatCredentials::from_registration(&post_json_over_tcp(addr, event, &sibling).await);
+    assert_eq!(next.chat_id, first.chat_id);
+    assert!(next.token != first.token, "new admission must issue a new token");
+    assert_eq!(first.event(addr, "heartbeat", None).await.status, 401);
+    assert_accepted(&next.event(addr, "state", Some(json!({"value":"awaiting-input"}))).await);
+    let observed = server.read_sessions().await;
+    assert_eq!(observed.len(), 1);
+    assert_eq!(observed[0]["sessionId"], "sibling");
+    assert_eq!(observed[0]["state"], "awaiting-input");
+    server.advance(Duration::from_secs(9));
+    assert_eq!(first.event(addr, "heartbeat", None).await.status, 401);
+    server.advance(Duration::from_secs(2));
+    assert_eq!(server.read_sessions().await[0]["online"], false, "stale heartbeat must not extend the new deadline");
+    assert_accepted(&next.event(addr, "heartbeat", None).await);
+    assert_eq!(server.read_sessions().await[0]["online"], true);
 }
 
 /// 读到指定的命名事件为止（跳过 keep-alive 注释帧）；超时即用例失败。
@@ -289,7 +397,9 @@ async fn maintenance_retains_through_chath_windows_and_clears_one_second_later()
 #[tokio::test]
 async fn only_a_valid_heartbeat_restores_an_offline_registration() {
     let server = LifecycleServer::start().await;
-    let chat = server.register("sess-write", None).await;
+    let chat = common::ChatCredentials::register(server.server.addr(), "sess-write", json!({
+        "agentType":"omp","cwd":"C:/work/agent","business":true,
+    })).await;
     let qualify = || async {
         let body = json!({"chatId":chat.chat_id}).to_string();
         let response = chat.request(server.server.addr(), "POST", "/api/chief/qualify", Some(&body)).await;
@@ -355,7 +465,7 @@ async fn unregister_removes_immediately_and_a_restart_starts_empty() {
     let retired = server.register("sess-gone", None).await;
     let mut observer = server.observe().await;
     assert_accepted(&server.event(&retired, "unregister", None).await);
-    assert_eq!(observer.next_event("remove").await.json(), json!({"chatId":retired.chat_id}));
+    assert_eq!(observer.next_event("remove").await.json(), json!({"chatId":retired.chat_id,"agentType":"omp","sessionId":"sess-gone"}));
     assert!(server.read_sessions().await.is_empty(), "注销立即删除登记");
     assert_eq!(server.event(&retired, "heartbeat", None).await.status, 401);
 
@@ -372,7 +482,8 @@ async fn unregister_removes_immediately_and_a_restart_starts_empty() {
 /// 这一遍跑的是后台任务本身（[`spawn_expiry_scan`]），不是把时刻注入某一次扫描；删除也不由前端计时。
 #[tokio::test]
 async fn the_real_maintenance_loop_publishes_offline_then_removal_after_the_default_windows() {
-    let config = common::config(Path::new("unused.bat"), Path::new("."));
+    let storage = common::TempDir::new("maintenance history");
+    let config = common::config(Path::new("unused.bat"), storage.path());
     let sessions = Arc::new(SessionsState::new());
     let (app, state) =
         herdr_bot::app_with_state(&config, Arc::new(NeverPowerOff), Arc::clone(&sessions));
@@ -415,7 +526,7 @@ async fn the_real_maintenance_loop_publishes_offline_then_removal_after_the_defa
     // 清除上界 = 两个窗口之和 40s + 扫描节奏 5s；观察流给出移除帧，读取随之为空。
     let removed =
         next_named_event_within(&mut observer, "remove", Duration::from_secs(30 + 5 + 5)).await;
-    assert_eq!(removed, json!({"chatId":chat.chat_id}));
+    assert_eq!(removed, json!({"chatId":chat.chat_id,"agentType":"omp","sessionId":"sess-loop"}));
     let lifetime = registered_at.elapsed();
     assert!(
         lifetime > Duration::from_secs(40),

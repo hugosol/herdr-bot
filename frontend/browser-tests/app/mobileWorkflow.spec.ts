@@ -379,6 +379,11 @@ test.describe('移动尺寸失败结果', () => {
     server = await startServer({
       herdr: { behavior: { agent_start_delay_ms: 500, prompt_delay_ms: 1_200, block_prompt: true } },
     })
+    // This fixture sends no recurring heartbeat. Keep admission valid across
+    // six delayed refusals so the test exercises retry exhaustion, not expiry.
+    const config = fs.readFileSync(server.configPath, 'utf8')
+    fs.writeFileSync(server.configPath, config.replace('[sessions]', '[sessions]\nonline_timeout_seconds = 60'))
+    await server.restart()
     const { zone, cwd } = await prepareZone(server.baseURL)
     await jsonPost(server.baseURL, '/api/tasks', CREATION_TASK)
 

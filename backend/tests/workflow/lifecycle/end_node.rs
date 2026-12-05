@@ -54,10 +54,10 @@ async fn end_node_waits_for_every_node_then_explicit_finish_preserves_open_runni
     let dispatched = s.dispatch("end-manager", &["end"]).await;
     assert_eq!(dispatched["canFinish"], true);
     let execution = dispatched["snapshot"]["nodes"]["end"]["execution"].clone();
-    let history: Vec<Value> = serde_json::from_slice(&fs::read(&s.config.sessions.history_file).unwrap()).unwrap();
+    let history: Value = serde_json::from_slice(&fs::read(&s.config.sessions.history_file).unwrap()).unwrap();
     for (session, role) in [("end-chat", "standalone"), ("end-work", "node")] {
         let chat = s.chat(session);
-        let options = &history.iter().find(|row| row["chatId"] == chat.chat_id).unwrap()["launchOptions"];
+        let options = &history["sessions"].as_array().unwrap().iter().find(|row| row["chatId"] == chat.chat_id).unwrap()["launchOptions"];
         assert_eq!(options["agent"], "omp");
         assert_eq!(options["taskType"], "normal");
         assert_eq!(options["role"], role);
@@ -76,11 +76,14 @@ async fn end_node_waits_for_every_node_then_explicit_finish_preserves_open_runni
     for literal in ["NODE-FIXED", "END-BUSINESS-LITERAL", "MANAGER-USER-SECRET", "brief.txt"] { assert!(prompt.contains(literal), "{prompt}"); }
     for forbidden in ["运行说明", "当前状态", "执行历史", "报告记录", "[Report policy control]", "[Output rules]"] { assert!(!prompt.contains(forbidden), "{prompt}"); }
     let report = s.agent("end-chat", "/api/workflow/node/report", json!({"body":"No workflow authority","canComplete":true})).await;
-    assert_eq!(report.status, 403, "{}", report.body);
+    assert_eq!(report.status, 401, "{}", report.body);
+    assert_eq!(serde_json::from_str::<Value>(&report.body).unwrap()["code"], "invalid-chat-credentials");
     let context = s.agent("end-chat", "/api/workflow/node/context", json!({})).await;
-    assert_eq!(context.status, 403, "{}", context.body);
+    assert_eq!(context.status, 401, "{}", context.body);
+    assert_eq!(serde_json::from_str::<Value>(&context.body).unwrap()["code"], "invalid-chat-credentials");
     let approval = s.agent("end-chat", "/api/workflow/node/approve", json!({"executionId":execution["id"],"source":"manual"})).await;
-    assert_eq!(approval.status, 403, "{}", approval.body);
+    assert_eq!(approval.status, 401, "{}", approval.body);
+    assert_eq!(serde_json::from_str::<Value>(&approval.body).unwrap()["code"], "invalid-chat-credentials");
     action(&s, "end-manager", "complete", json!({"nodeId":"end","reason":"Not a workflow completion"}), 409).await;
     // P21 (S1/S4): issuing the handoff is not a substitute for the required file.
     let rejected = action(&s, "end-manager", "finish", json!({}), 409).await;
@@ -189,7 +192,7 @@ async fn github_launch_preserves_clone_request_and_delivers_run_input_to_end_cha
         (no_parent, &["parent_directory"]),
         (duplicate, &[]),
     ] {
-        for entry in ["preflight", "runs"] {
+        for entry in ["preflight", "launch-preview"] {
             let rejected = post_json_over_tcp(addr, &format!("{base}/{entry}"), &invalid.to_string()).await;
             assert_eq!(rejected.status, 400, "{}", rejected.body);
             let body: Value = serde_json::from_str(&rejected.body).unwrap();
@@ -254,8 +257,8 @@ async fn github_launch_preserves_clone_request_and_delivers_run_input_to_end_cha
     assert_eq!(manual_preparation.status, 201, "{}", manual_preparation.body);
     let prepared: Value = serde_json::from_str(&manual_preparation.body).unwrap();
     let manual_id = prepared["id"].as_str().unwrap();
-    let started = post_json_over_tcp(addr, &format!("/api/workflow/runs/{manual_id}/start"), "{}").await;
-    assert_eq!(started.status, 201, "{}", started.body);
+    let started = common::launch_map(addr, &format!("/api/workflow/runs/{manual_id}/launch-preview"), "{}").await;
+    assert_eq!(started.status, 200, "{}", started.body);
     let started: Value = serde_json::from_str(&started.body).unwrap();
     assert_eq!(started["run"]["mapInput"]["files"], manual_only["fileInputs"]);
     assert!(!directory.with_file_name(manual_id).exists(), "ordinary input must not generate adapter material");
@@ -328,7 +331,8 @@ async fn public_finish_rejects_each_bad_binding_and_preserves_first_delivery() {
         assert_eq!(paths.each_ref().map(|path| fs::read(path).unwrap()), before);
     }
     let output = json!({"files":[correct,good_receipt]});
-    action(&s, "public-finish-end", "finish", json!({"mapOutput":output}), 403).await;
+    let denied = action(&s, "public-finish-end", "finish", json!({"mapOutput":output}), 401).await;
+    assert_eq!(denied["code"], "invalid-chat-credentials");
     let finished = action(&s, "public-finish-manager", "finish", json!({"mapOutput":output}), 200).await;
     assert_eq!(finished["snapshot"]["mapOutput"], output);
     assert_eq!(finished["snapshot"]["status"], "completed");
@@ -482,8 +486,8 @@ async fn end_node_definition_rejects_multiple_downstream_and_non_task_targets() 
         }
         fs::write(&path, definition.to_string()).unwrap();
         let before = s.herdr.calls();
-        let response = post_json_over_tcp(s.server.addr(), "/api/scheduler/maps/work.json/runs", &json!({"managerTaskId":s.manager_task,"zone":s.zone,"userInput":"business"}).to_string()).await;
-        assert_ne!(response.status, 201, "{variant}: {}", response.body);
+        let response = common::launch_map(s.server.addr(), "/api/scheduler/maps/work.json/launch-preview", &json!({"managerTaskId":s.manager_task,"zone":s.zone,"userInput":"business"}).to_string()).await;
+        assert_ne!(response.status, 200, "{variant}: {}", response.body);
         assert_eq!(s.herdr.calls(), before);
     }
 }

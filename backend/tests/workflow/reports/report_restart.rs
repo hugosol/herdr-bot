@@ -64,7 +64,7 @@ async fn historical_and_new_reports_survive_actual_restart_without_reclaiming_ru
     fs::write(legacy_root.join("run.json"), legacy_run.to_string()).unwrap();
     fs::write(legacy_root.join("history.jsonl"), b"").unwrap();
     fs::write(legacy_root.join("messages.jsonl"), format!("{legacy_report}\n")).unwrap();
-    fs::write(s.data.path().join("report-panel.toml"), format!(r#"listen_addr = '127.0.0.1:0'
+    fs::write(s.data.path().join("report-panel.toml"), format!(r#"core.server.listen_addr = '127.0.0.1:0'
 data_directory = 'restart-data'
 static_directory = 'unused-static'
 [operations.start]
@@ -75,7 +75,7 @@ script = 'unused.bat'
 working_directory = '.'
 [mdns]
 enabled = false
-[herdr]
+[core.herdr]
 workspace_name = 'report-restart'
 executable = '{}'
 [zones]
@@ -110,7 +110,7 @@ run_instructions = '{}'
         }
         assert!(reads[0]["reports"][0].get("canComplete").is_none());
         assert_eq!(reads[0]["reports"][0]["outputs"], json!([]));
-        let native = json!({"cwd":s.data.path(),"agentType":"omp"});
+        let native = json!({"cwd":s.data.path(),"business":true,"agentType":"omp"});
         let new_manager = ChatCredentials::register(panel.addr, "legacy-manager", native.clone()).await;
         let new_node = ChatCredentials::register(panel.addr, "legacy-node", native).await;
         for (chat, status) in [(&manager, 401), (&new_manager, 403)] {

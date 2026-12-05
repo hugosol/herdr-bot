@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 
 import { ChatCreationDialog } from '../chats/ChatCreationDialog'
+import type { DurableChat } from '../controllers/chatController'
 import { NierTitleText } from '../app/NierTitleText'
 import { GitAheadIndicator } from './git/GitAheadIndicator'
 import { ZoneBrowser } from './browser/ZoneBrowser'
@@ -48,7 +49,9 @@ function describeFailure(result: ZoneResult, action: string): string {
 export function ZonesPanel({
   active,
   watchFeed,
+  onDurableLaunched,
 }: {
+  onDurableLaunched?: (chat: DurableChat) => void
   active: boolean
   watchFeed?: ZoneWatchFeed
 }) {
@@ -653,7 +656,7 @@ export function ZonesPanel({
       )}
 
       {chatZone !== null && (
-        <ChatCreationDialog zone={chatZone} onClose={() => setChatZone(null)} />
+        <ChatCreationDialog zone={chatZone} onDurableLaunched={onDurableLaunched} onClose={() => setChatZone(null)} />
       )}
     </section>
   )

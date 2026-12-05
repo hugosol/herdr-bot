@@ -53,8 +53,8 @@ async fn manual_resend_keeps_original_report_and_stops_notifying_after_receipt()
         agent["agent"] = json!("pi");
         agent["agent_session"] = json!({"source":"herdr:pi","agent":"pi","kind":"path","value":f.root.path().join(format!("{identity}.jsonl"))});
     }
-    let target = current["pane_id"].clone();
-    assert_ne!(target, original["pane_id"]);
+    let target = current["name"].clone();
+    assert_ne!(target, original["name"]);
     f.herdr.set_behavior(json!({"agents":[current]}));
     let before_resend = prompts(&f);
     let view = format!("/api/chief/reports/{id}/view");
@@ -138,8 +138,9 @@ async fn restored_independent_sender_and_direct_manager_resend_original_without_
         if let Some(independent) = independent {
             f.restore("same-task-other-chat", &independent).await;
             let denied = f.agent("same-task-other-chat", &format!("{path}/resend"), json!({})).await;
-            assert_eq!(denied.status, 403, "{}", denied.body);
+            assert_eq!(denied.status, 401, "{}", denied.body);
         }
+        assert_eq!(body(get_over_tcp(f.server.addr(), "/api/chief").await, 200), json!({"current":null}));
         assert_eq!(prompts(&f), before_resume, "neither resumed Chat replays its original input");
         assert_eq!(body(get_over_tcp(f.server.addr(), &filter).await, 200), delegations);
         let runs_after = body(get_over_tcp(f.server.addr(), "/api/workflow/runs").await, 200);
@@ -284,6 +285,10 @@ async fn pending_resend_rechecks_receipt_and_chief_after_external_inventory() {
 }
 
 async fn replacement_chief(f: &Fixture, id: &str) {
+    let current = body(get_over_tcp(f.server.addr(), "/api/chief").await, 200);
+    if let Some(claim) = current["current"]["claimId"].as_str() {
+        post(&f.server, "/api/chief/release", json!({"claimId":claim})).await;
+    }
     let tasks = body(get_over_tcp(f.server.addr(), "/api/tasks").await, 200);
     let task = tasks["tasks"].as_array().unwrap().iter().find(|task| task["name"] == "entry").unwrap();
     f.start_chief(id, task).await;
@@ -392,8 +397,13 @@ async fn concurrent_receivers_grant_processing_once_and_preserve_receipt_after_r
     let receipt = results[0]["receipt"].clone();
     drop(f.server);
     f.server = TestServer::start(&f.config).await;
-    f.restore("chief-a", &chief).await;
+    assert_eq!(body(get_over_tcp(f.server.addr(), "/api/chief").await, 200), json!({"current":null}));
     assert_eq!(body(get_over_tcp(f.server.addr(), &receipt_path).await, 200), json!({"received":true,"receipt":receipt}));
+    assert_eq!(body(get_over_tcp(f.server.addr(), "/api/chief/reports").await, 200)["reports"], json!([sent["report"]]));
+    f.restore("chief-a", &chief).await; // Explicit public Resume, not reconnect.
+    let current = body(get_over_tcp(f.server.addr(), "/api/chief").await, 200);
+    assert_eq!(current["current"]["chatId"], chief.chat_id);
+    assert_ne!(current["current"]["claimId"], receipt["claimId"]);
     let duplicate = f.agent_ok("chief-a", &receive_path, json!({})).await;
     assert_eq!(duplicate["received"], true);
     assert_eq!(duplicate["process"], false);

@@ -138,9 +138,9 @@ async fn dap_launches_deliver_native_manifests_and_recheck_central_references() 
     config.suites.lsp_directory = root.path().join("language servers");
     config.herdr.executable = herdr.executable().to_path_buf();
     let roots_file = root.path().join("paths.toml");
-    fs::write(&roots_file, "[roots]\nadapters = 'owned programs'\n").unwrap();
+    fs::write(&roots_file, "[core.roots]\nadapters = 'owned programs'\n").unwrap();
     config.roots = herdr_bot::paths::Roots::load(&roots_file).unwrap();
-    let mut rooted = json!({"command":"${roots.adapters}/codelldb.exe", "languages":["rust"],
+    let mut rooted = json!({"command":"${core.roots.adapters}/codelldb.exe", "languages":["rust"],
         "connectMode":"tcp", "args":["--port", "${port}", "./literal"],
         "rootMarkers":["Cargo.toml"], "launchDefaults":{"program":"./target/debug/example.exe"}});
     let relative = json!({"command":"./relative.exe", "fileTypes":[".rs"]});
@@ -148,7 +148,7 @@ async fn dap_launches_deliver_native_manifests_and_recheck_central_references() 
     let rooted_file = common::write_suite_resource(&config.suites.dap_directory, "rooted", rooted.clone());
     common::write_suite_resource(&config.suites.dap_directory, "relative", relative);
     common::write_suite_resource(&config.suites.dap_directory, "bare", bare);
-    common::write_suite_resource(&config.suites.dap_directory, "unused", json!({"command":"${roots.unavailable}/unused.exe"}));
+    common::write_suite_resource(&config.suites.dap_directory, "unused", json!({"command":"${core.roots.unavailable}/unused.exe"}));
     common::write_suite_resource(&config.suites.lsp_directory, "fixture-lsp", json!({"command":"fixture-lsp"}));
     fs::write(&config.suites.definition_file, json!({"suites":[
         {"id":"dap-only-omp", "name":"DAP only · OMP", "harness":"omp", "dap":["rooted", "relative", "bare"]},
@@ -161,7 +161,7 @@ async fn dap_launches_deliver_native_manifests_and_recheck_central_references() 
         let task = save_task(&server, suite, suite).await;
         let launch = launch_body(&server, &task).await;
         if index == 1 {
-            rooted["command"] = json!("${roots.adapters}/updated.exe");
+            rooted["command"] = json!("${core.roots.adapters}/updated.exe");
             let definition = json!({"name":"Rooted", "description":"Edited via HTTP", "config":rooted});
             let response = request_json_over_tcp(server.addr(), "PUT", "/api/suites/resources/dap/rooted", Some(&definition.to_string())).await;
             assert_eq!(response.status, 200, "{}", response.body);
@@ -398,6 +398,7 @@ async fn publication_scenarios(resources: bool) {
         config.suites.definition_file = root.path().join("suites.json");
         config.suites.mcp_directory = root.path().join("mcp");
         config.suites.generated_directory = root.path().join("generated");
+        config.sessions.history_file = root.path().join("history.json");
         config.herdr.executable = herdr.executable().to_owned();
         config.suites.lsp_directory = root.path().join("lsp");
         for (id, command) in [("PUBLICATION-A-193", "MCP-A-461"), ("PUBLICATION-B-827", "MCP-B-902")] {

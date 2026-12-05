@@ -57,17 +57,26 @@ impl Scenario {
         Self::with_settings(seconds, None).await
     }
     async fn with_settings(seconds: u64, proxy: Option<String>) -> Self {
+        Self::configure(seconds, |mut config, _| {
+            config.proxy = proxy;
+            config
+        }).await
+    }
+
+    async fn with_local(local: &str) -> Self {
+        Self::configure(5400, |config, directory| common::load_local_config(config, directory, local)).await
+    }
+
+    async fn configure(seconds: u64, setup: impl FnOnce(herdr_bot::Config, &std::path::Path) -> herdr_bot::Config) -> Self {
         let data = TempDir::new("dispatch records");
         let herdr = HerdrFixture::new("dispatch external");
         let fixtures = common::repo_fixtures_dir();
         let mut config = common::config(&fixtures.join("operations/success.bat"), &fixtures.join("operations"));
-        config.proxy = proxy;
         config.data_directory = data.path().join("data");
         config.sessions.history_file = data.path().join("session-history.json");
         // The controlled host acknowledges startup but has no periodic heartbeat loop.
         config.sessions.online_timeout_seconds = herdr_bot::config::SessionWindowSeconds::new(120).unwrap();
         config.tasks.storage_file = data.path().join("tasks.json");
-        config.prompts_file = data.path().join("prompts.local.toml");
         let mut catalog: toml::Value = toml::from_str(&fs::read_to_string(&config.tasks.metadata_file).unwrap()).unwrap();
         for entry in catalog["extensions"].as_array_mut().unwrap() {
             let path = data.path().join(format!("{}.ts", entry["id"].as_str().unwrap()));
@@ -88,6 +97,7 @@ impl Scenario {
         fs::create_dir_all(&config.scheduler.map_directory).unwrap();
         fs::create_dir_all(&config.scheduler.bot_directory).unwrap();
         common::install_bot_scripts(&config.scheduler.bot_directory);
+        let config = setup(config, data.path());
         let sessions = herdr_bot::sessions::SessionsState::with_policy(config.sessions.policy());
         let (app, state) = herdr_bot::app_with_state(
             &config,
@@ -119,8 +129,8 @@ impl Scenario {
     }
     async fn start(&self, identity: &str) -> Value {
         self.herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":identity},"native_cwd":self.data.path()}));
-        let response = post_json_over_tcp(self.server.addr(), "/api/scheduler/maps/work.json/runs", &json!({"managerTaskId":self.manager_task,"zone":self.zone,"userInput":"MANAGER-USER-SECRET"}).to_string()).await;
-        assert_eq!(response.status, 201, "{}", response.body);
+        let response = common::launch_map(self.server.addr(), "/api/scheduler/maps/work.json/launch-preview", &json!({"managerTaskId":self.manager_task,"zone":self.zone,"userInput":"MANAGER-USER-SECRET"}).to_string()).await;
+        assert_eq!(response.status, 200, "{}", response.body);
         let mut started: Value = serde_json::from_str(&response.body).unwrap();
         started["run"] = self.prepare_fixture(identity).await.expect("new fixture run is not prepared yet");
         started

@@ -35,12 +35,12 @@ python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-suite-pi-mode `
 `$EVIDENCE_DIR` 必须尚不存在，禁止接管旧运行。隔离配置只声明真实、只读依赖：
 
 ```toml
-[roots]
+[core.roots]
 herdr = 'C:/installed/herdr'
 pi_package = 'D:/node_modules/@earendil-works/pi-coding-agent'
 ```
 
-路径根由当前 worktree 的 `herdr-paths` 解析，不读取 `paths.local.toml`，不需要用户业务根、
+路径根由当前 worktree 的 `herdr-paths` 解析，不读取 `config.local.toml`，不需要用户业务根、
 用户 Pi 配置或 auth store。声明的 Pi CLI 必须与 PATH launcher 旁实际包的字节身份一致，
 不会静默切换安装副本。backend 必须在该 worktree 的独立 `CARGO_TARGET_DIR` 内；入口用
 当前源码执行一次离线 Cargo build，并比对公开构建产物与传入二进制的 SHA-256。Cargo

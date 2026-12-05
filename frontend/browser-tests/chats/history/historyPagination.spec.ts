@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
-import { historyChat, registerChat, startServer, type E2EServer } from '../../support/support'
+import { historyCatalog, historyChat, registerChat, startServer, type E2EServer } from '../../support/support'
 
 // Approved seams: S1 real delivered browser and S2 independent HTTP client.
 // Disk fixtures are time-boundary inputs, not an assertion side channel.
@@ -10,12 +10,12 @@ test.afterEach(async () => { await server?.cleanup(); server = null })
 
 function seed(count: number) {
   const file = path.join(path.dirname(server!.configPath), 'session-history.json')
-  fs.writeFileSync(file, JSON.stringify(Array.from({ length: count }, (_, i) => historyChat({
+  fs.writeFileSync(file, JSON.stringify(historyCatalog(Array.from({ length: count }, (_, i) => historyChat({
     sessionId: `native-${String(i + 1).padStart(3, '0')}`,
     sessionName: `Conversation ${i + 1}`,
     agentType: 'omp', cwd: 'C:/project/' + 'long-directory-'.repeat(18),
     firstRecordedAt: 946684800000 + (i + 1) * 1000, sessionFile: null,
-  }))))
+  })))))
   return file
 }
 
@@ -80,7 +80,7 @@ test('history stays still until navigation and always reopens with fresh durable
   await page.getByRole('button', { name: '查看历史会话' }).click()
   await names(page, range(123, 74))
   expect(reads).toHaveLength(1)
-  await register('native-123', 'New independent arrival')
+  await register('new-independent-arrival', 'New independent arrival')
   // Deliberate bounded no-refresh observation, longer than the 5s maintenance
   // cadence; not a scheduling sleep used to make an async operation succeed.
   await page.waitForTimeout(6100)
@@ -111,7 +111,7 @@ for (const count of [0, 50, 51]) {
     await page.goto(server.baseURL)
     await page.getByRole('button', { name: '查看历史会话' }).click()
     if (count === 0) {
-      await expect(page.getByText('尚无历史会话。成功接入的对话会收录在这里。', { exact: true })).toBeVisible()
+      await expect(page.getByText('尚无历史会话。已登记的会话会收录在这里。', { exact: true })).toBeVisible()
       await expect(page.locator('.history-table')).toHaveCount(0)
     } else await names(page, range(count, count === 51 ? 2 : 1))
     await expect(page.getByRole('button', { name: '首页', exact: true })).toBeDisabled()
@@ -142,7 +142,7 @@ test('page read failure is explicit and never a fabricated empty page', async ({
   fs.writeFileSync(file, 'not valid JSON')
   await page.getByRole('button', { name: '下一页', exact: true }).click()
   await expect(page.getByRole('alert')).toContainText('读取历史会话失败')
-  await expect(page.getByText('尚无历史会话。成功接入的对话会收录在这里。', { exact: true })).toHaveCount(0)
+  await expect(page.getByText('尚无历史会话。已登记的会话会收录在这里。', { exact: true })).toHaveCount(0)
   await expect(page.locator('.history-table')).toHaveCount(0)
   await expect(page.getByRole('navigation', { name: '历史分页' })).toHaveCount(0)
   fs.writeFileSync(file, saved)

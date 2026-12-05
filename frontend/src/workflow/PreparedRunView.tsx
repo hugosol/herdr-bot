@@ -1,6 +1,8 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import type { WorkflowMap } from '../controllers/schedulerController'
-import { savePreparedLaunchOptions, startPreparedRun, validatePreparedRun, type Preparation, type RunDetail, type RunPreflightInput, type RunPreflightResult } from '../controllers/workflowController'
+import { loadRun, savePreparedLaunchOptions, previewPreparedMapLaunch, validatePreparedRun, type MapLaunchPreview, type Preparation, type RunDetail, type RunPreflightInput, type RunPreflightResult } from '../controllers/workflowController'
+import type { DurableChat } from '../controllers/chatController'
+import { MapLaunchConfirmation } from './launch/MapLaunchConfirmation'
 import { MapGraph } from '../scheduler/maps/MapGraph'
 import { MapNodeDetails } from '../scheduler/maps/MapNodeDetails'
 import { MapRulesSummary } from '../scheduler/maps/MapRulesEditor'
@@ -36,14 +38,16 @@ function AutomaticOptions({ preparation }: { preparation: Preparation }) {
   </section>
 }
 
-export function PreparedRunView({ preparation, map, mapError, active, refreshRevision, onSaved }: {
+export function PreparedRunView({ preparation, map, mapError, active, refreshRevision, onSaved, onDurableLaunched }: {
   preparation: Preparation; map: WorkflowMap | null; mapError?: string | null; active: boolean;
-  refreshRevision: number; onSaved: (detail: RunDetail) => void;
+  refreshRevision: number; onSaved: (detail: RunDetail) => void; onDurableLaunched: (chat: DurableChat) => void;
 }) {
   const { id, mapPath, launchOptions } = preparation
   const manual = preparation.mode === 'manual'
   const [draft, setDraft] = useState<RunPreflightInput | null>(null)
-  const [busy, setBusy] = useState(false)
+  const [working, setBusy] = useState(false)
+  const [preview, setPreview] = useState<MapLaunchPreview | null>(null)
+  const busy = working || preview !== null
   const [error, setError] = useState<string | null>(null)
   const [result, setResult] = useState<RunPreflightResult | null>(null)
   const valid = useRef(true)
@@ -82,10 +86,10 @@ export function PreparedRunView({ preparation, map, mapError, active, refreshRev
           break
         }
         case 'start': {
-          const started = await startPreparedRun(id)
+          const prepared = await previewPreparedMapLaunch(id)
           if (!valid.current) return
-          if (started.kind === 'execution') onSaved(started)
-          else setResult(started)
+          if ('previewId' in prepared) setPreview(prepared)
+          else setResult(prepared)
           break
         }
       }
@@ -98,6 +102,13 @@ export function PreparedRunView({ preparation, map, mapError, active, refreshRev
 
   const check = <button type="button" disabled={busy || draft !== null} onClick={() => void command('validate')}>校验</button>
   return <div className="workflow-prepared">
+    {preview && <MapLaunchConfirmation active={active} key={preview.previewId} preview={preview} onClose={() => setPreview(null)} onStarted={result => {
+      setPreview(null)
+      if (result.kind === 'durable') onDurableLaunched(result.chat)
+      else void loadRun(result.runId).then(detail => { if (valid.current) onSaved(detail) }).catch(failure => {
+        if (valid.current) setError(`已取得启动回执，但读取运行结果失败：${String(failure)}。请刷新 Run，不要重复启动。`)
+      })
+    }} />}
     <section aria-label="Run Map 文件">
       <h3>可编辑的 Run Map</h3><p><code>{mapPath}</code></p>
       <p>在服务器上编辑此 Run 的 map.json，然后刷新 Run。不会修改共享 Map、Bot、Task 或 Suite。</p>

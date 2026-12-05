@@ -19,9 +19,9 @@ pub(crate) struct Preparation {
     kind: PreparationKind,
     origin: Origin,
     pub(super) id: String,
-    map: String,
+    pub(super) map: String,
     created_at: u64,
-    launch_options: preflight::RunPreflightRequest,
+    pub(super) launch_options: preflight::RunPreflightRequest,
 }
 
 impl Preparation {
@@ -39,7 +39,8 @@ impl Preparation {
             id: self.id, map: self.map, created_at: self.created_at,
             name: Some(checked.naming.manager_title()), naming: Some(checked.naming),
             manager_task_id: input.manager_task_id.clone(), manager_zone_id: Some(input.zone.clone()),
-            parent: match self.origin { Origin::Child { parent } => Some(parent), _ => None },
+            parent: match &self.origin { Origin::Child { parent } => Some(parent.clone()), _ => None },
+            origin: self.origin,
             zone: checked.zone_bindings[&input.zone].clone(), zone_bindings: checked.zone_bindings,
             workspace_name: checked.workspace_name,
             map_input: MapInput { run_input: input.user_input.clone(), files: input.file_inputs.clone() },
@@ -95,8 +96,7 @@ async fn read_prepared(state: &AppState, id: &str) -> Result<Preparation, RunErr
 pub(crate) async fn save_options(state: &AppState, id: &str, launch_options: preflight::RunPreflightRequest) -> RunResult {
     let lock = state.runs.operations.lock().await.entry(id.to_owned()).or_default().clone();
     let _operation = lock.lock().await;
-    let mut preparation = read_prepared(state, id).await?;
-    if !matches!(preparation.origin, Origin::Scheduler) { return Err(automatic_conflict()); }
+    let mut preparation = manual_preparation(state, id).await?;
     preparation.launch_options = launch_options;
     let failed = |message: &str| error(FailureKind::Failed, "run-prepare-save-failed", message);
     let record = serde_json::to_vec_pretty(&preparation).map_err(|cause| failed(&cause.to_string()))?;
@@ -107,88 +107,83 @@ pub(crate) async fn save_options(state: &AppState, id: &str, launch_options: pre
     Ok(RunOutcome::Value(preparation.view(state)))
 }
 
-pub(crate) async fn validate(state: &AppState, id: &str) -> RunResult {
+pub(super) async fn manual_preparation(state: &AppState, id: &str) -> Result<Preparation, RunError> {
     let preparation = read_prepared(state, id).await?;
-    let (checked, _, _) = check_current(state, &preparation, None).await.map_err(RunError::Preflight)?;
-    Ok(RunOutcome::Value(serde_json::json!(checked)))
+    if !matches!(preparation.origin, Origin::Scheduler) { return Err(automatic_conflict()); }
+    if consumed_durable(state, id) {
+        return Err(RunError::Conflict(serde_json::json!({"code":"run-already-started","message":"此预启动副本已提交给 durable manager。"})));
+    }
+    Ok(preparation)
 }
 
-pub(super) async fn check_current(state: &AppState, preparation: &Preparation, approved_source: Option<&str>) -> Result<(
-    preflight::RunPreflight, crate::tasks::Task, crate::tasks::catalog::ResolvedPreset,
-), preflight::PreflightFailure> {
-    use crate::tasks::catalog::ExecutionRole;
+pub(super) fn consumed_durable(state: &AppState, id: &str) -> bool { durable_marker(state, id).is_file() }
+
+fn durable_marker(state: &AppState, id: &str) -> PathBuf { state.run_directory.join(id).join("durable-launch.json") }
+
+pub(super) async fn consume_durable(state: &AppState, id: &str, launch_id: &str) -> Result<(), RunError> {
+    let path = state.run_directory.join(id).join("durable-launch.json");
+    let value = serde_json::to_vec(&serde_json::json!({"launchId":launch_id})).expect("serializable launch identity");
+    state.runs.files.with(std::slice::from_ref(&path), |files| files.create(&path, &value)).and_then(|result| result)
+        .map_err(|e| preparation_error(&e.to_string()))
+}
+
+pub(crate) async fn validate(state: &AppState, id: &str) -> RunResult {
+    let preparation = manual_preparation(state, id).await?;
+    let checked = check_current(state, &preparation, launch::Scope::Scheduler).await
+        .map_err(|failure| RunError::PreparedRejected { id: id.to_owned(), failure })?;
+    Ok(RunOutcome::Value(serde_json::json!(checked.run)))
+}
+
+pub(super) async fn check_current(state: &AppState, preparation: &Preparation, scope: launch::Scope) -> Result<launch::Checked, preflight::PreflightFailure> {
     let source = state.runs.read_map_source(&Runs::map_path(state, &preparation.id)).await
         .map_err(|message| preflight::PreflightFailure::map("run-map-read-failed", message))?;
-    if approved_source.is_some_and(|approved| approved != source) {
-        return Err(preflight::PreflightFailure::map("delegation-map-changed", "Run Map 已与获确认的委派定义不同。本次未启动，请重新预览委派。".into()));
-    }
-    let root = preflight::DefinitionRoot::Copy { source_name: &preparation.map };
-    let checked = preflight::check_source(state, root, source, &preparation.launch_options).await?;
-    let role = if matches!(preparation.origin, Origin::Child { .. }) { ExecutionRole::NestedManager } else { ExecutionRole::Manager };
-    let (task, preset) = preflight::manager_preset(state, &preparation.launch_options.manager_task_id, role).await?;
-    Ok((checked, task, preset))
+    launch::inspect(state, &preparation.map, Some(source), &preparation.launch_options, scope, None, &[]).await
 }
 
 pub(crate) fn manager_preview_context<'a>(state: &'a AppState, id: &'a str, zone: &str, input: &'a MapInput) -> crate::prompts::ManagerContext<'a> {
     crate::prompts::ManagerContext { id, map: Runs::frozen_map_path(state, id), files: Runs::prompt_files(state, id, zone), input }
 }
 
-pub(crate) enum AutomaticStart {
-    Trigger,
-    Chief {
-        launch: crate::chief_delegation::Launch,
-        approved_source: String,
-        task: crate::tasks::Task,
-        cwd: String,
-        args: Vec<String>,
-    },
+pub(super) async fn commit_native(
+    state: &AppState, preparation: Preparation, checked: preflight::RunPreflight, task: crate::tasks::Task,
+    preset: crate::tasks::catalog::ResolvedPreset, delegation: Option<crate::chief_delegation::Launch>,
+    operation: tokio::sync::MutexGuard<'_, ()>,
+) -> Result<RootLaunch, RunError> {
+    let (run, source) = preparation.into_execution(checked);
+    if let Err(message) = freeze(state, &run, source).await {
+        if let Some(launch) = delegation {
+            launch.fail_before_run("run-freeze-failed", &message).map_err(|cause|
+                error(FailureKind::Failed, "delegation-save-failed", &format!("{message}；委派失败状态无法保存：{cause}")))?;
+        }
+        return Err(error(FailureKind::Failed, "run-freeze-failed", &message));
+    }
+    state.runs.active.lock().await.insert(run.id.clone(), None);
+    drop(operation);
+    Ok(run_root(state, run, task, preset, delegation).await)
 }
 
-pub(crate) async fn start(state: &AppState, id: String, authority: Option<AutomaticStart>) -> Result<RootLaunch, RunError> {
+pub(crate) async fn commit_chief(
+    state: &AppState, preparation: Preparation, checked: launch::Checked, delegation: crate::chief_delegation::Launch,
+) -> Result<RootLaunch, RunError> {
     let state = state.clone();
-    // Own the transition and launch together even when the HTTP caller disconnects.
     tokio::spawn(async move {
+        let lock = state.runs.operations.lock().await.entry(preparation.id.clone()).or_default().clone();
+        let operation = lock.lock().await;
+        let launch::Manager::Native(preset) = checked.manager else { unreachable!("native chief scope") };
+        commit_native(&state, preparation, checked.run, checked.task, preset, Some(delegation), operation).await
+    }).await.map_err(|cause| error(FailureKind::Failed, "run-start-interrupted", &cause.to_string()))?
+}
+
+pub(super) async fn start_trigger(state: &AppState, preparation: Preparation) -> Result<RootLaunch, RunError> {
+    let state = state.clone();
+    tokio::spawn(async move {
+        let id = preparation.id.clone();
         let lock = state.runs.operations.lock().await.entry(id.clone()).or_default().clone();
         let operation = lock.lock().await;
-        let preparation = read_prepared(&state, &id).await?;
-        let approved_source = match (&preparation.origin, &authority) {
-            (Origin::Scheduler, None) | (Origin::Trigger { .. }, Some(AutomaticStart::Trigger)) => None,
-            (Origin::Chief { delegation_id }, Some(AutomaticStart::Chief { launch, approved_source, .. })) if delegation_id == &launch.id => Some(approved_source.as_str()),
-            _ => return Err(automatic_conflict()),
-        };
-        let admission = async {
-            let (checked, task, preset) = check_current(&state, &preparation, approved_source).await
-                .map_err(|failure| RunError::PreparedRejected { id: id.clone(), failure })?;
-            if let Some(AutomaticStart::Chief { task: approved, cwd, args, .. }) = &authority
-                && (approved != &task || cwd != &checked.zone_bindings[&preparation.launch_options.zone]
-                    || *args != crate::chats::agent_launch_args(&preset.env, Some(&preset.trigger)))
-            {
-                let failure = preflight::PreflightFailure::map("delegation-launch-changed", "管理者 Task、zone 或发起配置已变化；本次未启动，请重新预览委派。".into());
-                return Err(RunError::PreparedRejected { id: id.clone(), failure });
-            }
-            let (run, source) = preparation.into_execution(checked);
-            freeze(&state, &run, source).await.map_err(|message| error(FailureKind::Failed, "run-freeze-failed", &message))?;
-            Ok::<_, RunError>((run, task, preset))
-        }.await;
-        let delegation = match authority { Some(AutomaticStart::Chief { launch, .. }) => Some(launch), _ => None };
-        let (run, task, preset) = match admission {
-            Ok(admitted) => admitted,
-            Err(error) => {
-                if let Some(launch) = delegation {
-                    let (code, message) = match &error {
-                        RunError::PreparedRejected { failure, .. } => ("run-preflight-rejected", failure.message()),
-                        RunError::Failed(value) => ("run-freeze-failed", value["message"].as_str().expect("freeze error message").to_owned()),
-                        _ => unreachable!("only admission or record persistence can fail here"),
-                    };
-                    launch.fail_before_run(code, &message).map_err(|cause|
-                        super::error(FailureKind::Failed, "delegation-save-failed", &format!("{message}；委派失败状态无法保存：{cause}")))?;
-                }
-                return Err(error);
-            }
-        };
-        state.runs.active.lock().await.insert(id, None);
-        drop(operation);
-        Ok(run_root(&state, run, task, preset, delegation).await)
+        let checked = check_current(&state, &preparation, launch::Scope::Trigger).await
+            .map_err(|failure| RunError::PreparedRejected { id, failure })?;
+        let launch::Manager::Native(preset) = checked.manager else { unreachable!("trigger scope") };
+        commit_native(&state, preparation, checked.run, checked.task, preset, None, operation).await
     }).await.map_err(|cause| error(FailureKind::Failed, "run-start-interrupted", &cause.to_string()))?
 }
 

@@ -38,7 +38,7 @@ not inspect adjacent user data. They are copied as source into the test's ambien
 extension discovery fixture for source-less recovery, never as credentials.
 
 ```toml
-[roots]
+[core.roots]
 herdr = 'C:/installed/herdr'
 pi_package = 'D:/node_modules/@earendil-works/pi-coding-agent'
 omp_package = 'D:/node_modules/@oh-my-pi/pi-coding-agent'

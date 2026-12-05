@@ -413,11 +413,11 @@ fn write_process_config(dir: &TempDir, registry: &Path) -> PathBuf {
     fs::write(
         &config_path,
         format!(
-            "listen_addr = \"127.0.0.1:0\"\n\n\
+            "core.server.listen_addr = \"127.0.0.1:0\"\n\n\
              [operations.start]\nscript = '{script}'\nworking_directory = '{operations}'\n\n\
              [operations.stop]\nscript = '{script}'\nworking_directory = '{operations}'\n\n\
              [mdns]\nenabled = false\n\n\
-             [herdr]\nworkspace_name = 'bot-playground'\n\n\
+             [core.herdr]\nworkspace_name = 'bot-playground'\n\n\
              [tasks]\nmetadata_file = '{metadata}'\n\n\
              [zones]\nregistry_file = '{registry}'\n",
             metadata = common::test_metadata_file().display(),

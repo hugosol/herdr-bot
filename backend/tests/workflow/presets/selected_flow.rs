@@ -164,8 +164,7 @@ async fn selected_flow_executes_by_stable_identity_without_inventory_gate() {
     let reference = s.data.path().join(MATERIAL);
     fs::create_dir_all(reference.parent().unwrap()).unwrap();
     fs::copy(repo().join(MATERIAL), &reference).unwrap();
-    let root = s.data.path().to_string_lossy().replace('\\', "/");
-    fs::write(&s.config.prompts_file, format!("herdr-bot-path = '{root}'\nherdr-bot-api-url = 'http://127.0.0.1'\n")).unwrap();
+    let material_pointer = reference.to_string_lossy().replace('\\', "/");
 
     // A controlled suite supplies the original suite ID to the recording host;
     // it does not substitute the shipped Task, model selection or skill text.
@@ -173,6 +172,7 @@ async fn selected_flow_executes_by_stable_identity_without_inventory_gate() {
     s.config.suites.definition_file = s.data.path().join("suites.json");
     s.config.suites.generated_directory = s.data.path().join("generated-suites");
     fs::write(&s.config.suites.definition_file, r#"{"suites":[{"id":"codebase-exploration-omp","name":"Controlled local suite · OMP","harness":"omp"}]}"#).unwrap();
+    s.config = common::load_local_config(s.config, s.data.path(), "[core.roots]\nproject = '.'\nmeta_data = '${core.roots.project}/meta-data'\n[core.values]\napi_url = 'http://127.0.0.1'\n");
     s.server = TestServer::start(&s.config).await;
     s.herdr.set_workspaces(json!([
         {"workspace_id":"w-manager","label":s.data.path().file_name().unwrap().to_str().unwrap()},
@@ -186,7 +186,6 @@ async fn selected_flow_executes_by_stable_identity_without_inventory_gate() {
     assert_eq!(ids.len(), 4);
     assert!(ids.iter().any(|bot| bot["id"] == "bot-map-plan-workflow" && bot["map_file"] == MAP && bot["name"] == "创建map"));
     let tasks = read(&s, "/api/tasks").await;
-    let material_pointer = format!("{root}/{MATERIAL}");
     let phases = [
         ("outline", "概要规划", "grill-with-docs", "draft-standalone-outline"),
         ("generate_map", "Map 转换", "", "draft-standalone-generate"),
@@ -220,7 +219,7 @@ async fn selected_flow_executes_by_stable_identity_without_inventory_gate() {
     let input = "Fixture only: prepare an inventory note; do not run the generated Map.";
     let manager_task = "task-18e2c2827c484128-0";
     assert!(tasks["tasks"].as_array().unwrap().iter().any(|task| task["id"] == manager_task && task["taskType"] == "manager"));
-    let start = post(&s, "/api/scheduler/maps/plan_workflow.json/runs", json!({"managerTaskId":manager_task,"zone":"manager","userInput":input}), 201).await;
+    let start = common::launch_row(s.server.addr(), "/api/scheduler/maps/plan_workflow.json/launch-preview", json!({"managerTaskId":manager_task,"zone":"manager","userInput":input}), 200).await;
     let run = format!("/api/workflow/runs/{}", start["id"].as_str().unwrap());
     let current = read(&s, &run).await;
     assert_eq!(current["run"]["mapInput"], json!({"runInput":input,"files":[]}));
@@ -250,7 +249,7 @@ async fn selected_flow_executes_by_stable_identity_without_inventory_gate() {
         let received = submissions(&s);
         assert_eq!(received.len(), before + 1);
         let prompt = common::prompt_body(&received[before]);
-        assert!(prompt.contains(input) && prompt.contains(&material_pointer), "{prompt}");
+        assert!(prompt.contains(input) && prompt.replace('\\', "/").contains(&material_pointer), "{prompt}");
         if !skill.is_empty() { assert!(prompt.starts_with(&format!("/skill:{skill} "))); }
         let outputs = match node {
             "outline" => {

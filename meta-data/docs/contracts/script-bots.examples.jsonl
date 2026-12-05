@@ -60,6 +60,8 @@
 {"id":"legacy-guide-fields","definition":"bot","valid":false,"value":{"id":"archived","name":"Archive","when":"","description":"","input_rule":"","output_rule":"","plan_guide":"old","node_guide":"old"}}
 {"id":"missing-output-summary","definition":"bot","valid":false,"value":{"id":"incomplete","name":"Draft","when":"","description":"","input_rule":""}}
 {"id":"plain-draft-description","definition":"bot","valid":true,"value":{"id":"draft","name":"","when":"","description":"No heading required","input_rule":"","output_rule":"","group":null,"map_file":null,"script":null,"task_id":null}}
+{"id":"target-map-parameter-files","definition":"target_snapshot","valid":true,"value":{"type":"map","map_file":"review.json","configuration":{"title":"A","description":"","nodes":{},"map_input_rule":{"files":[{"id":"settings","required":true,"parameters":"json"},{"id":"notes","required":false,"parameters":"text"},{"id":"attachment","required":false}]}}}}
+{"id":"target-map-null-file-parameters","definition":"map_configuration","valid":false,"value":{"title":"A","description":"","nodes":{},"map_input_rule":{"files":[{"id":"settings","required":true,"parameters":null}]}}}
 {"id":"target-map-null-rule","definition":"map_configuration","valid":false,"value":{"title":"A","description":"","nodes":{},"map_output_rule":null}}
 {"id":"target-map-legacy-fields","definition":"map_configuration","valid":false,"value":{"title":"A","description":"","nodes":{},"input_requirements":"legacy","input_files":[]}}
 {"id":"target-map-output-item-required-forbidden","definition":"map_configuration","valid":false,"value":{"title":"A","description":"","nodes":{},"map_output_rule":{"files":[{"id":"report","required":false}]}}}

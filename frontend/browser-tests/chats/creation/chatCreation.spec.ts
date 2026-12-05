@@ -6,7 +6,7 @@ import path from 'node:path'
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
 
-import { confirmChatAdmission, registerChat, startServer, type E2EServer } from '../../support/support'
+import { confirmChatAdmission, fixtureChatConnection, registerChat, startServer, type E2EServer } from '../../support/support'
 import { zoneRowFor } from '../../support/ui'
 
 const TASK = {
@@ -91,6 +91,76 @@ async function waitForHerdrCall(page: Page, kind: string) {
 function callsOfKind(kind: string): Record<string, unknown>[] {
   return (server?.herdrCalls() ?? []).filter((call) => call.kind === kind)
 }
+
+test('发起 Chat 和 Task 页按 Bot 可见性筛选，隐藏项不可发起', async ({ page }, testInfo) => {
+  server = await startServer()
+  const zones = await prepareZones(server.baseURL)
+  const cases: { name: string; flags: (boolean | undefined)[]; shown: boolean }[] = [
+    { name: '全部隐藏', flags: [false, false], shown: false },
+    { name: '无关联', flags: [], shown: true },
+    { name: '可见', flags: [true], shown: true },
+    { name: '先隐藏后可见', flags: [false, true], shown: true },
+    { name: '先可见后隐藏', flags: [true, false], shown: true },
+    { name: '单项隐藏', flags: [false], shown: false },
+    { name: '默认可见', flags: [undefined], shown: true },
+  ]
+  const directory = path.join(server.cwd, 'meta-data', 'bots')
+  fs.mkdirSync(directory, { recursive: true })
+  for (const [index, entry] of cases.entries()) {
+    const task = await prepareTask(server.baseURL, { ...TASK, name: entry.name })
+    for (const [n, visible] of entry.flags.entries()) {
+      const id = 'bot-' + index + '-' + n
+      fs.writeFileSync(path.join(directory, id + '.json'), JSON.stringify({
+        id, name: id, task_id: task.id, visible,
+        when: '', description: '', input_rule: '', output_rule: '',
+      }))
+    }
+  }
+  await page.goto(server.baseURL)
+  const dialog = await openChatDialog(page, zones.normal, true)
+  const select = dialog.getByRole('combobox', { name: 'Task', exact: true })
+  await expect(select).toBeEnabled()
+  await expect(select.locator('option')).toHaveText([
+    '请选择 Task', ...cases.filter(entry => entry.shown).map(entry => entry.name + '（omp）'),
+  ])
+  await select.selectOption({ label: '先可见后隐藏（omp）' })
+  await expect(select.locator('option:checked')).toHaveText('先可见后隐藏（omp）')
+  await page.screenshot({ path: testInfo.outputPath('task-visibility.png'), fullPage: true })
+  await dialog.getByRole('button', { name: '关闭', exact: true }).click()
+  await page.getByRole('button', { name: '展开导航', exact: true }).click()
+  await page.getByTestId('tab-tasks').click()
+  const toggle = page.getByRole('button', { name: '仅显示 visible Task' })
+  const list = page.getByTestId('task-list')
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true')
+  for (const entry of cases) {
+    await expect(list.getByRole('heading', { name: entry.name, exact: true })).toHaveCount(entry.shown ? 1 : 0)
+  }
+  await page.screenshot({ path: testInfo.outputPath('task-visible-default.png'), fullPage: true })
+  await toggle.click()
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false')
+  for (const entry of cases) {
+    const row = list.getByTestId('task-item').filter({ has: page.getByRole('heading', { name: entry.name, exact: true }) })
+    await expect(row).toBeVisible()
+    await expect(row.getByTestId('task-create-chat')).toHaveCount(entry.shown ? 1 : 0)
+    await expect(row.getByTestId('task-edit')).toBeEnabled()
+    await expect(row.getByTestId('task-delete')).toBeEnabled()
+  }
+  await page.getByRole('searchbox', { name: '搜索 Task' }).fill('单项隐藏')
+  await toggle.click()
+  await expect(list.getByTestId('task-item')).toHaveCount(0)
+  await page.getByRole('button', { name: '清除筛选', exact: true }).click()
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false')
+  await expect(list.getByTestId('task-item')).toHaveCount(cases.length)
+  await page.getByTestId('tab-files').click()
+  await page.getByTestId('tab-tasks').click()
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true')
+  await expect(list.getByTestId('task-item')).toHaveCount(cases.filter(entry => entry.shown).length)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(toggle).toBeVisible()
+  await toggle.click()
+  await expect(list.getByTestId('task-item')).toHaveCount(cases.length)
+  await page.screenshot({ path: testInfo.outputPath('task-visible-mobile.png'), fullPage: true })
+})
 
 for (const [choice, expected] of [
   ['code-review', '/skill:code-review 固定指示\n\n本次输入'],
@@ -185,8 +255,8 @@ test('Chat 单次切换 agent 和 Suite 后保存实际启动选项，不修改 
 
   const historyFile = path.join(root, 'session-history.json')
   const history = JSON.parse(fs.readFileSync(historyFile, 'utf8'))
-  expect(history).toEqual([expect.objectContaining({
-    sessionName: '审查 · pi', agentType: 'pi', sourceTaskId: task.id,
+  expect(history.sessions).toEqual([expect.objectContaining({
+    launchTitle: '审查 · pi', agentType: 'pi', sourceTaskId: task.id,
     launchOptions: expect.objectContaining({
       agent: 'pi', suite: 'pi-launch', taskType: 'normal', role: 'standalone',
       input, zoneId: zones.normal, workspaceTarget: 'default', chatNameRule: '{task.name} · {agent}',
@@ -207,7 +277,7 @@ test('App 创建在默认 Space 降级后显示实际位置并等待原生 ready
   const host = path.join(directory, 'herdr', 'herdr-fixture.exe')
   fs.writeFileSync(path.join(directory, 'herdr', 'chat-app-mode'), '')
   let config = fs.readFileSync(server.configPath, 'utf8')
-    .replace('[herdr]', `[herdr]\nbackend = 'app'\napp_executable = '${host}'\ncore_executable = '${host}'`)
+    .replace('[core.herdr]', `[core.herdr]\nbackend = 'app'\napp_executable = '${host}'\ncore_executable = '${host}'`)
   if (process.env.HERDR_BOT_ROUTING_STATIC !== undefined) {
     config = config.replace(/^static_directory = .*$/m, `static_directory = '${process.env.HERDR_BOT_ROUTING_STATIC}'`)
   }
@@ -231,7 +301,7 @@ test('App 创建在默认 Space 降级后显示实际位置并等待原生 ready
   const data = { launchId: argv[6], targetId: argv[7], agentType: 'omp', cwd: zones.normalPath, pid: 43127 }
   await jsonPost(server.baseURL, '/api/sessions/events', { kind: 'launch_identity', sessionId: 'browser-app-native', data })
   expect(callsOfKind('core_send')).toHaveLength(0)
-  const connection = await registerChat(server, 'browser-app-native', { ...data, launch: { launchId: data.launchId, targetId: data.targetId } })
+  const connection = await registerChat(server, 'browser-app-native', { agentType: data.agentType, cwd: data.cwd, pid: data.pid, launch: { launchId: data.launchId, targetId: data.targetId } })
   await jsonPost(server.baseURL, '/api/sessions/events', { kind: 'launch_ready', sessionId: 'browser-app-native', data })
   await expect(dialog.getByTestId('chat-create-stage')).toHaveText('正在初始化输入')
   expect(callsOfKind('core_send')).toHaveLength(0)
@@ -298,7 +368,7 @@ test('从普通目录与 Git 工作树对应的 zone 行发起 Chat：预览名�
   await jsonPost(server.baseURL, '/api/sessions/events', { kind: 'launch_identity', sessionId: 'browser-owned-native', data })
   await expect(dialog.getByTestId('chat-create-stage')).toHaveText('正在初始化输入')
   expect(callsOfKind('agent_prompt')).toHaveLength(0)
-  const connection = await registerChat(server, 'browser-owned-native', { ...data, launch: { launchId: data.launchId, targetId: data.targetId } })
+  const connection = await registerChat(server, 'browser-owned-native', { agentType: data.agentType, cwd: data.cwd, pid: data.pid, launch: { launchId: data.launchId, targetId: data.targetId } })
   await jsonPost(server.baseURL, '/api/sessions/events', { kind: 'launch_ready', sessionId: 'browser-owned-native', data })
   await expect(dialog.getByTestId('chat-create-stage')).toHaveText('正在初始化输入')
   expect(callsOfKind('agent_prompt')).toHaveLength(0)
@@ -398,7 +468,7 @@ test('P28 P50 原进程被替换时页面显示取消且不向新 owner 提交',
   expect(terminalInputs(backend)).toEqual([])
 })
 
-test('P27 P50 外部输入已发生但响应不明确，页面不声称未发送', { tag: '@time-contract' }, async ({ page }) => {
+test('session-identity-fork-groups: P45 外部输入已发生但响应不明确，页面不声称未发送', { tag: '@time-contract' }, async ({ page }, info) => {
   const backend = server = await startServer({ herdr: { behavior: { invalid_prompt_response: true } } })
   const zones = await prepareZones(backend.baseURL)
   await prepareTask(backend.baseURL)
@@ -410,13 +480,18 @@ test('P27 P50 外部输入已发生但响应不明确，页面不声称未发送
   await expect(failure).toContainText('初始指示的投递结果未确认')
   await expect(failure).not.toContainText('初始指示未提交')
   await expect(dialog.getByTestId('chat-create-success')).toHaveCount(0)
+  const facts = dialog.getByTestId('chat-result')
+  await expect(facts.getByText('agent 已启动', { exact: true })).toBeVisible()
+  await expect(facts.getByText('Chat 已接入', { exact: true })).toBeVisible()
+  await expect(facts.getByText('初始指示投递结果未确认', { exact: true })).toBeVisible()
   expect(terminalInputs(backend)).toEqual([{ target: callsOfKind('agent_prompt')[0].target, text: '已写入但没有确认' }])
+  await page.screenshot({ path: info.outputPath('input-result-unconfirmed.png'), fullPage: true })
   expect(callsOfKind('agent_prompt')).toHaveLength(1)
   expect(backend.herdrTabs()).toHaveLength(1)
 })
 
-test('P24 P25 P26 P50 明确未提交时页面显示重试等待，第六次阻塞后停止', { tag: '@time-contract' }, async ({ page }) => {
-  server = await startServer({ herdr: { behavior: { block_prompt: true } } })
+test('session-identity-fork-groups: P45 P47 明确未提交时页面显示重试等待，第六次阻塞后停止', { tag: '@time-contract' }, async ({ page }) => {
+  server = await startServer({ herdr: { behavior: { block_prompt: true, native_session: { source: 'herdr:omp', agent: 'omp', kind: 'id', value: 'failure-controlled-native' } } } })
   const zones = await prepareZones(server.baseURL)
   await prepareTask(server.baseURL)
   await page.goto(server.baseURL)
@@ -428,14 +503,26 @@ test('P24 P25 P26 P50 明确未提交时页面显示重试等待，第六次阻�
 
   const stage = dialog.getByTestId('chat-create-stage')
   await expect(stage).toContainText(/初始指示未提交，1 秒后重试（最多重试 5 次）：.*controlled modal/)
+  const nativeId = 'failure-controlled-native'
+  const { chatId, token } = fixtureChatConnection(server, { sessionId: nativeId })
   expect(terminalInputs(server)).toEqual([])
   await expect(dialog.getByTestId('chat-create-submit')).toBeDisabled()
+  expect((await page.content()).includes(token), 'retrying page exposes a registration credential').toBe(false)
   await page.screenshot({ path: test.info().outputPath('initial-input-retrying.png'), fullPage: true })
 
   const failure = dialog.getByTestId('chat-create-failure')
   await expect(failure).toContainText('controlled modal', { timeout: 10_000 })
   await expect(failure).toContainText('初始指示未提交，不会自动重发')
   await expect(dialog.getByTestId('chat-create-success')).toHaveCount(0)
+  const facts = dialog.getByTestId('chat-result')
+  await expect(facts.getByText('agent 已启动', { exact: true })).toBeVisible()
+  await expect(facts.getByText('Chat 已接入', { exact: true })).toBeVisible()
+  await expect(facts.getByText('初始指示未提交', { exact: true })).toBeVisible()
+  expect((await page.content()).includes(token), 'failure page exposes a registration credential').toBe(false)
+  expect(server.diagnostics().includes(token), 'failure diagnostics expose a registration credential').toBe(false)
+  const history = await page.request.get(`${server.baseURL}/api/chats/history?chatId=${encodeURIComponent(chatId)}`)
+  expect(history.ok()).toBe(true)
+  expect((await history.json()).sessions).toMatchObject([{ chatId, records: [{ sessionId: nativeId }] }])
   await page.screenshot({ path: test.info().outputPath('initial-input-retries-exhausted.png'), fullPage: true })
 
   // The external host rejected all six attempts at the same target without creating a new Tab.

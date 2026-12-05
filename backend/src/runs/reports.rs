@@ -141,6 +141,8 @@ pub(crate) struct ContextRequest {
 }
 
 pub(crate) async fn node_context(state: AppState, input: ContextRequest) -> RunResult {
+    #[cfg(windows)]
+    if let Some(result) = crate::pi_durable::workflow::node_context(&state, &input.chat_id).await { return result; }
     let (run, node_id, execution_id) = match node_run(&state, &input.chat_id).await {
         Ok(binding) => binding,
         Err(response) => return Err(response),
@@ -163,6 +165,8 @@ pub(crate) struct ApproveRequest {
 // Native confirmation happens in the official host, never while holding a Run
 // permit. The execution ID comes from context, not a model-selected target.
 pub(crate) async fn node_approve(state: AppState, input: ApproveRequest) -> RunResult {
+    #[cfg(windows)]
+    if let Some(result) = crate::pi_durable::workflow::node_approve(&state, &input.chat_id, &input.execution_id, input.source).await { return result; }
     let (binding, node_id, execution_id) = node_run(&state, &input.chat_id).await?;
     if input.execution_id != execution_id {
         return Err(error(FailureKind::Invalid, "approval-execution-mismatch", "确认所针对的执行与会话归属不一致。"));
@@ -206,6 +210,8 @@ pub(crate) async fn node_approve(state: AppState, input: ApproveRequest) -> RunR
 
 pub(crate) async fn node_report(state: AppState, input: ReportRequest) -> RunResult {
     if state.caller_chat() != input.chat_id { return Err(RunError::Authentication(crate::sessions::SessionEventError::InvalidCredentials)); }
+    #[cfg(windows)]
+    if let Some(result) = crate::pi_durable::workflow::node_report(&state, &input.chat_id, &input.body, input.can_complete, &input.outputs).await { return result; }
     let mut ids = std::collections::BTreeSet::new();
     for file in &input.outputs {
         if file.id.trim().is_empty() || !ids.insert(&file.id) {
@@ -328,11 +334,8 @@ pub(super) async fn submit(state: AppState, run_id: String, node_id: String, exe
         let diagnostic = serde_json::json!({"event":"workflow-report-delivery","runId":report.run_id,"reportId":report.id,"targetChat":report.to});
         // Resolve the exact manager only after committing the report. A failed
         // lookup or failed send never changes or schedules the saved report.
-        use crate::report_delivery::{Notification, NotificationTarget};
-        let target = report.to.live_target(&state).await.map(|target| {
-            if target.is_app() { NotificationTarget::App(target) }
-            else { NotificationTarget::Tui(target.agent_name().expect("TUI target alias").to_owned()) }
-        }).map_err(|error| Notification::not_attempted(format!("未确认已保存报告的管理者目标：{error:?}")));
+        let target = report.to.live_target(&state).await
+            .map_err(|error| crate::report_delivery::Notification::not_attempted(format!("未确认已保存报告的管理者目标：{error:?}")));
         Ok(SavedReport { report, target, text, diagnostic })
     }).await
 }

@@ -4,6 +4,47 @@ import path from 'node:path'
 import { fixtureChatConnection, retireChat, startServer, type E2EServer } from '../../support/support'
 
 let server: E2EServer | null = null
+
+test('OMP continuation Resume displays and registers the actual native identity', async ({ page }) => {
+  server = await startServer({ herdr: {} })
+  const cwd = path.join(path.dirname(server.configPath), 'OMP continuation cwd')
+  fs.mkdirSync(cwd)
+  const original = path.join(cwd, 'original.jsonl')
+  const continued = path.join(cwd, 'continued.jsonl')
+  fs.writeFileSync(original, JSON.stringify({ type: 'session', id: 'original-omp', cwd }) + '\n')
+  fs.writeFileSync(continued, JSON.stringify({ type: 'session', id: 'continued-omp', cwd, continuationOf: 'original-omp' }) + '\n')
+  const reply = await fetch(`${server.baseURL}/api/sessions/events`, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ kind: 'register', sessionId: 'original-omp', data: {
+      agentType: 'omp', cwd, sessionFile: original, sessionName: 'Original OMP record',
+      forkSources: [{ kind: 'root', sessionId: 'original-omp' }],
+    } }),
+  })
+  expect(reply.status).toBe(200)
+  const connection = await reply.json()
+  await retireChat(server, connection)
+  server.setHerdrBehavior({ session_name: 'Continued OMP record', native_session: { agent: 'omp', source: 'herdr:omp', kind: 'path', value: continued } })
+  await page.goto(server.baseURL)
+  await page.getByRole('button', { name: '查看历史会话' }).click()
+  const row = page.getByRole('row').filter({ hasText: 'Original OMP record' })
+  const response = page.waitForResponse(r => r.url().endsWith('/api/chats/resume') && r.request().method() === 'POST')
+  await row.getByRole('button', { name: 'Resume', exact: true }).click()
+  const result = await (await response).json()
+  expect(result.outcome).toBe('restored')
+  expect(result.sessionId).toBe('continued-omp')
+  expect(result.sessionFile).toBe(continued)
+  expect(result.requestedSessionId).toBe('original-omp')
+  await expect(row.getByRole('status')).toContainText('已确认续接所选 OMP 对话')
+  await expect(row.getByRole('status')).toContainText('continued-omp')
+  const actualConnection = fixtureChatConnection(server, { sessionId: 'continued-omp' })
+  expect(actualConnection.chatId).toBe(connection.chatId)
+  expect(actualConnection.token).not.toBe(connection.token)
+  expect(server.herdrCalls().some(call => call.kind === 'agent_prompt')).toBe(false)
+  const history = await (await fetch(`${server.baseURL}/api/chats/history`)).json()
+  expect(history.sessions[0].records.map((record: { sessionId: string }) => record.sessionId).sort()).toEqual(['continued-omp', 'original-omp'])
+  await page.screenshot({ path: test.info().outputPath('omp-continuation-resume.png'), fullPage: true })
+})
+
 test.afterEach(async () => { await server?.cleanup(); server = null })
 
 // Approved S1/S2/S3: operate the delivered page, not a rendered component or
@@ -22,7 +63,7 @@ test('OMP history Resume confirms identity and focus without input, and exposes 
   ].map((line) => JSON.stringify(line)).join('\n') + '\n')
   const task = await fetch(`${server.baseURL}/api/tasks`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Different Bot', chatName: 'Bot Chat', agent: 'omp', model: 'gpt-6.1-sol', thinking: 'high', prompt: 'BOT INITIAL MUST NEVER BE SUBMITTED' }) })
   expect(task.status).toBe(200)
-  const register = await fetch(`${server.baseURL}/api/sessions/events`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sessionId: 'omp-browser-9ed4-exact', kind: 'register', data: { cwd, agentType: 'omp', sessionName: 'Historical OMP', sessionFile: native } }) })
+  const register = await fetch(`${server.baseURL}/api/sessions/events`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sessionId: 'omp-browser-9ed4-exact', kind: 'register', data: { cwd, agentType: 'omp', sessionName: 'Historical OMP', sessionFile: native, forkSources: [{ kind: 'root', sessionId: 'omp-browser-9ed4-exact' }] } }) })
   expect(register.status).toBe(200)
   const connection = await register.json()
   await retireChat(server, connection)
@@ -51,7 +92,7 @@ test('OMP history Resume confirms identity and focus without input, and exposes 
   const failed = page.waitForResponse((r) => r.url().endsWith('/api/chats/resume') && r.request().method() === 'POST')
   await row.getByRole('button', { name: 'Resume', exact: true }).click()
   expect((await (await failed).json()).code).toBe('native-session-mismatch')
-  await expect(row.getByRole('alert')).toContainText('OMP 加载的原生对话、会话文件或实际工作目录与历史不符')
+  await expect(row.getByRole('alert')).toContainText('原生会话标识或文件与所选历史记录不一致')
   await expect(row.getByRole('alert')).toContainText('尚未确认恢复成功')
   expect(server.herdrTabs()).toHaveLength(2)
   expect(server.herdrCalls().filter((c) => c.kind === 'agent_focus')).toHaveLength(1)

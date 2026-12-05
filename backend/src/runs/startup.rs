@@ -152,7 +152,16 @@ pub(super) async fn manager(
     });
     let mut message = result.as_ref().err().map(map_launch::Error::message);
     if let Some(launch) = &delegation
-        && let Err(error) = launch.finish_run(&run, &effects, message.as_deref())
+        && let Err(error) = launch.finish_run(&run, &effects, result.as_ref().err().zip(message.as_deref()).map(|(error, message)| {
+            use crate::chats::{Failure, FailureStage};
+            let stage = match stage {
+                "workspace" => FailureStage::Workspace,
+                "tab" => FailureStage::Tab,
+                "submit" => FailureStage::Submit,
+                _ => FailureStage::Start,
+            };
+            Failure { stage, code: error.code().into(), message: message.into() }
+        }))
     {
         let cause = format!("最终委派状态无法保存：{error}；先前失败：{message:?}。现场保留，不自动重试。");
         message = Some(cause.clone());
@@ -319,10 +328,11 @@ async fn prepare_child(state: &AppState, parent: &mut Run, node_id: &str, map: &
     *stage = "child-preflight";
     let lock = state.runs.operations.lock().await.entry(preparation.id.clone()).or_default().clone();
     let _operation = lock.lock().await;
-    let (checked, checked_task, preset) = prelaunch::check_current(state, &preparation, None).await.map_err(|failure| failure.message())?;
-    crate::scheduler::maps::check_child_interface(&checked.map, map, target.input_rule, target.output_rule).map_err(|error| error.message)?;
-    if checked_task != *task { return Err("子 Run 的管理者 Task 已变化；未启动本次执行。".into()); }
-    let (mut child, source) = preparation.into_execution(checked);
+    let checked = prelaunch::check_current(state, &preparation, launch::Scope::ParentNative).await.map_err(|failure| failure.message())?;
+    crate::scheduler::maps::check_child_interface(&checked.run.map, map, target.input_rule, target.output_rule).map_err(|error| error.message)?;
+    if checked.task != *task { return Err("子 Run 的管理者 Task 已变化；未启动本次执行。".into()); }
+    let launch::Manager::Native(preset) = checked.manager else { unreachable!("native parent scope") };
+    let (mut child, source) = preparation.into_execution(checked.run);
     if let Some(parent_naming) = &parent.naming {
         let naming = child.naming.as_mut().expect("validated Map naming");
         let mut path = parent_naming.map_path.clone();
@@ -439,6 +449,7 @@ async fn protocol(
     let kind = task.agent.label();
     use crate::chats::startup::{self, Destination, LaunchSelection, Progress};
     let selection = LaunchSelection {
+        role: crate::herdr::launch::LaunchRole::Business,
         zone_id: match &role {
             Role::Manager => run.manager_zone_id.as_deref(),
             Role::Node { target, .. } => Some(target.zone_id.as_str()),
@@ -458,7 +469,7 @@ async fn protocol(
                     effects.agent_name = target.agent_name().map(str::to_owned);
                     *stage = "start";
                 }
-                Progress::Started => *stage = "identity",
+                Progress::Started(_) => *stage = "identity",
             }
             std::future::ready(())
         }).await.map_err(|error| {
@@ -489,6 +500,13 @@ async fn protocol(
         // App launches the native agent directly; navigation never uses a TUI alias there.
         agent_name: effects.agent_name.clone().unwrap_or_else(|| kind.to_owned()),
     };
+    // Manager initialization and ordinary Run operations acquire in the same order.
+    let manager_lock = if matches!(&role, Role::Manager) {
+        Some(state.runs.operations.lock().await.entry(run.id.clone()).or_default().clone())
+    } else { None };
+    let operation = match &manager_lock { Some(lock) => Some(lock.lock().await), None => None };
+    let membership = state.chief.membership.lock().await;
+    started.require_admission().await.map_err(|error| error.message())?;
     if let Some(child) = child.as_deref_mut() {
         child.manager = Some(chat.clone());
         *stage = "child-association";
@@ -503,8 +521,6 @@ async fn protocol(
         Role::Manager => {
             // Merge names saved while host startup was pending, under the same
             // operation lock as rename. No file coordination spans host calls.
-            let lock = state.runs.operations.lock().await.entry(run.id.clone()).or_default().clone();
-            let _operation = lock.lock().await;
             let paths = Runs::paths(state, &run.id);
             let mut associated = run.clone();
             let association_paths = paths.clone();
@@ -524,8 +540,12 @@ async fn protocol(
         *stage = "delegation-association";
         launch.store.bind(&launch.id, chat_id).map_err(|error| error.to_string())?;
     }
-    *stage = "history";
-    if !started.history_saved() { return Err("受管 Chat 已接入，但 Chat 历史未保存；未提交业务输入。".into()); }
+    drop(membership);
+    drop(operation);
+    *stage = "ready";
+    started.ready().await.map_err(|error| ProtocolError::Launch(map_launch::Error::Unknown {
+        effect: AgentLaunchEffect::Started, cause: map_launch::Cause::Host(error),
+    }))?;
     *stage = "submit";
     let text = if let Some(launch) = delegation {
         std::borrow::Cow::Borrowed(launch.prompt.as_str())
