@@ -23,7 +23,8 @@ function authorize({ receipt }) {
 }
 async function transcript(record) {
   await send({ type:'conversation', conversationId:record.receipt.conversationId, tools:[],
-    messages:[{entryId:1,role:'user',text:record.request},{entryId:2,role:'assistant',text:record.nodeRequest}],
+    messages:[{entryId:1,role:'user',text:record.request},{entryId:2,role:'assistant',text:record.nodeRequest},
+      ...(record.parameters ? [{entryId:3,role:'assistant',text:JSON.stringify(record.parameters)}] : [])],
     streamingText:'', working:false });
 }
 if (process.argv.includes('--map-launch')) {
@@ -50,7 +51,11 @@ if (process.argv.includes('--map-launch')) {
     assert.equal(nativeMap.instructions, 'Use the approved scope.\nKeep findings concise.');
     assert.equal(realpathSync(process.cwd()), realpathSync(init.cwd));
     record = { receipt:{ launchId:chatId, callId:`scheduler:${chatId}`, conversationId:17, anchorConversationId:11 },
-      request:nativeMap.request, nodeRequest:nativeMap.definition.nodes.work.request };
+      request:nativeMap.request, nodeRequest:nativeMap.definition.nodes.work.request, parameters:nativeMap.parameters };
+    if (nativeMap.parameters) {
+      assert.deepEqual(nativeMap.definition.nodes.work.parameterBindings, { clone_request:'clone_request' });
+      assert.deepEqual(nativeMap.definition.nodes.work.target.inputRule, []);
+    }
     writeFileSync(database, JSON.stringify(record), { flag:'wx' });
     if (nativeMap.request === 'cut before ready') process.exit(0);
   } else {
@@ -139,6 +144,81 @@ fn options(request: &str) -> Value {
 
 async fn approve(server: &Backend, commit: &str) -> Value {
     body(post_json_over_tcp(server.addr(), commit, r#"{"approved":true}"#).await, 200)
+}
+
+#[tokio::test]
+async fn native_scheduler_freezes_approved_parameters_without_input_files() {
+    let setup = SchedulerFixture::new();
+    let mut map = setup.definition("Read the named parameter");
+    map["map_input_rule"] = json!({"files":[{"id":"clone_request","required":true,"parameters":"json"}]});
+    map["nodes"]["work"]["input_rule"] = json!([{"type":"run","id":"clone_request","run_file_ref":"clone_request"}]);
+    fs::write(&setup.map, map.to_string()).unwrap();
+    let server = setup.start().await;
+    let addr = server.addr();
+    let zone = setup.fixture.path("zone");
+    let material = setup.fixture.path("clone.json");
+    let expected = json!({"github_url":"https://github.com/example/repo","parent_directory":zone});
+    let parameters = json!({"clone_request":expected});
+    let mut form = options(REQUEST);
+    form["githubExploration"] = json!({"githubUrl":expected["github_url"],"parentDirectory":zone});
+    let mut file = options(REQUEST);
+    file["fileInputs"] = json!([{"id":"clone_request","path":material}]);
+    let check_preview = |preview: HttpResponse| {
+        assert_eq!(preview.status, 200, "{}", preview.body);
+        let commit = launch_commit_path(&preview);
+        let value = body(preview, 200);
+        let display: Value = serde_json::from_str(value["message"].as_str().unwrap()).unwrap();
+        assert_eq!(display["parameters"], parameters);
+        assert_eq!(display["materials"], json!([]));
+        assert_eq!(display["businessInput"], REQUEST);
+        commit
+    };
+    let denied = check_preview(post_json_over_tcp(addr, PREVIEW, &form.to_string()).await);
+    assert_eq!(body(post_json_over_tcp(addr, &denied, r#"{"approved":false}"#).await, 409)["code"], "launch-not-approved");
+    let mut incomplete_form = form.clone();
+    incomplete_form["githubExploration"].as_object_mut().unwrap().remove("parentDirectory");
+    body(post_json_over_tcp(addr, PREVIEW, &incomplete_form.to_string()).await, 400);
+    let mut duplicate = form.clone();
+    duplicate["fileInputs"] = file["fileInputs"].clone();
+    for invalid in ["not json", r#"{"github_url":"https://github.com/example/repo"}"#] {
+        fs::write(&material, invalid).unwrap();
+        body(post_json_over_tcp(addr, PREVIEW, &file.to_string()).await, 400);
+    }
+    fs::write(&material, expected.to_string()).unwrap();
+    body(post_json_over_tcp(addr, PREVIEW, &duplicate.to_string()).await, 400);
+    let stale = check_preview(post_json_over_tcp(addr, PREVIEW, &file.to_string()).await);
+    let mut changed = expected.clone();
+    changed["github_url"] = "https://github.com/example/changed".into();
+    fs::write(&material, changed.to_string()).unwrap();
+    assert_eq!(body(post_json_over_tcp(addr, &stale, r#"{"approved":true}"#).await, 409)["code"], "launch-preview-stale");
+    assert_eq!(body(get_over_tcp(addr, &format!("{CREATE}/history")).await, 200), json!({"chats":[]}));
+    assert_eq!(fs::read_dir(&zone).unwrap().count(), 0);
+    fs::write(&material, expected.to_string()).unwrap();
+    for (source, input) in [("form", form), ("file", file)] {
+        let commit = check_preview(post_json_over_tcp(addr, PREVIEW, &input.to_string()).await);
+        let result = approve(&server, &commit).await;
+        let manager = &result["chat"];
+        let process = OwnedNode::open(manager);
+        let id = manager["chatId"].as_str().unwrap();
+        let url = format!("{CREATE}/{id}");
+        if source == "file" { fs::remove_file(&material).unwrap(); }
+        assert_eq!(approve(&server, &commit).await, result);
+        body(post_json_over_tcp(addr, &format!("{url}/release"), &json!({"runId":manager["runId"]}).to_string()).await, 200);
+        process.assert_exited().await;
+        let resumed = body(post_json_over_tcp(addr, &format!("{url}/resume"), "{}").await, 201);
+        let process = OwnedNode::open(&resumed);
+        assert_eq!(resumed["conversationId"], manager["conversationId"]);
+        assert_eq!(resumed["messages"][0]["text"], REQUEST);
+        let saved: Value = serde_json::from_str(resumed["messages"][2]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(saved, parameters);
+        body(post_json_over_tcp(addr, &format!("{url}/release"), &json!({"runId":resumed["runId"]}).to_string()).await, 200);
+        process.assert_exited().await;
+    }
+    assert_eq!(body(get_over_tcp(addr, &format!("{CREATE}/history")).await, 200)["chats"].as_array().unwrap().len(), 2);
+    let entries: Vec<_> = fs::read_dir(zone).unwrap().map(|entry| entry.unwrap().file_name()).collect();
+    assert!(entries.iter().all(|name| name == "scheduler-chief-authority.json"), "{entries:?}");
+    drop(server);
+    setup.fixture.close();
 }
 
 #[tokio::test]

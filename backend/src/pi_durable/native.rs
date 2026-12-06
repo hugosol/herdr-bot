@@ -55,7 +55,11 @@ struct PreparedNode { task: PreparedTask, zone_id: String, cwd: String, files: V
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase", deny_unknown_fields)]
 enum Operation {
     NativeLoadMap { map: String },
-    NativeResolveNode { parent: Parent, map: String, zone_id: Option<String>, target: Target, request: String, dependencies: Vec<Dependency> },
+    NativeResolveNode {
+        parent: Parent, map: String, zone_id: Option<String>, target: Target, request: String, dependencies: Vec<Dependency>,
+        #[serde(default)]
+        parameters: BTreeMap<String, Value>,
+    },
     NativeLaunchNode { parent: Parent, input: PreparedNode, request: String, expected_outputs: Vec<String> },
     NativeChiefDefinitions { args: DefinitionSelection },
     NativePrepareDelegation { args: NativeArguments },
@@ -80,13 +84,22 @@ fn present_id<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Optio
     String::deserialize(deserializer).map(Some)
 }
 
-pub(crate) fn map_definition(map: WorkflowMap) -> Value {
-    let nodes: BTreeMap<_, _> = map.nodes.into_iter().map(|(id, node)| {
+pub(crate) fn map_definition(mut map: WorkflowMap) -> Value {
+    let nodes: BTreeMap<_, _> = std::mem::take(&mut map.nodes).into_iter().map(|(id, node)| {
         let node = node.0;
         let outputs = node.output_rule.into_iter().map(|output| output.id).collect::<Vec<_>>();
-        let target = Target { bot_id: node.bot_id, title: node.title, zone: node.zone, input_rule: node.input_rule, end_node: node.end_node };
+        let mut bindings = BTreeMap::new();
+        let input_rule = node.input_rule.into_iter().filter_map(|rule| match rule {
+            InputRule::Run { id, run_file_ref } if map.parameter_format(&run_file_ref).is_some() => {
+                bindings.insert(id, run_file_ref);
+                None
+            }
+            file => Some(file),
+        }).collect();
+        let target = Target { bot_id: node.bot_id, title: node.title, zone: node.zone, input_rule, end_node: node.end_node };
         let approval = if node.auto_approved { "auto" } else { "manual" };
         let mut definition = json!({"approval":approval,"outputs":outputs,"dependsOn":node.blocked_by,"target":target});
+        if !bindings.is_empty() { definition["parameterBindings"] = json!(bindings); }
         if !node.input.is_empty() { definition["request"] = Value::String(node.input); }
         (id, definition)
     }).collect();
@@ -334,8 +347,11 @@ async fn operation(state: &AppState, root: &Chat, conversation_id: u64, request:
     }
     match serde_json::from_value(request).map_err(WireError::invalid)? {
         Operation::NativeLoadMap { map } => load_map(state, &map),
-        Operation::NativeResolveNode { parent, map, zone_id, target, request, dependencies } => {
+        Operation::NativeResolveNode { parent, map, zone_id, target, request, dependencies, parameters } => {
             let _ = (parent, map, request);
+            if !parameters.is_empty() {
+                return Err(WireError::new("native-node-parameters-unsupported", "Native node execution does not yet accept named parameters"));
+            }
             resolve_node(state, root, zone_id.as_deref(), target, dependencies).await
         }
         Operation::NativeLaunchNode { parent, input, request, expected_outputs } => launch_node(state, root, parent, input, request, expected_outputs).await,

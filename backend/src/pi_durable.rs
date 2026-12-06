@@ -474,7 +474,12 @@ struct Init<'a> {
 #[derive(Serialize)]
 #[serde(untagged, rename_all_fields = "camelCase")]
 enum NativeMapInit<'a> {
-    Start { launch_id: &'a str, map: &'a str, definition: &'a serde_json::Value, request: &'a str, instructions: &'a str, thinking_level: Thinking },
+    Start {
+        launch_id: &'a str, map: &'a str, definition: &'a serde_json::Value, request: &'a str,
+        #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+        parameters: &'a std::collections::BTreeMap<String, serde_json::Value>,
+        instructions: &'a str, thinking_level: Thinking,
+    },
     Resume { launch_id: &'a str },
 }
 
@@ -1130,8 +1135,8 @@ impl Chat {
             model: &self.launch.model, thinking: self.launch.thinking,
             native_workflow: config.native_workflow.as_ref().filter(|_| self.runtime_kind == RuntimeKind::Native),
             native_map: match &map_start {
-                Some(map::MapStart::Native { map, definition, request }) => Some(NativeMapInit::Start {
-                    launch_id: &self.id, map, definition, request,
+                Some(map::MapStart::Native { map, definition, request, parameters }) => Some(NativeMapInit::Start {
+                    launch_id: &self.id, map, definition, request, parameters,
                     instructions: self.instructions.as_deref().expect("native manager instructions prepared"), thinking_level: self.launch.thinking,
                 }),
                 None if self.runtime_kind == RuntimeKind::Native && self.purpose == Some(Purpose::Manager) => {

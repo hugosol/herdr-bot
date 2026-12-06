@@ -91,11 +91,22 @@ pub(crate) async fn inspect(
         None => (DefinitionRoot::Shared(map), source(state, map).await?),
     };
     let native_invocation = durable && matches!(scope, Scope::Scheduler | Scope::ChiefDurable) && crate::pi_durable::native_map_runtime(state);
-    if native_invocation && (!options.file_inputs.is_empty() || options.github_exploration.is_some()) {
+    let native_scheduler = native_invocation && matches!(scope, Scope::Scheduler);
+    if native_invocation && !native_scheduler && (!options.file_inputs.is_empty() || options.github_exploration.is_some()) {
         return Err(unsupported_native_run_input());
     }
     let run = preflight::check_source(state, root, source, options, durable).await?;
-    if native_invocation { native_map_inputs(&run.map)?; }
+    if native_scheduler {
+        use crate::scheduler::maps::InputRule;
+        let map = &run.map;
+        if map.input_files().iter().any(|file| file.required && file.parameters.is_none())
+            || options.file_inputs.iter().any(|file| map.parameter_format(&file.id).is_none())
+            || options.github_exploration.is_some() && !matches!(map.parameter_format(preflight::GitHubExploration::CLONE), Some(MapParameterFormat::Json))
+            || map.nodes.values().any(|node| node.0.input_rule.iter().any(|rule|
+                matches!(rule, InputRule::Run { run_file_ref, .. } if map.parameter_format(run_file_ref).is_none()))) {
+            return Err(unsupported_native_run_input());
+        }
+    } else if native_invocation { native_map_inputs(&run.map)?; }
     validate_output(&run.map, output)?;
     let parameters = match &named {
         Some(_) => BTreeMap::new(),
@@ -115,6 +126,12 @@ pub(crate) async fn inspect(
             }));
         }
         validate_input(&run.map, &input)?;
+        if native_scheduler && let Some(clone) = input.parameters.get(preflight::GitHubExploration::CLONE)
+            && !clone.as_object().is_some_and(|fields| fields.len() == 2
+                && ["github_url", "parent_directory"].iter().all(|key|
+                    fields.get(*key).and_then(Value::as_str).is_some_and(|text| !text.trim().is_empty()))) {
+            return Err(issue("run-parameter-invalid", "run-input", "clone_request 必须包含非空 github_url 和 parent_directory，且不接受其他字段。"));
+        }
         let config = durable_manager(state, &task, run.zone_bindings[&options.zone].clone())?;
         Manager::Durable { config, input }
     } else {
@@ -145,7 +162,7 @@ fn durable_manager(state: &AppState, task: &Task, cwd: String) -> Result<Manager
 fn parameters_from_files(map: &WorkflowMap, bindings: &[ResolvedFile]) -> Result<BTreeMap<String, Value>, PreflightFailure> {
     let mut parameters = BTreeMap::new();
     for binding in bindings {
-        let Some(format) = map.input_files().iter().find(|file| file.id == binding.id).and_then(|file| file.parameters) else { continue; };
+        let Some(format) = map.parameter_format(&binding.id) else { continue; };
         let invalid = |message: String| issue("run-parameter-invalid", "run-input", format!("{}: {message}", binding.id));
         let bytes = std::fs::read(&binding.path).map_err(|e| invalid(e.to_string()))?;
         let value = match format {
@@ -397,7 +414,7 @@ pub(crate) async fn commit(state: AppState, id: String, approved: bool) -> Resul
                 let title = checked.run.naming.manager_title();
                 use crate::pi_durable::SchedulerMap;
                 let start = if crate::pi_durable::native_map_runtime(&state) {
-                    SchedulerMap::Native { manager: config, map, definition: checked.run.map, request: input.input }
+                    SchedulerMap::Native { manager: config, map, definition: checked.run.map, input }
                 } else {
                     let plan = crate::pi_durable::workflow::scheduler_plan(&state, &id, &map, checked.run.map, &options.zone, config, input)
                         .map_err(|e| record_rejection(&state, &id, journal_error(e.message)))?;

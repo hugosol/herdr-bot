@@ -22,12 +22,12 @@ pub(crate) fn supported_thinking(value: &str) -> bool { Thinking::parse(value).i
 
 pub(crate) enum SchedulerMap {
     Legacy(Value),
-    Native { manager: crate::runs::launch::ManagerConfig, map: String, definition: crate::scheduler::maps::WorkflowMap, request: String },
+    Native { manager: crate::runs::launch::ManagerConfig, map: String, definition: crate::scheduler::maps::WorkflowMap, input: crate::runs::launch::DurableInput },
 }
 
 pub(super) enum MapStart {
     Legacy(Value),
-    Native { map: String, definition: Value, request: String },
+    Native { map: String, definition: Value, request: String, parameters: std::collections::BTreeMap<String, Value> },
 }
 
 pub(crate) async fn start_map(state: &AppState, id: &str, title: &str, task: &crate::tasks::Task, zone_id: &str, start: SchedulerMap) -> Option<Value> {
@@ -39,9 +39,9 @@ pub(crate) async fn start_map(state: &AppState, id: &str, title: &str, task: &cr
             (RuntimeKind::Legacy, manager["cwd"].as_str()?.to_owned(), manager["model"].as_str()?.to_owned(),
                 Thinking::parse(manager["thinking"].as_str()?)?, None, MapStart::Legacy(plan))
         }
-        SchedulerMap::Native { manager, map, definition, request } => {
+        SchedulerMap::Native { manager, map, definition, input } => {
             (RuntimeKind::Native, manager.cwd, manager.model, Thinking::parse(&manager.thinking)?, Some(manager.prompt),
-                MapStart::Native { map, definition: native::map_definition(definition), request })
+                MapStart::Native { map, definition: native::map_definition(definition), request: input.input, parameters: input.parameters })
         }
     };
     let purpose = Some(Purpose::Manager);

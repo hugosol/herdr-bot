@@ -40,6 +40,10 @@ impl WorkflowMap {
     pub(crate) fn input_files(&self) -> &[MapFileInput] {
         self.map_input_rule.as_ref().map_or(&[], |rule| rule.files.as_slice())
     }
+
+    pub(crate) fn parameter_format(&self, id: &str) -> Option<MapParameterFormat> {
+        self.input_files().iter().find(|input| input.id == id).and_then(|input| input.parameters)
+    }
 }
 
 // Default applies to an omitted field only; a present rule is a named object.
