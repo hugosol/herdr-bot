@@ -13,6 +13,8 @@ mod tools;
 mod windows_exit;
 #[path = "workflow.rs"]
 mod workflow;
+#[path = "native_scheduler.rs"]
+mod native_scheduler;
 
 use super::common::{TestServer, get_over_tcp, post_json_over_tcp};
 use herdr_bot::Config;

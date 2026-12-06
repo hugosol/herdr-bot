@@ -1,0 +1,509 @@
+//! The native runtime owns Map state. The host reads definitions, starts Pi/OMP Chats and routes their requests.
+use std::{borrow::Cow, collections::BTreeMap, io, path::{Path, PathBuf}, sync::Arc};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use tokio::sync::oneshot;
+
+use super::{Chat, FileStore, INPUT_TIMEOUT, PiDurableConfig, Purpose as RuntimePurpose, RuntimeKind, Status, external_task::{self, PreparedTask, Purpose}};
+use crate::{
+    AppState, chief, chief_delegation::{self, NativeArguments}, chief_reports, report_delivery::Notification,
+    runs::{ApprovalSource, RunError, RunOutcome, RunResult, launch::{Binding, DurableInput}, preflight::check_input_file},
+    scheduler::{self, bots, maps::{self, InputRule, NodeZone, OutputRule, ResolvedFile, WorkflowMap}},
+};
+
+#[derive(Debug, Deserialize, Serialize)]
+pub(super) struct WireError {
+    message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    code: Option<String>,
+}
+
+impl WireError {
+    fn new(code: &str, message: impl ToString) -> Self { Self { message: message.to_string(), code: Some(code.into()) } }
+    fn invalid(message: impl ToString) -> Self { Self::new("durable-operation-invalid", message) }
+    fn storage(message: impl ToString) -> Self { Self::new("durable-operation-storage", message) }
+    fn launch(message: impl ToString) -> Self { Self::new("durable-native-node-launch", message) }
+}
+
+pub(super) type NodeReply = Result<Value, WireError>;
+
+#[derive(Clone, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Parent { call_id: String, node_id: String, attempt_id: String }
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Target {
+    bot_id: String,
+    title: String,
+    zone: NodeZone,
+    input_rule: Vec<InputRule>,
+    end_node: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Dependency { node_id: String, outputs: Vec<ResolvedFile> }
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct PreparedNode { task: PreparedTask, zone_id: String, cwd: String, files: Vec<Binding> }
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase", deny_unknown_fields)]
+enum Operation {
+    NativeLoadMap { map: String },
+    NativeResolveNode { parent: Parent, map: String, zone_id: Option<String>, target: Target, request: String, dependencies: Vec<Dependency> },
+    NativeLaunchNode { parent: Parent, input: PreparedNode, request: String, expected_outputs: Vec<String> },
+    NativeChiefDefinitions { args: DefinitionSelection },
+    NativePrepareDelegation { args: NativeArguments },
+    NativeAuthorizeChief,
+    NativeLaunchTask { delegation_id: String, args: NativeArguments },
+    NativeReadChiefReport { id: String },
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum DefinitionKind { Bots, Tasks, Maps, Zones }
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DefinitionSelection {
+    kind: DefinitionKind,
+    #[serde(default, deserialize_with = "present_id")]
+    id: Option<String>,
+}
+
+fn present_id<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
+    String::deserialize(deserializer).map(Some)
+}
+
+pub(crate) fn map_definition(map: WorkflowMap) -> Value {
+    let nodes: BTreeMap<_, _> = map.nodes.into_iter().map(|(id, node)| {
+        let node = node.0;
+        let outputs = node.output_rule.into_iter().map(|output| output.id).collect::<Vec<_>>();
+        let target = Target { bot_id: node.bot_id, title: node.title, zone: node.zone, input_rule: node.input_rule, end_node: node.end_node };
+        let approval = if node.auto_approved { "auto" } else { "manual" };
+        let mut definition = json!({"approval":approval,"outputs":outputs,"dependsOn":node.blocked_by,"target":target});
+        if !node.input.is_empty() { definition["request"] = Value::String(node.input); }
+        (id, definition)
+    }).collect();
+    let outputs = map.map_output_rule.into_iter().flat_map(|rule| rule.files).map(|file| file.id).collect::<Vec<_>>();
+    json!({"limit":1,"outputs":outputs,"nodes":nodes})
+}
+
+fn load_map(state: &AppState, map: &str) -> NodeReply {
+    let definition = FileStore.with(std::slice::from_ref(&state.map_directory), |access| maps::read_map(access, &state.map_directory, map))
+        .map_err(WireError::storage)?
+        .map_err(|e| WireError::invalid(format!("Map {map}: {}", e.message)))?;
+    crate::runs::launch::native_map_inputs(&definition).map_err(|error| WireError::new("run-preflight-rejected", error.message()))?;
+    Ok(map_definition(definition))
+}
+
+async fn node_files(state: &AppState, root: &Chat, invocation_zone: Option<&str>, rules: Vec<InputRule>, dependencies: &[Dependency]) -> Result<Vec<Binding>, WireError> {
+    let mut invocation_cwd = None;
+    let mut files = Vec::with_capacity(rules.len());
+    for rule in rules {
+        let binding = match rule {
+            InputRule::File { id, path, zone_id } => {
+                let source = match zone_id.as_deref() {
+                    Some(zone) => Cow::Owned(scheduler::registered_dispatch_root(state, zone).await.map_err(WireError::invalid)?),
+                    None => {
+                        if invocation_cwd.is_none() {
+                            if let Some(zone) = invocation_zone {
+                                invocation_cwd = Some(scheduler::registered_dispatch_root(state, zone).await.map_err(WireError::invalid)?);
+                            }
+                        }
+                        Cow::Borrowed(invocation_cwd.as_deref().unwrap_or(&root.cwd))
+                    }
+                };
+                let path = crate::zones::browse::checked_file(&source, &path).map_err(|e| WireError::invalid(e.message()))?;
+                Binding { id, path, zone_id: zone_id.or_else(|| Some(invocation_zone.unwrap_or(&root.launch.zone_id).to_owned())) }
+            }
+            InputRule::Node { id, source_node_ref, node_output_ref } => {
+                let output = dependencies.iter().find(|dep| dep.node_id == source_node_ref)
+                    .and_then(|dep| dep.outputs.iter().find(|output| output.id == node_output_ref))
+                    .ok_or_else(|| WireError::invalid(format!("Missing dependency output {source_node_ref}/{node_output_ref} for {id}")))?;
+                Binding { id, path: output.path.clone(), zone_id: None }
+            }
+            InputRule::Run { id, run_file_ref } => return Err(WireError::invalid(format!("Missing Map input {run_file_ref} for {id}"))),
+        };
+        check_input_file(&binding.path).map_err(WireError::invalid)?;
+        files.push(binding);
+    }
+    Ok(files)
+}
+
+async fn resolve_node(state: &AppState, root: &Chat, invocation_zone: Option<&str>, target: Target, dependencies: Vec<Dependency>) -> NodeReply {
+    let bot = bots::resolve_bot(&state.bot_directory, &target.bot_id).map_err(|e| WireError::invalid(e.message))?;
+    if target.end_node { return Err(WireError::invalid("Native Map does not support end nodes")); }
+    if let Some(map) = bot.map_file {
+        if !target.input_rule.is_empty() {
+            return Err(WireError::new("native-run-input-unsupported", "原生 durable Map 不支持向子 Map 传入 Run 文件。"));
+        }
+        let mut result = json!({"kind":"map","map":map});
+        if let Some(zone) = invocation_zone {
+            let zone = target.zone.fixed().unwrap_or(zone);
+            let cwd = scheduler::registered_dispatch_root(state, zone).await.map_err(WireError::invalid)?;
+            result["zoneId"] = json!(zone);
+            result["cwd"] = json!(cwd);
+        }
+        return Ok(result);
+    }
+    if bot.script.is_some() { return Err(WireError::invalid("Native Map cannot dispatch a script Bot")); }
+    let task_id = bot.task_id.as_deref().ok_or_else(|| WireError::invalid("Node Bot has no execution target"))?;
+    let files = node_files(state, root, invocation_zone, target.input_rule, &dependencies).await?;
+    let (zone_id, cwd) = if let Some(id) = target.zone.input_id() {
+        let file = files.iter().find(|file| file.id == id).ok_or_else(|| WireError::invalid(format!("Missing zone input {id}")))?;
+        scheduler::input_dispatch_zone(state, &file.resolved()).await.map_err(WireError::invalid)?
+    } else {
+        let id = target.zone.fixed().or(invocation_zone).unwrap_or(&root.launch.zone_id);
+        (id.to_owned(), scheduler::registered_dispatch_root(state, id).await.map_err(WireError::invalid)?)
+    };
+    let task = PreparedTask::resolve(state, task_id, target.title, Purpose::Node).await.map_err(WireError::invalid)?;
+    Ok(json!({"kind":"external","input":PreparedNode { task, zone_id, cwd, files }}))
+}
+
+// Only the native root can associate a dispatch with an admitted Chat. This receipt locates the root and prevents repeating an external launch.
+#[derive(Deserialize, Serialize)]
+struct LaunchReceipt { root: String, parent: Parent, chat_id: Option<String>, outcome: Option<Result<(), String>> }
+
+pub(super) struct Launches { path: PathBuf }
+
+impl Launches {
+    pub(super) fn new(config: &PiDurableConfig) -> Self { Self { path: config.data_directory.join("native-launches.json") } }
+
+    fn access<T>(&self, apply: impl FnOnce(&mut BTreeMap<String, LaunchReceipt>) -> Result<(T, bool), WireError>) -> Result<T, WireError> {
+        FileStore.with(std::slice::from_ref(&self.path), |access| {
+            let mut receipts = match access.read(&self.path) {
+                Ok(bytes) => serde_json::from_slice(&bytes).map_err(WireError::storage)?,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => BTreeMap::new(),
+                Err(error) => return Err(WireError::storage(error)),
+            };
+            let (result, changed) = apply(&mut receipts)?;
+            if changed {
+                let bytes = serde_json::to_vec(&receipts).map_err(WireError::storage)?;
+                access.replace(&self.path, &bytes).map_err(WireError::storage)?;
+            }
+            Ok(result)
+        }).map_err(WireError::storage)?
+    }
+
+    fn reserve(&self, key: &str, root: &str, parent: Parent) -> Result<Option<String>, WireError> {
+        self.access(|receipts| {
+            if let Some(receipt) = receipts.get(key) {
+                if receipt.parent != parent { return Err(WireError::invalid("Launch attempt belongs to a different node")); }
+                return match &receipt.outcome {
+                    Some(Ok(())) => receipt.chat_id.clone().map(|id| (Some(id), false))
+                        .ok_or_else(|| WireError::storage("Successful launch receipt has no Chat identity")),
+                    Some(Err(message)) => Err(WireError::launch(message)),
+                    None => Err(WireError::launch("Previous launch has no confirmed outcome; it was not repeated")),
+                };
+            }
+            receipts.insert(key.to_owned(), LaunchReceipt { root: root.to_owned(), parent, chat_id: None, outcome: None });
+            Ok((None, true))
+        })
+    }
+
+    fn update(&self, key: &str, chat_id: Option<&str>, outcome: Option<Result<(), String>>) -> Result<(), WireError> {
+        self.access(|receipts| {
+            let receipt = receipts.get_mut(key).expect("launch attempt reserved");
+            if let Some(chat_id) = chat_id { receipt.chat_id = Some(chat_id.to_owned()); }
+            receipt.outcome = outcome;
+            Ok(((), true))
+        })
+    }
+
+    fn owner(&self, chat_id: &str) -> Result<Option<(String, Parent)>, WireError> {
+        self.access(|receipts| Ok((receipts.values().find(|receipt| receipt.chat_id.as_deref() == Some(chat_id))
+            .map(|receipt| (receipt.root.clone(), receipt.parent.clone())), false)))
+    }
+}
+
+fn identity(value: &impl Serialize) -> String {
+    format!("{:x}", Sha256::digest(serde_json::to_vec(value).expect("serializable identity")))
+}
+
+async fn launch_node(state: &AppState, root: &Chat, parent: Parent, input: PreparedNode, request: String, expected_outputs: Vec<String>) -> NodeReply {
+    let launches = state.pi_durable.native_launches.as_ref().expect("native host configured");
+    let key = identity(&(&root.id, &parent.attempt_id));
+    if let Some(id) = launches.reserve(&key, &root.id, parent)? { return Ok(json!({"chatId":id})); }
+    let PreparedNode { task, zone_id, cwd, files } = input;
+    let request = DurableInput { input: request, files, ..DurableInput::default() };
+    let output_rule = expected_outputs.into_iter().map(|id| OutputRule { id }).collect::<Vec<_>>();
+    let (started, text) = match task.start(state, external_task::Input {
+        purpose: Purpose::Node, zone_id: &zone_id, cwd: &cwd, background: None, request: &request, output_rule: &output_rule,
+    }).await {
+        Ok(started) => started,
+        Err(error) => {
+            launches.update(&key, error.chat_id.as_deref(), Some(Err(error.message.clone())))?;
+            return Err(WireError::launch(error.message));
+        }
+    };
+    {
+        let _membership = state.chief.membership.lock().await;
+        if let Err(error) = started.require_admission().await {
+            let message = error.message();
+            launches.update(&key, Some(started.chat_id()), Some(Err(message.clone())))?;
+            return Err(WireError::launch(message));
+        }
+        launches.update(&key, Some(started.chat_id()), None)?;
+    }
+    let result = async {
+        started.ready().await?;
+        started.submit_once(&text, || {}).await
+    }.await;
+    let outcome = result.as_ref().map(|_| ()).map_err(|error| error.message());
+    launches.update(&key, None, Some(outcome))?;
+    result.map_err(|error| WireError::launch(error.message()))?;
+    Ok(json!({"chatId":started.chat_id()}))
+}
+
+fn chief_error(error: chief::Error) -> WireError {
+    match error {
+        chief::Error::Storage(error) => WireError::storage(error),
+        _ => WireError::new("chief-not-current", "Only the current active chief may perform this operation"),
+    }
+}
+
+fn qualify_chief(state: &AppState, root: &Chat) -> Result<chief::Claim, WireError> {
+    if root.purpose != Some(RuntimePurpose::Chief) || !root.ready()
+        || !state.pi_durable.get(&root.id).is_some_and(|active| std::ptr::eq(active.as_ref(), root)) {
+        return Err(chief_error(chief::Error::NotCurrent));
+    }
+    let claim = state.chief.qualify(&root.id).map_err(chief_error)?;
+    if root.chief_claim.lock().unwrap().as_deref() != Some(claim.claim_id.as_str()) {
+        return Err(chief_error(chief::Error::NotCurrent));
+    }
+    Ok(claim)
+}
+
+fn same_claim(state: &AppState, root: &Chat, claim: &chief::Claim) -> Result<(), WireError> {
+    if qualify_chief(state, root)?.claim_id != claim.claim_id { return Err(chief_error(chief::Error::NotCurrent)); }
+    Ok(())
+}
+
+fn delegation_error(error: chief_delegation::Error) -> WireError {
+    use chief_delegation::Error;
+    match error {
+        Error::Conflict(code, message) | Error::Chat(crate::chats::Error::Invalid(code, message)) => WireError::new(code, message),
+        Error::Storage(error) => WireError::new("delegation-storage-failed", error),
+        Error::Chief(error) => chief_error(error),
+        Error::Chat(crate::chats::Error::Zone(error)) => WireError::new(error.code(), error.message()),
+        Error::Chat(crate::chats::Error::Browse(error)) => WireError::new(error.code(), error.message()),
+        Error::Chat(error) => WireError::invalid(format!("{error:?}")),
+        Error::Task(error) => WireError::new(error.code(), error.message()),
+        Error::Directory(error) => WireError::new(error.code, error.message),
+        Error::Preflight(error) => WireError::new("run-preflight-rejected", error.message()),
+        Error::NotFound | Error::Stale(_) | Error::Run(_) => unreachable!("ordinary delegation outcome in native Task operation"),
+    }
+}
+
+async fn definitions(state: &AppState, selection: DefinitionSelection) -> NodeReply {
+    let directory = |error: scheduler::DirectoryError| WireError::new(error.code, error.message);
+    let task = |error: crate::tasks::TaskError| WireError::new(error.code(), error.message());
+    if selection.id.as_ref().is_some_and(|id| id.trim().is_empty()) { return Err(WireError::invalid("Definition ID must not be empty")); }
+    match (selection.kind, selection.id) {
+        (DefinitionKind::Bots, None) => {
+            let mut catalog = bots::list_bots(state.clone()).await.map_err(directory)?;
+            catalog.bots.retain(|bot| bot.visible);
+            Ok(json!(catalog))
+        }
+        (DefinitionKind::Tasks, None) => state.tasks.list_catalog().await.map(|catalog| json!(catalog)).map_err(|error| match error {
+            crate::tasks::CatalogError::Task(error) => task(error),
+            crate::tasks::CatalogError::Suite(error) => WireError::new(error.code, error.message),
+        }),
+        (DefinitionKind::Tasks, Some(id)) => state.tasks.get_validated(&id).await.map(|task| json!({"task":task})).map_err(task),
+        (DefinitionKind::Maps, None) => maps::list_maps(state.clone()).await.map(|catalog| json!(catalog)).map_err(directory),
+        (DefinitionKind::Maps, Some(id)) => maps::get_map(state.clone(), id).await.map(|map| json!(map)).map_err(directory),
+        (DefinitionKind::Zones, None) => {
+            let zones = state.zones.list().await.map_err(|error| WireError::new(error.code(), error.message()))?;
+            let mut creation = json!({"available":state.create_parent_directory.is_some()});
+            if let Some(path) = &state.create_parent_directory { creation["parentDirectory"] = json!(path.to_string_lossy()); }
+            Ok(json!({"zones":zones,"creation":creation}))
+        }
+        _ => Err(WireError::invalid("Only Tasks and Maps can be read by ID")),
+    }
+}
+
+async fn operation(state: &AppState, root: &Chat, conversation_id: u64, request: Value) -> NodeReply {
+    if root.anchor() != Some(conversation_id) {
+        return Err(WireError::new("durable-operation-forbidden", "Native operations require the runtime's root Conversation"));
+    }
+    match serde_json::from_value(request).map_err(WireError::invalid)? {
+        Operation::NativeLoadMap { map } => load_map(state, &map),
+        Operation::NativeResolveNode { parent, map, zone_id, target, request, dependencies } => {
+            let _ = (parent, map, request);
+            resolve_node(state, root, zone_id.as_deref(), target, dependencies).await
+        }
+        Operation::NativeLaunchNode { parent, input, request, expected_outputs } => launch_node(state, root, parent, input, request, expected_outputs).await,
+        Operation::NativeChiefDefinitions { args } => {
+            let claim = qualify_chief(state, root)?;
+            let value = definitions(state, args).await?;
+            same_claim(state, root, &claim)?;
+            Ok(value)
+        }
+        Operation::NativePrepareDelegation { args } => {
+            let claim = qualify_chief(state, root)?;
+            let plan = chief_delegation::prepare_native(state, &root.id, args).await.map_err(delegation_error)?;
+            same_claim(state, root, &claim)?;
+            Ok(plan)
+        }
+        Operation::NativeAuthorizeChief => {
+            qualify_chief(state, root)?;
+            Ok(Value::Null)
+        }
+        Operation::NativeLaunchTask { delegation_id, args } => {
+            let claim = qualify_chief(state, root)?;
+            if delegation_id.trim().is_empty() || delegation_id.len() > 128 { return Err(WireError::invalid("Invalid delegation ID")); }
+            let id = format!("native-task-{}", identity(&(&root.id, delegation_id)));
+            let digest = identity(&args);
+            let receipt = chief_delegation::launch_native_task(state.clone(), &root.id, &claim.claim_id, id, digest, args).await.map_err(delegation_error)?;
+            Ok(json!(receipt))
+        }
+        Operation::NativeReadChiefReport { id } => {
+            let _membership = state.chief.membership.lock().await;
+            qualify_chief(state, root)?;
+            if id.trim().is_empty() { return Err(WireError::invalid("Report ID must not be empty")); }
+            chief_reports::explicit_view(state, &id).map_err(|error| match error {
+                chief_reports::Error::NotFound(code, message) => WireError::new(code, message),
+                chief_reports::Error::Storage(error) => WireError::new("chief-report-storage-failed", error),
+                _ => unreachable!("explicit report view only reads persisted report and receipt"),
+            })
+        }
+    }
+}
+
+pub(super) async fn handle(state: Arc<AppState>, root: Arc<Chat>, operation_id: String, conversation_id: u64, request: Value) {
+    let result = operation(&state, &root, conversation_id, request).await;
+    let frame = match result {
+        Ok(value) => json!({"type":"operationResult","operationId":operation_id,"ok":true,"value":value}),
+        Err(error) => json!({"type":"operationResult","operationId":operation_id,"ok":false,"error":error}),
+    };
+    let _ = root.send_frame(frame).await;
+}
+
+fn node_error(error: WireError) -> RunError {
+    let code = error.code.as_deref().unwrap_or("durable-native-node-rejected");
+    let value = json!({"code":code,"message":error.message});
+    match code {
+        "node-unassociated" | "durable-operation-forbidden" => RunError::Forbidden(value),
+        "durable-operation-conflict" => RunError::Conflict(value),
+        "durable-operation-storage" | "durable-native-node-unavailable" => RunError::Failed(value),
+        _ => RunError::Invalid(value),
+    }
+}
+
+fn unassociated() -> WireError { WireError::new("node-unassociated", "This Chat has no active native node dispatch") }
+fn unavailable() -> WireError { WireError::new("durable-native-node-unavailable", "The native node's owning runtime is unavailable") }
+
+async fn command(root: &Chat, replies: &super::PendingReplies<NodeReply>, mut frame: Value) -> Option<NodeReply> {
+    let (sender, receiver) = oneshot::channel();
+    let id = root.next_command.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    replies.lock().unwrap().insert(id, sender);
+    let _pending = super::Pending { id, entries: replies };
+    frame["commandId"] = json!(id);
+    tokio::time::timeout(INPUT_TIMEOUT, async {
+        root.send_frame(frame).await.ok()?;
+        receiver.await.ok()
+    }).await.ok().flatten()
+}
+
+async fn ask_node(root: &Chat, chat_id: &str, mut frame: Value) -> NodeReply {
+    frame["type"] = json!("nativeNode");
+    frame["chatId"] = json!(chat_id);
+    let reply = command(root, &root.native_node_replies, frame).await.ok_or_else(unavailable)??;
+    if reply.is_null() { return Err(unassociated()); }
+    Ok(reply)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ChiefReportAck { received: bool, process: bool }
+
+pub(crate) async fn deliver_chief(state: &AppState, report: &chief_reports::Report, claim: &chief::Claim) -> Option<Notification> {
+    let chat_id = claim.chat_id.as_deref()?;
+    let root = state.pi_durable.get(chat_id).filter(|chat| chat.runtime_kind == RuntimeKind::Native)?;
+    // Order local delivery and journal publication against explicit claim replacement.
+    let _membership = state.chief.membership.lock().await;
+    if same_claim(state, &root, claim).is_err() {
+        return Some(Notification::not_attempted("当前 durable chief 已失去接收资格。"));
+    }
+    match state.chief_reports.receipt(&report.id) {
+        Ok(Some(_)) => return Some(Notification::not_attempted("报告已可靠接收；未再次通知。")),
+        Err(error) => return Some(Notification::not_attempted(format!("无法核实持久接收状态；未通知：{error}"))),
+        Ok(None) => {}
+    }
+    let ack = match command(&root, &root.native_report_replies, json!({"type":"nativeChiefReport","reportId":report.id,"report":report})).await {
+        Some(Ok(value)) => serde_json::from_value::<ChiefReportAck>(value).ok().filter(|ack| ack.received),
+        Some(Err(_)) => return Some(Notification::native_refused()),
+        None => None,
+    };
+    let Some(ack) = ack else { return Some(Notification::native_uncertain()); };
+    let saved = state.chief.authorize(chat_id, |current| {
+        if current.claim_id != claim.claim_id { return Err(chief::Error::NotCurrent); }
+        state.chief_reports.receive(&report.id, current).map_err(chief::Error::from)
+    });
+    Some(match saved {
+        Ok(_) => Notification::native_received(ack.process),
+        Err(_) => Notification::native_uncertain(),
+    })
+}
+
+enum NodeAction<'a> {
+    Context,
+    Approve { execution_id: &'a str, source: ApprovalSource },
+    Report { body: &'a str, can_complete: bool, outputs: &'a [ResolvedFile] },
+}
+
+async fn node_request(state: &AppState, chat_id: &str, action: NodeAction<'_>) -> Option<RunResult> {
+    let launches = state.pi_durable.native_launches.as_ref()?;
+    let (id, parent) = match launches.owner(chat_id) {
+        Ok(found) => found?,
+        Err(error) => return Some(Err(node_error(error))),
+    };
+    let _membership = match state.authorize_agent(chat_id).await {
+        Ok(token) => token,
+        Err(error) => return Some(Err(RunError::Authentication(error))),
+    };
+    let result = async {
+        let root = state.pi_durable.get(&id).filter(|root| root.runtime_kind == RuntimeKind::Native
+            && matches!(root.status.borrow().status, Status::Ready | Status::Aborting)).ok_or_else(unavailable)?;
+        match action {
+            NodeAction::Context => ask_node(&root, chat_id, json!({"action":"context"})).await,
+            NodeAction::Approve { execution_id, source } => {
+                ask_node(&root, chat_id, json!({"action":"approve","executionId":execution_id,"source":source})).await
+            }
+            NodeAction::Report { body, can_complete, outputs } => {
+                for file in outputs {
+                    if !Path::new(&file.path).is_absolute() { return Err(WireError::invalid("Output requires an absolute path")); }
+                    check_input_file(&file.path).map_err(WireError::invalid)?;
+                }
+                let report_id = identity(&(chat_id, body, can_complete, outputs));
+                let receipt = ask_node(&root, chat_id, json!({"action":"report","report":{
+                    "reportId":report_id,"body":body,"canComplete":can_complete,"outputs":outputs,
+                }})).await?;
+                if receipt["saved"] != true || receipt["reportId"] != report_id { return Err(unavailable()); }
+                Ok(json!({"saved":true,"report":{
+                    "id":report_id,"type":"report","runId":parent.call_id,"nodeId":parent.node_id,"executionId":parent.attempt_id,
+                    "from":{"chatId":chat_id},"body":body,"canComplete":can_complete,"outputs":outputs,
+                },"notification":{"status":"not-attempted"},"guidance":"Report saved; the manager must still collect and complete it."}))
+            }
+        }
+    }.await;
+    Some(result.map(RunOutcome::Value).map_err(node_error))
+}
+
+pub(crate) async fn node_context(state: &AppState, chat_id: &str) -> Option<RunResult> {
+    node_request(state, chat_id, NodeAction::Context).await
+}
+
+pub(crate) async fn node_approve(state: &AppState, chat_id: &str, execution_id: &str, source: ApprovalSource) -> Option<RunResult> {
+    node_request(state, chat_id, NodeAction::Approve { execution_id, source }).await
+}
+
+pub(crate) async fn node_report(state: &AppState, chat_id: &str, body: &str, can_complete: bool, outputs: &[ResolvedFile]) -> Option<RunResult> {
+    node_request(state, chat_id, NodeAction::Report { body, can_complete, outputs }).await
+}

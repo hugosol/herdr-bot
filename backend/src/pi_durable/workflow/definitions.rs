@@ -2,7 +2,7 @@ use super::*;
 use crate::{
     runs::{launch::{self, Binding, Manager, ManagerConfig, Scope}, preflight::RunPreflightRequest},
     scheduler::{self, bots, maps::{InputRule, MapParameterFormat, WorkflowMap}},
-    tasks::{Task, TaskType, catalog::{ExecutionRole, ExtensionScope, ResolvedPreset}},
+    pi_durable::external_task::{PreparedTask, Purpose as TaskPurpose},
 };
 pub(crate) use crate::runs::launch::DurableInput as WorkflowInput;
 
@@ -14,7 +14,7 @@ pub(super) enum Origin { Chief, Scheduler, Parent }
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub(super) enum Target {
     Map { file: String, map: Value, manager: ManagerConfig },
-    Chat { task: Task, preset: ResolvedPreset, prompt: String, title: String },
+    Chat(PreparedTask),
     Script { script: String, prepared: crate::runs::scripts::PreparedScript },
 }
 
@@ -54,7 +54,7 @@ pub(super) struct Grant { pub(super) run_id: String, pub(super) claim_id: String
 
 impl Plan {
     pub(super) fn kind(&self) -> &'static str {
-        match self.target { Target::Map { .. } => "map", Target::Chat { .. } if self.origin == Origin::Chief => "task", Target::Chat { .. } => "chat", Target::Script { .. } => "script" }
+        match self.target { Target::Map { .. } => "map", Target::Chat(_) if self.origin == Origin::Chief => "task", Target::Chat(_) => "chat", Target::Script { .. } => "script" }
     }
 
     fn map(&self) -> Result<WorkflowMap> {
@@ -95,21 +95,6 @@ impl Plan {
         }
         Ok(())
     }
-}
-
-async fn native_target(state: &AppState, id: &str, title: String, role: ExecutionRole, direct: bool) -> Result<Target> {
-    let task = state.tasks.get(id).await.map_err(|e| invalid(e.message()))?;
-    if task.task_type != TaskType::Normal { return Err(invalid("Task role does not match the Bot target")); }
-    task.agent.require_herdr().map_err(|e| invalid(e.message()))?;
-    let catalog = state.tasks.catalog().map_err(|e| invalid(e.message()))?;
-    let prompt = state.prompts.task(&task.trigger.prompt, None, "", &[]).map_err(invalid)?;
-    let scope = ExtensionScope::from(role);
-    let mut preset = catalog.resolve_for_scope(&task, if direct { scope.with_chief_report() } else { scope })
-        .map_err(|e| invalid(e.message()))?;
-    crate::herdr::native_status::select_host(&state.herdr, &mut preset.env);
-    preset.env.check_entrypoints().map_err(invalid)?;
-    preset.env.suite_args = state.tasks.prepare_environment(&task).map_err(|e| invalid(e.message()))?;
-    Ok(Target::Chat { task, preset, prompt, title })
 }
 
 fn checked_ids(ids: impl IntoIterator<Item = impl AsRef<str>>) -> Result<()> {
@@ -157,7 +142,7 @@ pub(super) async fn chief_plan(state: &AppState, chat: &Chat, id: String, bot_id
             Target::Script { script, prepared }
         } else {
             let id = bot.task_id.as_deref().ok_or_else(|| invalid("Bot has no execution target"))?;
-            native_target(state, id, bot.name.clone(), ExecutionRole::Standalone, true).await?
+            Target::Chat(PreparedTask::resolve(state, id, bot.name.clone(), TaskPurpose::Delegated).await.map_err(invalid)?)
         }
     };
     Ok(Plan { root: chat.id.clone(), id, origin: Origin::Chief, bot_id: Some(bot_id), bot_title: bot.name, parent: None,
@@ -218,8 +203,8 @@ pub(super) async fn node_plan(state: &AppState, map_plan: Plan, parent: NodeOwne
     } else {
         if node.manager_task_id.is_some() { return Err(invalid("Task Bot cannot specify a manager")); }
         let id = bot.task_id.as_deref().ok_or_else(|| invalid("node Bot has no execution target"))?;
-        let role = if node.end_node { ExecutionRole::Standalone } else { ExecutionRole::Node };
-        native_target(state, id, node.title.clone(), role, false).await?
+        let purpose = if node.end_node { TaskPurpose::EndNode } else { TaskPurpose::Node };
+        Target::Chat(PreparedTask::resolve(state, id, node.title.clone(), purpose).await.map_err(invalid)?)
     };
     let mut background = map_plan.background.unwrap_or_default();
     if !map_plan.request.input.is_empty() {

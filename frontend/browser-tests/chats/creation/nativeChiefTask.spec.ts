@@ -1,0 +1,158 @@
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { expect, test } from '@playwright/test'
+import { fixtureChatConnection, fixtureChatId, postChatAgent, startLoopbackHttpServer, startServer } from '../../support/support'
+
+// Controlled Herdr proves launch and report protocol, not installed Pi/OMP or Suite execution.
+for (const agent of ['pi', 'omp'] as const) test(`native chief delegates ${agent} Task without waiting and reads its later report`, async ({ page }, info) => {
+  const module = process.env.NATIVE_WORKFLOW_MODULE
+  if (!module || !path.isAbsolute(module) || !fs.existsSync(module)) throw new Error('Set NATIVE_WORKFLOW_MODULE to the candidate bundle')
+  const requests: { messages: { role: string; content: string | { text?: string }[]; tool_calls?: unknown[] }[] }[] = []
+  let reportId = ''
+  const args = { botId: 'chief-task', zoneId: 'chief-task-zone', input: 'TASK-BUSINESS-INPUT', materials: [], output_rule: [{ id: 'result' }] }
+  const provider = await startLoopbackHttpServer(async (request, response) => {
+    if (request.method !== 'POST' || request.url !== '/v1/chat/completions' || request.headers.authorization !== 'Bearer owned-chief-task') {
+      response.writeHead(400).end()
+      return
+    }
+    const chunks: Buffer[] = []
+    for await (const chunk of request) chunks.push(chunk)
+    const body = JSON.parse(Buffer.concat(chunks).toString())
+    requests.push(body)
+    const messages = body.messages as typeof requests[number]['messages']
+    const text = (value: typeof messages[number]['content']) => typeof value === 'string' ? value : value.map(part => part.text ?? '').join('')
+    const last = messages.findLastIndex(message => message.role === 'user' &&
+      (text(message.content).startsWith('TASK-DELEGATE') || text(message.content).startsWith('Chief report\n') || text(message.content).startsWith('TASK-READ')))
+    const current = last < 0 ? '' : text(messages[last].content)
+    const count = messages.slice(last + 1).reduce((total, message) => total + (message.tool_calls?.length ?? 0), 0)
+    const notifiedReport = current.match(/Report: ([^\s\\]+)/)?.[1]
+    const commands = current.startsWith('Chief report\n') || current.startsWith('TASK-READ')
+      ? [{ name: 'chief_read_report', args: { id: notifiedReport ?? reportId } }]
+      : [{ name: 'chief_definitions', args: { kind: 'bots' } }, { name: 'chief_delegate', args }]
+    const command = commands[count]
+    const content = current.startsWith('Chief report\n') ? '已读取后续 Task 报告。' : current.startsWith('TASK-READ') ? '已按要求查看原报告。' : '委派调用已返回，未等待业务完成。'
+    const delta = command ? { role: 'assistant', tool_calls: [{ index: 0, id: 'chief-task-' + requests.length, type: 'function',
+      function: { name: command.name, arguments: JSON.stringify(command.args) } }] } : { role: 'assistant', content }
+    const frame = (value: object, reason: string | null) => 'data: ' + JSON.stringify({ id: 'chief-task', object: 'chat.completion.chunk',
+      created: 1, model: 'mechanical', choices: [{ index: 0, delta: value, finish_reason: reason }] }) + '\n\n'
+    response.writeHead(200, { 'content-type': 'text/event-stream' })
+    response.end(frame(delta, null) + frame({}, command ? 'tool_calls' : 'stop') + 'data: [DONE]\n\n')
+  })
+  const server = await startServer({ herdr: {} })
+  try {
+    const directory = path.dirname(server.localConfigPath)
+    const zone = path.join(directory, 'chief-task-zone')
+    fs.mkdirSync(zone)
+    const artifact = path.join(zone, 'result.txt')
+    const metadata = path.join(server.cwd, 'meta-data')
+    const bots = path.join(metadata, 'bots')
+    fs.mkdirSync(bots, { recursive: true })
+    const entrypoint = path.join(metadata, 'chief-task-suite.ts')
+    fs.writeFileSync(entrypoint, "throw new Error('Controlled Herdr must not execute Suite extensions')\n")
+    const suite = 'chief-task-' + agent
+    fs.writeFileSync(path.join(metadata, 'suites.json'), JSON.stringify({ suites: [{ id: suite, name: 'Chief Task Suite · ' + (agent === 'pi' ? 'Pi' : 'OMP'), harness: agent,
+      extensions: [entrypoint], skills: [], mcp: [], ...(agent === 'pi' ? { prompts: [], codemode: 'on' } : { lsp: [], dap: [] }) }] }))
+    fs.writeFileSync(path.join(directory, 'auth.json'), JSON.stringify({ fixture: { type: 'api_key', key: 'owned-chief-task' } }))
+    fs.writeFileSync(path.join(directory, 'models.json'), JSON.stringify({ providers: { fixture: {
+      baseUrl: provider.baseURL + '/v1', api: 'openai-completions', models: [{ id: 'mechanical' }],
+    } } }))
+    fs.appendFileSync(server.metadataFile, '\n[[models]]\nid = "native-model"\nlabel = "Native tracer"\nprovider_model = "fixture/mechanical"\nthinking = { pi-durable = ["off"] }\n')
+    fs.appendFileSync(server.localConfigPath, '\nproject = ' + JSON.stringify(fileURLToPath(new URL('../../../../', import.meta.url))) +
+      '\n[core.chat.pi-durable]\nnode = ' + JSON.stringify(process.execPath) + '\nauth_file = "auth.json"\ndata_directory = "native-durable"\nnative_workflow = { module = ' + JSON.stringify(module) + ' }\n')
+    const sessionId = 'native-chief-task-' + agent
+    const sessionFile = path.join(zone, 'session.jsonl')
+    fs.writeFileSync(sessionFile, JSON.stringify({ type: 'session', version: 3, id: sessionId, cwd: zone }) + '\n')
+    server.setHerdrBehavior({ native_session: agent === 'pi'
+      ? { source: 'herdr:pi', agent, kind: 'path', value: sessionFile }
+      : { source: 'herdr:omp', agent, kind: 'id', value: sessionId }, native_cwd: zone })
+    await server.restart()
+    const zoneReply = await page.request.post(server.baseURL + '/api/zones', { data: { id: args.zoneId, path: zone } })
+    expect(zoneReply.ok(), await zoneReply.text()).toBe(true)
+    const taskInput = { name: 'Delegated original Task', taskType: 'normal', agent, chatName: '{task.name}', model: 'default', thinking: 'default',
+      skill: 'code-review', prompt: 'TASK-BEFORE-APPROVAL', suite }
+    const taskReply = await page.request.post(server.baseURL + '/api/tasks', { data: taskInput })
+    expect(taskReply.ok(), await taskReply.text()).toBe(true)
+    const leaf = (await taskReply.json()).tasks.find((task: { name: string }) => task.name === taskInput.name)
+    fs.writeFileSync(path.join(bots, 'chief-task.json'), JSON.stringify({ id: args.botId, name: 'Direct Task Bot', visible: true,
+      when: '', description: '', input_rule: '', output_rule: '', task_id: leaf.id }))
+    const chiefReply = await page.request.post(server.baseURL + '/api/tasks', { data: {
+      name: 'Direct Task chief', taskType: 'chief', agent: 'pi-durable', chatName: '{task.name}', defaultZone: args.zoneId,
+      model: 'native-model', thinking: 'off', skill: null, prompt: '',
+    } })
+    expect(chiefReply.ok(), await chiefReply.text()).toBe(true)
+    await page.goto(server.baseURL)
+    await page.getByRole('button', { name: 'chief bot', exact: true }).click()
+    await page.getByTestId('task').selectOption({ label: 'Direct Task chief（pi-durable）' })
+    await page.getByTestId('chat-zone').selectOption(args.zoneId)
+    await page.getByTestId('chat-input').fill('TASK-DELEGATE-REFUSE')
+    const launchResponse = page.waitForResponse(response => response.url() === server.baseURL + '/api/chats/pi-durable' && response.request().method() === 'POST')
+    await page.getByTestId('chat-create-submit').click()
+    const launched = await launchResponse
+    expect(launched.ok(), await launched.text()).toBe(true)
+    const identity = await launched.json()
+    const chatUrl = server.baseURL + '/api/chats/pi-durable/' + identity.chatId
+    await expect(page.getByRole('heading', { name: '确认 Bot 委派启动', exact: true })).toBeVisible()
+    expect(server.herdrCalls().filter(call => call.kind === 'agent_start')).toEqual([])
+    await page.getByRole('button', { name: '拒绝本次操作', exact: true }).click()
+    await expect.poll(async () => (await (await page.request.get(chatUrl)).json()).confirmations).toEqual([])
+    expect(server.herdrCalls().filter(call => call.kind === 'agent_start')).toEqual([])
+    await page.getByRole('textbox', { name: '消息', exact: true }).fill('TASK-DELEGATE-APPROVE')
+    await page.getByRole('button', { name: '发送', exact: true }).click()
+    await expect(page.getByRole('heading', { name: '确认 Bot 委派启动', exact: true })).toBeVisible()
+    await expect(page.getByLabel('完整操作预览', { exact: true })).toContainText(args.input)
+    const pending = (await (await page.request.get(chatUrl)).json()).confirmations[0]
+    const edited = await page.request.put(server.baseURL + '/api/tasks/' + leaf.id, { data: { ...taskInput, prompt: 'TASK-LOADED-AT-EXECUTION' } })
+    expect(edited.ok(), await edited.text()).toBe(true)
+    await page.screenshot({ path: info.outputPath('native-chief-task-approval.png'), fullPage: true })
+    await page.getByRole('button', { name: '批准本次操作', exact: true }).click()
+    const duplicate = await page.request.post(chatUrl + '/confirm', { data: { runId: identity.runId, confirmationId: pending.confirmationId, approved: true } })
+    expect(duplicate.ok(), await duplicate.text()).toBe(true)
+    await expect.poll(() => server.herdrCalls().filter(call => call.kind === 'agent_start').length).toBe(1)
+    const historyUrl = server.baseURL + '/api/chats/pi-durable/history/' + identity.chatId
+    await expect.poll(async () => {
+      const history = await (await page.request.get(historyUrl)).json()
+      return history.messages.filter((message: { role: string; text: string }) => message.role === 'assistant' && message.text === '委派调用已返回，未等待业务完成。').length
+    }).toBe(2)
+    expect(fs.existsSync(artifact)).toBe(false)
+    expect((await (await page.request.get(chatUrl)).json()).workflow.calls).toEqual([])
+    let workerId = ''
+    await expect.poll(() => {
+      try { workerId = fixtureChatId(server, sessionId); return true } catch { return false }
+    }).toBe(true)
+    const sessionHistory = JSON.parse(fs.readFileSync(path.join(directory, 'session-history.json'), 'utf8'))
+    expect(sessionHistory.sessions).toEqual(expect.arrayContaining([expect.objectContaining({ sourceTaskId: leaf.id,
+      launchOptions: expect.objectContaining({ suite, trigger: expect.objectContaining({ prompt: 'TASK-LOADED-AT-EXECUTION', skill: 'code-review' }) }) })]))
+    expect(server.herdrCalls().find(call => call.kind === 'agent_start')).toMatchObject({ agent_kind: agent, args: expect.arrayContaining([entrypoint]) })
+    fs.writeFileSync(artifact, 'Controlled direct Task report\n')
+    const body = { background: args.input, execution: 'Original Task at chief-task-zone', result: 'success', summary: 'TASK-REPORT-CONTENT',
+      deliverables: [artifact], pendingDecisions: [], outputs: [{ id: 'result', path: artifact }] }
+    const saved = await postChatAgent(server, '/api/chief/reports', fixtureChatConnection(server, { chatId: workerId }), { body })
+    expect(saved.ok, await saved.clone().text()).toBe(true)
+    const submitted = await saved.json()
+    reportId = submitted.report.id
+    await expect(page.getByText('已读取后续 Task 报告。', { exact: true })).toBeVisible()
+    const receiptResponse = await page.request.get(server.baseURL + '/api/chief/reports/' + reportId + '/receipt')
+    expect(receiptResponse.ok(), await receiptResponse.text()).toBe(true)
+    const receipt = await receiptResponse.json()
+    expect(receipt.received).toBe(true)
+    await page.getByRole('textbox', { name: '消息', exact: true }).fill('TASK-READ original report')
+    await page.getByRole('button', { name: '发送', exact: true }).click()
+    await expect(page.getByText('已按要求查看原报告。', { exact: true })).toBeVisible()
+    expect(await (await page.request.get(server.baseURL + '/api/chief/reports/' + reportId + '/receipt')).json()).toEqual(receipt)
+    const history = await (await page.request.get(historyUrl)).json()
+    expect(history.messages.filter((message: { role: string; text: string }) => message.role === 'user' && message.text.startsWith('Chief report\n'))).toHaveLength(1)
+    expect(JSON.stringify(requests)).toContain('TASK-REPORT-CONTENT')
+    expect(server.herdrCalls().filter(call => call.kind === 'agent_start')).toHaveLength(1)
+    expect(fs.existsSync(path.join(directory, 'native-durable', 'workflow-ledger.json'))).toBe(false)
+    await page.screenshot({ path: info.outputPath('native-chief-task-report.png'), fullPage: true })
+    await info.attach('task-report-receipt', { body: JSON.stringify({ report: submitted.report, receipt, calls: server.herdrCalls() }, null, 2), contentType: 'application/json' })
+    await page.getByRole('button', { name: '释放会话', exact: true }).click()
+    await expect(page.getByText('尚无打开的 pi-durable Chat。', { exact: true })).toBeVisible()
+  } finally {
+    await info.attach('provider-requests', { body: JSON.stringify(requests, null, 2), contentType: 'application/json' })
+    await info.attach('backend-log', { body: server.diagnostics(), contentType: 'text/plain' })
+    await server.cleanup()
+    await provider.close()
+  }
+})

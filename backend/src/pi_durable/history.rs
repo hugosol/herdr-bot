@@ -34,14 +34,25 @@ pub(super) fn load(storage: &Path, id: &str) -> Result<StoredChat, Failure> {
     if metadata.chat_id != id || metadata.conversation_id == 0 || !Path::new(&metadata.cwd).is_absolute() {
         return Err(FailureCode::StorageIncomplete.failure());
     }
-    if metadata.purpose.is_some() && metadata.workflow_version != Some(2) {
-        return Err(FailureCode::WorkflowIncompatible.failure());
-    }
+    validate_workflow(&metadata)?;
     if metadata.purpose == Some(Purpose::Manager)
         && (metadata.anchor_conversation_id.is_none_or(|anchor| anchor == 0 || anchor == metadata.conversation_id) || metadata.launch_run_id.is_none()) {
         return Err(FailureCode::StorageIncomplete.failure());
     }
     Ok(metadata)
+}
+
+pub(super) fn validate_workflow(metadata: &StoredChat) -> Result<(), Failure> {
+    match metadata.runtime_kind {
+        RuntimeKind::Native if metadata.purpose.is_none() || metadata.workflow_version.is_some()
+            || (metadata.purpose == Some(Purpose::Chief) && metadata.anchor_conversation_id.is_some()) => {
+            Err(FailureCode::WorkflowIncompatible.failure())
+        }
+        RuntimeKind::Legacy if metadata.purpose.is_some() && metadata.workflow_version != Some(2) => {
+            Err(FailureCode::WorkflowIncompatible.failure())
+        }
+        _ => Ok(()),
+    }
 }
 
 pub(super) fn load_available(runtime: &Runtime, storage: &Path, id: &str) -> Result<StoredChat, Failure> {
@@ -126,6 +137,7 @@ fn read_transcript(reader: &mut WindowsOwnedRuntime, storage: &Path, chat: &Stor
     let mut init = serde_json::json!({"chatId":chat.chat_id, "runId":run_id,
         "database":storage.join(DATABASE), "conversationId":chat.anchor_conversation_id.unwrap_or(chat.conversation_id)});
     if chat.anchor_conversation_id.is_some() { init["managerConversationId"] = chat.conversation_id.into(); }
+    if chat.runtime_kind == RuntimeKind::Native { init["runtimeKind"] = "native".into(); }
     stdin.write_all(&encode_command(&init).unwrap()).map_err(|error| FailureCode::ObservationFailed.io(error))?;
     drop(stdin);
     let mut stdout = BufReader::new(reader.stdout.take().unwrap());

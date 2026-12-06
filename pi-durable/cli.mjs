@@ -1,7 +1,8 @@
-import { stat } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
+import { observeNativeWorkflow } from './native-projection.mjs';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { createHostChannel } from './host-channel.mjs';
+import { createHostChannel, receiveNativeChiefReport } from './host-channel.mjs';
 import { createInterface } from 'node:readline';
 import packageManifest from './package.json' with { type: 'json' };
 import { configureProxy } from './proxy.mjs';
@@ -59,6 +60,10 @@ async function storedDocument(db, kind, ownerId, expectedVersion) {
   return value;
 }
 
+function mapLaunchReceipt(state, launchId) {
+  return state?.launches && Object.hasOwn(state.launches, launchId) ? state.launches[launchId] : null;
+}
+
 // pi-durable 1.7's SQLite adapter always runs a write transaction for
 // migrations, even over a read-only connection. Use read-only SQLite directly
 // for history and launch receipts without opening a Harness or provider.
@@ -86,8 +91,11 @@ async function existingDatabase({ expectedAgent, receiptOnly = false } = {}) {
     const schema = db.prepare('SELECT version FROM durable_schema WHERE singleton = 1').get();
     const metadata = db.prepare('SELECT next_id, next_seq FROM durable_metadata WHERE singleton = 1').get();
     if (schema?.version !== CURRENT_SQLITE_SCHEMA_VERSION || !metadata) throw new StorageError('storage-incomplete');
-    const directory = await storedDocument(db, 'workflow.directory', undefined, 2);
-    if (receiptOnly) return { db, directory };
+    const native = init.nativeWorkflow || init.runtimeKind === 'native';
+    const state = native ? await storedDocument(db, 'durable-workflow.state', undefined, 1)
+      : await storedDocument(db, 'workflow.directory', undefined, 2);
+    if (native && state && state.deployment?.version !== 3) throw new StorageError('storage-incompatible');
+    if (receiptOnly) return { db, state };
 
     const { conversationId: anchorId } = init;
     const getConversation = db.prepare('SELECT record FROM conversations WHERE id = ?');
@@ -95,15 +103,22 @@ async function existingDatabase({ expectedAgent, receiptOnly = false } = {}) {
     const root = rootRow && JSON.parse(rootRow.record);
     if (!root || root.id !== anchorId || root.parent || root.owner) throw new StorageError('storage-incomplete');
     const visibleId = managerConversationId ?? anchorId;
-    const standalone = directory?.standaloneLaunchId;
+    const standalone = native ? (managerConversationId === undefined ? undefined : chatId) : state?.standaloneLaunchId;
     if (standalone !== undefined) {
-      const receipt = directory.launches[standalone];
+      const receipt = mapLaunchReceipt(state, standalone);
       const row = getConversation.get(visibleId);
       const manager = row && JSON.parse(row.record);
       if (receipt?.anchorConversationId !== anchorId || managerConversationId !== receipt.conversationId || manager?.owner?.conversationId !== anchorId) {
         throw new StorageError('storage-incomplete');
       }
-    } else if (managerConversationId !== undefined) throw new StorageError('storage-incomplete');
+      if (native) {
+        const call = state.calls[receipt.callId];
+        if (receipt.launchId !== standalone || call?.conversationId !== managerConversationId ||
+            call.origin?.kind !== 'scheduler' || call.origin.launchId !== standalone) throw new StorageError('storage-incomplete');
+      }
+    } else if (managerConversationId !== undefined || (native && state?.roles?.[anchorId]?.origin !== 'root')) {
+      throw new StorageError('storage-incomplete');
+    }
 
     const docs = db.prepare(`SELECT DISTINCT d.kind FROM documents d JOIN document_revisions r ON r.document_id = d.id
       WHERE d.scope_kind = 'conversation' AND d.owner_id = ? AND d.retired_at IS NULL AND r.kind = 'base'
@@ -111,8 +126,8 @@ async function existingDatabase({ expectedAgent, receiptOnly = false } = {}) {
     if (docs.length !== 5) throw new StorageError('storage-incomplete');
     if (!readOnly) {
       const actual = await storedDocument(db, 'pi.agent', visibleId);
-      if (actual?.cwd !== cwd || actual.model?.provider !== expectedAgent.provider ||
-          actual.model?.modelId !== expectedAgent.modelId || actual.thinkingLevel !== thinking) {
+      if (actual?.model?.provider !== expectedAgent.provider || actual?.model?.modelId !== expectedAgent.modelId ||
+          (!native && (actual.cwd !== cwd || actual.thinkingLevel !== thinking))) {
         throw new StorageError('storage-incomplete');
       }
       if (db.prepare('PRAGMA quick_check(1)').get().quick_check !== 'ok') throw new StorageError('storage-corrupt');
@@ -139,6 +154,49 @@ function requireUsableCredential(credential) {
     return credential;
   }
   throw new Error();
+}
+
+async function credentialStore(native) {
+  if (native) {
+    const read = async signal => JSON.parse(await readFile(authFile, { encoding: 'utf8', signal }));
+    const denied = () => { throw new Error('Native workflow credentials are read-only'); };
+    return {
+      async read(id, options) {
+        const entries = await read(options?.signal);
+        return requireUsableCredential(Object.hasOwn(entries, id) ? entries[id] : undefined);
+      },
+      async list(options) {
+        const result = [];
+        for (const [providerId, credential] of Object.entries(await read(options?.signal))) {
+          const type = credential?.type;
+          if (type === 'api_key' || type === 'oauth') result.push({ providerId, type });
+        }
+        return result;
+      },
+      // Do not invoke a refresh callback: the provider could rotate the token
+      // even if the driver then declined to write it.
+      modify: denied,
+      delete: denied,
+    };
+  }
+  // Pi 1.7.0 does not export its file adapter from the package root.
+  const { AuthStorage } = await import(new URL('./core/auth-storage.js', import.meta.resolve('@earendil-works/pi-coding-agent')));
+  const store = AuthStorage.create(authFile);
+  return {
+    async read(id, options) {
+      // ModelRuntime normally falls back to ambient credentials on undefined.
+      return requireUsableCredential(await store.read(id, options));
+    },
+    list: store.list.bind(store),
+    modify(id, update, options) {
+      return store.modify(id, async current => {
+        const next = await update(current);
+        // Validate rotation output inside the SDK's locked transaction.
+        return next === undefined ? undefined : requireUsableCredential(next);
+      }, options);
+    },
+    delete: store.delete.bind(store),
+  };
 }
 
 async function* suppressAuthDiagnostics(events) {
@@ -188,9 +246,9 @@ try {
   } else if (process.argv[2] === '--map-launch') {
     failure = 'storage-corrupt';
     const { launchId, commandId } = init;
-    const { db, directory } = await existingDatabase({ receiptOnly: true });
+    const { db, state } = await existingDatabase({ receiptOnly: true });
     try {
-      const receipt = directory && Object.hasOwn(directory.launches, launchId) ? directory.launches[launchId] : null;
+      const receipt = mapLaunchReceipt(state, launchId);
       await send({ type: 'mapLaunchResult', commandId, launchId, receipt });
     } finally {
       db.close();
@@ -216,33 +274,21 @@ async function run() {
     import('@earendil-works/pi-ai'), import('@earendil-works/pi-durable/env/node'), import('@earendil-works/pi-durable/tools'),
   ]);
   const { createRegistry, Harness, LiveDoc } = sdk;
-  const registry = createRegistry();
-
-  failure = 'auth-file';
-  if (!(await stat(authFile)).isFile()) throw new Error();
-  // Pi 1.7.0 exposes CredentialStore injection, but not its file adapter at
-  // the package root. Use the exact pinned adapter, including its file lock.
-  failure = 'runtime-dependency';
-  const { AuthStorage } = await import(new URL('./core/auth-storage.js', import.meta.resolve('@earendil-works/pi-coding-agent')));
-  const store = AuthStorage.create(authFile);
+  const { nativeWorkflow: nativeConfig, nativeMap, conversationId } = init;
+  const resumed = conversationId !== undefined;
+  if (nativeMap && (!nativeConfig || nativeMap.launchId !== chatId || (!resumed && managerConversationId !== undefined))) {
+    failure = 'invalid-protocol';
+    throw new Error();
+  }
   const separator = model.indexOf('/');
   const provider = model.slice(0, separator);
   const modelId = model.slice(separator + 1);
-  const credentials = {
-    async read(id, options) {
-      // ModelRuntime normally falls back to ambient credentials on undefined.
-      return requireUsableCredential(await store.read(id, options));
-    },
-    list: store.list.bind(store),
-    modify(id, update, options) {
-      return store.modify(id, async current => {
-        const next = await update(current);
-        // Validate rotation output inside the SDK's locked transaction.
-        return next === undefined ? undefined : requireUsableCredential(next);
-      }, options);
-    },
-    delete: store.delete.bind(store),
-  };
+  const selectedModel = { provider, modelId };
+
+  failure = 'auth-file';
+  if (!(await stat(authFile)).isFile()) throw new Error();
+  failure = 'runtime-dependency';
+  const credentials = await credentialStore(nativeConfig);
   failure = 'model-configuration';
   const models = await ModelRuntime.create({
     credentials,
@@ -264,23 +310,41 @@ async function run() {
     throw error;
   }
 
-  const { conversationId } = init;
-  const resumed = conversationId !== undefined;
-  failure = resumed ? 'storage-corrupt' : 'storage-initialization';
-  registry.install(CodingTools);
+  let registry;
   const channel = createHostChannel(input, send);
   let workflow;
-  if (init.workflow) {
-    failure = 'runtime-dependency';
-    const { createDurableWorkflow } = await import(pathToFileURL(init.workflow.modulePath).href);
-    workflow = createDurableWorkflow({ sdk, host: channel.operation, context, baseExtensions: [CodingTools] });
-    for (const extension of workflow.extensions) registry.install(extension);
+  let native;
+  if (nativeConfig) {
+    failure = 'workflow-incompatible';
+    const { createNativeWorkflow } = await import(pathToFileURL(nativeConfig.module).href);
+    const operation = value => channel.operation(sdk.ROOT_CONVERSATION_ID, value);
+    native = createNativeWorkflow(sdk, context, {
+      loadMap: map => operation({ type: 'nativeLoadMap', map }),
+      resolveNode: input => operation({ type: 'nativeResolveNode', ...input }),
+      launchNode: input => operation({ type: 'nativeLaunchNode', ...input }),
+      chiefDefinitions: args => operation({ type: 'nativeChiefDefinitions', args }),
+      prepareDelegation: args => operation({ type: 'nativePrepareDelegation', args }),
+      authorizeChief: () => operation({ type: 'nativeAuthorizeChief' }),
+      launchTask: input => operation({ type: 'nativeLaunchTask', ...input }),
+      readChiefReport: input => operation({ type: 'nativeReadChiefReport', ...input }),
+      model: selectedModel, baseExtensions: [CodingTools],
+    });
+    if (resumed && conversationId !== sdk.ROOT_CONVERSATION_ID) throw new StorageError('storage-incomplete');
+  } else {
+    registry = createRegistry();
+    registry.install(CodingTools);
+    if (init.workflow) {
+      failure = 'runtime-dependency';
+      const { createDurableWorkflow } = await import(pathToFileURL(init.workflow.modulePath).href);
+      workflow = createDurableWorkflow({ sdk, host: channel.operation, context, baseExtensions: [CodingTools] });
+      for (const extension of workflow.extensions) registry.install(extension);
+    }
   }
   failure = resumed ? 'storage-corrupt' : 'storage-initialization';
   let storage;
   if (resumed) {
     const { SqliteStorage } = await import('@earendil-works/pi-durable/storage/sqlite');
-    const { db } = await existingDatabase({ expectedAgent: { provider, modelId } });
+    const { db } = await existingDatabase({ expectedAgent: selectedModel });
     try {
       db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL');
     } catch (error) {
@@ -291,16 +355,28 @@ async function run() {
   } else {
     storage = await openNodeSqliteStorage(database);
   }
-  const harness = await Harness.open(storage, {
-    models, registry, env: target => new NodeExecutionEnv({ cwd: target.cwd ?? cwd }),
-  }, context);
+  const env = target => new NodeExecutionEnv({ cwd: target.cwd ?? cwd });
+  if (native && resumed) failure = 'workflow-incompatible';
+  const harness = native ? await native.open(storage, { models, env })
+    : await Harness.open(storage, { models, registry, env }, context);
   let stopWorkflow;
   try {
     workflow?.attach(harness);
-    const root = resumed ? await harness.conversation(conversationId, context)
-      : await harness.root(context, { agent: { cwd, model: { provider, modelId }, thinkingLevel: thinking } });
-    if (!root) throw new StorageError('storage-incomplete');
-    let visible = root;
+    let root;
+    let visible;
+    if (nativeMap) {
+      const receipt = resumed ? await native.mapLaunch(nativeMap.launchId) : await native.openMap(nativeMap);
+      if (!receipt || (resumed && (receipt.anchorConversationId !== conversationId || receipt.conversationId !== managerConversationId))) {
+        throw new StorageError('storage-incomplete');
+      }
+      root = await harness.conversation(receipt.anchorConversationId, context);
+      visible = await harness.conversation(receipt.conversationId, context);
+    } else {
+      root = native ? await native.openChief() : resumed ? await harness.conversation(conversationId, context)
+        : await harness.root(context, { agent: { cwd, model: selectedModel, thinkingLevel: thinking } });
+      visible = root;
+    }
+    if (!root || !visible) throw new StorageError('storage-incomplete');
     if (workflow) {
       const { mode, launchId, plan, instructions } = init.workflow;
       if (mode === 'manager-start') {
@@ -327,7 +403,8 @@ async function run() {
       }
     }
     await send({ type: 'ready', conversationId: root.id, ...(visible.id !== root.id && { managerConversationId: visible.id }), pid: process.pid });
-    if (workflow) stopWorkflow = workflow.onChange(snapshot => send({ type: 'workflow', ...snapshot }));
+    if (native) stopWorkflow = observeNativeWorkflow(harness, native, encode, write);
+    else if (workflow) stopWorkflow = workflow.onChange(snapshot => send({ type: 'workflow', ...snapshot }));
     watch.start(async call => {
       if (call.kind === 'failed') {
         await send({ type: 'error', code: 'observation-failed' });
@@ -348,13 +425,13 @@ async function run() {
     });
     if (!resumed) {
       receiveHostEvents();
-      if (visible.id !== root.id) harness.resume();
+      if (native || visible.id !== root.id) harness.resume();
     }
     failure = 'invalid-protocol';
     for await (const command of channel.commands()) {
       const { type, commandId, requestId, text, launchId } = command;
-      if (type === 'mapLaunch' && workflow) {
-        const receipt = await workflow.mapLaunch(launchId);
+      if (type === 'mapLaunch' && (native || workflow)) {
+        const receipt = await (native ?? workflow).mapLaunch(launchId);
         await send({ type: 'mapLaunchResult', commandId, launchId, receipt });
         continue;
       }
@@ -366,10 +443,37 @@ async function run() {
         await workflow?.recover();
         continue;
       }
+      if (type === 'nativeChiefReport' && native) {
+        await receiveNativeChiefReport(native, command, send);
+        continue;
+      }
+      if (type === 'nativeNode' && native) {
+        const { action, chatId: nodeChatId, executionId, source, report } = command;
+        if (!Number.isSafeInteger(commandId) || commandId < 1 || typeof nodeChatId !== 'string' || !nodeChatId.trim()
+            || !['context', 'approve', 'report'].includes(action)) throw new Error();
+        try {
+          const value = action === 'context' ? await native.nodeContext(nodeChatId)
+            : action === 'approve' ? await native.approveNode(nodeChatId, executionId, source)
+            : await native.reportNode(nodeChatId, report);
+          await send({ type: 'nativeNodeResult', commandId, ok: true, value });
+        } catch {
+          await send({ type: 'nativeNodeResult', commandId, ok: false,
+            error: { code: 'native-node-refused', message: 'Native workflow refused this node operation' } });
+        }
+        continue;
+      }
+      if (type === 'approval' && native) {
+        const { confirmationId, approved } = command;
+        if (!Number.isSafeInteger(commandId) || commandId < 1 || typeof confirmationId !== 'string' || !confirmationId.trim()
+            || typeof approved !== 'boolean') throw new Error();
+        const accepted = await native.answerApproval(confirmationId, approved);
+        await send({ type: 'approvalAnswered', commandId, accepted });
+        continue;
+      }
       if (type === 'abort') {
         let aborted = false;
         try {
-          await root.abort(context);
+          await (nativeMap ? visible : root).abort(context);
           aborted = true;
         } catch { /* Report native failure without exposing an exception. */ }
         await send({ type: 'abortFinished', commandId, aborted });

@@ -1,5 +1,5 @@
 use super::*;
-use crate::{chats::startup::{self, Destination, LaunchSelection, StartError, TaskStartFailure}, herdr::{AgentLaunchEffect, launch::LaunchRole, placement::Scenario}, runs::{ApprovalSource, RunError, RunOutcome, RunResult}};
+use crate::{pi_durable::external_task::{self, PreparedTask, Purpose as TaskPurpose}, runs::{ApprovalSource, RunError, RunOutcome, RunResult}};
 use sha2::{Digest, Sha256};
 
 fn event_execution(attempt: &Attempt) -> Value {
@@ -103,13 +103,13 @@ fn failure(error: impl ToString) -> Value { json!({"code":"external-launch-faile
 async fn execute(state: &AppState, attempt: Attempt, plan: Plan, root: u64) -> Result<()> {
     use crate::runs::scripts;
     let id = attempt.attempt_id;
-    let material = plan.request.files.iter().map(|entry| entry.resolved()).collect::<Vec<_>>();
-    if let Target::Chat { task, preset, prompt, title } = &plan.target {
-        let outcome = launch_chat(state, &id, &plan, task, preset, prompt, title, &material).await;
+    if let Target::Chat(task) = &plan.target {
+        let outcome = launch_chat(state, &id, &plan, task).await;
         let (status, detail) = match outcome { Ok(()) => (Effect::Launched, None), Err((status, error)) => (status, Some(error)) };
         let fact = save_status(state, &id, root, status, detail)?;
         push(state, &fact).await;
     } else if let Target::Script { script, prepared } = plan.target {
+            let material = plan.request.files.iter().map(|entry| entry.resolved()).collect::<Vec<_>>();
             let chief_background = plan.parent.is_none().then(|| plan.request.input.clone());
             let run = scripts::run_durable(state.clone(), scripts::DurableInvocation {
                 call_id: plan.parent.as_ref().map(|owner| owner.call_id.clone()), attempt_id: id.clone(), cwd: plan.cwd,
@@ -165,37 +165,14 @@ async fn execute(state: &AppState, attempt: Attempt, plan: Plan, root: u64) -> R
 }
 
 async fn launch_chat(
-    state: &AppState, attempt: &str, plan: &Plan, task: &crate::tasks::Task, preset: &crate::tasks::catalog::ResolvedPreset,
-    prompt: &str, title: &str, files: &[ResolvedFile],
+    state: &AppState, attempt: &str, plan: &Plan, task: &PreparedTask,
 ) -> std::result::Result<(), (Effect, Value)> {
-    let before = |e: String| (Effect::Failed, failure(e));
     let after = |e: String| (Effect::Unknown, failure(e));
-    let scenario = if plan.parent.is_some() {
-        Scenario::Chat { cwd: &plan.cwd, workspace_name: state.herdr.workspace_name() }
-    } else { Scenario::ChiefDelegatedTask { cwd: &plan.cwd } };
-    crate::zones::browse::checked_root(&plan.cwd).map_err(|e| before(e.message()))?;
-    preset.env.check_entrypoints().map_err(before)?;
-    let mapping = scenario.directory(&state.herdr).await.map_err(|e| before(e.message()))?;
-    let workspace = mapping.workspace(&state.herdr).await.map_err(|e| before(e.message()))?.workspace;
-    let input = json!({"title":title,"background":plan.background,"input":plan.request.input,"parameters":plan.request.parameters,"files":files,"outputRule":plan.output_rule});
-    let note = if plan.parent.is_none() {
-        "You are directly delegated by the chief. Use chief-report to hand off results."
-    } else if plan.end_node {
-        "This is the end node. Do not use node approval or report."
-    } else {
-        "You are a workflow node. Use node context, approve according to the frozen mode, then report results and declared output files."
-    };
-    let text = format!("{prompt}\n\n{note}\n\n{}", serde_json::to_string_pretty(&input).expect("JSON business input"));
-    let text = if let Some(skill) = &preset.trigger.native_skill { format!("/skill:{skill}\n{text}") } else { text };
-    let name = crate::chats::render_chat_name(&task.chat_name, &plan.cwd, task, &crate::chats::new_chat_no());
-    let started = startup::start_task(&state.herdr, &state.launches,
-        Destination { workspace: &workspace.id, cwd: Some(&plan.cwd), title: &name, kind: task.agent.label() }, preset, task,
-        LaunchSelection { role: LaunchRole::Business, zone_id: Some(&plan.zone_id), workspace_name: workspace.label,
-            workspace_target: None, chat_name_rule: Some(&task.chat_name), input: Some(plan.request.input.clone()), retro: None },
-        |_| std::future::ready(())).await.map_err(|error| {
-            let herdr = match error.kind { TaskStartFailure::Start(StartError::Tab(e) | StartError::Agent { error: e, .. }) | TaskStartFailure::Admission(e) => e };
-            if error.effect == AgentLaunchEffect::NotStarted { before(herdr.message()) } else { after(herdr.message()) }
-        })?;
+    let purpose = if plan.parent.is_none() { TaskPurpose::Delegated }
+        else if plan.end_node { TaskPurpose::EndNode } else { TaskPurpose::Node };
+    let (started, text) = task.start(state, external_task::Input { purpose, zone_id: &plan.zone_id,
+        cwd: &plan.cwd, background: plan.background.as_deref(), request: &plan.request, output_rule: &plan.output_rule,
+    }).await.map_err(|error| if error.started_or_unknown { after(error.message) } else { (Effect::Failed, failure(error.message)) })?;
     {
         let _membership = state.chief.membership.lock().await;
         started.require_admission().await.map_err(|e| after(e.message()))?;

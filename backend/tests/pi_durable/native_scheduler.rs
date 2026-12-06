@@ -1,0 +1,295 @@
+use super::{history_resume::Backend, *};
+use super::super::common::{HttpResponse, launch_commit_path};
+
+const PREVIEW: &str = "/api/scheduler/maps/scheduler.json/launch-preview";
+const PREPARE: &str = "/api/scheduler/maps/scheduler.json/prepare";
+const REQUEST: &str = "  inspect approved input\nwithout rewriting  ";
+const INSTRUCTIONS: &str = "Use the approved scope.\nKeep findings concise.";
+
+// The pipe peer exercises backend admission and crash recovery without a provider
+// or Herdr process. It persists the receipt before Ready, as the CLI does.
+const DRIVER: &str = r#"
+import assert from 'node:assert/strict';
+import { readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { createInterface } from 'node:readline';
+const lines = createInterface({ input: process.stdin })[Symbol.asyncIterator]();
+const init = JSON.parse((await lines.next()).value);
+const { chatId, runId, database, nativeMap } = init;
+const send = frame => new Promise(resolve => process.stdout.write(JSON.stringify({ chatId, runId, ...frame }) + '\n', resolve));
+const stored = () => JSON.parse(readFileSync(database, 'utf8'));
+function authorize({ receipt }) {
+  assert.equal(init.conversationId, receipt.anchorConversationId);
+  assert.equal(init.managerConversationId, receipt.conversationId);
+}
+async function transcript(record) {
+  await send({ type:'conversation', conversationId:record.receipt.conversationId, tools:[],
+    messages:[{entryId:1,role:'user',text:record.request},{entryId:2,role:'assistant',text:record.nodeRequest}],
+    streamingText:'', working:false });
+}
+if (process.argv.includes('--map-launch')) {
+  assert.equal(init.runtimeKind, 'native');
+  assert.equal(init.launchId, chatId);
+  const { receipt } = stored();
+  await send({ type:'mapLaunchResult', commandId:init.commandId, launchId:init.launchId, receipt });
+} else if (process.argv.includes('--history')) {
+  assert.equal(init.runtimeKind, 'native');
+  const record = stored();
+  authorize(record);
+  await transcript(record);
+  await send({ type:'historyEnd', conversationId:record.receipt.conversationId });
+} else {
+  assert.equal(init.workflow, undefined);
+  assert.ok(init.nativeWorkflow.module);
+  assert.equal(nativeMap.launchId, chatId);
+  let record;
+  if (init.conversationId === undefined) {
+    assert.equal(init.managerConversationId, undefined);
+    assert.equal(nativeMap.map, 'scheduler.json');
+    assert.equal(init.model, 'fixture/mechanical');
+    assert.equal(nativeMap.thinkingLevel, 'high');
+    assert.equal(nativeMap.instructions, 'Use the approved scope.\nKeep findings concise.');
+    assert.equal(realpathSync(process.cwd()), realpathSync(init.cwd));
+    record = { receipt:{ launchId:chatId, callId:`scheduler:${chatId}`, conversationId:17, anchorConversationId:11 },
+      request:nativeMap.request, nodeRequest:nativeMap.definition.nodes.work.request };
+    writeFileSync(database, JSON.stringify(record), { flag:'wx' });
+    if (nativeMap.request === 'cut before ready') process.exit(0);
+  } else {
+    record = stored();
+    authorize(record);
+    assert.deepEqual(nativeMap, { launchId:chatId });
+    await transcript(record);
+  }
+  await send({ type:'ready', pid:process.pid, conversationId:11, managerConversationId:17 });
+  await send({ type:'operation', operationId:'chief-authority', conversationId:11, operation:{ type:'nativeAuthorizeChief' } });
+  await send({ type:'nativeProjection', calls:[{callId:record.receipt.callId}], confirmations:[
+    {confirmationId:'node:review',title:'Review next node',message:'Approval belongs to the manager',expiresAt:null,replaySafe:true},
+  ] });
+  for await (const line of lines) {
+    const frame = JSON.parse(line);
+    if (frame.type === 'resume') continue;
+    if (frame.type === 'operationResult' && frame.operationId === 'chief-authority') {
+      writeFileSync('scheduler-chief-authority.json', JSON.stringify(frame));
+      continue;
+    }
+    assert.equal(frame.type, 'approval');
+    assert.equal(frame.confirmationId, 'node:review');
+    await send({ type:'approvalAnswered', commandId:frame.commandId, accepted:frame.approved });
+  }
+}
+await lines.return();
+"#;
+
+fn body(response: HttpResponse, status: u16) -> Value {
+    assert_eq!(response.status, status, "{}", response.body);
+    serde_json::from_str(&response.body).unwrap()
+}
+
+struct SchedulerFixture {
+    fixture: Fixture,
+    source: PathBuf,
+    map: PathBuf,
+}
+
+impl SchedulerFixture {
+    fn new() -> Self {
+        let fixture = Fixture::new();
+        let source = fixture.config_source(&node());
+        let driver = fixture.path("pi-durable/cli.mjs");
+        fs::create_dir_all(driver.parent().unwrap()).unwrap();
+        fs::write(driver, DRIVER).unwrap();
+        let config_file = fixture.path("local/override.toml");
+        let project = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let quote = |path: &Path| toml::Value::String(path.to_str().unwrap().into()).to_string();
+        let base = fs::read_to_string(&config_file).unwrap().replace(&quote(project), &quote(fixture.root.path()));
+        fs::write(config_file, format!("{base}\ncore.chat.pi-durable.native_workflow = {{ module = '../pi-durable/cli.mjs' }}\n")).unwrap();
+        let config = Config::load(&source).unwrap();
+        fs::create_dir_all(fixture.path("meta-data")).unwrap();
+        fs::write(fixture.path("meta-data/task-options.toml"), include_str!("../../../meta-data/task-options.toml")
+            .replace("openai-codex/gpt-6.2-sol", "fixture/mechanical")).unwrap();
+        fs::write(fixture.path("meta-data/tasks.json"), json!({"tasks":[
+            {"id":"manager","name":"Manager","chatName":"Manager","agent":"pi-durable","taskType":"manager",
+             "model":"gpt-6.2-sol","thinking":"high","skill":null,"prompt":INSTRUCTIONS},
+            {"id":"worker","name":"Worker","chatName":"Worker","agent":"omp","taskType":"normal",
+             "model":"default","thinking":"default","skill":null,"prompt":""},
+        ]}).to_string()).unwrap();
+        fs::create_dir_all(&config.scheduler.bot_directory).unwrap();
+        fs::write(config.scheduler.bot_directory.join("worker.json"), json!({"id":"worker","name":"Worker",
+            "when":"","description":"","input_rule":"","output_rule":"","task_id":"worker"}).to_string()).unwrap();
+        let map = config.scheduler.map_directory.join("scheduler.json");
+        fs::create_dir_all(map.parent().unwrap()).unwrap();
+        Self { fixture, source, map }
+    }
+
+    fn definition(&self, node_request: &str) -> Value {
+        json!({"title":"Scheduler map","description":"","nodes":{
+            "work":{"title":"Work","bot_id":"worker","input":node_request,"zone":"runtime-zone","blocked_by":[]}
+        }})
+    }
+
+    async fn start(&self) -> Backend {
+        let server = Backend::start(&self.fixture, &self.source).await;
+        body(post_json_over_tcp(server.addr(), "/api/zones", &json!({"id":"runtime-zone","path":self.fixture.path("zone")}).to_string()).await, 200);
+        server
+    }
+}
+
+fn options(request: &str) -> Value {
+    json!({"managerTaskId":"manager","zone":"runtime-zone","userInput":request})
+}
+
+async fn approve(server: &Backend, commit: &str) -> Value {
+    body(post_json_over_tcp(server.addr(), commit, r#"{"approved":true}"#).await, 200)
+}
+
+#[tokio::test]
+async fn native_scheduler_admission_rejects_file_inputs_and_stale_previews() {
+    let setup = SchedulerFixture::new();
+    let mut map = setup.definition("Initial node brief");
+    map["map_input_rule"] = json!({"files":[{"id":"brief","required":false}]});
+    fs::write(&setup.map, map.to_string()).unwrap();
+    let server = setup.start().await;
+    let addr = server.addr();
+    let material = setup.fixture.path("brief.txt");
+    fs::write(&material, "this file cannot silently disappear").unwrap();
+    let mut with_files = options(REQUEST);
+    with_files["fileInputs"] = json!([{"id":"brief","path":material}]);
+    let rejection = body(post_json_over_tcp(addr, PREVIEW, &with_files.to_string()).await, 400);
+    assert_eq!(rejection["issues"][0]["code"], "native-run-input-unsupported");
+
+    let preview = post_json_over_tcp(addr, PREVIEW, &options(REQUEST).to_string()).await;
+    assert_eq!(preview.status, 200, "{}", preview.body);
+    let commit = launch_commit_path(&preview);
+    map["nodes"]["work"]["input"] = "Changed after preview".into();
+    fs::write(&setup.map, map.to_string()).unwrap();
+    assert_eq!(body(post_json_over_tcp(addr, &commit, r#"{"approved":true}"#).await, 409)["code"], "launch-preview-stale");
+
+    map["map_input_rule"]["files"][0]["required"] = true.into();
+    fs::write(&setup.map, map.to_string()).unwrap();
+    let rejection = body(post_json_over_tcp(addr, PREVIEW, &options(REQUEST).to_string()).await, 400);
+    assert_eq!(rejection["issues"][0]["code"], "native-run-input-unsupported");
+    assert_eq!(body(get_over_tcp(addr, &format!("{CREATE}/history")).await, 200), json!({"chats":[]}));
+    drop(server);
+    setup.fixture.close();
+}
+
+#[tokio::test]
+async fn native_scheduler_preflight_defers_targets_but_checks_current_map_and_zones() {
+    let setup = SchedulerFixture::new();
+    let mut map = setup.definition("Resolve this Bot only when dispatched");
+    map["nodes"]["work"]["bot_id"] = "not-created-yet".into();
+    fs::write(&setup.map, map.to_string()).unwrap();
+    let server = setup.start().await;
+    let addr = server.addr();
+    body(post_json_over_tcp(addr, PREVIEW, &options(REQUEST).to_string()).await, 200);
+    let config = Config::load(&setup.source).unwrap();
+    fs::write(config.scheduler.bot_directory.join("not-created-yet.json"), json!({
+        "id":"not-created-yet","name":"Nested Map","when":"","description":"","input_rule":"","output_rule":"","map_file":"not-created-yet.json"
+    }).to_string()).unwrap();
+    body(post_json_over_tcp(addr, PREVIEW, &options(REQUEST).to_string()).await, 200);
+    map["nodes"]["work"]["blocked_by"] = json!(["missing-node"]);
+    fs::write(&setup.map, map.to_string()).unwrap();
+    body(post_json_over_tcp(addr, PREVIEW, &options(REQUEST).to_string()).await, 400);
+    map["nodes"]["work"]["blocked_by"] = json!([]);
+    map["nodes"]["work"]["zone"] = "missing-zone".into();
+    fs::write(&setup.map, map.to_string()).unwrap();
+    let rejection = body(post_json_over_tcp(addr, PREVIEW, &options(REQUEST).to_string()).await, 400);
+    assert_eq!(rejection["issues"][0]["code"], "zone-not-registered");
+    assert_eq!(body(get_over_tcp(addr, &format!("{CREATE}/history")).await, 200), json!({"chats":[]}));
+    drop(server);
+    setup.fixture.close();
+}
+
+#[tokio::test]
+async fn native_scheduler_lifecycle_preserves_prepared_map_and_manager_on_resume() {
+    let setup = SchedulerFixture::new();
+    fs::write(&setup.map, setup.definition("Original shared node brief").to_string()).unwrap();
+    let server = setup.start().await;
+    let addr = server.addr();
+    let prepared = body(post_json_over_tcp(addr, PREPARE, &options(REQUEST).to_string()).await, 201);
+    let run_id = prepared["id"].as_str().unwrap();
+    let path = prepared["preparation"]["mapPath"].as_str().unwrap();
+    fs::write(path, setup.definition("Approved prepared node brief").to_string()).unwrap();
+    let preview_path = format!("/api/workflow/runs/{run_id}/launch-preview");
+    let preview = post_json_over_tcp(addr, &preview_path, "{}").await;
+    assert_eq!(preview.status, 200, "{}", preview.body);
+    let commit = launch_commit_path(&preview);
+    fs::write(&setup.map, setup.definition("Unapproved shared edit").to_string()).unwrap();
+    let result = approve(&server, &commit).await;
+    assert_eq!(result["kind"], "durable");
+    let manager = &result["chat"];
+    let id = manager["chatId"].as_str().unwrap();
+    let process = OwnedNode::open(manager);
+    assert_eq!(manager["purpose"], "manager");
+    assert_eq!(manager["conversationId"], 17);
+    assert_eq!(manager["model"], "fixture/mechanical");
+    assert_eq!(manager["thinking"], "high");
+    assert_eq!(approve(&server, &commit).await, result);
+    assert_eq!(body(post_json_over_tcp(addr, &preview_path, "{}").await, 409)["code"], "run-already-started");
+    assert_eq!(body(get_over_tcp(addr, "/api/chief").await, 200)["current"], Value::Null);
+    let connect = format!("{CREATE}/{id}");
+    let confirm = format!("{connect}/confirm");
+    let release = format!("{connect}/release");
+    let history = format!("{CREATE}/history/{id}");
+    let authority = setup.fixture.path("zone/scheduler-chief-authority.json");
+    let (snapshot, refusal) = timeout(WAIT, async {
+        loop {
+            let snapshot = body(get_over_tcp(addr, &connect).await, 200);
+            if snapshot["workflow"].is_object()
+                && let Some(refusal) = fs::read(&authority).ok().and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok()) {
+                break (snapshot, refusal);
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }).await.expect("native manager projection and chief authority check");
+    assert_eq!(snapshot["workflow"]["calls"][0]["callId"], format!("scheduler:{id}"));
+    assert_eq!(refusal["error"]["code"], "chief-not-current");
+    body(post_json_over_tcp(addr, &release, &json!({"runId":manager["runId"]}).to_string()).await, 200);
+    process.assert_exited().await;
+    drop(server);
+    fs::remove_file(&setup.map).unwrap();
+    let server = Backend::start(&setup.fixture, &setup.source).await;
+    let addr = server.addr();
+    let stored = body(get_over_tcp(addr, &history).await, 200);
+    assert_eq!(stored["runtimeKind"], "native");
+    assert!(stored.get("workflowVersion").is_none());
+    assert_eq!(stored["launchRunId"], manager["runId"]);
+    assert_eq!(stored["messages"][0]["text"], REQUEST);
+    assert_eq!(stored["messages"][1]["text"], "Approved prepared node brief");
+    let resumed = body(post_json_over_tcp(addr, &format!("{connect}/resume"), "{}").await, 201);
+    let process = OwnedNode::open(&resumed);
+    assert_eq!(resumed["conversationId"], manager["conversationId"]);
+    assert_ne!(resumed["runId"], manager["runId"]);
+    assert_eq!(resumed["messages"], stored["messages"]);
+    let answer = |run: &Value| json!({"runId":run,"confirmationId":"node:review","approved":true}).to_string();
+    assert_eq!(body(post_json_over_tcp(addr, &confirm, &answer(&manager["runId"])).await, 409)["code"], "durable-run-mismatch");
+    assert_eq!(body(post_json_over_tcp(addr, &confirm, &answer(&resumed["runId"])).await, 200)["approved"], true);
+    body(post_json_over_tcp(addr, &release, &json!({"runId":resumed["runId"]}).to_string()).await, 200);
+    process.assert_exited().await;
+    drop(server);
+    setup.fixture.close();
+}
+
+#[tokio::test]
+async fn native_scheduler_lifecycle_recovers_receipt_written_before_ready() {
+    let setup = SchedulerFixture::new();
+    fs::write(&setup.map, setup.definition("Committed before the exit").to_string()).unwrap();
+    let server = setup.start().await;
+    let preview = post_json_over_tcp(server.addr(), PREVIEW, &options("cut before ready").to_string()).await;
+    assert_eq!(preview.status, 200, "{}", preview.body);
+    let commit = launch_commit_path(&preview);
+    let first = approve(&server, &commit).await;
+    let manager = &first["chat"];
+    assert_eq!(manager["status"], "released");
+    assert_eq!(manager["conversationId"], 17);
+    assert_eq!(approve(&server, &commit).await, first);
+    let id = manager["chatId"].as_str().unwrap();
+    let url = format!("{CREATE}/{id}");
+    let resumed = body(post_json_over_tcp(server.addr(), &format!("{url}/resume"), "{}").await, 201);
+    let process = OwnedNode::open(&resumed);
+    assert_eq!(resumed["conversationId"], manager["conversationId"]);
+    assert_eq!(resumed["messages"][1]["text"], "Committed before the exit");
+    body(post_json_over_tcp(server.addr(), &format!("{url}/release"), &json!({"runId":resumed["runId"]}).to_string()).await, 200);
+    process.assert_exited().await;
+    drop(server);
+    setup.fixture.close();
+}

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Readable } from 'node:stream';
-import { createHostChannel } from './host-channel.mjs';
+import { createHostChannel, receiveNativeChiefReport } from './host-channel.mjs';
 
 function fixture() {
   const lines = new Readable({ objectMode: true, read() {} });
@@ -75,4 +75,41 @@ test('buffered events retain target identity and invalid targets terminate comma
   f.frame({ type: 'hostEvent', conversationId: 0, event: {} });
   await assert.rejects(command, /Invalid durable event target/);
   await f.channel.finished;
+});
+
+test('a native chief report acknowledges only after the report transaction returns', { timeout: 1000 }, async () => {
+  const f = fixture();
+  const entered = Promise.withResolvers();
+  const durable = Promise.withResolvers();
+  const report = { id: 'report-1', from: 'worker-chat', delegationId: 'worker-start', at: 1,
+    body: { summary: 'Stored summary', outputs: [{ id: 'proof', path: '/work/proof.txt' }] } };
+  f.frame({ type: 'nativeChiefReport', commandId: 21, reportId: report.id, report });
+  const { value: command } = await f.channel.commands().next();
+  const delivered = receiveNativeChiefReport({ async receiveChiefReport(input) {
+    entered.resolve(input);
+    return durable.promise;
+  } }, command, async frame => { f.frames.push(frame); });
+  try {
+    assert.deepEqual(await entered.promise, { reportId: report.id, report });
+    assert.deepEqual(f.frames, []);
+  } finally {
+    durable.resolve({ received: true, process: false });
+    await delivered;
+    f.close();
+    await f.channel.finished;
+  }
+  assert.deepEqual(f.frames, [{ type: 'nativeChiefReportResult', commandId: 21, ok: true,
+    value: { received: true, process: false } }]);
+});
+
+test('native chief report refusal never looks like a receipt or leaks the exception', async () => {
+  const command = { commandId: 22, reportId: 'report-2', report: {} };
+  const frames = [];
+  await receiveNativeChiefReport({ async receiveChiefReport() { throw new Error('report body is private'); } },
+    command, async frame => { frames.push(frame); });
+  assert.deepEqual(frames, [{ type: 'nativeChiefReportResult', commandId: 22, ok: false,
+    error: { code: 'native-chief-report-refused', message: 'Native workflow refused this chief report' } }]);
+  await assert.rejects(receiveNativeChiefReport({ async receiveChiefReport() { return { received: true, process: true }; } },
+    command, async frame => { frames.push(frame); throw new Error('disconnected'); }), /disconnected/);
+  assert.equal(frames.length, 2, 'a lost acknowledgment does not emit a second result');
 });

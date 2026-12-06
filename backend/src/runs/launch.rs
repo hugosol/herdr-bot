@@ -56,6 +56,18 @@ fn issue(code: &'static str, target: &'static str, message: impl ToString) -> Pr
     PreflightFailure::one(code, target, message.to_string())
 }
 
+fn unsupported_native_run_input() -> PreflightFailure {
+    issue("native-run-input-unsupported", "run-input", "原生 durable Map 不支持 Run 文件输入。")
+}
+
+pub(crate) fn native_map_inputs(map: &WorkflowMap) -> Result<(), PreflightFailure> {
+    if map.input_files().iter().any(|file| file.required)
+        || map.nodes.values().any(|node| node.0.input_rule.iter().any(|rule| matches!(rule, crate::scheduler::maps::InputRule::Run { .. }))) {
+        return Err(unsupported_native_run_input());
+    }
+    Ok(())
+}
+
 pub(crate) async fn source(state: &AppState, map: &str) -> Result<String, PreflightFailure> {
     String::from_utf8(preflight::read_source(state, map).await?).map_err(|error| issue("map-read-failed", "map", error))
 }
@@ -78,7 +90,12 @@ pub(crate) async fn inspect(
         Some(source) => (DefinitionRoot::Copy { source_name: map }, source),
         None => (DefinitionRoot::Shared(map), source(state, map).await?),
     };
+    let native_invocation = durable && matches!(scope, Scope::Scheduler | Scope::ChiefDurable) && crate::pi_durable::native_map_runtime(state);
+    if native_invocation && (!options.file_inputs.is_empty() || options.github_exploration.is_some()) {
+        return Err(unsupported_native_run_input());
+    }
     let run = preflight::check_source(state, root, source, options, durable).await?;
+    if native_invocation { native_map_inputs(&run.map)?; }
     validate_output(&run.map, output)?;
     let parameters = match &named {
         Some(_) => BTreeMap::new(),
@@ -378,13 +395,19 @@ pub(crate) async fn commit(state: AppState, id: String, approved: bool) -> Resul
             }
             Manager::Durable { config, input } => {
                 let title = checked.run.naming.manager_title();
-                let plan = crate::pi_durable::workflow::scheduler_plan(&state, &id, &map, checked.run.map, &options.zone, config, input)
-                    .map_err(|e| record_rejection(&state, &id, journal_error(e.message)))?;
+                use crate::pi_durable::SchedulerMap;
+                let start = if crate::pi_durable::native_map_runtime(&state) {
+                    SchedulerMap::Native { manager: config, map, definition: checked.run.map, request: input.input }
+                } else {
+                    let plan = crate::pi_durable::workflow::scheduler_plan(&state, &id, &map, checked.run.map, &options.zone, config, input)
+                        .map_err(|e| record_rejection(&state, &id, journal_error(e.message)))?;
+                    SchedulerMap::Legacy(plan)
+                };
                 if deliberate_copy {
                     prelaunch::consume_durable(&state, &run_id, &id).await.map_err(|error| record_rejection(&state, &id, error))?;
                 }
                 drop(operation);
-                let chat = crate::pi_durable::start_map(&state, &id, &title, &checked.task, &options.zone, plan).await
+                let chat = crate::pi_durable::start_map(&state, &id, &title, &checked.task, &options.zone, start).await
                     .ok_or_else(|| unknown(&id))?;
                 json!({"kind":"durable","chat":chat})
             }

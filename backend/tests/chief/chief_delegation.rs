@@ -15,6 +15,9 @@ mod receipts;
 mod cutover_cleanup;
 #[path = "chief_delegation/role_recovery.rs"]
 mod role_recovery;
+#[cfg(windows)]
+#[path = "chief_delegation/native_durable.rs"]
+mod native_durable;
 use process::TestServer;
 use serde_json::{Value, json};
 use std::{fs, time::Duration};

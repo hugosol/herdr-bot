@@ -95,6 +95,14 @@ pub struct PiDurableConfig {
     pub data_directory: PathBuf,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runtime_module: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native_workflow: Option<NativeWorkflowConfig>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct NativeWorkflowConfig {
+    pub module: PathBuf,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -896,6 +904,10 @@ impl Config {
                 let key = "core.chat.pi-durable.runtime_module";
                 *path = roots.resolve(path, base_for(key)).with_context(|| format!("解析配置路径 {key} 失败"))?;
             }
+            if let Some(native) = &mut durable.native_workflow {
+                let key = "core.chat.pi-durable.native_workflow.module";
+                native.module = roots.resolve(&native.module, base_for(key)).with_context(|| format!("解析配置路径 {key} 失败"))?;
+            }
             for (key, path) in [
                 ("core.chat.pi-durable.data_directory", &mut durable.data_directory),
                 ("core.chat.pi-durable.auth_file", &mut durable.auth_file),
@@ -909,6 +921,16 @@ impl Config {
     }
 
     fn validate(&mut self) -> anyhow::Result<()> {
+        if let Some(durable) = &self.pi_durable
+            && let Some(native) = &durable.native_workflow
+        {
+            if durable.runtime_module.is_some() {
+                anyhow::bail!("[core.chat.pi-durable] native_workflow 与 runtime_module 不能同时配置。");
+            }
+            if [&durable.data_directory, &native.module].iter().any(|path| path.as_os_str().is_empty()) {
+                anyhow::bail!("[core.chat.pi-durable] native_workflow 需要 module 和独立的 data_directory。");
+            }
+        }
         let name = self.herdr.workspace_name.trim();
         if name.is_empty() {
             anyhow::bail!(
@@ -967,6 +989,26 @@ working_directory = 'C:\work'
 [core.herdr]
 workspace_name = 'bot-playground'
 "#;
+
+    #[test]
+    fn native_workflow_is_explicit_exclusive_and_resolves_assets() {
+        let source = std::env::current_dir().unwrap().join("owned/bot.toml");
+        let raw = format!("{LEGACY_CONFIG}\n[core.chat.pi-durable]\nnode = 'node'\nauth_file = 'auth.json'\ndata_directory = 'native-data'\n");
+        let config = Config::from_toml_at(&raw, &source).unwrap().pi_durable.unwrap();
+        assert!(config.native_workflow.is_none());
+
+        let candidate = format!("{raw}native_workflow = {{ module = 'bundle.mjs' }}\n");
+        let config = Config::from_toml_at(&candidate, &source).unwrap().pi_durable.unwrap();
+        let native = config.native_workflow.unwrap();
+        let root = source.parent().unwrap();
+        assert_eq!(native.module, root.join("bundle.mjs"));
+        let duplicate = candidate.replace("'bundle.mjs'", "'bundle.mjs', maps = 'maps.json'");
+        assert!(Config::from_toml_at(&duplicate, &source).is_err());
+        assert_eq!(config.data_directory, root.join("native-data"));
+        let mixed = format!("{candidate}runtime_module = 'legacy.mjs'\n");
+        assert!(Config::from_toml_at(&mixed, &source).unwrap_err().to_string().contains("runtime_module"));
+        assert!(Config::from_toml_at(&candidate.replace("'native-data'", "''"), &source).is_err());
+    }
 
     #[test]
     fn proxy_defaults_to_none_and_preserves_supported_urls() {

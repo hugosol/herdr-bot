@@ -1,3 +1,18 @@
+export async function receiveNativeChiefReport(native, { commandId, reportId, report }, send) {
+  if (!Number.isSafeInteger(commandId) || commandId < 1 || typeof reportId !== 'string' || !reportId.trim()) {
+    throw new Error('Invalid native chief report command');
+  }
+  const reply = { type: 'nativeChiefReportResult', commandId };
+  let value;
+  try {
+    value = await native.receiveChiefReport({ reportId, report });
+  } catch {
+    await send({ ...reply, ok: false, error: { code: 'native-chief-report-refused', message: 'Native workflow refused this chief report' } });
+    return;
+  }
+  await send({ ...reply, ok: true, value });
+}
+
 export function createHostChannel(lines, send) {
   const pending = new Map();
   const commands = [];

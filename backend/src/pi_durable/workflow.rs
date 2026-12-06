@@ -229,7 +229,9 @@ impl Confirmations {
         let mut pending = entries.values().filter(|entry| *entry.decision.borrow() == Decision::Pending)
             .filter_map(|entry| entry.view.as_ref()).collect::<Vec<_>>();
         pending.sort_unstable_by_key(|entry| &entry.confirmation_id);
-        chat.status.send_modify(|view| view.confirmations = pending.into_iter().map(|entry| json!(entry)).collect());
+        chat.status.send_modify(|view| {
+            view.confirmations = (!pending.is_empty()).then(|| pending.into_iter().map(|entry| json!(entry)).collect());
+        });
     }
     pub(super) fn cancel_all(&self, chat: &Chat) {
         let entries = self.0.lock().unwrap();
@@ -319,11 +321,22 @@ pub(super) struct ConfirmRequest { run_id: String, confirmation_id: String, appr
 pub(super) async fn confirm(State(state): State<AppState>, ChatPath(id): ChatPath<String>, Json(request): Json<ConfirmRequest>) -> Response {
     let Some(chat) = state.pi_durable.get(&id) else { return not_found(); };
     if chat.run_id != request.run_id { return rejected(StatusCode::CONFLICT, "durable-run-mismatch", "该操作不属于此 Chat 的运行实例。"); }
-    let _membership = state.chief.membership.lock().await;
-    match chat.confirmations.decide(&state, &chat, &request.confirmation_id, request.approved) {
-        Ok(()) => Json(json!({"chatId":id,"runId":request.run_id,"confirmationId":request.confirmation_id,"approved":request.approved})).into_response(),
-        Err(error) => (StatusCode::CONFLICT, Json(error)).into_response(),
+    if chat.runtime_kind == RuntimeKind::Native {
+        if request.confirmation_id.trim().is_empty() || request.confirmation_id.len() > 128 {
+            return rejected(StatusCode::BAD_REQUEST, "invalid-durable-approval", "审批标识必须非空且不得超过 128 字节。");
+        }
+        match chat.answer_native_approval(&request.confirmation_id, request.approved).await {
+            Ok(true) => {}
+            Ok(false) => return rejected(StatusCode::CONFLICT, "durable-approval-unavailable", "该审批已关闭或不接受此决定。"),
+            Err(response) => return response,
+        }
+    } else {
+        let _membership = state.chief.membership.lock().await;
+        if let Err(error) = chat.confirmations.decide(&state, &chat, &request.confirmation_id, request.approved) {
+            return (StatusCode::CONFLICT, Json(error)).into_response();
+        }
     }
+    Json(json!({"chatId":id,"runId":request.run_id,"confirmationId":request.confirmation_id,"approved":request.approved})).into_response()
 }
 
 fn root_conversation(chat: &Chat) -> Result<u64> {

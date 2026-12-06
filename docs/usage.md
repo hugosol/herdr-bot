@@ -47,6 +47,40 @@ chief 与 scheduler 共用 Map 发起流程。chief 委派的 Map 留在原 dura
 
 当前角色模块复用 framework 的角色与工具声明，不是支持全部 framework capability 的通用 durable adapter。旧运行数据不作兼容或迁移，也不自动删除；不兼容记录不能按新格式恢复执行。自动停滞诊断和外部执行取消不在此版本范围内。
 
+### 原生 Map 候选入口
+
+原生候选入口在 pi-pidgin 的 `extensions/durable-workflow` 中实现。它不调用旧 workflow Host，不从 herdr-bot 的 Bot、Task 或 zone 目录解析 Map 内部工作。普通 Pi、OMP、裸连 Chat 和未选择候选入口的 durable 部署保持原行为。
+
+先在配对 pi-pidgin 仓库构建候选模块：
+
+```sh
+bun run build:native-workflow -- --outfile C:/owned/native/durable-workflow.mjs
+```
+
+在独立的 herdr-bot 实例中配置候选模块和专用存储。Map 直接使用已有的 `scheduler.map_directory`，不另建 durable Map 配置。不要改写现有部署或复用旧运行目录。`native_workflow` 与 `runtime_module` 不能同时设置。
+
+```toml
+[core.chat.pi-durable]
+node = 'C:/installed/node.exe'
+auth_file = 'C:/owned/native/auth.json'
+data_directory = 'C:/owned/native/durable'
+native_workflow = { module = 'C:/owned/native/durable-workflow.mjs' }
+```
+
+通过现有 **chief bot** 弹窗选择 pi-durable chief Task，在请求中指定原有 Map 的 JSON 文件名，例如 `deliver.json`。候选入口不支持 scheduler 的独立 Map 发起。
+
+每次 Map 调用只加载并冻结自己的定义。根 Map 审批预览与实际委派使用同一份定义；嵌套 Map 到派发时才读取。已经创建的调用恢复时使用冻结定义，不受目录中后续修改影响。尚未创建或以后再次创建的子调用可以使用更新后的定义。不会启动前读取所有子 Map，也不维护另一份配置版本目录。
+
+Map 的 Bot 引用继续选择目标。嵌套 Map 由 pi-durable 原生流程执行，不要求旧 manager Task 编排。Pi/OMP 节点沿用原有 Task 与 Suite 启动入口；它们需要的 zone、工作目录、提示与工具配置由原有启动链处理，不复制为 durable 配置系统。节点成果仍须通过原有审批和报告入口交接。原生流程接收这些事实，不以外部 Chat 退出代替节点完成。当前原有 Map 接入使用一个派发名额。Script Bot、end node 和命名 Run 文件输入尚不支持，调用时明确拒绝，不静默改变执行方式。
+
+原生管理者的模型和基础扩展选择仍受存储配置约束。不把旧格式解释为新格式，也不自动迁移历史。文件工具及外部执行沿用各自宿主权限，不提供额外沙箱。
+
+候选审批没有截止时间。**关闭**或 Escape 只收起窗口，通过 **查看待审核操作**再次打开；**拒绝本次操作**才记录拒绝。断网、页面刷新或执行进程重开不创建新审批。结果未知时，**按原决定重试批准／拒绝**只重送原审批 ID 和原决定。浏览器保留的重送信息不是已接受的审批事实。错误运行、失效请求或相反答复不会覆盖原决定。
+
+候选入口只读认证文件，不写入或刷新 OAuth token。凭据失效时先在提供凭据的客户端完成登录。使用服务原有的可信网络边界，不增加审批人权限模块。
+
+**Map 调用**展示节点的批准、报告消费、完成状态和输出地址。这些是不同事实。顶层 Map 完成后，原生运行把结果提交给 chief，由 chief 呈现；不会因此自动委派下一项工作。内部子 Map 完成仍须向父节点独立交接。失败重试、完整取消矩阵和历史迁移不属于候选入口。
+
 ## 本机根目录与解析规则
 
 首次部署时，将 [`config.example.toml`](../config.example.toml) 复制为 `config.local.toml`，按机器实际位置填写 `[core.roots]`、监听地址、代理和 `[core.herdr]`，不要覆盖已有本机配置。共享的 `herdr-bot.toml` 通过顶层 `local_file` 指定本机文件，位置相对服务配置目录。服务不会回退到样例；显式指定的本机文件缺失时拒绝启动。隔离部署可以省略 `local_file`，将全部设置放在自己的服务 TOML 中。

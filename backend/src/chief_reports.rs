@@ -224,9 +224,14 @@ async fn recipient(state: &AppState, report: &Report) -> Result<std::sync::Arc<c
         .ok_or_else(|| Notification::not_attempted("没有可接收的当前 chief；报告仍已保存。"))?;
     let chat_id = claim.chat_id.as_deref().ok_or_else(|| Notification::not_attempted("当前 chief 尚无真实 Chat 身份。"))?;
     #[cfg(windows)]
-    if let Some(delivered) = crate::pi_durable::workflow::deliver_chief(state, report_id, json!(report), &claim).await {
-        return Err(if delivered { Notification::durable_submitted() }
-            else { Notification::not_attempted("当前 durable chief 不接受报告，或原报告已接收。") });
+    {
+        if let Some(notification) = crate::pi_durable::native::deliver_chief(state, report, &claim).await {
+            return Err(notification);
+        }
+        if let Some(delivered) = crate::pi_durable::workflow::deliver_chief(state, report_id, json!(report), &claim).await {
+            return Err(if delivered { Notification::durable_submitted() }
+                else { Notification::not_attempted("当前 durable chief 不接受报告，或原报告已接收。") });
+        }
     }
     let unavailable = || Notification::not_attempted("当前 chief 没有已确认的在线 Herdr 目标；未发起通知。");
     let verified = state.sessions.verify_target(&state.herdr, chat_id).await
@@ -325,12 +330,15 @@ pub(crate) async fn receive(state: AppState, id: String, input: Action) -> Resul
 /// is not another receive grant and cannot change an existing receipt.
 pub(crate) async fn view(state: AppState, id: String, input: Action) -> Result<serde_json::Value, Error> {
     let _membership = state.authorize_agent(&input.chat_id).await.map_err(Error::Authentication)?;
-    let report = match find(&state, &id) { Ok(report) => report, Err(error) => return Err(error) };
-    match state.chief.authorize(&input.chat_id, |_| state.chief_reports.receipt(&id).map_err(crate::chief::Error::from)) {
-        Ok(receipt) => Ok(json!({"report":report,"received":receipt.is_some(),"receipt":receipt,"process":false,
-            "guidance":"这是用户明确请求查看的原报告，不是自动补投或再次接收授权；接收记录不代表已呈现、已读或验收。需理解文件成果时，按 outputs 中的实际地址读取文件，不根据 ID 猜测内容。"})),
-        Err(error) => Err(Error::Chief(error)),
-    }
+    state.chief.qualify(&input.chat_id).map_err(Error::Chief)?;
+    explicit_view(&state, &id)
+}
+
+pub(crate) fn explicit_view(state: &AppState, id: &str) -> Result<serde_json::Value, Error> {
+    let report = find(state, id)?;
+    let receipt = state.chief_reports.receipt(id).map_err(Error::Storage)?;
+    Ok(json!({"report":report,"received":receipt.is_some(),"receipt":receipt,"process":false,
+        "guidance":"这是用户明确请求查看的原报告，不是自动补投或再次接收授权；接收记录不代表已呈现、已读或验收。需理解文件成果时，按 outputs 中的实际地址读取文件，不根据 ID 猜测内容。"}))
 }
 
 pub(crate) async fn resend(state: AppState, id: String, input: Action) -> Result<serde_json::Value, Error> {

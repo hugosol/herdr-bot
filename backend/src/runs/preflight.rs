@@ -149,6 +149,19 @@ fn check_zone<'a>(zones: &'a [crate::zones::RegisteredZone], requested: &str, ta
     Ok(root)
 }
 
+fn check_node_zones(zones: &[crate::zones::RegisteredZone], node: &crate::scheduler::maps::MapNode, manager_zone: Option<&str>, issues: &mut Vec<PreflightIssue>) {
+    if let Some(zone) = node.zone.fixed() {
+        if let Err(issue) = check_zone(zones, zone, "node") { issues.push(issue); }
+    }
+    for rule in &node.input_rule {
+        if let InputRule::File { zone_id, .. } = rule {
+            if let Some(zone) = zone_id.as_deref().or(manager_zone) {
+                if let Err(issue) = check_zone(zones, zone, "file") { issues.push(issue); }
+            }
+        }
+    }
+}
+
 fn check_map_calls(
     state: &crate::AppState, access: &FileAccess, directory: &Path, map: &WorkflowMap, bots: &BotCatalog,
     tasks: &[crate::tasks::Task], zones: &[crate::zones::RegisteredZone],
@@ -215,16 +228,7 @@ fn check_map_calls(
                 _ => issues.push(PreflightIssue::new("bot-task-required", "bot", format!("Bot {} 尚未绑定唯一的 Task 或 Map 执行目标。", bot.id))),
             },
         }
-        if let Some(zone) = node.zone.fixed() {
-            if let Err(issue) = check_zone(zones, zone, "node") { issues.push(issue); }
-        }
-        for rule in &node.input_rule {
-            if let InputRule::File { zone_id, .. } = rule {
-                if let Some(zone) = zone_id.as_deref().or(manager_zone) {
-                    if let Err(issue) = check_zone(zones, zone, "file") { issues.push(issue); }
-                }
-            }
-        }
+        check_node_zones(zones, node, manager_zone, issues);
         for issue in &mut issues[first_issue..] {
             if issue.node_id.is_none() {
                 issue.node_id = Some(id.clone());
@@ -338,11 +342,23 @@ pub(super) async fn check_source(state: &crate::AppState, root: DefinitionRoot<'
         Ok(zone) => Some(zone),
         Err(issue) => { issues.push(issue); None },
     };
-    with_definitions(&[state.map_directory.clone(), state.bot_directory.clone()], "map-read-failed", |access| {
-        let bots = read_bots(access, &state.bot_directory)?;
-        check_map_calls(state, access, &state.map_directory, &map, &bots, &tasks, &zones, Some(&input.zone), durable, &mut path, &mut issues);
-        Ok(())
-    }).map_err(PreflightFailure::directory)?;
+    if durable && crate::pi_durable::native_map_runtime(state) {
+        for (id, node) in &map.nodes {
+            let first_issue = issues.len();
+            if id.is_empty() { issues.push(PreflightIssue::new("node-invalid", "node", "node ID 不能为空。")); }
+            check_node_zones(&zones, &node.0, Some(&input.zone), &mut issues);
+            for issue in &mut issues[first_issue..] {
+                issue.node_id = Some(id.clone());
+                issue.bot_id = Some(node.0.bot_id.clone());
+            }
+        }
+    } else {
+        with_definitions(&[state.map_directory.clone(), state.bot_directory.clone()], "map-read-failed", |access| {
+            let bots = read_bots(access, &state.bot_directory)?;
+            check_map_calls(state, access, &state.map_directory, &map, &bots, &tasks, &zones, Some(&input.zone), durable, &mut path, &mut issues);
+            Ok(())
+        }).map_err(PreflightFailure::directory)?;
+    }
     if !issues.is_empty() { return Err(PreflightFailure(issues)); }
     let zone = manager_zone.expect("valid manager zone when no issues");
     let workspace_name = if durable { String::new() } else { crate::herdr::placement::root_map_workspace_name(zone).unwrap_or_default() };

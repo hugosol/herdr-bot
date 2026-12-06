@@ -31,6 +31,23 @@ impl Notification {
     pub(crate) fn durable_submitted() -> Self {
         Self { status: "submitted", reason: "已写入当前 durable chief 的专用通道；不代表可靠接收、已呈现或已阅读。".into() }
     }
+
+    #[cfg(windows)]
+    pub(crate) fn native_received(process: bool) -> Self {
+        let reason = if process { "当前 durable chief 已可靠接收；不代表已呈现、已阅读或验收。" }
+            else { "此前已由 durable chief 接收；未重复提交给模型。" };
+        Self { status: "submitted", reason: reason.into() }
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn native_refused() -> Self {
+        Self { status: "failed", reason: "当前 durable chief 拒绝接收报告。".into() }
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn native_uncertain() -> Self {
+        Self { status: "uncertain", reason: "无法确认 durable chief 接收；原报告仍已保存，系统不会自动重投。".into() }
+    }
 }
 
 #[derive(Serialize)]
@@ -78,7 +95,12 @@ pub(crate) async fn save_and_notify<T: Send + 'static>(
                 }
             },
             Err(notification) => {
-                let reason = if notification.status == "submitted" { "durable-pipe-submitted" } else { "no-authorized-recipient" };
+                let reason = match notification.status {
+                    "submitted" => "durable-pipe-submitted",
+                    "failed" => "durable-report-refused",
+                    "uncertain" => "durable-receipt-unconfirmed",
+                    _ => "no-authorized-recipient",
+                };
                 (notification, reason)
             },
         };
