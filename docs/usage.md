@@ -57,7 +57,9 @@ chief 与 scheduler 共用 Map 发起流程。chief 委派的 Map 留在原 dura
 bun run build:native-workflow -- --outfile C:/owned/native/durable-workflow.mjs
 ```
 
-在独立的 herdr-bot 实例中配置候选模块和专用存储。Map 直接使用已有的 `scheduler.map_directory`，不另建 durable Map 配置。不要改写现有部署或复用旧运行目录。`native_workflow` 与 `runtime_module` 不能同时设置。
+构建产物放在部署目录，例如 `C:/deployment/pi-pidgin/`。不要放仓库的 `dist/`，它属于前端构建产物；也不要放 `.data/`，它只保存运行时数据。切换时保留旧模块和旧 `data_directory` 用于回滚。
+
+在 herdr-bot 实例中配置候选模块和专用存储。可以先在独立实例中验收，也可以在切换当前部署时直接改本机配置；切换时保留旧 `runtime_module` 配置和旧 `data_directory` 用于回滚，不要复用旧运行目录。Map 直接使用已有的 `scheduler.map_directory`，不另建 durable Map 配置。`native_workflow` 与 `runtime_module` 不能同时设置。
 
 ```toml
 [core.chat.pi-durable]
@@ -67,11 +69,11 @@ data_directory = 'C:/owned/native/durable'
 native_workflow = { module = 'C:/owned/native/durable-workflow.mjs' }
 ```
 
-通过现有 **chief bot** 弹窗选择 pi-durable chief Task，在请求中指定原有 Map 的 JSON 文件名，例如 `deliver.json`。候选入口不支持 scheduler 的独立 Map 发起。
+候选入口支持两条发起路径。scheduler 页面选择 pi-durable manager 后直接创建独立根 Map，不经过 chief；现有 **chief bot** 弹窗仍可选择 pi-durable chief Task，在请求中指定原有 Map 的 JSON 文件名，例如 `deliver.json`。
 
 每次 Map 调用只加载并冻结自己的定义。根 Map 审批预览与实际委派使用同一份定义；嵌套 Map 到派发时才读取。已经创建的调用恢复时使用冻结定义，不受目录中后续修改影响。尚未创建或以后再次创建的子调用可以使用更新后的定义。不会启动前读取所有子 Map，也不维护另一份配置版本目录。
 
-Map 的 Bot 引用继续选择目标。嵌套 Map 由 pi-durable 原生流程执行，不要求旧 manager Task 编排。Pi/OMP 节点沿用原有 Task 与 Suite 启动入口；它们需要的 zone、工作目录、提示与工具配置由原有启动链处理，不复制为 durable 配置系统。节点成果仍须通过原有审批和报告入口交接。原生流程接收这些事实，不以外部 Chat 退出代替节点完成。当前原有 Map 接入使用一个派发名额。Script Bot、end node 和命名 Run 文件输入尚不支持，调用时明确拒绝，不静默改变执行方式。
+Map 的 Bot 引用继续选择目标。嵌套 Map 由 pi-durable 原生流程执行，不要求旧 manager Task 编排。Pi/OMP 节点沿用原有 Task 与 Suite 启动入口；它们需要的 zone、工作目录、提示与工具配置由原有启动链处理，不复制为 durable 配置系统。节点成果仍须通过原有审批和报告入口交接。原生流程接收这些事实，不以外部 Chat 退出代替节点完成。当前原有 Map 接入使用一个派发名额，支持具名参数、Script Bot 和 end node。真正的 Run 文件输入、`auto_close` 和多派发名额尚未支持或验收，依赖这些能力的配置不能静默按单名额上线。
 
 原生管理者的模型和基础扩展选择仍受存储配置约束。不把旧格式解释为新格式，也不自动迁移历史。文件工具及外部执行沿用各自宿主权限，不提供额外沙箱。
 
