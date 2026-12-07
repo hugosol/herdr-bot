@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from '@playwright/test'
-import { startLoopbackHttpServer, startServer, type E2EServer } from '../../support/support'
+import { fixtureChatId, startLoopbackHttpServer, startServer, type E2EServer } from '../../support/support'
 
 const map = 'github-repository-exploration.json'
 const repository = 'local/owned-native-g2'
@@ -13,14 +13,19 @@ const fixtureKey = 'owned-native-g2'
 const project = fileURLToPath(new URL('../../../../', import.meta.url))
 
 // Actual product scripts, Rust script host and zone registration. Only Git/SSH and model decisions are controlled.
-test('native scheduler hands original W1 Script Bot output to W2 without starting W3', async ({ page }, info) => {
+test('native scheduler hands original W1/W2 Script Bot outputs to a W3 end Chat', async ({ page }, info) => {
   const module = process.env.NATIVE_WORKFLOW_MODULE
   if (!module || !path.isAbsolute(module) || !fs.existsSync(module)) throw new Error('Set NATIVE_WORKFLOW_MODULE to the candidate bundle')
-  const plan = ['W1', 'W2'].flatMap(nodeId => [
-    { name: 'run', args: { action: 'dispatch', nodeId } },
-    { name: 'collect', args: {} },
-    { name: 'run', args: { action: 'complete', nodeId, reason: 'Accept the reported artifact.' } },
-  ])
+  const request = 'Explore the cloned repository.'
+  const plan = [
+    ...['W1', 'W2'].flatMap(nodeId => [
+      { name: 'run', args: { action: 'dispatch', nodeId } },
+      { name: 'collect', args: {} },
+      { name: 'run', args: { action: 'complete', nodeId, reason: 'Accept the reported artifact.' } },
+    ]),
+    { name: 'run', args: { action: 'dispatch', nodeId: 'W3' } },
+    { name: 'run', args: { action: 'finish', outputs: [] } },
+  ]
   const transcripts: { role: string; content: unknown; tool_calls?: unknown[] }[][] = []
   const provider = await startLoopbackHttpServer(async (request, response) => {
     if (request.method !== 'POST' || request.url !== '/v1/chat/completions' || request.headers.authorization !== `Bearer ${fixtureKey}`) {
@@ -35,7 +40,7 @@ test('native scheduler hands original W1 Script Bot output to W2 without startin
     const command = plan[count]
     const delta = command ? { role: 'assistant', tool_calls: [{ index: 0, id: `g2-${count}`, type: 'function',
       function: { name: command.name, arguments: JSON.stringify(command.args) } }] }
-      : { role: 'assistant', content: 'Observed both Script Bot deliveries.' }
+      : { role: 'assistant', content: 'Observed the end node handoff.' }
     const frame = (value: object, reason: string | null) => 'data: ' + JSON.stringify({ id: 'native-g2', object: 'chat.completion.chunk',
       created: 1, model: 'mechanical', choices: [{ index: 0, delta: value, finish_reason: reason }] }) + '\n\n'
     response.writeHead(200, { 'content-type': 'text/event-stream' })
@@ -46,7 +51,7 @@ test('native scheduler hands original W1 Script Bot output to W2 without startin
   const originalTrace = process.env.NATIVE_G2_GIT_TRACE
   let server: E2EServer | undefined
   try {
-    server = await startServer()
+    server = await startServer({ herdr: {} })
     const directory = path.dirname(server.localConfigPath)
     const zone = path.join(directory, 'g2-zone')
     const bin = path.join(directory, 'g2-tools')
@@ -54,6 +59,11 @@ test('native scheduler hands original W1 Script Bot output to W2 without startin
     const source = path.join(bin, 'fixture.ts')
     fs.mkdirSync(zone)
     fs.mkdirSync(bin)
+    const sessionId = 'g3-end-chat'
+    const sessionFile = path.join(zone, 'session.jsonl')
+    const repositoryDirectory = path.join(zone, 'owned-native-g2')
+    fs.writeFileSync(sessionFile, JSON.stringify({ type: 'session', version: 3, id: sessionId, cwd: repositoryDirectory }) + '\n')
+    server.setHerdrBehavior({ native_session: { source: 'herdr:pi', agent: 'pi', kind: 'path', value: sessionFile }, native_cwd: repositoryDirectory })
     fs.writeFileSync(source, `
 import { appendFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -106,6 +116,12 @@ else process.exit(97);
       chatName: '{task.name}', model: 'native-g2', thinking: 'off', skill: null, prompt: '' } })
     expect(created.ok(), await created.text()).toBe(true)
     const manager = (await created.json()).tasks.find((task: { name: string }) => task.name === 'G2 manager').id as string
+    const endCreated = await page.request.post(endpoint + '/api/tasks', { data: { name: 'G3 end task', taskType: 'normal', agent: 'pi',
+      chatName: '{task.name}', model: 'default', thinking: 'default', skill: null, prompt: '' } })
+    expect(endCreated.ok(), await endCreated.text()).toBe(true)
+    const endTask = (await endCreated.json()).tasks.find((task: { name: string }) => task.name === 'G3 end task').id as string
+    const endBot = path.join(definitions, 'bots', 'bot-1795076981245555700-2236-2.json')
+    fs.writeFileSync(endBot, JSON.stringify({ ...JSON.parse(fs.readFileSync(endBot, 'utf8')), task_id: endTask }))
 
     await page.goto(endpoint + '?layout=expanded')
     await page.getByRole('tab', { name: 'scheduler', exact: true }).click()
@@ -113,7 +129,7 @@ else process.exit(97);
     await page.getByRole('button', { name: '开始', exact: true }).click()
     await page.getByRole('combobox', { name: '管理者 Task' }).selectOption(manager)
     await page.getByRole('combobox', { name: '管理者 zone' }).selectOption('default/bot-playground')
-    await page.getByRole('textbox', { name: '本次要求', exact: true }).fill('Only exercise the two scripted nodes.')
+    await page.getByRole('textbox', { name: '本次要求', exact: true }).fill(request)
     await page.getByRole('textbox', { name: 'GitHub 仓库链接', exact: true }).fill(`https://github.com/${repository}`)
     await page.getByRole('textbox', { name: '克隆父目录', exact: true }).fill(zone)
     await page.getByRole('button', { name: '校验启动配置', exact: true }).click()
@@ -129,16 +145,31 @@ else process.exit(97);
     expect(committed.ok(), await committed.text()).toBe(true)
     const launch = await committed.json()
     const chatUrl = `${endpoint}/api/chats/pi-durable/${launch.chat.chatId}`
-    await expect(page.getByText('Observed both Script Bot deliveries.', { exact: true })).toBeVisible()
+    await expect.poll(async () => {
+      const response = await page.request.get(chatUrl)
+      if (!response.ok()) return response.status()
+      return (await response.json()).workflow.calls[0]?.status
+    }).toBe('finished')
     const observed = await page.request.get(chatUrl)
     expect(observed.ok(), await observed.text()).toBe(true)
     const state = await observed.json()
     expect(state.confirmations).toEqual([])
-    expect(state.workflow.calls).toEqual([expect.objectContaining({ mapTitle: map, status: 'active', nodes: [
+    expect(state.workflow.calls).toEqual([expect.objectContaining({ mapTitle: map, status: 'finished', nodes: [
       expect.objectContaining({ nodeId: 'W1', status: 'completed', approved: 'auto', collected: true, outputs: [{ id: 'cloned_repository', path: expect.any(String) }] }),
       expect.objectContaining({ nodeId: 'W2', status: 'completed', approved: 'auto', collected: true, outputs: [{ id: 'registered_zone', path: expect.any(String) }] }),
-      { nodeId: 'W3', status: 'pending' },
+      expect.objectContaining({ nodeId: 'W3', status: 'completed' }),
     ] })])
+    const starts = server.herdrCalls().filter(call => call.kind === 'agent_start')
+    expect(starts).toHaveLength(1)
+    expect(starts[0]).toMatchObject({ agent_kind: 'pi' })
+    const prompts = server.herdrCalls().filter(call => call.kind === 'agent_prompt')
+    expect(prompts).toHaveLength(1)
+    expect(String(prompts[0]?.text)).toContain(request)
+    expect(String(prompts[0]?.text)).toContain('registered_zone')
+    let endChatId = ''
+    await expect.poll(() => { try { endChatId = fixtureChatId(server!, sessionId); return true } catch { return false } }).toBe(true)
+    expect(endChatId).not.toBe('')
+    expect(server.herdrCalls().filter(call => call.kind === 'tab_close')).toEqual([])
     const [w1, w2] = state.workflow.calls[0].nodes
     const clone = JSON.parse(fs.readFileSync(w1.outputs[0].path, 'utf8'))
     const result = JSON.parse(fs.readFileSync(w2.outputs[0].path, 'utf8'))
@@ -152,7 +183,7 @@ else process.exit(97);
     expect(gitCalls.filter(args => args.includes('--no-includes'))).toEqual([expect.arrayContaining(['--get-all', 'remote.origin.url'])])
     expect(fs.existsSync(path.join(directory, 'native-durable', 'workflow-ledger.json'))).toBe(false)
     await info.attach('workflow-snapshot', { body: JSON.stringify(state.workflow, null, 2), contentType: 'application/json' })
-    await page.screenshot({ path: info.outputPath('g2-native-script-delivery.png'), fullPage: true })
+    await page.screenshot({ path: info.outputPath('g3-native-end-handoff.png'), fullPage: true })
   } finally {
     if (originalPath === undefined) delete process.env[pathKey]
     else process.env[pathKey] = originalPath

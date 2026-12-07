@@ -64,7 +64,10 @@ enum Operation {
         #[serde(default)]
         parameters: BTreeMap<String, Value>,
     },
-    NativeLaunchNode { parent: Parent, input: PreparedNode, request: String, expected_outputs: Vec<String> },
+    NativeLaunchNode { parent: Parent, input: PreparedNode, request: String, expected_outputs: Vec<String>,
+        #[serde(default)]
+        end: bool,
+    },
     NativeLaunchScript { parent: Parent, input: script::Prepared, request: String, expected_outputs: Vec<String> },
     NativeAwaitScript { parent: Parent },
     NativeChiefDefinitions { args: DefinitionSelection },
@@ -93,6 +96,7 @@ fn present_id<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Optio
 pub(crate) fn map_definition(mut map: WorkflowMap) -> Value {
     let nodes: BTreeMap<_, _> = std::mem::take(&mut map.nodes).into_iter().map(|(id, node)| {
         let node = node.0;
+        let end_node = node.end_node;
         let outputs = node.output_rule.iter().map(|output| output.id.clone()).collect::<Vec<_>>();
         let mut bindings = BTreeMap::new();
         let mut formats = BTreeMap::new();
@@ -105,11 +109,12 @@ pub(crate) fn map_definition(mut map: WorkflowMap) -> Value {
             }
             Some(rule)
         }).collect();
-        let script_policy = (node.auto_approved && !node.auto_close && !node.end_node && node.manager_task_id.is_none())
+        let script_policy = (node.auto_approved && !node.auto_close && !end_node && node.manager_task_id.is_none())
             .then_some(script::Policy { output_rule: node.output_rule, formats });
-        let target = Target { bot_id: node.bot_id, title: node.title, zone: node.zone, input_rule, end_node: node.end_node, script_policy };
+        let target = Target { bot_id: node.bot_id, title: node.title, zone: node.zone, input_rule, end_node, script_policy };
         let approval = if node.auto_approved { "auto" } else { "manual" };
         let mut definition = json!({"approval":approval,"outputs":outputs,"dependsOn":node.blocked_by,"target":target});
+        if end_node { definition["end"] = json!(true); }
         if !bindings.is_empty() { definition["parameterBindings"] = json!(bindings); }
         if !node.input.is_empty() { definition["request"] = Value::String(node.input); }
         (id, definition)
@@ -165,7 +170,9 @@ async fn resolve_node(state: &AppState, root: &Chat, invocation_zone: Option<&st
     if bot.script.is_none() && !parameters.is_empty() {
         return Err(WireError::new("native-node-parameters-unsupported", "Only native Script Bot nodes accept named parameters"));
     }
-    if target.end_node { return Err(WireError::invalid("Native Map does not support end nodes")); }
+    if target.end_node && (bot.script.is_some() || bot.map_file.is_some()) {
+        return Err(WireError::invalid("End node target must be a normal Task Bot"));
+    }
     if let Some(map) = bot.map_file {
         if !target.input_rule.is_empty() {
             return Err(WireError::new("native-run-input-unsupported", "原生 durable Map 不支持向子 Map 传入 Run 文件。"));
@@ -187,6 +194,11 @@ async fn resolve_node(state: &AppState, root: &Chat, invocation_zone: Option<&st
         let id = target.zone.fixed().or(invocation_zone).unwrap_or(&root.launch.zone_id);
         (id.to_owned(), scheduler::registered_dispatch_root(state, id).await.map_err(WireError::invalid)?)
     };
+    if target.end_node {
+        let task_id = bot.task_id.as_deref().ok_or_else(|| WireError::invalid("End node Bot has no execution target"))?;
+        let task = PreparedTask::resolve(state, task_id, target.title, Purpose::EndNode).await.map_err(WireError::invalid)?;
+        return Ok(json!({"kind":"end","input":PreparedNode { task, zone_id, cwd, files }}));
+    }
     if let Some(binding) = bot.script {
         let policy = target.script_policy.ok_or_else(|| WireError::invalid("Invalid Script Bot node policy"))?;
         let material_zone_id = invocation_zone.unwrap_or(&root.launch.zone_id);
@@ -260,7 +272,7 @@ fn identity(value: &impl Serialize) -> String {
     format!("{:x}", Sha256::digest(serde_json::to_vec(value).expect("serializable identity")))
 }
 
-async fn launch_node(state: &AppState, root: &Chat, parent: Parent, input: PreparedNode, request: String, expected_outputs: Vec<String>) -> NodeReply {
+async fn launch_node(state: &AppState, root: &Chat, parent: Parent, input: PreparedNode, request: String, expected_outputs: Vec<String>, end: bool) -> NodeReply {
     let launches = state.pi_durable.native_launches.as_ref().expect("native host configured");
     let key = identity(&(&root.id, &parent.attempt_id));
     if let Some(id) = launches.reserve(&key, &root.id, parent)? { return Ok(json!({"chatId":id})); }
@@ -268,7 +280,8 @@ async fn launch_node(state: &AppState, root: &Chat, parent: Parent, input: Prepa
     let request = DurableInput { input: request, files, ..DurableInput::default() };
     let output_rule = expected_outputs.into_iter().map(|id| OutputRule { id }).collect::<Vec<_>>();
     let (started, text) = match task.start(state, external_task::Input {
-        purpose: Purpose::Node, zone_id: &zone_id, cwd: &cwd, background: None, request: &request, output_rule: &output_rule,
+        purpose: if end { Purpose::EndNode } else { Purpose::Node },
+        zone_id: &zone_id, cwd: &cwd, background: None, request: &request, output_rule: &output_rule,
     }).await {
         Ok(started) => started,
         Err(error) => {
@@ -372,7 +385,7 @@ async fn operation(state: &AppState, root: &Chat, conversation_id: u64, request:
             let _ = (parent, map, request);
             resolve_node(state, root, zone_id.as_deref(), target, dependencies, parameters).await
         }
-        Operation::NativeLaunchNode { parent, input, request, expected_outputs } => launch_node(state, root, parent, input, request, expected_outputs).await,
+        Operation::NativeLaunchNode { parent, input, request, expected_outputs, end } => launch_node(state, root, parent, input, request, expected_outputs, end).await,
         Operation::NativeLaunchScript { parent, input, request, expected_outputs } => {
             script::launch(state, &root.id, parent, input, request, expected_outputs).await
         }
