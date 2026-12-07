@@ -321,7 +321,8 @@ async function run() {
     native = createNativeWorkflow(sdk, context, {
       loadMap: map => operation({ type: 'nativeLoadMap', map }),
       resolveNode: input => operation({ type: 'nativeResolveNode', ...input }),
-      launchNode: input => operation({ type: 'nativeLaunchNode', ...input }),
+      startNode: input => operation({ type: 'nativeStartNode', ...input }),
+      submitNode: input => operation({ type: 'nativeSubmitNode', ...input }),
       closeNode: input => operation({ type: 'nativeCloseNode', ...input }),
       launchScript: input => operation({ type: 'nativeLaunchScript', ...input }),
       awaitScript: input => operation({ type: 'nativeAwaitScript', ...input }),

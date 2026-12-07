@@ -18,6 +18,7 @@ pub(super) struct PreparedTask {
     title: String,
 }
 
+#[derive(Clone, Copy)]
 pub(super) enum Purpose { Delegated, Node, EndNode }
 
 pub(super) struct Input<'a> {
@@ -54,24 +55,31 @@ impl PreparedTask {
         Ok(Self { task, preset, prompt, title })
     }
 
+    /// The exact work input a node Chat receives, rebuilt identically when it is submitted later.
+    pub(super) fn text(&self, purpose: Purpose, background: Option<&str>, request: &DurableInput, output_rule: &[OutputRule]) -> String {
+        let note = match purpose {
+            Purpose::Delegated => "You are directly delegated by the chief. Use chief-report to hand off results.",
+            Purpose::Node => "You are a workflow node. Use node context, approve according to the frozen mode, then report results and declared output files.",
+            Purpose::EndNode => "This is the end node. Do not use node approval or report.",
+        };
+        let files = request.files.iter().map(|entry| entry.resolved()).collect::<Vec<_>>();
+        let input = json!({"title":self.title,"background":background,"input":request.input,"parameters":request.parameters,"files":files,"outputRule":output_rule});
+        let text = format!("{}\n\n{note}\n\n{}", self.prompt, serde_json::to_string_pretty(&input).expect("JSON business input"));
+        if let Some(skill) = &self.preset.trigger.native_skill { format!("/skill:{skill}\n{text}") } else { text }
+    }
+
     pub(super) async fn start<'a>(&self, state: &'a AppState, input: Input<'_>) -> Result<(StartedTask<'a>, String), StartFailure> {
         let before = |message| StartFailure { message, started_or_unknown: false, chat_id: None };
         let Input { purpose, zone_id, cwd, background, request, output_rule } = input;
-        let (scenario, note) = match purpose {
-            Purpose::Delegated => (Scenario::ChiefDelegatedTask { cwd }, "You are directly delegated by the chief. Use chief-report to hand off results."),
-            Purpose::Node => (Scenario::Chat { cwd, workspace_name: state.herdr.workspace_name() },
-                "You are a workflow node. Use node context, approve according to the frozen mode, then report results and declared output files."),
-            Purpose::EndNode => (Scenario::Chat { cwd, workspace_name: state.herdr.workspace_name() },
-                "This is the end node. Do not use node approval or report."),
+        let scenario = match purpose {
+            Purpose::Delegated => Scenario::ChiefDelegatedTask { cwd },
+            Purpose::Node | Purpose::EndNode => Scenario::Chat { cwd, workspace_name: state.herdr.workspace_name() },
         };
         crate::zones::browse::checked_root(cwd).map_err(|e| before(e.message()))?;
         self.preset.env.check_entrypoints().map_err(before)?;
         let mapping = scenario.directory(&state.herdr).await.map_err(|e| before(e.message()))?;
         let workspace = mapping.workspace(&state.herdr).await.map_err(|e| before(e.message()))?.workspace;
-        let files = request.files.iter().map(|entry| entry.resolved()).collect::<Vec<_>>();
-        let input = json!({"title":self.title,"background":background,"input":request.input,"parameters":request.parameters,"files":files,"outputRule":output_rule});
-        let text = format!("{}\n\n{note}\n\n{}", self.prompt, serde_json::to_string_pretty(&input).expect("JSON business input"));
-        let text = if let Some(skill) = &self.preset.trigger.native_skill { format!("/skill:{skill}\n{text}") } else { text };
+        let text = self.text(purpose, background, request, output_rule);
         let name = crate::chats::render_chat_name(&self.task.chat_name, cwd, &self.task, &crate::chats::new_chat_no());
         let started = startup::start_task(&state.herdr, &state.launches,
             Destination { workspace: &workspace.id, cwd: Some(cwd), title: &name, kind: self.task.agent.label() }, &self.preset, &self.task,

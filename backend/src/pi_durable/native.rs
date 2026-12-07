@@ -69,9 +69,13 @@ enum Operation {
         #[serde(default)]
         files: Vec<Binding>,
     },
-    NativeLaunchNode { parent: Parent, input: PreparedNode, request: String, expected_outputs: Vec<String>,
+    NativeStartNode { parent: Parent, input: PreparedNode, request: String, expected_outputs: Vec<String>,
         #[serde(default)]
         end: bool,
+    },
+    NativeSubmitNode { parent: Parent, input: PreparedNode, request: String, expected_outputs: Vec<String>,
+        #[serde(default)]
+        end: bool, chat_id: String,
     },
     NativeCloseNode { parent: Parent, chat_id: String },
     NativeLaunchScript { parent: Parent, input: script::Prepared, request: String, expected_outputs: Vec<String> },
@@ -342,24 +346,30 @@ impl Launches {
         self.access(|receipts| Ok((receipts.values().find(|receipt| receipt.chat_id.as_deref() == Some(chat_id))
             .map(|receipt| (receipt.root.clone(), receipt.parent.clone())), false)))
     }
+
+    /// Chat identity and recorded outcome of one attempt, without changing the receipt.
+    fn receipt(&self, key: &str) -> Result<(Option<String>, Option<Result<(), String>>), WireError> {
+        self.access(|receipts| Ok((receipts.get(key).map(|receipt| (receipt.chat_id.clone(), receipt.outcome.clone()))
+            .unwrap_or((None, None)), false)))
+    }
 }
 
 fn identity(value: &impl Serialize) -> String {
     format!("{:x}", Sha256::digest(serde_json::to_vec(value).expect("serializable identity")))
 }
 
-async fn launch_node(state: &AppState, root: &Chat, parent: Parent, input: PreparedNode, request: String, expected_outputs: Vec<String>, end: bool) -> NodeReply {
+async fn start_node(state: &AppState, root: &Chat, parent: Parent, input: PreparedNode, request: String, expected_outputs: Vec<String>, end: bool) -> NodeReply {
     let launches = state.pi_durable.native_launches.as_ref().expect("native host configured");
     let key = identity(&(&root.id, &parent.attempt_id));
     if let Some(id) = launches.reserve(&key, &root.id, parent)? { return Ok(json!({"chatId":id})); }
     let PreparedNode { task, zone_id, cwd, files } = input;
     let request = DurableInput { input: request, files, ..DurableInput::default() };
     let output_rule = expected_outputs.into_iter().map(|id| OutputRule { id }).collect::<Vec<_>>();
-    let (started, text) = match task.start(state, external_task::Input {
+    let started = match task.start(state, external_task::Input {
         purpose: if end { Purpose::EndNode } else { Purpose::Node },
         zone_id: &zone_id, cwd: &cwd, background: None, request: &request, output_rule: &output_rule,
     }).await {
-        Ok(started) => started,
+        Ok((started, _text)) => started,
         Err(error) => {
             launches.update(&key, error.chat_id.as_deref(), Some(Err(error.message.clone())))?;
             return Err(WireError::launch(error.message));
@@ -372,16 +382,45 @@ async fn launch_node(state: &AppState, root: &Chat, parent: Parent, input: Prepa
             launches.update(&key, Some(started.chat_id()), Some(Err(message.clone())))?;
             return Err(WireError::launch(message));
         }
+        // The Chat identity is recorded before any work input: the node's role readiness
+        // resolves its own dispatch from it.
         launches.update(&key, Some(started.chat_id()), None)?;
     }
-    let result = async {
-        started.ready().await?;
-        started.submit_once(&text, || {}).await
-    }.await;
-    let outcome = result.as_ref().map(|_| ()).map_err(|error| error.message());
-    launches.update(&key, None, Some(outcome))?;
-    result.map_err(|error| WireError::launch(error.message()))?;
-    Ok(json!({"chatId":started.chat_id()}))
+    Ok(json!({"chatId": started.chat_id()}))
+}
+
+async fn submit_node(state: &AppState, root: &Chat, parent: Parent, input: PreparedNode, request: String, expected_outputs: Vec<String>, end: bool, chat_id: String) -> NodeReply {
+    let launches = state.pi_durable.native_launches.as_ref().expect("native host configured");
+    let key = identity(&(&root.id, &parent.attempt_id));
+    let (recorded, outcome) = launches.receipt(&key)?;
+    match (recorded.as_deref(), outcome) {
+        (None, _) => return Err(WireError::invalid("No node start is recorded for this attempt")),
+        (Some(id), _) if id != chat_id => return Err(WireError::invalid("Chat does not belong to this node attempt")),
+        (_, Some(Ok(()))) => return Ok(json!({"chatId": chat_id})),
+        (_, Some(Err(message))) => return Err(WireError::launch(message)),
+        (_, None) => {}
+    }
+    let PreparedNode { task, zone_id: _, cwd: _, files } = input;
+    let request = DurableInput { input: request, files, ..DurableInput::default() };
+    let output_rule = expected_outputs.into_iter().map(|id| OutputRule { id }).collect::<Vec<_>>();
+    let text = task.text(if end { Purpose::EndNode } else { Purpose::Node }, None, &request, &output_rule);
+    let target = match state.sessions.verify_chat_target(&state.herdr, &chat_id).await {
+        Ok(Some(verified)) => match state.sessions.current_target(&chat_id, verified).await {
+            Some(target) => target,
+            None => return Err(refuse_submit(state, &launches, &key, "Node Chat is not a current session")),
+        },
+        Ok(None) => return Err(refuse_submit(state, &launches, &key, "Node Chat is not registered with this backend")),
+        Err(error) => return Err(refuse_submit(state, &launches, &key, &error.message())),
+    };
+    match target.submit_observed(&state.herdr, &text).await {
+        Ok(()) => { launches.update(&key, None, Some(Ok(())))?; Ok(json!({"chatId": chat_id})) }
+        Err(error) => Err(refuse_submit(state, &launches, &key, &error.message())),
+    }
+}
+
+fn refuse_submit(_state: &AppState, launches: &Launches, key: &str, message: &str) -> WireError {
+    let _ = launches.update(key, None, Some(Err(message.to_owned())));
+    WireError::launch(message)
 }
 
 fn chief_error(error: chief::Error) -> WireError {
@@ -462,7 +501,8 @@ async fn operation(state: &AppState, root: &Chat, conversation_id: u64, request:
             let _ = (parent, map, request);
             resolve_node(state, root, zone_id.as_deref(), target, dependencies, parameters, files).await
         }
-        Operation::NativeLaunchNode { parent, input, request, expected_outputs, end } => launch_node(state, root, parent, input, request, expected_outputs, end).await,
+        Operation::NativeStartNode { parent, input, request, expected_outputs, end } => start_node(state, root, parent, input, request, expected_outputs, end).await,
+        Operation::NativeSubmitNode { parent, input, request, expected_outputs, end, chat_id } => submit_node(state, root, parent, input, request, expected_outputs, end, chat_id).await,
         Operation::NativeCloseNode { parent, chat_id } => close_node(state, root, parent, &chat_id).await,
         Operation::NativeLaunchScript { parent, input, request, expected_outputs } => {
             script::launch(state, &root.id, parent, input, request, expected_outputs).await
