@@ -51,7 +51,12 @@ if (process.argv.includes('--map-launch')) {
     assert.equal(nativeMap.instructions, 'Use the approved scope.\nKeep findings concise.');
     assert.equal(realpathSync(process.cwd()), realpathSync(init.cwd));
     record = { receipt:{ launchId:chatId, callId:`scheduler:${chatId}`, conversationId:17, anchorConversationId:11 },
-      request:nativeMap.request, nodeRequest:nativeMap.definition.nodes.work.request, parameters:nativeMap.parameters };
+      request:nativeMap.request, nodeRequest:nativeMap.definition.nodes.work.request, parameters:nativeMap.parameters,
+      files:nativeMap.files };
+    if (nativeMap.files) {
+      assert.deepEqual(nativeMap.files.map(file => file.id), ['brief']);
+      assert.ok(nativeMap.files[0].path.endsWith('brief.txt'));
+    }
     if (nativeMap.parameters) {
       assert.deepEqual(nativeMap.definition.nodes.work.parameterBindings, { clone_request:'clone_request' });
       assert.deepEqual(nativeMap.definition.nodes.work.target.inputRule, []);
@@ -224,7 +229,7 @@ async fn native_scheduler_freezes_approved_parameters_without_input_files() {
 }
 
 #[tokio::test]
-async fn native_scheduler_admission_rejects_file_inputs_and_stale_previews() {
+async fn native_scheduler_freezes_file_inputs_and_rejects_stale_previews() {
     let setup = SchedulerFixture::new();
     let mut map = setup.definition("Initial node brief");
     map["map_input_rule"] = json!({"files":[{"id":"brief","required":false}]});
@@ -232,15 +237,16 @@ async fn native_scheduler_admission_rejects_file_inputs_and_stale_previews() {
     let server = setup.start().await;
     let addr = server.addr();
     let material = setup.fixture.path("brief.txt");
-    fs::write(&material, "this file cannot silently disappear").unwrap();
+    fs::write(&material, "this file is frozen by reference").unwrap();
     let mut with_files = options(REQUEST);
-    with_files["fileInputs"] = json!([{"id":"brief","path":material}]);
-    let rejection = body(post_json_over_tcp(addr, PREVIEW, &with_files.to_string()).await, 400);
-    assert_eq!(rejection["issues"][0]["code"], "native-run-input-unsupported");
-
-    let preview = post_json_over_tcp(addr, PREVIEW, &options(REQUEST).to_string()).await;
+    with_files["fileInputs"] = json!([{"id":"brief","path":&material}]);
+    let preview = post_json_over_tcp(addr, PREVIEW, &with_files.to_string()).await;
     assert_eq!(preview.status, 200, "{}", preview.body);
     let commit = launch_commit_path(&preview);
+    let value = body(preview, 200);
+    let display: Value = serde_json::from_str(value["message"].as_str().unwrap()).unwrap();
+    assert_eq!(display["materials"], json!([{"id":"brief","path":material}]));
+
     map["nodes"]["work"]["input"] = "Changed after preview".into();
     fs::write(&setup.map, map.to_string()).unwrap();
     assert_eq!(body(post_json_over_tcp(addr, &commit, r#"{"approved":true}"#).await, 409)["code"], "launch-preview-stale");
@@ -248,8 +254,16 @@ async fn native_scheduler_admission_rejects_file_inputs_and_stale_previews() {
     map["map_input_rule"]["files"][0]["required"] = true.into();
     fs::write(&setup.map, map.to_string()).unwrap();
     let rejection = body(post_json_over_tcp(addr, PREVIEW, &options(REQUEST).to_string()).await, 400);
-    assert_eq!(rejection["issues"][0]["code"], "native-run-input-unsupported");
-    assert_eq!(body(get_over_tcp(addr, &format!("{CREATE}/history")).await, 200), json!({"chats":[]}));
+    assert_eq!(rejection["issues"][0]["code"], "run-input-invalid");
+
+    let commit = launch_commit_path(&post_json_over_tcp(addr, PREVIEW, &with_files.to_string()).await);
+    let result = approve(&server, &commit).await;
+    let manager = &result["chat"];
+    let process = OwnedNode::open(manager);
+    let id = manager["chatId"].as_str().unwrap();
+    body(post_json_over_tcp(addr, &format!("{CREATE}/{id}/release"), &json!({"runId":manager["runId"]}).to_string()).await, 200);
+    process.assert_exited().await;
+    assert_eq!(body(get_over_tcp(addr, &format!("{CREATE}/history")).await, 200)["chats"].as_array().unwrap().len(), 1);
     drop(server);
     setup.fixture.close();
 }

@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::{oneshot, watch};
 use windows_sys::Win32::{Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT}, System::Threading::{GetExitCodeProcess, GetProcessId, WaitForSingleObject}};
 
-use crate::{AppState, Config, chats, tasks::{Agent, TaskType, TriggerConfig}, config::PiDurableConfig, controllers::{rejected, responses::HttpError}, files::{FileStore, PublishMode}, windows_owned_runtime::{StorageLease, WindowsOwnedRuntime}};
+use crate::{AppState, Config, chats, tasks::{Agent, TaskType, TriggerConfig}, config::PiDurableConfig, controllers::{rejected, responses::HttpError}, files::{FileStore, PublishMode}, runs::launch::Binding, windows_owned_runtime::{StorageLease, WindowsOwnedRuntime}};
 
 // Readiness includes cold Node module loading, model setup, and opening SQLite.
 const READY_TIMEOUT: Duration = Duration::from_secs(30);
@@ -471,6 +471,8 @@ struct Init<'a> {
     native_map: Option<NativeMapInit<'a>>,
 }
 
+fn slice_is_empty<T>(value: &[T]) -> bool { value.is_empty() }
+
 #[derive(Serialize)]
 #[serde(untagged, rename_all_fields = "camelCase")]
 enum NativeMapInit<'a> {
@@ -478,6 +480,8 @@ enum NativeMapInit<'a> {
         launch_id: &'a str, map: &'a str, definition: &'a serde_json::Value, request: &'a str,
         #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
         parameters: &'a std::collections::BTreeMap<String, serde_json::Value>,
+        #[serde(skip_serializing_if = "slice_is_empty")]
+        files: &'a [Binding],
         instructions: &'a str, thinking_level: Thinking,
     },
     Resume { launch_id: &'a str },
@@ -1135,8 +1139,8 @@ impl Chat {
             model: &self.launch.model, thinking: self.launch.thinking,
             native_workflow: config.native_workflow.as_ref().filter(|_| self.runtime_kind == RuntimeKind::Native),
             native_map: match &map_start {
-                Some(map::MapStart::Native { map, definition, request, parameters }) => Some(NativeMapInit::Start {
-                    launch_id: &self.id, map, definition, request, parameters,
+                Some(map::MapStart::Native { map, definition, request, parameters, files }) => Some(NativeMapInit::Start {
+                    launch_id: &self.id, map, definition, request, parameters, files,
                     instructions: self.instructions.as_deref().expect("native manager instructions prepared"), thinking_level: self.launch.thinking,
                 }),
                 None if self.runtime_kind == RuntimeKind::Native && self.purpose == Some(Purpose::Manager) => {

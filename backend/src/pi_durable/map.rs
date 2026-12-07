@@ -27,7 +27,7 @@ pub(crate) enum SchedulerMap {
 
 pub(super) enum MapStart {
     Legacy(Value),
-    Native { map: String, definition: Value, request: String, parameters: std::collections::BTreeMap<String, Value> },
+    Native { map: String, definition: Value, request: String, parameters: std::collections::BTreeMap<String, Value>, files: Vec<crate::runs::launch::Binding> },
 }
 
 pub(crate) async fn start_map(state: &AppState, id: &str, title: &str, task: &crate::tasks::Task, zone_id: &str, start: SchedulerMap) -> Option<Value> {
@@ -41,7 +41,7 @@ pub(crate) async fn start_map(state: &AppState, id: &str, title: &str, task: &cr
         }
         SchedulerMap::Native { manager, map, definition, input } => {
             (RuntimeKind::Native, manager.cwd, manager.model, Thinking::parse(&manager.thinking)?, Some(manager.prompt),
-                MapStart::Native { map, definition: native::map_definition(definition), request: input.input, parameters: input.parameters })
+                MapStart::Native { map, definition: native::map_definition(definition), request: input.input, parameters: input.parameters, files: input.files })
         }
     };
     let purpose = Some(Purpose::Manager);

@@ -56,24 +56,7 @@ fn issue(code: &'static str, target: &'static str, message: impl ToString) -> Pr
     PreflightFailure::one(code, target, message.to_string())
 }
 
-fn unsupported_native_run_input() -> PreflightFailure {
-    issue("native-run-input-unsupported", "run-input", "原生 durable Map 不支持 Run 文件输入。")
-}
-
-pub(crate) fn native_map_inputs(map: &WorkflowMap) -> Result<(), PreflightFailure> {
-    if map.input_files().iter().any(|file| file.required)
-        || map.nodes.values().any(|node| node.0.input_rule.iter().any(|rule| matches!(rule, crate::scheduler::maps::InputRule::Run { .. }))) {
-        return Err(unsupported_native_run_input());
-    }
-    Ok(())
-}
-
-fn native_named_map_inputs(map: &WorkflowMap, named: Option<&DurableInput>) -> Result<(), PreflightFailure> {
-    if map.input_files().iter().any(|file| file.required && file.parameters.is_none())
-        || map.nodes.values().any(|node| node.0.input_rule.iter().any(|rule| matches!(
-            rule, crate::scheduler::maps::InputRule::Run { run_file_ref, .. } if map.parameter_format(run_file_ref).is_none()))) {
-        return Err(unsupported_native_run_input());
-    }
+fn native_named_parameters(map: &WorkflowMap, named: Option<&DurableInput>) -> Result<(), PreflightFailure> {
     if let Some(named) = named {
         let missing = map.input_files().iter()
             .filter(|file| file.required && file.parameters.is_some() && !named.parameters.contains_key(&file.id))
@@ -110,21 +93,16 @@ pub(crate) async fn inspect(
     };
     let native_invocation = durable && matches!(scope, Scope::Scheduler | Scope::ChiefDurable) && crate::pi_durable::native_map_runtime(state);
     let native_scheduler = native_invocation && matches!(scope, Scope::Scheduler);
-    if native_invocation && !native_scheduler && (!options.file_inputs.is_empty() || options.github_exploration.is_some()) {
-        return Err(unsupported_native_run_input());
+    if native_invocation && !native_scheduler && options.github_exploration.is_some() {
+        return Err(issue("native-github-form-unsupported", "run-input", "原生 durable chief 不支持 GitHub 探索表单。"));
     }
     let run = preflight::check_source(state, root, source, options, durable).await?;
     if native_scheduler {
-        use crate::scheduler::maps::InputRule;
         let map = &run.map;
-        if map.input_files().iter().any(|file| file.required && file.parameters.is_none())
-            || options.file_inputs.iter().any(|file| map.parameter_format(&file.id).is_none())
-            || options.github_exploration.is_some() && !matches!(map.parameter_format(preflight::GitHubExploration::CLONE), Some(MapParameterFormat::Json))
-            || map.nodes.values().any(|node| node.0.input_rule.iter().any(|rule|
-                matches!(rule, InputRule::Run { run_file_ref, .. } if map.parameter_format(run_file_ref).is_none()))) {
-            return Err(unsupported_native_run_input());
+        if options.github_exploration.is_some() && !matches!(map.parameter_format(preflight::GitHubExploration::CLONE), Some(MapParameterFormat::Json)) {
+            return Err(issue("native-github-form-unsupported", "run-input", "原生 durable Map 未声明 GitHub 探索参数。"));
         }
-    } else if native_invocation { native_named_map_inputs(&run.map, named.as_ref())?; }
+    } else if native_invocation { native_named_parameters(&run.map, named.as_ref())?; }
     validate_output(&run.map, output)?;
     let parameters = match &named {
         Some(_) => BTreeMap::new(),

@@ -653,12 +653,17 @@ pub(crate) async fn prepare_native(state: &AppState, chat_id: &str, args: Native
     let location = escaped(&format!("{} ({})", request.zone_id, target.cwd));
     if let Some(file) = target.map_file {
         use crate::runs::launch::{self, DurableInput, Manager, Scope};
+        let file_inputs = target.materials.iter()
+            .map(|m| crate::scheduler::maps::ResolvedFile { id: m.id.clone(), path: m.path.clone() })
+            .collect();
+        let files = target.materials.iter()
+            .map(|m| crate::runs::launch::Binding { id: m.id.clone(), path: m.path.clone(), zone_id: Some(m.zone_id.clone()) })
+            .collect();
         let options = crate::runs::preflight::RunPreflightRequest {
             manager_task_id: target.task_id, zone: request.zone_id.clone(), user_input: request.input.clone(),
-            file_inputs: target.materials.into_iter().map(|m| crate::scheduler::maps::ResolvedFile { id: m.id, path: m.path }).collect(),
-            github_exploration: None,
+            file_inputs, github_exploration: None,
         };
-        let named = DurableInput { input: request.input.clone(), parameters: parameters.into_iter().collect(), files: Vec::new() };
+        let named = DurableInput { input: request.input.clone(), parameters: parameters.into_iter().collect(), files };
         let checked = launch::inspect(state, &file, None, &options, Scope::ChiefDurable, Some(named), &request.output_rule).await.map_err(Error::Preflight)?;
         let Manager::Durable { config, input } = checked.manager else { unreachable!("durable chief scope") };
         let business = BusinessInputs {
@@ -673,6 +678,7 @@ pub(crate) async fn prepare_native(state: &AppState, chat_id: &str, args: Native
             "definition":crate::pi_durable::native::map_definition(checked.run.map),"request":input.input,
             "cwd":config.cwd,"model":{"provider":provider,"modelId":model_id},"instructions":config.prompt,"thinkingLevel":config.thinking});
         if !input.parameters.is_empty() { plan["parameters"] = json!(input.parameters); }
+        if !input.files.is_empty() { plan["files"] = json!(input.files); }
         Ok(plan)
     } else {
         task_preset(state, &target.task_id).await?;

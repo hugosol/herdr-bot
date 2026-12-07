@@ -66,6 +66,8 @@ enum Operation {
         parent: Parent, map: String, zone_id: Option<String>, target: Target, request: String, dependencies: Vec<Dependency>,
         #[serde(default)]
         parameters: BTreeMap<String, Value>,
+        #[serde(default)]
+        files: Vec<Binding>,
     },
     NativeLaunchNode { parent: Parent, input: PreparedNode, request: String, expected_outputs: Vec<String>,
         #[serde(default)]
@@ -137,15 +139,43 @@ pub(crate) fn map_definition(mut map: WorkflowMap) -> Value {
     definition
 }
 
-fn load_map(state: &AppState, map: &str) -> NodeReply {
-    let definition = FileStore.with(std::slice::from_ref(&state.map_directory), |access| maps::read_map(access, &state.map_directory, map))
+fn read_map(state: &AppState, map: &str) -> Result<WorkflowMap, WireError> {
+    FileStore.with(std::slice::from_ref(&state.map_directory), |access| maps::read_map(access, &state.map_directory, map))
         .map_err(WireError::storage)?
-        .map_err(|e| WireError::invalid(format!("Map {map}: {}", e.message)))?;
-    crate::runs::launch::native_map_inputs(&definition).map_err(|error| WireError::new("run-preflight-rejected", error.message()))?;
-    Ok(map_definition(definition))
+        .map_err(|e| WireError::invalid(format!("Map {map}: {}", e.message)))
 }
 
-async fn node_files(state: &AppState, root: &Chat, invocation_zone: Option<&str>, rules: Vec<InputRule>, dependencies: &[Dependency]) -> Result<Vec<Binding>, WireError> {
+fn load_map(state: &AppState, map: &str) -> NodeReply {
+    Ok(map_definition(read_map(state, map)?))
+}
+
+fn check_child_map_files(state: &AppState, map: &str, files: &[Binding]) -> Result<(), WireError> {
+    // The child definition is loaded by the extension when the node dispatches.
+    // Validate file bindings only when its declarations are readable; a missing or
+    // invalid Map keeps its existing error at that later load.
+    let Ok(child) = read_map(state, map) else { return Ok(()) };
+    let declared = child.input_files();
+    let mut seen = std::collections::BTreeSet::new();
+    for file in files {
+        if !seen.insert(file.id.as_str()) {
+            return Err(WireError::invalid(format!("Duplicate child Map input {}", file.id)));
+        }
+        let Some(input) = declared.iter().find(|input| input.id == file.id) else {
+            return Err(WireError::invalid(format!("Child Map {map} does not declare input {}", file.id)));
+        };
+        if input.parameters.is_some() {
+            return Err(WireError::invalid(format!("Child Map input {} is a named parameter, not a file", file.id)));
+        }
+    }
+    for input in declared.iter().filter(|input| input.parameters.is_none() && input.required) {
+        if !seen.contains(input.id.as_str()) {
+            return Err(WireError::invalid(format!("Child Map {map} requires file input {}", input.id)));
+        }
+    }
+    Ok(())
+}
+
+async fn node_files(state: &AppState, root: &Chat, invocation_zone: Option<&str>, rules: Vec<InputRule>, dependencies: &[Dependency], invocation_files: &[Binding]) -> Result<Vec<Binding>, WireError> {
     let mut invocation_cwd = None;
     let mut files = Vec::with_capacity(rules.len());
     for rule in rules {
@@ -171,7 +201,11 @@ async fn node_files(state: &AppState, root: &Chat, invocation_zone: Option<&str>
                     .ok_or_else(|| WireError::invalid(format!("Missing dependency output {source_node_ref}/{node_output_ref} for {id}")))?;
                 Binding { id, path: output.path.clone(), zone_id: None }
             }
-            InputRule::Run { id, run_file_ref } => return Err(WireError::invalid(format!("Missing Map input {run_file_ref} for {id}"))),
+            InputRule::Run { id, run_file_ref } => {
+                let source = invocation_files.iter().find(|file| file.id == run_file_ref)
+                    .ok_or_else(|| WireError::invalid(format!("Missing Map input {run_file_ref} for {id}")))?;
+                Binding { id, path: source.path.clone(), zone_id: source.zone_id.clone() }
+            }
         };
         check_input_file(&binding.path).map_err(WireError::invalid)?;
         files.push(binding);
@@ -179,7 +213,7 @@ async fn node_files(state: &AppState, root: &Chat, invocation_zone: Option<&str>
     Ok(files)
 }
 
-async fn resolve_node(state: &AppState, root: &Chat, invocation_zone: Option<&str>, target: Target, dependencies: Vec<Dependency>, parameters: BTreeMap<String, Value>) -> NodeReply {
+async fn resolve_node(state: &AppState, root: &Chat, invocation_zone: Option<&str>, target: Target, dependencies: Vec<Dependency>, parameters: BTreeMap<String, Value>, invocation_files: Vec<Binding>) -> NodeReply {
     let bot = bots::resolve_bot(&state.bot_directory, &target.bot_id).map_err(|e| WireError::invalid(e.message))?;
     if bot.script.is_none() && !parameters.is_empty() {
         return Err(WireError::new("native-node-parameters-unsupported", "Only native Script Bot nodes accept named parameters"));
@@ -187,10 +221,9 @@ async fn resolve_node(state: &AppState, root: &Chat, invocation_zone: Option<&st
     if target.end_node && (bot.script.is_some() || bot.map_file.is_some()) {
         return Err(WireError::invalid("End node target must be a normal Task Bot"));
     }
+    let files = node_files(state, root, invocation_zone, target.input_rule, &dependencies, &invocation_files).await?;
     if let Some(map) = bot.map_file {
-        if !target.input_rule.is_empty() {
-            return Err(WireError::new("native-run-input-unsupported", "原生 durable Map 不支持向子 Map 传入 Run 文件。"));
-        }
+        check_child_map_files(state, &map, &files)?;
         let manager_id = target.manager_task_id.as_deref().filter(|id| !id.trim().is_empty())
             .ok_or_else(|| WireError::new("native-manager-required", "Map 型 Bot 节点缺少 manager_task_id。"))?;
         let task = state.tasks.get(manager_id).await
@@ -206,10 +239,11 @@ async fn resolve_node(state: &AppState, root: &Chat, invocation_zone: Option<&st
             .filter(|(provider, model)| !provider.is_empty() && !model.is_empty())
             .ok_or_else(|| WireError::new("native-manager-invalid-model",
                 format!("manager Task {manager_id} 的模型 {} 不是 provider/model 格式。", manager.model)))?;
-        return Ok(json!({"kind":"map","map":map,"zoneId":zone,"cwd":cwd,"model":{"provider":provider,"modelId":model_id},
-            "instructions":manager.prompt,"thinkingLevel":manager.thinking}));
+        let mut resolved = json!({"kind":"map","map":map,"zoneId":zone,"cwd":cwd,"model":{"provider":provider,"modelId":model_id},
+            "instructions":manager.prompt,"thinkingLevel":manager.thinking});
+        if !files.is_empty() { resolved["files"] = json!(files); }
+        return Ok(resolved);
     }
-    let files = node_files(state, root, invocation_zone, target.input_rule, &dependencies).await?;
     let (zone_id, cwd) = if let Some(id) = target.zone.input_id() {
         let file = files.iter().find(|file| file.id == id).ok_or_else(|| WireError::invalid(format!("Missing zone input {id}")))?;
         scheduler::input_dispatch_zone(state, &file.resolved()).await.map_err(WireError::invalid)?
@@ -405,9 +439,9 @@ async fn operation(state: &AppState, root: &Chat, conversation_id: u64, request:
     }
     match serde_json::from_value(request).map_err(WireError::invalid)? {
         Operation::NativeLoadMap { map } => load_map(state, &map),
-        Operation::NativeResolveNode { parent, map, zone_id, target, request, dependencies, parameters } => {
+        Operation::NativeResolveNode { parent, map, zone_id, target, request, dependencies, parameters, files } => {
             let _ = (parent, map, request);
-            resolve_node(state, root, zone_id.as_deref(), target, dependencies, parameters).await
+            resolve_node(state, root, zone_id.as_deref(), target, dependencies, parameters, files).await
         }
         Operation::NativeLaunchNode { parent, input, request, expected_outputs, end } => launch_node(state, root, parent, input, request, expected_outputs, end).await,
         Operation::NativeLaunchScript { parent, input, request, expected_outputs } => {
