@@ -73,6 +73,7 @@ enum Operation {
         #[serde(default)]
         end: bool,
     },
+    NativeCloseNode { parent: Parent, chat_id: String },
     NativeLaunchScript { parent: Parent, input: script::Prepared, request: String, expected_outputs: Vec<String> },
     NativeAwaitScript { parent: Parent },
     NativeChiefDefinitions { args: DefinitionSelection },
@@ -110,6 +111,7 @@ pub(crate) fn map_definition(mut map: WorkflowMap) -> Value {
     let nodes: BTreeMap<_, _> = std::mem::take(&mut map.nodes).into_iter().map(|(id, node)| {
         let node = node.0;
         let end_node = node.end_node;
+        let auto_close = node.auto_close;
         let outputs = node.output_rule.iter().map(|output| output.id.clone()).collect::<Vec<_>>();
         let mut bindings = BTreeMap::new();
         let mut formats = BTreeMap::new();
@@ -129,6 +131,7 @@ pub(crate) fn map_definition(mut map: WorkflowMap) -> Value {
         let approval = if node.auto_approved { "auto" } else { "manual" };
         let mut definition = json!({"approval":approval,"outputs":outputs,"dependsOn":node.blocked_by,"target":target});
         if end_node { definition["end"] = json!(true); }
+        if auto_close && !end_node { definition["autoClose"] = json!(true); }
         if !bindings.is_empty() { definition["parameterBindings"] = json!(bindings); }
         if !node.input.is_empty() { definition["request"] = Value::String(node.input); }
         (id, definition)
@@ -147,6 +150,22 @@ fn read_map(state: &AppState, map: &str) -> Result<WorkflowMap, WireError> {
 
 fn load_map(state: &AppState, map: &str) -> NodeReply {
     Ok(map_definition(read_map(state, map)?))
+}
+
+fn same_dispatch(owner: Option<(String, Parent)>, root_id: &str, parent: &Parent) -> Result<(), WireError> {
+    match owner {
+        Some((root, found)) if root == root_id && found == *parent => Ok(()),
+        Some(_) => Err(WireError::new("durable-operation-forbidden", "Close target belongs to a different node dispatch")),
+        None => Err(unassociated()),
+    }
+}
+
+async fn close_node(state: &AppState, root: &Chat, parent: Parent, chat_id: &str) -> NodeReply {
+    let launches = state.pi_durable.native_launches.as_ref().ok_or_else(unavailable)?;
+    same_dispatch(launches.owner(chat_id)?, &root.id, &parent)?;
+    crate::runs::completion::close_chat(state, chat_id).await
+        .map_err(|(code, message)| WireError::new(code, message))?;
+    Ok(json!({"closed":true}))
 }
 
 fn check_child_map_files(state: &AppState, map: &str, files: &[Binding]) -> Result<(), WireError> {
@@ -444,6 +463,7 @@ async fn operation(state: &AppState, root: &Chat, conversation_id: u64, request:
             resolve_node(state, root, zone_id.as_deref(), target, dependencies, parameters, files).await
         }
         Operation::NativeLaunchNode { parent, input, request, expected_outputs, end } => launch_node(state, root, parent, input, request, expected_outputs, end).await,
+        Operation::NativeCloseNode { parent, chat_id } => close_node(state, root, parent, &chat_id).await,
         Operation::NativeLaunchScript { parent, input, request, expected_outputs } => {
             script::launch(state, &root.id, parent, input, request, expected_outputs).await
         }
@@ -615,4 +635,33 @@ pub(crate) async fn node_approve(state: &AppState, chat_id: &str, execution_id: 
 
 pub(crate) async fn node_report(state: &AppState, chat_id: &str, body: &str, can_complete: bool, outputs: &[ResolvedFile]) -> Option<RunResult> {
     node_request(state, chat_id, NodeAction::Report { body, can_complete, outputs }).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn definition(node: Value) -> Value {
+        let map: WorkflowMap = serde_json::from_value(json!({"title":"M","description":"","nodes":{"n":node}})).unwrap();
+        map_definition(map)
+    }
+
+    #[test]
+    fn auto_close_projects_only_for_ordinary_nodes() {
+        let ordinary = definition(json!({"bot_id":"b","title":"t","input":"","zone":"z","blocked_by":[],"auto_close":true}));
+        assert_eq!(ordinary["nodes"]["n"]["autoClose"], json!(true));
+        let off = definition(json!({"bot_id":"b","title":"t","input":"","zone":"z","blocked_by":[]}));
+        assert!(off["nodes"]["n"].get("autoClose").is_none());
+        let end = definition(json!({"bot_id":"b","title":"t","input":"","zone":"z","blocked_by":[],"auto_close":true,"end_node":true}));
+        assert!(end["nodes"]["n"].get("autoClose").is_none());
+    }
+
+    #[test]
+    fn close_requires_the_launch_receipt_owner() {
+        let parent = Parent { call_id: "call".into(), node_id: "node".into(), attempt_id: "attempt".into() };
+        assert!(same_dispatch(None, "root", &parent).is_err());
+        assert!(same_dispatch(Some(("other-root".into(), parent.clone())), "root", &parent).is_err());
+        assert!(same_dispatch(Some(("root".into(), Parent { attempt_id: "other".into(), ..parent.clone() })), "root", &parent).is_err());
+        assert!(same_dispatch(Some(("root".into(), parent.clone())), "root", &parent).is_ok());
+    }
 }

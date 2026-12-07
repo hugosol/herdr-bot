@@ -112,7 +112,7 @@ pub(super) fn close_completed_tab(state: &AppState, run: &Run, node_id: &str) {
     tokio::spawn(async move {
         let tab_id = &chat.tab_id;
         eprintln!("[workflow] run={run_id} node={node_id} execution={execution_id} tab={tab_id} auto-close=attempt");
-        match close_execution_tab(&state, &chat).await {
+        match close_chat(&state, &chat.chat_id).await {
             Ok(()) => eprintln!("[workflow] run={run_id} node={node_id} execution={execution_id} tab={tab_id} auto-close=succeeded result=host-acknowledged"),
             Err((code, message)) => {
                 eprintln!("[workflow] run={run_id} node={node_id} execution={execution_id} tab={tab_id} auto-close=failed code={code} error={message}");
@@ -136,12 +136,15 @@ async fn record_close_failure(state: &AppState, run_id: &str, node_id: &str, com
     save_run(state, &run).await
 }
 
-async fn close_execution_tab(state: &AppState, chat: &ChatReference) -> Result<(), (&'static str, String)> {
-    let target = chat.live_target(state).await.map_err(|error| match error {
-        crate::chats::Error::Invalid(code, message) | crate::chats::Error::NotFound(code, message)
-        | crate::chats::Error::Internal(code, message) => (code, message),
-        other => ("run-chat-lookup-failed", format!("{other:?}")),
-    })?;
+pub(crate) async fn close_chat(state: &AppState, chat_id: &str) -> Result<(), (&'static str, String)> {
+    let target = state.sessions.target(&state.herdr, chat_id).await
+        .map_err(run_chat_lookup_failure)
+        .and_then(|target| target.ok_or_else(run_chat_not_live))
+        .map_err(|error| match error {
+            crate::chats::Error::Invalid(code, message) | crate::chats::Error::NotFound(code, message)
+            | crate::chats::Error::Internal(code, message) => (code, message),
+            other => ("run-chat-lookup-failed", format!("{other:?}")),
+        })?;
     let result = if target.is_app() { state.herdr.close_app_target(&target).await }
         else { state.herdr.close_tui_tab(&target.location.workspace_id, &target.location.tab_id).await };
     result.map_err(|error| (error.code(), error.message()))
