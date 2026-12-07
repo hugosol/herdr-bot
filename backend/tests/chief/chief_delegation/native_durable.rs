@@ -332,3 +332,53 @@ async fn native_chief_map_freezes_named_parameters_and_preview_shows_them() {
     assert!(!f.config.scheduler.run_directory.exists());
     chief.close().await;
 }
+
+#[tokio::test]
+async fn native_map_node_uses_the_declared_pi_durable_manager() {
+    let chief = Chief::start().await;
+    let f = &chief.fixture;
+    let manager = Chief::task(f, "Child coordinator", "manager", "Coordinate the child Map.").await;
+    let normal = Chief::task(f, "Plain worker", "normal", "Do the node work.").await;
+    let omp = post(&f.server, "/api/tasks", json!({"name":"OMP coordinator","taskType":"manager","chatName":"OMP coordinator",
+        "agent":"omp","model":"default","thinking":"default","prompt":"OMP manager prompt."})).await;
+    let omp_id = omp["tasks"].as_array().unwrap().iter().find(|task| task["name"] == "OMP coordinator").unwrap()["id"].clone();
+    fs::create_dir_all(&f.config.scheduler.map_directory).unwrap();
+    let root = json!({"title":"Root map","description":"","map_output_rule":{"files":[]},"nodes":{
+        "child":{"title":"Child Map","bot_id":"child-map","input":"","zone":"work-zone","blocked_by":[],
+            "manager_task_id":manager["id"]}
+    }});
+    fs::write(f.config.scheduler.map_directory.join("root.json"), root.to_string()).unwrap();
+    fs::write(f.config.scheduler.bot_directory.join("child-map.json"), json!({"id":"child-map","name":"Child Map Bot","when":"",
+        "description":"","input_rule":"","output_rule":"","map_file":"child.json"}).to_string()).unwrap();
+    let loaded = chief.op("manager-load", json!({"type":"nativeLoadMap","map":"root.json"})).await;
+    assert!(loaded["ok"].as_bool().unwrap(), "{loaded}");
+    let target = loaded["value"]["nodes"]["child"]["target"].clone();
+    assert_eq!(target["managerTaskId"], manager["id"]);
+    let resolve = |target: Value| json!({"type":"nativeResolveNode",
+        "parent":{"callId":"call","nodeId":"child","attemptId":"attempt"},"map":"root.json","zoneId":"work-zone",
+        "target":target,"request":"","dependencies":[],"parameters":{}});
+    let resolved = chief.op("manager-resolve", resolve(target.clone())).await;
+    assert!(resolved["ok"].as_bool().unwrap(), "{resolved}");
+    let value = &resolved["value"];
+    assert_eq!(value["kind"], "map");
+    assert_eq!(value["map"], "child.json");
+    assert_eq!(value["instructions"], "Coordinate the child Map.");
+    assert_eq!(value["thinkingLevel"], "high");
+    assert!(value["model"]["provider"].as_str().is_some_and(|text| !text.is_empty()));
+    assert!(value["model"]["modelId"].as_str().is_some_and(|text| !text.is_empty()));
+    assert_eq!(fs::canonicalize(value["cwd"].as_str().unwrap()).unwrap(),
+        fs::canonicalize(f.root.path().join("work")).unwrap());
+    let mut missing = target.clone();
+    missing.as_object_mut().unwrap().remove("managerTaskId");
+    let missing = chief.op("manager-missing", resolve(missing)).await;
+    assert_eq!(missing["error"]["code"], "native-manager-required");
+    let mut ordinary = target.clone();
+    ordinary["managerTaskId"] = normal["id"].clone();
+    let ordinary = chief.op("manager-ordinary", resolve(ordinary)).await;
+    assert_eq!(ordinary["error"]["code"], "native-manager-incompatible");
+    let mut omp_target = target;
+    omp_target["managerTaskId"] = omp_id;
+    let omp = chief.op("manager-omp", resolve(omp_target)).await;
+    assert_eq!(omp["error"]["code"], "native-manager-incompatible");
+    chief.close().await;
+}

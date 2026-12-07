@@ -13,6 +13,7 @@ use crate::{
     AppState, chief, chief_delegation::{self, NativeArguments}, chief_reports, report_delivery::Notification,
     runs::{ApprovalSource, RunError, RunOutcome, RunResult, launch::{Binding, DurableInput}, preflight::check_input_file},
     scheduler::{self, bots, maps::{self, InputRule, MapParameterFormat, NodeZone, OutputRule, ResolvedFile, WorkflowMap}},
+    tasks::{Agent, TaskType},
 };
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -43,6 +44,8 @@ struct Target {
     zone: NodeZone,
     input_rule: Vec<InputRule>,
     end_node: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    manager_task_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     script_policy: Option<script::Policy>,
 }
@@ -119,7 +122,8 @@ pub(crate) fn map_definition(mut map: WorkflowMap) -> Value {
         }).collect();
         let script_policy = (node.auto_approved && !node.auto_close && !end_node && node.manager_task_id.is_none())
             .then_some(script::Policy { output_rule: node.output_rule, formats });
-        let target = Target { bot_id: node.bot_id, title: node.title, zone: node.zone, input_rule, end_node, script_policy };
+        let target = Target { bot_id: node.bot_id, title: node.title, zone: node.zone, input_rule, end_node,
+            manager_task_id: node.manager_task_id, script_policy };
         let approval = if node.auto_approved { "auto" } else { "manual" };
         let mut definition = json!({"approval":approval,"outputs":outputs,"dependsOn":node.blocked_by,"target":target});
         if end_node { definition["end"] = json!(true); }
@@ -187,14 +191,23 @@ async fn resolve_node(state: &AppState, root: &Chat, invocation_zone: Option<&st
         if !target.input_rule.is_empty() {
             return Err(WireError::new("native-run-input-unsupported", "原生 durable Map 不支持向子 Map 传入 Run 文件。"));
         }
-        let mut result = json!({"kind":"map","map":map});
-        if let Some(zone) = invocation_zone {
-            let zone = target.zone.fixed().unwrap_or(zone);
-            let cwd = scheduler::registered_dispatch_root(state, zone).await.map_err(WireError::invalid)?;
-            result["zoneId"] = json!(zone);
-            result["cwd"] = json!(cwd);
+        let manager_id = target.manager_task_id.as_deref().filter(|id| !id.trim().is_empty())
+            .ok_or_else(|| WireError::new("native-manager-required", "Map 型 Bot 节点缺少 manager_task_id。"))?;
+        let task = state.tasks.get(manager_id).await
+            .map_err(|error| WireError::new("native-manager-missing", format!("manager Task {manager_id} 不可用：{}", error.message())))?;
+        if task.task_type != TaskType::Manager || task.agent != Agent::PiDurable {
+            return Err(WireError::new("native-manager-incompatible", format!("Task {manager_id} 必须是 pi-durable manager。")));
         }
-        return Ok(result);
+        let zone = target.zone.fixed().or(invocation_zone).unwrap_or(&root.launch.zone_id);
+        let cwd = scheduler::registered_dispatch_root(state, zone).await.map_err(WireError::invalid)?;
+        let manager = crate::runs::launch::durable_manager(state, &task, cwd.clone())
+            .map_err(|error| WireError::new("native-manager-invalid", error.message()))?;
+        let (provider, model_id) = manager.model.split_once('/')
+            .filter(|(provider, model)| !provider.is_empty() && !model.is_empty())
+            .ok_or_else(|| WireError::new("native-manager-invalid-model",
+                format!("manager Task {manager_id} 的模型 {} 不是 provider/model 格式。", manager.model)))?;
+        return Ok(json!({"kind":"map","map":map,"zoneId":zone,"cwd":cwd,"model":{"provider":provider,"modelId":model_id},
+            "instructions":manager.prompt,"thinkingLevel":manager.thinking}));
     }
     let files = node_files(state, root, invocation_zone, target.input_rule, &dependencies).await?;
     let (zone_id, cwd) = if let Some(id) = target.zone.input_id() {

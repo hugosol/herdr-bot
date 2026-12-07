@@ -183,7 +183,7 @@ pub(crate) async fn inspect(
     Ok(Checked { run, task, manager, parameters })
 }
 
-fn durable_manager(state: &AppState, task: &Task, cwd: String) -> Result<ManagerConfig, PreflightFailure> {
+pub(crate) fn durable_manager(state: &AppState, task: &Task, cwd: String) -> Result<ManagerConfig, PreflightFailure> {
     if task.env.suite.is_some() || task.trigger.skill.is_some() {
         return Err(issue("durable-options-unsupported", "manager", "durable manager 不支持 Suite 或初始 Skill。"));
     }
