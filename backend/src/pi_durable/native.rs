@@ -12,7 +12,7 @@ use super::{Chat, FileStore, INPUT_TIMEOUT, PiDurableConfig, Purpose as RuntimeP
 use crate::{
     AppState, chief, chief_delegation::{self, NativeArguments}, chief_reports, report_delivery::Notification,
     runs::{ApprovalSource, RunError, RunOutcome, RunResult, launch::{Binding, DurableInput}, preflight::check_input_file},
-    scheduler::{self, bots, maps::{self, InputRule, NodeZone, OutputRule, ResolvedFile, WorkflowMap}},
+    scheduler::{self, bots, maps::{self, InputRule, MapParameterFormat, NodeZone, OutputRule, ResolvedFile, WorkflowMap}},
 };
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -94,6 +94,14 @@ fn present_id<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Optio
 }
 
 pub(crate) fn map_definition(mut map: WorkflowMap) -> Value {
+    let inputs = map.map_input_rule.as_ref().into_iter().flat_map(|rule| &rule.files)
+        .filter(|file| file.parameters == Some(MapParameterFormat::Json))
+        .map(|file| {
+            let mut input = json!({"id": &file.id, "required": file.required});
+            if let Some(schema) = &file.schema { input["schema"] = json!(schema); }
+            input
+        })
+        .collect::<Vec<_>>();
     let nodes: BTreeMap<_, _> = std::mem::take(&mut map.nodes).into_iter().map(|(id, node)| {
         let node = node.0;
         let end_node = node.end_node;
@@ -120,7 +128,9 @@ pub(crate) fn map_definition(mut map: WorkflowMap) -> Value {
         (id, definition)
     }).collect();
     let outputs = map.map_output_rule.into_iter().flat_map(|rule| rule.files).map(|file| file.id).collect::<Vec<_>>();
-    json!({"limit":1,"outputs":outputs,"nodes":nodes})
+    let mut definition = json!({"limit":1,"outputs":outputs,"nodes":nodes});
+    if !inputs.is_empty() { definition["inputs"] = json!(inputs); }
+    definition
 }
 
 fn load_map(state: &AppState, map: &str) -> NodeReply {
@@ -343,7 +353,8 @@ fn delegation_error(error: chief_delegation::Error) -> WireError {
         Error::Chat(error) => WireError::invalid(format!("{error:?}")),
         Error::Task(error) => WireError::new(error.code(), error.message()),
         Error::Directory(error) => WireError::new(error.code, error.message),
-        Error::Preflight(error) => WireError::new("run-preflight-rejected", error.message()),
+        Error::Preflight(error) => WireError::new(
+            if error.has_code("needs-input") { "needs-input" } else { "run-preflight-rejected" }, error.message()),
         Error::NotFound | Error::Stale(_) | Error::Run(_) => unreachable!("ordinary delegation outcome in native Task operation"),
     }
 }

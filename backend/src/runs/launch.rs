@@ -68,11 +68,20 @@ pub(crate) fn native_map_inputs(map: &WorkflowMap) -> Result<(), PreflightFailur
     Ok(())
 }
 
-fn native_named_map_inputs(map: &WorkflowMap) -> Result<(), PreflightFailure> {
+fn native_named_map_inputs(map: &WorkflowMap, named: Option<&DurableInput>) -> Result<(), PreflightFailure> {
     if map.input_files().iter().any(|file| file.required && file.parameters.is_none())
         || map.nodes.values().any(|node| node.0.input_rule.iter().any(|rule| matches!(
             rule, crate::scheduler::maps::InputRule::Run { run_file_ref, .. } if map.parameter_format(run_file_ref).is_none()))) {
         return Err(unsupported_native_run_input());
+    }
+    if let Some(named) = named {
+        let missing = map.input_files().iter()
+            .filter(|file| file.required && file.parameters.is_some() && !named.parameters.contains_key(&file.id))
+            .map(|file| file.id.clone())
+            .collect::<Vec<_>>();
+        if !missing.is_empty() {
+            return Err(issue("needs-input", "run-input", format!("缺少 Map 参数：{}。", missing.join("、"))));
+        }
     }
     Ok(())
 }
@@ -115,7 +124,7 @@ pub(crate) async fn inspect(
                 matches!(rule, InputRule::Run { run_file_ref, .. } if map.parameter_format(run_file_ref).is_none()))) {
             return Err(unsupported_native_run_input());
         }
-    } else if native_invocation { native_named_map_inputs(&run.map)?; }
+    } else if native_invocation { native_named_map_inputs(&run.map, named.as_ref())?; }
     validate_output(&run.map, output)?;
     let parameters = match &named {
         Some(_) => BTreeMap::new(),
@@ -140,6 +149,13 @@ pub(crate) async fn inspect(
             let Some(value) = input.parameters.get(&file.id) else { continue };
             let issues = crate::scheduler::maps::validate_parameter_value(schema, value);
             if !issues.is_empty() {
+                let missing = issues.iter()
+                    .filter(|issue| issue.kind == crate::scheduler::maps::MapParameterIssueKind::Missing)
+                    .map(|issue| issue.path.clone())
+                    .collect::<Vec<_>>();
+                if !missing.is_empty() {
+                    return Err(issue("needs-input", "run-input", format!("参数 {} 缺少必填字段：{}。", file.id, missing.join("、"))));
+                }
                 let detail = issues.iter().map(|issue| if issue.path.is_empty() {
                     issue.message.clone()
                 } else {

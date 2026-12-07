@@ -7,7 +7,16 @@
       {
         "id": "clone_request",
         "required": true,
-        "parameters": "json"
+        "parameters": "json",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "github_url": { "type": "string", "description": "GitHub 仓库链接。", "minLength": 1 },
+            "parent_directory": { "type": "string", "description": "服务器上已有的克隆父目录。", "minLength": 1 }
+          },
+          "required": ["github_url", "parent_directory"],
+          "additionalProperties": false
+        }
       }
     ]
   },

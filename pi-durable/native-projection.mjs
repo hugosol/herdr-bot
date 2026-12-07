@@ -2,7 +2,8 @@ const NATIVE_WORKFLOW_DOCUMENT = 'durable-workflow.state';
 
 function confirmation({ id, tool, target, plan }, { calls }) {
   const view = { confirmationId: id, expiresAt: null, replaySafe: true };
-  if (tool === 'chief_delegate') return { ...view, title: plan.title, message: plan.message };
+  if (tool === 'chief_delegate') return { ...view, title: plan.title, message: plan.message,
+    ...(plan.kind === 'map' ? { plan } : {}) };
   const { callId, nodeId } = target.parent;
   const call = calls[callId];
   const outputPaths = new Map(call.nodes[nodeId].outputs.map(({ id, path }) => [id, path]));

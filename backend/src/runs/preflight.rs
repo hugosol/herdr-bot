@@ -107,6 +107,10 @@ impl PreflightFailure {
     pub(crate) fn message(&self) -> String {
         self.0.iter().map(|issue| issue.message.as_str()).collect::<Vec<_>>().join("；")
     }
+
+    pub(crate) fn has_code(&self, code: &str) -> bool {
+        self.0.iter().any(|issue| issue.code == code)
+    }
 }
 impl PreflightFailure {
     pub(crate) fn into_payload(self) -> serde_json::Value {

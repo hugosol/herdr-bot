@@ -129,23 +129,26 @@ impl MapParameterSchema {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MapParameterIssueKind { Missing, Invalid }
+
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct MapParameterIssue { pub path: String, pub message: String }
+pub(crate) struct MapParameterIssue { pub path: String, pub message: String, pub kind: MapParameterIssueKind }
 
 pub(crate) fn validate_parameter_value(schema: &MapParameterSchema, value: &Value) -> Vec<MapParameterIssue> {
     let Some(object) = value.as_object() else {
-        return vec![MapParameterIssue { path: String::new(), message: "必须是 JSON 对象。".into() }];
+        return vec![MapParameterIssue { path: String::new(), message: "必须是 JSON 对象。".into(), kind: MapParameterIssueKind::Invalid }];
     };
     let mut issues = Vec::new();
     for name in &schema.required {
         if !object.contains_key(name) {
-            issues.push(MapParameterIssue { path: name.clone(), message: "缺少必填字段。".into() });
+            issues.push(MapParameterIssue { path: name.clone(), message: "缺少必填字段。".into(), kind: MapParameterIssueKind::Missing });
         }
     }
     for (name, value) in object {
         let Some(property) = schema.properties.get(name) else {
             if !schema.additional_properties {
-                issues.push(MapParameterIssue { path: name.clone(), message: "不允许的字段。".into() });
+                issues.push(MapParameterIssue { path: name.clone(), message: "不允许的字段。".into(), kind: MapParameterIssueKind::Invalid });
             }
             continue;
         };
@@ -160,7 +163,7 @@ pub(crate) fn validate_parameter_value(schema: &MapParameterSchema, value: &Valu
             MapParameterPropertyType::Boolean => (!value.is_boolean()).then_some("必须是布尔值。"),
         };
         if let Some(message) = message {
-            issues.push(MapParameterIssue { path: name.clone(), message: message.into() });
+            issues.push(MapParameterIssue { path: name.clone(), message: message.into(), kind: MapParameterIssueKind::Invalid });
         }
     }
     issues
@@ -768,7 +771,12 @@ mod tests {
 
     #[test]
     fn github_parameter_schema_matches_scheduler_fields() {
-        let schema = schema();
+        let source = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../meta-data/workflow-maps/github-repository-exploration.json")
+        ).unwrap();
+        let map = parse_map(&source).map_err(|error| error.message).unwrap();
+        let input = map.input_files().iter().find(|file| file.id == "clone_request").unwrap();
+        let schema = input.schema.as_ref().unwrap();
         assert!(schema.validate().is_ok());
         let required: BTreeSet<&str> = schema.required.iter().map(String::as_str).collect();
         let expected: BTreeSet<&str> = crate::runs::preflight::GitHubExploration::FIELDS.into_iter().collect();

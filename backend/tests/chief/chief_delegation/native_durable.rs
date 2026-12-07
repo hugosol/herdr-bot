@@ -275,8 +275,14 @@ async fn native_chief_map_freezes_named_parameters_and_preview_shows_them() {
     let manager = Chief::task(f, "Parameter coordinator", "manager", "Coordinate the approved work.").await;
     fs::create_dir_all(&f.config.scheduler.map_directory).unwrap();
     let path = f.config.scheduler.map_directory.join("params.json");
+    let schema = json!({
+        "type":"object",
+        "properties":{"github_url":{"type":"string"},"parent_directory":{"type":"string"}},
+        "required":["github_url","parent_directory"],
+        "additionalProperties":false
+    });
     let map = json!({"title":"Parameter map","description":"",
-        "map_input_rule":{"files":[{"id":"clone_request","required":true,"parameters":"json"}]},
+        "map_input_rule":{"files":[{"id":"clone_request","required":true,"parameters":"json","schema":schema.clone()}]},
         "map_output_rule":{"files":[]},"nodes":{"work":{"title":"Review","bot_id":"not-yet-created","input":"Read the brief","zone":"work-zone",
             "input_rule":[{"type":"run","id":"source","run_file_ref":"clone_request"}],"blocked_by":[]}}});
     fs::write(&path, map.to_string()).unwrap();
@@ -290,12 +296,21 @@ async fn native_chief_map_freezes_named_parameters_and_preview_shows_them() {
     let plan = &prepared["value"];
     assert_eq!(plan["kind"], "map");
     assert_eq!(plan["parameters"], json!({"clone_request":{"github_url":"git@github.com:example/repo.git","parent_directory":"/work/repos"}}));
+    assert_eq!(plan["definition"]["inputs"], json!([{"id":"clone_request","required":true,"schema":schema}]));
     let message = plan["message"].as_str().unwrap();
     assert!(message.contains("clone_request") && message.contains("git@github.com:example/repo.git"), "{message}");
     assert_eq!(plan["definition"]["nodes"]["work"]["parameterBindings"], json!({"source":"clone_request"}));
     let missing = chief.op("parameter-missing", json!({"type":"nativePrepareDelegation","args":map_args(json!({}))})).await;
-    assert_eq!(missing["error"]["code"], "run-preflight-rejected");
+    assert_eq!(missing["error"]["code"], "needs-input");
     assert!(missing["error"]["message"].as_str().unwrap().contains("clone_request"));
+    let partial = chief.op("parameter-partial", json!({"type":"nativePrepareDelegation","args":map_args(json!({
+        "clone_request":{"github_url":"git@github.com:example/repo.git"}}))})).await;
+    assert_eq!(partial["error"]["code"], "needs-input");
+    assert!(partial["error"]["message"].as_str().unwrap().contains("parent_directory"));
+    let invalid = chief.op("parameter-invalid", json!({"type":"nativePrepareDelegation","args":map_args(json!({
+        "clone_request":{"github_url":1,"parent_directory":true}}))})).await;
+    assert_eq!(invalid["error"]["code"], "run-preflight-rejected");
+    assert!(invalid["error"]["message"].as_str().unwrap().contains("必须是字符串"));
     let undeclared = chief.op("parameter-undeclared", json!({"type":"nativePrepareDelegation","args":map_args(json!({
         "clone_request":{"github_url":"git@github.com:example/repo.git","parent_directory":"/work/repos"},"other":1}))})).await;
     assert_eq!(undeclared["error"]["code"], "run-preflight-rejected");
