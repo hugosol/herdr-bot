@@ -612,6 +612,8 @@ pub(crate) struct NativeArguments {
     output_rule: Vec<OutputRule>,
     #[serde(default, deserialize_with = "present_manager")]
     manager_task_id: Option<String>,
+    #[serde(default)]
+    parameters: serde_json::Map<String, Value>,
 }
 
 #[cfg(windows)]
@@ -622,7 +624,7 @@ fn present_manager<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<
 #[cfg(windows)]
 impl NativeArguments {
     fn request(self, chat_id: &str) -> DispatchRequest {
-        let Self { bot_id, zone_id, input, materials, output_rule, manager_task_id } = self;
+        let Self { bot_id, zone_id, input, materials, output_rule, manager_task_id, parameters: _ } = self;
         DispatchRequest { chat_id: chat_id.to_owned(), bot_id, zone_id, input, materials, output_rule, manager_task_id }
     }
 }
@@ -640,33 +642,45 @@ fn escaped(text: &str) -> String {
 
 #[cfg(windows)]
 pub(crate) async fn prepare_native(state: &AppState, chat_id: &str, args: NativeArguments) -> Result<Value, Error> {
+    let parameters = args.parameters.clone();
     let request = args.request(chat_id);
     let target = validate_request(state, &request).await?;
-    let business = BusinessInputs {
-        user_input: request.input.clone(), parameters: serde_json::Map::new(),
-        materials: request.materials.clone(), output_rule: request.output_rule.clone(),
-    };
-    let business = serde_json::to_string_pretty(&business).expect("business input serialization");
+    if target.map_file.is_none() && !parameters.is_empty() {
+        return Err(rejected("delegation-parameters-unexpected", "Task 型委派不接受 parameters。"));
+    }
     let title = "确认 Bot 委派启动";
     let bot = escaped(&target.bot.name);
     let location = escaped(&format!("{} ({})", request.zone_id, target.cwd));
     if let Some(file) = target.map_file {
-        use crate::runs::launch::{self, Manager, Scope};
+        use crate::runs::launch::{self, DurableInput, Manager, Scope};
         let options = crate::runs::preflight::RunPreflightRequest {
-            manager_task_id: target.task_id, zone: request.zone_id, user_input: request.input,
+            manager_task_id: target.task_id, zone: request.zone_id.clone(), user_input: request.input.clone(),
             file_inputs: target.materials.into_iter().map(|m| crate::scheduler::maps::ResolvedFile { id: m.id, path: m.path }).collect(),
             github_exploration: None,
         };
-        let checked = launch::inspect(state, &file, None, &options, Scope::ChiefDurable, None, &request.output_rule).await.map_err(Error::Preflight)?;
+        let named = DurableInput { input: request.input.clone(), parameters: parameters.into_iter().collect(), files: Vec::new() };
+        let checked = launch::inspect(state, &file, None, &options, Scope::ChiefDurable, Some(named), &request.output_rule).await.map_err(Error::Preflight)?;
         let Manager::Durable { config, input } = checked.manager else { unreachable!("durable chief scope") };
+        let business = BusinessInputs {
+            user_input: request.input, parameters: input.parameters.iter().map(|(id, value)| (id.clone(), value.clone())).collect(),
+            materials: request.materials, output_rule: request.output_rule,
+        };
+        let business = serde_json::to_string_pretty(&business).expect("business input serialization");
         let (provider, model_id) = config.model.split_once('/').ok_or_else(|| rejected("invalid-model", "管理者模型必须为 provider/model。"))?;
         let message = format!("Bot：{bot}\n类型：Map型·发起流程\nMap：{}\n管理者 Task：{} ({})\n管理者执行位置：{location}\n\n业务输入：\n{business}",
             escaped(&checked.run.map.title), escaped(&checked.task.name), escaped(&checked.task.id));
-        Ok(json!({"kind":"map","title":title,"message":message,"map":file,
+        let mut plan = json!({"kind":"map","title":title,"message":message,"map":file,
             "definition":crate::pi_durable::native::map_definition(checked.run.map),"request":input.input,
-            "cwd":config.cwd,"model":{"provider":provider,"modelId":model_id},"instructions":config.prompt,"thinkingLevel":config.thinking}))
+            "cwd":config.cwd,"model":{"provider":provider,"modelId":model_id},"instructions":config.prompt,"thinkingLevel":config.thinking});
+        if !input.parameters.is_empty() { plan["parameters"] = json!(input.parameters); }
+        Ok(plan)
     } else {
         task_preset(state, &target.task_id).await?;
+        let business = BusinessInputs {
+            user_input: request.input, parameters: serde_json::Map::new(),
+            materials: request.materials, output_rule: request.output_rule,
+        };
+        let business = serde_json::to_string_pretty(&business).expect("business input serialization");
         let message = format!("Bot：{bot}\n类型：Task型·发起对话\n执行位置：{location}\n\n业务输入：\n{business}");
         Ok(json!({"kind":"task","title":title,"message":message}))
     }
@@ -676,6 +690,9 @@ pub(crate) async fn prepare_native(state: &AppState, chat_id: &str, args: Native
 pub(crate) async fn launch_native_task(
     state: AppState, chat_id: &str, authority: &str, id: String, invocation_digest: String, args: NativeArguments,
 ) -> Result<ChatCreationView, Error> {
+    if !args.parameters.is_empty() {
+        return Err(rejected("delegation-parameters-unexpected", "Task 型委派不接受 parameters。"));
+    }
     let lock = state.delegations.commits.lock().await.entry(id.clone()).or_default().clone();
     let _operation = lock.lock().await;
     let authorize = || {

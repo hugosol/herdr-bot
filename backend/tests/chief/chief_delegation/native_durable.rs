@@ -267,3 +267,53 @@ async fn native_chief_map_prepares_only_current_definition_and_refuses_named_fil
     assert!(!f.config.scheduler.run_directory.exists());
     chief.close().await;
 }
+
+#[tokio::test]
+async fn native_chief_map_freezes_named_parameters_and_preview_shows_them() {
+    let chief = Chief::start().await;
+    let f = &chief.fixture;
+    let manager = Chief::task(f, "Parameter coordinator", "manager", "Coordinate the approved work.").await;
+    fs::create_dir_all(&f.config.scheduler.map_directory).unwrap();
+    let path = f.config.scheduler.map_directory.join("params.json");
+    let map = json!({"title":"Parameter map","description":"",
+        "map_input_rule":{"files":[{"id":"clone_request","required":true,"parameters":"json"}]},
+        "map_output_rule":{"files":[]},"nodes":{"work":{"title":"Review","bot_id":"not-yet-created","input":"Read the brief","zone":"work-zone",
+            "input_rule":[{"type":"run","id":"source","run_file_ref":"clone_request"}],"blocked_by":[]}}});
+    fs::write(&path, map.to_string()).unwrap();
+    fs::write(f.config.scheduler.bot_directory.join("params.json"), json!({"id":"params-bot","name":"Parameter Bot","when":"","description":"",
+        "input_rule":"","output_rule":"","map_file":"params.json"}).to_string()).unwrap();
+    let map_args = |parameters: Value| json!({"botId":"params-bot","zoneId":"material-zone","input":"Approved manager request",
+        "materials":[],"managerTaskId":manager["id"],"parameters":parameters});
+    let prepared = chief.op("parameter-plan", json!({"type":"nativePrepareDelegation","args":map_args(json!({
+        "clone_request":{"github_url":"git@github.com:example/repo.git","parent_directory":"/work/repos"}}))})).await;
+    assert!(prepared["ok"].as_bool().unwrap(), "{prepared}");
+    let plan = &prepared["value"];
+    assert_eq!(plan["kind"], "map");
+    assert_eq!(plan["parameters"], json!({"clone_request":{"github_url":"git@github.com:example/repo.git","parent_directory":"/work/repos"}}));
+    let message = plan["message"].as_str().unwrap();
+    assert!(message.contains("clone_request") && message.contains("git@github.com:example/repo.git"), "{message}");
+    assert_eq!(plan["definition"]["nodes"]["work"]["parameterBindings"], json!({"source":"clone_request"}));
+    let missing = chief.op("parameter-missing", json!({"type":"nativePrepareDelegation","args":map_args(json!({}))})).await;
+    assert_eq!(missing["error"]["code"], "run-preflight-rejected");
+    assert!(missing["error"]["message"].as_str().unwrap().contains("clone_request"));
+    let undeclared = chief.op("parameter-undeclared", json!({"type":"nativePrepareDelegation","args":map_args(json!({
+        "clone_request":{"github_url":"git@github.com:example/repo.git","parent_directory":"/work/repos"},"other":1}))})).await;
+    assert_eq!(undeclared["error"]["code"], "run-preflight-rejected");
+    assert!(undeclared["error"]["message"].as_str().unwrap().contains("other"));
+    let mut file_map: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    file_map["map_input_rule"] = json!({"files":[{"id":"brief","required":false}]});
+    file_map["nodes"]["work"]["input_rule"] = json!([{"type":"run","id":"source","run_file_ref":"brief"}]);
+    fs::write(&path, file_map.to_string()).unwrap();
+    let file_refused = chief.op("map-file-input-refused", json!({"type":"nativePrepareDelegation","args":map_args(json!({
+        "clone_request":{"github_url":"git@github.com:example/repo.git","parent_directory":"/work/repos"}}))})).await;
+    assert_eq!(file_refused["error"]["code"], "run-preflight-rejected");
+    assert!(file_refused["error"]["message"].as_str().unwrap().contains("不支持 Run 文件输入"));
+    let mut task_args = args();
+    task_args["parameters"] = json!({"note":"not for tasks"});
+    let refused = chief.op("task-parameters-refused", json!({"type":"nativePrepareDelegation","args":task_args.clone()})).await;
+    assert_eq!(refused["error"]["code"], "delegation-parameters-unexpected");
+    let refused = chief.op("task-parameter-launch", launch("chief:parameters", task_args)).await;
+    assert_eq!(refused["error"]["code"], "delegation-parameters-unexpected");
+    assert!(!f.config.scheduler.run_directory.exists());
+    chief.close().await;
+}

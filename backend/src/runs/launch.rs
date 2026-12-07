@@ -68,6 +68,15 @@ pub(crate) fn native_map_inputs(map: &WorkflowMap) -> Result<(), PreflightFailur
     Ok(())
 }
 
+fn native_named_map_inputs(map: &WorkflowMap) -> Result<(), PreflightFailure> {
+    if map.input_files().iter().any(|file| file.required && file.parameters.is_none())
+        || map.nodes.values().any(|node| node.0.input_rule.iter().any(|rule| matches!(
+            rule, crate::scheduler::maps::InputRule::Run { run_file_ref, .. } if map.parameter_format(run_file_ref).is_none()))) {
+        return Err(unsupported_native_run_input());
+    }
+    Ok(())
+}
+
 pub(crate) async fn source(state: &AppState, map: &str) -> Result<String, PreflightFailure> {
     String::from_utf8(preflight::read_source(state, map).await?).map_err(|error| issue("map-read-failed", "map", error))
 }
@@ -106,7 +115,7 @@ pub(crate) async fn inspect(
                 matches!(rule, InputRule::Run { run_file_ref, .. } if map.parameter_format(run_file_ref).is_none()))) {
             return Err(unsupported_native_run_input());
         }
-    } else if native_invocation { native_map_inputs(&run.map)?; }
+    } else if native_invocation { native_named_map_inputs(&run.map)?; }
     validate_output(&run.map, output)?;
     let parameters = match &named {
         Some(_) => BTreeMap::new(),
