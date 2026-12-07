@@ -322,6 +322,8 @@ async function run() {
       loadMap: map => operation({ type: 'nativeLoadMap', map }),
       resolveNode: input => operation({ type: 'nativeResolveNode', ...input }),
       launchNode: input => operation({ type: 'nativeLaunchNode', ...input }),
+      launchScript: input => operation({ type: 'nativeLaunchScript', ...input }),
+      awaitScript: input => operation({ type: 'nativeAwaitScript', ...input }),
       chiefDefinitions: args => operation({ type: 'nativeChiefDefinitions', args }),
       prepareDelegation: args => operation({ type: 'nativePrepareDelegation', args }),
       authorizeChief: () => operation({ type: 'nativeAuthorizeChief' }),

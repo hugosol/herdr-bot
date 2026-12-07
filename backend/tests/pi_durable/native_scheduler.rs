@@ -96,12 +96,14 @@ struct SchedulerFixture {
 }
 
 impl SchedulerFixture {
-    fn new() -> Self {
+    fn new() -> Self { Self::with_driver(DRIVER) }
+
+    fn with_driver(source_driver: &str) -> Self {
         let fixture = Fixture::new();
         let source = fixture.config_source(&node());
         let driver = fixture.path("pi-durable/cli.mjs");
         fs::create_dir_all(driver.parent().unwrap()).unwrap();
-        fs::write(driver, DRIVER).unwrap();
+        fs::write(driver, source_driver).unwrap();
         let config_file = fixture.path("local/override.toml");
         let project = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
         let quote = |path: &Path| toml::Value::String(path.to_str().unwrap().into()).to_string();
@@ -369,6 +371,249 @@ async fn native_scheduler_lifecycle_recovers_receipt_written_before_ready() {
     assert_eq!(resumed["conversationId"], manager["conversationId"]);
     assert_eq!(resumed["messages"][1]["text"], "Committed before the exit");
     body(post_json_over_tcp(server.addr(), &format!("{url}/release"), &json!({"runId":resumed["runId"]}).to_string()).await, 200);
+    process.assert_exited().await;
+    drop(server);
+    setup.fixture.close();
+}
+
+const SCRIPT_DRIVER: &str = r#"
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync, renameSync, watch, writeFileSync } from 'node:fs';
+import { createInterface } from 'node:readline';
+const lines = createInterface({ input: process.stdin })[Symbol.asyncIterator]();
+const init = JSON.parse((await lines.next()).value);
+const { chatId, runId, database, nativeMap } = init;
+const send = frame => new Promise(resolve => process.stdout.write(JSON.stringify({ chatId, runId, ...frame }) + '\n', resolve));
+const read = () => JSON.parse(readFileSync(database, 'utf8'));
+if (process.argv.includes('--map-launch')) {
+  await send({ type:'mapLaunchResult', commandId:init.commandId, launchId:init.launchId, receipt:read().receipt });
+} else if (process.argv.includes('--history')) {
+  await send({ type:'historyEnd', conversationId:17 });
+} else {
+  const restored = init.conversationId !== undefined;
+  const record = restored ? read() : { receipt:{launchId:chatId, callId:`scheduler:${chatId}`, conversationId:17, anchorConversationId:11} };
+  if (!restored) writeFileSync(database, JSON.stringify(record), { flag:'wx' });
+  await send({ type:'ready', pid:process.pid, conversationId:11, managerConversationId:17 });
+  let next = 0;
+  async function op(operation, conversationId = 11) {
+    const operationId = `${++next}`;
+    await send({ type:'operation', operationId, conversationId, operation });
+    return operationId;
+  }
+  async function receive() {
+    for (;;) {
+      const { done, value } = await lines.next();
+      assert.ok(!done, 'host closed before operation result');
+      const frame = JSON.parse(value);
+      if (frame.type === 'resume') continue;
+      assert.equal(frame.type, 'operationResult');
+      return frame;
+    }
+  }
+  async function reply(operation, conversationId) {
+    const operationId = await op(operation, conversationId);
+    const frame = await receive();
+    assert.equal(frame.operationId, operationId);
+    return frame;
+  }
+  function accepted(frame) { assert.equal(frame.ok, true, JSON.stringify(frame)); return frame.value; }
+  function rejected(frame, code) { assert.equal(frame.ok, false); assert.equal(frame.error.code, code); }
+  const call = async operation => accepted(await reply(operation));
+  const awaiting = parent => ({ type:'nativeAwaitScript', parent });
+  const blocked = result => {
+    assert.equal(result.canComplete, false);
+    assert.deepEqual(result.outputs, []);
+    assert.ok(result.body);
+  };
+  async function prepare(nodeId, request, dependencies = []) {
+    const node = nativeMap.definition.nodes[nodeId];
+    const parent = { callId:record.receipt.callId, nodeId, attemptId:request };
+    const resolve = { type:'nativeResolveNode', parent, map:nativeMap.map, target:node.target, request, dependencies };
+    if (nodeId === 'W1') resolve.parameters = nativeMap.parameters;
+    const prepared = await call(resolve);
+    assert.equal(prepared.kind, 'script');
+    return { type:'nativeLaunchScript', parent, input:prepared.input, request, expectedOutputs:node.outputs };
+  }
+  if (restored) {
+    assert.equal(init.conversationId, record.receipt.anchorConversationId);
+    const outcome = await call(awaiting(record.launch.parent));
+    if (record.settled) assert.deepEqual(outcome, record.settled);
+    else {
+      blocked(outcome);
+      assert.match(outcome.body, /not confirmed/);
+    }
+    assert.deepEqual(await call(record.launch), record.started);
+    assert.deepEqual(await call(awaiting(record.launch.parent)), outcome);
+    writeFileSync('script-resumed.json', JSON.stringify(outcome));
+  } else if (nativeMap.request === 'host-stop') {
+    const launch = await prepare('W1', 'stopped');
+    const started = await call(launch);
+    assert.ok(Number.isInteger(started.pid) && started.pid > 0);
+    if (!existsSync('starts-stopped')) await new Promise(resolve => {
+      const watcher = watch('.', check);
+      function check() { if (existsSync('starts-stopped')) { watcher.close(); resolve(); } }
+      check();
+    });
+    writeFileSync(database, JSON.stringify({ ...record, launch, started }));
+    await op(awaiting(launch.parent));
+    writeFileSync('script-started.json', JSON.stringify(started));
+  } else {
+    const launch = await prepare('W1', 'gated');
+    rejected(await reply(launch, 17), 'durable-operation-forbidden');
+    rejected(await reply({ ...launch, expectedOutputs:[] }), 'durable-operation-invalid');
+    const started = await call(launch);
+    assert.ok(Number.isInteger(started.pid) && started.pid > 0);
+    assert.deepEqual(await call(launch), started);
+    const a = await op(awaiting(launch.parent));
+    const b = await op(awaiting(launch.parent));
+    writeFileSync('gate-gated', '', { flag:'wx' });
+    const frames = [await receive(), await receive()];
+    assert.deepEqual(frames.map(frame => frame.operationId).sort(), [a, b].sort());
+    const settled = accepted(frames[0]);
+    assert.deepEqual(accepted(frames[1]), settled);
+    assert.equal(settled.canComplete, true);
+    assert.equal(settled.outputs.length, 1);
+    assert.equal(settled.outputs[0].id, 'cloned_repository');
+    assert.deepEqual(JSON.parse(readFileSync(settled.outputs[0].path, 'utf8')), nativeMap.parameters.clone_request);
+    assert.deepEqual(await call(awaiting(launch.parent)), settled);
+    rejected(await reply(awaiting({ ...launch.parent, nodeId:'W2' })), 'durable-operation-invalid');
+    const dependencies = [{ nodeId:'W1', outputs:settled.outputs }];
+    for (const mode of ['failure', 'invalid']) {
+      const attempt = await prepare('W2', mode, dependencies);
+      const started = await call(attempt);
+      const result = await call(awaiting(attempt.parent));
+      blocked(result);
+      assert.match(result.body, mode === 'failure' ? /fixture-failure/ : /invalid-output/);
+      assert.deepEqual(await call(attempt), started);
+      assert.deepEqual(await call(awaiting(attempt.parent)), result);
+      assert.equal(readFileSync(`starts-${mode}`, 'utf8'), 'started\n');
+    }
+    const attempt = await prepare('W2', 'startup-failed', dependencies);
+    const input = settled.outputs[0].path;
+    renameSync(input, input + '.hidden');
+    rejected(await reply(attempt), 'durable-native-node-launch');
+    renameSync(input + '.hidden', input);
+    rejected(await reply(attempt), 'durable-native-node-launch');
+    blocked(await call(awaiting(attempt.parent)));
+    assert.ok(!existsSync('starts-startup-failed'));
+    assert.equal(readFileSync('starts-gated', 'utf8'), 'started\n');
+    writeFileSync(database, JSON.stringify({ ...record, launch, started, settled }));
+    writeFileSync('script-results.json', JSON.stringify(settled));
+  }
+  for await (const line of lines) {
+    // A stopped script must not produce a terminal report before the backend exits.
+    assert.equal(JSON.parse(line).type, 'resume');
+  }
+}
+await lines.return();
+"#;
+
+const SCRIPT_PROBE: &str = r#"
+import { appendFileSync, existsSync, watch } from 'node:fs';
+import { join } from 'node:path';
+export default async function(ctx) {
+  appendFileSync(join(ctx.zone, `starts-${ctx.input}`), 'started\n');
+  if (ctx.input === 'gated' || ctx.input === 'stopped') {
+    const gate = join(ctx.zone, `gate-${ctx.input}`);
+    if (!existsSync(gate)) await new Promise(resolve => {
+      const watcher = watch(ctx.zone, check);
+      function check() { if (existsSync(gate)) { watcher.close(); resolve(); } }
+      check();
+    });
+  }
+  const id = ctx.outputRule[0]?.id;
+  const source = id === 'cloned_repository' ? 'clone_request' : 'cloned_repository';
+  if (ctx.inputs.length !== 1 || ctx.inputs[0].id !== source) throw Error('wrong input binding');
+  const document = await ctx.host('read_json', { path:ctx.inputs[0].path });
+  if (document.github_url !== 'https://github.com/fixture/native') throw Error('wrong named input');
+  const output = await ctx.host('material', { id, document });
+  if (ctx.input === 'failure') return { status:'failure', outputs:[output], failure:{code:'fixture-failure'} };
+  if (ctx.input === 'invalid') return { status:'success', outputs:[{ ...output, path:'relative.json' }] };
+  return { status:'success', outputs:[output] };
+}
+"#;
+
+fn script_fixture() -> SchedulerFixture {
+    let setup = SchedulerFixture::with_driver(SCRIPT_DRIVER);
+    let config = Config::load(&setup.source).unwrap();
+    let scripts = config.scheduler.bot_directory.parent().unwrap().join("scripts");
+    fs::create_dir_all(&scripts).unwrap();
+    fs::write(scripts.join("probe.ts"), SCRIPT_PROBE).unwrap();
+    fs::write(config.scheduler.bot_directory.join("script.json"), json!({
+        "id":"script","name":"Script probe","when":"","description":"","input_rule":"","output_rule":"","script":"probe.ts"
+    }).to_string()).unwrap();
+    fs::write(&setup.map, json!({"title":"Native script probes","description":"",
+        "map_input_rule":{"files":[{"id":"clone_request","required":true,"parameters":"json"}]},
+        "nodes":{
+            "W1":{"title":"W1","bot_id":"script","auto_approved":true,"input":"","zone":"runtime-zone","blocked_by":[],
+                "input_rule":[{"type":"run","id":"clone_request","run_file_ref":"clone_request"}],"output_rule":[{"id":"cloned_repository"}]},
+            "W2":{"title":"W2","bot_id":"script","auto_approved":true,"input":"","zone":"runtime-zone","blocked_by":["W1"],
+                "input_rule":[{"type":"node","id":"cloned_repository","source_node_ref":"W1","node_output_ref":"cloned_repository"}],
+                "output_rule":[{"id":"registered_zone"}]}
+        }
+    }).to_string()).unwrap();
+    setup
+}
+
+async fn start_script_map(setup: &SchedulerFixture, server: &Backend, mode: &str) -> Value {
+    let mut input = options(mode);
+    input["githubExploration"] = json!({"githubUrl":"https://github.com/fixture/native","parentDirectory":setup.fixture.path("zone")});
+    let preview = post_json_over_tcp(server.addr(), PREVIEW, &input.to_string()).await;
+    assert_eq!(preview.status, 200, "{}", preview.body);
+    approve(server, &launch_commit_path(&preview)).await["chat"].clone()
+}
+
+async fn script_evidence(setup: &SchedulerFixture, name: &str) -> Value {
+    let path = setup.fixture.path(&format!("zone/{name}"));
+    timeout(WAIT, async {
+        loop {
+            if let Some(value) = fs::read(&path).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()) { return value; }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }).await.unwrap_or_else(|_| panic!("native script driver did not write {name}"))
+}
+
+#[tokio::test]
+async fn native_script_results_replay_but_failed_or_invalid_outputs_never_escape() {
+    let setup = script_fixture();
+    let server = setup.start().await;
+    let chat = start_script_map(&setup, &server, "check-results").await;
+    let process = OwnedNode::open(&chat);
+    let settled = script_evidence(&setup, "script-results.json").await;
+    assert_eq!(settled["canComplete"], true);
+    let id = chat["chatId"].as_str().unwrap();
+    let url = format!("{CREATE}/{id}");
+    body(post_json_over_tcp(server.addr(), &format!("{url}/release"), &json!({"runId":chat["runId"]}).to_string()).await, 200);
+    process.assert_exited().await;
+    drop(server);
+    let server = Backend::start(&setup.fixture, &setup.source).await;
+    let resumed = body(post_json_over_tcp(server.addr(), &format!("{url}/resume"), "{}").await, 201);
+    let process = OwnedNode::open(&resumed);
+    assert_eq!(script_evidence(&setup, "script-resumed.json").await, settled);
+    assert_eq!(fs::read_to_string(setup.fixture.path("zone/starts-gated")).unwrap(), "started\n");
+    body(post_json_over_tcp(server.addr(), &format!("{url}/release"), &json!({"runId":resumed["runId"]}).to_string()).await, 200);
+    process.assert_exited().await;
+    drop(server);
+    setup.fixture.close();
+}
+
+#[tokio::test]
+async fn native_script_host_stop_replays_startup_without_inventing_an_outcome() {
+    let setup = script_fixture();
+    let server = setup.start().await;
+    let chat = start_script_map(&setup, &server, "host-stop").await;
+    let process = OwnedNode::open(&chat);
+    script_evidence(&setup, "script-started.json").await;
+    drop(server);
+    process.assert_exited().await;
+    let server = Backend::start(&setup.fixture, &setup.source).await;
+    let id = chat["chatId"].as_str().unwrap();
+    let resumed = body(post_json_over_tcp(server.addr(), &format!("{CREATE}/{id}/resume"), "{}").await, 201);
+    let process = OwnedNode::open(&resumed);
+    let outcome = script_evidence(&setup, "script-resumed.json").await;
+    assert_eq!(outcome["canComplete"], false);
+    assert_eq!(fs::read_to_string(setup.fixture.path("zone/starts-stopped")).unwrap(), "started\n");
+    body(post_json_over_tcp(server.addr(), &format!("{CREATE}/{id}/release"), &json!({"runId":resumed["runId"]}).to_string()).await, 200);
     process.assert_exited().await;
     drop(server);
     setup.fixture.close();

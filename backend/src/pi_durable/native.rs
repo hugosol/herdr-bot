@@ -1,4 +1,6 @@
-//! The native runtime owns Map state. The host reads definitions, starts Pi/OMP Chats and routes their requests.
+//! The native runtime owns Map state. The host resolves definitions and adapts external executions.
+mod script;
+
 use std::{borrow::Cow, collections::BTreeMap, io, path::{Path, PathBuf}, sync::Arc};
 
 use serde::{Deserialize, Serialize};
@@ -41,6 +43,8 @@ struct Target {
     zone: NodeZone,
     input_rule: Vec<InputRule>,
     end_node: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    script_policy: Option<script::Policy>,
 }
 
 #[derive(Deserialize)]
@@ -61,6 +65,8 @@ enum Operation {
         parameters: BTreeMap<String, Value>,
     },
     NativeLaunchNode { parent: Parent, input: PreparedNode, request: String, expected_outputs: Vec<String> },
+    NativeLaunchScript { parent: Parent, input: script::Prepared, request: String, expected_outputs: Vec<String> },
+    NativeAwaitScript { parent: Parent },
     NativeChiefDefinitions { args: DefinitionSelection },
     NativePrepareDelegation { args: NativeArguments },
     NativeAuthorizeChief,
@@ -87,16 +93,21 @@ fn present_id<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Optio
 pub(crate) fn map_definition(mut map: WorkflowMap) -> Value {
     let nodes: BTreeMap<_, _> = std::mem::take(&mut map.nodes).into_iter().map(|(id, node)| {
         let node = node.0;
-        let outputs = node.output_rule.into_iter().map(|output| output.id).collect::<Vec<_>>();
+        let outputs = node.output_rule.iter().map(|output| output.id.clone()).collect::<Vec<_>>();
         let mut bindings = BTreeMap::new();
-        let input_rule = node.input_rule.into_iter().filter_map(|rule| match rule {
-            InputRule::Run { id, run_file_ref } if map.parameter_format(&run_file_ref).is_some() => {
-                bindings.insert(id, run_file_ref);
-                None
+        let mut formats = BTreeMap::new();
+        let input_rule = node.input_rule.into_iter().filter_map(|rule| {
+            if let InputRule::Run { id, run_file_ref } = &rule
+                && let Some(format) = map.parameter_format(run_file_ref) {
+                formats.insert(id.clone(), format);
+                bindings.insert(id.clone(), run_file_ref.clone());
+                return None;
             }
-            file => Some(file),
+            Some(rule)
         }).collect();
-        let target = Target { bot_id: node.bot_id, title: node.title, zone: node.zone, input_rule, end_node: node.end_node };
+        let script_policy = (node.auto_approved && !node.auto_close && !node.end_node && node.manager_task_id.is_none())
+            .then_some(script::Policy { output_rule: node.output_rule, formats });
+        let target = Target { bot_id: node.bot_id, title: node.title, zone: node.zone, input_rule, end_node: node.end_node, script_policy };
         let approval = if node.auto_approved { "auto" } else { "manual" };
         let mut definition = json!({"approval":approval,"outputs":outputs,"dependsOn":node.blocked_by,"target":target});
         if !bindings.is_empty() { definition["parameterBindings"] = json!(bindings); }
@@ -149,8 +160,11 @@ async fn node_files(state: &AppState, root: &Chat, invocation_zone: Option<&str>
     Ok(files)
 }
 
-async fn resolve_node(state: &AppState, root: &Chat, invocation_zone: Option<&str>, target: Target, dependencies: Vec<Dependency>) -> NodeReply {
+async fn resolve_node(state: &AppState, root: &Chat, invocation_zone: Option<&str>, target: Target, dependencies: Vec<Dependency>, parameters: BTreeMap<String, Value>) -> NodeReply {
     let bot = bots::resolve_bot(&state.bot_directory, &target.bot_id).map_err(|e| WireError::invalid(e.message))?;
+    if bot.script.is_none() && !parameters.is_empty() {
+        return Err(WireError::new("native-node-parameters-unsupported", "Only native Script Bot nodes accept named parameters"));
+    }
     if target.end_node { return Err(WireError::invalid("Native Map does not support end nodes")); }
     if let Some(map) = bot.map_file {
         if !target.input_rule.is_empty() {
@@ -165,8 +179,6 @@ async fn resolve_node(state: &AppState, root: &Chat, invocation_zone: Option<&st
         }
         return Ok(result);
     }
-    if bot.script.is_some() { return Err(WireError::invalid("Native Map cannot dispatch a script Bot")); }
-    let task_id = bot.task_id.as_deref().ok_or_else(|| WireError::invalid("Node Bot has no execution target"))?;
     let files = node_files(state, root, invocation_zone, target.input_rule, &dependencies).await?;
     let (zone_id, cwd) = if let Some(id) = target.zone.input_id() {
         let file = files.iter().find(|file| file.id == id).ok_or_else(|| WireError::invalid(format!("Missing zone input {id}")))?;
@@ -175,6 +187,13 @@ async fn resolve_node(state: &AppState, root: &Chat, invocation_zone: Option<&st
         let id = target.zone.fixed().or(invocation_zone).unwrap_or(&root.launch.zone_id);
         (id.to_owned(), scheduler::registered_dispatch_root(state, id).await.map_err(WireError::invalid)?)
     };
+    if let Some(binding) = bot.script {
+        let policy = target.script_policy.ok_or_else(|| WireError::invalid("Invalid Script Bot node policy"))?;
+        let material_zone_id = invocation_zone.unwrap_or(&root.launch.zone_id);
+        let prepared = script::Prepared::new(binding, zone_id, material_zone_id.to_owned(), files, parameters, policy)?;
+        return Ok(json!({"kind":"script","input":prepared}));
+    }
+    let task_id = bot.task_id.as_deref().ok_or_else(|| WireError::invalid("Node Bot has no execution target"))?;
     let task = PreparedTask::resolve(state, task_id, target.title, Purpose::Node).await.map_err(WireError::invalid)?;
     Ok(json!({"kind":"external","input":PreparedNode { task, zone_id, cwd, files }}))
 }
@@ -183,10 +202,12 @@ async fn resolve_node(state: &AppState, root: &Chat, invocation_zone: Option<&st
 #[derive(Deserialize, Serialize)]
 struct LaunchReceipt { root: String, parent: Parent, chat_id: Option<String>, outcome: Option<Result<(), String>> }
 
-pub(super) struct Launches { path: PathBuf }
+pub(super) struct Launches { path: PathBuf, scripts: script::Receipts }
 
 impl Launches {
-    pub(super) fn new(config: &PiDurableConfig) -> Self { Self { path: config.data_directory.join("native-launches.json") } }
+    pub(super) fn new(config: &PiDurableConfig) -> Self {
+        Self { path: config.data_directory.join("native-launches.json"), scripts: script::Receipts::new(&config.data_directory) }
+    }
 
     fn access<T>(&self, apply: impl FnOnce(&mut BTreeMap<String, LaunchReceipt>) -> Result<(T, bool), WireError>) -> Result<T, WireError> {
         FileStore.with(std::slice::from_ref(&self.path), |access| {
@@ -349,12 +370,13 @@ async fn operation(state: &AppState, root: &Chat, conversation_id: u64, request:
         Operation::NativeLoadMap { map } => load_map(state, &map),
         Operation::NativeResolveNode { parent, map, zone_id, target, request, dependencies, parameters } => {
             let _ = (parent, map, request);
-            if !parameters.is_empty() {
-                return Err(WireError::new("native-node-parameters-unsupported", "Native node execution does not yet accept named parameters"));
-            }
-            resolve_node(state, root, zone_id.as_deref(), target, dependencies).await
+            resolve_node(state, root, zone_id.as_deref(), target, dependencies, parameters).await
         }
         Operation::NativeLaunchNode { parent, input, request, expected_outputs } => launch_node(state, root, parent, input, request, expected_outputs).await,
+        Operation::NativeLaunchScript { parent, input, request, expected_outputs } => {
+            script::launch(state, &root.id, parent, input, request, expected_outputs).await
+        }
+        Operation::NativeAwaitScript { parent } => script::wait(state, &root.id, &parent).await,
         Operation::NativeChiefDefinitions { args } => {
             let claim = qualify_chief(state, root)?;
             let value = definitions(state, args).await?;
