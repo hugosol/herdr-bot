@@ -198,7 +198,7 @@ async fn native_approval_routes_only_to_current_run_and_correlates_replies() {
     fs::create_dir_all(&config.scheduler.bot_directory).unwrap();
     fs::write(config.scheduler.map_directory.join("root.json"), json!({
         "title":"Root", "description":"", "map_output_rule":{"files":[{"id":"final"}]}, "nodes":{
-            "child":{"title":"Child","bot_id":"child-bot","input":"Frozen child brief","zone":"runtime-zone","blocked_by":[],
+            "child":{"title":"Child","bot_id":"child-bot","manager_task_id":"manager","input":"Frozen child brief","zone":"runtime-zone","blocked_by":[],
                 "auto_approved":false,"output_rule":[{"id":"artifact"}]},
             "unreached":{"title":"Unreached","bot_id":"missing-bot","input":"","zone":"runtime-zone","blocked_by":["child"]}
         }
@@ -208,8 +208,11 @@ async fn native_approval_routes_only_to_current_run_and_correlates_replies() {
     fs::create_dir_all(fixture.path("meta-data")).unwrap();
     fs::write(fixture.path("meta-data/task-options.toml"), include_str!("../../../meta-data/task-options.toml")
         .replace("openai-codex/gpt-6.2-sol", "fixture/mechanical")).unwrap();
-    fs::write(fixture.path("meta-data/tasks.json"), json!({"tasks":[{"id":"chief-bot","name":"Chief","chatName":"Chief",
-        "agent":"pi-durable","taskType":"chief","model":"gpt-6.2-sol","thinking":"medium","skill":null,"prompt":""}]}).to_string()).unwrap();
+    fs::write(fixture.path("meta-data/tasks.json"), json!({"tasks":[
+        {"id":"chief-bot","name":"Chief","chatName":"Chief",
+            "agent":"pi-durable","taskType":"chief","model":"gpt-6.2-sol","thinking":"medium","skill":null,"prompt":""},
+        {"id":"manager","name":"Manager","chatName":"Manager",
+            "agent":"pi-durable","taskType":"manager","model":"gpt-6.2-sol","thinking":"medium","skill":null,"prompt":"Controlled workflow test"}]}).to_string()).unwrap();
     let server = Backend::start(&fixture, &source).await;
     body(post_json_over_tcp(server.addr(), "/api/zones", &json!({"id":"runtime-zone","path":fixture.path("zone")}).to_string()).await, 200);
     let direct = body(post_json_over_tcp(server.addr(), CREATE, r#"{"zoneId":"runtime-zone","name":"Direct","model":"fixture/mechanical"}"#).await, 201);
@@ -238,7 +241,14 @@ async fn native_approval_routes_only_to_current_run_and_correlates_replies() {
     assert_eq!(nodes["child"]["approval"], "manual");
     assert_eq!(nodes["child"]["outputs"], json!(["artifact"]));
     assert_eq!(nodes["unreached"]["dependsOn"], json!(["child"]));
-    assert_eq!(files[1]["value"], json!({"kind":"map","map":"missing-child.json"}));
+    let child_target = &files[1]["value"];
+    assert_eq!(child_target["kind"].as_str(), Some("map"));
+    assert_eq!(child_target["map"].as_str(), Some("missing-child.json"));
+    assert_eq!(child_target["zoneId"].as_str(), Some("runtime-zone"));
+    assert_eq!(child_target["model"], json!({"provider":"fixture","modelId":"mechanical"}));
+    assert_eq!(child_target["thinkingLevel"].as_str(), Some("medium"));
+    assert!(child_target["instructions"].as_str().unwrap().contains("Controlled workflow test"));
+    assert_eq!(fs::canonicalize(child_target["cwd"].as_str().unwrap()).unwrap(), fs::canonicalize(fixture.path("zone")).unwrap());
     assert_eq!(files[2]["ok"], false);
     assert!(files[2]["error"]["message"].as_str().unwrap().contains("missing-child.json"));
     assert_eq!(files[3]["error"]["code"], "durable-operation-invalid");
