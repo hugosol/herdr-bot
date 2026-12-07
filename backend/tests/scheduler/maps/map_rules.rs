@@ -23,13 +23,13 @@ async fn public_rules_round_trip_with_independent_ids_and_defaults() {
     assert!(draft.get("map_output_rule").is_none());
     let saved = post_json_over_tcp(addr, RULES, &json!({
         "revision":draft["revision"],
-        "map_input_rule":{"files":[{"id":"brief","required":true},{"id":"appendix","required":false,"description":"Extra facts","parameters":"text"},{"id":"options","required":true,"parameters":"json"}]},
+        "map_input_rule":{"files":[{"id":"brief","required":true},{"id":"appendix","required":false,"description":"Extra facts","parameters":"text"},{"id":"options","required":true,"parameters":"json","schema":{"type":"object","required":["value"],"properties":{"value":{"type":"string","minLength":1}},"additionalProperties":false}}]},
         "map_output_rule":{"files":[{"id":"brief"}]}
     }).to_string()).await;
     assert_eq!(saved.status, 200, "{}", saved.body);
     let expected = json!({
         "title":"Literal map", "description":"A rule scenario", "nodes":{},
-        "map_input_rule":{"description":"","files":[{"id":"brief","required":true},{"id":"appendix","required":false,"description":"Extra facts","parameters":"text"},{"id":"options","required":true,"parameters":"json"}]},
+        "map_input_rule":{"description":"","files":[{"id":"brief","required":true},{"id":"appendix","required":false,"description":"Extra facts","parameters":"text"},{"id":"options","required":true,"parameters":"json","schema":{"type":"object","required":["value"],"properties":{"value":{"type":"string","minLength":1}},"additionalProperties":false}}]},
         "map_output_rule":{"description":"","files":[{"id":"brief"}]}
     });
     assert_eq!(serde_json::from_str::<Value>(&saved.body).unwrap(), expected);

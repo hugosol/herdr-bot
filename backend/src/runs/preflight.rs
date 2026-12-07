@@ -49,6 +49,7 @@ pub(crate) struct GitHubExploration {
 
 impl GitHubExploration {
     pub(super) const CLONE: &'static str = "clone_request";
+    pub(crate) const FIELDS: [&'static str; 2] = ["github_url", "parent_directory"];
 }
 
 #[derive(Serialize)]

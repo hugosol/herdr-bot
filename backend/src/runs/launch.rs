@@ -135,9 +135,22 @@ pub(crate) async fn inspect(
             }));
         }
         validate_input(&run.map, &input)?;
+        for file in run.map.input_files() {
+            let Some(schema) = &file.schema else { continue };
+            let Some(value) = input.parameters.get(&file.id) else { continue };
+            let issues = crate::scheduler::maps::validate_parameter_value(schema, value);
+            if !issues.is_empty() {
+                let detail = issues.iter().map(|issue| if issue.path.is_empty() {
+                    issue.message.clone()
+                } else {
+                    format!("{}：{}", issue.path, issue.message)
+                }).collect::<Vec<_>>().join("；");
+                return Err(issue("run-parameter-invalid", "run-input", format!("参数 {} 无效：{}", file.id, detail)));
+            }
+        }
         if native_scheduler && let Some(clone) = input.parameters.get(preflight::GitHubExploration::CLONE)
             && !clone.as_object().is_some_and(|fields| fields.len() == 2
-                && ["github_url", "parent_directory"].iter().all(|key|
+                && preflight::GitHubExploration::FIELDS.iter().all(|key|
                     fields.get(*key).and_then(Value::as_str).is_some_and(|text| !text.trim().is_empty()))) {
             return Err(issue("run-parameter-invalid", "run-input", "clone_request 必须包含非空 github_url 和 parent_directory，且不接受其他字段。"));
         }

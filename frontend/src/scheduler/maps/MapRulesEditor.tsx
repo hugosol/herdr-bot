@@ -10,7 +10,7 @@ type Output = WorkflowMap['map_output_rule']
 const sides = {
   input: {
     toggle: '声明 Map 输入规则', prose: 'Map 输入要求 Markdown', files: 'Map 文件输入声明 JSON',
-    help: '输入文件项必须显式填写布尔 required，例如 {"id":"brief","required":true}。',
+    help: '输入文件项必须显式填写布尔 required，例如 {"id":"brief","required":true}。json 参数可附 schema 描述字段，例如 {"id":"options","required":true,"parameters":"json","schema":{"type":"object","properties":{"value":{"type":"string"}},"required":["value"],"additionalProperties":false}}。',
   },
   output: {
     toggle: '声明 Map 输出规则', prose: 'Map 输出说明 Markdown', files: 'Map 文件输出声明 JSON',
