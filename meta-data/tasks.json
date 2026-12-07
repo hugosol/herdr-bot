@@ -198,8 +198,8 @@
       "chatName": "{zone.name} · {task.name} · {chat.no}",
       "agent": "omp",
       "taskType": "normal",
-      "model": "gpt-6.1-sol",
-      "thinking": "medium",
+      "model": "deepseek-flash",
+      "thinking": "high",
       "skill": null,
       "prompt": "",
       "suite": "codebase-exploration-omp"
@@ -405,8 +405,8 @@
       "chatName": "{zone.name} · {task.name} · {chat.no}",
       "agent": "pi-durable",
       "taskType": "manager",
-      "model": "gpt-6.1-sol",
-      "thinking": "medium",
+      "model": "deepseek-flash",
+      "thinking": "high",
       "skill": null,
       "prompt": ""
     }

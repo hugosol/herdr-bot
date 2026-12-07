@@ -9,7 +9,7 @@
     "create_bot_v2": {
       "title": "调用创建bot-V2",
       "bot_id": "bot-map-create-bot-v2",
-      "manager_task_id": "task-18e2c2827c484128-0",
+      "manager_task_id": "task-18ee08eb121a3bd4-0",
       "input": "",
       "input_rule": [
         {
