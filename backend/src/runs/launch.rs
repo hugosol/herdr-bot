@@ -1,13 +1,13 @@
 //! Approval binds one invocation, not the future definitions its nodes reference.
 use super::{preflight::{self, DefinitionRoot, PreflightFailure, RunPreflight, RunPreflightRequest}, prelaunch, *};
-use crate::{scheduler::maps::{MapParameterFormat, OutputRule, ResolvedFile, WorkflowMap}, tasks::{Agent, Task, catalog::{ExecutionRole, ResolvedPreset}}};
+use crate::{scheduler::maps::{MapParameterFormat, OutputRule, ResolvedFile, WorkflowMap}, tasks::{Agent, Task}};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 pub(crate) const PREVIEW_MS: u64 = 120_000;
 
 #[derive(Clone, Copy)]
-pub(crate) enum Scope { Scheduler, ChiefDurable, ParentNative, Trigger }
+pub(crate) enum Scope { Scheduler, ChiefDurable, Trigger }
 
 #[derive(Clone, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

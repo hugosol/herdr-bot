@@ -45,10 +45,7 @@ pub(crate) enum Scenario<'a> {
     Chat { cwd: &'a str, workspace_name: &'a str },
     Chief { cwd: &'a str, workspace_name: &'a str },
     ChiefDelegatedTask { cwd: &'a str },
-    RootMap { cwd: &'a str, workspace_name: &'a str },
-    ChiefDelegatedMap { cwd: &'a str, workspace_name: &'a str },
     Node { cwd: &'a str, manager_workspace_id: Option<&'a str> },
-    NestedMap { cwd: &'a str, manager_workspace_id: Option<&'a str> },
     Resume {
         historical_cwd: Option<&'a str>,
         original_workspace_id: Option<&'a str>,
@@ -133,10 +130,7 @@ impl<'a> Scenario<'a> {
             Self::Chat { cwd, .. }
             | Self::Chief { cwd, .. }
             | Self::ChiefDelegatedTask { cwd }
-            | Self::RootMap { cwd, .. }
-            | Self::ChiefDelegatedMap { cwd, .. }
-            | Self::Node { cwd, .. }
-            | Self::NestedMap { cwd, .. } => (ExecutionDirectory::Explicit(Cow::Borrowed(cwd)), None),
+            | Self::Node { cwd, .. } => (ExecutionDirectory::Explicit(Cow::Borrowed(cwd)), None),
             Self::Resume { historical_cwd, git_timeout, .. } => {
                 recovery_directory(herdr, historical_cwd, git_timeout).await?
             }
@@ -152,12 +146,9 @@ impl DirectoryMapping<'_> {
                 return chat_space(herdr, workspace_name).await.map_err(Into::into);
             }
             Scenario::Chat { workspace_name, .. }
-            | Scenario::Chief { workspace_name, .. }
-            | Scenario::RootMap { workspace_name, .. }
-            | Scenario::ChiefDelegatedMap { workspace_name, .. } => herdr.workspace(workspace_name).await?,
+            | Scenario::Chief { workspace_name, .. } => herdr.workspace(workspace_name).await?,
             Scenario::ChiefDelegatedTask { .. } => herdr.workspace(herdr.workspace_name()).await?,
-            Scenario::Node { manager_workspace_id, .. }
-            | Scenario::NestedMap { manager_workspace_id, .. } => {
+            Scenario::Node { manager_workspace_id, .. } => {
                 let id = manager_workspace_id.ok_or(PlacementError::ManagerUnassociated)?;
                 herdr.workspace_by_id(id).await?.ok_or(PlacementError::ManagerWorkspaceUnavailable)?
             }

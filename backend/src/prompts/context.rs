@@ -1,6 +1,6 @@
 use std::{fmt::Write, path::{Path, PathBuf}};
 
-use crate::{chief_delegation::Material, runs::MapInput, scheduler::maps::{OutputRule, ResolvedFile}};
+use crate::{chief_delegation::Material, scheduler::maps::{OutputRule, ResolvedFile}};
 
 use super::roles;
 
@@ -18,20 +18,12 @@ impl RunFiles<'_> {
     }
 }
 
-pub(crate) struct ManagerContext<'a> {
-    pub id: &'a str,
-    pub map: PathBuf,
-    pub files: RunFiles<'a>,
-    pub input: &'a MapInput,
-}
-
 pub(crate) struct NodeContext<'a> {
     pub background: &'a str,
     pub input: &'a str,
     pub files: &'a [ResolvedFile],
     /// No node report role for a Chat handed off to the user at an end node.
     pub role: Option<NodeRole<'a>>,
-    pub child: Option<ManagerContext<'a>>,
 }
 
 pub(crate) struct NodeRole<'a> {
@@ -52,38 +44,12 @@ pub(crate) struct ChiefDelegationContext<'a> {
     pub output_rule: &'a [OutputRule],
 }
 
-fn write_manager(text: &mut String, context: &ManagerContext<'_>) {
-    writeln!(text, "{}\n\nRun ID: {}\nMap: {}\n运行说明: {}",
-        roles::MANAGER, context.id, context.map.display(), context.files.instructions.display()).unwrap();
-    context.files.write_records(text);
-    write!(text, "\n中间资料位置: {}", context.files.materials.display()).unwrap();
-}
-
 pub(super) fn write_named_files(text: &mut String, files: &[ResolvedFile]) {
     text.push_str("[Named file inputs]\n");
     for file in files {
         writeln!(text, "{}: {}", file.id, file.path).unwrap();
     }
     text.push_str("[/Named file inputs]");
-}
-
-pub(super) fn manager(context: &ManagerContext<'_>, chief_outputs: Option<&[OutputRule]>) -> String {
-    let mut text = String::new();
-    write_manager(&mut text, context);
-    if let Some(outputs) = chief_outputs {
-        text.push_str("\n\n");
-        text.push_str(roles::CHIEF_DELEGATION);
-        write_chief_output_rule(&mut text, outputs);
-    }
-    if !context.input.files.is_empty() {
-        text.push_str("\n\n");
-        write_named_files(&mut text, &context.input.files);
-    }
-    if !context.input.run_input.is_empty() {
-        text.push_str("\n\n");
-        text.push_str(&context.input.run_input);
-    }
-    text
 }
 
 pub(super) fn node(context: &NodeContext<'_>, rendered_input: &str) -> serde_json::Result<String> {
@@ -102,11 +68,6 @@ pub(super) fn node(context: &NodeContext<'_>, rendered_input: &str) -> serde_jso
             role.auto_approved, roles::NODE_APPROVAL).unwrap();
     }
     write!(text, "[Business input]\n{rendered_input}").unwrap();
-    if let Some(child) = &context.child {
-        text.push_str("\n[/Business input]\n\n[Child Run manager context]\n");
-        write_manager(&mut text, child);
-        write!(text, "\n\n{}\n[/Child Run manager context]", roles::CHILD_MANAGER).unwrap();
-    }
     Ok(text)
 }
 

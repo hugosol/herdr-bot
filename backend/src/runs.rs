@@ -169,15 +169,6 @@ impl Run {
         if self.launch_options.is_some() { Runs::frozen_map_path(state, &self.id) } else { Runs::map_path(state, &self.id) }
     }
 
-    pub(crate) fn manager_context<'a>(&'a self, state: &'a AppState) -> crate::prompts::ManagerContext<'a> {
-        crate::prompts::ManagerContext {
-            id: &self.id,
-            map: self.definition_path(state),
-            files: self.prompt_files(state),
-            input: &self.map_input,
-        }
-    }
-
     fn prompt_files<'a>(&self, state: &'a AppState) -> crate::prompts::RunFiles<'a> {
         Runs::prompt_files(state, &self.id, &self.zone)
     }
@@ -717,33 +708,6 @@ pub(crate) struct RootLaunch {
 }
 
 impl RootLaunch {
-    pub(crate) async fn readback(self, state: &AppState) -> RunResult {
-        match detail(state, &self.id).await {
-            Ok(value) => Ok(RunOutcome::Started { failed: self.outcome.is_err(), value }),
-            Err(message) => Err(error(FailureKind::Failed, "run-read-failed", &message)),
-        }
-    }
-}
-
-async fn run_root(
-    state: &AppState,
-    run: Run,
-    task: crate::tasks::Task,
-    preset: crate::tasks::catalog::ResolvedPreset,
-    delegation: Option<crate::chief_delegation::Launch>,
-) -> RootLaunch {
-    use crate::herdr::AgentLaunchEffect;
-    let id = run.id.clone();
-    let owned = state.clone();
-    let outcome = match tokio::spawn(async move { startup::manager(&owned, run, task, preset, delegation).await }).await {
-        Ok(outcome) => outcome,
-        Err(join) => {
-            let error = map_launch::Error::Unknown { effect: AgentLaunchEffect::Unknown, cause: map_launch::Cause::Interrupted(join) };
-            startup::manager_interrupted(state, &id, &error).await;
-            Err(error)
-        }
-    };
-    RootLaunch { id, outcome }
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

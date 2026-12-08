@@ -56,13 +56,7 @@ pub(super) fn material_directory(zone: &str, id: &str) -> PathBuf {
     std::path::Path::new(zone).join(".manager-zone").join(".workflow").join(id)
 }
 
-pub(super) async fn manager_interrupted(state: &AppState, id: &str, error: &map_launch::Error) {
-    state.runs.active.lock().await.insert(id.to_owned(), Some(StartupFailure {
-        stage: "internal".into(),
-        message: error.message(),
-        effects: Some(Effects { records_initialized: true, agent_start_outcome: Some(error.effect()), ..Effects::default() }),
-    }));
-}
+
 
 pub(super) fn create_run_directory(access: &crate::files::FileAccess, directory: &std::path::Path) -> Result<(), String> {
     let root = directory.parent().expect("Run storage root");
@@ -78,51 +72,7 @@ pub(super) fn create_run_directory(access: &crate::files::FileAccess, directory:
     access.create_dir(directory).map_err(|e| e.to_string())
 }
 
-pub(super) async fn manager(
-    state: &AppState,
-    mut run: Run,
-    task: crate::tasks::Task,
-    mut preset: crate::tasks::catalog::ResolvedPreset,
-    delegation: Option<crate::chief_delegation::Launch>,
-) -> Result<(), map_launch::Error> {
-    let mut effects = Effects { records_initialized: true, ..Effects::default() };
-    let mut stage = "environment";
-    let result: Result<(), ProtocolError> = async {
-        preset.env.suite_args = state.tasks.prepare_environment(&task).map_err(|error| error.message())?;
-        protocol(state, &mut run, &task, &preset, Role::Manager, None, delegation.as_ref(), &mut effects, &mut stage).await
-    }.await;
-    let effect = effects.agent_start_outcome.unwrap_or(AgentLaunchEffect::NotStarted);
-    let mut result = result.map_err(|error| match error {
-        ProtocolError::Launch(error) => error,
-        ProtocolError::Commit(CommitError::Failed(message)) => map_launch::Error::Unknown { effect, cause: map_launch::Cause::Internal(message) },
-        ProtocolError::Commit(CommitError::Denied(_)) => unreachable!("root creation was already authorized"),
-    });
-    let mut message = result.as_ref().err().map(map_launch::Error::message);
-    if let Some(launch) = &delegation
-        && let Err(error) = launch.finish_run(&run, &effects, result.as_ref().err().zip(message.as_deref()).map(|(error, message)| {
-            use crate::chats::{Failure, FailureStage};
-            let stage = match stage {
-                "workspace" => FailureStage::Workspace,
-                "tab" => FailureStage::Tab,
-                "submit" => FailureStage::Submit,
-                _ => FailureStage::Start,
-            };
-            Failure { stage, code: error.code().into(), message: message.into() }
-        }))
-    {
-        let cause = format!("最终委派状态无法保存：{error}；先前失败：{message:?}。现场保留，不自动重试。");
-        message = Some(cause.clone());
-        result = Err(map_launch::Error::Unknown { effect, cause: map_launch::Cause::Internal(cause) });
-    }
-    if let Err(error) = &result {
-        eprintln!("[workflow] run={} manager-start stage={stage} effects={} code={}；已发生的外部效果未回滚，不自动重试。",
-            run.id, serde_json::to_string(&effects).unwrap_or_default(), error.code());
-        state.runs.active.lock().await.insert(run.id,
-            Some(StartupFailure { stage: stage.to_owned(), message: message.expect("startup failure has a diagnostic"), effects: Some(effects) }),
-        );
-    }
-    result
-}
+
 
 pub(super) async fn node(state: &AppState, run: &mut Run, id: &str, retry_reason: Option<&str>, target: Result<crate::scheduler::DispatchTarget<'_>, String>, resolved_inputs: Option<Vec<ResolvedFile>>) -> Result<serde_json::Value, CommitError> {
     let mut effects = Effects { records_initialized: true, ..Effects::default() };
@@ -177,16 +127,11 @@ pub(super) async fn node(state: &AppState, run: &mut Run, id: &str, retry_reason
         let mut preset = state.tasks.catalog().and_then(|catalog| catalog.resolve_for_role(task, role)).map_err(|e| e.message())?;
         crate::herdr::native_status::select_host(&state.herdr, &mut preset.env);
         preset.env.check_entrypoints()?;
-        let mut child: Option<Run> = None;
         stage = "environment";
         let result = async {
             preset.env.suite_args = state.tasks.prepare_environment(task).map_err(|error| error.message())?;
-            protocol(state, &mut candidate, task, &preset,
-                Role::Node { id, target, committed: run, authorized: &mut authorized }, child.as_mut(), None, &mut effects, &mut stage).await.map_err(ProtocolError::into_commit)
+            protocol(state, &mut candidate, task, &preset, id, target, run, &mut authorized, &mut effects, &mut stage).await.map_err(ProtocolError::into_commit)
         }.await;
-        if let (Some(child), Err(CommitError::Failed(message))) = (child, &result) {
-            state.runs.active.lock().await.insert(child.id, Some(StartupFailure { stage: stage.into(), message: message.clone(), effects: Some(effects.clone()) }));
-        }
         result
     }.await;
     if let Err(failure) = result {
@@ -233,18 +178,6 @@ pub(super) async fn node(state: &AppState, run: &mut Run, id: &str, retry_reason
     Ok(value)
 }
 
-// These are the two Run startup roles, not extension points. Node callers hold
-// the Run operation lock; only manager association acquires it here.
-enum Role<'a> {
-    Manager,
-    Node {
-        id: &'a str,
-        target: &'a crate::scheduler::DispatchTarget<'a>,
-        committed: &'a mut Run,
-        authorized: &'a mut bool,
-    },
-}
-
 enum ProtocolError {
     Commit(CommitError),
     Launch(map_launch::Error),
@@ -276,33 +209,22 @@ async fn protocol(
     run: &mut Run,
     task: &crate::tasks::Task,
     preset: &crate::tasks::catalog::ResolvedPreset,
-    mut role: Role<'_>,
-    mut child: Option<&mut Run>,
-    delegation: Option<&crate::chief_delegation::Launch>,
+    id: &str,
+    target: &crate::scheduler::DispatchTarget<'_>,
+    committed: &mut Run,
+    authorized: &mut bool,
     effects: &mut Effects,
     stage: &mut &'static str,
 ) -> Result<(), ProtocolError> {
     *stage = "workspace";
-    if let Role::Node { authorized, .. } = &mut role && !**authorized {
+    if !*authorized {
         drop(authorize_manager(state, run).await?);
-        **authorized = true;
+        *authorized = true;
     }
     let (workspace, directory) = {
         use crate::herdr::placement::Scenario;
-        let scenario = match &role {
-            Role::Manager => match delegation {
-                None => Scenario::RootMap { cwd: &run.zone, workspace_name: &run.workspace_name },
-                Some(_) => Scenario::ChiefDelegatedMap { cwd: &run.zone, workspace_name: &run.workspace_name },
-            },
-            Role::Node { target, committed, .. } => {
-                let manager_workspace_id = committed.manager.as_ref().map(|chat| chat.workspace_id.as_str());
-                if child.is_some() {
-                    Scenario::NestedMap { cwd: &target.zone, manager_workspace_id }
-                } else {
-                    Scenario::Node { cwd: &target.zone, manager_workspace_id }
-                }
-            }
-        };
+        let manager_workspace_id = committed.manager.as_ref().map(|chat| chat.workspace_id.as_str());
+        let scenario = Scenario::Node { cwd: &target.zone, manager_workspace_id };
         let mapping = scenario.directory(&state.herdr).await.map_err(|e| e.message())?;
         let workspace = mapping.workspace(&state.herdr).await.map_err(|e| e.message())?.workspace;
         (workspace, mapping.directory)
@@ -310,24 +232,20 @@ async fn protocol(
     effects.workspace_id = Some(workspace.id.clone());
     let zone = directory.as_deref().expect("Run launch always specifies an execution directory");
     crate::zones::browse::checked_root(zone).map_err(|e| e.message())?;
-    let naming = child.as_deref().unwrap_or(run).naming.as_ref();
-    let name = match (naming, &role) {
-        (Some(naming), Role::Node { id, target, .. }) if child.is_none() => naming.node_title(id, target.title),
-        (Some(naming), _) => naming.manager_title(),
-        (None, _) => delegation.map(|launch| launch.name.clone()).unwrap_or_else(|| crate::chats::render_chat_name(&task.chat_name, zone, task, &crate::chats::new_chat_no())),
+    let naming = run.naming.as_ref();
+    let name = match naming {
+        Some(naming) => naming.node_title(id, target.title),
+        None => crate::chats::render_chat_name(&task.chat_name, zone, task, &crate::chats::new_chat_no()),
     };
     *stage = "tab";
     let kind = task.agent.label();
     use crate::chats::startup::{self, Destination, LaunchSelection, Progress};
     let selection = LaunchSelection {
         role: crate::herdr::launch::LaunchRole::Business,
-        zone_id: match &role {
-            Role::Manager => run.manager_zone_id.as_deref(),
-            Role::Node { target, .. } => Some(target.zone_id.as_str()),
-        },
+        zone_id: Some(target.zone_id.as_str()),
         workspace_name: workspace.label,
         workspace_target: None,
-        chat_name_rule: (naming.is_none() && delegation.is_none()).then_some(task.chat_name.as_str()),
+        chat_name_rule: naming.is_none().then_some(task.chat_name.as_str()),
         input: None,
         retro: None,
         origin: None,
@@ -360,11 +278,9 @@ async fn protocol(
     let chat_id = started.chat_id();
     effects.session_id = Some(identity.session_id.clone());
     effects.chat_id = Some(chat_id.to_owned());
-    if let Role::Node { id, .. } = &role {
-        let execution = run.nodes[*id].execution.as_ref().ok_or("缺少冻结执行。")?;
-        if run.chat_claimed_by_other_execution(chat_id, &execution.id) {
-            return Err("Chat 已属于本 Run 的管理者或其他执行，不能重复关联。".into());
-        }
+    let execution = run.nodes[id].execution.as_ref().ok_or("缺少冻结执行。")?;
+    if run.chat_claimed_by_other_execution(chat_id, &execution.id) {
+        return Err("Chat 已属于本 Run 的管理者或其他执行，不能重复关联。".into());
     }
     let chat = ChatReference {
         chat_id: chat_id.to_owned(), workspace_id: workspace.id.clone(),
@@ -372,52 +288,15 @@ async fn protocol(
         // App launches the native agent directly; navigation never uses a TUI alias there.
         agent_name: effects.agent_name.clone().unwrap_or_else(|| kind.to_owned()),
     };
-    // Manager initialization and ordinary Run operations acquire in the same order.
-    let manager_lock = if matches!(&role, Role::Manager) {
-        Some(state.runs.operations.lock().await.entry(run.id.clone()).or_default().clone())
-    } else { None };
-    let operation = match &manager_lock { Some(lock) => Some(lock.lock().await), None => None };
     let membership = state.chief.membership.lock().await;
     started.require_admission().await.map_err(|error| error.message())?;
-    if let Some(child) = child.as_deref_mut() {
-        child.manager = Some(chat.clone());
-        *stage = "child-association";
-        save_run(state, child).await?;
-    }
-    match &role {
-        Role::Manager => run.manager = Some(chat),
-        Role::Node { id, .. } => *run.nodes.get_mut(*id).unwrap().execution.as_mut().unwrap().chat_mut() = Some(chat),
-    }
+    *run.nodes.get_mut(id).unwrap().execution.as_mut().unwrap().chat_mut() = Some(chat);
     *stage = "association";
-    match &mut role {
-        Role::Manager => {
-            // Merge names saved while host startup was pending, under the same
-            // operation lock as rename. No file coordination spans host calls.
-            let paths = Runs::paths(state, &run.id);
-            let mut associated = run.clone();
-            let association_paths = paths.clone();
-            *run = state.runs.files.with_async(&paths, move |access| Box::pin(async move {
-                associated.name = access.read_json::<Run>(&association_paths[0])?.name;
-                access.replace(&association_paths[0], &serde_json::to_vec_pretty(&associated).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-                Ok::<_, String>(associated)
-            })).await.map_err(|e| e.to_string())??;
-        }
-        Role::Node { committed, .. } => {
-            save_run(state, run).await?;
-            **committed = run.clone();
-        }
-    }
+    save_run(state, run).await?;
+    *committed = run.clone();
     effects.association_saved = true;
-    if let Some(launch) = delegation {
-        *stage = "delegation-association";
-        let node = launch.store.bind(&launch.id, chat_id).map_err(|error| error.to_string())?;
-        if let Some(node) = node {
-            if let Err(error) = state.topology.upsert(node) {
-                eprintln!("chat topology persistence failed: {error:?}");
-            }
-        }
-    } else if let Role::Node { id, .. } = &role {
-        if let Some(execution) = run.nodes.get(*id).and_then(|node| node.execution.as_ref()) {
+    {
+        if let Some(execution) = run.nodes.get(id).and_then(|node| node.execution.as_ref()) {
             let delegation = match &run.origin {
                 crate::runs::prelaunch::Origin::Chief { delegation_id } => {
                     state.delegations.node(delegation_id).ok().flatten()
@@ -426,7 +305,7 @@ async fn protocol(
             };
             let parent = crate::chief_topology::ChatParent::Task {
                 run_id: run.id.clone(),
-                node_id: (*id).to_owned(),
+                node_id: id.to_owned(),
                 execution_id: execution.id.clone(),
             };
             let node = crate::chief_topology::ChatNode {
@@ -445,39 +324,26 @@ async fn protocol(
         }
     }
     drop(membership);
-    drop(operation);
     *stage = "ready";
     started.ready().await.map_err(|error| ProtocolError::Launch(map_launch::Error::Unknown {
         effect: AgentLaunchEffect::Started, cause: map_launch::Cause::Host(error),
     }))?;
     *stage = "submit";
-    let text = if let Some(launch) = delegation {
-        std::borrow::Cow::Borrowed(launch.prompt.as_str())
-    } else {
-        let fixed = &task.trigger.prompt;
-        let skill = preset.trigger.native_skill.as_deref();
-        let text = match &role {
-            Role::Manager => state.prompts.manager(fixed, skill, &run.manager_context(state), None),
-            Role::Node { id, target, .. } => {
-                use crate::prompts::{NodeContext, NodeRole};
-                let execution = run.nodes[*id].execution.as_ref().ok_or("缺少冻结执行。")?;
-                state.prompts.node(fixed, skill, &NodeContext {
-                    background: &run.map_input.run_input,
-                    input: target.input,
-                    files: execution.inputs.as_deref().ok_or("缺少冻结输入地址。")?,
-                    role: (!execution.end_node).then(|| NodeRole {
-                        id,
-                        title: &target.title,
-                        run_files: run.prompt_files(state),
-                        output_rule: execution.output_rule.as_deref(),
-                        auto_approved: execution.auto_approved,
-                    }),
-                    child: child.as_deref().map(|child| child.manager_context(state)),
-                })
-            }
-        }.map_err(|error| error.to_string())?;
-        std::borrow::Cow::Owned(text)
-    };
+    let fixed = &task.trigger.prompt;
+    let skill = preset.trigger.native_skill.as_deref();
+    let execution = run.nodes[id].execution.as_ref().ok_or("缺少冻结执行。")?;
+    let text = state.prompts.node(fixed, skill, &crate::prompts::NodeContext {
+        background: &run.map_input.run_input,
+        input: target.input,
+        files: execution.inputs.as_deref().ok_or("缺少冻结输入地址。")?,
+        role: (!execution.end_node).then(|| crate::prompts::NodeRole {
+            id,
+            title: &target.title,
+            run_files: run.prompt_files(state),
+            output_rule: execution.output_rule.as_deref(),
+            auto_approved: execution.auto_approved,
+        }),
+    }).map_err(|error| error.to_string())?;
     if let Err(error) = started.submit_once(&text, || {
         effects.input_attempted = true;
         effects.input_outcome = Some(InputOutcome::Unknown);
@@ -491,11 +357,9 @@ async fn protocol(
     }
     effects.input_submitted = true;
     effects.input_outcome = Some(InputOutcome::Submitted);
-    if let Role::Node { id, .. } = role {
-        run.nodes.get_mut(id).unwrap().status = "running".into();
-        *stage = "state";
-        save_run(state, run).await?;
-    }
+    run.nodes.get_mut(id).unwrap().status = "running".into();
+    *stage = "state";
+    save_run(state, run).await?;
     Ok(())
 }
 

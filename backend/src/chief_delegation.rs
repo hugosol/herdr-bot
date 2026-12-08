@@ -402,44 +402,7 @@ pub(crate) struct Launch {
     pub store: Arc<Delegations>,
     pub id: String,
     pub prompt: String,
-    pub name: String,
 }
-impl Launch {
-    pub(crate) fn fail_before_run(&self, code: &str, message: &str) -> io::Result<()> {
-        self.store.access(true, |records| {
-            let record = records.iter_mut().find(|record| record.id == self.id)
-                .ok_or_else(|| io::Error::other("delegation missing"))?;
-            record.creation.stage = chats::Stage::Failed;
-            record.creation.agent_start_outcome = Some(chats::ChatLaunchEffect::NotStarted);
-            record.creation.input_outcome = Some(chats::UnconfirmedInput::NotSubmitted);
-            record.creation.failure = Some(chats::Failure {
-                stage: chats::FailureStage::Start, code: code.to_owned(), message: message.to_owned(),
-            });
-            Ok(())
-        })
-    }
-
-    pub fn finish_run(&self, run: &crate::runs::Run, effects: &crate::runs::Effects, failure: Option<chats::Failure>) -> io::Result<()> {
-        use crate::{chats::UnconfirmedInput, runs::InputOutcome};
-        let mut view = ChatCreationView::starting(self.id.clone(), self.name.clone(), run.zone.clone(), run.manager_task_id.clone());
-        view.stage = if failure.is_some() { chats::Stage::Failed } else { chats::Stage::Succeeded };
-        view.tab_id = effects.tab_id.clone();
-        view.pane_id = effects.pane_id.clone();
-        view.agent_name = effects.agent_name.clone();
-        view.agent_start_outcome = effects.agent_start_outcome;
-        view.input_submitted = effects.input_submitted;
-        if failure.is_some() {
-            view.input_outcome = match effects.input_outcome {
-                Some(InputOutcome::Unknown) => Some(UnconfirmedInput::Unknown),
-                Some(InputOutcome::Submitted) => None,
-                Some(InputOutcome::Rejected) | None => Some(UnconfirmedInput::NotSubmitted),
-            };
-        }
-        view.failure = failure;
-        self.store.finish(view)
-    }
-}
-
 pub(crate) enum Error {
     Conflict(&'static str, String), Storage(io::Error), Chief(crate::chief::Error), Chat(chats::Error),
     Task(crate::tasks::TaskError), Directory(crate::scheduler::DirectoryError),
@@ -711,7 +674,6 @@ async fn start_task_job(state: AppState, prepared: Prepared, view: ChatCreationV
             store: Arc::clone(&store),
             id,
             prompt: prepared.facts.prompt,
-            name: prepared.facts.name.clone(),
         };
         let _ = chats::run_creation(
             Arc::clone(&state.herdr),
@@ -817,7 +779,7 @@ pub(crate) async fn prepare_native(state: &AppState, chat_id: &str, args: Native
         };
         let named = DurableInput { input: request.input.clone(), parameters: parameters.into_iter().collect(), files };
         let checked = launch::inspect(state, &file, None, &options, Scope::ChiefDurable, Some(named), &request.output_rule).await.map_err(Error::Preflight)?;
-        let Manager::Durable { config, input } = checked.manager else { unreachable!("durable chief scope") };
+        let Manager::Durable { config, input } = checked.manager;
         let business = BusinessInputs {
             user_input: request.input, parameters: input.parameters.iter().map(|(id, value)| (id.clone(), value.clone())).collect(),
             materials: request.materials, output_rule: request.output_rule,

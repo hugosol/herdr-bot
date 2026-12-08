@@ -11,7 +11,6 @@ pub(crate) enum Error {
 pub(crate) enum Cause {
     Host(HerdrError),
     Internal(String),
-    Interrupted(tokio::task::JoinError),
 }
 
 /// Only verified failures before manager agent startup are matchable.
@@ -56,7 +55,6 @@ impl Error {
         match self {
             Self::AgentStartRejected(error) | Self::Unknown { cause: Cause::Host(error), .. } => error.code(),
             Self::Unknown { cause: Cause::Internal(_), .. } => "map-startup-failed",
-            Self::Unknown { cause: Cause::Interrupted(_), .. } => "map-startup-interrupted",
         }
     }
 
@@ -64,7 +62,6 @@ impl Error {
         match self {
             Self::AgentStartRejected(error) | Self::Unknown { cause: Cause::Host(error), .. } => error.message(),
             Self::Unknown { cause: Cause::Internal(message), .. } => message.clone(),
-            Self::Unknown { cause: Cause::Interrupted(error), .. } => error.to_string(),
         }
     }
 

@@ -33,26 +33,6 @@ impl Preparation {
         }})
     }
 
-    pub(super) fn into_execution(self, checked: preflight::RunPreflight) -> (Run, String) {
-        let input = &self.launch_options;
-        let run = Run {
-            id: self.id, map: self.map, created_at: self.created_at,
-            name: Some(checked.naming.manager_title()), naming: Some(checked.naming),
-            manager_task_id: input.manager_task_id.clone(), manager_zone_id: Some(input.zone.clone()),
-            parent: match &self.origin { Origin::Child { parent } => Some(parent.clone()), _ => None },
-            origin: self.origin,
-            zone: checked.zone_bindings[&input.zone].clone(), zone_bindings: checked.zone_bindings,
-            workspace_name: checked.workspace_name,
-            map_input: MapInput { run_input: input.user_input.clone(), files: input.file_inputs.clone() },
-            launch_options: Some(self.launch_options), map_output: MapOutput::default(), inputs_ready: false,
-            manager: None, status: "running".into(), finished: None,
-            nodes: checked.map.nodes.into_keys().map(|id| (id, NodeState {
-                status: "pending".into(), execution: None, failure: None, completion: None,
-                auto_close_failure: None, previous_executions: Vec::new(),
-            })).collect(),
-        };
-        (run, checked.map_source)
-    }
 }
 
 pub(crate) async fn prepare(state: &AppState, map: String, launch_options: preflight::RunPreflightRequest, id: String, origin: Origin) -> Result<Preparation, RunError> {
@@ -140,10 +120,6 @@ pub(super) async fn check_current(state: &AppState, preparation: &Preparation, s
     launch::inspect(state, &preparation.map, Some(source), &preparation.launch_options, scope, None, &[]).await
 }
 
-pub(crate) fn manager_preview_context<'a>(state: &'a AppState, id: &'a str, zone: &str, input: &'a MapInput) -> crate::prompts::ManagerContext<'a> {
-    crate::prompts::ManagerContext { id, map: Runs::frozen_map_path(state, id), files: Runs::prompt_files(state, id, zone), input }
-}
-
 pub(super) async fn start_trigger(state: &AppState, preparation: Preparation) -> Result<RootLaunch, RunError> {
     let state = state.clone();
     tokio::spawn(async move {
@@ -171,21 +147,6 @@ pub(super) async fn start_trigger(state: &AppState, preparation: Preparation) ->
         });
         Ok(RootLaunch { id: chat_id, outcome })
     }).await.map_err(|cause| error(FailureKind::Failed, "run-start-interrupted", &cause.to_string()))?
-}
-
-pub(super) async fn freeze(state: &AppState, run: &Run, source: String) -> Result<(), String> {
-    let paths = Runs::paths(state, &run.id);
-    let directory = paths[0].parent().expect("Run directory").to_path_buf();
-    let frozen = run.definition_path(state);
-    let record = serde_json::to_vec_pretty(run).map_err(|e| e.to_string())?;
-    state.runs.files.with_async(&[directory], move |access| Box::pin(async move {
-        // run.json is the only handoff. Leftover files from a failed handoff are
-        // still uncommitted and are replaced only while the Run is prepared.
-        access.replace(&frozen, source.as_bytes())?;
-        access.replace(&paths[1], b"")?;
-        access.replace(&paths[2], b"")?;
-        access.replace(&paths[0], &record)
-    })).await.and_then(|result| result).map_err(|cause| cause.to_string())
 }
 
 fn automatic_conflict() -> RunError {

@@ -5,6 +5,6 @@ mod context;
 mod dictionary;
 mod roles;
 
-pub(crate) use context::{ChiefDelegationContext, ManagerContext, NodeContext, NodeRole, RunFiles};
+pub(crate) use context::{ChiefDelegationContext, NodeContext, NodeRole, RunFiles};
 pub(crate) use dictionary::config_instructions;
 pub use dictionary::{Field, PromptDictionary};

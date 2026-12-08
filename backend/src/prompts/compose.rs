@@ -1,8 +1,8 @@
 use std::borrow::Cow;
 
-use crate::scheduler::maps::{OutputRule, ResolvedFile};
+use crate::scheduler::maps::ResolvedFile;
 
-use super::{Field, PromptDictionary, context::{self, ChiefDelegationContext, ManagerContext, NodeContext}, roles};
+use super::{Field, PromptDictionary, context::{self, ChiefDelegationContext, NodeContext}, roles};
 
 impl PromptDictionary {
     pub(crate) fn task(&self, fixed: &str, skill: Option<&str>, input: &str, files: &[ResolvedFile]) -> anyhow::Result<String> {
@@ -11,10 +11,6 @@ impl PromptDictionary {
 
     pub(crate) fn chief(&self, fixed: &str, skill: Option<&str>, input: &str, files: &[ResolvedFile]) -> anyhow::Result<String> {
         self.assemble(fixed, skill, roles::CHIEF, files, || Ok(Cow::Borrowed(input)))
-    }
-
-    pub(crate) fn manager(&self, fixed: &str, skill: Option<&str>, facts: &ManagerContext<'_>, chief_outputs: Option<&[OutputRule]>) -> anyhow::Result<String> {
-        self.assemble(fixed, skill, "", &[], || Ok(Cow::Owned(context::manager(facts, chief_outputs))))
     }
 
     pub(crate) fn node(&self, fixed: &str, skill: Option<&str>, facts: &NodeContext<'_>) -> anyhow::Result<String> {
