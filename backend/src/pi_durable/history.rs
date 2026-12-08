@@ -44,13 +44,11 @@ pub(super) fn load(storage: &Path, id: &str) -> Result<StoredChat, Failure> {
 
 pub(super) fn validate_workflow(metadata: &StoredChat) -> Result<(), Failure> {
     match metadata.runtime_kind {
-        RuntimeKind::Native if metadata.purpose.is_none() || metadata.workflow_version.is_some()
+        RuntimeKind::Native if metadata.purpose.is_none()
             || (metadata.purpose == Some(Purpose::Chief) && metadata.anchor_conversation_id.is_some()) => {
             Err(FailureCode::WorkflowIncompatible.failure())
         }
-        RuntimeKind::Legacy if metadata.purpose.is_some() && metadata.workflow_version != Some(2) => {
-            Err(FailureCode::WorkflowIncompatible.failure())
-        }
+        RuntimeKind::Legacy if metadata.purpose.is_some() => Err(FailureCode::WorkflowIncompatible.failure()),
         _ => Ok(()),
     }
 }

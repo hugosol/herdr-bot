@@ -4,7 +4,7 @@ use serde_json::json;
 use crate::{
     AppState,
     chats::startup::{self, Destination, LaunchSelection, StartError, StartedTask, TaskStartFailure},
-    herdr::{AgentLaunchEffect, launch::LaunchRole, placement::Scenario},
+    herdr::{launch::LaunchRole, placement::Scenario},
     runs::launch::DurableInput,
     scheduler::maps::OutputRule,
     tasks::{Task, TaskType, catalog::{ExecutionRole, ExtensionScope, ResolvedPreset}},
@@ -19,7 +19,7 @@ pub(super) struct PreparedTask {
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum Purpose { Delegated, Node, EndNode }
+pub(super) enum Purpose { Node, EndNode }
 
 pub(super) struct Input<'a> {
     pub(super) purpose: Purpose,
@@ -32,7 +32,6 @@ pub(super) struct Input<'a> {
 
 pub(super) struct StartFailure {
     pub(super) message: String,
-    pub(super) started_or_unknown: bool,
     pub(super) chat_id: Option<String>,
 }
 
@@ -44,7 +43,6 @@ impl PreparedTask {
         let catalog = state.tasks.catalog().map_err(|e| e.message())?;
         let prompt = state.prompts.task(&task.trigger.prompt, None, "", &[]).map_err(|error| error.to_string())?;
         let scope = match purpose {
-            Purpose::Delegated => ExtensionScope::from(ExecutionRole::Standalone).with_chief_report(),
             Purpose::Node => ExtensionScope::from(ExecutionRole::Node),
             Purpose::EndNode => ExtensionScope::from(ExecutionRole::Standalone),
         };
@@ -58,7 +56,6 @@ impl PreparedTask {
     /// The exact work input a node Chat receives, rebuilt identically when it is submitted later.
     pub(super) fn text(&self, purpose: Purpose, background: Option<&str>, request: &DurableInput, output_rule: &[OutputRule]) -> String {
         let note = match purpose {
-            Purpose::Delegated => "You are directly delegated by the chief. Use chief-report to hand off results.",
             Purpose::Node => "You are a workflow node. Use node context, approve according to the frozen mode, then report results and declared output files.",
             Purpose::EndNode => "This is the end node. Do not use node approval or report.",
         };
@@ -69,10 +66,9 @@ impl PreparedTask {
     }
 
     pub(super) async fn start<'a>(&self, state: &'a AppState, input: Input<'_>) -> Result<(StartedTask<'a>, String), StartFailure> {
-        let before = |message| StartFailure { message, started_or_unknown: false, chat_id: None };
+        let before = |message| StartFailure { message, chat_id: None };
         let Input { purpose, zone_id, cwd, background, request, output_rule } = input;
         let scenario = match purpose {
-            Purpose::Delegated => Scenario::ChiefDelegatedTask { cwd },
             Purpose::Node | Purpose::EndNode => Scenario::Chat { cwd, workspace_name: state.herdr.workspace_name() },
         };
         crate::zones::browse::checked_root(cwd).map_err(|e| before(e.message()))?;
@@ -88,8 +84,7 @@ impl PreparedTask {
                 origin: None },
             |_| std::future::ready(())).await.map_err(|error| {
                 let herdr = match error.kind { TaskStartFailure::Start(StartError::Tab(e) | StartError::Agent { error: e, .. }) | TaskStartFailure::Admission(e) => e };
-                StartFailure { message: herdr.message(), started_or_unknown: error.effect != AgentLaunchEffect::NotStarted,
-                    chat_id: error.admitted.map(|(chat_id, _)| chat_id) }
+                StartFailure { message: herdr.message(), chat_id: error.admitted.map(|(chat_id, _)| chat_id) }
             })?;
         Ok((started, text))
     }

@@ -39,7 +39,7 @@ if (process.argv.includes('--map-launch')) {
   await transcript(record);
   await send({ type:'historyEnd', conversationId:record.receipt.conversationId });
 } else {
-  assert.equal(init.workflow, undefined);
+  assert.equal(Object.hasOwn(init, 'workflow'), false);
   assert.ok(init.nativeWorkflow.module);
   assert.equal(nativeMap.launchId, chatId);
   let record;

@@ -191,13 +191,10 @@ pub(super) async fn start_trigger(state: &AppState, preparation: Preparation) ->
                 let task = checked.task;
                 let chat_id = crate::herdr::secure_id()
                     .map_err(|cause| super::error(FailureKind::Failed, "durable-trigger-id", &cause.to_string()))?;
-                let start = if crate::pi_durable::native_map_runtime(&state) {
-                    crate::pi_durable::SchedulerMap::Native { manager: config, map: map.clone(), definition: checked.run.map, input }
-                } else {
-                    let plan = crate::pi_durable::workflow::scheduler_plan(&state, &chat_id, &map, checked.run.map, &zone, config, input)
-                        .map_err(|failure| super::error(FailureKind::Failed, failure.code, &failure.message))?;
-                    crate::pi_durable::SchedulerMap::Legacy(plan)
-                };
+                if !crate::pi_durable::native_map_runtime(&state) {
+                    return Err(super::error(FailureKind::Failed, "durable-native-required", "未配置原生 durable Map 运行环境。"));
+                }
+                let start = crate::pi_durable::SchedulerMap::Native { manager: config, map, definition: checked.run.map, input };
                 drop(operation);
                 let receipt = crate::pi_durable::start_map(&state, &chat_id, &title, &task, &zone, start).await;
                 let outcome = receipt.map(|_| ()).ok_or(map_launch::Error::Unknown {

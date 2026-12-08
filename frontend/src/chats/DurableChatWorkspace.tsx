@@ -241,98 +241,9 @@ function Composer({ chat, unavailable }: { chat: DurableChat; unavailable: boole
   </form>
 }
 
-type ConfirmationDecision =
-  | { kind: 'submitting' }
-  | { kind: 'uncertain'; message: string }
-  | { kind: 'closed'; message: string; error?: boolean }
-
-const definitiveConfirmationRejections = {
-  'durable-chat-not-found': true,
-  'durable-run-mismatch': true,
-  'durable-operation-conflict': true,
-  'durable-operation-forbidden': true,
-}
-
 const UNKNOWN_CONFIRMATION = '未确认审核结果；不自动重发。'
 
-type LegacyConfirmation = Extract<DurableConfirmation, { expiresAt: number }>
 type NativeConfirmation = Extract<DurableConfirmation, { replaySafe: true }>
-
-function ConfirmationQueue({ chat, confirmations, active }: {
-  chat: DurableChat; confirmations?: LegacyConfirmation[]; active: boolean
-}) {
-  const key = `pi-durable:confirmations:${chat.runId}`
-  const [decisions, setDecisions] = useState(() => {
-    const restored = new Map<string, ConfirmationDecision>()
-    try {
-      const ids: unknown = JSON.parse(sessionStorage.getItem(key) ?? '[]')
-      if (Array.isArray(ids)) for (const id of ids) {
-        if (typeof id === 'string') restored.set(id, { kind: 'uncertain', message: UNKNOWN_CONFIRMATION })
-      }
-    } catch { /* Unreadable approval state is not used. */ }
-    return restored
-  })
-  const attempted = useRef<Set<string> | null>(null)
-  const [shown, setShown] = useState<{ id: string; expiresAt: number }>()
-  const [notice, setNotice] = useState<{ message: string; error?: boolean }>()
-  const queue = confirmations?.filter(item => decisions.get(item.confirmationId)?.kind !== 'closed')
-  const confirmation = queue?.find(item => item.confirmationId === shown?.id) ?? queue?.[0]
-  const id = confirmation?.confirmationId
-  const expiresAt = confirmation?.expiresAt
-  useLayoutEffect(() => {
-    if (shown?.id === id) return
-    if (shown && !decisions.has(shown.id)) {
-      setNotice({ message: Date.now() >= shown.expiresAt ? '本次审核已过期。' : '本次审核已取消。' })
-    }
-    setShown(id !== undefined && expiresAt !== undefined ? { id, expiresAt } : undefined)
-  }, [id, expiresAt, shown, decisions])
-  const decision = id ? decisions.get(id) : undefined
-
-  function record(id: string, outcome: ConfirmationDecision) {
-    setDecisions(current => new Map(current).set(id, outcome))
-    if (outcome.kind === 'closed') setNotice(outcome)
-    else if (outcome.kind === 'uncertain') setNotice({ message: outcome.message, error: true })
-  }
-
-  async function decide(approved: boolean) {
-    if (!confirmation || !id || !active || decision?.kind === 'submitting') return
-    if (decision?.kind === 'uncertain') {
-      record(id, { kind: 'closed', message: decision.message, error: true })
-      return
-    }
-    if (Date.now() >= confirmation.expiresAt) {
-      record(id, { kind: 'closed', message: '本次审核已过期。' })
-      return
-    }
-    const sent = attempted.current ??= new Set(decisions.keys())
-    if (sent.has(id)) return
-    sent.add(id)
-    try {
-      sessionStorage.setItem(key, JSON.stringify([...sent]))
-    } catch {
-      record(id, { kind: 'closed', message: '无法保存本次审核标识；未提交审核。', error: true })
-      return
-    }
-    setNotice(undefined)
-    record(id, { kind: 'submitting' })
-    const receipt = await confirmDurableOperation(chat, id, approved)
-    if (receipt.kind === 'ok') {
-      record(id, { kind: 'closed', message: approved ? '批准已提交，不代表业务已完成。' : '已拒绝本次操作。' })
-    } else if (receipt.kind === 'rejected' && Object.hasOwn(definitiveConfirmationRejections, receipt.code)) {
-      record(id, { kind: 'closed', message: receipt.message, error: true })
-    } else {
-      record(id, { kind: 'uncertain', message: UNKNOWN_CONFIRMATION })
-    }
-  }
-
-  return <>
-    {active && confirmation && <OperationConfirmation key={id}
-      title={confirmation.title} message={confirmation.message} expiresAt={confirmation.expiresAt}
-      busy={decision?.kind === 'submitting'} error={decision?.kind === 'uncertain' ? decision.message : null}
-      approveDisabled={decision?.kind === 'uncertain'} onApprove={() => void decide(true)} onReject={() => void decide(false)} />}
-    {notice && !(active && decision?.kind === 'uncertain') && <p role={notice.error ? 'alert' : 'status'}>{notice.message}</p>}
-  </>
-}
 
 type NativeApprovalIntent = Pick<NativeConfirmation, 'confirmationId' | 'title'> & {
   approved: boolean
@@ -640,7 +551,6 @@ export function DurableChatWorkspace({ chats, selectedId, active = true, onSelec
             <WorkflowOutputs outputs={call.outputs} />
           </section>)}
         </details>}
-        <ConfirmationQueue chat={chat} confirmations={snapshot?.confirmations?.filter(item => item.expiresAt !== null)} active={canConfirm} />
         <NativeConfirmationQueue chat={chat} confirmations={snapshot?.confirmations?.filter(item => item.replaySafe === true)} active={canConfirm} />
         </div>
         <TranscriptViewport transcript={transcript} snapshot={snapshot} active={isSelected} />

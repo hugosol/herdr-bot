@@ -144,7 +144,6 @@ pub(crate) async fn node_context(state: AppState, input: ContextRequest) -> RunR
     #[cfg(windows)]
     {
         if let Some(result) = crate::pi_durable::native::node_context(&state, &input.chat_id).await { return result; }
-        if let Some(result) = crate::pi_durable::workflow::node_context(&state, &input.chat_id).await { return result; }
     }
     let (run, node_id, execution_id) = match node_run(&state, &input.chat_id).await {
         Ok(binding) => binding,
@@ -171,7 +170,6 @@ pub(crate) async fn node_approve(state: AppState, input: ApproveRequest) -> RunR
     #[cfg(windows)]
     {
         if let Some(result) = crate::pi_durable::native::node_approve(&state, &input.chat_id, &input.execution_id, input.source).await { return result; }
-        if let Some(result) = crate::pi_durable::workflow::node_approve(&state, &input.chat_id, &input.execution_id, input.source).await { return result; }
     }
     let (binding, node_id, execution_id) = node_run(&state, &input.chat_id).await?;
     if input.execution_id != execution_id {
@@ -219,7 +217,6 @@ pub(crate) async fn node_report(state: AppState, input: ReportRequest) -> RunRes
     #[cfg(windows)]
     {
         if let Some(result) = crate::pi_durable::native::node_report(&state, &input.chat_id, &input.body, input.can_complete, &input.outputs).await { return result; }
-        if let Some(result) = crate::pi_durable::workflow::node_report(&state, &input.chat_id, &input.body, input.can_complete, &input.outputs).await { return result; }
     }
     let mut ids = std::collections::BTreeSet::new();
     for file in &input.outputs {

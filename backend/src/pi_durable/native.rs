@@ -790,7 +790,7 @@ mod tests {
         let (reader, writer) = std::io::pipe().unwrap();
         let metadata = super::super::history::StoredChat {
             chat_id: "manager".into(), conversation_id: 9, anchor_conversation_id: Some(1),
-            launch_run_id: Some("run".into()), workflow_version: None, runtime_kind: super::super::RuntimeKind::Native,
+            launch_run_id: Some("run".into()), runtime_kind: super::super::RuntimeKind::Native,
             cwd: "C:/tmp".into(),
             launch: super::super::Launch {
                 zone_id: "zone".into(), name: "Manager".into(),

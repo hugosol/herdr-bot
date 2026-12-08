@@ -94,8 +94,6 @@ pub struct PiDurableConfig {
     pub auth_file: PathBuf,
     pub data_directory: PathBuf,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub runtime_module: Option<PathBuf>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub native_workflow: Option<NativeWorkflowConfig>,
 }
 
@@ -900,10 +898,6 @@ impl Config {
         if let Some(durable) = &mut config.pi_durable {
             let key = "core.chat.pi-durable.node";
             durable.node = roots.command(&durable.node, base_for(key)).with_context(|| format!("解析配置路径 {key} 失败"))?;
-            if let Some(path) = &mut durable.runtime_module {
-                let key = "core.chat.pi-durable.runtime_module";
-                *path = roots.resolve(path, base_for(key)).with_context(|| format!("解析配置路径 {key} 失败"))?;
-            }
             if let Some(native) = &mut durable.native_workflow {
                 let key = "core.chat.pi-durable.native_workflow.module";
                 native.module = roots.resolve(&native.module, base_for(key)).with_context(|| format!("解析配置路径 {key} 失败"))?;
@@ -924,9 +918,6 @@ impl Config {
         if let Some(durable) = &self.pi_durable
             && let Some(native) = &durable.native_workflow
         {
-            if durable.runtime_module.is_some() {
-                anyhow::bail!("[core.chat.pi-durable] native_workflow 与 runtime_module 不能同时配置。");
-            }
             if [&durable.data_directory, &native.module].iter().any(|path| path.as_os_str().is_empty()) {
                 anyhow::bail!("[core.chat.pi-durable] native_workflow 需要 module 和独立的 data_directory。");
             }
@@ -1005,8 +996,6 @@ workspace_name = 'bot-playground'
         let duplicate = candidate.replace("'bundle.mjs'", "'bundle.mjs', maps = 'maps.json'");
         assert!(Config::from_toml_at(&duplicate, &source).is_err());
         assert_eq!(config.data_directory, root.join("native-data"));
-        let mixed = format!("{candidate}runtime_module = 'legacy.mjs'\n");
-        assert!(Config::from_toml_at(&mixed, &source).unwrap_err().to_string().contains("runtime_module"));
         assert!(Config::from_toml_at(&candidate.replace("'native-data'", "''"), &source).is_err());
     }
 

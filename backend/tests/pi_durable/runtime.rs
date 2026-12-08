@@ -11,8 +11,8 @@ mod history_resume;
 mod tools;
 #[path = "windows_exit.rs"]
 mod windows_exit;
-#[path = "workflow.rs"]
-mod workflow;
+#[path = "confirm.rs"]
+mod confirm;
 #[path = "native_scheduler.rs"]
 mod native_scheduler;
 

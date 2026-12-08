@@ -37,7 +37,6 @@ const METADATA: &str = "chat.json";
 mod history;
 mod map;
 pub(crate) use map::{SchedulerMap, check_map_runtime, map_receipt, native_map_runtime, start_map, supported_thinking};
-pub(crate) mod workflow;
 pub(crate) mod native;
 mod external_task;
 
@@ -51,7 +50,6 @@ pub(crate) struct Runtime {
     proxy: Option<String>,
     chats: Mutex<HashMap<String, Arc<Chat>>>,
     host: std::sync::OnceLock<std::sync::Weak<AppState>>,
-    workflow: Option<workflow::Workflow>,
     native_launches: Option<native::Launches>,
 }
 
@@ -60,8 +58,7 @@ impl Runtime {
         let cli = config.roots.resolve(Path::new("${core.roots.project}/pi-durable/cli.mjs"), &config.base_directory)
             .unwrap_or_else(|_| config.base_directory.join("pi-durable/cli.mjs"));
         Self { config: config.pi_durable.clone(), cli, proxy: config.proxy.clone(), chats: Mutex::default(),
-            host: std::sync::OnceLock::new(), workflow: config.pi_durable.as_ref()
-                .filter(|config| config.native_workflow.is_none()).map(workflow::Workflow::new),
+            host: std::sync::OnceLock::new(),
             native_launches: config.pi_durable.as_ref()
                 .filter(|config| config.native_workflow.is_some()).map(native::Launches::new) }
     }
@@ -74,12 +71,6 @@ impl Runtime {
 
     pub(crate) fn is_chief(&self, id: &str) -> bool {
         self.get(id).is_some_and(|chat| chat.purpose == Some(Purpose::Chief) && chat.ready())
-    }
-
-    pub(crate) fn revoke_chief(&self, id: &str) {
-        if let Some(chat) = self.get(id).filter(|chat| chat.purpose == Some(Purpose::Chief) && chat.runtime_kind.is_legacy()) {
-            chat.confirmations.cancel_all(&chat);
-        }
     }
 
     pub(crate) fn contains_chat(&self, id: &str) -> bool {
@@ -103,15 +94,11 @@ impl RuntimeKind {
     fn module_path(self, config: &PiDurableConfig) -> Option<&Path> {
         match self {
             Self::Native => config.native_workflow.as_ref().map(|native| native.module.as_path()),
-            Self::Legacy => config.runtime_module.as_deref(),
+            Self::Legacy => None,
         }
     }
 
     fn is_legacy(&self) -> bool { *self == Self::Legacy }
-
-    fn workflow_version(self, purpose: Option<Purpose>) -> Option<u8> {
-        (self.is_legacy() && purpose.is_some()).then_some(2)
-    }
 }
 
 struct Chat {
@@ -133,7 +120,6 @@ struct Chat {
     native_node_replies: PendingReplies<native::NodeReply>,
     native_report_replies: PendingReplies<native::NodeReply>,
     runtime_kind: RuntimeKind,
-    confirmations: workflow::Confirmations,
     chief: Arc<crate::chief::Authority>,
     chief_claim: Mutex<Option<String>>,
 }
@@ -464,8 +450,6 @@ struct Init<'a> {
     model: &'a str,
     thinking: Thinking,
     #[serde(skip_serializing_if = "Option::is_none")]
-    workflow: Option<WorkflowInit<'a>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     native_workflow: Option<&'a crate::config::NativeWorkflowConfig>,
     #[serde(skip_serializing_if = "Option::is_none")]
     native_map: Option<NativeMapInit<'a>>,
@@ -487,19 +471,12 @@ enum NativeMapInit<'a> {
     Resume { launch_id: &'a str },
 }
 
-#[derive(Serialize)]
-#[serde(tag = "mode", rename_all = "kebab-case", rename_all_fields = "camelCase")]
-enum WorkflowInit<'a> {
-    Chief { module_path: &'a Path, #[serde(skip_serializing_if = "Option::is_none")] instructions: Option<&'a str> },
-    ManagerStart { module_path: &'a Path, launch_id: &'a str, plan: &'a serde_json::Value },
-}
-
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct MapReceipt { launch_id: String, call_id: String, conversation_id: u64, anchor_conversation_id: u64 }
 impl MapReceipt {
-    fn matches(&self, launch: &str, kind: RuntimeKind) -> bool {
-        let prefix = match kind { RuntimeKind::Legacy => "map-", RuntimeKind::Native => "scheduler:" };
+    fn matches(&self, launch: &str) -> bool {
+        let prefix = "scheduler:";
         self.launch_id == launch && self.call_id.strip_prefix(prefix) == Some(launch)
             && self.conversation_id != 0 && self.anchor_conversation_id != 0
             && self.conversation_id != self.anchor_conversation_id
@@ -523,7 +500,6 @@ enum RuntimeEvent {
     HistoryEnd { conversation_id: u64 },
     Conversation { conversation_id: Option<u64>, messages: Vec<Message>, tools: Vec<ToolSummary>, streaming_text: String, working: bool },
     Operation { operation_id: String, conversation_id: u64, operation: serde_json::Value },
-    Workflow { calls: Vec<serde_json::Value> },
     NativeProjection { calls: Vec<serde_json::Value>, confirmations: Vec<serde_json::Value> },
     ApprovalAnswered { command_id: u64, accepted: bool, #[serde(default)] error: Option<native::WireError> },
     NativeNodeResult { command_id: u64, ok: bool, #[serde(default)] value: serde_json::Value, error: Option<native::WireError> },
@@ -545,8 +521,6 @@ struct Metadata<S, L, O> {
     anchor_conversation_id: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     launch_run_id: Option<S>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    workflow_version: Option<u8>,
     #[serde(default, skip_serializing_if = "RuntimeKind::is_legacy")]
     runtime_kind: RuntimeKind,
     cwd: S,
@@ -570,11 +544,32 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/api/chats/pi-durable/{id}", get(read_chat))
         .route("/api/chats/pi-durable/{id}/resume", post(resume))
         .route("/api/chats/pi-durable/{id}/input", post(submit_input))
-        .route("/api/chats/pi-durable/{id}/confirm", post(workflow::confirm))
+        .route("/api/chats/pi-durable/{id}/confirm", post(confirm))
         .route("/api/chats/pi-durable/{id}/abort", post(abort_chat))
         .route("/api/chats/pi-durable/{id}/release", post(release_chat))
         .route("/api/chats/pi-durable/{id}/events", get(events))
         .route("/api/chats/pi-durable/events", get(workspace_events))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ConfirmRequest { run_id: String, confirmation_id: String, approved: bool, #[serde(default)] parameters: Option<serde_json::Value> }
+
+async fn confirm(State(state): State<AppState>, ChatPath(id): ChatPath<String>, Json(request): Json<ConfirmRequest>) -> Response {
+    let Some(chat) = state.pi_durable.get(&id) else { return not_found(); };
+    if chat.run_id != request.run_id { return rejected(StatusCode::CONFLICT, "durable-run-mismatch", "该操作不属于此 Chat 的运行实例。"); }
+    if chat.runtime_kind != RuntimeKind::Native {
+        return rejected(StatusCode::CONFLICT, "durable-approval-unavailable", "该 Chat 不接受原生审批。");
+    }
+    if request.confirmation_id.trim().is_empty() || request.confirmation_id.len() > 128 {
+        return rejected(StatusCode::BAD_REQUEST, "invalid-durable-approval", "审批标识必须非空且不得超过 128 字节。");
+    }
+    match chat.answer_native_approval(&request.confirmation_id, request.approved, request.parameters.as_ref()).await {
+        Ok(true) => {}
+        Ok(false) => return rejected(StatusCode::CONFLICT, "durable-approval-unavailable", "该审批已关闭或不接受此决定。"),
+        Err(response) => return response,
+    }
+    Json(serde_json::json!({"chatId":id,"runId":request.run_id,"confirmationId":request.confirmation_id,"approved":request.approved})).into_response()
 }
 
 async fn launch(State(state): State<AppState>, Json(request): Json<LaunchRequest>) -> Response {
@@ -588,16 +583,8 @@ async fn launch(State(state): State<AppState>, Json(request): Json<LaunchRequest
     let PreparedLaunch { launch, cwd, source_task_id, launch_options, initial_input, purpose } = prepared;
     if let Err(response) = check_purpose(purpose, &config, &state.chief, &id) { return response; }
     let runtime_kind = RuntimeKind::selected(purpose, &config);
-    let instructions = if purpose.is_some() && runtime_kind.is_legacy() {
-        let fixed = &launch_options.as_ref().expect("chief uses a Task").trigger.prompt;
-        match state.prompts.chief(fixed, None, "", &[]) {
-            Ok(instructions) if instructions.len() <= MAX_INPUT => Some(instructions),
-            Ok(_) => return rejected(StatusCode::BAD_REQUEST, "invalid-durable-input", "初始指示不得超过 64 KiB。"),
-            Err(error) => return HttpError(chats::Error::Invalid("prompt-dictionary-invalid", error.to_string())).into_response(),
-        }
-    } else { None };
     let metadata = Metadata { chat_id: id, conversation_id: 0, anchor_conversation_id: None, launch_run_id: None,
-        workflow_version: runtime_kind.workflow_version(purpose), runtime_kind, cwd, launch, source_task_id, launch_options, purpose, instructions };
+        runtime_kind, cwd, launch, source_task_id, launch_options, purpose, instructions: None };
     let Ok(chat) = Chat::new(metadata, None, state.chief) else { return identity_failed(); };
     runtime.chats.lock().unwrap().insert(chat.id.clone(), Arc::clone(&chat));
     startup(runtime, chat, config, initial_input, None).await
@@ -625,12 +612,6 @@ async fn resume(State(state): State<AppState>, ChatPath(id): ChatPath<String>) -
     }
     let original = metadata.anchor_conversation_id.unwrap_or(metadata.conversation_id);
     if let Err(response) = check_purpose(metadata.purpose, &config, &state.chief, &metadata.chat_id) { return response; }
-    let map_start = if metadata.purpose == Some(Purpose::Manager) && metadata.runtime_kind.is_legacy() {
-        match workflow::saved_scheduler_plan(&state, &metadata.chat_id) {
-            Ok(plan) => Some(map::MapStart::Legacy(plan)),
-            Err(error) => return (StatusCode::BAD_GATEWAY, Json(error)).into_response(),
-        }
-    } else { None };
     let Ok(chat) = Chat::new(metadata, Some(original), state.chief) else { return identity_failed(); };
     {
         use std::collections::hash_map::Entry;
@@ -639,7 +620,7 @@ async fn resume(State(state): State<AppState>, ChatPath(id): ChatPath<String>) -
             Entry::Vacant(entry) => { entry.insert(Arc::clone(&chat)); }
         }
     }
-    startup(runtime, chat, config, String::new(), map_start).await
+    startup(runtime, chat, config, String::new(), None).await
 }
 
 fn existing_run(chat: &Chat) -> Response {
@@ -961,7 +942,6 @@ async fn abort_chat(State(state): State<AppState>, ChatPath(id): ChatPath<String
         return rejected(StatusCode::CONFLICT, "durable-abort-unavailable", "该 Chat 运行实例当前不可中止。");
     }
     // Dispatch and track completion even when the HTTP client goes away.
-    if chat.runtime_kind.is_legacy() { chat.confirmations.cancel_all(&chat); }
     let abort = tokio::spawn(async move {
         let writer = Arc::clone(&chat.stdin);
         let bytes = encode_command(&Command::Abort { command_id }).expect("serializable abort command");
@@ -1058,7 +1038,6 @@ impl Chat {
             status: watch::Sender::new(initial), process: Mutex::new(None),
             stdin: Arc::default(), next_command: AtomicU64::new(1), pending: Mutex::default(),
             runtime_kind, approval_replies: Mutex::default(), native_node_replies: Mutex::default(), native_report_replies: Mutex::default(),
-            confirmations: workflow::Confirmations::default(),
             chief, chief_claim: Mutex::default(),
         }))
     }
@@ -1070,7 +1049,7 @@ impl Chat {
         let view = self.status.borrow();
         serde_json::to_vec(&Metadata { chat_id: self.id.as_str(), conversation_id, anchor_conversation_id,
             launch_run_id: (self.purpose == Some(Purpose::Manager)).then(|| self.launch_run_id.as_deref().unwrap_or(&self.run_id)),
-            workflow_version: self.runtime_kind.workflow_version(self.purpose), runtime_kind: self.runtime_kind,
+            runtime_kind: self.runtime_kind,
             cwd: self.cwd.as_str(), launch: &self.launch,
             source_task_id: view.source_task_id.as_deref(), launch_options: view.launch_options.as_ref(),
             purpose: self.purpose, instructions: self.instructions.as_deref(),
@@ -1094,8 +1073,6 @@ impl Chat {
                 approvals.clear();
                 true
             });
-        } else {
-            self.confirmations.cancel_all(self);
         }
         if let Some(claim) = self.chief_claim.lock().unwrap().take() { let _ = self.chief.release(&claim); }
     }
@@ -1153,16 +1130,6 @@ impl Chat {
                 }
                 _ => None,
             },
-            workflow: self.purpose.filter(|_| self.runtime_kind.is_legacy()).map(|purpose| {
-                let module_path = config.runtime_module.as_deref().expect("workflow module validated");
-                match purpose {
-                    Purpose::Chief => WorkflowInit::Chief { module_path, instructions: self.instructions.as_deref() },
-                    Purpose::Manager => {
-                        let Some(map::MapStart::Legacy(plan)) = &map_start else { unreachable!("standalone plan validated") };
-                        WorkflowInit::ManagerStart { module_path, launch_id: &self.id, plan }
-                    }
-                }
-            }),
         };
         let bytes = encode_command(&init).expect("serializable Chat initialization");
         *self.stdin.lock().unwrap() = Some(stdin);
@@ -1293,16 +1260,9 @@ impl Chat {
                 if let Some(sender) = replies.lock().unwrap().remove(&command_id) { let _ = sender.send(reply); }
                 Ok(())
             }
-            RuntimeEvent::Operation { operation_id, conversation_id, operation } => {
+            RuntimeEvent::Operation { operation_id, conversation_id, operation } if self.runtime_kind == RuntimeKind::Native => {
                 let state = host.upgrade().ok_or_else(|| FailureCode::InvalidProtocol.failure())?;
-                match self.runtime_kind {
-                    RuntimeKind::Legacy => tokio::spawn(workflow::handle(state, self.clone(), operation_id, conversation_id, operation)),
-                    RuntimeKind::Native => tokio::spawn(native::handle(state, self.clone(), operation_id, conversation_id, operation)),
-                };
-                Ok(())
-            }
-            RuntimeEvent::Workflow { calls } if self.runtime_kind.is_legacy() && self.purpose.is_some() => {
-                self.status.send_modify(|view| view.workflow = Some(serde_json::json!({"calls":calls})));
+                tokio::spawn(native::handle(state, self.clone(), operation_id, conversation_id, operation));
                 Ok(())
             }
             RuntimeEvent::Conversation { conversation_id, messages, tools, streaming_text, working } => {

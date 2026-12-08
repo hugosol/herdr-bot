@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 pub(crate) const PREVIEW_MS: u64 = 120_000;
 
 #[derive(Clone, Copy)]
-pub(crate) enum Scope { Scheduler, ChiefNative, ChiefDurable, ParentNative, ParentDurable, Trigger }
+pub(crate) enum Scope { Scheduler, ChiefNative, ChiefDurable, ParentNative, Trigger }
 
 #[derive(Clone, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -82,7 +82,7 @@ pub(crate) async fn inspect(
     let compatible = match scope {
         Scope::Scheduler => true,
         Scope::ChiefNative | Scope::ParentNative => !durable,
-        Scope::ChiefDurable | Scope::ParentDurable | Scope::Trigger => true,
+        Scope::ChiefDurable | Scope::Trigger => true,
     };
     if !compatible {
         return Err(issue("manager-runtime-incompatible", "manager", format!("此发起入口不能使用 {} manager Task。", task.agent.label())));
@@ -418,13 +418,10 @@ pub(crate) async fn commit(state: AppState, id: String, approved: bool) -> Resul
             Manager::Durable { config, input } => {
                 let title = checked.run.naming.manager_title();
                 use crate::pi_durable::SchedulerMap;
-                let start = if crate::pi_durable::native_map_runtime(&state) {
-                    SchedulerMap::Native { manager: config, map, definition: checked.run.map, input }
-                } else {
-                    let plan = crate::pi_durable::workflow::scheduler_plan(&state, &id, &map, checked.run.map, &options.zone, config, input)
-                        .map_err(|e| record_rejection(&state, &id, journal_error(e.message)))?;
-                    SchedulerMap::Legacy(plan)
-                };
+                if !crate::pi_durable::native_map_runtime(&state) {
+                    return Err(record_rejection(&state, &id, journal_error("未配置原生 durable Map 运行环境。")));
+                }
+                let start = SchedulerMap::Native { manager: config, map, definition: checked.run.map, input };
                 if deliberate_copy {
                     prelaunch::consume_durable(&state, &run_id, &id).await.map_err(|error| record_rejection(&state, &id, error))?;
                 }

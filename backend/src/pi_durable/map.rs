@@ -21,33 +21,25 @@ pub(crate) fn check_map_runtime(state: &AppState) -> Result<(), &'static str> {
 pub(crate) fn supported_thinking(value: &str) -> bool { Thinking::parse(value).is_some() }
 
 pub(crate) enum SchedulerMap {
-    Legacy(Value),
     Native { manager: crate::runs::launch::ManagerConfig, map: String, definition: crate::scheduler::maps::WorkflowMap, input: crate::runs::launch::DurableInput },
 }
 
 pub(super) enum MapStart {
-    Legacy(Value),
     Native { map: String, definition: Value, request: String, parameters: std::collections::BTreeMap<String, Value>, files: Vec<crate::runs::launch::Binding> },
 }
 
 pub(crate) async fn start_map(state: &AppState, id: &str, title: &str, task: &crate::tasks::Task, zone_id: &str, start: SchedulerMap) -> Option<Value> {
+    if !native_map_runtime(state) { return None; }
     let runtime = Arc::clone(&state.pi_durable);
     let config = runtime.config.clone()?;
-    let (runtime_kind, cwd, model, thinking, instructions, start) = match start {
-        SchedulerMap::Legacy(plan) => {
-            let manager = &plan["manager"];
-            (RuntimeKind::Legacy, manager["cwd"].as_str()?.to_owned(), manager["model"].as_str()?.to_owned(),
-                Thinking::parse(manager["thinking"].as_str()?)?, None, MapStart::Legacy(plan))
-        }
-        SchedulerMap::Native { manager, map, definition, input } => {
-            (RuntimeKind::Native, manager.cwd, manager.model, Thinking::parse(&manager.thinking)?, Some(manager.prompt),
-                MapStart::Native { map, definition: native::map_definition(definition), request: input.input, parameters: input.parameters, files: input.files })
-        }
-    };
+    let SchedulerMap::Native { manager, map, definition, input } = start;
+    let start = MapStart::Native { map, definition: native::map_definition(definition), request: input.input, parameters: input.parameters, files: input.files };
+    let (cwd, model, thinking, instructions) = (manager.cwd, manager.model, Thinking::parse(&manager.thinking)?, Some(manager.prompt));
+    let runtime_kind = RuntimeKind::Native;
     let purpose = Some(Purpose::Manager);
     let launch = Launch { zone_id: zone_id.into(), name: title.into(), model, thinking };
     let metadata = Metadata { chat_id: id.to_owned(), conversation_id: 0, anchor_conversation_id: None,
-        launch_run_id: None, workflow_version: runtime_kind.workflow_version(purpose), runtime_kind, cwd, launch,
+        launch_run_id: None, runtime_kind, cwd, launch,
         source_task_id: Some(task.id.clone()), launch_options: Some(TaskLaunchOptions {
             agent: task.agent, trigger: task.trigger.clone(), chat_name_rule: task.chat_name.clone(), input: None,
         }), purpose, instructions };
@@ -89,27 +81,26 @@ pub(super) fn recover_metadata(runtime: &Runtime, storage: &Path, id: &str) -> R
     }
     history::validate_workflow(&metadata)?;
     let run_id = metadata.launch_run_id.as_deref().ok_or_else(|| FailureCode::StorageIncomplete.failure())?;
-    let receipt = read_receipt(runtime, storage, id, run_id, id, metadata.runtime_kind)?;
+    let receipt = read_receipt(runtime, storage, id, run_id, id)?;
     metadata.conversation_id = receipt.conversation_id;
     metadata.anchor_conversation_id = Some(receipt.anchor_conversation_id);
     Ok(metadata)
 }
 
-fn read_receipt(runtime: &Runtime, storage: &Path, id: &str, run_id: &str, launch: &str, kind: RuntimeKind) -> Result<MapReceipt, Failure> {
+fn read_receipt(runtime: &Runtime, storage: &Path, id: &str, run_id: &str, launch: &str) -> Result<MapReceipt, Failure> {
     let config = runtime.config.as_ref().ok_or_else(|| FailureCode::StorageIncomplete.failure())?;
     let executable = resolve_node(&config.node).ok_or_else(|| FailureCode::NodeNotFound.failure())?;
     let mut reader = WindowsOwnedRuntime::spawn(&executable, storage, &[runtime.cli.as_os_str(), OsStr::new("--map-launch")])
         .map_err(|error| FailureCode::NodeStartFailed.io(error))?;
     let result = (|| {
-        let mut init = json!({"chatId":id,"runId":run_id,"database":storage.join(DATABASE),"launchId":launch,"commandId":1});
-        if kind == RuntimeKind::Native { init["runtimeKind"] = json!(kind); }
+        let init = json!({"chatId":id,"runId":run_id,"database":storage.join(DATABASE),"launchId":launch,"commandId":1,"runtimeKind":RuntimeKind::Native});
         let bytes = encode_command(&init).map_err(|_| FailureCode::InvalidProtocol.failure())?;
         reader.stdin.take().expect("runtime stdin").write_all(&bytes).map_err(|error| FailureCode::InvalidProtocol.io(error))?;
         let stdout = reader.stdout.take().expect("runtime stdout");
         let frame = read_frame(&mut BufReader::new(stdout), &mut Vec::new())?;
         if frame.chat_id != id || frame.run_id != run_id { return Err(FailureCode::InvalidProtocol.failure()); }
         match frame.event {
-            RuntimeEvent::MapLaunchResult { command_id: 1, launch_id, receipt: Some(receipt) } if launch_id == launch && receipt.matches(launch, kind) => Ok(receipt),
+            RuntimeEvent::MapLaunchResult { command_id: 1, launch_id, receipt: Some(receipt) } if launch_id == launch && receipt.matches(launch) => Ok(receipt),
             RuntimeEvent::MapLaunchResult { .. } => Err(FailureCode::StorageIncomplete.failure()),
             RuntimeEvent::Error { code } => Err(code.failure()),
             _ => Err(FailureCode::InvalidProtocol.failure()),
@@ -119,24 +110,4 @@ fn read_receipt(runtime: &Runtime, storage: &Path, id: &str, run_id: &str, launc
     result
 }
 
-pub(super) async fn read_chat_receipt(state: &AppState, chat: &Chat, launch: &str) -> Option<MapReceipt> {
-    let runtime = state.pi_durable.clone();
-    let storage = runtime.config.as_ref()?.data_directory.join(&chat.id);
-    let (id, run, launch, kind) = (chat.id.clone(), chat.run_id.clone(), launch.to_owned(), chat.runtime_kind);
-    tokio::task::spawn_blocking(move || read_receipt(&runtime, &storage, &id, &run, &launch, kind).ok()).await.ok().flatten()
-}
 
-impl Chat {
-    pub(super) async fn query_map_launch(&self, id: &str) -> Option<MapReceipt> {
-        let command_id = self.next_command.fetch_add(1, Ordering::Relaxed);
-        let (sender, receiver) = oneshot::channel();
-        self.receipts.lock().unwrap().insert(command_id, sender);
-        let result = tokio::time::timeout(INPUT_TIMEOUT, async {
-            self.send_frame(json!({"type":"mapLaunch","launchId":id,"commandId":command_id})).await.ok()?;
-            let (launch, receipt) = receiver.await.ok()?;
-            receipt.filter(|receipt| launch == id && receipt.matches(id, self.runtime_kind))
-        }).await.ok().flatten();
-        self.receipts.lock().unwrap().remove(&command_id);
-        result
-    }
-}

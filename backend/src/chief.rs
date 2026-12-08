@@ -180,8 +180,6 @@ pub(crate) async fn get_current(state: &AppState) -> Result<Option<Claim>, Error
 pub(crate) async fn release(state: &AppState, claim_id: &str) -> Result<Claim, Error> {
     let _membership = state.chief.membership.lock().await;
     let released = state.chief.release(claim_id)?;
-    #[cfg(windows)]
-    if let Some(id) = &released.chat_id { state.pi_durable.revoke_chief(id); }
     Ok(released)
 }
 pub(crate) async fn qualify(state: &AppState, chat_id: &str) -> Result<Claim, Error> {

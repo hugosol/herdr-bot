@@ -16,13 +16,10 @@ export async function receiveNativeChiefReport(native, { commandId, reportId, re
 export function createHostChannel(lines, send) {
   const pending = new Map();
   const commands = [];
-  const events = [];
   let sequence = 0;
   let ended = false;
   let failure;
   let wake;
-  let receive;
-  let delivering = Promise.resolve();
 
   function close(error) {
     if (ended) return;
@@ -31,11 +28,6 @@ export function createHostChannel(lines, send) {
     for (const operation of pending.values()) operation.reject(error ?? new Error('Durable host disconnected'));
     pending.clear();
     wake?.();
-  }
-
-  function deliver(event) {
-    delivering = delivering.then(() => receive(event.conversationId, event.event));
-    delivering.catch(close);
   }
 
   const finished = (async () => {
@@ -50,12 +42,6 @@ export function createHostChannel(lines, send) {
           else if (frame.ok === false && typeof frame.error?.message === 'string') {
             operation.reject(Object.assign(new Error(frame.error.message), { code: frame.error.code }));
           } else operation.reject(new Error('Invalid durable operation receipt'));
-        } else if (frame.type === 'hostEvent') {
-          if (!Number.isSafeInteger(frame.conversationId) || frame.conversationId < 1 || !frame.event) {
-            throw new Error('Invalid durable event target');
-          }
-          if (receive) deliver(frame);
-          else events.push(frame);
         } else {
           commands.push(frame);
           wake?.();
@@ -92,11 +78,6 @@ export function createHostChannel(lines, send) {
         pending.delete(operationId);
         signal?.removeEventListener('abort', abort);
       }
-    },
-    onEvent(handler) {
-      if (receive) throw new Error('Durable event handler already installed');
-      receive = handler;
-      for (const event of events.splice(0)) deliver(event);
     },
     async *commands() {
       for (;;) {

@@ -92,8 +92,7 @@ async function existingDatabase({ expectedAgent, receiptOnly = false } = {}) {
     const metadata = db.prepare('SELECT next_id, next_seq FROM durable_metadata WHERE singleton = 1').get();
     if (schema?.version !== CURRENT_SQLITE_SCHEMA_VERSION || !metadata) throw new StorageError('storage-incomplete');
     const native = init.nativeWorkflow || init.runtimeKind === 'native';
-    const state = native ? await storedDocument(db, 'durable-workflow.state', undefined, 1)
-      : await storedDocument(db, 'workflow.directory', undefined, 2);
+    const state = native ? await storedDocument(db, 'durable-workflow.state', undefined, 1) : undefined;
     if (native && state && state.deployment?.version !== 3) throw new StorageError('storage-incompatible');
     if (receiptOnly) return { db, state };
 
@@ -103,19 +102,16 @@ async function existingDatabase({ expectedAgent, receiptOnly = false } = {}) {
     const root = rootRow && JSON.parse(rootRow.record);
     if (!root || root.id !== anchorId || root.parent || root.owner) throw new StorageError('storage-incomplete');
     const visibleId = managerConversationId ?? anchorId;
-    const standalone = native ? (managerConversationId === undefined ? undefined : chatId) : state?.standaloneLaunchId;
-    if (standalone !== undefined) {
-      const receipt = mapLaunchReceipt(state, standalone);
+    if (native && managerConversationId !== undefined) {
+      const receipt = mapLaunchReceipt(state, chatId);
       const row = getConversation.get(visibleId);
       const manager = row && JSON.parse(row.record);
       if (receipt?.anchorConversationId !== anchorId || managerConversationId !== receipt.conversationId || manager?.owner?.conversationId !== anchorId) {
         throw new StorageError('storage-incomplete');
       }
-      if (native) {
-        const call = state.calls[receipt.callId];
-        if (receipt.launchId !== standalone || call?.conversationId !== managerConversationId ||
-            call.origin?.kind !== 'scheduler' || call.origin.launchId !== standalone) throw new StorageError('storage-incomplete');
-      }
+      const call = state.calls[receipt.callId];
+      if (receipt.launchId !== chatId || call?.conversationId !== managerConversationId ||
+          call.origin?.kind !== 'scheduler' || call.origin.launchId !== chatId) throw new StorageError('storage-incomplete');
     } else if (managerConversationId !== undefined || (native && state?.roles?.[anchorId]?.origin !== 'root')) {
       throw new StorageError('storage-incomplete');
     }
@@ -312,7 +308,6 @@ async function run() {
 
   let registry;
   const channel = createHostChannel(input, send);
-  let workflow;
   let native;
   if (nativeConfig) {
     failure = 'workflow-incompatible';
@@ -337,12 +332,6 @@ async function run() {
   } else {
     registry = createRegistry();
     registry.install(CodingTools);
-    if (init.workflow) {
-      failure = 'runtime-dependency';
-      const { createDurableWorkflow } = await import(pathToFileURL(init.workflow.modulePath).href);
-      workflow = createDurableWorkflow({ sdk, host: channel.operation, context, baseExtensions: [CodingTools] });
-      for (const extension of workflow.extensions) registry.install(extension);
-    }
   }
   failure = resumed ? 'storage-corrupt' : 'storage-initialization';
   let storage;
@@ -365,7 +354,6 @@ async function run() {
     : await Harness.open(storage, { models, registry, env }, context);
   let stopWorkflow;
   try {
-    workflow?.attach(harness);
     let root;
     let visible;
     if (nativeMap) {
@@ -381,20 +369,6 @@ async function run() {
       visible = root;
     }
     if (!root || !visible) throw new StorageError('storage-incomplete');
-    if (workflow) {
-      const { mode, launchId, plan, instructions } = init.workflow;
-      if (mode === 'manager-start') {
-        const receipt = await workflow.openStandalone(root, resumed ? { launchId, conversationId: managerConversationId } : { launchId, plan });
-        visible = await harness.conversation(receipt.conversationId, context);
-        if (!visible) throw new StorageError('storage-incomplete');
-      } else if (mode === 'chief') {
-        await workflow.openChief(root, { instructions });
-      } else {
-        failure = 'invalid-protocol';
-        throw new Error();
-      }
-    }
-    const receiveHostEvents = () => workflow && channel.onEvent((target, event) => workflow.deliver(target, event));
     const watch = await visible.watch(context, { min: 100 });
     const project = toolTranscript(visible.id);
     let previousText = '';
@@ -408,7 +382,6 @@ async function run() {
     }
     await send({ type: 'ready', conversationId: root.id, ...(visible.id !== root.id && { managerConversationId: visible.id }), pid: process.pid });
     if (native) stopWorkflow = observeNativeWorkflow(harness, native, encode, write);
-    else if (workflow) stopWorkflow = workflow.onChange(snapshot => send({ type: 'workflow', ...snapshot }));
     watch.start(async call => {
       if (call.kind === 'failed') {
         await send({ type: 'error', code: 'observation-failed' });
@@ -427,24 +400,19 @@ async function run() {
         await sendConversation(projected, streamingText, working);
       }
     });
-    if (!resumed) {
-      receiveHostEvents();
-      if (native || visible.id !== root.id) harness.resume();
-    }
+    if (!resumed && native) harness.resume();
     failure = 'invalid-protocol';
     for await (const command of channel.commands()) {
       const { type, commandId, requestId, text, launchId, conversationId } = command;
-      if (type === 'mapLaunch' && (native || workflow)) {
-        const receipt = await (native ?? workflow).mapLaunch(launchId);
+      if (type === 'mapLaunch' && native) {
+        const receipt = await native.mapLaunch(launchId);
         await send({ type: 'mapLaunchResult', commandId, launchId, receipt });
         continue;
       }
       if (!scheduled) {
         if (type !== 'resume') throw new Error();
         scheduled = true;
-        receiveHostEvents();
         harness.resume();
-        await workflow?.recover();
         continue;
       }
       if (type === 'nativeChiefReport' && native) {

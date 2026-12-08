@@ -28,11 +28,6 @@ impl Notification {
     }
 
     #[cfg(windows)]
-    pub(crate) fn durable_submitted() -> Self {
-        Self { status: "submitted", reason: "已写入当前 durable chief 的专用通道；不代表可靠接收、已呈现或已阅读。".into() }
-    }
-
-    #[cfg(windows)]
     pub(crate) fn native_received(process: bool) -> Self {
         let reason = if process { "当前 durable chief 已可靠接收；不代表已呈现、已阅读或验收。" }
             else { "此前已由 durable chief 接收；未重复提交给模型。" };
