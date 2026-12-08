@@ -387,6 +387,56 @@ async fn native_map_node_uses_the_declared_pi_durable_manager() {
 }
 
 #[tokio::test]
+async fn native_map_node_resolves_named_parameters() {
+    let chief = Chief::start().await;
+    let f = &chief.fixture;
+    let manager = Chief::task(f, "Parameter coordinator", "manager", "Coordinate the child Map.").await;
+    fs::create_dir_all(&f.config.scheduler.map_directory).unwrap();
+    let root = json!({"title":"Root map","description":"","map_input_rule":{"files":[
+        {"id":"source","required":true,"parameters":"json"}
+    ]},"nodes":{
+        "child":{"title":"Child Map","bot_id":"child-map","input":"","zone":"work-zone","blocked_by":[],
+            "manager_task_id":manager["id"],"input_rule":[{"type":"run","id":"request","run_file_ref":"source"}]},
+        "task":{"title":"Task","bot_id":"brief-bot","input":"","zone":"work-zone","blocked_by":[],
+            "input_rule":[{"type":"run","id":"request","run_file_ref":"source"}]}
+    }});
+    let child = json!({"title":"Child map","description":"","map_input_rule":{"files":[
+        {"id":"request","required":true,"parameters":"json","schema":{
+            "type":"object","properties":{"topic":{"type":"string"}},"required":["topic"],"additionalProperties":false
+        }},
+        {"id":"brief","required":false}
+    ]},"nodes":{}});
+    fs::write(f.config.scheduler.map_directory.join("root.json"), root.to_string()).unwrap();
+    fs::write(f.config.scheduler.map_directory.join("child.json"), child.to_string()).unwrap();
+    fs::write(f.config.scheduler.bot_directory.join("child-map.json"), json!({"id":"child-map","name":"Child Map Bot","when":"",
+        "description":"","input_rule":"","output_rule":"","map_file":"child.json"}).to_string()).unwrap();
+    let loaded = chief.op("nested-parameters-load", json!({"type":"nativeLoadMap","map":"root.json"})).await;
+    assert!(loaded["ok"].as_bool().unwrap(), "{loaded}");
+    let resolve = |node: &str, parameters: Value| json!({"type":"nativeResolveNode",
+        "parent":{"callId":"call","nodeId":node,"attemptId":"attempt"},"map":"root.json","zoneId":"work-zone",
+        "target":loaded["value"]["nodes"][node]["target"],"request":"","dependencies":[],"parameters":parameters});
+    let parameters = json!({"request":{"topic":"Review the brief"}});
+    let resolved = chief.op("nested-parameters-valid", resolve("child", parameters.clone())).await;
+    assert!(resolved["ok"].as_bool().unwrap(), "{resolved}");
+    assert_eq!(resolved["value"]["kind"], "map");
+    assert_eq!(resolved["value"]["parameters"], parameters);
+    for (id, value, detail) in [
+        ("nested-parameter-missing", json!({}), "requires parameter request"),
+        ("nested-parameter-schema-missing", json!({"request":{}}), "topic: 缺少必填字段"),
+        ("nested-parameter-invalid", json!({"request":{"topic":42}}), "topic: 必须是字符串"),
+        ("nested-parameter-undeclared", json!({"request":{"topic":"Review the brief"},"extra":true}), "does not declare parameter extra"),
+        ("nested-parameter-is-file", json!({"request":{"topic":"Review the brief"},"brief":true}), "input brief is a file"),
+    ] {
+        let refused = chief.op(id, resolve("child", value)).await;
+        assert_eq!(refused["error"]["code"], "native-node-parameters-invalid", "{refused}");
+        assert!(refused["error"]["message"].as_str().unwrap().contains(detail), "{refused}");
+    }
+    let refused = chief.op("task-node-parameters-unsupported", resolve("task", parameters)).await;
+    assert_eq!(refused["error"]["code"], "native-node-parameters-unsupported", "{refused}");
+    chief.close().await;
+}
+
+#[tokio::test]
 async fn native_map_node_binds_child_root_files_from_run_rules() {
     let chief = Chief::start().await;
     let f = &chief.fixture;

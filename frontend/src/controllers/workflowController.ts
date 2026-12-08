@@ -7,7 +7,7 @@ export type RunPreflightInput = {
   zone: string
   userInput: string
   fileInputs?: RunFileInput[]
-  githubExploration?: { githubUrl: string; parentDirectory: string }
+  parameters?: Record<string, Record<string, unknown>>
 }
 export type PreflightIssue = { code: string; target: 'map' | 'node' | 'bot' | 'task' | 'manager' | 'zone' | 'run-input'; message: string; nodeId?: string; botId?: string; taskId?: string; inputId?: string; callChain?: string[] }
 type LaunchRejection = { kind: 'rejected'; message: string; issues: PreflightIssue[]; runId?: string }

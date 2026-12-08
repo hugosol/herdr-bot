@@ -17,7 +17,7 @@ function response(body: unknown): Response {
 
 afterEach(() => { vi.unstubAllGlobals(); window.location.hash = '' })
 
-it('sends GitHub clone fields separately from 本次要求 to both preflight and launch', async () => {
+it('renders Map parameter schema fields and sends them as parameters to preflight and launch', async () => {
   const user = userEvent.setup()
   const file = 'github-repository-exploration.json'
   const calls: { url: string; body: unknown }[] = []
@@ -27,49 +27,34 @@ it('sends GitHub clone fields separately from 本次要求 to both preflight and
     if (url === '/api/zones') return response({ zones: [{ id: 'test/pi-work', path: 'C:/zones/pi-work' }] })
     calls.push({ url, body: JSON.parse(String(init?.body)) })
     if (url === `/api/scheduler/maps/${file}/preflight`) return response({ workspaceName: 'pi-work' })
-    if (url === `/api/scheduler/maps/${file}/launch-preview`) return response({ previewId: 'github-preview', title: '确认 Map 发起', message: 'GitHub 参数预览', expiresAt: Date.now() + 60_000 })
+    if (url === `/api/scheduler/maps/${file}/launch-preview`) return response({ previewId: 'github-preview', title: '确认 Map 发起', message: '参数预览', expiresAt: Date.now() + 60_000 })
     if (url === '/api/workflow/launches/github-preview/commit') return response({ kind: 'native', runId: 'github-run' })
     throw new Error(`Unexpected request ${url}`)
   }))
-  const { container } = render(<RunLaunchForm onDurableLaunched={vi.fn()} file={file} declarations={[{ id: 'clone_request', required: true }]} active onClose={vi.fn()} onNode={vi.fn()} onBot={vi.fn()} onTask={vi.fn()} onZones={vi.fn()} />)
+  const { container } = render(<RunLaunchForm onDurableLaunched={vi.fn()} file={file} declarations={[{
+    id: 'clone_request', required: true, parameters: 'json',
+    schema: { type: 'object', properties: { github_url: { type: 'string', minLength: 1 }, parent_directory: { type: 'string', minLength: 1 } }, required: ['github_url', 'parent_directory'], additionalProperties: false },
+  }]} active onClose={vi.fn()} onNode={vi.fn()} onBot={vi.fn()} onTask={vi.fn()} onZones={vi.fn()} />)
   const manager = screen.getByRole('combobox', { name: '管理者 Task' })
   await waitFor(() => expect(manager).not.toBeDisabled())
   await user.selectOptions(manager, 'pi-manager')
   await user.selectOptions(screen.getByRole('combobox', { name: '管理者 zone' }), 'test/pi-work')
-  const link = screen.getByRole('textbox', { name: 'GitHub 仓库链接' })
-  const parent = screen.getByRole('textbox', { name: '克隆父目录' })
-  const preflight = screen.getByRole('button', { name: '校验启动配置' })
-  const launch = screen.getByRole('button', { name: '发起流程' })
+  const link = screen.getByRole('textbox', { name: /github_url/ })
+  const parent = screen.getByRole('textbox', { name: /parent_directory/ })
   expect(link).toBeRequired()
   expect(parent).toBeRequired()
-  await user.click(preflight)
-  expect(screen.getByRole('alert')).toHaveTextContent('请填写 GitHub 仓库链接。')
-  expect(link).toHaveFocus()
-  await user.type(parent, 'D:/repos')
-  await user.click(launch)
-  expect(link).toHaveFocus()
   await user.type(link, 'https://github.com/example/repo')
-  await user.clear(parent)
-  await user.type(parent, '   ')
-  await user.click(launch)
-  expect(screen.getByRole('alert')).toHaveTextContent('请填写克隆父目录。')
-  expect(parent).toHaveFocus()
-  expect(calls).toEqual([])
-  await user.clear(parent)
   await user.type(parent, 'D:/repos')
-  const requirements = screen.getByRole('textbox', { name: '本次要求' })
+  await user.type(screen.getByRole('textbox', { name: '本次要求' }), '  **梳理 CLI 入口**\n\n只读检查。  ')
   expect(container.querySelectorAll('textarea')).toHaveLength(1)
-  expect(requirements.tagName).toBe('TEXTAREA')
-  await user.type(requirements, '  **梳理 CLI 入口**\n\n只读检查。  ')
   await user.click(screen.getByRole('button', { name: '校验启动配置' }))
   expect(await screen.findByRole('status')).toHaveTextContent('配置校验通过')
   await user.click(screen.getByRole('button', { name: '发起流程' }))
-  expect(window.location.hash).toBe('')
   await user.click(await screen.findByRole('button', { name: '批准本次操作' }))
   await waitFor(() => expect(window.location.hash).toBe('#workflow/github-run'))
   const body = {
     managerTaskId: 'pi-manager', zone: 'test/pi-work', userInput: '  **梳理 CLI 入口**\n\n只读检查。  ',
-    githubExploration: { githubUrl: 'https://github.com/example/repo', parentDirectory: 'D:/repos' },
+    parameters: { clone_request: { github_url: 'https://github.com/example/repo', parent_directory: 'D:/repos' } },
   }
   expect(calls).toEqual([
     { url: '/api/scheduler/maps/github-repository-exploration.json/preflight', body },

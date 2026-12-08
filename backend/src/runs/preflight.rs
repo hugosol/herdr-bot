@@ -4,6 +4,7 @@ use crate::scheduler::{DirectoryError, object_array, with_definitions};
 use crate::scheduler::bots::{BotCatalog, read_bots};
 use crate::scheduler::maps::{WorkflowMap, InputRule, MapFileInput, ResolvedFile, check_child_interface, parse_map, read_map};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::{collections::BTreeMap, path::Path};
 
 
@@ -34,22 +35,8 @@ pub(crate) struct RunPreflightRequest {
     pub user_input: String,
     #[serde(default, deserialize_with = "object_array")]
     pub file_inputs: Vec<ResolvedFile>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub github_exploration: Option<GitHubExploration>,
-}
-
-#[derive(Clone, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct GitHubExploration {
     #[serde(default)]
-    pub github_url: String,
-    #[serde(default)]
-    pub parent_directory: String,
-}
-
-impl GitHubExploration {
-    pub(super) const CLONE: &'static str = "clone_request";
-    pub(crate) const FIELDS: [&'static str; 2] = ["github_url", "parent_directory"];
+    pub parameters: BTreeMap<String, Value>,
 }
 
 #[derive(Serialize)]
@@ -290,28 +277,6 @@ pub(super) fn check_required_inputs(map: &WorkflowMap, files: &[ResolvedFile]) -
     None
 }
 
-fn github_material_issues(declarations: &[MapFileInput], input: &RunPreflightRequest) -> Vec<PreflightIssue> {
-    let Some(github) = input.github_exploration.as_ref() else { return Vec::new() };
-    let mut issues = Vec::new();
-    for (id, value) in [
-        ("github_url", &github.github_url),
-        ("parent_directory", &github.parent_directory),
-    ] {
-        if value.trim().is_empty() {
-            let mut issue = PreflightIssue::new("github-clone-pair-required", "run-input", "GitHub 仓库链接和克隆父目录都必须填写。");
-            issue.input_id = Some(id.into());
-            issues.push(issue);
-        }
-    }
-    let id = GitHubExploration::CLONE;
-    if !declarations.iter().any(|binding| binding.id == id) {
-        issues.push(PreflightIssue::new("run-input-undeclared", "map", format!("Map 未声明表单生成的文件输入：{id}")));
-    } else if input.file_inputs.iter().any(|binding| binding.id == id) {
-        issues.push(PreflightIssue::new("run-input-duplicate", "map", format!("文件输入 {id} 只能由 GitHub 探索表单生成。")));
-    }
-    issues
-}
-
 pub(super) async fn read_source(state: &crate::AppState, name: &str) -> Result<Vec<u8>, PreflightFailure> {
     let directory = state.map_directory.clone();
     let name = name.to_owned();
@@ -340,7 +305,7 @@ pub(super) async fn check_source(state: &crate::AppState, root: DefinitionRoot<'
     }
     let tasks = state.tasks.list().await.map_err(|error| PreflightFailure(vec![PreflightIssue::new(error.code(), "task", error.message())]))?;
     let zones = state.zones.list().await.map_err(|error| PreflightFailure(vec![PreflightIssue::new(error.code(), "zone", error.message())]))?;
-    let mut issues = github_material_issues(map.input_files(), input);
+    let mut issues = Vec::new();
     issues.extend(input_issues(map_name, map.input_files(), &input.file_inputs, false));
     if let Some(issue) = check_role(&tasks, &input.manager_task_id, TaskType::Manager, durable, "manager") { issues.push(issue); }
     let manager_zone = match check_zone(&zones, &input.zone, "manager") {

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { RunFileFields, RunLaunchFields, runLaunchDefaults, useRunLaunchCatalog } from './RunLaunchFields'
+import { RunFileFields, RunLaunchFields, useRunLaunchCatalog } from './RunLaunchFields'
 import type { MapFileInput } from '../../controllers/schedulerController'
 import { preflightRun, prepareRun, previewMapLaunch, type MapLaunchPreview, type PreflightIssue, type RunPreflightInput, type RunPreflightResult } from '../../controllers/workflowController'
 import type { DurableChat } from '../../controllers/chatController'
@@ -20,8 +20,7 @@ type Props = {
 
 /** Preflight and launch share the backend's whole-Map admission check. */
 export function RunLaunchForm({ file, declarations = [], requirements = '', active, onClose, onNode, onBot, onTask, onZones, onDurableLaunched }: Props) {
-  const githubDefaults = runLaunchDefaults(file)
-  const [input, setInput] = useState<RunPreflightInput>({ managerTaskId: '', zone: '', userInput: '', githubExploration: githubDefaults })
+  const [input, setInput] = useState<RunPreflightInput>({ managerTaskId: '', zone: '', userInput: '' })
   const [working, setBusy] = useState(false)
   const [preview, setPreview] = useState<MapLaunchPreview | null>(null)
   const busy = working || preview !== null
@@ -29,26 +28,14 @@ export function RunLaunchForm({ file, declarations = [], requirements = '', acti
   const [result, setResult] = useState<RunPreflightResult | null>(null)
   const [revision, setRevision] = useState(0)
   const { tasks, zones, loading, error: catalogError } = useRunLaunchCatalog(active, revision)
-  const fileDeclarations = input.githubExploration ? declarations.filter(declaration => declaration.id !== 'clone_request') : declarations
-
   function change(patch: Partial<RunPreflightInput>) {
     setInput(value => ({ ...value, ...patch }))
     setResult(null)
     setError(null)
   }
 
-  function githubFieldsValid() {
-    const fields = input.githubExploration
-    if (!fields) return true
-    const missing = !fields.githubUrl.trim() ? 'github_url' : !fields.parentDirectory.trim() ? 'parent_directory' : null
-    if (!missing) return true
-    setError(missing === 'github_url' ? '请填写 GitHub 仓库链接。' : '请填写克隆父目录。')
-    document.getElementById(`run-github-field-${missing}`)?.focus()
-    return false
-  }
-
   async function check() {
-    if (busy || loading || !githubFieldsValid()) return
+    if (busy || loading) return
     setBusy(true)
     setError(null)
     setResult(null)
@@ -58,7 +45,7 @@ export function RunLaunchForm({ file, declarations = [], requirements = '', acti
   }
 
   async function submit(mode: 'prepare' | 'launch') {
-    if (busy || (mode === 'launch' && (loading || !githubFieldsValid()))) return
+    if (busy || (mode === 'launch' && loading)) return
     setBusy(true)
     setError(null)
     setResult(null)
@@ -76,7 +63,6 @@ export function RunLaunchForm({ file, declarations = [], requirements = '', acti
   }
 
   function correction(issue: PreflightIssue) {
-    if (issue.code === 'github-clone-pair-required') return <button type="button" onClick={() => document.getElementById(`run-github-field-${issue.inputId}`)?.focus()}>{issue.inputId === 'github_url' ? '补填 GitHub 仓库链接' : '补填克隆父目录'}</button>
     if (issue.target === 'run-input') return <button type="button" onClick={() => document.getElementById(`run-file-input-${issue.inputId}`)?.focus()}>修正文件输入 {issue.inputId}</button>
     if (issue.taskId) return <>
       <button type="button" onClick={() => onTask(issue.taskId)}>修正 Task {issue.taskId}</button>
@@ -93,7 +79,7 @@ export function RunLaunchForm({ file, declarations = [], requirements = '', acti
     return <button type="button" onClick={onClose}>返回 Map 修正</button>
   }
 
-  return <form className="scheduler-run-form" aria-label="发起 Run" noValidate={input.githubExploration !== undefined} onSubmit={event => { event.preventDefault(); void check() }}>
+  return <form className="scheduler-run-form" aria-label="发起 Run" onSubmit={event => { event.preventDefault(); void check() }}>
     {preview && <MapLaunchConfirmation active={active} key={preview.previewId} preview={preview} onClose={() => setPreview(null)} onStarted={result => {
       setPreview(null)
       if (result.kind === 'durable') onDurableLaunched(result.chat)
@@ -101,15 +87,14 @@ export function RunLaunchForm({ file, declarations = [], requirements = '', acti
     }} />}
     <h3>发起 Map · {file}</h3>
     <p>预启动只复制 Map 并保存当前选项，可留空。发起流程先显示确认预览，批准后自动预启动并执行；管理者按所选 Task 的 agent 启动。</p>
-    {githubDefaults && <label className="scheduler-rule-toggle"><input type="checkbox" checked={input.githubExploration !== undefined} disabled={busy} onChange={event => change({ githubExploration: event.target.checked ? githubDefaults : undefined })} /> 使用 GitHub 探索表单生成材料</label>}
-    <RunLaunchFields input={input} onChange={change} tasks={tasks} zones={zones} loading={loading} busy={busy}
+    <RunLaunchFields input={input} onChange={change} declarations={declarations} tasks={tasks} zones={zones} loading={loading} busy={busy}
       requirements={requirements} prefix="run" manageTasks={() => onTask()} manageZones={onZones} />
-    {(!input.githubExploration || fileDeclarations.length > 0) && <RunFileFields declarations={fileDeclarations} disabled={busy} prefix="run"
+    <RunFileFields declarations={declarations} disabled={busy} prefix="run"
       pathFor={id => input.fileInputs?.find(binding => binding.id === id)?.path ?? ''}
       onPath={(id, path) => change({ fileInputs: [
         ...(input.fileInputs ?? []).filter(binding => binding.id !== id),
         ...(path === '' ? [] : [{ id, path }]),
-      ] })} />}
+      ] })} />
     {loading && <p role="status">正在读取启动选项……</p>}
     {catalogError && <p role="alert">{catalogError}</p>}
     {error && <p role="alert">{error}</p>}

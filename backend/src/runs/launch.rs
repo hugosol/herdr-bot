@@ -81,8 +81,8 @@ pub(crate) async fn inspect(
     let durable = task.agent == Agent::PiDurable;
     let compatible = match scope {
         Scope::Scheduler => true,
-        Scope::ChiefNative | Scope::ParentNative | Scope::Trigger => !durable,
-        Scope::ChiefDurable | Scope::ParentDurable => durable,
+        Scope::ChiefNative | Scope::ParentNative => !durable,
+        Scope::ChiefDurable | Scope::ParentDurable | Scope::Trigger => true,
     };
     if !compatible {
         return Err(issue("manager-runtime-incompatible", "manager", format!("此发起入口不能使用 {} manager Task。", task.agent.label())));
@@ -91,36 +91,31 @@ pub(crate) async fn inspect(
         Some(source) => (DefinitionRoot::Copy { source_name: map }, source),
         None => (DefinitionRoot::Shared(map), source(state, map).await?),
     };
+    if !durable && !options.parameters.is_empty() {
+        return Err(issue("durable-manager-required", "manager", "带参数的 Map 只支持 pi-durable manager。"));
+    }
     let native_invocation = durable && matches!(scope, Scope::Scheduler | Scope::ChiefDurable) && crate::pi_durable::native_map_runtime(state);
     let native_scheduler = native_invocation && matches!(scope, Scope::Scheduler);
-    if native_invocation && !native_scheduler && options.github_exploration.is_some() {
-        return Err(issue("native-github-form-unsupported", "run-input", "原生 durable chief 不支持 GitHub 探索表单。"));
-    }
     let run = preflight::check_source(state, root, source, options, durable).await?;
-    if native_scheduler {
-        let map = &run.map;
-        if options.github_exploration.is_some() && !matches!(map.parameter_format(preflight::GitHubExploration::CLONE), Some(MapParameterFormat::Json)) {
-            return Err(issue("native-github-form-unsupported", "run-input", "原生 durable Map 未声明 GitHub 探索参数。"));
-        }
-    } else if native_invocation { native_named_parameters(&run.map, named.as_ref())?; }
+    if native_invocation && !native_scheduler { native_named_parameters(&run.map, named.as_ref())?; }
     validate_output(&run.map, output)?;
-    let parameters = match &named {
-        Some(_) => BTreeMap::new(),
-        None => parameters_from_files(&run.map, &options.file_inputs)?,
+    let parameters = if let Some(input) = &named {
+        input.parameters.clone()
+    } else if durable {
+        options.parameters.clone()
+    } else {
+        parameters_from_files(&run.map, &options.file_inputs)?
     };
     let manager = if durable {
         crate::pi_durable::check_map_runtime(state).map_err(|message| issue("durable-workflow-not-configured", "manager", message))?;
-        let mut input = named.unwrap_or_else(|| DurableInput {
+        if options.file_inputs.iter().any(|file| parameters.contains_key(&file.id)) {
+            return Err(issue("run-input-duplicate", "run-input", "同一 Map 输入不能同时作为参数和文件提交。"));
+        }
+        let input = named.unwrap_or_else(|| DurableInput {
             input: options.user_input.clone(), parameters: parameters.clone(),
             files: options.file_inputs.iter().filter(|file| !parameters.contains_key(&file.id))
                 .map(|file| Binding { id: file.id.clone(), path: file.path.clone(), zone_id: None }).collect(),
         });
-        if let Some(github) = &options.github_exploration {
-            input.parameters.insert(preflight::GitHubExploration::CLONE.into(), json!({
-                "github_url": github.github_url,
-                "parent_directory": github.parent_directory,
-            }));
-        }
         validate_input(&run.map, &input)?;
         for file in run.map.input_files() {
             let Some(schema) = &file.schema else { continue };
@@ -141,12 +136,6 @@ pub(crate) async fn inspect(
                 }).collect::<Vec<_>>().join("；");
                 return Err(issue("run-parameter-invalid", "run-input", format!("参数 {} 无效：{}", file.id, detail)));
             }
-        }
-        if native_scheduler && let Some(clone) = input.parameters.get(preflight::GitHubExploration::CLONE)
-            && !clone.as_object().is_some_and(|fields| fields.len() == 2
-                && preflight::GitHubExploration::FIELDS.iter().all(|key|
-                    fields.get(*key).and_then(Value::as_str).is_some_and(|text| !text.trim().is_empty()))) {
-            return Err(issue("run-parameter-invalid", "run-input", "clone_request 必须包含非空 github_url 和 parent_directory，且不接受其他字段。"));
         }
         let config = durable_manager(state, &task, run.zone_bindings[&options.zone].clone())?;
         Manager::Durable { config, input }
@@ -238,7 +227,7 @@ impl Checked {
         };
         json!({"map":map,"mapTitle":self.run.map.title,"managerTaskId":self.task.id,"manager":self.task.name,"agent":self.task.agent,
             "zoneId":options.zone,"cwd":self.run.zone_bindings[&options.zone],"businessInput":options.user_input,
-            "parameters":parameters,"materials":request,"githubExploration":options.github_exploration,"outputRequirements":output,
+            "parameters":parameters,"materials":request,"outputRequirements":output,
             "mapOutputs":self.run.map.map_output_rule})
     }
 }

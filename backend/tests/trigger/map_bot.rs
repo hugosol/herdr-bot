@@ -48,36 +48,6 @@ fn rule(id: &str, manager: &Value) -> Value {
     },"fallbacks":[]})
 }
 
-#[tokio::test]
-async fn live_edit_map_validation_preflights_github_inputs_without_writing_materials_or_runs() {
-    let fixture = Fixture::new();
-    let manager = configure(&fixture).await;
-    let meta = fixture.path().join("meta-data");
-    let mut map: Value = serde_json::from_slice(&fs::read(meta.join("workflow-maps/bound.json")).unwrap()).unwrap();
-    map["map_input_rule"]["files"].as_array_mut().unwrap().push(json!({"id":"clone_request","required":true}));
-    fs::write(meta.join("workflow-maps/github-repository-exploration.json"), map.to_string()).unwrap();
-    let bot_path = meta.join("bots/flow.json");
-    let mut bot: Value = serde_json::from_slice(&fs::read(&bot_path).unwrap()).unwrap();
-    bot["map_file"] = json!("github-repository-exploration.json");
-    fs::write(bot_path, bot.to_string()).unwrap();
-
-    let backend = fixture.start().await;
-    let mut action = rule("map-validate", &manager)["action"].clone();
-    let url = "/api/triggers/validate-action";
-    assert_eq!(ok(post_json_over_tcp(backend.addr, url, &json!({"action":action}).to_string()).await), json!({"valid":true}));
-    action["github_exploration"] = json!({"parentDirectory":fixture.path()});
-    let response = post_json_over_tcp(backend.addr, url, &json!({"action":action}).to_string()).await;
-    assert_eq!(response.status, 400, "{}", response.body);
-    assert_eq!(serde_json::from_str::<Value>(&response.body).unwrap()["code"], "run-preflight-rejected");
-    action["github_exploration"] = json!({"githubUrl":"https://example.invalid/owned/repo","parentDirectory":fixture.path()});
-    assert_eq!(ok(post_json_over_tcp(backend.addr, url, &json!({"action":action}).to_string()).await), json!({"valid":true}));
-    assert_eq!(ok(get_over_tcp(backend.addr, "/api/workflow/runs").await)["runs"], json!([]));
-    assert_eq!(ok(get_over_tcp(backend.addr, "/api/chats/history").await)["total"], 0);
-    assert!(!fixture.path().join("selected/.manager-zone").exists());
-    assert!(!fixture.path().join(".data/suites").exists());
-    assert!(fixture.host.calls().is_empty());
-}
-
 fn log(fixture: &Fixture) -> String {
     fs::read_to_string(fixture.path().join("backend.stderr")).unwrap()
 }

@@ -172,11 +172,42 @@ async fn close_node(state: &AppState, root: &Chat, parent: Parent, chat_id: &str
     Ok(json!({"closed":true}))
 }
 
-fn check_child_map_files(state: &AppState, map: &str, files: &[Binding]) -> Result<(), WireError> {
-    // The child definition is loaded by the extension when the node dispatches.
-    // Validate file bindings only when its declarations are readable; a missing or
-    // invalid Map keeps its existing error at that later load.
-    let Ok(child) = read_map(state, map) else { return Ok(()) };
+fn check_child_map_parameters(child: &WorkflowMap, map: &str, parameters: &BTreeMap<String, Value>) -> Result<(), WireError> {
+    let invalid = |message| WireError::new("native-node-parameters-invalid", message);
+    let declared = child.input_files();
+    for (id, value) in parameters {
+        let Some(input) = declared.iter().find(|input| input.id == *id) else {
+            return Err(invalid(format!("Child Map {map} does not declare parameter {id}")));
+        };
+        match input.parameters {
+            None => return Err(invalid(format!("Child Map {map} input {id} is a file, not a named parameter"))),
+            Some(MapParameterFormat::Text) if !value.is_string() => {
+                return Err(invalid(format!("Child Map {map} parameter {id} must be a string")));
+            }
+            Some(MapParameterFormat::Text) => {}
+            Some(MapParameterFormat::Json) => {
+                let Some(schema) = &input.schema else { continue };
+                let issues = maps::validate_parameter_value(schema, value);
+                if !issues.is_empty() {
+                    let details = issues.into_iter().map(|issue| if issue.path.is_empty() {
+                        issue.message
+                    } else {
+                        format!("{}: {}", issue.path, issue.message)
+                    }).collect::<Vec<_>>().join(" ");
+                    return Err(invalid(format!("Child Map {map} parameter {id} is invalid: {details}")));
+                }
+            }
+        }
+    }
+    for input in declared.iter().filter(|input| input.parameters.is_some() && input.required) {
+        if !parameters.contains_key(&input.id) {
+            return Err(invalid(format!("Child Map {map} requires parameter {}", input.id)));
+        }
+    }
+    Ok(())
+}
+
+fn check_child_map_files(child: &WorkflowMap, map: &str, files: &[Binding]) -> Result<(), WireError> {
     let declared = child.input_files();
     let mut seen = std::collections::BTreeSet::new();
     for file in files {
@@ -238,15 +269,19 @@ async fn node_files(state: &AppState, root: &Chat, invocation_zone: Option<&str>
 
 async fn resolve_node(state: &AppState, root: &Chat, invocation_zone: Option<&str>, target: Target, dependencies: Vec<Dependency>, parameters: BTreeMap<String, Value>, invocation_files: Vec<Binding>) -> NodeReply {
     let bot = bots::resolve_bot(&state.bot_directory, &target.bot_id).map_err(|e| WireError::invalid(e.message))?;
-    if bot.script.is_none() && !parameters.is_empty() {
-        return Err(WireError::new("native-node-parameters-unsupported", "Only native Script Bot nodes accept named parameters"));
+    if bot.script.is_none() && bot.map_file.is_none() && !parameters.is_empty() {
+        return Err(WireError::new("native-node-parameters-unsupported", "Task Bot nodes do not accept named parameters"));
     }
     if target.end_node && (bot.script.is_some() || bot.map_file.is_some()) {
         return Err(WireError::invalid("End node target must be a normal Task Bot"));
     }
     let files = node_files(state, root, invocation_zone, target.input_rule, &dependencies, &invocation_files).await?;
     if let Some(map) = bot.map_file {
-        check_child_map_files(state, &map, &files)?;
+        // Missing or invalid child definitions are reported when the extension loads the Map.
+        if let Ok(child) = read_map(state, &map) {
+            check_child_map_files(&child, &map, &files)?;
+            check_child_map_parameters(&child, &map, &parameters)?;
+        }
         let manager_id = target.manager_task_id.as_deref().filter(|id| !id.trim().is_empty())
             .ok_or_else(|| WireError::new("native-manager-required", "Map 型 Bot 节点缺少 manager_task_id。"))?;
         let task = state.tasks.get(manager_id).await
@@ -265,6 +300,7 @@ async fn resolve_node(state: &AppState, root: &Chat, invocation_zone: Option<&st
         let mut resolved = json!({"kind":"map","map":map,"zoneId":zone,"cwd":cwd,"model":{"provider":provider,"modelId":model_id},
             "instructions":manager.prompt,"thinkingLevel":manager.thinking});
         if !files.is_empty() { resolved["files"] = json!(files); }
+        if !parameters.is_empty() { resolved["parameters"] = json!(parameters); }
         return Ok(resolved);
     }
     let (zone_id, cwd) = if let Some(id) = target.zone.input_id() {

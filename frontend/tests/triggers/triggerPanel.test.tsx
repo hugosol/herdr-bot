@@ -238,14 +238,17 @@ describe('Trigger panel', () => {
     }) })
   })
 
-  it('keeps GitHub Map fields separate from the saved Run requirements', async () => {
+  it('sends generic Map parameters separate from the saved Run requirements', async () => {
     const rule = definition('repo-review', call('repo', { manager_task_id: 'manager', input: 'Review the workflow' }))
     const file = 'github-repository-exploration.json'
     let validated: unknown
     mockReads(() => json({ revision: 'original', items: [item(0, rule)] }), {
       '/api/scheduler/bots': () => json({ bots: [bot('repo', 'Repo Map', { map_file: file })] }),
       '/api/scheduler/maps': () => json({ files: [file] }),
-      [`/api/scheduler/maps/${file}`]: () => json({ title: 'Repo Map', description: '', nodes: {}, map_input_rule: { files: [{ id: 'clone_request', required: true }] } }),
+      [`/api/scheduler/maps/${file}`]: () => json({ title: 'Repo Map', description: '', nodes: {}, map_input_rule: { files: [{
+        id: 'clone_request', required: true, parameters: 'json',
+        schema: { type: 'object', properties: { github_url: { type: 'string', minLength: 1 }, parent_directory: { type: 'string', minLength: 1 } }, required: ['github_url', 'parent_directory'], additionalProperties: false },
+      }] } }),
     }, {
       '/api/triggers/validate-action': action => { validated = action; return json({ valid: true }) },
     })
@@ -255,12 +258,12 @@ describe('Trigger panel', () => {
     await user.click(screen.getByRole('button', { name: '编辑规则' }))
     await user.click(screen.getByRole('button', { name: '编辑发起配置' }))
     const dialog = within(await screen.findByRole('dialog', { name: '发起配置' }))
-    await user.type(dialog.getByLabelText('GitHub 仓库链接'), 'https://github.com/example/repo')
-    await user.type(dialog.getByLabelText('克隆父目录'), 'D:/repos')
+    await user.type(dialog.getByLabelText(/github_url/), 'https://github.com/example/repo')
+    await user.type(dialog.getByLabelText(/parent_directory/), 'D:/repos')
     await user.click(dialog.getByRole('button', { name: '确认发起配置' }))
-    expect(await screen.findByText('https://github.com/example/repo')).toBeVisible()
+    expect(await screen.findByText(/https:\/\/github.com\/example\/repo/)).toBeVisible()
     expect(validated).toEqual({ action: call('repo', { manager_task_id: 'manager', input: 'Review the workflow',
-      github_exploration: { githubUrl: 'https://github.com/example/repo', parentDirectory: 'D:/repos' },
+      parameters: { clone_request: { github_url: 'https://github.com/example/repo', parent_directory: 'D:/repos' } },
     }) })
   })
 

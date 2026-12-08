@@ -56,50 +56,6 @@ pub(super) fn material_directory(zone: &str, id: &str) -> PathBuf {
     std::path::Path::new(zone).join(".manager-zone").join(".workflow").join(id)
 }
 
-pub(super) async fn write_github_materials(
-    state: &AppState,
-    zone: &str,
-    id: &str,
-    github: &preflight::GitHubExploration,
-) -> Result<ResolvedFile, String> {
-    use preflight::GitHubExploration as GitHub;
-    use std::io::{Error, ErrorKind};
-
-    #[derive(Serialize)]
-    struct CloneRequest<'a> {
-        github_url: &'a str,
-        parent_directory: &'a str,
-    }
-
-    let clone = serde_json::to_vec(&CloneRequest {
-        github_url: &github.github_url,
-        parent_directory: &github.parent_directory,
-    }).map_err(|e| e.to_string())?;
-
-    let directory = material_directory(zone, id);
-    let scope = directory.parent().expect("material parent").to_path_buf();
-    let zone = PathBuf::from(zone);
-    let state = state.clone();
-    let failed = |e| format!("无法写入 Run 启动材料，未发起管理者 Chat：{e}");
-    tokio::task::spawn_blocking(move || state.runs.files.with(std::slice::from_ref(&scope), |access| {
-        // Do not follow a link or recreate a removed manager zone.
-        for path in scope.ancestors() {
-            match access.symlink_metadata(path) {
-                Ok(metadata) if metadata.is_dir() && !crate::zones::browse::is_link_like(&metadata) => {},
-                Ok(_) => return Err(Error::new(ErrorKind::PermissionDenied, format!("材料目录不能经过链接或非目录：{}", path.display()))),
-                Err(e) if e.kind() == ErrorKind::NotFound && path != zone && path.starts_with(&zone) => {},
-                Err(e) => return Err(e),
-            }
-        }
-        access.create_dir_all(&scope)?;
-        access.create_dir(&directory)?;
-        let path = directory.join("clone_request.json");
-        access.create(&path, &clone)?;
-        let path = path.into_os_string().into_string().map_err(|_| Error::new(ErrorKind::InvalidData, "材料路径不是有效的 UTF-8"))?;
-        Ok(ResolvedFile { id: GitHub::CLONE.into(), path })
-    })).await.map_err(|e| format!("无法写入 Run 启动材料，未发起管理者 Chat：{e}"))?.and_then(|result| result).map_err(failed)
-}
-
 pub(super) async fn manager_interrupted(state: &AppState, id: &str, error: &map_launch::Error) {
     state.runs.active.lock().await.insert(id.to_owned(), Some(StartupFailure {
         stage: "internal".into(),
@@ -133,15 +89,6 @@ pub(super) async fn manager(
     let mut stage = "environment";
     let result: Result<(), ProtocolError> = async {
         preset.env.suite_args = state.tasks.prepare_environment(&task).map_err(|error| error.message())?;
-        if let Some(github) = run.launch_options.as_ref().and_then(|options| options.github_exploration.as_ref()) {
-            stage = "materials";
-            let binding = write_github_materials(state, &run.zone, &run.id, github).await?;
-            let lock = state.runs.operations.lock().await.entry(run.id.clone()).or_default().clone();
-            let _operation = lock.lock().await;
-            run.name = state.runs.read(state, &run.id).await?.name;
-            run.map_input.files.push(binding);
-            save_run(state, &run).await?;
-        }
         protocol(state, &mut run, &task, &preset, Role::Manager, None, delegation.as_ref(), &mut effects, &mut stage).await
     }.await;
     let effect = effects.agent_start_outcome.unwrap_or(AgentLaunchEffect::NotStarted);
@@ -313,7 +260,7 @@ async fn prepare_child(state: &AppState, parent: &mut Run, node_id: &str, map: &
     let input = preflight::RunPreflightRequest {
         manager_task_id: task.id.clone(), zone: target.zone_id.clone(),
         user_input: child_run_input(&parent.map_input.run_input, target.input),
-        file_inputs: execution.inputs.clone().ok_or("缺少父执行输入")?, github_exploration: None,
+        file_inputs: execution.inputs.clone().ok_or("缺少父执行输入")?, parameters: Default::default(),
     };
     let origin = prelaunch::Origin::Child { parent: ParentExecution {
         run_id: parent.id.clone(), node_id: node_id.to_owned(), execution_id: execution.id.clone(),

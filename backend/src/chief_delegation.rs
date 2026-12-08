@@ -554,7 +554,7 @@ async fn prepare(state: &AppState, request: DispatchRequest, target: Target, id:
         let options = crate::runs::preflight::RunPreflightRequest {
             manager_task_id: task_id, zone: request.zone_id.clone(), user_input: request.input.clone(),
             file_inputs: materials.iter().map(|m| crate::scheduler::maps::ResolvedFile { id: m.id.clone(), path: m.path.clone() }).collect(),
-            github_exploration: None,
+            parameters: Default::default(),
         };
         let checked = launch::inspect(state, &file, None, &options, Scope::ChiefNative, None, &request.output_rule).await.map_err(Error::Preflight)?;
         for declared in checked.run.map.input_files().iter().filter(|input| input.required && input.parameters.is_some()) {
@@ -855,7 +855,7 @@ pub(crate) async fn prepare_native(state: &AppState, chat_id: &str, args: Native
             .collect();
         let options = crate::runs::preflight::RunPreflightRequest {
             manager_task_id: target.task_id, zone: request.zone_id.clone(), user_input: request.input.clone(),
-            file_inputs, github_exploration: None,
+            file_inputs, parameters: Default::default(),
         };
         let named = DurableInput { input: request.input.clone(), parameters: parameters.into_iter().collect(), files };
         let checked = launch::inspect(state, &file, None, &options, Scope::ChiefDurable, Some(named), &request.output_rule).await.map_err(Error::Preflight)?;

@@ -181,9 +181,32 @@ pub(super) async fn start_trigger(state: &AppState, preparation: Preparation) ->
         let lock = state.runs.operations.lock().await.entry(id.clone()).or_default().clone();
         let operation = lock.lock().await;
         let checked = check_current(&state, &preparation, launch::Scope::Trigger).await
-            .map_err(|failure| RunError::PreparedRejected { id, failure })?;
-        let launch::Manager::Native(preset) = checked.manager else { unreachable!("trigger scope") };
-        commit_native(&state, preparation, checked.run, checked.task, preset, None, operation).await
+            .map_err(|failure| RunError::PreparedRejected { id: id.clone(), failure })?;
+        match checked.manager {
+            launch::Manager::Native(preset) => commit_native(&state, preparation, checked.run, checked.task, preset, None, operation).await,
+            launch::Manager::Durable { config, input } => {
+                let title = checked.run.naming.manager_title();
+                let map = preparation.map.clone();
+                let zone = preparation.launch_options.zone.clone();
+                let task = checked.task;
+                let chat_id = crate::herdr::secure_id()
+                    .map_err(|cause| super::error(FailureKind::Failed, "durable-trigger-id", &cause.to_string()))?;
+                let start = if crate::pi_durable::native_map_runtime(&state) {
+                    crate::pi_durable::SchedulerMap::Native { manager: config, map: map.clone(), definition: checked.run.map, input }
+                } else {
+                    let plan = crate::pi_durable::workflow::scheduler_plan(&state, &chat_id, &map, checked.run.map, &zone, config, input)
+                        .map_err(|failure| super::error(FailureKind::Failed, failure.code, &failure.message))?;
+                    crate::pi_durable::SchedulerMap::Legacy(plan)
+                };
+                drop(operation);
+                let receipt = crate::pi_durable::start_map(&state, &chat_id, &title, &task, &zone, start).await;
+                let outcome = receipt.map(|_| ()).ok_or(map_launch::Error::Unknown {
+                    effect: crate::herdr::AgentLaunchEffect::NotStarted,
+                    cause: map_launch::Cause::Internal("durable trigger start failed".into()),
+                });
+                Ok(RootLaunch { id: chat_id, outcome })
+            }
+        }
     }).await.map_err(|cause| error(FailureKind::Failed, "run-start-interrupted", &cause.to_string()))?
 }
 

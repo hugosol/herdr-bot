@@ -770,20 +770,6 @@ mod tests {
     }
 
     #[test]
-    fn github_parameter_schema_matches_scheduler_fields() {
-        let source = std::fs::read_to_string(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../meta-data/workflow-maps/github-repository-exploration.json")
-        ).unwrap();
-        let map = parse_map(&source).map_err(|error| error.message).unwrap();
-        let input = map.input_files().iter().find(|file| file.id == "clone_request").unwrap();
-        let schema = input.schema.as_ref().unwrap();
-        assert!(schema.validate().is_ok());
-        let required: BTreeSet<&str> = schema.required.iter().map(String::as_str).collect();
-        let expected: BTreeSet<&str> = crate::runs::preflight::GitHubExploration::FIELDS.into_iter().collect();
-        assert_eq!(required, expected);
-    }
-
-    #[test]
     fn schema_rejects_required_fields_outside_properties() {
         let invalid: MapParameterSchema = serde_json::from_value(json!({
             "type": "object",

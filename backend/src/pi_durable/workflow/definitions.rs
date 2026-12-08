@@ -108,7 +108,7 @@ fn checked_ids(ids: impl IntoIterator<Item = impl AsRef<str>>) -> Result<()> {
 
 fn map_options(task_id: &str, zone: &str, request: &WorkflowInput) -> RunPreflightRequest {
     RunPreflightRequest { manager_task_id: task_id.to_owned(), zone: zone.to_owned(), user_input: request.input.clone(),
-        file_inputs: request.files.iter().map(Binding::resolved).collect(), github_exploration: None }
+        file_inputs: request.files.iter().map(Binding::resolved).collect(), parameters: Default::default() }
 }
 
 pub(super) async fn chief_plan(state: &AppState, chat: &Chat, id: String, bot_id: String, mut request: WorkflowInput, zone_id: Option<String>, manager_task_id: Option<String>, output_rule: Vec<OutputRule>) -> Result<Plan> {

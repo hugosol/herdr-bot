@@ -157,7 +157,9 @@ async fn approve(server: &Backend, commit: &str) -> Value {
 async fn native_scheduler_freezes_approved_parameters_without_input_files() {
     let setup = SchedulerFixture::new();
     let mut map = setup.definition("Read the named parameter");
-    map["map_input_rule"] = json!({"files":[{"id":"clone_request","required":true,"parameters":"json"}]});
+    map["map_input_rule"] = json!({"files":[{"id":"clone_request","required":true,"parameters":"json",
+        "schema":{"type":"object","properties":{"github_url":{"type":"string","minLength":1},"parent_directory":{"type":"string","minLength":1}},
+        "required":["github_url","parent_directory"],"additionalProperties":false}}]});
     map["nodes"]["work"]["input_rule"] = json!([{"type":"run","id":"clone_request","run_file_ref":"clone_request"}]);
     fs::write(&setup.map, map.to_string()).unwrap();
     let server = setup.start().await;
@@ -167,7 +169,7 @@ async fn native_scheduler_freezes_approved_parameters_without_input_files() {
     let expected = json!({"github_url":"https://github.com/example/repo","parent_directory":zone});
     let parameters = json!({"clone_request":expected});
     let mut form = options(REQUEST);
-    form["githubExploration"] = json!({"githubUrl":expected["github_url"],"parentDirectory":zone});
+    form["parameters"] = parameters.clone();
     let mut file = options(REQUEST);
     file["fileInputs"] = json!([{"id":"clone_request","path":material}]);
     let check_preview = |preview: HttpResponse| {
@@ -183,45 +185,31 @@ async fn native_scheduler_freezes_approved_parameters_without_input_files() {
     let denied = check_preview(post_json_over_tcp(addr, PREVIEW, &form.to_string()).await);
     assert_eq!(body(post_json_over_tcp(addr, &denied, r#"{"approved":false}"#).await, 409)["code"], "launch-not-approved");
     let mut incomplete_form = form.clone();
-    incomplete_form["githubExploration"].as_object_mut().unwrap().remove("parentDirectory");
+    incomplete_form["parameters"]["clone_request"].as_object_mut().unwrap().remove("parent_directory");
     body(post_json_over_tcp(addr, PREVIEW, &incomplete_form.to_string()).await, 400);
     let mut duplicate = form.clone();
     duplicate["fileInputs"] = file["fileInputs"].clone();
-    for invalid in ["not json", r#"{"github_url":"https://github.com/example/repo"}"#] {
-        fs::write(&material, invalid).unwrap();
-        body(post_json_over_tcp(addr, PREVIEW, &file.to_string()).await, 400);
-    }
     fs::write(&material, expected.to_string()).unwrap();
     body(post_json_over_tcp(addr, PREVIEW, &duplicate.to_string()).await, 400);
-    let stale = check_preview(post_json_over_tcp(addr, PREVIEW, &file.to_string()).await);
-    let mut changed = expected.clone();
-    changed["github_url"] = "https://github.com/example/changed".into();
-    fs::write(&material, changed.to_string()).unwrap();
-    assert_eq!(body(post_json_over_tcp(addr, &stale, r#"{"approved":true}"#).await, 409)["code"], "launch-preview-stale");
-    assert_eq!(body(get_over_tcp(addr, &format!("{CREATE}/history")).await, 200), json!({"chats":[]}));
-    assert_eq!(fs::read_dir(&zone).unwrap().count(), 0);
-    fs::write(&material, expected.to_string()).unwrap();
-    for (source, input) in [("form", form), ("file", file)] {
-        let commit = check_preview(post_json_over_tcp(addr, PREVIEW, &input.to_string()).await);
-        let result = approve(&server, &commit).await;
-        let manager = &result["chat"];
-        let process = OwnedNode::open(manager);
-        let id = manager["chatId"].as_str().unwrap();
-        let url = format!("{CREATE}/{id}");
-        if source == "file" { fs::remove_file(&material).unwrap(); }
-        assert_eq!(approve(&server, &commit).await, result);
-        body(post_json_over_tcp(addr, &format!("{url}/release"), &json!({"runId":manager["runId"]}).to_string()).await, 200);
-        process.assert_exited().await;
-        let resumed = body(post_json_over_tcp(addr, &format!("{url}/resume"), "{}").await, 201);
-        let process = OwnedNode::open(&resumed);
-        assert_eq!(resumed["conversationId"], manager["conversationId"]);
-        assert_eq!(resumed["messages"][0]["text"], REQUEST);
-        let saved: Value = serde_json::from_str(resumed["messages"][2]["text"].as_str().unwrap()).unwrap();
-        assert_eq!(saved, parameters);
-        body(post_json_over_tcp(addr, &format!("{url}/release"), &json!({"runId":resumed["runId"]}).to_string()).await, 200);
-        process.assert_exited().await;
-    }
-    assert_eq!(body(get_over_tcp(addr, &format!("{CREATE}/history")).await, 200)["chats"].as_array().unwrap().len(), 2);
+    body(post_json_over_tcp(addr, PREVIEW, &file.to_string()).await, 400);
+    let commit = check_preview(post_json_over_tcp(addr, PREVIEW, &form.to_string()).await);
+    let result = approve(&server, &commit).await;
+    let manager = &result["chat"];
+    let process = OwnedNode::open(manager);
+    let id = manager["chatId"].as_str().unwrap();
+    let url = format!("{CREATE}/{id}");
+    assert_eq!(approve(&server, &commit).await, result);
+    body(post_json_over_tcp(addr, &format!("{url}/release"), &json!({"runId":manager["runId"]}).to_string()).await, 200);
+    process.assert_exited().await;
+    let resumed = body(post_json_over_tcp(addr, &format!("{url}/resume"), "{}").await, 201);
+    let process = OwnedNode::open(&resumed);
+    assert_eq!(resumed["conversationId"], manager["conversationId"]);
+    assert_eq!(resumed["messages"][0]["text"], REQUEST);
+    let saved: Value = serde_json::from_str(resumed["messages"][2]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(saved, parameters);
+    body(post_json_over_tcp(addr, &format!("{url}/release"), &json!({"runId":resumed["runId"]}).to_string()).await, 200);
+    process.assert_exited().await;
+    assert_eq!(body(get_over_tcp(addr, &format!("{CREATE}/history")).await, 200)["chats"].as_array().unwrap().len(), 1);
     let entries: Vec<_> = fs::read_dir(zone).unwrap().map(|entry| entry.unwrap().file_name()).collect();
     assert!(entries.iter().all(|name| name == "scheduler-chief-authority.json"), "{entries:?}");
     drop(server);
@@ -571,7 +559,7 @@ fn script_fixture() -> SchedulerFixture {
 
 async fn start_script_map(setup: &SchedulerFixture, server: &Backend, mode: &str) -> Value {
     let mut input = options(mode);
-    input["githubExploration"] = json!({"githubUrl":"https://github.com/fixture/native","parentDirectory":setup.fixture.path("zone")});
+    input["parameters"] = json!({"clone_request":{"github_url":"https://github.com/fixture/native","parent_directory":setup.fixture.path("zone")}});
     let preview = post_json_over_tcp(server.addr(), PREVIEW, &input.to_string()).await;
     assert_eq!(preview.status, 200, "{}", preview.body);
     approve(server, &launch_commit_path(&preview)).await["chat"].clone()
@@ -631,4 +619,77 @@ async fn native_script_host_stop_replays_startup_without_inventing_an_outcome() 
     process.assert_exited().await;
     drop(server);
     setup.fixture.close();
+}
+
+#[tokio::test]
+async fn trigger_validation_accepts_durable_map_parameters() {
+    let setup = SchedulerFixture::new();
+    let map_dir = setup.map.parent().unwrap();
+    let bot_dir = setup.fixture.path("meta-data/bots");
+    let zone = setup.fixture.path("zone");
+    fs::write(map_dir.join("trigger.json"), json!({
+        "title": "Trigger map", "description": "",
+        "map_input_rule": {"files": [{"id": "clone_request", "required": true, "parameters": "json",
+            "schema": {"type": "object", "properties": {"github_url": {"type": "string", "minLength": 1}, "parent_directory": {"type": "string", "minLength": 1}},
+                "required": ["github_url", "parent_directory"], "additionalProperties": false}}]},
+        "nodes": {"work": {"title": "Work", "bot_id": "worker", "input": "Read the parameter", "zone": "runtime-zone", "blocked_by": [],
+            "input_rule": [{"type": "run", "id": "clone_request", "run_file_ref": "clone_request"}]}}
+    }).to_string()).unwrap();
+    fs::write(bot_dir.join("trigger.json"), json!({"id": "trigger", "name": "Trigger", "when": "", "description": "",
+        "input_rule": "", "output_rule": "", "map_file": "trigger.json"}).to_string()).unwrap();
+    let server = setup.start().await;
+    let action = json!({"type": "call_bot", "bot_id": "trigger", "manager_task_id": "manager", "zone_id": "runtime-zone",
+        "input": "Trigger input", "file_inputs": [],
+        "parameters": {"clone_request": {"github_url": "https://github.com/example/repo", "parent_directory": zone}}});
+    let response = post_json_over_tcp(server.addr(), "/api/triggers/validate-action", &json!({"action": action}).to_string()).await;
+    assert_eq!(response.status, 200, "{}", response.body);
+    assert_eq!(serde_json::from_str::<Value>(&response.body).unwrap(), json!({"valid": true}));
+    let mut missing = action.clone();
+    missing["parameters"]["clone_request"].as_object_mut().unwrap().remove("parent_directory");
+    let response = post_json_over_tcp(server.addr(), "/api/triggers/validate-action", &json!({"action": missing}).to_string()).await;
+    assert_eq!(response.status, 400, "{}", response.body);
+}
+
+#[tokio::test]
+async fn durable_trigger_starts_a_manager_map() {
+    let setup = SchedulerFixture::new();
+    let bot_dir = setup.fixture.path("meta-data/bots");
+    let zone = setup.fixture.path("zone");
+    fs::write(&setup.map, json!({
+        "title": "Trigger map", "description": "",
+        "map_input_rule": {"files": [{"id": "clone_request", "required": true, "parameters": "json",
+            "schema": {"type": "object", "properties": {"github_url": {"type": "string", "minLength": 1}, "parent_directory": {"type": "string", "minLength": 1}},
+                "required": ["github_url", "parent_directory"], "additionalProperties": false}}]},
+        "nodes": {"work": {"title": "Work", "bot_id": "worker", "input": "Read the parameter", "zone": "runtime-zone", "blocked_by": [],
+            "input_rule": [{"type": "run", "id": "clone_request", "run_file_ref": "clone_request"}]}}
+    }).to_string()).unwrap();
+    fs::write(bot_dir.join("trigger.json"), json!({"id": "trigger", "name": "Trigger", "when": "", "description": "",
+        "input_rule": "", "output_rule": "", "map_file": "scheduler.json"}).to_string()).unwrap();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let at = chrono::DateTime::<chrono::Utc>::from_timestamp((now + 4) as i64, 0).unwrap().to_rfc3339();
+    fs::write(setup.fixture.path("meta-data/triggers.json"), json!([{
+        "id": "durable-trigger", "enabled": true, "condition": {"type": "once", "at": at},
+        "action": {"type": "call_bot", "bot_id": "trigger", "manager_task_id": "manager", "zone_id": "runtime-zone",
+            "input": "Trigger input", "file_inputs": [],
+            "parameters": {"clone_request": {"github_url": "https://github.com/example/repo", "parent_directory": zone}}},
+        "fallbacks": []
+    }]).to_string()).unwrap();
+    let server = setup.start().await;
+    let deadline = std::time::Instant::now() + Duration::from_secs(8);
+    let mut manager = None;
+    while std::time::Instant::now() < deadline {
+        let response = get_over_tcp(server.addr(), "/api/chats/pi-durable").await;
+        if response.status == 200 {
+            let body: Value = serde_json::from_str(&response.body).unwrap();
+            if let Some(chat) = body["chats"].as_array().and_then(|chats| chats.iter().find(|chat| chat["name"].as_str().is_some_and(|name| name.contains("Trigger map")))) {
+                manager = Some(chat.clone());
+                break;
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let manager = manager.expect("durable trigger manager did not start");
+    let id = manager["chatId"].as_str().unwrap();
+    let release = post_json_over_tcp(server.addr(), &format!("/api/chats/pi-durable/{id}/release"), &json!({"runId": manager["runId"]}).to_string()).await;
+    assert_eq!(release.status, 200, "{}", release.body);
 }

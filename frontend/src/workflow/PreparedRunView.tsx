@@ -6,7 +6,7 @@ import { MapLaunchConfirmation } from './launch/MapLaunchConfirmation'
 import { MapGraph } from '../scheduler/maps/MapGraph'
 import { MapNodeDetails } from '../scheduler/maps/MapNodeDetails'
 import { MapRulesSummary } from '../scheduler/maps/MapRulesEditor'
-import { RunFileFields, RunLaunchFields, runLaunchDefaults, useRunLaunchCatalog } from './launch/RunLaunchFields'
+import { RunFileFields, RunLaunchFields, useRunLaunchCatalog } from './launch/RunLaunchFields'
 
 function MapPreview({ map, error }: { map: WorkflowMap | null; error?: string | null }) {
   const [selected, setSelected] = useState<string | null>(null)
@@ -34,7 +34,7 @@ function AutomaticOptions({ preparation }: { preparation: Preparation }) {
     <dl><dt>管理者 Task</dt><dd>{launchOptions.managerTaskId || '未填写'}</dd><dt>管理者 zone</dt><dd>{launchOptions.zone || '未填写'}</dd></dl>
     <h4>本次要求</h4><pre className="workflow-prose">{launchOptions.userInput}</pre>
     {launchOptions.fileInputs?.length ? <dl>{launchOptions.fileInputs.map((file, index) => <div key={index}><dt>{file.id}</dt><dd><code>{file.path}</code></dd></div>)}</dl> : null}
-    {launchOptions.githubExploration && <dl><dt>GitHub 仓库链接</dt><dd>{launchOptions.githubExploration.githubUrl}</dd><dt>克隆父目录</dt><dd>{launchOptions.githubExploration.parentDirectory}</dd></dl>}
+    {launchOptions.parameters && Object.keys(launchOptions.parameters).length > 0 && <dl>{Object.entries(launchOptions.parameters).map(([id, value]) => <div key={id}><dt>{id}</dt><dd><code>{JSON.stringify(value)}</code></dd></div>)}</dl>}
   </section>
 }
 
@@ -55,10 +55,9 @@ export function PreparedRunView({ preparation, map, mapError, active, refreshRev
   const { tasks, zones, loading, error: catalogError } = useRunLaunchCatalog(active && manual, refreshRevision)
   const input = draft ?? launchOptions
   const declarations = map?.map_input_rule?.files ?? []
-  const githubDefaults = runLaunchDefaults(preparation.map)
-  const named = input.githubExploration ? declarations.filter(item => item.id !== 'clone_request') : declarations
+  const fileDeclarations = declarations.filter(item => item.parameters !== 'json')
   const files = input.fileInputs ?? []
-  const namedIndices = new Map(named.map(item => [item.id, files.findIndex(file => file.id === item.id)]))
+  const fileIndices = new Map(fileDeclarations.map(item => [item.id, files.findIndex(file => file.id === item.id)]))
 
   function change(patch: Partial<RunPreflightInput>) {
     setDraft(previous => ({ ...(previous ?? launchOptions), ...patch }))
@@ -116,14 +115,12 @@ export function PreparedRunView({ preparation, map, mapError, active, refreshRev
     <MapPreview map={map} error={mapError} />
     {manual ? <form aria-label="Run 发起配置" className="workflow-prepared-form" noValidate onSubmit={event => { event.preventDefault(); void command('save') }}>
       <h3>Run 发起配置</h3>
-      {(githubDefaults || input.githubExploration || declarations.some(item => item.id === 'clone_request')) && <label className="workflow-prepared-checkbox"><input type="checkbox" checked={input.githubExploration !== undefined} disabled={busy}
-        onChange={event => change({ githubExploration: event.target.checked ? { githubUrl: '', parentDirectory: '' } : undefined })} />使用 GitHub 探索表单生成材料</label>}
-      <RunLaunchFields input={input} onChange={change} tasks={tasks} zones={zones} loading={loading} busy={busy} requirements={map?.map_input_rule?.description ?? ''} prefix="prepared" />
+      <RunLaunchFields input={input} onChange={change} declarations={declarations} tasks={tasks} zones={zones} loading={loading} busy={busy} requirements={map?.map_input_rule?.description ?? ''} prefix="prepared" />
       {catalogError && <p className="workflow-alert" role="alert">{catalogError}</p>}
-      {named.length > 0 && <RunFileFields declarations={named} disabled={busy} prefix="prepared"
-        pathFor={fileId => files[namedIndices.get(fileId) ?? -1]?.path ?? ''}
+      {fileDeclarations.length > 0 && <RunFileFields declarations={fileDeclarations} disabled={busy} prefix="prepared"
+        pathFor={fileId => files[fileIndices.get(fileId) ?? -1]?.path ?? ''}
         onPath={(fileId, path) => {
-          const index = namedIndices.get(fileId) ?? -1
+          const index = fileIndices.get(fileId) ?? -1
           if (index < 0) {
             if (path !== '') change({ fileInputs: [...files, { id: fileId, path }] })
           } else {
@@ -131,7 +128,7 @@ export function PreparedRunView({ preparation, map, mapError, active, refreshRev
           }
         }} />}
       <fieldset disabled={busy} aria-label="其他文件输入绑定"><legend>{map ? '其他文件输入' : '文件输入'}</legend>
-        {files.map((file, index) => namedIndices.get(file.id) === index ? null : <div className="workflow-prepared-file" key={index}>
+        {files.map((file, index) => fileIndices.get(file.id) === index ? null : <div className="workflow-prepared-file" key={index}>
           <label>输入 ID<input value={file.id} onChange={event => change({ fileInputs: files.map((binding, i) => i === index ? { ...binding, id: event.target.value } : binding) })} /></label>
           <label>文件绝对路径<input value={file.path} onChange={event => change({ fileInputs: files.map((binding, i) => i === index ? { ...binding, path: event.target.value } : binding) })} /></label>
           <button type="button" onClick={() => change({ fileInputs: files.filter((_, i) => i !== index) })}>移除</button>

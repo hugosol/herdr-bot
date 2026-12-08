@@ -3,13 +3,13 @@ mod clock;
 pub(crate) mod document;
 mod runtime;
 
-use std::{borrow::Cow, fmt};
+use std::{borrow::Cow, collections::BTreeMap, fmt};
 
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
-use serde_json::value::RawValue;
+use serde_json::{value::RawValue, Value};
 
-use crate::{AppState, chats::{self, ChatLaunchEffect, ChatLaunchFallback, messaging}, runs::{self, map_launch, preflight::{GitHubExploration, RunPreflightRequest}, scripts}, scheduler::{bots, maps::ResolvedFile}, time_rules::{TimeRule, TimeRuleError}};
+use crate::{AppState, chats::{self, ChatLaunchEffect, ChatLaunchFallback, messaging}, runs::{self, map_launch, preflight::RunPreflightRequest, scripts}, scheduler::{bots, maps::ResolvedFile}, time_rules::{TimeRule, TimeRuleError}};
 
 pub use clock::{Clock, ClockSample};
 pub use runtime::{start, start_with_clock};
@@ -82,7 +82,8 @@ struct CallBot {
     input: String,
     file_inputs: Vec<FileInput>,
     task_launch: Option<chats::ChatLaunchSnapshot>,
-    github_exploration: Option<GitHubExploration>,
+    #[serde(default)]
+    parameters: BTreeMap<String, Value>,
 }
 
 #[derive(Deserialize)]
@@ -282,8 +283,8 @@ impl CallBot {
         if self.task_launch.is_some() && bot.task_id.is_none() {
             return Err(ActionError::new("task-launch-not-applicable", "只有 Task 型 Bot 接受 Chat 发起选项。"));
         }
-        if self.github_exploration.is_some() && bot.map_file.is_none() {
-            return Err(ActionError::new("github-inputs-unsupported", "只有对应的 Map 型 Bot 接受 GitHub 探索表单。"));
+        if !self.parameters.is_empty() && bot.map_file.is_none() {
+            return Err(ActionError::new("parameters-unsupported", "只有 Map 型 Bot 接受命名参数。"));
         }
         let mut files = Vec::with_capacity(self.file_inputs.len());
         for file in &self.file_inputs {
@@ -298,7 +299,7 @@ impl CallBot {
         if let (Some(map), Some(manager_task_id)) = (bot.map_file, &self.manager_task_id) {
             return Ok(PreparedCall::Map(map, RunPreflightRequest {
                 manager_task_id: manager_task_id.clone(), zone: self.zone_id.clone(), user_input: self.input.clone(),
-                file_inputs: files, github_exploration: self.github_exploration.clone(),
+                file_inputs: files, parameters: self.parameters.clone(),
             }));
         }
         if let Some(script) = bot.script {
