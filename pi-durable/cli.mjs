@@ -433,7 +433,7 @@ async function run() {
     }
     failure = 'invalid-protocol';
     for await (const command of channel.commands()) {
-      const { type, commandId, requestId, text, launchId } = command;
+      const { type, commandId, requestId, text, launchId, conversationId } = command;
       if (type === 'mapLaunch' && (native || workflow)) {
         const receipt = await (native ?? workflow).mapLaunch(launchId);
         await send({ type: 'mapLaunchResult', commandId, launchId, receipt });
@@ -486,7 +486,8 @@ async function run() {
       if (type !== 'input') throw new Error();
       let submission;
       try {
-        submission = await visible.submit({ type: 'input', requestId, content: text, whenBusy: 'followUp' }, context);
+        const target = conversationId == null ? visible : await harness.conversation(conversationId, context);
+        submission = await target.submit({ type: 'input', requestId, content: text, whenBusy: 'followUp' }, context);
       } catch {
         await send({ type: 'inputRejected', commandId });
         continue;

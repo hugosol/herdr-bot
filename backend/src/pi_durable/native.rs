@@ -621,6 +621,39 @@ pub(crate) async fn deliver_chief(state: &AppState, report: &chief_reports::Repo
     })
 }
 
+fn call_conversation(view: &super::View, call_id: &str) -> Option<u64> {
+    view.workflow.as_ref()?
+        .get("calls")?.as_array()?
+        .iter()
+        .find(|call| call.get("callId").and_then(Value::as_str) == Some(call_id))
+        .and_then(|call| call.get("conversationId").and_then(Value::as_u64))
+}
+
+/// Deliver a saved workflow report into the active durable manager as one
+/// ordinary input. The durable submission deduplicates by report ID.
+pub(crate) async fn deliver_workflow_report(
+    state: &AppState, chat_id: &str, call_id: Option<&str>, report_id: &str, text: &str,
+) -> Option<Notification> {
+    let chat = state.pi_durable.get(chat_id)?;
+    let conversation_id = call_id.and_then(|call_id| {
+        let view = chat.status.borrow();
+        call_conversation(&view, call_id)
+    });
+    Some(dispatch_report_notification(&chat, conversation_id, report_id, text).await)
+}
+
+async fn dispatch_report_notification(chat: &Chat, conversation_id: Option<u64>, report_id: &str, text: &str) -> Notification {
+    let request_id = format!("workflow-report:{report_id}");
+    let (_, result) = chat.dispatch_input(&request_id, text, conversation_id).await;
+    match result {
+        super::InputResult::Admitted { .. } => Notification::durable_manager_submitted(),
+        super::InputResult::Failed { code, message }
+            if matches!(code, "durable-run-not-ready" | "durable-input-rejected") =>
+            Notification::durable_manager_refused(message),
+        super::InputResult::Failed { message, .. } => Notification::durable_manager_uncertain(message),
+    }
+}
+
 enum NodeAction<'a> {
     Context,
     Approve { execution_id: &'a str, source: ApprovalSource },
@@ -655,10 +688,20 @@ async fn node_request(state: &AppState, chat_id: &str, action: NodeAction<'_>) -
                     "reportId":report_id,"body":body,"canComplete":can_complete,"outputs":outputs,
                 }})).await?;
                 if receipt["saved"] != true || receipt["reportId"] != report_id { return Err(unavailable()); }
+                let text = format!(
+                    "Workflow report\nRun: {}\nnode: {}\nReport: {}\n\n{}",
+                    parent.call_id, parent.node_id, report_id, body);
+                let conversation_id = {
+                    let view = root.status.borrow();
+                    call_conversation(&view, &parent.call_id)
+                };
+                let notification = serde_json::to_value(
+                    dispatch_report_notification(&root, conversation_id, &report_id, &text).await)
+                    .unwrap_or_else(|_| json!({"status":"uncertain","reason":"无法序列化通知结果。"}));
                 Ok(json!({"saved":true,"report":{
                     "id":report_id,"type":"report","runId":parent.call_id,"nodeId":parent.node_id,"executionId":parent.attempt_id,
                     "from":{"chatId":chat_id},"body":body,"canComplete":can_complete,"outputs":outputs,
-                },"notification":{"status":"not-attempted"},"guidance":"Report saved; the manager must still collect and complete it."}))
+                },"notification":notification,"guidance":"Report saved; the manager must still collect and complete it."}))
             }
         }
     }.await;
@@ -703,5 +746,52 @@ mod tests {
         assert!(same_dispatch(Some(("other-root".into(), parent.clone())), "root", &parent).is_err());
         assert!(same_dispatch(Some(("root".into(), Parent { attempt_id: "other".into(), ..parent.clone() })), "root", &parent).is_err());
         assert!(same_dispatch(Some(("root".into(), parent.clone())), "root", &parent).is_ok());
+    }
+
+    #[tokio::test]
+    async fn report_notification_admits_one_manager_input() {
+        use std::io::{BufRead, BufReader};
+        let (reader, writer) = std::io::pipe().unwrap();
+        let metadata = super::super::history::StoredChat {
+            chat_id: "manager".into(), conversation_id: 9, anchor_conversation_id: Some(1),
+            launch_run_id: Some("run".into()), workflow_version: None, runtime_kind: super::super::RuntimeKind::Native,
+            cwd: "C:/tmp".into(),
+            launch: super::super::Launch {
+                zone_id: "zone".into(), name: "Manager".into(),
+                model: "fixture/mechanical".into(), thinking: super::super::Thinking::High,
+            },
+            source_task_id: None, launch_options: None, purpose: Some(super::super::Purpose::Manager),
+            instructions: None,
+        };
+        let chat = super::super::Chat::new(
+            metadata, None, Arc::new(crate::chief::Authority::new(PathBuf::from("unused")))).unwrap();
+        *chat.stdin.lock().unwrap() = Some(writer);
+        chat.status.send_modify(|view| {
+            view.status = super::super::Status::Ready;
+            view.workflow = Some(serde_json::json!({"calls":[{"callId":"dispatch:62","conversationId":64}]}));
+        });
+        assert_eq!(super::call_conversation(&chat.status.borrow(), "dispatch:62"), Some(64));
+        let peer = {
+            let chat = Arc::clone(&chat);
+            std::thread::spawn(move || {
+                let mut line = String::new();
+                BufReader::new(reader).read_line(&mut line).unwrap();
+                let frame: Value = serde_json::from_str(&line).unwrap();
+                assert_eq!(frame["type"], "input");
+                assert_eq!(frame["requestId"], "workflow-report:r1");
+                assert_eq!(frame["conversationId"], 64);
+                assert!(frame["text"].as_str().unwrap().contains("Workflow report"));
+                assert!(chat.event(super::super::Frame {
+                    chat_id: chat.id.clone(), run_id: chat.run_id.clone(),
+                    event: super::super::RuntimeEvent::InputAccepted {
+                        command_id: frame["commandId"].as_u64().unwrap(), submission_id: 7,
+                    },
+                }, Path::new("."), &std::sync::Weak::new()).is_ok());
+            })
+        };
+        let notification = serde_json::to_value(
+            dispatch_report_notification(&chat, Some(64), "r1", "Workflow report\nbody").await).unwrap();
+        peer.join().unwrap();
+        assert_eq!(notification["status"], "submitted");
     }
 }

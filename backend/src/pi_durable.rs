@@ -692,7 +692,7 @@ async fn startup(runtime: Arc<Runtime>, chat: Arc<Chat>, config: PiDurableConfig
             let _ = tokio::task::spawn_blocking(move || job.timeout()).await;
         }
         if !initial_input.trim().is_empty() && chat.status.borrow().status == Status::Ready {
-            let (_, result) = chat.dispatch_input("initial", &initial_input).await;
+            let (_, result) = chat.dispatch_input("initial", &initial_input, None).await;
             if matches!(result, InputResult::Failed { .. }) {
                 chat.status.send_modify(|view| view.initial_input_failure = Some(result));
             }
@@ -800,7 +800,7 @@ struct Input {
 #[derive(Serialize)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 enum Command<'a> {
-    Input { command_id: u64, request_id: &'a str, text: &'a str },
+    Input { command_id: u64, request_id: &'a str, text: &'a str, conversation_id: Option<u64> },
     Abort { command_id: u64 },
     Approval { command_id: u64, confirmation_id: &'a str, approved: bool },
     Resume,
@@ -838,7 +838,7 @@ async fn submit_input(State(state): State<AppState>, ChatPath(id): ChatPath<Stri
     {
         return rejected(StatusCode::BAD_REQUEST, "invalid-durable-input", "输入与请求标识必须非空，分别不得超过 64 KiB 和 128 字节。");
     }
-    let (status, result) = chat.dispatch_input(&input.request_id, &input.text).await;
+    let (status, result) = chat.dispatch_input(&input.request_id, &input.text, None).await;
     (status, Json(InputReceipt {
         chat_id: &chat.id, run_id: &chat.run_id, request_id: &input.request_id, result,
     })).into_response()
@@ -872,14 +872,14 @@ impl Chat {
         }
     }
 
-    async fn dispatch_input(&self, request_id: &str, text: &str) -> (StatusCode, InputResult) {
+    async fn dispatch_input(&self, request_id: &str, text: &str, conversation_id: Option<u64>) -> (StatusCode, InputResult) {
         let command_id = self.next_command.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = oneshot::channel();
         self.pending.lock().unwrap().insert(command_id, tx);
         let _pending = Pending { id: command_id, entries: &self.pending };
         let stdin = Arc::clone(&self.stdin);
         let status = self.status.clone();
-        let command = Command::Input { command_id, request_id, text };
+        let command = Command::Input { command_id, request_id, text, conversation_id };
         let bytes = encode_command(&command).expect("serializable input command");
         let write = tokio::task::spawn_blocking(move || -> io::Result<bool> {
             let mut stdin = stdin.lock().unwrap();

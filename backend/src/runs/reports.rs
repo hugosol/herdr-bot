@@ -288,10 +288,11 @@ pub(super) struct ReportSubmission {
 // No business or file coordination spans the external notification.
 pub(super) async fn submit(state: AppState, run_id: String, node_id: String, execution_id: String, input: ReportSubmission) -> Result<crate::report_delivery::SubmittedReport<Report>, SubmitError> {
     save_and_notify(state.herdr.clone(), async move {
-        let report = {
+        let (report, parent_call_id) = {
             let lock = state.runs.operations.lock().await.entry(run_id.clone()).or_default().clone();
             let _operation = lock.lock().await;
             let mut run = state.runs.read(&state, &run_id).await?;
+            let parent_call_id = run.parent.as_ref().map(|parent| parent.execution_id.clone());
             let node = run.nodes.get_mut(&node_id).ok_or("node 关联已改变。")?;
             let execution = node.execution.iter_mut().chain(node.previous_executions.iter_mut().filter_map(|fact| fact.execution.as_mut())).find(|execution| execution.id == execution_id).ok_or("执行关联已改变。")?;
             let rules = execution.output_rule.as_ref().ok_or("缺少冻结输出规则。")?;
@@ -337,12 +338,22 @@ pub(super) async fn submit(state: AppState, run_id: String, node_id: String, exe
                 Ok::<_, String>(report)
             })).await.map_err(|e| e.to_string())??;
             drop(membership);
-            report
+            (report, parent_call_id)
         };
+        #[cfg(not(windows))]
+        let _ = &parent_call_id;
         let text = format!("Workflow report\nRun: {}\nnode: {}\nReport: {}\n\n{}", report.run_id, report.node_id, report.id, report.body);
         let diagnostic = serde_json::json!({"event":"workflow-report-delivery","runId":report.run_id,"reportId":report.id,"targetChat":report.to});
         // Resolve the exact manager only after committing the report. A failed
         // lookup or failed send never changes or schedules the saved report.
+        #[cfg(windows)]
+        {
+            if let Some(notification) = crate::pi_durable::native::deliver_workflow_report(
+                &state, &report.to.chat_id, parent_call_id.as_deref(), &report.id, &text).await
+            {
+                return Ok(SavedReport { report, target: Err(notification), text, diagnostic });
+            }
+        }
         let target = report.to.live_target(&state).await
             .map_err(|error| crate::report_delivery::Notification::not_attempted(format!("未确认已保存报告的管理者目标：{error:?}")));
         Ok(SavedReport { report, target, text, diagnostic })
