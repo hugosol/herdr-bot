@@ -99,8 +99,8 @@ pub(super) async fn complete(state: &AppState, run: &mut Run, node_id: String, r
 pub(super) fn close_completed_tab(state: &AppState, run: &Run, node_id: &str) {
     let node = &run.nodes[node_id];
     let Some(execution) = node.execution.as_ref().filter(|execution| execution.auto_close) else { return; };
-    let Some(chat) = execution.chat().filter(|chat| !chat.tab_id.trim().is_empty()) else {
-        eprintln!("[workflow] run={} node={} execution={} auto-close=skipped reason=missing-tab-association", run.id, node_id, execution.id);
+    let Some(chat) = execution.chat() else {
+        eprintln!("[workflow] run={} node={} execution={} auto-close=skipped reason=no-chat-association", run.id, node_id, execution.id);
         return;
     };
     let state = state.clone();
@@ -108,17 +108,17 @@ pub(super) fn close_completed_tab(state: &AppState, run: &Run, node_id: &str) {
     let node_id = node_id.to_owned();
     let execution_id = execution.id.clone();
     let completion_id = node.completion.as_ref().expect("new completion was saved").id.clone();
-    let chat = chat.clone();
+    let chat_id = chat.chat_id.clone();
     tokio::spawn(async move {
-        let tab_id = &chat.tab_id;
-        eprintln!("[workflow] run={run_id} node={node_id} execution={execution_id} tab={tab_id} auto-close=attempt");
-        match close_chat(&state, &chat.chat_id).await {
-            Ok(()) => eprintln!("[workflow] run={run_id} node={node_id} execution={execution_id} tab={tab_id} auto-close=succeeded result=host-acknowledged"),
+        eprintln!("[workflow] run={run_id} node={node_id} execution={execution_id} chat={chat_id} auto-close=attempt");
+        match close_chat_sessions(&state, &chat_id).await {
+            Ok(0) => eprintln!("[workflow] run={run_id} node={node_id} execution={execution_id} chat={chat_id} auto-close=noop reason=no-online-target"),
+            Ok(count) => eprintln!("[workflow] run={run_id} node={node_id} execution={execution_id} chat={chat_id} auto-close=succeeded targets={count}"),
             Err((code, message)) => {
-                eprintln!("[workflow] run={run_id} node={node_id} execution={execution_id} tab={tab_id} auto-close=failed code={code} error={message}");
+                eprintln!("[workflow] run={run_id} node={node_id} execution={execution_id} chat={chat_id} auto-close=failed code={code} error={message}");
                 let failure = AutoCloseFailure { code: code.into(), message };
                 if let Err(error) = record_close_failure(&state, &run_id, &node_id, &completion_id, failure).await {
-                    eprintln!("[workflow] run={run_id} node={node_id} execution={execution_id} tab={tab_id} close-feedback-save-failed error={error}");
+                    eprintln!("[workflow] run={run_id} node={node_id} execution={execution_id} chat={chat_id} close-feedback-save-failed error={error}");
                 }
             }
         }
@@ -136,18 +136,20 @@ async fn record_close_failure(state: &AppState, run_id: &str, node_id: &str, com
     save_run(state, &run).await
 }
 
-pub(crate) async fn close_chat(state: &AppState, chat_id: &str) -> Result<(), (&'static str, String)> {
-    let target = state.sessions.target(&state.herdr, chat_id).await
-        .map_err(run_chat_lookup_failure)
-        .and_then(|target| target.ok_or_else(run_chat_not_live))
-        .map_err(|error| match error {
-            crate::chats::Error::Invalid(code, message) | crate::chats::Error::NotFound(code, message)
-            | crate::chats::Error::Internal(code, message) => (code, message),
-            other => ("run-chat-lookup-failed", format!("{other:?}")),
-        })?;
-    let result = if target.is_app() { state.herdr.close_app_target(&target).await }
-        else { state.herdr.close_tui_tab(&target.location.workspace_id, &target.location.tab_id).await };
-    result.map_err(|error| (error.code(), error.message()))
+pub(crate) async fn close_chat_sessions(state: &AppState, chat_id: &str) -> Result<usize, (&'static str, String)> {
+    let targets = state.sessions.targets_for_chat(&state.herdr, chat_id).await
+        .map_err(|error| (error.code(), error.message()))?;
+    let mut closed = 0;
+    let mut first_error = None;
+    for target in targets {
+        let result = if target.is_app() { state.herdr.close_app_target(&target).await }
+            else { state.herdr.close_tui_tab(&target.location.workspace_id, &target.location.tab_id).await };
+        match result {
+            Ok(()) => closed += 1,
+            Err(error) => if first_error.is_none() { first_error = Some((error.code(), error.message())); },
+        }
+    }
+    first_error.map_or(Ok(closed), Err)
 }
 
 pub(super) fn can_finish(run: &Run, map: &WorkflowMap) -> bool {

@@ -167,7 +167,7 @@ fn same_dispatch(owner: Option<(String, Parent)>, root_id: &str, parent: &Parent
 async fn close_node(state: &AppState, root: &Chat, parent: Parent, chat_id: &str) -> NodeReply {
     let launches = state.pi_durable.native_launches.as_ref().ok_or_else(unavailable)?;
     same_dispatch(launches.owner(chat_id)?, &root.id, &parent)?;
-    crate::runs::completion::close_chat(state, chat_id).await
+    crate::runs::completion::close_chat_sessions(state, chat_id).await
         .map_err(|(code, message)| WireError::new(code, message))?;
     Ok(json!({"closed":true}))
 }

@@ -414,6 +414,41 @@ impl SessionsState {
         Ok(self.current_target(chat_id, verified).await)
     }
 
+    /// Every online, managed target belonging to one Chat. Auto-close uses
+    /// this instead of picking a single business target: the Chat may have
+    /// several sessions (business/native, reconnect/fork), and all of their
+    /// tabs belong to the completed node's Chat.
+    pub(crate) async fn targets_for_chat(
+        &self, herdr: &crate::herdr::HerdrClient, chat_id: &str,
+    ) -> Result<Vec<Arc<crate::herdr::LaunchTarget>>, crate::herdr::HerdrError> {
+        let now = self.now();
+        let rows: Vec<_> = {
+            let inner = self.inner.lock().await;
+            inner.rows.values()
+                .filter(|row| row.chat_id == chat_id && self.policy.is_online(row.last_seen, now))
+                .filter_map(|row| {
+                    let target = row.managed.as_ref()?.target()?;
+                    let pid = row.pid?;
+                    Some((Arc::clone(target), row.agent_type.clone(), row.cwd.clone(), pid,
+                        row.session_id.clone(), row.session_file.clone()))
+                })
+                .collect()
+        };
+        let mut targets = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for (target, kind, cwd, pid, session_id, session_file) in rows {
+            let key = (target.is_app(), target.location.workspace_id.clone(),
+                target.location.tab_id.clone(), target.location.pane_id.clone());
+            if !seen.insert(key) { continue; }
+            match target.verify(herdr, &kind, &cwd, pid, &session_id, session_file.as_deref()).await {
+                Ok(_) => targets.push(target),
+                Err(crate::herdr::LaunchVerificationError::Ended) => {},
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Ok(targets)
+    }
+
     pub(crate) async fn verify_target(&self, herdr: &crate::herdr::HerdrClient, chat_id: &str) -> Result<Option<VerifiedTarget>, crate::herdr::HerdrError> {
         self.verify_selected_target(herdr, chat_id, TargetScope::Business).await
     }
