@@ -6,6 +6,16 @@ use super::*;
 async fn topology_records_chief_dispatch_and_rebuilds_from_journal() {
     let f = Fixture::new().await;
     let preview = f.preview().await;
+    let previews_file = f.config.sessions.history_file.with_extension("delegations.previews.json");
+    let previews: Value = serde_json::from_slice(&fs::read(&previews_file).unwrap()).unwrap();
+    assert_eq!(previews["version"], 1);
+    assert!(
+        previews["previews"]
+            .as_object()
+            .unwrap()
+            .contains_key(preview["previewId"].as_str().unwrap()),
+        "native Task preview must be persisted before commit: {previews}"
+    );
     let accepted = body(
         f.agent("chief-a", "/api/chief/delegations", json!({"previewId": preview["previewId"]})).await,
         202,
