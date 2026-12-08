@@ -264,10 +264,16 @@ type DurableTool = {
   timeout?: number
 }
 
+export type MapApprovalProperty = { type: 'string' | 'number' | 'integer' | 'boolean'; description?: string; minLength?: number }
+export type MapApprovalSchema = { type: 'object'; properties?: Record<string, MapApprovalProperty>; required?: string[]; additionalProperties?: boolean }
+export type MapApprovalInput = { id: string; required: boolean; schema?: MapApprovalSchema }
+export type MapApprovalForm = { inputs?: MapApprovalInput[]; parameters?: Record<string, unknown> }
+
 export type DurableConfirmation = {
   confirmationId: string
   title: string
   message: string
+  form?: MapApprovalForm
 } & ({ expiresAt: number; replaySafe?: never } | { expiresAt: null; replaySafe: true })
 
 type WorkflowOutputs = { id: string; path: string }[]
@@ -454,8 +460,10 @@ export async function sendDurableInput(chat: Pick<DurableChat, 'chatId' | 'runId
   return result.kind === 'rejected' && !DURABLE_INPUT_REJECTIONS.has(result.code) ? { kind: 'unreachable' } : result
 }
 
-export function confirmDurableOperation(chat: Pick<DurableChat, 'chatId' | 'runId'>, confirmationId: string, approved: boolean) {
-  return request(durableChatUrl(chat.chatId) + '/confirm', jsonInit('POST', { runId: chat.runId, confirmationId, approved }),
+export function confirmDurableOperation(chat: Pick<DurableChat, 'chatId' | 'runId'>, confirmationId: string, approved: boolean, parameters?: Record<string, unknown>) {
+  return request(durableChatUrl(chat.chatId) + '/confirm', jsonInit('POST', {
+    runId: chat.runId, confirmationId, approved, ...(parameters === undefined ? {} : { parameters }),
+  }),
     (value): value is { confirmationId: string; approved: boolean } => {
       if (!value || typeof value !== 'object') return false
       const receipt = value as Record<string, unknown>

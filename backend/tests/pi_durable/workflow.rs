@@ -168,7 +168,7 @@ async fn native_approval_routes_only_to_current_run_and_correlates_replies() {
         if (nativeWorkflow) operation('load-root', { type: 'nativeLoadMap', map: 'root.json' });
         for await (const line of lines) {
           const frame = JSON.parse(line);
-          const { type, commandId, confirmationId, approved, operationId, value } = frame;
+          const { type, commandId, confirmationId, approved, parameters, operationId, value } = frame;
           if (type === 'operationResult') {
             writeFileSync(`${operationId}.json`, JSON.stringify(frame));
             if (operationId === 'load-root' && frame.ok) operation('resolve-child', {
@@ -180,11 +180,12 @@ async fn native_approval_routes_only_to_current_run_and_correlates_replies() {
             continue;
           }
           if (type !== 'approval' || confirmationId !== 'approval:17' || !Number.isSafeInteger(commandId)) throw new Error('unexpected command');
-          appendFileSync('approval-answers', `${approved}\n`);
-          const accepted = approved === true;
+          const rejected = parameters?.invalid === true;
+          appendFileSync('approval-answers', JSON.stringify({ approved, ...(parameters === undefined ? {} : { parameters }) }) + '\n');
+          const accepted = approved === true && !rejected;
           send({ type: 'approvalAnswered', commandId, accepted: !accepted, runId: 'retired-run' });
           send({ type: 'approvalAnswered', commandId: commandId + 100, accepted: !accepted });
-          send({ type: 'approvalAnswered', commandId, accepted });
+          send({ type: 'approvalAnswered', commandId, accepted, ...(rejected ? { error: { code: 'durable-parameter-invalid', message: 'invalid parameters' } } : {}) });
           if (accepted) send({ type: 'nativeProjection', calls: [], confirmations: [] });
         }
     "#).unwrap();
@@ -254,15 +255,24 @@ async fn native_approval_routes_only_to_current_run_and_correlates_replies() {
     assert_eq!(files[3]["error"]["code"], "durable-operation-invalid");
     let url = format!("{CREATE}/{id}/confirm");
     let answer = |run: &Value, approved| json!({"runId":run,"confirmationId":"approval:17","approved":approved}).to_string();
+    let answer_with = |run: &Value, approved, parameters: Value| json!({"runId":run,"confirmationId":"approval:17","approved":approved,"parameters":parameters}).to_string();
     assert_eq!(body(post_json_over_tcp(server.addr(), &url, &answer(&json!("wrong-run"), false)).await, 409)["code"], "durable-run-mismatch");
     let answers = fixture.path("zone/approval-answers");
     assert!(!answers.exists());
-    for _ in 0..2 {
-        assert_eq!(body(post_json_over_tcp(server.addr(), &url, &answer(&chief["runId"], true)).await, 200),
-            json!({"chatId":id,"runId":chief["runId"],"confirmationId":"approval:17","approved":true}));
-    }
+    assert_eq!(body(post_json_over_tcp(server.addr(), &url, &answer_with(&chief["runId"], true, json!({"invalid":true}))).await, 400)["code"], "durable-parameter-invalid");
+    let parameters = json!({"clone":{"github_url":"https://github.com/example/repo"}});
+    assert_eq!(body(post_json_over_tcp(server.addr(), &url, &answer_with(&chief["runId"], true, parameters)).await, 200),
+        json!({"chatId":id,"runId":chief["runId"],"confirmationId":"approval:17","approved":true}));
+    assert_eq!(body(post_json_over_tcp(server.addr(), &url, &answer(&chief["runId"], true)).await, 200),
+        json!({"chatId":id,"runId":chief["runId"],"confirmationId":"approval:17","approved":true}));
     assert_eq!(body(post_json_over_tcp(server.addr(), &url, &answer(&chief["runId"], false)).await, 409)["code"], "durable-approval-unavailable");
-    assert_eq!(fs::read_to_string(answers).unwrap(), "true\ntrue\nfalse\n");
+    let lines = fs::read_to_string(answers).unwrap().lines().map(|line| serde_json::from_str::<Value>(line).unwrap()).collect::<Vec<_>>();
+    assert_eq!(lines, vec![
+        json!({"approved":true,"parameters":{"invalid":true}}),
+        json!({"approved":true,"parameters":{"clone":{"github_url":"https://github.com/example/repo"}}}),
+        json!({"approved":true}),
+        json!({"approved":false}),
+    ]);
     assert_eq!(body(get_over_tcp(server.addr(), &format!("{CREATE}/{id}")).await, 200)["confirmations"], json!([]));
     body(post_json_over_tcp(server.addr(), &format!("{CREATE}/{id}/release"), &json!({"runId":chief["runId"]}).to_string()).await, 200);
     process.assert_exited().await;

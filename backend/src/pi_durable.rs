@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::{oneshot, watch};
 use windows_sys::Win32::{Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT}, System::Threading::{GetExitCodeProcess, GetProcessId, WaitForSingleObject}};
 
-use crate::{AppState, Config, chats, tasks::{Agent, TaskType, TriggerConfig}, config::PiDurableConfig, controllers::{rejected, responses::HttpError}, files::{FileStore, PublishMode}, runs::launch::Binding, windows_owned_runtime::{StorageLease, WindowsOwnedRuntime}};
+use crate::{AppState, Config, chats, tasks::{Agent, TaskType, TriggerConfig}, config::PiDurableConfig, controllers::{rejected, rejected_owned, responses::HttpError}, files::{FileStore, PublishMode}, runs::launch::Binding, windows_owned_runtime::{StorageLease, WindowsOwnedRuntime}};
 
 // Readiness includes cold Node module loading, model setup, and opening SQLite.
 const READY_TIMEOUT: Duration = Duration::from_secs(30);
@@ -129,7 +129,7 @@ struct Chat {
     stdin: Arc<Mutex<Option<PipeWriter>>>,
     next_command: AtomicU64,
     pending: PendingReplies<Option<u64>>,
-    approval_replies: PendingReplies<bool>,
+    approval_replies: PendingReplies<ApprovalReply>,
     native_node_replies: PendingReplies<native::NodeReply>,
     native_report_replies: PendingReplies<native::NodeReply>,
     runtime_kind: RuntimeKind,
@@ -525,7 +525,7 @@ enum RuntimeEvent {
     Operation { operation_id: String, conversation_id: u64, operation: serde_json::Value },
     Workflow { calls: Vec<serde_json::Value> },
     NativeProjection { calls: Vec<serde_json::Value>, confirmations: Vec<serde_json::Value> },
-    ApprovalAnswered { command_id: u64, accepted: bool },
+    ApprovalAnswered { command_id: u64, accepted: bool, #[serde(default)] error: Option<native::WireError> },
     NativeNodeResult { command_id: u64, ok: bool, #[serde(default)] value: serde_json::Value, error: Option<native::WireError> },
     NativeChiefReportResult { command_id: u64, ok: bool, #[serde(default)] value: serde_json::Value, error: Option<native::WireError> },
     InputAccepted { command_id: u64, submission_id: u64 },
@@ -802,7 +802,7 @@ struct Input {
 enum Command<'a> {
     Input { command_id: u64, request_id: &'a str, text: &'a str, conversation_id: Option<u64> },
     Abort { command_id: u64 },
-    Approval { command_id: u64, confirmation_id: &'a str, approved: bool },
+    Approval { command_id: u64, confirmation_id: &'a str, approved: bool, #[serde(skip_serializing_if = "Option::is_none")] parameters: Option<&'a serde_json::Value> },
     Resume,
 }
 
@@ -822,6 +822,8 @@ enum InputResult {
     Admitted { submission_id: u64 },
     Failed { code: &'static str, message: &'static str },
 }
+
+struct ApprovalReply { accepted: bool, error: Option<native::WireError> }
 
 struct Pending<'a, T> { id: u64, entries: &'a PendingReplies<T> }
 impl<T> Drop for Pending<'_, T> {
@@ -845,14 +847,14 @@ async fn submit_input(State(state): State<AppState>, ChatPath(id): ChatPath<Stri
 }
 
 impl Chat {
-    async fn answer_native_approval(&self, confirmation_id: &str, approved: bool) -> Result<bool, Response> {
+    async fn answer_native_approval(&self, confirmation_id: &str, approved: bool, parameters: Option<&serde_json::Value>) -> Result<bool, Response> {
         let command_id = self.next_command.fetch_add(1, Ordering::Relaxed);
-        let (tx, rx) = oneshot::channel();
+        let (tx, rx) = oneshot::channel::<ApprovalReply>();
         self.approval_replies.lock().unwrap().insert(command_id, tx);
         let _pending = Pending { id: command_id, entries: &self.approval_replies };
         let stdin = Arc::clone(&self.stdin);
         let status = self.status.clone();
-        let command = Command::Approval { command_id, confirmation_id, approved };
+        let command = Command::Approval { command_id, confirmation_id, approved, parameters };
         let bytes = encode_command(&command).expect("serializable approval command");
         let write = tokio::task::spawn_blocking(move || -> io::Result<bool> {
             let mut stdin = stdin.lock().unwrap();
@@ -866,7 +868,10 @@ impl Chat {
                 false => Some(Err(())),
             }
         }).await {
-            Ok(Some(Ok(accepted))) => Ok(accepted),
+            Ok(Some(Ok(reply))) => match reply.error {
+                Some(error) => Err(rejected_owned(StatusCode::BAD_REQUEST, "durable-parameter-invalid", error.message)),
+                None => Ok(reply.accepted),
+            },
             Ok(Some(Err(()))) => Err(rejected(StatusCode::CONFLICT, "durable-run-not-ready", "该 Chat 运行实例当前不接受审批答复。")),
             _ => Err(rejected(StatusCode::BAD_GATEWAY, "durable-approval-unconfirmed", "尚未确认审批答复；可重送同一决定。")),
         }
@@ -1267,9 +1272,9 @@ impl Chat {
                 });
                 Ok(())
             }
-            RuntimeEvent::ApprovalAnswered { command_id, accepted } if self.runtime_kind == RuntimeKind::Native => {
+            RuntimeEvent::ApprovalAnswered { command_id, accepted, error } if self.runtime_kind == RuntimeKind::Native => {
                 if let Some(sender) = self.approval_replies.lock().unwrap().remove(&command_id) {
-                    let _ = sender.send(accepted);
+                    let _ = sender.send(ApprovalReply { accepted, error });
                 }
                 Ok(())
             }

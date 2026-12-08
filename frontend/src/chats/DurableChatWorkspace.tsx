@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import Markdown from 'react-markdown'
 import './durable-chat.css'
+import { NativeMapApproval } from './NativeMapApproval'
 import { OperationConfirmation } from './OperationConfirmation'
 import { confirmDurableOperation, type DurableConfirmation, fetchDurableTranscript, observeDurableChats, operateDurableChat, sendDurableInput, type DurableChat, type DurableSnapshot, type DurableTranscript } from '../controllers/chatController'
 
@@ -333,12 +334,18 @@ function ConfirmationQueue({ chat, confirmations, active }: {
   </>
 }
 
-type NativeApprovalIntent = Pick<NativeConfirmation, 'confirmationId' | 'title'> & { approved: boolean }
+type NativeApprovalIntent = Pick<NativeConfirmation, 'confirmationId' | 'title'> & {
+  approved: boolean
+  parameters?: Record<string, unknown>
+  feedback?: string
+}
 
 function storedApprovalIntents(key: string): NativeApprovalIntent[] {
   const intents: unknown = JSON.parse(localStorage.getItem(key) ?? '[]')
   if (!Array.isArray(intents) || !intents.every(item => item && typeof item.confirmationId === 'string' &&
-    typeof item.title === 'string' && typeof item.approved === 'boolean')) throw new Error('Invalid saved approval decisions')
+    typeof item.title === 'string' && typeof item.approved === 'boolean' &&
+    (item.parameters === undefined || (typeof item.parameters === 'object' && item.parameters !== null && !Array.isArray(item.parameters))) &&
+    (item.feedback === undefined || typeof item.feedback === 'string'))) throw new Error('Invalid saved approval decisions')
   return intents
 }
 
@@ -352,6 +359,7 @@ function NativeConfirmationQueue({ chat, confirmations, active }: {
   const [dismissed, setDismissed] = useState(() => new Set<string>())
   const [settled, setSettled] = useState(() => new Set<string>())
   const inFlight = useRef(false)
+  const drafts = useRef(new Map<string, Record<string, Record<string, unknown>>>())
   const [sending, setSending] = useState<string>()
   const [feedback, setFeedback] = useState<{ id: string; message: string; error?: boolean }>()
 
@@ -365,7 +373,7 @@ function NativeConfirmationQueue({ chat, confirmations, active }: {
   }, [key])
 
   async function answer(intent: NativeApprovalIntent, retry: boolean) {
-    const { confirmationId: id, approved } = intent
+    const { confirmationId: id, approved, parameters, feedback: rejection } = intent
     if (!active || inFlight.current || settled.has(id)) return
     try {
       const stored = storedApprovalIntents(key)
@@ -384,20 +392,37 @@ function NativeConfirmationQueue({ chat, confirmations, active }: {
     inFlight.current = true
     setSending(id)
     setFeedback(undefined)
-    const receipt = await confirmDurableOperation(chat, id, approved)
+    const receipt = await confirmDurableOperation(chat, id, approved, parameters)
     inFlight.current = false
     setSending(undefined)
-    if (receipt.kind === 'rejected') setFeedback({ id, message: receipt.message, error: true })
+    if (receipt.kind === 'rejected') {
+      setFeedback({ id, message: receipt.message, error: true })
+      if (receipt.code === 'durable-parameter-invalid') {
+        try {
+          const remaining = storedApprovalIntents(key).filter(item => item.confirmationId !== id || item.approved !== approved)
+          if (remaining.length) localStorage.setItem(key, JSON.stringify(remaining))
+          else localStorage.removeItem(key)
+          setIntents(remaining)
+        } catch { /* The form remains available for a new attempt. */ }
+      }
+    }
     if (receipt.kind !== 'ok' && !(receipt.kind === 'rejected' && receipt.code === 'durable-approval-unavailable')) return
 
     setSettled(current => new Set(current).add(id))
+    drafts.current.delete(id)
     try {
       const remaining = storedApprovalIntents(key).filter(item => item.confirmationId !== id || item.approved !== approved)
       if (remaining.length) localStorage.setItem(key, JSON.stringify(remaining))
       else localStorage.removeItem(key)
       setIntents(remaining)
     } catch { /* A failed cleanup leaves only the same decision available after reload. */ }
-    if (receipt.kind === 'ok') setFeedback({ id, message: approved ? '批准已提交，不代表业务已完成。' : '已拒绝本次操作。' })
+    if (receipt.kind === 'ok' && approved) { setFeedback({ id, message: '批准已提交，不代表业务已完成。' }); return }
+    if (receipt.kind !== 'ok') return
+    if (rejection?.trim()) {
+      const sent = await sendDurableInput(chat, `approval-feedback:${id}`, rejection)
+      if (sent.kind !== 'ok') { setFeedback({ id, error: true, message: sent.kind === 'rejected' ? sent.message : '拒绝已提交；反馈未确认。' }); return }
+    }
+    setFeedback({ id, message: '已拒绝本次操作。' })
   }
 
   if (!active) return null
@@ -405,12 +430,21 @@ function NativeConfirmationQueue({ chat, confirmations, active }: {
     !intents.some(intent => intent.confirmationId === item.confirmationId))
   const review = sending === undefined ? pending?.find(item => !dismissed.has(item.confirmationId)) : undefined
   return <>
-    {review && <OperationConfirmation key={review.confirmationId}
-      title={review.title} message={review.message} expiresAt={review.expiresAt}
-      busy={false} error={feedback?.id === review.confirmationId ? feedback.message : null}
-      onApprove={() => void answer({ confirmationId: review.confirmationId, title: review.title, approved: true }, false)}
-      onReject={() => void answer({ confirmationId: review.confirmationId, title: review.title, approved: false }, false)}
-      onDismiss={() => setDismissed(current => new Set(current).add(review.confirmationId))} />}
+    {review && (review.form === undefined
+      ? <OperationConfirmation key={review.confirmationId}
+        title={review.title} message={review.message} expiresAt={review.expiresAt}
+        busy={false} error={feedback?.id === review.confirmationId ? feedback.message : null}
+        onApprove={() => void answer({ confirmationId: review.confirmationId, title: review.title, approved: true }, false)}
+        onReject={() => void answer({ confirmationId: review.confirmationId, title: review.title, approved: false }, false)}
+        onDismiss={() => setDismissed(current => new Set(current).add(review.confirmationId))} />
+      : <NativeMapApproval key={review.confirmationId}
+        title={review.title} message={review.message} form={review.form}
+        initial={drafts.current.get(review.confirmationId)}
+        busy={false} error={feedback?.id === review.confirmationId ? feedback.message : null}
+        onDraft={values => drafts.current.set(review.confirmationId, values)}
+        onApprove={parameters => void answer({ confirmationId: review.confirmationId, title: review.title, approved: true, parameters }, false)}
+        onReject={text => void answer({ confirmationId: review.confirmationId, title: review.title, approved: false, feedback: text }, false)}
+        onDismiss={() => setDismissed(current => new Set(current).add(review.confirmationId))} />)}
     {pending?.map(item => dismissed.has(item.confirmationId) && <button key={item.confirmationId}
       type="button" className="zone-dialog__cancel" disabled={sending !== undefined} onClick={() => setDismissed(current => {
         const next = new Set(current)

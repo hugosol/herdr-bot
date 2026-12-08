@@ -316,7 +316,7 @@ impl Confirmations {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(super) struct ConfirmRequest { run_id: String, confirmation_id: String, approved: bool }
+pub(super) struct ConfirmRequest { run_id: String, confirmation_id: String, approved: bool, #[serde(default)] parameters: Option<serde_json::Value> }
 
 pub(super) async fn confirm(State(state): State<AppState>, ChatPath(id): ChatPath<String>, Json(request): Json<ConfirmRequest>) -> Response {
     let Some(chat) = state.pi_durable.get(&id) else { return not_found(); };
@@ -325,7 +325,7 @@ pub(super) async fn confirm(State(state): State<AppState>, ChatPath(id): ChatPat
         if request.confirmation_id.trim().is_empty() || request.confirmation_id.len() > 128 {
             return rejected(StatusCode::BAD_REQUEST, "invalid-durable-approval", "审批标识必须非空且不得超过 128 字节。");
         }
-        match chat.answer_native_approval(&request.confirmation_id, request.approved).await {
+        match chat.answer_native_approval(&request.confirmation_id, request.approved, request.parameters.as_ref()).await {
             Ok(true) => {}
             Ok(false) => return rejected(StatusCode::CONFLICT, "durable-approval-unavailable", "该审批已关闭或不接受此决定。"),
             Err(response) => return response,

@@ -467,11 +467,18 @@ async function run() {
         continue;
       }
       if (type === 'approval' && native) {
-        const { confirmationId, approved } = command;
+        const { confirmationId, approved, parameters } = command;
         if (!Number.isSafeInteger(commandId) || commandId < 1 || typeof confirmationId !== 'string' || !confirmationId.trim()
-            || typeof approved !== 'boolean') throw new Error();
-        const accepted = await native.answerApproval(confirmationId, approved);
-        await send({ type: 'approvalAnswered', commandId, accepted });
+            || typeof approved !== 'boolean'
+            || (parameters !== undefined && (parameters === null || typeof parameters !== 'object' || Array.isArray(parameters)))) throw new Error();
+        try {
+          const accepted = await native.answerApproval(confirmationId, approved, parameters);
+          await send({ type: 'approvalAnswered', commandId, accepted });
+        } catch (error) {
+          const code = error && typeof error === 'object' && typeof error.code === 'string' ? error.code : 'durable-approval-refused';
+          const message = error instanceof Error ? error.message : String(error);
+          await send({ type: 'approvalAnswered', commandId, accepted: false, error: { code, message } });
+        }
         continue;
       }
       if (type === 'abort') {
