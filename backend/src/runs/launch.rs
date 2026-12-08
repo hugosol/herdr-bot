@@ -226,6 +226,8 @@ fn record_rejection(state: &AppState, id: &str, error: RunError) -> RunError {
         RunError::Conflict(payload) => (Rejection::Conflict, payload),
         RunError::Invalid(payload) => (Rejection::Invalid, payload),
         RunError::Failed(payload) => (Rejection::Failed, payload),
+        RunError::Forbidden(payload) => (Rejection::Conflict, payload),
+        other => return other,
     };
     let receipt = Receipt::Rejected { rejection, payload };
     if let Err(error) = save(state, id, &receipt) { return error; }

@@ -44,6 +44,21 @@ impl Notification {
         Self { status: "uncertain", reason: "无法确认 durable chief 接收；原报告仍已保存，系统不会自动重投。".into() }
     }
 
+    #[cfg(windows)]
+    pub(crate) fn durable_manager_submitted() -> Self {
+        Self { status: "submitted", reason: "已写入当前 durable manager 的会话输入；不代表已呈现或已阅读。".into() }
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn durable_manager_refused(reason: impl Into<String>) -> Self {
+        Self { status: "failed", reason: reason.into() }
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn durable_manager_uncertain(reason: impl Into<String>) -> Self {
+        Self { status: "uncertain", reason: reason.into() }
+    }
+
 
 
 

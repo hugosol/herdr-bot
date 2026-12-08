@@ -622,3 +622,15 @@ async fn durable_trigger_starts_a_manager_map() {
     let release = post_json_over_tcp(server.addr(), &format!("/api/chats/pi-durable/{id}/release"), &json!({"runId": manager["runId"]}).to_string()).await;
     assert_eq!(release.status, 200, "{}", release.body);
 }
+
+// Pi/OMP node-chat calls these routes for context, approval and reports. They
+// must stay registered even though the old Run manager HTTP surface is gone.
+#[tokio::test]
+async fn native_node_routes_require_agent_credentials() {
+    let setup = SchedulerFixture::new();
+    let server = setup.start().await;
+    for route in ["/api/workflow/node/context", "/api/workflow/node/approve", "/api/workflow/node/report"] {
+        let response = post_json_over_tcp(server.addr(), route, &json!({}).to_string()).await;
+        assert_eq!(response.status, 401, "{route}: {}", response.body);
+    }
+}

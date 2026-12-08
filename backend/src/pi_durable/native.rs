@@ -8,10 +8,10 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::sync::oneshot;
 
-use super::{Chat, FileStore, INPUT_TIMEOUT, PiDurableConfig, Purpose as RuntimePurpose, RuntimeKind, external_task::{self, PreparedTask, Purpose}};
+use super::{Chat, FileStore, INPUT_TIMEOUT, PiDurableConfig, Purpose as RuntimePurpose, RuntimeKind, Status, external_task::{self, PreparedTask, Purpose}};
 use crate::{
     AppState, chief, chief_delegation::{self, NativeArguments}, chief_reports, report_delivery::Notification,
-    runs::{launch::{Binding, DurableInput}, preflight::check_input_file},
+    runs::{ApprovalSource, RunError, RunOutcome, RunResult, launch::{Binding, DurableInput}, preflight::check_input_file},
     scheduler::{self, bots, maps::{self, InputRule, MapParameterFormat, NodeZone, OutputRule, ResolvedFile, WorkflowMap}},
     tasks::{Agent, TaskType},
 };
@@ -642,6 +642,107 @@ pub(crate) async fn deliver_chief(state: &AppState, report: &chief_reports::Repo
 
 
 
+fn node_error(error: WireError) -> RunError {
+    let code = error.code.as_deref().unwrap_or("durable-native-node-rejected");
+    let value = json!({"code":code,"message":error.message});
+    match code {
+        "node-unassociated" | "durable-operation-forbidden" => RunError::Forbidden(value),
+        "durable-operation-conflict" => RunError::Conflict(value),
+        "durable-operation-storage" | "durable-native-node-unavailable" => RunError::Failed(value),
+        _ => RunError::Invalid(value),
+    }
+}
+async fn ask_node(root: &Chat, chat_id: &str, mut frame: Value) -> NodeReply {
+    frame["type"] = json!("nativeNode");
+    frame["chatId"] = json!(chat_id);
+    let reply = command(root, &root.native_node_replies, frame).await.ok_or_else(unavailable)??;
+    if reply.is_null() { return Err(unassociated()); }
+    Ok(reply)
+}
+fn call_conversation(view: &super::View, call_id: &str) -> Option<u64> {
+    view.workflow.as_ref()?
+        .get("calls")?.as_array()?
+        .iter()
+        .find(|call| call.get("callId").and_then(Value::as_str) == Some(call_id))
+        .and_then(|call| call.get("conversationId").and_then(Value::as_u64))
+}
+async fn dispatch_report_notification(chat: &Chat, conversation_id: Option<u64>, report_id: &str, text: &str) -> Notification {
+    let request_id = format!("workflow-report:{report_id}");
+    let (_, result) = chat.dispatch_input(&request_id, text, conversation_id).await;
+    match result {
+        super::InputResult::Admitted { .. } => Notification::durable_manager_submitted(),
+        super::InputResult::Failed { code, message }
+            if matches!(code, "durable-run-not-ready" | "durable-input-rejected") =>
+            Notification::durable_manager_refused(message),
+        super::InputResult::Failed { message, .. } => Notification::durable_manager_uncertain(message),
+    }
+}
+enum NodeAction<'a> {
+    Context,
+    Approve { execution_id: &'a str, source: ApprovalSource },
+    Report { body: &'a str, can_complete: bool, outputs: &'a [ResolvedFile] },
+}
+
+async fn node_request(state: &AppState, chat_id: &str, action: NodeAction<'_>) -> Option<RunResult> {
+    let launches = state.pi_durable.native_launches.as_ref()?;
+    let (id, parent) = match launches.owner(chat_id) {
+        Ok(found) => found?,
+        Err(error) => return Some(Err(node_error(error))),
+    };
+    let _membership = match state.authorize_agent(chat_id).await {
+        Ok(token) => token,
+        Err(error) => return Some(Err(RunError::Authentication(error))),
+    };
+    let result = async {
+        let root = state.pi_durable.get(&id).filter(|root| root.runtime_kind == RuntimeKind::Native
+            && matches!(root.status.borrow().status, Status::Ready | Status::Aborting)).ok_or_else(unavailable)?;
+        match action {
+            NodeAction::Context => ask_node(&root, chat_id, json!({"action":"context"})).await,
+            NodeAction::Approve { execution_id, source } => {
+                ask_node(&root, chat_id, json!({"action":"approve","executionId":execution_id,"source":source})).await
+            }
+            NodeAction::Report { body, can_complete, outputs } => {
+                for file in outputs {
+                    if !Path::new(&file.path).is_absolute() { return Err(WireError::invalid("Output requires an absolute path")); }
+                    check_input_file(&file.path).map_err(WireError::invalid)?;
+                }
+                let report_id = identity(&(chat_id, body, can_complete, outputs));
+                let receipt = ask_node(&root, chat_id, json!({"action":"report","report":{
+                    "reportId":report_id,"body":body,"canComplete":can_complete,"outputs":outputs,
+                }})).await?;
+                if receipt["saved"] != true || receipt["reportId"] != report_id { return Err(unavailable()); }
+                let text = format!(
+                    "Workflow report\nRun: {}\nnode: {}\nReport: {}\n\n{}",
+                    parent.call_id, parent.node_id, report_id, body);
+                let conversation_id = {
+                    let view = root.status.borrow();
+                    call_conversation(&view, &parent.call_id)
+                };
+                let notification = serde_json::to_value(
+                    dispatch_report_notification(&root, conversation_id, &report_id, &text).await)
+                    .unwrap_or_else(|_| json!({"status":"uncertain","reason":"无法序列化通知结果。"}));
+                Ok(json!({"saved":true,"report":{
+                    "id":report_id,"type":"report","runId":parent.call_id,"nodeId":parent.node_id,"executionId":parent.attempt_id,
+                    "from":{"chatId":chat_id},"body":body,"canComplete":can_complete,"outputs":outputs,
+                },"notification":notification,"guidance":"Report saved; the manager must still collect and complete it."}))
+            }
+        }
+    }.await;
+    Some(result.map(RunOutcome::Value).map_err(node_error))
+}
+
+pub(crate) async fn node_context(state: &AppState, chat_id: &str) -> Option<RunResult> {
+    node_request(state, chat_id, NodeAction::Context).await
+}
+
+pub(crate) async fn node_approve(state: &AppState, chat_id: &str, execution_id: &str, source: ApprovalSource) -> Option<RunResult> {
+    node_request(state, chat_id, NodeAction::Approve { execution_id, source }).await
+}
+
+pub(crate) async fn node_report(state: &AppState, chat_id: &str, body: &str, can_complete: bool, outputs: &[ResolvedFile]) -> Option<RunResult> {
+    node_request(state, chat_id, NodeAction::Report { body, can_complete, outputs }).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -668,6 +769,53 @@ mod tests {
         assert!(same_dispatch(Some(("other-root".into(), parent.clone())), "root", &parent).is_err());
         assert!(same_dispatch(Some(("root".into(), Parent { attempt_id: "other".into(), ..parent.clone() })), "root", &parent).is_err());
         assert!(same_dispatch(Some(("root".into(), parent.clone())), "root", &parent).is_ok());
+    }
+
+    #[tokio::test]
+    async fn report_notification_admits_one_manager_input() {
+        use std::io::{BufRead, BufReader};
+        let (reader, writer) = std::io::pipe().unwrap();
+        let metadata = super::super::history::StoredChat {
+            chat_id: "manager".into(), conversation_id: 9, anchor_conversation_id: Some(1),
+            launch_run_id: Some("run".into()), runtime_kind: super::super::RuntimeKind::Native,
+            cwd: "C:/tmp".into(),
+            launch: super::super::Launch {
+                zone_id: "zone".into(), name: "Manager".into(),
+                model: "fixture/mechanical".into(), thinking: super::super::Thinking::High,
+            },
+            source_task_id: None, launch_options: None, purpose: Some(super::super::Purpose::Manager),
+            instructions: None,
+        };
+        let chat = super::super::Chat::new(
+            metadata, None, Arc::new(crate::chief::Authority::new(PathBuf::from("unused")))).unwrap();
+        *chat.stdin.lock().unwrap() = Some(writer);
+        chat.status.send_modify(|view| {
+            view.status = super::super::Status::Ready;
+            view.workflow = Some(serde_json::json!({"calls":[{"callId":"dispatch:62","conversationId":64}]}));
+        });
+        assert_eq!(super::call_conversation(&chat.status.borrow(), "dispatch:62"), Some(64));
+        let peer = {
+            let chat = Arc::clone(&chat);
+            std::thread::spawn(move || {
+                let mut line = String::new();
+                BufReader::new(reader).read_line(&mut line).unwrap();
+                let frame: Value = serde_json::from_str(&line).unwrap();
+                assert_eq!(frame["type"], "input");
+                assert_eq!(frame["requestId"], "workflow-report:r1");
+                assert_eq!(frame["conversationId"], 64);
+                assert!(frame["text"].as_str().unwrap().contains("Workflow report"));
+                assert!(chat.event(super::super::Frame {
+                    chat_id: chat.id.clone(), run_id: chat.run_id.clone(),
+                    event: super::super::RuntimeEvent::InputAccepted {
+                        command_id: frame["commandId"].as_u64().unwrap(), submission_id: 7,
+                    },
+                }, Path::new("."), &std::sync::Weak::new()).is_ok());
+            })
+        };
+        let notification = serde_json::to_value(
+            dispatch_report_notification(&chat, Some(64), "r1", "Workflow report\nbody").await).unwrap();
+        peer.join().unwrap();
+        assert_eq!(notification["status"], "submitted");
     }
 
 }

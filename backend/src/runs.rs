@@ -435,10 +435,16 @@ fn identity_mismatch(expected: &str, saved: &str) -> String {
 pub(crate) enum RunError {
     Invalid(serde_json::Value),
     Conflict(serde_json::Value),
+    Forbidden(serde_json::Value),
     Failed(serde_json::Value),
     Preflight(crate::runs::preflight::PreflightFailure),
     PreparedRejected { id: String, failure: preflight::PreflightFailure },
+    Authentication(crate::sessions::SessionEventError),
 }
+pub(crate) enum RunOutcome {
+    Value(serde_json::Value),
+}
+pub(crate) type RunResult = Result<RunOutcome, RunError>;
 #[derive(Clone, Copy)]
 enum FailureKind { Invalid, Failed }
 fn error(kind: FailureKind, code: &str, message: &str) -> RunError {
