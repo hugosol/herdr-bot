@@ -278,6 +278,54 @@ async fn native_chief_map_freezes_named_files_and_rejects_missing_or_unknown_one
 }
 
 #[tokio::test]
+async fn native_chief_map_resolves_only_missing_root_launch_values() {
+    let chief = Chief::start().await;
+    let f = &chief.fixture;
+    let default = Chief::task(f, "Map default coordinator", "manager", "Default instructions.").await;
+    let explicit = Chief::task(f, "Map explicit coordinator", "manager", "Explicit instructions.").await;
+    fs::create_dir_all(&f.config.scheduler.map_directory).unwrap();
+    fs::create_dir_all(f.root.path().join("materials")).unwrap();
+    let path = f.config.scheduler.map_directory.join("defaults.json");
+    let base = json!({"title":"Map with defaults","description":"","nodes":{
+        "work":{"title":"Review","bot_id":"not-yet-created","input":"Review the request","zone":"work-zone","blocked_by":[]}
+    }});
+    let mut map = base.clone();
+    map["default_manager_task_id"] = json!(format!(" {} ", default["id"].as_str().unwrap()));
+    map["default_zone"] = json!(" material-zone ");
+    fs::write(&path, map.to_string()).unwrap();
+    fs::write(f.config.scheduler.bot_directory.join("defaults.json"), json!({"id":"defaults-bot","name":"Defaults Bot",
+        "when":"","description":"","input_rule":"","output_rule":"","map_file":"defaults.json"}).to_string()).unwrap();
+
+    let mut args = json!({"botId":"defaults-bot","input":"Approved manager request","materials":[]});
+    let prepare = |args: &Value| json!({"type":"nativePrepareDelegation","args":args});
+    let fallback = chief.op("root-defaults", prepare(&args)).await;
+    assert_eq!(fallback["value"]["instructions"], "Default instructions.", "{fallback}");
+    assert_eq!(fallback["value"]["managerTaskId"], default["id"]);
+    assert_eq!(fallback["value"]["zoneId"], "material-zone");
+    assert!(fallback["value"]["message"].as_str().unwrap().contains("material-zone"));
+    assert_eq!(fs::canonicalize(fallback["value"]["cwd"].as_str().unwrap()).unwrap(),
+        fs::canonicalize(f.root.path().join("materials")).unwrap());
+
+    args["managerTaskId"] = explicit["id"].clone();
+    args["zoneId"] = json!("work-zone");
+    let override_plan = chief.op("root-overrides", prepare(&args)).await;
+    assert_eq!(override_plan["value"]["instructions"], "Explicit instructions.", "{override_plan}");
+    assert!(override_plan["value"]["message"].as_str().unwrap().contains("work-zone"));
+    assert_eq!(fs::canonicalize(override_plan["value"]["cwd"].as_str().unwrap()).unwrap(),
+        fs::canonicalize(f.root.path().join("work")).unwrap());
+
+    fs::write(&path, base.to_string()).unwrap();
+    let mut missing_zone = args.clone();
+    missing_zone.as_object_mut().unwrap().remove("zoneId");
+    let refused = chief.op("root-missing-zone", prepare(&missing_zone)).await;
+    assert_eq!(refused["error"]["code"], "zone-required", "{refused}");
+    args.as_object_mut().unwrap().remove("managerTaskId");
+    let refused = chief.op("root-missing-manager", prepare(&args)).await;
+    assert_eq!(refused["error"]["code"], "delegation-manager-required", "{refused}");
+    chief.close().await;
+}
+
+#[tokio::test]
 async fn native_chief_map_freezes_named_parameters_and_preview_shows_them() {
     let chief = Chief::start().await;
     let f = &chief.fixture;

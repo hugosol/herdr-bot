@@ -5,7 +5,8 @@ export type MapParameterProperty = { type: 'string' | 'number' | 'integer' | 'bo
 export type MapParameterSchema = { type: 'object'; properties: Record<string, MapParameterProperty>; required?: string[]; additionalProperties?: boolean }
 export type MapFileInput = MapFileRule & { required: boolean; parameters?: 'json' | 'text'; schema?: MapParameterSchema }
 type MapRule<File> = { description?: string; files?: File[] }
-type MapRules = { map_input_rule?: MapRule<MapFileInput>; map_output_rule?: MapRule<MapFileRule> }
+type MapLaunchDefaults = { default_manager_task_id?: string; default_zone?: string }
+type MapRules = MapLaunchDefaults & { map_input_rule?: MapRule<MapFileInput>; map_output_rule?: MapRule<MapFileRule> }
 type MapRulesDraft = MapRules & { revision: BotRevision }
 
 /** Only a membership-only write may advance an open draft's optimistic revision. */
@@ -92,6 +93,8 @@ function isMapRule(value: unknown, input: boolean): boolean {
 
 function hasValidMapRules(value: object): boolean {
   return !('input_requirements' in value) && !('input_files' in value) &&
+    (!('default_manager_task_id' in value) || typeof value.default_manager_task_id === 'string') &&
+    (!('default_zone' in value) || typeof value.default_zone === 'string') &&
     (!('map_input_rule' in value) || isMapRule(value.map_input_rule, true)) &&
     (!('map_output_rule' in value) || isMapRule(value.map_output_rule, false))
 }
@@ -181,7 +184,7 @@ export async function loadMapRules(file: string): Promise<MapRulesDraft> {
   return value
 }
 
-export async function saveMapRules(file: string, draft: { map_input_rule?: unknown; map_output_rule?: unknown; revision: BotRevision }): Promise<WorkflowMap> {
+export async function saveMapRules(file: string, draft: MapLaunchDefaults & { map_input_rule?: unknown; map_output_rule?: unknown; revision: BotRevision }): Promise<WorkflowMap> {
   return await writeDefinition(`/api/scheduler/maps/${encodeURIComponent(file)}/inputs`, draft, isMap, 'Map 公开规则保存') as WorkflowMap
 }
 

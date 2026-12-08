@@ -48,6 +48,37 @@ async fn public_rules_round_trip_with_independent_ids_and_defaults() {
     assert_eq!(serde_json::from_str::<Value>(&get_over_tcp(addr, MAP).await.body).unwrap(), expected);
 }
 
+#[tokio::test]
+async fn map_launch_defaults_are_optional_and_can_be_cleared() {
+    let s = Scenario::new().await;
+    let addr = s.server.addr();
+    let path = s.config.scheduler.map_directory.join("work.json");
+    let empty = json!({"title":"Map", "description":"", "nodes":{}});
+    fs::write(&path, empty.to_string()).unwrap();
+    assert_eq!(serde_json::from_str::<Value>(&get_over_tcp(addr, MAP).await.body).unwrap(), empty);
+
+    let mut defined = empty.clone();
+    defined["default_manager_task_id"] = json!("task-coordinator");
+    defined["default_zone"] = json!("default/bot-playground");
+    fs::write(&path, defined.to_string()).unwrap();
+    assert_eq!(serde_json::from_str::<Value>(&get_over_tcp(addr, MAP).await.body).unwrap(), defined);
+
+    let draft: Value = serde_json::from_str(&get_over_tcp(addr, RULES).await.body).unwrap();
+    assert_eq!(draft["default_manager_task_id"], "task-coordinator");
+    assert_eq!(draft["default_zone"], "default/bot-playground");
+    let saved = post_json_over_tcp(addr, RULES, &draft.to_string()).await;
+    assert_eq!(saved.status, 200, "{}", saved.body);
+    assert_eq!(serde_json::from_slice::<Value>(&fs::read(&path).unwrap()).unwrap(), defined);
+
+    let draft: Value = serde_json::from_str(&get_over_tcp(addr, RULES).await.body).unwrap();
+    let saved = post_json_over_tcp(addr, RULES, &json!({
+        "revision": draft["revision"], "default_manager_task_id": " ", "default_zone": ""
+    }).to_string()).await;
+    assert_eq!(saved.status, 200, "{}", saved.body);
+    assert_eq!(serde_json::from_slice::<Value>(&fs::read(&path).unwrap()).unwrap(), empty);
+    assert_eq!(serde_json::from_str::<Value>(&get_over_tcp(addr, MAP).await.body).unwrap(), empty);
+}
+
 // S1/S4, P7: the outer node uses its local input ID (not its source ID) and
 // asks for only one of two public outputs. Matching a private ID must fail.
 #[tokio::test]

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { RunFileFields, RunLaunchFields, useRunLaunchCatalog } from './RunLaunchFields'
 import type { MapFileInput } from '../../controllers/schedulerController'
 import { preflightRun, prepareRun, previewMapLaunch, type MapLaunchPreview, type PreflightIssue, type RunPreflightInput, type RunPreflightResult } from '../../controllers/workflowController'
@@ -9,6 +9,8 @@ type Props = {
   file: string
   declarations?: MapFileInput[]
   requirements?: string
+  defaultManagerTaskId?: string
+  defaultZone?: string
   active: boolean
   onClose: () => void
   onNode: (id: string) => void
@@ -19,8 +21,22 @@ type Props = {
 }
 
 /** Preflight and launch share the backend's whole-Map admission check. */
-export function RunLaunchForm({ file, declarations = [], requirements = '', active, onClose, onNode, onBot, onTask, onZones, onDurableLaunched }: Props) {
+export function RunLaunchForm({ file, declarations = [], requirements = '', defaultManagerTaskId, defaultZone, active, onClose, onNode, onBot, onTask, onZones, onDurableLaunched }: Props) {
   const [input, setInput] = useState<RunPreflightInput>({ managerTaskId: '', zone: '', userInput: '' })
+  const appliedDefaults = useRef({ file, applied: false })
+  useEffect(() => {
+    if (appliedDefaults.current.file !== file) appliedDefaults.current = { file, applied: false }
+    if (appliedDefaults.current.applied) return
+    const managerTaskId = defaultManagerTaskId?.trim() ?? ''
+    const zone = defaultZone?.trim() ?? ''
+    if (!managerTaskId && !zone) return
+    appliedDefaults.current.applied = true
+    setInput(value => {
+      const manager = value.managerTaskId || managerTaskId
+      const selectedZone = value.zone || zone
+      return manager === value.managerTaskId && selectedZone === value.zone ? value : { ...value, managerTaskId: manager, zone: selectedZone }
+    })
+  }, [file, defaultManagerTaskId, defaultZone])
   const [working, setBusy] = useState(false)
   const [preview, setPreview] = useState<MapLaunchPreview | null>(null)
   const busy = working || preview !== null

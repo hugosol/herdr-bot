@@ -17,6 +17,10 @@ pub(crate) struct WorkflowMap {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) group: Option<String>,
     pub(super) description: String,
+    #[serde(default, deserialize_with = "optional_id", skip_serializing_if = "Option::is_none")]
+    default_manager_task_id: Option<String>,
+    #[serde(default, deserialize_with = "optional_id", skip_serializing_if = "Option::is_none")]
+    default_zone: Option<String>,
     #[serde(default, deserialize_with = "present_object", skip_serializing_if = "Option::is_none")]
     pub(crate) map_input_rule: Option<MapRule<MapFileInput>>,
     #[serde(default, deserialize_with = "present_object", skip_serializing_if = "Option::is_none")]
@@ -45,6 +49,12 @@ impl WorkflowMap {
     pub(crate) fn parameter_format(&self, id: &str) -> Option<MapParameterFormat> {
         self.input_files().iter().find(|input| input.id == id).and_then(|input| input.parameters)
     }
+}
+
+fn optional_id<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
+    let Some(id) = Option::<String>::deserialize(deserializer)? else { return Ok(None); };
+    let trimmed = id.trim();
+    Ok(if trimmed.is_empty() { None } else if trimmed.len() == id.len() { Some(id) } else { Some(trimmed.to_owned()) })
 }
 
 // Default applies to an omitted field only; a present rule is a named object.
@@ -395,6 +405,11 @@ pub(crate) async fn get_map(state: crate::AppState, name: String) -> Result<Work
     }
 }
 
+pub(crate) async fn launch_defaults(state: &crate::AppState, name: &str) -> Result<(Option<String>, Option<String>), DirectoryError> {
+    let map = get_map(state.clone(), name.to_owned()).await?;
+    Ok((map.default_manager_task_id, map.default_zone))
+}
+
 pub(crate) async fn edit_map_rules(state: crate::AppState, name: String) -> Result<MapRulesEdit, DirectoryError> {
     match tokio::task::spawn_blocking(move || with_definitions(&[state.map_directory.clone()], "map-read-failed", |access| {
         let original = read_map_source(access, &state.map_directory, &name)?;
@@ -402,6 +417,8 @@ pub(crate) async fn edit_map_rules(state: crate::AppState, name: String) -> Resu
         Ok::<_, DirectoryError>(MapRulesEdit {
             map_input_rule: map.map_input_rule,
             map_output_rule: map.map_output_rule,
+            default_manager_task_id: map.default_manager_task_id,
+            default_zone: map.default_zone,
             revision: DefinitionRevision { file: name, original },
         })
     })).await {
@@ -418,6 +435,10 @@ pub struct MapRulesEdit {
     map_input_rule: Option<MapRule<MapFileInput>>,
     #[serde(default, deserialize_with = "present_object", skip_serializing_if = "Option::is_none")]
     map_output_rule: Option<MapRule<MapFileOutput>>,
+    #[serde(default, deserialize_with = "optional_id", skip_serializing_if = "Option::is_none")]
+    default_manager_task_id: Option<String>,
+    #[serde(default, deserialize_with = "optional_id", skip_serializing_if = "Option::is_none")]
+    default_zone: Option<String>,
     revision: DefinitionRevision,
 }
 
@@ -434,6 +455,8 @@ pub(crate) async fn save_map_rules(state: crate::AppState, name: String, draft: 
         let mut map = parse_map(&draft.revision.original)?;
         map.map_input_rule = draft.map_input_rule;
         map.map_output_rule = draft.map_output_rule;
+        map.default_manager_task_id = draft.default_manager_task_id;
+        map.default_zone = draft.default_zone;
         validate_map(&map).map_err(|error| edit_error("map-input-invalid", error.message))?;
         let bytes = serde_json::to_vec_pretty(&map).map_err(|error| edit_error("map-write-failed", error.to_string()))?;
         let root = prepare_directory(access, &state.map_directory)?;

@@ -78,6 +78,7 @@ enum Action {
 struct CallBot {
     bot_id: String,
     manager_task_id: Option<String>,
+    #[serde(default)]
     zone_id: String,
     input: String,
     file_inputs: Vec<FileInput>,
@@ -159,10 +160,9 @@ fn valid_id(id: &str) -> bool {
 impl Action {
     fn validate(&self) -> Result<(), &'static str> {
         match self {
-            Action::CallBot(CallBot { bot_id, manager_task_id, zone_id, file_inputs, .. }) => {
+            Action::CallBot(CallBot { bot_id, manager_task_id, file_inputs, .. }) => {
                 if bot_id.trim().is_empty() { return Err("bot-id-required"); }
                 if manager_task_id.as_deref().is_some_and(|id| id.trim().is_empty()) { return Err("manager-task-id-empty"); }
-                if zone_id.trim().is_empty() { return Err("zone-id-required"); }
                 let mut ids = std::collections::HashSet::with_capacity(file_inputs.len());
                 for file in file_inputs {
                     if !valid_id(&file.id) || !ids.insert(file.id.as_str()) {
@@ -273,12 +273,25 @@ impl CallBot {
     async fn prepare(&self, state: &AppState) -> Result<PreparedCall, ActionError> {
         let bot = bots::resolve_bot(&state.bot_directory, &self.bot_id)
             .map_err(|error| ActionError::new(error.code, error.message))?;
-        if bot.map_file.is_some() != self.manager_task_id.is_some() {
-            return Err(if bot.map_file.is_some() {
-                ActionError::new("manager-task-id-required", "Map 型 Bot 必须选择管理者 Task。")
-            } else {
-                ActionError::new("manager-task-id-not-applicable", "只有 Map 型 Bot 接受管理者 Task。")
-            });
+        let mut manager_task_id = self.manager_task_id.as_deref();
+        let mut zone = self.zone_id.as_str();
+        let defaults;
+        if let Some(map) = &bot.map_file {
+            if manager_task_id.is_none() || zone.trim().is_empty() {
+                defaults = crate::scheduler::maps::launch_defaults(state, map).await
+                    .map_err(|error| ActionError::new(error.code, error.message))?;
+                manager_task_id = manager_task_id.or(defaults.0.as_deref());
+                if zone.trim().is_empty() { zone = defaults.1.as_deref().unwrap_or_default(); }
+            }
+            if manager_task_id.is_none() {
+                return Err(ActionError::new("manager-task-id-required", "Map 型 Bot 必须选择管理者 Task。"));
+            }
+        }
+        if zone.trim().is_empty() {
+            return Err(ActionError::new("zone-id-required", "请选择已登记的 zone。"));
+        }
+        if bot.map_file.is_none() && manager_task_id.is_some() {
+            return Err(ActionError::new("manager-task-id-not-applicable", "只有 Map 型 Bot 接受管理者 Task。"));
         }
         if self.task_launch.is_some() && bot.task_id.is_none() {
             return Err(ActionError::new("task-launch-not-applicable", "只有 Task 型 Bot 接受 Chat 发起选项。"));
@@ -296,9 +309,9 @@ impl CallBot {
             }
             files.push(ResolvedFile { id: file.id.clone(), path });
         }
-        if let (Some(map), Some(manager_task_id)) = (bot.map_file, &self.manager_task_id) {
+        if let (Some(map), Some(manager_task_id)) = (bot.map_file, manager_task_id) {
             return Ok(PreparedCall::Map(map, RunPreflightRequest {
-                manager_task_id: manager_task_id.clone(), zone: self.zone_id.clone(), user_input: self.input.clone(),
+                manager_task_id: manager_task_id.to_owned(), zone: zone.to_owned(), user_input: self.input.clone(),
                 file_inputs: files, parameters: self.parameters.clone(),
             }));
         }

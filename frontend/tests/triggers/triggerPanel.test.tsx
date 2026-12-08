@@ -238,6 +238,30 @@ describe('Trigger panel', () => {
     }) })
   })
 
+  it('fills the selected Map defaults without replacing the current draft zone', async () => {
+    const rule = definition('map-defaults', call('plan'))
+    let validated: unknown
+    mockReads(() => json({ revision: 'original', items: [item(0, rule)] }), {
+      '/api/scheduler/maps/plan.json': () => json({ title: 'Submission flow', description: '', nodes: {},
+        default_manager_task_id: 'manager', default_zone: 'materials' }),
+    }, {
+      '/api/triggers/validate-action': action => { validated = action; return json({ valid: true }) },
+    })
+    const user = userEvent.setup()
+    render(<TriggerPanel active />)
+    await user.click(await screen.findByRole('button', { name: 'map-defaults' }))
+    await user.click(screen.getByRole('button', { name: '编辑规则' }))
+    await user.click(screen.getByRole('button', { name: '编辑发起配置' }))
+    const dialog = within(await screen.findByRole('dialog', { name: '发起配置' }))
+    const confirm = dialog.getByRole('button', { name: '确认发起配置' })
+    await screen.findByDisplayValue('Lead review')
+    expect(dialog.getByRole('combobox', { name: '管理者 Task' })).toHaveValue('manager')
+    expect(dialog.getByRole('combobox', { name: '管理者 zone' })).toHaveValue('work')
+    await user.click(confirm)
+    expect(await screen.findByRole('button', { name: '编辑发起配置' })).toBeVisible()
+    expect(validated).toEqual({ action: call('plan', { manager_task_id: 'manager' }) })
+  })
+
   it('sends generic Map parameters separate from the saved Run requirements', async () => {
     const rule = definition('repo-review', call('repo', { manager_task_id: 'manager', input: 'Review the workflow' }))
     const file = 'github-repository-exploration.json'

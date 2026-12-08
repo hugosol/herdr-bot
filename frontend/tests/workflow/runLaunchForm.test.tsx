@@ -63,6 +63,30 @@ it('renders Map parameter schema fields and sends them as parameters to prefligh
   ])
 })
 
+it('fills loaded Map defaults without replacing selections or refilling cleared fields', async () => {
+  const user = userEvent.setup()
+  vi.stubGlobal('fetch', vi.fn(async (request: RequestInfo | URL) => {
+    if (String(request) === '/api/tasks') return response({ tasks, options })
+    if (String(request) === '/api/zones') return response({ zones: [{ id: 'test/default', path: 'C:/zones/default' }, { id: 'test/override', path: 'C:/zones/override' }] })
+    throw new Error(`Unexpected request ${request}`)
+  }))
+  const props = { file: 'defaults.json', active: true, onClose: vi.fn(), onNode: vi.fn(), onBot: vi.fn(), onTask: vi.fn(), onZones: vi.fn(), onDurableLaunched: vi.fn() }
+  const { rerender } = render(<RunLaunchForm {...props} />)
+  const manager = screen.getByRole('combobox', { name: '管理者 Task' })
+  const zone = screen.getByRole('combobox', { name: '管理者 zone' })
+  await waitFor(() => expect(manager).not.toBeDisabled())
+  rerender(<RunLaunchForm {...props} defaultManagerTaskId="pi-manager" defaultZone="test/default" />)
+  expect(manager).toHaveValue('pi-manager')
+  expect(zone).toHaveValue('test/default')
+
+  await user.selectOptions(manager, 'omp-manager')
+  await user.selectOptions(zone, '')
+  rerender(<RunLaunchForm {...props} />)
+  rerender(<RunLaunchForm {...props} defaultManagerTaskId="pi-durable-manager" defaultZone="test/override" />)
+  expect(manager).toHaveValue('omp-manager')
+  expect(zone).toHaveValue('')
+})
+
 it('lists every agent’s manager Tasks only and sends the selected Pi manager unchanged to preflight and launch', async () => {
   const user = userEvent.setup()
   const calls: { url: string; body: unknown }[] = []

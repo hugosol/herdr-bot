@@ -114,6 +114,48 @@ async fn starts_bound_map_and_submits_its_own_requirements_to_the_manager() {
         [json!({"target":host[0]["name"],"files":{"brief":"Map material bytes\r\n"}})]);
 }
 
+#[tokio::test]
+async fn map_trigger_uses_defaults_only_for_omitted_launch_values() {
+    let fixture = Fixture::new();
+    let manager = configure(&fixture).await;
+    let path = fixture.path().join("meta-data/workflow-maps/bound.json");
+    let base: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let mut map = base.clone();
+    map["default_manager_task_id"] = manager.clone();
+    map["default_zone"] = json!(" selected ");
+    fs::write(&path, map.to_string()).unwrap();
+
+    let explicit = rule("map-default-launch", &manager);
+    let mut omitted = explicit.clone();
+    let call = omitted["action"].as_object_mut().unwrap();
+    call.remove("manager_task_id");
+    call.remove("zone_id");
+    fixture.definitions(json!([omitted]));
+    let backend = fixture.start().await;
+    assert!(wait_until(DEADLINE, || fixture.submitted().len() == 1).await, "{}", log(&fixture));
+    let runs = ok(get_over_tcp(backend.addr, "/api/workflow/runs").await);
+    let id = runs["runs"][0]["id"].as_str().unwrap();
+    let detail = ok(get_over_tcp(backend.addr, &format!("/api/workflow/runs/{id}")).await);
+    assert_eq!(detail["run"]["managerTaskId"], manager);
+    assert_eq!(detail["run"]["managerZoneId"], "selected");
+
+    let api = "/api/triggers/validate-action";
+    map["default_manager_task_id"] = json!("missing-manager");
+    map["default_zone"] = json!("unregistered-zone");
+    fs::write(&path, map.to_string()).unwrap();
+    let response = post_json_over_tcp(backend.addr, api, &json!({"action":explicit["action"]}).to_string()).await;
+    assert_eq!(ok(response), json!({"valid":true}));
+
+    fs::write(&path, base.to_string()).unwrap();
+    for (field, code) in [("manager_task_id", "manager-task-id-required"), ("zone_id", "zone-id-required")] {
+        let mut action = explicit["action"].clone();
+        action.as_object_mut().unwrap().remove(field);
+        let response = post_json_over_tcp(backend.addr, api, &json!({"action":action}).to_string()).await;
+        assert_eq!(response.status, 400, "{}", response.body);
+        assert_eq!(serde_json::from_str::<Value>(&response.body).unwrap()["code"], code);
+    }
+}
+
 const BACKUP: &str = "  Independent Pi backup\n\t  ";
 
 fn with_backup(id: &str, manager: &Value) -> Value {

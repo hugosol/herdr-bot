@@ -29,6 +29,7 @@ pub(crate) struct Material {
 pub(crate) struct DispatchRequest {
     chat_id: String,
     bot_id: String,
+    #[serde(default)]
     zone_id: String,
     input: String,
     #[serde(default)]
@@ -461,7 +462,7 @@ struct Target {
     materials: Vec<Material>,
 }
 
-async fn validate_request(state: &AppState, request: &DispatchRequest) -> Result<Target, Error> {
+async fn validate_request(state: &AppState, request: &mut DispatchRequest) -> Result<Target, Error> {
     if request.input.trim().is_empty() {
         return Err(rejected(
             "delegation-input-required",
@@ -474,11 +475,20 @@ async fn validate_request(state: &AppState, request: &DispatchRequest) -> Result
             return Err(rejected("invalid-output-id", "输出 ID 必须非空且不得重复。"));
         }
     }
-    let cwd = chats::chat_zone(state, &request.zone_id).await.map_err(Error::Chat)?;
     let bot = crate::scheduler::bots::resolve_bot(&state.bot_directory, &request.bot_id).map_err(Error::Directory)?;
     if !bot.visible {
         return Err(rejected("delegation-bot-hidden", "该 Bot 未向 chief 开放。"));
     }
+    if let Some(map) = bot.map_file.as_deref().filter(|file| !file.trim().is_empty()) {
+        let missing_manager = request.manager_task_id.as_deref().is_none_or(|id| id.trim().is_empty());
+        let missing_zone = request.zone_id.trim().is_empty();
+        if missing_manager || missing_zone {
+            let (manager, zone) = crate::scheduler::maps::launch_defaults(state, map).await.map_err(Error::Directory)?;
+            if missing_manager { request.manager_task_id = manager; }
+            if missing_zone { request.zone_id = zone.unwrap_or_default(); }
+        }
+    }
+    let cwd = chats::chat_zone(state, &request.zone_id).await.map_err(Error::Chat)?;
     let (task_id, map_file) = match (bot.task_id.as_deref(), bot.map_file.as_deref()) {
         (Some(id), None) if !id.trim().is_empty() => {
             if request.manager_task_id.is_some() {
@@ -535,8 +545,8 @@ async fn task_preset(state: &AppState, task_id: &str) -> Result<(Task, ResolvedP
     Ok((task, preset))
 }
 
-async fn resolve(state: &AppState, request: DispatchRequest, id: &str, chat_no: &str) -> Result<Prepared, Error> {
-    let target = validate_request(state, &request).await?;
+async fn resolve(state: &AppState, mut request: DispatchRequest, id: &str, chat_no: &str) -> Result<Prepared, Error> {
+    let target = validate_request(state, &mut request).await?;
     prepare(state, request, target, id, chat_no).await
 }
 
@@ -799,7 +809,8 @@ async fn start_task_job(state: AppState, prepared: Prepared, view: ChatCreationV
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct NativeArguments {
     bot_id: String,
-    zone_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    zone_id: Option<String>,
     input: String,
     materials: Vec<Material>,
     #[serde(default, rename = "output_rule", deserialize_with = "object_array")]
@@ -819,7 +830,7 @@ fn present_manager<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<
 impl NativeArguments {
     fn request(self, chat_id: &str) -> DispatchRequest {
         let Self { bot_id, zone_id, input, materials, output_rule, manager_task_id, parameters: _ } = self;
-        DispatchRequest { chat_id: chat_id.to_owned(), bot_id, zone_id, input, materials, output_rule, manager_task_id }
+        DispatchRequest { chat_id: chat_id.to_owned(), bot_id, zone_id: zone_id.unwrap_or_default(), input, materials, output_rule, manager_task_id }
     }
 }
 
@@ -837,8 +848,8 @@ fn escaped(text: &str) -> String {
 #[cfg(windows)]
 pub(crate) async fn prepare_native(state: &AppState, chat_id: &str, args: NativeArguments) -> Result<Value, Error> {
     let parameters = args.parameters.clone();
-    let request = args.request(chat_id);
-    let target = validate_request(state, &request).await?;
+    let mut request = args.request(chat_id);
+    let target = validate_request(state, &mut request).await?;
     if target.map_file.is_none() && !parameters.is_empty() {
         return Err(rejected("delegation-parameters-unexpected", "Task 型委派不接受 parameters。"));
     }
@@ -870,6 +881,7 @@ pub(crate) async fn prepare_native(state: &AppState, chat_id: &str, args: Native
             escaped(&checked.run.map.title), escaped(&checked.task.name), escaped(&checked.task.id));
         let mut plan = json!({"kind":"map","title":title,"message":message,"map":file,
             "definition":crate::pi_durable::native::map_definition(checked.run.map),"request":input.input,
+            "zoneId":options.zone,"managerTaskId":options.manager_task_id,
             "cwd":config.cwd,"model":{"provider":provider,"modelId":model_id},"instructions":config.prompt,"thinkingLevel":config.thinking});
         if !input.parameters.is_empty() { plan["parameters"] = json!(input.parameters); }
         if !input.files.is_empty() { plan["files"] = json!(input.files); }
@@ -921,8 +933,8 @@ pub(crate) async fn launch_native_task(
         }
         return Ok(record.creation);
     }
-    let request = args.request(chat_id);
-    let target = validate_request(&state, &request).await?;
+    let mut request = args.request(chat_id);
+    let target = validate_request(&state, &mut request).await?;
     if target.map_file.is_some() {
         return Err(rejected("delegation-task-target-required", "已批准的是 Task 委派；不能以此调用启动 Map。"));
     }

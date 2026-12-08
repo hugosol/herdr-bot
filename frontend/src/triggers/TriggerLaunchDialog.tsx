@@ -81,7 +81,14 @@ export function TriggerLaunchDialog({ action, metadata, onConfirm, onClose }: {
     if (!mapFile) return
     const abort = new AbortController()
     void loadMap(mapFile, abort.signal).then(definition => {
-      if (!abort.signal.aborted) setMap({ file: mapFile, definition })
+      if (abort.signal.aborted) return
+      setMap({ file: mapFile, definition })
+      const manager = definition.default_manager_task_id?.trim()
+      const zone = definition.default_zone?.trim()
+      if (manager || zone) setDraft(value => {
+        if (value.kind !== 'map' || metadata.bots.get(value.botId)?.map_file !== mapFile) return value
+        return { ...value, manager: value.manager || manager || '', zone: value.zone || zone || '' }
+      })
     }, (failure: Error) => {
       if (!abort.signal.aborted) setMap({ file: mapFile, error: failure.message })
     })
@@ -145,7 +152,7 @@ export function TriggerLaunchDialog({ action, metadata, onConfirm, onClose }: {
     onCancel={event => { event.preventDefault(); if (!busy) onClose() }}>
     <form className="trigger-launch-form" noValidate onSubmit={event => { event.preventDefault(); void confirm() }}>
       <h2 id="trigger-launch-title" className="zone-dialog__title">发起配置</h2>
-      <p className="zone-dialog__hint">确认后只更新当前草稿。保存规则后使用此处填写的参数，不跟随目标默认值变化。</p>
+      <p className="zone-dialog__hint">确认后只更新当前草稿。已填写的发起选项优先；Map 未填写的管理者 Task 和 zone 使用 Map 默认值。</p>
       <label className="zone-form__label" htmlFor="trigger-bot-kind">发起类型</label>
       <select id="trigger-bot-kind" ref={typeField} className="zone-form__input zone-form__select" value={kind} disabled={busy}
         onChange={event => {

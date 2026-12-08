@@ -1,5 +1,5 @@
 [
   {"action":{"bot_id":"chief-bot","file_inputs":[],"input":"herdr-bot 已启动。请作为 chief 等待用户提出需求；在收到明确需求和授权前，不要主动委派或执行工作。","type":"call_bot","zone_id":"default/bot-playground"},"condition":{"type":"startup"},"enabled":false,"fallbacks":[],"id":"startup-chief-bot"},
   {"action":{"input":"提醒我喝水","target":{"type":"current_chief"},"type":"send_message"},"condition":{"type":"cron","expression":"0 * * * *","time_zone":"UTC"},"enabled":false,"fallbacks":[],"id":"hourly-chief-hi"},
-  {"action":{"bot_id":"task-18ef0d9e20740580-0","file_inputs":[],"input":"抓取本月 GitHub trending，按默认本地公共仓库根目录比对，列出尚未拉取和已存在的项目。不要克隆或修改本地仓库。","type":"call_bot","zone_id":"default/bot-playground"},"condition":{"type":"startup"},"enabled":true,"fallbacks":[],"id":"startup-github-trending"}
+  {"action":{"bot_id":"task-18ef0d9e20740580-0","file_inputs":[],"input":"抓取本月 GitHub trending，按默认本地公共仓库根目录比对，列出尚未拉取和已存在的项目。不要克隆或修改本地仓库。","type":"call_bot","zone_id":"default/bot-playground"},"condition":{"type":"startup"},"enabled":false,"fallbacks":[],"id":"startup-github-trending"}
 ]

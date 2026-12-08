@@ -348,10 +348,14 @@ async fn startup_rejects_partial_rules_and_unsafe_bindings_without_host_effects(
     fixture.definitions(json!(rules));
     let backend = fixture.start().await;
     let log = || fs::read_to_string(fixture.path().join("backend.stderr")).unwrap();
-    assert!(wait_until(DEADLINE, || log().contains("outcome=chat-launch-confirmed") && log().contains("rule=unknown-zone condition=startup action=1")).await, "{}", log());
+    assert!(wait_until(DEADLINE, || {
+        let diagnostic = log();
+        diagnostic.contains("outcome=chat-launch-confirmed") && diagnostic.contains("rule=unknown-zone condition=startup action=1")
+            && diagnostic.contains("rule=no-zone condition=startup action=1")
+    }).await, "{}", log());
     let diagnostics = log();
     for (id, detail) in rejected.into_iter().chain([
-        ("no-zone", "definition-invalid"),
+        ("no-zone", "outcome=zone-id-required"),
         ("direct-task", "definition-invalid"),
         ("direct-map", "definition-invalid"),
         ("direct-script", "definition-invalid"),

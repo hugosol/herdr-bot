@@ -181,6 +181,31 @@ test('P8.01 unregister and same-path registration recheck current graph without 
   fs.writeFileSync(info.outputPath('zone-path-lifecycle-evidence.json'), JSON.stringify(evidence, null, 2))
 })
 
+test('Map launch defaults save in the editor and prefill the scheduler form once', async ({ page }) => {
+  const fixture = await launchFixture()
+  await page.goto(`${server!.baseURL}?layout=expanded`)
+  await page.getByTestId('tab-scheduler').click()
+  await page.getByRole('button', { name: '预检图', exact: true }).click()
+  await page.getByRole('button', { name: '编辑 Map 公开规则' }).click()
+  const editor = page.getByRole('form', { name: 'Map 公开规则' })
+  await editor.getByLabel('默认管理者 Task').selectOption(fixture.ids.manager)
+  await editor.getByLabel('默认发起 zone').selectOption(fixture.zone)
+  await editor.getByRole('button', { name: '保存公开规则' }).click()
+  await expect(editor).toBeHidden()
+
+  await page.getByRole('button', { name: '开始', exact: true }).click()
+  const form = page.getByRole('form', { name: '发起 Run', exact: true })
+  const manager = form.getByLabel('管理者 Task', { exact: true })
+  const zone = form.getByLabel('管理者 zone', { exact: true })
+  await expect(manager).toHaveValue(fixture.ids.manager)
+  await expect(zone).toHaveValue(fixture.zone)
+  await manager.selectOption('')
+  await form.getByRole('button', { name: '刷新启动选项' }).click()
+  await expect(manager).toBeEnabled()
+  await expect(manager).toHaveValue('')
+  await expect(zone).toHaveValue(fixture.zone)
+})
+
 // P9.01: only manager Tasks belong in the picker, regardless of host. A name or node override,
 // mutable Workspace, or generic error that cannot reach the original Task fails.
 test('P9.01 selected Map launch form offers only launch configuration and returns errors to the original Task', async ({ page }, info) => {
