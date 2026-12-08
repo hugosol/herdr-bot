@@ -170,19 +170,14 @@ pub(super) async fn node(state: &AppState, run: &mut Run, id: &str, retry_reason
             return Ok(());
         }
         let task = target.task.as_ref().ok_or("缺少 Chat 执行 Task")?;
-        let (mut child, mut preset) = match &target.map {
-            Some(map) => {
-                let (child, preset) = prepare_child(state, &mut candidate, id, map, target, &mut effects, &mut stage, &mut authorized).await?;
-                (Some(child), preset)
-            }
-            None => {
-                let role = if target.end_node { crate::tasks::catalog::ExecutionRole::Standalone } else { crate::tasks::catalog::ExecutionRole::Node };
-                let mut preset = state.tasks.catalog().and_then(|catalog| catalog.resolve_for_role(task, role)).map_err(|e| e.message())?;
-                crate::herdr::native_status::select_host(&state.herdr, &mut preset.env);
-                preset.env.check_entrypoints()?;
-                (None, preset)
-            }
-        };
+        if target.map.is_some() {
+            return Err("Map 子流程只支持 pi-durable native manager。".into());
+        }
+        let role = if target.end_node { crate::tasks::catalog::ExecutionRole::Standalone } else { crate::tasks::catalog::ExecutionRole::Node };
+        let mut preset = state.tasks.catalog().and_then(|catalog| catalog.resolve_for_role(task, role)).map_err(|e| e.message())?;
+        crate::herdr::native_status::select_host(&state.herdr, &mut preset.env);
+        preset.env.check_entrypoints()?;
+        let mut child: Option<Run> = None;
         stage = "environment";
         let result = async {
             preset.env.suite_args = state.tasks.prepare_environment(task).map_err(|error| error.message())?;
@@ -236,77 +231,6 @@ pub(super) async fn node(state: &AppState, run: &mut Run, id: &str, retry_reason
     let mut value = serde_json::json!({"nodeId":id,"status":"running","effects":effects});
     operation::history_feedback(&mut value, history_error);
     Ok(value)
-}
-
-fn child_run_input(parent_input: &str, node_input: &str) -> String {
-    match (parent_input, node_input) {
-        ("", input) | (input, "") => input.to_owned(),
-        (parent_input, node_input) => {
-            // Keep both texts literal; only the source boundaries are generated.
-            let parts = ["[父 Run 本次要求]\n", parent_input, "\n[/父 Run 本次要求]\n\n[调用节点委托]\n", node_input, "\n[/调用节点委托]"];
-            let mut input = String::with_capacity(parts.iter().map(|part| part.len()).sum());
-            for part in parts {
-                input.push_str(part);
-            }
-            input
-        }
-    }
-}
-
-async fn prepare_child(state: &AppState, parent: &mut Run, node_id: &str, map: &str, target: &crate::scheduler::DispatchTarget<'_>, effects: &mut Effects, stage: &mut &'static str, authorized: &mut bool) -> Result<(Run, crate::tasks::catalog::ResolvedPreset), CommitError> {
-    *stage = "child-prepare";
-    let task = target.task.as_ref().ok_or("子 Run 缺少 manager Task")?;
-    let execution = parent.nodes[node_id].execution.as_ref().ok_or("缺少父 execution")?;
-    let input = preflight::RunPreflightRequest {
-        manager_task_id: task.id.clone(), zone: target.zone_id.clone(),
-        user_input: child_run_input(&parent.map_input.run_input, target.input),
-        file_inputs: execution.inputs.clone().ok_or("缺少父执行输入")?, parameters: Default::default(),
-    };
-    let origin = prelaunch::Origin::Child { parent: ParentExecution {
-        run_id: parent.id.clone(), node_id: node_id.to_owned(), execution_id: execution.id.clone(),
-    }};
-    let membership = authorize_manager(state, parent).await?;
-    let preparation = prelaunch::prepare(state, map.to_owned(), input, crate::chats::new_creation_id(), origin).await.map_err(|error| match error {
-        RunError::Preflight(failure) => failure.message(),
-        RunError::Failed(value) => value["message"].as_str().unwrap_or_default().to_owned(),
-        _ => unreachable!("only Map reading or preparation persistence can fail here"),
-    })?;
-    drop(membership);
-    *stage = "child-preflight";
-    let lock = state.runs.operations.lock().await.entry(preparation.id.clone()).or_default().clone();
-    let _operation = lock.lock().await;
-    let checked = prelaunch::check_current(state, &preparation, launch::Scope::ParentNative).await.map_err(|failure| failure.message())?;
-    crate::scheduler::maps::check_child_interface(&checked.run.map, map, target.input_rule, target.output_rule).map_err(|error| error.message)?;
-    if checked.task != *task { return Err("子 Run 的管理者 Task 已变化；未启动本次执行。".into()); }
-    let launch::Manager::Native(preset) = checked.manager else { unreachable!("native parent scope") };
-    let (mut child, source) = preparation.into_execution(checked.run);
-    if let Some(parent_naming) = &parent.naming {
-        let naming = child.naming.as_mut().expect("validated Map naming");
-        let mut path = parent_naming.map_path.clone();
-        path.append(&mut naming.map_path);
-        naming.map_path = path;
-        child.name = Some(naming.manager_title());
-    } else {
-        // Legacy trees retain original naming without invented ancestry.
-        child.name = None;
-        child.naming = None;
-    }
-    child.workspace_name.clone_from(&parent.workspace_name);
-    child.zone.clone_from(&target.zone);
-    child.zone_bindings.insert(target.zone_id.clone(), target.zone.clone());
-
-    *stage = "child-register";
-    let membership = authorize_manager(state, parent).await?;
-    *authorized = true;
-    *parent.nodes.get_mut(node_id).unwrap().execution.as_mut().unwrap().child_run_id_mut() = Some(child.id.clone());
-    save_run(state, parent).await?;
-    drop(membership);
-    effects.child_run_id = Some(child.id.clone());
-    *stage = "child-initialize";
-    prelaunch::freeze(state, &child, source).await?;
-    state.runs.active.lock().await.insert(child.id.clone(), None);
-    effects.child_records_initialized = true;
-    Ok((child, preset))
 }
 
 // These are the two Run startup roles, not extension points. Node callers hold

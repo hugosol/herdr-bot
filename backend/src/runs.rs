@@ -10,8 +10,6 @@ use std::{
 use tokio::sync::Mutex;
 pub(crate) mod reports;
 pub(crate) mod preflight;
-#[cfg(test)]
-mod report_isolation_tests;
 pub(crate) mod recovery;
 pub(crate) mod retry;
 mod startup;

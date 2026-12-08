@@ -98,13 +98,8 @@ async fn manual_resend_keeps_original_report_and_stops_notifying_after_receipt()
 // provenance fails the public counts/readback or external prompt observation.
 #[tokio::test]
 async fn restored_independent_sender_and_direct_manager_resend_original_without_redelegation() {
-    for direct_manager in [false, true] {
-        let (mut f, sender) = if direct_manager {
-            let (f, _, request) = map::map_fixture().await;
-            let preview = f.agent_ok("chief-a", "/api/chief/delegations/preview", request).await;
-            body(f.agent("chief-a", "/api/chief/delegations", json!({"previewId":preview["previewId"]})).await, 201);
-            (f, "flow-manager")
-        } else {
+    {
+        let (mut f, sender) = {
             let f = Fixture::new().await;
             delegated(&f).await;
             // This is an actual distinct native Chat from the same Task, not
@@ -119,19 +114,13 @@ async fn restored_independent_sender_and_direct_manager_resend_original_without_
         let path = format!("/api/chief/reports/{}", saved["report"]["id"].as_str().unwrap());
         let chief = f.chat("chief-a");
         let sender_chat = f.chat(sender);
-        let independent = (!direct_manager).then(|| f.chat("same-task-other-chat"));
+        let independent = Some(f.chat("same-task-other-chat"));
         let filter = format!("/api/chief/delegations?chatId={}", sender_chat.chat_id);
         let delegations = body(get_over_tcp(f.server.addr(), &filter).await, 200);
         let runs_before = body(get_over_tcp(f.server.addr(), "/api/workflow/runs").await, 200);
         let run_ids_before: Vec<_> = runs_before["runs"].as_array().unwrap().iter().map(|run| run["id"].clone()).collect();
-        assert_eq!(run_ids_before.len(), usize::from(direct_manager));
+        assert_eq!(run_ids_before.len(), 0);
         let before_resume = prompts(&f);
-        if direct_manager {
-            f.herdr.set_workspaces(json!([
-                {"workspace_id":"flow-workspace","label":"work"},
-                {"workspace_id":"restored-chief-workspace","label":f.config.herdr.workspace_name}
-            ]));
-        }
         drop(f.server);
         f.server = TestServer::start(&f.config).await;
         f.restore(sender, &sender_chat).await;

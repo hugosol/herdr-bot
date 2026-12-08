@@ -3,6 +3,5 @@
 mod common;
 mod startup;
 mod read_api;
-mod map_bot;
 mod chat_message;
 mod script_bot;

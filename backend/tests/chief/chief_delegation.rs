@@ -5,14 +5,12 @@ mod common;
 use common::{ChatCredentials, HerdrFixture, HttpResponse, TempDir, get_over_tcp, post_json_over_tcp};
 #[path = "chief_delegation/process.rs"]
 mod process;
-#[path = "chief_delegation/map.rs"]
-mod map;
+
 #[path = "chief_delegation/reports.rs"]
 mod reports;
 #[path = "chief_delegation/receipts.rs"]
 mod receipts;
-#[path = "chief_delegation/cutover_cleanup.rs"]
-mod cutover_cleanup;
+
 #[path = "chief_delegation/role_recovery.rs"]
 mod role_recovery;
 #[path = "chief_delegation/topology.rs"]

@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 pub(crate) const PREVIEW_MS: u64 = 120_000;
 
 #[derive(Clone, Copy)]
-pub(crate) enum Scope { Scheduler, ChiefNative, ChiefDurable, ParentNative, Trigger }
+pub(crate) enum Scope { Scheduler, ChiefDurable, ParentNative, Trigger }
 
 #[derive(Clone, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -41,7 +41,6 @@ impl Binding {
 }
 
 pub(crate) enum Manager {
-    Native(ResolvedPreset),
     Durable { config: ManagerConfig, input: DurableInput },
 }
 
@@ -79,21 +78,13 @@ pub(crate) async fn inspect(
 ) -> Result<Checked, PreflightFailure> {
     let task = state.tasks.get(&options.manager_task_id).await.map_err(|e| issue(e.code(), "manager", e.message()))?;
     let durable = task.agent == Agent::PiDurable;
-    let compatible = match scope {
-        Scope::Scheduler => true,
-        Scope::ChiefNative | Scope::ParentNative => !durable,
-        Scope::ChiefDurable | Scope::Trigger => true,
-    };
-    if !compatible {
-        return Err(issue("manager-runtime-incompatible", "manager", format!("此发起入口不能使用 {} manager Task。", task.agent.label())));
+    if !durable {
+        return Err(issue("manager-runtime-incompatible", "manager", format!("Map 启动只支持 pi-durable manager Task；{} 已退役。", task.agent.label())));
     }
     let (root, source) = match copy {
         Some(source) => (DefinitionRoot::Copy { source_name: map }, source),
         None => (DefinitionRoot::Shared(map), source(state, map).await?),
     };
-    if !durable && !options.parameters.is_empty() {
-        return Err(issue("durable-manager-required", "manager", "带参数的 Map 只支持 pi-durable manager。"));
-    }
     let native_invocation = durable && matches!(scope, Scope::Scheduler | Scope::ChiefDurable) && crate::pi_durable::native_map_runtime(state);
     let native_scheduler = native_invocation && matches!(scope, Scope::Scheduler);
     let run = preflight::check_source(state, root, source, options, durable).await?;
@@ -101,52 +92,41 @@ pub(crate) async fn inspect(
     validate_output(&run.map, output)?;
     let parameters = if let Some(input) = &named {
         input.parameters.clone()
-    } else if durable {
+    } else {
         options.parameters.clone()
-    } else {
-        parameters_from_files(&run.map, &options.file_inputs)?
     };
-    let manager = if durable {
-        crate::pi_durable::check_map_runtime(state).map_err(|message| issue("durable-workflow-not-configured", "manager", message))?;
-        if options.file_inputs.iter().any(|file| parameters.contains_key(&file.id)) {
-            return Err(issue("run-input-duplicate", "run-input", "同一 Map 输入不能同时作为参数和文件提交。"));
-        }
-        let input = named.unwrap_or_else(|| DurableInput {
-            input: options.user_input.clone(), parameters: parameters.clone(),
-            files: options.file_inputs.iter().filter(|file| !parameters.contains_key(&file.id))
-                .map(|file| Binding { id: file.id.clone(), path: file.path.clone(), zone_id: None }).collect(),
-        });
-        validate_input(&run.map, &input)?;
-        for file in run.map.input_files() {
-            let Some(schema) = &file.schema else { continue };
-            let Some(value) = input.parameters.get(&file.id) else { continue };
-            let issues = crate::scheduler::maps::validate_parameter_value(schema, value);
-            if !issues.is_empty() {
-                let missing = issues.iter()
-                    .filter(|issue| issue.kind == crate::scheduler::maps::MapParameterIssueKind::Missing)
-                    .map(|issue| issue.path.clone())
-                    .collect::<Vec<_>>();
-                if !missing.is_empty() {
-                    return Err(issue("needs-input", "run-input", format!("参数 {} 缺少必填字段：{}。", file.id, missing.join("、"))));
-                }
-                let detail = issues.iter().map(|issue| if issue.path.is_empty() {
-                    issue.message.clone()
-                } else {
-                    format!("{}：{}", issue.path, issue.message)
-                }).collect::<Vec<_>>().join("；");
-                return Err(issue("run-parameter-invalid", "run-input", format!("参数 {} 无效：{}", file.id, detail)));
+    crate::pi_durable::check_map_runtime(state).map_err(|message| issue("durable-workflow-not-configured", "manager", message))?;
+    if options.file_inputs.iter().any(|file| parameters.contains_key(&file.id)) {
+        return Err(issue("run-input-duplicate", "run-input", "同一 Map 输入不能同时作为参数和文件提交。"));
+    }
+    let input = named.unwrap_or_else(|| DurableInput {
+        input: options.user_input.clone(), parameters: parameters.clone(),
+        files: options.file_inputs.iter().filter(|file| !parameters.contains_key(&file.id))
+            .map(|file| Binding { id: file.id.clone(), path: file.path.clone(), zone_id: None }).collect(),
+    });
+    validate_input(&run.map, &input)?;
+    for file in run.map.input_files() {
+        let Some(schema) = &file.schema else { continue };
+        let Some(value) = input.parameters.get(&file.id) else { continue };
+        let issues = crate::scheduler::maps::validate_parameter_value(schema, value);
+        if !issues.is_empty() {
+            let missing = issues.iter()
+                .filter(|issue| issue.kind == crate::scheduler::maps::MapParameterIssueKind::Missing)
+                .map(|issue| issue.path.clone())
+                .collect::<Vec<_>>();
+            if !missing.is_empty() {
+                return Err(issue("needs-input", "run-input", format!("参数 {} 缺少必填字段：{}。", file.id, missing.join("、"))));
             }
+            let detail = issues.iter().map(|issue| if issue.path.is_empty() {
+                issue.message.clone()
+            } else {
+                format!("{}：{}", issue.path, issue.message)
+            }).collect::<Vec<_>>().join("；");
+            return Err(issue("run-parameter-invalid", "run-input", format!("参数 {} 无效：{}", file.id, detail)));
         }
-        let config = durable_manager(state, &task, run.zone_bindings[&options.zone].clone())?;
-        Manager::Durable { config, input }
-    } else {
-        let scope = match scope {
-            Scope::ChiefNative => crate::tasks::catalog::ExtensionScope::from(ExecutionRole::Manager).with_chief_report(),
-            Scope::ParentNative => ExecutionRole::NestedManager.into(),
-            _ => ExecutionRole::Manager.into(),
-        };
-        Manager::Native(preflight::native_preset(state, &task, scope)?)
-    };
+    }
+    let config = durable_manager(state, &task, run.zone_bindings[&options.zone].clone())?;
+    let manager = Manager::Durable { config, input };
     Ok(Checked { run, task, manager, parameters })
 }
 
@@ -162,21 +142,6 @@ pub(crate) fn durable_manager(state: &AppState, task: &Task, cwd: String) -> Res
     }
     let prompt = state.prompts.task(&task.trigger.prompt, None, "", &[]).map_err(|e| issue("prompt-dictionary-invalid", "manager", e))?;
     Ok(ManagerConfig { cwd, model, thinking, prompt })
-}
-
-fn parameters_from_files(map: &WorkflowMap, bindings: &[ResolvedFile]) -> Result<BTreeMap<String, Value>, PreflightFailure> {
-    let mut parameters = BTreeMap::new();
-    for binding in bindings {
-        let Some(format) = map.parameter_format(&binding.id) else { continue; };
-        let invalid = |message: String| issue("run-parameter-invalid", "run-input", format!("{}: {message}", binding.id));
-        let bytes = std::fs::read(&binding.path).map_err(|e| invalid(e.to_string()))?;
-        let value = match format {
-            MapParameterFormat::Json => serde_json::from_slice(&bytes).map_err(|e| invalid(e.to_string()))?,
-            MapParameterFormat::Text => Value::String(String::from_utf8(bytes).map_err(|e| invalid(e.to_string()))?),
-        };
-        parameters.insert(binding.id.clone(), value);
-    }
-    Ok(parameters)
 }
 
 fn validate_input(map: &WorkflowMap, input: &DurableInput) -> Result<(), PreflightFailure> {
@@ -212,19 +177,15 @@ fn validate_output(map: &WorkflowMap, output: &[OutputRule]) -> Result<(), Prefl
 
 impl Checked {
     pub(crate) fn evidence(&self, options: &RunPreflightRequest) -> Value {
-        let manager = match &self.manager {
-            Manager::Native(preset) => json!({"agent":self.task.agent,"args":crate::chats::agent_launch_args(&preset.env, Some(&preset.trigger))}),
-            Manager::Durable { config, input } => json!({"agent":self.task.agent,"config":config,"input":input}),
-        };
+        let Manager::Durable { config, input } = &self.manager;
+        let manager = json!({"agent":self.task.agent,"config":config,"input":input});
         json!({"manager":manager,"task":self.task,"zone":self.run.zone_bindings[&options.zone],"options":options,
             "parameters":self.parameters,"map":self.run.map,"source":self.run.map_source})
     }
 
     pub(crate) fn display(&self, options: &RunPreflightRequest, map: &str, output: &[OutputRule]) -> Value {
-        let (request, parameters): (Value, &BTreeMap<String, Value>) = match &self.manager {
-            Manager::Native(_) => (json!(options.file_inputs), &self.parameters),
-            Manager::Durable { input, .. } => (json!(input.files), &input.parameters),
-        };
+        let Manager::Durable { input, .. } = &self.manager;
+        let (request, parameters): (Value, &BTreeMap<String, Value>) = (json!(input.files), &input.parameters);
         json!({"map":map,"mapTitle":self.run.map.title,"managerTaskId":self.task.id,"manager":self.task.name,"agent":self.task.agent,
             "zoneId":options.zone,"cwd":self.run.zone_bindings[&options.zone],"businessInput":options.user_input,
             "parameters":parameters,"materials":request,"outputRequirements":output,
@@ -400,36 +361,24 @@ pub(crate) async fn commit(state: AppState, id: String, approved: bool) -> Resul
             let payload = json!({"code":"launch-preview-stale","previewId":id,"message":"发起参数已变化，请重新预览。"});
             return Err(record_rejection(&state, &id, RunError::Conflict(payload)));
         }
-        let target = match &checked.manager { Manager::Native(_) => Target::Native, Manager::Durable { .. } => Target::Durable };
-        let submitted_record = Receipt::Submitted { target, run_id: run_id.clone() };
+        let submitted_record = Receipt::Submitted { target: Target::Durable, run_id: run_id.clone() };
         let deliberate_copy = matches!(submitted, Selection::Prepared { .. });
         save(&state, &id, &submitted_record)?;
-        let result = match checked.manager {
-            Manager::Native(preset) => {
-                let prepared = if deliberate_copy { prelaunch::manual_preparation(&state, &run_id).await? } else {
-                    prelaunch::prepare_copy(&state, map, options, run_id.clone(), prelaunch::Origin::Scheduler,
-                        checked.run.map_source.as_bytes().to_owned()).await
-                        .map_err(|message| record_rejection(&state, &id, prelaunch::preparation_error(&message)))?
-                };
-                prelaunch::commit_native(&state, prepared, checked.run, checked.task, preset, None, operation).await
-                    .map_err(|error| record_rejection(&state, &id, error))?;
-                json!({"kind":"native","runId":run_id})
+        let Manager::Durable { config, input } = checked.manager;
+        let result = {
+            let title = checked.run.naming.manager_title();
+            use crate::pi_durable::SchedulerMap;
+            if !crate::pi_durable::native_map_runtime(&state) {
+                return Err(record_rejection(&state, &id, journal_error("未配置原生 durable Map 运行环境。")));
             }
-            Manager::Durable { config, input } => {
-                let title = checked.run.naming.manager_title();
-                use crate::pi_durable::SchedulerMap;
-                if !crate::pi_durable::native_map_runtime(&state) {
-                    return Err(record_rejection(&state, &id, journal_error("未配置原生 durable Map 运行环境。")));
-                }
-                let start = SchedulerMap::Native { manager: config, map, definition: checked.run.map, input };
-                if deliberate_copy {
-                    prelaunch::consume_durable(&state, &run_id, &id).await.map_err(|error| record_rejection(&state, &id, error))?;
-                }
-                drop(operation);
-                let chat = crate::pi_durable::start_map(&state, &id, &title, &checked.task, &options.zone, start).await
-                    .ok_or_else(|| unknown(&id))?;
-                json!({"kind":"durable","chat":chat})
+            let start = SchedulerMap::Native { manager: config, map, definition: checked.run.map, input };
+            if deliberate_copy {
+                prelaunch::consume_durable(&state, &run_id, &id).await.map_err(|error| record_rejection(&state, &id, error))?;
             }
+            drop(operation);
+            let chat = crate::pi_durable::start_map(&state, &id, &title, &checked.task, &options.zone, start).await
+                .ok_or_else(|| unknown(&id))?;
+            json!({"kind":"durable","chat":chat})
         };
         if save(&state, &id, &Receipt::Accepted { result: result.clone() }).is_err() {
             eprintln!("[herdr-bot] cannot cache accepted Map launch receipt {id}");

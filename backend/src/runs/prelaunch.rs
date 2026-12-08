@@ -144,36 +144,6 @@ pub(crate) fn manager_preview_context<'a>(state: &'a AppState, id: &'a str, zone
     crate::prompts::ManagerContext { id, map: Runs::frozen_map_path(state, id), files: Runs::prompt_files(state, id, zone), input }
 }
 
-pub(super) async fn commit_native(
-    state: &AppState, preparation: Preparation, checked: preflight::RunPreflight, task: crate::tasks::Task,
-    preset: crate::tasks::catalog::ResolvedPreset, delegation: Option<crate::chief_delegation::Launch>,
-    operation: tokio::sync::MutexGuard<'_, ()>,
-) -> Result<RootLaunch, RunError> {
-    let (run, source) = preparation.into_execution(checked);
-    if let Err(message) = freeze(state, &run, source).await {
-        if let Some(launch) = delegation {
-            launch.fail_before_run("run-freeze-failed", &message).map_err(|cause|
-                error(FailureKind::Failed, "delegation-save-failed", &format!("{message}；委派失败状态无法保存：{cause}")))?;
-        }
-        return Err(error(FailureKind::Failed, "run-freeze-failed", &message));
-    }
-    state.runs.active.lock().await.insert(run.id.clone(), None);
-    drop(operation);
-    Ok(run_root(state, run, task, preset, delegation).await)
-}
-
-pub(crate) async fn commit_chief(
-    state: &AppState, preparation: Preparation, checked: launch::Checked, delegation: crate::chief_delegation::Launch,
-) -> Result<RootLaunch, RunError> {
-    let state = state.clone();
-    tokio::spawn(async move {
-        let lock = state.runs.operations.lock().await.entry(preparation.id.clone()).or_default().clone();
-        let operation = lock.lock().await;
-        let launch::Manager::Native(preset) = checked.manager else { unreachable!("native chief scope") };
-        commit_native(&state, preparation, checked.run, checked.task, preset, Some(delegation), operation).await
-    }).await.map_err(|cause| error(FailureKind::Failed, "run-start-interrupted", &cause.to_string()))?
-}
-
 pub(super) async fn start_trigger(state: &AppState, preparation: Preparation) -> Result<RootLaunch, RunError> {
     let state = state.clone();
     tokio::spawn(async move {
@@ -182,28 +152,24 @@ pub(super) async fn start_trigger(state: &AppState, preparation: Preparation) ->
         let operation = lock.lock().await;
         let checked = check_current(&state, &preparation, launch::Scope::Trigger).await
             .map_err(|failure| RunError::PreparedRejected { id: id.clone(), failure })?;
-        match checked.manager {
-            launch::Manager::Native(preset) => commit_native(&state, preparation, checked.run, checked.task, preset, None, operation).await,
-            launch::Manager::Durable { config, input } => {
-                let title = checked.run.naming.manager_title();
-                let map = preparation.map.clone();
-                let zone = preparation.launch_options.zone.clone();
-                let task = checked.task;
-                let chat_id = crate::herdr::secure_id()
-                    .map_err(|cause| super::error(FailureKind::Failed, "durable-trigger-id", &cause.to_string()))?;
-                if !crate::pi_durable::native_map_runtime(&state) {
-                    return Err(super::error(FailureKind::Failed, "durable-native-required", "未配置原生 durable Map 运行环境。"));
-                }
-                let start = crate::pi_durable::SchedulerMap::Native { manager: config, map, definition: checked.run.map, input };
-                drop(operation);
-                let receipt = crate::pi_durable::start_map(&state, &chat_id, &title, &task, &zone, start).await;
-                let outcome = receipt.map(|_| ()).ok_or(map_launch::Error::Unknown {
-                    effect: crate::herdr::AgentLaunchEffect::NotStarted,
-                    cause: map_launch::Cause::Internal("durable trigger start failed".into()),
-                });
-                Ok(RootLaunch { id: chat_id, outcome })
-            }
+        let launch::Manager::Durable { config, input } = checked.manager;
+        let title = checked.run.naming.manager_title();
+        let map = preparation.map.clone();
+        let zone = preparation.launch_options.zone.clone();
+        let task = checked.task;
+        let chat_id = crate::herdr::secure_id()
+            .map_err(|cause| super::error(FailureKind::Failed, "durable-trigger-id", &cause.to_string()))?;
+        if !crate::pi_durable::native_map_runtime(&state) {
+            return Err(super::error(FailureKind::Failed, "durable-native-required", "未配置原生 durable Map 运行环境。"));
         }
+        let start = crate::pi_durable::SchedulerMap::Native { manager: config, map, definition: checked.run.map, input };
+        drop(operation);
+        let receipt = crate::pi_durable::start_map(&state, &chat_id, &title, &task, &zone, start).await;
+        let outcome = receipt.map(|_| ()).ok_or(map_launch::Error::Unknown {
+            effect: crate::herdr::AgentLaunchEffect::NotStarted,
+            cause: map_launch::Cause::Internal("durable trigger start failed".into()),
+        });
+        Ok(RootLaunch { id: chat_id, outcome })
     }).await.map_err(|cause| error(FailureKind::Failed, "run-start-interrupted", &cause.to_string()))?
 }
 

@@ -946,7 +946,7 @@ async fn bot_and_map_backup_stays_offline_after_real_startup() {
     assert!(read.status >= 400, "{}", read.body);
     let zone = json!({"id":"node","path":root});
     body(post_json_over_tcp(panel.addr, "/api/zones", &zone.to_string()).await);
-    let task = json!({"name":"Manager","taskType":"manager","agent":"omp","model":"default","thinking":"default","skill":null,"prompt":"","chatName":"{chat.no}"});
+    let task = json!({"name":"Manager","taskType":"manager","agent":"pi-durable","model":"default","thinking":"default","skill":null,"prompt":"","chatName":"{chat.no}"});
     let task = body(post_json_over_tcp(panel.addr, "/api/tasks", &task.to_string()).await);
     let start = json!({"managerTaskId":task["tasks"][0]["id"],"zone":"node","userInput":"Do not launch"});
     let preflight = post_json_over_tcp(panel.addr, "/api/scheduler/maps/online.json/preflight", &start.to_string()).await;

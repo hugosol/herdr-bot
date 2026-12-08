@@ -701,10 +701,7 @@ it('launches the selected durable chief Task from the shared chief entry', async
   expect(submitted).toMatchObject({ taskId: 'durable-chief-bot', purpose: 'chief', zoneId: 'zone' })
 })
 
-it.each([
-  ['chief-bot', 'omp'],
-  ['durable-chief-bot', 'pi-durable'],
-])('selects %s in the shared chief dialog without hiding either chief Task', async (taskId, agent) => {
+it('selects only the durable chief in the shared chief dialog', async () => {
   const user = openApp((url) => {
     if (url === '/api/chief') return Response.json({ current: null })
     if (url === '/api/scheduler/bots') return Response.json({ bots: [
@@ -722,13 +719,11 @@ it.each([
   })
   await user.click(screen.getByRole('button', { name: 'chief bot' }))
   const tasks = await screen.findByTestId('task')
-  await vi.waitFor(() => expect(tasks).toHaveValue('chief-bot'))
-  expect(within(tasks).getAllByRole('option').map(option => (option as HTMLOptionElement).value)).toEqual(['', 'chief-bot', 'durable-chief-bot'])
+  await vi.waitFor(() => expect(within(tasks).getAllByRole('option').map(option => (option as HTMLOptionElement).value)).toEqual(['', 'durable-chief-bot']))
   await user.selectOptions(tasks, 'durable-chief-bot')
-  await user.selectOptions(tasks, taskId)
-  expect(tasks).toHaveValue(taskId)
-  expect(screen.getByTestId('chat-agent')).toHaveValue(agent)
-  expect(within(screen.getByTestId('chat-agent')).getAllByRole('option').map(option => (option as HTMLOptionElement).value)).toEqual([agent])
+  expect(tasks).toHaveValue('durable-chief-bot')
+  expect(screen.getByTestId('chat-agent')).toHaveValue('pi-durable')
+  expect(within(screen.getByTestId('chat-agent')).getAllByRole('option').map(option => (option as HTMLOptionElement).value)).toEqual(['pi-durable'])
 })
 
 it('opens the current native chief from the shared button without creating another Chat', async () => {

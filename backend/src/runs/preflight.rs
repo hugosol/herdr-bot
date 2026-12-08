@@ -108,16 +108,6 @@ impl PreflightFailure {
     }
 }
 
-pub(super) fn native_preset(state: &crate::AppState, task: &crate::tasks::Task, scope: crate::tasks::catalog::ExtensionScope) -> Result<crate::tasks::catalog::ResolvedPreset, PreflightFailure> {
-    let task_issue = |error: crate::tasks::TaskError| PreflightFailure::one(error.code(), "manager", error.message());
-    task.agent.require_herdr().map_err(task_issue)?;
-    let mut preset = state.tasks.catalog().and_then(|catalog| catalog.resolve_for_scope(task, scope)).map_err(task_issue)?;
-    crate::herdr::native_status::select_host(&state.herdr, &mut preset.env);
-    preset.env.check_entrypoints().map_err(|message| PreflightFailure::one("extension-entrypoint-invalid", "manager", message))?;
-    state.tasks.validate_environment(task).map_err(task_issue)?;
-    Ok(preset)
-}
-
 fn check_role(tasks: &[crate::tasks::Task], id: &str, role: TaskType, durable: bool, target: &'static str) -> Option<PreflightIssue> {
     let role_name = if role == TaskType::Manager { "manager" } else { "normal" };
     let mut issue = match tasks.iter().find(|task| task.id == id) {

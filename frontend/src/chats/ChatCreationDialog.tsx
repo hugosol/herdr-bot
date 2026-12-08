@@ -119,8 +119,8 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
       if (result.kind === 'ok') {
         const botsByTask = indexBotsByTask(catalog.bots)
         const available = result.tasks.filter(task =>
-          (!chief || task.taskType === 'chief') &&
-          (task.agent === 'pi-durable' ? allowDurable && task.taskType !== 'manager' : !durableOnly) &&
+          (!chief || (task.taskType === 'chief' && task.agent === 'pi-durable')) &&
+          (task.agent === 'pi-durable' ? allowDurable && task.taskType !== 'manager' : !durableOnly && task.taskType !== 'chief') &&
           (chief || isTaskVisible(botsByTask.get(task.id))),
         )
         setTasks(available)
