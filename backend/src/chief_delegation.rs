@@ -382,9 +382,7 @@ impl Delegations {
         self.access(false, |records| Ok(records.iter().filter_map(Record::topology).collect()))
     }
 
-    pub(crate) fn node(&self, id: &str) -> io::Result<Option<ChatNode>> {
-        self.access(false, |records| Ok(records.iter().find(|r| r.id == id).and_then(Record::topology)))
-    }
+    
     fn finish(&self, mut creation: ChatCreationView) -> io::Result<()> {
         self.access(true, |records| {
             let record = records
@@ -406,9 +404,9 @@ pub(crate) struct Launch {
 pub(crate) enum Error {
     Conflict(&'static str, String), Storage(io::Error), Chief(crate::chief::Error), Chat(chats::Error),
     Task(crate::tasks::TaskError), Directory(crate::scheduler::DirectoryError),
-    Preflight(crate::runs::preflight::PreflightFailure), Stale(Box<Error>), Run(crate::runs::RunError), NotFound,
+    Preflight(crate::runs::preflight::PreflightFailure), Stale(Box<Error>), NotFound,
 }
-pub(crate) enum Outcome { Created(ChatCreationView), Run(crate::runs::RunOutcome) }
+pub(crate) enum Outcome { Created(ChatCreationView) }
 fn rejected(code: &'static str, message: impl Into<String>) -> Error { Error::Conflict(code, message.into()) }
 
 struct Target {
@@ -607,13 +605,6 @@ async fn commit_owned(state: AppState, input: CommitRequest) -> Result<Outcome, 
                 return Err(rejected("chief-not-current", "获准发起不属于当前 chief claim。"));
             }
             return match record.run_id {
-                Some(id) if state.runs.read(&state, &id).await.is_ok() => {
-                    let crate::runs::RunOutcome::Value(value) = crate::runs::get_run(state, id).await.map_err(Error::Run)? else {
-                        unreachable!("Run detail returns a value")
-                    };
-                    let failed = matches!(record.creation.stage, chats::Stage::Failed);
-                    Ok(Outcome::Run(crate::runs::RunOutcome::Started { failed, value }))
-                }
                 Some(_) => Err(rejected("delegation-launch-unknown", "尚未确认该预览的 Run 接纳；不会重新发起。")),
                 None => Ok(Outcome::Created(record.creation)),
             };

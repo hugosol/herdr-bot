@@ -16,7 +16,6 @@ import { fetchActiveDurableChats, type DurableChat } from '../controllers/chatCo
 import { SchedulerPanel } from '../scheduler/SchedulerPanel'
 import { TriggerPanel } from '../triggers/TriggerPanel'
 import { ConfigPanel } from '../config/ConfigPanel'
-import { RunDetails, selectedRunId } from '../workflow/RunDetails'
 import { EMPTY_SESSION_FEED, type SessionFeed } from '../sessions/sessionFeed'
 import { ShutdownControl } from '../server/shutdown/ShutdownControl'
 import { useSessionFeedSnapshot } from '../sessions/useSessionFeed'
@@ -43,21 +42,20 @@ const OPERATION_LABELS: Record<OperationName, string> = {
 type FeedbackKind = 'idle' | 'completed' | 'failed' | 'busy' | 'unreachable'
 
 const TAB_GROUPS = {
-  work: ['durable', 'sessions', 'files', 'workflow'],
+  work: ['durable', 'sessions', 'files'],
   config: ['tasks', 'suite', 'bot', 'scheduler', 'trigger', 'config'],
 } as const
 const TAB_ORDER = [...TAB_GROUPS.work, ...TAB_GROUPS.config]
 type TabKey = (typeof TAB_ORDER)[number]
 type NavigationGroup = keyof typeof TAB_GROUPS
 const TAB_LABELS: Record<TabKey, string> = {
-  durable: 'pi-durable', sessions: 'chat', files: 'zone', workflow: 'workflow',
+  durable: 'pi-durable', sessions: 'chat', files: 'zone',
   tasks: 'task', suite: 'suite', bot: 'bot', scheduler: 'scheduler', trigger: 'trigger', config: 'config',
 }
 const TAB_ICONS: Record<TabKey, string> = {
   durable: 'M4 4h16v12H9l-5 4V4Zm5 5 2 2-2 2m4 0h3',
   sessions: 'M4 4h16v12H9l-5 4V4Z',
   files: 'M3 6h7l2 2h9v12H3V6Z',
-  workflow: 'm12 3 9 9-9 9-9-9 9-9Z',
   tasks: ENTITY_ICON_PATHS.task,
   suite: 'M3 5h7l2 2h9v14H3V5ZM7 11h10M7 15h10',
   bot: ENTITY_ICON_PATHS.bot,
@@ -88,14 +86,9 @@ export default function App({
   zoneWatchFeed?: ZoneWatchFeed
 } = {}) {
   const [state, setState] = useState<PanelState>({ kind: 'idle' })
-  const [initialRunId] = useState(() => {
-    const navigation = performance.getEntriesByType?.('navigation')[0] as PerformanceNavigationTiming | undefined
-    return navigation?.type === 'reload' ? null : selectedRunId()
-  })
-  const [runId, setRunId] = useState(initialRunId)
   const [historyChatId, setHistoryChatId] = useState(selectedHistoryChatId)
   const [initialReader] = useState(selectedReaderLocation)
-  const initialTab: TabKey = initialReader ? 'files' : initialRunId ? 'workflow' : 'sessions'
+  const initialTab: TabKey = initialReader ? 'files' : 'sessions'
   const [tab, setTab] = useState<TabKey>(initialTab)
   const [durableLaunchOpen, setDurableLaunchOpen] = useState(false)
   const [durableView, setDurableView] = useState<'conversation' | 'history'>('conversation')
@@ -148,17 +141,6 @@ export default function App({
     url.searchParams.set('layout', layout)
     window.history.replaceState(window.history.state, '', url)
   }, [layout])
-
-  useEffect(() => {
-    // Reload starts at Chat. Retire the old Run route so clicking that same
-    // Run link later still produces a real hash navigation.
-    const navigation = performance.getEntriesByType?.('navigation')[0] as PerformanceNavigationTiming | undefined
-    if (navigation?.type !== 'reload' || !selectedRunId()) return
-    const url = new URL(window.location.href)
-    url.hash = 'workflow'
-    window.history.replaceState(window.history.state, '', url)
-    acceptedHash.current = window.location.hash
-  }, [])
 
   useEffect(() => {
     if (!navigationFade) return
@@ -225,10 +207,8 @@ export default function App({
   useEffect(() => {
     const navigate = () => {
       if (window.location.hash === acceptedHash.current) return
-      const id = selectedRunId()
-      const workflowRoute = id !== null || window.location.hash === '#workflow'
       const chatId = selectedHistoryChatId()
-      const routeTab = workflowRoute ? 'workflow' : chatId !== null ? 'sessions' : null
+      const routeTab = chatId !== null ? 'sessions' : null
       if (routeTab !== null && !selectTab(routeTab)) {
         const url = new URL(window.location.href)
         url.hash = acceptedHash.current
@@ -236,7 +216,6 @@ export default function App({
         return
       }
       acceptedHash.current = window.location.hash
-      setRunId(id)
       setHistoryChatId(chatId)
       if (routeTab !== null) setServerOpen(false)
     }
@@ -464,9 +443,7 @@ export default function App({
         {!serverOpen && tab === 'config' && <ConfigPanel />}
       </div>
 
-      <div id="panel-workflow" role="tabpanel" aria-labelledby="tab-workflow" className="tabpanel" hidden={serverOpen || tab !== 'workflow'}>
-        <RunDetails id={runId} active={!serverOpen && tab === 'workflow'} onDurableLaunched={openDurableChat} />
-      </div>
+
 
       <section
         aria-labelledby="server-title"

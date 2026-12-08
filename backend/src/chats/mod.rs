@@ -765,17 +765,8 @@ pub(crate) async fn run_creation(
         Err(placement::PlacementError::Herdr(error)) => {
             return Err(fail(&job, FailureStage::Workspace, error, authority, NotStarted).await);
         }
-        Err(error) => {
-            let code = error.code();
-            let message = error.message();
-            record_failure(&job, authority, true, NotStarted, UnconfirmedInput::NotSubmitted, Failure {
-                stage: FailureStage::Workspace,
-                code: code.into(),
-                message: format!("{message} 本次没有新建 Tab，也没有启动 agent。"),
-            }).await;
-            return Err(ChatLaunchError::unclassified(NotStarted, ChatLaunchDiagnostic::Placement { code, message }));
-        }
     };
+
 
     let zone = mapping.directory.as_deref().expect("Chat launch always specifies an execution directory");
     let name = {

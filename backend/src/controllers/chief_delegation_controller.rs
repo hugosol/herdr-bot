@@ -2,7 +2,7 @@ use axum::{Json, extract::{State, Path, Query}, http::StatusCode, response::{Int
 use crate::{AppState, chief_delegation::{self, Outcome}};
 use super::{
     extractors::{CommandJson, chief::{PreviewDelegation, CommitDelegation}},
-    responses::{chief_delegation::error_response, runs::RunResponse},
+    responses::chief_delegation::error_response,
 };
 
 
@@ -14,7 +14,6 @@ pub(crate) async fn commit(State(state): State<AppState>, auth: crate::sessions:
     let input = input.value;
     match chief_delegation::commit(state.for_agent(auth), input).await {
         Ok(Outcome::Created(view)) => (StatusCode::ACCEPTED, Json(view)).into_response(),
-        Ok(Outcome::Run(outcome)) => RunResponse(outcome).into_response(),
         Err(error) => error_response(error).await,
     }
 }

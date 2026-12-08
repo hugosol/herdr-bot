@@ -304,14 +304,6 @@ name = "tasks"
 path = "tests/tasks/tasks.rs"
 
 [[test]]
-name = "workflow_dispatch"
-path = "tests/workflow/dispatch.rs"
-
-[[test]]
-name = "workflow_start"
-path = "tests/workflow/workflow_start.rs"
-
-[[test]]
 name = "zone_browse"
 path = "tests/zones/zone_browse.rs"
 

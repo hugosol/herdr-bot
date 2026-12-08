@@ -250,22 +250,7 @@ fn input_issues(map_name: &str, declarations: &[MapFileInput], files: &[Resolved
     issues
 }
 
-pub(crate) fn check_prepared_inputs(map: &WorkflowMap, name: &str, files: &[ResolvedFile], confirmed: bool) -> Option<String> {
-    let issues = input_issues(name, map.input_files(), files, confirmed);
-    (!issues.is_empty()).then(|| PreflightFailure(issues).message())
-}
 
-pub(super) fn check_required_inputs(map: &WorkflowMap, files: &[ResolvedFile]) -> Option<String> {
-    for declared in map.input_files().iter().filter(|declared| declared.required) {
-        let Some(binding) = files.iter().find(|file| file.id == declared.id) else {
-            return Some(format!("缺少必需文件输入：{}", declared.id));
-        };
-        if let Err(error) = check_input_file(&binding.path) {
-            return Some(format!("必需文件输入 {}：{error}", declared.id));
-        }
-    }
-    None
-}
 
 pub(super) async fn read_source(state: &crate::AppState, name: &str) -> Result<Vec<u8>, PreflightFailure> {
     let directory = state.map_directory.clone();

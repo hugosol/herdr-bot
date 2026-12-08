@@ -248,10 +248,7 @@ impl Inner {
             if let Some(row) = self.business_row(chat_id) { return Some(row); }
             if matches!(scope, TargetScope::Business) { return None; }
         }
-        let mut matching = self.rows.values().filter(|row| row.chat_id == chat_id && match scope {
-            TargetScope::Native { agent_type, session_id } => row.is_native(agent_type, session_id),
-            _ => true,
-        });
+        let mut matching = self.rows.values().filter(|row| row.chat_id == chat_id);
         let only = matching.next()?;
         matching.next().is_none().then_some(only)
     }
@@ -409,10 +406,7 @@ impl SessionsState {
         Ok(())
     }
 
-    pub(crate) async fn target(&self, herdr: &crate::herdr::HerdrClient, chat_id: &str) -> Result<Option<Arc<crate::herdr::LaunchTarget>>, crate::herdr::HerdrError> {
-        let Some(verified) = self.verify_target(herdr, chat_id).await? else { return Ok(None); };
-        Ok(self.current_target(chat_id, verified).await)
-    }
+    
 
     /// Every online, managed target belonging to one Chat. Auto-close uses
     /// this instead of picking a single business target: the Chat may have
@@ -457,11 +451,7 @@ impl SessionsState {
         self.verify_selected_target(herdr, chat_id, TargetScope::Chat).await
     }
 
-    pub(crate) async fn native_target(&self, herdr: &crate::herdr::HerdrClient, native: crate::chats::history::RecordSelector) -> Result<Option<Arc<crate::herdr::LaunchTarget>>, crate::herdr::HerdrError> {
-        let crate::chats::history::RecordSelector { chat_id, agent_type, session_id } = native;
-        let Some(verified) = self.verify_selected_target(herdr, &chat_id, TargetScope::Native { agent_type, session_id }).await? else { return Ok(None); };
-        Ok(self.current_target(&chat_id, verified).await)
-    }
+    
 
     async fn verify_selected_target(&self, herdr: &crate::herdr::HerdrClient, chat_id: &str, scope: TargetScope) -> Result<Option<VerifiedTarget>, crate::herdr::HerdrError> {
         let (target, stamp, kind, cwd, pid, session_id, session_file) = {
@@ -491,16 +481,6 @@ impl SessionsState {
             && self.policy.is_online(row.last_seen, now))
     }
 
-    pub(crate) async fn target_registration(&self, herdr: &crate::herdr::HerdrClient, chat_id: &str, native: Option<(&str, &str)>) -> Result<Option<(Arc<crate::herdr::LaunchTarget>, SessionView)>, crate::herdr::HerdrError> {
-        let scope = native.map_or(TargetScope::Business, |(agent_type, session_id)| TargetScope::Native {
-            agent_type: agent_type.to_owned(), session_id: session_id.to_owned(),
-        });
-        let Some(verified) = self.verify_selected_target(herdr, chat_id, scope).await? else { return Ok(None); };
-        let inner = self.inner.lock().await;
-        let now = self.now();
-        let Some(row) = self.current_target_row(&inner, chat_id, &verified, now) else { return Ok(None); };
-        Ok(Some((verified.target, row.view(now, self.policy))))
-    }
 
     pub(crate) async fn authenticate(&self, credentials: Credentials<'_>) -> Result<AgentAuth, SessionEventError> {
         let inner = self.inner.lock().await;
@@ -582,7 +562,7 @@ pub(crate) struct AgentStamp {
     native_revision: u64,
 }
 
-enum TargetScope { Business, Chat, Native { agent_type: String, session_id: String } }
+enum TargetScope { Business, Chat }
 
 pub(crate) struct VerifiedTarget {
     scope: TargetScope,

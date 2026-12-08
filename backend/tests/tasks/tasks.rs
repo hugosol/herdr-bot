@@ -247,7 +247,7 @@ async fn chief_definition_saves_reads_and_edits_without_changing_identity() {
     let dir = TempDir::new("chief definition HTTP");
     let server = TestServer::start(&config_with_tasks(&dir.path().join("tasks.json"))).await;
     let mut input = json!({"name":"normal in name is not a role", "taskType":"chief",
-        "chatName":"chat with chief bot", "agent":"omp", "model":"gpt-6-luna",
+        "chatName":"chat with durable chief bot", "agent":"omp", "model":"gpt-6-luna",
         "thinking":"medium", "skill":null, "suite":null, "prompt":"Clarify before delegating."});
     let saved = tasks_of(&post_json_over_tcp(server.addr(), "/api/tasks", &input.to_string()).await)[0].clone();
     let id = saved["id"].as_str().unwrap();
@@ -918,28 +918,28 @@ async fn delivered_chief_preset_keeps_identity_when_edited_and_restarted() {
         let chiefs: Vec<_> = tasks.iter().filter(|task| task["taskType"] == "chief").collect();
         assert_eq!(chiefs.len(), 1, "one shipped chief preset: {chiefs:?}");
         let chief = chiefs[0];
-        assert_eq!(chief["id"], "chief-bot");
-        assert_eq!(chief["name"], "chief-bot");
-        assert_eq!(chief["chatName"], "chat with chief bot");
+        assert_eq!(chief["id"], "durable-chief-bot");
+        assert_eq!(chief["name"], "durable-chief-bot");
+        assert_eq!(chief["chatName"], "chat with durable chief bot");
         assert_eq!(chief["model"], "gpt-6.1-sol");
         assert!(chief["suite"].is_null());
         let mut input = chief.clone();
         input.as_object_mut().unwrap().remove("id");
         input["name"] = json!("Renamed reusable preset");
         input["agent"] = json!("pi");
-        let updated = tasks_of(&common::request_json_over_tcp(panel.addr(), "PUT", "/api/tasks/chief-bot", Some(&input.to_string())).await);
+        let updated = tasks_of(&common::request_json_over_tcp(panel.addr(), "PUT", "/api/tasks/durable-chief-bot", Some(&input.to_string())).await);
         assert_eq!(updated.len(), tasks.len());
-        for original in tasks.iter().filter(|task| task["id"] != "chief-bot") {
+        for original in tasks.iter().filter(|task| task["id"] != "durable-chief-bot") {
             assert!(updated.contains(original), "unrelated preset changed: {original}");
         }
         updated
     };
     let restarted = Panel::start(&config_path);
     assert_eq!(tasks_of(&get_over_tcp(restarted.addr(), "/api/tasks").await), saved);
-    let selected = get_over_tcp(restarted.addr(), "/api/tasks/chief-bot").await;
+    let selected = get_over_tcp(restarted.addr(), "/api/tasks/durable-chief-bot").await;
     assert_eq!(selected.status, 200, "{}", selected.body);
     let chief = &serde_json::from_str::<Value>(&selected.body).unwrap()["task"];
-    assert_eq!(chief["id"], "chief-bot");
+    assert_eq!(chief["id"], "durable-chief-bot");
     assert_eq!(chief["taskType"], "chief");
     assert_eq!(chief["name"], "Renamed reusable preset");
     assert_eq!(chief["agent"], "pi");

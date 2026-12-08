@@ -226,7 +226,6 @@ fn record_rejection(state: &AppState, id: &str, error: RunError) -> RunError {
         RunError::Conflict(payload) => (Rejection::Conflict, payload),
         RunError::Invalid(payload) => (Rejection::Invalid, payload),
         RunError::Failed(payload) => (Rejection::Failed, payload),
-        other => return other,
     };
     let receipt = Receipt::Rejected { rejection, payload };
     if let Err(error) = save(state, id, &receipt) { return error; }
@@ -310,9 +309,6 @@ async fn preview(state: &AppState, submitted: Selection) -> Result<Preview, RunE
 
 pub(crate) async fn preview_shared(state: &AppState, map: String, options: RunPreflightRequest) -> Result<Preview, RunError> {
     preview(state, Selection::Shared { map, options }).await
-}
-pub(crate) async fn preview_prepared(state: &AppState, run_id: String) -> Result<Preview, RunError> {
-    preview(state, Selection::Prepared { run_id }).await
 }
 
 async fn outcome(state: &AppState, id: &str, record: Receipt) -> Result<Value, RunError> {

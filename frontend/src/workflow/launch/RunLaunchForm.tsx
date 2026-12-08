@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { RunFileFields, RunLaunchFields, useRunLaunchCatalog } from './RunLaunchFields'
 import type { MapFileInput } from '../../controllers/schedulerController'
-import { preflightRun, prepareRun, previewMapLaunch, type MapLaunchPreview, type PreflightIssue, type RunPreflightInput, type RunPreflightResult } from '../../controllers/workflowController'
+import { preflightRun, previewMapLaunch, type MapLaunchPreview, type PreflightIssue, type RunPreflightInput, type RunPreflightResult } from '../../controllers/workflowController'
 import type { DurableChat } from '../../controllers/chatController'
 import { MapLaunchConfirmation } from './MapLaunchConfirmation'
 
@@ -60,20 +60,15 @@ export function RunLaunchForm({ file, declarations = [], requirements = '', defa
     finally { setBusy(false) }
   }
 
-  async function submit(mode: 'prepare' | 'launch') {
-    if (busy || (mode === 'launch' && loading)) return
+  async function submit() {
+    if (busy || loading) return
     setBusy(true)
     setError(null)
     setResult(null)
     try {
-      if (mode === 'prepare') {
-        const prepared = await prepareRun(file, input)
-        window.location.hash = `workflow/${encodeURIComponent(prepared.id)}`
-      } else {
-        const response = await previewMapLaunch(file, input)
-        if ('previewId' in response) setPreview(response)
-        else setResult(response)
-      }
+      const response = await previewMapLaunch(file, input)
+      if ('previewId' in response) setPreview(response)
+      else setResult(response)
     } catch (failure) { setError(failure instanceof Error ? failure.message : '请求未取得有效响应；不会自动重试，请先核实现场。') }
     finally { setBusy(false) }
   }
@@ -121,8 +116,7 @@ export function RunLaunchForm({ file, declarations = [], requirements = '', defa
     </li>)}</ul></div>}
     {result?.kind === 'valid' && <p role="status">配置校验通过，Workspace：{result.workspaceName}。尚未启动，未创建 Run 或 Chat。</p>}
     <div className="scheduler-execution-row">
-      <button type="button" disabled={busy} onClick={() => void submit('prepare')}>预启动</button>
-      <button type="button" className="scheduler-execution-button" disabled={loading || busy} onClick={() => void submit('launch')}><span aria-hidden="true">▶</span> 发起流程</button>
+      <button type="button" className="scheduler-execution-button" disabled={loading || busy} onClick={() => void submit()}><span aria-hidden="true">▶</span> 发起流程</button>
     </div>
     <div className="scheduler-actions">
       <button type="submit" disabled={loading || busy}>{busy ? '正在处理……' : '校验启动配置'}</button>

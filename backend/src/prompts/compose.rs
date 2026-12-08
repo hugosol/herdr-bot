@@ -2,7 +2,7 @@ use std::borrow::Cow;
 
 use crate::scheduler::maps::ResolvedFile;
 
-use super::{Field, PromptDictionary, context::{self, ChiefDelegationContext, NodeContext}, roles};
+use super::{PromptDictionary, context::{self, ChiefDelegationContext}, roles};
 
 impl PromptDictionary {
     pub(crate) fn task(&self, fixed: &str, skill: Option<&str>, input: &str, files: &[ResolvedFile]) -> anyhow::Result<String> {
@@ -13,12 +13,6 @@ impl PromptDictionary {
         self.assemble(fixed, skill, roles::CHIEF, files, || Ok(Cow::Borrowed(input)))
     }
 
-    pub(crate) fn node(&self, fixed: &str, skill: Option<&str>, facts: &NodeContext<'_>) -> anyhow::Result<String> {
-        self.assemble(fixed, skill, "", &[], || {
-            let input = self.render(Field::NodeInput, facts.input)?;
-            Ok(Cow::Owned(context::node(facts, &input)?))
-        })
-    }
 
     pub(crate) fn chief_delegated_task(&self, fixed: &str, skill: Option<&str>, facts: &ChiefDelegationContext<'_>, input: &str) -> anyhow::Result<String> {
         self.assemble(fixed, skill, "", &[], || Ok(Cow::Owned(context::chief_delegated_task(facts, input))))

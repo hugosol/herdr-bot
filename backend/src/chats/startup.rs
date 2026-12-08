@@ -139,11 +139,7 @@ impl StartedTask<'_> {
         self.launch.submit_initial(self.herdr, &self.target, text, progress).await
     }
 
-    pub(crate) async fn submit_once(&self, text: &str, attempting: impl FnOnce()) -> Result<(), HerdrError> {
-        self.launch.current(self.herdr, &self.target).await?;
-        attempting();
-        self.target.submit_observed(self.herdr, text).await
-    }
+    
 }
 
 pub(crate) enum RestoreError {

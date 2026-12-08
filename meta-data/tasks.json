@@ -13,18 +13,6 @@
       "prompt": ""
     },
     {
-      "id": "chief-bot",
-      "name": "chief-bot",
-      "group": "meta-task",
-      "chatName": "chat with chief bot",
-      "agent": "omp",
-      "taskType": "chief",
-      "model": "gpt-6.1-sol",
-      "thinking": "medium",
-      "skill": null,
-      "prompt": ""
-    },
-    {
       "id": "tpl-18e0c8126d1ad150-0",
       "name": "grill-with-docs",
       "group": "developer",

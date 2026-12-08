@@ -1,11 +1,11 @@
 //! Cross-definition dispatch, delegation snapshots and shared file-access scope.
 pub(crate) mod bots;
 pub(crate) mod maps;
-use bots::{Bot, read_bots};
-use maps::{InputRule, OutputRule, read_map};
+use bots::Bot;
+use maps::read_map;
 use crate::files::{FileAccess, FileStore};
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, path::{Path, PathBuf}};
+use std::path::{Path, PathBuf};
 
 // Serde's derived structs also accept positional arrays. Map and node definitions
 // require named JSON objects; forward only map access without copying the input.
@@ -36,69 +36,6 @@ pub(crate) fn object_array<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>
 pub(crate) fn optional_object_array<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(deserializer: D) -> Result<Option<Vec<T>>, D::Error> {
     Option::<Vec<JsonObject<T>>>::deserialize(deserializer).map(|values| values.map(|values| values.into_iter().map(|value| value.0).collect()))
 }
-pub(crate) struct DispatchTarget<'a> {
-    pub title: &'a str,
-    pub input: &'a str,
-    pub input_rule: &'a [InputRule],
-    pub output_rule: &'a [OutputRule],
-    pub auto_approved: bool,
-    pub auto_close: bool,
-    pub end_node: bool,
-    pub zone: String,
-    pub zone_id: String,
-    pub task: Option<crate::tasks::Task>,
-    pub map: Option<String>,
-    pub script: Option<String>,
-}
-
-pub(crate) async fn dispatch_target<'a>(state: &crate::AppState, run: &crate::runs::Run, map: &'a maps::WorkflowMap, id: &str, resolved_zone: Option<(String, String)>) -> Result<DispatchTarget<'a>, String> {
-    let node = &map.nodes.get(id).ok_or("node 不在本次 Run 的 Map 中")?.0;
-    let bots = with_definitions(&[state.bot_directory.clone()], "bot-read-failed", |access| {
-        read_bots(access, &state.bot_directory)
-    }).map_err(|e| e.message)?;
-    let (zone_id, zone) = match resolved_zone {
-        Some(zone) => zone,
-        None => dispatch_zone(state, run, &node.zone, None).await?,
-    };
-    let bot = bots.bots.iter().find(|b| b.id == node.bot_id).ok_or("node 的 Bot 缺失或不唯一")?;
-    if node.end_node && (bot.script.is_some() || bot.map_file.is_some() || bot.task_id.is_none() || node.manager_task_id.is_some()) {
-        return Err("end_node 仅允许普通 Task Bot。".into());
-    }
-    if node.end_node && run.nodes.iter().any(|(other, state)| other != id && state.status != "completed") {
-        return Err("end_node 必须等待所有其他节点 completed。".into());
-    }
-    if let Some(script) = &bot.script {
-        if node.manager_task_id.is_some() || !node.auto_approved || node.auto_close {
-            return Err("脚本节点仅允许自动批准、无自动关闭且不指定 manager Task。".into());
-        }
-        return Ok(DispatchTarget { title: &node.title, input: &node.input, input_rule: &node.input_rule, output_rule: &node.output_rule, auto_approved: node.auto_approved, auto_close: false, end_node: false, zone_id, zone, task: None, map: None, script: Some(script.clone()) });
-    }
-    let (task_id, required_role) = match (bot.task_id.as_deref(), bot.map_file.as_deref()) {
-        (Some(task), None) if node.manager_task_id.is_none() => (task, crate::tasks::TaskType::Normal),
-        (None, Some(_)) => (node.manager_task_id.as_deref().ok_or("Map 型 node 缺少 manager_task_id")?, crate::tasks::TaskType::Manager),
-        _ => return Err("Bot 执行目标或节点 manager 配置无效".into()),
-    };
-    let task = state.tasks.get(task_id).await.map_err(|e| e.message())?;
-    task.agent.require_herdr().map_err(|error| error.message())?;
-    if task.task_type != required_role {
-        return Err("node 的执行 Task 类型与目标不一致".into());
-    }
-    Ok(DispatchTarget { title: &node.title, input: &node.input, input_rule: &node.input_rule, output_rule: &node.output_rule, auto_approved: node.auto_approved, auto_close: node.auto_close && !node.end_node, end_node: node.end_node, zone_id, zone, task: Some(task), map: bot.map_file.clone(), script: None })
-}
-
-async fn dispatch_zone(state: &crate::AppState, run: &crate::runs::Run, declaration: &maps::NodeZone, selected_zone: Option<&str>) -> Result<(String, String), String> {
-    if let Some(id) = declaration.fixed() {
-        if selected_zone.is_some() { return Err(format!("固定 zone node {id} 不接受 zone 覆盖")); }
-        let root = run.zone_bindings.get(id).ok_or_else(|| format!("zone {id} 不在本次 Run 启动快照中；请启动新 Run"))?;
-        return Ok((id.to_owned(), root.clone()));
-    }
-    if let Some(id) = declaration.input_id() {
-        return Err(format!("必须通过节点输入 {id} 解析 zone，不接受手动覆盖"));
-    }
-    let id = selected_zone.filter(|id| !id.trim().is_empty()).ok_or("动态 zone node 必须显式选择已登记的 zone ID")?;
-    Ok((id.to_owned(), registered_dispatch_root(state, id).await?))
-}
-
 pub(crate) async fn registered_dispatch_root(state: &crate::AppState, id: &str) -> Result<String, String> {
     let zones = state.zones.list().await.map_err(|error| error.message())?;
     let zone = zones.into_iter().find(|zone| zone.id == id).ok_or_else(|| format!("zone {id} 未登记"))?;
@@ -121,29 +58,8 @@ pub(crate) async fn input_dispatch_zone(state: &crate::AppState, file: &maps::Re
     Ok((zone_id, root))
 }
 
-pub(crate) async fn validate_zone_selection(state: &crate::AppState, run: &crate::runs::Run, node: &maps::MapNode, selected_zone: Option<&str>) -> Result<Option<(String, String)>, String> {
-    if selected_zone.is_some() || (node.zone.fixed().is_none() && node.zone.input_id().is_none()) {
-        return dispatch_zone(state, run, &node.zone, selected_zone).await.map(Some);
-    }
-    Ok(None)
-}
 
-pub(crate) async fn validate_zone_selections<'a>(state: &crate::AppState, run: &crate::runs::Run, map: &maps::WorkflowMap, selected: &'a [String], overrides: &BTreeMap<String, String>) -> Result<BTreeMap<&'a str, (String, String)>, String> {
-    for id in overrides.keys() {
-        if !selected.contains(id) || !run.nodes.contains_key(id) || !map.nodes.contains_key(id) {
-            return Err(format!("zoneIds 的 node {id} 未选择或不在本次 Run 中"));
-        }
-    }
-    let mut resolved = BTreeMap::new();
-    for id in selected {
-        if let Some(node) = map.nodes.get(id) {
-            if let Some(zone) = validate_zone_selection(state, run, &node.0, overrides.get(id).map(String::as_str)).await? {
-                resolved.insert(id.as_str(), zone);
-            }
-        }
-    }
-    Ok(resolved)
-}
+
 // Each definition operation owns its directory scope through final checks and commit.
 // External editors do not participate, so publication still rechecks revisions.
 pub(crate) fn with_definitions<R>(

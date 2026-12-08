@@ -439,45 +439,4 @@ pub(crate) fn run_durable(state: AppState, mut request: DurableInvocation, prepa
     DurableScript { started, result }
 }
 
-pub(super) fn launch(state: AppState, run: Run, node_id: String, prepared: PreparedScript, input: String) {
-    let execution = run.nodes[&node_id].execution.as_ref().expect("saved script execution").clone();
-    let script = execution.script().expect("only TS targets launch");
-    let started_at = match script.lifecycle { Lifecycle::Running { started_at } => started_at, _ => unreachable!("new script must be running") };
-    let binding = script.script.clone();
-    let live = state.runs.script_output.start(&run.id, &node_id, &execution.id);
-    tokio::spawn(async move {
-        let runtime = tokio::runtime::Handle::current();
-        let owned = state.clone();
-        let run_id = run.id.clone();
-        let execution_id = execution.id.clone();
-        let executing = live.clone();
-        let outcome = tokio::task::spawn_blocking(move || {
-            let invocation = Invocation {
-                run_id: Some(&run.id), execution_id: &execution.id, zone: &execution.zone, input: &input,
-                inputs: execution.inputs.as_deref().unwrap_or_default(), output_rule: execution.output_rule.as_deref().unwrap_or_default(),
-                material_zone: &run.zone, output_directory: Path::new(&run.zone).join(".manager-zone").join(".workflow").join(&run.id).join(&execution.id),
-            };
-            execute(&owned, invocation, prepared, runtime, executing, |_| {})
-        }).await;
-        let Outcome { failure, outputs, .. } = outcome.unwrap_or_else(|error| Outcome { failure: Some(diagnostic("execution-failed", error)), outputs: Vec::new(), pid: None, exit: None, exit_confirmed: false });
-        if let Some(tail) = live.upgrade() { tail.lock().unwrap().end(failure.is_none()); }
-        let ended_at = now().max(started_at);
-        let (lifecycle, body, can_complete) = match failure {
-            Some(failure) => {
-                let body = format!("TypeScript {binding} 失败；未自动完成节点，也未回滚实际效果。\n{failure}");
-                (Lifecycle::Failed { started_at, ended_at, failure }, body, false)
-            }
-            None => (Lifecycle::Succeeded { started_at, ended_at }, format!("TypeScript {binding} 成功；输出已验证，尚待 manager 显式 complete。"), true),
-        };
-        if let Err(error) = reports::submit(state, run_id.clone(), node_id.clone(), execution_id.clone(), reports::ReportSubmission {
-            origin: reports::ReportOrigin::Script(lifecycle), body, can_complete, outputs,
-        }).await {
-            let message = match error {
-                crate::report_delivery::SubmitError::Save(message) => message,
-                crate::report_delivery::SubmitError::Authentication(error) => error.credential_code().to_owned(),
-                crate::report_delivery::SubmitError::Internal(error) => error.to_string(),
-            };
-            eprintln!("[workflow] run={run_id} node={node_id} execution={execution_id} script-report-save-failed={message}；不重投业务或伪造成功报告。");
-        }
-    });
-}
+

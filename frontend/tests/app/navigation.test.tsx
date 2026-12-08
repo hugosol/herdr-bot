@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it } from 'vitest'
 
 import App from '../../src/app/App'
 
@@ -9,24 +9,11 @@ beforeEach(() => {
 })
 
 describe('App navigation', () => {
-  it('returns to the Run list after leaving a detail for another tab and coming back', async () => {
-    window.history.replaceState(null, '', '/#workflow/history-run')
-    const user = userEvent.setup()
-    render(<App />)
-    await screen.findByRole('link', { name: '返回全部 Run' })
-    await user.click(screen.getByRole('tab', { name: 'chat' }))
-    await user.click(screen.getByRole('tab', { name: 'workflow' }))
-    expect(screen.getByRole('link', { name: '返回全部 Run' })).toBeVisible()
-    await user.click(screen.getByRole('link', { name: '返回全部 Run' }))
-    expect(await screen.findByRole('searchbox')).toBeVisible()
-    expect(screen.queryByRole('link', { name: '返回全部 Run' })).not.toBeInTheDocument()
-  })
-
   it('pi-durable:launch places durable before chat without changing the default on reload', async () => {
     // P1/P45: inserting the entry first must not make it the default.
     const user = userEvent.setup()
     const page = render(<App />)
-    expect(within(screen.getByRole('tablist')).getAllByRole('tab').map(tab => tab.textContent)).toEqual(['pi-durable', 'chat', 'zone', 'workflow'])
+    expect(within(screen.getByRole('tablist')).getAllByRole('tab').map(tab => tab.textContent)).toEqual(['pi-durable', 'chat', 'zone'])
     await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
     expect(screen.getByRole('tab', { name: 'pi-durable' })).toHaveAttribute('aria-selected', 'true')
     page.unmount()
@@ -46,15 +33,13 @@ describe('App navigation', () => {
     await user.keyboard(' ')
     expect(screen.getByTestId('panel-files')).toBeVisible()
     await user.keyboard('{ArrowRight}')
-    expect(screen.getByRole('tab', { name: 'workflow' })).toHaveFocus()
-    await user.keyboard('{ArrowRight}')
     expect(screen.getByRole('tab', { name: 'pi-durable' })).toHaveFocus()
     await user.keyboard('{ArrowLeft}')
-    expect(screen.getByRole('tab', { name: 'workflow' })).toHaveFocus()
+    expect(screen.getByRole('tab', { name: 'zone' })).toHaveFocus()
     await user.keyboard('{Home}')
     expect(screen.getByRole('tab', { name: 'pi-durable' })).toHaveAttribute('aria-selected', 'true')
     await user.keyboard('{End}')
-    expect(screen.getByRole('tab', { name: 'workflow' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tab', { name: 'zone' })).toHaveAttribute('aria-selected', 'true')
   })
 
   it('switches groups only from a deliberate navigation-strip swipe and remembers each group selection', async () => {
@@ -112,23 +97,6 @@ describe('App navigation', () => {
     render(<App />)
     expect(screen.getByRole('tab', { name: 'chat' })).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByRole('button', { name: '收起导航' })).toBeVisible()
-  })
-
-  it('ignores an existing Run hash on reload without reactivating it on layout changes', async () => {
-    window.history.replaceState(null, '', '/?layout=expanded#workflow/old-run')
-    const timing = Object.getOwnPropertyDescriptor(performance, 'getEntriesByType')
-    Object.defineProperty(performance, 'getEntriesByType', { configurable: true, value: vi.fn(() => [{ type: 'reload' }]) })
-    try {
-      const user = userEvent.setup()
-      render(<App />)
-      expect(screen.getByRole('tab', { name: 'chat' })).toHaveAttribute('aria-selected', 'true')
-      await user.click(screen.getByRole('button', { name: '收起导航' }))
-      expect(screen.getByRole('tab', { name: 'chat' })).toHaveAttribute('aria-selected', 'true')
-      expect(window.location.hash).toBe('#workflow')
-    } finally {
-      if (timing) Object.defineProperty(performance, 'getEntriesByType', timing)
-      else Reflect.deleteProperty(performance, 'getEntriesByType')
-    }
   })
 
   it('returns from Server to the selected scheduler subview and restores focus', async () => {

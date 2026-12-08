@@ -2,7 +2,6 @@ use super::{history_resume::Backend, *};
 use super::super::common::{HttpResponse, launch_commit_path};
 
 const PREVIEW: &str = "/api/scheduler/maps/scheduler.json/launch-preview";
-const PREPARE: &str = "/api/scheduler/maps/scheduler.json/prepare";
 const REQUEST: &str = "  inspect approved input\nwithout rewriting  ";
 const INSTRUCTIONS: &str = "Use the approved scope.\nKeep findings concise.";
 
@@ -279,76 +278,6 @@ async fn native_scheduler_preflight_defers_targets_but_checks_current_map_and_zo
     let rejection = body(post_json_over_tcp(addr, PREVIEW, &options(REQUEST).to_string()).await, 400);
     assert_eq!(rejection["issues"][0]["code"], "zone-not-registered");
     assert_eq!(body(get_over_tcp(addr, &format!("{CREATE}/history")).await, 200), json!({"chats":[]}));
-    drop(server);
-    setup.fixture.close();
-}
-
-#[tokio::test]
-async fn native_scheduler_lifecycle_preserves_prepared_map_and_manager_on_resume() {
-    let setup = SchedulerFixture::new();
-    fs::write(&setup.map, setup.definition("Original shared node brief").to_string()).unwrap();
-    let server = setup.start().await;
-    let addr = server.addr();
-    let prepared = body(post_json_over_tcp(addr, PREPARE, &options(REQUEST).to_string()).await, 201);
-    let run_id = prepared["id"].as_str().unwrap();
-    let path = prepared["preparation"]["mapPath"].as_str().unwrap();
-    fs::write(path, setup.definition("Approved prepared node brief").to_string()).unwrap();
-    let preview_path = format!("/api/workflow/runs/{run_id}/launch-preview");
-    let preview = post_json_over_tcp(addr, &preview_path, "{}").await;
-    assert_eq!(preview.status, 200, "{}", preview.body);
-    let commit = launch_commit_path(&preview);
-    fs::write(&setup.map, setup.definition("Unapproved shared edit").to_string()).unwrap();
-    let result = approve(&server, &commit).await;
-    assert_eq!(result["kind"], "durable");
-    let manager = &result["chat"];
-    let id = manager["chatId"].as_str().unwrap();
-    let process = OwnedNode::open(manager);
-    assert_eq!(manager["purpose"], "manager");
-    assert_eq!(manager["conversationId"], 17);
-    assert_eq!(manager["model"], "fixture/mechanical");
-    assert_eq!(manager["thinking"], "high");
-    assert_eq!(approve(&server, &commit).await, result);
-    assert_eq!(body(post_json_over_tcp(addr, &preview_path, "{}").await, 409)["code"], "run-already-started");
-    assert_eq!(body(get_over_tcp(addr, "/api/chief").await, 200)["current"], Value::Null);
-    let connect = format!("{CREATE}/{id}");
-    let confirm = format!("{connect}/confirm");
-    let release = format!("{connect}/release");
-    let history = format!("{CREATE}/history/{id}");
-    let authority = setup.fixture.path("zone/scheduler-chief-authority.json");
-    let (snapshot, refusal) = timeout(WAIT, async {
-        loop {
-            let snapshot = body(get_over_tcp(addr, &connect).await, 200);
-            if snapshot["workflow"].is_object()
-                && let Some(refusal) = fs::read(&authority).ok().and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok()) {
-                break (snapshot, refusal);
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    }).await.expect("native manager projection and chief authority check");
-    assert_eq!(snapshot["workflow"]["calls"][0]["callId"], format!("scheduler:{id}"));
-    assert_eq!(refusal["error"]["code"], "chief-not-current");
-    body(post_json_over_tcp(addr, &release, &json!({"runId":manager["runId"]}).to_string()).await, 200);
-    process.assert_exited().await;
-    drop(server);
-    fs::remove_file(&setup.map).unwrap();
-    let server = Backend::start(&setup.fixture, &setup.source).await;
-    let addr = server.addr();
-    let stored = body(get_over_tcp(addr, &history).await, 200);
-    assert_eq!(stored["runtimeKind"], "native");
-    assert!(stored.get("workflowVersion").is_none());
-    assert_eq!(stored["launchRunId"], manager["runId"]);
-    assert_eq!(stored["messages"][0]["text"], REQUEST);
-    assert_eq!(stored["messages"][1]["text"], "Approved prepared node brief");
-    let resumed = body(post_json_over_tcp(addr, &format!("{connect}/resume"), "{}").await, 201);
-    let process = OwnedNode::open(&resumed);
-    assert_eq!(resumed["conversationId"], manager["conversationId"]);
-    assert_ne!(resumed["runId"], manager["runId"]);
-    assert_eq!(resumed["messages"], stored["messages"]);
-    let answer = |run: &Value| json!({"runId":run,"confirmationId":"node:review","approved":true}).to_string();
-    assert_eq!(body(post_json_over_tcp(addr, &confirm, &answer(&manager["runId"])).await, 409)["code"], "durable-run-mismatch");
-    assert_eq!(body(post_json_over_tcp(addr, &confirm, &answer(&resumed["runId"])).await, 200)["approved"], true);
-    body(post_json_over_tcp(addr, &release, &json!({"runId":resumed["runId"]}).to_string()).await, 200);
-    process.assert_exited().await;
     drop(server);
     setup.fixture.close();
 }

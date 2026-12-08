@@ -45,7 +45,6 @@ pub(crate) enum Scenario<'a> {
     Chat { cwd: &'a str, workspace_name: &'a str },
     Chief { cwd: &'a str, workspace_name: &'a str },
     ChiefDelegatedTask { cwd: &'a str },
-    Node { cwd: &'a str, manager_workspace_id: Option<&'a str> },
     Resume {
         historical_cwd: Option<&'a str>,
         original_workspace_id: Option<&'a str>,
@@ -95,8 +94,6 @@ pub(crate) struct WorkspaceMapping {
 #[derive(Debug)]
 pub(crate) enum PlacementError {
     Herdr(HerdrError),
-    ManagerUnassociated,
-    ManagerWorkspaceUnavailable,
 }
 
 impl From<HerdrError> for PlacementError {
@@ -107,16 +104,12 @@ impl PlacementError {
     pub(crate) fn code(&self) -> &'static str {
         match self {
             Self::Herdr(error) => error.code(),
-            Self::ManagerUnassociated => "manager-unassociated",
-            Self::ManagerWorkspaceUnavailable => "manager-workspace-unavailable",
         }
     }
 
     pub(crate) fn message(&self) -> String {
         match self {
             Self::Herdr(error) => error.message(),
-            Self::ManagerUnassociated => "管理者没有真实 Chat 关联".into(),
-            Self::ManagerWorkspaceUnavailable => "管理者实际 Workspace 不可用；不回退默认 Workspace".into(),
         }
     }
 }
@@ -129,8 +122,7 @@ impl<'a> Scenario<'a> {
         let (directory, degradation) = match self {
             Self::Chat { cwd, .. }
             | Self::Chief { cwd, .. }
-            | Self::ChiefDelegatedTask { cwd }
-            | Self::Node { cwd, .. } => (ExecutionDirectory::Explicit(Cow::Borrowed(cwd)), None),
+            | Self::ChiefDelegatedTask { cwd } => (ExecutionDirectory::Explicit(Cow::Borrowed(cwd)), None),
             Self::Resume { historical_cwd, git_timeout, .. } => {
                 recovery_directory(herdr, historical_cwd, git_timeout).await?
             }
@@ -148,10 +140,6 @@ impl DirectoryMapping<'_> {
             Scenario::Chat { workspace_name, .. }
             | Scenario::Chief { workspace_name, .. } => herdr.workspace(workspace_name).await?,
             Scenario::ChiefDelegatedTask { .. } => herdr.workspace(herdr.workspace_name()).await?,
-            Scenario::Node { manager_workspace_id, .. } => {
-                let id = manager_workspace_id.ok_or(PlacementError::ManagerUnassociated)?;
-                herdr.workspace_by_id(id).await?.ok_or(PlacementError::ManagerWorkspaceUnavailable)?
-            }
             Scenario::Resume { original_workspace_id, .. } => {
                 return recovery_workspace(herdr, original_workspace_id, &self.directory).await.map_err(Into::into);
             }

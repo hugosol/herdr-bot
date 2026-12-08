@@ -146,7 +146,6 @@ async fn p42_resume_keeps_chief_delegation_without_reading_its_task() {
                     assert_eq!(delegations().await, record);
                     assert_eq!(fs::read(&delegation_file).unwrap(), saved_delegations);
                 }
-                assert_eq!(body(get_over_tcp(addr, "/api/workflow/runs").await, 200)["runs"], json!([]));
                 assert_eq!(submissions(), before, "Resume cannot replay approved delegated input");
             }
         }

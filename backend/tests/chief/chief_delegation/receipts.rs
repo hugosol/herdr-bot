@@ -117,9 +117,6 @@ async fn restored_independent_sender_and_direct_manager_resend_original_without_
         let independent = Some(f.chat("same-task-other-chat"));
         let filter = format!("/api/chief/delegations?chatId={}", sender_chat.chat_id);
         let delegations = body(get_over_tcp(f.server.addr(), &filter).await, 200);
-        let runs_before = body(get_over_tcp(f.server.addr(), "/api/workflow/runs").await, 200);
-        let run_ids_before: Vec<_> = runs_before["runs"].as_array().unwrap().iter().map(|run| run["id"].clone()).collect();
-        assert_eq!(run_ids_before.len(), 0);
         let before_resume = prompts(&f);
         drop(f.server);
         f.server = TestServer::start(&f.config).await;
@@ -132,9 +129,6 @@ async fn restored_independent_sender_and_direct_manager_resend_original_without_
         assert_eq!(body(get_over_tcp(f.server.addr(), "/api/chief").await, 200), json!({"current":null}));
         assert_eq!(prompts(&f), before_resume, "neither resumed Chat replays its original input");
         assert_eq!(body(get_over_tcp(f.server.addr(), &filter).await, 200), delegations);
-        let runs_after = body(get_over_tcp(f.server.addr(), "/api/workflow/runs").await, 200);
-        let run_ids_after: Vec<_> = runs_after["runs"].as_array().unwrap().iter().map(|run| run["id"].clone()).collect();
-        assert_eq!(run_ids_after, run_ids_before, "Resume cannot create a new Run");
         assert_eq!(body(get_over_tcp(f.server.addr(), &path).await, 200), saved["report"]);
         let no_chief = f.agent_ok(sender, &format!("{path}/resend"), json!({})).await;
         assert_eq!(no_chief["notification"]["status"], "not-attempted");

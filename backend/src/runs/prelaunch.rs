@@ -25,14 +25,21 @@ pub(crate) struct Preparation {
 }
 
 impl Preparation {
-    pub(crate) fn view(&self, state: &AppState) -> serde_json::Value {
-        serde_json::json!({"id":self.id,"kind":"prepared","managed":false,"preparation":{
-            "id":self.id,"map":self.map,"createdAt":self.created_at,
-            "mapPath":Runs::map_path(state, &self.id),"launchOptions":self.launch_options,
-            "mode":if matches!(self.origin, Origin::Scheduler) { "manual" } else { "automatic" }, "origin":self.origin,
-        }})
-    }
 
+}
+
+pub(super) fn create_run_directory(access: &crate::files::FileAccess, directory: &std::path::Path) -> Result<(), String> {
+    let root = directory.parent().expect("Run storage root");
+    for ancestor in root.ancestors() {
+        match access.symlink_metadata(ancestor) {
+            Ok(metadata) if metadata.is_dir() && !crate::zones::browse::is_link_like(&metadata) => {},
+            Ok(_) => return Err(format!("Run 目录不能经过链接或非目录：{}", ancestor.display())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {},
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    access.create_dir_all(root).map_err(|e| e.to_string())?;
+    access.create_dir(directory).map_err(|e| e.to_string())
 }
 
 pub(crate) async fn prepare(state: &AppState, map: String, launch_options: preflight::RunPreflightRequest, id: String, origin: Origin) -> Result<Preparation, RunError> {
@@ -50,7 +57,7 @@ pub(crate) async fn prepare_copy(state: &AppState, map: String, launch_options: 
     let directory = path.parent().expect("Run directory").to_path_buf();
     let map_path = Runs::map_path(state, &preparation.id);
     state.runs.files.with_async(&[directory.clone()], move |access| Box::pin(async move {
-        startup::create_run_directory(access, &directory)?;
+        self::create_run_directory(access, &directory)?;
         if let Err(cause) = access.create(&map_path, &source).and_then(|()| access.create(&path, &record)) {
             let cleanup = access.remove_dir_all(&directory);
             return Err(match cleanup {
@@ -73,20 +80,6 @@ async fn read_prepared(state: &AppState, id: &str) -> Result<Preparation, RunErr
     }
 }
 
-pub(crate) async fn save_options(state: &AppState, id: &str, launch_options: preflight::RunPreflightRequest) -> RunResult {
-    let lock = state.runs.operations.lock().await.entry(id.to_owned()).or_default().clone();
-    let _operation = lock.lock().await;
-    let mut preparation = manual_preparation(state, id).await?;
-    preparation.launch_options = launch_options;
-    let failed = |message: &str| error(FailureKind::Failed, "run-prepare-save-failed", message);
-    let record = serde_json::to_vec_pretty(&preparation).map_err(|cause| failed(&cause.to_string()))?;
-    let path = Runs::paths(state, id)[0].clone();
-    state.runs.files.with_async(&[path.clone()], move |access| Box::pin(async move {
-        access.replace(&path, &record)
-    })).await.and_then(|result| result).map_err(|cause| failed(&cause.to_string()))?;
-    Ok(RunOutcome::Value(preparation.view(state)))
-}
-
 pub(super) async fn manual_preparation(state: &AppState, id: &str) -> Result<Preparation, RunError> {
     let preparation = read_prepared(state, id).await?;
     if !matches!(preparation.origin, Origin::Scheduler) { return Err(automatic_conflict()); }
@@ -107,12 +100,6 @@ pub(super) async fn consume_durable(state: &AppState, id: &str, launch_id: &str)
         .map_err(|e| preparation_error(&e.to_string()))
 }
 
-pub(crate) async fn validate(state: &AppState, id: &str) -> RunResult {
-    let preparation = manual_preparation(state, id).await?;
-    let checked = check_current(state, &preparation, launch::Scope::Scheduler).await
-        .map_err(|failure| RunError::PreparedRejected { id: id.to_owned(), failure })?;
-    Ok(RunOutcome::Value(serde_json::json!(checked.run)))
-}
 
 pub(super) async fn check_current(state: &AppState, preparation: &Preparation, scope: launch::Scope) -> Result<launch::Checked, preflight::PreflightFailure> {
     let source = state.runs.read_map_source(&Runs::map_path(state, &preparation.id)).await
@@ -143,7 +130,6 @@ pub(super) async fn start_trigger(state: &AppState, preparation: Preparation) ->
         let receipt = crate::pi_durable::start_map(&state, &chat_id, &title, &task, &zone, start).await;
         let outcome = receipt.map(|_| ()).ok_or(map_launch::Error::Unknown {
             effect: crate::herdr::AgentLaunchEffect::NotStarted,
-            cause: map_launch::Cause::Internal("durable trigger start failed".into()),
         });
         Ok(RootLaunch { id: chat_id, outcome })
     }).await.map_err(|cause| error(FailureKind::Failed, "run-start-interrupted", &cause.to_string()))?

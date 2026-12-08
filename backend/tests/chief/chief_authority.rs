@@ -149,7 +149,7 @@ async fn session_identity_fork_groups_chief_requires_current_claim_and_admission
     assert_eq!(ordinary.chat_id, old.chat_id);
     assert_ne!(ordinary.token, old.token);
     let caller = json!({"chatId":ordinary.chat_id}).to_string();
-    for route in ["/api/chief/qualify", "/api/chief/delegations/preview", "/api/chief/reports", "/api/workflow/manager/status", "/api/workflow/node/context"] {
+    for route in ["/api/chief/qualify", "/api/chief/delegations/preview", "/api/chief/reports"] {
         let response = ordinary.request(panel.addr, "POST", route, Some(&caller)).await;
         assert_eq!(response.status, 401, "{route}: {}", response.body);
         assert_eq!(serde_json::from_str::<Value>(&response.body).unwrap()["code"], "invalid-chat-credentials");

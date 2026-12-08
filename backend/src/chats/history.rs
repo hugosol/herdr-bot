@@ -260,17 +260,7 @@ impl History {
             source_task_id: record.source_task_id, launch_options: record.launch_options }))
     }
 
-    pub(crate) fn launched_standalone(&self, chat_id: &str, kind: &str, task_id: &str) -> io::Result<Option<RecordSelector>> {
-        let catalog = self.read()?;
-        let mut candidates = catalog.sessions.into_iter().filter(|record| {
-            record.chat_id.as_deref() == Some(chat_id) && record.agent_type == kind
-                && record.source_task_id.as_deref() == Some(task_id)
-                && record.launch_options.as_ref().is_some_and(|options| options.role == ExecutionRole::Standalone)
-        });
-        let Some(record) = candidates.next() else { return Ok(None); };
-        if candidates.next().is_some() { return Ok(None); }
-        Ok(Some(RecordSelector { chat_id: chat_id.to_owned(), agent_type: record.agent_type, session_id: record.session_id }))
-    }
+    
 
     pub(crate) fn record_zone(&self, native: &crate::herdr::NativeSession, agent_type: &str,
         native_name: Option<&str>, launch: &TaskLaunch, sources: &[ForkSource],
