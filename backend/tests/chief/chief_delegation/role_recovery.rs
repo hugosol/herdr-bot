@@ -8,6 +8,11 @@ async fn p42_resume_keeps_chief_delegation_without_reading_its_task() {
             let f = Fixture::with_host(app, agent).await;
             let addr = f.server.addr();
             let preview = f.preview().await;
+            let preview_file = f.config.sessions.history_file.with_extension("delegations.json").with_extension("previews.json");
+            let staged: Value = serde_json::from_slice(&fs::read(&preview_file).unwrap()).unwrap();
+            let receipt = &staged["previews"][preview["previewId"].as_str().unwrap()];
+            assert_eq!(receipt["request"], preview["facts"]["request"], "{staged}");
+            assert_eq!(receipt["digest"].as_str().unwrap().len(), 64);
             let offset = f.herdr.calls().len();
             let accepted = body(f.agent("chief-a", "/api/chief/delegations", json!({"previewId":preview["previewId"]})).await, 202);
             let id = accepted["id"].as_str().unwrap();
@@ -19,6 +24,8 @@ async fn p42_resume_keeps_chief_delegation_without_reading_its_task() {
             } else { None };
             let creation = terminal(&f.server, id).await;
             assert_eq!(creation["stage"], "succeeded", "{creation}");
+            let committed: Value = serde_json::from_slice(&fs::read(&preview_file).unwrap()).unwrap();
+            assert!(committed["previews"].get(preview["previewId"].as_str().unwrap()).is_none(), "{committed}");
             let argv = app_argv.unwrap_or_else(|| {
                 f.herdr.calls()[offset..].iter().find(|call| call["kind"] == "agent_start").unwrap()["args"].clone()
             });
@@ -43,7 +50,9 @@ async fn p42_resume_keeps_chief_delegation_without_reading_its_task() {
             assert!(record["delegations"][0].get("runId").is_none());
             let delegation_file = f.config.sessions.history_file.with_extension("delegations.json");
             let saved_delegations = fs::read(&delegation_file).unwrap();
-            assert_eq!(serde_json::from_slice::<Vec<Value>>(&saved_delegations).unwrap().len(), 1);
+            let saved: Value = serde_json::from_slice(&saved_delegations).unwrap();
+            assert_eq!(saved["version"], 1);
+            assert_eq!(saved["records"].as_array().unwrap().len(), 1);
             let submissions = || common::read_json_lines(&f.herdr.path().join("submitted.jsonl"));
             let before = submissions();
             assert_eq!(before.len(), 2);
@@ -55,7 +64,7 @@ async fn p42_resume_keeps_chief_delegation_without_reading_its_task() {
             let app_log = f.herdr.path().join("app-tabs.jsonl");
             let role_id = format!("{agent}-chief-report");
 
-            for scenario in ["readable", "damaged-task", "legacy-role", "legacy"] {
+            for scenario in ["readable", "damaged-task", "legacy-role", "legacy", "legacy-ledger"] {
                 if scenario == "damaged-task" {
                     fs::write(&f.config.tasks.storage_file, "unreadable task environment").unwrap();
                 }
@@ -68,6 +77,17 @@ async fn p42_resume_keeps_chief_delegation_without_reading_its_task() {
                         row.as_object_mut().unwrap().remove("launchOptions").unwrap();
                     }
                     fs::write(&f.config.sessions.history_file, json!(legacy).to_string()).unwrap();
+                }
+                if scenario == "legacy-ledger" {
+                    // Pre-origin history plus a pre-claimId ledger: the exact
+                    // persisted shape that must still restore its report role.
+                    let mut legacy = history.clone();
+                    let row = legacy["sessions"].as_array_mut().unwrap().iter_mut().find(|row| row["chatId"] == original.chat_id).unwrap();
+                    row["launchOptions"].as_object_mut().unwrap().remove("origin");
+                    fs::write(&f.config.sessions.history_file, json!(legacy).to_string()).unwrap();
+                    let mut records = serde_json::from_slice::<Value>(&saved_delegations).unwrap()["records"].as_array().unwrap().clone();
+                    for record in &mut records { record.as_object_mut().unwrap().remove("claimId"); }
+                    fs::write(&delegation_file, serde_json::to_vec_pretty(&records).unwrap()).unwrap();
                 }
                 let previous = f.chat("worker-a");
                 assert_eq!(previous.event(addr, "unregister", None).await.status, 200);
@@ -122,8 +142,10 @@ async fn p42_resume_keeps_chief_delegation_without_reading_its_task() {
                     assert_eq!(roles, [format!("{role_id}.ts")]);
                     assert!(!role_warnings.iter().any(|item| item["reason"].as_str().unwrap().contains(&role_id)), "{result}");
                 }
-                assert_eq!(delegations().await, record);
-                assert_eq!(fs::read(&delegation_file).unwrap(), saved_delegations);
+                if scenario != "legacy-ledger" {
+                    assert_eq!(delegations().await, record);
+                    assert_eq!(fs::read(&delegation_file).unwrap(), saved_delegations);
+                }
                 assert_eq!(body(get_over_tcp(addr, "/api/workflow/runs").await, 200)["runs"], json!([]));
                 assert_eq!(submissions(), before, "Resume cannot replay approved delegated input");
             }

@@ -3,6 +3,7 @@
 use crate::{
     AppState,
     chats::{self, ChatCreationView},
+    chief_topology::{ChatNode, ChatParent},
     files::FileStore,
     scheduler::{maps::OutputRule, object_array},
     tasks::{Task, TaskType, catalog::{ExecutionRole, ExtensionScope, ResolvedPreset}},
@@ -10,7 +11,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     io,
     path::PathBuf,
     sync::{Arc, Mutex},
@@ -66,7 +67,6 @@ pub(crate) struct Facts {
 struct Prepared {
     facts: Facts,
     preset: ResolvedPreset,
-    chat_no: String,
     run: Option<MapPreview>,
 }
 struct MapPreview {
@@ -78,7 +78,8 @@ struct MapPreview {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct Record {
     pub(crate) id: String,
-    claim_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    claim_id: Option<String>,
     facts: Provenance,
     creation: ChatCreationView,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -117,22 +118,177 @@ impl Record {
             Provenance::NativeTask(facts) => &facts.output_rule,
         }
     }
+
+    pub(crate) fn chief_chat_id(&self) -> &str {
+        match &self.facts {
+            Provenance::Ordinary(facts) => &facts.request.chat_id,
+            Provenance::NativeTask(facts) => &facts.chief_chat_id,
+        }
+    }
+
+    pub(crate) fn topology(&self) -> Option<ChatNode> {
+        let chat_id = self.chat_id.clone()?;
+        let chief = self.chief_chat_id().to_owned();
+        Some(ChatNode {
+            chat_id,
+            root: chief.clone(),
+            parent: ChatParent::Chief { chat_id: chief },
+            delegation_id: self.id.clone(),
+            source_task_id: self.source_task_id().to_owned(),
+            run_id: self.run_id.clone(),
+            claim_id: self.claim_id.clone().unwrap_or_default(),
+            created_at: 0,
+        })
+    }
 }
+
+const PREVIEW_VERSION: u8 = 1;
+const JOURNAL_VERSION: u8 = 1;
+
+/// The journal was an unversioned array before `JOURNAL_VERSION`. Reads accept
+/// both shapes; writes always emit the versioned document.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct JournalRef<'a> {
+    version: u8,
+    records: &'a [Record],
+}
+
+fn journal_records(value: Value) -> io::Result<Vec<Value>> {
+    match value {
+        Value::Array(records) => Ok(records),
+        Value::Object(mut object) => {
+            let version = object.remove("version").and_then(|value| value.as_u64());
+            if version != Some(u64::from(JOURNAL_VERSION)) {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "unsupported delegation journal version"));
+            }
+            let Some(Value::Array(records)) = object.remove("records") else {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "delegation journal has no records"));
+            };
+            if !object.is_empty() {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "delegation journal has unknown fields"));
+            }
+            Ok(records)
+        }
+        _ => Err(io::Error::new(io::ErrorKind::InvalidData, "delegation journal is not a record list")),
+    }
+}
+
+fn decode_journal_values(bytes: &[u8]) -> io::Result<Vec<Value>> {
+    let value: Value = serde_json::from_slice(bytes).map_err(io::Error::other)?;
+    journal_records(value)
+}
+
+fn decode_journal(bytes: &[u8]) -> io::Result<Vec<Record>> {
+    serde_json::from_value(Value::Array(decode_journal_values(bytes)?)).map_err(io::Error::other)
+}
+
+fn encode_journal(records: &[Record]) -> io::Result<Vec<u8>> {
+    serde_json::to_vec_pretty(&JournalRef { version: JOURNAL_VERSION, records }).map_err(io::Error::other)
+}
+
+/// Durable "dispatch -> confirm" draft. The request is stored, the resolved
+/// environment is not: commit re-resolves it and compares the digest, the same
+/// way Map previews do.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct PreviewFile {
+    version: u8,
+    previews: BTreeMap<String, PreviewReceipt>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct PreviewReceipt {
+    claim_id: String,
+    chat_no: String,
+    request: DispatchRequest,
+    digest: String,
+    deadline: u64,
+    epoch: String,
+}
+
+enum PreviewState { Ready(PreviewReceipt), Expired, Missing }
 
 pub(crate) struct Delegations {
     file: PathBuf,
-    files: FileStore,
-    previews: Mutex<HashMap<String, (Prepared, crate::sessions::AgentStamp, String, std::time::Instant)>>,
+    previews_file: PathBuf,
+    epoch: String,
+    preview_stamps: Mutex<HashMap<String, crate::sessions::AgentStamp>>,
     commits: tokio::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    files: FileStore,
 }
 impl Delegations {
     pub fn new(file: PathBuf) -> Self {
         Self {
+            previews_file: file.with_extension("previews.json"),
+            epoch: chats::new_creation_id(),
             file,
             files: FileStore,
-            previews: Mutex::new(HashMap::new()),
+            preview_stamps: Mutex::new(HashMap::new()),
             commits: Default::default(),
         }
+    }
+    fn read_previews(&self) -> io::Result<PreviewFile> {
+        self.files.with(std::slice::from_ref(&self.previews_file), |access| {
+            match access.read(&self.previews_file) {
+                Ok(bytes) => {
+                    let file: PreviewFile = serde_json::from_slice(&bytes).map_err(io::Error::other)?;
+                    if file.version != PREVIEW_VERSION {
+                        return Err(io::Error::new(io::ErrorKind::InvalidData, "unsupported delegation preview version"));
+                    }
+                    Ok(file)
+                }
+                Err(error) if error.kind() == io::ErrorKind::NotFound =>
+                    Ok(PreviewFile { version: PREVIEW_VERSION, previews: BTreeMap::new() }),
+                Err(error) => Err(error),
+            }
+        })?
+    }
+    fn save_previews(&self, file: &PreviewFile) -> io::Result<()> {
+        let bytes = serde_json::to_vec_pretty(file).map_err(io::Error::other)?;
+        self.files.with(std::slice::from_ref(&self.previews_file), |access| {
+            if let Some(parent) = self.previews_file.parent() { access.create_dir_all(parent)?; }
+            access.replace(&self.previews_file, &bytes)
+        })?
+    }
+    fn retain_live_previews(&self, file: &mut PreviewFile) -> bool {
+        let now = crate::runs::launch::now();
+        let before = file.previews.len();
+        file.previews.retain(|_, receipt| receipt.epoch == self.epoch && receipt.deadline > now);
+        if file.previews.len() == before { return false; }
+        let live: std::collections::HashSet<String> = file.previews.keys().cloned().collect();
+        self.preview_stamps.lock().unwrap_or_else(|error| error.into_inner()).retain(|id, _| live.contains(id));
+        true
+    }
+    fn stage(&self, id: &str, receipt: PreviewReceipt, stamp: crate::sessions::AgentStamp) -> io::Result<()> {
+        let mut file = self.read_previews()?;
+        self.retain_live_previews(&mut file);
+        file.previews.insert(id.to_owned(), receipt);
+        self.save_previews(&file)?;
+        self.preview_stamps.lock().unwrap_or_else(|error| error.into_inner()).insert(id.to_owned(), stamp);
+        Ok(())
+    }
+    fn preview_state(&self, id: &str) -> io::Result<PreviewState> {
+        let mut file = self.read_previews()?;
+        let now = crate::runs::launch::now();
+        let expired = file.previews.get(id).is_some_and(|receipt| receipt.epoch != self.epoch || receipt.deadline <= now);
+        let found = file.previews.get(id).filter(|receipt| receipt.epoch == self.epoch && receipt.deadline > now).cloned();
+        if self.retain_live_previews(&mut file) { self.save_previews(&file)?; }
+        Ok(match found {
+            Some(receipt) => PreviewState::Ready(receipt),
+            None if expired => PreviewState::Expired,
+            None => PreviewState::Missing,
+        })
+    }
+    fn remove_preview(&self, id: &str) -> io::Result<()> {
+        self.preview_stamps.lock().unwrap_or_else(|error| error.into_inner()).remove(id);
+        let mut file = self.read_previews()?;
+        if file.previews.remove(id).is_some() { self.save_previews(&file)?; }
+        Ok(())
+    }
+    fn stamp_is(&self, id: &str, stamp: &crate::sessions::AgentStamp) -> bool {
+        self.preview_stamps.lock().unwrap_or_else(|error| error.into_inner()).get(id) == Some(stamp)
     }
     fn access<T>(
         &self,
@@ -142,7 +298,7 @@ impl Delegations {
         self.files
             .with(std::slice::from_ref(&self.file), |access| {
                 let mut records = match access.read(&self.file) {
-                    Ok(bytes) => serde_json::from_slice(&bytes).map_err(io::Error::other)?,
+                    Ok(bytes) => decode_journal(&bytes)?,
                     Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
                     Err(error) => return Err(error),
                 };
@@ -153,7 +309,7 @@ impl Delegations {
                     }
                     access.replace(
                         &self.file,
-                        &serde_json::to_vec_pretty(&records).map_err(io::Error::other)?,
+                        &encode_journal(&records)?,
                     )?;
                 }
                 Ok(result)
@@ -175,7 +331,30 @@ impl Delegations {
             Ok(index.map(|index| records.swap_remove(index)))
         })
     }
-    pub fn bind(&self, id: &str, chat_id: &str) -> io::Result<()> {
+    /// Best-effort provenance for restore. Unrelated malformed records are
+    /// skipped; only a malformed record for this Chat is an error, so one bad
+    /// entry cannot make every Chat in the file unrestorable.
+    pub(crate) fn provenance(&self, chat_id: &str) -> io::Result<Option<Record>> {
+        let bytes = self.files.with(std::slice::from_ref(&self.file), |access| {
+            match access.read(&self.file) {
+                Ok(bytes) => Ok(Some(bytes)),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+                Err(error) => Err(error),
+            }
+        })??;
+        let Some(bytes) = bytes else { return Ok(None); };
+        let values = decode_journal_values(&bytes)?;
+        let mut found: Option<Record> = None;
+        for value in values {
+            if value.get("chatId").and_then(serde_json::Value::as_str) != Some(chat_id) { continue; }
+            let record: Record = serde_json::from_value(value).map_err(io::Error::other)?;
+            if found.replace(record).is_some() {
+                return Err(io::Error::other("native Chat has ambiguous delegation provenance"));
+            }
+        }
+        Ok(found)
+    }
+    pub fn bind(&self, id: &str, chat_id: &str) -> io::Result<Option<ChatNode>> {
         self.access(true, |records| {
             if records
                 .iter()
@@ -198,8 +377,18 @@ impl Delegations {
             }
             record.chat_id = Some(chat_id.into());
             record.creation.chat_id.clone_from(&record.chat_id);
-            Ok(())
+            Ok(record.topology())
         })
+    }
+
+    /// Every bound delegation as a topology node; used to backfill a missing
+    /// projection from the independent journal.
+    pub(crate) fn nodes(&self) -> io::Result<Vec<ChatNode>> {
+        self.access(false, |records| Ok(records.iter().filter_map(Record::topology).collect()))
+    }
+
+    pub(crate) fn node(&self, id: &str) -> io::Result<Option<ChatNode>> {
+        self.access(false, |records| Ok(records.iter().find(|r| r.id == id).and_then(Record::topology)))
     }
     fn finish(&self, mut creation: ChatCreationView) -> io::Result<()> {
         self.access(true, |records| {
@@ -419,14 +608,27 @@ async fn prepare(state: &AppState, request: DispatchRequest, target: Target, id:
         },
         run,
         preset,
-        chat_no: chat_no.to_owned(),
     })
+}
+
+fn digest(prepared: &Prepared) -> Result<String, Error> {
+    use sha2::{Digest, Sha256};
+    let mut sha = Sha256::new();
+    sha.update(serde_json::to_vec(&prepared.facts).map_err(|error| Error::Storage(io::Error::other(error)))?);
+    sha.update(serde_json::to_vec(&chats::agent_launch_args(&prepared.preset.env, Some(&prepared.preset.trigger)))
+        .map_err(|error| Error::Storage(io::Error::other(error)))?);
+    if let Some(map) = &prepared.run {
+        sha.update(serde_json::to_vec(&map.checked.evidence(&map.options))
+            .map_err(|error| Error::Storage(io::Error::other(error)))?);
+    }
+    Ok(format!("{:x}", sha.finalize()))
 }
 
 pub(crate) async fn preview(state: &AppState, input: DispatchRequest) -> Result<Value, Error> {
     let claim = crate::chief::qualify(state, &input.chat_id).await.map_err(Error::Chief)?;
     let id = chats::new_creation_id();
-    let prepared = match resolve(&state, input, &id, &chats::new_chat_no()).await {
+    let chat_no = chats::new_chat_no();
+    let prepared = match resolve(&state, input, &id, &chat_no).await {
         Ok(prepared) => prepared,
         Err(error) => return Err(error),
     };
@@ -435,13 +637,17 @@ pub(crate) async fn preview(state: &AppState, input: DispatchRequest) -> Result<
     if state.chief.qualify(chat_id).map_err(Error::Chief)?.claim_id != claim.claim_id {
         return Err(Error::Chief(crate::chief::Error::NotCurrent));
     }
-    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(crate::runs::launch::PREVIEW_MS);
     let expires_at = crate::runs::launch::now() + crate::runs::launch::PREVIEW_MS;
-    let response = json!({"previewId":id,"expiresAt":expires_at,"facts":prepared.facts});
-    let mut previews = state.delegations.previews.lock().unwrap_or_else(|e| e.into_inner());
-    previews.retain(|_, (_, _, _, deadline)| *deadline > std::time::Instant::now());
-    previews.insert(id, (prepared, state.caller().stamp, claim.claim_id, deadline));
-    Ok(response)
+    let receipt = PreviewReceipt {
+        claim_id: claim.claim_id,
+        chat_no,
+        digest: digest(&prepared)?,
+        request: prepared.facts.request.clone(),
+        deadline: expires_at,
+        epoch: state.delegations.epoch.clone(),
+    };
+    state.delegations.stage(&id, receipt, state.caller().stamp).map_err(Error::Storage)?;
+    Ok(json!({"previewId":id,"expiresAt":expires_at,"facts":prepared.facts}))
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -460,7 +666,7 @@ async fn commit_owned(state: AppState, input: CommitRequest) -> Result<Outcome, 
     let claim_id = crate::chief::qualify(&state, &input.chat_id).await.map_err(Error::Chief)?.claim_id;
     match get(&state, &input.preview_id) {
         Ok(record) => {
-            if record.claim_id != claim_id || !matches!(&record.facts, Provenance::Ordinary(facts) if facts.request.chat_id == input.chat_id) {
+            if record.claim_id.as_deref() != Some(claim_id.as_str()) || !matches!(&record.facts, Provenance::Ordinary(facts) if facts.request.chat_id == input.chat_id) {
                 return Err(rejected("chief-not-current", "获准发起不属于当前 chief claim。"));
             }
             return match record.run_id {
@@ -478,66 +684,53 @@ async fn commit_owned(state: AppState, input: CommitRequest) -> Result<Outcome, 
         Err(Error::NotFound) => (),
         Err(error) => return Err(error),
     }
-    let mut prepared = {
-        let mut previews = state.delegations.previews.lock().unwrap_or_else(|error| error.into_inner());
-        let Some((prepared, stamp, owner_claim, deadline)) = previews.get(&input.preview_id) else {
-            return Err(rejected("delegation-preview-missing", "预览不存在或已过期；请重新核实并确认。"));
-        };
-        if *deadline <= std::time::Instant::now() {
-            previews.remove(&input.preview_id);
-            return Err(rejected("delegation-preview-expired", "委派预览已过期；请重新预览。"));
-        }
-        if *stamp != state.caller().stamp || *owner_claim != claim_id || prepared.facts.request.chat_id != input.chat_id {
-            return Err(rejected("chief-not-current", "预览不属于当前接入、原生会话和 chief claim。"));
-        }
-        previews.remove(&input.preview_id).expect("qualified preview").0
+    let receipt = match state.delegations.preview_state(&input.preview_id).map_err(Error::Storage)? {
+        PreviewState::Ready(receipt) => receipt,
+        PreviewState::Expired => return Err(rejected("delegation-preview-expired", "委派预览已过期；请重新预览。")),
+        PreviewState::Missing => return Err(rejected("delegation-preview-missing", "预览不存在或已过期；请重新核实并确认。")),
     };
-    let fresh = match resolve(
-        &state,
-        prepared.facts.request.clone(),
-        &input.preview_id,
-        &prepared.chat_no,
-    )
-    .await
-    {
+    if receipt.claim_id != claim_id || receipt.request.chat_id != input.chat_id {
+        return Err(rejected("chief-not-current", "预览不属于当前 chief claim。"));
+    }
+    if !state.delegations.stamp_is(&input.preview_id, &state.caller().stamp) {
+        return Err(rejected("chief-not-current", "预览不属于当前接入、原生会话和 chief claim。"));
+    }
+    state.delegations.remove_preview(&input.preview_id).map_err(Error::Storage)?;
+    let mut fresh = match resolve(&state, receipt.request.clone(), &input.preview_id, &receipt.chat_no).await {
         Ok(fresh) => fresh,
         Err(error) => {
             return Err(Error::Stale(Box::new(error)));
         }
     };
-    let approved_args = chats::agent_launch_args(&prepared.preset.env, Some(&prepared.preset.trigger));
-    if fresh.facts != prepared.facts
-        || fresh.run.as_ref().map(|map| map.checked.evidence(&map.options)) != prepared.run.as_ref().map(|map| map.checked.evidence(&map.options))
-        || chats::agent_launch_args(&fresh.preset.env, Some(&fresh.preset.trigger)) != approved_args
-    {
+    if digest(&fresh)? != receipt.digest {
         return Err(rejected(
             "delegation-preview-stale",
             "目标、Task、zone、材料地址或完整输入已变化；本次未发起，请重新预览并确认。",
         ));
     }
     use crate::runs::prelaunch;
-    if prepared.run.is_none() {
-        prepared.preset.env.suite_args = state.tasks.prepare_environment(&prepared.facts.task).map_err(Error::Task)?;
+    if fresh.run.is_none() {
+        fresh.preset.env.suite_args = state.tasks.prepare_environment(&fresh.facts.task).map_err(Error::Task)?;
     }
     let view = ChatCreationView::starting(
         input.preview_id.clone(),
-        prepared.facts.name.clone(),
-        prepared.facts.cwd.clone(),
-        prepared.facts.task.id.clone(),
+        fresh.facts.name.clone(),
+        fresh.facts.cwd.clone(),
+        fresh.facts.task.id.clone(),
     );
     {
         let _membership = state.authorize_agent(&input.chat_id).await.map_err(|error| Error::Chief(crate::chief::Error::Authentication(error)))?;
         state.chief.authorize(&input.chat_id, |claim| {
             if claim.claim_id != claim_id { return Err(crate::chief::Error::NotCurrent); }
             Ok(state.delegations.insert(Record {
-                id: input.preview_id.clone(), claim_id: claim_id.clone(), facts: Provenance::Ordinary(prepared.facts.clone()), creation: view.clone(), chat_id: None,
-                run_id: prepared.run.as_ref().map(|_| input.preview_id.clone()),
+                id: input.preview_id.clone(), claim_id: Some(claim_id.clone()), facts: Provenance::Ordinary(fresh.facts.clone()), creation: view.clone(), chat_id: None,
+                run_id: fresh.run.as_ref().map(|_| input.preview_id.clone()),
             }))
         }).map_err(Error::Chief)?.map_err(Error::Storage)?;
     }
-    if let Some(map) = prepared.run {
+    if let Some(map) = fresh.run {
         let launch = Launch { store: Arc::clone(&state.delegations), id: input.preview_id.clone(),
-            prompt: prepared.facts.prompt, name: prepared.facts.name };
+            prompt: fresh.facts.prompt, name: fresh.facts.name };
         let preparation = match prelaunch::prepare_copy(&state, map.file, map.options, input.preview_id.clone(),
             prelaunch::Origin::Chief { delegation_id: input.preview_id.clone() }, map.checked.run.map_source.as_bytes().to_owned()).await {
             Ok(preparation) => preparation,
@@ -549,7 +742,7 @@ async fn commit_owned(state: AppState, input: CommitRequest) -> Result<Outcome, 
         let started = prelaunch::commit_chief(&state, preparation, map.checked, launch).await.map_err(Error::Run)?;
         return started.readback(&state).await.map(Outcome::Run).map_err(Error::Run);
     }
-    Ok(Outcome::Created(start_task_job(state, prepared, view).await))
+    Ok(Outcome::Created(start_task_job(state, fresh, view).await))
 }
 
 async fn start_task_job(state: AppState, prepared: Prepared, view: ChatCreationView) -> ChatCreationView {
@@ -580,6 +773,7 @@ async fn start_task_job(state: AppState, prepared: Prepared, view: ChatCreationV
                 retro: None,
             },
             &state.chief,
+            Arc::clone(&state.topology),
             Some(launch),
         )
         .await;
@@ -738,7 +932,7 @@ pub(crate) async fn launch_native_task(
     {
         let _membership = state.chief.membership.lock().await;
         authorize()?;
-        state.delegations.insert(Record { id, claim_id: authority.to_owned(), creation: view.clone(), chat_id: None, run_id: None,
+        state.delegations.insert(Record { id, claim_id: Some(authority.to_owned()), creation: view.clone(), chat_id: None, run_id: None,
             facts: Provenance::NativeTask(NativeTaskProvenance { chief_chat_id: chat_id.to_owned(),
                 task_id: prepared.facts.task.id.clone(), invocation_digest, output_rule: prepared.facts.request.output_rule.clone() }),
         }).map_err(Error::Storage)?;

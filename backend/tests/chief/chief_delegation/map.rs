@@ -38,6 +38,11 @@ async fn map_sender_is_saved_before_input_and_internal_node_keeps_workflow_gates
     let observed = body(observed.expect("Map prompt gate must be reached"), 200);
     assert_eq!(observed["delegations"][0]["runId"], started["id"]);
     assert_eq!(observed["delegations"][0]["chatId"], manager_chat.chat_id);
+    let topology = body(get_over_tcp(addr, &format!("/api/chief/topology?root={}", f.chat("chief-a").chat_id)).await, 200);
+    let node = &topology["chats"].as_array().unwrap()[0];
+    assert_eq!(node["chatId"], manager_chat.chat_id);
+    assert_eq!(node["runId"], started["id"]);
+    assert_eq!(node["delegationId"], preview["previewId"]);
     assert_eq!(submitted, 1, "only initial chief input preceded release");
     f.hide_bot("flow-bot").await;
     let manager = json!({"nodes":["review"]});
@@ -58,6 +63,24 @@ async fn map_sender_is_saved_before_input_and_internal_node_keeps_workflow_gates
     let execution = &dispatched["snapshot"]["nodes"]["review"]["execution"];
     let worker = f.chat("internal-reviewer");
     assert_eq!(execution["chat"]["chatId"], worker.chat_id, "{dispatched}");
+    let topology = body(get_over_tcp(addr, "/api/chief/topology").await, 200);
+    let node = topology["chats"].as_array().unwrap().iter()
+        .find(|node| node["chatId"] == worker.chat_id)
+        .unwrap_or_else(|| panic!("task-spawned chat missing from {topology}"));
+    assert_eq!(node["parent"]["kind"], "task");
+    assert_eq!(node["parent"]["runId"], started["id"]);
+    assert_eq!(node["parent"]["nodeId"], "review");
+    assert_eq!(node["runId"], started["id"]);
+    assert_eq!(node["root"], f.chat("chief-a").chat_id);
+
+    fs::remove_file(f.config.sessions.history_file.with_extension("topology.json")).unwrap();
+    let rebuilt = body(get_over_tcp(addr, "/api/chief/topology").await, 200);
+    let node = rebuilt["chats"].as_array().unwrap().iter()
+        .find(|node| node["chatId"] == worker.chat_id)
+        .unwrap_or_else(|| panic!("rebuilt task-spawned chat missing from {rebuilt}"));
+    assert_eq!(node["parent"]["kind"], "task");
+    assert_eq!(node["parent"]["nodeId"], "review");
+    assert_eq!(node["root"], f.chat("chief-a").chat_id);
     assert!(common::same_path(std::path::Path::new(execution["zone"].as_str().unwrap()), &f.root.path().join("materials")));
     assert_eq!(execution["inputs"][0]["id"], "source");
     let tabs = f.herdr.tabs();

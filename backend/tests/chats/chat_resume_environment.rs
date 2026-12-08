@@ -342,7 +342,7 @@ async fn manual_agent_and_suite_overrides_survive_switch_and_restart() {
         let mut expected = json!({"agent":"pi","taskType":"normal","role":"standalone",
             "trigger":{"model":"pi-model","thinking":"high","skill":null,"prompt":"INITIAL ONLY"},
             "providerModel":"provider/launch-model","suite":suite,"zoneId":"chat-zone","workspaceName":"bot-playground",
-            "workspaceTarget":"default","chatNameRule":"{agent} {chat.no}"});
+            "workspaceTarget":"default","chatNameRule":"{agent} {chat.no}","origin":{"kind":"task"}});
         if let Some(input) = input { expected["input"] = json!(input); }
         assert_eq!(row["launchOptions"], expected);
         let listed = history(&panel, index + 1).await;

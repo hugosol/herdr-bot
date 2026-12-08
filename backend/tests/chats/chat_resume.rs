@@ -1002,3 +1002,67 @@ async fn exact_worktree_metadata_proves_main_root_before_default_cwd_fallback() 
         }
     }
 }
+
+fn launched_history(config: &herdr_bot::Config, kind: &str, id: &str, origin: Option<Value>) {
+    let mut options = json!({"agent":kind,"taskType":"normal","role":"standalone",
+        "trigger":{"model":"default","thinking":"default","prompt":""},"providerModel":null,"suite":null,
+        "workspaceName":"bot-playground"});
+    if let Some(origin) = origin { options["origin"] = origin; }
+    std::fs::write(&config.sessions.history_file, json!({"version":1,
+        "chats":[{"chatId":"history-chat","firstRecordedAt":123}],
+        "sessions":[{"chatId":"history-chat","sessionId":id,"sessionName":"Same name","agentType":kind,
+            "cwd":config.sessions.history_file.parent(),"firstRecordedAt":123,
+            "sourceTaskId":"task-source","launchOptions":options}]
+    }).to_string()).unwrap();
+}
+
+#[tokio::test]
+async fn legacy_delegation_ledger_without_claim_id_does_not_block_resume() {
+    let root = TempDir::new("legacy delegation ledger");
+    let herdr = HerdrFixture::new("legacy delegation ledger");
+    let config = config(&root, &herdr);
+    launched_history(&config, "pi", "native-one", None);
+    std::fs::write(config.sessions.history_file.with_extension("delegations.json"),
+        json!([{"id":"bc-legacy","chatId":"another-chat"}]).to_string()).unwrap();
+    herdr.set_behavior(json!({"native_session":{"agent":"pi","source":"herdr:pi","kind":"id","value":"native-one"}}));
+    let server = start_tui(&config).await;
+    let reply = resume(&server, "native-one", "pi").await;
+    let body: Value = serde_json::from_str(&reply.body).unwrap();
+    assert_eq!(reply.status, 200, "{body}");
+    assert_eq!(body["outcome"], "restored");
+    assert_eq!(herdr.chat_registration("native-one").chat_id, "history-chat");
+}
+
+#[tokio::test]
+async fn unreadable_delegation_ledger_degrades_restore_instead_of_blocking_it() {
+    let root = TempDir::new("unreadable delegation ledger");
+    let herdr = HerdrFixture::new("unreadable delegation ledger");
+    let config = config(&root, &herdr);
+    launched_history(&config, "pi", "native-one", None);
+    std::fs::write(config.sessions.history_file.with_extension("delegations.json"), "[{").unwrap();
+    herdr.set_behavior(json!({"native_session":{"agent":"pi","source":"herdr:pi","kind":"id","value":"native-one"}}));
+    let server = start_tui(&config).await;
+    let reply = resume(&server, "native-one", "pi").await;
+    let body: Value = serde_json::from_str(&reply.body).unwrap();
+    assert_eq!(reply.status, 200, "{body}");
+    assert_eq!(body["outcome"], "restored");
+    assert!(body["degradations"].as_array().unwrap().iter()
+        .any(|item| item["element"] == "delegation"), "{body}");
+}
+
+#[tokio::test]
+async fn recorded_task_origin_never_consults_the_delegation_ledger() {
+    let root = TempDir::new("recorded task origin");
+    let herdr = HerdrFixture::new("recorded task origin");
+    let config = config(&root, &herdr);
+    launched_history(&config, "pi", "native-one", Some(json!({"kind":"task"})));
+    std::fs::write(config.sessions.history_file.with_extension("delegations.json"), "[{").unwrap();
+    herdr.set_behavior(json!({"native_session":{"agent":"pi","source":"herdr:pi","kind":"id","value":"native-one"}}));
+    let server = start_tui(&config).await;
+    let reply = resume(&server, "native-one", "pi").await;
+    let body: Value = serde_json::from_str(&reply.body).unwrap();
+    assert_eq!(reply.status, 200, "{body}");
+    assert_eq!(body["outcome"], "restored");
+    assert!(!body["degradations"].as_array().unwrap().iter()
+        .any(|item| item["element"] == "delegation"), "{body}");
+}

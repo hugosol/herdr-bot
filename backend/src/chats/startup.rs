@@ -9,7 +9,7 @@ use crate::{
     tasks::{Task, catalog::ResolvedPreset},
 };
 
-use super::{ChatLaunchEffect, history::{LaunchOptions, RecordSelector, TaskLaunch}};
+use super::{ChatLaunchEffect, history::{LaunchOptions, LaunchOrigin, RecordSelector, TaskLaunch}};
 
 pub(crate) struct LaunchSelection<'a> {
     pub(crate) role: LaunchRole,
@@ -19,6 +19,7 @@ pub(crate) struct LaunchSelection<'a> {
     pub(crate) chat_name_rule: Option<&'a str>,
     pub(crate) input: Option<String>,
     pub(crate) retro: Option<RecordSelector>,
+    pub(crate) origin: Option<LaunchOrigin>,
 }
 
 pub(crate) struct Destination<'a> {
@@ -100,6 +101,7 @@ pub(crate) async fn start_task<'a, F: Future<Output = ()> + Send>(
             chat_name_rule: selection.chat_name_rule.map(str::to_owned),
             input: selection.input,
             retro: selection.retro,
+            origin: selection.origin,
         },
     }, selection.role, preset.env.has_business_tools()).map_err(|error| TaskStartError {
         kind: TaskStartFailure::Start(StartError::Tab(error)), admitted: None, effect: ChatLaunchEffect::NotStarted,

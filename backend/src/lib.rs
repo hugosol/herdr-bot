@@ -45,6 +45,7 @@ pub mod herdr;
 mod chief;
 mod chief_delegation;
 mod chief_reports;
+mod chief_topology;
 pub mod clock;
 pub mod config;
 pub mod paths;
@@ -116,6 +117,8 @@ pub struct AppState {
     /// Default native history roots for Retro reference text (Pi, OMP).
     pub(crate) chief: Arc<chief::Authority>,
     pub(crate) delegations: Arc<chief_delegation::Delegations>,
+    /// Chief-rooted Chat topology projection; independent of resume records.
+    pub(crate) topology: Arc<chief_topology::Topology>,
     pub(crate) chief_reports: Arc<chief_reports::Reports>,
     /// 后端权威的关机倒计时：手动开始意图建立安排，到期由后端自己调用 [`PowerOff`]。
     ///
@@ -297,6 +300,7 @@ pub fn app_with_state(
     let (config_view, prompt_values) = config::StartupView::capture(config);
     let bound_service = Arc::new(OnceLock::new());
     let prompts = prompts::PromptDictionary::new(prompt_values, Arc::clone(&bound_service));
+    let topology = Arc::new(chief_topology::Topology::new(config, sessions.clock()));
     let state = AppState {
         bound_service,
         proxy: config.proxy.as_deref().map(Arc::from),
@@ -307,6 +311,7 @@ pub fn app_with_state(
         history: Arc::new(history::History::new(config.sessions.history_file.clone(), sessions.clock())),
         chief,
         delegations: Arc::new(chief_delegation::Delegations::new(config.sessions.history_file.with_extension("delegations.json"))),
+        topology,
         chief_reports: Arc::new(chief_reports::Reports::new(config.sessions.history_file.with_extension("chief-reports.jsonl"))),
         launches: Arc::new(herdr::launch::Launches::new(Arc::clone(&sessions))),
         sessions,
@@ -458,6 +463,7 @@ pub fn app_with_state(
         .route("/api/chief/delegations/preview", post(controllers::chief_delegation_controller::preview))
         .route("/api/chief/delegations", get(controllers::chief_delegation_controller::list).post(controllers::chief_delegation_controller::commit))
         .route("/api/chief/delegations/{id}", get(controllers::chief_delegation_controller::get))
+        .route("/api/chief/topology", get(controllers::chief_topology_controller::topology))
         .route("/api/chief/reports", get(controllers::chief_reports_controller::list).post(controllers::chief_reports_controller::submit))
         .route("/api/chief/reports/{id}", get(controllers::chief_reports_controller::get))
         .route("/api/chief/reports/{id}/receipt", get(controllers::chief_reports_controller::receipt))

@@ -459,6 +459,7 @@ async fn protocol(
         chat_name_rule: (naming.is_none() && delegation.is_none()).then_some(task.chat_name.as_str()),
         input: None,
         retro: None,
+        origin: None,
     };
     let started = startup::start_task(&state.herdr, &state.launches,
         Destination { workspace: &workspace.id, cwd: Some(zone), title: &name, kind }, preset, task, selection, |event| {
@@ -538,7 +539,39 @@ async fn protocol(
     effects.association_saved = true;
     if let Some(launch) = delegation {
         *stage = "delegation-association";
-        launch.store.bind(&launch.id, chat_id).map_err(|error| error.to_string())?;
+        let node = launch.store.bind(&launch.id, chat_id).map_err(|error| error.to_string())?;
+        if let Some(node) = node {
+            if let Err(error) = state.topology.upsert(node) {
+                eprintln!("chat topology persistence failed: {error:?}");
+            }
+        }
+    } else if let Role::Node { id, .. } = &role {
+        if let Some(execution) = run.nodes.get(*id).and_then(|node| node.execution.as_ref()) {
+            let delegation = match &run.origin {
+                crate::runs::prelaunch::Origin::Chief { delegation_id } => {
+                    state.delegations.node(delegation_id).ok().flatten()
+                }
+                _ => None,
+            };
+            let parent = crate::chief_topology::ChatParent::Task {
+                run_id: run.id.clone(),
+                node_id: (*id).to_owned(),
+                execution_id: execution.id.clone(),
+            };
+            let node = crate::chief_topology::ChatNode {
+                chat_id: chat_id.to_owned(),
+                root: delegation.as_ref().map(|node| node.root.clone()).unwrap_or_default(),
+                parent,
+                delegation_id: String::new(),
+                source_task_id: task.id.clone(),
+                run_id: Some(run.id.clone()),
+                claim_id: delegation.as_ref().map(|node| node.claim_id.clone()).unwrap_or_default(),
+                created_at: 0,
+            };
+            if let Err(error) = state.topology.upsert(node) {
+                eprintln!("chat topology persistence failed: {error:?}");
+            }
+        }
     }
     drop(membership);
     drop(operation);

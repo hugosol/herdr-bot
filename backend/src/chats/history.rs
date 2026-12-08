@@ -8,6 +8,15 @@ use serde::{Deserialize, Serialize};
 use crate::{AppState, clock::Clock, files::{FileAccess, FileStore}, herdr::placement::WorkspaceTarget,
     tasks::{Agent, TaskType, TriggerConfig, catalog::ExecutionRole}};
 
+/// Write-once launch provenance. `None` marks a record written before this
+/// field existed; only those records fall back to the delegation ledger.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub(crate) enum LaunchOrigin {
+    Task,
+    Delegation { id: String },
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct LaunchOptions {
@@ -28,6 +37,8 @@ pub(crate) struct LaunchOptions {
     pub(crate) input: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) retro: Option<RecordSelector>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) origin: Option<LaunchOrigin>,
 }
 
 pub(crate) struct TaskLaunch {

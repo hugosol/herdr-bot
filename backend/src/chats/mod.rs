@@ -422,6 +422,7 @@ async fn accept_creation(state: AppState, prepared: PreparedCreation) -> Result<
             scenario,
             selection,
             &state.chief,
+            Arc::clone(&state.topology),
             None,
         )
         .await
@@ -749,6 +750,7 @@ pub(crate) async fn run_creation(
     scenario: placement::Scenario<'_>,
     selection: CreationSelection,
     role_authority: &crate::chief::Authority,
+    topology: Arc<crate::chief_topology::Topology>,
     delegation: Option<crate::chief_delegation::Launch>,
 ) -> Result<(), ChatLaunchError> {
     use ChatLaunchEffect::{NotStarted, Started};
@@ -816,6 +818,10 @@ pub(crate) async fn run_creation(
             else { herdr::launch::LaunchRole::Standalone },
         zone_id: Some(&zone_id), workspace_name: workspace.label, workspace_target,
         chat_name_rule: Some(&task.chat_name), input, retro,
+        origin: Some(match &delegation {
+            Some(launch) => history::LaunchOrigin::Delegation { id: launch.id.clone() },
+            None => history::LaunchOrigin::Task,
+        }),
     };
     let started = match startup::start_task(&herdr, &launches,
         Destination { workspace: &workspace.id, cwd: Some(zone), title: &name, kind }, &preset, &task, launch_selection, progress).await
@@ -851,7 +857,7 @@ pub(crate) async fn run_creation(
                 else if !crate::zones::same_path(&identity.cwd,&zone) {
                     Err(std::io::Error::other(format!("实际 cwd {} 与批准目录 {} 不同",identity.cwd,zone)))
                 } else { delegation.store.bind(&delegation.id, chat_id) }
-            } else { Ok(()) };
+            } else { Ok(None) };
             (bound, delegated)
         };
         if bound.is_err() || delegated.is_err() {
@@ -861,7 +867,7 @@ pub(crate) async fn run_creation(
             }
             view.stage=Stage::Failed;
             view.input_outcome = Some(UnconfirmedInput::NotSubmitted);
-            let failure = ChatBindingFailure { chief: bound, delegation: delegated };
+            let failure = ChatBindingFailure { chief: bound, delegation: delegated.map(|_| ()) };
             view.failure = Some(Failure {
                 stage: FailureStage::Submit,
                 code: if delegation.is_some() { "delegation-binding-failed" } else { "chief-binding-failed" }.into(),
@@ -869,6 +875,11 @@ pub(crate) async fn run_creation(
                     failure.chief, failure.delegation),
             });
             return Err(ChatLaunchError::unclassified(Started, ChatLaunchDiagnostic::Binding(failure)));
+        }
+        if let Ok(Some(node)) = delegated {
+            if let Err(error) = topology.upsert(node) {
+                eprintln!("chat topology persistence failed: {error:?}");
+            }
         }
     }
     if let Err(error) = started.ready().await {

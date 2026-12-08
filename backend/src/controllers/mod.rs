@@ -7,6 +7,7 @@ pub(crate) mod trigger_controller;
 pub(crate) mod chats_controller;
 pub(crate) mod chief_controller;
 pub(crate) mod chief_delegation_controller;
+pub(crate) mod chief_topology_controller;
 pub(crate) mod chief_reports_controller;
 pub(crate) mod server_controller;
 pub(crate) mod config_controller;

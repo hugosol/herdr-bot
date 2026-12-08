@@ -79,7 +79,7 @@ async fn cutover_rebuilds_current_chief_without_old_report_or_run_authority() {
     assert_eq!(qualified["current"]["phase"], "registered");
     let before_rejections = f.herdr.calls();
     let old_preview = body(agent_post(addr, &chief, "/api/chief/delegations", unconfirmed).await, 409);
-    assert_eq!(old_preview["code"], "delegation-preview-missing");
+    assert_eq!(old_preview["code"], "delegation-preview-expired");
     assert_eq!(body(get_over_tcp(addr, &format!("/api/chief/delegations?chatId={}", manager.chat_id)).await, 200)["delegations"], json!([]));
     let denied = body(agent_post(addr, &manager, "/api/chief/reports", submission).await, 403);
     assert_eq!(denied["code"], "chief-report-unassociated");
