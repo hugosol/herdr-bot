@@ -1,0 +1,61 @@
+{
+  "feature": "pi-durable-conversation-tree",
+  "ticket": "09-keyboard-responsive-and-acceptance-evidence.md",
+  "run_id": "86e9eba8-2229-4b56-8360-77d5dea440a2",
+  "parent_session_id": "01a25a5a-bb2d-715d-bc33-5a1b4eba6163",
+  "parent_session_file": "C:\\Users\\hugos\\.omp\\agent\\sessions\\--E--Developer-myhub-herdr-bot--\\2026-12-09T10-30-25-325Z_01a25a5a-bb2d-715d-bc33-5a1b4eba6163.jsonl",
+  "workspace": "E:\\Developer\\myhub\\herdr-bot",
+  "tool_call_id": "cd926c56-d0c9-40a0-bb3f-d77841b1c5bf",
+  "started_at": "2026-12-09T12:41:36.274Z",
+  "tdd_status": "completed",
+  "retro_status": "skipped",
+  "tdd_finished_at": "2026-12-09T12:59:21.716Z",
+  "tdd_result": {
+    "index": 0,
+    "id": "09-keyboard-responsive-and-acceptance-evidencemd",
+    "agent": "tdd",
+    "agentSource": "user",
+    "task": "Complete assignment thoroughly:\n\n在当前 worktree 实现唯一票据：E:\\Developer\\myhub\\herdr-bot\\.scratch\\pi-durable-conversation-tree\\implementation\\09-keyboard-responsive-and-acceptance-evidence.md。\n本票唯一实现代理拥有下列全部仓库 worktrees；先读取每个 worktree 的项目指令，可在任意列出的仓库完成本票，勿修改未列出的仓库：\n[\n  {\n    \"repository\": \"coordinator\",\n    \"branch\": \"hyper/pi-durable-conversation-tree/09-keyboard-responsive-and-accep-9309e6-d8a5bef50d35\",\n    \"cwd\": \"C:\\\\Users\\\\hugos\\\\AppData\\\\Local\\\\Temp\\\\hyper-ticket-3QJqcR\"\n  }\n]\n协调仓集成分支：dev\nspec：E:\\Developer\\myhub\\herdr-bot\\.scratch\\pi-durable-conversation-tree\\spec.md\ncontract：E:\\Developer\\myhub\\herdr-bot\\.scratch\\pi-durable-conversation-tree\\contract.md\n这是本票首次执行。\n遵守 tdd skill，自行负责本票验收并报告实际验证与未完成事项。完成后尽快提交本票实现，交出 worktree，由独立集成子代理接管。不要修改其他票据或工作流报告，不操作集成分支工作区，不自行合入集成分支，不调用 retro、不派发其他票据。不得 reset 丢弃既有工作。",
+    "assignment": "在当前 worktree 实现唯一票据：E:\\Developer\\myhub\\herdr-bot\\.scratch\\pi-durable-conversation-tree\\implementation\\09-keyboard-responsive-and-acceptance-evidence.md。\n本票唯一实现代理拥有下列全部仓库 worktrees；先读取每个 worktree 的项目指令，可在任意列出的仓库完成本票，勿修改未列出的仓库：\n[\n  {\n    \"repository\": \"coordinator\",\n    \"branch\": \"hyper/pi-durable-conversation-tree/09-keyboard-responsive-and-accep-9309e6-d8a5bef50d35\",\n    \"cwd\": \"C:\\\\Users\\\\hugos\\\\AppData\\\\Local\\\\Temp\\\\hyper-ticket-3QJqcR\"\n  }\n]\n协调仓集成分支：dev\nspec：E:\\Developer\\myhub\\herdr-bot\\.scratch\\pi-durable-conversation-tree\\spec.md\ncontract：E:\\Developer\\myhub\\herdr-bot\\.scratch\\pi-durable-conversation-tree\\contract.md\n这是本票首次执行。\n遵守 tdd skill，自行负责本票验收并报告实际验证与未完成事项。完成后尽快提交本票实现，交出 worktree，由独立集成子代理接管。不要修改其他票据或工作流报告，不操作集成分支工作区，不自行合入集成分支，不调用 retro、不派发其他票据。不得 reset 丢弃既有工作。",
+    "description": "Implement keyboard responsiveness and acceptance evidence ticket",
+    "lastIntent": "Committing README correction",
+    "exitCode": 0,
+    "output": "## 交付结果\n\n### 实现与测试\n本票改动已提交到 `hyper/pi-durable-conversation-tree/09-keyboard-responsive-and-accep-9309e6-d8a5bef50d35`：\n\n- `frontend/browser-tests/chats/creation/durableKeyboardResponsive.spec.ts`（新增）\n  - P18：390×844 下断言 `documentElement`、`body` 和会话树均无横向溢出；键盘选中 conversation、展开/收起两个 node 端点，并用 `toBeInViewport` 断言控件与内联详情在视口内。\n  - P19：Tab 到达 conversation 边与 node 端点；Enter 切换 conversation、Space 展开/收起详情；断言焦点 `outline` 为 2px 实线并保留焦点截图。\n  - H1 证据：1440/768/390 截图、端点详情、运行概要、运行边/waiting 边、reduced motion、computed animation JSON 和 Playwright trace。\n- `frontend/tests/chats/durableInteraction.test.tsx`（扩展）\n  - App 级 mock 用例覆盖根边 Tab → 子 Map 边、Enter 切换、Tab 到 node 端点、Space 展开/收起、Shift+Tab 回根边、Space 切回根 conversation。\n- 生产代码无需修改：现有原生 `<button>`、`#panel-durable :focus-visible` 和换行布局已满足 P18/P19；本次通过测试与真实浏览器验证而非重写。\n\n### 提交\n- `8df4ba72` Verify keyboard, narrow viewport and H1 evidence for the session tree\n- `042a3fc7` Clarify the browser-suite failure attribution in the H1 evidence index\n\nWorktree 已无未提交改动。\n\n### 实际验证\n| 层 | 命令 | 结果 |\n| --- | --- | --- |\n| 前端交互 | `npm --prefix frontend test -- tests/chats/durableInteraction.test.tsx` | **45 passed** |\n| 后端 scripted CLI | `cargo test --manifest-path backend/Cargo.toml --test pi_durable native_scheduler` | **13 passed, 42 filtered** |\n| 纯投影 | `node --test pi-durable/native-projection.test.mjs pi-durable/tool-transcript.test.mjs` | **9 passed** |\n| 浏览器（本功能定向） | `npx playwright test durableInteraction.spec.ts durablePhaseAnimation.spec.ts durableKeyboardResponsive.spec.ts nativeScheduler.spec.ts --workers=1` | **8 passed** |\n| 浏览器（spec 完整入口） | `npm --prefix frontend run test:browser:build` | **340 passed, 22 failed, 1 skipped** |\n\n原始日志与截图均保留在 `.scratch/pi-durable-conversation-tree/evidence/09/`，索引见该目录 `README.md`；H1 仍待用户人工确认。\n\n### 未完成 / 未验证\n- **“四层自动检查全部通过”未成立。** 完整浏览器入口仍有 22 个既有失败，失败文件均不在本票 diff 中，产品代码与 `dev` 相同；抽查 `navigation`、`schedulerBotProblems`、`suites` 在 `--workers=1` 下单独运行仍失败。native External/Handoff/Scripts/Workflow 另依赖未锁定的 candidate native workflow bundle（本次使用 pi-pidgin `dev` 构建）。按票面范围隔离要求，未修改这些其他票据的测试/产品代码，已保留完整原始失败并交由集成或对应票据处理。\n- 本票浏览器定向验收已全部通过，但完整入口需在上述基线失败修复并锁定候选 bundle 后复跑。\n- H1 视觉与响应式判断仍待用户确认；截图使用真实 Chrome + 受控 HTTP/SSE fixture，真实后端覆盖由 `nativeScheduler.spec.ts` 提供。",
+    "stderr": "",
+    "truncated": false,
+    "durationMs": 1065313,
+    "tokens": 296150,
+    "requests": 158,
+    "contextTokens": 286011,
+    "contextWindow": 1000000,
+    "modelOverride": [
+      "deepseek/deepseek-flash:max"
+    ],
+    "resolvedModel": "deepseek/deepseek-flash:max",
+    "resolvedModelIdentity": "deepseek/deepseek-flash",
+    "resolvedThinkingLevel": "max",
+    "aborted": false,
+    "usage": {
+      "input": 197040,
+      "output": 99110,
+      "cacheRead": 27333888,
+      "cacheWrite": 0,
+      "totalTokens": 27630038,
+      "reasoningTokens": 52214,
+      "cost": {
+        "input": 0.02955600000000001,
+        "output": 0.05946600000000002,
+        "cacheRead": 0.082001664,
+        "cacheWrite": 0,
+        "total": 0.17102366400000002
+      }
+    },
+    "outputPath": "C:\\Users\\hugos\\.omp\\agent\\sessions\\--E--Developer-myhub-herdr-bot--\\2026-12-09T10-30-25-325Z_01a25a5a-bb2d-715d-bc33-5a1b4eba6163\\09-keyboard-responsive-and-acceptance-evidencemd.md",
+    "outputMeta": {
+      "lineCount": 34,
+      "charCount": 2238
+    }
+  },
+  "agent": "tdd",
+  "agent_id": "09-keyboard-responsive-and-acceptance-evidencemd"
+}

@@ -1,0 +1,61 @@
+{
+  "feature": "pi-durable-conversation-tree",
+  "ticket": "03-composer-target-and-input-ownership.md",
+  "run_id": "3e4cb751-d130-46a0-b474-bcda96478b75",
+  "parent_session_id": "01a25a5a-bb2d-715d-bc33-5a1b4eba6163",
+  "parent_session_file": "C:\\Users\\hugos\\.omp\\agent\\sessions\\--E--Developer-myhub-herdr-bot--\\2026-12-09T10-30-25-325Z_01a25a5a-bb2d-715d-bc33-5a1b4eba6163.jsonl",
+  "workspace": "E:\\Developer\\myhub\\herdr-bot",
+  "tool_call_id": "7794385c-ce42-4955-b33a-00cf24bf1be7",
+  "started_at": "2026-12-09T11:45:39.987Z",
+  "tdd_status": "completed",
+  "retro_status": "skipped",
+  "tdd_finished_at": "2026-12-09T12:00:34.143Z",
+  "tdd_result": {
+    "index": 0,
+    "id": "03-composer-target-and-input-ownershipmd-7794385",
+    "agent": "tdd",
+    "agentSource": "user",
+    "task": "Complete assignment thoroughly:\n\n在当前 worktree 实现唯一票据：E:\\Developer\\myhub\\herdr-bot\\.scratch\\pi-durable-conversation-tree\\implementation\\03-composer-target-and-input-ownership.md。\n本票唯一实现代理拥有下列全部仓库 worktrees；先读取每个 worktree 的项目指令，可在任意列出的仓库完成本票，勿修改未列出的仓库：\n[\n  {\n    \"repository\": \"coordinator\",\n    \"branch\": \"hyper/pi-durable-conversation-tree/03-composer-target-and-input-own-fe3cec-d8a5bef50d35\",\n    \"cwd\": \"C:\\\\Users\\\\hugos\\\\AppData\\\\Local\\\\Temp\\\\hyper-ticket-eTQj8Z\"\n  }\n]\n协调仓集成分支：dev\nspec：E:\\Developer\\myhub\\herdr-bot\\.scratch\\pi-durable-conversation-tree\\spec.md\ncontract：E:\\Developer\\myhub\\herdr-bot\\.scratch\\pi-durable-conversation-tree\\contract.md\n这是本票首次执行。\n遵守 tdd skill，自行负责本票验收并报告实际验证与未完成事项。完成后尽快提交本票实现，交出 worktree，由独立集成子代理接管。不要修改其他票据或工作流报告，不操作集成分支工作区，不自行合入集成分支，不调用 retro、不派发其他票据。不得 reset 丢弃既有工作。",
+    "assignment": "在当前 worktree 实现唯一票据：E:\\Developer\\myhub\\herdr-bot\\.scratch\\pi-durable-conversation-tree\\implementation\\03-composer-target-and-input-ownership.md。\n本票唯一实现代理拥有下列全部仓库 worktrees；先读取每个 worktree 的项目指令，可在任意列出的仓库完成本票，勿修改未列出的仓库：\n[\n  {\n    \"repository\": \"coordinator\",\n    \"branch\": \"hyper/pi-durable-conversation-tree/03-composer-target-and-input-own-fe3cec-d8a5bef50d35\",\n    \"cwd\": \"C:\\\\Users\\\\hugos\\\\AppData\\\\Local\\\\Temp\\\\hyper-ticket-eTQj8Z\"\n  }\n]\n协调仓集成分支：dev\nspec：E:\\Developer\\myhub\\herdr-bot\\.scratch\\pi-durable-conversation-tree\\spec.md\ncontract：E:\\Developer\\myhub\\herdr-bot\\.scratch\\pi-durable-conversation-tree\\contract.md\n这是本票首次执行。\n遵守 tdd skill，自行负责本票验收并报告实际验证与未完成事项。完成后尽快提交本票实现，交出 worktree，由独立集成子代理接管。不要修改其他票据或工作流报告，不操作集成分支工作区，不自行合入集成分支，不调用 retro、不派发其他票据。不得 reset 丢弃既有工作。",
+    "description": "Implement composer target and input ownership ticket",
+    "lastIntent": "Final branch verification",
+    "exitCode": 0,
+    "output": "## 票据 03 完成报告\n\n### 实现内容\n\n**后端协议（`backend/src/pi_durable.rs`）**\n- 输入 HTTP 接口新增可选 `conversationId`，经 `dispatch_input` 原样转发给 CLI `input` command。\n- 目标必须是当前 Chat run 的可见/Map manager conversation，否则返回 `400 durable-input-unknown`；`0` 返回 `invalid-durable-input`；run 不匹配仍返回 `409 durable-run-not-ready`。\n- 非 ready 契约不变。\n\n**前端（`DurableChatWorkspace.tsx` / `chatController.ts`）**\n- Composer 指向当前 focused conversation，请求体携带 `conversationId`（可选参数，不影响审批反馈等既有 `visible` 输入）。\n- 草稿、pending 发送、回执/错误按 conversation id 分桶；localStorage pending key 变为 `pi-durable:pending:<chatId>:<runId>:<conversationId>`。\n- 发送时捕获目标 conversation，切换边后未完成请求的响应仍写回原 conversation；切换回来后原草稿/回执/重传按钮仍在。\n- 释放 Chat 时清理该 run 下全部 conversation 的 pending key。\n- `durable-input-unknown` 归入可展示的后端拒绝，不再误报“未确认提交”。\n\n文档：`docs/usage.md` 增加输入区按 conversation 归属的说明。\n\n### 验收项证据\n\n| 票据项 | 证据 |\n|---|---|\n| 子 Map manager 输入带目标 id、回复进入选中正文 | `native_scheduler_input_forwards...`；浏览器 `nativeScheduler` 两个 agent 用例（provider 捕获 `\"role\":\"manager and node\"` / childMap，选中正文出现输入与唯一回复） |\n| 根正文与输入目标不受影响 | 页面测试断言根发送 `conversationId: 1`；后端断言视口正文不变；浏览器切回根后无追随标记且保留根请求 |\n| 草稿按 conversation 保存 | `pi-durable:composer keeps drafts...`（根草稿在子边操作期间及切回后保留） |\n| pending/回执归属原目标 | 同上：延迟响应在切回根后结算，根无回执/错误；返回子边看到回执与重传 |\n| 非 ready / released 禁用 | 页面测试断言 `aborting`/`releasing` 时 textarea 与发送按钮禁用并显示既有提示；既有 release 用例证明确认释放后会话与输入区移除 |\n| 未知或其他 run 的 conversation 被拒绝 | 后端脚本 CLI 测试断言未知 400 且不产生 CLI 帧、错误 run 409；页面测试展示 `durable-input-unknown` |\n| 三层测试覆盖 | 页面 mock（`durableInteraction.test.tsx`）、后端 scripted CLI（`native_scheduler.rs`）、nativeScheduler 浏览器（受控 provider） |\n| 不建新 Chat/进程、abort/release 语义不变 | 后端断言 pid 不变、active chats 唯一；浏览器断言 `agent_start` 与活动 Chat 数不变；既有 focus abort/release 断言仍通过 |\n\n### 实际运行的验证\n\n- `cargo test --manifest-path backend/Cargo.toml --test pi_durable native_scheduler` → **12 passed, 0 failed**\n- 定向输入协议测试 `native_scheduler_input_forwards...` → **1 passed**\n- `npm --prefix frontend test -- tests/chats/durableInteraction.test.tsx` → **38 passed**\n- `npm --prefix frontend run build` → **tsc + vite build 成功**\n- 浏览器：用 `bun run build:native-workflow` 构建候选模块后，`npx playwright test chats/creation/nativeScheduler.spec.ts` → **2 passed（pi、omp）**，包含新输入目标断言\n- 浏览器依赖：为运行安装了 `pi-durable` 的 frozen npm 依赖并构建本轮候选 workflow bundle（临时产物已删除）\n\n### 未验证 / 限制\n\n- 未运行完整前后端/浏览器全量套件，仅按票据范围运行定向层。\n- 浏览器用例使用受控 provider 与候选 native workflow bundle，证明机制而非真实模型或安装宿主。\n- 草稿仍为页面会话内保存（切换 conversation 保留），未新增跨刷新草稿持久化；契约未要求。\n- 人工视觉验收（H1）不在本票范围。\n\n### 提交与交接\n\n分支 `hyper/pi-durable-conversation-tree/03-composer-target-and-input-own-fe3cec-d8a5bef50d35`，工作区干净：\n- `e6ee3e09` Target pi-durable input at the selected conversation\n- `c8dbbcfb` Assert the composer sends to the selected Map conversation",
+    "stderr": "",
+    "truncated": false,
+    "durationMs": 894052,
+    "tokens": 281751,
+    "requests": 125,
+    "contextTokens": 263875,
+    "contextWindow": 1000000,
+    "modelOverride": [
+      "deepseek/deepseek-flash:max"
+    ],
+    "resolvedModel": "deepseek/deepseek-flash:max",
+    "resolvedModelIdentity": "deepseek/deepseek-flash",
+    "resolvedThinkingLevel": "max",
+    "aborted": false,
+    "usage": {
+      "input": 179477,
+      "output": 102274,
+      "cacheRead": 20765184,
+      "cacheWrite": 0,
+      "totalTokens": 21046935,
+      "reasoningTokens": 57431,
+      "cost": {
+        "input": 0.02692155000000001,
+        "output": 0.06136439999999998,
+        "cacheRead": 0.06229555199999998,
+        "cacheWrite": 0,
+        "total": 0.1505815020000001
+      }
+    },
+    "outputPath": "C:\\Users\\hugos\\.omp\\agent\\sessions\\--E--Developer-myhub-herdr-bot--\\2026-12-09T10-30-25-325Z_01a25a5a-bb2d-715d-bc33-5a1b4eba6163\\03-composer-target-and-input-ownershipmd-7794385.md",
+    "outputMeta": {
+      "lineCount": 52,
+      "charCount": 2699
+    }
+  },
+  "agent": "tdd",
+  "agent_id": "03-composer-target-and-input-ownershipmd-7794385"
+}
