@@ -306,7 +306,8 @@ it('pi-durable:reconnect attaches an active run read-only and fills the SSE gap 
   const row = within(panel.getByText('owned.txt').closest('li')!)
   expect(row.getByText('done')).toBeVisible()
   expect(row.getByText('错误')).toBeVisible()
-  expect(panel.getAllByRole('listitem').map(row => row.textContent)).toEqual([
+  const transcript = within(panel.getByRole('list', { name: '对话正文' }))
+  expect(transcript.getAllByRole('listitem').map(row => row.textContent)).toEqual([
     expect.stringContaining(old.text), expect.stringContaining('owned.txt'),
     expect.stringContaining(gap.text), expect.stringContaining(latest.text),
   ])
@@ -646,6 +647,76 @@ it('does not send a native decision if the browser cannot save the retry intent'
   expect(submissions).toEqual([{ runId: alpha.runId, confirmationId: 'native-delegate', approved: true }])
 })
 
+it('shows the root conversation, Map manager branches and nested Maps in dispatch order', async () => {
+  const user = openApp()
+  await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
+  await launch(user, 'Alpha')
+  const rootCall = { callId: 'call-root', mapTitle: '根流程', conversationId: 1, status: 'active', nodes: [
+    { nodeId: 'later', status: 'launched', attemptId: 'dispatch:10' },
+    { nodeId: 'undispatched', status: 'pending' },
+    { nodeId: 'first', status: 'launched', attemptId: 'dispatch:2' },
+  ] }
+  const childCall = { callId: 'dispatch:2', parentCallId: 'call-root', mapTitle: '子流程', conversationId: 2, status: 'active', nodes: [
+    { nodeId: 'worker', status: 'completed', attemptId: 'dispatch:3' },
+  ] }
+  emitSnapshot(alpha, { working: false, workflow: { calls: [childCall, rootCall] } })
+  const tree = screen.getByRole('region', { name: '会话树' })
+  expect(within(tree).getByText('根 conversation')).toBeVisible()
+  expect(within(tree).getByText('根流程')).toBeVisible()
+  const root = within(tree).getByRole('listitem', { name: '根 conversation' })
+  const branches = within(root).getByRole('list', { name: '根流程 的分支' })
+  expect([...branches.children].map(item => item.getAttribute('aria-label')))
+    .toEqual(['节点 first', '节点 later'])
+  const first = within(branches).getByRole('listitem', { name: '节点 first' })
+  const child = within(first).getByRole('listitem', { name: 'Map manager 子流程' })
+  expect(within(child).getByText('worker')).toBeVisible()
+  expect(within(child).getByText('completed')).toBeVisible()
+  expect(within(tree).queryByText('undispatched')).not.toBeInTheDocument()
+})
+
+it('shows the root conversation and an empty session tree for a Chat without Map calls', async () => {
+  const user = openApp()
+  await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
+  await launch(user, 'Alpha')
+  const tree = screen.getByRole('region', { name: '会话树' })
+  expect(within(tree).getByText('根 conversation')).toBeVisible()
+  expect(within(tree).getByText('Alpha')).toBeVisible()
+  expect(within(tree).getByText('尚无 Map 分支。')).toBeVisible()
+  emitSnapshot(alpha, { working: false, workflow: { calls: [] } })
+  expect(within(tree).getByText('尚无 Map 分支。')).toBeVisible()
+  expect(screen.getByRole('region', { name: '对话阅读区' })).toBeVisible()
+})
+
+it('keeps the run summary collapsed under the tree with undispatched nodes and statuses matching the tree', async () => {
+  const user = openApp()
+  await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
+  await launch(user, 'Alpha')
+  const rootCall = { callId: 'call-root', mapTitle: '根流程', conversationId: 1, status: 'active', nodes: [
+    { nodeId: 'first', status: 'launched', attemptId: 'dispatch:2' },
+    { nodeId: 'undispatched', status: 'pending' },
+  ] }
+  const childCall = { callId: 'dispatch:2', parentCallId: 'call-root', mapTitle: '子流程', conversationId: 2, status: 'active', nodes: [
+    { nodeId: 'worker', status: 'completed', attemptId: 'dispatch:3' },
+  ] }
+  emitSnapshot(alpha, { working: false, workflow: { calls: [rootCall, childCall] } })
+  const tree = screen.getByRole('region', { name: '会话树' })
+  const rootRow = within(tree).getByText('根 conversation').parentElement!
+  expect(rootRow).toHaveTextContent('执行中')
+  expect(within(tree).getByText('first', { exact: true }).parentElement).toHaveTextContent('launched')
+  const summary = screen.getByText('运行概要 · 2')
+  const details = summary.closest('details')
+  expect(details).not.toBeNull()
+  expect(details).not.toHaveAttribute('open')
+  expect(within(tree).queryByText('undispatched')).not.toBeInTheDocument()
+  await user.click(summary)
+  expect(details).toHaveAttribute('open')
+  expect(screen.getByText(/undispatched · pending/)).toBeVisible()
+  const runSummary = within(details!)
+  expect(runSummary.getByRole('heading', { name: '根流程 · 执行中' })).toBeVisible()
+  expect(runSummary.getByText(/first · launched/)).toBeVisible()
+  expect(details!.compareDocumentPosition(tree) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy()
+})
+
 it('keeps nested Maps active while managers are idle and only shows explicit finished calls as ended', async () => {
   const user = openApp()
   await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
@@ -656,7 +727,7 @@ it('keeps nested Maps active while managers are idle and only shows explicit fin
     nodes: [{ nodeId: 'worker', status: 'launched' }] }
   emitSnapshot(alpha, { working: false, inputCompleted: 'manager-round', workflow: { calls: [parent, child] } })
   expect(tab).toHaveTextContent('流程未结束')
-  await user.click(screen.getByText('Map 调用 · 2'))
+  await user.click(screen.getByText('运行概要 · 2'))
   expect(screen.getByRole('heading', { name: '子流程 · 执行中' })).toBeVisible()
   expect(screen.queryByText('人工批准')).not.toBeInTheDocument()
   expect(screen.queryByText('已收集')).not.toBeInTheDocument()

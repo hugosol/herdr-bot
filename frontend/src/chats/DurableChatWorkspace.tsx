@@ -3,6 +3,7 @@ import Markdown from 'react-markdown'
 import './durable-chat.css'
 import { NativeMapApproval } from './NativeMapApproval'
 import { OperationConfirmation } from './OperationConfirmation'
+import { callStatusLabel, SessionTree } from './SessionTree'
 import { confirmDurableOperation, type DurableConfirmation, fetchDurableTranscript, observeDurableChats, operateDurableChat, sendDurableInput, type DurableChat, type DurableSnapshot, type DurableTranscript } from '../controllers/chatController'
 
 type ToolSummary = NonNullable<DurableSnapshot['tools']>[number]
@@ -528,18 +529,12 @@ export function DurableChatWorkspace({ chats, selectedId, active = true, onSelec
           <button type="button" className="zone-dialog__cancel" disabled={releasing} onClick={() => void operate(chat, 'release')}>释放会话</button>
         </div>
         </header>
-        <div className="durable-conversation-alerts">
-        {releaseError && <p role="alert">{releaseError}</p>}
-        {abortError && <p role="alert">{abortError}</p>}
-        {chat.initialInputFailure && <p role="alert">{chat.initialInputFailure.message}</p>}
-        {failure && <p role="alert">{failure.message}{failure.exitUnconfirmed && ' 尚未确认进程树退出，仍保留占用。'}</p>}
-        {snapshot?.inputFailure && <p role="alert">{snapshot.inputFailure.message}</p>}
-        {historyError && <p role="alert">{historyError}</p>}
+        <SessionTree chat={chat} calls={snapshot?.workflow?.calls} />
         {snapshot?.workflow && snapshot.workflow.calls.length > 0 && <details className="durable-workflow">
-          <summary>Map 调用 · {snapshot.workflow.calls.length}</summary>
+          <summary>运行概要 · {snapshot.workflow.calls.length}</summary>
           <p>会话空闲不表示流程结束。外部节点不会随内部取消自动停止。</p>
           {snapshot.workflow.calls.map(call => <section key={call.callId} aria-label={call.mapTitle + ' ' + call.callId}>
-            <h3>{call.mapTitle} · {call.status === 'finished' ? '已结束' : call.status === 'cancelled' ? '已取消' : '执行中'}</h3>
+            <h3>{call.mapTitle} · {callStatusLabel(call.status)}</h3>
             <small>{call.callId}{call.parentCallId && ' · 父调用 ' + call.parentCallId}</small>
             <ul>{call.nodes.map(node => <li key={node.nodeId}>
               {node.nodeId} · {node.status}
@@ -551,6 +546,13 @@ export function DurableChatWorkspace({ chats, selectedId, active = true, onSelec
             <WorkflowOutputs outputs={call.outputs} />
           </section>)}
         </details>}
+        <div className="durable-conversation-alerts">
+        {releaseError && <p role="alert">{releaseError}</p>}
+        {abortError && <p role="alert">{abortError}</p>}
+        {chat.initialInputFailure && <p role="alert">{chat.initialInputFailure.message}</p>}
+        {failure && <p role="alert">{failure.message}{failure.exitUnconfirmed && ' 尚未确认进程树退出，仍保留占用。'}</p>}
+        {snapshot?.inputFailure && <p role="alert">{snapshot.inputFailure.message}</p>}
+        {historyError && <p role="alert">{historyError}</p>}
         <NativeConfirmationQueue chat={chat} confirmations={snapshot?.confirmations?.filter(item => item.replaySafe === true)} active={canConfirm} />
         </div>
         <TranscriptViewport transcript={transcript} snapshot={snapshot} active={isSelected} />
