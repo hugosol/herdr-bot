@@ -169,7 +169,7 @@
     },
     {
       "id": "task-18e6bf4da8312bbc-0",
-      "name": "开源项目仓库探索",
+      "name": "本地代码仓库探索",
       "defaultZone": "default/bot-playground",
       "chatName": "{zone.name} · {task.name} · {chat.no}",
       "agent": "omp",
