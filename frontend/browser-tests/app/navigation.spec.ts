@@ -24,7 +24,7 @@ test('P2/P4: keyboard opens a same-page server view and returns to each originat
   await expect(page.getByRole('tab', { selected: true })).toHaveText('scheduler')
   await page.keyboard.press('Home')
   const originalURL = page.url()
-  for (const [index, label] of ['pi-durable', 'chat', 'zone', 'workflow', 'task', 'suite', 'bot', 'scheduler', 'trigger', 'config'].entries()) {
+  for (const [index, label] of ['pi-durable', 'chat', 'zone', 'task', 'suite', 'bot', 'scheduler', 'trigger', 'config'].entries()) {
     if (index > 0) await page.keyboard.press('ArrowRight')
     await expect(page.getByRole('tab', { selected: true })).toHaveText(label)
     for (let i = 0; i <= index; i++) await page.keyboard.press('Shift+Tab')

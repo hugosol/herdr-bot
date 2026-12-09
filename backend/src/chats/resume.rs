@@ -1,5 +1,5 @@
 //! Restore a selected native record with native and, when needed, business admission.
-use super::{Error, history::{HistorySelection, LaunchOptions, RecordSelector}, startup::RestoreEnvironment};
+use super::{Error, history::{HistorySelection, LaunchOptions, LaunchOrigin, RecordSelector}, startup::RestoreEnvironment};
 use serde_json::Value;
 use serde_json::json;
 use crate::{AppState, herdr::HerdrError, tasks::{Task, TaskError}};
@@ -57,13 +57,6 @@ impl EnvironmentSelection<'_> {
             (None, Some(id)) => Some(state.tasks.get(id).await),
             _ => None,
         }
-    }
-
-    pub(super) async fn plans_business(self, state: &AppState, kind: &str) -> bool {
-        if !matches!(kind, "omp" | "pi") || (self.launch_options.is_none() && self.source_task_id.is_none()) { return false; }
-        let source = self.source(state).await;
-        degradation::Feedback::default().environment_args(state, self, kind, &source).await
-            .is_ok_and(|environment| environment.business)
     }
 }
 
@@ -293,12 +286,34 @@ mod degradation {
             // verified native launch carries its own role; legacy records with a
             // saved source may resolve the matching persisted execution role.
             let source_id = selected.source_task_id;
-            let recorded_role = selected.launch_options.map(|options| options.role);
-            let delegation = match source_id {
-                Some(id) if matches!(recorded_role, None | Some(ExecutionRole::Standalone | ExecutionRole::Manager)) =>
-                    state.delegations.sender(selected.chat_id)
-                        .map_err(|error| ("chief-delegation-storage", error.to_string()))?
-                        .filter(|record| record.source_task_id() == id),
+            let recorded_role = selected.launch_options.as_ref().map(|options| options.role);
+            let origin = selected.launch_options.as_ref().and_then(|options| options.origin.clone());
+            // The launch record owns provenance. Only records written before the
+            // origin field fall back to the delegation ledger, and that lookup
+            // never blocks a restore: an unreadable ledger degrades the report
+            // scope instead of failing the whole session.
+            let delegation = match (origin.as_ref(), source_id) {
+                (Some(LaunchOrigin::Delegation { id }), _) =>
+                    match state.delegations.provenance(selected.chat_id) {
+                        Ok(Some(record)) if &record.id == id => Some(record),
+                        // The launch record no longer matches topology: keep the
+                        // restore, drop the report scope it cannot route.
+                        Ok(_) => None,
+                        Err(error) => {
+                            self.record("delegation", format!("无法读取委派来源：{error}。"),
+                                "按普通会话恢复；chief 报告扩展可能缺失。".into());
+                            None
+                        }
+                    },
+                (None, Some(id)) if matches!(recorded_role, None | Some(ExecutionRole::Standalone | ExecutionRole::Manager)) =>
+                    match state.delegations.provenance(selected.chat_id) {
+                        Ok(record) => record.filter(|record| record.source_task_id() == id),
+                        Err(error) => {
+                            self.record("delegation", format!("无法读取委派来源：{error}。"),
+                                "按普通会话恢复；chief 报告扩展可能缺失。".into());
+                            None
+                        }
+                    },
                 _ => None,
             };
             let workflow_role = recorded_role.filter(|role| matches!(role,
@@ -316,11 +331,17 @@ mod degradation {
                 return Err(("execution-association-invalid", "所选原生会话的发起角色与持久 Run 执行关联不一致。".into()));
             }
             let role = recorded_role.or_else(|| association.as_ref().map(|run| run.role));
-            let report = delegation.as_ref().is_some_and(|record| match (role, &association) {
-                (None | Some(ExecutionRole::Standalone), None) => record.run_id.is_none(),
-                (Some(ExecutionRole::Manager), Some(run)) => run.role == ExecutionRole::Manager && record.run_id.as_deref() == Some(run.run_id.as_str()),
-                _ => false,
-            });
+            let report = match origin.as_ref() {
+                Some(LaunchOrigin::Delegation { .. }) =>
+                    delegation.as_ref().is_some_and(|record| record.run_id.is_none())
+                        && matches!(role, None | Some(ExecutionRole::Standalone)) && association.is_none(),
+                Some(LaunchOrigin::Task) => false,
+                None => delegation.as_ref().is_some_and(|record| match (role, &association) {
+                    (None | Some(ExecutionRole::Standalone), None) => record.run_id.is_none(),
+                    (Some(ExecutionRole::Manager), Some(run)) => run.role == ExecutionRole::Manager && record.run_id.as_deref() == Some(run.run_id.as_str()),
+                    _ => false,
+                }),
+            };
             let associated_scope = if report { Some(ExtensionScope::from(role.unwrap_or(ExecutionRole::Standalone)).with_chief_report()) }
                 else { role.map(ExtensionScope::from) };
             if let Some(options) = selected.launch_options {
@@ -333,7 +354,7 @@ mod degradation {
                 let env = self.environment(&catalog, agent, scope, suite_args, &state.herdr);
                 let thinking = (options.trigger.thinking != "default").then_some(options.trigger.thinking.as_str());
                 return Ok(RestoreEnvironment {
-                    business: env.has_business_tools(), chief: env.has_chief_tools(),
+                    business: env.has_business_tools(), chief: false,
                     args: crate::chats::agent_args(&env, options.provider_model.as_deref(), thinking),
                     connect_bot_entrypoint: entrypoint.to_owned(),
                 });
@@ -359,7 +380,7 @@ mod degradation {
             let scope = associated_scope.unwrap_or_else(|| ExecutionRole::from(task.task_type).into());
             let env = self.environment(&catalog, agent, scope, suite_args, &state.herdr);
             Ok(RestoreEnvironment {
-                business: env.has_business_tools(), chief: env.has_chief_tools(),
+                business: env.has_business_tools(), chief: false,
                 args: crate::chats::agent_launch_args(&env, None), connect_bot_entrypoint: entrypoint.to_owned(),
             })
         }

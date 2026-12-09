@@ -8,7 +8,7 @@ import { showMapDirectory } from '../../support/ui'
 // cancelling or refusing Map deletion leaves both definitions byte-preserved.
 test('Map node manager is editable and referenced Map deletion is refused without unbinding', async ({ page }) => {
   server = await startServer({ separateCwd: true, herdr: {} })
-  const response = await page.request.post(`${server.baseURL}/api/tasks`, { data: { name: 'Literal manager', taskType: 'manager', agent: 'omp', chatName: '{chat.no}', model: 'default', thinking: 'default', skill: null, prompt: 'MANAGER' } })
+  const response = await page.request.post(`${server.baseURL}/api/tasks`, { data: { name: 'Literal manager', taskType: 'manager', agent: 'pi-durable', chatName: '{chat.no}', model: 'default', thinking: 'default', skill: null, prompt: 'MANAGER' } })
   expect(response.ok()).toBe(true)
   const manager = (await response.json()).tasks.find((item: { name: string }) => item.name === 'Literal manager')
   const maps = path.join(server.cwd, 'meta-data/workflow-maps'), bots = path.join(server.cwd, 'meta-data/bots')

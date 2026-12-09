@@ -106,7 +106,7 @@ impl ExtensionScope {
 
     pub(crate) fn required_ids(self, agent: Agent) -> impl Iterator<Item = &'static str> {
         FIXED_CAPABILITIES.into_iter().filter_map(move |(capability, omp, pi)| {
-            if capability == FixedCapability::Chief || !capability.enabled(self) { return None; }
+            if !capability.enabled(self) { return None; }
             match agent {
                 Agent::Omp => Some(omp),
                 Agent::Pi => Some(pi),
@@ -119,6 +119,8 @@ impl ExtensionScope {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum FixedCapability { Manager, Node, Chief, ChiefReport }
 
+// Manager and Chief remain mapped only so older metadata entries cannot fall
+// through as generic fixed extensions. They never apply to a scope.
 const FIXED_CAPABILITIES: [(FixedCapability, &str, &str); 4] = [
     (FixedCapability::Manager, "omp-manager-chat", "pi-manager-chat"),
     (FixedCapability::Node, "omp-node-chat", "pi-node-chat"),
@@ -129,9 +131,8 @@ const FIXED_CAPABILITIES: [(FixedCapability, &str, &str); 4] = [
 impl FixedCapability {
     fn enabled(self, scope: ExtensionScope) -> bool {
         match self {
-            Self::Manager => matches!(scope.role, ExecutionRole::Manager | ExecutionRole::NestedManager),
+            Self::Manager | Self::Chief => false,
             Self::Node => matches!(scope.role, ExecutionRole::Node | ExecutionRole::NestedManager),
-            Self::Chief => scope.role == ExecutionRole::Chief,
             Self::ChiefReport => scope.chief_report,
         }
     }
@@ -152,13 +153,12 @@ impl Catalog {
             }
             extension.entrypoint = roots.resolve(&extension.entrypoint, path.parent().unwrap_or_else(|| Path::new(".")))
                 .map_err(|error| TaskError::Metadata(format!("扩展 {} 路径：{error:#}", extension.id)))?;
-            let roles = [
+            let roles: Vec<&str> = [
                 (ExecutionRole::Standalone.into(), "standalone"),
-                (ExecutionRole::Manager.into(), "manager"),
                 (ExecutionRole::Node.into(), "node"),
-                (ExecutionRole::Chief.into(), "chief"),
                 (ExtensionScope::from(ExecutionRole::Standalone).with_chief_report(), "chief-delegated"),
             ].into_iter().filter_map(|(scope, name)| extension.applies_to(extension.agent, scope).then_some(name)).collect();
+            if roles.is_empty() { continue; }
             options.push(FixedExtensionOption { extension, roles });
         }
         Ok(options)
@@ -501,10 +501,6 @@ pub struct ResolvedEnvConfig {
 impl ResolvedEnvConfig {
     pub(crate) fn has_business_tools(&self) -> bool {
         self.extensions.iter().any(|extension| extension.capability().is_some())
-    }
-
-    pub(crate) fn has_chief_tools(&self) -> bool {
-        self.extensions.iter().any(|extension| matches!(extension.capability(), Some((_, FixedCapability::Chief))))
     }
 
     /// Inspect this creation's extension files or directory roots for readability.

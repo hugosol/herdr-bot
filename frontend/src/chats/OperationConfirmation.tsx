@@ -4,21 +4,23 @@ import './durable-chat.css'
 type Props = {
   title: string
   message: string
-  expiresAt: number | string
+  expiresAt: number | string | null
   busy: boolean
   error: string | null
   approveDisabled?: boolean
   children?: ReactNode
+  actions?: ReactNode
   onApprove: () => void
   onReject: () => void
+  onDismiss?: () => void
 }
 
-export function OperationConfirmation({ title, message, expiresAt, busy, error, approveDisabled, children, onApprove, onReject }: Props) {
+export function OperationConfirmation({ title, message, expiresAt, busy, error, approveDisabled, children, actions, onApprove, onReject, onDismiss = onReject }: Props) {
   const dialog = useRef<HTMLDialogElement>(null)
   const titleId = useId()
-  const deadline = typeof expiresAt === 'number' ? expiresAt : Date.parse(expiresAt)
+  const deadline = typeof expiresAt === 'string' ? Date.parse(expiresAt) : expiresAt
   const [expiredDeadline, setExpiredDeadline] = useState<number>()
-  const expired = !Number.isFinite(deadline) || deadline <= Date.now() || expiredDeadline === deadline
+  const expired = deadline !== null && (!Number.isFinite(deadline) || deadline <= Date.now() || expiredDeadline === deadline)
 
   useLayoutEffect(() => {
     const element = dialog.current!
@@ -27,7 +29,7 @@ export function OperationConfirmation({ title, message, expiresAt, busy, error, 
   }, [])
 
   useEffect(() => {
-    if (expired) return
+    if (deadline === null || expired) return
     const timer = window.setTimeout(() => setExpiredDeadline(deadline), deadline - Date.now())
     return () => window.clearTimeout(timer)
   }, [deadline, expired])
@@ -35,7 +37,7 @@ export function OperationConfirmation({ title, message, expiresAt, busy, error, 
   return <dialog className="operation-confirmation" ref={dialog} aria-labelledby={titleId} aria-busy={busy}
     onCancel={event => {
       event.preventDefault()
-      if (!busy) onReject()
+      if (!busy) onDismiss()
     }}>
     <h2 id={titleId}>{title}</h2>
     <pre tabIndex={0} aria-label="完整操作预览">{message}</pre>
@@ -44,11 +46,13 @@ export function OperationConfirmation({ title, message, expiresAt, busy, error, 
     {busy && <p role="status">正在提交审核…</p>}
     {error && <p role="alert">{error}</p>}
     <div className="operation-confirmation-actions">
-      <button type="button" disabled={busy} onClick={onReject}>关闭</button>
-      {!expired && !approveDisabled && <button type="button" disabled={busy} onClick={onReject}>拒绝本次操作</button>}
-      <button type="button" disabled={busy || expired || approveDisabled} onClick={() => {
-        if (Date.now() < deadline) onApprove()
-      }}>批准本次操作</button>
+      {actions ?? <>
+        <button type="button" disabled={busy} onClick={onDismiss}>关闭</button>
+        {!expired && !approveDisabled && <button type="button" disabled={busy} onClick={onReject}>拒绝本次操作</button>}
+        <button type="button" disabled={busy || expired || approveDisabled} onClick={() => {
+          if (deadline === null || Date.now() < deadline) onApprove()
+        }}>批准本次操作</button>
+      </>}
     </div>
     {children && <div inert={busy}>{children}</div>}
   </dialog>

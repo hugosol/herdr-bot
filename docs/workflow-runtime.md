@@ -1,5 +1,7 @@
 # Map Run 开发与验收
 
+> **角色入口现状**：pi/omp 的 chief 与 manager Task 及其启动入口已退役；chief 与 Map 管理者只由 pi-durable 提供，节点仍由 pi/omp 执行。本页涉及旧 pi/omp chief/manager、`manager-chat`、`/api/workflow/manager/*` 或 `/api/workflow/runs*` 的段落属于历史参考，不再作为当前执行入口。
+
 管理者和节点执行所需的协议见 [Map Run 运行说明](../meta-data/docs/workflow-runtime.md)。
 
 ## Map 型节点与子 Run

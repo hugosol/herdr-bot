@@ -69,7 +69,7 @@ function failureOutcomeText(creation: ChatCreation): string {
  * 成功与失败都留在弹窗里，由用户关闭，
  * 不自动切换会话列表。
  */
-export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 'default/bot-playground' : '', initialTaskId = chief ? 'chief-bot' : '', useTaskDefaultZone = false, durableOnly = false, retro, rerun, onClose, onDurableLaunched }: { useTaskDefaultZone?: boolean; durableOnly?: boolean; onDurableLaunched?: (chat: DurableChat) => void; chief?: boolean; zone?: string; initialTaskId?: string; retro?: { selector: NativeRecordSelector; cwd: string | null; sessionFile?: string }; rerun?: NativeSessionRecord; onClose: () => void }) {
+export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 'default/bot-playground' : '', initialTaskId = chief ? 'durable-chief-bot' : '', useTaskDefaultZone = false, durableOnly = false, retro, rerun, onClose, onDurableLaunched }: { useTaskDefaultZone?: boolean; durableOnly?: boolean; onDurableLaunched?: (chat: DurableChat) => void; chief?: boolean; zone?: string; initialTaskId?: string; retro?: { selector: NativeRecordSelector; cwd: string | null; sessionFile?: string }; rerun?: NativeSessionRecord; onClose: () => void }) {
   const allowDurable = onDurableLaunched !== undefined && !retro && !rerun
   const history = rerun?.launchOptions
   const startingTaskId = rerun === undefined ? initialTaskId : rerun.sourceTaskId ?? ''
@@ -99,7 +99,7 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
   const [workspaceTarget, setWorkspaceTarget] = useState<WorkspaceTarget>(history?.workspaceTarget ?? 'current')
   const [input, setInput] = useState(history?.input ?? '')
   const zoneInitialized = useRef(rerun !== undefined)
-  const [nameRule, setChatNameRule] = useState<string | null>(history?.chatNameRule ?? (chief ? 'chat with chief bot' : null))
+  const [nameRule, setChatNameRule] = useState<string | null>(history?.chatNameRule ?? null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [preview, setPreview] = useState<ChatPreview | null>(null)
   const [previewing, setPreviewing] = useState(false)
@@ -119,8 +119,9 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
       if (result.kind === 'ok') {
         const botsByTask = indexBotsByTask(catalog.bots)
         const available = result.tasks.filter(task =>
-          (!chief || task.taskType === 'chief') &&
-          (task.agent === 'pi-durable' ? allowDurable && task.taskType !== 'manager' : !durableOnly) &&
+          (chief
+            ? task.taskType === 'chief' && task.agent === 'pi-durable'
+            : task.taskType === 'normal' && (task.agent === 'pi-durable' ? allowDurable : !durableOnly)) &&
           (chief || isTaskVisible(botsByTask.get(task.id))),
         )
         setTasks(available)

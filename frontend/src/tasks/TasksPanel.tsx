@@ -514,7 +514,7 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
                         disabled={bots === null || botFailure !== null || unique === null || !onBot || saving || deleting !== null}
                         onClick={() => { if (unique && onBot) { discardDraft(); onBot(unique.id) } }}><EntityLinkLabel kind="bot" name={label} /></button>
                     })()}
-                    {bots !== null && isTaskVisible(botsByTask.get(task.id)) && <button type="button" className="zone-dialog__cancel task-item__launch chat-launch-button" data-testid="task-create-chat"
+                    {bots !== null && task.taskType === 'normal' && isTaskVisible(botsByTask.get(task.id)) && <button type="button" className="zone-dialog__cancel task-item__launch chat-launch-button" data-testid="task-create-chat"
                       disabled={saving || deleting !== null} onClick={() => setLaunchTaskId(task.id)}>发起 Chat</button>}
                     <GroupButton name={task.name} group={task.group} names={data.tasks.map(item => item.group)} disabled={saving || deleting !== null} onSave={async group => { const result = await updateTaskGroup(task.id, group); if (result.kind !== 'ok') throw new Error(describeFailure(result, '分组保存')); setData({ tasks: result.tasks, options: result.options }) }} />
                     <button type="button" className="zone-dialog__cancel task-item__edit" data-testid="task-edit"
@@ -680,10 +680,10 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
                 <select id="task-type" data-testid="task-type" className="zone-form__input zone-form__select"
                   value={draft.taskType} onChange={(event) => changeType(event.target.value as TaskInput['taskType'])} disabled={saving}>
                   <option value="normal">普通（normal）</option>
-                  <option value="manager">流程管理者（manager）</option>
-                  <option value="chief">需求分流者（chief）</option>
+                  <option value="manager" disabled={draft.agent !== 'pi-durable'}>流程管理者（manager）</option>
+                  <option value="chief" disabled={draft.agent !== 'pi-durable'}>需求分流者（chief）</option>
                 </select>
-                <p className="task-hint">{durable ? 'pi-durable 的 chief 用于人工确认后的 Bot 委派，manager 用于 Map 内部管理会话；普通 Task 用于独立对话。' : '普通 Task 支持独立启动和 Bot 节点绑定；manager 专用于流程管理；chief 用于需求分流，不可作为节点或 Run 管理者。三种类型均支持 omp 和 pi，节点角色仅在实际流程执行时加载。'}</p>
+                <p className="task-hint">{durable ? 'pi-durable 的 chief 用于人工确认后的 Bot 委派，manager 用于 Map 内部管理会话；普通 Task 用于独立对话。' : '普通 Task 支持独立启动和 Bot 节点绑定；pi/omp 仅保留 normal，chief 与 manager 仅由 pi-durable（chief 入口／Map 管理者）使用。节点角色仅在实际流程执行时加载。'}</p>
 
                 <TaskSelectionControls value={draft} options={data.options} prefix="task" disabled={saving}
                   notice={notice} onNotice={setNotice} onChange={patch => setDraft(current => ({ ...current, ...patch }))} />

@@ -6,14 +6,14 @@ import type { Task } from '../controllers/taskController'
 import { validateTriggerAction } from '../controllers/triggerController'
 import { fetchZones, type ZoneRegistration } from '../controllers/zoneController'
 import { TaskSelectionControls, TaskSuiteControl } from '../tasks/TaskSelectionControls'
-import { RunFileFields, RunLaunchFields, runLaunchDefaults } from '../workflow/launch/RunLaunchFields'
-import { BOT_KIND_NAMES, botKind, eligibleBot, type BotAction, type BotKind, type CallBot, type GithubExploration, type TriggerFile, type TriggerMetadata } from './triggerModel'
+import { RunFileFields, RunLaunchFields } from '../workflow/launch/RunLaunchFields'
+import { BOT_KIND_NAMES, botKind, eligibleBot, type BotAction, type BotKind, type CallBot, type TriggerFile, type TriggerMetadata } from './triggerModel'
 
 const KINDS: BotKind[] = ['task', 'map', 'script']
 type CommonDraft = { botId: string; zone: string; input: string; files: TriggerFile[] }
 type Draft = CommonDraft & (
   | { kind: '' } | { kind: 'task'; launch?: ChatLaunchOptions }
-  | { kind: 'map'; manager: string; github?: GithubExploration } | { kind: 'script' }
+  | { kind: 'map'; manager: string; parameters?: Record<string, Record<string, unknown>> } | { kind: 'script' }
 )
 
 function taskDefaults(task: Task, legacy = false): ChatLaunchOptions {
@@ -23,18 +23,18 @@ function taskDefaults(task: Task, legacy = false): ChatLaunchOptions {
 function initialDraft(action: BotAction, metadata: TriggerMetadata): Draft {
   const common = { botId: action.botId ?? '', zone: action.zone ?? '', input: action.input ?? '', files: action.files }
   const bot = metadata.bots.get(common.botId)
-  const kind = action.launch ? 'task' : action.managerId !== undefined || action.github ? 'map' : botKind(bot)
+  const kind = action.launch ? 'task' : action.managerId !== undefined || action.parameters ? 'map' : botKind(bot)
   if (kind === 'task') {
     const task = bot?.task_id ? metadata.tasks.get(bot.task_id) : undefined
     return { ...common, kind, launch: action.launch ?? (task && taskDefaults(task, true)) }
   }
-  if (kind === 'map') return { ...common, kind, manager: action.managerId ?? '', github: action.github }
+  if (kind === 'map') return { ...common, kind, manager: action.managerId ?? '', parameters: action.parameters }
   return { ...common, kind: kind ?? '' }
 }
 
 function emptyDraft(kind: Draft['kind']): Draft {
   const common = { botId: '', zone: '', input: '', files: [] }
-  return kind === 'map' ? { ...common, kind, manager: '' } : { ...common, kind }
+  return kind === 'map' ? { ...common, kind, manager: '', parameters: {} } : { ...common, kind }
 }
 
 export function TriggerLaunchDialog({ action, metadata, onConfirm, onClose }: {
@@ -55,10 +55,6 @@ export function TriggerLaunchDialog({ action, metadata, onConfirm, onClose }: {
   const mapFile = kind === 'map' && available ? selected?.map_file : undefined
   const loadedMap = map?.file === mapFile ? map : null
   const declarations = (loadedMap && 'definition' in loadedMap ? loadedMap.definition.map_input_rule?.files : undefined) ?? []
-  const defaultGithub = mapFile ? runLaunchDefaults(mapFile) : undefined
-  const github = kind === 'map' ? draft.github ?? defaultGithub : undefined
-  const mapNeedsGithub = defaultGithub !== undefined
-
   useLayoutEffect(() => {
     const element = dialog.current
     const previous = document.activeElement
@@ -85,7 +81,14 @@ export function TriggerLaunchDialog({ action, metadata, onConfirm, onClose }: {
     if (!mapFile) return
     const abort = new AbortController()
     void loadMap(mapFile, abort.signal).then(definition => {
-      if (!abort.signal.aborted) setMap({ file: mapFile, definition })
+      if (abort.signal.aborted) return
+      setMap({ file: mapFile, definition })
+      const manager = definition.default_manager_task_id?.trim()
+      const zone = definition.default_zone?.trim()
+      if (manager || zone) setDraft(value => {
+        if (value.kind !== 'map' || metadata.bots.get(value.botId)?.map_file !== mapFile) return value
+        return { ...value, manager: value.manager || manager || '', zone: value.zone || zone || '' }
+      })
     }, (failure: Error) => {
       if (!abort.signal.aborted) setMap({ file: mapFile, error: failure.message })
     })
@@ -130,7 +133,7 @@ export function TriggerLaunchDialog({ action, metadata, onConfirm, onClose }: {
     if (draft.kind === 'task' && draft.launch) next.task_launch = draft.launch
     if (draft.kind === 'map') {
       if (draft.manager) next.manager_task_id = draft.manager
-      if (github) next.github_exploration = github
+      if (draft.parameters) next.parameters = draft.parameters
     }
     setBusy(true)
     setError(null)
@@ -144,12 +147,12 @@ export function TriggerLaunchDialog({ action, metadata, onConfirm, onClose }: {
 
   const launch = kind === 'task' ? draft.launch : undefined
   const legacyFiles = kind === 'task' ? draft.files : kind === 'map' && loadedMap && 'definition' in loadedMap
-    ? draft.files.filter(file => mapNeedsGithub || !declarations.some(decl => decl.id === file.id)) : []
+    ? draft.files.filter(file => !declarations.some(decl => decl.id === file.id)) : []
   return <dialog ref={dialog} className="zone-dialog zone-modal--native trigger-launch-dialog" aria-labelledby="trigger-launch-title"
     onCancel={event => { event.preventDefault(); if (!busy) onClose() }}>
     <form className="trigger-launch-form" noValidate onSubmit={event => { event.preventDefault(); void confirm() }}>
       <h2 id="trigger-launch-title" className="zone-dialog__title">发起配置</h2>
-      <p className="zone-dialog__hint">确认后只更新当前草稿。保存规则后使用此处填写的参数，不跟随目标默认值变化。</p>
+      <p className="zone-dialog__hint">确认后只更新当前草稿。已填写的发起选项优先；Map 未填写的管理者 Task 和 zone 使用 Map 默认值。</p>
       <label className="zone-form__label" htmlFor="trigger-bot-kind">发起类型</label>
       <select id="trigger-bot-kind" ref={typeField} className="zone-form__input zone-form__select" value={kind} disabled={busy}
         onChange={event => {
@@ -180,19 +183,16 @@ export function TriggerLaunchDialog({ action, metadata, onConfirm, onClose }: {
           hint="可修改固定文字；占位符会在每次发起时转换。" />
       </>}
       {kind === 'map' && mapFile && <div className="trigger-run-fields">
-        <RunLaunchFields input={{ zone: draft.zone, managerTaskId: draft.manager, userInput: draft.input, githubExploration: github }}
+        <RunLaunchFields input={{ zone: draft.zone, managerTaskId: draft.manager, userInput: draft.input, parameters: draft.parameters }}
           onChange={patch => {
             setDraft(value => value.kind === 'map' ? { ...value, zone: patch.zone ?? value.zone, manager: patch.managerTaskId ?? value.manager,
-              input: patch.userInput ?? value.input, github: patch.githubExploration ?? value.github } : value)
+              input: patch.userInput ?? value.input, parameters: patch.parameters ?? value.parameters } : value)
             setError(null)
-          }} tasks={[...metadata.tasks.values()].filter(task => task.taskType === 'manager' && task.agent !== 'pi-durable')} zones={zones ?? []} loading={zones === null}
+          }} declarations={declarations} tasks={[...metadata.tasks.values()].filter(task => task.taskType === 'manager' && task.agent === 'pi-durable')} zones={zones ?? []} loading={zones === null}
           busy={busy} prefix="trigger" requirements={loadedMap && 'definition' in loadedMap ? loadedMap.definition.map_input_rule?.description ?? '' : ''} />
-        {github && !mapNeedsGithub && <button type="button" disabled={busy} onClick={() => {
-          setDraft({ ...draft, github: undefined }); setError(null)
-        }}>移除 GitHub 输入</button>}
         {loadedMap === null && <p role="status">正在读取 Map 输入要求……</p>}
         {loadedMap && 'error' in loadedMap && <p role="alert">{loadedMap.error}</p>}
-        {loadedMap && 'definition' in loadedMap && !mapNeedsGithub && <RunFileFields declarations={declarations} disabled={busy} prefix="trigger"
+        {loadedMap && 'definition' in loadedMap && <RunFileFields declarations={declarations} disabled={busy} prefix="trigger"
           pathFor={id => draft.files.find(file => file.id === id)?.path ?? ''} onPath={(id, path) => setMapFile(id, { path })}
           renderZone={id => <ZoneSelect label={`文件 ${id} 的 zone`} value={draft.files.find(file => file.id === id)?.zone_id ?? draft.zone}
             zones={zones ?? []} onChange={zone_id => setMapFile(id, { zone_id })} />} />}

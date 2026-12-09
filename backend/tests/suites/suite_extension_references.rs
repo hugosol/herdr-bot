@@ -73,8 +73,8 @@ fn connect_bot_loads_once_with_or_without_suite_for_each_host_and_execution_role
                     "{agent:?} {suite:?} {role:?}: {args:?}");
                 assert!(preset.env.extensions.iter().all(|extension| extension.agent == agent));
                 for extension in &preset.env.extensions {
-                    if extension.id.ends_with("-manager-chat") { assert_eq!(role, ExecutionRole::Manager); }
                     if extension.id.ends_with("-node-chat") { assert_eq!(role, ExecutionRole::Node); }
+                    assert!(!extension.id.ends_with("-manager-chat"), "retired manager role must not be loaded");
                 }
             }
         }

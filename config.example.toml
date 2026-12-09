@@ -31,12 +31,19 @@ toolkit = 'E:/projects/pi-pidgin'
 omp = 'C:/Users/your-user/.omp/agent'
 pi = 'C:/Users/your-user/.pi/agent'
 
-# Windows 裸连 Chat（可选）。node 可使用 PATH 上的程序名；普通相对路径
+# Windows pi-durable（可选）。node 可使用 PATH 上的程序名；普通相对路径
 # 以声明该键的 TOML 文件为基准，也可引用已配置的路径根。
+#
+# 使用原生 chief 或 Map 时，先从 pi-pidgin 构建部署模块：
+#   bun run build:native-workflow -- --outfile C:/deployment/pi-pidgin/native/durable-workflow.mjs
+# 产物放部署目录，不要放 .data/ 或仓库 dist/。运行前在 herdr-bot 根执行：
+#   npm --prefix pi-durable ci --engine-strict
+#
 # [core.chat.pi-durable]
 # node = 'C:/Program Files/nodejs/node.exe' # Node.js 24.18.0
 # auth_file = '${core.chat.agents.pi}/auth.json'
-# data_directory = '${core.roots.data}/pi-durable'
+# data_directory = '${core.roots.data}/pi-durable-native'
+# native_workflow = { module = 'C:/deployment/pi-pidgin/native/durable-workflow.mjs' }
 
 [core.operations]
 streaming = 'E:/projects/my-streaming'

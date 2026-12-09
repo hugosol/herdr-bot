@@ -9,7 +9,8 @@ const tasks: Task[] = (['omp', 'pi', 'pi-durable'] as const).flatMap(agent =>
   (['normal', 'manager', 'chief'] as const).map(taskType => ({
     id: `${agent}-${taskType}`, name: `${agent} ${taskType}`, agent, taskType,
     chatName: '{chat.no}', model: 'default', thinking: 'default', skill: null, prompt: '',
-  })))
+  }))).concat([{ id: 'pi-durable-manager-2', name: 'pi-durable manager 2', agent: 'pi-durable', taskType: 'manager',
+    chatName: '{chat.no}', model: 'default', thinking: 'default', skill: null, prompt: '' }])
 
 function response(body: unknown): Response {
   return { ok: true, status: 200, json: async () => body } as Response
@@ -17,7 +18,7 @@ function response(body: unknown): Response {
 
 afterEach(() => { vi.unstubAllGlobals(); window.location.hash = '' })
 
-it('sends GitHub clone fields separately from 本次要求 to both preflight and launch', async () => {
+it('renders Map parameter schema fields and sends them as parameters to preflight and launch', async () => {
   const user = userEvent.setup()
   const file = 'github-repository-exploration.json'
   const calls: { url: string; body: unknown }[] = []
@@ -27,55 +28,64 @@ it('sends GitHub clone fields separately from 本次要求 to both preflight and
     if (url === '/api/zones') return response({ zones: [{ id: 'test/pi-work', path: 'C:/zones/pi-work' }] })
     calls.push({ url, body: JSON.parse(String(init?.body)) })
     if (url === `/api/scheduler/maps/${file}/preflight`) return response({ workspaceName: 'pi-work' })
-    if (url === `/api/scheduler/maps/${file}/launch-preview`) return response({ previewId: 'github-preview', title: '确认 Map 发起', message: 'GitHub 参数预览', expiresAt: Date.now() + 60_000 })
+    if (url === `/api/scheduler/maps/${file}/launch-preview`) return response({ previewId: 'github-preview', title: '确认 Map 发起', message: '参数预览', expiresAt: Date.now() + 60_000 })
     if (url === '/api/workflow/launches/github-preview/commit') return response({ kind: 'native', runId: 'github-run' })
     throw new Error(`Unexpected request ${url}`)
   }))
-  const { container } = render(<RunLaunchForm onDurableLaunched={vi.fn()} file={file} declarations={[{ id: 'clone_request', required: true }]} active onClose={vi.fn()} onNode={vi.fn()} onBot={vi.fn()} onTask={vi.fn()} onZones={vi.fn()} />)
+  const { container } = render(<RunLaunchForm onDurableLaunched={vi.fn()} file={file} declarations={[{
+    id: 'clone_request', required: true, parameters: 'json',
+    schema: { type: 'object', properties: { github_url: { type: 'string', minLength: 1 }, parent_directory: { type: 'string', minLength: 1 } }, required: ['github_url', 'parent_directory'], additionalProperties: false },
+  }]} active onClose={vi.fn()} onNode={vi.fn()} onBot={vi.fn()} onTask={vi.fn()} onZones={vi.fn()} />)
   const manager = screen.getByRole('combobox', { name: '管理者 Task' })
   await waitFor(() => expect(manager).not.toBeDisabled())
-  await user.selectOptions(manager, 'pi-manager')
+  await user.selectOptions(manager, 'pi-durable-manager')
   await user.selectOptions(screen.getByRole('combobox', { name: '管理者 zone' }), 'test/pi-work')
-  const link = screen.getByRole('textbox', { name: 'GitHub 仓库链接' })
-  const parent = screen.getByRole('textbox', { name: '克隆父目录' })
-  const preflight = screen.getByRole('button', { name: '校验启动配置' })
-  const launch = screen.getByRole('button', { name: '发起流程' })
+  const link = screen.getByRole('textbox', { name: /github_url/ })
+  const parent = screen.getByRole('textbox', { name: /parent_directory/ })
   expect(link).toBeRequired()
   expect(parent).toBeRequired()
-  await user.click(preflight)
-  expect(screen.getByRole('alert')).toHaveTextContent('请填写 GitHub 仓库链接。')
-  expect(link).toHaveFocus()
-  await user.type(parent, 'D:/repos')
-  await user.click(launch)
-  expect(link).toHaveFocus()
   await user.type(link, 'https://github.com/example/repo')
-  await user.clear(parent)
-  await user.type(parent, '   ')
-  await user.click(launch)
-  expect(screen.getByRole('alert')).toHaveTextContent('请填写克隆父目录。')
-  expect(parent).toHaveFocus()
-  expect(calls).toEqual([])
-  await user.clear(parent)
   await user.type(parent, 'D:/repos')
-  const requirements = screen.getByRole('textbox', { name: '本次要求' })
+  await user.type(screen.getByRole('textbox', { name: '本次要求' }), '  **梳理 CLI 入口**\n\n只读检查。  ')
   expect(container.querySelectorAll('textarea')).toHaveLength(1)
-  expect(requirements.tagName).toBe('TEXTAREA')
-  await user.type(requirements, '  **梳理 CLI 入口**\n\n只读检查。  ')
   await user.click(screen.getByRole('button', { name: '校验启动配置' }))
   expect(await screen.findByRole('status')).toHaveTextContent('配置校验通过')
   await user.click(screen.getByRole('button', { name: '发起流程' }))
-  expect(window.location.hash).toBe('')
   await user.click(await screen.findByRole('button', { name: '批准本次操作' }))
   await waitFor(() => expect(window.location.hash).toBe('#workflow/github-run'))
   const body = {
-    managerTaskId: 'pi-manager', zone: 'test/pi-work', userInput: '  **梳理 CLI 入口**\n\n只读检查。  ',
-    githubExploration: { githubUrl: 'https://github.com/example/repo', parentDirectory: 'D:/repos' },
+    managerTaskId: 'pi-durable-manager', zone: 'test/pi-work', userInput: '  **梳理 CLI 入口**\n\n只读检查。  ',
+    parameters: { clone_request: { github_url: 'https://github.com/example/repo', parent_directory: 'D:/repos' } },
   }
   expect(calls).toEqual([
     { url: '/api/scheduler/maps/github-repository-exploration.json/preflight', body },
     { url: '/api/scheduler/maps/github-repository-exploration.json/launch-preview', body },
     { url: '/api/workflow/launches/github-preview/commit', body: { approved: true } },
   ])
+})
+
+it('fills loaded Map defaults without replacing selections or refilling cleared fields', async () => {
+  const user = userEvent.setup()
+  vi.stubGlobal('fetch', vi.fn(async (request: RequestInfo | URL) => {
+    if (String(request) === '/api/tasks') return response({ tasks, options })
+    if (String(request) === '/api/zones') return response({ zones: [{ id: 'test/default', path: 'C:/zones/default' }, { id: 'test/override', path: 'C:/zones/override' }] })
+    throw new Error(`Unexpected request ${request}`)
+  }))
+  const props = { file: 'defaults.json', active: true, onClose: vi.fn(), onNode: vi.fn(), onBot: vi.fn(), onTask: vi.fn(), onZones: vi.fn(), onDurableLaunched: vi.fn() }
+  const { rerender } = render(<RunLaunchForm {...props} />)
+  const manager = screen.getByRole('combobox', { name: '管理者 Task' })
+  const zone = screen.getByRole('combobox', { name: '管理者 zone' })
+  await waitFor(() => expect(manager).not.toBeDisabled())
+  rerender(<RunLaunchForm {...props} defaultManagerTaskId="pi-durable-manager" defaultZone="test/default" />)
+  expect(manager).toHaveValue('pi-durable-manager')
+  expect(zone).toHaveValue('test/default')
+
+  await user.selectOptions(manager, 'pi-durable-manager-2')
+  await user.selectOptions(zone, '')
+  rerender(<RunLaunchForm {...props} />)
+  rerender(<RunLaunchForm {...props} defaultManagerTaskId="pi-durable-manager" defaultZone="test/override" />)
+  expect(manager).toHaveValue('pi-durable-manager-2')
+  expect(zone).toHaveValue('')
 })
 
 it('lists every agent’s manager Tasks only and sends the selected Pi manager unchanged to preflight and launch', async () => {
@@ -98,8 +108,8 @@ it('lists every agent’s manager Tasks only and sends the selected Pi manager u
   expect(screen.getByRole('textbox', { name: /业务委托及约束/ })).not.toBeRequired()
   const manager = screen.getByRole('combobox', { name: '管理者 Task' })
   await waitFor(() => expect(manager).not.toBeDisabled())
-  expect(within(manager).getAllByRole('option').map(option => option.textContent)).toEqual(['请选择管理者 Task', 'omp manager', 'pi manager', 'pi-durable manager'])
-  await user.selectOptions(manager, 'pi-manager')
+  expect(within(manager).getAllByRole('option').map(option => option.textContent)).toEqual(['请选择管理者 Task', 'pi-durable manager', 'pi-durable manager 2'])
+  await user.selectOptions(manager, 'pi-durable-manager')
   await user.selectOptions(screen.getByRole('combobox', { name: '管理者 zone' }), 'test/pi-work')
   await user.type(screen.getByRole('textbox', { name: '本次要求' }), 'Pi 原始要求')
   await user.click(screen.getByRole('button', { name: '校验启动配置' }))
@@ -108,8 +118,8 @@ it('lists every agent’s manager Tasks only and sends the selected Pi manager u
   await user.click(await screen.findByRole('button', { name: '批准本次操作' }))
   await waitFor(() => expect(window.location.hash).toBe('#workflow/pi-run'))
   expect(calls.filter(call => call.body !== null)).toEqual([
-    { url: '/api/scheduler/maps/mixed.json/preflight', body: { managerTaskId: 'pi-manager', zone: 'test/pi-work', userInput: 'Pi 原始要求' } },
-    { url: '/api/scheduler/maps/mixed.json/launch-preview', body: { managerTaskId: 'pi-manager', zone: 'test/pi-work', userInput: 'Pi 原始要求' } },
+    { url: '/api/scheduler/maps/mixed.json/preflight', body: { managerTaskId: 'pi-durable-manager', zone: 'test/pi-work', userInput: 'Pi 原始要求' } },
+    { url: '/api/scheduler/maps/mixed.json/launch-preview', body: { managerTaskId: 'pi-durable-manager', zone: 'test/pi-work', userInput: 'Pi 原始要求' } },
     { url: '/api/workflow/launches/pi-preview/commit', body: { approved: true } },
   ])
 })

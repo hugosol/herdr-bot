@@ -1,0 +1,115 @@
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { expect, test } from '@playwright/test'
+import { startLoopbackHttpServer, startServer } from '../../support/support'
+
+const chatsPath = '/api/chats/pi-durable'
+
+// Real browser, backend, native runtime and SQLite. Only model decisions are controlled.
+test('native chief Map approval edits parameters and sends reject feedback through the form', async ({ page }) => {
+  test.setTimeout(60_000)
+  const module = process.env.NATIVE_WORKFLOW_MODULE
+  if (!module || !path.isAbsolute(module) || !fs.existsSync(module)) throw new Error('Set NATIVE_WORKFLOW_MODULE to the candidate build:native-workflow bundle')
+  let managerTaskId = ''
+  const captured: unknown[] = []
+  const provider = await startLoopbackHttpServer(async (request, response) => {
+    if (request.method !== 'POST' || request.url !== '/v1/chat/completions' || request.headers.authorization !== 'Bearer owned-native-form') {
+      response.writeHead(400).end()
+      return
+    }
+    const chunks: Buffer[] = []
+    for await (const chunk of request) chunks.push(chunk)
+    const body = JSON.parse(Buffer.concat(chunks).toString())
+    captured.push(body)
+    const messages = body.messages as { role: string; content: unknown }[]
+    const lastUser = messages.findLastIndex(message => message.role === 'user' && JSON.stringify(message.content).includes('NATIVE-FORM-CHIEF'))
+    const delegate = lastUser !== -1 && !messages.slice(lastUser + 1).some(message => message.role === 'tool')
+    const delta = delegate ? { role: 'assistant', tool_calls: [{ index: 0, id: 'delegate-' + captured.length, type: 'function',
+      function: { name: 'chief_delegate', arguments: JSON.stringify({ botId: 'form-map', zoneId: 'form-zone',
+        input: 'Owned form acceptance.', materials: [], managerTaskId, parameters: { request: { text: 'original' } } }) } }] }
+      : { role: 'assistant', content: '已处理本次请求。' }
+    const frame = (value: object, reason: string | null) => 'data: ' + JSON.stringify({ id: 'native-form', object: 'chat.completion.chunk',
+      created: 1, model: 'mechanical', choices: [{ index: 0, delta: value, finish_reason: reason }] }) + '\n\n'
+    response.writeHead(200, { 'content-type': 'text/event-stream' })
+    response.end(frame(delta, null) + frame({}, delegate ? 'tool_calls' : 'stop') + 'data: [DONE]\n\n')
+  })
+  const server = await startServer()
+  try {
+    const directory = path.dirname(server.localConfigPath)
+    const zone = path.join(directory, 'form-zone')
+    fs.mkdirSync(zone)
+    fs.writeFileSync(path.join(directory, 'auth.json'), JSON.stringify({ fixture: { type: 'api_key', key: 'owned-native-form' } }))
+    fs.writeFileSync(path.join(directory, 'models.json'), JSON.stringify({ providers: { fixture: {
+      baseUrl: provider.baseURL + '/v1', api: 'openai-completions', models: [{ id: 'mechanical' }],
+    } } }))
+    const maps = path.join(server.cwd, 'meta-data/workflow-maps')
+    fs.mkdirSync(maps, { recursive: true })
+    const bots = path.join(server.cwd, 'meta-data/bots')
+    fs.mkdirSync(bots, { recursive: true })
+    fs.writeFileSync(path.join(bots, 'form-map.json'), JSON.stringify({ id: 'form-map', name: 'Form Map', visible: true,
+      when: '', description: '', input_rule: '', output_rule: '', map_file: 'form-map.json' }))
+    fs.writeFileSync(path.join(maps, 'form-map.json'), JSON.stringify({
+      title: 'Form fixture', description: '', map_input_rule: { files: [{ id: 'request', required: true, parameters: 'json',
+        schema: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'], additionalProperties: false } }] },
+      nodes: { worker: {
+        title: 'Unused worker', bot_id: 'not-loaded', input: '', zone: 'form-zone', blocked_by: [], auto_approved: false,
+      } },
+    }))
+    fs.appendFileSync(server.metadataFile, '\n[[models]]\nid = "native-model"\nlabel = "Native tracer"\nprovider_model = "fixture/mechanical"\nthinking = { pi-durable = ["off"] }\n')
+    const project = fileURLToPath(new URL('../../../../', import.meta.url))
+    fs.appendFileSync(server.localConfigPath, '\nproject = ' + JSON.stringify(project) + '\n[core.chat.pi-durable]\nnode = ' +
+      JSON.stringify(process.execPath) + '\nauth_file = "auth.json"\ndata_directory = "native-durable"\nnative_workflow = { module = ' +
+      JSON.stringify(module) + ' }\n')
+    await server.restart()
+    const zoneReply = await page.request.post(server.baseURL + '/api/zones', { data: { id: 'form-zone', path: zone } })
+    expect(zoneReply.ok(), await zoneReply.text()).toBe(true)
+    const managerReply = await page.request.post(server.baseURL + '/api/tasks', { data: {
+      name: 'Native form manager', taskType: 'manager', agent: 'pi-durable', chatName: '{task.name}',
+      model: 'native-model', thinking: 'off', skill: null, prompt: '',
+    } })
+    expect(managerReply.ok(), await managerReply.text()).toBe(true)
+    managerTaskId = (await managerReply.json()).tasks.find((task: { name: string }) => task.name === 'Native form manager').id
+    const taskReply = await page.request.post(server.baseURL + '/api/tasks', { data: {
+      name: 'Native form chief', taskType: 'chief', agent: 'pi-durable', chatName: '{task.name}', defaultZone: 'form-zone',
+      model: 'native-model', thinking: 'off', skill: null, prompt: '',
+    } })
+    expect(taskReply.ok(), await taskReply.text()).toBe(true)
+    await page.goto(server.baseURL)
+    await page.getByRole('button', { name: 'chief bot', exact: true }).click()
+    await page.getByTestId('task').selectOption({ label: 'Native form chief（pi-durable）' })
+    await page.getByTestId('chat-zone').selectOption('form-zone')
+    await page.getByTestId('chat-input').fill('NATIVE-FORM-CHIEF')
+    const launchResponse = page.waitForResponse(response => response.url() === server.baseURL + chatsPath && response.request().method() === 'POST')
+    await page.getByTestId('chat-create-submit').click()
+    const launch = await launchResponse
+    expect(launch.status(), await launch.text()).toBe(201)
+    const identity = await launch.json() as { chatId: string; runId: string }
+    const chatUrl = server.baseURL + chatsPath + '/' + identity.chatId
+    await expect(page.getByRole('button', { name: '批准本次操作', exact: true })).toBeVisible()
+    await page.getByRole('button', { name: '拒绝本次操作', exact: true }).click()
+    await expect(page.getByLabel('拒绝反馈')).toBeVisible()
+    await page.getByRole('button', { name: '返回', exact: true }).click()
+    await expect(page.getByLabel('拒绝反馈')).toBeHidden()
+    await page.getByRole('button', { name: '拒绝本次操作', exact: true }).click()
+    await page.getByLabel('拒绝反馈').fill('Please adjust the request.')
+    const rejecting = page.waitForRequest(request => request.url() === chatUrl + '/confirm' && request.method() === 'POST')
+    await page.getByRole('button', { name: '确认拒绝', exact: true }).click()
+    expect((await rejecting).postDataJSON()).toMatchObject({ approved: false })
+    await expect.poll(async () => (await (await page.request.get(chatUrl)).json()).confirmations).toEqual([])
+    await expect.poll(() => captured.some(body => JSON.stringify(body).includes('Please adjust the request.'))).toBe(true)
+
+    await page.getByRole('textbox', { name: '消息', exact: true }).fill('NATIVE-FORM-CHIEF-2')
+    await page.getByRole('button', { name: '发送', exact: true }).click()
+    await expect(page.getByRole('button', { name: '批准本次操作', exact: true })).toBeVisible()
+    await page.getByLabel('request text').fill('edited')
+    const confirming = page.waitForRequest(request => request.url() === chatUrl + '/confirm' && request.method() === 'POST')
+    await page.getByRole('button', { name: '批准本次操作', exact: true }).click()
+    const confirmation = await confirming
+    expect(confirmation.postDataJSON()).toMatchObject({ parameters: { request: { text: 'edited' } } })
+    await expect.poll(async () => (await (await page.request.get(chatUrl)).json()).confirmations).toEqual([])
+  } finally {
+    await server.cleanup()
+    await provider.close()
+  }
+})

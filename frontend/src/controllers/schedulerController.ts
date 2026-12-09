@@ -1,9 +1,12 @@
 import type { BotRevision } from './botController'
 
 type MapFileRule = { id: string; description?: string }
-export type MapFileInput = MapFileRule & { required: boolean; parameters?: 'json' | 'text' }
+export type MapParameterProperty = { type: 'string' | 'number' | 'integer' | 'boolean'; description?: string; minLength?: number }
+export type MapParameterSchema = { type: 'object'; properties: Record<string, MapParameterProperty>; required?: string[]; additionalProperties?: boolean }
+export type MapFileInput = MapFileRule & { required: boolean; parameters?: 'json' | 'text'; schema?: MapParameterSchema }
 type MapRule<File> = { description?: string; files?: File[] }
-type MapRules = { map_input_rule?: MapRule<MapFileInput>; map_output_rule?: MapRule<MapFileRule> }
+type MapLaunchDefaults = { default_manager_task_id?: string; default_zone?: string }
+type MapRules = MapLaunchDefaults & { map_input_rule?: MapRule<MapFileInput>; map_output_rule?: MapRule<MapFileRule> }
 type MapRulesDraft = MapRules & { revision: BotRevision }
 
 /** Only a membership-only write may advance an open draft's optimistic revision. */
@@ -51,6 +54,27 @@ function isOutputRule(value: unknown): value is OutputRule[] {
     typeof rule === 'object' && rule !== null && !Array.isArray(rule) && typeof rule.id === 'string' && Object.keys(rule).every(key => key === 'id'))
 }
 
+function isParameterSchema(value: unknown): value is MapParameterSchema {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const schema = value as Record<string, unknown>
+  if (Object.keys(schema).some(key => !['type', 'properties', 'required', 'additionalProperties'].includes(key))) return false
+  if (schema.type !== 'object' || !schema.properties || typeof schema.properties !== 'object' || Array.isArray(schema.properties)) return false
+  const properties = schema.properties as Record<string, unknown>
+  for (const [name, property] of Object.entries(properties)) {
+    if (!name.trim() || !property || typeof property !== 'object' || Array.isArray(property)) return false
+    const field = property as Record<string, unknown>
+    if (Object.keys(field).some(key => !['type', 'description', 'minLength'].includes(key))) return false
+    if (!['string', 'number', 'integer', 'boolean'].includes(String(field.type))) return false
+    if ('description' in field && typeof field.description !== 'string') return false
+    if ('minLength' in field && (typeof field.minLength !== 'number' || !Number.isSafeInteger(field.minLength) || field.minLength < 0 || field.type !== 'string')) return false
+  }
+  if ('required' in schema) {
+    if (!Array.isArray(schema.required) || !schema.required.every(item => typeof item === 'string' && item.trim().length > 0 && item in properties)) return false
+    if (new Set(schema.required).size !== schema.required.length) return false
+  }
+  return !('additionalProperties' in schema) || typeof schema.additionalProperties === 'boolean'
+}
+
 function isMapRule(value: unknown, input: boolean): boolean {
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => key !== 'description' && key !== 'files')) return false
   if ('description' in value && typeof value.description !== 'string') return false
@@ -62,12 +86,15 @@ function isMapRule(value: unknown, input: boolean): boolean {
     ids.add(file.id)
     return (!('description' in file) || typeof file.description === 'string') && (!input || typeof file.required === 'boolean') &&
       (!('parameters' in file) || (input && (file.parameters === 'json' || file.parameters === 'text'))) &&
-      Object.keys(file).every(key => key === 'id' || key === 'description' || (input && (key === 'required' || key === 'parameters')))
+      (!('schema' in file) || (input && file.parameters === 'json' && isParameterSchema(file.schema))) &&
+      Object.keys(file).every(key => key === 'id' || key === 'description' || (input && (key === 'required' || key === 'parameters' || key === 'schema')))
   })
 }
 
 function hasValidMapRules(value: object): boolean {
   return !('input_requirements' in value) && !('input_files' in value) &&
+    (!('default_manager_task_id' in value) || typeof value.default_manager_task_id === 'string') &&
+    (!('default_zone' in value) || typeof value.default_zone === 'string') &&
     (!('map_input_rule' in value) || isMapRule(value.map_input_rule, true)) &&
     (!('map_output_rule' in value) || isMapRule(value.map_output_rule, false))
 }
@@ -157,7 +184,7 @@ export async function loadMapRules(file: string): Promise<MapRulesDraft> {
   return value
 }
 
-export async function saveMapRules(file: string, draft: { map_input_rule?: unknown; map_output_rule?: unknown; revision: BotRevision }): Promise<WorkflowMap> {
+export async function saveMapRules(file: string, draft: MapLaunchDefaults & { map_input_rule?: unknown; map_output_rule?: unknown; revision: BotRevision }): Promise<WorkflowMap> {
   return await writeDefinition(`/api/scheduler/maps/${encodeURIComponent(file)}/inputs`, draft, isMap, 'Map 公开规则保存') as WorkflowMap
 }
 

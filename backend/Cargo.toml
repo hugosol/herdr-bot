@@ -108,10 +108,6 @@ name = "chat_source_boundary"
 path = "tests/chats/chat_source_boundary.rs"
 
 [[test]]
-name = "chief_authority"
-path = "tests/chief/chief_authority.rs"
-
-[[test]]
 name = "chief_delegation"
 path = "tests/chief/chief_delegation.rs"
 
@@ -302,14 +298,6 @@ path = "tests/suites/suites.rs"
 [[test]]
 name = "tasks"
 path = "tests/tasks/tasks.rs"
-
-[[test]]
-name = "workflow_dispatch"
-path = "tests/workflow/dispatch.rs"
-
-[[test]]
-name = "workflow_start"
-path = "tests/workflow/workflow_start.rs"
 
 [[test]]
 name = "zone_browse"

@@ -313,7 +313,8 @@ export function SchedulerPanel({ active, view, onViewChange, navigationGuard, on
           </>}
         </div>}
         {rulesOpen && file && !botView && !draft && <MapRulesEditor key={file} file={file} onClose={() => setRulesOpen(false)} onSaved={() => { setRulesOpen(false); refreshAll() }} />}
-        {launchOpen && file && <div id="scheduler-run-launch" hidden={botView || draft !== null}><RunLaunchForm key={file} file={file} onDurableLaunched={onDurableLaunched} declarations={map?.map_input_rule?.files} requirements={map?.map_input_rule?.description} active={active && !botView && !draft}
+        {launchOpen && file && <div id="scheduler-run-launch" hidden={botView || draft !== null}><RunLaunchForm key={file} file={file} onDurableLaunched={onDurableLaunched} declarations={map?.map_input_rule?.files} requirements={map?.map_input_rule?.description}
+          defaultManagerTaskId={map?.default_manager_task_id} defaultZone={map?.default_zone} active={active && !botView && !draft}
           onClose={() => { setLaunchOpen(false); void returnToMap() }}
           onNode={(id) => { selectNode(id); void beginEdit(id, 'node') }}
           onBot={(id) => { openBot(id); if (bots.kind === 'ready' && bots.bots.some(bot => bot.id === id)) void beginEdit(id, 'Bot') }}

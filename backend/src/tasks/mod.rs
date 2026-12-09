@@ -178,6 +178,9 @@ impl TaskInput {
             _ => return Err(TaskError::InvalidTaskType),
         };
 
+        if agent != Agent::PiDurable && task_type != TaskType::Normal {
+            return Err(TaskError::RoleRetired);
+        }
         if agent == Agent::PiDurable && matches!(&self.suite, Some(Some(_))) {
             return Err(TaskError::DurableOptionsUnsupported);
         }
@@ -241,6 +244,7 @@ pub enum TaskError {
         supported: Vec<String>,
     },
     UnknownSkill(String),
+    RoleRetired,
     DurableOptionsUnsupported,
     DurableExecutionUnsupported,
     InvalidSuite(String),
@@ -267,6 +271,7 @@ impl TaskError {
             Self::ThinkingRequiresDefaultModel => "task-thinking-requires-default-model",
             Self::ThinkingUnsupported { .. } => "task-thinking-unsupported",
             Self::UnknownSkill(_) => "task-skill-invalid",
+            Self::RoleRetired => "task-role-retired",
             Self::DurableOptionsUnsupported => "durable-options-unsupported",
             Self::DurableExecutionUnsupported => "durable-execution-unsupported",
             Self::InvalidSuite(_) => "task-suite-invalid",
@@ -329,6 +334,7 @@ impl TaskError {
             Self::UnknownSkill(value) => {
                 format!("Skill 不在当前选项目录中，收到：{value}；可不选 Skill。")
             }
+            Self::RoleRetired => "pi/omp 的 chief 与 manager Task 已退役；请改选 normal，或使用 pi-durable。".into(),
             Self::DurableOptionsUnsupported => "pi-durable 不支持 Suite、扩展或初始 Skill。".into(),
             Self::DurableExecutionUnsupported => "pi-durable 不支持原生 Herdr 或 Trigger 执行；请使用专用 durable 入口。".into(),
             Self::InvalidSuite(detail) => detail.clone(),

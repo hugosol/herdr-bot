@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::{oneshot, watch};
 use windows_sys::Win32::{Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT}, System::Threading::{GetExitCodeProcess, GetProcessId, WaitForSingleObject}};
 
-use crate::{AppState, Config, chats, tasks::{Agent, TaskType, TriggerConfig}, config::PiDurableConfig, controllers::{rejected, responses::HttpError}, files::{FileStore, PublishMode}, windows_owned_runtime::{StorageLease, WindowsOwnedRuntime}};
+use crate::{AppState, Config, chats, tasks::{Agent, TaskType, TriggerConfig}, config::PiDurableConfig, controllers::{rejected, rejected_owned, responses::HttpError}, files::{FileStore, PublishMode}, runs::launch::Binding, windows_owned_runtime::{StorageLease, WindowsOwnedRuntime}};
 
 // Readiness includes cold Node module loading, model setup, and opening SQLite.
 const READY_TIMEOUT: Duration = Duration::from_secs(30);
@@ -36,12 +36,13 @@ const METADATA: &str = "chat.json";
 
 mod history;
 mod map;
-pub(crate) use map::{check_map_runtime, map_receipt, start_map, supported_thinking};
-pub(crate) mod workflow;
+pub(crate) use map::{SchedulerMap, check_map_runtime, map_receipt, native_map_runtime, start_map, supported_thinking};
+pub(crate) mod native;
+mod external_task;
 
 const ABORT_TIMEOUT: Duration = Duration::from_secs(3);
 
-type PendingInputs = Mutex<HashMap<u64, oneshot::Sender<Option<u64>>>>;
+type PendingReplies<T> = Mutex<HashMap<u64, oneshot::Sender<T>>>;
 
 pub(crate) struct Runtime {
     config: Option<PiDurableConfig>,
@@ -49,7 +50,7 @@ pub(crate) struct Runtime {
     proxy: Option<String>,
     chats: Mutex<HashMap<String, Arc<Chat>>>,
     host: std::sync::OnceLock<std::sync::Weak<AppState>>,
-    workflow: Option<workflow::Workflow>,
+    native_launches: Option<native::Launches>,
 }
 
 impl Runtime {
@@ -57,7 +58,9 @@ impl Runtime {
         let cli = config.roots.resolve(Path::new("${core.roots.project}/pi-durable/cli.mjs"), &config.base_directory)
             .unwrap_or_else(|_| config.base_directory.join("pi-durable/cli.mjs"));
         Self { config: config.pi_durable.clone(), cli, proxy: config.proxy.clone(), chats: Mutex::default(),
-            host: std::sync::OnceLock::new(), workflow: config.pi_durable.as_ref().map(workflow::Workflow::new) }
+            host: std::sync::OnceLock::new(),
+            native_launches: config.pi_durable.as_ref()
+                .filter(|config| config.native_workflow.is_some()).map(native::Launches::new) }
     }
 
     pub(crate) fn attach(&self, state: &Arc<AppState>) { let _ = self.host.set(Arc::downgrade(state)); }
@@ -70,10 +73,6 @@ impl Runtime {
         self.get(id).is_some_and(|chat| chat.purpose == Some(Purpose::Chief) && chat.ready())
     }
 
-    pub(crate) fn revoke_chief(&self, id: &str) {
-        if let Some(chat) = self.get(id).filter(|chat| chat.purpose == Some(Purpose::Chief)) { chat.confirmations.cancel_all(&chat); }
-    }
-
     pub(crate) fn contains_chat(&self, id: &str) -> bool {
         self.chats.lock().unwrap().contains_key(id)
     }
@@ -83,6 +82,25 @@ impl Runtime {
 #[serde(rename_all = "lowercase")]
 enum Purpose { Chief, Manager }
 
+#[derive(Clone, Copy, Default, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum RuntimeKind { #[default] Legacy, Native }
+
+impl RuntimeKind {
+    fn selected(purpose: Option<Purpose>, config: &PiDurableConfig) -> Self {
+        if purpose.is_some() && config.native_workflow.is_some() { Self::Native } else { Self::Legacy }
+    }
+
+    fn module_path(self, config: &PiDurableConfig) -> Option<&Path> {
+        match self {
+            Self::Native => config.native_workflow.as_ref().map(|native| native.module.as_path()),
+            Self::Legacy => None,
+        }
+    }
+
+    fn is_legacy(&self) -> bool { *self == Self::Legacy }
+}
+
 struct Chat {
     id: String,
     run_id: String,
@@ -91,15 +109,17 @@ struct Chat {
     purpose: Option<Purpose>,
     instructions: Option<String>,
     resume_conversation: Option<u64>,
-    map_plan: Option<serde_json::Value>,
     launch_run_id: Option<String>,
     receipts: Mutex<HashMap<u64, oneshot::Sender<(String, Option<MapReceipt>)>>>,
     status: watch::Sender<View>,
     process: Mutex<Option<WindowsOwnedRuntime>>,
     stdin: Arc<Mutex<Option<PipeWriter>>>,
     next_command: AtomicU64,
-    pending: PendingInputs,
-    confirmations: workflow::Confirmations,
+    pending: PendingReplies<Option<u64>>,
+    approval_replies: PendingReplies<ApprovalReply>,
+    native_node_replies: PendingReplies<native::NodeReply>,
+    native_report_replies: PendingReplies<native::NodeReply>,
+    runtime_kind: RuntimeKind,
     chief: Arc<crate::chief::Authority>,
     chief_claim: Mutex<Option<String>>,
 }
@@ -263,8 +283,8 @@ struct View {
     initial_input_failure: Option<InputResult>,
     #[serde(skip_serializing_if = "Option::is_none")]
     purpose: Option<Purpose>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    confirmations: Vec<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    confirmations: Option<Vec<serde_json::Value>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     workflow: Option<serde_json::Value>,
     messages: VecDeque<Message>,
@@ -430,14 +450,25 @@ struct Init<'a> {
     model: &'a str,
     thinking: Thinking,
     #[serde(skip_serializing_if = "Option::is_none")]
-    workflow: Option<WorkflowInit<'a>>,
+    native_workflow: Option<&'a crate::config::NativeWorkflowConfig>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    native_map: Option<NativeMapInit<'a>>,
 }
 
+fn slice_is_empty<T>(value: &[T]) -> bool { value.is_empty() }
+
 #[derive(Serialize)]
-#[serde(tag = "mode", rename_all = "kebab-case", rename_all_fields = "camelCase")]
-enum WorkflowInit<'a> {
-    Chief { module_path: &'a Path, #[serde(skip_serializing_if = "Option::is_none")] instructions: Option<&'a str> },
-    ManagerStart { module_path: &'a Path, launch_id: &'a str, plan: &'a serde_json::Value },
+#[serde(untagged, rename_all_fields = "camelCase")]
+enum NativeMapInit<'a> {
+    Start {
+        launch_id: &'a str, map: &'a str, definition: &'a serde_json::Value, request: &'a str,
+        #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+        parameters: &'a std::collections::BTreeMap<String, serde_json::Value>,
+        #[serde(skip_serializing_if = "slice_is_empty")]
+        files: &'a [Binding],
+        instructions: &'a str, thinking_level: Thinking,
+    },
+    Resume { launch_id: &'a str },
 }
 
 #[derive(Deserialize)]
@@ -445,7 +476,8 @@ enum WorkflowInit<'a> {
 struct MapReceipt { launch_id: String, call_id: String, conversation_id: u64, anchor_conversation_id: u64 }
 impl MapReceipt {
     fn matches(&self, launch: &str) -> bool {
-        self.launch_id == launch && self.call_id == format!("map-{launch}")
+        let prefix = "scheduler:";
+        self.launch_id == launch && self.call_id.strip_prefix(prefix) == Some(launch)
             && self.conversation_id != 0 && self.anchor_conversation_id != 0
             && self.conversation_id != self.anchor_conversation_id
     }
@@ -468,7 +500,10 @@ enum RuntimeEvent {
     HistoryEnd { conversation_id: u64 },
     Conversation { conversation_id: Option<u64>, messages: Vec<Message>, tools: Vec<ToolSummary>, streaming_text: String, working: bool },
     Operation { operation_id: String, conversation_id: u64, operation: serde_json::Value },
-    Workflow { calls: Vec<serde_json::Value> },
+    NativeProjection { calls: Vec<serde_json::Value>, confirmations: Vec<serde_json::Value> },
+    ApprovalAnswered { command_id: u64, accepted: bool, #[serde(default)] error: Option<native::WireError> },
+    NativeNodeResult { command_id: u64, ok: bool, #[serde(default)] value: serde_json::Value, error: Option<native::WireError> },
+    NativeChiefReportResult { command_id: u64, ok: bool, #[serde(default)] value: serde_json::Value, error: Option<native::WireError> },
     InputAccepted { command_id: u64, submission_id: u64 },
     InputRejected { command_id: u64 },
     InputCompleted { request_id: String },
@@ -486,8 +521,8 @@ struct Metadata<S, L, O> {
     anchor_conversation_id: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     launch_run_id: Option<S>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    workflow_version: Option<u8>,
+    #[serde(default, skip_serializing_if = "RuntimeKind::is_legacy")]
+    runtime_kind: RuntimeKind,
     cwd: S,
     #[serde(flatten)]
     launch: L,
@@ -509,11 +544,32 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/api/chats/pi-durable/{id}", get(read_chat))
         .route("/api/chats/pi-durable/{id}/resume", post(resume))
         .route("/api/chats/pi-durable/{id}/input", post(submit_input))
-        .route("/api/chats/pi-durable/{id}/confirm", post(workflow::confirm))
+        .route("/api/chats/pi-durable/{id}/confirm", post(confirm))
         .route("/api/chats/pi-durable/{id}/abort", post(abort_chat))
         .route("/api/chats/pi-durable/{id}/release", post(release_chat))
         .route("/api/chats/pi-durable/{id}/events", get(events))
         .route("/api/chats/pi-durable/events", get(workspace_events))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ConfirmRequest { run_id: String, confirmation_id: String, approved: bool, #[serde(default)] parameters: Option<serde_json::Value> }
+
+async fn confirm(State(state): State<AppState>, ChatPath(id): ChatPath<String>, Json(request): Json<ConfirmRequest>) -> Response {
+    let Some(chat) = state.pi_durable.get(&id) else { return not_found(); };
+    if chat.run_id != request.run_id { return rejected(StatusCode::CONFLICT, "durable-run-mismatch", "该操作不属于此 Chat 的运行实例。"); }
+    if chat.runtime_kind != RuntimeKind::Native {
+        return rejected(StatusCode::CONFLICT, "durable-approval-unavailable", "该 Chat 不接受原生审批。");
+    }
+    if request.confirmation_id.trim().is_empty() || request.confirmation_id.len() > 128 {
+        return rejected(StatusCode::BAD_REQUEST, "invalid-durable-approval", "审批标识必须非空且不得超过 128 字节。");
+    }
+    match chat.answer_native_approval(&request.confirmation_id, request.approved, request.parameters.as_ref()).await {
+        Ok(true) => {}
+        Ok(false) => return rejected(StatusCode::CONFLICT, "durable-approval-unavailable", "该审批已关闭或不接受此决定。"),
+        Err(response) => return response,
+    }
+    Json(serde_json::json!({"chatId":id,"runId":request.run_id,"confirmationId":request.confirmation_id,"approved":request.approved})).into_response()
 }
 
 async fn launch(State(state): State<AppState>, Json(request): Json<LaunchRequest>) -> Response {
@@ -526,19 +582,12 @@ async fn launch(State(state): State<AppState>, Json(request): Json<LaunchRequest
     let Ok(id) = crate::herdr::secure_id() else { return identity_failed(); };
     let PreparedLaunch { launch, cwd, source_task_id, launch_options, initial_input, purpose } = prepared;
     if let Err(response) = check_purpose(purpose, &config, &state.chief, &id) { return response; }
-    let instructions = if purpose.is_some() {
-        let fixed = &launch_options.as_ref().expect("chief uses a Task").trigger.prompt;
-        match state.prompts.chief(fixed, None, "", &[]) {
-            Ok(instructions) if instructions.len() <= MAX_INPUT => Some(instructions),
-            Ok(_) => return rejected(StatusCode::BAD_REQUEST, "invalid-durable-input", "初始指示不得超过 64 KiB。"),
-            Err(error) => return HttpError(chats::Error::Invalid("prompt-dictionary-invalid", error.to_string())).into_response(),
-        }
-    } else { None };
+    let runtime_kind = RuntimeKind::selected(purpose, &config);
     let metadata = Metadata { chat_id: id, conversation_id: 0, anchor_conversation_id: None, launch_run_id: None,
-        workflow_version: purpose.map(|_| 2), cwd, launch, source_task_id, launch_options, purpose, instructions };
-    let Ok(chat) = Chat::new(metadata, None, None, state.chief) else { return identity_failed(); };
+        runtime_kind, cwd, launch, source_task_id, launch_options, purpose, instructions: None };
+    let Ok(chat) = Chat::new(metadata, None, state.chief) else { return identity_failed(); };
     runtime.chats.lock().unwrap().insert(chat.id.clone(), Arc::clone(&chat));
-    startup(runtime, chat, config, initial_input).await
+    startup(runtime, chat, config, initial_input, None).await
 }
 
 async fn resume(State(state): State<AppState>, ChatPath(id): ChatPath<String>) -> Response {
@@ -558,15 +607,12 @@ async fn resume(State(state): State<AppState>, ChatPath(id): ChatPath<String>) -
         Ok(None) => return not_found(),
         Err(_) => return (StatusCode::BAD_GATEWAY, Json(FailureCode::StorageCorrupt.failure())).into_response(),
     };
+    if metadata.runtime_kind != RuntimeKind::selected(metadata.purpose, &config) {
+        return (StatusCode::CONFLICT, Json(FailureCode::WorkflowIncompatible.failure())).into_response();
+    }
     let original = metadata.anchor_conversation_id.unwrap_or(metadata.conversation_id);
     if let Err(response) = check_purpose(metadata.purpose, &config, &state.chief, &metadata.chat_id) { return response; }
-    let map_plan = if metadata.purpose == Some(Purpose::Manager) {
-        match workflow::saved_scheduler_plan(&state, &metadata.chat_id) {
-            Ok(plan) => Some(plan),
-            Err(error) => return (StatusCode::BAD_GATEWAY, Json(error)).into_response(),
-        }
-    } else { None };
-    let Ok(chat) = Chat::new(metadata, Some(original), map_plan, state.chief) else { return identity_failed(); };
+    let Ok(chat) = Chat::new(metadata, Some(original), state.chief) else { return identity_failed(); };
     {
         use std::collections::hash_map::Entry;
         match runtime.chats.lock().unwrap().entry(chat.id.clone()) {
@@ -574,7 +620,7 @@ async fn resume(State(state): State<AppState>, ChatPath(id): ChatPath<String>) -
             Entry::Vacant(entry) => { entry.insert(Arc::clone(&chat)); }
         }
     }
-    startup(runtime, chat, config, String::new()).await
+    startup(runtime, chat, config, String::new(), None).await
 }
 
 fn existing_run(chat: &Chat) -> Response {
@@ -591,7 +637,7 @@ fn occupied() -> Response {
 
 fn check_purpose(purpose: Option<Purpose>, config: &PiDurableConfig, chief: &crate::chief::Authority, id: &str) -> Result<(), Response> {
     if purpose.is_none() { return Ok(()); }
-    if config.runtime_module.as_ref().is_none_or(|path| !path.is_file()) {
+    if RuntimeKind::selected(purpose, config).module_path(config).is_none_or(|path| !path.is_file()) {
         return Err(rejected(StatusCode::SERVICE_UNAVAILABLE, "durable-workflow-not-configured", "未配置可加载的 pi-durable workflow 模块。"));
     }
     if purpose == Some(Purpose::Manager) { return Ok(()); }
@@ -610,7 +656,7 @@ fn identity_failed() -> Response {
     rejected(StatusCode::INTERNAL_SERVER_ERROR, "durable-identity-failed", "无法分配 Chat 运行身份。")
 }
 
-async fn startup(runtime: Arc<Runtime>, chat: Arc<Chat>, config: PiDurableConfig, initial_input: String) -> Response {
+async fn startup(runtime: Arc<Runtime>, chat: Arc<Chat>, config: PiDurableConfig, initial_input: String, map_start: Option<map::MapStart>) -> Response {
     let mut observer = chat.status.subscribe();
     let cli = runtime.cli.clone();
     let proxy = runtime.proxy.clone();
@@ -619,7 +665,7 @@ async fn startup(runtime: Arc<Runtime>, chat: Arc<Chat>, config: PiDurableConfig
     let startup = tokio::spawn(async move {
         let mut ready = chat.status.subscribe();
         let job = Arc::clone(&chat);
-        if tokio::task::spawn_blocking(move || job.start(config, &cli, proxy.as_deref(), host)).await.is_err() {
+        if tokio::task::spawn_blocking(move || job.start(config, &cli, proxy.as_deref(), host, map_start)).await.is_err() {
             chat.fail(FailureCode::ProcessExited.failure());
         }
         if tokio::time::timeout(READY_TIMEOUT, ready.wait_for(|view| view.status != Status::Starting)).await.is_err() {
@@ -627,7 +673,7 @@ async fn startup(runtime: Arc<Runtime>, chat: Arc<Chat>, config: PiDurableConfig
             let _ = tokio::task::spawn_blocking(move || job.timeout()).await;
         }
         if !initial_input.trim().is_empty() && chat.status.borrow().status == Status::Ready {
-            let (_, result) = chat.dispatch_input("initial", &initial_input).await;
+            let (_, result) = chat.dispatch_input("initial", &initial_input, None).await;
             if matches!(result, InputResult::Failed { .. }) {
                 chat.status.send_modify(|view| view.initial_input_failure = Some(result));
             }
@@ -735,8 +781,9 @@ struct Input {
 #[derive(Serialize)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 enum Command<'a> {
-    Input { command_id: u64, request_id: &'a str, text: &'a str },
+    Input { command_id: u64, request_id: &'a str, text: &'a str, conversation_id: Option<u64> },
     Abort { command_id: u64 },
+    Approval { command_id: u64, confirmation_id: &'a str, approved: bool, #[serde(skip_serializing_if = "Option::is_none")] parameters: Option<&'a serde_json::Value> },
     Resume,
 }
 
@@ -757,8 +804,10 @@ enum InputResult {
     Failed { code: &'static str, message: &'static str },
 }
 
-struct Pending<'a> { id: u64, entries: &'a PendingInputs }
-impl Drop for Pending<'_> {
+struct ApprovalReply { accepted: bool, error: Option<native::WireError> }
+
+struct Pending<'a, T> { id: u64, entries: &'a PendingReplies<T> }
+impl<T> Drop for Pending<'_, T> {
     fn drop(&mut self) { self.entries.lock().unwrap().remove(&self.id); }
 }
 
@@ -772,21 +821,51 @@ async fn submit_input(State(state): State<AppState>, ChatPath(id): ChatPath<Stri
     {
         return rejected(StatusCode::BAD_REQUEST, "invalid-durable-input", "输入与请求标识必须非空，分别不得超过 64 KiB 和 128 字节。");
     }
-    let (status, result) = chat.dispatch_input(&input.request_id, &input.text).await;
+    let (status, result) = chat.dispatch_input(&input.request_id, &input.text, None).await;
     (status, Json(InputReceipt {
         chat_id: &chat.id, run_id: &chat.run_id, request_id: &input.request_id, result,
     })).into_response()
 }
 
 impl Chat {
-    async fn dispatch_input(&self, request_id: &str, text: &str) -> (StatusCode, InputResult) {
+    async fn answer_native_approval(&self, confirmation_id: &str, approved: bool, parameters: Option<&serde_json::Value>) -> Result<bool, Response> {
+        let command_id = self.next_command.fetch_add(1, Ordering::Relaxed);
+        let (tx, rx) = oneshot::channel::<ApprovalReply>();
+        self.approval_replies.lock().unwrap().insert(command_id, tx);
+        let _pending = Pending { id: command_id, entries: &self.approval_replies };
+        let stdin = Arc::clone(&self.stdin);
+        let status = self.status.clone();
+        let command = Command::Approval { command_id, confirmation_id, approved, parameters };
+        let bytes = encode_command(&command).expect("serializable approval command");
+        let write = tokio::task::spawn_blocking(move || -> io::Result<bool> {
+            let mut stdin = stdin.lock().unwrap();
+            if status.borrow().status != Status::Ready { return Ok(false); }
+            stdin.as_mut().ok_or(io::ErrorKind::BrokenPipe)?.write_all(&bytes)?;
+            Ok(true)
+        });
+        match tokio::time::timeout(INPUT_TIMEOUT, async {
+            match write.await.ok()?.ok()? {
+                true => rx.await.ok().map(Ok),
+                false => Some(Err(())),
+            }
+        }).await {
+            Ok(Some(Ok(reply))) => match reply.error {
+                Some(error) => Err(rejected_owned(StatusCode::BAD_REQUEST, "durable-parameter-invalid", error.message)),
+                None => Ok(reply.accepted),
+            },
+            Ok(Some(Err(()))) => Err(rejected(StatusCode::CONFLICT, "durable-run-not-ready", "该 Chat 运行实例当前不接受审批答复。")),
+            _ => Err(rejected(StatusCode::BAD_GATEWAY, "durable-approval-unconfirmed", "尚未确认审批答复；可重送同一决定。")),
+        }
+    }
+
+    async fn dispatch_input(&self, request_id: &str, text: &str, conversation_id: Option<u64>) -> (StatusCode, InputResult) {
         let command_id = self.next_command.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = oneshot::channel();
         self.pending.lock().unwrap().insert(command_id, tx);
         let _pending = Pending { id: command_id, entries: &self.pending };
         let stdin = Arc::clone(&self.stdin);
         let status = self.status.clone();
-        let command = Command::Input { command_id, request_id, text };
+        let command = Command::Input { command_id, request_id, text, conversation_id };
         let bytes = encode_command(&command).expect("serializable input command");
         let write = tokio::task::spawn_blocking(move || -> io::Result<bool> {
             let mut stdin = stdin.lock().unwrap();
@@ -863,7 +942,6 @@ async fn abort_chat(State(state): State<AppState>, ChatPath(id): ChatPath<String
         return rejected(StatusCode::CONFLICT, "durable-abort-unavailable", "该 Chat 运行实例当前不可中止。");
     }
     // Dispatch and track completion even when the HTTP client goes away.
-    chat.confirmations.cancel_all(&chat);
     let abort = tokio::spawn(async move {
         let writer = Arc::clone(&chat.stdin);
         let bytes = encode_command(&Command::Abort { command_id }).expect("serializable abort command");
@@ -941,8 +1019,8 @@ fn not_found() -> Response {
 }
 
 impl Chat {
-    fn new(metadata: history::StoredChat, resume_conversation: Option<u64>, map_plan: Option<serde_json::Value>, chief: Arc<crate::chief::Authority>) -> io::Result<Arc<Self>> {
-        let Metadata { chat_id: id, conversation_id, launch_run_id, launch, cwd, source_task_id, launch_options, purpose, instructions, .. } = metadata;
+    fn new(metadata: history::StoredChat, resume_conversation: Option<u64>, chief: Arc<crate::chief::Authority>) -> io::Result<Arc<Self>> {
+        let Metadata { chat_id: id, conversation_id, launch_run_id, launch, cwd, source_task_id, launch_options, purpose, runtime_kind, instructions, .. } = metadata;
         let run_id = crate::herdr::secure_id()?;
         let initial = View {
             chat_id: id.clone(), run_id: run_id.clone(), conversation_id: resume_conversation.map(|_| conversation_id),
@@ -952,13 +1030,15 @@ impl Chat {
             pid: None, failure: None, messages: VecDeque::new(), tools: Vec::new(), streaming_text: String::new(),
             working: false, input_completed: None, input_failure: None,
             abort: None, abort_completed: false, abort_failure: None, release_failure: None,
-            source_task_id, launch_options, initial_input_failure: None, purpose, confirmations: Vec::new(), workflow: None,
+            source_task_id, launch_options, initial_input_failure: None, purpose,
+            confirmations: (runtime_kind == RuntimeKind::Native).then(Vec::new), workflow: None,
         };
         Ok(Arc::new(Self {
-            id, run_id, launch, cwd, purpose, instructions, resume_conversation, map_plan, launch_run_id, receipts: Mutex::default(),
+            id, run_id, launch, cwd, purpose, instructions, resume_conversation, launch_run_id, receipts: Mutex::default(),
             status: watch::Sender::new(initial), process: Mutex::new(None),
             stdin: Arc::default(), next_command: AtomicU64::new(1), pending: Mutex::default(),
-            confirmations: workflow::Confirmations::default(), chief, chief_claim: Mutex::default(),
+            runtime_kind, approval_replies: Mutex::default(), native_node_replies: Mutex::default(), native_report_replies: Mutex::default(),
+            chief, chief_claim: Mutex::default(),
         }))
     }
 
@@ -969,7 +1049,8 @@ impl Chat {
         let view = self.status.borrow();
         serde_json::to_vec(&Metadata { chat_id: self.id.as_str(), conversation_id, anchor_conversation_id,
             launch_run_id: (self.purpose == Some(Purpose::Manager)).then(|| self.launch_run_id.as_deref().unwrap_or(&self.run_id)),
-            workflow_version: self.purpose.map(|_| 2), cwd: self.cwd.as_str(), launch: &self.launch,
+            runtime_kind: self.runtime_kind,
+            cwd: self.cwd.as_str(), launch: &self.launch,
             source_task_id: view.source_task_id.as_deref(), launch_options: view.launch_options.as_ref(),
             purpose: self.purpose, instructions: self.instructions.as_deref(),
         }).expect("serializable Chat metadata")
@@ -982,15 +1063,25 @@ impl Chat {
     }
 
     fn close_workflow(&self) {
-        self.confirmations.cancel_all(self);
+        if self.runtime_kind == RuntimeKind::Native {
+            self.approval_replies.lock().unwrap().clear();
+            self.native_node_replies.lock().unwrap().clear();
+            self.native_report_replies.lock().unwrap().clear();
+            self.status.send_if_modified(|view| {
+                let Some(approvals) = &mut view.confirmations else { return false; };
+                if approvals.is_empty() { return false; }
+                approvals.clear();
+                true
+            });
+        }
         if let Some(claim) = self.chief_claim.lock().unwrap().take() { let _ = self.chief.release(&claim); }
     }
 
-    fn start(self: Arc<Self>, config: PiDurableConfig, cli: &Path, proxy: Option<&str>, host: std::sync::Weak<AppState>) {
-        if let Err(failure) = self.start_process(config, cli, proxy, host) { self.fail(failure); }
+    fn start(self: Arc<Self>, config: PiDurableConfig, cli: &Path, proxy: Option<&str>, host: std::sync::Weak<AppState>, map_start: Option<map::MapStart>) {
+        if let Err(failure) = self.start_process(config, cli, proxy, host, map_start) { self.fail(failure); }
     }
 
-    fn start_process(self: &Arc<Self>, config: PiDurableConfig, cli: &Path, proxy: Option<&str>, host: std::sync::Weak<AppState>) -> Result<(), Failure> {
+    fn start_process(self: &Arc<Self>, config: PiDurableConfig, cli: &Path, proxy: Option<&str>, host: std::sync::Weak<AppState>, map_start: Option<map::MapStart>) -> Result<(), Failure> {
         let Some(executable) = resolve_node(&config.node) else { return Err(FailureCode::NodeNotFound.failure()); };
         if !cli.is_file() { return Err(FailureCode::CliNotFound.failure()); }
         let storage = config.data_directory.join(&self.id);
@@ -1028,13 +1119,17 @@ impl Chat {
             proxy, database: &storage.join(DATABASE), conversation_id: self.resume_conversation,
             manager_conversation_id: if self.purpose == Some(Purpose::Manager) { self.status.borrow().conversation_id } else { None },
             model: &self.launch.model, thinking: self.launch.thinking,
-            workflow: self.purpose.map(|purpose| {
-                let module_path = config.runtime_module.as_deref().expect("workflow module validated");
-                match purpose {
-                    Purpose::Chief => WorkflowInit::Chief { module_path, instructions: self.instructions.as_deref() },
-                    Purpose::Manager => WorkflowInit::ManagerStart { module_path, launch_id: &self.id, plan: self.map_plan.as_ref().expect("standalone plan validated") },
+            native_workflow: config.native_workflow.as_ref().filter(|_| self.runtime_kind == RuntimeKind::Native),
+            native_map: match &map_start {
+                Some(map::MapStart::Native { map, definition, request, parameters, files }) => Some(NativeMapInit::Start {
+                    launch_id: &self.id, map, definition, request, parameters, files,
+                    instructions: self.instructions.as_deref().expect("native manager instructions prepared"), thinking_level: self.launch.thinking,
+                }),
+                None if self.runtime_kind == RuntimeKind::Native && self.purpose == Some(Purpose::Manager) => {
+                    Some(NativeMapInit::Resume { launch_id: &self.id })
                 }
-            }),
+                _ => None,
+            },
         };
         let bytes = encode_command(&init).expect("serializable Chat initialization");
         *self.stdin.lock().unwrap() = Some(stdin);
@@ -1096,13 +1191,17 @@ impl Chat {
                         files.publish_checked(&path, &bytes, PublishMode::Create, |_| Ok(()), |error| error)
                     }).and_then(|result| result).map_err(|error| FailureCode::StorageInitialization.io(error))?;
                 }
+                if self.resume_conversation.is_some() && self.runtime_kind == RuntimeKind::Native {
+                    let command = encode_command(&Command::Resume).expect("serializable Resume command");
+                    write_pipe(&self.stdin, &command).map_err(|error| FailureCode::InvalidProtocol.io(error))?;
+                }
                 self.status.send_modify(|view| {
                     view.conversation_id = Some(visible);
                     view.anchor_conversation_id = Some(conversation_id);
                     view.pid = Some(pid);
                     view.status = Status::Ready;
                 });
-                if self.resume_conversation.is_some() {
+                if self.resume_conversation.is_some() && self.runtime_kind.is_legacy() {
                     let command = encode_command(&Command::Resume).expect("serializable Resume command");
                     write_pipe(&self.stdin, &command).map_err(|error| FailureCode::InvalidProtocol.io(error))?;
                 }
@@ -1131,13 +1230,39 @@ impl Chat {
                 });
                 Ok(())
             }
-            RuntimeEvent::Operation { operation_id, conversation_id, operation } => {
-                let state = host.upgrade().ok_or_else(|| FailureCode::InvalidProtocol.failure())?;
-                tokio::spawn(workflow::handle(state, self.clone(), operation_id, conversation_id, operation));
+            RuntimeEvent::NativeProjection { calls, confirmations } if self.runtime_kind == RuntimeKind::Native => {
+                self.status.send_if_modified(|view| {
+                    if !matches!(view.status, Status::Ready | Status::Aborting) { return false; }
+                    view.workflow = Some(serde_json::json!({"calls":calls}));
+                    view.confirmations = Some(confirmations);
+                    true
+                });
                 Ok(())
             }
-            RuntimeEvent::Workflow { calls } if self.purpose.is_some() => {
-                self.status.send_modify(|view| view.workflow = Some(serde_json::json!({"calls":calls})));
+            RuntimeEvent::ApprovalAnswered { command_id, accepted, error } if self.runtime_kind == RuntimeKind::Native => {
+                if let Some(sender) = self.approval_replies.lock().unwrap().remove(&command_id) {
+                    let _ = sender.send(ApprovalReply { accepted, error });
+                }
+                Ok(())
+            }
+            event @ (RuntimeEvent::NativeNodeResult { .. } | RuntimeEvent::NativeChiefReportResult { .. })
+                if self.runtime_kind == RuntimeKind::Native => {
+                let (replies, command_id, ok, value, error) = match event {
+                    RuntimeEvent::NativeNodeResult { command_id, ok, value, error } => (&self.native_node_replies, command_id, ok, value, error),
+                    RuntimeEvent::NativeChiefReportResult { command_id, ok, value, error } => (&self.native_report_replies, command_id, ok, value, error),
+                    _ => unreachable!("native command result"),
+                };
+                let reply = match (ok, error) {
+                    (true, None) => Ok(value),
+                    (false, Some(error)) => Err(error),
+                    _ => return Err(FailureCode::InvalidProtocol.failure()),
+                };
+                if let Some(sender) = replies.lock().unwrap().remove(&command_id) { let _ = sender.send(reply); }
+                Ok(())
+            }
+            RuntimeEvent::Operation { operation_id, conversation_id, operation } if self.runtime_kind == RuntimeKind::Native => {
+                let state = host.upgrade().ok_or_else(|| FailureCode::InvalidProtocol.failure())?;
+                tokio::spawn(native::handle(state, self.clone(), operation_id, conversation_id, operation));
                 Ok(())
             }
             RuntimeEvent::Conversation { conversation_id, messages, tools, streaming_text, working } => {

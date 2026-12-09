@@ -55,7 +55,6 @@ async fn live_edit_script_validation_reads_bound_source_without_running_it() {
     assert_eq!(ok(post_json_over_tcp(backend.addr, url, &body).await), json!({"valid":true}));
     let zone = fixture.path().join("selected");
     assert!(!wait_until(std::time::Duration::from_millis(350), || zone.join(".trigger").exists() || zone.join("script-effect.txt").exists()).await);
-    assert_eq!(ok(get_over_tcp(backend.addr, "/api/workflow/runs").await)["runs"], json!([]));
 }
 
 // P11/P14/P19: a fake Chat, wrong cwd, or omitted/normalized input cannot
@@ -90,8 +89,6 @@ export default async function(context) {
     let mut feed = crate::common::sse::SseConnection::open(backend.addr, "/api/sessions/events", &[]).await;
     assert_eq!(feed.status, 200);
     assert_eq!(feed.next_event("snapshot").await.json()["sessions"], json!([]));
-    let runs = ok(get_over_tcp(backend.addr, "/api/workflow/runs").await);
-    assert_eq!(runs["runs"], json!([]));
     assert!(fixture.host.calls().is_empty(), "{:?}", fixture.host.calls());
 }
 

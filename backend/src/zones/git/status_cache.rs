@@ -4,25 +4,44 @@ use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use crate::zones::git::{GitError, GitStatus};
 use crate::zones;
+use crate::zones::git::{GitError, GitStatus, GitSummary};
 
-type StatusResult = Result<GitStatus, GitError>;
-type SharedResult = Result<Arc<GitStatus>, GitError>;
-#[derive(Default)]
-struct Entry {
+type SharedResult<T> = Result<Arc<T>, GitError>;
+
+struct Entry<T> {
     generation: u64,
-    value: Option<(Instant, Arc<GitStatus>)>,
-    flight: Option<Arc<Flight>>,
+    value: Option<(Instant, Arc<T>)>,
+    flight: Option<Arc<Flight<T>>>,
 }
-#[derive(Default)]
-struct Flight {
-    result: Mutex<Option<SharedResult>>,
+
+impl<T> Default for Entry<T> {
+    fn default() -> Self {
+        Self {
+            generation: 0,
+            value: None,
+            flight: None,
+        }
+    }
+}
+
+struct Flight<T> {
+    result: Mutex<Option<SharedResult<T>>>,
     completed: Condvar,
 }
-pub struct StatusCache {
+
+impl<T> Default for Flight<T> {
+    fn default() -> Self {
+        Self {
+            result: Mutex::new(None),
+            completed: Condvar::new(),
+        }
+    }
+}
+
+struct SharedCache<T> {
     ttl: Duration,
-    entries: Mutex<HashMap<String, Entry>>,
+    entries: Mutex<HashMap<String, Entry<T>>>,
 }
 
 pub(crate) fn key(path: &str) -> String {
@@ -30,15 +49,15 @@ pub(crate) fn key(path: &str) -> String {
     zones::path_key(&zones::display_path(&canonical))
 }
 
-impl StatusCache {
-    pub fn new(ttl: Duration) -> Self {
+impl<T: Clone> SharedCache<T> {
+    fn new(ttl: Duration) -> Self {
         Self {
             ttl,
             entries: Mutex::new(HashMap::new()),
         }
     }
 
-    pub fn invalidate(&self, path: &str) {
+    fn invalidate(&self, path: &str) {
         let mut entries = self.entries.lock().unwrap_or_else(|p| p.into_inner());
         let entry = entries.entry(key(path)).or_default();
         entry.generation = entry.generation.wrapping_add(1);
@@ -47,12 +66,12 @@ impl StatusCache {
         entry.flight = None;
     }
 
-    pub fn read(
+    fn read(
         &self,
         path: &str,
         force: bool,
-        mut load: impl FnMut() -> StatusResult,
-    ) -> StatusResult {
+        mut load: impl FnMut() -> Result<T, GitError>,
+    ) -> Result<T, GitError> {
         let key = key(path);
         let mut force = force;
         loop {
@@ -67,9 +86,7 @@ impl StatusCache {
                         .as_ref()
                         .is_some_and(|(at, _)| at.elapsed() < self.ttl)
                 {
-                    let mut status = (*entry.value.as_ref().unwrap().1).clone();
-                    path.clone_into(&mut status.zone);
-                    return Ok(status);
+                    return Ok((*entry.value.as_ref().unwrap().1).clone());
                 } else {
                     let flight = Arc::new(Flight::default());
                     entry.flight = Some(Arc::clone(&flight));
@@ -85,7 +102,7 @@ impl StatusCache {
                         entry.value = result
                             .as_ref()
                             .ok()
-                            .map(|status| (Instant::now(), Arc::clone(status)));
+                            .map(|value| (Instant::now(), Arc::clone(value)));
                         entry.flight = None;
                     }
                     *flight.result.lock().unwrap_or_else(|p| p.into_inner()) = Some(result.clone());
@@ -107,12 +124,63 @@ impl StatusCache {
                 force = false;
                 continue;
             }
-            return result.map(|status| {
-                let mut status = (*status).clone();
-                path.clone_into(&mut status.zone);
-                status
-            });
+            return result.map(|value| (*value).clone());
         }
+    }
+}
+
+/// 完整 Git 状态缓存；详情与提交审查使用。
+pub struct StatusCache {
+    inner: SharedCache<GitStatus>,
+}
+
+impl StatusCache {
+    pub fn new(ttl: Duration) -> Self {
+        Self {
+            inner: SharedCache::new(ttl),
+        }
+    }
+
+    pub fn invalidate(&self, path: &str) {
+        self.inner.invalidate(path);
+    }
+
+    pub fn read(
+        &self,
+        path: &str,
+        force: bool,
+        load: impl FnMut() -> Result<GitStatus, GitError>,
+    ) -> Result<GitStatus, GitError> {
+        self.inner.read(path, force, load).map(|mut status| {
+            path.clone_into(&mut status.zone);
+            status
+        })
+    }
+}
+
+/// 首页摘要缓存；不保存审查标识与提交流程原因。
+pub struct SummaryCache {
+    inner: SharedCache<GitSummary>,
+}
+
+impl SummaryCache {
+    pub fn new(ttl: Duration) -> Self {
+        Self {
+            inner: SharedCache::new(ttl),
+        }
+    }
+
+    pub fn invalidate(&self, path: &str) {
+        self.inner.invalidate(path);
+    }
+
+    pub fn read(
+        &self,
+        path: &str,
+        force: bool,
+        load: impl FnMut() -> Result<GitSummary, GitError>,
+    ) -> Result<GitSummary, GitError> {
+        self.inner.read(path, force, load)
     }
 }
 
@@ -149,7 +217,7 @@ mod tests {
             cache.read("cache-zone", false, load).unwrap().zone,
             "cache-zone"
         );
-        let completed = cache.entries.lock().unwrap()[&key("cache-zone")]
+        let completed = cache.inner.entries.lock().unwrap()[&key("cache-zone")]
             .value
             .as_ref()
             .unwrap()
@@ -157,7 +225,7 @@ mod tests {
         cache.read("cache-zone", false, load).unwrap();
         assert_eq!(calls.load(Ordering::SeqCst), 1);
         assert_eq!(
-            cache.entries.lock().unwrap()[&key("cache-zone")]
+            cache.inner.entries.lock().unwrap()[&key("cache-zone")]
                 .value
                 .as_ref()
                 .unwrap()
@@ -167,6 +235,7 @@ mod tests {
         cache.read("cache-zone", true, load).unwrap();
         assert_eq!(calls.load(Ordering::SeqCst), 2);
         cache
+            .inner
             .entries
             .lock()
             .unwrap()
@@ -253,7 +322,7 @@ mod tests {
         loop {
             assert!(Instant::now() < deadline, "follower did not join");
             let joined = {
-                let entries = cache.entries.lock().unwrap();
+                let entries = cache.inner.entries.lock().unwrap();
                 Arc::strong_count(entries[&key("failure-flight")].flight.as_ref().unwrap()) >= 3
             };
             if joined {
@@ -320,7 +389,7 @@ mod tests {
                 "followers did not join the existing flight"
             );
             let joined = {
-                let entries = cache.entries.lock().unwrap();
+                let entries = cache.inner.entries.lock().unwrap();
                 Arc::strong_count(entries[&key("flight-zone")].flight.as_ref().unwrap()) >= 4
             };
             if joined {
@@ -332,5 +401,35 @@ mod tests {
         assert_eq!(owner.join().unwrap().branch.as_deref(), Some("shared"));
         assert_eq!(follower.join().unwrap().branch.as_deref(), Some("shared"));
         assert_eq!(ordinary.join().unwrap().branch.as_deref(), Some("shared"));
+    }
+
+    #[test]
+    fn summary_cache_caches_and_invalidates() {
+        let cache = SummaryCache::new(Duration::from_secs(10));
+        let calls = AtomicUsize::new(0);
+        let load = || {
+            calls.fetch_add(1, Ordering::SeqCst);
+            Ok(GitSummary {
+                repository: true,
+                branch: Some("main".to_string()),
+                detached: false,
+                pending_count: 0,
+                conflict: false,
+                sync: Default::default(),
+            })
+        };
+        assert_eq!(
+            cache
+                .read("summary-zone", false, load)
+                .unwrap()
+                .branch
+                .as_deref(),
+            Some("main")
+        );
+        cache.read("summary-zone", false, load).unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        cache.invalidate("summary-zone");
+        cache.read("summary-zone", false, load).unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
     }
 }

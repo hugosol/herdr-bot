@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import Markdown from 'react-markdown'
 import './durable-chat.css'
+import { NativeMapApproval } from './NativeMapApproval'
 import { OperationConfirmation } from './OperationConfirmation'
 import { confirmDurableOperation, type DurableConfirmation, fetchDurableTranscript, observeDurableChats, operateDurableChat, sendDurableInput, type DurableChat, type DurableSnapshot, type DurableTranscript } from '../controllers/chatController'
 
@@ -240,94 +241,140 @@ function Composer({ chat, unavailable }: { chat: DurableChat; unavailable: boole
   </form>
 }
 
-type ConfirmationDecision =
-  | { kind: 'submitting' }
-  | { kind: 'uncertain'; message: string }
-  | { kind: 'closed'; message: string; error?: boolean }
-
-const definitiveConfirmationRejections = {
-  'durable-chat-not-found': true,
-  'durable-run-mismatch': true,
-  'durable-operation-conflict': true,
-  'durable-operation-forbidden': true,
-}
-
 const UNKNOWN_CONFIRMATION = '未确认审核结果；不自动重发。'
 
-function ConfirmationQueue({ chat, confirmations, active }: {
-  chat: DurableChat; confirmations?: DurableConfirmation[]; active: boolean
+type NativeConfirmation = Extract<DurableConfirmation, { replaySafe: true }>
+
+type NativeApprovalIntent = Pick<NativeConfirmation, 'confirmationId' | 'title'> & {
+  approved: boolean
+  parameters?: Record<string, unknown>
+  feedback?: string
+}
+
+function storedApprovalIntents(key: string): NativeApprovalIntent[] {
+  const intents: unknown = JSON.parse(localStorage.getItem(key) ?? '[]')
+  if (!Array.isArray(intents) || !intents.every(item => item && typeof item.confirmationId === 'string' &&
+    typeof item.title === 'string' && typeof item.approved === 'boolean' &&
+    (item.parameters === undefined || (typeof item.parameters === 'object' && item.parameters !== null && !Array.isArray(item.parameters))) &&
+    (item.feedback === undefined || typeof item.feedback === 'string'))) throw new Error('Invalid saved approval decisions')
+  return intents
+}
+
+function NativeConfirmationQueue({ chat, confirmations, active }: {
+  chat: DurableChat; confirmations?: NativeConfirmation[]; active: boolean
 }) {
-  const key = `pi-durable:confirmations:${chat.runId}`
-  const [decisions, setDecisions] = useState(() => {
-    const restored = new Map<string, ConfirmationDecision>()
-    try {
-      const ids: unknown = JSON.parse(sessionStorage.getItem(key) ?? '[]')
-      if (Array.isArray(ids)) for (const id of ids) {
-        if (typeof id === 'string') restored.set(id, { kind: 'uncertain', message: UNKNOWN_CONFIRMATION })
-      }
-    } catch { /* Unreadable approval state is not used. */ }
-    return restored
+  const key = `pi-durable:approval-intents:${chat.chatId}`
+  const [intents, setIntents] = useState(() => {
+    try { return storedApprovalIntents(key) } catch { return [] }
   })
-  const attempted = useRef<Set<string> | null>(null)
-  const [shown, setShown] = useState<{ id: string; expiresAt: number }>()
-  const [notice, setNotice] = useState<{ message: string; error?: boolean }>()
-  const queue = confirmations?.filter(item => decisions.get(item.confirmationId)?.kind !== 'closed')
-  const confirmation = queue?.find(item => item.confirmationId === shown?.id) ?? queue?.[0]
-  const id = confirmation?.confirmationId
-  const expiresAt = confirmation?.expiresAt
-  useLayoutEffect(() => {
-    if (shown?.id === id) return
-    if (shown && !decisions.has(shown.id)) {
-      setNotice({ message: Date.now() >= shown.expiresAt ? '本次审核已过期。' : '本次审核已取消。' })
-    }
-    setShown(id !== undefined && expiresAt !== undefined ? { id, expiresAt } : undefined)
-  }, [id, expiresAt, shown, decisions])
-  const decision = id ? decisions.get(id) : undefined
+  const [dismissed, setDismissed] = useState(() => new Set<string>())
+  const [settled, setSettled] = useState(() => new Set<string>())
+  const inFlight = useRef(false)
+  const drafts = useRef(new Map<string, Record<string, Record<string, unknown>>>())
+  const [sending, setSending] = useState<string>()
+  const [feedback, setFeedback] = useState<{ id: string; message: string; error?: boolean }>()
 
-  function record(id: string, outcome: ConfirmationDecision) {
-    setDecisions(current => new Map(current).set(id, outcome))
-    if (outcome.kind === 'closed') setNotice(outcome)
-    else if (outcome.kind === 'uncertain') setNotice({ message: outcome.message, error: true })
-  }
+  useEffect(() => {
+    function refresh(event: StorageEvent) {
+      if (event.key !== key) return
+      try { setIntents(storedApprovalIntents(key)) } catch { /* Keep the last readable intents. */ }
+    }
+    window.addEventListener('storage', refresh)
+    return () => window.removeEventListener('storage', refresh)
+  }, [key])
 
-  async function decide(approved: boolean) {
-    if (!confirmation || !id || !active || decision?.kind === 'submitting') return
-    if (decision?.kind === 'uncertain') {
-      record(id, { kind: 'closed', message: decision.message, error: true })
-      return
-    }
-    if (Date.now() >= confirmation.expiresAt) {
-      record(id, { kind: 'closed', message: '本次审核已过期。' })
-      return
-    }
-    const sent = attempted.current ??= new Set(decisions.keys())
-    if (sent.has(id)) return
-    sent.add(id)
+  async function answer(intent: NativeApprovalIntent, retry: boolean) {
+    const { confirmationId: id, approved, parameters, feedback: rejection } = intent
+    if (!active || inFlight.current || settled.has(id)) return
     try {
-      sessionStorage.setItem(key, JSON.stringify([...sent]))
+      const stored = storedApprovalIntents(key)
+      const previous = stored.find(item => item.confirmationId === id)
+      if (previous && (!retry || previous.approved !== approved)) {
+        setIntents(stored)
+        return
+      }
+      if (!previous) stored.push(intent)
+      localStorage.setItem(key, JSON.stringify(stored))
+      setIntents(stored)
     } catch {
-      record(id, { kind: 'closed', message: '无法保存本次审核标识；未提交审核。', error: true })
+      setFeedback({ id, error: true, message: '无法保存本次审核决定；未提交审核。' })
       return
     }
-    setNotice(undefined)
-    record(id, { kind: 'submitting' })
-    const receipt = await confirmDurableOperation(chat, id, approved)
-    if (receipt.kind === 'ok') {
-      record(id, { kind: 'closed', message: approved ? '批准已提交，不代表业务已完成。' : '已拒绝本次操作。' })
-    } else if (receipt.kind === 'rejected' && Object.hasOwn(definitiveConfirmationRejections, receipt.code)) {
-      record(id, { kind: 'closed', message: receipt.message, error: true })
-    } else {
-      record(id, { kind: 'uncertain', message: UNKNOWN_CONFIRMATION })
+    inFlight.current = true
+    setSending(id)
+    setFeedback(undefined)
+    const receipt = await confirmDurableOperation(chat, id, approved, parameters)
+    inFlight.current = false
+    setSending(undefined)
+    if (receipt.kind === 'rejected') {
+      setFeedback({ id, message: receipt.message, error: true })
+      if (receipt.code === 'durable-parameter-invalid') {
+        try {
+          const remaining = storedApprovalIntents(key).filter(item => item.confirmationId !== id || item.approved !== approved)
+          if (remaining.length) localStorage.setItem(key, JSON.stringify(remaining))
+          else localStorage.removeItem(key)
+          setIntents(remaining)
+        } catch { /* The form remains available for a new attempt. */ }
+      }
     }
+    if (receipt.kind !== 'ok' && !(receipt.kind === 'rejected' && receipt.code === 'durable-approval-unavailable')) return
+
+    setSettled(current => new Set(current).add(id))
+    drafts.current.delete(id)
+    try {
+      const remaining = storedApprovalIntents(key).filter(item => item.confirmationId !== id || item.approved !== approved)
+      if (remaining.length) localStorage.setItem(key, JSON.stringify(remaining))
+      else localStorage.removeItem(key)
+      setIntents(remaining)
+    } catch { /* A failed cleanup leaves only the same decision available after reload. */ }
+    if (receipt.kind === 'ok' && approved) { setFeedback({ id, message: '批准已提交，不代表业务已完成。' }); return }
+    if (receipt.kind !== 'ok') return
+    if (rejection?.trim()) {
+      const sent = await sendDurableInput(chat, `approval-feedback:${id}`, rejection)
+      if (sent.kind !== 'ok') { setFeedback({ id, error: true, message: sent.kind === 'rejected' ? sent.message : '拒绝已提交；反馈未确认。' }); return }
+    }
+    setFeedback({ id, message: '已拒绝本次操作。' })
   }
 
+  if (!active) return null
+  const pending = confirmations?.filter(item => !settled.has(item.confirmationId) &&
+    !intents.some(intent => intent.confirmationId === item.confirmationId))
+  const review = sending === undefined ? pending?.find(item => !dismissed.has(item.confirmationId)) : undefined
   return <>
-    {active && confirmation && <OperationConfirmation key={id}
-      title={confirmation.title} message={confirmation.message} expiresAt={confirmation.expiresAt}
-      busy={decision?.kind === 'submitting'} error={decision?.kind === 'uncertain' ? decision.message : null}
-      approveDisabled={decision?.kind === 'uncertain'} onApprove={() => void decide(true)} onReject={() => void decide(false)} />}
-    {notice && !(active && decision?.kind === 'uncertain') && <p role={notice.error ? 'alert' : 'status'}>{notice.message}</p>}
+    {review && (review.form === undefined
+      ? <OperationConfirmation key={review.confirmationId}
+        title={review.title} message={review.message} expiresAt={review.expiresAt}
+        busy={false} error={feedback?.id === review.confirmationId ? feedback.message : null}
+        onApprove={() => void answer({ confirmationId: review.confirmationId, title: review.title, approved: true }, false)}
+        onReject={() => void answer({ confirmationId: review.confirmationId, title: review.title, approved: false }, false)}
+        onDismiss={() => setDismissed(current => new Set(current).add(review.confirmationId))} />
+      : <NativeMapApproval key={review.confirmationId}
+        title={review.title} message={review.message} form={review.form}
+        initial={drafts.current.get(review.confirmationId)}
+        busy={false} error={feedback?.id === review.confirmationId ? feedback.message : null}
+        onDraft={values => drafts.current.set(review.confirmationId, values)}
+        onApprove={parameters => void answer({ confirmationId: review.confirmationId, title: review.title, approved: true, parameters }, false)}
+        onReject={text => void answer({ confirmationId: review.confirmationId, title: review.title, approved: false, feedback: text }, false)}
+        onDismiss={() => setDismissed(current => new Set(current).add(review.confirmationId))} />)}
+    {pending?.map(item => dismissed.has(item.confirmationId) && <button key={item.confirmationId}
+      type="button" className="zone-dialog__cancel" disabled={sending !== undefined} onClick={() => setDismissed(current => {
+        const next = new Set(current)
+        next.delete(item.confirmationId)
+        return next
+      })}>查看待审核操作：{item.title}</button>)}
+    {intents.map(intent => !settled.has(intent.confirmationId) && <section key={intent.confirmationId} aria-label={intent.title}>
+      <p>{intent.title} · {intent.approved ? '批准' : '拒绝'}</p>
+      {sending === intent.confirmationId ? <p role="status">正在提交审核…</p> : <p role="alert">{UNKNOWN_CONFIRMATION}</p>}
+      <button type="button" className="zone-dialog__cancel" disabled={sending !== undefined}
+        onClick={() => void answer(intent, true)}>按原决定重试{intent.approved ? '批准' : '拒绝'}</button>
+    </section>)}
+    {feedback && feedback.id !== review?.confirmationId && <p role={feedback.error ? 'alert' : 'status'}>{feedback.message}</p>}
   </>
+}
+
+function WorkflowOutputs({ outputs }: { outputs?: { id: string; path: string }[] }) {
+  if (!outputs?.length) return null
+  return <ul aria-label="输出">{outputs.map(output => <li key={output.id}>{output.id}：{output.path}</li>)}</ul>
 }
 
 type Operation = { pending?: boolean; error?: string }
@@ -467,6 +514,8 @@ export function DurableChatWorkspace({ chats, selectedId, active = true, onSelec
       const unavailable = Boolean(aborting || releasing || releaseError || (snapshot?.status ?? chat.status) !== 'ready')
       const failure = snapshot?.failure ?? chat.failure
       const feedback = tabFeedback(snapshot, chat, operation)
+      const isSelected = active && selectedId === chat.chatId
+      const canConfirm = isSelected && !unavailable
       return <section className="durable-conversation" key={chat.runId} role="tabpanel" id={'durable-chat-' + chat.chatId}
         aria-labelledby={'durable-tab-' + chat.chatId} hidden={selectedId !== chat.chatId}>
         <header className="durable-conversation-header">
@@ -492,12 +541,19 @@ export function DurableChatWorkspace({ chats, selectedId, active = true, onSelec
           {snapshot.workflow.calls.map(call => <section key={call.callId} aria-label={call.mapTitle + ' ' + call.callId}>
             <h3>{call.mapTitle} · {call.status === 'finished' ? '已结束' : call.status === 'cancelled' ? '已取消' : '执行中'}</h3>
             <small>{call.callId}{call.parentCallId && ' · 父调用 ' + call.parentCallId}</small>
-            <ul>{call.nodes.map(node => <li key={node.nodeId}>{node.nodeId} · {node.status}</li>)}</ul>
+            <ul>{call.nodes.map(node => <li key={node.nodeId}>
+              {node.nodeId} · {node.status}
+              {node.approved && <span> · {node.approved === 'manual' ? '人工批准' : '自动批准'}</span>}
+              {node.collected !== undefined && <span> · {node.collected ? '已收集' : '未收集'}</span>}
+              {node.latestReportBody && <p>{node.latestReportBody}</p>}
+              <WorkflowOutputs outputs={node.outputs} />
+            </li>)}</ul>
+            <WorkflowOutputs outputs={call.outputs} />
           </section>)}
         </details>}
-        <ConfirmationQueue chat={chat} confirmations={snapshot?.confirmations} active={active && selectedId === chat.chatId && !unavailable} />
+        <NativeConfirmationQueue chat={chat} confirmations={snapshot?.confirmations?.filter(item => item.replaySafe === true)} active={canConfirm} />
         </div>
-        <TranscriptViewport transcript={transcript} snapshot={snapshot} active={active && selectedId === chat.chatId} />
+        <TranscriptViewport transcript={transcript} snapshot={snapshot} active={isSelected} />
         <Composer chat={chat} unavailable={unavailable} />
       </section>
     })}

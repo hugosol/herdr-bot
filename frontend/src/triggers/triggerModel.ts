@@ -3,21 +3,19 @@ import { listMaps, type MapCatalog } from '../controllers/schedulerController'
 import { fetchTasks, type Task, type TaskOptions } from '../controllers/taskController'
 import type { TriggerItem } from '../controllers/triggerController'
 import type { ChatLaunchOptions } from '../chats/ChatLaunchFields'
-import type { RunPreflightInput } from '../controllers/workflowController'
 import { fetchZones, type ZoneRegistration } from '../controllers/zoneController'
 
 export type TriggerCondition = { type: 'startup' } | { type: 'once'; at: string } | { type: 'cron'; expression: string; time_zone: string }
 export const CONDITION_NAMES = { startup: '后端启动', once: '指定时间', cron: 'Cron 定时' }
 export type TriggerFile = { id: string; zone_id: string; path: string }
-export type GithubExploration = NonNullable<RunPreflightInput['githubExploration']>
-export type BotAction = { kind: 'bot'; botId?: string; managerId?: string; zone?: string; input?: string; files: TriggerFile[]; launch?: ChatLaunchOptions; github?: GithubExploration }
+export type BotAction = { kind: 'bot'; botId?: string; managerId?: string; zone?: string; input?: string; files: TriggerFile[]; launch?: ChatLaunchOptions; parameters?: Record<string, Record<string, unknown>> }
 export type TriggerAction = BotAction | { kind: 'message'; destination: string; input?: string }
 export type BotKind = 'task' | 'map' | 'script'
 export const BOT_KIND_NAMES = { task: 'Task', map: 'Map', script: 'Script' }
 
 export type CallBot = {
   type: 'call_bot'; bot_id: string; zone_id: string; input: string; file_inputs: TriggerFile[];
-  manager_task_id?: string; task_launch?: ChatLaunchOptions; github_exploration?: GithubExploration;
+  manager_task_id?: string; task_launch?: ChatLaunchOptions; parameters?: Record<string, Record<string, unknown>>;
 }
 
 export type Trigger = {
@@ -65,11 +63,10 @@ function readLaunch(value: unknown): ChatLaunchOptions | undefined {
   }
 }
 
-function readGithub(value: unknown): GithubExploration | undefined {
-  const github = object(value)
-  if (typeof github?.githubUrl === 'string' && typeof github.parentDirectory === 'string') {
-    return { githubUrl: github.githubUrl, parentDirectory: github.parentDirectory }
-  }
+function readParameters(value: unknown): Record<string, Record<string, unknown>> | undefined {
+  const parameters = object(value)
+  if (!parameters || !Object.values(parameters).every(item => object(item))) return
+  return parameters as Record<string, Record<string, unknown>>
 }
 
 export function readAction(value: unknown): TriggerAction | null {
@@ -85,7 +82,7 @@ export function readAction(value: unknown): TriggerAction | null {
       }
     }
     return { kind: 'bot', botId: string(action.bot_id), managerId: string(action.manager_task_id), zone: string(action.zone_id), input: string(action.input), files,
-      launch: readLaunch(action.task_launch), github: readGithub(action.github_exploration) }
+      launch: readLaunch(action.task_launch), parameters: readParameters(action.parameters) }
   }
   if (action?.type === 'send_message') {
     const target = object(action.target)

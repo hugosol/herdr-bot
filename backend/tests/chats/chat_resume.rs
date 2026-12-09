@@ -328,73 +328,6 @@ async fn session_identity_fork_groups_online_and_retained_offline_registration_b
 
 // Public chief locate after a controlled same-process session switch. A stale
 // registration cannot focus B; a fresh admission must verify B in that Pane.
-#[tokio::test]
-async fn session_identity_fork_groups_locate_rejects_the_old_identity_and_resolves_the_new_registration() {
-    let root = TempDir::new("precise terminal session switch");
-    let herdr = HerdrFixture::new("precise terminal session switch");
-    let config = config(&root, &herdr);
-    let a = root.path().join("selected-a.jsonl");
-    let b = root.path().join("selected-b.jsonl");
-    let records: Vec<_> = [("native-a", &a), ("native-b", &b)].into_iter().map(|(id, file)| {
-        std::fs::write(file, format!("{}\n", json!({"type":"session","id":id,"cwd":root.path()}))).unwrap();
-        json!({"chatId":"history-chat","sessionId":id,"sessionName":"Same name","agentType":"omp","cwd":root.path(),"sessionFile":file,"firstRecordedAt":1,
-            "launchOptions":{"agent":"omp","taskType":"chief","role":"chief","workspaceName":"bot-playground",
-                "trigger":{"model":"default","thinking":"default","prompt":""},"providerModel":null,"suite":null}})
-    }).collect();
-    std::fs::write(&config.sessions.history_file, json!({"version":1,"sessions":records,
-        "chats":[{"chatId":"history-chat","firstRecordedAt":1}]}).to_string()).unwrap();
-    std::fs::write(config.sessions.history_file.with_extension("chief.json"), json!({
-        "current":{"claimId":"current-claim","chatId":"history-chat","phase":"registered"},
-        "known":["history-chat"],"retired":[]}).to_string()).unwrap();
-    let behavior = |file: &Path| json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"path","value":file}});
-    herdr.set_behavior(behavior(&a));
-    let server = start_tui(&config).await;
-    let addr = server.addr();
-    let result = resume(&server, "native-a", "omp").await;
-    assert_eq!(result.status, 200, "{}", result.body);
-    let original: Value = serde_json::from_str(&result.body).unwrap();
-    let original_target = &original["target"];
-    let old = herdr.chat_registration("native-a");
-    let locate = || common::post_over_tcp(addr, "/api/chief/locate");
-    let focus = herdr.path().join("focused.json");
-    std::fs::remove_file(&focus).unwrap();
-    let start = herdr.calls().into_iter().find(|call| call["kind"] == "agent_start").unwrap();
-    let alias = start["name"].as_str().unwrap();
-    herdr.set_behavior(json!({"native_targets":{(alias):behavior(&b)}}));
-    let stale = locate().await;
-    assert_eq!(stale.status, 500, "{}", stale.body);
-    assert_eq!(serde_json::from_str::<Value>(&stale.body).unwrap()["code"], "chief-lookup-failed");
-    assert!(!focus.exists(), "A's still-current token cannot focus the Pane after it loads B");
-
-    // Also release A while a host query still holds its formerly correct
-    // observation. That result must not be authorized against B's new token.
-    let release = root.path().join("release-old-observation");
-    let mut held = behavior(&a);
-    held["native_session_gate"] = json!({"wait_for_file":release,"timeout_ms":3000});
-    herdr.set_behavior(json!({"native_targets":{(alias):held}}));
-    let before = herdr.calls().len();
-    let pending = tokio::spawn(common::post_over_tcp(addr, "/api/chief/locate"));
-    assert!(common::wait_until(std::time::Duration::from_secs(2), || herdr.calls().iter().skip(before).any(|call| call["kind"] == "agent_get")).await);
-    assert_eq!(old.event(addr, "unregister", None).await.status, 200);
-    let current = ChatCredentials::register(addr, "native-b", json!({"agentType":"omp","business":true,"cwd":root.path(),"sessionFile":b,"pid":43127})).await;
-    assert_eq!(current.chat_id, old.chat_id);
-    assert_ne!(current.token, old.token);
-    assert_eq!(current.event(addr, "heartbeat", None).await.status, 200);
-    std::fs::write(release, b"release").unwrap();
-    let rejected = pending.await.unwrap();
-    assert_eq!(rejected.status, 404, "{}", rejected.body);
-    assert!(!focus.exists(), "an old observation cannot be used for the new registration");
-
-    herdr.set_behavior(json!({"native_targets":{(alias):behavior(&b)}}));
-    let located = locate().await;
-    assert_eq!(located.status, 200, "{}", located.body);
-    assert_eq!(serde_json::from_str::<Value>(&located.body).unwrap()["target"], *original_target);
-    assert_eq!(std::fs::read_to_string(&focus).unwrap(), original_target["paneId"].to_string());
-    assert_eq!(old.event(addr, "heartbeat", None).await.status, 401);
-    assert_eq!(resume(&server, "native-a", "omp").await.status, 409);
-    assert_eq!(herdr.tabs().len(), 1, "neither operation creates or guesses a replacement terminal");
-}
-
 // Public Resume must not choose between two catalog rows that claim the
 // same native identity, nor treat an orphaned Chat reference as ownership.
 #[tokio::test]
@@ -1001,4 +934,68 @@ async fn exact_worktree_metadata_proves_main_root_before_default_cwd_fallback() 
             assert!(!calls.iter().any(|c| c["kind"] == "agent_prompt"));
         }
     }
+}
+
+fn launched_history(config: &herdr_bot::Config, kind: &str, id: &str, origin: Option<Value>) {
+    let mut options = json!({"agent":kind,"taskType":"normal","role":"standalone",
+        "trigger":{"model":"default","thinking":"default","prompt":""},"providerModel":null,"suite":null,
+        "workspaceName":"bot-playground"});
+    if let Some(origin) = origin { options["origin"] = origin; }
+    std::fs::write(&config.sessions.history_file, json!({"version":1,
+        "chats":[{"chatId":"history-chat","firstRecordedAt":123}],
+        "sessions":[{"chatId":"history-chat","sessionId":id,"sessionName":"Same name","agentType":kind,
+            "cwd":config.sessions.history_file.parent(),"firstRecordedAt":123,
+            "sourceTaskId":"task-source","launchOptions":options}]
+    }).to_string()).unwrap();
+}
+
+#[tokio::test]
+async fn legacy_delegation_ledger_without_claim_id_does_not_block_resume() {
+    let root = TempDir::new("legacy delegation ledger");
+    let herdr = HerdrFixture::new("legacy delegation ledger");
+    let config = config(&root, &herdr);
+    launched_history(&config, "pi", "native-one", None);
+    std::fs::write(config.sessions.history_file.with_extension("delegations.json"),
+        json!([{"id":"bc-legacy","chatId":"another-chat"}]).to_string()).unwrap();
+    herdr.set_behavior(json!({"native_session":{"agent":"pi","source":"herdr:pi","kind":"id","value":"native-one"}}));
+    let server = start_tui(&config).await;
+    let reply = resume(&server, "native-one", "pi").await;
+    let body: Value = serde_json::from_str(&reply.body).unwrap();
+    assert_eq!(reply.status, 200, "{body}");
+    assert_eq!(body["outcome"], "restored");
+    assert_eq!(herdr.chat_registration("native-one").chat_id, "history-chat");
+}
+
+#[tokio::test]
+async fn unreadable_delegation_ledger_degrades_restore_instead_of_blocking_it() {
+    let root = TempDir::new("unreadable delegation ledger");
+    let herdr = HerdrFixture::new("unreadable delegation ledger");
+    let config = config(&root, &herdr);
+    launched_history(&config, "pi", "native-one", None);
+    std::fs::write(config.sessions.history_file.with_extension("delegations.json"), "[{").unwrap();
+    herdr.set_behavior(json!({"native_session":{"agent":"pi","source":"herdr:pi","kind":"id","value":"native-one"}}));
+    let server = start_tui(&config).await;
+    let reply = resume(&server, "native-one", "pi").await;
+    let body: Value = serde_json::from_str(&reply.body).unwrap();
+    assert_eq!(reply.status, 200, "{body}");
+    assert_eq!(body["outcome"], "restored");
+    assert!(body["degradations"].as_array().unwrap().iter()
+        .any(|item| item["element"] == "delegation"), "{body}");
+}
+
+#[tokio::test]
+async fn recorded_task_origin_never_consults_the_delegation_ledger() {
+    let root = TempDir::new("recorded task origin");
+    let herdr = HerdrFixture::new("recorded task origin");
+    let config = config(&root, &herdr);
+    launched_history(&config, "pi", "native-one", Some(json!({"kind":"task"})));
+    std::fs::write(config.sessions.history_file.with_extension("delegations.json"), "[{").unwrap();
+    herdr.set_behavior(json!({"native_session":{"agent":"pi","source":"herdr:pi","kind":"id","value":"native-one"}}));
+    let server = start_tui(&config).await;
+    let reply = resume(&server, "native-one", "pi").await;
+    let body: Value = serde_json::from_str(&reply.body).unwrap();
+    assert_eq!(reply.status, 200, "{body}");
+    assert_eq!(body["outcome"], "restored");
+    assert!(!body["degradations"].as_array().unwrap().iter()
+        .any(|item| item["element"] == "delegation"), "{body}");
 }

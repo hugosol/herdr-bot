@@ -47,7 +47,6 @@ test('selected creation Map is visible with only a textual business request', as
     await expect(bindings.getByRole('textbox')).toHaveCount(0)
     await page.screenshot({ path: info.outputPath('selected-creation-map.png'), fullPage: true })
     expect(fs.readFileSync(savedPath)).toEqual(original)
-    expect((await (await request.get(`${server.baseURL}/api/workflow/runs`)).json()).runs).toEqual([])
     expect(server.herdrCalls()).toEqual([])
     await info.attach('selected-map-http.json', { body: JSON.stringify(definition, null, 2), contentType: 'application/json' })
   } finally {

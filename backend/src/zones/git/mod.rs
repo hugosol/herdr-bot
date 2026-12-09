@@ -26,7 +26,8 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{OnceLock, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -109,37 +110,79 @@ pub struct ZoneSummary {
     pub error: Option<String>,
 }
 
+/// 首页概览需要的 Git 事实；不包含审查标识与提交流程原因。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitSummary {
+    pub repository: bool,
+    pub branch: Option<String>,
+    pub detached: bool,
+    pub pending_count: usize,
+    pub conflict: bool,
+    pub sync: SyncFacts,
+}
+
+/// 首页概览同时读取的 zone 数上限。
+///
+/// 每个 zone 的读取会启动多条 Git 子进程；并发过高会让进程启动和磁盘争用抵消收益。
+const OVERVIEW_PARALLELISM: usize = 8;
+
 /// 读取整个登记列表的概览；单个 zone 的失败只影响它自己的条目，不会伪装成空列表。
+///
+/// 每个 zone 的读取互相独立；结果保持登记顺序，最多同时读取 [`OVERVIEW_PARALLELISM`] 个。
 pub fn overview(
     registered: &[RegisteredZone],
     timeout: Duration,
     sync_state: &SyncState,
 ) -> Vec<ZoneSummary> {
-    registered
-        .iter()
-        .map(
-            |zone| match sync_state.cached_status(&zone.path, timeout, false) {
-                Ok(status) => ZoneSummary {
-                    path: zone.path.clone(),
-                    repository: status.repository,
-                    branch: status.branch,
-                    pending_count: status.repository.then_some(status.pending_count),
-                    conflict: status.conflict,
-                    sync: status.repository.then_some(status.sync),
-                    error: None,
-                },
-                Err(error) => ZoneSummary {
-                    path: zone.path.clone(),
-                    repository: false,
-                    branch: None,
-                    pending_count: None,
-                    conflict: false,
-                    sync: None,
-                    error: Some(error.message()),
-                },
-            },
-        )
+    if registered.is_empty() {
+        return Vec::new();
+    }
+    let workers = registered.len().min(OVERVIEW_PARALLELISM);
+    let next = AtomicUsize::new(0);
+    let results: Vec<OnceLock<ZoneSummary>> = registered.iter().map(|_| OnceLock::new()).collect();
+    thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| {
+                loop {
+                    let index = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(zone) = registered.get(index) else {
+                        break;
+                    };
+                    results[index]
+                        .set(summarize(zone, timeout, sync_state))
+                        .expect("每个 zone 只由一个 worker 写入一次");
+                }
+            });
+        }
+    });
+    results
+        .into_iter()
+        .map(|slot| slot.into_inner().expect("worker 必须填写每个 zone"))
         .collect()
+}
+
+fn summarize(zone: &RegisteredZone, timeout: Duration, sync_state: &SyncState) -> ZoneSummary {
+    match sync_state.cached_summary(&zone.path, timeout) {
+        Ok(summary) => ZoneSummary {
+            path: zone.path.clone(),
+            repository: summary.repository,
+            branch: summary.branch,
+            pending_count: summary.repository.then_some(summary.pending_count),
+            conflict: summary.conflict,
+            sync: summary.repository.then_some(summary.sync),
+            error: None,
+        },
+        Err(error) => ZoneSummary {
+            path: zone.path.clone(),
+            repository: false,
+            branch: None,
+            pending_count: None,
+            conflict: false,
+            sync: None,
+            error: Some(error.message()),
+        },
+    }
 }
 
 /// Git 状态查询的明确失败类别。
@@ -275,6 +318,71 @@ pub fn status(
         blocked_reason,
         sync,
     })
+}
+
+/// 读取一个 zone 的首页摘要：待提交计数、分支与远端同步事实。
+///
+/// 与完整状态共用工作树根边界和 Git 错误语义，但不计算审查标识与提交流程原因，
+/// 也不读取待提交文件的完整内容。
+pub(crate) fn summary(
+    registered_root: &str,
+    timeout: Duration,
+    sync_state: &SyncState,
+) -> Result<GitSummary, GitError> {
+    let Some(root) = worktree_root(registered_root, timeout)? else {
+        return Ok(plain_summary());
+    };
+    let output = run_git(
+        &root,
+        &[
+            "status",
+            "--porcelain=v2",
+            "--branch",
+            "-z",
+            "--untracked-files=all",
+            "--ignored=no",
+            "--ignore-submodules=dirty",
+        ],
+        timeout,
+    )?;
+    if !output.status.success() {
+        return Err(command_failed("git status", &output));
+    }
+    let parsed = parse_status_v2(&output.stdout)?;
+    let sync = if parsed.detached {
+        SyncFacts::default()
+    } else {
+        let upstream = parsed.upstream.as_deref().and_then(sync::upstream_ref);
+        let tracking_oid = match &upstream {
+            Some(upstream) => sync::remote_tracking_oid(&root, upstream, timeout)?,
+            None => None,
+        };
+        let (ahead, behind) = if parsed.head_exists && tracking_oid.is_some() {
+            (parsed.ahead, parsed.behind)
+        } else {
+            (None, None)
+        };
+        sync::facts_from_parts(&root, upstream, tracking_oid, ahead, behind, sync_state)
+    };
+    Ok(GitSummary {
+        repository: true,
+        branch: parsed.branch,
+        detached: parsed.detached,
+        pending_count: parsed.pending_count,
+        conflict: parsed.conflict,
+        sync,
+    })
+}
+
+fn plain_summary() -> GitSummary {
+    GitSummary {
+        repository: false,
+        branch: None,
+        detached: false,
+        pending_count: 0,
+        conflict: false,
+        sync: SyncFacts::default(),
+    }
 }
 
 fn plain_zone(registered_root: &str) -> GitStatus {
@@ -980,6 +1088,126 @@ pub(crate) fn output_text(stdout: &[u8], stderr: &[u8]) -> String {
     }
 }
 
+/// `git status --porcelain=v2 --branch -z` 中首页需要的字段。
+struct StatusV2 {
+    branch: Option<String>,
+    detached: bool,
+    head_exists: bool,
+    upstream: Option<String>,
+    ahead: Option<u64>,
+    behind: Option<u64>,
+    pending_count: usize,
+    conflict: bool,
+}
+
+/// 解析 `git status --porcelain=v2 --branch -z`。
+///
+/// 头部记录以 NUL 结束；重命名/复制是一条记录后跟一条只含旧路径的 NUL 字段，
+/// 因此不能按 NUL 字段数直接统计待提交条目。
+fn parse_status_v2(output: &[u8]) -> Result<StatusV2, GitError> {
+    let mut branch = None;
+    let mut saw_head = false;
+    let mut detached = false;
+    let mut head_exists = true;
+    let mut upstream = None;
+    let mut ahead = None;
+    let mut behind = None;
+    let mut pending_count = 0;
+    let mut conflict = false;
+    let mut fields = output.split(|byte| *byte == 0);
+
+    while let Some(field) = fields.next() {
+        if field.is_empty() {
+            continue;
+        }
+        if field.starts_with(b"# ") {
+            let line = String::from_utf8_lossy(field);
+            if let Some(value) = line.strip_prefix("# branch.head ") {
+                saw_head = true;
+                let value = value.trim();
+                if value == "(detached)" {
+                    detached = true;
+                    branch = None;
+                } else {
+                    branch = Some(value.to_string());
+                }
+            } else if let Some(value) = line.strip_prefix("# branch.oid ") {
+                if value.trim() == "(initial)" {
+                    head_exists = false;
+                }
+            } else if let Some(value) = line.strip_prefix("# branch.upstream ") {
+                upstream = Some(value.trim().to_string());
+            } else if let Some(value) = line.strip_prefix("# branch.ab ") {
+                let mut parts = value.split_whitespace();
+                let parsed_ahead = parts
+                    .next()
+                    .and_then(|part| part.strip_prefix('+'))
+                    .and_then(|part| part.parse::<u64>().ok());
+                let parsed_behind = parts
+                    .next()
+                    .and_then(|part| part.strip_prefix('-'))
+                    .and_then(|part| part.parse::<u64>().ok());
+                if parsed_ahead.is_none() || parsed_behind.is_none() || parts.next().is_some() {
+                    return Err(GitError::Failed(
+                        "无法解析 Git 的 ahead/behind：记录形状不符合 porcelain v2。".to_string(),
+                    ));
+                }
+                ahead = parsed_ahead;
+                behind = parsed_behind;
+            }
+            continue;
+        }
+        if field.len() < 2 || field[1] != b' ' {
+            return Err(GitError::Failed(
+                "无法解析 Git 的待提交状态：记录形状不符合 porcelain v2。".to_string(),
+            ));
+        }
+        match field[0] {
+            b'1' | b'u' | b'?' => {
+                pending_count += 1;
+                if field[0] == b'u' {
+                    conflict = true;
+                }
+            }
+            b'2' => {
+                pending_count += 1;
+                let Some(old_path) = fields.next() else {
+                    return Err(GitError::Failed(
+                        "无法解析 Git 的待提交状态：重命名记录缺少旧路径。".to_string(),
+                    ));
+                };
+                if old_path.is_empty() {
+                    return Err(GitError::Failed(
+                        "无法解析 Git 的待提交状态：重命名记录的旧路径为空。".to_string(),
+                    ));
+                }
+            }
+            b'!' => {}
+            _ => {
+                return Err(GitError::Failed(
+                    "无法解析 Git 的待提交状态：未知的 porcelain v2 记录类型。".to_string(),
+                ));
+            }
+        }
+    }
+
+    if !saw_head {
+        return Err(GitError::Failed(
+            "无法解析 Git 的分支状态：缺少 branch.head 记录。".to_string(),
+        ));
+    }
+    Ok(StatusV2 {
+        branch,
+        detached,
+        head_exists,
+        upstream,
+        ahead,
+        behind,
+        pending_count,
+        conflict,
+    })
+}
+
 /// 解析 `git status --porcelain=v1 -z`。
 ///
 /// 每条记录以 NUL 结束；已识别重命名（以及复制）紧跟一条只含旧路径的 NUL 字段。
@@ -1098,6 +1326,60 @@ mod tests {
                     kind: ChangeKind::Conflicted,
                 },
             ]
+        );
+    }
+
+    #[test]
+    fn parses_status_v2_branch_counts_renames_and_conflicts() {
+        let parsed = parse_status_v2(
+            b"# branch.oid 1111111111111111111111111111111111111111\0\
+              # branch.head dev\0\
+              # branch.upstream origin/dev\0\
+              # branch.ab +18 -2\0\
+              1 .M N... 100644 100644 100644 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa tracked.txt\0\
+              2 R. N... 100644 100644 100644 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb R100 renamed.txt\0old.txt\0\
+              u UU N... 100644 100644 100644 100644 cccccccccccccccccccccccccccccccccccccccc dddddddddddddddddddddddddddddddddddddddd eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee conflict.txt\0\
+              ? untracked.txt\0",
+        )
+        .expect("解析成功");
+        assert_eq!(parsed.branch.as_deref(), Some("dev"));
+        assert!(!parsed.detached);
+        assert!(parsed.head_exists);
+        assert_eq!(parsed.upstream.as_deref(), Some("origin/dev"));
+        assert_eq!(parsed.ahead, Some(18));
+        assert_eq!(parsed.behind, Some(2));
+        assert_eq!(parsed.pending_count, 4);
+        assert!(parsed.conflict);
+    }
+
+    #[test]
+    fn parses_status_v2_unborn_detached_and_missing_upstream() {
+        let unborn = parse_status_v2(b"# branch.oid (initial)\0# branch.head fresh\0")
+            .expect("unborn 解析成功");
+        assert_eq!(unborn.branch.as_deref(), Some("fresh"));
+        assert!(!unborn.detached);
+        assert!(!unborn.head_exists);
+        assert!(unborn.upstream.is_none());
+        assert_eq!(unborn.ahead, None);
+        assert_eq!(unborn.behind, None);
+        assert_eq!(unborn.pending_count, 0);
+        assert!(!unborn.conflict);
+
+        let detached = parse_status_v2(
+            b"# branch.oid 2222222222222222222222222222222222222222\0# branch.head (detached)\0",
+        )
+        .expect("detached 解析成功");
+        assert!(detached.detached);
+        assert!(detached.branch.is_none());
+        assert!(detached.head_exists);
+        assert!(detached.upstream.is_none());
+    }
+
+    #[test]
+    fn rejects_status_v2_without_branch_head() {
+        assert!(parse_status_v2(b"? untracked.txt\0").is_err());
+        assert!(
+            parse_status_v2(b"# branch.oid 3333333333333333333333333333333333333333\0").is_err()
         );
     }
 }

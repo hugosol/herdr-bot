@@ -8,6 +8,15 @@ use serde::{Deserialize, Serialize};
 use crate::{AppState, clock::Clock, files::{FileAccess, FileStore}, herdr::placement::WorkspaceTarget,
     tasks::{Agent, TaskType, TriggerConfig, catalog::ExecutionRole}};
 
+/// Write-once launch provenance. `None` marks a record written before this
+/// field existed; only those records fall back to the delegation ledger.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub(crate) enum LaunchOrigin {
+    Task,
+    Delegation { id: String },
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct LaunchOptions {
@@ -28,6 +37,8 @@ pub(crate) struct LaunchOptions {
     pub(crate) input: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) retro: Option<RecordSelector>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) origin: Option<LaunchOrigin>,
 }
 
 pub(crate) struct TaskLaunch {
@@ -249,17 +260,7 @@ impl History {
             source_task_id: record.source_task_id, launch_options: record.launch_options }))
     }
 
-    pub(crate) fn launched_standalone(&self, chat_id: &str, kind: &str, task_id: &str) -> io::Result<Option<RecordSelector>> {
-        let catalog = self.read()?;
-        let mut candidates = catalog.sessions.into_iter().filter(|record| {
-            record.chat_id.as_deref() == Some(chat_id) && record.agent_type == kind
-                && record.source_task_id.as_deref() == Some(task_id)
-                && record.launch_options.as_ref().is_some_and(|options| options.role == ExecutionRole::Standalone)
-        });
-        let Some(record) = candidates.next() else { return Ok(None); };
-        if candidates.next().is_some() { return Ok(None); }
-        Ok(Some(RecordSelector { chat_id: chat_id.to_owned(), agent_type: record.agent_type, session_id: record.session_id }))
-    }
+    
 
     pub(crate) fn record_zone(&self, native: &crate::herdr::NativeSession, agent_type: &str,
         native_name: Option<&str>, launch: &TaskLaunch, sources: &[ForkSource],
@@ -435,7 +436,6 @@ struct GroupView<'a> {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct SessionView<'a> {
-    business: bool,
     session_id: &'a str,
     agent_type: &'a str,
     cwd: Option<&'a str>,
@@ -501,13 +501,8 @@ pub(crate) async fn get_history(state: &AppState, query: HistoryQuery) -> Result
         };
         let mut record_views = Vec::with_capacity(records.len());
         for record in records {
-            let business = if let Some(chat) = chat {
-                super::resume::EnvironmentSelection {
-                    chat_id: &chat.chat_id, source_task_id: record.source_task_id.as_deref(), launch_options: record.launch_options.as_ref(),
-                }.plans_business(state, &record.agent_type).await
-            } else { false };
             record_views.push(SessionView {
-                business, session_id: &record.session_id, agent_type: &record.agent_type, cwd: record.cwd.as_deref(),
+                session_id: &record.session_id, agent_type: &record.agent_type, cwd: record.cwd.as_deref(),
                 session_name: record.session_name.as_deref(), launch_title: record.launch_title.as_deref(),
                 first_recorded_at: record.first_recorded_at,
                 session_file: record.session_file.as_deref(), source_task_id: record.source_task_id.as_deref(),

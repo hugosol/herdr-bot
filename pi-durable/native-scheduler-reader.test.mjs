@@ -1,0 +1,87 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { BACKGROUND_CONTEXT as context } from '@earendil-works/chord/context';
+import { createModels } from '@earendil-works/pi-ai';
+import { Harness, UserEntry, createRegistry, defineDoc, defineExtension, defineTask } from '@earendil-works/pi-durable';
+import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite/node';
+
+const cli = fileURLToPath(new URL('./cli.mjs', import.meta.url));
+const launchId = 'scheduler-launch';
+const callId = 'scheduler:scheduler-launch';
+const requestText = 'Use the approved scheduler input.';
+
+async function fixture(t, version = 3) {
+  const directory = await mkdtemp(join(tmpdir(), 'native-scheduler-reader-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const database = join(directory, 'data.sqlite');
+  const stateDoc = defineDoc({ kind: 'durable-workflow.state', version: 1, scope: 'session', checkpointWhen: () => false,
+    initial: () => ({ deployment: { version }, calls: {}, roles: {}, approvals: {}, collections: {}, launches: {}, taskLaunches: {}, chiefReports: {} }) });
+  const lifetime = defineTask({ name: 'durable-workflow.lifetime', version: 1, initial: () => ({ phase: 'start' }), phases: {
+    start: (_task, runtime, ctx) => runtime.commit(() => ({ status: 'terminal', outcome: { status: 'completed', result: null } }), ctx),
+  } });
+  const registry = createRegistry();
+  registry.install(defineExtension({ name: 'reader-fixture', tasks: [lifetime] }));
+  const harness = await Harness.open(await openNodeSqliteStorage(database), { registry, models: createModels() }, context);
+  try {
+    const root = await harness.root(context, { init: async tx => { await tx.doc(stateDoc); } });
+    const receipt = await harness.commit(async tx => {
+      const taskId = await tx.createTask(lifetime, {}, { ownership: { kind: 'conversation' }, conversationId: root.id, background: true });
+      const manager = await tx.createConversation({ ownership: { kind: 'task', taskId } });
+      const receipt = { launchId, callId, conversationId: manager.id, anchorConversationId: root.id };
+      const state = await tx.doc(stateDoc);
+      state.launches[launchId] = receipt;
+      state.calls[callId] = { id: callId, conversationId: manager.id, origin: { kind: 'scheduler', launchId } };
+      state.roles[manager.id] = { manages: callId };
+      await tx.appendEntry(UserEntry, manager.id, { model: [{ role: 'user', content: requestText, timestamp: 1 }] });
+      return receipt;
+    }, context);
+    return { database, receipt };
+  } finally {
+    await harness.close(context);
+  }
+}
+
+function read(mode, database, fields = {}, { status = 0, chatId = launchId } = {}) {
+  const child = spawnSync(process.execPath, [cli, mode], {
+    input: JSON.stringify({ chatId, runId: 'reader-run', database, runtimeKind: 'native', ...fields }) + '\n',
+    encoding: 'utf8', timeout: 3000, windowsHide: true,
+  });
+  assert.ifError(child.error);
+  assert.equal(child.status, status, `${child.stdout}\n${child.stderr}`);
+  return child.stdout.trim().split('\n').map(line => JSON.parse(line));
+}
+
+test('native map receipt can be read after close without a provider or workflow module', async t => {
+  const { database, receipt } = await fixture(t);
+  const before = await readFile(database);
+  const lookup = id => read('--map-launch', database, { launchId: id, commandId: 2 });
+  assert.deepEqual(lookup(launchId), [{ chatId: launchId, runId: 'reader-run', type: 'mapLaunchResult', commandId: 2, launchId, receipt }]);
+  assert.deepEqual(lookup('constructor'), [{ chatId: launchId, runId: 'reader-run', type: 'mapLaunchResult', commandId: 2,
+    launchId: 'constructor', receipt: null }]);
+  assert.deepEqual(await readFile(database), before);
+});
+
+test('previous native workflow storage cannot provide a launch receipt', async t => {
+  const { database } = await fixture(t, 2);
+  assert.deepEqual(read('--map-launch', database, { launchId, commandId: 2 }, { status: 1 }),
+    [{ chatId: launchId, runId: 'reader-run', type: 'error', code: 'storage-incompatible' }]);
+});
+
+test('native manager history reads the visible conversation and rejects mismatched launch identity', async t => {
+  const { database, receipt } = await fixture(t);
+  const ids = { conversationId: receipt.anchorConversationId, managerConversationId: receipt.conversationId };
+  const frames = read('--history', database, ids);
+  assert.deepEqual(frames.flatMap(frame => frame.messages ?? []).map(({ role, text }) => ({ role, text })), [{ role: 'user', text: requestText }]);
+  assert.equal(frames.at(-1).type, 'historyEnd');
+  assert.equal(frames.at(-1).conversationId, ids.managerConversationId);
+  for (const [fields, chatId] of [[ids, 'wrong-launch'], [{ conversationId: ids.conversationId }, launchId],
+    [{ ...ids, managerConversationId: ids.conversationId }, launchId]]) {
+    assert.deepEqual(read('--history', database, fields, { status: 1, chatId }),
+      [{ chatId, runId: 'reader-run', type: 'error', code: 'storage-incomplete' }]);
+  }
+});

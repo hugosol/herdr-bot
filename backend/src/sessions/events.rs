@@ -124,9 +124,6 @@ impl SessionEventError {
         }
     }
 
-    pub(crate) fn credential_code(&self) -> &'static str {
-        if matches!(self, Self::Offline) { "chat-offline" } else { "invalid-chat-credentials" }
-    }
 }
 
 pub(crate) async fn accept_event(state: &AppState, event: SessionEvent, credentials: Option<Credentials<'_>>) -> Result<SessionEventAccepted, SessionEventError> {

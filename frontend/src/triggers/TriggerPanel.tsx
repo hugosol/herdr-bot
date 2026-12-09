@@ -250,10 +250,8 @@ function ActionDetails({ action, metadata, messageEditor }: { action: TriggerAct
         <div><dt>Herdr Workspace</dt><dd>{launch.workspaceTarget === 'current' ? '当前' : '默认'}</dd></div>
         <div><dt>Chat 名称规则</dt><dd>{launch.chatNameRule}</dd></div>
       </>}
-      {action.github && <>
-        <div><dt>GitHub 仓库链接</dt><dd>{action.github.githubUrl}</dd></div>
-        <div><dt>克隆父目录</dt><dd>{action.github.parentDirectory}</dd></div>
-      </>}
+      {action.parameters && Object.keys(action.parameters).length > 0 && <>{Object.entries(action.parameters).map(([id, value]) =>
+        <div key={id}><dt>参数 {id}</dt><dd><code>{JSON.stringify(value)}</code></dd></div>)}</>}
     </dl>}
     {launch && <><p id={`${id}-prompt`}>Task prompt</p><pre aria-labelledby={`${id}-prompt`}>{launch.prompt}</pre></>}
     <p id={`${id}-input`}>{action.kind === 'bot' ? map ? '本次要求' : '初始输入' : '消息正文'}</p>

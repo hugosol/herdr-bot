@@ -4,6 +4,7 @@ use crate::scheduler::{DirectoryError, object_array, with_definitions};
 use crate::scheduler::bots::{BotCatalog, read_bots};
 use crate::scheduler::maps::{WorkflowMap, InputRule, MapFileInput, ResolvedFile, check_child_interface, parse_map, read_map};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::{collections::BTreeMap, path::Path};
 
 
@@ -34,21 +35,8 @@ pub(crate) struct RunPreflightRequest {
     pub user_input: String,
     #[serde(default, deserialize_with = "object_array")]
     pub file_inputs: Vec<ResolvedFile>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub github_exploration: Option<GitHubExploration>,
-}
-
-#[derive(Clone, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct GitHubExploration {
     #[serde(default)]
-    pub github_url: String,
-    #[serde(default)]
-    pub parent_directory: String,
-}
-
-impl GitHubExploration {
-    pub(super) const CLONE: &'static str = "clone_request";
+    pub parameters: BTreeMap<String, Value>,
 }
 
 #[derive(Serialize)]
@@ -106,6 +94,10 @@ impl PreflightFailure {
     pub(crate) fn message(&self) -> String {
         self.0.iter().map(|issue| issue.message.as_str()).collect::<Vec<_>>().join("；")
     }
+
+    pub(crate) fn has_code(&self, code: &str) -> bool {
+        self.0.iter().any(|issue| issue.code == code)
+    }
 }
 impl PreflightFailure {
     pub(crate) fn into_payload(self) -> serde_json::Value {
@@ -114,16 +106,6 @@ impl PreflightFailure {
             "issues": self.0,
         })
     }
-}
-
-pub(super) fn native_preset(state: &crate::AppState, task: &crate::tasks::Task, scope: crate::tasks::catalog::ExtensionScope) -> Result<crate::tasks::catalog::ResolvedPreset, PreflightFailure> {
-    let task_issue = |error: crate::tasks::TaskError| PreflightFailure::one(error.code(), "manager", error.message());
-    task.agent.require_herdr().map_err(task_issue)?;
-    let mut preset = state.tasks.catalog().and_then(|catalog| catalog.resolve_for_scope(task, scope)).map_err(task_issue)?;
-    crate::herdr::native_status::select_host(&state.herdr, &mut preset.env);
-    preset.env.check_entrypoints().map_err(|message| PreflightFailure::one("extension-entrypoint-invalid", "manager", message))?;
-    state.tasks.validate_environment(task).map_err(task_issue)?;
-    Ok(preset)
 }
 
 fn check_role(tasks: &[crate::tasks::Task], id: &str, role: TaskType, durable: bool, target: &'static str) -> Option<PreflightIssue> {
@@ -147,6 +129,19 @@ fn check_zone<'a>(zones: &'a [crate::zones::RegisteredZone], requested: &str, ta
         .ok_or_else(|| PreflightIssue::new("zone-not-registered", target, format!("zone ID {requested} 未在本机绑定；请在 zone 登记中绑定目录。旧 Map 路径请先显式迁移。")))?;
     crate::zones::browse::checked_root(root).map_err(|error| PreflightIssue::new(error.code(), target, error.message()))?;
     Ok(root)
+}
+
+fn check_node_zones(zones: &[crate::zones::RegisteredZone], node: &crate::scheduler::maps::MapNode, manager_zone: Option<&str>, issues: &mut Vec<PreflightIssue>) {
+    if let Some(zone) = node.zone.fixed() {
+        if let Err(issue) = check_zone(zones, zone, "node") { issues.push(issue); }
+    }
+    for rule in &node.input_rule {
+        if let InputRule::File { zone_id, .. } = rule {
+            if let Some(zone) = zone_id.as_deref().or(manager_zone) {
+                if let Err(issue) = check_zone(zones, zone, "file") { issues.push(issue); }
+            }
+        }
+    }
 }
 
 fn check_map_calls(
@@ -215,16 +210,7 @@ fn check_map_calls(
                 _ => issues.push(PreflightIssue::new("bot-task-required", "bot", format!("Bot {} 尚未绑定唯一的 Task 或 Map 执行目标。", bot.id))),
             },
         }
-        if let Some(zone) = node.zone.fixed() {
-            if let Err(issue) = check_zone(zones, zone, "node") { issues.push(issue); }
-        }
-        for rule in &node.input_rule {
-            if let InputRule::File { zone_id, .. } = rule {
-                if let Some(zone) = zone_id.as_deref().or(manager_zone) {
-                    if let Err(issue) = check_zone(zones, zone, "file") { issues.push(issue); }
-                }
-            }
-        }
+        check_node_zones(zones, node, manager_zone, issues);
         for issue in &mut issues[first_issue..] {
             if issue.node_id.is_none() {
                 issue.node_id = Some(id.clone());
@@ -264,44 +250,7 @@ fn input_issues(map_name: &str, declarations: &[MapFileInput], files: &[Resolved
     issues
 }
 
-pub(crate) fn check_prepared_inputs(map: &WorkflowMap, name: &str, files: &[ResolvedFile], confirmed: bool) -> Option<String> {
-    let issues = input_issues(name, map.input_files(), files, confirmed);
-    (!issues.is_empty()).then(|| PreflightFailure(issues).message())
-}
 
-pub(super) fn check_required_inputs(map: &WorkflowMap, files: &[ResolvedFile]) -> Option<String> {
-    for declared in map.input_files().iter().filter(|declared| declared.required) {
-        let Some(binding) = files.iter().find(|file| file.id == declared.id) else {
-            return Some(format!("缺少必需文件输入：{}", declared.id));
-        };
-        if let Err(error) = check_input_file(&binding.path) {
-            return Some(format!("必需文件输入 {}：{error}", declared.id));
-        }
-    }
-    None
-}
-
-fn github_material_issues(declarations: &[MapFileInput], input: &RunPreflightRequest) -> Vec<PreflightIssue> {
-    let Some(github) = input.github_exploration.as_ref() else { return Vec::new() };
-    let mut issues = Vec::new();
-    for (id, value) in [
-        ("github_url", &github.github_url),
-        ("parent_directory", &github.parent_directory),
-    ] {
-        if value.trim().is_empty() {
-            let mut issue = PreflightIssue::new("github-clone-pair-required", "run-input", "GitHub 仓库链接和克隆父目录都必须填写。");
-            issue.input_id = Some(id.into());
-            issues.push(issue);
-        }
-    }
-    let id = GitHubExploration::CLONE;
-    if !declarations.iter().any(|binding| binding.id == id) {
-        issues.push(PreflightIssue::new("run-input-undeclared", "map", format!("Map 未声明表单生成的文件输入：{id}")));
-    } else if input.file_inputs.iter().any(|binding| binding.id == id) {
-        issues.push(PreflightIssue::new("run-input-duplicate", "map", format!("文件输入 {id} 只能由 GitHub 探索表单生成。")));
-    }
-    issues
-}
 
 pub(super) async fn read_source(state: &crate::AppState, name: &str) -> Result<Vec<u8>, PreflightFailure> {
     let directory = state.map_directory.clone();
@@ -331,18 +280,30 @@ pub(super) async fn check_source(state: &crate::AppState, root: DefinitionRoot<'
     }
     let tasks = state.tasks.list().await.map_err(|error| PreflightFailure(vec![PreflightIssue::new(error.code(), "task", error.message())]))?;
     let zones = state.zones.list().await.map_err(|error| PreflightFailure(vec![PreflightIssue::new(error.code(), "zone", error.message())]))?;
-    let mut issues = github_material_issues(map.input_files(), input);
+    let mut issues = Vec::new();
     issues.extend(input_issues(map_name, map.input_files(), &input.file_inputs, false));
     if let Some(issue) = check_role(&tasks, &input.manager_task_id, TaskType::Manager, durable, "manager") { issues.push(issue); }
     let manager_zone = match check_zone(&zones, &input.zone, "manager") {
         Ok(zone) => Some(zone),
         Err(issue) => { issues.push(issue); None },
     };
-    with_definitions(&[state.map_directory.clone(), state.bot_directory.clone()], "map-read-failed", |access| {
-        let bots = read_bots(access, &state.bot_directory)?;
-        check_map_calls(state, access, &state.map_directory, &map, &bots, &tasks, &zones, Some(&input.zone), durable, &mut path, &mut issues);
-        Ok(())
-    }).map_err(PreflightFailure::directory)?;
+    if durable && crate::pi_durable::native_map_runtime(state) {
+        for (id, node) in &map.nodes {
+            let first_issue = issues.len();
+            if id.is_empty() { issues.push(PreflightIssue::new("node-invalid", "node", "node ID 不能为空。")); }
+            check_node_zones(&zones, &node.0, Some(&input.zone), &mut issues);
+            for issue in &mut issues[first_issue..] {
+                issue.node_id = Some(id.clone());
+                issue.bot_id = Some(node.0.bot_id.clone());
+            }
+        }
+    } else {
+        with_definitions(&[state.map_directory.clone(), state.bot_directory.clone()], "map-read-failed", |access| {
+            let bots = read_bots(access, &state.bot_directory)?;
+            check_map_calls(state, access, &state.map_directory, &map, &bots, &tasks, &zones, Some(&input.zone), durable, &mut path, &mut issues);
+            Ok(())
+        }).map_err(PreflightFailure::directory)?;
+    }
     if !issues.is_empty() { return Err(PreflightFailure(issues)); }
     let zone = manager_zone.expect("valid manager zone when no issues");
     let workspace_name = if durable { String::new() } else { crate::herdr::placement::root_map_workspace_name(zone).unwrap_or_default() };

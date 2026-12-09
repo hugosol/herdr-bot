@@ -1,5 +1,7 @@
 # Map Run 运行说明
 
+> **角色入口现状**：pi/omp 的 chief 与 manager Task 及其启动入口已退役；chief 与 Map 管理者只由 pi-durable 提供，节点仍由 pi/omp 执行。本页涉及旧 pi/omp chief/manager、`manager-chat`、`/api/workflow/manager/*` 或 `/api/workflow/runs*` 的段落属于历史参考，不再作为当前执行入口。
+
 本页是 Map Run 执行、批准、报告、交接、故障处理与接入的参考。管理者和节点会收到本页与三份运行记录的绝对路径；管理者另收到本 Run 的 Map 副本绝对路径。按职责读取，不从 cwd 推导。静态定义见 [scheduler](scheduler.md)，长期需求与验收职责见[运行契约](../../docs/workflow-contract.md)，验收入口与隔离要求见[测试指引](../../docs/agents/testing.md)。
 
 ## 无 Chat 的执行与报告表示契约

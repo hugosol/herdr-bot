@@ -18,34 +18,38 @@ pi-durable 裸连 Chat 目前仅支持 Windows；Linux 尚未适配或验收。�
 
 裸连不使用 Pi Suite、扩展或 connect-bot，也不获得 chief 或 workflow 的 agent 权限。Herdr 托管路径仍须通过 connect-bot 确认接入；启动了 agent 或找到了原生会话，不代表发起或 Resume 已成功。接入未确认时应先检查保留的 Herdr 现场，系统不会自动重复启动。
 
-### durable chief 与 Map 编排
+### 原生 durable chief 与 Map 编排
 
-普通裸连 Chat 不加载业务角色。要使用 durable chief，在配对的 pi-pidgin 仓库构建角色运行模块：
+普通裸连 Chat 不加载业务角色。要使用原生 chief 或 Map，先在配对的 pi-pidgin 仓库构建模块：
 
 ```sh
-bun run build:durable-workflow --outfile C:/deployment/pi-pidgin/durable-workflow.mjs
+bun run build:native-workflow -- --outfile C:/owned/native/durable-workflow.mjs
 ```
 
-在 herdr-bot 的现有本机配置中补充模块地址，保留原来的 Node、模型认证和存储配置，然后重启后端：
+构建产物放在部署目录，不要放仓库的 `dist/` 或 `.data/`。在 herdr-bot 本机配置中填写模块路径和专用存储目录，然后重启后端。Map 使用已有的 `scheduler.map_directory`。
 
 ```toml
 [core.chat.pi-durable]
-runtime_module = 'C:/deployment/pi-pidgin/durable-workflow.mjs'
+node = 'C:/installed/node.exe'
+auth_file = 'C:/owned/native/auth.json'
+data_directory = 'C:/owned/native/durable'
+native_workflow = { module = 'C:/owned/native/durable-workflow.mjs' }
 ```
 
-创建 `agent=pi-durable`、类型为 chief 的 Task，选择明确模型与思考级别，不选择 Suite 或初始 Skill。顶部只有一个 **chief bot** 按钮；没有当前 chief 时，在同一个弹窗选择原 OMP `chief-bot` Task 或独立的 pi-durable `durable-chief-bot` Task，按所选 Task 使用对应启动路径。专用 chief 入口允许选择隐藏 Bot 所关联的 chief Task，普通 Task 列表仍遵守可见性设置。后端在本次运行期间只有一个当前 chief；已有 chief 时直接打开对应会话，不另建或自动替换。后端重启清空当前 chief 身份，保留历史对话、委派和报告。此时可新建 chief，或从 pi-durable 历史明确 Resume 原 chief；不会因旧进程存活或自动重连恢复身份。Map 的管理者使用独立的 `agent=pi-durable`、类型为 manager 的 Task；它用于内部管理会话，不从普通 Chat 发起窗口直接启动。
+- **chief bot**：创建 `agent=pi-durable`、类型为 chief 的 Task，选择模型与思考级别，不选择 Suite 或初始 Skill。在弹窗中选中该 Task，在请求中指定 Map 的 JSON 文件名，例如 `deliver.json`。已有当前 chief 时，按钮直接打开对应会话。重启后端后，可新建 chief 或从 pi-durable 历史明确 Resume 原 chief。
+- **scheduler**：选择 `agent=pi-durable`、类型为 manager 的 Task。确认发起预览后创建独立根 Map，不经过 chief。manager Task 不从普通 Chat 发起窗口直接启动。
 
-chief 委派和管理者向 chief 发送报告时，页面弹出只读确认窗口，显示待审核的完整操作。审批预览不受工具记录的字符上限影响，可以滚动查看。点击 **批准本次操作** 或 **拒绝本次操作**；聊天中回复同意不替代审核。审核绑定本次运行实例及具体内容，过期、取消或失去对应资格后不能继续批准。审核沿用本服务的可信局域网、无用户认证边界，不是对任意本机进程的安全沙箱。
+每次 Map 调用只加载并冻结自己的定义。根 Map 审批预览与实际委派使用同一份定义；嵌套 Map 到派发时才读取。已经创建的调用恢复时使用冻结定义，不受目录中后续修改影响。尚未创建或以后再次创建的子调用可以使用更新后的定义。不会启动前读取所有子 Map，也不维护另一份配置版本目录。
 
-scheduler 的管理者列表包含全部 manager 类型 Task。选择 pi-durable manager 后，先查看确认预览；批准后自动预启动并执行，进入真正的管理者对话与 Map 状态，不需要再点击开始。单独点击预启动仍可保存和编辑本次 Map 副本。scheduler 直接发起不依赖 chief，不加载 chief-report。
+Map 的 Bot 引用继续选择目标。嵌套 Map 由 pi-durable 原生流程执行，不要求 manager Task 编排。Pi/OMP 节点沿用原有 Task 与 Suite 启动入口；它们需要的 zone、工作目录、提示与工具配置由原有启动链处理，不复制为 durable 配置系统。节点成果仍须通过原有审批和报告入口交接。原生流程接收这些事实，不以外部 Chat 退出代替节点完成。当前原有 Map 接入使用一个派发名额，支持具名参数、Script Bot 和 end node。真正的 Run 文件输入、`auto_close` 和多派发名额尚未支持或验收，依赖这些能力的配置不能静默按单名额上线。
 
-chief 与 scheduler 共用 Map 发起流程。chief 委派的 Map 留在原 durable 运行中，由 chief Conversation 拥有；嵌套 Map 由父 Map Task 拥有。scheduler 则创建独立运行。Map 定义仍声明业务节点、依赖和输入输出。只保存本次 Map 自身的副本，Bot、Task 在节点派发时解析，子 Map 在实际调用时取得自己的副本，不在父 Map 启动时冻结整棵引用树。durable 持久保存每次调用及管理会话，不另建后端执行 Run。外部 Pi、OMP 和脚本通过 herdr-bot 发起；报告由后端保存并投递到对应 durable 身份。命名 JSON 和文本参数在调用中按值保存，在外部文件接口处生成实际材料。
+原生管理者的模型和基础扩展选择仍受存储配置约束。旧格式的工作流历史不能查看或 Resume，不会自动迁移。文件工具及外部执行沿用各自宿主权限，不提供额外沙箱。
 
-管理者通过 `run` 的 `action` 显式派发、交接和结束流程，不注册 `collect`。报告到达后触发继续处理。**Map 调用**区域区分执行中、已结束和已取消；对话空闲、一次回答结束或节点进程退出均不代表 Map 完成。只有经规则校验的 `run(action="finish")` 才提交成功终态。结束节点将真实 Chat 交给用户后，Map 可以结束，Chat 可以继续。
+原生对话中的审批没有截止时间。**关闭**或 Escape 只收起窗口，通过 **查看待审核操作**再次打开；**拒绝本次操作**才记录拒绝。断网、页面刷新或执行进程重开不创建新审批。结果未知时，**按原决定重试批准／拒绝**只重送原审批 ID 和原决定。浏览器保留的重送信息不是已接受的审批事实。错误运行、失效请求或相反答复不会覆盖原决定。
 
-发起回执不确定时，点击 **核实启动结果** 查询同一次发起，不自动重新派发。批准、接纳、管理者启动和 Map 完成分别记录。恢复沿用原 Map 调用和已接纳的外部执行尝试，不重复派发；尚未接纳的审批请求不在重启后自动重放。外部效果不确定时保留不确定事实，不自动重做。内部取消向子 Map 传播，但不会同步停止已经发起的外部 Pi、OMP 或脚本；迟到报告不能重新开启已取消的流程。报告已保存、durable 已接纳和用户已看到结果是不同事实。chief 报告不在恢复时自动重投，呈现中断时显式读取原报告。
+原生模块只读认证文件，不写入或刷新 OAuth token。凭据失效时先在提供凭据的客户端完成登录。使用服务原有的可信网络边界，不增加审批人权限模块。
 
-当前角色模块复用 framework 的角色与工具声明，不是支持全部 framework capability 的通用 durable adapter。旧运行数据不作兼容或迁移，也不自动删除；不兼容记录不能按新格式恢复执行。自动停滞诊断和外部执行取消不在此版本范围内。
+**Map 调用**展示节点的批准、报告消费、完成状态和输出地址。这些是不同事实。顶层 Map 完成后，原生运行把结果提交给 chief，由 chief 呈现；不会因此自动委派下一项工作。内部子 Map 完成仍须向父节点独立交接。原生入口不支持失败重试、完整取消矩阵或历史迁移。
 
 ## 本机根目录与解析规则
 

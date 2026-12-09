@@ -3,7 +3,8 @@ use super::{DirectoryError, DefinitionRevision, JsonObject, edit_error, object_a
 use super::bots::read_bots;
 use crate::files::{FileAccess, PublishMode};
 use serde::{Deserialize, Serialize};
-use std::{collections::{BTreeMap, VecDeque}, path::{Path, PathBuf}};
+use serde_json::Value;
+use std::{collections::{BTreeMap, BTreeSet, VecDeque}, path::{Path, PathBuf}};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -16,6 +17,10 @@ pub(crate) struct WorkflowMap {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) group: Option<String>,
     pub(super) description: String,
+    #[serde(default, deserialize_with = "optional_id", skip_serializing_if = "Option::is_none")]
+    default_manager_task_id: Option<String>,
+    #[serde(default, deserialize_with = "optional_id", skip_serializing_if = "Option::is_none")]
+    default_zone: Option<String>,
     #[serde(default, deserialize_with = "present_object", skip_serializing_if = "Option::is_none")]
     pub(crate) map_input_rule: Option<MapRule<MapFileInput>>,
     #[serde(default, deserialize_with = "present_object", skip_serializing_if = "Option::is_none")]
@@ -40,6 +45,16 @@ impl WorkflowMap {
     pub(crate) fn input_files(&self) -> &[MapFileInput] {
         self.map_input_rule.as_ref().map_or(&[], |rule| rule.files.as_slice())
     }
+
+    pub(crate) fn parameter_format(&self, id: &str) -> Option<MapParameterFormat> {
+        self.input_files().iter().find(|input| input.id == id).and_then(|input| input.parameters)
+    }
+}
+
+fn optional_id<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
+    let Some(id) = Option::<String>::deserialize(deserializer)? else { return Ok(None); };
+    let trimmed = id.trim();
+    Ok(if trimmed.is_empty() { None } else if trimmed.len() == id.len() { Some(id) } else { Some(trimmed.to_owned()) })
 }
 
 // Default applies to an omitted field only; a present rule is a named object.
@@ -65,10 +80,104 @@ pub struct MapFileInput {
     pub description: String,
     #[serde(default, deserialize_with = "present_value", skip_serializing_if = "Option::is_none")]
     pub parameters: Option<MapParameterFormat>,
+    #[serde(default, deserialize_with = "present_value", skip_serializing_if = "Option::is_none")]
+    pub schema: Option<MapParameterSchema>,
 }
-#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum MapParameterFormat { Json, Text }
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct MapParameterSchema {
+    #[serde(rename = "type")]
+    pub kind: MapParameterSchemaType,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub properties: BTreeMap<String, MapParameterProperty>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub required: Vec<String>,
+    #[serde(default = "default_true", rename = "additionalProperties")]
+    pub additional_properties: bool,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum MapParameterSchemaType { Object }
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct MapParameterProperty {
+    #[serde(rename = "type")]
+    pub kind: MapParameterPropertyType,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none", rename = "minLength")]
+    pub min_length: Option<usize>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum MapParameterPropertyType { String, Number, Integer, Boolean }
+
+fn default_true() -> bool { true }
+
+impl MapParameterSchema {
+    fn validate(&self) -> Result<(), String> {
+        let mut required = BTreeSet::new();
+        for name in &self.required {
+            if name.trim().is_empty() { return Err("required 不能包含空字段名。".into()); }
+            if !required.insert(name.as_str()) { return Err(format!("required 重复：{name}")); }
+            if !self.properties.contains_key(name) { return Err(format!("required 未在 properties 中声明：{name}")); }
+        }
+        for (name, property) in &self.properties {
+            if name.trim().is_empty() { return Err("properties 不能包含空字段名。".into()); }
+            if property.min_length.is_some() && property.kind != MapParameterPropertyType::String {
+                return Err(format!("minLength 只适用于字符串字段：{name}"));
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MapParameterIssueKind { Missing, Invalid }
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct MapParameterIssue { pub path: String, pub message: String, pub kind: MapParameterIssueKind }
+
+pub(crate) fn validate_parameter_value(schema: &MapParameterSchema, value: &Value) -> Vec<MapParameterIssue> {
+    let Some(object) = value.as_object() else {
+        return vec![MapParameterIssue { path: String::new(), message: "必须是 JSON 对象。".into(), kind: MapParameterIssueKind::Invalid }];
+    };
+    let mut issues = Vec::new();
+    for name in &schema.required {
+        if !object.contains_key(name) {
+            issues.push(MapParameterIssue { path: name.clone(), message: "缺少必填字段。".into(), kind: MapParameterIssueKind::Missing });
+        }
+    }
+    for (name, value) in object {
+        let Some(property) = schema.properties.get(name) else {
+            if !schema.additional_properties {
+                issues.push(MapParameterIssue { path: name.clone(), message: "不允许的字段。".into(), kind: MapParameterIssueKind::Invalid });
+            }
+            continue;
+        };
+        let message = match property.kind {
+            MapParameterPropertyType::String => {
+                if !value.is_string() { Some("必须是字符串。") }
+                else if let Some(min) = property.min_length && value.as_str().is_some_and(|text| text.chars().count() < min) { Some("长度不足。") }
+                else { None }
+            }
+            MapParameterPropertyType::Number => (!value.is_number()).then_some("必须是数字。"),
+            MapParameterPropertyType::Integer => (!value.is_i64() && !value.is_u64()).then_some("必须是整数。"),
+            MapParameterPropertyType::Boolean => (!value.is_boolean()).then_some("必须是布尔值。"),
+        };
+        if let Some(message) = message {
+            issues.push(MapParameterIssue { path: name.clone(), message: message.into(), kind: MapParameterIssueKind::Invalid });
+        }
+    }
+    issues
+}
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -202,6 +311,12 @@ fn validate_map(map: &WorkflowMap) -> Result<(), DirectoryError> {
         if input.id.trim().is_empty() || !public_inputs.insert(input.id.as_str()) {
             return Err(map_error(format!("Map map_input_rule.files ID 为空或重复：{}", input.id)));
         }
+        if let Some(schema) = &input.schema {
+            if input.parameters != Some(MapParameterFormat::Json) {
+                return Err(map_error(format!("Map 输入 {} 的 schema 仅适用于 json 参数。", input.id)));
+            }
+            schema.validate().map_err(|message| map_error(format!("Map 输入 {} 的 schema 无效：{}", input.id, message)))?;
+        }
     }
     if let Some(rule) = &map.map_output_rule {
         let mut public_outputs = std::collections::BTreeSet::new();
@@ -290,6 +405,11 @@ pub(crate) async fn get_map(state: crate::AppState, name: String) -> Result<Work
     }
 }
 
+pub(crate) async fn launch_defaults(state: &crate::AppState, name: &str) -> Result<(Option<String>, Option<String>), DirectoryError> {
+    let map = get_map(state.clone(), name.to_owned()).await?;
+    Ok((map.default_manager_task_id, map.default_zone))
+}
+
 pub(crate) async fn edit_map_rules(state: crate::AppState, name: String) -> Result<MapRulesEdit, DirectoryError> {
     match tokio::task::spawn_blocking(move || with_definitions(&[state.map_directory.clone()], "map-read-failed", |access| {
         let original = read_map_source(access, &state.map_directory, &name)?;
@@ -297,6 +417,8 @@ pub(crate) async fn edit_map_rules(state: crate::AppState, name: String) -> Resu
         Ok::<_, DirectoryError>(MapRulesEdit {
             map_input_rule: map.map_input_rule,
             map_output_rule: map.map_output_rule,
+            default_manager_task_id: map.default_manager_task_id,
+            default_zone: map.default_zone,
             revision: DefinitionRevision { file: name, original },
         })
     })).await {
@@ -313,6 +435,10 @@ pub struct MapRulesEdit {
     map_input_rule: Option<MapRule<MapFileInput>>,
     #[serde(default, deserialize_with = "present_object", skip_serializing_if = "Option::is_none")]
     map_output_rule: Option<MapRule<MapFileOutput>>,
+    #[serde(default, deserialize_with = "optional_id", skip_serializing_if = "Option::is_none")]
+    default_manager_task_id: Option<String>,
+    #[serde(default, deserialize_with = "optional_id", skip_serializing_if = "Option::is_none")]
+    default_zone: Option<String>,
     revision: DefinitionRevision,
 }
 
@@ -329,6 +455,8 @@ pub(crate) async fn save_map_rules(state: crate::AppState, name: String, draft: 
         let mut map = parse_map(&draft.revision.original)?;
         map.map_input_rule = draft.map_input_rule;
         map.map_output_rule = draft.map_output_rule;
+        map.default_manager_task_id = draft.default_manager_task_id;
+        map.default_zone = draft.default_zone;
         validate_map(&map).map_err(|error| edit_error("map-input-invalid", error.message))?;
         let bytes = serde_json::to_vec_pretty(&map).map_err(|error| edit_error("map-write-failed", error.to_string()))?;
         let root = prepare_directory(access, &state.map_directory)?;
@@ -640,5 +768,77 @@ pub(crate) async fn list_maps(state: crate::AppState) -> Result<MapCatalog, Dire
         Ok(Ok(files)) => Ok(files),
         Ok(Err(error)) => Err(error),
         Err(error) => Err(DirectoryError { code: "map-directory-read-failed", message: format!("Map 目录读取失败：{error}") }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn schema() -> MapParameterSchema {
+        serde_json::from_value(json!({
+            "type": "object",
+            "required": ["github_url", "parent_directory"],
+            "properties": {
+                "github_url": {"type": "string", "minLength": 1},
+                "parent_directory": {"type": "string", "minLength": 1}
+            },
+            "additionalProperties": false
+        })).unwrap()
+    }
+
+    fn map_with_input(input: Value) -> String {
+        json!({"title": "Schema map", "description": "", "map_input_rule": {"files": [input]}, "nodes": {}}).to_string()
+    }
+
+    #[test]
+    fn schema_rejects_required_fields_outside_properties() {
+        let invalid: MapParameterSchema = serde_json::from_value(json!({
+            "type": "object",
+            "required": ["missing"],
+            "properties": {}
+        })).unwrap();
+        assert!(invalid.validate().is_err());
+    }
+
+    #[test]
+    fn parameter_value_reports_missing_extra_and_type_issues() {
+        let issues = validate_parameter_value(&schema(), &json!({
+            "github_url": "https://github.com/owner/repo",
+            "parent_directory": 1,
+            "extra": true
+        }));
+        let paths: Vec<&str> = issues.iter().map(|issue| issue.path.as_str()).collect();
+        assert!(paths.contains(&"parent_directory"));
+        assert!(paths.contains(&"extra"));
+        assert!(!paths.contains(&"github_url"), "{issues:?}");
+    }
+
+    #[test]
+    fn parameter_value_accepts_the_declared_shape() {
+        let issues = validate_parameter_value(&schema(), &json!({
+            "github_url": "https://github.com/owner/repo",
+            "parent_directory": "E:/Developer/myhub"
+        }));
+        assert!(issues.is_empty(), "{issues:?}");
+    }
+
+    #[test]
+    fn schema_is_rejected_for_text_parameters() {
+        let source = map_with_input(json!({
+            "id": "brief", "required": true, "parameters": "text",
+            "schema": {"type": "object", "properties": {}}
+        }));
+        assert!(parse_map(&source).is_err());
+    }
+
+    #[test]
+    fn schema_requires_declared_required_fields() {
+        let source = map_with_input(json!({
+            "id": "options", "required": true, "parameters": "json",
+            "schema": {"type": "object", "properties": {}, "required": ["missing"]}
+        }));
+        assert!(parse_map(&source).is_err());
     }
 }

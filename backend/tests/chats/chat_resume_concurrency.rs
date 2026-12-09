@@ -41,16 +41,6 @@ async fn wait_call(herdr: &HerdrFixture, kind: &str, count: usize) {
         }
     }).await.expect("external CLI must reach the controlled gate");
 }
-async fn assert_busy(addr: SocketAddr) {
-    for session in ["native-shared", "native-branch"] {
-        let reply = tokio::time::timeout(Duration::from_secs(3), resume(addr, "chat-one", session))
-            .await.expect("duplicate must be rejected before the owner is released, never queued");
-        assert_eq!(reply.status, 409, "{}", reply.body);
-        let body: Value = serde_json::from_str(&reply.body).unwrap();
-        assert_eq!(body["code"], "resume-in-progress");
-        assert!(body["message"].as_str().unwrap().contains("不会排队"));
-    }
-}
 
 // Failed placement and start release the permit. A failed focus also releases
 // it, but only clearing the registered Chat makes it eligible again.
@@ -185,62 +175,3 @@ async fn session_identity_fork_groups_pending_resume_cannot_preempt_an_admitted_
 
 // A protected restore excludes another protected record in one Chat through
 // startup and admission. The scope comes from actual configured tools.
-#[tokio::test]
-async fn protected_sibling_resumes_are_rejected_during_start_and_admission_not_queued() {
-    let root = TempDir::new("Resume concurrency");
-    let herdr = HerdrFixture::new("resume-concurrency");
-    let config = setup(&root, &herdr);
-    let mut history: Value = serde_json::from_slice(&std::fs::read(&config.sessions.history_file).unwrap()).unwrap();
-    for record in &mut history["sessions"].as_array_mut().unwrap()[..2] {
-        record["launchOptions"] = json!({"agent":"pi","taskType":"manager","role":"manager",
-            "trigger":{"model":"default","thinking":"default","skill":null,"prompt":""},"workspaceName":"bot-playground"});
-    }
-    std::fs::write(&config.sessions.history_file, history.to_string()).unwrap();
-    let tab_release = root.path().join("release-tab");
-    let start_release = root.path().join("release-start");
-    herdr.set_behavior(json!({
-        "tab_create_gate":{"wait_for_file":tab_release},
-        "agent_start_gate":{"wait_for_file":start_release},
-        "manual_launch_events":true,
-        "native_session":{"source":"herdr:pi","agent":"pi","kind":"id","value":"native-shared"},
-        "native_cwd":root.path()
-    }));
-    let server = start(&config, &herdr).await;
-    let addr = server.addr();
-    let first = tokio::spawn(resume(addr, "chat-one", "native-shared"));
-    wait_call(&herdr, "tab_create", 1).await;
-    assert_busy(addr).await;
-    assert_eq!(herdr.calls().iter().filter(|c| c["kind"] == "tab_create").count(), 1);
-    std::fs::write(&tab_release, b"release").unwrap();
-    wait_call(&herdr, "agent_start", 1).await;
-    assert_busy(addr).await;
-    std::fs::write(&start_release, b"release").unwrap();
-    let cwd = root.path().to_str().unwrap();
-    assert!(common::wait_until(Duration::from_secs(3), || !common::read_json_lines(&herdr.path().join("started.jsonl")).is_empty()).await);
-    for kind in ["launch_identity", "launch_ready"] {
-        let reply = common::report_launch(&server, &herdr, "pi", cwd, "native-shared", None, kind).await;
-        assert_eq!(reply.status, 200, "{kind}: {}", reply.body);
-    }
-    assert_busy(addr).await;
-    assert!(!first.is_finished());
-    let launches = common::read_json_lines(&herdr.path().join("tab-launches.jsonl"));
-    let launch = &launches[0];
-    let credentials = common::ChatCredentials::register(addr, "native-shared", json!({
-        "cwd":cwd,"agentType":"pi","pid":43127,"launch":{"launchId":launch["launch"],"targetId":launch["target"]}
-    })).await;
-    assert_eq!(credentials.chat_id, "chat-one");
-    assert_busy(addr).await;
-    assert!(!first.is_finished());
-    assert_eq!(credentials.event(addr, "heartbeat", None).await.status, 200);
-    let reply = first.await.unwrap();
-    assert_eq!(reply.status, 200, "{}", reply.body);
-    assert_eq!(serde_json::from_str::<Value>(&reply.body).unwrap()["outcome"], "restored");
-    let occupied = resume(addr, "chat-one", "native-branch").await;
-    assert_eq!(occupied.status, 409, "{}", occupied.body);
-    assert_eq!(serde_json::from_str::<Value>(&occupied.body).unwrap()["code"], "chat-occupied");
-    let response = common::get_over_tcp(addr, "/api/chats/history?chatId=chat-one").await;
-    let history: Value = serde_json::from_str(&response.body).unwrap();
-    assert!(history["sessions"][0]["records"].as_array().unwrap().iter().all(|row| row["business"] == true));
-    assert_eq!(herdr.calls().iter().filter(|c| c["kind"] == "agent_start").count(), 1);
-    assert_eq!(herdr.tabs().len(), 1, "rejected requests leave no delayed restoration copy");
-}

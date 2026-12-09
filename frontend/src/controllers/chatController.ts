@@ -264,12 +264,19 @@ type DurableTool = {
   timeout?: number
 }
 
+export type MapApprovalProperty = { type: 'string' | 'number' | 'integer' | 'boolean'; description?: string; minLength?: number }
+export type MapApprovalSchema = { type: 'object'; properties?: Record<string, MapApprovalProperty>; required?: string[]; additionalProperties?: boolean }
+export type MapApprovalInput = { id: string; required: boolean; schema?: MapApprovalSchema }
+export type MapApprovalForm = { inputs?: MapApprovalInput[]; parameters?: Record<string, unknown> }
+
 export type DurableConfirmation = {
   confirmationId: string
   title: string
   message: string
-  expiresAt: number
-}
+  form?: MapApprovalForm
+} & ({ expiresAt: number; replaySafe?: never } | { expiresAt: null; replaySafe: true })
+
+type WorkflowOutputs = { id: string; path: string }[]
 
 export type DurableWorkflow = {
   calls: {
@@ -278,7 +285,16 @@ export type DurableWorkflow = {
     mapTitle: string
     conversationId?: number
     status: 'active' | 'finished' | 'cancelled'
-    nodes: { nodeId: string; status: 'pending' | 'planning' | 'accepted' | 'launched' | 'succeeded' | 'failed' | 'unknown' | 'waiting-child' | 'completed'; attemptId?: string }[]
+    outputs?: WorkflowOutputs
+    nodes: {
+      nodeId: string
+      status: 'pending' | 'planning' | 'accepted' | 'launched' | 'succeeded' | 'failed' | 'unknown' | 'waiting-child' | 'completed'
+      attemptId?: string
+      approved?: 'auto' | 'manual' | null
+      collected?: boolean
+      outputs?: WorkflowOutputs
+      latestReportBody?: string
+    }[]
   }[]
 }
 
@@ -324,21 +340,29 @@ function isTranscript(value: unknown): value is DurableTranscript {
     (view.tools === undefined || (Array.isArray(view.tools) && view.tools.every(isDurableTool)))
 }
 
+function isOptionalWorkflowOutputs(value: unknown): value is WorkflowOutputs | undefined {
+  return value === undefined || (Array.isArray(value) && value.every(output => output && isString(output.id) && isString(output.path)))
+}
+
 function isDurableWorkflow(value: unknown): value is DurableWorkflow {
   if (!value || typeof value !== 'object' || !('calls' in value) || !Array.isArray(value.calls)) return false
   const nodeStatuses = ['pending', 'planning', 'accepted', 'launched', 'succeeded', 'failed', 'unknown', 'waiting-child', 'completed']
   return value.calls.every(call => call && isString(call.callId) && isString(call.mapTitle) &&
     isNullableString(call.parentCallId) && ['active', 'finished', 'cancelled'].includes(call.status) &&
     (call.conversationId === undefined || (Number.isSafeInteger(call.conversationId) && call.conversationId > 0)) &&
-    Array.isArray(call.nodes) && call.nodes.every((node: Record<string, unknown>) => node &&
-      isString(node.nodeId) && isString(node.status) && nodeStatuses.includes(node.status) && isNullableString(node.attemptId)))
+    isOptionalWorkflowOutputs(call.outputs) && Array.isArray(call.nodes) && call.nodes.every((node: Record<string, unknown>) => node &&
+      isString(node.nodeId) && isString(node.status) && nodeStatuses.includes(node.status) && isNullableString(node.attemptId) &&
+      (node.approved == null || node.approved === 'auto' || node.approved === 'manual') &&
+      (node.collected === undefined || typeof node.collected === 'boolean') && isOptionalWorkflowOutputs(node.outputs) &&
+      (node.latestReportBody === undefined || isString(node.latestReportBody))))
 }
 
 function isDurableConfirmation(value: unknown): value is DurableConfirmation {
-  if (!value || typeof value !== "object") return false
+  if (!value || typeof value !== 'object') return false
   const item = value as Record<string, unknown>
-  return isString(item.confirmationId) && item.confirmationId.length > 0 && isString(item.title) &&
-    isString(item.message) && typeof item.expiresAt === "number" && Number.isFinite(item.expiresAt)
+  return isString(item.confirmationId) && item.confirmationId.length > 0 && isString(item.title) && isString(item.message) &&
+    (item.replaySafe === true ? item.expiresAt === null : item.replaySafe === undefined &&
+      typeof item.expiresAt === 'number' && Number.isFinite(item.expiresAt))
 }
 
 function isDurableSnapshot(value: unknown): value is DurableSnapshot & Pick<DurableChat, 'chatId' | 'runId'> {
@@ -436,8 +460,10 @@ export async function sendDurableInput(chat: Pick<DurableChat, 'chatId' | 'runId
   return result.kind === 'rejected' && !DURABLE_INPUT_REJECTIONS.has(result.code) ? { kind: 'unreachable' } : result
 }
 
-export function confirmDurableOperation(chat: Pick<DurableChat, 'chatId' | 'runId'>, confirmationId: string, approved: boolean) {
-  return request(durableChatUrl(chat.chatId) + '/confirm', jsonInit('POST', { runId: chat.runId, confirmationId, approved }),
+export function confirmDurableOperation(chat: Pick<DurableChat, 'chatId' | 'runId'>, confirmationId: string, approved: boolean, parameters?: Record<string, unknown>) {
+  return request(durableChatUrl(chat.chatId) + '/confirm', jsonInit('POST', {
+    runId: chat.runId, confirmationId, approved, ...(parameters === undefined ? {} : { parameters }),
+  }),
     (value): value is { confirmationId: string; approved: boolean } => {
       if (!value || typeof value !== 'object') return false
       const receipt = value as Record<string, unknown>
@@ -478,8 +504,6 @@ export function fetchChatCreation(id: string): Promise<ChatResult<ChatCreation>>
 export type NativeRecordSelector = { chatId: string; sessionId: string; agentType: 'omp' | 'pi' }
 
 export type NativeSessionRecord = {
-  /** Whether restoring this record loads protected business tools. */
-  business?: boolean
   sessionId: string
   agentType: string
   cwd: string | null

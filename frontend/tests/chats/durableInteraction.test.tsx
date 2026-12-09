@@ -403,6 +403,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
   resetFakeEventSources()
   sessionStorage.clear()
+  localStorage.clear()
 })
 
 it('pi-durable:interaction renders native user text and replaces the live partial with a single final answer', async () => {
@@ -515,87 +516,134 @@ it('keeps Enter as a newline and sends the same draft with Ctrl or Meta Enter, b
   expect(inputs).toHaveLength(2)
 })
 
-it('requires explicit durable approval, binds its run and never retries an uncertain receipt', async () => {
+const nativeApproval = {
+  confirmationId: 'native-delegate', title: '委派待审核', message: '将请求交给指定 Map', expiresAt: null, replaySafe: true,
+}
+
+it('keeps native approval open-ended and lets Close and Escape dismiss it without refusing', async () => {
   const submissions: object[] = []
+  const user = openApp((url, init) => {
+    if (url !== base + '/alpha/confirm') return
+    const body = JSON.parse(String(init?.body))
+    submissions.push(body)
+    return Response.json({ chatId: alpha.chatId, ...body })
+  })
+  await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
+  await launch(user, 'Alpha')
+  emitSnapshot(alpha, { working: false, confirmations: [nativeApproval] })
+  const approval = () => screen.getByRole('dialog', { name: nativeApproval.title })
+  const reopen = () => screen.getByRole('button', { name: '查看待审核操作：委派待审核' })
+  expect(within(approval()).getByRole('button', { name: '批准本次操作' })).toBeEnabled()
+  expect(within(approval()).queryByText('本次审核已过期。')).not.toBeInTheDocument()
+  await user.click(within(approval()).getByRole('button', { name: '关闭' }))
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  expect(reopen()).toBeVisible()
+  emitSnapshot(alpha, { working: false, confirmations: [nativeApproval] })
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  await user.click(reopen())
+  act(() => approval().dispatchEvent(new Event('cancel', { cancelable: true })))
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  expect(submissions).toEqual([])
+  await user.click(reopen())
+  await user.click(within(approval()).getByRole('button', { name: '拒绝本次操作' }))
+  expect(await screen.findByText('已拒绝本次操作。')).toBeVisible()
+  expect(submissions).toEqual([{ runId: alpha.runId, confirmationId: 'native-delegate', approved: false }])
+  expect(screen.queryByRole('button', { name: '查看待审核操作：委派待审核' })).not.toBeInTheDocument()
+})
+
+it.each([true, false])('retries only the original native decision %s after losing its response', async approved => {
+  const submissions: object[] = []
+  const first = Promise.withResolvers<Response>()
+  const user = openApp((url, init) => {
+    if (url !== base + '/alpha/confirm') return
+    const body = JSON.parse(String(init?.body))
+    submissions.push(body)
+    return submissions.length === 1 ? first.promise : Response.json({ chatId: alpha.chatId, ...body })
+  })
+  await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
+  await launch(user, 'Alpha')
+  emitSnapshot(alpha, { working: false, confirmations: [nativeApproval] })
+  await user.click(screen.getByRole('button', { name: approved ? '批准本次操作' : '拒绝本次操作' }))
+  const retry = () => screen.getByRole('button', { name: approved ? '按原决定重试批准' : '按原决定重试拒绝' })
+  expect(retry()).toBeDisabled()
+  await act(() => first.reject(new Error('response lost')))
+  expect(retry()).toBeEnabled()
+  expect(screen.queryByRole('button', { name: approved ? '按原决定重试拒绝' : '按原决定重试批准' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  emitSnapshot(alpha, { working: false, confirmations: [] })
+  expect(screen.getByText('未确认审核结果；不自动重发。')).toBeVisible()
+  const sent = { runId: alpha.runId, confirmationId: 'native-delegate', approved }
+  expect(submissions).toEqual([sent])
+  await user.click(retry())
+  expect(await screen.findByText(approved ? '批准已提交，不代表业务已完成。' : '已拒绝本次操作。')).toBeVisible()
+  expect(submissions).toEqual([sent, sent])
+  expect(screen.queryByText('未确认审核结果；不自动重发。')).not.toBeInTheDocument()
+})
+
+it('retains a native decision across page reload and binds its retry to the current run of the same Chat', async () => {
+  const reopened = { ...alpha, runId: 'run-alpha-resumed' }
+  const submissions: { chatId: string; runId: string; confirmationId: string; approved: boolean }[] = []
   const confirm = (url: string, init?: RequestInit) => {
-    if (url === base + '/alpha/confirm') {
-      submissions.push(JSON.parse(String(init?.body)))
-      return Promise.reject(new Error('response lost'))
-    }
+    if (url !== base + '/alpha/confirm' && url !== base + '/beta/confirm') return
+    const body = { chatId: url.split('/').at(-2), ...JSON.parse(String(init?.body)) }
+    submissions.push(body)
+    if (submissions.length === 1) return Promise.reject(new Error('response lost'))
+    if (submissions.length === 2) return Response.json({ code: 'durable-run-mismatch', message: '运行实例已更换。' }, { status: 409 })
+    return Response.json(body)
   }
   const user = openApp(confirm)
   await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
   await launch(user, 'Alpha')
-  const expiresAt = Date.now() + 60_000
-  const message = '仓库 example/project\n' + 'x'.repeat(9000) + '\n只读探索，不修改仓库'
-  const pending = [{ confirmationId: 'approval-1', title: '委派 GitHub 探索', message, expiresAt },
-    { confirmationId: 'approval-2', title: '第二个审核', message: '独立参数', expiresAt }]
-  await user.type(screen.getByRole('textbox', { name: '消息' }), '同意')
-  emitSnapshot(alpha, { working: true, confirmations: pending })
-  const approval = within(screen.getByRole('dialog', { name: '委派 GitHub 探索' }))
-  expect(approval.getByLabelText('完整操作预览').textContent).toBe(message)
-  expect(screen.queryByRole('dialog', { name: '第二个审核' })).not.toBeInTheDocument()
-  expect(submissions).toEqual([])
-  await user.click(approval.getByRole('button', { name: '批准本次操作' }))
-  expect(await approval.findByRole('alert')).toHaveTextContent('未确认审核结果；不自动重发。')
-  expect(approval.getByRole('button', { name: '批准本次操作' })).toBeDisabled()
-  expect(approval.queryByRole('button', { name: '拒绝本次操作' })).not.toBeInTheDocument()
-  await user.click(approval.getByRole('button', { name: '关闭' }))
-  expect(screen.getByRole('dialog', { name: '第二个审核' })).toBeVisible()
-  emitSnapshot(alpha, { working: false, confirmations: pending })
-  expect(screen.queryByRole('dialog', { name: '委派 GitHub 探索' })).not.toBeInTheDocument()
+  emitSnapshot(alpha, { working: false, confirmations: [nativeApproval] })
+  await user.click(screen.getByRole('button', { name: '拒绝本次操作' }))
+  const retry = () => screen.getByRole('button', { name: '按原决定重试拒绝' })
+  await user.click(retry())
+  expect(await screen.findByText('运行实例已更换。')).toBeVisible()
+  expect(retry()).toBeEnabled()
 
   cleanup()
-  const reloaded = openApp((url, init) => url === base && !init?.method ? Response.json({ chats: [alpha] }) : confirm(url, init))
+  sessionStorage.clear()
+  const reloaded = openApp((url, init) => url === base && !init?.method
+    ? Response.json({ chats: [beta, reopened] }) : confirm(url, init))
   await reloaded.click(screen.getByRole('tab', { name: 'pi-durable' }))
-  await screen.findByRole('tab', { name: 'Alpha' })
-  emitSnapshot(alpha, { working: false, confirmations: pending })
-  const restored = within(screen.getByRole('dialog', { name: '委派 GitHub 探索' }))
-  expect(restored.getByRole('alert')).toHaveTextContent('未确认审核结果；不自动重发。')
-  expect(restored.getByRole('button', { name: '批准本次操作' })).toBeDisabled()
-  await reloaded.click(restored.getByRole('button', { name: '关闭' }))
-  expect(submissions).toEqual([{ runId: alpha.runId, confirmationId: 'approval-1', approved: true }])
+  const betaTab = await screen.findByRole('tab', { name: 'Beta' })
+  await reloaded.click(betaTab)
+  emitSnapshot(beta, { working: false, confirmations: [nativeApproval] })
+  expect(screen.getByRole('button', { name: '批准本次操作' })).toBeEnabled()
+  await reloaded.click(screen.getByRole('button', { name: '关闭' }))
+  expect(screen.queryByRole('button', { name: '按原决定重试拒绝' })).not.toBeInTheDocument()
+  await reloaded.click(screen.getByRole('tab', { name: 'Alpha' }))
+  emitSnapshot(reopened, { working: false, confirmations: [] })
+  expect(retry()).toBeEnabled()
+  expect(submissions).toHaveLength(2)
+  await reloaded.click(retry())
+  expect(await screen.findByText('已拒绝本次操作。')).toBeVisible()
+  const sent = { chatId: alpha.chatId, runId: alpha.runId, confirmationId: 'native-delegate', approved: false }
+  expect(submissions).toEqual([sent, sent, { ...sent, runId: reopened.runId }])
 })
 
-it('refuses an explicit operation and prevents expired or stale-run approval', async () => {
+it('does not send a native decision if the browser cannot save the retry intent', async () => {
   const submissions: object[] = []
   const user = openApp((url, init) => {
-    if (url === base + '/alpha/confirm') {
-      const body = JSON.parse(String(init?.body))
-      submissions.push(body)
-      return Response.json({ chatId: alpha.chatId, ...body })
-    }
+    if (url !== base + '/alpha/confirm') return
+    const body = JSON.parse(String(init?.body))
+    submissions.push(body)
+    return Response.json({ chatId: alpha.chatId, ...body })
   })
   await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
   await launch(user, 'Alpha')
-  const confirmation = { confirmationId: 'deny-1', title: '发送 chief 报告', message: '完整报告正文', expiresAt: Date.now() + 60_000 }
-  emitSnapshot(alpha, { working: false, confirmations: [confirmation] })
-  await user.click(screen.getByRole('button', { name: '拒绝本次操作' }))
-  expect(await screen.findByText('已拒绝本次操作。')).toBeVisible()
-  expect(submissions).toEqual([{ runId: alpha.runId, confirmationId: 'deny-1', approved: false }])
-  emitSnapshot(alpha, { working: false, confirmations: [{ ...confirmation, confirmationId: 'expired', expiresAt: Date.now() - 1 }] })
-  const expired = within(screen.getByRole('dialog', { name: '发送 chief 报告' }))
-  expect(expired.getByRole('status')).toHaveTextContent('本次审核已过期。')
-  expect(expired.getByRole('button', { name: '批准本次操作' })).toBeDisabled()
-  await user.click(expired.getByRole('button', { name: '关闭' }))
-  expect(submissions).toHaveLength(1)
-
-  const queued = [{ ...confirmation, confirmationId: 'escape', title: 'Esc 待审核' },
-    { ...confirmation, confirmationId: 'cancel', title: '宿主待取消' }]
-  emitSnapshot(alpha, { working: true, confirmations: queued })
-  const dialog = screen.getByRole('dialog', { name: 'Esc 待审核' })
-  act(() => dialog.dispatchEvent(new Event('cancel', { cancelable: true })))
-  expect(await screen.findByRole('dialog', { name: '宿主待取消' })).toBeVisible()
-  expect(submissions).toEqual([
-    { runId: alpha.runId, confirmationId: 'deny-1', approved: false },
-    { runId: alpha.runId, confirmationId: 'escape', approved: false },
-  ])
-  emitSnapshot(alpha, { working: false, confirmations: [] })
-  act(() => chatSource(alpha).emit('snapshot', { ...alpha, runId: 'old-run', working: false,
-    confirmations: [{ ...confirmation, title: '旧进程的审核' }] }))
-  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-  expect(screen.getByText('本次审核已取消。')).toBeVisible()
-  expect(submissions).toHaveLength(2)
+  emitSnapshot(alpha, { working: false, confirmations: [nativeApproval] })
+  const storage = vi.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => { throw new Error('storage full') })
+  try {
+    await user.click(screen.getByRole('button', { name: '批准本次操作' }))
+    expect(await screen.findByText('无法保存本次审核决定；未提交审核。')).toBeVisible()
+    expect(submissions).toEqual([])
+  } finally {
+    storage.mockRestore()
+  }
+  await user.click(screen.getByRole('button', { name: '批准本次操作' }))
+  expect(await screen.findByText('批准已提交，不代表业务已完成。')).toBeVisible()
+  expect(submissions).toEqual([{ runId: alpha.runId, confirmationId: 'native-delegate', approved: true }])
 })
 
 it('keeps nested Maps active while managers are idle and only shows explicit finished calls as ended', async () => {
@@ -610,9 +658,19 @@ it('keeps nested Maps active while managers are idle and only shows explicit fin
   expect(tab).toHaveTextContent('流程未结束')
   await user.click(screen.getByText('Map 调用 · 2'))
   expect(screen.getByRole('heading', { name: '子流程 · 执行中' })).toBeVisible()
+  expect(screen.queryByText('人工批准')).not.toBeInTheDocument()
+  expect(screen.queryByText('已收集')).not.toBeInTheDocument()
   emitSnapshot(alpha, { working: false, workflow: { calls: [parent, { ...child, status: 'finished',
-    nodes: [{ nodeId: 'worker', status: 'completed' }] }] } })
-  expect(screen.getByRole('heading', { name: '子流程 · 已结束' })).toBeVisible()
+    outputs: [{ id: 'result', path: 'C:\\owned\\result.txt' }],
+    nodes: [{ nodeId: 'worker', status: 'completed', approved: 'manual', collected: true,
+      latestReportBody: '已写入交付文件。', outputs: [{ id: 'draft', path: 'C:\\owned\\draft.txt' }] }] }] } })
+  const childCall = within(screen.getByRole('region', { name: '子流程 map2' }))
+  expect(childCall.getByRole('heading', { name: '子流程 · 已结束' })).toBeVisible()
+  expect(childCall.getByText('人工批准', { exact: false })).toBeVisible()
+  expect(childCall.getByText('已收集', { exact: false })).toBeVisible()
+  expect(childCall.getByText('已写入交付文件。')).toBeVisible()
+  expect(childCall.getByText('draft：C:\\owned\\draft.txt')).toBeVisible()
+  expect(childCall.getByText('result：C:\\owned\\result.txt')).toBeVisible()
   expect(screen.getByRole('heading', { name: '父流程 · 执行中' })).toBeVisible()
   expect(tab).toHaveTextContent('流程未结束')
 })
@@ -643,10 +701,7 @@ it('launches the selected durable chief Task from the shared chief entry', async
   expect(submitted).toMatchObject({ taskId: 'durable-chief-bot', purpose: 'chief', zoneId: 'zone' })
 })
 
-it.each([
-  ['chief-bot', 'omp'],
-  ['durable-chief-bot', 'pi-durable'],
-])('selects %s in the shared chief dialog without hiding either chief Task', async (taskId, agent) => {
+it('selects only the durable chief in the shared chief dialog', async () => {
   const user = openApp((url) => {
     if (url === '/api/chief') return Response.json({ current: null })
     if (url === '/api/scheduler/bots') return Response.json({ bots: [
@@ -664,13 +719,11 @@ it.each([
   })
   await user.click(screen.getByRole('button', { name: 'chief bot' }))
   const tasks = await screen.findByTestId('task')
-  await vi.waitFor(() => expect(tasks).toHaveValue('chief-bot'))
-  expect(within(tasks).getAllByRole('option').map(option => (option as HTMLOptionElement).value)).toEqual(['', 'chief-bot', 'durable-chief-bot'])
+  await vi.waitFor(() => expect(within(tasks).getAllByRole('option').map(option => (option as HTMLOptionElement).value)).toEqual(['', 'durable-chief-bot']))
   await user.selectOptions(tasks, 'durable-chief-bot')
-  await user.selectOptions(tasks, taskId)
-  expect(tasks).toHaveValue(taskId)
-  expect(screen.getByTestId('chat-agent')).toHaveValue(agent)
-  expect(within(screen.getByTestId('chat-agent')).getAllByRole('option').map(option => (option as HTMLOptionElement).value)).toEqual([agent])
+  expect(tasks).toHaveValue('durable-chief-bot')
+  expect(screen.getByTestId('chat-agent')).toHaveValue('pi-durable')
+  expect(within(screen.getByTestId('chat-agent')).getAllByRole('option').map(option => (option as HTMLOptionElement).value)).toEqual(['pi-durable'])
 })
 
 it('opens the current native chief from the shared button without creating another Chat', async () => {

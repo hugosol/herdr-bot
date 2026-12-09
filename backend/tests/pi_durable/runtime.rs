@@ -11,8 +11,10 @@ mod history_resume;
 mod tools;
 #[path = "windows_exit.rs"]
 mod windows_exit;
-#[path = "workflow.rs"]
-mod workflow;
+#[path = "confirm.rs"]
+mod confirm;
+#[path = "native_scheduler.rs"]
+mod native_scheduler;
 
 use super::common::{TestServer, get_over_tcp, post_json_over_tcp};
 use herdr_bot::Config;
@@ -411,7 +413,7 @@ mod launch {
     }
 
     #[tokio::test]
-    async fn rejects_durable_through_chief_scheduler_workflow_and_trigger() {
+    async fn rejects_durable_through_chief_and_trigger() {
         // S1/S2 / P49: configured targets reach each public entry, not an
         // earlier missing-target rejection. Any fallback into Herdr is observable.
         let fixture = Fixture::new();
@@ -448,16 +450,9 @@ mod launch {
         assert_eq!(response.status, 200, "{}", response.body);
         let chief = post_json_over_tcp(server.addr(), "/api/chats", r#"{"zone":"selected","taskId":"chief-bot","chatNo":"a7f3c2"}"#).await;
         assert_eq!(chief.status, 400, "{}", chief.body);
-        assert_eq!(serde_json::from_str::<Value>(&chief.body).unwrap()["code"], "durable-execution-unsupported");
+        assert_eq!(serde_json::from_str::<Value>(&chief.body).unwrap()["code"], "task-role-retired");
         let claim = get_over_tcp(server.addr(), "/api/chief").await;
         assert_eq!(serde_json::from_str::<Value>(&claim.body).unwrap(), json!({"current":null}));
-        for (manager, route, target) in [("manager", "preflight", "task"), ("manager", "runs", "task"), ("durable-manager", "runs", "manager")] {
-            let run = post_json_over_tcp(server.addr(), &format!("/api/scheduler/maps/owned.json/{route}"),
-                &json!({"managerTaskId":manager,"zone":"selected"}).to_string()).await;
-            assert_eq!(run.status, 400, "{}", run.body);
-            let body: Value = serde_json::from_str(&run.body).unwrap();
-            assert!(body["issues"].as_array().unwrap().iter().any(|issue| issue["code"] == "durable-execution-unsupported" && issue["target"] == target), "{body}");
-        }
         let trigger = post_json_over_tcp(server.addr(), "/api/triggers/validate-action", &json!({"action":{
             "type":"call_bot", "bot_id":"worker", "zone_id":"selected", "input":"Do not run", "file_inputs":[],
             "task_launch":{"agent":"omp", "suite":null, "model":"default", "thinking":"default", "skill":null,

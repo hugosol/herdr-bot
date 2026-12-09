@@ -554,7 +554,7 @@ async fn snapshot(panel: &Panel) -> Value {
 }
 
 #[tokio::test]
-async fn session_identity_fork_groups_restart_revokes_admission_and_chief_but_preserves_history() {
+async fn session_identity_fork_groups_restart_revokes_admission_and_preserves_history() {
     let root = TempDir::new("isolated admission restart");
     let herdr = HerdrFixture::new("isolated admission restart");
     configure(root.path(), &herdr, None);
@@ -565,14 +565,11 @@ async fn session_identity_fork_groups_restart_revokes_admission_and_chief_but_pr
     let zone = root.path();
     body(post_json_over_tcp(panel.addr, "/api/zones", &json!({"id":zone,"path":zone}).to_string()).await);
     let saved = body(post_json_over_tcp(panel.addr, "/api/tasks", &json!({
-        "name":"Restart chief","taskType":"chief","agent":"pi","chatName":"Chief {chat.no}","model":"default"
+        "name":"Restart chat","taskType":"normal","agent":"pi","chatName":"Chat {chat.no}","model":"default"
     }).to_string()).await);
     let created = create(&panel, zone, &saved["tasks"][0]).await;
     let old = herdr.chat_registration("chief-native");
-    let qualify = json!({"chatId":old.chat_id}).to_string();
-    let current = body(old.request(panel.addr, "POST", "/api/chief/qualify", Some(&qualify)).await);
-    assert_eq!(current["current"]["chatId"], created["chatId"]);
-    assert_eq!(current["current"]["phase"], "registered");
+    assert_eq!(created["chatId"], old.chat_id);
     let history = body(get_over_tcp(panel.addr, "/api/chats/history").await);
     assert_eq!(history["sessions"][0]["records"][0]["sessionId"], "chief-native");
     assert_eq!(snapshot(&panel).await["sessions"][0]["chatId"], old.chat_id);
@@ -582,8 +579,6 @@ async fn session_identity_fork_groups_restart_revokes_admission_and_chief_but_pr
     let restarted = Panel::start(root.path(), &herdr);
     assert_eq!(snapshot(&restarted).await["sessions"], json!([]));
     assert_eq!(old.event(restarted.addr, "heartbeat", None).await.status, 401);
-    assert_eq!(old.request(restarted.addr, "POST", "/api/chief/qualify", Some(&qualify)).await.status, 401);
-    assert_eq!(body(get_over_tcp(restarted.addr, "/api/chief").await), json!({"current":null}));
     assert_eq!(body(get_over_tcp(restarted.addr, "/api/chats/history").await), history);
 
     let fresh = common::ChatCredentials::register(restarted.addr, "chief-native", json!({
@@ -591,9 +586,7 @@ async fn session_identity_fork_groups_restart_revokes_admission_and_chief_but_pr
     })).await;
     assert_eq!(fresh.chat_id, old.chat_id);
     assert!(fresh.token != old.token, "restart must issue fresh credentials");
-    assert_eq!(fresh.request(restarted.addr, "POST", "/api/chief/qualify", Some(&qualify)).await.status, 409);
     assert_eq!(fresh.event(restarted.addr, "heartbeat", None).await.status, 200);
-    assert_eq!(body(get_over_tcp(restarted.addr, "/api/chief").await), json!({"current":null}));
     // The ordinary startup workspace lookup is not a scan of agent processes.
     assert!(herdr.calls()[calls..].iter().all(|call| call["kind"] == "workspace_list"));
     let after_restart_log = restarted.finish();
@@ -946,7 +939,7 @@ async fn bot_and_map_backup_stays_offline_after_real_startup() {
     assert!(read.status >= 400, "{}", read.body);
     let zone = json!({"id":"node","path":root});
     body(post_json_over_tcp(panel.addr, "/api/zones", &zone.to_string()).await);
-    let task = json!({"name":"Manager","taskType":"manager","agent":"omp","model":"default","thinking":"default","skill":null,"prompt":"","chatName":"{chat.no}"});
+    let task = json!({"name":"Manager","taskType":"manager","agent":"pi-durable","model":"default","thinking":"default","skill":null,"prompt":"","chatName":"{chat.no}"});
     let task = body(post_json_over_tcp(panel.addr, "/api/tasks", &task.to_string()).await);
     let start = json!({"managerTaskId":task["tasks"][0]["id"],"zone":"node","userInput":"Do not launch"});
     let preflight = post_json_over_tcp(panel.addr, "/api/scheduler/maps/online.json/preflight", &start.to_string()).await;

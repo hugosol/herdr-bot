@@ -45,6 +45,7 @@ pub mod herdr;
 mod chief;
 mod chief_delegation;
 mod chief_reports;
+mod chief_topology;
 pub mod clock;
 pub mod config;
 pub mod paths;
@@ -116,6 +117,8 @@ pub struct AppState {
     /// Default native history roots for Retro reference text (Pi, OMP).
     pub(crate) chief: Arc<chief::Authority>,
     pub(crate) delegations: Arc<chief_delegation::Delegations>,
+    /// Chief-rooted Chat topology projection; independent of resume records.
+    pub(crate) topology: Arc<chief_topology::Topology>,
     pub(crate) chief_reports: Arc<chief_reports::Reports>,
     /// 后端权威的关机倒计时：手动开始意图建立安排，到期由后端自己调用 [`PowerOff`]。
     ///
@@ -297,6 +300,7 @@ pub fn app_with_state(
     let (config_view, prompt_values) = config::StartupView::capture(config);
     let bound_service = Arc::new(OnceLock::new());
     let prompts = prompts::PromptDictionary::new(prompt_values, Arc::clone(&bound_service));
+    let topology = Arc::new(chief_topology::Topology::new(config, sessions.clock()));
     let state = AppState {
         bound_service,
         proxy: config.proxy.as_deref().map(Arc::from),
@@ -307,6 +311,7 @@ pub fn app_with_state(
         history: Arc::new(history::History::new(config.sessions.history_file.clone(), sessions.clock())),
         chief,
         delegations: Arc::new(chief_delegation::Delegations::new(config.sessions.history_file.with_extension("delegations.json"))),
+        topology,
         chief_reports: Arc::new(chief_reports::Reports::new(config.sessions.history_file.with_extension("chief-reports.jsonl"))),
         launches: Arc::new(herdr::launch::Launches::new(Arc::clone(&sessions))),
         sessions,
@@ -395,30 +400,9 @@ pub fn app_with_state(
         .route("/api/scheduler/maps/{name}/inputs", get(controllers::scheduler_controller::edit_map_inputs).post(controllers::scheduler_controller::save_map_inputs))
         .route("/api/scheduler/maps/{name}/title", get(controllers::scheduler_controller::edit_map_title).post(controllers::scheduler_controller::save_map_title))
         .route("/api/scheduler/maps/{name}/preflight", post(controllers::scheduler_controller::preflight_run))
-        .route("/api/scheduler/maps/{name}/prepare", post(controllers::runs_controller::prepare_run))
         .route("/api/scheduler/maps/{name}/launch-preview", post(controllers::runs_controller::preview_map_launch))
         .route("/api/workflow/launches/{id}/commit", post(controllers::runs_controller::commit_map_launch))
         .route("/api/workflow/launches/{id}", get(controllers::runs_controller::map_launch_receipt))
-        .route("/api/workflow/runs", get(controllers::runs_controller::list_runs))
-        .route("/api/workflow/runs/{id}", get(controllers::runs_controller::get_run).patch(controllers::runs_controller::rename_run))
-        .route("/api/workflow/runs/{id}/map", get(controllers::runs_controller::get_run_map))
-        .route("/api/workflow/runs/{id}/launch-options", axum::routing::put(controllers::runs_controller::save_launch_options))
-        .route("/api/workflow/runs/{id}/validate", post(controllers::runs_controller::validate_prepared_run))
-        .route("/api/workflow/runs/{id}/launch-preview", post(controllers::runs_controller::preview_prepared_launch))
-        .route("/api/workflow/runs/{id}/locate", post(controllers::runs_controller::locate_chat))
-        .route("/api/workflow/manager/status", post(controllers::runs_controller::manager_status))
-        .route("/api/workflow/manager/prepare_inputs", post(controllers::runs_controller::manager_prepare_inputs))
-        .route("/api/workflow/manager/collect", post(controllers::runs_controller::manager_collect))
-        .route("/api/workflow/manager/script-output", post(controllers::runs_controller::manager_script_output))
-        .route("/api/workflow/manager/dispatch", post(controllers::runs_controller::manager_dispatch))
-        .route("/api/workflow/manager/complete", post(controllers::runs_controller::manager_complete))
-        .route("/api/workflow/manager/fail", post(controllers::runs_controller::manager_fail))
-        .route("/api/workflow/manager/recover", post(controllers::runs_controller::manager_recover))
-        .route("/api/workflow/manager/retry", post(controllers::runs_controller::manager_retry))
-        .route("/api/workflow/manager/reconcile_dispatch", post(controllers::runs_controller::manager_reconcile_dispatch))
-        .route("/api/workflow/manager/finish", post(controllers::runs_controller::manager_finish))
-        .route("/api/workflow/manager/pause", post(controllers::runs_controller::manager_pause))
-        .route("/api/workflow/manager/resume", post(controllers::runs_controller::manager_resume))
         .route("/api/workflow/node/context", post(controllers::runs_controller::node_context))
         .route("/api/workflow/node/approve", post(controllers::runs_controller::node_approve))
         .route("/api/workflow/node/report", post(controllers::runs_controller::node_report))
@@ -458,6 +442,7 @@ pub fn app_with_state(
         .route("/api/chief/delegations/preview", post(controllers::chief_delegation_controller::preview))
         .route("/api/chief/delegations", get(controllers::chief_delegation_controller::list).post(controllers::chief_delegation_controller::commit))
         .route("/api/chief/delegations/{id}", get(controllers::chief_delegation_controller::get))
+        .route("/api/chief/topology", get(controllers::chief_topology_controller::topology))
         .route("/api/chief/reports", get(controllers::chief_reports_controller::list).post(controllers::chief_reports_controller::submit))
         .route("/api/chief/reports/{id}", get(controllers::chief_reports_controller::get))
         .route("/api/chief/reports/{id}/receipt", get(controllers::chief_reports_controller::receipt))

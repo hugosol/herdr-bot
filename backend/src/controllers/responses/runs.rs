@@ -8,11 +8,6 @@ impl IntoResponse for RunResponse {
     fn into_response(self) -> Response {
         match self.0 {
             RunOutcome::Value(value) => Json(value).into_response(),
-            RunOutcome::Rejected(value) => (StatusCode::CONFLICT, Json(value)).into_response(),
-            RunOutcome::Started { failed, value } => (
-                if failed { StatusCode::INTERNAL_SERVER_ERROR } else { StatusCode::CREATED },
-                Json(value),
-            ).into_response(),
         }
     }
 }

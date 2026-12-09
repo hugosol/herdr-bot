@@ -14,7 +14,6 @@ pub(crate) async fn error_response(error: Error) -> Response {
         Error::Task(error) => HttpError(error).into_response(),
         Error::Directory(error) => HttpError(error).into_response(),
         Error::Preflight(error) => HttpError(error).into_response(),
-        Error::Run(error) => HttpError(error).into_response(),
         Error::NotFound => rejected_owned(StatusCode::NOT_FOUND,"delegation-not-found","委派记录不存在。".into()),
         Error::Stale(cause) => {
             let cause = Box::pin(error_response(*cause)).await;

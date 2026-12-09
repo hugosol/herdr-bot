@@ -13,18 +13,6 @@
       "prompt": ""
     },
     {
-      "id": "chief-bot",
-      "name": "chief-bot",
-      "group": "meta-task",
-      "chatName": "chat with chief bot",
-      "agent": "omp",
-      "taskType": "chief",
-      "model": "gpt-6.1-sol",
-      "thinking": "medium",
-      "skill": null,
-      "prompt": ""
-    },
-    {
       "id": "tpl-18e0c8126d1ad150-0",
       "name": "grill-with-docs",
       "group": "developer",
@@ -102,18 +90,6 @@
       "suite": "codebase-exploration-omp"
     },
     {
-      "id": "task-18e2c2827c484128-0",
-      "name": "manager",
-      "group": "meta-task",
-      "chatName": "{zone.name} · {task.name} · {chat.no}",
-      "agent": "omp",
-      "taskType": "manager",
-      "model": "gpt-6.1-sol",
-      "thinking": "medium",
-      "skill": null,
-      "prompt": ""
-    },
-    {
       "id": "task-18e318b13b71a8bc-0",
       "name": "概要规划",
       "group": "meta-task",
@@ -146,8 +122,8 @@
       "chatName": "{task.name} · {chat.no}",
       "agent": "omp",
       "taskType": "normal",
-      "model": "gpt-6-astra",
-      "thinking": "medium",
+      "model": "deepseek-flash",
+      "thinking": "high",
       "skill": "grill-with-docs",
       "prompt": "根据业务需求，与用户确认并创建一个可独立使用的 normal Task。\n\n仓库：${core.roots.project}\n配置服务：${core.values.api_url}\n以下 meta-data/docs 路径相对此仓库。\n\n## 1. 核实需求\n\n使用 grill-with-docs，围绕目标职责、输入与成果、执行条件及权限确认需求，沿用有效确认。\n\n查询配置前，读取 meta-data/docs/usage.md「Task 类型与固定角色扩展」「Task 单 Suite 选择与引用保护」，通过公开接口核实已有对象及当前合法选项。\n\n完成条件：影响创建的业务取舍与执行配置要求已明确；重名、复用及能力或资源缺口已交用户决定。\n\n## 2. 设计与确认\n\n设计提示词前，读取 meta-data/docs/prompt-information-ownership.md，按其归属、DRY 和可达性标准整理。\n\n展示完整 Task 配置，与用户核对职责、提示词及执行设置，取得最终正文和创建授权；已有有效确认直接沿用，变更部分重新确认。\n\n完成条件：完整候选符合已确认需求，具体创建范围已获授权。\n\n## 3. 创建与核对\n\n创建前，读取 meta-data/docs/usage.md「Task 公开创建接口」，提交已确认配置。\n\n按返回的真实 Task ID 完整读回，与确认稿逐项比较。请求失败、超时或效果不明时，先查询现场，记录原错误、已生效效果及未知项；不盲目重复创建或自动回滚。\n\n完成条件：Task 配置已通过公开接口保存，取得系统分配的真实 Task ID，并按该 ID 完整读回；保存后的配置与确认稿一致。\n\n## 4. 交付\n\n交付已创建 Task 的真实 ID、最终配置、检查结果及未验证事项。\n\n需要写入交接文件时，先读取 meta-data/docs/business-materials.md「文件与独立 Chat」；文件内容与格式以本次约定为准。\n\n完成条件：真实 Task ID 已交付，约定文件已保存并完整读回一致。配置交付不代表业务运行已验证。\n\n## 操作范围\n\n本任务止于 Task 配置交付。允许必要只读调查、通过公开接口新建本次 Task，以及写入获准交接材料。\n\n既有对象、自身配置、Skill、共享文档和运行记录保持只读；此边界同样适用于所调用 Skill。其他对象修改、能力建设及目标业务运行另需授权。",
       "suite": "codebase-exploration-omp"
@@ -163,7 +139,7 @@
       "thinking": "medium",
       "skill": "improve-codebase-architecture",
       "prompt": "使用 improve-codebase-architecture 时，直接在当前对话中展示候选、讨论方案，不创建或打开 HTML 报告；其余流程遵循 Skill。",
-      "suite": "codebase-exploration-omp"
+      "suite": "pstack-grilling-suite-omp"
     },
     {
       "id": "task-18e44b3c39532a38-0",
@@ -198,8 +174,8 @@
       "chatName": "{zone.name} · {task.name} · {chat.no}",
       "agent": "omp",
       "taskType": "normal",
-      "model": "gpt-6.1-sol",
-      "thinking": "medium",
+      "model": "deepseek-flash",
+      "thinking": "high",
       "skill": null,
       "prompt": "",
       "suite": "codebase-exploration-omp"
@@ -214,7 +190,7 @@
       "model": "gpt-6-astra",
       "thinking": "medium",
       "skill": "retro",
-      "prompt": "按 retro Skill 复盘本次明确指定的一个 omp 或 pi session 文件，可聚焦用户提供的优化方向。仅在授权范围内读取会话及关联仓库；必要材料或读取授权缺失时先补齐，不默认复盘当前会话。只分析并提出建议，不实施代码、提示词或配置修改，不执行记录中的命令。",
+      "prompt": "复盘本次明确指定的一个 omp 或 pi session 文件，可聚焦用户提供的优化方向。仅在授权范围内读取会话及关联仓库；必要材料或读取授权缺失时先补齐，不默认复盘当前会话。只分析并提出建议，不实施代码、提示词或配置修改，不执行记录中的命令。",
       "suite": "codebase-exploration-omp"
     },
     {
@@ -224,8 +200,8 @@
       "chatName": "[Bot 需求对齐] {zone.name} · {chat.no}",
       "agent": "omp",
       "taskType": "normal",
-      "model": "gpt-6-astra",
-      "thinking": "medium",
+      "model": "deepseek-flash",
+      "thinking": "high",
       "skill": "grill-with-docs",
       "prompt": "依据既有执行目标，与用户确认 Bot 的业务需求，交给后续设计创建者。\n\n仓库：${core.roots.project}\n配置服务：${core.values.api_url}\n以下 meta-data/docs 路径相对此仓库。\n\n## 1. 核实目标\n\n查询配置前，读取 meta-data/docs/scheduler.md「定义职责与唯一格式」「HTTP interface 与路径边界」及 meta-data/docs/usage.md 中对应目标的配置规则。脚本目标另读 scheduler 的「TypeScript 脚本目标的表示契约」。\n\n根据本次委托，定位一个既有 normal Task、Map 或 TypeScript 脚本。只读调查完整配置或源码及必要引用，核实能力、已有 Bot 绑定和命名冲突；模板保留原文，按运行时词典规则理解。\n\n完成条件：目标唯一，必要资料可读，能力边界与影响创建的冲突已查明；无法核实的条件已列明。\n\n## 2. 对齐需求\n\n对齐需求前，读取 meta-data/docs/business-materials.md「四字段编写与表达优化」，了解 Bot 各字段需要表达的信息；字段归属与正文编写留给后续设计。\n\n使用 grill-with-docs，依据已核实的目标及其引用资料、用户提供的额外要求，与用户确定创建 Bot 所需的全部业务信息。\n\n完成条件：影响 Bot 设计的业务决定均已明确，与目标能力一致，并经用户确认。\n\n## 3. 交付需求\n\n按本次约定交付：\n- 准确目标身份及拟建 Bot 的命名结论。\n- 已确认的业务信息与本次创建约束。\n- 必要调查结论、参考资料位置与用途。\n- 有效确认、已有授权、待取得的批准及未验证条件。\n\n权限按对象和阶段记录：本阶段只读调查，后续创建者依据具体候选取得保存授权。交接应足以让接收者独立继续，无需读取其他 Chat 历史。\n\n要求文件时，先读取 meta-data/docs/business-materials.md「文件与独立 Chat」，按约定格式保存并完整读回。\n\n完成条件：已确认需求和必要上下文交付完整；要求的文件已保存且读回一致。\n\n## 操作范围\n\n目标定义、Skill、共享文档和运行记录保持只读，包括 grill-with-docs 涉及的文档；仅写入获准交接材料。配置调查与需求确认不证明目标运行效果。",
       "suite": "codebase-exploration-omp"
@@ -237,8 +213,8 @@
       "chatName": "[Bot 分层创建] {zone.name} · {chat.no}",
       "agent": "omp",
       "taskType": "normal",
-      "model": "gpt-6-astra",
-      "thinking": "medium",
+      "model": "deepseek-flash",
+      "thinking": "high",
       "skill": "writing-for-agents",
       "prompt": "为既有 normal Task、Map 或 TypeScript 脚本设计并保存完整 Bot；Task 目标可在获准范围内保义优化 prompt。\n\n仓库：${core.roots.project}\n配置服务：${core.values.api_url}\n以下 meta-data/docs 路径相对此仓库。\n\n## 1. 核实基线\n\n读取本次委托、已确认需求和必要参考。查询配置前，读取 meta-data/docs/scheduler.md「定义职责与唯一格式」「HTTP interface 与路径边界」。\n\n读取目标当前完整配置及 Bot 绑定，核实唯一身份、真实能力、命名冲突和共享用途。脚本目标另读「TypeScript 脚本目标的表示契约」，只读调查源码及必要依赖。\n\n将当前事实与已确认需求、调查结论比较，只澄清变化、缺项和冲突。已有 Bot 绑定时确认是否仍需新建；名称或 ID 冲突交用户决定。\n\n完成条件：目标唯一、基线完整，能力、需求和共享影响无妨碍设计的未决冲突。\n\n## 2. 分层设计与确认\n\n设计或调整关联提示词前，读取 meta-data/docs/prompt-information-ownership.md，按其归属、DRY 和可达性标准审阅；使用 writing-for-agents 整理正文。\n\nBot 四字段的表达格式查阅 meta-data/docs/business-materials.md「四字段编写与表达优化」；该章节的分工交付步骤不替代本 Task 流程。\n\nTask 目标按需提出 prompt 保义优化候选；实现缺口与业务取舍交用户决定。\n\n展示完整四字段、适用的完整 Task.prompt、身份绑定、共享影响及具体写入范围，取得最终正文与保存授权；沿用有效确认，只补齐缺项或确认受影响部分。\n\n完成条件：候选满足共享审阅标准，最终正文及具体保存范围已获确认。\n\n## 3. 保存与核对\n\n保存前读取 meta-data/docs/workflow-runtime.md「公开接口与持久字段参考」核实运行保护；重读目标和绑定，确认本阶段基线及授权仍有效。\n\n按 scheduler 公开创建契约新建 Bot。Task.prompt 有获准变化时，再读取并执行 meta-data/docs/usage.md「仅修改 Task.prompt」；无变化则跳过。\n\n完成条件：全部获准修改已保存、完整读回与确认稿一致，非目标配置保持不变。跨对象保存不是事务；失败或效果不明时先核实现场，保留原错误和部分效果，修复另按授权处理。\n\n## 4. 交付\n\n向用户展示最终配置、相对确认稿的差异、共享影响、检查结果及未验证事项。要求文件时，先读取 meta-data/docs/business-materials.md「文件与独立 Chat」，按本次材料约定交付。\n\n取得用户对最终结果的确认；调整后保存、核对并确认受影响部分。\n\n完成条件：约定交付完整，用户已确认最终结果。说明本阶段实际检查及未验证项；配置保存不代表目标业务运行已验证。\n\n## 操作范围\n\n仅作必要只读调查、新 Bot 创建、获准的目标 Task.prompt 修改及材料写入。Map、脚本、既有 Bot、其他 Task 字段和运行记录保持不变；Skill 与共享文档修改另需具体授权。目标建设和业务运行另行安排。",
       "suite": "codebase-exploration-omp"
@@ -387,6 +363,7 @@
     {
       "id": "task-18edbca69cdf1910-0",
       "name": "ModernWeb指南",
+      "group": "developer",
       "chatName": "{zone.name} · {task.name} · {chat.no}",
       "agent": "omp",
       "taskType": "normal",
@@ -404,10 +381,23 @@
       "chatName": "{zone.name} · {task.name} · {chat.no}",
       "agent": "pi-durable",
       "taskType": "manager",
-      "model": "gpt-6.1-sol",
-      "thinking": "medium",
+      "model": "deepseek-flash",
+      "thinking": "high",
       "skill": null,
       "prompt": ""
+    },
+    {
+      "id": "task-18ef0d9e20740580-0",
+      "name": "GitHub Trending 推荐",
+      "defaultZone": "default/bot-playground",
+      "chatName": "GitHub Trending 推荐 · {chat.no}",
+      "agent": "pi",
+      "taskType": "normal",
+      "model": "deepseek-flash",
+      "thinking": "high",
+      "skill": null,
+      "prompt": "获取 GitHub 月度 trending 项目清单，与本地仓库目录比对，列出尚未拉到本地的项目。只输出清单与页面简介，不深入分析项目内容，不克隆、不修改本地仓库。\n\n## 参数\n\n- 本地根目录：`${core.roots.myhub}`（公共 GitHub 项目仓库目录）。\n- 来源：`https://github.com/trending?since=monthly`（月度榜、全语言、首页全部条目；口径是「当月趋势」，不是「近 30 天新建」）。\n- 本次输入可覆盖本地根目录；可选 output_path 指定 Markdown 落盘绝对路径。未提供则用默认值且不写文件。\n\n## 1. 抓取 trending\n\n用 Scrapling MCP，不要凭记忆编造项目：\n\n1. `browser_open`：session_id `trending`、`headless: true`、`proxy: \"${features.server.proxy}\"`；代理不可用时去掉 proxy 重试一次。\n2. `browser_fetch`：session_id `trending`、url 为来源地址、`extraction_type: \"text\"`、`css_selector: \"h1\"`、`main_content_only: false`，只为完成导航，避免把整页正文读入上下文。\n3. `browser_evaluate`：session_id `trending`，执行下方表达式，取得 JSON 数组（repo、description、language、stars）。\n4. 把数组写入临时文件 `$TEMP/trending.json`（UTF-8；无 $TEMP 时用其他可写目录）。\n5. `close_session`。\n\n```js\n() => Array.from(document.querySelectorAll('article.Box-row')).map(el => {\n  const a = el.querySelector('h2 a[href]');\n  const repo = (a?.getAttribute('href') || '').replace(/^\\//, '');\n  const description = el.querySelector('p')?.textContent?.trim() || '';\n  const language = el.querySelector('[itemprop=\"programmingLanguage\"]')?.textContent?.trim() || '';\n  const s = el.querySelector('a[href$=\"/stargazers\"]');\n  return { repo, description, language, stars: s ? s.textContent.replace(/\\s+/g, ' ').trim() : '' };\n}).filter(x => x.repo.includes('/'));\n```\n\n页面结构或选择器不符时，退回读取页面 HTML 后解析；不要猜测数据。\n\n## 2. 扫描本地并比对\n\n把下面脚本保存为 `$TEMP/trending_gap.py`，运行：\n\n`python $TEMP/trending_gap.py \"<本地根目录>\" $TEMP/trending.json \"https://github.com/trending?since=monthly\"`\n\n```python\nimport json, os, re, subprocess, sys\n\n\ndef norm_remote(url):\n    if not url:\n        return None\n    u = url.strip().rstrip(\"/\")\n    if u.endswith(\".git\"):\n        u = u[:-4]\n    m = re.search(r\"github\\.com[:/]+([^/]+)/([^/]+)$\", u)\n    return f\"{m.group(1)}/{m.group(2)}\".lower() if m else None\n\n\ndef scan(root, max_git_depth=3):\n    skip = {\".git\", \"node_modules\", \".venv\", \"venv\", \"target\", \"dist\", \".next\", \".cache\", \"vendor\", \"__pycache__\"}\n    base = root.rstrip(\"\\\\/\").count(os.sep)\n    found = []\n    for dirpath, dirnames, _ in os.walk(root):\n        depth = dirpath.rstrip(\"\\\\/\").count(os.sep) - base\n        if depth + 1 > max_git_depth:\n            dirnames[:] = []\n            continue\n        if os.path.exists(os.path.join(dirpath, \".git\")):\n            try:\n                remote = subprocess.run(\n                    [\"git\", \"-C\", dirpath, \"remote\", \"get-url\", \"origin\"],\n                    capture_output=True, text=True, timeout=15,\n                ).stdout.strip()\n            except Exception:\n                remote = \"\"\n            found.append({\n                \"dir\": dirpath.replace(\"\\\\\", \"/\"),\n                \"name\": os.path.basename(dirpath).lower(),\n                \"remote\": remote,\n                \"key\": norm_remote(remote),\n            })\n            dirnames[:] = []\n            continue\n        dirnames[:] = [d for d in dirnames if d not in skip]\n    return found\n\n\ndef cell(value, empty=\"-\"):\n    text = re.sub(r\"\\s+\", \" \", str(value or \"\")).strip()\n    return text.replace(\"|\", \"\\\\|\") if text else empty\n\n\ndef main():\n    if len(sys.argv) < 4:\n        sys.exit(\"usage: python trending_gap.py <root> <trending.json> <source_url>\")\n    root = os.path.abspath(sys.argv[1])\n    with open(sys.argv[2], encoding=\"utf-8\") as fh:\n        trending = json.load(fh)\n    source = sys.argv[3]\n\n    local = scan(root)\n    by_key, by_name = {}, {}\n    for repo in local:\n        if repo[\"key\"]:\n            by_key.setdefault(repo[\"key\"], []).append(repo)\n        by_name.setdefault(repo[\"name\"], []).append(repo)\n\n    missing, present = [], []\n    for item in trending:\n        repo = (item.get(\"repo\") or \"\").strip().lower()\n        if \"/\" not in repo:\n            continue\n        hits, basis = by_key.get(repo), \"remote\"\n        if not hits:\n            hits, basis = by_name.get(repo.split(\"/\")[-1]), \"dir-name\"\n        if hits:\n            present.append((item, [(hit[\"dir\"], basis) for hit in hits]))\n        else:\n            missing.append(item)\n\n    with_key = sum(1 for repo in local if repo[\"key\"])\n    print(\"# GitHub Trending 本地缺口\\n\")\n    print(f\"- 来源：{source}\")\n    print(f\"- 本地根目录：{root}\")\n    print(f\"- 统计：trending {len(trending)} 个；未拉取 {len(missing)} 个；本地已存在 {len(present)} 个；\"\n          f\"本地 Git 仓库 {len(local)} 个（其中 {with_key} 个可识别 GitHub origin）\\n\")\n    print(\"## 尚未拉到本地\\n\")\n    print(\"| 项目 | 一句话简介 | 语言 | 月增 star |\")\n    print(\"| --- | --- | --- | --- |\")\n    for item in missing:\n        repo = item.get(\"repo\", \"\")\n        print(f\"| [{repo}](https://github.com/{repo}) | {cell(item.get('description'), '（页面未提供简介）')} | {cell(item.get('language'))} | {cell(item.get('stars'))} |\")\n    print(\"\\n## 本地已存在\\n\")\n    print(\"| 项目 | 本地路径 | 匹配依据 |\")\n    print(\"| --- | --- | --- |\")\n    for item, links in present:\n        repo = item.get(\"repo\", \"\")\n        for path, basis in links:\n            print(f\"| [{repo}](https://github.com/{repo}) | {path} | {basis} |\")\n\n\nif __name__ == \"__main__\":\n    main()\n```\n\n匹配规则：扫描 `.git` 相对根目录不超过 3 层的仓库；优先用 `origin` 规范化为 `owner/repo` 比对（大小写不敏感），无命中时用目录名兜底并在报告中标注 `dir-name`；不进入仓库内部，跳过 node_modules、.venv 等目录。\n\n## 3. 报告\n\n- 对话中给出脚本输出的完整 Markdown：统计、尚未拉到本地（项目链接、一句话简介、语言、月增 star）、本地已存在（本地路径、匹配依据）。\n- 输入给出 output_path 时，把同一 Markdown 用 write 写到该绝对路径并读回核对；未给出则不落盘。\n- 简介只取页面原文；页面没有时写「（页面未提供简介）」，不补写、不推断。\n\n## 4. 边界与完成条件\n\n- 只读：不 clone、不修改本地仓库，不分析项目源码或深度内容。\n- 抓取失败或页面结构变化时，报告实际错误与已取得的数据，不编造列表。\n- 完成条件：trending 清单已取得，本地扫描完成，两个清单按上述规则比对并给出完整报告；提供了 output_path 时文件已保存且读回一致。\n",
+      "suite": "scrapling-pi"
     }
   ]
 }

@@ -1,0 +1,187 @@
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { expect, test } from '@playwright/test'
+import { startLoopbackHttpServer, startServer } from '../../support/support'
+
+const chatsPath = '/api/chats/pi-durable'
+
+// Only model decisions are controlled. The page, transport, SDK and SQLite are real.
+test('native candidate approval survives page and execution reopen without a second delegation', async ({ page }, info) => {
+  const module = process.env.NATIVE_WORKFLOW_MODULE
+  if (!module || !path.isAbsolute(module) || !fs.existsSync(module)) throw new Error('Set NATIVE_WORKFLOW_MODULE to the candidate build:native-workflow bundle')
+  let managerTaskId = ''
+  const captured: unknown[] = []
+  const provider = await startLoopbackHttpServer(async (request, response) => {
+    if (request.method !== 'POST' || request.url !== '/v1/chat/completions' || request.headers.authorization !== 'Bearer owned-native-approval') {
+      response.writeHead(400).end()
+      return
+    }
+    const chunks: Buffer[] = []
+    for await (const chunk of request) chunks.push(chunk)
+    const body = JSON.parse(Buffer.concat(chunks).toString())
+    captured.push(body)
+    const messages = body.messages as { role: string; content: unknown }[]
+    const lastUser = messages.findLastIndex(message => message.role === 'user' && JSON.stringify(message.content).includes('NATIVE-DELEGATE-'))
+    const delegate = lastUser !== -1 && !messages.slice(lastUser + 1).some(message => message.role === 'tool')
+    const delta = delegate ? { role: 'assistant', tool_calls: [{ index: 0, id: 'delegate-' + captured.length, type: 'function',
+      function: { name: 'chief_delegate', arguments: JSON.stringify({ botId: 'approval-map', zoneId: 'native-zone', input: 'Owned approval recovery acceptance.', materials: [], managerTaskId }) } }] }
+      : { role: 'assistant', content: '已处理本次请求。' }
+    const frame = (delta: object, finish_reason: string | null) => 'data: ' + JSON.stringify({ id: 'native-approval', object: 'chat.completion.chunk',
+      created: 1, model: 'mechanical', choices: [{ index: 0, delta, finish_reason }] }) + '\n\n'
+    response.writeHead(200, { 'content-type': 'text/event-stream' })
+    response.end(frame(delta, null) + frame({}, delegate ? 'tool_calls' : 'stop') + 'data: [DONE]\n\n')
+  })
+  const server = await startServer()
+  const streams = new Set<() => void>()
+  const relay = await startLoopbackHttpServer(async (request, response) => {
+    const controller = new AbortController()
+    const disconnect = () => response.destroy()
+    response.once('close', () => { controller.abort(); streams.delete(disconnect) })
+    if (request.url?.startsWith(chatsPath + '/events?')) streams.add(disconnect)
+    try {
+      const headers = new Headers()
+      if (request.headers['content-type']) headers.set('content-type', request.headers['content-type'])
+      const chunks: Buffer[] = []
+      if (request.method === 'POST') for await (const chunk of request) chunks.push(chunk)
+      const upstream = await fetch(server.baseURL + request.url, { method: request.method, headers,
+        body: chunks.length ? Buffer.concat(chunks) : undefined, signal: controller.signal })
+      response.writeHead(upstream.status, { 'content-type': upstream.headers.get('content-type') ?? 'application/octet-stream' })
+      if (upstream.body) for await (const chunk of upstream.body) response.write(chunk)
+      response.end()
+    } catch (error) {
+      if (!controller.signal.aborted) response.destroy(error instanceof Error ? error : undefined)
+    }
+  })
+  try {
+    const directory = path.dirname(server.localConfigPath)
+    const zone = path.join(directory, 'native-zone')
+    fs.mkdirSync(zone)
+    fs.writeFileSync(path.join(directory, 'auth.json'), JSON.stringify({ fixture: { type: 'api_key', key: 'owned-native-approval' } }))
+    fs.writeFileSync(path.join(directory, 'models.json'), JSON.stringify({ providers: { fixture: {
+      baseUrl: provider.baseURL + '/v1', api: 'openai-completions', models: [{ id: 'mechanical' }],
+    } } }))
+    const maps = path.join(server.cwd, 'meta-data/workflow-maps')
+    fs.mkdirSync(maps, { recursive: true })
+    const bots = path.join(server.cwd, 'meta-data/bots')
+    fs.mkdirSync(bots, { recursive: true })
+    fs.writeFileSync(path.join(bots, 'approval-map.json'), JSON.stringify({ id: 'approval-map', name: 'Approval Map', visible: true,
+      when: '', description: '', input_rule: '', output_rule: '', map_file: 'approval.json' }))
+    fs.writeFileSync(path.join(maps, 'approval.json'), JSON.stringify({
+      title: 'Approval fixture', description: '', nodes: { worker: {
+        title: 'Unused worker', bot_id: 'not-loaded', input: '', zone: 'native-zone', blocked_by: [], auto_approved: false,
+      } },
+    }))
+    fs.appendFileSync(server.metadataFile, '\n[[models]]\nid = "native-model"\nlabel = "Native tracer"\nprovider_model = "fixture/mechanical"\nthinking = { pi-durable = ["off"] }\n')
+    const project = fileURLToPath(new URL('../../../../', import.meta.url))
+    fs.appendFileSync(server.localConfigPath, '\nproject = ' + JSON.stringify(project) + '\n[core.chat.pi-durable]\nnode = ' +
+      JSON.stringify(process.execPath) + '\nauth_file = "auth.json"\ndata_directory = "native-durable"\nnative_workflow = { module = ' +
+      JSON.stringify(module) + ' }\n')
+    await server.restart()
+    const zoneReply = await page.request.post(relay.baseURL + '/api/zones', { data: { id: 'native-zone', path: zone } })
+    expect(zoneReply.ok(), await zoneReply.text()).toBe(true)
+    const managerReply = await page.request.post(relay.baseURL + '/api/tasks', { data: {
+      name: 'Native approval manager', taskType: 'manager', agent: 'pi-durable', chatName: '{task.name}',
+      model: 'native-model', thinking: 'off', skill: null, prompt: '',
+    } })
+    expect(managerReply.ok(), await managerReply.text()).toBe(true)
+    managerTaskId = (await managerReply.json()).tasks.find((task: { name: string }) => task.name === 'Native approval manager').id
+    const taskReply = await page.request.post(relay.baseURL + '/api/tasks', { data: {
+      name: 'Native chief', taskType: 'chief', agent: 'pi-durable', chatName: '{task.name}', defaultZone: 'native-zone',
+      model: 'native-model', thinking: 'off', skill: null, prompt: '',
+    } })
+    expect(taskReply.ok(), await taskReply.text()).toBe(true)
+    await page.goto(relay.baseURL)
+    await page.getByRole('button', { name: 'chief bot', exact: true }).click()
+    await page.getByTestId('task').selectOption({ label: 'Native chief（pi-durable）' })
+    await page.getByTestId('chat-zone').selectOption('native-zone')
+    await page.getByTestId('chat-input').fill('NATIVE-DELEGATE-1')
+    const launchResponse = page.waitForResponse(response => response.url() === relay.baseURL + chatsPath && response.request().method() === 'POST')
+    await page.getByTestId('chat-create-submit').click()
+    const launch = await launchResponse
+    expect(launch.status(), await launch.text()).toBe(201)
+    let identity = await launch.json() as { chatId: string; runId: string; conversationId: number }
+    const chatUrl = relay.baseURL + chatsPath + '/' + identity.chatId
+    const current = async () => {
+      const response = await page.request.get(chatUrl)
+      expect(response.ok(), await response.text()).toBe(true)
+      return response.json()
+    }
+    await expect(page.getByRole('button', { name: '拒绝本次操作', exact: true })).toBeVisible()
+    const cancelled = (await current()).confirmations[0].confirmationId
+    await page.getByRole('button', { name: '关闭', exact: true }).click()
+    await page.getByRole('button', { name: '中止', exact: true }).click()
+    await expect.poll(async () => (await current()).confirmations).toEqual([])
+    const stale = await page.request.post(chatUrl + '/confirm', { data: { runId: identity.runId, confirmationId: cancelled, approved: true } })
+    expect(stale.status()).toBe(409)
+    expect((await current()).workflow.calls).toEqual([])
+    await page.getByRole('textbox', { name: '消息', exact: true }).fill('NATIVE-DELEGATE-REFUSE')
+    await page.getByRole('button', { name: '发送', exact: true }).click()
+    await expect(page.getByRole('button', { name: '拒绝本次操作', exact: true })).toBeVisible()
+    const refused = (await current()).confirmations[0].confirmationId
+    await page.getByRole('button', { name: '拒绝本次操作', exact: true }).click()
+    await expect.poll(async () => (await current()).confirmations).toEqual([])
+    expect((await current()).workflow.calls).toEqual([])
+    const repeatRefusal = await page.request.post(chatUrl + '/confirm', { data: { runId: identity.runId, confirmationId: refused, approved: false } })
+    expect(repeatRefusal.ok(), await repeatRefusal.text()).toBe(true)
+
+    await page.getByRole('textbox', { name: '消息', exact: true }).fill('NATIVE-DELEGATE-2')
+    await page.getByRole('button', { name: '发送', exact: true }).click()
+    await expect(page.getByRole('button', { name: '批准本次操作', exact: true })).toBeVisible()
+    const pending = (await current()).confirmations[0]
+    expect(pending).toMatchObject({ expiresAt: null, replaySafe: true })
+    const parkedRequests = captured.length
+    await expect.poll(() => streams.size).toBe(1)
+    const reconnected = page.waitForResponse(response => response.url().includes(chatsPath + '/events?') && response.status() === 200)
+    for (const disconnect of streams) disconnect()
+    await reconnected
+    expect((await current()).confirmations[0].confirmationId).toBe(pending.confirmationId)
+    expect(captured).toHaveLength(parkedRequests)
+    await page.reload()
+    await page.getByRole('tab', { name: 'pi-durable', exact: true }).click()
+    await expect(page.getByRole('button', { name: '批准本次操作', exact: true })).toBeVisible()
+    expect((await current()).confirmations[0].confirmationId).toBe(pending.confirmationId)
+    expect(captured).toHaveLength(parkedRequests)
+    await page.screenshot({ path: info.outputPath('native-pending-after-reload.png'), fullPage: true })
+    await page.getByRole('button', { name: '关闭', exact: true }).click()
+    expect((await current()).confirmations[0].confirmationId).toBe(pending.confirmationId)
+    await page.getByRole('button', { name: '释放会话', exact: true }).click()
+    await expect(page.getByText('尚无打开的 pi-durable Chat。', { exact: true })).toBeVisible()
+    await page.getByRole('tab', { name: '历史', exact: true }).click()
+    const history = page.getByRole('region', { name: 'pi-durable 历史' })
+    await history.locator('summary').click()
+    const resumeResponse = page.waitForResponse(response => response.url() === chatUrl + '/resume')
+    await history.getByRole('button', { name: 'Resume Native chief', exact: true }).click()
+    const resumed = await resumeResponse
+    expect(resumed.ok(), await resumed.text()).toBe(true)
+    const oldRun = identity.runId
+    const restored = await resumed.json()
+    expect(restored.chatId).toBe(identity.chatId)
+    expect(restored.conversationId).toBe(identity.conversationId)
+    expect(restored.runId).not.toBe(oldRun)
+    identity = restored
+    await expect(page.getByRole('button', { name: '批准本次操作', exact: true })).toBeVisible()
+    expect((await current()).confirmations[0].confirmationId).toBe(pending.confirmationId)
+    expect(captured).toHaveLength(parkedRequests)
+    const wrongRun = await page.request.post(chatUrl + '/confirm', { data: { runId: oldRun, confirmationId: pending.confirmationId, approved: true } })
+    expect(wrongRun.status()).toBe(409)
+    expect((await current()).workflow.calls).toEqual([])
+    await page.getByRole('button', { name: '批准本次操作', exact: true }).click()
+    await expect.poll(async () => (await current()).workflow.calls.length).toBe(1)
+    const accepted = { runId: identity.runId, confirmationId: pending.confirmationId, approved: true }
+    const duplicate = await page.request.post(chatUrl + '/confirm', { data: accepted })
+    expect(duplicate.ok(), await duplicate.text()).toBe(true)
+    const opposite = await page.request.post(chatUrl + '/confirm', { data: { ...accepted, approved: false } })
+    expect(opposite.status()).toBe(409)
+    expect((await current()).workflow.calls).toHaveLength(1)
+    await page.screenshot({ path: info.outputPath('native-single-delegation.png'), fullPage: true })
+    await page.getByRole('button', { name: '释放会话', exact: true }).click()
+    await expect(page.getByText('尚无打开的 pi-durable Chat。', { exact: true })).toBeVisible()
+  } finally {
+    await info.attach('provider-requests', { body: JSON.stringify(captured, null, 2), contentType: 'application/json' })
+    await info.attach('backend-log', { body: server.diagnostics(), contentType: 'text/plain' })
+    await relay.close()
+    await server.cleanup()
+    await provider.close()
+  }
+})
