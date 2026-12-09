@@ -26,7 +26,8 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{OnceLock, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -109,37 +110,67 @@ pub struct ZoneSummary {
     pub error: Option<String>,
 }
 
+/// 首页概览同时读取的 zone 数上限。
+///
+/// 每个 zone 的读取会启动多条 Git 子进程；并发过高会让进程启动和磁盘争用抵消收益。
+const OVERVIEW_PARALLELISM: usize = 8;
+
 /// 读取整个登记列表的概览；单个 zone 的失败只影响它自己的条目，不会伪装成空列表。
+///
+/// 每个 zone 的读取互相独立；结果保持登记顺序，最多同时读取 [`OVERVIEW_PARALLELISM`] 个。
 pub fn overview(
     registered: &[RegisteredZone],
     timeout: Duration,
     sync_state: &SyncState,
 ) -> Vec<ZoneSummary> {
-    registered
-        .iter()
-        .map(
-            |zone| match sync_state.cached_status(&zone.path, timeout, false) {
-                Ok(status) => ZoneSummary {
-                    path: zone.path.clone(),
-                    repository: status.repository,
-                    branch: status.branch,
-                    pending_count: status.repository.then_some(status.pending_count),
-                    conflict: status.conflict,
-                    sync: status.repository.then_some(status.sync),
-                    error: None,
-                },
-                Err(error) => ZoneSummary {
-                    path: zone.path.clone(),
-                    repository: false,
-                    branch: None,
-                    pending_count: None,
-                    conflict: false,
-                    sync: None,
-                    error: Some(error.message()),
-                },
-            },
-        )
+    if registered.is_empty() {
+        return Vec::new();
+    }
+    let workers = registered.len().min(OVERVIEW_PARALLELISM);
+    let next = AtomicUsize::new(0);
+    let results: Vec<OnceLock<ZoneSummary>> = registered.iter().map(|_| OnceLock::new()).collect();
+    thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| {
+                loop {
+                    let index = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(zone) = registered.get(index) else {
+                        break;
+                    };
+                    results[index]
+                        .set(summarize(zone, timeout, sync_state))
+                        .expect("每个 zone 只由一个 worker 写入一次");
+                }
+            });
+        }
+    });
+    results
+        .into_iter()
+        .map(|slot| slot.into_inner().expect("worker 必须填写每个 zone"))
         .collect()
+}
+
+fn summarize(zone: &RegisteredZone, timeout: Duration, sync_state: &SyncState) -> ZoneSummary {
+    match sync_state.cached_status(&zone.path, timeout, false) {
+        Ok(status) => ZoneSummary {
+            path: zone.path.clone(),
+            repository: status.repository,
+            branch: status.branch,
+            pending_count: status.repository.then_some(status.pending_count),
+            conflict: status.conflict,
+            sync: status.repository.then_some(status.sync),
+            error: None,
+        },
+        Err(error) => ZoneSummary {
+            path: zone.path.clone(),
+            repository: false,
+            branch: None,
+            pending_count: None,
+            conflict: false,
+            sync: None,
+            error: Some(error.message()),
+        },
+    }
 }
 
 /// Git 状态查询的明确失败类别。
