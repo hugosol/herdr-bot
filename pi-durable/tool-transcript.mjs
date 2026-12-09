@@ -140,6 +140,32 @@ function businessResult(tool, text) {
   }
 }
 
+// The chief delegation receipt is the only structural target the tree needs.
+// Map receipts carry a callId; Task receipts are the creation view with a Task
+// and stage. The delegation journal and chief topology stay out of the page.
+function delegationTarget(tool, message, args) {
+  if (tool.name !== 'chief_delegate' || message.isError === true) return undefined;
+  const { content } = message;
+  const text = typeof content === 'string' ? content : content?.[0]?.type === 'text' ? content[0].text : undefined;
+  if (typeof text !== 'string' || text.length > DETAIL_LIMIT) return undefined;
+  let result;
+  try { result = JSON.parse(text); } catch { return undefined; }
+  if (!result || typeof result !== 'object' || typeof result.code === 'string') return undefined;
+  const kind = result.targetKind;
+  if (kind === 'map' || (kind === undefined && typeof result.callId === 'string')) {
+    return { kind: 'map', ...(typeof result.callId === 'string' ? { callId: result.callId } : {}) };
+  }
+  if (kind === 'task' || (kind === undefined && typeof result.stage === 'string' && typeof result.id === 'string')) {
+    return {
+      kind: 'task',
+      ...(typeof args?.botId === 'string' ? { botId: args.botId } : {}),
+      ...(typeof result.taskId === 'string' ? { taskId: result.taskId } : {}),
+      ...(typeof result.chatId === 'string' ? { chatId: result.chatId } : {}),
+    };
+  }
+  return undefined;
+}
+
 function projectCall(conversationId, entryId, call) {
   const { id: callId, name, arguments: args } = call;
   const tool = { conversationId, entryId, callId, name, status: 'pending', summary: summarize(name, args ?? {}) ?? line(name) };
@@ -160,10 +186,12 @@ function projectCall(conversationId, entryId, call) {
   return tool;
 }
 
-function projectResult(tool, message) {
+function projectResult(tool, message, args) {
   const { content, details, isError } = message;
   const firstText = typeof content === 'string' ? content : content?.[0]?.type === 'text' ? content[0].text : undefined;
   const projected = { ...tool, status: 'done', isError, summary: businessResult(tool, firstText) };
+  const target = delegationTarget(tool, message, args);
+  if (target) projected.target = target;
   const payload = details === undefined
     ? (typeof content === 'string' || content?.length === 1 ? firstText ?? content : content)
     : { content, details };
@@ -183,6 +211,7 @@ function projectResult(tool, message) {
 export function toolTranscript(conversationId) {
   let lastEntry = 0;
   const round = new Map();
+  const roundArgs = new Map();
   const key = tool => `${tool.entryId}:${tool.callId}`;
   return (entries, live) => {
     const messages = [];
@@ -190,13 +219,14 @@ export function toolTranscript(conversationId) {
     for (const entry of entries) {
       if (entry.id <= lastEntry) continue;
       lastEntry = entry.id;
-      if (entry.kind === 'pi.assistant') round.clear();
+      if (entry.kind === 'pi.assistant') { round.clear(); roundArgs.clear(); }
       if (entry.kind === 'pi.tool-result') {
         for (const message of entry.model ?? []) {
           const tool = round.get(message.toolCallId);
           if (!tool) continue;
           round.delete(message.toolCallId);
-          changedTools.set(key(tool), projectResult(tool, message));
+          changedTools.set(key(tool), projectResult(tool, message, roundArgs.get(message.toolCallId)));
+          roundArgs.delete(message.toolCallId);
         }
         continue;
       }
@@ -207,6 +237,7 @@ export function toolTranscript(conversationId) {
             if (part.type !== 'toolCall') continue;
             const tool = projectCall(conversationId, entry.id, part);
             round.set(tool.callId, tool);
+            roundArgs.set(tool.callId, part.arguments);
             changedTools.set(key(tool), tool);
           }
         }

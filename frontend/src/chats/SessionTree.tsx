@@ -1,7 +1,8 @@
-import type { DurableChat, DurableWorkflow } from '../controllers/chatController'
+import type { DurableChat, DurableTool, DurableToolTarget, DurableWorkflow } from '../controllers/chatController'
 
 type WorkflowCall = DurableWorkflow['calls'][number]
 type WorkflowNode = WorkflowCall['nodes'][number]
+type TaskDelegation = DurableTool & { target: DurableToolTarget }
 
 const callStatuses = { active: '执行中', finished: '已结束', cancelled: '已取消' } as const
 export function callStatusLabel(status: WorkflowCall['status']) {
@@ -78,6 +79,24 @@ function BranchItems({ branch }: { branch: Branch }) {
   </>
 }
 
+function isTaskDelegation(tool: DurableTool, conversationId: number): tool is TaskDelegation {
+  return tool.conversationId === conversationId && tool.name === 'chief_delegate' && tool.target?.kind === 'task'
+}
+
+function TaskDelegationBranch({ tool }: { tool: TaskDelegation }) {
+  const target = tool.target
+  const label = target.botId ?? target.taskId ?? '委派'
+  return <li aria-label={`Task 委派 ${label}`}>
+    <div className="durable-tree-virtual">
+      <span className="durable-tree-virtual-edge" aria-hidden="true" />
+      <button type="button" className="durable-tree-endpoint" aria-label={`Task 委派 ${label}`}>
+        <span className="durable-tree-kind">Task</span>
+        <strong>{label}</strong>
+      </button>
+    </div>
+  </li>
+}
+
 function CallBranch({ branch }: { branch: Branch }) {
   return <li aria-label={`Map manager ${branch.call.mapTitle}`}>
     <CallRow call={branch.call} />
@@ -87,7 +106,9 @@ function CallBranch({ branch }: { branch: Branch }) {
   </li>
 }
 
-export function SessionTree({ chat, calls = [] }: { chat: DurableChat; calls?: DurableWorkflow['calls'] }) {
+export function SessionTree({ chat, calls = [], tools = [] }: {
+  chat: DurableChat; calls?: DurableWorkflow['calls']; tools?: DurableTool[]
+}) {
   const rootCall = calls.find(call => call.conversationId === chat.conversationId)
   const byCallId = new Map(calls.map(call => [call.callId, call]))
   const rendered = new Set<string>()
@@ -98,8 +119,15 @@ export function SessionTree({ chat, calls = [] }: { chat: DurableChat; calls?: D
   for (const call of rootless) {
     if (!rendered.has(call.callId)) topLevel.push(buildBranch(call, byCallId, rendered))
   }
+  const delegations: TaskDelegation[] = []
+  const delegated = new Set<string>()
+  for (const tool of tools) {
+    if (!isTaskDelegation(tool, chat.conversationId) || delegated.has(tool.callId)) continue
+    delegated.add(tool.callId)
+    delegations.push(tool)
+  }
   const rootTitle = rootCall?.mapTitle ?? chat.name
-  const hasBranches = Boolean(rootBranch?.nodes.length || rootBranch?.children.length || topLevel.length)
+  const hasBranches = Boolean(rootBranch?.nodes.length || rootBranch?.children.length || topLevel.length || delegations.length)
   return <section className="durable-session-tree" aria-label="会话树">
     <h3>会话树</h3>
     <ol>
@@ -113,6 +141,7 @@ export function SessionTree({ chat, calls = [] }: { chat: DurableChat; calls?: D
           ? <ol aria-label={`${rootTitle} 的分支`}>
             {rootBranch && <BranchItems branch={rootBranch} />}
             {topLevel.map(branch => <CallBranch key={branch.call.callId} branch={branch} />)}
+            {delegations.map(tool => <TaskDelegationBranch key={tool.callId} tool={tool} />)}
           </ol>
           : <p className="durable-tree-empty">尚无 Map 分支。</p>}
       </li>

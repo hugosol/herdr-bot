@@ -243,7 +243,7 @@ type DurableMessage = { entryId: number; role: 'user' | 'assistant'; text: strin
 
 const DURABLE_STATUSES = ['ready', 'aborting', 'releasing', 'released', 'release-unconfirmed', 'failed'] as const
 
-type DurableTool = {
+export type DurableTool = {
   conversationId: number
   entryId: number
   callId: string
@@ -262,6 +262,17 @@ type DurableTool = {
   offset?: number
   limit?: number
   timeout?: number
+  target?: DurableToolTarget
+}
+
+// A chief delegation receipt carries a structured target. Only the target
+// shape is projected; the page never reads the child Chat.
+export type DurableToolTarget = {
+  kind: 'task' | 'map'
+  botId?: string
+  callId?: string
+  taskId?: string
+  chatId?: string
 }
 
 export type MapApprovalProperty = { type: 'string' | 'number' | 'integer' | 'boolean'; description?: string; minLength?: number }
@@ -326,6 +337,14 @@ const optionalToolNumber = (value: unknown) => value === undefined || (typeof va
 const optionalToolFlag = (value: unknown) => value === undefined || typeof value === 'boolean'
 const boundedToolText = (value: unknown, limit: number) => value === undefined || (isString(value) && value.length <= limit)
 
+function isToolTarget(value: unknown): value is DurableToolTarget {
+  if (!value || typeof value !== 'object') return false
+  const target = value as Record<string, unknown>
+  return (target.kind === 'task' || target.kind === 'map') &&
+    isNullableString(target.botId) && isNullableString(target.callId) &&
+    isNullableString(target.taskId) && isNullableString(target.chatId)
+}
+
 function isDurableTool(value: unknown): value is DurableTool {
   if (typeof value !== 'object' || value === null) return false
   const tool = value as Record<string, unknown>
@@ -336,7 +355,8 @@ function isDurableTool(value: unknown): value is DurableTool {
     boundedToolText(tool.resultText, 8000) && optionalToolFlag(tool.resultTruncated) &&
     boundedToolText(tool.errorText, 2000) && optionalToolFlag(tool.errorTruncated) &&
     isNullableString(tool.path) && isNullableString(tool.command) && optionalToolNumber(tool.offset) &&
-    optionalToolNumber(tool.limit) && optionalToolNumber(tool.timeout)
+    optionalToolNumber(tool.limit) && optionalToolNumber(tool.timeout) &&
+    (tool.target === undefined || isToolTarget(tool.target))
 }
 
 function isTranscript(value: unknown): value is DurableTranscript {
