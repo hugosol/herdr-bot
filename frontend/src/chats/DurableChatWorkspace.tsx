@@ -184,11 +184,13 @@ type ComposerState = {
 
 const emptyComposer = (): ComposerState => ({ draft: '', submitting: false, accepted: false, error: null })
 
-function Composer({ chat, conversationId, unavailable }: { chat: DurableChat; conversationId: number; unavailable: boolean }) {
+function Composer({ chat, conversationId, unavailable, focusPending = false }: {
+  chat: DurableChat; conversationId: number; unavailable: boolean; focusPending?: boolean
+}) {
   const [states, setStates] = useState<Record<number, ComposerState>>({})
   const current = states[conversationId] ?? emptyComposer()
   const { pending, submitting, accepted, error } = current
-  const disabled = submitting || unavailable
+  const disabled = submitting || unavailable || focusPending
   const inputId = 'durable-input-' + chat.chatId + '-' + conversationId
 
   // A stored send belongs to the conversation that dispatched it, not to
@@ -259,7 +261,8 @@ function Composer({ chat, conversationId, unavailable }: { chat: DurableChat; co
         update(conversationId, value => ({ ...value, draft, accepted: false }))
       }} />
     <div className="durable-composer-footer">
-      <span id={inputId + '-hint'}>{unavailable ? '当前运行不可输入；请查看会话状态。' : 'Enter 换行 · Ctrl / ⌘ + Enter 发送'}</span>
+      <span id={inputId + '-hint'}>{focusPending ? '正在切换 conversation；确认后才能输入。'
+        : unavailable ? '当前运行不可输入；请查看会话状态。' : 'Enter 换行 · Ctrl / ⌘ + Enter 发送'}</span>
       <button type="submit" className="zone-register"
         disabled={disabled || Boolean(pending) || current.draft.trim() === ''}>
         {submitting ? '提交中…' : '发送'}
@@ -416,13 +419,10 @@ type ViewState = {
   transcript?: DurableTranscript
   transcriptConversationId?: number
   focusedConversationId?: number
+  focusConfirmed?: number
   focusPending?: boolean
   focusError?: string
   historyError?: string
-}
-
-function conversationOf(chat: DurableChat, snapshot?: DurableSnapshot) {
-  return snapshot?.focusedConversationId ?? chat.conversationId
 }
 
 function tabFeedback(snapshot: DurableSnapshot | undefined, launch: DurableChat, operations?: Operations) {
@@ -483,7 +483,7 @@ export function DurableChatWorkspace({ chats, selectedId, active = true, onSelec
       if (!currentView) return current
       const sameConversation = currentView.transcriptConversationId === conversationId
       return { ...current, [chat.runId]: {
-        ...currentView, focusPending: false, focusError: undefined,
+        ...currentView, focusPending: false, focusError: undefined, focusConfirmed: conversationId,
         focusedConversationId: conversationId, transcriptConversationId: conversationId,
         transcript: sameConversation ? currentView.transcript : undefined, historyError: undefined,
       } }
@@ -538,9 +538,15 @@ export function DurableChatWorkspace({ chats, selectedId, active = true, onSelec
       }
       const chat = chats.find(item => item.runId === runId)
       if (!chat) return
-      const conversationId = conversationOf(chat, snapshot)
       setViews(current => {
         const view = current[runId]
+        const snapshotFocus = snapshot.focusedConversationId
+        // A page that already confirmed a switch must not follow a delayed
+        // snapshot of the conversation it switched away from.
+        if (view?.focusConfirmed !== undefined && snapshotFocus !== undefined && snapshotFocus !== view.focusConfirmed) {
+          return { ...current, [runId]: { ...view, snapshot } }
+        }
+        const conversationId = snapshotFocus ?? view?.focusedConversationId ?? chat.conversationId
         const owner = view?.transcriptConversationId ?? view?.focusedConversationId ?? chat.conversationId
         const sameConversation = owner === conversationId
         return { ...current, [runId]: {
@@ -618,7 +624,8 @@ export function DurableChatWorkspace({ chats, selectedId, active = true, onSelec
       const view = views[chat.runId] ?? {}
       const { snapshot, transcript, historyError, focusError, focusPending } = view
       const focusedConversationId = view.focusedConversationId ?? chat.conversationId
-      const transcriptSnapshot = snapshot && conversationOf(chat, snapshot) === focusedConversationId ? snapshot : undefined
+      const transcriptSnapshot = snapshot &&
+        (snapshot.focusedConversationId ?? focusedConversationId) === focusedConversationId ? snapshot : undefined
       const operation = operations[chat.runId]
       const aborting = operation?.abort?.pending || snapshot?.status === 'aborting'
       const releasing = operation?.release?.pending || snapshot?.status === 'releasing'
@@ -672,7 +679,8 @@ export function DurableChatWorkspace({ chats, selectedId, active = true, onSelec
         <NativeConfirmationQueue chat={chat} confirmations={snapshot?.confirmations?.filter(item => item.replaySafe === true)} active={canConfirm} />
         </div>
         <TranscriptViewport transcript={transcript} snapshot={transcriptSnapshot} active={isSelected} />
-        <Composer chat={chat} conversationId={focusedConversationId} unavailable={unavailable} />
+        <Composer chat={chat} conversationId={focusedConversationId} unavailable={unavailable}
+          focusPending={focusPending} />
       </section>
     })}
   </div>
