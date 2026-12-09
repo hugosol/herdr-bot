@@ -717,6 +717,116 @@ it('keeps the run summary collapsed under the tree with undispatched nodes and s
   expect(details!.compareDocumentPosition(tree) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy()
 })
 
+it('pi-durable:focus switches a Map conversation edge, keeps the root path and reads only the selected body', async () => {
+  // S1/P3/P5: only the clicked conversation is read; the previous body is
+  // replaced rather than appended, and the full root path remains visible.
+  const focusCalls: { url: string; body: Record<string, unknown> }[] = []
+  const historyCalls: string[] = []
+  const childReply = 'Child conversation reply'
+  const rootReply = 'Root conversation latest reply'
+  const user = openApp((url, init) => {
+    if (url === base + '/alpha/focus') {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+      focusCalls.push({ url, body })
+      return Response.json({ chatId: 'alpha', runId: body.runId, conversationId: body.conversationId })
+    }
+    if (url.startsWith(base + '/history/alpha')) {
+      historyCalls.push(url)
+      const conversationId = new URL(url, 'http://owned').searchParams.get('conversationId')
+      if (conversationId === '2') return Response.json({ ...alpha, zoneId: 'history-zone', transcriptConversationId: 2,
+        messages: [{ entryId: 21, role: 'assistant', text: childReply }], working: false })
+      return Response.json({ ...alpha, zoneId: 'history-zone', transcriptConversationId: 1,
+        messages: [{ entryId: 11, role: 'assistant', text: rootReply }], working: false })
+    }
+  })
+  await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
+  await launch(user, 'Alpha')
+  const rootCall = { callId: 'root-call', mapTitle: '根流程', conversationId: 1, status: 'active',
+    nodes: [{ nodeId: 'child', status: 'launched', attemptId: 'child-call' }] }
+  const childCall = { callId: 'child-call', parentCallId: 'root-call', mapTitle: '子流程', conversationId: 2, status: 'active', nodes: [] }
+  emitSnapshot(alpha, { working: false, focusedConversationId: 1,
+    messages: [{ entryId: 1, role: 'assistant', text: 'Root cached before focus' }],
+    workflow: { calls: [rootCall, childCall] } })
+  const tree = screen.getByRole('region', { name: '会话树' })
+  const rootEdge = within(tree).getByRole('button', { name: '根 conversation' })
+  const childEdge = within(tree).getByRole('button', { name: 'Map manager 子流程' })
+  expect(rootEdge).toHaveAttribute('aria-current', 'true')
+  expect(childEdge).not.toHaveAttribute('aria-current')
+  expect(historyCalls.filter(url => url.includes('conversationId=2'))).toEqual([])
+  await user.click(childEdge)
+  await vi.waitFor(() => expect(focusCalls).toHaveLength(1))
+  expect(focusCalls[0].body).toEqual({ runId: alpha.runId, conversationId: 2 })
+  expect(await screen.findByText(childReply)).toBeVisible()
+  expect(screen.queryByText('Root cached before focus')).not.toBeInTheDocument()
+  expect(childEdge).toHaveAttribute('aria-current', 'true')
+  expect(rootEdge).not.toHaveAttribute('aria-current')
+  expect(within(tree).getByText('根 conversation', { exact: true })).toBeVisible()
+  expect(within(tree).getByText('根流程', { exact: true })).toBeVisible()
+  expect(within(tree).getByRole('listitem', { name: '节点 child' })).toBeVisible()
+  expect(within(tree).getByRole('listitem', { name: 'Map manager 子流程' })).toBeVisible()
+  emitSnapshot(alpha, { focusedConversationId: 2, working: false, messages: [
+    { entryId: 22, role: 'assistant', text: 'Child tail reply' },
+  ], workflow: { calls: [rootCall, childCall] } })
+  expect(await screen.findByText('Child tail reply')).toBeVisible()
+  expect(screen.getByText(childReply)).toBeVisible()
+  expect(historyCalls.filter(url => url.includes('conversationId=2'))).toHaveLength(1)
+  const rootReads = historyCalls.filter(url => !url.includes('conversationId=')).length
+  await user.click(rootEdge)
+  await vi.waitFor(() => expect(focusCalls).toHaveLength(2))
+  expect(focusCalls[1].body).toEqual({ runId: alpha.runId, conversationId: 1 })
+  expect(await screen.findByText(rootReply)).toBeVisible()
+  expect(screen.queryByText('Child tail reply')).not.toBeInTheDocument()
+  expect(rootEdge).toHaveAttribute('aria-current', 'true')
+  expect(historyCalls.filter(url => !url.includes('conversationId=')).length).toBeGreaterThan(rootReads)
+})
+
+it('pi-durable:focus is disabled while the Chat is unavailable and abort and release still target the run', async () => {
+  // S1/P16/P20: focus requires a ready run, and selecting a child does not
+  // redirect Chat-level abort or release away from the run instance.
+  const calls: { url: string; body: Record<string, unknown> }[] = []
+  let focused = 1
+  const user = openApp((url, init) => {
+    if (url === base + '/alpha/focus') {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+      calls.push({ url, body })
+      focused = body.conversationId as number
+      return Response.json({ chatId: 'alpha', runId: body.runId, conversationId: body.conversationId })
+    }
+    if (url === base + '/alpha/abort' || url === base + '/alpha/release') {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+      calls.push({ url, body })
+      return Response.json({ chatId: 'alpha', runId: body.runId,
+        outcome: url.endsWith('/abort') ? 'aborted' : 'released' })
+    }
+    if (url.startsWith(base + '/history/alpha')) return Response.json({ ...alpha, zoneId: 'history-zone',
+      transcriptConversationId: focused, messages: [], working: false })
+  })
+  await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
+  await launch(user, 'Alpha')
+  const rootCall = { callId: 'root-call', mapTitle: '根流程', conversationId: 1, status: 'active',
+    nodes: [{ nodeId: 'child', status: 'launched', attemptId: 'child-call' }] }
+  const childCall = { callId: 'child-call', parentCallId: 'root-call', mapTitle: '子流程', conversationId: 2, status: 'active', nodes: [] }
+  emitSnapshot(alpha, { working: false, focusedConversationId: 1, workflow: { calls: [rootCall, childCall] } })
+  const tree = screen.getByRole('region', { name: '会话树' })
+  const rootEdge = within(tree).getByRole('button', { name: '根 conversation' })
+  const childEdge = within(tree).getByRole('button', { name: 'Map manager 子流程' })
+  emitSnapshot(alpha, { status: 'aborting', working: false, workflow: { calls: [rootCall, childCall] } })
+  expect(rootEdge).toBeDisabled()
+  expect(childEdge).toBeDisabled()
+  emitSnapshot(alpha, { status: 'ready', working: false, workflow: { calls: [rootCall, childCall] } })
+  expect(childEdge).toBeEnabled()
+  await user.click(childEdge)
+  await vi.waitFor(() => expect(calls.filter(call => call.url.endsWith('/focus'))).toHaveLength(1))
+  await user.click(screen.getByRole('button', { name: '中止' }))
+  await user.click(screen.getByRole('button', { name: '释放会话' }))
+  await vi.waitFor(() => expect(screen.getByText('尚无打开的 pi-durable Chat。')).toBeVisible())
+  expect(calls.map(call => [call.url, call.body])).toEqual([
+    [base + '/alpha/focus', { runId: alpha.runId, conversationId: 2 }],
+    [base + '/alpha/abort', { runId: alpha.runId }],
+    [base + '/alpha/release', { runId: alpha.runId }],
+  ])
+})
+
 it('keeps nested Maps active while managers are idle and only shows explicit finished calls as ended', async () => {
   const user = openApp()
   await user.click(screen.getByRole('tab', { name: 'pi-durable' }))

@@ -49,6 +49,9 @@
 .durable-session-tree li { margin: 4px 0; }
 .durable-session-tree li li { border-left: 1px solid var(--nier-line); padding-left: 12px; }
 .durable-tree-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; min-width: 0; }
+.durable-session-tree button.durable-tree-edge { width: 100%; padding: 4px 8px; border: 0; border-left: 2px solid transparent; border-radius: 4px; background: transparent; color: inherit; text-align: left; cursor: pointer; }
+.durable-session-tree button.durable-tree-edge[aria-current="true"] { background: var(--nier-control); border-left-color: var(--nier-info); }
+.durable-session-tree button.durable-tree-edge:disabled { cursor: not-allowed; }
 .durable-tree-row strong { overflow-wrap: anywhere; }
 .durable-tree-kind, .durable-tree-status { color: var(--nier-muted); font-size: 12px; }
 .durable-tree-empty { margin: 8px 0; color: var(--nier-muted); }
