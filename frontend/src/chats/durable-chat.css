@@ -54,6 +54,15 @@
 .durable-session-tree button.durable-tree-edge:disabled { cursor: not-allowed; }
 .durable-tree-row strong { overflow-wrap: anywhere; }
 .durable-tree-kind, .durable-tree-status { color: var(--nier-muted); font-size: 12px; }
+.durable-tree-virtual { display: flex; align-items: center; min-width: 0; }
+.durable-tree-virtual-edge { flex: none; width: 24px; border-top: 1px dashed var(--nier-muted); }
+#panel-durable .durable-tree-endpoint { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; min-width: 0; min-height: 32px; margin: 0; padding: 2px 8px; border: 0; border-radius: 4px; background: transparent; color: var(--nier-ink); font-size: 14px; text-align: left; }
+#panel-durable .durable-tree-endpoint strong { overflow-wrap: anywhere; font-weight: 600; }
+.durable-tree-details { margin: 4px 0 8px 32px; font-size: 13px; }
+.durable-tree-details dl { margin: 0; }
+.durable-tree-details dl > div { display: flex; flex-wrap: wrap; gap: 4px 8px; }
+.durable-tree-details dt { color: var(--nier-muted); }
+.durable-tree-details dd { margin: 0; overflow-wrap: anywhere; }
 .durable-tree-empty { margin: 8px 0; color: var(--nier-muted); }
 .durable-workflow { flex: none; max-height: 30dvh; overflow-y: auto; margin: 12px 24px; font-size: 14px; }
 .durable-workflow summary { cursor: pointer; padding: 8px 0; }

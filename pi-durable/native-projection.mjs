@@ -17,6 +17,11 @@ function confirmation({ id, tool, target, plan }, { calls }) {
   };
 }
 
+function projectExecution({ kind, conversationId, chatId, pid }) {
+  return { kind, ...(conversationId === undefined ? {} : { conversationId }),
+    ...(chatId === undefined ? {} : { chatId }), ...(pid === undefined ? {} : { pid }) };
+}
+
 function projectCall(call, { calls, roles }) {
   return {
     callId: call.id, parentCallId: roles[call.conversationId]?.parent?.callId,
@@ -28,7 +33,7 @@ function projectCall(call, { calls, roles }) {
       const status = node.decision === 'completed' ? 'completed' : report?.canComplete ? 'succeeded'
         : node.execution.kind === 'native' && calls[node.execution.childCallId]?.status === 'active' ? 'waiting-child' : 'launched';
       return {
-        nodeId, status, attemptId: node.attemptId, approved: node.approved,
+        nodeId, status, attemptId: node.attemptId, approved: node.approved, execution: projectExecution(node.execution),
         collected: node.collected, outputs: node.outputs, latestReportBody: report?.body,
       };
     }),

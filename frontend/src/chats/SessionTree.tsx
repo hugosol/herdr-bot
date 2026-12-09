@@ -1,5 +1,6 @@
+import { useState } from 'react'
 import type { ReactNode } from 'react'
-import type { DurableChat, DurableWorkflow } from '../controllers/chatController'
+import type { DurableChat, DurableNodeExecution, DurableWorkflow } from '../controllers/chatController'
 
 type WorkflowCall = DurableWorkflow['calls'][number]
 type WorkflowNode = WorkflowCall['nodes'][number]
@@ -58,18 +59,69 @@ function ConversationEdge({ call, focusedConversationId, disabled, onFocus, chil
   </button>
 }
 
-function BranchItems({ branch, ...focus }: { branch: Branch } & FocusProps) {
+const endpointKinds = { external: 'task', script: 'script', end: 'end' } as const
+
+function endpointTarget(execution: DurableNodeExecution) {
+  if (execution.kind === 'script') {
+    return execution.pid === undefined ? undefined : { name: 'pid', value: String(execution.pid) }
+  }
+  if (execution.kind === 'external' || execution.kind === 'end') {
+    return execution.chatId ? { name: 'chatId', value: execution.chatId } : undefined
+  }
+  return undefined
+}
+
+function NodeEndpoint({ node }: { node: WorkflowNode }) {
+  const [expanded, setExpanded] = useState(false)
+  const execution = node.execution
+  const endpoint = execution && execution.kind !== 'native' ? execution : undefined
+  const target = endpoint && endpointTarget(endpoint)
   return <>
-    {branch.nodes.map(({ node, child }) => <li key={node.nodeId} aria-label={`节点 ${node.nodeId}`}>
-      <div className="durable-tree-row">
+    <div className="durable-tree-virtual">
+      <span className="durable-tree-virtual-edge" aria-hidden="true" />
+      <button type="button" className="durable-tree-endpoint" aria-label={`节点 ${node.nodeId} ${node.status}`}
+        aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>
         <span className="durable-tree-kind">节点</span>
         <strong>{node.nodeId}</strong>
         <span className="durable-tree-status">{node.status}</span>
-      </div>
-      {child && <ol aria-label={`${node.nodeId} 的 dispatch`}>
-        <CallBranch branch={child} {...focus} />
-      </ol>}
-    </li>)}
+      </button>
+    </div>
+    {expanded && endpoint && <div className="durable-tree-details" role="group" aria-label={`节点 ${node.nodeId} 的详情`}>
+      <dl>
+        <div><dt>{target?.name ?? (endpoint.kind === 'script' ? 'pid' : 'chatId')}</dt>
+          <dd>{target?.value ?? 'pending'}</dd></div>
+        <div><dt>kind</dt><dd>{endpointKinds[endpoint.kind]}</dd></div>
+        <div><dt>status</dt><dd>{node.status}</dd></div>
+        {node.approved != null && <div><dt>approved</dt><dd>{node.approved}</dd></div>}
+        {node.collected !== undefined && <div><dt>collected</dt><dd>{String(node.collected)}</dd></div>}
+      </dl>
+    </div>}
+  </>
+}
+
+function NodeBranch({ node, child, ...focus }: { node: WorkflowNode; child?: Branch } & FocusProps) {
+  if (node.execution?.kind === 'native') {
+    return child
+      ? <CallBranch branch={child} {...focus} />
+      : <li aria-label={`Map manager ${node.nodeId}`}>
+        <div className="durable-tree-row">
+          <span className="durable-tree-kind">Map manager</span>
+          <strong>{node.nodeId}</strong>
+          <span className="durable-tree-status">{node.status}</span>
+        </div>
+      </li>
+  }
+  return <li aria-label={`节点 ${node.nodeId}`}>
+    <NodeEndpoint node={node} />
+    {child && <ol aria-label={`${node.nodeId} 的 dispatch`}>
+      <CallBranch branch={child} {...focus} />
+    </ol>}
+  </li>
+}
+
+function BranchItems({ branch, ...focus }: { branch: Branch } & FocusProps) {
+  return <>
+    {branch.nodes.map(({ node, child }) => <NodeBranch key={node.nodeId} node={node} child={child} {...focus} />)}
     {branch.children.map(child => <CallBranch key={child.call.callId} branch={child} {...focus} />)}
   </>
 }
