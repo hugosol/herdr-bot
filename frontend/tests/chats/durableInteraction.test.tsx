@@ -763,9 +763,9 @@ it('expands inline node endpoint details with execution facts without covering t
   // Detail is inline under its endpoint; the transcript stays visible.
   expect(item('review')).toContainElement(review)
   expect(screen.getByRole('region', { name: '对话阅读区' })).toHaveTextContent('根正文')
-  // Map conversation edges carry no endpoint details.
+  // Map conversation edges are focus controls and carry no endpoint details.
   const map = within(branches).getByRole('listitem', { name: 'Map manager 子流程' })
-  expect(within(map).queryByRole('button')).not.toBeInTheDocument()
+  expect(within(map).getAllByRole('button')).toHaveLength(1)
   expect(within(map).queryByRole('group')).not.toBeInTheDocument()
   expect(within(map).queryByText('chatId')).not.toBeInTheDocument()
   // A second click collapses the inline details.
