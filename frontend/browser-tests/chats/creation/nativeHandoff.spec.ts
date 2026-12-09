@@ -276,7 +276,7 @@ export function createNativeWorkflow(sdk, context, options) {
       expect(call.nodes[0]).toMatchObject({ status: 'completed', collected: true })
     }
     expect(state.workflow.calls.find((call: { mapTitle: string }) => call.mapTitle === 'inner.json').nodes[0].approved).toBe('manual')
-    await page.getByText('Map 调用 · 2', { exact: true }).click()
+    await page.getByText('运行概要 · 2', { exact: true }).click()
     await page.screenshot({ path: info.outputPath('native-chief-result.png'), fullPage: true })
     const historyResponse = await page.request.get(server.baseURL + '/api/chats/pi-durable/history/' + identity.chatId)
     const history = await historyResponse.json()

@@ -1,0 +1,103 @@
+import type { DurableChat, DurableWorkflow } from '../controllers/chatController'
+
+type WorkflowCall = DurableWorkflow['calls'][number]
+type WorkflowNode = WorkflowCall['nodes'][number]
+
+const callStatuses = { active: '执行中', finished: '已结束', cancelled: '已取消' } as const
+export function callStatusLabel(status: WorkflowCall['status']) {
+  return callStatuses[status]
+}
+
+const order = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
+const compareIds = (left?: string, right?: string) => order.compare(left ?? '', right ?? '')
+
+type Branch = {
+  call: WorkflowCall
+  nodes: { node: WorkflowNode; child?: Branch }[]
+  children: Branch[]
+}
+
+function buildBranch(call: WorkflowCall, calls: Map<string, WorkflowCall>, rendered: Set<string>): Branch {
+  rendered.add(call.callId)
+  const dispatched = call.nodes.filter(node => node.attemptId !== undefined)
+    .sort((left, right) => compareIds(left.attemptId, right.attemptId))
+  const nodes = dispatched.map(node => {
+    const child = node.attemptId === undefined ? undefined : calls.get(node.attemptId)
+    return {
+      node,
+      child: child && child.callId !== call.callId && !rendered.has(child.callId)
+        ? buildBranch(child, calls, rendered) : undefined,
+    }
+  })
+  const children = [...calls.values()].filter(child => child.parentCallId === call.callId &&
+      !rendered.has(child.callId) && !dispatched.some(node => node.attemptId === child.callId))
+    .sort((left, right) => compareIds(left.callId, right.callId))
+    .map(child => buildBranch(child, calls, rendered))
+  return { call, nodes, children }
+}
+
+function CallRow({ call }: { call: WorkflowCall }) {
+  return <div className="durable-tree-row">
+    <span className="durable-tree-kind">Map manager</span>
+    <strong>{call.mapTitle}</strong>
+    <span className="durable-tree-status">{callStatusLabel(call.status)}</span>
+  </div>
+}
+
+function BranchItems({ branch }: { branch: Branch }) {
+  return <>
+    {branch.nodes.map(({ node, child }) => <li key={node.nodeId} aria-label={`节点 ${node.nodeId}`}>
+      <div className="durable-tree-row">
+        <span className="durable-tree-kind">节点</span>
+        <strong>{node.nodeId}</strong>
+        <span className="durable-tree-status">{node.status}</span>
+      </div>
+      {child && <ol aria-label={`${node.nodeId} 的 dispatch`}>
+        <CallBranch branch={child} />
+      </ol>}
+    </li>)}
+    {branch.children.map(child => <CallBranch key={child.call.callId} branch={child} />)}
+  </>
+}
+
+function CallBranch({ branch }: { branch: Branch }) {
+  return <li aria-label={`Map manager ${branch.call.mapTitle}`}>
+    <CallRow call={branch.call} />
+    <ol aria-label={`${branch.call.mapTitle} 的分支`}>
+      <BranchItems branch={branch} />
+    </ol>
+  </li>
+}
+
+export function SessionTree({ chat, calls = [] }: { chat: DurableChat; calls?: DurableWorkflow['calls'] }) {
+  const rootCall = calls.find(call => call.conversationId === chat.conversationId)
+  const byCallId = new Map(calls.map(call => [call.callId, call]))
+  const rendered = new Set<string>()
+  const rootBranch = rootCall ? buildBranch(rootCall, byCallId, rendered) : undefined
+  const topLevel: Branch[] = []
+  const rootless = calls.filter(call => !call.parentCallId || !byCallId.has(call.parentCallId))
+    .sort((left, right) => compareIds(left.callId, right.callId))
+  for (const call of rootless) {
+    if (!rendered.has(call.callId)) topLevel.push(buildBranch(call, byCallId, rendered))
+  }
+  const rootTitle = rootCall?.mapTitle ?? chat.name
+  const hasBranches = Boolean(rootBranch?.nodes.length || rootBranch?.children.length || topLevel.length)
+  return <section className="durable-session-tree" aria-label="会话树">
+    <h3>会话树</h3>
+    <ol>
+      <li aria-label="根 conversation">
+        <div className="durable-tree-row">
+          <span className="durable-tree-kind">根 conversation</span>
+          <strong>{rootTitle}</strong>
+          {rootCall && <span className="durable-tree-status">{callStatusLabel(rootCall.status)}</span>}
+        </div>
+        {hasBranches
+          ? <ol aria-label={`${rootTitle} 的分支`}>
+            {rootBranch && <BranchItems branch={rootBranch} />}
+            {topLevel.map(branch => <CallBranch key={branch.call.callId} branch={branch} />)}
+          </ol>
+          : <p className="durable-tree-empty">尚无 Map 分支。</p>}
+      </li>
+    </ol>
+  </section>
+}

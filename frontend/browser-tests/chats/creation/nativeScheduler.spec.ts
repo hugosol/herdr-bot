@@ -111,14 +111,14 @@ for (const agent of ['pi', 'omp'] as const) test(`scheduler starts and reopens a
     function writeBot(id: string, target: object) {
       fs.writeFileSync(path.join(bots, id + '.json'), JSON.stringify({ id, name: id, when: '', description: '', input_rule: '', output_rule: '', ...target }))
     }
-    function writeMap(file: string, title: string, nodeId: string, botId: string, input: string) {
+    function writeMap(file: string, title: string, nodeId: string, botId: string, input: string, managerTaskId?: string) {
       fs.writeFileSync(path.join(maps, file), JSON.stringify({ title, description: '', map_output_rule: { files: [{ id: 'result' }] },
         nodes: { [nodeId]: { title: nodeId, bot_id: botId, input, zone: 'scheduler-zone', blocked_by: [],
-          auto_approved: true, output_rule: [{ id: 'result' }] } } }))
+          auto_approved: true, output_rule: [{ id: 'result' }], ...(managerTaskId ? { manager_task_id: managerTaskId } : {}) } } }))
     }
     writeBot('scheduler-nested', { map_file: childMap })
     writeBot('scheduler-external', { task_id: leaf })
-    writeMap(rootMap, mapTitle, 'nested', 'scheduler-nested', '')
+    writeMap(rootMap, mapTitle, 'nested', 'scheduler-nested', '', manager)
     writeMap(childMap, 'Native scheduler child', 'worker', 'scheduler-external', 'External scheduler leaf input.')
 
     await page.goto(endpoint + '?layout=expanded')
@@ -174,9 +174,25 @@ for (const agent of ['pi', 'omp'] as const) test(`scheduler starts and reopens a
     const report = await postWorkflowFixture(server, '/api/workflow/node/report', { chatId, body: reportBody, canComplete: true, outputs })
     expect(report.ok, await report.text()).toBe(true)
     async function observeCompletedMaps() {
-      await page.getByText('Map 调用 · 2', { exact: true }).click()
+      const tree = page.getByRole('region', { name: '会话树' })
+      const rootRow = tree.getByText('根 conversation', { exact: true }).locator('..')
+      await expect(rootRow).toContainText(rootMap)
+      await expect(rootRow).toContainText('已结束')
+      const nested = tree.getByRole('listitem', { name: '节点 nested' })
+      const nestedRow = nested.getByText('nested', { exact: true }).locator('..')
+      await expect(nestedRow).toContainText('completed')
+      await expect(nested.getByText(childMap, { exact: true })).toBeVisible()
+      const childRow = nested.getByText(childMap, { exact: true }).locator('..')
+      await expect(childRow).toContainText('已结束')
+      const workerRow = nested.getByText('worker', { exact: true }).locator('..')
+      await expect(workerRow).toContainText('completed')
+      const summaryToggle = page.getByText('运行概要 · 2', { exact: true })
+      await summaryToggle.click()
+      const runSummary = summaryToggle.locator('..')
       await expect(page.getByRole('heading', { name: rootMap + ' · 已结束', exact: true })).toBeVisible()
       await expect(page.getByRole('heading', { name: childMap + ' · 已结束', exact: true })).toBeVisible()
+      await expect(runSummary.getByRole('listitem').filter({ hasText: 'nested · completed' })).toBeVisible()
+      await expect(runSummary.getByRole('listitem').filter({ hasText: 'worker · completed' })).toBeVisible()
       await expect(page.getByText(reportBody, { exact: true })).toBeVisible()
     }
     await observeCompletedMaps()
@@ -218,6 +234,7 @@ for (const agent of ['pi', 'omp'] as const) test(`scheduler starts and reopens a
     const reopened = await resumed.json()
     expect(reopened).toMatchObject({ chatId: identity.chatId, conversationId: identity.conversationId })
     expect(reopened.runId).not.toBe(identity.runId)
+    expect(fs.existsSync(path.join(maps, rootMap))).toBe(false)
     await observeCompletedMaps()
     expect(server.herdrCalls().filter(call => call.kind === 'agent_start')).toHaveLength(1)
     await page.getByRole('button', { name: '释放会话', exact: true }).click()

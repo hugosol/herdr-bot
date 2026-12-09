@@ -42,7 +42,17 @@
 .durable-conversation-alerts:empty { display: none; }
 .durable-conversation-alerts > p { margin: 8px 24px; padding: 8px 12px; font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
 .durable-conversation-alerts > p[role="alert"] { color: var(--nier-negative); background: var(--nier-negative-bg); }
-.durable-workflow { margin: 12px 24px; font-size: 14px; }
+.durable-session-tree { flex: none; max-height: 30dvh; overflow-y: auto; overscroll-behavior: contain; margin: 0 24px; padding: 8px 0; font-size: 14px; }
+.durable-session-tree h3 { margin: 0 0 8px; font-size: 14px; }
+.durable-session-tree ol { list-style: none; margin: 0; padding-left: 16px; }
+.durable-session-tree > ol { padding-left: 0; }
+.durable-session-tree li { margin: 4px 0; }
+.durable-session-tree li li { border-left: 1px solid var(--nier-line); padding-left: 12px; }
+.durable-tree-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; min-width: 0; }
+.durable-tree-row strong { overflow-wrap: anywhere; }
+.durable-tree-kind, .durable-tree-status { color: var(--nier-muted); font-size: 12px; }
+.durable-tree-empty { margin: 8px 0; color: var(--nier-muted); }
+.durable-workflow { flex: none; max-height: 30dvh; overflow-y: auto; margin: 12px 24px; font-size: 14px; }
 .durable-workflow summary { cursor: pointer; padding: 8px 0; }
 .durable-workflow h3 { font-size: 14px; margin: 12px 0 4px; }
 .durable-workflow small { overflow-wrap: anywhere; }
