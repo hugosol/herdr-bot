@@ -291,6 +291,8 @@ struct View {
     confirmations: Option<Vec<serde_json::Value>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     workflow: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    phases: Option<Vec<serde_json::Value>>,
     messages: VecDeque<Message>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     tools: Vec<ToolSummary>,
@@ -509,7 +511,7 @@ enum RuntimeEvent {
     HistoryEnd { conversation_id: u64 },
     Conversation { conversation_id: Option<u64>, messages: Vec<Message>, tools: Vec<ToolSummary>, streaming_text: String, working: bool },
     Operation { operation_id: String, conversation_id: u64, operation: serde_json::Value },
-    NativeProjection { calls: Vec<serde_json::Value>, confirmations: Vec<serde_json::Value> },
+    NativeProjection { calls: Vec<serde_json::Value>, confirmations: Vec<serde_json::Value>, #[serde(default)] phases: Vec<serde_json::Value> },
     ApprovalAnswered { command_id: u64, accepted: bool, #[serde(default)] error: Option<native::WireError> },
     NativeNodeResult { command_id: u64, ok: bool, #[serde(default)] value: serde_json::Value, error: Option<native::WireError> },
     NativeChiefReportResult { command_id: u64, ok: bool, #[serde(default)] value: serde_json::Value, error: Option<native::WireError> },
@@ -1135,6 +1137,7 @@ impl Chat {
             abort: None, abort_completed: false, abort_failure: None, release_failure: None,
             source_task_id, launch_options, initial_input_failure: None, purpose,
             confirmations: (runtime_kind == RuntimeKind::Native).then(Vec::new), workflow: None,
+            phases: (runtime_kind == RuntimeKind::Native).then(Vec::new),
         };
         Ok(Arc::new(Self {
             id, run_id, launch, cwd, purpose, instructions, resume_conversation, launch_run_id, receipts: Mutex::default(),
@@ -1352,11 +1355,12 @@ impl Chat {
                 let _ = sender.send(accepted);
                 Ok(())
             }
-            RuntimeEvent::NativeProjection { calls, confirmations } if self.runtime_kind == RuntimeKind::Native => {
+            RuntimeEvent::NativeProjection { calls, confirmations, phases } if self.runtime_kind == RuntimeKind::Native => {
                 self.status.send_if_modified(|view| {
                     if !matches!(view.status, Status::Ready | Status::Aborting) { return false; }
                     view.workflow = Some(serde_json::json!({"calls":calls}));
                     view.confirmations = Some(confirmations);
+                    view.phases = Some(phases);
                     true
                 });
                 Ok(())

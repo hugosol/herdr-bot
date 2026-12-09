@@ -53,7 +53,18 @@
 .durable-session-tree button.durable-tree-edge[aria-current="true"] { background: var(--nier-control); border-left-color: var(--nier-info); }
 .durable-session-tree button.durable-tree-edge:disabled { cursor: not-allowed; }
 .durable-tree-row strong { overflow-wrap: anywhere; }
-.durable-tree-kind, .durable-tree-status { color: var(--nier-muted); font-size: 12px; }
+.durable-tree-kind, .durable-tree-status, .durable-tree-phase { color: var(--nier-muted); font-size: 12px; }
+.durable-tree-edge[data-phase="generating"] .durable-tree-phase,
+.durable-tree-edge[data-phase="tools"] .durable-tree-phase { color: var(--nier-info); }
+.durable-tree-flow { display: none; flex: 1 1 48px; min-width: 24px; height: 2px; border-radius: 1px;
+  background: linear-gradient(90deg, transparent, var(--nier-info), transparent); background-size: 200% 100%; }
+.durable-tree-edge[data-phase="generating"] .durable-tree-flow,
+.durable-tree-edge[data-phase="tools"] .durable-tree-flow { display: block; animation: durable-tree-flow 1.4s linear infinite; }
+@keyframes durable-tree-flow { from { background-position: 200% 0; } to { background-position: -100% 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .durable-tree-edge[data-phase="generating"] .durable-tree-flow,
+  .durable-tree-edge[data-phase="tools"] .durable-tree-flow { animation: none; }
+}
 .durable-tree-virtual { display: flex; align-items: center; min-width: 0; }
 .durable-tree-virtual-edge { flex: none; width: 24px; border-top: 1px dashed var(--nier-muted); }
 #panel-durable .durable-tree-endpoint { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; min-width: 0; min-height: 32px; margin: 0; padding: 2px 8px; border: 0; border-radius: 4px; background: transparent; color: var(--nier-ink); font-size: 14px; text-align: left; }

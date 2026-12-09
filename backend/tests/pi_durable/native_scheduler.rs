@@ -720,9 +720,14 @@ if (process.argv.includes('--history')) {
     writeFileSync(database, JSON.stringify({ receipt:{ launchId:chatId, callId:`scheduler:${chatId}`, conversationId:17, anchorConversationId:11 } }), { flag:'wx' });
   }
   await send({ type:'ready', pid:process.pid, conversationId:11, managerConversationId:17 });
-  await send({ type:'nativeProjection', confirmations:[], calls:[
+  const calls = [
     { callId:'root-call', mapTitle:'Focus root map', conversationId:17, status:'active', outputs:[], nodes:[] },
     { callId:'child-call', parentCallId:'root-call', mapTitle:'Focus child map', conversationId:23, status:'active', outputs:[], nodes:[] },
+  ];
+  await send({ type:'nativeProjection', confirmations:[], calls, phases:[
+    { conversationId:11, phase:'idle' },
+    { conversationId:17, phase:'generating' },
+    { conversationId:23, phase:'tools' },
   ] });
   await send({ type:'conversation', conversationId:17, messages:conversations.get(17), tools:[], streamingText:'', working:false });
   const commands = [];
@@ -734,6 +739,11 @@ if (process.argv.includes('--history')) {
       if (frame.conversationId === 17 || frame.conversationId === 23) {
         await send({ type:'focusApplied', commandId:frame.commandId, applied:true, conversationId:frame.conversationId });
         await send({ type:'conversation', conversationId:frame.conversationId, messages:conversations.get(frame.conversationId), tools:[], streamingText:'', working:false });
+        if (frame.conversationId === 23) await send({ type:'nativeProjection', confirmations:[], calls, phases:[
+          { conversationId:11, phase:'idle' },
+          { conversationId:17, phase:'waiting' },
+          { conversationId:23, phase:'tools' },
+        ] });
       } else {
         await send({ type:'focusApplied', commandId:frame.commandId, applied:false });
       }
@@ -782,18 +792,30 @@ async fn native_scheduler_focus_switches_one_conversation_watch_and_reads_only_i
     let id = manager["chatId"].as_str().unwrap();
     let url = format!("{CREATE}/{id}");
     let run_id = manager["runId"].as_str().unwrap();
-    let ready = wait_for_view(&server, id, |view| view["workflow"]["calls"].as_array().is_some_and(|calls| calls.len() == 2)).await;
+    let ready = wait_for_view(&server, id, |view| view["workflow"]["calls"].as_array().is_some_and(|calls| calls.len() == 2)
+        && view["phases"].as_array().is_some_and(|phases| phases.len() == 3)).await;
     assert_eq!(ready["conversationId"], 17);
     assert_eq!(ready["focusedConversationId"], 17);
     assert_eq!(message_texts(&ready), ["Root manager question", "Root manager answer"]);
+    assert_eq!(ready["phases"], json!([
+        {"conversationId":11,"phase":"idle"},
+        {"conversationId":17,"phase":"generating"},
+        {"conversationId":23,"phase":"tools"},
+    ]));
     let pid = ready["pid"].clone();
 
     let focus = post_json_over_tcp(server.addr(), &format!("{url}/focus"), &json!({"runId":run_id,"conversationId":23}).to_string()).await;
     let receipt = body(focus, 200);
     assert_eq!(receipt["conversationId"], 23);
     let child = wait_for_view(&server, id, |view| view["focusedConversationId"] == 23 &&
-        view["messages"].as_array().is_some_and(|messages| !messages.is_empty())).await;
+        view["messages"].as_array().is_some_and(|messages| !messages.is_empty()) &&
+        view["phases"].as_array().is_some_and(|phases| phases[1]["phase"] == "waiting")).await;
     assert_eq!(message_texts(&child), ["Child manager question", "Child manager answer"]);
+    assert_eq!(child["phases"], json!([
+        {"conversationId":11,"phase":"idle"},
+        {"conversationId":17,"phase":"waiting"},
+        {"conversationId":23,"phase":"tools"},
+    ]), "an unfocused conversation keeps publishing its phase");
     assert_eq!(child["pid"], pid, "focus must not create a second process");
     assert_eq!(child["working"], false);
     let active = body(get_over_tcp(server.addr(), "/api/chats/pi-durable").await, 200);
@@ -804,6 +826,8 @@ async fn native_scheduler_focus_switches_one_conversation_watch_and_reads_only_i
     let focus_commands: Vec<_> = commands.as_array().unwrap().iter().filter(|command| command["type"] == "focus").collect();
     assert_eq!(focus_commands.len(), 1);
     assert_eq!(focus_commands[0].get("conversationId").and_then(Value::as_u64), Some(23));
+    assert!(!commands.as_array().unwrap().iter().any(|command| command["type"] == "abort"),
+        "switching focus must not abort the previous conversation");
     let history = body(get_over_tcp(server.addr(), &format!("{CREATE}/history/{id}?conversationId=23")).await, 200);
     assert_eq!(history["transcriptConversationId"], 23);
     assert_eq!(message_texts(&history), ["Child manager question", "Child manager answer"]);
