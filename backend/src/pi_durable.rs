@@ -43,6 +43,7 @@ mod external_task;
 const ABORT_TIMEOUT: Duration = Duration::from_secs(3);
 
 type PendingReplies<T> = Mutex<HashMap<u64, oneshot::Sender<T>>>;
+type FocusReplies = Mutex<HashMap<u64, (u64, oneshot::Sender<bool>)>>;
 
 pub(crate) struct Runtime {
     config: Option<PiDurableConfig>,
@@ -116,6 +117,7 @@ struct Chat {
     stdin: Arc<Mutex<Option<PipeWriter>>>,
     next_command: AtomicU64,
     pending: PendingReplies<Option<u64>>,
+    focus_replies: FocusReplies,
     approval_replies: PendingReplies<ApprovalReply>,
     native_node_replies: PendingReplies<native::NodeReply>,
     native_report_replies: PendingReplies<native::NodeReply>,
@@ -264,6 +266,8 @@ struct View {
     run_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     conversation_id: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    focused_conversation_id: Option<u64>,
     #[serde(skip_serializing)]
     anchor_conversation_id: Option<u64>,
     name: String,
@@ -449,6 +453,8 @@ struct Init<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     conversation_id: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    history_conversation_id: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     manager_conversation_id: Option<u64>,
     model: &'a str,
     thinking: Thinking,
@@ -509,6 +515,7 @@ enum RuntimeEvent {
     NativeChiefReportResult { command_id: u64, ok: bool, #[serde(default)] value: serde_json::Value, error: Option<native::WireError> },
     InputAccepted { command_id: u64, submission_id: u64 },
     InputRejected { command_id: u64 },
+    FocusApplied { command_id: u64, applied: bool, conversation_id: Option<u64> },
     InputCompleted { request_id: String },
     InputFailed { request_id: String, code: InputFailureCode },
     AbortFinished { command_id: u64, aborted: bool },
@@ -547,6 +554,7 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/api/chats/pi-durable/{id}", get(read_chat))
         .route("/api/chats/pi-durable/{id}/resume", post(resume))
         .route("/api/chats/pi-durable/{id}/input", post(submit_input))
+        .route("/api/chats/pi-durable/{id}/focus", post(focus))
         .route("/api/chats/pi-durable/{id}/confirm", post(confirm))
         .route("/api/chats/pi-durable/{id}/abort", post(abort_chat))
         .route("/api/chats/pi-durable/{id}/release", post(release_chat))
@@ -785,6 +793,7 @@ struct Input {
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 enum Command<'a> {
     Input { command_id: u64, request_id: &'a str, text: &'a str, conversation_id: Option<u64> },
+    Focus { command_id: u64, conversation_id: u64 },
     Abort { command_id: u64 },
     Approval { command_id: u64, confirmation_id: &'a str, approved: bool, #[serde(skip_serializing_if = "Option::is_none")] parameters: Option<&'a serde_json::Value> },
     Resume,
@@ -814,6 +823,11 @@ impl<T> Drop for Pending<'_, T> {
     fn drop(&mut self) { self.entries.lock().unwrap().remove(&self.id); }
 }
 
+struct FocusPending<'a> { id: u64, entries: &'a FocusReplies }
+impl Drop for FocusPending<'_> {
+    fn drop(&mut self) { self.entries.lock().unwrap().remove(&self.id); }
+}
+
 async fn submit_input(State(state): State<AppState>, ChatPath(id): ChatPath<String>, Json(input): Json<Input>) -> Response {
     let Some(chat) = state.pi_durable.get(&id) else { return not_found(); };
     if input.run_id != chat.run_id || chat.status.borrow().status != Status::Ready {
@@ -827,6 +841,55 @@ async fn submit_input(State(state): State<AppState>, ChatPath(id): ChatPath<Stri
     let (status, result) = chat.dispatch_input(&input.request_id, &input.text, None).await;
     (status, Json(InputReceipt {
         chat_id: &chat.id, run_id: &chat.run_id, request_id: &input.request_id, result,
+    })).into_response()
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct FocusRequest {
+    run_id: String,
+    conversation_id: u64,
+}
+
+async fn focus(State(state): State<AppState>, ChatPath(id): ChatPath<String>, Json(request): Json<FocusRequest>) -> Response {
+    let Some(chat) = state.pi_durable.get(&id) else { return not_found(); };
+    if request.run_id != chat.run_id {
+        return rejected(StatusCode::CONFLICT, "durable-run-mismatch", "该操作不属于此 Chat 的运行实例。");
+    }
+    if request.conversation_id == 0 {
+        return rejected(StatusCode::BAD_REQUEST, "invalid-durable-focus", "conversation 标识必须为正整数。");
+    }
+    let (status, current, known) = {
+        let view = chat.status.borrow();
+        (view.status, view.focused_conversation_id.or(view.conversation_id), view_owns_conversation(&view, request.conversation_id))
+    };
+    if status != Status::Ready {
+        return rejected(StatusCode::CONFLICT, "durable-focus-unavailable", "该 Chat 运行实例当前不可切换 conversation。");
+    }
+    if current == Some(request.conversation_id) {
+        return focus_receipt(&chat, request.conversation_id);
+    }
+    if !known {
+        return rejected(StatusCode::BAD_REQUEST, "durable-focus-unknown", "该 conversation 不属于当前 Chat 的运行。");
+    }
+    match chat.focus_conversation(request.conversation_id).await {
+        Ok(true) => focus_receipt(&chat, request.conversation_id),
+        Ok(false) => rejected(StatusCode::CONFLICT, "durable-focus-unavailable", "该 Chat 运行实例当前不可切换 conversation。"),
+        Err(response) => response,
+    }
+}
+
+fn view_owns_conversation(view: &View, conversation_id: u64) -> bool {
+    if view.conversation_id == Some(conversation_id) { return true; }
+    view.workflow.as_ref().and_then(|workflow| workflow.get("calls")).and_then(|calls| calls.as_array())
+        .is_some_and(|calls| calls.iter().any(|call| {
+            call.get("conversationId").and_then(|value| value.as_u64()) == Some(conversation_id)
+        }))
+}
+
+fn focus_receipt(chat: &Chat, conversation_id: u64) -> Response {
+    Json(serde_json::json!({
+        "chatId": chat.id, "runId": chat.run_id, "conversationId": conversation_id,
     })).into_response()
 }
 
@@ -858,6 +921,33 @@ impl Chat {
             },
             Ok(Some(Err(()))) => Err(rejected(StatusCode::CONFLICT, "durable-run-not-ready", "该 Chat 运行实例当前不接受审批答复。")),
             _ => Err(rejected(StatusCode::BAD_GATEWAY, "durable-approval-unconfirmed", "尚未确认审批答复；可重送同一决定。")),
+        }
+    }
+
+    async fn focus_conversation(&self, conversation_id: u64) -> Result<bool, Response> {
+        let command_id = self.next_command.fetch_add(1, Ordering::Relaxed);
+        let (tx, rx) = oneshot::channel();
+        self.focus_replies.lock().unwrap().insert(command_id, (conversation_id, tx));
+        let _pending = FocusPending { id: command_id, entries: &self.focus_replies };
+        let stdin = Arc::clone(&self.stdin);
+        let status = self.status.clone();
+        let command = Command::Focus { command_id, conversation_id };
+        let bytes = encode_command(&command).expect("serializable focus command");
+        let write = tokio::task::spawn_blocking(move || -> io::Result<bool> {
+            let mut stdin = stdin.lock().unwrap();
+            if status.borrow().status != Status::Ready { return Ok(false); }
+            stdin.as_mut().ok_or(io::ErrorKind::BrokenPipe)?.write_all(&bytes)?;
+            Ok(true)
+        });
+        let result = tokio::time::timeout(INPUT_TIMEOUT, async {
+            match write.await.ok()?.ok()? {
+                true => rx.await.ok(),
+                false => Some(false),
+            }
+        }).await;
+        match result {
+            Ok(Some(applied)) => Ok(applied),
+            _ => Err(rejected(StatusCode::BAD_GATEWAY, "durable-focus-unconfirmed", "未确认切换 conversation；仍保留原正文。")),
         }
     }
 
@@ -1027,6 +1117,7 @@ impl Chat {
         let run_id = crate::herdr::secure_id()?;
         let initial = View {
             chat_id: id.clone(), run_id: run_id.clone(), conversation_id: resume_conversation.map(|_| conversation_id),
+            focused_conversation_id: resume_conversation.map(|_| conversation_id),
             anchor_conversation_id: resume_conversation,
             name: launch.name.clone(), zone_id: launch.zone_id.clone(), status: Status::Starting,
             model: launch.model.clone(), thinking: launch.thinking,
@@ -1040,6 +1131,7 @@ impl Chat {
             id, run_id, launch, cwd, purpose, instructions, resume_conversation, launch_run_id, receipts: Mutex::default(),
             status: watch::Sender::new(initial), process: Mutex::new(None),
             stdin: Arc::default(), next_command: AtomicU64::new(1), pending: Mutex::default(),
+            focus_replies: Mutex::default(),
             runtime_kind, approval_replies: Mutex::default(), native_node_replies: Mutex::default(), native_report_replies: Mutex::default(),
             chief, chief_claim: Mutex::default(),
         }))
@@ -1120,6 +1212,7 @@ impl Chat {
         let init = Init {
             chat_id: &self.id, run_id: &self.run_id, cwd: &self.cwd, auth_file: &config.auth_file,
             proxy, database: &storage.join(DATABASE), conversation_id: self.resume_conversation,
+            history_conversation_id: None,
             manager_conversation_id: if self.purpose == Some(Purpose::Manager) { self.status.borrow().conversation_id } else { None },
             model: &self.launch.model, thinking: self.launch.thinking,
             native_workflow: config.native_workflow.as_ref().filter(|_| self.runtime_kind == RuntimeKind::Native),
@@ -1200,6 +1293,7 @@ impl Chat {
                 }
                 self.status.send_modify(|view| {
                     view.conversation_id = Some(visible);
+                    view.focused_conversation_id = Some(visible);
                     view.anchor_conversation_id = Some(conversation_id);
                     view.pid = Some(pid);
                     view.status = Status::Ready;
@@ -1231,6 +1325,22 @@ impl Chat {
                     let _ = sender.send(aborted);
                     true
                 });
+                Ok(())
+            }
+            RuntimeEvent::FocusApplied { command_id, applied, conversation_id } => {
+                let Some((target, sender)) = self.focus_replies.lock().unwrap().remove(&command_id) else { return Ok(()); };
+                if (applied && conversation_id != Some(target)) || (!applied && conversation_id.is_some()) {
+                    return Err(FailureCode::InvalidProtocol.failure());
+                }
+                let accepted = applied && self.status.send_if_modified(|view| {
+                    if !matches!(view.status, Status::Ready | Status::Aborting) { return false; }
+                    view.focused_conversation_id = Some(target);
+                    view.messages.clear();
+                    view.tools.clear();
+                    view.streaming_text.clear();
+                    true
+                });
+                let _ = sender.send(accepted);
                 Ok(())
             }
             RuntimeEvent::NativeProjection { calls, confirmations } if self.runtime_kind == RuntimeKind::Native => {
@@ -1271,17 +1381,24 @@ impl Chat {
             RuntimeEvent::Conversation { conversation_id, messages, tools, streaming_text, working } => {
                 self.status.send_if_modified(|view| {
                     let restoring = self.resume_conversation.is_some() && view.status == Status::Starting;
-                    if conversation_id.is_some() && view.conversation_id != conversation_id { return false; }
+                    let focused = view.focused_conversation_id.or(view.conversation_id);
+                    let content = conversation_id.is_none() || conversation_id == focused;
+                    let visible = conversation_id.is_none() || conversation_id == view.conversation_id;
+                    if !content && !visible { return false; }
                     if !restoring && !matches!(view.status, Status::Ready | Status::Aborting) { return false; }
-                    for message in messages {
-                        if view.messages.len() == MESSAGE_WINDOW { view.messages.pop_front(); }
-                        view.messages.push_back(message);
+                    if content {
+                        for message in messages {
+                            if let Some(existing) = view.messages.iter_mut().find(|existing| existing.entry_id == message.entry_id) {
+                                *existing = message;
+                            } else {
+                                if view.messages.len() == MESSAGE_WINDOW { view.messages.pop_front(); }
+                                view.messages.push_back(message);
+                            }
+                        }
+                        merge_tools(&mut view.tools, tools);
+                        if !restoring { view.streaming_text = streaming_text; }
                     }
-                    merge_tools(&mut view.tools, tools);
-                    if !restoring {
-                        view.streaming_text = streaming_text;
-                        view.working = working;
-                    }
+                    if visible && !restoring { view.working = working; }
                     true
                 });
                 Ok(())

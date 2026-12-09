@@ -70,6 +70,10 @@ function isString(value: unknown): value is string {
   return typeof value === 'string'
 }
 
+function isPositiveInteger(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0
+}
+
 function isNullableString(value: unknown): value is string | undefined {
   return value === undefined || typeof value === 'string'
 }
@@ -320,6 +324,8 @@ export type DurableSnapshot = {
   workflow?: DurableWorkflow
   confirmations?: DurableConfirmation[]
   status: typeof DURABLE_STATUSES[number]
+  conversationId?: number
+  focusedConversationId?: number
   messages: DurableMessage[]
   tools?: DurableTool[]
   streamingText?: string
@@ -406,6 +412,8 @@ function isDurableSnapshot(value: unknown): value is DurableSnapshot & Pick<Dura
   if (typeof value !== 'object' || value === null) return false
   const view = value as Record<string, unknown>
   return isString(view.chatId) && isString(view.runId) && DURABLE_STATUSES.some(status => view.status === status) &&
+    (view.conversationId === undefined || isPositiveInteger(view.conversationId)) &&
+    (view.focusedConversationId === undefined || isPositiveInteger(view.focusedConversationId)) &&
     typeof view.working === 'boolean' && isNullableString(view.streamingText) && isNullableString(view.inputCompleted) &&
     (view.inputFailure === undefined || (isErrorBody(view.inputFailure) &&
       'requestId' in view.inputFailure && isString(view.inputFailure.requestId))) &&
@@ -430,7 +438,7 @@ export type DurableHistoryItem = {
 }
 
 export type DurableTranscript = Pick<DurableSnapshot, 'messages' | 'tools'>
-export type DurableHistoryTranscript = DurableHistoryItem & DurableTranscript
+export type DurableHistoryTranscript = DurableHistoryItem & DurableTranscript & { transcriptConversationId?: number }
 
 function isHistoryItem(value: unknown): value is Omit<DurableHistoryItem, 'zoneId'> {
   if (!value || typeof value !== 'object') return false
@@ -455,9 +463,13 @@ export function fetchDurableHistory() {
   })
 }
 
-export function fetchDurableTranscript(chatId: string) {
-  return request(durableHistoryUrl + '/' + encodeURIComponent(chatId), { cache: 'no-store' }, (value): value is DurableHistoryTranscript => {
-    return isHistoryItem(value) && 'zoneId' in value && isString(value.zoneId) && value.chatId === chatId && isTranscript(value)
+export function fetchDurableTranscript(chatId: string, conversationId?: number) {
+  const query = conversationId === undefined ? '' : '?conversationId=' + conversationId
+  return request(durableHistoryUrl + '/' + encodeURIComponent(chatId) + query, { cache: 'no-store' }, (value): value is DurableHistoryTranscript => {
+    if (!isHistoryItem(value) || !('zoneId' in value) || !isString(value.zoneId) || value.chatId !== chatId) return false
+    const transcriptConversationId = (value as Record<string, unknown>).transcriptConversationId
+    return (transcriptConversationId === undefined || isPositiveInteger(transcriptConversationId)) &&
+      (conversationId === undefined || transcriptConversationId === conversationId) && isTranscript(value)
   })
 }
 
@@ -495,6 +507,21 @@ export async function sendDurableInput(chat: Pick<DurableChat, 'chatId' | 'runId
         typeof receipt.submissionId === 'number' && Number.isSafeInteger(receipt.submissionId) && receipt.submissionId > 0
     })
   return result.kind === 'rejected' && !DURABLE_INPUT_REJECTIONS.has(result.code) ? { kind: 'unreachable' } : result
+}
+
+const DURABLE_FOCUS_REJECTIONS = new Set([
+  'durable-chat-not-found', 'durable-run-mismatch', 'durable-run-not-ready', 'durable-focus-unknown',
+  'durable-focus-unavailable', 'durable-focus-unconfirmed', 'invalid-durable-focus',
+])
+
+export async function focusDurableConversation(chat: Pick<DurableChat, 'chatId' | 'runId'>, conversationId: number): Promise<ChatResult<{ conversationId: number }>> {
+  const result = await request(durableChatUrl(chat.chatId) + '/focus', jsonInit('POST', { runId: chat.runId, conversationId }),
+    (value): value is { conversationId: number } => {
+      if (typeof value !== 'object' || value === null) return false
+      const receipt = value as Record<string, unknown>
+      return receipt.chatId === chat.chatId && receipt.runId === chat.runId && receipt.conversationId === conversationId
+    })
+  return result.kind === 'rejected' && !DURABLE_FOCUS_REJECTIONS.has(result.code) ? { kind: 'unreachable' } : result
 }
 
 export function confirmDurableOperation(chat: Pick<DurableChat, 'chatId' | 'runId'>, confirmationId: string, approved: boolean, parameters?: Record<string, unknown>) {

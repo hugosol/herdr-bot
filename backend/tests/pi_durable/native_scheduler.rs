@@ -690,3 +690,151 @@ async fn native_node_routes_round_trip_context_approve_and_report() {
     drop(server);
     setup.fixture.close();
 }
+
+// The focused watch is a CLI protocol fact: one focus command at a time, and
+// conversation frames carry their own conversationId so the backend can replace
+// the body instead of appending two conversations.
+const FOCUS_DRIVER: &str = r#"
+import assert from 'node:assert/strict';
+import { writeFileSync } from 'node:fs';
+import { createInterface } from 'node:readline';
+const lines = createInterface({ input: process.stdin })[Symbol.asyncIterator]();
+const init = JSON.parse((await lines.next()).value);
+const { chatId, runId, database, nativeMap } = init;
+const send = frame => new Promise(resolve => process.stdout.write(JSON.stringify({ chatId, runId, ...frame }) + '\n', resolve));
+const conversations = new Map([
+  [17, [{ entryId:1, role:'user', text:'Root manager question' }, { entryId:2, role:'assistant', text:'Root manager answer' }]],
+  [23, [{ entryId:11, role:'user', text:'Child manager question' }, { entryId:12, role:'assistant', text:'Child manager answer' }]],
+]);
+if (process.argv.includes('--history')) {
+  const target = init.historyConversationId ?? 17;
+  if (!conversations.has(target)) {
+    await send({ type:'error', code:'storage-incomplete' });
+    process.exit(1);
+  }
+  await send({ type:'conversation', conversationId:target, messages:conversations.get(target), tools:[], streamingText:'', working:false });
+  await send({ type:'historyEnd', conversationId:target });
+} else {
+  assert.ok(nativeMap);
+  if (init.conversationId === undefined) {
+    writeFileSync(database, JSON.stringify({ receipt:{ launchId:chatId, callId:`scheduler:${chatId}`, conversationId:17, anchorConversationId:11 } }), { flag:'wx' });
+  }
+  await send({ type:'ready', pid:process.pid, conversationId:11, managerConversationId:17 });
+  await send({ type:'nativeProjection', confirmations:[], calls:[
+    { callId:'root-call', mapTitle:'Focus root map', conversationId:17, status:'active', outputs:[], nodes:[] },
+    { callId:'child-call', parentCallId:'root-call', mapTitle:'Focus child map', conversationId:23, status:'active', outputs:[], nodes:[] },
+  ] });
+  await send({ type:'conversation', conversationId:17, messages:conversations.get(17), tools:[], streamingText:'', working:false });
+  const commands = [];
+  for await (const line of lines) {
+    const frame = JSON.parse(line);
+    commands.push(frame);
+    writeFileSync('focus-commands.json', JSON.stringify(commands));
+    if (frame.type === 'focus') {
+      if (frame.conversationId === 17 || frame.conversationId === 23) {
+        await send({ type:'focusApplied', commandId:frame.commandId, applied:true, conversationId:frame.conversationId });
+        await send({ type:'conversation', conversationId:frame.conversationId, messages:conversations.get(frame.conversationId), tools:[], streamingText:'', working:false });
+      } else {
+        await send({ type:'focusApplied', commandId:frame.commandId, applied:false });
+      }
+      continue;
+    }
+    if (frame.type === 'abort') {
+      await send({ type:'abortFinished', commandId:frame.commandId, aborted:true });
+      continue;
+    }
+    if (frame.type === 'input') {
+      await send({ type:'inputAccepted', commandId:frame.commandId, submissionId:1 });
+      continue;
+    }
+    assert.equal(frame.type, 'resume');
+  }
+}
+await lines.return();
+"#;
+
+async fn wait_for_view(server: &Backend, id: &str, predicate: impl Fn(&Value) -> bool) -> Value {
+    timeout(WAIT, async {
+        loop {
+            let view = body(get_over_tcp(server.addr(), &format!("{CREATE}/{id}")).await, 200);
+            if predicate(&view) { return view; }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }).await.expect("view did not reach the expected state")
+}
+
+fn message_texts(view: &Value) -> Vec<&str> {
+    view["messages"].as_array().unwrap().iter().map(|message| message["text"].as_str().unwrap()).collect()
+}
+
+#[tokio::test]
+async fn native_scheduler_focus_switches_one_conversation_watch_and_reads_only_it() {
+    // P3/P5/P20/P28: focus is one command targeting one conversation, its
+    // frames replace the body, history can read that conversation alone, and
+    // the run-level abort still aborts the Chat.
+    let setup = SchedulerFixture::with_driver(FOCUS_DRIVER);
+    fs::write(&setup.map, setup.definition("Focus request").to_string()).unwrap();
+    let server = setup.start().await;
+    let preview = post_json_over_tcp(server.addr(), PREVIEW, &options(REQUEST).to_string()).await;
+    assert_eq!(preview.status, 200, "{}", preview.body);
+    let manager = approve(&server, &launch_commit_path(&preview)).await["chat"].clone();
+    let process = OwnedNode::open(&manager);
+    let id = manager["chatId"].as_str().unwrap();
+    let url = format!("{CREATE}/{id}");
+    let run_id = manager["runId"].as_str().unwrap();
+    let ready = wait_for_view(&server, id, |view| view["workflow"]["calls"].as_array().is_some_and(|calls| calls.len() == 2)).await;
+    assert_eq!(ready["conversationId"], 17);
+    assert_eq!(ready["focusedConversationId"], 17);
+    assert_eq!(message_texts(&ready), ["Root manager question", "Root manager answer"]);
+    let pid = ready["pid"].clone();
+
+    let focus = post_json_over_tcp(server.addr(), &format!("{url}/focus"), &json!({"runId":run_id,"conversationId":23}).to_string()).await;
+    let receipt = body(focus, 200);
+    assert_eq!(receipt["conversationId"], 23);
+    let child = wait_for_view(&server, id, |view| view["focusedConversationId"] == 23 &&
+        view["messages"].as_array().is_some_and(|messages| !messages.is_empty())).await;
+    assert_eq!(message_texts(&child), ["Child manager question", "Child manager answer"]);
+    assert_eq!(child["pid"], pid, "focus must not create a second process");
+    assert_eq!(child["working"], false);
+    let active = body(get_over_tcp(server.addr(), "/api/chats/pi-durable").await, 200);
+    assert_eq!(active["chats"].as_array().unwrap().len(), 1, "focus must not create a second Chat");
+    assert_eq!(active["chats"][0]["chatId"], id);
+
+    let commands: Value = serde_json::from_str(&fs::read_to_string(setup.fixture.path("zone/focus-commands.json")).unwrap()).unwrap();
+    let focus_commands: Vec<_> = commands.as_array().unwrap().iter().filter(|command| command["type"] == "focus").collect();
+    assert_eq!(focus_commands.len(), 1);
+    assert_eq!(focus_commands[0].get("conversationId").and_then(Value::as_u64), Some(23));
+    let history = body(get_over_tcp(server.addr(), &format!("{CREATE}/history/{id}?conversationId=23")).await, 200);
+    assert_eq!(history["transcriptConversationId"], 23);
+    assert_eq!(message_texts(&history), ["Child manager question", "Child manager answer"]);
+
+    let unknown = post_json_over_tcp(server.addr(), &format!("{url}/focus"), &json!({"runId":run_id,"conversationId":999}).to_string()).await;
+    let unknown = body(unknown, 400);
+    assert_eq!(unknown["code"], "durable-focus-unknown");
+    let unchanged = wait_for_view(&server, id, |view| view["focusedConversationId"] == 23).await;
+    assert_eq!(message_texts(&unchanged), ["Child manager question", "Child manager answer"]);
+    let wrong_run = post_json_over_tcp(server.addr(), &format!("{url}/focus"), &json!({"runId":"other-run","conversationId":17}).to_string()).await;
+    assert_eq!(body(wrong_run, 409)["code"], "durable-run-mismatch");
+
+    let root = post_json_over_tcp(server.addr(), &format!("{url}/focus"), &json!({"runId":run_id,"conversationId":17}).to_string()).await;
+    assert_eq!(body(root, 200)["conversationId"], 17);
+    let root = wait_for_view(&server, id, |view| view["focusedConversationId"] == 17 &&
+        view["messages"].as_array().is_some_and(|messages| !messages.is_empty())).await;
+    assert_eq!(message_texts(&root), ["Root manager question", "Root manager answer"]);
+
+    let child = post_json_over_tcp(server.addr(), &format!("{url}/focus"), &json!({"runId":run_id,"conversationId":23}).to_string()).await;
+    assert_eq!(body(child, 200)["conversationId"], 23);
+    wait_for_view(&server, id, |view| view["focusedConversationId"] == 23 &&
+        view["messages"].as_array().is_some_and(|messages| !messages.is_empty())).await;
+    let abort = post_json_over_tcp(server.addr(), &format!("{url}/abort"), &json!({"runId":run_id}).to_string()).await;
+    body(abort, 200);
+    let aborted = wait_for_view(&server, id, |view| view["abortCompleted"] == true).await;
+    assert_eq!(aborted["focusedConversationId"], 23, "abort stays on the run, not the focused child");
+    assert_eq!(aborted["status"], "ready");
+
+    body(post_json_over_tcp(server.addr(), &format!("{url}/release"), &json!({"runId":run_id}).to_string()).await, 200);
+    process.assert_exited().await;
+    assert_eq!(body(get_over_tcp(server.addr(), "/api/chats/pi-durable").await, 200)["chats"], json!([]));
+    drop(server);
+    setup.fixture.close();
+}

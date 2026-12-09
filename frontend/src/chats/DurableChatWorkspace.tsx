@@ -4,7 +4,7 @@ import './durable-chat.css'
 import { NativeMapApproval } from './NativeMapApproval'
 import { OperationConfirmation } from './OperationConfirmation'
 import { callStatusLabel, SessionTree } from './SessionTree'
-import { confirmDurableOperation, type DurableConfirmation, fetchDurableTranscript, observeDurableChats, operateDurableChat, sendDurableInput, type DurableChat, type DurableSnapshot, type DurableTranscript } from '../controllers/chatController'
+import { confirmDurableOperation, type DurableConfirmation, fetchDurableTranscript, focusDurableConversation, observeDurableChats, operateDurableChat, sendDurableInput, type DurableChat, type DurableSnapshot, type DurableTranscript } from '../controllers/chatController'
 
 type ToolSummary = NonNullable<DurableSnapshot['tools']>[number]
 const markdownComponents = { h1: 'h3', h2: 'h3' } as const
@@ -381,6 +381,20 @@ function WorkflowOutputs({ outputs }: { outputs?: { id: string; path: string }[]
 type Operation = { pending?: boolean; error?: string }
 type Operations = Partial<Record<'abort' | 'release', Operation>>
 
+type ViewState = {
+  snapshot?: DurableSnapshot
+  transcript?: DurableTranscript
+  transcriptConversationId?: number
+  focusedConversationId?: number
+  focusPending?: boolean
+  focusError?: string
+  historyError?: string
+}
+
+function conversationOf(chat: DurableChat, snapshot?: DurableSnapshot) {
+  return snapshot?.focusedConversationId ?? chat.conversationId
+}
+
 function tabFeedback(snapshot: DurableSnapshot | undefined, launch: DurableChat, operations?: Operations) {
   if (snapshot?.confirmations?.length && snapshot.status === 'ready') return { kind: 'working', text: '等待审核' }
   if (operations?.release?.error || snapshot?.releaseFailure) return { kind: 'failure', text: '释放未确认' }
@@ -404,9 +418,11 @@ export function DurableChatWorkspace({ chats, selectedId, active = true, onSelec
   onSelect: (id: string) => void
   onReleased: (chatId: string, runId: string) => void
 }) {
-  const [views, setViews] = useState<Record<string, { snapshot?: DurableSnapshot; transcript?: DurableTranscript; historyError?: string }>>({})
+  const [views, setViews] = useState<Record<string, ViewState>>({})
   const [operations, setOperations] = useState<Record<string, Operations>>({})
   const [listOpen, setListOpen] = useState(false)
+  const viewsRef = useRef(views)
+  viewsRef.current = views
 
   function forget(chat: DurableChat) {
     const { chatId, runId } = chat
@@ -414,6 +430,52 @@ export function DurableChatWorkspace({ chats, selectedId, active = true, onSelec
     setViews(({ [runId]: _, ...current }) => current)
     setOperations(({ [runId]: _, ...current }) => current)
     onReleased(chatId, runId)
+  }
+
+  async function focusConversation(chat: DurableChat, conversationId: number) {
+    const view = viewsRef.current[chat.runId]
+    if (view?.focusPending || (view?.focusedConversationId ?? chat.conversationId) === conversationId) return
+    setViews(current => ({ ...current, [chat.runId]: {
+      ...current[chat.runId], focusPending: true, focusError: undefined,
+    } }))
+    const result = await focusDurableConversation(chat, conversationId)
+    if (result.kind !== 'ok') {
+      setViews(current => {
+        const currentView = current[chat.runId]
+        if (!currentView) return current
+        return { ...current, [chat.runId]: { ...currentView, focusPending: false,
+          focusError: result.kind === 'rejected' ? result.message : '未确认切换 conversation；仍保留原正文。' } }
+      })
+      return
+    }
+    setViews(current => {
+      const currentView = current[chat.runId]
+      if (!currentView) return current
+      const sameConversation = currentView.transcriptConversationId === conversationId
+      return { ...current, [chat.runId]: {
+        ...currentView, focusPending: false, focusError: undefined,
+        focusedConversationId: conversationId, transcriptConversationId: conversationId,
+        transcript: sameConversation ? currentView.transcript : undefined, historyError: undefined,
+      } }
+    })
+    const history = await fetchDurableTranscript(chat.chatId, conversationId === chat.conversationId ? undefined : conversationId)
+    const wrongConversation = history.kind === 'ok' &&
+      (history.value.transcriptConversationId ?? chat.conversationId) !== conversationId
+    if (history.kind !== 'ok' || wrongConversation) {
+      setViews(current => {
+        const currentView = current[chat.runId]
+        if (currentView?.transcriptConversationId !== conversationId) return current
+        const historyError = history.kind === 'rejected' ? history.message : '无法补齐此 conversation 的正文。'
+        return { ...current, [chat.runId]: { ...currentView, historyError } }
+      })
+      return
+    }
+    setViews(current => {
+      const currentView = current[chat.runId]
+      if (currentView?.transcriptConversationId !== conversationId) return current
+      const transcript = currentView.transcript ? mergeTranscript(currentView.transcript, history.value) : history.value
+      return { ...current, [chat.runId]: { ...currentView, transcript, historyError: undefined } }
+    })
   }
 
   async function operate(chat: DurableChat, kind: 'abort' | 'release') {
@@ -444,22 +506,39 @@ export function DurableChatWorkspace({ chats, selectedId, active = true, onSelec
         }
         return
       }
-      setViews(current => ({ ...current, [runId]: {
-        ...current[runId], snapshot, transcript: mergeTranscript(current[runId]?.transcript, snapshot),
-      } }))
+      const chat = chats.find(item => item.runId === runId)
+      if (!chat) return
+      const conversationId = conversationOf(chat, snapshot)
+      setViews(current => {
+        const view = current[runId]
+        const owner = view?.transcriptConversationId ?? view?.focusedConversationId ?? chat.conversationId
+        const sameConversation = owner === conversationId
+        return { ...current, [runId]: {
+          ...view, snapshot, focusedConversationId: conversationId,
+          transcript: sameConversation && view?.transcript
+            ? mergeTranscript(view.transcript, snapshot)
+            : { messages: snapshot.messages, tools: snapshot.tools },
+          transcriptConversationId: conversationId,
+          ...(sameConversation ? {} : { historyError: undefined }),
+        } }
+      })
     }, () => {
       const started = ++connection
-      for (const { chatId, runId, conversationId } of chats) {
-        void fetchDurableTranscript(chatId).then(result => {
-          if (!observing || started !== connection || retired.has(runId)) return
+      for (const chat of chats) {
+        const conversationId = viewsRef.current[chat.runId]?.focusedConversationId ?? chat.conversationId
+        void fetchDurableTranscript(chat.chatId, conversationId === chat.conversationId ? undefined : conversationId).then(result => {
+          if (!observing || started !== connection || retired.has(chat.runId)) return
           setViews(current => {
-            const view = current[runId]
-            if (result.kind !== 'ok' || result.value.conversationId !== conversationId) {
+            const view = current[chat.runId]
+            if ((view?.focusedConversationId ?? chat.conversationId) !== conversationId) return current
+            if (result.kind !== 'ok' || (result.value.transcriptConversationId ?? chat.conversationId) !== conversationId) {
               const historyError = result.kind === 'rejected' ? result.message : '无法补齐此 Chat 的持久正文。'
-              return { ...current, [runId]: { ...view, historyError } }
+              return { ...current, [chat.runId]: { ...view, historyError } }
             }
             const transcript = view?.transcript ? mergeTranscript(result.value, view.transcript) : result.value
-            return { ...current, [runId]: { snapshot: view?.snapshot, transcript } }
+            return { ...current, [chat.runId]: {
+              ...view, transcript, transcriptConversationId: conversationId, historyError: undefined,
+            } }
           })
         })
       }
@@ -506,7 +585,10 @@ export function DurableChatWorkspace({ chats, selectedId, active = true, onSelec
     </div>
     </aside>
     {chats.map(chat => {
-      const { snapshot, transcript, historyError } = views[chat.runId] ?? {}
+      const view = views[chat.runId] ?? {}
+      const { snapshot, transcript, historyError, focusError, focusPending } = view
+      const focusedConversationId = view.focusedConversationId ?? chat.conversationId
+      const transcriptSnapshot = snapshot && conversationOf(chat, snapshot) === focusedConversationId ? snapshot : undefined
       const operation = operations[chat.runId]
       const aborting = operation?.abort?.pending || snapshot?.status === 'aborting'
       const releasing = operation?.release?.pending || snapshot?.status === 'releasing'
@@ -529,7 +611,10 @@ export function DurableChatWorkspace({ chats, selectedId, active = true, onSelec
           <button type="button" className="zone-dialog__cancel" disabled={releasing} onClick={() => void operate(chat, 'release')}>释放会话</button>
         </div>
         </header>
-        <SessionTree chat={chat} calls={snapshot?.workflow?.calls} tools={transcript?.tools} />
+        <SessionTree chat={chat} calls={snapshot?.workflow?.calls} tools={transcript?.tools}
+          focusedConversationId={focusedConversationId}
+          disabled={unavailable || focusPending}
+          onFocus={conversationId => void focusConversation(chat, conversationId)} />
         {snapshot?.workflow && snapshot.workflow.calls.length > 0 && <details className="durable-workflow">
           <summary>运行概要 · {snapshot.workflow.calls.length}</summary>
           <p>会话空闲不表示流程结束。外部节点不会随内部取消自动停止。</p>
@@ -552,10 +637,11 @@ export function DurableChatWorkspace({ chats, selectedId, active = true, onSelec
         {chat.initialInputFailure && <p role="alert">{chat.initialInputFailure.message}</p>}
         {failure && <p role="alert">{failure.message}{failure.exitUnconfirmed && ' 尚未确认进程树退出，仍保留占用。'}</p>}
         {snapshot?.inputFailure && <p role="alert">{snapshot.inputFailure.message}</p>}
+        {focusError && <p role="alert">{focusError}</p>}
         {historyError && <p role="alert">{historyError}</p>}
         <NativeConfirmationQueue chat={chat} confirmations={snapshot?.confirmations?.filter(item => item.replaySafe === true)} active={canConfirm} />
         </div>
-        <TranscriptViewport transcript={transcript} snapshot={snapshot} active={isSelected} />
+        <TranscriptViewport transcript={transcript} snapshot={transcriptSnapshot} active={isSelected} />
         <Composer chat={chat} unavailable={unavailable} />
       </section>
     })}

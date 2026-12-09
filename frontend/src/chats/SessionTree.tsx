@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import type { ReactNode } from 'react'
 import type { DurableChat, DurableNodeExecution, DurableTool, DurableToolTarget, DurableWorkflow } from '../controllers/chatController'
 
 type WorkflowCall = DurableWorkflow['calls'][number]
@@ -17,6 +18,12 @@ type Branch = {
   call: WorkflowCall
   nodes: { node: WorkflowNode; child?: Branch }[]
   children: Branch[]
+}
+
+type FocusProps = {
+  focusedConversationId: number
+  disabled: boolean
+  onFocus?: (conversationId: number) => void
 }
 
 function buildBranch(call: WorkflowCall, calls: Map<string, WorkflowCall>, rendered: Set<string>): Branch {
@@ -38,12 +45,19 @@ function buildBranch(call: WorkflowCall, calls: Map<string, WorkflowCall>, rende
   return { call, nodes, children }
 }
 
-function CallRow({ call }: { call: WorkflowCall }) {
-  return <div className="durable-tree-row">
-    <span className="durable-tree-kind">Map manager</span>
-    <strong>{call.mapTitle}</strong>
-    <span className="durable-tree-status">{callStatusLabel(call.status)}</span>
-  </div>
+function ConversationEdge({ call, focusedConversationId, disabled, onFocus, children }: FocusProps & {
+  call: WorkflowCall
+  children: ReactNode
+}) {
+  const conversationId = call.conversationId
+  const selected = conversationId !== undefined && conversationId === focusedConversationId
+  return <button type="button" className="durable-tree-row durable-tree-edge"
+    aria-label={`Map manager ${call.mapTitle}`}
+    aria-current={selected ? 'true' : undefined}
+    disabled={disabled || conversationId === undefined || onFocus === undefined}
+    onClick={() => { if (conversationId !== undefined) onFocus?.(conversationId) }}>
+    {children}
+  </button>
 }
 
 const endpointKinds = { external: 'task', script: 'script', end: 'end' } as const
@@ -86,10 +100,10 @@ function NodeEndpoint({ node }: { node: WorkflowNode }) {
   </>
 }
 
-function NodeBranch({ node, child }: { node: WorkflowNode; child?: Branch }) {
+function NodeBranch({ node, child, ...focus }: { node: WorkflowNode; child?: Branch } & FocusProps) {
   if (node.execution?.kind === 'native') {
     return child
-      ? <CallBranch branch={child} />
+      ? <CallBranch branch={child} {...focus} />
       : <li aria-label={`Map manager ${node.nodeId}`}>
         <div className="durable-tree-row">
           <span className="durable-tree-kind">Map manager</span>
@@ -101,15 +115,15 @@ function NodeBranch({ node, child }: { node: WorkflowNode; child?: Branch }) {
   return <li aria-label={`节点 ${node.nodeId}`}>
     <NodeEndpoint node={node} />
     {child && <ol aria-label={`${node.nodeId} 的 dispatch`}>
-      <CallBranch branch={child} />
+      <CallBranch branch={child} {...focus} />
     </ol>}
   </li>
 }
 
-function BranchItems({ branch }: { branch: Branch }) {
+function BranchItems({ branch, ...focus }: { branch: Branch } & FocusProps) {
   return <>
-    {branch.nodes.map(({ node, child }) => <NodeBranch key={node.nodeId} node={node} child={child} />)}
-    {branch.children.map(child => <CallBranch key={child.call.callId} branch={child} />)}
+    {branch.nodes.map(({ node, child }) => <NodeBranch key={node.nodeId} node={node} child={child} {...focus} />)}
+    {branch.children.map(child => <CallBranch key={child.call.callId} branch={child} {...focus} />)}
   </>
 }
 
@@ -131,17 +145,26 @@ function TaskDelegationBranch({ tool }: { tool: TaskDelegation }) {
   </li>
 }
 
-function CallBranch({ branch }: { branch: Branch }) {
+function CallBranch({ branch, ...focus }: { branch: Branch } & FocusProps) {
   return <li aria-label={`Map manager ${branch.call.mapTitle}`}>
-    <CallRow call={branch.call} />
+    <ConversationEdge call={branch.call} {...focus}>
+      <span className="durable-tree-kind">Map manager</span>
+      <strong>{branch.call.mapTitle}</strong>
+      <span className="durable-tree-status">{callStatusLabel(branch.call.status)}</span>
+    </ConversationEdge>
     <ol aria-label={`${branch.call.mapTitle} 的分支`}>
-      <BranchItems branch={branch} />
+      <BranchItems branch={branch} {...focus} />
     </ol>
   </li>
 }
 
-export function SessionTree({ chat, calls = [], tools = [] }: {
-  chat: DurableChat; calls?: DurableWorkflow['calls']; tools?: DurableTool[]
+export function SessionTree({ chat, calls = [], tools = [], focusedConversationId = chat.conversationId, disabled = false, onFocus }: {
+  chat: DurableChat
+  calls?: DurableWorkflow['calls']
+  tools?: DurableTool[]
+  focusedConversationId?: number
+  disabled?: boolean
+  onFocus?: (conversationId: number) => void
 }) {
   const rootCall = calls.find(call => call.conversationId === chat.conversationId)
   const byCallId = new Map(calls.map(call => [call.callId, call]))
@@ -162,19 +185,23 @@ export function SessionTree({ chat, calls = [], tools = [] }: {
   }
   const rootTitle = rootCall?.mapTitle ?? chat.name
   const hasBranches = Boolean(rootBranch?.nodes.length || rootBranch?.children.length || topLevel.length || delegations.length)
+  const focus = { focusedConversationId, disabled, onFocus }
+  const rootSelected = focusedConversationId === chat.conversationId
   return <section className="durable-session-tree" aria-label="会话树">
     <h3>会话树</h3>
     <ol>
       <li aria-label="根 conversation">
-        <div className="durable-tree-row">
+        <button type="button" className="durable-tree-row durable-tree-edge"
+          aria-label="根 conversation" aria-current={rootSelected ? 'true' : undefined}
+          disabled={disabled || onFocus === undefined} onClick={() => onFocus?.(chat.conversationId)}>
           <span className="durable-tree-kind">根 conversation</span>
           <strong>{rootTitle}</strong>
           {rootCall && <span className="durable-tree-status">{callStatusLabel(rootCall.status)}</span>}
-        </div>
+        </button>
         {hasBranches
           ? <ol aria-label={`${rootTitle} 的分支`}>
-            {rootBranch && <BranchItems branch={rootBranch} />}
-            {topLevel.map(branch => <CallBranch key={branch.call.callId} branch={branch} />)}
+            {rootBranch && <BranchItems branch={rootBranch} {...focus} />}
+            {topLevel.map(branch => <CallBranch key={branch.call.callId} branch={branch} {...focus} />)}
             {delegations.map(tool => <TaskDelegationBranch key={tool.callId} tool={tool} />)}
           </ol>
           : <p className="durable-tree-empty">尚无 Map 分支。</p>}

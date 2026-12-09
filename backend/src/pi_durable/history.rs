@@ -12,13 +12,21 @@ struct HistoryItem {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct HistoryView {
     #[serde(flatten)]
     item: HistoryItem,
+    transcript_conversation_id: u64,
     messages: Vec<Message>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     tools: Vec<ToolSummary>,
     working: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct TranscriptQuery {
+    conversation_id: Option<u64>,
 }
 
 pub(super) fn valid_id(id: &str) -> bool {
@@ -95,9 +103,18 @@ pub(super) async fn list(State(state): State<AppState>) -> Response {
     }
 }
 
-pub(super) async fn read(State(state): State<AppState>, ChatPath(id): ChatPath<String>) -> Response {
+pub(super) async fn read(State(state): State<AppState>, ChatPath(id): ChatPath<String>, Query(query): Query<TranscriptQuery>) -> Response {
     let runtime = state.pi_durable;
     let Some(config) = runtime.config.clone().filter(|_| valid_id(&id)) else { return not_found(); };
+    if query.conversation_id == Some(0) {
+        return rejected(StatusCode::BAD_REQUEST, "invalid-durable-history", "conversation 标识必须为正整数。");
+    }
+    if let (Some(target), Some(chat)) = (query.conversation_id, runtime.get(&id)) {
+        let view = chat.status.borrow();
+        if matches!(view.status, Status::Ready | Status::Aborting) && !view_owns_conversation(&view, target) {
+            return rejected(StatusCode::NOT_FOUND, "durable-conversation-not-found", "该 conversation 不属于当前 Chat 的运行。");
+        }
+    }
     match tokio::task::spawn_blocking(move || {
         let storage = config.data_directory.join(&id);
         if !storage.exists() { return Ok(not_found()); }
@@ -105,9 +122,10 @@ pub(super) async fn read(State(state): State<AppState>, ChatPath(id): ChatPath<S
         let executable = resolve_node(&config.node).ok_or_else(|| FailureCode::NodeNotFound.failure())?;
         let cli = &runtime.cli;
         if !cli.is_file() { return Err(FailureCode::CliNotFound.failure()); }
-        let (messages, tools) = transcript(&executable, cli, &storage, &metadata)?;
+        let transcript_conversation_id = query.conversation_id.unwrap_or(metadata.conversation_id);
+        let (messages, tools) = transcript(&executable, cli, &storage, &metadata, transcript_conversation_id)?;
         let item = HistoryItem { status: status(&runtime, &storage, &id), metadata };
-        Ok(Json(HistoryView { item, messages, tools, working: false }).into_response())
+        Ok(Json(HistoryView { item, transcript_conversation_id, messages, tools, working: false }).into_response())
     }).await {
         Ok(Ok(response)) => response,
         Ok(Err(failure)) => (StatusCode::BAD_GATEWAY, Json(failure)).into_response(),
@@ -115,10 +133,10 @@ pub(super) async fn read(State(state): State<AppState>, ChatPath(id): ChatPath<S
     }
 }
 
-fn transcript(executable: &Path, cli: &Path, storage: &Path, chat: &StoredChat) -> Result<(Vec<Message>, Vec<ToolSummary>), Failure> {
+fn transcript(executable: &Path, cli: &Path, storage: &Path, chat: &StoredChat, conversation_id: u64) -> Result<(Vec<Message>, Vec<ToolSummary>), Failure> {
     let mut reader = WindowsOwnedRuntime::spawn(executable, storage, &[cli.as_os_str(), OsStr::new("--history")])
         .map_err(|error| FailureCode::NodeStartFailed.io(error))?;
-    let result = read_transcript(&mut reader, storage, chat);
+    let result = read_transcript(&mut reader, storage, chat, conversation_id);
     // HistoryEnd means SQLite is closed, not that Windows has released the
     // reader's cwd and other handles. Confirm the owned process tree as well.
     reader.release(EXIT_TIMEOUT).map_err(|error| Failure {
@@ -127,7 +145,7 @@ fn transcript(executable: &Path, cli: &Path, storage: &Path, chat: &StoredChat) 
     result
 }
 
-fn read_transcript(reader: &mut WindowsOwnedRuntime, storage: &Path, chat: &StoredChat) -> Result<(Vec<Message>, Vec<ToolSummary>), Failure> {
+fn read_transcript(reader: &mut WindowsOwnedRuntime, storage: &Path, chat: &StoredChat, conversation_id: u64) -> Result<(Vec<Message>, Vec<ToolSummary>), Failure> {
     let mut stderr = reader.stderr.take().unwrap();
     tokio::task::spawn_blocking(move || io::copy(&mut stderr, &mut io::sink()));
     let run_id = crate::herdr::secure_id().map_err(|_| FailureCode::ObservationFailed.failure())?;
@@ -135,6 +153,7 @@ fn read_transcript(reader: &mut WindowsOwnedRuntime, storage: &Path, chat: &Stor
     let mut init = serde_json::json!({"chatId":chat.chat_id, "runId":run_id,
         "database":storage.join(DATABASE), "conversationId":chat.anchor_conversation_id.unwrap_or(chat.conversation_id)});
     if chat.anchor_conversation_id.is_some() { init["managerConversationId"] = chat.conversation_id.into(); }
+    if conversation_id != chat.conversation_id { init["historyConversationId"] = conversation_id.into(); }
     if chat.runtime_kind == RuntimeKind::Native { init["runtimeKind"] = "native".into(); }
     stdin.write_all(&encode_command(&init).unwrap()).map_err(|error| FailureCode::ObservationFailed.io(error))?;
     drop(stdin);
@@ -148,7 +167,7 @@ fn read_transcript(reader: &mut WindowsOwnedRuntime, storage: &Path, chat: &Stor
             return Err(FailureCode::InvalidProtocol.failure());
         }
         match frame.event {
-            RuntimeEvent::HistoryEnd { conversation_id } if conversation_id == chat.conversation_id => return Ok((messages, tools)),
+            RuntimeEvent::HistoryEnd { conversation_id: ended } if ended == conversation_id => return Ok((messages, tools)),
             RuntimeEvent::Conversation { messages: entries, tools: summaries, .. } => {
                 messages.extend(entries);
                 merge_tools(&mut tools, summaries);

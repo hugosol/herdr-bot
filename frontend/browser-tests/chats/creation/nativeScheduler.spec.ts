@@ -211,7 +211,9 @@ for (const agent of ['pi', 'omp'] as const) test(`scheduler starts and reopens a
       await expect(page.getByRole('region', { name: '对话阅读区' })).toBeVisible()
       expect(historyReads).toEqual(historyReads.slice(0, historyBefore))
       // Only the manager's own transcript may be read; child node Chats stay unread.
-      expect(historyReads.filter(url => !url.endsWith('/' + identity.chatId))).toEqual([])
+      // Conversation-scoped reads of this same Chat (from the focus section) are fine.
+      const historyChatId = (url: string) => new URL(url).pathname.split('/').pop()
+      expect(historyReads.filter(url => historyChatId(url) !== identity.chatId)).toEqual([])
       await workerEndpoint.click()
       await expect(child.getByRole('group', { name: '节点 worker 的详情' })).toHaveCount(0)
       const summaryToggle = page.getByText('运行概要 · 2', { exact: true })
@@ -245,6 +247,46 @@ for (const agent of ['pi', 'omp'] as const) test(`scheduler starts and reopens a
     expect(fs.existsSync(path.join(directory, 'native-durable', 'workflow-ledger.json'))).toBe(false)
     await page.screenshot({ path: info.outputPath('native-scheduler-completed.png'), fullPage: true })
     await info.attach('workflow-snapshot', { body: JSON.stringify(state.workflow, null, 2), contentType: 'application/json' })
+
+    // Conversation focus is a page behavior over the live run: the selected
+    // edge replaces the body, while the full root path and run-level actions
+    // stay. Only the selected conversation's history is read.
+    const tree = page.getByRole('region', { name: '会话树' })
+    const transcript = page.getByRole('list', { name: '对话正文' })
+    const rootEdge = tree.getByRole('button', { name: '根 conversation', exact: true })
+    const childEdge = tree.getByRole('button', { name: 'Map manager ' + childMap, exact: true })
+    await expect(rootEdge).toHaveAttribute('aria-current', 'true')
+    const childConversationId = (state.workflow.calls as { mapTitle: string; conversationId: number }[])
+      .find(call => call.mapTitle === childMap)!.conversationId
+    const historyRequests: string[] = []
+    page.on('request', request => {
+      if (request.url().includes('/api/chats/pi-durable/history/')) historyRequests.push(request.url())
+    })
+    expect(historyRequests.filter(url => url.includes('conversationId=' + childConversationId))).toEqual([])
+    const childHistory = page.waitForResponse(response => response.url() ===
+      `${endpoint}/api/chats/pi-durable/history/${identity.chatId}?conversationId=${childConversationId}`)
+    await childEdge.click()
+    expect((await childHistory).ok(), 'child history read').toBe(true)
+    await expect(childEdge).toHaveAttribute('aria-current', 'true')
+    await expect(rootEdge).not.toHaveAttribute('aria-current')
+    await expect(transcript).toContainText(childMap)
+    await expect(transcript).toContainText('"role":"manager and node"')
+    // The child Map's input mentions the parent request, so only the root
+    // conversation's own request field proves the body was replaced.
+    await expect(transcript).not.toContainText('"request":"' + requestText + '"')
+    // The native nested execution is represented by the child Map's edge, so the
+    // retained root path is the root edge plus the child conversation edge.
+    await expect(rootEdge).toBeVisible()
+    await expect(tree.getByRole('listitem', { name: 'Map manager ' + childMap })).toBeVisible()
+    const rootHistory = page.waitForResponse(response => response.url() ===
+      `${endpoint}/api/chats/pi-durable/history/${identity.chatId}`)
+    await rootEdge.click()
+    expect((await rootHistory).ok(), 'root history read').toBe(true)
+    await expect(rootEdge).toHaveAttribute('aria-current', 'true')
+    await expect(transcript).toContainText(requestText)
+    await page.screenshot({ path: info.outputPath('native-scheduler-child-conversation.png'), fullPage: true })
+    await childEdge.click()
+    await expect(childEdge).toHaveAttribute('aria-current', 'true')
 
     await page.getByRole('button', { name: '释放会话', exact: true }).click()
     await expect(page.getByText('尚无打开的 pi-durable Chat。', { exact: true })).toBeVisible()
