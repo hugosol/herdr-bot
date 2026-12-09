@@ -97,6 +97,10 @@ for (const agent of ['pi', 'omp'] as const) test(`scheduler starts and reopens a
       : { source: 'herdr:omp', agent, kind: 'id', value: sessionId }, native_cwd: zone })
     await server.restart()
     const endpoint = server.baseURL
+    const historyReads: string[] = []
+    page.on('request', request => {
+      if (new URL(request.url()).pathname.startsWith('/api/chats/pi-durable/history/')) historyReads.push(request.url())
+    })
     const registered = await page.request.post(endpoint + '/api/zones', { data: { id: 'scheduler-zone', path: zone } })
     expect(registered.ok(), await registered.text()).toBe(true)
     async function createTask(data: { name: string } & Record<string, unknown>) {
@@ -189,6 +193,27 @@ for (const agent of ['pi', 'omp'] as const) test(`scheduler starts and reopens a
       await expect(workerEndpoint).toBeVisible()
       await workerEndpoint.focus()
       await expect(workerEndpoint).toBeFocused()
+      const historyBefore = historyReads.length
+      await workerEndpoint.click()
+      const endpointDetails = child.getByRole('group', { name: '节点 worker 的详情' })
+      await expect(endpointDetails).toBeVisible()
+      await expect(endpointDetails).toContainText('chatId')
+      await expect(endpointDetails).toContainText(context!.chatId)
+      await expect(endpointDetails).toContainText('kind')
+      await expect(endpointDetails).toContainText('task')
+      await expect(endpointDetails).toContainText('status')
+      await expect(endpointDetails).toContainText('completed')
+      await expect(endpointDetails).toContainText('approved')
+      await expect(endpointDetails).toContainText('auto')
+      await expect(endpointDetails).toContainText('collected')
+      await expect(endpointDetails).toContainText('true')
+      await expect(endpointDetails).not.toContainText('Task 名称')
+      await expect(page.getByRole('region', { name: '对话阅读区' })).toBeVisible()
+      expect(historyReads).toEqual(historyReads.slice(0, historyBefore))
+      // Only the manager's own transcript may be read; child node Chats stay unread.
+      expect(historyReads.filter(url => !url.endsWith('/' + identity.chatId))).toEqual([])
+      await workerEndpoint.click()
+      await expect(child.getByRole('group', { name: '节点 worker 的详情' })).toHaveCount(0)
       const summaryToggle = page.getByText('运行概要 · 2', { exact: true })
       await summaryToggle.click()
       const runSummary = summaryToggle.locator('..')

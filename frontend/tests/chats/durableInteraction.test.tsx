@@ -727,6 +727,136 @@ it('renders external, script and end node executions as virtual edges ending in 
   expect(screen.getByText(/undispatched · pending/)).toBeVisible()
 })
 
+it('expands inline node endpoint details with execution facts without covering the transcript', async () => {
+  const user = openApp()
+  await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
+  await launch(user, 'Alpha')
+  const rootCall = { callId: 'call-root', mapTitle: '根流程', conversationId: 1, status: 'active', nodes: [
+    { nodeId: 'nested', status: 'succeeded', attemptId: 'dispatch:0', execution: { kind: 'native', conversationId: 2 } },
+    { nodeId: 'review', status: 'failed', attemptId: 'dispatch:1', execution: { kind: 'external', chatId: 'pi-leaf' },
+      approved: 'manual', collected: false },
+    { nodeId: 'script', status: 'unknown', attemptId: 'dispatch:2', execution: { kind: 'script', pid: 4242 } },
+    { nodeId: 'finish', status: 'launched', attemptId: 'dispatch:3', execution: { kind: 'end', chatId: 'pi-end' } },
+  ] }
+  const childCall = { callId: 'dispatch:0', parentCallId: 'call-root', mapTitle: '子流程', conversationId: 2, status: 'active', nodes: [] }
+  emitSnapshot(alpha, { working: false, messages: [{ entryId: 1, role: 'assistant', text: '根正文' }],
+    workflow: { calls: [rootCall, childCall] } })
+  const tree = screen.getByRole('region', { name: '会话树' })
+  const branches = within(within(tree).getByRole('listitem', { name: '根 conversation' }))
+    .getByRole('list', { name: '根流程 的分支' })
+  const item = (nodeId: string) => within(branches).getByRole('listitem', { name: `节点 ${nodeId}` })
+  const details = (nodeId: string) => within(item(nodeId)).queryByRole('group', { name: `节点 ${nodeId} 的详情` })
+  expect(details('review')).not.toBeInTheDocument()
+  await user.click(within(item('review')).getByRole('button', { name: '节点 review failed' }))
+  const review = details('review')!
+  expect(review).toBeVisible()
+  expect(review).toHaveTextContent('chatId')
+  expect(review).toHaveTextContent('pi-leaf')
+  expect(review).toHaveTextContent('kind')
+  expect(review).toHaveTextContent('task')
+  expect(review).toHaveTextContent('status')
+  expect(review).toHaveTextContent('failed')
+  expect(review).toHaveTextContent('approved')
+  expect(review).toHaveTextContent('manual')
+  expect(review).toHaveTextContent('collected')
+  expect(review).toHaveTextContent('false')
+  // Detail is inline under its endpoint; the transcript stays visible.
+  expect(item('review')).toContainElement(review)
+  expect(screen.getByRole('region', { name: '对话阅读区' })).toHaveTextContent('根正文')
+  // Map conversation edges carry no endpoint details.
+  const map = within(branches).getByRole('listitem', { name: 'Map manager 子流程' })
+  expect(within(map).queryByRole('button')).not.toBeInTheDocument()
+  expect(within(map).queryByRole('group')).not.toBeInTheDocument()
+  expect(within(map).queryByText('chatId')).not.toBeInTheDocument()
+  // A second click collapses the inline details.
+  await user.click(within(item('review')).getByRole('button', { name: '节点 review failed' }))
+  expect(details('review')).not.toBeInTheDocument()
+  expect(screen.getByRole('region', { name: '对话阅读区' })).toHaveTextContent('根正文')
+})
+
+it('keeps expanded endpoint details live across snapshots while pending targets stay non-error', async () => {
+  const user = openApp()
+  await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
+  await launch(user, 'Alpha')
+  const rootCall = { callId: 'call-root', mapTitle: '根流程', conversationId: 1, status: 'active', nodes: [
+    { nodeId: 'review', status: 'launched', attemptId: 'dispatch:1', execution: { kind: 'external' } },
+    { nodeId: 'script', status: 'unknown', attemptId: 'dispatch:2', execution: { kind: 'script', pid: 4242 } },
+    { nodeId: 'finish', status: 'launched', attemptId: 'dispatch:3', execution: { kind: 'end' } },
+  ] }
+  emitSnapshot(alpha, { working: false, messages: [{ entryId: 1, role: 'assistant', text: '根正文' }],
+    workflow: { calls: [rootCall] } })
+  const tree = screen.getByRole('region', { name: '会话树' })
+  const branches = within(within(tree).getByRole('listitem', { name: '根 conversation' }))
+    .getByRole('list', { name: '根流程 的分支' })
+  const item = (nodeId: string) => within(branches).getByRole('listitem', { name: `节点 ${nodeId}` })
+  const details = (nodeId: string) => within(item(nodeId)).queryByRole('group', { name: `节点 ${nodeId} 的详情` })
+  await user.click(within(item('review')).getByRole('button', { name: '节点 review launched' }))
+  const pending = details('review')!
+  expect(pending).toHaveTextContent('chatId')
+  expect(pending).toHaveTextContent('pending')
+  expect(pending).toHaveTextContent('kind')
+  expect(pending).toHaveTextContent('task')
+  // Missing approved and collected values omit their rows instead of rendering empty fields.
+  expect(within(pending).queryByText('approved')).not.toBeInTheDocument()
+  expect(within(pending).queryByText('collected')).not.toBeInTheDocument()
+  expect(pending.querySelectorAll('dd')).toHaveLength(3)
+  // script uses pid and script kind; end keeps its kind in the details.
+  await user.click(within(item('script')).getByRole('button', { name: '节点 script unknown' }))
+  expect(details('script')).toHaveTextContent('pid')
+  expect(details('script')).toHaveTextContent('4242')
+  expect(details('script')).toHaveTextContent('script')
+  expect(details('script')).toHaveTextContent('unknown')
+  await user.click(within(item('finish')).getByRole('button', { name: '节点 finish launched' }))
+  expect(details('finish')).toHaveTextContent('end')
+  expect(details('finish')).toHaveTextContent('pending')
+  // Snapshot updates refresh the open details and keep them expanded.
+  emitSnapshot(alpha, { working: false, workflow: { calls: [{ ...rootCall, nodes: [
+    { nodeId: 'review', status: 'completed', attemptId: 'dispatch:1', execution: { kind: 'external', chatId: 'pi-live' },
+      approved: 'auto', collected: true },
+    rootCall.nodes[1],
+    rootCall.nodes[2],
+  ] }] } })
+  const live = details('review')!
+  expect(live).toBeVisible()
+  expect(live).toHaveTextContent('pi-live')
+  expect(live).not.toHaveTextContent('pending')
+  expect(live).toHaveTextContent('completed')
+  expect(live).toHaveTextContent('approved')
+  expect(live).toHaveTextContent('auto')
+  expect(live).toHaveTextContent('collected')
+  expect(live).toHaveTextContent('true')
+  expect(within(item('review')).getByRole('button', { name: '节点 review completed' })).toHaveAttribute('aria-expanded', 'true')
+  expect(screen.getByRole('region', { name: '对话阅读区' })).toHaveTextContent('根正文')
+})
+
+it('keeps endpoint details free of Task metadata and never reads child Chat history', async () => {
+  const requests: string[] = []
+  const user = openApp(url => { requests.push(url); return undefined })
+  await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
+  await launch(user, 'Alpha')
+  const rootCall = { callId: 'call-root', mapTitle: '根流程', conversationId: 1, status: 'active', nodes: [
+    { nodeId: 'review', status: 'launched', attemptId: 'dispatch:1', execution: { kind: 'external', chatId: 'pi-leaf' },
+      taskName: 'Secret Task', model: 'secret-model', thinking: 'high', zone: 'secret-zone' },
+  ] }
+  const historyReads = requests.filter(url => /\/history(\/|$)/.test(url))
+  emitSnapshot(alpha, { working: false, tools: [{ conversationId: 1, entryId: 2, callId: 'delegation',
+    name: 'chief_delegate', summary: 'Bot workflow · Map · 已接纳', status: 'done' }], workflow: { calls: [rootCall] } })
+  expect(screen.getByText('Bot workflow · Map · 已接纳')).toBeVisible()
+  expect(historyReads).toEqual([])
+  const tree = screen.getByRole('region', { name: '会话树' })
+  const branches = within(within(tree).getByRole('listitem', { name: '根 conversation' }))
+    .getByRole('list', { name: '根流程 的分支' })
+  const item = within(branches).getByRole('listitem', { name: '节点 review' })
+  await user.click(within(item).getByRole('button', { name: '节点 review launched' }))
+  const details = within(item).getByRole('group', { name: '节点 review 的详情' })
+  for (const text of ['Task 名称', 'Secret Task', 'secret-model', 'secret-zone', 'model', 'thinking', 'zone', 'high']) {
+    expect(details).not.toHaveTextContent(text)
+  }
+  expect(details).toHaveTextContent('chatId')
+  expect(details).toHaveTextContent('pi-leaf')
+  expect(requests.filter(url => /\/history(\/|$)/.test(url))).toEqual([])
+})
+
 it('shows the root conversation and an empty session tree for a Chat without Map calls', async () => {
   const user = openApp()
   await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
