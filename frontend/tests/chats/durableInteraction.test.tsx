@@ -882,6 +882,47 @@ it('keeps expanded endpoint details live across snapshots while pending targets 
   expect(screen.getByRole('region', { name: '对话阅读区' })).toHaveTextContent('根正文')
 })
 
+it('renders each loaded conversation phase and never animates virtual edges', async () => {
+  const user = openApp()
+  await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
+  await launch(user, 'Alpha')
+  const managed = [
+    ['子流程 2', 2, 'tools'], ['子流程 3', 3, 'waiting'], ['子流程 4', 4, 'after-run'],
+    ['子流程 5', 5, 'idle'], ['子流程 6', 6, 'failed'],
+  ] as const
+  const rootCall = { callId: 'root-call', mapTitle: '根流程', conversationId: 1, status: 'active', nodes: [
+    ...managed.map(([, conversationId]) => ({ nodeId: `node-${conversationId}`, status: 'launched',
+      attemptId: `map-${conversationId}`, execution: { kind: 'native', conversationId } })),
+    { nodeId: 'virtual', status: 'launched', attemptId: 'dispatch-virtual', execution: { kind: 'external', chatId: 'pi-leaf' } },
+  ] }
+  const childCalls = managed.map(([mapTitle, conversationId]) => ({ callId: `map-${conversationId}`,
+    parentCallId: 'root-call', mapTitle, conversationId, status: 'active', nodes: [] }))
+  emitSnapshot(alpha, { working: false, focusedConversationId: 1,
+    messages: [{ entryId: 1, role: 'assistant', text: '根正文' }],
+    phases: [{ conversationId: 1, phase: 'generating' as const },
+      ...managed.map(([, conversationId, phase]) => ({ conversationId, phase }))],
+    workflow: { calls: [rootCall, ...childCalls] } })
+  const tree = screen.getByRole('region', { name: '会话树' })
+  const edge = (name: string) => within(tree).getByRole('button', { name })
+  const rootEdge = edge('根 conversation')
+  expect(rootEdge).toHaveAttribute('data-phase', 'generating')
+  expect(rootEdge).toHaveTextContent('生成中')
+  expect(rootEdge.querySelector('.durable-tree-flow')).not.toBeNull()
+  const expected = [['子流程 2', 'tools', '工具中'], ['子流程 3', 'waiting', '等待中'],
+    ['子流程 4', 'after-run', '运行后'], ['子流程 5', 'idle', '空闲'], ['子流程 6', 'failed', '失败']] as const
+  for (const [name, phase, label] of expected) {
+    const control = edge(`Map manager ${name}`)
+    expect(control).toHaveAttribute('data-phase', phase)
+    expect(control).toHaveTextContent(label)
+    expect(control.querySelector('.durable-tree-flow')).not.toBeNull()
+  }
+  // A virtual edge carries no conversation phase even when its node has a live status.
+  const virtual = within(tree).getByRole('listitem', { name: '节点 virtual' })
+  expect(virtual.querySelector('.durable-tree-flow')).toBeNull()
+  expect(virtual.querySelector('.durable-tree-phase')).toBeNull()
+  expect(within(virtual).queryByText(/生成中|工具中|等待中|运行后|空闲|失败/)).not.toBeInTheDocument()
+})
+
 it('keeps endpoint details free of Task metadata and never reads child Chat history', async () => {
   const requests: string[] = []
   const user = openApp(url => { requests.push(url); return undefined })
@@ -1017,6 +1058,54 @@ it('pi-durable:focus switches a Map conversation edge, keeps the root path and r
   expect(screen.queryByText('Child tail reply')).not.toBeInTheDocument()
   expect(rootEdge).toHaveAttribute('aria-current', 'true')
   expect(historyCalls.filter(url => !url.includes('conversationId=')).length).toBeGreaterThan(rootReads)
+})
+
+it('pi-durable:focus keeps unfocused conversation phases updating without aborting the run', async () => {
+  // P24: switching the focused watch changes only the body; the previous
+  // conversation keeps running and keeps publishing its phase.
+  const calls: { url: string; body: Record<string, unknown> }[] = []
+  const user = openApp((url, init) => {
+    if (url === base + '/alpha/focus') {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+      calls.push({ url, body })
+      return Response.json({ chatId: 'alpha', runId: body.runId, conversationId: body.conversationId })
+    }
+    if (url.startsWith(base + '/history/alpha')) return Response.json({ ...alpha, zoneId: 'history-zone',
+      transcriptConversationId: 2, messages: [{ entryId: 21, role: 'assistant', text: 'child body' }], working: false })
+  })
+  await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
+  await launch(user, 'Alpha')
+  const rootCall = { callId: 'root-call', mapTitle: '根流程', conversationId: 1, status: 'active',
+    nodes: [{ nodeId: 'child', status: 'launched', attemptId: 'child-call', execution: { kind: 'native', conversationId: 2 } }] }
+  const childCall = { callId: 'child-call', parentCallId: 'root-call', mapTitle: '子流程', conversationId: 2, status: 'active', nodes: [] }
+  emitSnapshot(alpha, { working: false, focusedConversationId: 1, messages: [{ entryId: 1, role: 'assistant', text: 'root body' }],
+    phases: [{ conversationId: 1, phase: 'generating' as const }, { conversationId: 2, phase: 'waiting' as const }],
+    workflow: { calls: [rootCall, childCall] } })
+  const tree = screen.getByRole('region', { name: '会话树' })
+  const rootEdge = within(tree).getByRole('button', { name: '根 conversation' })
+  const childEdge = within(tree).getByRole('button', { name: 'Map manager 子流程' })
+  expect(rootEdge).toHaveAttribute('data-phase', 'generating')
+  expect(childEdge).toHaveAttribute('data-phase', 'waiting')
+  await user.click(childEdge)
+  await vi.waitFor(() => expect(calls.filter(call => call.url.endsWith('/focus'))).toHaveLength(1))
+  expect(calls).toEqual([{ url: base + '/alpha/focus', body: { runId: alpha.runId, conversationId: 2 } }])
+  expect(await screen.findByText('child body')).toBeVisible()
+  // The unfocused root keeps running; its phase update arrives with the child's.
+  emitSnapshot(alpha, { working: false, focusedConversationId: 2,
+    messages: [{ entryId: 21, role: 'assistant', text: 'child body' }],
+    phases: [{ conversationId: 1, phase: 'tools' as const }, { conversationId: 2, phase: 'waiting' as const }],
+    workflow: { calls: [rootCall, childCall] } })
+  expect(rootEdge).toHaveAttribute('data-phase', 'tools')
+  expect(rootEdge).toHaveTextContent('工具中')
+  expect(childEdge).toHaveAttribute('data-phase', 'waiting')
+  emitSnapshot(alpha, { working: false, focusedConversationId: 2,
+    messages: [{ entryId: 21, role: 'assistant', text: 'child body' }],
+    phases: [{ conversationId: 1, phase: 'idle' as const }, { conversationId: 2, phase: 'generating' as const }],
+    workflow: { calls: [rootCall, childCall] } })
+  expect(rootEdge).toHaveAttribute('data-phase', 'idle')
+  expect(childEdge).toHaveAttribute('data-phase', 'generating')
+  expect(childEdge).toHaveTextContent('生成中')
+  expect(calls.filter(call => call.url.endsWith('/abort') || call.url.endsWith('/release'))).toEqual([])
 })
 
 it('pi-durable:focus is disabled while the Chat is unavailable and abort and release still target the run', async () => {

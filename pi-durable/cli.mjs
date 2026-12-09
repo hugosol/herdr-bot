@@ -456,7 +456,8 @@ async function run() {
       }
     }
     await send({ type: 'ready', conversationId: root.id, ...(visible.id !== root.id && { managerConversationId: visible.id }), pid: process.pid });
-    if (native) stopWorkflow = observeNativeWorkflow(harness, native, encode, write);
+    if (native) stopWorkflow = observeNativeWorkflow(harness, native, encode, write,
+      { liveDoc: LiveDoc, context, rootConversationId: root.id });
     watch.start(async call => {
       if (call.kind === 'failed') {
         await send({ type: 'error', code: 'observation-failed' });
