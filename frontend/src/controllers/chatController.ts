@@ -278,6 +278,12 @@ export type DurableConfirmation = {
 
 type WorkflowOutputs = { id: string; path: string }[]
 
+export type DurableNodeExecution =
+  | { kind: 'native'; conversationId: number }
+  | { kind: 'external'; chatId?: string }
+  | { kind: 'script'; pid?: number }
+  | { kind: 'end'; chatId?: string }
+
 export type DurableWorkflow = {
   calls: {
     callId: string
@@ -290,6 +296,7 @@ export type DurableWorkflow = {
       nodeId: string
       status: 'pending' | 'planning' | 'accepted' | 'launched' | 'succeeded' | 'failed' | 'unknown' | 'waiting-child' | 'completed'
       attemptId?: string
+      execution?: DurableNodeExecution
       approved?: 'auto' | 'manual' | null
       collected?: boolean
       outputs?: WorkflowOutputs
@@ -344,6 +351,15 @@ function isOptionalWorkflowOutputs(value: unknown): value is WorkflowOutputs | u
   return value === undefined || (Array.isArray(value) && value.every(output => output && isString(output.id) && isString(output.path)))
 }
 
+function isNodeExecution(value: unknown): value is DurableNodeExecution {
+  if (!value || typeof value !== 'object' || !('kind' in value)) return false
+  const execution = value as Record<string, unknown>
+  if (execution.kind === 'native') return Number.isSafeInteger(execution.conversationId) && (execution.conversationId as number) > 0
+  if (execution.kind === 'external' || execution.kind === 'end') return execution.chatId === undefined || isString(execution.chatId)
+  if (execution.kind === 'script') return execution.pid === undefined || (Number.isSafeInteger(execution.pid) && (execution.pid as number) > 0)
+  return false
+}
+
 function isDurableWorkflow(value: unknown): value is DurableWorkflow {
   if (!value || typeof value !== 'object' || !('calls' in value) || !Array.isArray(value.calls)) return false
   const nodeStatuses = ['pending', 'planning', 'accepted', 'launched', 'succeeded', 'failed', 'unknown', 'waiting-child', 'completed']
@@ -352,6 +368,7 @@ function isDurableWorkflow(value: unknown): value is DurableWorkflow {
     (call.conversationId === undefined || (Number.isSafeInteger(call.conversationId) && call.conversationId > 0)) &&
     isOptionalWorkflowOutputs(call.outputs) && Array.isArray(call.nodes) && call.nodes.every((node: Record<string, unknown>) => node &&
       isString(node.nodeId) && isString(node.status) && nodeStatuses.includes(node.status) && isNullableString(node.attemptId) &&
+      (node.execution === undefined || isNodeExecution(node.execution)) &&
       (node.approved == null || node.approved === 'auto' || node.approved === 'manual') &&
       (node.collected === undefined || typeof node.collected === 'boolean') && isOptionalWorkflowOutputs(node.outputs) &&
       (node.latestReportBody === undefined || isString(node.latestReportBody))))

@@ -44,18 +44,36 @@ function CallRow({ call }: { call: WorkflowCall }) {
   </div>
 }
 
-function BranchItems({ branch }: { branch: Branch }) {
-  return <>
-    {branch.nodes.map(({ node, child }) => <li key={node.nodeId} aria-label={`节点 ${node.nodeId}`}>
-      <div className="durable-tree-row">
+function NodeBranch({ node, child }: { node: WorkflowNode; child?: Branch }) {
+  if (node.execution?.kind === 'native') {
+    return child
+      ? <CallBranch branch={child} />
+      : <li aria-label={`Map manager ${node.nodeId}`}>
+        <div className="durable-tree-row">
+          <span className="durable-tree-kind">Map manager</span>
+          <strong>{node.nodeId}</strong>
+          <span className="durable-tree-status">{node.status}</span>
+        </div>
+      </li>
+  }
+  return <li aria-label={`节点 ${node.nodeId}`}>
+    <div className="durable-tree-virtual">
+      <span className="durable-tree-virtual-edge" aria-hidden="true" />
+      <button type="button" className="durable-tree-endpoint" aria-label={`节点 ${node.nodeId} ${node.status}`}>
         <span className="durable-tree-kind">节点</span>
         <strong>{node.nodeId}</strong>
         <span className="durable-tree-status">{node.status}</span>
-      </div>
-      {child && <ol aria-label={`${node.nodeId} 的 dispatch`}>
-        <CallBranch branch={child} />
-      </ol>}
-    </li>)}
+      </button>
+    </div>
+    {child && <ol aria-label={`${node.nodeId} 的 dispatch`}>
+      <CallBranch branch={child} />
+    </ol>}
+  </li>
+}
+
+function BranchItems({ branch }: { branch: Branch }) {
+  return <>
+    {branch.nodes.map(({ node, child }) => <NodeBranch key={node.nodeId} node={node} child={child} />)}
     {branch.children.map(child => <CallBranch key={child.call.callId} branch={child} />)}
   </>
 }

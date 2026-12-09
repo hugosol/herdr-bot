@@ -178,14 +178,17 @@ for (const agent of ['pi', 'omp'] as const) test(`scheduler starts and reopens a
       const rootRow = tree.getByText('根 conversation', { exact: true }).locator('..')
       await expect(rootRow).toContainText(rootMap)
       await expect(rootRow).toContainText('已结束')
-      const nested = tree.getByRole('listitem', { name: '节点 nested' })
-      const nestedRow = nested.getByText('nested', { exact: true }).locator('..')
-      await expect(nestedRow).toContainText('completed')
-      await expect(nested.getByText(childMap, { exact: true })).toBeVisible()
-      const childRow = nested.getByText(childMap, { exact: true }).locator('..')
+      // The native execution is the child Map's conversation edge, not a node endpoint.
+      const child = tree.getByRole('listitem', { name: 'Map manager ' + childMap })
+      await expect(child.getByText(childMap, { exact: true })).toBeVisible()
+      const childRow = child.getByText(childMap, { exact: true }).locator('..')
       await expect(childRow).toContainText('已结束')
-      const workerRow = nested.getByText('worker', { exact: true }).locator('..')
-      await expect(workerRow).toContainText('completed')
+      await expect(tree.getByRole('button', { name: /^节点 nested/ })).toHaveCount(0)
+      // The external execution ends in a focusable virtual-edge node endpoint.
+      const workerEndpoint = child.getByRole('button', { name: '节点 worker completed' })
+      await expect(workerEndpoint).toBeVisible()
+      await workerEndpoint.focus()
+      await expect(workerEndpoint).toBeFocused()
       const summaryToggle = page.getByText('运行概要 · 2', { exact: true })
       await summaryToggle.click()
       const runSummary = summaryToggle.locator('..')
@@ -200,12 +203,16 @@ for (const agent of ['pi', 'omp'] as const) test(`scheduler starts and reopens a
     expect(observed.ok(), await observed.text()).toBe(true)
     const state = await observed.json()
     const rootCallId = 'scheduler:' + identity.chatId
+    const childCall = state.workflow.calls.find((call: { mapTitle: string }) => call.mapTitle === childMap)
+    expect(childCall).toBeDefined()
     expect(state.confirmations).toEqual([])
     expect(state.workflow.calls).toEqual(expect.arrayContaining([
       expect.objectContaining({ callId: rootCallId, conversationId: identity.conversationId, mapTitle: rootMap, status: 'finished', outputs,
-        nodes: [expect.objectContaining({ nodeId: 'nested', approved: 'auto', collected: true, status: 'completed' })] }),
+        nodes: [expect.objectContaining({ nodeId: 'nested', approved: 'auto', collected: true, status: 'completed',
+          execution: { kind: 'native', conversationId: childCall.conversationId } })] }),
       expect.objectContaining({ parentCallId: rootCallId, mapTitle: childMap, status: 'finished', outputs,
-        nodes: [expect.objectContaining({ nodeId: 'worker', approved: 'auto', collected: true, status: 'completed', latestReportBody: reportBody })] }),
+        nodes: [expect.objectContaining({ nodeId: 'worker', approved: 'auto', collected: true, status: 'completed', latestReportBody: reportBody,
+          execution: { kind: 'external', chatId: context!.chatId } })] }),
     ]))
     expect(fs.readFileSync(artifact, 'utf8')).toBe(resultText)
     expect(requests.flatMap(request => request.tools ?? []).filter(tool => tool.function.name.startsWith('chief_'))).toEqual([])

@@ -38,6 +38,38 @@ test('same-named invocations display their own frozen nodes and approval output 
   assert.equal(frame.confirmations[0].message, 'Map：shared.json (first)\n节点：original\n输出：before: /work/before.txt');
 });
 
+test('projects each dispatched node execution as a fact, including launches without a receipt', { timeout: 1000 }, async () => {
+  const nodeDefinition = { approval: 'manual', outputs: [] };
+  const call = {
+    id: 'root', map: 'root.json', conversationId: 1, status: 'active',
+    definition: { limit: 1, outputs: [], nodes: { review: nodeDefinition, script: nodeDefinition, end: nodeDefinition, nested: nodeDefinition, idle: nodeDefinition } },
+    nodes: {
+      review: { attemptId: 'dispatch:1', execution: { kind: 'external' }, approved: null, decision: 'pending', collected: false, outputs: [] },
+      script: { attemptId: 'dispatch:2', execution: { kind: 'script' }, approved: null, decision: 'pending', collected: false, outputs: [] },
+      end: { attemptId: 'dispatch:3', execution: { kind: 'end' }, approved: null, decision: 'pending', collected: false, outputs: [] },
+      nested: { attemptId: 'dispatch:4', execution: { kind: 'native', conversationId: 7, childCallId: 'dispatch:4' },
+        approved: null, decision: 'pending', collected: false, outputs: [] },
+    },
+    reports: [], outputs: [],
+  };
+  const frame = await project({ calls: { root: call }, roles: {}, approvals: {} });
+  // Launch receipts are absent here: the projection must keep the execution
+  // kind without inventing chatId or pid, and must not leak the internal child call id.
+  assert.deepEqual(frame.calls[0].nodes.slice(0, 4).map(node => node.execution), [
+    { kind: 'external' }, { kind: 'script' }, { kind: 'end' }, { kind: 'native', conversationId: 7 },
+  ]);
+  assert.deepEqual(frame.calls[0].nodes[4], { nodeId: 'idle', status: 'pending' });
+  call.nodes.review.execution = { kind: 'external', chatId: 'external-chat' };
+  call.nodes.script.execution = { kind: 'script', pid: 4242 };
+  call.nodes.end.execution = { kind: 'end', chatId: 'end-chat' };
+  const received = await project({ calls: { root: call }, roles: {}, approvals: {} });
+  assert.deepEqual(received.calls[0].nodes.slice(0, 4).map(node => node.execution), [
+    { kind: 'external', chatId: 'external-chat' }, { kind: 'script', pid: 4242 }, { kind: 'end', chatId: 'end-chat' },
+    { kind: 'native', conversationId: 7 },
+  ]);
+  assert.deepEqual(received.calls[0].nodes[4], { nodeId: 'idle', status: 'pending' });
+});
+
 test('chief Task and Map approvals show their business previews before launch', { timeout: 1000 }, async () => {
   const inputs = [{ id: 'clone_request', required: true,
     schema: { type: 'object', properties: { github_url: { type: 'string' } }, required: ['github_url'], additionalProperties: false } }];
