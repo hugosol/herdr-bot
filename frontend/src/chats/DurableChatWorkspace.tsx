@@ -149,7 +149,8 @@ function mergeTranscript(older: DurableTranscript | undefined, newer: DurableTra
 }
 
 type PendingInput = { requestId: string; text: string }
-const pendingKey = (chat: DurableChat) => `pi-durable:pending:${chat.chatId}:${chat.runId}`
+const pendingPrefix = (chat: Pick<DurableChat, 'chatId' | 'runId'>) => `pi-durable:pending:${chat.chatId}:${chat.runId}:`
+const pendingKey = (chat: Pick<DurableChat, 'chatId' | 'runId'>, conversationId: number) => pendingPrefix(chat) + conversationId
 const UNKNOWN_INPUT = '未确认输入是否提交；不自动重发。'
 
 function storedInput(key: string): PendingInput | undefined {
@@ -163,75 +164,104 @@ function forgetInput(key: string, requestId?: string) {
   } catch { /* The server's receipt remains authoritative. */ }
 }
 
-function Composer({ chat, unavailable }: { chat: DurableChat; unavailable: boolean }) {
-  const key = pendingKey(chat)
-  const [pending, setPending] = useState(() => {
-    try { return storedInput(key) } catch { return undefined }
-  })
-  const [draft, setDraft] = useState('')
-  const [submitting, setSubmitting] = useState(false)
-  const [accepted, setAccepted] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+function forgetChatInputs(chat: Pick<DurableChat, 'chatId' | 'runId'>) {
+  try {
+    const prefix = pendingPrefix(chat)
+    for (let index = localStorage.length - 1; index >= 0; index -= 1) {
+      const key = localStorage.key(index)
+      if (key?.startsWith(prefix)) localStorage.removeItem(key)
+    }
+  } catch { /* The server's receipt remains authoritative. */ }
+}
+
+type ComposerState = {
+  draft: string
+  pending?: PendingInput
+  submitting: boolean
+  accepted: boolean
+  error: string | null
+}
+
+const emptyComposer = (): ComposerState => ({ draft: '', submitting: false, accepted: false, error: null })
+
+function Composer({ chat, conversationId, unavailable }: { chat: DurableChat; conversationId: number; unavailable: boolean }) {
+  const [states, setStates] = useState<Record<number, ComposerState>>({})
+  const current = states[conversationId] ?? emptyComposer()
+  const { pending, submitting, accepted, error } = current
   const disabled = submitting || unavailable
-  const inputId = 'durable-input-' + chat.chatId
+  const inputId = 'durable-input-' + chat.chatId + '-' + conversationId
+
+  // A stored send belongs to the conversation that dispatched it, not to
+  // whichever conversation is selected when the page reloads.
+  useEffect(() => {
+    let previous: PendingInput | undefined
+    try { previous = storedInput(pendingKey(chat, conversationId)) } catch { previous = undefined }
+    setStates(current => current[conversationId] ? current : {
+      ...current, [conversationId]: { ...emptyComposer(), pending: previous },
+    })
+  }, [chat, conversationId])
+
+  function update(id: number, change: (value: ComposerState) => ComposerState) {
+    setStates(current => ({ ...current, [id]: change(current[id] ?? emptyComposer()) }))
+  }
 
   async function submit(retry?: PendingInput) {
+    const target = conversationId
+    const key = pendingKey(chat, target)
     let input: PendingInput
     if (retry) input = retry
     else {
       try {
         const previous = storedInput(key)
         if (previous) {
-          setPending(previous)
-          setError(null)
+          update(target, value => ({ ...value, pending: previous, error: null }))
           return
         }
         const requestId = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('')
-        input = { requestId, text: draft }
+        input = { requestId, text: current.draft }
         // Keep only dispatched text, and save it before the network request so
         // a reload or page close cannot turn a lost response into a new send.
         localStorage.setItem(key, JSON.stringify(input))
       } catch {
-        setError('无法保存本次请求标识；未发送消息。')
+        update(target, value => ({ ...value, error: '无法保存本次请求标识；未发送消息。' }))
         return
       }
     }
-    setSubmitting(true)
-    setAccepted(false)
-    setError(null)
-    const result = await sendDurableInput(chat, input.requestId, input.text)
-    setSubmitting(false)
+    update(target, value => ({ ...value, submitting: true, accepted: false, error: null }))
+    const result = await sendDurableInput(chat, input.requestId, input.text, target)
     if (result.kind === 'ok') {
       forgetInput(key, input.requestId)
-      setPending(undefined)
-      setAccepted(true)
-      if (!retry) setDraft('')
+      update(target, value => ({ ...value, submitting: false, pending: undefined, accepted: true,
+        ...(retry ? {} : { draft: '' }) }))
     } else if (!retry && result.kind === 'rejected') {
       forgetInput(key, input.requestId)
-      setError(result.message)
+      update(target, value => ({ ...value, submitting: false, pending: undefined, error: result.message }))
     } else {
-      if (!retry) setDraft('')
-      setPending(input)
-      if (result.kind === 'rejected') setError(result.message)
+      update(target, value => ({ ...value, submitting: false, pending: input,
+        ...(retry ? {} : { draft: '' }), error: result.kind === 'rejected' ? result.message : null }))
     }
   }
 
   return <form className="durable-composer" onSubmit={event => {
     event.preventDefault()
-    if (!disabled && !pending && draft.trim() !== '') void submit()
+    if (!disabled && !pending && current.draft.trim() !== '') void submit()
   }}>
     <label htmlFor={inputId}>消息</label>
-    <textarea className="zone-form__input" id={inputId} rows={3} value={pending?.text ?? draft} disabled={disabled || Boolean(pending)}
-      aria-describedby={inputId + '-hint'} placeholder="输入消息…"
+    <textarea className="zone-form__input" id={inputId} rows={3} value={pending?.text ?? current.draft}
+      disabled={disabled || Boolean(pending)} aria-describedby={inputId + '-hint'} placeholder="输入消息…"
       onKeyDown={event => {
         if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing) {
           event.preventDefault()
           event.currentTarget.form?.requestSubmit()
         }
-      }} onChange={event => { setDraft(event.target.value); setAccepted(false) }} />
+      }} onChange={event => {
+        const draft = event.target.value
+        update(conversationId, value => ({ ...value, draft, accepted: false }))
+      }} />
     <div className="durable-composer-footer">
       <span id={inputId + '-hint'}>{unavailable ? '当前运行不可输入；请查看会话状态。' : 'Enter 换行 · Ctrl / ⌘ + Enter 发送'}</span>
-      <button type="submit" className="zone-register" disabled={disabled || Boolean(pending) || draft.trim() === ''}>
+      <button type="submit" className="zone-register"
+        disabled={disabled || Boolean(pending) || current.draft.trim() === ''}>
         {submitting ? '提交中…' : '发送'}
       </button>
     </div>
@@ -426,7 +456,7 @@ export function DurableChatWorkspace({ chats, selectedId, active = true, onSelec
 
   function forget(chat: DurableChat) {
     const { chatId, runId } = chat
-    forgetInput(pendingKey(chat))
+    forgetChatInputs(chat)
     setViews(({ [runId]: _, ...current }) => current)
     setOperations(({ [runId]: _, ...current }) => current)
     onReleased(chatId, runId)
@@ -642,7 +672,7 @@ export function DurableChatWorkspace({ chats, selectedId, active = true, onSelec
         <NativeConfirmationQueue chat={chat} confirmations={snapshot?.confirmations?.filter(item => item.replaySafe === true)} active={canConfirm} />
         </div>
         <TranscriptViewport transcript={transcript} snapshot={transcriptSnapshot} active={isSelected} />
-        <Composer chat={chat} unavailable={unavailable} />
+        <Composer chat={chat} conversationId={focusedConversationId} unavailable={unavailable} />
       </section>
     })}
   </div>

@@ -10,6 +10,8 @@
 
 对话页的会话树可以选中根 conversation 或 Map manager conversation 边：选中后高亮该边并把下方正文切换到该 conversation，同时保留完整根路径；点击根边回到根正文。切回之前看过的 conversation 时按 conversation id 重新读取最新正文，不预取其他分支。Chat 不是 ready 或已释放时不能切换，沿用现有不可用提示。**中止**和**释放会话**仍按整个 run 工作，不因选中子边而改变目标。
 
+输入区跟随选中的 conversation：草稿、待重传内容和接纳回执按 conversation 保存，向子 Map manager 发送不会改变根 conversation 的正文或输入目标。Chat 不是 ready 或已释放时输入区不可用，沿用现有不可用提示。
+
 conversation 边的 `phase` 来自 `pi.live`，显示为生成中、工具中、等待中、运行后、空闲或失败。生成中和工具中使用流动动画；等待中、运行后、空闲和失败保持静态。系统启用 reduced motion 时全部使用静态文字，不播放流动动画。Task、script、end 的 virtual 边没有 conversation，不参与动画。
 
 对话页在 PC 上并排显示会话列表与正文；手机和平板通过 **切换会话** 展开列表。输入区保持在正文下方，Enter 换行，Ctrl／⌘ + Enter 发送；切换 Chat 保留各自草稿。向上阅读时不自动跟随新回复，点击 **回到最新** 恢复跟随。助手回复支持 Markdown。全部工具调用都显示单行摘要，展开后查看参数、结果或错误；未知工具也不会隐藏。参数和结果各最多显示 8,000 字符，错误最多显示 2,000 字符，截断处有提示。详情最高 320px，内部滚动；原始持久记录不截断。工具结束不等于业务完成。

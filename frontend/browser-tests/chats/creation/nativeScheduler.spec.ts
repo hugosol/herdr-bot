@@ -33,6 +33,8 @@ for (const agent of ['pi', 'omp'] as const) test(`scheduler starts and reopens a
   const artifact = path.join(zone, 'result.txt')
   const outputs = [{ id: 'result', path: artifact }]
   const requests: ProviderRequest[] = []
+  const followUpInput = `Child manager follow-up ${agent}.`
+  const followUpReply = `Child manager follow-up reply ${agent}.`
   const provider = await startLoopbackHttpServer(async (request, response) => {
     if (request.method !== 'POST' || request.url !== '/v1/chat/completions' || request.headers.authorization !== 'Bearer ' + fixtureKey) {
       response.writeHead(400).end()
@@ -45,6 +47,7 @@ for (const agent of ['pi', 'omp'] as const) test(`scheduler starts and reopens a
     const workText = body.messages.filter(message => message.role === 'user').map(message => messageText(message.content))
       .find(text => text.startsWith('Workflow work input:\n'))
     const work = workText && JSON.parse(workText.slice(workText.indexOf('\n') + 1))
+    const followUp = body.messages.some(message => message.role === 'user' && messageText(message.content) === followUpInput)
     const count = body.messages.reduce((total, message) => total + (message.tool_calls?.length ?? 0), 0)
     const nodeId = work?.map === childMap ? 'worker' : work?.map === rootMap ? 'nested' : undefined
     const commands = nodeId ? [
@@ -57,10 +60,11 @@ for (const agent of ['pi', 'omp'] as const) test(`scheduler starts and reopens a
         { name: 'report', args: { body: 'The child Map delivered the external result.', can_complete: true } },
       ] : []),
     ] : []
-    const command = commands[count]
-    const delta = command ? { role: 'assistant', tool_calls: [{ index: 0, id: `scheduler-${requests.length}`, type: 'function',
-      function: { name: command.name, arguments: JSON.stringify(command.args) } }] }
-      : { role: 'assistant', content: 'Scheduler fixture turn finished.' }
+    const command = followUp ? undefined : commands[count]
+    const delta = followUp ? { role: 'assistant', content: followUpReply }
+      : command ? { role: 'assistant', tool_calls: [{ index: 0, id: `scheduler-${requests.length}`, type: 'function',
+        function: { name: command.name, arguments: JSON.stringify(command.args) } }] }
+        : { role: 'assistant', content: 'Scheduler fixture turn finished.' }
     const frame = (value: object, reason: string | null) => 'data: ' + JSON.stringify({ id: 'native-scheduler', object: 'chat.completion.chunk',
       created: 1, model: 'mechanical', choices: [{ index: 0, delta: value, finish_reason: reason }] }) + '\n\n'
     response.writeHead(200, { 'content-type': 'text/event-stream' })
@@ -287,6 +291,40 @@ for (const agent of ['pi', 'omp'] as const) test(`scheduler starts and reopens a
     await page.screenshot({ path: info.outputPath('native-scheduler-child-conversation.png'), fullPage: true })
     await childEdge.click()
     await expect(childEdge).toHaveAttribute('aria-current', 'true')
+
+    // The composer targets the selected Map conversation: the controlled
+    // provider receives the child manager's own transcript, its reply lands in
+    // the selected body, and the root body stays untouched.
+    const composer = page.getByRole('textbox', { name: '消息', exact: true })
+    await composer.fill(followUpInput)
+    const inputResponse = page.waitForResponse(response => response.url() === chatUrl + '/input' &&
+      response.request().method() === 'POST')
+    await page.getByRole('button', { name: '发送', exact: true }).click()
+    const accepted = await inputResponse
+    expect(accepted.ok(), await accepted.text()).toBe(true)
+    await expect(transcript).toContainText(followUpInput)
+    await expect(transcript).toContainText(followUpReply)
+    await expect.poll(() => requests.filter(request => request.messages.some(message => message.role === 'user' &&
+      messageText(message.content) === followUpInput)).length).toBe(1)
+    const followUp = requests.find(request => request.messages.some(message => message.role === 'user' &&
+      messageText(message.content) === followUpInput))!
+    const followUpConversation = followUp.messages.map(message => message.content ? messageText(message.content) : '').join('\n')
+    expect(followUpConversation).toContain('"role":"manager and node"')
+    expect(followUpConversation).toContain('"map":"' + childMap + '"')
+    expect(followUpConversation).not.toContain('"request":"' + requestText + '"')
+    expect(server.herdrCalls().filter(call => call.kind === 'agent_start')).toHaveLength(1)
+    expect((await (await page.request.get(endpoint + '/api/chats/pi-durable')).json()).chats).toHaveLength(1)
+    const rootAfterInput = page.waitForResponse(response => response.url() ===
+      `${endpoint}/api/chats/pi-durable/history/${identity.chatId}`)
+    await rootEdge.click()
+    expect((await rootAfterInput).ok(), 'root history after child input').toBe(true)
+    await expect(rootEdge).toHaveAttribute('aria-current', 'true')
+    await expect(transcript).toContainText(requestText)
+    await expect(transcript).not.toContainText(followUpInput)
+    await expect(transcript).not.toContainText(followUpReply)
+    await childEdge.click()
+    await expect(childEdge).toHaveAttribute('aria-current', 'true')
+    await expect(transcript).toContainText(followUpReply)
 
     await page.getByRole('button', { name: '释放会话', exact: true }).click()
     await expect(page.getByText('尚无打开的 pi-durable Chat。', { exact: true })).toBeVisible()

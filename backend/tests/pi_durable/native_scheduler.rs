@@ -862,3 +862,79 @@ async fn native_scheduler_focus_switches_one_conversation_watch_and_reads_only_i
     drop(server);
     setup.fixture.close();
 }
+
+#[tokio::test]
+async fn native_scheduler_input_forwards_an_optional_conversation_target_inside_the_run() {
+    // P4/P16/P21/P28: input may target a Map manager conversation from the same
+    // run; root input keeps targeting the visible root; a conversation outside
+    // the run is rejected before it reaches the CLI; no Chat or process appears.
+    let setup = SchedulerFixture::with_driver(FOCUS_DRIVER);
+    fs::write(&setup.map, setup.definition("Input request").to_string()).unwrap();
+    let server = setup.start().await;
+    let preview = post_json_over_tcp(server.addr(), PREVIEW, &options(REQUEST).to_string()).await;
+    let manager = approve(&server, &launch_commit_path(&preview)).await["chat"].clone();
+    let process = OwnedNode::open(&manager);
+    let id = manager["chatId"].as_str().unwrap();
+    let url = format!("{CREATE}/{id}");
+    let run_id = manager["runId"].as_str().unwrap();
+    let ready = wait_for_view(&server, id, |view| view["workflow"]["calls"].as_array().is_some_and(|calls| calls.len() == 2)).await;
+    assert_eq!(ready["focusedConversationId"], 17);
+    assert_eq!(message_texts(&ready), ["Root manager question", "Root manager answer"]);
+    let pid = ready["pid"].clone();
+    let commands = || -> Value {
+        serde_json::from_str(&fs::read_to_string(setup.fixture.path("zone/focus-commands.json")).unwrap()).unwrap()
+    };
+    let input_frame = |request_id: &str| commands().as_array().unwrap().iter()
+        .find(|frame| frame["requestId"] == request_id).cloned();
+
+    let child = post_json_over_tcp(server.addr(), &format!("{url}/input"),
+        &json!({"runId":run_id,"requestId":"child-input","text":"补充子 manager 指示","conversationId":23}).to_string()).await;
+    let receipt = body(child, 202);
+    assert_eq!(receipt["requestId"], "child-input");
+    assert_eq!(receipt["submissionId"].as_u64(), Some(1));
+    let child_frame = input_frame("child-input").expect("child input command");
+    assert_eq!(child_frame["type"], "input");
+    assert_eq!(child_frame["conversationId"].as_u64(), Some(23));
+    assert_eq!(child_frame["text"], "补充子 manager 指示");
+    let unchanged = wait_for_view(&server, id, |view| view["focusedConversationId"] == 17).await;
+    assert_eq!(message_texts(&unchanged), ["Root manager question", "Root manager answer"],
+        "input to a child conversation leaves the visible root body alone");
+
+    let root = post_json_over_tcp(server.addr(), &format!("{url}/input"),
+        &json!({"runId":run_id,"requestId":"root-input","text":"补充根 manager 指示","conversationId":17}).to_string()).await;
+    body(root, 202);
+    assert_eq!(input_frame("root-input").unwrap()["conversationId"].as_u64(), Some(17));
+
+    let visible = post_json_over_tcp(server.addr(), &format!("{url}/input"),
+        &json!({"runId":run_id,"requestId":"visible-input","text":"默认目标"}).to_string()).await;
+    body(visible, 202);
+    assert!(input_frame("visible-input").unwrap()["conversationId"].is_null(),
+        "omitting the optional target keeps the visible conversation");
+
+    let unknown = post_json_over_tcp(server.addr(), &format!("{url}/input"),
+        &json!({"runId":run_id,"requestId":"unknown-input","text":"未知目标","conversationId":999}).to_string()).await;
+    assert_eq!(body(unknown, 400)["code"], "durable-input-unknown");
+    assert!(input_frame("unknown-input").is_none(), "unknown target never reaches the CLI");
+    let wrong_run = post_json_over_tcp(server.addr(), &format!("{url}/input"),
+        &json!({"runId":"other-run","requestId":"wrong-run","text":"other run","conversationId":17}).to_string()).await;
+    assert_eq!(body(wrong_run, 409)["code"], "durable-run-not-ready");
+
+    body(post_json_over_tcp(server.addr(), &format!("{url}/focus"), &json!({"runId":run_id,"conversationId":23}).to_string()).await, 200);
+    let child = wait_for_view(&server, id, |view| view["focusedConversationId"] == 23 &&
+        view["messages"].as_array().is_some_and(|messages| !messages.is_empty())).await;
+    assert_eq!(message_texts(&child), ["Child manager question", "Child manager answer"]);
+    body(post_json_over_tcp(server.addr(), &format!("{url}/focus"), &json!({"runId":run_id,"conversationId":17}).to_string()).await, 200);
+    let root = wait_for_view(&server, id, |view| view["focusedConversationId"] == 17 &&
+        view["messages"].as_array().is_some_and(|messages| !messages.is_empty())).await;
+    assert_eq!(message_texts(&root), ["Root manager question", "Root manager answer"],
+        "the root conversation body is unchanged after child input and focus");
+    assert_eq!(root["pid"], pid, "input must not create a second process");
+    assert_eq!(body(get_over_tcp(server.addr(), "/api/chats/pi-durable").await, 200)["chats"].as_array().unwrap().len(), 1,
+        "input must not create a second Chat");
+
+    body(post_json_over_tcp(server.addr(), &format!("{url}/release"), &json!({"runId":run_id}).to_string()).await, 200);
+    process.assert_exited().await;
+    assert_eq!(body(get_over_tcp(server.addr(), "/api/chats/pi-durable").await, 200)["chats"], json!([]));
+    drop(server);
+    setup.fixture.close();
+}

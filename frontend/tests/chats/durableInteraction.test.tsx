@@ -490,6 +490,186 @@ it('pi-durable:interaction surfaces progress, background success and background 
   expect(screen.queryByText('Wrong run text')).not.toBeInTheDocument()
 })
 
+it('pi-durable:composer sends the selected conversation target while the root keeps its own input and body', async () => {
+  // S1/P4/P21: the request carries the focused conversation; a send from the
+  // root stays on the root, and child input never replaces the root body.
+  const focusCalls: Record<string, unknown>[] = []
+  const inputs: Record<string, unknown>[] = []
+  const rootReply = 'Root body after child input'
+  const user = openApp((url, init) => {
+    if (url === base + '/alpha/focus') {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+      focusCalls.push(body)
+      return Response.json({ chatId: 'alpha', runId: body.runId, conversationId: body.conversationId })
+    }
+    if (url === base + '/alpha/input') {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+      inputs.push(body)
+      return Response.json({ ...body, chatId: 'alpha', submissionId: inputs.length }, { status: 202 })
+    }
+    if (url.startsWith(base + '/history/alpha')) {
+      const child = new URL(url, 'http://owned').searchParams.get('conversationId') === '2'
+      return Response.json({ ...alpha, zoneId: 'history-zone', transcriptConversationId: child ? 2 : 1,
+        messages: [{ entryId: child ? 21 : 11, role: 'assistant', text: child ? 'Child body' : rootReply }], working: false })
+    }
+  })
+  await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
+  await launch(user, 'Alpha')
+  const rootCall = { callId: 'root-call', mapTitle: '根流程', conversationId: 1, status: 'active',
+    nodes: [{ nodeId: 'child', status: 'launched', attemptId: 'child-call' }] }
+  const childCall = { callId: 'child-call', parentCallId: 'root-call', mapTitle: '子流程', conversationId: 2, status: 'active', nodes: [] }
+  emitSnapshot(alpha, { working: false, focusedConversationId: 1,
+    messages: [{ entryId: 1, role: 'assistant', text: 'Root body' }], workflow: { calls: [rootCall, childCall] } })
+  const tree = screen.getByRole('region', { name: '会话树' })
+  await user.click(within(tree).getByRole('button', { name: 'Map manager 子流程' }))
+  expect(await screen.findByText('Child body')).toBeVisible()
+  await user.type(screen.getByRole('textbox', { name: '消息' }), 'Child manager instruction')
+  await user.click(screen.getByRole('button', { name: '发送' }))
+  await vi.waitFor(() => expect(inputs).toHaveLength(1))
+  expect(inputs[0]).toMatchObject({ runId: alpha.runId, text: 'Child manager instruction', conversationId: 2 })
+  await user.click(within(tree).getByRole('button', { name: '根 conversation' }))
+  expect(await screen.findByText(rootReply)).toBeVisible()
+  expect(screen.queryByText('Child body')).not.toBeInTheDocument()
+  await user.type(screen.getByRole('textbox', { name: '消息' }), 'Root instruction')
+  await user.click(screen.getByRole('button', { name: '发送' }))
+  await vi.waitFor(() => expect(inputs).toHaveLength(2))
+  expect(inputs[1]).toMatchObject({ runId: alpha.runId, text: 'Root instruction', conversationId: 1 })
+  expect(focusCalls.map(call => call.conversationId)).toEqual([2, 1])
+})
+
+it('pi-durable:composer keeps drafts, pending inputs and receipts on their own conversation', async () => {
+  // S1/P21: a delayed child send settles after the user returns to the root;
+  // its receipt, retry action and local key stay with the child, while the
+  // root draft and body are untouched.
+  const inputs: Record<string, unknown>[] = []
+  const childResponse = Promise.withResolvers<Response>()
+  const key = (conversationId: number) => `pi-durable:pending:alpha:run-alpha:${conversationId}`
+  const user = openApp((url, init) => {
+    if (url === base + '/alpha/focus') {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+      return Response.json({ chatId: 'alpha', runId: body.runId, conversationId: body.conversationId })
+    }
+    if (url === base + '/alpha/input') {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+      inputs.push(body)
+      if (inputs.length === 1) return childResponse.promise
+      if (inputs.length === 2) return Response.json({ code: 'durable-input-unconfirmed', message: '未确认输入是否提交；不自动重发。' }, { status: 502 })
+      return Response.json({ ...body, chatId: 'alpha', submissionId: 9 }, { status: 202 })
+    }
+    if (url.startsWith(base + '/history/alpha')) {
+      const child = new URL(url, 'http://owned').searchParams.get('conversationId') === '2'
+      return Response.json({ ...alpha, zoneId: 'history-zone', transcriptConversationId: child ? 2 : 1,
+        messages: [{ entryId: child ? 21 : 11, role: 'assistant', text: child ? 'Child body' : 'Root body' }], working: false })
+    }
+  })
+  await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
+  await launch(user, 'Alpha')
+  const rootCall = { callId: 'root-call', mapTitle: '根流程', conversationId: 1, status: 'active',
+    nodes: [{ nodeId: 'child', status: 'launched', attemptId: 'child-call' }] }
+  const childCall = { callId: 'child-call', parentCallId: 'root-call', mapTitle: '子流程', conversationId: 2, status: 'active', nodes: [] }
+  emitSnapshot(alpha, { working: false, focusedConversationId: 1,
+    messages: [{ entryId: 1, role: 'assistant', text: 'Root body' }], workflow: { calls: [rootCall, childCall] } })
+  const tree = screen.getByRole('region', { name: '会话树' })
+  const rootEdge = within(tree).getByRole('button', { name: '根 conversation' })
+  const childEdge = within(tree).getByRole('button', { name: 'Map manager 子流程' })
+  const composer = () => screen.getByRole('textbox', { name: '消息' })
+  const receipt = '输入已接纳，回复以对话正文为准。'
+  await user.type(composer(), 'Root draft')
+  await user.click(childEdge)
+  expect(await screen.findByText('Child body')).toBeVisible()
+  expect(composer()).toHaveValue('')
+  await user.type(composer(), 'Child queued input')
+  await user.click(screen.getByRole('button', { name: '发送' }))
+  await vi.waitFor(() => expect(inputs).toHaveLength(1))
+  expect(inputs[0]).toMatchObject({ runId: alpha.runId, text: 'Child queued input', conversationId: 2 })
+  await user.click(rootEdge)
+  expect(await screen.findByText('Root body')).toBeVisible()
+  expect(composer()).toHaveValue('Root draft')
+  expect(composer()).toBeEnabled()
+  expect(screen.queryByText(receipt)).not.toBeInTheDocument()
+  await act(async () => { childResponse.resolve(Response.json({ ...inputs[0], chatId: 'alpha', submissionId: 5 }, { status: 202 })) })
+  expect(composer()).toHaveValue('Root draft')
+  expect(screen.queryByText(receipt)).not.toBeInTheDocument()
+  await user.click(childEdge)
+  expect(await screen.findByText('Child body')).toBeVisible()
+  expect(composer()).toHaveValue('')
+  expect(screen.getByText(receipt)).toBeVisible()
+  expect(localStorage.getItem(key(2))).toBeNull()
+  expect(localStorage.getItem(key(1))).toBeNull()
+  await user.type(composer(), 'Child unknown input')
+  await user.click(screen.getByRole('button', { name: '发送' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('未确认输入是否提交')
+  expect(screen.getByRole('button', { name: '按同一请求重传' })).toBeVisible()
+  expect(JSON.parse(localStorage.getItem(key(2))!)).toMatchObject({ text: 'Child unknown input', requestId: inputs[1].requestId })
+  expect(localStorage.getItem(key(1))).toBeNull()
+  await user.click(rootEdge)
+  expect(await screen.findByText('Root body')).toBeVisible()
+  expect(composer()).toHaveValue('Root draft')
+  expect(screen.queryByRole('button', { name: '按同一请求重传' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  await user.click(childEdge)
+  expect(await screen.findByRole('button', { name: '按同一请求重传' })).toBeVisible()
+  await user.click(screen.getByRole('button', { name: '按同一请求重传' }))
+  await vi.waitFor(() => expect(inputs).toHaveLength(3))
+  expect(inputs[2]).toEqual(inputs[1])
+  expect(localStorage.getItem(key(2))).toBeNull()
+  expect(await screen.findByText(receipt)).toBeVisible()
+})
+
+it('pi-durable:composer is disabled for a non-ready run and rejects an unknown conversation target', async () => {
+  // S1/P16/P28: the existing unavailable hint governs the composer, and a
+  // target outside the current run is reported on the conversation that sent it.
+  const inputs: Record<string, unknown>[] = []
+  const user = openApp((url, init) => {
+    if (url === base + '/alpha/focus') {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+      return Response.json({ chatId: 'alpha', runId: body.runId, conversationId: body.conversationId })
+    }
+    if (url === base + '/alpha/input') {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+      inputs.push(body)
+      if (inputs.length === 1) return Response.json({ code: 'durable-input-unknown',
+        message: '该 conversation 不属于当前 Chat 的运行。' }, { status: 400 })
+      return Response.json({ code: 'durable-run-not-ready', message: '该 Chat 运行实例不接受输入。' }, { status: 409 })
+    }
+    if (url.startsWith(base + '/history/alpha')) {
+      const child = new URL(url, 'http://owned').searchParams.get('conversationId') === '2'
+      return Response.json({ ...alpha, zoneId: 'history-zone', transcriptConversationId: child ? 2 : 1,
+        messages: [{ entryId: child ? 21 : 11, role: 'assistant', text: child ? 'Child body' : 'Root body' }], working: false })
+    }
+  })
+  await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
+  await launch(user, 'Alpha')
+  const rootCall = { callId: 'root-call', mapTitle: '根流程', conversationId: 1, status: 'active',
+    nodes: [{ nodeId: 'child', status: 'launched', attemptId: 'child-call' }] }
+  const childCall = { callId: 'child-call', parentCallId: 'root-call', mapTitle: '子流程', conversationId: 2, status: 'active', nodes: [] }
+  const calls = { calls: [rootCall, childCall] }
+  emitSnapshot(alpha, { status: 'aborting', working: false, focusedConversationId: 1, workflow: calls })
+  const composer = () => screen.getByRole('textbox', { name: '消息' })
+  expect(composer()).toBeDisabled()
+  expect(screen.getByRole('button', { name: '发送' })).toBeDisabled()
+  expect(screen.getByText('当前运行不可输入；请查看会话状态。')).toBeVisible()
+  emitSnapshot(alpha, { status: 'releasing', working: false, focusedConversationId: 1, workflow: calls })
+  expect(composer()).toBeDisabled()
+  emitSnapshot(alpha, { status: 'ready', working: false, focusedConversationId: 1,
+    messages: [{ entryId: 1, role: 'assistant', text: 'Root body' }], workflow: calls })
+  expect(composer()).toBeEnabled()
+  expect(screen.queryByText('当前运行不可输入；请查看会话状态。')).not.toBeInTheDocument()
+  const tree = screen.getByRole('region', { name: '会话树' })
+  await user.click(within(tree).getByRole('button', { name: 'Map manager 子流程' }))
+  expect(await screen.findByText('Child body')).toBeVisible()
+  await user.type(composer(), 'Child rejected input')
+  await user.click(screen.getByRole('button', { name: '发送' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('该 conversation 不属于当前 Chat 的运行。')
+  expect(screen.queryByText('输入已接纳，回复以对话正文为准。')).not.toBeInTheDocument()
+  expect(inputs[0]).toMatchObject({ runId: alpha.runId, conversationId: 2, text: 'Child rejected input' })
+  await user.clear(composer())
+  await user.type(composer(), 'Child refused run')
+  await user.click(screen.getByRole('button', { name: '发送' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('该 Chat 运行实例不接受输入。')
+  expect(inputs[1]).toMatchObject({ runId: alpha.runId, conversationId: 2, text: 'Child refused run' })
+})
+
 it('keeps Enter as a newline and sends the same draft with Ctrl or Meta Enter, but not during composition', async () => {
   const inputs: { text: string; requestId: string }[] = []
   const user = openApp((url, init) => {

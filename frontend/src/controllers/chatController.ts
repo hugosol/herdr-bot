@@ -509,10 +509,13 @@ export async function resumeDurableChat(chatId: string): Promise<ChatResult<Dura
   return { kind: 'unreachable' }
 }
 
-const DURABLE_INPUT_REJECTIONS = new Set(['durable-chat-not-found', 'durable-run-not-ready', 'invalid-durable-input', 'durable-input-rejected'])
+const DURABLE_INPUT_REJECTIONS = new Set(['durable-chat-not-found', 'durable-run-not-ready', 'invalid-durable-input',
+  'durable-input-rejected', 'durable-input-unknown'])
 
-export async function sendDurableInput(chat: Pick<DurableChat, 'chatId' | 'runId'>, requestId: string, text: string): Promise<ChatResult<{ submissionId: number }>> {
-  const result = await request(durableChatUrl(chat.chatId) + '/input', jsonInit('POST', { runId: chat.runId, requestId, text }),
+export async function sendDurableInput(chat: Pick<DurableChat, 'chatId' | 'runId'>, requestId: string, text: string,
+  conversationId?: number): Promise<ChatResult<{ submissionId: number }>> {
+  const result = await request(durableChatUrl(chat.chatId) + '/input',
+    jsonInit('POST', { runId: chat.runId, requestId, text, ...(conversationId === undefined ? {} : { conversationId }) }),
     (value): value is { submissionId: number } => {
       if (typeof value !== 'object' || value === null) return false
       const receipt = value as Record<string, unknown>
