@@ -292,6 +292,40 @@ for (const agent of ['pi', 'omp'] as const) test(`scheduler starts and reopens a
     await childEdge.click()
     await expect(childEdge).toHaveAttribute('aria-current', 'true')
 
+    // The composer targets the selected Map conversation: the controlled
+    // provider receives the child manager's own transcript, its reply lands in
+    // the selected body, and the root body stays untouched.
+    const composer = page.getByRole('textbox', { name: '消息', exact: true })
+    await composer.fill(followUpInput)
+    const inputResponse = page.waitForResponse(response => response.url() === chatUrl + '/input' &&
+      response.request().method() === 'POST')
+    await page.getByRole('button', { name: '发送', exact: true }).click()
+    const accepted = await inputResponse
+    expect(accepted.ok(), await accepted.text()).toBe(true)
+    await expect(transcript).toContainText(followUpInput)
+    await expect(transcript).toContainText(followUpReply)
+    await expect.poll(() => requests.filter(request => request.messages.some(message => message.role === 'user' &&
+      messageText(message.content) === followUpInput)).length).toBe(1)
+    const followUp = requests.find(request => request.messages.some(message => message.role === 'user' &&
+      messageText(message.content) === followUpInput))!
+    const followUpConversation = followUp.messages.map(message => message.content ? messageText(message.content) : '').join('\n')
+    expect(followUpConversation).toContain('"role":"manager and node"')
+    expect(followUpConversation).toContain('"map":"' + childMap + '"')
+    expect(followUpConversation).not.toContain('"request":"' + requestText + '"')
+    expect(server.herdrCalls().filter(call => call.kind === 'agent_start')).toHaveLength(1)
+    expect((await (await page.request.get(endpoint + '/api/chats/pi-durable')).json()).chats).toHaveLength(1)
+    const rootAfterInput = page.waitForResponse(response => response.url() ===
+      `${endpoint}/api/chats/pi-durable/history/${identity.chatId}`)
+    await rootEdge.click()
+    expect((await rootAfterInput).ok(), 'root history after child input').toBe(true)
+    await expect(rootEdge).toHaveAttribute('aria-current', 'true')
+    await expect(transcript).toContainText(requestText)
+    await expect(transcript).not.toContainText(followUpInput)
+    await expect(transcript).not.toContainText(followUpReply)
+    await childEdge.click()
+    await expect(childEdge).toHaveAttribute('aria-current', 'true')
+    await expect(transcript).toContainText(followUpReply)
+
     await page.getByRole('button', { name: '释放会话', exact: true }).click()
     await expect(page.getByText('尚无打开的 pi-durable Chat。', { exact: true })).toBeVisible()
     fs.unlinkSync(path.join(maps, rootMap))
