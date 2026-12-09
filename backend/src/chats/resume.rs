@@ -58,13 +58,6 @@ impl EnvironmentSelection<'_> {
             _ => None,
         }
     }
-
-    pub(super) async fn plans_business(self, state: &AppState, kind: &str) -> bool {
-        if !matches!(kind, "omp" | "pi") || (self.launch_options.is_none() && self.source_task_id.is_none()) { return false; }
-        let source = self.source(state).await;
-        degradation::Feedback::default().environment_args(state, self, kind, &source).await
-            .is_ok_and(|environment| environment.business)
-    }
 }
 
 type EnvironmentPlan = Result<RestoreEnvironment, (&'static str, String)>;

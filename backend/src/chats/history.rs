@@ -436,7 +436,6 @@ struct GroupView<'a> {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct SessionView<'a> {
-    business: bool,
     session_id: &'a str,
     agent_type: &'a str,
     cwd: Option<&'a str>,
@@ -502,13 +501,8 @@ pub(crate) async fn get_history(state: &AppState, query: HistoryQuery) -> Result
         };
         let mut record_views = Vec::with_capacity(records.len());
         for record in records {
-            let business = if let Some(chat) = chat {
-                super::resume::EnvironmentSelection {
-                    chat_id: &chat.chat_id, source_task_id: record.source_task_id.as_deref(), launch_options: record.launch_options.as_ref(),
-                }.plans_business(state, &record.agent_type).await
-            } else { false };
             record_views.push(SessionView {
-                business, session_id: &record.session_id, agent_type: &record.agent_type, cwd: record.cwd.as_deref(),
+                session_id: &record.session_id, agent_type: &record.agent_type, cwd: record.cwd.as_deref(),
                 session_name: record.session_name.as_deref(), launch_title: record.launch_title.as_deref(),
                 first_recorded_at: record.first_recorded_at,
                 session_file: record.session_file.as_deref(), source_task_id: record.source_task_id.as_deref(),

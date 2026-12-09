@@ -238,9 +238,6 @@ async fn protected_sibling_resumes_are_rejected_during_start_and_admission_not_q
     let occupied = resume(addr, "chat-one", "native-branch").await;
     assert_eq!(occupied.status, 409, "{}", occupied.body);
     assert_eq!(serde_json::from_str::<Value>(&occupied.body).unwrap()["code"], "chat-occupied");
-    let response = common::get_over_tcp(addr, "/api/chats/history?chatId=chat-one").await;
-    let history: Value = serde_json::from_str(&response.body).unwrap();
-    assert!(history["sessions"][0]["records"].as_array().unwrap().iter().all(|row| row["business"] == true));
     assert_eq!(herdr.calls().iter().filter(|c| c["kind"] == "agent_start").count(), 1);
     assert_eq!(herdr.tabs().len(), 1, "rejected requests leave no delayed restoration copy");
 }

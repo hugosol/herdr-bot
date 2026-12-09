@@ -68,7 +68,7 @@ async fn session_identity_fork_groups_saves_unresolved_identity_without_qualific
     let entry = &body["sessions"][0];
     let time = entry["firstRecordedAt"].as_u64().unwrap();
     assert!(time > 0);
-    assert_eq!(*entry, json!({"firstRecordedAt":time,"agentType":"omp","cwd":"C:/known/project","records":[{"sessionId":"native-full-id-001","business":false,
+    assert_eq!(*entry, json!({"firstRecordedAt":time,"agentType":"omp","cwd":"C:/known/project","records":[{"sessionId":"native-full-id-001",
         "cwd":"C:/known/project","agentType":"omp","sessionName":null,"firstRecordedAt":time}]}));
     let mut feed = common::sse::SseConnection::open(server.addr(), "/api/sessions/events", &[]).await;
     let snapshot = feed.next_event("snapshot").await.json();
