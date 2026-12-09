@@ -282,6 +282,17 @@ for (const agent of ['pi', 'omp'] as const) test(`scheduler starts and reopens a
     // retained root path is the root edge plus the child conversation edge.
     await expect(rootEdge).toBeVisible()
     await expect(tree.getByRole('listitem', { name: 'Map manager ' + childMap })).toBeVisible()
+
+    // P6: a real page refresh restores the focused conversation while the run
+    // lives; the page does not fall back to the root body.
+    await page.reload()
+    await page.getByRole('tab', { name: 'pi-durable', exact: true }).click()
+    await expect(tree.getByRole('button', { name: 'Map manager ' + childMap, exact: true }))
+      .toHaveAttribute('aria-current', 'true')
+    await expect(tree.getByRole('button', { name: '根 conversation', exact: true })).not.toHaveAttribute('aria-current')
+    await expect(transcript).toContainText('"role":"manager and node"')
+    await expect(transcript).not.toContainText('"request":"' + requestText + '"')
+
     const rootHistory = page.waitForResponse(response => response.url() ===
       `${endpoint}/api/chats/pi-durable/history/${identity.chatId}`)
     await rootEdge.click()

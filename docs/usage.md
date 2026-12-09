@@ -10,6 +10,8 @@
 
 对话页的会话树可以选中根 conversation 或 Map manager conversation 边：选中后高亮该边并把下方正文切换到该 conversation，同时保留完整根路径；点击根边回到根正文。切回之前看过的 conversation 时按 conversation id 重新读取最新正文，不预取其他分支。Chat 不是 ready 或已释放时不能切换，沿用现有不可用提示。**中止**和**释放会话**仍按整个 run 工作，不因选中子边而改变目标。
 
+页面刷新或 SSE 重连时，运行实例仍存活则恢复当前 focused conversation 的选中和正文；后端重启或 Resume 后从 Chat 自己的 conversation 开始，不保留旧 focus。重复选择同一 conversation 不会重新建立 watch 或重置正文；切换确认前输入区禁用，切换失败保留原正文和选中并显示错误，旧 conversation 的迟到帧不会进入新正文。
+
 输入区跟随选中的 conversation：草稿、待重传内容和接纳回执按 conversation 保存，向子 Map manager 发送不会改变根 conversation 的正文或输入目标。Chat 不是 ready 或已释放时输入区不可用，沿用现有不可用提示。
 
 conversation 边的 `phase` 来自 `pi.live`，显示为生成中、工具中、等待中、运行后、空闲或失败。生成中和工具中使用流动动画；等待中、运行后、空闲和失败保持静态。系统启用 reduced motion 时全部使用静态文字，不播放流动动画。Task、script、end 的 virtual 边没有 conversation，不参与动画。

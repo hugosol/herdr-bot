@@ -738,6 +738,11 @@ if (process.argv.includes('--history')) {
     if (frame.type === 'focus') {
       if (frame.conversationId === 17 || frame.conversationId === 23) {
         await send({ type:'focusApplied', commandId:frame.commandId, applied:true, conversationId:frame.conversationId });
+        if (frame.conversationId === 23) {
+          // A delayed frame from the conversation that was focused before the switch.
+          await send({ type:'conversation', conversationId:17, messages:[{ entryId:999, role:'assistant', text:'Late root frame' }],
+            tools:[], streamingText:'', working:false });
+        }
         await send({ type:'conversation', conversationId:frame.conversationId, messages:conversations.get(frame.conversationId), tools:[], streamingText:'', working:false });
         if (frame.conversationId === 23) await send({ type:'nativeProjection', confirmations:[], calls, phases:[
           { conversationId:11, phase:'idle' },
@@ -810,7 +815,8 @@ async fn native_scheduler_focus_switches_one_conversation_watch_and_reads_only_i
     let child = wait_for_view(&server, id, |view| view["focusedConversationId"] == 23 &&
         view["messages"].as_array().is_some_and(|messages| !messages.is_empty()) &&
         view["phases"].as_array().is_some_and(|phases| phases[1]["phase"] == "waiting")).await;
-    assert_eq!(message_texts(&child), ["Child manager question", "Child manager answer"]);
+    assert_eq!(message_texts(&child), ["Child manager question", "Child manager answer"],
+        "a delayed frame for the old focus must not enter the new body");
     assert_eq!(child["phases"], json!([
         {"conversationId":11,"phase":"idle"},
         {"conversationId":17,"phase":"waiting"},
@@ -821,6 +827,14 @@ async fn native_scheduler_focus_switches_one_conversation_watch_and_reads_only_i
     let active = body(get_over_tcp(server.addr(), "/api/chats/pi-durable").await, 200);
     assert_eq!(active["chats"].as_array().unwrap().len(), 1, "focus must not create a second Chat");
     assert_eq!(active["chats"][0]["chatId"], id);
+
+    let duplicate = post_json_over_tcp(server.addr(), &format!("{url}/focus"), &json!({"runId":run_id,"conversationId":23}).to_string()).await;
+    let duplicate = body(duplicate, 200);
+    assert_eq!(duplicate["conversationId"], 23);
+    let unchanged = body(get_over_tcp(server.addr(), &format!("{CREATE}/{id}")).await, 200);
+    assert_eq!(unchanged["focusedConversationId"], 23);
+    assert_eq!(message_texts(&unchanged), ["Child manager question", "Child manager answer"],
+        "a repeated focus must not reset the body");
 
     let commands: Value = serde_json::from_str(&fs::read_to_string(setup.fixture.path("zone/focus-commands.json")).unwrap()).unwrap();
     let focus_commands: Vec<_> = commands.as_array().unwrap().iter().filter(|command| command["type"] == "focus").collect();
@@ -859,6 +873,48 @@ async fn native_scheduler_focus_switches_one_conversation_watch_and_reads_only_i
     body(post_json_over_tcp(server.addr(), &format!("{url}/release"), &json!({"runId":run_id}).to_string()).await, 200);
     process.assert_exited().await;
     assert_eq!(body(get_over_tcp(server.addr(), "/api/chats/pi-durable").await, 200)["chats"], json!([]));
+    drop(server);
+    setup.fixture.close();
+}
+
+#[tokio::test]
+async fn native_scheduler_restart_and_resume_start_from_the_root_conversation() {
+    // P6: focus is runtime state only. Releasing, restarting the backend and
+    // resuming the Chat starts again from the Chat's own conversation.
+    let setup = SchedulerFixture::with_driver(FOCUS_DRIVER);
+    fs::write(&setup.map, setup.definition("Restart request").to_string()).unwrap();
+    let server = setup.start().await;
+    let preview = post_json_over_tcp(server.addr(), PREVIEW, &options(REQUEST).to_string()).await;
+    assert_eq!(preview.status, 200, "{}", preview.body);
+    let manager = approve(&server, &launch_commit_path(&preview)).await["chat"].clone();
+    let process = OwnedNode::open(&manager);
+    let id = manager["chatId"].as_str().unwrap();
+    let url = format!("{CREATE}/{id}");
+    let old_run = manager["runId"].as_str().unwrap();
+    let ready = wait_for_view(&server, id, |view| view["focusedConversationId"] == 17 &&
+        view["messages"].as_array().is_some_and(|messages| !messages.is_empty())).await;
+    assert_eq!(ready["conversationId"], 17);
+    body(post_json_over_tcp(server.addr(), &format!("{url}/focus"),
+        &json!({"runId":old_run,"conversationId":23}).to_string()).await, 200);
+    wait_for_view(&server, id, |view| view["focusedConversationId"] == 23 &&
+        view["messages"].as_array().is_some_and(|messages| !messages.is_empty())).await;
+    body(post_json_over_tcp(server.addr(), &format!("{url}/release"),
+        &json!({"runId":old_run}).to_string()).await, 200);
+    process.assert_exited().await;
+    drop(server);
+
+    let server = Backend::start(&setup.fixture, &setup.source).await;
+    let resumed = body(post_json_over_tcp(server.addr(), &format!("{url}/resume"), "{}").await, 201);
+    let process = OwnedNode::open(&resumed);
+    assert_ne!(resumed["runId"], old_run);
+    let resumed = wait_for_view(&server, id, |view| view["focusedConversationId"] == 17 &&
+        view["messages"].as_array().is_some_and(|messages| !messages.is_empty())).await;
+    assert_eq!(resumed["conversationId"], 17);
+    assert_eq!(resumed["focusedConversationId"], 17, "Resume must not restore the old focused conversation");
+    assert_eq!(message_texts(&resumed), ["Root manager question", "Root manager answer"]);
+    body(post_json_over_tcp(server.addr(), &format!("{url}/release"),
+        &json!({"runId":resumed["runId"]}).to_string()).await, 200);
+    process.assert_exited().await;
     drop(server);
     setup.fixture.close();
 }
