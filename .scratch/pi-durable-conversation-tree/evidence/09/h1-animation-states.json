@@ -1,0 +1,41 @@
+{
+  "generatedAt": "2026-12-09T12:53:46.188Z",
+  "fixture": {
+    "chatId": "f47ac10b-58cc-4372-a567-0e02b2c3d479",
+    "runId": "tree-acceptance-run",
+    "focusedConversationId": 1
+  },
+  "runningEdge": {
+    "mapTitle": "子流程",
+    "phase": "generating",
+    "label": "生成中",
+    "animationName": "durable-tree-flow",
+    "animationDuration": "1.4s",
+    "animationPlayState": "running"
+  },
+  "waitingEdge": {
+    "mapTitle": "等待流程",
+    "phase": "waiting",
+    "label": "等待中",
+    "animationName": "none",
+    "animationDuration": "0s",
+    "animationPlayState": "running"
+  },
+  "reducedMotion": {
+    "media": "prefers-reduced-motion: reduce",
+    "runningEdge": {
+      "animationName": "none",
+      "animationDuration": "0s",
+      "animationPlayState": "running",
+      "label": "生成中"
+    }
+  },
+  "viewport390": {
+    "innerWidth": 390,
+    "documentScrollWidth": 390,
+    "bodyScrollWidth": 390,
+    "treeScrollWidth": 310,
+    "treeClientWidth": 310,
+    "scrolledTo": 0
+  }
+}

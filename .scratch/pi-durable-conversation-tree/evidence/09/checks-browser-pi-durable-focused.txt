@@ -1,0 +1,15 @@
+
+Running 8 tests using 1 worker
+
+(node:41964) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ok 1 browser-tests\chats\creation\durableInteraction.spec.ts:39:1 › pi-durable:history_resume opens persisted history, restores the same conversation and focuses an already open Chat (4.0s)
+  ok 2 browser-tests\chats\creation\durableInteraction.spec.ts:185:1 › pi-durable:interaction follows two real Chats across tab switches, streamed text and background outcomes (7.0s)
+  ok 3 browser-tests\chats\creation\durableInteraction.spec.ts:339:1 › pi-durable:reconnect refreshes, reconnects and reopens a real page without restarting or replaying input (4.8s)
+  ok 4 browser-tests\chats\creation\durableKeyboardResponsive.spec.ts:103:1 › pi-durable:390px keeps the session tree navigable without horizontal scrolling (788ms)
+  ok 5 browser-tests\chats\creation\durableKeyboardResponsive.spec.ts:179:1 › pi-durable:H1 evidence covers responsive widths, endpoint and summary expansion, animation and reduced motion (558ms)
+  ok 6 browser-tests\chats\creation\durablePhaseAnimation.spec.ts:32:1 › pi-durable:phase conversation edges animate only while generating or using tools and respect reduced motion (1.3s)
+  ok 7 browser-tests\chats\creation\nativeScheduler.spec.ts:27:45 › scheduler starts and reopens a native manager with an external pi node (controlled mechanism) (4.2s)
+  ok 8 browser-tests\chats\creation\nativeScheduler.spec.ts:27:45 › scheduler starts and reopens a native manager with an external omp node (controlled mechanism) (4.1s)
+
+  8 passed (27.4s)

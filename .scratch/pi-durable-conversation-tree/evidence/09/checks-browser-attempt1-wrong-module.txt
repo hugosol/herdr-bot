@@ -1,0 +1,1209 @@
+
+> herdr-bot-frontend@0.1.0 test:browser:build
+> npm run build && cargo build --manifest-path ../backend/Cargo.toml --bins --example safe_shutdown_shell && npm run test:browser --
+
+
+> herdr-bot-frontend@0.1.0 build
+> tsc --noEmit && vite build
+
+vite v8.3.1 building client environment for production...
+transforming...
+✓ 260 modules transformed.
+rendering chunks...
+computing gzip size...
+../backend/static/index.html                   0.40 kB │ gzip:   0.27 kB
+../backend/static/assets/index-BifhbVhG.css  158.09 kB │ gzip:  25.76 kB
+../backend/static/assets/index-CiztfFZN.js   709.36 kB │ gzip: 205.86 kB
+
+✓ built in 149ms
+[plugin builtin:vite-reporter] 
+(!) Some chunks are larger than 500 kB after minification. Consider:
+- Using dynamic import() to code-split the application
+- Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.09s
+
+> herdr-bot-frontend@0.1.0 pretest:browser
+> node ../scripts/check-test-network-policy.mjs
+
+Test network policy: passed (default helpers are loopback-only; manual exceptions are explicit).
+
+> herdr-bot-frontend@0.1.0 test:browser
+> playwright test
+
+
+Running 363 tests using 16 workers
+
+(node:65888) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:72340) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:50080) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:60200) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:48620) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:57968) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:48580) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:59644) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:58108) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:53716) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:53088) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:55040) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:52112) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:54892) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:68404) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:53768) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+  ok   6 browser-tests\chats\creation\durableKeyboardResponsive.spec.ts:103:1 › pi-durable:390px keeps the session tree navigable without horizontal scrolling (3.2s)
+  ok  10 browser-tests\chats\creation\durablePhaseAnimation.spec.ts:32:1 › pi-durable:phase conversation edges animate only while generating or using tools and respect reduced motion (3.6s)
+  ok   3 browser-tests\chats\creation\chatCreation.spec.ts:95:1 › 发起 Chat 和 Task 页按 Bot 可见性筛选，隐藏项不可发起 (4.4s)
+  x    7 browser-tests\app\navigation.spec.ts:8:1 › P2/P4: keyboard opens a same-page server view and returns to each originating tab (3.0s)
+  ok   4 browser-tests\app\config.spec.ts:6:1 › Config follows Trigger and displays original per-file configuration read-only (4.7s)
+(node:17320) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ok  17 browser-tests\chats\creation\durableKeyboardResponsive.spec.ts:175:1 › pi-durable:H1 evidence covers responsive widths, endpoint and summary expansion, animation and reduced motion (2.6s)
+  ok   5 browser-tests\chats\creation\durableAuthFailure.spec.ts:8:1 › pi-durable:auth_errors shows a real structured authentication refusal in the launch dialog (6.1s)
+  ok  21 browser-tests\app\navigation.spec.ts:58:1 › P1: compact work navigation expands on desktop and reload preserves layout but returns to Chat (1.3s)
+  ok   2 browser-tests\chats\creation\chatCreationDetached.spec.ts:126:1 › 浏览器断线后，已接受的创建继续完成且页面不假报成功 (7.1s)
+  ok  19 browser-tests\chats\creation\chatCreation.spec.ts:169:3 › 初始 Skill 本次选择 code-review，重新打开恢复 Task 默认值 (2.8s)
+  ok  23 browser-tests\chats\history\connectHistoryFailures.spec.ts:8:1 › history read failure is visible and cannot impersonate a fresh successful read (1.1s)
+  ok   8 browser-tests\chats\creation\durableTools.spec.ts:44:1 › pi-durable:tools displays compact real tool calls with expandable parameters in the packaged page (7.8s)
+  x   15 browser-tests\chats\creation\nativeHandoff.spec.ts:18:1 › native nested Map delivers approved files back to the chief page (5.3s)
+  ok  20 browser-tests\chats\history\chatRerun.spec.ts:22:1 › Rerun preserves recorded launch settings after Task edits and creates an independent Chat (3.5s)
+(node:61948) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ok  24 browser-tests\chats\history\crossSourceConcurrency.spec.ts:71:1 › concurrent registrations allow one connection per native identity and retain distinct Chats across restart (1.6s)
+  ok  28 browser-tests\chats\history\historyPagination.spec.ts:35:3 › history navigates exact pages with long content at 1280px (1.1s)
+  ok  29 browser-tests\chats\history\chatRerun.spec.ts:79:1 › Rerun without launch metadata opens the shared dialog for manual completion (1.3s)
+  ok  26 browser-tests\chats\creation\chatCreation.spec.ts:169:3 › 初始 Skill 本次选择 无，重新打开恢复 Task 默认值 (2.5s)
+  ok   1 browser-tests\app\mobileWorkflow.spec.ts:221:5 › 桌面尺寸 › 桌面浏览器完成 Task 管理与从 zone 发起 Chat @time-contract (9.9s)
+  ok  27 browser-tests\chats\history\historyMemo.spec.ts:10:3 › shared multiline memo explicitly saves, cancels, recovers and survives restart at 1280px (2.6s)
+  ok  22 browser-tests\chats\history\chatRetro.spec.ts:18:3 › session-identity-fork-groups: Retro and Resume select one same-name pi record at 1280px (4.0s)
+  ok  32 browser-tests\chats\history\historyPagination.spec.ts:35:3 › history navigates exact pages with long content at 390px (1.2s)
+  ok   9 browser-tests\chats\creation\durableInteraction.spec.ts:39:1 › pi-durable:history_resume opens persisted history, restores the same conversation and focuses an already open Chat (10.7s)
+  ok  30 browser-tests\chats\history\crossSourceConcurrency.spec.ts:138:7 › pi connect-zone monitoring: real dual-source write failures preserve current state and durable zone name (3.2s)
+  ok  25 browser-tests\chats\creation\chatCreationDetached.spec.ts:165:1 › 刷新页面只失去观察，不取消创建，也不承诺找回结果 @time-contract (4.7s)
+  ok  34 browser-tests\chats\creation\chatCreation.spec.ts:204:1 › Chat 单次切换 agent 和 Suite 后保存实际启动选项，不修改 Task (2.4s)
+  x   31 browser-tests\chats\creation\nativeHandoff.spec.ts:18:1 › native nested collect survives forced process exit and page Resume (3.2s)
+  ok  36 browser-tests\chats\history\historyMemo.spec.ts:10:3 › shared multiline memo explicitly saves, cancels, recovers and survives restart at 390px (2.6s)
+  ok  33 browser-tests\chats\history\historyWorkspace.spec.ts:11:1 › Resume returns to the persisted original workspace and explains deleted-original fallback (3.0s)
+(node:45172) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ok  37 browser-tests\chats\history\chatRetro.spec.ts:18:3 › session-identity-fork-groups: Retro and Resume select one same-name omp record at 390px (3.6s)
+  ok  42 browser-tests\chats\creation\chatCreation.spec.ts:271:1 › App 创建在默认 Space 降级后显示实际位置并等待原生 ready (2.6s)
+  ok  46 browser-tests\chats\history\chatRetro.spec.ts:155:1 › Retro leaves missing Task and missing or ambiguous zone unselected (1.1s)
+  ok  40 browser-tests\chats\history\crossSourceConcurrency.spec.ts:138:7 › pi connect-zone countdown: real dual-source write failures preserve current state and durable zone name (3.4s)
+  ok  41 browser-tests\chats\creation\chatCreationDetached.spec.ts:199:1 › 关闭页面只失去观察，已接受的创建仍在后端完成 (3.7s)
+  ok  45 browser-tests\chats\history\ompZoneHistory.spec.ts:38:1 › OMP managed startup survives page closure and retirement keeps history @time-contract (2.8s)
+  ok  35 browser-tests\app\mobileWorkflow.spec.ts:221:5 › 移动尺寸 › 移动浏览器完成 Task 管理与从 zone 发起 Chat @time-contract (7.4s)
+  ok  38 browser-tests\chats\history\historyPagination.spec.ts:72:1 › history stays still until navigation and always reopens with fresh durable results @time-contract (7.3s)
+  ok  48 browser-tests\chats\history\ompZoneHistory.spec.ts:114:3 › OMP wrong-agent identity fails initialization without prompt, late retry or shutdown changes @time-contract (2.9s)
+  ok  49 browser-tests\chats\history\crossSourceConcurrency.spec.ts:138:7 › pi zone-connect monitoring: real dual-source write failures preserve current state and durable zone name (2.7s)
+  ok  51 browser-tests\chats\history\ompZoneHistory.spec.ts:171:1 › OMP history save failure leaves current state intact and does not admit the launch @time-contract (2.5s)
+  ok  53 browser-tests\chats\history\historyPagination.spec.ts:108:3 › history boundary 0 has truthful navigation (774ms)
+  ok  50 browser-tests\chats\history\ompZoneHistory.spec.ts:114:3 › OMP unreadable-header identity fails initialization without prompt, late retry or shutdown changes @time-contract (3.0s)
+  ok  57 browser-tests\chats\history\historyPagination.spec.ts:108:3 › history boundary 50 has truthful navigation (821ms)
+  ok  54 browser-tests\chats\history\piZoneHistory.spec.ts:40:1 › Pi managed startup survives page close and retains history after retirement (2.2s)
+  ok  59 browser-tests\chats\history\historyPagination.spec.ts:108:3 › history boundary 51 has truthful navigation (794ms)
+  ok  47 browser-tests\chats\creation\chatCreation.spec.ts:321:1 › 从普通目录与 Git 工作树对应的 zone 行发起 Chat：预览名称、阶段、成功与定位 @time-contract (5.9s)
+  ok  55 browser-tests\chats\history\crossSourceConcurrency.spec.ts:138:7 › pi zone-connect countdown: real dual-source write failures preserve current state and durable zone name (2.8s)
+  ok  61 browser-tests\chats\history\historyPagination.spec.ts:135:1 › page read failure is explicit and never a fabricated empty page (865ms)
+  ok  58 browser-tests\chats\history\piZoneHistory.spec.ts:79:3 › Pi unreadable-header fails initialization without prompt, late retry or shutdown changes @time-contract (2.7s)
+  ok  39 browser-tests\chats\creation\durableInteraction.spec.ts:185:1 › pi-durable:interaction follows two real Chats across tab switches, streamed text and background outcomes (10.5s)
+  ok  64 browser-tests\chats\history\sessionHistory.spec.ts:14:3 › chat current/history are exclusive and readable at 1280px (906ms)
+  ok  60 browser-tests\chats\history\piZoneHistory.spec.ts:134:1 › Pi history save failure does not admit the launch or trigger a write retry @time-contract (2.1s)
+  ok  67 browser-tests\chats\history\sessionHistory.spec.ts:14:3 › chat current/history are exclusive and readable at 390px (870ms)
+  ok  65 browser-tests\chats\history\sessionIdentityForkGroups.spec.ts:9:1 › session-identity-fork-groups: P12 P13 P14 P47 groups, separate ungrouped rows and shared memo after reload (1.3s)
+  ok  68 browser-tests\chats\resume\chatResume.spec.ts:8:1 › delivered mobile page reports the selected record mismatch without trying another record (961ms)
+  ok  63 browser-tests\chats\history\crossSourceConcurrency.spec.ts:138:7 › omp connect-zone monitoring: real dual-source write failures preserve current state and durable zone name (2.6s)
+  ok  62 browser-tests\chats\creation\chatCreation.spec.ts:417:1 › P20 P25 P52 刷新等待中的页面不重建，原目标仅收到一次指示 @time-contract (2.9s)
+  ok  70 browser-tests\chats\history\sessionIdentityForkGroups.spec.ts:89:1 › normal Chat metadata persists independently of native branch facts (1.4s)
+  ok  69 browser-tests\chats\history\sessionHistory.spec.ts:69:1 › durable history survives refresh, browser closure and backend restart for independent device contexts (1.6s)
+  ok  71 browser-tests\chats\resume\chatResume.spec.ts:35:1 › retired Chat permits Resume after restart while unsupported records remain visible but disabled (1.7s)
+  ok  74 browser-tests\chats\history\sessionIdentityForkGroups.spec.ts:134:1 › ordinary same-Chat sessions retain independent cards and Resume availability (1.1s)
+  ok  75 browser-tests\chats\resume\chatResumeConcurrency.spec.ts:12:1 › browser presents authoritative busy rejection and only runs again on a fresh user action (1.6s)
+  ok  72 browser-tests\chats\history\crossSourceConcurrency.spec.ts:138:7 › omp connect-zone countdown: real dual-source write failures preserve current state and durable zone name (2.6s)
+  ok  77 browser-tests\chats\resume\chatResumeContract.spec.ts:19:3 › pi structured Herdr startup timeout stays unconfirmed on HTTP and page (1.1s)
+  ok  73 browser-tests\chats\creation\chatCreation.spec.ts:451:1 › P28 P50 原进程被替换时页面显示取消且不向新 owner 提交 @time-contract (2.8s)
+  ok  76 browser-tests\chats\resume\chatResume.spec.ts:70:3 › omp deleted cwd renders default-workspace degradation and actual directory without rewriting history (1.7s)
+  ok  78 browser-tests\chats\resume\chatResumeDiscovery.spec.ts:30:5 › pi legacy displays native discovery reason without binding a decoy Task (1.7s)
+  ok  66 browser-tests\chats\creation\durableInteraction.spec.ts:339:1 › pi-durable:reconnect refreshes, reconnects and reopens a real page without restarting or replaying input (6.0s)
+  ok  81 browser-tests\chats\creation\chatCreation.spec.ts:471:1 › session-identity-fork-groups: P45 外部输入已发生但响应不明确，页面不声称未发送 @time-contract (1.5s)
+  ok  82 browser-tests\chats\resume\chatResume.spec.ts:70:3 › pi deleted cwd renders default-workspace degradation and actual directory without rewriting history (1.7s)
+  ok  79 browser-tests\chats\history\crossSourceConcurrency.spec.ts:138:7 › omp zone-connect monitoring: real dual-source write failures preserve current state and durable zone name (2.7s)
+  ok  80 browser-tests\chats\resume\chatResumeContract.spec.ts:48:3 › pi restored history survives normal connect, removal and process restart with consistent page and HTTP results (2.5s)
+  ok  83 browser-tests\chats\resume\chatResumeDiscovery.spec.ts:30:5 › pi external displays native discovery reason without binding a decoy Task (2.2s)
+  ok  88 browser-tests\chats\resume\chatResumeContract.spec.ts:19:3 › omp structured Herdr startup timeout stays unconfirmed on HTTP and page (987ms)
+  ok  86 browser-tests\chats\resume\chatResumeIntegrity.spec.ts:83:5 › pi filtered retains the exact native file through Workspace and extension degradations (2.0s)
+  ok  87 browser-tests\chats\history\crossSourceConcurrency.spec.ts:138:7 › omp zone-connect countdown: real dual-source write failures preserve current state and durable zone name (2.5s)
+  ok  89 browser-tests\chats\resume\chatResumeDiscovery.spec.ts:30:5 › pi deleted restores saved launch options without binding a decoy Task (2.0s)
+  ok  91 browser-tests\chats\resume\chatResumeIntegrity.spec.ts:83:5 › pi discovery retains the exact native file through Workspace and extension degradations (1.6s)
+  ok  90 browser-tests\chats\resume\chatResumeContract.spec.ts:48:3 › omp restored history survives normal connect, removal and process restart with consistent page and HTTP results (2.3s)
+  ok  52 browser-tests\app\mobileWorkflow.spec.ts:378:3 › 移动尺寸失败结果 › 提交被拒绝时移动弹窗保留可读的现场说明并可自行关闭 @time-contract (15.6s)
+  ok  93 browser-tests\chats\resume\chatResumeDiscovery.spec.ts:92:5 › pi tasks-corrupt displays native discovery and preserves the source (1.2s)
+  ok  92 browser-tests\chats\history\crossSourceConcurrency.spec.ts:214:5 › pi connect-zone: managed launch and manual registration share one stable Chat (2.0s)
+  ok  95 browser-tests\chats\resume\chatResumeOmp.spec.ts:8:1 › OMP continuation Resume displays and registers the actual native identity (1.2s)
+  x   14 browser-tests\chats\creation\nativeApprovalForm.spec.ts:10:1 › native chief Map approval edits parameters and sends reject feedback through the form (32.6s)
+  x   13 browser-tests\chats\creation\nativeChiefTask.spec.ts:8:45 › native chief delegates pi Task without waiting and reads its later report (33.4s)
+(node:51560) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ok  94 browser-tests\chats\resume\chatResumeIntegrity.spec.ts:83:5 › omp filtered retains the exact native file through Workspace and extension degradations (2.2s)
+  ok  97 browser-tests\chats\resume\chatResumeDiscovery.spec.ts:92:5 › pi tasks-unreadable displays native discovery and preserves the source (1.4s)
+  ok  96 browser-tests\chats\resume\chatResumePi.spec.ts:10:1 › unavailable selected Pi file is reported without launching by ID (1.6s)
+(node:46784) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ok  99 browser-tests\chats\resume\chatResumeOmp.spec.ts:54:1 › OMP history Resume confirms identity and focus without input, and exposes failed native loading (1.7s)
+  ok  85 browser-tests\chats\creation\chatCreation.spec.ts:493:1 › session-identity-fork-groups: P45 P47 明确未提交时页面显示重试等待，第六次阻塞后停止 @time-contract (7.3s)
+  ok  98 browser-tests\chats\history\crossSourceConcurrency.spec.ts:214:5 › pi zone-connect: managed launch and manual registration share one stable Chat (2.3s)
+  ok 105 browser-tests\infrastructure\browserServerLifecycle.spec.ts:47:1 › isolated browser server removes its temporary data when initialization rejects (431ms)
+  x   12 browser-tests\chats\creation\nativeExternal.spec.ts:9:45 › native nested Map retains pi Task and Suite launch and consumes its result (33.2s)
+  ok 102 browser-tests\chats\resume\chatResumeDiscovery.spec.ts:92:5 › pi catalog-parse displays native discovery and preserves the source (1.6s)
+  x   16 browser-tests\chats\creation\nativeScheduler.spec.ts:27:45 › scheduler starts and reopens a native manager with an external pi node (controlled mechanism) (33.3s)
+  x   18 browser-tests\chats\creation\nativeWorkflow.spec.ts:10:1 › native candidate approval survives page and execution reopen without a second delegation (31.9s)
+(node:70696) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ok 103 browser-tests\chats\resume\chatResumePi.spec.ts:48:1 › Pi Resume shows confirmed default-workspace fallback and visible failure, never a Task launch (1.8s)
+  ok 101 browser-tests\chats\resume\chatResumeIntegrity.spec.ts:83:5 › omp discovery retains the exact native file through Workspace and extension degradations (2.1s)
+(node:29484) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:54924) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ok 114 browser-tests\infrastructure\networkPolicy.spec.ts:20:3 › ordinary server rejects 0.0.0.0:0 before opening sockets (20ms)
+  ok 115 browser-tests\infrastructure\networkPolicy.spec.ts:20:3 › ordinary server rejects 192.168.1.2:0 before opening sockets (2ms)
+  ok 116 browser-tests\infrastructure\networkPolicy.spec.ts:20:3 › ordinary server rejects 10.0.0.1:0 before opening sockets (5ms)
+  ok 117 browser-tests\infrastructure\networkPolicy.spec.ts:20:3 › ordinary server rejects [::]:0 before opening sockets (6ms)
+  ok 118 browser-tests\infrastructure\networkPolicy.spec.ts:20:3 › ordinary server rejects [2001:db8::1]:0 before opening sockets (5ms)
+  ok 108 browser-tests\infrastructure\browserServerLifecycle.spec.ts:71:1 › isolated browser server cleanup also stops its pending Herdr query child (1.3s)
+  ok 119 browser-tests\infrastructure\networkPolicy.spec.ts:20:3 › ordinary server rejects [::ffff:127.0.0.1]:0 before opening sockets (2ms)
+  ok 120 browser-tests\infrastructure\networkPolicy.spec.ts:20:3 › ordinary server rejects localhost:0 before opening sockets (1ms)
+  ok 122 browser-tests\infrastructure\networkPolicy.spec.ts:20:3 › ordinary server rejects 127.1:0 before opening sockets (2ms)
+  ok 123 browser-tests\infrastructure\networkPolicy.spec.ts:20:3 › ordinary server rejects 127.0.0.1.example:0 before opening sockets (1ms)
+  ok 124 browser-tests\infrastructure\networkPolicy.spec.ts:20:3 › ordinary server rejects 127.0.0.1 before opening sockets (1ms)
+  ok 125 browser-tests\infrastructure\networkPolicy.spec.ts:20:3 › ordinary server rejects 127.0.0.1:65536 before opening sockets (1ms)
+  ok 126 browser-tests\infrastructure\networkPolicy.spec.ts:20:3 › ordinary server rejects [::1]:65536 before opening sockets (4ms)
+  ok 106 browser-tests\chats\creation\chatCreation.spec.ts:553:1 › 目标 Workspace 不存在时失败留在弹窗，不假报成功也不自动跳转 (1.9s)
+  ok 109 browser-tests\chats\resume\chatResumeDiscovery.spec.ts:92:5 › pi catalog-unreadable displays native discovery and preserves the source (1.3s)
+  ok 110 browser-tests\scheduler\bots\schedulerBotBrowsing.spec.ts:10:1 › P1 bot tab opens an empty list in the same page (1.0s)
+  ok 121 browser-tests\scheduler\bots\schedulerBotDeletion.spec.ts:31:1 › P21 cross-Map references block both page and direct final deletion and list every location (1.4s)
+  ok 130 browser-tests\scheduler\bots\schedulerBotBrowsing.spec.ts:33:1 › bot list sorts by descending mtime, breaks ties by filename, and reorders on refresh (1.0s)
+  ok 107 browser-tests\chats\history\crossSourceConcurrency.spec.ts:214:5 › pi simultaneous: managed launch and manual registration share one stable Chat (3.3s)
+
+  ok 127 browser-tests\scheduler\bots\schedulerBotEditing.spec.ts:20:1 › empty bot list creates an independent-ID editable bundled draft and persists only on save (1.7s)
+
+  ok 129 browser-tests\chats\resume\chatResumeDiscovery.spec.ts:92:5 › pi suite-invalid displays native discovery and preserves the source (1.8s)
+  ok 111 browser-tests\chats\resume\chatResumeIntegrity.spec.ts:132:5 › pi filtered start keeps authoritative result and prior degradation on HTTP and page (3.0s)
+  ok 128 browser-tests\chats\creation\chatCreation.spec.ts:585:1 › Skill、固定 prompt 与本次 input 经真实页面合成一次原生 Skill 提交 (2.3s)
+  ok 131 browser-tests\scheduler\bots\schedulerBotDeletion.spec.ts:60:1 › P22 damaged and unreadable Maps and unreadable directory block deletion with the failing path and reason (1.4s)
+  ok 132 browser-tests\scheduler\bots\schedulerBotBrowsing.spec.ts:70:1 › P5 P35 selected preview diagnoses missing and damaged files then recovers without writing definitions (1.5s)
+  ok 135 browser-tests\chats\resume\chatResumeDiscovery.spec.ts:92:5 › pi suite-resource rejects the declared resource without starting and preserves the source (1.2s)
+  ok 134 browser-tests\scheduler\bots\schedulerBotEditing.spec.ts:61:1 › chief visibility toggles, persists on reload, and never removes the Bot from management (1.6s)
+  ok 137 browser-tests\scheduler\bots\schedulerBotProblems.spec.ts:63:1 › P20 P29 malformed JSON is a local file problem and normal bot remains available (1.3s)
+  ok 133 browser-tests\chats\history\crossSourceConcurrency.spec.ts:214:5 › omp connect-zone: managed launch and manual registration share one stable Chat (2.2s)
+
+  ok 138 browser-tests\scheduler\bots\schedulerBotDeletion.spec.ts:113:1 › P23 P29 cancel preserves a bot, confirm returns the updated list and deleting the last bot shows empty state (1.5s)
+  ok 136 browser-tests\chats\resume\chatResumeIntegrity.spec.ts:132:5 › pi filtered mismatch keeps authoritative result and prior degradation on HTTP and page (2.2s)
+
+  ok 141 browser-tests\scheduler\bots\schedulerBotEditing.spec.ts:96:1 › editing loads only real content, keeps immutable identity and original filename, and previews the saved result (1.3s)
+  ok 139 browser-tests\scheduler\bots\schedulerBots.spec.ts:15:1 › P2 P3 catalog previews match exact shared identities referenced by nodes (1.9s)
+  ok 142 browser-tests\scheduler\bots\schedulerBotProblems.spec.ts:80:1 › P20 P29 an actual unreadable bot file leaves the valid graph and normal capability usable (1.4s)
+  ok 140 browser-tests\chats\resume\chatResumeDiscovery.spec.ts:30:5 › omp legacy displays native discovery reason without binding a decoy Task (2.0s)
+  ok 144 browser-tests\scheduler\bots\schedulerBotDeletion.spec.ts:166:1 › a real filesystem deletion failure keeps the bot preview and reports the error without repair (1.2s)
+  ok 143 browser-tests\chats\history\crossSourceConcurrency.spec.ts:214:5 › omp zone-connect: managed launch and manual registration share one stable Chat (2.1s)
+  ok 150 browser-tests\scheduler\bots\schedulerBotDeletion.spec.ts:193:1 › deleting an unused bot still permits a later node with that missing bot reference (1.1s)
+  ok  43 browser-tests\chats\history\ompZoneHistory.spec.ts:81:1 › OMP exact header becoming readable at 29 seconds records once @time-contract (31.0s)
+  ok 147 browser-tests\scheduler\bots\schedulerBots.spec.ts:93:1 › P6 P16 configured config-relative bots are independent and reusable across nodes Maps and filename changes (1.9s)
+  ok 146 browser-tests\scheduler\bots\schedulerBotEditing.spec.ts:131:1 › invalid bot content cannot bypass validation and keeps the original ID and raw draft (2.3s)
+  ok 149 browser-tests\chats\resume\chatResumeDiscovery.spec.ts:30:5 › omp external displays native discovery reason without binding a decoy Task (1.8s)
+  ok 155 browser-tests\scheduler\bots\schedulerBotEditing.spec.ts:185:1 › Bot save rejects legacy title fields and reads back only the name contract (466ms)
+  ok 152 browser-tests\scheduler\bots\schedulerBotDeletion.spec.ts:224:3 › P24 confirmation cannot authorize deletion after target edit (1.1s)
+  ok 153 browser-tests\scheduler\bots\targets.spec.ts:9:1 › Map node manager is editable and referenced Map deletion is refused without unbinding (1.4s)
+  ok 154 browser-tests\scheduler\bots\schedulerBots.spec.ts:156:1 › P7 P8 bot parents are created while obstructing files report a distinct creation failure (1.3s)
+  ok 151 browser-tests\chats\history\crossSourceConcurrency.spec.ts:214:5 › omp simultaneous: managed launch and manual registration share one stable Chat (2.2s)
+
+  ok  44 browser-tests\chats\history\ompZoneHistory.spec.ts:114:3 › OMP missing identity fails initialization without prompt, late retry or shutdown changes @time-contract (32.9s)
+
+  ok 157 browser-tests\scheduler\bots\schedulerBotEditing.spec.ts:216:1 › confirmed Bot save ends the draft even when catalog delivery fails, and explicit refresh recovers (990ms)
+  ok 158 browser-tests\scheduler\bots\schedulerBotDeletion.spec.ts:224:3 › P24 confirmation cannot authorize deletion after target removal (1.2s)
+  ok 160 browser-tests\scheduler\bots\schedulerBots.spec.ts:189:1 › P5 P35 actual unreadable shared bot directory reports read failure and recovers without rewriting definitions (981ms)
+  ok 163 browser-tests\scheduler\bots\schedulerBotEditing.spec.ts:243:1 › a committed Bot save whose response is lost retains the exact draft and reports an unconfirmed result (921ms)
+  ok 156 browser-tests\chats\resume\chatResumeDiscovery.spec.ts:30:5 › omp deleted restores saved launch options without binding a decoy Task (2.4s)
+  ok 159 browser-tests\scheduler\bots\targets.spec.ts:54:1 › P01 task and Map targets save through forms and reload without dual-binding overwrite (1.6s)
+  ok 165 browser-tests\scheduler\bots\schedulerBots.spec.ts:228:1 › P7 shared bot default creates empty parents and preserves existing definitions (733ms)
+  ok 162 browser-tests\scheduler\maps\schedulerDefinitionCutover.spec.ts:17:1 › P1.01 P2.01 P3.01 Bot documents round-trip independently without a Task binding (1.4s)
+  ok 164 browser-tests\scheduler\bots\schedulerBotDeletion.spec.ts:224:3 › P24 confirmation cannot authorize deletion after new reference (1.2s)
+  ok 161 browser-tests\scheduler\maps\schedulerCrossOperation.spec.ts:20:1 › P32 complete bot and node CRUD sequence survives a real service restart (1.9s)
+  ok 166 browser-tests\scheduler\bots\schedulerBotEditing.spec.ts:271:1 › global duplicate and concurrent same-ID creation reject without overwriting definitions or drafts (952ms)
+  ok 168 browser-tests\scheduler\maps\schedulerDirectory.spec.ts:15:1 › P7 Map default directory is created empty and preserves user files (829ms)
+  ok 170 browser-tests\scheduler\maps\schedulerDefinitionCutover.spec.ts:53:1 › P1.01 P2.01 P3.01 P4.01 Bot rejects malformed or legacy definitions without replacing the saved reference (983ms)
+  ok 167 browser-tests\chats\resume\chatResumeDiscovery.spec.ts:92:5 › omp tasks-corrupt displays native discovery and preserves the source (1.5s)
+  ok 171 browser-tests\scheduler\bots\schedulerBotDeletion.spec.ts:224:3 › P24 confirmation cannot authorize deletion after ambiguous ID (1.1s)
+  ok 172 browser-tests\scheduler\maps\schedulerCrossOperation.spec.ts:113:1 › P33 direct read save and delete requests cannot escape through paths or linked entries (1.1s)
+  -  178 browser-tests\scheduler\maps\schedulerCrossOperation.spec.ts:176:1 › P33 file symbolic links cannot expose or mutate outside definitions
+  ok 174 browser-tests\scheduler\maps\schedulerDirectory.spec.ts:38:1 › Maps list newest modifications first with filename ties and refresh after timestamp changes (825ms)
+  ok 177 browser-tests\scheduler\maps\schedulerGraph.spec.ts:12:1 › P10 P11 unordered Map keeps stable dependency layers in list and graph with only prerequisite-to-dependent arrows (1.0s)
+  ok 180 browser-tests\scheduler\maps\schedulerDirectory.spec.ts:73:1 › Map titles display and filter independently of filenames with duplicate selection fallback and refresh (963ms)
+  ok 179 browser-tests\scheduler\maps\schedulerCrossOperation.spec.ts:222:5 › P33 maps root junction blocks production reads saves and deletes (1.1s)
+  ok 173 browser-tests\scheduler\bots\schedulerBotEditing.spec.ts:310:1 › two clients and external modification or removal reject stale bot drafts and require reload (1.9s)
+  ok 175 browser-tests\scheduler\maps\schedulerDefinitionCutover.spec.ts:97:1 › P1.01 P3.01 P4.01 node input and zone save without external binding and invalid edits preserve the Map (1.6s)
+  ok 176 browser-tests\chats\resume\chatResumeDiscovery.spec.ts:92:5 › omp tasks-unreadable displays native discovery and preserves the source (1.5s)
+
+  ok 169 browser-tests\scheduler\maps\schedulerExamples.spec.ts:15:3 › P31 P32 delivered examples follow the guide at 1280px (3.3s)
+  ok 184 browser-tests\scheduler\bots\schedulerBotEditing.spec.ts:353:1 › a controlled filesystem write failure preserves the ID and raw JSON until retry succeeds (1.1s)
+  ok 181 browser-tests\scheduler\maps\schedulerGraph.spec.ts:87:1 › P13 P17 same-bot nodes show only current direct JSON parameters and prerequisites safely (1.4s)
+  ok 183 browser-tests\scheduler\maps\schedulerCrossOperation.spec.ts:222:5 › P33 maps ancestor junction blocks production reads saves and deletes (1.3s)
+  ok 185 browser-tests\scheduler\maps\schedulerInteraction.spec.ts:58:1 › automatic graph displays parallel joined and independent nodes on desktop (1.3s)
+  ok 186 browser-tests\chats\resume\chatResumeDiscovery.spec.ts:92:5 › omp catalog-parse displays native discovery and preserves the source (1.3s)
+  ok  56 browser-tests\chats\history\piZoneHistory.spec.ts:79:3 › Pi missing-identity fails initialization without prompt, late retry or shutdown changes @time-contract (32.7s)
+  ok 182 browser-tests\scheduler\maps\schedulerDirectory.spec.ts:143:1 › P5 P6 P9 two browsers share only configured top-level Maps regardless of zone (2.0s)
+  ok 190 browser-tests\scheduler\maps\schedulerCrossOperation.spec.ts:222:5 › P33 bots root junction blocks production reads saves and deletes (1.2s)
+  ok 192 browser-tests\chats\resume\chatResumeDiscovery.spec.ts:92:5 › omp catalog-unreadable displays native discovery and preserves the source (1.2s)
+  ok 194 browser-tests\scheduler\maps\schedulerDirectory.spec.ts:196:1 › P7 P8 missing parents are created and an obstructing file produces a visible creation error (1.2s)
+  ok 193 browser-tests\scheduler\maps\schedulerNodeEditing.spec.ts:48:1 › public Map rules save and reload independently without inventing files (1.7s)
+  ok 191 browser-tests\scheduler\maps\schedulerInteraction.spec.ts:72:1 › P4 P30 narrow screen keyboard reaches node list and bot details and returns (2.2s)
+
+  ok 195 browser-tests\scheduler\maps\schedulerCrossOperation.spec.ts:222:5 › P33 bots ancestor junction blocks production reads saves and deletes (1.1s)
+  ok 197 browser-tests\scheduler\maps\schedulerDirectory.spec.ts:232:1 › P8 actual unreadable directory reports a read error and can recover (890ms)
+  ok 196 browser-tests\chats\resume\chatResumeDiscovery.spec.ts:92:5 › omp suite-invalid displays native discovery and preserves the source (1.4s)
+  x  148 browser-tests\scheduler\bots\schedulerBotProblems.spec.ts:112:1 › P5 P35 duplicate identity diagnoses every conflicting file in list and node preview without choosing a winner (11.3s)
+  ok 187 browser-tests\scheduler\maps\schedulerExamples.spec.ts:15:3 › P31 P32 delivered examples follow the guide at 390px (3.7s)
+  ok 199 browser-tests\scheduler\maps\schedulerInteraction.spec.ts:134:1 › filtering to no matches preserves the current Map and selected node without reading again (1.2s)
+(node:62180) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ok 198 browser-tests\scheduler\maps\schedulerNodeEditing.spec.ts:115:1 › dynamic zone editor saves no preset and reloads all unrelated node fields (1.6s)
+  ok 203 browser-tests\scheduler\maps\schedulerRecovery.spec.ts:13:1 › P22 missing blocked_by identifies the Map file, node and required field (791ms)
+  ok 202 browser-tests\chats\resume\chatResumeDiscovery.spec.ts:92:5 › omp suite-resource rejects the declared resource without starting and preserves the source (1.2s)
+  ok 201 browser-tests\scheduler\maps\schedulerDirectory.spec.ts:262:1 › Map listing rejects path injection and real directory junctions without writes or execution (1.5s)
+  ok 207 browser-tests\scheduler\maps\schedulerRecovery.spec.ts:36:1 › P22 node arrays are not accepted as named node definitions (456ms)
+  ok 200 browser-tests\scheduler\maps\schedulerCrossOperation.spec.ts:263:1 › P34 malicious definitions remain inert through preview edit save delete and error recovery (2.2s)
+  ok 204 browser-tests\scheduler\maps\schedulerInteraction.spec.ts:162:1 › list graph and prerequisite navigation share selection and Map changes reset reading state (1.7s)
+  ok 209 browser-tests\scheduler\maps\schedulerReload.spec.ts:23:1 › P25 refreshing the list sees added and removed Map files in the running service (854ms)
+  ok 205 browser-tests\scheduler\bots\schedulerBotProblems.spec.ts:148:1 › P21 invalid duplicate declaration cannot make another file an unambiguous winner (1.6s)
+  ok 211 browser-tests\scheduler\maps\schedulerCrossOperation.spec.ts:376:3 › P25 concurrent same-target bot updates have one durable winner (751ms)
+  ok 206 browser-tests\scheduler\maps\schedulerNodeEditing.spec.ts:148:1 › input-driven dynamic zone editor validates the local input and persists the declaration (1.9s)
+  ok 215 browser-tests\scheduler\maps\schedulerCrossOperation.spec.ts:376:3 › P25 concurrent same-target node updates have one durable winner (809ms)
+  ok 212 browser-tests\scheduler\maps\schedulerInteraction.spec.ts:216:3 › touch node access › narrow screen touch opens node and bot details (1.3s)
+  ok 210 browser-tests\scheduler\maps\schedulerRecovery.spec.ts:49:1 › P22 Map and node required fields, types, unknown keys and versions are strict (2.1s)
+  ok 214 browser-tests\scheduler\bots\schedulerBotProblems.spec.ts:195:3 › P20 P22 P29 bot structure rejects missing id without hiding normal bots (1.4s)
+  ok 216 browser-tests\scheduler\maps\schedulerNodeEditing.spec.ts:221:1 › node creation starts with a disposable draft and saves changed content into the current Map immediately (1.2s)
+  ok 208 browser-tests\chats\resume\chatResumeDiscovery.spec.ts:172:1 › history reads and page resolve renamed Workspace without persistent enrichment (2.9s)
+  ok 217 browser-tests\scheduler\maps\schedulerCrossOperation.spec.ts:414:3 › P25 bot deletion competes safely with node reference create (1.0s)
+  ok 219 browser-tests\scheduler\maps\schedulerRecovery.spec.ts:110:1 › P23 unknown prerequisite, self-dependency and cycle reject the entire graph with locations (836ms)
+  ok 220 browser-tests\scheduler\bots\schedulerBotProblems.spec.ts:195:3 › P20 P22 P29 bot structure rejects null id without hiding normal bots (1.2s)
+  ok 221 browser-tests\scheduler\maps\schedulerNodeEditing.spec.ts:255:1 › editing a real node keeps identity, open parameters and all non-target definitions while updating every current view (1.2s)
+  ok 218 browser-tests\scheduler\maps\schedulerSafety.spec.ts:45:1 › P18 P27 P28 business text and path parameters stay inert through preview errors recovery and reload (1.9s)
+  ok 223 browser-tests\scheduler\maps\schedulerCrossOperation.spec.ts:414:3 › P25 bot deletion competes safely with node reference modify (1.3s)
+  ok 224 browser-tests\scheduler\maps\schedulerRecovery.spec.ts:142:1 › P22 empty Map and empty node text remain legal without external bindings (1.2s)
+  ok  84 browser-tests\chats\resume\chatResumeExtensions.spec.ts:14:3 › pi page shows each filtered extension and preserves empty-set uncertainty @time-contract (32.0s)
+  ok 225 browser-tests\scheduler\bots\schedulerBotProblems.spec.ts:195:3 › P20 P22 P29 bot structure rejects wrong type id without hiding normal bots (1.3s)
+  ok 227 browser-tests\scheduler\maps\schedulerSafety.spec.ts:141:1 › P27 actual Map and bot readers reject traversal requests and outside junction paths (1.2s)
+  ok 228 browser-tests\scheduler\maps\selectedFlow.spec.ts:10:1 › selected creation Map is visible with only a textual business request (1.2s)
+  ok 226 browser-tests\scheduler\maps\schedulerNodeEditing.spec.ts:285:1 › registered Bot Markdown guidance does not constrain, complete or validate node input (1.9s)
+  ok 229 browser-tests\scheduler\maps\schedulerRecovery.spec.ts:182:3 › P24 P29 json: clears the previous graph and details and opens a healthy neighbor (1.9s)
+  ok 231 browser-tests\scheduler\bots\schedulerBotProblems.spec.ts:195:3 › P20 P22 P29 bot structure rejects missing name without hiding normal bots (1.2s)
+  ok 232 browser-tests\scheduler\maps\schedulerSafety.spec.ts:210:1 › P28 preparing Map and bot parents only creates empty directories and preserves existing files (1.4s)
+  ok 236 browser-tests\scheduler\bots\schedulerBotProblems.spec.ts:195:3 › P20 P22 P29 bot structure rejects null name without hiding normal bots (1.2s)
+  x  188 browser-tests\scheduler\bots\schedulerBotEditing.spec.ts:380:1 › modified bot drafts confirm bot selection, return, tab and server navigation, app refresh and browser refresh (12.0s)
+  ok 234 browser-tests\scheduler\maps\schedulerNodeEditing.spec.ts:314:1 › strict node JSON rejects top-level identity, missing fields, wrong types and unknown fields without losing drafts (2.2s)
+(node:5840) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ok 235 browser-tests\scheduler\maps\schedulerRecovery.spec.ts:182:3 › P24 P29 trailing-json: clears the previous graph and details and opens a healthy neighbor (1.9s)
+  ok 237 browser-tests\scheduler\maps\schedulerSafety.spec.ts:258:5 › P27 maps reject configured root junctions before reading or creating outside files (1.7s)
+  ok 233 browser-tests\scheduler\scriptDefinitions.spec.ts:81:1 › P30 create-blank-bot.ts is maintained and reloaded without copying Task or Map configuration (3.0s)
+  ok 238 browser-tests\scheduler\bots\schedulerBotProblems.spec.ts:195:3 › P20 P22 P29 bot structure rejects wrong type name without hiding normal bots (1.3s)
+  ok 222 browser-tests\scheduler\maps\schedulerUsability.spec.ts:57:3 › P36 desktop: keyboard manages both definitions, checks diagnostics and recovers retained drafts (6.2s)
+  ok 239 browser-tests\scheduler\maps\schedulerNodeEditing.spec.ts:370:1 › same-Map duplicates and concurrent creates are rejected without overwrite while another Map can reuse the ID (1.4s)
+  ok 242 browser-tests\scheduler\maps\schedulerSafety.spec.ts:258:5 › P27 maps reject configured ancestor junctions before reading or creating outside files (1.7s)
+  ok 241 browser-tests\scheduler\maps\schedulerRecovery.spec.ts:182:3 › P24 P29 structure: clears the previous graph and details and opens a healthy neighbor (1.9s)
+  ok 244 browser-tests\scheduler\bots\schedulerBotProblems.spec.ts:195:3 › P20 P22 P29 bot structure rejects missing when without hiding normal bots (1.4s)
+  ok 246 browser-tests\scheduler\maps\schedulerNodeEditing.spec.ts:414:1 › node saves preserve Map schema rules and reject unknown, self and cyclic dependencies without repairing edges (1.2s)
+  ok 240 browser-tests\scheduler\bots\schedulerBotEditing.spec.ts:473:1 › saving a shared capability updates all references and tab refresh invalidates removed sources (2.5s)
+  ok 100 browser-tests\chats\resume\chatResumeTimeout.spec.ts:13:3 › pi managed registration timeout shows the retained target without claiming Resume success @time-contract (31.9s)
+  ok 249 browser-tests\scheduler\bots\schedulerBotProblems.spec.ts:195:3 › P20 P22 P29 bot structure rejects null when without hiding normal bots (1.4s)
+  ok 243 browser-tests\scheduler\scriptDefinitions.spec.ts:81:1 › P30 save-bot-guides.ts is maintained and reloaded without copying Task or Map configuration (3.3s)
+  ok 247 browser-tests\scheduler\maps\schedulerSafety.spec.ts:258:5 › P27 bots reject configured root junctions before reading or creating outside files (1.8s)
+  x  104 browser-tests\chats\creation\nativeChiefTask.spec.ts:8:45 › native chief delegates omp Task without waiting and reads its later report (32.0s)
+  ok 248 browser-tests\scheduler\maps\schedulerRecovery.spec.ts:182:3 › P24 P29 dependency: clears the previous graph and details and opens a healthy neighbor (2.2s)
+  ok 251 browser-tests\server\operations.spec.ts:9:1 › P51: App fixed scripts return script receipts even with no App running (1.5s)
+(node:24912) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ok 250 browser-tests\scheduler\maps\schedulerNodeEditing.spec.ts:466:1 › another node or external editor changing the whole Map rejects old drafts without merging or overwriting (2.5s)
+  ok 253 browser-tests\scheduler\bots\schedulerBotProblems.spec.ts:195:3 › P20 P22 P29 bot structure rejects wrong type when without hiding normal bots (1.6s)
+
+  ok 255 browser-tests\scheduler\maps\schedulerSafety.spec.ts:258:5 › P27 bots reject configured ancestor junctions before reading or creating outside files (1.9s)
+
+  x  112 browser-tests\chats\creation\nativeExternal.spec.ts:9:45 › native nested Map retains omp Task and Suite launch and consumes its result (32.2s)
+
+  x  113 browser-tests\chats\creation\nativeScheduler.spec.ts:27:45 › scheduler starts and reopens a native manager with an external omp node (controlled mechanism) (32.6s)
+(node:58180) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ok 256 browser-tests\scheduler\maps\schedulerRecovery.spec.ts:182:3 › P24 P29 file-load: clears the previous graph and details and opens a healthy neighbor (2.2s)
+  ok 261 browser-tests\suites\suiteLsp.spec.ts:12:1 › P38 distinguishes an LSP declaration from a running native language service (969ms)
+(node:61004) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ok 259 browser-tests\scheduler\maps\schedulerNodeEditing.spec.ts:515:1 › filesystem write failures keep node identity and raw JSON without changing definitions or reporting success (1.9s)
+  ok 260 browser-tests\scheduler\bots\schedulerBotProblems.spec.ts:195:3 › P20 P22 P29 bot structure rejects missing description without hiding normal bots (1.7s)
+  ok 258 browser-tests\suites\suiteDap.spec.ts:9:1 › OMP selects and repairs DAP references while Pi saves without DAP (2.5s)
+  ok 254 browser-tests\scheduler\scriptDefinitions.spec.ts:81:1 › P30 custom/delegated.ts is maintained and reloaded without copying Task or Map configuration (3.6s)
+  ok 245 browser-tests\scheduler\maps\schedulerUsability.spec.ts:57:3 › P36 narrow: keyboard manages both definitions, checks diagnostics and recovers retained drafts (6.9s)
+  ok 264 browser-tests\tasks\namingEditor.spec.ts:41:1 › 顶层标签、变量块增删、光标插入和下拉开字对比度 (1.4s)
+  ok 268 browser-tests\suites\suiteDap.spec.ts:101:1 › edits one existing resource without changing Suite selections or sibling files (1.2s)
+  x  266 browser-tests\suites\suites.spec.ts:12:1 › P3 manages an unreferenced Suite through the main interface and authoritative file (1.1s)
+  ok 263 browser-tests\suites\suiteReferences.spec.ts:22:1 › P1 browser offers only one compatible Suite or none and never silently changes it (2.0s)
+  ok 267 browser-tests\scheduler\bots\schedulerBotProblems.spec.ts:195:3 › P20 P22 P29 bot structure rejects null description without hiding normal bots (1.7s)
+  ok 262 browser-tests\tasks\dynamicCatalog.spec.ts:11:1 › 同一真实进程重新打开编辑、保存和创建各自读取当前独立元数据 (2.4s)
+(node:5312) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ok 269 browser-tests\scheduler\scriptDefinitions.spec.ts:158:1 › P30 P32 scheduler saves empty-input script nodes and refuses Chat-only policy through HTTP (2.0s)
+  ok 274 browser-tests\scheduler\bots\schedulerBotProblems.spec.ts:195:3 › P20 P22 P29 bot structure rejects wrong type description without hiding normal bots (1.5s)
+  ok 275 browser-tests\tasks\tasks.spec.ts:37:1 › Task default zone persists and is used only while registered (1.7s)
+  ok 145 browser-tests\chats\resume\chatResumeIntegrity.spec.ts:132:5 › pi filtered confirm keeps authoritative result and prior degradation on HTTP and page @time-contract (32.1s)
+  ok 277 browser-tests\scheduler\scriptDefinitions.spec.ts:209:1 › P32 existing script policy conflict retains original values until the user explicitly corrects the draft (1.7s)
+  ok 271 browser-tests\tasks\steppedTasks.spec.ts:24:1 › 三步新增和编辑保留完整草稿，摘要与公开持久结果一致，删除不关闭既有 Chat (3.0s)
+  ok 278 browser-tests\scheduler\bots\schedulerBotProblems.spec.ts:195:3 › P20 P22 P29 bot structure rejects missing input_rule without hiding normal bots (1.3s)
+  ok 276 browser-tests\suites\suites.spec.ts:97:1 › P4 re-reads and restarts from the same externally maintained Suite authority (2.3s)
+  ok 272 browser-tests\tasks\taskExtensionLaunch.spec.ts:49:1 › 两宿主固定集合准确显式启动，固定项不可取消，创建页面没有临时扩展选择 (3.3s)
+  ok 270 browser-tests\tasks\responsiveTasks.spec.ts:16:3 › P49 desktop: edit, navigate, persist and correct real failures (4.1s)
+  ok 282 browser-tests\tasks\steppedTasks.spec.ts:133:1 › 切换 Agent 不提供旧扩展编辑，新 Task 明确不选 Suite (1.1s)
+  ok 279 browser-tests\tasks\tasks.spec.ts:101:1 › 真实浏览器新增、共享读取、编辑、删除完整 Task (1.8s)
+  ok 283 browser-tests\scheduler\bots\schedulerBotProblems.spec.ts:195:3 › P20 P22 P29 bot structure rejects null input_rule without hiding normal bots (1.3s)
+  ok 280 browser-tests\chats\resume\chatResumeIntegrity.spec.ts:132:5 › pi filtered focus keeps authoritative result and prior degradation on HTTP and page (2.5s)
+  ok 281 browser-tests\triggers\triggerBrowsing.spec.ts:6:1 › browses configured Trigger definitions without changing files or executing a rule (2.0s)
+  ok 284 browser-tests\suites\suites.spec.ts:153:1 › extension paths and central MCP choices remain independent across Suite identities (1.6s)
+  ok 288 browser-tests\tasks\tasks.spec.ts:244:1 › 真实浏览器按 agent/model 能力限制 thinking 并处理切换 (1.0s)
+  ok 285 browser-tests\tasks\taskExtensionLaunch.spec.ts:98:1 › 同进程相同已保存标识使用新入口且忽略未选缺失入口，不执行扩展 (1.8s)
+  ok 287 browser-tests\tasks\steppedTasks.spec.ts:165:1 › 真实磁盘写入故障明确失败且重读和重启保留旧 Task 与扩展 (1.6s)
+  ok 289 browser-tests\scheduler\bots\schedulerBotProblems.spec.ts:195:3 › P20 P22 P29 bot structure rejects wrong type input_rule without hiding normal bots (1.4s)
+  ok 292 browser-tests\suites\suites.spec.ts:222:1 › skill sources round-trip mixed OMP directories and unchanged Pi paths (1.6s)
+  ok 293 browser-tests\tasks\tasks.spec.ts:348:1 › 保存失败不表示已保存；预先写定的 Task 经真实进程重启后仍可读取 (1.6s)
+  ok 290 browser-tests\chats\resume\chatResumeIntegrity.spec.ts:132:5 › omp filtered start keeps authoritative result and prior degradation on HTTP and page (2.2s)
+  ok 286 browser-tests\tasks\responsiveTasks.spec.ts:16:3 › P49 mobile-viewport: edit, navigate, persist and correct real failures (3.7s)
+  ok 257 browser-tests\server\operations.spec.ts:39:1 › P3: relocated server preserves success, failure, pending and authoritative busy feedback (11.4s)
+  ok 295 browser-tests\zones\htmlReaderRecovery.spec.ts:22:1 › 手机恢复 HTML 文件与滚动位置，切换文件和退出保持其他链接参数 (2.0s)
+  ok 291 browser-tests\triggers\triggerBrowsing.spec.ts:95:1 › edits and reloads Trigger rules without dispatching them (2.8s)
+  ok 298 browser-tests\zones\mobileZones.spec.ts:29:1 › 手机宽度下同名 zone 可区分且 Git 状态与操作不溢出 (1.0s)
+(node:20048) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ok 297 browser-tests\suites\suites.spec.ts:308:1 › P25 saves Pi prompts and explicit on and only modes without OMP fields (1.2s)
+(node:41492) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ok 296 browser-tests\scheduler\bots\schedulerBotProblems.spec.ts:195:3 › P20 P22 P29 bot structure rejects missing output_rule without hiding normal bots (1.9s)
+  ok 294 browser-tests\tasks\taskExtensionLaunch.spec.ts:142:3 › 目录入口 omp-model-cost 按原路径交给 agent 且不执行入口内容 (2.6s)
+(node:72480) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ok 300 browser-tests\zones\htmlReaderRecovery.spec.ts:84:1 › 失效 HTML 链接保留恢复目标，可重试或返回 zone (1.1s)
+  ok 304 browser-tests\tasks\taskExtensionLaunch.spec.ts:164:5 › 自动入口检查 omp-model-cost/missing 在页面及HTTP拒绝且无三个副作用 (1.2s)
+  x  301 browser-tests\scheduler\scriptMigrationAcceptance.spec.ts:13:1 › P23 migrated creator and dedicated saver match complete public definitions and create/revise references (1.0s)
+  ok 299 browser-tests\chats\resume\chatResumeIntegrity.spec.ts:132:5 › omp filtered mismatch keeps authoritative result and prior degradation on HTTP and page (2.2s)
+  ok 303 browser-tests\scheduler\bots\schedulerBotProblems.spec.ts:195:3 › P20 P22 P29 bot structure rejects null output_rule without hiding normal bots (1.4s)
+  x  302 browser-tests\tasks\staleSelectionRecovery.spec.ts:95:1 › 已移除的模型仍可辨认，导航不修正，显式更换后保存准确 (1.8s)
+  ok 306 browser-tests\tasks\taskExtensionLaunch.spec.ts:164:5 › 自动入口检查 omp-model-cost/unreadable 在页面及HTTP拒绝且无三个副作用 (1.1s)
+(node:65804) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ok 308 browser-tests\scheduler\bots\schedulerBotProblems.spec.ts:195:3 › P20 P22 P29 bot structure rejects wrong type output_rule without hiding normal bots (1.0s)
+  ok 305 browser-tests\zones\htmlReaderWebkit.spec.ts:18:1 › WebKit 禁脚本阅读器记录滚动并在刷新后恢复 (2.1s)
+  ok 309 browser-tests\tasks\taskExtensionLaunch.spec.ts:196:3 › 前置配置检查 metadata-missing 的公开创建和实际页面无外部副作用 (975ms)
+  ok 310 browser-tests\scheduler\bots\schedulerBotProblems.spec.ts:195:3 › P20 P22 P29 bot structure rejects unknown root field without hiding normal bots (1.1s)
+  x  265 browser-tests\scheduler\maps\schedulerNodeEditing.spec.ts:551:1 › modified node drafts confirm return, Map and page switches, application refresh and native browser refresh (12.8s)
+  x  311 browser-tests\tasks\staleSelectionRecovery.spec.ts:126:1 › 适用 thinking 被移除时保留原级别，用户明确改选后才能保存创建 (1.5s)
+  ok 312 browser-tests\tasks\taskExtensionLaunch.spec.ts:196:3 › 前置配置检查 metadata-unreadable 的公开创建和实际页面无外部副作用 (1.0s)
+  ok 313 browser-tests\scheduler\bots\schedulerBotProblems.spec.ts:195:3 › P20 P22 P29 bot structure rejects legacy version one without hiding normal bots (935ms)
+(node:16640) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  x  273 browser-tests\suites\suiteReferences.spec.ts:82:1 › pstack P1: only OMP can select, save and launch the shipped pstack Suite (12.1s)
+(node:74080) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ok 314 browser-tests\tasks\taskExtensionLaunch.spec.ts:196:3 › 前置配置检查 metadata-syntax 的公开创建和实际页面无外部副作用 (919ms)
+  ok 315 browser-tests\scheduler\bots\schedulerBotProblems.spec.ts:195:3 › P20 P22 P29 bot structure rejects unsupported version without hiding normal bots (1.1s)
+  ok 317 browser-tests\suites\suiteReferences.spec.ts:197:1 › P33 browser refuses deletion and lists all referencing Tasks without changing them (956ms)
+  ok 318 browser-tests\tasks\taskExtensionLaunch.spec.ts:196:3 › 前置配置检查 metadata-duplicate 的公开创建和实际页面无外部副作用 (899ms)
+  ok 319 browser-tests\scheduler\bots\schedulerBotProblems.spec.ts:195:3 › P20 P22 P29 bot structure rejects fractional version without hiding normal bots (1.0s)
+  ok 316 browser-tests\tasks\staleSelectionRecovery.spec.ts:161:3 › 旧页面移除模型后保存及创建按当前目录拒绝 (1.8s)
+  ok 320 browser-tests\suites\suiteReferences.spec.ts:228:1 › P18 browser retains and marks missing central MCP references and refuses saving them (1.0s)
+  ok 321 browser-tests\tasks\taskExtensionLaunch.spec.ts:196:3 › 前置配置检查 metadata-relation 的公开创建和实际页面无外部副作用 (903ms)
+  ok 322 browser-tests\scheduler\bots\schedulerBotProblems.spec.ts:195:3 › P20 P22 P29 bot structure rejects legacy implementation without hiding normal bots (1.0s)
+  ok 324 browser-tests\tasks\taskExtensionLaunch.spec.ts:196:3 › 前置配置检查 task-model 的公开创建和实际页面无外部副作用 (831ms)
+  ok 323 browser-tests\tasks\staleSelectionRecovery.spec.ts:161:3 › 旧页面改变模型 Agent 适用关系后保存及创建按当前目录拒绝 (1.5s)
+  ok 325 browser-tests\scheduler\bots\schedulerBotProblems.spec.ts:195:3 › P20 P22 P29 bot structure rejects legacy inputs without hiding normal bots (950ms)
+  x  326 browser-tests\tasks\taskExtensionLaunch.spec.ts:196:3 › 前置配置检查 task-thinking 的公开创建和实际页面无外部副作用 (1.0s)
+(node:11004) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ok 328 browser-tests\scheduler\bots\schedulerBotProblems.spec.ts:195:3 › P20 P22 P29 bot structure rejects legacy outputs without hiding normal bots (1.1s)
+  ok 327 browser-tests\tasks\staleSelectionRecovery.spec.ts:161:3 › 旧页面移除适用 thinking后保存及创建按当前目录拒绝 (1.5s)
+  ok 330 browser-tests\scheduler\bots\schedulerBotProblems.spec.ts:195:3 › P20 P22 P29 bot structure rejects legacy planning guide without hiding normal bots (953ms)
+  x   11 browser-tests\chats\creation\nativeScripts.spec.ts:16:1 › native scheduler hands original W1/W2 Script Bot outputs to a W3 end Chat (1.5m)
+  x  331 browser-tests\tasks\staleSelectionRecovery.spec.ts:195:1 › 同一真实持久文件的未知模型不阻止有效 Task 读取编辑和创建 (1.1s)
+(node:29732) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ok 332 browser-tests\scheduler\bots\schedulerBotProblems.spec.ts:195:3 › P20 P22 P29 bot structure rejects legacy node guide without hiding normal bots (883ms)
+  ok 230 browser-tests\chats\resume\chatResumeExtensions.spec.ts:14:3 › omp page shows each filtered extension and preserves empty-set uncertainty @time-contract (31.8s)
+  ok 334 browser-tests\scheduler\bots\schedulerBotProblems.spec.ts:195:3 › P20 P22 P29 bot structure rejects legacy use_when without hiding normal bots (946ms)
+  ok 335 browser-tests\scheduler\bots\schedulerBotProblems.spec.ts:195:3 › P20 P22 P29 bot structure rejects nontext Task reference without hiding normal bots (863ms)
+  ok 336 browser-tests\scheduler\bots\schedulerBotProblems.spec.ts:224:1 › P22 explicit empty descriptions named objects and long text are valid rather than omitted (826ms)
+  ok 337 browser-tests\scheduler\bots\schedulerBotProblems.spec.ts:255:1 › P5 P35 missing bot ID stays distinct from an empty directory and preserves all definitions (935ms)
+  ok 252 browser-tests\chats\resume\chatResumeTimeout.spec.ts:13:3 › omp managed registration timeout shows the retained target without claiming Resume success @time-contract (31.0s)
+  x  329 browser-tests\tasks\taskExtensionLaunch.spec.ts:196:3 › 前置配置检查 task-skill 的公开创建和实际页面无外部副作用 (10.9s)
+(node:72036) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ok 338 browser-tests\tasks\taskExtensionLaunch.spec.ts:196:3 › 前置配置检查 task-agent 的公开创建和实际页面无外部副作用 (1.0s)
+  x  333 browser-tests\tasks\staleSelectionRecovery.spec.ts:237:3 › 运行中损坏元数据明确失败，同一实例修复后使用新选项及映射 (11.9s)
+(node:42144) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ok 307 browser-tests\chats\resume\chatResumeIntegrity.spec.ts:132:5 › omp filtered confirm keeps authoritative result and prior degradation on HTTP and page @time-contract (31.6s)
+  ok 340 browser-tests\chats\resume\chatResumeIntegrity.spec.ts:132:5 › omp filtered focus keeps authoritative result and prior degradation on HTTP and page (1.5s)
+  ok 341 browser-tests\chats\resume\chatResumeIntegrity.spec.ts:178:5 › pi session does not invent unreached fallback strategies (1.3s)
+  x  339 browser-tests\tasks\staleSelectionRecovery.spec.ts:237:3 › 运行中移走元数据明确失败，同一实例修复后使用新选项及映射 (11.9s)
+  ok 342 browser-tests\chats\resume\chatResumeIntegrity.spec.ts:178:5 › pi workspace-query does not invent unreached fallback strategies (1.3s)
+  ok 343 browser-tests\chats\resume\chatResumeIntegrity.spec.ts:178:5 › pi missing-default does not invent unreached fallback strategies (1.3s)
+  ok 344 browser-tests\chats\resume\chatResumeIntegrity.spec.ts:178:5 › omp session does not invent unreached fallback strategies (1.3s)
+  ok 345 browser-tests\chats\resume\chatResumeIntegrity.spec.ts:178:5 › omp workspace-query does not invent unreached fallback strategies (1.4s)
+  ok 346 browser-tests\chats\resume\chatResumeIntegrity.spec.ts:178:5 › omp missing-default does not invent unreached fallback strategies (1.3s)
+  ok 347 browser-tests\chats\resume\chatResumeIntegrity.spec.ts:216:5 › pi filtered rejects overlapping requests and cannot navigate an unconfirmed target as a Resume (1.4s)
+  ok 348 browser-tests\chats\resume\chatResumeIntegrity.spec.ts:216:5 › pi discovery rejects overlapping requests and cannot navigate an unconfirmed target as a Resume (970ms)
+  ok 349 browser-tests\chats\resume\chatResumeIntegrity.spec.ts:216:5 › omp filtered rejects overlapping requests and cannot navigate an unconfirmed target as a Resume (1.5s)
+  ok 350 browser-tests\chats\resume\chatResumeIntegrity.spec.ts:216:5 › omp discovery rejects overlapping requests and cannot navigate an unconfirmed target as a Resume (970ms)
+  x  189 browser-tests\scheduler\maps\schedulerNodeDeletion.spec.ts:29:1 › P30 deleting a Map retains its Run and frozen workflow graph (1.5m)
+(node:57148) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ok 351 browser-tests\scheduler\maps\schedulerNodeDeletion.spec.ts:82:1 › P20 referenced node deletion is refused by the page and direct production requests with the dependent identity (850ms)
+  ok 352 browser-tests\scheduler\maps\schedulerNodeDeletion.spec.ts:103:1 › P23 P27 P31 cancellation preserves bytes and confirmed deletion updates all current views through the last node (925ms)
+  ok 353 browser-tests\scheduler\maps\schedulerNodeDeletion.spec.ts:162:3 › P24 final deletion rejects external-target made after confirmation opens (698ms)
+  ok 354 browser-tests\scheduler\maps\schedulerNodeDeletion.spec.ts:162:3 › P24 final deletion rejects external-dependent made after confirmation opens (665ms)
+  ok 355 browser-tests\scheduler\maps\schedulerNodeDeletion.spec.ts:162:3 › P24 final deletion rejects application-dependent made after confirmation opens (696ms)
+  ok 356 browser-tests\scheduler\maps\schedulerNodeDeletion.spec.ts:162:3 › P24 final deletion rejects removed-target made after confirmation opens (669ms)
+  x  213 browser-tests\scheduler\maps\schedulerReload.spec.ts:77:1 › P26 @time-contract late selection responses cannot replace current graph node or expanded bot (1.5m)
+(node:5840) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ok 357 browser-tests\scheduler\maps\schedulerNodeDeletion.spec.ts:162:3 › P24 final deletion rejects invalid-map made after confirmation opens (730ms)
+  ok 359 browser-tests\scheduler\maps\schedulerNodeDeletion.spec.ts:162:3 › P24 final deletion rejects removed-map made after confirmation opens (729ms)
+  ok 358 browser-tests\scheduler\maps\schedulerReload.spec.ts:77:1 › P26 @time-contract late reload responses cannot replace current graph node or expanded bot (1.2s)
+  ok 360 browser-tests\scheduler\maps\schedulerNodeDeletion.spec.ts:201:1 › unreadable or invalid Map and ambiguous identities never authorize deletion or show final confirmation (906ms)
+  ok 361 browser-tests\scheduler\maps\schedulerReload.spec.ts:149:1 › Scheduler tab refresh @time-contract cannot replace a subsequently selected Map (671ms)
+
+  ok 362 browser-tests\scheduler\maps\schedulerNodeDeletion.spec.ts:241:1 › filesystem deletion commit failure is explicit and preserves definitions until a new confirmed retry (820ms)
+  ok 363 browser-tests\scheduler\maps\schedulerReload.spec.ts:202:1 › P25 explicit reload replaces dependencies parameters and every bot field without restarting (1.0s)
+
+
+  1) browser-tests\app\navigation.spec.ts:8:1 › P2/P4: keyboard opens a same-page server view and returns to each originating tab 
+
+    Error: expect(locator).toHaveText(expected) failed
+
+    Locator: getByRole('tab', { selected: true })
+    Expected: "pi-durable"
+    Error: strict mode violation: getByRole('tab', { selected: true }) resolved to 2 elements:
+        1) <button role="tab" type="button" id="tab-durable" aria-selected="true" data-testid="tab-durable" aria-controls="panel-durable" class="layout-nav-item is-active">…</button> aka getByTestId('tab-durable')
+        2) <button role="tab" tabindex="0" type="button" aria-selected="true" class="zone-dialog__cancel" id="durable-view-conversation" aria-controls="durable-panel-conversation">对话</button> aka getByRole('tab', { name: '对话' })
+
+    Call log:
+      - Expect "toHaveText" getByRole('tab', { selected: true }) with timeout 10000ms
+      - waiting for getByRole('tab', { selected: true })
+
+
+      27 |   for (const [index, label] of ['pi-durable', 'chat', 'zone', 'task', 'suite', 'bot', 'scheduler', 'trigger', 'config'].entries()) {
+      28 |     if (index > 0) await page.keyboard.press('ArrowRight')
+    > 29 |     await expect(page.getByRole('tab', { selected: true })).toHaveText(label)
+         |                                                             ^
+      30 |     for (let i = 0; i <= index; i++) await page.keyboard.press('Shift+Tab')
+      31 |     await expect(page.getByRole('button', { name: 'server', exact: true })).toBeFocused()
+      32 |     await page.keyboard.press(index % 2 === 0 ? 'Enter' : 'Space')
+        at C:\Users\hugos\AppData\Local\Temp\hyper-ticket-3QJqcR\frontend\browser-tests\app\navigation.spec.ts:29:61
+
+    Error Context: test-results\app-navigation-P2-P4-keybo-147b2-rns-to-each-originating-tab\error-context.md
+
+  2) browser-tests\chats\creation\nativeApprovalForm.spec.ts:10:1 › native chief Map approval edits parameters and sends reject feedback through the form 
+
+    Error: {"chatId":"2a17e9467773e3725968bbf54c302c68","runId":"875eba9c9358138b8a78e7ef81429aef","name":"Native form chief","zoneId":"form-zone","model":"fixture/mechanical","thinking":"off","status":"failed","failure":{"code":"initialization-timeout","message":"未在时限内确认 pi-durable 对话就绪。"},"sourceTaskId":"task-18ef96af05fa217c-1","launchOptions":{"agent":"pi-durable","model":"native-model","thinking":"off","skill":null,"prompt":"","chatNameRule":"{task.name}","input":"NATIVE-FORM-CHIEF"},"purpose":"chief","confirmations":[],"phases":[],"messages":[],"working":false}
+
+    expect(received).toBe(expected) // Object.is equality
+
+    Expected: 201
+    Received: 502
+
+      84 |     await page.getByTestId('chat-create-submit').click()
+      85 |     const launch = await launchResponse
+    > 86 |     expect(launch.status(), await launch.text()).toBe(201)
+         |                                                  ^
+      87 |     const identity = await launch.json() as { chatId: string; runId: string }
+      88 |     const chatUrl = server.baseURL + chatsPath + '/' + identity.chatId
+      89 |     await expect(page.getByRole('button', { name: '批准本次操作', exact: true })).toBeVisible()
+        at C:\Users\hugos\AppData\Local\Temp\hyper-ticket-3QJqcR\frontend\browser-tests\chats\creation\nativeApprovalForm.spec.ts:86:50
+
+    Error Context: test-results\chats-creation-nativeAppro-e990b-t-feedback-through-the-form\error-context.md
+
+  3) browser-tests\chats\creation\nativeChiefTask.spec.ts:8:45 › native chief delegates pi Task without waiting and reads its later report 
+
+    Error: {"chatId":"521c4d319f61dfd47ce1d31ba2f1069b","runId":"bee28db22828d058c258f28a63909065","name":"Direct Task chief","zoneId":"chief-task-zone","model":"fixture/mechanical","thinking":"off","status":"failed","failure":{"code":"initialization-timeout","message":"未在时限内确认 pi-durable 对话就绪。"},"sourceTaskId":"task-18ef96af0a58a748-1","launchOptions":{"agent":"pi-durable","model":"native-model","thinking":"off","skill":null,"prompt":"","chatNameRule":"{task.name}","input":"TASK-DELEGATE-REFUSE"},"purpose":"chief","confirmations":[],"phases":[],"messages":[],"working":false}
+
+    expect(received).toBe(expected) // Object.is equality
+
+    Expected: true
+    Received: false
+
+      92 |     await page.getByTestId('chat-create-submit').click()
+      93 |     const launched = await launchResponse
+    > 94 |     expect(launched.ok(), await launched.text()).toBe(true)
+         |                                                  ^
+      95 |     const identity = await launched.json()
+      96 |     const chatUrl = server.baseURL + '/api/chats/pi-durable/' + identity.chatId
+      97 |     await expect(page.getByRole('heading', { name: '确认 Bot 委派启动', exact: true })).toBeVisible()
+        at C:\Users\hugos\AppData\Local\Temp\hyper-ticket-3QJqcR\frontend\browser-tests\chats\creation\nativeChiefTask.spec.ts:94:50
+
+    attachment #2: backend-log (text/plain) ────────────────────────────────────────────────────────
+    [herdr-bot] 主界面已启动
+    [herdr-bot] 配置文件：C:\Users\hugos\AppData\Local\Temp\herdr-bot browser dretiO\herdr-bot.toml
+    [herdr-bot] 启动操作：C:\Users\hugos\AppData\Local\Temp\hyper-ticket-3QJqcR\fixtures\operations\success.bat（工作目录 C:\Users\hugos\AppData\Local\Temp\hyper-ticket-3QJqcR\fixtures\operations）
+    [herdr-...
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: test-results\chats-creation-nativeChief-6bfa6--and-reads-its-later-report\error-context.md
+
+  4) browser-tests\chats\creation\nativeChiefTask.spec.ts:8:45 › native chief delegates omp Task without waiting and reads its later report 
+
+    Error: {"chatId":"8e5be0d9aeb31311f0d363a3c3430a96","runId":"ceb7b42501089a0b97b9163e46609177","name":"Direct Task chief","zoneId":"chief-task-zone","model":"fixture/mechanical","thinking":"off","status":"failed","failure":{"code":"initialization-timeout","message":"未在时限内确认 pi-durable 对话就绪。"},"sourceTaskId":"task-18ef96b6ad207760-1","launchOptions":{"agent":"pi-durable","model":"native-model","thinking":"off","skill":null,"prompt":"","chatNameRule":"{task.name}","input":"TASK-DELEGATE-REFUSE"},"purpose":"chief","confirmations":[],"phases":[],"messages":[],"working":false}
+
+    expect(received).toBe(expected) // Object.is equality
+
+    Expected: true
+    Received: false
+
+      92 |     await page.getByTestId('chat-create-submit').click()
+      93 |     const launched = await launchResponse
+    > 94 |     expect(launched.ok(), await launched.text()).toBe(true)
+         |                                                  ^
+      95 |     const identity = await launched.json()
+      96 |     const chatUrl = server.baseURL + '/api/chats/pi-durable/' + identity.chatId
+      97 |     await expect(page.getByRole('heading', { name: '确认 Bot 委派启动', exact: true })).toBeVisible()
+        at C:\Users\hugos\AppData\Local\Temp\hyper-ticket-3QJqcR\frontend\browser-tests\chats\creation\nativeChiefTask.spec.ts:94:50
+
+    attachment #2: backend-log (text/plain) ────────────────────────────────────────────────────────
+    [herdr-bot] 主界面已启动
+    [herdr-bot] 配置文件：C:\Users\hugos\AppData\Local\Temp\herdr-bot browser 5tgPMA\herdr-bot.toml
+    [herdr-bot] 启动操作：C:\Users\hugos\AppData\Local\Temp\hyper-ticket-3QJqcR\fixtures\operations\success.bat（工作目录 C:\Users\hugos\AppData\Local\Temp\hyper-ticket-3QJqcR\fixtures\operations）
+    [herdr-...
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: test-results\chats-creation-nativeChief-4e445--and-reads-its-later-report\error-context.md
+
+  5) browser-tests\chats\creation\nativeExternal.spec.ts:9:45 › native nested Map retains pi Task and Suite launch and consumes its result 
+
+    Error: {"chatId":"446b50a8561eba1d22621946f0a16c68","runId":"a6f44ee3b757d219b60290d3cd1ba698","name":"Native external chief","zoneId":"external-zone","model":"fixture/mechanical","thinking":"off","status":"failed","failure":{"code":"initialization-timeout","message":"未在时限内确认 pi-durable 对话就绪。"},"sourceTaskId":"task-18ef96af21035b14-2","launchOptions":{"agent":"pi-durable","model":"native-model","thinking":"off","skill":null,"prompt":"","chatNameRule":"{task.name}","input":"Run external.json and return its result."},"purpose":"chief","confirmations":[],"phases":[],"messages":[],"working":false}
+
+    expect(received).toBe(expected) // Object.is equality
+
+    Expected: true
+    Received: false
+
+      123 |     await page.getByTestId('chat-create-submit').click()
+      124 |     const launched = await launchResponse
+    > 125 |     expect(launched.ok(), await launched.text()).toBe(true)
+          |                                                  ^
+      126 |     const identity = await launched.json()
+      127 |     await page.getByRole('button', { name: '批准本次操作', exact: true }).click()
+      128 |     await expect.poll(() => server.herdrCalls().filter(call => call.kind === 'agent_start').length).toBe(1)
+        at C:\Users\hugos\AppData\Local\Temp\hyper-ticket-3QJqcR\frontend\browser-tests\chats\creation\nativeExternal.spec.ts:125:50
+
+    attachment #2: backend-log (text/plain) ────────────────────────────────────────────────────────
+    [herdr-bot] 主界面已启动
+    [herdr-bot] 配置文件：C:\Users\hugos\AppData\Local\Temp\herdr-bot browser hrZlc3\herdr-bot.toml
+    [herdr-bot] 启动操作：C:\Users\hugos\AppData\Local\Temp\hyper-ticket-3QJqcR\fixtures\operations\success.bat（工作目录 C:\Users\hugos\AppData\Local\Temp\hyper-ticket-3QJqcR\fixtures\operations）
+    [herdr-...
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: test-results\chats-creation-nativeExter-aad63-nch-and-consumes-its-result\error-context.md
+
+  6) browser-tests\chats\creation\nativeExternal.spec.ts:9:45 › native nested Map retains omp Task and Suite launch and consumes its result 
+
+    Error: {"chatId":"c69955afbcd9470129e033fc69de05fa","runId":"00f0c562e8bdc33455e95131f340bd74","name":"Native external chief","zoneId":"external-zone","model":"fixture/mechanical","thinking":"off","status":"failed","failure":{"code":"initialization-timeout","message":"未在时限内确认 pi-durable 对话就绪。"},"sourceTaskId":"task-18ef96b718ffaa64-2","launchOptions":{"agent":"pi-durable","model":"native-model","thinking":"off","skill":null,"prompt":"","chatNameRule":"{task.name}","input":"Run external.json and return its result."},"purpose":"chief","confirmations":[],"phases":[],"messages":[],"working":false}
+
+    expect(received).toBe(expected) // Object.is equality
+
+    Expected: true
+    Received: false
+
+      123 |     await page.getByTestId('chat-create-submit').click()
+      124 |     const launched = await launchResponse
+    > 125 |     expect(launched.ok(), await launched.text()).toBe(true)
+          |                                                  ^
+      126 |     const identity = await launched.json()
+      127 |     await page.getByRole('button', { name: '批准本次操作', exact: true }).click()
+      128 |     await expect.poll(() => server.herdrCalls().filter(call => call.kind === 'agent_start').length).toBe(1)
+        at C:\Users\hugos\AppData\Local\Temp\hyper-ticket-3QJqcR\frontend\browser-tests\chats\creation\nativeExternal.spec.ts:125:50
+
+    attachment #2: backend-log (text/plain) ────────────────────────────────────────────────────────
+    [herdr-bot] 主界面已启动
+    [herdr-bot] 配置文件：C:\Users\hugos\AppData\Local\Temp\herdr-bot browser rXWZBV\herdr-bot.toml
+    [herdr-bot] 启动操作：C:\Users\hugos\AppData\Local\Temp\hyper-ticket-3QJqcR\fixtures\operations\success.bat（工作目录 C:\Users\hugos\AppData\Local\Temp\hyper-ticket-3QJqcR\fixtures\operations）
+    [herdr-...
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: test-results\chats-creation-nativeExter-70ac9-nch-and-consumes-its-result\error-context.md
+
+  7) browser-tests\chats\creation\nativeHandoff.spec.ts:18:1 › native nested Map delivers approved files back to the chief page 
+
+    Error: {"chatId":"cf0761bfad64c78c6bd848b455ff5a02","runId":"12777aa628eb197a0a85b6d2831dd12b","name":"Native handoff chief","zoneId":"native-handoff","model":"fixture/mechanical","thinking":"off","status":"failed","failure":{"code":"workflow-incompatible","message":"原 pi-durable workflow 与当前 Map 发起格式不兼容；未修改历史存储。"},"sourceTaskId":"task-18ef96af291a882c-1","launchOptions":{"agent":"pi-durable","model":"native-model","thinking":"off","skill":null,"prompt":"","chatNameRule":"{task.name}","input":"Produce and return the nested result."},"purpose":"chief","confirmations":[],"phases":[],"messages":[],"working":false}
+
+    expect(received).toBe(expected) // Object.is equality
+
+    Expected: true
+    Received: false
+
+      193 |     await page.getByTestId('chat-create-submit').click()
+      194 |     const launch = await launchResponse
+    > 195 |     expect(launch.ok(), await launch.text()).toBe(true)
+          |                                              ^
+      196 |     let identity = await launch.json()
+      197 |     const chatUrl = server.baseURL + '/api/chats/pi-durable/' + identity.chatId
+      198 |     await expect(page.getByRole('heading', { name: '确认 Bot 委派启动', exact: true })).toBeVisible()
+        at C:\Users\hugos\AppData\Local\Temp\hyper-ticket-3QJqcR\frontend\browser-tests\chats\creation\nativeHandoff.spec.ts:195:46
+
+    attachment #2: backend-log (text/plain) ────────────────────────────────────────────────────────
+    [herdr-bot] 主界面已启动
+    [herdr-bot] 配置文件：C:\Users\hugos\AppData\Local\Temp\herdr-bot browser ylLB70\herdr-bot.toml
+    [herdr-bot] 启动操作：C:\Users\hugos\AppData\Local\Temp\hyper-ticket-3QJqcR\fixtures\operations\success.bat（工作目录 C:\Users\hugos\AppData\Local\Temp\hyper-ticket-3QJqcR\fixtures\operations）
+    [herdr-...
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: test-results\chats-creation-nativeHando-40575-iles-back-to-the-chief-page\error-context.md
+
+  8) browser-tests\chats\creation\nativeHandoff.spec.ts:18:1 › native nested collect survives forced process exit and page Resume 
+
+    Error: {"chatId":"818a31ad5d5cc28bda02829f77aed106","runId":"62839f3f04caaa1aef320111ef5b2ecc","name":"Native handoff chief","zoneId":"native-handoff","model":"fixture/mechanical","thinking":"off","status":"failed","failure":{"code":"workflow-incompatible","message":"原 pi-durable workflow 与当前 Map 发起格式不兼容；未修改历史存储。"},"sourceTaskId":"task-18ef96b096b5ac6c-1","launchOptions":{"agent":"pi-durable","model":"native-model","thinking":"off","skill":null,"prompt":"","chatNameRule":"{task.name}","input":"Produce and return the nested result."},"purpose":"chief","confirmations":[],"phases":[],"messages":[],"working":false}
+
+    expect(received).toBe(expected) // Object.is equality
+
+    Expected: true
+    Received: false
+
+      193 |     await page.getByTestId('chat-create-submit').click()
+      194 |     const launch = await launchResponse
+    > 195 |     expect(launch.ok(), await launch.text()).toBe(true)
+          |                                              ^
+      196 |     let identity = await launch.json()
+      197 |     const chatUrl = server.baseURL + '/api/chats/pi-durable/' + identity.chatId
+      198 |     await expect(page.getByRole('heading', { name: '确认 Bot 委派启动', exact: true })).toBeVisible()
+        at C:\Users\hugos\AppData\Local\Temp\hyper-ticket-3QJqcR\frontend\browser-tests\chats\creation\nativeHandoff.spec.ts:195:46
+
+    attachment #2: backend-log (text/plain) ────────────────────────────────────────────────────────
+    [herdr-bot] 主界面已启动
+    [herdr-bot] 配置文件：C:\Users\hugos\AppData\Local\Temp\herdr-bot browser My0FGG\herdr-bot.toml
+    [herdr-bot] 启动操作：C:\Users\hugos\AppData\Local\Temp\hyper-ticket-3QJqcR\fixtures\operations\success.bat（工作目录 C:\Users\hugos\AppData\Local\Temp\hyper-ticket-3QJqcR\fixtures\operations）
+    [herdr-...
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: test-results\chats-creation-nativeHando-0e3da-rocess-exit-and-page-Resume\error-context.md
+
+  9) browser-tests\chats\creation\nativeScheduler.spec.ts:27:45 › scheduler starts and reopens a native manager with an external pi node (controlled mechanism) 
+
+    Error: {"code":"launch-unknown","message":"尚未确认本次发起是否已接纳。只能查询同一次发起。","previewId":"5d5ceae48301e6c8bbeb37a4e5c6a84e"}
+
+    expect(received).toBe(expected) // Object.is equality
+
+    Expected: true
+    Received: false
+
+      148 |     await dialog.getByRole('button', { name: '批准本次操作', exact: true }).click()
+      149 |     const committed = await commitResponse
+    > 150 |     expect(committed.ok(), await committed.text()).toBe(true)
+          |                                                    ^
+      151 |     const launch = await committed.json()
+      152 |     expect(launch.kind).toBe('durable')
+      153 |     expect(launch.chat).toMatchObject({ purpose: 'manager', thinking: 'low' })
+        at C:\Users\hugos\AppData\Local\Temp\hyper-ticket-3QJqcR\frontend\browser-tests\chats\creation\nativeScheduler.spec.ts:150:52
+
+    attachment #2: backend-log (text/plain) ────────────────────────────────────────────────────────
+    [herdr-bot] 主界面已启动
+    [herdr-bot] 配置文件：C:\Users\hugos\AppData\Local\Temp\herdr-bot browser 2dO8aG\herdr-bot.toml
+    [herdr-bot] 启动操作：C:\Users\hugos\AppData\Local\Temp\hyper-ticket-3QJqcR\fixtures\operations\success.bat（工作目录 C:\Users\hugos\AppData\Local\Temp\hyper-ticket-3QJqcR\fixtures\operations）
+    [herdr-...
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: test-results\chats-creation-nativeSched-f844f--node-controlled-mechanism-\error-context.md
+
+  10) browser-tests\chats\creation\nativeScheduler.spec.ts:27:45 › scheduler starts and reopens a native manager with an external omp node (controlled mechanism) 
+
+    Error: {"code":"launch-unknown","message":"尚未确认本次发起是否已接纳。只能查询同一次发起。","previewId":"1907d56056497e19fa3aecec7de1c570"}
+
+    expect(received).toBe(expected) // Object.is equality
+
+    Expected: true
+    Received: false
+
+      148 |     await dialog.getByRole('button', { name: '批准本次操作', exact: true }).click()
+      149 |     const committed = await commitResponse
+    > 150 |     expect(committed.ok(), await committed.text()).toBe(true)
+          |                                                    ^
+      151 |     const launch = await committed.json()
+      152 |     expect(launch.kind).toBe('durable')
+      153 |     expect(launch.chat).toMatchObject({ purpose: 'manager', thinking: 'low' })
+        at C:\Users\hugos\AppData\Local\Temp\hyper-ticket-3QJqcR\frontend\browser-tests\chats\creation\nativeScheduler.spec.ts:150:52
+
+    attachment #2: backend-log (text/plain) ────────────────────────────────────────────────────────
+    [herdr-bot] 主界面已启动
+    [herdr-bot] 配置文件：C:\Users\hugos\AppData\Local\Temp\herdr-bot browser Lj3Jtc\herdr-bot.toml
+    [herdr-bot] 启动操作：C:\Users\hugos\AppData\Local\Temp\hyper-ticket-3QJqcR\fixtures\operations\success.bat（工作目录 C:\Users\hugos\AppData\Local\Temp\hyper-ticket-3QJqcR\fixtures\operations）
+    [herdr-...
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: test-results\chats-creation-nativeSched-cf041--node-controlled-mechanism-\error-context.md
+
+  11) browser-tests\chats\creation\nativeScripts.spec.ts:16:1 › native scheduler hands original W1/W2 Script Bot outputs to a W3 end Chat 
+
+    Test timeout of 90000ms exceeded.
+
+    attachment #1: backend-log (text/plain) ────────────────────────────────────────────────────────
+    [herdr-bot] 主界面已启动
+    [herdr-bot] 配置文件：C:\Users\hugos\AppData\Local\Temp\herdr-bot browser Unq7HN\herdr-bot.toml
+    [herdr-bot] 启动操作：C:\Users\hugos\AppData\Local\Temp\hyper-ticket-3QJqcR\fixtures\operations\success.bat（工作目录 C:\Users\hugos\AppData\Local\Temp\hyper-ticket-3QJqcR\fixtures\operations）
+    [herdr-...
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: test-results\chats-creation-nativeScrip-23cb8-ot-outputs-to-a-W3-end-Chat\error-context.md
+
+  12) browser-tests\chats\creation\nativeWorkflow.spec.ts:10:1 › native candidate approval survives page and execution reopen without a second delegation 
+
+    Error: {"chatId":"8321eb4b3357affa171b82320a7b43f2","runId":"3d70be2dbdbb10a8cb1b6ce16d526413","name":"Native chief","zoneId":"native-zone","model":"fixture/mechanical","thinking":"off","status":"failed","failure":{"code":"initialization-timeout","message":"未在时限内确认 pi-durable 对话就绪。"},"sourceTaskId":"task-18ef96af85946398-1","launchOptions":{"agent":"pi-durable","model":"native-model","thinking":"off","skill":null,"prompt":"","chatNameRule":"{task.name}","input":"NATIVE-DELEGATE-1"},"purpose":"chief","confirmations":[],"phases":[],"messages":[],"working":false}
+
+    expect(received).toBe(expected) // Object.is equality
+
+    Expected: 201
+    Received: 502
+
+      100 |     await page.getByTestId('chat-create-submit').click()
+      101 |     const launch = await launchResponse
+    > 102 |     expect(launch.status(), await launch.text()).toBe(201)
+          |                                                  ^
+      103 |     let identity = await launch.json() as { chatId: string; runId: string; conversationId: number }
+      104 |     const chatUrl = relay.baseURL + chatsPath + '/' + identity.chatId
+      105 |     const current = async () => {
+        at C:\Users\hugos\AppData\Local\Temp\hyper-ticket-3QJqcR\frontend\browser-tests\chats\creation\nativeWorkflow.spec.ts:102:50
+
+    attachment #2: backend-log (text/plain) ────────────────────────────────────────────────────────
+    [herdr-bot] 主界面已启动
+    [herdr-bot] 配置文件：C:\Users\hugos\AppData\Local\Temp\herdr-bot browser uJXAqd\herdr-bot.toml
+    [herdr-bot] 启动操作：C:\Users\hugos\AppData\Local\Temp\hyper-ticket-3QJqcR\fixtures\operations\success.bat（工作目录 C:\Users\hugos\AppData\Local\Temp\hyper-ticket-3QJqcR\fixtures\operations）
+    [herdr-...
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: test-results\chats-creation-nativeWorkf-c476b-without-a-second-delegation\error-context.md
+
+  13) browser-tests\scheduler\bots\schedulerBotEditing.spec.ts:380:1 › modified bot drafts confirm bot selection, return, tab and server navigation, app refresh and browser refresh 
+
+    Error: expect(locator).toHaveAttribute(expected) failed
+
+    Locator:  getByTestId('tab-sessions')
+    Expected: "true"
+    Received: "false"
+    Timeout:  10000ms
+
+    Call log:
+      - Expect "toHaveAttribute" getByTestId('tab-sessions') with timeout 10000ms
+      - waiting for getByTestId('tab-sessions')
+        24 × locator resolved to <button role="tab" type="button" id="tab-sessions" aria-selected="false" class="layout-nav-item" data-testid="tab-sessions" aria-controls="panel-sessions">…</button>
+           - unexpected value "false"
+
+
+      436 |     }
+      437 |     else if (action === 'tab') await expect(page.getByTestId('tab-tasks')).toHaveAttribute('aria-selected', 'true')
+    > 438 |     else if (action === 'keyboard-tab') await expect(page.getByTestId('tab-sessions')).toHaveAttribute('aria-selected', 'true')
+          |                                                                                        ^
+      439 |     else if (action === 'hash') await expect(page.getByTestId('tab-workflow')).toHaveAttribute('aria-selected', 'true')
+      440 |     else if (action === 'server') await expect(page.getByTestId('server-page')).toBeVisible()
+      441 |     else await expect(page.getByRole('region', { name: '共享 Bot 列表', exact: true })).toBeVisible()
+        at C:\Users\hugos\AppData\Local\Temp\hyper-ticket-3QJqcR\frontend\browser-tests\scheduler\bots\schedulerBotEditing.spec.ts:438:88
+
+    Error Context: test-results\scheduler-bots-schedulerBo-fc75f-refresh-and-browser-refresh\error-context.md
+
+  14) browser-tests\scheduler\bots\schedulerBotProblems.spec.ts:112:1 › P5 P35 duplicate identity diagnoses every conflicting file in list and node preview without choosing a winner 
+
+    Error: expect(locator).toHaveCount(expected) failed
+
+    Locator:  getByRole('region', { name: '共享 Bot 列表', exact: true }).getByRole('button')
+    Expected: 1
+    Received: 2
+    Timeout:  10000ms
+
+    Call log:
+      - Expect "toHaveCount" getByRole('region', { name: '共享 Bot 列表', exact: true }).getByRole('button') with timeout 10000ms
+      - waiting for getByRole('region', { name: '共享 Bot 列表', exact: true }).getByRole('button')
+        23 × locator resolved to 2 elements
+           - unexpected value "2"
+
+
+      132 |   const detail = page.getByRole('region', { name: 'Bot 预览', exact: true })
+      133 |   const listing = page.getByRole('region', { name: '共享 Bot 列表', exact: true })
+    > 134 |   await expect(listing.getByRole('button')).toHaveCount(1)
+          |                                             ^
+      135 |   for (const text of ['冲突', 'problem', 'first.json', 'second.json']) await expect(issues).toContainText(text)
+      136 |   await listing.getByRole('button', { name: '正常能力说明 · normal', exact: true }).click()
+      137 |   await expect(detail.getByText('正常能力说明', { exact: true })).toBeVisible()
+        at C:\Users\hugos\AppData\Local\Temp\hyper-ticket-3QJqcR\frontend\browser-tests\scheduler\bots\schedulerBotProblems.spec.ts:134:45
+
+    Error Context: test-results\scheduler-bots-schedulerBo-c57e3-w-without-choosing-a-winner\error-context.md
+
+  15) browser-tests\scheduler\maps\schedulerNodeDeletion.spec.ts:29:1 › P30 deleting a Map retains its Run and frozen workflow graph 
+
+    Test timeout of 90000ms exceeded.
+
+    Error: locator.click: Test timeout of 90000ms exceeded.
+    Call log:
+      - waiting for getByRole('tab', { name: 'workflow', exact: true })
+
+
+      56 |   expect(inventory(directory)).toEqual(records)
+      57 |
+    > 58 |   await page.getByRole('tab', { name: 'workflow', exact: true }).click()
+         |                                                                  ^
+      59 |   const retained = page.locator('a[href="#workflow/retained-run"]')
+      60 |   await expect(retained).toBeVisible()
+      61 |   await retained.click()
+        at C:\Users\hugos\AppData\Local\Temp\hyper-ticket-3QJqcR\frontend\browser-tests\scheduler\maps\schedulerNodeDeletion.spec.ts:58:66
+
+    Error Context: test-results\scheduler-maps-schedulerNo-07e2d-n-and-frozen-workflow-graph\error-context.md
+
+  16) browser-tests\scheduler\maps\schedulerNodeEditing.spec.ts:551:1 › modified node drafts confirm return, Map and page switches, application refresh and native browser refresh 
+
+    Error: expect(locator).toHaveAttribute(expected) failed
+
+    Locator:  getByTestId('tab-sessions')
+    Expected: "true"
+    Received: "false"
+    Timeout:  10000ms
+
+    Call log:
+      - Expect "toHaveAttribute" getByTestId('tab-sessions') with timeout 10000ms
+      - waiting for getByTestId('tab-sessions')
+        24 × locator resolved to <button role="tab" type="button" id="tab-sessions" aria-selected="false" class="layout-nav-item" data-testid="tab-sessions" aria-controls="panel-sessions">…</button>
+           - unexpected value "false"
+
+
+      603 |         else if (action === 'bot-tab') await expect(page.getByRole('region', { name: '共享 Bot 列表', exact: true })).toBeVisible()
+      604 |         else if (action === 'tab') await expect(page.getByTestId('tab-tasks')).toHaveAttribute('aria-selected', 'true')
+    > 605 |         else if (action === 'keyboard-tab') await expect(page.getByTestId('tab-sessions')).toHaveAttribute('aria-selected', 'true')
+          |                                                                                            ^
+      606 |         else if (action === 'server') await expect(page.getByTestId('server-page')).toBeVisible()
+      607 |         else await expect(page.getByRole('region', { name: 'Map 预览', exact: true })).toBeVisible()
+      608 |       }
+        at C:\Users\hugos\AppData\Local\Temp\hyper-ticket-3QJqcR\frontend\browser-tests\scheduler\maps\schedulerNodeEditing.spec.ts:605:92
+
+    Error Context: test-results\scheduler-maps-schedulerNo-084b8--and-native-browser-refresh\error-context.md
+
+  17) browser-tests\scheduler\maps\schedulerReload.spec.ts:77:1 › P26 @time-contract late selection responses cannot replace current graph node or expanded bot 
+
+    Test timeout of 90000ms exceeded.
+
+    Error Context: test-results\scheduler-maps-schedulerRe-999e1--graph-node-or-expanded-bot\error-context.md
+
+  18) browser-tests\scheduler\scriptMigrationAcceptance.spec.ts:13:1 › P23 migrated creator and dedicated saver match complete public definitions and create/revise references 
+
+    Error: ENOENT: no such file or directory, copyfile 'C:\Users\hugos\AppData\Local\Temp\hyper-ticket-3QJqcR\meta-data\workflow-maps\create-bot-wrapper.json' -> 'C:\Users\hugos\AppData\Local\Temp\herdr-bot browser Gautko\process-cwd\meta-data\workflow-maps\create-bot-wrapper.json'
+
+      25 |     const mapDir = path.join(server.cwd, 'meta-data', 'workflow-maps')
+      26 |     fs.mkdirSync(mapDir, { recursive: true })
+    > 27 |     for (const file of mapFiles) fs.copyFileSync(path.join(root, 'meta-data', 'workflow-maps', file), path.join(mapDir, file))
+         |                                     ^
+      28 |     const expected: Record<string, unknown> = {}
+      29 |     for (const [file, id, capability] of [
+      30 |       ['bot-1793348060748020300-25960-2.json', 'create-blank-bot', 'create-blank-bot.ts'],
+        at C:\Users\hugos\AppData\Local\Temp\hyper-ticket-3QJqcR\frontend\browser-tests\scheduler\scriptMigrationAcceptance.spec.ts:27:37
+
+    Error Context: test-results\scheduler-scriptMigrationA-997e5-nd-create-revise-references\error-context.md
+
+  19) browser-tests\suites\suiteReferences.spec.ts:82:1 › pstack P1: only OMP can select, save and launch the shipped pstack Suite 
+
+    Error: expect(locator).toHaveText(expected) failed
+
+    Locator: getByTestId('chat-creation-dialog').getByTestId('chat-create-success')
+    Expected: "创建成功，初始指示已提交"
+    Timeout: 10000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toHaveText" getByTestId('chat-creation-dialog').getByTestId('chat-create-success') with timeout 10000ms
+      - waiting for getByTestId('chat-creation-dialog').getByTestId('chat-create-success')
+
+
+      158 |   await dialog.getByTestId('chat-input').fill('P1 owned input')
+      159 |   await dialog.getByTestId('chat-create-submit').click()
+    > 160 |   await expect(dialog.getByTestId('chat-create-success')).toHaveText('创建成功，初始指示已提交')
+          |                                                           ^
+      161 |   const calls = server.herdrCalls()
+      162 |   const tabs = server.herdrTabs()
+      163 |   expect(tabs).toHaveLength(1)
+        at C:\Users\hugos\AppData\Local\Temp\hyper-ticket-3QJqcR\frontend\browser-tests\suites\suiteReferences.spec.ts:160:59
+
+    Error Context: test-results\suites-suiteReferences-pst-fd956-ch-the-shipped-pstack-Suite\error-context.md
+
+  20) browser-tests\suites\suites.spec.ts:12:1 › P3 manages an unreferenced Suite through the main interface and authoritative file 
+
+    Error: expect(received).toEqual(expected) // deep equality
+
+    Expected: ArrayContaining [ObjectContaining {"id": "omp-connect-bot", "kind": "fixed", "roles": ["standalone", "manager", "node", "chief", "chief-delegated"]}, ObjectContaining {"id": "pi-connect-bot", "kind": "fixed", "roles": ["standalone", "manager", "node", "chief", "chief-delegated"]}]
+    Received: [{"agent": "omp", "entrypoint": "C:\\Users\\hugos\\AppData\\Local\\Temp\\herdr-bot browser oIJsxD\\extensions\\omp-herdr-agent-state.ts", "id": "omp-herdr-agent-state", "kind": "fixed", "label": "herdr-agent-state", "roles": ["standalone", "node", "chief-delegated"]}, {"agent": "omp", "entrypoint": "C:\\Users\\hugos\\AppData\\Local\\Temp\\herdr-bot browser oIJsxD\\extensions\\omp-model-cost.ts", "id": "omp-model-cost", "kind": "fixed", "label": "model-cost", "roles": ["standalone", "node", "chief-delegated"]}, {"agent": "omp", "entrypoint": "C:\\Users\\hugos\\AppData\\Local\\Temp\\herdr-bot browser oIJsxD\\extensions\\omp-chief-report.ts", "id": "omp-chief-report", "kind": "fixed", "label": "chief-report", "roles": ["chief-delegated"]}, {"agent": "pi", "entrypoint": "C:\\Users\\hugos\\AppData\\Local\\Temp\\herdr-bot browser oIJsxD\\extensions\\pi-chief-report.ts", "id": "pi-chief-report", "kind": "fixed", "label": "chief-report", "roles": ["chief-delegated"]}, {"agent": "omp", "entrypoint": "C:\\Users\\hugos\\AppData\\Local\\Temp\\herdr-bot browser oIJsxD\\extensions\\omp-node-chat.ts", "id": "omp-node-chat", "kind": "fixed", "label": "node-chat", "roles": ["node"]}, {"agent": "omp", "entrypoint": "C:\\Users\\hugos\\AppData\\Local\\Temp\\herdr-bot browser oIJsxD\\extensions\\omp-connect-bot.ts", "id": "omp-connect-bot", "kind": "fixed", "label": "connect-bot", "roles": ["standalone", "node", "chief-delegated"]}, {"agent": "pi", "entrypoint": "C:\\Users\\hugos\\AppData\\Local\\Temp\\herdr-bot browser oIJsxD\\extensions\\pi-herdr-agent-state.ts", "id": "pi-herdr-agent-state", "kind": "fixed", "label": "herdr-agent-state", "roles": ["standalone", "node", "chief-delegated"]}, {"agent": "pi", "entrypoint": "C:\\Users\\hugos\\AppData\\Local\\Temp\\herdr-bot browser oIJsxD\\extensions\\pi-model-cost.ts", "id": "pi-model-cost", "kind": "fixed", "label": "model-cost", "roles": ["standalone", "node", "chief-delegated"]}, {"agent": "pi", "entrypoint": "C:\\Users\\hugos\\AppData\\Local\\Temp\\herdr-bot browser oIJsxD\\extensions\\pi-suite.ts", "id": "pi-suite", "kind": "fixed", "label": "pi-suite", "roles": ["standalone", "node", "chief-delegated"]}, {"agent": "pi", "entrypoint": "C:\\Users\\hugos\\AppData\\Local\\Temp\\herdr-bot browser oIJsxD\\extensions\\pi-node-chat.ts", "id": "pi-node-chat", "kind": "fixed", "label": "node-chat", "roles": ["node"]}, …]
+
+      30 |   await expect(fixed.getByRole('checkbox')).toHaveCount(0)
+      31 |   const catalog = await (await page.request.get(`${server.baseURL}/api/suites`)).json()
+    > 32 |   expect(catalog.fixedExtensions).toEqual(expect.arrayContaining([
+         |                                   ^
+      33 |     expect.objectContaining({ id: 'omp-connect-bot', kind: 'fixed', roles: ['standalone', 'manager', 'node', 'chief', 'chief-delegated'] }),
+      34 |     expect.objectContaining({ id: 'pi-connect-bot', kind: 'fixed', roles: ['standalone', 'manager', 'node', 'chief', 'chief-delegated'] }),
+      35 |   ]))
+        at C:\Users\hugos\AppData\Local\Temp\hyper-ticket-3QJqcR\frontend\browser-tests\suites\suites.spec.ts:32:35
+
+    Error Context: test-results\suites-suites-P3-manages-a-e6981-face-and-authoritative-file\error-context.md
+
+  21) browser-tests\tasks\staleSelectionRecovery.spec.ts:95:1 › 已移除的模型仍可辨认，导航不修正，显式更换后保存准确 ─────────
+
+    Error: expect(received).toBe(expected) // Object.is equality
+
+    Expected: 202
+    Received: 500
+
+      85 | }
+      86 | async function succeeded(result: { status: number; body: { id: string } }) {
+    > 87 |   expect(result.status).toBe(202)
+         |                         ^
+      88 |   await expect.poll(async () => (await request(`/api/chats/${result.body.id}`)).body.stage).toBe('succeeded')
+      89 | }
+      90 |
+        at succeeded (C:\Users\hugos\AppData\Local\Temp\hyper-ticket-3QJqcR\frontend\browser-tests\tasks\staleSelectionRecovery.spec.ts:87:25)
+        at C:\Users\hugos\AppData\Local\Temp\hyper-ticket-3QJqcR\frontend\browser-tests\tasks\staleSelectionRecovery.spec.ts:120:9
+
+    attachment #1: removed-model-before-correction (image/png) ─────────────────────────────────────
+    test-results\tasks-staleSelectionRecovery-已移除的模型仍可辨认，导航不修正，显式更换后保存准确\attachments\removed-model-before-correction-4751105a07c6af5b34b7efbd4dbb4a33b815304f.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: test-results\tasks-staleSelectionRecovery-已移除的模型仍可辨认，导航不修正，显式更换后保存准确\error-context.md
+
+    attachment #4: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results\tasks-staleSelectionRecovery-已移除的模型仍可辨认，导航不修正，显式更换后保存准确\trace.zip
+    Usage:
+
+        npx playwright show-trace test-results\tasks-staleSelectionRecovery-已移除的模型仍可辨认，导航不修正，显式更换后保存准确\trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+  22) browser-tests\tasks\staleSelectionRecovery.spec.ts:126:1 › 适用 thinking 被移除时保留原级别，用户明确改选后才能保存创建 
+
+    Error: expect(received).toBe(expected) // Object.is equality
+
+    Expected: 202
+    Received: 500
+
+      85 | }
+      86 | async function succeeded(result: { status: number; body: { id: string } }) {
+    > 87 |   expect(result.status).toBe(202)
+         |                         ^
+      88 |   await expect.poll(async () => (await request(`/api/chats/${result.body.id}`)).body.stage).toBe('succeeded')
+      89 | }
+      90 |
+        at succeeded (C:\Users\hugos\AppData\Local\Temp\hyper-ticket-3QJqcR\frontend\browser-tests\tasks\staleSelectionRecovery.spec.ts:87:25)
+        at C:\Users\hugos\AppData\Local\Temp\hyper-ticket-3QJqcR\frontend\browser-tests\tasks\staleSelectionRecovery.spec.ts:150:9
+
+    attachment #1: removed-thinking-before-correction (image/png) ──────────────────────────────────
+    test-results\tasks-staleSelectionRecove-65660-ing-被移除时保留原级别，用户明确改选后才能保存创建\attachments\removed-thinking-before-correction-e9c1b2d27defaec8b660a06d977c3fcac75c37e7.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: test-results\tasks-staleSelectionRecove-65660-ing-被移除时保留原级别，用户明确改选后才能保存创建\error-context.md
+
+    attachment #4: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results\tasks-staleSelectionRecove-65660-ing-被移除时保留原级别，用户明确改选后才能保存创建\trace.zip
+    Usage:
+
+        npx playwright show-trace test-results\tasks-staleSelectionRecove-65660-ing-被移除时保留原级别，用户明确改选后才能保存创建\trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+  23) browser-tests\tasks\staleSelectionRecovery.spec.ts:195:1 › 同一真实持久文件的未知模型不阻止有效 Task 读取编辑和创建 ───
+
+    Error: expect(received).toBe(expected) // Object.is equality
+
+    Expected: 202
+    Received: 500
+
+      85 | }
+      86 | async function succeeded(result: { status: number; body: { id: string } }) {
+    > 87 |   expect(result.status).toBe(202)
+         |                         ^
+      88 |   await expect.poll(async () => (await request(`/api/chats/${result.body.id}`)).body.stage).toBe('succeeded')
+      89 | }
+      90 |
+        at succeeded (C:\Users\hugos\AppData\Local\Temp\hyper-ticket-3QJqcR\frontend\browser-tests\tasks\staleSelectionRecovery.spec.ts:87:25)
+        at C:\Users\hugos\AppData\Local\Temp\hyper-ticket-3QJqcR\frontend\browser-tests\tasks\staleSelectionRecovery.spec.ts:221:9
+
+    Error Context: test-results\tasks-staleSelectionRecovery-同一真实持久文件的未知模型不阻止有效-Task-读取编辑和创建\error-context.md
+
+    attachment #3: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results\tasks-staleSelectionRecovery-同一真实持久文件的未知模型不阻止有效-Task-读取编辑和创建\trace.zip
+    Usage:
+
+        npx playwright show-trace test-results\tasks-staleSelectionRecovery-同一真实持久文件的未知模型不阻止有效-Task-读取编辑和创建\trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+  24) browser-tests\tasks\staleSelectionRecovery.spec.ts:237:3 › 运行中损坏元数据明确失败，同一实例修复后使用新选项及映射 ──────
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: getByTestId('chat-create-success')
+    Expected: visible
+    Timeout: 10000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toBeVisible" getByTestId('chat-create-success') with timeout 10000ms
+      - waiting for getByTestId('chat-create-success')
+
+
+      310 |     await creator.locator('#chat-workspace-target').selectOption('default')
+      311 |     await creator.getByTestId('chat-create-submit').click()
+    > 312 |     await expect(creator.getByTestId('chat-create-success')).toBeVisible()
+          |                                                              ^
+      313 |     await succeeded(await create(zone, saved.id))
+      314 |     const starts = server.herdrCalls().filter(call => call.kind === 'agent_start')
+      315 |     expect(starts).toHaveLength(2)
+        at C:\Users\hugos\AppData\Local\Temp\hyper-ticket-3QJqcR\frontend\browser-tests\tasks\staleSelectionRecovery.spec.ts:312:62
+
+    attachment #1: runtime-metadata-save-error (image/png) ─────────────────────────────────────────
+    test-results\tasks-staleSelectionRecovery-运行中损坏元数据明确失败，同一实例修复后使用新选项及映射\attachments\runtime-metadata-save-error-51b63208a90812fb44814f52662284adfaed5683.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    attachment #2: runtime-metadata-create-error (image/png) ───────────────────────────────────────
+    test-results\tasks-staleSelectionRecovery-运行中损坏元数据明确失败，同一实例修复后使用新选项及映射\attachments\runtime-metadata-create-error-2b3cddd724b7a9ea549a38a0c5f13c8daf91b1e7.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: test-results\tasks-staleSelectionRecovery-运行中损坏元数据明确失败，同一实例修复后使用新选项及映射\error-context.md
+
+    attachment #5: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results\tasks-staleSelectionRecovery-运行中损坏元数据明确失败，同一实例修复后使用新选项及映射\trace.zip
+    Usage:
+
+        npx playwright show-trace test-results\tasks-staleSelectionRecovery-运行中损坏元数据明确失败，同一实例修复后使用新选项及映射\trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+  25) browser-tests\tasks\staleSelectionRecovery.spec.ts:237:3 › 运行中移走元数据明确失败，同一实例修复后使用新选项及映射 ──────
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: getByTestId('chat-create-success')
+    Expected: visible
+    Timeout: 10000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toBeVisible" getByTestId('chat-create-success') with timeout 10000ms
+      - waiting for getByTestId('chat-create-success')
+
+
+      310 |     await creator.locator('#chat-workspace-target').selectOption('default')
+      311 |     await creator.getByTestId('chat-create-submit').click()
+    > 312 |     await expect(creator.getByTestId('chat-create-success')).toBeVisible()
+          |                                                              ^
+      313 |     await succeeded(await create(zone, saved.id))
+      314 |     const starts = server.herdrCalls().filter(call => call.kind === 'agent_start')
+      315 |     expect(starts).toHaveLength(2)
+        at C:\Users\hugos\AppData\Local\Temp\hyper-ticket-3QJqcR\frontend\browser-tests\tasks\staleSelectionRecovery.spec.ts:312:62
+
+    attachment #1: runtime-metadata-save-error (image/png) ─────────────────────────────────────────
+    test-results\tasks-staleSelectionRecovery-运行中移走元数据明确失败，同一实例修复后使用新选项及映射\attachments\runtime-metadata-save-error-e5a7a859efd3b610db20e3ff001071ba4fced8ae.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    attachment #2: runtime-metadata-create-error (image/png) ───────────────────────────────────────
+    test-results\tasks-staleSelectionRecovery-运行中移走元数据明确失败，同一实例修复后使用新选项及映射\attachments\runtime-metadata-create-error-bd76d61c3b812d3078bb990f44b6404a2e9f2a57.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: test-results\tasks-staleSelectionRecovery-运行中移走元数据明确失败，同一实例修复后使用新选项及映射\error-context.md
+
+    attachment #5: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results\tasks-staleSelectionRecovery-运行中移走元数据明确失败，同一实例修复后使用新选项及映射\trace.zip
+    Usage:
+
+        npx playwright show-trace test-results\tasks-staleSelectionRecovery-运行中移走元数据明确失败，同一实例修复后使用新选项及映射\trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+  26) browser-tests\tasks\taskExtensionLaunch.spec.ts:196:3 › 前置配置检查 task-thinking 的公开创建和实际页面无外部副作用 
+
+    Error: expect(received).toBe(expected) // Object.is equality
+
+    Expected: "task-thinking-invalid"
+    Received: "task-thinking-unsupported"
+
+      219 |       expect(response.status).toBe(fault.startsWith('metadata-') || fault === 'task-agent' ? 500 : 400)
+      220 |       const error = await response.json()
+    > 221 |       expect(error.code).toBe(fault.startsWith('metadata-') ? 'metadata-invalid' : fault === 'task-agent' ? 'tasks-corrupt' : `${fault}-invalid`)
+          |                          ^
+      222 |       expect(error.message).toContain('未创建 Herdr Tab、未启动 agent、未提交输入')
+      223 |       await form.getByTestId('chat-create-submit').click()
+      224 |       await expect(page.getByTestId('chat-request-error')).toContainText('未创建 Herdr Tab、未启动 agent、未提交输入')
+        at C:\Users\hugos\AppData\Local\Temp\hyper-ticket-3QJqcR\frontend\browser-tests\tasks\taskExtensionLaunch.spec.ts:221:26
+
+    Error Context: test-results\tasks-taskExtensionLaunch--cb7f5-k-thinking-的公开创建和实际页面无外部副作用\error-context.md
+
+  27) browser-tests\tasks\taskExtensionLaunch.spec.ts:196:3 › 前置配置检查 task-skill 的公开创建和实际页面无外部副作用 ───
+
+    Error: expect(locator).toContainText(expected) failed
+
+    Locator: getByTestId('chat-request-error')
+    Expected substring: "未创建 Herdr Tab、未启动 agent、未提交输入"
+    Timeout: 10000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toContainText" getByTestId('chat-request-error') with timeout 10000ms
+      - waiting for getByTestId('chat-request-error')
+
+
+      222 |       expect(error.message).toContain('未创建 Herdr Tab、未启动 agent、未提交输入')
+      223 |       await form.getByTestId('chat-create-submit').click()
+    > 224 |       await expect(page.getByTestId('chat-request-error')).toContainText('未创建 Herdr Tab、未启动 agent、未提交输入')
+          |                                                            ^
+      225 |       expect(server!.herdrCalls()).toEqual([])
+      226 |       expect(server!.herdrTabs()).toEqual([])
+      227 |       expect(fs.readdirSync(path.join(root, 'herdr')).sort()).toEqual(['behavior.json', 'herdr-fixture.exe', 'launch_endpoint.txt', 'workspaces.json'])
+        at C:\Users\hugos\AppData\Local\Temp\hyper-ticket-3QJqcR\frontend\browser-tests\tasks\taskExtensionLaunch.spec.ts:224:60
+
+    Error Context: test-results\tasks-taskExtensionLaunch-前置配置检查-task-skill-的公开创建和实际页面无外部副作用\error-context.md
+
+  27 failed
+    browser-tests\app\navigation.spec.ts:8:1 › P2/P4: keyboard opens a same-page server view and returns to each originating tab 
+    browser-tests\chats\creation\nativeApprovalForm.spec.ts:10:1 › native chief Map approval edits parameters and sends reject feedback through the form 
+    browser-tests\chats\creation\nativeChiefTask.spec.ts:8:45 › native chief delegates pi Task without waiting and reads its later report 
+    browser-tests\chats\creation\nativeChiefTask.spec.ts:8:45 › native chief delegates omp Task without waiting and reads its later report 
+    browser-tests\chats\creation\nativeExternal.spec.ts:9:45 › native nested Map retains pi Task and Suite launch and consumes its result 
+    browser-tests\chats\creation\nativeExternal.spec.ts:9:45 › native nested Map retains omp Task and Suite launch and consumes its result 
+    browser-tests\chats\creation\nativeHandoff.spec.ts:18:1 › native nested Map delivers approved files back to the chief page 
+    browser-tests\chats\creation\nativeHandoff.spec.ts:18:1 › native nested collect survives forced process exit and page Resume 
+    browser-tests\chats\creation\nativeScheduler.spec.ts:27:45 › scheduler starts and reopens a native manager with an external pi node (controlled mechanism) 
+    browser-tests\chats\creation\nativeScheduler.spec.ts:27:45 › scheduler starts and reopens a native manager with an external omp node (controlled mechanism) 
+    browser-tests\chats\creation\nativeScripts.spec.ts:16:1 › native scheduler hands original W1/W2 Script Bot outputs to a W3 end Chat 
+    browser-tests\chats\creation\nativeWorkflow.spec.ts:10:1 › native candidate approval survives page and execution reopen without a second delegation 
+    browser-tests\scheduler\bots\schedulerBotEditing.spec.ts:380:1 › modified bot drafts confirm bot selection, return, tab and server navigation, app refresh and browser refresh 
+    browser-tests\scheduler\bots\schedulerBotProblems.spec.ts:112:1 › P5 P35 duplicate identity diagnoses every conflicting file in list and node preview without choosing a winner 
+    browser-tests\scheduler\maps\schedulerNodeDeletion.spec.ts:29:1 › P30 deleting a Map retains its Run and frozen workflow graph 
+    browser-tests\scheduler\maps\schedulerNodeEditing.spec.ts:551:1 › modified node drafts confirm return, Map and page switches, application refresh and native browser refresh 
+    browser-tests\scheduler\maps\schedulerReload.spec.ts:77:1 › P26 @time-contract late selection responses cannot replace current graph node or expanded bot 
+    browser-tests\scheduler\scriptMigrationAcceptance.spec.ts:13:1 › P23 migrated creator and dedicated saver match complete public definitions and create/revise references 
+    browser-tests\suites\suiteReferences.spec.ts:82:1 › pstack P1: only OMP can select, save and launch the shipped pstack Suite 
+    browser-tests\suites\suites.spec.ts:12:1 › P3 manages an unreferenced Suite through the main interface and authoritative file 
+    browser-tests\tasks\staleSelectionRecovery.spec.ts:95:1 › 已移除的模型仍可辨认，导航不修正，显式更换后保存准确 ───────────
+    browser-tests\tasks\staleSelectionRecovery.spec.ts:126:1 › 适用 thinking 被移除时保留原级别，用户明确改选后才能保存创建 ─
+    browser-tests\tasks\staleSelectionRecovery.spec.ts:195:1 › 同一真实持久文件的未知模型不阻止有效 Task 读取编辑和创建 ─────
+    browser-tests\tasks\staleSelectionRecovery.spec.ts:237:3 › 运行中损坏元数据明确失败，同一实例修复后使用新选项及映射 ────────
+    browser-tests\tasks\staleSelectionRecovery.spec.ts:237:3 › 运行中移走元数据明确失败，同一实例修复后使用新选项及映射 ────────
+    browser-tests\tasks\taskExtensionLaunch.spec.ts:196:3 › 前置配置检查 task-thinking 的公开创建和实际页面无外部副作用 ──
+    browser-tests\tasks\taskExtensionLaunch.spec.ts:196:3 › 前置配置检查 task-skill 的公开创建和实际页面无外部副作用 ─────
+  1 skipped
+  335 passed (2.5m)
