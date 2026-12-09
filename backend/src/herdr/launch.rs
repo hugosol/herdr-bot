@@ -239,7 +239,13 @@ impl Launches {
     pub(crate) async fn accept(
         &self, herdr: &HerdrClient, session_id: String, report: Report, phase: Phase,
     ) -> Result<(), ()> {
-        let pending = self.pending.lock().unwrap().get(&report.launch_id).cloned().ok_or(())?;
+        let pending = match self.pending.lock().unwrap().get(&report.launch_id).cloned() {
+            Some(pending) => pending,
+            // A native agent can exit after its launch was already closed (for example a
+            // losing Resume admission). The exit report mutates nothing, so accept it.
+            None if matches!(phase, Phase::Ended) => return Ok(()),
+            None => return Err(()),
+        };
         let wrong_kind = report.agent_type != pending.kind;
         let restore_identity = pending.restore().is_some() && matches!(phase, Phase::Identity);
         if report.target_id != pending.target_id || (wrong_kind && !restore_identity) || report.pid == 0
