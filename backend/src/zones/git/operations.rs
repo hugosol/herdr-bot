@@ -87,10 +87,7 @@ pub(crate) async fn commit(state: AppState, zone: &str, message: String, review_
                     Err(_) => Some("提交后的远端检查任务异常结束，无法确认远端状态。".to_string()),
                 };
                 if error.is_some() {
-                    background_state
-                        .sync_state
-                        .cache
-                        .invalidate(&operation_zone);
+                    background_state.sync_state.invalidate(&operation_zone);
                 }
                 background_state
                     .sync_state

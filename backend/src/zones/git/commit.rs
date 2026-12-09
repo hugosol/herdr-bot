@@ -88,7 +88,7 @@ pub fn execute(
     locks: &RepositoryLocks,
     sync_state: &crate::zones::git::sync::SyncState,
 ) -> CommitOutcome {
-    sync_state.cache.invalidate(registered_root);
+    sync_state.invalidate(registered_root);
     let root = match git::worktree_root(registered_root, timeout) {
         Ok(Some(root)) => root,
         Ok(None) => return CommitOutcome::NotRepository,
@@ -101,7 +101,7 @@ pub fn execute(
     if sync_state.remote_checking(registered_root) {
         return CommitOutcome::Busy;
     }
-    sync_state.cache.invalidate(registered_root);
+    sync_state.invalidate(registered_root);
     let outcome = execute_locked(
         &root,
         registered_root,
@@ -110,7 +110,7 @@ pub fn execute(
         timeout,
         sync_state,
     );
-    sync_state.cache.invalidate(registered_root);
+    sync_state.invalidate(registered_root);
     if matches!(&outcome, CommitOutcome::Committed { .. }) {
         sync_state.begin_remote_check(registered_root);
     }

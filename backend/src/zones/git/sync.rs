@@ -67,6 +67,7 @@ pub struct SyncState {
     checks: StdMutex<HashMap<String, CheckRecord>>,
     remote: StdMutex<HashMap<String, (bool, Option<String>)>>,
     pub(crate) cache: crate::zones::git::status_cache::StatusCache,
+    pub(crate) summary_cache: crate::zones::git::status_cache::SummaryCache,
 }
 
 impl Default for SyncState {
@@ -85,6 +86,7 @@ impl SyncState {
             checks: StdMutex::new(HashMap::new()),
             remote: StdMutex::new(HashMap::new()),
             cache: crate::zones::git::status_cache::StatusCache::new(ttl),
+            summary_cache: crate::zones::git::status_cache::SummaryCache::new(ttl),
         }
     }
 
@@ -101,7 +103,7 @@ impl SyncState {
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .insert(crate::zones::git::status_cache::key(path), (true, None));
-        self.cache.invalidate(path);
+        self.invalidate(path);
     }
 
     pub(crate) fn finish_remote_check(&self, path: &str, error: Option<String>) {
@@ -135,6 +137,25 @@ impl SyncState {
             .read(path, force, || git::status(path, timeout, self))?;
         self.overlay(path, &mut status.sync);
         Ok(status)
+    }
+
+    /// 清空同一 zone 的完整状态与首页摘要缓存。
+    pub(crate) fn invalidate(&self, path: &str) {
+        self.cache.invalidate(path);
+        self.summary_cache.invalidate(path);
+    }
+
+    /// 读取首页摘要；不计算审查标识与提交流程原因，缓存同样按实际工作树根区分。
+    pub(crate) fn cached_summary(
+        &self,
+        path: &str,
+        timeout: Duration,
+    ) -> Result<crate::zones::git::GitSummary, GitError> {
+        let mut summary = self
+            .summary_cache
+            .read(path, false, || git::summary(path, timeout, self))?;
+        self.overlay(path, &mut summary.sync);
+        Ok(summary)
     }
 
     fn record(&self, root: &Path, upstream: &UpstreamRef, tracking_oid: &str) {
@@ -206,16 +227,37 @@ pub(crate) fn facts(
         _ => (None, None),
     };
 
-    Ok(SyncFacts {
-        remote_checked_at: tracking_oid
-            .as_deref()
-            .and_then(|oid| state.checked_at(root, &upstream, oid)),
-        upstream: Some(upstream),
+    Ok(facts_from_parts(
+        root,
+        Some(upstream),
+        tracking_oid,
         ahead,
         behind,
+        state,
+    ))
+}
+
+/// 用已经读到的事实组装同步状态；首页摘要与完整状态共用这份判定。
+pub(crate) fn facts_from_parts(
+    root: &Path,
+    upstream: Option<UpstreamRef>,
+    tracking_oid: Option<String>,
+    ahead: Option<u64>,
+    behind: Option<u64>,
+    state: &SyncState,
+) -> SyncFacts {
+    let remote_checked_at = match (&upstream, tracking_oid.as_deref()) {
+        (Some(upstream), Some(oid)) => state.checked_at(root, upstream, oid),
+        _ => None,
+    };
+    SyncFacts {
+        upstream,
+        ahead,
+        behind,
+        remote_checked_at,
         remote_checking: false,
         remote_check_error: None,
-    })
+    }
 }
 
 /// 读取当前分支配置的 upstream；没有配置时返回 `None`。
@@ -241,20 +283,23 @@ fn resolve_upstream(
         return Ok(None);
     }
     // upstream 可能是本地分支（没有远程部分）；本功能的远端同步只处理远端跟踪分支。
-    let Some((remote, branch_name)) = short.split_once('/') else {
-        return Ok(None);
-    };
-    if remote.is_empty() || branch_name.is_empty() {
-        return Ok(None);
-    }
-    Ok(Some(UpstreamRef {
-        remote: remote.to_string(),
-        branch: branch_name.to_string(),
-        short,
-    }))
+    Ok(upstream_ref(&short))
 }
 
-fn remote_tracking_oid(
+/// 解析 Git 的简短 upstream 名称；没有远程部分时返回 `None`。
+pub(crate) fn upstream_ref(short: &str) -> Option<UpstreamRef> {
+    let (remote, branch) = short.split_once('/')?;
+    if remote.is_empty() || branch.is_empty() {
+        return None;
+    }
+    Some(UpstreamRef {
+        remote: remote.to_string(),
+        branch: branch.to_string(),
+        short: short.to_string(),
+    })
+}
+
+pub(crate) fn remote_tracking_oid(
     root: &Path,
     upstream: &UpstreamRef,
     timeout: Duration,
@@ -345,7 +390,7 @@ fn check_impl(
     state: &SyncState,
     background: bool,
 ) -> CheckOutcome {
-    state.cache.invalidate(registered_root);
+    state.invalidate(registered_root);
     let root = match git::worktree_root(registered_root, timeout) {
         Ok(Some(root)) => root,
         Ok(None) => return CheckOutcome::NotRepository,
@@ -358,7 +403,7 @@ fn check_impl(
     if !background && state.remote_checking(registered_root) {
         return CheckOutcome::Busy;
     }
-    state.cache.invalidate(registered_root);
+    state.invalidate(registered_root);
     let mut outcome = check_locked(registered_root, &root, timeout, state);
     if !background {
         let error = match &outcome {
@@ -377,7 +422,7 @@ fn check_impl(
         }
     }
     if !matches!(&outcome, CheckOutcome::Checked(_)) {
-        state.cache.invalidate(registered_root);
+        state.invalidate(registered_root);
     }
     retain_qualification_if_unconfirmed(permit, outcome)
 }
@@ -416,7 +461,7 @@ fn check_locked(
         return CheckOutcome::Failed(error);
     }
 
-    state.cache.invalidate(registered_root);
+    state.invalidate(registered_root);
     match state.cached_status(registered_root, timeout, true) {
         Ok(status) => CheckOutcome::Checked(status),
         Err(error) => CheckOutcome::Failed(error),
@@ -481,7 +526,7 @@ pub fn execute(
     locks: &RepositoryLocks,
     state: &SyncState,
 ) -> SyncOutcome {
-    state.cache.invalidate(registered_root);
+    state.invalidate(registered_root);
     let root = match git::worktree_root(registered_root, timeout) {
         Ok(Some(root)) => root,
         Ok(None) => return SyncOutcome::NotRepository,
@@ -500,9 +545,9 @@ pub fn execute(
     if state.remote_checking(registered_root) {
         return SyncOutcome::Busy;
     }
-    state.cache.invalidate(registered_root);
+    state.invalidate(registered_root);
     let outcome = execute_locked(registered_root, &root, timeout, state);
-    state.cache.invalidate(registered_root);
+    state.invalidate(registered_root);
     retain_qualification_if_unconfirmed(permit, outcome)
 }
 

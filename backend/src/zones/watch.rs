@@ -558,7 +558,7 @@ async fn run_watch(
         tokio::select! {
             signal = signals.recv() => match signal {
                 Some(WatchSignal::Changed) => {
-                    if let Some(state) = &sync_state { state.cache.invalidate(&shared.zone); }
+                    if let Some(state) = &sync_state { state.invalidate(&shared.zone); }
                     if gate.on_event(Instant::now()) {
                         shared.refresh();
                     }
