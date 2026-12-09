@@ -9,6 +9,7 @@ for (const agent of ['pi', 'omp'] as const) test(`native chief delegates ${agent
   const module = process.env.NATIVE_WORKFLOW_MODULE
   if (!module || !path.isAbsolute(module) || !fs.existsSync(module)) throw new Error('Set NATIVE_WORKFLOW_MODULE to the candidate bundle')
   const requests: { messages: { role: string; content: string | { text?: string }[]; tool_calls?: unknown[] }[] }[] = []
+  const pageRequests: string[] = []
   let reportId = ''
   const args = { botId: 'chief-task', zoneId: 'chief-task-zone', input: 'TASK-BUSINESS-INPUT', materials: [], output_rule: [{ id: 'result' }] }
   const provider = await startLoopbackHttpServer(async (request, response) => {
@@ -41,6 +42,7 @@ for (const agent of ['pi', 'omp'] as const) test(`native chief delegates ${agent
   })
   const server = await startServer({ herdr: {} })
   try {
+    page.on('request', request => pageRequests.push(request.method() + ' ' + request.url()))
     const directory = path.dirname(server.localConfigPath)
     const zone = path.join(directory, 'chief-task-zone')
     fs.mkdirSync(zone)
@@ -116,10 +118,21 @@ for (const agent of ['pi', 'omp'] as const) test(`native chief delegates ${agent
     }).toBe(2)
     expect(fs.existsSync(artifact)).toBe(false)
     expect((await (await page.request.get(chatUrl)).json()).workflow.calls).toEqual([])
+    const tree = page.getByRole('region', { name: '会话树' })
+    const delegation = tree.getByRole('button', { name: 'Task 委派 chief-task' })
+    await expect(delegation).toBeVisible()
+    await expect(delegation).toContainText('Task')
+    await expect(tree.getByText('Delegated original Task')).toHaveCount(0)
+    await expect(page.getByRole('tablist', { name: 'pi-durable Chats' }).getByRole('tab')).toHaveCount(1)
+    const transcript = page.getByRole('region', { name: '对话阅读区' })
+    await expect(transcript.getByText('委派调用已返回，未等待业务完成。', { exact: true })).toHaveCount(2)
+    await delegation.click()
+    await expect(transcript.getByText('委派调用已返回，未等待业务完成。', { exact: true })).toHaveCount(2)
     let workerId = ''
     await expect.poll(() => {
       try { workerId = fixtureChatId(server, sessionId); return true } catch { return false }
     }).toBe(true)
+    expect(pageRequests.filter(request => request.includes(workerId))).toEqual([])
     const sessionHistory = JSON.parse(fs.readFileSync(path.join(directory, 'session-history.json'), 'utf8'))
     expect(sessionHistory.sessions).toEqual(expect.arrayContaining([expect.objectContaining({ sourceTaskId: leaf.id,
       launchOptions: expect.objectContaining({ suite, trigger: expect.objectContaining({ prompt: 'TASK-LOADED-AT-EXECUTION', skill: 'code-review' }) }) })]))
@@ -144,6 +157,11 @@ for (const agent of ['pi', 'omp'] as const) test(`native chief delegates ${agent
     expect(history.messages.filter((message: { role: string; text: string }) => message.role === 'user' && message.text.startsWith('Chief report\n'))).toHaveLength(1)
     expect(JSON.stringify(requests)).toContain('TASK-REPORT-CONTENT')
     expect(server.herdrCalls().filter(call => call.kind === 'agent_start')).toHaveLength(1)
+    expect(pageRequests.filter(request => request.includes(workerId))).toEqual([])
+    expect(pageRequests.filter(request => request.startsWith('POST ') && request.endsWith('/input'))).toEqual([
+      'POST ' + server.baseURL + '/api/chats/pi-durable/' + identity.chatId + '/input',
+      'POST ' + server.baseURL + '/api/chats/pi-durable/' + identity.chatId + '/input',
+    ])
     expect(fs.existsSync(path.join(directory, 'native-durable', 'workflow-ledger.json'))).toBe(false)
     await page.screenshot({ path: info.outputPath('native-chief-task-report.png'), fullPage: true })
     await info.attach('task-report-receipt', { body: JSON.stringify({ report: submitted.report, receipt, calls: server.herdrCalls() }, null, 2), contentType: 'application/json' })

@@ -44,21 +44,27 @@ test('emits the same recorded error and business payload for incremental live an
     ['u', 'chief_resend_report', { id: 'saved-1' }],
     ['v', 'chief_read_report', { id: 'saved-2' }],
     ['l', 'chief_delegate', { botId: 'unknown-bot', zoneId: 'work' }],
+    ['t', 'chief_delegate', { botId: 'task-bot', zoneId: 'work' }],
   ]), result(2, 'f', { map: { title: 'Example' } }), result(3, 'd', { targetKind: 'map', status: 'accepted', callId: 'map-42' }),
   result(4, 'r', { status: 'accepted', mapTitle: 'Example', attempts: [{ nodeId: 'review', attemptId: 'attempt-1' }] }),
   result(5, 's', { saved: true, report: { id: 'saved-1' }, notification: { status: 'uncertain' } }),
   result(6, 'u', { code: 'confirmation-refused', message: 'Operator declined' }, true),
   result(7, 'v', { report: { id: 'saved-2', body: { summary: 'Read\nthis report', result: 'blocked' } } }),
-  result(8, 'l', { code: 'launch-unknown', message: 'Receipt lost' }, true)];
+  result(8, 'l', { code: 'launch-unknown', message: 'Receipt lost' }, true),
+  result(9, 't', { id: 'native-task-1', name: 'Delegated chat', zone: 'work', taskId: 'leaf-task',
+    chatId: 'child-chat', stage: 'starting', inputSubmitted: false })];
   const live = toolTranscript(42);
   const pending = live([entries[0]], { tools: [{ callId: 'd', status: 'waiting' }] }).tools;
   assert.equal(pending[0].status, 'waiting');
   const changes = entries.slice(1).flatMap(entry => live([entry]).tools);
   assert.equal(pending[0].status, 'waiting', 'a later receipt must not mutate a previously projected frame');
   assert.deepEqual(toolTranscript(42)(entries).tools, pending.map(item => changes.find(change => change.callId === item.callId)));
-  const [definitions, delegate, run, submit, resend, read, unresolved] = changes;
+  const [definitions, delegate, run, submit, resend, read, unresolved, task] = changes;
   assert.match(definitions.summary, /Map.*sample/);
   assert.match(definitions.resultText, /Example/);
+  assert.deepEqual(delegate.target, { kind: 'map', callId: 'map-42' });
+  assert.deepEqual(task.target, { kind: 'task', botId: 'task-bot', taskId: 'leaf-task', chatId: 'child-chat' });
+  assert.equal(unresolved.target, undefined);
   assert.match(delegate.summary, /map-bot.*work.*Map.*已接纳/);
   assert.doesNotMatch(delegate.summary, /已完成/);
   assert.match(delegate.argumentsText, /manager/);

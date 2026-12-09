@@ -727,6 +727,59 @@ it('renders external, script and end node executions as virtual edges ending in 
   expect(screen.getByText(/undispatched · pending/)).toBeVisible()
 })
 
+it('renders chief Task delegations as virtual task edges and leaves Map delegations to the workflow', async () => {
+  const user = openApp()
+  await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
+  await launch(user, 'Alpha')
+  const mapCall = { callId: 'chief:1', mapTitle: '委派流程', conversationId: 2, status: 'active', nodes: [] }
+  emitSnapshot(alpha, { working: false, workflow: { calls: [mapCall] }, tools: [
+    { conversationId: 1, entryId: 2, callId: 'task-delegate', name: 'chief_delegate', status: 'done', isError: false,
+      target: { kind: 'task', botId: 'worker-bot', taskId: 'leaf', chatId: 'child-chat' },
+      resultText: '{"id":"native-task-1","name":"Delegated original Task","taskId":"leaf","stage":"starting"}' },
+    { conversationId: 1, entryId: 3, callId: 'map-delegate', name: 'chief_delegate', status: 'done', isError: false,
+      target: { kind: 'map', callId: 'chief:1' }, resultText: '{"callId":"chief:1","conversationId":2}' },
+  ] })
+  const tree = screen.getByRole('region', { name: '会话树' })
+  const root = within(tree).getByRole('listitem', { name: '根 conversation' })
+  const branches = within(root).getByRole('list', { name: 'Alpha 的分支' })
+  expect([...branches.children].map(item => item.getAttribute('aria-label')))
+    .toEqual(['Map manager 委派流程', 'Task 委派 worker-bot'])
+  expect(within(tree).getAllByRole('listitem', { name: 'Map manager 委派流程' })).toHaveLength(1)
+  const delegation = within(branches).getByRole('listitem', { name: 'Task 委派 worker-bot' })
+  const endpoint = within(delegation).getByRole('button', { name: 'Task 委派 worker-bot' })
+  expect(endpoint).toHaveTextContent('Task')
+  expect(endpoint).toHaveTextContent('worker-bot')
+  expect(within(tree).queryByText('Delegated original Task')).not.toBeInTheDocument()
+  expect(within(tree).queryByText('child-chat')).not.toBeInTheDocument()
+})
+
+it('keeps a chief Task delegation non-selectable and its input on the root conversation', async () => {
+  const requests: { url: string; body: string }[] = []
+  const user = openApp((url, init) => {
+    if (url !== base + '/alpha/input' || init?.method !== 'POST') return
+    const body = String(init.body)
+    requests.push({ url, body })
+    return Response.json({ chatId: 'alpha', runId: 'run-alpha', requestId: JSON.parse(body).requestId, submissionId: 1 })
+  })
+  await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
+  await launch(user, 'Alpha')
+  emitSnapshot(alpha, { working: false, messages: [{ entryId: 1, role: 'assistant', text: '根正文' }],
+    tools: [{ conversationId: 1, entryId: 2, callId: 'task-delegate', name: 'chief_delegate', status: 'done', isError: false,
+      target: { kind: 'task', botId: 'worker-bot', taskId: 'leaf', chatId: 'child-chat' } }] })
+  const tree = screen.getByRole('region', { name: '会话树' })
+  const item = within(tree).getByRole('listitem', { name: 'Task 委派 worker-bot' })
+  await user.click(within(item).getByRole('button', { name: 'Task 委派 worker-bot' }))
+  await user.click(item)
+  expect(within(screen.getByRole('region', { name: '对话阅读区' })).getByText('根正文')).toBeVisible()
+  expect(screen.getByRole('tablist', { name: 'pi-durable Chats' }).querySelectorAll('[role="tab"]')).toHaveLength(1)
+  expect(screen.getByRole('textbox', { name: '消息' })).not.toBeDisabled()
+  await user.type(screen.getByRole('textbox', { name: '消息' }), 'root input')
+  await user.click(screen.getByRole('button', { name: '发送' }))
+  await vi.waitFor(() => expect(requests).toHaveLength(1))
+  expect(requests[0].url).toBe(base + '/alpha/input')
+  expect(JSON.parse(requests[0].body)).toMatchObject({ runId: 'run-alpha', text: 'root input' })
+})
+
 it('expands inline node endpoint details with execution facts without covering the transcript', async () => {
   const user = openApp()
   await user.click(screen.getByRole('tab', { name: 'pi-durable' }))

@@ -529,7 +529,7 @@ export function DurableChatWorkspace({ chats, selectedId, active = true, onSelec
           <button type="button" className="zone-dialog__cancel" disabled={releasing} onClick={() => void operate(chat, 'release')}>释放会话</button>
         </div>
         </header>
-        <SessionTree chat={chat} calls={snapshot?.workflow?.calls} />
+        <SessionTree chat={chat} calls={snapshot?.workflow?.calls} tools={transcript?.tools} />
         {snapshot?.workflow && snapshot.workflow.calls.length > 0 && <details className="durable-workflow">
           <summary>运行概要 · {snapshot.workflow.calls.length}</summary>
           <p>会话空闲不表示流程结束。外部节点不会随内部取消自动停止。</p>
