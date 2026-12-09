@@ -81,7 +81,7 @@ NATIVE_WORKFLOW_MODULE=<absolute-path>/native-workflow.mjs \
 | 真实浏览器（本功能定向） | `npx playwright test durableInteraction.spec.ts durablePhaseAnimation.spec.ts durableKeyboardResponsive.spec.ts nativeScheduler.spec.ts --workers=1` | 8 passed |
 | 真实浏览器（spec 指定的完整入口） | `npm --prefix frontend run test:browser:build` | 340 passed, 22 failed, 1 skipped |
 
-完整浏览器入口的失败不是本票改动引入的；失败文件均不在本票 diff 中，且在产品代码与 `dev` 相同的前提下以 `--workers=1` 单独复现。失败集中在与 pi-durable 会话树无关的既有验收：`navigation`、scheduler Bot/Map、suites、tasks、以及 native External/Handoff/Scripts/Workflow fixture。完整原始结果保留在 `checks-browser.txt`。因此“四层自动检查全部通过”尚未成立，需由集成或对应票据处理这些既有失败后再复跑完整入口。
+完整浏览器入口的失败不是本票改动引入的；所有失败文件均不在本票 diff 中，产品代码与 `dev` 相同。抽查 `navigation`、`schedulerBotProblems`、`suites` 在 `--workers=1` 下单独运行仍失败。native External/Handoff/Scripts/Workflow 用例还依赖候选 native workflow bundle；仓库未锁定该候选产物，本次使用 pi-pidgin `dev` 构建的 bundle。完整原始结果保留在 `checks-browser.txt`。因此“四层自动检查全部通过”尚未成立，需由集成或对应票据处理这些既有失败并锁定候选 bundle 后再复跑完整入口。
 
 ## P18 / P19 自动断言
 
