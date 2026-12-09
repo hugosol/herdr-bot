@@ -211,7 +211,9 @@ for (const agent of ['pi', 'omp'] as const) test(`scheduler starts and reopens a
       await expect(page.getByRole('region', { name: '对话阅读区' })).toBeVisible()
       expect(historyReads).toEqual(historyReads.slice(0, historyBefore))
       // Only the manager's own transcript may be read; child node Chats stay unread.
-      expect(historyReads.filter(url => !url.endsWith('/' + identity.chatId))).toEqual([])
+      // Conversation-scoped reads of this same Chat (from the focus section) are fine.
+      const historyChatId = (url: string) => new URL(url).pathname.split('/').pop()
+      expect(historyReads.filter(url => historyChatId(url) !== identity.chatId)).toEqual([])
       await workerEndpoint.click()
       await expect(child.getByRole('group', { name: '节点 worker 的详情' })).toHaveCount(0)
       const summaryToggle = page.getByText('运行概要 · 2', { exact: true })
@@ -272,7 +274,9 @@ for (const agent of ['pi', 'omp'] as const) test(`scheduler starts and reopens a
     // The child Map's input mentions the parent request, so only the root
     // conversation's own request field proves the body was replaced.
     await expect(transcript).not.toContainText('"request":"' + requestText + '"')
-    await expect(tree.getByRole('listitem', { name: '节点 nested' })).toBeVisible()
+    // The native nested execution is represented by the child Map's edge, so the
+    // retained root path is the root edge plus the child conversation edge.
+    await expect(rootEdge).toBeVisible()
     await expect(tree.getByRole('listitem', { name: 'Map manager ' + childMap })).toBeVisible()
     const rootHistory = page.waitForResponse(response => response.url() ===
       `${endpoint}/api/chats/pi-durable/history/${identity.chatId}`)
