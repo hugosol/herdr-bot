@@ -33,6 +33,8 @@ for (const agent of ['pi', 'omp'] as const) test(`scheduler starts and reopens a
   const artifact = path.join(zone, 'result.txt')
   const outputs = [{ id: 'result', path: artifact }]
   const requests: ProviderRequest[] = []
+  const followUpInput = `Child manager follow-up ${agent}.`
+  const followUpReply = `Child manager follow-up reply ${agent}.`
   const provider = await startLoopbackHttpServer(async (request, response) => {
     if (request.method !== 'POST' || request.url !== '/v1/chat/completions' || request.headers.authorization !== 'Bearer ' + fixtureKey) {
       response.writeHead(400).end()
@@ -45,6 +47,7 @@ for (const agent of ['pi', 'omp'] as const) test(`scheduler starts and reopens a
     const workText = body.messages.filter(message => message.role === 'user').map(message => messageText(message.content))
       .find(text => text.startsWith('Workflow work input:\n'))
     const work = workText && JSON.parse(workText.slice(workText.indexOf('\n') + 1))
+    const followUp = body.messages.some(message => message.role === 'user' && messageText(message.content) === followUpInput)
     const count = body.messages.reduce((total, message) => total + (message.tool_calls?.length ?? 0), 0)
     const nodeId = work?.map === childMap ? 'worker' : work?.map === rootMap ? 'nested' : undefined
     const commands = nodeId ? [
@@ -57,10 +60,11 @@ for (const agent of ['pi', 'omp'] as const) test(`scheduler starts and reopens a
         { name: 'report', args: { body: 'The child Map delivered the external result.', can_complete: true } },
       ] : []),
     ] : []
-    const command = commands[count]
-    const delta = command ? { role: 'assistant', tool_calls: [{ index: 0, id: `scheduler-${requests.length}`, type: 'function',
-      function: { name: command.name, arguments: JSON.stringify(command.args) } }] }
-      : { role: 'assistant', content: 'Scheduler fixture turn finished.' }
+    const command = followUp ? undefined : commands[count]
+    const delta = followUp ? { role: 'assistant', content: followUpReply }
+      : command ? { role: 'assistant', tool_calls: [{ index: 0, id: `scheduler-${requests.length}`, type: 'function',
+        function: { name: command.name, arguments: JSON.stringify(command.args) } }] }
+        : { role: 'assistant', content: 'Scheduler fixture turn finished.' }
     const frame = (value: object, reason: string | null) => 'data: ' + JSON.stringify({ id: 'native-scheduler', object: 'chat.completion.chunk',
       created: 1, model: 'mechanical', choices: [{ index: 0, delta: value, finish_reason: reason }] }) + '\n\n'
     response.writeHead(200, { 'content-type': 'text/event-stream' })

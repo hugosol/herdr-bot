@@ -787,6 +787,7 @@ struct Input {
     run_id: String,
     request_id: String,
     text: String,
+    conversation_id: Option<u64>,
 }
 
 #[derive(Serialize)]
@@ -838,7 +839,15 @@ async fn submit_input(State(state): State<AppState>, ChatPath(id): ChatPath<Stri
     {
         return rejected(StatusCode::BAD_REQUEST, "invalid-durable-input", "输入与请求标识必须非空，分别不得超过 64 KiB 和 128 字节。");
     }
-    let (status, result) = chat.dispatch_input(&input.request_id, &input.text, None).await;
+    if let Some(conversation_id) = input.conversation_id {
+        if conversation_id == 0 {
+            return rejected(StatusCode::BAD_REQUEST, "invalid-durable-input", "conversation 标识必须为正整数。");
+        }
+        if !view_owns_conversation(&chat.status.borrow(), conversation_id) {
+            return rejected(StatusCode::BAD_REQUEST, "durable-input-unknown", "该 conversation 不属于当前 Chat 的运行。");
+        }
+    }
+    let (status, result) = chat.dispatch_input(&input.request_id, &input.text, input.conversation_id).await;
     (status, Json(InputReceipt {
         chat_id: &chat.id, run_id: &chat.run_id, request_id: &input.request_id, result,
     })).into_response()
