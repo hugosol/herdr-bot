@@ -1,0 +1,17 @@
+✔ classifies pi.live run state into one of the six tree phases (0.5372ms)
+✔ projects pi.live phases for loaded tree conversations only, without persisting them (14.2458ms)
+✔ updates an unfocused loaded conversation when its pi.live document commits (62.2731ms)
+✔ same-named invocations display their own frozen nodes and approval output requirements (0.7824ms)
+✔ projects each dispatched node execution as a fact, including launches without a receipt (0.3205ms)
+✔ chief Task and Map approvals show their business previews before launch (0.2904ms)
+✔ projects unknown tools, bounds all three details, and leaves native records intact (2.0437ms)
+✔ emits the same recorded error and business payload for incremental live and replay views (0.8148ms)
+✔ projects file and shell arguments and actual content without treating tool completion as business completion (0.1761ms)
+ℹ tests 9
+ℹ suites 0
+ℹ pass 9
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 133.4658

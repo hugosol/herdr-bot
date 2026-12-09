@@ -907,6 +907,60 @@ it('renders external, script and end node executions as virtual edges ending in 
   expect(screen.getByText(/undispatched · pending/)).toBeVisible()
 })
 
+it('operates conversation edges and node endpoints from the keyboard', async () => {
+  const focusCalls: Record<string, unknown>[] = []
+  const user = openApp((url, init) => {
+    if (url === base + '/alpha/focus') {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+      focusCalls.push(body)
+      return Response.json({ chatId: 'alpha', runId: alpha.runId, conversationId: body.conversationId })
+    }
+    if (url.startsWith(base + '/history/alpha')) {
+      const requested = new URL(url, 'http://owned').searchParams.get('conversationId')
+      return Response.json({ ...alpha, zoneId: 'history-zone', transcriptConversationId: Number(requested ?? 1),
+        messages: [{ entryId: Number(requested ?? 1), role: 'assistant', text: requested === '2' ? 'Child body' : 'Root body' }],
+        working: false })
+    }
+  })
+  await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
+  await launch(user, 'Alpha')
+  const rootCall = { callId: 'root-call', mapTitle: '根流程', conversationId: 1, status: 'active',
+    nodes: [{ nodeId: 'child', status: 'launched', attemptId: 'child-call', execution: { kind: 'native', conversationId: 2 } }] }
+  const childCall = { callId: 'child-call', parentCallId: 'root-call', mapTitle: '子流程', conversationId: 2, status: 'active',
+    nodes: [{ nodeId: 'worker', status: 'completed', attemptId: 'worker-call', execution: { kind: 'external', chatId: 'pi-worker' } }] }
+  emitSnapshot(alpha, { working: false, focusedConversationId: 1,
+    messages: [{ entryId: 1, role: 'assistant', text: 'Root body' }], workflow: { calls: [rootCall, childCall] } })
+  const tree = screen.getByRole('region', { name: '会话树' })
+  const rootEdge = within(tree).getByRole('button', { name: '根 conversation' })
+  const childEdge = within(tree).getByRole('button', { name: 'Map manager 子流程' })
+  const childItem = within(tree).getByRole('listitem', { name: 'Map manager 子流程' })
+  const workerEndpoint = within(childItem).getByRole('button', { name: '节点 worker completed' })
+  rootEdge.focus()
+  await user.tab()
+  expect(childEdge).toHaveFocus()
+  await user.keyboard('{Enter}')
+  await vi.waitFor(() => expect(focusCalls).toEqual([{ runId: alpha.runId, conversationId: 2 }]))
+  await vi.waitFor(() => expect(childEdge).toHaveAttribute('aria-current', 'true'))
+  expect(await screen.findByText('Child body')).toBeVisible()
+  await vi.waitFor(() => expect(childEdge).toBeEnabled())
+  childEdge.focus()
+  await user.tab()
+  expect(workerEndpoint).toHaveFocus()
+  await user.keyboard(' ')
+  const details = within(childItem).getByRole('group', { name: '节点 worker 的详情' })
+  expect(details).toBeVisible()
+  expect(details).toHaveTextContent('pi-worker')
+  await user.keyboard(' ')
+  expect(within(childItem).queryByRole('group', { name: '节点 worker 的详情' })).not.toBeInTheDocument()
+  childEdge.focus()
+  await user.tab({ shift: true })
+  expect(rootEdge).toHaveFocus()
+  await user.keyboard(' ')
+  await vi.waitFor(() => expect(focusCalls).toHaveLength(2))
+  expect(focusCalls[1]).toEqual({ runId: alpha.runId, conversationId: 1 })
+  expect(await screen.findByText('Root body')).toBeVisible()
+})
+
 it('renders chief Task delegations as virtual task edges and leaves Map delegations to the workflow', async () => {
   const user = openApp()
   await user.click(screen.getByRole('tab', { name: 'pi-durable' }))

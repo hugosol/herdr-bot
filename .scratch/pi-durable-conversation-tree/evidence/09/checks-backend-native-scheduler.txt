@@ -1,0 +1,20 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.10s
+     Running tests\pi_durable\pi_durable.rs (backend\target\debug\deps\pi_durable-0dfa4dec63b75d18.exe)
+
+running 13 tests
+test runtime::native_scheduler::native_node_routes_require_agent_credentials ... ok
+test runtime::native_scheduler::trigger_validation_accepts_durable_map_parameters ... ok
+test runtime::native_scheduler::native_scheduler_preflight_defers_targets_but_checks_current_map_and_zones ... ok
+test runtime::native_scheduler::native_node_routes_round_trip_context_approve_and_report ... ok
+test runtime::native_scheduler::native_scheduler_freezes_file_inputs_and_rejects_stale_previews ... ok
+test runtime::native_scheduler::native_scheduler_input_forwards_an_optional_conversation_target_inside_the_run ... ok
+test runtime::native_scheduler::native_scheduler_freezes_approved_parameters_without_input_files ... ok
+test runtime::native_scheduler::native_scheduler_focus_switches_one_conversation_watch_and_reads_only_it ... ok
+test runtime::native_scheduler::native_scheduler_lifecycle_recovers_receipt_written_before_ready ... ok
+test runtime::native_scheduler::native_scheduler_restart_and_resume_start_from_the_root_conversation ... ok
+test runtime::native_scheduler::native_script_host_stop_replays_startup_without_inventing_an_outcome ... ok
+test runtime::native_scheduler::native_script_results_replay_but_failed_or_invalid_outputs_never_escape ... ok
+test runtime::native_scheduler::durable_trigger_starts_a_manager_map ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 42 filtered out; finished in 3.31s
+
