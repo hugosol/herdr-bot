@@ -611,7 +611,7 @@ export function DurableChatWorkspace({ chats, selectedId, active = true, onSelec
           <button type="button" className="zone-dialog__cancel" disabled={releasing} onClick={() => void operate(chat, 'release')}>释放会话</button>
         </div>
         </header>
-        <SessionTree chat={chat} calls={snapshot?.workflow?.calls}
+        <SessionTree chat={chat} calls={snapshot?.workflow?.calls} tools={transcript?.tools}
           focusedConversationId={focusedConversationId}
           disabled={unavailable || focusPending}
           onFocus={conversationId => void focusConversation(chat, conversationId)} />

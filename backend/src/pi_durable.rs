@@ -353,6 +353,9 @@ struct ToolSummary {
     error_text: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     error_truncated: Option<bool>,
+    /// Structured chief delegation target projected from the existing tool result.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    target: Option<serde_json::Value>,
 }
 
 #[derive(Deserialize, Serialize)]
