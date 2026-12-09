@@ -1,5 +1,7 @@
 # Map Run：长期需求与契约
 
+> **角色入口现状**：pi/omp 的 chief 与 manager Task 及其启动入口已退役；chief 与 Map 管理者只由 pi-durable 提供，节点仍由 pi/omp 执行。本页涉及旧 pi/omp chief/manager、`manager-chat`、`/api/workflow/manager/*` 或 `/api/workflow/runs*` 的段落属于历史参考，不再作为当前执行入口。
+
 本页承接 Map Run 的需求、职责、可观察承诺与重要取舍；它与下列长期参考共同构成维护入口，不需要设计草稿、实施票据或历史会话才能解释规则。编号 P1–P70 是稳定的需求追溯标识，**不是完成状态**。契约内容已批准不表示产品、真实 Agent 或人工验收已通过。
 
 - 用户：从[日常使用](../meta-data/docs/usage.md)进入 [scheduler 定义与发起](../meta-data/docs/scheduler.md)，在 [workflow 观察与故障速查](../meta-data/docs/workflow-runtime.md#故障处理速查先看现场再向管理者表达意图)处理现场。

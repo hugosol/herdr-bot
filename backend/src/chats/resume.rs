@@ -354,7 +354,7 @@ mod degradation {
                 let env = self.environment(&catalog, agent, scope, suite_args, &state.herdr);
                 let thinking = (options.trigger.thinking != "default").then_some(options.trigger.thinking.as_str());
                 return Ok(RestoreEnvironment {
-                    business: env.has_business_tools(), chief: env.has_chief_tools(),
+                    business: env.has_business_tools(), chief: false,
                     args: crate::chats::agent_args(&env, options.provider_model.as_deref(), thinking),
                     connect_bot_entrypoint: entrypoint.to_owned(),
                 });
@@ -380,7 +380,7 @@ mod degradation {
             let scope = associated_scope.unwrap_or_else(|| ExecutionRole::from(task.task_type).into());
             let env = self.environment(&catalog, agent, scope, suite_args, &state.herdr);
             Ok(RestoreEnvironment {
-                business: env.has_business_tools(), chief: env.has_chief_tools(),
+                business: env.has_business_tools(), chief: false,
                 args: crate::chats::agent_launch_args(&env, None), connect_bot_entrypoint: entrypoint.to_owned(),
             })
         }

@@ -1,5 +1,5 @@
 use super::{history_resume::Backend, *};
-use super::super::common::{HttpResponse, launch_commit_path};
+use super::super::common::{ChatCredentials, HttpResponse, launch_commit_path};
 
 const PREVIEW: &str = "/api/scheduler/maps/scheduler.json/launch-preview";
 const REQUEST: &str = "  inspect approved input\nwithout rewriting  ";
@@ -78,6 +78,19 @@ if (process.argv.includes('--map-launch')) {
     if (frame.type === 'resume') continue;
     if (frame.type === 'operationResult' && frame.operationId === 'chief-authority') {
       writeFileSync('scheduler-chief-authority.json', JSON.stringify(frame));
+      continue;
+    }
+    if (frame.type === 'nativeNode') {
+      const value = frame.action === 'context'
+        ? { runId:'call', nodeId:'work', executionId:'exec-1', autoApproved:false, approved:false, approvalSource:null }
+        : frame.action === 'approve'
+        ? { runId:'call', nodeId:'work', executionId:frame.executionId, autoApproved:false, approved:true, approvalSource:frame.source, changed:true }
+        : { saved:true, reportId:frame.report.reportId };
+      await send({ type:'nativeNodeResult', commandId:frame.commandId, ok:true, value });
+      continue;
+    }
+    if (frame.type === 'input') {
+      await send({ type:'inputAccepted', commandId:frame.commandId, submissionId:7 });
       continue;
     }
     assert.equal(frame.type, 'approval');
@@ -633,4 +646,47 @@ async fn native_node_routes_require_agent_credentials() {
         let response = post_json_over_tcp(server.addr(), route, &json!({}).to_string()).await;
         assert_eq!(response.status, 401, "{route}: {}", response.body);
     }
+}
+
+
+#[tokio::test]
+async fn native_node_routes_round_trip_context_approve_and_report() {
+    let setup = SchedulerFixture::new();
+    fs::write(&setup.map, setup.definition("Node work").to_string()).unwrap();
+    let server = setup.start().await;
+    let preview = post_json_over_tcp(server.addr(), PREVIEW, &options(REQUEST).to_string()).await;
+    assert_eq!(preview.status, 200, "{}", preview.body);
+    let commit = launch_commit_path(&preview);
+    let manager = approve(&server, &commit).await["chat"].clone();
+    let manager_id = manager["chatId"].as_str().unwrap();
+    let config = Config::load(&setup.source).unwrap();
+    let node = ChatCredentials::register(server.addr(), "fake-node", json!({"cwd": setup.fixture.path("zone"), "agentType":"omp", "business":true})).await;
+    let node_chat = node.chat_id.clone();
+    let data = config.pi_durable.as_ref().unwrap().data_directory.clone();
+    fs::create_dir_all(&data).unwrap();
+    fs::write(data.join("native-launches.json"), json!({
+        "fake": {"root": manager_id, "parent": {"callId":"call","nodeId":"work","attemptId":"attempt"},
+                 "chat_id":node_chat,"outcome": {"Ok": null}}
+    }).to_string()).unwrap();
+    let context_body = json!({"chatId":node_chat}).to_string();
+    let context = node.request(server.addr(), "POST", "/api/workflow/node/context", Some(&context_body)).await;
+    assert_eq!(context.status, 200, "{}", context.body);
+    assert_eq!(serde_json::from_str::<Value>(&context.body).unwrap()["executionId"], "exec-1");
+
+    let approve_body = json!({"chatId":node_chat,"executionId":"exec-1","source":"manual"}).to_string();
+    let approved = node.request(server.addr(), "POST", "/api/workflow/node/approve", Some(&approve_body)).await;
+    assert_eq!(approved.status, 200, "{}", approved.body);
+    assert_eq!(serde_json::from_str::<Value>(&approved.body).unwrap()["approved"], true);
+
+    let report_body = json!({"chatId":node_chat,"body":"run done","canComplete":true,"outputs":[]}).to_string();
+    let report = node.request(server.addr(), "POST", "/api/workflow/node/report", Some(&report_body)).await;
+    assert_eq!(report.status, 200, "{}", report.body);
+    let report: Value = serde_json::from_str(&report.body).unwrap();
+    assert_eq!(report["saved"], true);
+    assert_eq!(report["notification"]["status"], "submitted");
+
+    let id = manager_id;
+    body(post_json_over_tcp(server.addr(), &format!("{CREATE}/{id}/release"), &json!({"runId": manager["runId"]}).to_string()).await, 200);
+    drop(server);
+    setup.fixture.close();
 }

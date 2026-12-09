@@ -1,5 +1,7 @@
 # 使用说明
 
+> **角色入口现状**：pi/omp 的 chief 与 manager Task 及其启动入口已退役；chief 与 Map 管理者只由 pi-durable 提供，节点仍由 pi/omp 执行。本页涉及旧 pi/omp chief/manager、`manager-chat`、`/api/workflow/manager/*` 或 `/api/workflow/runs*` 的段落属于历史参考，不再作为当前执行入口。
+
 本文描述当前实现。connect-bot 的 session 身份、fork 分组和输入就绪新契约见 [ADR 0022](../../docs/adr/0022-session-identity-and-fork-groups.md)，已接受但尚未实现；不能将下文的旧重连、切换规则当作新方案。pi-durable 行为不变。
 
 ## 本机根目录与解析规则
@@ -87,13 +89,13 @@ Chat 命名规则支持 `{zone.name}`、`{task.name}`、`{agent}`、`{chat.no}`�
 ```
 
 - `id` 必须唯一，只用 ASCII 字母、数字、`.`、`_` 或 `-`。`enabled: false` 不执行。非法规则不执行；查看后端标准错误中的对应规则诊断。不使用降级时填写 `"fallbacks": []`。
-- 每次成功初始化后，已启用的启动规则调用一次；不需要连接浏览器，打开／刷新页面不调用，也不因执行失败而重新触发。`bot_id` 是既有 Bot 的 ID，不是 Task ID、Map 名称或脚本路径。发起 Chat 的 Bot 可绑定普通或 chief Task；chief Bot 使用当前 chief 的唯一授权，不能替换或接管已有认领，也不能作为普通 Map node 或 chief 委派的执行者。
+- 每次成功初始化后，已启用的启动规则调用一次；不需要连接浏览器，打开／刷新页面不调用，也不因执行失败而重新触发。`bot_id` 是既有 Bot 的 ID，不是 Task ID、Map 名称或脚本路径。发起 Chat 的 Bot 只能绑定普通 Task；pi/omp 的 chief 与 manager 已退役，pi-durable chief 不通过 Trigger 启动。
 - 明确填写 `zone_id`、`input` 和 `file_inputs`（无文件时填 `[]`）。`zone_id` 必须已在当前服务登记，不使用 Task 默认 zone。每项文件输入使用动作内唯一的 ID（字符规则同规则 ID），按其已登记的 zone 和相对路径检验后，将文件地址附在初始指示中；不会读取文件内容拼入正文。`input` 原文与 Task 的固定指示和初始 Skill 一并按既有方式提交。
 - 规则文件只保存定义，执行诊断另记在后端日志。诊断中的 `creation` 可通过既有 `/api/chats/{id}` 查看发起事实；`Started` 表示 agent 已启动，不代表输入已送达或业务完成。`Unknown` 不能当作未启动。
 
 ### 启动时发起 chief 对话
 
-仓库的 `meta-data/triggers.json` 提供已启用的 `startup-chief-bot` 示例，通过 `meta-data/bots/chief-bot.json` 调用 `chief-bot` Task，在 `default/bot-playground` zone 发起 chief 对话。初始消息要求等待用户需求，不主动委派或执行工作。
+仓库不再提供启动时发起 chief 的示例。pi/omp chief/manager 启动入口已退役；需要 chief 时从页面 `chief bot` 入口选择 pi-durable chief Task。
 
 下次启动 herdr-bot 时生效；这是发起新对话，不是恢复旧 Chat。运行环境须已登记该 zone，且所选 Herdr 宿主与 Task 所需 agent 可用。不需要自动发起时，在详情页停用并保存；也可以手工将 `enabled` 改为 `false` 后点击“重新加载规则”。启停或保存启动型规则不会立即发起，启动动作只在下次服务启动时执行。
 
@@ -114,7 +116,7 @@ Map 型 Bot 使用其定义中的 `map_file` 绑定。`call_bot` 动作须另填
 
 `zone_id` 是管理者实际执行位置，不使用 Task 默认 zone。材料 ID 必须由目标 Map 的 `map_input_rule.files` 声明，地址按各自的 zone 解析；管理者仍按既有 Run 规则检查和确认输入后才能派发。发起沿用选中管理者 Task 的 agent、模型、思考级别、Suite、固定指示及初始 Skill，不改变 Map 或 Task 定义。`manager_task_id` 只适用于 Map 型 Bot。
 
-诊断中的 `run` 可用 `GET /api/workflow/runs/{id}` 读回；其中 `run.manager.chatId` 与 `GET /api/chats/history` 中的 Chat 关联。日志中的发起成功不代表 Run 或业务已经完成。启动失败时，Run 详情分别记录管理者启动证据和输入结果；启动或投递结果未知时不能当作未发生。
+旧 `/api/workflow/runs*` 管理者详情已退役；当前 Map 由 pi-durable 原生流程执行，发起结果从 `/api/chats/pi-durable/{id}` 读取。日志中的发起成功不代表业务已经完成；启动或投递结果未知时不能当作未发生。
 
 ## Trigger 定时规则
 
@@ -214,7 +216,7 @@ Trigger 的 `call_bot` 也可以通过 `bot_id` 引用脚本型 Bot，不能在�
 
 agent 请求必须携带当前接入的 `x-herdr-chat-id` 与 `Authorization: Bearer <token>`，正文的 `chatId` 与头部一致。后端先验证在线接入，再验证 chief、委派或 Run 归属；token 不替代角色权限。关闭 connect-bot、离线保留或接入失效时拒绝业务请求，页面查看历史不需要 agent token。
 
-`omp-chief-report` 和 `pi-chief-report` 是独立固定扩展。后端只为 chief 直接委派的 Task Chat 或 Map 管理者装配对应入口。直接受委派的 Map 管理者同时加载 manager-chat，以保留 Run 管理工具。普通独立 Chat、未受委派的管理者、子 Run 管理者和内部节点不加载 chief-report。子 Run 管理者仍以父节点身份用 `report` 向父 Run 的管理者交接。内部节点用 `report` 向本 Run 的管理者交接。
+`omp-chief-report` 和 `pi-chief-report` 是独立固定扩展。后端只为 chief 直接委派的 Task Chat 装配对应入口；pi-durable Map 管理者使用原生模块接收报告，不再加载 `manager-chat`。普通独立 Chat 和内部节点不加载 chief-report。内部节点用 `report` 向本 Run 的 pi-durable manager 交接。
 
 新进程 Resume 按同一 Chat 的已保存委派和执行关联装配 chief-report，不根据当前 Task 或 Suite 选择推断。Suite 固定扩展区显示“chief 直接委派的 Chat”，这不是 Task 类型，也不是可选项。原生工具每次展示完整报告并单独确认。固定入口存在不等于后端授权。
 
@@ -273,7 +275,7 @@ Task 型 Bot 委派使用公开 HTTP：
 
 ### chief 按 Bot 委派 Map Run
 
-chief 不直接委派脚本型 Bot。Map 型 Bot 使用同一组委派 HTTP 操作，不把它转换成没有 Run 的 manager Chat：
+本节旧 HTTP Map 委派协议已由 pi-durable 原生 chief 操作取代；以下内容仅保留作历史参考，当前入口见 `docs/usage.md` 的原生 durable chief 与 Map 编排。
 
 - 预览请求明确提供 `chatId`、Map 型 `botId`、本次业务 `input`、manager 的 `zoneId`、`managerTaskId` 和 `materials: [{id, zoneId, path}]`。manager 必须是 manager 类型 Task，不能省略或从名称猜测；Task 型 Bot 则不接受 `managerTaskId`。材料 ID 对应目标 Map 的 `map_input_rule.files`。普通必需材料可以在启动管理者后准备；声明 `parameters: "json"` 或 `parameters: "text"` 的必需参数文件必须在预览前提供，以便用户核对实际参数。不接受未声明的材料 ID、非法／不可读的文件或格式无效的参数内容。文件解析及预检复用既有 zone／Run 输入规则。`outputRule` 只接受 `map_output_rule.files` 的同名子集；没有请求的 Map 公开成果仍是该 Map 自己的必交项。
 - 确认框显示 Bot 名称、Map 型、manager zone 与实际目录，以及 `facts.businessInputs`。其中 `userInput` 是本次要求，`parameters` 按参数文件 ID 包含真实 JSON 值或 UTF-8 原文，普通 `materials` 仅保留调用方提供的位置，`outputRule` 是本次输出要求；没有内容的可选区块省略。参数内容完整展示，不以参数文件路径、description 或模型摘要替代。例如 GitHub 仓库探索展示 `clone_request` 内的 `github_url`、`parent_directory` 和本次探索要求。
@@ -341,7 +343,7 @@ workflow 在当前执行事实中显示已保存的自动关闭失败；节点�
 
 已经开始执行的 Run 在 workflow 中只读观察，没有暂停或恢复运行的按钮。要暂停新派发，请进入当前 Run 已关联的管理者 Chat 表达意图，由管理者的 pause 工具落实；暂停不退出已有节点 Chat，它们仍可报告及完成交接。处理后由管理者显式 resume 恢复派发资格，再单独选择 dispatch；resume 本身不启动工作。满足完成条件（普通工作节点全部 completed，结束节点如有则已成功发起）时，paused Run 也可直接 finish。普通 Chat 的 **Resume** 仅定位/恢复原生对话，不等于恢复 Run 派发或接管重启前的 Run。
 
-角色工具须先实际部署；没有 manager-chat/node-chat 入口时不要手填身份或编辑运行记录冒充执行。拒绝、重复调用与部分生效的解释见[暂停新执行与恢复派发资格](workflow-runtime.md#暂停新执行与恢复派发资格)。
+pi-durable manager 使用原生模块；pi/omp 只保留 node-chat。没有实际角色入口时不要手填身份或编辑运行记录冒充执行。拒绝、重复调用与部分生效的解释见[暂停新执行与恢复派发资格](workflow-runtime.md#暂停新执行与恢复派发资格)。
 
 ## Suite 管理与权威定义
 
@@ -577,19 +579,19 @@ App 的已保留启动归属用于核实当前定位目标；它不再作为 Res
 
 页头 `server` 左侧的 `chief bot` 按钮每次点击都读取后端当前 chief，不使用浏览器本地选择。有当前 chief 时，通过 `POST /api/chief/locate` 只定位当前登记的原生目标，不自动恢复；需要恢复时进入该 Chat 历史并选择具体记录。仍在启动、结果不确定或查询失败时显示反馈，不另建 Chat。
 
-后端没有当前 chief 时，打开既有 Chat 发起窗口，只列出 chief 类型 Task。初始选择为 `chief-bot`、`default/bot-playground`，本次名称为 `chat with chief bot`；不因默认 Task 的命名规则被编辑而更改该入口的默认名称。可以改选 chief Task、已登记 zone、模型、思考级别及本次名称，修改仅用于本次启动，不保存 Task，也不为每次 Chat 复制 chief-bot 定义。Task 与 zone 的原有发起入口保持不变。
+后端没有当前 chief 时，打开既有 Chat 发起窗口，只列出 `agent=pi-durable` 的 chief Task。初始选择为 `durable-chief-bot`、`default/bot-playground`，本次名称由该 Task 的 chat-name 规则生成。可以改选其他 pi-durable chief Task、已登记 zone、模型、思考级别及本次名称，修改仅用于本次启动，不保存 Task。pi/omp chief Task 不再可选。
 
 默认 zone 未登记时，显示“请选择已登记 zone”，创建按钮保持禁用；必须手动选择有效登记，不自动选用唯一项，也不创建目录或绑定。Herdr Workspace、初始 input 与成功／失败反馈继续使用同一窗口。启动与其他浏览器竞争时以服务端接受／拒绝为准，不自动重试。
 
-交付选项目录为两宿主声明 `omp-chief-chat`／`pi-chief-chat` 固定入口，按 chief 执行角色装配；普通与 manager Task 不加载该角色。chief 未选 Suite 时也适用，公开发起从 Task 默认值与本次选择取得环境，新进程恢复使用已记录的发起选项及当前选项目录；无记录的旧 Chat 仍读取来源 Task；固定加载本身不授予当前 chief 权限。原生只读 `chief_definitions` 查询及角色指引是否实际消费，由跨仓入口专项分别验证，不由扩展清单或启动成功推断。
+`omp-chief-chat`／`pi-chief-chat` 固定入口已退役；pi-durable chief 由原生模块装配，不经过 Task 固定扩展目录。原生只读 `chief_definitions` 查询及角色指引是否实际消费，由跨仓入口专项分别验证，不由扩展清单或启动成功推断。
 
 chief 先呈现已核实的复用方案。用户拒绝复用时，由用户决定是否另行创建能力或停止；同意创建不等于授权执行原业务。启动委派后，chief 不阻塞等待业务完成，也不把启动回执当作交付；收到报告后呈现结果，不自动发起下一项工作。
 
-默认 chief-bot 没有固定 prompt 或初始 Skill，可直接留空 input 发起。已关联的 chief Chat 仍会收到通用 chief 流程说明；该消息确认提交后，页面显示“创建成功，初始指示已提交”，公开创建结果为 `inputSubmitted: true`。空白 input 不补造用户指令。若合成后的初始指示为空（如无指示的独立普通 Task），则不向 Herdr 提交空消息，agent 就绪后显示“创建成功，等待用户输入”。
+默认 durable-chief-bot 没有固定 prompt 或初始 Skill，可直接留空 input 发起。已关联的 chief Chat 仍会收到通用 chief 流程说明；该消息确认提交后，页面显示“创建成功，初始指示已提交”，公开创建结果为 `inputSubmitted: true`。空白 input 不补造用户指令。若合成后的初始指示为空（如无指示的独立普通 Task），则不向 Herdr 提交空消息，agent 就绪后显示“创建成功，等待用户输入”。
 
 ## 当前 chief 的后端权威
 
-chief Task 经既有 `POST /api/chats` 发起，通过 `POST /api/chief/locate` 定位，并经 `POST /api/chats/resume` 显式选择原生记录恢复；所有入口共享同一占位，不按浏览器、zone 或 Task 分区。占位先在本次服务运行中取得再调用 Herdr；chief 启动须在提交初始输入前确认真实原生身份并保存来源。普通会话的名称、客户端声明角色或同名 Task 不授予 chief 资格。
+pi-durable chief Task 经 `POST /api/chats/pi-durable`（`purpose=chief`）发起，通过 `POST /api/chief/locate` 定位，并经 pi-durable 历史显式选择记录恢复；所有入口共享同一占位，不按浏览器、zone 或 Task 分区。pi/omp 的 generic `/api/chats` chief 入口已退役。占位先在本次服务运行中取得再调用 Herdr；chief 启动须在提交初始输入前确认真实原生身份并保存来源。普通会话的名称、客户端声明角色或同名 Task 不授予 chief 资格。
 
 - `GET /api/chief` 返回 `{current: null}` 或 `{current: {claimId, creationId?, chatId?, phase}}`。`claimId` 是本次授权身份，不是密码；`creationId` 对应既有创建进度，`chatId` 仅在原生身份已确认或用户明确恢复该历史 Chat 时出现。
 - `phase` 为 `starting`（新发起）、`resuming`（恢复占位）、`awaiting-registration`（身份已确认，等待登记）、`registered`（Chat 的角色已确认，不代表在线）或 `uncertain`（已尝试的外部效果未确认）。不能把无 `chatId` 的占位或 `uncertain` 当作“没有 chief”再次发起。
@@ -605,13 +607,13 @@ chief Task 经既有 `POST /api/chats` 发起，通过 `POST /api/chief/locate` 
 
 ## Task 类型与固定角色扩展
 
-在 task 入口新增或编辑 Task 时，第一步选择普通（`normal`，新建默认）、流程管理者（`manager`）或需求分流者（`chief`）。三种用途均可选择 omp 或 pi；切换用途不改变已选择的合法 agent、模型、思考级别及 Suite 选择。普通 Task 既可从 zone 或 Task 列表独立发起 Chat，也可经 node → Bot → Task 用于节点执行，无需复制成节点专用 Task。manager Task 仍专用于管理者配置，不能绑定给节点执行；chief 不可作为节点执行目标或 Run 管理者，角色不由名称推断。
+在 task 入口新增或编辑 Task 时，pi/omp 只允许普通（`normal`）Task；流程管理者（`manager`）和需求分流者（`chief`）只允许 `pi-durable`。普通 Task 可从 zone 或 Task 列表独立发起 Chat，也可经 node → Bot → Task 用于节点执行。pi-durable manager 只通过 Map 发起；pi-durable chief 只通过 `chief bot` 入口发起。
 
-随仓 `meta-data/tasks.json` 提供唯一默认预设：稳定 ID 与初始名称均为 `chief-bot`，`taskType: "chief"`，Chat 名称规则为 `chat with chief bot`，默认 omp / GPT-6-luna / medium，不选择 Suite 或初始 Skill，固定 prompt 为空。通过既有 `GET /api/tasks`、`GET /api/tasks/{id}`、`POST /api/tasks` 和 `PUT /api/tasks/{id}` 管理，沿用当前模型、思考级别、Suite 与持久化校验。编辑名称不改变其 ID 或用途。该预设是可编辑的定义数据，不是在发起 Chat 时生成的新 Task；自定义或空的存储文件也不会被运行时隐式补入默认预设。定义保存成功不表示 chief 原生扩展、唯一会话权威或模型职责已验收。
+随仓 `meta-data/tasks.json` 提供默认预设：稳定 ID 与初始名称均为 `durable-chief-bot`，`taskType: "chief"`、`agent: "pi-durable"`，Chat 名称规则为 `chat with durable chief bot`，默认 GPT-6.1-Sol / medium，不选择 Suite 或初始 Skill，固定 prompt 为空。通过既有 `GET /api/tasks`、`GET /api/tasks/{id}`、`POST /api/tasks` 和 `PUT /api/tasks/{id}` 管理，沿用当前模型、思考级别、Suite 与持久化校验。编辑名称不改变其 ID 或用途。该预设是可编辑的定义数据，不是在发起 Chat 时生成的新 Task；自定义或空的存储文件也不会被运行时隐式补入默认预设。定义保存成功不表示 chief 原生扩展、唯一会话权威或模型职责已验收。
 
-角色扩展的适用规则由代码固定：独立发起普通 Task 不加载 manager-chat/node-chat，manager Task 加载 manager-chat；workflow 派发普通工作节点时强制加载对应宿主的 node-chat；显式结束节点例外，启动和恢复均使用普通 Chat 环境，不加载 node-chat。角色扩展不能勾选、取消或混装；Task 编辑器不展示节点角色固定项。其他固定项仍沿用 Task 选项目录；场景资源只由 `suite` 引用提供。Task 不再接受、保存或运行旧 `extensions` 选择，空数组同样被拒绝。
+角色扩展的适用规则由代码固定：pi/omp 只保留 node-chat 与 chief-report；pi-durable chief/manager 由原生模块装配。workflow 派发普通工作节点时强制加载对应宿主的 node-chat；显式结束节点例外，启动和恢复均使用普通 Chat 环境，不加载 node-chat。角色扩展不能勾选、取消或混装；Task 编辑器不展示节点角色固定项。其他固定项仍沿用 Task 选项目录；场景资源只由 `suite` 引用提供。Task 不再接受、保存或运行旧 `extensions` 选择，空数组同样被拒绝。
 
-扩展入口位置仍位于 `meta-data/task-options.toml`；代码按稳定 ID `omp-manager-chat`、`pi-manager-chat`、`omp-node-chat`、`pi-node-chat` 识别固定角色，元数据不再支持 `taskType` 适用规则。实际工具、Prompt 和原生扩展运行能力须由 pi-pidgin 及宿主环境提供；配置保存或页面展示成功不代表原生加载已验证。缺失或不可用入口在发起时明确报错；Resume 沿既有规则报告扩展降级，不伪称已加载。
+扩展入口位置仍位于 `meta-data/task-options.toml`；代码按稳定 ID `omp-node-chat`、`pi-node-chat`、`omp-chief-report`、`pi-chief-report` 识别固定角色；`manager-chat`、`chief-chat` 已退役。实际工具、Prompt 和原生扩展运行能力须由 pi-pidgin 及宿主环境提供；配置保存或页面展示成功不代表原生加载已验证。缺失或不可用入口在发起时明确报错；Resume 沿既有规则报告扩展降级，不伪称已加载。
 
 需要新进程的 Resume 使用 Chat 已记录的发起选项；缺少记录的旧 Chat 才读取来源 Task 的最新环境。执行归属沿用原 Chat 的持久 Run 和节点关联，包括 retry 前保留的旧执行。报告能力单独按保存的 chief 委派关联装配。子 Run 管理者保留管理者与父节点双角色；结束节点保留执行关联，但与独立普通 Chat 一样不加载节点角色。不能装配会话环境而改用原生默认发现时，反馈会列出未显式装配的原角色扩展；默认发现不代表这些扩展已加载，也不改变原执行归属。Resume 不新建 Run、执行或委派，不重放初始消息、Skill 或 input，也不接管或跨宿主迁移 Run。有发起选项记录时重新应用已保存的 model、thinking；不冻结 Suite 资源内容，也不热更新现有进程。
 
@@ -630,7 +632,7 @@ Task 配置分为两组：
 - **task launch config（发起配置）**：初始消息、初始 Skill 调用、model 与 thinking。初始动作仅在发起时执行；有发起选项记录的 Chat 恢复时重新应用 model 与 thinking。
 - **env config（会话环境配置）**：Suite 引用及固定扩展；发起 Chat 时加载，Resume 需要新进程时也加载。
 
-手动发起 Chat 时，初始 Skill 默认使用所选 Task 的配置，可替换为另一个 Skill 或选择“无”；选项范围与 Task 编辑器相同。每次打开弹窗重新读取 Task 和选项，切换 Task 时重置为新 Task 的默认 Skill，不保留上次覆盖。本次选择不回写 Task，不改变固定 prompt 或本次 input；Retro 使用相同规则。Map 与 chief-bot 自动调用仍使用 Task 配置，Resume 不重放初始 Skill。创建 Chat 请求中的 `skill` 字段省略时沿用 Task，字符串表示本次选择，`null` 表示取消。
+手动发起 Chat 时，初始 Skill 默认使用所选 Task 的配置，可替换为另一个 Skill 或选择“无”；选项范围与 Task 编辑器相同。每次打开弹窗重新读取 Task 和选项，切换 Task 时重置为新 Task 的默认 Skill，不保留上次覆盖。本次选择不回写 Task，不改变固定 prompt 或本次 input；Retro 使用相同规则。Map 与 pi-durable chief 自动调用仍使用 Task 配置，Resume 不重放初始 Skill。创建 Chat 请求中的 `skill` 字段省略时沿用 Task，字符串表示本次选择，`null` 表示取消。
 
 初始 Skill 调用是随初始消息提交的动作，不是加载型 Skill；Task 固定 prompt 与本次 input 都属于用户输入，不是系统提示词注入。Task 自身不单独选择加载型 Skill 或系统提示词；加载型资源由所选 Suite 声明提供。
 

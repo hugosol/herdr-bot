@@ -316,16 +316,17 @@ async fn prepare_creation(
     }
     let zone = chat_zone(state, &input.zone).await?;
     let mut task = state.tasks.get(&input.task_id).await.map_err(task_preparation_error)?;
+    if task.task_type != tasks::TaskType::Normal {
+        return Err(Error::Invalid(
+            "task-role-retired",
+            "pi/omp 的 chief 与 manager 发起入口已退役；请使用 pi-durable 的 chief 入口或 Map 管理者。".to_string(),
+        ).into());
+    }
     task.agent.require_herdr().map_err(task_preparation_error)?;
     if let Some(agent) = input.agent { agent.require_herdr().map_err(task_preparation_error)?; }
     let file_inputs = match source {
         CreationSource::Manual => Vec::new(),
-        CreationSource::Bot(files) => match task.task_type {
-            tasks::TaskType::Normal | tasks::TaskType::Chief => files,
-            tasks::TaskType::Manager => {
-                return Err(Error::Invalid("bot-task-role", "Trigger 的 Task 型 Bot 必须使用普通或 chief Task。".into()).into());
-            }
-        },
+        CreationSource::Bot(files) => files,
     };
     let workspace_name = match input.workspace_target.name(&zone, state.herdr.workspace_name()) {
         Some(name) => name,

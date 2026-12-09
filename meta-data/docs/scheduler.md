@@ -1,5 +1,7 @@
 # scheduler 使用与参考
 
+> **角色入口现状**：pi/omp 的 chief 与 manager Task 及其启动入口已退役；chief 与 Map 管理者只由 pi-durable 提供，节点仍由 pi/omp 执行。本页涉及旧 pi/omp chief/manager、`manager-chat`、`/api/workflow/manager/*` 或 `/api/workflow/runs*` 的段落属于历史参考，不再作为当前执行入口。
+
 ## TypeScript 脚本目标的表示契约
 
 [ADR 0019](../../docs/adr/0019-rust-script-bots.md) 的脚本目标字段为 `script`，例如 `create-blank-bot.ts`、`save-bot-guides.ts` 或用户自己的 `tools/export.ts`。路径相对配置 Bot 目录旁的 `scripts`（默认 `meta-data/scripts`），使用 `/` 分隔，不允许绝对路径、空段、`.`、`..`、反斜杠或冒号，扩展名为 `.ts`。与 `task_id`、`map_file` 按非 null 值两两互斥；均无值是不可运行草稿。定义保存检查形状，预检／派发检查实际脚本文件。
@@ -180,7 +182,7 @@ Map 可为一个 node 设置 `end_node: true`（省略为 `false`）。该节点
 
 在 scheduler 选择 Map，点击“开始”。发起表单提供 **全部 manager 类型的管理者 Task（omp、pi 或 pi-durable）**、已登记的管理者 zone、只读 Workspace、可空的 Markdown“本次要求”及按当前 Map 声明填写的独立文件绑定。Workspace 由管理者 zone 末级目录名推导，不能临时指定当前／默认 Workspace。此表单不逐项覆盖 node；需要临时修改 node、依赖或公开规则时，先预启动，再编辑本次 Map 副本。
 
-“校验启动配置”调用真实后端整图预检，**校验通过不表示已经启动**，此检查不创建 Run、Tab 或 Chat。点击“发起流程”先显示完整只读预览，用户批准后自动预启动并执行。Pi/OMP 在配置选择的 TUI Workspace 或 App Space 启动管理者；pi-durable 创建独立 Map 调用并打开管理者对话，不占用 chief 身份。预览失败不创建执行，启动结果不确定时只核实原发起身份，不自动重发。选择预启动则停在准备阶段，跳转 workflow 详情后可修改副本及发起参数，执行只读校验或正式启动。后端先核实本次终端的原生身份和输入就绪，再保存 Run、必要的委派关联及 Chat 历史，最后提交初始指示。取得 Run ID 后进入可刷新、可重新进入的 workflow 详情；待启动详情提供准备操作，开始执行后只读观察，读取详情不会再次启动。部署前必须交付 manager-chat 外部角色扩展，配置入口存在不代表原生加载已验收。运行路径、工具协议、错误部分效果及配置见[Map Run 运行说明](workflow-runtime.md)。Workspace 在表单里只展示推导名称，实际目标由启动链路向 Herdr 核实。
+“校验启动配置”调用真实后端整图预检，**校验通过不表示已经启动**，此检查不创建 Run、Tab 或 Chat。点击“发起流程”先显示完整只读预览，用户批准后创建 pi-durable 独立 Map 调用并打开管理者对话，不占用 chief 身份。Map 启动只支持 pi-durable manager Task；pi/omp 的 manager 入口已退役。预览失败不创建执行，启动结果不确定时只核实原发起身份，不自动重发。
 
 scheduler 只读预检读取当前来源 Map；待启动校验与正式启动读取本次副本。两者均读取共享 Bot、Task 与 zone 登记及真实目录，检查全部 node（包含尚有前置依赖的 node），而不是只检查当前可派发项。空 Map、非法图、缺失／无效 Bot、未绑定或不存在的 Task、错误用途／非法 agent、缺失登记或已失效的 zone 都拒绝。管理者必须使用 manager Task，node 经 Bot 的 `task_id` 必须引用普通（normal）Task，同一 Task 也可从 zone 独立发起；管理者支持 omp/pi/pi-durable，普通节点仍使用原生 omp/pi；不制造默认绑定，也不把 Bot 能力摘要、Task.prompt 或 node.input 的业务质量当成启动门禁。
 

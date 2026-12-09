@@ -33,8 +33,8 @@ it('loads unavailable defaults and saves selected or cleared values', async () =
   const previous = { default_manager_task_id: 'task-retired', default_zone: 'test/retired' }
   const fetcher = vi.fn(async (request: RequestInfo | URL, init?: RequestInit) => {
     switch (String(request)) {
-      case '/api/tasks': return Response.json({ tasks: [{ id: 'task-next', name: 'Coordinator', taskType: 'manager', agent: 'omp',
-        chatName: '{chat.no}', model: 'default', thinking: 'default', skill: null, prompt: '' }], options: { agents: ['omp'], models: ['default'], thinking: {}, skills: [] } })
+      case '/api/tasks': return Response.json({ tasks: [{ id: 'task-next', name: 'Coordinator', taskType: 'manager', agent: 'pi-durable',
+        chatName: '{chat.no}', model: 'default', thinking: 'default', skill: null, prompt: '' }], options: { agents: ['pi-durable'], models: ['default'], thinking: {}, skills: [] } })
       case '/api/zones': return Response.json({ zones: [{ id: 'test/available', path: 'C:/zones/available' }] })
       case '/api/scheduler/maps/map.json/inputs': return Response.json(init?.method === 'POST'
         ? { title: 'Map', description: '', nodes: {} } : { ...previous, revision })

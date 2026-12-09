@@ -188,7 +188,7 @@ export function TriggerLaunchDialog({ action, metadata, onConfirm, onClose }: {
             setDraft(value => value.kind === 'map' ? { ...value, zone: patch.zone ?? value.zone, manager: patch.managerTaskId ?? value.manager,
               input: patch.userInput ?? value.input, parameters: patch.parameters ?? value.parameters } : value)
             setError(null)
-          }} declarations={declarations} tasks={[...metadata.tasks.values()].filter(task => task.taskType === 'manager')} zones={zones ?? []} loading={zones === null}
+          }} declarations={declarations} tasks={[...metadata.tasks.values()].filter(task => task.taskType === 'manager' && task.agent === 'pi-durable')} zones={zones ?? []} loading={zones === null}
           busy={busy} prefix="trigger" requirements={loadedMap && 'definition' in loadedMap ? loadedMap.definition.map_input_rule?.description ?? '' : ''} />
         {loadedMap === null && <p role="status">正在读取 Map 输入要求……</p>}
         {loadedMap && 'error' in loadedMap && <p role="alert">{loadedMap.error}</p>}

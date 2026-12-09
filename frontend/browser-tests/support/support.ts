@@ -93,7 +93,7 @@ export function fixtureChatId(server: E2EServer, sessionId: string): string {
 }
 
 export function postWorkflowFixture(server: E2EServer, route: string, data: object): Promise<Response> {
-  if (route.startsWith('/api/workflow/manager/') || route.startsWith('/api/workflow/node/')) {
+  if (route.startsWith('/api/workflow/node/')) {
     if (!('chatId' in data) || typeof data.chatId !== 'string') throw new Error(`Missing Chat actor for ${route}`)
     return postChatAgent(server, route, fixtureChatConnection(server, { chatId: data.chatId }), data)
   }

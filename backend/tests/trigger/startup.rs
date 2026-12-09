@@ -4,8 +4,6 @@ use std::{fs, net::SocketAddr, path::Path, process::{Child, Command, Stdio}, tim
 
 #[path = "scheduled.rs"]
 mod scheduled;
-#[path = "fallback_boundaries.rs"]
-mod fallback_boundaries;
 
 const FIRST: &str = "  首次 input\r\n\tkeep blanks  ";
 const NEXT: &str = "  新定义\n第二行  ";

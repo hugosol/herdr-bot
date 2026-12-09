@@ -165,14 +165,6 @@ fn assert_suite_args(agent: &str, args: &[Value], suite: &Path, root: &Path, rev
     assert_eq!(args, expected);
 }
 
-fn add_manager_fixed_extension(root: &Path, agent: &str) {
-    use std::io::Write;
-    let entry = root.join("manager-only.ts");
-    fs::write(&entry, "export default function () {}\n").unwrap();
-    writeln!(fs::OpenOptions::new().append(true).open(root.join("options.toml")).unwrap(),
-        "[[extensions]]\nid = '{agent}-manager-chat'\nlabel = 'Manager only'\nagent = '{agent}'\nkind = 'fixed'\nentrypoint = '{}'", entry.display()).unwrap();
-}
-
 #[tokio::test]
 async fn restore_uses_frozen_model_and_suite_id_with_current_resources() {
     for agent in ["pi","omp"] {
@@ -229,7 +221,6 @@ async fn restore_uses_frozen_model_and_suite_id_with_current_resources() {
         suites[0]["extensions"] = json!([updated_suite_entry]);
         fs::write(root.path().join("suites.json"), json!({"suites":suites}).to_string()).unwrap();
         catalog(root.path(),agent,"current",true);
-        add_manager_fixed_extension(root.path(), agent);
         let panel = Panel::start(root.path(), &herdr);
         if agent == "omp" { write_dap("adapter-current"); }
         let offset = herdr.calls().len();

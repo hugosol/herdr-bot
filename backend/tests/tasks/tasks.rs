@@ -190,8 +190,8 @@ async fn scheduler_groups_persist_catalog_clear_and_preserve_editor_revisions() 
     assert_eq!(persisted["map_input_rule"]["files"], json!([{"id":"brief", "required":true}]));
 }
 
-// Both hosts support every Task role; role extensions remain fixed resources,
-// never caller-selectable permissions. Observe the persisted HTTP contract.
+// pi/omp only support normal Tasks. chief and manager are retired there, and role
+// extensions remain fixed resources, never caller-selectable permissions.
 #[tokio::test]
 async fn task_types_are_enforced_through_direct_http() {
     let dir = TempDir::new("task types HTTP");
@@ -204,25 +204,33 @@ async fn task_types_are_enforced_through_direct_http() {
     let id = initial[0]["id"].as_str().unwrap();
     for agent in ["pi", "omp"] {
         input["agent"] = json!(agent);
-        for role in ["manager", "normal"] {
+        for role in ["manager", "chief"] {
             input["taskType"] = json!(role);
-            let changed = tasks_of(&common::request_json_over_tcp(server.addr(), "PUT", &format!("/api/tasks/{id}"), Some(&input.to_string())).await);
-            assert_eq!(changed[0]["taskType"], role);
-            assert_eq!(changed[0]["agent"], agent);
-            assert_eq!(changed[0]["id"], id);
-            for extensions in [json!(["omp-manager-chat"]), json!(["omp-node-chat"]), json!(["omp-manager-chat", "omp-node-chat"]), json!(["pi-manager-chat"]), json!(["pi-node-chat"]), json!(["pi-manager-chat", "pi-node-chat"])] {
-                input["extensions"] = extensions;
-                let rejected = common::request_json_over_tcp(server.addr(), "PUT", &format!("/api/tasks/{id}"), Some(&input.to_string())).await;
-                assert_eq!(rejected.status, 400, "{}", rejected.body);
-                assert!(rejected.body.contains("invalid-request"));
+            for response in [
+                post_json_over_tcp(server.addr(), "/api/tasks", &input.to_string()).await,
+                common::request_json_over_tcp(server.addr(), "PUT", &format!("/api/tasks/{id}"), Some(&input.to_string())).await,
+            ] {
+                assert_eq!(response.status, 400, "{}", response.body);
+                assert!(response.body.contains("task-role-retired"), "{}", response.body);
             }
-            input.as_object_mut().unwrap().remove("extensions");
-            let mut cancellation = input.clone();
-            cancellation["fixedExtensions"] = json!([]);
-            let rejected = common::request_json_over_tcp(server.addr(), "PUT", &format!("/api/tasks/{id}"), Some(&cancellation.to_string())).await;
-            assert_eq!(rejected.status, 400, "{}", rejected.body);
-            assert_eq!(tasks_of(&get_over_tcp(server.addr(), "/api/tasks").await), changed);
         }
+        input["taskType"] = json!("normal");
+        let changed = tasks_of(&common::request_json_over_tcp(server.addr(), "PUT", &format!("/api/tasks/{id}"), Some(&input.to_string())).await);
+        assert_eq!(changed[0]["taskType"], "normal");
+        assert_eq!(changed[0]["agent"], agent);
+        assert_eq!(changed[0]["id"], id);
+        for extensions in [json!(["omp-manager-chat"]), json!(["omp-node-chat"]), json!(["omp-manager-chat", "omp-node-chat"]), json!(["pi-manager-chat"]), json!(["pi-node-chat"]), json!(["pi-manager-chat", "pi-node-chat"])] {
+            input["extensions"] = extensions;
+            let rejected = common::request_json_over_tcp(server.addr(), "PUT", &format!("/api/tasks/{id}"), Some(&input.to_string())).await;
+            assert_eq!(rejected.status, 400, "{}", rejected.body);
+            assert!(rejected.body.contains("invalid-request"));
+        }
+        input.as_object_mut().unwrap().remove("extensions");
+        let mut cancellation = input.clone();
+        cancellation["fixedExtensions"] = json!([]);
+        let rejected = common::request_json_over_tcp(server.addr(), "PUT", &format!("/api/tasks/{id}"), Some(&cancellation.to_string())).await;
+        assert_eq!(rejected.status, 400, "{}", rejected.body);
+        assert_eq!(tasks_of(&get_over_tcp(server.addr(), "/api/tasks").await), changed);
     }
     for agent in ["omp", "pi"] {
         input["agent"] = json!(agent);
@@ -242,37 +250,6 @@ async fn task_types_are_enforced_through_direct_http() {
 // P3 / S2: a chief is an explicit reusable definition, not a name-derived role.
 // A parser that rejects chief or an editor that resets it to normal must fail
 // at the real HTTP save/read boundary; the literal name intentionally says normal.
-#[tokio::test]
-async fn chief_definition_saves_reads_and_edits_without_changing_identity() {
-    let dir = TempDir::new("chief definition HTTP");
-    let server = TestServer::start(&config_with_tasks(&dir.path().join("tasks.json"))).await;
-    let mut input = json!({"name":"normal in name is not a role", "taskType":"chief",
-        "chatName":"chat with durable chief bot", "agent":"omp", "model":"gpt-6-luna",
-        "thinking":"medium", "skill":null, "suite":null, "prompt":"Clarify before delegating."});
-    let saved = tasks_of(&post_json_over_tcp(server.addr(), "/api/tasks", &input.to_string()).await)[0].clone();
-    let id = saved["id"].as_str().unwrap();
-    assert_eq!(saved["taskType"], "chief");
-    for agent in ["pi", "omp"] {
-        input["agent"] = json!(agent);
-        let updated = tasks_of(&common::request_json_over_tcp(server.addr(), "PUT", &format!("/api/tasks/{id}"), Some(&input.to_string())).await);
-        assert_eq!(updated.len(), 1);
-        assert_eq!(updated[0]["id"], id);
-        for (field, value) in input.as_object().unwrap() {
-            assert_eq!(&updated[0][field], value, "chief field {field}");
-        }
-        assert_eq!(tasks_of(&get_over_tcp(server.addr(), "/api/tasks").await), updated);
-        let selected = get_over_tcp(server.addr(), &format!("/api/tasks/{id}")).await;
-        assert_eq!(selected.status, 200, "{}", selected.body);
-        assert_eq!(serde_json::from_str::<Value>(&selected.body).unwrap()["task"], updated[0]);
-        let mut invalid = input.clone();
-        invalid["model"] = json!("not-in-catalog");
-        let rejected = common::request_json_over_tcp(server.addr(), "PUT", &format!("/api/tasks/{id}"), Some(&invalid.to_string())).await;
-        assert_eq!(rejected.status, 400, "{}", rejected.body);
-        assert!(rejected.body.contains("task-model-invalid"));
-        assert_eq!(tasks_of(&get_over_tcp(server.addr(), "/api/tasks").await), updated);
-    }
-}
-
 #[tokio::test]
 async fn saves_a_complete_literal_task_and_independent_clients_read_it() {
     let dir = TempDir::new("task task literal");
@@ -926,7 +903,7 @@ async fn delivered_chief_preset_keeps_identity_when_edited_and_restarted() {
         let mut input = chief.clone();
         input.as_object_mut().unwrap().remove("id");
         input["name"] = json!("Renamed reusable preset");
-        input["agent"] = json!("pi");
+        input["agent"] = json!("pi-durable");
         let updated = tasks_of(&common::request_json_over_tcp(panel.addr(), "PUT", "/api/tasks/durable-chief-bot", Some(&input.to_string())).await);
         assert_eq!(updated.len(), tasks.len());
         for original in tasks.iter().filter(|task| task["id"] != "durable-chief-bot") {
@@ -942,7 +919,7 @@ async fn delivered_chief_preset_keeps_identity_when_edited_and_restarted() {
     assert_eq!(chief["id"], "durable-chief-bot");
     assert_eq!(chief["taskType"], "chief");
     assert_eq!(chief["name"], "Renamed reusable preset");
-    assert_eq!(chief["agent"], "pi");
+    assert_eq!(chief["agent"], "pi-durable");
 }
 
 /// 改一个文件的只读属性；用来构造「读取仍成功、写入失败」的真实存储条件。

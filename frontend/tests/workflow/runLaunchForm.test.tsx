@@ -9,7 +9,8 @@ const tasks: Task[] = (['omp', 'pi', 'pi-durable'] as const).flatMap(agent =>
   (['normal', 'manager', 'chief'] as const).map(taskType => ({
     id: `${agent}-${taskType}`, name: `${agent} ${taskType}`, agent, taskType,
     chatName: '{chat.no}', model: 'default', thinking: 'default', skill: null, prompt: '',
-  })))
+  }))).concat([{ id: 'pi-durable-manager-2', name: 'pi-durable manager 2', agent: 'pi-durable', taskType: 'manager',
+    chatName: '{chat.no}', model: 'default', thinking: 'default', skill: null, prompt: '' }])
 
 function response(body: unknown): Response {
   return { ok: true, status: 200, json: async () => body } as Response
@@ -37,7 +38,7 @@ it('renders Map parameter schema fields and sends them as parameters to prefligh
   }]} active onClose={vi.fn()} onNode={vi.fn()} onBot={vi.fn()} onTask={vi.fn()} onZones={vi.fn()} />)
   const manager = screen.getByRole('combobox', { name: '管理者 Task' })
   await waitFor(() => expect(manager).not.toBeDisabled())
-  await user.selectOptions(manager, 'pi-manager')
+  await user.selectOptions(manager, 'pi-durable-manager')
   await user.selectOptions(screen.getByRole('combobox', { name: '管理者 zone' }), 'test/pi-work')
   const link = screen.getByRole('textbox', { name: /github_url/ })
   const parent = screen.getByRole('textbox', { name: /parent_directory/ })
@@ -53,7 +54,7 @@ it('renders Map parameter schema fields and sends them as parameters to prefligh
   await user.click(await screen.findByRole('button', { name: '批准本次操作' }))
   await waitFor(() => expect(window.location.hash).toBe('#workflow/github-run'))
   const body = {
-    managerTaskId: 'pi-manager', zone: 'test/pi-work', userInput: '  **梳理 CLI 入口**\n\n只读检查。  ',
+    managerTaskId: 'pi-durable-manager', zone: 'test/pi-work', userInput: '  **梳理 CLI 入口**\n\n只读检查。  ',
     parameters: { clone_request: { github_url: 'https://github.com/example/repo', parent_directory: 'D:/repos' } },
   }
   expect(calls).toEqual([
@@ -75,15 +76,15 @@ it('fills loaded Map defaults without replacing selections or refilling cleared 
   const manager = screen.getByRole('combobox', { name: '管理者 Task' })
   const zone = screen.getByRole('combobox', { name: '管理者 zone' })
   await waitFor(() => expect(manager).not.toBeDisabled())
-  rerender(<RunLaunchForm {...props} defaultManagerTaskId="pi-manager" defaultZone="test/default" />)
-  expect(manager).toHaveValue('pi-manager')
+  rerender(<RunLaunchForm {...props} defaultManagerTaskId="pi-durable-manager" defaultZone="test/default" />)
+  expect(manager).toHaveValue('pi-durable-manager')
   expect(zone).toHaveValue('test/default')
 
-  await user.selectOptions(manager, 'omp-manager')
+  await user.selectOptions(manager, 'pi-durable-manager-2')
   await user.selectOptions(zone, '')
   rerender(<RunLaunchForm {...props} />)
   rerender(<RunLaunchForm {...props} defaultManagerTaskId="pi-durable-manager" defaultZone="test/override" />)
-  expect(manager).toHaveValue('omp-manager')
+  expect(manager).toHaveValue('pi-durable-manager-2')
   expect(zone).toHaveValue('')
 })
 
@@ -107,8 +108,8 @@ it('lists every agent’s manager Tasks only and sends the selected Pi manager u
   expect(screen.getByRole('textbox', { name: /业务委托及约束/ })).not.toBeRequired()
   const manager = screen.getByRole('combobox', { name: '管理者 Task' })
   await waitFor(() => expect(manager).not.toBeDisabled())
-  expect(within(manager).getAllByRole('option').map(option => option.textContent)).toEqual(['请选择管理者 Task', 'omp manager', 'pi manager', 'pi-durable manager'])
-  await user.selectOptions(manager, 'pi-manager')
+  expect(within(manager).getAllByRole('option').map(option => option.textContent)).toEqual(['请选择管理者 Task', 'pi-durable manager', 'pi-durable manager 2'])
+  await user.selectOptions(manager, 'pi-durable-manager')
   await user.selectOptions(screen.getByRole('combobox', { name: '管理者 zone' }), 'test/pi-work')
   await user.type(screen.getByRole('textbox', { name: '本次要求' }), 'Pi 原始要求')
   await user.click(screen.getByRole('button', { name: '校验启动配置' }))
@@ -117,8 +118,8 @@ it('lists every agent’s manager Tasks only and sends the selected Pi manager u
   await user.click(await screen.findByRole('button', { name: '批准本次操作' }))
   await waitFor(() => expect(window.location.hash).toBe('#workflow/pi-run'))
   expect(calls.filter(call => call.body !== null)).toEqual([
-    { url: '/api/scheduler/maps/mixed.json/preflight', body: { managerTaskId: 'pi-manager', zone: 'test/pi-work', userInput: 'Pi 原始要求' } },
-    { url: '/api/scheduler/maps/mixed.json/launch-preview', body: { managerTaskId: 'pi-manager', zone: 'test/pi-work', userInput: 'Pi 原始要求' } },
+    { url: '/api/scheduler/maps/mixed.json/preflight', body: { managerTaskId: 'pi-durable-manager', zone: 'test/pi-work', userInput: 'Pi 原始要求' } },
+    { url: '/api/scheduler/maps/mixed.json/launch-preview', body: { managerTaskId: 'pi-durable-manager', zone: 'test/pi-work', userInput: 'Pi 原始要求' } },
     { url: '/api/workflow/launches/pi-preview/commit', body: { approved: true } },
   ])
 })

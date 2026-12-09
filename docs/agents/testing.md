@@ -1,5 +1,7 @@
 # 测试指引
 
+> **退役范围**：旧 pi/omp chief/manager、`manager-chat`、`/api/workflow/manager/*`、`/api/workflow/runs*` 以及 `workflow_dispatch`／`workflow_start` 测试目标已删除。本页中这些命令和场景仅作历史参考，不再可执行；当前覆盖使用 `cargo test --test pi_durable`、`--test chief_delegation native_durable`、`--test chief_entry`、`--test tasks` 及 `frontend` 测试套件。
+
 黑盒验收代码已迁至独立项目 `herdr-bot-tester`。按所用 shell 设置 `$TESTER` 和 `$BOT`，分别指向验证项目与本次被测产品 worktree 的绝对路径。两个项目不必相邻。
 
 在 PowerShell 中，相对的 `CARGO_TARGET_DIR` 从 `$BOT` 解析。未设置时使用 `$BOT/backend/target`。

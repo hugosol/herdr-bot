@@ -450,7 +450,7 @@ mod launch {
         assert_eq!(response.status, 200, "{}", response.body);
         let chief = post_json_over_tcp(server.addr(), "/api/chats", r#"{"zone":"selected","taskId":"chief-bot","chatNo":"a7f3c2"}"#).await;
         assert_eq!(chief.status, 400, "{}", chief.body);
-        assert_eq!(serde_json::from_str::<Value>(&chief.body).unwrap()["code"], "durable-execution-unsupported");
+        assert_eq!(serde_json::from_str::<Value>(&chief.body).unwrap()["code"], "task-role-retired");
         let claim = get_over_tcp(server.addr(), "/api/chief").await;
         assert_eq!(serde_json::from_str::<Value>(&claim.body).unwrap(), json!({"current":null}));
         let trigger = post_json_over_tcp(server.addr(), "/api/triggers/validate-action", &json!({"action":{

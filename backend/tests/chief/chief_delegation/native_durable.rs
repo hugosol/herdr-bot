@@ -157,7 +157,10 @@ async fn native_chief_task_starts_once_reads_and_receives_the_original_report() 
     assert_eq!(fs::read_to_string(&submissions).unwrap(), submitted);
 
     let submit = |summary: &str| {
-        let mut report = reports::content("success");
+        let mut report = json!({"background":"User requested a private brief summary; publishing was forbidden.",
+            "execution":"Brief analyst, supplied brief 731, work-zone","result":"success",
+            "summary":"The brief was analyzed; publication remains blocked pending user decision.",
+            "deliverables":["C:/isolated-delivery/summary.txt"],"pendingDecisions":["Does the summary meet the request?"],"outputs":[]});
         report["summary"] = summary.into();
         json!({"body":report})
     };
@@ -388,9 +391,6 @@ async fn native_map_node_uses_the_declared_pi_durable_manager() {
     let f = &chief.fixture;
     let manager = Chief::task(f, "Child coordinator", "manager", "Coordinate the child Map.").await;
     let normal = Chief::task(f, "Plain worker", "normal", "Do the node work.").await;
-    let omp = post(&f.server, "/api/tasks", json!({"name":"OMP coordinator","taskType":"manager","chatName":"OMP coordinator",
-        "agent":"omp","model":"default","thinking":"default","prompt":"OMP manager prompt."})).await;
-    let omp_id = omp["tasks"].as_array().unwrap().iter().find(|task| task["name"] == "OMP coordinator").unwrap()["id"].clone();
     fs::create_dir_all(&f.config.scheduler.map_directory).unwrap();
     let root = json!({"title":"Root map","description":"","map_output_rule":{"files":[]},"nodes":{
         "child":{"title":"Child Map","bot_id":"child-map","input":"","zone":"work-zone","blocked_by":[],
@@ -427,10 +427,6 @@ async fn native_map_node_uses_the_declared_pi_durable_manager() {
     ordinary["managerTaskId"] = normal["id"].clone();
     let ordinary = chief.op("manager-ordinary", resolve(ordinary)).await;
     assert_eq!(ordinary["error"]["code"], "native-manager-incompatible");
-    let mut omp_target = target;
-    omp_target["managerTaskId"] = omp_id;
-    let omp = chief.op("manager-omp", resolve(omp_target)).await;
-    assert_eq!(omp["error"]["code"], "native-manager-incompatible");
     chief.close().await;
 }
 

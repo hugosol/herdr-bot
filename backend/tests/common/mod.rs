@@ -707,43 +707,9 @@ pub async fn post_json_over_tcp(addr: SocketAddr, path: &str, body: &str) -> Htt
     request_json_over_tcp(addr, "POST", path, Some(body)).await
 }
 
-pub async fn launch_map(addr: SocketAddr, preview_path: &str, body: &str) -> HttpResponse {
-    let preview = post_json_over_tcp(addr, preview_path, body).await;
-    if preview.status != 200 { return preview; }
-    let result = post_json_over_tcp(addr, &launch_commit_path(&preview), r#"{"approved":true}"#).await;
-    launched_run_detail(addr, result).await
-}
-
-pub async fn launch_row(addr: SocketAddr, preview_path: &str, options: serde_json::Value, status: u16) -> serde_json::Value {
-    let response = launch_map(addr, preview_path, &options.to_string()).await;
-    assert_eq!(response.status, status, "{}", response.body);
-    serde_json::from_str(&response.body).unwrap()
-}
-
-pub async fn launch_commit(addr: SocketAddr, preview_path: &str, body: &str) -> OpenMapLaunch {
-    let preview = post_json_over_tcp(addr, preview_path, body).await;
-    assert_eq!(preview.status, 200, "{}", preview.body);
-    let connection = OpenJsonRequest::submit(addr, &launch_commit_path(&preview), r#"{"approved":true}"#).await;
-    OpenMapLaunch { addr, connection }
-}
-
-pub struct OpenMapLaunch { addr: SocketAddr, connection: OpenJsonRequest }
-impl OpenMapLaunch {
-    pub async fn response(self) -> HttpResponse {
-        launched_run_detail(self.addr, self.connection.response().await).await
-    }
-}
-
 pub fn launch_commit_path(preview: &HttpResponse) -> String {
     let value: serde_json::Value = serde_json::from_str(&preview.body).unwrap();
     format!("/api/workflow/launches/{}/commit", value["previewId"].as_str().unwrap())
-}
-
-async fn launched_run_detail(addr: SocketAddr, result: HttpResponse) -> HttpResponse {
-    if result.status != 200 { return result; }
-    let receipt: serde_json::Value = serde_json::from_str(&result.body).unwrap();
-    assert_eq!(receipt["kind"], "native");
-    get_over_tcp(addr, &format!("/api/workflow/runs/{}", receipt["runId"].as_str().unwrap())).await
 }
 
 #[derive(Clone, serde::Deserialize)]
