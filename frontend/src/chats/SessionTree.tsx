@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { ReactNode } from 'react'
-import type { DurableChat, DurableNodeExecution, DurableTool, DurableToolTarget, DurableWorkflow } from '../controllers/chatController'
+import type { DurableChat, DurableConversationPhase, DurableNodeExecution, DurablePhase, DurableTool, DurableToolTarget, DurableWorkflow } from '../controllers/chatController'
 
 type WorkflowCall = DurableWorkflow['calls'][number]
 type WorkflowNode = WorkflowCall['nodes'][number]
@@ -9,6 +9,15 @@ type TaskDelegation = DurableTool & { target: DurableToolTarget }
 const callStatuses = { active: '执行中', finished: '已结束', cancelled: '已取消' } as const
 export function callStatusLabel(status: WorkflowCall['status']) {
   return callStatuses[status]
+}
+
+const phaseLabels = { generating: '生成中', tools: '工具中', waiting: '等待中', 'after-run': '运行后', idle: '空闲', failed: '失败' } as const
+
+function ConversationPhase({ phase }: { phase?: DurablePhase }) {
+  return phase && <>
+    <span className="durable-tree-phase" data-phase={phase}>{phaseLabels[phase]}</span>
+    <span className="durable-tree-flow" aria-hidden="true" />
+  </>
 }
 
 const order = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
@@ -24,6 +33,7 @@ type FocusProps = {
   focusedConversationId: number
   disabled: boolean
   onFocus?: (conversationId: number) => void
+  phases: Map<number, DurablePhase>
 }
 
 function buildBranch(call: WorkflowCall, calls: Map<string, WorkflowCall>, rendered: Set<string>): Branch {
@@ -45,18 +55,21 @@ function buildBranch(call: WorkflowCall, calls: Map<string, WorkflowCall>, rende
   return { call, nodes, children }
 }
 
-function ConversationEdge({ call, focusedConversationId, disabled, onFocus, children }: FocusProps & {
+function ConversationEdge({ call, focusedConversationId, disabled, onFocus, phases, children }: FocusProps & {
   call: WorkflowCall
   children: ReactNode
 }) {
   const conversationId = call.conversationId
   const selected = conversationId !== undefined && conversationId === focusedConversationId
+  const phase = conversationId === undefined ? undefined : phases.get(conversationId)
   return <button type="button" className="durable-tree-row durable-tree-edge"
     aria-label={`Map manager ${call.mapTitle}`}
     aria-current={selected ? 'true' : undefined}
+    data-phase={phase}
     disabled={disabled || conversationId === undefined || onFocus === undefined}
     onClick={() => { if (conversationId !== undefined) onFocus?.(conversationId) }}>
     {children}
+    <ConversationPhase phase={phase} />
   </button>
 }
 
@@ -158,10 +171,11 @@ function CallBranch({ branch, ...focus }: { branch: Branch } & FocusProps) {
   </li>
 }
 
-export function SessionTree({ chat, calls = [], tools = [], focusedConversationId = chat.conversationId, disabled = false, onFocus }: {
+export function SessionTree({ chat, calls = [], tools = [], phases = [], focusedConversationId = chat.conversationId, disabled = false, onFocus }: {
   chat: DurableChat
   calls?: DurableWorkflow['calls']
   tools?: DurableTool[]
+  phases?: DurableConversationPhase[]
   focusedConversationId?: number
   disabled?: boolean
   onFocus?: (conversationId: number) => void
@@ -185,18 +199,22 @@ export function SessionTree({ chat, calls = [], tools = [], focusedConversationI
   }
   const rootTitle = rootCall?.mapTitle ?? chat.name
   const hasBranches = Boolean(rootBranch?.nodes.length || rootBranch?.children.length || topLevel.length || delegations.length)
-  const focus = { focusedConversationId, disabled, onFocus }
+  const phaseByConversation = new Map(phases.map(entry => [entry.conversationId, entry.phase]))
+  const focus = { focusedConversationId, disabled, onFocus, phases: phaseByConversation }
   const rootSelected = focusedConversationId === chat.conversationId
+  const rootPhase = phaseByConversation.get(chat.conversationId)
   return <section className="durable-session-tree" aria-label="会话树">
     <h3>会话树</h3>
     <ol>
       <li aria-label="根 conversation">
         <button type="button" className="durable-tree-row durable-tree-edge"
           aria-label="根 conversation" aria-current={rootSelected ? 'true' : undefined}
+          data-phase={rootPhase}
           disabled={disabled || onFocus === undefined} onClick={() => onFocus?.(chat.conversationId)}>
           <span className="durable-tree-kind">根 conversation</span>
           <strong>{rootTitle}</strong>
           {rootCall && <span className="durable-tree-status">{callStatusLabel(rootCall.status)}</span>}
+          <ConversationPhase phase={rootPhase} />
         </button>
         {hasBranches
           ? <ol aria-label={`${rootTitle} 的分支`}>

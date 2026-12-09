@@ -299,6 +299,10 @@ export type DurableNodeExecution =
   | { kind: 'script'; pid?: number }
   | { kind: 'end'; chatId?: string }
 
+export const DURABLE_PHASES = ['generating', 'tools', 'waiting', 'after-run', 'idle', 'failed'] as const
+export type DurablePhase = typeof DURABLE_PHASES[number]
+export type DurableConversationPhase = { conversationId: number; phase: DurablePhase }
+
 export type DurableWorkflow = {
   calls: {
     callId: string
@@ -322,6 +326,7 @@ export type DurableWorkflow = {
 
 export type DurableSnapshot = {
   workflow?: DurableWorkflow
+  phases?: DurableConversationPhase[]
   confirmations?: DurableConfirmation[]
   status: typeof DURABLE_STATUSES[number]
   conversationId?: number
@@ -339,6 +344,7 @@ export type DurableSnapshot = {
 }
 
 const toolStatuses = { pending: true, running: true, sleeping: true, waiting: true, done: true }
+const phaseNames = new Set<string>(DURABLE_PHASES)
 const optionalToolNumber = (value: unknown) => value === undefined || (typeof value === 'number' && Number.isFinite(value))
 const optionalToolFlag = (value: unknown) => value === undefined || typeof value === 'boolean'
 const boundedToolText = (value: unknown, limit: number) => value === undefined || (isString(value) && value.length <= limit)
@@ -375,6 +381,12 @@ function isTranscript(value: unknown): value is DurableTranscript {
 
 function isOptionalWorkflowOutputs(value: unknown): value is WorkflowOutputs | undefined {
   return value === undefined || (Array.isArray(value) && value.every(output => output && isString(output.id) && isString(output.path)))
+}
+
+function isConversationPhase(value: unknown): value is DurableConversationPhase {
+  if (!value || typeof value !== 'object') return false
+  const entry = value as Record<string, unknown>
+  return isPositiveInteger(entry.conversationId) && typeof entry.phase === 'string' && phaseNames.has(entry.phase)
 }
 
 function isNodeExecution(value: unknown): value is DurableNodeExecution {
@@ -422,6 +434,7 @@ function isDurableSnapshot(value: unknown): value is DurableSnapshot & Pick<Dura
     (view.releaseFailure === undefined || isErrorBody(view.releaseFailure)) &&
     (view.failure === undefined || isErrorBody(view.failure)) &&
     (view.workflow === undefined || isDurableWorkflow(view.workflow)) &&
+    (view.phases === undefined || (Array.isArray(view.phases) && view.phases.every(isConversationPhase))) &&
     (view.confirmations === undefined || (Array.isArray(view.confirmations) && view.confirmations.every(isDurableConfirmation))) && isTranscript(view)
 }
 
