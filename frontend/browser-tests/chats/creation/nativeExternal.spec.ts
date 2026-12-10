@@ -119,7 +119,7 @@ for (const agent of ['pi', 'omp'] as const) test(`native nested Map retains ${ag
     await page.getByTestId('task').selectOption({ label: 'Native external chief（pi-durable）' })
     await page.getByTestId('chat-zone').selectOption('external-zone')
     await page.getByTestId('chat-input').fill('Run external.json and return its result.')
-    const launchResponse = page.waitForResponse(response => response.url() === server.baseURL + '/api/chats/pi-durable' && response.request().method() === 'POST')
+    const launchResponse = page.waitForResponse(response => response.url() === server.baseURL + '/api/chats/orchestrate' && response.request().method() === 'POST')
     await page.getByTestId('chat-create-submit').click()
     const launched = await launchResponse
     expect(launched.ok(), await launched.text()).toBe(true)
@@ -146,7 +146,7 @@ for (const agent of ['pi', 'omp'] as const) test(`native nested Map retains ${ag
       canComplete: true, outputs: [{ id: 'result', path: artifact }] })
     expect(report.ok, await report.text()).toBe(true)
     await expect(page.getByText('外部节点已交付：' + artifact, { exact: true })).toBeVisible()
-    const state = await (await page.request.get(server.baseURL + '/api/chats/pi-durable/' + identity.chatId)).json()
+    const state = await (await page.request.get(server.baseURL + '/api/chats/orchestrate/' + identity.chatId)).json()
     expect(state.workflow.calls).toEqual([
       expect.objectContaining({ mapTitle: 'external.json', status: 'finished', outputs: [{ id: 'result', path: artifact }],
         nodes: [expect.objectContaining({ nodeId: 'nested', approved: 'auto', collected: true, status: 'completed' })] }),
@@ -161,7 +161,7 @@ for (const agent of ['pi', 'omp'] as const) test(`native nested Map retains ${ag
     await page.screenshot({ path: info.outputPath('native-' + agent + '-result.png'), fullPage: true })
     await info.attach('external-launch-and-workflow', { body: JSON.stringify({ calls: server.herdrCalls(), workflow: state.workflow }, null, 2), contentType: 'application/json' })
     await page.getByRole('button', { name: '释放会话', exact: true }).click()
-    await expect(page.getByText('尚无打开的 pi-durable Chat。', { exact: true })).toBeVisible()
+    await expect(page.getByText('尚无打开的 orchestrate Chat。', { exact: true })).toBeVisible()
   } finally {
     await info.attach('provider-requests', { body: JSON.stringify(requests), contentType: 'application/json' })
     await info.attach('backend-log', { body: server.diagnostics(), contentType: 'text/plain' })

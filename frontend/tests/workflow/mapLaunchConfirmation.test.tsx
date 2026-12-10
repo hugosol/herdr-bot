@@ -4,12 +4,12 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { MapLaunchConfirmation } from '../../src/workflow/launch/MapLaunchConfirmation'
 
 const preview = () => ({ previewId: 'owned-preview', title: '确认 Map 发起', message: '仅在隔离目录执行\n输入：original', expiresAt: Date.now() + 60_000 })
-const durable = { kind: 'durable', chat: { chatId: 'owned-chat', runId: 'owned-process', conversationId: 7, name: 'Manager', model: 'fixture/model', thinking: 'off', status: 'ready' } }
+const orchestrate = { kind: 'orchestrate', chat: { chatId: 'owned-chat', runId: 'owned-process', conversationId: 7, name: 'Manager', model: 'fixture/model', thinking: 'off', status: 'ready' } }
 afterEach(() => { vi.unstubAllGlobals() })
 
-it('submits the approved preview once and opens the actual durable manager', async () => {
+it('submits the approved preview once and opens the manager in orchestrate', async () => {
   const user = userEvent.setup()
-  const fetcher = vi.fn().mockResolvedValue(Response.json(durable))
+  const fetcher = vi.fn().mockResolvedValue(Response.json(orchestrate))
   vi.stubGlobal('fetch', fetcher)
   const started = vi.fn()
   render(<MapLaunchConfirmation preview={preview()} onStarted={started} onClose={vi.fn()} />)
@@ -18,7 +18,7 @@ it('submits the approved preview once and opens the actual durable manager', asy
   await user.dblClick(screen.getByRole('button', { name: '批准本次操作' }))
   expect(fetcher).toHaveBeenCalledTimes(1)
   expect(fetcher).toHaveBeenCalledWith('/api/workflow/launches/owned-preview/commit', expect.objectContaining({ method: 'POST', body: JSON.stringify({ approved: true }) }))
-  await waitFor(() => expect(started).toHaveBeenCalledWith(durable))
+  await waitFor(() => expect(started).toHaveBeenCalledWith(orchestrate))
 })
 
 it.each(['reject', 'close', 'expired'] as const)('does not submit when approval is %s', async action => {
@@ -42,7 +42,7 @@ it('keeps an uncertain submission identity after dismissing and only queries it'
   const user = userEvent.setup()
   const fetcher = vi.fn().mockRejectedValueOnce(new TypeError('lost response'))
     .mockResolvedValueOnce(Response.json({ code: 'launch-not-found', message: '尚未找到接纳回执' }, { status: 404 }))
-    .mockResolvedValueOnce(Response.json(durable))
+    .mockResolvedValueOnce(Response.json(orchestrate))
   vi.stubGlobal('fetch', fetcher)
   const started = vi.fn()
   const closed = vi.fn()
@@ -58,7 +58,7 @@ it('keeps an uncertain submission identity after dismissing and only queries it'
   expect(closed).not.toHaveBeenCalled()
   expect(started).not.toHaveBeenCalled()
   await user.click(screen.getByRole('button', { name: '核实启动结果' }))
-  await waitFor(() => expect(started).toHaveBeenCalledWith(durable))
+  await waitFor(() => expect(started).toHaveBeenCalledWith(orchestrate))
   expect(fetcher.mock.calls.map(call => call[0])).toEqual(['/api/workflow/launches/owned-preview/commit', '/api/workflow/launches/owned-preview', '/api/workflow/launches/owned-preview'])
 })
 

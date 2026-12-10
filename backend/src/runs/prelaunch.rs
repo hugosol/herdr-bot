@@ -121,9 +121,9 @@ pub(super) async fn start_trigger(state: &AppState, preparation: Preparation) ->
         let zone = preparation.launch_options.zone.clone();
         let task = checked.task;
         let chat_id = crate::herdr::secure_id()
-            .map_err(|cause| super::error(FailureKind::Failed, "durable-trigger-id", &cause.to_string()))?;
+            .map_err(|cause| super::error(FailureKind::Failed, "orchestrate-trigger-id", &cause.to_string()))?;
         if !crate::pi_durable::native_map_runtime(&state) {
-            return Err(super::error(FailureKind::Failed, "durable-native-required", "未配置原生 durable Map 运行环境。"));
+            return Err(super::error(FailureKind::Failed, "orchestrate-native-required", "未配置原生 pi-durable Map 运行环境。"));
         }
         let start = crate::pi_durable::SchedulerMap::Native { manager: config, map, definition: checked.run.map, input };
         drop(operation);

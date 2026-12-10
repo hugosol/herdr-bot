@@ -107,12 +107,12 @@ pub(super) async fn read(State(state): State<AppState>, ChatPath(id): ChatPath<S
     let runtime = state.pi_durable;
     let Some(config) = runtime.config.clone().filter(|_| valid_id(&id)) else { return not_found(); };
     if query.conversation_id == Some(0) {
-        return rejected(StatusCode::BAD_REQUEST, "invalid-durable-history", "conversation 标识必须为正整数。");
+        return rejected(StatusCode::BAD_REQUEST, "invalid-orchestrate-history", "conversation 标识必须为正整数。");
     }
     if let (Some(target), Some(chat)) = (query.conversation_id, runtime.get(&id)) {
         let view = chat.status.borrow();
         if matches!(view.status, Status::Ready | Status::Aborting) && !view_owns_conversation(&view, target) {
-            return rejected(StatusCode::NOT_FOUND, "durable-conversation-not-found", "该 conversation 不属于当前 Chat 的运行。");
+            return rejected(StatusCode::NOT_FOUND, "orchestrate-conversation-not-found", "该 conversation 不属于当前 Chat 的运行。");
         }
     }
     match tokio::task::spawn_blocking(move || {

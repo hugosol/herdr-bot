@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { expect, test } from '@playwright/test'
 import { startLoopbackHttpServer, startServer } from '../../support/support'
 
-const chatsPath = '/api/chats/pi-durable'
+const chatsPath = '/api/chats/orchestrate'
 
 // Only model decisions are controlled. The page, transport, SDK and SQLite are real.
 test('native candidate approval survives page and execution reopen without a second delegation', async ({ page }, info) => {
@@ -138,7 +138,7 @@ test('native candidate approval survives page and execution reopen without a sec
     expect((await current()).confirmations[0].confirmationId).toBe(pending.confirmationId)
     expect(captured).toHaveLength(parkedRequests)
     await page.reload()
-    await page.getByRole('tab', { name: 'pi-durable', exact: true }).click()
+    await page.getByRole('tab', { name: 'orchestrate', exact: true }).click()
     await expect(page.getByRole('button', { name: '批准本次操作', exact: true })).toBeVisible()
     expect((await current()).confirmations[0].confirmationId).toBe(pending.confirmationId)
     expect(captured).toHaveLength(parkedRequests)
@@ -146,9 +146,9 @@ test('native candidate approval survives page and execution reopen without a sec
     await page.getByRole('button', { name: '关闭', exact: true }).click()
     expect((await current()).confirmations[0].confirmationId).toBe(pending.confirmationId)
     await page.getByRole('button', { name: '释放会话', exact: true }).click()
-    await expect(page.getByText('尚无打开的 pi-durable Chat。', { exact: true })).toBeVisible()
+    await expect(page.getByText('尚无打开的 orchestrate Chat。', { exact: true })).toBeVisible()
     await page.getByRole('tab', { name: '历史', exact: true }).click()
-    const history = page.getByRole('region', { name: 'pi-durable 历史' })
+    const history = page.getByRole('region', { name: 'orchestrate 历史' })
     await history.locator('summary').click()
     const resumeResponse = page.waitForResponse(response => response.url() === chatUrl + '/resume')
     await history.getByRole('button', { name: 'Resume Native chief', exact: true }).click()
@@ -176,7 +176,7 @@ test('native candidate approval survives page and execution reopen without a sec
     expect((await current()).workflow.calls).toHaveLength(1)
     await page.screenshot({ path: info.outputPath('native-single-delegation.png'), fullPage: true })
     await page.getByRole('button', { name: '释放会话', exact: true }).click()
-    await expect(page.getByText('尚无打开的 pi-durable Chat。', { exact: true })).toBeVisible()
+    await expect(page.getByText('尚无打开的 orchestrate Chat。', { exact: true })).toBeVisible()
   } finally {
     await info.attach('provider-requests', { body: JSON.stringify(captured, null, 2), contentType: 'application/json' })
     await info.attach('backend-log', { body: server.diagnostics(), contentType: 'text/plain' })

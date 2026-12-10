@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { expect, test } from '@playwright/test'
 import { startLoopbackHttpServer, startServer } from '../../support/support'
 
-const chatsPath = '/api/chats/pi-durable'
+const chatsPath = '/api/chats/orchestrate'
 
 // Real browser, backend, native runtime and SQLite. Only model decisions are controlled.
 test('native chief Map approval edits parameters and sends reject feedback through the form', async ({ page }) => {

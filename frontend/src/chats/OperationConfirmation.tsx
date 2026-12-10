@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import './durable-chat.css'
+import './orchestrate-chat.css'
 
 type Props = {
   title: string

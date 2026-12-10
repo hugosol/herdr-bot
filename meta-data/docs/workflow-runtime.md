@@ -79,7 +79,7 @@ workflow 区分冻结定义与已保存执行。有执行时读 `autoApproved`�
 | `PUT /api/workflow/runs/{id}/launch-options` | 保存待启动 Run 的发起参数，字段同预启动；允许不完整，正式启动接受后拒绝修改。 |
 | `POST /api/workflow/runs/{id}/validate` | 无请求体；只读校验当前副本与已保存的发起参数，无执行效果。通过不免除正式启动的再次校验。 |
 | `POST /api/workflow/runs/{id}/launch-preview` | 无请求体。读取已保存的预启动副本和发起参数，返回同样的确认预览。 |
-| `POST /api/workflow/launches/{previewId}/commit` | `{"approved":true}`。核实批准内容未变化后，自动预启动并执行。返回 `{"kind":"native","runId":"..."}` 或 `{"kind":"durable","chat":{...}}`。原生启动部分失败仍通过 Run 详情读取 `startupError`，不能把有回执误认为业务成功。重复提交沿用原发起身份，不新建第二次执行。 |
+| `POST /api/workflow/launches/{previewId}/commit` | `{"approved":true}`。核实批准内容未变化后，自动预启动并执行。返回 `{"kind":"native","runId":"..."}` 或 `{"kind":"orchestrate","chat":{...}}`。原生启动部分失败仍通过 Run 详情读取 `startupError`，不能把有回执误认为业务成功。重复提交沿用原发起身份，不新建第二次执行。 |
 | `GET /api/workflow/launches/{previewId}` | 只读核实原发起结果。返回实际执行目标，或明确的 pending/unknown 错误。回执未确认时使用此接口，不重新创建预览或重发业务。 |
 | `GET /api/workflow/runs` | 返回 `runs` 数组及有效 `pollIntervalSeconds`。`kind: "prepared"` 项含 `preparation` 和 `managed:false`；`kind: "execution"` 项保留可空 `run`、`managed`、`readError`。按创建时间倒序，同时间以 ID 排序；不可读项明确错误，不假造空 Run。 |
 | `GET /api/workflow/runs/{id}` | 待启动详情为 `kind:"prepared"`，`preparation` 含 `id,map,createdAt,mapPath,launchOptions`，无节点执行事实；候选 Map 错误不阻止读取准备信息。执行详情为 `kind:"execution"`，保留 `id`、可空 `run`、`managed`、`startupError`、`readError` 及可读时的 `reports`、`pendingReports`。必要记录不可读明确失败。 |

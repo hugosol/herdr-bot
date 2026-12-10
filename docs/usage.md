@@ -4,9 +4,9 @@
 
 安装和启动见 [README](../README.md#构建与运行)。本机访问 `http://127.0.0.1:<端口>/`。局域网设备使用服务启动日志中的 `http://herdr-bot.local:<端口>/`；名称无法解析时，使用服务主机的局域网 IPv4 地址。手机上的 `127.0.0.1` 指向手机自身。服务没有身份验证，只在可信局域网使用。
 
-## pi-durable 平台支持与工具权限
+## orchestrate 平台支持与工具权限
 
-在 **pi-durable** 入口通过 **对话** 和 **历史** 子 tab 切换。历史列表展示 chatId、名称、状态、zoneId 和 conversationId；点击名称查看正文，点击 **Resume** 返回对话。普通 pi 和 OMP 的历史仍在 **chat** 入口。
+在 **orchestrate** 入口通过 **对话** 和 **历史** 子 tab 切换。该入口目前由 pi-durable harness 承载；页面功能与 harness 类型是不同概念。历史列表展示 chatId、名称、状态、zoneId 和 conversationId；点击名称查看正文，点击 **Resume** 返回对话。普通 pi 和 OMP 的历史仍在 **chat** 入口。
 
 对话页的会话树可以选中根 conversation 或 Map manager conversation 边：选中后高亮该边并把下方正文切换到该 conversation，同时保留完整根路径；点击根边回到根正文。切回之前看过的 conversation 时按 conversation id 重新读取最新正文，不预取其他分支。Chat 不是 ready 或已释放时不能切换，沿用现有不可用提示。**中止**和**释放会话**仍按整个 run 工作，不因选中子边而改变目标。
 
@@ -26,7 +26,7 @@ pi-durable 裸连 Chat 目前仅支持 Windows；Linux 尚未适配或验收。�
 
 裸连不使用 Pi Suite、扩展或 connect-bot，也不获得 chief 或 workflow 的 agent 权限。Herdr 托管路径仍须通过 connect-bot 确认接入；启动了 agent 或找到了原生会话，不代表发起或 Resume 已成功。接入未确认时应先检查保留的 Herdr 现场，系统不会自动重复启动。
 
-### 原生 durable chief 与 Map 编排
+### orchestrate 中的 chief 与 Map 编排
 
 普通裸连 Chat 不加载业务角色。要使用原生 chief 或 Map，先在配对的 pi-pidgin 仓库构建模块：
 
@@ -44,7 +44,7 @@ data_directory = 'C:/owned/native/durable'
 native_workflow = { module = 'C:/owned/native/durable-workflow.mjs' }
 ```
 
-- **chief bot**：创建 `agent=pi-durable`、类型为 chief 的 Task，选择模型与思考级别，不选择 Suite 或初始 Skill。在弹窗中选中该 Task，在请求中指定 Map 的 JSON 文件名，例如 `deliver.json`。已有当前 chief 时，按钮直接打开对应会话。重启后端后，可新建 chief 或从 pi-durable 历史明确 Resume 原 chief。
+- **chief bot**：创建 `agent=pi-durable`、类型为 chief 的 Task，选择模型与思考级别，不选择 Suite 或初始 Skill。在弹窗中选中该 Task，在请求中指定 Map 的 JSON 文件名，例如 `deliver.json`。已有当前 chief 时，按钮直接打开对应会话。重启后端后，可新建 chief 或从 orchestrate 历史明确 Resume 原 chief。
 - **scheduler**：选择 `agent=pi-durable`、类型为 manager 的 Task。确认发起预览后创建独立根 Map，不经过 chief。manager Task 不从普通 Chat 发起窗口直接启动。
 
 每次 Map 调用只加载并冻结自己的定义。根 Map 审批预览与实际委派使用同一份定义；嵌套 Map 到派发时才读取。已经创建的调用恢复时使用冻结定义，不受目录中后续修改影响。尚未创建或以后再次创建的子调用可以使用更新后的定义。不会启动前读取所有子 Map，也不维护另一份配置版本目录。

@@ -162,7 +162,9 @@ fn options(request: &str) -> Value {
 }
 
 async fn approve(server: &Backend, commit: &str) -> Value {
-    body(post_json_over_tcp(server.addr(), commit, r#"{"approved":true}"#).await, 200)
+    let result = body(post_json_over_tcp(server.addr(), commit, r#"{"approved":true}"#).await, 200);
+    assert_eq!(result["kind"], "orchestrate");
+    result
 }
 
 #[tokio::test]
@@ -403,8 +405,8 @@ if (process.argv.includes('--map-launch')) {
     writeFileSync('script-started.json', JSON.stringify(started));
   } else {
     const launch = await prepare('W1', 'gated');
-    rejected(await reply(launch, 17), 'durable-operation-forbidden');
-    rejected(await reply({ ...launch, expectedOutputs:[] }), 'durable-operation-invalid');
+    rejected(await reply(launch, 17), 'orchestrate-operation-forbidden');
+    rejected(await reply({ ...launch, expectedOutputs:[] }), 'orchestrate-operation-invalid');
     const started = await call(launch);
     assert.ok(Number.isInteger(started.pid) && started.pid > 0);
     assert.deepEqual(await call(launch), started);
@@ -420,7 +422,7 @@ if (process.argv.includes('--map-launch')) {
     assert.equal(settled.outputs[0].id, 'cloned_repository');
     assert.deepEqual(JSON.parse(readFileSync(settled.outputs[0].path, 'utf8')), nativeMap.parameters.clone_request);
     assert.deepEqual(await call(awaiting(launch.parent)), settled);
-    rejected(await reply(awaiting({ ...launch.parent, nodeId:'W2' })), 'durable-operation-invalid');
+    rejected(await reply(awaiting({ ...launch.parent, nodeId:'W2' })), 'orchestrate-operation-invalid');
     const dependencies = [{ nodeId:'W1', outputs:settled.outputs }];
     for (const mode of ['failure', 'invalid']) {
       const attempt = await prepare('W2', mode, dependencies);
@@ -435,9 +437,9 @@ if (process.argv.includes('--map-launch')) {
     const attempt = await prepare('W2', 'startup-failed', dependencies);
     const input = settled.outputs[0].path;
     renameSync(input, input + '.hidden');
-    rejected(await reply(attempt), 'durable-native-node-launch');
+    rejected(await reply(attempt), 'orchestrate-native-node-launch');
     renameSync(input + '.hidden', input);
-    rejected(await reply(attempt), 'durable-native-node-launch');
+    rejected(await reply(attempt), 'orchestrate-native-node-launch');
     blocked(await call(awaiting(attempt.parent)));
     assert.ok(!existsSync('starts-startup-failed'));
     assert.equal(readFileSync('starts-gated', 'utf8'), 'started\n');
@@ -620,7 +622,7 @@ async fn durable_trigger_starts_a_manager_map() {
     let deadline = std::time::Instant::now() + Duration::from_secs(8);
     let mut manager = None;
     while std::time::Instant::now() < deadline {
-        let response = get_over_tcp(server.addr(), "/api/chats/pi-durable").await;
+        let response = get_over_tcp(server.addr(), "/api/chats/orchestrate").await;
         if response.status == 200 {
             let body: Value = serde_json::from_str(&response.body).unwrap();
             if let Some(chat) = body["chats"].as_array().and_then(|chats| chats.iter().find(|chat| chat["name"].as_str().is_some_and(|name| name.contains("Trigger map")))) {
@@ -632,7 +634,7 @@ async fn durable_trigger_starts_a_manager_map() {
     }
     let manager = manager.expect("durable trigger manager did not start");
     let id = manager["chatId"].as_str().unwrap();
-    let release = post_json_over_tcp(server.addr(), &format!("/api/chats/pi-durable/{id}/release"), &json!({"runId": manager["runId"]}).to_string()).await;
+    let release = post_json_over_tcp(server.addr(), &format!("/api/chats/orchestrate/{id}/release"), &json!({"runId": manager["runId"]}).to_string()).await;
     assert_eq!(release.status, 200, "{}", release.body);
 }
 
@@ -824,7 +826,7 @@ async fn native_scheduler_focus_switches_one_conversation_watch_and_reads_only_i
     ]), "an unfocused conversation keeps publishing its phase");
     assert_eq!(child["pid"], pid, "focus must not create a second process");
     assert_eq!(child["working"], false);
-    let active = body(get_over_tcp(server.addr(), "/api/chats/pi-durable").await, 200);
+    let active = body(get_over_tcp(server.addr(), "/api/chats/orchestrate").await, 200);
     assert_eq!(active["chats"].as_array().unwrap().len(), 1, "focus must not create a second Chat");
     assert_eq!(active["chats"][0]["chatId"], id);
 
@@ -848,11 +850,11 @@ async fn native_scheduler_focus_switches_one_conversation_watch_and_reads_only_i
 
     let unknown = post_json_over_tcp(server.addr(), &format!("{url}/focus"), &json!({"runId":run_id,"conversationId":999}).to_string()).await;
     let unknown = body(unknown, 400);
-    assert_eq!(unknown["code"], "durable-focus-unknown");
+    assert_eq!(unknown["code"], "orchestrate-focus-unknown");
     let unchanged = wait_for_view(&server, id, |view| view["focusedConversationId"] == 23).await;
     assert_eq!(message_texts(&unchanged), ["Child manager question", "Child manager answer"]);
     let wrong_run = post_json_over_tcp(server.addr(), &format!("{url}/focus"), &json!({"runId":"other-run","conversationId":17}).to_string()).await;
-    assert_eq!(body(wrong_run, 409)["code"], "durable-run-mismatch");
+    assert_eq!(body(wrong_run, 409)["code"], "orchestrate-run-mismatch");
 
     let root = post_json_over_tcp(server.addr(), &format!("{url}/focus"), &json!({"runId":run_id,"conversationId":17}).to_string()).await;
     assert_eq!(body(root, 200)["conversationId"], 17);
@@ -872,7 +874,7 @@ async fn native_scheduler_focus_switches_one_conversation_watch_and_reads_only_i
 
     body(post_json_over_tcp(server.addr(), &format!("{url}/release"), &json!({"runId":run_id}).to_string()).await, 200);
     process.assert_exited().await;
-    assert_eq!(body(get_over_tcp(server.addr(), "/api/chats/pi-durable").await, 200)["chats"], json!([]));
+    assert_eq!(body(get_over_tcp(server.addr(), "/api/chats/orchestrate").await, 200)["chats"], json!([]));
     drop(server);
     setup.fixture.close();
 }
@@ -969,11 +971,11 @@ async fn native_scheduler_input_forwards_an_optional_conversation_target_inside_
 
     let unknown = post_json_over_tcp(server.addr(), &format!("{url}/input"),
         &json!({"runId":run_id,"requestId":"unknown-input","text":"未知目标","conversationId":999}).to_string()).await;
-    assert_eq!(body(unknown, 400)["code"], "durable-input-unknown");
+    assert_eq!(body(unknown, 400)["code"], "orchestrate-input-unknown");
     assert!(input_frame("unknown-input").is_none(), "unknown target never reaches the CLI");
     let wrong_run = post_json_over_tcp(server.addr(), &format!("{url}/input"),
         &json!({"runId":"other-run","requestId":"wrong-run","text":"other run","conversationId":17}).to_string()).await;
-    assert_eq!(body(wrong_run, 409)["code"], "durable-run-not-ready");
+    assert_eq!(body(wrong_run, 409)["code"], "orchestrate-run-not-ready");
 
     body(post_json_over_tcp(server.addr(), &format!("{url}/focus"), &json!({"runId":run_id,"conversationId":23}).to_string()).await, 200);
     let child = wait_for_view(&server, id, |view| view["focusedConversationId"] == 23 &&
@@ -985,12 +987,12 @@ async fn native_scheduler_input_forwards_an_optional_conversation_target_inside_
     assert_eq!(message_texts(&root), ["Root manager question", "Root manager answer"],
         "the root conversation body is unchanged after child input and focus");
     assert_eq!(root["pid"], pid, "input must not create a second process");
-    assert_eq!(body(get_over_tcp(server.addr(), "/api/chats/pi-durable").await, 200)["chats"].as_array().unwrap().len(), 1,
+    assert_eq!(body(get_over_tcp(server.addr(), "/api/chats/orchestrate").await, 200)["chats"].as_array().unwrap().len(), 1,
         "input must not create a second Chat");
 
     body(post_json_over_tcp(server.addr(), &format!("{url}/release"), &json!({"runId":run_id}).to_string()).await, 200);
     process.assert_exited().await;
-    assert_eq!(body(get_over_tcp(server.addr(), "/api/chats/pi-durable").await, 200)["chats"], json!([]));
+    assert_eq!(body(get_over_tcp(server.addr(), "/api/chats/orchestrate").await, 200)["chats"], json!([]));
     drop(server);
     setup.fixture.close();
 }

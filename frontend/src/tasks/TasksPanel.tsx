@@ -5,7 +5,7 @@ import { indexBotsByTask, isTaskVisible } from './taskVisibility'
 import { modelCompatibility } from './TaskModelControls'
 import { TaskSelectionControls, TaskSuiteControl, skillUnavailable, suiteCompatibility } from './TaskSelectionControls'
 import { ChatCreationDialog } from '../chats/ChatCreationDialog'
-import type { DurableChat } from '../controllers/chatController'
+import type { OrchestrateChat } from '../controllers/chatController'
 import { NierTitleText } from '../app/NierTitleText'
 import { EditableTitle } from '../app/EditableTitle'
 import {
@@ -95,8 +95,8 @@ function draftFrom(task: Task): TaskInput {
  * Task 由后端持久保存，电脑与手机读取同一份。页面不缓存列表：每次进入 task 入口都重新读取，
  * 保存/删除成功后才用后端返回的完整列表更新界面；保存失败不表示已保存。
  */
-export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRequest, onBot, onDurableLaunched }: {
-  onDurableLaunched?: (chat: DurableChat) => void
+export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRequest, onBot, onOrchestrateLaunched }: {
+  onOrchestrateLaunched?: (chat: OrchestrateChat) => void
   active: boolean
   editRequest: { id: string } | null
   onEditRequestHandled: () => void
@@ -559,7 +559,7 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
           </div>
         ))}
 
-      {launchTaskId !== null && <ChatCreationDialog useTaskDefaultZone initialTaskId={launchTaskId} onDurableLaunched={onDurableLaunched} onClose={() => setLaunchTaskId(null)} />}
+      {launchTaskId !== null && <ChatCreationDialog useTaskDefaultZone initialTaskId={launchTaskId} onOrchestrateLaunched={onOrchestrateLaunched} onClose={() => setLaunchTaskId(null)} />}
 
       {deleteTarget !== null && (
         <dialog

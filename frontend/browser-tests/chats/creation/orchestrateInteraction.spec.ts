@@ -7,7 +7,7 @@ import { expect, test } from '@playwright/test'
 import { startLoopbackHttpServer, startServer } from '../../support/support'
 import { jsonPost } from '../../support/ui'
 
-const CHATS = '/api/chats/pi-durable'
+const CHATS = '/api/chats/orchestrate'
 const A = 'Alpha fixed draft'
 const B = 'Beta fixed draft'
 const FOLLOW_UP = 'Alpha second question'
@@ -36,7 +36,7 @@ async function holdNode(pid: number) {
   }
 }
 
-test('pi-durable:history_resume opens persisted history, restores the same conversation and focuses an already open Chat', async ({ page }, testInfo) => {
+test('orchestrate:history_resume opens persisted history, restores the same conversation and focuses an already open Chat', async ({ page }, testInfo) => {
   const captured: string[][] = []
   const provider = await startLoopbackHttpServer(async (request, response) => {
     if (request.method !== 'POST' || request.url !== '/v1/chat/completions' || request.headers.authorization !== 'Bearer ' + FIXTURE_KEY) {
@@ -74,7 +74,7 @@ test('pi-durable:history_resume opens persisted history, restores the same conve
       held.push(await holdNode(original.pid))
       const name = 'Browser history Chat'
       const pathFor = CHATS + '/' + original.chatId
-      const history = page.getByRole('region', { name: 'pi-durable 历史' })
+      const history = page.getByRole('region', { name: 'orchestrate 历史' })
       const chatTab = page.getByRole('tab', { name, exact: true })
       const active = page.getByRole('tabpanel', { name, exact: true })
       const resume = async (expected: number) => {
@@ -92,7 +92,7 @@ test('pi-durable:history_resume opens persisted history, restores the same conve
       }
 
       await page.goto(server.baseURL)
-      await page.getByRole('tab', { name: 'pi-durable', exact: true }).click()
+      await page.getByRole('tab', { name: 'orchestrate', exact: true }).click()
       await page.getByRole('tab', { name: '历史', exact: true }).click()
       await history.locator('summary').click()
       await expect(history.getByText(original.chatId, { exact: true })).toBeVisible()
@@ -101,7 +101,7 @@ test('pi-durable:history_resume opens persisted history, restores the same conve
       await expect(active.getByText('模型：fixture/mechanical', { exact: true })).toBeVisible()
       await expect(active.getByText('思考强度：off', { exact: true })).toBeVisible()
       await page.reload()
-      await page.getByRole('tab', { name: 'pi-durable', exact: true }).click()
+      await page.getByRole('tab', { name: 'orchestrate', exact: true }).click()
       await expect(active.getByText('模型：fixture/mechanical', { exact: true })).toBeVisible()
       await expect(active.getByText('思考强度：off', { exact: true })).toBeVisible()
       const text = 'Persisted browser question'
@@ -119,7 +119,7 @@ test('pi-durable:history_resume opens persisted history, restores the same conve
         await page.setViewportSize({ width, height: width === 390 ? 844 : 900 })
         await expect(history.getByText('Committed browser answer.')).toBeVisible()
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
-        const rowBox = await history.locator('.durable-history-row').boundingBox()
+        const rowBox = await history.locator('.orchestrate-history-row').boundingBox()
         const actionBox = await history.getByRole('button', { name: `Resume ${name}` }).boundingBox()
         expect(actionBox!.x + actionBox!.width).toBeLessThanOrEqual(rowBox!.x + rowBox!.width)
         await history.getByRole('button', { name: '收起正文' }).click()
@@ -139,7 +139,7 @@ test('pi-durable:history_resume opens persisted history, restores the same conve
 
       await server.restart()
       await page.goto(server.baseURL)
-      await page.getByRole('tab', { name: 'pi-durable', exact: true }).click()
+      await page.getByRole('tab', { name: 'orchestrate', exact: true }).click()
       await page.getByRole('tab', { name: '历史', exact: true }).click()
       await history.getByRole('button', { name, exact: true }).click()
       await expect(history.getByText('Committed browser answer.')).toBeVisible()
@@ -182,7 +182,7 @@ test('pi-durable:history_resume opens persisted history, restores the same conve
   }
 })
 
-test('pi-durable:interaction follows two real Chats across tab switches, streamed text and background outcomes', async ({ page }, testInfo) => {
+test('orchestrate:interaction follows two real Chats across tab switches, streamed text and background outcomes', async ({ page }, testInfo) => {
   // S1/S2/S3: the actual page and provider requests agree about the recipient,
   // even when the original tab is no longer selected; gates prevent final-only evidence.
   page.setDefaultTimeout(5000)
@@ -237,7 +237,7 @@ test('pi-durable:interaction follows two real Chats across tab switches, streame
       })
       const { tasks } = await server.getTasks()
       await page.goto(server.baseURL)
-      await page.getByRole('tab', { name: 'pi-durable' }).click()
+      await page.getByRole('tab', { name: 'orchestrate' }).click()
       const tab = (name: string) => page.getByRole('tab', { name, exact: true })
       const panel = (name: string) => page.getByRole('tabpanel', { name, exact: true })
       const draft = (name: string) => panel(name).getByRole('textbox', { name: '消息' })
@@ -259,7 +259,7 @@ test('pi-durable:interaction follows two real Chats across tab switches, streame
         await expect(panel(name).getByText('思考强度：medium', { exact: true })).toBeVisible()
         if (name === 'Alpha') for (const width of [1440, 768, 390]) {
           await page.setViewportSize({ width, height: 900 })
-          const metadata = panel(name).locator('.durable-model-settings')
+          const metadata = panel(name).locator('.orchestrate-model-settings')
           await expect(metadata).toBeVisible()
           expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
           await page.screenshot({ path: testInfo.outputPath(`model-settings-${width}.png`) })
@@ -336,7 +336,7 @@ test('pi-durable:interaction follows two real Chats across tab switches, streame
   }
 })
 
-test('pi-durable:reconnect refreshes, reconnects and reopens a real page without restarting or replaying input', async ({ page, context }, testInfo) => {
+test('orchestrate:reconnect refreshes, reconnects and reopens a real page without restarting or replaying input', async ({ page, context }, testInfo) => {
   const name = 'Owned reconnect Chat'
   const initial = 'Owned reconnect initial instruction'
   const question = 'Identical bytes, independent input after recovery'
@@ -441,7 +441,7 @@ test('pi-durable:reconnect refreshes, reconnects and reopens a real page without
       let current = page
       try {
         const panel = () => current.getByRole('tabpanel', { name, exact: true })
-        const open = () => current.getByRole('tab', { name: 'pi-durable', exact: true }).click()
+        const open = () => current.getByRole('tab', { name: 'orchestrate', exact: true }).click()
         const screenshot = async (stage: string) => {
           const output = testInfo.outputPath(stage + '.png')
           await current.screenshot({ path: output, fullPage: true })

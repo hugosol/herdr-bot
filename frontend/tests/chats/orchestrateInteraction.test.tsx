@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import App from '../../src/app/App'
 import { FakeSessionEventSource, resetFakeEventSources } from '../support/fakeSessionEventSource'
 
-const base = '/api/chats/pi-durable'
+const base = '/api/chats/orchestrate'
 const alpha = { chatId: 'alpha', runId: 'run-alpha', conversationId: 1, name: 'Alpha', model: 'fixture/alpha-model', thinking: 'high', status: 'ready', messages: [] }
 const beta = { chatId: 'beta', runId: 'run-beta', conversationId: 1, name: 'Beta', model: 'fixture/beta-model', thinking: 'off', status: 'ready', messages: [] }
 const launches = [alpha, beta]
@@ -51,7 +51,7 @@ function chatSource(chat: typeof alpha) {
   return source!
 }
 
-it('pi-durable:abort_release keeps pending and failed operations on their run, then selects an adjacent tab after confirmed exit', async () => {
+it('orchestrate:abort_release keeps pending and failed operations on their run, then selects an adjacent tab after confirmed exit', async () => {
   // S1/P16/P18/P20/P21/P50: a receipt cannot remove its selected sibling,
   // and neither an in-flight abort nor an unconfirmed release says success.
   let finishAbort!: (response: Response) => void
@@ -71,7 +71,7 @@ it('pi-durable:abort_release keeps pending and failed operations on their run, t
     }
     return Response.json({ chatId: 'beta', runId: 'run-beta', outcome: 'released' })
   })
-  await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
+  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   const alphaTab = await launch(user, 'Alpha')
   const betaTab = await launch(user, 'Beta')
   const button = (name: string) => screen.getByRole('button', { name })
@@ -88,7 +88,7 @@ it('pi-durable:abort_release keeps pending and failed operations on their run, t
   expect(screen.getByRole('textbox', { name: '消息' })).toBeDisabled()
   await user.click(button('释放会话'))
   await user.click(betaTab)
-  await act(() => finishRelease(Response.json({ code: 'durable-release-unconfirmed', message: '未确认 Alpha 进程树退出' }, { status: 502 })))
+  await act(() => finishRelease(Response.json({ code: 'orchestrate-release-unconfirmed', message: '未确认 Alpha 进程树退出' }, { status: 502 })))
   expect(betaTab).toHaveAttribute('aria-selected', 'true')
   expect(betaTab).not.toHaveTextContent('失败')
   await user.click(alphaTab)
@@ -99,9 +99,9 @@ it('pi-durable:abort_release keeps pending and failed operations on their run, t
   await act(() => finishAbort(Response.json({ chatId: 'alpha', runId: 'run-alpha', outcome: 'aborted' })))
   expect(betaTab).not.toHaveTextContent('已中止')
   await user.click(button('释放会话'))
-  expect(screen.getByText('尚无打开的 pi-durable Chat。')).toBeVisible()
+  expect(screen.getByText('尚无打开的 orchestrate Chat。')).toBeVisible()
   await user.click(screen.getByRole('tab', { name: '历史' }))
-  expect(screen.getByRole('tab', { name: 'pi-durable' })).toHaveAttribute('aria-selected', 'true')
+  expect(screen.getByRole('tab', { name: 'orchestrate' })).toHaveAttribute('aria-selected', 'true')
   expect(calls).toEqual([
     [base + '/alpha/abort', 'run-alpha'], [base + '/alpha/release', 'run-alpha'],
     [base + '/alpha/release', 'run-alpha'], [base + '/beta/release', 'run-beta'],
@@ -112,7 +112,7 @@ function emitSnapshot(chat: typeof alpha, update: object) {
   act(() => chatSource(chat).emit('snapshot', { ...chat, ...update }))
 }
 
-it('pi-durable:history_resume reads released history and focuses the right run without accepting old events or receipts', async () => {
+it('orchestrate:history_resume reads released history and focuses the right run without accepting old events or receipts', async () => {
   // S1/P18/P22/P25: history must be reachable after release, never
   // show persisted native tool status as active, or reopen a departed run.
   const released = { chatId: 'alpha', zoneId: 'history-zone', conversationId: 1, name: 'Alpha', status: 'released' }
@@ -126,12 +126,12 @@ it('pi-durable:history_resume reads released history and focuses the right run w
     if (url === base + '/history/alpha') return Response.json(history)
     if (url === base + '/alpha/release') return release.promise
     if (url === base + '/alpha/resume') {
-      if (++resumes === 1) return Response.json({ code: 'durable-chat-occupied', message: '原存储仍被占用' }, { status: 409 })
+      if (++resumes === 1) return Response.json({ code: 'orchestrate-chat-occupied', message: '原存储仍被占用' }, { status: 409 })
       return Response.json(reopened, { status: resumes === 2 ? 201 : 200 })
     }
   })
   const tab = (name: string) => screen.getByRole('tab', { name })
-  await user.click(tab('pi-durable'))
+  await user.click(tab('orchestrate'))
   const alphaTab = await launch(user, 'Alpha')
   await launch(user, 'Beta')
   await user.click(alphaTab)
@@ -139,7 +139,7 @@ it('pi-durable:history_resume reads released history and focuses the right run w
   emitSnapshot(alpha, { status: 'released', working: false })
   expect(tab('Beta')).toHaveAttribute('aria-selected', 'true')
   await user.click(screen.getByRole('tab', { name: '历史' }))
-  const section = within(await screen.findByRole('region', { name: 'pi-durable 历史' }))
+  const section = within(await screen.findByRole('region', { name: 'orchestrate 历史' }))
   expect(await section.findByRole('cell', { name: /history-zone/ })).toBeVisible()
   expect(section.getByRole('button', { name: 'Resume Alpha' })).toBeVisible()
   await user.click(await section.findByRole('button', { name: 'Alpha' }))
@@ -169,7 +169,7 @@ it('pi-durable:history_resume reads released history and focuses the right run w
   expect(screen.getByRole('textbox', { name: '消息' })).toHaveValue('Retain this draft')
 })
 
-it('pi-durable history searches names, zones and IDs without resuming, and keeps only the selected transcript open', async () => {
+it('orchestrate history searches names, zones and IDs without resuming, and keeps only the selected transcript open', async () => {
   const records = [
     { ...alpha, chatId: 'chat-alpha-123', zoneId: 'Project-One', status: 'released' },
     { ...beta, chatId: 'chat-beta-456', zoneId: 'Project-Two', status: 'released' },
@@ -181,7 +181,7 @@ it('pi-durable history searches names, zones and IDs without resuming, and keeps
     const item = records.find(record => url === base + '/history/' + record.chatId)
     if (item) return Response.json({ ...item, messages: [{ entryId: 1, role: 'assistant', text: `${item.name} saved reply` }] })
   })
-  await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
+  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   await user.click(screen.getByRole('tab', { name: '历史' }))
   const search = await screen.findByRole('searchbox', { name: '查找历史' })
   for (const query of [' ALPHA ', 'project-one', 'alpha-123']) {
@@ -207,12 +207,12 @@ it('pi-durable history searches names, zones and IDs without resuming, and keeps
   expect(calls.some(url => url.endsWith('/resume'))).toBe(false)
 })
 
-it('pi-durable:tools updates the original row through all native states and restores history without duplicates', async () => {
+it('orchestrate:tools updates the original row through all native states and restores history without duplicates', async () => {
   // S1 view fixture only (P28/P30), not evidence of tool execution. A view
   // appending snapshots, keying by state/callId alone, or translating native
   // statuses cannot preserve the original row through progress and replay.
   const user = openApp()
-  await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
+  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   await launch(user, 'Alpha')
   const transcript = within(screen.getByRole('list', { name: '对话正文' }))
   const current = { conversationId: 1, entryId: 8, callId: 'same-call', name: 'read', path: 'left/same.txt' }
@@ -238,9 +238,9 @@ it('pi-durable:tools updates the original row through all native states and rest
   expect(transcript.getAllByRole('listitem')).toEqual([rowFor('right/same.txt'), row])
 })
 
-it('pi-durable:tools accepts registered names and renders only bounded detail after expansion', async () => {
+it('orchestrate:tools accepts registered names and renders only bounded detail after expansion', async () => {
   const user = openApp()
-  await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
+  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   await launch(user, 'Alpha')
   const transcript = within(screen.getByRole('list', { name: '对话正文' }))
   const tool = { conversationId: 1, entryId: 2, status: 'done' }
@@ -272,7 +272,7 @@ it('pi-durable:tools accepts registered names and renders only bounded detail af
   expect(within(search).getByRole('region', { name: '参数' })).toHaveTextContent('{"query":"owned"}')
 })
 
-it('pi-durable:reconnect attaches an active run read-only and fills the SSE gap without stale tool state', async () => {
+it('orchestrate:reconnect attaches an active run read-only and fills the SSE gap without stale tool state', async () => {
   // S1/P15: a fresh page gets an active run, not a launch receipt. Current
   // snapshots deliberately omit the older history and lag the tool commit.
   const old = { entryId: 1, role: 'user', text: 'Already stored before this page opened' }
@@ -289,7 +289,7 @@ it('pi-durable:reconnect attaches an active run read-only and fills the SSE gap 
       tools: [{ ...tool, status: disconnectedHistory ? 'done' : 'running', ...(disconnectedHistory ? { isError: true } : {}) }],
     })
   })
-  await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
+  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   const panel = within(await screen.findByRole('tabpanel', { name: 'Alpha' }))
   const source = chatSource(alpha)
   emitSnapshot(alpha, { working: true, messages: [], tools: [{ ...tool, status: 'running' }] })
@@ -314,7 +314,7 @@ it('pi-durable:reconnect attaches an active run read-only and fills the SSE gap 
   expect(writes).toEqual([])
 })
 
-it('pi-durable:reconnect retries an unknown submission only by explicit action and keeps independent inputs distinct', async () => {
+it('orchestrate:reconnect retries an unknown submission only by explicit action and keeps independent inputs distinct', async () => {
   // S1/P42: simulate a server that processed the first POST but whose receipt
   // was lost. A second click must not send the original text under a new ID.
   const calls: { runId: string; requestId: string; text: string }[] = []
@@ -323,10 +323,10 @@ it('pi-durable:reconnect retries an unknown submission only by explicit action a
     const input = JSON.parse(String(init?.body)) as typeof calls[number]
     calls.push(input)
     if (calls.length === 1) return Promise.reject(new TypeError('connection lost'))
-    if (calls.length === 2) return Response.json({ code: 'durable-input-unconfirmed', message: '未确认输入是否提交；不自动重发。' }, { status: 502 })
+    if (calls.length === 2) return Response.json({ code: 'orchestrate-input-unconfirmed', message: '未确认输入是否提交；不自动重发。' }, { status: 502 })
     return Response.json({ ...input, chatId: 'alpha', submissionId: calls.length === 3 ? 8 : 9 }, { status: 202 })
   })
-  await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
+  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   await launch(user, 'Alpha')
   const textbox = screen.getByRole('textbox', { name: '消息' })
   const send = screen.getByRole('button', { name: '发送' })
@@ -348,11 +348,11 @@ it('pi-durable:reconnect retries an unknown submission only by explicit action a
   expect(calls[3].requestId).not.toBe(calls[0].requestId)
 })
 
-it('pi-durable:viewport follows keyboard resize and pan, preserves zoom, and releases listeners outside the conversation', async () => {
+it('orchestrate:viewport follows keyboard resize and pan, preserves zoom, and releases listeners outside the conversation', async () => {
   const viewport = Object.assign(new EventTarget(), { height: 844, offsetTop: 0, scale: 1 })
   vi.stubGlobal('visualViewport', viewport)
   const user = openApp()
-  await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
+  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   const shell = screen.getByRole('main').closest('.app-layout') as HTMLElement
   const height = () => shell.style.getPropertyValue('--conversation-height')
   expect(height()).toBe('844px')
@@ -390,10 +390,10 @@ it('pi-durable:viewport follows keyboard resize and pan, preserves zoom, and rel
   expect(height()).toBe('')
 })
 
-it('pi-durable:viewport remains usable without the visual viewport API', async () => {
+it('orchestrate:viewport remains usable without the visual viewport API', async () => {
   vi.stubGlobal('visualViewport', undefined)
   const user = openApp()
-  await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
+  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   await launch(user, 'Alpha')
   await user.type(screen.getByRole('textbox', { name: '消息' }), 'Draft without viewport API')
   expect(screen.getByRole('textbox', { name: '消息' })).toHaveValue('Draft without viewport API')
@@ -407,11 +407,11 @@ afterEach(() => {
   localStorage.clear()
 })
 
-it('pi-durable:interaction renders native user text and replaces the live partial with a single final answer', async () => {
+it('orchestrate:interaction renders native user text and replaces the live partial with a single final answer', async () => {
   // S1/P14: a final-only UI or one appending snapshots would hide the literal
   // partial while generation is open or duplicate text at the final commit.
   const user = openApp()
-  await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
+  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   await launch(user, 'Alpha')
   const panel = within(screen.getByRole('tabpanel', { name: 'Alpha' }))
   const question = { entryId: 1, role: 'user', text: 'Fixed first question' }
@@ -423,7 +423,7 @@ it('pi-durable:interaction renders native user text and replaces the live partia
   expect(panel.getAllByText('A partial and the end.')).toHaveLength(1)
 })
 
-it('pi-durable:interaction keeps draft and delayed send feedback on their original Chat', async () => {
+it('orchestrate:interaction keeps draft and delayed send feedback on their original Chat', async () => {
   // S1/P12/P18: distinguish fixed drafts by text, Chat and run, then finish
   // Alpha's request after selecting Beta. A shared draft or selected-tab
   // callback would clear Beta's draft or show Alpha's rejection on Beta.
@@ -437,7 +437,7 @@ it('pi-durable:interaction keeps draft and delayed send feedback on their origin
     if (url.includes('/alpha/')) return pendingAlpha
     return Response.json({ chatId: 'beta', runId: 'run-beta', requestId: input.requestId, submissionId: 42 }, { status: 202 })
   })
-  await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
+  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   const alphaTab = await launch(user, 'Alpha')
   const draft = () => screen.getByRole('textbox', { name: '消息' })
   await user.type(draft(), 'Alpha fixed draft')
@@ -448,7 +448,7 @@ it('pi-durable:interaction keeps draft and delayed send feedback on their origin
   expect(draft()).toHaveValue('Alpha fixed draft')
   await user.click(screen.getByRole('button', { name: '发送' }))
   await user.click(betaTab)
-  await act(() => finishAlpha(Response.json({ code: 'durable-run-not-ready', message: 'Alpha rejected this send' }, { status: 409 })))
+  await act(() => finishAlpha(Response.json({ code: 'orchestrate-run-not-ready', message: 'Alpha rejected this send' }, { status: 409 })))
   expect(screen.getByText('Alpha rejected this send')).not.toBeVisible()
   expect(draft()).toHaveValue('Beta fixed draft')
   await user.click(screen.getByRole('button', { name: '发送' }))
@@ -457,16 +457,16 @@ it('pi-durable:interaction keeps draft and delayed send feedback on their origin
   expect(screen.getByRole('alert')).toHaveTextContent('Alpha rejected this send')
   expect(draft()).toHaveValue('Alpha fixed draft')
   expect(calls.map(({ url, runId, text }) => [url, runId, text])).toEqual([
-    ['/api/chats/pi-durable/alpha/input', 'run-alpha', 'Alpha fixed draft'],
-    ['/api/chats/pi-durable/beta/input', 'run-beta', 'Beta fixed draft'],
+    ['/api/chats/orchestrate/alpha/input', 'run-alpha', 'Alpha fixed draft'],
+    ['/api/chats/orchestrate/beta/input', 'run-beta', 'Beta fixed draft'],
   ])
 })
 
-it('pi-durable:interaction surfaces progress, background success and background failure on the receiving tab', async () => {
+it('orchestrate:interaction surfaces progress, background success and background failure on the receiving tab', async () => {
   // S1/P11/P13/P18: the selected Chat differs at both settlements; a
   // snapshot carrying the wrong run must not change the tab or its transcript.
   const user = openApp()
-  await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
+  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   const alphaTab = await launch(user, 'Alpha')
   const betaTab = await launch(user, 'Beta')
   emitSnapshot(alpha, { working: true, streamingText: 'Alpha background text' })
@@ -490,7 +490,7 @@ it('pi-durable:interaction surfaces progress, background success and background 
   expect(screen.queryByText('Wrong run text')).not.toBeInTheDocument()
 })
 
-it('pi-durable:composer sends the selected conversation target while the root keeps its own input and body', async () => {
+it('orchestrate:composer sends the selected conversation target while the root keeps its own input and body', async () => {
   // S1/P4/P21: the request carries the focused conversation; a send from the
   // root stays on the root, and child input never replaces the root body.
   const focusCalls: Record<string, unknown>[] = []
@@ -513,7 +513,7 @@ it('pi-durable:composer sends the selected conversation target while the root ke
         messages: [{ entryId: child ? 21 : 11, role: 'assistant', text: child ? 'Child body' : rootReply }], working: false })
     }
   })
-  await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
+  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   await launch(user, 'Alpha')
   const rootCall = { callId: 'root-call', mapTitle: '根流程', conversationId: 1, status: 'active',
     nodes: [{ nodeId: 'child', status: 'launched', attemptId: 'child-call' }] }
@@ -537,13 +537,13 @@ it('pi-durable:composer sends the selected conversation target while the root ke
   expect(focusCalls.map(call => call.conversationId)).toEqual([2, 1])
 })
 
-it('pi-durable:composer keeps drafts, pending inputs and receipts on their own conversation', async () => {
+it('orchestrate:composer keeps drafts, pending inputs and receipts on their own conversation', async () => {
   // S1/P21: a delayed child send settles after the user returns to the root;
   // its receipt, retry action and local key stay with the child, while the
   // root draft and body are untouched.
   const inputs: Record<string, unknown>[] = []
   const childResponse = Promise.withResolvers<Response>()
-  const key = (conversationId: number) => `pi-durable:pending:alpha:run-alpha:${conversationId}`
+  const key = (conversationId: number) => `orchestrate:pending:alpha:run-alpha:${conversationId}`
   const user = openApp((url, init) => {
     if (url === base + '/alpha/focus') {
       const body = JSON.parse(String(init?.body)) as Record<string, unknown>
@@ -553,7 +553,7 @@ it('pi-durable:composer keeps drafts, pending inputs and receipts on their own c
       const body = JSON.parse(String(init?.body)) as Record<string, unknown>
       inputs.push(body)
       if (inputs.length === 1) return childResponse.promise
-      if (inputs.length === 2) return Response.json({ code: 'durable-input-unconfirmed', message: '未确认输入是否提交；不自动重发。' }, { status: 502 })
+      if (inputs.length === 2) return Response.json({ code: 'orchestrate-input-unconfirmed', message: '未确认输入是否提交；不自动重发。' }, { status: 502 })
       return Response.json({ ...body, chatId: 'alpha', submissionId: 9 }, { status: 202 })
     }
     if (url.startsWith(base + '/history/alpha')) {
@@ -562,7 +562,7 @@ it('pi-durable:composer keeps drafts, pending inputs and receipts on their own c
         messages: [{ entryId: child ? 21 : 11, role: 'assistant', text: child ? 'Child body' : 'Root body' }], working: false })
     }
   })
-  await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
+  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   await launch(user, 'Alpha')
   const rootCall = { callId: 'root-call', mapTitle: '根流程', conversationId: 1, status: 'active',
     nodes: [{ nodeId: 'child', status: 'launched', attemptId: 'child-call' }] }
@@ -616,7 +616,7 @@ it('pi-durable:composer keeps drafts, pending inputs and receipts on their own c
   expect(await screen.findByText(receipt)).toBeVisible()
 })
 
-it('pi-durable:composer is disabled for a non-ready run and rejects an unknown conversation target', async () => {
+it('orchestrate:composer is disabled for a non-ready run and rejects an unknown conversation target', async () => {
   // S1/P16/P28: the existing unavailable hint governs the composer, and a
   // target outside the current run is reported on the conversation that sent it.
   const inputs: Record<string, unknown>[] = []
@@ -628,9 +628,9 @@ it('pi-durable:composer is disabled for a non-ready run and rejects an unknown c
     if (url === base + '/alpha/input') {
       const body = JSON.parse(String(init?.body)) as Record<string, unknown>
       inputs.push(body)
-      if (inputs.length === 1) return Response.json({ code: 'durable-input-unknown',
+      if (inputs.length === 1) return Response.json({ code: 'orchestrate-input-unknown',
         message: '该 conversation 不属于当前 Chat 的运行。' }, { status: 400 })
-      return Response.json({ code: 'durable-run-not-ready', message: '该 Chat 运行实例不接受输入。' }, { status: 409 })
+      return Response.json({ code: 'orchestrate-run-not-ready', message: '该 Chat 运行实例不接受输入。' }, { status: 409 })
     }
     if (url.startsWith(base + '/history/alpha')) {
       const child = new URL(url, 'http://owned').searchParams.get('conversationId') === '2'
@@ -638,7 +638,7 @@ it('pi-durable:composer is disabled for a non-ready run and rejects an unknown c
         messages: [{ entryId: child ? 21 : 11, role: 'assistant', text: child ? 'Child body' : 'Root body' }], working: false })
     }
   })
-  await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
+  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   await launch(user, 'Alpha')
   const rootCall = { callId: 'root-call', mapTitle: '根流程', conversationId: 1, status: 'active',
     nodes: [{ nodeId: 'child', status: 'launched', attemptId: 'child-call' }] }
@@ -678,7 +678,7 @@ it('keeps Enter as a newline and sends the same draft with Ctrl or Meta Enter, b
     inputs.push(input)
     return Response.json({ ...input, chatId: alpha.chatId, submissionId: inputs.length })
   })
-  await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
+  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   await launch(user, 'Alpha')
   const input = screen.getByRole('textbox', { name: '消息' })
   await user.type(input, 'First line{Enter}Second line')
@@ -709,7 +709,7 @@ it('keeps native approval open-ended and lets Close and Escape dismiss it withou
     submissions.push(body)
     return Response.json({ chatId: alpha.chatId, ...body })
   })
-  await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
+  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   await launch(user, 'Alpha')
   emitSnapshot(alpha, { working: false, confirmations: [nativeApproval] })
   const approval = () => screen.getByRole('dialog', { name: nativeApproval.title })
@@ -741,7 +741,7 @@ it.each([true, false])('retries only the original native decision %s after losin
     submissions.push(body)
     return submissions.length === 1 ? first.promise : Response.json({ chatId: alpha.chatId, ...body })
   })
-  await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
+  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   await launch(user, 'Alpha')
   emitSnapshot(alpha, { working: false, confirmations: [nativeApproval] })
   await user.click(screen.getByRole('button', { name: approved ? '批准本次操作' : '拒绝本次操作' }))
@@ -769,11 +769,11 @@ it('retains a native decision across page reload and binds its retry to the curr
     const body = { chatId: url.split('/').at(-2), ...JSON.parse(String(init?.body)) }
     submissions.push(body)
     if (submissions.length === 1) return Promise.reject(new Error('response lost'))
-    if (submissions.length === 2) return Response.json({ code: 'durable-run-mismatch', message: '运行实例已更换。' }, { status: 409 })
+    if (submissions.length === 2) return Response.json({ code: 'orchestrate-run-mismatch', message: '运行实例已更换。' }, { status: 409 })
     return Response.json(body)
   }
   const user = openApp(confirm)
-  await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
+  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   await launch(user, 'Alpha')
   emitSnapshot(alpha, { working: false, confirmations: [nativeApproval] })
   await user.click(screen.getByRole('button', { name: '拒绝本次操作' }))
@@ -786,7 +786,7 @@ it('retains a native decision across page reload and binds its retry to the curr
   sessionStorage.clear()
   const reloaded = openApp((url, init) => url === base && !init?.method
     ? Response.json({ chats: [beta, reopened] }) : confirm(url, init))
-  await reloaded.click(screen.getByRole('tab', { name: 'pi-durable' }))
+  await reloaded.click(screen.getByRole('tab', { name: 'orchestrate' }))
   const betaTab = await screen.findByRole('tab', { name: 'Beta' })
   await reloaded.click(betaTab)
   emitSnapshot(beta, { working: false, confirmations: [nativeApproval] })
@@ -811,7 +811,7 @@ it('does not send a native decision if the browser cannot save the retry intent'
     submissions.push(body)
     return Response.json({ chatId: alpha.chatId, ...body })
   })
-  await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
+  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   await launch(user, 'Alpha')
   emitSnapshot(alpha, { working: false, confirmations: [nativeApproval] })
   const storage = vi.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => { throw new Error('storage full') })
@@ -829,7 +829,7 @@ it('does not send a native decision if the browser cannot save the retry intent'
 
 it('shows the root conversation, Map manager branches and nested Maps in dispatch order', async () => {
   const user = openApp()
-  await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
+  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   await launch(user, 'Alpha')
   const rootCall = { callId: 'call-root', mapTitle: '根流程', conversationId: 1, status: 'active', nodes: [
     { nodeId: 'later', status: 'launched', attemptId: 'dispatch:10', execution: { kind: 'external', chatId: 'pi-later' } },
@@ -860,7 +860,7 @@ it('shows the root conversation, Map manager branches and nested Maps in dispatc
 
 it('renders external, script and end node executions as virtual edges ending in focusable node endpoints', async () => {
   const user = openApp()
-  await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
+  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   await launch(user, 'Alpha')
   const rootCall = { callId: 'call-root', mapTitle: '根流程', conversationId: 1, status: 'active', nodes: [
     { nodeId: 'review', status: 'failed', attemptId: 'dispatch:1', execution: { kind: 'external', chatId: 'pi-leaf' } },
@@ -922,7 +922,7 @@ it('operates conversation edges and node endpoints from the keyboard', async () 
         working: false })
     }
   })
-  await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
+  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   await launch(user, 'Alpha')
   const rootCall = { callId: 'root-call', mapTitle: '根流程', conversationId: 1, status: 'active',
     nodes: [{ nodeId: 'child', status: 'launched', attemptId: 'child-call', execution: { kind: 'native', conversationId: 2 } }] }
@@ -963,7 +963,7 @@ it('operates conversation edges and node endpoints from the keyboard', async () 
 
 it('renders chief Task delegations as virtual task edges and leaves Map delegations to the workflow', async () => {
   const user = openApp()
-  await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
+  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   await launch(user, 'Alpha')
   const mapCall = { callId: 'chief:1', mapTitle: '委派流程', conversationId: 2, status: 'active', nodes: [] }
   emitSnapshot(alpha, { working: false, workflow: { calls: [mapCall] }, tools: [
@@ -995,7 +995,7 @@ it('keeps a chief Task delegation non-selectable and its input on the root conve
     requests.push({ url, body })
     return Response.json({ chatId: 'alpha', runId: 'run-alpha', requestId: JSON.parse(body).requestId, submissionId: 1 })
   })
-  await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
+  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   await launch(user, 'Alpha')
   emitSnapshot(alpha, { working: false, messages: [{ entryId: 1, role: 'assistant', text: '根正文' }],
     tools: [{ conversationId: 1, entryId: 2, callId: 'task-delegate', name: 'chief_delegate', status: 'done', isError: false,
@@ -1005,7 +1005,7 @@ it('keeps a chief Task delegation non-selectable and its input on the root conve
   await user.click(within(item).getByRole('button', { name: 'Task 委派 worker-bot' }))
   await user.click(item)
   expect(within(screen.getByRole('region', { name: '对话阅读区' })).getByText('根正文')).toBeVisible()
-  expect(screen.getByRole('tablist', { name: 'pi-durable Chats' }).querySelectorAll('[role="tab"]')).toHaveLength(1)
+  expect(screen.getByRole('tablist', { name: 'orchestrate Chats' }).querySelectorAll('[role="tab"]')).toHaveLength(1)
   expect(screen.getByRole('textbox', { name: '消息' })).not.toBeDisabled()
   await user.type(screen.getByRole('textbox', { name: '消息' }), 'root input')
   await user.click(screen.getByRole('button', { name: '发送' }))
@@ -1016,7 +1016,7 @@ it('keeps a chief Task delegation non-selectable and its input on the root conve
 
 it('expands inline node endpoint details with execution facts without covering the transcript', async () => {
   const user = openApp()
-  await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
+  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   await launch(user, 'Alpha')
   const rootCall = { callId: 'call-root', mapTitle: '根流程', conversationId: 1, status: 'active', nodes: [
     { nodeId: 'nested', status: 'succeeded', attemptId: 'dispatch:0', execution: { kind: 'native', conversationId: 2 } },
@@ -1063,7 +1063,7 @@ it('expands inline node endpoint details with execution facts without covering t
 
 it('keeps expanded endpoint details live across snapshots while pending targets stay non-error', async () => {
   const user = openApp()
-  await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
+  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   await launch(user, 'Alpha')
   const rootCall = { callId: 'call-root', mapTitle: '根流程', conversationId: 1, status: 'active', nodes: [
     { nodeId: 'review', status: 'launched', attemptId: 'dispatch:1', execution: { kind: 'external' } },
@@ -1118,7 +1118,7 @@ it('keeps expanded endpoint details live across snapshots while pending targets 
 
 it('renders each loaded conversation phase and never animates virtual edges', async () => {
   const user = openApp()
-  await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
+  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   await launch(user, 'Alpha')
   const managed = [
     ['子流程 2', 2, 'tools'], ['子流程 3', 3, 'waiting'], ['子流程 4', 4, 'after-run'],
@@ -1141,26 +1141,26 @@ it('renders each loaded conversation phase and never animates virtual edges', as
   const rootEdge = edge('根 conversation')
   expect(rootEdge).toHaveAttribute('data-phase', 'generating')
   expect(rootEdge).toHaveTextContent('生成中')
-  expect(rootEdge.querySelector('.durable-tree-flow')).not.toBeNull()
+  expect(rootEdge.querySelector('.orchestrate-tree-flow')).not.toBeNull()
   const expected = [['子流程 2', 'tools', '工具中'], ['子流程 3', 'waiting', '等待中'],
     ['子流程 4', 'after-run', '运行后'], ['子流程 5', 'idle', '空闲'], ['子流程 6', 'failed', '失败']] as const
   for (const [name, phase, label] of expected) {
     const control = edge(`Map manager ${name}`)
     expect(control).toHaveAttribute('data-phase', phase)
     expect(control).toHaveTextContent(label)
-    expect(control.querySelector('.durable-tree-flow')).not.toBeNull()
+    expect(control.querySelector('.orchestrate-tree-flow')).not.toBeNull()
   }
   // A virtual edge carries no conversation phase even when its node has a live status.
   const virtual = within(tree).getByRole('listitem', { name: '节点 virtual' })
-  expect(virtual.querySelector('.durable-tree-flow')).toBeNull()
-  expect(virtual.querySelector('.durable-tree-phase')).toBeNull()
+  expect(virtual.querySelector('.orchestrate-tree-flow')).toBeNull()
+  expect(virtual.querySelector('.orchestrate-tree-phase')).toBeNull()
   expect(within(virtual).queryByText(/生成中|工具中|等待中|运行后|空闲|失败/)).not.toBeInTheDocument()
 })
 
 it('keeps endpoint details free of Task metadata and never reads child Chat history', async () => {
   const requests: string[] = []
   const user = openApp(url => { requests.push(url); return undefined })
-  await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
+  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   await launch(user, 'Alpha')
   const rootCall = { callId: 'call-root', mapTitle: '根流程', conversationId: 1, status: 'active', nodes: [
     { nodeId: 'review', status: 'launched', attemptId: 'dispatch:1', execution: { kind: 'external', chatId: 'pi-leaf' },
@@ -1187,7 +1187,7 @@ it('keeps endpoint details free of Task metadata and never reads child Chat hist
 
 it('shows the root conversation and an empty session tree for a Chat without Map calls', async () => {
   const user = openApp()
-  await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
+  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   await launch(user, 'Alpha')
   const tree = screen.getByRole('region', { name: '会话树' })
   expect(within(tree).getByText('根 conversation')).toBeVisible()
@@ -1200,7 +1200,7 @@ it('shows the root conversation and an empty session tree for a Chat without Map
 
 it('keeps the run summary collapsed under the tree with undispatched nodes and statuses matching the tree', async () => {
   const user = openApp()
-  await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
+  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   await launch(user, 'Alpha')
   const rootCall = { callId: 'call-root', mapTitle: '根流程', conversationId: 1, status: 'active', nodes: [
     { nodeId: 'first', status: 'launched', attemptId: 'dispatch:2', execution: { kind: 'external', chatId: 'pi-first' } },
@@ -1231,7 +1231,7 @@ it('keeps the run summary collapsed under the tree with undispatched nodes and s
   expect(details!.compareDocumentPosition(tree) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy()
 })
 
-it('pi-durable:focus switches a Map conversation edge, keeps the root path and reads only the selected body', async () => {
+it('orchestrate:focus switches a Map conversation edge, keeps the root path and reads only the selected body', async () => {
   // S1/P3/P5: only the clicked conversation is read; the previous body is
   // replaced rather than appended, and the full root path remains visible.
   const focusCalls: { url: string; body: Record<string, unknown> }[] = []
@@ -1253,7 +1253,7 @@ it('pi-durable:focus switches a Map conversation edge, keeps the root path and r
         messages: [{ entryId: 11, role: 'assistant', text: rootReply }], working: false })
     }
   })
-  await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
+  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   await launch(user, 'Alpha')
   const rootCall = { callId: 'root-call', mapTitle: '根流程', conversationId: 1, status: 'active',
     nodes: [{ nodeId: 'child', status: 'launched', attemptId: 'child-call' }] }
@@ -1294,7 +1294,7 @@ it('pi-durable:focus switches a Map conversation edge, keeps the root path and r
   expect(historyCalls.filter(url => !url.includes('conversationId=')).length).toBeGreaterThan(rootReads)
 })
 
-it('pi-durable:focus keeps unfocused conversation phases updating without aborting the run', async () => {
+it('orchestrate:focus keeps unfocused conversation phases updating without aborting the run', async () => {
   // P24: switching the focused watch changes only the body; the previous
   // conversation keeps running and keeps publishing its phase.
   const calls: { url: string; body: Record<string, unknown> }[] = []
@@ -1307,7 +1307,7 @@ it('pi-durable:focus keeps unfocused conversation phases updating without aborti
     if (url.startsWith(base + '/history/alpha')) return Response.json({ ...alpha, zoneId: 'history-zone',
       transcriptConversationId: 2, messages: [{ entryId: 21, role: 'assistant', text: 'child body' }], working: false })
   })
-  await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
+  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   await launch(user, 'Alpha')
   const rootCall = { callId: 'root-call', mapTitle: '根流程', conversationId: 1, status: 'active',
     nodes: [{ nodeId: 'child', status: 'launched', attemptId: 'child-call', execution: { kind: 'native', conversationId: 2 } }] }
@@ -1342,7 +1342,7 @@ it('pi-durable:focus keeps unfocused conversation phases updating without aborti
   expect(calls.filter(call => call.url.endsWith('/abort') || call.url.endsWith('/release'))).toEqual([])
 })
 
-it('pi-durable:focus is disabled while the Chat is unavailable and abort and release still target the run', async () => {
+it('orchestrate:focus is disabled while the Chat is unavailable and abort and release still target the run', async () => {
   // S1/P16/P20: focus requires a ready run, and selecting a child does not
   // redirect Chat-level abort or release away from the run instance.
   const calls: { url: string; body: Record<string, unknown> }[] = []
@@ -1363,7 +1363,7 @@ it('pi-durable:focus is disabled while the Chat is unavailable and abort and rel
     if (url.startsWith(base + '/history/alpha')) return Response.json({ ...alpha, zoneId: 'history-zone',
       transcriptConversationId: focused, messages: [], working: false })
   })
-  await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
+  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   await launch(user, 'Alpha')
   const rootCall = { callId: 'root-call', mapTitle: '根流程', conversationId: 1, status: 'active',
     nodes: [{ nodeId: 'child', status: 'launched', attemptId: 'child-call' }] }
@@ -1381,7 +1381,7 @@ it('pi-durable:focus is disabled while the Chat is unavailable and abort and rel
   await vi.waitFor(() => expect(calls.filter(call => call.url.endsWith('/focus'))).toHaveLength(1))
   await user.click(screen.getByRole('button', { name: '中止' }))
   await user.click(screen.getByRole('button', { name: '释放会话' }))
-  await vi.waitFor(() => expect(screen.getByText('尚无打开的 pi-durable Chat。')).toBeVisible())
+  await vi.waitFor(() => expect(screen.getByText('尚无打开的 orchestrate Chat。')).toBeVisible())
   expect(calls.map(call => [call.url, call.body])).toEqual([
     [base + '/alpha/focus', { runId: alpha.runId, conversationId: 2 }],
     [base + '/alpha/abort', { runId: alpha.runId }],
@@ -1389,7 +1389,7 @@ it('pi-durable:focus is disabled while the Chat is unavailable and abort and rel
   ])
 })
 
-it('pi-durable:focus pending disables the composer and repeated focus stays idempotent', async () => {
+it('orchestrate:focus pending disables the composer and repeated focus stays idempotent', async () => {
   // S1/P22/P23: an unconfirmed switch keeps the old body and selection, blocks
   // input, and cannot be dispatched twice; only the receipt enables input.
   const focusResponse = Promise.withResolvers<Response>()
@@ -1403,7 +1403,7 @@ it('pi-durable:focus pending disables the composer and repeated focus stays idem
     if (url.startsWith(base + '/history/alpha')) return Response.json({ ...alpha, zoneId: 'history-zone',
       transcriptConversationId: 2, messages: [{ entryId: 21, role: 'assistant', text: 'Child body' }], working: false })
   })
-  await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
+  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   await launch(user, 'Alpha')
   const rootCall = { callId: 'root-call', mapTitle: '根流程', conversationId: 1, status: 'active',
     nodes: [{ nodeId: 'child', status: 'launched', attemptId: 'child-call' }] }
@@ -1437,14 +1437,14 @@ it('pi-durable:focus pending disables the composer and repeated focus stays idem
   expect(screen.getByText('Child body')).toBeVisible()
 })
 
-it('pi-durable:failed focus keeps the previous conversation body and selection and shows the error', async () => {
+it('orchestrate:failed focus keeps the previous conversation body and selection and shows the error', async () => {
   // S1/P23: a rejected switch is not optimistic. The old transcript, edge
   // selection and draft stay in place, the error is visible, and input resumes.
   const failure = '该 Chat 运行实例当前不可切换 conversation。'
   const user = openApp(url => {
-    if (url === base + '/alpha/focus') return Response.json({ code: 'durable-focus-unavailable', message: failure }, { status: 409 })
+    if (url === base + '/alpha/focus') return Response.json({ code: 'orchestrate-focus-unavailable', message: failure }, { status: 409 })
   })
-  await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
+  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   await launch(user, 'Alpha')
   const rootCall = { callId: 'root-call', mapTitle: '根流程', conversationId: 1, status: 'active',
     nodes: [{ nodeId: 'child', status: 'launched', attemptId: 'child-call' }] }
@@ -1467,7 +1467,7 @@ it('pi-durable:failed focus keeps the previous conversation body and selection a
   expect(composer).toHaveValue('Root draft kept after failure')
 })
 
-it('pi-durable:tree updates keep the selected edge and late frames from the old focus stay out of the body', async () => {
+it('orchestrate:tree updates keep the selected edge and late frames from the old focus stay out of the body', async () => {
   // S1/P22: live tree updates and a delayed snapshot of the previously focused
   // conversation neither reset the selection nor replace the new body.
   const focusCalls: Record<string, unknown>[] = []
@@ -1487,7 +1487,7 @@ it('pi-durable:tree updates keep the selected edge and late frames from the old 
         messages: [{ entryId: 11, role: 'assistant', text: 'Root body' }], working: false })
     }
   })
-  await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
+  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   await launch(user, 'Alpha')
   const rootCall = { callId: 'root-call', mapTitle: '根流程', conversationId: 1, status: 'active',
     nodes: [{ nodeId: 'child', status: 'launched', attemptId: 'child-call' }] }
@@ -1524,7 +1524,7 @@ it('pi-durable:tree updates keep the selected edge and late frames from the old 
   expect(historyCalls.filter(url => url.includes('conversationId=2'))).toHaveLength(childHistoryReads)
 })
 
-it('pi-durable:page refresh and SSE reconnect restore the focused conversation of a live run', async () => {
+it('orchestrate:page refresh and SSE reconnect restore the focused conversation of a live run', async () => {
   // S1/P6: the runtime keeps focus. A new page restores it from the snapshot
   // instead of the root, and a reconnect reads the focused conversation again.
   const focusCalls: Record<string, unknown>[] = []
@@ -1549,7 +1549,7 @@ it('pi-durable:page refresh and SSE reconnect restore the focused conversation o
     }
   }
   const user = openApp(handler)
-  await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
+  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   await launch(user, 'Alpha')
   const rootCall = { callId: 'root-call', mapTitle: '根流程', conversationId: 1, status: 'active',
     nodes: [{ nodeId: 'child', status: 'launched', attemptId: 'child-call' }] }
@@ -1566,7 +1566,7 @@ it('pi-durable:page refresh and SSE reconnect restore the focused conversation o
   resetFakeEventSources()
   active = true
   const restored = openApp(handler)
-  await restored.click(screen.getByRole('tab', { name: 'pi-durable' }))
+  await restored.click(screen.getByRole('tab', { name: 'orchestrate' }))
   await screen.findByRole('tabpanel', { name: 'Alpha' })
   const source = chatSource(alpha)
   act(() => source.open())
@@ -1593,7 +1593,7 @@ it('pi-durable:page refresh and SSE reconnect restore the focused conversation o
 
 it('keeps nested Maps active while managers are idle and only shows explicit finished calls as ended', async () => {
   const user = openApp()
-  await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
+  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   const tab = await launch(user, 'Alpha')
   const parent = { callId: 'map1', mapTitle: '父流程', conversationId: 2, status: 'active',
     nodes: [{ nodeId: 'child', status: 'waiting-child' }] }
@@ -1620,7 +1620,7 @@ it('keeps nested Maps active while managers are idle and only shows explicit fin
   expect(tab).toHaveTextContent('流程未结束')
 })
 
-it('launches the selected durable chief Task from the shared chief entry', async () => {
+it('launches the selected pi-durable chief Task from the shared chief entry', async () => {
   let submitted: Record<string, unknown> | undefined
   const user = openApp((url, init) => {
     if (url === '/api/chief') return Response.json({ current: null })
@@ -1646,7 +1646,7 @@ it('launches the selected durable chief Task from the shared chief entry', async
   expect(submitted).toMatchObject({ taskId: 'durable-chief-bot', purpose: 'chief', zoneId: 'zone' })
 })
 
-it('selects only the durable chief in the shared chief dialog', async () => {
+it('selects only the pi-durable chief in the shared chief dialog', async () => {
   const user = openApp((url) => {
     if (url === '/api/chief') return Response.json({ current: null })
     if (url === '/api/scheduler/bots') return Response.json({ bots: [
@@ -1685,7 +1685,7 @@ it('opens the current native chief from the shared button without creating anoth
   expect(screen.queryByRole('tab', { name: 'Alpha' })).not.toBeInTheDocument()
 })
 
-it('opens the current durable chief instead of locating or creating an external agent', async () => {
+it('opens the current chief in orchestrate instead of locating or creating an external agent', async () => {
   const calls: string[] = []
   const user = openApp((url) => {
     calls.push(url)
@@ -1695,14 +1695,14 @@ it('opens the current durable chief instead of locating or creating an external 
   })
   await user.click(screen.getByRole('button', { name: 'chief bot' }))
   expect(await screen.findByRole('tab', { name: 'Alpha', selected: true })).toBeVisible()
-  expect(screen.getByRole('tab', { name: 'pi-durable' })).toHaveAttribute('aria-selected', 'true')
+  expect(screen.getByRole('tab', { name: 'orchestrate' })).toHaveAttribute('aria-selected', 'true')
   expect(calls).not.toContain('/api/chief/locate')
   expect(screen.queryByTestId('chat-create-submit')).not.toBeInTheDocument()
 })
 
 it('renders assistant Markdown safely while preserving literal user text and visible collapsed tool errors', async () => {
   const user = openApp()
-  await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
+  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   await launch(user, 'Alpha')
   emitSnapshot(alpha, { working: false, messages: [
     { entryId: 1, role: 'user', text: '**Keep these markers**' },

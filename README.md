@@ -4,6 +4,7 @@ Windows 上的 agent 对话主界面，本机浏览器与局域网设备访问�
 
 ## 主要功能
 
+- **orchestrate** 查看和操作独立 Chat、历史与会话树，目前由 pi-durable harness 承载。
 - **chat** 查看当前与历史会话，恢复原生对话，或监听会话完成后关机。
 - **task** 管理发起 Chat 的可复用预设。**suite** 管理 Pi 或 OMP 的场景工具集。
 - **zone** 登记服务主机的目录，浏览文件、审查 Git 变更，并在该目录发起 Chat。
@@ -23,7 +24,7 @@ npm --prefix frontend run build
 cargo build --release --manifest-path backend\Cargo.toml
 ```
 
-运行 Windows 上的 pi-durable 裸连 Chat 前，另用 Node.js **24.18.0** 执行 `npm --prefix pi-durable ci --engine-strict`。部署时保留项目根下的 `pi-durable/` 及其锁定依赖；配置 `[core.chat.pi-durable]` 的 `node`、`auth_file`、`data_directory`。使用原生 chief 或 Map 时，另配 `native_workflow = { module = ... }`。完整示例见 [配置样例](config.example.toml)。模型使用 `provider/model`；自定义 provider 沿用 Pi，在所选认证文件同目录的 `models.json` 配置。裸连运行不需要 herdr-app 或 connect-bot，不适用于 chief 或 workflow。此运行路径仅支持 Windows；Linux 尚未适配或验收。见 [平台支持与工具权限](docs/usage.md#pi-durable-平台支持与工具权限)。
+运行 Windows 上的 pi-durable 裸连 Chat 前，另用 Node.js **24.18.0** 执行 `npm --prefix pi-durable ci --engine-strict`。部署时保留项目根下的 `pi-durable/` 及其锁定依赖；配置 `[core.chat.pi-durable]` 的 `node`、`auth_file`、`data_directory`。使用原生 chief 或 Map 时，另配 `native_workflow = { module = ... }`。完整示例见 [配置样例](config.example.toml)。模型使用 `provider/model`；自定义 provider 沿用 Pi，在所选认证文件同目录的 `models.json` 配置。裸连运行不需要 herdr-app 或 connect-bot，不适用于 chief 或 workflow。此运行路径仅支持 Windows；Linux 尚未适配或验收。见 [平台支持与工具权限](docs/usage.md#orchestrate-平台支持与工具权限)。
 
 pi-durable 复用 `[features.server].proxy`（例如 `http://127.0.0.1:10808`）。配置后，所有 provider 的模型 HTTP(S)、WebSocket 和 OAuth 刷新请求统一经由该代理；不沿用 `NO_PROXY` 绕过项，代理失败不会回退直连。此宿主不支持 SOCKS 代理，配置不兼容会明确拒绝启动。未配置时不启用这项统一代理策略。代理只在 pi-durable 子进程内设置；`bash` 启动的程序继承代理环境变量，但是否遵守由程序决定，不构成网络隔离。修改代理后需重启后端，并重新发起或 Resume Chat；不会自动重发失败输入。
 
@@ -39,7 +40,7 @@ pi-durable 复用 `[features.server].proxy`（例如 `http://127.0.0.1:10808`）
 
 可在产品控制台按 Ctrl+C 或 Ctrl+Break 正常退出后端；该操作不是退出单个 Chat。
 
-裸连的最小交互使用 `POST /api/chats/pi-durable`（`zoneId`、`name`、`model`，可选 `thinking`）；只有原生对话与元数据均就绪才返回 `201`。`GET /api/chats/pi-durable` 列出活动实例；`GET /api/chats/pi-durable/{chatId}` 和同一路径下的 `/events` 读取当前视图，`GET /api/chats/pi-durable/history/{chatId}` 只读持久正文。`POST /api/chats/pi-durable/{chatId}/input` 携带 `runId`、`requestId`、`text`；`202` 只表示 SQLite 已接纳输入，模型是否回答以观察结果为准。回执未知时只能按原请求标识和原文重传，不为同次提交生成新标识。
+裸连的最小交互使用 `POST /api/chats/orchestrate`（`zoneId`、`name`、`model`，可选 `thinking`）；只有原生对话与元数据均就绪才返回 `201`。`GET /api/chats/orchestrate` 列出活动实例；`GET /api/chats/orchestrate/{chatId}` 和同一路径下的 `/events` 读取当前视图，`GET /api/chats/orchestrate/history/{chatId}` 只读持久正文。`POST /api/chats/orchestrate/{chatId}/input` 携带 `runId`、`requestId`、`text`；`202` 只表示 SQLite 已接纳输入，模型是否回答以观察结果为准。回执未知时只能按原请求标识和原文重传，不为同次提交生成新标识。
 
 每个 worktree 单独执行冻结安装。Bun 共享依赖缓存，不共享构建产物；如设置 `BUN_INSTALL_CACHE_DIR`，各 worktree 使用同一目录。清空共享缓存会使引用它的安装失效。更新依赖用 Bun，并提交 `frontend/package.json` 与 `frontend/bun.lock`；测试用 npm 脚本，保留网络护栏。
 
@@ -82,6 +83,7 @@ connect-bot 会话写入另有限制：只接受同机来源，见 [ADR 0004](do
 | --- | --- | --- |
 | HTTP | `controllers/` 发出请求 | `controllers/` 接收请求，业务模块持有领域规则 |
 | Chat、Task、Suite 与 zone | `chats/`、`tasks/`、`suites/`、`zones/` | 同名模块；Herdr 集成在 `herdr/` |
+| orchestrate 页面与交互 | `chats/OrchestrateChatWorkspace.tsx`、`chats/OrchestrateChatHistory.tsx` | 页面 API 当前由 `pi_durable.rs` 中的 pi-durable harness 实现 |
 | 会话登记与关机 | `sessions/`、`server/shutdown/` | `sessions/`、`operations.rs`、`shutdown/` |
 | Bot、Map 与 Run | `scheduler/`、`workflow/` | `scheduler/` 管理定义，`runs/` 管理执行与脚本协调 |
 

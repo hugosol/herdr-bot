@@ -182,7 +182,7 @@ Map 可为一个 node 设置 `end_node: true`（省略为 `false`）。该节点
 
 在 scheduler 选择 Map，点击“开始”。发起表单提供 **全部 manager 类型的管理者 Task（omp、pi 或 pi-durable）**、已登记的管理者 zone、只读 Workspace、可空的 Markdown“本次要求”及按当前 Map 声明填写的独立文件绑定。Workspace 由管理者 zone 末级目录名推导，不能临时指定当前／默认 Workspace。此表单不逐项覆盖 node；需要临时修改 node、依赖或公开规则时，先预启动，再编辑本次 Map 副本。
 
-“校验启动配置”调用真实后端整图预检，**校验通过不表示已经启动**，此检查不创建 Run、Tab 或 Chat。点击“发起流程”先显示完整只读预览，用户批准后创建 pi-durable 独立 Map 调用并打开管理者对话，不占用 chief 身份。Map 启动只支持 pi-durable manager Task；pi/omp 的 manager 入口已退役。预览失败不创建执行，启动结果不确定时只核实原发起身份，不自动重发。
+“校验启动配置”调用真实后端整图预检，**校验通过不表示已经启动**，此检查不创建 Run、Tab 或 Chat。点击“发起流程”先显示完整只读预览，用户批准后由 pi-durable 创建独立 Map 调用，并在 orchestrate 打开管理者对话，不占用 chief 身份。Map 启动只支持 pi-durable manager Task；pi/omp 的 manager 入口已退役。预览失败不创建执行，启动结果不确定时只核实原发起身份，不自动重发。
 
 scheduler 只读预检读取当前来源 Map；待启动校验与正式启动读取本次副本。两者均读取共享 Bot、Task 与 zone 登记及真实目录，检查全部 node（包含尚有前置依赖的 node），而不是只检查当前可派发项。空 Map、非法图、缺失／无效 Bot、未绑定或不存在的 Task、错误用途／非法 agent、缺失登记或已失效的 zone 都拒绝。管理者必须使用 manager Task，node 经 Bot 的 `task_id` 必须引用普通（normal）Task，同一 Task 也可从 zone 独立发起；管理者支持 omp/pi/pi-durable，普通节点仍使用原生 omp/pi；不制造默认绑定，也不把 Bot 能力摘要、Task.prompt 或 node.input 的业务质量当成启动门禁。
 

@@ -24,7 +24,7 @@ use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use windows_sys::Win32::{Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT}, System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, QueryFullProcessImageNameW, TerminateProcess, WaitForSingleObject}};
 use tokio::time::timeout;
 
-const CREATE: &str = "/api/chats/pi-durable";
+const CREATE: &str = "/api/chats/orchestrate";
 const LAUNCH_WAIT: Duration = Duration::from_secs(40);
 const WAIT: Duration = Duration::from_secs(8);
 

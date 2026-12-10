@@ -103,7 +103,7 @@ for (const agent of ['pi', 'omp'] as const) test(`scheduler starts and reopens a
     const endpoint = server.baseURL
     const historyReads: string[] = []
     page.on('request', request => {
-      if (new URL(request.url()).pathname.startsWith('/api/chats/pi-durable/history/')) historyReads.push(request.url())
+      if (new URL(request.url()).pathname.startsWith('/api/chats/orchestrate/history/')) historyReads.push(request.url())
     })
     const registered = await page.request.post(endpoint + '/api/zones', { data: { id: 'scheduler-zone', path: zone } })
     expect(registered.ok(), await registered.text()).toBe(true)
@@ -149,12 +149,12 @@ for (const agent of ['pi', 'omp'] as const) test(`scheduler starts and reopens a
     const committed = await commitResponse
     expect(committed.ok(), await committed.text()).toBe(true)
     const launch = await committed.json()
-    expect(launch.kind).toBe('durable')
+    expect(launch.kind).toBe('orchestrate')
     expect(launch.chat).toMatchObject({ purpose: 'manager', thinking: 'low' })
     const identity = launch.chat
-    const chatUrl = `${endpoint}/api/chats/pi-durable/${identity.chatId}`
-    const piTab = page.getByRole('tab', { name: 'pi-durable', exact: true })
-    await expect(piTab).toHaveAttribute('aria-selected', 'true')
+    const chatUrl = `${endpoint}/api/chats/orchestrate/${identity.chatId}`
+    const orchestrateTab = page.getByRole('tab', { name: 'orchestrate', exact: true })
+    await expect(orchestrateTab).toHaveAttribute('aria-selected', 'true')
     await expect(page.getByRole('heading', { name: '确认 Bot 委派启动', exact: true })).toHaveCount(0)
     await expect.poll(() => server.herdrCalls().filter(call => call.kind === 'agent_start')).toEqual([
       expect.objectContaining({ agent_kind: agent, args: expect.arrayContaining([entrypoint]) }),
@@ -264,11 +264,11 @@ for (const agent of ['pi', 'omp'] as const) test(`scheduler starts and reopens a
       .find(call => call.mapTitle === childMap)!.conversationId
     const historyRequests: string[] = []
     page.on('request', request => {
-      if (request.url().includes('/api/chats/pi-durable/history/')) historyRequests.push(request.url())
+      if (request.url().includes('/api/chats/orchestrate/history/')) historyRequests.push(request.url())
     })
     expect(historyRequests.filter(url => url.includes('conversationId=' + childConversationId))).toEqual([])
     const childHistory = page.waitForResponse(response => response.url() ===
-      `${endpoint}/api/chats/pi-durable/history/${identity.chatId}?conversationId=${childConversationId}`)
+      `${endpoint}/api/chats/orchestrate/history/${identity.chatId}?conversationId=${childConversationId}`)
     await childEdge.click()
     expect((await childHistory).ok(), 'child history read').toBe(true)
     await expect(childEdge).toHaveAttribute('aria-current', 'true')
@@ -286,7 +286,7 @@ for (const agent of ['pi', 'omp'] as const) test(`scheduler starts and reopens a
     // P6: a real page refresh restores the focused conversation while the run
     // lives; the page does not fall back to the root body.
     await page.reload()
-    await page.getByRole('tab', { name: 'pi-durable', exact: true }).click()
+    await page.getByRole('tab', { name: 'orchestrate', exact: true }).click()
     await expect(tree.getByRole('button', { name: 'Map manager ' + childMap, exact: true }))
       .toHaveAttribute('aria-current', 'true')
     await expect(tree.getByRole('button', { name: '根 conversation', exact: true })).not.toHaveAttribute('aria-current')
@@ -294,7 +294,7 @@ for (const agent of ['pi', 'omp'] as const) test(`scheduler starts and reopens a
     await expect(transcript).not.toContainText('"request":"' + requestText + '"')
 
     const rootHistory = page.waitForResponse(response => response.url() ===
-      `${endpoint}/api/chats/pi-durable/history/${identity.chatId}`)
+      `${endpoint}/api/chats/orchestrate/history/${identity.chatId}`)
     await rootEdge.click()
     expect((await rootHistory).ok(), 'root history read').toBe(true)
     await expect(rootEdge).toHaveAttribute('aria-current', 'true')
@@ -324,9 +324,9 @@ for (const agent of ['pi', 'omp'] as const) test(`scheduler starts and reopens a
     expect(followUpConversation).toContain('"map":"' + childMap + '"')
     expect(followUpConversation).not.toContain('"request":"' + requestText + '"')
     expect(server.herdrCalls().filter(call => call.kind === 'agent_start')).toHaveLength(1)
-    expect((await (await page.request.get(endpoint + '/api/chats/pi-durable')).json()).chats).toHaveLength(1)
+    expect((await (await page.request.get(endpoint + '/api/chats/orchestrate')).json()).chats).toHaveLength(1)
     const rootAfterInput = page.waitForResponse(response => response.url() ===
-      `${endpoint}/api/chats/pi-durable/history/${identity.chatId}`)
+      `${endpoint}/api/chats/orchestrate/history/${identity.chatId}`)
     await rootEdge.click()
     expect((await rootAfterInput).ok(), 'root history after child input').toBe(true)
     await expect(rootEdge).toHaveAttribute('aria-current', 'true')
@@ -338,13 +338,13 @@ for (const agent of ['pi', 'omp'] as const) test(`scheduler starts and reopens a
     await expect(transcript).toContainText(followUpReply)
 
     await page.getByRole('button', { name: '释放会话', exact: true }).click()
-    await expect(page.getByText('尚无打开的 pi-durable Chat。', { exact: true })).toBeVisible()
+    await expect(page.getByText('尚无打开的 orchestrate Chat。', { exact: true })).toBeVisible()
     fs.unlinkSync(path.join(maps, rootMap))
     const replay = await page.request.post(committed.url(), { data: { approved: true } })
     expect(replay.ok(), await replay.text()).toBe(true)
-    expect(await replay.json()).toMatchObject({ kind: 'durable', chat: { chatId: identity.chatId, runId: identity.runId,
+    expect(await replay.json()).toMatchObject({ kind: 'orchestrate', chat: { chatId: identity.chatId, runId: identity.runId,
       conversationId: identity.conversationId } })
-    const historyResponse = await page.request.get(`${endpoint}/api/chats/pi-durable/history/${identity.chatId}`)
+    const historyResponse = await page.request.get(`${endpoint}/api/chats/orchestrate/history/${identity.chatId}`)
     expect(historyResponse.ok(), await historyResponse.text()).toBe(true)
     expect((await historyResponse.json()).messages.filter((message: { role: string; text: string }) => message.role === 'user')).toEqual([
       expect.objectContaining({ text: expect.stringContaining(requestText) }),
@@ -361,7 +361,7 @@ for (const agent of ['pi', 'omp'] as const) test(`scheduler starts and reopens a
     await observeCompletedMaps()
     expect(server.herdrCalls().filter(call => call.kind === 'agent_start')).toHaveLength(1)
     await page.getByRole('button', { name: '释放会话', exact: true }).click()
-    await expect(page.getByText('尚无打开的 pi-durable Chat。', { exact: true })).toBeVisible()
+    await expect(page.getByText('尚无打开的 orchestrate Chat。', { exact: true })).toBeVisible()
   } finally {
     await info.attach('provider-requests', { body: JSON.stringify(requests, null, 2), contentType: 'application/json' })
     await info.attach('backend-log', { body: server.diagnostics(), contentType: 'text/plain' })

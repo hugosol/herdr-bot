@@ -132,13 +132,13 @@ pub(crate) async fn inspect(
 
 pub(crate) fn durable_manager(state: &AppState, task: &Task, cwd: String) -> Result<ManagerConfig, PreflightFailure> {
     if task.env.suite.is_some() || task.trigger.skill.is_some() {
-        return Err(issue("durable-options-unsupported", "manager", "durable manager 不支持 Suite 或初始 Skill。"));
+        return Err(issue("durable-options-unsupported", "manager", "pi-durable manager 不支持 Suite 或初始 Skill。"));
     }
     let trigger = state.tasks.catalog().and_then(|catalog| catalog.resolve_trigger(task)).map_err(|e| issue(e.code(), "manager", e.message()))?;
-    let model = trigger.provider_model.ok_or_else(|| issue("invalid-model", "manager", "durable manager 必须选择明确的模型。"))?;
+    let model = trigger.provider_model.ok_or_else(|| issue("invalid-model", "manager", "pi-durable manager 必须选择明确的模型。"))?;
     let thinking = trigger.thinking.unwrap_or_else(|| "off".into());
     if !crate::pi_durable::supported_thinking(&thinking) {
-        return Err(issue("unsupported-durable-thinking", "manager", "durable manager 不支持该思考级别。"));
+        return Err(issue("unsupported-durable-thinking", "manager", "pi-durable manager 不支持该思考级别。"));
     }
     let prompt = state.prompts.task(&task.trigger.prompt, None, "", &[]).map_err(|e| issue("prompt-dictionary-invalid", "manager", e))?;
     Ok(ManagerConfig { cwd, model, thinking, prompt })
@@ -326,7 +326,7 @@ async fn outcome(state: &AppState, id: &str, record: Receipt) -> Result<Value, R
             else { Err(unknown(id)) }
         }
         Receipt::Submitted { target: Target::Durable, .. } => crate::pi_durable::map_receipt(state, id).await
-            .map(|chat| json!({"kind":"durable","chat":chat})).ok_or_else(|| unknown(id)),
+            .map(|chat| json!({"kind":"orchestrate","chat":chat})).ok_or_else(|| unknown(id)),
     }
 }
 
@@ -367,7 +367,7 @@ pub(crate) async fn commit(state: AppState, id: String, approved: bool) -> Resul
             let title = checked.run.naming.manager_title();
             use crate::pi_durable::SchedulerMap;
             if !crate::pi_durable::native_map_runtime(&state) {
-                return Err(record_rejection(&state, &id, journal_error("未配置原生 durable Map 运行环境。")));
+                return Err(record_rejection(&state, &id, journal_error("未配置原生 pi-durable Map 运行环境。")));
             }
             let start = SchedulerMap::Native { manager: config, map, definition: checked.run.map, input };
             if deliberate_copy {
@@ -376,7 +376,7 @@ pub(crate) async fn commit(state: AppState, id: String, approved: bool) -> Resul
             drop(operation);
             let chat = crate::pi_durable::start_map(&state, &id, &title, &checked.task, &options.zone, start).await
                 .ok_or_else(|| unknown(&id))?;
-            json!({"kind":"durable","chat":chat})
+            json!({"kind":"orchestrate","chat":chat})
         };
         if save(&state, &id, &Receipt::Accepted { result: result.clone() }).is_err() {
             eprintln!("[herdr-bot] cannot cache accepted Map launch receipt {id}");

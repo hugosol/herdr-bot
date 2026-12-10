@@ -25,9 +25,9 @@ pub(super) struct WireError {
 
 impl WireError {
     fn new(code: &str, message: impl ToString) -> Self { Self { message: message.to_string(), code: Some(code.into()) } }
-    fn invalid(message: impl ToString) -> Self { Self::new("durable-operation-invalid", message) }
-    fn storage(message: impl ToString) -> Self { Self::new("durable-operation-storage", message) }
-    fn launch(message: impl ToString) -> Self { Self::new("durable-native-node-launch", message) }
+    fn invalid(message: impl ToString) -> Self { Self::new("orchestrate-operation-invalid", message) }
+    fn storage(message: impl ToString) -> Self { Self::new("orchestrate-operation-storage", message) }
+    fn launch(message: impl ToString) -> Self { Self::new("orchestrate-native-node-launch", message) }
 }
 
 pub(super) type NodeReply = Result<Value, WireError>;
@@ -159,7 +159,7 @@ fn load_map(state: &AppState, map: &str) -> NodeReply {
 fn same_dispatch(owner: Option<(String, Parent)>, root_id: &str, parent: &Parent) -> Result<(), WireError> {
     match owner {
         Some((root, found)) if root == root_id && found == *parent => Ok(()),
-        Some(_) => Err(WireError::new("durable-operation-forbidden", "Close target belongs to a different node dispatch")),
+        Some(_) => Err(WireError::new("orchestrate-operation-forbidden", "Close target belongs to a different node dispatch")),
         None => Err(unassociated()),
     }
 }
@@ -529,7 +529,7 @@ async fn definitions(state: &AppState, selection: DefinitionSelection) -> NodeRe
 
 async fn operation(state: &AppState, root: &Chat, conversation_id: u64, request: Value) -> NodeReply {
     if root.anchor() != Some(conversation_id) {
-        return Err(WireError::new("durable-operation-forbidden", "Native operations require the runtime's root Conversation"));
+        return Err(WireError::new("orchestrate-operation-forbidden", "Native operations require the runtime's root Conversation"));
     }
     match serde_json::from_value(request).map_err(WireError::invalid)? {
         Operation::NativeLoadMap { map } => load_map(state, &map),
@@ -592,7 +592,7 @@ pub(super) async fn handle(state: Arc<AppState>, root: Arc<Chat>, operation_id: 
 
 
 fn unassociated() -> WireError { WireError::new("node-unassociated", "This Chat has no active native node dispatch") }
-fn unavailable() -> WireError { WireError::new("durable-native-node-unavailable", "The native node's owning runtime is unavailable") }
+fn unavailable() -> WireError { WireError::new("orchestrate-native-node-unavailable", "The native node's owning runtime is unavailable") }
 
 async fn command(root: &Chat, replies: &super::PendingReplies<NodeReply>, mut frame: Value) -> Option<NodeReply> {
     let (sender, receiver) = oneshot::channel();
@@ -643,12 +643,12 @@ pub(crate) async fn deliver_chief(state: &AppState, report: &chief_reports::Repo
 
 
 fn node_error(error: WireError) -> RunError {
-    let code = error.code.as_deref().unwrap_or("durable-native-node-rejected");
+    let code = error.code.as_deref().unwrap_or("orchestrate-native-node-rejected");
     let value = json!({"code":code,"message":error.message});
     match code {
-        "node-unassociated" | "durable-operation-forbidden" => RunError::Forbidden(value),
-        "durable-operation-conflict" => RunError::Conflict(value),
-        "durable-operation-storage" | "durable-native-node-unavailable" => RunError::Failed(value),
+        "node-unassociated" | "orchestrate-operation-forbidden" => RunError::Forbidden(value),
+        "orchestrate-operation-conflict" => RunError::Conflict(value),
+        "orchestrate-operation-storage" | "orchestrate-native-node-unavailable" => RunError::Failed(value),
         _ => RunError::Invalid(value),
     }
 }
@@ -672,7 +672,7 @@ async fn dispatch_report_notification(chat: &Chat, conversation_id: Option<u64>,
     match result {
         super::InputResult::Admitted { .. } => Notification::durable_manager_submitted(),
         super::InputResult::Failed { code, message }
-            if matches!(code, "durable-run-not-ready" | "durable-input-rejected") =>
+            if matches!(code, "orchestrate-run-not-ready" | "orchestrate-input-rejected") =>
             Notification::durable_manager_refused(message),
         super::InputResult::Failed { message, .. } => Notification::durable_manager_uncertain(message),
     }

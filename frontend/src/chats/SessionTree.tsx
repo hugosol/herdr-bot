@@ -1,10 +1,10 @@
 import { useState } from 'react'
 import type { ReactNode } from 'react'
-import type { DurableChat, DurableConversationPhase, DurableNodeExecution, DurablePhase, DurableTool, DurableToolTarget, DurableWorkflow } from '../controllers/chatController'
+import type { OrchestrateChat, OrchestrateConversationPhase, OrchestrateNodeExecution, OrchestratePhase, OrchestrateTool, OrchestrateToolTarget, OrchestrateWorkflow } from '../controllers/chatController'
 
-type WorkflowCall = DurableWorkflow['calls'][number]
+type WorkflowCall = OrchestrateWorkflow['calls'][number]
 type WorkflowNode = WorkflowCall['nodes'][number]
-type TaskDelegation = DurableTool & { target: DurableToolTarget }
+type TaskDelegation = OrchestrateTool & { target: OrchestrateToolTarget }
 
 const callStatuses = { active: '执行中', finished: '已结束', cancelled: '已取消' } as const
 export function callStatusLabel(status: WorkflowCall['status']) {
@@ -13,10 +13,10 @@ export function callStatusLabel(status: WorkflowCall['status']) {
 
 const phaseLabels = { generating: '生成中', tools: '工具中', waiting: '等待中', 'after-run': '运行后', idle: '空闲', failed: '失败' } as const
 
-function ConversationPhase({ phase }: { phase?: DurablePhase }) {
+function ConversationPhase({ phase }: { phase?: OrchestratePhase }) {
   return phase && <>
-    <span className="durable-tree-phase" data-phase={phase}>{phaseLabels[phase]}</span>
-    <span className="durable-tree-flow" aria-hidden="true" />
+    <span className="orchestrate-tree-phase" data-phase={phase}>{phaseLabels[phase]}</span>
+    <span className="orchestrate-tree-flow" aria-hidden="true" />
   </>
 }
 
@@ -33,7 +33,7 @@ type FocusProps = {
   focusedConversationId: number
   disabled: boolean
   onFocus?: (conversationId: number) => void
-  phases: Map<number, DurablePhase>
+  phases: Map<number, OrchestratePhase>
 }
 
 function buildBranch(call: WorkflowCall, calls: Map<string, WorkflowCall>, rendered: Set<string>): Branch {
@@ -62,7 +62,7 @@ function ConversationEdge({ call, focusedConversationId, disabled, onFocus, phas
   const conversationId = call.conversationId
   const selected = conversationId !== undefined && conversationId === focusedConversationId
   const phase = conversationId === undefined ? undefined : phases.get(conversationId)
-  return <button type="button" className="durable-tree-row durable-tree-edge"
+  return <button type="button" className="orchestrate-tree-row orchestrate-tree-edge"
     aria-label={`Map manager ${call.mapTitle}`}
     aria-current={selected ? 'true' : undefined}
     data-phase={phase}
@@ -75,7 +75,7 @@ function ConversationEdge({ call, focusedConversationId, disabled, onFocus, phas
 
 const endpointKinds = { external: 'task', script: 'script', end: 'end' } as const
 
-function endpointTarget(execution: DurableNodeExecution) {
+function endpointTarget(execution: OrchestrateNodeExecution) {
   if (execution.kind === 'script') {
     return execution.pid === undefined ? undefined : { name: 'pid', value: String(execution.pid) }
   }
@@ -91,16 +91,16 @@ function NodeEndpoint({ node }: { node: WorkflowNode }) {
   const endpoint = execution && execution.kind !== 'native' ? execution : undefined
   const target = endpoint && endpointTarget(endpoint)
   return <>
-    <div className="durable-tree-virtual">
-      <span className="durable-tree-virtual-edge" aria-hidden="true" />
-      <button type="button" className="durable-tree-endpoint" aria-label={`节点 ${node.nodeId} ${node.status}`}
+    <div className="orchestrate-tree-virtual">
+      <span className="orchestrate-tree-virtual-edge" aria-hidden="true" />
+      <button type="button" className="orchestrate-tree-endpoint" aria-label={`节点 ${node.nodeId} ${node.status}`}
         aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>
-        <span className="durable-tree-kind">节点</span>
+        <span className="orchestrate-tree-kind">节点</span>
         <strong>{node.nodeId}</strong>
-        <span className="durable-tree-status">{node.status}</span>
+        <span className="orchestrate-tree-status">{node.status}</span>
       </button>
     </div>
-    {expanded && endpoint && <div className="durable-tree-details" role="group" aria-label={`节点 ${node.nodeId} 的详情`}>
+    {expanded && endpoint && <div className="orchestrate-tree-details" role="group" aria-label={`节点 ${node.nodeId} 的详情`}>
       <dl>
         <div><dt>{target?.name ?? (endpoint.kind === 'script' ? 'pid' : 'chatId')}</dt>
           <dd>{target?.value ?? 'pending'}</dd></div>
@@ -118,10 +118,10 @@ function NodeBranch({ node, child, ...focus }: { node: WorkflowNode; child?: Bra
     return child
       ? <CallBranch branch={child} {...focus} />
       : <li aria-label={`Map manager ${node.nodeId}`}>
-        <div className="durable-tree-row">
-          <span className="durable-tree-kind">Map manager</span>
+        <div className="orchestrate-tree-row">
+          <span className="orchestrate-tree-kind">Map manager</span>
           <strong>{node.nodeId}</strong>
-          <span className="durable-tree-status">{node.status}</span>
+          <span className="orchestrate-tree-status">{node.status}</span>
         </div>
       </li>
   }
@@ -140,7 +140,7 @@ function BranchItems({ branch, ...focus }: { branch: Branch } & FocusProps) {
   </>
 }
 
-function isTaskDelegation(tool: DurableTool, conversationId: number): tool is TaskDelegation {
+function isTaskDelegation(tool: OrchestrateTool, conversationId: number): tool is TaskDelegation {
   return tool.conversationId === conversationId && tool.name === 'chief_delegate' && tool.target?.kind === 'task'
 }
 
@@ -148,10 +148,10 @@ function TaskDelegationBranch({ tool }: { tool: TaskDelegation }) {
   const target = tool.target
   const label = target.botId ?? target.taskId ?? '委派'
   return <li aria-label={`Task 委派 ${label}`}>
-    <div className="durable-tree-virtual">
-      <span className="durable-tree-virtual-edge" aria-hidden="true" />
-      <button type="button" className="durable-tree-endpoint" aria-label={`Task 委派 ${label}`}>
-        <span className="durable-tree-kind">Task</span>
+    <div className="orchestrate-tree-virtual">
+      <span className="orchestrate-tree-virtual-edge" aria-hidden="true" />
+      <button type="button" className="orchestrate-tree-endpoint" aria-label={`Task 委派 ${label}`}>
+        <span className="orchestrate-tree-kind">Task</span>
         <strong>{label}</strong>
       </button>
     </div>
@@ -161,9 +161,9 @@ function TaskDelegationBranch({ tool }: { tool: TaskDelegation }) {
 function CallBranch({ branch, ...focus }: { branch: Branch } & FocusProps) {
   return <li aria-label={`Map manager ${branch.call.mapTitle}`}>
     <ConversationEdge call={branch.call} {...focus}>
-      <span className="durable-tree-kind">Map manager</span>
+      <span className="orchestrate-tree-kind">Map manager</span>
       <strong>{branch.call.mapTitle}</strong>
-      <span className="durable-tree-status">{callStatusLabel(branch.call.status)}</span>
+      <span className="orchestrate-tree-status">{callStatusLabel(branch.call.status)}</span>
     </ConversationEdge>
     <ol aria-label={`${branch.call.mapTitle} 的分支`}>
       <BranchItems branch={branch} {...focus} />
@@ -172,10 +172,10 @@ function CallBranch({ branch, ...focus }: { branch: Branch } & FocusProps) {
 }
 
 export function SessionTree({ chat, calls = [], tools = [], phases = [], focusedConversationId = chat.conversationId, disabled = false, onFocus }: {
-  chat: DurableChat
-  calls?: DurableWorkflow['calls']
-  tools?: DurableTool[]
-  phases?: DurableConversationPhase[]
+  chat: OrchestrateChat
+  calls?: OrchestrateWorkflow['calls']
+  tools?: OrchestrateTool[]
+  phases?: OrchestrateConversationPhase[]
   focusedConversationId?: number
   disabled?: boolean
   onFocus?: (conversationId: number) => void
@@ -203,17 +203,17 @@ export function SessionTree({ chat, calls = [], tools = [], phases = [], focused
   const focus = { focusedConversationId, disabled, onFocus, phases: phaseByConversation }
   const rootSelected = focusedConversationId === chat.conversationId
   const rootPhase = phaseByConversation.get(chat.conversationId)
-  return <section className="durable-session-tree" aria-label="会话树">
+  return <section className="orchestrate-session-tree" aria-label="会话树">
     <h3>会话树</h3>
     <ol>
       <li aria-label="根 conversation">
-        <button type="button" className="durable-tree-row durable-tree-edge"
+        <button type="button" className="orchestrate-tree-row orchestrate-tree-edge"
           aria-label="根 conversation" aria-current={rootSelected ? 'true' : undefined}
           data-phase={rootPhase}
           disabled={disabled || onFocus === undefined} onClick={() => onFocus?.(chat.conversationId)}>
-          <span className="durable-tree-kind">根 conversation</span>
+          <span className="orchestrate-tree-kind">根 conversation</span>
           <strong>{rootTitle}</strong>
-          {rootCall && <span className="durable-tree-status">{callStatusLabel(rootCall.status)}</span>}
+          {rootCall && <span className="orchestrate-tree-status">{callStatusLabel(rootCall.status)}</span>}
           <ConversationPhase phase={rootPhase} />
         </button>
         {hasBranches
@@ -222,7 +222,7 @@ export function SessionTree({ chat, calls = [], tools = [], phases = [], focused
             {topLevel.map(branch => <CallBranch key={branch.call.callId} branch={branch} {...focus} />)}
             {delegations.map(tool => <TaskDelegationBranch key={tool.callId} tool={tool} />)}
           </ol>
-          : <p className="durable-tree-empty">尚无 Map 分支。</p>}
+          : <p className="orchestrate-tree-empty">尚无 Map 分支。</p>}
       </li>
     </ol>
   </section>

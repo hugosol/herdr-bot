@@ -350,15 +350,25 @@ _Avoid_: 任务完成提醒, 成果批准, 普通输入等待
 主界面查看 Run、维护待启动发起配置并显式正式启动的 tab；开始执行后展示冻结定义与运行事实，查看或刷新不等于再次发起工作。
 _Avoid_: scheduler, 启动进度页
 
+## orchestrate
+
+**orchestrate 入口**:
+主界面查看和操作独立 Chat、历史及会话树的 tab，包含普通对话与编排会话；它不表示一种 harness，也不改变 scheduler、workflow、Map 或 Run 的范围。
+_Avoid_: pi-durable 入口, harness 类型, scheduler, workflow
+
+**会话树**:
+orchestrate 页面按 conversation 之间的委派与 dispatch 关系展开的树形视图，用于查看运行结构和切换下方 conversation；它不是 Map 调用的持久记录，也不是 Chat 分组树。
+_Avoid_: Map 调用树, 拓扑图, 会话森林
+
 ## pi-durable
+
+**pi-durable**:
+与 pi、omp 并列的 harness 类型，提供持久 conversation；它不是 orchestrate 页面，也不等于编排功能本身。
+_Avoid_: orchestrate, 前端入口, 编排页面
 
 **conversation**:
 pi-durable 的持久对话单元，具有独立身份，可被委派或派生为其他 conversation；它不是 herdr-bot 的 Chat 分组，也不是一次进程运行。
 _Avoid_: 对话, Chat, 原生会话
-
-**会话树**:
-pi-durable 页面按 conversation 之间的委派与 dispatch 关系展开的树形视图，用于查看运行结构和切换下方 conversation；它不是 Map 调用的持久记录，也不是 Chat 分组树。
-_Avoid_: Map 调用树, 拓扑图, 会话森林
 
 ## zone 与文件
 

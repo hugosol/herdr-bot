@@ -484,7 +484,7 @@ describe('Task tab：读取与展示', () => {
     expect(JSON.parse(calls.find(call => call.method === 'PUT')!.body!)).toMatchObject({ taskType: 'normal', agent })
   })
 
-  it('pi-durable:launch disables Suite, extensions and Skill without silently dropping prior selections', async () => {
+  it('orchestrate:launch disables Suite, extensions and Skill without silently dropping prior selections', async () => {
     // S1 / P8: changing the agent while editing a valid Pi Task must not erase its choices to make the save pass.
     const user = userEvent.setup()
     const suite = { id: 'pi-tools', name: '场景工具 · Pi', harness: 'pi', skills: [], extensions: [], mcp: [], prompts: [], codemode: 'on' }

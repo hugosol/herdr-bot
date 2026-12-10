@@ -116,7 +116,7 @@ Map 型 Bot 使用其定义中的 `map_file` 绑定。`call_bot` 动作须另填
 
 `zone_id` 是管理者实际执行位置，不使用 Task 默认 zone。材料 ID 必须由目标 Map 的 `map_input_rule.files` 声明，地址按各自的 zone 解析；管理者仍按既有 Run 规则检查和确认输入后才能派发。发起沿用选中管理者 Task 的 agent、模型、思考级别、Suite、固定指示及初始 Skill，不改变 Map 或 Task 定义。`manager_task_id` 只适用于 Map 型 Bot。
 
-旧 `/api/workflow/runs*` 管理者详情已退役；当前 Map 由 pi-durable 原生流程执行，发起结果从 `/api/chats/pi-durable/{id}` 读取。日志中的发起成功不代表业务已经完成；启动或投递结果未知时不能当作未发生。
+旧 `/api/workflow/runs*` 管理者详情已退役；当前 Map 由 pi-durable 原生流程执行，发起结果从 `/api/chats/orchestrate/{id}` 读取。日志中的发起成功不代表业务已经完成；启动或投递结果未知时不能当作未发生。
 
 ## Trigger 定时规则
 
@@ -275,7 +275,7 @@ Task 型 Bot 委派使用公开 HTTP：
 
 ### chief 按 Bot 委派 Map Run
 
-本节旧 HTTP Map 委派协议已由 pi-durable 原生 chief 操作取代；以下内容仅保留作历史参考，当前入口见 `docs/usage.md` 的原生 durable chief 与 Map 编排。
+本节旧 HTTP Map 委派协议已由 pi-durable 原生 chief 操作取代；以下内容仅保留作历史参考，当前入口见 `docs/usage.md` 的 orchestrate 中的 chief 与 Map 编排。
 
 - 预览请求明确提供 `chatId`、Map 型 `botId`、本次业务 `input`、manager 的 `zoneId`、`managerTaskId` 和 `materials: [{id, zoneId, path}]`。manager 必须是 manager 类型 Task，不能省略或从名称猜测；Task 型 Bot 则不接受 `managerTaskId`。材料 ID 对应目标 Map 的 `map_input_rule.files`。普通必需材料可以在启动管理者后准备；声明 `parameters: "json"` 或 `parameters: "text"` 的必需参数文件必须在预览前提供，以便用户核对实际参数。不接受未声明的材料 ID、非法／不可读的文件或格式无效的参数内容。文件解析及预检复用既有 zone／Run 输入规则。`outputRule` 只接受 `map_output_rule.files` 的同名子集；没有请求的 Map 公开成果仍是该 Map 自己的必交项。
 - 确认框显示 Bot 名称、Map 型、manager zone 与实际目录，以及 `facts.businessInputs`。其中 `userInput` 是本次要求，`parameters` 按参数文件 ID 包含真实 JSON 值或 UTF-8 原文，普通 `materials` 仅保留调用方提供的位置，`outputRule` 是本次输出要求；没有内容的可选区块省略。参数内容完整展示，不以参数文件路径、description 或模型摘要替代。例如 GitHub 仓库探索展示 `clone_request` 内的 `github_url`、`parent_directory` 和本次探索要求。
@@ -535,15 +535,15 @@ Task 页以紧凑清单展示名称、用途、Agent、模型／思考级别与 
 模型和可用思考级别以当前 [Task 选项目录](../task-options.toml)为准。`default` 沿用 agent 默认值，不显式指定思考级别。修改选项目录后，下次打开编辑、保存或发起 Chat 时重新读取，无需重启。
 删除 Task 时先询问是否删除，取消不发出删除请求；删除不影响已经发起的 Chat。
 
-## 从 Task 发起 pi-durable Chat
+## 从 Task 发起 orchestrate Chat
 
-将普通 Task 的 agent 设为 `pi-durable`，或使用交付的 `pi-durable-test`。从 Task、zone 或顶层 `pi-durable` 入口点击「发起 Chat」，选择已登记的 zone 和明确的模型；可覆盖本次的命名规则、初始指示、模型和思考级别，不改写 Task。确认初始化后才新增并自动选中该 Chat 的 tab；初始输入投递未确认时会提示，不会自动重发。
+将普通 Task 的 agent 设为 `pi-durable`，或使用交付的 `pi-durable-test`。从 Task、zone 或顶层 `orchestrate` 入口点击「发起 Chat」，选择已登记的 zone 和明确的模型；可覆盖本次的命名规则、初始指示、模型和思考级别，不改写 Task。确认初始化后才新增并自动选中该 Chat 的 tab；初始输入投递未确认时会提示，不会自动重发。
 
-pi-durable 不使用 Herdr，不兼容 Pi Suite、可选扩展或初始 Skill，也不能用于 chief、workflow、scheduler 或 Trigger。已有的不兼容选择需显式移除。顶层入口位于 chat 前；普通打开或刷新仍默认进入 chat，已有 HTML 阅读链接继续恢复到原位置。旧 chat 列表不展示 pi-durable Chat。
+orchestrate 中的普通裸连 Chat 当前使用 pi-durable，不使用 Herdr，不兼容 Pi Suite、可选扩展或初始 Skill；普通裸连 Chat 不承担 chief 或 Map 管理职责，也不通过 Trigger 发起。已有的不兼容选择需显式移除。orchestrate 入口位于 chat 前；普通打开或刷新仍默认进入 chat，已有 HTML 阅读链接继续恢复到原位置。chat 列表不展示 orchestrate Chat。chief 与 Map 的发起方式见[chief bot 入口](#chief-bot-入口)及 [scheduler 使用与参考](scheduler.md#从选中-map-校验启动配置)。
 
 对话标题下显示该 Chat 的模型（provider/model）和思考强度；切换、刷新或 Resume 后仍对应所选 Chat，不跟随 Task 后续修改。
 
-刷新或重新打开浏览器后，进入 `pi-durable` 即可重新看到活动 Chat；不用点 Resume 或重新发起。页面读取持久正文来补齐观察中断期间的消息和工具结果。若输入回执未确认，页面显示「未确认输入是否提交」，不会自动补发；可点击「按同一请求重传」，不会重复追加已经接纳的输入。待确认的原文和请求标识暂存在当前浏览器，以便关页再打开后仍能重传；未提交的草稿不跨刷新保存。
+刷新或重新打开浏览器后，进入 `orchestrate` 即可重新看到活动 Chat；不用点 Resume 或重新发起。页面读取持久正文来补齐观察中断期间的消息和工具结果。若输入回执未确认，页面显示「未确认输入是否提交」，不会自动补发；可点击「按同一请求重传」，不会重复追加已经接纳的输入。待确认的原文和请求标识暂存在当前浏览器，以便关页再打开后仍能重传；未提交的草稿不跨刷新保存。
 
 Chat 中每次 `read`、`write`、`edit` 或 `bash` 调用只显示一行，保留路径或单行命令及适用的范围／超时；长命令会省略，工具正文和输出不会显示。状态使用原生值，`done` 仅表示结束，错误和未确认的结果会单独标记。工具以服务用户权限执行；zone 只决定工作目录，不是沙箱。
 
@@ -591,7 +591,7 @@ chief 先呈现已核实的复用方案。用户拒绝复用时，由用户决�
 
 ## 当前 chief 的后端权威
 
-pi-durable chief Task 经 `POST /api/chats/pi-durable`（`purpose=chief`）发起，通过 `POST /api/chief/locate` 定位，并经 pi-durable 历史显式选择记录恢复；所有入口共享同一占位，不按浏览器、zone 或 Task 分区。pi/omp 的 generic `/api/chats` chief 入口已退役。占位先在本次服务运行中取得再调用 Herdr；chief 启动须在提交初始输入前确认真实原生身份并保存来源。普通会话的名称、客户端声明角色或同名 Task 不授予 chief 资格。
+pi-durable chief Task 经 `POST /api/chats/orchestrate`（`purpose=chief`）发起，通过 `POST /api/chief/locate` 定位，并经 orchestrate 历史显式选择记录恢复；所有入口共享同一占位，不按浏览器、zone 或 Task 分区。pi/omp 的 generic `/api/chats` chief 入口已退役。占位先在本次服务运行中取得再调用 Herdr；chief 启动须在提交初始输入前确认真实原生身份并保存来源。普通会话的名称、客户端声明角色或同名 Task 不授予 chief 资格。
 
 - `GET /api/chief` 返回 `{current: null}` 或 `{current: {claimId, creationId?, chatId?, phase}}`。`claimId` 是本次授权身份，不是密码；`creationId` 对应既有创建进度，`chatId` 仅在原生身份已确认或用户明确恢复该历史 Chat 时出现。
 - `phase` 为 `starting`（新发起）、`resuming`（恢复占位）、`awaiting-registration`（身份已确认，等待登记）、`registered`（Chat 的角色已确认，不代表在线）或 `uncertain`（已尝试的外部效果未确认）。不能把无 `chatId` 的占位或 `uncertain` 当作“没有 chief”再次发起。

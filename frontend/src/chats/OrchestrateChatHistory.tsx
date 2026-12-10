@@ -1,22 +1,22 @@
 import { Fragment, useEffect, useState } from 'react'
-import { DurableTranscriptRows } from './DurableChatWorkspace'
-import { fetchDurableHistory, fetchDurableTranscript, resumeDurableChat, type DurableChat,
-  type DurableHistoryItem, type DurableHistoryTranscript } from '../controllers/chatController'
+import { OrchestrateTranscriptRows } from './OrchestrateChatWorkspace'
+import { fetchOrchestrateHistory, fetchOrchestrateTranscript, resumeOrchestrateChat, type OrchestrateChat,
+  type OrchestrateHistoryItem, type OrchestrateHistoryTranscript } from '../controllers/chatController'
 
-const STATUS: Record<DurableHistoryItem['status'], string> = {
+const STATUS: Record<OrchestrateHistoryItem['status'], string> = {
   released: '已释放', ready: '已打开', starting: '启动中', aborting: '中止中',
   releasing: '释放中', 'release-unconfirmed': '释放未确认', failed: '运行失败', occupied: '运行存储已占用',
 }
 
-export function DurableChatHistory({ active, onResume }: { active: boolean; onResume: (chat: DurableChat) => void }) {
-  const [list, setList] = useState<DurableHistoryItem[] | null>(null)
+export function OrchestrateChatHistory({ active, onResume }: { active: boolean; onResume: (chat: OrchestrateChat) => void }) {
+  const [list, setList] = useState<OrchestrateHistoryItem[] | null>(null)
   const [listError, setListError] = useState<string>()
   const [selectedId, setSelectedId] = useState<string>()
   const [query, setQuery] = useState('')
   const search = query.trim().toLocaleLowerCase()
   const visible = search ? list?.filter(item => item.name.toLocaleLowerCase().includes(search) ||
     item.zoneId.toLocaleLowerCase().includes(search) || item.chatId.toLocaleLowerCase().includes(search)) : list
-  const [detailResult, setDetailResult] = useState<{ chatId: string; value?: DurableHistoryTranscript; error?: string }>()
+  const [detailResult, setDetailResult] = useState<{ chatId: string; value?: OrchestrateHistoryTranscript; error?: string }>()
   const detail = detailResult?.chatId === selectedId ? detailResult?.value : undefined
   const detailError = detailResult?.chatId === selectedId ? detailResult?.error : undefined
   const [operations, setOperations] = useState<Record<string, { pending?: boolean; error?: string }>>({})
@@ -24,10 +24,10 @@ export function DurableChatHistory({ active, onResume }: { active: boolean; onRe
   useEffect(() => {
     if (!active) return
     let current = true
-    void fetchDurableHistory().then(result => {
+    void fetchOrchestrateHistory().then(result => {
       if (!current) return
       if (result.kind === 'ok') setList(result.value.chats)
-      setListError(result.kind === 'rejected' ? result.message : result.kind === 'unreachable' ? '无法读取 pi-durable 历史目录。' : undefined)
+      setListError(result.kind === 'rejected' ? result.message : result.kind === 'unreachable' ? '无法读取 orchestrate 历史目录。' : undefined)
     })
     return () => { current = false }
   }, [active])
@@ -35,7 +35,7 @@ export function DurableChatHistory({ active, onResume }: { active: boolean; onRe
   useEffect(() => {
     if (!active || !selectedId) return
     let current = true
-    void fetchDurableTranscript(selectedId).then(result => {
+    void fetchOrchestrateTranscript(selectedId).then(result => {
       if (!current) return
       setDetailResult(result.kind === 'ok' ? { chatId: selectedId, value: result.value }
         : { chatId: selectedId, error: result.kind === 'rejected' ? result.message : '无法读取此 Chat 的历史正文。' })
@@ -43,66 +43,66 @@ export function DurableChatHistory({ active, onResume }: { active: boolean; onRe
     return () => { current = false }
   }, [active, selectedId])
 
-  async function resume(item: DurableHistoryItem) {
+  async function resume(item: OrchestrateHistoryItem) {
     setOperations(current => ({ ...current, [item.chatId]: { pending: true } }))
-    const result = await resumeDurableChat(item.chatId)
+    const result = await resumeOrchestrateChat(item.chatId)
     const error = result.kind === 'rejected' ? result.message : result.kind === 'unreachable' ? '未确认 Resume；未自动重试。' : undefined
     setOperations(current => ({ ...current, [item.chatId]: { error } }))
     if (result.kind === 'ok') onResume(result.value)
   }
 
-  return <section id="durable-history" aria-label="pi-durable 历史">
+  return <section id="orchestrate-history" aria-label="orchestrate 历史">
     {active && <>
-      <h2>pi-durable 历史</h2>
+      <h2>orchestrate 历史</h2>
       {listError && <p role="alert">{listError}</p>}
       {!list && !listError && <p role="status">正在读取历史目录…</p>}
-      {list?.length === 0 && <p>暂无 pi-durable 历史。</p>}
+      {list?.length === 0 && <p>暂无 orchestrate 历史。</p>}
       {list && list.length > 0 && <>
-        <div className="durable-history-toolbar">
-          <label htmlFor="durable-history-search">查找历史
-            <input id="durable-history-search" type="search" value={query} placeholder="名称、zone 或 Chat ID"
+        <div className="orchestrate-history-toolbar">
+          <label htmlFor="orchestrate-history-search">查找历史
+            <input id="orchestrate-history-search" type="search" value={query} placeholder="名称、zone 或 Chat ID"
               onChange={event => setQuery(event.target.value)} />
           </label>
           {query && <button type="button" className="zone-dialog__cancel" onClick={() => setQuery('')}>清空搜索</button>}
           <p role="status">{search ? `${visible?.length} / ${list.length} 条 Chat` : `${list.length} 条 Chat`}</p>
         </div>
-        {visible?.length === 0 ? <p className="durable-history-empty">没有匹配的历史。试试其他名称、zone 或 Chat ID。</p> :
-          <table className="durable-history-table" aria-label="历史 Chat">
+        {visible?.length === 0 ? <p className="orchestrate-history-empty">没有匹配的历史。试试其他名称、zone 或 Chat ID。</p> :
+          <table className="orchestrate-history-table" aria-label="历史 Chat">
             <thead><tr><th scope="col">名称</th><th scope="col">zone</th><th scope="col">状态</th><th scope="col">操作</th></tr></thead>
             <tbody>{visible?.map(item => {
               const selected = selectedId === item.chatId
-              const detailId = `durable-history-detail-${item.chatId}`
+              const detailId = `orchestrate-history-detail-${item.chatId}`
               return <Fragment key={item.chatId}>
-                <tr className="durable-history-row" data-selected={selected}>
-                  <td className="durable-history-name">
-                    <button type="button" id={`durable-history-name-${item.chatId}`} className="durable-history-open"
+                <tr className="orchestrate-history-row" data-selected={selected}>
+                  <td className="orchestrate-history-name">
+                    <button type="button" id={`orchestrate-history-name-${item.chatId}`} className="orchestrate-history-open"
                       aria-expanded={selected} aria-controls={selected ? detailId : undefined}
                       onClick={() => setSelectedId(selected ? undefined : item.chatId)}>
                       <span aria-hidden="true">{selected ? '−' : '+'}</span><span>{item.name}</span>
                     </button>
-                    <details className="durable-history-identifiers">
+                    <details className="orchestrate-history-identifiers">
                       <summary>标识信息</summary>
                       <dl><dt>Chat ID</dt><dd><code>{item.chatId}</code></dd>
                         <dt>Conversation ID</dt><dd>{item.conversationId}</dd></dl>
                     </details>
                   </td>
-                  <td className="durable-history-zone"><span className="durable-history-mobile-label">zone </span>{item.zoneId}</td>
-                  <td className="durable-history-status"><span data-status={item.status}>{STATUS[item.status]}</span></td>
-                  <td className="durable-history-action">
+                  <td className="orchestrate-history-zone"><span className="orchestrate-history-mobile-label">zone </span>{item.zoneId}</td>
+                  <td className="orchestrate-history-status"><span data-status={item.status}>{STATUS[item.status]}</span></td>
+                  <td className="orchestrate-history-action">
                     <button type="button" className="zone-dialog__cancel" aria-label={`Resume ${item.name}`}
                       disabled={operations[item.chatId]?.pending} onClick={() => void resume(item)}>
                       {operations[item.chatId]?.pending ? '恢复中…' : 'Resume'}
                     </button>
                   </td>
                 </tr>
-                {operations[item.chatId]?.error && <tr className="durable-history-feedback"><td colSpan={4}><p role="alert">{operations[item.chatId].error}</p></td></tr>}
-                {selected && <tr className="durable-history-detail"><td colSpan={4}>
+                {operations[item.chatId]?.error && <tr className="orchestrate-history-feedback"><td colSpan={4}><p role="alert">{operations[item.chatId].error}</p></td></tr>}
+                {selected && <tr className="orchestrate-history-detail"><td colSpan={4}>
                   <article id={detailId} aria-label={`${item.name} 的历史正文`}>
-                    <div className="durable-history-detail-heading">
+                    <div className="orchestrate-history-detail-heading">
                       <h3>历史正文</h3>
                       <button type="button" className="zone-dialog__cancel" onClick={() => {
                         setSelectedId(undefined)
-                        document.getElementById(`durable-history-name-${item.chatId}`)?.focus()
+                        document.getElementById(`orchestrate-history-name-${item.chatId}`)?.focus()
                       }}>收起正文</button>
                     </div>
                     {detailError && <p role="alert">{detailError}</p>}
@@ -110,8 +110,8 @@ export function DurableChatHistory({ active, onResume }: { active: boolean; onRe
                     {detail && <>
                       <p>{STATUS[detail.status]} · 只读历史</p>
                       {detail.messages.length === 0 && !detail.tools?.length && <p>此 Chat 暂无历史正文。</p>}
-                      <ol className="durable-transcript" role="list" aria-label="历史对话正文">
-                        <DurableTranscriptRows transcript={detail} historical />
+                      <ol className="orchestrate-transcript" role="list" aria-label="历史对话正文">
+                        <OrchestrateTranscriptRows transcript={detail} historical />
                       </ol>
                     </>}
                   </article>

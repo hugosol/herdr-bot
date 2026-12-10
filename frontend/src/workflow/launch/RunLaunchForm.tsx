@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { RunFileFields, RunLaunchFields, useRunLaunchCatalog } from './RunLaunchFields'
 import type { MapFileInput } from '../../controllers/schedulerController'
 import { preflightRun, previewMapLaunch, type MapLaunchPreview, type PreflightIssue, type RunPreflightInput, type RunPreflightResult } from '../../controllers/workflowController'
-import type { DurableChat } from '../../controllers/chatController'
+import type { OrchestrateChat } from '../../controllers/chatController'
 import { MapLaunchConfirmation } from './MapLaunchConfirmation'
 
 type Props = {
@@ -17,11 +17,11 @@ type Props = {
   onBot: (id: string) => void
   onTask: (id?: string) => void
   onZones: () => void
-  onDurableLaunched: (chat: DurableChat) => void
+  onOrchestrateLaunched: (chat: OrchestrateChat) => void
 }
 
 /** Preflight and launch share the backend's whole-Map admission check. */
-export function RunLaunchForm({ file, declarations = [], requirements = '', defaultManagerTaskId, defaultZone, active, onClose, onNode, onBot, onTask, onZones, onDurableLaunched }: Props) {
+export function RunLaunchForm({ file, declarations = [], requirements = '', defaultManagerTaskId, defaultZone, active, onClose, onNode, onBot, onTask, onZones, onOrchestrateLaunched }: Props) {
   const [input, setInput] = useState<RunPreflightInput>({ managerTaskId: '', zone: '', userInput: '' })
   const appliedDefaults = useRef({ file, applied: false })
   useEffect(() => {
@@ -93,7 +93,7 @@ export function RunLaunchForm({ file, declarations = [], requirements = '', defa
   return <form className="scheduler-run-form" aria-label="发起 Run" onSubmit={event => { event.preventDefault(); void check() }}>
     {preview && <MapLaunchConfirmation active={active} key={preview.previewId} preview={preview} onClose={() => setPreview(null)} onStarted={result => {
       setPreview(null)
-      if (result.kind === 'durable') onDurableLaunched(result.chat)
+      if (result.kind === 'orchestrate') onOrchestrateLaunched(result.chat)
       else window.location.hash = `workflow/${encodeURIComponent(result.runId)}`
     }} />}
     <h3>发起 Map · {file}</h3>

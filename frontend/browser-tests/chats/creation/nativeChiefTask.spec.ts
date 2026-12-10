@@ -88,12 +88,12 @@ for (const agent of ['pi', 'omp'] as const) test(`native chief delegates ${agent
     await page.getByTestId('task').selectOption({ label: 'Direct Task chief（pi-durable）' })
     await page.getByTestId('chat-zone').selectOption(args.zoneId)
     await page.getByTestId('chat-input').fill('TASK-DELEGATE-REFUSE')
-    const launchResponse = page.waitForResponse(response => response.url() === server.baseURL + '/api/chats/pi-durable' && response.request().method() === 'POST')
+    const launchResponse = page.waitForResponse(response => response.url() === server.baseURL + '/api/chats/orchestrate' && response.request().method() === 'POST')
     await page.getByTestId('chat-create-submit').click()
     const launched = await launchResponse
     expect(launched.ok(), await launched.text()).toBe(true)
     const identity = await launched.json()
-    const chatUrl = server.baseURL + '/api/chats/pi-durable/' + identity.chatId
+    const chatUrl = server.baseURL + '/api/chats/orchestrate/' + identity.chatId
     await expect(page.getByRole('heading', { name: '确认 Bot 委派启动', exact: true })).toBeVisible()
     expect(server.herdrCalls().filter(call => call.kind === 'agent_start')).toEqual([])
     await page.getByRole('button', { name: '拒绝本次操作', exact: true }).click()
@@ -111,7 +111,7 @@ for (const agent of ['pi', 'omp'] as const) test(`native chief delegates ${agent
     const duplicate = await page.request.post(chatUrl + '/confirm', { data: { runId: identity.runId, confirmationId: pending.confirmationId, approved: true } })
     expect(duplicate.ok(), await duplicate.text()).toBe(true)
     await expect.poll(() => server.herdrCalls().filter(call => call.kind === 'agent_start').length).toBe(1)
-    const historyUrl = server.baseURL + '/api/chats/pi-durable/history/' + identity.chatId
+    const historyUrl = server.baseURL + '/api/chats/orchestrate/history/' + identity.chatId
     await expect.poll(async () => {
       const history = await (await page.request.get(historyUrl)).json()
       return history.messages.filter((message: { role: string; text: string }) => message.role === 'assistant' && message.text === '委派调用已返回，未等待业务完成。').length
@@ -123,7 +123,7 @@ for (const agent of ['pi', 'omp'] as const) test(`native chief delegates ${agent
     await expect(delegation).toBeVisible()
     await expect(delegation).toContainText('Task')
     await expect(tree.getByText('Delegated original Task')).toHaveCount(0)
-    await expect(page.getByRole('tablist', { name: 'pi-durable Chats' }).getByRole('tab')).toHaveCount(1)
+    await expect(page.getByRole('tablist', { name: 'orchestrate Chats' }).getByRole('tab')).toHaveCount(1)
     const transcript = page.getByRole('region', { name: '对话阅读区' })
     await expect(transcript.getByText('委派调用已返回，未等待业务完成。', { exact: true })).toHaveCount(2)
     await delegation.click()
@@ -159,14 +159,14 @@ for (const agent of ['pi', 'omp'] as const) test(`native chief delegates ${agent
     expect(server.herdrCalls().filter(call => call.kind === 'agent_start')).toHaveLength(1)
     expect(pageRequests.filter(request => request.includes(workerId))).toEqual([])
     expect(pageRequests.filter(request => request.startsWith('POST ') && request.endsWith('/input'))).toEqual([
-      'POST ' + server.baseURL + '/api/chats/pi-durable/' + identity.chatId + '/input',
-      'POST ' + server.baseURL + '/api/chats/pi-durable/' + identity.chatId + '/input',
+      'POST ' + server.baseURL + '/api/chats/orchestrate/' + identity.chatId + '/input',
+      'POST ' + server.baseURL + '/api/chats/orchestrate/' + identity.chatId + '/input',
     ])
     expect(fs.existsSync(path.join(directory, 'native-durable', 'workflow-ledger.json'))).toBe(false)
     await page.screenshot({ path: info.outputPath('native-chief-task-report.png'), fullPage: true })
     await info.attach('task-report-receipt', { body: JSON.stringify({ report: submitted.report, receipt, calls: server.herdrCalls() }, null, 2), contentType: 'application/json' })
     await page.getByRole('button', { name: '释放会话', exact: true }).click()
-    await expect(page.getByText('尚无打开的 pi-durable Chat。', { exact: true })).toBeVisible()
+    await expect(page.getByText('尚无打开的 orchestrate Chat。', { exact: true })).toBeVisible()
   } finally {
     await info.attach('provider-requests', { body: JSON.stringify(requests, null, 2), contentType: 'application/json' })
     await info.attach('backend-log', { body: server.diagnostics(), contentType: 'text/plain' })

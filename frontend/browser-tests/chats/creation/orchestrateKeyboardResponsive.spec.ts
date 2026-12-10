@@ -5,10 +5,10 @@ import type { Locator, Page, TestInfo } from '@playwright/test'
 import { startServer } from '../../support/support'
 import type { E2EServer } from '../../support/support'
 
-const CHATS = '/api/chats/pi-durable'
+const CHATS = '/api/chats/orchestrate'
 const chatId = 'f47ac10b-58cc-4372-a567-0e02b2c3d479'
 const runId = 'tree-acceptance-run'
-const evidenceRoot = process.env.HERDR_DURABLE_EVIDENCE_DIR
+const evidenceRoot = process.env.HERDR_ORCHESTRATE_EVIDENCE_DIR
 
 type Phase = 'generating' | 'tools' | 'waiting' | 'after-run' | 'idle' | 'failed'
 
@@ -73,7 +73,7 @@ async function openTree(page: Page, server: E2EServer, initial: object) {
       body: JSON.stringify({ chatId, runId, conversationId: body.conversationId }) })
   })
   await page.goto(server.baseURL)
-  await page.getByRole('tab', { name: 'pi-durable', exact: true }).click()
+  await page.getByRole('tab', { name: 'orchestrate', exact: true }).click()
   const tree = page.getByRole('region', { name: '会话树' })
   await expect(tree).toBeVisible()
   await expect(page.getByRole('region', { name: '对话阅读区' })).toContainText(transcripts[String(chat.conversationId)])
@@ -81,7 +81,7 @@ async function openTree(page: Page, server: E2EServer, initial: object) {
 }
 
 async function animationState(control: Locator) {
-  return control.locator('.durable-tree-flow').evaluate(element => {
+  return control.locator('.orchestrate-tree-flow').evaluate(element => {
     const style = getComputedStyle(element)
     return { animationName: style.animationName, animationDuration: style.animationDuration,
       animationPlayState: style.animationPlayState }
@@ -90,7 +90,7 @@ async function animationState(control: Locator) {
 
 async function horizontalOverflow(page: Page) {
   return page.evaluate(() => {
-    const tree = document.querySelector<HTMLElement>('.durable-session-tree')!
+    const tree = document.querySelector<HTMLElement>('.orchestrate-session-tree')!
     window.scrollTo(500, 0)
     const scrolledTo = window.scrollX
     window.scrollTo(0, 0)
@@ -100,7 +100,7 @@ async function horizontalOverflow(page: Page) {
   })
 }
 
-test('pi-durable:390px keeps the session tree navigable without horizontal scrolling', async ({ page }, testInfo) => {
+test('orchestrate:390px keeps the session tree navigable without horizontal scrolling', async ({ page }, testInfo) => {
   const server = await startServer()
   try {
     await page.setViewportSize({ width: 390, height: 844 })
@@ -176,7 +176,7 @@ test('pi-durable:390px keeps the session tree navigable without horizontal scrol
   }
 })
 
-test('pi-durable:H1 evidence covers responsive widths, endpoint and summary expansion, animation and reduced motion', async ({ page }, testInfo) => {
+test('orchestrate:H1 evidence covers responsive widths, endpoint and summary expansion, animation and reduced motion', async ({ page }, testInfo) => {
   const server = await startServer()
   const requireEvidence = Boolean(evidenceRoot)
   if (requireEvidence) await page.context().tracing.start({ screenshots: true, snapshots: true, sources: true })
@@ -194,7 +194,7 @@ test('pi-durable:H1 evidence covers responsive widths, endpoint and summary expa
 
     const running = await animationState(child)
     const paused = await animationState(waiting)
-    expect(running.animationName).toBe('durable-tree-flow')
+    expect(running.animationName).toBe('orchestrate-tree-flow')
     expect(running.animationPlayState).toBe('running')
     expect(paused.animationName).toBe('none')
 
@@ -216,7 +216,7 @@ test('pi-durable:H1 evidence covers responsive widths, endpoint and summary expa
     await expect(waiting).toContainText('等待中')
     if (requireEvidence) await page.screenshot({ path: evidencePath(testInfo, 'h1-reduced-motion.png') })
     await page.emulateMedia({ reducedMotion: 'no-preference' })
-    await expect.poll(async () => (await animationState(child)).animationName).toBe('durable-tree-flow')
+    await expect.poll(async () => (await animationState(child)).animationName).toBe('orchestrate-tree-flow')
 
     await tree.getByRole('button', { name: /^节点 pi-durable-external-leaf/ }).click()
     await expect(tree.getByRole('group', { name: /^节点 pi-durable-external-leaf/ })).toBeVisible()

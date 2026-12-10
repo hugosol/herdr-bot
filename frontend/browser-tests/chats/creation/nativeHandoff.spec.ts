@@ -189,12 +189,12 @@ export function createNativeWorkflow(sdk, context, options) {
     await page.getByTestId('task').selectOption({ label: 'Native handoff chief（pi-durable）' })
     await page.getByTestId('chat-zone').selectOption('native-handoff')
     await page.getByTestId('chat-input').fill('Produce and return the nested result.')
-    const launchResponse = page.waitForResponse(response => response.url() === server.baseURL + '/api/chats/pi-durable' && response.request().method() === 'POST')
+    const launchResponse = page.waitForResponse(response => response.url() === server.baseURL + '/api/chats/orchestrate' && response.request().method() === 'POST')
     await page.getByTestId('chat-create-submit').click()
     const launch = await launchResponse
     expect(launch.ok(), await launch.text()).toBe(true)
     let identity = await launch.json()
-    const chatUrl = server.baseURL + '/api/chats/pi-durable/' + identity.chatId
+    const chatUrl = server.baseURL + '/api/chats/orchestrate/' + identity.chatId
     await expect(page.getByRole('heading', { name: '确认 Bot 委派启动', exact: true })).toBeVisible()
     expect(fs.existsSync(artifact)).toBe(false)
     await page.getByRole('button', { name: '批准本次操作', exact: true }).click()
@@ -220,9 +220,9 @@ export function createNativeWorkflow(sdk, context, options) {
       // Release only the failed registry entry, after the kernel has confirmed the crash.
       await expect(page.getByRole('heading', { name: '批准节点成果', exact: true })).toHaveCount(0)
       await page.getByRole('button', { name: '释放会话', exact: true }).click()
-      await expect(page.getByText('尚无打开的 pi-durable Chat。', { exact: true })).toBeVisible()
+      await expect(page.getByText('尚无打开的 orchestrate Chat。', { exact: true })).toBeVisible()
       await page.getByRole('tab', { name: '历史', exact: true }).click()
-      const historyPanel = page.getByRole('region', { name: 'pi-durable 历史' })
+      const historyPanel = page.getByRole('region', { name: 'orchestrate 历史' })
       await historyPanel.locator('summary').click()
       const resumedResponse = page.waitForResponse(response => response.url() === chatUrl + '/resume')
       await historyPanel.getByRole('button', { name: 'Resume Native handoff chief', exact: true }).click()
@@ -258,7 +258,7 @@ export function createNativeWorkflow(sdk, context, options) {
     await expect(page.getByRole('button', { name: '按原决定重试批准', exact: true })).toBeEnabled()
     expect(lostStatus).toBe(200)
     await page.reload()
-    await page.getByRole('tab', { name: 'pi-durable', exact: true }).click()
+    await page.getByRole('tab', { name: 'orchestrate', exact: true }).click()
     await page.getByRole('button', { name: '按原决定重试批准', exact: true }).click()
     await expect(page.getByRole('button', { name: '按原决定重试批准', exact: true })).toHaveCount(0)
     expect(answers).toHaveLength(2)
@@ -278,7 +278,7 @@ export function createNativeWorkflow(sdk, context, options) {
     expect(state.workflow.calls.find((call: { mapTitle: string }) => call.mapTitle === 'inner.json').nodes[0].approved).toBe('manual')
     await page.getByText('运行概要 · 2', { exact: true }).click()
     await page.screenshot({ path: info.outputPath('native-chief-result.png'), fullPage: true })
-    const historyResponse = await page.request.get(server.baseURL + '/api/chats/pi-durable/history/' + identity.chatId)
+    const historyResponse = await page.request.get(server.baseURL + '/api/chats/orchestrate/history/' + identity.chatId)
     const history = await historyResponse.json()
     expect(history.messages.filter((message: { role: string; text: string }) => message.role === 'user' && message.text.startsWith('Workflow result:'))).toHaveLength(1)
     if (recovery) {
@@ -297,7 +297,7 @@ export function createNativeWorkflow(sdk, context, options) {
     await info.attach('workflow-state', { body: JSON.stringify(state, null, 2), contentType: 'application/json' })
     await info.attach('artifact', { body: fs.readFileSync(artifact), contentType: 'text/plain' })
     await page.getByRole('button', { name: '释放会话', exact: true }).click()
-    await expect(page.getByText('尚无打开的 pi-durable Chat。', { exact: true })).toBeVisible()
+    await expect(page.getByText('尚无打开的 orchestrate Chat。', { exact: true })).toBeVisible()
   } finally {
     await info.attach('provider-requests', { body: JSON.stringify(captured, null, 2), contentType: 'application/json' })
     await info.attach('backend-log', { body: server.diagnostics(), contentType: 'text/plain' })

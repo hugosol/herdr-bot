@@ -126,7 +126,7 @@ async function submitCreation(user: UserEvent) {
   return dialog
 }
 
-it('pi-durable:launch selects each new initialized Chat and keeps failed attempts out of the tabs', async () => {
+it('orchestrate:launch selects each new initialized Chat and keeps failed attempts out of the tabs', async () => {
   // S1 / P3, P5, P10: even identically named launches have distinct IDs; pending or failed initialization is not a tab.
   vi.stubGlobal('EventSource', FakeSessionEventSource)
   const user = userEvent.setup()
@@ -149,7 +149,7 @@ it('pi-durable:launch selects each new initialized Chat and keeps failed attempt
       ...PREVIEW, agent: 'pi-durable', zoneName: 'alpha', taskId: 'pi-durable-test', taskName: 'pi-durable-test',
       chatNameRule: '{zone.name} · {task.name}', name: 'alpha · pi-durable-test',
     })
-    if (url === '/api/chats/pi-durable') {
+    if (url === '/api/chats/orchestrate') {
       if (method === 'POST') return pending.promise
       if (method === 'GET') return jsonResponse(200, { chats: [...activeChats] })
     }
@@ -166,16 +166,16 @@ it('pi-durable:launch selects each new initialized Chat and keeps failed attempt
   await submit()
   expect(screen.getByRole('tab', { name: 'task' })).toHaveAttribute('aria-selected', 'true')
   expect(screen.queryByRole('tab', { name: 'alpha · pi-durable-test' })).not.toBeInTheDocument()
-  expect(calls.find(call => call.url === '/api/chats/pi-durable' && call.method === 'POST')).toMatchObject({
+  expect(calls.find(call => call.url === '/api/chats/orchestrate' && call.method === 'POST')).toMatchObject({
     body: expect.stringContaining('"zoneId":"test/alpha"'),
   })
   await act(() => answer(201, { chatId: 'first', runId: 'run-first', name: 'alpha · pi-durable-test', status: 'ready', conversationId: 1 }))
-  expect(screen.getByRole('tab', { name: 'pi-durable' })).toHaveAttribute('aria-selected', 'true')
+  expect(screen.getByRole('tab', { name: 'orchestrate' })).toHaveAttribute('aria-selected', 'true')
   expect(screen.getByRole('tab', { name: 'alpha · pi-durable-test' })).toHaveAttribute('aria-selected', 'true')
   await user.click(screen.getByRole('button', { name: '发起 Chat' }))
   await submit()
   await act(() => answer(201, { chatId: 'second', runId: 'run-second', name: 'alpha · pi-durable-test', status: 'ready', conversationId: 1 }))
-  const tabs = within(screen.getByRole('tablist', { name: 'pi-durable Chats' })).getAllByRole('tab')
+  const tabs = within(screen.getByRole('tablist', { name: 'orchestrate Chats' })).getAllByRole('tab')
   expect(tabs).toHaveLength(2)
   expect(tabs[0]).toHaveAttribute('aria-selected', 'false')
   expect(tabs[1]).toHaveAttribute('aria-selected', 'true')
@@ -184,10 +184,10 @@ it('pi-durable:launch selects each new initialized Chat and keeps failed attempt
   await act(() => answer(502, { status: 'failed', failure: { code: 'initialization-timeout', message: '未在时限内确认 pi-durable 对话就绪。' } }))
   const dialog = within(screen.getByTestId('chat-creation-dialog'))
   expect(await dialog.findByRole('alert')).toHaveTextContent('未在时限内确认 pi-durable 对话就绪。')
-  expect(within(screen.getByRole('tablist', { name: 'pi-durable Chats' })).getAllByRole('tab')).toHaveLength(2)
+  expect(within(screen.getByRole('tablist', { name: 'orchestrate Chats' })).getAllByRole('tab')).toHaveLength(2)
 })
 
-it('pi-durable:auth_errors displays a failed startup in the launch alert, not as an unknown result', async () => {
+it('orchestrate:auth_errors displays a failed startup in the launch alert, not as an unknown result', async () => {
   // S1: a definitive HTTP failure must not read like a lost response; exercise
   // the existing launch form and its real HTTP consumer at their network seam.
   const user = userEvent.setup()
@@ -199,7 +199,7 @@ it('pi-durable:auth_errors displays a failed startup in the launch alert, not as
     } })
     if (url === '/api/zones') return jsonResponse(200, { zones: [{ id: 'test/alpha', path: PREVIEW.zone }] })
     if (url === '/api/chats/preview') return jsonResponse(200, { ...PREVIEW, agent: 'pi-durable' })
-    if (url === '/api/chats/pi-durable' && method === 'POST') return jsonResponse(502, {
+    if (url === '/api/chats/orchestrate' && method === 'POST') return jsonResponse(502, {
       chatId: 'owned-chat', runId: 'owned-run', status: 'failed',
       failure: { code: 'auth-missing', message: '指定的 Pi 认证文件没有所选 provider 的凭据。' },
     })

@@ -16,17 +16,19 @@ test('P2/P4: keyboard opens a same-page server view and returns to each originat
   await page.keyboard.press('Tab')
   await expect(page.getByRole('button', { name: 'server', exact: true })).toBeFocused()
   // Traverse the visible native controls rather than assuming an old tab count.
-  const scheduler = page.getByRole('tab', { name: 'scheduler', exact: true })
+  const navigation = page.getByRole('tablist', { name: 'herdr-bot 主界面分区' })
+  const selectedTab = navigation.getByRole('tab', { selected: true })
+  const scheduler = navigation.getByRole('tab', { name: 'scheduler', exact: true })
   const controls = await page.locator('button').count()
   for (let i = 0; i < controls && !await scheduler.evaluate(node => node === document.activeElement); i++) await page.keyboard.press('Tab')
-  await expect(page.getByRole('tab', { name: 'scheduler', exact: true })).toBeFocused()
+  await expect(scheduler).toBeFocused()
   await page.keyboard.press('Space')
-  await expect(page.getByRole('tab', { selected: true })).toHaveText('scheduler')
+  await expect(selectedTab).toHaveText('scheduler')
   await page.keyboard.press('Home')
   const originalURL = page.url()
-  for (const [index, label] of ['pi-durable', 'chat', 'zone', 'task', 'suite', 'bot', 'scheduler', 'trigger', 'config'].entries()) {
+  for (const [index, label] of ['orchestrate', 'chat', 'zone', 'task', 'suite', 'bot', 'scheduler', 'trigger', 'config'].entries()) {
     if (index > 0) await page.keyboard.press('ArrowRight')
-    await expect(page.getByRole('tab', { selected: true })).toHaveText(label)
+    await expect(selectedTab).toHaveText(label)
     for (let i = 0; i <= index; i++) await page.keyboard.press('Shift+Tab')
     await expect(page.getByRole('button', { name: 'server', exact: true })).toBeFocused()
     await page.keyboard.press(index % 2 === 0 ? 'Enter' : 'Space')
@@ -42,13 +44,13 @@ test('P2/P4: keyboard opens a same-page server view and returns to each originat
     await expect(page.getByTestId('start-button')).toBeFocused()
     await page.keyboard.press('Shift+Tab')
     await page.keyboard.press('Enter')
-    await expect(page.getByRole('tab', { name: label, exact: true })).toBeFocused()
-    await expect(page.getByRole('tab', { selected: true })).toHaveText(label)
+    await expect(navigation.getByRole('tab', { name: label, exact: true })).toBeFocused()
+    await expect(selectedTab).toHaveText(label)
     await expect(page.getByRole('region', { name: 'Server', exact: true })).toHaveCount(0)
   }
   await page.getByRole('button', { name: 'server', exact: true }).click()
   await page.reload()
-  await expect(page.getByRole('tab', { selected: true })).toHaveText('chat')
+  await expect(selectedTab).toHaveText('chat')
 })
 
 

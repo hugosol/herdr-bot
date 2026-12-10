@@ -9,13 +9,13 @@ beforeEach(() => {
 })
 
 describe('App navigation', () => {
-  it('pi-durable:launch places durable before chat without changing the default on reload', async () => {
+  it('orchestrate:launch places orchestrate before chat without changing the default on reload', async () => {
     // P1/P45: inserting the entry first must not make it the default.
     const user = userEvent.setup()
     const page = render(<App />)
-    expect(within(screen.getByRole('tablist')).getAllByRole('tab').map(tab => tab.textContent)).toEqual(['pi-durable', 'chat', 'zone'])
-    await user.click(screen.getByRole('tab', { name: 'pi-durable' }))
-    expect(screen.getByRole('tab', { name: 'pi-durable' })).toHaveAttribute('aria-selected', 'true')
+    expect(within(screen.getByRole('tablist')).getAllByRole('tab').map(tab => tab.textContent)).toEqual(['orchestrate', 'chat', 'zone'])
+    await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
+    expect(screen.getByRole('tab', { name: 'orchestrate' })).toHaveAttribute('aria-selected', 'true')
     page.unmount()
     render(<App />)
     expect(screen.getByRole('tab', { name: 'chat' })).toHaveAttribute('aria-selected', 'true')
@@ -33,11 +33,11 @@ describe('App navigation', () => {
     await user.keyboard(' ')
     expect(screen.getByTestId('panel-files')).toBeVisible()
     await user.keyboard('{ArrowRight}')
-    expect(screen.getByRole('tab', { name: 'pi-durable' })).toHaveFocus()
+    expect(screen.getByRole('tab', { name: 'orchestrate' })).toHaveFocus()
     await user.keyboard('{ArrowLeft}')
     expect(screen.getByRole('tab', { name: 'zone' })).toHaveFocus()
     await user.keyboard('{Home}')
-    expect(screen.getByRole('tab', { name: 'pi-durable' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tab', { name: 'orchestrate' })).toHaveAttribute('aria-selected', 'true')
     await user.keyboard('{End}')
     expect(screen.getByRole('tab', { name: 'zone' })).toHaveAttribute('aria-selected', 'true')
   })

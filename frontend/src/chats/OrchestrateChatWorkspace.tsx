@@ -1,12 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import Markdown from 'react-markdown'
-import './durable-chat.css'
+import './orchestrate-chat.css'
 import { NativeMapApproval } from './NativeMapApproval'
 import { OperationConfirmation } from './OperationConfirmation'
 import { callStatusLabel, SessionTree } from './SessionTree'
-import { confirmDurableOperation, type DurableConfirmation, fetchDurableTranscript, focusDurableConversation, observeDurableChats, operateDurableChat, sendDurableInput, type DurableChat, type DurableSnapshot, type DurableTranscript } from '../controllers/chatController'
+import { confirmOrchestrateOperation, type OrchestrateConfirmation, fetchOrchestrateTranscript, focusOrchestrateConversation, observeOrchestrateChats, operateOrchestrateChat, sendOrchestrateInput, type OrchestrateChat, type OrchestrateSnapshot, type OrchestrateTranscript } from '../controllers/chatController'
 
-type ToolSummary = NonNullable<DurableSnapshot['tools']>[number]
+type ToolSummary = NonNullable<OrchestrateSnapshot['tools']>[number]
 const markdownComponents = { h1: 'h3', h2: 'h3' } as const
 
 function ToolDetail({ label, text, truncated }: { label: string; text: string; truncated?: boolean }) {
@@ -22,15 +22,15 @@ function toolRow(tool: ToolSummary, historical: boolean) {
     : tool.isError === true ? '错误' : tool.isError === undefined ? '结果未确认' : null
   const hasDetails = tool.argumentsText !== undefined || tool.resultText !== undefined || tool.errorText !== undefined
     || tool.offset !== undefined || tool.limit !== undefined || tool.timeout !== undefined || tool.command !== undefined
-  return <li className="durable-tool" data-error={tool.isError === true} key={`tool:${tool.conversationId}:${tool.entryId}:${tool.callId}`}>
+  return <li className="orchestrate-tool" data-error={tool.isError === true} key={`tool:${tool.conversationId}:${tool.entryId}:${tool.callId}`}>
     <details>
       <summary>
-        <span className="durable-tool-name">{tool.name}</span>
+        <span className="orchestrate-tool-name">{tool.name}</span>
         {description && description !== tool.name && <code>{description}</code>}
-        <span className="durable-tool-status">{historical ? '历史状态：' + tool.status : tool.status}</span>
-        {result && <span className="durable-tool-result">{result}</span>}
+        <span className="orchestrate-tool-status">{historical ? '历史状态：' + tool.status : tool.status}</span>
+        {result && <span className="orchestrate-tool-result">{result}</span>}
       </summary>
-      {hasDetails && <div className="durable-tool-detail" role="region" aria-label="工具详情" tabIndex={0}>
+      {hasDetails && <div className="orchestrate-tool-detail" role="region" aria-label="工具详情" tabIndex={0}>
         {tool.argumentsText !== undefined ? <ToolDetail label="参数" text={tool.argumentsText} truncated={tool.argumentsTruncated} />
           : <>
             {tool.command !== undefined && <ToolDetail label="参数" text={tool.command} />}
@@ -45,7 +45,7 @@ function toolRow(tool: ToolSummary, historical: boolean) {
   </li>
 }
 
-export function DurableTranscriptRows({ transcript, historical = false }: { transcript: DurableTranscript; historical?: boolean }) {
+export function OrchestrateTranscriptRows({ transcript, historical = false }: { transcript: OrchestrateTranscript; historical?: boolean }) {
   const rows = []
   const { messages, tools } = transcript
   let toolIndex = 0
@@ -55,10 +55,10 @@ export function DurableTranscriptRows({ transcript, historical = false }: { tran
       rows.push(toolRow(tool, historical))
       tool = tools?.[++toolIndex]
     }
-    rows.push(<li key={message.entryId} className="durable-message" data-role={message.role}>
-      <span className="durable-message-role">{message.role === 'user' ? '用户' : '助手'}</span>
-      {message.role === 'user' ? <p className="durable-user-text">{message.text}</p>
-        : <div className="durable-markdown"><Markdown skipHtml components={markdownComponents}>{message.text}</Markdown></div>}
+    rows.push(<li key={message.entryId} className="orchestrate-message" data-role={message.role}>
+      <span className="orchestrate-message-role">{message.role === 'user' ? '用户' : '助手'}</span>
+      {message.role === 'user' ? <p className="orchestrate-user-text">{message.text}</p>
+        : <div className="orchestrate-markdown"><Markdown skipHtml components={markdownComponents}>{message.text}</Markdown></div>}
     </li>)
   }
   while (tool) {
@@ -69,7 +69,7 @@ export function DurableTranscriptRows({ transcript, historical = false }: { tran
 }
 
 function TranscriptViewport({ transcript, snapshot, active }: {
-  transcript?: DurableTranscript; snapshot?: DurableSnapshot; active: boolean
+  transcript?: OrchestrateTranscript; snapshot?: OrchestrateSnapshot; active: boolean
 }) {
   const viewport = useRef<HTMLDivElement>(null)
   const content = useRef<HTMLOListElement>(null)
@@ -89,34 +89,34 @@ function TranscriptViewport({ transcript, snapshot, active }: {
     observer.observe(content.current!)
     return () => observer.disconnect()
   }, [active])
-  return <div className="durable-timeline">
-    <div className="durable-transcript-scroll" ref={viewport} tabIndex={0} role="region" aria-label="对话阅读区"
+  return <div className="orchestrate-timeline">
+    <div className="orchestrate-transcript-scroll" ref={viewport} tabIndex={0} role="region" aria-label="对话阅读区"
       onScroll={event => {
         const element = event.currentTarget
         following.current = element.scrollHeight - element.scrollTop - element.clientHeight < 64
         setReadingEarlier(!following.current)
       }}>
-      <ol className="durable-transcript" role="list" aria-label="对话正文" ref={content}>
-        {transcript && <DurableTranscriptRows transcript={transcript} />}
-        {snapshot?.streamingText && <li className="durable-message" data-role="assistant">
-          <span className="durable-message-role">助手（生成中）</span>
-          <div className="durable-markdown"><Markdown skipHtml components={markdownComponents}>{snapshot.streamingText}</Markdown></div>
+      <ol className="orchestrate-transcript" role="list" aria-label="对话正文" ref={content}>
+        {transcript && <OrchestrateTranscriptRows transcript={transcript} />}
+        {snapshot?.streamingText && <li className="orchestrate-message" data-role="assistant">
+          <span className="orchestrate-message-role">助手（生成中）</span>
+          <div className="orchestrate-markdown"><Markdown skipHtml components={markdownComponents}>{snapshot.streamingText}</Markdown></div>
         </li>}
       </ol>
       {!transcript?.messages.length && !transcript?.tools?.length && !snapshot?.streamingText &&
-        <p className="durable-transcript-empty">{transcript ? '还没有消息，从下方开始对话。' : '正在读取对话正文…'}</p>}
+        <p className="orchestrate-transcript-empty">{transcript ? '还没有消息，从下方开始对话。' : '正在读取对话正文…'}</p>}
     </div>
-    {readingEarlier && <div className="durable-jump"><button type="button" onClick={() => {
+    {readingEarlier && <div className="orchestrate-jump"><button type="button" onClick={() => {
       following.current = true; followLatest(); setReadingEarlier(false)
     }}>回到最新 ↓</button></div>}
   </div>
 }
 
-function mergeMessages(left: DurableTranscript['messages'], right: DurableTranscript['messages']) {
+function mergeMessages(left: OrchestrateTranscript['messages'], right: OrchestrateTranscript['messages']) {
   const [base, extra] = left.length >= right.length ? [left, right] : [right, left]
   // Snapshots normally repeat a bounded tail. Search the shorter list and
   // avoid copying the transcript unless at least one entry is new to it.
-  let missing: DurableTranscript['messages'] | undefined
+  let missing: OrchestrateTranscript['messages'] | undefined
   for (const message of extra) {
     let lo = 0
     let hi = base.length
@@ -130,7 +130,7 @@ function mergeMessages(left: DurableTranscript['messages'], right: DurableTransc
   return missing ? base.concat(missing).sort((a, b) => a.entryId - b.entryId) : base
 }
 
-function mergeTranscript(older: DurableTranscript | undefined, newer: DurableTranscript): DurableTranscript {
+function mergeTranscript(older: OrchestrateTranscript | undefined, newer: OrchestrateTranscript): OrchestrateTranscript {
   if (!older) return { messages: newer.messages, tools: newer.tools }
   const messages = mergeMessages(older.messages, newer.messages)
   if (!older.tools?.length) return { messages, tools: newer.tools }
@@ -149,8 +149,8 @@ function mergeTranscript(older: DurableTranscript | undefined, newer: DurableTra
 }
 
 type PendingInput = { requestId: string; text: string }
-const pendingPrefix = (chat: Pick<DurableChat, 'chatId' | 'runId'>) => `pi-durable:pending:${chat.chatId}:${chat.runId}:`
-const pendingKey = (chat: Pick<DurableChat, 'chatId' | 'runId'>, conversationId: number) => pendingPrefix(chat) + conversationId
+const pendingPrefix = (chat: Pick<OrchestrateChat, 'chatId' | 'runId'>) => `orchestrate:pending:${chat.chatId}:${chat.runId}:`
+const pendingKey = (chat: Pick<OrchestrateChat, 'chatId' | 'runId'>, conversationId: number) => pendingPrefix(chat) + conversationId
 const UNKNOWN_INPUT = '未确认输入是否提交；不自动重发。'
 
 function storedInput(key: string): PendingInput | undefined {
@@ -164,7 +164,7 @@ function forgetInput(key: string, requestId?: string) {
   } catch { /* The server's receipt remains authoritative. */ }
 }
 
-function forgetChatInputs(chat: Pick<DurableChat, 'chatId' | 'runId'>) {
+function forgetChatInputs(chat: Pick<OrchestrateChat, 'chatId' | 'runId'>) {
   try {
     const prefix = pendingPrefix(chat)
     for (let index = localStorage.length - 1; index >= 0; index -= 1) {
@@ -185,13 +185,13 @@ type ComposerState = {
 const emptyComposer = (): ComposerState => ({ draft: '', submitting: false, accepted: false, error: null })
 
 function Composer({ chat, conversationId, unavailable, focusPending = false }: {
-  chat: DurableChat; conversationId: number; unavailable: boolean; focusPending?: boolean
+  chat: OrchestrateChat; conversationId: number; unavailable: boolean; focusPending?: boolean
 }) {
   const [states, setStates] = useState<Record<number, ComposerState>>({})
   const current = states[conversationId] ?? emptyComposer()
   const { pending, submitting, accepted, error } = current
   const disabled = submitting || unavailable || focusPending
-  const inputId = 'durable-input-' + chat.chatId + '-' + conversationId
+  const inputId = 'orchestrate-input-' + chat.chatId + '-' + conversationId
 
   // A stored send belongs to the conversation that dispatched it, not to
   // whichever conversation is selected when the page reloads.
@@ -230,7 +230,7 @@ function Composer({ chat, conversationId, unavailable, focusPending = false }: {
       }
     }
     update(target, value => ({ ...value, submitting: true, accepted: false, error: null }))
-    const result = await sendDurableInput(chat, input.requestId, input.text, target)
+    const result = await sendOrchestrateInput(chat, input.requestId, input.text, target)
     if (result.kind === 'ok') {
       forgetInput(key, input.requestId)
       update(target, value => ({ ...value, submitting: false, pending: undefined, accepted: true,
@@ -244,7 +244,7 @@ function Composer({ chat, conversationId, unavailable, focusPending = false }: {
     }
   }
 
-  return <form className="durable-composer" onSubmit={event => {
+  return <form className="orchestrate-composer" onSubmit={event => {
     event.preventDefault()
     if (!disabled && !pending && current.draft.trim() !== '') void submit()
   }}>
@@ -260,7 +260,7 @@ function Composer({ chat, conversationId, unavailable, focusPending = false }: {
         const draft = event.target.value
         update(conversationId, value => ({ ...value, draft, accepted: false }))
       }} />
-    <div className="durable-composer-footer">
+    <div className="orchestrate-composer-footer">
       <span id={inputId + '-hint'}>{focusPending ? '正在切换 conversation；确认后才能输入。'
         : unavailable ? '当前运行不可输入；请查看会话状态。' : 'Enter 换行 · Ctrl / ⌘ + Enter 发送'}</span>
       <button type="submit" className="zone-register"
@@ -268,7 +268,7 @@ function Composer({ chat, conversationId, unavailable, focusPending = false }: {
         {submitting ? '提交中…' : '发送'}
       </button>
     </div>
-    {accepted && <p className="durable-input-receipt" role="status">输入已接纳，回复以对话正文为准。</p>}
+    {accepted && <p className="orchestrate-input-receipt" role="status">输入已接纳，回复以对话正文为准。</p>}
     {pending && <button type="button" className="zone-dialog__cancel" disabled={disabled}
       onClick={() => void submit(pending)}>按同一请求重传</button>}
     {(error || pending) && <p className="zone-feedback" role="alert">{pending && UNKNOWN_INPUT}{pending && error && ' '}{error}</p>}
@@ -277,7 +277,7 @@ function Composer({ chat, conversationId, unavailable, focusPending = false }: {
 
 const UNKNOWN_CONFIRMATION = '未确认审核结果；不自动重发。'
 
-type NativeConfirmation = Extract<DurableConfirmation, { replaySafe: true }>
+type NativeConfirmation = Extract<OrchestrateConfirmation, { replaySafe: true }>
 
 type NativeApprovalIntent = Pick<NativeConfirmation, 'confirmationId' | 'title'> & {
   approved: boolean
@@ -295,9 +295,9 @@ function storedApprovalIntents(key: string): NativeApprovalIntent[] {
 }
 
 function NativeConfirmationQueue({ chat, confirmations, active }: {
-  chat: DurableChat; confirmations?: NativeConfirmation[]; active: boolean
+  chat: OrchestrateChat; confirmations?: NativeConfirmation[]; active: boolean
 }) {
-  const key = `pi-durable:approval-intents:${chat.chatId}`
+  const key = `orchestrate:approval-intents:${chat.chatId}`
   const [intents, setIntents] = useState(() => {
     try { return storedApprovalIntents(key) } catch { return [] }
   })
@@ -337,12 +337,12 @@ function NativeConfirmationQueue({ chat, confirmations, active }: {
     inFlight.current = true
     setSending(id)
     setFeedback(undefined)
-    const receipt = await confirmDurableOperation(chat, id, approved, parameters)
+    const receipt = await confirmOrchestrateOperation(chat, id, approved, parameters)
     inFlight.current = false
     setSending(undefined)
     if (receipt.kind === 'rejected') {
       setFeedback({ id, message: receipt.message, error: true })
-      if (receipt.code === 'durable-parameter-invalid') {
+      if (receipt.code === 'orchestrate-parameter-invalid') {
         try {
           const remaining = storedApprovalIntents(key).filter(item => item.confirmationId !== id || item.approved !== approved)
           if (remaining.length) localStorage.setItem(key, JSON.stringify(remaining))
@@ -351,7 +351,7 @@ function NativeConfirmationQueue({ chat, confirmations, active }: {
         } catch { /* The form remains available for a new attempt. */ }
       }
     }
-    if (receipt.kind !== 'ok' && !(receipt.kind === 'rejected' && receipt.code === 'durable-approval-unavailable')) return
+    if (receipt.kind !== 'ok' && !(receipt.kind === 'rejected' && receipt.code === 'orchestrate-approval-unavailable')) return
 
     setSettled(current => new Set(current).add(id))
     drafts.current.delete(id)
@@ -364,7 +364,7 @@ function NativeConfirmationQueue({ chat, confirmations, active }: {
     if (receipt.kind === 'ok' && approved) { setFeedback({ id, message: '批准已提交，不代表业务已完成。' }); return }
     if (receipt.kind !== 'ok') return
     if (rejection?.trim()) {
-      const sent = await sendDurableInput(chat, `approval-feedback:${id}`, rejection)
+      const sent = await sendOrchestrateInput(chat, `approval-feedback:${id}`, rejection)
       if (sent.kind !== 'ok') { setFeedback({ id, error: true, message: sent.kind === 'rejected' ? sent.message : '拒绝已提交；反馈未确认。' }); return }
     }
     setFeedback({ id, message: '已拒绝本次操作。' })
@@ -415,8 +415,8 @@ type Operation = { pending?: boolean; error?: string }
 type Operations = Partial<Record<'abort' | 'release', Operation>>
 
 type ViewState = {
-  snapshot?: DurableSnapshot
-  transcript?: DurableTranscript
+  snapshot?: OrchestrateSnapshot
+  transcript?: OrchestrateTranscript
   transcriptConversationId?: number
   focusedConversationId?: number
   focusConfirmed?: number
@@ -425,7 +425,7 @@ type ViewState = {
   historyError?: string
 }
 
-function tabFeedback(snapshot: DurableSnapshot | undefined, launch: DurableChat, operations?: Operations) {
+function tabFeedback(snapshot: OrchestrateSnapshot | undefined, launch: OrchestrateChat, operations?: Operations) {
   if (snapshot?.confirmations?.length && snapshot.status === 'ready') return { kind: 'working', text: '等待审核' }
   if (operations?.release?.error || snapshot?.releaseFailure) return { kind: 'failure', text: '释放未确认' }
   if (operations?.release?.pending || snapshot?.status === 'releasing') return { kind: 'working', text: '释放中' }
@@ -441,8 +441,8 @@ function tabFeedback(snapshot: DurableSnapshot | undefined, launch: DurableChat,
   return null
 }
 
-export function DurableChatWorkspace({ chats, selectedId, active = true, onSelect, onReleased }: {
-  chats: DurableChat[]
+export function OrchestrateChatWorkspace({ chats, selectedId, active = true, onSelect, onReleased }: {
+  chats: OrchestrateChat[]
   selectedId: string | null
   active?: boolean
   onSelect: (id: string) => void
@@ -454,7 +454,7 @@ export function DurableChatWorkspace({ chats, selectedId, active = true, onSelec
   const viewsRef = useRef(views)
   viewsRef.current = views
 
-  function forget(chat: DurableChat) {
+  function forget(chat: OrchestrateChat) {
     const { chatId, runId } = chat
     forgetChatInputs(chat)
     setViews(({ [runId]: _, ...current }) => current)
@@ -462,13 +462,13 @@ export function DurableChatWorkspace({ chats, selectedId, active = true, onSelec
     onReleased(chatId, runId)
   }
 
-  async function focusConversation(chat: DurableChat, conversationId: number) {
+  async function focusConversation(chat: OrchestrateChat, conversationId: number) {
     const view = viewsRef.current[chat.runId]
     if (view?.focusPending || (view?.focusedConversationId ?? chat.conversationId) === conversationId) return
     setViews(current => ({ ...current, [chat.runId]: {
       ...current[chat.runId], focusPending: true, focusError: undefined,
     } }))
-    const result = await focusDurableConversation(chat, conversationId)
+    const result = await focusOrchestrateConversation(chat, conversationId)
     if (result.kind !== 'ok') {
       setViews(current => {
         const currentView = current[chat.runId]
@@ -488,7 +488,7 @@ export function DurableChatWorkspace({ chats, selectedId, active = true, onSelec
         transcript: sameConversation ? currentView.transcript : undefined, historyError: undefined,
       } }
     })
-    const history = await fetchDurableTranscript(chat.chatId, conversationId === chat.conversationId ? undefined : conversationId)
+    const history = await fetchOrchestrateTranscript(chat.chatId, conversationId === chat.conversationId ? undefined : conversationId)
     const wrongConversation = history.kind === 'ok' &&
       (history.value.transcriptConversationId ?? chat.conversationId) !== conversationId
     if (history.kind !== 'ok' || wrongConversation) {
@@ -508,9 +508,9 @@ export function DurableChatWorkspace({ chats, selectedId, active = true, onSelec
     })
   }
 
-  async function operate(chat: DurableChat, kind: 'abort' | 'release') {
+  async function operate(chat: OrchestrateChat, kind: 'abort' | 'release') {
     setOperations(current => ({ ...current, [chat.runId]: { ...current[chat.runId], [kind]: { pending: true } } }))
-    const result = await operateDurableChat(chat, kind)
+    const result = await operateOrchestrateChat(chat, kind)
     if (result.kind === 'ok' && kind === 'release') {
       forget(chat)
       return
@@ -526,7 +526,7 @@ export function DurableChatWorkspace({ chats, selectedId, active = true, onSelec
     let connection = 0
     let observing = true
     const retired = new Set<string>()
-    const stop = observeDurableChats(chats, (runId, snapshot) => {
+    const stop = observeOrchestrateChats(chats, (runId, snapshot) => {
       if (!observing || retired.has(runId)) return
       if (snapshot.status === 'released') {
         const chat = chats.find(item => item.runId === runId)
@@ -562,7 +562,7 @@ export function DurableChatWorkspace({ chats, selectedId, active = true, onSelec
       const started = ++connection
       for (const chat of chats) {
         const conversationId = viewsRef.current[chat.runId]?.focusedConversationId ?? chat.conversationId
-        void fetchDurableTranscript(chat.chatId, conversationId === chat.conversationId ? undefined : conversationId).then(result => {
+        void fetchOrchestrateTranscript(chat.chatId, conversationId === chat.conversationId ? undefined : conversationId).then(result => {
           if (!observing || started !== connection || retired.has(chat.runId)) return
           setViews(current => {
             const view = current[chat.runId]
@@ -581,17 +581,17 @@ export function DurableChatWorkspace({ chats, selectedId, active = true, onSelec
     })
     return () => { observing = false; stop() }
   }, [chats, onReleased])
-  if (chats.length === 0) return <div className="durable-workspace-empty">
+  if (chats.length === 0) return <div className="orchestrate-workspace-empty">
     <h2>从一条消息开始</h2>
-    <p>尚无打开的 pi-durable Chat。</p>
+    <p>尚无打开的 orchestrate Chat。</p>
     <p>发起 Chat 开始对话，或从历史中恢复已有对话。</p>
   </div>
-  return <div className="durable-workspace" data-list-open={listOpen}>
-    <button type="button" className="durable-switcher" aria-expanded={listOpen} aria-controls="durable-chat-list"
+  return <div className="orchestrate-workspace" data-list-open={listOpen}>
+    <button type="button" className="orchestrate-switcher" aria-expanded={listOpen} aria-controls="orchestrate-chat-list"
       onClick={() => setListOpen(!listOpen)}>{listOpen ? '收起会话列表' : '切换会话'} · {chats.length}</button>
-    <aside className="durable-chat-list" id="durable-chat-list" aria-label="打开的会话">
+    <aside className="orchestrate-chat-list" id="orchestrate-chat-list" aria-label="打开的会话">
     <h2>打开的会话 <span>{chats.length}</span></h2>
-    <div className="durable-chat-tabs" role="tablist" aria-label="pi-durable Chats" aria-orientation="vertical"
+    <div className="orchestrate-chat-tabs" role="tablist" aria-label="orchestrate Chats" aria-orientation="vertical"
       onKeyDown={event => {
         if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return
         event.preventDefault()
@@ -599,23 +599,23 @@ export function DurableChatWorkspace({ chats, selectedId, active = true, onSelec
         const next = event.key === 'Home' ? 0 : event.key === 'End' ? chats.length - 1
           : (index + (event.key === 'ArrowDown' ? 1 : -1) + chats.length) % chats.length
         onSelect(chats[next].chatId)
-        document.getElementById('durable-tab-' + chats[next].chatId)?.focus()
+        document.getElementById('orchestrate-tab-' + chats[next].chatId)?.focus()
       }}>
       {chats.map(chat => {
         const feedback = tabFeedback(views[chat.runId]?.snapshot, chat, operations[chat.runId])
-        const statusId = 'durable-status-' + chat.chatId
+        const statusId = 'orchestrate-status-' + chat.chatId
         return <button key={chat.chatId} type="button" role="tab"
-          className="zone-dialog__cancel" id={'durable-tab-' + chat.chatId}
+          className="zone-dialog__cancel" id={'orchestrate-tab-' + chat.chatId}
           aria-label={chat.name} aria-describedby={feedback ? statusId : undefined}
-          aria-selected={selectedId === chat.chatId} aria-controls={'durable-chat-' + chat.chatId}
+          aria-selected={selectedId === chat.chatId} aria-controls={'orchestrate-chat-' + chat.chatId}
           tabIndex={selectedId === chat.chatId ? 0 : -1}
           onClick={() => {
             onSelect(chat.chatId)
-            if (listOpen) document.querySelector<HTMLButtonElement>('.durable-switcher')?.focus()
+            if (listOpen) document.querySelector<HTMLButtonElement>('.orchestrate-switcher')?.focus()
             setListOpen(false)
           }}>
-          <span className="durable-chat-name">{chat.name}</span>
-          {feedback && <span id={statusId} className="durable-tab-status" data-kind={feedback.kind}>{feedback.text}</span>}
+          <span className="orchestrate-chat-name">{chat.name}</span>
+          {feedback && <span id={statusId} className="orchestrate-tab-status" data-kind={feedback.kind}>{feedback.text}</span>}
         </button>
       })}
     </div>
@@ -636,14 +636,14 @@ export function DurableChatWorkspace({ chats, selectedId, active = true, onSelec
       const feedback = tabFeedback(snapshot, chat, operation)
       const isSelected = active && selectedId === chat.chatId
       const canConfirm = isSelected && !unavailable
-      return <section className="durable-conversation" key={chat.runId} role="tabpanel" id={'durable-chat-' + chat.chatId}
-        aria-labelledby={'durable-tab-' + chat.chatId} hidden={selectedId !== chat.chatId}>
-        <header className="durable-conversation-header">
-        <div className="durable-conversation-heading"><h2>{chat.name}</h2>
+      return <section className="orchestrate-conversation" key={chat.runId} role="tabpanel" id={'orchestrate-chat-' + chat.chatId}
+        aria-labelledby={'orchestrate-tab-' + chat.chatId} hidden={selectedId !== chat.chatId}>
+        <header className="orchestrate-conversation-header">
+        <div className="orchestrate-conversation-heading"><h2>{chat.name}</h2>
           <p data-kind={feedback?.kind}>{feedback?.text ?? (snapshot ? '等待输入' : '正在连接…')}</p>
-          <p className="durable-model-settings"><span>模型：{chat.model}</span><span>思考强度：{chat.thinking}</span></p>
+          <p className="orchestrate-model-settings"><span>模型：{chat.model}</span><span>思考强度：{chat.thinking}</span></p>
         </div>
-        <div className="durable-chat-actions">
+        <div className="orchestrate-chat-actions">
           <button type="button" className="zone-dialog__cancel" disabled={unavailable} onClick={() => void operate(chat, 'abort')}>中止</button>
           <button type="button" className="zone-dialog__cancel" disabled={releasing} onClick={() => void operate(chat, 'release')}>释放会话</button>
         </div>
@@ -652,7 +652,7 @@ export function DurableChatWorkspace({ chats, selectedId, active = true, onSelec
           focusedConversationId={focusedConversationId}
           disabled={unavailable || focusPending}
           onFocus={conversationId => void focusConversation(chat, conversationId)} />
-        {snapshot?.workflow && snapshot.workflow.calls.length > 0 && <details className="durable-workflow">
+        {snapshot?.workflow && snapshot.workflow.calls.length > 0 && <details className="orchestrate-workflow">
           <summary>运行概要 · {snapshot.workflow.calls.length}</summary>
           <p>会话空闲不表示流程结束。外部节点不会随内部取消自动停止。</p>
           {snapshot.workflow.calls.map(call => <section key={call.callId} aria-label={call.mapTitle + ' ' + call.callId}>
@@ -668,7 +668,7 @@ export function DurableChatWorkspace({ chats, selectedId, active = true, onSelec
             <WorkflowOutputs outputs={call.outputs} />
           </section>)}
         </details>}
-        <div className="durable-conversation-alerts">
+        <div className="orchestrate-conversation-alerts">
         {releaseError && <p role="alert">{releaseError}</p>}
         {abortError && <p role="alert">{abortError}</p>}
         {chat.initialInputFailure && <p role="alert">{chat.initialInputFailure.message}</p>}
