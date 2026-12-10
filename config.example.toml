@@ -74,7 +74,6 @@ codebase_memory_mcp = 'E:/tools/codebase-memory-mcp'
 pi_extensions = 'E:/projects/pi-extension'
 
 [features.suite.repositories]
-artideck = 'E:/projects/artideck'
 modern_web_guidance = 'E:/projects/modern-web-guidance-src'
 
 [features.cleanup]
