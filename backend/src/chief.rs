@@ -124,18 +124,23 @@ impl Authority {
         })
     }
     #[cfg(windows)]
-    pub(crate) fn register_durable(&self, chat_id: &str) -> Result<String, Error> {
-        self.with(|current, ledger, access| {
-            if let Some(claim) = current.as_ref() {
-                if claim.chat_id.as_deref() == Some(chat_id) && claim.phase == "registered" {
-                    return Ok(claim.claim_id.clone());
-                }
-                return Err(Error::Occupied);
-            }
-            self.remember(access, ledger, chat_id)?;
+    pub(crate) fn reserve_durable(&self, chat_id: &str, restoring: bool) -> Result<String, Error> {
+        self.with(|current, _, _| {
+            if current.is_some() { return Err(Error::Occupied); }
             let claim_id = crate::chats::new_creation_id();
-            *current = Some(Claim { claim_id: claim_id.clone(), creation_id: None, chat_id: Some(chat_id.into()), phase: "registered".into() });
+            let phase = if restoring { "resuming" } else { "starting" };
+            *current = Some(Claim { claim_id: claim_id.clone(), creation_id: None, chat_id: Some(chat_id.into()), phase: phase.into() });
             Ok(claim_id)
+        })
+    }
+    #[cfg(windows)]
+    pub(crate) fn register_durable(&self, chat_id: &str, claim_id: &str) -> Result<(), Error> {
+        self.with(|current, ledger, access| {
+            let claim = current.as_mut().filter(|claim| claim.claim_id == claim_id && claim.chat_id.as_deref() == Some(chat_id))
+                .ok_or(Error::NotCurrent)?;
+            self.remember(access, ledger, chat_id)?;
+            claim.phase = "registered".into();
+            Ok(())
         })
     }
     pub fn register(&self, chat_id: &str) -> Result<(),Error> {

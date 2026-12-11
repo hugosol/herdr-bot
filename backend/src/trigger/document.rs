@@ -222,11 +222,8 @@ fn check_edit(before: &RawValue, after: &RawValue) -> Result<bool, Error> {
     let after: Value = serde_json::from_str(after.get()).map_err(Error::File)?;
     let original_action = &before["action"];
     let updated_action = &after["action"];
-    if before["id"] != after["id"] || before["fallbacks"] != after["fallbacks"]
-        || original_action["type"] != updated_action["type"]
-        || (original_action["type"] == "send_message" && original_action["target"] != updated_action["target"])
-    {
-        return Err(Error::invalid("trigger-edit-read-only", "规则 ID、降级链、动作类型和消息接收目标不能修改。"));
+    if before["id"] != after["id"] || before["fallbacks"] != after["fallbacks"] {
+        return Err(Error::invalid("trigger-edit-read-only", "规则 ID 和降级链不能修改。"));
     }
     Ok(original_action != updated_action)
 }

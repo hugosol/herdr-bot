@@ -592,6 +592,16 @@ async fn trigger_validation_accepts_durable_map_parameters() {
     missing["parameters"]["clone_request"].as_object_mut().unwrap().remove("parent_directory");
     let response = post_json_over_tcp(server.addr(), "/api/triggers/validate-action", &json!({"action": missing}).to_string()).await;
     assert_eq!(response.status, 400, "{}", response.body);
+
+    drop(server);
+    let local = setup.fixture.path("local/override.toml");
+    let config = fs::read_to_string(&local).unwrap();
+    let without_native = config.lines().filter(|line| !line.starts_with("core.chat.pi-durable.native_workflow")).collect::<Vec<_>>().join("\n");
+    fs::write(local, without_native).unwrap();
+    let server = Backend::start(&setup.fixture, &setup.source).await;
+    let response = post_json_over_tcp(server.addr(), "/api/triggers/validate-action", &json!({"action": action}).to_string()).await;
+    assert_eq!(body(response, 400)["code"], "durable-workflow-not-configured");
+    assert_eq!(body(get_over_tcp(server.addr(), CREATE).await, 200)["chats"], json!([]));
 }
 
 #[tokio::test]
@@ -634,8 +644,170 @@ async fn durable_trigger_starts_a_manager_map() {
     }
     let manager = manager.expect("durable trigger manager did not start");
     let id = manager["chatId"].as_str().unwrap();
-    let release = post_json_over_tcp(server.addr(), &format!("/api/chats/orchestrate/{id}/release"), &json!({"runId": manager["runId"]}).to_string()).await;
-    assert_eq!(release.status, 200, "{}", release.body);
+    let manager_url = format!("{CREATE}/{id}");
+    let manager_view = body(get_over_tcp(server.addr(), &manager_url).await, 200);
+    assert_eq!(manager_view["purpose"], "manager");
+    assert_eq!(manager_view["sourceTaskId"], "manager");
+    assert_eq!(manager_view["zoneId"], "runtime-zone");
+    let process = OwnedNode::open(&manager);
+    body(post_json_over_tcp(server.addr(), &format!("{manager_url}/release"), &json!({"runId":manager["runId"]}).to_string()).await, 200);
+    process.assert_exited().await;
+    let resumed = body(post_json_over_tcp(server.addr(), &format!("{manager_url}/resume"), "{}").await, 201);
+    let process = OwnedNode::open(&resumed);
+    assert_eq!(resumed["conversationId"], manager["conversationId"]);
+    assert_eq!(resumed["messages"][0]["text"], "Trigger input");
+    assert_eq!(resumed["messages"][1]["text"], "Read the parameter");
+    let parameters: Value = serde_json::from_str(resumed["messages"][2]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(parameters, json!({"clone_request":{"github_url":"https://github.com/example/repo","parent_directory":zone}}));
+    body(post_json_over_tcp(server.addr(), &format!("{manager_url}/release"), &json!({"runId":resumed["runId"]}).to_string()).await, 200);
+    process.assert_exited().await;
+    drop(server);
+    setup.fixture.close();
+}
+
+#[tokio::test]
+async fn durable_trigger_launches_and_messages_one_native_chief() {
+    use chrono::{DateTime, Utc};
+    use herdr_bot::trigger::{Clock, ClockSample, start_with_clock};
+    use std::{future::pending, sync::Arc};
+    use tokio::sync::mpsc;
+
+    struct TriggerClock(ClockSample, mpsc::UnboundedReceiver<ClockSample>);
+    impl Clock for TriggerClock {
+        fn sample(&self) -> ClockSample { self.0 }
+        async fn sleep(&mut self, _: Duration) {
+            self.0 = match self.1.recv().await { Some(sample) => sample, None => pending().await };
+        }
+    }
+
+    const PEER: &str = r#"
+import assert from 'node:assert/strict';
+import { appendFileSync, existsSync, writeFileSync } from 'node:fs';
+import { createInterface } from 'node:readline';
+import { setTimeout } from 'node:timers/promises';
+const lines = createInterface({ input: process.stdin })[Symbol.asyncIterator]();
+const { chatId, runId, database, conversationId = 1, nativeWorkflow, nativeMap, model, thinking } = JSON.parse((await lines.next()).value);
+assert.ok(nativeWorkflow.module);
+assert.equal(nativeMap, undefined);
+assert.equal(model, 'fixture/mechanical');
+assert.equal(thinking, 'high');
+const send = frame => process.stdout.write(JSON.stringify({ chatId, runId, ...frame }) + '\n');
+if (!existsSync(database)) writeFileSync(database, 'owned fixture conversation');
+appendFileSync('chief-starts.jsonl', JSON.stringify({ chatId, runId }) + '\n');
+while (!existsSync('chief-ready')) await setTimeout(5);
+send({ type: 'ready', conversationId, pid: process.pid });
+for await (const line of lines) {
+  const { type, commandId, requestId, text } = JSON.parse(line);
+  if (type === 'resume') continue;
+  assert.equal(type, 'input');
+  appendFileSync('chief-input.jsonl', JSON.stringify({ chatId, runId, requestId, text }) + '\n');
+  send({ type: 'inputAccepted', commandId, submissionId: commandId });
+  send({ type: 'inputCompleted', requestId });
+}
+"#;
+
+    let setup = SchedulerFixture::with_driver(PEER);
+    let fixture = &setup.fixture;
+    let config = Config::load(&setup.source).unwrap();
+    let sessions = Arc::new(herdr_bot::sessions::SessionsState::with_policy(config.sessions.policy()));
+    let (app, state) = herdr_bot::app_with_state(&config, Arc::new(herdr_bot::SystemPowerOff), sessions);
+    let server = TestServer::start_with_state(app, &state).await;
+    let addr = server.addr();
+    body(post_json_over_tcp(addr, "/api/zones", &json!({"id":"runtime-zone", "path":fixture.path("zone")}).to_string()).await, 200);
+    let tasks = body(post_json_over_tcp(addr, "/api/tasks", &json!({"name":"Fixture Chief", "chatName":"Default Chief", "taskType":"chief",
+        "agent":"pi-durable", "model":"gpt-6.2-sol", "thinking":"high", "prompt":"not the snapshotted prompt"}).to_string()).await, 200);
+    let task = tasks["tasks"].as_array().unwrap().iter().find(|task| task["name"] == "Fixture Chief").unwrap();
+    fs::write(config.scheduler.bot_directory.join("chief.json"), json!({"id":"chief", "name":"Chief", "when":"",
+        "description":"", "input_rule":"", "output_rule":"", "task_id":task["id"]}).to_string()).unwrap();
+    let manual = json!({"taskId":task["id"], "zoneId":"runtime-zone", "purpose":"chief"}).to_string();
+    let brief = fixture.path("zone").join("brief.txt");
+    fs::write(&brief, "real named material").unwrap();
+    let call = |text| json!({"type":"call_bot", "bot_id":"chief", "zone_id":"runtime-zone", "input":text,
+        "file_inputs":[{"id":"brief", "zone_id":"runtime-zone", "path":"brief.txt"}],
+        "task_launch":{"agent":"pi-durable", "model":"gpt-6.2-sol", "thinking":"high", "prompt":"Scheduled instructions", "chatNameRule":"Scheduled Chief"}});
+    let current = |text| json!({"type":"send_message", "target":{"type":"current_chief"}, "input":text});
+    let fallback = |error, action| json!({"on":{"domain":"chat", "error":error}, "action":action});
+    let origin: DateTime<Utc> = "2099-02-01T00:00:00Z".parse().unwrap();
+    let wall = |second| origin + chrono::Duration::seconds(second);
+    let rule = |id, second, action, fallbacks| json!({
+        "id":id,"enabled":true,"condition":{"type":"once","at":wall(second).to_rfc3339()},"action":action,"fallbacks":fallbacks,
+    });
+    let from_absent = rule("absent", 1, current("must not be replayed"), json!([fallback("ChiefAbsent", call("  first input\nkeep whitespace  "))]));
+    let occupied = rule("occupied", 2, call("must not launch another chief"), json!([fallback("ChiefAlreadyExists", current("occupied fallback input"))]));
+    let mut fixed = rule("fixed", 3, current("send once to the explicit Chat"), json!([]));
+    fs::write(fixture.path("meta-data/triggers.json"), json!([from_absent, occupied, fixed]).to_string()).unwrap();
+    let (ticks, samples) = mpsc::unbounded_channel();
+    start_with_clock(state, TriggerClock(ClockSample::new(origin, Duration::ZERO), samples));
+    let tick = |second| ticks.send(ClockSample::new(wall(second), Duration::from_secs(second as u64))).unwrap();
+    let wait_records = |file: &str, count| {
+        let path = fixture.path(file);
+        async move {
+            timeout(WAIT, async {
+                loop {
+                    let records = fs::read_to_string(&path).unwrap_or_default().lines()
+                        .filter_map(|line| serde_json::from_str::<Value>(line).ok()).collect::<Vec<_>>();
+                    if records.len() >= count { return records; }
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            }).await.unwrap_or_else(|_| panic!("missing native records in {path:?}"))
+        }
+    };
+    let claim = || async { body(get_over_tcp(addr, "/api/chief").await, 200)["current"].clone() };
+
+    tick(1);
+    let starts = wait_records("zone/chief-starts.jsonl", 1).await;
+    let id = starts[0]["chatId"].as_str().unwrap();
+    let run_id = &starts[0]["runId"];
+    let url = format!("{CREATE}/{id}");
+    assert_eq!(claim().await["phase"], "starting");
+    body(post_json_over_tcp(addr, CREATE, &manual).await, 409);
+    fs::write(fixture.path("zone/chief-ready"), "").unwrap();
+    let initial = wait_records("zone/chief-input.jsonl", 1).await;
+    assert_eq!(initial[0]["text"], format!("Scheduled instructions\n\n[Named file inputs]\nbrief: {}\n[/Named file inputs]\n\n  first input\nkeep whitespace  ", brief.display()));
+    let active = body(get_over_tcp(addr, &url).await, 200);
+    let process = OwnedNode::open(&active);
+    assert_eq!(active["purpose"], "chief");
+    assert_eq!(active["sourceTaskId"], task["id"]);
+    assert_eq!(active["name"], "Scheduled Chief");
+    assert_eq!(claim().await["target"]["chatId"], id);
+
+    let doc = body(get_over_tcp(addr, "/api/triggers").await, 200);
+    fixed["action"]["target"] = json!({"type":"chat", "chat_id":id});
+    body(post_json_over_tcp(addr, "/api/triggers/save", &json!({"revision":doc["revision"],"index":2,"definition":fixed}).to_string()).await, 200);
+    tick(2);
+    assert_eq!(wait_records("zone/chief-input.jsonl", 2).await[1]["text"], "occupied fallback input");
+    tick(3);
+    let records = wait_records("zone/chief-input.jsonl", 3).await;
+    assert_eq!(records.iter().map(|input| input["text"].as_str().unwrap()).collect::<Vec<_>>(), [
+        initial[0]["text"].as_str().unwrap(), "occupied fallback input", "send once to the explicit Chat",
+    ]);
+    assert!(records.iter().all(|input| input["chatId"] == id && input["runId"] == *run_id));
+    assert_ne!(records[0]["requestId"], records[1]["requestId"]);
+    assert_ne!(records[1]["requestId"], records[2]["requestId"]);
+    assert_eq!(body(get_over_tcp(addr, CREATE).await, 200)["chats"].as_array().unwrap().len(), 1);
+
+    body(post_json_over_tcp(addr, &format!("{url}/release"), &json!({"runId":run_id}).to_string()).await, 200);
+    process.assert_exited().await;
+    assert!(claim().await.is_null());
+    fs::remove_file(fixture.path("zone/chief-ready")).unwrap();
+    let resume_url = format!("{url}/resume");
+    let restore = tokio::spawn(async move { post_json_over_tcp(addr, &resume_url, "{}").await });
+    let starts = wait_records("zone/chief-starts.jsonl", 2).await;
+    assert_eq!(starts[1]["chatId"], id);
+    assert_ne!(starts[1]["runId"], *run_id);
+    assert_eq!(claim().await["phase"], "resuming");
+    body(post_json_over_tcp(addr, CREATE, &manual).await, 409);
+    fs::write(fixture.path("zone/chief-ready"), "").unwrap();
+    let resumed = body(timeout(WAIT, restore).await.unwrap().unwrap(), 201);
+    let process = OwnedNode::open(&resumed);
+    assert_eq!(resumed["chatId"], id);
+    assert_eq!(claim().await["target"]["chatId"], id);
+    body(post_json_over_tcp(addr, &format!("{url}/release"), &json!({"runId":resumed["runId"]}).to_string()).await, 200);
+    process.assert_exited().await;
+    assert_eq!(wait_records("zone/chief-input.jsonl", 3).await, records);
+    assert_eq!(wait_records("zone/chief-starts.jsonl", 2).await, starts);
+    drop(server);
+    setup.fixture.close();
 }
 
 // Pi/OMP node-chat calls these routes for context, approval and reports. They

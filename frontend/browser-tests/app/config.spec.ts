@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { startServer } from '../support/support'
 
-test('Config follows Trigger and displays original per-file configuration read-only', async ({ page }, testInfo) => {
+test('Config follows Scheduler and displays original per-file configuration read-only', async ({ page }, testInfo) => {
   const server = await startServer({ separateCwd: true })
   try {
     const longNote = 'configpathsegment'.repeat(18) + 'end'
@@ -22,7 +22,7 @@ test('Config follows Trigger and displays original per-file configuration read-o
     fs.writeFileSync(server.localConfigPath, changedLocal)
 
     await page.goto(`${server.baseURL}?layout=expanded`)
-    await page.getByRole('tab', { name: 'trigger', exact: true }).click()
+    await page.getByRole('tab', { name: 'scheduler', exact: true }).click()
     const configResponse = page.waitForResponse(response =>
       new URL(response.url()).pathname === '/api/config/source' && response.request().method() === 'GET')
     await page.keyboard.press('ArrowRight')

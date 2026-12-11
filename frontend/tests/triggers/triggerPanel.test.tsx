@@ -355,6 +355,43 @@ describe('Trigger panel', () => {
     expect(saves[2].definition).toEqual({ ...rule, action: { type: 'send_message', target, input: '' } })
   })
 
+  it('changes a message rule to a durable Chief Bot without saving Herdr options or stale text', async () => {
+    const rule = definition('change-action', { type: 'send_message', target: { type: 'current_chief' }, input: 'old message' }, {
+      fallbacks: [{ on: { domain: 'chat', error: 'ChiefAbsent' }, action: call('daily') }],
+    })
+    const writes: unknown[] = []
+    mockReads(() => json({ revision: 'original', items: [item(0, rule)] }), {}, {
+      '/api/triggers/validate-action': () => json({ valid: true }),
+      '/api/triggers/save': body => {
+        const { definition } = body as { definition: unknown }
+        writes.push(definition)
+        return json({ revision: 'saved', items: [item(0, definition)] })
+      },
+    })
+    const user = userEvent.setup()
+    render(<TriggerPanel active />)
+    await user.click(await screen.findByRole('button', { name: 'change-action' }))
+    await user.click(screen.getByRole('button', { name: '编辑规则' }))
+    await user.type(screen.getByLabelText('消息正文'), ' must not be sent')
+    await user.selectOptions(screen.getByLabelText('动作类型'), 'call_bot')
+    expect(screen.getByRole('button', { name: '保存规则' })).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: '编辑发起配置' }))
+    const dialog = within(await screen.findByRole('dialog', { name: '发起配置' }))
+    await user.selectOptions(dialog.getByLabelText('发起类型'), 'task')
+    await user.selectOptions(dialog.getByLabelText('Bot'), 'chief')
+    await user.selectOptions(await dialog.findByLabelText('zone', { exact: true }), 'work')
+    expect(dialog.getByLabelText('Task prompt')).toHaveValue('TASK FIXED PROMPT')
+    for (const label of ['Suite', '初始 Skill', 'Herdr Workspace']) expect(dialog.queryByLabelText(label)).not.toBeInTheDocument()
+    await user.type(dialog.getByLabelText('初始 input（可为空）'), 'Chief Bot input')
+    await user.click(dialog.getByRole('button', { name: '确认发起配置' }))
+    await user.click(screen.getByRole('button', { name: '保存规则' }))
+    await screen.findByText('规则已保存并生效。')
+    expect(writes).toEqual([{ ...rule, action: call('chief', { input: 'Chief Bot input', task_launch: {
+      agent: 'pi-durable', model: 'default', thinking: '', prompt: 'TASK FIXED PROMPT', chatNameRule: '{task.name}',
+    } }) }])
+    expect(within(screen.getByRole('region', { name: '主动作' })).getByLabelText('初始输入')).toHaveTextContent('Chief Bot input')
+  })
+
   it('distinguishes loading from an empty configuration file', async () => {
     let finish!: (response: Response) => void
     mockReads(() => new Promise<Response>(resolve => { finish = resolve }))

@@ -163,10 +163,10 @@ async fn live_edit_rejects_stale_invalid_and_read_only_saves_without_writing() {
 
     let mut renamed = original.clone();
     renamed["id"] = json!("not-an-edit");
-    let mut changed_message = original.clone();
-    changed_message["action"]["target"] = json!({"type":"chat","chat_id":"another-chat"});
-    let mut changed_category = original.clone();
-    changed_category["action"] = bot_action("worker", "not-editable");
+    let mut empty_chat = original.clone();
+    empty_chat["action"]["target"] = json!({"type":"chat","chat_id":" "});
+    let mut no_snapshot = original.clone();
+    no_snapshot["action"] = bot_action("worker", "not-yet-configured");
     let mut changed_fallbacks = original.clone();
     changed_fallbacks["fallbacks"] = json!([{
         "on":{"domain":"chat","error":"ChiefAbsent"},"action":bot_action("worker", "not-editable")
@@ -175,8 +175,8 @@ async fn live_edit_rejects_stale_invalid_and_read_only_saves_without_writing() {
     bad_condition["condition"] = json!({"type":"once","at":"not-a-time"});
     for (candidate, code) in [
         (renamed, "trigger-edit-read-only"),
-        (changed_message, "trigger-edit-read-only"),
-        (changed_category, "trigger-edit-read-only"),
+        (empty_chat, "chat-id-required"),
+        (no_snapshot, "task-launch-required"),
         (changed_fallbacks, "trigger-edit-read-only"),
         (bad_condition, "expected-rfc3339-time"),
     ] {

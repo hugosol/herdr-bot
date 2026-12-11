@@ -237,7 +237,7 @@
   border: 0;
 }
 
-.trigger-condition-editor > label:first-child { display: flex; align-items: center; }
+.trigger-condition-editor > label:has(> input[type="checkbox"]) { display: flex; align-items: center; }
 .trigger-condition-editor > label,
 .trigger-run-fields label,
 .trigger-script-file label {

@@ -44,6 +44,36 @@ async fn future_one_shot_starts_a_bot_without_a_browser() {
     assert_eq!(ok(get_over_tcp(backend.addr, "/api/chats/history").await)["total"], 1);
 }
 
+#[tokio::test]
+async fn explicit_ordinary_chat_message_uses_the_existing_herdr_target() {
+    let fixture = Fixture::new();
+    fixture.configure_bots(json!({})).await;
+    let mut message = json!({
+        "id":"ordinary-message", "enabled":false, "condition":once(utc("2026-12-02T01:00:00Z")),
+        "action":{"type":"send_message", "target":{"type":"current_chief"}, "input":"  explicit body\r\n\tliteral  "},
+        "fallbacks":[],
+    });
+    fixture.definitions(json!([rule("ordinary-chat", true, "worker", "selected", "initial Chat input"), message]));
+    let (backend, mut timeline) = controlled_backend(&fixture, "2026-12-02T00:59:59Z", json!({})).await;
+    assert!(wait_until(DEADLINE, || fixture.submitted().len() == 1).await);
+    let history = ok(get_over_tcp(backend.addr(), "/api/chats/history").await);
+    let chat = &history["sessions"][0]["chatId"];
+    assert!(chat.is_string());
+    let document = ok(get_over_tcp(backend.addr(), "/api/triggers").await);
+    message["action"]["target"] = json!({"type":"chat", "chat_id":chat});
+    message["enabled"] = json!(true);
+    let edit = json!({"revision":document["revision"], "index":1, "definition":message});
+    ok(post_json_over_tcp(backend.addr(), "/api/triggers/save", &edit.to_string()).await);
+    timeline.waiting().await;
+    timeline.set("2026-12-02T01:00:00Z", 1000);
+    assert!(wait_until(DEADLINE, || fixture.submitted().len() >= 2).await);
+    let submitted = fixture.submitted();
+    assert_eq!(submitted.len(), 2);
+    assert_eq!(submitted[1]["target"], submitted[0]["target"]);
+    assert_eq!(submitted[1]["text"], "  explicit body\r\n\tliteral  ");
+    assert_eq!(agent_starts(&fixture), 1);
+}
+
 fn utc(at: &str) -> DateTime<Utc> {
     at.parse().unwrap()
 }

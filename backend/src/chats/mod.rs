@@ -134,15 +134,19 @@ pub enum ChatLaunchError {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ChatLaunchFallback {
     AgentStartRejected,
+    ChiefAlreadyExists,
 }
 
 impl ChatLaunchFallback {
     pub(crate) fn parse(name: &str) -> Option<Self> {
-        (name == Self::AgentStartRejected.name()).then_some(Self::AgentStartRejected)
+        [Self::AgentStartRejected, Self::ChiefAlreadyExists].into_iter().find(|candidate| candidate.name() == name)
     }
 
     pub(crate) fn name(self) -> &'static str {
-        match self { Self::AgentStartRejected => "AgentStartRejected" }
+        match self {
+            Self::AgentStartRejected => "AgentStartRejected",
+            Self::ChiefAlreadyExists => "ChiefAlreadyExists",
+        }
     }
 }
 
@@ -250,7 +254,7 @@ pub async fn create_chat(state: AppState, input: CreateChatRequest) -> Result<Ac
 }
 
 pub(crate) struct BotChat {
-    pub(crate) task_id: String,
+    pub(crate) task: Task,
     pub(crate) zone: String,
     pub(crate) input: String,
     pub(crate) files: Vec<crate::scheduler::maps::ResolvedFile>,
@@ -259,7 +263,7 @@ pub(crate) struct BotChat {
 impl BotChat {
     async fn prepare(self, state: &AppState, snapshot: Option<&ChatLaunchSnapshot>, chat_no: String) -> Result<PreparedCreation, ChatPreparationError> {
         let input = CreateChatRequest {
-            zone: self.zone, task_id: self.task_id, chat_no,
+            zone: self.zone, task_id: String::new(), chat_no,
             workspace_target: snapshot.map_or(WorkspaceTarget::default(), |selection| selection.workspace_target),
             input: Some(self.input), retro: None, expected_name: None,
             agent: snapshot.map(|selection| selection.agent),
@@ -270,7 +274,7 @@ impl BotChat {
             prompt: snapshot.map(|selection| selection.prompt.clone()),
             chat_name_rule: snapshot.map(|selection| selection.chat_name_rule.clone()),
         };
-        prepare_creation(state, input, CreationSource::Bot(self.files)).await
+        prepare_creation(state, input, CreationSource::Bot { task: self.task, files: self.files }).await
     }
 
     pub(crate) async fn validate(self, state: &AppState, snapshot: Option<&ChatLaunchSnapshot>) -> Result<(), ChatPreparationError> {
@@ -287,7 +291,7 @@ impl BotChat {
 
 enum CreationSource {
     Manual,
-    Bot(Vec<crate::scheduler::maps::ResolvedFile>),
+    Bot { task: Task, files: Vec<crate::scheduler::maps::ResolvedFile> },
 }
 
 struct PreparedCreation {
@@ -315,7 +319,10 @@ async fn prepare_creation(
         ).into());
     }
     let zone = chat_zone(state, &input.zone).await?;
-    let mut task = state.tasks.get(&input.task_id).await.map_err(task_preparation_error)?;
+    let (mut task, file_inputs) = match source {
+        CreationSource::Manual => (state.tasks.get(&input.task_id).await.map_err(task_preparation_error)?, Vec::new()),
+        CreationSource::Bot { task, files } => (task, files),
+    };
     if task.task_type != tasks::TaskType::Normal {
         return Err(Error::Invalid(
             "task-role-retired",
@@ -324,10 +331,6 @@ async fn prepare_creation(
     }
     task.agent.require_herdr().map_err(task_preparation_error)?;
     if let Some(agent) = input.agent { agent.require_herdr().map_err(task_preparation_error)?; }
-    let file_inputs = match source {
-        CreationSource::Manual => Vec::new(),
-        CreationSource::Bot(files) => files,
-    };
     let workspace_name = match input.workspace_target.name(&zone, state.herdr.workspace_name()) {
         Some(name) => name,
         None => return Err(Error::Invalid(

@@ -54,13 +54,13 @@ Chat 命名规则支持 `{zone.name}`、`{task.name}`、`{agent}`、`{chat.no}`�
 
 ## Trigger 页面
 
-在主界面 Scheduler 右侧打开 Trigger，查看当前配置文件中的触发配置，包括禁用项。列表显示配置 ID、启用状态、Bot 名称、目标类型与名称及触发条件摘要；消息动作显示接收目标。点击一项查看完整触发条件、初始发送信息、zone 及按顺序排列的降级配置。文件输入在编辑发起配置时查看。无法解析的配置或目标引用会显示错误，不代表已生效或执行成功。
+在主界面工作组打开 Trigger，与 orchestrate、chat、zone 并列，查看当前配置文件中的触发配置，包括禁用项。列表显示配置 ID、启用状态、Bot 名称、目标类型与名称及触发条件摘要；消息动作显示接收目标。点击一项查看完整触发条件、初始发送信息、zone 及按顺序排列的降级配置。文件输入在编辑发起配置时查看。无法解析的配置或目标引用会显示错误，不代表已生效或执行成功。
 
-详情页区分“调用 Bot”和“发送消息”两种动作。启用状态和触发条件可编辑；“编辑发起配置”窗口按 Task、Map、脚本筛选目标，并显示对应发起参数。切换类型会重新初始化表单，同类型切换 Bot 保留已填参数并重新校验。“发送消息”主动作可在“编辑规则”中直接修改消息正文，保存后生效；取消编辑不改变原文，保存失败保留草稿。接收目标与有序降级仍只读。保存规则不会立即发送消息。
+在“编辑规则”中可以修改启用状态、触发条件，并将主动作切换为“调用 Bot”或“发送消息”。“编辑发起配置”窗口按 Task、Map、脚本筛选 Bot，并显示对应发起参数。发送消息可以选择当前 chief 或填写精确 Chat ID，并编辑消息正文。chief 的发起与消息投递使用 pi-durable。保存后生效；取消编辑不改变原配置，保存失败保留草稿。有序降级仍只读，编辑主动作不改写已有降级配置。保存规则不会立即执行动作。
 
 新表单用目标默认值预填，用户可以修改；编辑已有配置时回填保存值。窗口确认只更新草稿，最终“保存规则”才校验、写入并更新运行中的规则。校验失败不写文件；配置被其他页面或外部修改时拒绝覆盖，需刷新后重新编辑。取消不保存，也不发起 Bot。
 
-保存的发起配置快照与手动发起、Rerun 使用相同的参数含义，不另设一份 Trigger 专属提示词。快照中已保存的参数不随目标默认值改变；Task、Map、Suite、脚本及文件内容仍通过引用使用当前资源。每次触发发起新的执行，不恢复历史 Chat。
+保存的发起配置快照与手动发起、Rerun 使用相同的参数含义，不另设一份 Trigger 专属提示词。pi-durable chief 的快照保存 agent、模型、思考级别、固定指示与命名规则，不包含 Suite、初始 Skill 或 Herdr Workspace；zone、本次输入与文件材料保存在动作中。chief 的固定指示、本次输入与材料地址按既有提示词规则合并为一次初始提交；恢复不重放。快照中已保存的参数不随目标默认值改变；Task、Map、Suite、脚本及文件内容仍通过引用使用当前资源。每次触发发起新的执行，不恢复历史 Chat。
 
 已有手工维护的 Task 调用若未记录发起配置快照，仍按原方式使用 Task 设置。仅修改启停或条件不会替它补写快照；通过“编辑发起配置”确认并最终保存后，才保存本次选定的 Task 发起设置。
 
@@ -89,15 +89,15 @@ Chat 命名规则支持 `{zone.name}`、`{task.name}`、`{agent}`、`{chat.no}`�
 ```
 
 - `id` 必须唯一，只用 ASCII 字母、数字、`.`、`_` 或 `-`。`enabled: false` 不执行。非法规则不执行；查看后端标准错误中的对应规则诊断。不使用降级时填写 `"fallbacks": []`。
-- 每次成功初始化后，已启用的启动规则调用一次；不需要连接浏览器，打开／刷新页面不调用，也不因执行失败而重新触发。`bot_id` 是既有 Bot 的 ID，不是 Task ID、Map 名称或脚本路径。发起 Chat 的 Bot 只能绑定普通 Task；pi/omp 的 chief 与 manager 已退役，pi-durable chief 不通过 Trigger 启动。
-- 明确填写 `zone_id`、`input` 和 `file_inputs`（无文件时填 `[]`）。`zone_id` 必须已在当前服务登记，不使用 Task 默认 zone。每项文件输入使用动作内唯一的 ID（字符规则同规则 ID），按其已登记的 zone 和相对路径检验后，将文件地址附在初始指示中；不会读取文件内容拼入正文。`input` 原文与 Task 的固定指示和初始 Skill 一并按既有方式提交。
+- 每次成功初始化后，已启用的启动规则调用一次；不需要连接浏览器，打开／刷新页面不调用，也不因执行失败而重新触发。`bot_id` 是既有 Bot 的 ID，不是 Task ID、Map 名称或脚本路径。Task 型 Bot 可以发起普通 Chat，或通过绑定 pi-durable chief Task 发起 chief。manager 必须通过 Map 型 Bot 发起，且只支持 pi-durable；pi/omp 的 chief 与 manager 入口已退役。
+- 明确填写 `zone_id`、`input` 和 `file_inputs`（无文件时填 `[]`）。`zone_id` 必须已在当前服务登记，不使用 Task 默认 zone。每项文件输入使用动作内唯一的 ID（字符规则同规则 ID），按其已登记的 zone 和相对路径检验后，将文件地址附在初始指示中；不会读取文件内容拼入正文。普通 Chat 将 `input` 原文与 Task 的固定指示和初始 Skill 一并按既有方式提交；pi-durable chief 合并固定指示、本次输入与材料地址提交，不支持初始 Skill。
 - 规则文件只保存定义，执行诊断另记在后端日志。诊断中的 `creation` 可通过既有 `/api/chats/{id}` 查看发起事实；`Started` 表示 agent 已启动，不代表输入已送达或业务完成。`Unknown` 不能当作未启动。
 
 ### 启动时发起 chief 对话
 
-仓库不再提供启动时发起 chief 的示例。pi/omp chief/manager 启动入口已退役；需要 chief 时从页面 `chief bot` 入口选择 pi-durable chief Task。
+使用绑定 pi-durable chief Task 的 Bot，按上述 `call_bot` 格式填写 Bot ID、已登记的 zone 与本次输入。服务须配置 pi-durable 运行环境及可加载的原生 workflow 模块，不依赖 Herdr 终端。已有当前 chief，或 chief 正在发起／恢复时，返回可供降级匹配的 `chat/ChiefAlreadyExists`，不替换现有 chief。
 
-下次启动 herdr-bot 时生效；这是发起新对话，不是恢复旧 Chat。运行环境须已登记该 zone，且所选 Herdr 宿主与 Task 所需 agent 可用。不需要自动发起时，在详情页停用并保存；也可以手工将 `enabled` 改为 `false` 后点击“重新加载规则”。启停或保存启动型规则不会立即发起，启动动作只在下次服务启动时执行。
+下次启动 herdr-bot 时生效；这是发起新对话，不是恢复旧 Chat。不需要自动发起时，在详情页停用并保存；也可以手工将 `enabled` 改为 `false` 后点击“重新加载规则”。启停或保存启动型规则不会立即发起，启动动作只在下次服务启动时执行。
 
 ## Trigger 发起 Map Run
 
@@ -114,7 +114,7 @@ Map 型 Bot 使用其定义中的 `map_file` 绑定。`call_bot` 动作须另填
 }
 ```
 
-`zone_id` 是管理者实际执行位置，不使用 Task 默认 zone。材料 ID 必须由目标 Map 的 `map_input_rule.files` 声明，地址按各自的 zone 解析；管理者仍按既有 Run 规则检查和确认输入后才能派发。发起沿用选中管理者 Task 的 agent、模型、思考级别、Suite、固定指示及初始 Skill，不改变 Map 或 Task 定义。`manager_task_id` 只适用于 Map 型 Bot。
+`zone_id` 是管理者实际执行位置，不使用 Task 默认 zone。材料 ID 必须由目标 Map 的 `map_input_rule.files` 声明，地址按各自的 zone 解析；管理者检查和确认输入后才能派发。`manager_task_id` 只适用于 Map 型 Bot，必须引用 pi-durable manager Task。发起使用所选 Task 的模型、思考级别与固定指示，不改变 Map 或 Task 定义；不支持 Suite 或初始 Skill。服务须配置可加载的 pi-durable 原生 workflow 模块，缺少配置时拒绝发起，不回退到 pi/omp。
 
 旧 `/api/workflow/runs*` 管理者详情已退役；当前 Map 由 pi-durable 原生流程执行，发起结果从 `/api/chats/orchestrate/{id}` 读取。日志中的发起成功不代表业务已经完成；启动或投递结果未知时不能当作未发生。
 
@@ -138,7 +138,9 @@ Map 型 Bot 使用其定义中的 `map_file` 绑定。`call_bot` 动作须另填
 
 要发送消息，把规则的 `action` 写成 `{"type":"send_message","target":{"type":"chat","chat_id":"<完整 Chat ID>"},"input":"原文"}`。固定目标使用精确 Chat ID，不按名称或最近会话选择。也可以写 `"target":{"type":"current_chief"}`，在本次动作执行时使用后端认可的当前 chief。
 
-发送要求有当前有效且可核验的在线 Herdr 目标；不 Resume、不切换宿主焦点，不自动重发。`input` 是完整消息，保留首尾空白与换行，不拼接 Task 指示。宿主确认提交不代表对方已读，发送结果不确定不表示未投递。只有确定没有当前 chief 才是 `ChiefAbsent`；离线、发起／恢复中、占位或查询失败都不是不存在。后端重启清空当前 chief 和在线接入；新建或明确 Resume chief 前，投递结果为 `ChiefAbsent`，已有降级规则可据此发起新的 chief。自动重连不恢复 chief 身份，旧接入凭据不能重新登记。
+当前 chief 的消息提交到 pi-durable 输入接口，不查找 Herdr 终端。固定 Chat ID 指向活动 pi-durable chief 时也使用该输入接口；普通 Herdr Chat 仍要求有当前有效且可核验的在线目标。不 Resume、不切换宿主焦点，不自动重发。`input` 是完整消息，保留首尾空白与换行，不拼接 Task 指示。确认接纳不代表对方已读或业务完成，发送结果不确定不表示未投递。
+
+只有确定没有当前 chief 才是 `ChiefAbsent`；离线、发起／恢复中、占位或查询失败都不是不存在。后端重启清空当前 chief；新建或明确 Resume chief 前，投递结果为 `ChiefAbsent`，已有降级规则可据此发起新的 chief。降级动作使用自己的输入，不重放未送达的主动作消息。
 
 ## Trigger 有序降级
 
@@ -159,9 +161,10 @@ Map 型 Bot 使用其定义中的 `map_file` 绑定。`call_bot` 动作须另填
 ]
 ```
 
-目前 `chat` 领域可匹配两种错误名称，区分大小写：
+`chat` 领域可匹配以下错误名称，区分大小写：
 
 - `AgentStartRejected`：Herdr 明确拒绝启动，能确定尚未启动 agent；例如 TUI 在写入启动命令前拒绝仍被占用的 Pane。已创建的 Tab 会保留。丢失启动回执或只知道 Tab 存在都不足以判定未启动。
+- `ChiefAlreadyExists`：`call_bot` 发起 chief 时，已有当前 chief 或 chief 发起／恢复占用。拒绝本次发起，不替换当前 chief，也不改成发送消息；配置 `{"domain":"chat","error":"ChiefAlreadyExists"}` 可匹配此错误。它不表示启动失败或消息投递失败。
 - `ChiefAbsent`：`send_message` 以 `current_chief` 为目标且后端确定没有当前 chief 认领。已认领但离线、正在创建或恢复、资格发生变化或无法查询，不匹配这个错误。可在对应降级项中用 `call_bot` 调用绑定 chief Task 的 Bot；Bot 的 `when`、`description`、`input_rule`、`output_rule` 四个字段必须存在，但都可以是空字符串。新 chief 只接收该 `call_bot` 的初始输入，不重放原 `send_message`。
 
 `map` 领域目前只允许 `AgentStartRejected`：TUI 向管理者 Pane 写入启动命令前明确拒绝（`agent_pane_busy`）。Run 和已建 Tab 均保留；此错误与同名的 `chat` 领域错误不互相匹配。App/core 合并建立 Tab 与启动：未获确切启动回执不能证明尚未启动。管理者 agent 已启动后，即便 ready、接入、初始输入、某个 node 或 Run 后续失败，也不调用备用动作。

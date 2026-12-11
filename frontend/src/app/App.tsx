@@ -42,8 +42,8 @@ const OPERATION_LABELS: Record<OperationName, string> = {
 type FeedbackKind = 'idle' | 'completed' | 'failed' | 'busy' | 'unreachable'
 
 const TAB_GROUPS = {
-  work: ['orchestrate', 'sessions', 'files'],
-  config: ['tasks', 'suite', 'bot', 'scheduler', 'trigger', 'config'],
+  work: ['orchestrate', 'sessions', 'files', 'trigger'],
+  config: ['tasks', 'suite', 'bot', 'scheduler', 'config'],
 } as const
 const TAB_ORDER = [...TAB_GROUPS.work, ...TAB_GROUPS.config]
 type TabKey = (typeof TAB_ORDER)[number]

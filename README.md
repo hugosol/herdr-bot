@@ -9,7 +9,8 @@ Windows 上的 agent 对话主界面，本机浏览器与局域网设备访问�
 - **task** 管理发起 Chat 的可复用预设。**suite** 管理 Pi 或 OMP 的场景工具集。
 - **zone** 登记服务主机的目录，浏览文件、审查 Git 变更，并在该目录发起 Chat。
 - **bot** 管理共享能力。**scheduler** 编辑 Map 与 node，校验定义并发起 Run。**workflow** 查看 Run 状态、批准和报告，或恢复关联的 Chat。
-- **config** 按 TOML 文件只读查看配置键和值，位于 **trigger** 右侧。
+- **trigger** 与 orchestrate、chat、zone 同属工作组，查看自动触发规则，编辑触发条件和主动作。chief 与 Map manager 使用 pi-durable。
+- **config** 按 TOML 文件只读查看配置键和值，位于配置组。
 - **server** 调用预先配置的启动或停止脚本，也可安排手动关机。
 
 ## 构建与运行

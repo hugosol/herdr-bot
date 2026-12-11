@@ -47,7 +47,7 @@ pub(crate) async fn start_map(state: &AppState, id: &str, title: &str, task: &cr
     {
         if runtime.chats.lock().unwrap().insert(id.to_owned(), Arc::clone(&chat)).is_some() { unreachable!("unique launch identity"); }
     }
-    let _response = startup(runtime, chat, config, String::new(), Some(start)).await;
+    startup(runtime, chat, config, String::new(), Some(start)).await;
     map_receipt(state, id).await
 }
 
