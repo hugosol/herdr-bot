@@ -429,7 +429,7 @@ impl InputFailureCode {
             Self::InputUnanswered => "本次输入未得到回答。",
             Self::InputAborted => "本次输入已因中止取消。",
             Self::AuthInvalid => "所选 provider 拒绝了 Pi 凭据。",
-            Self::AuthRefreshFailed => "无法刷新所选 provider 的 Pi OAuth 凭据。",
+            Self::AuthRefreshFailed => "无法刷新所选 provider 的 Pi OAuth 凭据。请启动一次 Pi，使用所选 provider 刷新凭据后，再返回此对话重试。",
             Self::ModelFailed => "所选模型未能完成本次请求。",
         }
     }

@@ -41,7 +41,7 @@ async fn expired_token_refresh_failure_does_not_attempt_a_model() {
     assert_eq!(timeout(WAIT, requests.recv()).await.unwrap().unwrap(), ("/v1/oauth/token".into(), true));
     let failed = snapshot(&mut events, &secrets, |data| data["inputFailure"]["requestId"] == "refresh-denied").await;
     assert_eq!(failed["inputFailure"]["code"], "auth-refresh-failed");
-    assert_eq!(failed["inputFailure"]["message"], "无法刷新所选 provider 的 Pi OAuth 凭据。");
+    assert_eq!(failed["inputFailure"]["message"], "无法刷新所选 provider 的 Pi OAuth 凭据。请启动一次 Pi，使用所选 provider 刷新凭据后，再返回此对话重试。");
     assert!(failed["messages"].as_array().unwrap().iter().all(|message| message["role"] == "user"));
     assert_no_secret(&view(&server, id).await.to_string(), &secrets);
     assert_no_secret(&fs::read_to_string(fixture.path("local/sqlite-root").join(id).join("chat.json")).unwrap(), &secrets);
