@@ -91,6 +91,78 @@ test('browses configured Trigger definitions without changing files or executing
   }
 })
 
+test('creates Trigger rules from an empty list using the shared editor without dispatch', async ({ page }, testInfo) => {
+  const server = await startServer({ separateCwd: true, herdr: {} })
+  try {
+    const triggerFile = path.join(path.dirname(server.configPath), 'meta-data', 'triggers.json')
+    await page.goto(`${server.baseURL}?layout=expanded`)
+    await page.getByRole('tab', { name: 'trigger', exact: true }).click()
+    const panel = page.getByRole('tabpanel', { name: 'trigger', exact: true })
+    const create = panel.getByRole('button', { name: '新增 Trigger', exact: true })
+    await expect(panel.getByText('没有配置 Trigger。')).toBeVisible()
+    for (const exit of ['取消编辑', '← 返回 Trigger 列表']) {
+      await create.click()
+      await expect(panel.getByLabel('启用规则')).not.toBeChecked()
+      await expect(panel.getByLabel('条件类型')).toHaveValue('startup')
+      await expect(panel.getByLabel('动作类型')).toHaveValue('call_bot')
+      await expect(panel.getByRole('button', { name: '保存规则' })).toBeDisabled()
+      await panel.getByRole('button', { name: exit, exact: true }).click()
+      await expect(create).toBeFocused()
+      expect(fs.existsSync(triggerFile)).toBe(false)
+    }
+    await create.click()
+    const id = await panel.getByRole('heading', { level: 2 }).innerText()
+    expect(id).toMatch(/^trigger-[0-9-]+$/)
+    await expect(panel.getByRole('heading', { level: 2 })).toBeFocused()
+    await panel.getByLabel('动作类型').selectOption('send_message')
+    await panel.getByLabel('消息目标').selectOption('chat')
+    await expect(panel.getByRole('button', { name: '保存规则' })).toBeDisabled()
+    await panel.getByLabel('Chat ID').fill('owned-chat')
+    await panel.getByLabel('消息正文').fill('  New message\nkeep whitespace  ')
+    await panel.getByLabel('条件类型').selectOption('once')
+    await panel.getByLabel('时间（RFC3339）').fill('invalid time')
+    await panel.getByRole('button', { name: '保存规则' }).click()
+    await expect(panel.getByRole('alert')).toBeVisible()
+    await expect(panel.getByLabel('消息正文')).toHaveValue('  New message\nkeep whitespace  ')
+    expect(fs.existsSync(triggerFile)).toBe(false)
+    await panel.getByLabel('时间（RFC3339）').fill('2099-12-01T09:00:00Z')
+    for (const width of [1280, 320]) {
+      await page.setViewportSize({ width, height: 900 })
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width)
+      await page.screenshot({ path: testInfo.outputPath(`trigger-create-${width}.png`), fullPage: true, animations: 'disabled' })
+    }
+    await panel.getByRole('button', { name: '保存规则' }).click()
+    await expect(panel.getByText('规则已保存并生效。')).toBeVisible()
+    const original = JSON.parse(fs.readFileSync(triggerFile, 'utf8'))[0]
+    expect(original).toEqual({ id, enabled: false, condition: { type: 'once', at: '2099-12-01T09:00:00Z' }, fallbacks: [],
+      action: { type: 'send_message', target: { type: 'chat', chat_id: 'owned-chat' }, input: '  New message\nkeep whitespace  ' } })
+    await expect(panel.getByRole('region', { name: id, exact: true })).toBeVisible()
+    await panel.getByRole('button', { name: '编辑规则', exact: true }).click()
+    await panel.getByLabel('消息正文').fill('Edited after creation')
+    await panel.getByRole('button', { name: '保存规则' }).click()
+    await expect(panel.getByText('规则已保存并生效。')).toBeVisible()
+    const edited = { ...original, action: { ...original.action, input: 'Edited after creation' } }
+    expect(JSON.parse(fs.readFileSync(triggerFile, 'utf8'))).toEqual([edited])
+    await panel.getByRole('button', { name: /返回 Trigger 列表/ }).click()
+    await create.click()
+    const secondId = await panel.getByRole('heading', { level: 2 }).innerText()
+    expect(secondId).not.toBe(id)
+    await panel.getByLabel('动作类型').selectOption('send_message')
+    await panel.getByLabel('条件类型').selectOption('cron')
+    await panel.getByLabel('Cron 表达式').fill('0 9 * * 1')
+    await panel.getByLabel('消息正文').fill('second rule')
+    await panel.getByRole('button', { name: '保存规则' }).click()
+    await expect(panel.getByText('规则已保存并生效。')).toBeVisible()
+    expect(JSON.parse(fs.readFileSync(triggerFile, 'utf8'))).toEqual([edited, {
+      id: secondId, enabled: false, condition: { type: 'cron', expression: '0 9 * * 1', time_zone: 'UTC' }, fallbacks: [],
+      action: { type: 'send_message', target: { type: 'current_chief' }, input: 'second rule' },
+    }])
+    expect(server.herdrCalls()).toEqual([])
+  } finally {
+    await server.cleanup()
+  }
+})
+
 test('edits and reloads Trigger rules without dispatching them', async ({ page, request }, testInfo) => {
   const server = await startServer({ separateCwd: true, herdr: {} })
   try {

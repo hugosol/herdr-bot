@@ -13,7 +13,7 @@ type LoadState =
   | { kind: 'error'; message: string }
   | { kind: 'ready'; revision: string; triggers: Trigger[] }
 type DraftAction = { type: 'call_bot'; configuration: unknown } | SendMessage
-type Draft = { revision: string; trigger: Trigger; definition: Record<string, unknown>; enabled: boolean; condition: TriggerCondition; action: DraftAction }
+type Draft = { kind: 'create' | 'edit'; revision: string; trigger: Trigger; definition: Record<string, unknown>; enabled: boolean; condition: TriggerCondition; action: DraftAction }
 
 function ready({ revision, items }: TriggerDocument): LoadState {
   return { kind: 'ready', revision, triggers: items.map(readTrigger) }
@@ -74,10 +74,11 @@ export function TriggerPanel({ active }: { active: boolean }) {
       let document: TriggerDocument
       if (action === 'save') {
         if (!draft || !selected) return
-        document = await saveTrigger({ revision: draft.revision, index: selected.index, definition: {
+        document = await saveTrigger({ revision: draft.revision, index: draft.kind === 'edit' ? selected.index : undefined, definition: {
           ...draft.definition, enabled: draft.enabled, condition: draft.condition,
           action: draft.action.type === 'call_bot' ? draft.action.configuration : draft.action,
         } })
+        setSelection({ index: selected.index, title: selected.title })
         setDraft(null)
       } else {
         document = await reloadTriggers()
@@ -90,7 +91,20 @@ export function TriggerPanel({ active }: { active: boolean }) {
     } finally { setBusy(null) }
   }
 
+  function createTrigger() {
+    if (state.kind !== 'ready' || busy || draft) return
+    const definition = { id: `trigger-${crypto.getRandomValues(new Uint32Array(4)).join('-')}`, enabled: false,
+      condition: { type: 'startup' } as const, action: null, fallbacks: [] }
+    const trigger = readTrigger({ index: state.triggers.length, definition, error: null })
+    previousButtonId.current = `${id}-create`
+    setFeedback(null)
+    setSelection({ index: trigger.index, title: trigger.title })
+    setDraft({ kind: 'create', revision: state.revision, trigger, definition, enabled: false,
+      condition: definition.condition, action: { type: 'call_bot', configuration: null } })
+  }
+
   function cancelEdit() {
+    if (draft?.kind === 'create') setSelection(null)
     setDraft(null)
     setLaunchOpen(false)
     setFeedback(null)
@@ -99,11 +113,12 @@ export function TriggerPanel({ active }: { active: boolean }) {
   return <div className="triggers">
     <div className="trigger-toolbar">
       <h1 className="nier-page-title">Trigger</h1>
+      <button type="button" id={`${id}-create`} className="trigger-back" disabled={state.kind !== 'ready' || busy !== null || draft !== null} onClick={createTrigger}>新增 Trigger</button>
       <button type="button" className="trigger-back" disabled={busy !== null || draft !== null} onClick={() => void updateDocument('reload')}>
         {busy === 'reload' ? '正在加载规则……' : '重新加载规则'}
       </button>
     </div>
-    {!selected && <p className="scope-note">可编辑已有规则。直接修改配置文件后，选择「重新加载规则」使更改生效。</p>}
+    {!selected && <p className="scope-note">可新增或编辑规则。直接修改配置文件后，选择「重新加载规则」使更改生效。</p>}
     {feedback && <p className={feedback.kind === 'error' ? 'zone-error' : 'trigger-notice'} role={feedback.kind === 'error' ? 'alert' : 'status'}>{feedback.text}</p>}
     {state.kind === 'loading' && <p className="trigger-notice" role="status">正在读取 Trigger 配置……</p>}
     {state.kind === 'error' && <p className="zone-error" role="alert">{state.message}</p>}
@@ -111,7 +126,7 @@ export function TriggerPanel({ active }: { active: boolean }) {
       <p>部分目标名称不可用。Trigger 配置仍可查看。</p>
       <ul>{metadata.errors.map((message, index) => <li key={index}>{message}</li>)}</ul>
     </div>}
-    {state.kind === 'ready' && (state.triggers.length === 0 ? <p className="trigger-notice">没有配置 Trigger。</p> :
+    {state.kind === 'ready' && (state.triggers.length === 0 ? !selected && <p className="trigger-notice">没有配置 Trigger。</p> :
       <ul className="trigger-list" aria-label="Trigger 列表" hidden={!!selected}>
         {state.triggers.map(trigger => {
           const key = `${id}-${trigger.index}`
@@ -144,7 +159,7 @@ export function TriggerPanel({ active }: { active: boolean }) {
           const action: DraftAction = selected.action?.kind === 'message' && selected.action.target
             ? { type: 'send_message', target: selected.action.target, input: selected.action.input ?? '' }
             : { type: 'call_bot', configuration: selected.definition.action }
-          setDraft({ revision: state.revision, trigger: selected, enabled: selected.status === 'enabled', condition: selected.condition, definition: selected.definition, action })
+          setDraft({ kind: 'edit', revision: state.revision, trigger: selected, enabled: selected.status === 'enabled', condition: selected.condition, definition: selected.definition, action })
         }}>编辑规则</button>}
       </div>
       {selected.invalid && <p className="zone-error" role="alert">配置无效：{selected.invalid.message}</p>}

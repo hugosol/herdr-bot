@@ -205,6 +205,66 @@ async fn live_edit_rejects_stale_invalid_and_read_only_saves_without_writing() {
 }
 
 #[tokio::test]
+async fn live_create_appends_to_missing_or_empty_documents_and_preserves_existing_rules() {
+    for missing in [true, false] {
+        let fixture = Fixture::new();
+        if !missing { fixture.definitions(json!([])); }
+        let backend = fixture.start().await;
+        let path = fixture.path().join("meta-data/triggers.json");
+        let mut document = ok(get_over_tcp(backend.addr, API).await);
+        let mut expected = Vec::new();
+        for (id, condition) in [
+            ("new-startup", json!({"type":"startup"})),
+            ("new-once", json!({"type":"once","at":"2099-12-01T09:00:00Z"})),
+            ("new-cron", json!({"type":"cron","expression":"0 9 * * 1","time_zone":"UTC"})),
+        ] {
+            let rule = definition(id, false, condition,
+                json!({"type":"send_message","target":{"type":"current_chief"},"input":"  新规则\n保留空白  "}));
+            let body = json!({"revision":document["revision"],"definition":rule}).to_string();
+            document = ok(request_json_over_tcp(backend.addr, "POST", "/api/triggers/save", Some(&body)).await);
+            expected.push(rule);
+            assert_eq!(serde_json::from_slice::<Value>(&fs::read(&path).unwrap()).unwrap(), json!(expected));
+            let listed = ok(get_over_tcp(backend.addr, API).await);
+            let actual: Vec<_> = listed["items"].as_array().unwrap().iter().map(|item| item["definition"].clone()).collect();
+            assert_eq!(actual, expected);
+        }
+        assert!(fixture.host.calls().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn live_create_rejects_duplicate_stale_and_invalid_rules_without_writing() {
+    let fixture = Fixture::new();
+    fixture.configure_bots(json!({})).await;
+    let message = json!({"type":"send_message","target":{"type":"current_chief"},"input":"Original"});
+    let original = definition("existing", false, json!({"type":"startup"}), message);
+    fixture.definitions(json!([original]));
+    let backend = fixture.start().await;
+    let path = fixture.path().join("meta-data/triggers.json");
+    let baseline = fs::read(&path).unwrap();
+    let document = ok(get_over_tcp(backend.addr, API).await);
+    let mut invalid = original.clone();
+    invalid["id"] = json!("new-invalid");
+    invalid["condition"] = json!({"type":"once","at":"bad time"});
+    let mut incomplete = original.clone();
+    incomplete["id"] = json!("missing-snapshot");
+    incomplete["action"] = bot_action("worker", "must not start");
+    for (revision, rule, status, code) in [
+        (document["revision"].clone(), original.clone(), 400, "duplicate-identity"),
+        (json!("stale"), invalid.clone(), 409, "trigger-definitions-conflict"),
+        (document["revision"].clone(), invalid, 400, "expected-rfc3339-time"),
+        (document["revision"].clone(), incomplete, 400, "task-launch-required"),
+    ] {
+        let body = json!({"revision":revision,"definition":rule}).to_string();
+        let response = request_json_over_tcp(backend.addr, "POST", "/api/triggers/save", Some(&body)).await;
+        assert_eq!(response.status, status, "{}", response.body);
+        assert_eq!(serde_json::from_str::<Value>(&response.body).unwrap()["code"], code);
+        assert_eq!(fs::read(&path).unwrap(), baseline);
+    }
+    assert!(fixture.host.calls().is_empty());
+}
+
+#[tokio::test]
 async fn live_edit_message_body_preserves_target_and_does_not_dispatch() {
     for target in [json!({"type":"current_chief"}), json!({"type":"chat","chat_id":"fixed-chat"})] {
         let fixture = Fixture::new();
