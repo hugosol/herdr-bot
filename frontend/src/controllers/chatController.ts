@@ -690,8 +690,6 @@ export async function saveChatMemo(chatId: string, memo: string): Promise<string
 export type ChatResumeResult = {
   failed: boolean
   message: string
-  target: Partial<Record<'workspaceId' | 'tabId' | 'paneId', string>>
-  agentName?: string
 }
 
 export async function resumeChat(record: NativeRecordSelector): Promise<ChatResumeResult> {
@@ -704,16 +702,7 @@ export async function resumeChat(record: NativeRecordSelector): Promise<ChatResu
   if (response.ok && outcome !== 'restored' && outcome !== 'unconfirmed') {
     throw new Error('unconfirmed outcome')
   }
-  const target: ChatResumeResult['target'] = {}
-  if ('target' in body && typeof body.target === 'object' && body.target !== null) {
-    for (const key of ['workspaceId', 'tabId', 'paneId'] as const) {
-      const value = (body.target as Record<string, unknown>)[key]
-      if (typeof value === 'string' && value.length > 0) target[key] = value
-    }
-  }
-  const agentName = 'agentName' in body && typeof body.agentName === 'string' && body.agentName.length > 0
-    ? body.agentName : undefined
-  return { failed: !response.ok || outcome !== 'restored', message: body.message, target, agentName }
+  return { failed: !response.ok || outcome !== 'restored', message: body.message }
 }
 
 export type ChiefOpenResult =

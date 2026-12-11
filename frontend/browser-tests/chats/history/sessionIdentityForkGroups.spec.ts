@@ -60,7 +60,10 @@ test('session-identity-fork-groups: P12 P13 P14 P47 groups, separate ungrouped r
   for (const record of [main, fork]) {
     const item = row.getByRole('listitem').filter({ hasText: record.sessionName })
     await expect(item.getByText(record.cwd, { exact: true })).toBeVisible()
-    await expect(item.getByText(record.sessionFile, { exact: true })).toBeVisible()
+    const file = item.getByText(record.sessionFile, { exact: true })
+    await expect(file).toBeHidden()
+    await item.getByText('会话详情', { exact: true }).click()
+    await expect(file).toBeVisible()
   }
   for (const name of ['unresolved-one', 'unresolved-two']) {
     const standalone = table.getByRole('row').filter({ has: page.getByText(name, { exact: true }) })
@@ -108,10 +111,10 @@ test('normal Chat metadata persists independently of native branch facts', async
   await expect(row.locator('[data-label="名称"]')).toContainText('Chat display title')
   await expect(row.locator('[data-label="名称"]')).toHaveText('Chat display title')
   await expect(row.locator('[data-label="agent 类型"]')).toHaveText('omp')
-  await expect(row.locator('[data-label="Workspace"]')).toHaveText('group-workspace')
+  await expect(row.locator('[data-label="Workspace"]')).toHaveText('名称未记录')
   await expect(row.getByRole('listitem')).toHaveCount(2)
   await expect(row.getByRole('listitem').getByText('group-task', { exact: true })).toHaveCount(0)
-  await expect(row.getByRole('listitem').getByText('group-workspace', { exact: true })).toHaveCount(0)
+  await expect(row).not.toContainText('group-workspace')
   await row.getByRole('button', { name: '新增备忘' }).click()
   await row.getByRole('textbox').fill('Memo after recovery')
   await row.getByRole('button', { name: '保存', exact: true }).click()
@@ -126,7 +129,7 @@ test('normal Chat metadata persists independently of native branch facts', async
   for (const width of [1440, 768, 390]) {
     await page.setViewportSize({ width, height: 900 })
     await expect(row.locator('[data-label="名称"]')).toHaveText('Chat display title')
-    await expect(row.locator('[data-label="Workspace"]')).toHaveText('group-workspace')
+    await expect(row.locator('[data-label="Workspace"]')).toHaveText('名称未记录')
     await page.screenshot({ path: info.outputPath(`unified-chat-metadata-${width}.png`), fullPage: true })
   }
 })
@@ -158,16 +161,16 @@ test('ordinary same-Chat sessions retain independent cards and Resume availabili
   await expect(page.getByTestId('session-native-id')).toHaveText(['scope-root', 'scope-fork'])
   await page.getByRole('button', { name: '查看历史会话' }).click()
   const row = page.getByRole('table', { name: '历史会话目录' }).getByRole('row').filter({ has: page.getByText('Scope root', { exact: true }) })
-  const record = (id: string) => row.getByRole('listitem').filter({ has: page.locator('code').filter({ hasText: new RegExp(`^${id}$`) }) })
-  await expect(record('scope-root').getByRole('button', { name: 'Resume' })).toBeDisabled()
-  await expect(record('scope-fork').getByRole('button', { name: 'Resume' })).toBeDisabled()
-  await expect(record('scope-available').getByRole('button', { name: 'Resume' })).toBeEnabled()
+  const resume = (name: string) => row.getByRole('listitem').filter({ has: page.getByText(name, { exact: true }) }).getByRole('button', { name: 'Resume' })
+  await expect(resume('Scope root')).toBeDisabled()
+  await expect(resume('Scope fork')).toBeDisabled()
+  await expect(resume('Scope available')).toBeEnabled()
   await retireChat(host, main)
-  await expect(record('scope-root').getByRole('button', { name: 'Resume' })).toBeEnabled()
-  await expect(record('scope-fork').getByRole('button', { name: 'Resume' })).toBeDisabled()
+  await expect(resume('Scope root')).toBeEnabled()
+  await expect(resume('Scope fork')).toBeDisabled()
   for (const width of [1440, 768, 390]) {
     await page.setViewportSize({ width, height: 900 })
-    await expect(record('scope-available').getByRole('button', { name: 'Resume' })).toBeEnabled()
+    await expect(resume('Scope available')).toBeEnabled()
     await page.screenshot({ path: info.outputPath(`ordinary-session-scope-${width}.png`), fullPage: true })
   }
 })

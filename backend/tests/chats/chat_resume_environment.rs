@@ -365,6 +365,7 @@ async fn manual_agent_and_suite_overrides_survive_switch_and_restart() {
     let result = post(&panel, "/api/chats/resume", chat.selection("native-raw-options", "pi")).await;
     assert_eq!(result["outcome"], "restored");
     assert_eq!(result["degradations"], json!([]));
+    assert_eq!(result["message"], "已恢复会话。");
     assert_eq!(herdr.chat_registration("native-raw-options").chat_id, chat.chat_id);
     let calls = herdr.calls();
     let started = calls[offset..].iter().find(|call| call["kind"] == "agent_start").unwrap();
@@ -453,7 +454,7 @@ async fn entrypoint_case(agent: &str, broken: &str, failure: &str) {
     assert_eq!(serde_json::from_str::<Value>(&rejected.body).unwrap()["code"], "extension-entrypoint-invalid");
     assert_eq!(herdr.calls().len(), after_resume);
     assert_eq!(result["outcome"], "restored");
-    assert!(result["message"].as_str().unwrap().contains("恢复存在降级"));
+    assert_eq!(result["message"], format!("已恢复，以下扩展未加载：{broken}。"));
     let items = result["degradations"].as_array().unwrap();
     assert_eq!(items.len(), 1);
     assert_eq!(items[0]["element"], "extension");
@@ -511,6 +512,7 @@ async fn connect_only_explicit_environment_still_requires_admission() {
         let result: Value = serde_json::from_str(&response.body).unwrap();
         assert_eq!(result["outcome"], "unconfirmed");
         assert_eq!(result["stage"], "confirm");
+        assert_eq!(result["message"], "恢复结果未确认，请先检查 Herdr，避免重复启动。");
         assert_eq!(result["progress"]["conversationConfirmed"], false);
         let items = result["degradations"].as_array().unwrap();
         assert_eq!(items.len(), 2);
@@ -715,6 +717,11 @@ async fn missing_source_and_deleted_task_load_only_connect_bot_without_guessing(
             let result = post(&panel, "/api/chats/resume", chat_selection(&chat_id, id, agent)).await;
             assert_eq!(herdr.chat_registration(id).chat_id, chat_id);
             assert_eq!(result["outcome"], "restored", "{agent}/{scenario}: {result}");
+            assert_eq!(result["message"], if scenario == "deleted" {
+                "来源 Task 已删除，已使用默认环境恢复。"
+            } else {
+                "未记录会话环境配置，已使用默认环境恢复。"
+            });
             assert_eq!(result["degradations"].as_array().unwrap().len(), 1, "{result}");
             let degradation = &result["degradations"][0];
             assert_eq!(degradation["element"], "extensions");
@@ -816,7 +823,8 @@ async fn resume_rejects_unavailable_declared_suite_resources_before_starting() {
     let calls = herdr.calls();
     assert!(reply.status >= 400 && response["outcome"] == "failed" && response["stage"] == "settings",
         "{response}; observed host calls: {:?}", &calls[offset..]);
-    assert!(response["message"].as_str().unwrap().contains("declared-available.ts"), "{response}");
+    let message = response["message"].as_str().unwrap();
+    assert!(message.starts_with("恢复失败，Suite 不可用。") && message.contains("declared-available.ts"), "{response}");
     assert!(response["target"].is_null(), "{response}");
     assert!(!calls[offset..].iter().any(|c| matches!(c["kind"].as_str(), Some("tab_create" | "agent_start" | "agent_prompt"))), "{calls:?}");
     assert_eq!(fs::read(history_path).unwrap(), before);
@@ -827,7 +835,8 @@ async fn resume_rejects_unavailable_declared_suite_resources_before_starting() {
 #[tokio::test]
 async fn resume_distinguishes_snapshot_failures_from_legacy_degradation() {
     for agent in ["pi", "omp"] {
-        for mechanism in ["tasks-corrupt", "tasks-unreadable", "catalog-parse", "catalog-unreadable", "suite-invalid", "suite-invalid-legacy", "connect-missing-entry", "connect-missing-file"] {
+        for mechanism in ["tasks-corrupt", "tasks-corrupt-legacy", "tasks-unreadable", "catalog-parse", "catalog-unreadable", "suite-invalid", "suite-invalid-legacy", "connect-missing-entry", "connect-missing-file"] {
+            let legacy = mechanism.ends_with("-legacy");
             let root = TempDir::new("resume storage failures");
             let herdr = HerdrFixture::new("resume storage failure herdr");
             configure(root.path(), &herdr);
@@ -854,7 +863,7 @@ async fn resume_distinguishes_snapshot_failures_from_legacy_degradation() {
             let history_bytes = fs::read(&path).unwrap();
             let mut rows: Value = serde_json::from_slice(&history_bytes).unwrap();
             assert_eq!(rows["sessions"][0]["sourceTaskId"], source);
-            let history_bytes = if mechanism == "suite-invalid-legacy" {
+            let history_bytes = if legacy {
                 rows["sessions"][0].as_object_mut().unwrap().remove("launchOptions").unwrap();
                 let legacy = serde_json::to_vec(&rows).unwrap();
                 fs::write(&path, &legacy).unwrap();
@@ -894,23 +903,35 @@ async fn resume_distinguishes_snapshot_failures_from_legacy_degradation() {
             let result: Value = serde_json::from_str(&response.body).unwrap();
             let calls = herdr.calls();
             let resume_calls = &calls[offset..];
-            if !mechanism.starts_with("tasks") && mechanism != "suite-invalid-legacy" {
+            if !mechanism.starts_with("tasks") && !legacy {
                 assert_eq!(response.status, 502, "{agent}/{mechanism}: {result}");
                 assert_eq!(result["outcome"], "failed");
                 assert_eq!(result["stage"], "settings");
-                assert_eq!(result["code"], if mechanism == "suite-invalid" { "task-suite-invalid" } else { "connect-bot-unavailable" });
+                let (code, message) = if mechanism == "suite-invalid" {
+                    ("task-suite-invalid", "恢复失败，Suite 不可用。")
+                } else {
+                    ("connect-bot-unavailable", "恢复失败，connect-bot 不可用。")
+                };
+                assert_eq!(result["code"], code);
+                assert!(result["message"].as_str().unwrap().starts_with(message), "{result}");
                 assert!(resume_calls.is_empty());
             } else {
                 assert_eq!(response.status, 200, "{agent}/{mechanism}: {result}");
                 assert_eq!(result["outcome"], "restored");
                 assert_eq!(herdr.chat_registration(id).chat_id, chat.chat_id);
                 let flag = if agent == "omp" { "--resume" } else { "--session" };
-                let expected = if mechanism == "suite-invalid-legacy" {
+                let expected = if legacy {
+                    let (expected_reason, message) = if mechanism == "suite-invalid-legacy" {
+                        ("Suite 配置", "原 Suite 不可用，已使用默认环境恢复。")
+                    } else {
+                        ("无法读取来源 Task", "无法读取来源 Task，已使用默认环境恢复。")
+                    };
+                    assert_eq!(result["message"], message, "{result}");
                     assert_eq!(result["degradations"].as_array().unwrap().len(), 1, "{result}");
                     let warning = &result["degradations"][0];
                     assert_eq!(warning["element"], "extensions");
                     let reason = warning["reason"].as_str().unwrap();
-                    assert!(reason.contains(source) && reason.contains("Suite 配置"), "{result}");
+                    assert!(reason.contains(source) && reason.contains(expected_reason), "{result}");
                     assert!(warning["strategy"].as_str().unwrap().contains("connect-bot"), "{result}");
                     json!(["--extension",connect,flag,file])
                 } else {

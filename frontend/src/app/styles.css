@@ -120,8 +120,7 @@ h1 {
 .history-records { display: grid; gap: 0.75rem; margin: 0; padding: 0; list-style: none; }
 .history-records li + li { border-top: 1px solid var(--nier-line); padding-top: 0.75rem; }
 .history-record__actions { display: flex; align-items: start; flex-wrap: wrap; gap: 0.35rem; margin-top: 0.25rem; }
-.history-record__actions :is(p, dl) { flex-basis: 100%; margin: 0; }
-.history-workspace-name { display: block; margin-bottom: 0.25rem; color: var(--nier-ink); font-size: 14px; font-weight: 600; }
+.history-record__actions p { flex-basis: 100%; margin: 0; }
 .history-memo { min-width: 0; }
 .history-memo__text { margin: 0 0 0.5rem; white-space: pre-wrap; color: var(--nier-ink); line-height: 1.6; }
 .history-memo label { display: grid; gap: 0.35rem; }

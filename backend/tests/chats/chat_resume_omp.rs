@@ -59,8 +59,7 @@ async fn omp_file_resumes_in_historical_cwd_without_task_overrides_or_input_then
     assert_eq!(reply.status,200,"{}",reply.body);
     let body: Value = serde_json::from_str(&reply.body).unwrap();
     assert_eq!(body["outcome"],"restored");
-    assert!(body["message"].as_str().unwrap().contains("已确认恢复同一 OMP 原生对话"));
-    assert!(body["message"].as_str().unwrap().contains("不表示 Windows 窗口已置前"));
+    assert_eq!(body["message"], "已恢复到默认 Workspace「bot-playground」。未记录会话环境配置，使用了默认环境。");
     let calls = herdr.calls();
     assert_eq!(calls.iter().filter(|c| matches!(c["kind"].as_str(), Some("workspace_list" | "tab_create" | "agent_start" | "agent_focus")))
         .map(|c| c["kind"].as_str().unwrap()).collect::<Vec<_>>(), ["workspace_list", "tab_create", "agent_start", "agent_focus"]);
@@ -112,8 +111,7 @@ async fn omp_continuation_resume_registers_actual_identity_and_preserves_selecte
         assert_eq!(body["sessionId"], parent);
         assert_eq!(body["sessionFile"], json!(actual_file));
         assert_eq!(body["requestedSessionId"], "omp-old-3b9f-exact");
-        assert!(body["message"].as_str().unwrap().contains("已确认续接所选 OMP 对话"));
-        assert!(body["message"].as_str().unwrap().contains(&parent));
+        assert_eq!(body["message"], "已恢复到默认 Workspace「bot-playground」。未记录会话环境配置，使用了默认环境。");
         assert_eq!(herdr.chat_registration(&parent).chat_id, "omp-history-chat");
         let after: Value = serde_json::from_slice(&std::fs::read(&config.sessions.history_file).unwrap()).unwrap();
         assert_eq!(after["chats"], before["chats"]);
@@ -232,7 +230,7 @@ async fn omp_wrong_native_source_fails_without_creating_a_target() {
     let body: Value = serde_json::from_str(&reply.body).unwrap();
     assert_eq!(body["stage"],"session");
     assert_eq!(body["code"],"native-session-mismatch");
-    assert!(body["message"].as_str().unwrap().contains("OMP 恢复"));
+    assert_eq!(body["message"], "恢复失败，记录的文件属于另一个会话。");
     assert!(herdr.calls().is_empty());
     assert!(herdr.tabs().is_empty());
 }
@@ -267,7 +265,11 @@ async fn selected_history_errors_cannot_be_hidden_by_a_live_native_id_match() {
             assert_eq!(reply.status, 502, "{fault}: {result}");
             assert_eq!(result["outcome"], "failed");
             assert_eq!(result["stage"], "session");
-            if fault == "conflicting-header" { assert_eq!(result["code"], "native-session-mismatch"); }
+            if fault == "conflicting-header" {
+                assert_eq!(result["code"], "native-session-mismatch");
+            } else {
+                assert!(result["message"].as_str().unwrap().starts_with("恢复失败，无法读取会话文件。"), "{result}");
+            }
             assert!(herdr.calls().is_empty());
         }
         assert_eq!(std::fs::read(&config.sessions.history_file).unwrap(), before);

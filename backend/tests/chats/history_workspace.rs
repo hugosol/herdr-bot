@@ -322,7 +322,7 @@ async fn deleted_original_falls_back_without_overwriting_history_even_after_rest
     let result = post(&server, "/api/chats/resume", chat.selection("native-full-001", "pi")).await;
     assert_eq!(result["outcome"], "restored");
     assert_eq!(result["fallback"], true);
-    assert!(result["message"].as_str().unwrap().contains("当前宿主未找到原 Workspace"));
+    assert_eq!(result["message"], "已恢复到默认 Workspace「bot-playground」。未记录会话环境配置，使用了默认环境。");
     assert_eq!(herdr.tabs()[0]["workspace"], "w-target");
     assert_eq!(get(&server, "/api/chats/history").await, before);
     assert_eq!(std::fs::read(&config.sessions.history_file).unwrap(), bytes);

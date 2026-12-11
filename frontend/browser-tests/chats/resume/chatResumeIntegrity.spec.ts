@@ -94,18 +94,9 @@ for (const agent of ['pi', 'omp'] as const) {
       expect(result.outcome).toBe('restored')
       expect(result.degradations.map((d: { element: string }) => d.element)).toEqual([policy === 'filtered' ? 'extension' : 'extensions', 'workspace'])
       const status = row.getByRole('status')
-      for (const text of ['恢复存在降级', '当前宿主未找到原 Workspace', 'w-target', '唯一默认 Workspace', 'w-fallback', '已确认恢复同一']) await expect(status).toContainText(text)
-      for (const item of result.degradations) {
-        await expect(status).toContainText(item.reason)
-        await expect(status).toContainText(item.strategy)
-      }
-      if (policy === 'filtered') {
-        for (const text of ['Secondary fixed marker', 'optional', '入口不存在', '跳过', '仍关闭扩展自动发现']) await expect(status).toContainText(text)
-        await expect(status).not.toContainText('显式加载必需的 connect-bot')
-      } else {
-        for (const text of ['缺少来源 Task', '显式加载必需的 connect-bot', '不回放来源 Task']) await expect(status).toContainText(text)
-        await expect(status).not.toContainText('跳过此扩展')
-      }
+      await expect(status).toContainText('默认 Workspace「bot-playground」')
+      await expect(status).toContainText(policy === 'filtered' ? '以下扩展未加载：Secondary fixed marker' : '默认环境')
+      await expect(status).not.toContainText(/w-target|w-fallback|仍关闭扩展自动发现|connect-bot/)
       expect(result.target.workspaceId).toBe('w-fallback')
       const calls = server!.herdrCalls().slice(offset)
       expect(calls.filter(c => c.kind === 'agent_start')).toHaveLength(1)
@@ -149,10 +140,12 @@ for (const agent of ['pi', 'omp'] as const) {
       expect(result.code).toBe(fault === 'confirm' ? 'restore-unconfirmed' : fault === 'mismatch' ? 'native-session-mismatch' : 'herdr-command-failed')
       expect(result.degradations).toHaveLength(1)
       expect(result.degradations[0].element).toBe('extension')
-      const alert = row.getByRole('alert')
-      for (const text of ['恢复存在降级', 'Secondary fixed marker', '入口不存在', '跳过', '仍关闭扩展自动发现', fault === 'confirm' ? '启动结果未确认' : '尚未确认恢复成功']) await expect(alert).toContainText(text)
+      const message = fault === 'confirm' ? '恢复结果未确认，请先检查 Herdr，避免重复启动。'
+        : fault === 'focus' ? '会话已恢复，但无法定位到对应终端。请在 Herdr 中查看。'
+        : fault === 'mismatch' ? '恢复失败，实际会话与所选记录不一致。'
+        : '恢复失败，无法启动 Agent。'
+      await expect(row.getByRole('alert')).toHaveText(message)
       await expect(row.getByRole('status')).toHaveCount(0)
-      await expect(alert).not.toContainText('已确认恢复同一')
       const calls = server!.herdrCalls().slice(offset)
       expect(calls.filter(c => c.kind === 'tab_create')).toHaveLength(1)
       expect(calls.filter(c => c.kind === 'agent_start')).toHaveLength(1)
@@ -193,14 +186,9 @@ for (const agent of ['pi', 'omp'] as const) {
       expect(result.code).toBe(stop === 'session' ? 'native-session-mismatch' : stop === 'workspace-query' ? 'herdr-command-failed' : 'workspace-not-found')
       expect(result.degradations.map((d: { element: string }) => d.element)).toEqual(stop === 'session' ? [] : ['extension'])
       expect(result.fallback).toBe(false)
-      const alert = row.getByRole('alert')
-      await expect(alert).toContainText('尚未确认恢复成功')
-      for (const text of ['已回退到', '显式加载必需的 connect-bot', '已确认恢复同一', '精确原生 ID']) await expect(alert).not.toContainText(text)
-      if (stop === 'session') {
-        await expect(alert).not.toContainText('跳过此扩展')
-      } else {
-        for (const text of ['Secondary fixed marker', '入口不存在', '跳过']) await expect(alert).toContainText(text)
-      }
+      await expect(row.getByRole('alert')).toHaveText(stop === 'session'
+        ? '恢复失败，记录的文件属于另一个会话。'
+        : '恢复失败，Herdr 目标位置不可用。')
       const calls = server!.herdrCalls().slice(offset)
       expect(calls.filter(c => c.kind === 'agent_list')).toHaveLength(0)
       expect(calls.every(c => ['agent_list', 'workspace_list'].includes(String(c.kind)))).toBe(true)
@@ -241,14 +229,14 @@ for (const agent of ['pi', 'omp'] as const) {
       expect(result.code).toBe('restore-unconfirmed')
       expect(result.progress).toEqual({ tabCreated: true, startSubmitted: true, conversationConfirmed: false, focused: false })
       expect(result.degradations.map((d: { element: string }) => d.element)).toEqual([policy === 'filtered' ? 'extension' : 'extensions'])
-      const alert = row.getByRole('alert')
-      for (const text of ['恢复存在降级', '启动结果未确认', '不能据此判断未启动', '不自动关闭', policy === 'filtered' ? 'Secondary fixed marker' : '显式加载必需的 connect-bot']) await expect(alert).toContainText(text)
-      await expect(alert).not.toContainText('已确认恢复同一')
+      await expect(row.getByRole('alert')).toHaveText('恢复结果未确认，请先检查 Herdr，避免重复启动。')
+      await expect(row.getByRole('status')).toHaveCount(0)
       const startedFile = path.join(s.root, 'herdr', 'started.jsonl')
       const started = JSON.parse(fs.readFileSync(startedFile, 'utf8').trim().split('\n').at(-1)!)
       expect(result.target).toEqual({ workspaceId: started.workspace_id, tabId: started.tab_id, paneId: started.pane_id })
       expect(result.agentName).toBe(started.name)
-      for (const value of [started.workspace_id, started.tab_id, started.pane_id, started.name]) await expect(row.getByLabel('Resume 目标').getByText(value, { exact: true })).toBeVisible()
+      for (const value of Object.values(result.target)) await expect(row).not.toContainText(String(value))
+      await expect(row.getByLabel('Resume 目标')).toHaveCount(0)
       await saveEvidence(page, info, `${agent}-${policy}-structured-timeout`, { result, calls: server!.herdrCalls().slice(offset), retainedTarget: started, duplicateStatus: duplicate.status })
 
       fs.writeFileSync(server!.metadataFile, 'independently broken catalog !!!')
@@ -257,7 +245,7 @@ for (const agent of ['pi', 'omp'] as const) {
       const failure = await retry.json()
       expect(retry.status()).toBe(502)
       expect(failure).toMatchObject({ outcome: 'failed', stage: 'settings', code: 'connect-bot-unavailable' })
-      await expect(row.getByRole('alert')).toContainText('尚未确认恢复成功')
+      await expect(row.getByRole('alert')).toContainText('恢复失败，connect-bot 不可用。')
       await expect(row.getByRole('status')).toHaveCount(0)
       const calls = server!.herdrCalls().slice(offset)
       expect(calls.filter(c => c.kind === 'agent_list')).toHaveLength(0)

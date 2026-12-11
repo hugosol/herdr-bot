@@ -5,7 +5,7 @@ import { fixtureChatConnection, retireChat, startServer, type E2EServer } from '
 
 let server: E2EServer | null = null
 
-test('OMP continuation Resume displays and registers the actual native identity', async ({ page }) => {
+test('OMP continuation Resume registers the actual native identity without showing it in the result', async ({ page }) => {
   server = await startServer({ herdr: {} })
   const cwd = path.join(path.dirname(server.configPath), 'OMP continuation cwd')
   fs.mkdirSync(cwd)
@@ -34,8 +34,8 @@ test('OMP continuation Resume displays and registers the actual native identity'
   expect(result.sessionId).toBe('continued-omp')
   expect(result.sessionFile).toBe(continued)
   expect(result.requestedSessionId).toBe('original-omp')
-  await expect(row.getByRole('status')).toContainText('已确认续接所选 OMP 对话')
-  await expect(row.getByRole('status')).toContainText('continued-omp')
+  await expect(row.getByRole('status')).toContainText('默认环境')
+  await expect(row.getByRole('status')).not.toContainText('continued-omp')
   const actualConnection = fixtureChatConnection(server, { sessionId: 'continued-omp' })
   expect(actualConnection.chatId).toBe(connection.chatId)
   expect(actualConnection.token).not.toBe(connection.token)
@@ -75,11 +75,10 @@ test('OMP history Resume confirms identity and focus without input, and exposes 
   await row.getByRole('button', { name: 'Resume', exact: true }).click()
   const result = await (await response).json()
   expect(result.outcome).toBe('restored')
-  await expect(row.getByRole('status')).toContainText('已确认恢复同一 OMP 原生对话')
-  await expect(row.getByRole('status')).toContainText('不表示 Windows 窗口已置前')
+  await expect(row.getByRole('status')).toContainText('默认环境')
   const calls = server.herdrCalls()
   expect(calls.some(call => call.kind === 'agent_prompt')).toBe(false)
-  for (const value of Object.values(result.target)) await expect(row.locator('dl')).toContainText(String(value))
+  for (const value of Object.values(result.target)) await expect(row).not.toContainText(String(value))
   expect(server.herdrTabs()[0].cwd).toBe(cwd)
   const args = calls.find((c) => c.kind === 'agent_start')!.args as string[]
   expect(args.slice(-2)).toEqual(['--resume', native])
@@ -92,8 +91,7 @@ test('OMP history Resume confirms identity and focus without input, and exposes 
   const failed = page.waitForResponse((r) => r.url().endsWith('/api/chats/resume') && r.request().method() === 'POST')
   await row.getByRole('button', { name: 'Resume', exact: true }).click()
   expect((await (await failed).json()).code).toBe('native-session-mismatch')
-  await expect(row.getByRole('alert')).toContainText('原生会话标识或文件与所选历史记录不一致')
-  await expect(row.getByRole('alert')).toContainText('尚未确认恢复成功')
+  await expect(row.getByRole('alert')).toHaveText('恢复失败，实际会话与所选记录不一致。')
   expect(server.herdrTabs()).toHaveLength(2)
   expect(server.herdrCalls().filter((c) => c.kind === 'agent_focus')).toHaveLength(1)
 

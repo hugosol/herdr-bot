@@ -60,7 +60,7 @@ async fn session_identity_fork_groups_pi_and_omp_mutating_timeouts_expose_only_o
             let body: Value = serde_json::from_str(&reply.body).unwrap();
             assert_eq!(body["outcome"], "unconfirmed", "{kind}/{stage}: {body}");
             assert_eq!(body["stage"], stage);
-            assert!(body["message"].as_str().unwrap().contains("启动结果未确认"));
+            assert_eq!(body["message"], "恢复结果未确认，请先检查 Herdr，避免重复启动。");
             assert_eq!(body["target"]["workspaceId"], "w-target");
             assert_eq!(body["progress"], json!({"tabCreated":if stage == "start" { json!(true) } else { Value::Null },"startSubmitted":stage == "start","conversationConfirmed":false,"focused":false}));
             if stage == "tab" {
@@ -109,7 +109,9 @@ async fn session_identity_fork_groups_lost_start_reply_is_unconfirmed_without_re
 async fn busy(addr: SocketAddr, kind: &str) {
     let reply = tokio::time::timeout(Duration::from_secs(3), resume(addr, kind)).await.expect("duplicates must not queue");
     assert_eq!(reply.status, 409, "{}", reply.body);
-    assert_eq!(serde_json::from_str::<Value>(&reply.body).unwrap()["code"], "resume-in-progress");
+    let body: Value = serde_json::from_str(&reply.body).unwrap();
+    assert_eq!(body["code"], "resume-in-progress");
+    assert_eq!(body["message"], "此会话或所属 Chat 正在恢复，请稍后再试。");
 }
 fn assert_retained(herdr: &HerdrFixture) {
     assert_eq!(herdr.tabs().len(), 1);
@@ -150,7 +152,7 @@ async fn session_identity_fork_groups_missing_evidence_retains_target_without_fo
         assert_eq!(body["outcome"], "unconfirmed", "{kind}: {body}");
         assert_eq!(body["code"], "restore-unconfirmed");
         assert_eq!(body["stage"], "confirm");
-        assert!(body["message"].as_str().unwrap().contains("启动结果未确认"));
+        assert_eq!(body["message"], "恢复结果未确认，请先检查 Herdr，避免重复启动。");
         let target = &common::read_json_lines(&herdr.path().join("started.jsonl"))[0];
         for (public, external) in [("workspaceId","workspace_id"),("tabId","tab_id"),("paneId","pane_id")] {
             assert_eq!(body["target"][public], target[external]);

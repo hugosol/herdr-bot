@@ -22,7 +22,7 @@ test('delivered mobile page reports the selected record mismatch without trying 
   const result = await response
   expect(result.request().postDataJSON()).toEqual({ chatId: record.chatId, sessionId: 'native-browser', agentType: 'pi' })
   expect((await result.json()).code).toBe('native-session-mismatch')
-  await expect(selected.getByRole('alert')).toContainText('历史会话文件属于另一原生对话')
+  await expect(selected.getByRole('alert')).toHaveText('恢复失败，记录的文件属于另一个会话。')
   await expect(page.getByRole('listitem').filter({ hasText: 'Another record' }).getByRole('alert')).toHaveCount(0)
   expect(server.herdrCalls().some(call => ['tab_create', 'agent_start', 'agent_prompt'].includes(String(call.kind)))).toBe(false)
   expect(server.herdrTabs()).toEqual([])
@@ -56,7 +56,7 @@ test('retired Chat permits Resume after restart while unsupported records remain
   const history = page.getByRole('region', { name: '历史会话' })
   const row = history.getByRole('row').filter({ hasText: 'Connected Chat' })
   await row.getByRole('button', { name: 'Resume', exact: true }).click()
-  await expect(row.getByRole('status')).toContainText('已确认恢复同一')
+  await expect(row.getByRole('status')).toContainText('默认环境')
   expect(server.herdrCalls().some(call => call.kind === 'agent_list')).toBe(false)
   expect(server.herdrTabs()).toHaveLength(1)
   const legacy = history.getByRole('row').filter({ hasText: 'Legacy Chat' })
@@ -98,8 +98,8 @@ for (const agent of ['omp', 'pi'] as const) {
     const result = await reply.json()
     expect(result.outcome).toBe('restored')
     expect(path.resolve(result.actualCwd).toLowerCase()).toBe(path.resolve(actual).toLowerCase())
-    await expect(row.getByRole('status')).toContainText('恢复存在降级')
-    await expect(row.getByRole('status')).toContainText(result.actualCwd)
+    await expect(row.getByRole('status')).toContainText(`原工作目录不可用，已在 \`${result.actualCwd}\` 恢复。`)
+    await expect(row.getByRole('status')).not.toContainText('默认 Workspace')
     const calls = server.herdrCalls()
     const tab = calls.find(c => c.kind === 'tab_create')!
     expect(tab.workspace).toBe('w-default')
