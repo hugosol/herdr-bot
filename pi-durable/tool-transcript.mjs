@@ -186,12 +186,27 @@ function projectCall(conversationId, entryId, call) {
   return tool;
 }
 
-function projectResult(tool, message, args) {
+function dispatchAttempt(tool, args, taskId) {
+  if (tool.name === 'run' && args?.action === 'dispatch' && Number.isSafeInteger(taskId) && taskId > 0) {
+    return { attemptId: `dispatch:${taskId}` };
+  }
+}
+
+function projectResult(tool, message, args, dispatch) {
   const { content, details, isError } = message;
   const firstText = typeof content === 'string' ? content : content?.[0]?.type === 'text' ? content[0].text : undefined;
   const projected = { ...tool, status: 'done', isError, summary: businessResult(tool, firstText) };
   const target = delegationTarget(tool, message, args);
   if (target) projected.target = target;
+  if (dispatch && tool.name === 'run' && args?.action === 'dispatch' && !isError && typeof firstText === 'string' && firstText.length <= DETAIL_LIMIT) {
+    // A script PID receipt identifies this dispatch, not the node's latest execution.
+    let result;
+    try { result = JSON.parse(firstText); } catch {}
+    if (typeof result?.attemptId === 'string' && result.attemptId.length > 0 && result.attemptId.length <= 128) {
+      if (Number.isSafeInteger(result.pid) && result.pid > 0) projected.dispatchAttempt = { attemptId: result.attemptId, script: true };
+      else if (typeof result.chatId === 'string' || Number.isSafeInteger(result.conversationId)) delete projected.dispatchAttempt;
+    }
+  }
   const payload = details === undefined
     ? (typeof content === 'string' || content?.length === 1 ? firstText ?? content : content)
     : { content, details };
@@ -208,7 +223,7 @@ function projectResult(tool, message, args) {
   return projected;
 }
 
-export function toolTranscript(conversationId) {
+export function toolTranscript(conversationId, { native = false, taskIds } = {}) {
   let lastEntry = 0;
   const round = new Map();
   const roundArgs = new Map();
@@ -222,10 +237,16 @@ export function toolTranscript(conversationId) {
       if (entry.kind === 'pi.assistant') { round.clear(); roundArgs.clear(); }
       if (entry.kind === 'pi.tool-result') {
         for (const message of entry.model ?? []) {
-          const tool = round.get(message.toolCallId);
+          let tool = round.get(message.toolCallId);
           if (!tool) continue;
+          const args = roundArgs.get(message.toolCallId);
+          if (native && !tool.dispatchAttempt) {
+            const slot = live?.tools?.find(slot => slot.entry === entry.id && slot.callId === tool.callId);
+            const attempt = dispatchAttempt(tool, args, slot?.taskId);
+            if (attempt) tool = { ...tool, dispatchAttempt: attempt };
+          }
           round.delete(message.toolCallId);
-          changedTools.set(key(tool), projectResult(tool, message, roundArgs.get(message.toolCallId)));
+          changedTools.set(key(tool), projectResult(tool, message, args, native));
           roundArgs.delete(message.toolCallId);
         }
         continue;
@@ -236,6 +257,10 @@ export function toolTranscript(conversationId) {
           for (const part of message.content) {
             if (part.type !== 'toolCall') continue;
             const tool = projectCall(conversationId, entry.id, part);
+            if (taskIds) {
+              const attempt = dispatchAttempt(tool, part.arguments, taskIds.get(key(tool)));
+              if (attempt) tool.dispatchAttempt = attempt;
+            }
             round.set(tool.callId, tool);
             roundArgs.set(tool.callId, part.arguments);
             changedTools.set(key(tool), tool);
@@ -249,8 +274,10 @@ export function toolTranscript(conversationId) {
     }
     for (const slot of live?.tools ?? []) {
       const tool = round.get(slot.callId);
-      if (tool && tool.status !== slot.status) {
-        const updated = { ...tool, status: slot.status };
+      if (!tool) continue;
+      const attempt = native && !tool.dispatchAttempt ? dispatchAttempt(tool, roundArgs.get(tool.callId), slot.taskId) : undefined;
+      if (tool.status !== slot.status || attempt) {
+        const updated = { ...tool, status: slot.status, ...(attempt && { dispatchAttempt: attempt }) };
         round.set(slot.callId, updated);
         changedTools.set(key(tool), updated);
       }

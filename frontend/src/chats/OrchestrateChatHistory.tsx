@@ -111,7 +111,7 @@ export function OrchestrateChatHistory({ active, onResume }: { active: boolean; 
                       <p>{STATUS[detail.status]} · 只读历史</p>
                       {detail.messages.length === 0 && !detail.tools?.length && <p>此 Chat 暂无历史正文。</p>}
                       <ol className="orchestrate-transcript" role="list" aria-label="历史对话正文">
-                        <OrchestrateTranscriptRows transcript={detail} historical />
+                        <OrchestrateTranscriptRows transcript={detail} chatId={item.chatId} active={active} historical />
                       </ol>
                     </>}
                   </article>

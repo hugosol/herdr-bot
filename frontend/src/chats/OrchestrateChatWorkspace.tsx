@@ -1,12 +1,83 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import Markdown from 'react-markdown'
 import './orchestrate-chat.css'
 import { NativeMapApproval } from './NativeMapApproval'
 import { OperationConfirmation } from './OperationConfirmation'
 import { callStatusLabel, SessionTree } from './SessionTree'
-import { confirmOrchestrateOperation, type OrchestrateConfirmation, fetchOrchestrateTranscript, focusOrchestrateConversation, observeOrchestrateChats, operateOrchestrateChat, sendOrchestrateInput, type OrchestrateChat, type OrchestrateSnapshot, type OrchestrateTranscript } from '../controllers/chatController'
+import { confirmOrchestrateOperation, type OrchestrateConfirmation, fetchOrchestrateTranscript, fetchScriptOutputPreviews, focusOrchestrateConversation, observeOrchestrateChats, operateOrchestrateChat, sendOrchestrateInput, type OrchestrateChat, type OrchestrateSnapshot, type OrchestrateTranscript, type ScriptOutputObservation } from '../controllers/chatController'
 
 type ToolSummary = NonNullable<OrchestrateSnapshot['tools']>[number]
+type PreviewRead = { observation?: ScriptOutputObservation; unavailable?: boolean }
+const emptyPreviewReads = new Map<string, PreviewRead>()
+
+function samePreview(left?: ScriptOutputObservation, right?: ScriptOutputObservation) {
+  if (left === right) return true
+  if (!left || !right || left.state !== right.state || left.saveFailed !== right.saveFailed) return false
+  const a = left.preview
+  const b = right.preview
+  if (!a || !b) return a === b
+  return a.lastOutputAt === b.lastOutputAt && a.lines.length === b.lines.length && a.lines.every((line, index) => line === b.lines[index])
+}
+
+function useScriptOutputPreviews(chatId: string, tools: ToolSummary[] | undefined, active: boolean, historical: boolean) {
+  const attempts = useMemo(() => JSON.stringify(tools?.flatMap(tool => tool.dispatchAttempt
+    ? [[tool.dispatchAttempt.attemptId, !historical && tool.status !== 'done']] : []) ?? []), [tools, historical])
+  const [read, setRead] = useState<{ chatId: string; attempts: Map<string, PreviewRead> }>()
+  useEffect(() => {
+    if (!active) return
+    const pending = new Map<string, boolean>(JSON.parse(attempts))
+    if (!pending.size) return
+    const controller = new AbortController()
+    let timer: number | undefined
+    async function refresh(ids: string[]) {
+      const updates = new Map<string, PreviewRead>()
+      const refreshIds: string[] = []
+      for (let start = 0; start < ids.length; start += 128) {
+        const batch = ids.slice(start, start + 128)
+        const result = await fetchScriptOutputPreviews(chatId, batch, controller.signal)
+        if (controller.signal.aborted) return
+        for (const attempt of batch) {
+          const observation = result.kind === 'ok' && Object.hasOwn(result.value.previews, attempt) ? result.value.previews[attempt] : undefined
+          const unavailable = result.kind !== 'ok' || observation?.state === 'unavailable'
+          updates.set(attempt, { observation, unavailable })
+          if (observation?.state === 'tracking' || (!observation && pending.get(attempt)) || result.kind !== 'ok') refreshIds.push(attempt)
+        }
+      }
+      setRead(previous => {
+        const old = previous?.chatId === chatId ? previous.attempts : emptyPreviewReads
+        let next: Map<string, PreviewRead> | undefined
+        for (const [attempt, update] of updates) {
+          const before = old.get(attempt)
+          const current = update.unavailable && before?.observation?.preview ? { ...update, observation: before.observation } : update
+          if (before && before.unavailable === current.unavailable && samePreview(before.observation, current.observation)) continue
+          next ??= new Map(old)
+          next.set(attempt, current)
+        }
+        return next ? { chatId, attempts: next } : previous
+      })
+      if (refreshIds.length) timer = window.setTimeout(() => void refresh(refreshIds), 500)
+    }
+    void refresh([...pending.keys()])
+    return () => { controller.abort(); window.clearTimeout(timer) }
+  }, [active, attempts, chatId])
+  return read?.chatId === chatId ? read?.attempts ?? emptyPreviewReads : emptyPreviewReads
+}
+
+function ScriptOutput({ known, read }: { known: boolean; read?: PreviewRead }) {
+  const { observation, unavailable } = read ?? {}
+  if (!known && !observation) return null
+  const preview = observation?.preview
+  const status = unavailable || observation?.state === 'unavailable' ? '无法读取脚本输出预览'
+    : observation?.state === 'tracking' ? (preview ? '正在跟踪 · 最近已保存' : '正在跟踪，等待输出')
+    : observation?.state === 'finished' ? '执行已结束 · 最后保存'
+    : observation?.state === 'interrupted' ? '跟踪已中断 · 最后保存'
+    : read ? '无已保存的输出预览' : '正在读取脚本输出预览…'
+  return <section className="orchestrate-script-preview" aria-label="脚本输出预览">
+    <p>脚本输出预览 · {status}{observation?.saveFailed && ' · 最新输出未能保存'}</p>
+    {preview && <pre tabIndex={0}>{preview.lines.join('\n')}</pre>}
+  </section>
+}
+
 const markdownComponents = { h1: 'h3', h2: 'h3' } as const
 
 function ToolDetail({ label, text, truncated }: { label: string; text: string; truncated?: boolean }) {
@@ -16,7 +87,7 @@ function ToolDetail({ label, text, truncated }: { label: string; text: string; t
   </section>
 }
 
-function toolRow(tool: ToolSummary, historical: boolean) {
+function toolRow(tool: ToolSummary, historical: boolean, previews: Map<string, PreviewRead>) {
   const description = (tool.summary ?? tool.command ?? tool.path)?.replace(/[\r\n\u2028\u2029]+[ \t]*/g, ' ')
   const result = tool.status !== 'done' ? null
     : tool.isError === true ? '错误' : tool.isError === undefined ? '结果未确认' : null
@@ -42,17 +113,22 @@ function toolRow(tool: ToolSummary, historical: boolean) {
         {tool.errorText !== undefined && <ToolDetail label="错误详情" text={tool.errorText} truncated={tool.errorTruncated} />}
       </div>}
     </details>
+    {tool.dispatchAttempt && <ScriptOutput known={tool.dispatchAttempt.script === true}
+      read={previews.get(tool.dispatchAttempt.attemptId)} />}
   </li>
 }
 
-export function OrchestrateTranscriptRows({ transcript, historical = false }: { transcript: OrchestrateTranscript; historical?: boolean }) {
+export function OrchestrateTranscriptRows({ transcript, chatId, active, historical = false }: {
+  transcript: OrchestrateTranscript; chatId: string; active: boolean; historical?: boolean
+}) {
   const rows = []
   const { messages, tools } = transcript
+  const previews = useScriptOutputPreviews(chatId, tools, active, historical)
   let toolIndex = 0
   let tool = tools?.[toolIndex]
   for (const message of messages) {
     while (tool && tool.entryId < message.entryId) {
-      rows.push(toolRow(tool, historical))
+      rows.push(toolRow(tool, historical, previews))
       tool = tools?.[++toolIndex]
     }
     rows.push(<li key={message.entryId} className="orchestrate-message" data-role={message.role}>
@@ -62,14 +138,14 @@ export function OrchestrateTranscriptRows({ transcript, historical = false }: { 
     </li>)
   }
   while (tool) {
-    rows.push(toolRow(tool, historical))
+    rows.push(toolRow(tool, historical, previews))
     tool = tools?.[++toolIndex]
   }
   return rows
 }
 
-function TranscriptViewport({ transcript, snapshot, active }: {
-  transcript?: OrchestrateTranscript; snapshot?: OrchestrateSnapshot; active: boolean
+function TranscriptViewport({ chatId, transcript, snapshot, active }: {
+  chatId: string; transcript?: OrchestrateTranscript; snapshot?: OrchestrateSnapshot; active: boolean
 }) {
   const viewport = useRef<HTMLDivElement>(null)
   const content = useRef<HTMLOListElement>(null)
@@ -97,7 +173,7 @@ function TranscriptViewport({ transcript, snapshot, active }: {
         setReadingEarlier(!following.current)
       }}>
       <ol className="orchestrate-transcript" role="list" aria-label="对话正文" ref={content}>
-        {transcript && <OrchestrateTranscriptRows transcript={transcript} />}
+        {transcript && <OrchestrateTranscriptRows transcript={transcript} chatId={chatId} active={active} />}
         {snapshot?.streamingText && <li className="orchestrate-message" data-role="assistant">
           <span className="orchestrate-message-role">助手（生成中）</span>
           <div className="orchestrate-markdown"><Markdown skipHtml components={markdownComponents}>{snapshot.streamingText}</Markdown></div>
@@ -678,7 +754,7 @@ export function OrchestrateChatWorkspace({ chats, selectedId, active = true, onS
         {historyError && <p role="alert">{historyError}</p>}
         <NativeConfirmationQueue chat={chat} confirmations={snapshot?.confirmations?.filter(item => item.replaySafe === true)} active={canConfirm} />
         </div>
-        <TranscriptViewport transcript={transcript} snapshot={transcriptSnapshot} active={isSelected} />
+        <TranscriptViewport chatId={chat.chatId} transcript={transcript} snapshot={transcriptSnapshot} active={isSelected} />
         <Composer chat={chat} conversationId={focusedConversationId} unavailable={unavailable}
           focusPending={focusPending} />
       </section>

@@ -267,6 +267,14 @@ export type OrchestrateTool = {
   limit?: number
   timeout?: number
   target?: OrchestrateToolTarget
+  dispatchAttempt?: { attemptId: string; script?: boolean }
+}
+
+const scriptPreviewStates = ['tracking', 'finished', 'interrupted', 'missing', 'unavailable'] as const
+export type ScriptOutputObservation = {
+  state: typeof scriptPreviewStates[number]
+  preview?: { lines: string[]; lastOutputAt: number }
+  saveFailed: boolean
 }
 
 // A chief delegation receipt carries a structured target. Only the target
@@ -368,7 +376,25 @@ function isOrchestrateTool(value: unknown): value is OrchestrateTool {
     boundedToolText(tool.errorText, 2000) && optionalToolFlag(tool.errorTruncated) &&
     isNullableString(tool.path) && isNullableString(tool.command) && optionalToolNumber(tool.offset) &&
     optionalToolNumber(tool.limit) && optionalToolNumber(tool.timeout) &&
-    (tool.target === undefined || isToolTarget(tool.target))
+    (tool.target === undefined || isToolTarget(tool.target)) &&
+    (tool.dispatchAttempt === undefined || isDispatchAttempt(tool.dispatchAttempt))
+}
+
+function isDispatchAttempt(value: unknown): value is NonNullable<OrchestrateTool['dispatchAttempt']> {
+  if (!value || typeof value !== 'object') return false
+  const { attemptId, script } = value as Record<string, unknown>
+  return isString(attemptId) && attemptId.length > 0 && attemptId.length <= 128 && optionalToolFlag(script)
+}
+
+function isScriptOutputObservation(value: unknown): value is ScriptOutputObservation {
+  if (!value || typeof value !== 'object') return false
+  const { state, preview, saveFailed } = value as Record<string, unknown>
+  if (!scriptPreviewStates.some(candidate => candidate === state) || typeof saveFailed !== 'boolean') return false
+  if (preview === undefined) return state !== 'finished' && state !== 'interrupted'
+  if (!preview || typeof preview !== 'object') return false
+  const { lines, lastOutputAt } = preview as Record<string, unknown>
+  return Array.isArray(lines) && lines.length > 0 && lines.length <= 5 &&
+    lines.every(line => isString(line) && line.length <= 512) && isPositiveInteger(lastOutputAt)
 }
 
 function isTranscript(value: unknown): value is OrchestrateTranscript {
@@ -483,6 +509,18 @@ export function fetchOrchestrateTranscript(chatId: string, conversationId?: numb
     const transcriptConversationId = (value as Record<string, unknown>).transcriptConversationId
     return (transcriptConversationId === undefined || isPositiveInteger(transcriptConversationId)) &&
       (conversationId === undefined || transcriptConversationId === conversationId) && isTranscript(value)
+  })
+}
+
+export function fetchScriptOutputPreviews(chatId: string, attemptIds: string[], signal: AbortSignal) {
+  return request(orchestrateChatUrl(chatId) + '/script-output-previews', {
+    ...jsonInit('POST', { attemptIds }), cache: 'no-store',
+    signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
+  }, (value): value is { previews: Record<string, ScriptOutputObservation> } => {
+    if (!value || typeof value !== 'object' || !('previews' in value)) return false
+    const { previews } = value
+    return !!previews && typeof previews === 'object' && !Array.isArray(previews) &&
+      Object.entries(previews).every(([id, preview]) => attemptIds.includes(id) && isScriptOutputObservation(preview))
   })
 }
 

@@ -393,6 +393,16 @@ struct ToolSummary {
     /// Structured chief delegation target projected from the existing tool result.
     #[serde(skip_serializing_if = "Option::is_none")]
     target: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    dispatch_attempt: Option<DispatchAttempt>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DispatchAttempt {
+    attempt_id: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    script: bool,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -592,6 +602,7 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/api/chats/orchestrate/{id}/resume", post(resume))
         .route("/api/chats/orchestrate/{id}/input", post(submit_input))
         .route("/api/chats/orchestrate/{id}/focus", post(focus))
+        .route("/api/chats/orchestrate/{id}/script-output-previews", post(native::read_previews))
         .route("/api/chats/orchestrate/{id}/confirm", post(confirm))
         .route("/api/chats/orchestrate/{id}/abort", post(abort_chat))
         .route("/api/chats/orchestrate/{id}/release", post(release_chat))

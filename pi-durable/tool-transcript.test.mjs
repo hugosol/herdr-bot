@@ -78,6 +78,29 @@ test('emits the same recorded error and business payload for incremental live an
   assert.ok(changes.every(tool => !/[\r\n\u2028\u2029]/.test(tool.summary)));
 });
 
+test('keeps script attempts attached to their recorded dispatch, including interrupted and retried calls', () => {
+  const args = { action: 'dispatch', nodeId: 'same-node' };
+  const entries = [calls(11, [['reused-call-id', 'run', args]]),
+    result(12, 'reused-call-id', { attemptId: 'dispatch:31', pid: 991 }),
+    calls(17, [['reused-call-id', 'run', args]]),
+    result(19, 'reused-call-id', 'Tool interrupted', true),
+    calls(23, [['external', 'run', args]]), result(24, 'external', { attemptId: 'dispatch:38', chatId: 'external-chat' })];
+  const history = toolTranscript(42, { native: true, taskIds: new Map([['17:reused-call-id', 36], ['23:external', 38]]) });
+  assert.deepEqual(history(entries).tools.map(({ entryId, dispatchAttempt }) => [entryId, dispatchAttempt]), [
+    [11, { attemptId: 'dispatch:31', script: true }],
+    [17, { attemptId: 'dispatch:36' }],
+    [23, undefined],
+  ]);
+
+  const live = toolTranscript(42, { native: true });
+  const pending = live([entries[0]], { tools: [{ taskId: 31, callId: 'reused-call-id', status: 'running' }] }).tools[0];
+  const first = live([entries[1]]).tools[0];
+  const retry = live(entries.slice(2, 4), { tools: [{ taskId: 36, callId: 'reused-call-id', status: 'done', entry: 19 }] }).tools[0];
+  assert.deepEqual(pending.dispatchAttempt, { attemptId: 'dispatch:31' });
+  assert.deepEqual(first.dispatchAttempt, { attemptId: 'dispatch:31', script: true });
+  assert.deepEqual(retry.dispatchAttempt, { attemptId: 'dispatch:36' });
+});
+
 test('projects file and shell arguments and actual content without treating tool completion as business completion', () => {
   const command = 'echo one\r\n  echo two';
   const entries = [calls(1, [

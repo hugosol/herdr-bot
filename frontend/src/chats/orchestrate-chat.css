@@ -122,6 +122,9 @@
 .orchestrate-tool-detail h4 { margin: 8px 0 0; font-size: 12px; }
 .orchestrate-tool-detail pre { overflow: visible; padding: 8px 0; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .orchestrate-tool-detail small { font-size: inherit; }
+.orchestrate-script-preview { min-width: 0; padding: 0 12px 10px; }
+.orchestrate-script-preview p { margin: 0; color: var(--nier-muted); }
+.orchestrate-script-preview pre { margin: 6px 0 0; padding: 8px; overflow-x: auto; white-space: pre; background: var(--nier-raised); font: 12px/1.5 var(--nier-code-font); }
 .orchestrate-transcript-empty { margin: 24px; font-size: 14px; color: var(--nier-muted); }
 .orchestrate-jump { display: flex; justify-content: center; padding: 4px 12px; flex: none; background: var(--nier-raised); }
 #panel-orchestrate .orchestrate-jump button { min-height: 36px; padding: 6px 16px; background: var(--nier-surface); color: var(--nier-info); border: 0; font-size: 14px; }

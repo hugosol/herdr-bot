@@ -233,7 +233,18 @@ try {
     const { db, historyId } = await existingDatabase();
     try {
       const rows = db.prepare('SELECT record FROM entries WHERE conversation_id = ? ORDER BY id').iterate(historyId);
-      const project = toolTranscript(historyId);
+      const native = init.runtimeKind === 'native';
+      let taskIds;
+      if (native) {
+        // The native workflow keys an attempt by its dispatch tool task. This
+        // retained SDK record still links the row if the tool never returned a PID.
+        const tasks = db.prepare(`SELECT id, json_extract(record, '$.input.assistant') AS assistant,
+          json_extract(record, '$.input.callId') AS callId FROM tasks
+          WHERE conversation_id = ? AND kind = 'pi.tool' AND json_extract(record, '$.input.kind') = 'model'`);
+        taskIds = new Map();
+        for (const { id, assistant, callId } of tasks.iterate(historyId)) taskIds.set(`${assistant}:${callId}`, id);
+      }
+      const project = toolTranscript(historyId, { native, taskIds });
       for (const { record } of rows) {
         const projected = project([JSON.parse(record)]);
         if (projected.messages.length || projected.tools.length) await sendConversation(historyId, projected);
@@ -376,7 +387,7 @@ async function run() {
     }
     if (!root || !visible) throw new StorageError('storage-incomplete');
     const watch = await visible.watch(context, { min: 100 });
-    const project = toolTranscript(visible.id);
+    const project = toolTranscript(visible.id, { native: Boolean(native) });
     let previousText = '';
     let previousWorking = false;
     let scheduled = !resumed;
@@ -402,7 +413,7 @@ async function run() {
     async function prepareFocus(target) {
       if (target === visible.id) {
         const live = liveOf(watch.value);
-        const projected = toolTranscript(visible.id)(watch.value.entries, live);
+        const projected = toolTranscript(visible.id, { native: Boolean(native) })(watch.value.entries, live);
         const streamingText = messageText(live?.generation?.message?.content);
         const working = live?.run !== undefined;
         await stopFocused();
@@ -420,7 +431,7 @@ async function run() {
       } catch {
         return undefined;
       }
-      const projectFocused = toolTranscript(conversation.id);
+      const projectFocused = toolTranscript(conversation.id, { native: true });
       const live = liveOf(focusedWatch.value);
       const projected = projectFocused(focusedWatch.value.entries, live);
       let focusedText = messageText(live?.generation?.message?.content);

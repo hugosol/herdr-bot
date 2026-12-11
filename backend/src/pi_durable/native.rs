@@ -1,5 +1,6 @@
 //! The native runtime owns Map state. The host resolves definitions and adapts external executions.
 mod script;
+pub(super) use script::read_previews;
 
 use std::{borrow::Cow, collections::BTreeMap, io, path::{Path, PathBuf}, sync::Arc};
 

@@ -364,6 +364,10 @@ _Avoid_: pi-durable 入口, harness 类型, scheduler, workflow
 orchestrate 页面按 conversation 之间的委派与 dispatch 关系展开的树形视图，用于查看运行结构和切换下方 conversation；它不是 Map 调用的持久记录，也不是 Chat 分组树。
 _Avoid_: Map 调用树, 拓扑图, 会话森林
 
+**脚本输出预览**:
+orchestrate 中归属于一次脚本型 Bot 执行的最近五行标准输出与标准错误，包含尚未换行的内容；它是运行观察信息，不是成果报告、实际文件输出或完整日志。
+_Avoid_: collect 输出, 成果预览, 完整日志
+
 ## pi-durable
 
 **pi-durable**:
