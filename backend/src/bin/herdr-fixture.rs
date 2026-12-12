@@ -641,7 +641,7 @@ fn pane_process_info(args: &[String]) {
     let processes = started.map_or_else(Vec::new, |agent| {
         let settings = behavior();
         let setting = native_settings(&settings, agent.get("fixture_native"), agent["name"].as_str().unwrap());
-        let pid = setting("launch_pid").and_then(Value::as_u64).unwrap_or(43127);
+        let pid = setting("foreground_pid").or_else(|| setting("launch_pid")).and_then(Value::as_u64).unwrap_or(43127);
         vec![json!({"pid":pid,"name":agent["agent"],"cwd":agent["cwd"]})]
     });
     output(json!({"result":{"process_info":{"pane_id":pane,"foreground_processes":processes}}}));

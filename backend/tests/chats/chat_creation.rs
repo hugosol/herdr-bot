@@ -1215,11 +1215,34 @@ async fn app_launch_uses_task_environment_and_selected_terminal_without_tui_file
 // trusted Chat registration and an authenticated acknowledgment for the same launch.
 #[tokio::test(flavor = "multi_thread")]
 async fn session_identity_fork_groups_initial_input_requires_the_current_launch_ready_and_is_sent_once() {
+    assert_current_launch_ready(false).await;
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+#[tokio::test(flavor = "multi_thread")]
+async fn tui_launch_accepts_a_native_agent_below_the_foreground_launcher() {
+    assert_current_launch_ready(true).await;
+}
+
+async fn assert_current_launch_ready(child_owner: bool) {
+    struct OwnedChild(std::process::Child);
+    impl Drop for OwnedChild {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            self.0.wait().expect("reap owned native process");
+        }
+    }
+    let child = child_owner.then(|| OwnedChild(Command::new("node")
+        .args(["-e", "setInterval(() => {}, 1000)"])
+        .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null()).spawn().expect("start owned native process")));
+    let owner_pid = child.as_ref().map_or(43127, |child| child.0.id());
+    let foreground_pid = if child_owner { std::process::id() } else { owner_pid };
     let herdr = HerdrFixture::new("associated task launch");
     let storage = TempDir::new("associated task storage");
     let cwd = storage.path().join("alpha");
     let session = "native-associated-omp";
-    herdr.set_behavior(json!({"manual_launch_events":true,"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":session},"foreground_cwd":cwd,"launch_pid":43127}));
+    herdr.set_behavior(json!({"manual_launch_events":true,"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":session},"foreground_cwd":cwd,"launch_pid":owner_pid,"foreground_pid":foreground_pid}));
     struct NoPowerOff;
     impl herdr_bot::PowerOff for NoPowerOff {
         fn power_off(&self) -> Result<(), herdr_bot::PowerOffFailure> { panic!("launch must not authorize power-off") }
@@ -1242,7 +1265,7 @@ async fn session_identity_fork_groups_initial_input_requires_the_current_launch_
     let launch = export_value("HERDR_BOT_LAUNCH_ID=");
     let target = export_value("HERDR_BOT_LAUNCH_TARGET_ID=");
     let report = |session: &str, kind: &str, launch: &str, target: &str| json!({
-        "sessionId":session,"kind":kind,"data":{"launchId":launch,"targetId":target,"agentType":"omp","cwd":cwd,"pid":43127}
+        "sessionId":session,"kind":kind,"data":{"launchId":launch,"targetId":target,"agentType":"omp","cwd":cwd,"pid":owner_pid}
     });
     for wrong in [report(session,"launch_ready",&launch,"wrong-target"), report(session,"launch_ready","old-launch",&target), report("another-native-chat","launch_ready",&launch,&target)] {
         let rejected = post_json_over_tcp(server.addr(), "/api/sessions/events", &wrong.to_string()).await;
@@ -1295,7 +1318,7 @@ async fn session_identity_fork_groups_initial_input_requires_the_current_launch_
         assert_eq!(response.status, 200, "{}", response.body);
     }
     let wrong = json!({"kind":"register", "sessionId":session, "data":{
-        "cwd":cwd, "agentType":"omp", "pid":43127,
+        "cwd":cwd, "agentType":"omp", "pid":owner_pid,
         "launch":{"launchId":launch, "targetId":"wrong-target"},
     }});
     let rejected = post_json_over_tcp(address, "/api/sessions/events", &wrong.to_string()).await;
@@ -1306,7 +1329,7 @@ async fn session_identity_fork_groups_initial_input_requires_the_current_launch_
     assert_eq!(snapshot().await, before, "unrelated registration and rejected proof must not admit the launch");
 
     let registration = ChatCredentials::register(address, session, json!({
-        "cwd":cwd, "agentType":"omp", "pid":43127,
+        "cwd":cwd, "agentType":"omp", "pid":owner_pid,
         "launch":{"launchId":launch, "targetId":target},
     })).await;
     assert!(creation(&server, &id).await.get("chatId").is_none(), "unconfirmed credentials do not bind the launch");
