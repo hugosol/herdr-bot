@@ -806,6 +806,17 @@ for await (const line of lines) {
     process.assert_exited().await;
     assert_eq!(wait_records("zone/chief-input.jsonl", 3).await, records);
     assert_eq!(wait_records("zone/chief-starts.jsonl", 2).await, starts);
+
+    let mut silent: Value = serde_json::from_str(&manual).unwrap();
+    silent["sendInitialMessage"] = json!(false);
+    silent["input"] = json!("unsent chief draft");
+    let chief = body(post_json_over_tcp(addr, CREATE, &silent.to_string()).await, 201);
+    let process = OwnedNode::open(&chief);
+    assert_eq!(claim().await["target"]["chatId"], chief["chatId"]);
+    let release = format!("{CREATE}/{}/release", chief["chatId"].as_str().unwrap());
+    body(post_json_over_tcp(addr, &release, &json!({"runId":chief["runId"]}).to_string()).await, 200);
+    process.assert_exited().await;
+    assert_eq!(wait_records("zone/chief-input.jsonl", 3).await, records);
     drop(server);
     setup.fixture.close();
 }

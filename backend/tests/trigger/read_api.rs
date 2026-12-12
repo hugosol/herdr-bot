@@ -312,7 +312,13 @@ async fn live_edit_action_validation_checks_live_suite_resources_without_assembl
     assert_eq!(response.status, 400, "{}", response.body);
     assert_eq!(serde_json::from_str::<Value>(&response.body).unwrap()["code"], "definition-invalid");
 
+    action["task_launch"]["sendInitialMessage"] = json!(false);
+    action["task_launch"]["skill"] = json!("retired-skill");
+    action["file_inputs"] = json!([{"id":"brief","zone_id":"selected","path":"missing.txt"}]);
+    let silent = json!({"action":action}).to_string();
+    assert_eq!(ok(request_json_over_tcp(backend.addr, "POST", url, Some(&silent)).await), json!({"valid":true}));
     fs::remove_file(extension).unwrap();
+    assert_eq!(request_json_over_tcp(backend.addr, "POST", url, Some(&silent)).await.status, 400);
     let response = request_json_over_tcp(backend.addr, "POST", url, Some(&body)).await;
     assert_eq!(response.status, 400, "{}", response.body);
     assert!(!fixture.path().join(".data/suites").exists());

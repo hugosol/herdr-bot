@@ -126,7 +126,7 @@ async fn verified_saved_file<'a>(selected: &'a HistorySelection, kind: &str) -> 
     }
 }
 
-pub(super) async fn retro_input(state: &AppState, selector: &RecordSelector, input: &str) -> Result<String, Error> {
+pub(super) async fn retro_input(state: &AppState, selector: &RecordSelector, input: Option<&str>) -> Result<Option<String>, Error> {
     let kind = selector.agent_type.as_str();
     if !matches!(kind, "pi" | "omp") {
         return Err(Error::Invalid("unsupported-agent", "所选历史记录的 agent 类型不受支持。".into()));
@@ -134,6 +134,7 @@ pub(super) async fn retro_input(state: &AppState, selector: &RecordSelector, inp
     let selected = state.history.selection(selector)
         .map_err(|error| Error::Internal("history-unreadable", format!("读取历史会话失败：{error}")))?
         .ok_or_else(|| Error::NotFound("unknown-chat", "找不到所选历史 Chat 的原生记录。".into()))?;
+    let Some(input) = input else { return Ok(None); };
     let file = match verified_saved_file(&selected, kind).await {
         Ok(Some(file)) => file,
         Ok(None) => return Err(Error::NotFound("native-session-file-missing", "所选记录未保存可核验的原生会话文件。".into())),
@@ -141,7 +142,7 @@ pub(super) async fn retro_input(state: &AppState, selector: &RecordSelector, inp
         Err(SavedFileError::Mismatch) => return Err(Error::Invalid("native-session-mismatch", "历史会话文件属于另一原生对话。".into())),
         Err(SavedFileError::Unreadable(error)) => return Err(Error::Invalid(error.code(), format!("读取历史会话文件失败：{}", error.message()))),
     };
-    Ok(format!("用户补充的复盘方向（不改变目标）：\n{input}\n\n复盘目标仅为服务器验证属于所选 Chat 的这一条记录。Agent：{kind}，原生 ID：{}。原生会话文件：{}。读取时核对文件头中的原生 ID；不一致时停止。", json!(selected.session_id), json!(file)))
+    Ok(Some(format!("用户补充的复盘方向（不改变目标）：\n{input}\n\n复盘目标仅为服务器验证属于所选 Chat 的这一条记录。Agent：{kind}，原生 ID：{}。原生会话文件：{}。读取时核对文件头中的原生 ID；不一致时停止。", json!(selected.session_id), json!(file))))
 }
 
 async fn restore_history(state: &AppState, selected: &HistorySelection, kind: &'static str, environment: EnvironmentPlan, settings: degradation::Feedback) -> Result<Value, Error> {

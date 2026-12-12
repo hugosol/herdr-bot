@@ -308,13 +308,18 @@ async fn manual_agent_and_suite_overrides_survive_switch_and_restart() {
     let history_path = root.path().join("history.json");
     let raw = "  \t保留\r\n\n  ";
     let mut primary = None;
-    for (index, (session, input, suite)) in [("native-raw-options", Some(raw), None),
-        ("native-empty-options", Some(""), Some("chosen-pi")), ("native-no-input", None, None)].into_iter().enumerate() {
+    for (index, (session, input, suite, send)) in [
+        ("native-raw-options", Some(raw), None, true),
+        ("native-empty-options", Some(""), Some("chosen-pi"), true),
+        ("native-no-input", None, None, true),
+        ("native-start-only", None, Some("chosen-pi"), false),
+    ].into_iter().enumerate() {
         let file = native(root.path(), &herdr, "pi", session);
         let preview = post(&panel, preview_url, json!({"zone":"chat-zone","taskId":source,"agent":"pi","suite":suite})).await;
         let mut request = json!({"zone":"chat-zone","taskId":source,"agent":"pi","suite":suite,
             "model":"pi-model","thinking":"high","skill":null,"chatNo":preview["chatNo"],"expectedName":preview["name"]});
         if let Some(input) = input { request["input"] = json!(input); }
+        if !send { request["sendInitialMessage"] = json!(false); }
         let offset = herdr.calls().len();
         let created = post(&panel, "/api/chats", request).await;
         let done = finish_creation(&panel, created["id"].as_str().unwrap()).await;
@@ -330,7 +335,9 @@ async fn manual_agent_and_suite_overrides_survive_switch_and_restart() {
         let rows: Value = serde_json::from_slice(&fs::read(&history_path).unwrap()).unwrap();
         let row = rows["sessions"].as_array().unwrap().iter().find(|row| row["chatId"] == chat.chat_id).unwrap();
         assert_eq!(row["sourceTaskId"], source);
-        let mut expected = json!({"agent":"pi","taskType":"normal","role":"standalone",
+        assert_eq!(done["inputSubmitted"], send);
+        assert_eq!(calls[offset..].iter().any(|call| call["kind"] == "agent_prompt"), send);
+        let mut expected = json!({"agent":"pi","taskType":"normal","role":"standalone","sendInitialMessage":send,
             "trigger":{"model":"pi-model","thinking":"high","skill":null,"prompt":"INITIAL ONLY"},
             "providerModel":"provider/launch-model","suite":suite,"zoneId":"chat-zone","workspaceName":"bot-playground",
             "workspaceTarget":"default","chatNameRule":"{agent} {chat.no}","origin":{"kind":"task"}});

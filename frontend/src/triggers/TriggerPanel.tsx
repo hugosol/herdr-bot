@@ -295,6 +295,7 @@ function ActionDetails({ action, metadata }: { action: TriggerAction | null; met
           <div><dt>Herdr Workspace</dt><dd>{launch.workspaceTarget === 'current' ? '当前' : '默认'}</dd></div>
         </>}
         <div><dt>Chat 名称规则</dt><dd>{launch.chatNameRule}</dd></div>
+        {launch.sendInitialMessage === false && <div><dt>初始指示</dt><dd>仅启动</dd></div>}
       </>}
       {action.parameters && Object.keys(action.parameters).length > 0 && <>{Object.entries(action.parameters).map(([id, value]) =>
         <div key={id}><dt>参数 {id}</dt><dd><code>{JSON.stringify(value)}</code></dd></div>)}</>}

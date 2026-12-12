@@ -176,6 +176,50 @@ async fn save_task(server: &TestServer, model: &str, thinking: &str, prompt: &st
 }
 
 #[tokio::test]
+async fn launch_only_skips_oversized_input_and_persists_the_launch_choice() {
+    let fixture = Fixture::new();
+    let source = fixture.config_source(&node());
+    fs::create_dir(fixture.path("meta-data")).unwrap();
+    fs::write(fixture.path("meta-data/tasks.json"), include_str!("../../../meta-data/tasks.json")).unwrap();
+    fs::write(fixture.path("meta-data/task-options.toml"), include_str!("../../../meta-data/task-options.toml")
+        .replace("openai-codex/gpt-6.2-sol", "fixture/mechanical")).unwrap();
+    let (provider, mut requests) = answer_provider().await;
+    fixture.configure_model(&format!("http://{}/v1", provider.addr()));
+    let server = TestServer::start(&Config::load(&source).unwrap()).await;
+    body(post_json_over_tcp(server.addr(), "/api/zones", &json!({
+        "id":"runtime-zone", "path":fixture.path("zone"),
+    }).to_string()).await, 200);
+    save_task(&server, "gpt-6.2-sol", "default", "Saved directive").await;
+    let mut request = json!({
+        "taskId":"pi-durable-test", "prompt":"Launch directive", "input":"x".repeat(64 * 1024 + 1),
+    });
+    let rejected = post_json_over_tcp(server.addr(), CREATE, &request.to_string()).await;
+    assert_eq!(body(rejected, 400)["code"], "invalid-orchestrate-input");
+
+    request["sendInitialMessage"] = json!(false);
+    let opened = timeout(LAUNCH_WAIT, post_json_over_tcp(server.addr(), CREATE, &request.to_string())).await.unwrap();
+    let chat = body(opened, 201);
+    let process = OwnedNode::open(&chat);
+    assert_eq!(chat["status"], "ready");
+    assert!(transcript(&chat).is_empty());
+    send(&server, &chat, "first", "First manual message").await;
+    let first = timeout(WAIT, requests.recv()).await.unwrap().unwrap();
+    assert_eq!(users(&first), ["First manual message"]);
+    let id = chat["chatId"].as_str().unwrap();
+    committed(&server, id, "first").await;
+    body(operate(&server, &chat, "release").await, 200);
+    process.assert_exited().await;
+
+    let history = body(get_over_tcp(server.addr(), &format!("{HISTORY}/{id}")).await, 200);
+    assert_eq!(history["launchOptions"]["sendInitialMessage"], false);
+    assert_eq!(history["launchOptions"]["prompt"], "Launch directive");
+    assert!(history["launchOptions"]["input"].is_null());
+    assert_eq!(transcript(&history), [("user", "First manual message"), ("assistant", ANSWER)]);
+    drop((server, provider));
+    fixture.close();
+}
+
+#[tokio::test]
 async fn resumes_same_conversation_with_the_actual_options_and_never_replays_initial_input() {
     // P23/P24/P25/P18: current Task defaults would produce a different
     // provider request; an old run's input and release could damage the new one.

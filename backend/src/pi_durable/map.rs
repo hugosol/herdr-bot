@@ -42,6 +42,7 @@ pub(crate) async fn start_map(state: &AppState, id: &str, title: &str, task: &cr
         launch_run_id: None, runtime_kind, cwd, launch,
         source_task_id: Some(task.id.clone()), launch_options: Some(TaskLaunchOptions {
             agent: task.agent, trigger: task.trigger.clone(), chat_name_rule: task.chat_name.clone(), input: None,
+            send_initial_message: true,
         }), purpose, instructions };
     let chat = Chat::new(metadata, None, Arc::clone(&state.chief)).ok()?;
     {

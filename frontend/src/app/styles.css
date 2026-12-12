@@ -279,6 +279,13 @@ h1 {
   color: var(--nier-ink);
 }
 
+.zone-form__label:has(> input[type="checkbox"]) {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 44px;
+}
+
 .zone-form__row {
   display: flex;
   gap: 0.5rem;

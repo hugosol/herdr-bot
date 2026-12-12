@@ -93,6 +93,7 @@ Chat 命名规则支持 `{zone.name}`、`{task.name}`、`{agent}`、`{chat.no}`�
 - `id` 必须唯一，只用 ASCII 字母、数字、`.`、`_` 或 `-`。`enabled: false` 不执行。非法规则不执行；查看后端标准错误中的对应规则诊断。不使用降级时填写 `"fallbacks": []`。
 - 每次成功初始化后，已启用的启动规则调用一次；不需要连接浏览器，打开／刷新页面不调用，也不因执行失败而重新触发。`bot_id` 是既有 Bot 的 ID，不是 Task ID、Map 名称或脚本路径。Task 型 Bot 可以发起普通 Chat，或通过绑定 pi-durable chief Task 发起 chief。manager 必须通过 Map 型 Bot 发起，且只支持 pi-durable；pi/omp 的 chief 与 manager 入口已退役。
 - 明确填写 `zone_id`、`input` 和 `file_inputs`（无文件时填 `[]`）。`zone_id` 必须已在当前服务登记，不使用 Task 默认 zone。每项文件输入使用动作内唯一的 ID（字符规则同规则 ID），按其已登记的 zone 和相对路径检验后，将文件地址附在初始指示中；不会读取文件内容拼入正文。普通 Chat 将 `input` 原文与 Task 的固定指示和初始 Skill 一并按既有方式提交；pi-durable chief 合并固定指示、本次输入与材料地址提交，不支持初始 Skill。
+- Task 型 Bot 的发起配置默认勾选「发送初始指示」。取消勾选后，Trigger 保存该选择（`task_launch.sendInitialMessage: false`），每次触发只启动会话，不读取消息材料或发送指示。原有规则未指定时仍按原方式发送。
 - 规则文件只保存定义，执行诊断另记在后端日志。诊断中的 `creation` 可通过既有 `/api/chats/{id}` 查看发起事实；`Started` 表示 agent 已启动，不代表输入已送达或业务完成。`Unknown` 不能当作未启动。
 
 ### 启动时发起 chief 对话
@@ -564,7 +565,9 @@ Chat 中每次 `read`、`write`、`edit` 或 `bash` 调用只显示一行，保�
 
 Zone 行与 Task 行的“发起 Chat”打开同一个弹窗，zone 与 Task 均可重新选择。从 zone 打开时预选该 zone；从 Task 打开时预选该 Task，zone 显示“请选择已登记zone”，必须手动选择，即使只有一个已登记 zone。
 
-历史 Chat 的 **Rerun** 打开同一个发起弹窗，按已记录的来源 Task、agent、Suite、model、thinking、初始 Skill、固定 prompt、zone、初始 input、Workspace 选择和命名规则预填。缺失信息沿用发起弹窗默认值，可手动补充；不读取当前 node.input 补造历史输入。历史选择不可用时仍打开窗口并提示，修正后才能创建。确认后发起独立 Chat，不加载历史聊天正文，也不继承旧 workflow 执行身份；Suite 资源内容仍使用当前定义。
+默认勾选 **发送初始指示**。取消勾选后点击 **仅启动**，会话照常加载所选环境并登记历史，不发送固定指示、初始 Skill 或本次输入，Retro 也不生成复盘上下文。在同一窗口重新勾选可继续编辑原来的输入。Pi 和 OMP 在 Herdr 中等待输入，pi-durable（包括 chief）在 orchestrate 中等待输入。此选择不修改 Task。
+
+历史 Chat 的 **Rerun** 打开同一个发起弹窗，沿用上次是否发送初始指示的选择，按已记录的来源 Task、agent、Suite、model、thinking、初始 Skill、固定 prompt、zone、初始 input、Workspace 选择和命名规则预填。缺失信息沿用发起弹窗默认值，可手动补充；不读取当前 node.input 补造历史输入。历史选择不可用时仍打开窗口并提示，修正后才能创建。确认后发起独立 Chat，不加载历史聊天正文，也不继承旧 workflow 执行身份；Suite 资源内容仍使用当前定义。
 
 发起弹窗的 zone 选项只显示稳定 ID，不显示本机绝对路径。选择 Task 后可展开默认收起的 **Task prompt** 区域，只读查看本次固定指示；Rerun 有历史 prompt 时显示该历史值，修改初始 input 不修改固定指示或 Task。
 
@@ -592,7 +595,7 @@ App 的已保留启动归属用于核实当前定位目标；它不再作为 Res
 
 chief 先呈现已核实的复用方案。用户拒绝复用时，由用户决定是否另行创建能力或停止；同意创建不等于授权执行原业务。启动委派后，chief 不阻塞等待业务完成，也不把启动回执当作交付；收到报告后呈现结果，不自动发起下一项工作。
 
-默认 durable-chief-bot 没有固定 prompt 或初始 Skill，可直接留空 input 发起。已关联的 chief Chat 仍会收到通用 chief 流程说明；该消息确认提交后，页面显示“创建成功，初始指示已提交”，公开创建结果为 `inputSubmitted: true`。空白 input 不补造用户指令。若合成后的初始指示为空（如无指示的独立普通 Task），则不向 Herdr 提交空消息，agent 就绪后显示“创建成功，等待用户输入”。
+仅启动 chief 时仍取得当前 chief 身份，不自动发起首轮对话。勾选「发送初始指示」但合成内容为空时，同样等待用户输入。
 
 ## 当前 chief 的后端权威
 

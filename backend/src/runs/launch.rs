@@ -134,7 +134,7 @@ pub(crate) fn durable_manager(state: &AppState, task: &Task, cwd: String) -> Res
     if task.env.suite.is_some() || task.trigger.skill.is_some() {
         return Err(issue("durable-options-unsupported", "manager", "pi-durable manager 不支持 Suite 或初始 Skill。"));
     }
-    let trigger = state.tasks.catalog().and_then(|catalog| catalog.resolve_trigger(task)).map_err(|e| issue(e.code(), "manager", e.message()))?;
+    let trigger = state.tasks.catalog().and_then(|catalog| catalog.resolve_trigger_for_launch(task, true)).map_err(|e| issue(e.code(), "manager", e.message()))?;
     let model = trigger.provider_model.ok_or_else(|| issue("invalid-model", "manager", "pi-durable manager 必须选择明确的模型。"))?;
     let thinking = trigger.thinking.unwrap_or_else(|| "off".into());
     if !crate::pi_durable::supported_thinking(&thinking) {

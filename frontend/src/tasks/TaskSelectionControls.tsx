@@ -30,8 +30,9 @@ export function skillUnavailable(value: Pick<TaskSelection, 'agent' | 'skill'>, 
 
 type ControlProps = { options: TaskOptions; disabled: boolean; prefix: 'task' | 'chat' | 'trigger' }
 
-export function TaskSelectionControls({ value, options, disabled, prefix, notice, onNotice, onChange }: ControlProps & {
+export function TaskSelectionControls({ value, options, disabled, prefix, notice, onNotice, onChange, showSkill = true }: ControlProps & {
   value: TaskSelection
+  showSkill?: boolean
   notice: string | null
   onNotice: (notice: string | null) => void
   onChange: (patch: Partial<TaskSelection>) => void
@@ -59,18 +60,20 @@ export function TaskSelectionControls({ value, options, disabled, prefix, notice
 
     {notice !== null && <p className="zone-feedback" data-testid="thinking-notice" role="status">{notice}</p>}
 
-    <label className="zone-form__label" htmlFor={`${prefix}-skill`}>{prefix === 'task' ? 'Skill' : '初始 Skill'}</label>
-    <select id={`${prefix}-skill`} className="zone-form__input zone-form__select" data-testid={`${prefix}-skill`}
-      value={value.skill ?? ''} disabled={disabled || durable} onChange={event => onChange({ skill: event.target.value || null })}>
-      <option value="">无</option>
-      {skillUnavailable(value, options) && <option value={value.skill ?? ''} disabled>/{value.skill}（不可用）</option>}
-      {!durable && options.skills.map(skill => (
-        <option key={skill} value={skill}>{options.labels?.skills?.[skill] ?? `/${skill}`}</option>
-      ))}
-    </select>
-    {durable && <p className="zone-dialog__hint">pi-durable 不支持初始 Skill。</p>}
-    {durable && value.skill !== null && prefix === 'task' && <button type="button" className="zone-dialog__cancel"
-      disabled={disabled} onClick={() => onChange({ skill: null })}>移除已选 Skill</button>}
+    {showSkill && <>
+      <label className="zone-form__label" htmlFor={`${prefix}-skill`}>{prefix === 'task' ? 'Skill' : '初始 Skill'}</label>
+      <select id={`${prefix}-skill`} className="zone-form__input zone-form__select" data-testid={`${prefix}-skill`}
+        value={value.skill ?? ''} disabled={disabled || durable} onChange={event => onChange({ skill: event.target.value || null })}>
+        <option value="">无</option>
+        {skillUnavailable(value, options) && <option value={value.skill ?? ''} disabled>/{value.skill}（不可用）</option>}
+        {!durable && options.skills.map(skill => (
+          <option key={skill} value={skill}>{options.labels?.skills?.[skill] ?? `/${skill}`}</option>
+        ))}
+      </select>
+      {durable && <p className="zone-dialog__hint">pi-durable 不支持初始 Skill。</p>}
+      {durable && value.skill !== null && prefix === 'task' && <button type="button" className="zone-dialog__cancel"
+        disabled={disabled} onClick={() => onChange({ skill: null })}>移除已选 Skill</button>}
+    </>}
   </>
 }
 

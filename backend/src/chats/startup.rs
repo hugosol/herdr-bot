@@ -12,6 +12,7 @@ use crate::{
 use super::{ChatLaunchEffect, history::{LaunchOptions, LaunchOrigin, RecordSelector, TaskLaunch}};
 
 pub(crate) struct LaunchSelection<'a> {
+    pub(crate) send_initial_message: bool,
     pub(crate) role: LaunchRole,
     pub(crate) zone_id: Option<&'a str>,
     pub(crate) workspace_name: String,
@@ -89,6 +90,7 @@ pub(crate) async fn start_task<'a, F: Future<Output = ()> + Send>(
         workspace: destination.workspace.to_owned(),
         task_id: task.id.clone(),
         options: LaunchOptions {
+            send_initial_message: selection.send_initial_message,
             agent: task.agent,
             task_type: task.task_type,
             role: preset.role,

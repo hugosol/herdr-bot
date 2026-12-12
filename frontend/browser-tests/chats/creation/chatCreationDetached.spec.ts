@@ -123,6 +123,41 @@ async function submitAndCapture(page: Page, dialog: Locator, input: string) {
   return (await response.json()) as CreationView
 }
 
+test('仅启动保留环境，不发送 Task 固定指示和未提交的草稿', async ({ page }, testInfo) => {
+  server = await startServer({ herdr: {} })
+  const zone = await prepareZone(server.baseURL)
+  const meta = path.join(path.dirname(server.configPath), 'meta-data')
+  fs.mkdirSync(meta, { recursive: true })
+  const extension = path.join(meta, 'launch-only.ts')
+  fs.writeFileSync(extension, "throw new Error('Fixture must not execute extensions')\n")
+  fs.writeFileSync(path.join(meta, 'suites.json'), JSON.stringify({ suites: [
+    { id: 'review', name: '审查 · OMP', harness: 'omp', extensions: [extension] },
+  ] }))
+  await jsonPost(server.baseURL, '/api/tasks', {
+    ...TASK, suite: 'review', model: 'deepseek-flash', thinking: 'high', prompt: '不会发送的固定指示', skill: 'teach',
+  })
+  await page.goto(server.baseURL)
+  const dialog = await openChatDialog(page, zone)
+  const send = dialog.getByRole('checkbox', { name: '发送初始指示' })
+  await expect(send).toBeChecked()
+  const input = dialog.getByTestId('chat-input')
+  await input.fill('未发送的草稿')
+  await send.uncheck()
+  await expect(input).toBeHidden()
+  await send.check()
+  await expect(input).toHaveValue('未发送的草稿')
+  await send.uncheck()
+  await expect(dialog.getByTestId('chat-suite')).toHaveValue('review')
+  await expect(dialog.getByTestId('chat-skill')).toBeHidden()
+  await page.screenshot({ path: testInfo.outputPath('start-only.png') })
+  await dialog.getByRole('button', { name: '仅启动', exact: true }).click()
+  await expect(dialog.getByTestId('chat-create-success')).toContainText('等待用户输入')
+  expect(callsOfKind('agent_start')).toEqual([expect.objectContaining({
+    args: expect.arrayContaining([extension, 'deepseek/deepseek-flash', 'high']),
+  })])
+  expect(callsOfKind('agent_prompt')).toHaveLength(0)
+})
+
 test('浏览器断线后，已接受的创建继续完成且页面不假报成功', async ({ page, context }) => {
   server = await startServer({
     herdr: { behavior: { agent_start_delay_ms: 2_500, prompt_delay_ms: 500 } },

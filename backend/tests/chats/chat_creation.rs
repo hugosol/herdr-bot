@@ -946,6 +946,7 @@ async fn invalid_launch_overrides_are_rejected_before_side_effects_without_savin
             (json!({"model": "default"}), "task-thinking-requires-default-model"),
             (json!({"model": "deepseek-flash"}), "task-thinking-unsupported"),
             (json!({"model": "missing-model"}), "task-model-invalid"),
+            (json!({"model": "missing-model", "sendInitialMessage": false}), "task-model-invalid"),
             (json!({"thinking": "missing-thinking"}), "task-thinking-invalid"),
             (json!({"model": ""}), "task-model-invalid"),
             (json!({"thinking": ""}), "task-thinking-invalid"),
@@ -2711,6 +2712,32 @@ async fn session_identity_fork_groups_waits_for_the_started_tui_agent_kind() {
     let prompts = calls_of_kind(&inputs.herdr, "agent_prompt");
     assert_eq!(prompts.len(), 1);
     assert_eq!(common::prompt_body(&prompts[0]), "Only submit once");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn start_only_ignores_initial_actions_but_preserves_launch_options() {
+    let inputs = input_fixture("start only").await;
+    let task = save_task(&inputs.server, input_task(Some("teach"), "${missing-resource}")).await;
+    let task_id = task["id"].as_str().unwrap();
+    let preview = preview(&inputs.server, &inputs.zone, task_id).await;
+    let mut body = create_body(&inputs.zone, task_id, &serde_json::from_str(&preview.body).unwrap(), "unsent draft");
+    body["sendInitialMessage"] = json!(false);
+    body["skill"] = json!("removed-skill");
+    body["model"] = json!("gpt-6.1-sol");
+    let response = create(&inputs.server, body).await;
+    assert_eq!(response.status, 202, "{}", response.body);
+    let accepted: Value = serde_json::from_str(&response.body).unwrap();
+    let finished = wait_stage(&inputs.server, accepted["id"].as_str().unwrap(), "succeeded").await;
+    assert_eq!(finished["inputSubmitted"], false);
+    assert!(calls_of_kind(&inputs.herdr, "agent_prompt").is_empty());
+    let history = get_over_tcp(inputs.server.addr(), "/api/chats/history").await;
+    let history: Value = serde_json::from_str(&history.body).unwrap();
+    let options = &history["sessions"][0]["records"][0]["launchOptions"];
+    assert_eq!(options["sendInitialMessage"], false);
+    assert_eq!(options["trigger"]["model"], "gpt-6.1-sol");
+    assert_eq!(options["trigger"]["skill"], "removed-skill");
+    assert!(options.get("input").is_none());
+    assert_eq!(read_task(&inputs.server, task_id).await["skill"], "teach");
 }
 
 #[tokio::test(flavor = "multi_thread")]

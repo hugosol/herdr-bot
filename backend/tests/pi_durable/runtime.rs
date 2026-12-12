@@ -548,10 +548,10 @@ mod launch {
             assert_eq!(metadata["model"], if zone == "north" { "fixture/mechanical" } else { "fixture/other" });
             if zone == "north" {
                 assert_eq!(actual["launchOptions"], json!({"agent":"pi-durable", "model":"gpt-6.2-sol", "thinking":"medium",
-                    "skill":null, "prompt":"Default directive", "chatNameRule":"{zone.name} · {task.name} · {agent} · {chat.no}", "input":null}));
+                    "skill":null, "prompt":"Default directive", "chatNameRule":"{zone.name} · {task.name} · {agent} · {chat.no}", "input":null, "sendInitialMessage":true}));
             } else {
                 assert_eq!(actual["launchOptions"], json!({"agent":"pi-durable", "model":"gpt-6.3-astra", "thinking":"max",
-                    "skill":null, "prompt":"New directive\nLine two", "chatNameRule":"{zone.name} · overridden · {chat.no}", "input":"  Typed input\t尾  "}));
+                    "skill":null, "prompt":"New directive\nLine two", "chatNameRule":"{zone.name} · overridden · {chat.no}", "input":"  Typed input\t尾  ", "sendInitialMessage":true}));
             }
             assert!(!owned.iter().any(|(previous, _)| previous == &id));
             owned.push((id, process));

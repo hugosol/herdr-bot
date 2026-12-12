@@ -310,8 +310,15 @@ impl CallBot {
         if !self.parameters.is_empty() && bot.map_file.is_none() {
             return Err(ActionError::new("parameters-unsupported", "只有 Map 型 Bot 接受命名参数。"));
         }
-        let mut files = Vec::with_capacity(self.file_inputs.len());
-        for file in &self.file_inputs {
+        let send_initial_message = match &self.task_launch {
+            Some(TaskLaunchSnapshot::Herdr(snapshot)) => snapshot.send_initial_message,
+            #[cfg(windows)]
+            Some(TaskLaunchSnapshot::Chief(snapshot)) => snapshot.send_initial_message,
+            None => true,
+        };
+        let inputs = if send_initial_message { self.file_inputs.as_slice() } else { &[] };
+        let mut files = Vec::with_capacity(inputs.len());
+        for file in inputs {
             let root = state.zones.resolve(file.zone_id.trim()).await
                 .map_err(|error| ActionError::new(error.code(), error.message()))?;
             let path = file.path.resolve(&root).map_err(|error| ActionError::new(error.code(), error.message()))?;
@@ -340,7 +347,8 @@ impl CallBot {
         use crate::tasks::{Agent, TaskType};
         let task = state.tasks.get(&task_id).await.map_err(|error| ActionError::new(error.code(), error.message()))?;
         let native_chief = task.task_type == TaskType::Chief && task.agent == Agent::PiDurable;
-        let chat = chats::BotChat { task, zone: self.zone_id.clone(), input: self.input.clone(), files };
+        let input = if send_initial_message { self.input.clone() } else { String::new() };
+        let chat = chats::BotChat { task, zone: self.zone_id.clone(), input, files };
         let snapshot_mismatch = || ActionError::new("task-launch-agent-mismatch", "Task 发起选项必须与目标 Task 的发起类型匹配。");
         match self.task_launch.as_ref() {
             #[cfg(windows)]

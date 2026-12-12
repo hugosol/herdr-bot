@@ -152,6 +152,8 @@ struct TaskRequest {
     thinking: Option<String>,
     prompt: Option<String>,
     input: Option<String>,
+    #[serde(default = "crate::chats::default_send_initial_message")]
+    send_initial_message: bool,
     purpose: Option<Purpose>,
 }
 
@@ -163,6 +165,8 @@ struct TaskLaunchOptions {
     trigger: TriggerConfig,
     chat_name_rule: String,
     input: Option<String>,
+    #[serde(default = "crate::chats::default_send_initial_message")]
+    send_initial_message: bool,
 }
 
 #[derive(Deserialize)]
@@ -174,6 +178,8 @@ pub(crate) struct ChiefLaunchSnapshot {
     thinking: String,
     prompt: String,
     chat_name_rule: String,
+    #[serde(default = "crate::chats::default_send_initial_message")]
+    pub(crate) send_initial_message: bool,
 }
 
 #[derive(Deserialize)]
@@ -209,7 +215,8 @@ impl LaunchRequest {
                 if task.agent != Agent::PiDurable || task.task_type != expected {
                     return Err(Error::Invalid("orchestrate-task-required", "实际 Task 的 agent 与角色必须匹配所选发起入口。".into()));
                 }
-                if task.env.suite.is_some() || task.trigger.skill.is_some() {
+                let send_initial_message = input.send_initial_message;
+                if task.env.suite.is_some() || (send_initial_message && task.trigger.skill.is_some()) {
                     return Err(Error::Invalid("durable-options-unsupported", "pi-durable 不支持 Suite、扩展或初始 Skill；请修正来源 Task。".into()));
                 }
                 let zone_id = input.zone_id.as_deref().or(task.default_zone.as_deref()).unwrap_or_default();
@@ -230,18 +237,23 @@ impl LaunchRequest {
                 if input.expected_name.is_some_and(|expected| expected != name) {
                     return Err(Error::Conflict("name-preview-stale", "本次名称已不同；请重新预览后再发起。".into()));
                 }
-                let resolved = state.tasks.catalog().and_then(|catalog| catalog.resolve_trigger(&task))
+                let resolved = state.tasks.catalog().and_then(|catalog| catalog.resolve_trigger_for_launch(&task, send_initial_message))
                     .map_err(|error| Error::Task(error, ""))?;
                 let model = resolved.provider_model.ok_or_else(|| Error::Invalid("invalid-model", "pi-durable 必须选择明确的模型。".into()))?;
                 let thinking = Thinking::parse(resolved.thinking.as_deref().unwrap_or("off"))
                     .ok_or_else(|| Error::Invalid("unsupported-durable-thinking", "pi-durable 不支持该思考级别。".into()))?;
-                let user_input = input.input.as_deref().unwrap_or_default();
-                let initial = state.prompts.task(&task.trigger.prompt, None, user_input, files)
-                    .map_err(|error| Error::Invalid("prompt-dictionary-invalid", error.to_string()))?;
-                if initial.len() > MAX_INPUT {
-                    return Err(Error::Invalid("invalid-orchestrate-input", "初始指示和输入合计不得超过 64 KiB。".into()));
-                }
-                let options = TaskLaunchOptions { agent: task.agent, trigger: task.trigger, chat_name_rule: task.chat_name, input: input.input };
+                let (initial, user_input) = if send_initial_message {
+                    let initial = state.prompts.task(&task.trigger.prompt, None, input.input.as_deref().unwrap_or_default(), files)
+                        .map_err(|error| Error::Invalid("prompt-dictionary-invalid", error.to_string()))?;
+                    if initial.len() > MAX_INPUT {
+                        return Err(Error::Invalid("invalid-orchestrate-input", "初始指示和输入合计不得超过 64 KiB。".into()));
+                    }
+                    (initial, input.input)
+                } else {
+                    (String::new(), None)
+                };
+                let options = TaskLaunchOptions { agent: task.agent, trigger: task.trigger, chat_name_rule: task.chat_name,
+                    input: user_input, send_initial_message };
                 (Launch { zone_id, name, model, thinking }, cwd, Some(task.id), Some(options), initial, input.purpose)
             }
         };
@@ -264,7 +276,8 @@ pub(crate) async fn prepare_chief_bot(state: &AppState, chat: chats::BotChat, sn
         model: snapshot.map(|selection| selection.model.clone()),
         thinking: snapshot.map(|selection| selection.thinking.clone()),
         prompt: snapshot.map(|selection| selection.prompt.clone()),
-        input: Some(input), purpose: Some(Purpose::Chief),
+        input: Some(input), send_initial_message: snapshot.is_none_or(|selection| selection.send_initial_message),
+        purpose: Some(Purpose::Chief),
     });
     Ok(request.prepare(state, Some(task), &files).await?)
 }

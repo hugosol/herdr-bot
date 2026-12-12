@@ -81,7 +81,7 @@ impl PreparedTask {
             Destination { workspace: &workspace.id, cwd: Some(cwd), title: &name, kind: self.task.agent.label() }, &self.preset, &self.task,
             LaunchSelection { role: LaunchRole::Business, zone_id: Some(zone_id), workspace_name: workspace.label,
                 workspace_target: None, chat_name_rule: Some(&self.task.chat_name), input: Some(request.input.clone()), retro: None,
-                origin: None },
+                send_initial_message: true, origin: None },
             |_| std::future::ready(())).await.map_err(|error| {
                 let herdr = match error.kind { TaskStartFailure::Start(StartError::Tab(e) | StartError::Agent { error: e, .. }) | TaskStartFailure::Admission(e) => e };
                 StartFailure { message: herdr.message(), chat_id: error.admitted.map(|(chat_id, _)| chat_id) }

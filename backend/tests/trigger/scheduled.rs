@@ -258,6 +258,28 @@ fn task_snapshot() -> Value {
 }
 
 #[tokio::test]
+async fn start_only_snapshot_launches_without_resolving_message_files() {
+    let fixture = Fixture::new();
+    fixture.configure_bots(json!({})).await;
+    let mut candidate = rule("start-only", true, "worker", "selected", "not sent");
+    let action = &mut candidate["action"];
+    action["task_launch"] = task_snapshot();
+    action["task_launch"]["sendInitialMessage"] = json!(false);
+    action["task_launch"]["prompt"] = json!("not sent either");
+    action["file_inputs"] = json!([{"id":"brief","zone_id":"selected","path":"missing.txt"}]);
+    fixture.definitions(json!([candidate]));
+    let backend = fixture.start().await;
+    let log = || fs::read_to_string(fixture.path().join("backend.stderr")).unwrap();
+    assert!(wait_until(DEADLINE, || log().contains("outcome=chat-launch-confirmed")).await, "{}", log());
+    assert_eq!(agent_starts(&fixture), 1);
+    assert!(fixture.submitted().is_empty());
+    let history = ok(get_over_tcp(backend.addr, "/api/chats/history").await);
+    let launch = &history["sessions"][0]["records"][0]["launchOptions"];
+    assert_eq!(launch["sendInitialMessage"], false);
+    assert!(launch.get("input").is_none());
+}
+
+#[tokio::test]
 async fn live_edit_task_snapshot_clears_defaults_and_keeps_named_input_files() {
     let fixture = Fixture::new();
     let meta = fixture.path().join("meta-data");

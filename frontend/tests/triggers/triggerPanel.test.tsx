@@ -239,7 +239,12 @@ describe('Trigger panel', () => {
     await user.selectOptions(await dialog.findByLabelText('发起类型'), 'map')
     await user.selectOptions(dialog.getByLabelText('Bot'), 'plan')
     expect(await dialog.findByLabelText('本次要求')).toHaveValue('')
+    expect(dialog.queryByRole('checkbox', { name: '发送初始指示' })).not.toBeInTheDocument()
     expect(dialog.queryByText('legacy.txt')).not.toBeInTheDocument()
+    await user.selectOptions(dialog.getByLabelText('发起类型'), 'script')
+    await user.selectOptions(dialog.getByLabelText('Bot'), 'audit')
+    expect(dialog.getByLabelText('初始 input（可为空）')).toHaveValue('')
+    expect(dialog.queryByRole('checkbox', { name: '发送初始指示' })).not.toBeInTheDocument()
     await user.selectOptions(dialog.getByLabelText('发起类型'), 'task')
     await user.selectOptions(dialog.getByLabelText('Bot'), 'daily')
     expect(dialog.getByLabelText('zone', { exact: true })).toHaveValue('work')
@@ -467,6 +472,68 @@ describe('Trigger panel', () => {
       agent: 'pi-durable', model: 'default', thinking: '', prompt: 'TASK FIXED PROMPT', chatNameRule: '{task.name}',
     } }) }])
     expect(within(screen.getByRole('region', { name: '主动作' })).getByLabelText('初始输入')).toHaveTextContent('Chief Bot input')
+  })
+
+  it.each([
+    { botId: 'daily', launch: { agent: 'omp', suite: null, skill: 'configured-skill', workspaceTarget: 'current', model: 'default' } },
+    { botId: 'chief', launch: { agent: 'pi-durable', model: 'configured-model' } },
+  ])('roundtrips launch-only mode for $launch.agent without losing configured message fields', async ({ botId, launch }) => {
+    const file = { id: 'brief', zone_id: 'materials', path: 'brief.txt' }
+    const snapshot = { ...launch, thinking: 'default', prompt: '固定指示', chatNameRule: '{task.name}' }
+    const rule = definition('launch-only', call(botId, { input: '已配置输入', file_inputs: [file], task_launch: snapshot }))
+    const validate = vi.fn((_body: unknown) => json({ valid: true }))
+    const save = vi.fn((body: unknown) => {
+      const { definition } = body as { definition: unknown }
+      return json({ revision: 'saved', items: [item(0, definition)] })
+    })
+    mockReads(() => json({ revision: 'original', items: [item(0, rule)] }), {}, {
+      '/api/triggers/validate-action': validate,
+      '/api/triggers/save': save,
+    })
+    const user = userEvent.setup()
+    render(<TriggerPanel active />)
+    await user.click(await screen.findByRole('button', { name: 'launch-only' }))
+    const open = async () => {
+      await user.click(screen.getByRole('button', { name: '编辑规则' }))
+      await user.click(screen.getByRole('button', { name: '编辑发起配置' }))
+      return within(await screen.findByRole('dialog', { name: '发起配置' }))
+    }
+    let dialog = await open()
+    let send = await dialog.findByRole('checkbox', { name: '发送初始指示' })
+    expect(send).toBeChecked()
+    const input = dialog.getByLabelText('初始 input（可为空）')
+    expect(input).toHaveValue('已配置输入')
+    await user.clear(input)
+    await user.type(input, '已配置输入 / 草稿')
+    await user.click(send)
+    expect(dialog.queryByLabelText('初始 Skill')).not.toBeInTheDocument()
+    expect(dialog.queryByLabelText('Task prompt')).not.toBeInTheDocument()
+    expect(dialog.queryByLabelText('初始 input（可为空）')).not.toBeInTheDocument()
+    expect(dialog.queryByText(file.path)).not.toBeInTheDocument()
+    expect(dialog.getByLabelText('zone', { exact: true })).toHaveValue('work')
+    await user.click(send)
+    expect(dialog.getByLabelText('初始 input（可为空）')).toHaveValue('已配置输入 / 草稿')
+    expect(dialog.getByText(file.path)).toBeVisible()
+    await user.click(send)
+    await user.click(dialog.getByRole('button', { name: '确认发起配置' }))
+    const configured = call(botId, { input: '已配置输入 / 草稿', file_inputs: [file], task_launch: { ...snapshot, sendInitialMessage: false } })
+    expect(validate).toHaveBeenCalledWith({ action: configured })
+    await user.click(screen.getByRole('button', { name: '保存规则' }))
+    await screen.findByText('规则已保存并生效。')
+    expect(save).toHaveBeenCalledWith({ revision: 'original', index: 0, definition: { ...rule, action: configured } })
+    expect(within(screen.getByRole('region', { name: '主动作' })).getByText('仅启动')).toBeVisible()
+    dialog = await open()
+    send = await dialog.findByRole('checkbox', { name: '发送初始指示' })
+    expect(send).not.toBeChecked()
+    await user.click(send)
+    expect(dialog.getByLabelText('Task prompt')).toHaveValue('固定指示')
+    expect(dialog.getByLabelText('初始 input（可为空）')).toHaveValue('已配置输入 / 草稿')
+    expect(dialog.getByText(file.path)).toBeVisible()
+    if (launch.agent === 'omp') expect(dialog.getByLabelText('初始 Skill')).toHaveValue('configured-skill')
+    await user.click(dialog.getByRole('button', { name: '确认发起配置' }))
+    expect(validate).toHaveBeenLastCalledWith({ action: call(botId, {
+      input: '已配置输入 / 草稿', file_inputs: [file], task_launch: snapshot,
+    }) })
   })
 
   it('distinguishes loading from an empty configuration file', async () => {

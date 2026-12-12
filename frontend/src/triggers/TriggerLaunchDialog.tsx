@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { GroupOptions } from '../app/entityGroups'
-import { ChatInputField, ChatNameRuleField, ChatPrompt, ChatWorkspaceField, ChatZoneField, chatTaskSelection, type ChatLaunchOptions } from '../chats/ChatLaunchFields'
+import { ChatInitialMessageField, ChatInputField, ChatNameRuleField, ChatPrompt, ChatWorkspaceField, ChatZoneField, chatTaskSelection, type ChatLaunchOptions } from '../chats/ChatLaunchFields'
 import { loadMap, type WorkflowMap } from '../controllers/schedulerController'
 import type { Task } from '../controllers/taskController'
 import { validateTriggerAction } from '../controllers/triggerController'
@@ -112,7 +112,9 @@ export function TriggerLaunchDialog({ action, metadata, onConfirm, onClose }: {
         const task = target ? metadata.tasks.get(target) : undefined
         if (!task) return { ...value, botId, launch: undefined }
         if (!value.launch || (value.launch.agent === 'pi-durable') !== (task.agent === 'pi-durable')) {
-          return { ...value, botId, launch: taskDefaults(task), zone: value.zone || task.defaultZone || '' }
+          const launch = taskDefaults(task)
+          if (value.launch?.sendInitialMessage === false) launch.sendInitialMessage = false
+          return { ...value, botId, launch, zone: value.zone || task.defaultZone || '' }
         }
       }
       return { ...value, botId }
@@ -122,9 +124,10 @@ export function TriggerLaunchDialog({ action, metadata, onConfirm, onClose }: {
   function changeTask(patch: Partial<ChatLaunchOptions>) {
     setDraft(value => {
       if (value.kind !== 'task' || !value.launch) return value
-      const { agent, model, thinking, prompt, chatNameRule, ...herdr } = patch
+      const { agent, model, thinking, prompt, chatNameRule, sendInitialMessage, ...herdr } = patch
       const common = { model: model ?? value.launch.model, thinking: thinking ?? value.launch.thinking,
-        prompt: prompt ?? value.launch.prompt, chatNameRule: chatNameRule ?? value.launch.chatNameRule }
+        prompt: prompt ?? value.launch.prompt, chatNameRule: chatNameRule ?? value.launch.chatNameRule,
+        ...(sendInitialMessage !== undefined && { sendInitialMessage: sendInitialMessage ? undefined : false }) }
       const launch = value.launch.agent === 'pi-durable' ? { ...value.launch, ...common }
         : { ...value.launch, ...herdr, ...common, agent: agent === 'pi' || agent === 'omp' ? agent : value.launch.agent }
       return { ...value, launch }
@@ -161,8 +164,9 @@ export function TriggerLaunchDialog({ action, metadata, onConfirm, onClose }: {
   }
 
   const launch = kind === 'task' ? draft.launch : undefined
+  const sendInitialMessage = launch?.sendInitialMessage !== false
   const { taskOptions } = metadata
-  const legacyFiles = kind === 'task' ? draft.files : kind === 'map' && loadedMap && 'definition' in loadedMap
+  const legacyFiles = kind === 'task' && sendInitialMessage ? draft.files : kind === 'map' && loadedMap && 'definition' in loadedMap
     ? draft.files.filter(file => !declarations.some(decl => decl.id === file.id)) : []
   return <dialog ref={dialog} className="zone-dialog zone-modal--native trigger-launch-dialog" aria-labelledby="trigger-launch-title"
     onCancel={event => { event.preventDefault(); if (!busy) onClose() }}>
@@ -190,6 +194,7 @@ export function TriggerLaunchDialog({ action, metadata, onConfirm, onClose }: {
       </select>
       {kind === 'task' && launch && taskOptions && <>
         <ChatZoneField id="trigger-zone" value={draft.zone} zones={zones} disabled={busy} onChange={zone => common({ zone })} />
+        <ChatInitialMessageField value={sendInitialMessage} disabled={busy} onChange={sendInitialMessage => changeTask({ sendInitialMessage })} />
         {launch.agent === 'pi-durable' ? <>
           <p>agent：pi-durable</p>
           <TaskModelControls value={launch} options={taskOptions} prefix="trigger" disabled={busy} onModel={model => {
@@ -200,12 +205,14 @@ export function TriggerLaunchDialog({ action, metadata, onConfirm, onClose }: {
           {notice && <p className="zone-feedback" role="status">{notice}</p>}
         </> : <>
           <TaskSelectionControls value={launch} options={{ ...taskOptions, agents: taskOptions.agents.filter(agent => agent !== 'pi-durable') }}
-            prefix="trigger" disabled={busy} notice={notice} onNotice={setNotice} onChange={changeTask} />
+            prefix="trigger" disabled={busy} showSkill={sendInitialMessage} notice={notice} onNotice={setNotice} onChange={changeTask} />
           <TaskSuiteControl value={launch} options={taskOptions} prefix="trigger" disabled={busy} onChange={suite => changeTask({ suite })} />
           <ChatWorkspaceField id="trigger-workspace" value={launch.workspaceTarget} disabled={busy} onChange={workspaceTarget => changeTask({ workspaceTarget })} />
         </>}
-        <ChatPrompt id="trigger-task-prompt" value={launch.prompt} disabled={busy} onChange={prompt => changeTask({ prompt })} />
-        <ChatInputField id="trigger-initial-input" value={draft.input} disabled={busy} onChange={input => common({ input })} />
+        {sendInitialMessage && <>
+          <ChatPrompt id="trigger-task-prompt" value={launch.prompt} disabled={busy} onChange={prompt => changeTask({ prompt })} />
+          <ChatInputField id="trigger-initial-input" value={draft.input} disabled={busy} onChange={input => common({ input })} />
+        </>}
         <ChatNameRuleField id="trigger-chat-name" value={launch.chatNameRule} disabled={busy} onChange={chatNameRule => changeTask({ chatNameRule })}
           hint="可修改固定文字；占位符会在每次发起时转换。" />
       </>}

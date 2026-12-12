@@ -120,6 +120,7 @@ function HistoryPanel({ feed, chatId }: { feed: SessionFeed; chatId?: string }) 
                   {originalWorkspaceName && <div>Workspace：<span>{originalWorkspaceName}</span></div>}
                   {sourceTaskId && <div>来源 Task：<code>{sourceTaskId}</code></div>}
                   {launchOptions ? <div>发起选项：<code>{launchOptions.agent}</code>
+                    {launchOptions.sendInitialMessage === false && <> · 仅启动</>}
                     {launchOptions.suite && <> · Suite <code>{launchOptions.suite}</code></>}
                     {launchOptions.trigger?.model && <> · 模型 <code>{launchOptions.trigger.model}</code></>}
                     {launchOptions.trigger?.thinking && <> · 思考级别 <code>{launchOptions.trigger.thinking}</code></>}

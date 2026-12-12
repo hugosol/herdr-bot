@@ -20,6 +20,8 @@ pub(crate) enum LaunchOrigin {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct LaunchOptions {
+    #[serde(default = "super::default_send_initial_message")]
+    pub(crate) send_initial_message: bool,
     pub(crate) agent: Agent,
     pub(crate) task_type: TaskType,
     pub(crate) role: ExecutionRole,

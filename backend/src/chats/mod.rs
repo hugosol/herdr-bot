@@ -34,10 +34,14 @@ pub(crate) struct ChatPreviewRequest {
     suite: Option<Option<String>>,
 }
 
+pub(crate) fn default_send_initial_message() -> bool { true }
+
 /// 创建 Chat 的请求：沿用预览的名称和短编号；input 可为空。
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CreateChatRequest {
+    #[serde(default = "default_send_initial_message")]
+    send_initial_message: bool,
     zone: String,
     task_id: String,
     chat_no: String,
@@ -236,6 +240,8 @@ impl AcceptedChatCreation {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct ChatLaunchSnapshot {
+    #[serde(default = "default_send_initial_message")]
+    pub(crate) send_initial_message: bool,
     agent: tasks::Agent,
     #[serde(deserialize_with = "Option::<String>::deserialize")]
     suite: Option<String>,
@@ -263,6 +269,7 @@ pub(crate) struct BotChat {
 impl BotChat {
     async fn prepare(self, state: &AppState, snapshot: Option<&ChatLaunchSnapshot>, chat_no: String) -> Result<PreparedCreation, ChatPreparationError> {
         let input = CreateChatRequest {
+            send_initial_message: snapshot.is_none_or(|selection| selection.send_initial_message),
             zone: self.zone, task_id: String::new(), chat_no,
             workspace_target: snapshot.map_or(WorkspaceTarget::default(), |selection| selection.workspace_target),
             input: Some(self.input), retro: None, expected_name: None,
@@ -375,7 +382,7 @@ async fn prepare_creation(
         }
     }
 
-    let mut preset = state.tasks.catalog().and_then(|catalog| catalog.resolve(&task)).map_err(task_preparation_error)?;
+    let mut preset = state.tasks.catalog().and_then(|catalog| catalog.resolve(&task, input.send_initial_message)).map_err(task_preparation_error)?;
     crate::herdr::native_status::select_host(&state.herdr, &mut preset.env);
     if let Err(message) = preset.env.check_entrypoints() {
         return Err(Error::Internal(
@@ -384,14 +391,15 @@ async fn prepare_creation(
         ).into());
     }
     let retro_input = match &input.retro {
-        Some(selector) => Some(resume::retro_input(state, selector, input.input.as_deref().unwrap_or_default()).await?),
+        Some(selector) => resume::retro_input(state, selector, input.send_initial_message.then_some(input.input.as_deref().unwrap_or_default())).await?,
         None if task.id == "task-retro" => return Err(Error::Invalid("retro-record-required", "请选择一个明确的历史原生会话记录。".into()).into()),
         None => None,
     };
     let selection = CreationSelection {
         zone_id: input.zone.trim().to_owned(),
         workspace_target: Some(input.workspace_target),
-        input: input.input,
+        send_initial_message: input.send_initial_message,
+        input: input.input.filter(|_| input.send_initial_message),
         file_inputs,
         retro_input,
         retro: input.retro,
@@ -732,6 +740,7 @@ fn agent_args(env: &tasks::catalog::ResolvedEnvConfig, model: Option<&str>, thin
 }
 
 pub(crate) struct CreationSelection {
+    pub(crate) send_initial_message: bool,
     pub(crate) zone_id: String,
     pub(crate) workspace_target: Option<WorkspaceTarget>,
     pub(crate) input: Option<String>,
@@ -806,13 +815,13 @@ pub(crate) async fn run_creation(
             }
         }
     };
-    let CreationSelection { zone_id, workspace_target, input, file_inputs, retro_input, retro } = selection;
+    let CreationSelection { zone_id, workspace_target, send_initial_message, input, file_inputs, retro_input, retro } = selection;
     let launch_selection = LaunchSelection {
         role: if authority.is_some() { herdr::launch::LaunchRole::Chief }
             else if delegation.is_some() { herdr::launch::LaunchRole::Business }
             else { herdr::launch::LaunchRole::Standalone },
         zone_id: Some(&zone_id), workspace_name: workspace.label, workspace_target,
-        chat_name_rule: Some(&task.chat_name), input, retro,
+        chat_name_rule: Some(&task.chat_name), send_initial_message, input, retro,
         origin: Some(match &delegation {
             Some(launch) => history::LaunchOrigin::Delegation { id: launch.id.clone() },
             None => history::LaunchOrigin::Task,
@@ -887,7 +896,10 @@ pub(crate) async fn run_creation(
             return Err(fail(&job, FailureStage::Start, error, authority, Started).await);
         }
     }
-    job.lock().await.stage = Stage::Submitting;
+    if !send_initial_message {
+        job.lock().await.stage = Stage::Succeeded;
+        return Ok(());
+    }
     let composed;
     let text = if let Some(delegation) = &delegation {
         delegation.prompt.as_str()
@@ -921,6 +933,7 @@ pub(crate) async fn run_creation(
     // An empty trigger starts an interactive Chat without inventing a user
     // turn. Herdr rejects empty prompts; readiness already confirms startup.
     if !text.is_empty() {
+        job.lock().await.stage = Stage::Submitting;
         use herdr::launch::{InitialInputError, InitialInputProgress};
         let progress = |event: InitialInputProgress<'_>| {
             let retry_reason = match event {

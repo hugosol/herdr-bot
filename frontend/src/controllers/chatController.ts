@@ -196,6 +196,7 @@ export function createChat(input: {
   expectedName: string
   chatNameRule?: string
   input: string
+  sendInitialMessage?: boolean
   prompt?: string
   workspaceTarget?: 'default' | 'current'
   retro?: NativeRecordSelector
@@ -226,6 +227,7 @@ export async function launchOrchestrateChat(input: {
   thinking: string
   prompt?: string
   input: string
+  sendInitialMessage?: boolean
 }): Promise<ChatResult<OrchestrateChat>> {
   try {
     const response = await fetch('/api/chats/orchestrate', jsonInit('POST', input))
@@ -648,6 +650,7 @@ export type HistoryLaunchOptions = {
   workspaceTarget?: 'default' | 'current' | null
   chatNameRule?: string | null
   input?: string | null
+  sendInitialMessage?: boolean
   retro?: NativeRecordSelector | null
 }
 

@@ -173,7 +173,25 @@ it('orchestrate:launch selects each new initialized Chat and keeps failed attemp
   expect(screen.getByRole('tab', { name: 'orchestrate' })).toHaveAttribute('aria-selected', 'true')
   expect(screen.getByRole('tab', { name: 'alpha · pi-durable-test' })).toHaveAttribute('aria-selected', 'true')
   await user.click(screen.getByRole('button', { name: '发起 Chat' }))
-  await submit()
+  const second = within(screen.getByRole('dialog', { name: /发起 Chat/ }))
+  const send = second.getByRole('checkbox', { name: '发送初始指示' })
+  expect(send).toBeChecked()
+  const prompt = await second.findByLabelText('Task prompt')
+  await user.clear(prompt)
+  await user.type(prompt, '本次固定指示')
+  await user.type(second.getByTestId('chat-input'), '不应发送的草稿')
+  await user.click(send)
+  expect(second.queryByLabelText('Task prompt')).not.toBeInTheDocument()
+  expect(second.queryByTestId('chat-input')).not.toBeInTheDocument()
+  await user.click(send)
+  expect(second.getByLabelText('Task prompt')).toHaveValue('本次固定指示')
+  expect(second.getByTestId('chat-input')).toHaveValue('不应发送的草稿')
+  await user.click(send)
+  const start = second.getByRole('button', { name: '仅启动' })
+  await vi.waitFor(() => expect(start).toBeEnabled())
+  await user.click(start)
+  expect(JSON.parse(calls.filter(call => call.url === '/api/chats/orchestrate' && call.method === 'POST').at(-1)!.body!))
+    .toMatchObject({ sendInitialMessage: false, input: '', prompt: '本次固定指示', model: 'pi-model', thinking: 'high' })
   await act(() => answer(201, { chatId: 'second', runId: 'run-second', name: 'alpha · pi-durable-test', status: 'ready', conversationId: 1 }))
   const tabs = within(screen.getByRole('tablist', { name: 'orchestrate Chats' })).getAllByRole('tab')
   expect(tabs).toHaveLength(2)
@@ -290,8 +308,8 @@ function mockHistoryLaunch(history: Partial<NativeSessionRecord>, getTasks: () =
       if (task) return jsonResponse(200, { ...PREVIEW, taskId, agent, chatNameRule: task.chatName, taskName: task.name })
     }
     if (url === '/api/chats' && method === 'POST') {
-      const { expectedName, taskId } = JSON.parse(body!)
-      return jsonResponse(202, creation('succeeded', { name: expectedName, taskId }))
+      const { expectedName, taskId, sendInitialMessage } = JSON.parse(body!)
+      return jsonResponse(202, creation('succeeded', { name: expectedName, taskId, inputSubmitted: sendInitialMessage !== false }))
     }
     return jsonResponse(404, {})
   })
@@ -352,6 +370,43 @@ it('Rerun 使用历史快照及本次覆盖，分组刷新不丢失选择或改�
   })
   expect(calls.filter(call => call.url.startsWith('/api/tasks') && call.method !== 'GET')).toEqual([])
   expect(calls.some(call => call.url === '/api/chats/resume')).toBe(false)
+})
+
+it('Rerun 继承仅启动，跳过失效的初始 Skill 但仍要求可用 zone', async () => {
+  const user = userEvent.setup()
+  const { calls } = mockHistoryLaunch({
+    sourceTaskId: TASK.id,
+    launchOptions: {
+      agent: 'omp', zoneId: 'removed/zone', sendInitialMessage: false,
+      trigger: { prompt: '历史固定指示', skill: 'removed-skill' },
+    },
+  })
+  const dialog = await openHistoryRerun(user)
+  const send = dialog.getByRole('checkbox', { name: '发送初始指示' })
+  expect(send).not.toBeChecked()
+  expect(dialog.queryByTestId('chat-skill')).not.toBeInTheDocument()
+  expect(dialog.queryByText('Task prompt')).not.toBeInTheDocument()
+  expect(dialog.queryByTestId('chat-input')).not.toBeInTheDocument()
+  expect(dialog.getByRole('button', { name: '仅启动' })).toBeDisabled()
+  await user.selectOptions(dialog.getByTestId('chat-zone'), await dialog.findByRole('option', { name: 'test/alpha' }))
+  await vi.waitFor(() => expect(dialog.getByRole('button', { name: '仅启动' })).toBeEnabled())
+  await user.click(send)
+  expect(dialog.getByRole('button', { name: '创建' })).toBeDisabled()
+  expect(dialog.getByTestId('chat-skill')).toHaveValue('removed-skill')
+  await user.click(dialog.getByText('Task prompt', { selector: 'summary' }))
+  expect(dialog.getByText('历史固定指示', { selector: 'pre' })).toBeVisible()
+  await user.type(dialog.getByTestId('chat-input'), '不应发送的本次草稿')
+  await user.click(send)
+  await user.click(send)
+  expect(dialog.getByTestId('chat-input')).toHaveValue('不应发送的本次草稿')
+  await user.click(send)
+  const start = dialog.getByRole('button', { name: '仅启动' })
+  await vi.waitFor(() => expect(start).toBeEnabled())
+  await user.click(start)
+  expect(await dialog.findByTestId('chat-create-success')).toHaveTextContent('创建成功，等待用户输入')
+  expect(JSON.parse(calls.find(call => call.url === '/api/chats')!.body!)).toMatchObject({
+    zone: 'test/alpha', taskId: TASK.id, sendInitialMessage: false, input: '', skill: 'removed-skill', prompt: '历史固定指示',
+  })
 })
 
 it('没有启动快照的历史会话可以手动补齐并创建', async () => {

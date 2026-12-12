@@ -19,7 +19,7 @@ import { TaskSelectionControls, TaskSuiteControl, skillUnavailable, suiteCompati
 import { fetchZones, type ZoneRegistration } from '../controllers/zoneController'
 import { GroupOptions, useGroupRefresh } from '../app/entityGroups'
 import { renderChatNameExample } from '../tasks/chatNaming'
-import { ChatInputField, ChatNameRuleField, ChatPrompt, ChatWorkspaceField, ChatZoneField, chatTaskSelection, type WorkspaceTarget } from './ChatLaunchFields'
+import { ChatInitialMessageField, ChatInputField, ChatNameRuleField, ChatPrompt, ChatWorkspaceField, ChatZoneField, chatTaskSelection, type WorkspaceTarget } from './ChatLaunchFields'
 
 const STAGE_LABELS = {
   starting: '正在启动',
@@ -98,6 +98,7 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
   const [notice, setNotice] = useState<string | null>(null)
   const [workspaceTarget, setWorkspaceTarget] = useState<WorkspaceTarget>(history?.workspaceTarget ?? 'current')
   const [input, setInput] = useState(history?.input ?? '')
+  const [sendInitialMessage, setSendInitialMessage] = useState(history?.sendInitialMessage !== false)
   const zoneInitialized = useRef(rerun !== undefined)
   const [nameRule, setChatNameRule] = useState<string | null>(history?.chatNameRule ?? null)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -188,7 +189,7 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
   const agentIssue = agent !== undefined && options !== null && !options.agents.includes(agent)
   const compatibility = selection && options ? modelCompatibility(selection, options) : null
   const modelIssue = compatibility?.modelUnavailable || compatibility?.thinkingUnavailable || (durable && selection?.model === 'default')
-  const skillIssue = selection && options && skillUnavailable(selection, options)
+  const skillIssue = sendInitialMessage && selection && options && skillUnavailable(selection, options)
   const suiteIssue = selection && options ? suiteCompatibility(selection, options).issue : null
   const compatible = compatibility !== null && !agentIssue && !modelIssue && !skillIssue && suiteIssue === null
 
@@ -281,10 +282,11 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
     setSubmitting(true)
     setRequestError(null)
     setObservationError(null)
+    const initialMessage = sendInitialMessage ? { input } : { input: '', sendInitialMessage: false }
     if (durable && onOrchestrateLaunched) {
       const result = await launchOrchestrateChat({
         zoneId: zone, taskId: preview.taskId, chatNo: preview.chatNo, expectedName: name,
-        chatNameRule, input, model: selection.model, thinking: selection.thinking, prompt: override.prompt,
+        chatNameRule, ...initialMessage, model: selection.model, thinking: selection.thinking, prompt: override.prompt,
         ...(selectedTask?.taskType === 'chief' ? { purpose: 'chief' as const } : {}),
       })
       setSubmitting(false)
@@ -302,7 +304,7 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
       chatNo: preview.chatNo,
       expectedName: name,
       chatNameRule,
-      input,
+      ...initialMessage,
       workspaceTarget,
       agent: selection.agent,
       suite,
@@ -401,7 +403,8 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
             </option>
           )}</GroupOptions>}
         </select>
-        {taskPrompt !== undefined && (durable
+        <ChatInitialMessageField value={sendInitialMessage} disabled={disabled} onChange={setSendInitialMessage} />
+        {sendInitialMessage && taskPrompt !== undefined && (durable
           ? <ChatPrompt id="chat-prompt" value={taskPrompt} disabled={disabled} onChange={prompt => setOverride(current => ({ ...current, prompt }))} />
           : <ChatPrompt value={taskPrompt} />)}
 
@@ -412,7 +415,7 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
 
         {selection && options && <>
           <TaskSelectionControls value={selection} options={{ ...options, agents: durable ? ['pi-durable'] : options.agents.filter(agent => agent !== 'pi-durable') }} prefix="chat" disabled={disabled}
-            notice={notice} onNotice={setNotice} onChange={changeSelection} />
+            showSkill={sendInitialMessage} notice={notice} onNotice={setNotice} onChange={changeSelection} />
           <TaskSuiteControl value={selection} options={options} prefix="chat" disabled={disabled}
             onChange={suite => changeSelection({ suite })} />
           <p className="zone-dialog__hint">这些选择仅用于本次 Chat，不修改 Task 配置。</p>
@@ -423,7 +426,7 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
         </>}
 
         {!durable && !orchestrateOnly && <ChatWorkspaceField id="chat-workspace-target" value={workspaceTarget} disabled={disabled} onChange={setWorkspaceTarget} />}
-        <ChatInputField id="chat-input" value={input} disabled={disabled} onChange={setInput} retro={retroSelector !== undefined} />
+        {sendInitialMessage && <ChatInputField id="chat-input" value={input} disabled={disabled} onChange={setInput} retro={retroSelector !== undefined} />}
         <ChatNameRuleField id="chat-name-rule" value={chatNameRule} onChange={setChatNameRule}
           disabled={preview === null || previewing || disabled}
           hint="可修改固定文字，保留的占位符会自动转换；仅影响本次创建，不修改 Task。" />
@@ -575,7 +578,7 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
             data-testid="chat-create-submit"
             disabled={!canSubmit}
           >
-            {submitting ? '正在提交……' : '创建'}
+            {submitting ? '正在提交……' : sendInitialMessage ? '创建' : '仅启动'}
           </button>
         </div>
       </form>
