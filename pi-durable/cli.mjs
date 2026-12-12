@@ -46,7 +46,7 @@ async function storedDocument(db, kind, ownerId, expectedVersion) {
     JOIN document_revisions r ON r.document_id = d.id
     WHERE d.kind = ? AND d.scope_kind = ? AND d.owner_id = ? AND d.family = 0
     AND d.retired_at IS NULL AND r.kind = 'base' ORDER BY r.seq DESC LIMIT 1`).get(
-      JSON.stringify(kind), ownerId === undefined ? 'session' : 'conversation', ownerId ?? 0,
+      kind, ownerId === undefined ? 'session' : 'conversation', ownerId ?? 0,
     );
   if (!base) return undefined;
   if (expectedVersion !== undefined && base.version !== expectedVersion) throw new StorageError('storage-incompatible');
@@ -64,7 +64,7 @@ function mapLaunchReceipt(state, launchId) {
   return state?.launches && Object.hasOwn(state.launches, launchId) ? state.launches[launchId] : null;
 }
 
-// pi-durable 1.7's SQLite adapter always runs a write transaction for
+// The SQLite adapter runs a write transaction for
 // migrations, even over a read-only connection. Use read-only SQLite directly
 // for history and launch receipts without opening a Harness or provider.
 async function existingDatabase({ expectedAgent, receiptOnly = false } = {}) {
@@ -118,7 +118,7 @@ async function existingDatabase({ expectedAgent, receiptOnly = false } = {}) {
 
     const docs = db.prepare(`SELECT DISTINCT d.kind FROM documents d JOIN document_revisions r ON r.document_id = d.id
       WHERE d.scope_kind = 'conversation' AND d.owner_id = ? AND d.retired_at IS NULL AND r.kind = 'base'
-      AND d.kind IN ('"pi.agent"', '"pi.live"', '"pi.inbox"', '"pi.usage"', '"pi.provider"')`).all(visibleId);
+      AND d.kind IN ('pi.agent', 'pi.live', 'pi.inbox', 'pi.usage', 'pi.provider')`).all(visibleId);
     if (docs.length !== 5) throw new StorageError('storage-incomplete');
     let historyId = visibleId;
     if (init.historyConversationId !== undefined) {
@@ -180,7 +180,7 @@ async function credentialStore(native) {
       delete: denied,
     };
   }
-  // Pi 1.7.0 does not export its file adapter from the package root.
+  // Pi does not export its file adapter from the package root.
   const { AuthStorage } = await import(new URL('./core/auth-storage.js', import.meta.resolve('@earendil-works/pi-coding-agent')));
   const store = AuthStorage.create(authFile);
   return {

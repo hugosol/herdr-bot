@@ -31,9 +31,13 @@ pi-durable 复用 `[features.server].proxy`（例如 `http://127.0.0.1:10808`）
 
 ### pi-durable 版本基线与升级
 
-当前集成基线：**Node.js 24.18.0、pi-durable 1.7.0**。配套的 `@earendil-works/pi-ai`、`@earendil-works/pi-coding-agent` 和 `@earendil-works/chord` 均固定为 **1.7.0**。这些是本项目的依赖基线，不表示上游 API 已稳定，也不替代真实模型的人工兼容性验收。
+当前集成基线：**Node.js 24.18.0、pi-durable 1.10.0**。配套的 `@earendil-works/pi-ai`、`@earendil-works/pi-coding-agent` 和 `@earendil-works/chord` 均固定为 **1.10.0**。这些是本项目的依赖基线，不表示上游 API 已稳定，也不替代真实模型的人工兼容性验收。
 
-上游源码基线：[`earendil-works/pi`](https://github.com/earendil-works/pi)，Tag `v1.7.0`，完整 commit **`fb0fe823539f6d04850f6e34748c01f01f212e1f`**；pi-durable 源码位于该提交的 [`packages/durable`](https://github.com/earendil-works/pi/tree/fb0fe823539f6d04850f6e34748c01f01f212e1f/packages/durable)。源码追溯以此 SHA 为准，不以可能移动的标签或最新分支替代；升级时同步更新版本、Tag 和 commit 基线。
+上游源码基线：[`earendil-works/pi`](https://github.com/earendil-works/pi)，Tag `v1.10.0`，完整 commit **`23b38e60d3506a7fefc2b31db65e680f4d7a8350`**；pi-durable 源码位于该提交的 [`packages/durable`](https://github.com/earendil-works/pi/tree/23b38e60d3506a7fefc2b31db65e680f4d7a8350/packages/durable)。源码追溯以此 SHA 为准，不以可能移动的标签或最新分支替代；升级时同步更新版本、Tag 和 commit 基线。
+
+仅支持当前锁定 SDK 的 SQLite 数据格式。旧格式数据库不能读取或 Resume，服务不自动迁移。升级前备份会话数据库。
+
+`GPT-6.3-Astra` 可用于 OMP、Pi 和 pi-durable。OMP 选项为 `low / medium / high / xhigh / max`；Pi 1.10.0 和 pi-durable 提供 `minimal / low / medium / high / xhigh / max`。旧版 Pi 若未收录该模型，需先升级。模型清单更新不改变现有 Task 的默认选择。OMP 19.5.1 的内置目录尚未收录 6.3，部署端须确认原生目录已提供该模型；此版本也不接受 `persistent`，因此不展示该级别。
 
 版本权威来源为 [`pi-durable/package.json`](pi-durable/package.json) 中的精确版本及 [`pi-durable/package-lock.json`](pi-durable/package-lock.json) 中的完整依赖锁定。日常部署只执行 `npm --prefix pi-durable ci --engine-strict`，不要使用 `latest`、`^`、`~` 或通过 `npm update` 顺带升级此宿主。
 

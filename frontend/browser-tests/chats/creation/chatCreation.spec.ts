@@ -241,7 +241,7 @@ test('Chat 单次切换 agent 和 Suite 后保存实际启动选项，不修改 
 
   await suite.selectOption('pi-launch')
   await expect(preview).toHaveText('审查 · pi')
-  await dialog.getByTestId('chat-model').selectOption('gpt-6.1-sol')
+  await dialog.getByTestId('chat-model').selectOption('gpt-6.3-astra')
   await dialog.getByTestId('chat-thinking').selectOption('minimal')
   await dialog.getByTestId('chat-skill').selectOption('code-review')
   const input = '  本次发起\n\n保留末尾\t '
@@ -250,7 +250,7 @@ test('Chat 单次切换 agent 和 Suite 后保存实际启动选项，不修改 
   await expect(dialog.getByTestId('chat-create-success')).toHaveText('创建成功，初始指示已提交')
   await expect(dialog.getByTestId('chat-result-name')).toHaveText('审查 · pi')
   expect(callsOfKind('agent_start')).toEqual([expect.objectContaining({
-    agent_kind: 'pi', args: expect.arrayContaining(['openai-codex/gpt-6.1-sol', 'minimal', entrypoint]),
+    agent_kind: 'pi', args: expect.arrayContaining(['openai-codex/gpt-6.3-astra', 'minimal', entrypoint]),
   })])
 
   const historyFile = path.join(root, 'session-history.json')
@@ -260,8 +260,8 @@ test('Chat 单次切换 agent 和 Suite 后保存实际启动选项，不修改 
     launchOptions: expect.objectContaining({
       agent: 'pi', suite: 'pi-launch', taskType: 'normal', role: 'standalone',
       input, zoneId: zones.normal, workspaceTarget: 'default', chatNameRule: '{task.name} · {agent}',
-      providerModel: 'openai-codex/gpt-6.1-sol',
-      trigger: { model: 'gpt-6.1-sol', thinking: 'minimal', skill: 'code-review', prompt: '固定 prompt' },
+      providerModel: 'openai-codex/gpt-6.3-astra',
+      trigger: { model: 'gpt-6.3-astra', thinking: 'minimal', skill: 'code-review', prompt: '固定 prompt' },
     }),
   })])
   expect((await server.getTasks()).tasks).toEqual(tasksBefore.tasks)

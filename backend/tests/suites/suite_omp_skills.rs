@@ -51,6 +51,65 @@ async fn unreadable_selected_skill_rejects_public_launch_before_herdr() {
     assert!(herdr.calls().is_empty(), "no partial/empty startup is permitted");
 }
 
+#[cfg(windows)]
+#[tokio::test]
+async fn unsafe_windows_skill_paths_reject_public_launch_before_herdr() {
+    use std::{ffi::OsString, os::windows::ffi::OsStringExt};
+
+    let root = TempDir::new("unsafe OMP skills");
+    let herdr = common::HerdrFixture::new("unsafe skills Herdr");
+    let mut config = common::config(std::path::Path::new("unused.bat"), root.path());
+    config.tasks.storage_file = root.path().join("tasks.json");
+    config.zones.registry_file = root.path().join("zones.json");
+    config.suites.definition_file = root.path().join("suites.json");
+    config.suites.mcp_directory = root.path().join("mcp");
+    config.suites.generated_directory = root.path().join("generated");
+    config.herdr.executable = herdr.executable().to_path_buf();
+
+    let canonical_root = fs::canonicalize(root.path()).unwrap();
+    let ambiguous = canonical_root.join("ambiguous.");
+    let other = canonical_root.join("ambiguous");
+    let invalid_utf16 = OsString::from_wide(&[0xd800]);
+    let collection = canonical_root.join("valid collection");
+    for (directory, name) in [
+        (ambiguous.join("skill"), "selected"), (other.join("skill"), "decoy"),
+        (collection.join(invalid_utf16), "unrepresentable"),
+    ] {
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(directory.join("SKILL.md"), format!("---\nname: {name}\ndescription: Selected skill\n---\n{name}")).unwrap();
+    }
+    assert_eq!(fs::canonicalize(root.path().join("ambiguous.")).unwrap(), other);
+    assert_eq!(fs::canonicalize(&ambiguous).unwrap(), ambiguous);
+
+    let write_suite = |source: &std::path::Path| {
+        fs::write(&config.suites.definition_file, json!({"suites":[{
+            "id":"selected-omp", "name":"Selected · OMP", "harness":"omp", "skills":[{"kind":"collection","path":source}]
+        }]}).to_string()).unwrap();
+    };
+    write_suite(&ambiguous);
+    let server = TestServer::start(&config).await;
+    let saved = post(&server, "/api/tasks", json!({"name":"Unsafe skill", "chatName":"{task.name}",
+        "agent":"omp", "taskType":"normal", "model":"default", "thinking":"default", "skill":null,
+        "prompt":"unchanged", "suite":"selected-omp"})).await;
+    assert_eq!(saved.status, 200, "{}", saved.body);
+    let saved: Value = serde_json::from_str(&saved.body).unwrap();
+    let id = &saved["tasks"][0]["id"];
+    assert_eq!(post(&server, "/api/zones", json!({"id":"owned", "path":root.path()})).await.status, 200);
+    for (source, error) in [(&ambiguous, "指向不同资源"), (&collection, "无法无损编码为 UTF-8")] {
+        write_suite(source);
+        let preview = post(&server, "/api/chats/preview", json!({"zone":"owned", "taskId":id})).await;
+        assert_eq!(preview.status, 200, "{}", preview.body);
+        let preview: Value = serde_json::from_str(&preview.body).unwrap();
+        let launch = post(&server, "/api/chats", json!({"zone":"owned", "taskId":id,
+            "chatNo":preview["chatNo"], "input":"must not start"})).await;
+        assert_eq!(launch.status, 400, "{}", launch.body);
+        assert!(launch.body.contains(error), "{}", launch.body);
+        assert!(herdr.calls().is_empty());
+        let generated = config.suites.generated_directory.join("selected-omp");
+        assert!(!generated.exists() || fs::read_dir(generated).unwrap().next().is_none());
+    }
+}
+
 // P46/S2+S3: an output location blocked by a regular file must fail closed,
 // even with readable selected input. Checking resources alone would pass.
 #[tokio::test]
@@ -117,7 +176,8 @@ async fn omp_direct_children_canonical_parents_empty_no_fallback_and_name_collis
     fs::write(parent.join("undescribed/SKILL.md"), "---\nname: selected\n---\nNo description").unwrap();
     fs::write(parent.join("selected/SKILL.md"), "---\nname: selected\ndescription: Direct child\n---\nDIRECT-SOURCE-418").unwrap();
     fs::write(parent.join("selected/asset.txt"), "SOURCE-ASSET-925").unwrap();
-    let other = root.path().join("other parents");
+    let other_source = format!("{}other parents #资源%", "deep OMP collection path for long Windows inputs/".repeat(6));
+    let other = root.path().join(&other_source);
     fs::create_dir_all(other.join("literal")).unwrap();
     fs::write(other.join("literal/SKILL.md"), "---\nname: '!literal*?[ab]{x,y}(z)'\ndescription: Literal native name\n---\nLITERAL-SOURCE-731").unwrap();
     let inactive = root.path().join("inactive parents");
@@ -145,26 +205,24 @@ async fn omp_direct_children_canonical_parents_empty_no_fallback_and_name_collis
     let saved: Value = serde_json::from_str(&saved.body).unwrap();
     let id = &saved["tasks"][0]["id"];
     assert_eq!(post(&server, "/api/zones", json!({"id":"owned", "path":root.path()})).await.status, 200);
-    for (sources, expected_names, expected_parents) in [
+    let scenarios: [(_, _, &[&std::path::Path]); 6] = [
         (json!([
             {"kind":"collection","path":"selected parents"},
             {"kind":"collection","path":"selected parents/../selected parents"},
-            {"kind":"collection","path":"other parents"},
-        ]), json!(["\\!literal\\*\\?\\[ab\\]\\{x,y\\}\\(z\\)", "added", "repaired", "selected"]),
-            json!([fs::canonicalize(&parent).unwrap(), fs::canonicalize(&other).unwrap()])),
-        (json!([{"kind":"collection","path":"selected parents"}]),
-            json!(["added", "repaired", "selected"]), json!([fs::canonicalize(&parent).unwrap()])),
+            {"kind":"collection","path":other_source},
+        ]), json!(["\\!literal\\*\\?\\[ab\\]\\{x,y\\}\\(z\\)", "added", "repaired", "selected"]), &[&parent, &other]),
+        (json!([{"kind":"collection","path":"selected parents"}]), json!(["added", "repaired", "selected"]), &[&parent]),
         (json!([
             {"kind":"skill","path":"selected parents/selected"},
             {"kind":"collection","path":"selected parents"},
             {"kind":"skill","path":"single parents/second"},
             {"kind":"skill","path":"single parents/../single parents/first"},
-        ]), json!(["added", "repaired", "selected", "single-first", "single-second"]),
-            json!([fs::canonicalize(&parent).unwrap(), fs::canonicalize(&singles).unwrap()])),
-        (json!([{"kind":"collection","path":"inactive parents"}]), json!([]), json!([fs::canonicalize(&inactive).unwrap()])),
-        (json!([{"kind":"collection","path":"empty parents"}]), json!([]), json!([fs::canonicalize(&empty).unwrap()])),
-        (json!([]), json!([]), json!([])),
-    ] {
+        ]), json!(["added", "repaired", "selected", "single-first", "single-second"]), &[&parent, &singles]),
+        (json!([{"kind":"collection","path":"inactive parents"}]), json!([]), &[&inactive]),
+        (json!([{"kind":"collection","path":"empty parents"}]), json!([]), &[&empty]),
+        (json!([]), json!([]), &[]),
+    ];
+    for (sources, expected_names, expected_parents) in scenarios {
         let expected_enabled = !expected_names.as_array().unwrap().is_empty();
         fs::write(&config.suites.definition_file, json!({"suites":[{"id":"selected-omp","name":"Selected · OMP","harness":"omp",
             "skills":sources}, pi_suite]}).to_string()).unwrap();
@@ -194,14 +252,39 @@ async fn omp_direct_children_canonical_parents_empty_no_fallback_and_name_collis
         let args = call["argv"].as_array().unwrap();
         let at = args.iter().position(|arg| arg == "--config").unwrap();
         let manifest = std::path::Path::new(args[at + 1].as_str().unwrap());
-        let native: Value = serde_json::from_slice(&fs::read(manifest).unwrap()).unwrap();
+        let mut native: Value = serde_json::from_slice(&fs::read(manifest).unwrap()).unwrap();
+        let directories = native["skills"].as_object_mut().unwrap().remove("customDirectories").unwrap();
+        let directories = directories.as_array().unwrap();
+        assert_eq!(directories.len(), expected_parents.len());
+        for (directory, &expected_parent) in directories.iter().zip(expected_parents) {
+            let path = std::path::Path::new(directory.as_str().unwrap());
+            let expected = fs::canonicalize(expected_parent).unwrap();
+            #[cfg(windows)]
+            {
+                use std::path::{Component, Prefix};
+                assert!(path.is_absolute() && matches!(path.components().next(),
+                    Some(Component::Prefix(prefix)) if matches!(prefix.kind(), Prefix::Disk(_) | Prefix::UNC(..))),
+                    "expected ordinary Windows drive or UNC path, got {}", path.display());
+                assert_eq!(fs::canonicalize(path).unwrap(), expected);
+            }
+            #[cfg(not(windows))]
+            assert_eq!(path, expected.as_path());
+            if expected_parent == other.as_path() {
+                #[cfg(windows)]
+                {
+                    use std::os::windows::ffi::OsStrExt;
+                    assert!(path.as_os_str().encode_wide().count() > 260, "{}", path.display());
+                }
+                assert!(fs::read_to_string(path.join("literal/SKILL.md")).unwrap().contains("LITERAL-SOURCE-731"));
+            }
+        }
         assert_eq!(native["skills"], json!({"enabled":expected_enabled,
             "enableCodexUser":false,"enableClaudeUser":false,"enableClaudeProject":false,
             "enablePiUser":false,"enablePiProject":false,"enableAgentsUser":false,"enableAgentsProject":false,
-            "customDirectories":expected_parents,"includeSkills":expected_names,"ignoredSkills":[]}));
+            "includeSkills":expected_names,"ignoredSkills":[]}));
         assert!(!manifest.parent().unwrap().join("skills").exists());
         if expected_enabled {
-            let source = std::path::Path::new(native["skills"]["customDirectories"][0].as_str().unwrap()).join("selected");
+            let source = std::path::Path::new(directories[0].as_str().unwrap()).join("selected");
             assert!(fs::read_to_string(source.join("SKILL.md")).unwrap().contains("DIRECT-SOURCE-418"));
             assert_eq!(fs::read_to_string(source.join("asset.txt")).unwrap(), "SOURCE-ASSET-925");
         }
@@ -218,7 +301,7 @@ async fn omp_direct_children_canonical_parents_empty_no_fallback_and_name_collis
     fs::create_dir(other.join("collision")).unwrap();
     fs::write(other.join("collision/SKILL.md"), "---\nname: repaired\ndescription: Different source\n---\nCOLLISION").unwrap();
     fs::write(&config.suites.definition_file, json!({"suites":[{"id":"selected-omp","name":"Selected · OMP","harness":"omp",
-        "skills":[{"kind":"collection","path":"selected parents"}, {"kind":"collection","path":"other parents"}]}, pi_suite]}).to_string()).unwrap();
+        "skills":[{"kind":"collection","path":"selected parents"}, {"kind":"collection","path":other_source}]}, pi_suite]}).to_string()).unwrap();
     let launch = post(&server, "/api/chats", json!({"zone":"owned", "taskId":id, "chatNo":preview["chatNo"], "input":"must not start"})).await;
     assert_eq!(launch.status, 400, "{}", launch.body);
     assert!(launch.body.contains("repaired"), "{}", launch.body);

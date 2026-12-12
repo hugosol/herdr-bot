@@ -478,7 +478,7 @@ mod launch {
         fs::write(fixture.path("meta-data/tasks.json"), include_str!("../../../meta-data/tasks.json")).unwrap();
         let catalog = include_str!("../../../meta-data/task-options.toml")
             .replace("openai-codex/gpt-6.2-sol", "fixture/mechanical")
-            .replace("openai-codex/gpt-6.2-astra", "fixture/other")
+            .replace("openai-codex/gpt-6.3-astra", "fixture/other")
             .replace("openai-codex/gpt-6.1-sol", "fixture/missing");
         fs::write(fixture.path("meta-data/task-options.toml"), catalog).unwrap();
         let (received, mut requests) = tokio::sync::mpsc::unbounded_channel();
@@ -496,7 +496,7 @@ mod launch {
             "baseUrl":format!("http://{}/v1", provider.addr()), "api":"openai-completions",
             "models":[
                 {"id":"mechanical", "reasoning":true, "compat":{"supportsReasoningEffort":true}},
-                {"id":"other", "reasoning":true, "compat":{"supportsReasoningEffort":true}}
+                {"id":"other", "reasoning":true, "thinkingLevelMap":{"max":"max"}, "compat":{"supportsReasoningEffort":true}}
             ]
         }}}).to_string()).unwrap();
         let server = TestServer::start(&Config::load(&source).unwrap()).await;
@@ -520,8 +520,8 @@ mod launch {
             (json!({"taskId":"pi-durable-test", "chatNo":"a7f3c2"}),
                 "north · pi-durable-test · pi-durable · a7f3c2", "north", "mechanical", "medium", "Default directive"),
             (json!({"taskId":"pi-durable-test", "zoneId":"south", "chatNo":"00a1b2", "chatNameRule":"{zone.name} · overridden · {chat.no}",
-                "prompt":"New directive\nLine two", "input":"  Typed input\t尾  ", "model":"gpt-6.2-astra", "thinking":"high"}),
-                "south · overridden · 00a1b2", "south", "other", "high", "New directive\nLine two\n\n  Typed input\t尾  "),
+                "prompt":"New directive\nLine two", "input":"  Typed input\t尾  ", "model":"gpt-6.3-astra", "thinking":"max"}),
+                "south · overridden · 00a1b2", "south", "other", "max", "New directive\nLine two\n\n  Typed input\t尾  "),
         ] {
             let response = timeout(WAIT, post_json_over_tcp(server.addr(), CREATE, &input.to_string())).await.unwrap();
             assert_eq!(response.status, 201, "{}", response.body);
@@ -550,7 +550,7 @@ mod launch {
                 assert_eq!(actual["launchOptions"], json!({"agent":"pi-durable", "model":"gpt-6.2-sol", "thinking":"medium",
                     "skill":null, "prompt":"Default directive", "chatNameRule":"{zone.name} · {task.name} · {agent} · {chat.no}", "input":null}));
             } else {
-                assert_eq!(actual["launchOptions"], json!({"agent":"pi-durable", "model":"gpt-6.2-astra", "thinking":"high",
+                assert_eq!(actual["launchOptions"], json!({"agent":"pi-durable", "model":"gpt-6.3-astra", "thinking":"max",
                     "skill":null, "prompt":"New directive\nLine two", "chatNameRule":"{zone.name} · overridden · {chat.no}", "input":"  Typed input\t尾  "}));
             }
             assert!(!owned.iter().any(|(previous, _)| previous == &id));

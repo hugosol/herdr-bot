@@ -301,7 +301,9 @@ async fn windows_true_file_directory_and_cross_volume_links_preserve_targets_on_
     let assembly = manifest.parent().unwrap();
     let manifest: Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
     assert_eq!(manifest["skills"]["includeSkills"], json!(["selected"]));
-    assert_eq!(manifest["skills"]["customDirectories"], json!([fs::canonicalize(&volume.0).unwrap()]));
+    let parents = manifest["skills"]["customDirectories"].as_array().unwrap();
+    assert_eq!(parents.len(), 1);
+    assert_eq!(fs::canonicalize(parents[0].as_str().unwrap()).unwrap(), fs::canonicalize(&volume.0).unwrap());
     assert!(!assembly.join("skills").exists());
     assert_eq!(fs::read_to_string(source.join("asset.txt")).unwrap(), "REAL-FILE-SENTINEL-902");
     let unowned = config.suites.generated_directory.join("selected-omp").join("keep.txt");
@@ -329,7 +331,7 @@ async fn windows_true_file_directory_and_cross_volume_links_preserve_targets_on_
     println!("P34/P36 VERIFIED: file symlink={} -> {}; directory symlink={} -> {}; cross-volume=true; independent file hashes={file_before:x}/{skill_before:x}/{bad_before:x}; failed rebuild cleaned only its private tree", alias.display(), real_file.display(), directory_probe.display(), source.display());
 }
 
-fn observe(call: &Value, sentinel: &str, resources: bool) -> std::path::PathBuf {
+fn observe(call: &Value, root: &Path, sentinel: &str, resources: bool) -> std::path::PathBuf {
     let manifest = native_argument(call, "--config");
     let directory = native_argument(call, "--plugin-dir");
     assert_eq!(manifest.parent().unwrap(), directory);
@@ -349,14 +351,14 @@ fn observe(call: &Value, sentinel: &str, resources: bool) -> std::path::PathBuf 
         let parents = skills["skills"]["customDirectories"].as_array().unwrap();
         assert_eq!(parents.len(), 1);
         let parent = Path::new(parents[0].as_str().unwrap());
-        assert_eq!(fs::canonicalize(parent).unwrap(), parent);
         let skill = parent.join("selected");
         assert!(!fs::symlink_metadata(&skill).unwrap().file_type().is_symlink());
         let extension = native_argument(call, "--extension");
         assert!(!extension.starts_with(&directory), "native extension must remain at its source");
-        let (body, asset) = if sentinel == "PUBLICATION-A-193" {
-            ("SKILL-A-514", "EXTENSION-A-361")
-        } else { ("SKILL-B-928", "EXTENSION-B-705") };
+        let (source, body, asset) = if sentinel == "PUBLICATION-A-193" {
+            ("source A", "SKILL-A-514", "EXTENSION-A-361")
+        } else { ("source B", "SKILL-B-928", "EXTENSION-B-705") };
+        assert_eq!(fs::canonicalize(parent).unwrap(), fs::canonicalize(root.join(source).join("skill parents")).unwrap());
         assert!(fs::read_to_string(skill.join("SKILL.md")).unwrap().contains(body));
         assert_eq!(fs::read_to_string(extension.parent().unwrap().join("asset.txt")).unwrap(), asset);
         assert_eq!(fs::read_to_string(&extension).unwrap(), "export default function(pi) {}\n");
@@ -444,7 +446,7 @@ async fn publication_scenarios(resources: bool) {
             assert_eq!(a.status, 202, "{}", a.body);
             accepted.push(serde_json::from_str::<Value>(&a.body).unwrap()["id"].as_str().unwrap().to_owned());
             let first_call = starts(&herdr, 1).await.remove(0);
-            let first_directory = observe(&first_call, "PUBLICATION-A-193", resources);
+            let first_directory = observe(&first_call, root.path(), "PUBLICATION-A-193", resources);
             if same_suite {
                 // External edits are not protected by the coordinator. Each
                 // launch must still consume one complete read of authority.
@@ -455,9 +457,9 @@ async fn publication_scenarios(resources: bool) {
             assert_eq!(b.status, 202, "{}", b.body);
             accepted.push(serde_json::from_str::<Value>(&b.body).unwrap()["id"].as_str().unwrap().to_owned());
             let calls = starts(&herdr, 2).await;
-            let second_directory = observe(&calls[1], "PUBLICATION-B-827", resources);
+            let second_directory = observe(&calls[1], root.path(), "PUBLICATION-B-827", resources);
             assert_ne!(first_directory, second_directory);
-            assert_eq!(observe(&calls[0], "PUBLICATION-A-193", resources), first_directory);
+            assert_eq!(observe(&calls[0], root.path(), "PUBLICATION-A-193", resources), first_directory);
             calls
         }).catch_unwind().await;
         let mut cleanup_errors = Vec::new();
@@ -473,8 +475,8 @@ async fn publication_scenarios(resources: bool) {
         }
         assert!(cleanup_errors.is_empty(), "original observation={:?}; separate cleanup failures={cleanup_errors:?}", observation.as_ref().err().map(panic_message));
         let calls = match observation { Ok(calls) => calls, Err(error) => std::panic::resume_unwind(error) };
-        observe(&calls[0], "PUBLICATION-A-193", resources);
-        observe(&calls[1], "PUBLICATION-B-827", resources);
+        observe(&calls[0], root.path(), "PUBLICATION-A-193", resources);
+        observe(&calls[1], root.path(), "PUBLICATION-B-827", resources);
         #[cfg(windows)]
         for (path, before) in &source_hashes { assert_eq!(file_hash(path), *before, "{}", path.display()); }
     }

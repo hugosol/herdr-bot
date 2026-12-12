@@ -665,8 +665,10 @@ fn is_six_lowercase_hex_characters(value: &str) -> bool {
 ///   minimal/low/medium/high/xhigh/max（不接受 off）。
 /// - `deepseek/deepseek-flash`：OMP 为 low/high/max；Pi 的 map 把 minimal/medium 置为 null，
 ///   因而支持 off/low/high/max。
-/// Pi 的合法级别不含 `auto`；四组样例使用的级别都落在各自 agent / model 的能力集合内。
-const EXPLICIT_LAUNCH_CASES: [(&str, &str, &str, [&str; 4]); 4] = [
+/// 当前 OMP 与 Pi 1.10.0 的可用思考级别上限为 max。
+const EXPLICIT_LAUNCH_CASES: [(&str, &str, &str, [&str; 4]); 6] = [
+    ("omp", "gpt-6.3-astra", "max", ["--model", "openai-codex/gpt-6.3-astra", "--thinking", "max"]),
+    ("pi", "gpt-6.3-astra", "max", ["--model", "openai-codex/gpt-6.3-astra", "--thinking", "max"]),
     (
         "omp",
         "gpt-6.1-sol",
@@ -806,7 +808,7 @@ async fn assert_launch_from_public_entry(
     finished
 }
 
-/// P14 / P16 / P17：公开入口保存的 omp / pi 与两个显式模型，在受控 Herdr 的外部启动记录中
+/// P14 / P16 / P17：公开入口保存的 omp / pi 与显式模型，在受控 Herdr 的外部启动记录中
 /// 使用完整 provider / model 与适用的 thinking 原生参数；Pi 的级别不含 auto。
 #[tokio::test(flavor = "multi_thread")]
 async fn explicit_agents_and_models_reach_herdr_as_native_launch_arguments() {

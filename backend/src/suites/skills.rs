@@ -20,6 +20,8 @@ struct Skill {
 pub(super) struct Selection {
     directories: Vec<PathBuf>,
     names: Vec<String>,
+    #[cfg(windows)]
+    omp_files: Vec<(PathBuf, PathBuf)>,
 }
 
 impl Suites {
@@ -34,14 +36,21 @@ impl Suites {
         };
         let mut seen_skills = HashSet::new();
         let mut names = HashMap::<String, PathBuf>::new();
+        #[cfg(windows)]
+        let mut omp_files = Vec::new();
         let mut select = |candidate: &Path| -> Result<bool, TaskError> {
-            let canonical = fs::canonicalize(candidate.join("SKILL.md"))
+            let file = candidate.join("SKILL.md");
+            let canonical = fs::canonicalize(&file)
                 .map_err(|error| fail(format!("{}：{error}", candidate.display())))?;
             if !seen_skills.insert(canonical.clone()) { return Ok(false); }
             let Some(skill) = read_skill(candidate, agent)
                 .map_err(|error| fail(format!("{}：{error}", canonical.display())))? else { return Ok(false) };
             match names.entry(skill.name) {
-                Entry::Vacant(entry) => { entry.insert(canonical); }
+                Entry::Vacant(entry) => {
+                    #[cfg(windows)]
+                    if agent == Agent::Omp { omp_files.push((file, canonical.clone())); }
+                    entry.insert(canonical);
+                }
                 Entry::Occupied(entry) => return Err(fail(format!(
                     "所选技能名称重复：{}；{}；{}；请明确选择唯一实体。", entry.key(), entry.get().display(), canonical.display()))),
             }
@@ -89,7 +98,12 @@ impl Suites {
         };
         let mut names = names.into_keys().collect::<Vec<_>>();
         names.sort();
-        Ok(Selection { directories, names })
+        Ok(Selection {
+            directories,
+            names,
+            #[cfg(windows)]
+            omp_files,
+        })
     }
 }
 
@@ -122,6 +136,18 @@ pub(super) fn assemble(access: &FileAccess, assembly: &Path, suite: &Suite, skil
         }
         return Ok(args);
     };
+    #[cfg(windows)]
+    let directories = {
+        let directories = skills.directories.iter()
+            .map(|path| omp_path(path, path, |path| fs::read_dir(path).map(drop)))
+            .collect::<Result<Vec<_>, _>>()?;
+        for (file, canonical) in &skills.omp_files {
+            omp_path(file, canonical, |path| fs::File::open(path).map(drop))?;
+        }
+        directories
+    };
+    #[cfg(not(windows))]
+    let directories = &skills.directories;
     let manifest = assembly.join("omp-skills.json");
     let config = serde_json::json!({"skills": {
         "enabled": !skills.names.is_empty(),
@@ -129,7 +155,7 @@ pub(super) fn assemble(access: &FileAccess, assembly: &Path, suite: &Suite, skil
         "enableClaudeProject": false, "enablePiUser": false,
         "enablePiProject": false, "enableAgentsUser": false,
         "enableAgentsProject": false,
-        "customDirectories": skills.directories,
+        "customDirectories": directories,
         // Native includeSkills is a glob filter over final (collision-resolved)
         // names, not a discovery sandbox. Escape authored names as literals so
         // a selected wildcard cannot admit unrelated default/managed skills.
@@ -139,6 +165,34 @@ pub(super) fn assemble(access: &FileAccess, assembly: &Path, suite: &Suite, skil
     access.create(&manifest, &serde_json::to_vec_pretty(&config).map_err(|error| error.to_string())?)
         .map_err(|error| error.to_string())?;
     Ok(vec!["--config".into(), manifest.to_string_lossy().into_owned()])
+}
+
+#[cfg(windows)]
+fn omp_path<'a>(
+    path: &'a Path,
+    canonical: &Path,
+    read: impl FnOnce(&Path) -> std::io::Result<()>,
+) -> Result<Cow<'a, str>, String> {
+    use std::path::{Component, Prefix};
+
+    let text = path.to_str().ok_or_else(|| format!("OMP 技能路径无法无损编码为 UTF-8：{}", path.display()))?;
+    match path.components().next() {
+        Some(Component::Prefix(prefix)) if path.is_absolute() => match prefix.kind() {
+            Prefix::Disk(_) | Prefix::UNC(..) => return Ok(Cow::Borrowed(text)),
+            Prefix::VerbatimDisk(_) | Prefix::VerbatimUNC(..) => {},
+            _ => return Err(format!("OMP 技能路径无法转换为普通 Windows 绝对路径：{text}")),
+        },
+        _ => return Err(format!("OMP 技能路径无法转换为普通 Windows 绝对路径：{text}")),
+    }
+    let normalized = crate::zones::display_path(path);
+    let ordinary = Path::new(&normalized);
+    let resolved = fs::canonicalize(ordinary)
+        .map_err(|error| format!("OMP 技能路径 {text} 转换为 {normalized} 后无法解析：{error}"))?;
+    if resolved != canonical {
+        return Err(format!("OMP 技能路径 {text} 转换为 {normalized} 后指向不同资源：{}", resolved.display()));
+    }
+    read(ordinary).map_err(|error| format!("OMP 技能路径 {text} 转换为 {normalized} 后不可读取：{error}"))?;
+    Ok(Cow::Owned(normalized))
 }
 
 fn literal_skill_pattern(name: &str) -> String {

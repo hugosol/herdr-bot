@@ -278,13 +278,14 @@ pub(crate) fn validate_chief_runtime(state: &AppState) -> Result<(), chats::Chat
 
 #[derive(Clone, Copy, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-enum Thinking { #[default] Off, Minimal, Low, Medium, High, Xhigh }
+enum Thinking { #[default] Off, Minimal, Low, Medium, High, Xhigh, Max }
 
 impl Thinking {
     fn parse(value: &str) -> Option<Self> {
         match value {
             "off" => Some(Self::Off), "minimal" => Some(Self::Minimal), "low" => Some(Self::Low),
             "medium" => Some(Self::Medium), "high" => Some(Self::High), "xhigh" => Some(Self::Xhigh),
+            "max" => Some(Self::Max),
             _ => None,
         }
     }

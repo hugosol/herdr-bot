@@ -339,6 +339,19 @@ test('真实浏览器按 agent/model 能力限制 thinking 并处理切换', asy
   await model.selectOption('gpt-6-astra')
   await expect(thinking).toHaveValue('max')
 
+  await model.selectOption('gpt-6.3-astra')
+  expect(await selectValues(page, 'task-thinking')).toEqual(['default', 'low', 'medium', 'high', 'xhigh', 'max'])
+  await thinking.selectOption('max')
+  await model.selectOption('gpt-6.2-astra')
+  await expect(thinking).toHaveValue('max')
+  for (const target of ['pi', 'pi-durable']) {
+    await agent.selectOption(target)
+    await model.selectOption('gpt-6.3-astra')
+    await expect(model.locator('option:checked')).toHaveText('GPT-6.3-Astra')
+    expect(await selectValues(page, 'task-thinking')).toEqual(['default', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'])
+    await thinking.selectOption('max')
+  }
+
   // 改回默认模型：thinking 也只能默认。
   await model.selectOption('default')
   await expect(thinking).toHaveValue('default')
