@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useState } from 'react'
 import { OrchestrateTranscriptRows } from './OrchestrateChatWorkspace'
+import { ScriptPreviews } from './ScriptOutput'
 import { fetchOrchestrateHistory, fetchOrchestrateTranscript, resumeOrchestrateChat, type OrchestrateChat,
   type OrchestrateHistoryItem, type OrchestrateHistoryTranscript } from '../controllers/chatController'
 
@@ -111,7 +112,9 @@ export function OrchestrateChatHistory({ active, onResume }: { active: boolean; 
                       <p>{STATUS[detail.status]} · 只读历史</p>
                       {detail.messages.length === 0 && !detail.tools?.length && <p>此 Chat 暂无历史正文。</p>}
                       <ol className="orchestrate-transcript" role="list" aria-label="历史对话正文">
-                        <OrchestrateTranscriptRows transcript={detail} chatId={item.chatId} active={active} historical />
+                        <ScriptPreviews chatId={item.chatId} tools={detail.tools} active={active} historical>
+                          <OrchestrateTranscriptRows transcript={detail} historical />
+                        </ScriptPreviews>
                       </ol>
                     </>}
                   </article>

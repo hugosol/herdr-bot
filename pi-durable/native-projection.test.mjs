@@ -39,6 +39,30 @@ const activeCall = (id, conversationId) => ({ id, map: 'map.json', conversationI
 const phaseFrame = frame => frame.phases;
 const run = { taskId: 1, inputs: [], turns: 0 };
 
+test('only the current script attempt’s negative receipt is a failure, not an external progress report', async () => {
+  const call = activeCall('root', 1);
+  call.definition.nodes = { script: {}, external: {} };
+  call.nodes = {
+    script: { attemptId: 'old', execution: { kind: 'script' }, latestReportIndex: 0 },
+    external: { attemptId: 'task', execution: { kind: 'external' }, latestReportIndex: 1 },
+  };
+  call.reports = [
+    { attemptId: 'old', body: 'failed to write', canComplete: false },
+    { attemptId: 'task', body: 'in progress', canComplete: false },
+  ];
+  const snapshot = { calls: { root: call }, roles: {}, approvals: {} };
+  const nodes = (await project(snapshot)).calls[0].nodes;
+  assert.deepEqual(nodes.map(node => node.status), ['failed', 'launched']);
+  assert.equal(nodes[0].latestReportBody, 'failed to write');
+  call.nodes.script.attemptId = 'retry';
+  const retried = (await project(snapshot)).calls[0].nodes[0];
+  assert.equal(retried.status, 'launched');
+  assert.equal(retried.latestReportBody, undefined);
+  call.nodes.script.latestReportIndex = 2;
+  call.reports.push({ attemptId: 'retry', body: 'done', canComplete: true });
+  assert.equal((await project(snapshot)).calls[0].nodes[0].status, 'succeeded');
+});
+
 test('classifies pi.live run state into one of the six tree phases', () => {
   assert.equal(projectConversationPhase(undefined), 'idle');
   assert.equal(projectConversationPhase({}), 'idle');

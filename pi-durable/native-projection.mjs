@@ -29,8 +29,11 @@ function projectCall(call, { calls, roles }) {
     nodes: Object.keys(call.definition.nodes).map(nodeId => {
       const node = call.nodes[nodeId];
       if (!node) return { nodeId, status: 'pending' };
-      const report = call.reports[node.latestReportIndex];
+      const latest = call.reports[node.latestReportIndex];
+      const report = latest?.attemptId === node.attemptId ? latest : undefined;
+      // Only scripts send a single terminal receipt. Other reports can describe progress.
       const status = node.decision === 'completed' ? 'completed' : report?.canComplete ? 'succeeded'
+        : node.execution.kind === 'script' && report?.canComplete === false ? 'failed'
         : node.execution.kind === 'native' && calls[node.execution.childCallId]?.status === 'active' ? 'waiting-child' : 'launched';
       return {
         nodeId, status, attemptId: node.attemptId, approved: node.approved, execution: projectExecution(node.execution),

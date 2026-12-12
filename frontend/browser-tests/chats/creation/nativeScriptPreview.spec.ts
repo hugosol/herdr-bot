@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { expect, test, type APIResponse } from '@playwright/test'
+import { expect, test, type APIResponse, type Locator } from '@playwright/test'
 import { startLoopbackHttpServer, startServer, type E2EServer } from '../../support/support'
 
 const modes = ['success', 'failure', 'silent', 'crash', 'terminated'] as const
@@ -117,67 +117,74 @@ test('shows bounded live Script Bot output and recovers saved previews without e
       await page.getByRole('tab', { name: chat.name, exact: true }).click()
       return page.getByRole('tabpanel', { name: chat.name, exact: true })
     }
-    const successPanel = await select(success)
-    const successPreview = successPanel.getByRole('region', { name: '脚本输出预览', exact: true })
-    await expect(successPreview).toContainText(`${marker}success-four`)
-    await expect(successPanel.getByRole('region', { name: '工具详情' })).toHaveCount(0)
-    await expect(successPanel.locator('summary').filter({ hasText: /dispatch.*done/ })).toBeVisible()
-    gate('success', 'stderr')
-    await expect(successPreview).toContainText(`${marker}success-stderr`)
-    gate('success', 'partial')
+    async function openPreviews(panel: Locator) {
+      const transcript = panel.getByRole('region', { name: '对话阅读区', exact: true })
+      await expect(transcript.locator('summary').filter({ hasText: /dispatch.*done/ })).toBeVisible()
+      await expect(transcript.getByRole('region', { name: '工具详情' })).toHaveCount(0)
+      const details = panel.getByRole('region', { name: '执行详情', exact: true })
+      const work = details.locator('summary').filter({ hasText: 'work' })
+      await expect(work).toContainText('Script')
+      await work.click()
+      const node = details.getByRole('group', { name: '节点 work 的详情', exact: true })
+      return [transcript, node].map(scope => scope.getByRole('region', { name: '脚本输出预览', exact: true }))
+    }
+    async function expectOutput(previews: Locator[], status: string, output: string) {
+      for (const preview of previews) {
+        await expect(preview).toContainText(status)
+        await expect.poll(() => preview.locator('pre').textContent()).toBe(output)
+      }
+    }
     const lastLines = (mode: Mode, tail: string) => ['three', 'four', 'stderr'].map(line => `${marker}${mode}-${line}`).concat('界'.repeat(169) + '…', `${marker}${mode}-${tail}`).join('\n')
-    await expect.poll(() => successPreview.locator('pre').textContent()).toBe(lastLines('success', 'partial'))
-    await expect(successPreview).toContainText('正在跟踪')
+    async function followScript(panel: Locator, mode: Mode) {
+      const previews = await openPreviews(panel)
+      const lines = (...names: string[]) => names.map(line => `${marker}${mode}-${line}`).join('\n')
+      await expectOutput(previews, '正在跟踪', lines('older', 'one', 'two', 'three', 'four'))
+      gate(mode, 'stderr')
+      await expectOutput(previews, '正在跟踪', lines('one', 'two', 'three', 'four', 'stderr'))
+      gate(mode, 'partial')
+      await expectOutput(previews, '正在跟踪', lastLines(mode, 'partial'))
+      return previews
+    }
+    const successPreviews = await followScript(await select(success), 'success')
     await page.context().setOffline(true)
     try {
-      await expect(successPreview).toContainText('无法读取脚本输出预览')
-      await expect(successPreview).not.toContainText('正在跟踪')
+      await expectOutput(successPreviews, '无法读取脚本输出预览', lastLines('success', 'partial'))
+      for (const preview of successPreviews) await expect(preview).not.toContainText('正在跟踪')
     } finally { await page.context().setOffline(false) }
-    await expect(successPreview).toContainText('正在跟踪')
-    await expect.poll(() => successPreview.locator('pre').textContent()).toBe(lastLines('success', 'partial'))
+    await expectOutput(successPreviews, '正在跟踪', lastLines('success', 'partial'))
+    for (const preview of successPreviews) await preview.scrollIntoViewIfNeeded()
+    for (const preview of successPreviews) await expect(preview).toBeInViewport({ ratio: 0.99 })
     await page.screenshot({ path: info.outputPath('script-preview-live.png'), fullPage: true })
 
     const failurePanel = await select(failure)
-    const failurePreview = failurePanel.getByRole('region', { name: '脚本输出预览', exact: true })
-    await expect(failurePreview).toContainText(`${marker}failure-four`)
-    await expect(failurePreview).not.toContainText(`${marker}success`)
-    gate('failure', 'stderr')
-    await expect(failurePreview).toContainText(`${marker}failure-stderr`)
-    gate('failure', 'partial')
-    await expect.poll(() => failurePreview.locator('pre').textContent()).toBe(lastLines('failure', 'partial'))
+    const failurePreviews = await followScript(failurePanel, 'failure')
     gate('success', 'finish')
     gate('failure', 'finish')
-    await expect(failurePreview).toContainText('执行已结束')
-    await expect.poll(() => failurePreview.locator('pre').textContent()).toBe(lastLines('failure', 'partial-done'))
+    await expectOutput(failurePreviews, '执行已结束', lastLines('failure', 'partial-done'))
     await expect(failurePanel.getByText('Collected business outcome.', { exact: true })).toBeVisible()
     const failed = await json(await page.request.get(`${endpoint}/api/chats/orchestrate/${failure.chatId}`))
+    expect(failed.workflow.calls[0].nodes[0].status).toBe('failed')
+    await expect(failurePanel.getByRole('button', { name: '1 失败', exact: true })).toBeVisible()
+    await expect(failurePanel.getByLabel('节点 work 执行失败', { exact: true })).toBeVisible()
     expect(JSON.stringify(failed.workflow)).toContain('fixture-script-failure')
     expect(JSON.stringify(failed.workflow)).not.toContain(marker)
     await page.reload()
     await enterOrchestrate()
-    await select(success)
-    await expect(successPreview).toContainText('执行已结束')
-    await expect.poll(() => successPreview.locator('pre').textContent()).toBe(lastLines('success', 'partial-done'))
+    await expectOutput(await openPreviews(await select(success)), '执行已结束', lastLines('success', 'partial-done'))
 
     const [silent, crash, terminated] = await Promise.all([launch('silent'), launch('crash'), launch('terminated')])
     await page.reload()
     await enterOrchestrate()
     const silentPanel = await select(silent)
     await expect(silentPanel.getByText('Collected business outcome.', { exact: true })).toBeVisible()
+    for (const preview of await openPreviews(silentPanel)) await expect(preview).toContainText('无已保存的输出预览')
     const terminatedPanel = await select(terminated)
-    const terminatedPreview = terminatedPanel.getByRole('region', { name: '脚本输出预览', exact: true })
-    await expect(terminatedPreview).toContainText(`${marker}terminated-four`)
-    gate('terminated', 'stderr')
-    await expect(terminatedPreview).toContainText(`${marker}terminated-stderr`)
-    gate('terminated', 'partial')
-    await expect.poll(() => terminatedPreview.locator('pre').textContent()).toBe(lastLines('terminated', 'partial'))
+    const terminatedPreviews = await followScript(terminatedPanel, 'terminated')
     gate('terminated', 'finish')
-    await expect(terminatedPreview).toContainText('执行已结束')
-    await expect.poll(() => terminatedPreview.locator('pre').textContent()).toBe(lastLines('terminated', 'partial-done'))
+    await expectOutput(terminatedPreviews, '执行已结束', lastLines('terminated', 'partial-done'))
     await expect(terminatedPanel.getByText('Collected business outcome.', { exact: true })).toBeVisible()
-    const crashPanel = await select(crash)
-    await expect(crashPanel.getByRole('region', { name: '脚本输出预览', exact: true })).toContainText(`${marker}crash-last-saved`)
-    await expect(crashPanel.locator('summary').filter({ hasText: /dispatch.*done/ })).toBeVisible()
+    const crashPreviews = await openPreviews(await select(crash))
+    await expectOutput(crashPreviews, '正在跟踪', `${marker}crash-last-saved`)
     await server.restart()
     await page.reload()
     await enterOrchestrate()

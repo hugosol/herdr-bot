@@ -605,15 +605,37 @@ export function operateOrchestrateChat(chat: Pick<OrchestrateChat, 'chatId' | 'r
 export function observeOrchestrateChats(chats: readonly OrchestrateChat[], receive: (runId: string, snapshot: OrchestrateSnapshot) => void, reconnect: () => void) {
   const expectedRuns = new Map(chats.map(chat => [chat.chatId, chat.runId]))
   const query = new URLSearchParams({ ids: [...expectedRuns.keys()].join(',') })
-  const source = new EventSource(orchestrateBase + '/events?' + query)
-  // EventSource fires open both on the initial connection and after reconnecting.
-  source.addEventListener('open', reconnect)
-  source.addEventListener('snapshot', event => {
-    let value: unknown
-    try { value = JSON.parse(event.data) } catch { return }
-    if (isOrchestrateSnapshot(value) && expectedRuns.get(value.chatId) === value.runId) receive(value.runId, value)
-  })
-  return () => source.close()
+  const url = orchestrateBase + '/events?' + query
+  let source: EventSource | undefined
+  function pause() {
+    source?.close()
+    source = undefined
+  }
+  function sync() {
+    // Safari can silently lose an OPEN stream while the page is suspended.
+    if (document.visibilityState === 'hidden') return pause()
+    if (source) return
+    const current = new EventSource(url)
+    source = current
+    // Both a fresh stream and a native reconnect need the missed transcript.
+    current.addEventListener('open', () => { if (source === current) reconnect() })
+    current.addEventListener('snapshot', event => {
+      if (source !== current) return
+      let value: unknown
+      try { value = JSON.parse(event.data) } catch { return }
+      if (isOrchestrateSnapshot(value) && expectedRuns.get(value.chatId) === value.runId) receive(value.runId, value)
+    })
+  }
+  document.addEventListener('visibilitychange', sync)
+  window.addEventListener('pagehide', pause)
+  window.addEventListener('pageshow', sync)
+  sync()
+  return () => {
+    document.removeEventListener('visibilitychange', sync)
+    window.removeEventListener('pagehide', pause)
+    window.removeEventListener('pageshow', sync)
+    pause()
+  }
 }
 
 /** 读取同一次创建当前阶段；成功只在后端确认就绪与提交之后出现。 */

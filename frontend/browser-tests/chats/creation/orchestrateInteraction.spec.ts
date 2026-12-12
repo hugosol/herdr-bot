@@ -3,7 +3,7 @@ import { once } from 'node:events'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { expect, test } from '@playwright/test'
+import { expect, type Locator, type Request, test } from '@playwright/test'
 import { startLoopbackHttpServer, startServer } from '../../support/support'
 import { jsonPost } from '../../support/ui'
 
@@ -182,7 +182,21 @@ test('orchestrate:history_resume opens persisted history, restores the same conv
   }
 })
 
-test('orchestrate:interaction follows two real Chats across tab switches, streamed text and background outcomes', async ({ page }, testInfo) => {
+async function expectPlainChat(chat: Locator) {
+  const navigation = { name: /会话树|执行详情/, includeHidden: true }
+  await expect(chat.getByRole('button', navigation)).toHaveCount(0)
+  await expect(chat.getByRole('region', navigation)).toHaveCount(0)
+  await expect(chat.locator('.orchestrate-context')).toHaveCount(0)
+  await expect(chat.getByRole('dialog', { name: '编排详情', includeHidden: true })).toHaveCount(0)
+}
+
+test('orchestrate:interaction follows two real Chats across tab switches, streamed text and background outcomes', async ({ browser, page }, testInfo) => {
+  const focusRequests: string[] = []
+  const recordFocus = (request: Request) => {
+    const { pathname } = new URL(request.url())
+    if (pathname.startsWith(CHATS + '/') && pathname.endsWith('/focus')) focusRequests.push(pathname)
+  }
+  page.on('request', recordFocus)
   // S1/S2/S3: the actual page and provider requests agree about the recipient,
   // even when the original tab is no longer selected; gates prevent final-only evidence.
   page.setDefaultTimeout(5000)
@@ -314,9 +328,34 @@ test('orchestrate:interaction follows two real Chats across tab switches, stream
       // launches and turns, rather than using up Chrome's per-origin pool.
       for (const name of OTHER_CHATS) await openChat(name)
       await tab('Alpha').click()
-      await draft('Alpha').fill(FOLLOW_UP)
-      await send('Alpha')
-      await expect(panel('Alpha').getByText('Alpha follow-up answer.', { exact: true })).toBeVisible()
+      await expectPlainChat(panel('Alpha'))
+      const mobile = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
+      try {
+        const touch = await mobile.newPage()
+        touch.on('request', recordFocus)
+        await touch.goto(server.baseURL)
+        await touch.getByRole('tab', { name: 'orchestrate', exact: true }).tap()
+        await touch.getByRole('button', { name: '切换会话' }).tap()
+        await touch.getByRole('tab', { name: 'Alpha', exact: true }).tap()
+        const alpha = touch.getByRole('tabpanel', { name: 'Alpha', exact: true })
+        await expect(alpha.getByText('Alpha partial and final.', { exact: true })).toBeVisible()
+        await expectPlainChat(alpha)
+        const touchDraft = alpha.getByRole('textbox', { name: '消息' })
+        await touchDraft.tap()
+        await expect(touchDraft).toBeFocused()
+        await touchDraft.fill('Alpha unsent touch draft')
+
+        await draft('Alpha').fill(FOLLOW_UP)
+        await send('Alpha')
+        await expect(panel('Alpha').getByText('Alpha follow-up answer.', { exact: true })).toBeVisible()
+        await expect(alpha.getByText('Alpha follow-up answer.', { exact: true })).toBeVisible()
+        await expect(touchDraft).toHaveValue('Alpha unsent touch draft')
+        await expectPlainChat(alpha)
+        await touch.screenshot({ path: testInfo.outputPath('07-plain.png') })
+      } finally {
+        await mobile.close()
+      }
+      expect(focusRequests).toEqual([])
       expect(captured).toEqual([[A], [B], [A, FOLLOW_UP]])
       const providerHistory = testInfo.outputPath('provider-user-history.json')
       fs.writeFileSync(providerHistory, JSON.stringify(captured, null, 2))

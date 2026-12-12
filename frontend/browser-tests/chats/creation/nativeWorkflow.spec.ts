@@ -102,6 +102,14 @@ test('native candidate approval survives page and execution reopen without a sec
     expect(launch.status(), await launch.text()).toBe(201)
     let identity = await launch.json() as { chatId: string; runId: string; conversationId: number }
     const chatUrl = relay.baseURL + chatsPath + '/' + identity.chatId
+    const operations: { operation: string; runId: string; approved?: boolean }[] = []
+    page.on('request', request => {
+      if (request.method() !== 'POST' || !request.url().startsWith(chatUrl + '/')) return
+      const operation = request.url().slice(chatUrl.length + 1)
+      if (!['abort', 'confirm', 'release'].includes(operation)) return
+      const { runId, approved } = request.postDataJSON()
+      operations.push({ operation, runId, approved })
+    })
     const current = async () => {
       const response = await page.request.get(chatUrl)
       expect(response.ok(), await response.text()).toBe(true)
@@ -109,9 +117,13 @@ test('native candidate approval survives page and execution reopen without a sec
     }
     await expect(page.getByRole('button', { name: '拒绝本次操作', exact: true })).toBeVisible()
     const cancelled = (await current()).confirmations[0].confirmationId
+    await page.screenshot({ path: info.outputPath('07-pending.png') })
     await page.getByRole('button', { name: '关闭', exact: true }).click()
     await page.getByRole('button', { name: '中止', exact: true }).click()
     await expect.poll(async () => (await current()).confirmations).toEqual([])
+    await expect(page.getByRole('button', { name: '查看待审核操作' })).toBeHidden()
+    await expect(page.getByRole('textbox', { name: '消息', exact: true })).toBeEditable()
+    await page.screenshot({ path: info.outputPath('07-aborted.png') })
     const stale = await page.request.post(chatUrl + '/confirm', { data: { runId: identity.runId, confirmationId: cancelled, approved: true } })
     expect(stale.status()).toBe(409)
     expect((await current()).workflow.calls).toEqual([])
@@ -120,6 +132,9 @@ test('native candidate approval survives page and execution reopen without a sec
     await expect(page.getByRole('button', { name: '拒绝本次操作', exact: true })).toBeVisible()
     const refused = (await current()).confirmations[0].confirmationId
     await page.getByRole('button', { name: '拒绝本次操作', exact: true }).click()
+    await expect(page.getByRole('textbox', { name: '拒绝反馈' })).toBeVisible()
+    expect((await current()).confirmations[0].confirmationId).toBe(refused)
+    await page.getByRole('button', { name: '确认拒绝', exact: true }).click()
     await expect.poll(async () => (await current()).confirmations).toEqual([])
     expect((await current()).workflow.calls).toEqual([])
     const repeatRefusal = await page.request.post(chatUrl + '/confirm', { data: { runId: identity.runId, confirmationId: refused, approved: false } })
@@ -177,6 +192,15 @@ test('native candidate approval survives page and execution reopen without a sec
     await page.screenshot({ path: info.outputPath('native-single-delegation.png'), fullPage: true })
     await page.getByRole('button', { name: '释放会话', exact: true }).click()
     await expect(page.getByText('尚无打开的 orchestrate Chat。', { exact: true })).toBeVisible()
+    await page.screenshot({ path: info.outputPath('07-released.png') })
+    expect(operations).toEqual([
+      { operation: 'abort', runId: oldRun },
+      { operation: 'confirm', runId: oldRun, approved: false },
+      { operation: 'release', runId: oldRun },
+      { operation: 'confirm', runId: identity.runId, approved: true },
+      { operation: 'release', runId: identity.runId },
+    ])
+    await info.attach('operation-ownership', { body: JSON.stringify(operations), contentType: 'application/json' })
   } finally {
     await info.attach('provider-requests', { body: JSON.stringify(captured, null, 2), contentType: 'application/json' })
     await info.attach('backend-log', { body: server.diagnostics(), contentType: 'text/plain' })

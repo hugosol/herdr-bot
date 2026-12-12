@@ -4,6 +4,7 @@ import { expect, test } from '@playwright/test'
 import type { Locator, Page, TestInfo } from '@playwright/test'
 import { startServer } from '../../support/support'
 import type { E2EServer } from '../../support/support'
+import { expectDialogInsideViewport, expectNoHorizontalOverflow } from '../../support/ui'
 
 const CHATS = '/api/chats/orchestrate'
 const chatId = 'f47ac10b-58cc-4372-a567-0e02b2c3d479'
@@ -18,12 +19,12 @@ function evidencePath(testInfo: TestInfo, name: string) {
   return path.join(directory, name)
 }
 
-function calls() {
+function calls(latestReportBody?: string) {
   const rootCall = { callId: 'root-call', mapTitle: '根流程', conversationId: 1, status: 'active', nodes: [
     { nodeId: 'nested', status: 'launched', attemptId: 'child-call', execution: { kind: 'native', conversationId: 2 } },
     { nodeId: 'waiting', status: 'launched', attemptId: 'waiting-call', execution: { kind: 'native', conversationId: 3 } },
     { nodeId: 'pi-durable-external-leaf-9b1c', status: 'launched', attemptId: 'dispatch:review',
-      execution: { kind: 'external', chatId: 'pi-durable-external-chat-0f7e2c41-9b1c' }, approved: 'auto', collected: true },
+      execution: { kind: 'external', chatId: 'pi-durable-external-chat-0f7e2c41-9b1c' }, approved: 'auto', collected: true, latestReportBody },
     { nodeId: 'collect-results', status: 'unknown', attemptId: 'dispatch:script', execution: { kind: 'script', pid: 4242 } },
     { nodeId: 'finish', status: 'completed', attemptId: 'dispatch:end', execution: { kind: 'end' } },
   ] }
@@ -38,8 +39,8 @@ function calls() {
 const chat = { chatId, runId, zoneId: 'acceptance-zone', name: 'Acceptance Chat', model: 'fixture/mechanical', thinking: 'medium',
   conversationId: 1, status: 'ready' }
 
-function snapshotFor(focusedConversationId: number, phases: { conversationId: number; phase: Phase }[]) {
-  const { rootCall, childCall, waitingCall } = calls()
+function snapshotFor(focusedConversationId: number, phases: { conversationId: number; phase: Phase }[],
+  { rootCall, childCall, waitingCall } = calls()) {
   return { ...chat, focusedConversationId, messages: [], tools: [], working: false,
     workflow: { calls: [rootCall, childCall, waitingCall] }, phases }
 }
@@ -50,8 +51,10 @@ const transcripts: Record<string, string> = {
   '3': '等待中的 conversation 正文。',
 }
 
-async function openTree(page: Page, server: E2EServer, initial: object) {
+async function openWorkspace(page: Page, server: E2EServer, initial: object, earlierRootMessages: string[] = []) {
   let snapshot = initial
+  const rootMessages = [...earlierRootMessages, transcripts[String(chat.conversationId)]].map((text, index) =>
+    ({ entryId: index + 1, role: 'assistant', text }))
   const focusBodies: Record<string, unknown>[] = []
   await page.route(url => url.pathname === CHATS, route => route.request().method() === 'GET'
     ? route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ chats: [chat] }) })
@@ -63,8 +66,9 @@ async function openTree(page: Page, server: E2EServer, initial: object) {
   await page.route(url => url.pathname.startsWith(CHATS + '/history/'), route => {
     const requested = new URL(route.request().url()).searchParams.get('conversationId') ?? String(chat.conversationId)
     return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ...chat,
-      transcriptConversationId: Number(requested), messages: [{ entryId: Number(requested), role: 'assistant',
-        text: transcripts[requested] }], tools: [], working: false }) })
+      transcriptConversationId: Number(requested), messages: Number(requested) === chat.conversationId
+        ? rootMessages : [{ entryId: Number(requested), role: 'assistant', text: transcripts[requested] }],
+      tools: [], working: false }) })
   })
   await page.route(url => url.pathname === `${CHATS}/${chatId}/focus`, route => {
     const body = route.request().postDataJSON() as Record<string, unknown>
@@ -75,9 +79,13 @@ async function openTree(page: Page, server: E2EServer, initial: object) {
   await page.goto(server.baseURL)
   await page.getByRole('tab', { name: 'orchestrate', exact: true }).click()
   const tree = page.getByRole('region', { name: '会话树' })
-  await expect(tree).toBeVisible()
-  await expect(page.getByRole('region', { name: '对话阅读区' })).toContainText(transcripts[String(chat.conversationId)])
-  return { tree, focusBodies, update: (next: object) => { snapshot = next } }
+  const toggle = page.getByRole('button', { name: '会话树', exact: true })
+  const dialog = page.getByRole('dialog', { name: '编排详情' })
+  const back = dialog.getByRole('button', { name: '返回会话树' })
+  const transcript = page.getByRole('region', { name: '对话阅读区' })
+  await expect(toggle).toBeVisible()
+  await expect(transcript).toContainText(transcripts[String(chat.conversationId)])
+  return { tree, toggle, dialog, back, transcript, focusBodies, update: (next: object) => { snapshot = next } }
 }
 
 async function animationState(control: Locator) {
@@ -88,9 +96,9 @@ async function animationState(control: Locator) {
   })
 }
 
-async function horizontalOverflow(page: Page) {
-  return page.evaluate(() => {
-    const tree = document.querySelector<HTMLElement>('.orchestrate-session-tree')!
+async function expectTreeFits(tree: Locator) {
+  await expect(tree).toBeInViewport()
+  const overflow = await tree.evaluate(tree => {
     window.scrollTo(500, 0)
     const scrolledTo = window.scrollX
     window.scrollTo(0, 0)
@@ -98,27 +106,55 @@ async function horizontalOverflow(page: Page) {
       bodyScrollWidth: document.body.scrollWidth, treeScrollWidth: tree.scrollWidth, treeClientWidth: tree.clientWidth,
       scrolledTo }
   })
+  expect(overflow.scrolledTo).toBe(0)
+  expect(overflow.documentScrollWidth).toBeLessThanOrEqual(overflow.innerWidth)
+  expect(overflow.bodyScrollWidth).toBeLessThanOrEqual(overflow.innerWidth)
+  expect(overflow.treeScrollWidth).toBeLessThanOrEqual(overflow.treeClientWidth + 1)
+  return overflow
+}
+
+async function swipe(handle: Locator, deltaY: number) {
+  await expect(handle).toBeInViewport({ ratio: 1 })
+  const box = (await handle.boundingBox())!
+  const x = box.x + box.width / 2
+  const y = box.y + box.height / 2
+  const page = handle.page()
+  const session = await page.context().newCDPSession(page)
+  try {
+    await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] })
+    await session.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: y + deltaY }] })
+    await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+  } finally {
+    await session.detach()
+  }
 }
 
 test('orchestrate:390px keeps the session tree navigable without horizontal scrolling', async ({ page }, testInfo) => {
   const server = await startServer()
   try {
     await page.setViewportSize({ width: 390, height: 844 })
-    const { tree, focusBodies, update } = await openTree(page, server,
+    const { tree, toggle, dialog, back, transcript, focusBodies, update } = await openWorkspace(page, server,
       snapshotFor(1, [{ conversationId: 1, phase: 'idle' }, { conversationId: 2, phase: 'generating' },
         { conversationId: 3, phase: 'waiting' }]))
     const root = tree.getByRole('button', { name: '根 conversation' })
     const child = tree.getByRole('button', { name: 'Map manager 子流程' })
-    const workerEndpoint = tree.getByRole('button', { name: '节点 worker completed' })
-    const nestedEndpoint = tree.getByRole('button', { name: /^节点 pi-durable-external-leaf/ })
+    const waiting = tree.getByRole('button', { name: 'Map manager 等待流程' })
+    const execution = dialog.getByRole('region', { name: '执行详情' })
+    const worker = execution.getByLabel('节点 worker 已完成')
+    const external = execution.getByLabel('节点 pi-durable-external-leaf-9b1c 已启动')
 
-    const initialOverflow = await horizontalOverflow(page)
-    expect(initialOverflow.scrolledTo).toBe(0)
-    expect(initialOverflow.documentScrollWidth).toBeLessThanOrEqual(initialOverflow.innerWidth)
-    expect(initialOverflow.bodyScrollWidth).toBeLessThanOrEqual(initialOverflow.innerWidth)
-    expect(initialOverflow.treeScrollWidth).toBeLessThanOrEqual(initialOverflow.treeClientWidth + 1)
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await expect(dialog).toBeHidden()
+    const inspect = page.getByRole('button', { name: '执行详情', exact: true })
+    await inspect.press('Enter')
+    await expect(external).toBeVisible()
+    await expect(tree).toBeHidden()
+    await back.press('Enter')
+    await expect(root).toHaveAttribute('aria-current', 'true')
+    await expect(execution).toBeHidden()
+    await expectTreeFits(tree)
 
-    // Tab reaches the conversation edges and node endpoints in tree order.
+    // Tab reaches the conversation edges in tree order.
     await page.keyboard.press('Tab')
     await root.focus()
     await page.keyboard.press('Tab')
@@ -139,50 +175,448 @@ test('orchestrate:390px keeps the session tree navigable without horizontal scro
     expect(focusBodies[0]).toEqual({ runId, conversationId: 2 })
     update(snapshotFor(2, [{ conversationId: 1, phase: 'idle' }, { conversationId: 2, phase: 'generating' },
       { conversationId: 3, phase: 'waiting' }]))
+    await expect(dialog).toBeHidden()
+    await expect(transcript).toContainText(transcripts['2'])
+    await toggle.press('Enter')
     await expect(child).toHaveAttribute('aria-current', 'true')
-    await expect(page.getByRole('region', { name: '对话阅读区' })).toContainText(transcripts['2'])
     await expect(child).toBeEnabled()
-
-    // Tab reaches the node endpoint; Space expands and collapses its inline details.
-    await child.focus()
-    await page.keyboard.press('Tab')
-    await expect(workerEndpoint).toBeFocused()
-    await page.keyboard.press(' ')
-    const details = tree.getByRole('group', { name: '节点 worker 的详情' })
+    await child.press('Tab')
+    await expect(waiting).toBeFocused()
+    await page.keyboard.press('Shift+Tab')
+    await expect(child).toBeFocused()
+    await page.keyboard.press('Space')
+    await expect(dialog).toBeHidden()
+    await inspect.press('Enter')
+    await expect(worker).toBeVisible()
+    await expect(external).toHaveCount(0)
+    await execution.getByText('调用信息', { exact: true }).press('Tab')
+    await expect(worker).toBeFocused()
+    await page.keyboard.press('Space')
+    const details = execution.getByRole('group', { name: '节点 worker 的详情' })
     await expect(details).toBeVisible()
+    await page.keyboard.press('Tab')
+    await expect(details.getByText('技术详情', { exact: true })).toBeFocused()
     await expect(details).toBeInViewport()
-    await expect(details).toContainText('pi-durable-worker-chat-6ad4')
-    await expect(page.getByRole('region', { name: '对话阅读区' })).toContainText(transcripts['2'])
-    const expandedOverflow = await horizontalOverflow(page)
-    expect(expandedOverflow.documentScrollWidth).toBeLessThanOrEqual(expandedOverflow.innerWidth)
-    expect(expandedOverflow.treeScrollWidth).toBeLessThanOrEqual(expandedOverflow.treeClientWidth + 1)
-    await page.keyboard.press(' ')
-    await expect(details).not.toBeVisible()
+    await page.keyboard.press('Space')
+    await expect(details.getByText('pi-durable-worker-chat-6ad4', { exact: true })).toBeVisible()
+    await expectNoHorizontalOverflow(page)
+    expect(await execution.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1)
+    await page.keyboard.press('Escape')
+    await expect(transcript).toContainText(transcripts['2'])
+    await inspect.press('Enter')
+    await expect(details).toBeVisible()
+    await worker.press('Space')
+    await expect(details).toBeHidden()
+    await back.press('Space')
+    await expectTreeFits(tree)
+    await expect(child).toHaveAttribute('aria-current', 'true')
+    expect(focusBodies).toHaveLength(1)
 
-    // The rest of the tree remains reachable and the root edge is selectable again.
-    await nestedEndpoint.focus()
-    await page.keyboard.press(' ')
-    const nestedDetails = tree.getByRole('group', { name: /^节点 pi-durable-external-leaf/ })
-    await expect(nestedDetails).toBeInViewport()
-    await expect(nestedDetails).toContainText('pi-durable-external-chat-0f7e2c41-9b1c')
-    await page.keyboard.press(' ')
-    await root.focus()
-    await page.keyboard.press(' ')
+    // The external leaf belongs to the root Manager, not the selected child.
+    await root.press('Space')
     await expect.poll(() => focusBodies.length).toBe(2)
     expect(focusBodies[1]).toEqual({ runId, conversationId: 1 })
+    update(snapshotFor(1, [{ conversationId: 1, phase: 'idle' }, { conversationId: 2, phase: 'generating' },
+      { conversationId: 3, phase: 'waiting' }]))
+    await expect(dialog).toBeHidden()
+    await inspect.press('Enter')
+    await external.press('Space')
+    const externalDetails = execution.getByRole('group', { name: '节点 pi-durable-external-leaf-9b1c 的详情' })
+    await externalDetails.getByText('技术详情', { exact: true }).press('Space')
+    await expect(externalDetails).toBeInViewport()
+    await expect(externalDetails.getByText('pi-durable-external-chat-0f7e2c41-9b1c', { exact: true })).toBeVisible()
+    await external.press('Space')
+    await expect(externalDetails).toBeHidden()
+    await back.press('Enter')
+    await expect(root).toHaveAttribute('aria-current', 'true')
+    await dialog.getByRole('button', { name: '关闭', exact: true }).press('Enter')
+    await expect(dialog).toBeHidden()
+    await expect(transcript).toContainText(transcripts['1'])
+    expect(focusBodies).toHaveLength(2)
   } finally {
     await server.stop()
     await server.cleanup()
   }
 })
 
-test('orchestrate:H1 evidence covers responsive widths, endpoint and summary expansion, animation and reduced motion', async ({ page }, testInfo) => {
+test.describe('orchestrate:mobile drawer', () => {
+  test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
+
+  test('long history scrolls with the page and restores the reading position after switching branches', async ({ page }) => {
+    const server = await startServer()
+    try {
+      await page.setViewportSize({ width: 375, height: 667 })
+      const { transcript, toggle, dialog, tree } = await openWorkspace(page, server, snapshotFor(1, []),
+        Array.from({ length: 28 }, (_, index) => `第 ${index} 条历史记录`))
+      const latest = transcript.getByText(transcripts['1'], { exact: true })
+      const input = page.getByRole('textbox', { name: '消息' })
+      await expect(latest).toBeInViewport({ ratio: 1 })
+      await expect(page.getByText(chat.name, { exact: true })).toBeHidden()
+      await page.getByRole('button', { name: '切换会话' }).tap()
+      await page.getByRole('tab', { name: chat.name }).tap()
+      await expect(page.getByText(chat.model, { exact: true })).toBeInViewport()
+      await expect(page.getByText('思考 medium')).toBeInViewport()
+      const singleLine = (await input.boundingBox())!.height
+      await input.fill('第一行\n第二行\n第三行')
+      await expect.poll(async () => (await input.boundingBox())!.height).toBeGreaterThan(singleLine)
+      await expect(latest).toBeInViewport({ ratio: 1 })
+      await expect(page.getByRole('button', { name: '发送', exact: true })).toBeInViewport({ ratio: 1 })
+      const pageScroll = page.locator('.app-layout')
+      const top = await pageScroll.evaluate(element => {
+        element.scrollTop = Math.round((element.scrollHeight - element.clientHeight) / 2)
+        return element.scrollTop
+      })
+      expect(top).toBeGreaterThan(0)
+      const jump = page.getByRole('button', { name: '回到最新 ↓' })
+      await expect(jump).toBeInViewport({ ratio: 1 })
+      await expect(input).toBeInViewport({ ratio: 1 })
+      await expect(latest).not.toBeInViewport()
+      await toggle.tap()
+      await tree.getByRole('button', { name: 'Map manager 子流程' }).tap()
+      await expect(dialog).toBeHidden()
+      await expect(transcript).toContainText(transcripts['2'])
+      await toggle.tap()
+      await tree.getByRole('button', { name: '根 conversation' }).tap()
+      await expect(dialog).toBeHidden()
+      await expect(pageScroll).toHaveJSProperty('scrollTop', top)
+      await expect(input).toHaveValue('第一行\n第二行\n第三行')
+      await jump.tap()
+      await expect(latest).toBeInViewport({ ratio: 1 })
+      await expect(jump).toBeHidden()
+      await page.getByRole('button', { name: '返回主导航' }).tap()
+      await expect(page.getByRole('tab', { name: 'orchestrate', exact: true })).toBeInViewport()
+    } finally {
+      await server.stop()
+      await server.cleanup()
+    }
+  })
+
+  test('short keyboard viewport keeps the draft, transcript and retry feedback reachable', async ({ page }, info) => {
+    const server = await startServer()
+    try {
+      const workflow = calls()
+      workflow.rootCall.mapTitle = '需要进一步核实的长流程名称'.repeat(4)
+      workflow.rootCall.nodes[2].status = 'failed'
+      const { transcript } = await openWorkspace(page, server, snapshotFor(1, [], workflow),
+        Array.from({ length: 20 }, (_, index) => `进度 ${index}`))
+      const panel = page.getByRole('tabpanel', { name: chat.name, exact: true })
+      const input = panel.getByRole('textbox', { name: '消息' })
+      const send = panel.getByRole('button', { name: '发送', exact: true })
+      await expect(panel.getByRole('button', { name: '1 失败' })).toBeVisible()
+      await page.setViewportSize({ width: 320, height: 568 })
+      await expectNoHorizontalOverflow(page)
+      const release = panel.getByRole('button', { name: '释放会话', exact: true })
+      const abort = panel.getByRole('button', { name: '中止', exact: true })
+      await expect(release).toBeInViewport({ ratio: 1 })
+      expect((await abort.boundingBox())!.y).toBe((await release.boundingBox())!.y)
+      await input.tap()
+      await input.fill('保留本次输入')
+      await page.setViewportSize({ width: 390, height: 340 })
+      await expect(input).toBeFocused()
+      await expect(input).toBeInViewport({ ratio: 1 })
+      await expect(send).toBeInViewport({ ratio: 1 })
+      await expect(input).toHaveValue('保留本次输入')
+      await page.route(`${server.baseURL}${CHATS}/${chatId}/input`, route => route.abort())
+      await send.tap()
+      const retry = panel.getByRole('button', { name: '按同一请求重传' })
+      const feedback = panel.getByRole('alert').filter({ hasText: '未确认输入是否提交' })
+      await feedback.scrollIntoViewIfNeeded()
+      await expect(feedback).toBeInViewport({ ratio: 1 })
+      await expect(retry).toBeInViewport({ ratio: 1 })
+      await expect(input).toHaveValue('保留本次输入')
+      await expectNoHorizontalOverflow(page)
+      await page.screenshot({ path: info.outputPath('short-retry.png') })
+      await expect(transcript.getByText(transcripts['1'], { exact: true })).toBeInViewport({ ratio: 1 })
+      await page.setViewportSize({ width: 390, height: 844 })
+      await expect(feedback).toBeInViewport({ ratio: 1 })
+    } finally {
+      await server.stop()
+      await server.cleanup()
+    }
+  })
+
+  test('touch navigation preserves the chief draft and remembers only the drawer height', async ({ page }, info) => {
+    const server = await startServer()
+    try {
+      const workflow = calls()
+      const chief = { ...snapshotFor(1, [{ conversationId: 1, phase: 'idle' }, { conversationId: 2, phase: 'generating' },
+        { conversationId: 3, phase: 'waiting' }], workflow), workflow: { calls: [
+        { ...workflow.childCall, parentCallId: undefined }, { ...workflow.waitingCall, parentCallId: undefined },
+      ] } }
+      const { tree, toggle, dialog, back, transcript, focusBodies, update } = await openWorkspace(page, server, chief)
+      const draft = page.getByRole('tabpanel', { name: chat.name, exact: true }).getByRole('textbox')
+      const root = tree.getByRole('button', { name: '根 conversation' })
+      const manager = tree.getByRole('button', { name: 'Map manager 子流程' })
+      const execution = dialog.getByRole('region', { name: '执行详情' })
+      const worker = execution.getByLabel('节点 worker 已完成')
+      const heightRatio = () => dialog.evaluate(element => element.getBoundingClientRect().height / window.innerHeight)
+      const expand = dialog.getByRole('button', { name: '展开至全屏' })
+      const shrink = dialog.getByRole('button', { name: '切换至半屏' })
+
+      await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+      await expect(dialog).toBeHidden()
+      await draft.tap()
+      await draft.fill('chief 未发送的草稿')
+      await toggle.tap()
+      await expect(root).toHaveAttribute('aria-current', 'true')
+      await expect(execution).toBeHidden()
+      await expect(shrink).toBeVisible()
+      await expectDialogInsideViewport(dialog)
+      expect(await heightRatio()).toBeGreaterThan(0.95)
+      await shrink.tap()
+      await expect(expand).toBeVisible()
+      const halfHeight = await heightRatio()
+      expect(halfHeight).toBeGreaterThan(0.4)
+      expect(halfHeight).toBeLessThan(0.7)
+      await expectTreeFits(tree)
+      await page.screenshot({ path: info.outputPath('06-tree.png') })
+
+      await manager.tap()
+      await expect(dialog).toBeHidden()
+      await expect(transcript).toContainText(transcripts['2'])
+      update({ ...chief, focusedConversationId: 2 })
+      const inspect = page.getByRole('button', { name: '执行详情', exact: true })
+      await inspect.tap()
+      await expect(worker).toBeVisible()
+      await expect(tree).toBeHidden()
+      await back.tap()
+      await expect(execution).toBeHidden()
+      await expect(manager).toHaveAttribute('aria-current', 'true')
+      await dialog.getByRole('button', { name: '关闭', exact: true }).tap()
+      await expect(dialog).toBeHidden()
+      await expect(transcript).toContainText(transcripts['2'])
+      await expect(draft).toHaveValue('')
+      await inspect.tap()
+      await expect(worker).toBeVisible()
+      await expect(tree).toBeHidden()
+      await swipe(expand, -160)
+      await expect(shrink).toBeVisible()
+      await expect.poll(heightRatio).toBeGreaterThan(0.8)
+      await expectDialogInsideViewport(dialog)
+      await page.screenshot({ path: info.outputPath('06-details.png') })
+      await swipe(shrink, 160)
+      await expect(dialog).toBeHidden()
+      await expect(transcript).toContainText(transcripts['2'])
+
+      await page.getByRole('tab', { name: '历史', exact: true }).tap()
+      await page.getByRole('tab', { name: '对话', exact: true }).tap()
+      await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+      await expect(dialog).toBeHidden()
+      await inspect.tap()
+      await expect(worker).toBeVisible()
+      await expect(shrink).toBeVisible()
+      await expect.poll(heightRatio).toBeGreaterThan(0.8)
+      await back.tap()
+      expect(focusBodies).toEqual([{ runId, conversationId: 2 }])
+      await root.tap()
+      await expect(dialog).toBeHidden()
+      update(chief)
+      await expect(transcript).toContainText(transcripts['1'])
+      await expect(draft).toHaveValue('chief 未发送的草稿')
+      expect(focusBodies).toEqual([{ runId, conversationId: 2 }, { runId, conversationId: 1 }])
+
+      await draft.tap()
+      await page.setViewportSize({ width: 390, height: 460 })
+      await draft.tap()
+      await expect(draft).toBeFocused()
+      await expect(draft).toBeInViewport({ ratio: 1 })
+      await page.keyboard.press('End')
+      await page.keyboard.insertText('，继续编辑')
+      await expect(draft).toHaveValue('chief 未发送的草稿，继续编辑')
+      const send = page.getByRole('button', { name: '发送', exact: true })
+      await expect(send).toBeEnabled()
+      await expect(send).toBeInViewport({ ratio: 1 })
+      await expectNoHorizontalOverflow(page)
+    } finally {
+      await server.stop()
+      await server.cleanup()
+    }
+  })
+})
+
+test('orchestrate:desktop restores reading positions, disclosures and drafts across Manager navigation', async ({ page }, info) => {
+  const server = await startServer()
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    const report = Array.from({ length: 20 }, (_, index) => `审查项目 ${index + 1} 的执行结果已核对。`).join('\n')
+    const parent = snapshotFor(1, [], calls(report))
+    const child = { ...parent, focusedConversationId: 2 }
+    const { tree, focusBodies, update } = await openWorkspace(page, server, parent,
+      Array.from({ length: 20 }, (_, index) => `根流程第 ${index + 1} 条进度记录。`))
+    const transcript = page.getByRole('region', { name: '对话阅读区' })
+    const execution = page.getByRole('region', { name: '执行详情' })
+    const draft = page.getByRole('textbox', { name: '消息', exact: true })
+    const jump = execution.getByRole('button', { name: '进入子 Map 子流程', exact: true })
+    const review = execution.getByRole('group', { name: '节点 pi-durable-external-leaf-9b1c 的详情' })
+    const script = execution.getByRole('group', { name: '节点 collect-results 的详情' })
+
+    await draft.fill('父流程未发送的草稿')
+    await execution.getByText('调用信息', { exact: true }).click()
+    await execution.getByLabel('节点 pi-durable-external-leaf-9b1c 已启动').click()
+    await review.getByText('展开全文', { exact: true }).click()
+    await execution.getByLabel('节点 collect-results 状态未知').click()
+    await script.getByText('技术详情', { exact: true }).click()
+    const reading = await transcript.evaluate(element => {
+      element.scrollTop = (element.scrollHeight - element.clientHeight) / 2
+      return { top: element.scrollTop, fromBottom: element.scrollHeight - element.clientHeight - element.scrollTop }
+    })
+    expect(reading.top).toBeGreaterThan(0)
+    expect(reading.fromBottom).toBeGreaterThan(64)
+    await expect(page.getByRole('button', { name: '回到最新 ↓' })).toBeVisible()
+    const detailsTop = await execution.evaluate(element => {
+      element.scrollTop = 80
+      return element.scrollTop
+    })
+    expect(detailsTop).toBeGreaterThan(0)
+    await expect(jump).toBeInViewport({ ratio: 1 })
+
+    await jump.click()
+    await expect(tree.getByRole('button', { name: 'Map manager 子流程' })).toHaveAttribute('aria-current', 'true')
+    update(child)
+    await expect(transcript).toContainText(transcripts['2'])
+    await expect(execution.getByLabel('节点 worker 已完成')).toBeVisible()
+    await expect(draft).toHaveValue('')
+    await draft.fill('子流程未发送的草稿')
+    await page.getByRole('button', { name: '返回父 Manager', exact: true }).click()
+    await expect(tree.getByRole('button', { name: '根 conversation' })).toHaveAttribute('aria-current', 'true')
+    update(parent)
+    await expect(transcript).toContainText(transcripts['1'])
+    await expect(draft).toHaveValue('父流程未发送的草稿')
+    await expect(execution.getByText('root-call', { exact: true })).toBeVisible()
+    await expect(review.getByText(report, { exact: true })).toBeVisible()
+    await expect(script.getByText('4242', { exact: true })).toBeVisible()
+    await expect(transcript).toHaveJSProperty('scrollTop', reading.top)
+    await expect(execution).toHaveJSProperty('scrollTop', detailsTop)
+    await expect(jump).toBeInViewport({ ratio: 1 })
+    const screenshot = info.outputPath('restored-parent-manager.png')
+    await page.screenshot({ path: screenshot })
+    await info.attach('restored-parent-manager', { path: screenshot, contentType: 'image/png' })
+
+    await jump.click()
+    await expect(transcript).toContainText(transcripts['2'])
+    update(child)
+    await expect(draft).toHaveValue('子流程未发送的草稿')
+    expect(focusBodies).toEqual([{ runId, conversationId: 2 }, { runId, conversationId: 1 }, { runId, conversationId: 2 }])
+  } finally {
+    await server.stop()
+    await server.cleanup()
+  }
+})
+
+test('orchestrate:desktop resizes independent reading panes and restores height after a collapsed reload', async ({ page }, info) => {
+  const server = await startServer()
+  try {
+    const desktop = { width: 1440, height: 1100 }
+    await page.setViewportSize(desktop)
+    const report = Array.from({ length: 40 }, (_, i) => `第 ${i + 1} 项审查结果已核对。`).join('\n')
+    const workflow = calls(report)
+    const managers = Array.from({ length: 16 }, (_, i) => ({ ...workflow.waitingCall,
+      callId: `review-${i + 1}`, mapTitle: `审查流程 ${i + 1}`, conversationId: i + 4 }))
+    workflow.rootCall.nodes.unshift(...managers.map(({ callId, conversationId }) => ({
+      nodeId: callId, status: 'launched', attemptId: callId, execution: { kind: 'native', conversationId },
+    })))
+    const snapshot = snapshotFor(1, [], workflow)
+    snapshot.workflow.calls.push(...managers)
+    const { tree } = await openWorkspace(page, server, snapshot,
+      Array.from({ length: 24 }, (_, i) => `根流程第 ${i + 1} 条进度记录。`))
+    const conversation = page.getByRole('tabpanel', { name: chat.name, exact: true })
+    const execution = conversation.getByRole('region', { name: '执行详情' })
+    const transcript = conversation.getByRole('region', { name: '对话阅读区' })
+    const latest = transcript.getByText(transcripts['1'], { exact: true })
+    const draft = conversation.getByRole('textbox')
+    const send = conversation.getByRole('button', { name: '发送', exact: true })
+    const toggle = conversation.getByRole('button', { name: '会话树', exact: true })
+    const separator = conversation.getByRole('separator', { name: '调整编排区高度' })
+    const panelHeight = () => conversation.locator('.orchestrate-context').evaluate(element => Math.round(element.getBoundingClientRect().height))
+
+    await expect(separator).toHaveAttribute('aria-orientation', 'horizontal')
+    const initial = await panelHeight()
+    expect(initial).toBeLessThanOrEqual(Math.ceil(await conversation.evaluate(element => element.clientHeight) * 0.35))
+    await execution.getByLabel('节点 pi-durable-external-leaf-9b1c 已启动').click()
+    await execution.getByText('展开全文', { exact: true }).click()
+    const fullReport = execution.getByText(report, { exact: true })
+    await expect(fullReport).toBeVisible()
+    await expect(latest).toBeInViewport()
+    const panes = [tree, execution, transcript]
+    for (const [index, pane] of panes.entries()) {
+      const before = await Promise.all(panes.map(region => region.evaluate(element => element.scrollTop)))
+      await pane.hover()
+      await page.mouse.wheel(0, pane === transcript ? -240 : 240)
+      await expect(pane).not.toHaveJSProperty('scrollTop', before[index])
+      for (const [otherIndex, other] of panes.entries()) {
+        if (other !== pane) await expect(other).toHaveJSProperty('scrollTop', before[otherIndex])
+      }
+    }
+    await expect(fullReport).toBeInViewport()
+    await expect(conversation.getByRole('button', { name: '回到最新 ↓' })).toBeVisible()
+
+    await draft.fill('调整高度前的草稿')
+    const handle = (await separator.boundingBox())!
+    const x = handle.x + handle.width / 2
+    const y = handle.y + handle.height / 2
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.move(x, y + 80, { steps: 8 })
+    await page.mouse.up()
+    const resized = initial + 80
+    await expect.poll(panelHeight).toBe(resized)
+    await expect(draft).toHaveValue('调整高度前的草稿')
+    await expect(draft).toBeInViewport({ ratio: 1 })
+    const screenshot = info.outputPath('05-resized.png')
+    await page.screenshot({ path: screenshot })
+    await info.attach('05-resized', { path: screenshot, contentType: 'image/png' })
+
+    await toggle.click()
+    await expect(separator).toBeHidden()
+    await expect(draft).toHaveValue('调整高度前的草稿')
+    await page.reload()
+    await page.getByRole('tab', { name: 'orchestrate', exact: true }).click()
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await expect(tree).toBeHidden()
+    await expect(execution).toBeHidden()
+    await expect(separator).toBeHidden()
+    await toggle.click()
+    await expect(tree).toBeInViewport()
+    await expect(execution).toBeInViewport()
+    await expect.poll(panelHeight).toBe(resized)
+    await separator.press('ArrowUp')
+    await expect.poll(panelHeight).toBe(resized - 16)
+    await separator.press('ArrowDown')
+    await expect.poll(panelHeight).toBe(resized)
+
+    await page.setViewportSize({ ...desktop, height: 680 })
+    await expect.poll(panelHeight).toBeLessThan(resized)
+    await expect(latest).toBeInViewport({ ratio: 1 })
+    await expect(draft).toBeInViewport({ ratio: 1 })
+    const text = '缩小窗口后继续审查'
+    await draft.fill(text)
+    await expect(send).toBeInViewport({ ratio: 1 })
+    const inputs: unknown[] = []
+    await page.route(url => url.pathname === `${CHATS}/${chatId}/input`, route => {
+      const body = route.request().postDataJSON()
+      inputs.push(body)
+      return route.fulfill({ json: { chatId, runId, requestId: body.requestId, submissionId: 1 } })
+    })
+    await send.click()
+    await expect(draft).toHaveValue('')
+    expect(inputs).toEqual([expect.objectContaining({ runId, conversationId: 1, text })])
+    await page.setViewportSize(desktop)
+    await expect.poll(panelHeight).toBe(resized)
+    await expect(latest).toBeInViewport({ ratio: 1 })
+    await expect(draft).toBeInViewport({ ratio: 1 })
+  } finally {
+    await server.stop()
+    await server.cleanup()
+  }
+})
+
+test('orchestrate:H1 evidence covers responsive widths, node and panel expansion, animation and reduced motion', async ({ page }, testInfo) => {
   const server = await startServer()
   const requireEvidence = Boolean(evidenceRoot)
   if (requireEvidence) await page.context().tracing.start({ screenshots: true, snapshots: true, sources: true })
   try {
     await page.setViewportSize({ width: 1440, height: 900 })
-    const { tree } = await openTree(page, server,
+    const { tree, toggle, dialog, back } = await openWorkspace(page, server,
       snapshotFor(1, [{ conversationId: 1, phase: 'idle' }, { conversationId: 2, phase: 'generating' },
         { conversationId: 3, phase: 'waiting' }]))
     const root = tree.getByRole('button', { name: '根 conversation' })
@@ -202,10 +636,16 @@ test('orchestrate:H1 evidence covers responsive widths, endpoint and summary exp
     await page.setViewportSize({ width: 768, height: 900 })
     if (requireEvidence) await page.screenshot({ path: evidencePath(testInfo, 'h1-768-root-child-external-running.png') })
     await page.setViewportSize({ width: 390, height: 844 })
-    const overflow = await horizontalOverflow(page)
-    expect(overflow.documentScrollWidth).toBeLessThanOrEqual(overflow.innerWidth)
-    expect(overflow.treeScrollWidth).toBeLessThanOrEqual(overflow.treeClientWidth + 1)
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await page.getByRole('button', { name: '执行详情', exact: true }).click()
+    await expect(dialog.getByLabel('节点 pi-durable-external-leaf-9b1c 已启动')).toBeVisible()
+    await back.click()
+    await expect(root).toHaveAttribute('aria-current', 'true')
+    await expect(child).toContainText('生成中')
+    await expect(waiting).toContainText('等待中')
+    const overflow = await expectTreeFits(tree)
     if (requireEvidence) await page.screenshot({ path: evidencePath(testInfo, 'h1-390-root-child-external-running.png') })
+    await dialog.getByRole('button', { name: '关闭', exact: true }).click()
 
     await page.setViewportSize({ width: 1440, height: 900 })
     await page.emulateMedia({ reducedMotion: 'reduce' })
@@ -218,13 +658,21 @@ test('orchestrate:H1 evidence covers responsive widths, endpoint and summary exp
     await page.emulateMedia({ reducedMotion: 'no-preference' })
     await expect.poll(async () => (await animationState(child)).animationName).toBe('orchestrate-tree-flow')
 
-    await tree.getByRole('button', { name: /^节点 pi-durable-external-leaf/ }).click()
-    await expect(tree.getByRole('group', { name: /^节点 pi-durable-external-leaf/ })).toBeVisible()
-    if (requireEvidence) await page.screenshot({ path: evidencePath(testInfo, 'h1-1440-node-endpoint-details.png') })
-    const summary = page.getByText('运行概要 · 3', { exact: true })
-    await summary.click()
-    await expect(page.getByText('pi-durable-external-leaf-9b1c · launched')).toBeVisible()
-    if (requireEvidence) await page.screenshot({ path: evidencePath(testInfo, 'h1-1440-run-summary.png') })
+    const execution = page.getByRole('region', { name: '执行详情' })
+    const external = execution.getByLabel('节点 pi-durable-external-leaf-9b1c 已启动')
+    await external.click()
+    await expect(execution.getByRole('group', { name: '节点 pi-durable-external-leaf-9b1c 的详情' })).toBeVisible()
+    if (requireEvidence) await page.screenshot({ path: evidencePath(testInfo, 'h1-1440-node-details.png') })
+    await toggle.click()
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await expect(tree).toBeHidden()
+    await expect(execution).toBeHidden()
+    await toggle.click()
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    await expect(root).toHaveAttribute('aria-current', 'true')
+    await expect(external).toBeVisible()
+    await expect(external).toContainText('已启动')
+    if (requireEvidence) await page.screenshot({ path: evidencePath(testInfo, 'h1-1440-execution-details.png') })
 
     if (requireEvidence) await tree.screenshot({ path: evidencePath(testInfo, 'h1-1440-running-and-waiting-edges.png') })
 

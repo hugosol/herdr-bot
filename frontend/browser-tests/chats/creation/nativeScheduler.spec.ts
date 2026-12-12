@@ -22,6 +22,8 @@ function messageText(content: ProviderRequest['messages'][number]['content']) {
   return typeof content === 'string' ? content : content.map(part => part.text ?? '').join('')
 }
 
+test.use({ hasTouch: true })
+
 // Mechanism only: the loopback provider selects tools, and controlled Herdr records the Pi/OMP launch.
 // The authenticated fixture node writes and reports its file; no installed host, Suite extension, or real model runs.
 for (const agent of ['pi', 'omp'] as const) test(`scheduler starts and reopens a native manager with an external ${agent} node (controlled mechanism)`, async ({ page }, info) => {
@@ -102,8 +104,14 @@ for (const agent of ['pi', 'omp'] as const) test(`scheduler starts and reopens a
     await server.restart()
     const endpoint = server.baseURL
     const historyReads: string[] = []
+    const conversationWrites: { url: string; runId: string; conversationId: number }[] = []
     page.on('request', request => {
-      if (new URL(request.url()).pathname.startsWith('/api/chats/orchestrate/history/')) historyReads.push(request.url())
+      const pathname = new URL(request.url()).pathname
+      if (pathname.startsWith('/api/chats/orchestrate/history/')) historyReads.push(request.url())
+      if (request.method() === 'POST' && /^\/api\/chats\/orchestrate\/[^/]+\/(focus|input)$/.test(pathname)) {
+        const { runId, conversationId } = request.postDataJSON()
+        conversationWrites.push({ url: request.url(), runId, conversationId })
+      }
     })
     const registered = await page.request.post(endpoint + '/api/zones', { data: { id: 'scheduler-zone', path: zone } })
     expect(registered.ok(), await registered.text()).toBe(true)
@@ -181,55 +189,52 @@ for (const agent of ['pi', 'omp'] as const) test(`scheduler starts and reopens a
     fs.writeFileSync(artifact, resultText)
     const report = await postWorkflowFixture(server, '/api/workflow/node/report', { chatId, body: reportBody, canComplete: true, outputs })
     expect(report.ok, await report.text()).toBe(true)
-    async function observeCompletedMaps() {
-      const tree = page.getByRole('region', { name: '会话树' })
-      const rootRow = tree.getByText('根 conversation', { exact: true }).locator('..')
-      await expect(rootRow).toContainText(rootMap)
-      await expect(rootRow).toContainText('已结束')
-      // The native execution is the child Map's conversation edge, not a node endpoint.
-      const child = tree.getByRole('listitem', { name: 'Map manager ' + childMap })
-      await expect(child.getByText(childMap, { exact: true })).toBeVisible()
-      const childRow = child.getByText(childMap, { exact: true }).locator('..')
-      await expect(childRow).toContainText('已结束')
-      await expect(tree.getByRole('button', { name: /^节点 nested/ })).toHaveCount(0)
-      // The external execution ends in a focusable virtual-edge node endpoint.
-      const workerEndpoint = child.getByRole('button', { name: '节点 worker completed' })
-      await expect(workerEndpoint).toBeVisible()
-      await workerEndpoint.focus()
-      await expect(workerEndpoint).toBeFocused()
-      const historyBefore = historyReads.length
-      await workerEndpoint.click()
-      const endpointDetails = child.getByRole('group', { name: '节点 worker 的详情' })
-      await expect(endpointDetails).toBeVisible()
-      await expect(endpointDetails).toContainText('chatId')
-      await expect(endpointDetails).toContainText(context!.chatId)
-      await expect(endpointDetails).toContainText('kind')
-      await expect(endpointDetails).toContainText('task')
-      await expect(endpointDetails).toContainText('status')
-      await expect(endpointDetails).toContainText('completed')
-      await expect(endpointDetails).toContainText('approved')
-      await expect(endpointDetails).toContainText('auto')
-      await expect(endpointDetails).toContainText('collected')
-      await expect(endpointDetails).toContainText('true')
-      await expect(endpointDetails).not.toContainText('Task 名称')
-      await expect(page.getByRole('region', { name: '对话阅读区' })).toBeVisible()
-      expect(historyReads).toEqual(historyReads.slice(0, historyBefore))
-      // Only the manager's own transcript may be read; child node Chats stay unread.
-      // Conversation-scoped reads of this same Chat (from the focus section) are fine.
-      const historyChatId = (url: string) => new URL(url).pathname.split('/').pop()
-      expect(historyReads.filter(url => historyChatId(url) !== identity.chatId)).toEqual([])
-      await workerEndpoint.click()
-      await expect(child.getByRole('group', { name: '节点 worker 的详情' })).toHaveCount(0)
-      const summaryToggle = page.getByText('运行概要 · 2', { exact: true })
-      await summaryToggle.click()
-      const runSummary = summaryToggle.locator('..')
-      await expect(page.getByRole('heading', { name: rootMap + ' · 已结束', exact: true })).toBeVisible()
-      await expect(page.getByRole('heading', { name: childMap + ' · 已结束', exact: true })).toBeVisible()
-      await expect(runSummary.getByRole('listitem').filter({ hasText: 'nested · completed' })).toBeVisible()
-      await expect(runSummary.getByRole('listitem').filter({ hasText: 'worker · completed' })).toBeVisible()
-      await expect(page.getByText(reportBody, { exact: true })).toBeVisible()
+    const tree = page.getByRole('region', { name: '会话树' })
+    const rootEdge = tree.getByRole('button', { name: '根 conversation', exact: true })
+    const childEdge = tree.getByRole('button', { name: 'Map manager ' + childMap, exact: true })
+    const transcript = page.getByRole('list', { name: '对话正文' })
+    const details = page.getByRole('region', { name: '执行详情' })
+    const nested = details.getByLabel('节点 nested 已完成', { exact: true })
+    const worker = details.getByLabel('节点 worker 已完成', { exact: true })
+    async function observeCompletedRoot() {
+      await expect(rootEdge).toHaveAttribute('aria-current', 'true')
+      await expect(rootEdge).toContainText(rootMap)
+      await expect(rootEdge).toContainText('已结束')
+      await expect(childEdge.getByText(childMap, { exact: true })).toBeVisible()
+      await expect(childEdge).toContainText('已结束')
+      await expect(tree.getByText(/nested|worker/)).toHaveCount(0)
+      await expect(details.getByRole('heading', { name: rootMap + ' · 已结束', exact: true })).toBeVisible()
+      await expect(nested).toBeVisible()
+      await expect(worker).toHaveCount(0)
     }
-    await observeCompletedMaps()
+    async function observeCompletedChild() {
+      await expect(childEdge).toHaveAttribute('aria-current', 'true')
+      await expect(transcript).toContainText('"role":"manager and node"')
+      await expect(details.getByRole('heading', { name: childMap + ' · 已结束', exact: true })).toBeVisible()
+      await expect(nested).toHaveCount(0)
+      await expect(worker).toContainText('Task')
+      await expect(worker).toContainText('已完成')
+      const historyBefore = historyReads.length
+      await worker.focus()
+      await expect(worker).toBeFocused()
+      await worker.click()
+      const workerDetails = details.getByRole('group', { name: '节点 worker 的详情' })
+      await expect(workerDetails).toBeVisible()
+      await expect(workerDetails).toContainText('自动批准')
+      await expect(workerDetails).toContainText('已收集')
+      await expect(workerDetails.getByText(reportBody, { exact: true })).toBeVisible()
+      await workerDetails.getByText('技术详情', { exact: true }).click()
+      await expect(workerDetails.getByText('chatId', { exact: true })).toBeVisible()
+      await expect(workerDetails.getByText(context!.chatId, { exact: true })).toBeVisible()
+      await expect(workerDetails).not.toContainText('Task 名称')
+      await expect(page.getByRole('region', { name: '对话阅读区' })).toBeVisible()
+      await worker.click()
+      await expect(workerDetails).toBeHidden()
+      expect(historyReads).toHaveLength(historyBefore)
+      // Manager conversations share a Chat. Opening a node must never read the worker's history.
+      expect(historyReads.filter(url => new URL(url).pathname.split('/').pop() !== identity.chatId)).toEqual([])
+    }
+    await observeCompletedRoot()
     const observed = await page.request.get(chatUrl)
     expect(observed.ok(), await observed.text()).toBe(true)
     const state = await observed.json()
@@ -255,26 +260,15 @@ for (const agent of ['pi', 'omp'] as const) test(`scheduler starts and reopens a
     // Conversation focus is a page behavior over the live run: the selected
     // edge replaces the body, while the full root path and run-level actions
     // stay. Only the selected conversation's history is read.
-    const tree = page.getByRole('region', { name: '会话树' })
-    const transcript = page.getByRole('list', { name: '对话正文' })
-    const rootEdge = tree.getByRole('button', { name: '根 conversation', exact: true })
-    const childEdge = tree.getByRole('button', { name: 'Map manager ' + childMap, exact: true })
-    await expect(rootEdge).toHaveAttribute('aria-current', 'true')
-    const childConversationId = (state.workflow.calls as { mapTitle: string; conversationId: number }[])
-      .find(call => call.mapTitle === childMap)!.conversationId
-    const historyRequests: string[] = []
-    page.on('request', request => {
-      if (request.url().includes('/api/chats/orchestrate/history/')) historyRequests.push(request.url())
-    })
-    expect(historyRequests.filter(url => url.includes('conversationId=' + childConversationId))).toEqual([])
+    const childConversationId = childCall.conversationId
+    expect(historyReads.filter(url => url.includes('conversationId=' + childConversationId))).toEqual([])
     const childHistory = page.waitForResponse(response => response.url() ===
       `${endpoint}/api/chats/orchestrate/history/${identity.chatId}?conversationId=${childConversationId}`)
     await childEdge.click()
     expect((await childHistory).ok(), 'child history read').toBe(true)
-    await expect(childEdge).toHaveAttribute('aria-current', 'true')
+    await observeCompletedChild()
     await expect(rootEdge).not.toHaveAttribute('aria-current')
     await expect(transcript).toContainText(childMap)
-    await expect(transcript).toContainText('"role":"manager and node"')
     // The child Map's input mentions the parent request, so only the root
     // conversation's own request field proves the body was replaced.
     await expect(transcript).not.toContainText('"request":"' + requestText + '"')
@@ -300,13 +294,68 @@ for (const agent of ['pi', 'omp'] as const) test(`scheduler starts and reopens a
     await expect(rootEdge).toHaveAttribute('aria-current', 'true')
     await expect(transcript).toContainText(requestText)
     await page.screenshot({ path: info.outputPath('native-scheduler-child-conversation.png'), fullPage: true })
-    await childEdge.click()
+    const composer = page.getByRole('textbox', { name: '消息', exact: true })
+    const parentDraft = 'Unsent scheduler draft ' + agent
+    await composer.fill(parentDraft)
+    await test.step('Navigate the same root and child Managers by touch without sending the draft', async () => {
+      const desktop = page.viewportSize()!
+      const before = conversationWrites.length
+      const toggle = page.getByRole('button', { name: '会话树', exact: true })
+      const drawer = page.getByRole('dialog', { name: '编排详情' })
+      const back = drawer.getByRole('button', { name: '返回会话树', exact: true })
+      const close = drawer.getByRole('button', { name: '关闭', exact: true })
+      await page.setViewportSize({ width: 390, height: 844 })
+      await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+      const inspect = page.getByRole('button', { name: '执行详情', exact: true })
+      await inspect.tap()
+      await expect(drawer.getByRole('heading', { name: rootMap + ' · 已结束', exact: true })).toBeVisible()
+      await expect(nested).toBeVisible()
+      await expect(tree).toBeHidden()
+      await page.screenshot({ path: info.outputPath('07-root.png') })
+
+      await back.tap()
+      await expect(rootEdge).toHaveAttribute('aria-current', 'true')
+      await childEdge.tap()
+      await expect(drawer).toBeHidden()
+      await inspect.tap()
+      await expect(worker).toBeVisible()
+      await expect(tree).toBeHidden()
+      await back.tap()
+      await expect(childEdge).toHaveAttribute('aria-current', 'true')
+      await close.tap()
+      await expect(drawer).toBeHidden()
+      await expect(transcript).toContainText('"role":"manager and node"')
+      await expect(composer).toHaveValue('')
+
+      await inspect.tap()
+      await expect(worker).toBeVisible()
+      await back.tap()
+      await rootEdge.tap()
+      await expect(drawer).toBeHidden()
+      await inspect.tap()
+      await expect(nested).toBeVisible()
+      await close.tap()
+      await expect(drawer).toBeHidden()
+      await expect(transcript).toContainText('"request":"' + requestText + '"')
+      await expect(composer).toHaveValue(parentDraft)
+      await page.setViewportSize(desktop)
+      await expect(rootEdge).toHaveAttribute('aria-current', 'true')
+      const writes = conversationWrites.slice(before)
+      await info.attach('touch-navigation', { body: JSON.stringify(writes), contentType: 'application/json' })
+      expect(writes).toEqual([
+        { url: chatUrl + '/focus', runId: identity.runId, conversationId: childConversationId },
+        { url: chatUrl + '/focus', runId: identity.runId, conversationId: identity.conversationId },
+      ])
+    })
+    await nested.click()
+    await details.getByText('调用信息', { exact: true }).click()
+    await details.getByRole('button', { name: '进入子 Map ' + childMap, exact: true }).click()
     await expect(childEdge).toHaveAttribute('aria-current', 'true')
+    await expect(composer).toHaveValue('')
 
     // The composer targets the selected Map conversation: the controlled
     // provider receives the child manager's own transcript, its reply lands in
     // the selected body, and the root body stays untouched.
-    const composer = page.getByRole('textbox', { name: '消息', exact: true })
     await composer.fill(followUpInput)
     const inputResponse = page.waitForResponse(response => response.url() === chatUrl + '/input' &&
       response.request().method() === 'POST')
@@ -327,8 +376,11 @@ for (const agent of ['pi', 'omp'] as const) test(`scheduler starts and reopens a
     expect((await (await page.request.get(endpoint + '/api/chats/orchestrate')).json()).chats).toHaveLength(1)
     const rootAfterInput = page.waitForResponse(response => response.url() ===
       `${endpoint}/api/chats/orchestrate/history/${identity.chatId}`)
-    await rootEdge.click()
+    await details.getByRole('button', { name: '返回父 Manager', exact: true }).click()
     expect((await rootAfterInput).ok(), 'root history after child input').toBe(true)
+    await expect(composer).toHaveValue(parentDraft)
+    await expect(details.getByRole('group', { name: '节点 nested 的详情' })).toBeVisible()
+    await expect(details.getByText(rootCallId, { exact: true })).toBeVisible()
     await expect(rootEdge).toHaveAttribute('aria-current', 'true')
     await expect(transcript).toContainText(requestText)
     await expect(transcript).not.toContainText(followUpInput)
@@ -358,7 +410,10 @@ for (const agent of ['pi', 'omp'] as const) test(`scheduler starts and reopens a
     expect(reopened).toMatchObject({ chatId: identity.chatId, conversationId: identity.conversationId })
     expect(reopened.runId).not.toBe(identity.runId)
     expect(fs.existsSync(path.join(maps, rootMap))).toBe(false)
-    await observeCompletedMaps()
+    await rootEdge.click()
+    await observeCompletedRoot()
+    await childEdge.click()
+    await observeCompletedChild()
     expect(server.herdrCalls().filter(call => call.kind === 'agent_start')).toHaveLength(1)
     await page.getByRole('button', { name: '释放会话', exact: true }).click()
     await expect(page.getByText('尚无打开的 orchestrate Chat。', { exact: true })).toBeVisible()

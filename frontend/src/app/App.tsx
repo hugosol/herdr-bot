@@ -119,18 +119,51 @@ export default function App({
     const viewport = window.visualViewport
     const element = appLayout.current
     if (!conversationVisible || !viewport || !element) return
+    let frame: number | undefined
+    let settled: number | undefined
+    let height = 0
+    let top = 0
     const update = () => {
+      frame = undefined
       // Zoom must magnify the existing layout, not reflow it to the zoomed viewport.
-      if (viewport.scale !== 1) return
-      element.style.setProperty('--conversation-height', viewport.height + 'px')
-      element.style.setProperty('--conversation-top', viewport.offsetTop + 'px')
+      if (viewport.scale !== 1 || viewport.height <= 0) return
+      const resized = height !== viewport.height
+      if (resized) {
+        height = viewport.height
+        element.style.setProperty('--conversation-height', height + 'px')
+      }
+      if (top !== viewport.offsetTop) {
+        top = viewport.offsetTop
+        element.style.setProperty('--conversation-top', top + 'px')
+      }
+      if (resized && document.activeElement?.matches('.orchestrate-composer textarea')) {
+        document.activeElement.scrollIntoView?.({ block: 'nearest' })
+      }
+    }
+    const schedule = () => { frame ??= requestAnimationFrame(update) }
+    const keyboardChanged = (event: FocusEvent) => {
+      if (!(event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLInputElement)) return
+      // WebKit may finish updating the viewport after the last keyboard event.
+      schedule()
+      window.clearTimeout(settled)
+      settled = window.setTimeout(schedule, 500)
     }
     update()
-    viewport.addEventListener('resize', update)
-    viewport.addEventListener('scroll', update)
+    viewport.addEventListener('resize', schedule)
+    viewport.addEventListener('scroll', schedule)
+    window.addEventListener('resize', schedule)
+    window.addEventListener('pageshow', schedule)
+    element.addEventListener('focusin', keyboardChanged)
+    element.addEventListener('focusout', keyboardChanged)
     return () => {
-      viewport.removeEventListener('resize', update)
-      viewport.removeEventListener('scroll', update)
+      viewport.removeEventListener('resize', schedule)
+      viewport.removeEventListener('scroll', schedule)
+      window.removeEventListener('resize', schedule)
+      window.removeEventListener('pageshow', schedule)
+      element.removeEventListener('focusin', keyboardChanged)
+      element.removeEventListener('focusout', keyboardChanged)
+      if (frame !== undefined) cancelAnimationFrame(frame)
+      window.clearTimeout(settled)
       element.style.removeProperty('--conversation-height')
       element.style.removeProperty('--conversation-top')
     }
@@ -350,6 +383,12 @@ export default function App({
           关机的整屏接管也不会被切 tab 打断。 */}
       <div id="panel-orchestrate" role="tabpanel" aria-labelledby="tab-orchestrate" className="tabpanel" hidden={serverOpen || tab !== 'orchestrate'}>
         <div className="orchestrate-page-heading">
+        <button type="button" className="orchestrate-nav-return" aria-label="返回主导航" onClick={() => {
+          appLayout.current?.scrollTo({ top: 0 })
+          tabRefs.current.orchestrate?.focus({ preventScroll: true })
+        }}>
+          <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M4 5h16M6 15l6-6 6 6M12 9v12" /></svg>
+        </button>
         <h1>orchestrate</h1>
         <div className="orchestrate-chat-tabs orchestrate-view-tabs" role="tablist" aria-label="orchestrate 视图" onKeyDown={event => {
           if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
