@@ -69,6 +69,12 @@ pdf_book_translate = 'E:/projects/pdf-book-translate'
 [features.suite.mcp]
 codebase_memory_mcp = 'E:/tools/codebase-memory-mcp'
 
+# 填写语言服务器的可执行入口，不是安装目录。Rust 使用 PATH 中的 rust-analyzer。
+[features.suite.lsp]
+jdtls = 'E:/tools/jdtls/bin/jdtls.bat'
+pyright = 'E:/tools/lsp/node_modules/.bin/pyright-langserver.cmd'
+typescript_language_server = 'E:/tools/lsp/node_modules/.bin/typescript-language-server.cmd'
+
 [features.suite.dap]
 # 选择 CodeLLDB 前配置完整 Windows x64 VSIX 解压根。
 # codelldb = 'E:/tools/codelldb'

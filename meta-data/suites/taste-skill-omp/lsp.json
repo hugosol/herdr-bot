@@ -2,7 +2,7 @@
   "servers": {
     "jdtls": {
       "args": [],
-      "command": "jdtls",
+      "command": "${features.suite.lsp.jdtls}",
       "fileTypes": [
         ".java"
       ],
@@ -18,7 +18,7 @@
       "args": [
         "--stdio"
       ],
-      "command": "pyright-langserver",
+      "command": "${features.suite.lsp.pyright}",
       "fileTypes": [
         ".py",
         ".pyi"
@@ -47,7 +47,7 @@
       "args": [
         "--stdio"
       ],
-      "command": "typescript-language-server",
+      "command": "${features.suite.lsp.typescript_language_server}",
       "fileTypes": [
         ".ts",
         ".tsx",

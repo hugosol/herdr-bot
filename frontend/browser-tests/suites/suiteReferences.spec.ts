@@ -93,7 +93,18 @@ test('pstack P1: only OMP can select, save and launch the shipped pstack Suite',
   fs.mkdirSync(autoExtensions, { recursive: true })
   fs.writeFileSync(path.join(autoExtensions, 'codebase-tools.ts'), '// Controlled CLI does not execute extensions.\n')
   // Native commands are projected, not executed by this controlled host.
-  fs.appendFileSync(server.localConfigPath, `\n[core.chat]\ntoolkit = '${toolkit}'\n[features.suite.mcp]\ncodebase_memory_mcp = '${path.join(root, 'codebase-memory')}'\n[features.suite.dap]\ncodelldb = '${path.join(root, 'codelldb')}'\n`)
+  fs.appendFileSync(server.localConfigPath, `
+[core.chat]
+toolkit = '${toolkit}'
+[features.suite.mcp]
+codebase_memory_mcp = '${path.join(root, 'codebase-memory')}'
+[features.suite.lsp]
+jdtls = '${path.join(root, 'jdtls.cmd')}'
+pyright = '${path.join(root, 'pyright-langserver.cmd')}'
+typescript_language_server = '${path.join(root, 'typescript-language-server.cmd')}'
+[features.suite.dap]
+codelldb = '${path.join(root, 'codelldb')}'
+`)
   const zonePath = path.join(root, 'pstack-zone')
   fs.mkdirSync(zonePath)
   execFileSync('git', ['init', '--quiet', zonePath])
