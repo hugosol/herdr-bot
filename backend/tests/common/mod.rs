@@ -443,19 +443,17 @@ pub fn config_with_countdown(
         git: herdr_bot::GitConfig::default(),
         scheduler: herdr_bot::SchedulerConfig::default(),
         suites: herdr_bot::config::SuitesConfig {
-            dap_directory: working_directory.join("dap"),
+            directory: working_directory.join("suites"),
             generated_directory: working_directory.join("generated-suites"),
-            ..herdr_bot::config::SuitesConfig::default()
         },
     }
 }
 
-pub fn write_suite_resource(directory: &Path, id: &str, config: serde_json::Value) -> PathBuf {
-    fs::create_dir_all(directory).unwrap();
-    let path = directory.join(format!("{id}.json"));
-    let definition = serde_json::json!({"name":id, "description":"Controlled fixture", "config":config});
-    fs::write(&path, definition.to_string()).unwrap();
-    path
+pub fn write_suite(directory: &Path, id: &str, definition: serde_json::Value) -> PathBuf {
+    let package = directory.join(id);
+    fs::create_dir_all(&package).unwrap();
+    fs::write(package.join("suite.json"), definition.to_string()).unwrap();
+    package
 }
 
 /// 经 HTTP interface 请求一个固定操作：裸 POST，不带请求体或查询串。

@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from '@playwright/test'
-import { fixtureChatConnection, fixtureChatId, postChatAgent, startLoopbackHttpServer, startServer } from '../../support/support'
+import { fixtureChatConnection, fixtureChatId, postChatAgent, startLoopbackHttpServer, startServer, writeSuite } from '../../support/support'
 
 // Controlled Herdr proves launch and report protocol, not installed Pi/OMP or Suite execution.
 for (const agent of ['pi', 'omp'] as const) test(`native chief delegates ${agent} Task without waiting and reads its later report`, async ({ page }, info) => {
@@ -53,8 +53,7 @@ for (const agent of ['pi', 'omp'] as const) test(`native chief delegates ${agent
     const entrypoint = path.join(metadata, 'chief-task-suite.ts')
     fs.writeFileSync(entrypoint, "throw new Error('Controlled Herdr must not execute Suite extensions')\n")
     const suite = 'chief-task-' + agent
-    fs.writeFileSync(path.join(metadata, 'suites.json'), JSON.stringify({ suites: [{ id: suite, name: 'Chief Task Suite · ' + (agent === 'pi' ? 'Pi' : 'OMP'), harness: agent,
-      extensions: [entrypoint], skills: [], mcp: [], ...(agent === 'pi' ? { prompts: [], codemode: 'on' } : { lsp: [], dap: [] }) }] }))
+    writeSuite(server, { id: suite, name: 'Chief Task Suite', harness: agent, extensions: [entrypoint] })
     fs.writeFileSync(path.join(directory, 'auth.json'), JSON.stringify({ fixture: { type: 'api_key', key: 'owned-chief-task' } }))
     fs.writeFileSync(path.join(directory, 'models.json'), JSON.stringify({ providers: { fixture: {
       baseUrl: provider.baseURL + '/v1', api: 'openai-completions', models: [{ id: 'mechanical' }],

@@ -21,7 +21,7 @@ function openApp(onFetch?: (url: string, init?: RequestInit) => Response | Promi
     if (url === '/api/tasks') return Response.json({
       tasks: [{ id: 'preset', name: 'Preset', agent: 'pi-durable', taskType: 'normal', defaultZone: 'zone',
         chatName: '{task.name}', model: 'fixture/model', thinking: 'medium', skill: null, prompt: '' }],
-      options: { agents: ['pi-durable'], models: ['fixture/model'], thinking: { 'pi-durable': { 'fixture/model': ['medium'] } }, skills: [] },
+      options: { agents: ['pi-durable'], models: ['fixture/model'], thinking: { 'pi-durable': { 'fixture/model': ['medium'] } }, skills: [], suites: [] },
     })
     if (url === '/api/scheduler/bots') return Response.json({ bots: [] })
     if (url === '/api/zones') return Response.json({ zones: [{ id: 'zone', path: 'C:\\owned' }] })
@@ -2420,7 +2420,7 @@ it('launches the selected pi-durable chief Task from the shared chief entry', as
     if (url === '/api/tasks') return Response.json({
       tasks: [{ id: 'durable-chief-bot', name: 'Durable chief', agent: 'pi-durable', taskType: 'chief', defaultZone: 'zone',
         chatName: '{task.name}', model: 'fixture/model', thinking: 'medium', skill: null, prompt: '' }],
-      options: { agents: ['pi-durable'], models: ['fixture/model'], thinking: { 'pi-durable': { 'fixture/model': ['medium'] } }, skills: [] },
+      options: { agents: ['pi-durable'], models: ['fixture/model'], thinking: { 'pi-durable': { 'fixture/model': ['medium'] } }, skills: [], suites: [] },
     })
     if (url === '/api/chats/preview') return Response.json({ chatNo: 'a7f3c2', name: 'Durable chief', zone: 'C:\\owned',
       taskId: 'durable-chief-bot', agent: 'pi-durable', chatNameRule: '{task.name}', taskName: 'Durable chief', zoneName: 'zone' })
@@ -2452,7 +2452,7 @@ it('selects only the pi-durable chief in the shared chief dialog', async () => {
         { id: 'durable-chief-bot', name: 'Durable chief', agent: 'pi-durable', taskType: 'chief', chatName: '{task.name}', model: 'fixture/model', thinking: 'medium', skill: null, prompt: '' },
       ],
       options: { agents: ['omp', 'pi-durable'], models: ['fixture/model'],
-        thinking: { omp: { 'fixture/model': ['medium'] }, 'pi-durable': { 'fixture/model': ['medium'] } }, skills: [] },
+        thinking: { omp: { 'fixture/model': ['medium'] }, 'pi-durable': { 'fixture/model': ['medium'] } }, skills: [], suites: [] },
     })
   })
   await user.click(screen.getByRole('button', { name: 'chief bot' }))

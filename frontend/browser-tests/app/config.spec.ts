@@ -8,7 +8,8 @@ test('Config follows Scheduler and displays original per-file configuration read
   try {
     const longNote = 'configpathsegment'.repeat(18) + 'end'
     const mainSource = fs.readFileSync(server.configPath, 'utf8')
-      .replace(/^data_directory = .*$/m, "data_directory = '${core.roots.project}/.data'")
+      .replace(/^data_directory = .*$/m, "data_directory = '${core.roots.project}/.data'") +
+      "\n[suites]\ndirectory = '${core.roots.meta_data}/suites'\n"
     const localSource = fs.readFileSync(server.localConfigPath, 'utf8') +
       `project = '${server.cwd}'\nmeta_data = '\${core.roots.project}/meta-data'\n` +
       `\n[core.herdr]\nworkspace_name = 'config-browser-workspace'\n\n[core.values]\nbrowser_note = '${longNote}'\n` +
@@ -50,6 +51,7 @@ test('Config follows Scheduler and displays original per-file configuration read
     expect(rootItems.slice(0, firstGroup).map(item => item.label)).toEqual(expect.arrayContaining(['data_directory', 'local_file']))
     expect(rootItems.slice(firstGroup).every(item => item.grouped)).toBe(true)
     await expect(value(mainGroup, 'data_directory')).toHaveText('${core.roots.project}/.data')
+    await expect(value(mainGroup.getByText('suites', { exact: true }).locator('..'), 'directory')).toHaveText('${core.roots.meta_data}/suites')
     await expect(value(mainGroup.getByText('mdns', { exact: true }).locator('..'), 'enabled')).toHaveText('false')
     const mainHerdr = mainGroup.getByText('herdr', { exact: true }).locator('..')
     await expect(value(mainHerdr, 'workspace_name')).toHaveText('bot-playground')

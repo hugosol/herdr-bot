@@ -25,6 +25,7 @@ import { listBots, type Bot } from '../controllers/botController'
 import { EntityGroups, GroupButton } from '../app/entityGroups'
 import { EntityLinkLabel } from '../app/EntityLinkLabel'
 import { INITIAL_CHAT_NAME, renderChatNameExample } from './chatNaming'
+import { suiteOption } from '../controllers/suiteController'
 
 type Feedback = {
   kind: 'success' | 'error'
@@ -54,7 +55,9 @@ function skillLabel(task: Pick<Task, 'skill'>): string {
 }
 
 function suiteLabel(task: Pick<Task, 'suite'>, options: TaskOptions): string {
-  return task.suite == null ? '不选 Suite' : `${options.suites?.find(suite => suite.id === task.suite)?.name ?? task.suite} · ${task.suite}`
+  if (task.suite == null) return '不选 Suite'
+  const suite = options.suites?.find(suite => suite.id === task.suite)
+  return suite ? suiteOption(suite) : `${task.suite}（不可用）`
 }
 
 /** 新增 Task 的初始表单：agent 必须有固定选择，其余使用默认值。 */
@@ -780,3 +783,4 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
     </section>
   )
 }
+

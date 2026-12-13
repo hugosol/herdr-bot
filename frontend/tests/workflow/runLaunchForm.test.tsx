@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { RunLaunchForm } from '../../src/workflow/launch/RunLaunchForm'
 import type { Task } from '../../src/controllers/taskController'
 
-const options = { agents: ['omp', 'pi', 'pi-durable'], models: ['default'], thinking: {}, skills: [] }
+const options = { agents: ['omp', 'pi', 'pi-durable'], models: ['default'], thinking: {}, skills: [], suites: [] }
 const tasks: Task[] = (['omp', 'pi', 'pi-durable'] as const).flatMap(agent =>
   (['normal', 'manager', 'chief'] as const).map(taskType => ({
     id: `${agent}-${taskType}`, name: `${agent} ${taskType}`, agent, taskType,

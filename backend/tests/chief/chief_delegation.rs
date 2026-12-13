@@ -54,8 +54,6 @@ impl Fixture {
         config.scheduler.bot_directory = root.path().join("bots");
         config.scheduler.map_directory = root.path().join("maps");
         config.scheduler.run_directory = root.path().join("runs");
-        config.suites.definition_file = root.path().join("suites.json");
-        config.suites.mcp_directory = root.path().join("mcp");
         config.herdr.executable = herdr.executable().to_owned();
         for dir in ["bots", "work", "materials"] { fs::create_dir(root.path().join(dir)).unwrap(); }
         fs::write(root.path().join("materials/brief.txt"), "Independent source material 731").unwrap();

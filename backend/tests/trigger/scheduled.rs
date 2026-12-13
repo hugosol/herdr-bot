@@ -282,12 +282,11 @@ async fn start_only_snapshot_launches_without_resolving_message_files() {
 #[tokio::test]
 async fn live_edit_task_snapshot_clears_defaults_and_keeps_named_input_files() {
     let fixture = Fixture::new();
-    let meta = fixture.path().join("meta-data");
-    fs::create_dir(&meta).unwrap();
-    fs::write(meta.join("snapshot-fixture.ts"), "// owned extension").unwrap();
-    fs::write(meta.join("suites.json"), json!({"suites":[{
-        "id":"snapshot-fixture","name":"Snapshot fixture · OMP","harness":"omp","extensions":["snapshot-fixture.ts"]
-    }]}).to_string()).unwrap();
+    let package = crate::common::write_suite(&fixture.path().join("meta-data/suites"), "snapshot-fixture", json!({
+        "name":"Snapshot fixture","harness":"omp","extensions":["snapshot-fixture.ts"]
+    }));
+    fs::write(package.join("snapshot-fixture.ts"), "// owned extension").unwrap();
+    fs::write(package.join("mcp.json"), r#"{"mcpServers":{"snapshot":{"command":"snapshot-only"}}}"#).unwrap();
     let (source_task, _) = fixture.configure_bots(json!({})).await;
     let material = fixture.path().join("task-default").join("brief.txt");
     fs::write(&material, b"live named file bytes").unwrap();

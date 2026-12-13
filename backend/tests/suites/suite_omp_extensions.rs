@@ -1,96 +1,58 @@
-//! Approved seams S2/S3; S4 success is owned by test-real-herdr-suite-extensions.py.
+//! Only native configuration needs a generated directory. Source entries go straight to OMP.
 #[path = "../common/mod.rs"]
 mod common;
-use common::{TempDir, TestServer, request_json_over_tcp};
+mod launch;
+use common::{HerdrFixture, TempDir, write_suite};
+use launch::{config, launch, launch_body, post, save_task, start};
 use serde_json::{Value, json};
 use std::{fs, path::Path};
 
-async fn post(server: &TestServer, path: &str, value: Value) -> common::HttpResponse {
-    request_json_over_tcp(server.addr(), "POST", path, Some(&value.to_string())).await
-}
-
-// P46: the entry existed at preview but becomes genuinely unreadable before
-// launch. Ignoring Suite extensions (or recovery's skip policy) would start Herdr.
-#[cfg(windows)]
 #[tokio::test]
-async fn unreadable_extension_rejects_public_launch_before_herdr() {
-    let root = TempDir::new("unreadable Suite extension");
-    let herdr = common::HerdrFixture::new("extension failure Herdr");
-    let mut config = common::config(Path::new("unused.bat"), root.path());
-    config.tasks.storage_file = root.path().join("tasks.json");
-    config.zones.registry_file = root.path().join("zones.json");
-    config.suites.definition_file = root.path().join("suites.json");
-    config.suites.mcp_directory = root.path().join("mcp");
-    config.suites.generated_directory = root.path().join("generated");
-    config.herdr.executable = herdr.executable().to_path_buf();
-    let package = root.path().join("existing extension package");
-    fs::create_dir(&package).unwrap();
+async fn missing_and_locked_extensions_pass_through_even_with_a_blocked_cache() {
+    let root = TempDir::new("source extension paths");
+    let herdr = HerdrFixture::new("source extension Herdr");
+    let config = config(&root, &herdr);
+    let package = write_suite(&config.suites.directory, "tools", json!({
+        "name":"Tools", "harness":"omp", "extensions":["entry.ts", "absent package/index.ts"]
+    }));
     let entry = package.join("entry.ts");
-    fs::write(&entry, "export default function(pi) {}\n").unwrap();
-    fs::write(&config.suites.definition_file, json!({"suites":[{
-        "id":"selected-omp", "name":"Selected · OMP", "harness":"omp",
-        "extensions":["existing extension package/entry.ts"]
-    }]}).to_string()).unwrap();
-    let server = TestServer::start(&config).await;
-    let saved = post(&server, "/api/tasks", json!({"name":"Selected extension", "chatName":"{task.name}",
-        "agent":"omp", "taskType":"normal", "model":"default", "thinking":"default", "skill":null,
-        "prompt":"unchanged", "suite":"selected-omp"})).await;
-    assert_eq!(saved.status, 200, "{}", saved.body);
-    let saved: Value = serde_json::from_str(&saved.body).unwrap();
-    let id = &saved["tasks"][0]["id"];
-    assert_eq!(post(&server, "/api/zones", json!({"id":"owned", "path":root.path()})).await.status, 200);
-    let preview = post(&server, "/api/chats/preview", json!({"zone":"owned", "taskId":id})).await;
-    assert_eq!(preview.status, 200, "{}", preview.body);
-    let preview: Value = serde_json::from_str(&preview.body).unwrap();
-    use std::os::windows::fs::OpenOptionsExt;
-    let _locked = fs::OpenOptions::new().read(true).share_mode(0).open(&entry).unwrap();
-    let launch = post(&server, "/api/chats", json!({"zone":"owned", "taskId":id,
-        "chatNo":preview["chatNo"], "input":"must not start"})).await;
-    assert_eq!(launch.status, 400, "{}", launch.body);
-    assert!(launch.body.contains("entry.ts"), "{}", launch.body);
-    assert!(herdr.calls().is_empty(), "Suite failure must never start a partial/empty environment");
+    fs::write(&entry, "export default function() {}\n").unwrap();
+    fs::write(&config.suites.generated_directory, "not a directory").unwrap();
+    let server = start(&config, &root).await;
+    let task = save_task(&server, "tools", "Direct extension").await;
+    let body = launch_body(&server, &task).await;
+    #[cfg(windows)]
+    let _locked = {
+        use std::os::windows::fs::OpenOptionsExt;
+        fs::OpenOptions::new().read(true).share_mode(0).open(&entry).unwrap()
+    };
+    let call = launch(&server, &herdr, body).await;
+    let args = call["argv"].as_array().unwrap();
+    let extensions = args.windows(2).filter(|pair| pair[0] == "--extension")
+        .map(|pair| Path::new(pair[1].as_str().unwrap())).filter(|path| path.starts_with(&package)).collect::<Vec<_>>();
+    assert_eq!(extensions, [entry, package.join("absent package/index.ts")]);
+    assert_eq!(fs::read_to_string(&config.suites.generated_directory).unwrap(), "not a directory");
 }
 
-// P46: all Suite resources now share one private publication tree. A file
-// blocking its parent must prevent the entire environment reaching Herdr.
 #[tokio::test]
-async fn blocked_extension_assembly_rejects_public_launch_before_herdr() {
-    let root = TempDir::new("blocked Suite extension assembly");
-    let herdr = common::HerdrFixture::new("extension output failure Herdr");
-    let mut config = common::config(Path::new("unused.bat"), root.path());
-    config.tasks.storage_file = root.path().join("tasks.json");
-    config.zones.registry_file = root.path().join("zones.json");
-    config.suites.definition_file = root.path().join("suites.json");
-    config.suites.mcp_directory = root.path().join("mcp");
-    config.suites.generated_directory = root.path().join("generated");
-    config.herdr.executable = herdr.executable().to_path_buf();
-    let package = root.path().join("existing package");
-    fs::create_dir(&package).unwrap();
-    fs::write(package.join("entry.ts"), "export default function(pi) {}\n").unwrap();
-    let blocked = config.suites.generated_directory.join("selected-omp");
+async fn blocked_native_mcp_publication_rejects_launch_without_touching_the_obstruction() {
+    let root = TempDir::new("blocked native extension output");
+    let herdr = HerdrFixture::new("extension output failure Herdr");
+    let config = config(&root, &herdr);
+    let package = write_suite(&config.suites.directory, "tools", json!({"name":"Tools", "harness":"omp"}));
+    let mcp = r#"{"mcpServers":{"tool":{"command":"controlled-tool"}}}"#;
+    fs::write(package.join("mcp.json"), mcp).unwrap();
+    let server = start(&config, &root).await;
+    let task = save_task(&server, "tools", "Blocked native extension").await;
+    let body = launch_body(&server, &task).await;
+    let blocked = config.suites.generated_directory.join("tools");
     fs::create_dir_all(blocked.parent().unwrap()).unwrap();
     fs::write(&blocked, "OWNED-OUTPUT-BLOCKER-492").unwrap();
-    fs::write(&config.suites.definition_file, json!({"suites":[{
-        "id":"selected-omp", "name":"Selected · OMP", "harness":"omp", "extensions":["existing package/entry.ts"]
-    }]}).to_string()).unwrap();
-    let server = TestServer::start(&config).await;
-    let saved = post(&server, "/api/tasks", json!({"name":"Selected extension", "chatName":"{task.name}",
-        "agent":"omp", "taskType":"normal", "model":"default", "thinking":"default", "skill":null,
-        "prompt":"unchanged", "suite":"selected-omp"})).await;
-    assert_eq!(saved.status, 200, "{}", saved.body);
-    let saved: Value = serde_json::from_str(&saved.body).unwrap();
-    let id = &saved["tasks"][0]["id"];
-    assert_eq!(post(&server, "/api/zones", json!({"id":"owned", "path":root.path()})).await.status, 200);
-    let preview = post(&server, "/api/chats/preview", json!({"zone":"owned", "taskId":id})).await;
-    assert_eq!(preview.status, 200, "{}", preview.body);
-    let preview: Value = serde_json::from_str(&preview.body).unwrap();
-    let launch = post(&server, "/api/chats", json!({"zone":"owned", "taskId":id,
-        "chatNo":preview["chatNo"], "input":"must not start"})).await;
-    assert_eq!(launch.status, 400, "{}", launch.body);
-    let error: Value = serde_json::from_str(&launch.body).unwrap();
-    let message = error["message"].as_str().unwrap();
-    assert!(message.contains("资源装配失败"), "{message}");
-    assert!(message.contains(&blocked.to_string_lossy().to_string()), "{message}");
-    assert!(herdr.calls().is_empty(), "Failed extension publication must not reach Herdr");
+    let rejected = post(&server, "/api/chats", body).await;
+    assert_eq!(rejected.status, 400, "{}", rejected.body);
+    let error: Value = serde_json::from_str(&rejected.body).unwrap();
+    assert_eq!(error["code"], "task-suite-invalid");
+    assert!(herdr.calls().is_empty());
     assert_eq!(fs::read_to_string(&blocked).unwrap(), "OWNED-OUTPUT-BLOCKER-492");
+    assert_eq!(fs::read_to_string(package.join("mcp.json")).unwrap(), mcp);
 }

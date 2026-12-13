@@ -1,115 +1,400 @@
-//! Suite S2 contracts. Expected values are independent declarations, never
-//! computed through the product catalog. S1/S3 restart evidence lives in suites.spec.ts.
+//! Public Suite package API and the editable bytes in a deployment directory.
 #[path = "../common/mod.rs"]
 mod common;
 
-use common::{TempDir, TestServer, get_over_tcp, request_json_over_tcp};
+use common::{TempDir, TestServer, request_json_over_tcp, write_suite};
 use serde_json::{Value, json};
-use std::fs;
+use std::{fs, path::Path};
 
 fn config(root: &TempDir) -> herdr_bot::Config {
-    let mut config = common::config(std::path::Path::new("unused.bat"), root.path());
-    config.suites.definition_file = root.path().join("definitions with spaces").join("suites.json");
-    config.suites.mcp_directory = root.path().join("central-mcp");
-    config.suites.lsp_directory = root.path().join("central-lsp");
-    config.suites.dap_directory = root.path().join("central-dap");
+    let mut config = common::config(Path::new("unused.bat"), root.path());
+    config.suites.directory = root.path().join("portable packages");
+    config.tasks.storage_file = root.path().join("tasks.json");
     config
 }
 
+async fn api(server: &TestServer, method: &str, path: &str, body: Option<Value>, status: u16) -> Value {
+    let payload = body.map(|value| value.to_string());
+    let reply = request_json_over_tcp(server.addr(), method, path, payload.as_deref()).await;
+    assert_eq!(reply.status, status, "{method} {path}: {}", reply.body);
+    serde_json::from_str(&reply.body).unwrap()
+}
+
+async fn get(server: &TestServer, path: &str) -> Value {
+    api(server, "GET", path, None, 200).await
+}
+
+fn definition(id: &str, value: Value, hash: &Value) -> Value {
+    json!({"id":id, "files":{"suite.json":{"text":value.to_string(), "hash":hash}}})
+}
+
 #[tokio::test]
-async fn dap_catalog_is_edit_only_and_only_omp_suites_can_select_ids() {
-    let root = TempDir::new("Suite DAP catalog");
+async fn malformed_packages_are_isolated_and_raw_text_can_be_repaired_without_migration() {
+    let root = TempDir::new("isolated Suite packages");
+    let config = config(&root);
+    let directory = &config.suites.directory;
+    let good = write_suite(directory, "Good_1", json!({"name":"Tools", "harness":"omp"}));
+    let mcp = r#"{"mcpServers":{"private":{"command":"sensitive-program"}}}"#;
+    fs::write(good.join("mcp.json"), mcp).unwrap();
+    let broken = directory.join("broken");
+    fs::create_dir(&broken).unwrap();
+    let damaged = "{\r\n  \"name\":\"待修复\", BROKEN\r\n";
+    fs::write(broken.join("suite.json"), damaged).unwrap();
+    let native = write_suite(directory, "bad-native", json!({"name":"Tools", "harness":"omp"}));
+    fs::write(native.join("dap.json"), "{not valid JSON").unwrap();
+    let unreadable = write_suite(directory, "invalid-utf8", json!({"name":"Tools", "harness":"omp"}));
+    fs::write(unreadable.join("mcp.json"), [0xff, 0xfe]).unwrap();
+    fs::create_dir(directory.join("assets")).unwrap();
+    fs::write(directory.join("assets/lsp.json"), "not a package").unwrap();
+    fs::write(directory.join("suites.json"), "not a catalog").unwrap();
+    let server = TestServer::start(&config).await;
+    let list = get(&server, "/api/suites").await;
+    let valid = json!([{"id":"Good_1","name":"Tools","harness":"omp","skills":[],"extensions":[]}]);
+    assert_eq!(list["suites"], valid);
+    let errors = list["errors"].as_array().unwrap();
+    assert_eq!(errors.len(), 3, "{list}");
+    for (id, file) in [("broken", "suite.json"), ("bad-native", "dap.json"), ("invalid-utf8", "mcp.json")] {
+        let error = errors.iter().find(|error| error["id"] == id).unwrap();
+        assert!(error["message"].as_str().unwrap().contains(file), "{error}");
+    }
+    let tasks = get(&server, "/api/tasks").await;
+    assert_eq!(tasks["options"]["suites"], valid);
+    assert!(tasks["options"].get("mcp").is_none());
+    for key in ["mcp", "lsp", "dap", "extensions"] {
+        assert!(list.get(key).is_none(), "{list}");
+    }
+    assert!(!tasks.to_string().contains("sensitive-program"));
+    assert!(!list.to_string().contains("sensitive-program"));
+    let raw = get(&server, "/api/suites/broken").await;
+    assert_eq!(raw["id"], "broken");
+    assert_eq!(raw["files"]["suite.json"]["text"], damaged);
+    assert!(raw["files"]["suite.json"]["hash"].is_string());
+    assert_eq!(fs::read_to_string(directory.join("suites.json")).unwrap(), "not a catalog");
+    assert_eq!(fs::read(unreadable.join("mcp.json")).unwrap(), [0xff, 0xfe]);
+    assert!(!config.suites.generated_directory.exists());
+    let repair = definition("broken", json!({"name":"Tools","harness":"pi","codemode":"only"}), &raw["files"]["suite.json"]["hash"]);
+    let repaired = api(&server, "PUT", "/api/suites/broken", Some(repair), 200).await;
+    assert!(repaired["suites"].as_array().unwrap().contains(&json!({
+        "id":"broken","name":"Tools","harness":"pi","codemode":"only","skills":[],"extensions":[],"prompts":[]
+    })));
+    let raw = get(&server, "/api/suites/bad-native").await;
+    assert_eq!(raw["files"]["dap.json"]["text"], "{not valid JSON");
+    let remove = json!({"id":"bad-native", "files":{"dap.json":{"hash":raw["files"]["dap.json"]["hash"], "text":""}}});
+    let repaired = api(&server, "PUT", "/api/suites/bad-native", Some(remove), 200).await;
+    assert_eq!(repaired["errors"].as_array().unwrap().len(), 1);
+    assert_eq!(repaired["errors"][0]["id"], "invalid-utf8");
+    assert!(!native.join("dap.json").exists());
+    assert_eq!(fs::read_to_string(good.join("mcp.json")).unwrap(), mcp);
+}
+
+#[tokio::test]
+async fn package_edits_preserve_raw_native_bytes_and_delete_only_managed_files() {
+    let root = TempDir::new("raw native documents");
     let config = config(&root);
     let server = TestServer::start(&config).await;
-    let listing = get_over_tcp(server.addr(), "/api/suites").await;
-    assert_eq!(listing.status, 200, "{}", listing.body);
-    assert_eq!(serde_json::from_str::<Value>(&listing.body).unwrap()["dap"], json!([]));
-
-    // Declaration only: the root and adapter executable are intentionally absent.
-    let native = json!({"command":"${core.roots.dap_fixture}/missing.exe", "languages":["rust"], "connectMode":"stdio"});
-    let definition = json!({"name":"Fixture adapter", "description":"Windows x64 fixture", "config":native});
-    let dap_path = config.suites.dap_directory.join("codelldb.json");
-    fs::create_dir_all(&config.suites.dap_directory).unwrap();
-    fs::write(&dap_path, definition.to_string()).unwrap();
-    let sibling = common::write_suite_resource(&config.suites.dap_directory, "other", json!({"command":"other-adapter"}));
-    let mcp = common::write_suite_resource(&config.suites.mcp_directory, "codelldb", json!({"command":"other-kind"}));
-    let lsp = common::write_suite_resource(&config.suites.lsp_directory, "codelldb", json!({"command":"server"}));
-    let before_neighbors = [&sibling, &mcp, &lsp].map(|path| fs::read(path).unwrap());
-    let expected = json!([{"id":"codelldb", "name":"Fixture adapter", "description":"Windows x64 fixture", "config":native}]);
-    let mut suite = json!({"id":"debug-omp", "name":"Debug · OMP", "harness":"omp", "dap":["codelldb"]});
-    for (method, url) in [("POST", "/api/suites"), ("PUT", "/api/suites/debug-omp")] {
-        let response = request_json_over_tcp(server.addr(), method, url, Some(&suite.to_string())).await;
-        assert_eq!(response.status, 200, "{}", response.body);
-        let body: Value = serde_json::from_str(&response.body).unwrap();
-        assert_eq!(body["dap"][0], expected[0]);
-        assert_eq!(body["suites"][0]["dap"], json!(["codelldb"]));
-        suite["name"] = json!("Debug edited · OMP");
-    }
-    let stored = fs::read_to_string(&config.suites.definition_file).unwrap();
-    assert!(!stored.contains("missing.exe"), "Suite must persist only adapter IDs");
-    for choice in [json!(["unknown"]), json!(["codelldb", "codelldb"]), json!([""])] {
-        suite["dap"] = choice;
-        let response = request_json_over_tcp(server.addr(), "PUT", "/api/suites/debug-omp", Some(&suite.to_string())).await;
-        assert_eq!(response.status, 400, "{}", response.body);
-    }
-    let pi = json!({"id":"debug-pi", "name":"Debug · Pi", "harness":"pi", "codemode":"on", "dap":[]});
-    let response = request_json_over_tcp(server.addr(), "POST", "/api/suites", Some(&pi.to_string())).await;
-    assert_eq!(response.status, 400, "{}", response.body);
-    assert_eq!(fs::read_to_string(&config.suites.definition_file).unwrap(), stored);
-    assert_eq!(fs::read_to_string(&dap_path).unwrap(), definition.to_string());
-
-    let endpoint = "/api/suites/resources/dap/codelldb";
-    let changed = json!({"name":"Updated adapter", "description":"Still the same ID", "config":{
-        "command":"./updated.exe", "languages":["rust"], "futureNativeOption":{"preserve":true}
+    let suite = "{\n  \"name\": \"调试\", \"harness\": \"omp\"\n}\n";
+    let mcp = "{\r\n  \"mcpServers\": {\"tool\": {\"command\": \"my-tool\"}}, \"extra\": 1\r\n}\r\n";
+    let lsp = r#"{ "servers": {"rust": {"future": [1,2]}}, "more": true }"#;
+    let dap = r#"{"adapters":{"rust":{"command":"./debug","native":{"extra":true}}}}"#;
+    let payload = json!({"id":"tools", "files":{
+        "suite.json":{"text":suite,"hash":null}, "mcp.json":{"text":mcp,"hash":null},
+        "lsp.json":{"text":lsp,"hash":null}, "dap.json":{"text":dap,"hash":null}
     }});
-    let changed_json = changed.to_string();
-    for (method, path, body, status) in [
-        ("PUT", "/api/suites/resources/dap/new-id", Some(changed_json.as_str()), 404),
-        ("PUT", "/api/suites/resources/dap/CODELLDB", Some(changed_json.as_str()), 404),
-        ("PUT", "/api/suites/resources/dap/..%2Fcodelldb", Some(changed_json.as_str()), 400),
-        ("POST", endpoint, Some(changed_json.as_str()), 405),
-        ("DELETE", endpoint, None, 405),
-        ("PUT", endpoint, Some(r#"{"name":"Bad","description":"Bad config","config":{"command":"dap","languages":"rust"}}"#), 400),
-        ("PUT", endpoint, Some(r#"{"id":"renamed","name":"Bad","description":"ID is not editable","config":{"command":"dap"}}"#), 400),
-        ("PUT", endpoint, Some(r#"["positional","not an object",{"command":"dap"}]"#), 400),
-    ] {
-        let response = request_json_over_tcp(server.addr(), method, path, body).await;
-        assert_eq!(response.status, status, "{method} {path}: {}", response.body);
-        assert_eq!(fs::read_to_string(&dap_path).unwrap(), definition.to_string());
+    let list = api(&server, "POST", "/api/suites", Some(payload.clone()), 200).await;
+    assert_eq!(list, get(&server, "/api/suites").await);
+    assert_eq!(list["suites"], json!([{"id":"tools","name":"调试","harness":"omp","skills":[],"extensions":[]}]));
+    assert_eq!(list["errors"], json!([]));
+    api(&server, "POST", "/api/suites", Some(payload), 409).await;
+    let path = "/api/suites/tools";
+    let package = config.suites.directory.join("tools");
+    fs::create_dir(package.join("skills")).unwrap();
+    fs::write(package.join("skills/SKILL.md"), "owned by user").unwrap();
+    fs::write(package.join("private.json"), "unmanaged").unwrap();
+    let raw = get(&server, path).await;
+    assert_eq!(raw["files"].as_object().unwrap().len(), 4);
+    for (file, text) in [("suite.json", suite), ("mcp.json", mcp), ("lsp.json", lsp), ("dap.json", dap)] {
+        assert_eq!(raw["files"][file]["text"], text);
+        assert!(raw["files"][file]["hash"].is_string());
+        assert_eq!(fs::read_to_string(package.join(file)).unwrap(), text);
     }
-    assert!(!config.suites.dap_directory.join("new-id.json").exists());
-    let cross_host = common::request_json_with_origin(server.addr(), "PUT", endpoint, Some(&changed_json), Some("http://foreign.example")).await;
-    assert_eq!(cross_host.status, 403, "{}", cross_host.body);
-    assert_eq!(fs::read_to_string(&dap_path).unwrap(), definition.to_string());
-    let origin = format!("http://{}", server.addr());
-    let response = common::request_json_with_origin(server.addr(), "PUT", endpoint, Some(&changed_json), Some(&origin)).await;
-    assert_eq!(response.status, 200, "{}", response.body);
-    let body: Value = serde_json::from_str(&response.body).unwrap();
-    assert_eq!(body["dap"][0], json!({"id":"codelldb","name":"Updated adapter","description":"Still the same ID","config":changed["config"]}));
-    assert_eq!(body["suites"][0]["dap"], json!(["codelldb"]));
-    assert_eq!(serde_json::from_slice::<Value>(&fs::read(&dap_path).unwrap()).unwrap(), changed);
-    assert_eq!(fs::read_to_string(&config.suites.definition_file).unwrap(), stored);
-    assert_eq!([&sibling, &mcp, &lsp].map(|path| fs::read(path).unwrap()), before_neighbors);
-    let read_back = get_over_tcp(server.addr(), "/api/suites").await;
-    assert_eq!(serde_json::from_str::<Value>(&read_back.body).unwrap(), body);
+    let update = json!({"id":"tools", "files":{"lsp.json":{"text":"", "hash":raw["files"]["lsp.json"]["hash"]}}});
+    api(&server, "PUT", path, Some(update), 200).await;
+    assert!(!package.join("lsp.json").exists());
+    assert!(get(&server, path).await["files"].get("lsp.json").is_none());
+    let edited = "{ \"servers\": {}, \"extra\": \"新配置\" }\n";
+    let add = json!({"id":"tools", "files":{"lsp.json":{"text":edited,"hash":null}}});
+    api(&server, "PUT", path, Some(add), 200).await;
+    assert_eq!(fs::read_to_string(package.join("lsp.json")).unwrap(), edited);
+    assert_eq!(fs::read_to_string(package.join("suite.json")).unwrap(), suite);
+    assert_eq!(fs::read_to_string(package.join("mcp.json")).unwrap(), mcp);
+    assert_eq!(fs::read_to_string(package.join("dap.json")).unwrap(), dap);
+    api(&server, "DELETE", path, Some(json!({})), 400).await;
+    assert_eq!(fs::read_to_string(package.join("suite.json")).unwrap(), suite);
+    let deleted = api(&server, "DELETE", path, None, 200).await;
+    assert_eq!(deleted["suites"], json!([]));
+    assert_eq!(deleted["errors"], json!([]));
+    assert_eq!(deleted["fixedExtensions"], list["fixedExtensions"]);
+    api(&server, "GET", path, None, 404).await;
+    for file in ["suite.json", "mcp.json", "lsp.json", "dap.json"] {
+        assert!(!package.join(file).exists());
+    }
+    assert_eq!(fs::read_to_string(package.join("private.json")).unwrap(), "unmanaged");
+    assert_eq!(fs::read_to_string(package.join("skills/SKILL.md")).unwrap(), "owned by user");
+}
 
-    let malformed_path = config.suites.dap_directory.join("bad.json");
-    for malformed in [
-        r#"{"name":"Bad","description":"Wrong type","config":{"command":"dap","languages":"rust"}}"#,
-        r#"{"name":"Bad","name":"Duplicate field","description":"Duplicate name","config":{"command":"dap"}}"#,
-    ] {
-        fs::write(&malformed_path, malformed).unwrap();
-        let response = get_over_tcp(server.addr(), "/api/suites").await;
-        assert_eq!(response.status, 500, "{}", response.body);
-        assert!(response.body.contains("DAP") && response.body.contains("bad"), "{}", response.body);
-        let response = request_json_over_tcp(server.addr(), "DELETE", "/api/suites/debug-omp", None).await;
-        assert_eq!(response.status, 500, "{}", response.body);
-        assert_eq!(fs::read_to_string(&config.suites.definition_file).unwrap(), stored);
+#[tokio::test]
+async fn file_hashes_detect_stale_edits_before_any_write_and_allow_independent_changes() {
+    let root = TempDir::new("per file Suite conflicts");
+    let config = config(&root);
+    let package = write_suite(&config.suites.directory, "a", json!({"harness":"omp","name":"One"}));
+    let server = TestServer::start(&config).await;
+    let path = "/api/suites/a";
+    let original = get(&server, path).await;
+    let rename = definition("a", json!({"harness":"omp","name":"Two"}), &original["files"]["suite.json"]["hash"]);
+    let add = json!({"id":"a", "files":{"mcp.json":{"text":"{\"mcpServers\":{}}", "hash":null}}});
+    let (first, second) = tokio::join!(
+        api(&server, "PUT", path, Some(rename.clone()), 200),
+        api(&server, "PUT", path, Some(add.clone()), 200)
+    );
+    assert_eq!(first["suites"][0]["name"], "Two");
+    assert_eq!(second["errors"], json!([]));
+    let latest = get(&server, path).await;
+    assert_eq!(latest["files"]["suite.json"]["text"], rename["files"]["suite.json"]["text"]);
+    assert_eq!(latest["files"]["mcp.json"]["text"], add["files"]["mcp.json"]["text"]);
+    let mut batch = definition("a", json!({"harness":"omp","name":"Never saved"}), &latest["files"]["suite.json"]["hash"]);
+    batch["files"]["mcp.json"] = json!({"text":"", "hash":latest["files"]["mcp.json"]["hash"]});
+    batch["files"]["dap.json"] = json!({"text":"{\"adapters\":{}}", "hash":null});
+    // A whitespace-only change is still an external edit to raw bytes.
+    fs::write(package.join("mcp.json"), "{\"mcpServers\":{}}\n").unwrap();
+    let external = get(&server, path).await;
+    assert_ne!(external["files"]["mcp.json"]["hash"], latest["files"]["mcp.json"]["hash"]);
+    let missing_hash = json!({"id":"a","files":{"lsp.json":{"text":"{\"servers\":{}}"}}});
+    api(&server, "PUT", path, Some(missing_hash), 400).await;
+    assert_eq!(get(&server, path).await, external);
+    for draft in [rename, add, batch] {
+        let conflict = api(&server, "PUT", path, Some(draft), 409).await;
+        assert_eq!(conflict["code"], "suite-conflict");
+        assert!(!conflict["message"].as_str().unwrap().is_empty());
+        assert_eq!(get(&server, path).await, external);
     }
-    fs::remove_file(&malformed_path).unwrap();
-    let response = request_json_over_tcp(server.addr(), "DELETE", "/api/suites/debug-omp", None).await;
-    assert_eq!(response.status, 200, "{}", response.body);
-    assert_eq!(serde_json::from_str::<Value>(&response.body).unwrap()["dap"], body["dap"]);
+    let mut overwrite = definition("a", json!({"harness":"omp","name":"Three"}), &latest["files"]["suite.json"]["hash"]);
+    overwrite["files"]["mcp.json"] = external["files"]["mcp.json"].clone();
+    fs::remove_file(package.join("mcp.json")).unwrap();
+    api(&server, "PUT", path, Some(overwrite), 409).await;
+    assert!(!package.join("mcp.json").exists());
+    assert_eq!(get(&server, path).await["files"]["suite.json"], latest["files"]["suite.json"]);
+}
+
+#[tokio::test]
+async fn same_version_concurrent_edits_have_one_winner() {
+    let root = TempDir::new("concurrent Suite saves");
+    let config = config(&root);
+    write_suite(&config.suites.directory, "a", json!({"harness":"omp","name":"Original"}));
+    let server = TestServer::start(&config).await;
+    let path = "/api/suites/a";
+    let saved = get(&server, path).await;
+    let edit = |name: &str| definition("a", json!({"harness":"omp","name":name}), &saved["files"]["suite.json"]["hash"]).to_string();
+    let a = edit("First");
+    let b = edit("Second");
+    let (left, right) = tokio::join!(
+        request_json_over_tcp(server.addr(), "PUT", path, Some(&a)),
+        request_json_over_tcp(server.addr(), "PUT", path, Some(&b))
+    );
+    let winner = match (left.status, right.status) {
+        (200, 409) => "First",
+        (409, 200) => "Second",
+        _ => panic!("{left:?} {right:?}"),
+    };
+    assert_eq!(get(&server, "/api/suites").await["suites"][0]["name"], winner);
+}
+
+#[tokio::test]
+async fn suite_ids_are_harness_independent_but_validated_on_reads_and_writes() {
+    let root = TempDir::new("Suite identifier boundaries");
+    let config = config(&root);
+    let server = TestServer::start(&config).await;
+    assert_eq!(get(&server, "/api/suites").await["suites"], json!([]));
+    assert!(!config.suites.directory.exists());
+    let omp = json!({"name":"Shared","harness":"omp"});
+    let pi = json!({"name":"Shared","harness":"pi","codemode":"only"});
+    for id in ["", " ", "../escape", "folder/name", "folder\\name", "tools.name", "工具"] {
+        api(&server, "POST", "/api/suites", Some(definition(id, omp.clone(), &Value::Null)), 400).await;
+    }
+    assert!(!root.path().join("escape").exists());
+    for (id, value) in [("Plain_1-pi", &omp), ("other-omp", &pi)] {
+        let create = definition(id, value.clone(), &Value::Null);
+        let list = api(&server, "POST", "/api/suites", Some(create), 200).await;
+        let suite = list["suites"].as_array().unwrap().iter().find(|s| s["id"] == id).unwrap();
+        assert_eq!(suite["name"], "Shared");
+        assert_eq!(suite["harness"], value["harness"]);
+    }
+    let path = "/api/suites/Plain_1-pi";
+    let before = get(&server, path).await;
+    let hash = &before["files"]["suite.json"]["hash"];
+    for draft in [definition("other-omp", omp, hash), definition("Plain_1-pi", pi, hash)] {
+        api(&server, "PUT", path, Some(draft), 400).await;
+    }
+    assert_eq!(get(&server, path).await, before);
+    let mut escape = json!({"id":"Plain_1-pi", "files":{}});
+    for file in ["../suite.json", "other.txt", "private.json", "sub/suite.json"] {
+        escape["files"] = json!({(file):{"text":"{}","hash":null}});
+        api(&server, "PUT", path, Some(escape.clone()), 400).await;
+    }
+    assert!(!config.suites.directory.join("suite.json").exists());
+    assert_eq!(get(&server, path).await, before);
+}
+
+#[tokio::test]
+async fn suite_rejects_wrong_harness_fields_and_legacy_wire_shape() {
+    let root = TempDir::new("strict portable definitions");
+    let config = config(&root);
+    let server = TestServer::start(&config).await;
+    let omp = json!({"name":"Tools","harness":"omp", "skills":["individual skill", "set"]});
+    let pi = json!({"name":"Tools","harness":"pi","codemode":"only", "skills":["a/b"], "prompts":["template.md"]});
+    for (id, value) in [("omp", &omp), ("pi", &pi)] {
+        let list = api(&server, "POST", "/api/suites", Some(definition(id, value.clone(), &Value::Null)), 200).await;
+        let saved = list["suites"].as_array().unwrap().iter().find(|s| s["id"] == id).unwrap();
+        assert_eq!(saved["skills"], value["skills"]);
+        assert_eq!(saved["prompts"], value["prompts"]);
+    }
+    let mut missing = pi.clone();
+    missing.as_object_mut().unwrap().remove("codemode");
+    let mut invalid = vec![("pi", missing)];
+    for (id, key, value) in [
+        ("omp", "name", json!(" \t")), ("omp", "id", json!("omp")), ("omp", "harness", json!("other")),
+        ("omp", "skills", json!([{"kind":"skill", "path":"file"}])), ("pi", "skills", json!([""])),
+        ("pi", "skills", json!({"pi":[]})), ("omp", "extensions", json!([42])),
+        ("omp", "prompts", json!([])), ("omp", "codemode", json!("on")),
+        ("pi", "codemode", json!(null)), ("pi", "codemode", json!("off")), ("pi", "codemode", json!(false)),
+        ("pi", "prompts", json!([{}])), ("pi", "lsp", json!([])), ("omp", "dap", json!([])),
+        ("omp", "mcp", json!(["central"])), ("omp", "agents", json!(["omp"])),
+    ] {
+        let mut draft = if id == "omp" { omp.clone() } else { pi.clone() };
+        draft[key] = value;
+        invalid.push((id, draft));
+    }
+    for (id, draft) in invalid {
+        let path = format!("/api/suites/{id}");
+        let before = get(&server, &path).await;
+        let update = definition(id, draft.clone(), &before["files"]["suite.json"]["hash"]);
+        let create = definition("invalid", draft, &Value::Null);
+        for (method, url, payload) in [("POST", "/api/suites", create), ("PUT", path.as_str(), update)] {
+            let error = api(&server, method, url, Some(payload), 400).await;
+            assert_eq!(error["code"], "invalid-suite");
+        }
+        assert_eq!(get(&server, &path).await, before);
+    }
+    assert!(!config.suites.directory.join("invalid/suite.json").exists());
+    let before = get(&server, "/api/suites/pi").await;
+    let mut on = pi;
+    on["codemode"] = json!("on");
+    let update = definition("pi", on, &before["files"]["suite.json"]["hash"]);
+    let list = api(&server, "PUT", "/api/suites/pi", Some(update), 200).await;
+    assert!(list["suites"].as_array().unwrap().iter().any(|s| s["id"] == "pi" && s["codemode"] == "on"));
+}
+
+#[tokio::test]
+async fn invalid_native_documents_do_not_publish_a_partial_package() {
+    let root = TempDir::new("native document types");
+    let config = config(&root);
+    let server = TestServer::start(&config).await;
+    for (harness, file, text) in [
+        ("omp", "mcp.json", "{"), ("pi", "mcp.json", "{}"),
+        ("omp", "mcp.json", r#"{"mcpServers":{"tool":null}}"#),
+        ("omp", "lsp.json", r#"{"servers":[{}]}"#), ("omp", "dap.json", r#"{"adapters":{"a":false}}"#),
+        ("pi", "lsp.json", r#"{"servers":{}}"#), ("pi", "dap.json", r#"{"adapters":{}}"#),
+    ] {
+        let mut suite = json!({"name":"Tools","harness":harness});
+        if harness == "pi" { suite["codemode"] = json!("on"); }
+        let mut payload = definition("invalid", suite, &Value::Null);
+        payload["files"][file] = json!({"text":text, "hash":null});
+        api(&server, "POST", "/api/suites", Some(payload), 400).await;
+        let package = config.suites.directory.join("invalid");
+        assert!(!package.join(file).exists());
+        assert!(!package.join("suite.json").exists());
+    }
+    let package = write_suite(&config.suites.directory, "tools", json!({"name":"Keep","harness":"omp"}));
+    let before = get(&server, "/api/suites/tools").await;
+    let mut draft = definition("tools", json!({"name":"Discard","harness":"omp"}), &before["files"]["suite.json"]["hash"]);
+    draft["files"]["mcp.json"] = json!({"text":"not JSON", "hash":null});
+    api(&server, "PUT", "/api/suites/tools", Some(draft), 400).await;
+    assert_eq!(get(&server, "/api/suites/tools").await, before);
+    assert!(!package.join("mcp.json").exists());
+    let remove = json!({"id":"tools", "files":{"suite.json":{"text":"", "hash":before["files"]["suite.json"]["hash"]}}});
+    api(&server, "PUT", "/api/suites/tools", Some(remove), 400).await;
+    assert_eq!(get(&server, "/api/suites/tools").await, before);
+}
+
+#[tokio::test]
+async fn native_file_edits_require_same_host() {
+    let root = TempDir::new("Suite mutation origin");
+    let config = config(&root);
+    let server = TestServer::start(&config).await;
+    let create = definition("tools", json!({"name":"Tools","harness":"omp"}), &Value::Null).to_string();
+    let edit = json!({"id":"tools","files":{"mcp.json":{"text":"{\"mcpServers\":{}}","hash":null}}}).to_string();
+    let origin = format!("http://{}", server.addr());
+    for (method, path, body, file) in [("POST", "/api/suites", create, "suite.json"), ("PUT", "/api/suites/tools", edit, "mcp.json")] {
+        let request = |host| common::request_json_with_origin(server.addr(), method, path, Some(&body), Some(host));
+        let rejected = request("http://foreign.example").await;
+        assert_eq!(rejected.status, 403, "{}", rejected.body);
+        let file = config.suites.directory.join("tools").join(file);
+        assert!(!file.exists());
+        let accepted = request(&origin).await;
+        assert_eq!(accepted.status, 200, "{}", accepted.body);
+        assert!(file.is_file());
+    }
+}
+
+#[tokio::test]
+async fn check_reports_only_saved_declared_paths_and_never_generates_or_rewrites_files() {
+    let root = TempDir::new("Suite path checks");
+    let config = config(&root);
+    let package = write_suite(&config.suites.directory, "checked", json!({
+        "name":"Checks", "harness":"pi", "codemode":"on", "skills":["existing", "missing-skills"],
+        "extensions":["missing-extension.ts"], "prompts":["missing-template.md"]
+    }));
+    fs::create_dir_all(package.join("existing/broken/SKILL.md")).unwrap();
+    write_suite(&config.suites.directory, "unrelated", json!({"name":"Other","harness":"omp","skills":["other-missing"]}));
+    let server = TestServer::start(&config).await;
+    let path = "/api/suites/checked/check";
+    let before = get(&server, "/api/suites/checked").await;
+    api(&server, "POST", path, Some(json!({"files":{}})), 400).await;
+    let result = api(&server, "POST", path, None, 200).await;
+    let warnings = result["warnings"].as_array().unwrap();
+    assert_eq!(warnings.len(), 3, "{result}");
+    for missing in ["missing-skills", "missing-extension.ts", "missing-template.md"] {
+        assert!(warnings.iter().any(|warning| warning.as_str().unwrap().contains(missing)), "{result}");
+    }
+    assert_eq!(get(&server, "/api/suites/checked").await, before);
+    fs::create_dir(package.join("missing-skills")).unwrap();
+    fs::write(package.join("missing-extension.ts"), "").unwrap();
+    fs::write(package.join("missing-template.md"), "").unwrap();
+    assert_eq!(api(&server, "POST", path, None, 200).await, json!({"warnings":[]}));
+    assert!(!config.suites.generated_directory.exists());
+    assert_eq!(get(&server, "/api/suites/checked").await, before);
+}
+
+#[tokio::test]
+async fn check_reports_native_commands_unresolved_roots_and_malformed_files_without_executing() {
+    let root = TempDir::new("native configuration diagnostics");
+    let config = config(&root);
+    let package = write_suite(&config.suites.directory, "tools", json!({"name":"Tools", "harness":"omp"}));
+    fs::write(package.join("mcp.json"), r#"{"mcpServers":{"tool":{"cwd":"missing-work", "args":["./literal"]}}}"#).unwrap();
+    fs::write(package.join("lsp.json"), r#"{"servers":{"rust":{"command":"./missing-lsp.exe"}}}"#).unwrap();
+    fs::write(package.join("dap.json"), r#"{"adapters":{"debug":{"command":"${core.roots.unbound}/adapter.exe"}}}"#).unwrap();
+    let server = TestServer::start(&config).await;
+    let path = "/api/suites/tools/check";
+    let result = api(&server, "POST", path, None, 200).await;
+    let warnings = result["warnings"].as_array().unwrap();
+    assert_eq!(warnings.len(), 3, "{result}");
+    for text in ["missing-work", "missing-lsp.exe", "core.roots.unbound"] {
+        assert!(warnings.iter().any(|warning| warning.as_str().unwrap().contains(text)), "{result}");
+    }
+    fs::write(package.join("dap.json"), "{broken").unwrap();
+    let result = api(&server, "POST", path, None, 200).await;
+    assert!(result["warnings"].as_array().unwrap().iter().any(|warning| warning.as_str().unwrap().contains("dap.json")));
+    assert_eq!(fs::read_to_string(package.join("dap.json")).unwrap(), "{broken");
+    assert!(!config.suites.generated_directory.exists());
 }
 
 fn shared_metadata(root: &TempDir, config: &mut herdr_bot::Config) -> String {
@@ -129,18 +414,13 @@ fn shared_metadata(root: &TempDir, config: &mut herdr_bot::Config) -> String {
     raw
 }
 
-// Node and chief-report entries remain exclusive. pi/omp chief and manager
-// role entries are retired, so they must not appear in the public catalog.
 #[tokio::test]
 async fn suite_paths_save_without_resources_and_fixed_catalog_preserves_roles() {
-    let root = TempDir::new("suite shared extension declarations");
+    let root = TempDir::new("Suite shared extension declarations");
     let mut config = config(&root);
-    shared_metadata(&root, &mut config);
+    let metadata = shared_metadata(&root, &mut config);
     let server = TestServer::start(&config).await;
-    let response = get_over_tcp(server.addr(), "/api/suites").await;
-    assert_eq!(response.status, 200, "{}", response.body);
-    let listing: Value = serde_json::from_str(&response.body).unwrap();
-    assert!(listing.get("extensions").is_none());
+    let listing = get(&server, "/api/suites").await;
     let fixed = listing["fixedExtensions"].as_array().unwrap();
     for host in ["omp", "pi"] {
         for (suffix, roles) in [("connect-bot", json!(["standalone","node","chief-delegated"])), ("node-chat", json!(["node"])), ("chief-report", json!(["chief-delegated"]))] {
@@ -152,323 +432,50 @@ async fn suite_paths_save_without_resources_and_fixed_catalog_preserves_roles() 
         }
     }
     let connect = fixed.iter().find(|option| option["id"] == "pi-connect-bot").unwrap();
-    assert_eq!(std::path::Path::new(connect["entrypoint"].as_str().unwrap()), root.path().join("unavailable dependencies/connect-bot.ts"));
-    // No source dependency exists; listing and saving do not inspect resources.
-    assert!(!root.path().join("unavailable dependencies").exists());
-    let mut choices = [
-        json!({"id":"shared-pi","name":"Shared choices · Pi","harness":"pi","codemode":"on","skills":[],"mcp":[],"prompts":[],
-            "extensions":["${features.suite.extensions.pi_extensions}/pi-web-access/index.ts","packages with spaces/entry.ts"]}),
-        json!({"id":"shared-omp","name":"Shared choices · OMP","harness":"omp","skills":[],"mcp":[],"lsp":[],"dap":[],
-            "extensions":["custom-omp.ts"]}),
-    ];
-    for (suite, label) in choices.iter_mut().zip(["Pi", "OMP"]) {
-        let detail = format!("/api/suites/{}", suite["id"].as_str().unwrap());
-        for (method, url) in [("POST", "/api/suites"), ("PUT", detail.as_str())] {
-            if method == "PUT" { suite["name"] = json!(format!("Edited choices · {label}")); }
-            let response = request_json_over_tcp(server.addr(), method, url, Some(&suite.to_string())).await;
-            assert_eq!(response.status, 200, "{}", response.body);
-            let body: Value = serde_json::from_str(&response.body).unwrap();
-            assert!(body["suites"].as_array().unwrap().contains(suite));
-            assert_eq!(body["fixedExtensions"], listing["fixedExtensions"]);
-        }
-    }
-    let stored: Value = serde_json::from_slice(&fs::read(&config.suites.definition_file).unwrap()).unwrap();
-    assert_eq!(stored["suites"], json!(choices));
-    // A catalog edit never rewrites an existing Suite declaration into its new path.
-    let raw = fs::read_to_string(&config.tasks.metadata_file).unwrap().replace("connect-bot.ts", "replacement.ts");
-    fs::write(&config.tasks.metadata_file, raw).unwrap();
-    let response = get_over_tcp(server.addr(), "/api/suites").await;
-    assert_eq!(response.status, 200, "{}", response.body);
-    let body: Value = serde_json::from_str(&response.body).unwrap();
-    assert!(body.get("extensions").is_none());
-    assert_eq!(body["suites"], stored["suites"]);
-    for suite in &choices {
-        let detail = format!("/api/suites/{}", suite["id"].as_str().unwrap());
-        let response = get_over_tcp(server.addr(), &detail).await;
-        assert_eq!(serde_json::from_str::<Value>(&response.body).unwrap(), json!({"suite":suite}));
-    }
-    let response = get_over_tcp(server.addr(), "/api/tasks").await;
-    assert_eq!(response.status, 200, "{}", response.body);
-    let tasks: Value = serde_json::from_str(&response.body).unwrap();
+    assert_eq!(Path::new(connect["entrypoint"].as_str().unwrap()), root.path().join("unavailable dependencies/connect-bot.ts"));
+    let pi = json!({"name":"Tools", "harness":"pi","codemode":"on", "extensions":[
+        "${features.suite.extensions.pi_extensions}/pi-web-access/index.ts","packages with spaces/entry.ts"
+    ]});
+    let saved = api(&server, "POST", "/api/suites", Some(definition("tools", pi.clone(), &Value::Null)), 200).await;
+    assert_eq!(saved["fixedExtensions"], listing["fixedExtensions"]);
+    assert_eq!(saved["suites"][0]["extensions"], pi["extensions"]);
+    let raw = get(&server, "/api/suites/tools").await;
+    fs::write(&config.tasks.metadata_file, metadata.replace("connect-bot.ts", "replacement.ts")).unwrap();
+    let current = get(&server, "/api/suites").await;
+    assert_eq!(current["suites"], saved["suites"]);
+    assert_eq!(get(&server, "/api/suites/tools").await, raw);
+    assert!(current["fixedExtensions"].as_array().unwrap().iter().any(|entry| entry["id"] == "pi-connect-bot" && Path::new(entry["entrypoint"].as_str().unwrap()) == root.path().join("unavailable dependencies/replacement.ts")));
+    let tasks = get(&server, "/api/tasks").await;
     let fixed = tasks["options"]["extensions"].as_array().unwrap();
     assert!(!fixed.is_empty());
     assert!(fixed.iter().all(|extension| extension["kind"] == "fixed"));
-    let response = request_json_over_tcp(server.addr(), "DELETE", "/api/suites/shared-pi", None).await;
-    assert_eq!(response.status, 200, "{}", response.body);
-    assert_eq!(serde_json::from_str::<Value>(&response.body).unwrap()["suites"], json!([choices[1]]));
-    let response = request_json_over_tcp(server.addr(), "DELETE", "/api/suites/shared-omp", None).await;
-    assert_eq!(response.status, 200, "{}", response.body);
-    let body: Value = serde_json::from_str(&response.body).unwrap();
-    assert_eq!(body["suites"], json!([]));
-    assert!(body["fixedExtensions"].as_array().unwrap().iter().any(|entry| entry["id"] == "pi-connect-bot" && std::path::Path::new(entry["entrypoint"].as_str().unwrap()) == root.path().join("unavailable dependencies/replacement.ts")));
-    assert!(body.get("extensions").is_none());
+    assert!(!root.path().join("unavailable dependencies").exists());
 }
 
 #[tokio::test]
 async fn invalid_response_catalogs_reject_all_suite_writes_before_persistence() {
-    let root = TempDir::new("suite catalogs fail before writes");
+    let root = TempDir::new("Suite metadata fails before writes");
     let mut config = config(&root);
     let metadata = shared_metadata(&root, &mut config);
+    write_suite(&config.suites.directory, "existing", json!({"name":"Preserved","harness":"omp"}));
     let server = TestServer::start(&config).await;
-    let existing = json!({"id":"existing-omp","name":"Preserved · OMP","harness":"omp"});
-    let response = request_json_over_tcp(server.addr(), "POST", "/api/suites", Some(&existing.to_string())).await;
-    assert_eq!(response.status, 200, "{}", response.body);
-    let persisted = fs::read(&config.suites.definition_file).unwrap();
-    let new = json!({"id":"new-omp","name":"Never saved · OMP","harness":"omp"});
-    let mut edited = existing.clone();
-    edited["name"] = json!("Never updated · OMP");
+    let path = "/api/suites/existing";
+    let before = get(&server, path).await;
+    let new = definition("new", json!({"name":"Never saved","harness":"omp"}), &Value::Null);
+    let edited = definition("existing", json!({"name":"Never updated","harness":"omp"}), &before["files"]["suite.json"]["hash"]);
     for damage in [
         "invalid TOML [".to_owned(),
         metadata.replace("${features.suite.extensions.pi_extensions}", "${core.roots.unknown}"),
         metadata.replace("${features.suite.extensions.pi_extensions}/connect-bot.ts", ""),
     ] {
         fs::write(&config.tasks.metadata_file, damage).unwrap();
-        let response = get_over_tcp(server.addr(), "/api/suites").await;
-        assert_eq!(response.status, 500, "{}", response.body);
-        assert!(response.body.contains("metadata-invalid"), "{}", response.body);
         for (method, url, body) in [
-            ("POST", "/api/suites", Some(new.to_string())),
-            ("PUT", "/api/suites/existing-omp", Some(edited.to_string())),
-            ("DELETE", "/api/suites/existing-omp", None),
+            ("GET", "/api/suites", None), ("POST", "/api/suites", Some(new.clone())),
+            ("PUT", path, Some(edited.clone())), ("DELETE", path, None),
         ] {
-            let response = request_json_over_tcp(server.addr(), method, url, body.as_deref()).await;
-            assert_eq!(response.status, 500, "{}", response.body);
-            assert!(response.body.contains("metadata-invalid"), "{}", response.body);
-            assert_eq!(fs::read(&config.suites.definition_file).unwrap(), persisted);
-        }
-        // Single-definition reads remain independent of fixed extension metadata.
-        assert_eq!(get_over_tcp(server.addr(), "/api/suites/existing-omp").await.status, 200);
-    }
-    fs::write(&config.tasks.metadata_file, metadata).unwrap();
-    fs::create_dir_all(&config.suites.mcp_directory).unwrap();
-    fs::write(config.suites.mcp_directory.join("broken.json"), "{broken central catalog").unwrap();
-    for (method, url, body) in [
-        ("POST", "/api/suites", Some(new.to_string())),
-        ("PUT", "/api/suites/existing-omp", Some(edited.to_string())),
-        ("DELETE", "/api/suites/existing-omp", None),
-    ] {
-        let response = request_json_over_tcp(server.addr(), method, url, body.as_deref()).await;
-        assert_eq!(response.status, 500, "{}", response.body);
-        assert_eq!(fs::read(&config.suites.definition_file).unwrap(), persisted);
-    }
-}
-
-// P25: mode is a closed explicit choice, not a nullable/inherited global value.
-// Saving invalid modes through HTTP must not replace the last valid authority.
-#[tokio::test]
-async fn pi_mode_is_explicit_through_public_http() {
-    let root = TempDir::new("suite explicit pi mode");
-    let config = config(&root);
-    let server = TestServer::start(&config).await;
-    let literal = json!({"id":"tools-pi","name":"Tools · Pi","harness":"pi","skills":[],"extensions":[],"prompts":[],"mcp":[],"codemode":"only"});
-    let response = request_json_over_tcp(server.addr(), "POST", "/api/suites", Some(&literal.to_string())).await;
-    assert_eq!(response.status, 200, "{}", response.body);
-    let persisted = fs::read(&config.suites.definition_file).unwrap();
-    assert_eq!(serde_json::from_slice::<Value>(&persisted).unwrap(), json!({"suites":[literal]}));
-    for codemode in [json!(null), json!({}), json!("off"), json!("inherit"), json!(false)] {
-        let mut input = literal.clone();
-        input["codemode"] = codemode;
-        let response = request_json_over_tcp(server.addr(), "PUT", "/api/suites/tools-pi", Some(&input.to_string())).await;
-        assert_eq!(response.status, 400, "{}", response.body);
-        assert_eq!(fs::read(&config.suites.definition_file).unwrap(), persisted);
-    }
-    let mut missing = literal.clone();
-    missing.as_object_mut().unwrap().remove("codemode");
-    let response = request_json_over_tcp(server.addr(), "PUT", "/api/suites/tools-pi", Some(&missing.to_string())).await;
-    assert_eq!(response.status, 400, "{}", response.body);
-    assert_eq!(fs::read(&config.suites.definition_file).unwrap(), persisted);
-    let mut on = literal.clone();
-    on["codemode"] = json!("on");
-    let response = request_json_over_tcp(server.addr(), "PUT", "/api/suites/tools-pi", Some(&on.to_string())).await;
-    assert_eq!(response.status, 200, "{}", response.body);
-    let response = get_over_tcp(server.addr(), "/api/suites/tools-pi").await;
-    assert_eq!(serde_json::from_str::<Value>(&response.body).unwrap(), json!({"suite":on}));
-    assert_eq!(serde_json::from_slice::<Value>(&fs::read(&config.suites.definition_file).unwrap()).unwrap(), json!({"suites":[on]}));
-}
-
-#[tokio::test]
-async fn suite_ids_are_harness_independent_but_validated_on_reads_and_writes() {
-    let root = TempDir::new("suite IDs independent of harness");
-    let config = config(&root);
-    let server = TestServer::start(&config).await;
-    for (id, harness, name) in [
-        ("plain_tools", "omp", "Plain · OMP"),
-        ("plain-pi-tools", "pi", "Plain · Pi"),
-        ("opposite-pi", "omp", "Opposite · OMP"),
-        ("opposite-omp", "pi", "Opposite · Pi"),
-    ] {
-        let mut input = json!({"id":id,"harness":harness,"name":name});
-        if harness == "pi" { input["codemode"] = json!("on"); }
-        let saved = request_json_over_tcp(server.addr(), "POST", "/api/suites", Some(&input.to_string())).await;
-        assert_eq!(saved.status, 200, "{}", saved.body);
-        let duplicate = request_json_over_tcp(server.addr(), "POST", "/api/suites", Some(&input.to_string())).await;
-        assert_eq!(duplicate.status, 409, "{}", duplicate.body);
-        input["name"] = json!(format!("Edited {name}"));
-        let detail = format!("/api/suites/{id}");
-        let edited = request_json_over_tcp(server.addr(), "PUT", &detail, Some(&input.to_string())).await;
-        assert_eq!(edited.status, 200, "{}", edited.body);
-        let read = get_over_tcp(server.addr(), &detail).await;
-        assert_eq!(read.status, 200, "{}", read.body);
-        let actual: Value = serde_json::from_str(&read.body).unwrap();
-        assert_eq!(actual["suite"]["id"], id);
-        assert_eq!(actual["suite"]["harness"], harness);
-        assert_eq!(actual["suite"]["name"], input["name"]);
-    }
-    let before = fs::read(&config.suites.definition_file).unwrap();
-    for id in ["", " ", "../escape", "folder/name", "folder\\name", "tools.name", "工具"] {
-        let invalid = json!({"id":id,"name":"Invalid · OMP","harness":"omp"});
-        let reply = request_json_over_tcp(server.addr(), "POST", "/api/suites", Some(&invalid.to_string())).await;
-        assert_eq!(reply.status, 400, "{id}: {}", reply.body);
-        assert_eq!(fs::read(&config.suites.definition_file).unwrap(), before);
-    }
-    let mut external: Value = serde_json::from_slice(&before).unwrap();
-    external["suites"][0]["id"] = json!("manual_id");
-    fs::write(&config.suites.definition_file, external.to_string()).unwrap();
-    let read = get_over_tcp(server.addr(), "/api/suites/manual_id").await;
-    assert_eq!(read.status, 200, "{}", read.body);
-    for invalid in [json!(""), json!("../escape"), json!("opposite-pi")] {
-        external["suites"][0]["id"] = invalid;
-        let bytes = external.to_string();
-        fs::write(&config.suites.definition_file, &bytes).unwrap();
-        let read = get_over_tcp(server.addr(), "/api/suites").await;
-        assert_eq!(read.status, 500, "{}", read.body);
-        assert!(read.body.contains("suite-storage-failed"), "{}", read.body);
-        assert_eq!(fs::read_to_string(&config.suites.definition_file).unwrap(), bytes);
-    }
-}
-
-#[tokio::test]
-async fn suite_harness_cannot_change_after_save() {
-    let root = TempDir::new("immutable suite harness");
-    let config = config(&root);
-    let server = TestServer::start(&config).await;
-    let omp = json!({"id":"tools-omp","name":"Tools · OMP","harness":"omp","skills":[],"extensions":["keep.ts"],"mcp":[],"lsp":[],"dap":[]});
-    let saved = request_json_over_tcp(server.addr(), "POST", "/api/suites", Some(&omp.to_string())).await;
-    assert_eq!(saved.status, 200, "{}", saved.body);
-    let before = fs::read(&config.suites.definition_file).unwrap();
-    let reassigned = json!({"id":"tools-omp","name":"Tools · Pi","harness":"pi","codemode":"on"});
-    let response = request_json_over_tcp(server.addr(), "PUT", "/api/suites/tools-omp", Some(&reassigned.to_string())).await;
-    assert_eq!(response.status, 400, "{}", response.body);
-    assert!(response.body.contains("不能更改 Suite 宿主"), "{}", response.body);
-    assert_eq!(fs::read(&config.suites.definition_file).unwrap(), before);
-    let read = get_over_tcp(server.addr(), "/api/suites/tools-omp").await;
-    assert_eq!(serde_json::from_str::<Value>(&read.body).unwrap(), json!({"suite":omp}));
-}
-
-// Wrong-harness fields (even empty) and old fields are errors, not resources
-// to discard. Both public mutation routes must leave the stored file intact.
-#[tokio::test]
-async fn suite_rejects_wrong_harness_fields_and_legacy_wire_shape() {
-    let root = TempDir::new("strict suite wire shape");
-    let config = config(&root);
-    let server = TestServer::start(&config).await;
-    let omp = json!({"id":"strict-omp","name":"Strict · OMP","harness":"omp"});
-    let pi = json!({"id":"strict-pi","name":"Strict · Pi","harness":"pi","codemode":"on"});
-    for suite in [&omp, &pi] {
-        let response = request_json_over_tcp(server.addr(), "POST", "/api/suites", Some(&suite.to_string())).await;
-        assert_eq!(response.status, 200, "{}", response.body);
-    }
-    let before = fs::read(&config.suites.definition_file).unwrap();
-    for (suite, key, value) in [
-        (&omp, "prompts", json!([])), (&omp, "codemode", json!("on")),
-        (&pi, "lsp", json!([])), (&pi, "lsp", json!(null)),
-        (&omp, "lsp", json!({"legacy":{"command":"native"}})),
-        (&omp, "agents", json!(["omp"])), (&pi, "pi", json!({"codemode":"on"})),
-        (&pi, "extensions", json!({"pi":[]})),
-        (&omp, "harness", json!(["omp"])),
-        (&omp, "id", json!("invalid/id")), (&pi, "name", json!("Strict · OMP")),
-    ] {
-        let original = suite["id"].as_str().unwrap();
-        let detail = format!("/api/suites/{original}");
-        let mut invalid = suite.clone();
-        invalid[key] = value;
-        for (method, path) in [("POST", "/api/suites"), ("PUT", detail.as_str())] {
-            let response = request_json_over_tcp(server.addr(), method, path, Some(&invalid.to_string())).await;
-            assert_eq!(response.status, 400, "{invalid}: {}", response.body);
-            assert_eq!(fs::read(&config.suites.definition_file).unwrap(), before);
+            assert_eq!(api(&server, method, url, body, 500).await["code"], "metadata-invalid");
+            assert_eq!(get(&server, path).await, before);
+            assert!(!config.suites.directory.join("new/suite.json").exists());
         }
     }
-    for (key, value) in [("prompts", json!([])), ("skills", json!(["legacy collection"]))] {
-        let mut invalid = omp.clone();
-        invalid[key] = value;
-        let malformed_file = json!({"suites":[invalid]}).to_string();
-        fs::write(&config.suites.definition_file, &malformed_file).unwrap();
-        let response = get_over_tcp(server.addr(), "/api/suites").await;
-        assert_eq!(response.status, 500, "{}", response.body);
-        assert!(response.body.contains("suite-storage-failed"));
-        assert_eq!(fs::read_to_string(&config.suites.definition_file).unwrap(), malformed_file);
-    }
-}
-
-#[tokio::test]
-async fn skills_round_trip_harness_specific_types_and_reject_invalid_writes() {
-    let root = TempDir::new("harness-specific skill sources");
-    let config = config(&root);
-    let server = TestServer::start(&config).await;
-    for (valid, detail, invalid_lists) in [
-        (json!({"id":"selected-omp","name":"Selected · OMP","harness":"omp","skills":[
-            {"kind":"collection","path":"parents with spaces"}, {"kind":"skill","path":"individual OMP skill"}
-        ]}), "/api/suites/selected-omp", vec![
-            json!(["legacy collection"]), json!([["skill", "root"]]),
-            json!([{"kind":0,"path":"root"}]), json!([{"kind":"unknown","path":"root"}]),
-            json!([{"path":"root"}]), json!([{"kind":"skill"}]), json!([{"kind":"skill","path":42}]),
-            json!([{"kind":"skill","path":"root","name":"extra"}]),
-            json!([{"kind":"collection","path":""}]), json!([{"kind":"skill","path":" \t "}]),
-        ]),
-        (json!({"id":"selected-pi","name":"Selected · Pi","harness":"pi","skills":["individual skill"],"codemode":"on"}),
-            "/api/suites/selected-pi", vec![json!([{"kind":"skill","path":"root"}]), json!([""]), json!([" \t "])]),
-    ] {
-        let saved = request_json_over_tcp(server.addr(), "POST", "/api/suites", Some(&valid.to_string())).await;
-        assert_eq!(saved.status, 200, "{}", saved.body);
-        let persisted = fs::read(&config.suites.definition_file).unwrap();
-        for skills in [json!({}), json!({"omp":[]}), json!({"pi":["legacy root"]})].into_iter().chain(invalid_lists) {
-            let mut invalid = valid.clone();
-            invalid["skills"] = skills;
-            for (method, path) in [("POST", "/api/suites"), ("PUT", detail)] {
-                let reply = request_json_over_tcp(server.addr(), method, path, Some(&invalid.to_string())).await;
-                assert_eq!(reply.status, 400, "{}", reply.body);
-                assert_eq!(fs::read(&config.suites.definition_file).unwrap(), persisted);
-            }
-        }
-        for skills in [valid["skills"].clone(), json!([])] {
-            let mut input = valid.clone();
-            input["skills"] = skills.clone();
-            let reply = request_json_over_tcp(server.addr(), "PUT", detail, Some(&input.to_string())).await;
-            assert_eq!(reply.status, 200, "{}", reply.body);
-            let reply = get_over_tcp(server.addr(), detail).await;
-            let actual: Value = serde_json::from_str(&reply.body).unwrap();
-            assert_eq!(actual["suite"]["skills"], skills);
-        }
-    }
-}
-
-// P4: an external invalid authority is a visible error, not a reason to return
-// cached definitions or overwrite the user's bytes from an independent copy.
-#[tokio::test]
-async fn external_authority_damage_is_not_hidden_or_overwritten() {
-    let root = TempDir::new("suite external authority damage");
-    let config = config(&root);
-    fs::create_dir_all(config.suites.definition_file.parent().unwrap()).unwrap();
-    let literal = r#"{"suites":[{"id":"external-omp","name":"Independent definition · OMP","harness":"omp","skills":[],"extensions":[],"lsp":[],"mcp":[]}]}"#;
-    fs::write(&config.suites.definition_file, literal).unwrap();
-    let server = TestServer::start(&config).await;
-    assert_eq!(get_over_tcp(server.addr(), "/api/suites/external-omp").await.status, 200);
-    let damaged = "{\"suites\":[BROKEN external edit";
-    fs::write(&config.suites.definition_file, damaged).unwrap();
-    let response = get_over_tcp(server.addr(), "/api/suites").await;
-    assert_eq!(response.status, 500, "{}", response.body);
-    assert!(response.body.contains("suite-storage-failed"));
-    let valid = json!({"id":"external-omp","name":"Must not overwrite · OMP","harness":"omp"});
-    for (method, url, body) in [("PUT", "/api/suites/external-omp", Some(valid.to_string())), ("DELETE", "/api/suites/external-omp", None)] {
-        let response = request_json_over_tcp(server.addr(), method, url, body.as_deref()).await;
-        assert_eq!(response.status, 500, "{}", response.body);
-        assert_eq!(fs::read_to_string(&config.suites.definition_file).unwrap(), damaged);
-    }
-    fs::write(&config.suites.definition_file, literal).unwrap();
-    let response = get_over_tcp(server.addr(), "/api/suites/external-omp").await;
-    assert_eq!(response.status, 200, "{}", response.body);
-    let response: Value = serde_json::from_str(&response.body).unwrap();
-    assert_eq!(response["suite"]["name"], "Independent definition · OMP");
-    assert_eq!(response["suite"]["dap"], json!([]));
-    assert_eq!(fs::read_to_string(&config.suites.definition_file).unwrap(), literal);
 }

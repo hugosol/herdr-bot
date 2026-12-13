@@ -1084,29 +1084,31 @@ async fn app_launch_uses_task_environment_and_selected_terminal_without_tui_file
     }
     config.tasks.metadata_file = storage.path().join("task-options.toml");
     fs::write(&config.tasks.metadata_file, toml::to_string(&catalog).unwrap()).unwrap();
-    config.suites.definition_file = storage.path().join("suites.json");
+    config.suites.directory = storage.path().join("suites");
     config.suites.generated_directory = storage.path().join("generated-suites");
-    config.suites.mcp_directory = storage.path().join("mcp");
-    common::write_suite_resource(&config.suites.mcp_directory, "omp-fixture", json!({"command":"./controlled-omp", "args":["./literal"]}));
-    common::write_suite_resource(&config.suites.mcp_directory, "pi-fixture", json!({"command":"controlled-pi", "cwd":"work"}));
-    let pi_skill = storage.path().join("selected Pi skill");
+    let omp = common::write_suite(&config.suites.directory, "paired-omp", json!({
+        "name":"Paired","harness":"omp","extensions":["omp-test-suite.ts"]
+    }));
+    let pi = common::write_suite(&config.suites.directory, "paired-pi", json!({
+        "name":"Paired","harness":"pi","extensions":["pi-test-suite.ts"],
+        "skills":["selected Pi skill"],"prompts":["pi-fixture-prompt.md"],"codemode":"only"
+    }));
+    fs::write(omp.join("mcp.json"), r#"{"mcpServers":{"omp-fixture":{"command":"./controlled-omp","args":["./literal"]}}}"#).unwrap();
+    fs::write(pi.join("mcp.json"), r#"{"mcpServers":{"pi-fixture":{"command":"controlled-pi","cwd":"work"}}}"#).unwrap();
+    let pi_skill = pi.join("selected Pi skill");
     fs::create_dir(&pi_skill).unwrap();
     fs::write(pi_skill.join("SKILL.md"), "---\nname: selected-pi\ndescription: A selected native skill\n---\nSkill body\n").unwrap();
-    let pi_prompt = storage.path().join("pi-fixture-prompt.md");
+    let pi_prompt = pi.join("pi-fixture-prompt.md");
     fs::write(&pi_prompt, "A Pi prompt template; do not expand automatically.\n").unwrap();
-    for entry in ["omp-test-suite.ts", "pi-test-suite.ts"] { fs::write(storage.path().join(entry), "// owned resource").unwrap(); }
-    fs::write(&config.suites.definition_file, json!({"suites":[
-        {"id":"paired-omp","name":"Paired · OMP","harness":"omp","extensions":["omp-test-suite.ts"],"mcp":["omp-fixture"]},
-        {"id":"paired-pi","name":"Paired · Pi","harness":"pi","extensions":["pi-test-suite.ts"],"mcp":["pi-fixture"],
-            "skills":["selected Pi skill"],"prompts":["pi-fixture-prompt.md"],"codemode":"only"}
-    ]}).to_string()).unwrap();
+    fs::write(omp.join("omp-test-suite.ts"), "// owned resource").unwrap();
+    fs::write(pi.join("pi-test-suite.ts"), "// owned resource").unwrap();
     let server = TestServer::start(&config).await;
     let dir = storage.path().join("alpha");
     fs::create_dir(&dir).unwrap();
     let zone = register(&server, &dir).await;
-    for (index, (agent, thinking, placement, space, manifest_name)) in [
-        ("omp", "high", "current", "space-current", "omp-skills.json"),
-        ("pi", "xhigh", "default", "space-default", "pi-suite.json"),
+    for (index, (agent, thinking, placement, space, package)) in [
+        ("omp", "high", "current", "space-current", &omp),
+        ("pi", "xhigh", "default", "space-default", &pi),
     ].into_iter().enumerate() {
         let task = save_task(&server, json!({"name":format!("App {agent}"),"chatName":"{task.name}","agent":agent,
             "model":"gpt-6.1-sol","thinking":thinking,"suite":format!("paired-{agent}"),"skill":"teach","prompt":"Literal {unknown}"})).await;
@@ -1130,37 +1132,37 @@ async fn app_launch_uses_task_environment_and_selected_terminal_without_tui_file
         let argv = tab["options"]["argv"].as_array().unwrap();
         assert_eq!(argv[8], agent);
         assert_eq!(&argv[9..13], &[json!("--model"), json!("openai-codex/gpt-6.1-sol"), json!("--thinking"), json!(thinking)]);
-        // The native argv must point to a real manifest under the owned temp
-        // directory, not a generated file left beside the checked-in fixtures.
-        let manifest = argv.iter().filter_map(Value::as_str).map(Path::new)
-            .find(|path| path.file_name().is_some_and(|name| name == manifest_name))
-            .unwrap_or_else(|| panic!("native argv missing {manifest_name}: {argv:?}"));
-        assert!(manifest.is_file() && manifest.starts_with(storage.path().join(format!("generated-suites/paired-{agent}"))),
-            "expected an isolated Suite manifest, found {}", manifest.display());
+        assert!(argv.contains(&json!("--no-skills")));
+        let suite_arg = [json!("--extension"), json!(package.join(format!("{agent}-test-suite.ts")))];
+        assert!(argv.windows(2).any(|pair| pair == suite_arg), "{argv:?}");
+        let generated = config.suites.generated_directory.join(format!("paired-{agent}"));
         if agent == "pi" {
-            assert!(argv.contains(&json!("--no-skills")));
+            let config = argv.windows(2).find(|pair| pair[0] == "--pi-suite-config").unwrap();
+            let manifest = Path::new(config[1].as_str().unwrap());
+            assert!(manifest.starts_with(&generated) && manifest.ends_with("pi-suite.json"), "{argv:?}");
             assert!(argv.contains(&json!("--no-prompt-templates")));
-            let skill_arg = [json!("--skill"), json!(fs::canonicalize(&pi_skill).unwrap())];
+            let skill_arg = [json!("--skill"), json!(pi_skill)];
             let prompt_arg = [json!("--prompt-template"), json!(pi_prompt)];
             assert!(argv.windows(2).any(|pair| pair == skill_arg));
             assert!(argv.windows(2).any(|pair| pair == prompt_arg));
             let delivered: Value = serde_json::from_slice(&fs::read(manifest).unwrap()).unwrap();
             assert_eq!(delivered, json!({"version":1,"codemode":"only","mcpServers":{
-                "pi-fixture":{"command":"controlled-pi", "cwd":storage.path().join("mcp").join("work")}
+                "pi-fixture":{"command":"controlled-pi", "cwd":pi.join("work")}
             }}));
         } else {
             assert!(!argv.contains(&json!("--skill")));
             assert!(!argv.contains(&json!("--prompt-template")));
-            let mcp_dir = manifest.parent().unwrap().join("mcp");
-            let mcp_arg = [json!("--extension"), json!(mcp_dir)];
-            assert!(argv.windows(2).any(|pair| pair == mcp_arg));
+            assert!(!argv.contains(&json!("--config")));
+            let mcp_dir = argv.windows(2).filter(|pair| pair[0] == "--extension")
+                .map(|pair| Path::new(pair[1].as_str().unwrap()))
+                .find(|path| path.starts_with(&generated) && path.ends_with("mcp"))
+                .unwrap_or_else(|| panic!("missing generated MCP package: {argv:?}"));
             let delivered: Value = serde_json::from_slice(&fs::read(mcp_dir.join(".mcp.json")).unwrap()).unwrap();
             assert_eq!(delivered, json!({"mcpServers":{
-                "omp-fixture":{"command":storage.path().join("mcp").join("controlled-omp"), "args":["./literal"]}
+                "omp-fixture":{"command":omp.join("controlled-omp"), "args":["./literal"]}
             }}));
         }
         let paths = argv[9..argv.len() - 1].iter().filter_map(Value::as_str).filter_map(|s| Path::new(s).file_name()?.to_str()).collect::<Vec<_>>();
-        assert!(paths.contains(&format!("{agent}-test-suite.ts").as_str()), "{paths:?}");
         let connect_bot = format!("{agent}-connect-bot.ts");
         assert_eq!(paths.iter().filter(|name| **name == connect_bot.as_str()).count(), 1, "{paths:?}");
         assert!(paths.contains(&format!("{agent}-model-cost.ts").as_str()), "{paths:?}");

@@ -101,7 +101,7 @@ function mockCreationFailure(failed: Record<string, unknown>) {
     if (url === '/api/tasks' && method === 'GET') {
       return jsonResponse(200, {
         tasks: [TASK],
-        options: { agents: ['omp'], models: ['default'], thinking: { omp: { default: [] }, pi: { default: [] } }, skills: [] },
+        options: { agents: ['omp'], models: ['default'], thinking: { omp: { default: [] }, pi: { default: [] } }, skills: [], suites: [] },
       })
     }
     if (url === '/api/chats/preview' && method === 'POST') {
@@ -142,7 +142,7 @@ it('orchestrate:launch selects each new initialized Chat and keeps failed attemp
   }
   const { calls } = mockFetch((url, method) => {
     if (url === '/api/tasks') return jsonResponse(200, { tasks: [preset], options: {
-      agents: ['pi', 'pi-durable'], models: ['pi-model'], thinking: { 'pi-durable': { 'pi-model': ['high'] } }, skills: ['teach'],
+      agents: ['pi', 'pi-durable'], models: ['pi-model'], thinking: { 'pi-durable': { 'pi-model': ['high'] } }, skills: ['teach'], suites: [],
     } })
     if (url === '/api/zones') return jsonResponse(200, { zones: [{ id: 'test/alpha', path: 'C:\\work\\alpha' }] })
     if (url === '/api/chats/preview') return jsonResponse(200, {
@@ -213,7 +213,7 @@ it('orchestrate:auth_errors displays a failed startup in the launch alert, not a
   const preset = { ...TASK, agent: 'pi-durable', defaultZone: 'test/alpha', chatName: 'Auth feedback', model: 'pi-model', thinking: 'medium' }
   mockFetch((url, method) => {
     if (url === '/api/tasks') return jsonResponse(200, { tasks: [preset], options: {
-      agents: ['pi-durable'], models: ['pi-model'], thinking: { 'pi-durable': { 'pi-model': ['medium'] } }, skills: [],
+      agents: ['pi-durable'], models: ['pi-model'], thinking: { 'pi-durable': { 'pi-model': ['medium'] } }, skills: [], suites: [],
     } })
     if (url === '/api/zones') return jsonResponse(200, { zones: [{ id: 'test/alpha', path: PREVIEW.zone }] })
     if (url === '/api/chats/preview') return jsonResponse(200, { ...PREVIEW, agent: 'pi-durable' })
@@ -558,7 +558,7 @@ it('复盘没有历史目录时不使用 Task 的默认 zone', async () => {
     if (url === '/api/tasks' && method === 'GET') {
       return jsonResponse(200, {
         tasks: [task],
-        options: { agents: ['omp'], models: ['default'], thinking: { omp: { default: [] }, pi: { default: [] } }, skills: [] },
+        options: { agents: ['omp'], models: ['default'], thinking: { omp: { default: [] }, pi: { default: [] } }, skills: [], suites: [] },
       })
     }
     return jsonResponse(404, { code: 'unknown-endpoint', message: '未知请求' })
@@ -585,7 +585,7 @@ it.each(['code-review', ''])('本次 Skill %s 可替换或取消，切换 Task �
       options: {
         agents: ['omp', 'pi'], models: ['default', 'pi-model'],
         thinking: { omp: { default: [] }, pi: { default: [], 'pi-model': ['minimal'] } }, skills: ['teach', 'code-review'],
-        suites: [{ id: 'pi-tools', name: '工具 · Pi', harness: 'pi', skills: [], extensions: [], mcp: [], prompts: [], codemode: 'on' }],
+        suites: [{ id: 'pi-tools', name: '工具', harness: 'pi', skills: [], extensions: [], prompts: [], codemode: 'on' }],
       },
     })
     if (url === '/api/chats/preview') {
@@ -652,8 +652,8 @@ it.each(['pi-tools', ''])('切换 agent 保留不兼容的 Suite，显式选择 
     thinking: { omp: { default: [], 'omp-model': ['high'] }, pi: { default: [], 'pi-model': ['minimal'] } },
     skills: ['teach'],
     suites: [
-      { id: 'omp-tools', name: '工具 · OMP', harness: 'omp', skills: [], extensions: [], mcp: [], lsp: [], dap: [] },
-      { id: 'pi-tools', name: '工具 · Pi', harness: 'pi', skills: [], extensions: [], mcp: [], prompts: [], codemode: 'on' },
+      { id: 'omp-tools', name: '工具', harness: 'omp', skills: [], extensions: [] },
+      { id: 'pi-tools', name: '工具', harness: 'pi', skills: [], extensions: [], prompts: [], codemode: 'on' },
     ],
   }
   const { calls } = mockFetch((url, method, body) => {
@@ -720,7 +720,7 @@ describe('从 zone 发起 Chat：名称预览与阶段', () => {
     const user = userEvent.setup()
     const { calls } = mockFetch((url) => {
       if (url === '/api/zones') return jsonResponse(200, { zones: [{ id: 'test/alpha', path: 'C:\\work\\alpha' }] })
-      if (url === '/api/tasks') return jsonResponse(200, { tasks: [TASK], options: { agents: ['omp'], models: ['default'], thinking: { omp: { default: [] }, pi: { default: [] } }, skills: [] } })
+      if (url === '/api/tasks') return jsonResponse(200, { tasks: [TASK], options: { agents: ['omp'], models: ['default'], thinking: { omp: { default: [] }, pi: { default: [] } }, skills: [], suites: [] } })
       if (url === '/api/chats/preview') return jsonResponse(200, { ...PREVIEW, chatNameRule, taskName })
       return jsonResponse(404, { code: 'unknown-endpoint', message: '未知请求' })
     })
@@ -745,7 +745,7 @@ describe('从 zone 发起 Chat：名称预览与阶段', () => {
       if (url === '/api/tasks' && method === 'GET') {
         return jsonResponse(200, {
           tasks: [{ ...TASK, defaultZone: 'test/alpha' }],
-          options: { agents: ['omp', 'pi'], models: ['default'], thinking: { omp: { default: [] }, pi: { default: [] } }, skills: [] },
+          options: { agents: ['omp', 'pi'], models: ['default'], thinking: { omp: { default: [] }, pi: { default: [] } }, skills: [], suites: [] },
         })
       }
       if (url === '/api/chats/preview' && method === 'POST') {
@@ -796,7 +796,7 @@ describe('从 zone 发起 Chat：名称预览与阶段', () => {
     const { calls } = mockFetch((url, method, body) => {
       if (url === '/api/zones') return jsonResponse(200, { zones: [{ id: 'test/alpha', path: PREVIEW.zone }] })
       if (url === '/api/zones/overview') return jsonResponse(200, { zones: [] })
-      if (url === '/api/tasks') return jsonResponse(200, { tasks: [TASK, second], options: { agents: ['omp', 'pi'], models: ['default'], thinking: { omp: { default: [] }, pi: { default: [] } }, skills: [] } })
+      if (url === '/api/tasks') return jsonResponse(200, { tasks: [TASK, second], options: { agents: ['omp', 'pi'], models: ['default'], thinking: { omp: { default: [] }, pi: { default: [] } }, skills: [], suites: [] } })
       if (url === '/api/chats/preview') return jsonResponse(200, JSON.parse(body ?? '{}').taskId === second.id ? secondPreview : PREVIEW)
       if (url === '/api/chats' && method === 'POST') {
         attempts += 1
@@ -850,7 +850,7 @@ describe('从 zone 发起 Chat：名称预览与阶段', () => {
       if (url === '/api/tasks' && method === 'GET') {
         return jsonResponse(200, {
           tasks: [TASK],
-          options: { agents: ['omp'], models: ['default'], thinking: { omp: { default: [] }, pi: { default: [] } }, skills: [] },
+          options: { agents: ['omp'], models: ['default'], thinking: { omp: { default: [] }, pi: { default: [] } }, skills: [], suites: [] },
         })
       }
       if (url === '/api/chats/preview' && method === 'POST') {
@@ -927,7 +927,7 @@ describe('从 zone 发起 Chat：名称预览与阶段', () => {
       if (url === '/api/tasks' && method === 'GET') {
         return jsonResponse(200, {
           tasks: [TASK],
-          options: { agents: ['omp'], models: ['default'], thinking: { omp: { default: [] }, pi: { default: [] } }, skills: [] },
+          options: { agents: ['omp'], models: ['default'], thinking: { omp: { default: [] }, pi: { default: [] } }, skills: [], suites: [] },
         })
       }
       if (url === '/api/chats/preview' && method === 'POST') {
@@ -997,7 +997,7 @@ describe('从 zone 发起 Chat：名称预览与阶段', () => {
       if (url === '/api/tasks') {
         return jsonResponse(200, {
           tasks: [TASK],
-          options: { agents: ['omp'], models: ['default'], thinking: { omp: { default: [] }, pi: { default: [] } }, skills: [] },
+          options: { agents: ['omp'], models: ['default'], thinking: { omp: { default: [] }, pi: { default: [] } }, skills: [], suites: [] },
         })
       }
       if (url === '/api/chats/preview') return jsonResponse(200, PREVIEW)
@@ -1090,7 +1090,7 @@ describe('从 zone 发起 Chat：名称预览与阶段', () => {
       if (url === '/api/tasks' && method === 'GET') {
         return jsonResponse(200, {
           tasks: [TASK],
-          options: { agents: ['omp'], models: ['default'], thinking: { omp: { default: [] }, pi: { default: [] } }, skills: [] },
+          options: { agents: ['omp'], models: ['default'], thinking: { omp: { default: [] }, pi: { default: [] } }, skills: [], suites: [] },
         })
       }
       if (url === '/api/chats/preview' && method === 'POST') {
@@ -1145,7 +1145,7 @@ describe('从 zone 发起 Chat：名称预览与阶段', () => {
       if (url === '/api/tasks' && method === 'GET') {
         return jsonResponse(200, {
           tasks: [TASK],
-          options: { agents: ['omp'], models: ['default'], thinking: { omp: { default: [] }, pi: { default: [] } }, skills: [] },
+          options: { agents: ['omp'], models: ['default'], thinking: { omp: { default: [] }, pi: { default: [] } }, skills: [], suites: [] },
         })
       }
       if (url === '/api/chats/preview' && method === 'POST') {

@@ -51,10 +51,10 @@ python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-suite-pi-resources `
   --paths-file "$ISOLATED_PATHS" --scenario all --evidence-dir "$EVIDENCE_DIR"
 ```
 
-The current tester's OMP comparison fixture still supplies strings for OMP skill
-collections. The current OMP Suite requires typed source objects. Keep the OMP
-comparison unverified until the fixture uses the current declaration. Do not
-remove the OMP comparison or relax either host's original-source criteria.
+Use a separate `<id>/suite.json` for each host. Both declare `skills` as path
+strings. Put each native server map in the corresponding package's `mcp.json`.
+If the tester still requires a shared catalog or typed skill sources, mark the
+comparison unverified. Keep both hosts' original-source checks.
 
 `--evidence-dir` must not already exist. `--scenario` selects one named scenario
 for narrower feedback; only `all` attempts the complete owned matrix. No scenario
@@ -71,12 +71,12 @@ user Chat/daemon processes.
 | Scenario | Coverage and independent oracle |
 | --- | --- |
 | `selected` | P6/P7/P9/P10: two independent single-harness Suites select shared source resources. Pi runs in two distinct working directories. Central root and declaration-relative source paths contain spaces. Exactly `selected-relative` and `selected-root` are advertised despite user, project, wrong-directory, unselected, and new-source sentinels. Native reads consume the original skill body, script, and asset literals. Verify the direct source paths and unchanged bytes, with no generated skill or extension links. Both Suites name the concrete `relative package/extension/probe.ts` entry. The native extension factory imports sibling TypeScript and a local dependency and reads its `import.meta.url` asset from the original package. The independent result is `PACKAGE-ASSET-482:64` (19×3+7). No generated extension manifest substitutes for native loading. The same Pi launch calls both the built-in and Suite MCP endpoints. |
-| `append` | P17/P19: an initially empty project calls native `NATIVE-FILE-113` and centralized `SUITE-FILE-997`; no project MCP file is written. |
+| `append` | P17/P19: an initially empty project calls native `NATIVE-FILE-113` and package-defined `SUITE-FILE-997`; no project MCP file is written. |
 | `same-name` | P20: a native file entry beats the same-named registered Suite entry; the losing endpoint has zero initializes/calls. |
 | `equivalent` | P20: equivalent URLs under different names retain both Pi servers; each native tool name is called, producing two connections and two reads of the same independent file. Pi's public MCP guide states that the same URL under different names retains separate sign-ins; OMP's URL-based deduplication is not imposed on Pi. |
 | `disabled` | P20: a disabled file entry beats an enabled Suite entry; zero connections/calls to that endpoint, plus native disabled status. |
 | `empty` | P21: explicit empty Suite MCP list still calls the native file server. |
-| `unreadable-skill`, `unreadable-extension` | P46: after successful preview, a Windows exclusive file handle makes SKILL.md or the concrete extension entry truly unreadable (not an arbitrary package asset pre-scan); public launch rejects with the resource identity, no model request and unchanged Herdr tab list. |
+| `unreadable-skill`, `unreadable-extension` | P46: lock the selected skill file or extension after preview. Confirm launch still passes the path to Herdr. Capture actual native discovery, load errors and requests separately. A directory check does not inspect the skill file inside it. |
 | `generation-failure` | P46: after preview a normal file blocks the owned output directory; launch refuses instead of continuing empty. |
 | `incompatible` | P46: after preview, the owned persisted Pi Task is explicitly changed to reference an existing OMP Suite; Pi startup rejects before Herdr/model invocation. Suite harness remains immutable. |
 | `unreachable` | P46: a syntactically valid native MCP endpoint is unreachable. Normal startup and the working native MCP call still happen; real tool failure and native `/mcp` error/state are retained, not a new all-ready gate. |
@@ -96,9 +96,9 @@ when the entire scenario and cleanup succeeded. Nonempty logs, a valid generated
 manifest, an unrelated green suite, or a successful CLI configuration test are
 not S4 consumption evidence.
 
-Missing centralized MCP reference coverage is intentionally not duplicated: use
-`backend/tests/suites/suite_references.rs` test
-`missing_central_mcp_is_readable_but_save_and_launch_are_refused` (P18/P46, owner 02).
+For a malformed package, check that other packages remain selectable and the
+editor can read the broken JSON. Use the [package and Task checks](agents/testing.md#suite-配置与-task-api-格式)
+for repair, reference protection and conflict handling.
 
 ## Regression and complete delivery checks
 

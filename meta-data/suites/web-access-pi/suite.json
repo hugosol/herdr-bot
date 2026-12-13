@@ -1,0 +1,10 @@
+{
+  "name": "网页访问",
+  "harness": "pi",
+  "skills": [],
+  "extensions": [
+    "${features.suite.extensions.pi_extensions}/pi-web-access/index.ts"
+  ],
+  "prompts": [],
+  "codemode": "on"
+}

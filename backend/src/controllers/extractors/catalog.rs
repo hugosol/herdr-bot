@@ -1,5 +1,5 @@
 use axum::{body::to_bytes, extract::{FromRequest, Request}, http::StatusCode, response::{IntoResponse, Response}};
-use crate::{scheduler, suites::{ResourceDefinition, Suite, SuiteError}, tasks};
+use crate::{scheduler, suites::{Edit, SuiteError}, tasks};
 use crate::controllers::{rejected, rejected_owned, responses::HttpError};
 use super::CommandAction;
 
@@ -7,9 +7,9 @@ const MAX_CATALOG_REQUEST_BYTES: usize = 1024 * 1024;
 
 pub(crate) struct TaskInput(pub tasks::TaskInput);
 pub(crate) struct TaskDelete;
-pub(crate) struct SuiteInput(pub Suite);
+pub(crate) struct SuiteInput(pub Edit);
 pub(crate) struct SuiteDelete;
-pub(crate) struct ResourceInput(pub ResourceDefinition);
+pub(crate) struct SuiteCheck;
 pub(crate) struct MapRead;
 pub(crate) struct MapList;
 pub(crate) struct BotList;
@@ -51,19 +51,6 @@ impl<S: Send + Sync> FromRequest<S> for TaskDelete {
 }
 
 impl<S: Send + Sync> FromRequest<S> for SuiteInput {
-    type Rejection = HttpError<SuiteError>;
-    async fn from_request(request: Request, _: &S) -> Result<Self, Self::Rejection> {
-        if request.uri().query().is_some() {
-            return Err(HttpError(SuiteError::invalid("Suite 命令不接受查询参数。")));
-        }
-        let bytes = to_bytes(request.into_body(), MAX_CATALOG_REQUEST_BYTES).await
-            .map_err(|error| HttpError(SuiteError::invalid(error.to_string())))?;
-        serde_json::from_slice(&bytes).map(Self)
-            .map_err(|error| HttpError(SuiteError::invalid(error.to_string())))
-    }
-}
-
-impl<S: Send + Sync> FromRequest<S> for ResourceInput {
     type Rejection = Response;
     async fn from_request(request: Request, _: &S) -> Result<Self, Self::Rejection> {
         use axum::http::{Uri, header};
@@ -84,7 +71,7 @@ impl<S: Send + Sync> FromRequest<S> for ResourceInput {
         }
         let bytes = to_bytes(request.into_body(), MAX_CATALOG_REQUEST_BYTES).await
             .map_err(|error| invalid(error.to_string()))?;
-        ResourceDefinition::parse(&bytes).map(Self).map_err(invalid)
+        serde_json::from_slice(&bytes).map(Self).map_err(|error| invalid(error.to_string()))
     }
 }
 
@@ -117,6 +104,7 @@ macro_rules! definition_read {
         }
     };
 }
+definition_read!(SuiteCheck, "检查 Suite 不接受查询参数或请求体。");
 definition_read!(MapRead, "Map 读取不接受查询参数或请求体。");
 definition_read!(MapList, "Map 列表不接受路径、查询参数或请求体。");
 definition_read!(BotList, "共享 Bot 读取不接受路径、查询参数或请求体。");

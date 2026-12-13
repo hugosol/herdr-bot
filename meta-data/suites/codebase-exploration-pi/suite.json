@@ -1,0 +1,32 @@
+{
+  "name": "代码库探索",
+  "harness": "pi",
+  "skills": [
+    "${features.suite.skills.wayfinder}/dependent-skills/codebase-exploration/grill-with-docs",
+    "${features.suite.skills.wayfinder}/dependent-skills/codebase-exploration/teach",
+    "${features.suite.skills.wayfinder_skills}/code-review",
+    "${features.suite.skills.wayfinder_skills}/wayfinder",
+    "${features.suite.skills.wayfinder}/dependent-skills/codebase-exploration/writing-for-agents",
+    "${features.suite.skills.wayfinder}/dependent-skills/codebase-exploration/improve-codebase-architecture",
+    "${features.suite.skills.expert_translate}",
+    "${features.suite.skills.pdf_book_translate}",
+    "${features.suite.skills.wayfinder}/dependent-skills/codebase-exploration/grilling",
+    "${features.suite.skills.wayfinder}/dependent-skills/codebase-exploration/domain-modeling",
+    "${features.suite.skills.wayfinder}/dependent-skills/codebase-exploration/codebase-design",
+    "${features.suite.skills.wayfinder}/dependent-skills/codebase-exploration/research",
+    "${features.suite.skills.wayfinder_skills}/prototype",
+    "${features.suite.skills.wayfinder_skills}/lighthouse",
+    "${features.suite.skills.wayfinder_skills}/backtracer",
+    "${features.suite.skills.wayfinder_skills}/setup-matt-pocock-skills",
+    "${features.suite.skills.wayfinder_skills}/to-contract",
+    "${features.suite.skills.wayfinder_skills}/to-spec",
+    "${features.suite.skills.wayfinder_skills}/to-tickets",
+    "${features.suite.skills.wayfinder}/dependent-skills/codebase-exploration/retro"
+  ],
+  "extensions": [
+    "${core.chat.toolkit}/entrypoints/pi-auto/codebase-tools.ts",
+    "${features.suite.extensions.pi_extensions}/pi-web-access/index.ts"
+  ],
+  "prompts": [],
+  "codemode": "on"
+}

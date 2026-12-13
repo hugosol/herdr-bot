@@ -78,7 +78,7 @@ Map 的 Bot 引用继续选择目标。嵌套 Map 由 pi-durable 原生流程执
 两份文件在启动时合并。同名表逐项合并，本机标量和数组覆盖共享值；缺省项使用服务默认值。提示词直接引用同一份已加载配置，例如 `${core.roots.project}`，仅供提示词使用的文字可放在 `[core.values]`。修改这两份文件后均须重启，页面和提示词不会提前使用尚未生效的内容。不要在普通参考值中保存凭据。
 
 - `core.roots.project` 定位项目；`core.roots.meta_data = '${core.roots.project}/meta-data'` 定位定义与共享文档；`core.roots.data = '${core.roots.project}/.data'` 定位运行数据。根可以继续引用根，例如 `suite_resources = '${core.roots.data}/suites'`。各根也可独立改为绝对目录，不需要新增配置文件。
-- 交付配置中的 Task、Bot、Map、Suite、工具目录及运行说明引用 `core.roots.meta_data`；历史、zone 登记、Run 和迁移标记引用 `core.roots.data`。`data_directory` 只选择迁移标记目录，不隐式改写其他存储位置。静态页面仍通过 `core.roots.project` 定位。已有本机配置升级时补上 `meta_data` 根后再重启。
+- 交付配置中的 Task、Bot、Map、Suite 包及运行说明引用 `core.roots.meta_data`；历史、zone 登记、Run 和迁移标记引用 `core.roots.data`。`data_directory` 只选择迁移标记目录，不隐式改写其他存储位置。静态页面仍通过 `core.roots.project` 定位。已有本机配置升级时补上 `meta_data` 根后再重启。
 - zone 本机绑定、Chat 历史及 Run 中的实际路径仍属于运行数据，不随配置迁移或改写。
 
 本机配置按 `core`（基础功能）与 `features`（按功能资源）分层，第二段表示用途。`core.roots` 保存基础目录，`core.server` 保存监听地址，`core.herdr` 保存宿主设置，`core.chat` 保存固定接入工具与 agent 目录，`core.operations` 保存固定按钮所用的项目目录。Suite 资源按 `features.suite.skills`、`mcp`、`dap`、`extensions`、`repositories` 分类；代理位于 `features.server.proxy`，清理参考目录位于 `features.cleanup.temp`。分层只改变键名，不意味着 `features` 可以缺省或自动启用功能。
@@ -191,18 +191,49 @@ TUI 的 Task 固定扩展向对应 Pane 报告 agent 状态；App 的 OMP／Pi �
 
 ## Suite 管理与权威定义
 
+### 从集中清单迁移 Suite 包
+
+此步骤只适用于已有单宿主 `suites.json` 和按选项分文件的 `mcp/`、`lsp/`、`dap/`。全新部署直接使用随仓交付的 [Suite 包](../meta-data/suites)。新版本不会在启动时转换或加载旧清单。
+
+1. 停止目标部署的后端和其他定义写入者。另行备份配置和定义。先确认实际数据目录，不要把仓库默认定义覆盖到自定义部署。
+2. 确认旧清单和现有资源目录都在同一 `meta-data` 目录下。自定义分散布局须先在离线副本中整理为此结构，核对相对路径。目标 `suites/` 与 `suites-backup/` 都不能已存在，即使为空。不要把新版本随附的 `suites/` 预先放到这里。
+3. 在新版本仓库根执行 `node scripts/migrate-suites.mjs <meta-data-directory>`。参数是含旧清单的目录，不是清单文件、目标目录或配置文件。例如：
+
+   `node scripts/migrate-suites.mjs "D:/my deployment/meta-data"`
+
+4. 核对 `suites-backup/` 中的旧 `suites.json` 和所有原有资源目录的完整副本。脚本先备份，再发布 `suites/<id>/`，移除原清单和旧资源目录顶层的选项 JSON 文件，其他文件和子目录留在原处。备份可能含敏感配置，不随包分发。
+5. 修改服务 TOML。移除 `[suites]` 下的 `definition_file`、`mcp_directory`、`lsp_directory` 和 `dap_directory`，保留 `generated_directory`。交付配置使用：
+
+   ```toml
+   [suites]
+   directory = '${core.roots.meta_data}/suites'
+   generated_directory = '${core.roots.suite_resources}'
+   ```
+
+6. 核对 ID 和路径后启动后端。在 **suite** 核对各包，按需点 **检查配置**。用原 Task 发起 Chat，再从历史 Resume，确认宿主实际加载的配置。已有进程不热更新。
+
+脚本保留 Suite ID，去掉系统附加的宿主名称后缀，把 OMP 技能来源改为路径数组，将每项原生配置写入选用它的各个包。脚本会调整技能、扩展、模板、适用的 `cwd` 和以 `./` 或 `../` 开头的命令路径，保留未解析的配置变量。请核对其他相对命令和参数，尤其是引用包外文件的路径。它不安装依赖，也不改写 Task、Chat 历史、认证或旧运行产物。迁移后各包独立维护，不再联动修改。
+
+脚本不覆盖冲突目标。遇到非法 ID、重复项、链接、缺失或损坏的引用时保持停服，核对错误和已写入的目录。先保全现场并修复离线副本，确认两个目标都不存在后再转换。不要把重跑当作回滚。更早的多宿主数据须先[拆成单宿主定义](#从多宿主-suite-一次性切换)。
+
+### 复制一个 Suite 到另一台机器
+
+先审查扩展、脚本、服务命令及 `env`、`headers`、URL 中的敏感值。只复制选定的 `<id>/` 到目标的 `[suites].directory` 下，不覆盖已有同名目录。保留目录名才能沿用已有引用。若要独立副本，复制时换用未占用的 ID。
+
+在目标机准备外部依赖，按[包格式与路径规则](../meta-data/docs/usage.md#suite-管理与权威定义)核对相对路径和本机配置键。只复制包后刷新页面即可发现，修改 TOML 则须重启。不要复制认证、缓存或备份。配置检查不验证技能成员、依赖或服务连接，实际结果以宿主为准。
+
 ### OMP Suite 调试器（DAP）
 
 #### Windows Rust / CodeLLDB 安装与使用
 
 1. 从 [CodeLLDB v1.12.3 发布页](https://github.com/vadimcn/codelldb/releases/tag/v1.12.3) 下载完整 `codelldb-win32-x64.vsix`，不是 bootstrap 包。按 ZIP 解压，保留整个 `extension` 目录及其 LLDB、DLL 和脚本，不要只复制 exe。
-2. 在本机根配置 `[core.roots]` 中设置 `codelldb = 'E:/实际解压目录'`，使 `${features.suite.dap.codelldb}/extension/adapter/codelldb.exe` 指向真实程序。`config.example.toml` 仅给出注释示例，不代表已安装。修改根配置后重启服务。
-3. 打开 OMP Suite，选择 CodeLLDB 并保存。使用该 Suite 发起新的 Chat（已有进程不热更新）。
+2. 在本机配置 `[features.suite.dap]` 中设置 `codelldb = 'E:/实际解压目录'`，使 `${features.suite.dap.codelldb}/extension/adapter/codelldb.exe` 指向真实程序。`config.example.toml` 仅给出注释示例，不代表已安装。修改配置后重启服务。
+3. 打开 `code-implementation-omp`，核对包内的 [dap.json](../meta-data/suites/code-implementation-omp/dap.json)。其他 OMP Suite 可将其中的 `adapters.codelldb` 合并到自己的 `dap.json` 并保存。用所选 Suite 发起新的 Chat。
 4. 用带调试符号的 Rust 构建产物，例如 `cargo build` 后的 `target/debug/app.exe`。明确让 OMP 使用 `adapter: "codelldb"`，以该 exe 为 `program`，在源码设置断点，再继续、单步和读取变量；不是以 `.rs` 文件充当可执行程序。
 
-配置链路的定向检查为 `cargo test --manifest-path backend/Cargo.toml --test suites --test suite_assembly dap_`；真实页面选择、详情、保存刷新和失效引用修复由 `npm --prefix frontend run test:browser:build -- suiteDap.spec.ts --workers=1` 验证。两者不启动 CodeLLDB，不能代替下面的原生调试验收。
+[Suite 配置与装配检查](agents/testing.md#suite-配置与-task-api-格式)覆盖保存、修复和原生配置交付。它不启动 CodeLLDB，不能代替下面的原生调试验收。
 
-交付配置覆盖 `args: []` 与 `connectMode: "stdio"`：CodeLLDB 不传端口参数时使用 stdio，不能保留 OMP 默认 `--port 0` 却按 stdio 连接。`launchDefaults.terminal: "console"` 使用内部控制台，避免无交互终端的 OMP 调试会话尝试附着 Windows 控制台而失败。Rust MSVC 的 PDB 可用，但 enum 解码存在限制。本次交付支持范围为 Windows x64 CodeLLDB/Rust；目录虽可声明其他适配器，未因此验证其他语言，也未接入 Java。验收需实际命中源码断点、单步并读取预期变量；目录显示、路径存在和启动受理均不替代该证据。
+交付配置覆盖 `args: []` 与 `connectMode: "stdio"`：CodeLLDB 不传端口参数时使用 stdio，不能保留 OMP 默认 `--port 0` 却按 stdio 连接。`launchDefaults.terminal: "console"` 使用内部控制台，避免无交互终端的 OMP 调试会话尝试附着 Windows 控制台而失败。Rust MSVC 的 PDB 可用，但 enum 解码存在限制。本次交付支持范围为 Windows x64 CodeLLDB/Rust；包虽可声明其他适配器，未因此验证其他语言，也未接入 Java。验收需实际命中源码断点、单步并读取预期变量；配置显示、路径存在和启动受理均不替代该证据。
 
 ### Task 单 Suite 选择与引用保护
 
@@ -210,7 +241,7 @@ TUI 的 Task 固定扩展向对应 Pane 报告 agent 状态；App 的 OMP／Pi �
 
 ### Scrapling MCP 安装与更新
 
-`scrapling-pi` 只选择集中 `scrapling` MCP，使用 `codemode: "on"`，不附加可选技能、扩展或模板。它不会修改现有 Task 的 Suite 选择。
+`scrapling-pi` 只在包内的 [mcp.json](../meta-data/suites/scrapling-pi/mcp.json) 声明 `scrapling` MCP，使用 `codemode: "on"`，不附加可选技能、扩展或模板。它不会修改现有 Task 的 Suite 选择。
 
 通过 uv 安装官方 PyPI 包并准备浏览器依赖：
 
@@ -219,7 +250,7 @@ uv tool install "scrapling[ai]"
 scrapling install
 ```
 
-集中定义使用 `command: "scrapling-mcp"`，不依赖源码目录、根路径配置或 exe 绝对路径。运行 herdr-bot 与 Pi 的进程必须能通过 PATH 找到 uv 的工具入口目录；可用 `uv tool dir --bin` 查看。安装不代表已有服务进程已获得更新后的 PATH。
+包内定义使用 `command: "scrapling-mcp"`，不依赖源码目录、根路径配置或 exe 绝对路径。运行 herdr-bot 与 Pi 的进程必须能通过 PATH 找到 uv 的工具入口目录；可用 `uv tool dir --bin` 查看。安装不代表已有服务进程已获得更新后的 PATH。
 
 更新前结束使用 Scrapling 的 Chat，再执行：
 
@@ -241,13 +272,13 @@ $ScraplingPython = Join-Path (uv tool dir) 'scrapling/Scripts/python.exe'
 
 ### 从多宿主 Suite 一次性切换
 
-旧格式不兼容，启动不会自动转换。先停止目标部署全部后端写入并备份 Suite 与 Task 权威文件，不从源码默认定义覆盖自定义部署：
+以下是更早版本的前置转换，不能直接对多宿主定义运行包迁移脚本。先停止全部后端写入，备份原有 Suite 与 Task 定义，在离线副本中操作：
 
-1. 按旧 `agents` 将每个 Suite 拆为单 harness 实体。为拆分后的 Suite 分配全局唯一 ID，可使用 `-omp`／`-pi` 后缀区分，但不强制；已有单宿主 Suite 无需改名。名称添加 `· OMP`／`· Pi`；先检查新 ID 冲突。
+1. 按旧 `agents` 将每个 Suite 拆为单 harness 实体。为拆分后的 Suite 分配全局唯一 ID，可使用 `-omp`／`-pi` 后缀区分，但不强制；已有单宿主 Suite 无需改名。先检查新 ID 冲突。
 2. 提取旧 `skills[宿主]`、`extensions[宿主]` 为数组，保留原路径语义；独立复制 MCP 选择。OMP 保留 `lsp`；Pi 保留 `prompts`，将 `pi.codemode` 提升为顶层 `codemode`。移除旧 `agents`、资源宿主映射、嵌套 `pi` 及另一宿主的专属字段。不要把 Pi 单技能目录当成 OMP 集合目录。
 3. 按每个 Task 原有 agent 与旧 Suite ID 精确映射新 Suite ID，保持 Task ID、agent、名称、类型、模型、初始技能与提示词原样。对无效引用或冲突先明确修复，不猜测映射。
 4. 检查其他持久数据是否存在仍被执行逻辑解析的 Suite 引用。此迁移时期的旧 Chat 历史仅关联来源 Task，无需改写；旧委派预览的冻结事实、聊天正文、提示词及已有启动产物不是当前配置，不做全文替换。没有发起选项记录的旧 Chat 恢复读取来源 Task 的最新环境；新 Chat 保存的 Suite 选择值则是需要保留的独立引用。
-5. 完成两份权威文件及引用校验后启动新版本，不保留旧 ID 别名；不热更新已有 agent 进程，新配置用于后续发起或新进程恢复。
+5. 核对旧清单已按单宿主格式保存，MCP、LSP、DAP 已按选项 ID 分文件。继续[从集中清单迁移 Suite 包](#从集中清单迁移-suite-包)，不要直接启动新版本。
 
 更早的 `extensionOptions` ID 必须先按其真实来源解析为入口文件／目录，不能猜测或丢弃。Pi 扩展必须是具体源文件；普通相对路径以 Suite 声明文件为基准。已属于固定环境的 `connect-bot` 不重复加入 Suite。
 

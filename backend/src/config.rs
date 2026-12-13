@@ -69,7 +69,7 @@ pub struct Config {
     /// `meta-data/tasks.json`。
     #[serde(default)]
     pub tasks: TasksConfig,
-    /// Authoritative Suite definitions and read-only central MCP catalog.
+    /// Portable Suite packages and their generated host configuration.
     #[serde(default)]
     pub suites: SuitesConfig,
     /// Herdr 控制设置；整个 `[core.herdr]` 段必须显式配置目标 Workspace 名称。
@@ -436,23 +436,17 @@ impl Default for ZonesConfig {
     }
 }
 
-/// Authority, central catalog and rebuildable output locations are deployment settings.
+/// The package directory and rebuildable output are independent.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct SuitesConfig {
-    pub definition_file: PathBuf,
-    pub mcp_directory: PathBuf,
-    pub lsp_directory: PathBuf,
-    pub dap_directory: PathBuf,
+    pub directory: PathBuf,
     pub generated_directory: PathBuf,
 }
 impl Default for SuitesConfig {
     fn default() -> Self {
         Self {
-            definition_file: PathBuf::from("meta-data/suites.json"),
-            mcp_directory: PathBuf::from("meta-data/mcp"),
-            lsp_directory: PathBuf::from("meta-data/lsp"),
-            dap_directory: PathBuf::from("meta-data/dap"),
+            directory: PathBuf::from("meta-data/suites"),
             generated_directory: PathBuf::from(".data/suites"),
         }
     }
@@ -859,10 +853,7 @@ impl Config {
             ("zones.registry_file", &mut config.zones.registry_file),
             ("tasks.storage_file", &mut config.tasks.storage_file),
             ("tasks.metadata_file", &mut config.tasks.metadata_file),
-            ("suites.definition_file", &mut config.suites.definition_file),
-            ("suites.mcp_directory", &mut config.suites.mcp_directory),
-            ("suites.lsp_directory", &mut config.suites.lsp_directory),
-            ("suites.dap_directory", &mut config.suites.dap_directory),
+            ("suites.directory", &mut config.suites.directory),
             ("suites.generated_directory", &mut config.suites.generated_directory),
             ("sessions.history_file", &mut config.sessions.history_file),
             ("scheduler.map_directory", &mut config.scheduler.map_directory),

@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from '@playwright/test'
-import { fixtureChatId, postWorkflowFixture, startLoopbackHttpServer, startServer } from '../../support/support'
+import { fixtureChatId, postWorkflowFixture, startLoopbackHttpServer, startServer, writeSuite } from '../../support/support'
 
 // Native orchestration and HTTP are real. Herdr records the original Pi/OMP launch boundary;
 // the authenticated fixture acts as the external node, not as a real model or Suite runtime.
@@ -66,10 +66,7 @@ for (const agent of ['pi', 'omp'] as const) test(`native nested Map retains ${ag
       when: '', description: '', input_rule: '', output_rule: '', map_file: 'external.json' }))
     const entrypoint = path.join(definitions, 'selected-suite.ts')
     fs.writeFileSync(entrypoint, "throw new Error('Controlled Herdr must not execute Suite extensions')\n")
-    fs.writeFileSync(path.join(definitions, 'suites.json'), JSON.stringify({ suites: [{
-      id: 'selected-' + agent, name: 'Selected external Suite · ' + (agent === 'pi' ? 'Pi' : 'OMP'), harness: agent, extensions: [entrypoint], skills: [], mcp: [],
-      ...(agent === 'pi' ? { prompts: [], codemode: 'on' } : { lsp: [], dap: [] }),
-    }] }))
+    writeSuite(server, { id: 'selected-' + agent, name: 'Selected external Suite', harness: agent, extensions: [entrypoint] })
     fs.writeFileSync(path.join(directory, 'auth.json'), JSON.stringify({ fixture: { type: 'api_key', key: 'owned-native-external' } }))
     fs.writeFileSync(path.join(directory, 'models.json'), JSON.stringify({ providers: { fixture: {
       baseUrl: provider.baseURL + '/v1', api: 'openai-completions', models: [{ id: 'mechanical' }],

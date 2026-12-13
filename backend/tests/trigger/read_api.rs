@@ -290,13 +290,13 @@ async fn live_edit_message_body_preserves_target_and_does_not_dispatch() {
 #[tokio::test]
 async fn live_edit_action_validation_checks_live_suite_resources_without_assembling_or_starting() {
     let fixture = Fixture::new();
-    let meta = fixture.path().join("meta-data");
-    fs::create_dir(&meta).unwrap();
-    let extension = meta.join("validation-only.ts");
+    let package = crate::common::write_suite(&fixture.path().join("meta-data/suites"), "validation-only", json!({
+        "name":"Validation fixture","harness":"omp","extensions":["validation-only.ts"]
+    }));
+    let extension = package.join("validation-only.ts");
     fs::write(&extension, "// owned validation fixture").unwrap();
-    fs::write(meta.join("suites.json"), json!({"suites":[{
-        "id":"validation-only","name":"Validation fixture · OMP","harness":"omp","extensions":["validation-only.ts"]
-    }]}).to_string()).unwrap();
+    let mcp = package.join("mcp.json");
+    fs::write(&mcp, r#"{"mcpServers":{"validator":{"command":"validation-only"}}}"#).unwrap();
     fixture.configure_bots(json!({})).await;
     let backend = fixture.start().await;
     let mut action = bot_action("worker", "DO NOT SUBMIT");
@@ -318,6 +318,8 @@ async fn live_edit_action_validation_checks_live_suite_resources_without_assembl
     let silent = json!({"action":action}).to_string();
     assert_eq!(ok(request_json_over_tcp(backend.addr, "POST", url, Some(&silent)).await), json!({"valid":true}));
     fs::remove_file(extension).unwrap();
+    assert_eq!(ok(request_json_over_tcp(backend.addr, "POST", url, Some(&body)).await), json!({"valid":true}));
+    fs::write(mcp, r#"{"mcpServers":[]}"#).unwrap();
     assert_eq!(request_json_over_tcp(backend.addr, "POST", url, Some(&silent)).await.status, 400);
     let response = request_json_over_tcp(backend.addr, "POST", url, Some(&body)).await;
     assert_eq!(response.status, 400, "{}", response.body);

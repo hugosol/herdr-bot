@@ -9,7 +9,7 @@ it('preserves Markdown and file declarations in the same revisioned save', async
   const revision = { file: 'map.json', original: '{"title":"Map"}' }
   const ruleUrl = '/api/scheduler/maps/map.json/inputs'
   const fetcher = vi.fn(async (request: RequestInfo | URL, init?: RequestInit) => {
-    if (String(request) === '/api/tasks') return Response.json({ tasks: [], options: { agents: [], models: [], thinking: {}, skills: [] } })
+    if (String(request) === '/api/tasks') return Response.json({ tasks: [], options: { agents: [], models: [], thinking: {}, skills: [], suites: [] } })
     if (String(request) === '/api/zones') return Response.json({ zones: [] })
     if (String(request) !== ruleUrl) throw new Error(`Unexpected request ${request}`)
     return Response.json(init?.method === 'POST' ? { title: 'Map', description: '', nodes: {}, map_input_rule } : { map_input_rule, revision })
@@ -34,7 +34,7 @@ it('loads unavailable defaults and saves selected or cleared values', async () =
   const fetcher = vi.fn(async (request: RequestInfo | URL, init?: RequestInit) => {
     switch (String(request)) {
       case '/api/tasks': return Response.json({ tasks: [{ id: 'task-next', name: 'Coordinator', taskType: 'manager', agent: 'pi-durable',
-        chatName: '{chat.no}', model: 'default', thinking: 'default', skill: null, prompt: '' }], options: { agents: ['pi-durable'], models: ['default'], thinking: {}, skills: [] } })
+        chatName: '{chat.no}', model: 'default', thinking: 'default', skill: null, prompt: '' }], options: { agents: ['pi-durable'], models: ['default'], thinking: {}, skills: [], suites: [] } })
       case '/api/zones': return Response.json({ zones: [{ id: 'test/available', path: 'C:/zones/available' }] })
       case '/api/scheduler/maps/map.json/inputs': return Response.json(init?.method === 'POST'
         ? { title: 'Map', description: '', nodes: {} } : { ...previous, revision })

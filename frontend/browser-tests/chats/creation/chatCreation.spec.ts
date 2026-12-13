@@ -6,7 +6,7 @@ import path from 'node:path'
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
 
-import { confirmChatAdmission, fixtureChatConnection, registerChat, startServer, type E2EServer } from '../../support/support'
+import { confirmChatAdmission, fixtureChatConnection, registerChat, startServer, writeSuite, type E2EServer } from '../../support/support'
 import { zoneRowFor } from '../../support/ui'
 
 const TASK = {
@@ -209,10 +209,8 @@ test('Chat 单次切换 agent 和 Suite 后保存实际启动选项，不修改 
   fs.mkdirSync(suiteDirectory, { recursive: true })
   const entrypoint = path.join(suiteDirectory, 'pi-launch-override.ts')
   fs.writeFileSync(entrypoint, "throw new Error('The browser fixture must not execute Suite extensions')\n")
-  fs.writeFileSync(path.join(suiteDirectory, 'suites.json'), JSON.stringify({ suites: [
-    { id: 'omp-source', name: '来源工具 · OMP', harness: 'omp', extensions: [], mcp: [], skills: [], lsp: [], dap: [] },
-    { id: 'pi-launch', name: '启动工具 · Pi', harness: 'pi', extensions: [entrypoint], mcp: [], skills: [], prompts: [], codemode: 'on' },
-  ] }))
+  writeSuite(server, { id: 'omp-source', name: '来源工具', harness: 'omp' })
+  writeSuite(server, { id: 'pi-launch', name: '启动工具', harness: 'pi', extensions: [entrypoint] })
   const native = path.join(zones.normalPath, 'override-native.jsonl')
   fs.writeFileSync(native, `${JSON.stringify({ type: 'session', version: 3, id: 'override-native', cwd: zones.normalPath })}\n`)
   server.setHerdrBehavior({ native_session: { agent: 'pi', source: 'herdr:pi', kind: 'path', value: native } })

@@ -6,7 +6,7 @@ import path from 'node:path'
 import { expect, test } from '@playwright/test'
 import type { Locator, Page } from '@playwright/test'
 
-import { startServer, type E2EServer } from '../../support/support'
+import { startServer, writeSuite, type E2EServer } from '../../support/support'
 import { zoneRowFor } from '../../support/ui'
 
 const TASK = {
@@ -130,9 +130,7 @@ test('仅启动保留环境，不发送 Task 固定指示和未提交的草稿',
   fs.mkdirSync(meta, { recursive: true })
   const extension = path.join(meta, 'launch-only.ts')
   fs.writeFileSync(extension, "throw new Error('Fixture must not execute extensions')\n")
-  fs.writeFileSync(path.join(meta, 'suites.json'), JSON.stringify({ suites: [
-    { id: 'review', name: '审查 · OMP', harness: 'omp', extensions: [extension] },
-  ] }))
+  writeSuite(server, { id: 'review', name: '审查', harness: 'omp', extensions: [extension] })
   await jsonPost(server.baseURL, '/api/tasks', {
     ...TASK, suite: 'review', model: 'deepseek-flash', thinking: 'high', prompt: '不会发送的固定指示', skill: 'teach',
   })

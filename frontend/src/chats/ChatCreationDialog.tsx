@@ -352,8 +352,7 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
         {durable || orchestrateOnly ? <p className="zone-dialog__hint">pi-durable 在所选 zone 启动对话，按 Task 角色加载固定能力，不使用 Suite 或初始 Skill。外部节点仍由 herdr-bot 发起。</p> : <p className="zone-dialog__hint">
           新 Chat 会在 Herdr 中新建独立 Tab；默认使用服务端配置，当前按 zone 目录名匹配。
           无论选择哪项，都以所选 zone 的目录作为工作目录。
-          创建前检查对应 agent 的固定扩展和所选 Suite 的扩展入口存在、为文件且可读；关闭扩展自动发现。
-          文件检查不执行扩展或探测模型、余额及账号，不代表扩展或 Skill 已初始化成功，也不保证检查后文件不再变化。
+          启动时按当前 Suite 配置加载资源，关闭扩展自动发现。启动前不检查 Suite 的外部路径，可在 Suite 页面单独检查配置。
         </p>}
 
         <ChatZoneField id="chat-zone" value={zone} zones={zones} disabled={disabled} onChange={value => {

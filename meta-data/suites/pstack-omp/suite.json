@@ -1,0 +1,12 @@
+{
+  "name": "pstack",
+  "harness": "omp",
+  "skills": [
+    "${core.chat.toolkit}/pstack-suite/generated/skills"
+  ],
+  "extensions": [
+    "${core.chat.toolkit}/pstack-suite/omp.ts",
+    "${core.chat.toolkit}/pstack-suite/generated",
+    "${core.chat.toolkit}/entrypoints/omp-auto/codebase-tools.ts"
+  ]
+}

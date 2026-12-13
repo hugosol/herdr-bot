@@ -71,9 +71,10 @@ are retained. No other source copy is silently substituted. Custom Suite
 extension-package links or loader manifests are generated. Module dependencies
 and assets are read by the native host from their original source directory.
 Each Suite has one `harness` and a flat `extensions` array. Use separate Suites
-for OMP and Pi, even when they select the same source files. Skills reference
-source paths directly and need no generated links or symlink privileges. New
-native processes consume the current Suite declarations.
+for OMP and Pi, even when they select the same source files. Each fixture uses
+`<id>/suite.json` and native JSON files in the same directory. Skills reference
+original paths without generated links. A runner that relies on catalog edits
+or a fresh directory for every launch cannot certify this matrix.
 
 ## Build, repository checks and invocation
 
@@ -140,7 +141,7 @@ headers in evidence, or logs; credential stores are removed after confirmed exit
 | P28 | Model definitions contain no apiKey. Native auth is seeded using installed hosts' public native auth-storage APIs, with random test-owned data, then every real model request must authenticate with that single key (only match booleans are retained). Same/different Suite startup overlaps. Two native credential writers update independent provider rows in the same default native store; native readback must preserve both rows and the launch credential. No absent `--agentDir` argument is used as evidence. |
 | P29 | The observer reads the effective native model and thinking level; a separate installed native SessionManager opens the actual native history and reads original identity/branch. Histories must stay under the test's native session root. Both native model configuration formats are independently reread unchanged. |
 | P30 | Literal provider/model `lifecycle-owned/lifecycle-probe`, thinking `high`, initial Skill body `LIFECYCLE-INITIAL-SKILL-463`, fixed text `LIFECYCLE-FIXED-172`, input `LIFECYCLE-INPUT-298`, and `Lifecycle {chat.no}` naming are independent oracles. Native user history contains the initial Skill and each fixed/input marker exactly once. Suite resources contain no replacement trigger. |
-| P31 | Initial Suite A consumes A. Saving A selects B for future launches. The source Task then selects Suite B, whose definition is independently changed to C. After backend restart, original-identity resume must consume C, not A/B; changed model/thinking/Skill/prompt/name trigger fields must not replay or rename. Before any explicit resumed user prompt, the native branch is identical; afterward exactly that one new user message exists. Genuine native histories also recover through a legacy no-source catalog fixture and actual Task deletion plus a same-name decoy, with native default discovery and explicit extension degradation, not a guessed Suite. |
+| P31 | Launch with Suite A. Edit that package to serve B, then change the source Task to a different Suite that serves C. Restart the backend. Resume the original session and verify B, not A or C. Recorded launch options retain the Suite ID and model settings. No initial Skill, prompt, input or rename repeats. Check the native branch before and after one explicit new user message. For legacy histories without launch options, verify current source Task selection separately. A deleted Task and a same-name decoy must not lead to a guessed Suite. |
 | P32 | A live A Chat remains the same PID with no new model request or before-agent-start event across save/read barriers and a 1.25-second quiet observation; an explicit subsequent user turn consumes A, while a later launch consumes B. This does not disable native reload or freeze third-party source bytes; only the Suite definition is changed in this scenario. |
 | P35 | Both same-Suite and different-Suite pairs run real native hosts. A documented native session-start handler blocks before the installed state integration publishes readiness. The first public creation must still be `starting` or `submitting`; a second launch must actually consume both complete sentinels before the first is released. Finally the first also consumes its complete set. A/B/C skill and package-asset literals are independently declared; mixed/missing sets fail. No file-coordination lock may extend over that external startup effect. |
 

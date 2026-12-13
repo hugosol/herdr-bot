@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
-import { startServer } from '../support/support'
+import { startServer, writeSuite } from '../support/support'
 import { expectDialogInsideViewport, expectNoHorizontalOverflow, jsonPost, scrollToDialogAction, zoneRowFor } from '../support/ui'
 
 // P49 approved seam: production browser UI + public HTTP, real disk and TOML.
@@ -125,9 +125,7 @@ for (const profile of [
 
       // Suite replaces the retired optional-extension picker. A missing Suite
       // remains an explicit invalid reference until the user chooses none.
-      const authority = path.join(path.dirname(server.configPath), 'meta-data', 'suites.json')
-      fs.mkdirSync(path.dirname(authority), { recursive: true })
-      fs.writeFileSync(authority, JSON.stringify({ suites: [{ id: 'responsive-tools-pi', name: '视口工具集 · Pi', harness: 'pi', skills: [], extensions: [], mcp: [], prompts: [], codemode: 'on' }] }))
+      const directory = writeSuite(server, { id: 'responsive-tools-pi', name: '视口工具集', harness: 'pi' })
       await action('task-edit')
       await action('task-next')
       await page.getByTestId('task-suite').selectOption('responsive-tools-pi')
@@ -136,7 +134,7 @@ for (const profile of [
       await expect(page.getByTestId('task-feedback')).toHaveAttribute('data-kind', 'success')
       const selected = { ...edited, suite: 'responsive-tools-pi' }
       expect((await server.getTasks()).tasks).toEqual([selected])
-      fs.writeFileSync(authority, '{"suites":[]}')
+      fs.unlinkSync(path.join(directory, 'suite.json'))
       await action('task-edit')
       await expect(page.getByTestId('task-selection-error')).toContainText('responsive-tools-pi')
       await action('task-next')

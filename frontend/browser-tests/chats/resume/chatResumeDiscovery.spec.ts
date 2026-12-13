@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
-import { historyCatalog, historyChat, startServer, type E2EServer } from '../../support/support'
+import { historyCatalog, historyChat, startServer, writeSuite, type E2EServer } from '../../support/support'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
@@ -87,36 +87,28 @@ for (const agent of ['pi', 'omp'] as const) {
   // S1 / B1 (P34): corrupt source config is not deletion. The real page
   // must keep the same policy and exact reason after either success or failure.
   for (const mechanism of ['tasks-corrupt', 'tasks-unreadable', 'catalog-parse', 'catalog-unreadable', 'suite-invalid', 'suite-resource']) {
-    const unavailable = mechanism === 'suite-resource'
-    const outcome = unavailable ? 'rejects the declared resource without starting' : 'displays native discovery'
+    const missingExtension = mechanism === 'suite-resource'
+    const outcome = missingExtension ? 'passes the missing extension to the host' : 'displays native discovery'
     test(`${agent} ${mechanism} ${outcome} and preserves the source`, async ({ page }) => {
       server = await startServer({ herdr: {} })
       const root = path.dirname(server.configPath)
-      const suiteFile = path.join(root, 'meta-data', 'suites.json')
       const invalidSuite = mechanism === 'suite-invalid'
-      const hasSuite = invalidSuite || unavailable
-      const entry = path.join(path.dirname(suiteFile), 'declared-suite-extension.ts')
-      const suite = {
-        id: `original-suite-${agent}`, name: `Original Suite · ${agent === 'omp' ? 'OMP' : 'Pi'}`, harness: agent,
-        skills: [], extensions: [entry], mcp: [], ...(agent === 'pi' ? { prompts: [], codemode: 'on' } : { lsp: [] }),
-      }
-      if (hasSuite) {
-        fs.mkdirSync(path.dirname(suiteFile), { recursive: true })
-        fs.writeFileSync(entry, 'export default function () {}\n')
-        fs.writeFileSync(suiteFile, JSON.stringify({ suites: [suite] }))
-      }
-      const source = (await post('/api/tasks', { ...preset(agent), ...(hasSuite ? { suite: suite.id } : {}) })).tasks[0].id
+      const suite = invalidSuite || missingExtension ? `original-suite-${agent}` : null
+      const entry = path.join(root, 'declared-suite-extension.ts')
+      const directory = suite && writeSuite(server, { id: suite, name: 'Original Suite', harness: agent, extensions: [entry] })
+      if (suite) fs.writeFileSync(entry, 'export default function () {}\n')
+      const source = (await post('/api/tasks', { ...preset(agent), suite })).tasks[0].id
       const id = `${agent}-error-independent-001`
       const native = path.join(root, `${id}.jsonl`)
       fs.writeFileSync(native, `${JSON.stringify({ type: 'session', version: 3, id, cwd: root })}\n`)
       const historyFile = path.join(root, 'session-history.json')
       const bytes = JSON.stringify(historyCatalog([historyChat({ sessionId: id, sessionName: 'Source read error', agentType: agent, cwd: root, sessionFile: native, firstRecordedAt: 123 }, { originalWorkspaceId: 'w-target', sourceTaskId: source })]))
       fs.writeFileSync(historyFile, bytes)
-      const affected = invalidSuite ? suiteFile : mechanism.startsWith('tasks') ? server.storageFile : server.metadataFile
+      const affected = directory ? path.join(directory, 'suite.json') : mechanism.startsWith('tasks') ? server.storageFile : server.metadataFile
       const damaged = '{ independently invalid !!!'
-      const authorityBefore = unavailable ? fs.readFileSync(suiteFile) : null
+      const authorityBefore = missingExtension ? fs.readFileSync(affected) : null
       const nativeBefore = fs.readFileSync(native)
-      if (unavailable) {
+      if (missingExtension) {
         fs.unlinkSync(entry)
       } else if (mechanism.endsWith('unreadable')) {
         fs.unlinkSync(affected)
@@ -138,14 +130,18 @@ for (const agent of ['pi', 'omp'] as const) {
         await page.screenshot({ path: test.info().outputPath(`${agent}-${mechanism}.png`), fullPage: true })
         return
       }
-      if (unavailable) {
-        expect(response.status()).toBe(502)
-        expect(await response.json()).toMatchObject({ outcome: 'failed', stage: 'settings', target: null, degradations: [] })
-        await expect(row.getByRole('alert')).toContainText('恢复失败，Suite 不可用。')
-        await expect(row.getByRole('alert')).toContainText('declared-suite-extension.ts')
-        expect(server.herdrTabs()).toHaveLength(0)
-        expect(server.herdrCalls().some(call => ['tab_create', 'agent_start', 'agent_prompt', 'agent_input'].includes(String(call.kind)))).toBe(false)
-        expect(fs.readFileSync(suiteFile)).toEqual(authorityBefore)
+      if (missingExtension) {
+        expect(response.status()).toBe(200)
+        const restored = await response.json()
+        expect(restored.outcome).toBe('restored')
+        expect(restored.degradations ?? []).toEqual([])
+        await expect(row.getByRole('status')).toHaveText('已恢复会话。')
+        expect(server.herdrTabs()).toHaveLength(1)
+        expect(server.herdrCalls().filter(call => call.kind === 'agent_start')).toEqual([
+          expect.objectContaining({ agent_kind: agent, args: expect.arrayContaining(['--no-skills', entry, native]) }),
+        ])
+        expect(server.herdrCalls().some(call => ['agent_prompt', 'agent_input'].includes(String(call.kind)))).toBe(false)
+        expect(fs.readFileSync(affected)).toEqual(authorityBefore)
         expect(fs.readFileSync(historyFile, 'utf8')).toBe(bytes)
         expect(fs.readFileSync(native)).toEqual(nativeBefore)
         await page.screenshot({ path: test.info().outputPath(`${agent}-${mechanism}.png`), fullPage: true })

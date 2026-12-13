@@ -1,3 +1,4 @@
+import { suiteOption } from '../controllers/suiteController'
 import type { TaskOptions, TaskSelection } from '../controllers/taskController'
 import { TaskModelControls, changeTaskModel } from './TaskModelControls'
 
@@ -14,12 +15,8 @@ export function suiteCompatibility(value: Pick<TaskSelection, 'suite' | 'agent'>
   let issue: string | null = null
   if (value.suite != null) {
     if (value.agent === 'pi-durable') issue = `pi-durable 不支持 Suite「${value.suite}」；请显式移除该选择。`
-    else if (!suite) issue = `Suite「${value.suite}」不存在；请显式修正引用。`
+    else if (!suite) issue = `Suite「${value.suite}」不存在或配置有误；请修复 Suite 或显式修正引用。`
     else if (agentMismatch) issue = `Suite「${value.suite}」不适用于 ${value.agent}；请选择匹配的 Suite 或不选 Suite。`
-    else {
-      const missing = suite.mcp.filter(id => !options.mcp?.includes(id))
-      if (missing.length) issue = `Suite「${value.suite}」的集中 MCP 引用失效：${missing.join('、')}；请显式修正引用。`
-    }
   }
   return { suite, agentMismatch, issue }
 }
@@ -91,9 +88,9 @@ export function TaskSuiteControl({ value, options, disabled, prefix, onChange }:
       value={value.suite ?? ''} disabled={disabled || durable} aria-invalid={issue !== null} aria-describedby={issue ? issueId : undefined}
       onChange={event => onChange(event.target.value || null)}>
       <option value="">不选 Suite</option>
-      {value.suite != null && (!suite || agentMismatch || durable) && <option value={value.suite} disabled>{suite ? `${suite.name} · ${suite.id}` : value.suite}（不可用，保留引用）</option>}
+      {value.suite != null && (!suite || agentMismatch || durable) && <option value={value.suite} disabled>{suite ? suiteOption(suite) : value.suite}（不可用，保留引用）</option>}
       {!durable && options.suites?.filter(suite => suite.harness === value.agent).map(suite => (
-        <option key={suite.id} value={suite.id}>{suite.name} · {suite.id}</option>
+        <option key={suite.id} value={suite.id}>{suiteOption(suite)}</option>
       ))}
     </select>
     {durable && value.suite != null && prefix === 'task' && <button type="button" className="zone-dialog__cancel"

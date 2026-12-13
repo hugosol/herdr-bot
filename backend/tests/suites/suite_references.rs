@@ -9,13 +9,10 @@ fn config(root: &TempDir) -> herdr_bot::Config {
     let mut config = common::config(std::path::Path::new("unused.bat"), root.path());
     config.tasks.storage_file = root.path().join("tasks.json");
     config.zones.registry_file = root.path().join("zones.json");
-    config.suites.definition_file = root.path().join("suites.json");
-    config.suites.mcp_directory = root.path().join("central-mcp");
-    fs::write(&config.suites.definition_file, json!({"suites":[
-        {"id":"shared-omp","name":"Shared tools · OMP","harness":"omp","mcp":["search"]},
-        {"id":"pi-only-pi","name":"Pi tools · Pi","harness":"pi","codemode":"on"}
-    ]}).to_string()).unwrap();
-    common::write_suite_resource(&config.suites.mcp_directory, "search", json!({"command":"controlled-search"}));
+    config.sessions.history_file = root.path().join("history.json");
+    let shared = common::write_suite(&config.suites.directory, "shared-omp", json!({"name":"Shared tools","harness":"omp"}));
+    fs::write(shared.join("mcp.json"), r#"{"mcpServers":{"search":{"command":"controlled-search"}}}"#).unwrap();
+    common::write_suite(&config.suites.directory, "pi-only-pi", json!({"name":"Pi tools","harness":"pi","codemode":"on"}));
     config
 }
 fn task(name: &str, suite: Value) -> Value {
@@ -28,7 +25,7 @@ fn body(response: &common::HttpResponse) -> Value { serde_json::from_str(&respon
 
 // P1/P2/P17: the approved S2 seam is Task POST/PUT/GET. A plausible violation
 // accepts an array or silently substitutes an incompatible/missing selection.
-// Distinct IDs must round-trip the same literal central reference unchanged.
+// Distinct IDs must round-trip the same literal package reference unchanged.
 #[tokio::test]
 async fn task_accepts_one_compatible_suite_or_none_and_shares_stable_references() {
     let root = TempDir::new("suite task selection");
@@ -102,7 +99,7 @@ async fn deleted_or_incompatible_suite_after_preview_never_starts_an_empty_envir
             persisted["agent"] = json!("pi");
             fs::write(&config.tasks.storage_file, json!({"tasks":[persisted]}).to_string()).unwrap();
         } else {
-            fs::write(&config.suites.definition_file, r#"{"suites":[]}"#).unwrap();
+            fs::remove_file(config.suites.directory.join("shared-omp/suite.json")).unwrap();
         }
         let rejected = send(&server, "PUT", &format!("/api/tasks/{id}"), &input).await;
         assert_eq!(rejected.status, 400, "{}", rejected.body);
@@ -113,33 +110,6 @@ async fn deleted_or_incompatible_suite_after_preview_never_starts_an_empty_envir
         assert_eq!(body(&get_over_tcp(server.addr(), &format!("/api/tasks/{id}")).await)["task"], persisted);
         assert!(herdr.calls().is_empty());
     }
-}
-
-// P17/P18: Suite MCP declarations contain central IDs, not copied native
-// settings. A save that validates only structure would accept a deleted ID.
-#[tokio::test]
-async fn suite_saves_validate_central_mcp_ids_without_copying_settings() {
-    let root = TempDir::new("suite central MCP saves");
-    let config = config(&root);
-    let server = TestServer::start(&config).await;
-    let central = fs::read(config.suites.mcp_directory.join("search.json")).unwrap();
-    let literal = json!({"id":"reference-only-omp","name":"Reference only · OMP","harness":"omp","mcp":["search"]});
-    let saved = send(&server, "POST", "/api/suites", &literal).await;
-    assert_eq!(saved.status, 200, "{}", saved.body);
-    let read = get_over_tcp(server.addr(), "/api/suites/reference-only-omp").await;
-    assert_eq!(body(&read)["suite"]["mcp"], json!(["search"]));
-    assert!(!read.body.contains("controlled-search"));
-    assert_eq!(fs::read(config.suites.mcp_directory.join("search.json")).unwrap(), central);
-    let before = fs::read(&config.suites.definition_file).unwrap();
-    fs::remove_file(config.suites.mcp_directory.join("search.json")).unwrap();
-    let rejected = send(&server, "PUT", "/api/suites/reference-only-omp", &literal).await;
-    assert_eq!(rejected.status, 400, "{}", rejected.body);
-    assert!(rejected.body.contains("search"));
-    let mut missing = literal.clone();
-    missing["id"] = json!("new-missing-omp");
-    let rejected = send(&server, "POST", "/api/suites", &missing).await;
-    assert_eq!(rejected.status, 400, "{}", rejected.body);
-    assert_eq!(fs::read(&config.suites.definition_file).unwrap(), before);
 }
 
 // P33: a direct deletion must list every referencing stable Task and leave
@@ -178,8 +148,7 @@ async fn referenced_suite_deletion_lists_tasks_and_preserves_references() {
 }
 
 // P45: both requests have connected and sent all but their last byte before
-// the barrier releases them. No sleeps, private hooks or test-only API. The
-// existing shared FileStore scope is expected to satisfy this criterion already.
+// the barrier releases them. No sleeps, private hooks or test-only API.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn concurrent_delete_and_new_reference_cannot_leave_a_dangling_task() {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -199,7 +168,9 @@ async fn concurrent_delete_and_new_reference_cannot_leave_a_dangling_task() {
     let config = config(&root);
     let server = TestServer::start(&config).await;
     for round in 0..24 {
-        let suite = json!({"id":format!("race-{round}-omp"),"name":"Race tools · OMP","harness":"omp"});
+        let suite = json!({"id":format!("race-{round}-omp"), "files":{"suite.json":{
+            "text":r#"{"name":"Race tools","harness":"omp"}"#, "hash":null
+        }}});
         let created = send(&server, "POST", "/api/suites", &suite).await;
         assert_eq!(created.status, 200, "{}", created.body);
         let payload = task("Concurrent reference", suite["id"].clone()).to_string();
@@ -218,7 +189,6 @@ async fn concurrent_delete_and_new_reference_cannot_leave_a_dangling_task() {
             tokio::join!(gated_request(server.addr(), method, &task_path, &payload, &gate), gated_request(server.addr(), "DELETE", &path, "", &gate))
         }).await.expect("overlapping requests complete without deadlock");
         assert!((save == 200 && delete == 409) || (save == 400 && delete == 200), "save={save}, delete={delete}");
-        let persisted_suites: Value = serde_json::from_slice(&fs::read(&config.suites.definition_file).unwrap()).unwrap();
         let read = body(&get_over_tcp(server.addr(), "/api/tasks").await)["tasks"].clone();
         let persisted_tasks: Value = match fs::read(&config.tasks.storage_file) {
             Ok(bytes) => serde_json::from_slice(&bytes).unwrap(),
@@ -227,17 +197,16 @@ async fn concurrent_delete_and_new_reference_cannot_leave_a_dangling_task() {
         };
         assert_eq!(persisted_tasks["tasks"], read);
         for task in read.as_array().unwrap().iter().filter(|task| !task["suite"].is_null()) {
-            assert!(persisted_suites["suites"].as_array().unwrap().iter().any(|suite| suite["id"] == task["suite"]), "dangling reference: {task}");
+            let suite = task["suite"].as_str().unwrap();
+            assert!(config.suites.directory.join(suite).join("suite.json").is_file(), "dangling reference: {task}");
         }
         let suite_read = get_over_tcp(server.addr(), &path).await;
         assert_eq!(suite_read.status, if save == 200 { 200 } else { 404 });
     }
 }
 
-// P18/P46: deleting an external central MCP entry must remain observable. A
-// stale cached catalog or an empty-environment fallback would accept launch.
 #[tokio::test]
-async fn missing_central_mcp_is_readable_but_save_and_launch_are_refused() {
+async fn malformed_native_config_preserves_saved_task_but_blocks_save_and_launch() {
     let root = TempDir::new("missing suite MCP");
     let mut config = config(&root);
     let herdr = common::HerdrFixture::new("missing suite MCP Herdr");
@@ -251,20 +220,25 @@ async fn missing_central_mcp_is_readable_but_save_and_launch_are_refused() {
     let preview = send(&server, "POST", "/api/chats/preview", &json!({"zone":"zone", "taskId":id})).await;
     assert_eq!(preview.status, 200, "{}", preview.body);
     let bytes = fs::read(&config.tasks.storage_file).unwrap();
-    let suites = fs::read(&config.suites.definition_file).unwrap();
-    fs::remove_file(config.suites.mcp_directory.join("search.json")).unwrap();
+    let package = config.suites.directory.join("shared-omp");
+    let definition = fs::read(package.join("suite.json")).unwrap();
+    fs::write(package.join("mcp.json"), "{broken").unwrap();
     let read = get_over_tcp(server.addr(), &format!("/api/tasks/{id}")).await;
     assert_eq!(read.status, 200, "{}", read.body);
     assert_eq!(body(&read)["task"]["suite"], "shared-omp");
     let rejected = send(&server, "PUT", &format!("/api/tasks/{id}"), &task("MCP source", json!("shared-omp"))).await;
     assert_eq!(rejected.status, 400, "{}", rejected.body);
-    assert!(rejected.body.contains("search"), "{}", rejected.body);
+    assert!(rejected.body.contains("mcp.json"), "{}", rejected.body);
     let launch = send(&server, "POST", "/api/chats", &json!({"zone":"zone", "taskId":id, "chatNo":body(&preview)["chatNo"], "input":"must not start"})).await;
     assert_eq!(launch.status, 400, "{}", launch.body);
     assert_eq!(body(&launch)["code"], "task-suite-invalid");
-    assert!(launch.body.contains("search"), "{}", launch.body);
+    assert!(launch.body.contains("mcp.json"), "{}", launch.body);
     assert!(herdr.calls().is_empty(), "invalid reference must not reach Herdr");
     assert_eq!(fs::read(&config.tasks.storage_file).unwrap(), bytes);
-    assert_eq!(fs::read(&config.suites.definition_file).unwrap(), suites);
+    assert_eq!(fs::read(package.join("suite.json")).unwrap(), definition);
+    assert_eq!(fs::read_to_string(package.join("mcp.json")).unwrap(), "{broken");
+    let delete = request_json_over_tcp(server.addr(), "DELETE", "/api/suites/shared-omp", None).await;
+    assert_eq!(delete.status, 409, "{}", delete.body);
+    assert_eq!(body(&delete)["code"], "suite-in-use");
 }
 

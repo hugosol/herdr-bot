@@ -1,48 +1,34 @@
 use axum::{Json, extract::{Path, State}, response::{IntoResponse, Response}};
-use crate::{AppState, suites};
-use super::{extractors::catalog::{ResourceInput, SuiteDelete, SuiteInput}, responses::HttpError};
+use crate::{AppState, suites::{self, CatalogAction, SuiteError}};
+use super::{extractors::catalog::{SuiteCheck, SuiteDelete, SuiteInput}, responses::HttpError};
 
-pub(crate) async fn list(State(state): State<AppState>) -> Response {
-    match suites::listing(&state) {
-        Ok(list) => Json(list).into_response(),
+fn response(result: Result<impl serde::Serialize, SuiteError>) -> Response {
+    match result {
+        Ok(value) => Json(value).into_response(),
         Err(error) => HttpError(error).into_response(),
     }
+}
+
+pub(crate) async fn list(State(state): State<AppState>) -> Response {
+    response(suites::listing(&state, CatalogAction::List))
 }
 
 pub(crate) async fn get(State(state): State<AppState>, Path(id): Path<String>) -> Response {
-    match state.suites.get(&id) {
-        Ok(suite) => Json(serde_json::json!({ "suite": suite })).into_response(),
-        Err(error) => HttpError(error).into_response(),
-    }
+    response(state.suites.editor(id))
 }
 
-pub(crate) async fn create(State(state): State<AppState>, SuiteInput(suite): SuiteInput) -> Response {
-    let result = suites::save(&state, None, suite);
-    match result {
-        Ok(list) => Json(list).into_response(),
-        Err(error) => HttpError(error).into_response(),
-    }
+pub(crate) async fn create(State(state): State<AppState>, SuiteInput(edit): SuiteInput) -> Response {
+    response(suites::listing(&state, CatalogAction::Save(None, edit)))
 }
 
-pub(crate) async fn update(State(state): State<AppState>, Path(id): Path<String>, SuiteInput(suite): SuiteInput) -> Response {
-    let result = suites::save(&state, Some(&id), suite);
-    match result {
-        Ok(list) => Json(list).into_response(),
-        Err(error) => HttpError(error).into_response(),
-    }
+pub(crate) async fn update(State(state): State<AppState>, Path(id): Path<String>, SuiteInput(edit): SuiteInput) -> Response {
+    response(suites::listing(&state, CatalogAction::Save(Some(&id), edit)))
 }
 
-pub(crate) async fn update_resource(State(state): State<AppState>, Path((kind, id)): Path<(String, String)>, ResourceInput(definition): ResourceInput) -> Response {
-    let result = suites::ResourceKind::parse(&kind).and_then(|kind| suites::update_resource(&state, kind, &id, definition));
-    match result {
-        Ok(list) => Json(list).into_response(),
-        Err(error) => HttpError(error).into_response(),
-    }
+pub(crate) async fn check(State(state): State<AppState>, Path(id): Path<String>, _: SuiteCheck) -> Response {
+    response(state.suites.check(&id, state.tasks.roots()).map(|warnings| serde_json::json!({"warnings":warnings})))
 }
 
 pub(crate) async fn delete(State(state): State<AppState>, Path(id): Path<String>, _: SuiteDelete) -> Response {
-    match suites::remove(&state, &id) {
-        Ok(list) => Json(list).into_response(),
-        Err(error) => HttpError(error).into_response(),
-    }
+    response(suites::listing(&state, CatalogAction::Delete(&id)))
 }

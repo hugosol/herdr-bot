@@ -77,6 +77,18 @@ export type E2EServer = {
   cleanup: () => Promise<void>
 }
 
+export function writeSuite(server: E2EServer, suite: {
+  id: string; name: string; harness: 'omp' | 'pi'; skills?: string[]; extensions?: string[]
+}) {
+  const { id, name, harness, skills = [], extensions = [] } = suite
+  const directory = path.join(path.dirname(server.configPath), 'meta-data', 'suites', id)
+  fs.mkdirSync(directory, { recursive: true })
+  fs.writeFileSync(path.join(directory, 'suite.json'), JSON.stringify({
+    name, harness, skills, extensions, ...(harness === 'pi' ? { prompts: [], codemode: 'on' } : {}),
+  }))
+  return directory
+}
+
 export type ChatConnection = { chatId: string; token: string }
 
 export function fixtureChatConnection(server: E2EServer, select: { sessionId: string } | { chatId: string }): ChatConnection {

@@ -56,7 +56,7 @@ Pi 状态及会话目录。静态页面必须由当前 worktree 前端构建产�
 | P26 | 全局 only + Suite on 的声明必须恰为 read、bash、edit、write、codemode；全局 on + Suite only 必须恰为 codemode。前后读取原全局 codemode，不能写回 Suite 模式。Pi 自己的 `lastChangelogVersion` 记账不等于改写模式，原始前后 settings 均保留。 |
 | P27 | `codemode` 实际调用底层 `tools.read` 读取文件；结果须含独立字面 `PI-ONLY-REAL-FILE-731`，再核对源文件内容及哈希未变。 |
 | P16 | 模板正文哨兵在初始模型请求及首次工具续轮均不存在，系统消息始终不得含正文。显式 `/suite-mode "red fox" blue` 后，原生位置参数展开的 user 文本必须为 `PI-TEMPLATE-BODY-827 red fox\|blue\|red fox blue`，同时核对原生 SessionManager 历史。 |
-| P14 | 向 Pi Suite POST 空及非空 `lsp` 均拒绝且清单不变。受控 LSP 命令及 Python 文件仅属于另一份 OMP Suite；合法 Pi Suite 的原生模板、真实文件与 MCP 被消费，所属进程树没有该 LSP 命令且启动标记不存在。 |
+| P14 | 用 `POST /api/suites` 提交带 `lsp.json` 的 Pi 包，分别使用空和非空的 `servers` 映射。均须拒绝且不创建包。受控 LSP 命令及 Python 文件仅属于另一份 OMP Suite。核对合法 Pi 包的模板、文件及 MCP 消费，所属进程树没有该 LSP 命令且未生成启动标记。 |
 
 MCP 的 `tools/call` 还须在真实 endpoint wire 中恰出现一次，并返回独立受控文件正文
 `PI-NATIVE-MCP-FILE-619`。测试没有用预期字符串替代 Pi 的文件读取或 native MCP 执行。

@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from '@playwright/test'
-import { fixtureChatId, postWorkflowFixture, startLoopbackHttpServer, startServer } from '../../support/support'
+import { fixtureChatId, postWorkflowFixture, startLoopbackHttpServer, startServer, writeSuite } from '../../support/support'
 
 const rootMap = 'scheduler-root.json'
 const childMap = 'scheduler-child.json'
@@ -82,10 +82,7 @@ for (const agent of ['pi', 'omp'] as const) test(`scheduler starts and reopens a
     const suite = 'scheduler-' + agent
     const entrypoint = path.join(definitions, 'scheduler-suite.ts')
     fs.writeFileSync(entrypoint, "throw new Error('Controlled Herdr must not execute Suite extensions')\n")
-    fs.writeFileSync(path.join(definitions, 'suites.json'), JSON.stringify({ suites: [{
-      id: suite, name: 'Scheduler fixture · ' + (agent === 'pi' ? 'Pi' : 'OMP'), harness: agent, extensions: [entrypoint], skills: [], mcp: [],
-      ...(agent === 'pi' ? { prompts: [], codemode: 'on' } : { lsp: [], dap: [] }),
-    }] }))
+    writeSuite(server, { id: suite, name: 'Scheduler fixture', harness: agent, extensions: [entrypoint] })
     fs.writeFileSync(path.join(directory, 'auth.json'), JSON.stringify({ fixture: { type: 'api_key', key: fixtureKey } }))
     fs.writeFileSync(path.join(directory, 'models.json'), JSON.stringify({ providers: { fixture: {
       baseUrl: provider.baseURL + '/v1', api: 'openai-completions', models: [{ id: 'mechanical', reasoning: true,

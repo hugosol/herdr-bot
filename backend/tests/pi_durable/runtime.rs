@@ -399,9 +399,9 @@ mod launch {
         let source = fixture.config_source(&node());
         fs::create_dir_all(fixture.path("meta-data")).unwrap();
         fs::write(fixture.path("meta-data/task-options.toml"), include_str!("../../../meta-data/task-options.toml")).unwrap();
-        fs::write(fixture.path("meta-data/suites.json"), json!({"suites":[{
-            "id":"pi-tools","name":"Fixture · Pi","harness":"pi","skills":[],"extensions":[],"mcp":[],"prompts":[],"codemode":"on"
-        }]}).to_string()).unwrap();
+        super::super::common::write_suite(&fixture.path("meta-data/suites"), "pi-tools", json!({
+            "name":"Fixture","harness":"pi","codemode":"on"
+        }));
         let server = TestServer::start(&Config::load(&source).unwrap()).await;
         let original = json!({"name":"Fixture", "chatName":"Fixture", "agent":"pi-durable", "model":"gpt-6.2-sol"});
         for (field, value) in [("suite", json!("pi-tools")), ("skill", json!("teach")), ("extensions", json!(["pi-connect-bot"]))] {

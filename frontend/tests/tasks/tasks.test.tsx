@@ -459,11 +459,11 @@ describe('Task tab：读取与展示', () => {
   it.each(['omp', 'pi'] as const)('%s 的 chief 与 manager 类型已退役且不可选', async (agent) => {
     const user = userEvent.setup()
     const suite = agent === 'omp'
-      ? { id: 'role-omp', name: '角色工具 · OMP', harness: 'omp', skills: [], extensions: [], mcp: [], lsp: [], dap: ['codelldb'] }
-      : { id: 'role-pi', name: '角色工具 · Pi', harness: 'pi', skills: [], extensions: [], mcp: [], prompts: [], codemode: 'on' }
+      ? { id: 'role-omp', name: '角色工具', harness: 'omp', skills: [], extensions: [] }
+      : { id: 'role-pi', name: '角色工具', harness: 'pi', skills: [], extensions: [], prompts: [], codemode: 'on' }
     const original = { id: 'role-task', name: '角色编辑', chatName: '{chat.no}', agent,
       taskType: 'normal', model: 'deepseek-flash', thinking: 'high', skill: null, prompt: '', suite: suite.id }
-    const options = { ...OPTIONS, suites: [suite], mcp: [] }
+    const options = { ...OPTIONS, suites: [suite] }
     const { calls } = mockTaskFetch((url, method) => {
       if (url === '/api/tasks' && method === 'GET') return jsonResponse(200, { tasks: [original], options })
       if (url === '/api/tasks/role-task' && method === 'PUT') return jsonResponse(200, { tasks: [original], options })
@@ -487,8 +487,8 @@ describe('Task tab：读取与展示', () => {
   it('orchestrate:launch disables Suite, extensions and Skill without silently dropping prior selections', async () => {
     // S1 / P8: changing the agent while editing a valid Pi Task must not erase its choices to make the save pass.
     const user = userEvent.setup()
-    const suite = { id: 'pi-tools', name: '场景工具 · Pi', harness: 'pi', skills: [], extensions: [], mcp: [], prompts: [], codemode: 'on' }
-    const options = { ...OPTIONS, agents: ['omp', 'pi', 'pi-durable'], suites: [suite], mcp: [],
+    const suite = { id: 'pi-tools', name: '场景工具', harness: 'pi', skills: [], extensions: [], prompts: [], codemode: 'on' }
+    const options = { ...OPTIONS, agents: ['omp', 'pi', 'pi-durable'], suites: [suite],
       thinking: { ...OPTIONS.thinking, 'pi-durable': { 'gpt-6.1-sol': ['high'] } } }
     const { calls } = mockTaskFetch(() => jsonResponse(200, {
       tasks: [{ ...TASK, agent: 'pi', skill: 'teach', suite: suite.id }], options,
