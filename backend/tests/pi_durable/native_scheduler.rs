@@ -117,15 +117,7 @@ impl SchedulerFixture {
 
     fn with_driver(source_driver: &str) -> Self {
         let fixture = Fixture::new();
-        let source = fixture.config_source(&node());
-        let driver = fixture.path("pi-durable/cli.mjs");
-        fs::create_dir_all(driver.parent().unwrap()).unwrap();
-        fs::write(driver, source_driver).unwrap();
-        let config_file = fixture.path("local/override.toml");
-        let project = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-        let quote = |path: &Path| toml::Value::String(path.to_str().unwrap().into()).to_string();
-        let base = fs::read_to_string(&config_file).unwrap().replace(&quote(project), &quote(fixture.root.path()));
-        fs::write(config_file, format!("{base}\ncore.chat.pi-durable.native_workflow = {{ module = '../pi-durable/cli.mjs' }}\n")).unwrap();
+        let source = fixture.native_driver(source_driver);
         let config = Config::load(&source).unwrap();
         fs::create_dir_all(fixture.path("meta-data")).unwrap();
         fs::write(fixture.path("meta-data/task-options.toml"), include_str!("../../../meta-data/task-options.toml")
@@ -312,6 +304,12 @@ async fn native_scheduler_lifecycle_recovers_receipt_written_before_ready() {
     assert_eq!(approve(&server, &commit).await, first);
     let id = manager["chatId"].as_str().unwrap();
     let url = format!("{CREATE}/{id}");
+    let bundle = setup.fixture.path(CLI);
+    let moved = setup.fixture.path("driver.mjs");
+    fs::rename(&bundle, &moved).unwrap();
+    let missing = body(get_over_tcp(server.addr(), &format!("{CREATE}/history/{id}")).await, 502);
+    assert_eq!(missing["code"], "cli-not-found");
+    fs::rename(&moved, &bundle).unwrap();
     let resumed = body(post_json_over_tcp(server.addr(), &format!("{url}/resume"), "{}").await, 201);
     let process = OwnedNode::open(&resumed);
     assert_eq!(resumed["conversationId"], manager["conversationId"]);
@@ -594,10 +592,7 @@ async fn trigger_validation_accepts_durable_map_parameters() {
     assert_eq!(response.status, 400, "{}", response.body);
 
     drop(server);
-    let local = setup.fixture.path("local/override.toml");
-    let config = fs::read_to_string(&local).unwrap();
-    let without_native = config.lines().filter(|line| !line.starts_with("core.chat.pi-durable.native_workflow")).collect::<Vec<_>>().join("\n");
-    fs::write(local, without_native).unwrap();
+    setup.fixture.remove_native_workflow();
     let server = Backend::start(&setup.fixture, &setup.source).await;
     let response = post_json_over_tcp(server.addr(), "/api/triggers/validate-action", &json!({"action": action}).to_string()).await;
     assert_eq!(body(response, 400)["code"], "durable-workflow-not-configured");

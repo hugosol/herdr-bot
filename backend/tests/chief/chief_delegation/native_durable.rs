@@ -53,8 +53,8 @@ impl Chief {
         let node = std::env::split_paths(&std::env::var_os("PATH").expect("Node on PATH"))
             .map(|path| path.join("node.exe"))
             .find(|path| path.is_absolute() && path.is_file()).expect("installed Node");
-        let cli = root.join("pi-durable/cli.mjs");
-        fs::create_dir(cli.parent().unwrap()).unwrap();
+        let cli = root.join("pi-durable/dist/cli.mjs");
+        fs::create_dir_all(cli.parent().unwrap()).unwrap();
         fs::write(&cli, PEER).unwrap();
         fs::write(root.join("auth.json"), "{}").unwrap();
         let quote = |path: PathBuf| toml::Value::String(path.to_str().unwrap().into()).to_string();

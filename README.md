@@ -25,7 +25,16 @@ npm --prefix frontend run build
 cargo build --release --manifest-path backend\Cargo.toml
 ```
 
-运行 Windows 上的 pi-durable 裸连 Chat 前，另用 Node.js **24.18.0** 执行 `npm --prefix pi-durable ci --engine-strict`。部署时保留项目根下的 `pi-durable/` 及其锁定依赖；配置 `[core.chat.pi-durable]` 的 `node`、`auth_file`、`data_directory`。使用原生 chief 或 Map 时，另配 `native_workflow = { module = ... }`。完整示例见 [配置样例](config.example.toml)。模型使用 `provider/model`；自定义 provider 沿用 Pi，在所选认证文件同目录的 `models.json` 配置。裸连运行不需要 herdr-app 或 connect-bot，不适用于 chief 或 workflow。此运行路径仅支持 Windows；Linux 尚未适配或验收。见 [平台支持与工具权限](docs/usage.md#orchestrate-平台支持与工具权限)。
+使用 Windows 上的 pi-durable 时，在构建机用 Node.js **24.18.0** 从仓库根执行：
+
+```bat
+npm --prefix pi-durable ci --engine-strict
+npm --prefix pi-durable run build
+```
+
+开发和部署都只运行项目根下的 `pi-durable/dist/cli.mjs`。部署时将这一个文件放在相同的相对路径，运行机需要 Node.js **24.18.0**，不需要为 pi-durable 安装 npm 依赖。修改 CLI 或构建脚本后重新执行 `run build`；依赖变更后先重新执行 `ci`。输入未变时可一直复用产物。后端不检查源码时间戳，也不会自动构建或回退到源码。缺少产物不影响后端启动，使用 pi-durable 时会报错。
+
+配置 `[core.chat.pi-durable]` 的 `node`、`auth_file`、`data_directory`。使用原生 chief 或 Map 时，另配 `native_workflow = { module = ... }`。完整示例见 [配置样例](config.example.toml)。模型使用 `provider/model`；自定义 provider 沿用 Pi，在所选认证文件同目录的 `models.json` 配置。裸连运行不需要 herdr-app 或 connect-bot，不适用于 chief 或 workflow。此运行路径仅支持 Windows；Linux 尚未适配或验收。见 [平台支持与工具权限](docs/usage.md#orchestrate-平台支持与工具权限)。
 
 pi-durable 复用 `[features.server].proxy`（例如 `http://127.0.0.1:10808`）。配置后，所有 provider 的模型 HTTP(S)、WebSocket 和 OAuth 刷新请求统一经由该代理；不沿用 `NO_PROXY` 绕过项，代理失败不会回退直连。此宿主不支持 SOCKS 代理，配置不兼容会明确拒绝启动。未配置时不启用这项统一代理策略。代理只在 pi-durable 子进程内设置；`bash` 启动的程序继承代理环境变量，但是否遵守由程序决定，不构成网络隔离。修改代理后需重启后端，并重新发起或 Resume Chat；不会自动重发失败输入。
 
@@ -39,7 +48,7 @@ pi-durable 复用 `[features.server].proxy`（例如 `http://127.0.0.1:10808`）
 
 `GPT-6.3-Astra` 可用于 OMP、Pi 和 pi-durable。OMP 选项为 `low / medium / high / xhigh / max`；Pi 1.10.0 和 pi-durable 提供 `minimal / low / medium / high / xhigh / max`。旧版 Pi 若未收录该模型，需先升级。模型清单更新不改变现有 Task 的默认选择。OMP 19.5.1 的内置目录尚未收录 6.3，部署端须确认原生目录已提供该模型；此版本也不接受 `persistent`，因此不展示该级别。
 
-版本权威来源为 [`pi-durable/package.json`](pi-durable/package.json) 中的精确版本及 [`pi-durable/package-lock.json`](pi-durable/package-lock.json) 中的完整依赖锁定。日常部署只执行 `npm --prefix pi-durable ci --engine-strict`，不要使用 `latest`、`^`、`~` 或通过 `npm update` 顺带升级此宿主。
+版本权威来源为 [`pi-durable/package.json`](pi-durable/package.json) 中的精确版本及 [`pi-durable/package-lock.json`](pi-durable/package-lock.json) 中的完整依赖锁定。构建时用 `npm --prefix pi-durable ci --engine-strict` 安装锁定依赖，不要使用 `latest`、`^`、`~` 或通过 `npm update` 顺带升级此宿主。
 
 升级须作为独立、显式的兼容性变更：先审查上游 API 与存储格式变化，同步更新包清单、锁文件及本节基线，再通过受影响的发起、认证、工具、中止、持久恢复和重连定向验收。未经验证，不将新版作为部署基线；涉及真实认证或模型兼容性的检查仍需授权并明确记录结果。
 

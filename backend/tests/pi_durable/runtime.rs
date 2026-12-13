@@ -24,6 +24,7 @@ use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use windows_sys::Win32::{Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT}, System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, QueryFullProcessImageNameW, TerminateProcess, WaitForSingleObject}};
 use tokio::time::timeout;
 
+const CLI: &str = "pi-durable/dist/cli.mjs";
 const CREATE: &str = "/api/chats/orchestrate";
 const LAUNCH_WAIT: Duration = Duration::from_secs(40);
 const WAIT: Duration = Duration::from_secs(8);
@@ -45,10 +46,13 @@ impl Fixture {
     fn path(&self, path: &str) -> PathBuf { self.root.path().join(path) }
 
     fn config_source(&self, executable: &Path) -> PathBuf {
+        self.config_source_in(executable, Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap())
+    }
+
+    fn config_source_in(&self, executable: &Path, project: &Path) -> PathBuf {
         fs::create_dir(self.path("local")).unwrap();
         fs::create_dir(self.path("zone")).unwrap();
         let quote = |path: &Path| toml::Value::String(path.to_str().unwrap().to_owned()).to_string();
-        let project = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
         fs::write(self.path("local/override.toml"), format!(r#"
             core.roots.project = {}
             core.roots.runtime = {}
@@ -78,6 +82,24 @@ impl Fixture {
         "#).unwrap();
         fs::write(self.path("auth.json"), r#"{"fixture":{"type":"api_key","key":"owned-test-key"}}"#).unwrap();
         source
+    }
+
+    fn native_driver(&self, driver: &str) -> PathBuf {
+        use std::io::Write;
+        let source = self.config_source_in(&node(), self.root.path());
+        let cli = self.path(CLI);
+        fs::create_dir_all(cli.parent().unwrap()).unwrap();
+        fs::write(cli, driver).unwrap();
+        let mut config = fs::OpenOptions::new().append(true).open(self.path("local/override.toml")).unwrap();
+        writeln!(config, "\ncore.chat.pi-durable.native_workflow = {{ module = '../{CLI}' }}").unwrap();
+        source
+    }
+
+    fn remove_native_workflow(&self) {
+        let local = self.path("local/override.toml");
+        let config = fs::read_to_string(&local).unwrap();
+        let without_native = config.lines().filter(|line| !line.starts_with("core.chat.pi-durable.native_workflow")).collect::<Vec<_>>().join("\n");
+        fs::write(local, without_native).unwrap();
     }
 
     fn close(self) {
@@ -275,6 +297,22 @@ async fn auth_errors_preserves_unexpected_node_exit_on_the_original_run() {
     assert_eq!(reply.status, 409, "{}", reply.body);
     assert!(fixture.path("local/sqlite-root").join(id).join("conversation.sqlite").is_file());
     drop((events, server, provider));
+    fixture.close();
+}
+
+#[tokio::test]
+async fn missing_bundle_rejects_launch_even_when_the_source_cli_exists() {
+    let fixture = Fixture::new();
+    let project = fixture.path("source-only");
+    fs::create_dir_all(project.join("pi-durable")).unwrap();
+    fs::write(project.join("pi-durable/cli.mjs"), "throw new Error('source CLI must not run');").unwrap();
+    let source = fixture.config_source_in(&node(), &project);
+    let server = TestServer::start(&Config::load(&source).unwrap()).await;
+    let failed = expect_launch_failure(&fixture, &server, "cli-not-found").await;
+    let message = failed["failure"]["message"].as_str().unwrap();
+    assert!(message.contains(CLI), "{message}");
+    assert!(message.contains("npm --prefix pi-durable run build"), "{message}");
+    drop(server);
     fixture.close();
 }
 

@@ -59,7 +59,12 @@ async fn committed(server: &TestServer, id: &str, request_id: &str) -> Value {
 #[tokio::test]
 async fn reads_committed_sqlite_without_a_writer_after_release_and_restart() {
     let fixture = Fixture::new();
-    let source = fixture.config_source(&node());
+    let project = fixture.path("deployment");
+    let bundle = project.join(CLI);
+    fs::create_dir_all(bundle.parent().unwrap()).unwrap();
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    fs::copy(repo.join(CLI), &bundle).expect("npm --prefix pi-durable run build");
+    let source = fixture.config_source_in(&node(), &project);
     let (provider, mut requests) = answer_provider().await;
     fixture.configure_model(&format!("http://{}/v1", provider.addr()));
     let config = Config::load(&source).unwrap();
@@ -76,6 +81,11 @@ async fn reads_committed_sqlite_without_a_writer_after_release_and_restart() {
     process.assert_exited().await;
 
     fs::remove_file(fixture.path("auth.json")).unwrap();
+    let source_cli = project.join("pi-durable/cli.mjs");
+    fs::rename(&bundle, &source_cli).unwrap();
+    let missing = body(get_over_tcp(server.addr(), &format!("{HISTORY}/{id}")).await, 502);
+    assert_eq!(missing["code"], "cli-not-found");
+    fs::rename(&source_cli, &bundle).unwrap();
     for backend in [server, TestServer::start(&config).await] {
         let list = body(get_over_tcp(backend.addr(), HISTORY).await, 200);
         assert_eq!(list["chats"][0]["chatId"], id);
@@ -343,16 +353,15 @@ async fn refuses_concurrent_writers_while_starting_and_across_backends() {
     // Harness can have said Ready when independent callers try to take over.
     // A real second backend prevents a process-local mutex from passing.
     let fixture = Fixture::new();
-    let source = fixture.config_source(&node());
+    let source = fixture.config_source_in(&node(), fixture.root.path());
     let (provider, mut requests) = answer_provider().await;
     fixture.configure_model(&format!("http://{}/v1", provider.addr()));
-    let override_file = fixture.path("local/override.toml");
     let gate = fixture.path("gate");
     let observation = fixture.path("started.txt");
     let retired = fixture.path("retired.json");
     let project = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-    let wrapper = fixture.path("pi-durable/cli.mjs");
-    fs::create_dir(wrapper.parent().unwrap()).unwrap();
+    let wrapper = fixture.path(CLI);
+    fs::create_dir_all(wrapper.parent().unwrap()).unwrap();
     fs::write(&wrapper, format!(r#"
         import {{ existsSync, appendFileSync, readFileSync }} from 'node:fs';
         import {{ pathToFileURL }} from 'node:url';
@@ -366,11 +375,7 @@ async fn refuses_concurrent_writers_while_starting_and_across_backends() {
             tools: [], streamingText: 'Late retired partial', working: true }}) + '\n');
         }}
         await import(pathToFileURL({}));
-    "#, json!(gate), json!(observation), json!(retired), json!(project.join("pi-durable/cli.mjs")))).unwrap();
-    fs::write(&override_file, fs::read_to_string(&override_file).unwrap().replace(
-        &toml::Value::String(project.to_str().unwrap().into()).to_string(),
-        &toml::Value::String(fixture.root.path().to_str().unwrap().into()).to_string(),
-    )).unwrap();
+    "#, json!(gate), json!(observation), json!(retired), json!(project.join(CLI)))).unwrap();
     let first = TestServer::start(&Config::load(&source).unwrap()).await;
     let original = body(fixture.launch(&first).await, 201);
     let id = original["chatId"].as_str().unwrap();

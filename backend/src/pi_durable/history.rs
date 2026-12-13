@@ -115,13 +115,13 @@ pub(super) async fn read(State(state): State<AppState>, ChatPath(id): ChatPath<S
             return rejected(StatusCode::NOT_FOUND, "orchestrate-conversation-not-found", "该 conversation 不属于当前 Chat 的运行。");
         }
     }
-    match tokio::task::spawn_blocking(move || {
+    match tokio::task::spawn_blocking(move || -> Result<Response, Failure> {
         let storage = config.data_directory.join(&id);
         if !storage.exists() { return Ok(not_found()); }
         let metadata = load_available(&runtime, &storage, &id)?;
         let executable = resolve_node(&config.node).ok_or_else(|| FailureCode::NodeNotFound.failure())?;
         let cli = &runtime.cli;
-        if !cli.is_file() { return Err(FailureCode::CliNotFound.failure()); }
+        check_cli(cli)?;
         let transcript_conversation_id = query.conversation_id.unwrap_or(metadata.conversation_id);
         let (messages, tools) = transcript(&executable, cli, &storage, &metadata, transcript_conversation_id)?;
         let item = HistoryItem { status: status(&runtime, &storage, &id), metadata };

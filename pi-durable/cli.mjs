@@ -180,8 +180,7 @@ async function credentialStore(native) {
       delete: denied,
     };
   }
-  // Pi does not export its file adapter from the package root.
-  const { AuthStorage } = await import(new URL('./core/auth-storage.js', import.meta.resolve('@earendil-works/pi-coding-agent')));
+  const { AuthStorage } = await import('#pi-core/auth-storage.js');
   const store = AuthStorage.create(authFile);
   return {
     async read(id, options) {
@@ -277,12 +276,15 @@ async function run() {
   failure = 'proxy-configuration';
   configureProxy(init.proxy);
   failure = 'runtime-dependency';
+  // The default loaders look up provider files relative to the installed pi-ai package.
+  (await import('@earendil-works/pi-ai/lazy-oauth')).registerLazyOAuthFlows();
+  (await import('@earendil-works/pi-ai/lazy-bedrock-provider')).registerLazyBedrockProvider();
   const [
     { BACKGROUND_CONTEXT: context }, sdk, { NodeSqliteDatabase, openNodeSqliteStorage },
     { ModelRuntime }, { lazyStream }, { NodeExecutionEnv }, { CodingTools },
   ] = await Promise.all([
     import('@earendil-works/chord/context'), import('@earendil-works/pi-durable'),
-    import('@earendil-works/pi-durable/storage/sqlite/node'), import('@earendil-works/pi-coding-agent'),
+    import('@earendil-works/pi-durable/storage/sqlite/node'), import('#pi-core/model-runtime.js'),
     import('@earendil-works/pi-ai'), import('@earendil-works/pi-durable/env/node'), import('@earendil-works/pi-durable/tools'),
   ]);
   const { createRegistry, Harness, LiveDoc } = sdk;

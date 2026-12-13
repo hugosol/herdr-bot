@@ -14,8 +14,7 @@ pub(crate) fn check_map_runtime(state: &AppState) -> Result<(), &'static str> {
     if kind.module_path(config).is_none_or(|path| !path.is_file()) {
         return Err("未配置可加载的 pi-durable workflow 模块。");
     }
-    if !runtime.cli.is_file() { return Err("找不到 pi-durable CLI。"); }
-    Ok(())
+    check_cli(&runtime.cli).map_err(|failure| failure.message)
 }
 
 pub(crate) fn supported_thinking(value: &str) -> bool { Thinking::parse(value).is_some() }
@@ -91,6 +90,7 @@ pub(super) fn recover_metadata(runtime: &Runtime, storage: &Path, id: &str) -> R
 fn read_receipt(runtime: &Runtime, storage: &Path, id: &str, run_id: &str, launch: &str) -> Result<MapReceipt, Failure> {
     let config = runtime.config.as_ref().ok_or_else(|| FailureCode::StorageIncomplete.failure())?;
     let executable = resolve_node(&config.node).ok_or_else(|| FailureCode::NodeNotFound.failure())?;
+    check_cli(&runtime.cli)?;
     let mut reader = WindowsOwnedRuntime::spawn(&executable, storage, &[runtime.cli.as_os_str(), OsStr::new("--map-launch")])
         .map_err(|error| FailureCode::NodeStartFailed.io(error))?;
     let result = (|| {

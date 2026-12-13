@@ -78,6 +78,8 @@ cd "$BOT" || exit 1
 | 单个后端目标的开发反馈 | 例如 `cargo test --manifest-path backend/Cargo.toml --test zone_commit` |
 | 单个前端文件或当前改动的开发反馈 | `npm --prefix frontend test -- tests/zones/git/diff.test.ts` 或 `npm --prefix frontend test -- --changed` |
 
+运行 pi-durable 宿主、读取历史或启动原生编排的测试需要与部署相同的 `pi-durable/dist/cli.mjs`。首次在 worktree 中运行或依赖变更后，先执行 `npm --prefix pi-durable ci --engine-strict`；首次构建和每次修改宿主源码或依赖后执行 `npm --prefix pi-durable run build`。原生 workflow 模块仍需单独提供。
+
 完整后端回归优先使用并行入口，一次执行即可；原生 Cargo 全量入口保留作对照和回退。定向检查和浏览器分层检查用于开发反馈，交付验收使用对应的完整入口。
 
 ### Herdr 宿主选择专项（S1／S3）

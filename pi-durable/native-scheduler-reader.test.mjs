@@ -11,7 +11,7 @@ import { createModels } from '@earendil-works/pi-ai';
 import { Harness, UserEntry, createRegistry, defineDoc, defineExtension, defineTask } from '@earendil-works/pi-durable';
 import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite/node';
 
-const cli = fileURLToPath(new URL('./cli.mjs', import.meta.url));
+const cli = fileURLToPath(new URL('./dist/cli.mjs', import.meta.url));
 const launchId = 'scheduler-launch';
 const callId = 'scheduler:scheduler-launch';
 const requestText = 'Use the approved scheduler input.';

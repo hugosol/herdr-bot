@@ -36,8 +36,11 @@ pi = 'C:/Users/your-user/.pi/agent'
 #
 # 使用原生 chief 或 Map 时，先从 pi-pidgin 构建部署模块：
 #   bun run build:native-workflow -- --outfile C:/deployment/pi-pidgin/native/durable-workflow.mjs
-# 产物放部署目录，不要放 .data/ 或仓库 dist/。运行前在 herdr-bot 根执行：
+# workflow 模块放部署目录，不要放 .data/ 或仓库 dist/。
+# 所有 pi-durable 会话都使用 ${core.roots.project}/pi-durable/dist/cli.mjs。
+# 在 herdr-bot 仓库根构建，部署时保留上述相对路径：
 #   npm --prefix pi-durable ci --engine-strict
+#   npm --prefix pi-durable run build
 #
 # [core.chat.pi-durable]
 # node = 'C:/Program Files/nodejs/node.exe' # Node.js 24.18.0

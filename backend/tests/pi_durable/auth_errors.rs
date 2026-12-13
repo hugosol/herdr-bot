@@ -347,10 +347,11 @@ async fn ready_receipt_without_native_storage_keeps_partial_effects_but_never_re
     // stub. The real child writes a marker, pauses for a retained Windows
     // handle, then sends a plausible ready frame without initializing storage.
     let fixture = Fixture::new();
-    let source = fixture.config_source(&node());
     let root = fixture.path("controlled-host");
-    fs::create_dir_all(root.join("pi-durable")).unwrap();
-    fs::write(root.join("pi-durable/cli.mjs"), r#"
+    let cli = root.join(CLI);
+    fs::create_dir_all(cli.parent().unwrap()).unwrap();
+    let source = fixture.config_source_in(&node(), &root);
+    fs::write(cli, r#"
         import { writeFile, access } from 'node:fs/promises';
         import { createInterface } from 'node:readline';
         import { setTimeout as delay } from 'node:timers/promises';
@@ -365,14 +366,6 @@ async fn ready_receipt_without_native_storage_keeps_partial_effects_but_never_re
         process.stdout.write(JSON.stringify({chatId, runId, type:'ready', pid:process.pid, conversationId:1}) + '\n');
         await delay(10_000);
     "#).unwrap();
-    let overrides = fixture.path("local/override.toml");
-    let config = fs::read_to_string(&overrides).unwrap();
-    let explicit = toml::Value::String(root.to_str().unwrap().into()).to_string();
-    let selected: String = config.lines().map(|line| {
-        if line.trim_start().starts_with("core.roots.project = ") { format!("core.roots.project = {explicit}\n") }
-        else { format!("{line}\n") }
-    }).collect();
-    fs::write(overrides, selected).unwrap();
     let server = TestServer::start(&Config::load(&source).unwrap()).await;
     register(server.addr(), &fixture).await;
     let addr = server.addr();

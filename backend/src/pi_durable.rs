@@ -56,8 +56,8 @@ pub(crate) struct Runtime {
 
 impl Runtime {
     pub(crate) fn new(config: &Config) -> Self {
-        let cli = config.roots.resolve(Path::new("${core.roots.project}/pi-durable/cli.mjs"), &config.base_directory)
-            .unwrap_or_else(|_| config.base_directory.join("pi-durable/cli.mjs"));
+        let cli = config.roots.resolve(Path::new("${core.roots.project}/pi-durable/dist/cli.mjs"), &config.base_directory)
+            .unwrap_or_else(|_| config.base_directory.join("pi-durable/dist/cli.mjs"));
         Self { config: config.pi_durable.clone(), cli, proxy: config.proxy.clone(), chats: Mutex::default(),
             host: std::sync::OnceLock::new(),
             native_launches: config.pi_durable.as_ref()
@@ -476,7 +476,7 @@ impl FailureCode {
         let message = match self {
             Self::NodeNotFound => "找不到配置的 Node 可执行程序。",
             Self::NodeStartFailed => "无法启动受管 Node 进程。",
-            Self::CliNotFound => "找不到 pi-durable 命令行宿主。",
+            Self::CliNotFound => "找不到 pi-durable/dist/cli.mjs。请在项目根目录运行 npm --prefix pi-durable run build，或将构建产物部署到该路径。",
             Self::RuntimeVersion => "配置的 Node 版本与 pi-durable 宿主要求不符。",
             Self::RuntimeDependency => "无法加载 pi-durable 宿主的固定版本依赖。",
             Self::ProxyConfiguration => "无法配置 pi-durable 代理；features.server.proxy 必须使用 HTTP 代理。",
@@ -1363,7 +1363,7 @@ impl Chat {
 
     fn start_process(self: &Arc<Self>, config: PiDurableConfig, cli: &Path, proxy: Option<&str>, host: std::sync::Weak<AppState>, map_start: Option<map::MapStart>) -> Result<(), Failure> {
         let Some(executable) = resolve_node(&config.node) else { return Err(FailureCode::NodeNotFound.failure()); };
-        if !cli.is_file() { return Err(FailureCode::CliNotFound.failure()); }
+        check_cli(cli)?;
         let storage = config.data_directory.join(&self.id);
         let cwd = Path::new(&self.cwd);
         if self.resume_conversation.is_some() {
@@ -1669,6 +1669,10 @@ fn merge_tools(rows: &mut Vec<ToolSummary>, summaries: Vec<ToolSummary>) {
         if let Some(existing) = existing { *existing = tool; }
         else { rows.push(tool); }
     }
+}
+
+fn check_cli(cli: &Path) -> Result<(), Failure> {
+    if cli.is_file() { Ok(()) } else { Err(FailureCode::CliNotFound.failure()) }
 }
 
 fn resolve_node(node: &Path) -> Option<PathBuf> {
