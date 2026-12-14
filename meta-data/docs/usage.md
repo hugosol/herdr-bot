@@ -46,7 +46,7 @@ Chat 命名规则支持 `{zone.name}`、`{task.name}`、`{agent}`、`{chat.no}`�
 
 ## pi-durable 的本机认证
 
-裸连 Chat 使用服务配置的 `core.chat.pi-durable.node`、`auth_file` 和 `data_directory`。路径遵循上文的本机 TOML 覆盖、相对路径和 `${core.roots.*}` 引用规则。按[构建与运行](../../README.md#构建与运行)生成 `pi-durable/dist/cli.mjs`，部署到 `${core.roots.project}` 下的同一相对路径。运行时无需 `node_modules`。当前宿主要求 Node `24.18.0`，锁定 `@earendil-works/pi-durable`、`@earendil-works/pi-coding-agent` 和 `@earendil-works/pi-ai` `1.10.0`。
+裸连 Chat 使用服务配置的 `core.chat.pi-durable.node`、`auth_file` 和 `data_directory`。路径遵循上文的本机 TOML 覆盖、相对路径和 `${core.roots.*}` 引用规则。按[构建与运行](../../README.cn.md#构建与运行)生成 `pi-durable/dist/cli.mjs`，部署到 `${core.roots.project}` 下的同一相对路径。运行时无需 `node_modules`。当前宿主要求 Node `24.18.0`，锁定 `@earendil-works/pi-durable`、`@earendil-works/pi-coding-agent` 和 `@earendil-works/pi-ai` `1.10.0`。
 
 `auth_file` 指向现有 Pi `auth.json`，按 provider 保存带 `key` 的 `api_key` 或 OAuth (`access`、`refresh`、`expires`，毫秒时间戳) 记录；不要把密钥粘贴进服务 TOML。OAuth 刷新由 Pi 锁定并写回同一文件，因此配置 OAuth 时服务需能更新该文件，并在同一目录取得锁。各 Chat 共享这份凭据，不复制 token。若所选模型使用自定义 Pi `models.json`，从认证文件所在目录读取。
 
