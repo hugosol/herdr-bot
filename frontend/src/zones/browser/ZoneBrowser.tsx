@@ -165,6 +165,39 @@ function previewPane(file: FileView) {
   )
 }
 
+type GitAction = 'commit' | 'sync'
+
+function GitConfirmation({ action, disabled, onCancel, onConfirm }: {
+  action: GitAction
+  disabled: boolean
+  onCancel: () => void
+  onConfirm: () => void
+}) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const label = action === 'commit' ? '确认提交' : '确认同步'
+  useLayoutEffect(() => {
+    const element = dialog.current!
+    element.showModal()
+    return () => element.close()
+  }, [])
+
+  return (
+    <dialog ref={dialog} className="zone-modal--native nier-sheet git-confirm"
+      data-testid={`${action}-confirm-dialog`} aria-label={label} aria-describedby="git-confirm-question"
+      onCancel={event => { event.preventDefault(); onCancel() }}>
+      <p id="git-confirm-question">{action === 'commit'
+        ? '确认提交当前审查版本中的全部待提交变更？'
+        : '确认按当前分支的既有 upstream 检查远端、拉取并在需要时推送？'}</p>
+      <div className="zone-dialog__actions">
+        <NierButton data-testid={`${action}-cancel`} onClick={onCancel}>取消</NierButton>
+        <NierButton variant="primary" data-testid={`${action}-confirm`} disabled={disabled} onClick={onConfirm}>
+          {label}
+        </NierButton>
+      </div>
+    </dialog>
+  )
+}
+
 /**
  * zone 内的只读浏览：电脑左树右内容，窄屏逐层进入并在文件内容处明确返回。
  *
@@ -225,7 +258,7 @@ export function ZoneBrowser({
   const changeTree = useMemo(() => buildChangeTree(gitStatus?.changes ?? []), [gitStatus?.changes])
   // 提交信息属于当前页面：内部视图与顶层 tab 往返都保持，整页刷新才丢弃。
   const [commitMessage, setCommitMessage] = useState('')
-  const [commitConfirming, setCommitConfirming] = useState(false)
+  const [confirmation, setConfirmation] = useState<GitAction | null>(null)
   const [commitRunning, setCommitRunning] = useState(false)
   // 提交反馈只描述这一次请求的归宿；成功、明确拒绝与观察中断必须分开。
   const [commitFeedback, setCommitFeedback] = useState<
@@ -234,7 +267,6 @@ export function ZoneBrowser({
   // 远端检查与同步：检查是可重复的显式读取；同步只发送一次写请求，确认后才能发起。
   const [manualRemoteChecking, setRemoteChecking] = useState(false)
   const remoteChecking = manualRemoteChecking || (gitStatus?.sync?.remoteChecking ?? false)
-  const [syncConfirming, setSyncConfirming] = useState(false)
   const [syncRunning, setSyncRunning] = useState(false)
   const [syncFeedback, setSyncFeedback] = useState<
     { tone: 'success' | 'error' | 'unconfirmed'; text: string } | null
@@ -444,11 +476,10 @@ export function ZoneBrowser({
     setChangesDisplay('tree')
     setCollapsedChanges(new Set())
     setCommitMessage('')
-    setCommitConfirming(false)
+    setConfirmation(null)
     setCommitRunning(false)
     setCommitFeedback(null)
     setRemoteChecking(false)
-    setSyncConfirming(false)
     setSyncRunning(false)
     setSyncFeedback(null)
     changesScrollPosition.current = 0
@@ -653,7 +684,7 @@ export function ZoneBrowser({
    * 成功、明确拒绝与观察中断分别呈现；每一种归宿结束后都重新读取当前事实，但绝不自动重发写入。
    */
   async function runCommit() {
-    setCommitConfirming(false)
+    setConfirmation(null)
     const token = gitStatus?.reviewToken
     if (!commitAvailable || token === undefined || commitMessage.trim() === '') {
       setCommitFeedback({ tone: 'error', text: '提交信息不能为空。' })
@@ -731,7 +762,7 @@ export function ZoneBrowser({
    * 成功、明确拒绝与观察中断分别呈现；每一种归宿结束后都重新读取当前事实，但绝不自动重发写入。
    */
   async function runSync() {
-    setSyncConfirming(false)
+    setConfirmation(null)
     if (!syncAvailable) return
     const target = zone
     setSyncRunning(true)
@@ -770,7 +801,7 @@ export function ZoneBrowser({
             setCommitFeedback({ tone: 'error', text: '提交信息不能为空。' })
             return
           }
-          if (canSubmitCommit) setCommitConfirming(true)
+          if (canSubmitCommit) setConfirmation('commit')
         }}
       >
         <label className="commit-bar__label" htmlFor="commit-message">
@@ -822,7 +853,7 @@ export function ZoneBrowser({
                 data-testid="sync-button"
                 data-state={syncButtonState}
                 disabled={!syncAvailable}
-                onClick={() => setSyncConfirming(true)}
+                onClick={() => setConfirmation('sync')}
               >
                 {syncRunning ? '同步中……' : syncButtonLabel}
               </NierButton>
@@ -1522,66 +1553,13 @@ export function ZoneBrowser({
         </div>
       )}
 
-      {/*
-        确认门禁只有一句消息与确认/取消：zone、分支、文件数、提交信息与清单已经由
-        变更界面承载，不在弹框里重复。取消只关闭门禁，不发送任何写请求。
-      */}
-      {commitConfirming && (
-        <div
-          className="commit-confirm"
-          data-testid="commit-confirm-dialog"
-          role="dialog"
-          aria-modal="true"
-          aria-label="确认提交"
-        >
-          <p className="commit-confirm__question">
-            确认提交当前审查版本中的全部待提交变更？
-          </p>
-          <div className="commit-confirm__actions">
-            <NierButton
-              data-testid="commit-cancel"
-              onClick={() => setCommitConfirming(false)}
-            >
-              取消
-            </NierButton>
-            <NierButton variant="primary"
-              data-testid="commit-confirm"
-              onClick={() => void runCommit()}
-            >
-              确认提交
-            </NierButton>
-          </div>
-        </div>
-      )}
-
-      {/* Sync 的确认门禁同样只有一句消息；当前分支、upstream 与数量已由变更界面承载。 */}
-      {syncConfirming && (
-        <div
-          className="commit-confirm"
-          data-testid="sync-confirm-dialog"
-          role="dialog"
-          aria-modal="true"
-          aria-label="确认同步"
-        >
-          <p className="commit-confirm__question">
-            确认按当前分支的既有 upstream 检查远端、拉取并在需要时推送？
-          </p>
-          <div className="commit-confirm__actions">
-            <NierButton
-              data-testid="sync-cancel"
-              onClick={() => setSyncConfirming(false)}
-            >
-              取消
-            </NierButton>
-            <NierButton variant="primary"
-              data-testid="sync-confirm"
-              disabled={!syncAvailable}
-              onClick={() => void runSync()}
-            >
-              确认同步
-            </NierButton>
-          </div>
-        </div>
+      {confirmation && (
+        <GitConfirmation
+          action={confirmation}
+          disabled={confirmation === 'sync' && !syncAvailable}
+          onCancel={() => setConfirmation(null)}
+          onConfirm={confirmation === 'commit' ? runCommit : runSync}
+        />
       )}
 
       {htmlReader !== null && (
