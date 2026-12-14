@@ -1,100 +1,121 @@
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
-import { test, expect } from '@playwright/test'
-import { startServer, type E2EServer } from '../support/support'
+import { fileURLToPath } from 'node:url'
+import { expect, test } from '@playwright/test'
+import { startServer } from '../support/support'
 
 test.use({ launchOptions: process.env.RUST_SCRIPT_CHROME ? { executablePath: process.env.RUST_SCRIPT_CHROME } : {} })
 
-// Approved P23 page partition: delivered page + public complete definitions.
-// Oracle: shipped creator keeps its identity, dedicated saver has four
-// empty strings; create and revise Maps must reference different save abilities.
-// A page showing a stale Task target or a globally migrated replace-text fails.
-test('P23 migrated creator and dedicated saver match complete public definitions and create/revise references', async ({ page, browser }, info) => {
-  const root = path.resolve('..')
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'rust-migration-page-'))
-  const keys = ['HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME', 'OMP_CODING_AGENT_DIR', 'PI_CODING_AGENT_DIR']
-  const previous = Object.fromEntries(keys.map(key => [key, process.env[key]]))
-  let server: E2EServer | undefined
+const release = fileURLToPath(new URL('../../../meta-data/', import.meta.url))
+const mapFile = 'create-bot-v2.json'
+const stages = [
+  { node: 'align_requirements', file: 'bot-1794846408546638600-12332-0.json', bot: 'align-bot-requirements-v2', task: 'task-18e892cb6456b0d0-0' },
+  { node: 'design_and_create', file: 'bot-1794850150349270100-12332-3.json', bot: 'bot-task-18e89651aa593290-1', task: 'task-18e89651aa593290-1' },
+] as const
+
+// Inspect the shipped standalone Map, not a live Run. Both nodes need the original
+// request; the second also needs the first node's handoff, not a configuration copy.
+test('P23 创建 Bot V2：核对两阶段材料交接、Task 绑定及完整定义，浏览不启动 Run', async ({ page, browser, request }, info) => {
+  const server = await startServer({ separateCwd: true, herdr: {} })
   const record: Record<string, unknown> = { browser: browser.version(), passed: false, processesExited: false }
   try {
-    for (const key of keys) { process.env[key] = path.join(home, key); fs.mkdirSync(process.env[key]!) }
-    server = await startServer({ separateCwd: true, herdr: {} })
-    for (const tree of ['bots', 'scripts']) fs.cpSync(path.join(root, 'meta-data', tree), path.join(server.cwd, 'meta-data', tree), { recursive: true })
-    const mapFiles = ['create-bot-wrapper.json', 'enhance-existing-bot--bc-301b25d9f8d6.json']
-    const mapDir = path.join(server.cwd, 'meta-data', 'workflow-maps')
-    fs.mkdirSync(mapDir, { recursive: true })
-    for (const file of mapFiles) fs.copyFileSync(path.join(root, 'meta-data', 'workflow-maps', file), path.join(mapDir, file))
-    const expected: Record<string, unknown> = {}
-    for (const [file, id, capability] of [
-      ['bot-1793348060748020300-25960-2.json', 'create-blank-bot', 'create-blank-bot.ts'],
-      ['save-created-bot-guides.json', 'save-created-bot-guides', 'save-bot-guides.ts'],
-    ]) {
-      const shipped = JSON.parse(fs.readFileSync(path.join(root, 'meta-data/bots', file), 'utf8'))
-      expect(shipped.id).toBe(id)
-      expect(shipped.script).toBe(capability)
-      expect(shipped.task_id).toBeUndefined()
-      expect(shipped.map_file).toBeUndefined()
-      if (id === 'save-created-bot-guides') for (const field of ['when', 'description', 'input_rule', 'output_rule']) expect(shipped[field]).toBe('')
-      const response = await page.request.post(`${server.baseURL}/api/scheduler/bots/edit`, { data: { id } })
-      expect(response.status()).toBe(200)
-      const actual = await response.json()
+    const maps = path.join(server.cwd, 'meta-data/workflow-maps')
+    const bots = path.join(server.cwd, 'meta-data/bots')
+    fs.mkdirSync(maps, { recursive: true })
+    fs.mkdirSync(bots, { recursive: true })
+    fs.copyFileSync(path.join(release, 'tasks.json'), server.storageFile)
+    fs.copyFileSync(path.join(release, 'workflow-maps', mapFile), path.join(maps, mapFile))
+    for (const { file } of stages) fs.copyFileSync(path.join(release, 'bots', file), path.join(bots, file))
+
+    const response = await request.get(`${server.baseURL}/api/scheduler/maps/${mapFile}`)
+    expect(response.status()).toBe(200)
+    const map = await response.json()
+    record.maps = { [mapFile]: map }
+    const shippedMap = JSON.parse(fs.readFileSync(path.join(release, 'workflow-maps', mapFile), 'utf8'))
+    // MapRule serializes an omitted description as an empty string.
+    shippedMap.map_output_rule.description ??= ''
+    expect(map).toEqual(shippedMap)
+    expect(map.map_input_rule.files).toMatchObject([{ id: 'request', required: true }])
+    expect(map.map_output_rule.files).toMatchObject([{ id: 'created_bot' }])
+    expect(Object.keys(map.nodes).sort()).toEqual(stages.map(stage => stage.node))
+    const original = { type: 'run', id: 'request', run_file_ref: 'request' }
+    expect(map.nodes.align_requirements).toMatchObject({
+      blocked_by: [], input_rule: [original], output_rule: [{ id: 'bot_requirements' }],
+    })
+    expect(map.nodes.design_and_create).toMatchObject({
+      blocked_by: ['align_requirements'],
+      input_rule: [original, { type: 'node', id: 'bot_requirements', source_node_ref: 'align_requirements', node_output_ref: 'bot_requirements' }],
+      output_rule: [{ id: 'created_bot' }],
+    })
+
+    await page.goto(`${server.baseURL}?layout=expanded`)
+    await page.getByTestId('tab-scheduler').click()
+    await page.getByRole('button', { name: map.title, exact: true }).click()
+    const preview = page.getByRole('region', { name: 'Map 预览', exact: true })
+    await expect(preview.getByRole('region', { name: 'Map 输入规则' })).toContainText('request（必需）')
+    await expect(preview.getByRole('region', { name: 'Map 输出规则' })).toContainText('created_bot')
+    const nodes = preview.getByRole('region', { name: '节点列表' })
+    const details = preview.getByRole('region', { name: 'node 详情' })
+    for (const { node, bot } of stages) {
+      const definition = map.nodes[node]
+      expect(definition).toMatchObject({ bot_id: bot, auto_approved: false, end_node: false })
+      await nodes.getByRole('button', { name: `${definition.title} ${node}`, exact: true }).click()
+      await expect(details.getByText(bot, { exact: true })).toBeVisible()
+      for (const rule of ['input_rule', 'output_rule']) {
+        const region = details.getByRole('region', { name: rule, exact: true })
+        expect(JSON.parse(await region.locator('pre').innerText())).toEqual(definition[rule])
+      }
+    }
+    await page.getByRole('button', { name: '开始', exact: true }).click()
+    const launch = page.getByRole('form', { name: '发起 Run' })
+    await expect(launch.getByRole('textbox', { name: '本次要求', exact: true })).toBeVisible()
+    const binding = launch.getByRole('group', { name: 'Run 文件输入绑定' }).getByRole('textbox')
+    await expect(binding).toHaveAccessibleName(/request.*必需/)
+    await page.screenshot({ path: info.outputPath(`${mapFile}.png`), fullPage: true })
+
+    const { tasks } = await server.getTasks()
+    const definitions: Record<string, unknown> = {}
+    record.expected = definitions
+    for (const { file, bot, task } of stages) {
+      const shipped = JSON.parse(fs.readFileSync(path.join(release, 'bots', file), 'utf8'))
+      expect(shipped).toMatchObject({ id: bot, task_id: task })
+      const target = tasks.find(item => item.id === task)
+      expect(target).toMatchObject({ taskType: 'normal' })
+      const edit = await request.post(`${server.baseURL}/api/scheduler/bots/edit`, { data: { id: bot } })
+      expect(edit.status()).toBe(200)
+      const actual = await edit.json()
+      definitions[bot] = actual
       expect(JSON.parse(actual.revision.original)).toEqual(shipped)
-      const { id: _id, ...content } = shipped
+      const { id, ...content } = shipped
       expect(actual.content).toEqual(content)
-      expected[id] = actual
+
       await page.goto(`${server.baseURL}?layout=expanded`)
       await page.getByTestId('tab-bot').click()
       await page.getByRole('button', { name: `${shipped.name} · ${id}`, exact: true }).click()
-      const preview = page.getByRole('region', { name: 'Bot 预览', exact: true })
-      await expect(preview).toContainText(capability)
+      const botPreview = page.getByRole('region', { name: 'Bot 预览', exact: true })
+      await expect(botPreview.getByRole('button', { name: `打开 Task：${target!.name}`, exact: true })).toBeEnabled()
       for (const field of ['when', 'description', 'input_rule', 'output_rule']) {
-        await preview.getByRole('button', { name: field, exact: true }).click()
-        await expect(preview.getByRole('region', { name: field, exact: true })).toHaveText(shipped[field])
+        await botPreview.getByRole('button', { name: field, exact: true }).click()
+        await expect(botPreview.getByRole('region', { name: field, exact: true })).toHaveText(shipped[field])
       }
       await page.screenshot({ path: info.outputPath(`${id}.png`), fullPage: true })
-      await page.getByRole('button', { name: 'edit', exact: true }).click()
-      // Group is a separate editor control, not part of the content textarea.
-      const { group: _group, ...editable } = actual.content
+      await page.getByRole('button', { name: '编辑 Bot', exact: true }).click()
+      await expect(page.getByRole('combobox', { name: 'Task', exact: true })).toHaveValue(`task:${task}`)
+      const { group: _group, ...editable } = content
       expect(JSON.parse(await page.getByLabel('Bot 内容 JSON', { exact: true }).inputValue())).toEqual(editable)
     }
-    const maps: Record<string, unknown> = {}
-    for (const file of mapFiles) {
-      const response = await page.request.get(`${server.baseURL}/api/scheduler/maps/${file}`)
-      expect(response.status()).toBe(200)
-      const actual = await response.json()
-      const shippedMap = JSON.parse(fs.readFileSync(path.join(root, 'meta-data/workflow-maps', file), 'utf8'))
-      for (const node of Object.values(shippedMap.nodes) as Record<string, unknown>[]) node.end_node ??= false
-      expect(actual).toEqual(shippedMap)
-      const references = Object.values(actual.nodes).map(node => {
-        if (!node || typeof node !== 'object' || !('bot_id' in node) || typeof node.bot_id !== 'string') throw new Error('Missing actual Map Bot reference')
-        return node.bot_id
-      })
-      if (file === 'create-bot-wrapper.json') {
-        expect(actual.nodes.create_blank.bot_id).toBe('create-blank-bot')
-        expect(actual.nodes.save_bot.bot_id).toBe('save-created-bot-guides')
-      } else {
-        expect(references).toContain('replace-text')
-        expect(references).not.toContain('save-created-bot-guides')
-      }
-      maps[file] = actual
-      await page.goto(`${server.baseURL}?layout=expanded`)
-      await page.getByTestId('tab-scheduler').click()
-      await page.getByRole('button', { name: actual.title, exact: true }).click()
-      await expect(page.getByRole('region', { name: 'Map 预览', exact: true })).toBeVisible()
-      await page.screenshot({ path: info.outputPath(`${file}.png`), fullPage: true })
-    }
-    expect(server.herdrCalls()).toEqual([])
-    expect(server.herdrTabs()).toEqual([])
-    Object.assign(record, { expected, maps, passed: true, calls: server.herdrCalls(), tabs: server.herdrTabs() })
+    record.calls = server.herdrCalls()
+    record.tabs = server.herdrTabs()
+    expect(record.calls).toEqual([])
+    expect(record.tabs).toEqual([])
+    record.passed = true
   } finally {
-    record.diagnostics = server?.diagnostics()
-    try { await server?.cleanup(); record.processesExited = true; fs.rmSync(home, { recursive: true, force: true }) }
+    record.diagnostics = server.diagnostics()
+    try { await server.cleanup(); record.processesExited = true }
     finally {
       fs.writeFileSync(info.outputPath('P23-evidence.json'), JSON.stringify(record, null, 2))
       const destination = process.env.RUST_SCRIPT_ACCEPTANCE_DIR
       if (destination) { fs.mkdirSync(destination, { recursive: true }); fs.cpSync(info.outputDir, path.join(destination, 'P23'), { recursive: true }) }
-      for (const key of keys) { if (previous[key] === undefined) delete process.env[key]; else process.env[key] = previous[key] }
     }
   }
 })

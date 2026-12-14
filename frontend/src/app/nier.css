@@ -60,7 +60,7 @@ body {
 .nier-empty > :is(h2, strong) { display: block; margin: 0; font-size: 20px; font-weight: 600; }
 .nier-empty p { margin: 8px 0 0; font-size: 14px; color: var(--nier-muted); }
 .nier-empty code { color: var(--nier-resource); font-family: var(--nier-code-font); }
-.nier-form .zone-form__input {
+.nier-form :where(input, select, textarea):not([type='checkbox'], [type='radio']) {
   box-sizing: border-box;
   flex: none;
   width: 100%;
@@ -101,13 +101,17 @@ body {
   font-weight: 500;
   cursor: pointer;
 }
-.nier-button[data-variant='quiet'] { border-color: transparent; padding-inline: 8px; }
+.nier-button:is([data-variant='quiet'], [data-variant='danger']) { border-color: transparent; padding-inline: 8px; }
+.nier-button[data-variant='danger'] { color: var(--nier-negative); }
 .nier-button[data-variant='primary'] { background: var(--nier-ink); color: var(--nier-raised); border-color: var(--nier-ink); font-weight: 600; }
+.nier-button[data-variant='danger-confirm'] { background: var(--nier-negative); color: var(--nier-raised); border-color: var(--nier-negative); font-weight: 600; }
 .nier-button:disabled { background: var(--nier-surface); color: var(--nier-muted); border-color: var(--nier-control); cursor: not-allowed; }
 .nier-button:enabled:active { transform: translateY(1px); }
-@media (hover: hover) {
+@media (hover: hover) and (forced-colors: none) {
   .nier-button:enabled:hover { background: var(--nier-control); }
   .nier-button[data-variant='primary']:enabled:hover { background: var(--nier-muted); }
+  .nier-button[data-variant='danger']:enabled:hover { background: var(--nier-negative-bg); }
+  .nier-button[data-variant='danger-confirm']:enabled:hover { background: color-mix(in srgb, var(--nier-negative), var(--nier-ink) 35%); }
 }
 .nier-title-readable {
   position: absolute;
@@ -154,6 +158,17 @@ body {
 }
 @media (forced-colors: active) {
   .scheduler-graph-viewport marker path { fill: CanvasText; }
+  .nier-button:is([data-variant='primary'], [data-variant='danger-confirm']):enabled {
+    forced-color-adjust: none;
+    background: ButtonText; color: ButtonFace; border-color: ButtonText;
+  }
+  .nier-button:is([data-variant='danger'], [data-variant='danger-confirm']):enabled {
+    text-decoration: underline; text-underline-offset: 3px;
+  }
+  .nier-button:enabled:hover { text-decoration: underline double; text-underline-offset: 3px; }
+  .nier-button:enabled:focus-visible { outline: 2px solid Highlight; outline-offset: 3px; }
+  .nier-button:disabled { color: GrayText; border-color: GrayText; }
+  .zone-form__select { appearance: auto; background-image: none; -webkit-text-fill-color: currentColor; }
   body { background-image: none; }
   .layout-content h1 { text-shadow: none; }
   .layout-nav-item[aria-selected='true'],

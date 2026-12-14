@@ -4,12 +4,12 @@ Windows 上的 agent 对话主界面，本机浏览器与局域网设备访问�
 
 ## 主要功能
 
-- **orchestrate** 查看和操作独立 Chat、历史与会话树，目前由 pi-durable harness 承载。
+- **Orchestrate** 是默认首页，可查看和操作独立 Chat、历史与会话树，目前由 pi-durable harness 承载。
 - **chat** 查看当前与历史会话，恢复原生对话，或监听会话完成后关机。
 - **task** 管理发起 Chat 的可复用预设。**suite** 管理 Pi 或 OMP 的[场景工具集](meta-data/docs/usage.md#suite-管理与权威定义)。每个 Suite 都可以单独复制和分享。
 - **zone** 登记服务主机的目录，浏览文件、审查 Git 变更，并在该目录发起 Chat。
 - **bot** 管理共享能力。**scheduler** 编辑 Map 与 node，校验定义并发起 Run。**workflow** 查看 Run 状态、批准和报告，或恢复关联的 Chat。
-- **trigger** 与 orchestrate、chat、zone 同属工作组，查看自动触发规则，编辑触发条件和主动作。chief 与 Map manager 使用 pi-durable。
+- **trigger** 与 Orchestrate、chat、zone 同属工作组，查看自动触发规则，编辑触发条件和主动作。chief 与 Map manager 使用 pi-durable。
 - **config** 按 TOML 文件只读查看配置键和值，位于配置组。
 - **server** 调用预先配置的启动或停止脚本，也可安排手动关机。
 
@@ -100,7 +100,7 @@ connect-bot 会话写入另有限制：只接受同机来源，见 [ADR 0004](do
 | --- | --- | --- |
 | HTTP | `controllers/` 发出请求 | `controllers/` 接收请求，业务模块持有领域规则 |
 | Chat、Task、Suite 与 zone | `chats/`、`tasks/`、`suites/`、`zones/` | 同名模块；Herdr 集成在 `herdr/` |
-| orchestrate 页面与交互 | `chats/OrchestrateChatWorkspace.tsx`、`chats/OrchestrateChatHistory.tsx` | 页面 API 当前由 `pi_durable.rs` 中的 pi-durable harness 实现 |
+| Orchestrate 页面与交互 | `chats/OrchestrateChatWorkspace.tsx`、`chats/OrchestrateChatHistory.tsx` | 页面 API 当前由 `pi_durable.rs` 中的 pi-durable harness 实现 |
 | 会话登记与关机 | `sessions/`、`server/shutdown/` | `sessions/`、`operations.rs`、`shutdown/` |
 | Bot、Map 与 Run | `scheduler/`、`workflow/` | `scheduler/` 管理定义，`runs/` 管理执行与脚本协调 |
 

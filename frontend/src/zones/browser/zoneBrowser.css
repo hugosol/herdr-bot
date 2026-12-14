@@ -44,7 +44,7 @@
   z-index: 1;
   background: var(--nier-surface);
 }
-.browser-tree, .browser-content, .changes-list, .browser-mobile__list { scroll-padding-top: 48px; }
+.browser-tree, .browser-content, .changes-list, .browser-mobile__list:has(.changes-display) { scroll-padding-top: 48px; }
 .tree-list, .mobile-list, .change-list { list-style: none; padding: 0; margin: 0; }
 .browser-tree > .tree-list, .mobile-list, .changes > .change-list { padding: 6px; }
 .tree-row, .mobile-row, .change-row {
@@ -53,8 +53,9 @@
   align-items: center;
   gap: 6px;
   width: 100%;
-  min-height: 34px;
+  min-height: var(--inspector-row-height);
   padding: 5px 8px;
+  overflow-wrap: anywhere;
   border: 0;
   border-left: 3px solid transparent;
   background: transparent;
@@ -84,7 +85,7 @@
 .change-modified, .change-directory { color: var(--browser-modified); }
 .change-deleted { color: var(--browser-deleted); }
 .change-conflicted, .change-row__warning { color: var(--nier-warning); }
-.change-row__note, .change-row__warning { flex: none; font-size: 12px; }
+.change-row__note, .change-row__warning { flex: none; font-size: 13px; }
 .browser-loading, .browser-empty, .browser-placeholder, .browser-note, .browser-error,
 .file-view__limited, .change-conflict-warning { margin: 0; padding: 12px 16px; color: var(--nier-muted); }
 .browser-note { padding: 0 0 8px; font-size: 13px; }
@@ -175,9 +176,6 @@
 .browser-mobile__back { align-self: flex-start; }
 .browser-mobile__list { max-height: 60vh; min-height: min(16rem, 60vh); }
 .browser-mobile > :is(.file-view, .diff, .browser-placeholder) { background: var(--nier-raised); border: var(--nier-panel-edge); }
-@media (max-width: 720px), (pointer: coarse) {
-  .tree-row, .mobile-row, .change-row { min-height: 44px; }
-}
 @media (min-width: 721px) and (max-width: 1000px) {
   .browser .inspector-meta { order: 1; flex-basis: 100%; }
 }
@@ -186,7 +184,6 @@
   .browser .inspector-meta { justify-content: space-between; }
   .browser .inspector-actions { margin-left: 0; }
   .mobile-item + .mobile-item { border-top: var(--nier-panel-edge); }
-  .browser-mobile__list { scroll-padding-top: 0; }
   .commit-bar { padding: 12px; margin-bottom: 12px; grid-template-columns: minmax(0, 1fr); }
   .commit-bar__input { font-size: 16px; }
   .commit-bar__row .nier-button { min-width: 5rem; }
@@ -196,7 +193,8 @@
   .change-directory { flex-wrap: nowrap; }
 }
 @media (forced-colors: active) {
-  .browser :is(.tree-row, .change-row)[aria-current='true'], .changes-display button[aria-pressed='true'], .browser-view[aria-selected='true'] { outline: 2px solid Highlight; outline-offset: -3px; }
+  .browser :is(.tree-row, .change-row)[aria-current='true'] { border-left-color: Highlight; }
+  .changes-display button[aria-pressed='true'], .browser-view[aria-selected='true'] { border-bottom-color: Highlight; }
 }
 
 /* Full-screen reading keeps the document isolated from the application shell. */

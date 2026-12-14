@@ -555,6 +555,7 @@ test('modified node drafts confirm return, Map and page switches, application re
     await page.setViewportSize({ width: create ? 1280 : 390, height: create ? 900 : 844 })
     for (const action of ['map', 'file', 'bot-tab', 'refresh', 'tab', 'keyboard-tab', 'server', 'browser']) {
       if (await page.getByTestId('server-back').isVisible()) await page.getByTestId('server-back').click()
+      if (!create && !await page.getByRole('tab', { name: 'scheduler', exact: true }).count()) await page.getByRole('button', { name: '展开导航' }).click()
       await page.getByTestId('tab-scheduler').click()
       const back = page.getByRole('button', { name: '返回 Map', exact: true })
       if (await back.isVisible()) await back.click()
@@ -580,7 +581,7 @@ test('modified node drafts confirm return, Map and page switches, application re
         const acceptedDialog = await accepted
         expect(acceptedDialog.type()).toBe('beforeunload')
         await acceptedDialog.accept(); await loaded
-        await expect(page.getByTestId('tab-sessions')).toHaveAttribute('aria-selected', 'true')
+        await expect(page.getByTestId('tab-orchestrate')).toHaveAttribute('aria-selected', 'true')
         await browserPage.detach()
       } else {
         const exit = async () => {
@@ -602,7 +603,7 @@ test('modified node drafts confirm return, Map and page switches, application re
         if (action === 'file') await expect(page.locator('[data-map-file="untouched.json"]')).toHaveAttribute('aria-pressed', 'true')
         else if (action === 'bot-tab') await expect(page.getByRole('region', { name: '共享 Bot 列表', exact: true })).toBeVisible()
         else if (action === 'tab') await expect(page.getByTestId('tab-tasks')).toHaveAttribute('aria-selected', 'true')
-        else if (action === 'keyboard-tab') await expect(page.getByTestId('tab-orchestrate')).toHaveAttribute('aria-selected', 'true')
+        else if (action === 'keyboard-tab') await expect(page.getByTestId(create ? 'tab-orchestrate' : 'tab-tasks')).toHaveAttribute('aria-selected', 'true')
         else if (action === 'server') await expect(page.getByTestId('server-page')).toBeVisible()
         else await expect(page.getByRole('region', { name: 'Map 预览', exact: true })).toBeVisible()
       }

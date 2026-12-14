@@ -63,8 +63,11 @@ function terminal(phase: 'cancelled' | 'issued' | 'failed', monitoredChatIds: st
 /** 关机命令的传输替身：记录每次请求的地址，并按用例给定的答复返回。 */
 function recordingFetch(reply: (url: string) => Promise<Response> | Response) {
   const calls: string[] = []
-  const fetchDouble = vi.fn(async (input: RequestInfo | URL) => {
+  const fetchDouble = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
+    if (url === '/api/chats/orchestrate' && (init?.method ?? 'GET') === 'GET') {
+      return jsonResponse(200, { chats: [] })
+    }
     calls.push(url)
     return reply(url)
   })

@@ -834,7 +834,7 @@ export function OrchestrateChatWorkspace({ chats, selectedId, active = true, onS
   }, [chats, onReleased])
   if (chats.length === 0) return <div className="nier-sheet nier-empty orchestrate-workspace-empty">
     <h2>从一条消息开始</h2>
-    <p>尚无打开的 orchestrate Chat。</p>
+    <p>尚无打开的 Orchestrate Chat。</p>
     <p>发起 Chat 开始对话，或从历史中恢复已有对话。</p>
   </div>
   return <div className="orchestrate-workspace" data-list-open={listOpen}>
@@ -844,7 +844,7 @@ export function OrchestrateChatWorkspace({ chats, selectedId, active = true, onS
     <h2>打开的会话 <span>{chats.length}</span>
       {mobile && <button type="button" popoverTarget="orchestrate-chat-list" popoverTargetAction="hide">关闭</button>}
     </h2>
-    <div className="orchestrate-chat-tabs" role="tablist" aria-label="orchestrate Chats" aria-orientation="vertical"
+    <div className="orchestrate-chat-tabs" role="tablist" aria-label="Orchestrate Chats" aria-orientation="vertical"
       onKeyDown={event => {
         if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return
         event.preventDefault()

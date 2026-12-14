@@ -15,6 +15,7 @@ test('delivered mobile page reports the selected record mismatch without trying 
   const later = { sessionId: 'later-native', cwd, agentType: 'pi' as const, sessionName: 'Another record', firstRecordedAt: 2 }
   fs.writeFileSync(path.join(path.dirname(server.configPath), 'session-history.json'), JSON.stringify(historyCatalog([record, historyChat(later, { chatId: record.chatId })])))
   await page.goto(server.baseURL)
+  await page.getByRole('tab', { name: 'chat', exact: true }).click()
   await page.getByRole('button', { name: '查看历史会话' }).click()
   const selected = page.getByRole('listitem').filter({ hasText: 'Failure Chat' })
   const response = page.waitForResponse(r => r.url().endsWith('/api/chats/resume') && r.request().method() === 'POST')
@@ -52,6 +53,7 @@ test('retired Chat permits Resume after restart while unsupported records remain
   expect(missing.status).toBe(404)
   expect((await missing.json()).code).toBe('unknown-chat')
   await page.goto(server.baseURL)
+  await page.getByRole('tab', { name: 'chat', exact: true }).click()
   await page.getByRole('button', { name: '查看历史会话' }).click()
   const history = page.getByRole('region', { name: '历史会话' })
   const row = history.getByRole('row').filter({ hasText: 'Connected Chat' })
@@ -89,6 +91,7 @@ for (const agent of ['omp', 'pi'] as const) {
     await server.restart()
     server.setHerdrBehavior({ default_cwd: actual, native_session: { agent, source: `herdr:${agent}`, kind: 'path', value: native } })
     await page.goto(server.baseURL)
+    await page.getByRole('tab', { name: 'chat', exact: true }).click()
     await page.getByRole('button', { name: '查看历史会话' }).click()
     const row = page.getByRole('row').filter({ hasText: 'Deleted cwd history' })
     const response = page.waitForResponse(r => r.url().endsWith('/api/chats/resume') && r.request().method() === 'POST')

@@ -28,6 +28,7 @@ test('browser presents authoritative busy rejection and only runs again on a fre
     native_session: { source: 'herdr:pi', agent: 'pi', kind: 'path', value: native },
   })
   await page.goto(server.baseURL)
+  await page.getByRole('tab', { name: 'chat', exact: true }).click()
   await page.getByRole('button', { name: '查看历史会话' }).click()
   const row = page.getByRole('row').filter({ hasText: 'Concurrent Chat' })
   const firstRequest = fetch(`${server.baseURL}/api/chats/resume`, {

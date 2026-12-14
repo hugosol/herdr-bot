@@ -156,6 +156,24 @@ test('仅启动保留环境，不发送 Task 固定指示和未提交的草稿',
   expect(callsOfKind('agent_prompt')).toHaveLength(0)
 })
 
+test('Esc 关闭已受理的创建只结束观察，不取消或重复投递', async ({ page }) => {
+  server = await startServer({ herdr: { behavior: { agent_start_delay_ms: 1_500 } } })
+  const zone = await prepareZone(server.baseURL)
+  await prepareTask(server.baseURL)
+  await page.goto(server.baseURL)
+  const dialog = await openChatDialog(page, zone)
+  const accepted = await submitAndCapture(page, dialog, '关闭弹窗后继续的任务')
+  await expect(dialog.getByTestId('chat-create-stage')).toHaveText('正在启动')
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  await expect(zoneRowFor(page, zone).getByTestId('zone-create-chat')).toBeFocused()
+  const finished = await waitForCreationStage(server.baseURL, accepted.id, 'succeeded')
+  expect(finished.inputSubmitted).toBe(true)
+  expect(tabs()).toHaveLength(1)
+  expect(callsOfKind('agent_start')).toHaveLength(1)
+  expect(callsOfKind('agent_prompt').map(call => call.text)).toEqual(['关闭弹窗后继续的任务'])
+})
+
 test('浏览器断线后，已接受的创建继续完成且页面不假报成功', async ({ page, context }) => {
   server = await startServer({
     herdr: { behavior: { agent_start_delay_ms: 2_500, prompt_delay_ms: 500 } },

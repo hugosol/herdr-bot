@@ -101,23 +101,6 @@ h1 {
   line-height: 1.5;
 }
 
-.zone-modal {
-  position: fixed;
-  inset: 0;
-  z-index: 970;
-  display: flex;
-  align-items: flex-start;
-  justify-content: center;
-  box-sizing: border-box;
-  padding: 1.25rem;
-  background: rgba(6, 8, 11, 0.88);
-  /* 手机上长内容与软键盘可能让弹窗高于视口：遮罩本身可滚动，
-     弹窗用 margin:auto 在空间足够时居中，空间不足时从顶部开始，底部不会永远不可达。 */
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  -webkit-overflow-scrolling: touch;
-}
-
 .zone-dialog {
   display: flex;
   flex-direction: column;
@@ -199,11 +182,6 @@ h1 {
   min-height: 44px;
 }
 
-.zone-form__row {
-  display: flex;
-  gap: 0.5rem;
-}
-
 .zone-form__input {
   flex: 1;
   min-width: 0;
@@ -245,24 +223,6 @@ h1 {
   opacity: 1;
 }
 
-.zone-register {
-  flex: none;
-  padding: 0.75rem 1.1rem;
-  border: 0;
-  border-radius: 0;
-  background: var(--nier-positive-bg);
-  color: var(--nier-ink);
-  font-size: 1rem;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.zone-register:disabled {
-  background: var(--nier-control);
-  color: var(--nier-muted);
-  cursor: not-allowed;
-}
-
 .zone-feedback,
 .zone-error,
 .zones__loading {
@@ -298,8 +258,7 @@ h1 {
   color: var(--nier-muted);
 }
 
-/* Launch fields scroll independently of the title and the action row. */
-.chat-modal, .zone-modal--native::backdrop { background: rgb(63 61 54 / 55%); }
+.zone-modal--native::backdrop { background: rgb(63 61 54 / 55%); }
 .zone-dialog.nier-dialog {
   padding: var(--nier-panel-pad);
   gap: 8px;
@@ -311,101 +270,8 @@ h1 {
 .nier-dialog .zone-dialog__hint { font-size: 14px; line-height: 1.55; }
 .nier-dialog .zone-dialog__actions { gap: 8px; }
 .nier-dialog .zone-dialog__actions .nier-button { min-width: min(88px, 100%); }
-.nier-dialog.chat-dialog {
-  width: min(100%, 44rem);
-  padding: 0;
-  gap: 0;
-  overflow: hidden;
-  text-align: left;
-  font-size: 14px;
-}
-.chat-dialog > .zone-dialog__title, .chat-dialog > .zone-dialog__actions {
-  flex: none;
-  padding: 12px var(--nier-panel-pad);
-  margin: 0;
-}
-.chat-dialog > .zone-dialog__title { border-bottom: var(--nier-panel-edge); }
-.chat-dialog > .zone-dialog__actions { border-top: var(--nier-panel-edge); }
-.chat-dialog__body {
-  display: grid;
-  grid-template-columns: 9rem minmax(0, 1fr);
-  grid-auto-rows: max-content;
-  align-content: start;
-  align-items: start;
-  gap: 12px 16px;
-  min-height: 0;
-  padding: 16px var(--nier-panel-pad);
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  scroll-padding-block: 16px;
-}
-.chat-dialog__body > * { min-width: 0; grid-column: 1 / -1; margin: 0; }
-.chat-dialog__body > .zone-form__label:not(:has(input)) { grid-column: 1; padding-block: 10px; }
-.chat-dialog__body > :is(.zone-form__input, .chat-name-preview) { grid-column: 2; }
-.chat-dialog__body > .zone-form__label:has(input) { cursor: pointer; }
-.chat-dialog__body input[type='checkbox'] {
-  display: grid;
-  place-content: center;
-  appearance: none;
-  width: 44px;
-  height: 44px;
-  margin: 0 -10px 0 -10px;
-  font-size: 16px;
-  cursor: inherit;
-}
-.chat-dialog__body input[type='checkbox']::before {
-  content: '';
-  width: 18px;
-  height: 18px;
-  border: var(--nier-control-edge);
-  border-radius: 4px;
-  background: var(--nier-surface);
-}
-.chat-dialog__body input[type='checkbox']:checked::before {
-  background: var(--nier-ink);
-  border-color: var(--nier-ink);
-}
-.chat-dialog__body input[type='checkbox']:checked::after {
-  content: '';
-  position: absolute;
-  width: 5px;
-  height: 10px;
-  border: solid var(--nier-raised);
-  border-width: 0 2px 2px 0;
-  transform: translateY(-1px) rotate(45deg);
-  place-self: center;
-}
-.chat-dialog__body input[type='checkbox']:disabled { opacity: .6; cursor: not-allowed; }
-.chat-dialog__body summary { padding-block: 12px; cursor: pointer; }
-.chat-dialog__body pre { padding: 12px; background: var(--nier-surface); border-radius: var(--nier-inset-radius); }
-.chat-input { min-height: 6rem; resize: vertical; font: inherit; }
-.chat-name-preview, .chat-stage, .chat-result {
-  padding: 11px 12px;
-  background: var(--nier-surface);
-  border-radius: var(--nier-inset-radius);
-  overflow-wrap: anywhere;
-}
-.chat-name-preview { font-size: 16px; color: var(--nier-ink); font-weight: 600; }
-.chat-name-preview:not([data-state='ready']) { color: var(--nier-muted); font-size: 14px; font-weight: 400; }
-.chat-stage { color: var(--nier-info); background: var(--nier-info-bg); }
-.chat-result { display: grid; gap: 8px; font-size: 14px; }
-.chat-result div { display: grid; grid-template-columns: min(38%, 8rem) minmax(0, 1fr); gap: 12px; }
-.chat-result dt { color: var(--nier-muted); }
-.chat-result dd, .chat-dialog .zone-feedback p { margin: 0; }
-.chat-dialog .zone-feedback p + p { margin-top: 6px; }
 @media (max-width: 600px) {
-  .chat-dialog__body { grid-template-columns: minmax(0, 1fr); gap: 8px; }
-  .chat-dialog__body > .zone-form__label:not(:has(input)) { padding-block: 6px 0; }
-  .chat-dialog__body > :is(.zone-form__input, .chat-name-preview) { grid-column: 1; }
   .nier-dialog .zone-dialog__actions .nier-button { padding-inline: 6px; }
-}
-@media (max-height: 320px) {
-  .nier-dialog.chat-dialog { overflow-y: auto; }
-  .chat-dialog__body { overflow: visible; flex: none; }
-}
-@media (forced-colors: active) {
-  .chat-dialog__body input[type='checkbox'] { appearance: auto; margin: 0; }
-  .chat-dialog__body input[type='checkbox']::before, .chat-dialog__body input[type='checkbox']::after { content: none; }
 }
 
 /* 已提交但尚未推送，与待提交角标独立；只描述本地已知 upstream。 */
@@ -448,7 +314,6 @@ h1 {
 
 .zone-form__input:focus-visible,
 .zone-dialog__cancel:focus-visible,
-.zone-register:focus-visible,
 .zone-item__open:focus-visible {
   outline: 2px solid var(--nier-info);
   outline-offset: 2px;
@@ -484,99 +349,6 @@ h1 {
     width: min(100%, 32rem);
     padding: 1rem;
   }
-}
-
-/* 窄屏：路径输入与登记按钮上下排列，按钮占满宽度，触摸目标保持足够大。 */
-@media (max-width: 420px) {
-  .zone-form__row {
-    flex-direction: column;
-  }
-
-  .zone-register {
-    width: 100%;
-    padding: 0.85rem 1.1rem;
-  }
-}
-
-/* Session order comes from the feed tiers; keep one reading order at every width. */
-.session-board, .session-group { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
-.session-group__heading { margin: 0; color: var(--nier-warning); font-size: 16px; font-weight: 600; }
-.session-group--waiting { margin-bottom: 4px; }
-.session-card {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 12px 16px;
-  padding: 16px var(--nier-panel-pad);
-  overflow-wrap: anywhere;
-}
-.session-card.is-waiting { border-color: var(--nier-warning); }
-.session-card.is-offline { background: var(--nier-surface); border-style: dashed; border-color: var(--nier-line); }
-.session-card__head, .session-card__activity { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.session-card__name { font-size: 17px; font-weight: 600; }
-.session-card__dot { flex: none; width: 10px; height: 10px; border-radius: 50%; }
-.session-card__dot--online { background: var(--nier-positive); }
-.session-card__dot--offline { background: var(--nier-border); }
-.session-card__agent-type, .session-card__last-reported { color: var(--nier-muted); font-size: 13px; }
-.session-card__agent-type { font-family: var(--nier-code-font); }
-.session-card__state, .session-card__offline {
-  margin: 0;
-  padding: 3px 10px;
-  border-radius: 999px;
-  background: var(--nier-surface);
-  color: var(--nier-muted);
-  font-size: 14px;
-  line-height: 1.5;
-}
-.session-card__offline { background: var(--nier-ground); }
-.session-card__state[data-reported='last-reported'] { background: transparent; padding: 0; }
-.session-card__state[data-reported='current'][data-state='awaiting-input'] { background: var(--nier-warning-bg); color: var(--nier-warning); }
-.session-card__state[data-reported='current'][data-state='working'] { background: var(--nier-info-bg); color: var(--nier-info); }
-.session-card__meta {
-  grid-column: 1 / -1;
-  display: grid;
-  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, .8fr);
-  gap: 8px 20px;
-  margin: 0;
-  font-size: 14px;
-  line-height: 1.5;
-}
-.session-card__meta div:nth-child(2):last-child { grid-column: span 2; }
-.session-card__meta dt { color: var(--nier-muted); font-size: 13px; }
-.session-card__meta dd { margin: 2px 0 0; }
-.session-card__cwd, .session-card__meta code { font: 14px/1.5 var(--nier-code-font); }
-.session-card__cwd { color: var(--nier-resource); }
-.session-card__monitoring { grid-column: 1 / -1; display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; }
-.session-card__monitoring .monitor-button[aria-pressed='true'] { border-color: var(--nier-warning); background: var(--nier-warning-bg); color: var(--nier-warning); }
-.monitor-note, .monitor-status, .monitoring-bar__status, .monitoring-bar__summary {
-  flex: 1 1 20rem;
-  color: var(--nier-warning);
-  margin: 0;
-  font-size: 14px;
-  line-height: 1.55;
-}
-.monitor-status { color: var(--nier-negative); }
-.monitor-status[data-outcome='accepted'], .monitoring-bar__status[data-outcome='cleared'] { color: var(--nier-positive); }
-.monitoring-bar, .session-stale {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px 16px;
-  padding: 12px var(--nier-panel-pad);
-  background: var(--nier-warning-bg);
-  border-radius: var(--nier-panel-radius);
-  color: var(--nier-warning);
-  font-size: 14px;
-  line-height: 1.55;
-}
-.monitoring-bar .monitoring-bar__clear { border-color: currentColor; color: var(--nier-warning); }
-@media (max-width: 700px) {
-  .session-card { grid-template-columns: minmax(0, 1fr); gap: 10px; }
-  .session-card__meta { grid-template-columns: minmax(0, 1fr); }
-  .session-card__meta div:nth-child(2):last-child { grid-column: auto; }
-  .session-card__meta div { display: grid; grid-template-columns: 80px minmax(0, 1fr); gap: 8px; }
-  .session-card__meta dd { margin: 0; }
-  .monitor-button, .monitoring-bar__clear { width: 100%; }
 }
 
 .scope-note {
@@ -656,9 +428,16 @@ h1 {
 .shutdown-takeover {
   position: fixed;
   inset: 0;
-  z-index: 950;
+  width: 100%;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  border: 0;
   box-sizing: border-box;
-  padding: 2rem;
+  padding: clamp(16px, 4vw, 32px);
+  padding-bottom: max(16px, env(safe-area-inset-bottom));
+  overscroll-behavior: contain;
   background: var(--nier-raised);
   color: var(--nier-ink);
   text-align: center;
@@ -692,12 +471,14 @@ h1 {
   gap: 0.5rem;
 }
 
-.shutdown-kicker {
-  margin: 0;
-  color: var(--nier-muted);
-  letter-spacing: 0.3em;
-  text-transform: uppercase;
+.shutdown-countdown-body, .shutdown-outcome-body {
+  width: 100%;
+  min-height: 0;
+  overflow-y: auto;
+  justify-content: safe center;
 }
+
+html:has(.shutdown-takeover[open]) { overflow: hidden; }
 
 .shutdown-title {
   margin: 0;
@@ -712,7 +493,10 @@ h1 {
 
 /* 超大倒计时数字：窄屏也一眼可读。 */
 .shutdown-count {
-  font-size: clamp(5rem, 28vw, 14rem);
+  font-size: clamp(4rem, min(28vw, 25dvh), 12rem);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  max-width: 100%;
   font-weight: 800;
   line-height: 1;
   color: var(--nier-negative);
@@ -753,9 +537,18 @@ h1 {
 /* 取消关机：固定在屏幕底部、拇指可达，点按面积加大。 */
 .shutdown-cancel {
   width: min(100%, 28rem);
-  padding: 1.5rem;
+  flex: none;
+  padding: 1rem;
   font-size: 1.25rem;
+  background: var(--nier-ink);
+  color: var(--nier-raised);
+  border-radius: var(--nier-control-radius);
 }
+
+.shutdown-cancel:enabled:hover { background: var(--nier-muted); }
+.shutdown-cancel:enabled:active { background: var(--nier-ink); }
+.shutdown-cancel:disabled { background: var(--nier-control); color: var(--nier-ink); cursor: wait; }
+.shutdown-action:focus-visible { outline: 3px solid var(--nier-info); outline-offset: 4px; }
 
 /* 结果页与“正在发出指令”页：内容居中，返回按钮同样固定在底部。 */
 .shutdown-screen--outcome {
@@ -886,12 +679,6 @@ h1 {
 
 .task-delete-dialog .zone-dialog__title {
   overflow-wrap: anywhere;
-}
-
-.task-delete-confirm {
-  border-color: var(--nier-negative);
-  background: var(--nier-negative-bg);
-  color: var(--nier-ink);
 }
 
 /* 预览优先：名称示例置顶，命名规则与 agent/Task 设置在其后并排。 */
@@ -1096,11 +883,6 @@ h1 {
 }
 
 @media (max-width: 480px) {
-  /* 手机纵向空间更紧张：收紧遮罩留白，把省下的高度与宽度留给表单、结果和操作按钮。 */
-  .zone-modal {
-    padding: 0.75rem;
-  }
-
   .zone-dialog {
     max-height: calc(100vh - 1.5rem);
     max-height: calc(100dvh - 1.5rem);

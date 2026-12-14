@@ -26,7 +26,7 @@ test('P2/P4: keyboard opens a same-page server view and returns to each originat
   await expect(selectedTab).toHaveText('scheduler')
   await page.keyboard.press('Home')
   const originalURL = page.url()
-  for (const [index, label] of ['orchestrate', 'chat', 'zone', 'trigger', 'task', 'suite', 'bot', 'scheduler', 'config'].entries()) {
+  for (const [index, label] of ['Orchestrate', 'chat', 'zone', 'trigger', 'task', 'suite', 'bot', 'scheduler', 'config'].entries()) {
     if (index > 0) await page.keyboard.press('ArrowRight')
     await expect(selectedTab).toHaveText(label)
     for (let i = 0; i <= index; i++) await page.keyboard.press('Shift+Tab')
@@ -50,7 +50,7 @@ test('P2/P4: keyboard opens a same-page server view and returns to each originat
   }
   await page.getByRole('button', { name: 'server', exact: true }).click()
   await page.reload()
-  await expect(selectedTab).toHaveText('chat')
+  await expect(selectedTab).toHaveText('Orchestrate')
 })
 
 
@@ -82,20 +82,95 @@ test('mobile menu preserves the current draft and closes on Escape, backdrop or 
   await expect(message).toHaveValue('保留草稿')
 })
 
+test.describe('mobile navigation interruption', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
+
+  for (const input of ['touch', 'keyboard']) {
+    test(`a countdown interrupts the drawer and accepts ${input} cancellation`, async ({ page }) => {
+      server = await startServer({ safeShutdown: true })
+      await page.goto(server.baseURL)
+      const toggle = page.getByRole('button', { name: '展开导航' })
+      await toggle.tap()
+      await expect(page.getByRole('tab', { name: 'Orchestrate', exact: true })).toBeFocused()
+      const start = await page.request.post(`${server.baseURL}/api/shutdown/start`)
+      expect(start.ok()).toBe(true)
+      const cancel = page.getByRole('button', { name: '取消关机' })
+      await expect(cancel).toBeFocused()
+      await page.keyboard.press('Escape')
+      await expect(cancel).toBeFocused()
+      const url = `${server.baseURL}/api/shutdown/cancel`
+      // Drop only the first outgoing request. No synthetic success or observation.
+      if (input === 'keyboard') {
+        await page.route(url, route => route.abort(), { times: 1 })
+        await page.keyboard.press('Enter')
+        await expect(page.getByRole('alert')).toContainText('取消未确认，电脑仍可能关机')
+        await expect(page.getByTestId('shutdown-result')).toHaveCount(0)
+        await expect(cancel).toBeFocused()
+      }
+      const response = page.waitForResponse(r => r.url() === url && r.request().method() === 'POST')
+      if (input === 'touch') await cancel.tap()
+      else await page.keyboard.press('Space')
+      expect((await response).status()).toBe(200)
+      await expect(page.getByTestId('shutdown-result')).toContainText('取消成功')
+      await expect(page.getByTestId('shutdown-result-back')).toBeFocused()
+      await page.keyboard.press('Enter')
+      await expect(toggle).toBeFocused()
+      await expect(page.getByRole('navigation', { name: '主导航' }).getByRole('tab', { selected: true })).toHaveText('Orchestrate')
+      await toggle.tap()
+      await page.getByRole('tab', { name: 'suite' }).tap()
+      await expect(page.getByRole('heading', { name: 'Suite', level: 1 })).toBeVisible()
+    })
+  }
+
+  test('a shared desktop preference survives reload, the breakpoint and rotation without pushing content', async ({ page }) => {
+    server = await startServer()
+    await page.goto(`${server.baseURL}?layout=expanded&other=keep`)
+    const toggle = page.getByRole('button', { name: '展开导航' })
+    const main = page.getByRole('main')
+    const navigation = page.getByRole('navigation', { name: '主导航' })
+    const home = navigation.getByRole('tab', { name: 'Orchestrate', exact: true, selected: true })
+    await expect(home).toBeVisible()
+    await navigation.getByRole('tab', { name: 'chat', exact: true }).tap()
+    await expect(page.getByTestId('panel-sessions')).toBeVisible()
+    await page.reload()
+    await expect(home).toBeVisible()
+    await expect(page.getByRole('tabpanel', { name: '对话' })).toBeVisible()
+    for (const [width, height] of [[390, 844], [701, 700], [700, 701], [844, 390], [390, 844]]) {
+      await page.setViewportSize({ width, height })
+      if (width > 700) {
+        await expect(page.getByRole('button', { name: '收起导航' })).toBeVisible()
+        await expect(navigation.getByRole('tab')).toHaveCount(9)
+      } else {
+        await expect(toggle).toBeVisible()
+        await expect(navigation.getByRole('tab')).toHaveCount(4)
+        const before = await main.boundingBox()
+        await toggle.tap()
+        await expect(navigation.getByRole('tab')).toHaveCount(9)
+        expect(await page.locator('main').boundingBox()).toEqual(before)
+        await page.keyboard.press('Escape')
+        await expect(toggle).toBeFocused()
+      }
+      expect(new URL(page.url()).searchParams.get('layout')).toBe('expanded')
+      expect(new URL(page.url()).searchParams.get('other')).toBe('keep')
+    }
+  })
+})
+
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
 
-test('P1: compact work navigation expands on desktop and reload preserves layout but returns to Chat', async ({ page }) => {
+test('P1: compact work navigation expands on desktop and reload preserves layout but returns to Orchestrate', async ({ page }) => {
   server = await startServer()
   await page.goto(server.baseURL)
-  await expect(page.getByRole('tab', { selected: true })).toHaveText('chat')
+  await expect(page.getByRole('navigation', { name: '主导航' }).getByRole('tab', { selected: true })).toHaveText('Orchestrate')
   await expect(page.getByRole('tab', { name: 'trigger', exact: true })).toBeVisible()
   await expect(page.getByRole('tab', { name: 'task', exact: true })).toHaveCount(0)
   await page.getByRole('button', { name: '展开导航' }).click()
   await page.getByRole('tab', { name: 'scheduler', exact: true }).click()
   await expect(page.getByTestId('panel-scheduler')).toBeVisible()
   await page.reload()
-  await expect(page.getByRole('tab', { selected: true })).toHaveText('chat')
+  await expect(page.getByRole('navigation', { name: '主导航' }).getByRole('tab', { selected: true })).toHaveText('Orchestrate')
   await expect(page.getByRole('button', { name: '收起导航' })).toBeVisible()
-  await expect(page.getByTestId('panel-sessions')).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Orchestrate', level: 1 })).toBeVisible()
+  await expect(page.getByRole('tabpanel', { name: '对话' })).toBeVisible()
 })

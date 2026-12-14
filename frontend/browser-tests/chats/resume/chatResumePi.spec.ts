@@ -24,6 +24,7 @@ test('unavailable selected Pi file is reported without launching by ID', async (
   const history = path.join(path.dirname(server.configPath), 'session-history.json')
   const historyBefore = fs.readFileSync(history)
   await page.goto(server.baseURL)
+  await page.getByRole('tab', { name: 'chat', exact: true }).click()
   await page.getByRole('button', { name: '查看历史会话' }).click()
   const row = page.getByRole('row').filter({ hasText: 'Selected Pi history' })
   const offset = server.herdrCalls().length
@@ -57,6 +58,7 @@ test('Pi Resume shows confirmed default-workspace fallback and visible failure, 
   await retireChat(server, connection)
   server.setHerdrBehavior({ native_session: { agent: 'pi', source: 'herdr:pi', kind: 'path', value: native } })
   await page.goto(server.baseURL)
+  await page.getByRole('tab', { name: 'chat', exact: true }).click()
   await page.getByRole('button', { name: '查看历史会话' }).click()
   const row = page.getByRole('row').filter({ hasText: 'Historical Pi' })
   const response = page.waitForResponse((r) => r.url().endsWith('/api/chats/resume') && r.request().method() === 'POST')

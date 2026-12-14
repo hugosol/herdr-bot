@@ -27,20 +27,28 @@ test('empty bot list creates an independent-ID editable bundled draft and persis
   await open(page)
   expect(mapBefore).toEqual({})
   expect(inventory(root)).toEqual({})
-  await page.getByRole('button', { name: 'new', exact: true }).click()
+  await page.getByRole('button', { name: '新增 Bot', exact: true }).click()
   const id = page.getByLabel('Bot ID', { exact: true })
   const json = page.getByLabel('Bot 内容 JSON', { exact: true })
   await expect(id).toHaveValue('')
-  await expect(page.getByRole('checkbox', { name: 'visible', exact: true })).toBeChecked()
+  await expect(page.getByRole('checkbox', { name: '对 chief 可见（visible）', exact: true })).toBeChecked()
   expect(inventory(root)).toEqual({})
-  await page.getByRole('button', { name: 'cancel', exact: true }).click()
+  await page.getByRole('button', { name: '取消编辑', exact: true }).click()
   expect(inventory(root)).toEqual({})
   expect(inventory(maps)).toEqual(mapBefore)
   fs.writeFileSync(path.join(root, 'sentinel.json'), 'do not overwrite\n')
-  await page.getByRole('button', { name: 'new', exact: true }).click()
+  await page.getByRole('button', { name: '新增 Bot', exact: true }).click()
   await id.fill('../outside:weather\\id')
   await json.fill(JSON.stringify(content, null, 2))
-  await page.getByRole('button', { name: 'save', exact: true }).click()
+  page.once('dialog', dialog => {
+    expect(dialog.message()).toContain('放弃尚未保存的 Bot 修改')
+    return dialog.dismiss()
+  })
+  await page.getByRole('button', { name: '取消编辑', exact: true }).click()
+  await expect(id).toHaveValue('../outside:weather\\id')
+  await expect(json).toHaveValue(JSON.stringify(content, null, 2))
+  expect(inventory(root)).toEqual({ 'sentinel.json': 'do not overwrite\n' })
+  await page.getByRole('button', { name: '保存 Bot', exact: true }).click()
   const preview = page.getByRole('region', { name: 'Bot 预览', exact: true })
   await expect(preview).toContainText('../outside:weather\\id')
   await expect(preview).toContainText('只核对账目，不查询天气')
@@ -66,7 +74,7 @@ test('chief visibility toggles, persists on reload, and never removes the Bot fr
   const file = path.join(root, 'legacy.json')
   fs.writeFileSync(file, JSON.stringify({ ...content, id }))
   const list = page.getByRole('region', { name: '共享 Bot 列表', exact: true })
-  const toggle = page.getByRole('button', { name: 'visible', exact: true })
+  const toggle = page.getByRole('button', { name: '对 chief 可见（visible）', exact: true })
   const form = page.getByRole('form', { name: 'Bot 编辑', exact: true })
   const colors: string[] = []
   for (const visible of [false, true]) {
@@ -85,8 +93,8 @@ test('chief visibility toggles, persists on reload, and never removes the Bot fr
   }
   await open(page)
   await list.getByRole('button', { name: `人工审计 · ${id}`, exact: true }).click()
-  await page.getByRole('button', { name: 'edit', exact: true }).click()
-  await expect(page.getByRole('checkbox', { name: 'visible', exact: true })).toBeChecked()
+  await page.getByRole('button', { name: '编辑 Bot', exact: true }).click()
+  await expect(page.getByRole('checkbox', { name: '对 chief 可见（visible）', exact: true })).toBeChecked()
   expect(colors[0]).not.toBe(colors[1])
 })
 
@@ -101,7 +109,7 @@ test('editing loads only real content, keeps immutable identity and original fil
   fs.writeFileSync(file, JSON.stringify({ ...content, id: 'audit-only' }))
   await open(page)
   await page.getByRole('button', { name: '人工审计 · audit-only', exact: true }).click()
-  await page.getByRole('button', { name: 'edit', exact: true }).click()
+  await page.getByRole('button', { name: '编辑 Bot', exact: true }).click()
   const id = page.getByLabel('Bot ID', { exact: true })
   await expect(id).toHaveValue('audit-only')
   await expect(id).toHaveAttribute('readonly', '')
@@ -109,7 +117,7 @@ test('editing loads only real content, keeps immutable identity and original fil
   expect(JSON.parse(await json.inputValue())).toEqual(content)
   const updated = { name: '', when: '按需核对', description: '审计新版本', input_rule: '原始凭据', output_rule: '独立核对意见', visible: true }
   await json.fill(JSON.stringify(updated))
-  await page.getByRole('button', { name: 'save', exact: true }).click()
+  await page.getByRole('button', { name: '保存 Bot', exact: true }).click()
   await expect(page.getByRole('region', { name: 'Bot 预览', exact: true })).toContainText('审计新版本')
   expect(inventory(root)).toEqual({ 'personal-filename.JSON': expect.any(String) })
   expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toEqual({ ...updated, id: 'audit-only' })
@@ -136,7 +144,7 @@ test('invalid bot content cannot bypass validation and keeps the original ID and
   await open(page)
   const before = inventory(root)
   await page.getByRole('button', { name: '人工审计 · invalid-candidate', exact: true }).click()
-  await page.getByRole('button', { name: 'edit', exact: true }).click()
+  await page.getByRole('button', { name: '编辑 Bot', exact: true }).click()
   const edit = await (await page.request.post(`${server.baseURL}/api/scheduler/bots/edit`, { data: { id: 'invalid-candidate' } })).json()
   const id = page.getByLabel('Bot ID', { exact: true }), json = page.getByLabel('Bot 内容 JSON', { exact: true })
   const cases: { raw: string; diagnostic: string }[] = [
@@ -163,7 +171,7 @@ test('invalid bot content cannot bypass validation and keeps the original ID and
   }
   for (const item of cases) {
     await json.fill(item.raw)
-    await page.getByRole('button', { name: 'save', exact: true }).click()
+    await page.getByRole('button', { name: '保存 Bot', exact: true }).click()
     await expect(page.getByRole('alert')).toContainText(item.diagnostic)
     await expect(id).toHaveValue('invalid-candidate')
     await expect(json).toHaveValue(item.raw)
@@ -177,7 +185,7 @@ test('invalid bot content cannot bypass validation and keeps the original ID and
   }
   const validEmpty = { name: '', when: '', description: '', input_rule: '', output_rule: '' }
   await json.fill(JSON.stringify(validEmpty))
-  await page.getByRole('button', { name: 'save', exact: true }).click()
+  await page.getByRole('button', { name: '保存 Bot', exact: true }).click()
   await expect(page.getByRole('region', { name: 'Bot 预览', exact: true })).toContainText('invalid-candidate')
   expect((await (await page.request.get(`${server.baseURL}/api/scheduler/bots`)).json()).bots).toEqual([{ ...validEmpty, id: 'invalid-candidate', visible: true }])
 })
@@ -216,7 +224,7 @@ test('Bot save rejects legacy title fields and reads back only the name contract
 test('confirmed Bot save ends the draft even when catalog delivery fails, and explicit refresh recovers', async ({ page }) => {
   server = await startServer({ separateCwd: true })
   await open(page)
-  await page.getByRole('button', { name: 'new', exact: true }).click()
+  await page.getByRole('button', { name: '新增 Bot', exact: true }).click()
   await page.getByLabel('Bot ID', { exact: true }).fill('saved-before-refresh-failure')
   const saved = { ...content, name: '目录恢复后可见', description: '真实提交后的独立内容', visible: true }
   await page.getByLabel('Bot 内容 JSON', { exact: true }).fill(JSON.stringify(saved))
@@ -225,14 +233,14 @@ test('confirmed Bot save ends the draft even when catalog delivery fails, and ex
     expect(response.ok()).toBe(true)
     await route.abort('failed')
   }, { times: 1 })
-  await page.getByRole('button', { name: 'save', exact: true }).click()
+  await page.getByRole('button', { name: '保存 Bot', exact: true }).click()
   await expect(page.getByRole('form', { name: 'Bot 编辑', exact: true })).toHaveCount(0)
   await expect(page.getByRole('alert')).toContainText(/已保存/)
   await expect(page.getByRole('alert')).toContainText(/刷新/)
   await expect(page.getByRole('region', { name: 'Bot 预览', exact: true })).toContainText(saved.description)
   const catalog = await page.request.get(`${server.baseURL}/api/scheduler/bots`)
   expect((await catalog.json()).bots).toEqual([{ ...saved, id: 'saved-before-refresh-failure' }])
-  await page.getByRole('button', { name: 'refresh', exact: true }).click()
+  await page.getByRole('button', { name: '刷新全部', exact: true }).click()
   const listing = page.getByRole('region', { name: '共享 Bot 列表', exact: true })
   await expect(listing.getByRole('button', { name: '目录恢复后可见 · saved-before-refresh-failure', exact: true })).toBeVisible()
   await expect(page.getByRole('alert')).toHaveCount(0)
@@ -243,7 +251,7 @@ test('confirmed Bot save ends the draft even when catalog delivery fails, and ex
 test('a committed Bot save whose response is lost retains the exact draft and reports an unconfirmed result', async ({ page }) => {
   server = await startServer({ separateCwd: true })
   await open(page)
-  await page.getByRole('button', { name: 'new', exact: true }).click()
+  await page.getByRole('button', { name: '新增 Bot', exact: true }).click()
   const id = 'committed-without-response'
   const raw = '\n' + JSON.stringify({ ...content, description: '响应丢失但文件已提交', visible: true }, null, 3) + '\n'
   await page.getByLabel('Bot ID', { exact: true }).fill(id)
@@ -253,7 +261,7 @@ test('a committed Bot save whose response is lost retains the exact draft and re
     expect(response.ok()).toBe(true)
     await route.abort('failed')
   }, { times: 1 })
-  await page.getByRole('button', { name: 'save', exact: true }).click()
+  await page.getByRole('button', { name: '保存 Bot', exact: true }).click()
   await expect(page.getByRole('alert')).toContainText(/无法确认|结果.*未知/)
   await expect(page.getByRole('alert')).toContainText(/核实/)
   await expect(page.getByLabel('Bot ID', { exact: true })).toHaveValue(id)
@@ -284,11 +292,11 @@ test('global duplicate and concurrent same-ID creation reject without overwritin
   const before = inventory(root)
   expect(Object.keys(before)).toHaveLength(1)
   expect(JSON.parse(Object.values(before)[0])).toEqual(winner)
-  await page.getByRole('button', { name: 'new', exact: true }).click()
+  await page.getByRole('button', { name: '新增 Bot', exact: true }).click()
   const raw = '  ' + JSON.stringify(content) + '\n'
   await page.getByLabel('Bot ID', { exact: true }).fill('one-global-id')
   await page.getByLabel('Bot 内容 JSON', { exact: true }).fill(raw)
-  await page.getByRole('button', { name: 'save', exact: true }).click()
+  await page.getByRole('button', { name: '保存 Bot', exact: true }).click()
   await expect(page.getByRole('alert')).toContainText('ID 已存在')
   await expect(page.getByLabel('Bot ID', { exact: true })).toHaveValue('one-global-id')
   await expect(page.getByLabel('Bot 内容 JSON', { exact: true })).toHaveValue(raw)
@@ -317,7 +325,7 @@ test('two clients and external modification or removal reject stale bot drafts a
     fs.writeFileSync(file, JSON.stringify({ ...content, id: 'revision-id' }))
     await open(page)
     await page.getByRole('button', { name: '人工审计 · revision-id', exact: true }).click()
-    await page.getByRole('button', { name: 'edit', exact: true }).click()
+    await page.getByRole('button', { name: '编辑 Bot', exact: true }).click()
     await expect(page.getByLabel('Bot ID', { exact: true })).toHaveValue('revision-id')
     const edit = await (await page.request.post(`${server.baseURL}/api/scheduler/bots/edit`, { data: { id: 'revision-id' } })).json()
     await page.getByLabel('Bot 内容 JSON', { exact: true }).fill(raw)
@@ -325,16 +333,16 @@ test('two clients and external modification or removal reject stale bot drafts a
       const other = await context.newPage()
       await open(other)
       await other.getByRole('button', { name: '人工审计 · revision-id', exact: true }).click()
-      await other.getByRole('button', { name: 'edit', exact: true }).click()
+      await other.getByRole('button', { name: '编辑 Bot', exact: true }).click()
       await other.getByLabel('Bot 内容 JSON', { exact: true }).fill(JSON.stringify({ ...content, description: '第二客户端的新版本' }))
-      await other.getByRole('button', { name: 'save', exact: true }).click()
+      await other.getByRole('button', { name: '保存 Bot', exact: true }).click()
       await expect(other.getByRole('region', { name: 'Bot 预览', exact: true })).toContainText('第二客户端的新版本')
       await other.close()
     } else if (mode === 'external-change') {
       fs.writeFileSync(file, JSON.stringify({ ...content, id: 'revision-id', description: '外部编辑器的新版本' }) + '\n')
     } else fs.unlinkSync(file)
     const newer = inventory(root)
-    await page.getByRole('button', { name: 'save', exact: true }).click()
+    await page.getByRole('button', { name: '保存 Bot', exact: true }).click()
     await expect(page.getByRole('alert')).toContainText('重新加载')
     await expect(page.getByLabel('Bot ID', { exact: true })).toHaveValue('revision-id')
     await expect(page.getByLabel('Bot 内容 JSON', { exact: true })).toHaveValue(raw)
@@ -344,7 +352,7 @@ test('two clients and external modification or removal reject stale bot drafts a
     expect((await stale.json()).message).toContain('重新加载')
     expect(inventory(root)).toEqual(newer)
     page.once('dialog', dialog => dialog.accept())
-    await page.getByRole('button', { name: 'cancel', exact: true }).click()
+    await page.getByRole('button', { name: '取消编辑', exact: true }).click()
   }
 })
 
@@ -353,7 +361,7 @@ test('two clients and external modification or removal reject stale bot drafts a
 test('a controlled filesystem write failure preserves the ID and raw JSON until retry succeeds', async ({ page }) => {
   server = await startServer({ separateCwd: true })
   await open(page)
-  await page.getByRole('button', { name: 'new', exact: true }).click()
+  await page.getByRole('button', { name: '新增 Bot', exact: true }).click()
   const root = path.join(server.cwd, 'meta-data/bots'), before = inventory(root)
   const raw = '  ' + JSON.stringify(content, null, 4) + '\n'
   await page.getByLabel('Bot ID', { exact: true }).fill('write-denied')
@@ -361,7 +369,7 @@ test('a controlled filesystem write failure preserves the ID and raw JSON until 
   const user = execFileSync('whoami.exe', [], { encoding: 'utf8' }).trim()
   try {
     execFileSync('icacls.exe', [root, '/deny', `${user}:(WD)`])
-    await page.getByRole('button', { name: 'save', exact: true }).click()
+    await page.getByRole('button', { name: '保存 Bot', exact: true }).click()
     await expect(page.getByRole('alert')).toContainText('写入失败')
     await expect(page.getByLabel('Bot ID', { exact: true })).toHaveValue('write-denied')
     await expect(page.getByLabel('Bot 内容 JSON', { exact: true })).toHaveValue(raw)
@@ -371,7 +379,7 @@ test('a controlled filesystem write failure preserves the ID and raw JSON until 
     expect((await response.json()).message).toContain('写入失败')
     expect(inventory(root)).toEqual(before)
   } finally { execFileSync('icacls.exe', [root, '/remove:d', user]) }
-  await page.getByRole('button', { name: 'save', exact: true }).click()
+  await page.getByRole('button', { name: '保存 Bot', exact: true }).click()
   await expect(page.getByRole('region', { name: 'Bot 预览', exact: true })).toContainText('write-denied')
 })
 
@@ -390,7 +398,7 @@ test('modified bot drafts confirm bot selection, return, tab and server navigati
     if (await page.getByTestId('server-back').isVisible()) await page.getByTestId('server-back').click()
     await page.getByTestId('tab-scheduler').click()
     await page.getByTestId('tab-bot').click()
-    await page.getByRole('button', { name: 'new', exact: true }).click()
+    await page.getByRole('button', { name: '新增 Bot', exact: true }).click()
     await page.getByLabel('Bot ID', { exact: true }).fill('unsaved-identity')
     await page.getByLabel('Bot 内容 JSON', { exact: true }).fill(raw)
     await expect(page.getByTestId('tab-bot')).toHaveAttribute('aria-selected', 'true')
@@ -416,7 +424,7 @@ test('modified bot drafts confirm bot selection, return, tab and server navigati
       else if (action === 'server') await page.getByTestId('server-button').click()
       else if (action === 'list') await destination.click()
       else if (action === 'map') await page.getByTestId('tab-scheduler').click()
-      else await page.getByRole('button', { name: 'refresh', exact: true }).click()
+      else await page.getByRole('button', { name: '刷新全部', exact: true }).click()
     }
     page.once('dialog', dialog => { expect(dialog.type()).toBe('confirm'); return dialog.dismiss() })
     await exit()
@@ -447,7 +455,7 @@ test('modified bot drafts confirm bot selection, return, tab and server navigati
   }
   await page.getByTestId('server-back').click()
   await page.getByTestId('tab-bot').click()
-  await page.getByRole('button', { name: 'new', exact: true }).click()
+  await page.getByRole('button', { name: '新增 Bot', exact: true }).click()
   await page.getByLabel('Bot ID', { exact: true }).fill('native-refresh-draft')
   await page.getByLabel('Bot 内容 JSON', { exact: true }).fill(raw)
   // A cancelled reload has no load event; dispatch the browser command without
@@ -467,7 +475,9 @@ test('modified bot drafts confirm bot selection, return, tab and server navigati
   expect(acceptedDialog.type()).toBe('beforeunload')
   await acceptedDialog.accept()
   await acceptedReload
+  // The accepted history link remains in the URL while viewing the Bot draft.
   await expect(page.getByTestId('tab-sessions')).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByRole('table', { name: '历史会话目录' })).toContainText('导航目标会话')
   expect(inventory(root)).toEqual(before)
 })
 
@@ -491,9 +501,9 @@ test('saving a shared capability updates all references and tab refresh invalida
   await page.getByRole('region', { name: '节点列表', exact: true }).getByRole('button', { name: '核对账目 A', exact: true }).click()
   await page.getByTestId('tab-bot').click()
   await page.getByRole('region', { name: '共享 Bot 列表', exact: true }).getByRole('button', { name: '人工审计 · shared-audit', exact: true }).click()
-  await page.getByRole('button', { name: 'edit', exact: true }).click()
+  await page.getByRole('button', { name: '编辑 Bot', exact: true }).click()
   await page.getByLabel('Bot 内容 JSON', { exact: true }).fill(JSON.stringify({ ...content, name: '共享能力新版', description: '三个引用者均看到新版核对说明' }))
-  await page.getByRole('button', { name: 'save', exact: true }).click()
+  await page.getByRole('button', { name: '保存 Bot', exact: true }).click()
   await expect(page.getByRole('region', { name: 'Bot 预览', exact: true })).toContainText('三个引用者均看到新版核对说明')
   await page.getByTestId('tab-scheduler').click()
   await expect(page.getByRole('region', { name: '节点列表', exact: true }).getByRole('button', { name: '核对账目 A', exact: true })).toHaveAttribute('aria-pressed', 'true')

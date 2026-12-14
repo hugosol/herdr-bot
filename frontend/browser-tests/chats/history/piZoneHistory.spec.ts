@@ -60,6 +60,7 @@ test('Pi managed startup survives page close and retains history after retiremen
   const reopened = await browser.newPage()
   try {
     await reopened.goto(server!.baseURL)
+    await reopened.getByRole('tab', { name: 'chat', exact: true }).click()
     await expect(reopened.getByTestId('session-board')).toContainText('Connect display name')
     await reopened.getByRole('button', { name: '查看历史会话' }).click()
     await expect(reopened.getByRole('row').filter({ hasText: 'Connect display name' })).toBeVisible()

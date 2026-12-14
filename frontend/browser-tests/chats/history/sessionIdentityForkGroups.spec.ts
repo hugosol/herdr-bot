@@ -53,6 +53,7 @@ test('session-identity-fork-groups: P12 P13 P14 P47 groups, separate ungrouped r
   expect(before.filter((entry: { chatId?: string }) => entry.chatId === undefined).map((entry: { records: { sessionId: string }[] }) => entry.records.map(record => record.sessionId))).toEqual(expect.arrayContaining([['unresolved-one'], ['unresolved-two']]))
 
   await page.goto(host.baseURL)
+  await page.getByRole('tab', { name: 'chat', exact: true }).click()
   await page.getByRole('button', { name: '查看历史会话' }).click()
   const table = page.getByRole('table', { name: '历史会话目录' })
   const row = table.getByRole('row').filter({ has: page.getByRole('cell', { name: 'Main branch', exact: true }) })
@@ -81,6 +82,7 @@ test('session-identity-fork-groups: P12 P13 P14 P47 groups, separate ungrouped r
   expect(after.find((entry: { chatId?: string }) => entry.chatId === first.chatId)).toEqual({ ...group, memo })
   expect(after.filter((entry: { chatId?: string }) => entry.chatId !== first.chatId)).toEqual(before.filter((entry: { chatId?: string }) => entry.chatId !== first.chatId))
   await page.reload()
+  await page.getByRole('tab', { name: 'chat', exact: true }).click()
   await page.getByRole('button', { name: '查看历史会话' }).click()
   await expect(row.locator('.history-memo__text')).toHaveText(memo)
   await expect(row.getByRole('listitem')).toHaveCount(2)
@@ -105,6 +107,7 @@ test('normal Chat metadata persists independently of native branch facts', async
     version: 1, chats: [chat], sessions: records,
   }))
   await page.goto(host.baseURL)
+  await page.getByRole('tab', { name: 'chat', exact: true }).click()
   await page.getByRole('button', { name: '查看历史会话' }).click()
   const table = page.getByRole('table', { name: '历史会话目录' })
   const row = table.getByRole('row').filter({ has: page.getByText('Chat display title', { exact: true }) })
@@ -124,6 +127,7 @@ test('normal Chat metadata persists independently of native branch facts', async
   expect(saved.chats[0].root).toBeUndefined()
   expect(saved.sessions).toEqual(records)
   await page.reload()
+  await page.getByRole('tab', { name: 'chat', exact: true }).click()
   await page.getByRole('button', { name: '查看历史会话' }).click()
   await expect(row.locator('[data-label="名称"]')).toContainText('Chat display title')
   for (const width of [1440, 768, 390]) {
@@ -157,6 +161,7 @@ test('ordinary same-Chat sessions retain independent cards and Resume availabili
   expect(available.chatId).toBe(main.chatId)
   await retireChat(host, available)
   await page.goto(host.baseURL)
+  await page.getByRole('tab', { name: 'chat', exact: true }).click()
   await expect(page.getByTestId('session-card')).toHaveCount(2)
   await expect(page.getByTestId('session-native-id')).toHaveText(['scope-root', 'scope-fork'])
   await page.getByRole('button', { name: '查看历史会话' }).click()

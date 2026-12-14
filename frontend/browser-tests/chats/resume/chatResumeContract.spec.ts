@@ -23,6 +23,7 @@ for (const kind of ['pi', 'omp'] as const) {
     expect(register.status).toBe(200)
     await retireChat(server, await register.json())
     await page.goto(server.baseURL)
+    await page.getByRole('tab', { name: 'chat', exact: true }).click()
     await page.getByRole('button', { name: '查看历史会话' }).click()
     const row = page.getByRole('row').filter({ hasText: 'Structured timeout' })
     const response = page.waitForResponse(r => r.url().endsWith('/api/chats/resume') && r.request().method() === 'POST')
@@ -77,6 +78,7 @@ for (const kind of ['pi', 'omp'] as const) {
     await readHistory()
     server.setHerdrBehavior({ native_session: { agent: kind, source: `herdr:${kind}`, kind: 'path', value: native } })
     await page.goto(server.baseURL)
+    await page.getByRole('tab', { name: 'chat', exact: true }).click()
     await page.getByRole('button', { name: '查看历史会话' }).click()
     // Names deliberately collide; the independently seeded first-recorded
     // timestamp identifies the public row without requiring IDs to be displayed.
@@ -113,6 +115,7 @@ for (const kind of ['pi', 'omp'] as const) {
 
     server.setHerdrBehavior({ agents: [started], native_session: { agent: kind, source: `herdr:${kind}`, kind: 'path', value: native }, fail_agent_focus: true })
     await page.goto(server.baseURL)
+    await page.getByRole('tab', { name: 'chat', exact: true }).click()
     await page.getByRole('button', { name: '查看历史会话' }).click()
     const failedResponse = page.waitForResponse(r => r.url().endsWith('/api/chats/resume') && r.request().method() === 'POST')
     await row.getByRole('button', { name: 'Resume', exact: true }).click()

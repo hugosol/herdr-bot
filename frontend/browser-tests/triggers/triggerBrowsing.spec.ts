@@ -70,7 +70,7 @@ test('browses configured Trigger definitions without changing files or executing
     await expect(row).toBeFocused()
 
     await page.setViewportSize({ width: 320, height: 720 })
-    await page.getByRole('button', { name: '收起导航' }).click()
+    await expect(page.getByRole('button', { name: '展开导航' })).toHaveAttribute('aria-expanded', 'false')
     await expect(page.getByRole('tab', { name: 'trigger', exact: true })).toBeInViewport()
     await expect(row).toBeVisible()
     await page.screenshot({ path: testInfo.outputPath('trigger-mobile-list.png'), fullPage: true, animations: 'disabled' })
@@ -95,6 +95,13 @@ test('creates Trigger rules from an empty list using the shared editor without d
   const server = await startServer({ separateCwd: true, herdr: {} })
   try {
     const triggerFile = path.join(path.dirname(server.configPath), 'meta-data', 'triggers.json')
+    const metadata = path.join(server.cwd, 'meta-data')
+    fs.mkdirSync(path.join(metadata, 'bots'), { recursive: true })
+    fs.mkdirSync(path.join(metadata, 'workflow-maps'), { recursive: true })
+    fs.writeFileSync(path.join(metadata, 'bots', 'review.json'), JSON.stringify({
+      id: 'review', name: 'Review Bot', when: '', description: '', input_rule: '', output_rule: '', map_file: 'review.json',
+    }))
+    fs.writeFileSync(path.join(metadata, 'workflow-maps', 'review.json'), JSON.stringify({ title: 'Review', description: '', nodes: {} }))
     await page.goto(`${server.baseURL}?layout=expanded`)
     await page.getByRole('tab', { name: 'trigger', exact: true }).click()
     const panel = page.getByRole('tabpanel', { name: 'trigger', exact: true })
@@ -114,6 +121,22 @@ test('creates Trigger rules from an empty list using the shared editor without d
     const id = await panel.getByRole('heading', { level: 2 }).innerText()
     expect(id).toMatch(/^trigger-[0-9-]+$/)
     await expect(panel.getByRole('heading', { level: 2 })).toBeFocused()
+    await page.setViewportSize({ width: 390, height: 844 })
+    const launch = panel.getByRole('button', { name: '编辑发起配置' })
+    await launch.click()
+    const dialog = page.getByRole('dialog', { name: '发起配置' })
+    await dialog.getByLabel('发起类型').selectOption('map')
+    await dialog.getByLabel('Bot', { exact: true }).selectOption({ label: 'Review Bot' })
+    const input = dialog.getByLabel('本次要求')
+    await input.fill('first draft')
+    for (const field of [dialog.getByLabel('管理者 Task'), dialog.getByLabel('管理者 zone'), input]) {
+      expect(await field.evaluate(element => element.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44)
+    }
+    expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
+    await page.keyboard.press('Escape')
+    await expect(launch).toBeFocused()
+    await expect(panel.getByRole('button', { name: '保存规则' })).toBeDisabled()
+    expect(fs.existsSync(triggerFile)).toBe(false)
     await panel.getByLabel('动作类型').selectOption('send_message')
     await panel.getByLabel('消息目标').selectOption('chat')
     await expect(panel.getByRole('button', { name: '保存规则' })).toBeDisabled()

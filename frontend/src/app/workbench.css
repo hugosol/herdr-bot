@@ -16,9 +16,9 @@
 .work-heading.nier-toolbar { gap: 6px 20px; margin: 0 0 20px; }
 .work-heading p { margin: 0 auto 0 0; color: var(--nier-muted); }
 .work-actions, .work-results { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.workbench :is(.work-actions, .work-results) .nier-button { border-radius: 0; min-height: 44px; }
-.workbench .work-actions .work-delete { color: var(--nier-negative); }
-.workbench .work-actions .work-delete:enabled:hover { background: var(--nier-negative-bg); }
+.workbench :is(.work-actions, .work-results) .nier-button,
+.workbench .zone-dialog:not(.nier-dialog) > .zone-dialog__actions .nier-button,
+.entity-group-dialog .nier-button { border-radius: 0; }
 .work-detail { min-width: 0; background: var(--nier-surface); padding: var(--work-pad); overflow-wrap: anywhere; }
 .work-filters { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 12px; margin-bottom: 16px; }
 .work-filters label { display: grid; gap: 6px; min-width: 0; flex: 1 1 120px; max-width: 180px; font-size: 13px; color: var(--nier-muted); }
@@ -85,6 +85,7 @@
   .work-option, .work-option::before, .work-option::after { transition: none; }
 }
 @media (forced-colors: active) {
+  .work-visibility[aria-pressed='true'] span { forced-color-adjust: none; background: Highlight; border-color: Highlight; }
   .work-option::before { background: Highlight; }
   .work-option::after { border-color: Highlight; }
   .workbench .work-option:is([aria-pressed='true'], [aria-current='step'], :focus-visible, :is(button, summary):active, :enabled:hover, summary:hover),

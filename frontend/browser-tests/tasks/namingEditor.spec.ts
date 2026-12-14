@@ -42,7 +42,7 @@ test('顶层标签、变量块增删、光标插入和下拉开字对比度', as
   server = await startServer()
   await page.goto(`${server.baseURL}?layout=expanded`)
 
-  await expect(page.getByTestId('tab-sessions')).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByTestId('tab-orchestrate')).toHaveAttribute('aria-selected', 'true')
 
   await page.getByTestId('tab-tasks').click()
   await expect(page.getByTestId('task-empty')).toBeVisible()

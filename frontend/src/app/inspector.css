@@ -7,6 +7,7 @@
 .inspector {
   --nier-control-radius: 0px;
   --inspector-indent: 16px;
+  --inspector-row-height: 34px;
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -21,7 +22,7 @@
 .inspector-meta, .inspector-actions { display: flex; align-items: center; flex-wrap: wrap; min-width: 0; gap: 4px 12px; }
 .inspector-meta { flex: 1 1 240px; color: var(--nier-muted); }
 .inspector-actions { margin-left: auto; gap: 8px; }
-.inspector .nier-button { min-width: 0; padding-inline: 12px; }
+.inspector .nier-button { min-width: 44px; padding-inline: 12px; overflow-wrap: anywhere; }
 .inspector-sheet { min-width: 0; background: var(--nier-raised); border: var(--nier-panel-edge); }
 .inspector-bar {
   display: flex;
@@ -43,8 +44,12 @@
   border-left: 1px solid var(--nier-control);
 }
 .inspector :is(button, summary, [tabindex='-1']):focus-visible { outline: 2px solid var(--nier-info); outline-offset: -2px; }
+.inspector .nier-button[data-variant='primary']:focus-visible { outline-color: currentColor; }
 .inspector-note { margin: 0; padding: 12px 16px; color: var(--nier-muted); }
 .inspector-note[role='alert'] { background: var(--nier-negative-bg); color: var(--nier-negative); }
+@media (max-width: 720px), (any-pointer: coarse) {
+  .inspector { --inspector-row-height: 44px; }
+}
 @media (max-width: 720px) {
   .inspector { --inspector-indent: 12px; gap: 12px; }
   .inspector .inspector-heading { gap: 8px; }

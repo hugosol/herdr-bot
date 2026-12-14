@@ -215,17 +215,17 @@ export function SchedulerPanel({ active, view, onViewChange, navigationGuard, on
     {draft.kind === 'Bot' && <BotTargetSelect content={draft.content} disabled={editingBusy} onChange={content => editDraft({ content })} />}
     {draft.kind === 'Bot' && <><label htmlFor="definition-content-json">Bot 内容 JSON</label><textarea id="definition-content-json" aria-label="Bot 内容 JSON" spellCheck={false} value={draft.content} disabled={editingBusy} onChange={(event) => editDraft({ content: event.target.value })} /></>}
     <div className="scheduler-actions work-actions">
-      <NierButton type="submit" variant="primary" disabled={editingBusy}>{draft.kind === 'Bot' ? 'save' : '保存 node'}</NierButton>
-      <NierButton disabled={editingBusy} onClick={abandonDraft}>{draft.kind === 'Bot' ? 'cancel' : '放弃编辑'}</NierButton>
+      <NierButton type="submit" variant="primary" disabled={editingBusy}>保存 {draft.kind}</NierButton>
+      <NierButton disabled={editingBusy} onClick={abandonDraft}>{draft.kind === 'Bot' ? '取消编辑' : '放弃编辑'}</NierButton>
       {draft.kind === 'node' && <NierButton disabled={editingBusy} onClick={closeNode}>返回 Map</NierButton>}
     </div>
   </form>
 
-  const refreshButton = <NierButton variant="quiet" disabled={busy || editingBusy} onClick={refreshAll}>{botView ? 'refresh' : '刷新全部'}</NierButton>
+  const refreshButton = <NierButton variant="quiet" disabled={busy || editingBusy} onClick={refreshAll}>刷新全部</NierButton>
 
-  return <section ref={schedulerRoot} className={`workbench scheduler${!botView ? ' scheduler-workspace' : ''}`} aria-label="Map 目录" data-node-open={selectedId !== null || draft?.kind === 'node' ? 'true' : undefined} data-directory-open={directoryOpen || file === null ? 'true' : undefined}>
+  return <section ref={schedulerRoot} className={`workbench scheduler${!botView ? ' scheduler-workspace' : ''}`} aria-label={botView ? 'Bot 目录' : 'Map 目录'} data-node-open={selectedId !== null || draft?.kind === 'node' ? 'true' : undefined} data-directory-open={directoryOpen || file === null ? 'true' : undefined}>
     {botView ? <WorkbenchHeading title="Bot" headingRef={botHeading} description="管理共享 Bot 的执行目标与输入输出规则。">
-      {!draft && <NierButton variant={botDetailOpen ? 'secondary' : 'primary'} disabled={editingBusy} onClick={() => void beginEdit(null)}>new</NierButton>}
+      {!draft && <NierButton variant={botDetailOpen ? 'secondary' : 'primary'} disabled={editingBusy} onClick={() => void beginEdit(null)}>新增 Bot</NierButton>}
       {refreshButton}
     </WorkbenchHeading> : <WorkbenchHeading title="Scheduler" description="Map 定义与节点编排。">
       <NierButton className="scheduler-directory-toggle" aria-expanded={directoryOpen || file === null} aria-controls="scheduler-map-directory" onClick={() => setDirectoryOpen(value => !value)}>Map 目录</NierButton>
@@ -255,11 +255,10 @@ export function SchedulerPanel({ active, view, onViewChange, navigationGuard, on
               {botGroups.map(name => <option key={name} value={'group:' + name}>{name}</option>)}
               {botGroup.startsWith('group:') && !botGroups.includes(botGroup.slice(6)) && <option value={botGroup}>{botGroup.slice(6)}（已无 Bot）</option>}
             </select></label>
-            {bots.kind === 'ready' && <div className="work-results">
-              <VisibilityFilter entity="Bot" pressed={visibleOnly} onToggle={() => setVisibleOnly(value => !value)} />
-              <p role="status">显示 {visibleBots.length} / {bots.bots.length} 个 Bot</p>
-              {(botFilter || botGroup !== 'all' || visibleOnly) && <NierButton variant="quiet" onClick={() => { setBotFilter(''); setBotGroup('all'); setVisibleOnly(false) }}>清除筛选</NierButton>}
-            </div>}
+            {bots.kind === 'ready' && <VisibilityFilter entity="Bot" matched={visibleBots.length} total={bots.bots.length}
+              visibleOnly={visibleOnly} onVisibilityChange={setVisibleOnly}
+              hasOtherFilters={botFilter !== '' || botGroup !== 'all'}
+              clearOtherFilters={() => { setBotFilter(''); setBotGroup('all') }} />}
           </div>
           {bots.kind === 'ready' && <>
             {bots.bots.length === 0 && !bots.problems?.length && <p data-testid="scheduler-bot-empty">共享 Bot 目录没有 Bot JSON 文件。</p>}
@@ -272,7 +271,7 @@ export function SchedulerPanel({ active, view, onViewChange, navigationGuard, on
         <div className="work-detail scheduler-bot-main">
           {botDetailOpen && <NierButton className="scheduler-bot-back" disabled={editingBusy} onClick={returnToBotList}>← 返回 Bot 列表</NierButton>}
           {draft ? editor : botId === null ? <div className="scheduler-placeholder"><h3>选择一个 Bot</h3><p>从左侧列表选择 Bot，分别阅读 when、description、input_rule 与 output_rule。</p></div> : <>
-            {bot && !botProblem && <div className="scheduler-actions work-actions"><GroupButton name={bot.name} group={bot.group} names={bots.kind === 'ready' ? bots.bots.map(item => item.group) : []} disabled={editingBusy} onSave={group => changeGroup('bots', bot.id, group)} /><NierButton variant="primary" disabled={editingBusy} onClick={() => void beginEdit(bot.id)}>edit</NierButton><NierButton variant="quiet" className="work-delete" disabled={editingBusy} onClick={() => void removeBot()}>delete</NierButton></div>}
+            {bot && !botProblem && <div className="scheduler-actions work-actions"><GroupButton name={bot.name} group={bot.group} names={bots.kind === 'ready' ? bots.bots.map(item => item.group) : []} disabled={editingBusy} onSave={group => changeGroup('bots', bot.id, group)} /><NierButton variant="primary" disabled={editingBusy} onClick={() => void beginEdit(bot.id)}>编辑 Bot</NierButton><NierButton variant="danger" className="work-delete" disabled={editingBusy} onClick={() => void removeBot()}>删除 Bot</NierButton></div>}
             <section aria-label="Bot 预览" className="scheduler-details">
               {bots.kind === 'ready' && (botProblem
                 ? <p role="alert">共享 Bot {botId}：{botProblem.message}</p>
@@ -316,7 +315,7 @@ export function SchedulerPanel({ active, view, onViewChange, navigationGuard, on
             <NierButton disabled={editingBusy} onClick={() => void beginEdit(null, 'node')}>新增 node</NierButton>
             <NierButton disabled={editingBusy || rulesOpen} onClick={() => { setRulesOpen(true); setLaunchOpen(false) }}>编辑 Map 公开规则</NierButton>
           </>}
-          <NierButton variant="quiet" className="work-delete" disabled={editingBusy || deletingMap} onClick={requestMapDeletion}>删除 Map</NierButton>
+          <NierButton variant="danger" className="work-delete" disabled={editingBusy || deletingMap} onClick={requestMapDeletion}>删除 Map</NierButton>
           </>}
         </div>}
         {rulesOpen && file && !botView && !draft && <MapRulesEditor key={file} file={file} onClose={() => setRulesOpen(false)} onSaved={() => { setRulesOpen(false); refreshAll() }} />}
@@ -361,7 +360,7 @@ export function SchedulerPanel({ active, view, onViewChange, navigationGuard, on
               {draft?.kind === 'node' ? editor : selectedId !== null && Object.hasOwn(map.nodes, selectedId) ? <>
                 {!draft && <div className="scheduler-actions work-actions">
                   <NierButton variant="primary" disabled={editingBusy} onClick={() => void beginEdit(selectedId, 'node')}>修改 node</NierButton>
-                  <NierButton variant="quiet" className="work-delete" disabled={editingBusy} onClick={() => void removeSelectedNode()}>删除 node</NierButton>
+                  <NierButton variant="danger" className="work-delete" disabled={editingBusy} onClick={() => void removeSelectedNode()}>删除 node</NierButton>
                 </div>}
                 <MapNodeDetails key={`${file}:${selectedId}`} map={map} nodeId={selectedId} onSelect={selectRelatedNode} catalog={bots.kind === 'ready' ? bots : undefined} />
               </> : <div className="scheduler-placeholder"><h4>选择一个节点</h4><p>查看本次输入、zone ID 引用、前置依赖与共享 Bot。</p></div>}
@@ -381,8 +380,8 @@ export function SchedulerPanel({ active, view, onViewChange, navigationGuard, on
       {deleteMapError && <p role="alert">{deleteMapError}</p>}
       {deletingMap && <p role="status">正在删除，请勿重复提交……</p>}
       <div className="zone-dialog__actions">
-        <button type="button" className="zone-dialog__cancel" disabled={deletingMap} onClick={() => void removeMap()}>删除 Map</button>
-        <button type="button" className="zone-dialog__cancel" ref={cancelMapDeletion} autoFocus disabled={deletingMap} onClick={closeMapDeletion}>取消</button>
+        <NierButton variant="danger-confirm" disabled={deletingMap} onClick={() => void removeMap()}>删除 Map</NierButton>
+        <NierButton ref={cancelMapDeletion} autoFocus disabled={deletingMap} onClick={closeMapDeletion}>取消</NierButton>
       </div>
     </dialog>}
   </section>

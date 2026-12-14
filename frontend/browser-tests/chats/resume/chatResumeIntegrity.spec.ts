@@ -61,6 +61,7 @@ async function prepare(agent: 'omp' | 'pi', policy: Policy): Promise<Scenario> {
 }
 async function openHistory(page: Page, scenario: Scenario) {
   await page.goto(server!.baseURL)
+  await page.getByRole('tab', { name: 'chat', exact: true }).click()
   await page.getByRole('button', { name: '查看历史会话' }).click()
   return page.getByRole('row').filter({ hasText: scenario.name })
 }

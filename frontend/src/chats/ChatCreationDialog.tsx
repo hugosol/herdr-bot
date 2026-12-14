@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
+import { createPortal } from 'react-dom'
 
 import {
   createChat,
@@ -112,13 +113,46 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
   const [requestError, setRequestError] = useState<string | null>(null)
   const [observationError, setObservationError] = useState<string | null>(null)
   const previewSequence = useRef(0)
+  const dialog = useRef<HTMLDialogElement>(null)
   const body = useRef<HTMLDivElement>(null)
 
-  // The action bar stays visible; bring the response into view when its stage changes.
+  useLayoutEffect(() => {
+    const element = dialog.current!
+    element.showModal()
+    // Close before React removes the dialog so the browser restores its opener.
+    return () => element.close()
+  }, [])
+
+  useEffect(() => {
+    const viewport = window.visualViewport
+    const element = dialog.current!
+    if (!viewport) return
+    const fitKeyboard = () => {
+      if (viewport.scale !== 1) return
+      element.style.setProperty('--chat-height', viewport.height + 'px')
+      element.style.setProperty('--chat-top', viewport.offsetTop + 'px')
+      const focused = document.activeElement
+      if (focused && body.current?.contains(focused) && focused !== body.current) {
+        focused.scrollIntoView({ block: 'nearest' })
+      }
+    }
+    fitKeyboard()
+    viewport.addEventListener('resize', fitKeyboard)
+    viewport.addEventListener('scroll', fitKeyboard)
+    return () => {
+      viewport.removeEventListener('resize', fitKeyboard)
+      viewport.removeEventListener('scroll', fitKeyboard)
+    }
+  }, [])
+
+  // Long failures must start at the explanation, not at the end of the diagnostic.
   useEffect(() => {
     const panel = body.current
-    if (panel && (creation || requestError || observationError)) panel.scrollTop = panel.scrollHeight
-  }, [creation?.stage, requestError, observationError])
+    if (!panel || !(creation || requestError || observationError || loadError || previewError)) return
+    const alert = panel.querySelector('[role="alert"]')
+    if (alert) alert.scrollIntoView?.({ block: 'start' })
+    else panel.scrollTop = panel.scrollHeight
+  }, [creation?.stage, requestError, observationError, loadError, previewError])
 
   // 弹窗打开时读取后端共享 Task；没有 Task 时明确说明，而不是让确认按钮假装可用。
   useEffect(() => {
@@ -287,6 +321,7 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
     event.preventDefault()
     if (!canSubmit || preview === null || selection === undefined) return
 
+    body.current?.focus({ preventScroll: true })
     setSubmitting(true)
     setRequestError(null)
     setObservationError(null)
@@ -297,12 +332,14 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
         chatNameRule, ...initialMessage, model: selection.model, thinking: selection.thinking, prompt: override.prompt,
         ...(selectedTask?.taskType === 'chief' ? { purpose: 'chief' as const } : {}),
       })
+      // A dismissed launch continues on the server; its reply must not close a newer dialog.
+      if (!dialog.current) return
       setSubmitting(false)
       if (result.kind === 'ok') {
         onOrchestrateLaunched(result.value)
         onClose()
       } else {
-        setRequestError(result.kind === 'rejected' ? result.message : '无法确认 orchestrate Chat 已初始化；不会自动重试。')
+        setRequestError(result.kind === 'rejected' ? result.message : '无法确认 Orchestrate Chat 已初始化；不会自动重试。')
       }
       return
     }
@@ -338,18 +375,17 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
     }
   }
 
-  return (
-    <div className="zone-modal chat-modal">
-      <form
-        className="zone-dialog nier-sheet nier-form nier-dialog chat-dialog"
-        data-testid="chat-creation-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-label={zone ? `从 ${zone} 发起 Chat` : '发起 Chat'}
-        onSubmit={(event) => void submit(event)}
-      >
+  return createPortal(
+    <dialog
+      ref={dialog}
+      className="zone-modal--native chat-modal"
+      data-testid="chat-creation-dialog"
+      aria-label={zone ? `从 ${zone} 发起 Chat` : '发起 Chat'}
+      onCancel={event => { event.preventDefault(); onClose() }}
+    >
+      <form className="zone-dialog nier-sheet nier-form nier-dialog chat-dialog" onSubmit={event => void submit(event)}>
         <h2 className="zone-dialog__title">发起 Chat</h2>
-        <div className="chat-dialog__body" ref={body}>
+        <div className="chat-dialog__body" ref={body} role="region" aria-label="发起设置与结果" tabIndex={0}>
           {rerun && <p>重新发起来源：{rerun.agentType} · <code>{rerun.sessionId}</code>。不继承原 workflow 执行。</p>}
           {retroSelector !== undefined && <dl className="chat-result" aria-label="复盘记录">
             <div><dt>原生会话</dt><dd>{retroSelector.agentType} · <code>{retroSelector.sessionId}</code></dd></div>
@@ -590,6 +626,7 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
           </NierButton>
         </div>
       </form>
-    </div>
+    </dialog>,
+    document.body,
   )
 }

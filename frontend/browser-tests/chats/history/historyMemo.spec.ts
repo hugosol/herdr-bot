@@ -27,6 +27,7 @@ for (const width of [1280, 390]) {
       return (await response.json()).sessions[0].memo
     }
     await page.goto(server.baseURL)
+    await page.getByRole('tab', { name: 'chat', exact: true }).click()
     await page.getByRole('button', { name: '查看历史会话' }).click()
     const row = page.getByRole('row').filter({ hasText: 'Shared memo chat' })
     await row.getByRole('button', { name: '新增备忘' }).click()
@@ -83,6 +84,7 @@ for (const width of [1280, 390]) {
     await row.getByRole('button', { name: '取消', exact: true }).click()
     expect(await readMemo()).toBe(memo)
     await page.reload()
+    await page.getByRole('tab', { name: 'chat', exact: true }).click()
     await page.getByRole('button', { name: '查看历史会话' }).click()
     await expect(row.locator('.history-memo__text')).toHaveText(memo)
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
@@ -92,6 +94,7 @@ for (const width of [1280, 390]) {
     try {
       const other = await device.newPage()
       await other.goto(server.baseURL)
+      await other.getByRole('tab', { name: 'chat', exact: true }).click()
       await other.getByRole('button', { name: '查看历史会话' }).click()
       const shared = other.getByRole('row').filter({ hasText: 'Shared memo chat' })
       await expect(shared.locator('.history-memo__text')).toHaveText(memo)
@@ -101,6 +104,7 @@ for (const width of [1280, 390]) {
       await expect(shared.getByRole('textbox')).toHaveCount(0)
       expect(await readMemo()).toBe('')
       await page.goto(server.baseURL)
+      await page.getByRole('tab', { name: 'chat', exact: true }).click()
       await page.getByRole('button', { name: '查看历史会话' }).click()
       await row.getByRole('button', { name: '编辑备忘' }).click()
       await expect(editor).toHaveValue('')

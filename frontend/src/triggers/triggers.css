@@ -138,22 +138,8 @@
   cursor: pointer;
 }
 .trigger-condition-editor input[type='checkbox'] { margin: 0; width: 18px; height: 18px; accent-color: var(--nier-ink); }
-.trigger-run-fields :is(input:not([type='checkbox'], [type='radio']), select, textarea),
-.trigger-script-file :is(input, select) {
-  box-sizing: border-box;
-  width: 100%;
-  min-width: 0;
-  min-height: 44px;
-  padding: 9px 12px;
-  border: var(--nier-control-edge);
-  border-radius: var(--nier-control-radius);
-  background-color: var(--nier-surface);
-  color: var(--nier-ink);
-  font: inherit;
-  font-size: 16px;
-}
 .trigger-message-input, .trigger-run-fields textarea { resize: vertical; }
-.trigger-run-fields textarea { min-height: 6rem; }
+.nier-form .trigger-run-fields textarea { min-height: 6rem; }
 .trigger-save-actions { border-top: var(--nier-panel-edge); padding-top: 16px; justify-content: flex-end; }
 .trigger-save-actions p:not(.zone-error) { margin-right: auto; color: var(--nier-muted); font-size: 14px; }
 .trigger-save-actions .zone-error { box-sizing: border-box; flex-basis: 100%; border-radius: var(--nier-inset-radius); }

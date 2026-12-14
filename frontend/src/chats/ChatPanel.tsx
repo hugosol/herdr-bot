@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { NierButton } from '../app/NierButton'
 import { NierTitleText } from '../app/NierTitleText'
 import { SessionsPanel } from '../sessions/SessionsPanel'
-import { HistoryToolbar } from './HistoryToolbar'
+import { HistoryPagination, HistoryToolbar } from './HistoryToolbar'
 import { ResumeChat } from './ResumeChat'
 import { ChatCreationDialog } from './ChatCreationDialog'
 import type { SessionFeed } from '../sessions/sessionFeed'
@@ -67,6 +67,7 @@ function matchesHistory(chat: HistoryChat, search: string) {
 }
 
 function HistoryPanel({ feed, chatId }: { feed: SessionFeed; chatId?: string }) {
+  const panel = useRef<HTMLElement>(null)
   const [launch, setLaunch] = useState<HistoryLaunch | null>(null)
   const [page, setPage] = useState(1)
   const [query, setQuery] = useState('')
@@ -93,7 +94,10 @@ function HistoryPanel({ feed, chatId }: { feed: SessionFeed; chatId?: string }) 
   const matches = search && state.kind === 'loaded'
     ? new Set(state.sessions.filter(chat => matchesHistory(chat, search))) : null
 
-  return <section aria-label="历史会话" className="history-panel">
+  const pagination = state.kind === 'loaded' && chatId === undefined
+    ? { panel, page: state.page, totalPages: state.totalPages, total: state.total, navigate } : undefined
+
+  return <section ref={panel} tabIndex={-1} aria-label="历史会话" className="history-panel">
     {launch !== null && <ChatCreationDialog
       key={'initialTaskId' in launch ? `retro:${JSON.stringify(launch.retro.selector)}` : `rerun:${JSON.stringify([launch.rerun.agentType, launch.rerun.sessionId])}`}
       {...launch}
@@ -101,10 +105,10 @@ function HistoryPanel({ feed, chatId }: { feed: SessionFeed; chatId?: string }) 
     />}
     {state.kind === 'loading' ? <p role="status">正在读取历史会话…</p> : null}
     {state.kind === 'error' ? <p role="alert">读取历史会话失败，未确认历史数据。请退出后重新进入历史视图。</p> : null}
-    {state.kind === 'loaded' && chatId === undefined && <HistoryToolbar
+    {state.kind === 'loaded' && pagination && <HistoryToolbar
       search={state.sessions.length ? { label: '筛选本页', placeholder: '名称、工作区或 ID', value: query, onChange: setQuery } : undefined}
       count={matches ? '本页匹配 ' + matches.size + ' 条' : undefined}
-      pagination={{ page: state.page, totalPages: state.totalPages, total: state.total, navigate }}
+      pagination={pagination}
     />}
     {matches?.size === 0 && <p>本页没有匹配的历史。请更换关键词或翻页。</p>}
     {state.kind === 'loaded' && state.sessions.length === 0 ? <p>{chatId === undefined ? '尚无历史会话。已登记的会话会收录在这里。' : '此 Chat 没有历史记录。'}</p> : null}
@@ -167,6 +171,7 @@ function HistoryPanel({ feed, chatId }: { feed: SessionFeed; chatId?: string }) 
         </tr>
       })}</tbody>
     </table> : null}
+    {pagination && matches?.size !== 0 && <HistoryPagination {...pagination} position="bottom" />}
   </section>
 }
 

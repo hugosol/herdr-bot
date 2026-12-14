@@ -487,7 +487,6 @@ export function ZonesPanel({
                   </button>
                   <div className="zone-item__actions">
                     <NierButton
-                      variant="primary"
                       data-testid="zone-create-chat"
                       aria-label={`从 ${registration.path} 发起 Chat`}
                       title={`从 ${registration.path} 发起 Chat`}
@@ -497,7 +496,7 @@ export function ZonesPanel({
                       发起 Chat
                     </NierButton>
                     <NierButton
-                      variant="quiet" className="zone-item__remove"
+                      variant="danger"
                       aria-label={`取消登记 ${registration.path}`}
                       title={`取消登记 ${registration.path}`}
                       disabled={pending !== null}
@@ -645,7 +644,7 @@ export function ZonesPanel({
             {feedback?.kind === 'error' && <p role="alert" className="zone-error">{feedback.text}</p>}
             <div className="zone-dialog__actions">
               <NierButton disabled={pending !== null} onClick={() => setRemoveTarget(null)}>保留登记</NierButton>
-              <NierButton className="zone-remove-confirm" disabled={pending !== null} onClick={() => void remove(removeTarget)}>{pending !== null ? '正在取消…' : '确认取消登记'}</NierButton>
+              <NierButton variant="danger-confirm" disabled={pending !== null} onClick={() => void remove(removeTarget)}>{pending !== null ? '正在取消…' : '确认取消登记'}</NierButton>
             </div>
           </div>
         </dialog>

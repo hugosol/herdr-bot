@@ -1,4 +1,4 @@
-.config-index { display: flex; flex-wrap: wrap; gap: 4px; }
+.config-index { display: flex; flex-wrap: wrap; min-width: 0; gap: 8px; }
 .config-index .nier-button { font-size: 13px; }
 .config-panel__path {
   scroll-margin-top: 12px;
@@ -7,6 +7,9 @@
 .config-panel__file > .config-panel__tree { padding: 8px 16px 12px; }
 .config-panel__tree { min-width: 0; font: 14px/1.5 var(--nier-code-font); }
 .config-panel__group > summary {
+  box-sizing: border-box;
+  min-height: var(--inspector-row-height);
+  align-content: center;
   padding: 6px 4px;
   color: var(--nier-ink);
   cursor: pointer;
@@ -27,14 +30,10 @@
 @media (hover: hover) {
   .config-panel__group > summary:hover, .config-panel__value:hover { background: var(--nier-surface); }
 }
-@media (max-width: 720px), (pointer: coarse) {
-  .config-panel__group > summary { padding-block: 12px; }
-}
 @media (max-width: 720px) {
   .config-panel .inspector-actions { flex-basis: 100%; order: 2; }
   .config-panel .inspector-meta { order: 0; flex: none; }
-  .config-panel__file > .config-panel__tree { padding: 4px 10px 12px; }
-  .config-panel__tree { font-size: 13px; }
+  .config-panel__file > .config-panel__tree { padding: 4px 12px 12px; }
   .config-panel__value { display: flex; flex-wrap: wrap; gap: 2px 8px; padding-block: 5px; }
   .config-panel__value dt { flex: none; min-width: min(44%, 10rem); max-width: 100%; font-weight: 600; }
   .config-panel__value dd { flex: 1 0 auto; max-width: 100%; }

@@ -220,10 +220,12 @@ describe('会话列表 tab 不显示等待提示', () => {
     expect(screen.queryByTestId('tab-sessions-indicator')).toBeNull()
     // 装饰图标不改变无障碍名；等待状态不附加黄点、计数或提示。
     expect(screen.getByRole('tab', { name: 'chat' })).toBe(sessionsTab)
-    expect(screen.getByTestId('tab-sessions')).toHaveAttribute('aria-selected', 'true')
+    expect(sessionsTab).toHaveAttribute('aria-selected', 'false')
 
     // 场景确实到达了条件：会话列表里的等待组非空，等待者就在里面。
     await user.click(sessionsTab)
+    expect(sessionsTab).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByTestId('waiting-group')).toBeVisible()
     expect(within(screen.getByTestId('waiting-group')).getByTestId('session-name')).toHaveTextContent('等待输入')
   })
 })

@@ -428,12 +428,10 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
             {data.options.agents.map(agent => <option key={agent} value={agent}>{data.options.labels?.agents?.[agent] ?? agent}</option>)}
           </select>
         </label>
-        <div className="work-results">
-          <VisibilityFilter entity="Task" pressed={visibleOnly} onToggle={() => setVisibleOnly(value => !value)} />
-          <p role="status">{visibleTasks.length} / {data.tasks.length} 个 Task</p>
-          {(query || agentFilter !== 'all' || visibleOnly) && <NierButton variant="quiet"
-            onClick={() => { setQuery(''); setAgentFilter('all'); setVisibleOnly(false) }}>清除筛选</NierButton>}
-        </div>
+        <VisibilityFilter entity="Task" matched={visibleTasks.length} total={data.tasks.length}
+          visibleOnly={visibleOnly} onVisibilityChange={setVisibleOnly}
+          hasOtherFilters={query !== '' || agentFilter !== 'all'}
+          clearOtherFilters={() => { setQuery(''); setAgentFilter('all') }} />
       </div>}
 
       {feedback !== null && (
@@ -505,12 +503,12 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
                         disabled={bots === null || botFailure !== null || unique === null || !onBot || saving || deleting !== null}
                         onClick={() => { if (unique && onBot) { discardDraft(); onBot(unique.id) } }}><EntityLinkLabel kind="bot" name={label} /></NierButton>
                     })()}
-                    {bots !== null && task.taskType === 'normal' && isTaskVisible(botsByTask.get(task.id)) && <NierButton variant="primary" className="task-item__launch" data-testid="task-create-chat"
+                    {bots !== null && task.taskType === 'normal' && isTaskVisible(botsByTask.get(task.id)) && <NierButton className="task-item__launch" data-testid="task-create-chat"
                       disabled={saving || deleting !== null} onClick={() => setLaunchTaskId(task.id)}>发起 Chat</NierButton>}
                     <GroupButton name={task.name} group={task.group} names={data.tasks.map(item => item.group)} disabled={saving || deleting !== null} onSave={async group => { const result = await updateTaskGroup(task.id, group); if (result.kind !== 'ok') throw new Error(describeFailure(result, '分组保存')); setData({ tasks: result.tasks, options: result.options }) }} />
                     <NierButton className="task-item__edit" data-testid="task-edit"
                       disabled={saving || deleting !== null} onClick={() => openEdit(task)}>编辑</NierButton>
-                    <NierButton variant="quiet" className="work-delete" data-testid="task-delete"
+                    <NierButton variant="danger" className="work-delete" data-testid="task-delete"
                       disabled={saving || deleting !== null} onClick={() => setDeleteTarget(task)}>{deleting === task.id ? '删除中…' : '删除'}</NierButton>
                   </div>
                 </div>
@@ -567,22 +565,8 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
             是否删除 Task「{deleteTarget.name}」？
           </h2>
           <div className="zone-dialog__actions">
-            <button
-              type="button"
-              className="zone-dialog__cancel"
-              data-testid="task-delete-cancel"
-              onClick={closeDeleteDialog}
-            >
-              取消
-            </button>
-            <button
-              type="button"
-              className="zone-dialog__cancel task-delete-confirm"
-              data-testid="task-delete-confirm"
-              onClick={() => void remove(deleteTarget)}
-            >
-              删除
-            </button>
+            <NierButton data-testid="task-delete-cancel" onClick={closeDeleteDialog}>取消</NierButton>
+            <NierButton variant="danger-confirm" data-testid="task-delete-confirm" onClick={() => void remove(deleteTarget)}>删除</NierButton>
           </div>
         </dialog>
       )}

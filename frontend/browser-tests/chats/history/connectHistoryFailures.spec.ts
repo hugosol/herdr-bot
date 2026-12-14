@@ -15,6 +15,7 @@ test('history read failure is visible and cannot impersonate a fresh successful 
     })
     expect(registered.status).toBe(200)
     await page.goto(server.baseURL)
+    await page.getByRole('tab', { name: 'chat', exact: true }).click()
     await page.getByRole('button', { name: '查看历史会话' }).click()
     await expect(page.getByRole('cell', { name: 'Preserved conversation', exact: true })).toBeVisible()
     const original = fs.readFileSync(historyFile)

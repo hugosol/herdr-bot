@@ -202,6 +202,7 @@ for (const agent of ['pi', 'omp'] as const) {
 
 async function displayedNames(page: Page, names: string[]) {
   await page.goto(server!.baseURL)
+  await page.getByRole('tab', { name: 'chat', exact: true }).click()
   await page.getByRole('button', { name: '查看历史会话' }).click()
   const rows = page.locator('.history-table tbody tr td:first-child')
   await expect(rows).toHaveCount(names.length)

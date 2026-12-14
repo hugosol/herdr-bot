@@ -1,4 +1,4 @@
-import type { ReactNode, Ref } from 'react'
+import { useRef, type ReactNode, type Ref } from 'react'
 import { NierButton } from './NierButton'
 import { NierTitleText } from './NierTitleText'
 
@@ -18,10 +18,30 @@ export function WorkbenchHeading({ title, description, id, headingRef, children 
   </header>
 }
 
-export function VisibilityFilter({ entity, pressed, onToggle }: {
-  entity: 'Task' | 'Bot'; pressed: boolean; onToggle: () => void
-}) {
-  return <NierButton className="work-visibility" aria-label={`仅显示 visible ${entity}`} aria-pressed={pressed} onClick={onToggle}>
-    <span aria-hidden="true" />visible
-  </NierButton>
+type VisibilityFilterProps = {
+  entity: 'Task' | 'Bot'
+  matched: number
+  total: number
+  visibleOnly: boolean
+  onVisibilityChange: (visibleOnly: boolean) => void
+  hasOtherFilters: boolean
+  clearOtherFilters: () => void
+}
+
+export function VisibilityFilter({ entity, matched, total, visibleOnly, onVisibilityChange, hasOtherFilters, clearOtherFilters }: VisibilityFilterProps) {
+  const toggle = useRef<HTMLButtonElement>(null)
+  function clear() {
+    onVisibilityChange(false)
+    clearOtherFilters()
+    // The reset button disappears. Keep keyboard focus in the filter row.
+    toggle.current?.focus()
+  }
+  return <div className="work-results">
+    <NierButton ref={toggle} className="work-visibility" aria-label={`仅显示 visible ${entity}`}
+      aria-pressed={visibleOnly} onClick={() => onVisibilityChange(!visibleOnly)}>
+      <span aria-hidden="true" />visible
+    </NierButton>
+    <p role="status">显示 {matched} / {total} 个 {entity}</p>
+    {(visibleOnly || hasOtherFilters) && <NierButton variant="quiet" onClick={clear}>清除筛选</NierButton>}
+  </div>
 }

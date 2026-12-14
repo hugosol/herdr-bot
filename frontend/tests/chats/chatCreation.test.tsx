@@ -23,6 +23,7 @@ type RecordedCall = { url: string; method: string; body: string | null }
 function mockFetch(
   reply: (url: string, method: string, body: string | null) => Promise<Response> | Response,
   loadBots: () => Promise<Response> | Response = () => jsonResponse(200, { bots: [] }),
+  activeChats: readonly unknown[] = [],
 ) {
   const calls: RecordedCall[] = []
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -30,6 +31,7 @@ function mockFetch(
     const method = init?.method ?? 'GET'
     const body = typeof init?.body === 'string' ? init.body : null
     calls.push({ url, method, body })
+    if (url === '/api/chats/orchestrate' && method === 'GET') return jsonResponse(200, { chats: activeChats })
     return url === '/api/scheduler/bots' ? loadBots() : reply(url, method, body)
   })
   vi.stubGlobal('fetch', fetchMock)
@@ -149,13 +151,10 @@ it('orchestrate:launch selects each new initialized Chat and keeps failed attemp
       ...PREVIEW, agent: 'pi-durable', zoneName: 'alpha', taskId: 'pi-durable-test', taskName: 'pi-durable-test',
       chatNameRule: '{zone.name} · {task.name}', name: 'alpha · pi-durable-test',
     })
-    if (url === '/api/chats/orchestrate') {
-      if (method === 'POST') return pending.promise
-      if (method === 'GET') return jsonResponse(200, { chats: [...activeChats] })
-    }
+    if (url === '/api/chats/orchestrate' && method === 'POST') return pending.promise
     if (url.startsWith('/api/chats/history')) return jsonResponse(200, { chats: [], hasMore: false })
     return jsonResponse(404, {})
-  })
+  }, undefined, activeChats)
   render(<App />)
   await user.click(screen.getByRole('tab', { name: 'task' }))
   await user.click(await screen.findByTestId('task-create-chat'))
@@ -170,7 +169,7 @@ it('orchestrate:launch selects each new initialized Chat and keeps failed attemp
     body: expect.stringContaining('"zoneId":"test/alpha"'),
   })
   await act(() => answer(201, { chatId: 'first', runId: 'run-first', name: 'alpha · pi-durable-test', status: 'ready', conversationId: 1 }))
-  expect(screen.getByRole('tab', { name: 'orchestrate' })).toHaveAttribute('aria-selected', 'true')
+  expect(screen.getByRole('tab', { name: 'Orchestrate' })).toHaveAttribute('aria-selected', 'true')
   expect(screen.getByRole('tab', { name: 'alpha · pi-durable-test' })).toHaveAttribute('aria-selected', 'true')
   await user.click(screen.getByRole('button', { name: '发起 Chat' }))
   const second = within(screen.getByRole('dialog', { name: /发起 Chat/ }))
@@ -193,7 +192,7 @@ it('orchestrate:launch selects each new initialized Chat and keeps failed attemp
   expect(JSON.parse(calls.filter(call => call.url === '/api/chats/orchestrate' && call.method === 'POST').at(-1)!.body!))
     .toMatchObject({ sendInitialMessage: false, input: '', prompt: '本次固定指示', model: 'pi-model', thinking: 'high' })
   await act(() => answer(201, { chatId: 'second', runId: 'run-second', name: 'alpha · pi-durable-test', status: 'ready', conversationId: 1 }))
-  const tabs = within(screen.getByRole('tablist', { name: 'orchestrate Chats' })).getAllByRole('tab')
+  const tabs = within(screen.getByRole('tablist', { name: 'Orchestrate Chats' })).getAllByRole('tab')
   expect(tabs).toHaveLength(2)
   expect(tabs[0]).toHaveAttribute('aria-selected', 'false')
   expect(tabs[1]).toHaveAttribute('aria-selected', 'true')
@@ -202,7 +201,19 @@ it('orchestrate:launch selects each new initialized Chat and keeps failed attemp
   await act(() => answer(502, { status: 'failed', failure: { code: 'initialization-timeout', message: '未在时限内确认 pi-durable 对话就绪。' } }))
   const dialog = within(screen.getByTestId('chat-creation-dialog'))
   expect(await dialog.findByRole('alert')).toHaveTextContent('未在时限内确认 pi-durable 对话就绪。')
-  expect(within(screen.getByRole('tablist', { name: 'orchestrate Chats' })).getAllByRole('tab')).toHaveLength(2)
+  expect(within(screen.getByRole('tablist', { name: 'Orchestrate Chats' })).getAllByRole('tab')).toHaveLength(2)
+
+  // A reply for a dismissed launch must not discard the next draft or navigate away from it.
+  await submit()
+  await user.click(dialog.getByRole('button', { name: '关闭' }))
+  await user.click(screen.getByRole('button', { name: '发起 Chat' }))
+  const draft = screen.getByTestId('chat-input')
+  await user.type(draft, '新草稿')
+  await act(() => answer(201, { chatId: 'late', runId: 'run-late', name: '迟到结果', status: 'ready', conversationId: 1 }))
+  expect(draft).toBeVisible()
+  expect(draft).toHaveValue('新草稿')
+  expect(tabs[1]).toHaveAttribute('aria-selected', 'true')
+  expect(calls.filter(call => call.url === '/api/chats/orchestrate' && call.method === 'POST')).toHaveLength(4)
 })
 
 it('orchestrate:auth_errors displays a failed startup in the launch alert, not as an unknown result', async () => {
@@ -317,6 +328,7 @@ function mockHistoryLaunch(history: Partial<NativeSessionRecord>, getTasks: () =
 
 async function openHistoryRerun(user: UserEvent) {
   render(<App />)
+  await user.click(screen.getByRole('tab', { name: 'chat' }))
   await user.click(screen.getByRole('button', { name: '查看历史会话' }))
   await user.click(await screen.findByRole('button', { name: 'Rerun' }))
   return within(await screen.findByRole('dialog'))

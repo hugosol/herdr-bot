@@ -1,8 +1,9 @@
-import { useRef } from 'react'
+import { useRef, type RefObject } from 'react'
 import { NierButton } from '../app/NierButton'
 import './history.css'
 
 type Pagination = {
+  panel: RefObject<HTMLElement | null>
   page: number
   totalPages: number
   total: number
@@ -37,18 +38,28 @@ export function HistoryToolbar({ search, count, pagination }: {
       </NierButton>}
     </div>}
     {count && <p role="status">{count}</p>}
-    {pagination && <HistoryPagination {...pagination} />}
+    {pagination && <HistoryPagination {...pagination} position="top" />}
   </div>
 }
 
-function HistoryPagination({ page, totalPages, total, navigate }: Pagination) {
-  return <nav className="history-pagination" aria-label="历史分页">
-    <p aria-live="polite">第 {page} / {totalPages} 页 · 共 {total} 条</p>
+export function HistoryPagination({ panel, page, totalPages, total, navigate, position }: Pagination & { position: 'top' | 'bottom' }) {
+  const bottom = position === 'bottom'
+  if (bottom && totalPages <= 1) return null
+
+  function go(target: number) {
+    // The panel stays mounted even while Chat replaces its rows with the loading state.
+    panel.current?.focus({ preventScroll: true })
+    panel.current?.scrollIntoView?.({ block: 'start' })
+    navigate(target)
+  }
+
+  return <nav className="history-pagination" aria-label={bottom ? '历史分页（底部）' : '历史分页（顶部）'}>
+    <p aria-live={bottom ? undefined : 'polite'}>第 {page} / {totalPages} 页 · 共 {total} 条</p>
     <div className="history-pagination__controls">
-      <NierButton disabled={page === 1} onClick={() => navigate(1)}>首页</NierButton>
-      <NierButton disabled={page === 1} onClick={() => navigate(page - 1)}>上一页</NierButton>
-      <NierButton disabled={page === totalPages} onClick={() => navigate(page + 1)}>下一页</NierButton>
-      <NierButton disabled={page === totalPages} onClick={() => navigate(totalPages)}>末页</NierButton>
+      <NierButton disabled={page === 1} onClick={() => go(1)}>首页</NierButton>
+      <NierButton disabled={page === 1} onClick={() => go(page - 1)}>上一页</NierButton>
+      <NierButton disabled={page === totalPages} onClick={() => go(page + 1)}>下一页</NierButton>
+      <NierButton disabled={page === totalPages} onClick={() => go(totalPages)}>末页</NierButton>
     </div>
   </nav>
 }

@@ -76,7 +76,6 @@ it('orchestrate:abort_release keeps pending and failed operations on their run, 
     }
     return Response.json({ chatId: 'beta', runId: 'run-beta', outcome: 'released' })
   })
-  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   const alphaTab = await launch(user, 'Alpha')
   const betaTab = await launch(user, 'Beta')
   const button = (name: string) => screen.getByRole('button', { name })
@@ -104,9 +103,9 @@ it('orchestrate:abort_release keeps pending and failed operations on their run, 
   await act(() => finishAbort(Response.json({ chatId: 'alpha', runId: 'run-alpha', outcome: 'aborted' })))
   expect(betaTab).not.toHaveTextContent('已中止')
   await user.click(button('释放会话'))
-  expect(screen.getByText('尚无打开的 orchestrate Chat。')).toBeVisible()
+  expect(screen.getByText('尚无打开的 Orchestrate Chat。')).toBeVisible()
   await user.click(screen.getByRole('tab', { name: '历史' }))
-  expect(screen.getByRole('tab', { name: 'orchestrate' })).toHaveAttribute('aria-selected', 'true')
+  expect(screen.getByRole('tab', { name: 'Orchestrate' })).toHaveAttribute('aria-selected', 'true')
   expect(calls).toEqual([
     [base + '/alpha/abort', 'run-alpha'], [base + '/alpha/release', 'run-alpha'],
     [base + '/alpha/release', 'run-alpha'], [base + '/beta/release', 'run-beta'],
@@ -136,7 +135,6 @@ it('orchestrate:history_resume reads released history and focuses the right run 
     }
   })
   const tab = (name: string) => screen.getByRole('tab', { name })
-  await user.click(tab('orchestrate'))
   const alphaTab = await launch(user, 'Alpha')
   await launch(user, 'Beta')
   await user.click(alphaTab)
@@ -152,7 +150,7 @@ it('orchestrate:history_resume reads released history and focuses the right run 
   emitSnapshot(alpha, { status: 'released', working: false })
   expect(tab('Beta')).toHaveAttribute('aria-selected', 'true')
   await user.click(screen.getByRole('tab', { name: '历史' }))
-  const section = within(await screen.findByRole('region', { name: 'orchestrate 历史' }))
+  const section = within(await screen.findByRole('region', { name: 'Orchestrate 历史' }))
   expect(await section.findByRole('cell', { name: /history-zone/ })).toBeVisible()
   expect(section.getByRole('button', { name: 'Resume Alpha' })).toBeVisible()
   await user.click(await section.findByRole('button', { name: 'Alpha' }))
@@ -186,22 +184,56 @@ it('orchestrate:history_resume reads released history and focuses the right run 
   expect(screen.getByRole('textbox', { name: '消息' })).toHaveValue('Retain this draft')
 })
 
+it.each([0, 1, 50])('shows all %i orchestrate records without phantom pagination', async count => {
+  const chats = Array.from({ length: count }, (_, index) => ({ ...alpha, name: 'Report ' + index, zoneId: 'zone', chatId: 'chat-' + index }))
+  const user = openApp(url => url === base + '/history' ? Response.json({ chats }) : undefined)
+  await user.click(screen.getByRole('tab', { name: '历史' }))
+  const history = within(screen.getByRole('region', { name: 'Orchestrate 历史' }))
+  if (count === 0) {
+    expect(await history.findByText('暂无 Orchestrate 历史。')).toBeVisible()
+    expect(history.queryByRole('table')).toBeNull()
+  } else {
+    expect(await history.findByText(count + ' 条 Chat')).toBeVisible()
+    expect(history.getAllByRole('row')).toHaveLength(count + 1)
+    expect(history.getByText('Report ' + (count - 1))).toBeVisible()
+  }
+  expect(history.queryByRole('navigation')).toBeNull()
+})
+
 it('searches the whole orchestrate catalog from the last page and resets paging when cleared', async () => {
   const chats = Array.from({ length: 51 }, (_, index) => ({
     ...alpha, name: `Report ${index}`, zoneId: `project-${index}`, chatId: `chat-${index}`,
   }))
-  const user = openApp(url => url === base + '/history' ? Response.json({ chats }) : undefined)
-  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
+  const user = openApp(url => {
+    if (url === base + '/history') return Response.json({ chats })
+    if (url === base + '/history/chat-50') return Response.json({ ...chats[50], messages: [{ entryId: 1, role: 'assistant', text: 'Final report' }] })
+    if (url === base + '/chat-50/resume') return Response.json(chats[50])
+  })
   await user.click(screen.getByRole('tab', { name: '历史' }))
-  await user.click(await screen.findByRole('button', { name: '末页' }))
-  expect(screen.getByRole('button', { name: 'Report 50' })).toBeVisible()
+  const top = within(await screen.findByRole('navigation', { name: '历史分页（顶部）' }))
+  const bottom = within(screen.getByRole('navigation', { name: '历史分页（底部）' }))
+  await user.click(bottom.getByRole('button', { name: '末页' }))
+  expect(screen.getByRole('region', { name: 'Orchestrate 历史' })).toHaveFocus()
+  expect(top.getByText('第 2 / 2 页 · 共 51 条')).toBeVisible()
+  expect(bottom.getByRole('button', { name: '下一页' })).toBeDisabled()
+  await user.click(screen.getByRole('button', { name: 'Report 50' }))
+  expect(await screen.findByText('Final report')).toBeVisible()
   expect(screen.queryByRole('button', { name: 'Report 0' })).toBeNull()
-  await user.type(screen.getByRole('searchbox', { name: '查找历史' }), 'project-0')
+  const search = screen.getByRole('searchbox', { name: '查找历史' })
+  await user.click(search)
+  await user.paste('project-0')
+  expect(search).toHaveFocus()
+  expect(screen.queryByText('Final report')).toBeNull()
   expect(screen.getByRole('button', { name: 'Report 0' })).toBeVisible()
   expect(screen.queryByRole('button', { name: 'Report 50' })).toBeNull()
   await user.click(screen.getByRole('button', { name: '清空搜索' }))
-  expect(screen.getByRole('button', { name: '首页' })).toBeDisabled()
-  expect(screen.getByRole('button', { name: '下一页' })).toBeEnabled()
+  expect(search).toHaveFocus()
+  const first = within(screen.getByRole('navigation', { name: '历史分页（顶部）' }))
+  expect(first.getByRole('button', { name: '首页' })).toBeDisabled()
+  await user.click(first.getByRole('button', { name: '下一页' }))
+  expect(screen.getByText('Final report')).toBeVisible()
+  await user.click(screen.getByRole('button', { name: 'Resume Report 50' }))
+  expect(await screen.findByRole('tab', { name: 'Report 50', selected: true })).toBeVisible()
 })
 
 it('orchestrate history searches names, zones and IDs without resuming, and keeps only the selected transcript open', async () => {
@@ -216,7 +248,6 @@ it('orchestrate history searches names, zones and IDs without resuming, and keep
     const item = records.find(record => url === base + '/history/' + record.chatId)
     if (item) return Response.json({ ...item, messages: [{ entryId: 1, role: 'assistant', text: `${item.name} saved reply` }] })
   })
-  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   await user.click(screen.getByRole('tab', { name: '历史' }))
   const search = await screen.findByRole('searchbox', { name: '查找历史' })
   for (const query of [' ALPHA ', 'project-one', 'alpha-123']) {
@@ -247,7 +278,6 @@ it('orchestrate:tools updates the original row through all native states and res
   // appending snapshots, keying by state/callId alone, or translating native
   // statuses cannot preserve the original row through progress and replay.
   const user = openApp()
-  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   await launch(user, 'Alpha')
   const transcript = within(screen.getByRole('list', { name: '对话正文' }))
   const current = { conversationId: 1, entryId: 8, callId: 'same-call', name: 'read', path: 'left/same.txt' }
@@ -275,7 +305,6 @@ it('orchestrate:tools updates the original row through all native states and res
 
 it('orchestrate:tools accepts registered names and renders only bounded detail after expansion', async () => {
   const user = openApp()
-  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   await launch(user, 'Alpha')
   const transcript = within(screen.getByRole('list', { name: '对话正文' }))
   const tool = { conversationId: 1, entryId: 2, status: 'done' }
@@ -316,7 +345,7 @@ it('orchestrate:reconnect attaches an active run read-only and fills the SSE gap
   const tool = { conversationId: 1, entryId: 3, callId: 'tool-3', name: 'read', path: 'owned.txt' }
   const writes: string[] = []
   let disconnectedHistory = false
-  const user = openApp((url, init) => {
+  openApp((url, init) => {
     if (init?.method === 'POST') writes.push(url)
     if (url === base && !init?.method) return Response.json({ chats: [alpha] })
     if (url === base + '/history/alpha') return Response.json({
@@ -324,7 +353,6 @@ it('orchestrate:reconnect attaches an active run read-only and fills the SSE gap
       tools: [{ ...tool, status: disconnectedHistory ? 'done' : 'running', ...(disconnectedHistory ? { isError: true } : {}) }],
     })
   })
-  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   const panel = within(await screen.findByRole('tabpanel', { name: 'Alpha' }))
   const source = chatSource(alpha)
   emitSnapshot(alpha, { working: true, messages: [], tools: [{ ...tool, status: 'running' }] })
@@ -360,7 +388,6 @@ it('orchestrate:reconnect catches up after app switching and page cache restorat
       if (url === base + '/history/alpha') return Response.json({ ...alpha, zoneId: 'zone',
         messages: [{ entryId: ++reads, role: 'assistant', text: `Missed reply ${reads}` }] })
     })
-    await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
     const input = await screen.findByRole('textbox', { name: '消息' })
     await user.type(input, 'unsent draft')
     const first = chatSource(alpha)
@@ -402,7 +429,6 @@ it('orchestrate:reconnect retries an unknown submission only by explicit action 
     if (calls.length === 2) return Response.json({ code: 'orchestrate-input-unconfirmed', message: '未确认输入是否提交；不自动重发。' }, { status: 502 })
     return Response.json({ ...input, chatId: 'alpha', submissionId: calls.length === 3 ? 8 : 9 }, { status: 202 })
   })
-  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   await launch(user, 'Alpha')
   const textbox = screen.getByRole('textbox', { name: '消息' })
   const send = screen.getByRole('button', { name: '发送' })
@@ -428,7 +454,6 @@ it('orchestrate:viewport follows keyboard resize and pan, preserves zoom, and re
   const viewport = Object.assign(new EventTarget(), { height: 844, offsetTop: 0, scale: 1 })
   vi.stubGlobal('visualViewport', viewport)
   const user = openApp()
-  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   const shell = screen.getByRole('main').closest('.app-layout') as HTMLElement
   const height = () => shell.style.getPropertyValue('--conversation-height')
   expect(height()).toBe('844px')
@@ -483,7 +508,6 @@ it('orchestrate:viewport follows keyboard resize and pan, preserves zoom, and re
 it('orchestrate:viewport remains usable without the visual viewport API', async () => {
   vi.stubGlobal('visualViewport', undefined)
   const user = openApp()
-  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   await launch(user, 'Alpha')
   await user.type(screen.getByRole('textbox', { name: '消息' }), 'Draft without viewport API')
   expect(screen.getByRole('textbox', { name: '消息' })).toHaveValue('Draft without viewport API')
@@ -502,7 +526,6 @@ it('orchestrate:interaction renders native user text and replaces the live parti
   // S1/P14: a final-only UI or one appending snapshots would hide the literal
   // partial while generation is open or duplicate text at the final commit.
   const user = openApp()
-  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   await launch(user, 'Alpha')
   const panel = within(screen.getByRole('tabpanel', { name: 'Alpha' }))
   const question = { entryId: 1, role: 'user', text: 'Fixed first question' }
@@ -528,7 +551,6 @@ it('orchestrate:interaction keeps draft and delayed send feedback on their origi
     if (url.includes('/alpha/')) return pendingAlpha
     return Response.json({ chatId: 'beta', runId: 'run-beta', requestId: input.requestId, submissionId: 42 }, { status: 202 })
   })
-  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   const alphaTab = await launch(user, 'Alpha')
   const draft = () => screen.getByRole('textbox', { name: '消息' })
   await user.type(draft(), 'Alpha fixed draft')
@@ -557,7 +579,6 @@ it('orchestrate:interaction surfaces progress, background success and background
   // S1/P11/P13/P18: the selected Chat differs at both settlements; a
   // snapshot carrying the wrong run must not change the tab or its transcript.
   const user = openApp()
-  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   const alphaTab = await launch(user, 'Alpha')
   const betaTab = await launch(user, 'Beta')
   emitSnapshot(alpha, { working: true, streamingText: 'Alpha background text' })
@@ -604,7 +625,6 @@ it('orchestrate:composer sends the selected conversation target while the root k
         messages: [{ entryId: child ? 21 : 11, role: 'assistant', text: child ? 'Child body' : rootReply }], working: false })
     }
   })
-  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   await launch(user, 'Alpha')
   const rootCall = { callId: 'root-call', mapTitle: '根流程', conversationId: 1, status: 'active',
     nodes: [{ nodeId: 'child', status: 'launched', attemptId: 'child-call' }] }
@@ -653,7 +673,6 @@ it('orchestrate:composer keeps drafts, pending inputs and receipts on their own 
         messages: [{ entryId: child ? 21 : 11, role: 'assistant', text: child ? 'Child body' : 'Root body' }], working: false })
     }
   })
-  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   await launch(user, 'Alpha')
   const rootCall = { callId: 'root-call', mapTitle: '根流程', conversationId: 1, status: 'active',
     nodes: [{ nodeId: 'child', status: 'launched', attemptId: 'child-call' }] }
@@ -729,7 +748,6 @@ it('orchestrate:composer is disabled for a non-ready run and rejects an unknown 
         messages: [{ entryId: child ? 21 : 11, role: 'assistant', text: child ? 'Child body' : 'Root body' }], working: false })
     }
   })
-  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   await launch(user, 'Alpha')
   const rootCall = { callId: 'root-call', mapTitle: '根流程', conversationId: 1, status: 'active',
     nodes: [{ nodeId: 'child', status: 'launched', attemptId: 'child-call' }] }
@@ -769,7 +787,6 @@ it('keeps Enter as a newline and sends the same draft with Ctrl or Meta Enter, b
     inputs.push(input)
     return Response.json({ ...input, chatId: alpha.chatId, submissionId: inputs.length })
   })
-  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   await launch(user, 'Alpha')
   const input = screen.getByRole('textbox', { name: '消息' })
   await user.type(input, 'First line{Enter}Second line')
@@ -800,7 +817,6 @@ it('keeps native approval open-ended and lets Close and Escape dismiss it withou
     submissions.push(body)
     return Response.json({ chatId: alpha.chatId, ...body })
   })
-  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   await launch(user, 'Alpha')
   emitSnapshot(alpha, { working: false, confirmations: [nativeApproval] })
   const approval = () => screen.getByRole('dialog', { name: nativeApproval.title })
@@ -832,7 +848,6 @@ it.each([true, false])('retries only the original native decision %s after losin
     submissions.push(body)
     return submissions.length === 1 ? first.promise : Response.json({ chatId: alpha.chatId, ...body })
   })
-  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   await launch(user, 'Alpha')
   emitSnapshot(alpha, { working: false, confirmations: [nativeApproval] })
   await user.click(screen.getByRole('button', { name: approved ? '批准本次操作' : '拒绝本次操作' }))
@@ -864,7 +879,6 @@ it('retains a native decision across page reload and binds its retry to the curr
     return Response.json(body)
   }
   const user = openApp(confirm)
-  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   await launch(user, 'Alpha')
   emitSnapshot(alpha, { working: false, confirmations: [nativeApproval] })
   await user.click(screen.getByRole('button', { name: '拒绝本次操作' }))
@@ -877,7 +891,6 @@ it('retains a native decision across page reload and binds its retry to the curr
   sessionStorage.clear()
   const reloaded = openApp((url, init) => url === base && !init?.method
     ? Response.json({ chats: [beta, reopened] }) : confirm(url, init))
-  await reloaded.click(screen.getByRole('tab', { name: 'orchestrate' }))
   const betaTab = await screen.findByRole('tab', { name: 'Beta' })
   await reloaded.click(betaTab)
   emitSnapshot(beta, { working: false, confirmations: [nativeApproval] })
@@ -902,7 +915,6 @@ it('does not send a native decision if the browser cannot save the retry intent'
     submissions.push(body)
     return Response.json({ chatId: alpha.chatId, ...body })
   })
-  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   await launch(user, 'Alpha')
   emitSnapshot(alpha, { working: false, confirmations: [nativeApproval] })
   const storage = vi.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => { throw new Error('storage full') })
@@ -920,7 +932,6 @@ it('does not send a native decision if the browser cannot save the retry intent'
 
 it('shows the root conversation, Map manager branches and nested Maps in dispatch order', async () => {
   const user = openApp()
-  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   await launch(user, 'Alpha')
   const rootCall = { callId: 'call-root', mapTitle: '根流程', conversationId: 1, status: 'active', nodes: [
     { nodeId: 'later', status: 'launched', attemptId: 'dispatch:10', execution: { kind: 'native', conversationId: 4 } },
@@ -958,7 +969,6 @@ it('shows the root conversation, Map manager branches and nested Maps in dispatc
 
 it('shows all nine node states in frozen Map order, including undispatched nodes and known execution kinds', async () => {
   const user = openApp()
-  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   await launch(user, 'Alpha')
   const rootCall = { callId: 'call-root', mapTitle: '根流程', conversationId: 1, status: 'active', nodes: [
     { nodeId: 'review', status: 'failed', attemptId: 'dispatch:7', execution: { kind: 'external', chatId: 'pi-leaf' } },
@@ -1008,7 +1018,6 @@ it('operates conversation branches and focus by keyboard and tabs through node d
         working: false })
     }
   })
-  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   await launch(user, 'Alpha')
   const rootCall = { callId: 'root-call', mapTitle: '根流程', conversationId: 1, status: 'active',
     nodes: [{ nodeId: 'child', status: 'launched', attemptId: 'child-call', execution: { kind: 'native', conversationId: 2 } }] }
@@ -1053,7 +1062,6 @@ it('operates conversation branches and focus by keyboard and tabs through node d
 
 it('shows direct chief Tasks as read-only delegations and each delegated Map once', async () => {
   const user = openApp()
-  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   await launch(user, 'Alpha')
   const mapCall = { callId: 'chief:1', mapTitle: '委派流程', conversationId: 2, status: 'active', nodes: [] }
   emitSnapshot(alpha, { working: false, workflow: { calls: [mapCall] }, tools: [
@@ -1086,7 +1094,6 @@ it('keeps a chief Task delegation non-selectable and its input on the root conve
     requests.push({ url, body })
     return Response.json({ chatId: 'alpha', runId: 'run-alpha', requestId: JSON.parse(body).requestId, submissionId: 1 })
   })
-  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   await launch(user, 'Alpha')
   emitSnapshot(alpha, { working: false, messages: [{ entryId: 1, role: 'assistant', text: '根正文' }],
     tools: [{ conversationId: 1, entryId: 2, callId: 'task-delegate', name: 'chief_delegate', status: 'done', isError: false,
@@ -1098,7 +1105,7 @@ it('keeps a chief Task delegation non-selectable and its input on the root conve
   expect(within(tree).getByRole('button', { name: '根 conversation' })).toHaveAttribute('aria-current', 'true')
   expect(screen.queryByRole('region', { name: '执行详情' })).not.toBeInTheDocument()
   expect(within(screen.getByRole('region', { name: '对话阅读区' })).getByText('根正文')).toBeVisible()
-  expect(screen.getByRole('tablist', { name: 'orchestrate Chats' }).querySelectorAll('[role="tab"]')).toHaveLength(1)
+  expect(screen.getByRole('tablist', { name: 'Orchestrate Chats' }).querySelectorAll('[role="tab"]')).toHaveLength(1)
   expect(screen.getByRole('textbox', { name: '消息' })).not.toBeDisabled()
   await user.type(screen.getByRole('textbox', { name: '消息' }), 'root input')
   await user.click(screen.getByRole('button', { name: '发送' }))
@@ -1110,7 +1117,6 @@ it('keeps a chief Task delegation non-selectable and its input on the root conve
 it('expands long reports and technical facts in the selected Map without covering the transcript', async () => {
   const report = '审阅正文。'.repeat(100) + '报告结束。'
   const user = openApp()
-  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   await launch(user, 'Alpha')
   const rootCall = { callId: 'call-root', mapTitle: '根流程', conversationId: 1, status: 'active', nodes: [
     { nodeId: 'nested', status: 'succeeded', attemptId: 'dispatch:0', execution: { kind: 'native', conversationId: 2 } },
@@ -1153,7 +1159,6 @@ it('expands long reports and technical facts in the selected Map without coverin
 
 it('updates open node details across snapshots without inventing missing targets or approval facts', async () => {
   const user = openApp()
-  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   await launch(user, 'Alpha')
   const rootCall = { callId: 'call-root', mapTitle: '根流程', conversationId: 1, status: 'active', nodes: [
     { nodeId: 'review', status: 'launched', attemptId: 'dispatch:1', execution: { kind: 'external' } },
@@ -1204,7 +1209,6 @@ async function openScriptMap(previews: Record<string, ScriptOutputObservation>) 
   const user = openApp((url, init) => {
     if (url === base + '/alpha/script-output-previews') return read(JSON.parse(String(init?.body)).attemptIds)
   })
-  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   await launch(user, 'Alpha')
   vi.useFakeTimers()
   return read
@@ -1369,7 +1373,6 @@ it('locates the first failed Manager in tree order and counts only current failu
         messages: [{ entryId: id, role: 'assistant', text: `正文 ${id}` }] })
     }
   })
-  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   await launch(user, 'Alpha')
   const parent = { callId: 'chief:2', mapTitle: '父流程', conversationId: 2, status: 'active',
     nodes: [{ nodeId: 'nested', status: 'waiting-child', attemptId: 'dispatch:12' }] }
@@ -1437,7 +1440,6 @@ it('locates the first failed Manager in tree order and counts only current failu
 it('highlights an unlinked first failure without switching to another failed Manager', async () => {
   const requests: string[] = []
   const user = openApp(url => { requests.push(url); return undefined })
-  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   await launch(user, 'Alpha')
   const parent = { callId: 'chief:1', mapTitle: '父流程', conversationId: 2, status: 'active',
     nodes: [{ nodeId: 'nested', status: 'waiting-child', attemptId: 'dispatch:1' }] }
@@ -1468,7 +1470,6 @@ it('highlights an unlinked first failure without switching to another failed Man
 
 it('opens simultaneous failures once per run even when calls, nodes and attempt IDs match', async () => {
   const user = openApp()
-  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   const alphaTab = await launch(user, 'Alpha')
   const review = { nodeId: 'review', status: 'failed', attemptId: 'dispatch:1' }
   const audit = { nodeId: 'audit', status: 'failed', attemptId: 'dispatch:2' }
@@ -1494,7 +1495,6 @@ it('opens simultaneous failures once per run even when calls, nodes and attempt 
 
 it('renders each loaded conversation phase only on conversation rows', async () => {
   const user = openApp()
-  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   await launch(user, 'Alpha')
   const managed = [
     ['子流程 2', 2, 'tools'], ['子流程 3', 3, 'waiting'], ['子流程 4', 4, 'after-run'],
@@ -1547,7 +1547,6 @@ it('renders each loaded conversation phase only on conversation rows', async () 
 it('keeps node details free of Task metadata and never reads child Chat history', async () => {
   const requests: string[] = []
   const user = openApp(url => { requests.push(url); return undefined })
-  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   await launch(user, 'Alpha')
   const rootCall = { callId: 'call-root', mapTitle: '根流程', conversationId: 1, status: 'active', nodes: [
     { nodeId: 'review', status: 'launched', attemptId: 'dispatch:1', execution: { kind: 'external', chatId: 'pi-leaf' },
@@ -1571,7 +1570,6 @@ it('keeps node details free of Task metadata and never reads child Chat history'
 
 it('omits the orchestration controls and empty tree for a plain Chat', async () => {
   const user = openApp()
-  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   await launch(user, 'Alpha')
   const expectPlainChat = () => {
     expect(screen.queryByRole('button', { name: /会话树|执行详情/ })).not.toBeInTheDocument()
@@ -1600,7 +1598,6 @@ async function openMobileAlpha(focusResponse?: Promise<Response>) {
         messages: [{ entryId: id, role: 'assistant', text: `正文 ${id}` }] })
     }
   })
-  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   await submitLaunch(user)
   await screen.findByRole('button', { name: '切换会话' })
   function setMobile(matches: boolean) {
@@ -1733,7 +1730,6 @@ it('orchestrate:mobile remembers only the drawer height independently of the des
 it.each(['available', 'disabled'])('shares the desktop panel choice across Chats and layout changes with storage %s', async storage => {
   if (storage === 'disabled') vi.stubGlobal('localStorage', undefined)
   const user = openApp()
-  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   const alphaTab = await launch(user, 'Alpha')
   const alphaRoot = { callId: 'root-alpha', mapTitle: 'Alpha 流程', conversationId: 1, status: 'active', nodes: [] }
   emitSnapshot(alpha, { working: false, workflow: { calls: [alphaRoot] } })
@@ -1771,7 +1767,6 @@ it.each(['available', 'disabled'])('shares the desktop panel choice across Chats
 it.each([true, false])('keeps the root Manager and draft when a child arrives with details expanded=%s', async expanded => {
   const requests: string[] = []
   const user = openApp(url => { requests.push(url); return undefined })
-  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   await launch(user, 'Alpha')
   const rootCall = { callId: 'call-root', mapTitle: '根流程', conversationId: 1, status: 'active', nodes: [
     { nodeId: 'first', status: 'launched', attemptId: 'dispatch:2', execution: { kind: 'external', chatId: 'pi-first' } },
@@ -1831,7 +1826,6 @@ it('distinguishes same-title Maps and allows a late Manager association without 
         messages: [{ entryId: id, role: 'assistant', text: `正文 ${id}` }] })
     }
   })
-  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   await launch(user, 'Alpha')
   const first = { callId: 'chief:1', mapTitle: '同名流程', status: 'active', nodes: [{ nodeId: 'first', status: 'pending' }] }
   const second = { callId: 'chief:2', mapTitle: '同名流程', status: 'active', conversationId: 2,
@@ -1893,7 +1887,6 @@ it('follows the current attempt through same-title Maps and restores each Manage
         messages: [{ entryId: id, role: 'assistant', text: `正文 ${id}` }] })
     }
   })
-  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   await launch(user, 'Alpha')
   const report = '审阅正文。'.repeat(100) + '报告结束。'
   const root = { callId: 'root', mapTitle: '同名流程', conversationId: 1, status: 'active', nodes: [
@@ -1979,7 +1972,6 @@ it('keeps input on the child when a nested Manager is unavailable and returning 
       return Response.json({ ...body, chatId: alpha.chatId, submissionId: 1 }, { status: 202 })
     }
   })
-  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   await launch(user, 'Alpha')
   const root = { callId: 'root', mapTitle: '根流程', conversationId: 1, status: 'active',
     nodes: [{ nodeId: 'child', status: 'waiting-child', attemptId: 'child-call' }] }
@@ -2040,7 +2032,6 @@ it('orchestrate:focus switches a Map conversation edge, keeps the root path and 
         messages: [{ entryId: 11, role: 'assistant', text: rootReply }], working: false })
     }
   })
-  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   await launch(user, 'Alpha')
   const rootCall = { callId: 'root-call', mapTitle: '根流程', conversationId: 1, status: 'active',
     nodes: [{ nodeId: 'child', status: 'launched', attemptId: 'child-call' }] }
@@ -2096,7 +2087,6 @@ it('orchestrate:focus keeps unfocused conversation phases updating without abort
     if (url.startsWith(base + '/history/alpha')) return Response.json({ ...alpha, zoneId: 'history-zone',
       transcriptConversationId: 2, messages: [{ entryId: 21, role: 'assistant', text: 'child body' }], working: false })
   })
-  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   await launch(user, 'Alpha')
   const rootCall = { callId: 'root-call', mapTitle: '根流程', conversationId: 1, status: 'active',
     nodes: [{ nodeId: 'child', status: 'launched', attemptId: 'child-call', execution: { kind: 'native', conversationId: 2 } }] }
@@ -2152,7 +2142,6 @@ it('orchestrate:focus is disabled while the Chat is unavailable and abort and re
     if (url.startsWith(base + '/history/alpha')) return Response.json({ ...alpha, zoneId: 'history-zone',
       transcriptConversationId: focused, messages: [], working: false })
   })
-  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   await launch(user, 'Alpha')
   const rootCall = { callId: 'root-call', mapTitle: '根流程', conversationId: 1, status: 'active',
     nodes: [{ nodeId: 'child', status: 'launched', attemptId: 'child-call' }] }
@@ -2170,7 +2159,7 @@ it('orchestrate:focus is disabled while the Chat is unavailable and abort and re
   await vi.waitFor(() => expect(calls.filter(call => call.url.endsWith('/focus'))).toHaveLength(1))
   await user.click(screen.getByRole('button', { name: '中止' }))
   await user.click(screen.getByRole('button', { name: '释放会话' }))
-  await vi.waitFor(() => expect(screen.getByText('尚无打开的 orchestrate Chat。')).toBeVisible())
+  await vi.waitFor(() => expect(screen.getByText('尚无打开的 Orchestrate Chat。')).toBeVisible())
   expect(calls.map(call => [call.url, call.body])).toEqual([
     [base + '/alpha/focus', { runId: alpha.runId, conversationId: 2 }],
     [base + '/alpha/abort', { runId: alpha.runId }],
@@ -2192,7 +2181,6 @@ it('orchestrate:focus pending disables the composer and repeated focus stays ide
     if (url.startsWith(base + '/history/alpha')) return Response.json({ ...alpha, zoneId: 'history-zone',
       transcriptConversationId: 2, messages: [{ entryId: 21, role: 'assistant', text: 'Child body' }], working: false })
   })
-  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   await launch(user, 'Alpha')
   const rootCall = { callId: 'root-call', mapTitle: '根流程', conversationId: 1, status: 'active',
     nodes: [{ nodeId: 'child', status: 'launched', attemptId: 'child-call' }] }
@@ -2233,7 +2221,6 @@ it('orchestrate:failed focus keeps the previous conversation body and selection 
   const user = openApp(url => {
     if (url === base + '/alpha/focus') return Response.json({ code: 'orchestrate-focus-unavailable', message: failure }, { status: 409 })
   })
-  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   await launch(user, 'Alpha')
   const rootCall = { callId: 'root-call', mapTitle: '根流程', conversationId: 1, status: 'active',
     nodes: [{ nodeId: 'child', status: 'launched', attemptId: 'child-call' }] }
@@ -2276,7 +2263,6 @@ it('orchestrate:tree updates keep the selected edge and late frames from the old
         messages: [{ entryId: 11, role: 'assistant', text: 'Root body' }], working: false })
     }
   })
-  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   await launch(user, 'Alpha')
   const rootCall = { callId: 'root-call', mapTitle: '根流程', conversationId: 1, status: 'active',
     nodes: [{ nodeId: 'child', status: 'launched', attemptId: 'child-call' }] }
@@ -2338,7 +2324,6 @@ it('orchestrate:page refresh and SSE reconnect restore the focused conversation 
     }
   }
   const user = openApp(handler)
-  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   await launch(user, 'Alpha')
   const rootCall = { callId: 'root-call', mapTitle: '根流程', conversationId: 1, status: 'active',
     nodes: [{ nodeId: 'child', status: 'launched', attemptId: 'child-call' }] }
@@ -2354,8 +2339,8 @@ it('orchestrate:page refresh and SSE reconnect restore the focused conversation 
   cleanup()
   resetFakeEventSources()
   active = true
-  const restored = openApp(handler)
-  await restored.click(screen.getByRole('tab', { name: 'orchestrate' }))
+  openApp(handler)
+  expect(screen.getByRole('tab', { name: 'Orchestrate', selected: true })).toBeVisible()
   await screen.findByRole('tabpanel', { name: 'Alpha' })
   const source = chatSource(alpha)
   act(() => source.open())
@@ -2382,7 +2367,6 @@ it('orchestrate:page refresh and SSE reconnect restore the focused conversation 
 
 it.each([['finished', '已结束'], ['cancelled', '已取消']])('keeps the selected nested Map open through out-of-order completion and %s', async (status, label) => {
   const user = openApp()
-  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   const tab = await launch(user, 'Alpha')
   const parent = { callId: 'map1', mapTitle: '父流程', conversationId: 2, status: 'active',
     nodes: [{ nodeId: 'child', status: 'waiting-child', attemptId: 'map2', execution: { kind: 'native', conversationId: 3 } }] }
@@ -2502,18 +2486,19 @@ it('opens the current chief in orchestrate instead of locating or creating an ex
     calls.push(url)
     if (url === '/api/chief') return Response.json({ current: { phase: 'registered', chatId: alpha.chatId,
       target: { kind: 'pi-durable', chatId: alpha.chatId } } })
-    if (url === base) return Response.json({ chats: [alpha] })
+    if (url === base) return Response.json({ chats: [beta, alpha] })
   })
+  expect(await screen.findByRole('tab', { name: 'Beta', selected: true })).toBeVisible()
+  await user.click(screen.getByRole('tab', { name: 'chat' }))
   await user.click(screen.getByRole('button', { name: 'chief bot' }))
   expect(await screen.findByRole('tab', { name: 'Alpha', selected: true })).toBeVisible()
-  expect(screen.getByRole('tab', { name: 'orchestrate' })).toHaveAttribute('aria-selected', 'true')
+  expect(screen.getByRole('tab', { name: 'Orchestrate' })).toHaveAttribute('aria-selected', 'true')
   expect(calls).not.toContain('/api/chief/locate')
   expect(screen.queryByTestId('chat-create-submit')).not.toBeInTheDocument()
 })
 
 it('renders assistant Markdown safely while preserving literal user text and visible collapsed tool errors', async () => {
   const user = openApp()
-  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
   await launch(user, 'Alpha')
   emitSnapshot(alpha, { working: false, messages: [
     { entryId: 1, role: 'user', text: '**Keep these markers**' },

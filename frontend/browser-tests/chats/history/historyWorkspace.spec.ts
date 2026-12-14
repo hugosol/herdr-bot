@@ -28,6 +28,7 @@ test('Resume returns to the persisted original workspace and explains deleted-or
   await server.restart()
   server.setHerdrBehavior({ native_session: { agent: 'pi', source: 'herdr:pi', kind: 'path', value: native } })
   await page.goto(server.baseURL)
+  await page.getByRole('tab', { name: 'chat', exact: true }).click()
   await page.getByRole('button', { name: '查看历史会话' }).click()
   const row = page.getByRole('row').filter({ hasText: 'Remembered Workspace' })
   await expect(row.getByRole('cell').nth(2)).toHaveText('other')

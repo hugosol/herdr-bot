@@ -1,6 +1,6 @@
-import { Fragment, useEffect, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import { NierButton } from '../app/NierButton'
-import { HistoryToolbar } from './HistoryToolbar'
+import { HistoryPagination, HistoryToolbar } from './HistoryToolbar'
 import { OrchestrateTranscriptRows } from './OrchestrateChatWorkspace'
 import { ScriptPreviews } from './ScriptOutput'
 import { fetchOrchestrateHistory, fetchOrchestrateTranscript, resumeOrchestrateChat, type OrchestrateChat,
@@ -13,6 +13,7 @@ const STATUS: Record<OrchestrateHistoryItem['status'], string> = {
 }
 
 export function OrchestrateChatHistory({ active, onResume }: { active: boolean; onResume: (chat: OrchestrateChat) => void }) {
+  const panel = useRef<HTMLElement>(null)
   const [list, setList] = useState<OrchestrateHistoryItem[] | null>(null)
   const [listError, setListError] = useState<string>()
   const [selectedId, setSelectedId] = useState<string>()
@@ -23,6 +24,7 @@ export function OrchestrateChatHistory({ active, onResume }: { active: boolean; 
     item.zoneId.toLocaleLowerCase().includes(search) || item.chatId.toLocaleLowerCase().includes(search)) : list) ?? []
   const totalPages = Math.ceil(visible.length / PAGE_SIZE)
   const currentPage = Math.min(page, totalPages)
+  const pagination = totalPages > 1 ? { panel, page: currentPage, totalPages, total: visible.length, navigate: setPage } : undefined
   const rows = totalPages > 1 ? visible.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE) : visible
   const [detailResult, setDetailResult] = useState<{ chatId: string; value?: OrchestrateHistoryTranscript; error?: string }>()
   const detail = detailResult?.chatId === selectedId ? detailResult?.value : undefined
@@ -35,7 +37,7 @@ export function OrchestrateChatHistory({ active, onResume }: { active: boolean; 
     void fetchOrchestrateHistory().then(result => {
       if (!current) return
       if (result.kind === 'ok') setList(result.value.chats)
-      setListError(result.kind === 'rejected' ? result.message : result.kind === 'unreachable' ? '无法读取 orchestrate 历史目录。' : undefined)
+      setListError(result.kind === 'rejected' ? result.message : result.kind === 'unreachable' ? '无法读取 Orchestrate 历史目录。' : undefined)
     })
     return () => { current = false }
   }, [active])
@@ -59,11 +61,11 @@ export function OrchestrateChatHistory({ active, onResume }: { active: boolean; 
     if (result.kind === 'ok') onResume(result.value)
   }
 
-  return <section id="orchestrate-history" className="history-panel" aria-label="orchestrate 历史">
+  return <section ref={panel} tabIndex={-1} id="orchestrate-history" className="history-panel" aria-label="Orchestrate 历史">
     {active && <>
       {listError && <p role="alert">{listError}</p>}
       {!list && !listError && <p role="status">正在读取历史目录…</p>}
-      {list?.length === 0 && <p>暂无 orchestrate 历史。</p>}
+      {list?.length === 0 && <p>暂无 Orchestrate 历史。</p>}
       {list && list.length > 0 && <>
         <HistoryToolbar
           search={{ label: '查找历史', placeholder: '名称、zone 或 ID', value: query, onChange: value => {
@@ -71,7 +73,7 @@ export function OrchestrateChatHistory({ active, onResume }: { active: boolean; 
             setPage(1)
           } }}
           count={search ? `${visible.length} / ${list.length} 条 Chat` : totalPages <= 1 ? `${list.length} 条 Chat` : undefined}
-          pagination={totalPages > 1 ? { page: currentPage, totalPages, total: visible.length, navigate: setPage } : undefined}
+          pagination={pagination}
         />
         {visible.length === 0 ? <p>没有匹配的历史。试试其他名称、zone 或 Chat ID。</p> :
           <table className="history-table history-table--orchestrate" aria-label="历史 Chat">
@@ -128,6 +130,7 @@ export function OrchestrateChatHistory({ active, onResume }: { active: boolean; 
               </Fragment>
             })}</tbody>
           </table>}
+        {pagination && <HistoryPagination {...pagination} position="bottom" />}
       </>}
     </>}
   </section>

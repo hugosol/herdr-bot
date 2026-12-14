@@ -124,7 +124,7 @@ for (const agent of ['pi', 'omp'] as const) test(`native chief delegates ${agent
     await expect(delegation).toContainText('chief-task')
     await expect(delegation.getByRole('button')).toHaveCount(0)
     await expect(tree.getByText('Delegated original Task')).toHaveCount(0)
-    await expect(page.getByRole('tablist', { name: 'orchestrate Chats' }).getByRole('tab')).toHaveCount(1)
+    await expect(page.getByRole('tablist', { name: 'Orchestrate Chats' }).getByRole('tab')).toHaveCount(1)
     const transcript = page.getByRole('region', { name: '对话阅读区' })
     await expect(transcript.getByText('委派调用已返回，未等待业务完成。', { exact: true })).toHaveCount(2)
     await delegation.click()
@@ -169,7 +169,7 @@ for (const agent of ['pi', 'omp'] as const) test(`native chief delegates ${agent
     await page.screenshot({ path: info.outputPath('native-chief-task-report.png'), fullPage: true })
     await info.attach('task-report-receipt', { body: JSON.stringify({ report: submitted.report, receipt, calls: server.herdrCalls() }, null, 2), contentType: 'application/json' })
     await page.getByRole('button', { name: '释放会话', exact: true }).click()
-    await expect(page.getByText('尚无打开的 orchestrate Chat。', { exact: true })).toBeVisible()
+    await expect(page.getByText('尚无打开的 Orchestrate Chat。', { exact: true })).toBeVisible()
   } finally {
     await info.attach('provider-requests', { body: JSON.stringify(requests, null, 2), contentType: 'application/json' })
     await info.attach('backend-log', { body: server.diagnostics(), contentType: 'text/plain' })

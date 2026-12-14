@@ -55,8 +55,7 @@ describe('断线降级与重连', () => {
       session('waiting', '等待输入', { state: 'awaiting-input' }),
     ]
     const { feed, push } = liveFeed(sessions)
-    const user = userEvent.setup()
-    render(<App sessionFeed={feed} />)
+    const user = await showSessions(feed)
 
     // 先切到控制面板再断线：降级只属于会话列表，这里不呈现。
     await user.click(screen.getByTestId('server-button'))

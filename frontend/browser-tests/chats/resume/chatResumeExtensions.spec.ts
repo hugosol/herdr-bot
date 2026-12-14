@@ -47,6 +47,7 @@ for (const agent of ['pi', 'omp']) {
     fs.unlinkSync(selected)
     const before = server.herdrCalls().length
     await page.goto(server.baseURL)
+    await page.getByRole('tab', { name: 'chat', exact: true }).click()
     await page.getByRole('button', { name: '查看历史会话' }).click()
     const row = page.getByRole('row').filter({ hasText: `Filter ${agent}` })
     const response = page.waitForResponse(r => r.url().endsWith('/api/chats/resume') && r.request().method() === 'POST')

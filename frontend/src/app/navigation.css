@@ -213,6 +213,8 @@
   gap: 8px;
 }
 
+.app-layout[data-layout="compact"] .layout-nav-item:focus-visible { outline-offset: -4px; outline-color: currentColor; }
+
 .app-layout[data-layout="compact"] .layout-nav-item {
   justify-content: center;
   padding: 12px 6px;
@@ -265,10 +267,6 @@
   min-height: 74px;
   padding: 10px 2px;
   font-size: 11px;
-}
-
-.app-layout[data-layout="expanded"] .layout-nav-item[aria-selected="true"] {
-  box-shadow: inset 2px 0 var(--layout-accent);
 }
 
 .app-layout .layout-shell:has(> .layout-nav[hidden]) {
@@ -326,8 +324,11 @@
     font-size: 13px;
   }
 
-  .app-layout[data-layout="compact"] .layout-nav-group:last-child {
+  .app-layout[data-layout="compact"] .layout-nav-group {
     grid-auto-columns: minmax(min-content, 1fr);
+  }
+
+  .app-layout[data-layout="compact"] .layout-nav-group:last-child {
     gap: 0;
   }
 
@@ -339,17 +340,12 @@
 }
 
 @media (max-width: 700px) {
-  /* A saved desktop sidebar reflows to two rows without covering the current task. */
-  .app-layout[data-layout="expanded"] .layout-shell { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
-  .app-layout[data-layout="expanded"] .layout-nav { padding: 4px; border: 0; border-bottom: 1px solid var(--layout-line); }
-  .app-layout[data-layout="expanded"] .layout-nav-group { grid-auto-flow: column; gap: 0; margin: 0; padding: 0; }
-  .app-layout[data-layout="expanded"] .layout-nav-item { min-height: 44px; padding: 6px 2px; font-size: 12px; }
-  .app-layout[data-layout="expanded"] .layout-nav-icon { display: none; }
-  .app-layout[data-layout="expanded"] .layout-nav-group + .layout-nav-group { margin-top: 4px; padding-top: 4px; }
+  .layout-header button { min-height: 44px; }
 
   /* Opening the menu on a phone leaves the page width and scroll position intact. */
   html:has(.app-layout[data-drawer]), .app-layout[data-drawer]:has(.panel--orchestrate) { overflow: hidden; }
   .app-layout[data-drawer] .layout-header { position: relative; z-index: 32; }
+  .app-layout[data-drawer] .layout-nav-item:focus-visible { outline-offset: -3px; outline-color: currentColor; }
   .app-layout[data-drawer] .layout-shell { position: relative; grid-template-rows: 51px 1fr; }
   .app-layout[data-drawer] .layout-content { grid-row: 2; }
   .layout-nav-backdrop { position: fixed; inset: 0; z-index: 30; background: rgb(63 61 54 / 44%); }
@@ -358,15 +354,16 @@
     inset: 0 auto auto 0;
     z-index: 31;
     width: min(76vw, 280px);
-    max-height: calc(100dvh - 66px);
+    max-height: calc(100dvh - 71px);
+    box-sizing: border-box;
     overflow-y: auto;
     overscroll-behavior: contain;
     padding: 12px;
     border-radius: 0 0 var(--nier-panel-radius) 0;
   }
-  .app-layout[data-drawer] .layout-nav-group { grid-auto-flow: row; gap: 4px; }
-  .app-layout[data-drawer] .layout-nav-group + .layout-nav-group { padding-top: 12px; margin-top: 12px; }
-  .app-layout[data-drawer] .layout-nav-item { flex-direction: row; justify-content: start; gap: 12px; padding: 10px 12px; font-size: 15px; }
+  .app-layout[data-drawer] .layout-nav-group { display: grid; gap: 4px; }
+  .app-layout[data-drawer] .layout-nav-group + .layout-nav-group { border-top: 1px solid var(--layout-line); padding-top: 12px; margin-top: 12px; }
+  .app-layout[data-drawer] .layout-nav-item { min-height: 44px; justify-content: start; gap: 12px; padding: 10px 12px; font-size: 15px; }
   .app-layout[data-drawer] .layout-nav-icon { display: block; width: 20px; height: 20px; flex-basis: 20px; border: 0; }
 }
 
