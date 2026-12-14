@@ -22,29 +22,23 @@
   --nier-info-bg: #e6f3fa;
   --nier-code-font: Consolas, "Cascadia Code", monospace;
   --nier-motion: 160ms;
+  --nier-panel-radius: 16px;
+  --nier-panel-pad: 24px;
+  --nier-inset-radius: 10px;
+  --nier-control-radius: 8px;
+  --nier-panel-edge: 1px solid var(--nier-control);
+  --nier-control-edge: 1px solid var(--nier-border);
   color-scheme: light;
   font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+}
+
+@media (max-width: 800px) {
+  :root { --nier-panel-pad: 16px; }
 }
 
 .entity-link-label { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; vertical-align: middle; text-align: left; }
 .entity-link-label svg { flex: none; }
 .entity-link-label__name { min-width: 0; overflow-wrap: anywhere; }
-/* Shared primary action; panel styles retain only placement and width. */
-:is(.tasks .task-item__actions, .zones--register .zone-item__actions) button.chat-launch-button {
-  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
-  min-height: 44px; padding: 8px 10px; border: 1px solid var(--nier-ink); border-radius: 0;
-  background: var(--nier-ink); color: var(--nier-ground); font: inherit; font-size: 14px; font-weight: 600; line-height: 1.5;
-  cursor: pointer; transition: background-color .2s, color .2s;
-}
-:is(.tasks .task-item__actions, .zones--register .zone-item__actions) button.chat-launch-button::before {
-  content: ''; flex: none; width: 8px; height: 8px; background: currentColor;
-}
-:is(.tasks .task-item__actions, .zones--register .zone-item__actions) button.chat-launch-button:hover:not(:disabled) {
-  border-color: var(--nier-ink); background: var(--nier-raised); color: var(--nier-ink); filter: none;
-}
-:is(.tasks .task-item__actions, .zones--register .zone-item__actions) button.chat-launch-button:disabled { opacity: .6; cursor: not-allowed; }
-@media (prefers-reduced-motion: reduce) { :is(.tasks .task-item__actions, .zones--register .zone-item__actions) button.chat-launch-button { transition: none; } }
-
 body {
   margin: 0;
   min-height: 100dvh;
@@ -86,53 +80,7 @@ h1 {
 }
 
 /* ---------- chat 当前／历史互斥视图 ---------- */
-.chat-views {
-  min-width: 0;
-  padding: 0.75rem;
-  border-radius: 0;
-  background: var(--nier-surface);
-}
-.panel:has(.chat-views--history) { width: min(100%, 72rem); }
-.chat-views--history { background: var(--nier-raised); }
-.chat-views__header { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; margin-bottom: 0.75rem; }
-.chat-views__header h2 { margin: 0; font-size: 1rem; }
-.chat-views__toggle { display: inline-flex; align-items: center; gap: 0.35rem; min-height: 2.75rem; padding: 0.4rem 0.65rem; background: var(--nier-control); color: var(--nier-ink); border: 1px solid var(--nier-info); border-radius: 0; cursor: pointer; }
-.chat-views__toggle:focus-visible { outline: 2px solid var(--nier-info); outline-offset: 2px; }
-.history-panel { min-width: 0; }
-.history-pagination { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; margin-top: 0.75rem; }
-.history-pagination p { margin: 0; font-size: 0.8rem; }
-.history-pagination__controls { display: flex; flex-wrap: wrap; gap: 0.35rem; }
-.history-pagination button, .history-memo button, .history-resume { min-height: 2.75rem; padding: 0.4rem 0.65rem; background: var(--nier-control); color: var(--nier-ink); border: 1px solid var(--nier-border); border-radius: 0; cursor: pointer; }
-.history-pagination button:disabled, .history-memo button:disabled, .history-resume:disabled { opacity: 0.5; cursor: default; }
-.history-pagination button:focus-visible, .history-memo button:focus-visible, .history-memo textarea:focus-visible, .history-resume:focus-visible { outline: 2px solid var(--nier-info); outline-offset: 2px; }
-.history-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 0.8rem; }
-.history-table th, .history-table td { text-align: left; vertical-align: top; padding: 0.75rem 0.5rem; border-bottom: 1px solid var(--nier-line); overflow-wrap: anywhere; }
-.history-table th { color: var(--nier-detail-label); font-size: 12px; font-weight: 500; }
-.history-table td { font-size: 14px; line-height: 1.6; }
-.history-table :is(time, code) { color: var(--nier-faint); font-size: 12px; }
-.history-table code { color: var(--nier-faint); font-family: var(--nier-code-font); }
-.history-table th:nth-child(1) { width: 16%; }
-.history-table th:nth-child(2) { width: 8%; }
-.history-table th:nth-child(3) { width: 17%; }
-.history-table th:nth-child(4) { width: 14%; }
-.history-table th:nth-child(5) { width: 20%; }
-.history-table th:nth-child(6) { width: 25%; }
-.history-records { display: grid; gap: 0.75rem; margin: 0; padding: 0; list-style: none; }
-.history-records li + li { border-top: 1px solid var(--nier-line); padding-top: 0.75rem; }
-.history-record__actions { display: flex; align-items: start; flex-wrap: wrap; gap: 0.35rem; margin-top: 0.25rem; }
-.history-record__actions p { flex-basis: 100%; margin: 0; }
-.history-memo { min-width: 0; }
-.history-memo__text { margin: 0 0 0.5rem; white-space: pre-wrap; color: var(--nier-ink); line-height: 1.6; }
-.history-memo label { display: grid; gap: 0.35rem; }
-.history-memo textarea { box-sizing: border-box; width: 100%; min-width: 0; resize: vertical; padding: 0.4rem; background: var(--nier-surface); color: var(--nier-ink); border: 1px solid var(--nier-border); border-radius: 0; font: inherit; }
-.history-memo__controls { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-top: 0.35rem; }
-@media (max-width: 599px) {
-  .history-table, .history-table tbody { display: block; }
-  .history-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .history-table tr { display: block; padding-block: 0.4rem; border-bottom: 1px solid var(--nier-border); }
-  .history-table td { display: grid; grid-template-columns: 5.5rem minmax(0, 1fr); gap: 0.4rem; border: 0; padding-block: 0.25rem; }
-  .history-table td::before { content: attr(data-label); color: var(--nier-muted); font-size: 0.75rem; }
-}
+.chat-views .nier-toolbar h2 { margin: 0 auto 0 0; color: var(--nier-muted); font-size: 16px; font-weight: 500; }
 
 /* ---------- 文件列表：zone 登记 ---------- */
 
@@ -142,49 +90,14 @@ h1 {
   gap: 1rem;
 }
 
-.zone-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.75rem;
-}
-
-.zone-action {
-  flex: 1 1 10rem;
-  min-height: 2.75rem;
-  padding: 0.7rem 1.1rem;
-  border-radius: 0;
-  font-size: 1rem;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.zone-action--register {
-  border: 1px solid var(--nier-border);
-  background: var(--nier-surface);
-  color: var(--nier-ink);
-}
-
-.zone-action--create {
-  border: 1px solid var(--nier-positive);
-  background: var(--nier-positive-bg);
-  color: var(--nier-ink);
-}
-
-.zone-action:disabled {
-  border-color: var(--nier-border);
-  background: var(--nier-control);
-  color: var(--nier-muted);
-  cursor: not-allowed;
-}
-
-.zone-note {
+.zone-note, .zones--register .watch-warning {
   margin: 0;
-  padding: 0.75rem 1rem;
-  border-left: 0.35rem solid var(--nier-warning);
-  border-radius: 0;
-  background: var(--nier-surface);
+  padding: 12px 16px;
+  border: 0;
+  border-radius: var(--nier-inset-radius);
+  background: var(--nier-warning-bg);
   color: var(--nier-warning);
-  font-size: 0.95rem;
+  font-size: 14px;
   line-height: 1.5;
 }
 
@@ -377,11 +290,6 @@ h1 {
   color: var(--nier-muted);
 }
 
-.zones__heading {
-  margin: 0.5rem 0 0;
-  font-size: 1.1rem;
-}
-
 .zones__empty {
   margin: 0;
   padding: 1rem;
@@ -390,200 +298,114 @@ h1 {
   color: var(--nier-muted);
 }
 
-.zone-list {
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-  margin: 0;
+/* Launch fields scroll independently of the title and the action row. */
+.chat-modal, .zone-modal--native::backdrop { background: rgb(63 61 54 / 55%); }
+.zone-dialog.nier-dialog {
+  padding: var(--nier-panel-pad);
+  gap: 8px;
+  border-radius: var(--nier-panel-radius);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.nier-dialog .zone-dialog__title { font-size: 20px; font-weight: 600; }
+.nier-dialog .zone-dialog__hint { font-size: 14px; line-height: 1.55; }
+.nier-dialog .zone-dialog__actions { gap: 8px; }
+.nier-dialog .zone-dialog__actions .nier-button { min-width: min(88px, 100%); }
+.nier-dialog.chat-dialog {
+  width: min(100%, 44rem);
   padding: 0;
-  list-style: none;
-}
-
-.zone-item {
-  display: flex;
-  align-items: stretch;
-  gap: 0.35rem;
-  min-width: 0;
-  padding: 0.35rem;
-  border: 1px solid var(--nier-border);
-  border-radius: 0;
-  background: var(--nier-surface);
-}
-
-/* 整行浏览入口：末级目录名、数字角标和空白区域共同组成一个按钮。 */
-.zone-item__open {
-  display: flex;
-  align-items: center;
-  flex: 1 1 auto;
-  gap: 0.45rem;
-  min-width: 0;
-  padding: 0.5rem 0.55rem;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  color: inherit;
-  font: inherit;
+  gap: 0;
+  overflow: hidden;
   text-align: left;
-  cursor: pointer;
+  font-size: 14px;
 }
-
-.zone-item__open:hover:enabled {
-  background: var(--nier-surface);
-}
-
-.zone-item__open:disabled {
-  opacity: 0.6;
-  cursor: progress;
-}
-
-.zone-item__identity {
-  display: grid;
-  flex: 1;
-  min-width: 0;
-  gap: 0.15rem;
-}
-
-.zone-item__identity code {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--nier-muted);
-  font-size: 0.75rem;
-}
-
-.zone-item__name {
-  flex: 1;
-  min-width: 0;
-  color: var(--nier-ink);
-  font-size: 0.95rem;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.zone-item__remove {
-  display: grid;
-  place-items: center;
+.chat-dialog > .zone-dialog__title, .chat-dialog > .zone-dialog__actions {
   flex: none;
-  width: 2.75rem;
-  height: 2.75rem;
-  padding: 0;
-  border: 1px solid var(--nier-negative);
-  border-radius: 0;
-  background: var(--nier-surface);
-  color: var(--nier-negative);
-  font-size: 1.25rem;
-  line-height: 1;
-  cursor: pointer;
-}
-
-.zone-item__remove:hover:enabled {
-  border-color: var(--nier-negative);
-  background: var(--nier-control);
-}
-
-.zone-item__remove:disabled {
-  opacity: 0.6;
-  cursor: progress;
-}
-
-/* 每个 zone 行独立的“+”创建入口；与浏览、取消登记互不重叠。 */
-.zone-item__chat {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 2.75rem;
-  height: 2.75rem;
-  padding: 0;
-  border: 1px solid var(--nier-positive);
-  border-radius: 0;
-  background: var(--nier-surface);
-  color: var(--nier-positive);
-  font-size: 1.35rem;
-  line-height: 1;
-  cursor: pointer;
-}
-
-.zone-item__chat:hover:enabled {
-  border-color: var(--nier-positive);
-  background: var(--nier-positive-bg);
-}
-
-.zone-item__chat:disabled {
-  opacity: 0.6;
-  cursor: progress;
-}
-
-/* ---------- 从 zone 发起 Chat ---------- */
-
-.chat-dialog {
-  width: min(100%, 38rem);
-}
-
-.chat-zone {
+  padding: 12px var(--nier-panel-pad);
   margin: 0;
-  color: var(--nier-muted);
-  font-size: 0.9rem;
+}
+.chat-dialog > .zone-dialog__title { border-bottom: var(--nier-panel-edge); }
+.chat-dialog > .zone-dialog__actions { border-top: var(--nier-panel-edge); }
+.chat-dialog__body {
+  display: grid;
+  grid-template-columns: 9rem minmax(0, 1fr);
+  grid-auto-rows: max-content;
+  align-content: start;
+  align-items: start;
+  gap: 12px 16px;
+  min-height: 0;
+  padding: 16px var(--nier-panel-pad);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: 16px;
+}
+.chat-dialog__body > * { min-width: 0; grid-column: 1 / -1; margin: 0; }
+.chat-dialog__body > .zone-form__label:not(:has(input)) { grid-column: 1; padding-block: 10px; }
+.chat-dialog__body > :is(.zone-form__input, .chat-name-preview) { grid-column: 2; }
+.chat-dialog__body > .zone-form__label:has(input) { cursor: pointer; }
+.chat-dialog__body input[type='checkbox'] {
+  display: grid;
+  place-content: center;
+  appearance: none;
+  width: 44px;
+  height: 44px;
+  margin: 0 -10px 0 -10px;
+  font-size: 16px;
+  cursor: inherit;
+}
+.chat-dialog__body input[type='checkbox']::before {
+  content: '';
+  width: 18px;
+  height: 18px;
+  border: var(--nier-control-edge);
+  border-radius: 4px;
+  background: var(--nier-surface);
+}
+.chat-dialog__body input[type='checkbox']:checked::before {
+  background: var(--nier-ink);
+  border-color: var(--nier-ink);
+}
+.chat-dialog__body input[type='checkbox']:checked::after {
+  content: '';
+  position: absolute;
+  width: 5px;
+  height: 10px;
+  border: solid var(--nier-raised);
+  border-width: 0 2px 2px 0;
+  transform: translateY(-1px) rotate(45deg);
+  place-self: center;
+}
+.chat-dialog__body input[type='checkbox']:disabled { opacity: .6; cursor: not-allowed; }
+.chat-dialog__body summary { padding-block: 12px; cursor: pointer; }
+.chat-dialog__body pre { padding: 12px; background: var(--nier-surface); border-radius: var(--nier-inset-radius); }
+.chat-input { min-height: 6rem; resize: vertical; font: inherit; }
+.chat-name-preview, .chat-stage, .chat-result {
+  padding: 11px 12px;
+  background: var(--nier-surface);
+  border-radius: var(--nier-inset-radius);
   overflow-wrap: anywhere;
 }
-
-.chat-input {
-  min-height: 6rem;
-  resize: vertical;
-  font: inherit;
+.chat-name-preview { font-size: 16px; color: var(--nier-ink); font-weight: 600; }
+.chat-name-preview:not([data-state='ready']) { color: var(--nier-muted); font-size: 14px; font-weight: 400; }
+.chat-stage { color: var(--nier-info); background: var(--nier-info-bg); }
+.chat-result { display: grid; gap: 8px; font-size: 14px; }
+.chat-result div { display: grid; grid-template-columns: min(38%, 8rem) minmax(0, 1fr); gap: 12px; }
+.chat-result dt { color: var(--nier-muted); }
+.chat-result dd, .chat-dialog .zone-feedback p { margin: 0; }
+.chat-dialog .zone-feedback p + p { margin-top: 6px; }
+@media (max-width: 600px) {
+  .chat-dialog__body { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .chat-dialog__body > .zone-form__label:not(:has(input)) { padding-block: 6px 0; }
+  .chat-dialog__body > :is(.zone-form__input, .chat-name-preview) { grid-column: 1; }
+  .nier-dialog .zone-dialog__actions .nier-button { padding-inline: 6px; }
 }
-
-.chat-name-preview {
-  display: block;
-  padding: 0.65rem 0.75rem;
-  border: 1px dashed var(--nier-info);
-  border-radius: 0;
-  background: var(--nier-surface);
-  color: var(--nier-info);
-  font-size: 0.98rem;
-  overflow-wrap: anywhere;
+@media (max-height: 320px) {
+  .nier-dialog.chat-dialog { overflow-y: auto; }
+  .chat-dialog__body { overflow: visible; flex: none; }
 }
-
-.chat-name-preview[data-state='unavailable'] {
-  color: var(--nier-negative);
-}
-
-.chat-stage {
-  margin: 0;
-  padding: 0.6rem 0.75rem;
-  border: 1px solid var(--nier-info);
-  border-radius: 0;
-  background: var(--nier-surface);
-  color: var(--nier-info);
-  font-size: 0.95rem;
-}
-
-.chat-result {
-  display: grid;
-  gap: 0.35rem;
-  margin: 0;
-  padding: 0.6rem 0.75rem;
-  border: 1px solid var(--nier-border);
-  border-radius: 0;
-  background: var(--nier-surface);
-  font-size: 0.88rem;
-}
-
-.chat-result div {
-  display: grid;
-  grid-template-columns: 7.5rem 1fr;
-  gap: 0.5rem;
-  min-width: 0;
-}
-
-.chat-result dt {
-  color: var(--nier-muted);
-}
-
-.chat-result dd {
-  margin: 0;
-  color: var(--nier-ink);
-  overflow-wrap: anywhere;
+@media (forced-colors: active) {
+  .chat-dialog__body input[type='checkbox'] { appearance: auto; margin: 0; }
+  .chat-dialog__body input[type='checkbox']::before, .chat-dialog__body input[type='checkbox']::after { content: none; }
 }
 
 /* 已提交但尚未推送，与待提交角标独立；只描述本地已知 upstream。 */
@@ -625,14 +447,9 @@ h1 {
 }
 
 .zone-form__input:focus-visible,
-.zone-action:focus-visible,
 .zone-dialog__cancel:focus-visible,
 .zone-register:focus-visible,
-.zone-item__open:focus-visible,
-.zone-item__chat:focus-visible,
-.zone-item__remove:focus-visible,
-.file-view__read-html:focus-visible,
-.html-reader__exit:focus-visible {
+.zone-item__open:focus-visible {
   outline: 2px solid var(--nier-info);
   outline-offset: 2px;
 }
@@ -650,472 +467,6 @@ h1 {
   margin-block: 1rem;
 }
 
-.browser {
-  display: flex;
-  flex-direction: column;
-  gap: 0.75rem;
-  min-width: 0;
-  max-width: 100%;
-}
-
-.browser-toolbar {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  flex-wrap: wrap;
-}
-
-.browser-toolbar__button {
-  flex: none;
-  padding: 0.5rem 0.75rem;
-  border: 1px solid var(--nier-border);
-  border-radius: 0;
-  background: var(--nier-surface);
-  color: var(--nier-ink);
-  font: inherit;
-  font-size: 0.92rem;
-  cursor: pointer;
-}
-
-.browser-toolbar__button:disabled {
-  color: var(--nier-muted);
-  cursor: progress;
-}
-
-.browser-toolbar__zone {
-  flex: 1;
-  min-width: 0;
-  color: var(--nier-muted);
-  font-size: 0.9rem;
-  overflow-wrap: anywhere;
-}
-
-.browser-toolbar__branch {
-  flex: 0 1 auto;
-  min-width: 0;
-  color: var(--nier-info);
-  font-size: 0.9rem;
-  overflow-wrap: anywhere;
-}
-
-/* zone 内部子 tab：只有 Git 工作树出现；普通目录仍只有浏览。 */
-.browser-views {
-  display: flex;
-  gap: 0.25rem;
-  border-bottom: 1px solid var(--nier-border);
-}
-
-.browser-view {
-  flex: 0 0 auto;
-  padding: 0.45rem 0.8rem;
-  border: 0;
-  border-bottom: 2px solid transparent;
-  background: transparent;
-  color: var(--nier-muted);
-  font: inherit;
-  font-size: 0.92rem;
-  cursor: pointer;
-}
-
-.browser-view.is-active {
-  color: var(--nier-ink);
-  border-bottom-color: var(--nier-positive);
-}
-
-.browser-view:focus-visible {
-  outline: 2px solid var(--nier-info);
-  outline-offset: -2px;
-}
-
-.browser-layout {
-  display: grid;
-  grid-template-columns: minmax(16rem, 22rem) minmax(0, 1fr);
-  gap: 0.75rem;
-  align-items: stretch;
-}
-
-/* 浏览树、变更列表与内容区各自滚动：外层 tab 或内部视图切换时 DOM 保持挂载，滚动位置随组件保留。 */
-.browser-tree,
-.browser-content,
-.browser-mobile__list,
-.changes-list,
-.changes-detail {
-  box-sizing: border-box;
-  min-height: 24rem;
-  max-height: 65vh;
-  overflow: auto;
-  padding: 0.5rem;
-  border: 1px solid var(--nier-border);
-  border-radius: 0;
-  background: var(--nier-surface);
-}
-
-/* 内部视图只切换可见性：隐藏的浏览/变更分区不占版面，但保留自己的状态与滚动位置。 */
-.browser-pane[hidden] {
-  display: none;
-}
-
-.tree-list,
-.mobile-list {
-  display: flex;
-  flex-direction: column;
-  gap: 0.15rem;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.tree-item,
-.mobile-item {
-  margin: 0;
-  min-width: 0;
-}
-
-.tree-row,
-.mobile-row {
-  display: flex;
-  align-items: center;
-  gap: 0.4rem;
-  width: 100%;
-  box-sizing: border-box;
-  padding: 0.45rem 0.5rem;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  color: var(--nier-ink);
-  font: inherit;
-  font-size: 0.95rem;
-  text-align: left;
-  cursor: pointer;
-}
-
-.tree-row:hover,
-.mobile-row:hover {
-  background: var(--nier-surface);
-}
-
-.tree-row:focus-visible,
-.mobile-row:focus-visible {
-  outline: 2px solid var(--nier-info);
-  outline-offset: -2px;
-}
-
-.tree-row--directory {
-  font-weight: 600;
-}
-
-/* Git 待提交颜色：新增绿、修改与已识别重命名蓝、删除红、冲突独立警告色。
-   祖先目录一律蓝色，不继承子文件的绿或红。 */
-.change-added {
-  color: var(--nier-positive);
-}
-
-.change-modified {
-  color: var(--nier-info);
-}
-
-.change-deleted {
-  color: var(--nier-negative);
-}
-
-.change-conflicted {
-  color: var(--nier-warning);
-}
-
-.change-directory {
-  color: var(--nier-info);
-}
-
-/* 选中行的背景保留，但待提交颜色不能被选中态覆盖。 */
-.tree-row--file.is-selected.change-added {
-  color: var(--nier-positive);
-}
-
-.tree-row--file.is-selected.change-modified {
-  color: var(--nier-info);
-}
-
-.tree-row--file.is-selected.change-deleted {
-  color: var(--nier-negative);
-}
-
-.tree-row--file.is-selected.change-conflicted {
-  color: var(--nier-warning);
-}
-
-.tree-row__caret {
-  flex: none;
-  width: 1rem;
-  color: var(--nier-muted);
-}
-
-.tree-row__name {
-  flex: 1;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.tree-row--file.is-selected {
-  background: var(--nier-surface);
-  color: var(--nier-positive);
-}
-
-.tree-row--link,
-.mobile-row--link {
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 0.15rem;
-  background: var(--nier-surface);
-  color: var(--nier-muted);
-  cursor: default;
-}
-
-.tree-row__link-target {
-  color: var(--nier-warning);
-  font-size: 0.82rem;
-  overflow-wrap: anywhere;
-}
-
-.tree-row__link-reason {
-  color: var(--nier-muted);
-  font-size: 0.82rem;
-}
-
-.mobile-row__hint {
-  flex: none;
-  color: var(--nier-muted);
-}
-
-.browser-loading,
-.browser-empty,
-.browser-placeholder {
-  margin: 0;
-  padding: 0.75rem;
-  color: var(--nier-muted);
-  font-size: 0.95rem;
-}
-
-/* 忽略过滤提示：只在本次树读取确实隐藏了路径时出现，不做成可切换开关。 */
-.browser-note {
-  margin: 0;
-  padding: 0.55rem 0.75rem;
-  border-left: 0.3rem solid var(--nier-border);
-  border-radius: 0;
-  background: var(--nier-surface);
-  color: var(--nier-muted);
-  font-size: 0.9rem;
-  line-height: 1.45;
-}
-
-.browser-error {
-  margin: 0;
-  padding: 0.75rem;
-  border-left: 0.35rem solid var(--nier-negative);
-  border-radius: 0;
-  background: var(--nier-surface);
-  color: var(--nier-negative);
-  font-size: 0.95rem;
-}
-
-.browser-error--inline {
-  margin: 0.35rem 0 0.35rem 1rem;
-}
-
-/* 提交信息与主按钮常驻在变更列表上方；阻塞原因与本次请求的归宿紧随其后。 */
-.commit-bar {
-  display: flex;
-  flex-direction: column;
-  gap: 0.4rem;
-  margin-bottom: 0.75rem;
-  padding: 0.75rem;
-  border: 1px solid var(--nier-border);
-  border-radius: 0;
-  background: var(--nier-surface);
-}
-
-.commit-bar__label {
-  color: var(--nier-muted);
-  font-size: 0.85rem;
-}
-
-.commit-bar__row {
-  display: flex;
-  gap: 0.5rem;
-}
-
-.commit-bar__input {
-  flex: 1;
-  min-width: 0;
-  padding: 0.55rem 0.65rem;
-  border: 1px solid var(--nier-border);
-  border-radius: 0;
-  background: var(--nier-raised);
-  color: var(--nier-ink);
-  font-size: 1rem;
-}
-
-.commit-bar__input:disabled {
-  color: var(--nier-muted);
-}
-
-.commit-bar__button {
-  flex: none;
-  min-width: 7rem;
-  min-height: 2.75rem;
-  padding: 0.55rem 1rem;
-  border: 1px solid var(--nier-positive);
-  border-radius: 0;
-  background: var(--nier-positive-bg);
-  color: var(--nier-ink);
-  font-size: 1rem;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.commit-bar__button:disabled {
-  border-color: var(--nier-border);
-  background: var(--nier-control);
-  color: var(--nier-muted);
-  cursor: not-allowed;
-}
-
-.commit-bar__blocked,
-.commit-bar__hint,
-.commit-bar__feedback {
-  margin: 0;
-  font-size: 0.9rem;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.commit-bar__blocked {
-  color: var(--nier-warning);
-}
-
-.commit-bar__hint {
-  color: var(--nier-muted);
-}
-
-.commit-bar__feedback[data-tone='success'] {
-  color: var(--nier-positive);
-}
-
-.commit-bar__feedback[data-tone='error'] {
-  color: var(--nier-negative);
-}
-
-.commit-bar__feedback[data-tone='unconfirmed'] {
-  color: var(--nier-ink);
-}
-
-/* 远端检查与 Sync：显式检查入口、最近检查时间、逐态主按钮与真实数量。 */
-.sync-bar {
-  display: flex;
-  flex-direction: column;
-  gap: 0.35rem;
-  padding-top: 0.5rem;
-  border-top: 1px solid var(--nier-border);
-}
-
-.sync-bar__row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem 0.75rem;
-}
-
-.sync-bar__upstream,
-.sync-bar__checked {
-  color: var(--nier-muted);
-  font-size: 0.9rem;
-  overflow-wrap: anywhere;
-}
-
-.sync-bar__button {
-  min-height: 2.75rem;
-  padding: 0.45rem 0.9rem;
-  border: 1px solid var(--nier-border);
-  border-radius: 0;
-  background: var(--nier-surface);
-  color: var(--nier-ink);
-  font-size: 0.95rem;
-  cursor: pointer;
-}
-
-.sync-bar__button--primary {
-  border-color: var(--nier-positive);
-  background: var(--nier-positive-bg);
-  color: var(--nier-ink);
-  font-weight: 600;
-}
-
-.sync-bar__button:disabled {
-  border-color: var(--nier-border);
-  background: var(--nier-control);
-  color: var(--nier-muted);
-  cursor: not-allowed;
-}
-
-.sync-bar__state {
-  margin: 0;
-  color: var(--nier-muted);
-  font-size: 0.9rem;
-  line-height: 1.45;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-/* 一句确认消息 + 确认/取消；覆盖层只在门禁期间出现。 */
-.commit-confirm {
-  position: fixed;
-  inset: 0;
-  z-index: 960;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 1.25rem;
-  padding: 1.5rem;
-  background: var(--nier-raised);
-  color: var(--nier-ink);
-}
-
-.commit-confirm__question {
-  margin: 0;
-  max-width: 24rem;
-  text-align: center;
-  font-size: 1.1rem;
-  line-height: 1.5;
-}
-
-.commit-confirm__actions {
-  display: flex;
-  gap: 0.75rem;
-}
-
-.commit-confirm__cancel,
-.commit-confirm__go {
-  min-width: 7rem;
-  min-height: 2.75rem;
-  padding: 0.55rem 1rem;
-  border-radius: 0;
-  font-size: 1rem;
-  cursor: pointer;
-}
-
-.commit-confirm__cancel {
-  border: 1px solid var(--nier-border);
-  background: var(--nier-surface);
-  color: var(--nier-ink);
-}
-
-.commit-confirm__go {
-  border: 1px solid var(--nier-positive);
-  background: var(--nier-positive-bg);
-  color: var(--nier-ink);
-  font-weight: 600;
-}
-
 /* 自动更新失效或连接中断：明说内容可能过期，并保留手动读取入口。 */
 .watch-warning {
   margin: 0;
@@ -1128,428 +479,10 @@ h1 {
   line-height: 1.5;
 }
 
-/* 变更列表：只呈现待提交项；删除项仍在列表中，但浏览树只显示磁盘上存在的文件。 */
-.changes {
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-  min-width: 0;
-}
-
-/* 电脑：左变更列表、右 diff；两侧各自滚动。 */
-.changes-layout {
-  display: grid;
-  grid-template-columns: minmax(16rem, 22rem) minmax(0, 1fr);
-  gap: 0.75rem;
-  align-items: stretch;
-}
-
-.changes-detail {
-  min-width: 0;
-}
-
-.change-list {
-  display: flex;
-  flex-direction: column;
-  gap: 0.15rem;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.change-item {
-  margin: 0;
-  min-width: 0;
-}
-
-/* 变更行本身是选择入口：保留纯文本与类别颜色，不引入状态字母或第二套视觉。 */
-.change-row {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  width: 100%;
-  padding: 0.5rem;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-.change-row:hover {
-  background: var(--nier-surface);
-}
-
-.change-row:focus-visible {
-  outline: 2px solid var(--nier-info);
-  outline-offset: -2px;
-}
-
-.change-row.is-selected {
-  background: var(--nier-control);
-}
-
-/* 按钮会重置文字颜色；变更类别颜色必须在变更行上重新声明，两个视图才保持同一含义。 */
-.change-row.change-added {
-  color: var(--nier-positive);
-}
-
-.change-row.change-modified {
-  color: var(--nier-info);
-}
-
-.change-row.change-deleted {
-  color: var(--nier-negative);
-}
-
-.change-row.change-conflicted {
-  color: var(--nier-warning);
-}
-
-.change-row__path {
-  flex: 1;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.change-row__old {
-  opacity: 0.85;
-}
-
-.change-row__note,
-.change-row__warning {
-  flex: none;
-  padding: 0.1rem 0.45rem;
-  border-radius: 999px;
-  font-size: 0.8rem;
-}
-
-.change-row__note {
-  border: 1px solid var(--nier-info);
-  color: var(--nier-info);
-}
-
-.change-row__warning {
-  border: 1px solid var(--nier-warning);
-  background: var(--nier-surface);
-  color: var(--nier-warning);
-}
-
-/* 冲突警告不能与普通修改混淆：独立底色与左侧警示条。 */
-.change-conflict-warning {
-  margin: 0 0 0.5rem;
-  padding: 0.65rem 0.75rem;
-  border-left: 0.35rem solid var(--nier-warning);
-  border-radius: 0;
-  background: var(--nier-surface);
-  color: var(--nier-warning);
-  font-size: 0.92rem;
-}
-
-.file-view {
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-  min-width: 0;
-  max-width: 100%;
-}
-
-.file-view__header {
-  display: flex;
-  align-items: baseline;
-  gap: 0.75rem;
-  flex-wrap: wrap;
-  padding-bottom: 0.4rem;
-  border-bottom: 1px solid var(--nier-border);
-}
-
-.file-view__path {
-  min-width: 0;
-  color: var(--nier-ink);
-  overflow-wrap: anywhere;
-}
-
-.file-view__size {
-  color: var(--nier-muted);
-  font-size: 0.85rem;
-}
-
-.file-view__read-html {
-  align-self: center;
-  margin-left: auto;
-  min-height: 2.5rem;
-  padding: 0.45rem 0.85rem;
-  border: 1px solid var(--nier-positive);
-  border-radius: 0;
-  background: var(--nier-surface);
-  color: var(--nier-positive);
-  font-size: 0.9rem;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-/* 阅读模式占满整个可用视口；顶部只有路径与右上角退出，内容区不再套主界面布局。 */
-.html-reader {
-  position: fixed;
-  inset: 0;
-  z-index: 980;
-  display: flex;
-  flex-direction: column;
-  box-sizing: border-box;
-  background: var(--nier-raised);
-  color: var(--nier-ink);
-}
-
-.html-reader__bar {
-  display: flex;
-  align-items: center;
-  gap: 1rem;
-  flex: none;
-  box-sizing: border-box;
-  min-height: 3.5rem;
-  padding: 0.45rem 0.85rem;
-  border-bottom: 1px solid var(--nier-border);
-  background: var(--nier-raised);
-}
-
-.html-reader__path {
-  min-width: 0;
-  overflow: hidden;
-  color: var(--nier-muted);
-  font-size: 0.9rem;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.html-reader__exit {
-  flex: none;
-  margin-left: auto;
-  min-height: 2.75rem;
-  padding: 0.55rem 1rem;
-  border: 1px solid var(--nier-negative);
-  border-radius: 0;
-  background: var(--nier-surface);
-  color: var(--nier-negative);
-  font-size: 1rem;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.html-reader__status,
-.html-reader__error,
-.html-reader__notice {
-  position: absolute;
-  top: 4rem;
-  left: 50%;
-  z-index: 2;
-  box-sizing: border-box;
-  max-width: min(92vw, 44rem);
-  margin: 0;
-  padding: 0.65rem 1rem;
-  border-radius: 0;
-  background: var(--nier-surface);
-  box-shadow: 0 0.75rem 2rem rgba(0, 0, 0, 0.35);
-  font-size: 0.92rem;
-  line-height: 1.5;
-  transform: translateX(-50%);
-}
-
-.html-reader__error {
-  border-left: 0.35rem solid var(--nier-negative);
-  color: var(--nier-negative);
-}
-
-.html-reader__notice {
-  border-left: 0.35rem solid var(--nier-warning);
-  color: var(--nier-warning);
-}
-
-.html-reader__frame {
-  flex: 1 1 auto;
-  width: 100%;
-  min-height: 0;
-  border: 0;
-  background: var(--nier-control);
-}
-
-.file-view__text {
-  margin: 0;
-  padding: 0.5rem;
-  font-size: 0.9rem;
-  line-height: 1.45;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.file-view__limited {
-  margin: 0;
-  padding: 0.75rem;
-  border-left: 0.35rem solid var(--nier-warning);
-  border-radius: 0;
-  background: var(--nier-surface);
-  color: var(--nier-warning);
-}
-
-/* diff 只渲染文本节点：内容来自文件或 Git，任何标签都按字符显示，不交给 HTML 解析。 */
-.diff {
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-  min-width: 0;
-  max-width: 100%;
-}
-
-.diff-lines,
-.diff-side-by-side {
-  min-width: 0;
-  border: 1px solid var(--nier-border);
-  border-radius: 0;
-  overflow: hidden;
-  font-family: Consolas, "Cascadia Mono", monospace;
-  font-size: 0.85rem;
-  line-height: 1.45;
-}
-
-.diff-context-toggle {
-  display: block;
-  width: 100%;
-  min-height: 44px;
-  padding: 0.5rem;
-  border: 0;
-  border-block: 1px solid var(--nier-border);
-  border-radius: 0;
-  background: var(--nier-control);
-  color: var(--nier-info);
-  font: inherit;
-  text-align: center;
-  cursor: pointer;
-}
-
-.diff-context-toggle:hover {
-  background: var(--nier-info-bg);
-}
-
-.diff-context-toggle:focus-visible {
-  outline: 2px solid var(--nier-info);
-  outline-offset: -3px;
-}
-
-.diff-line {
-  display: grid;
-  grid-template-columns: 3rem 3rem 1.25rem minmax(0, 1fr);
-  gap: 0.35rem;
-  padding: 0.1rem 0.25rem;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.diff-line__number {
-  color: var(--nier-muted);
-  text-align: right;
-  user-select: none;
-}
-
-.diff-line__marker {
-  color: var(--nier-muted);
-  text-align: center;
-  user-select: none;
-}
-
-.diff-line__text {
-  min-width: 0;
-}
-
-.diff-line--removed {
-  background: var(--nier-surface);
-  color: var(--nier-negative);
-}
-
-.diff-line--added {
-  background: var(--nier-surface);
-  color: var(--nier-positive);
-}
-
-.diff-pair {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 1px;
-  background: var(--nier-surface);
-}
-
-.diff-cell {
-  display: grid;
-  grid-template-columns: 3rem minmax(0, 1fr);
-  gap: 0.35rem;
-  padding: 0.1rem 0.25rem;
-  background: var(--nier-raised);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.diff-cell--removed {
-  background: var(--nier-surface);
-  color: var(--nier-negative);
-}
-
-.diff-cell--added {
-  background: var(--nier-surface);
-  color: var(--nier-positive);
-}
-
-.diff-cell--empty {
-  background: var(--nier-surface);
-}
-
-.browser-current-path {
-  margin: 0;
-  color: var(--nier-muted);
-  font-size: 0.88rem;
-  overflow-wrap: anywhere;
-}
-
-.browser-mobile {
-  display: flex;
-  flex-direction: column;
-  gap: 0.6rem;
-  min-width: 0;
-  max-width: 100%;
-}
-
-.browser-mobile__back {
-  align-self: flex-start;
-  padding: 0.55rem 0.8rem;
-  border: 1px solid var(--nier-border);
-  border-radius: 0;
-  background: var(--nier-surface);
-  color: var(--nier-ink);
-  font: inherit;
-  font-size: 0.92rem;
-  cursor: pointer;
-}
-
-.browser-mobile__back:focus-visible {
-  outline: 2px solid var(--nier-info);
-  outline-offset: 2px;
-}
-
-/* 窄屏：面板保持单列宽度，逐层进入的列表自己滚动，返回时恢复位置。 */
 @media (max-width: 720px) {
-  .panel,
-  .panel--wide {
+  .panel, .panel--wide {
     width: min(100%, 32rem);
     padding: 1rem;
-  }
-
-  .browser-toolbar__zone {
-    order: 3;
-    flex-basis: 100%;
-  }
-
-  .browser-mobile__list {
-    min-height: 60vh;
-    max-height: 60vh;
   }
 }
 
@@ -1565,290 +498,85 @@ h1 {
   }
 }
 
-/* ---------- 会话列表：卡片流 ---------- */
-
-/* 每会话一张卡竖排；卡片顺序由前端按 tier 排定（见 sessionOrdering.ts）。 */
-.session-board {
-  display: flex;
-  flex-direction: column;
-  gap: 0.75rem;
-}
-
-/* 等待组：在线的等待用户输入会话聚成置顶一组，用左侧色条从卡片流里拎出来。 */
-.session-group {
-  display: flex;
-  flex-direction: column;
-  gap: 0.75rem;
-}
-
-.session-group--waiting {
-  padding: 0.75rem;
-  border-left: 0.2rem solid var(--nier-warning);
-  border-radius: 0;
-  background: var(--nier-surface);
-}
-
-.session-group__heading {
-  margin: 0;
-  font-size: 0.85rem;
-  font-weight: 600;
-  letter-spacing: 0;
-  color: var(--nier-warning);
-}
-
+/* Session order comes from the feed tiers; keep one reading order at every width. */
+.session-board, .session-group { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.session-group__heading { margin: 0; color: var(--nier-warning); font-size: 16px; font-weight: 600; }
+.session-group--waiting { margin-bottom: 4px; }
 .session-card {
-  box-sizing: border-box;
-  padding: 1rem;
-  border: 1px solid var(--nier-border);
-  border-radius: 0;
-  background: var(--nier-surface);
-}
-
-/* Offline stays readable; its explicit label and neutral surface carry the state. */
-.session-card.is-offline {
-  background: var(--nier-ground);
-  border-style: dashed;
-}
-
-/* 等待组内的卡片：保持实线并加深底色，强调这一张正等着接话。 */
-.session-card.is-waiting {
-  background: var(--nier-warning-bg);
-}
-
-.session-card__head {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: 0.5rem;
-}
-.session-card__head .session-card__name { flex: 1 1 8rem; min-width: 0; }
-
-/* keepAlive 灯：绿=在线、灰=离线；只表示会话是否还在，与 agent 状态无关。 */
-.session-card__dot {
-  flex: none;
-  width: 0.65rem;
-  height: 0.65rem;
-  border-radius: 50%;
-}
-
-.session-card__dot--online {
-  background: var(--nier-positive);
-}
-
-.session-card__dot--offline {
-  background: var(--nier-control);
-}
-
-.session-card__name {
-  color: var(--nier-ink);
-  font-size: 1.05rem;
+  gap: 12px 16px;
+  padding: 16px var(--nier-panel-pad);
   overflow-wrap: anywhere;
 }
-
-.session-card__agent-type {
-  flex: none;
-  padding: 0.1rem 0.4rem;
-  border: 1px solid var(--nier-border);
-  border-radius: 0;
-  color: var(--nier-info);
-  background: var(--nier-info-bg);
-  font-size: 0.75rem;
-  font-weight: 600;
+.session-card.is-waiting { border-color: var(--nier-warning); }
+.session-card.is-offline { background: var(--nier-surface); border-style: dashed; border-color: var(--nier-line); }
+.session-card__head, .session-card__activity { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.session-card__name { font-size: 17px; font-weight: 600; }
+.session-card__dot { flex: none; width: 10px; height: 10px; border-radius: 50%; }
+.session-card__dot--online { background: var(--nier-positive); }
+.session-card__dot--offline { background: var(--nier-border); }
+.session-card__agent-type, .session-card__last-reported { color: var(--nier-muted); font-size: 13px; }
+.session-card__agent-type { font-family: var(--nier-code-font); }
+.session-card__state, .session-card__offline {
+  margin: 0;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--nier-surface);
+  color: var(--nier-muted);
+  font-size: 14px;
   line-height: 1.5;
 }
-
-.session-card__offline {
-  flex: none;
-  margin-left: auto;
-  padding: 0.15rem 0.5rem;
-  border-radius: 0;
-  background: var(--nier-control);
-  color: var(--nier-ink);
-  font-size: 0.8rem;
-}
-
-/* agent 状态：与 keepAlive 分开一行显示，按三态配色；未知时用中性色。 */
-.session-card__state {
-  margin: 0.6rem 0 0;
-  font-size: 1rem;
-  font-weight: 600;
-}
-
-.session-card__state[data-state='awaiting-input'] {
-  color: var(--nier-warning);
-}
-
-.session-card__state[data-state='working'] {
-  color: var(--nier-info);
-}
-
-.session-card__state[data-state='idle'] {
-  color: var(--nier-muted);
-}
-
-.session-card__state[data-state='unknown'] {
-  color: var(--nier-muted);
-  font-weight: 400;
-}
-
-/* 「最后上报」标记：离线的 agent 状态只是最后上报值，不是当前事实。 */
-.session-card__last-reported {
-  margin-left: 0.5rem;
-  padding: 0.1rem 0.45rem;
-  border-radius: 0;
-  background: var(--nier-control);
-  color: var(--nier-ink);
-  font-size: 0.75rem;
-  font-weight: 400;
-  vertical-align: middle;
-}
-
-/* cwd 与 model：次要信息，model 缺省时整段只剩 cwd。 */
+.session-card__offline { background: var(--nier-ground); }
+.session-card__state[data-reported='last-reported'] { background: transparent; padding: 0; }
+.session-card__state[data-reported='current'][data-state='awaiting-input'] { background: var(--nier-warning-bg); color: var(--nier-warning); }
+.session-card__state[data-reported='current'][data-state='working'] { background: var(--nier-info-bg); color: var(--nier-info); }
 .session-card__meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.25rem 0.75rem;
-  margin: 0.5rem 0 0;
-  color: var(--nier-description);
-  font-size: 0.85rem;
-  overflow-wrap: anywhere;
-}
-
-.session-card__cwd { color: var(--nier-resource); font-family: var(--nier-code-font); font-size: 12px; line-height: 1.6; }
-.session-card__model {
-  color: var(--nier-ink);
-  font-weight: 500;
-}
-
-/* 完成后关机监听：未选中的次要按钮；已选中时换成醒目的实心色，一眼能看出这个会话在等它结束。 */
-.session-card__monitoring {
-  margin-top: 0.75rem;
-}
-
-.monitor-button {
-  width: 100%;
-  padding: 0.5rem 0.75rem;
-  border: 1px solid var(--nier-border);
-  border-radius: 0;
-  background: var(--nier-surface);
-  color: var(--nier-ink);
-  font-size: 0.95rem;
-  cursor: pointer;
-}
-
-.monitor-button:hover:enabled {
-  border-color: var(--nier-border);
-}
-
-.monitor-button[data-selected='true'] {
-  border-color: var(--nier-warning);
-  background: var(--nier-warning-bg);
-  color: var(--nier-warning);
-  font-weight: 600;
-}
-
-.monitor-button:disabled {
-  opacity: 0.6;
-  cursor: progress;
-}
-
-/* 已选中的等待者：说明它在等哪些成员结束，倒计时为什么还没开始。 */
-.monitor-note {
-  margin: 0.5rem 0 0;
-  color: var(--nier-warning);
-  font-size: 0.85rem;
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, .8fr);
+  gap: 8px 20px;
+  margin: 0;
+  font-size: 14px;
   line-height: 1.5;
 }
-
-/* 监听命令的未确认 / 被拒绝说明：都不是「已选中」。 */
-.monitor-status {
-  margin: 0.5rem 0 0;
-  color: var(--nier-negative);
-  font-size: 0.85rem;
-  line-height: 1.5;
+.session-card__meta div:nth-child(2):last-child { grid-column: span 2; }
+.session-card__meta dt { color: var(--nier-muted); font-size: 13px; }
+.session-card__meta dd { margin: 2px 0 0; }
+.session-card__cwd, .session-card__meta code { font: 14px/1.5 var(--nier-code-font); }
+.session-card__cwd { color: var(--nier-resource); }
+.session-card__monitoring { grid-column: 1 / -1; display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; }
+.session-card__monitoring .monitor-button[aria-pressed='true'] { border-color: var(--nier-warning); background: var(--nier-warning-bg); color: var(--nier-warning); }
+.monitor-note, .monitor-status, .monitoring-bar__status, .monitoring-bar__summary {
+  flex: 1 1 20rem;
+  color: var(--nier-warning);
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.55;
 }
-
-/* 全局清空入口：与每个会话的撤销按钮、结果页的返回各占一处，文案也各自写明意图。 */
-.monitoring-bar {
+.monitor-status { color: var(--nier-negative); }
+.monitor-status[data-outcome='accepted'], .monitoring-bar__status[data-outcome='cleared'] { color: var(--nier-positive); }
+.monitoring-bar, .session-stale {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 0.5rem 0.75rem;
-  padding: 0.85rem 1rem;
-  border-left: 0.2rem solid var(--nier-warning);
-  border-radius: 0;
-  background: var(--nier-surface);
-}
-
-.monitoring-bar__summary {
-  margin: 0;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  padding: 12px var(--nier-panel-pad);
+  background: var(--nier-warning-bg);
+  border-radius: var(--nier-panel-radius);
   color: var(--nier-warning);
-  font-size: 0.95rem;
-  line-height: 1.5;
+  font-size: 14px;
+  line-height: 1.55;
 }
-
-.monitoring-bar__clear {
-  padding: 0.45rem 0.8rem;
-  border: 1px solid var(--nier-warning);
-  border-radius: 0;
-  background: var(--nier-surface);
-  color: var(--nier-warning);
-  font-size: 0.9rem;
-  cursor: pointer;
-}
-
-.monitoring-bar__clear:disabled {
-  opacity: 0.6;
-  cursor: progress;
-}
-
-.monitoring-bar__status {
-  flex-basis: 100%;
-  margin: 0;
-  color: var(--nier-warning);
-  font-size: 0.85rem;
-  line-height: 1.5;
-}
-
-/* 断线降级：留在会话列表内的说明块，明说下面是过期快照而不是实况。 */
-.session-stale {
-  display: flex;
-  flex-direction: column;
-  gap: 0.35rem;
-  padding: 0.85rem 1rem;
-  border-left: 0.2rem solid var(--nier-warning);
-  border-radius: 0;
-  background: var(--nier-surface);
-  font-size: 0.95rem;
-  line-height: 1.5;
-}
-
-.session-stale strong {
-  color: var(--nier-warning);
-}
-
-.session-stale span {
-  color: var(--nier-warning);
-}
-
-/* 引导空态：面板已就绪、尚无会话接入时唯一的内容，沿用暗色块明确“不是出错”。 */
-.session-empty {
-  display: flex;
-  flex-direction: column;
-  gap: 0.35rem;
-  padding: 1rem;
-  border-radius: 0;
-  background: var(--nier-surface);
-  font-size: 1rem;
-  line-height: 1.5;
-}
-
-.session-empty strong {
-  color: var(--nier-ink);
-}
-
-.session-empty span {
-  color: var(--nier-muted);
+.monitoring-bar .monitoring-bar__clear { border-color: currentColor; color: var(--nier-warning); }
+@media (max-width: 700px) {
+  .session-card { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .session-card__meta { grid-template-columns: minmax(0, 1fr); }
+  .session-card__meta div:nth-child(2):last-child { grid-column: auto; }
+  .session-card__meta div { display: grid; grid-template-columns: 80px minmax(0, 1fr); gap: 8px; }
+  .session-card__meta dd { margin: 0; }
+  .monitor-button, .monitoring-bar__clear { width: 100%; }
 }
 
 .scope-note {
@@ -2120,35 +848,6 @@ h1 {
   line-height: 1.5;
 }
 
-/* Task：列表与编辑表单沿用 zone 的卡片/弹窗样式，只补充字段与操作布局。 */
-.tasks {
-  display: flex;
-  flex-direction: column;
-  gap: 1rem;
-  text-align: left;
-}
-
-.task-list {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  display: flex;
-  flex-direction: column;
-  gap: 0.75rem;
-}
-
-.task-item {
-  padding: 1rem;
-  border: 1px solid var(--nier-border);
-  border-radius: 0;
-  background: var(--nier-raised);
-}
-
-.task-item__name {
-  margin: 0 0 0.5rem;
-  font-size: 1.15rem;
-}
-
 .task-item__fields {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
@@ -2176,16 +875,6 @@ h1 {
   font-family: inherit;
 }
 
-.task-item__actions {
-  display: flex;
-  gap: 0.5rem;
-  margin-top: 0.75rem;
-}
-
-.task-dialog {
-  width: min(100%, 56rem);
-}
-
 .task-delete-dialog {
   width: min(calc(100% - 2.5rem), 32rem);
   color: var(--nier-ink);
@@ -2203,19 +892,6 @@ h1 {
   border-color: var(--nier-negative);
   background: var(--nier-negative-bg);
   color: var(--nier-ink);
-}
-
-.task-steps {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem 2rem;
-  padding-left: 1.5rem;
-  color: var(--nier-info);
-}
-
-.task-steps [aria-current="step"] {
-  color: var(--nier-info);
-  font-weight: 700;
 }
 
 /* 预览优先：名称示例置顶，命名规则与 agent/Task 设置在其后并排。 */

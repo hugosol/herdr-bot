@@ -602,7 +602,7 @@ test('modified node drafts confirm return, Map and page switches, application re
         if (action === 'file') await expect(page.locator('[data-map-file="untouched.json"]')).toHaveAttribute('aria-pressed', 'true')
         else if (action === 'bot-tab') await expect(page.getByRole('region', { name: '共享 Bot 列表', exact: true })).toBeVisible()
         else if (action === 'tab') await expect(page.getByTestId('tab-tasks')).toHaveAttribute('aria-selected', 'true')
-        else if (action === 'keyboard-tab') await expect(page.getByTestId('tab-sessions')).toHaveAttribute('aria-selected', 'true')
+        else if (action === 'keyboard-tab') await expect(page.getByTestId('tab-orchestrate')).toHaveAttribute('aria-selected', 'true')
         else if (action === 'server') await expect(page.getByTestId('server-page')).toBeVisible()
         else await expect(page.getByRole('region', { name: 'Map 预览', exact: true })).toBeVisible()
       }

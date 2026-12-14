@@ -54,6 +54,34 @@ test('P2/P4: keyboard opens a same-page server view and returns to each originat
 })
 
 
+test('mobile menu preserves the current draft and closes on Escape, backdrop or selection', async ({ page }) => {
+  server = await startServer()
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(server.baseURL)
+  await page.getByRole('tab', { name: 'trigger' }).click()
+  await page.getByRole('button', { name: '新增 Trigger' }).click()
+  await page.getByLabel('动作类型').selectOption('send_message')
+  const message = page.getByLabel('消息正文')
+  await message.fill('保留草稿')
+  const toggle = page.getByRole('button', { name: '展开导航' })
+  const main = page.locator('main')
+  const width = await main.evaluate(element => element.clientWidth)
+  await toggle.click()
+  await expect(page.getByRole('tab', { name: 'trigger' })).toBeFocused()
+  expect(await main.evaluate(element => element.clientWidth)).toBe(width)
+  await page.keyboard.press('Escape')
+  await expect(toggle).toBeFocused()
+  await toggle.click()
+  await page.mouse.click(370, 200)
+  await expect(toggle).toBeFocused()
+  await toggle.click()
+  await page.getByRole('tab', { name: 'suite' }).click()
+  await expect(page.getByRole('heading', { level: 1, name: 'Suite' })).toBeVisible()
+  await toggle.click()
+  await page.getByRole('tab', { name: 'trigger' }).click()
+  await expect(message).toHaveValue('保留草稿')
+})
+
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
 

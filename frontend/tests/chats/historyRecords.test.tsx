@@ -26,6 +26,34 @@ const page = {
 
 afterEach(() => vi.unstubAllGlobals())
 
+it('keeps memo drafts through a page filter and clears that filter on navigation', async () => {
+  const reads: string[] = []
+  vi.stubGlobal('fetch', async (url: string) => {
+    reads.push(url)
+    const second = url === '/api/chats/history?page=2'
+    const sessions = second ? [{ ...page.sessions[0], chatId: 'other', title: 'Another Chat', records: [] }] : page.sessions
+    return Response.json({ ...page, sessions, page: second ? 2 : 1, pageSize: 2, total: 3, totalPages: 2 })
+  })
+  render(<App />)
+  const user = userEvent.setup()
+  await user.click(screen.getByRole('button', { name: '查看历史会话' }))
+  await user.click(await screen.findByRole('button', { name: '新增备忘' }))
+  await user.type(screen.getByLabelText('Original Chat的备忘'), '保留草稿')
+  const filter = screen.getByRole('searchbox', { name: '筛选本页' })
+  await user.type(filter, 'ungrouped')
+  expect(screen.queryByRole('cell', { name: 'Original Chat' })).toBeNull()
+  expect(screen.getByRole('cell', { name: 'Ungrouped record' })).toBeVisible()
+  await user.click(screen.getByRole('button', { name: '清空搜索' }))
+  expect(screen.getByLabelText('Original Chat的备忘')).toHaveValue('保留草稿')
+  await user.type(filter, ' FORK-NATIVE ')
+  expect(screen.getByRole('cell', { name: 'Original Chat' })).toBeVisible()
+  expect(screen.queryByRole('cell', { name: 'Ungrouped record' })).toBeNull()
+  await user.click(screen.getByRole('button', { name: '下一页' }))
+  expect(await screen.findByRole('cell', { name: 'Another Chat' })).toBeVisible()
+  expect(screen.getByRole('searchbox', { name: '筛选本页' })).toHaveValue('')
+  expect(reads.filter(url => url.startsWith('/api/chats/history'))).toEqual(['/api/chats/history?page=1', '/api/chats/history?page=2'])
+})
+
 // Page + HTTP seam (P12/P14): the catalog supplies independent records, not
 // a group-wide default. A sibling's facts must not appear on a record without them.
 it('keeps distinguishing record facts visible and collapses independent configuration by default', async () => {

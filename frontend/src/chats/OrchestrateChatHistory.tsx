@@ -1,9 +1,12 @@
 import { Fragment, useEffect, useState } from 'react'
+import { NierButton } from '../app/NierButton'
+import { HistoryToolbar } from './HistoryToolbar'
 import { OrchestrateTranscriptRows } from './OrchestrateChatWorkspace'
 import { ScriptPreviews } from './ScriptOutput'
 import { fetchOrchestrateHistory, fetchOrchestrateTranscript, resumeOrchestrateChat, type OrchestrateChat,
   type OrchestrateHistoryItem, type OrchestrateHistoryTranscript } from '../controllers/chatController'
 
+const PAGE_SIZE = 50
 const STATUS: Record<OrchestrateHistoryItem['status'], string> = {
   released: '已释放', ready: '已打开', starting: '启动中', aborting: '中止中',
   releasing: '释放中', 'release-unconfirmed': '释放未确认', failed: '运行失败', occupied: '运行存储已占用',
@@ -14,9 +17,13 @@ export function OrchestrateChatHistory({ active, onResume }: { active: boolean; 
   const [listError, setListError] = useState<string>()
   const [selectedId, setSelectedId] = useState<string>()
   const [query, setQuery] = useState('')
+  const [page, setPage] = useState(1)
   const search = query.trim().toLocaleLowerCase()
-  const visible = search ? list?.filter(item => item.name.toLocaleLowerCase().includes(search) ||
-    item.zoneId.toLocaleLowerCase().includes(search) || item.chatId.toLocaleLowerCase().includes(search)) : list
+  const visible = (search ? list?.filter(item => item.name.toLocaleLowerCase().includes(search) ||
+    item.zoneId.toLocaleLowerCase().includes(search) || item.chatId.toLocaleLowerCase().includes(search)) : list) ?? []
+  const totalPages = Math.ceil(visible.length / PAGE_SIZE)
+  const currentPage = Math.min(page, totalPages)
+  const rows = totalPages > 1 ? visible.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE) : visible
   const [detailResult, setDetailResult] = useState<{ chatId: string; value?: OrchestrateHistoryTranscript; error?: string }>()
   const detail = detailResult?.chatId === selectedId ? detailResult?.value : undefined
   const detailError = detailResult?.chatId === selectedId ? detailResult?.error : undefined
@@ -52,48 +59,47 @@ export function OrchestrateChatHistory({ active, onResume }: { active: boolean; 
     if (result.kind === 'ok') onResume(result.value)
   }
 
-  return <section id="orchestrate-history" aria-label="orchestrate 历史">
+  return <section id="orchestrate-history" className="history-panel" aria-label="orchestrate 历史">
     {active && <>
-      <h2>orchestrate 历史</h2>
       {listError && <p role="alert">{listError}</p>}
       {!list && !listError && <p role="status">正在读取历史目录…</p>}
       {list?.length === 0 && <p>暂无 orchestrate 历史。</p>}
       {list && list.length > 0 && <>
-        <div className="orchestrate-history-toolbar">
-          <label htmlFor="orchestrate-history-search">查找历史
-            <input id="orchestrate-history-search" type="search" value={query} placeholder="名称、zone 或 Chat ID"
-              onChange={event => setQuery(event.target.value)} />
-          </label>
-          {query && <button type="button" className="zone-dialog__cancel" onClick={() => setQuery('')}>清空搜索</button>}
-          <p role="status">{search ? `${visible?.length} / ${list.length} 条 Chat` : `${list.length} 条 Chat`}</p>
-        </div>
-        {visible?.length === 0 ? <p className="orchestrate-history-empty">没有匹配的历史。试试其他名称、zone 或 Chat ID。</p> :
-          <table className="orchestrate-history-table" aria-label="历史 Chat">
+        <HistoryToolbar
+          search={{ label: '查找历史', placeholder: '名称、zone 或 ID', value: query, onChange: value => {
+            setQuery(value)
+            setPage(1)
+          } }}
+          count={search ? `${visible.length} / ${list.length} 条 Chat` : totalPages <= 1 ? `${list.length} 条 Chat` : undefined}
+          pagination={totalPages > 1 ? { page: currentPage, totalPages, total: visible.length, navigate: setPage } : undefined}
+        />
+        {visible.length === 0 ? <p>没有匹配的历史。试试其他名称、zone 或 Chat ID。</p> :
+          <table className="history-table history-table--orchestrate" aria-label="历史 Chat">
             <thead><tr><th scope="col">名称</th><th scope="col">zone</th><th scope="col">状态</th><th scope="col">操作</th></tr></thead>
-            <tbody>{visible?.map(item => {
+            <tbody>{rows.map(item => {
               const selected = selectedId === item.chatId
               const detailId = `orchestrate-history-detail-${item.chatId}`
               return <Fragment key={item.chatId}>
                 <tr className="orchestrate-history-row" data-selected={selected}>
-                  <td className="orchestrate-history-name">
+                  <td className="history-name"><div className="orchestrate-history-identity">
                     <button type="button" id={`orchestrate-history-name-${item.chatId}`} className="orchestrate-history-open"
                       aria-expanded={selected} aria-controls={selected ? detailId : undefined}
                       onClick={() => setSelectedId(selected ? undefined : item.chatId)}>
                       <span aria-hidden="true">{selected ? '−' : '+'}</span><span>{item.name}</span>
                     </button>
-                    <details className="orchestrate-history-identifiers">
+                    <details className="history-disclosure">
                       <summary>标识信息</summary>
                       <dl><dt>Chat ID</dt><dd><code>{item.chatId}</code></dd>
                         <dt>Conversation ID</dt><dd>{item.conversationId}</dd></dl>
                     </details>
-                  </td>
-                  <td className="orchestrate-history-zone"><span className="orchestrate-history-mobile-label">zone </span>{item.zoneId}</td>
-                  <td className="orchestrate-history-status"><span data-status={item.status}>{STATUS[item.status]}</span></td>
+                  </div></td>
+                  <td className="orchestrate-history-zone" data-label="zone">{item.zoneId}</td>
+                  <td className="orchestrate-history-status" data-label="状态"><span data-status={item.status}>{STATUS[item.status]}</span></td>
                   <td className="orchestrate-history-action">
-                    <button type="button" className="zone-dialog__cancel" aria-label={`Resume ${item.name}`}
+                    <NierButton className="history-resume" aria-label={`Resume ${item.name}`}
                       disabled={operations[item.chatId]?.pending} onClick={() => void resume(item)}>
                       {operations[item.chatId]?.pending ? '恢复中…' : 'Resume'}
-                    </button>
+                    </NierButton>
                   </td>
                 </tr>
                 {operations[item.chatId]?.error && <tr className="orchestrate-history-feedback"><td colSpan={4}><p role="alert">{operations[item.chatId].error}</p></td></tr>}
@@ -101,10 +107,10 @@ export function OrchestrateChatHistory({ active, onResume }: { active: boolean; 
                   <article id={detailId} aria-label={`${item.name} 的历史正文`}>
                     <div className="orchestrate-history-detail-heading">
                       <h3>历史正文</h3>
-                      <button type="button" className="zone-dialog__cancel" onClick={() => {
+                      <NierButton onClick={() => {
                         setSelectedId(undefined)
                         document.getElementById(`orchestrate-history-name-${item.chatId}`)?.focus()
-                      }}>收起正文</button>
+                      }}>收起正文</NierButton>
                     </div>
                     {detailError && <p role="alert">{detailError}</p>}
                     {!detailError && !detail && <p role="status">正在读取历史正文…</p>}

@@ -186,6 +186,24 @@ it('orchestrate:history_resume reads released history and focuses the right run 
   expect(screen.getByRole('textbox', { name: '消息' })).toHaveValue('Retain this draft')
 })
 
+it('searches the whole orchestrate catalog from the last page and resets paging when cleared', async () => {
+  const chats = Array.from({ length: 51 }, (_, index) => ({
+    ...alpha, name: `Report ${index}`, zoneId: `project-${index}`, chatId: `chat-${index}`,
+  }))
+  const user = openApp(url => url === base + '/history' ? Response.json({ chats }) : undefined)
+  await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
+  await user.click(screen.getByRole('tab', { name: '历史' }))
+  await user.click(await screen.findByRole('button', { name: '末页' }))
+  expect(screen.getByRole('button', { name: 'Report 50' })).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Report 0' })).toBeNull()
+  await user.type(screen.getByRole('searchbox', { name: '查找历史' }), 'project-0')
+  expect(screen.getByRole('button', { name: 'Report 0' })).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Report 50' })).toBeNull()
+  await user.click(screen.getByRole('button', { name: '清空搜索' }))
+  expect(screen.getByRole('button', { name: '首页' })).toBeDisabled()
+  expect(screen.getByRole('button', { name: '下一页' })).toBeEnabled()
+})
+
 it('orchestrate history searches names, zones and IDs without resuming, and keeps only the selected transcript open', async () => {
   const records = [
     { ...alpha, chatId: 'chat-alpha-123', zoneId: 'Project-One', status: 'released' },

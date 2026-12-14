@@ -84,6 +84,7 @@ connect-bot 会话写入另有限制：只接受同机来源，见 [ADR 0004](do
 跨流程共享的执行资料位于 `meta-data/docs/`；流程专属材料位于 `meta-data/workflow-maps/<map>/`。开发、部署与验收资料保留在 `docs/`，通过链接引用同一份运行契约。
 
 - [使用与部署说明](docs/usage.md)：页面导航、server 操作、本机部署与历史迁移。
+- [前端四类视图改造与收尾清单](docs/frontend-ui-review.md)：设计约定、已完成的改造、待修复问题与验收条件。
 - [Task、Suite 与 Chat 参考](meta-data/docs/usage.md)：执行配置、公开接口、委派与会话恢复。
 - [提示词信息归属与 DRY](meta-data/docs/prompt-information-ownership.md)和[共同业务材料契约](meta-data/docs/business-materials.md)：跨流程共享的执行规范。
 - [scheduler 使用与参考](meta-data/docs/scheduler.md)：目录配置、定义管理、JSON 格式、接口和问题排查；[页面与开发参考](docs/scheduler.md)保留界面、迁移与验证说明。

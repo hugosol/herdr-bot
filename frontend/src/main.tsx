@@ -7,6 +7,7 @@ import { createZoneWatchFeed } from './zones/zoneWatch'
 import './app/styles.css'
 import './tasks/tasks.css'
 import './app/nier.css'
+import './app/workbench.css'
 
 const root = document.getElementById('root')
 if (!root) {

@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import path from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
-import { startServer, type E2EServer } from '../../support/support'
+import { registerChat, startServer, type E2EServer } from '../../support/support'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
@@ -385,6 +385,7 @@ test('modified bot drafts confirm bot selection, return, tab and server navigati
   await open(page)
   const before = inventory(root)
   const raw = JSON.stringify(content, null, 3)
+  const { chatId } = await registerChat(server, 'navigation-chat', { agentType: 'omp', cwd: server.cwd, sessionName: '导航目标会话' })
   for (const action of ['map', 'list', 'refresh', 'tab', 'keyboard-tab', 'hash', 'server']) {
     if (await page.getByTestId('server-back').isVisible()) await page.getByTestId('server-back').click()
     await page.getByTestId('tab-scheduler').click()
@@ -411,7 +412,7 @@ test('modified bot drafts confirm bot selection, return, tab and server navigati
         await page.getByTestId('tab-scheduler').focus()
         await page.keyboard.press('Home')
       } else if (action === 'tab') await page.getByTestId('tab-tasks').click()
-      else if (action === 'hash') await page.evaluate(() => { window.location.hash = '#workflow/navigation-run' })
+      else if (action === 'hash') await page.evaluate(id => { window.location.hash = '#chat/history/' + encodeURIComponent(id) }, chatId)
       else if (action === 'server') await page.getByTestId('server-button').click()
       else if (action === 'list') await destination.click()
       else if (action === 'map') await page.getByTestId('tab-scheduler').click()
@@ -435,8 +436,11 @@ test('modified bot drafts confirm bot selection, return, tab and server navigati
       await expect(listing).toBeVisible()
     }
     else if (action === 'tab') await expect(page.getByTestId('tab-tasks')).toHaveAttribute('aria-selected', 'true')
-    else if (action === 'keyboard-tab') await expect(page.getByTestId('tab-sessions')).toHaveAttribute('aria-selected', 'true')
-    else if (action === 'hash') await expect(page.getByTestId('tab-workflow')).toHaveAttribute('aria-selected', 'true')
+    else if (action === 'keyboard-tab') await expect(page.getByTestId('tab-orchestrate')).toHaveAttribute('aria-selected', 'true')
+    else if (action === 'hash') {
+      await expect(page.getByTestId('tab-sessions')).toHaveAttribute('aria-selected', 'true')
+      await expect(page.getByRole('table', { name: '历史会话目录' })).toContainText('导航目标会话')
+    }
     else if (action === 'server') await expect(page.getByTestId('server-page')).toBeVisible()
     else await expect(page.getByRole('region', { name: '共享 Bot 列表', exact: true })).toBeVisible()
     expect(inventory(root)).toEqual(before)

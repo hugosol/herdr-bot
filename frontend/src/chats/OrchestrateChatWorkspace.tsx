@@ -1,5 +1,6 @@
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import Markdown from 'react-markdown'
+import { NierButton } from '../app/NierButton'
 import './orchestrate-chat.css'
 import { NativeMapApproval } from './NativeMapApproval'
 import { OperationConfirmation } from './OperationConfirmation'
@@ -327,14 +328,14 @@ function Composer({ chat, conversationId, unavailable, mobile, focusPending = fa
     <div className="orchestrate-composer-footer">
       <span id={inputId + '-hint'}>{focusPending ? '正在切换 conversation；确认后才能输入。'
         : unavailable ? '当前运行不可输入；请查看会话状态。' : 'Enter 换行 · Ctrl / ⌘ + Enter 发送'}</span>
-      <button type="submit" className="zone-register"
+      <NierButton type="submit" variant="primary"
         disabled={disabled || Boolean(pending) || current.draft.trim() === ''}>
         {submitting ? '提交中…' : '发送'}
-      </button>
+      </NierButton>
     </div>
     {accepted && <p className="orchestrate-input-receipt" role="status">输入已接纳，回复以对话正文为准。</p>}
-    {pending && <button type="button" className="zone-dialog__cancel" disabled={disabled}
-      onClick={() => void submit(pending)}>按同一请求重传</button>}
+    {pending && <NierButton disabled={disabled}
+      onClick={() => void submit(pending)}>按同一请求重传</NierButton>}
     {(error || pending) && <p className="zone-feedback" role="alert">{pending && UNKNOWN_INPUT}{pending && error && ' '}{error}</p>}
   </form>
 }
@@ -831,7 +832,7 @@ export function OrchestrateChatWorkspace({ chats, selectedId, active = true, onS
     })
     return () => { observing = false; stop() }
   }, [chats, onReleased])
-  if (chats.length === 0) return <div className="orchestrate-workspace-empty">
+  if (chats.length === 0) return <div className="nier-sheet nier-empty orchestrate-workspace-empty">
     <h2>从一条消息开始</h2>
     <p>尚无打开的 orchestrate Chat。</p>
     <p>发起 Chat 开始对话，或从历史中恢复已有对话。</p>

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 
+import { NierButton } from '../app/NierButton'
 import { isAwaitingOnline, sortByTier } from './sessionOrdering'
 import type { AgentState, KeepAlive, SessionFeed, SessionView } from './sessionFeed'
 import {
@@ -65,7 +66,7 @@ function SessionCard({ session, waiting, monitoring }: SessionCardProps) {
   const lastReported = !session.online && session.state !== undefined
   return (
     <article
-      className={`session-card${session.online ? '' : ' is-offline'}${waiting ? ' is-waiting' : ''}`}
+      className={`nier-sheet session-card${session.online ? '' : ' is-offline'}${waiting ? ' is-waiting' : ''}`}
       data-testid="session-card"
       data-session-id={session.sessionId}
       data-agent-type={session.agentType}
@@ -94,36 +95,31 @@ function SessionCard({ session, waiting, monitoring }: SessionCardProps) {
           </span>
         )}
       </header>
-      <p
-        className="session-card__state"
-        data-testid="session-state"
-        data-state={state}
-        data-reported={session.online ? 'current' : 'last-reported'}
-      >
-        {session.state !== undefined ? STATE_LABELS[session.state] : '状态同步中…'}
-      </p>
-      {lastReported ? (
-        <span className="session-card__last-reported" data-testid="last-reported-tag">
-          最后上报
-        </span>
-      ) : null}
-      <p className="session-card__meta">
-        <span className="session-card__cwd" data-testid="session-cwd">
-          {session.cwd}
-        </span>
-        <code data-testid="session-native-id">{session.sessionId}</code>
-        {session.model?.trim() ? (
-          <span className="session-card__model" data-testid="session-model">
-            {session.model}
+      <div className="session-card__activity">
+        <p
+          className="session-card__state"
+          data-testid="session-state"
+          data-state={state}
+          data-reported={session.online ? 'current' : 'last-reported'}
+        >
+          {session.state !== undefined ? STATE_LABELS[session.state] : '状态同步中…'}
+        </p>
+        {lastReported ? (
+          <span className="session-card__last-reported" data-testid="last-reported-tag">
+            最后上报
           </span>
         ) : null}
-      </p>
+      </div>
+      <dl className="session-card__meta">
+        <div><dt>工作目录</dt><dd className="session-card__cwd" data-testid="session-cwd">{session.cwd}</dd></div>
+        <div><dt>原生会话 ID</dt><dd><code data-testid="session-native-id">{session.sessionId}</code></dd></div>
+        {session.model?.trim() && <div><dt>模型</dt><dd data-testid="session-model">{session.model}</dd></div>}
+      </dl>
 
       {monitoring === null ? null : (
         <div className="session-card__monitoring">
-          <button
-            type="button"
-            className={`monitor-button${monitoring.selected ? ' is-selected' : ''}`}
+          <NierButton
+            className="monitor-button"
             data-testid="monitor-button"
             data-selected={monitoring.selected ? 'true' : 'false'}
             aria-pressed={monitoring.selected}
@@ -131,7 +127,7 @@ function SessionCard({ session, waiting, monitoring }: SessionCardProps) {
             onClick={() => monitoring.onToggle(!monitoring.selected)}
           >
             {monitoring.selected ? '完成后关机：已选择' : '完成后关机'}
-          </button>
+          </NierButton>
           {monitoring.note === null ? null : (
             <p className="monitor-note" data-testid="monitor-note" role="status">
               {monitoring.note}
@@ -273,15 +269,14 @@ export function SessionsPanel({ feed }: { feed: SessionFeed }) {
           <p className="monitoring-bar__summary" data-testid="monitoring-summary">
             已完成监听的会话：{monitored.size} 个。全部成员都等待用户输入后，后端会开始关机倒计时。
           </p>
-          <button
-            type="button"
+          <NierButton
             className="monitoring-bar__clear"
             data-testid="monitoring-clear"
             disabled={clearing === 'clearing'}
             onClick={() => void clearMonitoring()}
           >
             {clearing === 'clearing' ? '正在清空…' : '取消关机并清空监听'}
-          </button>
+          </NierButton>
         </section>
       )}
 
@@ -318,9 +313,9 @@ export function SessionsPanel({ feed }: { feed: SessionFeed }) {
       ) : null}
 
       {snapshot.sessions.length === 0 ? (
-        <div className="session-empty" data-testid="sessions-empty">
+        <div className="nier-sheet nier-empty" data-testid="sessions-empty">
           <strong>面板已就绪，尚无会话接入</strong>
-          <span>在 agent 里执行 /connect-bot 后，会话会出现在这里。</span>
+          <p>在 agent 里执行 <code>/connect-bot</code> 后，会话会出现在这里。</p>
         </div>
       ) : (
         <>

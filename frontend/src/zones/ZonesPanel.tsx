@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 
 import { ChatCreationDialog } from '../chats/ChatCreationDialog'
 import type { OrchestrateChat } from '../controllers/chatController'
+import { InspectorHeading } from '../app/InspectorHeading'
+import { NierButton } from '../app/NierButton'
 import { NierTitleText } from '../app/NierTitleText'
 import { GitAheadIndicator } from './git/GitAheadIndicator'
 import { ZoneBrowser } from './browser/ZoneBrowser'
@@ -314,18 +316,19 @@ export function ZonesPanel({
       ? `zone ${initialReader.zoneId} 已取消登记，无法恢复 HTML 阅读。`
       : null)
     return (
-      <section className="zones" data-testid="reader-recovery">
-        <h1>恢复 HTML 阅读</h1>
-        <code>{initialReader.path}</code>
+      <section className="inspector" data-testid="reader-recovery">
+        <InspectorHeading title="恢复 HTML 阅读" meta={<code>{initialReader.path}</code>} />
         {loading || error === null
-          ? <p role="status">正在读取 zone……</p>
-          : <p role="alert">{error}</p>}
-        <button type="button" disabled={loading} onClick={() => setListAttempt(value => value + 1)}>重试</button>
-        <button type="button" onClick={() => {
-          replaceReaderLocation(null)
-          setInitialReader(null)
-          setRestorePending(false)
-        }}>返回 zone</button>
+          ? <p className="inspector-note" role="status">正在读取 zone……</p>
+          : <p className="inspector-note" role="alert">{error}</p>}
+        <div className="inspector-actions">
+          <NierButton disabled={loading} onClick={() => setListAttempt(value => value + 1)}>重试</NierButton>
+          <NierButton onClick={() => {
+            replaceReaderLocation(null)
+            setInitialReader(null)
+            setRestorePending(false)
+          }}>返回 zone</NierButton>
+        </div>
       </section>
     )
   }
@@ -362,39 +365,36 @@ export function ZonesPanel({
   )
 
   return (
-    <section className="zones zones--register" data-testid="file-list" aria-labelledby="zone-title">
-      <header className="zones__header">
+    <section className="zones zones--register nier-form" data-testid="file-list" aria-labelledby="zone-title">
+      <header className="nier-toolbar">
         <div>
           <h1 id="zone-title"><NierTitleText>Zone</NierTitleText></h1>
           <p className="zones__intro">服务器上的工作目录，连接文件、Git 与 Chat。</p>
         </div>
-      <div className="zone-actions">
-        <button
-          type="button"
-          className="zone-action zone-action--register"
-          data-testid="register-open"
-          disabled={pending !== null}
-          onClick={() => openDialog('register')}
-        >
-          登记已有目录
-        </button>
-        <button
-          type="button"
-          className="zone-action zone-action--create"
-          data-testid="create-open"
-          disabled={
-            pending !== null || zones === null || !creation.available
-          }
-          onClick={() => openDialog('create')}
-        >
-          新建 Zone
-        </button>
-      </div>
+        <div className="nier-toolbar-actions">
+          <NierButton
+            data-testid="register-open"
+            disabled={pending !== null}
+            onClick={() => openDialog('register')}
+          >
+            登记已有目录
+          </NierButton>
+          <NierButton
+            variant="primary"
+            data-testid="create-open"
+            disabled={
+              pending !== null || zones === null || !creation.available
+            }
+            onClick={() => openDialog('create')}
+          >
+            新建 Zone
+          </NierButton>
+        </div>
       </header>
 
       {zones !== null && !creation.available && (
         <p className="zone-note" data-testid="create-unavailable" role="note">
-          未配置 [zones] create_parent_directory；“新增”暂不可用。
+          未配置 [zones] create_parent_directory，暂时无法新建 Zone。
         </p>
       )}
 
@@ -419,103 +419,103 @@ export function ZonesPanel({
         </p>
       )}
 
-      <div className="zones__toolbar">
-        <h2 className="zones__heading">已登记的目录 <span className="zones__count">{zones === null ? '—' : `${visibleZones.length} / ${zones.length}`}</span></h2>
-        <label className="zones__search">
-          <span>查找 Zone</span>
-          <input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="名称、ID 或路径" />
-        </label>
+      <div className="nier-sheet zones__catalog">
+        <div className="zones__toolbar">
+          <h2 className="zones__heading">已登记的目录 <span className="zones__count">{zones === null ? '—' : `${visibleZones.length} / ${zones.length}`}</span></h2>
+          <label className="zones__search">
+            <span>查找 Zone</span>
+            <input className="zone-form__input" type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="名称、ID 或路径" />
+          </label>
+        </div>
+
+        {loading && zones === null && (
+          <p className="zones__loading" data-testid="zone-loading" role="status">
+            正在读取 zone 登记列表……
+          </p>
+        )}
+
+        {listFailure !== null && (
+          <p className="zone-error" data-testid="zone-list-error" role="alert">
+            {listFailure}
+          </p>
+        )}
+
+        {overviewFailure !== null && zones !== null && zones.length > 0 && (
+          <p className="zone-error" data-testid="zone-overview-error" role="alert">
+            {overviewFailure}
+          </p>
+        )}
+
+        {zones !== null &&
+          (zones.length === 0 ? (
+            <p className="zones__message" data-testid="zone-empty">
+              尚未登记 Zone。登记服务器上的已有目录，或新建一个工作目录。
+            </p>
+          ) : (
+            <ul className="zone-list" data-testid="zone-list">
+              {visibleZones.length === 0 && <li className="zones__message">没有匹配的目录。<NierButton onClick={() => setQuery('')}>清除搜索</NierButton></li>}
+              {visibleZones.map((registration) => (
+                <li
+                  key={registration.id}
+                  className="zone-item"
+                  data-testid="zone-item"
+                  data-zone-path={registration.path}
+                  data-zone-id={registration.id}
+                >
+                  {/* 稳定 ID 与服务器路径同时显示，手机无需依赖悬停辨认目录。 */}
+                  <button
+                    type="button"
+                    className="zone-item__open"
+                    aria-label={`浏览 ${registration.path}`}
+                    title={registration.path}
+                    data-testid="open-zone"
+                    disabled={pending !== null}
+                    onClick={() => { listScroll.current = window.scrollY; setOpenZone(registration) }}
+                  >
+                    <span className="zone-item__identity">
+                      <span className="zone-item__name">{zoneDisplayName(registration.path)}</span>
+                      <code>{registration.id}</code>
+                      <span className="zone-item__path">{registration.path}</span>
+                    </span>
+                    <span className="zone-item__status">
+                    {summaries?.get(registration.path)?.repository &&
+                      summaries.get(registration.path)?.error === undefined && (
+                        <GitAheadIndicator sync={summaries.get(registration.path)?.sync} />
+                      )}
+                    {badgeFor(registration.path)}
+                    </span>
+                  </button>
+                  <div className="zone-item__actions">
+                    <NierButton
+                      variant="primary"
+                      data-testid="zone-create-chat"
+                      aria-label={`从 ${registration.path} 发起 Chat`}
+                      title={`从 ${registration.path} 发起 Chat`}
+                      disabled={pending !== null}
+                      onClick={() => setChatZone(registration.id)}
+                    >
+                      发起 Chat
+                    </NierButton>
+                    <NierButton
+                      variant="quiet" className="zone-item__remove"
+                      aria-label={`取消登记 ${registration.path}`}
+                      title={`取消登记 ${registration.path}`}
+                      disabled={pending !== null}
+                      onClick={() => { setFeedback(null); setRemoveTarget(registration) }}
+                    >
+                      取消登记
+                    </NierButton>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          ))}
       </div>
 
-      {loading && zones === null && (
-        <p className="zones__loading" data-testid="zone-loading" role="status">
-          正在读取 zone 登记列表……
-        </p>
-      )}
-
-      {listFailure !== null && (
-        <p className="zone-error" data-testid="zone-list-error" role="alert">
-          {listFailure}
-        </p>
-      )}
-
-      {overviewFailure !== null && zones !== null && zones.length > 0 && (
-        <p className="zone-error" data-testid="zone-overview-error" role="alert">
-          {overviewFailure}
-        </p>
-      )}
-
-      {zones !== null &&
-        (zones.length === 0 ? (
-          <p className="zones__empty" data-testid="zone-empty">
-            尚未登记 Zone。登记服务器上的已有目录，或新建一个工作目录。
-          </p>
-        ) : (
-          <ul className="zone-list" data-testid="zone-list">
-            {visibleZones.length === 0 && <li className="zones__empty">没有匹配的目录。<button type="button" onClick={() => setQuery('')}>清除搜索</button></li>}
-            {visibleZones.map((registration) => (
-              <li
-                key={registration.id}
-                className="zone-item"
-                data-testid="zone-item"
-                data-zone-path={registration.path}
-                data-zone-id={registration.id}
-              >
-                {/* 稳定 ID 与服务器路径同时显示，手机无需依赖悬停辨认目录。 */}
-                <button
-                  type="button"
-                  className="zone-item__open"
-                  aria-label={`浏览 ${registration.path}`}
-                  title={registration.path}
-                  data-testid="open-zone"
-                  disabled={pending !== null}
-                  onClick={() => { listScroll.current = window.scrollY; setOpenZone(registration) }}
-                >
-                  <span className="zone-item__identity">
-                    <span className="zone-item__name">{zoneDisplayName(registration.path)}</span>
-                    <code>{registration.id}</code>
-                    <span className="zone-item__path">{registration.path}</span>
-                  </span>
-                  <span className="zone-item__status">
-                  {summaries?.get(registration.path)?.repository &&
-                    summaries.get(registration.path)?.error === undefined && (
-                      <GitAheadIndicator sync={summaries.get(registration.path)?.sync} />
-                    )}
-                  {badgeFor(registration.path)}
-                  </span>
-                </button>
-                <div className="zone-item__actions">
-                <button
-                  type="button"
-                  className="zone-item__chat chat-launch-button"
-                  data-testid="zone-create-chat"
-                  aria-label={`从 ${registration.path} 发起 Chat`}
-                  title={`从 ${registration.path} 发起 Chat`}
-                  disabled={pending !== null}
-                  onClick={() => setChatZone(registration.id)}
-                >
-                  发起 Chat
-                </button>
-                <button
-                  type="button"
-                  className="zone-item__remove"
-                  aria-label={`取消登记 ${registration.path}`}
-                  title={`取消登记 ${registration.path}`}
-                  disabled={pending !== null}
-                  onClick={() => { setFeedback(null); setRemoveTarget(registration) }}
-                >
-                  取消登记
-                </button>
-                </div>
-              </li>
-            ))}
-          </ul>
-        ))}
-
       {dialog === 'register' && (
-        <dialog className="zone-modal zone-modal--native" ref={dialogRef} aria-label={dialog === 'register' ? '登记 zone' : '新增 zone'} onCancel={(event) => { event.preventDefault(); if (pending === null) closeDialog() }}>
+        <dialog className="zone-modal--native nier-sheet" ref={dialogRef} aria-label="登记 zone" onCancel={(event) => { event.preventDefault(); if (pending === null) closeDialog() }}>
           <form
-            className="zone-dialog"
+            className="zone-dialog nier-dialog"
             data-testid="register-dialog"
             aria-label="登记 zone"
             onSubmit={(event) => void submitRegister(event)}
@@ -553,32 +553,30 @@ export function ZonesPanel({
               </p>
             )}
             <div className="zone-dialog__actions">
-              <button
-                type="button"
-                className="zone-dialog__cancel"
+              <NierButton
                 data-testid="register-cancel"
                 disabled={pending !== null}
                 onClick={closeDialog}
               >
                 取消
-              </button>
-              <button
+              </NierButton>
+              <NierButton
                 type="submit"
-                className="zone-register"
+                variant="primary"
                 data-testid="register-zone"
                 disabled={pending !== null}
               >
                 登记
-              </button>
+              </NierButton>
             </div>
           </form>
         </dialog>
       )}
 
       {dialog === 'create' && (
-        <dialog className="zone-modal zone-modal--native" ref={dialogRef} aria-label="新增 zone" onCancel={(event) => { event.preventDefault(); if (pending === null) closeDialog() }}>
+        <dialog className="zone-modal--native nier-sheet" ref={dialogRef} aria-label="新增 zone" onCancel={(event) => { event.preventDefault(); if (pending === null) closeDialog() }}>
           <form
-            className="zone-dialog"
+            className="zone-dialog nier-dialog"
             data-testid="create-dialog"
             aria-label="新增 zone"
             onSubmit={(event) => void submitCreate(event)}
@@ -618,38 +616,36 @@ export function ZonesPanel({
               </p>
             )}
             <div className="zone-dialog__actions">
-              <button
-                type="button"
-                className="zone-dialog__cancel"
+              <NierButton
                 data-testid="create-cancel"
                 disabled={pending !== null}
                 onClick={closeDialog}
               >
                 取消
-              </button>
-              <button
+              </NierButton>
+              <NierButton
                 type="submit"
-                className="zone-register"
+                variant="primary"
                 data-testid="create-zone"
                 disabled={pending !== null}
               >
                 创建
-              </button>
+              </NierButton>
             </div>
           </form>
         </dialog>
       )}
 
       {removeTarget !== null && (
-        <dialog className="zone-modal zone-modal--native" ref={removeDialogRef} aria-labelledby="zone-remove-title" onCancel={(event) => { event.preventDefault(); if (pending === null) setRemoveTarget(null) }}>
-          <div className="zone-dialog">
+        <dialog className="zone-modal--native nier-sheet" ref={removeDialogRef} aria-labelledby="zone-remove-title" onCancel={(event) => { event.preventDefault(); if (pending === null) setRemoveTarget(null) }}>
+          <div className="zone-dialog nier-dialog">
             <h2 id="zone-remove-title" className="zone-dialog__title">取消登记？</h2>
             <p className="zone-dialog__hint">仅移除 {removeTarget.id} 的登记，不删除目录或文件。依赖此 ID 的操作需要重新登记后才能使用。</p>
             <p className="zone-item__path">{removeTarget.path}</p>
             {feedback?.kind === 'error' && <p role="alert" className="zone-error">{feedback.text}</p>}
             <div className="zone-dialog__actions">
-              <button type="button" className="zone-dialog__cancel" disabled={pending !== null} onClick={() => setRemoveTarget(null)}>保留登记</button>
-              <button type="button" className="zone-remove-confirm" disabled={pending !== null} onClick={() => void remove(removeTarget)}>{pending !== null ? '正在取消…' : '确认取消登记'}</button>
+              <NierButton disabled={pending !== null} onClick={() => setRemoveTarget(null)}>保留登记</NierButton>
+              <NierButton className="zone-remove-confirm" disabled={pending !== null} onClick={() => void remove(removeTarget)}>{pending !== null ? '正在取消…' : '确认取消登记'}</NierButton>
             </div>
           </div>
         </dialog>
