@@ -9,7 +9,7 @@
 - 各根可指向不同磁盘上的绝对目录，也可引用其他根，例如 `data = '${core.roots.project}/.data'`。`${core.roots.name}` 只允许作为路径开头，后接可选的 `/相对位置`；不展开环境变量或提示词。根未定义、循环引用、空路径、非法表达式或指定根文件缺失，都会明确失败。
 - 普通相对路径以声明它的配置文件目录为基准。根相对根文件，服务配置路径相对服务 TOML，Task 扩展 `entrypoint` 相对选项目录 TOML。扩展路径交给 agent 前转为绝对路径，不受启动 cwd 或 Chat zone 影响。
 - 服务启动时解析根快照。改根或服务路径后重启。Task 选项目录按使用时重新读取，但仍使用本次启动的根快照。
-- 裸程序名（如 `herdr`）从 `PATH` 查找；显式程序路径按声明文件解析。Git、Windows 工具和语言服务由本机环境提供。交付的集中 `codebase-memory-mcp` 定义用 `${features.suite.mcp.codebase_memory_mcp}/codebase-memory-mcp.exe` 定位程序，不依赖 PATH。若项目另有原生 `.omp/mcp.json`，它可按 OMP 原生优先级覆盖同名定义，不经过 herdr-bot 的根解析。
+- 裸程序名（如 `herdr`）从 `PATH` 查找；显式程序路径按声明文件解析。Git、Windows 工具和语言服务由本机环境提供。各 Suite 包内的 `codebase-memory-mcp` 定义用 `${features.suite.mcp.codebase_memory_mcp}/codebase-memory-mcp.exe` 定位程序，不依赖 PATH。若项目另有原生 `.omp/mcp.json`，它可按 OMP 原生优先级覆盖同名定义，不经过 herdr-bot 的根解析。
 
 ## 提示词配置引用
 
@@ -21,7 +21,7 @@
 
 ## 定义数据与运行数据
 
-Task、Bot、Map 是可复用的定义。页面与手工编辑都写入这些定义，可按需纳入 Git；系统不自动提交。本机路径、固定指令和业务内容未必适合公开。以下为默认值，路径以服务配置文件目录为基准；交付配置用命名根表达同一布局，修改配置后重启。
+Task、Bot、Map 和 [Suite 包](#suite-管理与权威定义)是可复用的定义。页面与手工编辑都写入这些定义，可按需纳入 Git；系统不自动提交。本机路径、固定指令和业务内容未必适合公开。以下为默认值，路径以服务配置文件目录为基准；交付配置用命名根表达同一布局，修改配置后重启。
 
 ```toml
 [tasks]
@@ -46,7 +46,7 @@ Chat 命名规则支持 `{zone.name}`、`{task.name}`、`{agent}`、`{chat.no}`�
 
 ## pi-durable 的本机认证
 
-裸连 Chat 使用服务配置的 `core.chat.pi-durable.node`、`auth_file` 和 `data_directory`。路径遵循上文的本机 TOML 覆盖、相对路径和 `${core.roots.*}` 引用规则。部署时在项目根运行 `npm --prefix pi-durable ci`。当前宿主要求 Node `24.18.0`，锁定 `@earendil-works/pi-durable`、`@earendil-works/pi-coding-agent` 和 `@earendil-works/pi-ai` `1.7.0`。
+裸连 Chat 使用服务配置的 `core.chat.pi-durable.node`、`auth_file` 和 `data_directory`。路径遵循上文的本机 TOML 覆盖、相对路径和 `${core.roots.*}` 引用规则。按[构建与运行](../../README.md#构建与运行)生成 `pi-durable/dist/cli.mjs`，部署到 `${core.roots.project}` 下的同一相对路径。运行时无需 `node_modules`。当前宿主要求 Node `24.18.0`，锁定 `@earendil-works/pi-durable`、`@earendil-works/pi-coding-agent` 和 `@earendil-works/pi-ai` `1.10.0`。
 
 `auth_file` 指向现有 Pi `auth.json`，按 provider 保存带 `key` 的 `api_key` 或 OAuth (`access`、`refresh`、`expires`，毫秒时间戳) 记录；不要把密钥粘贴进服务 TOML。OAuth 刷新由 Pi 锁定并写回同一文件，因此配置 OAuth 时服务需能更新该文件，并在同一目录取得锁。各 Chat 共享这份凭据，不复制 token。若所选模型使用自定义 Pi `models.json`，从认证文件所在目录读取。
 
@@ -54,13 +54,15 @@ Chat 命名规则支持 `{zone.name}`、`{task.name}`、`{agent}`、`{chat.no}`�
 
 ## Trigger 页面
 
-在主界面 Scheduler 右侧打开 Trigger，查看当前配置文件中的触发配置，包括禁用项。列表显示配置 ID、启用状态、Bot 名称、目标类型与名称及触发条件摘要；消息动作显示接收目标。点击一项查看完整触发条件、初始发送信息、zone 及按顺序排列的降级配置。文件输入在编辑发起配置时查看。无法解析的配置或目标引用会显示错误，不代表已生效或执行成功。
+在主界面工作组打开 Trigger，与 orchestrate、chat、zone 并列，查看当前配置文件中的触发配置，包括禁用项。列表显示配置 ID、启用状态、Bot 名称、目标类型与名称及触发条件摘要；消息动作显示接收目标。点击一项查看完整触发条件、初始发送信息、zone 及按顺序排列的降级配置。文件输入在编辑发起配置时查看。无法解析的配置或目标引用会显示错误，不代表已生效或执行成功。
 
-详情页区分“调用 Bot”和“发送消息”两种动作。启用状态和触发条件可编辑；“编辑发起配置”窗口按 Task、Map、脚本筛选目标，并显示对应发起参数。切换类型会重新初始化表单，同类型切换 Bot 保留已填参数并重新校验。“发送消息”主动作可在“编辑规则”中直接修改消息正文，保存后生效；取消编辑不改变原文，保存失败保留草稿。接收目标与有序降级仍只读。保存规则不会立即发送消息。
+点击“新增 Trigger”进入与编辑规则相同的表单。ID 自动生成且不可修改，新规则默认停用，触发条件为“启动时”，主动作为“调用 Bot”，不会自动选择 Bot。保存成功后留在详情；取消或返回列表丢弃新增草稿，不写入配置。新规则的有序降级为空。
+
+在“编辑规则”中可以修改启用状态、触发条件，并将主动作切换为“调用 Bot”或“发送消息”。“编辑发起配置”窗口按 Task、Map、脚本筛选 Bot，并显示对应发起参数。发送消息可以选择当前 chief 或填写精确 Chat ID，并编辑消息正文。chief 的发起与消息投递使用 pi-durable。保存后生效；取消编辑不改变原配置，保存失败保留草稿。有序降级仍只读，编辑主动作不改写已有降级配置。保存规则不会立即执行动作。
 
 新表单用目标默认值预填，用户可以修改；编辑已有配置时回填保存值。窗口确认只更新草稿，最终“保存规则”才校验、写入并更新运行中的规则。校验失败不写文件；配置被其他页面或外部修改时拒绝覆盖，需刷新后重新编辑。取消不保存，也不发起 Bot。
 
-保存的发起配置快照与手动发起、Rerun 使用相同的参数含义，不另设一份 Trigger 专属提示词。快照中已保存的参数不随目标默认值改变；Task、Map、Suite、脚本及文件内容仍通过引用使用当前资源。每次触发发起新的执行，不恢复历史 Chat。
+保存的发起配置快照与手动发起、Rerun 使用相同的参数含义，不另设一份 Trigger 专属提示词。pi-durable chief 的快照保存 agent、模型、思考级别、固定指示与命名规则，不包含 Suite、初始 Skill 或 Herdr Workspace；zone、本次输入与文件材料保存在动作中。chief 的固定指示、本次输入与材料地址按既有提示词规则合并为一次初始提交；恢复不重放。快照中已保存的参数不随目标默认值改变；Task、Map、Suite、脚本及文件内容仍通过引用使用当前资源。每次触发发起新的执行，不恢复历史 Chat。
 
 已有手工维护的 Task 调用若未记录发起配置快照，仍按原方式使用 Task 设置。仅修改启停或条件不会替它补写快照；通过“编辑发起配置”确认并最终保存后，才保存本次选定的 Task 发起设置。
 
@@ -89,15 +91,16 @@ Chat 命名规则支持 `{zone.name}`、`{task.name}`、`{agent}`、`{chat.no}`�
 ```
 
 - `id` 必须唯一，只用 ASCII 字母、数字、`.`、`_` 或 `-`。`enabled: false` 不执行。非法规则不执行；查看后端标准错误中的对应规则诊断。不使用降级时填写 `"fallbacks": []`。
-- 每次成功初始化后，已启用的启动规则调用一次；不需要连接浏览器，打开／刷新页面不调用，也不因执行失败而重新触发。`bot_id` 是既有 Bot 的 ID，不是 Task ID、Map 名称或脚本路径。发起 Chat 的 Bot 只能绑定普通 Task；pi/omp 的 chief 与 manager 已退役，pi-durable chief 不通过 Trigger 启动。
-- 明确填写 `zone_id`、`input` 和 `file_inputs`（无文件时填 `[]`）。`zone_id` 必须已在当前服务登记，不使用 Task 默认 zone。每项文件输入使用动作内唯一的 ID（字符规则同规则 ID），按其已登记的 zone 和相对路径检验后，将文件地址附在初始指示中；不会读取文件内容拼入正文。`input` 原文与 Task 的固定指示和初始 Skill 一并按既有方式提交。
+- 每次成功初始化后，已启用的启动规则调用一次；不需要连接浏览器，打开／刷新页面不调用，也不因执行失败而重新触发。`bot_id` 是既有 Bot 的 ID，不是 Task ID、Map 名称或脚本路径。Task 型 Bot 可以发起普通 Chat，或通过绑定 pi-durable chief Task 发起 chief。manager 必须通过 Map 型 Bot 发起，且只支持 pi-durable；pi/omp 的 chief 与 manager 入口已退役。
+- 明确填写 `zone_id`、`input` 和 `file_inputs`（无文件时填 `[]`）。`zone_id` 必须已在当前服务登记，不使用 Task 默认 zone。每项文件输入使用动作内唯一的 ID（字符规则同规则 ID），按其已登记的 zone 和相对路径检验后，将文件地址附在初始指示中；不会读取文件内容拼入正文。普通 Chat 将 `input` 原文与 Task 的固定指示和初始 Skill 一并按既有方式提交；pi-durable chief 合并固定指示、本次输入与材料地址提交，不支持初始 Skill。
+- Task 型 Bot 的发起配置默认勾选「发送初始指示」。取消勾选后，Trigger 保存该选择（`task_launch.sendInitialMessage: false`），每次触发只启动会话，不读取消息材料或发送指示。原有规则未指定时仍按原方式发送。
 - 规则文件只保存定义，执行诊断另记在后端日志。诊断中的 `creation` 可通过既有 `/api/chats/{id}` 查看发起事实；`Started` 表示 agent 已启动，不代表输入已送达或业务完成。`Unknown` 不能当作未启动。
 
 ### 启动时发起 chief 对话
 
-仓库不再提供启动时发起 chief 的示例。pi/omp chief/manager 启动入口已退役；需要 chief 时从页面 `chief bot` 入口选择 pi-durable chief Task。
+使用绑定 pi-durable chief Task 的 Bot，按上述 `call_bot` 格式填写 Bot ID、已登记的 zone 与本次输入。服务须配置 pi-durable 运行环境及可加载的原生 workflow 模块，不依赖 Herdr 终端。已有当前 chief，或 chief 正在发起／恢复时，返回可供降级匹配的 `chat/ChiefAlreadyExists`，不替换现有 chief。
 
-下次启动 herdr-bot 时生效；这是发起新对话，不是恢复旧 Chat。运行环境须已登记该 zone，且所选 Herdr 宿主与 Task 所需 agent 可用。不需要自动发起时，在详情页停用并保存；也可以手工将 `enabled` 改为 `false` 后点击“重新加载规则”。启停或保存启动型规则不会立即发起，启动动作只在下次服务启动时执行。
+下次启动 herdr-bot 时生效；这是发起新对话，不是恢复旧 Chat。不需要自动发起时，在详情页停用并保存；也可以手工将 `enabled` 改为 `false` 后点击“重新加载规则”。启停或保存启动型规则不会立即发起，启动动作只在下次服务启动时执行。
 
 ## Trigger 发起 Map Run
 
@@ -114,9 +117,9 @@ Map 型 Bot 使用其定义中的 `map_file` 绑定。`call_bot` 动作须另填
 }
 ```
 
-`zone_id` 是管理者实际执行位置，不使用 Task 默认 zone。材料 ID 必须由目标 Map 的 `map_input_rule.files` 声明，地址按各自的 zone 解析；管理者仍按既有 Run 规则检查和确认输入后才能派发。发起沿用选中管理者 Task 的 agent、模型、思考级别、Suite、固定指示及初始 Skill，不改变 Map 或 Task 定义。`manager_task_id` 只适用于 Map 型 Bot。
+`zone_id` 是管理者实际执行位置，不使用 Task 默认 zone。材料 ID 必须由目标 Map 的 `map_input_rule.files` 声明，地址按各自的 zone 解析；管理者检查和确认输入后才能派发。`manager_task_id` 只适用于 Map 型 Bot，必须引用 pi-durable manager Task。发起使用所选 Task 的模型、思考级别与固定指示，不改变 Map 或 Task 定义；不支持 Suite 或初始 Skill。服务须配置可加载的 pi-durable 原生 workflow 模块，缺少配置时拒绝发起，不回退到 pi/omp。
 
-旧 `/api/workflow/runs*` 管理者详情已退役；当前 Map 由 pi-durable 原生流程执行，发起结果从 `/api/chats/pi-durable/{id}` 读取。日志中的发起成功不代表业务已经完成；启动或投递结果未知时不能当作未发生。
+旧 `/api/workflow/runs*` 管理者详情已退役；当前 Map 由 pi-durable 原生流程执行，发起结果从 `/api/chats/orchestrate/{id}` 读取。日志中的发起成功不代表业务已经完成；启动或投递结果未知时不能当作未发生。
 
 ## Trigger 定时规则
 
@@ -138,7 +141,9 @@ Map 型 Bot 使用其定义中的 `map_file` 绑定。`call_bot` 动作须另填
 
 要发送消息，把规则的 `action` 写成 `{"type":"send_message","target":{"type":"chat","chat_id":"<完整 Chat ID>"},"input":"原文"}`。固定目标使用精确 Chat ID，不按名称或最近会话选择。也可以写 `"target":{"type":"current_chief"}`，在本次动作执行时使用后端认可的当前 chief。
 
-发送要求有当前有效且可核验的在线 Herdr 目标；不 Resume、不切换宿主焦点，不自动重发。`input` 是完整消息，保留首尾空白与换行，不拼接 Task 指示。宿主确认提交不代表对方已读，发送结果不确定不表示未投递。只有确定没有当前 chief 才是 `ChiefAbsent`；离线、发起／恢复中、占位或查询失败都不是不存在。后端重启清空当前 chief 和在线接入；新建或明确 Resume chief 前，投递结果为 `ChiefAbsent`，已有降级规则可据此发起新的 chief。自动重连不恢复 chief 身份，旧接入凭据不能重新登记。
+当前 chief 的消息提交到 pi-durable 输入接口，不查找 Herdr 终端。固定 Chat ID 指向活动 pi-durable chief 时也使用该输入接口；普通 Herdr Chat 仍要求有当前有效且可核验的在线目标。不 Resume、不切换宿主焦点，不自动重发。`input` 是完整消息，保留首尾空白与换行，不拼接 Task 指示。确认接纳不代表对方已读或业务完成，发送结果不确定不表示未投递。
+
+只有确定没有当前 chief 才是 `ChiefAbsent`；离线、发起／恢复中、占位或查询失败都不是不存在。后端重启清空当前 chief；新建或明确 Resume chief 前，投递结果为 `ChiefAbsent`，已有降级规则可据此发起新的 chief。降级动作使用自己的输入，不重放未送达的主动作消息。
 
 ## Trigger 有序降级
 
@@ -159,9 +164,10 @@ Map 型 Bot 使用其定义中的 `map_file` 绑定。`call_bot` 动作须另填
 ]
 ```
 
-目前 `chat` 领域可匹配两种错误名称，区分大小写：
+`chat` 领域可匹配以下错误名称，区分大小写：
 
 - `AgentStartRejected`：Herdr 明确拒绝启动，能确定尚未启动 agent；例如 TUI 在写入启动命令前拒绝仍被占用的 Pane。已创建的 Tab 会保留。丢失启动回执或只知道 Tab 存在都不足以判定未启动。
+- `ChiefAlreadyExists`：`call_bot` 发起 chief 时，已有当前 chief 或 chief 发起／恢复占用。拒绝本次发起，不替换当前 chief，也不改成发送消息；配置 `{"domain":"chat","error":"ChiefAlreadyExists"}` 可匹配此错误。它不表示启动失败或消息投递失败。
 - `ChiefAbsent`：`send_message` 以 `current_chief` 为目标且后端确定没有当前 chief 认领。已认领但离线、正在创建或恢复、资格发生变化或无法查询，不匹配这个错误。可在对应降级项中用 `call_bot` 调用绑定 chief Task 的 Bot；Bot 的 `when`、`description`、`input_rule`、`output_rule` 四个字段必须存在，但都可以是空字符串。新 chief 只接收该 `call_bot` 的初始输入，不重放原 `send_message`。
 
 `map` 领域目前只允许 `AgentStartRejected`：TUI 向管理者 Pane 写入启动命令前明确拒绝（`agent_pane_busy`）。Run 和已建 Tab 均保留；此错误与同名的 `chat` 领域错误不互相匹配。App/core 合并建立 Tab 与启动：未获确切启动回执不能证明尚未启动。管理者 agent 已启动后，即便 ready、接入、初始输入、某个 node 或 Run 后续失败，也不调用备用动作。
@@ -275,7 +281,7 @@ Task 型 Bot 委派使用公开 HTTP：
 
 ### chief 按 Bot 委派 Map Run
 
-本节旧 HTTP Map 委派协议已由 pi-durable 原生 chief 操作取代；以下内容仅保留作历史参考，当前入口见 `docs/usage.md` 的原生 durable chief 与 Map 编排。
+本节旧 HTTP Map 委派协议已由 pi-durable 原生 chief 操作取代；以下内容仅保留作历史参考，当前入口见 `docs/usage.md` 的 orchestrate 中的 chief 与 Map 编排。
 
 - 预览请求明确提供 `chatId`、Map 型 `botId`、本次业务 `input`、manager 的 `zoneId`、`managerTaskId` 和 `materials: [{id, zoneId, path}]`。manager 必须是 manager 类型 Task，不能省略或从名称猜测；Task 型 Bot 则不接受 `managerTaskId`。材料 ID 对应目标 Map 的 `map_input_rule.files`。普通必需材料可以在启动管理者后准备；声明 `parameters: "json"` 或 `parameters: "text"` 的必需参数文件必须在预览前提供，以便用户核对实际参数。不接受未声明的材料 ID、非法／不可读的文件或格式无效的参数内容。文件解析及预检复用既有 zone／Run 输入规则。`outputRule` 只接受 `map_output_rule.files` 的同名子集；没有请求的 Map 公开成果仍是该 Map 自己的必交项。
 - 确认框显示 Bot 名称、Map 型、manager zone 与实际目录，以及 `facts.businessInputs`。其中 `userInput` 是本次要求，`parameters` 按参数文件 ID 包含真实 JSON 值或 UTF-8 原文，普通 `materials` 仅保留调用方提供的位置，`outputRule` 是本次输出要求；没有内容的可选区块省略。参数内容完整展示，不以参数文件路径、description 或模型摘要替代。例如 GitHub 仓库探索展示 `clone_request` 内的 `github_url`、`parent_directory` 和本次探索要求。
@@ -351,136 +357,108 @@ Suite 页面统一展示全局只读的 **Task 固定扩展**，各 Suite 的扩
 
 `connect-bot` 已加入两宿主的固定扩展，分别使用 `${core.chat.toolkit}/entrypoints/omp-auto/connect-bot.ts` 和 `${core.chat.toolkit}/entrypoints/pi-auto/connect-bot.ts`；不再是 Suite 可选项。它与其他无角色限定的固定扩展一样适用于普通独立 Chat、manager 与 workflow node，不新增角色例外。herdr-bot 发起和 Resume 必须加载并启用此集成，收到有效登记回执才是已接入；来源 Task 或 Suite 降级也不能省略。原生回退、fork、`/new` 或切换历史会话保持 Chat 身份和本次接入，追加主会话记录，不收录 subagent。可用 `/connect-bot off` 退出管理；随后手动接入新建 Chat，不继承旧 chief 或 Run 权限。历史 Resume 沿用选中 Chat，获取新接入凭据。失败不会自动重试，不要同时加载 manual 和 auto 两个入口。
 
-在 `suite` 按 OMP 或 Pi 筛选。打开 Suite 可读资源概览；选择“编辑 Suite”修改并保存。OMP 区分“目录合集”和“单 skill”，Pi 只选单技能目录。在资源项打开“详细”不会改变选择。删除需确认，读取失败可重新读取。
+在 **suite** 创建或打开一个 Suite。ID 和宿主保存后不能更改。显示名称可以修改，也可以重名，页面单独标出宿主。重命名只改 `name`，不要移动原目录。分享和旧部署升级见[复制与迁移说明](../../docs/usage.md#suite-管理与权威定义)。
 
-在 `suite` 入口创建、列表查看、编辑或删除场景工具集。Suite ID 由作者指定，使用英文字母、数字、`-`、`_`；保存后不能改 ID。harness 只能选择 Pi 或 OMP，保存后不可切换；需要另一宿主时新建 Suite。ID 非空且全局唯一，不要求 `-pi`／`-omp` 后缀；宿主匹配依据 `harness`。读取权威文件与创建、编辑时均执行通用校验。显示名称仍以 `· Pi`／`· OMP` 结尾。Task 只能选择匹配其 agent 的 Suite；更换 agent 后原选择不兼容时，必须显式重选或取消后才能保存，不自动配对或清空。Skills 和 Prompt templates 按行声明具体资源位置；Extensions 按 OMP／Pi 在文本框逐行填写入口路径，不扫描整个来源目录或导入默认集合；MCP／LSP／DAP 通过勾选资源选项保存稳定 ID，不提供 Suite 整体 JSON 编辑。页面显示声明不表示语言服务或 MCP 已经运行，资源装配与原生消费是另外的启动步骤。
+### Suite 包格式
 
-OMP 发起或以新进程恢复有 Suite 的 Chat 时，会按 `lsp` ID 读取集中配置，将非空选择写入本次私有生成目录的原生 `lsp.json`，通过 `--plugin-dir` 增量发现，不覆盖项目或用户的 LSP 文件。保留 OMP bundled defaults、HOME 根配置、插件、用户及项目的原生合并规则；用户／项目配置可覆盖 Suite，Suite 不是排除其他服务的白名单。Pi Suite 不接受 LSP 字段，不使用 Pi 结果证明 OMP 已通过。
-
-具体命令、文件类型及项目标记以 [`meta-data/lsp/`](../lsp) 为准。
-
-声明本身不是已启用或运行的状态。OMP 根据项目标记、本地／PATH 可执行程序和原生优先级决定可用集合；程序缺失时不会启动。TypeScript 服务还需要兼容的 TypeScript 运行环境，Java 需要兼容 JDK 和完整 JDT LS 安装，Rustup 代理需要既有工具链组件，Python 服务需要相应 Node/Python 环境。Herdr-bot 不安装这些依赖、不修改系统 PATH、不把缺失或初始化失败显示为运行成功。在 Chat 中调用原生 `xd://lsp` 的 `capabilities` 和 `status` 观察初始化及 `ready`；`configured, not started` 仅表示可发现，不能当作运行证据。缺依赖时保留阻塞和未验证结论，专项入口见[测试指引](../../docs/agents/testing.md#omp-suite-四语言-lsp-真实验收)。
-
-部署可在 `herdr-bot.toml` 指定以下位置；普通相对路径相对该配置文件，支持既有 `${core.roots.name}` 路径根，改路径后重启后端：
+`herdr-bot.toml` 的 `[suites]` 只有两个路径。普通相对路径以服务 TOML 所在目录为基准。默认值如下：
 
 ```toml
 [suites]
-definition_file = 'meta-data/suites.json'
-mcp_directory = 'meta-data/mcp'
-lsp_directory = 'meta-data/lsp'
-dap_directory = 'meta-data/dap'
+directory = 'meta-data/suites'
 generated_directory = '.data/suites'
 ```
 
-`definition_file` 是唯一权威文件，界面直接读写它，不读取生成目录中的同名文件，不建立数据库副本。缺少文件表示没有 Suite，首次保存会创建父目录；文件损坏或不可读明确报错，不覆盖成空清单。外部编辑后点击“重新读取 Suite”（有未保存编辑时先确认丢弃），或重启程序；两种方式都从该文件取得定义。保存不会主动重配已有 Chat。
+`directory` 的每个直接子目录以目录名作为 Suite ID。ID 非空且唯一，只允许 ASCII 字母、数字、`-`、`_`。不要求宿主后缀。没有 `suite.json` 的目录不是 Suite。包只管理下列 UTF-8 文件：
 
-两种类型共用一份清单，各自声明资源，例如：
+| 文件 | 适用宿主 | 内容 |
+| --- | --- | --- |
+| `suite.json` | 两者，必需 | 非空 `name`、`harness`、`skills` 和 `extensions`。仅 Pi 可设 `prompts`，且 Pi 必须指定 `codemode` 为 `on` 或 `only`。路径数组省略时为 `[]`。不写 `id`。 |
+| `mcp.json` | 两者，可选 | `{"mcpServers":{"search":{"command":"search-server","args":["--stdio"]}}}` |
+| `lsp.json` | 仅 OMP，可选 | `{"servers":{"rust-analyzer":{"command":"rust-analyzer"}}}` |
+| `dap.json` | 仅 OMP，可选 | `{"adapters":{"codelldb":{"command":"codelldb","args":[],"connectMode":"stdio"}}}` |
+
+例如，`meta-data/suites/review/suite.json` 定义 ID 为 `review` 的 OMP Suite：
 
 ```json
 {
-  "suites": [
-    {
-      "id": "review-tools-omp",
-      "name": "评审工具 · OMP",
-      "harness": "omp",
-      "skills": [
-        { "kind": "collection", "path": "${core.roots.skills}" },
-        { "kind": "skill", "path": "${core.chat.toolkit}/pstack-suite/generated/skills/deslop" }
-      ],
-      "extensions": ["${core.chat.toolkit}/entrypoints/omp-auto/codebase-tools.ts"],
-      "mcp": ["catalog-search"],
-      "lsp": ["rust-analyzer"],
-      "dap": []
-    },
-    {
-      "id": "review-tools-pi",
-      "name": "评审工具 · Pi",
-      "harness": "pi",
-      "skills": ["${core.roots.skills}/code-review"],
-      "extensions": ["${core.chat.toolkit}/entrypoints/pi-auto/codebase-tools.ts"],
-      "mcp": ["catalog-search"],
-      "prompts": ["../prompts/review.md"],
-      "codemode": "on"
-    }
-  ]
+	"name": "代码审查",
+	"harness": "omp",
+	"skills": ["${features.suite.skills.wayfinder_skills}/code-review", "./skills"],
+	"extensions": ["./review.ts"]
 }
 ```
 
-资源字符串保留根引用与声明相对路径，其基准是 **Suite 声明文件** 所在目录，不是 Chat 或后端的 cwd。资源实体继续在原位置维护，本编辑器不复制源码、认证、模型或历史配置。
+Pi Suite 示例：
 
-Suite 扩展不维护可选目录，也不提供勾选项。OMP Extensions／PI Extensions 每行填写一个入口，保存到该 Suite 的 `extensions` 数组。`tasks.metadata_file` 中的扩展声明只用于固定环境；固定项仍在 Suite 页只读展示，不写入 Suite。
+```json
+{
+	"name": "代码审查",
+	"harness": "pi",
+	"skills": ["./skills"],
+	"prompts": ["./review.md"],
+	"codemode": "on"
+}
+```
 
-新增扩展时，将源码放在稳定目录，按该项目要求安装依赖（例如在包根运行 `npm install`），必要时先构建，再把兼容宿主的入口加入 Suite 并保存。不需要修改 herdr-bot 代码或新增可选 TOML 条目；启动不自动安装或更新依赖。独立 Skills、Prompt templates 仍需分别声明，扩展自身注入的提示随扩展运行。
+基本信息和路径用表单编辑，每行一个路径。三个可选文件分别按原生 JSON 原文编辑。表中的顶层映射以服务或适配器 ID 为键，值必须是对象。其他原生字段保留，不套 `{name,description,config}`，不再从共享目录选择 ID。留空不创建文件，清空已有内容并保存会删除该文件。改动一个包不会改动其他包里的同名配置。
 
-每次发起或需要新进程的来源 Task 会话恢复，重新读取 Suite 中当前宿主的入口路径。`${roots.*}` 使用根配置；普通相对入口以 **Suite 声明文件** 所在目录为基准，不随 Chat cwd 改变。路径修改只影响后续新进程；已有进程不热切换。不同 Suite 的路径列表独立保存；保存时去重字面路径，启动时对同一实际目标再去重。
+### 保存、修复和检查
 
-Suite 的 `extensions` 是单一 harness 的入口路径数组（例如 `["entry.ts"]`），不接受旧宿主键对象或 `extensionOptions` ID 字段，也不把字符串猜作目录项 ID。启动只加载当前宿主声明的入口，直接把原始绝对路径传给宿主 `--extension`，与 Task 固定扩展方式一致。Pi 必须声明具体文件；OMP 仍可使用原生支持的文件或目录。herdr-bot 不展开扩展的 `package.json`，不生成扩展链接、包副本或扩展清单，也不递归预检 `node_modules`。模块导入与资产读取由原生宿主在源目录完成，固定扩展仍按既有执行角色规则单独加载。
+- 文件损坏时，列表单独标出该包的错误。其他包仍可选择。打开出错的包可修复 JSON 原文，包括损坏的 `suite.json`。若文件不是 UTF-8，先在外部恢复编码。
+- 保存只写改动过的文件。如果同一文件已被外部改动、删除或创建，页面保留草稿并提示冲突。先另存自己的改动，再重新加载并合并。另一文件的外部修改不会被旧草稿覆盖。
+- **检查配置** 只针对已保存的包，返回当前机器上本次检查的警告。它检查声明的路径入口、适用的 `cwd` 和命令，包括从 `PATH` 查找的程序。声明目录时只查到该目录，不递归、不读成员的 `SKILL.md`、不检查同名技能或依赖。检查不运行命令、不连接服务、不修复文件，也不保证下次启动可用。
 
-发起 Chat 或需要新进程的 Resume 都检查已解析 Suite 的声明资源。资源缺失或不可读时在启动前明确失败，不改选或回退原生默认发现；有发起选项记录的 Chat 不依赖来源 Task，所选 Suite 权威配置不可用时明确失败；无记录的旧 Chat 保留原有配置降级规则。单个 Task 固定扩展不可用仍按既有规则报告。包内依赖与资产不在启动前递归预检，缺失模块或运行期资产错误由原生宿主报告。扩展与技能均从原路径加载，不需要创建目录符号链接；程序不会提权、修改开发者模式或以 junction／复制替代资源。生成目录只保存仍需要生成的宿主配置，不保存资源源码副本。
+### 路径与启动
+
+优先用本机配置键，例如 `${core.chat.toolkit}`。包内普通相对路径以该包目录为基准，不相对 Chat 的 cwd 或缓存。MCP、LSP 的 `cwd` 和路径式 `command`、DAP 的路径式 `command` 也遵守此规则。裸命令交给 `PATH`。不要把 `args`、`env`、URL、调试器启动参数或原生 `${port}` 当作会自动转换的路径。
+
+Herdr TUI 和 App 在发起或新进程 Resume 时按所选 ID 读取当前包。包损坏、宿主不匹配、路径变量无法解析或必要文件发布失败会阻止装配。路径能解析但目标不存在时仍尝试启动。启动不运行 **检查配置**，也不检查外部文件、工具或服务是否可用。宿主报告实际加载和运行结果。保存定义不热更新已有进程。
+
+扩展通过 `--extension` 直接使用源路径。Pi 填具体入口文件，OMP 可填宿主支持的文件或目录。依赖、脚本和相对资产留在原位置。herdr-bot 不安装依赖，不展开扩展包清单，也不创建源码副本或链接。Task 固定扩展独立加载。
 
 ### 按宿主选择技能源路径
 
-OMP Suite 的 `skills` 是 `{ "kind": "collection" | "skill", "path": "…" }` 来源对象数组，不接受旧的字符串数组。`collection` 选择集合目录，只发现其直接子目录中的 `SKILL.md`，不递归，也不加载集合目录自身的 `SKILL.md`；新增有效成员会进入后续启动的选择范围。`skill` 选择一个包含 `SKILL.md` 的技能目录，不自动选择同级技能。两种来源可以混选。编辑器分别逐行填写集合目录和单技能目录。Pi Suite 的 `skills` 仍为单技能目录字符串数组。路径均相对 Suite 声明文件解析，并支持根引用。已有 OMP 声明须将每个字符串改为 `kind: "collection"` 对象，Pi 声明不变。
+两种宿主的 `skills` 都是路径字符串数组，可混用集合目录、单技能目录和 `SKILL.md` 文件。选用 Suite 时传 `--no-skills`，再按顺序为每项传 `--skill <路径>`。空数组不添加显式技能。不选 Suite 时不传这些覆盖参数，保留原生技能发现。
 
-`SKILL.md` 使用原生 YAML frontmatter；`description` 必须非空，省略 `name` 时使用来源目录名。同一真实资源重复引用去重；不同实体声明同名时明确报错并指出来源，不按目录顺序覆盖或自动改名。指定目录缺失或不可读时失败，不回退到其他来源。
+- Pi 可递归发现。遇到自身含 `SKILL.md` 的目录时，加载该技能后停止向下查找。
+- OMP 只检查指定目录自身和直接子目录。即使自身含 `SKILL.md`，也会检查直接子目录。
 
-发起前检查所选技能及配套资源可读，不生成技能链接目录。每次启动或需要新进程的来源 Task 会话恢复，重新读取当前来源，按 canonical 技能文件路径去重，并由本次选中有效技能的最终名称生成 `includeSkills` 白名单；不同实体同名时拒绝启动，不能因其中一个未启用而绕过冲突检查。集合新增或移除有效技能会改变下一次启动的白名单。
-
-OMP 通过原生 `--config` 应用 `omp-skills.json` 的局部覆盖，不改全局或项目配置。OMP 可扫描集合目录与单技能的父目录，但最终可用技能受 `includeSkills` 名称白名单约束，不是禁止目录扫描或按文件路径过滤。同级技能被扫描不表示可用；默认来源中显式选择的技能仍可加载。同名来源依原生规则处理，实际名称和来源须在宿主内核实。
-
-技能列表隔离不改变原生扩展、agent、MCP、LSP 或项目指令，不是文件访问沙箱，也不复制认证或改变模型／会话位置。明确选择空集合或没有有效技能的 Suite 使用空白名单与 `enabled: false`，不回退；**不选 Suite** 则不传技能覆盖，保留原生技能行为。正文及资源按原路径读取；已有会话中的历史正文不会被追溯替换，运行中的进程不保证自动重发现元数据。
-
-生成位置默认 `.data/suites`，相对服务 TOML，可使用 `${core.roots.name}`；交付配置使用 `${core.roots.suite_resources}`。每次入口只有在资源检查和配置生成完整后才交给 Herdr，不原地改写已经交出的清单，不持有文件协调锁执行 Herdr。生成目录不是 Suite 权威副本、资源源码或认证目录，不要把它作为手工维护入口。源技能、资源或生成位置不可读／不可写时，公开启动返回 `400 task-suite-invalid` 及具体 Suite／路径原因；不创建 Tab，不以空环境启动，不自动提权、启用开发者模式或复制／junction 替代。清理失败另行保留在错误说明中。
-
-同一次启动的技能及适用宿主的 LSP／MCP／Pi 配置共用独占新建的 `<suite-id>/<本次装配>` 目录，全部写好才发布启动参数。同 Suite 或不同 Suite 的并发启动各用自己的完整目录，不会改写或清理已经交付给另一启动的产物；协调范围在进入 Herdr 前结束。资源检查失败不创建半套输出；创建后失败仅删除本次确实新建的配置目录，不删除技能源路径，也不扫描删除生成根中的未拥有文件。清理失败会与原始失败一起反馈，不新增跨文件事务或跨进程写入协议。
-
-成功交付的装配目录可能仍被已有进程消费，因此不会在下次装配时自动回收。需要手工重建生成目录时，先停止所有使用它的 Chat 进程，且只移除确认属于程序的装配子目录，不删除 Suite 权威定义或资源源目录。受控装配不会放宽 zone 浏览与普通持久化对任意重解析点的拒绝。普通权限下的原路径资源加载和失败清理入口见[装配安全验收](../../docs/agents/testing.md#suite-装配发布与链接安全验收)。
-
-真实消费专项入口见[测试指引](../../docs/agents/testing.md#omp-suite-技能真实消费验收)。它使用真实 Herdr 与已安装 OMP 的交付启动入口；常规后端替身检查不能代替真实技能消费证据。
+例如只声明 `./skills`，其中 `review/SKILL.md` 两者都能发现，`engineering/tdd/SKILL.md` 只有 Pi 会递归找到。若要让 OMP 加载后者，显式加上其路径。发现、去重和名称冲突由宿主处理，后端不生成技能白名单。路径选择不是文件访问沙箱，也不是 Task 的初始 Skill 调用。
 
 ### Pi 原生启动资源
 
-Pi Suite 使用原生 `--no-skills` 和逐项 `--skill`，不关闭 builtin MCP。技能参数直接使用 `skills` 中的原目录，不创建链接；明确空 Suite 与不选 Suite 不同，后者不添加技能／模板覆盖。Pi Suite 的 `extensions` 必须填写具体入口文件；后端逐个传原始源码绝对路径 `--extension`，不解析包的 `pi.extensions`，也不创建包链接。依赖和资产留在原目录，由 Pi 原生加载。Pi 本地模板通过原生 `--prompt-template` 逐项选择，初始化不展开；LSP 不传给 Pi。
+选用 Pi Suite 时传 `--no-prompt-templates`，`prompts` 中的模板通过 `--prompt-template` 逐项传入，初始化不展开。`codemode: "on"` 不是关闭模式，`"only"` 表示只开放 codemode。Pi 不接受 `lsp.json` 或 `dap.json`。pi-durable 不使用 Pi Suite。
 
-交付目录的 `pi-suite` 是固定扩展，无须 Suite 重复声明。`--no-extensions` 同时关闭 builtin 自动发现，因此发起／恢复路径显式保留 `builtin:mcp` 与 `builtin:tool-search`；无 Suite 时还保留 `builtin:codemode`，有 Suite 时由 pi-suite 使用本次明确模式，避免两个 codemode 实例。配置产物为 `generated_directory/<suite-id>/<本次装配>/pi-suite.json`，通过 toolkit **公开工厂期 `--pi-suite-config <绝对路径>`** 通道交付；部署必须包含支持该 flag 的 toolkit，旧的仅环境变量通道不能由 Herdr 的 `agent start` 参数自动替代。配置只含版本、模式和本次引用解析出的 `mcpServers`，不会写全局模式、项目 `mcp.json` 或移动认证、模型、会话存储。MCP 的 `cwd`、带根引用或 `./`／`../` 的 command 以对应 MCP 选项文件所在目录解析，裸 command 保持 PATH 查找，args/env/url 保持原生字面语义。
-
-开发真实烟测见[测试指引](../../docs/agents/testing.md#pi-suite-启动开发烟测)。它不替代 Pi 完整资源／MCP／模式／模板契约矩阵；缺宿主能力或尚未交付的 toolkit flag 时应明确记为未验证，不能以参数或产物存在宣称原生消费通过。
-
-### 宿主适用配置与集中资源选项
-
-Pi Suite 必须明确保存顶层 `codemode: "on"` 或 `"only"`。勾选 **Codemode only** 保存 `only`，取消保存明确的 `on`，不表示关闭 codemode 或继承全局 only。Pi 独有 `prompts` 与 `codemode`，OMP 独有 `lsp` 与 `dap`；另一宿主的字段即使为空也拒绝，不静默跳过。编辑器只显示当前 harness 的配置；不再接受旧 `agents`、宿主键资源对象或嵌套 `pi` 字段。
-
-MCP、LSP、DAP 分别使用 `mcp_directory`、`lsp_directory`、`dap_directory`。每个资源选项是一份 `<id>.json`，文件名（不含 `.json`）是稳定 ID，文件正文为 `{name, description, config}`，其中 `config` 是原生配置对象。例如 `meta-data/mcp/catalog-search.json`：
-
-```json
-{"name":"目录搜索","description":"通过标准输入输出连接搜索服务。","config":{"command":"search-server","args":["--stdio"]}}
-```
-
-在 Suite 页面打开“配置”，每张卡片默认展示用途说明；选择类别后点击资源旁的 Edit（无障碍名称为“编辑 <名称> 配置”）可编辑已有选项的完整 JSON，“保存配置”只写回该选项的文件；“取消编辑”放弃改动。修改是共享的，引用该 ID 的其他 Suite 也会在后续装配时使用新定义，不会重配已有进程。页面和 HTTP API 不创建或删除资源选项；维护者按需在对应目录手工添加或移除文件。资源编辑不执行配置中的命令。
-
-Suite 的 `mcp`、`lsp`、`dap` 只保存引用，不保存配置副本；空数组表示不追加，不禁用宿主原生资源。保存 Suite 时重新检查资源引用。外部删除某个选项后，重新读取的 Suite 表单仍保留已选 ID 并标出“失效”；须显式取消或恢复定义才能保存。
+`pi-suite` 是固定扩展，不要在包中重复声明。`--no-extensions` 关闭自动发现时，启动参数显式保留 `builtin:mcp` 与 `builtin:tool-search`。无 Suite 时还保留 `builtin:codemode`。有 Suite 时由 `pi-suite` 读取模式和 `mcpServers`，通过 `--pi-suite-config <绝对路径>` 接收生成的 `pi-suite.json`。Toolkit 须支持该工厂期参数。原生 MCP 仍参与合并。
 
 ### OMP 原生增量 MCP
 
-选择 Suite 发起或新进程恢复 Chat 时，后端把引用的集中定义发布为只含 `.mcp.json` 的独占资源包，通过原生 `--extension` 追加给 OMP。不向项目写入配置，不替换整个 agent 配置目录，也不建立另一套 MCP manager；连接、工具、资源列举／读取、服务器 prompts、通知刷新、instructions 与 `/mcp` 管理交互均由原生 OMP 提供。Suite 本地 prompt templates 的省略不影响 MCP 服务器 prompts。
+OMP 通过 `--extension` 加载生成的 `mcp/.mcp.json`。用户和项目配置继续生效。同名覆盖、等价连接去重、禁用、工具、资源、服务器 prompts 和 `/mcp` 管理由 OMP 处理。Chat 发起成功不表示服务器已连接。
 
-MCP 的 `command` 支持 `${core.roots.name}`；`./`、`../` 等路径式命令及 `cwd` 相对 **MCP 选项文件** 所在目录解析，不随 Chat cwd 或生成位置改变。裸命令仍由 PATH 查找，其余原生连接字段原样交给 OMP；命令参数仍遵循服务器／宿主语义，不逐个猜测为文件路径。
+### OMP 语言服务与调试器
 
-不读取或合并用户／项目 MCP 配置；同名胜者、异名等价连接去重、不同参数的独立连接、项目 `enabled: false` 及用户 `disabledServers` 都遵循 OMP 原生规则。合法的覆盖或禁用不是失效引用，不强制 Suite 胜出或重启服务器。空 MCP 清单不生成额外包，用户与项目原生服务器照常可用。
+OMP 通过 `--plugin-dir` 发现生成的 `lsp.json` 和 `dap.json`，两者可独立使用。Suite 不改写用户或项目配置，不替换原生默认值或覆盖规则。未提供某项配置不代表禁用相应原生工具。
 
-配置引用或资源发布失败拒绝本次启动；有效但不可达的服务器由 OMP 显示连接中／未连接等原生状态。Herdr 接受 Chat 不表示 MCP 已可用，不增加“所有服务器就绪”门禁。实际交付入口的专项自动验收见[原生 MCP 测试指引](../../docs/agents/testing.md#omp-suite-原生-mcp-真实消费验收)。
+交付的 OMP Suite 在 `config.local.toml` 的 `[features.suite.lsp]` 中按需引用 `jdtls`、`pyright` 和 `typescript_language_server`。填写可执行文件的完整路径。Pyright 使用 `pyright-langserver`，TypeScript 需要 `typescript-language-server` 和兼容的 `typescript`，Java 需要 JDT LS 和兼容的 JDK。Rust 仍用 `PATH` 中的 `rust-analyzer`。更新本机配置后重启后端。
+
+OMP 按服务名合并配置。项目 `.omp/lsp.json` 中的同名字段优先于用户配置和 Suite。例如项目声明了 `command` 就会替换 Suite 的命令；只声明 `rootMarkers` 则保留原命令。Suite 检查不读取这些覆盖项。
+
+语言服务按项目标记、可执行程序和原生优先级启动。核对[交付的 LSP 配置](../suites/code-implementation-omp/lsp.json)，准备语言环境和工具链。在 Chat 中用 `xd://lsp` 的 `capabilities` 和 `status` 观察初始化及 `ready`。`configured, not started` 只表示可发现。见[四语言验收](../../docs/agents/testing.md#omp-suite-四语言-lsp-真实验收)。
 
 ### OMP Suite 调试器（DAP）
 
-例如 `meta-data/dap/codelldb.json` 定义 CodeLLDB；OMP Suite 用 `dap: ["codelldb"]` 引用，Pi 不接受 `dap`。`config.languages` 是适配器声明，不是逐语言实测保证。OMP Suite 省略 `dap` 等同空数组；交付的「代码实现 · OMP」（`code-implementation-omp`）选择 CodeLLDB，使用前需配置本机 `features.suite.dap.codelldb`。
+`code-implementation-omp` 的 [dap.json](../suites/code-implementation-omp/dap.json) 声明 CodeLLDB，使用 stdio 和 `launchDefaults.terminal: "console"`。使用前配置 `features.suite.dap.codelldb`。适配器声明不能证明依赖、调试符号或协议可用，也不决定是否开放 `debug`。见 [Windows Rust 调试步骤](../../docs/usage.md#omp-suite-调试器dap)。
 
-使用交付的 [CodeLLDB 配置](../dap/codelldb.json)，其中包括 stdio 连接与 `launchDefaults.terminal: "console"`。
+### 运行配置与认证
 
-`name`、`description` 是目录展示信息，只有 `config` 进入 OMP 原生 `dap.json`。适配器 `command` 支持 `${roots.*}`，带 `./`、`../`、`.\\`、`..\\` 的路径以**DAP 选项文件所在目录**解析；绝对路径保持原意，裸命令由 PATH 查找。参数及 launch/attach defaults 保持原生语义，不猜测哪些字符串是路径，也不展开原生 `${port}`。使用绝对路径或明确根引用可避免 Chat cwd 改变带来的歧义。
+仅当宿主需要生成配置时才使用 `generated_directory`。同一 Suite 的相同生成内容复用 `<id>/<内容摘要>/`，不同 ID 分开保存。仅改显示名称不会产生新版本。没有选 Suite，或 OMP 只声明技能和扩展时，不需要访问或创建缓存。Pi Suite 即使没有 MCP，也需要模式配置。
 
-每次发起或需要新进程的来源 Task 恢复重新装配所选定义，在本次独占目录生成 `dap.json`，通过 `--plugin-dir` 注入；没有 LSP 声明时也生效。有 LSP 时共用同一插件目录。不会写入项目或用户配置，不修改原生覆盖优先级，也不是调试器白名单。集中定义删除后保留失效引用供显式修正；保存、选用与装配重新校验，不静默丢弃。
+例外是 OMP 的 `mcp.json` 含 `${OMP_PLUGIN_ROOT}` 或 `${CLAUDE_PLUGIN_ROOT}`。这些原生变量可能让服务在插件目录内写入状态，因此保留变量，由本次启动独占整套产物。
 
-**已配置不等于调试可用。** OMP 默认开放 `debug`（`debug.enabled: true`），Suite 不负责开启或关闭该工具。文件存在不能证明运行库完整、协议兼容或目标含调试符号；运行期失败由 OMP 报告，不自动下载安装或修改 PATH。不选调试器只是不追加配置，原生调试能力仍保留。
+不要编辑生成文件。发布新内容或删除 Suite 都不会自动清理旧版本。手工清理前，先停止相关服务和所有仍使用这些文件的进程。只移除确认属于该服务的生成目录，不动包或资源源码。
+
+Suite 不复制、重定向或刷新 `auth.json`，也不迁移模型、设置或会话历史。使用同一原生 agent 目录的 Pi 会话共用该目录的认证，由 Pi 负责协调写入和 OAuth 刷新。不同用户或不同 agent 目录不一定共享认证。原生配置中的 `headers`、`env` 和 URL 仍可能携带密钥，不要写入待分享的包。
 
 ### Task 默认 zone
 
@@ -495,36 +473,57 @@ Task 编辑第一步的 **默认 zone** 可选择当前已登记的 zone，也�
 Task 编辑第二步提供 **Suite（至多一个）** 单选，只提供当前 agent 兼容的 Suite 和“不选 Suite”。多个 Task 可以引用同一个 Suite；引用保存为 Task 的可选 `suite` 字符串（稳定 Suite ID），不复制 Suite 内容。`null` 或省略表示明确不选，数组、多选、不存在的 ID、空字符串或不兼容的选择会被直接 HTTP 拒绝。
 
 - Task 列表与编辑器重新读取当前 Suite 权威定义；失效引用仍显示原 ID 及原因。切换 agent 不会偷偷清空或改选 Suite，不兼容的原选择保留为不可用项，必须显式修正。
-- Task 保存及发起 Chat 前均重新验证 Suite 存在、宿主兼容和集中资源引用。新进程恢复验证已记录的 Suite 引用；无发起选项记录的旧 Chat 与 workflow manager/node 新启动使用来源 Task 的 Suite 引用。验证失败会明确拒绝，不以空环境继续，不删除引用；原生 MCP 的运行期连接状态仍由宿主处理，不新增“所有 MCP 已就绪”门禁。
+- 保存 Task 和发起 Chat 时检查所选包及宿主是否匹配，不以本机依赖是否齐备为条件。新进程 Resume 优先使用 Chat 发起选项里的 ID 读取当前包，不跟随 Task 改选。只有未记录发起选项的旧 Chat 才按[历史恢复规则](#历史-chat-resume)查找来源 Task。
 - Suite 不替换 Task 的初始 Skill、固定 prompt、模型、思考级别或命名规则。修改定义不会主动重配已运行的 Chat。
-- 删除仍被引用的 Suite 返回 `409 suite-in-use`，界面列出引用它的 Task 名称与稳定 ID。先显式编辑或删除这些 Task，再删除 Suite；拒绝后 Suite 和所有 Task 引用保持不变。读取 Task 失败时也不会冒险删除 Suite。
+- 仍有 Task 引用时删除返回 `409 suite-in-use`。先改选或解除这些引用。删除只移除包内受管的配置文件，目录为空时才移除目录。其他文件、子目录、缓存和历史记录不随之删除。仅历史 Chat 引用不会阻止删除，之后按该 ID 恢复需要相应的包。
 - 同一进程内新增／修改 Task 引用与删除 Suite 共用既有文件协调范围，不能同时成功留下悬空引用。手工编辑在下一次读取／保存／启动时重新检查；不承诺跨文件事务或多进程写入协议。
 
-`GET /api/tasks` 的 `options.suites` 提供当前 Suite 定义，`options.mcp` 提供集中 ID 清单；Task POST/PUT 的 `suite` 字段与读取字段一致。引用校验失败返回 `400 task-suite-invalid` 和具体原因。读取失效 Task 本身仍成功，以便保留并显式修正引用。
+`GET /api/tasks` 的 `options.suites` 只列有效包。每项为 `suite.json` 的字段加上 `id`，适用的路径数组始终存在。没有 `options.mcp`。Task 的 `suite` 字段仍是单个 ID。引用无效时保存返回 `400 task-suite-invalid`。读取已有 Task 仍保留失效引用，便于修正。
 
-公开 HTTP 入口：`GET /api/suites` 返回 `{suites, mcp, lsp, dap, fixedExtensions}`。`mcp`、`lsp`、`dap` 均为资源选项数组，每项含 `id`、`name`、`description`、原生 `config`；`fixedExtensions` 仍为全局只读目录，条目含 `id`、`label`、`agent`、`kind: "fixed"`、解析后的 `entrypoint` 和 `roles`。`POST /api/suites` 创建 Suite，`GET /api/suites/{id}` 返回 `{suite}`，`PUT /api/suites/{id}` 修改同一 Suite，`DELETE /api/suites/{id}` 删除 Suite。创建、更新、删除 Suite 成功均返回与列表相同的结构。Suite 保存请求体使用上例的单个 Suite 对象，不接受查询参数或未知字段；删除不接受请求体。`PUT /api/suites/resources/{kind}/{id}` 仅编辑对应类别（`mcp`、`lsp`、`dap`）中已有的资源文件，请求体与文件正文相同（`{name, description, config}`，不含 `id`），成功返回更新后的列表。错误以 JSON `code` / `message` 返回；只有成功写入权威文件才显示已保存。
+### Suite HTTP 接口
+
+| 请求 | 内容 |
+| --- | --- |
+| `GET /api/suites` | 返回 `{suites,errors,fixedExtensions}`。`suites` 与 Task 选项格式相同。`errors` 逐包提供 `{id,message}`。只读固定扩展包含 `id`、`label`、`agent`、`kind`、`entrypoint` 和 `roles`。 |
+| `GET /api/suites/{id}` | 返回 `{id,files}`。`files` 以实际存在的受管文件名为键，每项含 UTF-8 原文 `text` 和内容摘要 `hash`，包括格式损坏的 JSON。 |
+| `POST /api/suites`、`PUT /api/suites/{id}` | 创建或更新。请求体为 `{id,files}`，只传改动的文件。创建须含 `suite.json`，更新的 ID 必须与路径一致。浏览器请求的 `Origin` 必须与服务主机和端口匹配。 |
+| `DELETE /api/suites/{id}` | 无请求体，删除指定包的受管文件。 |
+| `POST /api/suites/{id}/check` | 无请求体，只检查已保存的包，返回 `{warnings: string[]}`，不写入文件。 |
+
+创建、更新和删除成功均返回最新列表。错误返回 `{code,message}`。每个改动文件都要同时提交 `text` 和读取时的 `hash`。新文件必须传 `hash: null`，表示预期文件不存在。删除可选文件时传空字符串和原摘要。未提交的文件不重写。例如向已有 OMP 包新增 `mcp.json`：
+
+```json
+{
+	"id": "review",
+	"files": {
+		"mcp.json": {"text": "{\"mcpServers\":{\"search\":{\"command\":\"search-server\"}}}", "hash": null}
+	}
+}
+```
+
+如果文件已被改动，保存返回 `409 suite-conflict`。不要直接用新摘要重送旧内容。重新读取当前文件，合并后再提交。摘要检查不锁定外部编辑器，多文件写入中途失败时须重新读取实际结果。
 
 ### 当前交付定义与旧格式更新
 
-交付的 `meta-data/suites.json` 与 `meta-data/mcp/`、`meta-data/lsp/`、`meta-data/dap/` 是默认权威定义。Task 通过稳定 ID 引用 Suite。升级自聚合文件的自定义部署应先备份并停止服务写入：将旧 MCP 和 DAP 聚合定义拆为每项一个文件，将 OMP Suite 的内嵌 LSP 配置移入 LSP 目录并改为 ID 数组，再切换到三个目录配置键；旧 `mcp_file`／`dap_file` 不再受理。含相对路径命令或 `cwd` 的既有 MCP／DAP 配置，移动文件后须确保仍解析到原目标。Pi Suite 本身无须改写。当前常用 Suite 包括：
+以 [meta-data/suites/](../suites) 中的各包为准。旧版清单须[离线转换](../../docs/usage.md#从集中清单迁移-suite-包)。常用 Suite 包括：
 
 | Suite ID | harness | 资源职责 |
 | --- | --- | --- |
-| `codebase-exploration-omp` | OMP | 探索技能集合、扩展、四语言 LSP 与集中 MCP |
-| `codebase-exploration-pi` | Pi | 逐技能探索、扩展、集中 MCP，codemode 为 on |
-| `code-implementation-omp` | OMP | 实现技能集合、扩展、四语言 LSP 与集中 MCP |
+| `codebase-exploration-omp` | OMP | 探索技能集合、扩展、四语言 LSP 与包内 MCP |
+| `codebase-exploration-pi` | Pi | 逐技能探索、扩展、包内 MCP，codemode 为 on |
+| `code-implementation-omp` | OMP | 实现技能集合、扩展、四语言 LSP 与包内 MCP |
 | `web-access-pi` | Pi | 独立网页访问扩展，codemode 为 on |
 | `scrapling-pi` | Pi | 官方 Scrapling MCP，codemode 为 on |
 | `pstack-omp` | OMP | pstack 生成技能集合、持续模式入口及 persona 生成目录 |
 | `pi-codemode-pi` | Pi | codemode only |
 
-OMP 集合新增有效直接子技能会参与后续发现，不承诺固定技能数量。探索的两种 Suite 独立选择同一集中 `codebase-memory-mcp` 定义；Pi 不含 LSP。实际资源发现与命令消费仍须对应宿主验收，不能从声明或迁移成功推断。
+两个探索包各自声明 `codebase-memory-mcp`，可以共用同一台机器上的可执行文件。只有 OMP 包声明 LSP。宿主实际发现和消费结果须另行核实。
 
-`pstack-omp` 是 OMP 专用 Suite，不叠加探索／实现 Suite 或其他场景技能集合，也不替代 Task 固定扩展、模型、初始指示或项目指令。将 `[core.roots].toolkit` 指向包含 `pstack-suite` 交付资源的 Toolkit，再用选中此 Suite 的 Task 发起 Chat。herdr-bot 加载已生成的技能、持续模式入口和 OMP persona 目录，不生成资源，不写全局角色模型，不热更新已有进程。维护、角色绑定和待迁移专题见 Toolkit 的 `pstack-suite/README.md`。
+`pstack-omp` 是 OMP 专用 Suite，不叠加探索／实现 Suite 或其他场景技能集合，也不替代 Task 固定扩展、模型、初始指示或项目指令。将 `[core.chat].toolkit` 指向包含 `pstack-suite` 交付资源的 Toolkit，再用选中此 Suite 的 Task 发起 Chat。herdr-bot 加载已生成的技能、持续模式入口和 OMP persona 目录，不生成资源，不写全局角色模型，不热更新已有进程。维护、角色绑定和待迁移专题见 Toolkit 的 `pstack-suite/README.md`。
 
 新 pstack 会话默认启用持续模式，`/poteto-mode` 切换并保存会话状态；`/skill:poteto-mode` 只调用一次技能。并行委派使用 OMP 原生子代理，不创建 herdr Map。Suite 和模式开关不授予宿主、外部工具、合并或部署权限。工作树隔离不是权限沙箱，也不代表有云执行、外部事件唤醒或会话退出后的持久调度。
 
-`web-access-pi` 与 `codebase-exploration-pi` 的 `extensions` 均直接声明 `${features.suite.extensions.pi_extensions}/pi-web-access/index.ts`，能力不是某个 Suite 专属的开关，不从包 manifest 推导入口。依赖须事先准备，启动不执行 npm 安装或更新。网页访问 Suite 的技能、模板、集中 MCP 选择为空，仍保留 Task 固定扩展与原生 MCP 合并行为，不改变 Task 模型、思考级别或初始提示词。工具指引和模型提示由 `pi-web-access` 扩展提供；注册不证明工具、搜索服务或凭据可用。源码入口与发布包 `./dist` 不可直接互换。
+`web-access-pi` 与 `codebase-exploration-pi` 的 `extensions` 均直接声明 `${features.suite.extensions.pi_extensions}/pi-web-access/index.ts`，能力不是某个 Suite 专属的开关，不从包 manifest 推导入口。依赖须事先准备，启动不执行 npm 安装或更新。网页访问 Suite 不声明技能、模板或 MCP 服务，仍保留 Task 固定扩展与原生 MCP 合并行为，不改变 Task 模型、思考级别或初始提示词。工具指引和模型提示由 `pi-web-access` 扩展提供；注册不证明工具、搜索服务或凭据可用。源码入口与发布包 `./dist` 不可直接互换。
 
 ## Task 模型与删除
 
@@ -535,15 +534,15 @@ Task 页以紧凑清单展示名称、用途、Agent、模型／思考级别与 
 模型和可用思考级别以当前 [Task 选项目录](../task-options.toml)为准。`default` 沿用 agent 默认值，不显式指定思考级别。修改选项目录后，下次打开编辑、保存或发起 Chat 时重新读取，无需重启。
 删除 Task 时先询问是否删除，取消不发出删除请求；删除不影响已经发起的 Chat。
 
-## 从 Task 发起 pi-durable Chat
+## 从 Task 发起 orchestrate Chat
 
-将普通 Task 的 agent 设为 `pi-durable`，或使用交付的 `pi-durable-test`。从 Task、zone 或顶层 `pi-durable` 入口点击「发起 Chat」，选择已登记的 zone 和明确的模型；可覆盖本次的命名规则、初始指示、模型和思考级别，不改写 Task。确认初始化后才新增并自动选中该 Chat 的 tab；初始输入投递未确认时会提示，不会自动重发。
+将普通 Task 的 agent 设为 `pi-durable`，或使用交付的 `pi-durable-test`。从 Task、zone 或顶层 `orchestrate` 入口点击「发起 Chat」，选择已登记的 zone 和明确的模型；可覆盖本次的命名规则、初始指示、模型和思考级别，不改写 Task。确认初始化后才新增并自动选中该 Chat 的 tab；初始输入投递未确认时会提示，不会自动重发。
 
-pi-durable 不使用 Herdr，不兼容 Pi Suite、可选扩展或初始 Skill，也不能用于 chief、workflow、scheduler 或 Trigger。已有的不兼容选择需显式移除。顶层入口位于 chat 前；普通打开或刷新仍默认进入 chat，已有 HTML 阅读链接继续恢复到原位置。旧 chat 列表不展示 pi-durable Chat。
+orchestrate 中的普通裸连 Chat 当前使用 pi-durable，不使用 Herdr，不兼容 Pi Suite、可选扩展或初始 Skill；普通裸连 Chat 不承担 chief 或 Map 管理职责，也不通过 Trigger 发起。已有的不兼容选择需显式移除。orchestrate 入口位于 chat 前；普通打开或刷新仍默认进入 chat，已有 HTML 阅读链接继续恢复到原位置。chat 列表不展示 orchestrate Chat。chief 与 Map 的发起方式见[chief bot 入口](#chief-bot-入口)及 [scheduler 使用与参考](scheduler.md#从选中-map-校验启动配置)。
 
 对话标题下显示该 Chat 的模型（provider/model）和思考强度；切换、刷新或 Resume 后仍对应所选 Chat，不跟随 Task 后续修改。
 
-刷新或重新打开浏览器后，进入 `pi-durable` 即可重新看到活动 Chat；不用点 Resume 或重新发起。页面读取持久正文来补齐观察中断期间的消息和工具结果。若输入回执未确认，页面显示「未确认输入是否提交」，不会自动补发；可点击「按同一请求重传」，不会重复追加已经接纳的输入。待确认的原文和请求标识暂存在当前浏览器，以便关页再打开后仍能重传；未提交的草稿不跨刷新保存。
+刷新或重新打开浏览器后，进入 `orchestrate` 即可重新看到活动 Chat；不用点 Resume 或重新发起。页面读取持久正文来补齐观察中断期间的消息和工具结果。若输入回执未确认，页面显示「未确认输入是否提交」，不会自动补发；可点击「按同一请求重传」，不会重复追加已经接纳的输入。待确认的原文和请求标识暂存在当前浏览器，以便关页再打开后仍能重传；未提交的草稿不跨刷新保存。
 
 Chat 中每次 `read`、`write`、`edit` 或 `bash` 调用只显示一行，保留路径或单行命令及适用的范围／超时；长命令会省略，工具正文和输出不会显示。状态使用原生值，`done` 仅表示结束，错误和未确认的结果会单独标记。工具以服务用户权限执行；zone 只决定工作目录，不是沙箱。
 
@@ -559,7 +558,9 @@ Chat 中每次 `read`、`write`、`edit` 或 `bash` 调用只显示一行，保�
 
 Zone 行与 Task 行的“发起 Chat”打开同一个弹窗，zone 与 Task 均可重新选择。从 zone 打开时预选该 zone；从 Task 打开时预选该 Task，zone 显示“请选择已登记zone”，必须手动选择，即使只有一个已登记 zone。
 
-历史 Chat 的 **Rerun** 打开同一个发起弹窗，按已记录的来源 Task、agent、Suite、model、thinking、初始 Skill、固定 prompt、zone、初始 input、Workspace 选择和命名规则预填。缺失信息沿用发起弹窗默认值，可手动补充；不读取当前 node.input 补造历史输入。历史选择不可用时仍打开窗口并提示，修正后才能创建。确认后发起独立 Chat，不加载历史聊天正文，也不继承旧 workflow 执行身份；Suite 资源内容仍使用当前定义。
+默认勾选 **发送初始指示**。取消勾选后点击 **仅启动**，会话照常加载所选环境并登记历史，不发送固定指示、初始 Skill 或本次输入，Retro 也不生成复盘上下文。在同一窗口重新勾选可继续编辑原来的输入。Pi 和 OMP 在 Herdr 中等待输入，pi-durable（包括 chief）在 orchestrate 中等待输入。此选择不修改 Task。
+
+历史 Chat 的 **Rerun** 打开同一个发起弹窗，沿用上次是否发送初始指示的选择，按已记录的来源 Task、agent、Suite、model、thinking、初始 Skill、固定 prompt、zone、初始 input、Workspace 选择和命名规则预填。缺失信息沿用发起弹窗默认值，可手动补充；不读取当前 node.input 补造历史输入。历史选择不可用时仍打开窗口并提示，修正后才能创建。确认后发起独立 Chat，不加载历史聊天正文，也不继承旧 workflow 执行身份；Suite 资源内容仍使用当前定义。
 
 发起弹窗的 zone 选项只显示稳定 ID，不显示本机绝对路径。选择 Task 后可展开默认收起的 **Task prompt** 区域，只读查看本次固定指示；Rerun 有历史 prompt 时显示该历史值，修改初始 input 不修改固定指示或 Task。
 
@@ -587,11 +588,11 @@ App 的已保留启动归属用于核实当前定位目标；它不再作为 Res
 
 chief 先呈现已核实的复用方案。用户拒绝复用时，由用户决定是否另行创建能力或停止；同意创建不等于授权执行原业务。启动委派后，chief 不阻塞等待业务完成，也不把启动回执当作交付；收到报告后呈现结果，不自动发起下一项工作。
 
-默认 durable-chief-bot 没有固定 prompt 或初始 Skill，可直接留空 input 发起。已关联的 chief Chat 仍会收到通用 chief 流程说明；该消息确认提交后，页面显示“创建成功，初始指示已提交”，公开创建结果为 `inputSubmitted: true`。空白 input 不补造用户指令。若合成后的初始指示为空（如无指示的独立普通 Task），则不向 Herdr 提交空消息，agent 就绪后显示“创建成功，等待用户输入”。
+仅启动 chief 时仍取得当前 chief 身份，不自动发起首轮对话。勾选「发送初始指示」但合成内容为空时，同样等待用户输入。
 
 ## 当前 chief 的后端权威
 
-pi-durable chief Task 经 `POST /api/chats/pi-durable`（`purpose=chief`）发起，通过 `POST /api/chief/locate` 定位，并经 pi-durable 历史显式选择记录恢复；所有入口共享同一占位，不按浏览器、zone 或 Task 分区。pi/omp 的 generic `/api/chats` chief 入口已退役。占位先在本次服务运行中取得再调用 Herdr；chief 启动须在提交初始输入前确认真实原生身份并保存来源。普通会话的名称、客户端声明角色或同名 Task 不授予 chief 资格。
+pi-durable chief Task 经 `POST /api/chats/orchestrate`（`purpose=chief`）发起，通过 `POST /api/chief/locate` 定位，并经 orchestrate 历史显式选择记录恢复；所有入口共享同一占位，不按浏览器、zone 或 Task 分区。pi/omp 的 generic `/api/chats` chief 入口已退役。占位先在本次服务运行中取得再调用 Herdr；chief 启动须在提交初始输入前确认真实原生身份并保存来源。普通会话的名称、客户端声明角色或同名 Task 不授予 chief 资格。
 
 - `GET /api/chief` 返回 `{current: null}` 或 `{current: {claimId, creationId?, chatId?, phase}}`。`claimId` 是本次授权身份，不是密码；`creationId` 对应既有创建进度，`chatId` 仅在原生身份已确认或用户明确恢复该历史 Chat 时出现。
 - `phase` 为 `starting`（新发起）、`resuming`（恢复占位）、`awaiting-registration`（身份已确认，等待登记）、`registered`（Chat 的角色已确认，不代表在线）或 `uncertain`（已尝试的外部效果未确认）。不能把无 `chatId` 的占位或 `uncertain` 当作“没有 chief”再次发起。
@@ -674,7 +675,7 @@ Task 配置分为两组：
 
 ## 历史 Chat Resume
 
-在 `chat` 历史中展开具体 Chat，从其原生会话记录选择 `Resume`。请求为 `{chatId, sessionId, agentType}`，后端校验记录归属及原生身份，不自动选择“最新分支”。所选 session 或其所属 Chat 仍有登记时，在线和离线保留期都阻止恢复；登记清除后允许新进程恢复，不核实旧进程是否已经退出。恢复沿用 Chat 身份、获得新 token，不自动继续中断任务，也不重放初始消息、Skill 调用或 input。
+在 `chat` 历史中展开具体 Chat，从其原生会话记录选择 `Resume`。会话标题、agent 类型、工作目录和收录时间直接显示；来源 Task、Suite、模型、思考级别、初始 Skill、原生会话 ID、文件路径及 Workspace 名称放在默认折叠的“会话详情”中。页面不显示 Workspace ID。请求为 `{chatId, sessionId, agentType}`，后端校验记录归属及原生身份，不自动选择“最新分支”。所选 session 或其所属 Chat 仍有登记时，在线和离线保留期都阻止恢复；登记清除后允许新进程恢复，不核实旧进程是否已经退出。恢复沿用 Chat 身份、获得新 token，不自动继续中断任务，也不重放初始消息、Skill 调用或 input。
 
 新启动的 omp / pi 会话可能尚未写入原生文件；pi 在首次用户或助手消息出现后才创建文件。herdr-bot 可按[受限原生路径规则](../../docs/adr/0014-unpersisted-omp-startup-identity.md)保存身份及预期路径，但这不代表文件已落盘或当前可从磁盘恢复。历史文件中的内部 `startupIdentityPath` 仅由可信发起流程写入，普通 register 上报不能设置或覆盖；历史列表不公开该字段。所选记录已保存文件地址时，缺失、损坏或文件头身份不符都拒绝恢复，不改用其他文件或退回到按 ID 启动。只有未保存文件地址的记录可按精确原生 ID 加载。未核实实际原生会话和有效接入不报告完整成功；不新增后台落盘检查。
 
@@ -694,4 +695,4 @@ Task 配置分为两组：
 
 App 的运行目标关联仅保存在本次 herdr-bot 服务器内存中。发起 Chat（包括 Run／chief 发起）与 Resume 共用启动及身份核验流程；取得可靠原生身份后保留目标关联，不以初始输入提交成功为前提。这些关联用于当前目标定位，不替代 connect-bot 登记占用。Resume 由登记是否清除决定能否启动，不保证唯一存活进程；登记清除或后端重启后旧进程可能仍存在，但旧接入凭据已失效。
 
-若页面显示“启动结果未确认”，外部目标仍可能已经启动。先检查页面提供的目标信息，不要把超时当作未执行；服务不会自动清理或重试。未取得原生身份的启动不保留待确认记录；来源 Task 缺失不能绕过必需接入要求。这些情况下再次手动 Resume 可能另建 Tab／进程加载同一 Chat，并不意味着创建了不同的原生 Chat。此机制不保证发现服务器运行前或外部启动的所有 Chat，也不能仅凭终端存活证明同进程切换原生会话后的当前身份。
+Resume 提示只显示恢复结果、降级影响及必要操作，不显示终端内部 ID 或启动名称。若页面显示“恢复结果未确认”，先在 Herdr 中检查会话，避免重复启动；服务不会自动清理或重试。未取得原生身份的启动不保留待确认记录；来源 Task 缺失不能绕过必需接入要求。这些情况下再次手动 Resume 可能另建 Tab／进程加载同一 Chat，并不意味着创建了不同的原生 Chat。此机制不保证发现服务器运行前或外部启动的所有 Chat，也不能仅凭终端存活证明同进程切换原生会话后的当前身份。

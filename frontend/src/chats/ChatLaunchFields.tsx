@@ -2,7 +2,18 @@ import type { ZoneRegistration } from '../controllers/zoneController'
 import type { Task, TaskSelection } from '../controllers/taskController'
 
 export type WorkspaceTarget = 'default' | 'current'
-export type ChatLaunchOptions = Required<TaskSelection> & { prompt: string; chatNameRule: string; workspaceTarget: WorkspaceTarget }
+export type ChatLaunchOptions = Required<TaskSelection> & { prompt: string; chatNameRule: string; workspaceTarget: WorkspaceTarget; sendInitialMessage?: boolean }
+
+export function ChatInitialMessageField({ value, disabled, onChange }: {
+  value: boolean; disabled: boolean; onChange: (value: boolean) => void
+}) {
+  return <>
+    <label className="zone-form__label">
+      <input type="checkbox" checked={value} disabled={disabled} onChange={event => onChange(event.target.checked)} /> 发送初始指示
+    </label>
+    {!value && <p className="zone-dialog__hint">仅启动会话并加载环境，等待用户输入。</p>}
+  </>
+}
 
 export function chatTaskSelection(task: Task, override?: Partial<TaskSelection>) {
   const value = { ...task, ...override }

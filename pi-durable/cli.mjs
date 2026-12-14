@@ -29,8 +29,8 @@ function messageText(content) {
   return text;
 }
 
-async function sendConversation({ messages, tools }, streamingText = '', working = false) {
-  const flags = { type: 'conversation', streamingText, working };
+async function sendConversation(conversationId, { messages, tools }, streamingText = '', working = false) {
+  const flags = { type: 'conversation', conversationId, streamingText, working };
   const line = encode({ ...flags, messages, tools });
   if (Buffer.byteLength(line) < MAX_FRAME) return write(line);
   const interim = { ...flags, streamingText: '' };
@@ -46,7 +46,7 @@ async function storedDocument(db, kind, ownerId, expectedVersion) {
     JOIN document_revisions r ON r.document_id = d.id
     WHERE d.kind = ? AND d.scope_kind = ? AND d.owner_id = ? AND d.family = 0
     AND d.retired_at IS NULL AND r.kind = 'base' ORDER BY r.seq DESC LIMIT 1`).get(
-      JSON.stringify(kind), ownerId === undefined ? 'session' : 'conversation', ownerId ?? 0,
+      kind, ownerId === undefined ? 'session' : 'conversation', ownerId ?? 0,
     );
   if (!base) return undefined;
   if (expectedVersion !== undefined && base.version !== expectedVersion) throw new StorageError('storage-incompatible');
@@ -64,7 +64,7 @@ function mapLaunchReceipt(state, launchId) {
   return state?.launches && Object.hasOwn(state.launches, launchId) ? state.launches[launchId] : null;
 }
 
-// pi-durable 1.7's SQLite adapter always runs a write transaction for
+// The SQLite adapter runs a write transaction for
 // migrations, even over a read-only connection. Use read-only SQLite directly
 // for history and launch receipts without opening a Harness or provider.
 async function existingDatabase({ expectedAgent, receiptOnly = false } = {}) {
@@ -118,8 +118,13 @@ async function existingDatabase({ expectedAgent, receiptOnly = false } = {}) {
 
     const docs = db.prepare(`SELECT DISTINCT d.kind FROM documents d JOIN document_revisions r ON r.document_id = d.id
       WHERE d.scope_kind = 'conversation' AND d.owner_id = ? AND d.retired_at IS NULL AND r.kind = 'base'
-      AND d.kind IN ('"pi.agent"', '"pi.live"', '"pi.inbox"', '"pi.usage"', '"pi.provider"')`).all(visibleId);
+      AND d.kind IN ('pi.agent', 'pi.live', 'pi.inbox', 'pi.usage', 'pi.provider')`).all(visibleId);
     if (docs.length !== 5) throw new StorageError('storage-incomplete');
+    let historyId = visibleId;
+    if (init.historyConversationId !== undefined) {
+      if (!getConversation.get(init.historyConversationId)) throw new StorageError('storage-incomplete');
+      historyId = init.historyConversationId;
+    }
     if (!readOnly) {
       const actual = await storedDocument(db, 'pi.agent', visibleId);
       if (actual?.model?.provider !== expectedAgent.provider || actual?.model?.modelId !== expectedAgent.modelId ||
@@ -129,7 +134,7 @@ async function existingDatabase({ expectedAgent, receiptOnly = false } = {}) {
       if (db.prepare('PRAGMA quick_check(1)').get().quick_check !== 'ok') throw new StorageError('storage-corrupt');
       db.exec('COMMIT');
     }
-    return { db, visibleId };
+    return { db, visibleId, historyId };
   } catch (error) {
     db?.close();
     if (error instanceof StorageError) throw error;
@@ -175,8 +180,7 @@ async function credentialStore(native) {
       delete: denied,
     };
   }
-  // Pi 1.7.0 does not export its file adapter from the package root.
-  const { AuthStorage } = await import(new URL('./core/auth-storage.js', import.meta.resolve('@earendil-works/pi-coding-agent')));
+  const { AuthStorage } = await import('#pi-core/auth-storage.js');
   const store = AuthStorage.create(authFile);
   return {
     async read(id, options) {
@@ -225,20 +229,31 @@ try {
   if (durablePackage.version !== packageManifest.dependencies['@earendil-works/pi-durable']) throw new Error();
   if (process.argv[2] === '--history') {
     failure = 'storage-corrupt';
-    const { db, visibleId } = await existingDatabase();
+    const { db, historyId } = await existingDatabase();
     try {
-      const rows = db.prepare('SELECT record FROM entries WHERE conversation_id = ? ORDER BY id').iterate(visibleId);
-      const project = toolTranscript(visibleId);
+      const rows = db.prepare('SELECT record FROM entries WHERE conversation_id = ? ORDER BY id').iterate(historyId);
+      const native = init.runtimeKind === 'native';
+      let taskIds;
+      if (native) {
+        // The native workflow keys an attempt by its dispatch tool task. This
+        // retained SDK record still links the row if the tool never returned a PID.
+        const tasks = db.prepare(`SELECT id, json_extract(record, '$.input.assistant') AS assistant,
+          json_extract(record, '$.input.callId') AS callId FROM tasks
+          WHERE conversation_id = ? AND kind = 'pi.tool' AND json_extract(record, '$.input.kind') = 'model'`);
+        taskIds = new Map();
+        for (const { id, assistant, callId } of tasks.iterate(historyId)) taskIds.set(`${assistant}:${callId}`, id);
+      }
+      const project = toolTranscript(historyId, { native, taskIds });
       for (const { record } of rows) {
         const projected = project([JSON.parse(record)]);
-        if (projected.messages.length || projected.tools.length) await sendConversation(projected);
+        if (projected.messages.length || projected.tools.length) await sendConversation(historyId, projected);
       }
-      const final = project([], await storedDocument(db, 'pi.live', visibleId));
-      if (final.tools.length) await sendConversation(final);
+      const final = project([], await storedDocument(db, 'pi.live', historyId));
+      if (final.tools.length) await sendConversation(historyId, final);
     } finally {
       db.close();
     }
-    await send({ type: 'historyEnd', conversationId: visibleId });
+    await send({ type: 'historyEnd', conversationId: historyId });
   } else if (process.argv[2] === '--map-launch') {
     failure = 'storage-corrupt';
     const { launchId, commandId } = init;
@@ -261,12 +276,15 @@ async function run() {
   failure = 'proxy-configuration';
   configureProxy(init.proxy);
   failure = 'runtime-dependency';
+  // The default loaders look up provider files relative to the installed pi-ai package.
+  (await import('@earendil-works/pi-ai/lazy-oauth')).registerLazyOAuthFlows();
+  (await import('@earendil-works/pi-ai/lazy-bedrock-provider')).registerLazyBedrockProvider();
   const [
     { BACKGROUND_CONTEXT: context }, sdk, { NodeSqliteDatabase, openNodeSqliteStorage },
     { ModelRuntime }, { lazyStream }, { NodeExecutionEnv }, { CodingTools },
   ] = await Promise.all([
     import('@earendil-works/chord/context'), import('@earendil-works/pi-durable'),
-    import('@earendil-works/pi-durable/storage/sqlite/node'), import('@earendil-works/pi-coding-agent'),
+    import('@earendil-works/pi-durable/storage/sqlite/node'), import('#pi-core/model-runtime.js'),
     import('@earendil-works/pi-ai'), import('@earendil-works/pi-durable/env/node'), import('@earendil-works/pi-durable/tools'),
   ]);
   const { createRegistry, Harness, LiveDoc } = sdk;
@@ -353,6 +371,7 @@ async function run() {
   const harness = native ? await native.open(storage, { models, env })
     : await Harness.open(storage, { models, registry, env }, context);
   let stopWorkflow;
+  let stopFocusedRuntime;
   try {
     let root;
     let visible;
@@ -370,18 +389,88 @@ async function run() {
     }
     if (!root || !visible) throw new StorageError('storage-incomplete');
     const watch = await visible.watch(context, { min: 100 });
-    const project = toolTranscript(visible.id);
+    const project = toolTranscript(visible.id, { native: Boolean(native) });
     let previousText = '';
     let previousWorking = false;
     let scheduled = !resumed;
+    let focused;
+    let focusEpoch = 0;
+    let focusedSend = Promise.resolve();
+    const liveOf = value => value.docs?.[LiveDoc.definition.kind];
+    function queueFocusedSend(epoch, task) {
+      focusedSend = focusedSend.then(async () => {
+        if (focused?.epoch !== epoch) return;
+        await task();
+      }).catch(() => {});
+    }
+    async function stopFocused() {
+      const current = focused;
+      focused = undefined;
+      focusEpoch++;
+      if (!current) return;
+      await current.watch.stop().catch(() => {});
+      await focusedSend;
+    }
+    stopFocusedRuntime = stopFocused;
+    async function prepareFocus(target) {
+      if (target === visible.id) {
+        const live = liveOf(watch.value);
+        const projected = toolTranscript(visible.id, { native: Boolean(native) })(watch.value.entries, live);
+        const streamingText = messageText(live?.generation?.message?.content);
+        const working = live?.run !== undefined;
+        await stopFocused();
+        return () => sendConversation(visible.id, projected, streamingText, working);
+      }
+      if (!native) return undefined;
+      let conversation;
+      let focusedWatch;
+      try {
+        const snapshot = await native.snapshot();
+        if (!Object.values(snapshot?.calls ?? {}).some(call => call.conversationId === target)) return undefined;
+        conversation = await harness.conversation(target, context);
+        if (!conversation) return undefined;
+        focusedWatch = await conversation.watch(context, { min: 100 });
+      } catch {
+        return undefined;
+      }
+      const projectFocused = toolTranscript(conversation.id, { native: true });
+      const live = liveOf(focusedWatch.value);
+      const projected = projectFocused(focusedWatch.value.entries, live);
+      let focusedText = messageText(live?.generation?.message?.content);
+      let focusedWorking = live?.run !== undefined;
+      await stopFocused();
+      const epoch = ++focusEpoch;
+      focused = { watch: focusedWatch, epoch, conversationId: conversation.id };
+      return async () => {
+        await sendConversation(conversation.id, projected, focusedText, focusedWorking);
+        focusedWatch.start(async call => {
+          if (focused?.epoch !== epoch) return;
+          if (call.kind === 'failed') {
+            await send({ type: 'error', code: 'observation-failed' });
+            return;
+          }
+          const { entries, docs } = call.value;
+          const live = docs[LiveDoc.definition.kind];
+          const projected = projectFocused(entries, live);
+          const working = live?.run !== undefined;
+          const streamingText = messageText(live?.generation?.message?.content);
+          if (projected.messages.length || projected.tools.length || streamingText !== focusedText || working !== focusedWorking) {
+            focusedText = streamingText;
+            focusedWorking = working;
+            queueFocusedSend(epoch, () => sendConversation(conversation.id, projected, streamingText, working));
+          }
+        });
+      };
+    }
     if (resumed) {
       for (const entry of watch.value.entries) {
         const restored = project([entry]);
-        if (restored.messages.length || restored.tools.length) await sendConversation(restored);
+        if (restored.messages.length || restored.tools.length) await sendConversation(visible.id, restored);
       }
     }
     await send({ type: 'ready', conversationId: root.id, ...(visible.id !== root.id && { managerConversationId: visible.id }), pid: process.pid });
-    if (native) stopWorkflow = observeNativeWorkflow(harness, native, encode, write);
+    if (native) stopWorkflow = observeNativeWorkflow(harness, native, encode, write,
+      { liveDoc: LiveDoc, context, rootConversationId: root.id });
     watch.start(async call => {
       if (call.kind === 'failed') {
         await send({ type: 'error', code: 'observation-failed' });
@@ -397,7 +486,7 @@ async function run() {
         previousWorking = working;
         // A final native commit replaces the partial and appends the committed
         // message in one snapshot, with no transient duplicate assistant row.
-        await sendConversation(projected, streamingText, working);
+        await sendConversation(visible.id, projected, streamingText, working);
       }
     });
     if (!resumed && native) harness.resume();
@@ -413,6 +502,19 @@ async function run() {
         if (type !== 'resume') throw new Error();
         scheduled = true;
         harness.resume();
+        continue;
+      }
+      if (type === 'focus') {
+        const target = command.conversationId;
+        if (!Number.isSafeInteger(commandId) || commandId < 1 || !Number.isSafeInteger(target) || target < 1) throw new Error();
+        let prepared;
+        try { prepared = await prepareFocus(target); } catch { prepared = undefined; }
+        if (!prepared) {
+          await send({ type: 'focusApplied', commandId, applied: false });
+          continue;
+        }
+        await send({ type: 'focusApplied', commandId, applied: true, conversationId: target });
+        await prepared();
         continue;
       }
       if (type === 'nativeChiefReport' && native) {
@@ -483,6 +585,7 @@ async function run() {
     }
   } finally {
     stopWorkflow?.();
+    await stopFocusedRuntime?.();
     await harness.close(context);
     await models.settleCredentialWrites();
   }

@@ -268,10 +268,23 @@ async fn current_metadata_drives_public_options_save_validation_and_stable_stora
     let dir = TempDir::new("dynamic catalog");
     let metadata = dir.path().join("options.toml");
     fs::write(&metadata, CATALOG).unwrap();
-    let server = TestServer::start(&configuration(dir.path())).await;
+    let config = configuration(dir.path());
+    let package = common::write_suite(&config.suites.directory, "lab", json!({
+        "name":"Lab","harness":"omp","skills":["./local skills"]
+    }));
+    fs::write(package.join("mcp.json"), r#"{"mcpServers":{"private":{"command":"private-server"}}}"#).unwrap();
+    let broken = common::write_suite(&config.suites.directory, "broken", json!({
+        "name":"Lab","harness":"pi","codemode":"only"
+    }));
+    fs::write(broken.join("mcp.json"), "{").unwrap();
+    let server = TestServer::start(&config).await;
     let response = get_over_tcp(server.addr(), "/api/tasks").await;
     assert_eq!(response.status, 200, "{}", response.body);
     let body: Value = serde_json::from_str(&response.body).unwrap();
+    assert_eq!(body["options"]["suites"], json!([{
+        "id":"lab","name":"Lab","harness":"omp","skills":["./local skills"],"extensions":[]
+    }]));
+    assert!(body["options"].get("mcp").is_none());
     assert_eq!(body["options"]["models"], json!(["default", "lab-model"]));
     assert_eq!(
         body["options"]["thinking"]["omp"]["lab-model"],
@@ -302,9 +315,14 @@ async fn current_metadata_drives_public_options_save_validation_and_stable_stora
     .unwrap();
     let rejected = post_json_over_tcp(server.addr(), "/api/tasks", &payload("high")).await;
     assert_eq!(rejected.status, 400, "{}", rejected.body);
+    fs::remove_file(broken.join("mcp.json")).unwrap();
     let accepted = post_json_over_tcp(server.addr(), "/api/tasks", &payload("low")).await;
     assert_eq!(accepted.status, 200, "{}", accepted.body);
     let body: Value = serde_json::from_str(&accepted.body).unwrap();
+    assert!(body["options"]["suites"].as_array().unwrap().contains(&json!({
+        "id":"broken","name":"Lab","harness":"pi","skills":[],"extensions":[],"prompts":[],"codemode":"only"
+    })));
+    assert!(body["options"].get("mcp").is_none());
     assert_eq!(
         body["options"]["thinking"]["omp"]["lab-model"],
         json!(["low"])

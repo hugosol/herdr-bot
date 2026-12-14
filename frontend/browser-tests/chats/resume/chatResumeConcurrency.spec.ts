@@ -41,8 +41,7 @@ test('browser presents authoritative busy rejection and only runs again on a fre
     expect(rejection.status()).toBe(409)
     const result = await rejection.json()
     expect(result.code).toBe('resume-in-progress')
-    await expect(row.getByRole('alert')).toHaveText(result.message)
-    await expect(row.getByRole('alert')).toContainText('不会排队')
+    await expect(row.getByRole('alert')).toHaveText('此会话或所属 Chat 正在恢复，请稍后再试。')
     await expect(row.getByRole('status')).toHaveCount(0)
     expect(server.herdrCalls().some(call => ['agent_start', 'agent_prompt', 'agent_focus'].includes(String(call.kind)))).toBe(false)
     expect(server.herdrTabs()).toHaveLength(0)
@@ -54,7 +53,7 @@ test('browser presents authoritative busy rejection and only runs again on a fre
   expect(server.herdrTabs()).toHaveLength(1)
   expect(server.herdrCalls().some(call => call.kind === 'agent_prompt')).toBe(false)
   // The rejected browser request stays rejected even after the owner succeeds.
-  await expect(row.getByRole('alert')).toContainText('不会排队')
+  await expect(row.getByRole('alert')).toHaveText('此会话或所属 Chat 正在恢复，请稍后再试。')
   await expect(row.getByRole('status')).toHaveCount(0)
   await expect(row.getByRole('button', { name: 'Resume', exact: true })).toBeDisabled()
   await retireChat(server, fixtureChatConnection(server, { chatId: connection.chatId }))
@@ -63,7 +62,7 @@ test('browser presents authoritative busy rejection and only runs again on a fre
   const fresh = await response
   expect(fresh.status()).toBe(200)
   expect((await fresh.json()).outcome).toBe('restored')
-  await expect(row.getByRole('status')).toContainText('已确认恢复同一')
+  await expect(row.getByRole('status')).toContainText('默认环境')
   await expect(row.getByRole('alert')).toHaveCount(0)
   expect(server.herdrCalls().filter((call) => call.kind === 'agent_list')).toHaveLength(0)
   expect(server.herdrCalls().filter((call) => call.kind === 'agent_start')).toHaveLength(2)

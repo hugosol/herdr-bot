@@ -6,11 +6,18 @@ use super::scripts::now;
 const LINE_COUNT: usize = 5;
 const LINE_BYTES: usize = 512;
 
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ScriptOutputPreview {
+    pub(crate) lines: Vec<String>,
+    pub(crate) last_output_at: u64,
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum Pipe { Stdout, Stderr }
 
 #[derive(Default)]
-pub(super) struct Tail {
+pub(crate) struct Tail {
     pipes: [LineReader; 2],
     complete: VecDeque<Line>,
     sequence: u64,
@@ -18,6 +25,22 @@ pub(super) struct Tail {
 }
 
 impl Tail {
+    pub(crate) fn snapshot(&self, observed: &mut u64) -> Option<ScriptOutputPreview> {
+        if self.sequence == *observed { return None; }
+        *observed = self.sequence;
+        let mut lines = [None; LINE_COUNT + 2];
+        for (slot, line) in lines.iter_mut().zip(self.complete.iter().chain(
+            self.pipes.iter().map(|pipe| &pipe.pending).filter(|line| line.sequence != 0),
+        )) {
+            *slot = Some(line);
+        }
+        lines.sort_unstable_by_key(|line| line.map_or(0, |line| line.sequence));
+        Some(ScriptOutputPreview {
+            lines: lines[2..].iter().flatten().map(|line| line.text.clone()).collect(),
+            last_output_at: self.last_output_at.expect("observed output"),
+        })
+    }
+
     // Lock acquisition is the observation order. Separate pipes cannot recover
     // the child's write order, and never share a partial line or UTF-8 decoder.
     pub(super) fn append(&mut self, pipe: Pipe, bytes: &[u8]) {
@@ -153,5 +176,29 @@ impl Escape {
             (_, c) => { *self = Self::Text; return Some(c); }
         };
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Pipe, Tail};
+
+    #[test]
+    fn preview_keeps_each_partial_and_reorders_it_when_extended() {
+        let mut tail = Tail::default();
+        let mut observed = 0;
+        tail.append(Pipe::Stdout, b"one\ntwo\nthree\nfour\n\x1b[");
+        tail.append(Pipe::Stdout, b"31m\xe7\x95");
+        tail.append(Pipe::Stderr, b"\x1b]0;hidden title\x07stderr\n");
+        assert_eq!(tail.snapshot(&mut observed).unwrap().lines, ["one", "two", "three", "four", "stderr"]);
+
+        tail.append(Pipe::Stdout, b"\x8c and");
+        tail.append(Pipe::Stderr, b"waiting");
+        assert_eq!(tail.snapshot(&mut observed).unwrap().lines, ["three", "four", "stderr", "界 and", "waiting"]);
+
+        tail.append(Pipe::Stdout, b" now");
+        tail.end_pipe(Pipe::Stdout);
+        tail.end_pipe(Pipe::Stderr);
+        assert_eq!(tail.snapshot(&mut observed).unwrap().lines, ["three", "four", "stderr", "waiting", "界 and now"]);
     }
 }

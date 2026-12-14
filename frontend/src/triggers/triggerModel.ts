@@ -8,14 +8,18 @@ import { fetchZones, type ZoneRegistration } from '../controllers/zoneController
 export type TriggerCondition = { type: 'startup' } | { type: 'once'; at: string } | { type: 'cron'; expression: string; time_zone: string }
 export const CONDITION_NAMES = { startup: '后端启动', once: '指定时间', cron: 'Cron 定时' }
 export type TriggerFile = { id: string; zone_id: string; path: string }
-export type BotAction = { kind: 'bot'; botId?: string; managerId?: string; zone?: string; input?: string; files: TriggerFile[]; launch?: ChatLaunchOptions; parameters?: Record<string, Record<string, unknown>> }
-export type TriggerAction = BotAction | { kind: 'message'; destination: string; input?: string }
+export type TaskLaunchSnapshot = (ChatLaunchOptions & { agent: 'omp' | 'pi' }) |
+  (Pick<ChatLaunchOptions, 'model' | 'thinking' | 'prompt' | 'chatNameRule' | 'sendInitialMessage'> & { agent: 'pi-durable' })
+export type MessageTarget = { type: 'current_chief' } | { type: 'chat'; chat_id: string }
+export type SendMessage = { type: 'send_message'; target: MessageTarget; input: string }
+export type BotAction = { kind: 'bot'; botId?: string; managerId?: string; zone?: string; input?: string; files: TriggerFile[]; launch?: TaskLaunchSnapshot; parameters?: Record<string, Record<string, unknown>> }
+export type TriggerAction = BotAction | { kind: 'message'; target?: MessageTarget; input?: string }
 export type BotKind = 'task' | 'map' | 'script'
 export const BOT_KIND_NAMES = { task: 'Task', map: 'Map', script: 'Script' }
 
 export type CallBot = {
   type: 'call_bot'; bot_id: string; zone_id: string; input: string; file_inputs: TriggerFile[];
-  manager_task_id?: string; task_launch?: ChatLaunchOptions; parameters?: Record<string, Record<string, unknown>>;
+  manager_task_id?: string; task_launch?: TaskLaunchSnapshot; parameters?: Record<string, Record<string, unknown>>;
 }
 
 export type Trigger = {
@@ -52,14 +56,17 @@ export function conditionDetails(condition: TriggerCondition | null): [name: str
   }
 }
 
-function readLaunch(value: unknown): ChatLaunchOptions | undefined {
+function readLaunch(value: unknown): TaskLaunchSnapshot | undefined {
   const launch = object(value)
   if (!launch) return
-  const { agent, suite, model, thinking, skill, prompt, chatNameRule, workspaceTarget } = launch
+  const { agent, suite, model, thinking, skill, prompt, chatNameRule, workspaceTarget, sendInitialMessage } = launch
+  if (typeof model !== 'string' || typeof thinking !== 'string' || typeof prompt !== 'string' || typeof chatNameRule !== 'string' ||
+    (sendInitialMessage !== undefined && typeof sendInitialMessage !== 'boolean')) return
+  const fields = { model, thinking, prompt, chatNameRule, ...(sendInitialMessage === false && { sendInitialMessage }) }
+  if (agent === 'pi-durable') return { ...fields, agent }
   if ((agent === 'omp' || agent === 'pi') && (suite === null || typeof suite === 'string') &&
-    typeof model === 'string' && typeof thinking === 'string' && (skill === null || typeof skill === 'string') &&
-    typeof prompt === 'string' && typeof chatNameRule === 'string' && (workspaceTarget === 'default' || workspaceTarget === 'current')) {
-    return { agent, suite, model, thinking, skill, prompt, chatNameRule, workspaceTarget }
+    (skill === null || typeof skill === 'string') && (workspaceTarget === 'default' || workspaceTarget === 'current')) {
+    return { ...fields, agent, suite, skill, workspaceTarget }
   }
 }
 
@@ -85,10 +92,11 @@ export function readAction(value: unknown): TriggerAction | null {
       launch: readLaunch(action.task_launch), parameters: readParameters(action.parameters) }
   }
   if (action?.type === 'send_message') {
-    const target = object(action.target)
-    const chatId = string(target?.chat_id)
-    const destination = target?.type === 'current_chief' ? '当前 chief' : target?.type === 'chat' && chatId ? `Chat：${chatId}` : '消息目标不可用'
-    return { kind: 'message', destination, input: string(action.input) }
+    const raw = object(action.target)
+    const chatId = string(raw?.chat_id)
+    const target: MessageTarget | undefined = raw?.type === 'current_chief' ? { type: 'current_chief' }
+      : raw?.type === 'chat' && chatId !== undefined ? { type: 'chat', chat_id: chatId } : undefined
+    return { kind: 'message', target, input: string(action.input) }
   }
   return null
 }
@@ -132,7 +140,7 @@ export async function readTriggerMetadata(triggers: Trigger[], signal: AbortSign
   }
   let editableBots = false
   for (const { action, fallbacks, definition } of triggers) {
-    if (definition && action?.kind === 'bot') editableBots = true
+    if (definition && action) editableBots = true
     include(action)
     for (const fallback of fallbacks) include(fallback.action)
   }
@@ -179,7 +187,7 @@ export function eligibleBot(bot: Bot, metadata: TriggerMetadata, kind: BotKind):
   switch (kind) {
     case 'task': {
       const task = metadata.tasks.get(bot.task_id ?? '')
-      return task?.agent !== 'pi-durable' && (task?.taskType === 'normal' || task?.taskType === 'chief')
+      return task?.agent === 'pi-durable' ? task.taskType === 'chief' : task?.taskType === 'normal'
     }
     case 'map': return metadata.maps?.files.includes(bot.map_file ?? '') ?? false
     case 'script': return true
@@ -194,8 +202,13 @@ export function taskName(id: string, metadata: TriggerMetadata | null): string {
   return metadata?.tasks.get(id)?.name ?? unavailable(id, metadata)
 }
 
+export function messageDestination(target?: MessageTarget): string {
+  if (target?.type === 'current_chief') return '当前 chief'
+  return target?.chat_id ? `Chat：${target.chat_id}` : '消息目标不可用'
+}
+
 export function actionLabels(action: TriggerAction | null, metadata: TriggerMetadata | null): string[] {
-  if (action?.kind === 'message') return [`发送消息 · ${action.destination}`]
+  if (action?.kind === 'message') return [messageDestination(action.target)]
   if (action?.kind !== 'bot') return ['动作不可用']
   const id = action.botId
   const bot = id ? metadata?.bots.get(id) : undefined

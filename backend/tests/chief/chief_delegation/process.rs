@@ -39,9 +39,7 @@ impl TestServer {
             "sessions":{"history_file":config.sessions.history_file},
             "scheduler":{"bot_directory":config.scheduler.bot_directory,"map_directory":config.scheduler.map_directory,
                 "run_directory":config.scheduler.run_directory,"run_instructions":root.join("run-guide.md")},
-            "suites":{"definition_file":config.suites.definition_file,"mcp_directory":config.suites.mcp_directory,
-                "lsp_directory":config.suites.lsp_directory,"dap_directory":config.suites.dap_directory,
-                "generated_directory":config.suites.generated_directory}
+            "suites":{"directory":config.suites.directory,"generated_directory":config.suites.generated_directory}
         });
         if let Some(local) = &config.local_file {
             input["local_file"] = json!(local);

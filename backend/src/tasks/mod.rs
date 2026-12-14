@@ -336,7 +336,7 @@ impl TaskError {
             }
             Self::RoleRetired => "pi/omp 的 chief 与 manager Task 已退役；请改选 normal，或使用 pi-durable。".into(),
             Self::DurableOptionsUnsupported => "pi-durable 不支持 Suite、扩展或初始 Skill。".into(),
-            Self::DurableExecutionUnsupported => "pi-durable 不支持原生 Herdr 或 Trigger 执行；请使用专用 durable 入口。".into(),
+            Self::DurableExecutionUnsupported => "pi-durable 不支持原生 Herdr 或 Trigger 执行；请使用 orchestrate 入口。".into(),
             Self::InvalidSuite(detail) => detail.clone(),
             Self::Metadata(detail) => detail.clone(),
             Self::NotFound => "目标Task不存在：可能已被删除。".to_string(),
@@ -412,6 +412,8 @@ impl Tasks {
         self.resolve_environment_suite(task.env.suite.as_deref(), task.agent).map(|_| ())
     }
 
+    pub(crate) fn roots(&self) -> &crate::paths::Roots { &self.roots }
+
     pub(crate) fn validate_environment(&self, task: &Task) -> Result<(), TaskError> {
         let suite = self.resolve_environment_suite(task.env.suite.as_deref(), task.agent)?;
         self.suites.validate_environment(suite.as_ref(), task.agent, &self.roots)
@@ -425,7 +427,8 @@ impl Tasks {
     }
 
     pub(crate) fn resolve_environment_suite(&self, suite: Option<&str>, agent: Agent) -> Result<Option<crate::suites::Suite>, TaskError> {
-        self.files.with(&self.suites.selection_scope(), |access| {
+        if suite.is_none() { return Ok(None); }
+        self.files.with(std::slice::from_ref(&self.suites.directory), |access| {
             self.suites.resolve_selection(access, suite, agent)
         }).map_err(TaskError::Unreadable)?
     }
@@ -535,8 +538,7 @@ impl Tasks {
 
     /// Read, validate, mutate and publish under one shared resource scope.
     fn change(&self, change: impl FnOnce(&FileAccess, &mut Vec<Task>) -> Result<(), TaskError>) -> Result<Vec<Task>, TaskError> {
-        let [suite_file, mcp_directory, lsp_directory, dap_directory] = self.suites.selection_scope();
-        self.files.with(&[self.storage_file.clone(), suite_file, mcp_directory, lsp_directory, dap_directory, self.metadata_file.clone()], |access| {
+        self.files.with(&[self.storage_file.clone(), self.suites.directory.clone(), self.metadata_file.clone()], |access| {
             access.update_json(
                 &self.storage_file,
                 |access| self.read(access).map(|tasks| TasksDocument { tasks }),
@@ -622,7 +624,6 @@ struct TaskOptionsResponse {
     #[serde(flatten)]
     catalog: catalog::TaskOptions,
     suites: Vec<crate::suites::Suite>,
-    mcp: Vec<String>,
 }
 
 
@@ -632,9 +633,8 @@ impl Tasks {
     pub(crate) fn catalog_result(&self, result: Result<Vec<Task>, TaskError>) -> Result<TaskListResponse, CatalogError> {
         let catalog = self.catalog().map_err(CatalogError::Task)?;
         let suites = self.suites.list().map_err(CatalogError::Suite)?;
-        let mcp = self.suites.mcp_ids().map_err(CatalogError::Suite)?;
         let tasks = result.map_err(CatalogError::Task)?;
-        Ok(TaskListResponse { tasks, options: TaskOptionsResponse { catalog: catalog.options(), suites, mcp } })
+        Ok(TaskListResponse { tasks, options: TaskOptionsResponse { catalog: catalog.options(), suites } })
     }
     pub(crate) async fn list_catalog(self: &std::sync::Arc<Self>) -> Result<TaskListResponse, CatalogError> {
         let tasks = std::sync::Arc::clone(self);

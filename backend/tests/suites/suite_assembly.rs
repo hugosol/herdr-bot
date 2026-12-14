@@ -1,20 +1,29 @@
-//! P34/P35/P36 at approved S2/S3: real disk artifacts and public launch HTTP.
+//! Native publication through public Chat launches and Task environments.
 #[path = "../common/mod.rs"]
 mod common;
-use common::{TempDir, TestServer, request_json_over_tcp};
-use serde_json::{Value, json};
+mod launch;
+use common::{HerdrFixture, TempDir, write_suite};
 use futures_util::FutureExt;
-use std::{fs, path::Path};
-#[cfg(windows)]
-use std::path::PathBuf;
+use launch::{accept, config, launch, launch_body, post, save_task, start, wait_finished};
+use serde_json::{Value, json};
+use std::{fs, path::{Path, PathBuf}};
 
-async fn post(server: &TestServer, path: &str, value: Value) -> common::HttpResponse {
-    request_json_over_tcp(server.addr(), "POST", path, Some(&value.to_string())).await
+async fn starts(herdr: &common::HerdrFixture, count: usize) -> Vec<Value> {
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        loop {
+            let calls: Vec<_> = herdr.calls().into_iter().filter(|call| call["kind"] == "agent_start").collect();
+            if calls.len() >= count { return calls; }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    }).await.expect("both launches must reach Herdr while its first effect remains held")
 }
 
-// Source: P34/P36. A failed launch must not retain a published partial skill
-// environment or delete an unowned sibling. Plausible violation: publish skills
-// first, discover a missing extension second, and forget the first artifact.
+fn native_argument(call: &Value, flag: &str) -> std::path::PathBuf {
+    let args = call["argv"].as_array().unwrap();
+    let index = args.iter().position(|arg| arg == flag).unwrap();
+    args[index + 1].as_str().unwrap().into()
+}
+
 #[tokio::test]
 async fn failed_resource_check_leaves_no_partial_assembly_or_deleted_unowned_files() {
     resource_check_failure(false).await;
@@ -28,155 +37,71 @@ async fn controlled_read_permission_failure_preserves_source_and_unowned_output_
 
 async fn resource_check_failure(locked: bool) {
     let root = TempDir::new("Suite assembly ownership");
-    let herdr = common::HerdrFixture::new("assembly failure Herdr");
-    let mut config = common::config(Path::new("unused.bat"), root.path());
-    config.tasks.storage_file = root.path().join("tasks.json");
-    config.zones.registry_file = root.path().join("zones.json");
-    config.suites.definition_file = root.path().join("suites.json");
-    config.suites.mcp_directory = root.path().join("mcp");
-    config.suites.generated_directory = root.path().join("generated");
-    config.herdr.executable = herdr.executable().to_path_buf();
-    let entry = root.path().join("entry.ts");
-    fs::write(&entry, "export default function(pi) {}\n").unwrap();
-    fs::write(&config.suites.definition_file, json!({"suites":[{
-        "id":"selected-omp", "name":"Selected · OMP", "harness":"omp", "extensions":["entry.ts"]
-    }]}).to_string()).unwrap();
-    let unowned = config.suites.generated_directory.join("selected-omp").join("user-note.txt");
+    let herdr = HerdrFixture::new("assembly failure Herdr");
+    let config = config(&root, &herdr);
+    let package = write_suite(&config.suites.directory, "selected", json!({"name":"Selected", "harness":"omp"}));
+    let mcp = r#"{"mcpServers":{"tool":{"command":"controlled"}}}"#;
+    fs::write(package.join("mcp.json"), mcp).unwrap();
+    let entry = package.join("lsp.json");
+    let native = r#"{"servers":{"fixture":{"command":"fixture-lsp"}}}"#;
+    fs::write(&entry, native).unwrap();
+    let unowned = config.suites.generated_directory.join("selected/user-note.txt");
     fs::create_dir_all(unowned.parent().unwrap()).unwrap();
     fs::write(&unowned, "UNOWNED-KEEP-746").unwrap();
-    let server = TestServer::start(&config).await;
-    let saved = post(&server, "/api/tasks", json!({"name":"Assembly", "chatName":"{task.name}",
-        "agent":"omp", "taskType":"normal", "model":"default", "thinking":"default", "skill":null,
-        "prompt":"unchanged", "suite":"selected-omp"})).await;
-    assert_eq!(saved.status, 200, "{}", saved.body);
-    let saved: Value = serde_json::from_str(&saved.body).unwrap();
-    let id = &saved["tasks"][0]["id"];
-    assert_eq!(post(&server, "/api/zones", json!({"id":"owned", "path":root.path()})).await.status, 200);
-    let preview = post(&server, "/api/chats/preview", json!({"zone":"owned", "taskId":id})).await;
-    assert_eq!(preview.status, 200, "{}", preview.body);
-    let preview: Value = serde_json::from_str(&preview.body).unwrap();
-    #[cfg(windows)]
-    let source_before = file_hash(&entry);
+    let server = start(&config, &root).await;
+    let task = save_task(&server, "selected", "Assembly").await;
+    let body = launch_body(&server, &task).await;
     #[cfg(windows)]
     let lock = if locked {
         use std::os::windows::fs::OpenOptionsExt;
         Some(fs::OpenOptions::new().read(true).share_mode(0).open(&entry).unwrap())
     } else { None };
-    if !locked { fs::remove_file(&entry).unwrap(); }
-    let launch = post(&server, "/api/chats", json!({"zone":"owned", "taskId":id,
-        "chatNo":preview["chatNo"], "input":"must not start"})).await;
-    assert_eq!(launch.status, 400, "{}", launch.body);
-    assert!(launch.body.contains("entry.ts"), "{}", launch.body);
-    assert!(herdr.calls().is_empty());
+    if !locked { fs::write(&entry, "{broken").unwrap(); }
+    let response = post(&server, "/api/chats", body).await;
     #[cfg(windows)]
-    {
-        drop(lock);
-        if locked {
-            assert_eq!(file_hash(&entry), source_before);
-            assert_eq!(fs::read_to_string(&entry).unwrap(), "export default function(pi) {}\n");
-        }
-    }
+    drop(lock);
+    assert_eq!(response.status, 400, "{}", response.body);
+    assert!(response.body.contains("lsp.json"), "{}", response.body);
+    assert!(herdr.calls().is_empty());
+    assert_eq!(fs::read_to_string(&entry).unwrap(), if locked { native } else { "{broken" });
+    assert_eq!(fs::read_to_string(package.join("mcp.json")).unwrap(), mcp);
     assert_eq!(fs::read_to_string(&unowned).unwrap(), "UNOWNED-KEEP-746");
     let names: Vec<_> = fs::read_dir(unowned.parent().unwrap()).unwrap()
         .map(|entry| entry.unwrap().file_name()).collect();
     assert_eq!(names, ["user-note.txt"], "failed launch published partial resources");
 }
 
-fn declaration(id: &str, sentinel: &str) -> Value {
-    json!({"id":id, "name":format!("{id} · OMP"), "harness":"omp", "mcp":[sentinel], "lsp":[sentinel]})
-}
-
-async fn save_task(server: &TestServer, suite: &str, name: &str) -> Value {
-    let reply = post(server, "/api/tasks", json!({"name":name, "chatName":"{task.name}",
-        "agent":"omp", "taskType":"normal", "model":"default", "thinking":"default", "skill":null,
-        "prompt":"unchanged", "suite":suite})).await;
-    assert_eq!(reply.status, 200, "{}", reply.body);
-    let reply: Value = serde_json::from_str(&reply.body).unwrap();
-    reply["tasks"].as_array().unwrap().iter().find(|task| task["name"] == name).unwrap()["id"].clone()
-}
-
-async fn launch_body(server: &TestServer, id: &Value) -> Value {
-    let preview = post(server, "/api/chats/preview", json!({"zone":"owned", "taskId":id})).await;
-    assert_eq!(preview.status, 200, "{}", preview.body);
-    let preview: Value = serde_json::from_str(&preview.body).unwrap();
-    json!({"zone":"owned", "taskId":id, "chatNo":preview["chatNo"], "input":"observe publication"})
-}
-
-async fn starts(herdr: &common::HerdrFixture, count: usize) -> Vec<Value> {
-    tokio::time::timeout(std::time::Duration::from_secs(10), async {
-        loop {
-            let calls: Vec<_> = herdr.calls().into_iter().filter(|call| call["kind"] == "agent_start").collect();
-            if calls.len() >= count { return calls; }
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
-    }).await.expect("both launches must reach Herdr while its first effect remains held")
-}
-
-async fn wait_finished(server: &TestServer, id: &str) {
-    tokio::time::timeout(std::time::Duration::from_secs(10), async {
-        loop {
-            let reply = common::get_over_tcp(server.addr(), &format!("/api/chats/{id}")).await;
-            assert_eq!(reply.status, 200, "{}", reply.body);
-            let state: Value = serde_json::from_str(&reply.body).unwrap();
-            if state["stage"] == "succeeded" { return; }
-            assert_ne!(state["stage"], "failed", "{state}");
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
-    }).await.expect("owned Herdr commands must exit and public launch must finish");
-}
-
 #[tokio::test]
-async fn dap_launches_deliver_native_manifests_and_recheck_central_references() {
+async fn dap_and_lsp_are_reloaded_per_launch_without_mutating_earlier_native_plugins() {
     let root = TempDir::new("native DAP publication");
-    let herdr = common::HerdrFixture::new("native DAP Herdr");
-    let mut config = common::config(Path::new("unused.bat"), root.path());
-    config.tasks.storage_file = root.path().join("tasks.json");
-    config.zones.registry_file = root.path().join("zones.json");
-    config.suites.definition_file = root.path().join("suites.json");
-    config.suites.mcp_directory = root.path().join("mcp");
-    config.suites.dap_directory = root.path().join("catalog elsewhere");
-    config.suites.lsp_directory = root.path().join("language servers");
-    config.herdr.executable = herdr.executable().to_path_buf();
+    let herdr = HerdrFixture::new("native DAP Herdr");
+    let mut config = config(&root, &herdr);
     let roots_file = root.path().join("paths.toml");
     fs::write(&roots_file, "[core.roots]\nadapters = 'owned programs'\n").unwrap();
     config.roots = herdr_bot::paths::Roots::load(&roots_file).unwrap();
-    let mut rooted = json!({"command":"${core.roots.adapters}/codelldb.exe", "languages":["rust"],
-        "connectMode":"tcp", "args":["--port", "${port}", "./literal"],
-        "rootMarkers":["Cargo.toml"], "launchDefaults":{"program":"./target/debug/example.exe"}});
-    let relative = json!({"command":"./relative.exe", "fileTypes":[".rs"]});
-    let bare = json!({"command":"native-on-path"});
-    let rooted_file = common::write_suite_resource(&config.suites.dap_directory, "rooted", rooted.clone());
-    common::write_suite_resource(&config.suites.dap_directory, "relative", relative);
-    common::write_suite_resource(&config.suites.dap_directory, "bare", bare);
-    common::write_suite_resource(&config.suites.dap_directory, "unused", json!({"command":"${core.roots.unavailable}/unused.exe"}));
-    common::write_suite_resource(&config.suites.lsp_directory, "fixture-lsp", json!({"command":"fixture-lsp"}));
-    fs::write(&config.suites.definition_file, json!({"suites":[
-        {"id":"dap-only-omp", "name":"DAP only · OMP", "harness":"omp", "dap":["rooted", "relative", "bare"]},
-        {"id":"dap-lsp-omp", "name":"Both · OMP", "harness":"omp", "dap":["rooted", "relative", "bare"], "lsp":["fixture-lsp"]}
-    ]}).to_string()).unwrap();
-    let server = TestServer::start(&config).await;
-    assert_eq!(post(&server, "/api/zones", json!({"id":"owned", "path":root.path()})).await.status, 200);
+    let package = write_suite(&config.suites.directory, "debug", json!({"name":"Debug", "harness":"omp"}));
+    let dap = json!({"adapters":{
+        "rooted":{"command":"${core.roots.adapters}/codelldb.exe", "languages":["rust"],
+            "connectMode":"tcp", "args":["--port", "${port}", "./literal"],
+            "rootMarkers":["Cargo.toml"], "launchDefaults":{"program":"./target/debug/example.exe"}},
+        "relative":{"command":"./relative.exe", "fileTypes":[".rs"]},
+        "bare":{"command":"native-on-path"}
+    }, "extra":{"enabled":true}}).to_string();
+    fs::write(package.join("dap.json"), &dap).unwrap();
+    let server = start(&config, &root).await;
+    let task = save_task(&server, "debug", "Debug tools").await;
     let mut outputs = Vec::new();
-    for (index, suite) in ["dap-only-omp", "dap-lsp-omp"].into_iter().enumerate() {
-        let task = save_task(&server, suite, suite).await;
-        let launch = launch_body(&server, &task).await;
+    for index in 0..2 {
+        let body = launch_body(&server, &task).await;
         if index == 1 {
-            rooted["command"] = json!("${core.roots.adapters}/updated.exe");
-            let definition = json!({"name":"Rooted", "description":"Edited via HTTP", "config":rooted});
-            let response = request_json_over_tcp(server.addr(), "PUT", "/api/suites/resources/dap/rooted", Some(&definition.to_string())).await;
-            assert_eq!(response.status, 200, "{}", response.body);
+            fs::write(package.join("dap.json"), dap.replace("codelldb.exe", "updated.exe")).unwrap();
+            fs::write(package.join("lsp.json"), r#"{"servers":{"fixture-lsp":{"command":"fixture-lsp"}}}"#).unwrap();
         }
-        let accepted = post(&server, "/api/chats", launch).await;
-        assert_eq!(accepted.status, 202, "{}", accepted.body);
-        let creation: Value = serde_json::from_str(&accepted.body).unwrap();
-        wait_finished(&server, creation["id"].as_str().unwrap()).await;
-        let calls = starts(&herdr, index + 1).await;
-        let call = &calls[index];
-        let args = call["args"].as_array().unwrap();
+        let call = launch(&server, &herdr, body).await;
+        let args = call["argv"].as_array().unwrap();
         assert_eq!(args.iter().filter(|arg| *arg == "--plugin-dir").count(), 1);
-        let plugin = native_argument(call, "--plugin-dir");
-        let settings: Value = serde_json::from_slice(&fs::read(native_argument(call, "--config")).unwrap()).unwrap();
-        assert!(settings.get("debug").is_none(), "Suite must not enable native debugging");
+        assert!(!args.iter().any(|arg| arg == "--config"));
+        let plugin = native_argument(&call, "--plugin-dir");
         assert_eq!(plugin.join("lsp.json").is_file(), index == 1);
         if index == 1 {
             let delivered: Value = serde_json::from_slice(&fs::read(plugin.join("lsp.json")).unwrap()).unwrap();
@@ -184,42 +109,24 @@ async fn dap_launches_deliver_native_manifests_and_recheck_central_references() 
         }
         outputs.push(plugin.join("dap.json"));
     }
-    assert_ne!(outputs[0].parent(), outputs[1].parent());
+    assert_ne!(outputs[0], outputs[1]);
     for (output, command) in outputs.iter().zip(["codelldb.exe", "updated.exe"]) {
         let delivered: Value = serde_json::from_slice(&fs::read(output).unwrap()).unwrap();
         assert_eq!(delivered, json!({"adapters":{
             "rooted":{"command":root.path().join("owned programs").join(command), "languages":["rust"],
                 "connectMode":"tcp", "args":["--port", "${port}", "./literal"],
                 "rootMarkers":["Cargo.toml"], "launchDefaults":{"program":"./target/debug/example.exe"}},
-            "relative":{"command":root.path().join("catalog elsewhere").join("relative.exe"), "fileTypes":[".rs"]},
+            "relative":{"command":package.join("relative.exe"), "fileTypes":[".rs"]},
             "bare":{"command":"native-on-path"}
-        }}));
+        }, "extra":{"enabled":true}}));
     }
-    assert!(!root.path().join("dap.json").exists(), "do not overwrite native project configuration");
-    assert_eq!(serde_json::from_slice::<Value>(&fs::read(&rooted_file).unwrap()).unwrap()["config"], rooted);
-
-    let task = save_task(&server, "dap-only-omp", "DAP reference removed after preview").await;
-    let launch = launch_body(&server, &task).await;
-    let task_bytes = fs::read(&config.tasks.storage_file).unwrap();
-    let calls_before = herdr.calls().len();
-    fs::remove_file(&rooted_file).unwrap();
-    let update = json!({"name":"Changed", "chatName":"{task.name}", "agent":"omp", "taskType":"normal",
-        "model":"default", "thinking":"default", "skill":null, "prompt":"unchanged", "suite":"dap-only-omp"});
-    let path = format!("/api/tasks/{}", task.as_str().unwrap());
-    let response = request_json_over_tcp(server.addr(), "PUT", &path, Some(&update.to_string())).await;
-    assert_eq!(response.status, 400, "{}", response.body);
-    assert!(response.body.contains("DAP") && response.body.contains("rooted"), "{}", response.body);
-    let rejected = post(&server, "/api/chats", launch).await;
-    assert_eq!(rejected.status, 400, "{}", rejected.body);
-    assert!(rejected.body.contains("DAP") && rejected.body.contains("rooted"), "{}", rejected.body);
-    assert_eq!(herdr.calls().len(), calls_before);
-    assert_eq!(fs::read(&config.tasks.storage_file).unwrap(), task_bytes);
-}
-
-fn native_argument(call: &Value, flag: &str) -> std::path::PathBuf {
-    let args = call["argv"].as_array().unwrap();
-    let index = args.iter().position(|arg| arg == flag).unwrap();
-    args[index + 1].as_str().unwrap().into()
+    assert!(!root.path().join("dap.json").exists());
+    let body = launch_body(&server, &task).await;
+    fs::remove_file(package.join("lsp.json")).unwrap();
+    fs::remove_file(package.join("dap.json")).unwrap();
+    let call = launch(&server, &herdr, body).await;
+    assert!(!call["argv"].as_array().unwrap().iter().any(|arg| arg == "--plugin-dir"));
+    assert!(outputs.iter().all(|file| file.is_file()));
 }
 
 #[cfg(windows)]
@@ -241,7 +148,7 @@ impl Drop for OwnedVolumeDirectory {
 // treated as a pass: the explicit command must run it with both prerequisites.
 // No privilege probes, junction, shell elevation, developer-mode edits or copy
 // fallbacks. Sources live on a separately supplied existing volume; Suite
-// consumption uses their canonical parent directly, never generated links.
+// consumption must preserve both the declared link and its target.
 #[cfg(windows)]
 #[tokio::test]
 #[ignore = "requires HERDR_BOT_MANUAL_SYMLINKS=1 and HERDR_BOT_SYMLINK_SECOND_DRIVE (e.g. E:/)"]
@@ -279,43 +186,25 @@ async fn windows_true_file_directory_and_cross_volume_links_preserve_targets_on_
     let file_before = file_hash(&real_file);
     let skill_before = file_hash(&source.join("SKILL.md"));
     let herdr = common::HerdrFixture::new("true link Herdr");
-    let mut config = common::config(Path::new("unused.bat"), root.path());
-    config.tasks.storage_file = root.path().join("tasks.json");
-    config.zones.registry_file = root.path().join("zones.json");
-    config.suites.definition_file = root.path().join("suites.json");
-    config.suites.mcp_directory = root.path().join("mcp");
-    config.suites.generated_directory = root.path().join("generated");
-    config.herdr.executable = herdr.executable().to_owned();
-    let suite = json!({"id":"selected-omp","name":"Selected · OMP","harness":"omp","skills":[{"kind":"collection","path":&volume.0}]});
-    fs::write(&config.suites.definition_file, json!({"suites":[suite]}).to_string()).unwrap();
-    let server = TestServer::start(&config).await;
-    assert_eq!(post(&server, "/api/zones", json!({"id":"owned","path":root.path()})).await.status, 200);
+    let config = config(&root, &herdr);
+    let package = write_suite(&config.suites.directory, "selected-omp", json!({
+        "name":"Selected", "harness":"omp", "skills":[directory_probe]
+    }));
+    let native = r#"{"servers":{"example":{"command":"example-lsp"}}}"#;
+    fs::write(package.join("lsp.json"), native).unwrap();
+    let server = start(&config, &root).await;
     let id = save_task(&server, "selected-omp", "True links").await;
-    let body = launch_body(&server, &id).await;
-    let reply = post(&server, "/api/chats", body).await;
-    assert_eq!(reply.status, 202, "{}", reply.body);
-    let accepted: Value = serde_json::from_str(&reply.body).unwrap();
-    wait_finished(&server, accepted["id"].as_str().unwrap()).await;
-    let calls = starts(&herdr, 1).await;
-    let manifest = native_argument(&calls[0], "--config");
-    let assembly = manifest.parent().unwrap();
-    let manifest: Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
-    assert_eq!(manifest["skills"]["includeSkills"], json!(["selected"]));
-    assert_eq!(manifest["skills"]["customDirectories"], json!([fs::canonicalize(&volume.0).unwrap()]));
+    let call = launch(&server, &herdr, launch_body(&server, &id).await).await;
+    assert_eq!(native_argument(&call, "--skill"), directory_probe);
+    let assembly = native_argument(&call, "--plugin-dir");
     assert!(!assembly.join("skills").exists());
-    assert_eq!(fs::read_to_string(source.join("asset.txt")).unwrap(), "REAL-FILE-SENTINEL-902");
-    let unowned = config.suites.generated_directory.join("selected-omp").join("keep.txt");
+    assert_eq!(fs::read_to_string(directory_probe.join("asset.txt")).unwrap(), "REAL-FILE-SENTINEL-902");
+    let unowned = config.suites.generated_directory.join("selected-omp/keep.txt");
     fs::write(&unowned, "UNOWNED-KEEP-417").unwrap();
-    let bad = volume.0.join("bad skill");
-    fs::create_dir(&bad).unwrap();
-    fs::write(bad.join("SKILL.md"), "---\nname: selected\ndescription: Duplicate selected name\n---\nDO-NOT-DELETE-579\n").unwrap();
-    let bad_before = file_hash(&bad.join("SKILL.md"));
-    let definition = json!({"suites":[{"id":"selected-omp","name":"Selected · OMP","harness":"omp","skills":[{"kind":"collection","path":&volume.0}]}]});
-    fs::write(&config.suites.definition_file, definition.to_string()).unwrap();
     let body = launch_body(&server, &id).await;
+    fs::write(package.join("lsp.json"), "{broken").unwrap();
     let failed = post(&server, "/api/chats", body).await;
     assert_eq!(failed.status, 400, "{}", failed.body);
-    assert!(failed.body.contains("selected"), "{}", failed.body);
     assert_eq!(starts(&herdr, 1).await.len(), 1, "failed rebuild must not start another agent");
     let remaining: Vec<_> = fs::read_dir(unowned.parent().unwrap()).unwrap().map(|entry| entry.unwrap().path()).collect();
     assert_eq!(remaining.len(), 2, "only previous complete assembly and unowned file may remain: {remaining:?}");
@@ -324,55 +213,59 @@ async fn windows_true_file_directory_and_cross_volume_links_preserve_targets_on_
     assert!(fs::symlink_metadata(&alias).unwrap().file_type().is_symlink_file());
     assert_eq!(file_hash(&real_file), file_before);
     assert_eq!(file_hash(&source.join("SKILL.md")), skill_before);
-    assert_eq!(file_hash(&bad.join("SKILL.md")), bad_before);
     assert_eq!(fs::read_to_string(&unowned).unwrap(), "UNOWNED-KEEP-417");
-    println!("P34/P36 VERIFIED: file symlink={} -> {}; directory symlink={} -> {}; cross-volume=true; independent file hashes={file_before:x}/{skill_before:x}/{bad_before:x}; failed rebuild cleaned only its private tree", alias.display(), real_file.display(), directory_probe.display(), source.display());
 }
 
-fn observe(call: &Value, sentinel: &str, resources: bool) -> std::path::PathBuf {
-    let manifest = native_argument(call, "--config");
-    let directory = native_argument(call, "--plugin-dir");
-    assert_eq!(manifest.parent().unwrap(), directory);
-    let native_mcp = directory.join("mcp");
-    assert!(call["argv"].as_array().unwrap().windows(2).any(|pair|
-        pair[0] == "--extension" && pair[1] == json!(native_mcp)));
-    let mcp: Value = serde_json::from_slice(&fs::read(native_mcp.join(".mcp.json")).unwrap()).unwrap();
-    let expected_mcp = if sentinel == "PUBLICATION-A-193" {
-        json!({"mcpServers":{"PUBLICATION-A-193":{"command":"MCP-A-461"}}})
-    } else { json!({"mcpServers":{"PUBLICATION-B-827":{"command":"MCP-B-902"}}}) };
-    assert_eq!(mcp, expected_mcp);
-    let skills: Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
-    assert_eq!(skills["skills"]["enabled"], resources);
-    assert_eq!(skills["skills"]["includeSkills"], if resources { json!(["selected"]) } else { json!([]) });
-    assert_eq!(skills["skills"]["ignoredSkills"], json!([]));
+fn write_launch_package(directory: &Path, id: &str, sentinel: &str, resources: bool) {
+    let mut definition = json!({"name":"Portable", "harness":"omp"});
     if resources {
-        let parents = skills["skills"]["customDirectories"].as_array().unwrap();
-        assert_eq!(parents.len(), 1);
-        let parent = Path::new(parents[0].as_str().unwrap());
-        assert_eq!(fs::canonicalize(parent).unwrap(), parent);
-        let skill = parent.join("selected");
-        assert!(!fs::symlink_metadata(&skill).unwrap().file_type().is_symlink());
-        let extension = native_argument(call, "--extension");
-        assert!(!extension.starts_with(&directory), "native extension must remain at its source");
-        let (body, asset) = if sentinel == "PUBLICATION-A-193" {
-            ("SKILL-A-514", "EXTENSION-A-361")
-        } else { ("SKILL-B-928", "EXTENSION-B-705") };
-        assert!(fs::read_to_string(skill.join("SKILL.md")).unwrap().contains(body));
-        assert_eq!(fs::read_to_string(extension.parent().unwrap().join("asset.txt")).unwrap(), asset);
-        assert_eq!(fs::read_to_string(&extension).unwrap(), "export default function(pi) {}\n");
-        assert!(!directory.join("extensions").exists(), "extensions need no generated package tree");
+        definition["skills"] = json!([format!("{sentinel}/skill parents")]);
+        definition["extensions"] = json!([format!("{sentinel}/extension/entry.ts")]);
     }
-    if !resources { assert_eq!(skills["skills"]["customDirectories"], json!([])); }
-    assert!(!directory.join("skills").exists(), "skills are consumed directly from their sources");
+    let package = write_suite(directory, id, definition);
+    if resources {
+        let source = package.join(sentinel);
+        fs::create_dir_all(source.join("skill parents/selected")).unwrap();
+        fs::create_dir(source.join("extension")).unwrap();
+        fs::write(source.join("skill parents/selected/SKILL.md"), format!("---\nname: selected\ndescription: Selected\n---\nSkill {sentinel}")).unwrap();
+        fs::write(source.join("extension/entry.ts"), "export default function(pi) {}\n").unwrap();
+        fs::write(source.join("extension/asset.txt"), format!("Asset {sentinel}")).unwrap();
+    }
+    fs::write(package.join("mcp.json"), json!({"mcpServers":{
+        "tool":{"command":format!("MCP-{sentinel}"), "cwd":"./tools", "args":["./literal"], "env":{"PATH":"../literal"}}
+    }, "extra":true}).to_string()).unwrap();
+    fs::write(package.join("lsp.json"), json!({"servers":{
+        "fixture":{"command":sentinel,"fileTypes":[".probe"]}
+    }}).to_string()).unwrap();
+}
+
+fn observe(call: &Value, package: &Path, sentinel: &str, resources: bool) -> PathBuf {
+    let directory = native_argument(call, "--plugin-dir");
+    let args = call["argv"].as_array().unwrap();
+    assert!(args.windows(2).any(|pair| pair[0] == "--extension" && pair[1] == json!(directory.join("mcp"))));
+    let mcp: Value = serde_json::from_slice(&fs::read(directory.join("mcp/.mcp.json")).unwrap()).unwrap();
+    assert_eq!(mcp, json!({"mcpServers":{
+        "tool":{"command":format!("MCP-{sentinel}"), "cwd":package.join("tools"), "args":["./literal"], "env":{"PATH":"../literal"}}
+    }, "extra":true}));
+    assert!(args.iter().any(|arg| arg == "--no-skills"));
+    assert_eq!(args.iter().filter(|arg| *arg == "--skill").count(), usize::from(resources));
+    if resources {
+        let source = package.join(sentinel);
+        let skills = native_argument(call, "--skill");
+        assert_eq!(skills, source.join("skill parents"));
+        assert!(fs::read_to_string(skills.join("selected/SKILL.md")).unwrap().ends_with(&format!("Skill {sentinel}")));
+        let entry = source.join("extension/entry.ts");
+        assert!(args.windows(2).any(|pair| pair[0] == "--extension" && Path::new(pair[1].as_str().unwrap()) == entry));
+        assert_eq!(fs::read_to_string(entry.parent().unwrap().join("asset.txt")).unwrap(), format!("Asset {sentinel}"));
+        assert_eq!(fs::read_to_string(entry).unwrap(), "export default function(pi) {}\n");
+    }
+    assert!(!directory.join("extensions").exists());
+    assert!(!directory.join("skills").exists());
     let lsp: Value = serde_json::from_slice(&fs::read(directory.join("lsp.json")).unwrap()).unwrap();
-    assert_eq!(lsp, json!({"servers":{(sentinel):{"command":sentinel,"fileTypes":[".probe"]}}}));
+    assert_eq!(lsp, json!({"servers":{"fixture":{"command":sentinel,"fileTypes":[".probe"]}}}));
     directory
 }
 
-// P35: independent A/B literals, not expected manifests computed by production.
-// Hold the first *external* effect while assembling the second, then reread both
-// delivered artifacts. A shared live directory or a lease spanning Herdr would
-// respectively mix the sets or prevent the second request reaching its gate.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn same_and_different_suites_publish_complete_independent_environments_without_holding_herdr() {
     publication_scenarios(false).await;
@@ -391,73 +284,30 @@ fn panic_message(error: &Box<dyn std::any::Any + Send>) -> &str {
 async fn publication_scenarios(resources: bool) {
     for same_suite in [true, false] {
         let root = TempDir::new("concurrent Suite publication");
-        let herdr = common::HerdrFixture::new("publication Herdr gate");
-        let mut config = common::config(Path::new("unused.bat"), root.path());
-        config.tasks.storage_file = root.path().join("tasks.json");
-        config.zones.registry_file = root.path().join("zones.json");
-        config.suites.definition_file = root.path().join("suites.json");
-        config.suites.mcp_directory = root.path().join("mcp");
-        config.suites.generated_directory = root.path().join("generated");
-        config.sessions.history_file = root.path().join("history.json");
-        config.herdr.executable = herdr.executable().to_owned();
-        config.suites.lsp_directory = root.path().join("lsp");
-        for (id, command) in [("PUBLICATION-A-193", "MCP-A-461"), ("PUBLICATION-B-827", "MCP-B-902")] {
-            common::write_suite_resource(&config.suites.mcp_directory, id, json!({"command":command}));
-            common::write_suite_resource(&config.suites.lsp_directory, id, json!({"command":id,"fileTypes":[".probe"]}));
-        }
+        let herdr = HerdrFixture::new("publication Herdr gate");
+        let config = config(&root, &herdr);
+        let directory = &config.suites.directory;
         let second_suite = if same_suite { "first-omp" } else { "second-omp" };
-        let mut first = declaration("first-omp", "PUBLICATION-A-193");
-        let mut second = declaration(second_suite, "PUBLICATION-B-827");
-        if resources {
-            for (suite, name, body, asset) in [
-                (&mut first, "source A", "SKILL-A-514", "EXTENSION-A-361"),
-                (&mut second, "source B", "SKILL-B-928", "EXTENSION-B-705"),
-            ] {
-                let source = root.path().join(name);
-                fs::create_dir_all(source.join("skill parents/selected")).unwrap();
-                fs::create_dir(source.join("extension")).unwrap();
-                fs::write(source.join("skill parents/selected").join("SKILL.md"), format!("---\nname: selected\ndescription: Selected resource\n---\n{body}\n")).unwrap();
-                fs::write(source.join("extension").join("entry.ts"), "export default function(pi) {}\n").unwrap();
-                fs::write(source.join("extension").join("asset.txt"), asset).unwrap();
-                suite["skills"] = json!([{"kind":"collection","path":source.join("skill parents")}]);
-                suite["extensions"] = json!([source.join("extension").join("entry.ts")]);
-            }
-        }
-        #[cfg(windows)]
-        let source_hashes: Vec<_> = if resources {
-            ["source A", "source B"].into_iter().flat_map(|name| {
-                ["skill parents/selected/SKILL.md", "extension/entry.ts", "extension/asset.txt"].map(|relative| root.path().join(name).join(relative))
-            }).map(|path| { let hash = file_hash(&path); (path, hash) }).collect()
-        } else { Vec::new() };
-        let initial = if same_suite { vec![first] } else { vec![first, second.clone()] };
-        fs::write(&config.suites.definition_file, json!({"suites":initial}).to_string()).unwrap();
+        let first = directory.join("first-omp");
+        let second = directory.join(second_suite);
+        write_launch_package(directory, "first-omp", "PUBLICATION-A-193", resources);
+        if !same_suite { write_launch_package(directory, second_suite, "PUBLICATION-B-827", resources); }
         let release = root.path().join("release-herdr");
         herdr.set_behavior(json!({"agent_start_gate":{"wait_for_file":release,"timeout_ms":15000}}));
-        let server = TestServer::start(&config).await;
-        assert_eq!(post(&server, "/api/zones", json!({"id":"owned","path":root.path()})).await.status, 200);
+        let server = start(&config, &root).await;
         let task_a = save_task(&server, "first-omp", "First observer").await;
         let task_b = save_task(&server, second_suite, "Second observer").await;
         let mut accepted = Vec::new();
         let observation = std::panic::AssertUnwindSafe(async {
-            let body_a = launch_body(&server, &task_a).await;
-            let a = post(&server, "/api/chats", body_a).await;
-            assert_eq!(a.status, 202, "{}", a.body);
-            accepted.push(serde_json::from_str::<Value>(&a.body).unwrap()["id"].as_str().unwrap().to_owned());
+            accepted.push(accept(&server, launch_body(&server, &task_a).await).await);
             let first_call = starts(&herdr, 1).await.remove(0);
-            let first_directory = observe(&first_call, "PUBLICATION-A-193", resources);
-            if same_suite {
-                // External edits are not protected by the coordinator. Each
-                // launch must still consume one complete read of authority.
-                fs::write(&config.suites.definition_file, json!({"suites":[second]}).to_string()).unwrap();
-            }
-            let body_b = launch_body(&server, &task_b).await;
-            let b = post(&server, "/api/chats", body_b).await;
-            assert_eq!(b.status, 202, "{}", b.body);
-            accepted.push(serde_json::from_str::<Value>(&b.body).unwrap()["id"].as_str().unwrap().to_owned());
+            let first_directory = observe(&first_call, &first, "PUBLICATION-A-193", resources);
+            if same_suite { write_launch_package(directory, second_suite, "PUBLICATION-B-827", resources); }
+            accepted.push(accept(&server, launch_body(&server, &task_b).await).await);
             let calls = starts(&herdr, 2).await;
-            let second_directory = observe(&calls[1], "PUBLICATION-B-827", resources);
+            let second_directory = observe(&calls[1], &second, "PUBLICATION-B-827", resources);
             assert_ne!(first_directory, second_directory);
-            assert_eq!(observe(&calls[0], "PUBLICATION-A-193", resources), first_directory);
+            assert_eq!(observe(&calls[0], &first, "PUBLICATION-A-193", resources), first_directory);
             calls
         }).catch_unwind().await;
         let mut cleanup_errors = Vec::new();
@@ -473,9 +323,95 @@ async fn publication_scenarios(resources: bool) {
         }
         assert!(cleanup_errors.is_empty(), "original observation={:?}; separate cleanup failures={cleanup_errors:?}", observation.as_ref().err().map(panic_message));
         let calls = match observation { Ok(calls) => calls, Err(error) => std::panic::resume_unwind(error) };
-        observe(&calls[0], "PUBLICATION-A-193", resources);
-        observe(&calls[1], "PUBLICATION-B-827", resources);
-        #[cfg(windows)]
-        for (path, before) in &source_hashes { assert_eq!(file_hash(path), *before, "{}", path.display()); }
+        observe(&calls[0], &first, "PUBLICATION-A-193", resources);
+        observe(&calls[1], &second, "PUBLICATION-B-827", resources);
     }
+}
+
+#[tokio::test]
+async fn mcp_plugin_root_tokens_keep_per_launch_state_private() {
+    let root = TempDir::new("private native MCP state");
+    let herdr = HerdrFixture::new("private MCP Herdr");
+    let config = config(&root, &herdr);
+    let package = write_suite(&config.suites.directory, "tools", json!({"name":"Tools", "harness":"omp"}));
+    let server = start(&config, &root).await;
+    let task = save_task(&server, "tools", "Private extension").await;
+    for token in ["${OMP_PLUGIN_ROOT}", "${CLAUDE_PLUGIN_ROOT}"] {
+        let native = json!({"mcpServers":{"tool":{"command":"native-command", "args":[format!("{token}/state.json")]}}});
+        fs::write(package.join("mcp.json"), native.to_string()).unwrap();
+        let mut outputs = Vec::new();
+        for _ in 0..2 {
+            let call = launch(&server, &herdr, launch_body(&server, &task).await).await;
+            let args = call["argv"].as_array().unwrap();
+            let extension = args.windows(2).filter(|pair| pair[0] == "--extension")
+                .map(|pair| Path::new(pair[1].as_str().unwrap())).find(|path| path.ends_with("mcp")).unwrap();
+            let delivered: Value = serde_json::from_slice(&fs::read(extension.join(".mcp.json")).unwrap()).unwrap();
+            assert_eq!(delivered, native);
+            outputs.push(extension.to_owned());
+        }
+        assert_ne!(outputs[0], outputs[1], "{token}");
+        assert!(outputs[0].join(".mcp.json").is_file());
+    }
+}
+
+#[test]
+fn concurrent_cold_launches_publish_one_complete_cache_and_warm_launches_do_not_rewrite_it() {
+    use herdr_bot::{suites::Suites, tasks::{Task, Tasks}};
+    use std::{sync::{Arc, Barrier}, thread, time::SystemTime};
+
+    let root = TempDir::new("concurrent immutable cache");
+    let directory = root.path().join("packages");
+    let output = root.path().join("generated");
+    let package = write_suite(&directory, "tools", json!({"name":"Tools", "harness":"omp"}));
+    let mcp = json!({"mcpServers":{"tool":{"command":"native-command"}}});
+    let lsp = json!({"servers":{"fixture":{"command":"server-command"}}});
+    fs::write(package.join("mcp.json"), mcp.to_string()).unwrap();
+    fs::write(package.join("lsp.json"), lsp.to_string()).unwrap();
+    let task: Task = serde_json::from_value(json!({"id":"task-1","name":"Cache","chatName":"{task.name}",
+        "agent":"omp","taskType":"normal","model":"default","thinking":"default","skill":null,"prompt":"","suite":"tools"})).unwrap();
+    let prepare = || {
+        let tasks = Tasks::new(root.path().join("tasks.json"), common::test_metadata_file(), Default::default(),
+            Arc::new(Suites::new(directory.clone(), output.clone())));
+        let args = tasks.prepare_environment(&task).unwrap();
+        let plugin = args.windows(2).find(|pair| pair[0] == "--plugin-dir").unwrap();
+        let path = PathBuf::from(&plugin[1]);
+        assert!(args.windows(2).any(|pair| pair[0] == "--extension" && Path::new(&pair[1]) == path.join("mcp")));
+        assert_eq!(serde_json::from_slice::<Value>(&fs::read(path.join("lsp.json")).unwrap()).unwrap(), lsp);
+        assert_eq!(serde_json::from_slice::<Value>(&fs::read(path.join("mcp/.mcp.json")).unwrap()).unwrap(), mcp);
+        path
+    };
+    let barrier = Barrier::new(4);
+    let path = thread::scope(|scope| {
+        let handles = (0..4).map(|_| scope.spawn(|| {
+            barrier.wait();
+            prepare()
+        })).collect::<Vec<_>>();
+        let mut results = handles.into_iter().map(|handle| handle.join().unwrap());
+        let first = results.next().unwrap();
+        for result in results { assert_eq!(result, first); }
+        first
+    });
+    assert_eq!(path.parent().unwrap(), output.join("tools"));
+    let digest = path.file_name().unwrap().to_str().unwrap();
+    assert!(digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit()), "{digest}");
+    let files = [path.join("lsp.json"), path.join("mcp/.mcp.json")];
+    for file in &files {
+        fs::OpenOptions::new().write(true).open(file).unwrap().set_modified(SystemTime::UNIX_EPOCH).unwrap();
+    }
+    write_suite(&directory, "tools", json!({"name":"Renamed", "harness":"omp", "skills":["not installed"]}));
+    assert_eq!(prepare(), path);
+    for file in &files {
+        assert_eq!(fs::metadata(file).unwrap().modified().unwrap(), SystemTime::UNIX_EPOCH);
+    }
+    let tasks = Tasks::new(root.path().join("tasks.json"), common::test_metadata_file(), Default::default(),
+        Arc::new(Suites::new(directory, output)));
+    let injected = path.join("extra.ts");
+    fs::write(&injected, "unmanaged").unwrap();
+    assert!(tasks.prepare_environment(&task).is_err());
+    assert_eq!(fs::read_to_string(&injected).unwrap(), "unmanaged");
+    fs::remove_file(&injected).unwrap();
+    let altered = fs::read_to_string(&files[0]).unwrap().replace("server-command", "edited-command");
+    fs::write(&files[0], &altered).unwrap();
+    assert!(tasks.prepare_environment(&task).is_err());
+    assert_eq!(fs::read_to_string(&files[0]).unwrap(), altered);
 }

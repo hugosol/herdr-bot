@@ -1,6 +1,6 @@
 # Suite 按宿主声明技能源路径
 
-后续 [ADR 0020](0020-single-harness-suite-types.md) 决定将 Suite 身份收紧为单一 harness，取代同一 Suite 内的多宿主资源声明结构；本记录的原生技能加载语义与启动产物生命周期约束保持不变。该后续决策已落实单宿主配置格式及权威数据迁移。
+> 历史决定。[ADR 0020](0020-single-harness-suite-types.md) 取代多宿主结构，[ADR 0024](0024-portable-suite-packages.md) 取代来源分型、名称白名单、启动检查、每次独占发布及相关验收要求。原路径加载和无需符号链接权限仍适用。
 
 Suite 技能加载不再创建符号链接，避免把 Windows 符号链接权限变成普通 Chat 启动前提。`skills` 按宿主分别声明：OMP 以 `{kind, path}` 来源对象选择集合目录或单技能目录，可以混选；集合读取有效直接子技能，单技能只读取目标目录中的 `SKILL.md`。herdr-bot 在每次启动或需要新进程的来源 Task 会话恢复时重新解析选择。Pi 保留单技能目录字符串数组，均由原生宿主消费。不选 Suite 时保留原生行为。
 

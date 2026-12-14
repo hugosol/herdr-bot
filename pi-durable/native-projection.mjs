@@ -17,6 +17,11 @@ function confirmation({ id, tool, target, plan }, { calls }) {
   };
 }
 
+function projectExecution({ kind, conversationId, chatId, pid }) {
+  return { kind, ...(conversationId === undefined ? {} : { conversationId }),
+    ...(chatId === undefined ? {} : { chatId }), ...(pid === undefined ? {} : { pid }) };
+}
+
 function projectCall(call, { calls, roles }) {
   return {
     callId: call.id, parentCallId: roles[call.conversationId]?.parent?.callId,
@@ -24,23 +29,58 @@ function projectCall(call, { calls, roles }) {
     nodes: Object.keys(call.definition.nodes).map(nodeId => {
       const node = call.nodes[nodeId];
       if (!node) return { nodeId, status: 'pending' };
-      const report = call.reports[node.latestReportIndex];
+      const latest = call.reports[node.latestReportIndex];
+      const report = latest?.attemptId === node.attemptId ? latest : undefined;
+      // Only scripts send a single terminal receipt. Other reports can describe progress.
       const status = node.decision === 'completed' ? 'completed' : report?.canComplete ? 'succeeded'
+        : node.execution.kind === 'script' && report?.canComplete === false ? 'failed'
         : node.execution.kind === 'native' && calls[node.execution.childCallId]?.status === 'active' ? 'waiting-child' : 'launched';
       return {
-        nodeId, status, attemptId: node.attemptId, approved: node.approved,
+        nodeId, status, attemptId: node.attemptId, approved: node.approved, execution: projectExecution(node.execution),
         collected: node.collected, outputs: node.outputs, latestReportBody: report?.body,
       };
     }),
   };
 }
 
-export function observeNativeWorkflow(harness, workflow, encode, write) {
+export function projectConversationPhase(live) {
+  if (!live) return 'idle';
+  const run = live.run;
+  if (!run) return live.runFailure ? 'failed' : 'idle';
+  if (run.afterRun) return 'after-run';
+  if (live.generation && !live.generation.retry) return 'generating';
+  if (live.tools?.some(slot => slot.status === 'running' || slot.status === 'pending')) return 'tools';
+  return 'waiting';
+}
+
+export function observeNativeWorkflow(harness, workflow, encode, write, options = {}) {
   let dirty = false;
   let running = false;
   let stopped = false;
   let previous;
   const pendingTasks = new Set();
+  const { liveDoc, context, rootConversationId } = options;
+  const phaseKind = liveDoc?.definition?.kind;
+  const loaded = new Set(rootConversationId === undefined ? [] : [rootConversationId]);
+  const dirtyPhases = new Set();
+  let phases = new Map();
+  async function projectPhases(snapshot) {
+    const ids = new Set(loaded);
+    for (const call of Object.values(snapshot.calls)) {
+      if (call.conversationId !== undefined) ids.add(call.conversationId);
+    }
+    loaded.clear();
+    for (const id of ids) loaded.add(id);
+    const refresh = new Set(dirtyPhases);
+    dirtyPhases.clear();
+    const next = new Map();
+    for (const id of [...ids].sort((left, right) => left - right)) {
+      if (!refresh.has(id) && phases.has(id)) { next.set(id, phases.get(id)); continue; }
+      next.set(id, projectConversationPhase(await harness.snapshot(liveDoc, id, context)));
+    }
+    phases = next;
+    return [...phases].map(([conversationId, phase]) => ({ conversationId, phase }));
+  }
   function schedule() {
     dirty = true;
     if (running || stopped) return;
@@ -55,11 +95,13 @@ export function observeNativeWorkflow(harness, workflow, encode, write) {
             if (approval.status === 'pending') pendingTasks.add(approval.taskId);
           }
           const pending = pendingTasks.size ? await workflow.pendingApprovals() : [];
+          const projectedPhases = phaseKind === undefined || context === undefined ? undefined : await projectPhases(snapshot);
           if (dirty || stopped) continue;
           const next = encode({
             type: 'nativeProjection',
             calls: Object.values(snapshot.calls).map(call => projectCall(call, snapshot)),
             confirmations: pending.filter(({ taskId }) => pendingTasks.has(taskId)).map(item => confirmation(item, snapshot)),
+            ...(projectedPhases === undefined ? {} : { phases: projectedPhases }),
           });
           if (next !== previous) {
             previous = next;
@@ -75,8 +117,17 @@ export function observeNativeWorkflow(harness, workflow, encode, write) {
   }
   const observation = harness.observeCommits({
     advance({ changes }) {
-      if (changes.some(change => (change.type === 'document' && change.record.kind === NATIVE_WORKFLOW_DOCUMENT)
-        || (change.type === 'task' && pendingTasks.has(change.value.id)))) schedule();
+      let liveChanged = false;
+      for (const change of changes) {
+        if (change.type === 'document') {
+          if (change.record.kind === NATIVE_WORKFLOW_DOCUMENT) return schedule();
+          if (change.record.kind === phaseKind && change.conversationId !== undefined && loaded.has(change.conversationId)) {
+            dirtyPhases.add(change.conversationId);
+            liveChanged = true;
+          }
+        } else if (change.type === 'task' && pendingTasks.has(change.value.id)) return schedule();
+      }
+      if (liveChanged) schedule();
     },
     end() { stopped = true; },
   });

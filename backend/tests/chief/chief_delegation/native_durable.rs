@@ -1,7 +1,7 @@
 use super::*;
 use std::path::PathBuf;
 
-const CREATE: &str = "/api/chats/pi-durable";
+const CREATE: &str = "/api/chats/orchestrate";
 const REPORTS: &str = "/api/chief/reports";
 
 const PEER: &str = r#"
@@ -53,8 +53,8 @@ impl Chief {
         let node = std::env::split_paths(&std::env::var_os("PATH").expect("Node on PATH"))
             .map(|path| path.join("node.exe"))
             .find(|path| path.is_absolute() && path.is_file()).expect("installed Node");
-        let cli = root.join("pi-durable/cli.mjs");
-        fs::create_dir(cli.parent().unwrap()).unwrap();
+        let cli = root.join("pi-durable/dist/cli.mjs");
+        fs::create_dir_all(cli.parent().unwrap()).unwrap();
         fs::write(&cli, PEER).unwrap();
         fs::write(root.join("auth.json"), "{}").unwrap();
         let quote = |path: PathBuf| toml::Value::String(path.to_str().unwrap().into()).to_string();
@@ -123,7 +123,7 @@ async fn native_chief_task_starts_once_reads_and_receives_the_original_report() 
     let f = &chief.fixture;
     let definitions = json!({"type":"nativeChiefDefinitions","args":{"kind":"bots"}});
     chief.input("nonroot", &json!({"conversationId":2,"operation":definitions}).to_string()).await;
-    assert_eq!(chief.checkpoint("nonroot").await["error"]["code"], "durable-operation-forbidden");
+    assert_eq!(chief.checkpoint("nonroot").await["error"]["code"], "orchestrate-operation-forbidden");
     assert_eq!(chief.op("visible-bots", definitions).await["value"]["bots"][0]["id"], "brief-bot");
     let mut invalid = args();
     invalid["managerTaskId"] = "not-for-tasks".into();

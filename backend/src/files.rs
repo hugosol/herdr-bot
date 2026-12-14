@@ -276,6 +276,34 @@ impl FileAccess {
     pub fn remove_file(&self, path: impl AsRef<Path>) -> io::Result<()> {
         self.authorize(path.as_ref(), false)?; fs::remove_file(path)
     }
+    /// Reject redirection at any existing component of a managed tree, including
+    /// Windows junctions. Missing descendants can be created under this scope.
+    pub(crate) fn check_directory_path(&self, path: &Path) -> io::Result<()> {
+        let path = absolute(path)?;
+        self.authorize(&path, true)?;
+        for ancestor in path.ancestors().filter(|p| p.is_absolute()) {
+            match fs::symlink_metadata(ancestor) {
+                Ok(meta) if meta.is_dir() && !crate::zones::browse::is_link_like(&meta) => {},
+                Ok(_) => return Err(io::Error::new(io::ErrorKind::InvalidInput,
+                    format!("目录不能是链接、重解析点或普通文件：{}", ancestor.display()))),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {},
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(())
+    }
+    pub(crate) fn rename_directory(&self, from: &Path, to: &Path) -> io::Result<()> {
+        self.authorize(from, false)?;
+        self.authorize(to, false)?;
+        self.check_directory_path(from)?;
+        self.check_directory_path(to)?;
+        if to.try_exists()? { return Err(io::ErrorKind::AlreadyExists.into()); }
+        fs::rename(from, to)
+    }
+    pub(crate) fn remove_empty_directory(&self, path: &Path) -> io::Result<()> {
+        self.authorize(path, false)?;
+        fs::remove_dir(path)
+    }
     pub fn remove_dir_all(&self, path: impl AsRef<Path>) -> io::Result<()> {
         self.authorize(path.as_ref(), false)?; fs::remove_dir_all(path)
     }

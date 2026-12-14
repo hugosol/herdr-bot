@@ -5,7 +5,7 @@ import { indexBotsByTask, isTaskVisible } from './taskVisibility'
 import { modelCompatibility } from './TaskModelControls'
 import { TaskSelectionControls, TaskSuiteControl, skillUnavailable, suiteCompatibility } from './TaskSelectionControls'
 import { ChatCreationDialog } from '../chats/ChatCreationDialog'
-import type { DurableChat } from '../controllers/chatController'
+import type { OrchestrateChat } from '../controllers/chatController'
 import { NierTitleText } from '../app/NierTitleText'
 import { EditableTitle } from '../app/EditableTitle'
 import {
@@ -25,6 +25,7 @@ import { listBots, type Bot } from '../controllers/botController'
 import { EntityGroups, GroupButton } from '../app/entityGroups'
 import { EntityLinkLabel } from '../app/EntityLinkLabel'
 import { INITIAL_CHAT_NAME, renderChatNameExample } from './chatNaming'
+import { suiteOption } from '../controllers/suiteController'
 
 type Feedback = {
   kind: 'success' | 'error'
@@ -54,7 +55,9 @@ function skillLabel(task: Pick<Task, 'skill'>): string {
 }
 
 function suiteLabel(task: Pick<Task, 'suite'>, options: TaskOptions): string {
-  return task.suite == null ? '不选 Suite' : `${options.suites?.find(suite => suite.id === task.suite)?.name ?? task.suite} · ${task.suite}`
+  if (task.suite == null) return '不选 Suite'
+  const suite = options.suites?.find(suite => suite.id === task.suite)
+  return suite ? suiteOption(suite) : `${task.suite}（不可用）`
 }
 
 /** 新增 Task 的初始表单：agent 必须有固定选择，其余使用默认值。 */
@@ -95,8 +98,8 @@ function draftFrom(task: Task): TaskInput {
  * Task 由后端持久保存，电脑与手机读取同一份。页面不缓存列表：每次进入 task 入口都重新读取，
  * 保存/删除成功后才用后端返回的完整列表更新界面；保存失败不表示已保存。
  */
-export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRequest, onBot, onDurableLaunched }: {
-  onDurableLaunched?: (chat: DurableChat) => void
+export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRequest, onBot, onOrchestrateLaunched }: {
+  onOrchestrateLaunched?: (chat: OrchestrateChat) => void
   active: boolean
   editRequest: { id: string } | null
   onEditRequestHandled: () => void
@@ -559,7 +562,7 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
           </div>
         ))}
 
-      {launchTaskId !== null && <ChatCreationDialog useTaskDefaultZone initialTaskId={launchTaskId} onDurableLaunched={onDurableLaunched} onClose={() => setLaunchTaskId(null)} />}
+      {launchTaskId !== null && <ChatCreationDialog useTaskDefaultZone initialTaskId={launchTaskId} onOrchestrateLaunched={onOrchestrateLaunched} onClose={() => setLaunchTaskId(null)} />}
 
       {deleteTarget !== null && (
         <dialog
@@ -780,3 +783,4 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
     </section>
   )
 }
+

@@ -5,7 +5,7 @@ import { expect, test } from '@playwright/test'
 import { startServer } from '../../support/support'
 import { jsonPost, zoneRowFor } from '../../support/ui'
 
-test('pi-durable:auth_errors shows a real structured authentication refusal in the launch dialog', async ({ page }, testInfo) => {
+test('orchestrate:auth_errors shows a real structured authentication refusal in the launch dialog', async ({ page }, testInfo) => {
   const server = await startServer()
   const secret = 'owned-browser-auth-sentinel'
   try {
@@ -32,7 +32,7 @@ test('pi-durable:auth_errors shows a real structured authentication refusal in t
     await zoneRowFor(page, zone).getByTestId('zone-create-chat').click()
     const dialog = page.getByTestId('chat-creation-dialog')
     await dialog.getByRole('combobox', { name: 'Task', exact: true }).selectOption(task.id)
-    const submission = page.waitForResponse(response => response.url() === `${server.baseURL}/api/chats/pi-durable` && response.request().method() === 'POST')
+    const submission = page.waitForResponse(response => response.url() === `${server.baseURL}/api/chats/orchestrate` && response.request().method() === 'POST')
     await dialog.getByTestId('chat-create-submit').click()
     const response = await submission
     expect(response.status()).toBe(502)

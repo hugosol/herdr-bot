@@ -40,7 +40,7 @@ struct DefinitionItem {
 #[serde(deny_unknown_fields)]
 pub(crate) struct Save {
     revision: String,
-    index: usize,
+    index: Option<usize>,
     definition: Box<RawValue>,
 }
 
@@ -176,11 +176,17 @@ async fn update(state: AppState, save: Option<Save>) -> Result<DefinitionList, E
         if save.as_ref().is_some_and(|input| input.revision != current) { return Err(Error::Conflict); }
         let mut raw = entries(bytes)?;
         let edited_action = if let Some(input) = &save {
-            let before = raw.get_mut(input.index)
-                .ok_or_else(|| Error::invalid("trigger-index-invalid", "找不到此 Trigger 规则。"))?;
-            let changed = check_edit(before, &input.definition)?;
-            *before = &input.definition;
-            changed.then_some(input.index)
+            if let Some(index) = input.index {
+                let before = raw.get_mut(index)
+                    .ok_or_else(|| Error::invalid("trigger-index-invalid", "找不到此 Trigger 规则。"))?;
+                let changed = check_edit(before, &input.definition)?;
+                *before = &input.definition;
+                changed.then_some(index)
+            } else {
+                let index = raw.len();
+                raw.push(&input.definition);
+                Some(index)
+            }
         } else {
             None
         };
@@ -202,6 +208,7 @@ async fn update(state: AppState, save: Option<Save>) -> Result<DefinitionList, E
             let mut output = serde_json::to_vec_pretty(&raw).map_err(Error::File)?;
             output.push(b'\n');
             FileStore::default().with(std::slice::from_ref(path), |access| {
+                if let Some(parent) = path.parent() { access.create_dir_all(parent).map_err(Error::Write)?; }
                 access.publish_checked(path, &output, PublishMode::Replace,
                     |access| check(read_bytes(access.read(path))?.as_deref()), Error::Write)
             }).map_err(Error::Write)??;
@@ -222,11 +229,8 @@ fn check_edit(before: &RawValue, after: &RawValue) -> Result<bool, Error> {
     let after: Value = serde_json::from_str(after.get()).map_err(Error::File)?;
     let original_action = &before["action"];
     let updated_action = &after["action"];
-    if before["id"] != after["id"] || before["fallbacks"] != after["fallbacks"]
-        || original_action["type"] != updated_action["type"]
-        || (original_action["type"] == "send_message" && original_action["target"] != updated_action["target"])
-    {
-        return Err(Error::invalid("trigger-edit-read-only", "规则 ID、降级链、动作类型和消息接收目标不能修改。"));
+    if before["id"] != after["id"] || before["fallbacks"] != after["fallbacks"] {
+        return Err(Error::invalid("trigger-edit-read-only", "规则 ID 和降级链不能修改。"));
     }
     Ok(original_action != updated_action)
 }

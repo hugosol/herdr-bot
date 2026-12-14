@@ -2,18 +2,17 @@ import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
-import { startServer, type E2EServer } from '../support/support'
+import { startServer, writeSuite, type E2EServer } from '../support/support'
 import { zoneRowFor } from '../support/ui'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
-const ompSuite = { id: 'shared-omp', name: '共享工具 · OMP', harness: 'omp', skills: [], extensions: [], mcp: ['search'], lsp: [] }
-const piSuite = { id: 'shared-pi', name: '共享工具 · Pi', harness: 'pi', skills: [], extensions: [], mcp: [], prompts: [], codemode: 'on' }
+const ompSuite = { id: 'shared-omp', name: '共享工具', harness: 'omp', skills: [], extensions: [] } as const
+const piSuite = { id: 'shared-pi', name: '共享工具', harness: 'pi', skills: [], extensions: [], prompts: [], codemode: 'on' } as const
 function definitions(server: E2EServer) {
-  const directory = path.join(path.dirname(server.configPath), 'meta-data')
-  fs.mkdirSync(path.join(directory, 'mcp'), { recursive: true })
-  fs.writeFileSync(path.join(directory, 'suites.json'), JSON.stringify({ suites: [ompSuite, piSuite] }))
-  fs.writeFileSync(path.join(directory, 'mcp', 'search.json'), JSON.stringify({ name: 'search', description: 'Controlled search', config: { command: 'controlled-search' } }))
+  const directory = writeSuite(server, { id: ompSuite.id, name: ompSuite.name, harness: 'omp' })
+  writeSuite(server, { id: piSuite.id, name: piSuite.name, harness: 'pi' })
+  fs.writeFileSync(path.join(directory, 'mcp.json'), '{"mcpServers":{"search":{"command":"controlled-search"}}}')
   return directory
 }
 
@@ -82,12 +81,8 @@ test('P1 browser offers only one compatible Suite or none and never silently cha
 test('pstack P1: only OMP can select, save and launch the shipped pstack Suite', async ({ page }, info) => {
   server = await startServer({ herdr: {} })
   const root = path.dirname(server.configPath)
-  const definitions = path.join(root, 'meta-data')
-  fs.mkdirSync(definitions)
-  fs.copyFileSync(new URL('../../../meta-data/suites.json', import.meta.url), path.join(definitions, 'suites.json'))
-  for (const kind of ['mcp', 'lsp', 'dap']) {
-    fs.cpSync(new URL(`../../../meta-data/${kind}`, import.meta.url), path.join(definitions, kind), { recursive: true })
-  }
+  fs.cpSync(new URL('../../../meta-data/suites/pstack-omp', import.meta.url),
+    path.join(root, 'meta-data', 'suites', 'pstack-omp'), { recursive: true })
   // Isolate the CLI boundary: P1 exercises host compatibility, not native
   // consumption of the delivered toolkit (which has separate acceptance).
   const toolkit = path.join(root, 'toolkit')
@@ -98,7 +93,18 @@ test('pstack P1: only OMP can select, save and launch the shipped pstack Suite',
   fs.mkdirSync(autoExtensions, { recursive: true })
   fs.writeFileSync(path.join(autoExtensions, 'codebase-tools.ts'), '// Controlled CLI does not execute extensions.\n')
   // Native commands are projected, not executed by this controlled host.
-  fs.appendFileSync(server.localConfigPath, `toolkit = '${toolkit}'\ncodebase_memory_mcp = '${path.join(root, 'codebase-memory')}'\ncodelldb = '${path.join(root, 'codelldb')}'\n`)
+  fs.appendFileSync(server.localConfigPath, `
+[core.chat]
+toolkit = '${toolkit}'
+[features.suite.mcp]
+codebase_memory_mcp = '${path.join(root, 'codebase-memory')}'
+[features.suite.lsp]
+jdtls = '${path.join(root, 'jdtls.cmd')}'
+pyright = '${path.join(root, 'pyright-langserver.cmd')}'
+typescript_language_server = '${path.join(root, 'typescript-language-server.cmd')}'
+[features.suite.dap]
+codelldb = '${path.join(root, 'codelldb')}'
+`)
   const zonePath = path.join(root, 'pstack-zone')
   fs.mkdirSync(zonePath)
   execFileSync('git', ['init', '--quiet', zonePath])
@@ -204,12 +210,13 @@ test('P33 browser refuses deletion and lists all referencing Tasks without chang
   const { tasks: before } = await server.getTasks()
   await page.goto(`${server.baseURL}?layout=expanded`)
   await page.getByTestId('tab-suite').click()
-  await page.getByRole('button', { name: '共享工具 · OMP · shared-omp', exact: true }).click()
+  await page.getByRole('button', { name: '共享工具 · shared-omp', exact: true }).click()
   await page.getByRole('button', { name: '编辑 Suite', exact: true }).click()
   page.once('dialog', dialog => dialog.accept())
   await page.getByRole('button', { name: '删除 Suite', exact: true }).click()
   const failure = page.getByRole('alert')
   await expect(failure).toContainText('不能删除')
+  await expect(failure.getByRole('button', { name: '重新读取文件' })).toHaveCount(0)
   for (const task of before) {
     await expect(failure).toContainText(task.name)
     await expect(failure).toContainText(task.id)
@@ -217,46 +224,60 @@ test('P33 browser refuses deletion and lists all referencing Tasks without chang
     expect(read.status()).toBe(200)
     expect((await read.json()).task).toEqual(task)
   }
-  await expect(page.getByRole('button', { name: '共享工具 · OMP · shared-omp', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: '共享工具 · shared-omp', exact: true })).toBeVisible()
   const suite = await page.request.get(`${server.baseURL}/api/suites/shared-omp`)
   expect(suite.status()).toBe(200)
-  expect((await suite.json()).suite).toMatchObject(ompSuite)
+  const { files } = await suite.json()
+  expect(JSON.parse(files['suite.json'].text)).toEqual({ name: '共享工具', harness: 'omp', skills: [], extensions: [] })
+  expect(JSON.parse(files['mcp.json'].text)).toEqual({ mcpServers: { search: { command: 'controlled-search' } } })
 })
 
-// S1/P18: after an independent file deletion, both reading surfaces must show
-// the retained missing ID. Hiding it while saving an empty list is a violation.
-test('P18 browser retains and marks missing central MCP references and refuses saving them', async ({ page }) => {
+test('P18 malformed suite.json isolates one package and raw repair restores the existing Task reference', async ({ page }) => {
   server = await startServer()
   const directory = definitions(server)
-  const input = { name: '失效 MCP 来源', chatName: '{task.name}', agent: 'omp', model: 'default', thinking: 'default', skill: null, prompt: 'Keep trigger', suite: 'shared-omp' }
+  const input = { name: '保留引用', chatName: '{task.name}', agent: 'omp', model: 'default', thinking: 'default', skill: null, prompt: 'Keep trigger', suite: 'shared-omp' }
   const created = await page.request.post(`${server.baseURL}/api/tasks`, { data: input })
   expect(created.status()).toBe(200)
   const saved = (await created.json()).tasks[0]
-  const authority = fs.readFileSync(path.join(directory, 'suites.json'), 'utf8')
+  const manifest = path.join(directory, 'suite.json')
+  const original = fs.readFileSync(manifest, 'utf8')
+  const mcp = fs.readFileSync(path.join(directory, 'mcp.json'))
+  const broken = '{"harness":"omp", "name":'
+  fs.writeFileSync(manifest, broken)
+  const { options } = await server.getTasks()
+  expect(options).toMatchObject({ suites: [piSuite] })
+  expect(options).not.toHaveProperty('mcp')
   await page.goto(`${server.baseURL}?layout=expanded`)
-  await page.getByTestId('tab-suite').click()
-  await page.getByRole('button', { name: '共享工具 · OMP · shared-omp', exact: true }).click()
-  const edit = page.getByRole('button', { name: '编辑 Suite', exact: true })
-  await edit.click()
-  await expect(page.getByLabel('search', { exact: true })).toBeChecked()
-  fs.unlinkSync(path.join(directory, 'mcp', 'search.json'))
-  await page.getByRole('button', { name: '重新读取 Suite', exact: true }).click()
-  await edit.click()
-  const missing = page.getByRole('checkbox', { name: /search.*失效/ })
-  await expect(missing).toBeChecked()
-  await expect(page.getByRole('button', { name: '保存 Suite', exact: true })).toBeDisabled()
-  expect(fs.readFileSync(path.join(directory, 'suites.json'), 'utf8')).toBe(authority)
   await page.getByTestId('tab-tasks').click()
-  await expect(page.getByTestId('task-item')).toContainText('集中 MCP 引用失效：search')
   await page.getByTestId('task-edit').click()
   await page.getByTestId('task-next').click()
-  await expect(page.getByTestId('task-suite')).toHaveValue('shared-omp')
-  await expect(page.getByTestId('task-suite-issue')).toContainText('search')
+  const picker = page.getByTestId('task-suite')
+  await expect(picker).toHaveValue('shared-omp')
+  await expect(picker.locator('option:checked')).toBeDisabled()
+  await expect(page.getByTestId('task-suite-issue')).toContainText('shared-omp')
   await page.getByTestId('task-next').click()
   await page.getByTestId('save-task').click()
-  await expect(page.getByTestId('task-form-error')).toContainText('search')
-  const read = await page.request.get(`${server.baseURL}/api/tasks/${saved.id}`)
-  expect(read.status()).toBe(200)
-  expect((await read.json()).task).toEqual(saved)
-  expect(fs.readFileSync(path.join(directory, 'suites.json'), 'utf8')).toBe(authority)
+  await expect(page.getByTestId('task-form-error')).toContainText('shared-omp')
+  expect((await server.getTasks()).tasks).toEqual([saved])
+  await page.getByTestId('task-cancel').click()
+
+  await page.getByTestId('tab-suite').click()
+  await expect(page.getByRole('button', { name: '共享工具 · shared-pi', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: '修复 shared-omp', exact: true }).click()
+  const editor = page.getByLabel('suite.json', { exact: true })
+  await expect(editor).toHaveValue(broken)
+  await editor.fill(original)
+  await page.getByRole('button', { name: '保存 Suite', exact: true }).click()
+  await expect(page.getByRole('button', { name: '共享工具 · shared-omp', exact: true })).toBeVisible()
+  expect(fs.readFileSync(manifest, 'utf8')).toBe(original)
+  expect(fs.readFileSync(path.join(directory, 'mcp.json'))).toEqual(mcp)
+  const restored = await server.getTasks()
+  expect(restored.tasks).toEqual([saved])
+  expect(restored.options).toMatchObject({ suites: expect.arrayContaining([ompSuite, piSuite]) })
+  await page.getByTestId('tab-tasks').click()
+  await page.getByTestId('task-edit').click()
+  await page.getByTestId('task-next').click()
+  await expect(picker).toHaveValue('shared-omp')
+  await expect(picker.locator('option:checked')).toBeEnabled()
+  await expect(page.getByTestId('task-suite-issue')).toHaveCount(0)
 })

@@ -108,10 +108,10 @@ async fn releases_real_tool_tree_after_unconfirmed_abort_without_stopping_siblin
     let suspended = Suspended::new(&a);
     let aborted = operate(&server, a_id, &a["runId"], "abort").await;
     assert_eq!(aborted.status, 502, "{}", aborted.body);
-    assert_eq!(serde_json::from_str::<Value>(&aborted.body).unwrap()["code"], "durable-abort-unconfirmed");
+    assert_eq!(serde_json::from_str::<Value>(&aborted.body).unwrap()["code"], "orchestrate-abort-unconfirmed");
     let retained = view(&server, a_id).await;
     assert_eq!(retained["status"], "aborting");
-    assert_eq!(retained["abortFailure"]["code"], "durable-abort-unconfirmed");
+    assert_eq!(retained["abortFailure"]["code"], "orchestrate-abort-unconfirmed");
     assert_eq!(unsafe { WaitForSingleObject(tool.0.as_raw_handle(), 0) }, WAIT_TIMEOUT);
 
     let storage = fixture.path("local/sqlite-root").join(a_id);
@@ -175,12 +175,12 @@ async fn retains_the_original_run_when_windows_has_not_confirmed_exit() {
     timeout(WAIT, exit_held).await.unwrap().expect("Windows delivered the exit debug event");
     let refused = timeout(WAIT, releasing).await.unwrap().unwrap();
     assert_eq!(refused.status, 502, "{}", refused.body);
-    assert_eq!(serde_json::from_str::<Value>(&refused.body).unwrap()["code"], "durable-release-unconfirmed");
+    assert_eq!(serde_json::from_str::<Value>(&refused.body).unwrap()["code"], "orchestrate-release-unconfirmed");
     assert_eq!(unsafe { WaitForSingleObject(process.0.as_raw_handle(), 0) }, WAIT_TIMEOUT);
     let retained = view(&server, id).await;
     assert_eq!(retained["runId"], *run);
     assert_eq!(retained["status"], "release-unconfirmed");
-    assert_eq!(retained["releaseFailure"]["code"], "durable-release-unconfirmed");
+    assert_eq!(retained["releaseFailure"]["code"], "orchestrate-release-unconfirmed");
     assert_eq!(submit(&server, id, run, "late", "Do not write during unconfirmed exit").await.status, 409);
     continue_exit.send(()).unwrap();
     debug.join().unwrap();

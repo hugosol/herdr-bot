@@ -100,31 +100,33 @@ function HistoryPanel({ feed, chatId }: { feed: SessionFeed; chatId?: string }) 
         return <tr key={chatId ?? JSON.stringify([ungrouped?.agentType, ungrouped?.sessionId])}>
           <td data-label="名称"><div>{name}</div></td>
           <td data-label="agent 类型">{agentLabel}</td>
-          <td data-label="Workspace"><div>{workspaceId ? <>
-            {workspaceName && <span className="history-workspace-name">{workspaceName}</span>}
-            <span>{workspaceId}</span>
-          </> : '未记录'}</div></td>
+          <td data-label="Workspace">{workspaceName || (workspaceId ? '名称未记录' : '未记录')}</td>
           <td data-label="首次收录时间"><RecordedAt at={chat.firstRecordedAt} /></td>
           <td data-label="备忘">{chatId === undefined ? '—' : <HistoryMemo chatId={chatId} title={name} initialMemo={chat.memo} />}</td>
           <td data-label="原生会话记录"><div>
             {chat.records.length === 0 ? '尚无原生会话记录' : <ul className="history-records" aria-label="原生会话记录">{chat.records.map((record) => {
-              const { sessionId, agentType, sessionName, launchTitle, cwd, firstRecordedAt, sessionFile, sourceTaskId, launchOptions, originalWorkspaceId, originalWorkspaceName } = record
+              const { sessionId, agentType, sessionName, launchTitle, cwd, firstRecordedAt, sessionFile, sourceTaskId, launchOptions, originalWorkspaceName } = record
               const sameSession = registered.find(current => current.agentType === agentType && current.sessionId === sessionId)
               const selector: NativeRecordSelector | null = chatId !== undefined && (agentType === 'omp' || agentType === 'pi')
                 ? { chatId, sessionId, agentType } : null
               return <li key={JSON.stringify([agentType, sessionId])}>
                 {(sessionName ?? launchTitle) && <div>{sessionName ?? launchTitle}</div>}
-                <div>{agentType} · <code>{sessionId}</code> · <RecordedAt at={firstRecordedAt} /></div>
+                <div>{agentType} · <RecordedAt at={firstRecordedAt} /></div>
                 {cwd && <div>{cwd}</div>}
-                {sessionFile && <div>原生会话文件：<code>{sessionFile}</code></div>}
-                {originalWorkspaceId && <div>{originalWorkspaceName ?? originalWorkspaceId}</div>}
-                {sourceTaskId && <div>来源 Task：<code>{sourceTaskId}</code></div>}
-                {launchOptions ? <div>发起选项：<code>{launchOptions.agent}</code>
-                  {launchOptions.suite && <> · Suite <code>{launchOptions.suite}</code></>}
-                  {launchOptions.trigger?.model && <> · 模型 <code>{launchOptions.trigger.model}</code></>}
-                  {launchOptions.trigger?.thinking && <> · 思考级别 <code>{launchOptions.trigger.thinking}</code></>}
-                  {launchOptions.trigger?.skill && <> · Skill <code>{launchOptions.trigger.skill}</code></>}
-                </div> : <div>未记录可靠发起选项</div>}
+                <details>
+                  <summary>会话详情</summary>
+                  <div>原生会话 ID：<code>{sessionId}</code></div>
+                  {sessionFile && <div>原生会话文件：<code>{sessionFile}</code></div>}
+                  {originalWorkspaceName && <div>Workspace：<span>{originalWorkspaceName}</span></div>}
+                  {sourceTaskId && <div>来源 Task：<code>{sourceTaskId}</code></div>}
+                  {launchOptions ? <div>发起选项：<code>{launchOptions.agent}</code>
+                    {launchOptions.sendInitialMessage === false && <> · 仅启动</>}
+                    {launchOptions.suite && <> · Suite <code>{launchOptions.suite}</code></>}
+                    {launchOptions.trigger?.model && <> · 模型 <code>{launchOptions.trigger.model}</code></>}
+                    {launchOptions.trigger?.thinking && <> · 思考级别 <code>{launchOptions.trigger.thinking}</code></>}
+                    {launchOptions.trigger?.skill && <> · Skill <code>{launchOptions.trigger.skill}</code></>}
+                  </div> : <div>未记录可靠发起选项</div>}
+                </details>
                 {sameSession && <p aria-live="polite">{sameSession.online
                   ? '此原生会话已在线接入，不能 Resume。'
                   : '此原生会话已离线，但登记仍保留，暂不能 Resume。'}</p>}

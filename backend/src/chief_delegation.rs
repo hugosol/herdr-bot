@@ -675,6 +675,7 @@ async fn start_task_job(state: AppState, prepared: Prepared, view: ChatCreationV
             prepared.preset,
             crate::herdr::placement::Scenario::ChiefDelegatedTask { cwd: &prepared.facts.cwd },
             chats::CreationSelection {
+                send_initial_message: true,
                 zone_id: prepared.facts.request.zone_id,
                 workspace_target: None,
                 input: None,

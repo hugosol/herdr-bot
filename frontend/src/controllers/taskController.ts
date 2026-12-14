@@ -41,7 +41,6 @@ export type TaskOptions = {
   thinking: Record<string, Record<string, TaskThinking[]>>
   skills: TaskSkill[]
   suites?: Suite[]
-  mcp?: string[]
   labels?: Record<string, Record<string, string>>
   extensions?: { id: string; label: string; agent: TaskAgent; kind: 'fixed' | 'optional'; entrypoint: string }[]
 }
@@ -95,8 +94,7 @@ function isOptions(value: unknown): value is TaskOptions {
     isStringArray(options.skills) &&
     typeof options.thinking === 'object' &&
     options.thinking !== null &&
-    (options.suites === undefined || (Array.isArray(options.suites) && options.suites.every(isSuite))) &&
-    (options.mcp === undefined || isStringArray(options.mcp))
+    (options.suites === undefined || (Array.isArray(options.suites) && options.suites.every(isSuite)))
   )
 }
 

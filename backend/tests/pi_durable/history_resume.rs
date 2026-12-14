@@ -4,7 +4,7 @@
 use super::*;
 use axum::{Json, Router, routing::post};
 
-const HISTORY: &str = "/api/chats/pi-durable/history";
+const HISTORY: &str = "/api/chats/orchestrate/history";
 const QUESTION: &str = "Original stored question";
 const ANSWER: &str = "A committed answer.";
 
@@ -59,7 +59,12 @@ async fn committed(server: &TestServer, id: &str, request_id: &str) -> Value {
 #[tokio::test]
 async fn reads_committed_sqlite_without_a_writer_after_release_and_restart() {
     let fixture = Fixture::new();
-    let source = fixture.config_source(&node());
+    let project = fixture.path("deployment");
+    let bundle = project.join(CLI);
+    fs::create_dir_all(bundle.parent().unwrap()).unwrap();
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    fs::copy(repo.join(CLI), &bundle).expect("npm --prefix pi-durable run build");
+    let source = fixture.config_source_in(&node(), &project);
     let (provider, mut requests) = answer_provider().await;
     fixture.configure_model(&format!("http://{}/v1", provider.addr()));
     let config = Config::load(&source).unwrap();
@@ -76,6 +81,11 @@ async fn reads_committed_sqlite_without_a_writer_after_release_and_restart() {
     process.assert_exited().await;
 
     fs::remove_file(fixture.path("auth.json")).unwrap();
+    let source_cli = project.join("pi-durable/cli.mjs");
+    fs::rename(&bundle, &source_cli).unwrap();
+    let missing = body(get_over_tcp(server.addr(), &format!("{HISTORY}/{id}")).await, 502);
+    assert_eq!(missing["code"], "cli-not-found");
+    fs::rename(&source_cli, &bundle).unwrap();
     for backend in [server, TestServer::start(&config).await] {
         let list = body(get_over_tcp(backend.addr(), HISTORY).await, 200);
         assert_eq!(list["chats"][0]["chatId"], id);
@@ -176,6 +186,50 @@ async fn save_task(server: &TestServer, model: &str, thinking: &str, prompt: &st
 }
 
 #[tokio::test]
+async fn launch_only_skips_oversized_input_and_persists_the_launch_choice() {
+    let fixture = Fixture::new();
+    let source = fixture.config_source(&node());
+    fs::create_dir(fixture.path("meta-data")).unwrap();
+    fs::write(fixture.path("meta-data/tasks.json"), include_str!("../../../meta-data/tasks.json")).unwrap();
+    fs::write(fixture.path("meta-data/task-options.toml"), include_str!("../../../meta-data/task-options.toml")
+        .replace("openai-codex/gpt-6.2-sol", "fixture/mechanical")).unwrap();
+    let (provider, mut requests) = answer_provider().await;
+    fixture.configure_model(&format!("http://{}/v1", provider.addr()));
+    let server = TestServer::start(&Config::load(&source).unwrap()).await;
+    body(post_json_over_tcp(server.addr(), "/api/zones", &json!({
+        "id":"runtime-zone", "path":fixture.path("zone"),
+    }).to_string()).await, 200);
+    save_task(&server, "gpt-6.2-sol", "default", "Saved directive").await;
+    let mut request = json!({
+        "taskId":"pi-durable-test", "prompt":"Launch directive", "input":"x".repeat(64 * 1024 + 1),
+    });
+    let rejected = post_json_over_tcp(server.addr(), CREATE, &request.to_string()).await;
+    assert_eq!(body(rejected, 400)["code"], "invalid-orchestrate-input");
+
+    request["sendInitialMessage"] = json!(false);
+    let opened = timeout(LAUNCH_WAIT, post_json_over_tcp(server.addr(), CREATE, &request.to_string())).await.unwrap();
+    let chat = body(opened, 201);
+    let process = OwnedNode::open(&chat);
+    assert_eq!(chat["status"], "ready");
+    assert!(transcript(&chat).is_empty());
+    send(&server, &chat, "first", "First manual message").await;
+    let first = timeout(WAIT, requests.recv()).await.unwrap().unwrap();
+    assert_eq!(users(&first), ["First manual message"]);
+    let id = chat["chatId"].as_str().unwrap();
+    committed(&server, id, "first").await;
+    body(operate(&server, &chat, "release").await, 200);
+    process.assert_exited().await;
+
+    let history = body(get_over_tcp(server.addr(), &format!("{HISTORY}/{id}")).await, 200);
+    assert_eq!(history["launchOptions"]["sendInitialMessage"], false);
+    assert_eq!(history["launchOptions"]["prompt"], "Launch directive");
+    assert!(history["launchOptions"]["input"].is_null());
+    assert_eq!(transcript(&history), [("user", "First manual message"), ("assistant", ANSWER)]);
+    drop((server, provider));
+    fixture.close();
+}
+
+#[tokio::test]
 async fn resumes_same_conversation_with_the_actual_options_and_never_replays_initial_input() {
     // P23/P24/P25/P18: current Task defaults would produce a different
     // provider request; an old run's input and release could damage the new one.
@@ -224,7 +278,7 @@ async fn resumes_same_conversation_with_the_actual_options_and_never_replays_ini
     let focused = body(resume(&server, id).await, 200);
     assert_eq!(focused["runId"], reopened["runId"]);
     assert_eq!(focused["pid"], reopened["pid"]);
-    assert_eq!(body(operate(&server, &old, "release").await, 409)["code"], "durable-run-mismatch");
+    assert_eq!(body(operate(&server, &old, "release").await, 409)["code"], "orchestrate-run-mismatch");
     let stale = post_json_over_tcp(server.addr(), &format!("{CREATE}/{id}/input"), &json!({
         "runId":old["runId"], "requestId":"stale", "text":"Must not reach the new run",
     }).to_string()).await;
@@ -240,7 +294,7 @@ async fn resumes_same_conversation_with_the_actual_options_and_never_replays_ini
     assert_eq!(history["chats"].as_array().unwrap().len(), 1);
     let previous_history = get_over_tcp(server.addr(), "/api/chats/history").await;
     assert_eq!(previous_history.status, 200);
-    assert!(!previous_history.body.contains(id), "durable Chat leaked into Herdr history");
+    assert!(!previous_history.body.contains(id), "orchestrate Chat leaked into Herdr history");
     body(operate(&server, &reopened, "release").await, 200);
     reopened_process.assert_exited().await;
     drop((server, provider));
@@ -299,16 +353,15 @@ async fn refuses_concurrent_writers_while_starting_and_across_backends() {
     // Harness can have said Ready when independent callers try to take over.
     // A real second backend prevents a process-local mutex from passing.
     let fixture = Fixture::new();
-    let source = fixture.config_source(&node());
+    let source = fixture.config_source_in(&node(), fixture.root.path());
     let (provider, mut requests) = answer_provider().await;
     fixture.configure_model(&format!("http://{}/v1", provider.addr()));
-    let override_file = fixture.path("local/override.toml");
     let gate = fixture.path("gate");
     let observation = fixture.path("started.txt");
     let retired = fixture.path("retired.json");
     let project = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-    let wrapper = fixture.path("pi-durable/cli.mjs");
-    fs::create_dir(wrapper.parent().unwrap()).unwrap();
+    let wrapper = fixture.path(CLI);
+    fs::create_dir_all(wrapper.parent().unwrap()).unwrap();
     fs::write(&wrapper, format!(r#"
         import {{ existsSync, appendFileSync, readFileSync }} from 'node:fs';
         import {{ pathToFileURL }} from 'node:url';
@@ -322,11 +375,7 @@ async fn refuses_concurrent_writers_while_starting_and_across_backends() {
             tools: [], streamingText: 'Late retired partial', working: true }}) + '\n');
         }}
         await import(pathToFileURL({}));
-    "#, json!(gate), json!(observation), json!(retired), json!(project.join("pi-durable/cli.mjs")))).unwrap();
-    fs::write(&override_file, fs::read_to_string(&override_file).unwrap().replace(
-        &toml::Value::String(project.to_str().unwrap().into()).to_string(),
-        &toml::Value::String(fixture.root.path().to_str().unwrap().into()).to_string(),
-    )).unwrap();
+    "#, json!(gate), json!(observation), json!(retired), json!(project.join(CLI)))).unwrap();
     let first = TestServer::start(&Config::load(&source).unwrap()).await;
     let original = body(fixture.launch(&first).await, 201);
     let id = original["chatId"].as_str().unwrap();
@@ -353,15 +402,15 @@ async fn refuses_concurrent_writers_while_starting_and_across_backends() {
     let contender = timeout(Duration::from_secs(2), post_json_over_tcp(second.addr, &route, "{}")).await;
     fs::remove_file(gate).unwrap();
     let winner = body(timeout(WAIT, starting).await.unwrap().unwrap(), 201);
-    assert_eq!(body(local, 409)["code"], "durable-chat-occupied");
-    assert_eq!(body(contender.expect("a second backend must reject before it starts Node"), 409)["code"], "durable-chat-occupied");
+    assert_eq!(body(local, 409)["code"], "orchestrate-chat-occupied");
+    assert_eq!(body(contender.expect("a second backend must reject before it starts Node"), 409)["code"], "orchestrate-chat-occupied");
     assert_eq!(winner["pid"], held_pid);
     assert!(transcript(&winner).is_empty());
     assert_eq!(winner["working"], false);
     assert!(winner.get("streamingText").is_none());
     assert_eq!(body(get_over_tcp(second.addr, HISTORY).await, 200)["chats"][0]["status"], "occupied");
     assert_eq!(fs::read_to_string(&observation).unwrap().lines().count(), 1);
-    assert_eq!(body(post_json_over_tcp(second.addr, &route, "{}").await, 409)["code"], "durable-chat-occupied");
+    assert_eq!(body(post_json_over_tcp(second.addr, &route, "{}").await, 409)["code"], "orchestrate-chat-occupied");
     body(operate(&first, &winner, "release").await, 200);
     held.assert_exited().await;
     let transferred = body(post_json_over_tcp(second.addr, &route, "{}").await, 201);
@@ -401,17 +450,17 @@ async fn refuses_resume_during_release_and_keeps_the_writer_until_exit_is_confir
     timeout(WAIT, exit_held).await.unwrap().unwrap();
     assert_eq!(view(&first, id).await["status"], "releasing");
     let path = format!("{CREATE}/{id}/resume");
-    assert_eq!(body(resume(&first, id).await, 409)["code"], "durable-chat-occupied");
-    assert_eq!(body(post_json_over_tcp(other.addr, &path, "{}").await, 409)["code"], "durable-chat-occupied");
+    assert_eq!(body(resume(&first, id).await, 409)["code"], "orchestrate-chat-occupied");
+    assert_eq!(body(post_json_over_tcp(other.addr, &path, "{}").await, 409)["code"], "orchestrate-chat-occupied");
     let failure = body(timeout(WAIT, releasing).await.unwrap().unwrap(), 502);
-    assert_eq!(failure["code"], "durable-release-unconfirmed");
+    assert_eq!(failure["code"], "orchestrate-release-unconfirmed");
     assert_eq!(unsafe { WaitForSingleObject(old.0.as_raw_handle(), 0) }, WAIT_TIMEOUT);
     assert_eq!(view(&first, id).await["status"], "release-unconfirmed");
-    assert_eq!(body(resume(&first, id).await, 409)["code"], "durable-chat-occupied");
+    assert_eq!(body(resume(&first, id).await, 409)["code"], "orchestrate-chat-occupied");
     continue_exit.send(()).unwrap();
     debug.join().unwrap();
     old.assert_exited().await;
-    assert_eq!(body(post_json_over_tcp(other.addr, &path, "{}").await, 409)["code"], "durable-chat-occupied");
+    assert_eq!(body(post_json_over_tcp(other.addr, &path, "{}").await, 409)["code"], "orchestrate-chat-occupied");
     assert_eq!(body(operate(&first, &chat, "release").await, 200)["outcome"], "released");
     let reopened = body(post_json_over_tcp(other.addr, &path, "{}").await, 201);
     let new = OwnedNode::open(&reopened);

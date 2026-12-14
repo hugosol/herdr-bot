@@ -100,7 +100,7 @@ python "$TESTER/scripts/check-pstack-delivery.test.py" $Toolkit
 
 | `--cases` 场景 | 证据边界 |
 | --- | --- |
-| `resource-failure`（P46） | 先创建真实历史，再移走／真实拒绝读取同一个已声明入口；公开发起及 Resume 均明确失败。分别对照外部启动调用、实际 Tab、原生事件、文件和请求。不是依赖递归预检。 |
+| `resource-failure`（P46） | 创建真实历史，再移走已声明的入口。单独运行**检查配置**核对路径警告。公开发起及 Resume 仍向宿主传递可解析的路径。记录实际 Tab、加载结果、原生事件与请求。若 runner 仍要求启动前拒绝，记为未验证。 |
 | `assembly`（P2/P3/P14） | 其他 Suite 先成功使用同名异源技能，pstack 发起／恢复检查原生最终可见目录、真实 `read` 原文件头及正文、项目指令、官方状态上报和固定 `/budget` 执行。已验证 ACL 的只读交付、前后快照、Herdr/Bun/Git 调用与声明上游的回环观察核对启动不构建、不拉取。不是文件或网络沙箱。 |
 | `mode-resume-on`、`mode-resume-off`（P17） | 在两个独占宿主分别真实保存 on/off，公开 Resume 同一原生历史后独立读首轮请求及保存值、比较新旧提示贡献。不是 H1 人工签收。 |
 | `source-base`（P20） | 通过 Suite 装配的主 Chat 与实际独立 cwd 的 native task 分别明确读取，核对技能原路径、相对配套资源和子历史，排除 cwd 诱饵或父对话继承。 |

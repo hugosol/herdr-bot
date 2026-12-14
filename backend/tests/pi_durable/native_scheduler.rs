@@ -117,15 +117,7 @@ impl SchedulerFixture {
 
     fn with_driver(source_driver: &str) -> Self {
         let fixture = Fixture::new();
-        let source = fixture.config_source(&node());
-        let driver = fixture.path("pi-durable/cli.mjs");
-        fs::create_dir_all(driver.parent().unwrap()).unwrap();
-        fs::write(driver, source_driver).unwrap();
-        let config_file = fixture.path("local/override.toml");
-        let project = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-        let quote = |path: &Path| toml::Value::String(path.to_str().unwrap().into()).to_string();
-        let base = fs::read_to_string(&config_file).unwrap().replace(&quote(project), &quote(fixture.root.path()));
-        fs::write(config_file, format!("{base}\ncore.chat.pi-durable.native_workflow = {{ module = '../pi-durable/cli.mjs' }}\n")).unwrap();
+        let source = fixture.native_driver(source_driver);
         let config = Config::load(&source).unwrap();
         fs::create_dir_all(fixture.path("meta-data")).unwrap();
         fs::write(fixture.path("meta-data/task-options.toml"), include_str!("../../../meta-data/task-options.toml")
@@ -162,7 +154,9 @@ fn options(request: &str) -> Value {
 }
 
 async fn approve(server: &Backend, commit: &str) -> Value {
-    body(post_json_over_tcp(server.addr(), commit, r#"{"approved":true}"#).await, 200)
+    let result = body(post_json_over_tcp(server.addr(), commit, r#"{"approved":true}"#).await, 200);
+    assert_eq!(result["kind"], "orchestrate");
+    result
 }
 
 #[tokio::test]
@@ -310,6 +304,12 @@ async fn native_scheduler_lifecycle_recovers_receipt_written_before_ready() {
     assert_eq!(approve(&server, &commit).await, first);
     let id = manager["chatId"].as_str().unwrap();
     let url = format!("{CREATE}/{id}");
+    let bundle = setup.fixture.path(CLI);
+    let moved = setup.fixture.path("driver.mjs");
+    fs::rename(&bundle, &moved).unwrap();
+    let missing = body(get_over_tcp(server.addr(), &format!("{CREATE}/history/{id}")).await, 502);
+    assert_eq!(missing["code"], "cli-not-found");
+    fs::rename(&moved, &bundle).unwrap();
     let resumed = body(post_json_over_tcp(server.addr(), &format!("{url}/resume"), "{}").await, 201);
     let process = OwnedNode::open(&resumed);
     assert_eq!(resumed["conversationId"], manager["conversationId"]);
@@ -403,8 +403,8 @@ if (process.argv.includes('--map-launch')) {
     writeFileSync('script-started.json', JSON.stringify(started));
   } else {
     const launch = await prepare('W1', 'gated');
-    rejected(await reply(launch, 17), 'durable-operation-forbidden');
-    rejected(await reply({ ...launch, expectedOutputs:[] }), 'durable-operation-invalid');
+    rejected(await reply(launch, 17), 'orchestrate-operation-forbidden');
+    rejected(await reply({ ...launch, expectedOutputs:[] }), 'orchestrate-operation-invalid');
     const started = await call(launch);
     assert.ok(Number.isInteger(started.pid) && started.pid > 0);
     assert.deepEqual(await call(launch), started);
@@ -420,7 +420,7 @@ if (process.argv.includes('--map-launch')) {
     assert.equal(settled.outputs[0].id, 'cloned_repository');
     assert.deepEqual(JSON.parse(readFileSync(settled.outputs[0].path, 'utf8')), nativeMap.parameters.clone_request);
     assert.deepEqual(await call(awaiting(launch.parent)), settled);
-    rejected(await reply(awaiting({ ...launch.parent, nodeId:'W2' })), 'durable-operation-invalid');
+    rejected(await reply(awaiting({ ...launch.parent, nodeId:'W2' })), 'orchestrate-operation-invalid');
     const dependencies = [{ nodeId:'W1', outputs:settled.outputs }];
     for (const mode of ['failure', 'invalid']) {
       const attempt = await prepare('W2', mode, dependencies);
@@ -435,9 +435,9 @@ if (process.argv.includes('--map-launch')) {
     const attempt = await prepare('W2', 'startup-failed', dependencies);
     const input = settled.outputs[0].path;
     renameSync(input, input + '.hidden');
-    rejected(await reply(attempt), 'durable-native-node-launch');
+    rejected(await reply(attempt), 'orchestrate-native-node-launch');
     renameSync(input + '.hidden', input);
-    rejected(await reply(attempt), 'durable-native-node-launch');
+    rejected(await reply(attempt), 'orchestrate-native-node-launch');
     blocked(await call(awaiting(attempt.parent)));
     assert.ok(!existsSync('starts-startup-failed'));
     assert.equal(readFileSync('starts-gated', 'utf8'), 'started\n');
@@ -590,6 +590,13 @@ async fn trigger_validation_accepts_durable_map_parameters() {
     missing["parameters"]["clone_request"].as_object_mut().unwrap().remove("parent_directory");
     let response = post_json_over_tcp(server.addr(), "/api/triggers/validate-action", &json!({"action": missing}).to_string()).await;
     assert_eq!(response.status, 400, "{}", response.body);
+
+    drop(server);
+    setup.fixture.remove_native_workflow();
+    let server = Backend::start(&setup.fixture, &setup.source).await;
+    let response = post_json_over_tcp(server.addr(), "/api/triggers/validate-action", &json!({"action": action}).to_string()).await;
+    assert_eq!(body(response, 400)["code"], "durable-workflow-not-configured");
+    assert_eq!(body(get_over_tcp(server.addr(), CREATE).await, 200)["chats"], json!([]));
 }
 
 #[tokio::test]
@@ -620,7 +627,7 @@ async fn durable_trigger_starts_a_manager_map() {
     let deadline = std::time::Instant::now() + Duration::from_secs(8);
     let mut manager = None;
     while std::time::Instant::now() < deadline {
-        let response = get_over_tcp(server.addr(), "/api/chats/pi-durable").await;
+        let response = get_over_tcp(server.addr(), "/api/chats/orchestrate").await;
         if response.status == 200 {
             let body: Value = serde_json::from_str(&response.body).unwrap();
             if let Some(chat) = body["chats"].as_array().and_then(|chats| chats.iter().find(|chat| chat["name"].as_str().is_some_and(|name| name.contains("Trigger map")))) {
@@ -632,8 +639,181 @@ async fn durable_trigger_starts_a_manager_map() {
     }
     let manager = manager.expect("durable trigger manager did not start");
     let id = manager["chatId"].as_str().unwrap();
-    let release = post_json_over_tcp(server.addr(), &format!("/api/chats/pi-durable/{id}/release"), &json!({"runId": manager["runId"]}).to_string()).await;
-    assert_eq!(release.status, 200, "{}", release.body);
+    let manager_url = format!("{CREATE}/{id}");
+    let manager_view = body(get_over_tcp(server.addr(), &manager_url).await, 200);
+    assert_eq!(manager_view["purpose"], "manager");
+    assert_eq!(manager_view["sourceTaskId"], "manager");
+    assert_eq!(manager_view["zoneId"], "runtime-zone");
+    let process = OwnedNode::open(&manager);
+    body(post_json_over_tcp(server.addr(), &format!("{manager_url}/release"), &json!({"runId":manager["runId"]}).to_string()).await, 200);
+    process.assert_exited().await;
+    let resumed = body(post_json_over_tcp(server.addr(), &format!("{manager_url}/resume"), "{}").await, 201);
+    let process = OwnedNode::open(&resumed);
+    assert_eq!(resumed["conversationId"], manager["conversationId"]);
+    assert_eq!(resumed["messages"][0]["text"], "Trigger input");
+    assert_eq!(resumed["messages"][1]["text"], "Read the parameter");
+    let parameters: Value = serde_json::from_str(resumed["messages"][2]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(parameters, json!({"clone_request":{"github_url":"https://github.com/example/repo","parent_directory":zone}}));
+    body(post_json_over_tcp(server.addr(), &format!("{manager_url}/release"), &json!({"runId":resumed["runId"]}).to_string()).await, 200);
+    process.assert_exited().await;
+    drop(server);
+    setup.fixture.close();
+}
+
+#[tokio::test]
+async fn durable_trigger_launches_and_messages_one_native_chief() {
+    use chrono::{DateTime, Utc};
+    use herdr_bot::trigger::{Clock, ClockSample, start_with_clock};
+    use std::{future::pending, sync::Arc};
+    use tokio::sync::mpsc;
+
+    struct TriggerClock(ClockSample, mpsc::UnboundedReceiver<ClockSample>);
+    impl Clock for TriggerClock {
+        fn sample(&self) -> ClockSample { self.0 }
+        async fn sleep(&mut self, _: Duration) {
+            self.0 = match self.1.recv().await { Some(sample) => sample, None => pending().await };
+        }
+    }
+
+    const PEER: &str = r#"
+import assert from 'node:assert/strict';
+import { appendFileSync, existsSync, writeFileSync } from 'node:fs';
+import { createInterface } from 'node:readline';
+import { setTimeout } from 'node:timers/promises';
+const lines = createInterface({ input: process.stdin })[Symbol.asyncIterator]();
+const { chatId, runId, database, conversationId = 1, nativeWorkflow, nativeMap, model, thinking } = JSON.parse((await lines.next()).value);
+assert.ok(nativeWorkflow.module);
+assert.equal(nativeMap, undefined);
+assert.equal(model, 'fixture/mechanical');
+assert.equal(thinking, 'high');
+const send = frame => process.stdout.write(JSON.stringify({ chatId, runId, ...frame }) + '\n');
+if (!existsSync(database)) writeFileSync(database, 'owned fixture conversation');
+appendFileSync('chief-starts.jsonl', JSON.stringify({ chatId, runId }) + '\n');
+while (!existsSync('chief-ready')) await setTimeout(5);
+send({ type: 'ready', conversationId, pid: process.pid });
+for await (const line of lines) {
+  const { type, commandId, requestId, text } = JSON.parse(line);
+  if (type === 'resume') continue;
+  assert.equal(type, 'input');
+  appendFileSync('chief-input.jsonl', JSON.stringify({ chatId, runId, requestId, text }) + '\n');
+  send({ type: 'inputAccepted', commandId, submissionId: commandId });
+  send({ type: 'inputCompleted', requestId });
+}
+"#;
+
+    let setup = SchedulerFixture::with_driver(PEER);
+    let fixture = &setup.fixture;
+    let config = Config::load(&setup.source).unwrap();
+    let sessions = Arc::new(herdr_bot::sessions::SessionsState::with_policy(config.sessions.policy()));
+    let (app, state) = herdr_bot::app_with_state(&config, Arc::new(herdr_bot::SystemPowerOff), sessions);
+    let server = TestServer::start_with_state(app, &state).await;
+    let addr = server.addr();
+    body(post_json_over_tcp(addr, "/api/zones", &json!({"id":"runtime-zone", "path":fixture.path("zone")}).to_string()).await, 200);
+    let tasks = body(post_json_over_tcp(addr, "/api/tasks", &json!({"name":"Fixture Chief", "chatName":"Default Chief", "taskType":"chief",
+        "agent":"pi-durable", "model":"gpt-6.2-sol", "thinking":"high", "prompt":"not the snapshotted prompt"}).to_string()).await, 200);
+    let task = tasks["tasks"].as_array().unwrap().iter().find(|task| task["name"] == "Fixture Chief").unwrap();
+    fs::write(config.scheduler.bot_directory.join("chief.json"), json!({"id":"chief", "name":"Chief", "when":"",
+        "description":"", "input_rule":"", "output_rule":"", "task_id":task["id"]}).to_string()).unwrap();
+    let manual = json!({"taskId":task["id"], "zoneId":"runtime-zone", "purpose":"chief"}).to_string();
+    let brief = fixture.path("zone").join("brief.txt");
+    fs::write(&brief, "real named material").unwrap();
+    let call = |text| json!({"type":"call_bot", "bot_id":"chief", "zone_id":"runtime-zone", "input":text,
+        "file_inputs":[{"id":"brief", "zone_id":"runtime-zone", "path":"brief.txt"}],
+        "task_launch":{"agent":"pi-durable", "model":"gpt-6.2-sol", "thinking":"high", "prompt":"Scheduled instructions", "chatNameRule":"Scheduled Chief"}});
+    let current = |text| json!({"type":"send_message", "target":{"type":"current_chief"}, "input":text});
+    let fallback = |error, action| json!({"on":{"domain":"chat", "error":error}, "action":action});
+    let origin: DateTime<Utc> = "2099-02-01T00:00:00Z".parse().unwrap();
+    let wall = |second| origin + chrono::Duration::seconds(second);
+    let rule = |id, second, action, fallbacks| json!({
+        "id":id,"enabled":true,"condition":{"type":"once","at":wall(second).to_rfc3339()},"action":action,"fallbacks":fallbacks,
+    });
+    let from_absent = rule("absent", 1, current("must not be replayed"), json!([fallback("ChiefAbsent", call("  first input\nkeep whitespace  "))]));
+    let occupied = rule("occupied", 2, call("must not launch another chief"), json!([fallback("ChiefAlreadyExists", current("occupied fallback input"))]));
+    let mut fixed = rule("fixed", 3, current("send once to the explicit Chat"), json!([]));
+    fs::write(fixture.path("meta-data/triggers.json"), json!([from_absent, occupied, fixed]).to_string()).unwrap();
+    let (ticks, samples) = mpsc::unbounded_channel();
+    start_with_clock(state, TriggerClock(ClockSample::new(origin, Duration::ZERO), samples));
+    let tick = |second| ticks.send(ClockSample::new(wall(second), Duration::from_secs(second as u64))).unwrap();
+    let wait_records = |file: &str, count| {
+        let path = fixture.path(file);
+        async move {
+            timeout(WAIT, async {
+                loop {
+                    let records = fs::read_to_string(&path).unwrap_or_default().lines()
+                        .filter_map(|line| serde_json::from_str::<Value>(line).ok()).collect::<Vec<_>>();
+                    if records.len() >= count { return records; }
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            }).await.unwrap_or_else(|_| panic!("missing native records in {path:?}"))
+        }
+    };
+    let claim = || async { body(get_over_tcp(addr, "/api/chief").await, 200)["current"].clone() };
+
+    tick(1);
+    let starts = wait_records("zone/chief-starts.jsonl", 1).await;
+    let id = starts[0]["chatId"].as_str().unwrap();
+    let run_id = &starts[0]["runId"];
+    let url = format!("{CREATE}/{id}");
+    assert_eq!(claim().await["phase"], "starting");
+    body(post_json_over_tcp(addr, CREATE, &manual).await, 409);
+    fs::write(fixture.path("zone/chief-ready"), "").unwrap();
+    let initial = wait_records("zone/chief-input.jsonl", 1).await;
+    assert_eq!(initial[0]["text"], format!("Scheduled instructions\n\n[Named file inputs]\nbrief: {}\n[/Named file inputs]\n\n  first input\nkeep whitespace  ", brief.display()));
+    let active = body(get_over_tcp(addr, &url).await, 200);
+    let process = OwnedNode::open(&active);
+    assert_eq!(active["purpose"], "chief");
+    assert_eq!(active["sourceTaskId"], task["id"]);
+    assert_eq!(active["name"], "Scheduled Chief");
+    assert_eq!(claim().await["target"]["chatId"], id);
+
+    let doc = body(get_over_tcp(addr, "/api/triggers").await, 200);
+    fixed["action"]["target"] = json!({"type":"chat", "chat_id":id});
+    body(post_json_over_tcp(addr, "/api/triggers/save", &json!({"revision":doc["revision"],"index":2,"definition":fixed}).to_string()).await, 200);
+    tick(2);
+    assert_eq!(wait_records("zone/chief-input.jsonl", 2).await[1]["text"], "occupied fallback input");
+    tick(3);
+    let records = wait_records("zone/chief-input.jsonl", 3).await;
+    assert_eq!(records.iter().map(|input| input["text"].as_str().unwrap()).collect::<Vec<_>>(), [
+        initial[0]["text"].as_str().unwrap(), "occupied fallback input", "send once to the explicit Chat",
+    ]);
+    assert!(records.iter().all(|input| input["chatId"] == id && input["runId"] == *run_id));
+    assert_ne!(records[0]["requestId"], records[1]["requestId"]);
+    assert_ne!(records[1]["requestId"], records[2]["requestId"]);
+    assert_eq!(body(get_over_tcp(addr, CREATE).await, 200)["chats"].as_array().unwrap().len(), 1);
+
+    body(post_json_over_tcp(addr, &format!("{url}/release"), &json!({"runId":run_id}).to_string()).await, 200);
+    process.assert_exited().await;
+    assert!(claim().await.is_null());
+    fs::remove_file(fixture.path("zone/chief-ready")).unwrap();
+    let resume_url = format!("{url}/resume");
+    let restore = tokio::spawn(async move { post_json_over_tcp(addr, &resume_url, "{}").await });
+    let starts = wait_records("zone/chief-starts.jsonl", 2).await;
+    assert_eq!(starts[1]["chatId"], id);
+    assert_ne!(starts[1]["runId"], *run_id);
+    assert_eq!(claim().await["phase"], "resuming");
+    body(post_json_over_tcp(addr, CREATE, &manual).await, 409);
+    fs::write(fixture.path("zone/chief-ready"), "").unwrap();
+    let resumed = body(timeout(WAIT, restore).await.unwrap().unwrap(), 201);
+    let process = OwnedNode::open(&resumed);
+    assert_eq!(resumed["chatId"], id);
+    assert_eq!(claim().await["target"]["chatId"], id);
+    body(post_json_over_tcp(addr, &format!("{url}/release"), &json!({"runId":resumed["runId"]}).to_string()).await, 200);
+    process.assert_exited().await;
+    assert_eq!(wait_records("zone/chief-input.jsonl", 3).await, records);
+    assert_eq!(wait_records("zone/chief-starts.jsonl", 2).await, starts);
+
+    let mut silent: Value = serde_json::from_str(&manual).unwrap();
+    silent["sendInitialMessage"] = json!(false);
+    silent["input"] = json!("unsent chief draft");
+    let chief = body(post_json_over_tcp(addr, CREATE, &silent.to_string()).await, 201);
+    let process = OwnedNode::open(&chief);
+    assert_eq!(claim().await["target"]["chatId"], chief["chatId"]);
+    let release = format!("{CREATE}/{}/release", chief["chatId"].as_str().unwrap());
+    body(post_json_over_tcp(addr, &release, &json!({"runId":chief["runId"]}).to_string()).await, 200);
+    process.assert_exited().await;
+    assert_eq!(wait_records("zone/chief-input.jsonl", 3).await, records);
+    drop(server);
+    setup.fixture.close();
 }
 
 // Pi/OMP node-chat calls these routes for context, approval and reports. They
@@ -687,6 +867,310 @@ async fn native_node_routes_round_trip_context_approve_and_report() {
 
     let id = manager_id;
     body(post_json_over_tcp(server.addr(), &format!("{CREATE}/{id}/release"), &json!({"runId": manager["runId"]}).to_string()).await, 200);
+    drop(server);
+    setup.fixture.close();
+}
+
+// The focused watch is a CLI protocol fact: one focus command at a time, and
+// conversation frames carry their own conversationId so the backend can replace
+// the body instead of appending two conversations.
+const FOCUS_DRIVER: &str = r#"
+import assert from 'node:assert/strict';
+import { writeFileSync } from 'node:fs';
+import { createInterface } from 'node:readline';
+const lines = createInterface({ input: process.stdin })[Symbol.asyncIterator]();
+const init = JSON.parse((await lines.next()).value);
+const { chatId, runId, database, nativeMap } = init;
+const send = frame => new Promise(resolve => process.stdout.write(JSON.stringify({ chatId, runId, ...frame }) + '\n', resolve));
+const conversations = new Map([
+  [17, [{ entryId:1, role:'user', text:'Root manager question' }, { entryId:2, role:'assistant', text:'Root manager answer' }]],
+  [23, [{ entryId:11, role:'user', text:'Child manager question' }, { entryId:12, role:'assistant', text:'Child manager answer' }]],
+]);
+if (process.argv.includes('--history')) {
+  const target = init.historyConversationId ?? 17;
+  if (!conversations.has(target)) {
+    await send({ type:'error', code:'storage-incomplete' });
+    process.exit(1);
+  }
+  await send({ type:'conversation', conversationId:target, messages:conversations.get(target), tools:[], streamingText:'', working:false });
+  await send({ type:'historyEnd', conversationId:target });
+} else {
+  assert.ok(nativeMap);
+  if (init.conversationId === undefined) {
+    writeFileSync(database, JSON.stringify({ receipt:{ launchId:chatId, callId:`scheduler:${chatId}`, conversationId:17, anchorConversationId:11 } }), { flag:'wx' });
+  }
+  await send({ type:'ready', pid:process.pid, conversationId:11, managerConversationId:17 });
+  const calls = [
+    { callId:'root-call', mapTitle:'Focus root map', conversationId:17, status:'active', outputs:[], nodes:[] },
+    { callId:'child-call', parentCallId:'root-call', mapTitle:'Focus child map', conversationId:23, status:'active', outputs:[], nodes:[] },
+  ];
+  await send({ type:'nativeProjection', confirmations:[], calls, phases:[
+    { conversationId:11, phase:'idle' },
+    { conversationId:17, phase:'generating' },
+    { conversationId:23, phase:'tools' },
+  ] });
+  await send({ type:'conversation', conversationId:17, messages:conversations.get(17), tools:[], streamingText:'', working:false });
+  const commands = [];
+  for await (const line of lines) {
+    const frame = JSON.parse(line);
+    commands.push(frame);
+    writeFileSync('focus-commands.json', JSON.stringify(commands));
+    if (frame.type === 'focus') {
+      if (frame.conversationId === 17 || frame.conversationId === 23) {
+        await send({ type:'focusApplied', commandId:frame.commandId, applied:true, conversationId:frame.conversationId });
+        if (frame.conversationId === 23) {
+          // A delayed frame from the conversation that was focused before the switch.
+          await send({ type:'conversation', conversationId:17, messages:[{ entryId:999, role:'assistant', text:'Late root frame' }],
+            tools:[], streamingText:'', working:false });
+        }
+        await send({ type:'conversation', conversationId:frame.conversationId, messages:conversations.get(frame.conversationId), tools:[], streamingText:'', working:false });
+        if (frame.conversationId === 23) await send({ type:'nativeProjection', confirmations:[], calls, phases:[
+          { conversationId:11, phase:'idle' },
+          { conversationId:17, phase:'waiting' },
+          { conversationId:23, phase:'tools' },
+        ] });
+      } else {
+        await send({ type:'focusApplied', commandId:frame.commandId, applied:false });
+      }
+      continue;
+    }
+    if (frame.type === 'abort') {
+      await send({ type:'abortFinished', commandId:frame.commandId, aborted:true });
+      continue;
+    }
+    if (frame.type === 'input') {
+      await send({ type:'inputAccepted', commandId:frame.commandId, submissionId:1 });
+      continue;
+    }
+    assert.equal(frame.type, 'resume');
+  }
+}
+await lines.return();
+"#;
+
+async fn wait_for_view(server: &Backend, id: &str, predicate: impl Fn(&Value) -> bool) -> Value {
+    timeout(WAIT, async {
+        loop {
+            let view = body(get_over_tcp(server.addr(), &format!("{CREATE}/{id}")).await, 200);
+            if predicate(&view) { return view; }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }).await.expect("view did not reach the expected state")
+}
+
+fn message_texts(view: &Value) -> Vec<&str> {
+    view["messages"].as_array().unwrap().iter().map(|message| message["text"].as_str().unwrap()).collect()
+}
+
+#[tokio::test]
+async fn native_scheduler_focus_switches_one_conversation_watch_and_reads_only_it() {
+    // P3/P5/P20/P28: focus is one command targeting one conversation, its
+    // frames replace the body, history can read that conversation alone, and
+    // the run-level abort still aborts the Chat.
+    let setup = SchedulerFixture::with_driver(FOCUS_DRIVER);
+    fs::write(&setup.map, setup.definition("Focus request").to_string()).unwrap();
+    let server = setup.start().await;
+    let preview = post_json_over_tcp(server.addr(), PREVIEW, &options(REQUEST).to_string()).await;
+    assert_eq!(preview.status, 200, "{}", preview.body);
+    let manager = approve(&server, &launch_commit_path(&preview)).await["chat"].clone();
+    let process = OwnedNode::open(&manager);
+    let id = manager["chatId"].as_str().unwrap();
+    let url = format!("{CREATE}/{id}");
+    let run_id = manager["runId"].as_str().unwrap();
+    let ready = wait_for_view(&server, id, |view| view["workflow"]["calls"].as_array().is_some_and(|calls| calls.len() == 2)
+        && view["phases"].as_array().is_some_and(|phases| phases.len() == 3)).await;
+    assert_eq!(ready["conversationId"], 17);
+    assert_eq!(ready["focusedConversationId"], 17);
+    assert_eq!(message_texts(&ready), ["Root manager question", "Root manager answer"]);
+    assert_eq!(ready["phases"], json!([
+        {"conversationId":11,"phase":"idle"},
+        {"conversationId":17,"phase":"generating"},
+        {"conversationId":23,"phase":"tools"},
+    ]));
+    let pid = ready["pid"].clone();
+
+    let focus = post_json_over_tcp(server.addr(), &format!("{url}/focus"), &json!({"runId":run_id,"conversationId":23}).to_string()).await;
+    let receipt = body(focus, 200);
+    assert_eq!(receipt["conversationId"], 23);
+    let child = wait_for_view(&server, id, |view| view["focusedConversationId"] == 23 &&
+        view["messages"].as_array().is_some_and(|messages| !messages.is_empty()) &&
+        view["phases"].as_array().is_some_and(|phases| phases[1]["phase"] == "waiting")).await;
+    assert_eq!(message_texts(&child), ["Child manager question", "Child manager answer"],
+        "a delayed frame for the old focus must not enter the new body");
+    assert_eq!(child["phases"], json!([
+        {"conversationId":11,"phase":"idle"},
+        {"conversationId":17,"phase":"waiting"},
+        {"conversationId":23,"phase":"tools"},
+    ]), "an unfocused conversation keeps publishing its phase");
+    assert_eq!(child["pid"], pid, "focus must not create a second process");
+    assert_eq!(child["working"], false);
+    let active = body(get_over_tcp(server.addr(), "/api/chats/orchestrate").await, 200);
+    assert_eq!(active["chats"].as_array().unwrap().len(), 1, "focus must not create a second Chat");
+    assert_eq!(active["chats"][0]["chatId"], id);
+
+    let duplicate = post_json_over_tcp(server.addr(), &format!("{url}/focus"), &json!({"runId":run_id,"conversationId":23}).to_string()).await;
+    let duplicate = body(duplicate, 200);
+    assert_eq!(duplicate["conversationId"], 23);
+    let unchanged = body(get_over_tcp(server.addr(), &format!("{CREATE}/{id}")).await, 200);
+    assert_eq!(unchanged["focusedConversationId"], 23);
+    assert_eq!(message_texts(&unchanged), ["Child manager question", "Child manager answer"],
+        "a repeated focus must not reset the body");
+
+    let commands: Value = serde_json::from_str(&fs::read_to_string(setup.fixture.path("zone/focus-commands.json")).unwrap()).unwrap();
+    let focus_commands: Vec<_> = commands.as_array().unwrap().iter().filter(|command| command["type"] == "focus").collect();
+    assert_eq!(focus_commands.len(), 1);
+    assert_eq!(focus_commands[0].get("conversationId").and_then(Value::as_u64), Some(23));
+    assert!(!commands.as_array().unwrap().iter().any(|command| command["type"] == "abort"),
+        "switching focus must not abort the previous conversation");
+    let history = body(get_over_tcp(server.addr(), &format!("{CREATE}/history/{id}?conversationId=23")).await, 200);
+    assert_eq!(history["transcriptConversationId"], 23);
+    assert_eq!(message_texts(&history), ["Child manager question", "Child manager answer"]);
+
+    let unknown = post_json_over_tcp(server.addr(), &format!("{url}/focus"), &json!({"runId":run_id,"conversationId":999}).to_string()).await;
+    let unknown = body(unknown, 400);
+    assert_eq!(unknown["code"], "orchestrate-focus-unknown");
+    let unchanged = wait_for_view(&server, id, |view| view["focusedConversationId"] == 23).await;
+    assert_eq!(message_texts(&unchanged), ["Child manager question", "Child manager answer"]);
+    let wrong_run = post_json_over_tcp(server.addr(), &format!("{url}/focus"), &json!({"runId":"other-run","conversationId":17}).to_string()).await;
+    assert_eq!(body(wrong_run, 409)["code"], "orchestrate-run-mismatch");
+
+    let root = post_json_over_tcp(server.addr(), &format!("{url}/focus"), &json!({"runId":run_id,"conversationId":17}).to_string()).await;
+    assert_eq!(body(root, 200)["conversationId"], 17);
+    let root = wait_for_view(&server, id, |view| view["focusedConversationId"] == 17 &&
+        view["messages"].as_array().is_some_and(|messages| !messages.is_empty())).await;
+    assert_eq!(message_texts(&root), ["Root manager question", "Root manager answer"]);
+
+    let child = post_json_over_tcp(server.addr(), &format!("{url}/focus"), &json!({"runId":run_id,"conversationId":23}).to_string()).await;
+    assert_eq!(body(child, 200)["conversationId"], 23);
+    wait_for_view(&server, id, |view| view["focusedConversationId"] == 23 &&
+        view["messages"].as_array().is_some_and(|messages| !messages.is_empty())).await;
+    let abort = post_json_over_tcp(server.addr(), &format!("{url}/abort"), &json!({"runId":run_id}).to_string()).await;
+    body(abort, 200);
+    let aborted = wait_for_view(&server, id, |view| view["abortCompleted"] == true).await;
+    assert_eq!(aborted["focusedConversationId"], 23, "abort stays on the run, not the focused child");
+    assert_eq!(aborted["status"], "ready");
+
+    body(post_json_over_tcp(server.addr(), &format!("{url}/release"), &json!({"runId":run_id}).to_string()).await, 200);
+    process.assert_exited().await;
+    assert_eq!(body(get_over_tcp(server.addr(), "/api/chats/orchestrate").await, 200)["chats"], json!([]));
+    drop(server);
+    setup.fixture.close();
+}
+
+#[tokio::test]
+async fn native_scheduler_restart_and_resume_start_from_the_root_conversation() {
+    // P6: focus is runtime state only. Releasing, restarting the backend and
+    // resuming the Chat starts again from the Chat's own conversation.
+    let setup = SchedulerFixture::with_driver(FOCUS_DRIVER);
+    fs::write(&setup.map, setup.definition("Restart request").to_string()).unwrap();
+    let server = setup.start().await;
+    let preview = post_json_over_tcp(server.addr(), PREVIEW, &options(REQUEST).to_string()).await;
+    assert_eq!(preview.status, 200, "{}", preview.body);
+    let manager = approve(&server, &launch_commit_path(&preview)).await["chat"].clone();
+    let process = OwnedNode::open(&manager);
+    let id = manager["chatId"].as_str().unwrap();
+    let url = format!("{CREATE}/{id}");
+    let old_run = manager["runId"].as_str().unwrap();
+    let ready = wait_for_view(&server, id, |view| view["focusedConversationId"] == 17 &&
+        view["messages"].as_array().is_some_and(|messages| !messages.is_empty())).await;
+    assert_eq!(ready["conversationId"], 17);
+    body(post_json_over_tcp(server.addr(), &format!("{url}/focus"),
+        &json!({"runId":old_run,"conversationId":23}).to_string()).await, 200);
+    wait_for_view(&server, id, |view| view["focusedConversationId"] == 23 &&
+        view["messages"].as_array().is_some_and(|messages| !messages.is_empty())).await;
+    body(post_json_over_tcp(server.addr(), &format!("{url}/release"),
+        &json!({"runId":old_run}).to_string()).await, 200);
+    process.assert_exited().await;
+    drop(server);
+
+    let server = Backend::start(&setup.fixture, &setup.source).await;
+    let resumed = body(post_json_over_tcp(server.addr(), &format!("{url}/resume"), "{}").await, 201);
+    let process = OwnedNode::open(&resumed);
+    assert_ne!(resumed["runId"], old_run);
+    let resumed = wait_for_view(&server, id, |view| view["focusedConversationId"] == 17 &&
+        view["messages"].as_array().is_some_and(|messages| !messages.is_empty())).await;
+    assert_eq!(resumed["conversationId"], 17);
+    assert_eq!(resumed["focusedConversationId"], 17, "Resume must not restore the old focused conversation");
+    assert_eq!(message_texts(&resumed), ["Root manager question", "Root manager answer"]);
+    body(post_json_over_tcp(server.addr(), &format!("{url}/release"),
+        &json!({"runId":resumed["runId"]}).to_string()).await, 200);
+    process.assert_exited().await;
+    drop(server);
+    setup.fixture.close();
+}
+
+#[tokio::test]
+async fn native_scheduler_input_forwards_an_optional_conversation_target_inside_the_run() {
+    // P4/P16/P21/P28: input may target a Map manager conversation from the same
+    // run; root input keeps targeting the visible root; a conversation outside
+    // the run is rejected before it reaches the CLI; no Chat or process appears.
+    let setup = SchedulerFixture::with_driver(FOCUS_DRIVER);
+    fs::write(&setup.map, setup.definition("Input request").to_string()).unwrap();
+    let server = setup.start().await;
+    let preview = post_json_over_tcp(server.addr(), PREVIEW, &options(REQUEST).to_string()).await;
+    let manager = approve(&server, &launch_commit_path(&preview)).await["chat"].clone();
+    let process = OwnedNode::open(&manager);
+    let id = manager["chatId"].as_str().unwrap();
+    let url = format!("{CREATE}/{id}");
+    let run_id = manager["runId"].as_str().unwrap();
+    let ready = wait_for_view(&server, id, |view| view["workflow"]["calls"].as_array().is_some_and(|calls| calls.len() == 2)).await;
+    assert_eq!(ready["focusedConversationId"], 17);
+    assert_eq!(message_texts(&ready), ["Root manager question", "Root manager answer"]);
+    let pid = ready["pid"].clone();
+    let commands = || -> Value {
+        serde_json::from_str(&fs::read_to_string(setup.fixture.path("zone/focus-commands.json")).unwrap()).unwrap()
+    };
+    let input_frame = |request_id: &str| commands().as_array().unwrap().iter()
+        .find(|frame| frame["requestId"] == request_id).cloned();
+
+    let child = post_json_over_tcp(server.addr(), &format!("{url}/input"),
+        &json!({"runId":run_id,"requestId":"child-input","text":"补充子 manager 指示","conversationId":23}).to_string()).await;
+    let receipt = body(child, 202);
+    assert_eq!(receipt["requestId"], "child-input");
+    assert_eq!(receipt["submissionId"].as_u64(), Some(1));
+    let child_frame = input_frame("child-input").expect("child input command");
+    assert_eq!(child_frame["type"], "input");
+    assert_eq!(child_frame["conversationId"].as_u64(), Some(23));
+    assert_eq!(child_frame["text"], "补充子 manager 指示");
+    let unchanged = wait_for_view(&server, id, |view| view["focusedConversationId"] == 17).await;
+    assert_eq!(message_texts(&unchanged), ["Root manager question", "Root manager answer"],
+        "input to a child conversation leaves the visible root body alone");
+
+    let root = post_json_over_tcp(server.addr(), &format!("{url}/input"),
+        &json!({"runId":run_id,"requestId":"root-input","text":"补充根 manager 指示","conversationId":17}).to_string()).await;
+    body(root, 202);
+    assert_eq!(input_frame("root-input").unwrap()["conversationId"].as_u64(), Some(17));
+
+    let visible = post_json_over_tcp(server.addr(), &format!("{url}/input"),
+        &json!({"runId":run_id,"requestId":"visible-input","text":"默认目标"}).to_string()).await;
+    body(visible, 202);
+    assert!(input_frame("visible-input").unwrap()["conversationId"].is_null(),
+        "omitting the optional target keeps the visible conversation");
+
+    let unknown = post_json_over_tcp(server.addr(), &format!("{url}/input"),
+        &json!({"runId":run_id,"requestId":"unknown-input","text":"未知目标","conversationId":999}).to_string()).await;
+    assert_eq!(body(unknown, 400)["code"], "orchestrate-input-unknown");
+    assert!(input_frame("unknown-input").is_none(), "unknown target never reaches the CLI");
+    let wrong_run = post_json_over_tcp(server.addr(), &format!("{url}/input"),
+        &json!({"runId":"other-run","requestId":"wrong-run","text":"other run","conversationId":17}).to_string()).await;
+    assert_eq!(body(wrong_run, 409)["code"], "orchestrate-run-not-ready");
+
+    body(post_json_over_tcp(server.addr(), &format!("{url}/focus"), &json!({"runId":run_id,"conversationId":23}).to_string()).await, 200);
+    let child = wait_for_view(&server, id, |view| view["focusedConversationId"] == 23 &&
+        view["messages"].as_array().is_some_and(|messages| !messages.is_empty())).await;
+    assert_eq!(message_texts(&child), ["Child manager question", "Child manager answer"]);
+    body(post_json_over_tcp(server.addr(), &format!("{url}/focus"), &json!({"runId":run_id,"conversationId":17}).to_string()).await, 200);
+    let root = wait_for_view(&server, id, |view| view["focusedConversationId"] == 17 &&
+        view["messages"].as_array().is_some_and(|messages| !messages.is_empty())).await;
+    assert_eq!(message_texts(&root), ["Root manager question", "Root manager answer"],
+        "the root conversation body is unchanged after child input and focus");
+    assert_eq!(root["pid"], pid, "input must not create a second process");
+    assert_eq!(body(get_over_tcp(server.addr(), "/api/chats/orchestrate").await, 200)["chats"].as_array().unwrap().len(), 1,
+        "input must not create a second Chat");
+
+    body(post_json_over_tcp(server.addr(), &format!("{url}/release"), &json!({"runId":run_id}).to_string()).await, 200);
+    process.assert_exited().await;
+    assert_eq!(body(get_over_tcp(server.addr(), "/api/chats/orchestrate").await, 200)["chats"], json!([]));
     drop(server);
     setup.fixture.close();
 }

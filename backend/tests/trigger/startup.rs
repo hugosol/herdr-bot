@@ -228,12 +228,11 @@ async fn startup_uses_one_snapshot_per_backend_run_without_a_browser() {
 async fn startup_preserves_named_files_input_and_task_environment() {
     let fixture = Fixture::new();
     let meta = fixture.path().join("meta-data");
-    fs::create_dir(&meta).unwrap();
-    let extension = meta.join("startup-owned.ts");
+    let package = crate::common::write_suite(&meta.join("suites"), "startup-omp", json!({
+        "name":"Startup","harness":"omp","extensions":["startup-owned.ts"]
+    }));
+    let extension = package.join("startup-owned.ts");
     fs::write(&extension, "// owned environment fixture").unwrap();
-    fs::write(meta.join("suites.json"), json!({"suites":[{
-        "id":"startup-omp","name":"Startup · OMP","harness":"omp","extensions":["startup-owned.ts"]
-    }]}).to_string()).unwrap();
     let (source_task, _) = fixture.configure_bots(json!({
         "suite":"startup-omp","model":"gpt-6.1-sol","thinking":"high","skill":"teach"
     })).await;
@@ -262,6 +261,8 @@ async fn startup_preserves_named_files_input_and_task_environment() {
     let native = calls.iter().find(|call| call["kind"] == "agent_start").unwrap();
     let args = native["args"].as_array().unwrap();
     assert_eq!(native["agent_kind"], "omp");
+    assert!(args.contains(&json!("--no-skills")));
+    assert!(!fixture.path().join(".data/suites").exists());
     assert!(args.windows(4).any(|args| args == ["--model", "openai-codex/gpt-6.1-sol", "--thinking", "high"]));
     for expected in [extension, crate::common::test_metadata_file().with_file_name("omp-connect-bot.ts")] {
         assert_eq!(args.windows(2).filter(|args| args[0] == "--extension" && args[1] == json!(expected)).count(), 1, "{args:?}");

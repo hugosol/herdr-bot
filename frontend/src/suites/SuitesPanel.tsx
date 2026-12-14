@@ -1,68 +1,25 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { suiteRequest, type OmpSkillSource, type Suite, type SuiteList } from '../controllers/suiteController'
+import {
+  checkSuite, harnessLabels, nativeFiles, readSuite, suiteRequest, SuiteRequestError,
+  type Suite, type SuiteList, type SuitePackage,
+} from '../controllers/suiteController'
+import { createEditor, editPackage, hasChanges, packageChanges, type Editor } from './suiteDraft'
+import { SuiteFields } from './SuiteFields'
 import './suites.css'
-import { ResourceCatalog, ResourceChoices } from './SuiteResources'
-import type { ResourceKind } from '../controllers/suiteController'
 
-type Harness = Suite['harness']
-type Resources = { skills: string; extensions: string; mcp: string[] }
-type Draft = {
-  id: string; name: string; harness: Harness
-  omp: Resources & { skillCollections: string; lsp: string[]; dap: string[] }
-  pi: Resources & { prompts: string; codemode: 'on' | 'only' }
-}
-const harnessLabels = { omp: 'OMP', pi: 'Pi' } as const
-const emptyResources: Resources = { skills: '', extensions: '', mcp: [] }
-const emptyDraft: Draft = {
-  id: '', name: '', harness: 'omp',
-  omp: { ...emptyResources, skillCollections: '', lsp: [], dap: [] },
-  pi: { ...emptyResources, prompts: '', codemode: 'on' },
-}
-function draftFrom(suite: Suite): Draft {
-  const { id, name, harness } = suite
-  const resources = { extensions: suite.extensions.join('\n'), mcp: suite.mcp }
-  if (suite.harness === 'omp') {
-    const paths: Record<OmpSkillSource['kind'], string[]> = { collection: [], skill: [] }
-    for (const { kind, path } of suite.skills) paths[kind].push(path)
-    return { ...emptyDraft, id, name, harness, omp: {
-      ...resources, skills: paths.skill.join('\n'), skillCollections: paths.collection.join('\n'),
-      lsp: suite.lsp, dap: suite.dap,
-    } }
-  }
-  return { ...emptyDraft, id, name, harness, pi: {
-    ...resources, skills: suite.skills.join('\n'), prompts: suite.prompts.join('\n'), codemode: suite.codemode,
-  } }
-}
-const lines = (text: string) => text.split(/\r?\n/).map(line => line.trim()).filter(Boolean)
-
-function ompSkillSources(draft: Draft['omp'], previous: OmpSkillSource[]): OmpSkillSource[] {
-  const paths = {
-    collection: new Set(lines(draft.skillCollections)).values(),
-    skill: new Set(lines(draft.skills)).values(),
-  }
-  const skills: OmpSkillSource[] = []
-  // The separate inputs do not display the saved order between kinds.
-  for (const { kind } of previous) {
-    const next = paths[kind].next()
-    if (!next.done) skills.push({ kind, path: next.value })
-  }
-  for (const kind of ['collection', 'skill'] as const) {
-    for (const path of paths[kind]) skills.push({ kind, path })
-  }
-  return skills
-}
-const message = (error: unknown) => error instanceof Error ? error.message : '无法连接 Suite 服务，未确认保存。'
-
-function ResourcePaths({ paths, emptyRow = false }: { paths: string[]; emptyRow?: boolean }) {
-  return paths.length || emptyRow ? <ul className="suites-path-list">{paths.length ? paths.map(path => <li key={path}><code>{path}</code></li>) : <li>无</li>}</ul> : <p className="scope-note">未选择</p>
-}
-
-type Scope = Harness | 'all'
+type Scope = Suite['harness'] | 'all'
 const hosts = ['omp', 'pi'] as const
+type Feedback = { kind: 'error' | 'conflict' | 'notice'; message: string } | { kind: 'check'; warnings: string[] }
 
-function SuiteCatalog({ data, scope, setScope, editing, busy, error, open }: {
-  data: SuiteList | null; scope: Scope; setScope: (scope: Scope) => void
-  editing: string | null; busy: boolean; error: string; open: (suite: Suite) => void
+function ResourcePaths({ paths }: { paths: string[] }) {
+  return paths.length ? <ul className="suites-path-list">
+    {paths.map((path, index) => <li key={index}><code>{path}</code></li>)}
+  </ul> : <p className="scope-note">未选择</p>
+}
+
+function SuiteCatalog({ data, scope, setScope, editing, busy, open, repair }: {
+  data: SuiteList; scope: Scope; setScope: (scope: Scope) => void
+  editing: string | null; busy: boolean; open: (suite: Suite) => void; repair: (id: string) => void
 }) {
   return <section aria-label="Suite 列表" className="suites-list">
     <div className="suites-filters" role="group" aria-label="按宿主筛选">
@@ -70,277 +27,36 @@ function SuiteCatalog({ data, scope, setScope, editing, busy, error, open }: {
         {host === 'all' ? '全部' : harnessLabels[host]}
       </button>)}
     </div>
-    {!data ? <p>{error ? '未能读取 Suite，请重新读取。' : '正在读取 Suite…'}</p> : <div className="suites-groups">
+    <div className="suites-groups">
       {hosts.filter(host => scope === 'all' || scope === host).map(host => {
         const suites = data.suites.filter(suite => suite.harness === host)
         return <section className="suites-group" key={host} aria-label={`${harnessLabels[host]} 工具集`}>
           <header><h3>{harnessLabels[host]} 工具集</h3><span>{suites.length} 个 Suite</span></header>
           {suites.length === 0 ? <p>尚未定义 Suite</p> : suites.map(suite => <button className="suites-row" key={suite.id} type="button" disabled={busy}
             aria-label={`${suite.name} · ${suite.id}`} aria-pressed={editing === suite.id} onClick={() => open(suite)}>
-            <span className="suites-row-identity"><span className="suites-list-name">{suite.name}</span><span className="suites-list-id">{suite.id}</span></span>
-            <span className="suites-list-meta">{suite.skills.length} skill 来源 · {suite.mcp.length} MCP</span>
+            <span className="suites-row-identity"><span className="suites-list-name">{suite.name}</span><span className="suites-host">{harnessLabels[host]}</span></span>
+            <span className="suites-list-id">{suite.id}</span>
+            <span className="suites-list-meta">{suite.skills.length} skill 来源 · {suite.extensions.length} extension</span>
           </button>)}
         </section>
       })}
-    </div>}
+      {data.errors.length > 0 && <section className="suites-group suites-errors" aria-label="配置错误">
+        <h3>配置错误</h3>
+        {data.errors.map(error => <div key={error.id}>
+          <strong>{error.id}</strong><p>{error.message}</p>
+          <button type="button" disabled={busy} onClick={() => repair(error.id)}>修复 {error.id}</button>
+        </div>)}
+      </section>}
+    </div>
   </section>
 }
 
-export function SuitesPanel({ active }: { active: boolean }) {
-  const [data, setData] = useState<SuiteList | null>(null)
-  const [draft, setDraft] = useState<Draft | null>(null)
-  const [editing, setEditing] = useState<string | null>(null)
-  const [scope, setScope] = useState<Scope>('all')
-  const [view, setView] = useState<'suites' | 'resources'>('suites')
-  const resourceGuard = useRef<(() => boolean) | null>(null)
-  const [resourceRevision, setResourceRevision] = useState(0)
-  const createButton = useRef<HTMLButtonElement>(null)
-  const opener = useRef<HTMLElement | null>(null)
-  const editorTitle = useRef<HTMLHeadingElement>(null)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
-  const [notice, setNotice] = useState('')
-  const selected = data?.suites.find(suite => suite.id === editing)
-  const dirty = draft !== null && (!selected || JSON.stringify(draft) !== JSON.stringify(draftFrom(selected)))
-  const missing = data && draft ? (draft.harness === 'omp' ? ['mcp', 'lsp', 'dap'] as const : ['mcp'] as const)
-    .flatMap(kind => {
-      const ids = kind === 'mcp' ? draft[draft.harness].mcp : draft.omp[kind]
-      return ids.filter(id => !data[kind].some(option => option.id === id)).map(id => `${kind.toUpperCase()} / ${id}`)
-    }) : []
-
-  function canLeave() {
-    return !busy && resourceGuard.current?.() !== false && (!dirty || window.confirm('放弃未保存的 Suite 修改？'))
-  }
-
-  useEffect(() => {
-    const leave = (event: BeforeUnloadEvent) => { if (dirty) event.preventDefault() }
-    window.addEventListener('beforeunload', leave)
-    return () => window.removeEventListener('beforeunload', leave)
-  }, [dirty])
-
-  useEffect(() => {
-    if (!active) return
-    let current = true
-    setBusy(true)
-    suiteRequest().then(result => { if (current) { setData(result); setError('') } })
-      .catch(error => { if (current) setError(message(error)) })
-      .finally(() => { if (current) setBusy(false) })
-    return () => { current = false }
-  }, [active])
-
-  function open(suite?: Suite) {
-    if (!canLeave()) return
-    opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    setView('suites')
-    setDraft(suite ? null : { ...emptyDraft, harness: scope === 'pi' ? 'pi' : 'omp' }); setEditing(suite?.id ?? null); setError(''); setNotice('')
-    requestAnimationFrame(() => editorTitle.current?.focus())
-  }
-  function closeEditor() {
-    if (!canLeave()) return
-    setDraft(null); setEditing(null)
-    requestAnimationFrame(() => {
-      const target = opener.current
-      const button = target?.getClientRects().length ? target : createButton.current
-      button?.focus()
-    })
-  }
-  async function reload() {
-    if (!canLeave()) return
-    setBusy(true); setError(''); setNotice('')
-    try {
-      const result = await suiteRequest()
-      setData(result)
-      const selected = result.suites.find(suite => suite.id === editing)
-      setDraft(null)
-      if (!selected) setEditing(null)
-      setResourceRevision(value => value + 1)
-      setNotice('已从权威文件重新读取。')
-    } catch (error) { setError(message(error)) }
-    finally { setBusy(false) }
-  }
-  async function save(event: FormEvent) {
-    event.preventDefault()
-    if (!draft) return
-    setError(''); setNotice('')
-    let suite: Suite
-    try {
-      const { harness } = draft
-      const id = draft.id.trim()
-      const nameBase = draft.name.trim().replace(/\s*·\s*(?:omp|pi)$/i, '').trimEnd()
-      if (!id || !nameBase) throw new Error('请填写非空的 Suite ID 和名称。')
-      const { extensions, mcp } = draft[harness]
-      const common = {
-        id: editing ?? id,
-        name: `${nameBase} · ${harnessLabels[harness]}`,
-        extensions: [...new Set(lines(extensions))], mcp,
-      }
-      if (harness === 'omp') {
-        if (missing.length > 0) throw new Error('请先移除失效的组件引用。')
-        const previous = data?.suites.find(saved => saved.id === editing)
-        suite = { ...common, harness, skills: ompSkillSources(draft.omp, previous?.harness === 'omp' ? previous.skills : []),
-          lsp: draft.omp.lsp, dap: draft.omp.dap }
-      } else {
-        suite = { ...common, harness, skills: [...new Set(lines(draft.pi.skills))],
-          prompts: lines(draft.pi.prompts), codemode: draft.pi.codemode }
-      }
-    } catch (error) { setError(message(error)); return }
-    setBusy(true)
-    try {
-      const result = await suiteRequest(editing ? 'PUT' : 'POST', editing ?? undefined, suite)
-      if (scope !== 'all') setScope(suite.harness)
-      setData(result); setEditing(suite.id); setDraft(null); setNotice('Suite 已保存到权威文件。')
-    } catch (error) { setError(message(error)) }
-    finally { setBusy(false) }
-  }
-  async function remove() {
-    if (!editing || !window.confirm(`删除 Suite「${selected?.name}」？`)) return
-    setBusy(true); setError(''); setNotice('')
-    try {
-      setData(await suiteRequest('DELETE', editing)); setDraft(null); setEditing(null); setNotice('Suite 已删除。')
-    } catch (error) { setError(message(error)) }
-    finally { setBusy(false) }
-  }
-
-  function changeResource(kind: ResourceKind, id: string, checked: boolean) {
-    setDraft(current => {
-      if (!current) return current
-      const host = current.harness
-      if (kind !== 'mcp' && host !== 'omp') return current
-      const resources = current[host]
-      const selectedIds = kind === 'mcp' ? resources.mcp : current.omp[kind]
-      const next = checked ? [...selectedIds, id] : selectedIds.filter(value => value !== id)
-      return { ...current, [host]: { ...resources, [kind]: next } }
-    })
-  }
-
-  const harness = draft?.harness ?? 'omp'
-
-  return <section className="suites-panel" aria-label="Suite 管理" data-detail={draft !== null || selected !== undefined}>
-    <header className="suites-toolbar suites-page-header">
-      <div><h1>Suite</h1><p className="suites-subtitle">按宿主组合 skill 与工具。</p></div>
-      <button ref={createButton} className={draft || selected || view === 'resources' ? undefined : "suites-primary"} type="button" disabled={busy} onClick={() => open()}>创建 Suite</button>
-      <button type="button" disabled={busy} onClick={() => void reload()}>重新读取 Suite</button>
-    </header>
-    {error && <p className="zone-error" role="alert">{error}</p>}
-    {notice && <p role="status">{notice}</p>}
-    <div className="suites-view-switch" role="group" aria-label="Suite 内容">
-      <button type="button" aria-pressed={view === 'suites'} onClick={() => { if (view !== 'suites' && canLeave()) { setView('suites'); setError(''); setNotice('') } }}>工具集</button>
-      <button type="button" aria-pressed={view === 'resources'} onClick={() => { if (view !== 'resources' && canLeave()) { setDraft(null); setView('resources'); setError(''); setNotice('') } }}>配置</button>
-    </div>
-    {view === 'resources' ? data ? <ResourceCatalog key={resourceRevision} data={data} onSaved={setData} guard={resourceGuard} /> : <p>正在读取配置…</p> : <>
-    <div className="suites-layout">
-      <SuiteCatalog data={data} scope={scope} setScope={setScope} editing={editing} busy={busy} error={error} open={open} />
-      {selected && !draft && <section className="suites-overview" aria-label="Suite 概览">
-        <header className="suites-toolbar suites-editor-actions">
-          <div><h2 ref={editorTitle} tabIndex={-1}>{selected.name}</h2><code>{selected.id}</code></div>
-          <button className="suites-primary" type="button" disabled={busy} onClick={() => { setDraft(draftFrom(selected)); setError(''); setNotice(''); requestAnimationFrame(() => editorTitle.current?.focus()) }}>编辑 Suite</button>
-          <button type="button" onClick={closeEditor}>返回 Suite 列表</button>
-        </header>
-        <div className="suites-overview-facts">
-          <span>{harnessLabels[selected.harness]} 宿主</span><span>{selected.skills.length} skill 来源</span><span>{selected.extensions.length} extension</span>
-          {selected.harness === 'pi' && <span>Codemode {selected.codemode}</span>}
-        </div>
-        <section className="suites-path-section" aria-label="extension"><h3>extension</h3>
-          <ResourcePaths paths={selected.extensions} />
-        </section>
-        <section className="suites-path-section" aria-label="可用 skill"><h3>可用 skill</h3>
-          {selected.harness === 'omp' ? <div className="suites-skill-grid">
-            <section><h4>目录合集</h4><ResourcePaths emptyRow paths={selected.skills.filter(source => source.kind === 'collection').map(source => source.path)} /></section>
-            <section><h4>单 skill</h4><ResourcePaths emptyRow paths={selected.skills.filter(source => source.kind === 'skill').map(source => source.path)} /></section>
-          </div> : <section><h4>单 skill</h4><ResourcePaths emptyRow paths={selected.skills} /></section>}
-        </section>
-        <div className="suites-resource-grid">
-          <ResourceChoices kind="mcp" options={data!.mcp} selected={selected.mcp} />
-          {selected.harness === 'omp' && <>
-            <ResourceChoices kind="lsp" options={data!.lsp} selected={selected.lsp} />
-            <ResourceChoices kind="dap" options={data!.dap} selected={selected.dap} />
-          </>}
-        </div>
-        {selected.harness === 'pi' && <section className="suites-path-section" aria-label="Prompt templates"><h3>Prompt templates</h3><ResourcePaths paths={selected.prompts} /></section>}
-      </section>}
-      {draft && <form className="suites-editor" onSubmit={event => void save(event)} aria-label="Suite 编辑">
-        <fieldset disabled={busy}>
-          <legend>{editing ? '查看 / 编辑 Suite' : '创建 Suite'}</legend>
-          <div className="suites-toolbar suites-editor-actions">
-            <h2 ref={editorTitle} tabIndex={-1}>{editing ? draft.name : '新工具集'}</h2>
-            <button type="submit" className="suites-primary" disabled={missing.length > 0} aria-describedby={missing.length > 0 ? 'suite-resource-missing' : undefined}>保存 Suite</button>
-            <button type="button" onClick={() => { if (canLeave()) { setDraft(null); setError('') } }}>取消编辑</button>
-            <button type="button" onClick={closeEditor}>返回 Suite 列表</button>
-            {missing.length > 0 && <p className="suites-dap-missing zone-error" id="suite-resource-missing">请先移除失效的组件引用：{missing.join('、')}。</p>}
-          </div>
-          <section className="suites-section" aria-label="基本信息"><h3>基本信息</h3>
-          <div className="suites-field-grid">
-          <label>Suite ID<input className="zone-form__input" value={draft.id} disabled={editing !== null} required aria-describedby="suite-harness-note" onChange={event => setDraft({ ...draft, id: event.target.value })} /></label>
-          <label>Suite 名称<input className="zone-form__input" value={draft.name} required aria-describedby="suite-harness-note" onChange={event => setDraft({ ...draft, name: event.target.value })} /></label>
-          <div>
-            <label htmlFor="suite-harness">适用宿主</label>
-            <select id="suite-harness" className="zone-form__input" value={harness} disabled={editing !== null} aria-describedby="suite-harness-note" onChange={event => {
-              const selected = event.target.value
-              if (editing === null && (selected === 'omp' || selected === 'pi')) setDraft({ ...draft, harness: selected })
-            }}><option value="omp">OMP</option><option value="pi">Pi</option></select>
-          </div>
-          </div>
-          <p className="suites-guidance" id="suite-harness-note">ID 只能包含英文字母、数字、连字符和下划线，且须全局唯一，不要求宿主后缀。ID 和宿主在保存后不可更改。名称以「· {harnessLabels[harness]}」结尾，保存时自动添加名称后缀。</p>
-          {harness === 'pi' && <fieldset><legend>Pi 配置</legend>
-            <label className="suites-choice"><input type="checkbox" checked={draft.pi.codemode === 'only'} onChange={event => setDraft({ ...draft, pi: { ...draft.pi, codemode: event.target.checked ? 'only' : 'on' } })} />Codemode only</label>
-            <p className="suites-guidance">关闭 only 表示明确的 on，不禁用，也不继承全局模式。</p>
-          </fieldset>}
-          </section>
-          <section className="suites-section" aria-label="extension"><h3>extension</h3>
-          <div className="suites-extensions suites-resource-block">
-            <label htmlFor="suite-extensions">{harnessLabels[harness]} extension（每行一个具体路径）</label>
-            <textarea id="suite-extensions" className="zone-form__input" rows={3} aria-describedby="suite-extensions-note" value={draft[harness].extensions} onChange={event => setDraft({ ...draft, [harness]: { ...draft[harness], extensions: event.target.value } })} />
-            <p className="suites-guidance" id="suite-extensions-note">{harness === 'pi' ? 'Pi 填写具体源入口文件。' : 'OMP 填写源入口文件或原生 extension 目录。'}每行一个路径，按 Suite 文件或集中 roots 解析；直接从源码目录加载，不复制或链接，不表示已经运行。</p>
-          </div>
-          </section>
-          <section className="suites-section" aria-label="可用 skill"><h3>可用 skill</h3>
-          <aside className="suites-guidance" id="suite-skills-common-note" aria-label="skill 共同说明">
-            <strong>共同说明</strong>
-            <p>路径按 Suite 文件或集中 roots 解析，直接加载真实目录，不复制或创建链接。路径缺失或不可读会报错，不回退到默认来源；不同目录的 skill 同名时，会列出路径并报错。</p>
-            {harness === 'omp' && <p>两类来源共同生成 skill 白名单，排除未选中的默认、托管或插件 skill。原生发现仍可能扫描默认目录。两处都留空表示禁用 skill。</p>}
-            <p>未选择 Suite 时保留宿主原生 skill 行为。</p>
-          </aside>
-          <div className="suites-skill-grid">
-          {harness === 'omp' ? <>
-            <div className="suites-resource-block">
-              <label htmlFor="suite-omp-collections">目录合集</label>
-              <p className="suites-guidance" id="suite-omp-collections-note">每行一个路径，填写合集目录。每次启动选中直接子目录中含 SKILL.md 的 skill，不递归，也不加载合集目录自身。增删合集成员无需编辑 Suite。</p>
-              <textarea id="suite-omp-collections" className="zone-form__input" rows={3} aria-describedby="suite-omp-collections-note suite-skills-common-note" value={draft.omp.skillCollections} onChange={event => setDraft({ ...draft, omp: { ...draft.omp, skillCollections: event.target.value } })} />
-            </div>
-            <div className="suites-resource-block">
-              <label htmlFor="suite-omp-skills">单 skill</label>
-              <p className="suites-guidance" id="suite-omp-single-note">每行一个路径，填写直接含 SKILL.md 的目录。不会自动选中同级目录中的 skill。</p>
-              <textarea id="suite-omp-skills" className="zone-form__input" rows={3} aria-describedby="suite-omp-single-note suite-skills-common-note" value={draft.omp.skills} onChange={event => setDraft({ ...draft, omp: { ...draft.omp, skills: event.target.value } })} />
-            </div>
-          </> : <div className="suites-resource-block">
-            <label htmlFor="suite-skills">单 skill</label>
-            <p className="suites-guidance" id="suite-skills-note">每行一个路径，填写直接含 SKILL.md 的单 skill 根目录，不填写合集父目录。仅加载指定 skill；留空表示不加载 skill。</p>
-            <textarea id="suite-skills" className="zone-form__input" rows={3} aria-describedby="suite-skills-note suite-skills-common-note" value={draft.pi.skills} onChange={event => setDraft({ ...draft, pi: { ...draft.pi, skills: event.target.value } })} />
-          </div>}
-          {harness === 'pi' && <div className="suites-resource-block">
-            <label htmlFor="suite-prompts">Prompt templates（每行一个路径）</label>
-            <textarea id="suite-prompts" className="zone-form__input" rows={3} value={draft.pi.prompts} onChange={event => setDraft({ ...draft, pi: { ...draft.pi, prompts: event.target.value } })} />
-          </div>}
-          </div>
-          </section>
-          <section className="suites-section" aria-label="组件选择"><h3>组件选择</h3>
-            <div className="suites-resource-grid">
-              <ResourceChoices kind="mcp" options={data?.mcp ?? []} selected={draft[harness].mcp} onChange={(id, checked) => changeResource('mcp', id, checked)} />
-              {harness === 'omp' && <>
-                <ResourceChoices kind="lsp" options={data?.lsp ?? []} selected={draft.omp.lsp} onChange={(id, checked) => changeResource('lsp', id, checked)} />
-                <ResourceChoices kind="dap" options={data?.dap ?? []} selected={draft.omp.dap} onChange={(id, checked) => changeResource('dap', id, checked)} />
-              </>}
-            </div>
-          </section>
-          {editing && <div className="suites-danger"><p className="suites-guidance">删除此工具集前需要确认；被引用的 Suite 仍受服务端保护。</p><button type="button" onClick={() => void remove()}>删除 Suite</button></div>}
-        </fieldset>
-      </form>}
-    </div>
-    <section className="suites-fixed" aria-label="全局固定 extension" aria-describedby="suite-fixed-note">
-      <details>
-      <summary>全局固定 extension <span>只读{data && ` · ${data.fixedExtensions.length} 项`}</span></summary>
+function FixedExtensions({ data }: { data: SuiteList }) {
+  return <section className="suites-fixed" aria-label="全局固定 extension" aria-describedby="suite-fixed-note">
+    <details>
+      <summary>全局固定 extension <span>只读 · {data.fixedExtensions.length} 项</span></summary>
       <p className="scope-note" id="suite-fixed-note">固定 extension 按宿主、执行角色和实际委派关联加载，不受 Suite 选择影响。这里展示已配置的入口与适用范围，不表示已连接或正在运行。</p>
-      {data === null ? <p>{error ? '未能读取固定 extension，请重新读取。' : '正在读取固定 extension…'}</p> : <div className="suites-fixed-groups">
+      <div className="suites-fixed-groups">
         {hosts.map(agent => <section key={agent} aria-label={`${agent.toUpperCase()} 固定 extension`}>
           <h4>{harnessLabels[agent]}</h4>
           {data.fixedExtensions.some(extension => extension.agent === agent) ? <ul>
@@ -351,9 +67,196 @@ export function SuitesPanel({ active }: { active: boolean }) {
             </li>)}
           </ul> : <p className="scope-note">此宿主暂无固定 extension。</p>}
         </section>)}
-      </div>}
-      </details>
-    </section>
-    </>}
+      </div>
+    </details>
+  </section>
+}
+
+export function SuitesPanel({ active }: { active: boolean }) {
+  const [data, setData] = useState<SuiteList | null>(null)
+  const [editing, setEditing] = useState<string | null>(null)
+  const [editor, setEditor] = useState<Editor | null>(null)
+  const [preview, setPreview] = useState<SuitePackage | null>(null)
+  const [scope, setScope] = useState<Scope>('all')
+  const [busy, setBusy] = useState(false)
+  const [feedback, setFeedback] = useState<Feedback | null>(null)
+  const createButton = useRef<HTMLButtonElement>(null)
+  const opener = useRef<HTMLElement | null>(null)
+  const editorTitle = useRef<HTMLHeadingElement>(null)
+  const alert = useRef<HTMLDivElement>(null)
+  const wasActive = useRef(false)
+  const selected = data?.suites.find(suite => suite.id === editing)
+  const dirty = editor !== null && hasChanges(editor)
+
+  function canLeave() {
+    return !busy && (!dirty || window.confirm('放弃未保存的 Suite 修改？'))
+  }
+
+  useEffect(() => {
+    if (!dirty) return
+    const leave = (event: BeforeUnloadEvent) => event.preventDefault()
+    window.addEventListener('beforeunload', leave)
+    return () => window.removeEventListener('beforeunload', leave)
+  }, [dirty])
+
+  async function run(action: () => Promise<void>) {
+    setBusy(true); setFeedback(null)
+    try { await action() }
+    catch (error) {
+      setFeedback({ kind: error instanceof SuiteRequestError && error.code === 'suite-conflict' ? 'conflict' : 'error',
+        message: error instanceof Error ? error.message : '无法连接 Suite 服务，未确认保存。' })
+      requestAnimationFrame(() => alert.current?.focus())
+    } finally { setBusy(false) }
+  }
+
+  useEffect(() => {
+    const entering = active && !wasActive.current
+    wasActive.current = active
+    if (!entering || editor || busy) return
+    void run(async () => {
+      setPreview(null)
+      setData(await suiteRequest())
+    })
+  }, [active, editor, busy])
+
+  function rememberOpener() {
+    opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    setPreview(null); setFeedback(null)
+  }
+
+  function open(suite?: Suite) {
+    if (!canLeave()) return
+    rememberOpener()
+    setEditing(suite?.id ?? null)
+    setEditor(suite ? null : createEditor(scope === 'pi' ? 'pi' : 'omp'))
+    requestAnimationFrame(() => editorTitle.current?.focus())
+  }
+
+  function edit(id: string, repair: boolean) {
+    if (!canLeave()) return
+    if (repair && !editor) rememberOpener()
+    void run(async () => {
+      const source = await readSuite(id)
+      setEditing(id); setEditor(editPackage(source, repair)); setPreview(null)
+      requestAnimationFrame(() => editorTitle.current?.focus())
+    })
+  }
+
+  function closeEditor(backToList: boolean) {
+    if (!canLeave()) return
+    setEditor(null); setFeedback(null)
+    if (!backToList && selected) {
+      requestAnimationFrame(() => editorTitle.current?.focus())
+      return
+    }
+    setEditing(null); setPreview(null)
+    requestAnimationFrame(() => {
+      const target = opener.current
+      const button = target?.getClientRects().length ? target : createButton.current
+      button?.focus()
+    })
+  }
+
+  function reload() {
+    if (!canLeave()) return
+    void run(async () => {
+      const result = await suiteRequest()
+      setData(result); setEditor(null); setPreview(null)
+      if (!result.suites.some(suite => suite.id === editing)) setEditing(null)
+      setFeedback({ kind: 'notice', message: '已重新读取 Suite。' })
+    })
+  }
+
+  function save(event: FormEvent) {
+    event.preventDefault()
+    if (!editor || busy) return
+    void run(async () => {
+      const changes = packageChanges(editor)
+      if (!Object.keys(changes.files).length) {
+        setFeedback({ kind: 'notice', message: '没有需要保存的修改。' })
+        return
+      }
+      const result = editor.source ? await suiteRequest('PUT', changes.id, changes) : await suiteRequest('POST', undefined, changes)
+      setData(result)
+      const saved = result.suites.find(suite => suite.id === changes.id)
+      if (!saved) throw new Error(result.errors.find(error => error.id === changes.id)?.message ?? '未能确认 Suite 已保存，请重新读取。')
+      if (scope !== 'all') setScope(saved.harness)
+      setEditing(saved.id); setEditor(null); setFeedback({ kind: 'notice', message: 'Suite 已保存。' })
+      requestAnimationFrame(() => editorTitle.current?.focus())
+    })
+  }
+
+  function remove(id: string) {
+    if (!window.confirm(`删除 Suite「${id}」的配置文件？此操作会放弃未保存的修改，保留目录中的其他文件。`)) return
+    void run(async () => {
+      setData(await suiteRequest('DELETE', id)); setEditor(null); setEditing(null)
+      setFeedback({ kind: 'notice', message: 'Suite 已删除。' })
+      requestAnimationFrame(() => createButton.current?.focus())
+    })
+  }
+
+  return <section className="suites-panel" aria-label="Suite 管理" data-detail={editor !== null || selected !== undefined}>
+    <header className="suites-toolbar suites-page-header">
+      <div><h1>Suite</h1><p className="suites-subtitle">按宿主组合 skill 与工具。</p></div>
+      <button ref={createButton} className={editor || selected ? undefined : 'suites-primary'} type="button" disabled={busy || !data} onClick={() => open()}>创建 Suite</button>
+      <button type="button" disabled={busy} onClick={reload}>重新读取 Suite</button>
+    </header>
+    {feedback && (feedback.kind === 'notice' ? <p role="status">{feedback.message}</p> : feedback.kind === 'check' ?
+      <div className="suites-guidance" role="status">
+        {feedback.warnings.length ? <><strong>本次检查发现以下问题</strong><ul>{feedback.warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul></> : '本次检查未发现问题。'}
+        <p>仅检查已保存的配置和声明的路径，不检查 skill 目录内容。结果只反映本次检查时的状态。</p>
+      </div> : <div ref={alert} tabIndex={-1} className="zone-error suites-alert" role="alert">
+        {feedback.message}
+        {feedback.kind === 'conflict' && editor?.source && <>
+          <p>文件已被其他人修改。当前草稿已保留，请复制需要的内容后重新读取文件。</p>
+          <button type="button" disabled={busy} onClick={() => edit(editor.id, !editor.fields)}>重新读取文件</button>
+        </>}
+      </div>)}
+    {!data && !feedback && <p role="status">正在读取 Suite…</p>}
+    <div className="suites-layout">
+      {data && <SuiteCatalog data={data} scope={scope} setScope={setScope} editing={editing} busy={busy} open={open} repair={id => edit(id, true)} />}
+      {selected && !editor && <section className="suites-overview" aria-label="Suite 概览">
+        <header className="suites-toolbar suites-editor-actions">
+          <div><h2 ref={editorTitle} tabIndex={-1}>{selected.name}</h2><code>{selected.id}</code></div>
+          <button className="suites-primary" type="button" disabled={busy} onClick={() => edit(selected.id, false)}>编辑 Suite</button>
+          <button type="button" disabled={busy} onClick={() => void run(async () => {
+            const { warnings } = await checkSuite(selected.id)
+            setFeedback({ kind: 'check', warnings })
+          })}>检查配置</button>
+          <button type="button" disabled={busy} onClick={() => closeEditor(true)}>返回 Suite 列表</button>
+        </header>
+        <div className="suites-overview-facts">
+          <span className="suites-host">{harnessLabels[selected.harness]}</span><span>{selected.skills.length} skill 来源</span><span>{selected.extensions.length} extension</span>
+          {selected.harness === 'pi' && <span>Codemode {selected.codemode}</span>}
+        </div>
+        <section className="suites-path-section" aria-label="可用 skill"><h3>可用 skill</h3><ResourcePaths paths={selected.skills} /></section>
+        <section className="suites-path-section" aria-label="extension"><h3>extension</h3><ResourcePaths paths={selected.extensions} /></section>
+        {selected.harness === 'pi' && <section className="suites-path-section" aria-label="Prompt templates"><h3>Prompt templates</h3><ResourcePaths paths={selected.prompts} /></section>}
+        <button type="button" disabled={busy} aria-expanded={!!preview} onClick={() => {
+          if (preview) setPreview(null)
+          else void run(async () => setPreview(await readSuite(selected.id)))
+        }}>{preview ? '收起' : '查看'}原生配置</button>
+        {preview && <section aria-label="原生配置" className="suites-preview">
+          {nativeFiles.some(name => preview.files[name]) ? nativeFiles.map(name => preview.files[name] && <div key={name}>
+            <h3>{name}</h3><pre>{preview.files[name].text}</pre>
+          </div>) : <p className="scope-note">未配置原生文件。</p>}
+        </section>}
+      </section>}
+      {editor && <form className="suites-editor" onSubmit={save} aria-label="Suite 编辑">
+        <fieldset disabled={busy}>
+          <legend>{editor.source ? '查看 / 编辑 Suite' : '创建 Suite'}</legend>
+          <div className="suites-toolbar suites-editor-actions">
+            <h2 ref={editorTitle} tabIndex={-1}>{editor.source ? editor.fields?.name ?? `修复 ${editor.id}` : '新工具集'}</h2>
+            <button type="submit" className="suites-primary" disabled={!dirty}>保存 Suite</button>
+            <button type="button" onClick={() => closeEditor(false)}>取消编辑</button>
+            <button type="button" onClick={() => closeEditor(true)}>返回 Suite 列表</button>
+          </div>
+          {!editor.fields && <p className="suites-guidance">{data?.errors.find(error => error.id === editor.id)?.message ?? 'suite.json 无法加载，请修复原文。'}</p>}
+          <SuiteFields editor={editor} onChange={setEditor} />
+          {editor.source && <div className="suites-danger"><p className="scope-note">Task 引用的 Suite 不能删除。</p><button type="button" onClick={() => remove(editor.id)}>删除 Suite</button></div>}
+        </fieldset>
+      </form>}
+    </div>
+    {data && <FixedExtensions data={data} />}
   </section>
 }

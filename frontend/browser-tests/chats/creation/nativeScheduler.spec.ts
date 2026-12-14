@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from '@playwright/test'
-import { fixtureChatId, postWorkflowFixture, startLoopbackHttpServer, startServer } from '../../support/support'
+import { fixtureChatId, postWorkflowFixture, startLoopbackHttpServer, startServer, writeSuite } from '../../support/support'
 
 const rootMap = 'scheduler-root.json'
 const childMap = 'scheduler-child.json'
@@ -22,6 +22,8 @@ function messageText(content: ProviderRequest['messages'][number]['content']) {
   return typeof content === 'string' ? content : content.map(part => part.text ?? '').join('')
 }
 
+test.use({ hasTouch: true })
+
 // Mechanism only: the loopback provider selects tools, and controlled Herdr records the Pi/OMP launch.
 // The authenticated fixture node writes and reports its file; no installed host, Suite extension, or real model runs.
 for (const agent of ['pi', 'omp'] as const) test(`scheduler starts and reopens a native manager with an external ${agent} node (controlled mechanism)`, async ({ page }, info) => {
@@ -33,6 +35,8 @@ for (const agent of ['pi', 'omp'] as const) test(`scheduler starts and reopens a
   const artifact = path.join(zone, 'result.txt')
   const outputs = [{ id: 'result', path: artifact }]
   const requests: ProviderRequest[] = []
+  const followUpInput = `Child manager follow-up ${agent}.`
+  const followUpReply = `Child manager follow-up reply ${agent}.`
   const provider = await startLoopbackHttpServer(async (request, response) => {
     if (request.method !== 'POST' || request.url !== '/v1/chat/completions' || request.headers.authorization !== 'Bearer ' + fixtureKey) {
       response.writeHead(400).end()
@@ -45,6 +49,7 @@ for (const agent of ['pi', 'omp'] as const) test(`scheduler starts and reopens a
     const workText = body.messages.filter(message => message.role === 'user').map(message => messageText(message.content))
       .find(text => text.startsWith('Workflow work input:\n'))
     const work = workText && JSON.parse(workText.slice(workText.indexOf('\n') + 1))
+    const followUp = body.messages.some(message => message.role === 'user' && messageText(message.content) === followUpInput)
     const count = body.messages.reduce((total, message) => total + (message.tool_calls?.length ?? 0), 0)
     const nodeId = work?.map === childMap ? 'worker' : work?.map === rootMap ? 'nested' : undefined
     const commands = nodeId ? [
@@ -57,10 +62,11 @@ for (const agent of ['pi', 'omp'] as const) test(`scheduler starts and reopens a
         { name: 'report', args: { body: 'The child Map delivered the external result.', can_complete: true } },
       ] : []),
     ] : []
-    const command = commands[count]
-    const delta = command ? { role: 'assistant', tool_calls: [{ index: 0, id: `scheduler-${requests.length}`, type: 'function',
-      function: { name: command.name, arguments: JSON.stringify(command.args) } }] }
-      : { role: 'assistant', content: 'Scheduler fixture turn finished.' }
+    const command = followUp ? undefined : commands[count]
+    const delta = followUp ? { role: 'assistant', content: followUpReply }
+      : command ? { role: 'assistant', tool_calls: [{ index: 0, id: `scheduler-${requests.length}`, type: 'function',
+        function: { name: command.name, arguments: JSON.stringify(command.args) } }] }
+        : { role: 'assistant', content: 'Scheduler fixture turn finished.' }
     const frame = (value: object, reason: string | null) => 'data: ' + JSON.stringify({ id: 'native-scheduler', object: 'chat.completion.chunk',
       created: 1, model: 'mechanical', choices: [{ index: 0, delta: value, finish_reason: reason }] }) + '\n\n'
     response.writeHead(200, { 'content-type': 'text/event-stream' })
@@ -76,10 +82,7 @@ for (const agent of ['pi', 'omp'] as const) test(`scheduler starts and reopens a
     const suite = 'scheduler-' + agent
     const entrypoint = path.join(definitions, 'scheduler-suite.ts')
     fs.writeFileSync(entrypoint, "throw new Error('Controlled Herdr must not execute Suite extensions')\n")
-    fs.writeFileSync(path.join(definitions, 'suites.json'), JSON.stringify({ suites: [{
-      id: suite, name: 'Scheduler fixture · ' + (agent === 'pi' ? 'Pi' : 'OMP'), harness: agent, extensions: [entrypoint], skills: [], mcp: [],
-      ...(agent === 'pi' ? { prompts: [], codemode: 'on' } : { lsp: [], dap: [] }),
-    }] }))
+    writeSuite(server, { id: suite, name: 'Scheduler fixture', harness: agent, extensions: [entrypoint] })
     fs.writeFileSync(path.join(directory, 'auth.json'), JSON.stringify({ fixture: { type: 'api_key', key: fixtureKey } }))
     fs.writeFileSync(path.join(directory, 'models.json'), JSON.stringify({ providers: { fixture: {
       baseUrl: provider.baseURL + '/v1', api: 'openai-completions', models: [{ id: 'mechanical', reasoning: true,
@@ -97,6 +100,16 @@ for (const agent of ['pi', 'omp'] as const) test(`scheduler starts and reopens a
       : { source: 'herdr:omp', agent, kind: 'id', value: sessionId }, native_cwd: zone })
     await server.restart()
     const endpoint = server.baseURL
+    const historyReads: string[] = []
+    const conversationWrites: { url: string; runId: string; conversationId: number }[] = []
+    page.on('request', request => {
+      const pathname = new URL(request.url()).pathname
+      if (pathname.startsWith('/api/chats/orchestrate/history/')) historyReads.push(request.url())
+      if (request.method() === 'POST' && /^\/api\/chats\/orchestrate\/[^/]+\/(focus|input)$/.test(pathname)) {
+        const { runId, conversationId } = request.postDataJSON()
+        conversationWrites.push({ url: request.url(), runId, conversationId })
+      }
+    })
     const registered = await page.request.post(endpoint + '/api/zones', { data: { id: 'scheduler-zone', path: zone } })
     expect(registered.ok(), await registered.text()).toBe(true)
     async function createTask(data: { name: string } & Record<string, unknown>) {
@@ -111,14 +124,14 @@ for (const agent of ['pi', 'omp'] as const) test(`scheduler starts and reopens a
     function writeBot(id: string, target: object) {
       fs.writeFileSync(path.join(bots, id + '.json'), JSON.stringify({ id, name: id, when: '', description: '', input_rule: '', output_rule: '', ...target }))
     }
-    function writeMap(file: string, title: string, nodeId: string, botId: string, input: string) {
+    function writeMap(file: string, title: string, nodeId: string, botId: string, input: string, managerTaskId?: string) {
       fs.writeFileSync(path.join(maps, file), JSON.stringify({ title, description: '', map_output_rule: { files: [{ id: 'result' }] },
         nodes: { [nodeId]: { title: nodeId, bot_id: botId, input, zone: 'scheduler-zone', blocked_by: [],
-          auto_approved: true, output_rule: [{ id: 'result' }] } } }))
+          auto_approved: true, output_rule: [{ id: 'result' }], ...(managerTaskId ? { manager_task_id: managerTaskId } : {}) } } }))
     }
     writeBot('scheduler-nested', { map_file: childMap })
     writeBot('scheduler-external', { task_id: leaf })
-    writeMap(rootMap, mapTitle, 'nested', 'scheduler-nested', '')
+    writeMap(rootMap, mapTitle, 'nested', 'scheduler-nested', '', manager)
     writeMap(childMap, 'Native scheduler child', 'worker', 'scheduler-external', 'External scheduler leaf input.')
 
     await page.goto(endpoint + '?layout=expanded')
@@ -141,12 +154,12 @@ for (const agent of ['pi', 'omp'] as const) test(`scheduler starts and reopens a
     const committed = await commitResponse
     expect(committed.ok(), await committed.text()).toBe(true)
     const launch = await committed.json()
-    expect(launch.kind).toBe('durable')
+    expect(launch.kind).toBe('orchestrate')
     expect(launch.chat).toMatchObject({ purpose: 'manager', thinking: 'low' })
     const identity = launch.chat
-    const chatUrl = `${endpoint}/api/chats/pi-durable/${identity.chatId}`
-    const piTab = page.getByRole('tab', { name: 'pi-durable', exact: true })
-    await expect(piTab).toHaveAttribute('aria-selected', 'true')
+    const chatUrl = `${endpoint}/api/chats/orchestrate/${identity.chatId}`
+    const orchestrateTab = page.getByRole('tab', { name: 'orchestrate', exact: true })
+    await expect(orchestrateTab).toHaveAttribute('aria-selected', 'true')
     await expect(page.getByRole('heading', { name: '确认 Bot 委派启动', exact: true })).toHaveCount(0)
     await expect.poll(() => server.herdrCalls().filter(call => call.kind === 'agent_start')).toEqual([
       expect.objectContaining({ agent_kind: agent, args: expect.arrayContaining([entrypoint]) }),
@@ -173,23 +186,66 @@ for (const agent of ['pi', 'omp'] as const) test(`scheduler starts and reopens a
     fs.writeFileSync(artifact, resultText)
     const report = await postWorkflowFixture(server, '/api/workflow/node/report', { chatId, body: reportBody, canComplete: true, outputs })
     expect(report.ok, await report.text()).toBe(true)
-    async function observeCompletedMaps() {
-      await page.getByText('Map 调用 · 2', { exact: true }).click()
-      await expect(page.getByRole('heading', { name: rootMap + ' · 已结束', exact: true })).toBeVisible()
-      await expect(page.getByRole('heading', { name: childMap + ' · 已结束', exact: true })).toBeVisible()
-      await expect(page.getByText(reportBody, { exact: true })).toBeVisible()
+    const tree = page.getByRole('region', { name: '会话树' })
+    const rootEdge = tree.getByRole('button', { name: '根 conversation', exact: true })
+    const childEdge = tree.getByRole('button', { name: 'Map manager ' + childMap, exact: true })
+    const transcript = page.getByRole('list', { name: '对话正文' })
+    const details = page.getByRole('region', { name: '执行详情' })
+    const nested = details.getByLabel('节点 nested 已完成', { exact: true })
+    const worker = details.getByLabel('节点 worker 已完成', { exact: true })
+    async function observeCompletedRoot() {
+      await expect(rootEdge).toHaveAttribute('aria-current', 'true')
+      await expect(rootEdge).toContainText(rootMap)
+      await expect(rootEdge).toContainText('已结束')
+      await expect(childEdge.getByText(childMap, { exact: true })).toBeVisible()
+      await expect(childEdge).toContainText('已结束')
+      await expect(tree.getByText(/nested|worker/)).toHaveCount(0)
+      await expect(details.getByRole('heading', { name: rootMap + ' · 已结束', exact: true })).toBeVisible()
+      await expect(nested).toBeVisible()
+      await expect(worker).toHaveCount(0)
     }
-    await observeCompletedMaps()
+    async function observeCompletedChild() {
+      await expect(childEdge).toHaveAttribute('aria-current', 'true')
+      await expect(transcript).toContainText('"role":"manager and node"')
+      await expect(details.getByRole('heading', { name: childMap + ' · 已结束', exact: true })).toBeVisible()
+      await expect(nested).toHaveCount(0)
+      await expect(worker).toContainText('Task')
+      await expect(worker).toContainText('已完成')
+      const historyBefore = historyReads.length
+      await worker.focus()
+      await expect(worker).toBeFocused()
+      await worker.click()
+      const workerDetails = details.getByRole('group', { name: '节点 worker 的详情' })
+      await expect(workerDetails).toBeVisible()
+      await expect(workerDetails).toContainText('自动批准')
+      await expect(workerDetails).toContainText('已收集')
+      await expect(workerDetails.getByText(reportBody, { exact: true })).toBeVisible()
+      await workerDetails.getByText('技术详情', { exact: true }).click()
+      await expect(workerDetails.getByText('chatId', { exact: true })).toBeVisible()
+      await expect(workerDetails.getByText(context!.chatId, { exact: true })).toBeVisible()
+      await expect(workerDetails).not.toContainText('Task 名称')
+      await expect(page.getByRole('region', { name: '对话阅读区' })).toBeVisible()
+      await worker.click()
+      await expect(workerDetails).toBeHidden()
+      expect(historyReads).toHaveLength(historyBefore)
+      // Manager conversations share a Chat. Opening a node must never read the worker's history.
+      expect(historyReads.filter(url => new URL(url).pathname.split('/').pop() !== identity.chatId)).toEqual([])
+    }
+    await observeCompletedRoot()
     const observed = await page.request.get(chatUrl)
     expect(observed.ok(), await observed.text()).toBe(true)
     const state = await observed.json()
     const rootCallId = 'scheduler:' + identity.chatId
+    const childCall = state.workflow.calls.find((call: { mapTitle: string }) => call.mapTitle === childMap)
+    expect(childCall).toBeDefined()
     expect(state.confirmations).toEqual([])
     expect(state.workflow.calls).toEqual(expect.arrayContaining([
       expect.objectContaining({ callId: rootCallId, conversationId: identity.conversationId, mapTitle: rootMap, status: 'finished', outputs,
-        nodes: [expect.objectContaining({ nodeId: 'nested', approved: 'auto', collected: true, status: 'completed' })] }),
+        nodes: [expect.objectContaining({ nodeId: 'nested', approved: 'auto', collected: true, status: 'completed',
+          execution: { kind: 'native', conversationId: childCall.conversationId } })] }),
       expect.objectContaining({ parentCallId: rootCallId, mapTitle: childMap, status: 'finished', outputs,
-        nodes: [expect.objectContaining({ nodeId: 'worker', approved: 'auto', collected: true, status: 'completed', latestReportBody: reportBody })] }),
+        nodes: [expect.objectContaining({ nodeId: 'worker', approved: 'auto', collected: true, status: 'completed', latestReportBody: reportBody,
+          execution: { kind: 'external', chatId: context!.chatId } })] }),
     ]))
     expect(fs.readFileSync(artifact, 'utf8')).toBe(resultText)
     expect(requests.flatMap(request => request.tools ?? []).filter(tool => tool.function.name.startsWith('chief_'))).toEqual([])
@@ -198,14 +254,146 @@ for (const agent of ['pi', 'omp'] as const) test(`scheduler starts and reopens a
     await page.screenshot({ path: info.outputPath('native-scheduler-completed.png'), fullPage: true })
     await info.attach('workflow-snapshot', { body: JSON.stringify(state.workflow, null, 2), contentType: 'application/json' })
 
+    // Conversation focus is a page behavior over the live run: the selected
+    // edge replaces the body, while the full root path and run-level actions
+    // stay. Only the selected conversation's history is read.
+    const childConversationId = childCall.conversationId
+    expect(historyReads.filter(url => url.includes('conversationId=' + childConversationId))).toEqual([])
+    const childHistory = page.waitForResponse(response => response.url() ===
+      `${endpoint}/api/chats/orchestrate/history/${identity.chatId}?conversationId=${childConversationId}`)
+    await childEdge.click()
+    expect((await childHistory).ok(), 'child history read').toBe(true)
+    await observeCompletedChild()
+    await expect(rootEdge).not.toHaveAttribute('aria-current')
+    await expect(transcript).toContainText(childMap)
+    // The child Map's input mentions the parent request, so only the root
+    // conversation's own request field proves the body was replaced.
+    await expect(transcript).not.toContainText('"request":"' + requestText + '"')
+    // The native nested execution is represented by the child Map's edge, so the
+    // retained root path is the root edge plus the child conversation edge.
+    await expect(rootEdge).toBeVisible()
+    await expect(tree.getByRole('listitem', { name: 'Map manager ' + childMap })).toBeVisible()
+
+    // P6: a real page refresh restores the focused conversation while the run
+    // lives; the page does not fall back to the root body.
+    await page.reload()
+    await page.getByRole('tab', { name: 'orchestrate', exact: true }).click()
+    await expect(tree.getByRole('button', { name: 'Map manager ' + childMap, exact: true }))
+      .toHaveAttribute('aria-current', 'true')
+    await expect(tree.getByRole('button', { name: '根 conversation', exact: true })).not.toHaveAttribute('aria-current')
+    await expect(transcript).toContainText('"role":"manager and node"')
+    await expect(transcript).not.toContainText('"request":"' + requestText + '"')
+
+    const rootHistory = page.waitForResponse(response => response.url() ===
+      `${endpoint}/api/chats/orchestrate/history/${identity.chatId}`)
+    await rootEdge.click()
+    expect((await rootHistory).ok(), 'root history read').toBe(true)
+    await expect(rootEdge).toHaveAttribute('aria-current', 'true')
+    await expect(transcript).toContainText(requestText)
+    await page.screenshot({ path: info.outputPath('native-scheduler-child-conversation.png'), fullPage: true })
+    const composer = page.getByRole('textbox', { name: '消息', exact: true })
+    const parentDraft = 'Unsent scheduler draft ' + agent
+    await composer.fill(parentDraft)
+    await test.step('Navigate the same root and child Managers by touch without sending the draft', async () => {
+      const desktop = page.viewportSize()!
+      const before = conversationWrites.length
+      const toggle = page.getByRole('button', { name: '会话树', exact: true })
+      const drawer = page.getByRole('dialog', { name: '编排详情' })
+      const back = drawer.getByRole('button', { name: '返回会话树', exact: true })
+      const close = drawer.getByRole('button', { name: '关闭', exact: true })
+      await page.setViewportSize({ width: 390, height: 844 })
+      await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+      const inspect = page.getByRole('button', { name: '执行详情', exact: true })
+      await inspect.tap()
+      await expect(drawer.getByRole('heading', { name: rootMap + ' · 已结束', exact: true })).toBeVisible()
+      await expect(nested).toBeVisible()
+      await expect(tree).toBeHidden()
+      await page.screenshot({ path: info.outputPath('07-root.png') })
+
+      await back.tap()
+      await expect(rootEdge).toHaveAttribute('aria-current', 'true')
+      await childEdge.tap()
+      await expect(drawer).toBeHidden()
+      await inspect.tap()
+      await expect(worker).toBeVisible()
+      await expect(tree).toBeHidden()
+      await back.tap()
+      await expect(childEdge).toHaveAttribute('aria-current', 'true')
+      await close.tap()
+      await expect(drawer).toBeHidden()
+      await expect(transcript).toContainText('"role":"manager and node"')
+      await expect(composer).toHaveValue('')
+
+      await inspect.tap()
+      await expect(worker).toBeVisible()
+      await back.tap()
+      await rootEdge.tap()
+      await expect(drawer).toBeHidden()
+      await inspect.tap()
+      await expect(nested).toBeVisible()
+      await close.tap()
+      await expect(drawer).toBeHidden()
+      await expect(transcript).toContainText('"request":"' + requestText + '"')
+      await expect(composer).toHaveValue(parentDraft)
+      await page.setViewportSize(desktop)
+      await expect(rootEdge).toHaveAttribute('aria-current', 'true')
+      const writes = conversationWrites.slice(before)
+      await info.attach('touch-navigation', { body: JSON.stringify(writes), contentType: 'application/json' })
+      expect(writes).toEqual([
+        { url: chatUrl + '/focus', runId: identity.runId, conversationId: childConversationId },
+        { url: chatUrl + '/focus', runId: identity.runId, conversationId: identity.conversationId },
+      ])
+    })
+    await nested.click()
+    await details.getByText('调用信息', { exact: true }).click()
+    await details.getByRole('button', { name: '进入子 Map ' + childMap, exact: true }).click()
+    await expect(childEdge).toHaveAttribute('aria-current', 'true')
+    await expect(composer).toHaveValue('')
+
+    // The composer targets the selected Map conversation: the controlled
+    // provider receives the child manager's own transcript, its reply lands in
+    // the selected body, and the root body stays untouched.
+    await composer.fill(followUpInput)
+    const inputResponse = page.waitForResponse(response => response.url() === chatUrl + '/input' &&
+      response.request().method() === 'POST')
+    await page.getByRole('button', { name: '发送', exact: true }).click()
+    const accepted = await inputResponse
+    expect(accepted.ok(), await accepted.text()).toBe(true)
+    await expect(transcript).toContainText(followUpInput)
+    await expect(transcript).toContainText(followUpReply)
+    await expect.poll(() => requests.filter(request => request.messages.some(message => message.role === 'user' &&
+      messageText(message.content) === followUpInput)).length).toBe(1)
+    const followUp = requests.find(request => request.messages.some(message => message.role === 'user' &&
+      messageText(message.content) === followUpInput))!
+    const followUpConversation = followUp.messages.map(message => message.content ? messageText(message.content) : '').join('\n')
+    expect(followUpConversation).toContain('"role":"manager and node"')
+    expect(followUpConversation).toContain('"map":"' + childMap + '"')
+    expect(followUpConversation).not.toContain('"request":"' + requestText + '"')
+    expect(server.herdrCalls().filter(call => call.kind === 'agent_start')).toHaveLength(1)
+    expect((await (await page.request.get(endpoint + '/api/chats/orchestrate')).json()).chats).toHaveLength(1)
+    const rootAfterInput = page.waitForResponse(response => response.url() ===
+      `${endpoint}/api/chats/orchestrate/history/${identity.chatId}`)
+    await details.getByRole('button', { name: '返回父 Manager', exact: true }).click()
+    expect((await rootAfterInput).ok(), 'root history after child input').toBe(true)
+    await expect(composer).toHaveValue(parentDraft)
+    await expect(details.getByRole('group', { name: '节点 nested 的详情' })).toBeVisible()
+    await expect(details.getByText(rootCallId, { exact: true })).toBeVisible()
+    await expect(rootEdge).toHaveAttribute('aria-current', 'true')
+    await expect(transcript).toContainText(requestText)
+    await expect(transcript).not.toContainText(followUpInput)
+    await expect(transcript).not.toContainText(followUpReply)
+    await childEdge.click()
+    await expect(childEdge).toHaveAttribute('aria-current', 'true')
+    await expect(transcript).toContainText(followUpReply)
+
     await page.getByRole('button', { name: '释放会话', exact: true }).click()
-    await expect(page.getByText('尚无打开的 pi-durable Chat。', { exact: true })).toBeVisible()
+    await expect(page.getByText('尚无打开的 orchestrate Chat。', { exact: true })).toBeVisible()
     fs.unlinkSync(path.join(maps, rootMap))
     const replay = await page.request.post(committed.url(), { data: { approved: true } })
     expect(replay.ok(), await replay.text()).toBe(true)
-    expect(await replay.json()).toMatchObject({ kind: 'durable', chat: { chatId: identity.chatId, runId: identity.runId,
+    expect(await replay.json()).toMatchObject({ kind: 'orchestrate', chat: { chatId: identity.chatId, runId: identity.runId,
       conversationId: identity.conversationId } })
-    const historyResponse = await page.request.get(`${endpoint}/api/chats/pi-durable/history/${identity.chatId}`)
+    const historyResponse = await page.request.get(`${endpoint}/api/chats/orchestrate/history/${identity.chatId}`)
     expect(historyResponse.ok(), await historyResponse.text()).toBe(true)
     expect((await historyResponse.json()).messages.filter((message: { role: string; text: string }) => message.role === 'user')).toEqual([
       expect.objectContaining({ text: expect.stringContaining(requestText) }),
@@ -218,10 +406,14 @@ for (const agent of ['pi', 'omp'] as const) test(`scheduler starts and reopens a
     const reopened = await resumed.json()
     expect(reopened).toMatchObject({ chatId: identity.chatId, conversationId: identity.conversationId })
     expect(reopened.runId).not.toBe(identity.runId)
-    await observeCompletedMaps()
+    expect(fs.existsSync(path.join(maps, rootMap))).toBe(false)
+    await rootEdge.click()
+    await observeCompletedRoot()
+    await childEdge.click()
+    await observeCompletedChild()
     expect(server.herdrCalls().filter(call => call.kind === 'agent_start')).toHaveLength(1)
     await page.getByRole('button', { name: '释放会话', exact: true }).click()
-    await expect(page.getByText('尚无打开的 pi-durable Chat。', { exact: true })).toBeVisible()
+    await expect(page.getByText('尚无打开的 orchestrate Chat。', { exact: true })).toBeVisible()
   } finally {
     await info.attach('provider-requests', { body: JSON.stringify(requests, null, 2), contentType: 'application/json' })
     await info.attach('backend-log', { body: server.diagnostics(), contentType: 'text/plain' })

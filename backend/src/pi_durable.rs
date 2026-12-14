@@ -43,6 +43,7 @@ mod external_task;
 const ABORT_TIMEOUT: Duration = Duration::from_secs(3);
 
 type PendingReplies<T> = Mutex<HashMap<u64, oneshot::Sender<T>>>;
+type FocusReplies = Mutex<HashMap<u64, (u64, oneshot::Sender<bool>)>>;
 
 pub(crate) struct Runtime {
     config: Option<PiDurableConfig>,
@@ -55,8 +56,8 @@ pub(crate) struct Runtime {
 
 impl Runtime {
     pub(crate) fn new(config: &Config) -> Self {
-        let cli = config.roots.resolve(Path::new("${core.roots.project}/pi-durable/cli.mjs"), &config.base_directory)
-            .unwrap_or_else(|_| config.base_directory.join("pi-durable/cli.mjs"));
+        let cli = config.roots.resolve(Path::new("${core.roots.project}/pi-durable/dist/cli.mjs"), &config.base_directory)
+            .unwrap_or_else(|_| config.base_directory.join("pi-durable/dist/cli.mjs"));
         Self { config: config.pi_durable.clone(), cli, proxy: config.proxy.clone(), chats: Mutex::default(),
             host: std::sync::OnceLock::new(),
             native_launches: config.pi_durable.as_ref()
@@ -73,8 +74,8 @@ impl Runtime {
         self.get(id).is_some_and(|chat| chat.purpose == Some(Purpose::Chief) && chat.ready())
     }
 
-    pub(crate) fn contains_chat(&self, id: &str) -> bool {
-        self.chats.lock().unwrap().contains_key(id)
+    pub(crate) fn trigger_message_supported(&self, id: &str) -> Option<bool> {
+        self.chats.lock().unwrap().get(id).map(|chat| chat.purpose == Some(Purpose::Chief))
     }
 }
 
@@ -116,6 +117,7 @@ struct Chat {
     stdin: Arc<Mutex<Option<PipeWriter>>>,
     next_command: AtomicU64,
     pending: PendingReplies<Option<u64>>,
+    focus_replies: FocusReplies,
     approval_replies: PendingReplies<ApprovalReply>,
     native_node_replies: PendingReplies<native::NodeReply>,
     native_report_replies: PendingReplies<native::NodeReply>,
@@ -150,6 +152,8 @@ struct TaskRequest {
     thinking: Option<String>,
     prompt: Option<String>,
     input: Option<String>,
+    #[serde(default = "crate::chats::default_send_initial_message")]
+    send_initial_message: bool,
     purpose: Option<Purpose>,
 }
 
@@ -161,9 +165,27 @@ struct TaskLaunchOptions {
     trigger: TriggerConfig,
     chat_name_rule: String,
     input: Option<String>,
+    #[serde(default = "crate::chats::default_send_initial_message")]
+    send_initial_message: bool,
 }
 
-struct PreparedLaunch {
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct ChiefLaunchSnapshot {
+    #[serde(rename = "agent")]
+    _agent: DurableAgent,
+    model: String,
+    thinking: String,
+    prompt: String,
+    chat_name_rule: String,
+    #[serde(default = "crate::chats::default_send_initial_message")]
+    pub(crate) send_initial_message: bool,
+}
+
+#[derive(Deserialize)]
+enum DurableAgent { #[serde(rename = "pi-durable")] PiDurable }
+
+pub(crate) struct PreparedLaunch {
     launch: Launch,
     cwd: String,
     source_task_id: Option<String>,
@@ -173,7 +195,7 @@ struct PreparedLaunch {
 }
 
 impl LaunchRequest {
-    async fn prepare(self, state: &AppState) -> Result<PreparedLaunch, chats::Error> {
+    async fn prepare(self, state: &AppState, task: Option<crate::tasks::Task>, files: &[crate::scheduler::maps::ResolvedFile]) -> Result<PreparedLaunch, chats::Error> {
         use chats::Error;
         let (mut launch, cwd, source_task_id, launch_options, initial_input, purpose) = match self {
             Self::Direct(launch) => {
@@ -181,16 +203,20 @@ impl LaunchRequest {
                 (launch, cwd, None, None, String::new(), None)
             }
             Self::Task(input) => {
-                let mut task = state.tasks.get(&input.task_id).await.map_err(|error| Error::Task(error, ""))?;
+                let mut task = match task {
+                    Some(task) => task,
+                    None => state.tasks.get(&input.task_id).await.map_err(|error| Error::Task(error, ""))?,
+                };
                 let expected = match input.purpose {
                     Some(Purpose::Chief) => TaskType::Chief,
-                    Some(Purpose::Manager) => return Err(Error::Invalid("durable-manager-map-required", "durable manager 必须通过 Map 发起。".into())),
+                    Some(Purpose::Manager) => return Err(Error::Invalid("orchestrate-manager-map-required", "manager 必须通过 Map 发起。".into())),
                     None => TaskType::Normal,
                 };
                 if task.agent != Agent::PiDurable || task.task_type != expected {
-                    return Err(Error::Invalid("durable-task-required", "实际 Task 的 agent 与角色必须匹配所选发起入口。".into()));
+                    return Err(Error::Invalid("orchestrate-task-required", "实际 Task 的 agent 与角色必须匹配所选发起入口。".into()));
                 }
-                if task.env.suite.is_some() || task.trigger.skill.is_some() {
+                let send_initial_message = input.send_initial_message;
+                if task.env.suite.is_some() || (send_initial_message && task.trigger.skill.is_some()) {
                     return Err(Error::Invalid("durable-options-unsupported", "pi-durable 不支持 Suite、扩展或初始 Skill；请修正来源 Task。".into()));
                 }
                 let zone_id = input.zone_id.as_deref().or(task.default_zone.as_deref()).unwrap_or_default();
@@ -211,20 +237,23 @@ impl LaunchRequest {
                 if input.expected_name.is_some_and(|expected| expected != name) {
                     return Err(Error::Conflict("name-preview-stale", "本次名称已不同；请重新预览后再发起。".into()));
                 }
-                let resolved = state.tasks.catalog().and_then(|catalog| catalog.resolve_trigger(&task))
+                let resolved = state.tasks.catalog().and_then(|catalog| catalog.resolve_trigger_for_launch(&task, send_initial_message))
                     .map_err(|error| Error::Task(error, ""))?;
                 let model = resolved.provider_model.ok_or_else(|| Error::Invalid("invalid-model", "pi-durable 必须选择明确的模型。".into()))?;
                 let thinking = Thinking::parse(resolved.thinking.as_deref().unwrap_or("off"))
                     .ok_or_else(|| Error::Invalid("unsupported-durable-thinking", "pi-durable 不支持该思考级别。".into()))?;
-                let user_input = input.input.as_deref().unwrap_or_default();
-                let initial = if input.purpose.is_some() { user_input.to_owned() } else {
-                    state.prompts.task(&task.trigger.prompt, None, user_input, &[])
-                        .map_err(|error| Error::Invalid("prompt-dictionary-invalid", error.to_string()))?
+                let (initial, user_input) = if send_initial_message {
+                    let initial = state.prompts.task(&task.trigger.prompt, None, input.input.as_deref().unwrap_or_default(), files)
+                        .map_err(|error| Error::Invalid("prompt-dictionary-invalid", error.to_string()))?;
+                    if initial.len() > MAX_INPUT {
+                        return Err(Error::Invalid("invalid-orchestrate-input", "初始指示和输入合计不得超过 64 KiB。".into()));
+                    }
+                    (initial, input.input)
+                } else {
+                    (String::new(), None)
                 };
-                if initial.len() > MAX_INPUT {
-                    return Err(Error::Invalid("invalid-durable-input", "初始指示和输入合计不得超过 64 KiB。".into()));
-                }
-                let options = TaskLaunchOptions { agent: task.agent, trigger: task.trigger, chat_name_rule: task.chat_name, input: input.input };
+                let options = TaskLaunchOptions { agent: task.agent, trigger: task.trigger, chat_name_rule: task.chat_name,
+                    input: user_input, send_initial_message };
                 (Launch { zone_id, name, model, thinking }, cwd, Some(task.id), Some(options), initial, input.purpose)
             }
         };
@@ -239,15 +268,37 @@ impl LaunchRequest {
     }
 }
 
+pub(crate) async fn prepare_chief_bot(state: &AppState, chat: chats::BotChat, snapshot: Option<&ChiefLaunchSnapshot>) -> Result<PreparedLaunch, chats::ChatPreparationError> {
+    let chats::BotChat { task, zone, input, files } = chat;
+    let request = LaunchRequest::Task(TaskRequest {
+        task_id: String::new(), zone_id: Some(zone), chat_no: None, expected_name: None,
+        chat_name_rule: snapshot.map(|selection| selection.chat_name_rule.clone()),
+        model: snapshot.map(|selection| selection.model.clone()),
+        thinking: snapshot.map(|selection| selection.thinking.clone()),
+        prompt: snapshot.map(|selection| selection.prompt.clone()),
+        input: Some(input), send_initial_message: snapshot.is_none_or(|selection| selection.send_initial_message),
+        purpose: Some(Purpose::Chief),
+    });
+    Ok(request.prepare(state, Some(task), &files).await?)
+}
+
+pub(crate) fn validate_chief_runtime(state: &AppState) -> Result<(), chats::ChatPreparationError> {
+    launch_config(&state.pi_durable, Some(Purpose::Chief)).map(drop).map_err(|error| {
+        let (code, message) = error.diagnostic();
+        chats::Error::Invalid(code, message.into()).into()
+    })
+}
+
 #[derive(Clone, Copy, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-enum Thinking { #[default] Off, Minimal, Low, Medium, High, Xhigh }
+enum Thinking { #[default] Off, Minimal, Low, Medium, High, Xhigh, Max }
 
 impl Thinking {
     fn parse(value: &str) -> Option<Self> {
         match value {
             "off" => Some(Self::Off), "minimal" => Some(Self::Minimal), "low" => Some(Self::Low),
             "medium" => Some(Self::Medium), "high" => Some(Self::High), "xhigh" => Some(Self::Xhigh),
+            "max" => Some(Self::Max),
             _ => None,
         }
     }
@@ -264,6 +315,8 @@ struct View {
     run_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     conversation_id: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    focused_conversation_id: Option<u64>,
     #[serde(skip_serializing)]
     anchor_conversation_id: Option<u64>,
     name: String,
@@ -287,6 +340,8 @@ struct View {
     confirmations: Option<Vec<serde_json::Value>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     workflow: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    phases: Option<Vec<serde_json::Value>>,
     messages: VecDeque<Message>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     tools: Vec<ToolSummary>,
@@ -349,6 +404,19 @@ struct ToolSummary {
     error_text: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     error_truncated: Option<bool>,
+    /// Structured chief delegation target projected from the existing tool result.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    target: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    dispatch_attempt: Option<DispatchAttempt>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DispatchAttempt {
+    attempt_id: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    script: bool,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -375,7 +443,7 @@ impl InputFailureCode {
             Self::InputUnanswered => "本次输入未得到回答。",
             Self::InputAborted => "本次输入已因中止取消。",
             Self::AuthInvalid => "所选 provider 拒绝了 Pi 凭据。",
-            Self::AuthRefreshFailed => "无法刷新所选 provider 的 Pi OAuth 凭据。",
+            Self::AuthRefreshFailed => "无法刷新所选 provider 的 Pi OAuth 凭据。请启动一次 Pi，使用所选 provider 刷新凭据后，再返回此对话重试。",
             Self::ModelFailed => "所选模型未能完成本次请求。",
         }
     }
@@ -408,7 +476,7 @@ impl FailureCode {
         let message = match self {
             Self::NodeNotFound => "找不到配置的 Node 可执行程序。",
             Self::NodeStartFailed => "无法启动受管 Node 进程。",
-            Self::CliNotFound => "找不到 pi-durable 命令行宿主。",
+            Self::CliNotFound => "找不到 pi-durable/dist/cli.mjs。请在项目根目录运行 npm --prefix pi-durable run build，或将构建产物部署到该路径。",
             Self::RuntimeVersion => "配置的 Node 版本与 pi-durable 宿主要求不符。",
             Self::RuntimeDependency => "无法加载 pi-durable 宿主的固定版本依赖。",
             Self::ProxyConfiguration => "无法配置 pi-durable 代理；features.server.proxy 必须使用 HTTP 代理。",
@@ -445,6 +513,8 @@ struct Init<'a> {
     database: &'a Path,
     #[serde(skip_serializing_if = "Option::is_none")]
     conversation_id: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    history_conversation_id: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     manager_conversation_id: Option<u64>,
     model: &'a str,
@@ -500,12 +570,13 @@ enum RuntimeEvent {
     HistoryEnd { conversation_id: u64 },
     Conversation { conversation_id: Option<u64>, messages: Vec<Message>, tools: Vec<ToolSummary>, streaming_text: String, working: bool },
     Operation { operation_id: String, conversation_id: u64, operation: serde_json::Value },
-    NativeProjection { calls: Vec<serde_json::Value>, confirmations: Vec<serde_json::Value> },
+    NativeProjection { calls: Vec<serde_json::Value>, confirmations: Vec<serde_json::Value>, #[serde(default)] phases: Vec<serde_json::Value> },
     ApprovalAnswered { command_id: u64, accepted: bool, #[serde(default)] error: Option<native::WireError> },
     NativeNodeResult { command_id: u64, ok: bool, #[serde(default)] value: serde_json::Value, error: Option<native::WireError> },
     NativeChiefReportResult { command_id: u64, ok: bool, #[serde(default)] value: serde_json::Value, error: Option<native::WireError> },
     InputAccepted { command_id: u64, submission_id: u64 },
     InputRejected { command_id: u64 },
+    FocusApplied { command_id: u64, applied: bool, conversation_id: Option<u64> },
     InputCompleted { request_id: String },
     InputFailed { request_id: String, code: InputFailureCode },
     AbortFinished { command_id: u64, aborted: bool },
@@ -538,17 +609,19 @@ struct Metadata<S, L, O> {
 
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
-        .route("/api/chats/pi-durable", get(active_chats).post(launch))
-        .route("/api/chats/pi-durable/history", get(history::list))
-        .route("/api/chats/pi-durable/history/{id}", get(history::read))
-        .route("/api/chats/pi-durable/{id}", get(read_chat))
-        .route("/api/chats/pi-durable/{id}/resume", post(resume))
-        .route("/api/chats/pi-durable/{id}/input", post(submit_input))
-        .route("/api/chats/pi-durable/{id}/confirm", post(confirm))
-        .route("/api/chats/pi-durable/{id}/abort", post(abort_chat))
-        .route("/api/chats/pi-durable/{id}/release", post(release_chat))
-        .route("/api/chats/pi-durable/{id}/events", get(events))
-        .route("/api/chats/pi-durable/events", get(workspace_events))
+        .route("/api/chats/orchestrate", get(active_chats).post(launch))
+        .route("/api/chats/orchestrate/history", get(history::list))
+        .route("/api/chats/orchestrate/history/{id}", get(history::read))
+        .route("/api/chats/orchestrate/{id}", get(read_chat))
+        .route("/api/chats/orchestrate/{id}/resume", post(resume))
+        .route("/api/chats/orchestrate/{id}/input", post(submit_input))
+        .route("/api/chats/orchestrate/{id}/focus", post(focus))
+        .route("/api/chats/orchestrate/{id}/script-output-previews", post(native::read_previews))
+        .route("/api/chats/orchestrate/{id}/confirm", post(confirm))
+        .route("/api/chats/orchestrate/{id}/abort", post(abort_chat))
+        .route("/api/chats/orchestrate/{id}/release", post(release_chat))
+        .route("/api/chats/orchestrate/{id}/events", get(events))
+        .route("/api/chats/orchestrate/events", get(workspace_events))
 }
 
 #[derive(Deserialize)]
@@ -557,37 +630,78 @@ struct ConfirmRequest { run_id: String, confirmation_id: String, approved: bool,
 
 async fn confirm(State(state): State<AppState>, ChatPath(id): ChatPath<String>, Json(request): Json<ConfirmRequest>) -> Response {
     let Some(chat) = state.pi_durable.get(&id) else { return not_found(); };
-    if chat.run_id != request.run_id { return rejected(StatusCode::CONFLICT, "durable-run-mismatch", "该操作不属于此 Chat 的运行实例。"); }
+    if chat.run_id != request.run_id { return rejected(StatusCode::CONFLICT, "orchestrate-run-mismatch", "该操作不属于此 Chat 的运行实例。"); }
     if chat.runtime_kind != RuntimeKind::Native {
-        return rejected(StatusCode::CONFLICT, "durable-approval-unavailable", "该 Chat 不接受原生审批。");
+        return rejected(StatusCode::CONFLICT, "orchestrate-approval-unavailable", "该 Chat 不接受原生审批。");
     }
     if request.confirmation_id.trim().is_empty() || request.confirmation_id.len() > 128 {
-        return rejected(StatusCode::BAD_REQUEST, "invalid-durable-approval", "审批标识必须非空且不得超过 128 字节。");
+        return rejected(StatusCode::BAD_REQUEST, "invalid-orchestrate-approval", "审批标识必须非空且不得超过 128 字节。");
     }
     match chat.answer_native_approval(&request.confirmation_id, request.approved, request.parameters.as_ref()).await {
         Ok(true) => {}
-        Ok(false) => return rejected(StatusCode::CONFLICT, "durable-approval-unavailable", "该审批已关闭或不接受此决定。"),
+        Ok(false) => return rejected(StatusCode::CONFLICT, "orchestrate-approval-unavailable", "该审批已关闭或不接受此决定。"),
         Err(response) => return response,
     }
     Json(serde_json::json!({"chatId":id,"runId":request.run_id,"confirmationId":request.confirmation_id,"approved":request.approved})).into_response()
 }
 
 async fn launch(State(state): State<AppState>, Json(request): Json<LaunchRequest>) -> Response {
-    let prepared = match request.prepare(&state).await {
+    let prepared = match request.prepare(&state, None, &[]).await {
         Ok(launch) => launch,
         Err(error) => return HttpError(error).into_response(),
     };
-    let runtime = state.pi_durable;
-    let Some(config) = runtime.config.clone() else { return not_configured(); };
-    let Ok(id) = crate::herdr::secure_id() else { return identity_failed(); };
+    match start_prepared(&state, prepared).await {
+        Ok(view) => startup_response(&view.borrow()),
+        Err(error) => error.response(),
+    }
+}
+
+async fn start_prepared(state: &AppState, prepared: PreparedLaunch) -> Result<watch::Receiver<View>, StartError> {
+    let runtime = Arc::clone(&state.pi_durable);
     let PreparedLaunch { launch, cwd, source_task_id, launch_options, initial_input, purpose } = prepared;
-    if let Err(response) = check_purpose(purpose, &config, &state.chief, &id) { return response; }
+    let config = launch_config(&runtime, purpose).map_err(StartError::Configuration)?.clone();
+    let id = crate::herdr::secure_id().map_err(|_| StartError::Identity)?;
     let runtime_kind = RuntimeKind::selected(purpose, &config);
     let metadata = Metadata { chat_id: id, conversation_id: 0, anchor_conversation_id: None, launch_run_id: None,
         runtime_kind, cwd, launch, source_task_id, launch_options, purpose, instructions: None };
-    let Ok(chat) = Chat::new(metadata, None, state.chief) else { return identity_failed(); };
+    let chat = Chat::new(metadata, None, Arc::clone(&state.chief)).map_err(|_| StartError::Identity)?;
+    chat.reserve_chief()?;
     runtime.chats.lock().unwrap().insert(chat.id.clone(), Arc::clone(&chat));
-    startup(runtime, chat, config, initial_input, None).await
+    Ok(startup(runtime, chat, config, initial_input, None).await)
+}
+
+pub(crate) async fn launch_chief_bot(state: &AppState, prepared: PreparedLaunch) -> Result<String, ChiefBotFailure> {
+    use chats::ChatLaunchEffect::{NotStarted, Started, Unknown};
+    let observer = start_prepared(state, prepared).await.map_err(|error| {
+        let (reason, fallback) = match error {
+            StartError::Chief(crate::chief::Error::Occupied) => ("chief-already-exists", Some(chats::ChatLaunchFallback::ChiefAlreadyExists)),
+            StartError::Chief(_) => ("chief-authority-failed", None),
+            StartError::Identity => ("orchestrate-identity-failed", None),
+            StartError::Configuration(error) => (error.diagnostic().0, None),
+        };
+        ChiefBotFailure { chat_id: None, effect: NotStarted, reason, fallback }
+    })?;
+    let view = observer.borrow();
+    let (effect, reason) = if let Some(InputResult::Failed { code, .. }) = view.initial_input_failure.as_ref() {
+        (Started, *code)
+    } else if let Some(failure) = view.failure.as_ref() {
+        let effect = if view.conversation_id.is_some() { Started } else if matches!(failure.code,
+            FailureCode::NodeNotFound | FailureCode::NodeStartFailed | FailureCode::CliNotFound | FailureCode::StorageOccupied
+        ) { NotStarted } else { Unknown };
+        (effect, "durable-startup-failed")
+    } else if view.status == Status::Ready {
+        return Ok(view.chat_id.clone());
+    } else {
+        (Unknown, "durable-startup-unconfirmed")
+    };
+    Err(ChiefBotFailure { chat_id: Some(view.chat_id.clone()), effect, reason, fallback: None })
+}
+
+pub(crate) struct ChiefBotFailure {
+    pub(crate) chat_id: Option<String>,
+    pub(crate) effect: chats::ChatLaunchEffect,
+    pub(crate) reason: &'static str,
+    pub(crate) fallback: Option<chats::ChatLaunchFallback>,
 }
 
 async fn resume(State(state): State<AppState>, ChatPath(id): ChatPath<String>) -> Response {
@@ -611,16 +725,20 @@ async fn resume(State(state): State<AppState>, ChatPath(id): ChatPath<String>) -
         return (StatusCode::CONFLICT, Json(FailureCode::WorkflowIncompatible.failure())).into_response();
     }
     let original = metadata.anchor_conversation_id.unwrap_or(metadata.conversation_id);
-    if let Err(response) = check_purpose(metadata.purpose, &config, &state.chief, &metadata.chat_id) { return response; }
+    if let Err(error) = launch_config(&runtime, metadata.purpose) { return error.response(); }
     let Ok(chat) = Chat::new(metadata, Some(original), state.chief) else { return identity_failed(); };
     {
         use std::collections::hash_map::Entry;
         match runtime.chats.lock().unwrap().entry(chat.id.clone()) {
             Entry::Occupied(entry) => return existing_run(entry.get()),
-            Entry::Vacant(entry) => { entry.insert(Arc::clone(&chat)); }
+            Entry::Vacant(entry) => {
+                if let Err(error) = chat.reserve_chief() { return error.response(); }
+                entry.insert(Arc::clone(&chat));
+            }
         }
     }
-    startup(runtime, chat, config, String::new(), None).await
+    let view = startup(runtime, chat, config, String::new(), None).await;
+    startup_response(&view.borrow())
 }
 
 fn existing_run(chat: &Chat) -> Response {
@@ -632,32 +750,59 @@ fn existing_run(chat: &Chat) -> Response {
 }
 
 fn occupied() -> Response {
-    rejected(StatusCode::CONFLICT, "durable-chat-occupied", "此 Chat 的运行存储已被占用，尚不能恢复。")
+    rejected(StatusCode::CONFLICT, "orchestrate-chat-occupied", "此 Chat 的运行存储已被占用，尚不能恢复。")
 }
 
-fn check_purpose(purpose: Option<Purpose>, config: &PiDurableConfig, chief: &crate::chief::Authority, id: &str) -> Result<(), Response> {
-    if purpose.is_none() { return Ok(()); }
-    if RuntimeKind::selected(purpose, config).module_path(config).is_none_or(|path| !path.is_file()) {
-        return Err(rejected(StatusCode::SERVICE_UNAVAILABLE, "durable-workflow-not-configured", "未配置可加载的 pi-durable workflow 模块。"));
+enum StartError {
+    Configuration(LaunchConfigError),
+    Identity,
+    Chief(crate::chief::Error),
+}
+
+impl StartError {
+    fn response(self) -> Response {
+        match self {
+            Self::Configuration(error) => error.response(),
+            Self::Identity => identity_failed(),
+            Self::Chief(error) => HttpError(chats::Error::Chief(error)).into_response(),
+        }
     }
-    if purpose == Some(Purpose::Manager) { return Ok(()); }
-    match chief.current() {
-        Ok(Some(claim)) if claim.chat_id.as_deref() != Some(id) => Err(HttpError(chats::Error::Chief(crate::chief::Error::Occupied)).into_response()),
-        Err(error) => Err(HttpError(chats::Error::Chief(error)).into_response()),
-        _ => Ok(()),
+}
+
+enum LaunchConfigError { NotConfigured, WorkflowNotConfigured }
+
+impl LaunchConfigError {
+    fn diagnostic(&self) -> (&'static str, &'static str) {
+        match self {
+            Self::NotConfigured => ("durable-not-configured", "未配置 pi-durable 运行环境。"),
+            Self::WorkflowNotConfigured => ("durable-workflow-not-configured", "未配置可加载的 pi-durable workflow 模块。"),
+        }
     }
+
+    fn response(self) -> Response {
+        let (code, message) = self.diagnostic();
+        rejected(StatusCode::SERVICE_UNAVAILABLE, code, message)
+    }
+}
+
+fn launch_config(runtime: &Runtime, purpose: Option<Purpose>) -> Result<&PiDurableConfig, LaunchConfigError> {
+    let config = runtime.config.as_ref().ok_or(LaunchConfigError::NotConfigured)?;
+    if purpose.is_some() && RuntimeKind::selected(purpose, config).module_path(config).is_none_or(|path| !path.is_file()) {
+        return Err(LaunchConfigError::WorkflowNotConfigured);
+    }
+    Ok(config)
 }
 
 fn not_configured() -> Response {
-    rejected(StatusCode::SERVICE_UNAVAILABLE, "durable-not-configured", "未配置 pi-durable 运行环境。")
+    LaunchConfigError::NotConfigured.response()
 }
 
 fn identity_failed() -> Response {
-    rejected(StatusCode::INTERNAL_SERVER_ERROR, "durable-identity-failed", "无法分配 Chat 运行身份。")
+    rejected(StatusCode::INTERNAL_SERVER_ERROR, "orchestrate-identity-failed", "无法分配 Chat 运行身份。")
 }
 
-async fn startup(runtime: Arc<Runtime>, chat: Arc<Chat>, config: PiDurableConfig, initial_input: String, map_start: Option<map::MapStart>) -> Response {
-    let mut observer = chat.status.subscribe();
+async fn startup(runtime: Arc<Runtime>, chat: Arc<Chat>, config: PiDurableConfig, initial_input: String, map_start: Option<map::MapStart>) -> watch::Receiver<View> {
+    let observer = chat.status.subscribe();
     let cli = runtime.cli.clone();
     let proxy = runtime.proxy.clone();
     let host = runtime.host.get().cloned().unwrap_or_default();
@@ -687,12 +832,15 @@ async fn startup(runtime: Arc<Runtime>, chat: Arc<Chat>, config: PiDurableConfig
         }
     });
     let _ = startup.await;
-    let view = observer.borrow_and_update();
+    observer
+}
+
+fn startup_response(view: &View) -> Response {
     if view.failure.as_ref().is_some_and(|failure| matches!(failure.code, FailureCode::StorageOccupied)) {
         return occupied();
     }
     let status = if view.status == Status::Ready && view.initial_input_failure.is_none() { StatusCode::CREATED } else { StatusCode::BAD_GATEWAY };
-    (status, Json(&*view)).into_response()
+    (status, Json(view)).into_response()
 }
 
 #[derive(Serialize)]
@@ -750,7 +898,7 @@ struct WorkspaceEvents { ids: String }
 
 async fn workspace_events(State(state): State<AppState>, Query(query): Query<WorkspaceEvents>) -> Response {
     // A browser has a finite connection pool per origin. Multiplex the open
-    // Chats rather than taking one durable HTTP connection per tab.
+    // Chats rather than taking one orchestrate HTTP connection per tab.
     let observers: Vec<_> = {
         let chats = state.pi_durable.chats.lock().unwrap();
         query.ids.split(',').filter_map(|id| chats.get(id).map(|chat| chat.status.subscribe())).collect()
@@ -776,12 +924,14 @@ struct Input {
     run_id: String,
     request_id: String,
     text: String,
+    conversation_id: Option<u64>,
 }
 
 #[derive(Serialize)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 enum Command<'a> {
     Input { command_id: u64, request_id: &'a str, text: &'a str, conversation_id: Option<u64> },
+    Focus { command_id: u64, conversation_id: u64 },
     Abort { command_id: u64 },
     Approval { command_id: u64, confirmation_id: &'a str, approved: bool, #[serde(skip_serializing_if = "Option::is_none")] parameters: Option<&'a serde_json::Value> },
     Resume,
@@ -811,19 +961,109 @@ impl<T> Drop for Pending<'_, T> {
     fn drop(&mut self) { self.entries.lock().unwrap().remove(&self.id); }
 }
 
+struct FocusPending<'a> { id: u64, entries: &'a FocusReplies }
+impl Drop for FocusPending<'_> {
+    fn drop(&mut self) { self.entries.lock().unwrap().remove(&self.id); }
+}
+
+pub(crate) async fn send_trigger_message(state: &AppState, chat_id: &str, claim_id: Option<&str>, text: &str) -> Option<Result<(), chats::messaging::MessageError>> {
+    use chats::messaging::MessageError;
+    let chat = state.pi_durable.get(chat_id)?;
+    Some(async {
+        if chat.purpose != Some(Purpose::Chief) { return Err(MessageError::DurableUnsupported); }
+        if text.trim().is_empty() || text.len() > MAX_INPUT {
+            return Err(MessageError::NativeRejected("invalid-orchestrate-input"));
+        }
+        let request_id = crate::herdr::secure_id().map_err(|_| MessageError::NativeRejected("orchestrate-identity-failed"))?;
+        if let Some(claim_id) = claim_id {
+            let _membership = state.chief.membership.lock().await;
+            state.chief.authorize(chat_id, |current| {
+                if current.claim_id != claim_id { return Err(crate::chief::Error::NotCurrent); }
+                Ok(())
+            }).map_err(|error| match error {
+                crate::chief::Error::NotCurrent => MessageError::ChiefChanged,
+                error => MessageError::ChiefLookup(error),
+            })?;
+        }
+        let (_, result) = chat.dispatch_input(&request_id, text, None).await;
+        match result {
+            InputResult::Admitted { .. } => Ok(()),
+            InputResult::Failed { code: "orchestrate-input-unconfirmed", .. } => Err(MessageError::NativeUncertain("orchestrate-input-unconfirmed")),
+            InputResult::Failed { code, .. } => Err(MessageError::NativeRejected(code)),
+        }
+    }.await)
+}
+
 async fn submit_input(State(state): State<AppState>, ChatPath(id): ChatPath<String>, Json(input): Json<Input>) -> Response {
     let Some(chat) = state.pi_durable.get(&id) else { return not_found(); };
     if input.run_id != chat.run_id || chat.status.borrow().status != Status::Ready {
-        return rejected(StatusCode::CONFLICT, "durable-run-not-ready", "该 Chat 运行实例不接受输入。");
+        return rejected(StatusCode::CONFLICT, "orchestrate-run-not-ready", "该 Chat 运行实例不接受输入。");
     }
     if input.text.trim().is_empty() || input.text.len() > MAX_INPUT
         || input.request_id.trim().is_empty() || input.request_id.len() > 128
     {
-        return rejected(StatusCode::BAD_REQUEST, "invalid-durable-input", "输入与请求标识必须非空，分别不得超过 64 KiB 和 128 字节。");
+        return rejected(StatusCode::BAD_REQUEST, "invalid-orchestrate-input", "输入与请求标识必须非空，分别不得超过 64 KiB 和 128 字节。");
     }
-    let (status, result) = chat.dispatch_input(&input.request_id, &input.text, None).await;
+    if let Some(conversation_id) = input.conversation_id {
+        if conversation_id == 0 {
+            return rejected(StatusCode::BAD_REQUEST, "invalid-orchestrate-input", "conversation 标识必须为正整数。");
+        }
+        if !view_owns_conversation(&chat.status.borrow(), conversation_id) {
+            return rejected(StatusCode::BAD_REQUEST, "orchestrate-input-unknown", "该 conversation 不属于当前 Chat 的运行。");
+        }
+    }
+    let (status, result) = chat.dispatch_input(&input.request_id, &input.text, input.conversation_id).await;
     (status, Json(InputReceipt {
         chat_id: &chat.id, run_id: &chat.run_id, request_id: &input.request_id, result,
+    })).into_response()
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct FocusRequest {
+    run_id: String,
+    conversation_id: u64,
+}
+
+async fn focus(State(state): State<AppState>, ChatPath(id): ChatPath<String>, Json(request): Json<FocusRequest>) -> Response {
+    let Some(chat) = state.pi_durable.get(&id) else { return not_found(); };
+    if request.run_id != chat.run_id {
+        return rejected(StatusCode::CONFLICT, "orchestrate-run-mismatch", "该操作不属于此 Chat 的运行实例。");
+    }
+    if request.conversation_id == 0 {
+        return rejected(StatusCode::BAD_REQUEST, "invalid-orchestrate-focus", "conversation 标识必须为正整数。");
+    }
+    let (status, current, known) = {
+        let view = chat.status.borrow();
+        (view.status, view.focused_conversation_id.or(view.conversation_id), view_owns_conversation(&view, request.conversation_id))
+    };
+    if status != Status::Ready {
+        return rejected(StatusCode::CONFLICT, "orchestrate-focus-unavailable", "该 Chat 运行实例当前不可切换 conversation。");
+    }
+    if current == Some(request.conversation_id) {
+        return focus_receipt(&chat, request.conversation_id);
+    }
+    if !known {
+        return rejected(StatusCode::BAD_REQUEST, "orchestrate-focus-unknown", "该 conversation 不属于当前 Chat 的运行。");
+    }
+    match chat.focus_conversation(request.conversation_id).await {
+        Ok(true) => focus_receipt(&chat, request.conversation_id),
+        Ok(false) => rejected(StatusCode::CONFLICT, "orchestrate-focus-unavailable", "该 Chat 运行实例当前不可切换 conversation。"),
+        Err(response) => response,
+    }
+}
+
+fn view_owns_conversation(view: &View, conversation_id: u64) -> bool {
+    if view.conversation_id == Some(conversation_id) { return true; }
+    view.workflow.as_ref().and_then(|workflow| workflow.get("calls")).and_then(|calls| calls.as_array())
+        .is_some_and(|calls| calls.iter().any(|call| {
+            call.get("conversationId").and_then(|value| value.as_u64()) == Some(conversation_id)
+        }))
+}
+
+fn focus_receipt(chat: &Chat, conversation_id: u64) -> Response {
+    Json(serde_json::json!({
+        "chatId": chat.id, "runId": chat.run_id, "conversationId": conversation_id,
     })).into_response()
 }
 
@@ -850,11 +1090,38 @@ impl Chat {
             }
         }).await {
             Ok(Some(Ok(reply))) => match reply.error {
-                Some(error) => Err(rejected_owned(StatusCode::BAD_REQUEST, "durable-parameter-invalid", error.message)),
+                Some(error) => Err(rejected_owned(StatusCode::BAD_REQUEST, "orchestrate-parameter-invalid", error.message)),
                 None => Ok(reply.accepted),
             },
-            Ok(Some(Err(()))) => Err(rejected(StatusCode::CONFLICT, "durable-run-not-ready", "该 Chat 运行实例当前不接受审批答复。")),
-            _ => Err(rejected(StatusCode::BAD_GATEWAY, "durable-approval-unconfirmed", "尚未确认审批答复；可重送同一决定。")),
+            Ok(Some(Err(()))) => Err(rejected(StatusCode::CONFLICT, "orchestrate-run-not-ready", "该 Chat 运行实例当前不接受审批答复。")),
+            _ => Err(rejected(StatusCode::BAD_GATEWAY, "orchestrate-approval-unconfirmed", "尚未确认审批答复；可重送同一决定。")),
+        }
+    }
+
+    async fn focus_conversation(&self, conversation_id: u64) -> Result<bool, Response> {
+        let command_id = self.next_command.fetch_add(1, Ordering::Relaxed);
+        let (tx, rx) = oneshot::channel();
+        self.focus_replies.lock().unwrap().insert(command_id, (conversation_id, tx));
+        let _pending = FocusPending { id: command_id, entries: &self.focus_replies };
+        let stdin = Arc::clone(&self.stdin);
+        let status = self.status.clone();
+        let command = Command::Focus { command_id, conversation_id };
+        let bytes = encode_command(&command).expect("serializable focus command");
+        let write = tokio::task::spawn_blocking(move || -> io::Result<bool> {
+            let mut stdin = stdin.lock().unwrap();
+            if status.borrow().status != Status::Ready { return Ok(false); }
+            stdin.as_mut().ok_or(io::ErrorKind::BrokenPipe)?.write_all(&bytes)?;
+            Ok(true)
+        });
+        let result = tokio::time::timeout(INPUT_TIMEOUT, async {
+            match write.await.ok()?.ok()? {
+                true => rx.await.ok(),
+                false => Some(false),
+            }
+        }).await;
+        match result {
+            Ok(Some(applied)) => Ok(applied),
+            _ => Err(rejected(StatusCode::BAD_GATEWAY, "orchestrate-focus-unconfirmed", "未确认切换 conversation；仍保留原正文。")),
         }
     }
 
@@ -885,13 +1152,13 @@ impl Chat {
         match result {
         Ok(Some(Ok(Some(submission_id)))) => (StatusCode::ACCEPTED, InputResult::Admitted { submission_id }),
         Ok(Some(Err(()))) => (StatusCode::CONFLICT, InputResult::Failed {
-            code: "durable-run-not-ready", message: "该 Chat 运行实例不接受输入。",
+            code: "orchestrate-run-not-ready", message: "该 Chat 运行实例不接受输入。",
         }),
         Ok(Some(Ok(None))) => (StatusCode::BAD_GATEWAY, InputResult::Failed {
-            code: "durable-input-rejected", message: "原生对话拒绝提交输入。",
+            code: "orchestrate-input-rejected", message: "原生对话拒绝提交输入。",
         }),
         _ => (StatusCode::BAD_GATEWAY, InputResult::Failed {
-            code: "durable-input-unconfirmed", message: "未确认输入是否提交；不自动重发。",
+            code: "orchestrate-input-unconfirmed", message: "未确认输入是否提交；不自动重发。",
         }),
         }
     }
@@ -909,14 +1176,14 @@ impl OperationError {
 }
 
 const ABORT_REJECTED: OperationError = OperationError {
-    code: "durable-abort-failed", message: "原生对话未能中止；仍可释放会话。",
+    code: "orchestrate-abort-failed", message: "原生对话未能中止；仍可释放会话。",
 };
 const ABORT_UNCONFIRMED: OperationError = OperationError {
-    code: "durable-abort-unconfirmed", message: "尚未确认中止；仍可释放会话。",
+    code: "orchestrate-abort-unconfirmed", message: "尚未确认中止；仍可释放会话。",
 };
 
 const RELEASE_UNCONFIRMED: OperationError = OperationError {
-    code: "durable-release-unconfirmed", message: "未确认进程树退出；已保留此 Chat 的占用。",
+    code: "orchestrate-release-unconfirmed", message: "未确认进程树退出；已保留此 Chat 的占用。",
 };
 
 fn run_receipt(chat: &Chat, outcome: &'static str) -> Response {
@@ -926,7 +1193,7 @@ fn run_receipt(chat: &Chat, outcome: &'static str) -> Response {
 async fn abort_chat(State(state): State<AppState>, ChatPath(id): ChatPath<String>, Json(run): Json<RunRequest>) -> Response {
     let Some(chat) = state.pi_durable.get(&id) else { return not_found(); };
     if run.run_id != chat.run_id {
-        return rejected(StatusCode::CONFLICT, "durable-run-mismatch", "该操作不属于此 Chat 的运行实例。");
+        return rejected(StatusCode::CONFLICT, "orchestrate-run-mismatch", "该操作不属于此 Chat 的运行实例。");
     }
     let command_id = chat.next_command.fetch_add(1, Ordering::Relaxed);
     let (sender, receiver) = oneshot::channel();
@@ -939,7 +1206,7 @@ async fn abort_chat(State(state): State<AppState>, ChatPath(id): ChatPath<String
         view.abort_failure = None;
         true
     }) {
-        return rejected(StatusCode::CONFLICT, "durable-abort-unavailable", "该 Chat 运行实例当前不可中止。");
+        return rejected(StatusCode::CONFLICT, "orchestrate-abort-unavailable", "该 Chat 运行实例当前不可中止。");
     }
     // Dispatch and track completion even when the HTTP client goes away.
     let abort = tokio::spawn(async move {
@@ -970,7 +1237,7 @@ async fn release_chat(State(state): State<AppState>, ChatPath(id): ChatPath<Stri
     let runtime = state.pi_durable;
     let Some(chat) = runtime.get(&id) else { return not_found(); };
     if run.run_id != chat.run_id {
-        return rejected(StatusCode::CONFLICT, "durable-run-mismatch", "该操作不属于此 Chat 的运行实例。");
+        return rejected(StatusCode::CONFLICT, "orchestrate-run-mismatch", "该操作不属于此 Chat 的运行实例。");
     }
     // Kernel termination must not wait on the native command loop or on an
     // HTTP caller remaining connected. Keep the map entry while it owns the Job.
@@ -983,7 +1250,7 @@ async fn release_chat(State(state): State<AppState>, ChatPath(id): ChatPath<Stri
             view.abort.take();
             true
         }) {
-            return rejected(StatusCode::CONFLICT, "durable-release-unavailable", "该 Chat 运行实例当前不可释放。");
+            return rejected(StatusCode::CONFLICT, "orchestrate-release-unavailable", "该 Chat 运行实例当前不可释放。");
         }
         if let Some(child) = process.as_ref()
             && let Err(error) = child.release(EXIT_TIMEOUT)
@@ -1000,7 +1267,7 @@ async fn release_chat(State(state): State<AppState>, ChatPath(id): ChatPath<Stri
         process.take();
         chat.stdin.lock().unwrap().take();
         chat.pending.lock().unwrap().clear();
-        chat.close_workflow();
+        chat.close_workflow(true);
         let mut chats = runtime.chats.lock().unwrap();
         // Publish while holding the registry lock so subsequent recovery
         // cannot claim the Chat before the old run has its terminal state.
@@ -1015,7 +1282,7 @@ async fn release_chat(State(state): State<AppState>, ChatPath(id): ChatPath<Stri
 }
 
 fn not_found() -> Response {
-    rejected(StatusCode::NOT_FOUND, "durable-chat-not-found", "找不到此 pi-durable Chat 运行实例。")
+    rejected(StatusCode::NOT_FOUND, "orchestrate-chat-not-found", "找不到此 orchestrate Chat 运行实例。")
 }
 
 impl Chat {
@@ -1024,6 +1291,7 @@ impl Chat {
         let run_id = crate::herdr::secure_id()?;
         let initial = View {
             chat_id: id.clone(), run_id: run_id.clone(), conversation_id: resume_conversation.map(|_| conversation_id),
+            focused_conversation_id: resume_conversation.map(|_| conversation_id),
             anchor_conversation_id: resume_conversation,
             name: launch.name.clone(), zone_id: launch.zone_id.clone(), status: Status::Starting,
             model: launch.model.clone(), thinking: launch.thinking,
@@ -1032,14 +1300,24 @@ impl Chat {
             abort: None, abort_completed: false, abort_failure: None, release_failure: None,
             source_task_id, launch_options, initial_input_failure: None, purpose,
             confirmations: (runtime_kind == RuntimeKind::Native).then(Vec::new), workflow: None,
+            phases: (runtime_kind == RuntimeKind::Native).then(Vec::new),
         };
         Ok(Arc::new(Self {
             id, run_id, launch, cwd, purpose, instructions, resume_conversation, launch_run_id, receipts: Mutex::default(),
             status: watch::Sender::new(initial), process: Mutex::new(None),
             stdin: Arc::default(), next_command: AtomicU64::new(1), pending: Mutex::default(),
+            focus_replies: Mutex::default(),
             runtime_kind, approval_replies: Mutex::default(), native_node_replies: Mutex::default(), native_report_replies: Mutex::default(),
             chief, chief_claim: Mutex::default(),
         }))
+    }
+
+    fn reserve_chief(&self) -> Result<(), StartError> {
+        if self.purpose == Some(Purpose::Chief) {
+            let claim = self.chief.reserve_durable(&self.id, self.resume_conversation.is_some()).map_err(StartError::Chief)?;
+            *self.chief_claim.lock().unwrap() = Some(claim);
+        }
+        Ok(())
     }
 
     fn ready(&self) -> bool { self.status.borrow().status == Status::Ready }
@@ -1062,7 +1340,7 @@ impl Chat {
         tokio::task::spawn_blocking(move || write_pipe(&stdin, &bytes)).await.map_err(io::Error::other)?
     }
 
-    fn close_workflow(&self) {
+    fn close_workflow(&self, exit_confirmed: bool) {
         if self.runtime_kind == RuntimeKind::Native {
             self.approval_replies.lock().unwrap().clear();
             self.native_node_replies.lock().unwrap().clear();
@@ -1074,7 +1352,9 @@ impl Chat {
                 true
             });
         }
-        if let Some(claim) = self.chief_claim.lock().unwrap().take() { let _ = self.chief.release(&claim); }
+        if exit_confirmed && let Some(claim) = self.chief_claim.lock().unwrap().take() {
+            let _ = self.chief.release(&claim);
+        }
     }
 
     fn start(self: Arc<Self>, config: PiDurableConfig, cli: &Path, proxy: Option<&str>, host: std::sync::Weak<AppState>, map_start: Option<map::MapStart>) {
@@ -1083,7 +1363,7 @@ impl Chat {
 
     fn start_process(self: &Arc<Self>, config: PiDurableConfig, cli: &Path, proxy: Option<&str>, host: std::sync::Weak<AppState>, map_start: Option<map::MapStart>) -> Result<(), Failure> {
         let Some(executable) = resolve_node(&config.node) else { return Err(FailureCode::NodeNotFound.failure()); };
-        if !cli.is_file() { return Err(FailureCode::CliNotFound.failure()); }
+        check_cli(cli)?;
         let storage = config.data_directory.join(&self.id);
         let cwd = Path::new(&self.cwd);
         if self.resume_conversation.is_some() {
@@ -1117,6 +1397,7 @@ impl Chat {
         let init = Init {
             chat_id: &self.id, run_id: &self.run_id, cwd: &self.cwd, auth_file: &config.auth_file,
             proxy, database: &storage.join(DATABASE), conversation_id: self.resume_conversation,
+            history_conversation_id: None,
             manager_conversation_id: if self.purpose == Some(Purpose::Manager) { self.status.borrow().conversation_id } else { None },
             model: &self.launch.model, thinking: self.launch.thinking,
             native_workflow: config.native_workflow.as_ref().filter(|_| self.runtime_kind == RuntimeKind::Native),
@@ -1181,8 +1462,9 @@ impl Chat {
                     return Err(FailureCode::StorageIncomplete.failure());
                 }
                 if self.purpose == Some(Purpose::Chief) {
-                    let claim = self.chief.register_durable(&self.id).map_err(|_| FailureCode::ChiefRegistrationFailed.failure())?;
-                    *self.chief_claim.lock().unwrap() = Some(claim);
+                    let claim = self.chief_claim.lock().unwrap();
+                    let claim = claim.as_deref().expect("chief reservation precedes startup");
+                    self.chief.register_durable(&self.id, claim).map_err(|_| FailureCode::ChiefRegistrationFailed.failure())?;
                 }
                 let path = storage.join(METADATA);
                 if self.resume_conversation.is_none() || self.purpose == Some(Purpose::Manager) && !path.is_file() {
@@ -1197,6 +1479,7 @@ impl Chat {
                 }
                 self.status.send_modify(|view| {
                     view.conversation_id = Some(visible);
+                    view.focused_conversation_id = Some(visible);
                     view.anchor_conversation_id = Some(conversation_id);
                     view.pid = Some(pid);
                     view.status = Status::Ready;
@@ -1230,11 +1513,28 @@ impl Chat {
                 });
                 Ok(())
             }
-            RuntimeEvent::NativeProjection { calls, confirmations } if self.runtime_kind == RuntimeKind::Native => {
+            RuntimeEvent::FocusApplied { command_id, applied, conversation_id } => {
+                let Some((target, sender)) = self.focus_replies.lock().unwrap().remove(&command_id) else { return Ok(()); };
+                if (applied && conversation_id != Some(target)) || (!applied && conversation_id.is_some()) {
+                    return Err(FailureCode::InvalidProtocol.failure());
+                }
+                let accepted = applied && self.status.send_if_modified(|view| {
+                    if !matches!(view.status, Status::Ready | Status::Aborting) { return false; }
+                    view.focused_conversation_id = Some(target);
+                    view.messages.clear();
+                    view.tools.clear();
+                    view.streaming_text.clear();
+                    true
+                });
+                let _ = sender.send(accepted);
+                Ok(())
+            }
+            RuntimeEvent::NativeProjection { calls, confirmations, phases } if self.runtime_kind == RuntimeKind::Native => {
                 self.status.send_if_modified(|view| {
                     if !matches!(view.status, Status::Ready | Status::Aborting) { return false; }
                     view.workflow = Some(serde_json::json!({"calls":calls}));
                     view.confirmations = Some(confirmations);
+                    view.phases = Some(phases);
                     true
                 });
                 Ok(())
@@ -1268,17 +1568,24 @@ impl Chat {
             RuntimeEvent::Conversation { conversation_id, messages, tools, streaming_text, working } => {
                 self.status.send_if_modified(|view| {
                     let restoring = self.resume_conversation.is_some() && view.status == Status::Starting;
-                    if conversation_id.is_some() && view.conversation_id != conversation_id { return false; }
+                    let focused = view.focused_conversation_id.or(view.conversation_id);
+                    let content = conversation_id.is_none() || conversation_id == focused;
+                    let visible = conversation_id.is_none() || conversation_id == view.conversation_id;
+                    if !content && !visible { return false; }
                     if !restoring && !matches!(view.status, Status::Ready | Status::Aborting) { return false; }
-                    for message in messages {
-                        if view.messages.len() == MESSAGE_WINDOW { view.messages.pop_front(); }
-                        view.messages.push_back(message);
+                    if content {
+                        for message in messages {
+                            if let Some(existing) = view.messages.iter_mut().find(|existing| existing.entry_id == message.entry_id) {
+                                *existing = message;
+                            } else {
+                                if view.messages.len() == MESSAGE_WINDOW { view.messages.pop_front(); }
+                                view.messages.push_back(message);
+                            }
+                        }
+                        merge_tools(&mut view.tools, tools);
+                        if !restoring { view.streaming_text = streaming_text; }
                     }
-                    merge_tools(&mut view.tools, tools);
-                    if !restoring {
-                        view.streaming_text = streaming_text;
-                        view.working = working;
-                    }
+                    if visible && !restoring { view.working = working; }
                     true
                 });
                 Ok(())
@@ -1349,7 +1656,7 @@ impl Chat {
             view.streaming_text.clear();
         });
         self.pending.lock().unwrap().clear();
-        self.close_workflow();
+        self.close_workflow(process.is_none());
     }
 }
 
@@ -1362,6 +1669,10 @@ fn merge_tools(rows: &mut Vec<ToolSummary>, summaries: Vec<ToolSummary>) {
         if let Some(existing) = existing { *existing = tool; }
         else { rows.push(tool); }
     }
+}
+
+fn check_cli(cli: &Path) -> Result<(), Failure> {
+    if cli.is_file() { Ok(()) } else { Err(FailureCode::CliNotFound.failure()) }
 }
 
 fn resolve_node(node: &Path) -> Option<PathBuf> {

@@ -299,12 +299,6 @@ fn chat_ids(sessions: &[Value]) -> Vec<String> {
     sessions.iter().map(|view| view["chatId"].as_str().expect("视图必须带 chatId").to_owned()).collect()
 }
 
-fn sorted_chat_ids(chats: &[&common::ChatCredentials]) -> Vec<String> {
-    let mut ids: Vec<_> = chats.iter().map(|chat| chat.chat_id.clone()).collect();
-    ids.sort_unstable();
-    ids
-}
-
 /// 首帧会话列表里某个会话的视图。
 fn session_of(sessions: &[Value], chat: &common::ChatCredentials) -> Value {
     sessions
@@ -362,7 +356,7 @@ async fn the_first_valid_snapshot_carries_exactly_the_current_registry_and_shutd
     let sessions = fresh.first_sessions();
     assert_eq!(
         chat_ids(&sessions),
-        sorted_chat_ids(&[&online, &retained]),
+        vec![online.chat_id.clone(), retained.chat_id.clone()],
         "首帧恰含在线登记与离线暂留登记，不含已删除身份：{sessions:?}"
     );
     let online_view = session_of(&sessions, &online);

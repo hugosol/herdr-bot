@@ -2,13 +2,14 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from '@playwright/test'
-import { fixtureChatConnection, fixtureChatId, postChatAgent, startLoopbackHttpServer, startServer } from '../../support/support'
+import { fixtureChatConnection, fixtureChatId, postChatAgent, startLoopbackHttpServer, startServer, writeSuite } from '../../support/support'
 
 // Controlled Herdr proves launch and report protocol, not installed Pi/OMP or Suite execution.
 for (const agent of ['pi', 'omp'] as const) test(`native chief delegates ${agent} Task without waiting and reads its later report`, async ({ page }, info) => {
   const module = process.env.NATIVE_WORKFLOW_MODULE
   if (!module || !path.isAbsolute(module) || !fs.existsSync(module)) throw new Error('Set NATIVE_WORKFLOW_MODULE to the candidate bundle')
   const requests: { messages: { role: string; content: string | { text?: string }[]; tool_calls?: unknown[] }[] }[] = []
+  const pageRequests: string[] = []
   let reportId = ''
   const args = { botId: 'chief-task', zoneId: 'chief-task-zone', input: 'TASK-BUSINESS-INPUT', materials: [], output_rule: [{ id: 'result' }] }
   const provider = await startLoopbackHttpServer(async (request, response) => {
@@ -41,6 +42,7 @@ for (const agent of ['pi', 'omp'] as const) test(`native chief delegates ${agent
   })
   const server = await startServer({ herdr: {} })
   try {
+    page.on('request', request => pageRequests.push(request.method() + ' ' + request.url()))
     const directory = path.dirname(server.localConfigPath)
     const zone = path.join(directory, 'chief-task-zone')
     fs.mkdirSync(zone)
@@ -51,8 +53,7 @@ for (const agent of ['pi', 'omp'] as const) test(`native chief delegates ${agent
     const entrypoint = path.join(metadata, 'chief-task-suite.ts')
     fs.writeFileSync(entrypoint, "throw new Error('Controlled Herdr must not execute Suite extensions')\n")
     const suite = 'chief-task-' + agent
-    fs.writeFileSync(path.join(metadata, 'suites.json'), JSON.stringify({ suites: [{ id: suite, name: 'Chief Task Suite · ' + (agent === 'pi' ? 'Pi' : 'OMP'), harness: agent,
-      extensions: [entrypoint], skills: [], mcp: [], ...(agent === 'pi' ? { prompts: [], codemode: 'on' } : { lsp: [], dap: [] }) }] }))
+    writeSuite(server, { id: suite, name: 'Chief Task Suite', harness: agent, extensions: [entrypoint] })
     fs.writeFileSync(path.join(directory, 'auth.json'), JSON.stringify({ fixture: { type: 'api_key', key: 'owned-chief-task' } }))
     fs.writeFileSync(path.join(directory, 'models.json'), JSON.stringify({ providers: { fixture: {
       baseUrl: provider.baseURL + '/v1', api: 'openai-completions', models: [{ id: 'mechanical' }],
@@ -86,12 +87,12 @@ for (const agent of ['pi', 'omp'] as const) test(`native chief delegates ${agent
     await page.getByTestId('task').selectOption({ label: 'Direct Task chief（pi-durable）' })
     await page.getByTestId('chat-zone').selectOption(args.zoneId)
     await page.getByTestId('chat-input').fill('TASK-DELEGATE-REFUSE')
-    const launchResponse = page.waitForResponse(response => response.url() === server.baseURL + '/api/chats/pi-durable' && response.request().method() === 'POST')
+    const launchResponse = page.waitForResponse(response => response.url() === server.baseURL + '/api/chats/orchestrate' && response.request().method() === 'POST')
     await page.getByTestId('chat-create-submit').click()
     const launched = await launchResponse
     expect(launched.ok(), await launched.text()).toBe(true)
     const identity = await launched.json()
-    const chatUrl = server.baseURL + '/api/chats/pi-durable/' + identity.chatId
+    const chatUrl = server.baseURL + '/api/chats/orchestrate/' + identity.chatId
     await expect(page.getByRole('heading', { name: '确认 Bot 委派启动', exact: true })).toBeVisible()
     expect(server.herdrCalls().filter(call => call.kind === 'agent_start')).toEqual([])
     await page.getByRole('button', { name: '拒绝本次操作', exact: true }).click()
@@ -109,17 +110,32 @@ for (const agent of ['pi', 'omp'] as const) test(`native chief delegates ${agent
     const duplicate = await page.request.post(chatUrl + '/confirm', { data: { runId: identity.runId, confirmationId: pending.confirmationId, approved: true } })
     expect(duplicate.ok(), await duplicate.text()).toBe(true)
     await expect.poll(() => server.herdrCalls().filter(call => call.kind === 'agent_start').length).toBe(1)
-    const historyUrl = server.baseURL + '/api/chats/pi-durable/history/' + identity.chatId
+    const historyUrl = server.baseURL + '/api/chats/orchestrate/history/' + identity.chatId
     await expect.poll(async () => {
       const history = await (await page.request.get(historyUrl)).json()
       return history.messages.filter((message: { role: string; text: string }) => message.role === 'assistant' && message.text === '委派调用已返回，未等待业务完成。').length
     }).toBe(2)
     expect(fs.existsSync(artifact)).toBe(false)
     expect((await (await page.request.get(chatUrl)).json()).workflow.calls).toEqual([])
+    const tree = page.getByRole('region', { name: '会话树' })
+    const delegation = tree.getByRole('listitem', { name: 'Task 委派 chief-task', exact: true })
+    await expect(delegation).toBeVisible()
+    await expect(delegation).toContainText('Task')
+    await expect(delegation).toContainText('chief-task')
+    await expect(delegation.getByRole('button')).toHaveCount(0)
+    await expect(tree.getByText('Delegated original Task')).toHaveCount(0)
+    await expect(page.getByRole('tablist', { name: 'orchestrate Chats' }).getByRole('tab')).toHaveCount(1)
+    const transcript = page.getByRole('region', { name: '对话阅读区' })
+    await expect(transcript.getByText('委派调用已返回，未等待业务完成。', { exact: true })).toHaveCount(2)
+    await delegation.click()
+    await expect(tree.getByRole('button', { name: '根 conversation' })).toHaveAttribute('aria-current', 'true')
+    await expect(page.getByRole('region', { name: '执行详情' })).toHaveCount(0)
+    await expect(transcript.getByText('委派调用已返回，未等待业务完成。', { exact: true })).toHaveCount(2)
     let workerId = ''
     await expect.poll(() => {
       try { workerId = fixtureChatId(server, sessionId); return true } catch { return false }
     }).toBe(true)
+    expect(pageRequests.filter(request => request.includes(workerId))).toEqual([])
     const sessionHistory = JSON.parse(fs.readFileSync(path.join(directory, 'session-history.json'), 'utf8'))
     expect(sessionHistory.sessions).toEqual(expect.arrayContaining([expect.objectContaining({ sourceTaskId: leaf.id,
       launchOptions: expect.objectContaining({ suite, trigger: expect.objectContaining({ prompt: 'TASK-LOADED-AT-EXECUTION', skill: 'code-review' }) }) })]))
@@ -144,11 +160,16 @@ for (const agent of ['pi', 'omp'] as const) test(`native chief delegates ${agent
     expect(history.messages.filter((message: { role: string; text: string }) => message.role === 'user' && message.text.startsWith('Chief report\n'))).toHaveLength(1)
     expect(JSON.stringify(requests)).toContain('TASK-REPORT-CONTENT')
     expect(server.herdrCalls().filter(call => call.kind === 'agent_start')).toHaveLength(1)
+    expect(pageRequests.filter(request => request.includes(workerId))).toEqual([])
+    expect(pageRequests.filter(request => request.startsWith('POST ') && request.endsWith('/input'))).toEqual([
+      'POST ' + server.baseURL + '/api/chats/orchestrate/' + identity.chatId + '/input',
+      'POST ' + server.baseURL + '/api/chats/orchestrate/' + identity.chatId + '/input',
+    ])
     expect(fs.existsSync(path.join(directory, 'native-durable', 'workflow-ledger.json'))).toBe(false)
     await page.screenshot({ path: info.outputPath('native-chief-task-report.png'), fullPage: true })
     await info.attach('task-report-receipt', { body: JSON.stringify({ report: submitted.report, receipt, calls: server.herdrCalls() }, null, 2), contentType: 'application/json' })
     await page.getByRole('button', { name: '释放会话', exact: true }).click()
-    await expect(page.getByText('尚无打开的 pi-durable Chat。', { exact: true })).toBeVisible()
+    await expect(page.getByText('尚无打开的 orchestrate Chat。', { exact: true })).toBeVisible()
   } finally {
     await info.attach('provider-requests', { body: JSON.stringify(requests, null, 2), contentType: 'application/json' })
     await info.attach('backend-log', { body: server.diagnostics(), contentType: 'text/plain' })

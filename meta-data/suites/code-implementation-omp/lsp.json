@@ -1,0 +1,66 @@
+{
+  "servers": {
+    "jdtls": {
+      "args": [],
+      "command": "${features.suite.lsp.jdtls}",
+      "fileTypes": [
+        ".java"
+      ],
+      "rootMarkers": [
+        "pom.xml",
+        "build.gradle",
+        "build.gradle.kts",
+        "settings.gradle",
+        ".project"
+      ]
+    },
+    "pyright": {
+      "args": [
+        "--stdio"
+      ],
+      "command": "${features.suite.lsp.pyright}",
+      "fileTypes": [
+        ".py",
+        ".pyi"
+      ],
+      "rootMarkers": [
+        "pyproject.toml",
+        "pyrightconfig.json",
+        "setup.py",
+        "setup.cfg",
+        "requirements.txt",
+        "Pipfile"
+      ]
+    },
+    "rust-analyzer": {
+      "args": [],
+      "command": "rust-analyzer",
+      "fileTypes": [
+        ".rs"
+      ],
+      "rootMarkers": [
+        "Cargo.toml",
+        "rust-analyzer.toml"
+      ]
+    },
+    "typescript-language-server": {
+      "args": [
+        "--stdio"
+      ],
+      "command": "${features.suite.lsp.typescript_language_server}",
+      "fileTypes": [
+        ".ts",
+        ".tsx",
+        ".js",
+        ".jsx",
+        ".mjs",
+        ".cjs"
+      ],
+      "rootMarkers": [
+        "package.json",
+        "tsconfig.json",
+        "jsconfig.json"
+      ]
+    }
+  }
+}

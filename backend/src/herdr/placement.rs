@@ -206,7 +206,7 @@ async fn recovery_directory<'a>(
             let degradation = Degradation {
                 element: "cwd",
                 reason: format!("历史工作目录 {cwd} 不可用。"),
-                strategy: format!("已依据准确工作树归属回退到主工作树 {root}；不修改历史会话元数据。"),
+                strategy: format!("选用已确认归属的主工作树 {root}。"),
             };
             return Ok((ExecutionDirectory::Explicit(Cow::Owned(root)), Some(degradation)));
         }
@@ -216,7 +216,7 @@ async fn recovery_directory<'a>(
     Ok((ExecutionDirectory::HerdrSelected, Some(Degradation {
         element: "cwd",
         reason: format!("历史工作目录 {} 缺失或不可用，无法确认可用的主工作树。{app_limit}", historical.unwrap_or("（未记录）")),
-        strategy: format!("在默认 {kind} 恢复，不指定工作目录，由当前 Herdr 宿主选择实际目录；不修改历史会话元数据。"),
+        strategy: format!("由默认 {kind} 的 Herdr 宿主选择工作目录。"),
     })))
 }
 
@@ -242,7 +242,7 @@ async fn recovery_workspace(
     let degradation = Degradation {
         element: "workspace",
         reason,
-        strategy: format!("已回退到配置的唯一默认 {kind} {}（{}）；保留历史原位置。", workspace.label, workspace.id),
+        strategy: format!("选用配置的唯一默认 {kind} {}（{}）。", workspace.label, workspace.id),
     };
     Ok(WorkspaceMapping { workspace, degradation: Some(degradation) })
 }

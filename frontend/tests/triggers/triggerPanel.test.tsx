@@ -17,7 +17,7 @@ function mockReads(triggers: () => Response | Promise<Response>, overrides: Reco
   const routes: Record<string, () => Response | Promise<Response>> = {
     '/api/triggers': triggers,
     '/api/scheduler/bots': () => json({ bots: [bot('daily', 'Daily Bot', { task_id: 'write', visible: false }), bot('other', 'Other Task Bot', { task_id: 'other-task' }), bot('chief', 'Chief Bot', { task_id: 'chief-task' }), bot('plan', 'Plan Bot', { map_file: 'plan.json' }), bot('audit', 'Audit Bot', { script: 'tools/audit.ts' }), bot('lost-task', 'Former Task Bot', { task_id: 'deleted-task' }), bot('lost-map', 'Former Map Bot', { map_file: 'deleted.json' }), bot('unbound', 'Unbound Bot', {}), bot('ambiguous', 'Ambiguous Bot', { task_id: 'write', script: 'tools/audit.ts' })] }),
-    '/api/tasks': () => json({ tasks: [{ ...task('write', 'Write report', 'normal'), defaultZone: 'work' }, { ...task('other-task', 'Other task', 'normal'), prompt: 'OTHER TASK DEFAULT' }, task('chief-task', 'Coordinate work', 'chief'), task('manager', 'Lead review', 'manager')], options: { agents: ['omp', 'pi-durable'], models: ['default'], thinking: { omp: { default: [] }, 'pi-durable': { default: [] } }, skills: [] } }),
+    '/api/tasks': () => json({ tasks: [{ ...task('write', 'Write report', 'normal'), defaultZone: 'work' }, { ...task('other-task', 'Other task', 'normal'), prompt: 'OTHER TASK DEFAULT' }, task('chief-task', 'Coordinate work', 'chief'), task('manager', 'Lead review', 'manager')], options: { agents: ['omp', 'pi-durable'], models: ['default'], thinking: { omp: { default: [] }, 'pi-durable': { default: [] } }, skills: [], suites: [] } }),
     '/api/scheduler/maps': () => json({ files: ['plan.json'], titles: { 'plan.json': 'Submission flow' } }),
     '/api/scheduler/maps/plan.json': () => json({ title: 'Submission flow', description: '', nodes: {}, map_input_rule: { files: [{ id: 'brief', required: true }] } }),
     '/api/zones': () => json({ zones: [{ id: 'work', path: 'C:/work' }, { id: 'materials', path: 'C:/materials' }] }),
@@ -35,6 +35,83 @@ afterEach(() => vi.unstubAllGlobals())
 const row = (id: string) => screen.getByRole('button', { name: id })
 
 describe('Trigger panel', () => {
+  it('discards new drafts on cancel or back without writing and restores the creation entry', async () => {
+    const saves = vi.fn(() => json({ revision: 'saved', items: [] }))
+    mockReads(() => json({ revision: 'empty', items: [] }), {}, { '/api/triggers/save': saves })
+    const user = userEvent.setup()
+    render(<TriggerPanel active />)
+    await screen.findByText('没有配置 Trigger。')
+    const create = screen.getByRole('button', { name: '新增 Trigger' })
+    for (const exit of ['取消编辑', '← 返回 Trigger 列表']) {
+      await user.click(create)
+      expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent(/^trigger-[0-9-]+$/)
+      expect(screen.getByLabelText('启用规则')).not.toBeChecked()
+      expect(screen.getByLabelText('条件类型')).toHaveValue('startup')
+      expect(screen.getByLabelText('动作类型')).toHaveValue('call_bot')
+      expect(screen.getByRole('button', { name: '保存规则' })).toBeDisabled()
+      expect(screen.queryByText('没有配置 Trigger。')).not.toBeInTheDocument()
+      await user.selectOptions(screen.getByLabelText('动作类型'), 'send_message')
+      await user.type(screen.getByLabelText('消息正文'), 'discard this')
+      await user.click(screen.getByRole('button', { name: exit }))
+      expect(screen.getByText('没有配置 Trigger。')).toBeVisible()
+      expect(create).toHaveFocus()
+    }
+    expect(saves).not.toHaveBeenCalled()
+  })
+
+  it('creates a Bot snapshot through the shared dialog then edits the saved rule instead of appending again', async () => {
+    const existing = definition('existing', { type: 'send_message', target: { type: 'current_chief' }, input: 'keep' })
+    const saves: { revision: string; index?: number; definition: typeof existing }[] = []
+    mockReads(() => json({ revision: 'original', items: [item(0, existing)] }), {}, {
+      '/api/triggers/validate-action': () => json({ valid: true }),
+      '/api/triggers/save': body => {
+        const saved = body as typeof saves[number]
+        saves.push(saved)
+        if (saves.length === 1) return json({ message: '条件无效' }, 400)
+        return json({ revision: 'saved', items: [item(0, existing), item(1, saved.definition)] })
+      },
+    })
+    const user = userEvent.setup()
+    render(<TriggerPanel active />)
+    await screen.findByRole('button', { name: 'existing' })
+    await user.click(screen.getByRole('button', { name: '新增 Trigger' }))
+    const id = screen.getByRole('heading', { level: 2 }).textContent!
+    await user.click(screen.getByRole('button', { name: '编辑发起配置' }))
+    let dialog = within(await screen.findByRole('dialog', { name: '发起配置' }))
+    expect(dialog.getByLabelText('Bot')).toHaveValue('')
+    expect(dialog.getByRole('button', { name: '确认发起配置' })).toBeDisabled()
+    await user.click(dialog.getByRole('button', { name: '取消' }))
+    expect(screen.getByRole('button', { name: '保存规则' })).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: '编辑发起配置' }))
+    dialog = within(await screen.findByRole('dialog', { name: '发起配置' }))
+    await user.selectOptions(dialog.getByLabelText('发起类型'), 'task')
+    await user.selectOptions(dialog.getByLabelText('Bot'), 'daily')
+    await user.selectOptions(dialog.getByLabelText('Herdr Workspace'), 'default')
+    await user.type(dialog.getByLabelText('初始 input（可为空）'), 'new snapshot')
+    await user.click(dialog.getByRole('button', { name: '确认发起配置' }))
+    await user.selectOptions(screen.getByLabelText('条件类型'), 'cron')
+    await user.type(screen.getByLabelText('Cron 表达式'), 'bad cron')
+    await user.click(screen.getByRole('button', { name: '保存规则' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('条件无效')
+    expect(screen.getByLabelText('Cron 表达式')).toHaveValue('bad cron')
+    expect(screen.getByLabelText('初始输入')).toHaveTextContent('new snapshot')
+    await user.clear(screen.getByLabelText('Cron 表达式'))
+    await user.type(screen.getByLabelText('Cron 表达式'), '0 9 * * 1')
+    await user.click(screen.getByRole('button', { name: '保存规则' }))
+    await screen.findByText('规则已保存并生效。')
+    expect(saves[1]).toMatchObject({ revision: 'original', definition: { id, enabled: false,
+      condition: { type: 'cron', expression: '0 9 * * 1', time_zone: 'UTC' }, fallbacks: [],
+      action: { type: 'call_bot', bot_id: 'daily', input: 'new snapshot', task_launch: { agent: 'omp', prompt: 'TASK FIXED PROMPT' } },
+    } })
+    expect(saves[1]).not.toHaveProperty('index')
+    expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent(id)
+    await user.click(screen.getByRole('button', { name: '编辑规则' }))
+    await user.click(screen.getByLabelText('启用规则'))
+    await user.click(screen.getByRole('button', { name: '保存规则' }))
+    await screen.findByText('规则已保存并生效。')
+    expect(saves[2]).toMatchObject({ revision: 'saved', index: 1, definition: { id, enabled: true } })
+  })
+
   it('shows configured states, condition summaries, Bot names, target kinds, and message destinations', async () => {
     mockReads(() => json({ revision: 'original', items: [
       item(0, definition('startup-report', call('daily'))),
@@ -162,7 +239,12 @@ describe('Trigger panel', () => {
     await user.selectOptions(await dialog.findByLabelText('发起类型'), 'map')
     await user.selectOptions(dialog.getByLabelText('Bot'), 'plan')
     expect(await dialog.findByLabelText('本次要求')).toHaveValue('')
+    expect(dialog.queryByRole('checkbox', { name: '发送初始指示' })).not.toBeInTheDocument()
     expect(dialog.queryByText('legacy.txt')).not.toBeInTheDocument()
+    await user.selectOptions(dialog.getByLabelText('发起类型'), 'script')
+    await user.selectOptions(dialog.getByLabelText('Bot'), 'audit')
+    expect(dialog.getByLabelText('初始 input（可为空）')).toHaveValue('')
+    expect(dialog.queryByRole('checkbox', { name: '发送初始指示' })).not.toBeInTheDocument()
     await user.selectOptions(dialog.getByLabelText('发起类型'), 'task')
     await user.selectOptions(dialog.getByLabelText('Bot'), 'daily')
     expect(dialog.getByLabelText('zone', { exact: true })).toHaveValue('work')
@@ -353,6 +435,105 @@ describe('Trigger panel', () => {
     await user.click(screen.getByRole('button', { name: '保存规则' }))
     await screen.findByText('规则已保存并生效。')
     expect(saves[2].definition).toEqual({ ...rule, action: { type: 'send_message', target, input: '' } })
+  })
+
+  it('changes a message rule to a durable Chief Bot without saving Herdr options or stale text', async () => {
+    const rule = definition('change-action', { type: 'send_message', target: { type: 'current_chief' }, input: 'old message' }, {
+      fallbacks: [{ on: { domain: 'chat', error: 'ChiefAbsent' }, action: call('daily') }],
+    })
+    const writes: unknown[] = []
+    mockReads(() => json({ revision: 'original', items: [item(0, rule)] }), {}, {
+      '/api/triggers/validate-action': () => json({ valid: true }),
+      '/api/triggers/save': body => {
+        const { definition } = body as { definition: unknown }
+        writes.push(definition)
+        return json({ revision: 'saved', items: [item(0, definition)] })
+      },
+    })
+    const user = userEvent.setup()
+    render(<TriggerPanel active />)
+    await user.click(await screen.findByRole('button', { name: 'change-action' }))
+    await user.click(screen.getByRole('button', { name: '编辑规则' }))
+    await user.type(screen.getByLabelText('消息正文'), ' must not be sent')
+    await user.selectOptions(screen.getByLabelText('动作类型'), 'call_bot')
+    expect(screen.getByRole('button', { name: '保存规则' })).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: '编辑发起配置' }))
+    const dialog = within(await screen.findByRole('dialog', { name: '发起配置' }))
+    await user.selectOptions(dialog.getByLabelText('发起类型'), 'task')
+    await user.selectOptions(dialog.getByLabelText('Bot'), 'chief')
+    await user.selectOptions(await dialog.findByLabelText('zone', { exact: true }), 'work')
+    expect(dialog.getByLabelText('Task prompt')).toHaveValue('TASK FIXED PROMPT')
+    for (const label of ['Suite', '初始 Skill', 'Herdr Workspace']) expect(dialog.queryByLabelText(label)).not.toBeInTheDocument()
+    await user.type(dialog.getByLabelText('初始 input（可为空）'), 'Chief Bot input')
+    await user.click(dialog.getByRole('button', { name: '确认发起配置' }))
+    await user.click(screen.getByRole('button', { name: '保存规则' }))
+    await screen.findByText('规则已保存并生效。')
+    expect(writes).toEqual([{ ...rule, action: call('chief', { input: 'Chief Bot input', task_launch: {
+      agent: 'pi-durable', model: 'default', thinking: '', prompt: 'TASK FIXED PROMPT', chatNameRule: '{task.name}',
+    } }) }])
+    expect(within(screen.getByRole('region', { name: '主动作' })).getByLabelText('初始输入')).toHaveTextContent('Chief Bot input')
+  })
+
+  it.each([
+    { botId: 'daily', launch: { agent: 'omp', suite: null, skill: 'configured-skill', workspaceTarget: 'current', model: 'default' } },
+    { botId: 'chief', launch: { agent: 'pi-durable', model: 'configured-model' } },
+  ])('roundtrips launch-only mode for $launch.agent without losing configured message fields', async ({ botId, launch }) => {
+    const file = { id: 'brief', zone_id: 'materials', path: 'brief.txt' }
+    const snapshot = { ...launch, thinking: 'default', prompt: '固定指示', chatNameRule: '{task.name}' }
+    const rule = definition('launch-only', call(botId, { input: '已配置输入', file_inputs: [file], task_launch: snapshot }))
+    const validate = vi.fn((_body: unknown) => json({ valid: true }))
+    const save = vi.fn((body: unknown) => {
+      const { definition } = body as { definition: unknown }
+      return json({ revision: 'saved', items: [item(0, definition)] })
+    })
+    mockReads(() => json({ revision: 'original', items: [item(0, rule)] }), {}, {
+      '/api/triggers/validate-action': validate,
+      '/api/triggers/save': save,
+    })
+    const user = userEvent.setup()
+    render(<TriggerPanel active />)
+    await user.click(await screen.findByRole('button', { name: 'launch-only' }))
+    const open = async () => {
+      await user.click(screen.getByRole('button', { name: '编辑规则' }))
+      await user.click(screen.getByRole('button', { name: '编辑发起配置' }))
+      return within(await screen.findByRole('dialog', { name: '发起配置' }))
+    }
+    let dialog = await open()
+    let send = await dialog.findByRole('checkbox', { name: '发送初始指示' })
+    expect(send).toBeChecked()
+    const input = dialog.getByLabelText('初始 input（可为空）')
+    expect(input).toHaveValue('已配置输入')
+    await user.clear(input)
+    await user.type(input, '已配置输入 / 草稿')
+    await user.click(send)
+    expect(dialog.queryByLabelText('初始 Skill')).not.toBeInTheDocument()
+    expect(dialog.queryByLabelText('Task prompt')).not.toBeInTheDocument()
+    expect(dialog.queryByLabelText('初始 input（可为空）')).not.toBeInTheDocument()
+    expect(dialog.queryByText(file.path)).not.toBeInTheDocument()
+    expect(dialog.getByLabelText('zone', { exact: true })).toHaveValue('work')
+    await user.click(send)
+    expect(dialog.getByLabelText('初始 input（可为空）')).toHaveValue('已配置输入 / 草稿')
+    expect(dialog.getByText(file.path)).toBeVisible()
+    await user.click(send)
+    await user.click(dialog.getByRole('button', { name: '确认发起配置' }))
+    const configured = call(botId, { input: '已配置输入 / 草稿', file_inputs: [file], task_launch: { ...snapshot, sendInitialMessage: false } })
+    expect(validate).toHaveBeenCalledWith({ action: configured })
+    await user.click(screen.getByRole('button', { name: '保存规则' }))
+    await screen.findByText('规则已保存并生效。')
+    expect(save).toHaveBeenCalledWith({ revision: 'original', index: 0, definition: { ...rule, action: configured } })
+    expect(within(screen.getByRole('region', { name: '主动作' })).getByText('仅启动')).toBeVisible()
+    dialog = await open()
+    send = await dialog.findByRole('checkbox', { name: '发送初始指示' })
+    expect(send).not.toBeChecked()
+    await user.click(send)
+    expect(dialog.getByLabelText('Task prompt')).toHaveValue('固定指示')
+    expect(dialog.getByLabelText('初始 input（可为空）')).toHaveValue('已配置输入 / 草稿')
+    expect(dialog.getByText(file.path)).toBeVisible()
+    if (launch.agent === 'omp') expect(dialog.getByLabelText('初始 Skill')).toHaveValue('configured-skill')
+    await user.click(dialog.getByRole('button', { name: '确认发起配置' }))
+    expect(validate).toHaveBeenLastCalledWith({ action: call(botId, {
+      input: '已配置输入 / 草稿', file_inputs: [file], task_launch: snapshot,
+    }) })
   })
 
   it('distinguishes loading from an empty configuration file', async () => {

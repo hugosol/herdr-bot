@@ -84,14 +84,10 @@ run_directory = '${core.roots.data}/workflow-runs'
 # 部署请显式填写稳定说明路径；不按管理者/node cwd 查找。详见 meta-data/docs/workflow-runtime.md。
 run_instructions = '${core.roots.meta_data}/docs/workflow-runtime.md'
 
-# Suite 权威定义与集中 MCP／LSP／DAP 目录；每个资源选项独占一个 JSON 文件。
-# 此处普通相对路径以本配置文件目录为基准；详情见 meta-data/docs/usage.md。
+# 每个子目录是一份 Suite 定义，目录名是稳定 ID。
 [suites]
-definition_file = '${core.roots.meta_data}/suites.json'
-mcp_directory = '${core.roots.meta_data}/mcp'
-lsp_directory = '${core.roots.meta_data}/lsp'
-dap_directory = '${core.roots.meta_data}/dap'
-# 每次启动独立的原生宿主配置产物；不创建技能链接，不包含认证／模型／会话副本。
+directory = '${core.roots.meta_data}/suites'
+# 仅缓存宿主所需的不可变配置，不包含资源源码、认证或会话数据。
 generated_directory = '${core.roots.suite_resources}'
 
 # Task 设置（可选，缺省为本配置文件目录下的 meta-data/tasks.json）。

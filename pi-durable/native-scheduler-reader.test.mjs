@@ -4,13 +4,14 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { BACKGROUND_CONTEXT as context } from '@earendil-works/chord/context';
 import { createModels } from '@earendil-works/pi-ai';
 import { Harness, UserEntry, createRegistry, defineDoc, defineExtension, defineTask } from '@earendil-works/pi-durable';
 import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite/node';
 
-const cli = fileURLToPath(new URL('./cli.mjs', import.meta.url));
+const cli = fileURLToPath(new URL('./dist/cli.mjs', import.meta.url));
 const launchId = 'scheduler-launch';
 const callId = 'scheduler:scheduler-launch';
 const requestText = 'Use the approved scheduler input.';
@@ -63,6 +64,22 @@ test('native map receipt can be read after close without a provider or workflow 
   assert.deepEqual(lookup(launchId), [{ chatId: launchId, runId: 'reader-run', type: 'mapLaunchResult', commandId: 2, launchId, receipt }]);
   assert.deepEqual(lookup('constructor'), [{ chatId: launchId, runId: 'reader-run', type: 'mapLaunchResult', commandId: 2,
     launchId: 'constructor', receipt: null }]);
+  assert.deepEqual(await readFile(database), before);
+});
+
+test('old storage schema is rejected without rewriting the database', async t => {
+  const { database, receipt } = await fixture(t);
+  const db = new DatabaseSync(database);
+  try { db.exec('UPDATE durable_schema SET version = 2'); }
+  finally { db.close(); }
+  const before = await readFile(database);
+  for (const [mode, fields] of [
+    ['--history', { conversationId: receipt.anchorConversationId, managerConversationId: receipt.conversationId }],
+    ['--map-launch', { launchId, commandId: 2 }],
+  ]) {
+    assert.deepEqual(read(mode, database, fields, { status: 1 }),
+      [{ chatId: launchId, runId: 'reader-run', type: 'error', code: 'storage-incomplete' }]);
+  }
   assert.deepEqual(await readFile(database), before);
 });
 

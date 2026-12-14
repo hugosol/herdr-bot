@@ -1,0 +1,19 @@
+{
+  "name": "pstack-grilling-suite",
+  "harness": "omp",
+  "skills": [
+    "${core.chat.toolkit}/pstack-suite/generated/skills",
+    "${features.suite.skills.matt_pocock_skills}/engineering/grill-with-docs",
+    "${features.suite.skills.matt_pocock_skills}/productivity/grilling",
+    "${features.suite.skills.matt_pocock_skills}/engineering/domain-modeling",
+    "${features.suite.skills.wayfinder}/skills/to-spec",
+    "${features.suite.skills.wayfinder}/skills/to-contract",
+    "${features.suite.skills.matt_pocock_skills}/engineering/improve-codebase-architecture",
+    "${features.suite.skills.matt_pocock_skills}/engineering/codebase-design"
+  ],
+  "extensions": [
+    "${core.chat.toolkit}/pstack-suite/omp.ts",
+    "${core.chat.toolkit}/pstack-suite/generated",
+    "${core.chat.toolkit}/entrypoints/omp-auto/codebase-tools.ts"
+  ]
+}

@@ -101,7 +101,7 @@ function mockCreationFailure(failed: Record<string, unknown>) {
     if (url === '/api/tasks' && method === 'GET') {
       return jsonResponse(200, {
         tasks: [TASK],
-        options: { agents: ['omp'], models: ['default'], thinking: { omp: { default: [] }, pi: { default: [] } }, skills: [] },
+        options: { agents: ['omp'], models: ['default'], thinking: { omp: { default: [] }, pi: { default: [] } }, skills: [], suites: [] },
       })
     }
     if (url === '/api/chats/preview' && method === 'POST') {
@@ -126,7 +126,7 @@ async function submitCreation(user: UserEvent) {
   return dialog
 }
 
-it('pi-durable:launch selects each new initialized Chat and keeps failed attempts out of the tabs', async () => {
+it('orchestrate:launch selects each new initialized Chat and keeps failed attempts out of the tabs', async () => {
   // S1 / P3, P5, P10: even identically named launches have distinct IDs; pending or failed initialization is not a tab.
   vi.stubGlobal('EventSource', FakeSessionEventSource)
   const user = userEvent.setup()
@@ -142,14 +142,14 @@ it('pi-durable:launch selects each new initialized Chat and keeps failed attempt
   }
   const { calls } = mockFetch((url, method) => {
     if (url === '/api/tasks') return jsonResponse(200, { tasks: [preset], options: {
-      agents: ['pi', 'pi-durable'], models: ['pi-model'], thinking: { 'pi-durable': { 'pi-model': ['high'] } }, skills: ['teach'],
+      agents: ['pi', 'pi-durable'], models: ['pi-model'], thinking: { 'pi-durable': { 'pi-model': ['high'] } }, skills: ['teach'], suites: [],
     } })
     if (url === '/api/zones') return jsonResponse(200, { zones: [{ id: 'test/alpha', path: 'C:\\work\\alpha' }] })
     if (url === '/api/chats/preview') return jsonResponse(200, {
       ...PREVIEW, agent: 'pi-durable', zoneName: 'alpha', taskId: 'pi-durable-test', taskName: 'pi-durable-test',
       chatNameRule: '{zone.name} · {task.name}', name: 'alpha · pi-durable-test',
     })
-    if (url === '/api/chats/pi-durable') {
+    if (url === '/api/chats/orchestrate') {
       if (method === 'POST') return pending.promise
       if (method === 'GET') return jsonResponse(200, { chats: [...activeChats] })
     }
@@ -166,16 +166,34 @@ it('pi-durable:launch selects each new initialized Chat and keeps failed attempt
   await submit()
   expect(screen.getByRole('tab', { name: 'task' })).toHaveAttribute('aria-selected', 'true')
   expect(screen.queryByRole('tab', { name: 'alpha · pi-durable-test' })).not.toBeInTheDocument()
-  expect(calls.find(call => call.url === '/api/chats/pi-durable' && call.method === 'POST')).toMatchObject({
+  expect(calls.find(call => call.url === '/api/chats/orchestrate' && call.method === 'POST')).toMatchObject({
     body: expect.stringContaining('"zoneId":"test/alpha"'),
   })
   await act(() => answer(201, { chatId: 'first', runId: 'run-first', name: 'alpha · pi-durable-test', status: 'ready', conversationId: 1 }))
-  expect(screen.getByRole('tab', { name: 'pi-durable' })).toHaveAttribute('aria-selected', 'true')
+  expect(screen.getByRole('tab', { name: 'orchestrate' })).toHaveAttribute('aria-selected', 'true')
   expect(screen.getByRole('tab', { name: 'alpha · pi-durable-test' })).toHaveAttribute('aria-selected', 'true')
   await user.click(screen.getByRole('button', { name: '发起 Chat' }))
-  await submit()
+  const second = within(screen.getByRole('dialog', { name: /发起 Chat/ }))
+  const send = second.getByRole('checkbox', { name: '发送初始指示' })
+  expect(send).toBeChecked()
+  const prompt = await second.findByLabelText('Task prompt')
+  await user.clear(prompt)
+  await user.type(prompt, '本次固定指示')
+  await user.type(second.getByTestId('chat-input'), '不应发送的草稿')
+  await user.click(send)
+  expect(second.queryByLabelText('Task prompt')).not.toBeInTheDocument()
+  expect(second.queryByTestId('chat-input')).not.toBeInTheDocument()
+  await user.click(send)
+  expect(second.getByLabelText('Task prompt')).toHaveValue('本次固定指示')
+  expect(second.getByTestId('chat-input')).toHaveValue('不应发送的草稿')
+  await user.click(send)
+  const start = second.getByRole('button', { name: '仅启动' })
+  await vi.waitFor(() => expect(start).toBeEnabled())
+  await user.click(start)
+  expect(JSON.parse(calls.filter(call => call.url === '/api/chats/orchestrate' && call.method === 'POST').at(-1)!.body!))
+    .toMatchObject({ sendInitialMessage: false, input: '', prompt: '本次固定指示', model: 'pi-model', thinking: 'high' })
   await act(() => answer(201, { chatId: 'second', runId: 'run-second', name: 'alpha · pi-durable-test', status: 'ready', conversationId: 1 }))
-  const tabs = within(screen.getByRole('tablist', { name: 'pi-durable Chats' })).getAllByRole('tab')
+  const tabs = within(screen.getByRole('tablist', { name: 'orchestrate Chats' })).getAllByRole('tab')
   expect(tabs).toHaveLength(2)
   expect(tabs[0]).toHaveAttribute('aria-selected', 'false')
   expect(tabs[1]).toHaveAttribute('aria-selected', 'true')
@@ -184,10 +202,10 @@ it('pi-durable:launch selects each new initialized Chat and keeps failed attempt
   await act(() => answer(502, { status: 'failed', failure: { code: 'initialization-timeout', message: '未在时限内确认 pi-durable 对话就绪。' } }))
   const dialog = within(screen.getByTestId('chat-creation-dialog'))
   expect(await dialog.findByRole('alert')).toHaveTextContent('未在时限内确认 pi-durable 对话就绪。')
-  expect(within(screen.getByRole('tablist', { name: 'pi-durable Chats' })).getAllByRole('tab')).toHaveLength(2)
+  expect(within(screen.getByRole('tablist', { name: 'orchestrate Chats' })).getAllByRole('tab')).toHaveLength(2)
 })
 
-it('pi-durable:auth_errors displays a failed startup in the launch alert, not as an unknown result', async () => {
+it('orchestrate:auth_errors displays a failed startup in the launch alert, not as an unknown result', async () => {
   // S1: a definitive HTTP failure must not read like a lost response; exercise
   // the existing launch form and its real HTTP consumer at their network seam.
   const user = userEvent.setup()
@@ -195,11 +213,11 @@ it('pi-durable:auth_errors displays a failed startup in the launch alert, not as
   const preset = { ...TASK, agent: 'pi-durable', defaultZone: 'test/alpha', chatName: 'Auth feedback', model: 'pi-model', thinking: 'medium' }
   mockFetch((url, method) => {
     if (url === '/api/tasks') return jsonResponse(200, { tasks: [preset], options: {
-      agents: ['pi-durable'], models: ['pi-model'], thinking: { 'pi-durable': { 'pi-model': ['medium'] } }, skills: [],
+      agents: ['pi-durable'], models: ['pi-model'], thinking: { 'pi-durable': { 'pi-model': ['medium'] } }, skills: [], suites: [],
     } })
     if (url === '/api/zones') return jsonResponse(200, { zones: [{ id: 'test/alpha', path: PREVIEW.zone }] })
     if (url === '/api/chats/preview') return jsonResponse(200, { ...PREVIEW, agent: 'pi-durable' })
-    if (url === '/api/chats/pi-durable' && method === 'POST') return jsonResponse(502, {
+    if (url === '/api/chats/orchestrate' && method === 'POST') return jsonResponse(502, {
       chatId: 'owned-chat', runId: 'owned-run', status: 'failed',
       failure: { code: 'auth-missing', message: '指定的 Pi 认证文件没有所选 provider 的凭据。' },
     })
@@ -290,8 +308,8 @@ function mockHistoryLaunch(history: Partial<NativeSessionRecord>, getTasks: () =
       if (task) return jsonResponse(200, { ...PREVIEW, taskId, agent, chatNameRule: task.chatName, taskName: task.name })
     }
     if (url === '/api/chats' && method === 'POST') {
-      const { expectedName, taskId } = JSON.parse(body!)
-      return jsonResponse(202, creation('succeeded', { name: expectedName, taskId }))
+      const { expectedName, taskId, sendInitialMessage } = JSON.parse(body!)
+      return jsonResponse(202, creation('succeeded', { name: expectedName, taskId, inputSubmitted: sendInitialMessage !== false }))
     }
     return jsonResponse(404, {})
   })
@@ -352,6 +370,43 @@ it('Rerun 使用历史快照及本次覆盖，分组刷新不丢失选择或改�
   })
   expect(calls.filter(call => call.url.startsWith('/api/tasks') && call.method !== 'GET')).toEqual([])
   expect(calls.some(call => call.url === '/api/chats/resume')).toBe(false)
+})
+
+it('Rerun 继承仅启动，跳过失效的初始 Skill 但仍要求可用 zone', async () => {
+  const user = userEvent.setup()
+  const { calls } = mockHistoryLaunch({
+    sourceTaskId: TASK.id,
+    launchOptions: {
+      agent: 'omp', zoneId: 'removed/zone', sendInitialMessage: false,
+      trigger: { prompt: '历史固定指示', skill: 'removed-skill' },
+    },
+  })
+  const dialog = await openHistoryRerun(user)
+  const send = dialog.getByRole('checkbox', { name: '发送初始指示' })
+  expect(send).not.toBeChecked()
+  expect(dialog.queryByTestId('chat-skill')).not.toBeInTheDocument()
+  expect(dialog.queryByText('Task prompt')).not.toBeInTheDocument()
+  expect(dialog.queryByTestId('chat-input')).not.toBeInTheDocument()
+  expect(dialog.getByRole('button', { name: '仅启动' })).toBeDisabled()
+  await user.selectOptions(dialog.getByTestId('chat-zone'), await dialog.findByRole('option', { name: 'test/alpha' }))
+  await vi.waitFor(() => expect(dialog.getByRole('button', { name: '仅启动' })).toBeEnabled())
+  await user.click(send)
+  expect(dialog.getByRole('button', { name: '创建' })).toBeDisabled()
+  expect(dialog.getByTestId('chat-skill')).toHaveValue('removed-skill')
+  await user.click(dialog.getByText('Task prompt', { selector: 'summary' }))
+  expect(dialog.getByText('历史固定指示', { selector: 'pre' })).toBeVisible()
+  await user.type(dialog.getByTestId('chat-input'), '不应发送的本次草稿')
+  await user.click(send)
+  await user.click(send)
+  expect(dialog.getByTestId('chat-input')).toHaveValue('不应发送的本次草稿')
+  await user.click(send)
+  const start = dialog.getByRole('button', { name: '仅启动' })
+  await vi.waitFor(() => expect(start).toBeEnabled())
+  await user.click(start)
+  expect(await dialog.findByTestId('chat-create-success')).toHaveTextContent('创建成功，等待用户输入')
+  expect(JSON.parse(calls.find(call => call.url === '/api/chats')!.body!)).toMatchObject({
+    zone: 'test/alpha', taskId: TASK.id, sendInitialMessage: false, input: '', skill: 'removed-skill', prompt: '历史固定指示',
+  })
 })
 
 it('没有启动快照的历史会话可以手动补齐并创建', async () => {
@@ -503,7 +558,7 @@ it('复盘没有历史目录时不使用 Task 的默认 zone', async () => {
     if (url === '/api/tasks' && method === 'GET') {
       return jsonResponse(200, {
         tasks: [task],
-        options: { agents: ['omp'], models: ['default'], thinking: { omp: { default: [] }, pi: { default: [] } }, skills: [] },
+        options: { agents: ['omp'], models: ['default'], thinking: { omp: { default: [] }, pi: { default: [] } }, skills: [], suites: [] },
       })
     }
     return jsonResponse(404, { code: 'unknown-endpoint', message: '未知请求' })
@@ -530,7 +585,7 @@ it.each(['code-review', ''])('本次 Skill %s 可替换或取消，切换 Task �
       options: {
         agents: ['omp', 'pi'], models: ['default', 'pi-model'],
         thinking: { omp: { default: [] }, pi: { default: [], 'pi-model': ['minimal'] } }, skills: ['teach', 'code-review'],
-        suites: [{ id: 'pi-tools', name: '工具 · Pi', harness: 'pi', skills: [], extensions: [], mcp: [], prompts: [], codemode: 'on' }],
+        suites: [{ id: 'pi-tools', name: '工具', harness: 'pi', skills: [], extensions: [], prompts: [], codemode: 'on' }],
       },
     })
     if (url === '/api/chats/preview') {
@@ -597,8 +652,8 @@ it.each(['pi-tools', ''])('切换 agent 保留不兼容的 Suite，显式选择 
     thinking: { omp: { default: [], 'omp-model': ['high'] }, pi: { default: [], 'pi-model': ['minimal'] } },
     skills: ['teach'],
     suites: [
-      { id: 'omp-tools', name: '工具 · OMP', harness: 'omp', skills: [], extensions: [], mcp: [], lsp: [], dap: [] },
-      { id: 'pi-tools', name: '工具 · Pi', harness: 'pi', skills: [], extensions: [], mcp: [], prompts: [], codemode: 'on' },
+      { id: 'omp-tools', name: '工具', harness: 'omp', skills: [], extensions: [] },
+      { id: 'pi-tools', name: '工具', harness: 'pi', skills: [], extensions: [], prompts: [], codemode: 'on' },
     ],
   }
   const { calls } = mockFetch((url, method, body) => {
@@ -665,7 +720,7 @@ describe('从 zone 发起 Chat：名称预览与阶段', () => {
     const user = userEvent.setup()
     const { calls } = mockFetch((url) => {
       if (url === '/api/zones') return jsonResponse(200, { zones: [{ id: 'test/alpha', path: 'C:\\work\\alpha' }] })
-      if (url === '/api/tasks') return jsonResponse(200, { tasks: [TASK], options: { agents: ['omp'], models: ['default'], thinking: { omp: { default: [] }, pi: { default: [] } }, skills: [] } })
+      if (url === '/api/tasks') return jsonResponse(200, { tasks: [TASK], options: { agents: ['omp'], models: ['default'], thinking: { omp: { default: [] }, pi: { default: [] } }, skills: [], suites: [] } })
       if (url === '/api/chats/preview') return jsonResponse(200, { ...PREVIEW, chatNameRule, taskName })
       return jsonResponse(404, { code: 'unknown-endpoint', message: '未知请求' })
     })
@@ -690,7 +745,7 @@ describe('从 zone 发起 Chat：名称预览与阶段', () => {
       if (url === '/api/tasks' && method === 'GET') {
         return jsonResponse(200, {
           tasks: [{ ...TASK, defaultZone: 'test/alpha' }],
-          options: { agents: ['omp', 'pi'], models: ['default'], thinking: { omp: { default: [] }, pi: { default: [] } }, skills: [] },
+          options: { agents: ['omp', 'pi'], models: ['default'], thinking: { omp: { default: [] }, pi: { default: [] } }, skills: [], suites: [] },
         })
       }
       if (url === '/api/chats/preview' && method === 'POST') {
@@ -741,7 +796,7 @@ describe('从 zone 发起 Chat：名称预览与阶段', () => {
     const { calls } = mockFetch((url, method, body) => {
       if (url === '/api/zones') return jsonResponse(200, { zones: [{ id: 'test/alpha', path: PREVIEW.zone }] })
       if (url === '/api/zones/overview') return jsonResponse(200, { zones: [] })
-      if (url === '/api/tasks') return jsonResponse(200, { tasks: [TASK, second], options: { agents: ['omp', 'pi'], models: ['default'], thinking: { omp: { default: [] }, pi: { default: [] } }, skills: [] } })
+      if (url === '/api/tasks') return jsonResponse(200, { tasks: [TASK, second], options: { agents: ['omp', 'pi'], models: ['default'], thinking: { omp: { default: [] }, pi: { default: [] } }, skills: [], suites: [] } })
       if (url === '/api/chats/preview') return jsonResponse(200, JSON.parse(body ?? '{}').taskId === second.id ? secondPreview : PREVIEW)
       if (url === '/api/chats' && method === 'POST') {
         attempts += 1
@@ -795,7 +850,7 @@ describe('从 zone 发起 Chat：名称预览与阶段', () => {
       if (url === '/api/tasks' && method === 'GET') {
         return jsonResponse(200, {
           tasks: [TASK],
-          options: { agents: ['omp'], models: ['default'], thinking: { omp: { default: [] }, pi: { default: [] } }, skills: [] },
+          options: { agents: ['omp'], models: ['default'], thinking: { omp: { default: [] }, pi: { default: [] } }, skills: [], suites: [] },
         })
       }
       if (url === '/api/chats/preview' && method === 'POST') {
@@ -872,7 +927,7 @@ describe('从 zone 发起 Chat：名称预览与阶段', () => {
       if (url === '/api/tasks' && method === 'GET') {
         return jsonResponse(200, {
           tasks: [TASK],
-          options: { agents: ['omp'], models: ['default'], thinking: { omp: { default: [] }, pi: { default: [] } }, skills: [] },
+          options: { agents: ['omp'], models: ['default'], thinking: { omp: { default: [] }, pi: { default: [] } }, skills: [], suites: [] },
         })
       }
       if (url === '/api/chats/preview' && method === 'POST') {
@@ -942,7 +997,7 @@ describe('从 zone 发起 Chat：名称预览与阶段', () => {
       if (url === '/api/tasks') {
         return jsonResponse(200, {
           tasks: [TASK],
-          options: { agents: ['omp'], models: ['default'], thinking: { omp: { default: [] }, pi: { default: [] } }, skills: [] },
+          options: { agents: ['omp'], models: ['default'], thinking: { omp: { default: [] }, pi: { default: [] } }, skills: [], suites: [] },
         })
       }
       if (url === '/api/chats/preview') return jsonResponse(200, PREVIEW)
@@ -1035,7 +1090,7 @@ describe('从 zone 发起 Chat：名称预览与阶段', () => {
       if (url === '/api/tasks' && method === 'GET') {
         return jsonResponse(200, {
           tasks: [TASK],
-          options: { agents: ['omp'], models: ['default'], thinking: { omp: { default: [] }, pi: { default: [] } }, skills: [] },
+          options: { agents: ['omp'], models: ['default'], thinking: { omp: { default: [] }, pi: { default: [] } }, skills: [], suites: [] },
         })
       }
       if (url === '/api/chats/preview' && method === 'POST') {
@@ -1090,7 +1145,7 @@ describe('从 zone 发起 Chat：名称预览与阶段', () => {
       if (url === '/api/tasks' && method === 'GET') {
         return jsonResponse(200, {
           tasks: [TASK],
-          options: { agents: ['omp'], models: ['default'], thinking: { omp: { default: [] }, pi: { default: [] } }, skills: [] },
+          options: { agents: ['omp'], models: ['default'], thinking: { omp: { default: [] }, pi: { default: [] } }, skills: [], suites: [] },
         })
       }
       if (url === '/api/chats/preview' && method === 'POST') {

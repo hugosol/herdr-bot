@@ -11,9 +11,9 @@ pub(crate) enum Target {
 }
 
 impl Target {
-    pub(crate) fn require_herdr(&self, _state: &AppState) -> Result<(), crate::tasks::TaskError> {
+    pub(crate) fn validate(&self, _state: &AppState) -> Result<(), crate::tasks::TaskError> {
         #[cfg(windows)]
-        if let Self::Chat { chat_id } = self && _state.pi_durable.contains_chat(chat_id) {
+        if let Self::Chat { chat_id } = self && _state.pi_durable.trigger_message_supported(chat_id) == Some(false) {
             return Err(crate::tasks::TaskError::DurableExecutionUnsupported);
         }
         Ok(())
@@ -34,6 +34,10 @@ pub(crate) enum MessageError {
     ChiefLookup(chief::Error),
     ChatUnavailable,
     DurableUnsupported,
+    #[cfg(windows)]
+    NativeRejected(&'static str),
+    #[cfg(windows)]
+    NativeUncertain(&'static str),
     HostLookup(HerdrError),
     SendRejected(HerdrError),
     SendUncertain(HerdrError),
@@ -74,6 +78,10 @@ impl MessageError {
             }),
             Self::ChatUnavailable => ("chat-unavailable", "-"),
             Self::DurableUnsupported => ("durable-execution-unsupported", "-"),
+            #[cfg(windows)]
+            Self::NativeRejected(code) => ("message-send-rejected", code),
+            #[cfg(windows)]
+            Self::NativeUncertain(code) => ("message-send-uncertain", code),
             Self::HostLookup(error) => ("message-lookup-failed", error.code()),
             Self::SendRejected(error) => ("message-send-rejected", error.code()),
             Self::SendUncertain(error) => ("message-send-uncertain", error.code()),
@@ -82,47 +90,34 @@ impl MessageError {
 }
 
 pub(crate) async fn send(state: &AppState, recipient: &Target, text: &str) -> Result<(), MessageError> {
-    recipient.require_herdr(state).map_err(|_| MessageError::DurableUnsupported)?;
-    let claim = match recipient {
-        Target::Chat { .. } => None,
+    let chat_id = match recipient {
+        Target::Chat { chat_id } => chat_id,
         Target::CurrentChief => {
             let claim = chief::get_current(state).await.map_err(MessageError::ChiefLookup)?
                 .ok_or(MessageError::ChiefAbsent)?;
             match claim.phase.as_str() {
-                "registered" => Some(claim),
+                "registered" => {}
                 "starting" | "awaiting-registration" => return Err(MessageError::ChiefStarting),
                 "resuming" => return Err(MessageError::ChiefRestoring),
                 _ => return Err(MessageError::ChiefOccupied),
             }
+            #[cfg(windows)]
+            if let Some(chat_id) = claim.chat_id.as_deref() {
+                return crate::pi_durable::send_trigger_message(state, chat_id, Some(&claim.claim_id), text).await
+                    .unwrap_or(Err(MessageError::ChiefOffline));
+            }
+            return Err(MessageError::ChiefOffline);
         }
     };
-    let chat_id = match recipient {
-        Target::Chat { chat_id } => chat_id,
-        Target::CurrentChief => claim.as_ref().and_then(|claim| claim.chat_id.as_ref())
-            .ok_or(MessageError::ChiefOccupied)?,
-    };
-    let verified = match recipient {
-        Target::Chat { .. } => state.sessions.verify_chat_target(&state.herdr, chat_id).await,
-        Target::CurrentChief => state.sessions.verify_target(&state.herdr, chat_id).await,
-    }.map_err(MessageError::HostLookup)?;
+    #[cfg(windows)]
+    if let Some(outcome) = crate::pi_durable::send_trigger_message(state, chat_id, None, text).await {
+        return outcome;
+    }
+    let verified = state.sessions.verify_chat_target(&state.herdr, chat_id).await.map_err(MessageError::HostLookup)?
+        .ok_or(MessageError::ChatUnavailable)?;
     let target = {
-        // The native lookup awaited external I/O. Commit authorization only
-        // after checking the same live registration and the same chief claim.
         let _membership = state.chief.membership.lock().await;
-        let target = match verified {
-            Some(verified) => state.sessions.current_target(chat_id, verified).await,
-            None => None,
-        };
-        if let Some(claim) = &claim {
-            state.chief.authorize(chat_id, |current| {
-                if current.claim_id != claim.claim_id { return Err(chief::Error::NotCurrent); }
-                Ok(())
-            }).map_err(|error| match error {
-                chief::Error::NotCurrent => MessageError::ChiefChanged,
-                error => MessageError::ChiefLookup(error),
-            })?;
-        }
-        target.ok_or(if claim.is_some() { MessageError::ChiefOffline } else { MessageError::ChatUnavailable })?
+        state.sessions.current_target(chat_id, verified).await.ok_or(MessageError::ChatUnavailable)?
     };
     // No additional host lookup or focus between authorization and submission.
     // A later role change cannot recall an already authorized submission.

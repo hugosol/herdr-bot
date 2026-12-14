@@ -7,7 +7,7 @@ import { expect, test } from '@playwright/test'
 import { startLoopbackHttpServer, startServer } from '../../support/support'
 import { jsonPost } from '../../support/ui'
 
-const CHATS = '/api/chats/pi-durable'
+const CHATS = '/api/chats/orchestrate'
 const FIXTURE_KEY = 'owned-browser-tools-key'
 const WRITE = 'page-write-prefix\n' + 'w'.repeat(8500) + '\npage-write-tail\n'
 const OLD = 'page-replacement-old-hidden'
@@ -41,7 +41,7 @@ async function holdProcess(pid: number) {
   }
 }
 
-test('pi-durable:tools displays compact real tool calls with expandable parameters in the packaged page', async ({ page }, testInfo) => {
+test('orchestrate:tools displays compact real tool calls with expandable parameters in the packaged page', async ({ page }, testInfo) => {
   // S1/S2/S3: no injected page frames. A gated Bash gives time to see the
   // very same row advance on the real EventSource; bytes are checked on disk.
   const calls = [
@@ -94,7 +94,7 @@ test('pi-durable:tools displays compact real tool calls with expandable paramete
       })
       const { tasks } = await server.getTasks()
       await page.goto(server.baseURL)
-      await page.getByRole('tab', { name: 'pi-durable' }).click()
+      await page.getByRole('tab', { name: 'orchestrate' }).click()
       await page.getByRole('button', { name: '发起 Chat' }).click()
       const dialog = page.getByTestId('chat-creation-dialog')
       await dialog.getByRole('combobox', { name: 'Task', exact: true }).selectOption(tasks.find(task => task.name === 'Owned tools')!.id)

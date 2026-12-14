@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
-import { historyCatalog, historyChat, startServer, type E2EServer } from '../../support/support'
+import { historyCatalog, historyChat, startServer, writeSuite, type E2EServer } from '../../support/support'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
@@ -67,13 +67,13 @@ for (const agent of ['pi', 'omp'] as const) {
       if (scenario === 'deleted') {
         args.push('--no-extensions')
         expect(result.degradations ?? []).toEqual([])
-        await expect(status).toContainText('已确认恢复同一')
+        await expect(status).toHaveText('已恢复会话。')
         if (agent === 'pi') args.push('--extension', 'builtin:mcp', '--extension', 'builtin:tool-search', '--extension', 'builtin:codemode')
         const fixed = [`${agent}-herdr-agent-state`, `${agent}-model-cost`, ...(agent === 'pi' ? ['pi-suite'] : [])]
         for (const id of fixed) args.push('--extension', path.join(root, 'extensions', `${id}.ts`))
       } else {
         expect(result.degradations).toEqual([expect.objectContaining({ element: 'extensions', reason: expect.stringContaining('缺少来源 Task') })])
-        await expect(status).toContainText(result.degradations[0].reason)
+        await expect(status).toHaveText('未记录会话环境配置，已使用默认环境恢复。')
       }
       const calls = server.herdrCalls().slice(offset)
       expect(calls.find(call => call.kind === 'agent_start')!.args).toEqual([...args, '--extension', connect, agent === 'pi' ? '--session' : '--resume', file])
@@ -87,36 +87,28 @@ for (const agent of ['pi', 'omp'] as const) {
   // S1 / B1 (P34): corrupt source config is not deletion. The real page
   // must keep the same policy and exact reason after either success or failure.
   for (const mechanism of ['tasks-corrupt', 'tasks-unreadable', 'catalog-parse', 'catalog-unreadable', 'suite-invalid', 'suite-resource']) {
-    const unavailable = mechanism === 'suite-resource'
-    const outcome = unavailable ? 'rejects the declared resource without starting' : 'displays native discovery'
+    const missingExtension = mechanism === 'suite-resource'
+    const outcome = missingExtension ? 'passes the missing extension to the host' : 'displays native discovery'
     test(`${agent} ${mechanism} ${outcome} and preserves the source`, async ({ page }) => {
       server = await startServer({ herdr: {} })
       const root = path.dirname(server.configPath)
-      const suiteFile = path.join(root, 'meta-data', 'suites.json')
       const invalidSuite = mechanism === 'suite-invalid'
-      const hasSuite = invalidSuite || unavailable
-      const entry = path.join(path.dirname(suiteFile), 'declared-suite-extension.ts')
-      const suite = {
-        id: `original-suite-${agent}`, name: `Original Suite · ${agent === 'omp' ? 'OMP' : 'Pi'}`, harness: agent,
-        skills: [], extensions: [entry], mcp: [], ...(agent === 'pi' ? { prompts: [], codemode: 'on' } : { lsp: [] }),
-      }
-      if (hasSuite) {
-        fs.mkdirSync(path.dirname(suiteFile), { recursive: true })
-        fs.writeFileSync(entry, 'export default function () {}\n')
-        fs.writeFileSync(suiteFile, JSON.stringify({ suites: [suite] }))
-      }
-      const source = (await post('/api/tasks', { ...preset(agent), ...(hasSuite ? { suite: suite.id } : {}) })).tasks[0].id
+      const suite = invalidSuite || missingExtension ? `original-suite-${agent}` : null
+      const entry = path.join(root, 'declared-suite-extension.ts')
+      const directory = suite && writeSuite(server, { id: suite, name: 'Original Suite', harness: agent, extensions: [entry] })
+      if (suite) fs.writeFileSync(entry, 'export default function () {}\n')
+      const source = (await post('/api/tasks', { ...preset(agent), suite })).tasks[0].id
       const id = `${agent}-error-independent-001`
       const native = path.join(root, `${id}.jsonl`)
       fs.writeFileSync(native, `${JSON.stringify({ type: 'session', version: 3, id, cwd: root })}\n`)
       const historyFile = path.join(root, 'session-history.json')
       const bytes = JSON.stringify(historyCatalog([historyChat({ sessionId: id, sessionName: 'Source read error', agentType: agent, cwd: root, sessionFile: native, firstRecordedAt: 123 }, { originalWorkspaceId: 'w-target', sourceTaskId: source })]))
       fs.writeFileSync(historyFile, bytes)
-      const affected = invalidSuite ? suiteFile : mechanism.startsWith('tasks') ? server.storageFile : server.metadataFile
+      const affected = directory ? path.join(directory, 'suite.json') : mechanism.startsWith('tasks') ? server.storageFile : server.metadataFile
       const damaged = '{ independently invalid !!!'
-      const authorityBefore = unavailable ? fs.readFileSync(suiteFile) : null
+      const authorityBefore = missingExtension ? fs.readFileSync(affected) : null
       const nativeBefore = fs.readFileSync(native)
-      if (unavailable) {
+      if (missingExtension) {
         fs.unlinkSync(entry)
       } else if (mechanism.endsWith('unreadable')) {
         fs.unlinkSync(affected)
@@ -129,7 +121,7 @@ for (const agent of ['pi', 'omp'] as const) {
       if (requiredCatalogMissing) {
         expect(response.status()).toBe(502)
         expect(await response.json()).toMatchObject({ outcome: 'failed', stage: 'settings', code: 'connect-bot-unavailable' })
-        await expect(row.getByRole('alert')).toContainText('尚未确认恢复成功')
+        await expect(row.getByRole('alert')).toContainText('恢复失败，connect-bot 不可用。')
         expect(server.herdrTabs()).toHaveLength(0)
         expect(server.herdrCalls().some(call => ['tab_create', 'agent_start', 'agent_prompt'].includes(String(call.kind)))).toBe(false)
         expect(fs.readFileSync(historyFile, 'utf8')).toBe(bytes)
@@ -138,14 +130,18 @@ for (const agent of ['pi', 'omp'] as const) {
         await page.screenshot({ path: test.info().outputPath(`${agent}-${mechanism}.png`), fullPage: true })
         return
       }
-      if (unavailable) {
-        expect(response.status()).toBe(502)
-        expect(await response.json()).toMatchObject({ outcome: 'failed', stage: 'settings', target: null, degradations: [] })
-        await expect(row.getByRole('alert')).toContainText('declared-suite-extension.ts')
-        await expect(row.getByRole('alert')).not.toContainText('原生默认扩展发现')
-        expect(server.herdrTabs()).toHaveLength(0)
-        expect(server.herdrCalls().some(call => ['tab_create', 'agent_start', 'agent_prompt', 'agent_input'].includes(String(call.kind)))).toBe(false)
-        expect(fs.readFileSync(suiteFile)).toEqual(authorityBefore)
+      if (missingExtension) {
+        expect(response.status()).toBe(200)
+        const restored = await response.json()
+        expect(restored.outcome).toBe('restored')
+        expect(restored.degradations ?? []).toEqual([])
+        await expect(row.getByRole('status')).toHaveText('已恢复会话。')
+        expect(server.herdrTabs()).toHaveLength(1)
+        expect(server.herdrCalls().filter(call => call.kind === 'agent_start')).toEqual([
+          expect.objectContaining({ agent_kind: agent, args: expect.arrayContaining(['--no-skills', entry, native]) }),
+        ])
+        expect(server.herdrCalls().some(call => ['agent_prompt', 'agent_input'].includes(String(call.kind)))).toBe(false)
+        expect(fs.readFileSync(affected)).toEqual(authorityBefore)
         expect(fs.readFileSync(historyFile, 'utf8')).toBe(bytes)
         expect(fs.readFileSync(native)).toEqual(nativeBefore)
         await page.screenshot({ path: test.info().outputPath(`${agent}-${mechanism}.png`), fullPage: true })
@@ -153,10 +149,9 @@ for (const agent of ['pi', 'omp'] as const) {
       }
       expect(response.status()).toBe(200)
       expect((await response.json()).outcome).toBe('restored')
-      const feedback = row.getByRole('status')
-      for (const text of [source, invalidSuite ? 'Suite 配置' : 'env config', '显式加载必需的 connect-bot', '已确认恢复同一']) {
-        await expect(feedback).toContainText(text)
-      }
+      await expect(row.getByRole('status')).toHaveText(invalidSuite
+        ? '原 Suite 不可用，已使用默认环境恢复。'
+        : '无法读取来源 Task，已使用默认环境恢复。')
       expect(server.herdrTabs()).toHaveLength(1)
       expect(server.herdrCalls().filter(call => call.kind === 'agent_start').map(call => call.args)).toEqual([['--extension', path.join(root, 'extensions', `${agent}-connect-bot.ts`), agent === 'pi' ? '--session' : '--resume', native]])
       expect(server.herdrCalls().some(call => ['agent_prompt', 'agent_input'].includes(String(call.kind)))).toBe(false)
@@ -189,10 +184,12 @@ test('history reads and page resolve renamed Workspace without persistent enrich
     }
     await page.goto(server.baseURL)
     await page.getByRole('button', { name: '查看历史会话' }).click()
-    await expect(page.getByRole('row').filter({ hasText: 'Read only legacy' })).toContainText(label ?? 'w-stable')
+    const entry = page.getByRole('row').filter({ hasText: 'Read only legacy' })
+    await expect(entry.getByRole('cell').nth(2)).toHaveText(label ?? '名称未记录')
+    await expect(entry).not.toContainText('w-stable')
     expect(fs.readFileSync(historyFile, 'utf8')).toBe(bytes)
     expect(fs.statSync(historyFile).mtimeMs).toBe(modified)
     expect(fs.existsSync(server.storageFile)).toBe(false)
   }
-  await page.screenshot({ path: test.info().outputPath('read-only-workspace-id-fallback.png'), fullPage: true })
+  await page.screenshot({ path: test.info().outputPath('read-only-workspace-name-unavailable.png'), fullPage: true })
 })

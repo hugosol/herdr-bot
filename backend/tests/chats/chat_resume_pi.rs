@@ -46,8 +46,7 @@ async fn pi_history_loads_file_in_recorded_cwd_then_focuses_without_input_or_tas
     let body: Value = serde_json::from_str(&reply.body).unwrap();
     assert_eq!(body["outcome"],"restored");
     assert_eq!(body["fallback"],true);
-    assert!(body["message"].as_str().unwrap().contains("默认 Workspace"));
-    assert!(body["message"].as_str().unwrap().contains("不表示 Windows 窗口已置前"));
+    assert_eq!(body["message"], "已恢复到默认 Workspace「bot-playground」。未记录会话环境配置，使用了默认环境。");
     let calls = herdr.calls();
     assert_eq!(calls.iter().filter(|c| matches!(c["kind"].as_str(), Some("workspace_list" | "tab_create" | "agent_start" | "agent_focus")))
         .map(|c| c["kind"].as_str().unwrap()).collect::<Vec<_>>(), ["workspace_list", "tab_create", "agent_start", "agent_focus"]);
@@ -207,6 +206,7 @@ async fn session_identity_fork_groups_pi_distinguishes_missing_file_from_id_only
     let body: Value = serde_json::from_str(&reply.body).unwrap();
     assert_eq!(body["stage"], "session");
     assert_eq!(body["code"], "native-session-file-missing");
+    assert_eq!(body["message"], format!("恢复失败，会话文件不存在：{}。", missing.display()));
     assert!(herdr.calls().is_empty());
     assert!(!missing.exists(), "Resume must not repair the native file");
 
@@ -215,6 +215,7 @@ async fn session_identity_fork_groups_pi_distinguishes_missing_file_from_id_only
     assert_eq!(reply.status, 200, "{}", reply.body);
     let body: Value = serde_json::from_str(&reply.body).unwrap();
     assert_eq!(body["outcome"], "restored");
+    assert_eq!(body["message"], "已恢复到默认 Workspace「bot-playground」。未记录会话环境配置，使用了默认环境。");
     assert_eq!(body["degradations"][0]["element"], "session-file");
     let calls = herdr.calls();
     let start = calls.iter().find(|c| c["kind"] == "agent_start").unwrap();

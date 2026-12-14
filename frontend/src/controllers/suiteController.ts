@@ -1,13 +1,18 @@
-export type OmpSkillSource = { kind: 'collection' | 'skill'; path: string }
-export type Suite = {
-  id: string
+export type SuiteDefinition = {
   name: string
+  skills: string[]
   extensions: string[]
-  mcp: string[]
 } & (
-  { harness: 'omp'; skills: OmpSkillSource[]; lsp: string[]; dap: string[]; prompts?: never; codemode?: never } |
-  { harness: 'pi'; skills: string[]; prompts: string[]; codemode: 'on' | 'only'; lsp?: never; dap?: never }
+  { harness: 'omp' } |
+  { harness: 'pi'; prompts: string[]; codemode: 'on' | 'only' }
 )
+export type Suite = SuiteDefinition & { id: string }
+export const harnessLabels = { omp: 'OMP', pi: 'Pi' } as const
+
+export function suiteOption(suite: Suite) {
+  return `${suite.name} · ${harnessLabels[suite.harness]} · ${suite.id}`
+}
+
 export type SuiteFixedExtension = {
   id: string
   label: string
@@ -16,78 +21,102 @@ export type SuiteFixedExtension = {
   entrypoint: string
   roles: ('standalone' | 'manager' | 'node' | 'chief' | 'chief-delegated')[]
 }
-export type ResourceKind = 'mcp' | 'lsp' | 'dap'
-export type ResourceDefinition = {
-  name: string
-  description: string
-  config: Record<string, unknown>
+export type SuiteList = {
+  suites: Suite[]
+  errors: { id: string; message: string }[]
+  fixedExtensions: SuiteFixedExtension[]
 }
-export type ResourceOption = ResourceDefinition & { id: string }
-export type SuiteList = { suites: Suite[]; mcp: ResourceOption[]; lsp: ResourceOption[]; dap: ResourceOption[]; fixedExtensions: SuiteFixedExtension[] }
+export const nativeFiles = ['mcp.json', 'lsp.json', 'dap.json'] as const
+export type SuiteFile = 'suite.json' | typeof nativeFiles[number]
+type Package<Hash> = { id: string; files: Partial<Record<SuiteFile, { text: string; hash: Hash }>> }
+export type SuitePackage = Package<string> & { files: { 'suite.json': { text: string; hash: string } } }
+export type SuiteChanges = Package<string | null>
 
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value)
 const isStringArray = (value: unknown): value is string[] =>
   Array.isArray(value) && value.every(item => typeof item === 'string')
 
-function isResourceOption(value: unknown): value is ResourceOption {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false
-  const { id, name, description, config } = value as Record<string, unknown>
-  return typeof id === 'string' && typeof name === 'string' && typeof description === 'string'
-    && config !== null && typeof config === 'object' && !Array.isArray(config)
-    && Object.keys(value).every(key => ['id', 'name', 'description', 'config'].includes(key))
-}
-
-function isOmpSkillSource(value: unknown): value is OmpSkillSource {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false
-  const { kind, path } = value as Record<string, unknown>
-  return (kind === 'collection' || kind === 'skill') && typeof path === 'string' && path.trim() !== ''
-    && Object.keys(value).every(key => key === 'kind' || key === 'path')
+function isDefinition(value: Record<string, unknown>, withId = false): value is Record<string, unknown> & SuiteDefinition {
+  const { name, harness, skills, extensions, prompts, codemode } = value
+  if (typeof name !== 'string' || !name.trim() || !isStringArray(skills) || !isStringArray(extensions)) return false
+  if (harness !== 'omp' && harness !== 'pi') return false
+  if (harness === 'pi' && (!isStringArray(prompts) || (codemode !== 'on' && codemode !== 'only'))) return false
+  return Object.keys(value).every(key => key === 'name' || key === 'harness' || key === 'skills' || key === 'extensions'
+    || (withId && key === 'id') || (harness === 'pi' && (key === 'prompts' || key === 'codemode')))
 }
 
 export function isSuite(value: unknown): value is Suite {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false
-  const { id, name, harness, skills, extensions, mcp, lsp, dap, prompts, codemode } = value as Record<string, unknown>
-  if (harness !== 'omp' && harness !== 'pi') return false
-  const nameSuffix = harness === 'omp' ? ' · OMP' : ' · Pi'
-  if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]+$/.test(id)
-    || typeof name !== 'string' || !name.endsWith(nameSuffix) || !name.slice(0, -nameSuffix.length).trim()
-    || !isStringArray(extensions) || !isStringArray(mcp)) return false
-  const keys = ['id', 'name', 'harness', 'skills', 'extensions', 'mcp']
-  if (harness === 'omp') return Array.isArray(skills) && skills.every(isOmpSkillSource)
-    && isStringArray(lsp) && isStringArray(dap)
-    && Object.keys(value).every(key => keys.includes(key) || key === 'lsp' || key === 'dap')
-  return isStringArray(skills) && isStringArray(prompts) && (codemode === 'on' || codemode === 'only')
-    && Object.keys(value).every(key => keys.includes(key) || key === 'prompts' || key === 'codemode')
+  return isObject(value) && typeof value.id === 'string' && /^[a-zA-Z0-9_-]+$/.test(value.id) && isDefinition(value, true)
 }
 
-export async function suiteRequest(method = 'GET', id?: string, suite?: Suite): Promise<SuiteList> {
-  const response = await fetch(`/api/suites${id === undefined ? '' : `/${encodeURIComponent(id)}`}`, {
+// Disk definitions can omit empty arrays. Invalid documents stay editable as raw text.
+export function parseDefinition(text: string): SuiteDefinition | null {
+  let value: unknown
+  try { value = JSON.parse(text) } catch { return null }
+  if (!isObject(value)) return null
+  const definition = { skills: [], extensions: [], ...(value.harness === 'pi' && { prompts: [] }), ...value }
+  return isDefinition(definition) ? definition : null
+}
+
+function isFixedExtension(value: unknown): value is SuiteFixedExtension {
+  return isObject(value) && typeof value.id === 'string' && typeof value.label === 'string'
+    && (value.agent === 'omp' || value.agent === 'pi')
+    && value.kind === 'fixed' && typeof value.entrypoint === 'string'
+    && Array.isArray(value.roles) && value.roles.every(role => role === 'standalone' || role === 'manager' || role === 'node' || role === 'chief' || role === 'chief-delegated')
+}
+
+export class SuiteRequestError extends Error {
+  readonly code: string
+  constructor(code: string, message: string) {
+    super(message)
+    this.code = code
+  }
+}
+
+async function request(method: string, path: string, changes?: SuiteChanges) {
+  const response = await fetch(`/api/suites${path}`, {
     method,
-    ...(suite === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(suite) }),
+    ...(changes && { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(changes) }),
   })
-  return readSuiteResponse(response)
+  const result: unknown = await response.json()
+  if (!response.ok) {
+    if (!isObject(result) || typeof result.message !== 'string') throw new Error('Suite 请求失败。')
+    if (typeof result.code !== 'string') throw new Error(result.message)
+    throw new SuiteRequestError(result.code, result.message)
+  }
+  if (!isObject(result)) throw new Error('Suite 响应无效，未确认保存。')
+  return result
 }
 
-export async function saveResource(kind: ResourceKind, id: string, raw: string): Promise<SuiteList> {
-  const response = await fetch(`/api/suites/resources/${kind}/${encodeURIComponent(id)}`, {
-    method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: raw,
-  })
-  return readSuiteResponse(response)
+export async function suiteRequest(...args: [] | ['GET'] | ['DELETE', string] | ['POST', undefined, SuiteChanges] | ['PUT', string, SuiteChanges]): Promise<SuiteList> {
+  const [method = 'GET', id, changes] = args
+  const result = await request(method, id === undefined ? '' : `/${encodeURIComponent(id)}`, changes)
+  const { suites, errors, fixedExtensions } = result
+  if (!Array.isArray(suites) || !suites.every(isSuite)
+    || !Array.isArray(errors) || !errors.every(error => isObject(error) && typeof error.id === 'string' && typeof error.message === 'string')
+    || !Array.isArray(fixedExtensions) || !fixedExtensions.every(isFixedExtension)
+    || Object.keys(result).some(key => !['suites', 'errors', 'fixedExtensions'].includes(key))) {
+    throw new Error('Suite 响应无效，未确认保存。')
+  }
+  return { suites, errors, fixedExtensions }
 }
 
-async function readSuiteResponse(response: Response): Promise<SuiteList> {
-  const result = await response.json()
-  if (!response.ok) throw new Error(typeof result.message === 'string' ? result.message : 'Suite 请求失败。')
-  if (result === null || typeof result !== 'object'
-    || !Array.isArray(result.suites) || !result.suites.every(isSuite)
-    || !(['mcp', 'lsp', 'dap'] as const).every(kind => Array.isArray(result[kind]) && result[kind].every(isResourceOption))
-    || Object.keys(result).some(key => !['suites', 'mcp', 'lsp', 'dap', 'fixedExtensions'].includes(key))
-    || !Array.isArray(result.fixedExtensions) || !result.fixedExtensions.every((extension: unknown) => {
-      if (extension === null || typeof extension !== 'object') return false
-      const option = extension as Record<string, unknown>
-      return typeof option.id === 'string' && typeof option.label === 'string'
-        && (option.agent === 'omp' || option.agent === 'pi')
-        && option.kind === 'fixed' && typeof option.entrypoint === 'string'
-        && Array.isArray(option.roles) && option.roles.every(role => role === 'standalone' || role === 'manager' || role === 'node' || role === 'chief' || role === 'chief-delegated')
-    })) throw new Error('Suite 响应无效，未确认保存。')
-  return result as SuiteList
+const fileNames: readonly string[] = ['suite.json', ...nativeFiles]
+function isPackageFiles(value: unknown): value is SuitePackage['files'] {
+  return isObject(value) && 'suite.json' in value && Object.entries(value).every(([name, file]) =>
+    fileNames.includes(name) && isObject(file) && typeof file.text === 'string' &&
+    typeof file.hash === 'string' && file.hash.length > 0 && Object.keys(file).length === 2)
+}
+
+export async function readSuite(id: string): Promise<SuitePackage> {
+  const { id: returnedId, files } = await request('GET', `/${encodeURIComponent(id)}`)
+  if (returnedId !== id || !isPackageFiles(files)) throw new Error('Suite 文件响应无效，请重新读取。')
+  return { id, files }
+}
+
+export async function checkSuite(id: string): Promise<{ warnings: string[] }> {
+  const { warnings } = await request('POST', `/${encodeURIComponent(id)}/check`)
+  if (!isStringArray(warnings)) throw new Error('Suite 检查响应无效。')
+  return { warnings }
 }

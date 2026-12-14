@@ -44,6 +44,36 @@ async fn future_one_shot_starts_a_bot_without_a_browser() {
     assert_eq!(ok(get_over_tcp(backend.addr, "/api/chats/history").await)["total"], 1);
 }
 
+#[tokio::test]
+async fn explicit_ordinary_chat_message_uses_the_existing_herdr_target() {
+    let fixture = Fixture::new();
+    fixture.configure_bots(json!({})).await;
+    let mut message = json!({
+        "id":"ordinary-message", "enabled":false, "condition":once(utc("2026-12-02T01:00:00Z")),
+        "action":{"type":"send_message", "target":{"type":"current_chief"}, "input":"  explicit body\r\n\tliteral  "},
+        "fallbacks":[],
+    });
+    fixture.definitions(json!([rule("ordinary-chat", true, "worker", "selected", "initial Chat input"), message]));
+    let (backend, mut timeline) = controlled_backend(&fixture, "2026-12-02T00:59:59Z", json!({})).await;
+    assert!(wait_until(DEADLINE, || fixture.submitted().len() == 1).await);
+    let history = ok(get_over_tcp(backend.addr(), "/api/chats/history").await);
+    let chat = &history["sessions"][0]["chatId"];
+    assert!(chat.is_string());
+    let document = ok(get_over_tcp(backend.addr(), "/api/triggers").await);
+    message["action"]["target"] = json!({"type":"chat", "chat_id":chat});
+    message["enabled"] = json!(true);
+    let edit = json!({"revision":document["revision"], "index":1, "definition":message});
+    ok(post_json_over_tcp(backend.addr(), "/api/triggers/save", &edit.to_string()).await);
+    timeline.waiting().await;
+    timeline.set("2026-12-02T01:00:00Z", 1000);
+    assert!(wait_until(DEADLINE, || fixture.submitted().len() >= 2).await);
+    let submitted = fixture.submitted();
+    assert_eq!(submitted.len(), 2);
+    assert_eq!(submitted[1]["target"], submitted[0]["target"]);
+    assert_eq!(submitted[1]["text"], "  explicit body\r\n\tliteral  ");
+    assert_eq!(agent_starts(&fixture), 1);
+}
+
 fn utc(at: &str) -> DateTime<Utc> {
     at.parse().unwrap()
 }
@@ -228,14 +258,35 @@ fn task_snapshot() -> Value {
 }
 
 #[tokio::test]
+async fn start_only_snapshot_launches_without_resolving_message_files() {
+    let fixture = Fixture::new();
+    fixture.configure_bots(json!({})).await;
+    let mut candidate = rule("start-only", true, "worker", "selected", "not sent");
+    let action = &mut candidate["action"];
+    action["task_launch"] = task_snapshot();
+    action["task_launch"]["sendInitialMessage"] = json!(false);
+    action["task_launch"]["prompt"] = json!("not sent either");
+    action["file_inputs"] = json!([{"id":"brief","zone_id":"selected","path":"missing.txt"}]);
+    fixture.definitions(json!([candidate]));
+    let backend = fixture.start().await;
+    let log = || fs::read_to_string(fixture.path().join("backend.stderr")).unwrap();
+    assert!(wait_until(DEADLINE, || log().contains("outcome=chat-launch-confirmed")).await, "{}", log());
+    assert_eq!(agent_starts(&fixture), 1);
+    assert!(fixture.submitted().is_empty());
+    let history = ok(get_over_tcp(backend.addr, "/api/chats/history").await);
+    let launch = &history["sessions"][0]["records"][0]["launchOptions"];
+    assert_eq!(launch["sendInitialMessage"], false);
+    assert!(launch.get("input").is_none());
+}
+
+#[tokio::test]
 async fn live_edit_task_snapshot_clears_defaults_and_keeps_named_input_files() {
     let fixture = Fixture::new();
-    let meta = fixture.path().join("meta-data");
-    fs::create_dir(&meta).unwrap();
-    fs::write(meta.join("snapshot-fixture.ts"), "// owned extension").unwrap();
-    fs::write(meta.join("suites.json"), json!({"suites":[{
-        "id":"snapshot-fixture","name":"Snapshot fixture · OMP","harness":"omp","extensions":["snapshot-fixture.ts"]
-    }]}).to_string()).unwrap();
+    let package = crate::common::write_suite(&fixture.path().join("meta-data/suites"), "snapshot-fixture", json!({
+        "name":"Snapshot fixture","harness":"omp","extensions":["snapshot-fixture.ts"]
+    }));
+    fs::write(package.join("snapshot-fixture.ts"), "// owned extension").unwrap();
+    fs::write(package.join("mcp.json"), r#"{"mcpServers":{"snapshot":{"command":"snapshot-only"}}}"#).unwrap();
     let (source_task, _) = fixture.configure_bots(json!({})).await;
     let material = fixture.path().join("task-default").join("brief.txt");
     fs::write(&material, b"live named file bytes").unwrap();

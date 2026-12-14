@@ -3,8 +3,9 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page, type TestInfo } from '@playwright/test'
 import { startLoopbackHttpServer, startServer } from '../../support/support'
+import { activate, expectDialogInsideViewport, scrollToDialogAction } from '../../support/ui'
 
 type Observation = {
   pid: number
@@ -13,10 +14,21 @@ type Observation = {
   waiters: { callId: string; taskId: number; key: string; status: string }[]
 }
 
+const handoff = 'native nested Map delivers approved files back to the chief page'
+
+test(handoff, async ({ page }, info) => runHandoff(page, info, 'desktop'))
+test('native nested collect survives forced process exit and page Resume', async ({ page }, info) =>
+  runHandoff(page, info, 'recovery'))
+
+test.describe('390px touch', () => {
+  test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
+  test(handoff, async ({ page }, info) => runHandoff(page, info, 'touch'))
+})
+
 // The provider chooses tools; actual CodingTools write the file in the owned zone.
-for (const recovery of [false, true]) {
-test(recovery ? 'native nested collect survives forced process exit and page Resume'
-  : 'native nested Map delivers approved files back to the chief page', async ({ page }, info) => {
+async function runHandoff(page: Page, info: TestInfo, mode: 'desktop' | 'recovery' | 'touch') {
+  const touch = mode === 'touch'
+  const recovery = mode === 'recovery'
   const module = process.env.NATIVE_WORKFLOW_MODULE
   if (!module || !path.isAbsolute(module) || !fs.existsSync(module)) throw new Error('Set NATIVE_WORKFLOW_MODULE to the candidate bundle')
   let artifact = ''
@@ -153,12 +165,6 @@ export function createNativeWorkflow(sdk, context, options) {
     fs.writeFileSync(path.join(bots, 'inner.json'), JSON.stringify({
       id: 'inner', name: 'Inner Map', when: '', description: '', input_rule: '', output_rule: '', map_file: 'inner.json',
     }))
-    fs.writeFileSync(path.join(maps, 'outer.json'), JSON.stringify({
-      title: 'Outer', description: '', map_output_rule: { files: [{ id: 'result' }] }, nodes: { nested: {
-        title: 'Nested', bot_id: 'inner', input: '', zone: 'native-handoff', blocked_by: [],
-        auto_approved: true, output_rule: [{ id: 'result' }],
-      } },
-    }))
     fs.writeFileSync(path.join(maps, 'inner.json'), JSON.stringify({
       title: 'Inner', description: '', map_output_rule: { files: [{ id: 'result' }] }, nodes: { worker: {
         title: 'Native fixture leaf', bot_id: 'native-fixture', input: 'Write ' + artifact, zone: 'native-handoff',
@@ -179,25 +185,55 @@ export function createNativeWorkflow(sdk, context, options) {
     } })
     expect(managerReply.ok(), await managerReply.text()).toBe(true)
     managerTaskId = (await managerReply.json()).tasks.find((task: { name: string }) => task.name === 'Native handoff manager').id
+    fs.writeFileSync(path.join(maps, 'outer.json'), JSON.stringify({
+      title: 'Outer', description: '', map_output_rule: { files: [{ id: 'result' }] }, nodes: { nested: {
+        title: 'Nested', bot_id: 'inner', manager_task_id: managerTaskId, input: '', zone: 'native-handoff', blocked_by: [],
+        auto_approved: true, output_rule: [{ id: 'result' }],
+      } },
+    }))
     const task = await page.request.post(server.baseURL + '/api/tasks', { data: {
       name: 'Native handoff chief', taskType: 'chief', agent: 'pi-durable', chatName: '{task.name}', defaultZone: 'native-handoff',
       model: 'native-model', thinking: 'off', skill: null, prompt: '',
     } })
     expect(task.ok(), await task.text()).toBe(true)
     await page.goto(server.baseURL)
-    await page.getByRole('button', { name: 'chief bot', exact: true }).click()
-    await page.getByTestId('task').selectOption({ label: 'Native handoff chief（pi-durable）' })
-    await page.getByTestId('chat-zone').selectOption('native-handoff')
-    await page.getByTestId('chat-input').fill('Produce and return the nested result.')
-    const launchResponse = page.waitForResponse(response => response.url() === server.baseURL + '/api/chats/pi-durable' && response.request().method() === 'POST')
-    await page.getByTestId('chat-create-submit').click()
+    await activate(page.getByRole('button', { name: 'chief bot', exact: true }), touch)
+    const creation = page.getByTestId('chat-creation-dialog')
+    await creation.getByTestId('task').selectOption({ label: 'Native handoff chief（pi-durable）' })
+    await creation.getByTestId('chat-zone').selectOption('native-handoff')
+    const input = creation.getByTestId('chat-input')
+    if (touch) await input.tap()
+    await input.fill('Produce and return the nested result.')
+    const submit = creation.getByTestId('chat-create-submit')
+    if (touch) {
+      await expectDialogInsideViewport(creation)
+      await scrollToDialogAction(creation, submit)
+    }
+    const launchResponse = page.waitForResponse(response => response.url() === server.baseURL + '/api/chats/orchestrate' && response.request().method() === 'POST')
+    await activate(submit, touch)
     const launch = await launchResponse
     expect(launch.ok(), await launch.text()).toBe(true)
     let identity = await launch.json()
-    const chatUrl = server.baseURL + '/api/chats/pi-durable/' + identity.chatId
+    const chatUrl = server.baseURL + '/api/chats/orchestrate/' + identity.chatId
+    const focusBodies: unknown[] = []
+    page.on('request', request => {
+      if (request.method() === 'POST' && request.url() === chatUrl + '/focus') focusBodies.push(request.postDataJSON())
+    })
+    async function approve(title: string) {
+      const dialog = page.getByRole('dialog', { name: title, exact: true })
+      const button = dialog.getByRole('button', { name: '批准本次操作', exact: true })
+      if (touch) {
+        await expectDialogInsideViewport(dialog)
+        await scrollToDialogAction(dialog, button)
+      }
+      await activate(button, touch)
+    }
     await expect(page.getByRole('heading', { name: '确认 Bot 委派启动', exact: true })).toBeVisible()
     expect(fs.existsSync(artifact)).toBe(false)
-    await page.getByRole('button', { name: '批准本次操作', exact: true }).click()
+    const delegation = page.waitForRequest(request => request.method() === 'POST' && request.url() === chatUrl + '/confirm')
+    await approve('确认 Bot 委派启动')
+    const delegationBody = (await delegation).postDataJSON()
+    expect(delegationBody).toMatchObject({ runId: identity.runId, approved: true })
     await expect(page.getByRole('heading', { name: '批准节点成果', exact: true })).toBeVisible()
     expect(fs.readFileSync(artifact, 'utf8')).toBe('native nested workflow result\n')
     await expect(page.getByLabel('完整操作预览', { exact: true })).toContainText(artifact)
@@ -220,9 +256,9 @@ export function createNativeWorkflow(sdk, context, options) {
       // Release only the failed registry entry, after the kernel has confirmed the crash.
       await expect(page.getByRole('heading', { name: '批准节点成果', exact: true })).toHaveCount(0)
       await page.getByRole('button', { name: '释放会话', exact: true }).click()
-      await expect(page.getByText('尚无打开的 pi-durable Chat。', { exact: true })).toBeVisible()
+      await expect(page.getByText('尚无打开的 orchestrate Chat。', { exact: true })).toBeVisible()
       await page.getByRole('tab', { name: '历史', exact: true }).click()
-      const historyPanel = page.getByRole('region', { name: 'pi-durable 历史' })
+      const historyPanel = page.getByRole('region', { name: 'orchestrate 历史' })
       await historyPanel.locator('summary').click()
       const resumedResponse = page.waitForResponse(response => response.url() === chatUrl + '/resume')
       await historyPanel.getByRole('button', { name: 'Resume Native handoff chief', exact: true }).click()
@@ -254,14 +290,16 @@ export function createNativeWorkflow(sdk, context, options) {
       lostStatus = committed.status()
       await route.abort('connectionreset')
     })
-    await page.getByRole('button', { name: '批准本次操作', exact: true }).click()
-    await expect(page.getByRole('button', { name: '按原决定重试批准', exact: true })).toBeEnabled()
+    await approve('批准节点成果')
+    const retry = page.getByRole('button', { name: '按原决定重试批准', exact: true })
+    await expect(retry).toBeEnabled()
     expect(lostStatus).toBe(200)
     await page.reload()
-    await page.getByRole('tab', { name: 'pi-durable', exact: true }).click()
-    await page.getByRole('button', { name: '按原决定重试批准', exact: true }).click()
-    await expect(page.getByRole('button', { name: '按原决定重试批准', exact: true })).toHaveCount(0)
+    await activate(page.getByRole('tab', { name: 'orchestrate', exact: true }), touch)
+    await activate(retry, touch)
+    await expect(retry).toHaveCount(0)
     expect(answers).toHaveLength(2)
+    expect(answers[0]).toMatchObject({ runId: identity.runId, approved: true })
     expect(answers[1]).toEqual(answers[0])
     await info.attach('approval-retry', { body: JSON.stringify({ lostStatus, answers }), contentType: 'application/json' })
     await expect(page.getByText('已交付嵌套 Map 结果。文件：' + artifact, { exact: true })).toBeVisible()
@@ -275,10 +313,77 @@ export function createNativeWorkflow(sdk, context, options) {
       expect(call.outputs).toEqual([{ id: 'result', path: artifact }])
       expect(call.nodes[0]).toMatchObject({ status: 'completed', collected: true })
     }
-    expect(state.workflow.calls.find((call: { mapTitle: string }) => call.mapTitle === 'inner.json').nodes[0].approved).toBe('manual')
-    await page.getByText('Map 调用 · 2', { exact: true }).click()
+    const outer = state.workflow.calls.find((call: { mapTitle: string }) => call.mapTitle === 'outer.json')
+    const inner = state.workflow.calls.find((call: { mapTitle: string }) => call.mapTitle === 'inner.json')
+    expect(inner.nodes[0].approved).toBe('manual')
+    // The Manager must show the executed definition even after the editable Map changes.
+    const innerPath = path.join(maps, 'inner.json')
+    const editable = JSON.parse(fs.readFileSync(innerPath, 'utf8'))
+    editable.nodes = { replacement: editable.nodes.worker }
+    fs.writeFileSync(innerPath, JSON.stringify(editable))
+    const tree = page.getByRole('region', { name: '会话树' })
+    const root = tree.getByRole('button', { name: '根 conversation' })
+    const details = page.getByRole('region', { name: '执行详情' })
+    const toggle = page.getByRole('button', { name: '会话树', exact: true })
+    const drawer = page.getByRole('dialog', { name: '编排详情' })
+    const back = drawer.getByRole('button', { name: '返回会话树' })
+    const close = drawer.getByRole('button', { name: '关闭', exact: true })
+    const outerManager = tree.getByRole('button', { name: 'Map manager outer.json', exact: true })
+    const innerManager = tree.getByRole('button', { name: 'Map manager inner.json', exact: true })
+    if (touch) {
+      await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+      await toggle.tap()
+      await expect(drawer).toBeVisible()
+    }
+    await expect(root).toHaveAttribute('aria-current', 'true')
+    await expect(details).toHaveCount(0)
+    await expect(innerManager).toBeVisible()
+    await page.screenshot({ path: info.outputPath('07-chief-tree.png') })
+    const inspect = page.getByRole('button', { name: '执行详情', exact: true })
+    await activate(outerManager, touch)
+    if (touch) {
+      await expect(drawer).toBeHidden()
+      await inspect.tap()
+    }
+    await expect(details.getByRole('heading', { name: 'outer.json · 已结束' })).toBeVisible()
+    await expect(details.getByLabel('节点 nested 已完成')).toBeVisible()
+    if (touch) {
+      await expect(tree).toBeHidden()
+      await close.tap()
+      await expect(drawer).toBeHidden()
+      await inspect.tap()
+      await expect(details.getByRole('heading', { name: 'outer.json · 已结束' })).toBeVisible()
+      await back.tap()
+      await expect(details).toBeHidden()
+    }
+    await expect(outerManager).toHaveAttribute('aria-current', 'true')
+    await activate(innerManager, touch)
+    if (touch) {
+      await expect(drawer).toBeHidden()
+      await inspect.tap()
+    }
+    await expect(details.getByRole('heading', { name: 'inner.json · 已结束' })).toBeVisible()
+    if (touch) await expect(drawer.getByRole('button', { name: '切换至半屏' })).toBeVisible()
+    await activate(details.getByLabel('节点 worker 已完成'), touch)
+    const worker = details.getByRole('group', { name: '节点 worker 的详情' })
+    await expect(worker).toContainText('人工批准')
+    await expect(worker).toContainText('已收集')
+    await expect(worker.getByText('Approved result is ready.', { exact: true })).toBeVisible()
+    await page.screenshot({ path: info.outputPath('07-chief-inner.png'), fullPage: true })
+    if (touch) await back.tap()
+    await expect(innerManager).toHaveAttribute('aria-current', 'true')
+    await activate(root, touch)
+    if (touch) {
+      await expect(drawer).toBeHidden()
+      await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+      await toggle.tap()
+    }
+    await expect(root).toHaveAttribute('aria-current', 'true')
+    await expect(details).toHaveCount(0)
+    if (touch) await close.tap()
+    await expect(page.getByText('已交付嵌套 Map 结果。文件：' + artifact, { exact: true })).toBeVisible()
     await page.screenshot({ path: info.outputPath('native-chief-result.png'), fullPage: true })
-    const historyResponse = await page.request.get(server.baseURL + '/api/chats/pi-durable/history/' + identity.chatId)
+    const historyResponse = await page.request.get(server.baseURL + '/api/chats/orchestrate/history/' + identity.chatId)
     const history = await historyResponse.json()
     expect(history.messages.filter((message: { role: string; text: string }) => message.role === 'user' && message.text.startsWith('Workflow result:'))).toHaveLength(1)
     if (recovery) {
@@ -296,8 +401,22 @@ export function createNativeWorkflow(sdk, context, options) {
     }
     await info.attach('workflow-state', { body: JSON.stringify(state, null, 2), contentType: 'application/json' })
     await info.attach('artifact', { body: fs.readFileSync(artifact), contentType: 'text/plain' })
-    await page.getByRole('button', { name: '释放会话', exact: true }).click()
-    await expect(page.getByText('尚无打开的 pi-durable Chat。', { exact: true })).toBeVisible()
+    const releasing = page.waitForResponse(response => response.url() === chatUrl + '/release' && response.request().method() === 'POST')
+    await activate(page.getByRole('button', { name: '释放会话', exact: true }), touch)
+    const release = await releasing
+    expect(release.ok()).toBe(true)
+    const { chatId, runId } = identity
+    expect(release.request().postDataJSON()).toEqual({ runId })
+    expect(await release.json()).toMatchObject({ chatId, runId, outcome: 'released' })
+    await expect(page.getByText('尚无打开的 orchestrate Chat。', { exact: true })).toBeVisible()
+    expect(focusBodies).toEqual([
+      { runId, conversationId: outer.conversationId },
+      { runId, conversationId: inner.conversationId },
+      { runId, conversationId: identity.conversationId },
+    ])
+    await info.attach('07-chief-requests', { body: JSON.stringify({
+      chatId, delegationRunId: delegationBody.runId, focusBodies, releaseStatus: release.status(), releaseRunId: runId,
+    }, null, 2), contentType: 'application/json' })
   } finally {
     await info.attach('provider-requests', { body: JSON.stringify(captured, null, 2), contentType: 'application/json' })
     await info.attach('backend-log', { body: server.diagnostics(), contentType: 'text/plain' })
@@ -305,5 +424,4 @@ export function createNativeWorkflow(sdk, context, options) {
     await server.cleanup()
     await provider.close()
   }
-})
 }

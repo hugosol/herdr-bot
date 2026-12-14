@@ -163,10 +163,10 @@ async fn live_edit_rejects_stale_invalid_and_read_only_saves_without_writing() {
 
     let mut renamed = original.clone();
     renamed["id"] = json!("not-an-edit");
-    let mut changed_message = original.clone();
-    changed_message["action"]["target"] = json!({"type":"chat","chat_id":"another-chat"});
-    let mut changed_category = original.clone();
-    changed_category["action"] = bot_action("worker", "not-editable");
+    let mut empty_chat = original.clone();
+    empty_chat["action"]["target"] = json!({"type":"chat","chat_id":" "});
+    let mut no_snapshot = original.clone();
+    no_snapshot["action"] = bot_action("worker", "not-yet-configured");
     let mut changed_fallbacks = original.clone();
     changed_fallbacks["fallbacks"] = json!([{
         "on":{"domain":"chat","error":"ChiefAbsent"},"action":bot_action("worker", "not-editable")
@@ -175,8 +175,8 @@ async fn live_edit_rejects_stale_invalid_and_read_only_saves_without_writing() {
     bad_condition["condition"] = json!({"type":"once","at":"not-a-time"});
     for (candidate, code) in [
         (renamed, "trigger-edit-read-only"),
-        (changed_message, "trigger-edit-read-only"),
-        (changed_category, "trigger-edit-read-only"),
+        (empty_chat, "chat-id-required"),
+        (no_snapshot, "task-launch-required"),
         (changed_fallbacks, "trigger-edit-read-only"),
         (bad_condition, "expected-rfc3339-time"),
     ] {
@@ -205,6 +205,66 @@ async fn live_edit_rejects_stale_invalid_and_read_only_saves_without_writing() {
 }
 
 #[tokio::test]
+async fn live_create_appends_to_missing_or_empty_documents_and_preserves_existing_rules() {
+    for missing in [true, false] {
+        let fixture = Fixture::new();
+        if !missing { fixture.definitions(json!([])); }
+        let backend = fixture.start().await;
+        let path = fixture.path().join("meta-data/triggers.json");
+        let mut document = ok(get_over_tcp(backend.addr, API).await);
+        let mut expected = Vec::new();
+        for (id, condition) in [
+            ("new-startup", json!({"type":"startup"})),
+            ("new-once", json!({"type":"once","at":"2099-12-01T09:00:00Z"})),
+            ("new-cron", json!({"type":"cron","expression":"0 9 * * 1","time_zone":"UTC"})),
+        ] {
+            let rule = definition(id, false, condition,
+                json!({"type":"send_message","target":{"type":"current_chief"},"input":"  新规则\n保留空白  "}));
+            let body = json!({"revision":document["revision"],"definition":rule}).to_string();
+            document = ok(request_json_over_tcp(backend.addr, "POST", "/api/triggers/save", Some(&body)).await);
+            expected.push(rule);
+            assert_eq!(serde_json::from_slice::<Value>(&fs::read(&path).unwrap()).unwrap(), json!(expected));
+            let listed = ok(get_over_tcp(backend.addr, API).await);
+            let actual: Vec<_> = listed["items"].as_array().unwrap().iter().map(|item| item["definition"].clone()).collect();
+            assert_eq!(actual, expected);
+        }
+        assert!(fixture.host.calls().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn live_create_rejects_duplicate_stale_and_invalid_rules_without_writing() {
+    let fixture = Fixture::new();
+    fixture.configure_bots(json!({})).await;
+    let message = json!({"type":"send_message","target":{"type":"current_chief"},"input":"Original"});
+    let original = definition("existing", false, json!({"type":"startup"}), message);
+    fixture.definitions(json!([original]));
+    let backend = fixture.start().await;
+    let path = fixture.path().join("meta-data/triggers.json");
+    let baseline = fs::read(&path).unwrap();
+    let document = ok(get_over_tcp(backend.addr, API).await);
+    let mut invalid = original.clone();
+    invalid["id"] = json!("new-invalid");
+    invalid["condition"] = json!({"type":"once","at":"bad time"});
+    let mut incomplete = original.clone();
+    incomplete["id"] = json!("missing-snapshot");
+    incomplete["action"] = bot_action("worker", "must not start");
+    for (revision, rule, status, code) in [
+        (document["revision"].clone(), original.clone(), 400, "duplicate-identity"),
+        (json!("stale"), invalid.clone(), 409, "trigger-definitions-conflict"),
+        (document["revision"].clone(), invalid, 400, "expected-rfc3339-time"),
+        (document["revision"].clone(), incomplete, 400, "task-launch-required"),
+    ] {
+        let body = json!({"revision":revision,"definition":rule}).to_string();
+        let response = request_json_over_tcp(backend.addr, "POST", "/api/triggers/save", Some(&body)).await;
+        assert_eq!(response.status, status, "{}", response.body);
+        assert_eq!(serde_json::from_str::<Value>(&response.body).unwrap()["code"], code);
+        assert_eq!(fs::read(&path).unwrap(), baseline);
+    }
+    assert!(fixture.host.calls().is_empty());
+}
+
+#[tokio::test]
 async fn live_edit_message_body_preserves_target_and_does_not_dispatch() {
     for target in [json!({"type":"current_chief"}), json!({"type":"chat","chat_id":"fixed-chat"})] {
         let fixture = Fixture::new();
@@ -230,13 +290,13 @@ async fn live_edit_message_body_preserves_target_and_does_not_dispatch() {
 #[tokio::test]
 async fn live_edit_action_validation_checks_live_suite_resources_without_assembling_or_starting() {
     let fixture = Fixture::new();
-    let meta = fixture.path().join("meta-data");
-    fs::create_dir(&meta).unwrap();
-    let extension = meta.join("validation-only.ts");
+    let package = crate::common::write_suite(&fixture.path().join("meta-data/suites"), "validation-only", json!({
+        "name":"Validation fixture","harness":"omp","extensions":["validation-only.ts"]
+    }));
+    let extension = package.join("validation-only.ts");
     fs::write(&extension, "// owned validation fixture").unwrap();
-    fs::write(meta.join("suites.json"), json!({"suites":[{
-        "id":"validation-only","name":"Validation fixture · OMP","harness":"omp","extensions":["validation-only.ts"]
-    }]}).to_string()).unwrap();
+    let mcp = package.join("mcp.json");
+    fs::write(&mcp, r#"{"mcpServers":{"validator":{"command":"validation-only"}}}"#).unwrap();
     fixture.configure_bots(json!({})).await;
     let backend = fixture.start().await;
     let mut action = bot_action("worker", "DO NOT SUBMIT");
@@ -252,7 +312,15 @@ async fn live_edit_action_validation_checks_live_suite_resources_without_assembl
     assert_eq!(response.status, 400, "{}", response.body);
     assert_eq!(serde_json::from_str::<Value>(&response.body).unwrap()["code"], "definition-invalid");
 
+    action["task_launch"]["sendInitialMessage"] = json!(false);
+    action["task_launch"]["skill"] = json!("retired-skill");
+    action["file_inputs"] = json!([{"id":"brief","zone_id":"selected","path":"missing.txt"}]);
+    let silent = json!({"action":action}).to_string();
+    assert_eq!(ok(request_json_over_tcp(backend.addr, "POST", url, Some(&silent)).await), json!({"valid":true}));
     fs::remove_file(extension).unwrap();
+    assert_eq!(ok(request_json_over_tcp(backend.addr, "POST", url, Some(&body)).await), json!({"valid":true}));
+    fs::write(mcp, r#"{"mcpServers":[]}"#).unwrap();
+    assert_eq!(request_json_over_tcp(backend.addr, "POST", url, Some(&silent)).await.status, 400);
     let response = request_json_over_tcp(backend.addr, "POST", url, Some(&body)).await;
     assert_eq!(response.status, 400, "{}", response.body);
     assert!(!fixture.path().join(".data/suites").exists());

@@ -426,8 +426,8 @@ impl Catalog {
     }
 
     /// Resolve stable IDs once, before any external work; the caller owns this snapshot.
-    pub fn resolve(&self, task: &Task) -> Result<ResolvedPreset, TaskError> {
-        self.resolve_for_role(task, task.task_type.into())
+    pub fn resolve(&self, task: &Task, send_initial_message: bool) -> Result<ResolvedPreset, TaskError> {
+        self.resolve_preset(task, ExecutionRole::from(task.task_type).into(), send_initial_message)
     }
 
     pub fn resolve_for_role(&self, task: &Task, role: ExecutionRole) -> Result<ResolvedPreset, TaskError> {
@@ -435,20 +435,24 @@ impl Catalog {
     }
 
     pub(crate) fn resolve_for_scope(&self, task: &Task, scope: ExtensionScope) -> Result<ResolvedPreset, TaskError> {
+        self.resolve_preset(task, scope, true)
+    }
+
+    fn resolve_preset(&self, task: &Task, scope: ExtensionScope, send_initial_message: bool) -> Result<ResolvedPreset, TaskError> {
         task.agent.require_herdr()?;
-        let trigger = self.resolve_trigger(task)?;
+        let trigger = self.resolve_trigger_for_launch(task, send_initial_message)?;
         Ok(ResolvedPreset { role: scope.role, env: self.resolve_env(task.agent, scope)?, trigger })
     }
 
-    pub(crate) fn resolve_trigger(&self, task: &Task) -> Result<ResolvedTriggerConfig, TaskError> {
-        self.validate_selection(task.agent, &task.trigger.model, &task.trigger.thinking, task.trigger.skill.as_deref())?;
+    pub(crate) fn resolve_trigger_for_launch(&self, task: &Task, send_initial_message: bool) -> Result<ResolvedTriggerConfig, TaskError> {
+        let skill = task.trigger.skill.as_deref().filter(|_| send_initial_message);
+        self.validate_selection(task.agent, &task.trigger.model, &task.trigger.thinking, skill)?;
         Ok(ResolvedTriggerConfig {
             provider_model: self.models.iter()
                 .find(|v| v.id == task.trigger.model)
                 .and_then(|v| v.provider_model.clone()),
             thinking: (task.trigger.thinking != "default").then(|| task.trigger.thinking.clone()),
-            native_skill: task.trigger.skill.as_ref()
-                .and_then(|id| self.skills.iter().find(|v| &v.id == id))
+            native_skill: skill.and_then(|id| self.skills.iter().find(|v| v.id == id))
                 .map(|v| v.native_name.clone()),
         })
     }

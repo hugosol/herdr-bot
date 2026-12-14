@@ -39,7 +39,7 @@ export async function loadTriggerDocument(signal: AbortSignal): Promise<TriggerD
   return readDocument(await request('', '配置读取', { signal }))
 }
 
-export async function saveTrigger(input: { revision: string; index: number; definition: object }): Promise<TriggerDocument> {
+export async function saveTrigger(input: { revision: string; index?: number; definition: object }): Promise<TriggerDocument> {
   return readDocument(await request('/save', '规则保存', jsonPost(input)))
 }
 

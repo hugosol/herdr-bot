@@ -3,8 +3,8 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   createChat,
   fetchChatCreation,
-  launchDurableChat,
-  type DurableChat,
+  launchOrchestrateChat,
+  type OrchestrateChat,
   previewChat,
   type ChatCreation,
   type ChatPreview,
@@ -19,7 +19,7 @@ import { TaskSelectionControls, TaskSuiteControl, skillUnavailable, suiteCompati
 import { fetchZones, type ZoneRegistration } from '../controllers/zoneController'
 import { GroupOptions, useGroupRefresh } from '../app/entityGroups'
 import { renderChatNameExample } from '../tasks/chatNaming'
-import { ChatInputField, ChatNameRuleField, ChatPrompt, ChatWorkspaceField, ChatZoneField, chatTaskSelection, type WorkspaceTarget } from './ChatLaunchFields'
+import { ChatInitialMessageField, ChatInputField, ChatNameRuleField, ChatPrompt, ChatWorkspaceField, ChatZoneField, chatTaskSelection, type WorkspaceTarget } from './ChatLaunchFields'
 
 const STAGE_LABELS = {
   starting: '正在启动',
@@ -69,8 +69,8 @@ function failureOutcomeText(creation: ChatCreation): string {
  * 成功与失败都留在弹窗里，由用户关闭，
  * 不自动切换会话列表。
  */
-export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 'default/bot-playground' : '', initialTaskId = chief ? 'durable-chief-bot' : '', useTaskDefaultZone = false, durableOnly = false, retro, rerun, onClose, onDurableLaunched }: { useTaskDefaultZone?: boolean; durableOnly?: boolean; onDurableLaunched?: (chat: DurableChat) => void; chief?: boolean; zone?: string; initialTaskId?: string; retro?: { selector: NativeRecordSelector; cwd: string | null; sessionFile?: string }; rerun?: NativeSessionRecord; onClose: () => void }) {
-  const allowDurable = onDurableLaunched !== undefined && !retro && !rerun
+export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 'default/bot-playground' : '', initialTaskId = chief ? 'durable-chief-bot' : '', useTaskDefaultZone = false, orchestrateOnly = false, retro, rerun, onClose, onOrchestrateLaunched }: { useTaskDefaultZone?: boolean; orchestrateOnly?: boolean; onOrchestrateLaunched?: (chat: OrchestrateChat) => void; chief?: boolean; zone?: string; initialTaskId?: string; retro?: { selector: NativeRecordSelector; cwd: string | null; sessionFile?: string }; rerun?: NativeSessionRecord; onClose: () => void }) {
+  const allowOrchestrate = onOrchestrateLaunched !== undefined && !retro && !rerun
   const history = rerun?.launchOptions
   const startingTaskId = rerun === undefined ? initialTaskId : rerun.sourceTaskId ?? ''
   const retroSelector = retro?.selector ?? history?.retro ?? undefined
@@ -98,6 +98,7 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
   const [notice, setNotice] = useState<string | null>(null)
   const [workspaceTarget, setWorkspaceTarget] = useState<WorkspaceTarget>(history?.workspaceTarget ?? 'current')
   const [input, setInput] = useState(history?.input ?? '')
+  const [sendInitialMessage, setSendInitialMessage] = useState(history?.sendInitialMessage !== false)
   const zoneInitialized = useRef(rerun !== undefined)
   const [nameRule, setChatNameRule] = useState<string | null>(history?.chatNameRule ?? null)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -121,7 +122,7 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
         const available = result.tasks.filter(task =>
           (chief
             ? task.taskType === 'chief' && task.agent === 'pi-durable'
-            : task.taskType === 'normal' && (task.agent === 'pi-durable' ? allowDurable : !durableOnly)) &&
+            : task.taskType === 'normal' && (task.agent === 'pi-durable' ? allowOrchestrate : !orchestrateOnly)) &&
           (chief || isTaskVisible(botsByTask.get(task.id))),
         )
         setTasks(available)
@@ -147,7 +148,7 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
     return () => {
       cancelled = true
     }
-  }, [groupRevision, chief, durableOnly, allowDurable])
+  }, [groupRevision, chief, orchestrateOnly, allowOrchestrate])
 
   useEffect(() => {
     let cancelled = false
@@ -188,7 +189,7 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
   const agentIssue = agent !== undefined && options !== null && !options.agents.includes(agent)
   const compatibility = selection && options ? modelCompatibility(selection, options) : null
   const modelIssue = compatibility?.modelUnavailable || compatibility?.thinkingUnavailable || (durable && selection?.model === 'default')
-  const skillIssue = selection && options && skillUnavailable(selection, options)
+  const skillIssue = sendInitialMessage && selection && options && skillUnavailable(selection, options)
   const suiteIssue = selection && options ? suiteCompatibility(selection, options).issue : null
   const compatible = compatibility !== null && !agentIssue && !modelIssue && !skillIssue && suiteIssue === null
 
@@ -281,18 +282,19 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
     setSubmitting(true)
     setRequestError(null)
     setObservationError(null)
-    if (durable && onDurableLaunched) {
-      const result = await launchDurableChat({
+    const initialMessage = sendInitialMessage ? { input } : { input: '', sendInitialMessage: false }
+    if (durable && onOrchestrateLaunched) {
+      const result = await launchOrchestrateChat({
         zoneId: zone, taskId: preview.taskId, chatNo: preview.chatNo, expectedName: name,
-        chatNameRule, input, model: selection.model, thinking: selection.thinking, prompt: override.prompt,
+        chatNameRule, ...initialMessage, model: selection.model, thinking: selection.thinking, prompt: override.prompt,
         ...(selectedTask?.taskType === 'chief' ? { purpose: 'chief' as const } : {}),
       })
       setSubmitting(false)
       if (result.kind === 'ok') {
-        onDurableLaunched(result.value)
+        onOrchestrateLaunched(result.value)
         onClose()
       } else {
-        setRequestError(result.kind === 'rejected' ? result.message : '无法确认 pi-durable Chat 已初始化；不会自动重试。')
+        setRequestError(result.kind === 'rejected' ? result.message : '无法确认 orchestrate Chat 已初始化；不会自动重试。')
       }
       return
     }
@@ -302,7 +304,7 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
       chatNo: preview.chatNo,
       expectedName: name,
       chatNameRule,
-      input,
+      ...initialMessage,
       workspaceTarget,
       agent: selection.agent,
       suite,
@@ -347,11 +349,10 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
             {retro.sessionFile && <div><dt>原生会话文件</dt><dd>{retro.sessionFile}</dd></div>}
           </>}
         </dl>}
-        {durable || durableOnly ? <p className="zone-dialog__hint">pi-durable 在所选 zone 启动对话，按 Task 角色加载固定能力，不使用 Suite 或初始 Skill。外部节点仍由 herdr-bot 发起。</p> : <p className="zone-dialog__hint">
+        {durable || orchestrateOnly ? <p className="zone-dialog__hint">pi-durable 在所选 zone 启动对话，按 Task 角色加载固定能力，不使用 Suite 或初始 Skill。外部节点仍由 herdr-bot 发起。</p> : <p className="zone-dialog__hint">
           新 Chat 会在 Herdr 中新建独立 Tab；默认使用服务端配置，当前按 zone 目录名匹配。
           无论选择哪项，都以所选 zone 的目录作为工作目录。
-          创建前检查对应 agent 的固定扩展和所选 Suite 的扩展入口存在、为文件且可读；关闭扩展自动发现。
-          文件检查不执行扩展或探测模型、余额及账号，不代表扩展或 Skill 已初始化成功，也不保证检查后文件不再变化。
+          启动时按当前 Suite 配置加载资源，关闭扩展自动发现。启动前不检查 Suite 的外部路径，可在 Suite 页面单独检查配置。
         </p>}
 
         <ChatZoneField id="chat-zone" value={zone} zones={zones} disabled={disabled} onChange={value => {
@@ -385,7 +386,7 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
               setOverride({})
             }
             const next = event.target.value
-            if (durableOnly) {
+            if (orchestrateOnly) {
               const defaultZone = tasks?.find(task => task.id === next)?.defaultZone
               setZone(zones?.find(entry => entry.id === defaultZone)?.id ?? '')
             }
@@ -401,7 +402,8 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
             </option>
           )}</GroupOptions>}
         </select>
-        {taskPrompt !== undefined && (durable
+        <ChatInitialMessageField value={sendInitialMessage} disabled={disabled} onChange={setSendInitialMessage} />
+        {sendInitialMessage && taskPrompt !== undefined && (durable
           ? <ChatPrompt id="chat-prompt" value={taskPrompt} disabled={disabled} onChange={prompt => setOverride(current => ({ ...current, prompt }))} />
           : <ChatPrompt value={taskPrompt} />)}
 
@@ -412,7 +414,7 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
 
         {selection && options && <>
           <TaskSelectionControls value={selection} options={{ ...options, agents: durable ? ['pi-durable'] : options.agents.filter(agent => agent !== 'pi-durable') }} prefix="chat" disabled={disabled}
-            notice={notice} onNotice={setNotice} onChange={changeSelection} />
+            showSkill={sendInitialMessage} notice={notice} onNotice={setNotice} onChange={changeSelection} />
           <TaskSuiteControl value={selection} options={options} prefix="chat" disabled={disabled}
             onChange={suite => changeSelection({ suite })} />
           <p className="zone-dialog__hint">这些选择仅用于本次 Chat，不修改 Task 配置。</p>
@@ -422,8 +424,8 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
           {skillIssue && <p className="zone-feedback" role="alert">初始 Skill 不可用，请显式修正本次选择。</p>}
         </>}
 
-        {!durable && !durableOnly && <ChatWorkspaceField id="chat-workspace-target" value={workspaceTarget} disabled={disabled} onChange={setWorkspaceTarget} />}
-        <ChatInputField id="chat-input" value={input} disabled={disabled} onChange={setInput} retro={retroSelector !== undefined} />
+        {!durable && !orchestrateOnly && <ChatWorkspaceField id="chat-workspace-target" value={workspaceTarget} disabled={disabled} onChange={setWorkspaceTarget} />}
+        {sendInitialMessage && <ChatInputField id="chat-input" value={input} disabled={disabled} onChange={setInput} retro={retroSelector !== undefined} />}
         <ChatNameRuleField id="chat-name-rule" value={chatNameRule} onChange={setChatNameRule}
           disabled={preview === null || previewing || disabled}
           hint="可修改固定文字，保留的占位符会自动转换；仅影响本次创建，不修改 Task。" />
@@ -575,7 +577,7 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
             data-testid="chat-create-submit"
             disabled={!canSubmit}
           >
-            {submitting ? '正在提交……' : '创建'}
+            {submitting ? '正在提交……' : sendInitialMessage ? '创建' : '仅启动'}
           </button>
         </div>
       </form>

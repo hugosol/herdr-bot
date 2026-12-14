@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { observeNativeWorkflow } from './native-projection.mjs';
+import { observeNativeWorkflow, projectConversationPhase } from './native-projection.mjs';
 
 async function project(snapshot, pending = []) {
   const delivered = Promise.withResolvers();
@@ -11,6 +11,130 @@ async function project(snapshot, pending = []) {
   );
   try { return await delivered.promise; } finally { detach(); }
 }
+
+function loadedSession({ calls = {}, live = {}, rootConversationId = 1 }) {
+  const frames = [];
+  const reads = [];
+  const observers = [];
+  const harness = {
+    observeCommits(observer) { observers.push(observer); return { detach() {} }; },
+    async snapshot(_token, conversationId) { reads.push(conversationId); return live[conversationId]; },
+    watch() { throw new Error('phase projection must not open conversation watches'); },
+  };
+  const detach = observeNativeWorkflow(harness,
+    { snapshot: async () => ({ calls, roles: {}, approvals: {} }), pendingApprovals: async () => [] },
+    JSON.stringify, frame => frames.push(JSON.parse(frame)),
+    { liveDoc: { definition: { kind: 'pi.live' } }, context: {}, rootConversationId });
+  return { frames, reads, observers, detach };
+}
+
+async function waitForFrames(frames, count) {
+  const deadline = Date.now() + 1000;
+  while (frames.length < count && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 5));
+  assert.ok(frames.length >= count, `expected ${count} frame(s), received ${frames.length}`);
+}
+
+const activeCall = (id, conversationId) => ({ id, map: 'map.json', conversationId, status: 'active',
+  definition: { nodes: {} }, nodes: {}, reports: [], outputs: [] });
+const phaseFrame = frame => frame.phases;
+const run = { taskId: 1, inputs: [], turns: 0 };
+
+test('only the current script attempt’s negative receipt is a failure, not an external progress report', async () => {
+  const call = activeCall('root', 1);
+  call.definition.nodes = { script: {}, external: {} };
+  call.nodes = {
+    script: { attemptId: 'old', execution: { kind: 'script' }, latestReportIndex: 0 },
+    external: { attemptId: 'task', execution: { kind: 'external' }, latestReportIndex: 1 },
+  };
+  call.reports = [
+    { attemptId: 'old', body: 'failed to write', canComplete: false },
+    { attemptId: 'task', body: 'in progress', canComplete: false },
+  ];
+  const snapshot = { calls: { root: call }, roles: {}, approvals: {} };
+  const nodes = (await project(snapshot)).calls[0].nodes;
+  assert.deepEqual(nodes.map(node => node.status), ['failed', 'launched']);
+  assert.equal(nodes[0].latestReportBody, 'failed to write');
+  call.nodes.script.attemptId = 'retry';
+  const retried = (await project(snapshot)).calls[0].nodes[0];
+  assert.equal(retried.status, 'launched');
+  assert.equal(retried.latestReportBody, undefined);
+  call.nodes.script.latestReportIndex = 2;
+  call.reports.push({ attemptId: 'retry', body: 'done', canComplete: true });
+  assert.equal((await project(snapshot)).calls[0].nodes[0].status, 'succeeded');
+});
+
+test('classifies pi.live run state into one of the six tree phases', () => {
+  assert.equal(projectConversationPhase(undefined), 'idle');
+  assert.equal(projectConversationPhase({}), 'idle');
+  assert.equal(projectConversationPhase({ runFailure: { taskId: 1, inputs: [], reason: 'model_error' } }), 'failed');
+  assert.equal(projectConversationPhase({ run: { ...run, afterRun: { tasks: [] } } }), 'after-run');
+  assert.equal(projectConversationPhase({ run, generation: { attempt: 1 } }), 'generating');
+  assert.equal(projectConversationPhase({ run, generation: { attempt: 1, retry: { at: 1, error: 'backoff' } } }), 'waiting');
+  assert.equal(projectConversationPhase({ run, tools: [{ status: 'pending' }] }), 'tools');
+  assert.equal(projectConversationPhase({ run, tools: [{ status: 'running' }] }), 'tools');
+  assert.equal(projectConversationPhase({ run, tools: [{ status: 'sleeping' }] }), 'waiting');
+  assert.equal(projectConversationPhase({ run, tools: [{ status: 'done' }] }), 'waiting');
+  assert.equal(projectConversationPhase({ run }), 'waiting');
+});
+
+test('projects pi.live phases for loaded tree conversations only, without persisting them', async () => {
+  const session = loadedSession({
+    calls: { two: activeCall('two', 2), three: activeCall('three', 3), four: activeCall('four', 4),
+      five: activeCall('five', 5), six: activeCall('six', 6) },
+    live: {
+      1: { run: { taskId: 1, inputs: [], turns: 0 }, generation: { attempt: 1 } },
+      2: { run: { taskId: 2, inputs: [], turns: 0 }, tools: [{ callId: 'read', name: 'read', status: 'running' }] },
+      3: { run: { taskId: 3, inputs: [], turns: 1, afterRun: { tasks: [] } } },
+      4: { runFailure: { taskId: 4, inputs: [], reason: 'model_error' } },
+      5: { run: { taskId: 5, inputs: [], turns: 0 } },
+    },
+  });
+  try {
+    await waitForFrames(session.frames, 1);
+    assert.deepEqual(phaseFrame(session.frames[0]), [
+      { conversationId: 1, phase: 'generating' },
+      { conversationId: 2, phase: 'tools' },
+      { conversationId: 3, phase: 'after-run' },
+      { conversationId: 4, phase: 'failed' },
+      { conversationId: 5, phase: 'waiting' },
+      { conversationId: 6, phase: 'idle' },
+    ]);
+    assert.deepEqual([...session.reads].sort((left, right) => left - right), [1, 2, 3, 4, 5, 6]);
+  } finally { session.detach(); }
+});
+
+test('updates an unfocused loaded conversation when its pi.live document commits', async () => {
+  const live = {
+    1: { run: { taskId: 1, inputs: [], turns: 0 }, generation: { attempt: 1 } },
+    2: { runFailure: { taskId: 2, inputs: [], reason: 'model_error' } },
+  };
+  const session = loadedSession({ calls: { child: activeCall('child', 2) }, live });
+  try {
+    await waitForFrames(session.frames, 1);
+    assert.deepEqual(phaseFrame(session.frames[0]), [
+      { conversationId: 1, phase: 'generating' }, { conversationId: 2, phase: 'failed' },
+    ]);
+    live[2] = { run: { taskId: 2, inputs: [], turns: 0 } };
+    session.observers[0].advance({ changes: [
+      { type: 'document', kind: 'change', conversationId: 2, record: { kind: 'pi.live' } },
+    ] }, {});
+    await waitForFrames(session.frames, 2);
+    assert.deepEqual(phaseFrame(session.frames[1]), [
+      { conversationId: 1, phase: 'generating' }, { conversationId: 2, phase: 'waiting' },
+    ]);
+    assert.equal(session.reads.filter(conversationId => conversationId === 1).length, 1,
+      'an unfocused phase read must not re-read the focused conversation');
+    assert.equal(session.reads.filter(conversationId => conversationId === 2).length, 2);
+    const frameCount = session.frames.length;
+    const readCount = session.reads.length;
+    session.observers[0].advance({ changes: [
+      { type: 'document', kind: 'change', conversationId: 99, record: { kind: 'pi.live' } },
+    ] }, {});
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.equal(session.frames.length, frameCount, 'a conversation outside the tree must not repaint the tree');
+    assert.equal(session.reads.length, readCount, 'a conversation outside the tree must not be read');
+  } finally { session.detach(); }
+});
 
 const definition = (node, output) => ({ limit: 1, outputs: [output], nodes: { [node]: { approval: 'manual', outputs: [output] } } });
 const invocation = (id, conversationId, frozen) => ({
@@ -36,6 +160,38 @@ test('same-named invocations display their own frozen nodes and approval output 
   ]);
   assert.equal(frame.calls[0].nodes[0].status, 'launched');
   assert.equal(frame.confirmations[0].message, 'Map：shared.json (first)\n节点：original\n输出：before: /work/before.txt');
+});
+
+test('projects each dispatched node execution as a fact, including launches without a receipt', { timeout: 1000 }, async () => {
+  const nodeDefinition = { approval: 'manual', outputs: [] };
+  const call = {
+    id: 'root', map: 'root.json', conversationId: 1, status: 'active',
+    definition: { limit: 1, outputs: [], nodes: { review: nodeDefinition, script: nodeDefinition, end: nodeDefinition, nested: nodeDefinition, idle: nodeDefinition } },
+    nodes: {
+      review: { attemptId: 'dispatch:1', execution: { kind: 'external' }, approved: null, decision: 'pending', collected: false, outputs: [] },
+      script: { attemptId: 'dispatch:2', execution: { kind: 'script' }, approved: null, decision: 'pending', collected: false, outputs: [] },
+      end: { attemptId: 'dispatch:3', execution: { kind: 'end' }, approved: null, decision: 'pending', collected: false, outputs: [] },
+      nested: { attemptId: 'dispatch:4', execution: { kind: 'native', conversationId: 7, childCallId: 'dispatch:4' },
+        approved: null, decision: 'pending', collected: false, outputs: [] },
+    },
+    reports: [], outputs: [],
+  };
+  const frame = await project({ calls: { root: call }, roles: {}, approvals: {} });
+  // Launch receipts are absent here: the projection must keep the execution
+  // kind without inventing chatId or pid, and must not leak the internal child call id.
+  assert.deepEqual(frame.calls[0].nodes.slice(0, 4).map(node => node.execution), [
+    { kind: 'external' }, { kind: 'script' }, { kind: 'end' }, { kind: 'native', conversationId: 7 },
+  ]);
+  assert.deepEqual(frame.calls[0].nodes[4], { nodeId: 'idle', status: 'pending' });
+  call.nodes.review.execution = { kind: 'external', chatId: 'external-chat' };
+  call.nodes.script.execution = { kind: 'script', pid: 4242 };
+  call.nodes.end.execution = { kind: 'end', chatId: 'end-chat' };
+  const received = await project({ calls: { root: call }, roles: {}, approvals: {} });
+  assert.deepEqual(received.calls[0].nodes.slice(0, 4).map(node => node.execution), [
+    { kind: 'external', chatId: 'external-chat' }, { kind: 'script', pid: 4242 }, { kind: 'end', chatId: 'end-chat' },
+    { kind: 'native', conversationId: 7 },
+  ]);
+  assert.deepEqual(received.calls[0].nodes[4], { nodeId: 'idle', status: 'pending' });
 });
 
 test('chief Task and Map approvals show their business previews before launch', { timeout: 1000 }, async () => {

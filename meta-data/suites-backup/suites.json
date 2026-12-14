@@ -20,28 +20,6 @@
       "dap": []
     },
     {
-      "harness": "omp",
-      "id": "artideck-omp",
-      "name": "Artideck · OMP",
-      "skills": [
-        {
-          "kind": "collection",
-          "path": "${features.suite.repositories.artideck}/skills"
-        }
-      ],
-      "extensions": [
-        "${features.suite.repositories.artideck}/.omp/extensions/ryugi.ts"
-      ],
-      "mcp": [
-        "codebase-memory-mcp"
-      ],
-      "lsp": [
-        "typescript-language-server",
-        "rust-analyzer"
-      ],
-      "dap": []
-    },
-    {
       "harness": "pi",
       "id": "scrapling-pi",
       "name": "Scrapling · Pi",

@@ -144,7 +144,7 @@ else process.exit(97);
     const committed = await commitResponse
     expect(committed.ok(), await committed.text()).toBe(true)
     const launch = await committed.json()
-    const chatUrl = `${endpoint}/api/chats/pi-durable/${launch.chat.chatId}`
+    const chatUrl = `${endpoint}/api/chats/orchestrate/${launch.chat.chatId}`
     await expect.poll(async () => {
       const response = await page.request.get(chatUrl)
       if (!response.ok()) return response.status()

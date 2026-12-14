@@ -1,87 +1,77 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { saveResource, suiteRequest, type Suite } from '../../src/controllers/suiteController'
+import { checkSuite, readSuite, suiteRequest, type Suite } from '../../src/controllers/suiteController'
 
 const omp = {
-  id: 'source-tools-omp', name: '源入口工具 · OMP', harness: 'omp',
-  skills: [{ kind: 'collection', path: '../skill collections' }, { kind: 'skill', path: '../skills/review' }],
-  extensions: ['../omp native package', '../omp/entry.ts'], lsp: ['rust-analyzer'], mcp: ['search'], dap: ['codelldb'],
+  id: 'tools-pi', name: '源入口工具', harness: 'omp',
+  skills: ['../skill collections', './skills/review'], extensions: ['../omp native package', './entry.ts'],
 } satisfies Suite
 const pi = {
-  id: 'source-tools-pi', name: '源入口工具 · Pi', harness: 'pi', skills: ['../skills/review'],
-  extensions: ['../pi/entry.ts', '${core.chat.toolkit}/pi/extra.ts'], prompts: ['../prompts/review.md'], codemode: 'only', mcp: [],
+  id: 'plain_tools', name: '源入口工具', harness: 'pi', skills: ['../skills/review'],
+  extensions: ['../pi/entry.ts', '${core.chat.toolkit}/pi/extra.ts'], prompts: ['../prompts/review.md'], codemode: 'only',
 } satisfies Suite
-const catalog = {
+const list = {
   suites: [omp, pi],
-  mcp: [{ id: 'search', name: 'Search', description: 'Local search service', config: { command: 'search' } }],
-  lsp: [{ id: 'rust-analyzer', name: 'rust-analyzer', description: 'Rust language service', config: { command: 'rust-analyzer', fileTypes: ['.rs'] } }],
-  dap: [{ id: 'codelldb', name: 'CodeLLDB', description: 'Windows x64', config: {
-    command: '../codelldb/adapter/codelldb.exe', languages: ['c', 'cpp', 'rust', 'zig'], connectMode: 'stdio',
-  } }],
+  errors: [{ id: 'broken', message: 'mcp.json 无效' }],
   fixedExtensions: [{ id: 'pi-connect-bot', label: '连接 Bot', agent: 'pi', kind: 'fixed', entrypoint: '/fixed/connect.ts', roles: ['standalone', 'manager', 'node', 'chief', 'chief-delegated'] }],
+}
+
+function respond(body: unknown, status = 200) {
+  vi.stubGlobal('fetch', async () => Response.json(body, { status }))
 }
 
 afterEach(() => vi.unstubAllGlobals())
 
-describe('Single-harness Suite API contract', () => {
-  it.each([omp, pi])('preserves the valid fields and direct source paths of $harness', async saved => {
-    const fetch = vi.fn(async () => ({ ok: true, json: async () => catalog }))
-    vi.stubGlobal('fetch', fetch)
-    expect(await suiteRequest('PUT', saved.id, saved)).toEqual(catalog)
-    expect(fetch).toHaveBeenCalledWith(`/api/suites/${saved.id}`, {
-      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(saved),
-    })
+describe('Suite package HTTP responses', () => {
+  it('accepts duplicate names and preserves host, paths and isolated errors regardless of ID suffix', async () => {
+    respond(list)
+    expect(await suiteRequest()).toEqual(list)
   })
+
   it.each([
-    { ...omp, id: 'plain_tools' }, { ...pi, id: 'plain-pi-tools' },
-    { ...omp, id: 'opposite-pi' }, { ...pi, id: 'opposite-omp' },
-  ])('accepts $harness Suite ID $id without deriving its harness', async suite => {
-    const response = { ...catalog, suites: [suite] }
-    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => response })))
-    expect(await suiteRequest()).toEqual(response)
-  })
-  it('sends the complete option as entered without adding its ID to the JSON', async () => {
-    const raw = '{\n  "name": "Search", "description": "Updated", "config": { "command": "search" }\n}'
-    const response = { ...catalog, mcp: [{ id: 'search', name: 'Search', description: 'Updated', config: { command: 'search' } }] }
-    const fetch = vi.fn(async () => ({ ok: true, json: async () => response }))
-    vi.stubGlobal('fetch', fetch)
-    expect(await saveResource('mcp', 'search', raw)).toEqual(response)
-    expect(fetch).toHaveBeenCalledWith('/api/suites/resources/mcp/search', {
-      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: raw,
-    })
-  })
-  it('preserves missing references so the editor can remove them', async () => {
-    const stale = { ...catalog, dap: [] }
-    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => stale })))
-    expect(await suiteRequest()).toEqual(stale)
-  })
-  it.each([
-    { suites: [], mcp: [] },
-    { ...catalog, dap: undefined },
-    { ...catalog, lsp: undefined },
-    { ...catalog, mcp: ['search'] },
-    { ...catalog, mcp: [{ ...catalog.mcp[0], description: undefined }] },
-    { ...catalog, lsp: [{ ...catalog.lsp[0], config: [] }] },
-    { ...catalog, dap: [{ ...catalog.dap[0], config: null }] },
-    { ...catalog, extensions: [] },
+    { ...list, errors: undefined }, { ...list, errors: [{ id: 'bad' }] },
+    { ...list, fixedExtensions: undefined }, { ...list, mcp: [] },
+    { ...list, fixedExtensions: [{ ...list.fixedExtensions[0], kind: 'optional' }] },
+    { ...list, fixedExtensions: [{ ...list.fixedExtensions[0], roles: ['unknown'] }] },
     ...[
-      { ...omp, skills: { omp: ['../legacy'] } }, { ...omp, skills: ['../legacy'] },
-      { ...omp, skills: [{ kind: 'directory', path: '../unsupported' }] },
-      { ...omp, skills: [{ kind: 'skill', path: '../extra', recursive: true }] },
-      { ...omp, skills: [{ path: '../missing-kind' }] }, { ...omp, skills: [{ kind: 'collection' }] },
-      { ...omp, skills: [{ kind: 'skill', path: 3 }] }, { ...omp, skills: [{ kind: 'skill', path: ' ' }] },
-      { ...pi, skills: [false] }, { ...pi, skills: [{ kind: 'skill', path: '../pi' }] },
-      { ...omp, extensions: { omp: [] } }, { ...omp, agents: ['omp'] },
-      { ...omp, prompts: [] }, { ...omp, codemode: 'on' },
-      { ...omp, lsp: { 'rust-analyzer': { command: 'rust-analyzer' } } }, { ...omp, lsp: [false] }, { ...pi, lsp: [] },
-      { ...omp, dap: undefined }, { ...omp, dap: ['codelldb', false] }, { ...pi, dap: [] },
-      { ...pi, codemode: undefined }, { ...pi, codemode: 'off' }, { ...pi, pi: { codemode: 'on' } },
+      { ...omp, skills: [{ kind: 'skill', path: '../legacy' }] }, { ...omp, skills: undefined },
+      { ...pi, skills: [false] }, { ...omp, extensions: { omp: [] } }, { ...omp, agents: ['omp'] },
+      { ...omp, prompts: [] }, { ...omp, codemode: 'on' }, { ...omp, lsp: [] },
+      { ...omp, dap: [] }, { ...pi, mcp: ['search'] }, { ...pi, prompts: undefined },
+      { ...pi, codemode: undefined }, { ...pi, codemode: 'off' }, { ...pi, name: ' ' },
       ...['', ' ', '../escape', 'folder/name', 'tools.name', '工具'].map(id => ({ ...omp, id })),
-      { ...pi, name: '源入口工具 · OMP' },
-    ].map(suite => ({ ...catalog, suites: [suite] })),
-    { ...catalog, fixedExtensions: [{ ...catalog.fixedExtensions[0], kind: 'optional' }] },
-    { ...catalog, fixedExtensions: [{ ...catalog.fixedExtensions[0], roles: ['unknown'] }] },
-  ])('rejects incomplete or obsolete catalog responses: %j', async response => {
-    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => response })))
-    await expect(suiteRequest()).rejects.toThrow('Suite 响应无效，未确认保存。')
+    ].map(suite => ({ ...list, suites: [suite] })),
+  ])('rejects incomplete or obsolete Suite responses: %j', async response => {
+    respond(response)
+    await expect(suiteRequest()).rejects.toThrow()
+  })
+
+  it('distinguishes a stale edit from an invalid draft and retains the server explanation', async () => {
+    respond({ code: 'suite-conflict', message: 'mcp.json 已由其他用户修改' }, 409)
+    const changes = { id: 'broken', files: { 'mcp.json': { text: '', hash: 'a'.repeat(64) } } }
+    await expect(suiteRequest('PUT', 'broken', changes)).rejects.toMatchObject({ code: 'suite-conflict', message: 'mcp.json 已由其他用户修改' })
+  })
+
+  it('keeps malformed raw files available for repair without parsing their contents', async () => {
+    const detail = { id: 'broken', files: {
+      'suite.json': { text: '{"name": "unfinished"', hash: 'a'.repeat(64) },
+      'mcp.json': { text: '{\r\n', hash: 'b'.repeat(64) },
+    } }
+    respond(detail)
+    expect(await readSuite('broken')).toEqual(detail)
+  })
+
+  it.each([
+    { 'suite.json': { text: '{}' } },
+    { 'suite.json': { text: '{}', hash: null } },
+    { 'suite.json': { text: {}, hash: 'a'.repeat(64) } },
+    { 'suite.json': { text: '{}', hash: 'a'.repeat(64) }, 'extra.json': { text: '{}', hash: 'b'.repeat(64) } },
+  ])('refuses an unsafe edit snapshot: %j', async files => {
+    respond({ id: 'broken', files })
+    await expect(readSuite('broken')).rejects.toThrow()
+  })
+
+  it.each([{}, { warnings: 'not a list' }, { warnings: [null] }])('does not present a malformed check as successful: %j', async response => {
+    respond(response)
+    await expect(checkSuite('broken')).rejects.toThrow()
   })
 })

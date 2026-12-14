@@ -1,102 +1,110 @@
-//! One private, exclusively created tree per launch. The publication boundary
-//! is returning native launch arguments, not creating the directory. No live
-//! tree is rewritten or reclaimed while an agent may still consume it.
-use std::path::PathBuf;
+//! Resolve declarations lexically. Only an explicit check probes the source paths.
+mod cache;
+mod check;
 
+use std::path::Path;
+use anyhow::{Context, Result};
 use crate::{paths::Roots, tasks::{Agent, TaskError}};
-use super::{ResourceKind, Suite, Suites, skills};
+use super::{Definition, Suite, Suites, pi};
+use cache::Assembly;
 
-struct Resources {
-    pi: Option<(Vec<String>, Vec<u8>)>,
-    skills: skills::Selection,
-    extensions: Vec<PathBuf>,
-    mcp: Option<Vec<u8>>,
-    lsp: Option<Vec<u8>>,
-    dap: Option<Vec<u8>>,
+#[derive(Clone, Copy)]
+enum Source { Skill, Extension, Prompt }
+
+impl Suite {
+    fn sources(&self) -> impl Iterator<Item = (Source, &[String])> {
+        let prompts = match &self.definition {
+            Definition::Pi { prompts, .. } => Some((Source::Prompt, prompts.as_slice())),
+            Definition::Omp { .. } => None,
+        };
+        [(Source::Skill, self.skills()), (Source::Extension, self.extensions())].into_iter().chain(prompts)
+    }
+
+    fn assembly_error(&self, error: anyhow::Error) -> TaskError {
+        TaskError::InvalidSuite(format!("Suite「{}」资源装配失败：{error:#}", self.id()))
+    }
 }
 
 impl Suites {
     pub(crate) fn validate_environment(&self, suite: Option<&Suite>, agent: Agent, roots: &Roots) -> Result<(), TaskError> {
-        if let Some(suite) = suite { self.select_environment(suite, agent, roots)?; }
-        Ok(())
-    }
-
-    fn select_environment(&self, suite: &Suite, agent: Agent, roots: &Roots) -> Result<Resources, TaskError> {
+        let Some(suite) = suite else { return Ok(()); };
         suite.require_harness(agent)?;
-        let id = suite.id();
-        let pi = match suite {
-            Suite::Pi { prompts, codemode, mcp, .. } => Some(self.select_pi(id, prompts, *codemode, mcp, roots)?),
-            Suite::Omp { .. } => None,
-        };
-        let skills = self.select_skills(suite, roots)?;
-        let extensions = self.select_extensions(suite, roots)?;
-        let mcp = match suite {
-            Suite::Omp { mcp, .. } => self.native_document(id, ResourceKind::Mcp, mcp, roots)?,
-            Suite::Pi { .. } => None,
-        };
-        let (lsp, dap) = match suite {
-            Suite::Omp { lsp, dap, .. } => (
-                self.native_document(id, ResourceKind::Lsp, lsp, roots)?,
-                self.native_document(id, ResourceKind::Dap, dap, roots)?,
-            ),
-            Suite::Pi { .. } => (None, None),
-        };
-        Ok(Resources { pi, skills, extensions, mcp, lsp, dap })
+        let base = self.directory.join(suite.id());
+        for (_, entries) in suite.sources() {
+            for entry in entries {
+                roots.resolve(Path::new(entry), &base).map_err(|error| suite.assembly_error(error))?;
+            }
+        }
+        for document in suite.documents() {
+            for field in document.fields() {
+                field.resolve(roots, &base).map_err(|error| suite.assembly_error(error))?;
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn prepare_environment(&self, suite: Option<&Suite>, agent: Agent, roots: &Roots) -> Result<Vec<String>, TaskError> {
         let Some(suite) = suite else {
-            return Ok(if agent == Agent::Pi { super::pi::default_args() } else { Vec::new() });
+            return Ok(if agent == Agent::Pi { pi::default_args() } else { Vec::new() });
         };
-        let Resources { pi, skills, extensions, mcp, lsp, dap } = self.select_environment(suite, agent, roots)?;
-        let id = suite.id();
-        let directory = self.generated_directory.join(id);
-        let assembly = directory.join(crate::chats::new_creation_id());
-        let fail = |error: String| TaskError::InvalidSuite(format!(
-            "Suite「{id}」资源装配失败：{error}；没有回退为空环境、复制替代或自动提权。"));
-        self.files.with(&[directory], |access| {
-            access.create_dir_all(assembly.parent().unwrap())
-                .map_err(|error| fail(format!("{}：{error}", assembly.parent().unwrap().display())))?;
-            // A collision is an error, never permission to clean an existing
-            // tree. Ownership begins only after this create succeeds.
-            access.create_dir(&assembly).map_err(|error| fail(error.to_string()))?;
-            let result = (|| {
-                let mut args = skills::assemble(access, &assembly, suite, &skills)
-                    .map_err(|error| format!("技能装配失败：{error}"))?;
-                // Native plugin discovery keeps defaults and user/project precedence.
-                if let Some(bytes) = &lsp {
-                    access.create(assembly.join("lsp.json"), bytes).map_err(|error| error.to_string())?;
+        suite.require_harness(agent)?;
+        self.assemble(suite, roots).map_err(|error| suite.assembly_error(error))
+    }
+
+    fn assemble(&self, suite: &Suite, roots: &Roots) -> Result<Vec<String>> {
+        let base = self.directory.join(suite.id());
+        let mut files = Vec::new();
+        match &suite.definition {
+            Definition::Pi { codemode, .. } => {
+                let mcp = suite.documents().next().map(|doc| doc.resolve(roots, &base)).transpose()?;
+                files.push(("pi-suite.json", pi::config(codemode, mcp.as_deref())?));
+            }
+            Definition::Omp { .. } => {
+                for document in suite.documents() {
+                    let value = document.resolve(roots, &base)?;
+                    files.push((document.file, serde_json::to_string(value.as_ref())?));
                 }
-                if let Some(bytes) = &dap {
-                    access.create(assembly.join("dap.json"), bytes).map_err(|error| error.to_string())?;
+            }
+        }
+        let assembly = Assembly::new(self, suite.id(), files);
+        let mut args = Vec::new();
+        for (source, entries) in suite.sources() {
+            let flag = match source {
+                Source::Skill => {
+                    args.push("--no-skills".into());
+                    "--skill"
                 }
-                if lsp.is_some() || dap.is_some() {
-                    args.extend(["--plugin-dir".into(), assembly.to_string_lossy().into_owned()]);
+                Source::Extension => {
+                    if (suite.native.lsp.is_some() || suite.native.dap.is_some()) && let Some(output) = &assembly {
+                        args.extend(["--plugin-dir".into(), output.path.to_string_lossy().into_owned()]);
+                    }
+                    "--extension"
                 }
-                for entry in &extensions {
-                    args.extend(["--extension".into(), entry.to_string_lossy().into_owned()]);
+                Source::Prompt => {
+                    pi::add_builtins(&mut args);
+                    args.push("--no-prompt-templates".into());
+                    "--prompt-template"
                 }
-                if let Some(bytes) = &mcp {
-                    let native = assembly.join("mcp");
-                    access.create_dir(&native).map_err(|error| error.to_string())?;
-                    access.create(native.join(".mcp.json"), bytes).map_err(|error| error.to_string())?;
-                    args.extend(["--extension".into(), native.to_string_lossy().into_owned()]);
+            };
+            let start = args.len();
+            args.reserve(2 * entries.len());
+            for entry in entries {
+                let path = roots.resolve(Path::new(entry), &base).with_context(|| format!("{flag} {entry}"))?;
+                let path = path.to_string_lossy();
+                if matches!(source, Source::Extension) && args[start..].chunks_exact(2).any(|pair| pair[1] == path) {
+                    continue;
                 }
-                if let Some((pi_args, bytes)) = pi {
-                    args.extend(pi_args);
-                    let config = assembly.join("pi-suite.json");
-                    access.create(&config, &bytes).map_err(|error| error.to_string())?;
-                    args.extend(["--pi-suite-config".into(), config.to_string_lossy().into_owned()]);
-                }
-                Ok(args)
-            })();
-            result.map_err(|error| match access.remove_dir_all(&assembly) {
-                // Only this launch's generated configuration tree is owned;
-                // native skill source directories are never written here.
-                Ok(()) => fail(error),
-                Err(cleanup) => fail(format!("{error}；清理本次产物另失败：{cleanup}")),
-            })
-        }).map_err(|error| fail(error.to_string()))?
-        // The FileStore lease is gone before the caller starts Herdr.
+                args.extend([flag.into(), path.into_owned()]);
+            }
+        }
+        if let Some(output) = assembly {
+            output.publish(&self.files).with_context(|| output.path.display().to_string())?;
+            if suite.harness() == Agent::Pi {
+                args.extend(["--pi-suite-config".into(), output.path.join("pi-suite.json").to_string_lossy().into_owned()]);
+            } else if suite.native.mcp.is_some() {
+                args.extend(["--extension".into(), output.path.join("mcp").to_string_lossy().into_owned()]);
+            }
+        }
+        Ok(args)
     }
 }

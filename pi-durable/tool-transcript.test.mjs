@@ -44,21 +44,27 @@ test('emits the same recorded error and business payload for incremental live an
     ['u', 'chief_resend_report', { id: 'saved-1' }],
     ['v', 'chief_read_report', { id: 'saved-2' }],
     ['l', 'chief_delegate', { botId: 'unknown-bot', zoneId: 'work' }],
+    ['t', 'chief_delegate', { botId: 'task-bot', zoneId: 'work' }],
   ]), result(2, 'f', { map: { title: 'Example' } }), result(3, 'd', { targetKind: 'map', status: 'accepted', callId: 'map-42' }),
   result(4, 'r', { status: 'accepted', mapTitle: 'Example', attempts: [{ nodeId: 'review', attemptId: 'attempt-1' }] }),
   result(5, 's', { saved: true, report: { id: 'saved-1' }, notification: { status: 'uncertain' } }),
   result(6, 'u', { code: 'confirmation-refused', message: 'Operator declined' }, true),
   result(7, 'v', { report: { id: 'saved-2', body: { summary: 'Read\nthis report', result: 'blocked' } } }),
-  result(8, 'l', { code: 'launch-unknown', message: 'Receipt lost' }, true)];
+  result(8, 'l', { code: 'launch-unknown', message: 'Receipt lost' }, true),
+  result(9, 't', { id: 'native-task-1', name: 'Delegated chat', zone: 'work', taskId: 'leaf-task',
+    chatId: 'child-chat', stage: 'starting', inputSubmitted: false })];
   const live = toolTranscript(42);
   const pending = live([entries[0]], { tools: [{ callId: 'd', status: 'waiting' }] }).tools;
   assert.equal(pending[0].status, 'waiting');
   const changes = entries.slice(1).flatMap(entry => live([entry]).tools);
   assert.equal(pending[0].status, 'waiting', 'a later receipt must not mutate a previously projected frame');
   assert.deepEqual(toolTranscript(42)(entries).tools, pending.map(item => changes.find(change => change.callId === item.callId)));
-  const [definitions, delegate, run, submit, resend, read, unresolved] = changes;
+  const [definitions, delegate, run, submit, resend, read, unresolved, task] = changes;
   assert.match(definitions.summary, /Map.*sample/);
   assert.match(definitions.resultText, /Example/);
+  assert.deepEqual(delegate.target, { kind: 'map', callId: 'map-42' });
+  assert.deepEqual(task.target, { kind: 'task', botId: 'task-bot', taskId: 'leaf-task', chatId: 'child-chat' });
+  assert.equal(unresolved.target, undefined);
   assert.match(delegate.summary, /map-bot.*work.*Map.*已接纳/);
   assert.doesNotMatch(delegate.summary, /已完成/);
   assert.match(delegate.argumentsText, /manager/);
@@ -70,6 +76,29 @@ test('emits the same recorded error and business payload for incremental live an
   assert.match(unresolved.summary, /unknown-bot.*结果未确认/);
   assert.doesNotMatch(unresolved.summary, /已接纳|失败|已完成/);
   assert.ok(changes.every(tool => !/[\r\n\u2028\u2029]/.test(tool.summary)));
+});
+
+test('keeps script attempts attached to their recorded dispatch, including interrupted and retried calls', () => {
+  const args = { action: 'dispatch', nodeId: 'same-node' };
+  const entries = [calls(11, [['reused-call-id', 'run', args]]),
+    result(12, 'reused-call-id', { attemptId: 'dispatch:31', pid: 991 }),
+    calls(17, [['reused-call-id', 'run', args]]),
+    result(19, 'reused-call-id', 'Tool interrupted', true),
+    calls(23, [['external', 'run', args]]), result(24, 'external', { attemptId: 'dispatch:38', chatId: 'external-chat' })];
+  const history = toolTranscript(42, { native: true, taskIds: new Map([['17:reused-call-id', 36], ['23:external', 38]]) });
+  assert.deepEqual(history(entries).tools.map(({ entryId, dispatchAttempt }) => [entryId, dispatchAttempt]), [
+    [11, { attemptId: 'dispatch:31', script: true }],
+    [17, { attemptId: 'dispatch:36' }],
+    [23, undefined],
+  ]);
+
+  const live = toolTranscript(42, { native: true });
+  const pending = live([entries[0]], { tools: [{ taskId: 31, callId: 'reused-call-id', status: 'running' }] }).tools[0];
+  const first = live([entries[1]]).tools[0];
+  const retry = live(entries.slice(2, 4), { tools: [{ taskId: 36, callId: 'reused-call-id', status: 'done', entry: 19 }] }).tools[0];
+  assert.deepEqual(pending.dispatchAttempt, { attemptId: 'dispatch:31' });
+  assert.deepEqual(first.dispatchAttempt, { attemptId: 'dispatch:31', script: true });
+  assert.deepEqual(retry.dispatchAttempt, { attemptId: 'dispatch:36' });
 });
 
 test('projects file and shell arguments and actual content without treating tool completion as business completion', () => {

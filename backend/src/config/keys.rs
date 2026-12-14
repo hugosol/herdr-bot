@@ -11,8 +11,8 @@ const FIELDS: [(&str, &str); 5] = [
     ("values", "core.values"),
     ("proxy", "features.server.proxy"),
 ];
-const PATH_GROUPS: [&str; 7] = [
-    "core.roots", "core.chat.agents", "features.suite.skills", "features.suite.mcp",
+const PATH_GROUPS: [&str; 8] = [
+    "core.roots", "core.chat.agents", "features.suite.skills", "features.suite.mcp", "features.suite.lsp",
     "features.suite.dap", "features.suite.extensions", "features.suite.repositories",
 ];
 const PATH_FIELDS: [&str; 3] = [

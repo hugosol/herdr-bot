@@ -44,10 +44,18 @@ pi_package = 'D:/node_modules/@earendil-works/pi-coding-agent'
 omp_package = 'D:/node_modules/@oh-my-pi/pi-coding-agent'
 pi_state_extension = 'D:/readonly-integrations/herdr-agent-state.ts'
 omp_state_extension = 'D:/readonly-integrations/herdr-omp-agent-state.ts'
+
+[features.suite.skills]
 wayfinder = 'D:/sources/oh-my-wayfinder'
 wayfinder_skills = '${features.suite.skills.wayfinder}/skills'
-# Current exploration Pi also loads this local source package, with dependencies prepared.
+expert_translate = 'D:/sources/expert-tranlate'
+pdf_book_translate = 'D:/sources/pdf-book-translate'
+
+[features.suite.extensions]
 pi_extensions = 'D:/sources/pi-extension'
+
+[features.suite.dap]
+codelldb = 'D:/tools/codelldb'
 ```
 
 The current exploration Pi declaration names the `pi-web-access/index.ts` source
@@ -55,7 +63,7 @@ entry directly in the Pi Suite's `extensions` array. Prepare that source and its
 before running acceptance. Pi entries must name a concrete file, not a package
 directory. Suite paths preserve root references, including the owned toolkit
 replacement; there is no optional metadata catalog.
-The independent `web-access` Suite is not a scenario in this historical initial-Suite
+The independent `web-access-pi` Suite is not a scenario in this historical initial-Suite
 matrix. Its existence and the shared extension declaration do not make this runner
 proof of web tool registration or search-provider availability.
 
@@ -84,30 +92,25 @@ python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-initial-suites `
 
 ## Independent native observations
 
-The independent name/source literals live in the acceptance runner, not in the
-assembler or an expectation recomputed from `suites.json`. The delivered
-`meta-data/suites.json` is copied **byte-for-byte** into each isolated deployment;
-its roots resolve to the real approved skill sources and an owned copy of the
-supplied toolkit. Suite `extensions` declare native source paths directly;
-relative entries resolve from the Suite declaration directory. Extensions
-are passed directly to the host without package links, generated manifests or
-package.json expansion. For this initial delivery matrix, the independent oracle
-expects exactly two collection directories in each target OMP Suite: `${features.suite.skills.wayfinder_skills}` and
-`${features.suite.skills.wayfinder}/dependent-skills/<suite-id>`. Wayfinder's own skills remain in
-`skills`; external dependencies are complete ordinary-file copies in
-`dependent-skills/codebase-exploration` (nine skills) and
-`dependent-skills/code-implementation` (four skills), with shared dependencies
-copied separately into each scenario. Neither Suite needs the original Matt Pocock
-or translation checkout at runtime. Exploration Pi preserves its 18 selected names:
-its nine external skills point individually into the exploration copies, while
-Wayfinder-owned skill paths are unchanged. OMP's final list must match the selected collections; an empty selection must
-not fall back to defaults. Default directories may still be scanned. Native MCP,
-LSP, agents, extensions, and project instructions remain available. See the
-[skill path decision](adr/0018-host-specific-native-skill-paths.md) for assembly
-rules. Use direct skill sources without generated links. The owned Toolkit copy
-excludes live access records and redirects connect-bot and workflow traffic to
-this run's loopback backend. The centralized MCP reference uses a controlled
-external server and the real native MCP manager. This does not test the real
+Use an independent list of expected names and source paths. Copy the delivered
+`meta-data/suites/<id>/` packages into an isolated deployment. Bind local keys
+to the approved sources and the owned Toolkit copy. Do not derive expected
+skills from the packages under test. If the external runner still copies a
+single catalog, record the matrix as unverified.
+
+For the two OMP scenarios, check the Wayfinder skills directory and the
+corresponding `dependent-skills/codebase-exploration` or
+`dependent-skills/code-implementation` directory. Both exploration Suites
+also select the translation sources through `expert_translate` and
+`pdf_book_translate`. Pi names individual paths. Compare each host's actual
+names and files under its [native discovery rules](adr/0024-portable-suite-packages.md).
+The product passes extension and skill paths directly. It does not copy the
+sources, create links or expand package manifests.
+
+Exclude live access records from the owned Toolkit copy. Redirect connect-bot
+and workflow traffic to the loopback backend. Point the package's MCP command
+at a controlled external server and use the real native MCP manager. This does
+not test the real
 codebase-memory service.
 
 A test-owned fixed extension registers an observation command using the native
@@ -115,10 +118,9 @@ public extension API. Its `pi.getCommands()` snapshot is the host's actual loade
 skill/extension command set and source metadata. This includes manual-only
 `expert-translate`, which a model-prompt-only check could miss. Exact equality
 rejects missing, duplicate, renamed and extra skills. Each discovered source is
-independently resolved against the approved Wayfinder-owned or scenario-local
-copy literal and hashed. The bundled translation directory and its native name
-are both `expert-translate`; the upstream repository spelling `expert-tranlate`
-is not a runtime root or skill alias. `to-tickets` is required;
+independently resolved against the approved Wayfinder, dependency or translation
+source and hashed. Use the configured `expert_translate` root, not a guess
+based on the upstream checkout name. `to-tickets` is required;
 `to-ticket` is not accepted. Config existence or the copied definition alone
 never certifies P11.
 
@@ -134,8 +136,8 @@ P44 separately retains both complete delivery inventories, build/source identity
 installed Herdr/OMP/Pi package hashes before and after, ordinary launcher/package
 identity and the OS-observed installed CLI process under owned Herdr. Product
 diffs reject runtime monkey-patching and SDK reconstruction patterns. Use the
-existing global OMP installation and its already-supported `--config` skills
-overlay; do not modify host source, replace the global installation or deploy a
+existing global OMP installation with `--no-skills` and explicit `--skill`
+paths. Do not modify host source, replace the global installation or deploy a
 new host build. Check the actual OS process ExecutablePath and CommandLine against
 the existing launcher/package identity, not just a declared package path or hash.
 These consistency checks do not make a missing native entrypoint pass: all three

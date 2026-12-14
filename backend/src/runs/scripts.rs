@@ -5,7 +5,7 @@ mod windows_job;
 use super::*;
 use serde_json::{Value, json};
 use super::script_output::{Pipe, Tail};
-use std::{io::{Read, Write}, path::{Path, Component}, process::{Command, Stdio}, sync::{Mutex as SyncMutex, Weak}};
+use std::{io::{Read, Write}, path::{Path, Component}, process::{Command, Stdio}, sync::{Arc, Mutex as SyncMutex}};
 
 pub(super) fn now() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64 }
 
@@ -178,7 +178,7 @@ struct Invocation<'a> {
     output_directory: PathBuf,
 }
 
-fn execute(state: &AppState, invocation: Invocation<'_>, prepared: PreparedScript, runtime: tokio::runtime::Handle, live: Weak<SyncMutex<Tail>>, started: impl FnOnce(u32)) -> Outcome {
+fn execute(state: &AppState, invocation: Invocation<'_>, prepared: PreparedScript, runtime: tokio::runtime::Handle, live: Option<Arc<SyncMutex<Tail>>>, started: impl FnOnce(u32)) -> Outcome {
     let mut outputs = Vec::new();
     let mut logs = Vec::new();
     let mut result = None;
@@ -210,23 +210,23 @@ fn execute(state: &AppState, invocation: Invocation<'_>, prepared: PreparedScrip
             let mut bytes = [0; 8192];
             while let Ok(count) = stderr.read(&mut bytes) {
                 if count == 0 { break; }
-                if let Some(tail) = stderr_live.upgrade() { tail.lock().unwrap().append(Pipe::Stderr, &bytes[..count]); }
-                retain_log(&mut log, &bytes[..count]);
+                if let Some(tail) = &stderr_live { tail.lock().unwrap().append(Pipe::Stderr, &bytes[..count]); }
+                else { retain_log(&mut log, &bytes[..count]); }
             }
-            if let Some(tail) = stderr_live.upgrade() { tail.lock().unwrap().end_pipe(Pipe::Stderr); }
+            if let Some(tail) = &stderr_live { tail.lock().unwrap().end_pipe(Pipe::Stderr); }
             log
         });
         let (sender, receiver) = std::sync::mpsc::sync_channel(16);
         let stdout_thread = std::thread::spawn(move || {
             let mut log = Vec::new();
             let read = records(stdout, |bytes| {
-                if let Some(tail) = live.upgrade() { tail.lock().unwrap().append(Pipe::Stdout, bytes); }
-                retain_log(&mut log, bytes);
+                if let Some(tail) = &live { tail.lock().unwrap().append(Pipe::Stdout, bytes); }
+                else { retain_log(&mut log, bytes); }
             }, |payload| {
                 let message: Value = serde_json::from_slice(payload).map_err(|error| error.to_string())?;
                 sender.send(Ok(message)).map_err(|_| "协议接收端已关闭".to_string())
             });
-            if let Some(tail) = live.upgrade() { tail.lock().unwrap().end_pipe(Pipe::Stdout); }
+            if let Some(tail) = &live { tail.lock().unwrap().end_pipe(Pipe::Stdout); }
             if let Err(error) = read { let _ = sender.send(Err(error)); }
             else if log.last().is_some_and(|byte| *byte != b'\n') { retain_log(&mut log, b"\n"); }
             log
@@ -378,7 +378,7 @@ pub(crate) async fn launch_standalone(state: AppState, script: String, zone: Str
             run_id: None, execution_id: &execution_id, zone: &zone, input: &input, inputs: &inputs,
             output_rule: &[], material_zone: &zone, output_directory: Path::new(&zone).join(".trigger").join(&execution_id),
         };
-        execute(&state, invocation, prepared, runtime, Weak::new(), |pid| { let _ = started.send(pid); })
+        execute(&state, invocation, prepared, runtime, None, |pid| { let _ = started.send(pid); })
     });
     match receipt.await {
         Ok(pid) => Ok((pid, execution)),
@@ -407,6 +407,7 @@ pub(crate) struct DurableInvocation {
 pub(crate) struct DurableScript {
     pub(crate) started: tokio::sync::oneshot::Receiver<u32>,
     pub(crate) result: tokio::task::JoinHandle<Result<Outcome, String>>,
+    pub(crate) output: Arc<SyncMutex<Tail>>,
 }
 
 #[cfg(windows)]
@@ -414,6 +415,8 @@ pub(crate) fn run_durable(state: AppState, mut request: DurableInvocation, prepa
     use sha2::{Digest, Sha256};
     let (sender, started) = tokio::sync::oneshot::channel();
     let runtime = tokio::runtime::Handle::current();
+    let output = Arc::new(SyncMutex::new(Tail::default()));
+    let live = Arc::clone(&output);
     let result = tokio::task::spawn_blocking(move || {
         crate::zones::browse::checked_root(&request.cwd).map_err(|error| error.message())?;
         let directory = Path::new(&request.material_zone).join(".manager-zone").join(".workflow-durable")
@@ -434,9 +437,9 @@ pub(crate) fn run_durable(state: AppState, mut request: DurableInvocation, prepa
             input: &request.input, inputs: &request.inputs, output_rule: &request.output_rule,
             material_zone: &request.material_zone, output_directory: directory,
         };
-        Ok(execute(&state, invocation, prepared, runtime, Weak::new(), |pid| { let _ = sender.send(pid); }))
+        Ok(execute(&state, invocation, prepared, runtime, Some(live), |pid| { let _ = sender.send(pid); }))
     });
-    DurableScript { started, result }
+    DurableScript { started, result, output }
 }
 
 

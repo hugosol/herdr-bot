@@ -3,31 +3,19 @@ import { resumeChat, type NativeRecordSelector } from '../controllers/chatContro
 
 export function ResumeChat({ record, disabled = false }: { record: NativeRecordSelector; disabled?: boolean }) {
   const [pending, setPending] = useState(false)
-  const [result, setResult] = useState<{ failed: boolean; message: string; targets: { label: string; value: string }[] } | null>(null)
+  const [result, setResult] = useState<{ failed: boolean; message: string } | null>(null)
   async function resume() {
     if (pending || disabled) return
     setPending(true)
     setResult(null)
     try {
-      const result = await resumeChat(record)
-      const targets: { label: string; value: string }[] = []
-      for (const [key, label] of [['workspaceId', 'Workspace'], ['tabId', 'Tab'], ['paneId', 'Pane']] as const) {
-        const value = result.target[key]
-        if (value !== undefined) targets.push({ label, value })
-      }
-      if (result.agentName !== undefined) {
-        targets.push({ label: 'agent 启动名称（不代表已确认加载）', value: result.agentName })
-      }
-      setResult({ failed: result.failed, message: result.message, targets })
+      setResult(await resumeChat(record))
     } catch {
-      setResult({ failed: true, message: '无法确认 Resume 结果（网络或响应异常）；尚未确认恢复或接入。请先检查 Herdr 中的目标。', targets: [] })
+      setResult({ failed: true, message: '无法获取恢复结果，请先检查 Herdr，避免重复启动。' })
     } finally { setPending(false) }
   }
   return <>
     <button type="button" className="history-resume" disabled={pending || disabled} onClick={() => void resume()}>{pending ? '正在恢复…' : 'Resume'}</button>
-    {result ? <>
-      <p role={result.failed ? 'alert' : 'status'}>{result.message}</p>
-      {result.targets.length > 0 ? <dl aria-label="Resume 目标">{result.targets.map(({ label, value }) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl> : null}
-    </> : null}
+    {result ? <p role={result.failed ? 'alert' : 'status'}>{result.message}</p> : null}
   </>
 }

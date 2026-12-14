@@ -213,6 +213,17 @@ async fn session_identity_fork_groups_retro_reads_the_explicit_record_and_create
     assert_eq!(row["launchOptions"]["input"], "Look for recovery decisions");
     assert_eq!(row["launchOptions"]["retro"], common::chat_selection("historical-chat", "selected-native", "pi"));
     assert!(!row["launchOptions"].to_string().contains("用户补充的复盘方向"));
+
+    fs::remove_file(selected).unwrap();
+    let mut request = create_body(&zone, task_id, &preview, "not sent");
+    request["retro"] = common::chat_selection("historical-chat", "selected-native", "pi");
+    request["sendInitialMessage"] = json!(false);
+    let accepted = create(&server, request).await;
+    assert_eq!(accepted.status, 202, "{}", accepted.body);
+    let accepted: Value = serde_json::from_str(&accepted.body).unwrap();
+    let started = wait_stage(&server, accepted["id"].as_str().unwrap(), "succeeded").await;
+    assert_eq!(started["inputSubmitted"], false);
+    assert_eq!(calls_of_kind(&herdr, "agent_prompt").len(), 1);
 }
 
 // S1/P12: two verified launches into the same group and a manual fork with no

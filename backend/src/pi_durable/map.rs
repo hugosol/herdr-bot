@@ -14,8 +14,7 @@ pub(crate) fn check_map_runtime(state: &AppState) -> Result<(), &'static str> {
     if kind.module_path(config).is_none_or(|path| !path.is_file()) {
         return Err("未配置可加载的 pi-durable workflow 模块。");
     }
-    if !runtime.cli.is_file() { return Err("找不到 pi-durable CLI。"); }
-    Ok(())
+    check_cli(&runtime.cli).map_err(|failure| failure.message)
 }
 
 pub(crate) fn supported_thinking(value: &str) -> bool { Thinking::parse(value).is_some() }
@@ -42,12 +41,13 @@ pub(crate) async fn start_map(state: &AppState, id: &str, title: &str, task: &cr
         launch_run_id: None, runtime_kind, cwd, launch,
         source_task_id: Some(task.id.clone()), launch_options: Some(TaskLaunchOptions {
             agent: task.agent, trigger: task.trigger.clone(), chat_name_rule: task.chat_name.clone(), input: None,
+            send_initial_message: true,
         }), purpose, instructions };
     let chat = Chat::new(metadata, None, Arc::clone(&state.chief)).ok()?;
     {
         if runtime.chats.lock().unwrap().insert(id.to_owned(), Arc::clone(&chat)).is_some() { unreachable!("unique launch identity"); }
     }
-    let _response = startup(runtime, chat, config, String::new(), Some(start)).await;
+    startup(runtime, chat, config, String::new(), Some(start)).await;
     map_receipt(state, id).await
 }
 
@@ -90,6 +90,7 @@ pub(super) fn recover_metadata(runtime: &Runtime, storage: &Path, id: &str) -> R
 fn read_receipt(runtime: &Runtime, storage: &Path, id: &str, run_id: &str, launch: &str) -> Result<MapReceipt, Failure> {
     let config = runtime.config.as_ref().ok_or_else(|| FailureCode::StorageIncomplete.failure())?;
     let executable = resolve_node(&config.node).ok_or_else(|| FailureCode::NodeNotFound.failure())?;
+    check_cli(&runtime.cli)?;
     let mut reader = WindowsOwnedRuntime::spawn(&executable, storage, &[runtime.cli.as_os_str(), OsStr::new("--map-launch")])
         .map_err(|error| FailureCode::NodeStartFailed.io(error))?;
     let result = (|| {

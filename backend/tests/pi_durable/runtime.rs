@@ -24,7 +24,8 @@ use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use windows_sys::Win32::{Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT}, System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, QueryFullProcessImageNameW, TerminateProcess, WaitForSingleObject}};
 use tokio::time::timeout;
 
-const CREATE: &str = "/api/chats/pi-durable";
+const CLI: &str = "pi-durable/dist/cli.mjs";
+const CREATE: &str = "/api/chats/orchestrate";
 const LAUNCH_WAIT: Duration = Duration::from_secs(40);
 const WAIT: Duration = Duration::from_secs(8);
 
@@ -45,10 +46,13 @@ impl Fixture {
     fn path(&self, path: &str) -> PathBuf { self.root.path().join(path) }
 
     fn config_source(&self, executable: &Path) -> PathBuf {
+        self.config_source_in(executable, Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap())
+    }
+
+    fn config_source_in(&self, executable: &Path, project: &Path) -> PathBuf {
         fs::create_dir(self.path("local")).unwrap();
         fs::create_dir(self.path("zone")).unwrap();
         let quote = |path: &Path| toml::Value::String(path.to_str().unwrap().to_owned()).to_string();
-        let project = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
         fs::write(self.path("local/override.toml"), format!(r#"
             core.roots.project = {}
             core.roots.runtime = {}
@@ -78,6 +82,24 @@ impl Fixture {
         "#).unwrap();
         fs::write(self.path("auth.json"), r#"{"fixture":{"type":"api_key","key":"owned-test-key"}}"#).unwrap();
         source
+    }
+
+    fn native_driver(&self, driver: &str) -> PathBuf {
+        use std::io::Write;
+        let source = self.config_source_in(&node(), self.root.path());
+        let cli = self.path(CLI);
+        fs::create_dir_all(cli.parent().unwrap()).unwrap();
+        fs::write(cli, driver).unwrap();
+        let mut config = fs::OpenOptions::new().append(true).open(self.path("local/override.toml")).unwrap();
+        writeln!(config, "\ncore.chat.pi-durable.native_workflow = {{ module = '../{CLI}' }}").unwrap();
+        source
+    }
+
+    fn remove_native_workflow(&self) {
+        let local = self.path("local/override.toml");
+        let config = fs::read_to_string(&local).unwrap();
+        let without_native = config.lines().filter(|line| !line.starts_with("core.chat.pi-durable.native_workflow")).collect::<Vec<_>>().join("\n");
+        fs::write(local, without_native).unwrap();
     }
 
     fn close(self) {
@@ -279,6 +301,22 @@ async fn auth_errors_preserves_unexpected_node_exit_on_the_original_run() {
 }
 
 #[tokio::test]
+async fn missing_bundle_rejects_launch_even_when_the_source_cli_exists() {
+    let fixture = Fixture::new();
+    let project = fixture.path("source-only");
+    fs::create_dir_all(project.join("pi-durable")).unwrap();
+    fs::write(project.join("pi-durable/cli.mjs"), "throw new Error('source CLI must not run');").unwrap();
+    let source = fixture.config_source_in(&node(), &project);
+    let server = TestServer::start(&Config::load(&source).unwrap()).await;
+    let failed = expect_launch_failure(&fixture, &server, "cli-not-found").await;
+    let message = failed["failure"]["message"].as_str().unwrap();
+    assert!(message.contains(CLI), "{message}");
+    assert!(message.contains("npm --prefix pi-durable run build"), "{message}");
+    drop(server);
+    fixture.close();
+}
+
+#[tokio::test]
 async fn auth_errors_missing_configured_node_does_not_fall_back_to_path() {
     // P33/P43: PATH contains a working Node, but the explicit configuration
     // is authoritative. Falling back would wrongly accept this launch.
@@ -361,9 +399,9 @@ mod launch {
         let source = fixture.config_source(&node());
         fs::create_dir_all(fixture.path("meta-data")).unwrap();
         fs::write(fixture.path("meta-data/task-options.toml"), include_str!("../../../meta-data/task-options.toml")).unwrap();
-        fs::write(fixture.path("meta-data/suites.json"), json!({"suites":[{
-            "id":"pi-tools","name":"Fixture · Pi","harness":"pi","skills":[],"extensions":[],"mcp":[],"prompts":[],"codemode":"on"
-        }]}).to_string()).unwrap();
+        super::super::common::write_suite(&fixture.path("meta-data/suites"), "pi-tools", json!({
+            "name":"Fixture","harness":"pi","codemode":"on"
+        }));
         let server = TestServer::start(&Config::load(&source).unwrap()).await;
         let original = json!({"name":"Fixture", "chatName":"Fixture", "agent":"pi-durable", "model":"gpt-6.2-sol"});
         for (field, value) in [("suite", json!("pi-tools")), ("skill", json!("teach")), ("extensions", json!(["pi-connect-bot"]))] {
@@ -478,7 +516,7 @@ mod launch {
         fs::write(fixture.path("meta-data/tasks.json"), include_str!("../../../meta-data/tasks.json")).unwrap();
         let catalog = include_str!("../../../meta-data/task-options.toml")
             .replace("openai-codex/gpt-6.2-sol", "fixture/mechanical")
-            .replace("openai-codex/gpt-6.2-astra", "fixture/other")
+            .replace("openai-codex/gpt-6.3-astra", "fixture/other")
             .replace("openai-codex/gpt-6.1-sol", "fixture/missing");
         fs::write(fixture.path("meta-data/task-options.toml"), catalog).unwrap();
         let (received, mut requests) = tokio::sync::mpsc::unbounded_channel();
@@ -496,7 +534,7 @@ mod launch {
             "baseUrl":format!("http://{}/v1", provider.addr()), "api":"openai-completions",
             "models":[
                 {"id":"mechanical", "reasoning":true, "compat":{"supportsReasoningEffort":true}},
-                {"id":"other", "reasoning":true, "compat":{"supportsReasoningEffort":true}}
+                {"id":"other", "reasoning":true, "thinkingLevelMap":{"max":"max"}, "compat":{"supportsReasoningEffort":true}}
             ]
         }}}).to_string()).unwrap();
         let server = TestServer::start(&Config::load(&source).unwrap()).await;
@@ -520,8 +558,8 @@ mod launch {
             (json!({"taskId":"pi-durable-test", "chatNo":"a7f3c2"}),
                 "north · pi-durable-test · pi-durable · a7f3c2", "north", "mechanical", "medium", "Default directive"),
             (json!({"taskId":"pi-durable-test", "zoneId":"south", "chatNo":"00a1b2", "chatNameRule":"{zone.name} · overridden · {chat.no}",
-                "prompt":"New directive\nLine two", "input":"  Typed input\t尾  ", "model":"gpt-6.2-astra", "thinking":"high"}),
-                "south · overridden · 00a1b2", "south", "other", "high", "New directive\nLine two\n\n  Typed input\t尾  "),
+                "prompt":"New directive\nLine two", "input":"  Typed input\t尾  ", "model":"gpt-6.3-astra", "thinking":"max"}),
+                "south · overridden · 00a1b2", "south", "other", "max", "New directive\nLine two\n\n  Typed input\t尾  "),
         ] {
             let response = timeout(WAIT, post_json_over_tcp(server.addr(), CREATE, &input.to_string())).await.unwrap();
             assert_eq!(response.status, 201, "{}", response.body);
@@ -548,10 +586,10 @@ mod launch {
             assert_eq!(metadata["model"], if zone == "north" { "fixture/mechanical" } else { "fixture/other" });
             if zone == "north" {
                 assert_eq!(actual["launchOptions"], json!({"agent":"pi-durable", "model":"gpt-6.2-sol", "thinking":"medium",
-                    "skill":null, "prompt":"Default directive", "chatNameRule":"{zone.name} · {task.name} · {agent} · {chat.no}", "input":null}));
+                    "skill":null, "prompt":"Default directive", "chatNameRule":"{zone.name} · {task.name} · {agent} · {chat.no}", "input":null, "sendInitialMessage":true}));
             } else {
-                assert_eq!(actual["launchOptions"], json!({"agent":"pi-durable", "model":"gpt-6.2-astra", "thinking":"high",
-                    "skill":null, "prompt":"New directive\nLine two", "chatNameRule":"{zone.name} · overridden · {chat.no}", "input":"  Typed input\t尾  "}));
+                assert_eq!(actual["launchOptions"], json!({"agent":"pi-durable", "model":"gpt-6.3-astra", "thinking":"max",
+                    "skill":null, "prompt":"New directive\nLine two", "chatNameRule":"{zone.name} · overridden · {chat.no}", "input":"  Typed input\t尾  ", "sendInitialMessage":true}));
             }
             assert!(!owned.iter().any(|(previous, _)| previous == &id));
             owned.push((id, process));

@@ -711,12 +711,25 @@ impl LaunchTarget {
                 };
                 let process = herdr.run("pane process-info", &["pane".into(), "process-info".into(), "--pane".into(), self.location.pane_id.clone()], QUERY_TIMEOUT).await?;
                 let pane = process.pointer("/result/process_info").ok_or_else(|| native_error("missing pane process information"))?;
-                if nonempty(pane.get("pane_id")) != Some(self.location.pane_id.as_str())
-                    || !pane.get("foreground_processes").and_then(Value::as_array).is_some_and(|processes| processes.iter().any(|p| {
-                        p.get("pid").and_then(Value::as_u64) == Some(u64::from(pid))
-                            && nonempty(p.get("cwd")).or_else(|| nonempty(agent.get("foreground_cwd"))).is_some_and(valid_cwd)
-                    }))
-                {
+                if nonempty(pane.get("pane_id")) != Some(self.location.pane_id.as_str()) {
+                    return Err(native_error("reported owner is not the current TUI pane process").into());
+                }
+                let mut owns_process = false;
+                if let Some(processes) = pane.get("foreground_processes").and_then(Value::as_array) {
+                    for process in processes {
+                        if !nonempty(process.get("cwd")).or_else(|| nonempty(agent.get("foreground_cwd"))).is_some_and(valid_cwd) {
+                            continue;
+                        }
+                        let Some(root) = process.get("pid").and_then(Value::as_u64).and_then(|pid| u32::try_from(pid).ok()) else { continue; };
+                        // Windows launchers can leave the native agent in a child process
+                        // while Herdr reports only the foreground job's root.
+                        if root == pid || tokio::task::spawn_blocking(move || super::launch::process_is_descendant(root, pid)).await.unwrap_or(false) {
+                            owns_process = true;
+                            break;
+                        }
+                    }
+                }
+                if !owns_process {
                     return Err(native_error("reported owner is not the current TUI pane process").into());
                 }
                 if agent.get("agent_session").is_some_and(|value| !value.is_null()) {

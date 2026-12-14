@@ -70,6 +70,10 @@ function isString(value: unknown): value is string {
   return typeof value === 'string'
 }
 
+function isPositiveInteger(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0
+}
+
 function isNullableString(value: unknown): value is string | undefined {
   return value === undefined || typeof value === 'string'
 }
@@ -192,6 +196,7 @@ export function createChat(input: {
   expectedName: string
   chatNameRule?: string
   input: string
+  sendInitialMessage?: boolean
   prompt?: string
   workspaceTarget?: 'default' | 'current'
   retro?: NativeRecordSelector
@@ -199,7 +204,7 @@ export function createChat(input: {
   return request('/api/chats', jsonInit('POST', input), isCreation)
 }
 
-export type DurableChat = {
+export type OrchestrateChat = {
   model: string
   thinking: string
   chatId: string
@@ -211,7 +216,7 @@ export type DurableChat = {
   failure?: { code: string; message: string; exitUnconfirmed?: boolean }
 }
 
-export async function launchDurableChat(input: {
+export async function launchOrchestrateChat(input: {
   zoneId: string
   taskId: string
   purpose?: 'chief'
@@ -222,9 +227,10 @@ export async function launchDurableChat(input: {
   thinking: string
   prompt?: string
   input: string
-}): Promise<ChatResult<DurableChat>> {
+  sendInitialMessage?: boolean
+}): Promise<ChatResult<OrchestrateChat>> {
   try {
-    const response = await fetch('/api/chats/pi-durable', jsonInit('POST', input))
+    const response = await fetch('/api/chats/orchestrate', jsonInit('POST', input))
     const body = await response.json()
     if (body?.status === 'ready' && typeof body.chatId === 'string' && typeof body.runId === 'string' &&
         typeof body.name === 'string' && Number.isSafeInteger(body.conversationId) && body.conversationId > 0 &&
@@ -239,11 +245,11 @@ export async function launchDurableChat(input: {
   return { kind: 'unreachable' }
 }
 
-type DurableMessage = { entryId: number; role: 'user' | 'assistant'; text: string }
+type OrchestrateMessage = { entryId: number; role: 'user' | 'assistant'; text: string }
 
-const DURABLE_STATUSES = ['ready', 'aborting', 'releasing', 'released', 'release-unconfirmed', 'failed'] as const
+const ORCHESTRATE_STATUSES = ['ready', 'aborting', 'releasing', 'released', 'release-unconfirmed', 'failed'] as const
 
-type DurableTool = {
+export type OrchestrateTool = {
   conversationId: number
   entryId: number
   callId: string
@@ -262,6 +268,25 @@ type DurableTool = {
   offset?: number
   limit?: number
   timeout?: number
+  target?: OrchestrateToolTarget
+  dispatchAttempt?: { attemptId: string; script?: boolean }
+}
+
+const scriptPreviewStates = ['tracking', 'finished', 'interrupted', 'missing', 'unavailable'] as const
+export type ScriptOutputObservation = {
+  state: typeof scriptPreviewStates[number]
+  preview?: { lines: string[]; lastOutputAt: number }
+  saveFailed: boolean
+}
+
+// A chief delegation receipt carries a structured target. Only the target
+// shape is projected; the page never reads the child Chat.
+export type OrchestrateToolTarget = {
+  kind: 'task' | 'map'
+  botId?: string
+  callId?: string
+  taskId?: string
+  chatId?: string
 }
 
 export type MapApprovalProperty = { type: 'string' | 'number' | 'integer' | 'boolean'; description?: string; minLength?: number }
@@ -269,7 +294,7 @@ export type MapApprovalSchema = { type: 'object'; properties?: Record<string, Ma
 export type MapApprovalInput = { id: string; required: boolean; schema?: MapApprovalSchema }
 export type MapApprovalForm = { inputs?: MapApprovalInput[]; parameters?: Record<string, unknown> }
 
-export type DurableConfirmation = {
+export type OrchestrateConfirmation = {
   confirmationId: string
   title: string
   message: string
@@ -278,7 +303,17 @@ export type DurableConfirmation = {
 
 type WorkflowOutputs = { id: string; path: string }[]
 
-export type DurableWorkflow = {
+export type OrchestrateNodeExecution =
+  | { kind: 'native'; conversationId: number }
+  | { kind: 'external'; chatId?: string }
+  | { kind: 'script'; pid?: number }
+  | { kind: 'end'; chatId?: string }
+
+export const ORCHESTRATE_PHASES = ['generating', 'tools', 'waiting', 'after-run', 'idle', 'failed'] as const
+export type OrchestratePhase = typeof ORCHESTRATE_PHASES[number]
+export type OrchestrateConversationPhase = { conversationId: number; phase: OrchestratePhase }
+
+export type OrchestrateWorkflow = {
   calls: {
     callId: string
     parentCallId?: string
@@ -290,6 +325,7 @@ export type DurableWorkflow = {
       nodeId: string
       status: 'pending' | 'planning' | 'accepted' | 'launched' | 'succeeded' | 'failed' | 'unknown' | 'waiting-child' | 'completed'
       attemptId?: string
+      execution?: OrchestrateNodeExecution
       approved?: 'auto' | 'manual' | null
       collected?: boolean
       outputs?: WorkflowOutputs
@@ -298,12 +334,15 @@ export type DurableWorkflow = {
   }[]
 }
 
-export type DurableSnapshot = {
-  workflow?: DurableWorkflow
-  confirmations?: DurableConfirmation[]
-  status: typeof DURABLE_STATUSES[number]
-  messages: DurableMessage[]
-  tools?: DurableTool[]
+export type OrchestrateSnapshot = {
+  workflow?: OrchestrateWorkflow
+  phases?: OrchestrateConversationPhase[]
+  confirmations?: OrchestrateConfirmation[]
+  status: typeof ORCHESTRATE_STATUSES[number]
+  conversationId?: number
+  focusedConversationId?: number
+  messages: OrchestrateMessage[]
+  tools?: OrchestrateTool[]
   streamingText?: string
   working: boolean
   inputCompleted?: string
@@ -311,15 +350,24 @@ export type DurableSnapshot = {
   abortFailure?: { code: string; message: string }
   releaseFailure?: { code: string; message: string }
   inputFailure?: { requestId: string; code: string; message: string }
-  failure?: DurableChat['failure']
+  failure?: OrchestrateChat['failure']
 }
 
 const toolStatuses = { pending: true, running: true, sleeping: true, waiting: true, done: true }
+const phaseNames = new Set<string>(ORCHESTRATE_PHASES)
 const optionalToolNumber = (value: unknown) => value === undefined || (typeof value === 'number' && Number.isFinite(value))
 const optionalToolFlag = (value: unknown) => value === undefined || typeof value === 'boolean'
 const boundedToolText = (value: unknown, limit: number) => value === undefined || (isString(value) && value.length <= limit)
 
-function isDurableTool(value: unknown): value is DurableTool {
+function isToolTarget(value: unknown): value is OrchestrateToolTarget {
+  if (!value || typeof value !== 'object') return false
+  const target = value as Record<string, unknown>
+  return (target.kind === 'task' || target.kind === 'map') &&
+    isNullableString(target.botId) && isNullableString(target.callId) &&
+    isNullableString(target.taskId) && isNullableString(target.chatId)
+}
+
+function isOrchestrateTool(value: unknown): value is OrchestrateTool {
   if (typeof value !== 'object' || value === null) return false
   const tool = value as Record<string, unknown>
   return Number.isSafeInteger(tool.conversationId) && Number.isSafeInteger(tool.entryId) && isString(tool.callId) &&
@@ -329,22 +377,56 @@ function isDurableTool(value: unknown): value is DurableTool {
     boundedToolText(tool.resultText, 8000) && optionalToolFlag(tool.resultTruncated) &&
     boundedToolText(tool.errorText, 2000) && optionalToolFlag(tool.errorTruncated) &&
     isNullableString(tool.path) && isNullableString(tool.command) && optionalToolNumber(tool.offset) &&
-    optionalToolNumber(tool.limit) && optionalToolNumber(tool.timeout)
+    optionalToolNumber(tool.limit) && optionalToolNumber(tool.timeout) &&
+    (tool.target === undefined || isToolTarget(tool.target)) &&
+    (tool.dispatchAttempt === undefined || isDispatchAttempt(tool.dispatchAttempt))
 }
 
-function isTranscript(value: unknown): value is DurableTranscript {
+function isDispatchAttempt(value: unknown): value is NonNullable<OrchestrateTool['dispatchAttempt']> {
+  if (!value || typeof value !== 'object') return false
+  const { attemptId, script } = value as Record<string, unknown>
+  return isString(attemptId) && attemptId.length > 0 && attemptId.length <= 128 && optionalToolFlag(script)
+}
+
+function isScriptOutputObservation(value: unknown): value is ScriptOutputObservation {
+  if (!value || typeof value !== 'object') return false
+  const { state, preview, saveFailed } = value as Record<string, unknown>
+  if (!scriptPreviewStates.some(candidate => candidate === state) || typeof saveFailed !== 'boolean') return false
+  if (preview === undefined) return state !== 'finished' && state !== 'interrupted'
+  if (!preview || typeof preview !== 'object') return false
+  const { lines, lastOutputAt } = preview as Record<string, unknown>
+  return Array.isArray(lines) && lines.length > 0 && lines.length <= 5 &&
+    lines.every(line => isString(line) && line.length <= 512) && isPositiveInteger(lastOutputAt)
+}
+
+function isTranscript(value: unknown): value is OrchestrateTranscript {
   if (typeof value !== 'object' || value === null) return false
   const view = value as Record<string, unknown>
   return Array.isArray(view.messages) && view.messages.every(message => message && Number.isSafeInteger(message.entryId) &&
     (message.role === 'user' || message.role === 'assistant') && isString(message.text)) &&
-    (view.tools === undefined || (Array.isArray(view.tools) && view.tools.every(isDurableTool)))
+    (view.tools === undefined || (Array.isArray(view.tools) && view.tools.every(isOrchestrateTool)))
 }
 
 function isOptionalWorkflowOutputs(value: unknown): value is WorkflowOutputs | undefined {
   return value === undefined || (Array.isArray(value) && value.every(output => output && isString(output.id) && isString(output.path)))
 }
 
-function isDurableWorkflow(value: unknown): value is DurableWorkflow {
+function isConversationPhase(value: unknown): value is OrchestrateConversationPhase {
+  if (!value || typeof value !== 'object') return false
+  const entry = value as Record<string, unknown>
+  return isPositiveInteger(entry.conversationId) && typeof entry.phase === 'string' && phaseNames.has(entry.phase)
+}
+
+function isNodeExecution(value: unknown): value is OrchestrateNodeExecution {
+  if (!value || typeof value !== 'object' || !('kind' in value)) return false
+  const execution = value as Record<string, unknown>
+  if (execution.kind === 'native') return Number.isSafeInteger(execution.conversationId) && (execution.conversationId as number) > 0
+  if (execution.kind === 'external' || execution.kind === 'end') return execution.chatId === undefined || isString(execution.chatId)
+  if (execution.kind === 'script') return execution.pid === undefined || (Number.isSafeInteger(execution.pid) && (execution.pid as number) > 0)
+  return false
+}
+
+function isOrchestrateWorkflow(value: unknown): value is OrchestrateWorkflow {
   if (!value || typeof value !== 'object' || !('calls' in value) || !Array.isArray(value.calls)) return false
   const nodeStatuses = ['pending', 'planning', 'accepted', 'launched', 'succeeded', 'failed', 'unknown', 'waiting-child', 'completed']
   return value.calls.every(call => call && isString(call.callId) && isString(call.mapTitle) &&
@@ -352,12 +434,13 @@ function isDurableWorkflow(value: unknown): value is DurableWorkflow {
     (call.conversationId === undefined || (Number.isSafeInteger(call.conversationId) && call.conversationId > 0)) &&
     isOptionalWorkflowOutputs(call.outputs) && Array.isArray(call.nodes) && call.nodes.every((node: Record<string, unknown>) => node &&
       isString(node.nodeId) && isString(node.status) && nodeStatuses.includes(node.status) && isNullableString(node.attemptId) &&
+      (node.execution === undefined || isNodeExecution(node.execution)) &&
       (node.approved == null || node.approved === 'auto' || node.approved === 'manual') &&
       (node.collected === undefined || typeof node.collected === 'boolean') && isOptionalWorkflowOutputs(node.outputs) &&
       (node.latestReportBody === undefined || isString(node.latestReportBody))))
 }
 
-function isDurableConfirmation(value: unknown): value is DurableConfirmation {
+function isOrchestrateConfirmation(value: unknown): value is OrchestrateConfirmation {
   if (!value || typeof value !== 'object') return false
   const item = value as Record<string, unknown>
   return isString(item.confirmationId) && item.confirmationId.length > 0 && isString(item.title) && isString(item.message) &&
@@ -365,10 +448,12 @@ function isDurableConfirmation(value: unknown): value is DurableConfirmation {
       typeof item.expiresAt === 'number' && Number.isFinite(item.expiresAt))
 }
 
-function isDurableSnapshot(value: unknown): value is DurableSnapshot & Pick<DurableChat, 'chatId' | 'runId'> {
+function isOrchestrateSnapshot(value: unknown): value is OrchestrateSnapshot & Pick<OrchestrateChat, 'chatId' | 'runId'> {
   if (typeof value !== 'object' || value === null) return false
   const view = value as Record<string, unknown>
-  return isString(view.chatId) && isString(view.runId) && DURABLE_STATUSES.some(status => view.status === status) &&
+  return isString(view.chatId) && isString(view.runId) && ORCHESTRATE_STATUSES.some(status => view.status === status) &&
+    (view.conversationId === undefined || isPositiveInteger(view.conversationId)) &&
+    (view.focusedConversationId === undefined || isPositiveInteger(view.focusedConversationId)) &&
     typeof view.working === 'boolean' && isNullableString(view.streamingText) && isNullableString(view.inputCompleted) &&
     (view.inputFailure === undefined || (isErrorBody(view.inputFailure) &&
       'requestId' in view.inputFailure && isString(view.inputFailure.requestId))) &&
@@ -376,35 +461,36 @@ function isDurableSnapshot(value: unknown): value is DurableSnapshot & Pick<Dura
     (view.abortFailure === undefined || isErrorBody(view.abortFailure)) &&
     (view.releaseFailure === undefined || isErrorBody(view.releaseFailure)) &&
     (view.failure === undefined || isErrorBody(view.failure)) &&
-    (view.workflow === undefined || isDurableWorkflow(view.workflow)) &&
-    (view.confirmations === undefined || (Array.isArray(view.confirmations) && view.confirmations.every(isDurableConfirmation))) && isTranscript(view)
+    (view.workflow === undefined || isOrchestrateWorkflow(view.workflow)) &&
+    (view.phases === undefined || (Array.isArray(view.phases) && view.phases.every(isConversationPhase))) &&
+    (view.confirmations === undefined || (Array.isArray(view.confirmations) && view.confirmations.every(isOrchestrateConfirmation))) && isTranscript(view)
 }
 
-const durableBase = '/api/chats/pi-durable'
-const durableChatUrl = (chatId: string) => durableBase + '/' + encodeURIComponent(chatId)
-const durableHistoryUrl = durableBase + '/history'
+const orchestrateBase = '/api/chats/orchestrate'
+const orchestrateChatUrl = (chatId: string) => orchestrateBase + '/' + encodeURIComponent(chatId)
+const orchestrateHistoryUrl = orchestrateBase + '/history'
 
-export type DurableHistoryItem = {
+export type OrchestrateHistoryItem = {
   zoneId: string
   chatId: string
   name: string
   conversationId: number
-  status: DurableSnapshot['status'] | 'starting' | 'occupied'
+  status: OrchestrateSnapshot['status'] | 'starting' | 'occupied'
 }
 
-export type DurableTranscript = Pick<DurableSnapshot, 'messages' | 'tools'>
-export type DurableHistoryTranscript = DurableHistoryItem & DurableTranscript
+export type OrchestrateTranscript = Pick<OrchestrateSnapshot, 'messages' | 'tools'>
+export type OrchestrateHistoryTranscript = OrchestrateHistoryItem & OrchestrateTranscript & { transcriptConversationId?: number }
 
-function isHistoryItem(value: unknown): value is Omit<DurableHistoryItem, 'zoneId'> {
+function isHistoryItem(value: unknown): value is Omit<OrchestrateHistoryItem, 'zoneId'> {
   if (!value || typeof value !== 'object') return false
   const item = value as Record<string, unknown>
   return isString(item.chatId) && isString(item.name) && typeof item.conversationId === 'number' &&
     Number.isSafeInteger(item.conversationId) && item.conversationId > 0 &&
-    (item.status === 'starting' || item.status === 'occupied' || DURABLE_STATUSES.some(status => item.status === status))
+    (item.status === 'starting' || item.status === 'occupied' || ORCHESTRATE_STATUSES.some(status => item.status === status))
 }
 
-export function fetchActiveDurableChats() {
-  return request(durableBase, { cache: 'no-store' }, (value): value is { chats: DurableChat[] } => {
+export function fetchActiveOrchestrateChats() {
+  return request(orchestrateBase, { cache: 'no-store' }, (value): value is { chats: OrchestrateChat[] } => {
     return Boolean(value && typeof value === 'object' && 'chats' in value && Array.isArray(value.chats) &&
       value.chats.every(chat => isHistoryItem(chat) && 'runId' in chat && isString(chat.runId) &&
         (chat.status === 'ready' || chat.status === 'aborting' || chat.status === 'releasing' ||
@@ -412,31 +498,47 @@ export function fetchActiveDurableChats() {
   })
 }
 
-export function fetchDurableHistory() {
-  return request(durableHistoryUrl, undefined, (value): value is { chats: DurableHistoryItem[] } => {
+export function fetchOrchestrateHistory() {
+  return request(orchestrateHistoryUrl, undefined, (value): value is { chats: OrchestrateHistoryItem[] } => {
     return Boolean(value && typeof value === 'object' && 'chats' in value && Array.isArray(value.chats) && value.chats.every(chat => isHistoryItem(chat) && 'zoneId' in chat && isString(chat.zoneId)))
   })
 }
 
-export function fetchDurableTranscript(chatId: string) {
-  return request(durableHistoryUrl + '/' + encodeURIComponent(chatId), { cache: 'no-store' }, (value): value is DurableHistoryTranscript => {
-    return isHistoryItem(value) && 'zoneId' in value && isString(value.zoneId) && value.chatId === chatId && isTranscript(value)
+export function fetchOrchestrateTranscript(chatId: string, conversationId?: number) {
+  const query = conversationId === undefined ? '' : '?conversationId=' + conversationId
+  return request(orchestrateHistoryUrl + '/' + encodeURIComponent(chatId) + query, { cache: 'no-store' }, (value): value is OrchestrateHistoryTranscript => {
+    if (!isHistoryItem(value) || !('zoneId' in value) || !isString(value.zoneId) || value.chatId !== chatId) return false
+    const transcriptConversationId = (value as Record<string, unknown>).transcriptConversationId
+    return (transcriptConversationId === undefined || isPositiveInteger(transcriptConversationId)) &&
+      (conversationId === undefined || transcriptConversationId === conversationId) && isTranscript(value)
   })
 }
 
-export async function resumeDurableChat(chatId: string): Promise<ChatResult<DurableChat>> {
+export function fetchScriptOutputPreviews(chatId: string, attemptIds: string[], signal: AbortSignal) {
+  return request(orchestrateChatUrl(chatId) + '/script-output-previews', {
+    ...jsonInit('POST', { attemptIds }), cache: 'no-store',
+    signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
+  }, (value): value is { previews: Record<string, ScriptOutputObservation> } => {
+    if (!value || typeof value !== 'object' || !('previews' in value)) return false
+    const { previews } = value
+    return !!previews && typeof previews === 'object' && !Array.isArray(previews) &&
+      Object.entries(previews).every(([id, preview]) => attemptIds.includes(id) && isScriptOutputObservation(preview))
+  })
+}
+
+export async function resumeOrchestrateChat(chatId: string): Promise<ChatResult<OrchestrateChat>> {
   try {
-    const response = await fetch(durableChatUrl(chatId) + '/resume', { method: 'POST' })
+    const response = await fetch(orchestrateChatUrl(chatId) + '/resume', { method: 'POST' })
     const body = await response.json()
     if (isHistoryItem(body) && body.chatId === chatId && 'runId' in body && isString(body.runId)) {
       if ((response.status === 200 || response.status === 201) && (body.status === 'ready' || body.status === 'aborting')) {
-        return { kind: 'ok', value: body as DurableChat }
+        return { kind: 'ok', value: body as OrchestrateChat }
       }
       // The native startup was not confirmed, and Windows hasn't confirmed
       // exit either. Keep this run visible so the user can release it.
       if (response.status === 502 && body.status === 'failed' && 'failure' in body && isErrorBody(body.failure) &&
           'exitUnconfirmed' in body.failure && body.failure.exitUnconfirmed === true) {
-        return { kind: 'ok', value: body as DurableChat }
+        return { kind: 'ok', value: body as OrchestrateChat }
       }
     }
     if (!response.ok) {
@@ -447,21 +549,39 @@ export async function resumeDurableChat(chatId: string): Promise<ChatResult<Dura
   return { kind: 'unreachable' }
 }
 
-const DURABLE_INPUT_REJECTIONS = new Set(['durable-chat-not-found', 'durable-run-not-ready', 'invalid-durable-input', 'durable-input-rejected'])
+const ORCHESTRATE_INPUT_REJECTIONS = new Set(['orchestrate-chat-not-found', 'orchestrate-run-not-ready', 'invalid-orchestrate-input',
+  'orchestrate-input-rejected', 'orchestrate-input-unknown'])
 
-export async function sendDurableInput(chat: Pick<DurableChat, 'chatId' | 'runId'>, requestId: string, text: string): Promise<ChatResult<{ submissionId: number }>> {
-  const result = await request(durableChatUrl(chat.chatId) + '/input', jsonInit('POST', { runId: chat.runId, requestId, text }),
+export async function sendOrchestrateInput(chat: Pick<OrchestrateChat, 'chatId' | 'runId'>, requestId: string, text: string,
+  conversationId?: number): Promise<ChatResult<{ submissionId: number }>> {
+  const result = await request(orchestrateChatUrl(chat.chatId) + '/input',
+    jsonInit('POST', { runId: chat.runId, requestId, text, ...(conversationId === undefined ? {} : { conversationId }) }),
     (value): value is { submissionId: number } => {
       if (typeof value !== 'object' || value === null) return false
       const receipt = value as Record<string, unknown>
       return receipt.chatId === chat.chatId && receipt.runId === chat.runId && receipt.requestId === requestId &&
         typeof receipt.submissionId === 'number' && Number.isSafeInteger(receipt.submissionId) && receipt.submissionId > 0
     })
-  return result.kind === 'rejected' && !DURABLE_INPUT_REJECTIONS.has(result.code) ? { kind: 'unreachable' } : result
+  return result.kind === 'rejected' && !ORCHESTRATE_INPUT_REJECTIONS.has(result.code) ? { kind: 'unreachable' } : result
 }
 
-export function confirmDurableOperation(chat: Pick<DurableChat, 'chatId' | 'runId'>, confirmationId: string, approved: boolean, parameters?: Record<string, unknown>) {
-  return request(durableChatUrl(chat.chatId) + '/confirm', jsonInit('POST', {
+const ORCHESTRATE_FOCUS_REJECTIONS = new Set([
+  'orchestrate-chat-not-found', 'orchestrate-run-mismatch', 'orchestrate-run-not-ready', 'orchestrate-focus-unknown',
+  'orchestrate-focus-unavailable', 'orchestrate-focus-unconfirmed', 'invalid-orchestrate-focus',
+])
+
+export async function focusOrchestrateConversation(chat: Pick<OrchestrateChat, 'chatId' | 'runId'>, conversationId: number): Promise<ChatResult<{ conversationId: number }>> {
+  const result = await request(orchestrateChatUrl(chat.chatId) + '/focus', jsonInit('POST', { runId: chat.runId, conversationId }),
+    (value): value is { conversationId: number } => {
+      if (typeof value !== 'object' || value === null) return false
+      const receipt = value as Record<string, unknown>
+      return receipt.chatId === chat.chatId && receipt.runId === chat.runId && receipt.conversationId === conversationId
+    })
+  return result.kind === 'rejected' && !ORCHESTRATE_FOCUS_REJECTIONS.has(result.code) ? { kind: 'unreachable' } : result
+}
+
+export function confirmOrchestrateOperation(chat: Pick<OrchestrateChat, 'chatId' | 'runId'>, confirmationId: string, approved: boolean, parameters?: Record<string, unknown>) {
+  return request(orchestrateChatUrl(chat.chatId) + '/confirm', jsonInit('POST', {
     runId: chat.runId, confirmationId, approved, ...(parameters === undefined ? {} : { parameters }),
   }),
     (value): value is { confirmationId: string; approved: boolean } => {
@@ -472,9 +592,9 @@ export function confirmDurableOperation(chat: Pick<DurableChat, 'chatId' | 'runI
     })
 }
 
-export function operateDurableChat(chat: Pick<DurableChat, 'chatId' | 'runId'>, operation: 'abort' | 'release') {
+export function operateOrchestrateChat(chat: Pick<OrchestrateChat, 'chatId' | 'runId'>, operation: 'abort' | 'release') {
   const outcome = operation === 'abort' ? 'aborted' : 'released'
-  return request(durableChatUrl(chat.chatId) + '/' + operation, jsonInit('POST', { runId: chat.runId }),
+  return request(orchestrateChatUrl(chat.chatId) + '/' + operation, jsonInit('POST', { runId: chat.runId }),
     (value): value is { outcome: typeof outcome } => {
       if (typeof value !== 'object' || value === null) return false
       const receipt = value as Record<string, unknown>
@@ -482,18 +602,40 @@ export function operateDurableChat(chat: Pick<DurableChat, 'chatId' | 'runId'>, 
     })
 }
 
-export function observeDurableChats(chats: readonly DurableChat[], receive: (runId: string, snapshot: DurableSnapshot) => void, reconnect: () => void) {
+export function observeOrchestrateChats(chats: readonly OrchestrateChat[], receive: (runId: string, snapshot: OrchestrateSnapshot) => void, reconnect: () => void) {
   const expectedRuns = new Map(chats.map(chat => [chat.chatId, chat.runId]))
   const query = new URLSearchParams({ ids: [...expectedRuns.keys()].join(',') })
-  const source = new EventSource(durableBase + '/events?' + query)
-  // EventSource fires open both on the initial connection and after reconnecting.
-  source.addEventListener('open', reconnect)
-  source.addEventListener('snapshot', event => {
-    let value: unknown
-    try { value = JSON.parse(event.data) } catch { return }
-    if (isDurableSnapshot(value) && expectedRuns.get(value.chatId) === value.runId) receive(value.runId, value)
-  })
-  return () => source.close()
+  const url = orchestrateBase + '/events?' + query
+  let source: EventSource | undefined
+  function pause() {
+    source?.close()
+    source = undefined
+  }
+  function sync() {
+    // Safari can silently lose an OPEN stream while the page is suspended.
+    if (document.visibilityState === 'hidden') return pause()
+    if (source) return
+    const current = new EventSource(url)
+    source = current
+    // Both a fresh stream and a native reconnect need the missed transcript.
+    current.addEventListener('open', () => { if (source === current) reconnect() })
+    current.addEventListener('snapshot', event => {
+      if (source !== current) return
+      let value: unknown
+      try { value = JSON.parse(event.data) } catch { return }
+      if (isOrchestrateSnapshot(value) && expectedRuns.get(value.chatId) === value.runId) receive(value.runId, value)
+    })
+  }
+  document.addEventListener('visibilitychange', sync)
+  window.addEventListener('pagehide', pause)
+  window.addEventListener('pageshow', sync)
+  sync()
+  return () => {
+    document.removeEventListener('visibilitychange', sync)
+    window.removeEventListener('pagehide', pause)
+    window.removeEventListener('pageshow', sync)
+    pause()
+  }
 }
 
 /** 读取同一次创建当前阶段；成功只在后端确认就绪与提交之后出现。 */
@@ -530,6 +672,7 @@ export type HistoryLaunchOptions = {
   workspaceTarget?: 'default' | 'current' | null
   chatNameRule?: string | null
   input?: string | null
+  sendInitialMessage?: boolean
   retro?: NativeRecordSelector | null
 }
 
@@ -572,8 +715,6 @@ export async function saveChatMemo(chatId: string, memo: string): Promise<string
 export type ChatResumeResult = {
   failed: boolean
   message: string
-  target: Partial<Record<'workspaceId' | 'tabId' | 'paneId', string>>
-  agentName?: string
 }
 
 export async function resumeChat(record: NativeRecordSelector): Promise<ChatResumeResult> {
@@ -586,22 +727,13 @@ export async function resumeChat(record: NativeRecordSelector): Promise<ChatResu
   if (response.ok && outcome !== 'restored' && outcome !== 'unconfirmed') {
     throw new Error('unconfirmed outcome')
   }
-  const target: ChatResumeResult['target'] = {}
-  if ('target' in body && typeof body.target === 'object' && body.target !== null) {
-    for (const key of ['workspaceId', 'tabId', 'paneId'] as const) {
-      const value = (body.target as Record<string, unknown>)[key]
-      if (typeof value === 'string' && value.length > 0) target[key] = value
-    }
-  }
-  const agentName = 'agentName' in body && typeof body.agentName === 'string' && body.agentName.length > 0
-    ? body.agentName : undefined
-  return { failed: !response.ok || outcome !== 'restored', message: body.message, target, agentName }
+  return { failed: !response.ok || outcome !== 'restored', message: body.message }
 }
 
 export type ChiefOpenResult =
   | { kind: 'absent' }
   | { kind: 'starting' }
-  | { kind: 'durable'; chat: DurableChat }
+  | { kind: 'orchestrate'; chat: OrchestrateChat }
   | { kind: 'located'; message: string }
   | { kind: 'unavailable'; chatId: string; message: string }
 
@@ -615,11 +747,11 @@ export async function openChiefChat(): Promise<ChiefOpenResult> {
   if (typeof body.current?.phase !== 'string') throw new Error('unconfirmed authority')
   if (body.current.phase !== 'registered') return { kind: 'starting' }
   if (body.current.target?.kind === 'pi-durable' && typeof body.current.target.chatId === 'string') {
-    const active = await fetchActiveDurableChats()
-    if (active.kind !== 'ok') throw new Error('unconfirmed durable chief')
+    const active = await fetchActiveOrchestrateChats()
+    if (active.kind !== 'ok') throw new Error('unconfirmed orchestrate chief')
     const chat = active.value.chats.find(item => item.chatId === body.current.target.chatId)
-    return chat ? { kind: 'durable', chat }
-      : { kind: 'unavailable', chatId: body.current.target.chatId, message: '当前 durable chief 不在线，请从 pi-durable 历史恢复。' }
+    return chat ? { kind: 'orchestrate', chat }
+      : { kind: 'unavailable', chatId: body.current.target.chatId, message: '当前 chief 不在线，请从 orchestrate 历史恢复。' }
   }
   if (typeof body.current.chatId === 'string') {
     const reply = await fetch('/api/chief/locate', { method: 'POST' })

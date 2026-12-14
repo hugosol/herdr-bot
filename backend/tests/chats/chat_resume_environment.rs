@@ -55,8 +55,7 @@ registry_file = 'zones.json'
 storage_file = 'tasks.json'
 metadata_file = 'options.toml'
 [suites]
-definition_file = 'suites.json'
-dap_directory = 'native catalog/dap'
+directory = 'suites'
 [sessions]
 history_file = 'history.json'
 "#, herdr.executable().display())).unwrap();
@@ -143,22 +142,21 @@ fn native(root: &Path, herdr: &HerdrFixture, agent: &str, id: &str) -> PathBuf {
     file
 }
 fn assert_suite_args(agent: &str, args: &[Value], suite: &Path, root: &Path, revision: &str) {
-    let config_flag = if agent == "pi" { "--pi-suite-config" } else { "--config" };
-    let config = args.windows(2).find(|pair| pair[0] == config_flag).unwrap()[1].as_str().unwrap();
-    let manifest: Value = serde_json::from_slice(&fs::read(config).unwrap()).unwrap();
-    let mut expected = if agent == "pi" {
+    let mut expected = vec![json!("--no-extensions"), json!("--no-skills"),
+        json!("--skill"), json!(suite.parent().unwrap().join("native skill"))];
+    if agent == "pi" {
+        let config = args.windows(2).find(|pair| pair[0] == "--pi-suite-config").unwrap()[1].as_str().unwrap();
+        let manifest: Value = serde_json::from_slice(&fs::read(config).unwrap()).unwrap();
         assert_eq!(manifest, json!({"version":1,"codemode":"on","mcpServers":{}}));
-        vec![json!("--no-extensions"), json!("--no-skills"), json!("--extension"), json!(suite),
+        expected.extend([json!("--extension"), json!(suite),
             json!("--extension"), json!("builtin:mcp"), json!("--extension"), json!("builtin:tool-search"),
-            json!("--no-prompt-templates"), json!(config_flag), json!(config)]
+            json!("--no-prompt-templates"), json!("--pi-suite-config"), json!(config)]);
     } else {
-        assert_eq!(manifest["skills"]["enabled"], false);
-        assert!(manifest.get("debug").is_none());
-        let plugin = Path::new(config).parent().unwrap();
-        let dap: Value = serde_json::from_slice(&fs::read(plugin.join("dap.json")).unwrap()).unwrap();
+        let plugin = args.windows(2).find(|pair| pair[0] == "--plugin-dir").unwrap()[1].as_str().unwrap();
+        let dap: Value = serde_json::from_slice(&fs::read(Path::new(plugin).join("dap.json")).unwrap()).unwrap();
         assert_eq!(dap, json!({"adapters":{"resume-adapter":{"command":format!("adapter-{revision}"), "languages":["rust"]}}}));
-        vec![json!("--no-extensions"), json!(config_flag), json!(config), json!("--plugin-dir"), json!(plugin), json!("--extension"), json!(suite)]
-    };
+        expected.extend([json!("--plugin-dir"), json!(plugin), json!("--extension"), json!(suite)]);
+    }
     expected.extend([json!("--extension"), json!(root.join(format!("{agent}-fixed-{revision}.ts"))),
         json!("--extension"), json!(root.join(format!("{agent}-b-{revision}.ts"))),
         json!("--extension"), json!(root.join(format!("{agent}-connect-bot-{revision}.ts")))]);
@@ -172,26 +170,25 @@ async fn restore_uses_frozen_model_and_suite_id_with_current_resources() {
         let herdr = HerdrFixture::new("source latest environment herdr");
         configure(root.path(),&herdr);
         catalog(root.path(),agent,"old",true);
-        let old_suite_entry = root.path().join("first-suite.ts");
-        let current_suite_entry = root.path().join("current-suite.ts");
-        let mut suites = Vec::new();
-        for (id, entry) in [("first-suite", &old_suite_entry), ("current-suite", &current_suite_entry)] {
-            fs::write(entry, "export default function () {}\n").unwrap();
-            let label = if agent == "pi" { "Pi" } else { "OMP" };
-            let mut declaration = json!({"id":format!("{id}-{agent}"),"name":format!("{id} · {label}"),"harness":agent,"extensions":[entry]});
-            if agent == "pi" {
-                declaration["codemode"] = json!("on");
-            } else {
-                declaration["dap"] = json!(["resume-adapter"]);
-            }
-            suites.push(declaration);
-        }
-        let dap_directory = root.path().join("native catalog/dap");
-        let write_dap = |command: &str| {
-            common::write_suite_resource(&dap_directory, "resume-adapter", json!({"command":command, "languages":["rust"]}));
+        let write_entry = |id: &str, entry: &str| {
+            let mut definition = json!({"name":id,"harness":agent,"skills":["native skill"],"extensions":[entry]});
+            if agent == "pi" { definition["codemode"] = json!("on"); }
+            let package = common::write_suite(&root.path().join("suites"), &format!("{id}-{agent}"), definition);
+            let path = package.join(entry);
+            fs::write(&path, "export default function () {}\n").unwrap();
+            path
         };
-        if agent == "omp" { write_dap("adapter-old"); }
-        fs::write(root.path().join("suites.json"), json!({"suites":suites}).to_string()).unwrap();
+        let write_dap = |entry: &Path, command: &str| {
+            fs::write(entry.with_file_name("dap.json"), json!({"adapters":{
+                "resume-adapter":{"command":command,"languages":["rust"]}
+            }}).to_string()).unwrap();
+        };
+        let old_suite_entry = write_entry("first-suite", "first-suite.ts");
+        let current_suite_entry = write_entry("current-suite", "current-suite.ts");
+        if agent == "omp" {
+            write_dap(&old_suite_entry, "adapter-old");
+            write_dap(&current_suite_entry, "adapter-current");
+        }
         let file = native(root.path(),&herdr,agent,"native-full-identity-001");
         let panel = Panel::start(root.path(), &herdr);
         let zones = post(&panel,"/api/zones",json!({"id": root.path(), "path":root.path()})).await;
@@ -216,13 +213,10 @@ async fn restore_uses_frozen_model_and_suite_id_with_current_resources() {
         let edited = request_json_over_tcp(panel.addr,"PUT",&format!("/api/tasks/{id}"),Some(&preset.to_string())).await;
         assert_eq!(edited.status,200,"{}",edited.body);
         drop(panel);
-        let updated_suite_entry = root.path().join("updated-first-suite.ts");
-        fs::write(&updated_suite_entry, "export default function () {}\n").unwrap();
-        suites[0]["extensions"] = json!([updated_suite_entry]);
-        fs::write(root.path().join("suites.json"), json!({"suites":suites}).to_string()).unwrap();
+        let updated_suite_entry = write_entry("first-suite", "updated-first-suite.ts");
         catalog(root.path(),agent,"current",true);
         let panel = Panel::start(root.path(), &herdr);
-        if agent == "omp" { write_dap("adapter-current"); }
+        if agent == "omp" { write_dap(&updated_suite_entry, "adapter-current"); }
         let offset = herdr.calls().len();
         let chat = herdr.chat_registration("native-full-identity-001");
         let result = post(&panel,"/api/chats/resume",chat.selection("native-full-identity-001", agent)).await;
@@ -267,12 +261,13 @@ async fn manual_agent_and_suite_overrides_survive_switch_and_restart() {
     configure(root.path(), &herdr);
     catalog(root.path(), "omp", "saved", true);
     herdr.set_workspaces(json!([{"workspace_id":"w-target","label":"bot-playground"}]));
-    let pi_extension = root.path().join("chosen-pi-suite.ts");
+    let suites = root.path().join("suites");
+    common::write_suite(&suites, "saved-omp", json!({"name":"Saved","harness":"omp"}));
+    let pi = common::write_suite(&suites, "chosen-pi", json!({
+        "name":"Chosen","harness":"pi","codemode":"on","extensions":["chosen-pi-suite.ts"]
+    }));
+    let pi_extension = pi.join("chosen-pi-suite.ts");
     fs::write(&pi_extension, "export default function () {}\n").unwrap();
-    fs::write(root.path().join("suites.json"), json!({"suites":[
-        {"id":"saved-omp","name":"Saved · OMP","harness":"omp"},
-        {"id":"chosen-pi","name":"Chosen · Pi","harness":"pi","codemode":"on","extensions":[pi_extension]}
-    ]}).to_string()).unwrap();
     let panel = Panel::start(root.path(), &herdr);
     post(&panel, "/api/zones", json!({"id":"chat-zone","path":root.path()})).await;
     let mut preset = task("omp", "Source");
@@ -308,13 +303,18 @@ async fn manual_agent_and_suite_overrides_survive_switch_and_restart() {
     let history_path = root.path().join("history.json");
     let raw = "  \t保留\r\n\n  ";
     let mut primary = None;
-    for (index, (session, input, suite)) in [("native-raw-options", Some(raw), None),
-        ("native-empty-options", Some(""), Some("chosen-pi")), ("native-no-input", None, None)].into_iter().enumerate() {
+    for (index, (session, input, suite, send)) in [
+        ("native-raw-options", Some(raw), None, true),
+        ("native-empty-options", Some(""), Some("chosen-pi"), true),
+        ("native-no-input", None, None, true),
+        ("native-start-only", None, Some("chosen-pi"), false),
+    ].into_iter().enumerate() {
         let file = native(root.path(), &herdr, "pi", session);
         let preview = post(&panel, preview_url, json!({"zone":"chat-zone","taskId":source,"agent":"pi","suite":suite})).await;
         let mut request = json!({"zone":"chat-zone","taskId":source,"agent":"pi","suite":suite,
             "model":"pi-model","thinking":"high","skill":null,"chatNo":preview["chatNo"],"expectedName":preview["name"]});
         if let Some(input) = input { request["input"] = json!(input); }
+        if !send { request["sendInitialMessage"] = json!(false); }
         let offset = herdr.calls().len();
         let created = post(&panel, "/api/chats", request).await;
         let done = finish_creation(&panel, created["id"].as_str().unwrap()).await;
@@ -330,7 +330,9 @@ async fn manual_agent_and_suite_overrides_survive_switch_and_restart() {
         let rows: Value = serde_json::from_slice(&fs::read(&history_path).unwrap()).unwrap();
         let row = rows["sessions"].as_array().unwrap().iter().find(|row| row["chatId"] == chat.chat_id).unwrap();
         assert_eq!(row["sourceTaskId"], source);
-        let mut expected = json!({"agent":"pi","taskType":"normal","role":"standalone",
+        assert_eq!(done["inputSubmitted"], send);
+        assert_eq!(calls[offset..].iter().any(|call| call["kind"] == "agent_prompt"), send);
+        let mut expected = json!({"agent":"pi","taskType":"normal","role":"standalone","sendInitialMessage":send,
             "trigger":{"model":"pi-model","thinking":"high","skill":null,"prompt":"INITIAL ONLY"},
             "providerModel":"provider/launch-model","suite":suite,"zoneId":"chat-zone","workspaceName":"bot-playground",
             "workspaceTarget":"default","chatNameRule":"{agent} {chat.no}","origin":{"kind":"task"}});
@@ -365,6 +367,7 @@ async fn manual_agent_and_suite_overrides_survive_switch_and_restart() {
     let result = post(&panel, "/api/chats/resume", chat.selection("native-raw-options", "pi")).await;
     assert_eq!(result["outcome"], "restored");
     assert_eq!(result["degradations"], json!([]));
+    assert_eq!(result["message"], "已恢复会话。");
     assert_eq!(herdr.chat_registration("native-raw-options").chat_id, chat.chat_id);
     let calls = herdr.calls();
     let started = calls[offset..].iter().find(|call| call["kind"] == "agent_start").unwrap();
@@ -453,7 +456,7 @@ async fn entrypoint_case(agent: &str, broken: &str, failure: &str) {
     assert_eq!(serde_json::from_str::<Value>(&rejected.body).unwrap()["code"], "extension-entrypoint-invalid");
     assert_eq!(herdr.calls().len(), after_resume);
     assert_eq!(result["outcome"], "restored");
-    assert!(result["message"].as_str().unwrap().contains("恢复存在降级"));
+    assert_eq!(result["message"], format!("已恢复，以下扩展未加载：{broken}。"));
     let items = result["degradations"].as_array().unwrap();
     assert_eq!(items.len(), 1);
     assert_eq!(items[0]["element"], "extension");
@@ -511,6 +514,7 @@ async fn connect_only_explicit_environment_still_requires_admission() {
         let result: Value = serde_json::from_str(&response.body).unwrap();
         assert_eq!(result["outcome"], "unconfirmed");
         assert_eq!(result["stage"], "confirm");
+        assert_eq!(result["message"], "恢复结果未确认，请先检查 Herdr，避免重复启动。");
         assert_eq!(result["progress"]["conversationConfirmed"], false);
         let items = result["degradations"].as_array().unwrap();
         assert_eq!(items.len(), 2);
@@ -715,6 +719,11 @@ async fn missing_source_and_deleted_task_load_only_connect_bot_without_guessing(
             let result = post(&panel, "/api/chats/resume", chat_selection(&chat_id, id, agent)).await;
             assert_eq!(herdr.chat_registration(id).chat_id, chat_id);
             assert_eq!(result["outcome"], "restored", "{agent}/{scenario}: {result}");
+            assert_eq!(result["message"], if scenario == "deleted" {
+                "来源 Task 已删除，已使用默认环境恢复。"
+            } else {
+                "未记录会话环境配置，已使用默认环境恢复。"
+            });
             assert_eq!(result["degradations"].as_array().unwrap().len(), 1, "{result}");
             let degradation = &result["degradations"][0];
             assert_eq!(degradation["element"], "extensions");
@@ -780,21 +789,18 @@ async fn history_reads_only_resolve_workspace_names_without_any_persistent_enric
     assert!(!history_file.exists(), "empty history read initialized persistence");
 }
 
-// P46/S2: a readable, selected Suite is not a broken authority document.
-// Removing its declared extension after actual launch must not admit Resume to
-// the default-discovery path. The native cross-repo runner separately verifies
-// both faults against the installed host.
+// Resume must reject a broken native document but leave extension discovery to the agent.
 #[tokio::test]
 async fn resume_rejects_unavailable_declared_suite_resources_before_starting() {
     let root = TempDir::new("unavailable declared suite resource");
     let herdr = HerdrFixture::new("unavailable suite herdr");
     configure(root.path(), &herdr);
     catalog(root.path(), "omp", "valid", true);
-    let entry = root.path().join("declared-available.ts");
+    let package = common::write_suite(&root.path().join("suites"), "selected-omp", json!({
+        "name":"Selected", "harness":"omp", "extensions":["declared-available.ts"]
+    }));
+    let entry = package.join("declared-available.ts");
     fs::write(&entry, "export default function () {}\n").unwrap();
-    fs::write(root.path().join("suites.json"), json!({"suites":[{
-        "id":"selected-omp", "name":"Selected · OMP", "harness":"omp", "extensions":[entry]
-    }]}).to_string()).unwrap();
     let session = "native-declared-resource-001";
     native(root.path(), &herdr, "omp", session);
     let panel = Panel::start(root.path(), &herdr);
@@ -809,25 +815,38 @@ async fn resume_rejects_unavailable_declared_suite_resources_before_starting() {
     unregister(&panel, &chat).await;
     let history_path = root.path().join("history.json");
     let before = fs::read(&history_path).unwrap();
-    fs::remove_file(entry).unwrap();
+    fs::remove_file(&entry).unwrap();
+    let dap = package.join("dap.json");
+    fs::write(&dap, r#"{"adapters":false}"#).unwrap();
     let offset = herdr.calls().len();
     let reply = post_json_over_tcp(panel.addr, "/api/chats/resume", &chat.selection(session, "omp").to_string()).await;
     let response: Value = serde_json::from_str(&reply.body).unwrap();
     let calls = herdr.calls();
     assert!(reply.status >= 400 && response["outcome"] == "failed" && response["stage"] == "settings",
         "{response}; observed host calls: {:?}", &calls[offset..]);
-    assert!(response["message"].as_str().unwrap().contains("declared-available.ts"), "{response}");
+    assert_eq!(response["code"], "task-suite-invalid", "{response}");
     assert!(response["target"].is_null(), "{response}");
     assert!(!calls[offset..].iter().any(|c| matches!(c["kind"].as_str(), Some("tab_create" | "agent_start" | "agent_prompt"))), "{calls:?}");
+    assert_eq!(fs::read(&history_path).unwrap(), before);
+
+    fs::remove_file(dap).unwrap();
+    let restored = post(&panel, "/api/chats/resume", chat.selection(session, "omp")).await;
+    assert_eq!(restored["outcome"], "restored");
+    assert_eq!(restored["degradations"], json!([]));
+    let calls = herdr.calls();
+    let start = calls[offset..].iter().find(|call| call["kind"] == "agent_start").unwrap();
+    let args = start["args"].as_array().unwrap();
+    assert!(args.windows(2).any(|pair| pair == [json!("--extension"), json!(entry)]), "{args:?}");
     assert_eq!(fs::read(history_path).unwrap(), before);
 }
 
-// New Chats ignore broken source Task storage but fail closed on missing
-// environment resources. Legacy history retains its native discovery fallback.
+// New Chats ignore broken source Task storage but require a valid selected
+// package. Legacy history retains its native discovery fallback.
 #[tokio::test]
 async fn resume_distinguishes_snapshot_failures_from_legacy_degradation() {
     for agent in ["pi", "omp"] {
-        for mechanism in ["tasks-corrupt", "tasks-unreadable", "catalog-parse", "catalog-unreadable", "suite-invalid", "suite-invalid-legacy", "connect-missing-entry", "connect-missing-file"] {
+        for mechanism in ["tasks-corrupt", "tasks-corrupt-legacy", "tasks-unreadable", "catalog-parse", "catalog-unreadable", "suite-invalid", "suite-invalid-legacy", "connect-missing-entry", "connect-missing-file"] {
+            let legacy = mechanism.ends_with("-legacy");
             let root = TempDir::new("resume storage failures");
             let herdr = HerdrFixture::new("resume storage failure herdr");
             configure(root.path(), &herdr);
@@ -838,12 +857,13 @@ async fn resume_distinguishes_snapshot_failures_from_legacy_degradation() {
             let zones = post(&panel, "/api/zones", json!({"id": root.path(), "path":root.path()})).await;
             let zone = zones["zones"][0]["id"].as_str().unwrap();
             let mut preset = task(agent, "Source");
-            let label = if agent == "pi" { "Pi" } else { "OMP" };
-            let mut suite = json!({"id":format!("chosen-{agent}"),"name":format!("Chosen Suite · {label}"),"harness":agent});
-            if agent == "pi" { suite["codemode"] = json!("on"); }
+            let suite_id = format!("chosen-{agent}");
+            let suites = root.path().join("suites");
             if mechanism.starts_with("suite-invalid") {
-                fs::write(root.path().join("suites.json"), json!({"suites":[suite]}).to_string()).unwrap();
-                preset["suite"] = json!(format!("chosen-{agent}"));
+                let mut suite = json!({"name":"Chosen Suite","harness":agent});
+                if agent == "pi" { suite["codemode"] = json!("on"); }
+                common::write_suite(&suites, &suite_id, suite);
+                preset["suite"] = json!(suite_id);
             }
             let saved = post(&panel, "/api/tasks", preset).await;
             let source = saved["tasks"][0]["id"].as_str().unwrap();
@@ -854,7 +874,7 @@ async fn resume_distinguishes_snapshot_failures_from_legacy_degradation() {
             let history_bytes = fs::read(&path).unwrap();
             let mut rows: Value = serde_json::from_slice(&history_bytes).unwrap();
             assert_eq!(rows["sessions"][0]["sourceTaskId"], source);
-            let history_bytes = if mechanism == "suite-invalid-legacy" {
+            let history_bytes = if legacy {
                 rows["sessions"][0].as_object_mut().unwrap().remove("launchOptions").unwrap();
                 let legacy = serde_json::to_vec(&rows).unwrap();
                 fs::write(&path, &legacy).unwrap();
@@ -867,7 +887,7 @@ async fn resume_distinguishes_snapshot_failures_from_legacy_degradation() {
             let connect = root.path().join(format!("{agent}-connect-bot-failures.ts"));
             let affected = match mechanism {
                 "connect-missing-file" => connect.clone(),
-                "suite-invalid" | "suite-invalid-legacy" => root.path().join("suites.json"),
+                "suite-invalid" | "suite-invalid-legacy" => suites.join(&suite_id).join("suite.json"),
                 mechanism if mechanism.starts_with("tasks") => root.path().join("tasks.json"),
                 _ => root.path().join("options.toml"),
             };
@@ -894,23 +914,35 @@ async fn resume_distinguishes_snapshot_failures_from_legacy_degradation() {
             let result: Value = serde_json::from_str(&response.body).unwrap();
             let calls = herdr.calls();
             let resume_calls = &calls[offset..];
-            if !mechanism.starts_with("tasks") && mechanism != "suite-invalid-legacy" {
+            if !mechanism.starts_with("tasks") && !legacy {
                 assert_eq!(response.status, 502, "{agent}/{mechanism}: {result}");
                 assert_eq!(result["outcome"], "failed");
                 assert_eq!(result["stage"], "settings");
-                assert_eq!(result["code"], if mechanism == "suite-invalid" { "task-suite-invalid" } else { "connect-bot-unavailable" });
+                let (code, message) = if mechanism == "suite-invalid" {
+                    ("task-suite-invalid", "恢复失败，Suite 不可用。")
+                } else {
+                    ("connect-bot-unavailable", "恢复失败，connect-bot 不可用。")
+                };
+                assert_eq!(result["code"], code);
+                assert!(result["message"].as_str().unwrap().starts_with(message), "{result}");
                 assert!(resume_calls.is_empty());
             } else {
                 assert_eq!(response.status, 200, "{agent}/{mechanism}: {result}");
                 assert_eq!(result["outcome"], "restored");
                 assert_eq!(herdr.chat_registration(id).chat_id, chat.chat_id);
                 let flag = if agent == "omp" { "--resume" } else { "--session" };
-                let expected = if mechanism == "suite-invalid-legacy" {
+                let expected = if legacy {
+                    let (expected_reason, message) = if mechanism == "suite-invalid-legacy" {
+                        ("Suite 配置", "原 Suite 不可用，已使用默认环境恢复。")
+                    } else {
+                        ("无法读取来源 Task", "无法读取来源 Task，已使用默认环境恢复。")
+                    };
+                    assert_eq!(result["message"], message, "{result}");
                     assert_eq!(result["degradations"].as_array().unwrap().len(), 1, "{result}");
                     let warning = &result["degradations"][0];
                     assert_eq!(warning["element"], "extensions");
                     let reason = warning["reason"].as_str().unwrap();
-                    assert!(reason.contains(source) && reason.contains("Suite 配置"), "{result}");
+                    assert!(reason.contains(source) && reason.contains(expected_reason), "{result}");
                     assert!(warning["strategy"].as_str().unwrap().contains("connect-bot"), "{result}");
                     json!(["--extension",connect,flag,file])
                 } else {

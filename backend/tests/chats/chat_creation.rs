@@ -665,8 +665,10 @@ fn is_six_lowercase_hex_characters(value: &str) -> bool {
 ///   minimal/low/medium/high/xhigh/max（不接受 off）。
 /// - `deepseek/deepseek-flash`：OMP 为 low/high/max；Pi 的 map 把 minimal/medium 置为 null，
 ///   因而支持 off/low/high/max。
-/// Pi 的合法级别不含 `auto`；四组样例使用的级别都落在各自 agent / model 的能力集合内。
-const EXPLICIT_LAUNCH_CASES: [(&str, &str, &str, [&str; 4]); 4] = [
+/// 当前 OMP 与 Pi 1.10.0 的可用思考级别上限为 max。
+const EXPLICIT_LAUNCH_CASES: [(&str, &str, &str, [&str; 4]); 6] = [
+    ("omp", "gpt-6.3-astra", "max", ["--model", "openai-codex/gpt-6.3-astra", "--thinking", "max"]),
+    ("pi", "gpt-6.3-astra", "max", ["--model", "openai-codex/gpt-6.3-astra", "--thinking", "max"]),
     (
         "omp",
         "gpt-6.1-sol",
@@ -806,7 +808,7 @@ async fn assert_launch_from_public_entry(
     finished
 }
 
-/// P14 / P16 / P17：公开入口保存的 omp / pi 与两个显式模型，在受控 Herdr 的外部启动记录中
+/// P14 / P16 / P17：公开入口保存的 omp / pi 与显式模型，在受控 Herdr 的外部启动记录中
 /// 使用完整 provider / model 与适用的 thinking 原生参数；Pi 的级别不含 auto。
 #[tokio::test(flavor = "multi_thread")]
 async fn explicit_agents_and_models_reach_herdr_as_native_launch_arguments() {
@@ -944,6 +946,7 @@ async fn invalid_launch_overrides_are_rejected_before_side_effects_without_savin
             (json!({"model": "default"}), "task-thinking-requires-default-model"),
             (json!({"model": "deepseek-flash"}), "task-thinking-unsupported"),
             (json!({"model": "missing-model"}), "task-model-invalid"),
+            (json!({"model": "missing-model", "sendInitialMessage": false}), "task-model-invalid"),
             (json!({"thinking": "missing-thinking"}), "task-thinking-invalid"),
             (json!({"model": ""}), "task-model-invalid"),
             (json!({"thinking": ""}), "task-thinking-invalid"),
@@ -1081,29 +1084,31 @@ async fn app_launch_uses_task_environment_and_selected_terminal_without_tui_file
     }
     config.tasks.metadata_file = storage.path().join("task-options.toml");
     fs::write(&config.tasks.metadata_file, toml::to_string(&catalog).unwrap()).unwrap();
-    config.suites.definition_file = storage.path().join("suites.json");
+    config.suites.directory = storage.path().join("suites");
     config.suites.generated_directory = storage.path().join("generated-suites");
-    config.suites.mcp_directory = storage.path().join("mcp");
-    common::write_suite_resource(&config.suites.mcp_directory, "omp-fixture", json!({"command":"./controlled-omp", "args":["./literal"]}));
-    common::write_suite_resource(&config.suites.mcp_directory, "pi-fixture", json!({"command":"controlled-pi", "cwd":"work"}));
-    let pi_skill = storage.path().join("selected Pi skill");
+    let omp = common::write_suite(&config.suites.directory, "paired-omp", json!({
+        "name":"Paired","harness":"omp","extensions":["omp-test-suite.ts"]
+    }));
+    let pi = common::write_suite(&config.suites.directory, "paired-pi", json!({
+        "name":"Paired","harness":"pi","extensions":["pi-test-suite.ts"],
+        "skills":["selected Pi skill"],"prompts":["pi-fixture-prompt.md"],"codemode":"only"
+    }));
+    fs::write(omp.join("mcp.json"), r#"{"mcpServers":{"omp-fixture":{"command":"./controlled-omp","args":["./literal"]}}}"#).unwrap();
+    fs::write(pi.join("mcp.json"), r#"{"mcpServers":{"pi-fixture":{"command":"controlled-pi","cwd":"work"}}}"#).unwrap();
+    let pi_skill = pi.join("selected Pi skill");
     fs::create_dir(&pi_skill).unwrap();
     fs::write(pi_skill.join("SKILL.md"), "---\nname: selected-pi\ndescription: A selected native skill\n---\nSkill body\n").unwrap();
-    let pi_prompt = storage.path().join("pi-fixture-prompt.md");
+    let pi_prompt = pi.join("pi-fixture-prompt.md");
     fs::write(&pi_prompt, "A Pi prompt template; do not expand automatically.\n").unwrap();
-    for entry in ["omp-test-suite.ts", "pi-test-suite.ts"] { fs::write(storage.path().join(entry), "// owned resource").unwrap(); }
-    fs::write(&config.suites.definition_file, json!({"suites":[
-        {"id":"paired-omp","name":"Paired · OMP","harness":"omp","extensions":["omp-test-suite.ts"],"mcp":["omp-fixture"]},
-        {"id":"paired-pi","name":"Paired · Pi","harness":"pi","extensions":["pi-test-suite.ts"],"mcp":["pi-fixture"],
-            "skills":["selected Pi skill"],"prompts":["pi-fixture-prompt.md"],"codemode":"only"}
-    ]}).to_string()).unwrap();
+    fs::write(omp.join("omp-test-suite.ts"), "// owned resource").unwrap();
+    fs::write(pi.join("pi-test-suite.ts"), "// owned resource").unwrap();
     let server = TestServer::start(&config).await;
     let dir = storage.path().join("alpha");
     fs::create_dir(&dir).unwrap();
     let zone = register(&server, &dir).await;
-    for (index, (agent, thinking, placement, space, manifest_name)) in [
-        ("omp", "high", "current", "space-current", "omp-skills.json"),
-        ("pi", "xhigh", "default", "space-default", "pi-suite.json"),
+    for (index, (agent, thinking, placement, space, package)) in [
+        ("omp", "high", "current", "space-current", &omp),
+        ("pi", "xhigh", "default", "space-default", &pi),
     ].into_iter().enumerate() {
         let task = save_task(&server, json!({"name":format!("App {agent}"),"chatName":"{task.name}","agent":agent,
             "model":"gpt-6.1-sol","thinking":thinking,"suite":format!("paired-{agent}"),"skill":"teach","prompt":"Literal {unknown}"})).await;
@@ -1127,37 +1132,37 @@ async fn app_launch_uses_task_environment_and_selected_terminal_without_tui_file
         let argv = tab["options"]["argv"].as_array().unwrap();
         assert_eq!(argv[8], agent);
         assert_eq!(&argv[9..13], &[json!("--model"), json!("openai-codex/gpt-6.1-sol"), json!("--thinking"), json!(thinking)]);
-        // The native argv must point to a real manifest under the owned temp
-        // directory, not a generated file left beside the checked-in fixtures.
-        let manifest = argv.iter().filter_map(Value::as_str).map(Path::new)
-            .find(|path| path.file_name().is_some_and(|name| name == manifest_name))
-            .unwrap_or_else(|| panic!("native argv missing {manifest_name}: {argv:?}"));
-        assert!(manifest.is_file() && manifest.starts_with(storage.path().join(format!("generated-suites/paired-{agent}"))),
-            "expected an isolated Suite manifest, found {}", manifest.display());
+        assert!(argv.contains(&json!("--no-skills")));
+        let suite_arg = [json!("--extension"), json!(package.join(format!("{agent}-test-suite.ts")))];
+        assert!(argv.windows(2).any(|pair| pair == suite_arg), "{argv:?}");
+        let generated = config.suites.generated_directory.join(format!("paired-{agent}"));
         if agent == "pi" {
-            assert!(argv.contains(&json!("--no-skills")));
+            let config = argv.windows(2).find(|pair| pair[0] == "--pi-suite-config").unwrap();
+            let manifest = Path::new(config[1].as_str().unwrap());
+            assert!(manifest.starts_with(&generated) && manifest.ends_with("pi-suite.json"), "{argv:?}");
             assert!(argv.contains(&json!("--no-prompt-templates")));
-            let skill_arg = [json!("--skill"), json!(fs::canonicalize(&pi_skill).unwrap())];
+            let skill_arg = [json!("--skill"), json!(pi_skill)];
             let prompt_arg = [json!("--prompt-template"), json!(pi_prompt)];
             assert!(argv.windows(2).any(|pair| pair == skill_arg));
             assert!(argv.windows(2).any(|pair| pair == prompt_arg));
             let delivered: Value = serde_json::from_slice(&fs::read(manifest).unwrap()).unwrap();
             assert_eq!(delivered, json!({"version":1,"codemode":"only","mcpServers":{
-                "pi-fixture":{"command":"controlled-pi", "cwd":storage.path().join("mcp").join("work")}
+                "pi-fixture":{"command":"controlled-pi", "cwd":pi.join("work")}
             }}));
         } else {
             assert!(!argv.contains(&json!("--skill")));
             assert!(!argv.contains(&json!("--prompt-template")));
-            let mcp_dir = manifest.parent().unwrap().join("mcp");
-            let mcp_arg = [json!("--extension"), json!(mcp_dir)];
-            assert!(argv.windows(2).any(|pair| pair == mcp_arg));
+            assert!(!argv.contains(&json!("--config")));
+            let mcp_dir = argv.windows(2).filter(|pair| pair[0] == "--extension")
+                .map(|pair| Path::new(pair[1].as_str().unwrap()))
+                .find(|path| path.starts_with(&generated) && path.ends_with("mcp"))
+                .unwrap_or_else(|| panic!("missing generated MCP package: {argv:?}"));
             let delivered: Value = serde_json::from_slice(&fs::read(mcp_dir.join(".mcp.json")).unwrap()).unwrap();
             assert_eq!(delivered, json!({"mcpServers":{
-                "omp-fixture":{"command":storage.path().join("mcp").join("controlled-omp"), "args":["./literal"]}
+                "omp-fixture":{"command":omp.join("controlled-omp"), "args":["./literal"]}
             }}));
         }
         let paths = argv[9..argv.len() - 1].iter().filter_map(Value::as_str).filter_map(|s| Path::new(s).file_name()?.to_str()).collect::<Vec<_>>();
-        assert!(paths.contains(&format!("{agent}-test-suite.ts").as_str()), "{paths:?}");
         let connect_bot = format!("{agent}-connect-bot.ts");
         assert_eq!(paths.iter().filter(|name| **name == connect_bot.as_str()).count(), 1, "{paths:?}");
         assert!(paths.contains(&format!("{agent}-model-cost.ts").as_str()), "{paths:?}");
@@ -1215,11 +1220,34 @@ async fn app_launch_uses_task_environment_and_selected_terminal_without_tui_file
 // trusted Chat registration and an authenticated acknowledgment for the same launch.
 #[tokio::test(flavor = "multi_thread")]
 async fn session_identity_fork_groups_initial_input_requires_the_current_launch_ready_and_is_sent_once() {
+    assert_current_launch_ready(false).await;
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+#[tokio::test(flavor = "multi_thread")]
+async fn tui_launch_accepts_a_native_agent_below_the_foreground_launcher() {
+    assert_current_launch_ready(true).await;
+}
+
+async fn assert_current_launch_ready(child_owner: bool) {
+    struct OwnedChild(std::process::Child);
+    impl Drop for OwnedChild {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            self.0.wait().expect("reap owned native process");
+        }
+    }
+    let child = child_owner.then(|| OwnedChild(Command::new("node")
+        .args(["-e", "setInterval(() => {}, 1000)"])
+        .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null()).spawn().expect("start owned native process")));
+    let owner_pid = child.as_ref().map_or(43127, |child| child.0.id());
+    let foreground_pid = if child_owner { std::process::id() } else { owner_pid };
     let herdr = HerdrFixture::new("associated task launch");
     let storage = TempDir::new("associated task storage");
     let cwd = storage.path().join("alpha");
     let session = "native-associated-omp";
-    herdr.set_behavior(json!({"manual_launch_events":true,"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":session},"foreground_cwd":cwd,"launch_pid":43127}));
+    herdr.set_behavior(json!({"manual_launch_events":true,"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":session},"foreground_cwd":cwd,"launch_pid":owner_pid,"foreground_pid":foreground_pid}));
     struct NoPowerOff;
     impl herdr_bot::PowerOff for NoPowerOff {
         fn power_off(&self) -> Result<(), herdr_bot::PowerOffFailure> { panic!("launch must not authorize power-off") }
@@ -1242,7 +1270,7 @@ async fn session_identity_fork_groups_initial_input_requires_the_current_launch_
     let launch = export_value("HERDR_BOT_LAUNCH_ID=");
     let target = export_value("HERDR_BOT_LAUNCH_TARGET_ID=");
     let report = |session: &str, kind: &str, launch: &str, target: &str| json!({
-        "sessionId":session,"kind":kind,"data":{"launchId":launch,"targetId":target,"agentType":"omp","cwd":cwd,"pid":43127}
+        "sessionId":session,"kind":kind,"data":{"launchId":launch,"targetId":target,"agentType":"omp","cwd":cwd,"pid":owner_pid}
     });
     for wrong in [report(session,"launch_ready",&launch,"wrong-target"), report(session,"launch_ready","old-launch",&target), report("another-native-chat","launch_ready",&launch,&target)] {
         let rejected = post_json_over_tcp(server.addr(), "/api/sessions/events", &wrong.to_string()).await;
@@ -1295,7 +1323,7 @@ async fn session_identity_fork_groups_initial_input_requires_the_current_launch_
         assert_eq!(response.status, 200, "{}", response.body);
     }
     let wrong = json!({"kind":"register", "sessionId":session, "data":{
-        "cwd":cwd, "agentType":"omp", "pid":43127,
+        "cwd":cwd, "agentType":"omp", "pid":owner_pid,
         "launch":{"launchId":launch, "targetId":"wrong-target"},
     }});
     let rejected = post_json_over_tcp(address, "/api/sessions/events", &wrong.to_string()).await;
@@ -1306,7 +1334,7 @@ async fn session_identity_fork_groups_initial_input_requires_the_current_launch_
     assert_eq!(snapshot().await, before, "unrelated registration and rejected proof must not admit the launch");
 
     let registration = ChatCredentials::register(address, session, json!({
-        "cwd":cwd, "agentType":"omp", "pid":43127,
+        "cwd":cwd, "agentType":"omp", "pid":owner_pid,
         "launch":{"launchId":launch, "targetId":target},
     })).await;
     assert!(creation(&server, &id).await.get("chatId").is_none(), "unconfirmed credentials do not bind the launch");
@@ -2686,6 +2714,32 @@ async fn session_identity_fork_groups_waits_for_the_started_tui_agent_kind() {
     let prompts = calls_of_kind(&inputs.herdr, "agent_prompt");
     assert_eq!(prompts.len(), 1);
     assert_eq!(common::prompt_body(&prompts[0]), "Only submit once");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn start_only_ignores_initial_actions_but_preserves_launch_options() {
+    let inputs = input_fixture("start only").await;
+    let task = save_task(&inputs.server, input_task(Some("teach"), "${missing-resource}")).await;
+    let task_id = task["id"].as_str().unwrap();
+    let preview = preview(&inputs.server, &inputs.zone, task_id).await;
+    let mut body = create_body(&inputs.zone, task_id, &serde_json::from_str(&preview.body).unwrap(), "unsent draft");
+    body["sendInitialMessage"] = json!(false);
+    body["skill"] = json!("removed-skill");
+    body["model"] = json!("gpt-6.1-sol");
+    let response = create(&inputs.server, body).await;
+    assert_eq!(response.status, 202, "{}", response.body);
+    let accepted: Value = serde_json::from_str(&response.body).unwrap();
+    let finished = wait_stage(&inputs.server, accepted["id"].as_str().unwrap(), "succeeded").await;
+    assert_eq!(finished["inputSubmitted"], false);
+    assert!(calls_of_kind(&inputs.herdr, "agent_prompt").is_empty());
+    let history = get_over_tcp(inputs.server.addr(), "/api/chats/history").await;
+    let history: Value = serde_json::from_str(&history.body).unwrap();
+    let options = &history["sessions"][0]["records"][0]["launchOptions"];
+    assert_eq!(options["sendInitialMessage"], false);
+    assert_eq!(options["trigger"]["model"], "gpt-6.1-sol");
+    assert_eq!(options["trigger"]["skill"], "removed-skill");
+    assert!(options.get("input").is_none());
+    assert_eq!(read_task(&inputs.server, task_id).await["skill"], "teach");
 }
 
 #[tokio::test(flavor = "multi_thread")]

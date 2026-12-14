@@ -78,6 +78,8 @@ cd "$BOT" || exit 1
 | 单个后端目标的开发反馈 | 例如 `cargo test --manifest-path backend/Cargo.toml --test zone_commit` |
 | 单个前端文件或当前改动的开发反馈 | `npm --prefix frontend test -- tests/zones/git/diff.test.ts` 或 `npm --prefix frontend test -- --changed` |
 
+运行 pi-durable 宿主、读取历史或启动原生编排的测试需要与部署相同的 `pi-durable/dist/cli.mjs`。首次在 worktree 中运行或依赖变更后，先执行 `npm --prefix pi-durable ci --engine-strict`；首次构建和每次修改宿主源码或依赖后执行 `npm --prefix pi-durable run build`。原生 workflow 模块仍需单独提供。
+
 完整后端回归优先使用并行入口，一次执行即可；原生 Cargo 全量入口保留作对照和回退。定向检查和浏览器分层检查用于开发反馈，交付验收使用对应的完整入口。
 
 ### Herdr 宿主选择专项（S1／S3）
@@ -766,7 +768,7 @@ CLI 安全与故障代理定向回归：`CHIEF_RECOVERY_TOOLKIT="$TOOLKIT_WT" py
 通过 npm 脚本运行，保留网络护栏；直接调用 Vitest／Playwright 会绕过 npm hook。脚本定义以 [package.json](../../frontend/package.json) 为准。
 
 - Vitest 的环境和并发见 [vitest.config.ts](../../frontend/vitest.config.ts)。组件使用 jsdom，纯逻辑测试可使用 Node；保持测试文件 VM 隔离，调整 worker 数而非关闭隔离。
-- Suite 技能说明的页面断言须区分最终技能白名单与原生目录发现：排除未选中技能不等于不扫描默认目录；空清单仍表示禁用技能。
+- Suite 页面须区分宿主原生发现范围和一次性路径检查。两宿主都用路径列表，Pi 可递归，OMP 只查指定目录及直接子目录。检查结果不是技能清单或持续可用状态。
 - 浏览器调度见 [playwright.config.ts](../../frontend/playwright.config.ts)。文件内并行场景保持每个用例独占服务、可变存储和 Herdr 副本；浏览器由 Playwright 按 worker 复用。
 - 资源受限或诊断并发问题时，给浏览器入口追加 `-- --workers=1`；Vitest 可追加 `-- --maxWorkers=4` 等覆盖参数。
 - 用 `elementFromPoint` 核对 SVG 连线等真实绘制时，先将目标滚入视口；`toBeVisible` 不保证元素位于视口内，不能直接作为命中测试的前提。
@@ -792,7 +794,22 @@ CLI 安全与故障代理定向回归：`CHIEF_RECOVERY_TOOLKIT="$TOOLKIT_WT" py
 
 ## Suite 配置与 Task API 格式
 
-按 [Task 选择与引用保护](../../meta-data/docs/usage.md#task-单-suite-选择与引用保护) 和 [单宿主 Suite 决策](../adr/0020-single-harness-suite-types.md) 准备夹具。每份 Suite 只属于一个 `harness`；跨宿主对照用两份 Suite，且不可把 Task 的旧 `extensions` 当作有效配置。定义接受不证明原生资源已加载。浏览器的 Pi 启动／恢复参数检查单独保留 `builtin:mcp`、`builtin:tool-search`、适用的 `builtin:codemode` 和固定 `pi-suite` 的预期，不把内建扩展误当作缺失的文件入口。测试不授权迁移用户部署数据。
+按 [Suite 包格式](../../meta-data/docs/usage.md#suite-包格式) 和 [ADR 0024](../adr/0024-portable-suite-packages.md) 准备独占夹具。每个包写入 `<directory>/<id>/suite.json`，只属于一个 `harness`。按需在同一目录写原生文件。不要使用 `suites.json`、集中资源 ID 或 Task 的旧 `extensions` 字段。仅迁移测试可使用旧清单，禁止操作真实部署或用户认证。
+
+从 `$BOT` 运行定向检查：
+
+```powershell
+node --test scripts/migrate-suites.test.mjs
+cargo test --manifest-path backend/Cargo.toml --test suites --test suite_references --test suite_assembly
+npm --prefix frontend run test:browser:build -- suites/ --workers=1
+```
+
+- 迁移用独占临时目录。核对旧文件的原始字节备份、稳定 ID、相对路径和未解析的本机配置键。已有目标或备份时不得覆盖。Task、历史和认证不参与转换。
+- 在页面和 HTTP 分别核对同名包、跨宿主拒绝、坏包隔离、原文修复和 Task 引用保护。两份草稿改不同文件时保留双方结果。竞争创建、改写或删除同一文件时检查 `409` 和未丢失的草稿。删除包不删用户资料。
+- 为路径检查准备存在的空目录、目录内的坏技能和缺失入口。只有入口问题应触发相应路径警告。核对诊断不改文件、不执行命令，移走外部资源不引入新的启动前拒绝。另用损坏的定义、未知配置键和不能发布必要配置的目录核对装配失败。
+- Pi 的启动和恢复参数分别检查 `builtin:mcp`、`builtin:tool-search`、适用的 `builtin:codemode` 和固定 `pi-suite`。不要把内建扩展当作文件入口。
+
+以下跨仓专项只适用于支持包格式与文件编辑请求的 tester 版本。若仍写旧清单或依赖旧白名单、集中选项、入口预检，记录为未验证。不要给产品加兼容路径。按[配对发起](#配对-task-发起ready-与初始输入s1s2s3)及[双端恢复](#同一历史-chat-的双端恢复s1s3)的隔离要求，分别记录 TUI 和 App 上 OMP、Pi 的实际原生行为。一次启动的参数不能证明另一端通过。
 
 ## 首批 Suite 原生发现与实现命令
 
@@ -800,7 +817,7 @@ CLI 安全与故障代理定向回归：`CHIEF_RECOVERY_TOOLKIT="$TOOLKIT_WT" py
 
 ## OMP Suite 四语言 LSP 真实验收
 
-`python "$TESTER/run.py" --herdr-bot-worktree "$BOT" test-real-herdr-suite-lsp` 拥有 P37/P38 的 S4 专项；S1 缺程序声明反馈由 `frontend/browser-tests/suites/suiteLsp.spec.ts` 覆盖，S2/S3 生成产物由 `backend/tests/suites/suite_omp_lsp.rs` 补充。后两者不替代真实服务启动。先构建当前 worktree 后端；四种服务、相关语言运行环境及 OMP／Herdr 必须已经安装好，runner 不安装、不提权、不修改 PATH，不用源码 CLI／SDK 或 Pi 替代已交付的 OMP 入口。
+`python "$TESTER/run.py" --herdr-bot-worktree "$BOT" test-real-herdr-suite-lsp` 拥有 P37/P38 的 S4 专项；S1 包内 LSP 配置及检查反馈见 `frontend/browser-tests/suites/suiteLsp.spec.ts` 覆盖，S2/S3 生成产物由 `backend/tests/suites/suite_omp_lsp.rs` 补充。后两者不替代真实服务启动。先构建当前 worktree 后端；四种服务、相关语言运行环境及 OMP／Herdr 必须已经安装好，runner 不安装、不提权、不修改 PATH，不用源码 CLI／SDK 或 Pi 替代已交付的 OMP 入口。
 
 ```powershell
 cargo build --manifest-path "$BOT/backend/Cargo.toml" --bin herdr-bot
@@ -821,9 +838,11 @@ python "$TESTER/run.py" --herdr-bot-worktree "$BOT" test-real-herdr-suite-lsp `
 
 ## Suite 装配发布与链接安全验收
 
-`backend/tests/suites/suite_assembly.rs` 拥有 P34/P36 和 P35 的装配发布部分，入口仅为既有公开 Task／Chat HTTP 与独占部署目录（S2/S3），不增加测试专用产品 API。常规 `cargo test --manifest-path backend/Cargo.toml --test suite_assembly` 检查资源消失、Windows 独占读锁造成的真实不可读失败、未拥有文件保留，以及同 Suite／不同 Suite 的两套独立 LSP 与 MCP 配置哨兵；核对 MCP 原生资源包与技能配置、LSP 共属本次装配树，技能源路径保持在原位置，返回的 `--extension` 指向该包。外部 Herdr 夹具在启动效果处受控阻塞；第二个启动必须仍能取得完整产物，随后重读两套最终清单、释放门闩并等待公开完成状态，确保文件协调不跨外部效果。观察失败也先释放门闩并等待已接受的所属命令，原始错误与清理错误分开保留。这些夹具不是原生 agent 消费证据；P35 并发真实启动消费由独立专项负责。
+用 `cargo test --manifest-path backend/Cargo.toml --test suite_assembly` 和独占生成根核对公开发起结果、交给 Herdr 的参数及落盘字节。配置写入前后均保留自有源文件、旧版本和未受管文件作为对照。
 
-非空技能的原路径成功发布属于默认回归，不依赖 `HERDR_BOT_MANUAL_SYMLINKS`、第二盘或 Windows 链接权限，也不能标为 ignored 后宣称完整通过。验证同 Suite／不同 Suite 并发启动中的独立源技能正文、相对资产和配置，失败只清理本次拥有的配置产物，保留源资源、旧产物及未拥有文件。
+- 没选 Suite，或 OMP 只选技能和扩展时，用普通文件阻挡生成目录。发起仍应交付原路径，不产生缓存或链接。Pi 有 Suite 时仍须生成 `pi-suite.json`。
+- 同一 ID 和相同输出并发启动，应读到同一个完整版本。更改工具配置后应使用新版本，旧版本字节不变。不同 ID 即使输出相同也不能共用目录。单独核对 OMP MCP 使用原生插件根变量时的私有目录。
+- 阻塞第一个 Herdr 外部调用，验证第二个启动仍能取得完整产物。核对 `--extension` 指向含 `.mcp.json` 的包，`--plugin-dir` 指向相应的 LSP 或 DAP 配置。结束时释放阻塞，观察已接受命令的最终状态。失败不得破坏旧产物、源资源和未受管文件。缓存不能绕过持久化对链接和重解析点的限制。
 
 受控启动夹具不证明原生 agent 消费；完整交付仍需下述真实 OMP／Pi 场景，并记录实际已安装宿主及 OS 进程身份。OMP 使用现有全局安装，不部署新宿主构建；原生最终技能列表与真实消费不可由配置文件存在推断。完整后端回归使用 `node scripts/test-backend.mjs`。
 
@@ -831,7 +850,7 @@ python "$TESTER/run.py" --herdr-bot-worktree "$BOT" test-real-herdr-suite-lsp `
 
 `python "$TESTER/run.py" --herdr-bot-worktree "$BOT" test-real-herdr-suite-skills` 专项覆盖 P5/P6/P7/P8/P10/P15 的 OMP 技能场景，必须先构建当前 worktree 的 herdr-bot 后端。它经公开 Task／Chat HTTP → 真实 Herdr → **现有全局安装的 OMP** 正常交付入口运行，不直接调用源码 CLI、SDK 或替代 MCP manager。依赖均须预先具备，runner 不改全局安装或 PATH、不提权、不修改开发者模式；不修改 OMP 源码、不构建或部署新的宿主。`--omp-package` 只声明已有安装包，不替换实际入口。Windows PTY 会从注册表重建 PATH，单独给父进程添加 PATH 前缀或放置另一份构建产物不能可靠指定宿主。runner 保留 OS 实际进程的 ExecutablePath 与 CommandLine，结合原有安装入口／包身份及实际技能消费核对运行身份；版本或文件哈希本身不能证明 Herdr 实际运行了所声明的安装。
 
-验收检查现有 `--config` 对 `skills` 的高优先级局部覆盖：每次启动从所选集合重新取得有效直接子技能，生成最终名称 `includeSkills` 白名单，七个已有 `enable*` 来源开关均为 `false`、`ignoredSkills` 为 `[]`，有效名称为空时 `enabled: false`。核对原生最终可用列表及真实源路径，而不是要求默认目录完全未被扫描；不得把扫描行为与最终技能列表隔离混为一谈。原生 MCP、LSP、agent、扩展和项目指令不因技能覆盖而关闭。
+使用安装版 OMP 的 `--no-skills` 和重复 `--skill`。准备目录自身、直接子目录及更深层的不同技能，另选具体 `SKILL.md`。在原生列表和实际读取中核对路径及内容：OMP 发现自身与直接子目录，不递归到更深层。对照 Pi 递归发现及遇到当前目录技能后停止下探的行为。空数组和未选 Suite 分别验收。不能把生成名称白名单或后端扫描当作成功条件。
 
 ```powershell
 cargo build --manifest-path "$BOT/backend/Cargo.toml" --bin herdr-bot
@@ -841,13 +860,13 @@ python "$TESTER/run.py" --herdr-bot-worktree "$BOT" test-real-herdr-suite-skills
   --backend (Join-Path $env:CARGO_TARGET_DIR 'debug/herdr-bot.exe')
 ```
 
-默认 `--scenario selected` 创建独立根引用／声明相对路径／含空格的技能集合及名称含 `*` 的技能，在两个不同 Chat cwd 中实际 `read skill://...` 读取技能正文、scripts、references 与资产；第二次发起前向显式来源集合新增技能，验证后续发现将其纳入；未声明目录中的技能不参与。用户／项目／managed 默认技能、已加载插件的同名错误正文及可被错误通配符匹配的技能均为独立哨兵；原生最终列表必须排除它们。第二次启动还核对第一次的配置未被改写。受控回环模型检查原生最终技能列表，只要求真实 read／write 工具执行预定动作；通过实际原生 `xd://mcp__native_probe` 调用取得字面结果，并核对 MCP 服务器记录的 `tools/call`。同次先验证 OMP Suite 的空及非空 `prompts` 字段均被 API 拒绝，再观察另一份 Pi Suite 的模板哨兵未注入 OMP、原生 `AGENTS.md` 指令仍在。这里只证明协议与资源消费机制，不证明真实模型自主遵循业务职责。
+`--scenario selected` 在两个不同 Chat cwd 中实际用 `read skill://...` 读取技能正文、脚本和资产。使用含空格的包相对路径及本机配置键，另放未选来源哨兵。第二次发起前在集合中新增直接子技能，核对原生发现变化。重名及无效成员由宿主处理，不要求后端报错。另用 `xd://mcp__native_probe` 核对真实调用和服务器 `tools/call` 记录，确认原生项目指令仍在，Pi 模板未进入 OMP。受控回环模型只证明协议和资源消费。
 
 runner 隔离 HOME／APPDATA／XDG、agent 配置与会话、命名 Herdr server、动态回环模型／后端和源／生成目录，不读取用户凭据或已有 Chat；静态页面使用测试拥有的占位文件，因为本入口不承担 S1 页面验收。正常及失败路径持续消费服务日志、停止所属进程，持有真实 MCP 进程句柄确认退出；证据 JSON 分开保留原始错误和清理错误。输出指向独占 Temp 的 `evidence.json`，保留实际请求／响应、公开入口结果、MCP wire、来源 revision／diff／哈希、源路径、配置产物及原始日志，不在仓库生成验收报告。
 
 技能直接引用源路径，不需要链接权限或手动 opt-in。必须在不能创建符号链接的普通 Windows 环境实际消费非空技能及相对资源，参数检查不能代替成功证据。`--scenario empty` 是独立的较窄场景：无需建链接，验证明确空技能 Suite 的技能过滤、原生 MCP 实际调用、模板省略及原生指令保留，**不能**替代 selected 场景或证明非空技能／资产消费。缺任何真实依赖或必要宿主能力，完整专项仍是阻塞／未验证。
 
-公开启动的受控失败回归为 `cargo test --manifest-path backend/Cargo.toml --test suite_omp_skills`，使用真实 Windows 独占共享锁制造预览后不可读资源，以及普通文件阻塞生成目录；检查 HTTP 明确拒绝且 Herdr 无调用。这些负例不需要 symlink 权限，不替代 S4 成功证据。
+`cargo test --manifest-path backend/Cargo.toml --test suite_omp_skills` 用于定向检查。路径可解析但目录缺失时，验证启动仍传原路径。若宿主不能加载，保留真实原生诊断，不把参数交付当作消费成功。
 
 ## OMP Suite 原生 MCP 真实消费验收
 
@@ -864,7 +883,7 @@ foreach ($scenario in @('central', 'precedence', 'empty', 'full', 'unreachable')
 }
 ```
 
-- `central`：空项目通过集中引用调用服务器，核对真实文件字节、声明相对 cwd／根引用命令及项目文件未改变。
+- `central`：空项目通过包内 `mcp.json` 调用服务器，核对真实文件字节、声明相对 cwd／根引用命令及项目文件未改变。
 - `precedence`：用户、项目、Suite 同次实际调用；独立指定项目同名胜者、等价异名只连一次、不同参数分别连接，以及项目禁用和用户 denylist 均不启动；另读原生 `/mcp list` 确认来源。
 - `empty`：明确空增量下用户／项目服务器实际调用，原生来源未关闭。
 - `full`：实际工具调用、资源列举和读取、服务器 instructions、`/mcp list/resources/prompts/notifications` 原生管理报告、prompt 获取及正文投递分别观察；通知后三个 catalog 真正刷新，资源 URI／prompt 描述改变，新工具实际可调用。不能以工具桥接或旧终端文字充当管理报告。
@@ -887,7 +906,7 @@ python "$TESTER/run.py" --herdr-bot-worktree "$BOT" test-real-herdr-suite-extens
 
 验收核对没有生成扩展包链接或 `omp-extensions.json`，来源文件字节不变且固定扩展仍加载。输出的独占 Temp `evidence.json` 保留源入口、公开 HTTP 结果、原生模型请求／工具结果、源码与可执行文件哈希、原始日志和分开的清理错误。此空技能专项不需要符号链接权限；任何真实依赖缺失或工具消费失败均非零退出并记为未验证，配置列表存在或普通套件通过不能替代原生直接加载的 S4 成功证据。
 
-P46 的扩展负例入口为 `cargo test --manifest-path backend/Cargo.toml --test suite_omp_extensions`：真实 Windows 独占共享锁阻止实际源入口读取，经公开预览／启动 HTTP 检查明确拒绝且 Herdr 无调用。装配器只检查入口可读性，不遍历包内资产或 node_modules；模块／资产由原生宿主从源目录读取。负例不需要链接权限，不代替上述真实成功场景。
+`cargo test --manifest-path backend/Cargo.toml --test suite_omp_extensions` 用于检查入口传递。入口不可用时分别取证手动检查和实际启动。后端不在启动时打开入口或遍历包内资产，实际模块加载由宿主负责。
 
 ## Pi Suite 启动开发烟测
 

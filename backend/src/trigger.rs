@@ -82,9 +82,17 @@ struct CallBot {
     zone_id: String,
     input: String,
     file_inputs: Vec<FileInput>,
-    task_launch: Option<chats::ChatLaunchSnapshot>,
+    task_launch: Option<TaskLaunchSnapshot>,
     #[serde(default)]
     parameters: BTreeMap<String, Value>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum TaskLaunchSnapshot {
+    #[cfg(windows)]
+    Chief(crate::pi_durable::ChiefLaunchSnapshot),
+    Herdr(chats::ChatLaunchSnapshot),
 }
 
 #[derive(Deserialize)]
@@ -256,6 +264,7 @@ impl From<chats::ChatPreparationError> for ActionError {
 impl From<runs::RunError> for ActionError {
     fn from(error: runs::RunError) -> Self {
         match error {
+            runs::RunError::Preflight(error) if error.has_code("durable-workflow-not-configured") => Self::new("durable-workflow-not-configured", error.message()),
             runs::RunError::Preflight(error) => Self::new("run-preflight-rejected", error.message()),
             runs::RunError::Failed(value) => Self::new("map-preparation-failed", value["message"].as_str().unwrap_or("无法准备 Trigger Map。")),
             _ => Self::new("map-preparation-failed", "无法准备 Trigger Map。"),
@@ -263,14 +272,16 @@ impl From<runs::RunError> for ActionError {
     }
 }
 
-enum PreparedCall {
-    Task(chats::BotChat),
+enum PreparedCall<'a> {
+    Task(chats::BotChat, Option<&'a chats::ChatLaunchSnapshot>),
+    #[cfg(windows)]
+    Chief(crate::pi_durable::PreparedLaunch),
     Map(String, RunPreflightRequest),
     Script { script: String, zone: String, input: String, files: Vec<ResolvedFile> },
 }
 
 impl CallBot {
-    async fn prepare(&self, state: &AppState) -> Result<PreparedCall, ActionError> {
+    async fn prepare(&self, state: &AppState, edited: bool) -> Result<PreparedCall<'_>, ActionError> {
         let bot = bots::resolve_bot(&state.bot_directory, &self.bot_id)
             .map_err(|error| ActionError::new(error.code, error.message))?;
         let mut manager_task_id = self.manager_task_id.as_deref();
@@ -299,8 +310,15 @@ impl CallBot {
         if !self.parameters.is_empty() && bot.map_file.is_none() {
             return Err(ActionError::new("parameters-unsupported", "只有 Map 型 Bot 接受命名参数。"));
         }
-        let mut files = Vec::with_capacity(self.file_inputs.len());
-        for file in &self.file_inputs {
+        let send_initial_message = match &self.task_launch {
+            Some(TaskLaunchSnapshot::Herdr(snapshot)) => snapshot.send_initial_message,
+            #[cfg(windows)]
+            Some(TaskLaunchSnapshot::Chief(snapshot)) => snapshot.send_initial_message,
+            None => true,
+        };
+        let inputs = if send_initial_message { self.file_inputs.as_slice() } else { &[] };
+        let mut files = Vec::with_capacity(inputs.len());
+        for file in inputs {
             let root = state.zones.resolve(file.zone_id.trim()).await
                 .map_err(|error| ActionError::new(error.code(), error.message()))?;
             let path = file.path.resolve(&root).map_err(|error| ActionError::new(error.code(), error.message()))?;
@@ -323,7 +341,26 @@ impl CallBot {
         }
         let task_id = bot.task_id.filter(|id| !id.trim().is_empty())
             .ok_or_else(|| ActionError::new("task-bot-required", "Bot 缺少有效的 Task、Map 或脚本目标。"))?;
-        Ok(PreparedCall::Task(chats::BotChat { task_id, zone: self.zone_id.clone(), input: self.input.clone(), files }))
+        if edited && self.task_launch.is_none() {
+            return Err(ActionError::new("task-launch-required", "修改 Task 型 Bot 的动作时必须保存完整的发起选项。"));
+        }
+        use crate::tasks::{Agent, TaskType};
+        let task = state.tasks.get(&task_id).await.map_err(|error| ActionError::new(error.code(), error.message()))?;
+        let native_chief = task.task_type == TaskType::Chief && task.agent == Agent::PiDurable;
+        let input = if send_initial_message { self.input.clone() } else { String::new() };
+        let chat = chats::BotChat { task, zone: self.zone_id.clone(), input, files };
+        let snapshot_mismatch = || ActionError::new("task-launch-agent-mismatch", "Task 发起选项必须与目标 Task 的发起类型匹配。");
+        match self.task_launch.as_ref() {
+            #[cfg(windows)]
+            Some(TaskLaunchSnapshot::Chief(snapshot)) if native_chief => crate::pi_durable::prepare_chief_bot(state, chat, Some(snapshot)).await
+                .map(PreparedCall::Chief).map_err(Into::into),
+            #[cfg(windows)]
+            None if native_chief => crate::pi_durable::prepare_chief_bot(state, chat, None).await
+                .map(PreparedCall::Chief).map_err(Into::into),
+            Some(TaskLaunchSnapshot::Herdr(snapshot)) if !native_chief => Ok(PreparedCall::Task(chat, Some(snapshot))),
+            None if !native_chief => Ok(PreparedCall::Task(chat, None)),
+            _ => Err(snapshot_mismatch()),
+        }
     }
 }
 
@@ -331,13 +368,13 @@ impl Action {
     async fn validate_launch(&self, state: &AppState, edited: bool) -> Result<(), ActionError> {
         let call = match self {
             Self::CallBot(call) => call,
-            Self::SendMessage { target, .. } => return target.require_herdr(state)
+            Self::SendMessage { target, .. } => return target.validate(state)
                 .map_err(|error| ActionError::new(error.code(), error.message())),
         };
-        match call.prepare(state).await? {
-            PreparedCall::Task(_) if edited && call.task_launch.is_none() =>
-                Err(ActionError::new("task-launch-required", "修改 Task 型 Bot 的动作时必须保存完整的发起选项。")),
-            PreparedCall::Task(chat) => chat.validate(state, call.task_launch.as_ref()).await.map_err(Into::into),
+        match call.prepare(state, edited).await? {
+            PreparedCall::Task(chat, snapshot) => chat.validate(state, snapshot).await.map_err(Into::into),
+            #[cfg(windows)]
+            PreparedCall::Chief(_) => crate::pi_durable::validate_chief_runtime(state).map_err(Into::into),
             PreparedCall::Map(map, input) => runs::validate_map_start(state, &map, &input).await.map(drop).map_err(Into::into),
             PreparedCall::Script { script, .. } => scripts::validate_binding(state, &script)
                 .map_err(|message| ActionError::new("script-binding-rejected", message)),
@@ -377,7 +414,9 @@ impl ActionDiagnostic<'_> {
             },
             Err(error) => {
                 let (run, reason) = match error {
+                    runs::RunError::PreparedRejected { id, failure } if failure.has_code("durable-workflow-not-configured") => (id.as_str(), "durable-workflow-not-configured"),
                     runs::RunError::PreparedRejected { id, .. } => (id.as_str(), "run-preflight-rejected"),
+                    runs::RunError::Preflight(error) if error.has_code("durable-workflow-not-configured") => ("-", "durable-workflow-not-configured"),
                     runs::RunError::Preflight(_) => ("-", "run-preflight-rejected"),
                     _ => ("-", "run-preparation-failed"),
                 };
@@ -449,18 +488,26 @@ async fn execute_action(
     let diagnostic = ActionDiagnostic {
         rule: id, condition, ordinal, target_kind: "bot_id", target: bot_id,
     };
-    let prepared = match call.prepare(state).await {
+    let prepared = match call.prepare(state, false).await {
         Ok(prepared) => prepared,
         Err(error) => return diagnostic.stop(error.code, ChatLaunchEffect::NotStarted, None),
     };
-    let chat = match prepared {
-        PreparedCall::Task(chat) => chat,
+    let (chat, snapshot) = match prepared {
+        PreparedCall::Task(chat, snapshot) => (chat, snapshot),
+        #[cfg(windows)]
+        PreparedCall::Chief(launch) => return match crate::pi_durable::launch_chief_bot(state, launch).await {
+            Ok(chat_id) => diagnostic.stop("chat-launch-confirmed", ChatLaunchEffect::Started, Some(&chat_id)),
+            Err(error) => {
+                diagnostic.record("chat-launch-failed", error.effect, error.chat_id.as_deref(), error.fallback, error.reason);
+                error.fallback.map(FallbackMatch::ChatLaunch)
+            }
+        },
         PreparedCall::Map(map, input) => return diagnostic.map_result(runs::start_map(state, map, input, id).await),
         PreparedCall::Script { script, zone, input, files } => {
             return execute_script(state, diagnostic, script, zone, input, files).await;
         }
     };
-    let launch = match chat.launch(state.clone(), call.task_launch.as_ref()).await {
+    let launch = match chat.launch(state.clone(), snapshot).await {
         Ok(launch) => launch,
         Err(error) => {
             let error = ActionError::from(error);

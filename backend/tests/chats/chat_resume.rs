@@ -308,7 +308,9 @@ async fn session_identity_fork_groups_online_and_retained_offline_registration_b
         assert_eq!(snapshot["sessions"][0]["online"], online);
         let reply = request_resume(addr, selection.clone()).await;
         assert_eq!(reply.status, 409, "{}", reply.body);
-        assert_eq!(serde_json::from_str::<Value>(&reply.body).unwrap()["code"], "session-occupied");
+        let body: Value = serde_json::from_str(&reply.body).unwrap();
+        assert_eq!(body["code"], "session-occupied");
+        assert_eq!(body["message"], "此会话仍被占用，请结束接入或等待登记释放后再恢复。");
         assert!(herdr.calls().is_empty());
     }
     assert_eq!(old.event(addr, "unregister", None).await.status, 200);
@@ -434,14 +436,17 @@ async fn unavailable_cwd_restores_exact_native_identity_in_configured_default_wo
             if matches!(scenario, "wrong-identity" | "invalid-actual-cwd") {
                 assert_eq!(response.status, 502, "{kind}/{scenario}: {body}");
                 assert_eq!(body["outcome"], "failed");
+                let message = body["message"].as_str().unwrap();
+                assert!(message.starts_with("恢复失败，") && !message.contains("已恢复") && !message.contains("已在"), "{body}");
                 assert!(!calls.iter().any(|c| c["kind"] == "agent_focus"));
             } else {
                 assert_eq!(response.status, 200, "{kind}/{scenario}: {body}");
                 assert_eq!(body["outcome"], "restored");
                 assert_eq!(body["sessionId"], "native-fallback-exact");
                 assert_eq!(herdr.chat_registration("native-fallback-exact").chat_id, "history-chat");
-                assert!(common::same_path(Path::new(body["actualCwd"].as_str().unwrap()), &actual));
-                assert!(body["message"].as_str().unwrap().contains(body["actualCwd"].as_str().unwrap()));
+                let actual_cwd = body["actualCwd"].as_str().unwrap();
+                assert!(common::same_path(Path::new(actual_cwd), &actual));
+                assert_eq!(body["message"], format!("原工作目录不可用，已在 `{actual_cwd}` 恢复。未记录会话环境配置，使用了默认环境。"));
                 let started = common::read_json_lines(&herdr.path().join("started.jsonl"));
                 assert!(common::same_path(Path::new(started[0]["actual_cwd"].as_str().unwrap()), &actual));
             }
@@ -587,12 +592,18 @@ async fn app_resume_selects_only_the_current_hosts_space_and_directory() {
             assert_eq!(body["outcome"], "failed", "{scenario}: {body}");
             assert_eq!(body["stage"], "focus", "{scenario}: {body}");
             assert_eq!(body["code"], code, "{scenario}: {body}");
+            assert_eq!(body["message"], "会话已恢复，但无法定位到对应终端。请在 Herdr 中查看。");
         } else {
             assert_eq!(response.status, 200, "{scenario}: {body}");
             assert_eq!(body["outcome"], "restored", "{scenario}: {body}");
             assert_eq!(body["stage"], "focused", "{scenario}: {body}");
             assert_eq!(body["actualCwd"], json!(actual));
-            assert!(body["message"].as_str().unwrap().contains("不表示 Windows 窗口已置前"));
+            let expected_message = match scenario {
+                "cross-end" | "no-original" => format!("已恢复到默认 Space「{name}」。未记录会话环境配置，使用了默认环境。"),
+                "no-cwd" => format!("原工作目录不可用，已在 `{}` 恢复。未记录会话环境配置，使用了默认环境。", actual.display()),
+                _ => "未记录会话环境配置，已使用默认环境恢复。".into(),
+            };
+            assert_eq!(body["message"], expected_message, "{scenario}: {body}");
         }
         assert_eq!(body["target"], json!({"workspaceId":expected,"tabId":"tab-owned","paneId":"pane-owned"}));
         let calls = app.calls();
@@ -610,7 +621,6 @@ async fn app_resume_selects_only_the_current_hosts_space_and_directory() {
             assert_eq!(tab["data"]["folder"], json!(cwd), "{scenario}: {body}");
         } else {
             assert!(tab["data"].get("folder").is_none(), "{scenario}: {body}");
-            assert!(body["message"].as_str().unwrap().contains("App 不提供"));
         }
         assert!(!calls.iter().any(|call| call["kind"] == "space.new"));
         assert!(common::read_json_lines(&tui.path().join("invocations.jsonl")).is_empty());
@@ -917,15 +927,17 @@ async fn exact_worktree_metadata_proves_main_root_before_default_cwd_fallback() 
             let calls = herdr.calls();
             let tab = calls.iter().find(|c| c["kind"] == "tab_create").unwrap();
             let args = tab["argv"].as_array().unwrap();
+            let actual_cwd = body["actualCwd"].as_str().unwrap();
             if matches!(proof, "exact" | "stale-repo-root") {
                 assert_eq!(tab["workspace"], "w-original");
                 let cwd_index = args.iter().position(|arg| arg == "--cwd").unwrap();
                 assert!(common::same_path(Path::new(args[cwd_index + 1].as_str().unwrap()), &main_root));
-                assert!(common::same_path(Path::new(body["actualCwd"].as_str().unwrap()), &main_root));
+                assert!(common::same_path(Path::new(actual_cwd), &main_root));
+                assert_eq!(body["message"], format!("原工作目录不可用，已在主工作树 `{actual_cwd}` 恢复。未记录会话环境配置，使用了默认环境。"));
             } else {
                 assert_eq!(tab["workspace"], "w-default");
                 assert!(!args.contains(&json!("--cwd")));
-                assert!(common::same_path(Path::new(body["actualCwd"].as_str().unwrap()), &default_cwd));
+                assert!(common::same_path(Path::new(actual_cwd), &default_cwd));
             }
             let start = calls.iter().find(|c| c["kind"] == "agent_start").unwrap();
             assert_connect_only(start, kind, json!(native));
@@ -979,6 +991,7 @@ async fn unreadable_delegation_ledger_degrades_restore_instead_of_blocking_it() 
     let body: Value = serde_json::from_str(&reply.body).unwrap();
     assert_eq!(reply.status, 200, "{body}");
     assert_eq!(body["outcome"], "restored");
+    assert!(body["message"].as_str().unwrap().contains("向 chief 报告的能力可能不可用。"), "{body}");
     assert!(body["degradations"].as_array().unwrap().iter()
         .any(|item| item["element"] == "delegation"), "{body}");
 }

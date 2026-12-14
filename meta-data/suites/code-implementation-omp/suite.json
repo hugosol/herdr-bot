@@ -1,0 +1,12 @@
+{
+  "name": "代码实现",
+  "harness": "omp",
+  "skills": [
+    "${features.suite.skills.wayfinder_skills}",
+    "${features.suite.skills.wayfinder}/dependent-skills/code-implementation"
+  ],
+  "extensions": [
+    "${core.chat.toolkit}/entrypoints/omp-auto/codebase-tools.ts",
+    "${features.suite.skills.wayfinder}/extensions"
+  ]
+}

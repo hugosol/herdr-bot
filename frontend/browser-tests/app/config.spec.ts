@@ -3,12 +3,13 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { startServer } from '../support/support'
 
-test('Config follows Trigger and displays original per-file configuration read-only', async ({ page }, testInfo) => {
+test('Config follows Scheduler and displays original per-file configuration read-only', async ({ page }, testInfo) => {
   const server = await startServer({ separateCwd: true })
   try {
     const longNote = 'configpathsegment'.repeat(18) + 'end'
     const mainSource = fs.readFileSync(server.configPath, 'utf8')
-      .replace(/^data_directory = .*$/m, "data_directory = '${core.roots.project}/.data'")
+      .replace(/^data_directory = .*$/m, "data_directory = '${core.roots.project}/.data'") +
+      "\n[suites]\ndirectory = '${core.roots.meta_data}/suites'\n"
     const localSource = fs.readFileSync(server.localConfigPath, 'utf8') +
       `project = '${server.cwd}'\nmeta_data = '\${core.roots.project}/meta-data'\n` +
       `\n[core.herdr]\nworkspace_name = 'config-browser-workspace'\n\n[core.values]\nbrowser_note = '${longNote}'\n` +
@@ -22,7 +23,7 @@ test('Config follows Trigger and displays original per-file configuration read-o
     fs.writeFileSync(server.localConfigPath, changedLocal)
 
     await page.goto(`${server.baseURL}?layout=expanded`)
-    await page.getByRole('tab', { name: 'trigger', exact: true }).click()
+    await page.getByRole('tab', { name: 'scheduler', exact: true }).click()
     const configResponse = page.waitForResponse(response =>
       new URL(response.url()).pathname === '/api/config/source' && response.request().method() === 'GET')
     await page.keyboard.press('ArrowRight')
@@ -50,6 +51,7 @@ test('Config follows Trigger and displays original per-file configuration read-o
     expect(rootItems.slice(0, firstGroup).map(item => item.label)).toEqual(expect.arrayContaining(['data_directory', 'local_file']))
     expect(rootItems.slice(firstGroup).every(item => item.grouped)).toBe(true)
     await expect(value(mainGroup, 'data_directory')).toHaveText('${core.roots.project}/.data')
+    await expect(value(mainGroup.getByText('suites', { exact: true }).locator('..'), 'directory')).toHaveText('${core.roots.meta_data}/suites')
     await expect(value(mainGroup.getByText('mdns', { exact: true }).locator('..'), 'enabled')).toHaveText('false')
     const mainHerdr = mainGroup.getByText('herdr', { exact: true }).locator('..')
     await expect(value(mainHerdr, 'workspace_name')).toHaveText('bot-playground')

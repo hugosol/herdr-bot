@@ -23,10 +23,7 @@ async fn native_approval_routes_only_to_current_run_and_correlates_replies() {
     // Drive the public HTTP API against an owned pipe peer. Native decision
     // persistence and effects are exercised by the browser candidate case.
     let fixture = Fixture::new();
-    let source = fixture.config_source(&node());
-    let driver = fixture.path("pi-durable/cli.mjs");
-    fs::create_dir_all(driver.parent().unwrap()).unwrap();
-    fs::write(driver, r#"
+    let source = fixture.native_driver(r#"
         import { appendFileSync, writeFileSync } from 'node:fs';
         import { createInterface } from 'node:readline';
         const lines = createInterface({ input: process.stdin })[Symbol.asyncIterator]();
@@ -58,15 +55,10 @@ async fn native_approval_routes_only_to_current_run_and_correlates_replies() {
           const accepted = approved === true && !rejected;
           send({ type: 'approvalAnswered', commandId, accepted: !accepted, runId: 'retired-run' });
           send({ type: 'approvalAnswered', commandId: commandId + 100, accepted: !accepted });
-          send({ type: 'approvalAnswered', commandId, accepted, ...(rejected ? { error: { code: 'durable-parameter-invalid', message: 'invalid parameters' } } : {}) });
+          send({ type: 'approvalAnswered', commandId, accepted, ...(rejected ? { error: { code: 'durable-approval-refused', message: 'invalid parameters' } } : {}) });
           if (accepted) send({ type: 'nativeProjection', calls: [], confirmations: [] });
         }
-    "#).unwrap();
-    let config_file = fixture.path("local/override.toml");
-    let project = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-    let quote = |path: &Path| toml::Value::String(path.to_str().unwrap().into()).to_string();
-    let base = fs::read_to_string(&config_file).unwrap().replace(&quote(project), &quote(fixture.root.path()));
-    fs::write(&config_file, format!("{base}\ncore.chat.pi-durable.native_workflow = {{ module = '../pi-durable/cli.mjs' }}\n")).unwrap();
+    "#);
     let config = Config::load(&source).unwrap();
     fs::create_dir_all(&config.scheduler.map_directory).unwrap();
     fs::create_dir_all(&config.scheduler.bot_directory).unwrap();
@@ -125,20 +117,20 @@ async fn native_approval_routes_only_to_current_run_and_correlates_replies() {
     assert_eq!(fs::canonicalize(child_target["cwd"].as_str().unwrap()).unwrap(), fs::canonicalize(fixture.path("zone")).unwrap());
     assert_eq!(files[2]["ok"], false);
     assert!(files[2]["error"]["message"].as_str().unwrap().contains("missing-child.json"));
-    assert_eq!(files[3]["error"]["code"], "durable-operation-invalid");
+    assert_eq!(files[3]["error"]["code"], "orchestrate-operation-invalid");
     let url = format!("{CREATE}/{id}/confirm");
     let answer = |run: &Value, approved| json!({"runId":run,"confirmationId":"approval:17","approved":approved}).to_string();
     let answer_with = |run: &Value, approved, parameters: Value| json!({"runId":run,"confirmationId":"approval:17","approved":approved,"parameters":parameters}).to_string();
-    assert_eq!(body(post_json_over_tcp(server.addr(), &url, &answer(&json!("wrong-run"), false)).await, 409)["code"], "durable-run-mismatch");
+    assert_eq!(body(post_json_over_tcp(server.addr(), &url, &answer(&json!("wrong-run"), false)).await, 409)["code"], "orchestrate-run-mismatch");
     let answers = fixture.path("zone/approval-answers");
     assert!(!answers.exists());
-    assert_eq!(body(post_json_over_tcp(server.addr(), &url, &answer_with(&chief["runId"], true, json!({"invalid":true}))).await, 400)["code"], "durable-parameter-invalid");
+    assert_eq!(body(post_json_over_tcp(server.addr(), &url, &answer_with(&chief["runId"], true, json!({"invalid":true}))).await, 400)["code"], "orchestrate-parameter-invalid");
     let parameters = json!({"clone":{"github_url":"https://github.com/example/repo"}});
     assert_eq!(body(post_json_over_tcp(server.addr(), &url, &answer_with(&chief["runId"], true, parameters)).await, 200),
         json!({"chatId":id,"runId":chief["runId"],"confirmationId":"approval:17","approved":true}));
     assert_eq!(body(post_json_over_tcp(server.addr(), &url, &answer(&chief["runId"], true)).await, 200),
         json!({"chatId":id,"runId":chief["runId"],"confirmationId":"approval:17","approved":true}));
-    assert_eq!(body(post_json_over_tcp(server.addr(), &url, &answer(&chief["runId"], false)).await, 409)["code"], "durable-approval-unavailable");
+    assert_eq!(body(post_json_over_tcp(server.addr(), &url, &answer(&chief["runId"], false)).await, 409)["code"], "orchestrate-approval-unavailable");
     let lines = fs::read_to_string(answers).unwrap().lines().map(|line| serde_json::from_str::<Value>(line).unwrap()).collect::<Vec<_>>();
     assert_eq!(lines, vec![
         json!({"approved":true,"parameters":{"invalid":true}}),
@@ -151,7 +143,7 @@ async fn native_approval_routes_only_to_current_run_and_correlates_replies() {
     process.assert_exited().await;
     drop(server);
 
-    fs::write(config_file, base).unwrap();
+    fixture.remove_native_workflow();
     let legacy = Backend::start(&fixture, &source).await;
     assert_eq!(body(post_json_over_tcp(legacy.addr(), &format!("{CREATE}/{id}/resume"), "{}").await, 409)["code"], "workflow-incompatible");
     drop(legacy);
