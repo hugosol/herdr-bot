@@ -91,7 +91,7 @@ test('Pi Resume shows confirmed default-workspace fallback and visible failure, 
   await retireChat(server, fixtureChatConnection(server, { chatId: connection.chatId }))
   server.setHerdrBehavior({ fail_workspace_list: true })
   await row.getByRole('button', { name: 'Resume', exact: true }).click()
-  await expect(row.getByRole('alert')).toHaveText('恢复失败，Herdr 目标位置不可用。')
+  await expect(row.getByRole('alert')).toHaveText('恢复失败，无法查询 Herdr 目标位置。当前配置的默认 Workspace 为「bot-playground」。')
   expect(server.herdrTabs()).toHaveLength(1)
   await page.screenshot({ path: test.info().outputPath('pi-resume-failed.png'), fullPage: true })
   expect(server.herdrCalls().filter(call => call.kind === 'agent_start')).toHaveLength(1)

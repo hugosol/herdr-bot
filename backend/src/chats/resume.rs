@@ -179,7 +179,7 @@ async fn restore_history(state: &AppState, selected: &HistorySelection, kind: &'
 
     let mapped = match placement.workspace(&state.herdr).await {
         Ok(mapped) => mapped,
-        Err(error) => return feedback.failed("workspace", error.code(), &error.message(), None),
+        Err(error) => return feedback.workspace_failed(&state.herdr, error),
     };
     if let Some(item) = mapped.degradation {
         feedback.record(item.element, item.reason, item.strategy, None);
@@ -488,6 +488,17 @@ mod degradation {
             }
         }
 
+        pub(super) fn workspace_failed(&self, herdr: &crate::herdr::HerdrClient, error: crate::herdr::placement::PlacementError) -> Result<Value, Error> {
+            let kind = herdr.workspace_kind();
+            let name = herdr.workspace_name();
+            let message = match error.code() {
+                "workspace-not-found" => format!("恢复失败，找不到默认 {kind}「{name}」。请在 Herdr 中创建该位置或修改配置。"),
+                "workspace-ambiguous" => format!("恢复失败，默认 {kind}「{name}」存在重名。请确保名称唯一。"),
+                _ => format!("恢复失败，无法查询 Herdr 目标位置。当前配置的默认 {kind} 为「{name}」。"),
+            };
+            self.failure("workspace", error.code(), &error.message(), &message, None)
+        }
+
         pub(super) fn failed(&self, stage: &str, code: &str, detail: &str, target: Option<&NavigationTarget>) -> Result<Value, Error> {
             let message: Cow<'_, str> = match (stage, code) {
                 ("focus", _) => "会话已恢复，但无法定位到对应终端。请在 Herdr 中查看。".into(),
@@ -498,7 +509,6 @@ mod degradation {
                 ("settings", "connect-bot-unavailable") => format!("恢复失败，connect-bot 不可用。{detail}").into(),
                 ("settings", _) => format!("恢复失败，Suite 不可用。{detail}").into(),
                 ("cwd", _) => "恢复失败，无法确定可用的工作目录。".into(),
-                ("workspace", _) => "恢复失败，Herdr 目标位置不可用。".into(),
                 ("tab", _) => "恢复失败，无法创建 Herdr 终端。".into(),
                 ("start", _) => "恢复失败，无法启动 Agent。".into(),
                 ("confirm", "native-session-mismatch") => "恢复失败，实际会话与所选记录不一致。".into(),
