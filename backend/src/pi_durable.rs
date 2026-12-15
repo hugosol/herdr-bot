@@ -243,7 +243,7 @@ impl LaunchRequest {
                 let thinking = Thinking::parse(resolved.thinking.as_deref().unwrap_or("off"))
                     .ok_or_else(|| Error::Invalid("unsupported-durable-thinking", "pi-durable 不支持该思考级别。".into()))?;
                 let (initial, user_input) = if send_initial_message {
-                    let initial = state.prompts.task(&task.trigger.prompt, None, input.input.as_deref().unwrap_or_default(), files)
+                    let initial = state.prompts.task(&task.trigger.prompt, input.input.as_deref().unwrap_or_default(), files)
                         .map_err(|error| Error::Invalid("prompt-dictionary-invalid", error.to_string()))?;
                     if initial.len() > MAX_INPUT {
                         return Err(Error::Invalid("invalid-orchestrate-input", "初始指示和输入合计不得超过 64 KiB。".into()));

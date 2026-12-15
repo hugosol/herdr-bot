@@ -203,7 +203,7 @@ async fn restore_uses_frozen_model_and_suite_id_with_current_resources() {
         let initial_args = initial.iter().find(|c| c["kind"] == "agent_start").unwrap()["args"].as_array().unwrap();
         assert_eq!(initial_args[..4], ["--model","provider/launch-model","--thinking","high"]);
         assert_suite_args(agent, &initial_args[4..], &old_suite_entry, root.path(), "old");
-        assert_eq!(common::prompt_body(initial.iter().find(|c| c["kind"] == "agent_prompt").unwrap()),"/skill:start-only INITIAL ONLY\n\nUSER INPUT");
+        assert_eq!(initial.iter().find(|c| c["kind"] == "connect_input").unwrap()["input"],json!({"name":"start-only","args":"","instructions":"INITIAL ONLY\n\nUSER INPUT"}));
         preset["name"] = json!("Source A renamed");
         preset["suite"] = json!(format!("current-suite-{agent}"));
         preset["model"] = json!("default");
@@ -226,7 +226,7 @@ async fn restore_uses_frozen_model_and_suite_id_with_current_resources() {
         assert_eq!(result["outcome"],"restored");
         let calls = herdr.calls();
         let resumed = &calls[offset..];
-        assert!(!resumed.iter().any(|c| c["kind"] == "agent_prompt" || c["kind"] == "agent_input"));
+        assert!(!resumed.iter().any(|c| c["kind"] == "connect_input" || c["kind"] == "agent_input"));
         let starts: Vec<_> = resumed.iter().filter(|c| c["kind"] == "agent_start").collect();
         assert_eq!(starts.len(), 1);
         let args = starts[0]["args"].as_array().unwrap();
@@ -250,7 +250,7 @@ async fn restore_uses_frozen_model_and_suite_id_with_current_resources() {
         let calls = herdr.calls();
         let args = calls[offset..].iter().find(|call| call["kind"] == "agent_start").unwrap()["args"].as_array().unwrap();
         assert_suite_args(agent, &args[..args.len() - 2], &current_suite_entry, root.path(), "current");
-        assert!(!calls[offset..].iter().any(|call| call["kind"] == "agent_prompt" || call["kind"] == "agent_input"));
+        assert!(!calls[offset..].iter().any(|call| call["kind"] == "connect_input" || call["kind"] == "agent_input"));
     }
 }
 
@@ -331,7 +331,7 @@ async fn manual_agent_and_suite_overrides_survive_switch_and_restart() {
         let row = rows["sessions"].as_array().unwrap().iter().find(|row| row["chatId"] == chat.chat_id).unwrap();
         assert_eq!(row["sourceTaskId"], source);
         assert_eq!(done["inputSubmitted"], send);
-        assert_eq!(calls[offset..].iter().any(|call| call["kind"] == "agent_prompt"), send);
+        assert_eq!(calls[offset..].iter().any(|call| call["kind"] == "connect_input"), send);
         let mut expected = json!({"agent":"pi","taskType":"normal","role":"standalone","sendInitialMessage":send,
             "trigger":{"model":"pi-model","thinking":"high","skill":null,"prompt":"INITIAL ONLY"},
             "providerModel":"provider/launch-model","suite":suite,"zoneId":"chat-zone","workspaceName":"bot-playground",
@@ -375,7 +375,7 @@ async fn manual_agent_and_suite_overrides_survive_switch_and_restart() {
     assert_eq!(started["args"], expected_args("pi", json!(["--model","provider/launch-model","--thinking","high",
         "--no-extensions","--extension",root.path().join("pi-fixed-effective.ts"),"--extension",root.path().join("pi-b-effective.ts"),
         "--extension",root.path().join("pi-connect-bot-effective.ts"),"--session",file])));
-    assert!(!calls[offset..].iter().any(|call| call["kind"] == "agent_prompt" || call["kind"] == "agent_input"));
+    assert!(!calls[offset..].iter().any(|call| call["kind"] == "connect_input" || call["kind"] == "agent_input"));
     assert_eq!(fs::read(&history_path).unwrap(), before);
 }
 
@@ -468,7 +468,7 @@ async fn entrypoint_case(agent: &str, broken: &str, failure: &str) {
     let calls = herdr.calls();
     let resumed = &calls[before..];
     assert_eq!(resumed.iter().find(|c| c["kind"] == "agent_start").unwrap()["args"], expected_args(agent, json!(["--model","provider/launch-model","--thinking","high","--no-extensions","--extension",root.path().join(format!("{agent}-{valid}-valid.ts")),"--extension",root.path().join(format!("{agent}-connect-bot-valid.ts")),if agent == "omp" {"--resume"} else {"--session"},file])));
-    assert!(!resumed.iter().any(|c| c["kind"] == "agent_prompt" || c["kind"] == "agent_input"));
+    assert!(!resumed.iter().any(|c| c["kind"] == "connect_input" || c["kind"] == "agent_input"));
 }
 
 // Both optional files disappear, but connect-bot stays in the launch command.
@@ -565,7 +565,7 @@ async fn invalid_model_or_initial_skill_does_not_block_environment_restoration()
             assert_eq!(result["outcome"],"restored");
             let calls = herdr.calls();
             let calls = &calls[offset..];
-            assert!(!calls.iter().any(|c| c["kind"] == "agent_prompt"));
+            assert!(!calls.iter().any(|c| c["kind"] == "connect_input"));
             assert_eq!(calls.iter().find(|c| c["kind"] == "agent_start").unwrap()["args"],expected_args(agent, json!(["--model","provider/launch-model","--thinking","high","--no-extensions","--extension",root.path().join(format!("{agent}-fixed-valid.ts")),"--extension",root.path().join(format!("{agent}-b-valid.ts")),"--extension",root.path().join(format!("{agent}-connect-bot-valid.ts")),if agent == "omp" {"--resume"} else {"--session"},file])));
             let preview = post(&panel,"/api/chats/preview",json!({"zone":zone,"taskId":id})).await;
             let before = herdr.calls().len();
@@ -623,7 +623,7 @@ async fn intake_orders_and_concurrent_writes_preserve_each_chats_source_time_and
                     "native_session_gate":{"wait_for_file":release,"timeout_ms":10000}}));
                 let pending = accept_creation(&panel, zone, source_a).await;
                 assert!(common::wait_until(Duration::from_secs(5), || herdr.calls().iter().any(|c| c["kind"] == "agent_get")).await);
-                assert!(!herdr.calls().iter().any(|c| c["kind"] == "agent_prompt"));
+                assert!(!herdr.calls().iter().any(|c| c["kind"] == "connect_input"));
                 let manual = ChatCredentials::register(panel.addr, manual_id, external_data).await;
                 fs::write(&release, b"release").unwrap();
                 finish_creation(&panel, &pending).await;
@@ -670,7 +670,7 @@ async fn intake_orders_and_concurrent_writes_preserve_each_chats_source_time_and
             expected.extend([json!("--extension"), json!(root.path().join("omp-connect-bot-merge.ts")), json!("--resume"), json!(file)]);
             assert_eq!(start["args"], json!(expected));
             assert_eq!(herdr.chat_registration(id).chat_id, chat.chat_id);
-            assert!(!calls[offset..].iter().any(|call| call["kind"] == "agent_prompt"));
+            assert!(!calls[offset..].iter().any(|call| call["kind"] == "connect_input"));
         }
         assert_eq!(read(&panel, "/api/chats/history").await, before);
         assert_eq!(fs::read(&file).unwrap(), original_native);
@@ -733,7 +733,7 @@ async fn missing_source_and_deleted_task_load_only_connect_bot_without_guessing(
             assert_eq!(calls[offset..].iter().find(|c| c["kind"] == "agent_start").unwrap()["args"],
                 json!(["--extension",root.path().join(format!("{agent}-connect-bot-discovery.ts")),
                     if agent == "omp" { "--resume" } else { "--session" }, file]), "{agent}/{scenario}");
-            assert!(!calls[offset..].iter().any(|c| c["kind"] == "agent_prompt"));
+            assert!(!calls[offset..].iter().any(|c| c["kind"] == "connect_input"));
             assert_eq!(fs::read(root.path().join("history.json")).unwrap(), before);
         }
     }
@@ -955,7 +955,7 @@ async fn resume_distinguishes_snapshot_failures_from_legacy_degradation() {
                 assert_eq!(starts.len(), 1);
                 assert_eq!(starts[0]["args"], expected);
                 assert_eq!(resume_calls.iter().filter(|call| call["kind"] == "tab_create").count(), 1);
-                assert!(!resume_calls.iter().any(|call| call["kind"] == "agent_prompt" || call["kind"] == "agent_input"));
+                assert!(!resume_calls.iter().any(|call| call["kind"] == "connect_input" || call["kind"] == "agent_input"));
             }
             let offset = herdr.calls().len();
             let rejected = post_json_over_tcp(panel.addr, "/api/chats", &json!({"zone":zone,"taskId":source,"chatNo":preview["chatNo"],"input":"do not start"}).to_string()).await;

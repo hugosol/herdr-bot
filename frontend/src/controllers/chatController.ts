@@ -8,7 +8,7 @@
 
 import type { TaskSelection } from './taskController'
 
-export type ChatCreationStage = 'starting' | 'initializing' | 'submitting' | 'retrying' | 'succeeded' | 'failed'
+export type ChatCreationStage = 'starting' | 'initializing' | 'submitting' | 'succeeded' | 'failed'
 export type ChatFailureStage = 'workspace' | 'tab' | 'start' | 'submit'
 export type AgentStartOutcome = 'started' | 'not_started' | 'unknown'
 
@@ -49,8 +49,7 @@ export type ChatCreation = {
   agentName?: string
   agentStartOutcome?: AgentStartOutcome
   inputSubmitted: boolean
-  inputOutcome?: 'not-submitted' | 'unknown'
-  retryReason?: string
+  inputOutcome?: 'not-submitted' | 'rejected' | 'unknown'
   failure?: ChatCreationFailure
 }
 
@@ -93,7 +92,7 @@ function isPreview(value: unknown): value is ChatPreview {
   )
 }
 
-const STAGES: ChatCreationStage[] = ['starting', 'initializing', 'submitting', 'retrying', 'succeeded', 'failed']
+const STAGES: ChatCreationStage[] = ['starting', 'initializing', 'submitting', 'succeeded', 'failed']
 const FAILURE_STAGES: ChatFailureStage[] = ['workspace', 'tab', 'start', 'submit']
 
 function isWorkspace(value: unknown): value is ChatWorkspace {
@@ -135,8 +134,7 @@ function isCreation(value: unknown): value is ChatCreation {
     isNullableString(creation.agentName) &&
     (creation.agentStartOutcome === undefined || creation.agentStartOutcome === 'started' || creation.agentStartOutcome === 'not_started' || creation.agentStartOutcome === 'unknown') &&
     typeof creation.inputSubmitted === 'boolean' &&
-    (creation.inputOutcome === undefined || creation.inputOutcome === 'not-submitted' || creation.inputOutcome === 'unknown') &&
-    (creation.stage !== 'retrying' || (creation.inputOutcome === 'not-submitted' && isString(creation.retryReason))) &&
+    (creation.inputOutcome === undefined || creation.inputOutcome === 'not-submitted' || creation.inputOutcome === 'rejected' || creation.inputOutcome === 'unknown') &&
     failureShape
   )
 }
@@ -196,6 +194,7 @@ export function createChat(input: {
   expectedName: string
   chatNameRule?: string
   input: string
+  skillArgs?: string
   sendInitialMessage?: boolean
   prompt?: string
   workspaceTarget?: 'default' | 'current'
@@ -672,6 +671,7 @@ export type HistoryLaunchOptions = {
   workspaceTarget?: 'default' | 'current' | null
   chatNameRule?: string | null
   input?: string | null
+  skillArgs?: string
   sendInitialMessage?: boolean
   retro?: NativeRecordSelector | null
 }

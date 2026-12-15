@@ -282,7 +282,7 @@ fn external_objects<'a>(herdr: &'a HerdrFixture, view: &Value) -> (Value, Value,
         .find(|call| call["name"] == agent_name)
         .cloned()
         .expect("外部记录必须包含这次创建的 agent 启动");
-    let prompts = calls_of_kind(herdr, "agent_prompt");
+    let prompts = calls_of_kind(herdr, "connect_input");
     let prompt = prompts
         .iter()
         .find(|call| call["target"] == agent_name)
@@ -329,7 +329,7 @@ async fn accepted_creation_continues_after_observation_connections_drop() {
         "观察连接断开不能取消已接受的创建"
     );
     assert!(
-        calls_of_kind(&herdr, "agent_prompt").is_empty(),
+        calls_of_kind(&herdr, "connect_input").is_empty(),
         "就绪之前不得提交初始指示"
     );
 
@@ -338,14 +338,14 @@ async fn accepted_creation_continues_after_observation_connections_drop() {
     assert_eq!(submitting["inputSubmitted"], false);
     assert!(
         wait_until(Duration::from_secs(10), || {
-            !calls_of_kind(&herdr, "agent_prompt").is_empty()
+            !calls_of_kind(&herdr, "connect_input").is_empty()
         })
         .await,
         "受控 Herdr 必须已经收到初始指示提交"
     );
     assert_eq!(creation(&server, &id).await["inputSubmitted"], false);
     assert_eq!(
-        calls_of_kind(&herdr, "agent_prompt").len(),
+        calls_of_kind(&herdr, "connect_input").len(),
         1,
         "提交必须已经到达受控 Herdr"
     );
@@ -368,7 +368,7 @@ async fn accepted_creation_continues_after_observation_connections_drop() {
             "workspace_list".to_string(),
             "tab_create".to_string(),
             "agent_start".to_string(),
-            "agent_prompt".to_string(),
+            "connect_input".to_string(),
         ],
         "断开观察连接后不得产生额外的创建、提交或清理动作"
     );
@@ -412,7 +412,7 @@ async fn accepted_creation_continues_when_the_submitting_client_disconnects() {
     // 独立外部记录：同一次创建继续到唯一一次提交完成。
     assert!(
         wait_until(Duration::from_secs(15), || {
-            calls_of_kind(&herdr, "agent_prompt").len() == 1
+            calls_of_kind(&herdr, "connect_input").len() == 1
         })
         .await,
         "断线不能取消已接受的创建：{:?}",
@@ -421,7 +421,7 @@ async fn accepted_creation_continues_when_the_submitting_client_disconnects() {
     let tab = herdr.tabs().pop().expect("受控 Herdr 必须记录 Tab");
     assert_eq!(tab["label"], preview["name"]);
     assert_eq!(tab["cwd"], zone_path);
-    let prompt = calls_of_kind(&herdr, "agent_prompt")
+    let prompt = calls_of_kind(&herdr, "connect_input")
         .pop()
         .expect("必须有提交记录");
     assert_eq!(common::prompt_body(&prompt), "提交连接断开的任务");
@@ -431,12 +431,12 @@ async fn accepted_creation_continues_when_the_submitting_client_disconnects() {
             "workspace_list".to_string(),
             "tab_create".to_string(),
             "agent_start".to_string(),
-            "agent_prompt".to_string(),
+            "connect_input".to_string(),
         ],
         "提交连接断开不得引起重发、重建或清理"
     );
     tokio::time::sleep(Duration::from_millis(400)).await;
-    assert_eq!(calls_of_kind(&herdr, "agent_prompt").len(), 1);
+    assert_eq!(calls_of_kind(&herdr, "connect_input").len(), 1);
     assert_eq!(herdr.tabs().len(), 1);
 }
 
@@ -522,7 +522,7 @@ async fn concurrent_clients_get_independent_objects_and_inputs() {
     assert_eq!(common::prompt_body(&beta_prompt), "跨 zone 任务乙");
     assert_ne!(alpha_tab["tab_id"], beta_tab["tab_id"]);
     assert_eq!(herdr.tabs().len(), 4, "两次阶段共创建四个独立 Tab");
-    assert_eq!(calls_of_kind(&herdr, "agent_prompt").len(), 4);
+    assert_eq!(calls_of_kind(&herdr, "connect_input").len(), 4);
     assert_eq!(
         calls_of_kind(&herdr, "unsupported").len(),
         0,
@@ -555,7 +555,7 @@ async fn a_creation_blocked_at_submission_does_not_queue_another() {
     // 受控夹具已经记录这次提交，但屏障让它的响应停在“正在提交”。
     assert!(
         wait_until(Duration::from_secs(10), || {
-            calls_of_kind(&herdr, "agent_prompt").len() == 1
+            calls_of_kind(&herdr, "connect_input").len() == 1
         })
         .await,
         "被阻塞的创建必须已经发起提交"
@@ -578,7 +578,7 @@ async fn a_creation_blocked_at_submission_does_not_queue_another() {
     let free_prompt = external_objects(&herdr, &free).2;
     assert_eq!(common::prompt_body(&free_prompt), "率先完成的创建");
     assert_eq!(
-        calls_of_kind(&herdr, "agent_prompt").len(),
+        calls_of_kind(&herdr, "connect_input").len(),
         2,
         "每个已接受创建各提交一次"
     );
@@ -588,7 +588,7 @@ async fn a_creation_blocked_at_submission_does_not_queue_another() {
     let blocked_prompt = external_objects(&herdr, &blocked).2;
     assert_eq!(common::prompt_body(&blocked_prompt), "被阻塞的创建");
     assert_eq!(herdr.tabs().len(), 2);
-    assert_eq!(calls_of_kind(&herdr, "agent_prompt").len(), 2);
+    assert_eq!(calls_of_kind(&herdr, "connect_input").len(), 2);
     assert_eq!(calls_of_kind(&herdr, "unsupported").len(), 0);
 }
 
@@ -650,7 +650,7 @@ async fn a_creation_blocked_before_readiness_does_not_queue_another() {
     let free_prompt = external_objects(&herdr, &free).2;
     assert_eq!(common::prompt_body(&free_prompt), "先完成的任务");
     assert!(
-        calls_of_kind(&herdr, "agent_prompt")
+        calls_of_kind(&herdr, "connect_input")
             .iter()
             .all(|prompt| common::prompt_body(&prompt) != "启动被阻塞的任务"),
         "受阻的创建不得提前提交"
@@ -666,7 +666,7 @@ async fn a_creation_blocked_before_readiness_does_not_queue_another() {
     );
     assert_eq!(common::prompt_body(&blocked_prompt), "启动被阻塞的任务");
     assert_eq!(herdr.tabs().len(), 2);
-    assert_eq!(calls_of_kind(&herdr, "agent_prompt").len(), 2);
+    assert_eq!(calls_of_kind(&herdr, "connect_input").len(), 2);
 }
 
 /// P51：并发请求各自采用接受时的 Task 快照；两个独立客户端在创建途中分别编辑 Task，
@@ -746,7 +746,7 @@ async fn concurrent_creations_keep_their_own_accepted_task_snapshots() {
     );
     assert!(
         wait_until(Duration::from_secs(10), || {
-            calls_of_kind(&herdr, "agent_prompt").len() == 1
+            calls_of_kind(&herdr, "connect_input").len() == 1
         })
         .await,
         "第二个创建必须已经发起提交"
@@ -811,12 +811,10 @@ async fn concurrent_creations_keep_their_own_accepted_task_snapshots() {
         "创建 B 必须使用接受时的旧Task启动参数",
     );
     assert_eq!(
-        common::prompt_body(&prompt_a),
-        "/skill:teach 快照 A 的固定指示\n\n快照 A 的输入"
+        prompt_a["input"], json!({"name":"teach","args":"","instructions":"快照 A 的固定指示\n\n快照 A 的输入"})
     );
     assert_eq!(
-        common::prompt_body(&prompt_b),
-        "/skill:code-review 快照 B 的固定指示\n\n快照 B 的输入"
+        prompt_b["input"], json!({"name":"code-review","args":"","instructions":"快照 B 的固定指示\n\n快照 B 的输入"})
     );
     assert_eq!(herdr.tabs().len(), 2);
     assert_eq!(calls_of_kind(&herdr, "unsupported").len(), 0);
@@ -993,8 +991,7 @@ async fn p36_accepted_creation_keeps_full_mapping_while_new_creation_finishes_in
         &["new-fixed.ts", "new-connect.ts"],
     );
     assert_eq!(
-        common::prompt_body(&new_prompt),
-        "/skill:new-native 新固定指示\n第二行\n\n新本次输入\n保留换行"
+        new_prompt["input"], json!({"name":"new-native","args":"","instructions":"新固定指示\n第二行\n\n新本次输入\n保留换行"})
     );
 
     // 已接受的旧创建不再依赖可变来源；删除 Task 及元数据也不能触发重读/重配。
@@ -1019,7 +1016,7 @@ async fn p36_accepted_creation_keeps_full_mapping_while_new_creation_finishes_in
     );
     assert_eq!(creation(&server, &old_id).await["stage"], "starting");
     assert_eq!(
-        calls_of_kind(&herdr, "agent_prompt").len(),
+        calls_of_kind(&herdr, "connect_input").len(),
         1,
         "旧 agent 就绪前不能提交"
     );
@@ -1027,7 +1024,7 @@ async fn p36_accepted_creation_keeps_full_mapping_while_new_creation_finishes_in
     assert!(
         wait_until(Duration::from_secs(10), || calls_of_kind(
             &herdr,
-            "agent_prompt"
+            "connect_input"
         )
         .len()
             == 2)
@@ -1062,14 +1059,13 @@ async fn p36_accepted_creation_keeps_full_mapping_while_new_creation_finishes_in
     );
     assert_ne!(old_start["name"], new_start["name"], "并发创建的 Herdr 控制对象必须独立");
     assert_eq!(
-        common::prompt_body(&old_prompt),
-        "/skill:old-native 旧固定指示\n第二行\n\n旧本次输入\n保留换行"
+        old_prompt["input"], json!({"name":"old-native","args":"","instructions":"旧固定指示\n第二行\n\n旧本次输入\n保留换行"})
     );
     assert_eq!(herdr.tabs().len(), 2);
     assert_eq!(calls_of_kind(&herdr, "workspace_list").len(), 2);
     assert_eq!(calls_of_kind(&herdr, "tab_create").len(), 2);
     assert_eq!(calls_of_kind(&herdr, "agent_start").len(), 2);
-    assert_eq!(calls_of_kind(&herdr, "agent_prompt").len(), 2);
+    assert_eq!(calls_of_kind(&herdr, "connect_input").len(), 2);
     assert_eq!(control_calls(&herdr).len(), 8, "没有额外重试、改配、关闭或重建调用");
     assert_eq!(creation(&server, &new_id).await, new_finished);
 }
@@ -1101,8 +1097,7 @@ async fn p37_task_and_metadata_changes_leave_existing_chats_untouched() {
         &["old-fixed.ts", "old-connect.ts"],
     );
     assert_eq!(
-        common::prompt_body(&original_prompt),
-        "/skill:old-native 旧固定指示\n第二行\n\n已有 Chat 的输入"
+        original_prompt["input"], json!({"name":"old-native","args":"","instructions":"旧固定指示\n第二行\n\n已有 Chat 的输入"})
     );
 
     update_task(&server, task_id, snapshot_task("new")).await;
@@ -1127,8 +1122,7 @@ async fn p37_task_and_metadata_changes_leave_existing_chats_untouched() {
         &["new-fixed.ts", "new-connect.ts"],
     );
     assert_eq!(
-        common::prompt_body(&new_prompt),
-        "/skill:new-native 新固定指示\n第二行\n\n后续 Chat 的输入"
+        new_prompt["input"], json!({"name":"new-native","args":"","instructions":"新固定指示\n第二行\n\n后续 Chat 的输入"})
     );
     assert_eq!(
         control_calls(&herdr).len(),
@@ -1208,7 +1202,7 @@ async fn chat_creation_does_not_take_the_fixed_operation_execution_slot() {
         accept_creation(&server, &zone_path, task_id, "与固定操作并行").await;
     assert!(
         wait_until(Duration::from_secs(10), || {
-            calls_of_kind(&herdr, "agent_prompt").len() == 1
+            calls_of_kind(&herdr, "connect_input").len() == 1
         })
         .await
     );

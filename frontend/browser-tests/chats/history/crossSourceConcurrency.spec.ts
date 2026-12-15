@@ -57,7 +57,7 @@ async function waitForCreation(id: string, stage: 'submitting' | 'succeeded') {
       return {
         stage: creation.stage,
         inputSubmitted: creation.inputSubmitted,
-        promptReached: server!.herdrCalls().some(c => c.kind === 'agent_prompt' && c.target === creation.agentName),
+        promptReached: server!.herdrCalls().some(c => c.kind === 'connect_input' && c.target === creation.agentName),
       }
     }).toEqual({ stage, inputSubmitted: stage === 'succeeded', promptReached: true })
   } catch (error) {
@@ -184,7 +184,7 @@ for (const agent of ['pi', 'omp'] as const) {
           expect(fs.readFileSync(historyFile)).toEqual(bytes)
           expect(await history()).toEqual(saved)
         } finally { fs.chmodSync(protectedPath, mode) }
-        expect(server.herdrCalls().filter(call => call.kind === 'agent_prompt')).toHaveLength(1)
+        expect(server.herdrCalls().filter(call => call.kind === 'connect_input')).toHaveLength(1)
         const current = await currentSnapshot()
         expect(current.sessions).toEqual(before.sessions)
         for (const name of ['phase', 'monitoredChatIds', 'arrangementId', 'deadline']) {

@@ -1,7 +1,7 @@
 //! A launch report is not a session registration. Only the owner of a new,
 //! independently observed terminal can authorize that terminal's first input.
 
-use std::{collections::HashMap, future::Future, path::Path, sync::{Arc, Mutex, Weak}, time::{Duration, Instant}};
+use std::{collections::HashMap, path::Path, sync::{Arc, Mutex, Weak}, time::{Duration, Instant}};
 
 use crate::chats::history::{ForkSource, History, RecordedGroup, RecordSelector, Registration, TaskLaunch};
 use serde::Deserialize;
@@ -28,21 +28,6 @@ pub(super) fn same_launch_path(left: &str, right: &str) -> bool {
 }
 
 const READY_TIMEOUT: Duration = Duration::from_secs(30);
-const INITIAL_RETRY_DELAY: Duration = Duration::from_secs(1);
-const MAX_INITIAL_RETRIES: usize = 5;
-
-pub(crate) enum InitialInputProgress<'a> {
-    WaitingToRetry(&'a HerdrError),
-    RetrySubmitting,
-}
-
-#[derive(Debug)]
-pub(crate) enum InitialInputError {
-    BeforeSend(HerdrError),
-    RetryCancelled { blocked: HerdrError, reason: HerdrError },
-    Send(HerdrError),
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Report {
@@ -72,17 +57,8 @@ struct Owner {
     session_file: Option<String>,
 }
 
-#[derive(Default, PartialEq, Eq)]
-enum Retry {
-    #[default]
-    Inactive,
-    Waiting,
-    OwnerChanged,
-}
-
 #[derive(Default)]
 struct State {
-    retry: Retry,
     target: Option<Arc<dyn AgentTarget>>,
     owner: Option<Owner>,
     identity: bool,
@@ -274,9 +250,8 @@ impl Launches {
             .await.map_err(|_| ())?.map_err(|_| ())?.target.clone().ok_or(())?;
         {
             let state = state.borrow();
-            if state.rejects(&owner) {
-                if !state.observes_replacement(&owner, phase) { return Err(()); }
-            } else if matches!(phase, Phase::Identity) && state.identity || matches!(phase, Phase::Ready) && state.ready {
+            if state.rejects(&owner) { return Err(()); }
+            if matches!(phase, Phase::Identity) && state.identity || matches!(phase, Phase::Ready) && state.ready {
                 return Ok(());
             }
         }
@@ -308,10 +283,6 @@ impl Launches {
         }
         let mut accepted = false;
         pending.state.send_if_modified(|state| {
-            if state.observes_replacement(&owner, phase) {
-                state.retry = Retry::OwnerChanged;
-                return true; // Notify the waiter without rebinding this launch.
-            }
             if state.rejects(&owner) { return false; }
             accepted = true;
             match phase {
@@ -389,29 +360,11 @@ impl Admission {
 
 impl State {
     fn rejects(&self, owner: &Owner) -> bool {
-        self.closed || self.retry == Retry::OwnerChanged || self.failure.is_some() || owner.ended(self)
+        self.closed || self.failure.is_some() || owner.ended(self)
             || self.owner.as_ref().is_some_and(|active| active != owner)
             || self.registered.as_ref().is_some_and(|active| !active.owner.same_session(owner))
     }
 
-    fn observes_replacement(&self, owner: &Owner, phase: Phase) -> bool {
-        self.retry == Retry::Waiting && matches!(phase, Phase::Identity)
-            && !self.closed && self.failure.is_none() && !owner.ended(self)
-            && self.owner.as_ref().is_some_and(|active| !active.same_session(owner) && !active.ended(self))
-    }
-
-    fn cannot_retry(&self) -> bool {
-        self.closed || self.retry == Retry::OwnerChanged || self.failure.is_some()
-            || self.registered.is_none() || self.owner.as_ref().is_none_or(|owner| owner.ended(self))
-    }
-
-    fn retry_invalidation(&self) -> HerdrError {
-        self.failure.clone().unwrap_or_else(|| native_error(if self.retry == Retry::OwnerChanged {
-            "launch owner changed before retry"
-        } else {
-            "launch owner ended before retry"
-        }))
-    }
 }
 
 impl Owner {
@@ -429,10 +382,10 @@ impl Launch {
         (state.identity || state.early_ready.is_some() || state.registered.is_some(), admitted)
     }
 
-    pub(crate) fn initial_input(&self) -> Option<&str> {
+    pub(crate) fn options(&self) -> &crate::chats::history::LaunchOptions {
         match &self.pending.origin {
-            Origin::Task { facts, .. } => facts.options.input.as_deref(),
-            Origin::Restore(_) => None,
+            Origin::Task { facts, .. } => &facts.options,
+            Origin::Restore(_) => unreachable!("only a started Task has initial actions"),
         }
     }
 
@@ -489,67 +442,20 @@ impl Launch {
         Ok(state)
     }
 
-    /// Submit to the verified launch; only a pre-write block permits another attempt.
-    pub(crate) async fn submit_initial<F: Future<Output = ()> + Send>(
-        &self, target: &dyn AgentTarget, text: &str,
-        mut progress: impl FnMut(InitialInputProgress<'_>) -> F,
-    ) -> Result<(), InitialInputError> {
-        self.current(target).await.map_err(InitialInputError::BeforeSend)?;
-        let mut result = target.submit(text).await;
-        for _ in 0..MAX_INITIAL_RETRIES {
-            let blocked = match result {
-                Err(blocked @ HerdrError::InputBlocked { .. }) => blocked,
-                result => return result.map_err(InitialInputError::Send),
-            };
-            let deadline = self.launches.clock.now() + INITIAL_RETRY_DELAY;
-            self.pending.state.send_if_modified(|state| {
-                if state.retry != Retry::Inactive { return false; }
-                state.retry = Retry::Waiting;
-                true
-            });
-            progress(InitialInputProgress::WaitingToRetry(&blocked)).await;
-            if let Err(reason) = self.wait_for_retry(deadline, target).await {
-                return Err(InitialInputError::RetryCancelled { blocked, reason });
-            }
-            progress(InitialInputProgress::RetrySubmitting).await;
-            {
-                let state = self.pending.state.borrow();
-                if state.cannot_retry() {
-                    return Err(InitialInputError::RetryCancelled { blocked, reason: state.retry_invalidation() });
-                }
-            }
-            result = target.submit(text).await;
-            if !matches!(result, Err(HerdrError::InputBlocked { .. })) { break; }
-        }
-        self.pending.state.send_if_modified(|state| {
-            if state.retry != Retry::Waiting { return false; }
-            state.retry = Retry::Inactive;
-            true
-        });
-        result.map_err(InitialInputError::Send)
+    pub(crate) async fn warn_initial_input(&self, message: &str) {
+        let stamp = self.pending.state.borrow().registered.as_ref().expect("admitted launch").stamp;
+        self.launches.sessions.warn_initial_input(stamp, message).await;
     }
 
-    async fn wait_for_retry(&self, deadline: Instant, target: &dyn AgentTarget) -> Result<(), HerdrError> {
-        let mut state = self.pending.state.subscribe();
-        tokio::select! {
-            biased;
-            invalidated = state.wait_for(State::cannot_retry) => Err(match invalidated {
-                Ok(state) => state.retry_invalidation(),
-                Err(_) => native_error("launch evidence no longer available"),
-            }),
-            () = crate::clock::sleep_until(self.launches.clock.as_ref(), deadline) => Ok(()),
-        }?;
-        self.current(target).await
-    }
-
-    async fn current(&self, target: &dyn AgentTarget) -> Result<(), HerdrError> {
-        let (owner, chat_id) = {
+    pub(crate) async fn submit_initial(&self, target: &dyn AgentTarget, input: crate::sessions::input::Input<'_>) -> Result<crate::sessions::input::Receipt, crate::sessions::input::InputError> {
+        use crate::sessions::input::InputError::Unavailable;
+        let (owner, chat_id, stamp) = {
             let state = self.pending.state.borrow();
-            let owner = state.owner.clone().ok_or_else(|| native_error("no launch owner"))?;
-            let registration = state.registered.as_ref().ok_or_else(|| native_error("no launch registration"))?;
-            (owner, registration.chat_id.clone())
+            let registration = state.registered.as_ref().ok_or(Unavailable)?;
+            (registration.owner.clone(), registration.chat_id.clone(), registration.stamp)
         };
-        self.verify(target, &owner, &chat_id).await.map(drop)
+        self.verify(target, &owner, &chat_id).await.map_err(|_| Unavailable)?;
+        self.launches.sessions.send_initial(stamp, input).await
     }
 
     async fn verify(&self, target: &dyn AgentTarget, owner: &Owner, chat_id: &str) -> Result<NativeSession, HerdrError> {
@@ -569,7 +475,6 @@ impl Launch {
         let stamp = {
             let state = self.pending.state.borrow();
             if let Some(error) = &state.failure { return Err(error.clone()); }
-            if state.retry == Retry::OwnerChanged { return Err(state.retry_invalidation()); }
             let registration = state.registered.as_ref().filter(|row| row.chat_id == chat_id && row.token_seen)
                 .ok_or_else(|| native_error("Chat registration is no longer valid for the launch owner"))?;
             if state.closed || registration.owner.ended(&state)

@@ -604,13 +604,19 @@ fn report_launch(settings: &Value, agent: &Value, business: bool) {
         let fork_sources = setting("fork_sources").cloned().unwrap_or_else(|| json!([{"kind":"root","sessionId":id}]));
         let mut register = json!({"cwd":agent["cwd"],"agentType":agent["agent"],"sessionFile":file,"pid":pid,"business":business,
             "forkSources":fork_sources,"sessionName":setting("session_name"),"originalWorkspaceId":agent["workspace_id"],"launch":{"launchId":launch,"targetId":target}});
-        if let Some(port) = settings.get("input_port") { register["inputPort"] = port.clone(); }
+        if let Some(port) = settings.get("input_port") {
+            register["inputPort"] = port.clone();
+        } else if let Ok(port) = fs::read_to_string(data_dir().join("input_port.txt")) {
+            register["inputPort"] = json!(port.trim().parse::<u16>().unwrap());
+        }
         let request = NativeEvent { kind: "register", session_id: &id, data: &register };
         if let Some(SessionEventResponse::Registered { chat_id, token }) = post_session_event(peer, &request, None) {
             let registration = ChatRegistration { session_id: &id, chat_id, token };
             let path = owner_path(launch).expect("valid trusted fixture launch ID");
             write_private_record(path, &(&registration, &report), false);
-            write_private_record(data_dir().join("chat-registrations.jsonl"), &registration, true);
+            let mut record = serde_json::to_value(&registration).unwrap();
+            record["target"] = agent["name"].clone();
+            write_private_record(data_dir().join("chat-registrations.jsonl"), &record, true);
             let idle = json!({"kind":"state","chatId":registration.chat_id,"data":{"value":"idle"}});
             let _ = post_session_event(peer, &idle, Some((&registration.chat_id, &registration.token)));
         }

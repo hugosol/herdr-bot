@@ -225,9 +225,9 @@ test('同一真实持久文件的未知模型不阻止有效 Task 读取编辑�
   expect((await request('/api/tasks/valid-neighbor')).body.task).toEqual({ ...valid, name: '有效邻居已编辑', prompt: '邻居新指示\n第二行' })
   expect((await request('/api/tasks/unknown-model')).body.task).toEqual(invalid)
   await succeeded(await create(zone, valid.id))
-  const prompts = server.herdrCalls().filter(call => call.kind === 'agent_prompt')
+  const prompts = server.herdrCalls().filter(call => call.kind === 'connect_input')
   expect(prompts).toHaveLength(1)
-  expect(prompts[0].text).toMatch(/^邻居新指示\n第二行\n\n恢复检查(?:\n\n|$)/)
+  expect(prompts[0].input).toMatch(/^邻居新指示\n第二行\n\n恢复检查(?:\n\n|$)/)
   await screenshot(page, info, 'valid-neighbor-preserves-invalid-task')
 })
 

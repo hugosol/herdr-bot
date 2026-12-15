@@ -140,7 +140,7 @@ pub(crate) fn durable_manager(state: &AppState, task: &Task, cwd: String) -> Res
     if !crate::pi_durable::supported_thinking(&thinking) {
         return Err(issue("unsupported-durable-thinking", "manager", "pi-durable manager 不支持该思考级别。"));
     }
-    let prompt = state.prompts.task(&task.trigger.prompt, None, "", &[]).map_err(|e| issue("prompt-dictionary-invalid", "manager", e))?;
+    let prompt = state.prompts.task(&task.trigger.prompt, "", &[]).map_err(|e| issue("prompt-dictionary-invalid", "manager", e))?;
     Ok(ManagerConfig { cwd, model, thinking, prompt })
 }
 

@@ -59,10 +59,10 @@ thinking = { omp = ['low', 'high'], pi = ['off'] }
   await expect.poll(async () => (await (await fetch(`${current.baseURL}/api/chats/${created.id}`)).json()).stage).toBe('succeeded')
   const start = current.herdrCalls().find((call) => call.kind === 'agent_start')
   expect((start?.args as string[]).slice(0, 4)).toEqual(['--model', 'catalog-provider/updated-gpt', '--thinking', 'high'])
-  const prompts = current.herdrCalls().filter((call) => call.kind === 'agent_prompt')
+  const prompts = current.herdrCalls().filter((call) => call.kind === 'connect_input')
   expect(prompts).toHaveLength(1)
   // Assert the complete native Skill and user payload, not appended system guidance wording.
-  expect(prompts[0].text).toMatch(/^\/skill:updated-teach 固定第一行\n固定第二行\n\n本次第一行\n本次第二行(?:\n\n|$)/)
+  expect(prompts[0].input).toEqual({ name: 'updated-teach', args: '', instructions: '固定第一行\n固定第二行\n\n本次第一行\n本次第二行' })
   expect((await current.getTasks()).tasks[0]).toEqual(saved)
   const persisted = JSON.parse(fs.readFileSync(current.storageFile, 'utf8')).tasks[0]
   expect(Object.keys(persisted).sort()).toEqual(['agent', 'chatName', 'id', 'model', 'name', 'prompt', 'skill', 'taskType', 'thinking'])

@@ -10,6 +10,7 @@
 
 pub mod sse;
 pub mod file_gate;
+mod launch_receiver;
 
 use std::fs;
 use std::net::SocketAddr;
@@ -267,6 +268,7 @@ fn copy_dir(from: &Path, to: &Path) {
 /// `calls.jsonl` / `tabs.jsonl` 由夹具进程自己追加。herdr-bot 经生产调用包装层（逐参数、
 /// 无 Shell）启动它；记录不经过 herdr-bot 的进程内状态。
 pub struct HerdrFixture {
+    receiver: Option<TestServer>,
     root: TempDir,
     executable: PathBuf,
 }
@@ -290,7 +292,8 @@ impl HerdrFixture {
         )
         .expect("写默认 Workspace 集合");
         fs::write(root.path().join("behavior.json"), "{}").expect("写默认夹具行为");
-        Self { root, executable }
+        let receiver = tokio::runtime::Handle::try_current().ok().map(|_| launch_receiver::start(root.path()));
+        Self { receiver, root, executable }
     }
 
     pub fn path(&self) -> &Path {
@@ -344,12 +347,12 @@ pub fn read_json_lines(path: &Path) -> Vec<serde_json::Value> {
 /// Expose the business payload, excluding optional config guidance, for
 /// independent literal launch assertions.
 pub fn prompt_body(prompt: &serde_json::Value) -> &str {
-    let text = prompt["text"].as_str().expect("prompt text");
+    let input = &prompt["input"];
+    let text = input.as_str().or_else(|| input["instructions"].as_str()).expect("literal text or Skill instructions");
     let marker = "[Prompt config instructions]";
     let Some(start) = text.find(marker) else { return text; };
     let prefix = &text[..start];
     if let Some(body) = prefix.strip_suffix("\n\n") { body }
-    else if prefix.starts_with("/skill:") { prefix.strip_suffix(' ').expect("skill separator") }
     else { assert!(prefix.is_empty()); prefix }
 }
 
@@ -483,7 +486,7 @@ pub async fn report_ready(server: &TestServer, herdr: &HerdrFixture, agent: &str
     let data = launch_report_data(herdr, agent, cwd, file);
     let identity = report_launch(server, herdr, agent, cwd, id, file, "launch_identity").await;
     assert_eq!(identity.status, 200, "launch_identity: {}", identity.body);
-    let chat = register_launch(server.addr(), id, &data).await;
+    let chat = herdr.register_input(server.addr(), id, &data).await;
     let ready = report_launch(server, herdr, agent, cwd, id, file, "launch_ready").await;
     assert_eq!(ready.status, 200, "launch_ready: {}", ready.body);
     chat
@@ -565,7 +568,7 @@ impl TestServer {
 
     /// Start a configured router and attach its listener so it can execute workflow scripts.
     pub async fn start_with_state(app: axum::Router, state: &herdr_bot::AppState) -> Self {
-        Self::bind_app_on(SocketAddr::from(([127, 0, 0, 1], 0)), app, Some(state)).await
+        Self::bind_app_on(SocketAddr::from(([127, 0, 0, 1], 0)), app, Some(state))
     }
 
     /// 在 `127.0.0.1` 的临时端口上启动**给定的应用**（例如注入了记录型关机动作的应用）。
@@ -580,7 +583,7 @@ impl TestServer {
             bind.ip().is_loopback(),
             "普通测试只允许回环（loopback）监听：{bind}；真实网卡验收请使用手动入口"
         );
-        Self::bind_app_on(bind, app, None).await
+        Self::bind_app_on(bind, app, None)
     }
 
     /// 仅供显式手动运行的真实网卡验收使用，在绑定前检查网络授权。
@@ -592,13 +595,13 @@ impl TestServer {
             Ok("1"),
             "真实网卡验收必须经手动入口授权：HERDR_BOT_MANUAL_NETWORK=1"
         );
-        Self::bind_app_on(bind, app, None).await
+        Self::bind_app_on(bind, app, None)
     }
 
-    async fn bind_app_on(bind: SocketAddr, app: axum::Router, state: Option<&herdr_bot::AppState>) -> Self {
-        let listener = tokio::net::TcpListener::bind(bind)
-            .await
-            .expect("绑定测试监听端口");
+    fn bind_app_on(bind: SocketAddr, app: axum::Router, state: Option<&herdr_bot::AppState>) -> Self {
+        let listener = std::net::TcpListener::bind(bind).expect("绑定测试监听端口");
+        listener.set_nonblocking(true).unwrap();
+        let listener = tokio::net::TcpListener::from_std(listener).unwrap();
         if let Some(state) = state {
             state.attach_listener(&listener).expect("登记测试脚本服务地址");
         }
@@ -775,6 +778,20 @@ pub fn chat_selection(chat_id: &str, session_id: &str, agent_type: &str) -> serd
 }
 
 impl HerdrFixture {
+    pub async fn register_input(&self, addr: SocketAddr, id: &str, data: &serde_json::Value) -> ChatCredentials {
+        let chat = ChatCredentials::register(addr, id, serde_json::json!({
+            "cwd":data["cwd"], "agentType":data["agentType"], "pid":data["pid"], "sessionFile":data["sessionFile"],
+            "launch":{"launchId":data["launchId"],"targetId":data["targetId"]},
+            "inputPort": self.receiver.as_ref().unwrap().addr().port(),
+        })).await;
+        let receipt = serde_json::json!({"sessionId":id,"chatId":chat.chat_id,"token":chat.token});
+        use std::io::Write;
+        fs::OpenOptions::new().create(true).append(true).open(self.path().join("chat-registrations.jsonl")).unwrap()
+            .write_all(format!("{receipt}\n").as_bytes()).unwrap();
+        assert_eq!(chat.event(addr, "heartbeat", None).await.status, 200);
+        chat
+    }
+
     pub fn chat_registration(&self, session_id: &str) -> ChatCredentials {
         read_json_lines(&self.path().join("chat-registrations.jsonl"))
             .into_iter()

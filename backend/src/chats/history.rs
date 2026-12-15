@@ -26,6 +26,8 @@ pub(crate) struct LaunchOptions {
     pub(crate) task_type: TaskType,
     pub(crate) role: ExecutionRole,
     pub(crate) trigger: TriggerConfig,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) skill_args: Option<String>,
     pub(crate) provider_model: Option<String>,
     pub(crate) suite: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

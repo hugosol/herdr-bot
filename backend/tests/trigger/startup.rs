@@ -249,9 +249,9 @@ async fn startup_preserves_named_files_input_and_task_environment() {
     assert!(wait_until(DEADLINE, || fixture.submitted().len() == 1).await, "{}\n{:?}",
         fs::read_to_string(fixture.path().join("backend.stderr")).unwrap(), fixture.host.calls());
 
-    let expected = format!("/skill:teach 固定 Task 指示\n\n[Named file inputs]\nbrief: {}\n[/Named file inputs]\n\n  首次 input\r\n\tkeep blanks  ", file.display());
+    let expected = format!("固定 Task 指示\n\n[Named file inputs]\nbrief: {}\n[/Named file inputs]\n\n  首次 input\r\n\tkeep blanks  ", file.display());
     let submitted = fixture.submitted();
-    assert_eq!(submitted[0]["text"], expected);
+    assert_eq!(submitted[0]["text"], json!({"name":"teach","args":"","instructions":expected}));
     assert_eq!(fs::read(&file).unwrap(), b"independent material bytes\r\n");
     let started = read_json_lines(&fixture.host.path().join("started.jsonl"));
     assert_eq!(started.len(), 1);
@@ -371,7 +371,7 @@ async fn startup_rejects_partial_rules_and_unsafe_bindings_without_host_effects(
     assert_eq!(submits[0]["text"], "固定 Task 指示\n\nONLY THIS INPUT");
     assert_eq!(fixture.host.tabs().len(), 1);
     let calls = fixture.host.calls();
-    for kind in ["tab_create", "agent_start", "agent_prompt"] {
+    for kind in ["tab_create", "agent_start", "connect_input"] {
         assert_eq!(calls.iter().filter(|call| call["kind"] == kind).count(), 1, "unexpected host effect {kind}");
     }
 }

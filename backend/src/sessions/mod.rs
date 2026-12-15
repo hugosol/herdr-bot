@@ -163,6 +163,8 @@ pub struct SessionView {
     pub online: bool,
     /// 当前登记可接收输入；不表示任何一条输入已被接收。
     pub deliverable: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub initial_input_warning: Option<String>,
     pub round_sequence: u64,
     /// agent 状态；缺省表示还没收到过状态。
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -178,6 +180,7 @@ struct SessionRow {
     chat_id: String,
     token: String,
     input_port: Option<std::num::NonZeroU16>,
+    initial_input_warning: Option<String>,
     round_sequence: u64,
     business: bool,
     managed: Option<crate::herdr::launch::ManagedRegistration>,
@@ -216,6 +219,7 @@ impl SessionRow {
             model: self.model.clone(),
             online,
             deliverable: online && self.input_port.is_some(),
+            initial_input_warning: self.initial_input_warning.clone(),
             round_sequence: self.round_sequence,
             state: self.state,
         }
@@ -501,6 +505,14 @@ impl SessionsState {
         if !row.business { return Err(SessionEventError::InvalidCredentials); }
         if !self.policy.is_online(row.last_seen, now) { return Err(SessionEventError::Offline); }
         Ok(AgentAuth { chat_id: row.chat_id.clone(), stamp: row.stamp })
+    }
+
+    pub(crate) async fn warn_initial_input(&self, stamp: AgentStamp, message: &str) {
+        let mut inner = self.inner.lock().await;
+        if let Some(row) = inner.rows.get_mut(&stamp.generation).filter(|row| row.stamp == stamp) {
+            row.initial_input_warning = Some(message.to_owned());
+            self.hub.publish(Observation::SessionUpsert(row.view(self.now(), self.policy)));
+        }
     }
 
     pub(crate) async fn recheck(&self, chat_id: &str, stamp: AgentStamp) -> Result<(), SessionEventError> {

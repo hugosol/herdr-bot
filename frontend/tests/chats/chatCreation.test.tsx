@@ -384,12 +384,12 @@ it('Rerun 使用历史快照及本次覆盖，分组刷新不丢失选择或改�
   expect(calls.some(call => call.url === '/api/chats/resume')).toBe(false)
 })
 
-it('Rerun 继承仅启动，跳过失效的初始 Skill 但仍要求可用 zone', async () => {
+it('AH07 Rerun 继承仅启动，参数独立于草稿且不执行失效的初始 Skill', async () => {
   const user = userEvent.setup()
   const { calls } = mockHistoryLaunch({
     sourceTaskId: TASK.id,
     launchOptions: {
-      agent: 'omp', zoneId: 'removed/zone', sendInitialMessage: false,
+      agent: 'omp', zoneId: 'removed/zone', sendInitialMessage: false, skillArgs: '--old  保留',
       trigger: { prompt: '历史固定指示', skill: 'removed-skill' },
     },
   })
@@ -405,6 +405,7 @@ it('Rerun 继承仅启动，跳过失效的初始 Skill 但仍要求可用 zone'
   await user.click(send)
   expect(dialog.getByRole('button', { name: '创建' })).toBeDisabled()
   expect(dialog.getByTestId('chat-skill')).toHaveValue('removed-skill')
+  expect(dialog.getByRole('textbox', { name: 'Skill 参数' })).toHaveValue('--old  保留')
   await user.click(dialog.getByText('Task prompt', { selector: 'summary' }))
   expect(dialog.getByText('历史固定指示', { selector: 'pre' })).toBeVisible()
   await user.type(dialog.getByTestId('chat-input'), '不应发送的本次草稿')
@@ -415,9 +416,9 @@ it('Rerun 继承仅启动，跳过失效的初始 Skill 但仍要求可用 zone'
   const start = dialog.getByRole('button', { name: '仅启动' })
   await vi.waitFor(() => expect(start).toBeEnabled())
   await user.click(start)
-  expect(await dialog.findByTestId('chat-create-success')).toHaveTextContent('创建成功，等待用户输入')
+  expect(await dialog.findByTestId('chat-create-success')).toHaveTextContent('创建成功，无需发送初始指示')
   expect(JSON.parse(calls.find(call => call.url === '/api/chats')!.body!)).toMatchObject({
-    zone: 'test/alpha', taskId: TASK.id, sendInitialMessage: false, input: '', skill: 'removed-skill', prompt: '历史固定指示',
+    zone: 'test/alpha', taskId: TASK.id, sendInitialMessage: false, input: '', skill: 'removed-skill', skillArgs: '--old  保留', prompt: '历史固定指示',
   })
 })
 
@@ -1145,7 +1146,7 @@ describe('从 zone 发起 Chat：名称预览与阶段', () => {
     expect(screen.getByTestId('tab-files')).toHaveAttribute('aria-selected', 'true')
   })
 
-  it('初始 input 为空时不阻止提交，空正文仍交给后端与 Herdr 判定', async () => {
+  it('AH07 空正文仍可启动，成功时明确无需发送', async () => {
     const user = userEvent.setup()
     const { calls } = mockFetch((url, method) => {
       if (url === '/api/zones' && method === 'GET') {
@@ -1169,15 +1170,7 @@ describe('从 zone 发起 Chat：名称预览与阶段', () => {
       if (url === '/api/chats/bc-1' && method === 'GET') {
         return jsonResponse(
           200,
-          creation('failed', {
-            tabId: 'w-target:t9',
-            paneId: 'w-target:p9',
-            failure: {
-              stage: 'submit',
-              code: 'herdr-command-failed',
-              message: 'Herdr 的 agent prompt 失败：agent prompt must not be empty。',
-            },
-          }),
+          creation('succeeded', { agentStartOutcome: 'started', chatId: 'online', inputSubmitted: false }),
         )
       }
       return jsonResponse(404, { code: 'unknown-endpoint', message: '未知请求' })
@@ -1191,12 +1184,8 @@ describe('从 zone 发起 Chat：名称预览与阶段', () => {
     expect(within(dialog).getByTestId('chat-input')).toHaveValue('')
     await user.click(within(dialog).getByTestId('chat-create-submit'))
 
-    // 页面不前置组合校验：空 input 仍发出创建请求，并呈现后端/Herdr 的普通失败。
-    const failure = await within(dialog).findByTestId('chat-create-failure')
-    expect(failure).toHaveTextContent('提交初始指示')
-    expect(failure).toHaveTextContent('agent prompt must not be empty')
-    expect(within(dialog).queryByTestId('chat-create-success')).toBeNull()
-
+    expect(await within(dialog).findByTestId('chat-create-success')).toHaveTextContent('无需发送初始指示')
+    expect(within(dialog).queryByTestId('chat-create-failure')).toBeNull()
     const createCall = calls.find(
       (call) => call.url === '/api/chats' && call.method === 'POST',
     )
@@ -1227,18 +1216,18 @@ describe('从 zone 发起 Chat：名称预览与阶段', () => {
     expect(dialog.queryByTestId('chat-create-success')).not.toBeInTheDocument()
   })
 
-  it('提交被明确拒绝时说明现场已存在与提交失败，而不是结果未确认', async () => {
+  it('AH07 接入后明确拒绝初始 Skill，说明原因且不会自动重发', async () => {
     const user = userEvent.setup()
     mockCreationFailure(
       creation('failed', {
         tabId: 'w-target:t9',
         paneId: 'w-target:p9',
         agentName: 'chat-000000000009',
-        inputOutcome: 'not-submitted',
+        chatId: 'connected', agentStartOutcome: 'started', inputOutcome: 'rejected',
         failure: {
           stage: 'submit',
-          code: 'herdr-input-blocked',
-          message: '宿主阻止了输入。',
+          code: 'initial-input-rejected',
+          message: '缺少 Skill 授权',
         },
       }),
     )
@@ -1248,9 +1237,9 @@ describe('从 zone 发起 Chat：名称预览与阶段', () => {
 
     const failure = await within(dialog).findByTestId('chat-create-failure')
     expect(failure).toHaveTextContent('提交初始指示')
-    expect(failure).toHaveTextContent(
-      '现场已存在：初始指示未提交，不会自动重发。',
-    )
+    expect(failure).toHaveTextContent('缺少 Skill 授权')
+    expect(failure).toHaveTextContent('不会自动重发')
+    expect(within(dialog).getByTestId('chat-result')).toHaveTextContent('初始指示被拒绝')
     expect(failure).not.toHaveTextContent('投递结果未确认')
     expect(within(dialog).queryByTestId('chat-create-success')).toBeNull()
     expect(within(dialog).getByTestId('chat-result-tab')).toHaveTextContent('w-target:t9')
@@ -1261,7 +1250,7 @@ describe('从 zone 发起 Chat：名称预览与阶段', () => {
     expect(screen.getByTestId('tab-files')).toHaveAttribute('aria-selected', 'true')
   })
 
-  it('改选 Space 后投递超时，仍显示实际位置，不宣称未发送或创建成功', async () => {
+  it('AH07 改选 Space 后投递超时，仍显示实际位置，不宣称未发送或创建成功', async () => {
     const user = userEvent.setup()
     mockCreationFailure(
       creation('failed', {
@@ -1289,7 +1278,7 @@ describe('从 zone 发起 Chat：名称预览与阶段', () => {
     const failure = await within(dialog).findByTestId('chat-create-failure')
     expect(failure).toHaveTextContent('提交初始指示')
     expect(failure).toHaveTextContent(
-      '现场已存在：agent 已就绪；初始指示的投递结果未确认，不能断定它一定没有发送；不会自动重发。',
+      '现场已存在：agent 已就绪；初始指示的投递结果未确认，可能已发送；不会自动重发。',
     )
     expect(failure).not.toHaveTextContent('确定未发送')
     const result = within(within(dialog).getByTestId('chat-result'))

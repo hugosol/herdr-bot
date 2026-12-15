@@ -42,7 +42,7 @@ impl PreparedTask {
         if task.task_type != TaskType::Normal { return Err("Task role does not match the Bot target".into()); }
         task.agent.require_herdr().map_err(|e| e.message())?;
         let catalog = state.tasks.catalog().map_err(|e| e.message())?;
-        let prompt = state.prompts.task(&task.trigger.prompt, None, "", &[]).map_err(|error| error.to_string())?;
+        let prompt = state.prompts.task(&task.trigger.prompt, "", &[]).map_err(|error| error.to_string())?;
         let scope = match purpose {
             Purpose::Node => ExtensionScope::from(ExecutionRole::Node),
             Purpose::EndNode => ExtensionScope::from(ExecutionRole::Standalone),
@@ -82,7 +82,7 @@ impl PreparedTask {
             Destination { workspace: &workspace.id, cwd: Some(cwd), title: &name, kind: self.task.agent.label() }, &self.preset, &self.task,
             LaunchSelection { role: LaunchRole::Business, zone_id: Some(zone_id), workspace_name: workspace.label,
                 workspace_target: None, chat_name_rule: Some(&self.task.chat_name), input: Some(request.input.clone()), retro: None,
-                send_initial_message: true, origin: None },
+                send_initial_message: true, skill_args: None, origin: None },
             |_| std::future::ready(())).await.map_err(|error| {
                 let herdr = match error.kind { TaskStartFailure::Start(StartError::Tab(e) | StartError::Agent { error: e, .. }) | TaskStartFailure::Admission(e) => e };
                 StartFailure { message: herdr.message(), chat_id: error.admitted.map(|(chat_id, _)| chat_id) }

@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tokio::net::TcpStream;
 
-use super::{Inner, SessionRow, SessionsState, TargetScope};
+use super::{AgentStamp, Inner, SessionRow, SessionsState, TargetScope};
 
 const REQUEST_LIMIT: usize = 8 * 1024 * 1024;
 const RESPONSE_LIMIT: usize = 64 * 1024;
@@ -47,27 +47,47 @@ impl std::io::Write for Envelope {
     fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
 }
 
+#[derive(Clone, Copy)]
+enum Destination<'a> {
+    Current(Recipient<'a>),
+    Launch(AgentStamp),
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+pub(crate) enum Input<'a> {
+    Text(&'a str),
+    Skill { name: &'a str, args: &'a str, instructions: &'a str },
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Message<'a> {
     chat_id: &'a str,
     agent_type: &'a str,
     session_id: &'a str,
-    input: &'a str,
+    input: Input<'a>,
 }
 
 #[derive(Deserialize)]
 #[serde(tag = "status", rename_all = "lowercase")]
-enum Receipt { Submitted, Rejected, Unknown }
+pub(crate) enum Receipt {
+    Submitted,
+    Rejected { reason: String },
+    Unknown,
+}
 
 impl SessionsState {
-    fn recipient<'a>(&self, inner: &'a Inner, recipient: Recipient<'_>) -> Option<&'a SessionRow> {
+    fn recipient<'a>(&self, inner: &'a Inner, destination: Destination<'_>) -> Option<&'a SessionRow> {
         // Select before checking availability: a retained business admission
         // or an ambiguous group must never fall through to another session.
-        let row = match recipient {
-            Recipient::Chat(id) => inner.target_row(id, &TargetScope::Chat),
-            Recipient::Business(id) => inner.business_row(id),
-            Recipient::Session { agent_type, session_id } => inner.rows.values().find(|row| row.is_native(agent_type, session_id)),
+        let row = match destination {
+            Destination::Launch(stamp) => inner.rows.get(&stamp.generation).filter(|row| row.stamp == stamp),
+            Destination::Current(recipient) => match recipient {
+                Recipient::Chat(id) => inner.target_row(id, &TargetScope::Chat),
+                Recipient::Business(id) => inner.business_row(id),
+                Recipient::Session { agent_type, session_id } => inner.rows.values().find(|row| row.is_native(agent_type, session_id)),
+            },
         }?;
         self.policy.is_online(row.last_seen, self.now()).then_some(row)
     }
@@ -75,14 +95,26 @@ impl SessionsState {
     /// Success means that the receiver invoked native input, not that a model
     /// answered. Unknown outcomes must not be replayed.
     pub async fn send_input(&self, recipient: Recipient<'_>, text: &str) -> Result<(), InputError> {
-        tokio::time::timeout(TIMEOUT, self.deliver(recipient, text)).await.unwrap_or(Err(InputError::Unknown))
+        match self.send(Destination::Current(recipient), Input::Text(text)).await? {
+            Receipt::Submitted => Ok(()),
+            Receipt::Rejected { .. } => Err(InputError::Rejected),
+            Receipt::Unknown => Err(InputError::Unknown),
+        }
     }
 
-    async fn deliver(&self, recipient: Recipient<'_>, text: &str) -> Result<(), InputError> {
+    pub(crate) async fn send_initial(&self, stamp: AgentStamp, input: Input<'_>) -> Result<Receipt, InputError> {
+        self.send(Destination::Launch(stamp), input).await
+    }
+
+    async fn send(&self, destination: Destination<'_>, input: Input<'_>) -> Result<Receipt, InputError> {
+        tokio::time::timeout(TIMEOUT, self.deliver(destination, input)).await.unwrap_or(Err(InputError::Unknown))
+    }
+
+    async fn deliver(&self, destination: Destination<'_>, input: Input<'_>) -> Result<Receipt, InputError> {
         use InputError::*;
         let (address, stamp, key, chat_id, agent_type, session_id) = {
             let inner = self.inner.lock().await;
-            let row = self.recipient(&inner, recipient).ok_or(Unavailable)?;
+            let row = self.recipient(&inner, destination).ok_or(Unavailable)?;
             let port = row.input_port.ok_or(Unavailable)?;
             (SocketAddrV4::new(Ipv4Addr::LOCALHOST, port.get()), row.stamp, Sha256::digest(&row.token),
                 row.chat_id.clone(), row.agent_type.clone(), row.session_id.clone())
@@ -91,7 +123,7 @@ impl SessionsState {
         let mut nonce = [0; 12];
         OsRng.try_fill_bytes(&mut nonce).map_err(|_| Rejected)?;
         let mut envelope = Envelope(nonce.to_vec());
-        serde_json::to_writer(&mut envelope, &Message { chat_id: &chat_id, agent_type: &agent_type, session_id: &session_id, input: text })
+        serde_json::to_writer(&mut envelope, &Message { chat_id: &chat_id, agent_type: &agent_type, session_id: &session_id, input })
             .map_err(|_| Rejected)?;
         let Envelope(mut body) = envelope;
         let tag = cipher.encrypt_in_place_detached((&nonce).into(), b"connect-bot/input/v1", &mut body[12..])
@@ -107,7 +139,7 @@ impl SessionsState {
         let (mut sender, connection) = http1::handshake(TokioIo::new(socket)).await.map_err(|_| Unavailable)?;
         let pending = {
             let inner = self.inner.lock().await;
-            if self.recipient(&inner, recipient).is_none_or(|row| row.stamp != stamp) { return Err(Unavailable); }
+            if self.recipient(&inner, destination).is_none_or(|row| row.stamp != stamp) { return Err(Unavailable); }
             sender.send_request(request)
         };
         let receive = async {
@@ -123,10 +155,14 @@ impl SessionsState {
         let (iv, ciphertext) = bytes.split_at_checked(12).ok_or(Unknown)?;
         let aad = [b"connect-bot/result/v1".as_slice(), &nonce].concat();
         let plain = cipher.decrypt(iv.into(), Payload { msg: ciphertext, aad: &aad }).map_err(|_| Unknown)?;
-        match serde_json::from_slice(&plain).map_err(|_| Unknown)? {
-            Receipt::Submitted => Ok(()),
-            Receipt::Rejected => Err(Rejected),
-            Receipt::Unknown => Err(Unknown),
+        let mut receipt = serde_json::from_slice(&plain).map_err(|_| Unknown)?;
+        if let Receipt::Rejected { reason } = &mut receipt {
+            let inner = self.inner.lock().await;
+            let row = inner.rows.get(&stamp.generation);
+            if reason.trim().is_empty() || row.is_none_or(|row| reason.contains(&row.token)) {
+                *reason = "接收端拒绝调用原生输入接口".into();
+            }
         }
+        Ok(receipt)
     }
 }

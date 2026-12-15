@@ -67,7 +67,7 @@ test('Rerun preserves recorded launch settings after Task edits and creates an i
   expect(submitted.chatNo).not.toBe(preview.chatNo)
   expect(submitted).not.toHaveProperty('role')
   await expect(dialog.getByTestId('chat-create-success')).toHaveText('创建成功，初始指示已提交')
-  expect(server.herdrCalls().filter(call => call.kind === 'agent_prompt').map(call => call.text)).toEqual([
+  expect(server.herdrCalls().filter(call => call.kind === 'connect_input').map(call => call.input)).toEqual([
     `${taskInput.prompt}\n\nOriginal user input`,
     `${taskInput.prompt}\n\nEdited rerun input`,
   ])

@@ -61,10 +61,14 @@ async fn ah06_ordinary_chat_message_uses_only_the_current_receiver() {
     });
     fixture.definitions(json!([rule("ordinary-chat", true, "worker", "selected", "initial Chat input"), message]));
     let (backend, mut timeline) = controlled_backend(&fixture, "2026-12-02T00:59:59Z", json!({"input_port":receiver.port()})).await;
-    assert!(wait_until(DEADLINE, || fixture.submitted().len() == 1).await);
+    let initial = receiver.next().await;
     let history = ok(get_over_tcp(backend.addr(), "/api/chats/history").await);
     let chat = &history["sessions"][0]["chatId"];
     assert!(chat.is_string());
+    let native = history["sessions"][0]["records"][0]["sessionId"].as_str().unwrap();
+    let registration = fixture.host.chat_registration(native);
+    assert_eq!(initial.accept(&registration), json!({"agentType":"omp", "chatId":chat, "sessionId":native,
+        "input":"固定 Task 指示\n\ninitial Chat input"}));
     let document = ok(get_over_tcp(backend.addr(), "/api/triggers").await);
     message["action"]["target"] = json!({"type":"chat", "chat_id":chat});
     message["enabled"] = json!(true);
@@ -72,12 +76,10 @@ async fn ah06_ordinary_chat_message_uses_only_the_current_receiver() {
     ok(post_json_over_tcp(backend.addr(), "/api/triggers/save", &edit.to_string()).await);
     timeline.waiting().await;
     timeline.set("2026-12-02T01:00:00Z", 1000);
-    let native = history["sessions"][0]["records"][0]["sessionId"].as_str().unwrap();
-    let registration = fixture.host.chat_registration(native);
     let input = receiver.next().await.accept(&registration);
     assert_eq!(input, json!({"agentType":"omp", "chatId":chat, "sessionId":native, "input":"  explicit body\r\n\tliteral  "}));
     receiver.assert_empty();
-    assert_eq!(fixture.submitted().len(), 1, "only the original launch instruction");
+    assert!(fixture.submitted().is_empty(), "neither request may use the terminal");
     assert_eq!(agent_starts(&fixture), 1);
 }
 
@@ -504,7 +506,7 @@ async fn next_occurrence_invokes_the_bot_while_the_previous_invocation_is_pendin
     let (backend, mut timeline) = controlled_backend(&fixture, "2026-12-02T00:59:59Z", behavior).await;
     timeline.waiting().await;
     timeline.set("2026-12-02T01:00:00.150Z", 1150);
-    let prompts = || fixture.host.calls().into_iter().filter(|call| call["kind"] == "agent_prompt").collect::<Vec<_>>();
+    let prompts = || fixture.host.calls().into_iter().filter(|call| call["kind"] == "connect_input").collect::<Vec<_>>();
     if !wait_until(DEADLINE, || !prompts().is_empty()).await {
         fs::write(&release, "").unwrap();
         panic!("first due signal did not reach the external gate");
