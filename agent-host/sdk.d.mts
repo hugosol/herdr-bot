@@ -10,15 +10,25 @@ export interface LaunchRequest {
 declare const terminal: unique symbol;
 export interface TerminalLaunch { readonly [terminal]: true }
 export interface StartedProcess { readonly effect: 'started'; readonly pid: number }
-export type LaunchResult<Target = never> = TerminalLaunch
-    | { effect: 'started' | 'unknown'; pid?: number; allowDescendants?: boolean; target?: Target }
-    | { effect: 'not_started'; reason?: 'placement' | 'ambiguous' | 'unavailable'; target?: Target };
+export interface ProcessEvidence {
+    /** Fresh foreground process from the host, never from an agent self-report. */
+    readonly pid: number;
+    readonly allowDescendants?: boolean;
+}
+export type Binding<Target> = { target: Target } | (ProcessEvidence & { target?: Target });
+export type LaunchResult<Target = never> = TerminalLaunch | ({ target?: Target } & (
+    | { effect: 'not_started'; reason?: 'placement' | 'ambiguous' | 'unavailable' }
+    | ({ effect: 'started' | 'unknown' } & Partial<ProcessEvidence>)
+));
 
 export interface AgentHost<Config = Record<string, unknown>, Target = never> {
     validateConfig?(config: Config): boolean | void | Promise<boolean | void>;
-    launch(request: LaunchRequest, config: Config): LaunchResult<Target> | Promise<LaunchResult<Target>>;
-    focus?(target: Target, config: Config): Promise<boolean>;
-    close?(target: Target, config: Config): Promise<boolean>;
+    /** Publish the serializable target before starting, or return it with the receipt. */
+    launch(request: LaunchRequest, config: Config, bind?: (binding: Binding<Target>) => void):
+        LaunchResult<Target> | Promise<LaunchResult<Target>>;
+    /** Recheck ownership and scope; true means the effect was observed. */
+    focus?(target: Target, config: Config, process?: ProcessEvidence): boolean | Promise<boolean>;
+    close?(target: Target, config: Config, process?: ProcessEvidence): boolean | Promise<boolean>;
 }
 
 export function defineAgentHost<Config = Record<string, unknown>, Target = never>(host: AgentHost<Config, Target>): AgentHost<Config, Target>;
