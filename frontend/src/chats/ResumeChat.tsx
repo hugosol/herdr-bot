@@ -1,10 +1,10 @@
 import { useState } from 'react'
 import { NierButton } from '../app/NierButton'
-import { resumeChat, type NativeRecordSelector } from '../controllers/chatController'
+import { resumeChat, type ChatResumeResult, type NativeRecordSelector } from '../controllers/chatController'
 
 export function ResumeChat({ record, disabled = false }: { record: NativeRecordSelector; disabled?: boolean }) {
   const [pending, setPending] = useState(false)
-  const [result, setResult] = useState<{ failed: boolean; message: string } | null>(null)
+  const [result, setResult] = useState<ChatResumeResult | null>(null)
   async function resume() {
     if (pending || disabled) return
     setPending(true)
@@ -17,6 +17,7 @@ export function ResumeChat({ record, disabled = false }: { record: NativeRecordS
   }
   return <>
     <NierButton className="history-resume" disabled={pending || disabled} onClick={() => void resume()}>{pending ? '正在恢复…' : 'Resume'}</NierButton>
-    {result ? <p role={result.failed ? 'alert' : 'status'}>{result.message}</p> : null}
+    {result?.stages && <p>{result.stages}</p>}
+    {result && <p role={result.failed ? 'alert' : 'status'}>{result.message}</p>}
   </>
 }

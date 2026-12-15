@@ -40,7 +40,7 @@ async fn start<F: Future<Output = ()> + Send>(
     host: Arc<dyn AgentHost>, destination: &Destination<'_>, args: &[String], launch: &Launch,
     connect_bot_entrypoint: &str, progress: &mut (impl FnMut(Progress<'_>) -> F + Send),
 ) -> LaunchResult {
-    host.launch(LaunchRequest {
+    let result = host.launch(LaunchRequest {
         workspace: destination.workspace, cwd: destination.cwd, title: destination.title,
         kind: destination.kind, args, bootstrap: launch.bootstrap(connect_bot_entrypoint),
         on_bound: Box::new(|proof| {
@@ -50,7 +50,13 @@ async fn start<F: Future<Output = ()> + Send>(
                 None => Box::pin(ready(())),
             }
         }),
-    }).await
+    }).await;
+    match result {
+        // Admission independently proves startup. Continue through the same
+        // identity, liveness and readiness gates; never repeat the host call.
+        Err((_, ChatLaunchEffect::Unknown)) if launch.admitted_session().is_some() => Ok(ChatLaunchEffect::Started),
+        other => other,
+    }
 }
 
 pub(crate) struct TaskStartError {
@@ -183,7 +189,12 @@ pub(crate) async fn restore(
     let native = launch.restored().await.map_err(|error| failed(RestoreFailure::Confirm(error), effect))?;
     let target = launch.target();
     if let Some(target) = &target {
-        target.focus().await.map_err(|error| failed(RestoreFailure::Focus(error), ChatLaunchEffect::Started))?;
+        if let Err(error) = target.focus().await {
+            if let Ok(stamp) = launch.admission_stamp(chat_id) {
+                launch.sessions().warn_focus_failed(stamp).await;
+            }
+            return Err(failed(RestoreFailure::Focus(error), ChatLaunchEffect::Started));
+        }
     }
     Ok(Restored { target, actual_cwd: native.cwd, session_id: native.session_id, session_file: native.session_file })
 }

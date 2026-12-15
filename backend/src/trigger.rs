@@ -446,8 +446,9 @@ impl ActionDiagnostic<'_> {
 async fn execute(state: AppState, id: &str, chain: &ActionChain, condition: Invocation) {
     let mut action = &chain.initial;
     let mut remaining = chain.fallbacks.iter();
+    let mut launches = Vec::new();
     for ordinal in 1.. {
-        let candidate = execute_action(&state, id, action, condition, ordinal).await;
+        let candidate = execute_action(&state, id, action, condition, ordinal, &mut launches).await;
         let reason = match (candidate, remaining.next()) {
             (None, _) => "no-eligible-error",
             (Some(_), None) => "list-exhausted",
@@ -457,13 +458,17 @@ async fn execute(state: AppState, id: &str, chain: &ActionChain, condition: Invo
             }
             (Some(_), Some(_)) => "next-error-mismatch",
         };
+        let mut latest = state.triggers.latest_chat_launches.lock().await;
+        if launches.is_empty() { latest.remove(id); }
+        else { latest.insert(id.to_owned(), launches.into()); }
+        drop(latest);
         eprintln!("[trigger] rule={id} condition={condition} action={ordinal} stop={reason}");
         return;
     }
 }
 
 async fn execute_action(
-    state: &AppState, id: &str, action: &Action, condition: Invocation, ordinal: usize,
+    state: &AppState, id: &str, action: &Action, condition: Invocation, ordinal: usize, launches: &mut Vec<String>,
 ) -> Option<FallbackMatch> {
     let call = match action {
         Action::CallBot(call) => call,
@@ -516,12 +521,13 @@ async fn execute_action(
             return None;
         }
     };
-    let creation_id = launch.view.id.clone();
+    launches.push(launch.view.id.clone());
+    let creation_id = launches.last().unwrap();
     match launch.finish().await {
-        Ok(()) => diagnostic.stop("chat-launch-confirmed", ChatLaunchEffect::Started, Some(&creation_id)),
+        Ok(()) => diagnostic.stop("chat-launch-confirmed", ChatLaunchEffect::Started, Some(creation_id)),
         Err(error) => {
             let candidate = error.fallback_candidate();
-            diagnostic.record("chat-launch-failed", error.effect(), Some(&creation_id), candidate, error.diagnostic_code());
+            diagnostic.record("chat-launch-failed", error.effect(), Some(creation_id), candidate, error.diagnostic_code());
             candidate.map(FallbackMatch::ChatLaunch)
         }
     }

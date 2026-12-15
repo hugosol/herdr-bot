@@ -12,6 +12,7 @@ import {
   type NativeSessionRecord,
   type NativeRecordSelector,
 } from '../controllers/chatController'
+import { LaunchStages } from './LaunchStages'
 import { listBots } from '../controllers/botController'
 import { fetchTasks, type Task, type TaskOptions, type TaskSelection } from '../controllers/taskController'
 import { modelCompatibility } from '../tasks/TaskModelControls'
@@ -51,9 +52,11 @@ function failureOutcomeText(creation: ChatCreation): string {
     case 'workspace':
       return '本次没有新建 Tab，也没有启动 agent；已保留表单，确认宿主配置后可再次创建。'
     case 'tab':
-      return '没有继续启动 agent；已经产生的对象如果存在会保留，不会自动删除或重建。'
     case 'start':
-      return '已取得的目标保留供检查。初始指示尚未提交；不会自动重发。'
+      return (creation.agentStartOutcome === 'not_started'
+        ? '请检查宿主配置与终端状态。'
+        : creation.chatId ? '请在原生终端继续。' : '请先检查终端和 connect-bot 扩展，避免重复启动。') +
+        '初始指示尚未提交；不会自动重发。'
     case 'submit':
       if (creation.inputOutcome === 'rejected') return '接收端已拒绝初始指示，不会自动重发。'
       return creation.inputOutcome === 'not-submitted'
@@ -544,17 +547,7 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
                 <dt>zone</dt>
                 <dd data-testid="chat-result-zone">{creation.zone}</dd>
               </div>
-              <div>
-                <dt>启动</dt>
-                <dd>{creation.agentStartOutcome === 'started' ? 'agent 已启动'
-                  : creation.agentStartOutcome === 'not_started' ? 'agent 未启动' : 'agent 启动未确认'}</dd>
-              </div>
-              <div><dt>接入</dt><dd>{creation.chatId ? 'Chat 已接入' : 'Chat 接入未确认'}</dd></div>
-              <div><dt>初始指示</dt><dd>{creation.inputSubmitted ? '初始指示已提交'
-                : creation.inputOutcome === 'unknown' ? '初始指示投递结果未确认'
-                : creation.inputOutcome === 'rejected' ? '初始指示被拒绝'
-                : creation.inputOutcome === 'not-submitted' ? '初始指示未提交'
-                : creation.stage === 'succeeded' ? '无需发送初始指示' : '初始指示尚无提交确认'}</dd></div>
+              <LaunchStages creation={creation} />
               {creation.workspace !== undefined && (
                 <div>
                   <dt>选定的 Herdr {creation.workspace.kind}</dt>
@@ -607,7 +600,7 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
               role="alert"
             >
               <p>
-                创建失败（{FAILURE_STAGE_LABELS[creation.failure?.stage ?? ''] ?? '未知阶段'}）：
+                {creation.chatId ? 'Chat 已接入' : creation.admissionTimedOut ? 'Chat 接入超时' : '创建失败'}（{creation.chatId && creation.failure?.stage === 'start' ? '输入初始化' : FAILURE_STAGE_LABELS[creation.failure?.stage ?? ''] ?? '未知阶段'}）：
                 {creation.failure?.message ?? '后端没有给出可读说明。'}
               </p>
               <p>{failureOutcomeText(creation)}</p>

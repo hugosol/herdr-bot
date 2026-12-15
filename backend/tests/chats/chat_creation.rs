@@ -1307,6 +1307,42 @@ async fn timed_out_launch_cannot_authorize_or_end_a_new_launch_of_the_same_sessi
     assert_eq!(creation(&server, &first).await, expired);
 }
 
+// AH21 / P38 S2: after admission only the readiness gate remains. Timing
+// out here must warn the original session, not report a registration timeout.
+#[tokio::test]
+async fn ah21_ready_timeout_keeps_admission_and_warns_the_session_without_input() {
+    let host = HerdrFixture::new("admitted without readiness");
+    let storage = TempDir::new("readiness evidence");
+    let session = "ready-timeout";
+    host.set_behavior(json!({"manual_launch_events":true,"native_session":{
+        "source":"herdr:omp","agent":"omp","kind":"id","value":session
+    }}));
+    let server = TestServer::start(&config_with(&host, &storage)).await;
+    let (zone, task) = prepare_zone_and_task(&server, &storage).await;
+    let id = accept_creation(&server, &zone, &task, "do not replay").await;
+    wait_stage(&server, &id, "initializing").await;
+    let correlation = &common::read_json_lines(&host.path().join("tab-launches.jsonl"))[0];
+    let data = json!({"launchId":correlation["launch"],"cwd":storage.path().join("alpha"),"agentType":"omp","pid":43127});
+    let identity = json!({"kind":"launch_identity","sessionId":session,"data":data});
+    assert_eq!(post_json_over_tcp(server.addr(), "/api/sessions/events", &identity.to_string()).await.status, 200);
+    let registration = host.register_input(server.addr(), session, &data).await;
+    assert_eq!(creation(&server, &id).await["chatId"], registration.chat_id);
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(31)).await;
+    tokio::time::resume();
+    let view = wait_stage(&server, &id, "failed").await;
+    assert_eq!(view["chatId"], registration.chat_id);
+    assert_eq!(view["inputOutcome"], "not-submitted");
+    assert_ne!(view["admissionTimedOut"], true);
+    let mut feed = SseConnection::open(server.addr(), "/api/sessions/events", &[]).await;
+    let snapshot = feed.next_event("snapshot").await.json();
+    let row = &snapshot["sessions"][0];
+    assert_eq!(row["sessionId"], session);
+    let warning = row["initialInputWarning"].as_str().expect("readiness timeout in current session");
+    assert!(warning.contains("输入就绪超时") && warning.contains("未提交") && warning.contains("不会自动重发"));
+    assert!(calls_of_kind(&host, "connect_input").is_empty());
+}
+
 async fn assert_current_launch_ready(child_owner: bool) {
     struct OwnedChild(std::process::Child);
     impl Drop for OwnedChild {
@@ -1821,27 +1857,35 @@ async fn launch_boundary_keeps_verified_native_start_when_host_reply_is_lost() {
         let storage = TempDir::new("verified-start-storage");
         let (server, state) = launch_boundary_server(&config_with(&host, &storage), &host).await;
         let (zone, task) = prepare_zone_and_task(&server, &storage).await;
-        let launch = accept_rust_creation(&server, state, &zone, &task, "must not send").await;
+        // AH21 S2: the host reply is lost in both runs. Only the first also
+        // has verified admission, token acknowledgement and native readiness.
+        let launch = accept_rust_creation(&server, state, &zone, &task, "send once if admitted").await;
         let id = launch.view.id.clone();
-        let error = launch.finish().await.unwrap_err();
-
+        let result = launch.finish().await;
         let status = creation(&server, &id).await;
-        assert_eq!(status["failure"]["stage"], "start");
-        assert_eq!(status["failure"]["code"], "herdr-command-failed");
         assert_eq!(status["agentStartOutcome"], "started");
-        assert_eq!(status["inputOutcome"], "not-submitted");
         let started = common::read_json_lines(&host.path().join("started.jsonl"));
         assert_eq!(started.len(), 1);
         assert_eq!(started[0]["pane_id"], status["paneId"]);
+        let requests = calls_of_kind(&host, "connect_input");
         if fault == "lost-reply-after-admission" {
             let session = format!("fixture-session-{}", started[0]["pane_id"].as_str().unwrap());
             assert_eq!(status["chatId"], host.chat_registration(&session).chat_id);
+            assert_eq!(status["stage"], "succeeded", "{status}");
+            assert_eq!(status["inputSubmitted"], true);
+            assert_eq!(requests.len(), 1);
+            assert_eq!(requests[0]["chatId"], status["chatId"]);
+            assert_eq!(requests[0]["input"], "send once if admitted");
+            result.unwrap();
         } else {
+            assert_eq!(status["failure"]["stage"], "start");
+            assert_eq!(status["failure"]["code"], "herdr-command-failed");
+            assert_eq!(status["inputOutcome"], "not-submitted");
             assert!(status.get("chatId").is_none());
             assert!(status["failure"]["message"].as_str().unwrap().contains("native identity accepted"));
+            assert!(requests.is_empty());
+            assert_eq!(result.unwrap_err().effect(), ChatLaunchEffect::Started);
         }
-        assert!(calls_of_kind(&host, "connect_input").is_empty());
-        assert_eq!(error.effect(), ChatLaunchEffect::Started, "{fault}: {error:?}");
     }
 }
 

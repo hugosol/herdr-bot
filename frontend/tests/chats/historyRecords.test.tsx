@@ -273,6 +273,27 @@ it('allows ordinary sibling Resume while retaining same-native exclusion across 
   expect(pi.getByRole('button', { name: 'Resume' })).toBeEnabled()
 })
 
+// AH21 / P38 S1: an admission timeout must not hide the confirmed launch
+// behind the generic unconfirmed message, or invent a live session.
+it('AH21 Resume 接入超时仍可检查终端和历史，不重放初始指示', async () => {
+  mockHistoryFetch(async (url: string) => {
+    if (url === '/api/chats/history?page=1') return Response.json(page)
+    if (url === '/api/chats/resume') return Response.json({
+      outcome: 'unconfirmed', stage: 'confirm', agentStartOutcome: 'started', admissionTimedOut: true,
+      message: '恢复结果未确认，请先检查终端，避免重复启动。',
+    }, { status: 502 })
+    throw new Error(`Unexpected request ${url}`)
+  })
+  render(<App />)
+  const user = await openHistory()
+  const [record] = await screen.findAllByRole('listitem')
+  await user.click(within(record).getByRole('button', { name: 'Resume' }))
+  expect(await within(record).findByRole('alert')).toHaveTextContent('避免重复启动')
+  expect(record).toHaveTextContent('agent 已启动；Chat 接入超时；恢复不重发初始指示')
+  expect(within(record).getByRole('button', { name: 'Retro' })).toBeEnabled()
+  expect(screen.queryByTestId('session-card')).not.toBeInTheDocument()
+})
+
 it('offers actions per record, blocks Resume during retained registration and sends only the selected record afterward', async () => {
   const resumeRequests: unknown[] = []
   mockHistoryFetch(async (url: string, init?: RequestInit) => {

@@ -103,7 +103,7 @@ for (const failure of ['missing-identity', 'unreadable-header'] as const) {
       await report('launch_identity', 409)
     }
     const failed = dialog.getByTestId('chat-create-failure')
-    await expect(failed).toContainText('创建失败（启动 agent）', { timeout: missing ? 35_000 : 10_000 })
+    await expect(failed).toContainText(missing ? 'Chat 接入超时' : '创建失败（启动 agent）', { timeout: missing ? 35_000 : 10_000 })
     await expect(failed).toContainText('初始指示尚未提交；不会自动重发')
     await expect(dialog.getByTestId('chat-create-success')).toHaveCount(0)
     await expect(dialog).not.toContainText(/历史|收录|保存失败/)

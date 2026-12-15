@@ -559,6 +559,8 @@ pub struct ChatCreationView {
     /// The host's startup evidence, independent of terminal placement and Chat admission.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent_start_outcome: Option<ChatLaunchEffect>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub admission_timed_out: bool,
     /// 只有初始指示提交被确认后才为 true；失败时不把未知说成已提交。
     pub input_submitted: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -589,6 +591,7 @@ impl ChatCreationView {
             pane_id: None,
             agent_name: None,
             agent_start_outcome: None,
+            admission_timed_out: false,
             input_submitted: false,
             input_outcome: None,
             failure: None,
@@ -811,7 +814,11 @@ pub(crate) async fn run_creation(
     {
         Ok(started) => started,
         Err(error) => {
-            if let Some((chat_id, _)) = error.admitted { job.lock().await.chat_id = Some(chat_id); }
+            {
+                let mut view = job.lock().await;
+                view.chat_id = error.admitted.map(|(chat_id, _)| chat_id);
+                view.admission_timed_out = matches!(error.kind, TaskStartFailure::Admission(HerdrError::Timeout(herdr::launch::ADMISSION_WAIT)));
+            }
             let (stage, diagnostic) = match error.kind {
                 TaskStartFailure::Start(StartError::Tab(error)) => (FailureStage::Tab, error),
                 TaskStartFailure::Start(StartError::Agent(error)) | TaskStartFailure::Admission(error) => (FailureStage::Start, error),
@@ -865,7 +872,16 @@ pub(crate) async fn run_creation(
         }
     }
     if let Err(error) = started.ready().await {
-        return Err(fail(&job, FailureStage::Start, error, authority, Started).await);
+        let reason = match error {
+            HerdrError::Timeout(_) => "等待原生输入就绪超时。".to_owned(),
+            _ => error.message(),
+        };
+        let message = format!("{reason}初始指示未提交，不会自动重发。请检查终端和 connect-bot 扩展。");
+        started.warn_initial_input(&message).await;
+        record_failure(&job, authority, false, Started, UnconfirmedInput::NotSubmitted, Failure {
+            stage: FailureStage::Start, code: error.code().into(), message,
+        }).await;
+        return Err(ChatLaunchError::unclassified(Started, ChatLaunchDiagnostic::Host(error)));
     }
     if let Some(chief) = authority {
         let _membership = chief.membership.lock().await;
@@ -954,10 +970,11 @@ async fn fail(
         || (matches!(stage,FailureStage::Tab | FailureStage::Start)
             && matches!(error, HerdrError::CommandFailed { .. } | HerdrError::AgentStartRejected { .. }
                 | HerdrError::AgentStartedNotReady { .. } | HerdrError::NotStarted(_)));
+    let has_terminal = job.lock().await.pane_id.is_some();
     record_failure(job, chief, definite, effect, UnconfirmedInput::NotSubmitted, Failure {
         stage,
         code: error.code().to_string(),
-        message: stage_message(stage, &error, effect),
+        message: stage_message(stage, &error, effect, has_terminal),
     }).await;
     match error {
         error @ HerdrError::AgentStartRejected { .. } if effect == ChatLaunchEffect::NotStarted => {
@@ -989,7 +1006,7 @@ async fn record_failure(
 ///
 /// 同一阶段里，“明确被拒绝”和“超时/响应不可理解”是两种不同事实：前者可以说提交失败，
 /// 后者只能说明结果未确认，不能把它表述成确定未发送。已经取得的对象标识不会被撤销。
-fn stage_message(stage: FailureStage, error: &HerdrError, effect: ChatLaunchEffect) -> String {
+fn stage_message(stage: FailureStage, error: &HerdrError, effect: ChatLaunchEffect, has_terminal: bool) -> String {
     let base = error.message();
     let outcome_unknown = matches!(
         error,
@@ -1007,13 +1024,17 @@ fn stage_message(stage: FailureStage, error: &HerdrError, effect: ChatLaunchEffe
             format!("{base} 无法确认 Tab 是否已经创建；本次没有继续启动 agent。")
         }
         FailureStage::Tab => format!("{base} 新建 Tab 被拒绝；本次没有继续启动 agent。"),
+        FailureStage::Start if matches!(error, HerdrError::Timeout(herdr::launch::ADMISSION_WAIT)) => {
+            format!("{base} Chat 接入超时，初始指示未提交。请先检查终端和 connect-bot 扩展，避免重复启动。")
+        }
         FailureStage::Start => {
             let launch = match effect {
                 ChatLaunchEffect::NotStarted => "agent 未启动",
                 ChatLaunchEffect::Started => "agent 已启动",
                 ChatLaunchEffect::Unknown => "无法确认 agent 是否已启动",
             };
-            format!("{base} Tab 与 Pane 已保留；{launch}，没有提交初始指示。")
+            let placement = if has_terminal { "Tab 与 Pane 已保留；" } else { "" };
+            format!("{base} {placement}{launch}，没有提交初始指示。")
         }
         FailureStage::Submit => unreachable!("initial input is delivered by connect-bot"),
     }

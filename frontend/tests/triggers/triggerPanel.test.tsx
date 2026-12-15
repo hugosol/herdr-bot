@@ -35,6 +35,22 @@ afterEach(() => vi.unstubAllGlobals())
 const row = (id: string) => screen.getByRole('button', { name: id })
 
 describe('Trigger panel', () => {
+  // P38 S1: the fallback's input receipt proves only invocation. Showing
+  // just the final status would also erase the first agent's refusal.
+  it('AH21 Trigger 逐次保留未启动与已发起原生调用，不宣称业务完成', async () => {
+    const user = userEvent.setup()
+    mockReads(() => json({ revision: 'one', items: [{ ...item(0, definition('daily-launch', call('daily'))), latestChatLaunches: [
+      { id: 'one', name: 'Primary', taskId: 'write', zone: 'C:/work', stage: 'failed', agentStartOutcome: 'not_started',
+        inputSubmitted: false, inputOutcome: 'not-submitted', failure: { stage: 'start', code: 'herdr-command-failed', message: '终端忙' } },
+      { id: 'two', name: 'Backup', taskId: 'other-task', zone: 'C:/work', stage: 'succeeded', agentStartOutcome: 'started',
+        chatId: 'admitted', inputSubmitted: true },
+    ] }] }))
+    render(<TriggerPanel active />)
+    await user.click(await screen.findByRole('button', { name: 'daily-launch' }))
+    const results = screen.getByRole('region', { name: '最近一次触发的 Chat 发起结果' })
+    expect(results).toHaveTextContent(/Primary.*agent 未启动.*初始指示未提交.*终端忙.*Backup.*agent 已启动.*Chat 已接入.*已发起原生调用/)
+    expect(results).not.toHaveTextContent(/业务已完成|模型已处理/)
+  })
   it('discards new drafts on cancel or back without writing and restores the creation entry', async () => {
     const saves = vi.fn(() => json({ revision: 'saved', items: [] }))
     mockReads(() => json({ revision: 'empty', items: [] }), {}, { '/api/triggers/save': saves })

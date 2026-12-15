@@ -152,6 +152,9 @@ async fn session_identity_fork_groups_missing_evidence_retains_target_without_fo
         assert_eq!(body["outcome"], "unconfirmed", "{kind}: {body}");
         assert_eq!(body["code"], "restore-unconfirmed");
         assert_eq!(body["stage"], "confirm");
+        // AH21 S2: unlike a lost start reply, this deadline ran after launch.
+        assert_eq!(body["agentStartOutcome"], "started");
+        assert_eq!(body["admissionTimedOut"], true);
         assert_eq!(body["message"], "恢复结果未确认，请先检查 Herdr，避免重复启动。");
         let target = &common::read_json_lines(&herdr.path().join("started.jsonl"))[0];
         for (public, external) in [("workspaceId","workspace_id"),("tabId","tab_id"),("paneId","pane_id")] {

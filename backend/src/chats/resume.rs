@@ -268,7 +268,7 @@ async fn restore_history(state: &AppState, selected: &HistorySelection, kind: &'
                     Some(terminal) => (json!(terminal.location), terminal.agent_name),
                     None => (workspace.as_ref().map_or(Value::Null, |w| json!({"workspaceId":w.id})), None),
                 };
-                return feedback.unconfirmed(stage, &error.message(), location, alias);
+                return feedback.unconfirmed(stage, &error, location, alias);
             }
             if restores_chief && effect == super::ChatLaunchEffect::NotStarted {
                 state.chief.restoring_effect(&selected.chat_id, true).map_err(Error::Chief)?;
@@ -523,15 +523,17 @@ mod degradation {
         }
 
         pub(super) fn response(&self, mut value: Value) -> Value {
-            if let Some(effect) = self.start { value["agentStartOutcome"] = json!(effect); }
+            // Preflight exits before calling the host. Later failures retain the observed effect.
+            value["agentStartOutcome"] = json!(self.start.unwrap_or(crate::chats::ChatLaunchEffect::NotStarted));
             value["fallback"] = json!(self.has_element("workspace") || self.has_element("cwd"));
             value["degradations"] = json!(self.items);
             value
         }
 
-        pub(super) fn unconfirmed(&self, stage: &str, detail: &str, target: Value, agent_name: Option<&str>) -> Result<Value, Error> {
+        pub(super) fn unconfirmed(&self, stage: &str, error: &HerdrError, target: Value, agent_name: Option<&str>) -> Result<Value, Error> {
             Err(Error::ResumeFailure(self.response(json!({"outcome":"unconfirmed","stage":stage,"code":"restore-unconfirmed",
-                "target":target,"agentName":agent_name,"detail":detail,"message":UNCONFIRMED,
+                "admissionTimedOut":matches!(error, HerdrError::Timeout(crate::herdr::launch::ADMISSION_WAIT)),
+                "target":target,"agentName":agent_name,"detail":error.message(),"message":UNCONFIRMED,
                 "progress":{"tabCreated":target.get("tabId").map(|_| true),"startSubmitted":self.start != Some(crate::chats::ChatLaunchEffect::NotStarted),"conversationConfirmed":false,"focused":false},
             }))))
         }
@@ -571,6 +573,8 @@ mod degradation {
                 ("settings", _) => format!("恢复失败，Suite 不可用。{detail}").into(),
                 ("cwd", _) => format!("恢复失败，无法确定可用的工作目录。{detail}。").into(),
                 ("tab", _) => "恢复失败，无法创建 Herdr 终端。".into(),
+                ("start", _) if self.start == Some(crate::chats::ChatLaunchEffect::Started) =>
+                    "agent 已启动但未就绪。请检查终端和 connect-bot 扩展，避免重复启动。".into(),
                 ("start", _) => "恢复失败，无法启动 Agent。".into(),
                 ("confirm", "native-session-mismatch") => "恢复失败，实际会话与所选记录不一致。".into(),
                 _ => "恢复失败，无法验证实际会话。".into(),

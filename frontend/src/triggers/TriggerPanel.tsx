@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { NierButton } from '../app/NierButton'
+import { LaunchStages } from '../chats/LaunchStages'
 import { NierTitleText } from '../app/NierTitleText'
 import { loadTriggerDocument, reloadTriggers, saveTrigger, type TriggerDocument } from '../controllers/triggerController'
 import { TriggerLaunchDialog } from './TriggerLaunchDialog'
@@ -177,6 +178,14 @@ export function TriggerPanel({ active }: { active: boolean }) {
         }}>编辑规则</NierButton>}
       </div>
       {selected.invalid && <p className="zone-error" role="alert">配置无效：{selected.invalid.message}</p>}
+      {!draft && selected.latestChatLaunches && <section className="trigger-section" aria-labelledby={id + '-results'}>
+        <h3 id={id + '-results'}>最近一次触发的 Chat 发起结果</h3>
+        {selected.latestChatLaunches.map(creation => <div key={creation.id}>
+          <h4>{creation.name}</h4>
+          <dl className="chat-result"><LaunchStages creation={creation} /></dl>
+          {creation.failure && <p className="zone-error">{creation.failure.message}</p>}
+        </div>)}
+      </section>}
       <div className="trigger-detail-grid">
       <section className="trigger-section trigger-condition-section" aria-labelledby={`${id}-condition`}>
         <h3 id={`${id}-condition`}>触发条件</h3>

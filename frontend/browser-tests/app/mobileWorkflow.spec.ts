@@ -461,7 +461,7 @@ test.describe('移动尺寸失败结果', () => {
     const failure = dialog.getByTestId('chat-create-failure')
     await expect(failure).toBeVisible({ timeout: 20_000 })
     await expect(dialog.getByTestId('chat-create-success')).toHaveCount(0)
-    await expect(failure.getByText(/创建失败（提交初始指示）/)).toBeInViewport()
+    await expect(failure.getByText(/Chat 已接入.*提交初始指示/)).toBeInViewport()
     await expect(dialog.getByRole('heading')).toBeInViewport({ ratio: 1 })
     await expect(dialog.getByTestId('chat-create-close')).toBeInViewport({ ratio: 1 })
     await expect(failure).toContainText('提交初始指示')
