@@ -88,7 +88,6 @@ test('orchestrate:phase locates the first failed branch only on request and keep
     const refresh = allowRefresh.promise.then(() => frame('failed', 5))
     const { focusBodies } = await routeChat(page, chat, () => frames.shift() ?? refresh)
     await page.goto(server.baseURL)
-    await page.getByRole('tab', { name: 'orchestrate', exact: true }).click()
     const tree = page.getByRole('region', { name: '会话树' })
     const toggle = page.getByRole('button', { name: '会话树', exact: true })
     const badge = page.getByRole('button', { name: '2 失败', exact: true })
@@ -154,7 +153,6 @@ test('orchestrate:phase conversation edges animate only while generating or usin
   try {
     const { focusBodies, abortRequests } = await routeChat(page, initial.chat, () => snapshot)
     await page.goto(server.baseURL)
-    await page.getByRole('tab', { name: 'orchestrate', exact: true }).click()
     const tree = page.getByRole('region', { name: '会话树' })
     const root = tree.getByRole('button', { name: '根 conversation' })
     const running = tree.getByRole('button', { name: 'Map manager 运行流程' })

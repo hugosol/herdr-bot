@@ -1,4 +1,4 @@
-import { act, render, screen, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { TriggerPanel } from '../../src/triggers/TriggerPanel'
@@ -57,6 +57,21 @@ describe('Trigger panel', () => {
       expect(create).toHaveFocus()
     }
     expect(saves).not.toHaveBeenCalled()
+  })
+
+  it('can choose a Bot when creating the first rule in an empty file', async () => {
+    mockReads(() => json({ revision: 'empty', items: [] }))
+    const user = userEvent.setup()
+    render(<TriggerPanel active />)
+    await screen.findByText('没有配置 Trigger。')
+    await user.click(screen.getByRole('button', { name: '新增 Trigger' }))
+    const launch = screen.getByRole('button', { name: '编辑发起配置' })
+    await waitFor(() => expect(launch).toBeEnabled())
+    await user.click(launch)
+    const dialog = within(await screen.findByRole('dialog', { name: '发起配置' }))
+    await user.selectOptions(dialog.getByLabelText('发起类型'), 'task')
+    await user.selectOptions(dialog.getByLabelText('Bot'), 'daily')
+    expect(dialog.getByLabelText('Task prompt')).toHaveValue('TASK FIXED PROMPT')
   })
 
   it('creates a Bot snapshot through the shared dialog then edits the saved rule instead of appending again', async () => {

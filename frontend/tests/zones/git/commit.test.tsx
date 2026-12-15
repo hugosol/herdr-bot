@@ -492,8 +492,8 @@ describe('经审查复核的整仓 Commit', () => {
 
     first.unmount()
     render(<App />)
-    // 整页打开默认回到会话列表；没有自动提交请求。
-    expect(screen.getByTestId('tab-sessions')).toHaveAttribute('aria-selected', 'true')
+    // 整页打开默认回到 Orchestrate；没有自动提交请求。
+    expect(screen.getByTestId('tab-orchestrate')).toHaveAttribute('aria-selected', 'true')
     expect(requests.commits).toHaveLength(1)
     pendingCommit!(
       jsonResponse(200, {

@@ -129,7 +129,7 @@ export type TriggerMetadata = {
   errors: string[]
 }
 
-export async function readTriggerMetadata(triggers: Trigger[], signal: AbortSignal): Promise<TriggerMetadata | null> {
+export async function readTriggerMetadata(triggers: Trigger[], editableBots: boolean, signal: AbortSignal): Promise<TriggerMetadata | null> {
   const ids = new Set<string>()
   let needsTask = false
   let needsMap = false
@@ -138,9 +138,7 @@ export async function readTriggerMetadata(triggers: Trigger[], signal: AbortSign
     if (action.botId) ids.add(action.botId)
     if (action.managerId) needsTask = true
   }
-  let editableBots = false
-  for (const { action, fallbacks, definition } of triggers) {
-    if (definition && action) editableBots = true
+  for (const { action, fallbacks } of triggers) {
     include(action)
     for (const fallback of fallbacks) include(fallback.action)
   }

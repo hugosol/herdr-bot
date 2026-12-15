@@ -60,6 +60,7 @@ test('OMP managed startup survives page closure and retirement keeps history', {
   const fresh = await browser.newPage()
   try {
     await fresh.goto(server.baseURL)
+    await fresh.getByRole('tab', { name: 'chat', exact: true }).click()
     await expect(fresh.getByTestId('session-board')).toContainText('Connect name must not override Chat')
     await fresh.getByRole('button', { name: '查看历史会话' }).click()
     await expect(fresh.getByRole('region', { name: '历史会话' })).toContainText('Connect name must not override Chat')

@@ -6,7 +6,8 @@ import { modelCompatibility } from './TaskModelControls'
 import { TaskSelectionControls, TaskSuiteControl, skillUnavailable, suiteCompatibility } from './TaskSelectionControls'
 import { ChatCreationDialog } from '../chats/ChatCreationDialog'
 import type { OrchestrateChat } from '../controllers/chatController'
-import { NierTitleText } from '../app/NierTitleText'
+import { NierButton } from '../app/NierButton'
+import { VisibilityFilter, WorkbenchHeading } from '../app/Workbench'
 import { EditableTitle } from '../app/EditableTitle'
 import {
   createTask,
@@ -409,43 +410,28 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
       .some(value => value.toLocaleLowerCase().includes(normalizedQuery))))
 
   return (
-    <section className="tasks" data-testid="tasks" aria-labelledby="tasks-title">
-      <header className="tasks__header">
-        <div>
-          <h1 id="tasks-title"><NierTitleText>Task</NierTitleText></h1>
-          <p>可复用的对话预设，连接 Agent 与场景工具集。</p>
-        </div>
-        <button
-          type="button"
-          className="tasks__create"
-          data-testid="task-create-open"
-          disabled={data === null}
-          onClick={openCreate}
-        >
-          新增 Task
-        </button>
-      </header>
+    <section className="tasks workbench" data-testid="tasks" aria-labelledby="tasks-title">
+      <WorkbenchHeading id="tasks-title" title="Task" description="可复用的对话预设，连接 Agent 与场景工具集。">
+        <NierButton variant="primary" data-testid="task-create-open" disabled={data === null} onClick={openCreate}>新增 Task</NierButton>
+      </WorkbenchHeading>
 
-      {data !== null && <div className="tasks__toolbar">
-        <label className="tasks__search">
+      {data !== null && <div className="work-filters">
+        <label>
           <span>搜索 Task</span>
           <input type="search" value={query} onChange={event => setQuery(event.target.value)}
             placeholder="名称、模型或 Suite" />
         </label>
-        <label className="tasks__filter">
+        <label>
           <span>Agent</span>
           <select value={agentFilter} onChange={event => setAgentFilter(event.target.value)}>
             <option value="all">全部 Agent</option>
             {data.options.agents.map(agent => <option key={agent} value={agent}>{data.options.labels?.agents?.[agent] ?? agent}</option>)}
           </select>
         </label>
-        <button type="button" className="tasks__visibility scheduler-bot-visibility" aria-label="仅显示 visible Task"
-          aria-pressed={visibleOnly} onClick={() => setVisibleOnly(value => !value)}>
-          <span className="scheduler-bot-visibility-square" aria-hidden="true" />visible
-        </button>
-        <p className="tasks__count" role="status">{visibleTasks.length} / {data.tasks.length} 个 Task</p>
-        {(query || agentFilter !== 'all' || visibleOnly) && <button className="tasks__reset" type="button"
-          onClick={() => { setQuery(''); setAgentFilter('all'); setVisibleOnly(false) }}>清除筛选</button>}
+        <VisibilityFilter entity="Task" matched={visibleTasks.length} total={data.tasks.length}
+          visibleOnly={visibleOnly} onVisibilityChange={setVisibleOnly}
+          hasOtherFilters={query !== '' || agentFilter !== 'all'}
+          clearOtherFilters={() => { setQuery(''); setAgentFilter('all') }} />
       </div>}
 
       {feedback !== null && (
@@ -508,27 +494,27 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
                   </div>
                   <div className="task-item__model"><span className="task-item__label">模型 / 思考</span><p>{modelLabel(task)}</p><small>思考：{thinkingLabel(task)}</small></div>
                   <div className="task-item__suite"><span className="task-item__label">Suite</span><p>{suiteLabel(task, data.options)}</p></div>
-                  <div className="task-item__actions">
+                  <div className="work-actions task-item__actions">
                     {(() => {
                       const linked = botsByTask.get(task.id) ?? []
                       const unique = linked.length === 1 ? linked[0] : null
                       const label = botFailure ? 'Bot 读取失败' : bots === null ? '正在读取 Bot…' : linked.length > 1 ? '关联冲突' : unique ? unique.name : '无关联 Bot'
-                      return <button type="button" className="zone-dialog__cancel task-item__bot" data-testid="task-linked-bot" title={unique ? `打开 Bot：${unique.name}` : label} aria-label={unique ? `打开 Bot：${unique.name}` : label}
+                      return <NierButton className="task-item__bot" data-testid="task-linked-bot" title={unique ? `打开 Bot：${unique.name}` : label} aria-label={unique ? `打开 Bot：${unique.name}` : label}
                         disabled={bots === null || botFailure !== null || unique === null || !onBot || saving || deleting !== null}
-                        onClick={() => { if (unique && onBot) { discardDraft(); onBot(unique.id) } }}><EntityLinkLabel kind="bot" name={label} /></button>
+                        onClick={() => { if (unique && onBot) { discardDraft(); onBot(unique.id) } }}><EntityLinkLabel kind="bot" name={label} /></NierButton>
                     })()}
-                    {bots !== null && task.taskType === 'normal' && isTaskVisible(botsByTask.get(task.id)) && <button type="button" className="zone-dialog__cancel task-item__launch chat-launch-button" data-testid="task-create-chat"
-                      disabled={saving || deleting !== null} onClick={() => setLaunchTaskId(task.id)}>发起 Chat</button>}
+                    {bots !== null && task.taskType === 'normal' && isTaskVisible(botsByTask.get(task.id)) && <NierButton className="task-item__launch" data-testid="task-create-chat"
+                      disabled={saving || deleting !== null} onClick={() => setLaunchTaskId(task.id)}>发起 Chat</NierButton>}
                     <GroupButton name={task.name} group={task.group} names={data.tasks.map(item => item.group)} disabled={saving || deleting !== null} onSave={async group => { const result = await updateTaskGroup(task.id, group); if (result.kind !== 'ok') throw new Error(describeFailure(result, '分组保存')); setData({ tasks: result.tasks, options: result.options }) }} />
-                    <button type="button" className="zone-dialog__cancel task-item__edit" data-testid="task-edit"
-                      disabled={saving || deleting !== null} onClick={() => openEdit(task)}>编辑</button>
-                    <button type="button" className="zone-dialog__cancel task-item__delete" data-testid="task-delete"
-                      disabled={saving || deleting !== null} onClick={() => setDeleteTarget(task)}>{deleting === task.id ? '删除中…' : '删除'}</button>
+                    <NierButton className="task-item__edit" data-testid="task-edit"
+                      disabled={saving || deleting !== null} onClick={() => openEdit(task)}>编辑</NierButton>
+                    <NierButton variant="danger" className="work-delete" data-testid="task-delete"
+                      disabled={saving || deleting !== null} onClick={() => setDeleteTarget(task)}>{deleting === task.id ? '删除中…' : '删除'}</NierButton>
                   </div>
                 </div>
                 {issue && <p className="zone-error" role="alert">{issue}</p>}
                 <details className="task-item__details" ref={detailId === task.id ? targetDetail : undefined}>
-                  <summary>查看配置与提示词</summary>
+                  <summary className="work-option">查看配置与提示词<span aria-hidden="true" /></summary>
                 <dl className="task-item__fields">
                   <div><dt>Task 类型</dt><dd>{task.taskType}</dd></div>
                   <div><dt>Suite</dt><dd className="task-item__reference">{suiteLabel(task, data.options)}</dd></div>
@@ -579,22 +565,8 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
             是否删除 Task「{deleteTarget.name}」？
           </h2>
           <div className="zone-dialog__actions">
-            <button
-              type="button"
-              className="zone-dialog__cancel"
-              data-testid="task-delete-cancel"
-              onClick={closeDeleteDialog}
-            >
-              取消
-            </button>
-            <button
-              type="button"
-              className="zone-dialog__cancel task-delete-confirm"
-              data-testid="task-delete-confirm"
-              onClick={() => void remove(deleteTarget)}
-            >
-              删除
-            </button>
+            <NierButton data-testid="task-delete-cancel" onClick={closeDeleteDialog}>取消</NierButton>
+            <NierButton variant="danger-confirm" data-testid="task-delete-confirm" onClick={() => void remove(deleteTarget)}>删除</NierButton>
           </div>
         </dialog>
       )}
@@ -608,17 +580,14 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
             data-testid="task-dialog"
             onSubmit={(event) => void submit(event)}
           >
-            {dialog.kind === 'edit' && (() => { const task = data.tasks.find(item => item.id === dialog.id); return task && <GroupButton name={task.name} group={task.group} names={data.tasks.map(item => item.group)} disabled={saving} onSave={async group => { const result = await updateTaskGroup(task.id, group); if (result.kind !== 'ok') throw new Error(describeFailure(result, '分组保存')); setData({ tasks: result.tasks, options: result.options }) }} /> })()}
-            <h2 className="zone-dialog__title">
-              {dialog.kind === 'create' ? '新增 Task' : '编辑 Task'}
-            </h2>
-
-            <p data-testid="task-step" role="status">
-              {step} / 3 · {step === 1 ? 'Task 预设' : step === 2 ? '扩展配置' : '确认保存'}
-            </p>
+            <div className="task-dialog-heading">
+              <h2 className="zone-dialog__title">{dialog.kind === 'create' ? '新增 Task' : '编辑 Task'}</h2>
+              {dialog.kind === 'edit' && (() => { const task = data.tasks.find(item => item.id === dialog.id); return task && <GroupButton name={task.name} group={task.group} names={data.tasks.map(item => item.group)} disabled={saving} onSave={async group => { const result = await updateTaskGroup(task.id, group); if (result.kind !== 'ok') throw new Error(describeFailure(result, '分组保存')); setData({ tasks: result.tasks, options: result.options }) }} /> })()}
+              <p data-testid="task-step" role="status">{step} / 3 · {step === 1 ? 'Task 预设' : step === 2 ? '扩展配置' : '确认保存'}</p>
+            </div>
             <ol className="task-steps" aria-label="Task 编辑步骤">
               {['Task 预设', '扩展配置', '确认保存'].map((label, index) => (
-                <li key={label} aria-current={step === index + 1 ? 'step' : undefined}>{label}</li>
+                <li className="work-option" key={label} aria-current={step === index + 1 ? 'step' : undefined}>{label}</li>
               ))}
             </ol>
 
@@ -754,28 +723,13 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
               </p>
             )}
 
-            <div className="zone-dialog__actions">
-              <button
-                type="button"
-                className="zone-dialog__cancel"
-                data-testid="task-cancel"
-                disabled={saving}
-                onClick={closeDialog}
-              >
-                取消
-              </button>
-              {step !== 1 && <button type="button" className="zone-dialog__cancel"
-                data-testid="task-back" disabled={saving}
-                onClick={() => setStep(step === 3 ? 2 : 1)}>上一步</button>}
-              {step === 3 ? <button
-                type="submit"
-                className="zone-register"
-                data-testid="save-task"
-                disabled={saving || blockedSelection}
-              >
+            <div className="zone-dialog__actions work-actions">
+              <NierButton variant="quiet" data-testid="task-cancel" disabled={saving} onClick={closeDialog}>取消</NierButton>
+              {step !== 1 && <NierButton data-testid="task-back" disabled={saving}
+                onClick={() => setStep(step === 3 ? 2 : 1)}>上一步</NierButton>}
+              {step === 3 ? <NierButton type="submit" variant="primary" data-testid="save-task" disabled={saving || blockedSelection}>
                 {saving ? '正在保存……' : '保存'}
-              </button> : <button type="submit" className="zone-register"
-                data-testid="task-next" disabled={saving}>下一步</button>}
+              </NierButton> : <NierButton type="submit" variant="primary" data-testid="task-next" disabled={saving}>下一步</NierButton>}
             </div>
           </form>
         </dialog>

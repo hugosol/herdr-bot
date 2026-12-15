@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { NierButton } from '../app/NierButton'
 import { GroupOptions } from '../app/entityGroups'
 import { ChatInitialMessageField, ChatInputField, ChatNameRuleField, ChatPrompt, ChatWorkspaceField, ChatZoneField, chatTaskSelection, type ChatLaunchOptions } from '../chats/ChatLaunchFields'
 import { loadMap, type WorkflowMap } from '../controllers/schedulerController'
@@ -168,7 +169,7 @@ export function TriggerLaunchDialog({ action, metadata, onConfirm, onClose }: {
   const { taskOptions } = metadata
   const legacyFiles = kind === 'task' && sendInitialMessage ? draft.files : kind === 'map' && loadedMap && 'definition' in loadedMap
     ? draft.files.filter(file => !declarations.some(decl => decl.id === file.id)) : []
-  return <dialog ref={dialog} className="zone-dialog zone-modal--native trigger-launch-dialog" aria-labelledby="trigger-launch-title"
+  return <dialog ref={dialog} className="zone-dialog zone-modal--native nier-sheet trigger-launch-dialog" aria-labelledby="trigger-launch-title"
     onCancel={event => { event.preventDefault(); if (!busy) onClose() }}>
     <form className="trigger-launch-form" noValidate onSubmit={event => { event.preventDefault(); void confirm() }}>
       <h2 id="trigger-launch-title" className="zone-dialog__title">发起配置</h2>
@@ -242,23 +243,23 @@ export function TriggerLaunchDialog({ action, metadata, onConfirm, onClose }: {
               <label>名称<input value={file.id} onChange={event => edit({ id: event.target.value })} /></label>
               <ZoneSelect label="文件 zone" value={file.zone_id} zones={zones ?? []} onChange={zone_id => edit({ zone_id })} />
               <label>相对路径<input value={file.path} onChange={event => edit({ path: event.target.value })} /></label>
-              <button type="button" onClick={() => common({ files: draft.files.filter((_, i) => i !== index) })}>移除此文件</button>
+              <NierButton onClick={() => common({ files: draft.files.filter((_, i) => i !== index) })}>移除此文件</NierButton>
             </div>
           })}
-          <button type="button" onClick={() => common({ files: [...draft.files, { id: '', zone_id: draft.zone, path: '' }] })}>添加文件</button>
+          <NierButton onClick={() => common({ files: [...draft.files, { id: '', zone_id: draft.zone, path: '' }] })}>添加文件</NierButton>
         </fieldset>
       </>}
       {legacyFiles.length > 0 && <fieldset className="trigger-script-files" disabled={busy}>
         <legend>{kind === 'task' ? '已有文件输入' : '当前 Map 未使用的文件输入'}</legend>
         <ul>{legacyFiles.map(file => <li key={file.id}><strong>{file.id}</strong> · Zone：{file.zone_id} · <code>{file.path}</code>{' '}
-          <button type="button" onClick={() => common({ files: draft.files.filter(value => value !== file) })}>移除 {file.id}</button>
+          <NierButton onClick={() => common({ files: draft.files.filter(value => value !== file) })}>移除 {file.id}</NierButton>
         </li>)}</ul>
       </fieldset>}
       {zoneError && <p className="zone-error" role="alert">{zoneError}</p>}
       {error && <p className="zone-error" role="alert">{error}</p>}
       <div className="zone-dialog__actions">
-        <button type="button" className="zone-dialog__cancel" disabled={busy} onClick={onClose}>取消</button>
-        <button type="submit" className="zone-register" disabled={!canConfirm || busy}>{busy ? '正在校验……' : '确认发起配置'}</button>
+        <NierButton disabled={busy} onClick={onClose}>取消</NierButton>
+        <NierButton type="submit" variant="primary" disabled={!canConfirm || busy}>{busy ? '正在校验……' : '确认发起配置'}</NierButton>
       </div>
     </form>
   </dialog>

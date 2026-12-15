@@ -13,6 +13,7 @@ async function post(endpoint: string, body: unknown) {
 }
 async function resumeOnPage(page: Page, name: string) {
   await page.goto(server!.baseURL)
+  await page.getByRole('tab', { name: 'chat', exact: true }).click()
   await page.getByRole('button', { name: '查看历史会话' }).click()
   const row = page.getByRole('row').filter({ hasText: name })
   const response = page.waitForResponse(r => r.url().endsWith('/api/chats/resume') && r.request().method() === 'POST')
@@ -183,6 +184,7 @@ test('history reads and page resolve renamed Workspace without persistent enrich
       expect(row.originalWorkspaceName).toBe(label ?? undefined)
     }
     await page.goto(server.baseURL)
+    await page.getByRole('tab', { name: 'chat', exact: true }).click()
     await page.getByRole('button', { name: '查看历史会话' }).click()
     const entry = page.getByRole('row').filter({ hasText: 'Read only legacy' })
     await expect(entry.getByRole('cell').nth(2)).toHaveText(label ?? '名称未记录')

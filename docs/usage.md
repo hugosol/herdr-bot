@@ -2,11 +2,13 @@
 
 本页保留部署、页面操作、历史迁移与开发验收；执行所需的共享约定见 [Task、Suite 与 Chat 参考](../meta-data/docs/usage.md)。
 
-安装和启动见 [README](../README.md#构建与运行)。本机访问 `http://127.0.0.1:<端口>/`。局域网设备使用服务启动日志中的 `http://herdr-bot.local:<端口>/`；名称无法解析时，使用服务主机的局域网 IPv4 地址。手机上的 `127.0.0.1` 指向手机自身。服务没有身份验证，只在可信局域网使用。
+安装和启动见 [README](../README.cn.md#构建与运行)。本机访问 `http://127.0.0.1:<端口>/`。局域网设备使用服务启动日志中的 `http://herdr-bot.local:<端口>/`；名称无法解析时，使用服务主机的局域网 IPv4 地址。手机上的 `127.0.0.1` 指向手机自身。服务没有身份验证，只在可信局域网使用。
 
-## orchestrate 平台支持与工具权限
+## Orchestrate 平台支持与工具权限
 
-在 **orchestrate** 入口通过 **对话** 和 **历史** 子 tab 切换。该入口目前由 pi-durable harness 承载；页面功能与 harness 类型是不同概念。历史列表展示 chatId、名称、状态、zoneId 和 conversationId；点击名称查看正文，点击 **Resume** 返回对话。普通 pi 和 OMP 的历史仍在 **chat** 入口。
+在 **Orchestrate** 入口通过 **对话** 和 **历史** 子 tab 切换。该入口目前由 pi-durable harness 承载；页面功能与 harness 类型是不同概念。历史列表展示 chatId、名称、状态、zoneId 和 conversationId；点击名称查看正文，点击 **Resume** 返回对话。普通 pi 和 OMP 的历史仍在 **chat** 入口。
+
+**Orchestrate** 历史先搜索完整目录，再按每页 50 条展示。**chat** 历史由服务端分页，“筛选本页”仅在当前页查找，翻页会清空筛选。多页列表在顶部和末尾都可翻页，翻页后回到列表开头。
 
 普通对话没有编排区域。有委派时，打开 **会话树** 可以在根会话和各层 Map 管理会话之间切换。树保留 chief 直接委派的独立 Task，但它们不能切换正文。选中管理会话后，旁边只显示本次 Map 调用的节点、状态和输出。展开节点可查看批准、收集、报告和技术详情。只含根管理会话时，直接打开 **执行详情**。收起区域不会切换会话或停止执行。
 
@@ -38,7 +40,7 @@ pi-durable 裸连 Chat 目前仅支持 Windows；Linux 尚未适配或验收。�
 
 裸连不使用 Pi Suite、扩展或 connect-bot，也不获得 chief 或 workflow 的 agent 权限。Herdr 托管路径仍须通过 connect-bot 确认接入；启动了 agent 或找到了原生会话，不代表发起或 Resume 已成功。接入未确认时应先检查保留的 Herdr 现场，系统不会自动重复启动。
 
-### orchestrate 中的 chief 与 Map 编排
+### Orchestrate 中的 chief 与 Map 编排
 
 普通裸连 Chat 不加载业务角色。要使用原生 chief 或 Map，先在配对的 pi-pidgin 仓库构建模块：
 
@@ -56,7 +58,7 @@ data_directory = 'C:/owned/native/durable'
 native_workflow = { module = 'C:/owned/native/durable-workflow.mjs' }
 ```
 
-- **chief bot**：创建 `agent=pi-durable`、类型为 chief 的 Task，选择模型与思考级别，不选择 Suite 或初始 Skill。在弹窗中选中该 Task，在请求中指定 Map 的 JSON 文件名，例如 `deliver.json`。已有当前 chief 时，按钮直接打开对应会话。重启后端后，可新建 chief 或从 orchestrate 历史明确 Resume 原 chief。
+- **chief bot**：创建 `agent=pi-durable`、类型为 chief 的 Task，选择模型与思考级别，不选择 Suite 或初始 Skill。在弹窗中选中该 Task，在请求中指定 Map 的 JSON 文件名，例如 `deliver.json`。已有当前 chief 时，按钮直接打开对应会话。重启后端后，可新建 chief 或从 Orchestrate 历史明确 Resume 原 chief。
 - **scheduler**：选择 `agent=pi-durable`、类型为 manager 的 Task。确认发起预览后创建独立根 Map，不经过 chief。manager Task 不从普通 Chat 发起窗口直接启动。
 
 每次 Map 调用只加载并冻结自己的定义。根 Map 审批预览与实际委派使用同一份定义；嵌套 Map 到派发时才读取。已经创建的调用恢复时使用冻结定义，不受目录中后续修改影响。尚未创建或以后再次创建的子调用可以使用更新后的定义。不会启动前读取所有子 Map，也不维护另一份配置版本目录。
@@ -128,12 +130,12 @@ Map 的 Bot 引用继续选择目标。嵌套 Map 由 pi-durable 原生流程执
 
 外侧导航提供两种布局，内部页面与编辑方式相同：
 
-- **紧凑布局**（默认）：顶部显示一组入口。日常工作组按 `orchestrate / chat / zone / trigger` 排列，配置组是 `task / suite / bot / scheduler / config`。在导航条内左滑打开配置组，右滑回到日常工作组；内容区滑动不切组。
+- **紧凑布局**（默认）：顶部显示一组入口。日常工作组按 `Orchestrate / chat / zone / trigger` 排列，配置组是 `task / suite / bot / scheduler / config`。在导航条内左滑打开配置组，右滑回到日常工作组；内容区滑动不切组。
 - **展开布局**：点击左上角布局按钮，在侧栏同时显示两组入口，直接选择目标。
 
-布局按钮只改变外侧导航，不重新加载页面，不清空当前编辑或筛选状态。地址中的 `?layout=expanded` 指定展开布局，`?layout=compact` 或无参数指定紧凑布局；切换会原地更新地址，不增加浏览器历史记录。返回紧凑布局时显示当前页面所属组；同一页面期间切换分组会记住每组上次访问的入口。
+布局按钮只改变外侧导航，不重新加载页面，不清空当前编辑或筛选状态。桌面端用 `?layout=expanded` 指定展开布局，`?layout=compact` 或无参数指定紧凑布局；切换会原地更新地址，不增加浏览器历史记录。宽度不超过 700px 时始终使用紧凑布局，点击左上角按钮可打开覆盖式导航，选择入口、点击遮罩或按 Esc 收起。手机操作不改写桌面布局偏好。返回紧凑布局时显示当前页面所属组；同一页面期间切换分组会记住每组上次访问的入口。
 
-整页刷新保留 URL 指定的布局，但内容回到 `chat`，即使刷新前正在查看 Run。首次打开显式 `#workflow/<Run ID>` 链接仍可读取对应 Run 详情，不重新启动。Run 列表的 Map 分组目录仅在 workflow 列表可见时读取，停留在其他入口或 Run 详情时不预读；切回列表仍保留已有筛选。scheduler 发起与角色 Task 前提、三份记录及启动失败处置见[Map Run 运行说明](../meta-data/docs/workflow-runtime.md)。
+首次打开和普通刷新默认进入 **Orchestrate → 对话**，刷新保留 URL 指定的布局。要查看普通会话，请选择第二个入口 **chat**。打开 `#chat/history/<编码后的 Chat ID>` 深链时直接进入对应的 Chat 历史；带 HTML 阅读位置的链接仍恢复文件和阅读位置。scheduler 发起与角色 Task 前提、三份记录及启动失败处置见[Map Run 运行说明](../meta-data/docs/workflow-runtime.md)。
 
 `bot` 是共享 Bot 管理功能的独立入口。Task 列表右侧与 Scheduler 的 Map 明细标题下方显示关联 Bot：唯一关联时点击即切换到 Bot 入口并打开明细；无关联时显示不可点击的“无关联 Bot”，多个关联时显示不可点击的“关联冲突”，不任意选择，也不新增保存限制。Map 此处只查找执行目标为该 Map 的封装 Bot，不列出其节点使用的 Bot。
 
@@ -151,7 +153,7 @@ Zone 列表显示目录名、稳定 ID 和服务器完整路径，可按名称�
 
 “登记已有目录”绑定服务器现有路径；“新建 Zone”仍受服务器创建父目录配置限制。取消登记需要二次确认，弹窗标明目标 ID 与路径；取消或按 Escape 不发送移除请求，确认后仅移除登记，不删除文件。登记与新建弹窗同样支持 Escape 关闭及焦点返回，请求进行中不能关闭。
 
-电脑端文件浏览保留目录树／文件预览分栏，手机端保留目录与内容的单窗切换及返回按钮。进入目录从页首显示，返回列表恢复原滚动位置；搜索条件保持。文件阅读、变更审查、Commit、远端检查和 Sync 仍使用原有后端流程。
+电脑端文件浏览保留目录树／文件预览分栏，手机端保留目录与内容的单窗切换及返回按钮。进入目录从页首显示，返回列表恢复原滚动位置；搜索条件保持。Commit 和 Sync 会在变更页上方弹出确认框，背景变暗但仍可见。点击“取消”或按 Esc 可返回审查，不会提交或同步，已填写的提交信息会保留。
 
 变更视图的文件区默认按树形显示，只包含待提交文件及其父目录。点击“树形”或“列表”切换显示，不改变变更范围、当前选中文件、diff 或提交行为。目录默认全部展开，目录优先，同层按名称排序；点击目录仅展开或折叠。树形按新路径放置接口已识别的重命名项，并标注旧路径，不自行合并新增与删除。
 
@@ -187,7 +189,7 @@ TUI 的 Task 固定扩展向对应 Pane 报告 agent 状态；App 的 OMP／Pi �
 
 操作失败或结果不明都不会自动重试。手动关机从 server 页确认；手动与监听完成触发共用同一个后端倒计时。监听中的会话离线但登记尚未清除时，仍阻塞自动倒计时。倒计时一旦开始，后续会话变化不会撤销安排；返回 tab、刷新或关闭页面也不会取消。
 
-要取消，使用全局提醒的取消操作，并等待后端明确确认。无响应不表示已经取消，电脑仍可能关机。执行已开始时取消会被拒绝。后端重启会清空尚未执行的安排，不会撤回已发出的关机指令。指令已发出不代表已经观察到断电；失败不会自动重试。参见[后端关机倒计时](adr/0005-backend-authoritative-shutdown-countdown.md)与[会话生命周期](adr/0006-server-authoritative-session-lifecycle.md)。
+倒计时出现时，导航抽屉自动收起，焦点移至“取消关机”。点击该按钮或按 Enter、空格键提交取消，再等待后端明确确认。Esc 不会关闭提醒或取消关机。无响应不表示已经取消，电脑仍可能关机。执行已开始时取消会被拒绝。后端重启会清空尚未执行的安排，不会撤回已发出的关机指令。指令已发出不代表已经观察到断电；失败不会自动重试。参见[后端关机倒计时](adr/0005-backend-authoritative-shutdown-countdown.md)与[会话生命周期](adr/0006-server-authoritative-session-lifecycle.md)。
 
 ## Suite 管理与权威定义
 

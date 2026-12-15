@@ -61,6 +61,7 @@ async function prepare(agent: 'omp' | 'pi', policy: Policy): Promise<Scenario> {
 }
 async function openHistory(page: Page, scenario: Scenario) {
   await page.goto(server!.baseURL)
+  await page.getByRole('tab', { name: 'chat', exact: true }).click()
   await page.getByRole('button', { name: '查看历史会话' }).click()
   return page.getByRole('row').filter({ hasText: scenario.name })
 }
@@ -188,7 +189,9 @@ for (const agent of ['pi', 'omp'] as const) {
       expect(result.fallback).toBe(false)
       await expect(row.getByRole('alert')).toHaveText(stop === 'session'
         ? '恢复失败，记录的文件属于另一个会话。'
-        : '恢复失败，Herdr 目标位置不可用。')
+        : stop === 'workspace-query'
+          ? '恢复失败，无法查询 Herdr 目标位置。当前配置的默认 Workspace 为「bot-playground」。'
+          : '恢复失败，找不到默认 Workspace「bot-playground」。请在 Herdr 中创建该位置或修改配置。')
       const calls = server!.herdrCalls().slice(offset)
       expect(calls.filter(c => c.kind === 'agent_list')).toHaveLength(0)
       expect(calls.every(c => ['agent_list', 'workspace_list'].includes(String(c.kind)))).toBe(true)

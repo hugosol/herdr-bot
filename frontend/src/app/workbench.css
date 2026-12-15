@@ -1,0 +1,93 @@
+/* Task, Suite and Bot use a common canvas. The graph needs a wider workspace. */
+.panel:has(> .tabpanel:not([hidden]) > .workbench) {
+  width: min(100%, 1320px);
+  min-height: 0;
+  margin-block: 0;
+  padding: 24px;
+}
+.panel:has(> .tabpanel:not([hidden]) > .scheduler-workspace) { width: min(100%, 1600px); }
+.workbench {
+  --work-pad: 20px;
+  min-width: 0;
+  color: var(--nier-ink);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.work-heading.nier-toolbar { gap: 6px 20px; margin: 0 0 20px; }
+.work-heading p { margin: 0 auto 0 0; color: var(--nier-muted); }
+.work-actions, .work-results { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.workbench :is(.work-actions, .work-results) .nier-button,
+.workbench .zone-dialog:not(.nier-dialog) > .zone-dialog__actions .nier-button,
+.entity-group-dialog .nier-button { border-radius: 0; }
+.work-detail { min-width: 0; background: var(--nier-surface); padding: var(--work-pad); overflow-wrap: anywhere; }
+.work-filters { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 12px; margin-bottom: 16px; }
+.work-filters label { display: grid; gap: 6px; min-width: 0; flex: 1 1 120px; max-width: 180px; font-size: 13px; color: var(--nier-muted); }
+.work-filters label:first-child { flex: 2 1 220px; max-width: 400px; }
+.work-filters :is(input, select) {
+  box-sizing: border-box; width: 100%; min-width: 0; min-height: 44px; padding: 8px 10px;
+  border: var(--nier-control-edge); border-radius: 0; background: var(--nier-surface); color: var(--nier-ink); font: inherit; font-size: 14px;
+}
+.work-results { flex: 1 1 auto; }
+.work-results p { margin: 0 0 0 auto; font-size: 13px; color: var(--nier-muted); font-variant-numeric: tabular-nums; }
+.work-results .work-visibility { padding-inline: 10px; }
+.work-visibility span { width: 12px; height: 12px; border: 1px solid currentColor; }
+.work-visibility[aria-pressed='true'] span { background: var(--nier-info); border-color: var(--nier-info); }
+.workbench .entity-group { margin: 0 0 16px; }
+.workbench .entity-group > summary, .workbench .suites-group header {
+  display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 8px 12px;
+  background: var(--nier-surface); font-weight: 600; font-size: 14px;
+}
+.workbench .entity-group > summary::before { content: '+'; }
+.workbench .entity-group[open] > summary::before { content: '−'; }
+.workbench .entity-group > summary span, .workbench .suites-group header > span {
+  flex: none; margin-left: auto; font-weight: 400; font-size: 13px; color: var(--nier-muted); font-variant-numeric: tabular-nums;
+}
+/* Leave a clear lane for each pair of rails, including inside scrolling lists. */
+.work-options { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; margin: 0; padding: 14px 3px; list-style: none; }
+.workbench .work-option {
+  position: relative; isolation: isolate; min-width: 0; width: 100%; min-height: 44px;
+  padding: 12px; border: 0; border-radius: 0; background: var(--nier-control); color: var(--nier-ink);
+  font: inherit; text-align: left; cursor: pointer; overflow-wrap: anywhere;
+}
+.work-option::before, .work-option::after { content: ''; position: absolute; pointer-events: none; }
+.work-option::before {
+  inset: 0; z-index: -1; background: var(--nier-ink); transform-origin: left;
+  transform: scaleX(var(--sweep, 0)); transition: transform 200ms linear;
+}
+.work-option::after {
+  inset: -7px 0; border-block: 2px solid var(--nier-ink); opacity: var(--sweep, 0);
+  transform: scaleY(var(--sweep, .8)); transition: opacity 200ms linear, transform 200ms linear;
+}
+.workbench .work-option:is([aria-pressed='true'], [aria-current='step'], :focus-visible, :is(button, summary):active),
+.workbench details[open] > .work-option { --sweep: 1; color: var(--nier-raised); }
+@media (hover: hover) {
+  .workbench :is(button:enabled, summary).work-option:hover { --sweep: 1; color: var(--nier-raised); }
+}
+@media (max-width: 760px) {
+  .panel:has(> .tabpanel:not([hidden]) > .workbench) { padding: 16px; }
+  .workbench { --work-pad: 16px; }
+  .work-heading.nier-toolbar { gap: 6px 8px; margin-bottom: 16px; }
+  .work-heading p { order: 1; flex-basis: 100%; font-size: 13px; }
+  .work-heading .work-actions { margin-left: auto; }
+  .work-heading .work-actions .nier-button { padding-inline: 8px; }
+  .work-filters { display: grid; grid-template-columns: minmax(0, 1fr) minmax(110px, 38%); gap: 8px; }
+  .work-filters label, .work-filters label:first-child { max-width: none; }
+  .work-results { grid-column: 1 / -1; }
+  .work-filters :is(input, select) { font-size: 16px; }
+}
+@media (max-width: 359px) {
+  .suites-panel .work-heading .work-actions { order: 2; flex: 1 0 100%; }
+  .suites-panel .work-heading .nier-button { flex: 1; }
+  .work-results { gap: 4px; }
+  .work-results .nier-button { padding-inline: 6px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .work-option, .work-option::before, .work-option::after { transition: none; }
+}
+@media (forced-colors: active) {
+  .work-visibility[aria-pressed='true'] span { forced-color-adjust: none; background: Highlight; border-color: Highlight; }
+  .work-option::before { background: Highlight; }
+  .work-option::after { border-color: Highlight; }
+  .workbench .work-option:is([aria-pressed='true'], [aria-current='step'], :focus-visible, :is(button, summary):active, :enabled:hover, summary:hover),
+  .workbench details[open] > .work-option { forced-color-adjust: none; color: HighlightText; }
+}

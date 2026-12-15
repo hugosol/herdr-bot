@@ -1,18 +1,19 @@
 import { useEffect, useId, useState } from 'react'
-import { NierTitleText } from '../app/NierTitleText'
+import { InspectorHeading } from '../app/InspectorHeading'
+import { NierButton } from '../app/NierButton'
 import { loadConfig, type ConfigFile } from '../controllers/configController'
 import { configLabel, type ConfigNodes } from './configTree'
 import './configPanel.css'
 
-function ConfigTree({ nodes }: { nodes: ConfigNodes }) {
-  return <div className="config-panel__tree">
+function ConfigTree({ nodes, nested = false }: { nodes: ConfigNodes; nested?: boolean }) {
+  return <div className={nested ? 'config-panel__tree inspector-branch' : 'config-panel__tree'}>
     {Array.from(nodes, ([key, node]) => {
       const label = configLabel(key)
       const identity = `${typeof key}:${key}`
       return node.kind === 'group'
         ? <details key={identity} className="config-panel__group" open>
           <summary>{label}</summary>
-          <ConfigTree nodes={node.children} />
+          <ConfigTree nodes={node.children} nested />
         </details>
         : <dl key={identity} className="config-panel__value">
           <dt>{label}</dt>
@@ -41,19 +42,32 @@ export function ConfigPanel() {
     return () => abort.abort()
   }, [])
 
-  return <div className="config-panel">
-    <h1 className="nier-page-title"><NierTitleText>Config</NierTitleText></h1>
-    {state.kind === 'loading' && <p className="config-panel__notice" role="status">正在读取配置……</p>}
-    {state.kind === 'error' && <p className="config-panel__notice" role="alert">{state.message}</p>}
+  function jumpToFile(id: string) {
+    const heading = document.getElementById(id)
+    heading?.focus({ preventScroll: true })
+    heading?.scrollIntoView({ block: 'start' })
+  }
+
+  return <div className="inspector config-panel">
+    <InspectorHeading title="Config" meta="只读配置">
+      {state.kind === 'ready' && state.files.length > 1 && <nav className="config-index" aria-label="定位配置文件">
+        {state.files.map((file, index) => <NierButton key={index} title={file.path}
+          onClick={() => jumpToFile(`${fileId}-${index}`)}>
+          {file.path.split(/[\\/]/).at(-1)}
+        </NierButton>)}
+      </nav>}
+    </InspectorHeading>
+    {state.kind === 'loading' && <p className="inspector-note" role="status">正在读取配置……</p>}
+    {state.kind === 'error' && <p className="inspector-note" role="alert">{state.message}</p>}
     {state.kind === 'ready' && (state.files.length === 0
-      ? <p className="config-panel__notice">尚无配置文件。</p>
+      ? <p className="inspector-note">尚无配置文件。</p>
       : state.files.map((file, index) => {
         const heading = `${fileId}-${index}`
-        return <section key={index} className="config-panel__file" aria-labelledby={heading}>
-          <h2 id={heading} className="config-panel__path">{file.path}</h2>
-          {file.error !== null && <p className="config-panel__notice" role="alert">{file.error}</p>}
+        return <section key={index} className="inspector-sheet config-panel__file" aria-labelledby={heading}>
+          <h2 id={heading} className="inspector-bar config-panel__path" tabIndex={-1}>{file.path}</h2>
+          {file.error !== null && <p className="inspector-note" role="alert">{file.error}</p>}
           {file.nodes.size > 0 ? <ConfigTree nodes={file.nodes} />
-            : file.error === null && <p className="config-panel__notice">此文件没有配置项。</p>}
+            : file.error === null && <p className="inspector-note">此文件没有配置项。</p>}
         </section>
       }))}
   </div>

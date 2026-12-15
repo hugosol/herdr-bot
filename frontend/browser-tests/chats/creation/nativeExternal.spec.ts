@@ -158,7 +158,7 @@ for (const agent of ['pi', 'omp'] as const) test(`native nested Map retains ${ag
     await page.screenshot({ path: info.outputPath('native-' + agent + '-result.png'), fullPage: true })
     await info.attach('external-launch-and-workflow', { body: JSON.stringify({ calls: server.herdrCalls(), workflow: state.workflow }, null, 2), contentType: 'application/json' })
     await page.getByRole('button', { name: '释放会话', exact: true }).click()
-    await expect(page.getByText('尚无打开的 orchestrate Chat。', { exact: true })).toBeVisible()
+    await expect(page.getByText('尚无打开的 Orchestrate Chat。', { exact: true })).toBeVisible()
   } finally {
     await info.attach('provider-requests', { body: JSON.stringify(requests), contentType: 'application/json' })
     await info.attach('backend-log', { body: server.diagnostics(), contentType: 'text/plain' })

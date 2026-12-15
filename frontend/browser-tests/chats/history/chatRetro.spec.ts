@@ -40,6 +40,7 @@ for (const [agent, width] of [['pi', 1280], ['omp', 390]] as const) {
     expect(branch.chatId).toBe(connection.chatId)
     const definitions = (await server.getTasks()).tasks
     await page.goto(server.baseURL)
+    await page.getByRole('tab', { name: 'chat', exact: true }).click()
     await page.getByRole('button', { name: '查看历史会话' }).click()
     const records = page.getByRole('list', { name: '原生会话记录' })
     await expect(records.getByRole('listitem')).toHaveCount(2)
@@ -160,6 +161,7 @@ test('Retro leaves missing Task and missing or ambiguous zone unselected', async
   const saved = await post('/api/tasks', { name: 'Other task', agent: 'omp', chatName: 'Other {chat.no}', model: 'default', thinking: 'default', skill: null, prompt: '' })
   await registerChat(server, 'missing-defaults', { agentType: 'pi', cwd: root, sessionName: 'Missing defaults' })
   await page.goto(server.baseURL)
+  await page.getByRole('tab', { name: 'chat', exact: true }).click()
   await page.getByRole('button', { name: '查看历史会话' }).click()
   const retro = page.getByRole('row').filter({ hasText: 'Missing defaults' }).getByRole('button', { name: 'Retro', exact: true })
   await retro.click()

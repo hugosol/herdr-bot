@@ -21,6 +21,7 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
     fs.writeFileSync(file, JSON.stringify(historyCatalog([historyChat({ sessionId: 'history-unknown-full-session-id-not-a-prefix', agentType: 'unknown', firstRecordedAt: 1 })])))
     await registerChat(server, 'history-long-full-id', { cwd: longPath, originalWorkspaceId: workspaceId, sessionName: longName, agentType: 'omp', model: 'SECRET-MODEL', sessionFile: 'C:/private/native.jsonl' })
     await page.goto(server.baseURL)
+    await page.getByRole('tab', { name: 'chat', exact: true }).click()
     await expect(page.getByTestId('session-board')).toBeVisible()
     await page.getByRole('button', { name: '查看历史会话' }).click()
     const history = page.getByRole('region', { name: '历史会话' })
@@ -85,9 +86,12 @@ test('durable history survives refresh, browser closure and backend restart for 
   try {
     const page = await desktop.newPage()
     await page.goto(server.baseURL)
+    await page.getByRole('tab', { name: 'chat', exact: true }).click()
     await page.getByRole('button', { name: '查看历史会话' }).click()
     await expect(page.getByRole('row').filter({ hasText: 'Durable one' })).toBeVisible()
     await page.reload()
+    await expect(page.getByRole('tab', { name: 'Orchestrate', exact: true })).toHaveAttribute('aria-selected', 'true')
+    await page.getByRole('tab', { name: 'chat', exact: true }).click()
     await expect(page.getByRole('heading', { name: '当前会话', exact: true })).toBeVisible()
     await expect(page.getByRole('region', { name: '历史会话' })).toHaveCount(0)
   } finally { await desktop.close() }
@@ -100,6 +104,8 @@ test('durable history survives refresh, browser closure and backend restart for 
     const url = server.baseURL
     test.info().annotations.push({ type: 'independent browser read', description: url })
     await reopened.goto(url)
+    await expect(reopened.getByRole('tab', { name: 'Orchestrate', exact: true })).toHaveAttribute('aria-selected', 'true')
+    await reopened.getByRole('tab', { name: 'chat', exact: true }).click()
     await expect(reopened.getByRole('heading', { name: '当前会话', exact: true })).toBeVisible()
     await expect(reopened.getByTestId('session-card')).toHaveCount(0)
     await reopened.getByRole('button', { name: '查看历史会话' }).click()
@@ -111,6 +117,8 @@ test('durable history survives refresh, browser closure and backend restart for 
     expect(readback.status()).toBe(200)
     expect(await readback.json()).toEqual(first)
     await reopened.reload()
+    await expect(reopened.getByRole('tab', { name: 'Orchestrate', exact: true })).toHaveAttribute('aria-selected', 'true')
+    await reopened.getByRole('tab', { name: 'chat', exact: true }).click()
     await expect(reopened.getByRole('heading', { name: '当前会话', exact: true })).toBeVisible()
     expect(await fetch(`${server.baseURL}/api/chats/history`).then((response) => response.json())).toEqual(first)
   } finally { await mobile.close() }

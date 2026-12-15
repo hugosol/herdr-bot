@@ -20,23 +20,26 @@ describe('App（herdr-bot 主界面）', () => {
   })
 
   it('点击「启动」提交请求并显示执行完成反馈', async () => {
-    const fetchMock = vi.fn().mockResolvedValue({
-      ok: true,
-      status: 200,
-      json: async () => ({
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === '/api/chats/orchestrate' && (init?.method ?? 'GET') === 'GET') {
+        return Response.json({ chats: [] })
+      }
+      if (String(input) !== '/api/operations/start' || init?.method !== 'POST') {
+        throw new Error('未知请求：' + input)
+      }
+      return Response.json({
         operation: 'start',
         ended: true,
         started: true,
         exitCode: 0,
         outcome: 'completed',
-      }),
+      })
     })
     vi.stubGlobal('fetch', fetchMock)
 
     const user = userEvent.setup()
     render(<App />)
 
-    // 页面默认停在会话列表；固定操作在控制面板。
     await user.click(screen.getByTestId('server-button'))
     await user.click(screen.getByTestId('start-button'))
 

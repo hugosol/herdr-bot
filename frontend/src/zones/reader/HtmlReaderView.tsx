@@ -10,6 +10,7 @@ import {
   classifyHtmlReaderLink,
   isHtmlPath,
 } from './htmlReader'
+import { NierButton } from '../../app/NierButton'
 import { readerAssetUrl } from '../../controllers/zoneReaderController'
 import { replaceReaderLocation } from './readerLocation'
 
@@ -168,26 +169,25 @@ export function HtmlReaderView({
       aria-modal="true"
       aria-label="HTML 阅读模式"
     >
-      <header className="html-reader__bar">
+      <header className="inspector-bar html-reader__bar">
         <code className="html-reader__path" data-testid="html-reader-path">
           {current.path}
         </code>
-        <button
-          type="button"
+        <NierButton
           className="html-reader__exit"
           data-testid="exit-html-reader"
           onClick={onClose}
         >
           退出
-        </button>
+        </NierButton>
       </header>
 
       {loading && <p className="html-reader__status" role="status">正在读取 HTML……</p>}
       {error !== null && (
         <div className="html-reader__error">
           <p data-testid="html-reader-error" role="alert">{error.message}</p>
-          <button type="button" disabled={loading} onClick={() => void navigateTo(error.path, error.scrollY)}>重试</button>
-          <button type="button" onClick={onClose}>返回 zone</button>
+          <NierButton disabled={loading} onClick={() => void navigateTo(error.path, error.scrollY)}>重试</NierButton>
+          <NierButton onClick={onClose}>返回 zone</NierButton>
         </div>
       )}
       {notice !== null && (

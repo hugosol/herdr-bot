@@ -202,7 +202,7 @@ test('P5 P35 actual unreadable shared bot directory reports read failure and rec
   try {
     execFileSync('icacls.exe', [bots, '/deny', `${user}:(RD)`])
     expect(() => fs.readdirSync(bots)).toThrow()
-    await page.getByRole('button', { name: 'refresh' }).click()
+    await page.getByRole('button', { name: '刷新全部', exact: true }).click()
     await expect(page.getByTestId('scheduler-bot-error')).toBeVisible()
     await expect(page.getByTestId('scheduler-bot-empty')).toHaveCount(0)
     const failure = await page.request.get(`${server.baseURL}/api/scheduler/bots`)
@@ -211,7 +211,7 @@ test('P5 P35 actual unreadable shared bot directory reports read failure and rec
   } finally {
     execFileSync('icacls.exe', [bots, '/remove:d', user])
   }
-  await page.getByRole('button', { name: 'refresh' }).click()
+  await page.getByRole('button', { name: '刷新全部', exact: true }).click()
   await expect(page.getByTestId('scheduler-bot-error')).toHaveCount(0)
   await page.getByRole('region', { name: '共享 Bot 列表', exact: true }).getByRole('button', { name: '目的地天气摘要 · weather', exact: true }).click()
   await expect(page.getByRole('region', { name: 'Bot 预览', exact: true })).toContainText('整理天气及穿衣建议；不预订行程。')

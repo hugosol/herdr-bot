@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type TouchEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type TouchEvent } from 'react'
 import './navigation.css'
 import { ENTITY_ICON_PATHS } from './EntityLinkLabel'
+import { NierButton } from './NierButton'
 import { NierTitleText } from './NierTitleText'
 
 import { runOperation, type FailureKind, type OperationName, type OperationResult } from '../controllers/serverController'
@@ -49,7 +50,7 @@ const TAB_ORDER = [...TAB_GROUPS.work, ...TAB_GROUPS.config]
 type TabKey = (typeof TAB_ORDER)[number]
 type NavigationGroup = keyof typeof TAB_GROUPS
 const TAB_LABELS: Record<TabKey, string> = {
-  orchestrate: 'orchestrate', sessions: 'chat', files: 'zone',
+  orchestrate: 'Orchestrate', sessions: 'chat', files: 'zone',
   tasks: 'task', suite: 'suite', bot: 'bot', scheduler: 'scheduler', trigger: 'trigger', config: 'config',
 }
 const TAB_ICONS: Record<TabKey, string> = {
@@ -88,7 +89,7 @@ export default function App({
   const [state, setState] = useState<PanelState>({ kind: 'idle' })
   const [historyChatId, setHistoryChatId] = useState(selectedHistoryChatId)
   const [initialReader] = useState(selectedReaderLocation)
-  const initialTab: TabKey = initialReader ? 'files' : 'sessions'
+  const initialTab: TabKey = initialReader ? 'files' : historyChatId !== null ? 'sessions' : 'orchestrate'
   const [tab, setTab] = useState<TabKey>(initialTab)
   const [orchestrateLaunchOpen, setOrchestrateLaunchOpen] = useState(false)
   const [orchestrateView, setOrchestrateView] = useState<'conversation' | 'history'>('conversation')
@@ -96,7 +97,12 @@ export default function App({
   const [orchestrate, setOrchestrate] = useState<{ chats: OrchestrateChat[]; selectedId: string | null }>({ chats: [], selectedId: null })
   const [orchestrateDiscoveryError, setOrchestrateDiscoveryError] = useState<string>()
   const orchestrateActive = tab === 'orchestrate'
-  const [layout, setLayout] = useState<'compact' | 'expanded'>(() => new URL(window.location.href).searchParams.get('layout') === 'expanded' ? 'expanded' : 'compact')
+  const [desktopLayout, setDesktopLayout] = useState(() => new URL(window.location.href).searchParams.get('layout') === 'expanded' ? 'expanded' : 'compact')
+  const [mobileQuery] = useState(() => window.matchMedia?.('(max-width: 700px)'))
+  const [mobile, setMobile] = useState(() => mobileQuery?.matches ?? false)
+  const [drawerOpen, setDrawerOpen] = useState(false)
+  const layout = mobile ? (drawerOpen ? 'drawer' : 'compact') : desktopLayout
+  const layoutToggle = useRef<HTMLButtonElement>(null)
   const [group, setGroup] = useState<NavigationGroup>('work')
   const lastTabs = useRef<Record<NavigationGroup, TabKey>>({ work: initialTab, config: 'tasks' })
   const [navigationFade, setNavigationFade] = useState(false)
@@ -111,7 +117,7 @@ export default function App({
   const [dragging, setDragging] = useState(false)
   const navViewport = useRef<HTMLDivElement>(null)
   const schedulerTab = tab === 'scheduler' || tab === 'bot'
-  const visibleTabs: readonly TabKey[] = layout === 'expanded' ? TAB_ORDER : TAB_GROUPS[group]
+  const visibleTabs: readonly TabKey[] = layout === 'compact' ? TAB_GROUPS[group] : TAB_ORDER
   const appLayout = useRef<HTMLDivElement>(null)
   const conversationVisible = orchestrateActive && orchestrateView === 'conversation' && !serverOpen
 
@@ -171,15 +177,45 @@ export default function App({
 
   useEffect(() => {
     const url = new URL(window.location.href)
-    url.searchParams.set('layout', layout)
+    // The mobile drawer is transient; only the persistent layout belongs in shared URLs.
+    url.searchParams.set('layout', desktopLayout)
     window.history.replaceState(window.history.state, '', url)
-  }, [layout])
+  }, [desktopLayout])
+
+  useEffect(() => {
+    if (!mobileQuery) return
+    const sync = () => {
+      setMobile(mobileQuery.matches)
+      setDrawerOpen(false)
+    }
+    mobileQuery.addEventListener('change', sync)
+    return () => mobileQuery.removeEventListener('change', sync)
+  }, [mobileQuery])
 
   useEffect(() => {
     if (!navigationFade) return
     const timer = window.setTimeout(() => setNavigationFade(false), 200)
     return () => window.clearTimeout(timer)
   }, [navigationFade, layout, group])
+
+  useEffect(() => {
+    if (!drawerOpen) return
+    tabRefs.current[tab]?.focus({ preventScroll: true })
+  }, [drawerOpen, tab])
+
+  function dismissDrawer() {
+    setDrawerOpen(false)
+    layoutToggle.current?.focus({ preventScroll: true })
+  }
+
+  function toggleNavigation() {
+    if (mobile) {
+      setDrawerOpen(!drawerOpen)
+      return
+    }
+    setNavigationFade(true)
+    setDesktopLayout(desktopLayout === 'expanded' ? 'compact' : 'expanded')
+  }
 
   function selectTab(next: TabKey, guarded = true) {
     if (next !== tab && guarded && schedulerTab && schedulerNavigationGuard.current?.() === false) return false
@@ -195,7 +231,7 @@ export default function App({
     let current = true
     void fetchActiveOrchestrateChats().then(result => {
       if (!current) return
-      setOrchestrateDiscoveryError(result.kind === 'rejected' ? result.message : result.kind === 'unreachable' ? '无法读取活动 orchestrate Chat。' : undefined)
+      setOrchestrateDiscoveryError(result.kind === 'rejected' ? result.message : result.kind === 'unreachable' ? '无法读取活动 Orchestrate Chat。' : undefined)
       if (result.kind !== 'ok') return
       setOrchestrate(state => {
         const existing = new Set(state.chats.map(chat => chat.chatId))
@@ -301,6 +337,16 @@ export default function App({
   }, [serverOpen, tab])
   // 关机流程整屏接管期间，底层“启动/停止”不可操作（关机本身与它们的执行状态无关）。
   const [shutdownTakeover, setShutdownTakeover] = useState(false)
+  const interruptedDrawer = useRef(false)
+  useLayoutEffect(() => {
+    if (shutdownTakeover && drawerOpen) {
+      interruptedDrawer.current = true
+      setDrawerOpen(false)
+    } else if (!shutdownTakeover && interruptedDrawer.current) {
+      interruptedDrawer.current = false
+      layoutToggle.current?.focus({ preventScroll: true })
+    }
+  }, [shutdownTakeover, drawerOpen])
   // 后端权威的关机状态与观察流健康度：与 chat 入口同一条观察流，因此同一次订阅就够。
   const { shutdown, connection } = useSessionFeedSnapshot(sessionFeed)
 
@@ -349,35 +395,37 @@ export default function App({
   const feedback = feedbackFor(state)
 
   return (
-    <div ref={appLayout} className={navigationFade ? 'app-layout navigation-fade' : 'app-layout'} data-layout={layout} data-group={group}>
+    <div ref={appLayout} className={navigationFade ? 'app-layout navigation-fade' : 'app-layout'} data-layout={layout} data-group={group} data-drawer={drawerOpen || undefined}
+      onKeyDown={event => { if (drawerOpen && event.key === 'Escape') dismissDrawer() }}>
       <header className="layout-header">
         <div className="layout-header-start">
-          <button type="button" data-action="layout" aria-label={layout === 'compact' ? '展开导航' : '收起导航'} aria-expanded={layout === 'expanded'} onClick={() => { setNavigationFade(true); setLayout(layout === 'compact' ? 'expanded' : 'compact') }}>
+          <button type="button" ref={layoutToggle} hidden={mobile && serverOpen} data-action="layout" aria-label={layout === 'compact' ? '展开导航' : '收起导航'} aria-expanded={layout !== 'compact'} aria-controls="main-navigation" onClick={toggleNavigation}>
             <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6"><path d="M4 6h16M4 12h16M4 18h16" /></svg><span className="layout-toggle-label">{layout === 'compact' ? '展开' : '收起'}</span>
           </button>
           <p className="layout-brand">herdr-bot</p>
         </div>
-        <div className="layout-header-actions">
+        <div className="layout-header-actions" inert={drawerOpen}>
         <ChiefEntry onOrchestrateLaunched={openOrchestrateChat} />
         <button type="button" data-action="server" data-testid={serverOpen ? 'server-back' : 'server-button'} ref={serverBackRef} onClick={() => { if (serverOpen) setServerOpen(false); else if (!schedulerTab || schedulerNavigationGuard.current?.() !== false) setServerOpen(true) }}>{serverOpen ? '返回' : 'server'}</button>
         </div>
       </header>
       <div className="layout-shell">
-        <nav className="layout-nav" hidden={serverOpen} aria-label="主导航"
+        {drawerOpen && <div className="layout-nav-backdrop" aria-hidden="true" onClick={dismissDrawer} />}
+        <nav id="main-navigation" className="layout-nav" hidden={serverOpen} aria-label="主导航"
           onTouchStart={(event) => { cancelSwipe(); const touch = event.touches[0]; touchStart.current = layout === 'compact' && event.touches.length === 1 ? { id: touch.identifier, x: touch.clientX, y: touch.clientY, horizontal: false } : null }}
           onTouchMove={moveSwipe}
           onTouchCancel={cancelSwipe} onTouchEnd={finishSwipe}>
           <div className="layout-nav-viewport" ref={navViewport}>
           <div role="tablist" aria-label="herdr-bot 主界面分区" onKeyDown={selectAdjacentTab} className="layout-nav-track" data-dragging={dragging} style={layout === 'compact' ? { transform: `translateX(calc(${group === 'work' ? '0%' : '-100%'} + ${dragOffset}px))` } : undefined}>
             {(['work', 'config'] as const).map((navGroup) => <div key={navGroup} className="layout-nav-group" inert={layout === 'compact' && group !== navGroup} aria-hidden={layout === 'compact' && group !== navGroup ? true : undefined}>
-              {TAB_GROUPS[navGroup].map((key) => <button key={key} type="button" role="tab" id={`tab-${key}`} className={tab === key ? 'layout-nav-item is-active' : 'layout-nav-item'} data-testid={`tab-${key}`} aria-selected={tab === key} aria-controls={key === 'bot' ? 'panel-scheduler' : `panel-${key}`} ref={(node) => { tabRefs.current[key] = node }} onClick={() => selectTab(key)}>
+              {TAB_GROUPS[navGroup].map((key) => <button key={key} type="button" role="tab" id={`tab-${key}`} className={tab === key ? 'layout-nav-item is-active' : 'layout-nav-item'} data-testid={`tab-${key}`} aria-selected={tab === key} aria-controls={key === 'bot' ? 'panel-scheduler' : `panel-${key}`} ref={(node) => { tabRefs.current[key] = node }} onClick={() => { if (selectTab(key) && drawerOpen) setDrawerOpen(false) }}>
                 <svg className="layout-nav-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d={TAB_ICONS[key]} /></svg><span>{TAB_LABELS[key]}</span>
               </button>)}
             </div>)}
           </div>
           </div>
         </nav>
-        <main className={!serverOpen && tab === 'orchestrate' && orchestrateView === 'conversation' ? 'panel panel--orchestrate layout-content' : !serverOpen && (tab === 'files' || tab === 'tasks' || tab === 'config' || (tab === 'orchestrate' && orchestrateView === 'history')) ? 'panel panel--wide layout-content' : 'panel layout-content'}>
+        <main inert={drawerOpen} className={!serverOpen && tab === 'orchestrate' && orchestrateView === 'conversation' ? 'panel panel--orchestrate layout-content' : !serverOpen && (tab === 'files' || tab === 'tasks' || tab === 'config' || (tab === 'orchestrate' && orchestrateView === 'history')) ? 'panel panel--wide layout-content' : 'panel layout-content'}>
 
       {/* 分区内容常驻、只切换可见性：切走再切回不会丢掉已提交操作的结果反馈，
           关机的整屏接管也不会被切 tab 打断。 */}
@@ -389,8 +437,8 @@ export default function App({
         }}>
           <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M4 5h16M6 15l6-6 6 6M12 9v12" /></svg>
         </button>
-        <h1>orchestrate</h1>
-        <div className="orchestrate-chat-tabs orchestrate-view-tabs" role="tablist" aria-label="orchestrate 视图" onKeyDown={event => {
+        {orchestrateActive && !serverOpen && <h1><NierTitleText>{TAB_LABELS.orchestrate}</NierTitleText></h1>}
+        <div className="orchestrate-chat-tabs orchestrate-view-tabs" role="tablist" aria-label="Orchestrate 视图" onKeyDown={event => {
           if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
           event.preventDefault()
           const next = event.key === 'Home' ? 'conversation' : event.key === 'End' ? 'history'
@@ -404,7 +452,7 @@ export default function App({
             {view === 'conversation' ? '对话' : '历史'}
           </button>)}
         </div>
-        {orchestrateView === 'conversation' && <button type="button" className="zone-register orchestrate-launch" onClick={() => setOrchestrateLaunchOpen(true)}>发起 Chat</button>}
+        {orchestrateView === 'conversation' && <NierButton variant="primary" className="orchestrate-launch" onClick={() => setOrchestrateLaunchOpen(true)}>发起 Chat</NierButton>}
         </div>
         <div id="orchestrate-panel-conversation" role="tabpanel" aria-labelledby="orchestrate-view-conversation" hidden={orchestrateView !== 'conversation'}>
           {orchestrateDiscoveryError && <p role="alert">{orchestrateDiscoveryError}</p>}
@@ -426,7 +474,6 @@ export default function App({
         data-testid="panel-sessions"
         hidden={serverOpen || tab !== 'sessions'}
       >
-        <h1 className="nier-page-title"><NierTitleText>Chat</NierTitleText></h1>
         <ChatPanel feed={sessionFeed} historyChatId={historyChatId ?? undefined} onCloseHistoryLink={() => { window.location.hash = '' }} />
       </div>
 

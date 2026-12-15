@@ -73,6 +73,7 @@ test('P4 P30 narrow screen keyboard reaches node list and bot details and return
   await page.setViewportSize({ width: 390, height: 844 })
   const running = await prepare()
   await page.goto(`${running.baseURL}?layout=expanded`)
+  await page.getByRole('button', { name: '展开导航' }).press('Enter')
   await page.getByTestId('tab-scheduler').click()
   // Bound traversal by the actual controls, not an incidental fixed Tab count.
   const tabTo = async (target: Locator, reverse = false) => {
@@ -216,6 +217,7 @@ test.describe('touch node access', () => {
   test('narrow screen touch opens node and bot details', async ({ page }, testInfo) => {
     const running = await prepare()
     await page.goto(`${running.baseURL}?layout=expanded`)
+    await page.getByRole('button', { name: '展开导航' }).tap()
     await page.getByTestId('tab-scheduler').tap()
     await page.getByRole('button', { name: '并行、汇合与独立工作', exact: true }).tap()
     const nodes = page.getByRole('region', { name: '节点列表', exact: true })

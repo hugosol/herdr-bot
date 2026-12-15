@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { SchedulerPanel } from '../../src/scheduler/SchedulerPanel'
 
 const legacy = { name: 'Review Bot', when: 'When asked', description: 'Review the work', input_rule: 'Brief', output_rule: 'Review notes' }
-const visibility = () => screen.getByRole('checkbox', { name: 'visible' })
+const visibility = () => screen.getByRole('checkbox', { name: '对 chief 可见（visible）' })
 const jsonEditor = () => screen.getByRole('textbox', { name: 'Bot 内容 JSON' }) as HTMLTextAreaElement
 const button = (name: string) => screen.getByRole('button', { name })
 
@@ -42,11 +42,11 @@ function setup({ rejectSave = false, staleVisible = false } = {}) {
     saved: () => content,
     async open() {
       await openDetail()
-      await user.click(button('edit'))
+      await user.click(button('编辑 Bot'))
       await screen.findByRole('form', { name: 'Bot 编辑' })
     },
     async save() {
-      await user.click(button('save'))
+      await user.click(button('保存 Bot'))
       await waitFor(() => expect(screen.queryByRole('form', { name: 'Bot 编辑' })).not.toBeInTheDocument())
     },
   }
@@ -95,7 +95,7 @@ it('filters visible Bots without saving, combines search and groups, and clears 
 it('toggles visible directly from details and preserves all other Bot fields', async () => {
   const editor = setup()
   await editor.openDetail()
-  const toggle = screen.getByRole('button', { name: 'visible' })
+  const toggle = screen.getByRole('button', { name: '对 chief 可见（visible）' })
   expect(toggle).toHaveAttribute('aria-pressed', 'true')
   for (const visible of [false, true]) {
     await editor.user.click(toggle)
@@ -111,7 +111,7 @@ it.each([
 ])('keeps the displayed state when an inline toggle fails: $message', async ({ options, message }) => {
   const editor = setup(options)
   await editor.openDetail()
-  const toggle = screen.getByRole('button', { name: 'visible' })
+  const toggle = screen.getByRole('button', { name: '对 chief 可见（visible）' })
   await editor.user.click(toggle)
   expect(await screen.findByRole('alert')).toHaveTextContent(message)
   expect(toggle).toHaveAttribute('aria-pressed', 'true')
@@ -121,8 +121,8 @@ it.each([
 
 it('defaults new Bot drafts to open and tracks raw JSON changes without rewriting the draft', async () => {
   const editor = setup()
-  await editor.user.click(button('new'))
-  expect(await screen.findByRole('checkbox', { name: 'visible' })).toBeChecked()
+  await editor.user.click(button('新增 Bot'))
+  expect(await screen.findByRole('checkbox', { name: '对 chief 可见（visible）' })).toBeChecked()
   fireEvent.change(jsonEditor(), { target: { value: '{ "visible": false }' } })
   expect(visibility()).not.toBeChecked()
   const unfinished = '{ "visible": '

@@ -31,9 +31,88 @@ body {
   font-weight: 600;
   line-height: 1.25;
   letter-spacing: .16em;
-  text-shadow: 7px 5px rgb(0 0 0 / 19%);
+  text-shadow: 4px 3px rgb(63 61 54 / 14%);
 }
 .layout-content .nier-page-title { margin: 0 0 24px; }
+.panel:has(> :is(#panel-sessions, #panel-trigger):not([hidden])),
+.panel:has(> #panel-files:not([hidden]) .zones--register) {
+  width: min(100%, 72rem);
+  margin-block: 0;
+  min-height: 0;
+}
+.nier-toolbar, .nier-toolbar-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.nier-toolbar { justify-content: space-between; margin-bottom: 16px; }
+.nier-toolbar h1 { margin: 0; }
+.nier-sheet {
+  box-sizing: border-box;
+  min-width: 0;
+  border-radius: var(--nier-panel-radius);
+  border: var(--nier-panel-edge);
+  background: var(--nier-raised);
+  color: var(--nier-ink);
+}
+.nier-empty { padding: var(--nier-panel-pad); line-height: 1.5; }
+.nier-empty > :is(h2, strong) { display: block; margin: 0; font-size: 20px; font-weight: 600; }
+.nier-empty p { margin: 8px 0 0; font-size: 14px; color: var(--nier-muted); }
+.nier-empty code { color: var(--nier-resource); font-family: var(--nier-code-font); }
+.nier-form :where(input, select, textarea):not([type='checkbox'], [type='radio']) {
+  box-sizing: border-box;
+  flex: none;
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding: 9px 12px;
+  border: var(--nier-control-edge);
+  border-radius: var(--nier-control-radius);
+  background-color: var(--nier-surface);
+  color: var(--nier-ink);
+  font: inherit;
+  font-size: 16px;
+}
+.nier-form .zone-form__select { padding-right: 40px; }
+.nier-form .zone-form__label { font-size: 14px; }
+.nier-form .zone-form__input[aria-invalid='true'] { border-color: var(--nier-negative); }
+.nier-form :is(.zone-feedback, .zone-error) { border-radius: var(--nier-inset-radius); overflow-wrap: anywhere; }
+.nier-form .zone-feedback[role='alert'] { color: var(--nier-negative); background: var(--nier-negative-bg); }
+@media (max-width: 600px) {
+  .nier-toolbar-actions { flex: 1 0 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .nier-toolbar-actions .nier-button { padding-inline: 6px; gap: 6px; }
+}
+.nier-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  max-width: 100%;
+  padding: 8px 14px;
+  border: var(--nier-control-edge);
+  border-radius: var(--nier-control-radius);
+  background: transparent;
+  color: var(--nier-ink);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.45;
+  font-weight: 500;
+  cursor: pointer;
+}
+.nier-button:is([data-variant='quiet'], [data-variant='danger']) { border-color: transparent; padding-inline: 8px; }
+.nier-button[data-variant='danger'] { color: var(--nier-negative); }
+.nier-button[data-variant='primary'] { background: var(--nier-ink); color: var(--nier-raised); border-color: var(--nier-ink); font-weight: 600; }
+.nier-button[data-variant='danger-confirm'] { background: var(--nier-negative); color: var(--nier-raised); border-color: var(--nier-negative); font-weight: 600; }
+.nier-button:disabled { background: var(--nier-surface); color: var(--nier-muted); border-color: var(--nier-control); cursor: not-allowed; }
+.nier-button:enabled:active { transform: translateY(1px); }
+@media (hover: hover) and (forced-colors: none) {
+  .nier-button:enabled:hover { background: var(--nier-control); }
+  .nier-button[data-variant='primary']:enabled:hover { background: var(--nier-muted); }
+  .nier-button[data-variant='danger']:enabled:hover { background: var(--nier-negative-bg); }
+  .nier-button[data-variant='danger-confirm']:enabled:hover { background: color-mix(in srgb, var(--nier-negative), var(--nier-ink) 35%); }
+}
 .nier-title-readable {
   position: absolute;
   width: 1px;
@@ -59,57 +138,6 @@ body {
 :where(button):not(:disabled):not([aria-disabled='true']) {
   transition: background-color var(--nier-motion), color var(--nier-motion), border-color var(--nier-motion);
 }
-/* Original sweep and paired rails belong to the option itself, not the adjacent actions. */
-.scheduler :is(.scheduler-map-list, .scheduler-node-list) {
-  display: grid;
-  row-gap: 20px;
-  padding-block: 10px;
-  padding-inline: 3px;
-}
-.scheduler :is(.scheduler-map-list, .scheduler-node-list) > li,
-.scheduler :is(.scheduler-map-list, .scheduler-node-list) > li + li { border: 0; }
-:is(.scheduler :is(.scheduler-map-list, .scheduler-node-list) > li > button:first-child, .suites-group .suites-row) {
-  position: relative;
-  isolation: isolate;
-  min-height: 44px;
-  border: 0;
-  border-radius: 0;
-  background: var(--nier-control);
-  color: var(--nier-ink);
-  box-shadow: none;
-  transform: none;
-}
-:is(.scheduler :is(.scheduler-map-list, .scheduler-node-list) > li > button:first-child, .suites-group .suites-row)::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  background: var(--nier-ink);
-  transform: scaleX(0);
-  transform-origin: left;
-  transition: transform 200ms linear;
-  pointer-events: none;
-}
-:is(.scheduler :is(.scheduler-map-list, .scheduler-node-list) > li > button:first-child, .suites-group .suites-row)::after {
-  content: '';
-  position: absolute;
-  inset: -8px 0;
-  border-block: 2px solid var(--nier-ink);
-  opacity: 0;
-  transform: scaleY(.8);
-  transition: opacity 200ms linear, transform 200ms linear;
-  pointer-events: none;
-}
-:is(.scheduler :is(.scheduler-map-list, .scheduler-node-list) > li > button:first-child, .suites-group .suites-row):is([aria-pressed='true'], :enabled:focus-visible, :enabled:active) { color: var(--nier-raised); }
-:is(.scheduler :is(.scheduler-map-list, .scheduler-node-list) > li > button:first-child, .suites-group .suites-row):is([aria-pressed='true'], :enabled:focus-visible, :enabled:active)::before { transform: scaleX(1); }
-:is(.scheduler :is(.scheduler-map-list, .scheduler-node-list) > li > button:first-child, .suites-group .suites-row):is([aria-pressed='true'], :enabled:focus-visible, :enabled:active)::after { opacity: 1; transform: scaleY(1); }
-:is(.scheduler :is(.scheduler-map-list, .scheduler-node-list) > li > button:first-child, .suites-group .suites-row) :is(small, .scheduler-node-id, .scheduler-node-summary > span, .suites-list-id, .suites-list-meta) { color: inherit; }
-.scheduler .scheduler-node-list .scheduler-node-id { background: transparent; }
-@media (hover: hover) {
-  :is(.scheduler :is(.scheduler-map-list, .scheduler-node-list) > li > button:first-child, .suites-group .suites-row):enabled:hover { color: var(--nier-raised); }
-  :is(.scheduler :is(.scheduler-map-list, .scheduler-node-list) > li > button:first-child, .suites-group .suites-row):enabled:hover::before { transform: scaleX(1); }
-  :is(.scheduler :is(.scheduler-map-list, .scheduler-node-list) > li > button:first-child, .suites-group .suites-row):enabled:hover::after { opacity: 1; transform: scaleY(1); }
-}
 :where(button, input, select, textarea, summary, [contenteditable='true']):focus-visible { outline: 2px solid var(--nier-info); outline-offset: 3px; }
 :where(input, select, textarea) { accent-color: var(--nier-info); color-scheme: light; }
 :where(input, textarea)::placeholder { color: var(--nier-faint); opacity: 1; }
@@ -121,22 +149,28 @@ body {
 .entity-group-dialog :is(input, select) { border: 1px solid var(--nier-border); background: var(--nier-surface); color: var(--nier-ink); }
 .entity-group-dialog::backdrop { background: rgb(63 61 54 / 55%); }
 @media (max-width: 650px) {
-  .layout-content h1 { font-size: 24px; letter-spacing: .1em; text-shadow: 4px 3px rgb(0 0 0 / 19%); }
+  .layout-content h1 { font-size: 24px; letter-spacing: .1em; text-shadow: 3px 2px rgb(63 61 54 / 14%); }
 }
 @media (prefers-reduced-motion: reduce) {
   .nier-title-letter, .tabpanel:not([hidden]) { animation: none; }
+  .nier-button:enabled:active { transform: none; }
   :where(button):not(:disabled):not([aria-disabled='true']), .layout-nav-item { transition: none; }
-  :is(.scheduler :is(.scheduler-map-list, .scheduler-node-list) > li > button:first-child, .suites-group .suites-row),
-  :is(.scheduler :is(.scheduler-map-list, .scheduler-node-list) > li > button:first-child, .suites-group .suites-row)::before,
-  :is(.scheduler :is(.scheduler-map-list, .scheduler-node-list) > li > button:first-child, .suites-group .suites-row)::after { transition: none; }
 }
 @media (forced-colors: active) {
   .scheduler-graph-viewport marker path { fill: CanvasText; }
+  .nier-button:is([data-variant='primary'], [data-variant='danger-confirm']):enabled {
+    forced-color-adjust: none;
+    background: ButtonText; color: ButtonFace; border-color: ButtonText;
+  }
+  .nier-button:is([data-variant='danger'], [data-variant='danger-confirm']):enabled {
+    text-decoration: underline; text-underline-offset: 3px;
+  }
+  .nier-button:enabled:hover { text-decoration: underline double; text-underline-offset: 3px; }
+  .nier-button:enabled:focus-visible { outline: 2px solid Highlight; outline-offset: 3px; }
+  .nier-button:disabled { color: GrayText; border-color: GrayText; }
+  .zone-form__select { appearance: auto; background-image: none; -webkit-text-fill-color: currentColor; }
   body { background-image: none; }
   .layout-content h1 { text-shadow: none; }
-  :is(.scheduler :is(.scheduler-map-list, .scheduler-node-list) > li > button:first-child, .suites-group .suites-row)::before { background: Highlight; }
-  :is(.scheduler :is(.scheduler-map-list, .scheduler-node-list) > li > button:first-child, .suites-group .suites-row)::after { border-color: Highlight; }
-  :is(.scheduler :is(.scheduler-map-list, .scheduler-node-list) > li > button:first-child, .suites-group .suites-row):is([aria-pressed='true'], :focus-visible, :active, :enabled:hover) { color: HighlightText; forced-color-adjust: none; }
   .layout-nav-item[aria-selected='true'],
   .app-layout[data-layout='compact'] .layout-nav-item[aria-selected='true'] { color: HighlightText; background: Highlight; border-color: Highlight; forced-color-adjust: none; }
   .entity-group-dialog, .entity-group-dialog :is(input, select) { color: CanvasText; background: Canvas; border-color: CanvasText; }

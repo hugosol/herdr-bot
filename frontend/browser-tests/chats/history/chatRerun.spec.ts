@@ -37,6 +37,7 @@ test('Rerun preserves recorded launch settings after Task edits and creates an i
   await request(`/api/tasks/${encodeURIComponent(taskId)}`, { ...taskInput, prompt: 'Changed Task instruction' }, 'PUT')
 
   await page.goto(server.baseURL)
+  await page.getByRole('tab', { name: 'chat', exact: true }).click()
   await page.getByRole('button', { name: '查看历史会话' }).click()
   const row = page.getByRole('row').filter({ hasText: preview.name })
   await row.getByRole('button', { name: 'Rerun', exact: true }).click()
@@ -85,6 +86,7 @@ test('Rerun without launch metadata opens the shared dialog for manual completio
   const saved = await request('/api/tasks', taskInput)
   await registerChat(server, 'external-rerun', { agentType: 'omp', cwd: root, sessionName: 'External Chat' })
   await page.goto(server.baseURL)
+  await page.getByRole('tab', { name: 'chat', exact: true }).click()
   await page.getByRole('button', { name: '查看历史会话' }).click()
   await page.getByRole('row').filter({ hasText: 'External Chat' }).getByRole('button', { name: 'Rerun', exact: true }).click()
   const dialog = page.getByTestId('chat-creation-dialog')

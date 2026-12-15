@@ -1282,7 +1282,7 @@ async fn release_chat(State(state): State<AppState>, ChatPath(id): ChatPath<Stri
 }
 
 fn not_found() -> Response {
-    rejected(StatusCode::NOT_FOUND, "orchestrate-chat-not-found", "找不到此 orchestrate Chat 运行实例。")
+    rejected(StatusCode::NOT_FOUND, "orchestrate-chat-not-found", "找不到此 Orchestrate Chat 运行实例。")
 }
 
 impl Chat {

@@ -17,7 +17,8 @@ import {
 } from '../../controllers/zoneBrowserController'
 import { HtmlReaderView } from '../reader/HtmlReaderView'
 import { replaceReaderLocation, type ReaderLocation } from '../reader/readerLocation'
-import { NierTitleText } from '../../app/NierTitleText'
+import { NierButton } from '../../app/NierButton'
+import { InspectorHeading } from '../../app/InspectorHeading'
 import { zoneDisplayName } from '../zoneDisplay'
 import './zoneBrowser.css'
 import { GitAheadIndicator } from '../git/GitAheadIndicator'
@@ -41,7 +42,7 @@ import {
   type ZoneWatchEntry,
 } from '../zoneWatch'
 
-/** 窄屏断点：与 styles.css 的浏览器布局断点保持一致。 */
+/** 窄屏断点：与 zoneBrowser.css 的浏览器布局断点保持一致。 */
 const NARROW_LAYOUT_MAX_WIDTH = 720
 
 /**
@@ -164,6 +165,39 @@ function previewPane(file: FileView) {
   )
 }
 
+type GitAction = 'commit' | 'sync'
+
+function GitConfirmation({ action, disabled, onCancel, onConfirm }: {
+  action: GitAction
+  disabled: boolean
+  onCancel: () => void
+  onConfirm: () => void
+}) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const label = action === 'commit' ? '确认提交' : '确认同步'
+  useLayoutEffect(() => {
+    const element = dialog.current!
+    element.showModal()
+    return () => element.close()
+  }, [])
+
+  return (
+    <dialog ref={dialog} className="zone-modal--native nier-sheet git-confirm"
+      data-testid={`${action}-confirm-dialog`} aria-label={label} aria-describedby="git-confirm-question"
+      onCancel={event => { event.preventDefault(); onCancel() }}>
+      <p id="git-confirm-question">{action === 'commit'
+        ? '确认提交当前审查版本中的全部待提交变更？'
+        : '确认按当前分支的既有 upstream 检查远端、拉取并在需要时推送？'}</p>
+      <div className="zone-dialog__actions">
+        <NierButton data-testid={`${action}-cancel`} onClick={onCancel}>取消</NierButton>
+        <NierButton variant="primary" data-testid={`${action}-confirm`} disabled={disabled} onClick={onConfirm}>
+          {label}
+        </NierButton>
+      </div>
+    </dialog>
+  )
+}
+
 /**
  * zone 内的只读浏览：电脑左树右内容，窄屏逐层进入并在文件内容处明确返回。
  *
@@ -224,7 +258,7 @@ export function ZoneBrowser({
   const changeTree = useMemo(() => buildChangeTree(gitStatus?.changes ?? []), [gitStatus?.changes])
   // 提交信息属于当前页面：内部视图与顶层 tab 往返都保持，整页刷新才丢弃。
   const [commitMessage, setCommitMessage] = useState('')
-  const [commitConfirming, setCommitConfirming] = useState(false)
+  const [confirmation, setConfirmation] = useState<GitAction | null>(null)
   const [commitRunning, setCommitRunning] = useState(false)
   // 提交反馈只描述这一次请求的归宿；成功、明确拒绝与观察中断必须分开。
   const [commitFeedback, setCommitFeedback] = useState<
@@ -233,7 +267,6 @@ export function ZoneBrowser({
   // 远端检查与同步：检查是可重复的显式读取；同步只发送一次写请求，确认后才能发起。
   const [manualRemoteChecking, setRemoteChecking] = useState(false)
   const remoteChecking = manualRemoteChecking || (gitStatus?.sync?.remoteChecking ?? false)
-  const [syncConfirming, setSyncConfirming] = useState(false)
   const [syncRunning, setSyncRunning] = useState(false)
   const [syncFeedback, setSyncFeedback] = useState<
     { tone: 'success' | 'error' | 'unconfirmed'; text: string } | null
@@ -443,11 +476,10 @@ export function ZoneBrowser({
     setChangesDisplay('tree')
     setCollapsedChanges(new Set())
     setCommitMessage('')
-    setCommitConfirming(false)
+    setConfirmation(null)
     setCommitRunning(false)
     setCommitFeedback(null)
     setRemoteChecking(false)
-    setSyncConfirming(false)
     setSyncRunning(false)
     setSyncFeedback(null)
     changesScrollPosition.current = 0
@@ -652,7 +684,7 @@ export function ZoneBrowser({
    * 成功、明确拒绝与观察中断分别呈现；每一种归宿结束后都重新读取当前事实，但绝不自动重发写入。
    */
   async function runCommit() {
-    setCommitConfirming(false)
+    setConfirmation(null)
     const token = gitStatus?.reviewToken
     if (!commitAvailable || token === undefined || commitMessage.trim() === '') {
       setCommitFeedback({ tone: 'error', text: '提交信息不能为空。' })
@@ -730,7 +762,7 @@ export function ZoneBrowser({
    * 成功、明确拒绝与观察中断分别呈现；每一种归宿结束后都重新读取当前事实，但绝不自动重发写入。
    */
   async function runSync() {
-    setSyncConfirming(false)
+    setConfirmation(null)
     if (!syncAvailable) return
     const target = zone
     setSyncRunning(true)
@@ -761,7 +793,7 @@ export function ZoneBrowser({
     if (gitStatus === null || !gitStatus.repository) return null
     return (
       <form
-        className="commit-bar"
+        className="inspector-sheet commit-bar"
         data-testid="commit-bar"
         onSubmit={(event) => {
           event.preventDefault()
@@ -769,7 +801,7 @@ export function ZoneBrowser({
             setCommitFeedback({ tone: 'error', text: '提交信息不能为空。' })
             return
           }
-          if (canSubmitCommit) setCommitConfirming(true)
+          if (canSubmitCommit) setConfirmation('commit')
         }}
       >
         <label className="commit-bar__label" htmlFor="commit-message">
@@ -787,14 +819,13 @@ export function ZoneBrowser({
             spellCheck={false}
             disabled={commitRunning || syncRunning}
           />
-          <button
+          <NierButton variant="primary"
             type="submit"
-            className="commit-bar__button"
             data-testid="commit-button"
             disabled={!canSubmitCommit}
           >
             {commitRunning ? '提交中……' : 'Commit'}
-          </button>
+          </NierButton>
         </div>
         <div className="sync-bar" data-testid="sync-bar">
           <div className="sync-bar__row">
@@ -810,26 +841,22 @@ export function ZoneBrowser({
                 ? '最近检查：尚未检查'
                 : `最近检查：${new Date(remoteCheckedAt).toLocaleString()}`}
             </span>
-            <button
-              type="button"
-              className="sync-bar__button"
+            <NierButton
               data-testid="check-remote-button"
               disabled={!checkAvailable}
               onClick={() => void runCheckRemote()}
             >
               {remoteChecking ? '检查中……' : '检查远端'}
-            </button>
+            </NierButton>
             {worktreeClean && (
-              <button
-                type="button"
-                className="sync-bar__button sync-bar__button--primary"
+              <NierButton variant="primary"
                 data-testid="sync-button"
                 data-state={syncButtonState}
                 disabled={!syncAvailable}
-                onClick={() => setSyncConfirming(true)}
+                onClick={() => setConfirmation('sync')}
               >
                 {syncRunning ? '同步中……' : syncButtonLabel}
-              </button>
+              </NierButton>
             )}
           </div>
           <p className="sync-bar__state" data-testid="sync-state">
@@ -960,7 +987,7 @@ export function ZoneBrowser({
                 <span aria-hidden="true">{expanded ? '▾' : '▸'}</span>
                 <span className="change-row__path">{child.name}</span>
               </button>
-              {expanded && <ul className="change-list change-list--nested">{changeTreeRows(child)}</ul>}
+              {expanded && <ul className="change-list inspector-branch">{changeTreeRows(child)}</ul>}
             </li>
           )
         })}
@@ -974,8 +1001,8 @@ export function ZoneBrowser({
     return (
       <section className="changes" data-testid="changes-view">
         <div className="changes-display" role="group" aria-label="变更文件显示方式">
-          <button type="button" aria-pressed={changesDisplay === 'tree'} onClick={() => setChangesDisplay('tree')}>树形</button>
-          <button type="button" aria-pressed={changesDisplay === 'list'} onClick={() => setChangesDisplay('list')}>列表</button>
+          <NierButton aria-pressed={changesDisplay === 'tree'} onClick={() => setChangesDisplay('tree')}>树形</NierButton>
+          <NierButton aria-pressed={changesDisplay === 'list'} onClick={() => setChangesDisplay('list')}>列表</NierButton>
         </div>
         {gitStatus.conflict && (
           <p className="change-conflict-warning" data-testid="conflict-warning" role="alert">
@@ -1026,7 +1053,7 @@ export function ZoneBrowser({
 
     return (
       <section className="diff" data-testid="diff-pane">
-        <header className="file-view__header">
+        <header className="inspector-bar file-view__header">
           <code className="file-view__path" data-testid="diff-path">
             {changeDiff.oldPath !== undefined ? (
               <>
@@ -1067,16 +1094,15 @@ export function ZoneBrowser({
       if (changesShowingDiff && selectedChange !== null) {
         return (
           <div className="browser-mobile" data-testid="changes-mobile">
-            {commitBar()}
-            <button
-              type="button"
+            <NierButton
               className="browser-mobile__back"
               data-testid="back-to-changes-list"
               onClick={() => setChangesShowingDiff(false)}
             >
-              返回变更列表
-            </button>
+              <span aria-hidden="true">←</span> 返回变更列表
+            </NierButton>
             {diffPane()}
+            {commitBar()}
           </div>
         )
       }
@@ -1084,7 +1110,7 @@ export function ZoneBrowser({
         <div className="browser-mobile" data-testid="changes-mobile">
           {commitBar()}
           <div
-            className="browser-mobile__list"
+            className="inspector-sheet browser-mobile__list"
             data-testid="changes-list-scroll"
             ref={changesListRef}
             onScroll={rememberChangesScroll}
@@ -1098,7 +1124,7 @@ export function ZoneBrowser({
     return (
       <>
         {commitBar()}
-        <div className="changes-layout" data-testid="changes-layout">
+        <div className="inspector-sheet changes-layout" data-testid="changes-layout">
           <div
             className="changes-list"
             data-testid="changes-list-scroll"
@@ -1144,7 +1170,7 @@ export function ZoneBrowser({
         : null
     return (
       <article className="file-view" data-testid="file-view">
-        <header className="file-view__header">
+        <header className="inspector-bar file-view__header">
           <code className="file-view__path" data-testid="file-path">
             {file.path}
           </code>
@@ -1152,14 +1178,13 @@ export function ZoneBrowser({
             {file.size} 字节
           </span>
           {htmlSource !== null && (
-            <button
-              type="button"
+            <NierButton variant="primary"
               className="file-view__read-html"
               data-testid="read-html"
               onClick={() => setHtmlReader({ path: file.path, source: htmlSource })}
             >
               阅读 HTML
-            </button>
+            </NierButton>
           )}
         </header>
         {previewPane(file)}
@@ -1184,7 +1209,7 @@ export function ZoneBrowser({
     return content
   }
 
-  function desktopTree(path: string, depth: number): ReactNode {
+  function desktopTree(path: string): ReactNode {
     const error = directoryErrors.get(path)
     if (error !== undefined) {
       return (
@@ -1211,7 +1236,7 @@ export function ZoneBrowser({
     }
 
     return (
-      <ul className="tree-list" style={depth === 0 ? undefined : { marginLeft: '0.9rem' }}>
+      <ul className={path === '' ? 'tree-list' : 'tree-list inspector-branch'}>
         {directoryEntries.map((entry) => {
           if (entry.kind === 'directory') {
             const isExpanded = expanded.has(entry.path)
@@ -1235,7 +1260,7 @@ export function ZoneBrowser({
                   </span>
                   <span className="tree-row__name">{entry.name}</span>
                 </button>
-                {isExpanded && desktopTree(entry.path, depth + 1)}
+                {isExpanded && desktopTree(entry.path)}
               </li>
             )
           }
@@ -1377,42 +1402,23 @@ export function ZoneBrowser({
   }
 
   return (
-    <section className="browser" data-testid="zone-browser">
-      <header className="browser-header">
-        <div className="browser-toolbar">
-          <button
-            type="button"
-            className="browser-toolbar__button"
-            data-testid="back-to-zones"
-            onClick={onBack}
-          >
-            <span aria-hidden="true">←</span> 返回 zone 列表
-          </button>
-          <button
-            type="button"
-            className="browser-toolbar__button"
-            data-testid="browser-refresh"
-            onClick={() => void refresh()}
-            disabled={refreshing}
-          >
-            {refreshing ? '刷新中……' : '刷新'}
-          </button>
-        </div>
-        <div className="browser-heading">
-          <h1 className="browser-heading__title"><NierTitleText>{zoneDisplayName(zone)}</NierTitleText></h1>
-          <p className="browser-toolbar__zone" data-testid="browser-zone">
-            {zone}
-          </p>
-          {gitStatus?.repository && (
-            <p className="browser-toolbar__branch" data-testid="browser-branch">
-              分支：
-              {gitStatus.branch ?? (gitStatus.detached ? 'HEAD（已分离）' : '未知')}
-              {' '}
-              <GitAheadIndicator sync={gitStatus.sync} />
-            </p>
-          )}
-        </div>
-      </header>
+    <section className="inspector browser" data-testid="zone-browser">
+      <InspectorHeading title={zoneDisplayName(zone)} meta={<>
+        <code data-testid="browser-zone">{zone}</code>
+        {gitStatus?.repository && (
+          <span className="browser-branch" data-testid="browser-branch">
+            分支：{gitStatus.branch ?? (gitStatus.detached ? 'HEAD（已分离）' : '未知')}{' '}
+            <GitAheadIndicator sync={gitStatus.sync} />
+          </span>
+        )}
+      </>}>
+        <NierButton data-testid="back-to-zones" onClick={onBack}>
+          <span aria-hidden="true">←</span> 返回 zone 列表
+        </NierButton>
+        <NierButton data-testid="browser-refresh" onClick={() => void refresh()} disabled={refreshing}>
+          {refreshing ? '刷新中……' : '刷新'}
+        </NierButton>
+      </InspectorHeading>
 
       {remoteChecking && (
         <p className="sync-bar__state" data-testid="remote-checking" role="status">
@@ -1499,33 +1505,25 @@ export function ZoneBrowser({
           <div className="browser-mobile" data-testid="browser-mobile">
             {mobileShowingContent ? (
               <>
-                <button
-                  type="button"
+                <NierButton
                   className="browser-mobile__back"
                   data-testid="back-to-file-list"
                   onClick={() => setMobileShowingContent(false)}
                 >
                   ← 返回文件列表
-                </button>
+                </NierButton>
                 {filePane()}
               </>
             ) : (
               <>
-                <p className="browser-current-path" data-testid="browser-current-path">
-                  {mobilePath === '' ? zone : `${zone}\\${mobilePath}`}
-                </p>
                 {mobilePath !== '' && (
-                  <button
-                    type="button"
-                    className="browser-mobile__back"
-                    data-testid="mobile-parent"
-                    onClick={goMobileUp}
-                  >
-                    上一级
-                  </button>
+                  <div className="browser-current-path">
+                    <NierButton data-testid="mobile-parent" onClick={goMobileUp}>上一级</NierButton>
+                    <code data-testid="browser-current-path">{mobilePath}</code>
+                  </div>
                 )}
                 <div
-                  className="browser-mobile__list"
+                  className="inspector-sheet browser-mobile__list"
                   data-testid="browser-mobile-list"
                   ref={mobileListRef}
                   onScroll={rememberMobileScroll}
@@ -1536,13 +1534,13 @@ export function ZoneBrowser({
             )}
           </div>
         ) : (
-          <div className="browser-layout" data-testid="browser-layout">
+          <div className="inspector-sheet browser-layout" data-testid="browser-layout">
             <div className="browser-tree" data-testid="browser-tree" ref={desktopTreeRef}>
-              <h2 className="browser-region-title">目录</h2>
-              {desktopTree('', 0)}
+              <h2 className="inspector-bar">目录</h2>
+              {desktopTree('')}
             </div>
             <div className="browser-content" data-testid="browser-content" ref={contentRef}>
-              <h2 className="browser-region-title">文件预览</h2>
+              <h2 className="inspector-bar">文件预览</h2>
               {filePane()}
             </div>
           </div>
@@ -1555,74 +1553,13 @@ export function ZoneBrowser({
         </div>
       )}
 
-      {/*
-        确认门禁只有一句消息与确认/取消：zone、分支、文件数、提交信息与清单已经由
-        变更界面承载，不在弹框里重复。取消只关闭门禁，不发送任何写请求。
-      */}
-      {commitConfirming && (
-        <div
-          className="commit-confirm"
-          data-testid="commit-confirm-dialog"
-          role="dialog"
-          aria-modal="true"
-          aria-label="确认提交"
-        >
-          <p className="commit-confirm__question">
-            确认提交当前审查版本中的全部待提交变更？
-          </p>
-          <div className="commit-confirm__actions">
-            <button
-              type="button"
-              className="commit-confirm__cancel"
-              data-testid="commit-cancel"
-              onClick={() => setCommitConfirming(false)}
-            >
-              取消
-            </button>
-            <button
-              type="button"
-              className="commit-confirm__go"
-              data-testid="commit-confirm"
-              onClick={() => void runCommit()}
-            >
-              确认提交
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Sync 的确认门禁同样只有一句消息；当前分支、upstream 与数量已由变更界面承载。 */}
-      {syncConfirming && (
-        <div
-          className="commit-confirm"
-          data-testid="sync-confirm-dialog"
-          role="dialog"
-          aria-modal="true"
-          aria-label="确认同步"
-        >
-          <p className="commit-confirm__question">
-            确认按当前分支的既有 upstream 检查远端、拉取并在需要时推送？
-          </p>
-          <div className="commit-confirm__actions">
-            <button
-              type="button"
-              className="commit-confirm__cancel"
-              data-testid="sync-cancel"
-              onClick={() => setSyncConfirming(false)}
-            >
-              取消
-            </button>
-            <button
-              type="button"
-              className="commit-confirm__go"
-              data-testid="sync-confirm"
-              disabled={!syncAvailable}
-              onClick={() => void runSync()}
-            >
-              确认同步
-            </button>
-          </div>
-        </div>
+      {confirmation && (
+        <GitConfirmation
+          action={confirmation}
+          disabled={confirmation === 'sync' && !syncAvailable}
+          onCancel={() => setConfirmation(null)}
+          onConfirm={confirmation === 'commit' ? runCommit : runSync}
+        />
       )}
 
       {htmlReader !== null && (

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 
 import { SHUTDOWN_BUTTON_VISIBLE } from './config'
 import type { ConnectionStatus } from '../../sessions/sessionFeed'
@@ -33,6 +33,28 @@ type Command =
   | { kind: 'cancel-accepted' }
   | { kind: 'cancel-unconfirmed' }
   | { kind: 'cancel-refused'; code: string }
+
+// A modal dialog escapes inherited inert and takes precedence over any open editor.
+function ShutdownTakeover({ screen, cancelling, children }: { screen: string; cancelling: boolean; children: ReactNode }) {
+  const ref = useRef<HTMLDialogElement>(null)
+  useLayoutEffect(() => {
+    const dialog = ref.current!
+    dialog.showModal()
+    return () => dialog.close()
+  }, [])
+  useLayoutEffect(() => {
+    const dialog = ref.current!
+    const action = dialog.querySelector<HTMLButtonElement>('button:enabled') ?? dialog
+    action.focus({ preventScroll: true })
+  }, [screen, cancelling])
+
+  return (
+    <dialog ref={ref} className="shutdown-takeover" data-testid="shutdown-takeover" data-phase={screen}
+      aria-label="关机" onCancel={event => event.preventDefault()}>
+      {children}
+    </dialog>
+  )
+}
 
 /**
  * 关机按钮与整屏接管（确认页 / 后端倒计时 / 结果）。
@@ -74,11 +96,11 @@ export function ShutdownControl({ showButton, shutdown, connection, onTakeoverCh
   // 命令屏只描述这次操作本身的归宿；业务屏（下面的 `finished`／执行中／倒计时）优先于它，
   // 所以迟到的回执不会把展示切回旧状态。
   let screen = 'none'
-  if (confirming) screen = 'confirm'
-  else if (finished) screen = view.phase
+  if (finished) screen = view.phase
   // 执行已经开始：到期已经裁定，取消不再可能成功，界面也不再提供它。
   else if (view.phase === 'executing') screen = 'executing'
   else if (view.phase === 'counting-down') screen = seconds > 0 ? 'counting' : 'waiting'
+  else if (confirming) screen = 'confirm'
   else if (command.kind === 'starting') screen = 'starting'
   else if (command.kind === 'cancelling') screen = 'cancelling'
   else if (command.kind === 'start-accepted') screen = 'start-accepted'
@@ -99,6 +121,9 @@ export function ShutdownControl({ showButton, shutdown, connection, onTakeoverCh
 
   const visible = screen !== 'none'
   useEffect(() => {
+    if (counting || finished) setConfirming(false)
+  }, [counting, finished])
+  useLayoutEffect(() => {
     onTakeoverChange(visible)
   }, [visible, onTakeoverChange])
 
@@ -137,9 +162,9 @@ export function ShutdownControl({ showButton, shutdown, connection, onTakeoverCh
    */
   const acceptedNote =
     command.kind === 'start-accepted'
-      ? '服务端已接受这次开始意图；这次操作的归宿是「已接受」。关机安排以观察流为准，尚未更新的展示保持不变。'
+      ? '服务端已接受这次开始意图。关机时间以服务端通知为准。'
       : command.kind === 'cancel-accepted'
-        ? '服务端已确认这次取消；这次操作的归宿是「已接受」。关机安排以观察流为准，尚未更新的展示保持不变。'
+        ? '服务端已确认这次取消，正在等待关机状态更新。'
         : null
 
   const acceptedNotes =
@@ -166,7 +191,7 @@ export function ShutdownControl({ showButton, shutdown, connection, onTakeoverCh
   const cancelNotes = (
     <>
       {cancelUnconfirmed && (
-        <p className="shutdown-warning" data-testid="shutdown-warning">
+        <p className="shutdown-warning" role="alert" data-testid="shutdown-warning">
           取消未确认，电脑仍可能关机。没有收到服务端的确认，无法确认取消是否生效；状态可能已经过期。
         </p>
       )}
@@ -194,17 +219,9 @@ export function ShutdownControl({ showButton, shutdown, connection, onTakeoverCh
       )}
 
       {visible && (
-        <div
-          className="shutdown-takeover"
-          data-testid="shutdown-takeover"
-          data-phase={screen}
-          role="dialog"
-          aria-modal="true"
-          aria-label="关机"
-        >
+        <ShutdownTakeover screen={screen} cancelling={command.kind === 'cancelling'}>
           {screen === 'confirm' && (
             <div className="shutdown-screen shutdown-screen--confirm" data-testid="shutdown-confirm">
-              <p className="shutdown-kicker">关机</p>
               <h2 className="shutdown-title">确定要关闭电脑？</h2>
               <p className="shutdown-note">
                 确认后由服务端开始倒计时，截止时间之前都可以取消；此前返回不会开始任何安排。
@@ -238,7 +255,7 @@ export function ShutdownControl({ showButton, shutdown, connection, onTakeoverCh
               data-seconds={seconds}
             >
               <div className="shutdown-countdown-body">
-                <div className="shutdown-count" data-testid="shutdown-count">
+                <div className="shutdown-count" role="timer" aria-label="剩余秒数" data-testid="shutdown-count">
                   {seconds}
                 </div>
                 <p className="shutdown-note">
@@ -326,8 +343,7 @@ export function ShutdownControl({ showButton, shutdown, connection, onTakeoverCh
               data-outcome="unconfirmed"
             >
               <div className="shutdown-outcome-body">
-                <p className="shutdown-kicker">关机</p>
-                <h2 className="shutdown-title">
+                  <h2 className="shutdown-title">
                   {screen === 'starting' ? '正在开始关机安排…' : '正在取消…'}
                 </h2>
                 <p className="shutdown-note">等待服务端答复。</p>
@@ -465,7 +481,7 @@ export function ShutdownControl({ showButton, shutdown, connection, onTakeoverCh
               </button>
             </div>
           )}
-        </div>
+        </ShutdownTakeover>
       )}
     </>
   )

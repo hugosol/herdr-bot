@@ -1,0 +1,60 @@
+/* Read-only inspectors share a quiet sheet, tree guides and compact metadata. */
+.panel:has(> .tabpanel:not([hidden]) .inspector) {
+  width: min(100%, 1320px);
+  min-height: 0;
+  margin-block: 0;
+}
+.inspector {
+  --nier-control-radius: 0px;
+  --inspector-indent: 16px;
+  --inspector-row-height: 34px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  color: var(--nier-ink);
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.inspector .inspector-heading { margin: 0; justify-content: flex-start; gap: 6px 20px; }
+.inspector-heading h1 { min-width: 0; max-width: 100%; margin: 0; }
+.inspector-meta, .inspector-actions { display: flex; align-items: center; flex-wrap: wrap; min-width: 0; gap: 4px 12px; }
+.inspector-meta { flex: 1 1 240px; color: var(--nier-muted); }
+.inspector-actions { margin-left: auto; gap: 8px; }
+.inspector .nier-button { min-width: 44px; padding-inline: 12px; overflow-wrap: anywhere; }
+.inspector-sheet { min-width: 0; background: var(--nier-raised); border: var(--nier-panel-edge); }
+.inspector-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  box-sizing: border-box;
+  gap: 4px 12px;
+  margin: 0;
+  min-height: 44px;
+  padding: 8px 16px;
+  border-bottom: var(--nier-panel-edge);
+  background: var(--nier-surface);
+  font-size: 14px;
+  font-weight: 600;
+}
+.inspector .inspector-branch {
+  margin-left: min(8px, 3%);
+  padding-left: min(calc(var(--inspector-indent) - 9px), 3%);
+  border-left: 1px solid var(--nier-control);
+}
+.inspector :is(button, summary, [tabindex='-1']):focus-visible { outline: 2px solid var(--nier-info); outline-offset: -2px; }
+.inspector .nier-button[data-variant='primary']:focus-visible { outline-color: currentColor; }
+.inspector-note { margin: 0; padding: 12px 16px; color: var(--nier-muted); }
+.inspector-note[role='alert'] { background: var(--nier-negative-bg); color: var(--nier-negative); }
+@media (max-width: 720px), (any-pointer: coarse) {
+  .inspector { --inspector-row-height: 44px; }
+}
+@media (max-width: 720px) {
+  .inspector { --inspector-indent: 12px; gap: 12px; }
+  .inspector .inspector-heading { gap: 8px; }
+  .inspector-heading h1 { flex: 1 1 auto; }
+  .inspector-meta { order: 1; flex-basis: 100%; font-size: 13px; }
+  .inspector .nier-button { padding-inline: 9px; }
+  .inspector-bar, .inspector-note { padding-inline: 12px; }
+}

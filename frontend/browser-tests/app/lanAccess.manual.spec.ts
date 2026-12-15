@@ -89,7 +89,7 @@ test('局域网地址可管理共享 Task 并从 zone 发起 Chat，不额外要
 
   await page.goto(`${lanURL}?layout=expanded`)
   expect(new URL(page.url()).origin).toBe(new URL(lanURL).origin)
-  await expect(page.getByRole('heading', { name: 'herdr-bot' })).toBeVisible()
+  await expect(page.getByText('herdr-bot', { exact: true })).toBeVisible()
   expect(await page.locator('input[type="password"]').count(), '页面不应要求登录或密码').toBe(0)
   await expectNoHorizontalOverflow(page)
 
@@ -101,6 +101,7 @@ test('局域网地址可管理共享 Task 并从 zone 发起 Chat，不额外要
   const zone = listed.zones[0].id as string
 
   // Task 新增：经局域网浏览器完成，独立客户端经同一地址读到相同字面值。
+  await activate(page.getByRole('button', { name: '展开导航' }), true)
   await activate(page.getByTestId('tab-tasks'), true)
   await expect(page.getByTestId('task-empty')).toBeVisible()
   await activate(page.getByTestId('task-create-open'), true)
@@ -153,6 +154,7 @@ test('局域网地址可管理共享 Task 并从 zone 发起 Chat，不额外要
   await expect(page.getByTestId('task-item')).toHaveCount(2)
 
   // 从 zone 发起 Chat：预览、提交、阶段、成功与定位都在局域网页面完成。
+  await activate(page.getByRole('button', { name: '展开导航' }), true)
   await activate(page.getByTestId('tab-files'), true)
   const zoneRow = zoneRowFor(page, zone)
   await activate(zoneRow.getByTestId('zone-create-chat'), true)
@@ -193,6 +195,7 @@ test('局域网地址可管理共享 Task 并从 zone 发起 Chat，不额外要
   await close.tap()
   await expect(page.getByTestId('chat-creation-dialog')).toHaveCount(0)
 
+  await activate(page.getByRole('button', { name: '展开导航' }), true)
   await activate(page.getByTestId('tab-tasks'), true)
   await page.getByTestId('task-item').getByTestId('task-delete').first().tap()
   await page.getByTestId('task-delete-confirm').tap()

@@ -22,6 +22,7 @@ for (const kind of ['pi', 'omp'] as const) {
     const connection = await register.json()
     await retireChat(server, connection)
     await page.goto(server.baseURL)
+    await page.getByRole('tab', { name: 'chat', exact: true }).click()
     await page.getByRole('button', { name: '查看历史会话' }).click()
     const row = page.getByRole('row').filter({ hasText: `Unconfirmed ${kind}` })
     const response = page.waitForResponse((r) => r.url().endsWith('/api/chats/resume') && r.request().method() === 'POST')

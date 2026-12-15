@@ -751,7 +751,7 @@ export async function openChiefChat(): Promise<ChiefOpenResult> {
     if (active.kind !== 'ok') throw new Error('unconfirmed orchestrate chief')
     const chat = active.value.chats.find(item => item.chatId === body.current.target.chatId)
     return chat ? { kind: 'orchestrate', chat }
-      : { kind: 'unavailable', chatId: body.current.target.chatId, message: '当前 chief 不在线，请从 orchestrate 历史恢复。' }
+      : { kind: 'unavailable', chatId: body.current.target.chatId, message: '当前 chief 不在线，请从 Orchestrate 历史恢复。' }
   }
   if (typeof body.current.chatId === 'string') {
     const reply = await fetch('/api/chief/locate', { method: 'POST' })
