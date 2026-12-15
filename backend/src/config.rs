@@ -72,7 +72,7 @@ pub struct Config {
     /// Portable Suite packages and their generated host configuration.
     #[serde(default)]
     pub suites: SuitesConfig,
-    /// Legacy deployments still require an explicit Workspace unless a named host is selected.
+    /// A supplied legacy deployment must specify a valid Workspace.
     #[serde(default = "unconfigured_herdr", skip_serializing_if = "HerdrConfig::absent")]
     pub herdr: HerdrConfig,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -282,6 +282,7 @@ impl Default for SchedulerConfig {
 #[serde(deny_unknown_fields)]
 pub struct HerdrConfig {
     /// 目标 Herdr Workspace 的显示名，必须显式配置且非空白。
+    #[serde(deserialize_with = "workspace_name")]
     pub workspace_name: String,
     /// 省略时使用 TUI；未知值由 TOML 解析拒绝。
     #[serde(default)]
@@ -306,6 +307,15 @@ pub enum HerdrBackend {
 }
 
 fn unconfigured_herdr() -> HerdrConfig { HerdrConfig::new("") }
+
+fn workspace_name<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    let name = String::deserialize(deserializer)?;
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return Err(de::Error::custom("[core.herdr] workspace_name 不能为空或纯空白"));
+    }
+    Ok(if trimmed.len() == name.len() { name } else { trimmed.to_owned() })
+}
 
 impl HerdrConfig {
     fn absent(&self) -> bool { self.workspace_name.is_empty() }
@@ -950,12 +960,23 @@ impl Config {
                 *path = roots.resolve(path, base_for(key)).with_context(|| format!("解析配置路径 {key} 失败"))?;
             }
         }
+        if config.agent_host.is_none() && config.herdr.absent() {
+            let entry = roots.resolve(Path::new("${core.roots.project}/agent-host/direct.mts"), base)
+                .unwrap_or_else(|_| base.join("agent-host/direct.mts"));
+            config.agent_host = Some(AgentHostConfig {
+                active: "direct".into(),
+                implementations: [("direct".into(), HostImplementation { entry, config: toml::Table::new() })].into(),
+            });
+            if config.node.is_none() {
+                config.node = Some(config.pi_durable.as_ref().map_or_else(|| "node".into(), |d| d.node.clone()));
+            }
+        }
         config.base_directory = base.to_path_buf();
         config.source = ConfigSource { files: files.into(), local_keys };
         Ok(config)
     }
 
-    fn validate(&mut self) -> anyhow::Result<()> {
+    fn validate(&self) -> anyhow::Result<()> {
         if let Some(durable) = &self.pi_durable
             && let Some(native) = &durable.native_workflow
         {
@@ -970,16 +991,6 @@ impl Config {
             if !host.implementations.contains_key(&host.active) {
                 anyhow::bail!("未注册选中的实现：{}", view::field_key("core.agent_host.implementations", &host.active));
             }
-            if self.herdr.absent() { return Ok(()); }
-        }
-        let name = self.herdr.workspace_name.trim();
-        if name.is_empty() {
-            anyhow::bail!(
-                "[core.herdr] workspace_name 不能为空或纯空白：必须在服务端配置中明确指定目标 Herdr Workspace。"
-            );
-        }
-        if name.len() != self.herdr.workspace_name.len() {
-            self.herdr.workspace_name = name.to_owned();
         }
         Ok(())
     }
@@ -992,7 +1003,7 @@ impl Config {
     #[cfg(test)]
     fn from_toml(raw: &str) -> anyhow::Result<Config> {
         let (table, _) = keys::into_runtime(toml::from_str(raw)?)?;
-        let mut config: Config = toml::Value::Table(table).try_into()?;
+        let config: Config = toml::Value::Table(table).try_into()?;
         config.validate()?;
         Ok(config)
     }
@@ -1606,16 +1617,6 @@ workspace_name = 'bot-playground'
             error.to_string().contains("unknown field")
                 && error.to_string().contains("`storagefile`"),
             "解析错误应指出未知字段名，实际：{error}"
-        );
-    }
-
-    /// 目标 Workspace 没有代码缺省值：整个 `[core.herdr]` 段缺失时启动配置必须失败。
-    #[test]
-    fn config_without_herdr_section_is_rejected() {
-        let error = Config::from_toml(BASE_CONFIG).expect_err("[core.herdr] 缺失必须让启动配置失败");
-        assert!(
-            error.to_string().contains("herdr"),
-            "解析错误应指出缺失的段，实际：{error}"
         );
     }
 

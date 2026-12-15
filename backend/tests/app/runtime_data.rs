@@ -51,7 +51,11 @@ impl Panel {
     }
 
     fn start_backend(root: &Path) -> Self {
-        let mut child = command(root).spawn().expect("start real application");
+        Self::spawn(&mut command(root))
+    }
+
+    fn spawn(command: &mut Command) -> Self {
+        let mut child = command.spawn().expect("start real application");
         let log = Arc::new(Mutex::new(Vec::new()));
         let mut readers = Vec::new();
         for source in [

@@ -1,7 +1,5 @@
-//! P41：目标 Herdr Workspace 的启动期配置。
-//!
-//! 这里用**真实 TOML 输入**启动交付二进制：缺失、空串与纯空白都以配置错误退出；合法显式值
-//! 真正开始监听，并在启动日志中报告这次显式目标。没有代码缺省值可以掩盖缺失。
+//! S6：使用真实 TOML 启动交付二进制。无宿主配置时使用 Direct；
+//! 已声明 Herdr 时仍需有效的目标 Workspace。
 
 #[path = "../common/mod.rs"]
 mod common;
@@ -66,7 +64,7 @@ fn assert_startup_rejected(label: &str, section: &str) {
 
 #[test]
 fn missing_empty_or_whitespace_workspace_name_prevents_startup() {
-    assert_startup_rejected("missing", "");
+    assert_startup_rejected("missing", "[core.herdr]\n");
     assert_startup_rejected("empty", "[core.herdr]\nworkspace_name = ''\n");
     assert_startup_rejected("blank", "[core.herdr]\nworkspace_name = '   '\n");
     assert_startup_rejected("tabs", "[core.herdr]\nworkspace_name = \"\\t\\n\"\n");
@@ -92,16 +90,25 @@ fn an_explicit_workspace_name_starts_the_real_process() {
     // S1: startup with both installed paths declared catches rejecting the new
     // configuration even though switching should change only `backend`.
     for backend in ["", "backend = 'tui'\n", "backend = 'app'\n"] {
-        assert_starts_with_backend(backend);
+        let target = if backend.contains("'app'") {
+            "Herdr App Space：explicit-target（app：declared-app，core：declared-core）"
+        } else {
+            "Herdr Workspace：explicit-target（tui：declared-tui）"
+        };
+        assert_starts_with_host(&format!("[core.herdr]\nworkspace_name = 'explicit-target'\n{backend}executable = 'declared-tui'\napp_executable = 'declared-app'\ncore_executable = 'declared-core'\n"), target);
     }
 }
 
-fn assert_starts_with_backend(backend: &str) {
+#[cfg(windows)]
+#[test]
+fn no_host_configuration_starts_direct_without_herdr() {
+    let project = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    assert_starts_with_host(&format!("[core.roots]\nproject = '{}'\n", project.display()), "AgentHost：direct");
+}
+
+fn assert_starts_with_host(section: &str, target: &str) {
     let dir = TempDir::new("herdr config valid");
-    let config_path = write_config(
-        &dir,
-        &format!("[core.herdr]\nworkspace_name = 'explicit-target'\n{backend}executable = 'declared-tui'\napp_executable = 'declared-app'\ncore_executable = 'declared-core'\n"),
-    );
+    let config_path = write_config(&dir, section);
     let mut child = Command::new(env!("CARGO_BIN_EXE_herdr-bot"))
         .current_dir(common::repo_fixtures_dir().parent().unwrap())
         .arg("--config")
@@ -150,11 +157,6 @@ fn assert_starts_with_backend(backend: &str) {
         }
         panic!("合法显式配置必须真正开始监听：\n{joined}\n{stderr}");
     }
-    let target = if backend.contains("'app'") {
-        "Herdr App Space：explicit-target（app：declared-app，core：declared-core）"
-    } else {
-        "Herdr Workspace：explicit-target（tui：declared-tui）"
-    };
     assert!(joined.contains(target), "启动日志必须报告本次选择：\n{joined}");
 }
 

@@ -430,6 +430,57 @@ async fn p51_launch_only_terminal_binds_the_actual_process_without_a_target() {
     assert_eq!(view["owner"], 200);
 }
 
+// S5/S6: the Windows OMP CLI supervises its interactive Bun child. A tool
+// launched by that child inherits the same association but cannot claim it.
+#[tokio::test]
+async fn direct_accepts_the_supervised_omp_process_but_not_its_tool() {
+    let dir = TempDir::new("owned Direct install");
+    let root = dir.path();
+    let package = root.join("node_modules/@oh-my-pi/pi-coding-agent");
+    fs::create_dir_all(&package).unwrap();
+    fs::write(package.join("package.json"), r#"{"bin":{"omp":"cli.mjs"}}"#).unwrap();
+    fs::write(package.join("cli.mjs"), r#"
+        import {readFileSync, writeFileSync, renameSync} from 'node:fs';
+        const report = () => fetch(`http://${readFileSync('../endpoint','utf8')}/api/sessions/events`, {
+            method:'POST', headers:{'content-type':'application/json'},
+            body: JSON.stringify({sessionId:'owned-omp',kind:'launch_identity',data:{
+                agentType:'omp', cwd:process.cwd(), pid:process.pid, launchId:process.env.HERDR_BOT_LAUNCH_ID,
+            }}),
+        }).then(r => r.status);
+        const run = mode => Bun.spawn([process.execPath, import.meta.filename, mode], {
+            stdin:'inherit', stdout:'inherit', stderr:'inherit',
+        }).exited;
+        if (process.argv[2] === 'tool') {
+            writeFileSync('tool', String(await report()));
+        } else if (process.argv[2] === 'interactive') {
+            await run('tool');
+            writeFileSync('owner', String(await report()));
+        } else {
+            await run('interactive');
+            renameSync('owner', 'done');
+        }
+    "#).unwrap();
+    let project = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    fs::write(root.join("herdr-bot.toml"), format!(r#"
+        core.server.listen_addr = '127.0.0.1:0'
+        core.roots.project = '{}'
+        mdns.enabled = false
+        operations.start = {{script='unused.bat', working_directory='.'}}
+        operations.stop = {{script='unused.bat', working_directory='.'}}
+    "#, project.display())).unwrap();
+    let path = std::env::var_os("PATH").unwrap();
+    let paths = std::env::join_paths(std::iter::once(root.to_owned()).chain(std::env::split_paths(&path))).unwrap();
+    let panel = Panel::spawn(command(root).env("PATH", paths).env("PI_CODING_AGENT_DIR", root.join("agent")));
+    fs::write(root.join("endpoint"), panel.addr.to_string()).unwrap();
+    let task = prepare(&panel, root).await;
+    launch(&panel, &task).await;
+    let done = root.join("zone/done");
+    assert!(common::wait_until(Duration::from_secs(8), || done.exists()).await, "Direct did not launch the owned OMP CLI");
+    panel.finish();
+    assert_eq!(fs::read_to_string(root.join("zone/tool")).unwrap(), "409");
+    assert_eq!(fs::read_to_string(done).unwrap(), "200");
+}
+
 // S5: a custom client can publish its own actual process without providing
 // controls. A successful launch receipt by itself cannot prove this identity.
 #[tokio::test]
