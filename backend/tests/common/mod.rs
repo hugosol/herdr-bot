@@ -626,8 +626,7 @@ impl Drop for TestServer {
     }
 }
 
-/// Reserve a numeric high Windows port for a separate owned backend process.
-#[cfg(windows)]
+/// Reserve a numeric high loopback port for an owned process or receiver.
 pub fn reserve_high_loopback() -> std::net::TcpListener {
     static NEXT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
     let reservation = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);

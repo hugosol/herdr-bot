@@ -141,7 +141,7 @@ Map 型 Bot 使用其定义中的 `map_file` 绑定。`call_bot` 动作须另填
 
 要发送消息，把规则的 `action` 写成 `{"type":"send_message","target":{"type":"chat","chat_id":"<完整 Chat ID>"},"input":"原文"}`。固定目标使用精确 Chat ID，不按名称或最近会话选择。也可以写 `"target":{"type":"current_chief"}`，在本次动作执行时使用后端认可的当前 chief。
 
-当前 chief 的消息提交到 pi-durable 输入接口，不查找 Herdr 终端。固定 Chat ID 指向活动 pi-durable chief 时也使用该输入接口；普通 Herdr Chat 仍要求有当前有效且可核验的在线目标。不 Resume、不切换宿主焦点，不自动重发。`input` 是完整消息，保留首尾空白与换行，不拼接 Task 指示。确认接纳不代表对方已读或业务完成，发送结果不确定不表示未投递。
+当前 chief 的消息提交到 pi-durable 输入接口，不查找 Herdr 终端。固定 Chat ID 指向活动 pi-durable chief 时也使用该输入接口；其他 Chat 通过 connect-bot 投递，手动接入也可接收。优先选择该 Chat 的业务接入；没有业务接入时，必须只有一个普通接入。选中的会话离线或不可投递时，不会改送其他会话或转交终端。不 Resume、不切换宿主焦点，不自动重发。`input` 是完整消息，保留首尾空白与换行，不拼接 Task 指示。确认接纳不代表对方已读或业务完成，发送结果不确定不表示未投递。
 
 只有确定没有当前 chief 才是 `ChiefAbsent`；离线、发起／恢复中、占位或查询失败都不是不存在。后端重启清空当前 chief；新建或明确 Resume chief 前，投递结果为 `ChiefAbsent`，已有降级规则可据此发起新的 chief。降级动作使用自己的输入，不重放未送达的主动作消息。
 

@@ -36,6 +36,26 @@ const WORKING: SessionView = {
 }
 
 describe('会话列表（卡片流）', () => {
+  it('AH06 同组在线状态不代表可投递，轮次与工作状态分别展示', async () => {
+    await showSessions([
+      { ...WORKING, sessionName: '上报中', deliverable: false, roundSequence: 7 },
+      { ...WORKING, sessionId: 'ready', sessionName: '刚接入', state: 'idle', deliverable: true, roundSequence: 0 },
+      { ...WORKING, sessionId: 'gone', sessionName: '过期', online: false, state: 'awaiting-input', deliverable: false, roundSequence: 3 },
+    ])
+    for (const [name, online, delivery, state, rounds] of [
+      ['上报中', '在线', '不可投递', '工作中', '7'],
+      ['刚接入', '在线', '可投递', '空闲', '0'],
+      ['过期', '离线', '不可投递', '等待用户输入', '3'],
+    ]) {
+      const card = within(screen.getByText(name).closest('article')!)
+      expect(card.getByRole('img', { name: online })).toBeVisible()
+      expect(card.getByText(delivery)).toBeVisible()
+      expect(card.getByText(state)).toBeVisible()
+      expect(card.getByText('轮次').nextElementSibling).toHaveTextContent(rounds)
+      expect(card.queryByRole('textbox')).toBeNull()
+      expect(card.queryByRole('button', { name: /发送/ })).toBeNull()
+    }
+  })
   it('每个会话一张卡，展示 keepAlive 灯、会话名、agent 状态、cwd 与 model', async () => {
     await showSessions([WORKING])
 

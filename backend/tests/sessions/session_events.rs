@@ -194,7 +194,7 @@ async fn register_reports_online_count_and_publishes_the_view() {
         .await;
     let chat = registration(&response, 1);
     assert_eq!(upsert_view(server.take_frame()), json!({
-        "chatId":chat.chat_id, "sessionId":"s1", "agentType":"omp", "cwd":"C:/work", "business":false, "online":true,
+        "chatId":chat.chat_id, "sessionId":"s1", "agentType":"omp", "cwd":"C:/work", "business":false, "online":true, "deliverable":false, "roundSequence":0,
     }));
 }
 
@@ -233,7 +233,7 @@ async fn register_keeps_optional_fields_out_of_the_view_unless_present() {
     let first = registration(&response, 1);
     assert_eq!(upsert_view(server.take_frame()), json!({
         "chatId":first.chat_id, "sessionId":"s1", "agentType":"omp", "sessionName":"面板调试",
-        "cwd":"C:/work", "model":"opus-4.6", "business":false, "online":true,
+        "cwd":"C:/work", "model":"opus-4.6", "business":false, "online":true, "deliverable":false, "roundSequence":0,
     }));
 
     let response = server.post(
@@ -241,7 +241,7 @@ async fn register_keeps_optional_fields_out_of_the_view_unless_present() {
     ).await;
     let second = registration(&response, 2);
     assert_eq!(upsert_view(server.take_frame()), json!({
-        "chatId":second.chat_id, "sessionId":"s2", "agentType":"pi", "cwd":"C:/w2", "business":false, "online":true,
+        "chatId":second.chat_id, "sessionId":"s2", "agentType":"pi", "cwd":"C:/w2", "business":false, "online":true, "deliverable":false, "roundSequence":0,
     }));
 }
 
@@ -283,7 +283,7 @@ async fn state_and_heartbeat_upsert_the_state_idempotently() {
         let response = server.event(&chat, kind, Some(json!({"value":value}))).await;
         assert_outcome(&response, "accepted");
         assert_eq!(upsert_view(server.take_frame()), json!({
-            "chatId":chat.chat_id, "sessionId":"s1", "agentType":"omp", "cwd":"C:/work", "business":false, "online":true, "state":value,
+            "chatId":chat.chat_id, "sessionId":"s1", "agentType":"omp", "cwd":"C:/work", "business":false, "online":true, "deliverable":false, "roundSequence":0, "state":value,
         }));
     }
     for data in [Some(json!({"value":"awaiting-input"})), None] {

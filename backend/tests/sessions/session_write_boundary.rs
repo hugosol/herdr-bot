@@ -77,6 +77,29 @@ fn register(session_id: &str, cwd: &str) -> String {
         "forkSources":[{"kind":"root","sessionId":session_id}]}}).to_string()
 }
 
+// AH06: both a valid registration from a remote peer and a local attempt
+// to select an address must fail before creating any recipient.
+#[tokio::test]
+async fn ah06_only_local_registrations_can_supply_a_numeric_input_port() {
+    let storage = common::TempDir::new("input boundary");
+    let sessions = Arc::new(SessionsState::new());
+    let app = app_with(&sessions, &storage);
+    let post = |source, extra: Value| {
+        let mut body: Value = serde_json::from_str(&register("input", "C:/work")).unwrap();
+        body["data"].as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        send(from_source(&app, source), "POST", "/api/sessions/events", body.to_string())
+    };
+    let receiver = common::reserve_high_loopback();
+    let port = receiver.local_addr().unwrap().port();
+    assert_eq!(post(LAN_SOURCE, json!({"inputPort":port})).await.0, StatusCode::FORBIDDEN);
+    for extra in [json!({"inputUrl":"http://localhost/"}), json!({"inputPort":port,"host":"localhost"}),
+        json!({"inputPort":null}), json!({"inputPort":0}), json!({"inputPort":65536}),
+        json!({"inputPort":"50000"}), json!({"inputPort":123.5})] {
+        assert_eq!(post("127.0.0.1:40000", extra).await.0, StatusCode::BAD_REQUEST);
+    }
+    assert!(sessions.snapshot().await.is_empty());
+}
+
 /// 响应体必须是 JSON 对象。
 fn body_of(status: u16, body: &str) -> Value {
     serde_json::from_str(body)

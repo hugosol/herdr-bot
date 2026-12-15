@@ -44,8 +44,14 @@ async fn future_one_shot_starts_a_bot_without_a_browser() {
     assert_eq!(ok(get_over_tcp(backend.addr, "/api/chats/history").await)["total"], 1);
 }
 
+#[path = "../common/input_receiver.rs"]
+mod input_receiver;
+
+// AH06 / S2: the managed Chat has both a terminal and a receiver. Only
+// the latter may observe the scheduled message, including all whitespace.
 #[tokio::test]
-async fn explicit_ordinary_chat_message_uses_the_existing_herdr_target() {
+async fn ah06_ordinary_chat_message_uses_only_the_current_receiver() {
+    let mut receiver = input_receiver::Receiver::start().await;
     let fixture = Fixture::new();
     fixture.configure_bots(json!({})).await;
     let mut message = json!({
@@ -54,7 +60,7 @@ async fn explicit_ordinary_chat_message_uses_the_existing_herdr_target() {
         "fallbacks":[],
     });
     fixture.definitions(json!([rule("ordinary-chat", true, "worker", "selected", "initial Chat input"), message]));
-    let (backend, mut timeline) = controlled_backend(&fixture, "2026-12-02T00:59:59Z", json!({})).await;
+    let (backend, mut timeline) = controlled_backend(&fixture, "2026-12-02T00:59:59Z", json!({"input_port":receiver.port()})).await;
     assert!(wait_until(DEADLINE, || fixture.submitted().len() == 1).await);
     let history = ok(get_over_tcp(backend.addr(), "/api/chats/history").await);
     let chat = &history["sessions"][0]["chatId"];
@@ -66,11 +72,12 @@ async fn explicit_ordinary_chat_message_uses_the_existing_herdr_target() {
     ok(post_json_over_tcp(backend.addr(), "/api/triggers/save", &edit.to_string()).await);
     timeline.waiting().await;
     timeline.set("2026-12-02T01:00:00Z", 1000);
-    assert!(wait_until(DEADLINE, || fixture.submitted().len() >= 2).await);
-    let submitted = fixture.submitted();
-    assert_eq!(submitted.len(), 2);
-    assert_eq!(submitted[1]["target"], submitted[0]["target"]);
-    assert_eq!(submitted[1]["text"], "  explicit body\r\n\tliteral  ");
+    let native = history["sessions"][0]["records"][0]["sessionId"].as_str().unwrap();
+    let registration = fixture.host.chat_registration(native);
+    let input = receiver.next().await.accept(&registration);
+    assert_eq!(input, json!({"agentType":"omp", "chatId":chat, "sessionId":native, "input":"  explicit body\r\n\tliteral  "}));
+    receiver.assert_empty();
+    assert_eq!(fixture.submitted().len(), 1, "only the original launch instruction");
     assert_eq!(agent_starts(&fixture), 1);
 }
 

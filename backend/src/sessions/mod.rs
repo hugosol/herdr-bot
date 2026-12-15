@@ -31,6 +31,7 @@
 //! [`crate::sessions::observation`] 提供类型化快照与变化，controllers/sessions_controller.rs
 //! 负责 HTTP 解析、响应映射与 SSE 帧；关机安排仍在 [`crate::shutdown`]。
 
+pub mod input;
 pub mod observation;
 
 use std::collections::HashMap;
@@ -160,6 +161,9 @@ pub struct SessionView {
     pub model: Option<String>,
     /// 服务端判定的 keepAlive：仍在收到该会话的定时心跳。
     pub online: bool,
+    /// 当前登记可接收输入；不表示任何一条输入已被接收。
+    pub deliverable: bool,
+    pub round_sequence: u64,
     /// agent 状态；缺省表示还没收到过状态。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub state: Option<StateValue>,
@@ -173,6 +177,8 @@ pub struct SessionView {
 struct SessionRow {
     chat_id: String,
     token: String,
+    input_port: Option<std::num::NonZeroU16>,
+    round_sequence: u64,
     business: bool,
     managed: Option<crate::herdr::launch::ManagedRegistration>,
     session_id: String,
@@ -199,6 +205,7 @@ impl SessionRow {
     /// `online` 按 [`SessionPolicy::is_online`] 现算（与写入、维护同一判定），因此维护还没把旗标翻过来时，
     /// 视图也不会假「在线」。
     fn view(&self, now: Instant, policy: SessionPolicy) -> SessionView {
+        let online = policy.is_online(self.last_seen, now);
         SessionView {
             chat_id: self.chat_id.clone(),
             business: self.business,
@@ -207,7 +214,9 @@ impl SessionRow {
             agent_type: self.agent_type.clone(),
             cwd: self.cwd.clone(),
             model: self.model.clone(),
-            online: policy.is_online(self.last_seen, now),
+            online,
+            deliverable: online && self.input_port.is_some(),
+            round_sequence: self.round_sequence,
             state: self.state,
         }
     }
