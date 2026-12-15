@@ -242,7 +242,7 @@ async fn ah07_app_resume_after_initial_input_rejection_requires_releasing_the_ch
     assert_eq!(response.status, 200, "{}", response.body);
     let resumed: Value = serde_json::from_str(&response.body).unwrap();
     assert_eq!(resumed["outcome"], "restored", "{resumed}");
-    assert_eq!(resumed["target"], json!({"workspaceId":"space-default","tabId":"tab-2","paneId":"pane-2"}));
+    assert_eq!(resumed["target"], json!({"workspaceId":"space-current","tabId":"tab-2","paneId":"pane-2"}));
     receiver.assert_empty();
     assert!(calls_of_kind(&f.host, "core_send").is_empty());
     assert_eq!(tabs().len(), 2);

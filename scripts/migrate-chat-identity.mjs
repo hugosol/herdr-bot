@@ -92,11 +92,13 @@ function launchOptions(value, location) {
     agent: oneOf('omp', 'pi', 'pi-durable'),
     taskType: oneOf('normal', 'manager', 'chief'),
     role: oneOf('standalone', 'chiefDelegated', 'manager', 'node', 'nestedManager', 'chief'),
-    workspaceName: text,
     trigger: (trigger, field) => validate(trigger, field, { model: text, thinking: text, prompt: text }, { skill: text }),
   }, {
-    providerModel: text, suite: text, zoneId: text, workspaceTarget: oneOf('default', 'current'),
-    chatNameRule: text, input: text,
+    providerModel: text, suite: text, zoneId: text,
+    chatNameRule: text, input: text, skillArgs: text, sendInitialMessage: value => typeof value === "boolean",
+    origin: (origin, field) => origin?.kind === "delegation"
+      ? validate(origin, field, { kind: oneOf("delegation"), id })
+      : validate(origin, field, { kind: oneOf("task") }),
     retro: (selector, field) => validate(selector, field, { ...identity, chatId: id }),
   })
 }
@@ -106,7 +108,7 @@ function noMixedFormat() {
 }
 
 const sharedGroupFields = {
-  agentType: id, cwd: text, originalWorkspaceId: text, sourceTaskId: text, launchOptions,
+  agentType: id, cwd: text, sourceTaskId: text, launchOptions,
   nameFromZone: value => typeof value === 'boolean',
 }
 const groupFields = { title: text, ...sharedGroupFields }
@@ -167,7 +169,7 @@ function validateCatalog(catalog, allowOldMetadata = false) {
   }
   const seen = new Set()
   const currentNative = { ...native, agentType: id }
-  const currentNativeMetadata = { ...nativeMetadata, chatId: id, launchTitle: text, sourceTaskId: text, launchOptions, originalWorkspaceId: text }
+  const currentNativeMetadata = { ...nativeMetadata, chatId: id, launchTitle: text, sourceTaskId: text, launchOptions }
   for (const [i, row] of catalog.sessions.entries()) {
     const field = 'session[' + i + ']'
     if (object(row) && 'records' in row) noMixedFormat()
@@ -234,8 +236,7 @@ function memberDisplayValue(member, key) {
   switch (key) {
     case 'title': return member.sessionName ?? member.launchTitle
     case 'agentType':
-    case 'cwd':
-    case 'originalWorkspaceId': return member[key]
+    case 'cwd': return member[key]
   }
 }
 
@@ -341,11 +342,26 @@ function main(argv) {
   const original = readFileSync(history)
   const input = parseHistory(original)
   const legacy = Array.isArray(input)
+  let removedPlacement = false
+  function clean(row) {
+    if (!object(row)) return
+    for (const field of ["workspaceTarget", "workspace", "workspaceId", "workspaceName", "originalWorkspaceId", "originalWorkspaceName",
+      "space", "spaceId", "spaceName", "originalSpaceId", "originalSpaceName", "tab", "tabId", "originalTabId", "pane", "paneId", "originalPaneId"]) {
+      if (Object.hasOwn(row, field)) { delete row[field]; removedPlacement = true }
+    }
+  }
+  function strip(row) { clean(row); clean(row?.launchOptions) }
+  for (const row of legacy ? input : Array.isArray(input?.chats) ? input.chats : []) {
+    strip(row)
+    strip(row?.legacyMetadata)
+    if (Array.isArray(row?.records)) row.records.forEach(strip)
+  }
+  if (Array.isArray(input?.sessions)) input.sessions.forEach(strip)
   if (legacy) validateLegacy(input)
   else validateCatalog(input, true)
   const catalog = legacy ? convert(input) : input
   const chats = unifiedGroups(catalog)
-  const willMigrate = legacy || !isDeepStrictEqual(catalog.chats, chats)
+  const willMigrate = legacy || removedPlacement || !isDeepStrictEqual(catalog.chats, chats)
   catalog.chats = chats
   validateCatalog(catalog)
   const counts = { chats: chats.length, sessions: catalog.sessions.length }

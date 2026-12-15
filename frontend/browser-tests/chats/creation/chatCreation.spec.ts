@@ -68,14 +68,13 @@ async function prepareTask(baseURL: string, task: Record<string, unknown> = TASK
   return saved.tasks[saved.tasks.length - 1] as { id: string }
 }
 
-async function openChatDialog(page: Page, zonePath: string, useCurrent = false) {
+async function openChatDialog(page: Page, zonePath: string) {
   await page.getByTestId('tab-files').click()
   const row = zoneRowFor(page, zonePath)
   await expect(row).toHaveCount(1)
   await row.getByTestId('zone-create-chat').click()
   const dialog = page.getByTestId('chat-creation-dialog')
   await expect(dialog).toBeVisible()
-  if (!useCurrent) await dialog.locator('#chat-workspace-target').selectOption('default')
   return dialog
 }
 
@@ -117,7 +116,7 @@ test('发起 Chat 和 Task 页按 Bot 可见性筛选，隐藏项不可发起', 
     }
   }
   await page.goto(server.baseURL)
-  const dialog = await openChatDialog(page, zones.normal, true)
+  const dialog = await openChatDialog(page, zones.normal)
   const select = dialog.getByRole('combobox', { name: 'Task', exact: true })
   await expect(select).toBeEnabled()
   await expect(select.locator('option')).toHaveText([
@@ -201,7 +200,7 @@ for (const [choice, expected] of [
   })
 }
 
-test('Chat 单次切换 agent 和 Suite 后保存实际启动选项，不修改 Task', async ({ page }) => {
+test('AH19 Chat 单次切换 agent 和 Suite 后保存实际启动选项，不修改 Task', async ({ page }) => {
   server = await startServer({ herdr: {} })
   const zones = await prepareZones(server.baseURL)
   const root = path.dirname(server.configPath)
@@ -257,7 +256,7 @@ test('Chat 单次切换 agent 和 Suite 后保存实际启动选项，不修改 
     launchTitle: '审查 · pi', agentType: 'pi', sourceTaskId: task.id,
     launchOptions: expect.objectContaining({
       agent: 'pi', suite: 'pi-launch', taskType: 'normal', role: 'standalone',
-      input, zoneId: zones.normal, workspaceTarget: 'default', chatNameRule: '{task.name} · {agent}',
+      input, zoneId: zones.normal, chatNameRule: '{task.name} · {agent}',
       providerModel: 'openai-codex/gpt-6.3-astra',
       trigger: { model: 'gpt-6.3-astra', thinking: 'minimal', skill: 'code-review', prompt: '固定 prompt' },
     }),
@@ -284,7 +283,7 @@ test('AH07 App 创建在默认 Space 降级后显示实际位置并等待原生 
   const zones = await prepareZones(server.baseURL)
   await prepareTask(server.baseURL)
   await page.goto(server.baseURL)
-  const dialog = await openChatDialog(page, zones.normal, true)
+  const dialog = await openChatDialog(page, zones.normal)
   await dialog.getByTestId('chat-input').fill('App placement business input')
   await dialog.getByTestId('chat-create-submit').click()
   await expect(dialog.getByTestId('chat-create-stage')).toHaveText('正在初始化输入')
@@ -335,9 +334,9 @@ test('从普通目录与 Git 工作树对应的 zone 行发起 Chat：预览名�
   await gitDialog.getByTestId('chat-create-close').click()
   await expect(gitDialog).toHaveCount(0)
 
-  const dialog = await openChatDialog(page, zones.normal, true)
+  const dialog = await openChatDialog(page, zones.normal)
   await expect(dialog.getByTestId('chat-zone')).toContainText(zones.normal)
-  await expect(dialog.locator('#chat-workspace-target')).toHaveValue('current')
+  await expect(dialog.getByLabel('Herdr Workspace')).toHaveCount(0)
 
   const preview = dialog.getByTestId('chat-name-preview')
   await expect(preview).toHaveText(/^alpha · 审查 · [0-9a-f]{6}$/)
@@ -408,7 +407,7 @@ test('从普通目录与 Git 工作树对应的 zone 行发起 Chat：预览名�
 // AH07: for the same ready, admitted Task, only the authenticated reply
 // distinguishes a refusal from input that may already have reached the agent.
 for (const rejected of [true, false]) {
-  test(`AH07 AH13 初始 Skill ${rejected ? '明确拒绝' : '回执丢失'}，发起结果和当前会话都能辨认，刷新不重发`, async ({ page }, info) => {
+  test(`AH07 AH13 AH19 初始 Skill ${rejected ? '明确拒绝' : '回执丢失'}，发起结果和当前会话都能辨认，刷新不重发`, async ({ page }, info) => {
     const nativeId = 'failure-controlled-native'
     const backend = server = await startServer({ safeShutdown: true, herdr: { behavior: {
       native_session: { source: 'herdr:omp', agent: 'omp', kind: 'id', value: nativeId },
@@ -423,6 +422,7 @@ for (const rejected of [true, false]) {
     await dialog.getByRole('textbox', { name: 'Skill 参数' }).fill('--file "two words"')
     await dialog.getByTestId('chat-input').fill('附加说明')
     const accepted = page.waitForResponse(r => r.status() === 202 && r.url() === backend.baseURL + '/api/chats')
+    await expect(dialog.getByLabel('Herdr Workspace')).toHaveCount(0)
     await dialog.getByTestId('chat-create-submit').click()
     const { id } = await (await accepted).json()
     const failure = dialog.getByTestId('chat-create-failure')

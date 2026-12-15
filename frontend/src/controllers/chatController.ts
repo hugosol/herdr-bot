@@ -197,7 +197,6 @@ export function createChat(input: {
   skillArgs?: string
   sendInitialMessage?: boolean
   prompt?: string
-  workspaceTarget?: 'default' | 'current'
   retro?: NativeRecordSelector
 } & Partial<TaskSelection>): Promise<ChatResult<ChatCreation>> {
   return request('/api/chats', jsonInit('POST', input), isCreation)
@@ -654,8 +653,6 @@ export type NativeSessionRecord = {
   sessionFile?: string
   sourceTaskId?: string
   launchOptions?: HistoryLaunchOptions
-  originalWorkspaceId?: string
-  originalWorkspaceName?: string
 }
 
 export type HistoryLaunchOptions = {
@@ -668,7 +665,6 @@ export type HistoryLaunchOptions = {
     prompt?: string | null
   } | null
   zoneId?: string | null
-  workspaceTarget?: 'default' | 'current' | null
   chatNameRule?: string | null
   input?: string | null
   skillArgs?: string
@@ -682,8 +678,6 @@ export type HistoryChat = {
   title?: string | null
   agentType?: string | null
   cwd?: string | null
-  originalWorkspaceId?: string | null
-  originalWorkspaceName?: string | null
   sourceTaskId?: string | null
   launchOptions?: HistoryLaunchOptions | null
   nameFromZone?: boolean | null

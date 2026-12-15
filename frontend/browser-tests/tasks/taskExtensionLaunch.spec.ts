@@ -47,7 +47,6 @@ async function dialog(page: Page, zone: string) {
   await page.getByTestId('tab-files').click()
   await zoneRowFor(page, zone).getByTestId('zone-create-chat').click()
   await expect(page.getByTestId('chat-name-preview')).toHaveAttribute('data-state', 'ready')
-  await page.locator('#chat-workspace-target').selectOption('default')
   return page.getByTestId('chat-creation-dialog')
 }
 

@@ -134,7 +134,7 @@ test('P50: preserves all Chat IDs and memos, unique native records and business-
   for (const [name, bytes] of Object.entries(business)) assert.deepEqual(readFileSync(join(f.root, name)), Buffer.from(bytes))
   const { chats, sessions } = JSON.parse(readFileSync(f.history, 'utf8'))
   assert.deepEqual(chats, [
-    { chatId: 'manager-chat', firstRecordedAt: 10, memo: 'manager note', title: 'manager title', originalWorkspaceId: 'manager-space' },
+    { chatId: 'manager-chat', firstRecordedAt: 10, memo: 'manager note', title: 'manager title' },
     { chatId: 'chief-chat', firstRecordedAt: 30, memo: 'chief note', agentType: 'omp' },
   ])
   assert.deepEqual(sessions.find(row => row.sessionId === 'unique'), {
@@ -144,9 +144,9 @@ test('P50: preserves all Chat IDs and memos, unique native records and business-
 })
 
 const oldMetadata = {
-  sourceTaskId: 'group-task', originalWorkspaceId: 'old-workspace',
+  sourceTaskId: 'group-task',
   sessionName: 'group title', nameFromZone: false, cwd: 'C:/group', agentType: 'omp',
-  launchOptions: { agent: 'omp', taskType: 'normal', role: 'standalone', workspaceName: 'old-space',
+  launchOptions: { agent: 'omp', taskType: 'normal', role: 'standalone',
     trigger: { model: 'old-model', thinking: 'off', prompt: 'old prompt' }, input: null },
 }
 
@@ -175,10 +175,10 @@ test('version 1 upgrade flattens snapshots in place by Chat ID and leaves sessio
   const root = { agentType: 'pi', sessionId: 'root' }
   const sessions = [
     { chatId: 'group', sessionId: 'root', agentType: 'omp', firstRecordedAt: 102,
-      cwd: 'C:/branch', originalWorkspaceId: 'branch-workspace' },
-    { chatId: 'group', ...root, firstRecordedAt: 250, cwd: 'C:/root', originalWorkspaceId: 'root-workspace',
+      cwd: 'C:/branch' },
+    { chatId: 'group', ...root, firstRecordedAt: 250, cwd: 'C:/root',
       sourceTaskId: 'native-task', sessionName: 'native title', launchTitle: 'native launch title',
-      launchOptions: { ...oldMetadata.launchOptions, agent: 'pi', workspaceName: 'native-workspace' } },
+      launchOptions: { ...oldMetadata.launchOptions, agent: 'pi' } },
     { sessionId: 'unresolved', agentType: 'pi', firstRecordedAt: 251, chatId: null, cwd: null },
   ]
   const f = fixture(t, { version: 1, sessions, chats: [
@@ -198,7 +198,7 @@ test('version 1 upgrade flattens snapshots in place by Chat ID and leaves sessio
   const { sessionName, ...snapshot } = oldMetadata
   assert.deepEqual(JSON.parse(upgraded), { version: 1, sessions, chats: [
     { chatId: 'group', firstRecordedAt: 100, memo: '现有备忘', root, title: 'group title', cwd: 'C:/root', agentType: 'omp',
-      originalWorkspaceId: 'normal-workspace', nameFromZone: false, sourceTaskId: 'group-task', launchOptions: oldMetadata.launchOptions },
+      nameFromZone: false, sourceTaskId: 'group-task', launchOptions: oldMetadata.launchOptions },
     { chatId: 'empty', firstRecordedAt: 110, memo: 'empty memo', title: sessionName, ...snapshot },
     { chatId: 'nulls', firstRecordedAt: 120 },
   ] })
@@ -212,12 +212,12 @@ test('unmarked version 1 fills display fields from one earliest member, not a mi
   const detachedRoot = { agentType: 'omp', sessionId: 'missing-root' }
   const sessions = [
     { chatId: 'group', sessionId: 'later', agentType: 'omp', firstRecordedAt: 40,
-      sessionName: 'later native title', cwd: 'C:/later', originalWorkspaceId: 'later-workspace' },
+      sessionName: 'later native title', cwd: 'C:/later' },
     { chatId: 'group', sessionId: 'z-first-tie', agentType: 'pi', firstRecordedAt: 30,
-      sessionName: null, launchTitle: 'earliest launch title', cwd: null, originalWorkspaceId: 'first-workspace',
+      sessionName: null, launchTitle: 'earliest launch title', cwd: null,
       sourceTaskId: 'native-task', launchOptions: oldMetadata.launchOptions },
     { chatId: 'group', sessionId: 'a-second-tie', agentType: 'omp', firstRecordedAt: 30,
-      sessionName: 'second native title', cwd: 'C:/second-tie', originalWorkspaceId: 'second-workspace' },
+      sessionName: 'second native title', cwd: 'C:/second-tie' },
     { ...detachedRoot, firstRecordedAt: 1, cwd: 'C:/detached' },
   ]
   const f = fixture(t, { version: 1, sessions, chats: [
@@ -227,8 +227,7 @@ test('unmarked version 1 fills display fields from one earliest member, not a mi
   assertUnchanged(f)
   assert.equal(success(apply(f)).outcome, 'migrated')
   assert.deepEqual(JSON.parse(readFileSync(f.history, 'utf8')), { version: 1, sessions, chats: [
-    { chatId: 'group', firstRecordedAt: 100, root: detachedRoot, title: 'earliest launch title', agentType: 'pi',
-      originalWorkspaceId: 'first-workspace' },
+    { chatId: 'group', firstRecordedAt: 100, root: detachedRoot, title: 'earliest launch title', agentType: 'pi' },
   ] })
 })
 
@@ -262,7 +261,7 @@ test('version 1 upgrade rejects malformed metadata and conflicting non-null valu
     ['different booleans', { nameFromZone: false, legacyMetadata: { nameFromZone: true } }, /conflicting.*old-chat.*nameFromZone/i],
     ['different launch snapshots', {
       launchOptions: oldMetadata.launchOptions,
-      legacyMetadata: { launchOptions: { ...oldMetadata.launchOptions, workspaceName: 'other-space' } },
+      legacyMetadata: { launchOptions: { ...oldMetadata.launchOptions, zoneId: 'other-zone' } },
     }, /conflicting.*old-chat.*launchOptions/i],
   ]) {
     await t.test(name, t => {
@@ -286,13 +285,13 @@ test('P52: reruns preserve established memberships and subsequently recorded ses
   const later = Buffer.from(`{
     "version": 1,
     "chats": [{"chatId":"old-chat","memo":"旧备忘","firstRecordedAt":100,
-      "title":"normal title","agentType":"omp","cwd":"C:/group","originalWorkspaceId":"group-space",
+      "title":"normal title","agentType":"omp","cwd":"C:/group",
       "root":{"agentType":"omp","sessionId":"new-native"}}],
     "sessions": [
       {"sessionId":"old-native","agentType":"omp","chatId":"old-chat","firstRecordedAt":101},
       {"sessionId":"new-native","agentType":"omp","chatId":"old-chat","firstRecordedAt":102,"cwd":"C:/new",
-       "sessionName":"new native title","originalWorkspaceId":"new-space",
-       "launchOptions":{"agent":"omp","taskType":"normal","role":"standalone","workspaceName":"new",
+       "sessionName":"new native title",
+       "launchOptions":{"agent":"omp","taskType":"normal","role":"standalone",
          "trigger":{"model":"model","thinking":"off","skill":null,"prompt":"new prompt"},"providerModel":null}},
       {"sessionId":"unresolved","agentType":"pi","firstRecordedAt":103,"cwd":null,"sessionName":null}
     ]

@@ -2,7 +2,6 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { NierButton } from '../app/NierButton'
 import { NierTitleText } from '../app/NierTitleText'
 import { loadTriggerDocument, reloadTriggers, saveTrigger, type TriggerDocument } from '../controllers/triggerController'
-import { runWorkspaceName } from '../workflow/launch/RunLaunchFields'
 import { TriggerLaunchDialog } from './TriggerLaunchDialog'
 import { actionLabels, botKind, CONDITION_NAMES, conditionDetails, readAction, readTrigger, readTriggerMetadata, taskName, type SendMessage, type Trigger, type TriggerAction, type TriggerCondition, type TriggerMetadata } from './triggerModel'
 import './triggers.css'
@@ -293,25 +292,22 @@ function ActionDetails({ action, metadata }: { action: TriggerAction | null; met
   if (!action) return <p>{label}</p>
   const bot = action.kind === 'bot' && action.botId ? metadata?.bots.get(action.botId) : undefined
   const map = botKind(bot) === 'map' || (action.kind === 'bot' && action.managerId !== undefined)
-  const zonePath = action.kind === 'bot' ? metadata?.zones?.find(zone => zone.id === action.zone)?.path : undefined
   const launch = action.kind === 'bot' ? action.launch : undefined
   return <div className="trigger-action">
     <p><ActionKind action={action} /><span>{label}</span>{target && <span>{target}</span>}</p>
     {action.kind === 'bot' && <dl className="trigger-fields">
       <div><dt>{map ? '管理者 zone' : 'Zone'}</dt><dd>{action.zone ?? '未指定'}</dd></div>
-      {map && <>
+      {map &&
         <div><dt>管理者 Task</dt><dd>{action.managerId === undefined ? '未指定' : taskName(action.managerId, metadata)}</dd></div>
-        {zonePath && <div><dt>Workspace</dt><dd>{runWorkspaceName(zonePath)}</dd></div>}
-      </>}
+      }
       {launch && <>
         <div><dt>agent</dt><dd>{launch.agent}</dd></div>
         {launch.agent !== 'pi-durable' && <div><dt>Suite</dt><dd>{launch.suite ?? '不选 Suite'}</dd></div>}
         <div><dt>model</dt><dd>{launch.model}</dd></div>
         <div><dt>thinking</dt><dd>{launch.thinking}</dd></div>
-        {launch.agent !== 'pi-durable' && <>
+        {launch.agent !== 'pi-durable' &&
           <div><dt>初始 Skill</dt><dd>{launch.skill ?? '无'}</dd></div>
-          <div><dt>Herdr Workspace</dt><dd>{launch.workspaceTarget === 'current' ? '当前' : '默认'}</dd></div>
-        </>}
+        }
         <div><dt>Chat 名称规则</dt><dd>{launch.chatNameRule}</dd></div>
         {launch.sendInitialMessage === false && <div><dt>初始指示</dt><dd>仅启动</dd></div>}
       </>}

@@ -166,7 +166,6 @@ test('局域网地址可管理共享 Task 并从 zone 发起 Chat，不额外要
   await expect(preview).toHaveText(/^alpha · 局域网创建 · [0-9a-f]{6}$/)
   const previewName = (await preview.textContent()) ?? ''
 
-  await creation.locator('#chat-workspace-target').selectOption('default')
   await creation.getByTestId('chat-input').fill(INPUT)
   await activate(creation.getByTestId('chat-create-submit'), true)
   await expect(creation.getByTestId('chat-create-stage')).toHaveText('正在启动')

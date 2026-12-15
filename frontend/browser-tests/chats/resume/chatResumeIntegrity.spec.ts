@@ -24,7 +24,7 @@ async function accepted(endpoint: string, body: unknown) {
 // Approved seams: S1 delivered page, S2 real HTTP/files/restart, S3 production
 // CLI adapter with only external Herdr controlled. Never execute a fixture .ts.
 async function prepare(agent: 'omp' | 'pi', policy: Policy): Promise<Scenario> {
-  server = await startServer({ herdr: {} })
+  server = await startServer({ herdr: { workspaces: [{ workspace_id: 'w-target', label: 'isolated integrity cwd' }] } })
   const root = path.dirname(server.configPath)
   const cwd = path.join(root, 'isolated integrity cwd')
   fs.mkdirSync(cwd)
@@ -52,7 +52,7 @@ async function prepare(agent: 'omp' | 'pi', policy: Policy): Promise<Scenario> {
     fs.unlinkSync(optional)
   } else {
     // Independently prewritten legacy history; no source is invented by reads.
-    fs.writeFileSync(historyFile, JSON.stringify(historyCatalog([historyChat({ sessionId: id, sessionName: name, agentType: agent, cwd, sessionFile: native, firstRecordedAt: 123 }, { originalWorkspaceId: 'w-target' })])))
+    fs.writeFileSync(historyFile, JSON.stringify(historyCatalog([historyChat({ sessionId: id, sessionName: name, agentType: agent, cwd, sessionFile: native, firstRecordedAt: 123 })])))
   }
   await server.restart()
   server.setHerdrBehavior(identity)
@@ -102,7 +102,6 @@ for (const agent of ['pi', 'omp'] as const) {
       const calls = server!.herdrCalls().slice(offset)
       expect(calls.filter(c => c.kind === 'agent_start')).toHaveLength(1)
       expect(calls.find(c => c.kind === 'agent_start')!.args).toEqual([...(policy === 'filtered' ? ['--no-extensions', ...(agent === 'pi' ? ['--extension', 'builtin:mcp', '--extension', 'builtin:tool-search', '--extension', 'builtin:codemode'] : []), '--extension', s.fixed] : []), '--extension', s.connect, agent === 'pi' ? '--session' : '--resume', s.native])
-      // History rendering may independently resolve Workspace labels.
       const effects = calls.filter(c => c.kind !== 'workspace_list')
       expect(effects[0].kind).toBe('tab_create')
       expect(effects[1].kind).toBe('agent_start')

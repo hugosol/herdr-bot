@@ -43,7 +43,7 @@ for (const kind of ['pi', 'omp'] as const) {
     expect(result.progress).toEqual({ tabCreated: true, startSubmitted: true, conversationConfirmed: false, focused: false })
     // P15/P20: the preferred Workspace fallback remains in the API receipt.
     expect(result.degradations).toEqual(expect.arrayContaining([
-      expect.objectContaining({ element: 'workspace', reason: expect.stringContaining('缺少原 Workspace'), strategy: expect.stringContaining('w-target') }),
+      expect.objectContaining({ element: 'workspace', reason: expect.stringContaining('成功查询确认没有名为'), strategy: expect.stringContaining('默认 Workspace') }),
     ]))
     await expect(row.getByRole('alert')).toHaveText('恢复结果未确认，请先检查 Herdr，避免重复启动。')
     await expect(row.getByRole('button', { name: 'Resume', exact: true })).toBeEnabled()

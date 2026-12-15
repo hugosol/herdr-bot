@@ -96,7 +96,7 @@ test('normal Chat metadata persists independently of native branch facts', async
   const file = path.join(path.dirname(host.configPath), 'session-history.json')
   const chat = {
     chatId: 'recovered-chat', firstRecordedAt: 100,
-    title: 'Chat display title', agentType: 'omp', originalWorkspaceId: 'group-workspace',
+    title: 'Chat display title', agentType: 'omp',
     cwd: 'C:/group', sourceTaskId: 'group-task',
   }
   const records = [
@@ -114,7 +114,7 @@ test('normal Chat metadata persists independently of native branch facts', async
   await expect(row.locator('[data-label="名称"]')).toContainText('Chat display title')
   await expect(row.locator('[data-label="名称"]')).toHaveText('Chat display title')
   await expect(row.locator('[data-label="agent 类型"]')).toHaveText('omp')
-  await expect(row.locator('[data-label="Workspace"]')).toHaveText('名称未记录')
+  await expect(row.locator('[data-label="Workspace"]')).toHaveCount(0)
   await expect(row.getByRole('listitem')).toHaveCount(2)
   await expect(row.getByRole('listitem').getByText('group-task', { exact: true })).toHaveCount(0)
   await expect(row).not.toContainText('group-workspace')
@@ -133,7 +133,7 @@ test('normal Chat metadata persists independently of native branch facts', async
   for (const width of [1440, 768, 390]) {
     await page.setViewportSize({ width, height: 900 })
     await expect(row.locator('[data-label="名称"]')).toHaveText('Chat display title')
-    await expect(row.locator('[data-label="Workspace"]')).toHaveText('名称未记录')
+    await expect(row.locator('[data-label="Workspace"]')).toHaveCount(0)
     await page.screenshot({ path: info.outputPath(`unified-chat-metadata-${width}.png`), fullPage: true })
   }
 })

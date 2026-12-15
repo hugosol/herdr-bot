@@ -17,7 +17,7 @@ fn config(root: &TempDir, herdr: &HerdrFixture) -> herdr_bot::Config {
     std::fs::write(&config.sessions.history_file, json!({"version":1,
         "chats":[{"chatId":"chat-one","firstRecordedAt":1}, {"chatId":"chat-two","firstRecordedAt":2}],
         "sessions":[
-            {"chatId":"chat-one","sessionId":"native-one","agentType":"pi","cwd":root.path(),"firstRecordedAt":1,"originalWorkspaceId":"w-target"},
+            {"chatId":"chat-one","sessionId":"native-one","agentType":"pi","cwd":root.path(),"firstRecordedAt":1},
             {"chatId":"chat-two","sessionId":"native-two","agentType":"pi","cwd":root.path(),"firstRecordedAt":2}
         ]
     }).to_string()).unwrap();
@@ -93,7 +93,7 @@ async fn missing_identity_and_failed_writes_preserve_existing_history() {
     assert_eq!(std::fs::read(&config.sessions.history_file).unwrap(), b"broken history");
 }
 #[tokio::test]
-async fn workspace_labels_use_one_inventory_and_fail_without_losing_saved_ids_or_memos() {
+async fn history_never_queries_display_labels() {
     let root = TempDir::new("history inventory labels");
     let herdr = HerdrFixture::new("history inventory labels");
     let config = config(&root, &herdr);
@@ -101,13 +101,11 @@ async fn workspace_labels_use_one_inventory_and_fail_without_losing_saved_ids_or
     assert_eq!(save(&server, "chat-one", "note").await.status, 200);
     herdr.set_workspaces(json!([{"workspace_id":"w-target","label":"Renamed workspace"}]));
     let first = read(&server).await;
-    assert_eq!(first["sessions"][1]["records"][0]["originalWorkspaceName"], "Renamed workspace");
     assert!(first["sessions"][0]["records"][0].get("originalWorkspaceName").is_none());
-    assert_eq!(herdr.calls().iter().filter(|call| call["kind"] == "workspace_list").count(), 1);
+    assert_eq!(herdr.calls().iter().filter(|call| call["kind"] == "workspace_list").count(), 0);
     herdr.set_behavior(json!({"fail_workspace_list":true}));
     let degraded = read(&server).await;
     assert!(degraded["sessions"][1]["records"][0].get("originalWorkspaceName").is_none());
-    assert_eq!(degraded["sessions"][1]["records"][0]["originalWorkspaceId"], "w-target");
     assert_eq!(degraded["sessions"][1]["memo"], "note");
     herdr.set_behavior(json!({}));
     herdr.set_workspaces(json!([]));
