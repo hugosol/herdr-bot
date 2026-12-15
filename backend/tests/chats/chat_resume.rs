@@ -1028,6 +1028,13 @@ async fn ah20_verified_header_preserves_the_selected_directory_across_resumes() 
         let body: Value = serde_json::from_str(&response.body).unwrap();
         assert_eq!(body["actualCwd"], json!(path), "{body}");
         assert_eq!(body["message"].as_str().unwrap().contains("文件头"), path == &header);
+        // AH31: OMP will otherwise adopt a different, still accessible header
+        // directory. The selected runtime directory must reach the native CLI.
+        if path == &original {
+            let calls = herdr.calls();
+            let start = calls.iter().rev().find(|c| c["kind"] == "agent_start").unwrap();
+            assert!(start["args"].as_array().unwrap().contains(&json!(format!("--cwd={}", original.display()))), "{start}");
+        }
         assert_eq!(get_over_tcp(server.addr(), "/api/chats/history").await.body, before);
         assert_eq!(herdr.chat_registration("selected").event(server.addr(), "unregister", None).await.status, 200);
     }
