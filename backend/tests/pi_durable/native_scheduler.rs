@@ -70,7 +70,7 @@ if (process.argv.includes('--map-launch')) {
   }
   await send({ type:'ready', pid:process.pid, conversationId:11, managerConversationId:17 });
   await send({ type:'operation', operationId:'chief-authority', conversationId:11, operation:{ type:'nativeAuthorizeChief' } });
-  await send({ type:'nativeProjection', calls:[{callId:record.receipt.callId}], confirmations:[
+  await send({ type:'nativeProjection', calls:[{callId:record.receipt.callId, conversationId:record.receipt.conversationId}], confirmations:[
     {confirmationId:'node:review',title:'Review next node',message:'Approval belongs to the manager',expiresAt:null,replaySafe:true},
   ] });
   for await (const line of lines) {
@@ -845,7 +845,7 @@ async fn native_node_routes_round_trip_context_approve_and_report() {
     let data = config.pi_durable.as_ref().unwrap().data_directory.clone();
     fs::create_dir_all(&data).unwrap();
     fs::write(data.join("native-launches.json"), json!({
-        "fake": {"root": manager_id, "parent": {"callId":"call","nodeId":"work","attemptId":"attempt"},
+        "fake": {"root": manager_id, "parent": {"callId":format!("scheduler:{manager_id}"),"nodeId":"work","attemptId":"attempt"},
                  "chat_id":node_chat,"outcome": {"Ok": null}}
     }).to_string()).unwrap();
     let context_body = json!({"chatId":node_chat}).to_string();
