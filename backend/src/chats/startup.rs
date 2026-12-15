@@ -26,7 +26,7 @@ pub(crate) struct LaunchSelection<'a> {
 }
 
 pub(crate) struct Destination<'a> {
-    pub(crate) workspace: &'a str,
+    pub(crate) workspace: Option<&'a str>,
     pub(crate) cwd: Option<&'a str>,
     pub(crate) title: &'a str,
     pub(crate) kind: &'static str,
@@ -43,7 +43,7 @@ async fn start<F: Future<Output = ()> + Send>(
     connect_bot_entrypoint: &str, progress: &mut (impl FnMut(Progress<'_>) -> F + Send),
 ) -> LaunchResult {
     host.launch(LaunchRequest {
-        workspace: Some(destination.workspace), cwd: destination.cwd, title: destination.title,
+        workspace: destination.workspace, cwd: destination.cwd, title: destination.title,
         kind: destination.kind, args, bootstrap: launch.bootstrap(connect_bot_entrypoint),
         on_bound: Box::new(|proof| {
             launch.bind_proof(proof);
@@ -84,7 +84,7 @@ pub(crate) async fn start_task<F: Future<Output = ()> + Send>(
     let args = super::agent_launch_args(&preset.env, Some(&preset.trigger));
     let launch = launches.begin_task(destination.kind, destination.cwd, TaskLaunch {
         title: destination.title.to_owned(),
-        workspace: destination.workspace.to_owned(),
+        workspace: destination.workspace.unwrap_or_default().to_owned(),
         task_id: task.id.clone(),
         options: LaunchOptions {
             send_initial_message: selection.send_initial_message,

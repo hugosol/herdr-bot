@@ -61,6 +61,8 @@ pub struct CreatedTab {
 enum Host {
     Tui(Arc<TuiHost>),
     App(Arc<AppHost>),
+    #[cfg(windows)]
+    Worker(Arc<super::worker::Worker>),
 }
 
 /// 生产用的 Herdr 控制；运行期间只持有所选宿主的可执行路径。
@@ -81,6 +83,17 @@ impl HerdrClient {
         }
     }
 
+    pub(crate) fn configured(config: &crate::Config) -> anyhow::Result<Self> {
+        let Some(host) = &config.agent_host else { return Ok(Self::new(&config.herdr)); };
+        #[cfg(not(windows))]
+        anyhow::bail!("AgentHost requires Windows");
+        #[cfg(windows)]
+        Ok(Self {
+            host: Host::Worker(Arc::new(super::worker::Worker::start(config, host)?)),
+            workspace_name: String::new(),
+        })
+    }
+
     /// 目标 Workspace 名称（启动日志与诊断使用）。
     pub fn workspace_name(&self) -> &str {
         &self.workspace_name
@@ -90,20 +103,25 @@ impl HerdrClient {
         match &self.host {
             Host::Tui(host) => host.clone(),
             Host::App(host) => host.clone(),
+            #[cfg(windows)]
+            Host::Worker(host) => host.clone(),
         }
     }
 
-    pub(crate) fn placement_kind(&self) -> WorkspaceKind {
+    pub(crate) fn placement_kind(&self) -> Option<WorkspaceKind> {
         match self.host {
-            Host::Tui(_) => WorkspaceKind::Workspace,
-            Host::App(_) => WorkspaceKind::Space,
+            Host::Tui(_) => Some(WorkspaceKind::Workspace),
+            Host::App(_) => Some(WorkspaceKind::Space),
+            #[cfg(windows)]
+            Host::Worker(_) => None,
         }
     }
 
     pub(crate) fn workspace_kind(&self) -> &'static str {
         match self.placement_kind() {
-            WorkspaceKind::Workspace => "Workspace",
-            WorkspaceKind::Space => "Space",
+            Some(WorkspaceKind::Workspace) => "Workspace",
+            Some(WorkspaceKind::Space) => "Space",
+            None => "AgentHost",
         }
     }
 
@@ -145,12 +163,14 @@ impl HerdrClient {
         match &self.host {
             Host::App(host) => host.inventory().await,
             Host::Tui(host) => host.inventory().await,
+            #[cfg(windows)]
+            Host::Worker(_) => Err(HerdrError::Unsupported("Herdr Workspace")),
         }
     }
 
     /// Only exact checkout metadata proves ownership; labels and path basenames do not.
     pub(crate) async fn main_worktree_for(&self, cwd: &str, timeout: Duration) -> Result<Option<String>, HerdrError> {
-        if matches!(self.host, Host::App(_)) {
+        if !matches!(self.host, Host::Tui(_)) {
             // App does not expose the exact checkout ownership evidence needed here.
             return Ok(None);
         }

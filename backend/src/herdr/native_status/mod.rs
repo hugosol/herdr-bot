@@ -27,7 +27,7 @@ use super::HerdrClient;
 use crate::tasks::catalog::ResolvedEnvConfig;
 
 pub(crate) fn select_host(herdr: &HerdrClient, env: &mut ResolvedEnvConfig) {
-    if herdr.is_app() {
+    if herdr.is_app() || herdr.placement_kind().is_none() {
         env.extensions.retain(|extension| !tui::is_status_extension(&extension.id));
     }
 }

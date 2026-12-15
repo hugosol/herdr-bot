@@ -87,7 +87,7 @@ pub(crate) struct DirectoryMapping<'a> {
 
 #[derive(Debug)]
 pub(crate) struct WorkspaceMapping {
-    pub workspace: Workspace,
+    pub workspace: Option<Workspace>,
     pub degradation: Option<Degradation>,
 }
 
@@ -133,6 +133,9 @@ impl<'a> Scenario<'a> {
 
 impl DirectoryMapping<'_> {
     pub(crate) async fn workspace(&self, herdr: &HerdrClient) -> Result<WorkspaceMapping, PlacementError> {
+        if herdr.placement_kind().is_none() {
+            return Ok(WorkspaceMapping { workspace: None, degradation: None });
+        }
         let workspace = match self.scenario {
             Scenario::Chat { workspace_name, .. } if herdr.is_app() => {
                 return chat_space(herdr, workspace_name).await.map_err(Into::into);
@@ -144,7 +147,7 @@ impl DirectoryMapping<'_> {
                 return recovery_workspace(herdr, original_workspace_id, &self.directory).await.map_err(Into::into);
             }
         };
-        Ok(WorkspaceMapping { workspace, degradation: None })
+        Ok(WorkspaceMapping { workspace: Some(workspace), degradation: None })
     }
 }
 
@@ -190,7 +193,7 @@ async fn chat_space(herdr: &HerdrClient, name: &str) -> Result<WorkspaceMapping,
         reason: format!("成功查询确认没有名为 “{name}” 的 Space。"),
         strategy: "已改选配置的唯一默认 Space；工作目录不变。".into(),
     });
-    Ok(WorkspaceMapping { workspace: Workspace { id: id.into(), label: label.into() }, degradation })
+    Ok(WorkspaceMapping { workspace: Some(Workspace { id: id.into(), label: label.into() }), degradation })
 }
 
 async fn recovery_directory<'a>(
@@ -231,7 +234,7 @@ async fn recovery_workspace(
         ExecutionDirectory::Explicit(_) => match original_id {
             Some(id) => {
                 if let Some(workspace) = herdr.workspace_by_id(id).await? {
-                    return Ok(WorkspaceMapping { workspace, degradation: None });
+                    return Ok(WorkspaceMapping { workspace: Some(workspace), degradation: None });
                 }
                 format!("当前宿主未找到原 {kind}（ID {id}，成功查询确认）。")
             }
@@ -244,5 +247,5 @@ async fn recovery_workspace(
         reason,
         strategy: format!("选用配置的唯一默认 {kind} {}（{}）。", workspace.label, workspace.id),
     };
-    Ok(WorkspaceMapping { workspace, degradation: Some(degradation) })
+    Ok(WorkspaceMapping { workspace: Some(workspace), degradation: Some(degradation) })
 }

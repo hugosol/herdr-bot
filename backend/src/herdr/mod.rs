@@ -7,6 +7,8 @@
 
 mod app;
 mod client;
+#[cfg(windows)]
+mod worker;
 pub(crate) mod herdr_host;
 mod identity;
 pub(crate) mod launch;

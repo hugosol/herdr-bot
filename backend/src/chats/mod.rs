@@ -781,10 +781,10 @@ pub(crate) async fn run_creation(
     let zone = mapping.directory.as_deref().expect("Chat launch always specifies an execution directory");
     let name = {
         let mut view = job.lock().await;
-        view.workspace = Some(WorkspacePlacement {
+        view.workspace = workspace.as_ref().zip(herdr.placement_kind()).map(|(workspace, kind)| WorkspacePlacement {
             id: workspace.id.clone(),
             label: workspace.label.clone(),
-            kind: herdr.placement_kind(),
+            kind,
             degradation: degradation.map(|item| WorkspaceDegradation {
                 reason: item.reason,
                 strategy: item.strategy,
@@ -814,11 +814,12 @@ pub(crate) async fn run_creation(
         }
     };
     let CreationSelection { zone_id, workspace_target, send_initial_message, input, skill_args, file_inputs, retro_input, retro } = selection;
+    let (workspace_id, workspace_name) = workspace.map(|w| (Some(w.id), w.label)).unwrap_or_default();
     let launch_selection = LaunchSelection {
         role: if authority.is_some() { herdr::launch::LaunchRole::Chief }
             else if delegation.is_some() { herdr::launch::LaunchRole::Business }
             else { herdr::launch::LaunchRole::Standalone },
-        zone_id: Some(&zone_id), workspace_name: workspace.label, workspace_target,
+        zone_id: Some(&zone_id), workspace_name, workspace_target,
         chat_name_rule: Some(&task.chat_name), send_initial_message, input, skill_args, retro,
         origin: Some(match &delegation {
             Some(launch) => history::LaunchOrigin::Delegation { id: launch.id.clone() },
@@ -826,7 +827,7 @@ pub(crate) async fn run_creation(
         }),
     };
     let started = match startup::start_task(herdr.agent_host(), &launches,
-        Destination { workspace: &workspace.id, cwd: Some(zone), title: &name, kind }, &preset, &task, launch_selection, progress).await
+        Destination { workspace: workspace_id.as_deref(), cwd: Some(zone), title: &name, kind }, &preset, &task, launch_selection, progress).await
     {
         Ok(started) => started,
         Err(error) => {

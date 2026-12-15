@@ -44,9 +44,29 @@ Chat 命名规则支持 `{zone.name}`、`{task.name}`、`{agent}`、`{chat.no}`�
 
 升级时同步更新页面、调用方及现有 Task／Trigger 发起配置中的名称模板，将旧占位符 `{chat.id}` 改为 `{chat.no}`；旧占位符不再展开，旧的预览／创建请求字段不提供别名。已经创建的 Chat 名称、历史身份和原生会话记录不重写。
 
+## 本机 AgentHost 选择
+
+原有 `[core.herdr]` 部署可继续使用。要改用本机实现，在服务 TOML 或本机覆盖文件中配置公共 Node 与一个选中项，例如：
+
+```toml
+[core]
+node = 'node'
+
+[core.agent_host]
+active = 'local'
+
+[core.agent_host.implementations.local]
+entry = './hosts/local.mts'
+config = { profile = 'work' }
+```
+
+使用支持原生 TypeScript 类型擦除的 Node（已验证 `24.18.0`）。每个实现独立声明 `entry` 与可选的私有 `config` 表。入口默认导出带 `launch(request, config)` 的对象，可提供 `validateConfig(config)` 在启动时检查配置，拒绝时抛出异常或返回 `false`。`request` 包含 `agent`、`args`、`env`、`cwd` 和 `title`；返回的 `effect` 区分 `started`、`not_started` 与 `unknown`。启动回执不等于会话已接入。
+
+服务监听前只加载 `active` 指定的实现，后续发起复用同一个 Worker；修改配置后需重启。选中项无效时服务拒绝启动，不自动改用其他实现。**仅加载可信本机代码**：Worker 以服务账户运行，不是安全沙箱。使用 AgentHost 不需要 pi-durable 的认证文件或数据目录。
+
 ## pi-durable 的本机认证
 
-裸连 Chat 使用服务配置的 `core.chat.pi-durable.node`、`auth_file` 和 `data_directory`。路径遵循上文的本机 TOML 覆盖、相对路径和 `${core.roots.*}` 引用规则。按[构建与运行](../../README.cn.md#构建与运行)生成 `pi-durable/dist/cli.mjs`，部署到 `${core.roots.project}` 下的同一相对路径。运行时无需 `node_modules`。当前宿主要求 Node `24.18.0`，锁定 `@earendil-works/pi-durable`、`@earendil-works/pi-coding-agent` 和 `@earendil-works/pi-ai` `1.10.0`。
+裸连 Chat 使用公共 `core.node` 以及 `[core.chat.pi-durable]` 的 `auth_file` 和 `data_directory`。原有部署可保留 `core.chat.pi-durable.node`；改用公共 Node 时删除旧的 `node` 字段，不要同时配置两处。路径遵循上文的本机 TOML 覆盖、相对路径和 `${core.roots.*}` 引用规则。按[构建与运行](../../README.cn.md#构建与运行)生成 `pi-durable/dist/cli.mjs`，部署到 `${core.roots.project}` 下的同一相对路径。运行时无需 `node_modules`。当前宿主要求 Node `24.18.0`，锁定 `@earendil-works/pi-durable`、`@earendil-works/pi-coding-agent` 和 `@earendil-works/pi-ai` `1.10.0`。
 
 `auth_file` 指向现有 Pi `auth.json`，按 provider 保存带 `key` 的 `api_key` 或 OAuth (`access`、`refresh`、`expires`，毫秒时间戳) 记录；不要把密钥粘贴进服务 TOML。OAuth 刷新由 Pi 锁定并写回同一文件，因此配置 OAuth 时服务需能更新该文件，并在同一目录取得锁。各 Chat 共享这份凭据，不复制 token。若所选模型使用自定义 Pi `models.json`，从认证文件所在目录读取。
 

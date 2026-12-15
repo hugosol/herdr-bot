@@ -65,6 +65,8 @@ pub mod suites;
 #[cfg(windows)]
 pub mod windows_owned_runtime;
 #[cfg(windows)]
+mod node;
+#[cfg(windows)]
 mod pi_durable;
 pub mod zones;
 
@@ -279,6 +281,16 @@ pub fn app_with_state(
     power_off: Arc<dyn PowerOff>,
     sessions: Arc<sessions::SessionsState>,
 ) -> (Router, AppState) {
+    try_app_with_state(config, power_off, sessions).expect("initialize configured agent host")
+}
+
+/// Initialize the selected host before the service binds or announces a listener.
+pub fn try_app_with_state(
+    config: &Config,
+    power_off: Arc<dyn PowerOff>,
+    sessions: Arc<sessions::SessionsState>,
+) -> anyhow::Result<(Router, AppState)> {
+    let herdr = Arc::new(herdr::HerdrClient::configured(config)?);
     let shutdown = shutdown::ShutdownState::new(
         Arc::clone(&sessions),
         Arc::clone(&power_off),
@@ -331,7 +343,7 @@ pub fn app_with_state(
         collect_wait: config.scheduler.collect_wait_seconds.duration(),
         workflow_poll_interval_seconds: config.scheduler.workflow_poll_interval_seconds.get(),
         runs: Arc::new(runs::Runs::default()),
-        herdr: Arc::new(herdr::HerdrClient::new(&config.herdr)),
+        herdr,
         chat_creations: Arc::new(chats::ChatCreations::new()),
         #[cfg(windows)]
         pi_durable: Arc::new(pi_durable::Runtime::new(config)),
@@ -482,7 +494,7 @@ pub fn app_with_state(
         .fallback_service(page)
         .with_state(state.clone());
 
-    (router, state)
+    Ok((router, state))
 }
 
 #[cfg(test)]

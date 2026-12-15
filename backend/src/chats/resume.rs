@@ -190,7 +190,7 @@ async fn restore_history(state: &AppState, selected: &HistorySelection, kind: &'
     let restores_chief = environment.chief;
     if restores_chief { state.chief.restoring_effect(&selected.chat_id, false).map_err(Error::Chief)?; }
     let restored_chat = match startup::restore(state.herdr.agent_host(), &state.launches,
-        Destination { workspace: &workspace.id, cwd, title: name, kind }, &selected.chat_id, id, load, environment).await
+        Destination { workspace: workspace.as_ref().map(|w| w.id.as_str()), cwd, title: name, kind }, &selected.chat_id, id, load, environment).await
     {
         Ok(restored_chat) => restored_chat,
         Err(RestoreError { kind, target, effect }) => {
@@ -209,7 +209,7 @@ async fn restore_history(state: &AppState, selected: &HistorySelection, kind: &'
             if uncertain {
                 let (location, alias) = match terminal {
                     Some(terminal) => (json!(terminal.location), terminal.agent_name),
-                    None => (json!({"workspaceId":workspace.id}), None),
+                    None => (workspace.as_ref().map_or(Value::Null, |w| json!({"workspaceId":w.id})), None),
                 };
                 return feedback.unconfirmed(stage, &error.message(), location, alias);
             }
@@ -221,7 +221,7 @@ async fn restore_history(state: &AppState, selected: &HistorySelection, kind: &'
     };
     feedback.start = Some(super::ChatLaunchEffect::Started);
     let actual_cwd = &restored_chat.actual_cwd;
-    let message = feedback.restored_message(actual_cwd, cwd.is_some(), state.herdr.workspace_kind(), &workspace.label);
+    let message = feedback.restored_message(actual_cwd, cwd.is_some(), state.herdr.workspace_kind(), workspace.as_ref().map_or("", |w| &w.label));
     Ok(feedback.response(json!({"outcome":"restored","stage":if restored_chat.target.is_some() { "focused" } else { "confirmed" },"target":restored_chat.target.as_ref().and_then(|t| t.terminal()).map(|t| t.location),"matchCount":0,"actualCwd":actual_cwd,
         "chatId":selected.chat_id,"sessionId":restored_chat.session_id,"sessionFile":restored_chat.session_file,
         "requestedSessionId":id,"message":message})))

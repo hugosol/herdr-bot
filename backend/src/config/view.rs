@@ -111,6 +111,12 @@ pub(super) fn field_key(parent: &str, name: &str) -> String {
     }
 }
 
+// A trusted implementation chooses its own setting names; key heuristics
+// cannot tell which values or nested names it considers private.
+fn private_host_settings(key: &str) -> bool {
+    key.starts_with("core.agent_host.implementations") && key.ends_with(".config")
+}
+
 fn flatten(
     value: Value,
     key: String,
@@ -118,6 +124,10 @@ fn flatten(
     sensitive: bool,
     push: &mut impl FnMut(String, Value, Option<&str>, bool),
 ) {
+    if private_host_settings(&key) {
+        push(key, redacted(), array_key, true);
+        return;
+    }
     match value {
         Value::Object(fields) if !fields.is_empty() => {
             for (name, value) in fields {
@@ -146,6 +156,10 @@ fn flatten_source_fields(table: &toml::Table, parent: &str, sensitive: bool, ent
 fn flatten_source(value: &toml::Value, key: String, sensitive: bool, entries: &mut Vec<Entry>) {
     use toml::Value as Toml;
 
+    if private_host_settings(&key) {
+        entries.push(Entry { key, value: redacted() });
+        return;
+    }
     let value = match value {
         Toml::Table(table) if !table.is_empty() => {
             return flatten_source_fields(table, &key, sensitive, entries);
