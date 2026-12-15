@@ -3,7 +3,7 @@ import { postChatAgent, registerChat, startLoopbackHttpServer, startServer } fro
 
 // AH06: the packaged page must consume both the initial snapshot and live
 // increments. A short round can change the sequence without changing state.
-test('AH06 AH11 接入可投递性与轮次来自公开快照和增量，不探测或发送', async ({ page }) => {
+test('AH06 AH11 AH12 接入可投递性与轮次来自公开快照和增量，不探测或发送', async ({ page }) => {
   const server = await startServer({ safeShutdown: true })
   let requests = 0
   const receiver = await startLoopbackHttpServer((_request, response) => {
