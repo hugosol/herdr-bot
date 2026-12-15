@@ -78,9 +78,60 @@ async fn ah06_ordinary_chat_message_uses_only_the_current_receiver() {
     timeline.set("2026-12-02T01:00:00Z", 1000);
     let input = receiver.next().await.accept(&registration);
     assert_eq!(input, json!({"agentType":"omp", "chatId":chat, "sessionId":native, "input":"  explicit body\r\n\tliteral  "}));
+    // P43 / S2 + S3: arm a second occurrence before the registration
+    // changes. The previous port remains live to catch stale delivery.
+    message["condition"] = once(utc("2026-12-02T01:01:00Z"));
+    message["action"]["input"] = json!(NEXT);
+    let document = ok(get_over_tcp(backend.addr(), "/api/triggers").await);
+    let edit = json!({"revision":document["revision"], "index":1, "definition":message});
+    ok(post_json_over_tcp(backend.addr(), "/api/triggers/save", &edit.to_string()).await);
+    timeline.waiting().await;
+    let mut replacement = input_receiver::Receiver::start().await;
+    assert_eq!(registration.event(backend.addr(), "unregister", None).await.status, 200);
+    let current = crate::common::ChatCredentials::register(backend.addr(), native, json!({
+        "agentType":"omp", "cwd":fixture.path().join("selected"), "inputPort":replacement.port()
+    })).await;
+    assert_eq!(current.chat_id, chat.as_str().unwrap());
+    timeline.set("2026-12-02T01:01:00Z", 61_000);
+    assert_eq!(replacement.next().await.accept(&current), json!({
+        "agentType":"omp", "chatId":chat, "sessionId":native, "input":NEXT
+    }));
+    replacement.assert_empty();
     receiver.assert_empty();
-    assert!(fixture.submitted().is_empty(), "neither request may use the terminal");
+    assert!(fixture.submitted().is_empty(), "no request may use the terminal");
     assert_eq!(agent_starts(&fixture), 1);
+}
+
+// P43 / S2 + S3: use the production expiry window and wait for the actual
+// action stop. A retained offline Chat is not an absent chief.
+#[tokio::test]
+async fn offline_fixed_chat_neither_launches_a_fallback_nor_replays_on_heartbeat() {
+    use std::io::Write;
+    let fixture = Fixture::new();
+    fixture.configure_bots(json!({})).await;
+    let mut config = fs::OpenOptions::new().append(true).open(fixture.path().join("herdr-bot.toml")).unwrap();
+    writeln!(config, "\n[sessions]\nonline_timeout_seconds = 1\noffline_retention_seconds = 30").unwrap();
+    let backend = fixture.start().await;
+    let receiver = input_receiver::Receiver::start().await;
+    let chat = crate::common::ChatCredentials::register(backend.addr, "offline", json!({
+        "cwd":fixture.path().join("selected"), "agentType":"pi", "inputPort":receiver.port()
+    })).await;
+    let due = DateTime::<Utc>::from(SystemTime::now() + Duration::from_secs(2));
+    fixture.definitions(json!([{
+        "id":"offline", "enabled":true, "condition":once(due),
+        "action":{"type":"send_message", "target":{"type":"chat", "chat_id":chat.chat_id}, "input":FIRST},
+        "fallbacks":[{"on":{"domain":"chat", "error":"ChiefAbsent"},
+            "action":rule("", true, "worker", "disabled", NEXT)["action"]}]
+    }]));
+    ok(post_json_over_tcp(backend.addr, "/api/triggers/reload", "{}").await);
+    let log = || fs::read_to_string(fixture.path().join("backend.stderr")).unwrap();
+    assert!(wait_until(DEADLINE, || log().contains(" stop=")).await, "{}", log());
+    let diagnostics = log();
+    assert!(diagnostics.contains("outcome=chat-unavailable"), "{diagnostics}");
+    assert!(diagnostics.contains("action=1 stop=no-eligible-error"), "{diagnostics}");
+    assert_eq!(chat.event(backend.addr, "heartbeat", None).await.status, 200);
+    receiver.assert_empty();
+    assert!(fixture.host.calls().is_empty());
 }
 
 fn utc(at: &str) -> DateTime<Utc> {

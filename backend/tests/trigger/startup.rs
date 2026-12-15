@@ -435,7 +435,14 @@ async fn fallback_uses_latest_error_after_a_refused_agent_start() {
     assert_eq!(fixture.host.tabs().len(), 1, "{}", log());
     fixture.host.set_behavior(json!({"consume_named_files":true}));
     fs::write(gate, "").unwrap();
-    assert!(wait_until(DEADLINE, || log().contains("outcome=chat-launch-confirmed")).await, "{}", log());
+    assert!(wait_until(DEADLINE, || log().contains(" stop=")).await, "{}", log());
+    let diagnostics = log();
+    let actions: Vec<_> = diagnostics.lines().filter(|line| line.contains("rule=latest ")).collect();
+    assert_eq!(actions.len(), 4, "{diagnostics}");
+    assert!(actions[0].contains(r#"action=1 bot_id="worker""#) && actions[0].contains("fallback_candidate=AgentStartRejected"));
+    assert!(actions[1].contains(r#"action=2 recipient="current_chief""#) && actions[1].contains("fallback_candidate=ChiefAbsent"));
+    assert!(actions[2].contains(r#"action=3 bot_id="other-worker" outcome=chat-launch-confirmed"#));
+    assert!(actions[3].contains("action=3 stop=no-eligible-error"));
 
     let tabs = fixture.host.tabs();
     assert_eq!(tabs.len(), 2);
@@ -460,14 +467,76 @@ async fn fallback_uses_latest_error_after_a_refused_agent_start() {
     assert_eq!(read_json_lines(&fixture.host.path().join("consumed.jsonl")),
         [json!({"target":started[0]["name"],"files":{"final":"only the fallback's file\r\n"}})]);
 
-    let diagnostics = log();
-    let first = diagnostics.lines().find(|line| line.contains("rule=latest condition=startup action=1 ")).unwrap();
+    let first = actions[0];
     assert!(first.contains("launch_effect=NotStarted"), "{first}");
     let creation = first.rsplit_once(" creation=").unwrap().1;
     let view = ok(get_over_tcp(backend.addr, &format!("/api/chats/{creation}")).await);
     assert_eq!(view["stage"], "failed");
     assert_eq!(view["tabId"], tabs[0]["tab_id"]);
     assert_eq!(ok(get_over_tcp(backend.addr, "/api/chats/history").await)["total"], 1);
+}
+
+// P43 / S2 + S3: each fault follows an actual host start. A nonzero exit
+// naming the refusal, missing admission or a lost receipt must not start Pi.
+#[tokio::test]
+async fn uncertain_or_started_agent_never_authorizes_a_backup() {
+    for (behavior, launch, input, requests) in [
+        (json!({"agent_start_fault":"refusal-text"}), "unknown", "not-submitted", 0),
+        (json!({"timeout_agent_start":true}), "unknown", "not-submitted", 0),
+        (json!({"manual_launch_events":true}), "started", "not-submitted", 0),
+        (json!({"fail_prompt":true}), "started", "rejected", 1),
+        (json!({"prompt_fault":"disconnect"}), "started", "unknown", 1),
+    ] {
+        let fixture = Fixture::new();
+        fixture.configure_bots(json!({})).await;
+        let mut primary = rule("uncertain", true, "worker", "selected", FIRST);
+        primary["fallbacks"] = json!([{
+            "on":{"domain":"chat", "error":"AgentStartRejected"},
+            "action":rule("", true, "other-worker", "disabled", NEXT)["action"]
+        }]);
+        fixture.definitions(json!([primary]));
+        let backend = fixture.start_with_behavior(behavior.clone()).await;
+        let started = || read_json_lines(&fixture.host.path().join("started.jsonl"));
+        if behavior["manual_launch_events"] == true {
+            assert!(wait_until(DEADLINE, || !started().is_empty()).await);
+            let correlation = &read_json_lines(&fixture.host.path().join("tab-launches.jsonl"))[0];
+            for kind in ["launch_identity", "launch_ready", "launch_ended"] {
+                let report = json!({"kind":kind,"sessionId":"ended-before-admission","data":{
+                    "launchId":correlation["launch"],"targetId":correlation["target"],
+                    "agentType":"omp","cwd":started()[0]["cwd"],"pid":43127}});
+                ok(post_json_over_tcp(backend.addr, "/api/sessions/events", &report.to_string()).await);
+            }
+        }
+        let log = || fs::read_to_string(fixture.path().join("backend.stderr")).unwrap();
+        assert!(wait_until(DEADLINE, || log().contains(" stop=")).await, "{behavior}: {}", log());
+        let diagnostics = log();
+        assert!(diagnostics.contains("action=1 stop=no-eligible-error"), "{diagnostics}");
+        let creation = diagnostics.lines().find_map(|line| line.rsplit_once(" creation=")).unwrap().1;
+        let view = ok(get_over_tcp(backend.addr, &format!("/api/chats/{creation}")).await);
+        assert_eq!(view["stage"], "failed", "{behavior}");
+        assert_eq!(view["agentStartOutcome"], launch, "{behavior}");
+        assert_eq!(view["inputOutcome"], input, "{behavior}");
+        if behavior["agent_start_fault"] == "refusal-text" {
+            assert!(view["failure"]["message"].as_str().unwrap().contains("agent_pane_busy"));
+        } else if behavior["timeout_agent_start"] == true {
+            assert_eq!(view["failure"]["code"], "herdr-timeout");
+        } else if behavior["manual_launch_events"] == true {
+            assert!(view["failure"]["message"].as_str().unwrap().contains("launch owner ended before input"));
+        }
+        let agents = started();
+        assert_eq!(agents.len(), 1);
+        assert_eq!(agents[0]["agent"], "omp");
+        assert_eq!(fixture.host.tabs().len(), 1);
+        let calls = fixture.host.calls();
+        assert_eq!(calls.iter().filter(|call| call["kind"] == "agent_start").count(), 1);
+        let inputs: Vec<_> = calls.iter().filter(|call| call["kind"] == "connect_input").collect();
+        assert_eq!(inputs.len(), requests);
+        for request in inputs {
+            assert_eq!(request["target"], agents[0]["name"]);
+            assert_eq!(request["input"], "固定 Task 指示\n\n  首次 input\r\n\tkeep blanks  ");
+        }
+        assert_eq!(fixture.submitted().len(), usize::from(input == "unknown"));
+    }
 }
 
 // Both failures retain a Tab. A diagnostic inferred from Tab existence or only
@@ -477,12 +546,22 @@ async fn startup_diagnostics_distinguish_agent_refusal_from_started_input_failur
     let fixture = Fixture::new();
     fixture.configure_bots(json!({})).await;
     const PRIVATE_INPUT: &str = "private-input-must-not-appear-in-the-trigger-log";
-    fixture.definitions(json!([rule("action-failure", true, "worker", "selected", PRIVATE_INPUT)]));
+    // The next *map* item cannot match the chat refusal. Skipping it in
+    // search of the subsequent chat match would create an extra Tab.
+    let mut primary = rule("action-failure", true, "worker", "selected", PRIVATE_INPUT);
+    primary["fallbacks"] = json!([
+        {"on":{"domain":"map","error":"AgentStartRejected"},"action":rule("", true, "other-worker", "disabled", NEXT)["action"]},
+        {"on":{"domain":"chat","error":"AgentStartRejected"},"action":rule("", true, "worker", "disabled", FIRST)["action"]}
+    ]);
+    fixture.definitions(json!([primary]));
     for (flag, effect, started) in [("fail_agent_start", "NotStarted", 0), ("fail_prompt", "Started", 1)] {
         let backend = fixture.start_with_behavior(json!({(flag):true})).await;
         let log = || fs::read_to_string(fixture.path().join("backend.stderr")).unwrap();
-        assert!(wait_until(DEADLINE, || log().contains("outcome=chat-launch-failed")).await, "{}", log());
+        assert!(wait_until(DEADLINE, || log().contains(" stop=")).await, "{}", log());
         let stderr = log();
+        let stop = if started == 0 { "next-error-mismatch" } else { "no-eligible-error" };
+        assert!(stderr.contains(&format!("action=1 stop={stop}")), "{stderr}");
+        assert!(stderr.contains("outcome=chat-launch-failed"));
         let diagnostic = stderr.lines().find(|line| line.contains("rule=action-failure ")).unwrap();
         assert!(diagnostic.contains("condition=startup action=1 bot_id=\"worker\""));
         assert!(diagnostic.contains(&format!("launch_effect={effect} ")), "{diagnostic}");
