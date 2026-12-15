@@ -69,7 +69,7 @@ pub(crate) struct OwnerEvidence<'a> {
 }
 
 impl OwnerEvidence<'_> {
-    pub(super) async fn reported_identity(self) -> Result<NativeSession, LaunchVerificationError> {
+    pub(in crate::herdr) async fn reported_identity(self) -> Result<NativeSession, LaunchVerificationError> {
         reported_native_session(self.kind, self.cwd, self.id, self.file).await.map_err(LaunchVerificationError::ReportedIdentity)
     }
 }

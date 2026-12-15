@@ -75,6 +75,119 @@ async fn launch(panel: &Panel, task: &Value) {
     }
 }
 
+// S5/S6: a launch-only host must get an interactive process with the original
+// arguments. Its launch association alone must not authorize another live PID.
+#[tokio::test]
+async fn p51_launch_only_terminal_binds_the_actual_process_without_a_target() {
+    let dir = TempDir::new("launch only SDK");
+    let root = dir.path();
+    fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("../agent-host/sdk.mjs"), root.join("sdk.mjs")).unwrap();
+    fs::write(root.join("local.mts"), r#"
+        import {defineAgentHost, launchInTerminal} from './sdk.mjs';
+        import {writeFileSync} from 'node:fs';
+        writeFileSync('loads', `local.mts ${process.pid}\n`);
+        export default defineAgentHost({
+            launch(request) {
+                const keys: string[] = Object.keys(request).sort();
+                if (keys.join() !== 'agent,args,cwd,env,title' || request.agent !== 'omp' || !request.title)
+                    throw Error('unexpected launch');
+                return launchInTerminal(request, process.execPath, ['../observe.mjs', '目录 "quoted" & %PATH%']);
+            }
+        });
+    "#).unwrap();
+    fs::write(root.join("observe.mjs"), r#"
+        import {readFileSync, writeFileSync, renameSync} from 'node:fs';
+        const report = pid => fetch(`http://${readFileSync('../endpoint', 'utf8')}/api/sessions/events`, {
+            method: 'POST', headers: {'content-type':'application/json'},
+            body: JSON.stringify({sessionId:'local-session',kind:'launch_identity',data:{
+                agentType:'omp', cwd:process.cwd(), pid, launchId:process.env.HERDR_BOT_LAUNCH_ID,
+            }}),
+        }).then(response => response.status);
+        const other = await report(process.ppid);
+        const owner = await report(process.pid);
+        writeFileSync('observed.tmp', JSON.stringify({pid:process.pid, other, owner, arg:process.argv[2],
+            tty:process.stdin.isTTY && process.stdout.isTTY, extension:process.argv.includes(process.env.HERDR_BOT_CONNECT_BOT_ENTRYPOINT)}));
+        renameSync('observed.tmp', 'observed');
+        setTimeout(() => process.exit(1), 10000);
+        process.stdin.resume();
+    "#).unwrap();
+    configure_host(root, "active='local'\nimplementations.local.entry='local.mts'");
+    let panel = Panel::start_backend(root);
+    let (_, worker) = loaded(root, "local.mts");
+    fs::write(root.join("endpoint"), panel.addr.to_string()).unwrap();
+    let task = prepare(&panel, root).await;
+    launch(&panel, &task).await;
+    let observed = root.join("zone/observed");
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while !observed.exists() {
+        assert!(Instant::now() < deadline, "terminal did not report its process");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let view: Value = serde_json::from_slice(&fs::read(observed).unwrap()).unwrap();
+    let pid = view["pid"].as_u64().unwrap() as u32;
+    use windows_sys::Win32::System::Threading::{PROCESS_TERMINATE, TerminateProcess};
+    let raw = unsafe { OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_TERMINATE, 0, pid) };
+    assert!(!raw.is_null());
+    let child = unsafe { OwnedHandle::from_raw_handle(raw) };
+    assert_ne!(unsafe { TerminateProcess(child.as_raw_handle(), 0) }, 0);
+    assert_eq!(unsafe { WaitForSingleObject(child.as_raw_handle(), 8000) }, WAIT_OBJECT_0);
+    stop(panel, worker);
+    assert_eq!(view["arg"], "目录 \"quoted\" & %PATH%");
+    assert_eq!(view["tty"], true);
+    assert_eq!(view["extension"], true);
+    assert_eq!(view["other"], 409);
+    assert_eq!(view["owner"], 200);
+}
+
+// S5: a custom client can publish its own actual process without providing
+// controls. A successful launch receipt by itself cannot prove this identity.
+#[tokio::test]
+async fn p50_built_js_client_can_bind_a_new_agent_process() {
+    let dir = TempDir::new("SDK client");
+    let root = dir.path();
+    fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("../agent-host/sdk.mjs"), root.join("sdk.mjs")).unwrap();
+    fs::write(root.join("package.json"), r#"{"type":"module"}"#).unwrap();
+    fs::write(root.join("client.js"), r#"
+        import {defineAgentHost, startedProcess} from './sdk.mjs';
+        import {spawn} from 'node:child_process';
+        import {writeFileSync} from 'node:fs';
+        writeFileSync('loads', `client.js ${process.pid}\n`);
+        export default defineAgentHost({
+            launch({args, cwd, env}) {
+                const child = spawn(process.execPath, ['../native.mjs', ...args], {
+                    env: {...process.env, ...env}, cwd, stdio: 'ignore', windowsHide: true,
+                });
+                return startedProcess(child.pid);
+            }
+        });
+    "#).unwrap();
+    fs::write(root.join("native.mjs"), r#"
+        import {readFileSync, writeFileSync, renameSync} from 'node:fs';
+        const response = await fetch(`http://${readFileSync('../endpoint', 'utf8')}/api/sessions/events`, {
+            method: 'POST', headers: {'content-type':'application/json'},
+            body: JSON.stringify({sessionId:'from-client',kind:'launch_identity',data:{
+                agentType:'omp', cwd:process.cwd(), pid:process.pid, launchId:process.env.HERDR_BOT_LAUNCH_ID,
+            }}),
+        });
+        writeFileSync('response.tmp', String(response.status));
+        renameSync('response.tmp', 'response');
+    "#).unwrap();
+    configure_host(root, "active='custom'\nimplementations.custom.entry='client.js'");
+    let panel = Panel::start_backend(root);
+    let (_, worker) = loaded(root, "client.js");
+    fs::write(root.join("endpoint"), panel.addr.to_string()).unwrap();
+    let task = prepare(&panel, root).await;
+    launch(&panel, &task).await;
+    let response = root.join("zone/response");
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while !response.exists() {
+        assert!(Instant::now() < deadline, "custom launch never acquired process proof");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    stop(panel, worker);
+    assert_eq!(fs::read_to_string(response).unwrap(), "200");
+}
+
 // P48: importing every module would fail on the missing dependency or leave
 // an extra load marker. Re-reading either the selection or its config during
 // launch would change the second child's independently written record.

@@ -27,9 +27,20 @@ try {
     send('ready\n');
     for await (const line of requests) {
         try {
-            const result = await host.launch(JSON.parse(line), config);
+            const request = JSON.parse(line);
+            const result = await host.launch(request, config);
+            if (result?.terminal !== undefined) {
+                if (result.request !== request || result.effect !== undefined) throw new TypeError();
+                send(`${JSON.stringify({ terminal: result.terminal })}\n`);
+                continue;
+            }
             const effect = result?.effect;
-            send(effect === 'started' || effect === 'not_started' ? `${effect}\n` : 'unknown\n');
+            if (result?.pid !== undefined) {
+                if (effect !== 'started' || !Number.isInteger(result.pid) || result.pid <= 0 || result.pid > 0xffffffff) throw new TypeError();
+                send(`${JSON.stringify({ pid: result.pid })}\n`);
+            } else {
+                send(effect === 'started' || effect === 'not_started' ? `${effect}\n` : 'unknown\n');
+            }
         } catch {
             send('unknown\n');
         }

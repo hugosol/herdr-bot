@@ -64,6 +64,28 @@ config = { profile = 'work' }
 
 服务监听前只加载 `active` 指定的实现，后续发起复用同一个 Worker；修改配置后需重启。选中项无效时服务拒绝启动，不自动改用其他实现。**仅加载可信本机代码**：Worker 以服务账户运行，不是安全沙箱。使用 AgentHost 不需要 pi-durable 的认证文件或数据目录。
 
+### 编写仅启动的 AgentHost
+
+将 [SDK](../../agent-host/sdk.mjs) 和同目录的 [类型声明](../../agent-host/sdk.d.mts) 一起部署。直接选用 [terminal.mts](../../agent-host/examples/terminal.mts) 时，保持 `agent-host/examples` 的相对布局，将上述 `entry` 改为 `./agent-host/examples/terminal.mts`。此例假设 Pi 安装在公共 Node 的全局 `node_modules`，只接受 Pi；其他安装可改为实际可执行文件和入口绝对路径。替换实现只需重启服务，不用重建后端。
+
+```ts
+import { defineAgentHost, launchInTerminal } from '../sdk.mjs';
+
+export default defineAgentHost({
+    launch(request) {
+        if (request.agent !== 'pi') return { effect: 'not_started' };
+        return launchInTerminal(request, process.execPath, ['D:/tools/pi/dist/bundle/cli.js']);
+    },
+});
+```
+
+新发起和恢复都调用 `launch`，不要自行追加恢复参数。将收到的 `request` 原样交给 `launchInTerminal` 并直接返回它的结果。后端在独立 Windows 控制台运行绝对路径程序，在前置参数后逐项追加 `args`，继承环境并覆盖 `env`，使用 `cwd` 和 `title`。不要拼 shell 字符串或使用 `.cmd` 包装；启动的程序本身应当是运行 agent 的进程。无需提供 Target、定位、关闭、消息投递或接入核验。启动成功与原生会话已接入是两件事。
+
+- 建议用 `.mts`。也可像 [discover.ts](../../agent-host/examples/discover.ts) 一样放在声明 `"type": "module"` 的目录中。类型只用 `import type` 引入，不使用需要生成代码的 TS 语法。Node 擦除类型并不检查类型，服务启动时会检查真实默认导出和操作；私有配置可用 `validateConfig` 校验。
+- `runCommand(程序, 参数数组, 选项)` 返回标准输出原文；`runJson` 另行解析 JSON。均不经过 shell，非零退出或超时会拒绝，选项包括 `cwd`、`env` 和毫秒 `timeout`。发现示例用本机 npm 查询 Pi 的安装入口。
+- [client.js](../../agent-host/examples/client.js) 示范使用自有客户端。将 `config.port` 设为受信任的本机启动服务端口。该服务接收 `POST /launch` 的五项请求，按 `agent` 选择程序，透传参数、环境、目录及标题，创建独立进程并返回 `{"pid":数字}`。只将本次启动服务实际创建的 agent PID 交给 `startedProcess`，不能用会话自报值、旧 PID 或外层启动器 PID 代替。后端独立持有和核对进程句柄，再确认原生身份与接入。请求和环境不得记录或转发到不受信任的地址。
+- 确定没有启动时可返回 `{ effect: 'not_started' }`；回执丢失时返回 `{ effect: 'unknown' }`，不要自动重试。仅返回 `started` 不提供进程证明，不能完成受管接入。
+
 ## pi-durable 的本机认证
 
 裸连 Chat 使用公共 `core.node` 以及 `[core.chat.pi-durable]` 的 `auth_file` 和 `data_directory`。原有部署可保留 `core.chat.pi-durable.node`；改用公共 Node 时删除旧的 `node` 字段，不要同时配置两处。路径遵循上文的本机 TOML 覆盖、相对路径和 `${core.roots.*}` 引用规则。按[构建与运行](../../README.cn.md#构建与运行)生成 `pi-durable/dist/cli.mjs`，部署到 `${core.roots.project}` 下的同一相对路径。运行时无需 `node_modules`。当前宿主要求 Node `24.18.0`，锁定 `@earendil-works/pi-durable`、`@earendil-works/pi-coding-agent` 和 `@earendil-works/pi-ai` `1.10.0`。
