@@ -36,7 +36,7 @@ const WORKING: SessionView = {
 }
 
 describe('会话列表（卡片流）', () => {
-  it('AH06 同组在线状态不代表可投递，轮次与工作状态分别展示', async () => {
+  it('AH06 AH11 同组在线状态不代表可投递，轮次与工作状态分别展示', async () => {
     await showSessions([
       { ...WORKING, sessionName: '上报中', deliverable: false, roundSequence: 7 },
       { ...WORKING, sessionId: 'ready', sessionName: '刚接入', state: 'idle', deliverable: true, roundSequence: 0 },
