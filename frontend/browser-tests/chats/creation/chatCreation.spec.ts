@@ -408,7 +408,7 @@ test('从普通目录与 Git 工作树对应的 zone 行发起 Chat：预览名�
 // AH07: for the same ready, admitted Task, only the authenticated reply
 // distinguishes a refusal from input that may already have reached the agent.
 for (const rejected of [true, false]) {
-  test(`AH07 初始 Skill ${rejected ? '明确拒绝' : '回执丢失'}，发起结果和当前会话都能辨认，刷新不重发`, async ({ page }, info) => {
+  test(`AH07 AH13 初始 Skill ${rejected ? '明确拒绝' : '回执丢失'}，发起结果和当前会话都能辨认，刷新不重发`, async ({ page }, info) => {
     const nativeId = 'failure-controlled-native'
     const backend = server = await startServer({ safeShutdown: true, herdr: { behavior: {
       native_session: { source: 'herdr:omp', agent: 'omp', kind: 'id', value: nativeId },

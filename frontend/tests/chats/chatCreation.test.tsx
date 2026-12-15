@@ -384,7 +384,7 @@ it('Rerun 使用历史快照及本次覆盖，分组刷新不丢失选择或改�
   expect(calls.some(call => call.url === '/api/chats/resume')).toBe(false)
 })
 
-it('AH07 Rerun 继承仅启动，参数独立于草稿且不执行失效的初始 Skill', async () => {
+it('AH07 AH13 Rerun 继承仅启动，参数独立于草稿且不执行失效的初始 Skill', async () => {
   const user = userEvent.setup()
   const { calls } = mockHistoryLaunch({
     sourceTaskId: TASK.id,
@@ -1216,7 +1216,7 @@ describe('从 zone 发起 Chat：名称预览与阶段', () => {
     expect(dialog.queryByTestId('chat-create-success')).not.toBeInTheDocument()
   })
 
-  it('AH07 接入后明确拒绝初始 Skill，说明原因且不会自动重发', async () => {
+  it('AH07 AH13 接入后明确拒绝初始 Skill，说明原因且不会自动重发', async () => {
     const user = userEvent.setup()
     mockCreationFailure(
       creation('failed', {
@@ -1250,7 +1250,7 @@ describe('从 zone 发起 Chat：名称预览与阶段', () => {
     expect(screen.getByTestId('tab-files')).toHaveAttribute('aria-selected', 'true')
   })
 
-  it('AH07 改选 Space 后投递超时，仍显示实际位置，不宣称未发送或创建成功', async () => {
+  it('AH07 AH13 改选 Space 后投递超时，仍显示实际位置，不宣称未发送或创建成功', async () => {
     const user = userEvent.setup()
     mockCreationFailure(
       creation('failed', {
