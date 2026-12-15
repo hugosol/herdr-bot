@@ -55,11 +55,13 @@ test('P30 deleting a Map retains its Run and frozen workflow graph', async ({ pa
   expect(fs.existsSync(path.join(root, 'untouched.json'))).toBe(true)
   expect(inventory(directory)).toEqual(records)
 
-  await page.getByRole('tab', { name: 'workflow', exact: true }).click()
-  const retained = page.locator('a[href="#workflow/retained-run"]')
-  await expect(retained).toBeVisible()
-  await retained.click()
-  await expect(page.getByRole('group', { name: 'Map 依赖图' })).toContainText('独立审计')
+  // Legacy Runs are offline archives. The live graph is reopened in nativeScheduler.spec.ts.
+  await server!.restart()
+  await page.goto(`${server!.baseURL}?layout=expanded`)
+  await page.getByTestId('tab-scheduler').click()
+  await expect(page.locator('[data-map-file="untouched.json"]')).toBeVisible()
+  await expect(page.locator('[data-map-file="work.JSON"]')).toHaveCount(0)
+  expect(JSON.parse(fs.readFileSync(path.join(directory, 'map.json'), 'utf8'))).toEqual(map)
   expect(inventory(directory)).toEqual(records)
   expect(server!.herdrCalls()).toEqual([])
 })

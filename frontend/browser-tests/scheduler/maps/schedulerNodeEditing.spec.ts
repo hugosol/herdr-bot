@@ -553,6 +553,7 @@ test('modified node drafts confirm return, Map and page switches, application re
   const raw = '  ' + JSON.stringify(nodeContent(audit), null, 3) + '\n'
   for (const create of [true, false]) {
     await page.setViewportSize({ width: create ? 1280 : 390, height: create ? 900 : 844 })
+    if (!create) await expect(page.getByRole('button', { name: '展开导航' })).toBeVisible()
     for (const action of ['map', 'file', 'bot-tab', 'refresh', 'tab', 'keyboard-tab', 'server', 'browser']) {
       if (await page.getByTestId('server-back').isVisible()) await page.getByTestId('server-back').click()
       if (!create && !await page.getByRole('tab', { name: 'scheduler', exact: true }).count()) await page.getByRole('button', { name: '展开导航' }).click()
