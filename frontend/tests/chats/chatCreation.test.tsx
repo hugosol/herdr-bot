@@ -216,6 +216,30 @@ it('orchestrate:launch selects each new initialized Chat and keeps failed attemp
   expect(calls.filter(call => call.url === '/api/chats/orchestrate' && call.method === 'POST')).toHaveLength(4)
 })
 
+it('orchestrate:launch uses the latest Task default when zones arrive after selection', async () => {
+  const user = userEvent.setup()
+  const zones = Promise.withResolvers<Response>()
+  const preset = { ...TASK, agent: 'pi-durable', defaultZone: 'test/beta', model: 'pi-model', thinking: 'medium' }
+  const { calls } = mockFetch(url => {
+    if (url === '/api/zones') return zones.promise
+    if (url === '/api/tasks') return jsonResponse(200, {
+      tasks: [preset, { ...preset, id: 'second', name: 'Second', defaultZone: 'test/alpha' }],
+      options: { agents: ['pi-durable'], models: ['pi-model'], thinking: { 'pi-durable': { 'pi-model': ['medium'] } }, skills: [], suites: [] },
+    })
+    if (url === '/api/chats/preview') return jsonResponse(200, { ...PREVIEW, agent: 'pi-durable', taskId: 'second', taskName: 'Second' })
+    return jsonResponse(404, {})
+  })
+  render(<ChatCreationDialog orchestrateOnly useTaskDefaultZone onOrchestrateLaunched={vi.fn()} onClose={vi.fn()} />)
+  await user.selectOptions(screen.getByTestId('task'), await screen.findByRole('option', { name: /Second/ }))
+  await act(async () => zones.resolve(jsonResponse(200, { zones: [
+    { id: 'test/beta', path: 'C:\\work\\beta' }, { id: 'test/alpha', path: PREVIEW.zone },
+  ] })))
+  expect(screen.getByTestId('chat-zone')).toHaveValue('test/alpha')
+  expect(screen.getByTestId('chat-create-submit')).toBeEnabled()
+  expect(calls.filter(call => call.url === '/api/chats/preview').map(call => JSON.parse(call.body!)))
+    .toMatchObject([{ taskId: 'second', zone: 'test/alpha' }])
+})
+
 it('orchestrate:auth_errors displays a failed startup in the launch alert, not as an unknown result', async () => {
   // S1: a definitive HTTP failure must not read like a lost response; exercise
   // the existing launch form and its real HTTP consumer at their network seam.
