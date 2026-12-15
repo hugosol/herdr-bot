@@ -8,21 +8,24 @@ use std::os::windows::{ffi::OsStrExt, fs::OpenOptionsExt};
 use std::os::windows::io::{AsHandle, AsRawHandle, BorrowedHandle, FromRawHandle, OwnedHandle};
 use std::path::Path;
 use std::ptr::{null, null_mut};
+use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{
     DUPLICATE_SAME_ACCESS, DuplicateHandle, ERROR_INSUFFICIENT_BUFFER, ERROR_SHARING_VIOLATION,
-    HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation, WAIT_OBJECT_0, WAIT_TIMEOUT,
+    ERROR_INVALID_PARAMETER, ERROR_MORE_DATA, HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows_sys::Win32::System::JobObjects::{
-    CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
+    CreateJobObjectW, IsProcessInJob, JOB_OBJECT_LIMIT_ACTIVE_PROCESS, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JOBOBJECT_BASIC_PROCESS_ID_LIST, JobObjectBasicProcessIdList,
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectBasicAccountingInformation,
     JobObjectExtendedLimitInformation, QueryInformationJobObject, SetInformationJobObject,
     TerminateJobObject,
 };
 use windows_sys::Win32::System::Threading::{
     CREATE_NO_WINDOW, CREATE_SUSPENDED, CreateProcessW, DeleteProcThreadAttributeList,
-    EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess, InitializeProcThreadAttributeList,
+    EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess, GetProcessId, InitializeProcThreadAttributeList,
+    OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
     LPPROC_THREAD_ATTRIBUTE_LIST, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROC_THREAD_ATTRIBUTE_JOB_LIST,
     PROCESS_INFORMATION, ResumeThread, STARTF_USESTDHANDLES, STARTUPINFOEXW,
     UpdateProcThreadAttribute, WaitForSingleObject,
@@ -35,6 +38,7 @@ pub struct WindowsOwnedRuntime {
     job: OwnedHandle,
     process: OwnedHandle,
     _lease: Option<StorageLease>,
+    releasing: Mutex<Option<Vec<OwnedHandle>>>,
     pub stdin: Option<PipeWriter>,
     pub stdout: Option<PipeReader>,
     pub stderr: Option<PipeReader>,
@@ -126,7 +130,10 @@ impl WindowsOwnedRuntime {
         let initial_thread = unsafe { OwnedHandle::from_raw_handle(process.hThread) };
         let process = unsafe { OwnedHandle::from_raw_handle(process.hProcess) };
         drop((attributes, child_in, child_out, child_err));
-        let runtime = Self { job, process, _lease: lease, stdin: Some(stdin), stdout: Some(stdout), stderr: Some(stderr) };
+        let runtime = Self {
+            job, process, _lease: lease, releasing: Mutex::new(None),
+            stdin: Some(stdin), stdout: Some(stdout), stderr: Some(stderr),
+        };
         if let Some(lease) = runtime._lease.as_ref() {
             // The writer must keep the share denial after backend death. Do
             // not mark the file inheritable, even briefly: another simultaneous
@@ -162,6 +169,14 @@ impl WindowsOwnedRuntime {
     /// An error does not confirm release; the caller can retain ownership.
     pub fn release(&self, timeout: Duration) -> io::Result<()> {
         let started = Instant::now();
+        // Windows can remove terminating processes from Job accounting before
+        // their handles signal. Pin descendants before termination, including
+        // across a timeout and a subsequent explicit release of this same Chat.
+        let mut releasing = self.releasing.lock().unwrap();
+        if releasing.is_none() {
+            set_job_limits(&self.job, true)?;
+            *releasing = Some(hold_descendants(&self.job, &self.process)?);
+        }
         // SAFETY: The private, live Job identifies only this runtime's tree.
         win32(unsafe { TerminateJobObject(self.job.as_raw_handle(), 1) })?;
         loop {
@@ -176,7 +191,11 @@ impl WindowsOwnedRuntime {
             })?;
             let remaining = timeout.saturating_sub(started.elapsed());
             if info.ActiveProcesses == 0 {
-                return wait_for_exit(&self.process, remaining);
+                wait_for_exit(&self.process, remaining)?;
+                for child in releasing.as_ref().unwrap() {
+                    wait_for_exit(child, timeout.saturating_sub(started.elapsed()))?;
+                }
+                return Ok(());
             }
             if remaining.is_zero() {
                 return Err(io::Error::new(io::ErrorKind::TimedOut, "未确认 Chat 进程树退出"));
@@ -199,15 +218,70 @@ fn create_job() -> io::Result<OwnedHandle> {
         return Err(io::Error::last_os_error());
     }
     let job = unsafe { OwnedHandle::from_raw_handle(raw) };
+    set_job_limits(&job, false)?;
+    Ok(job)
+}
+
+fn set_job_limits(job: &OwnedHandle, closing: bool) -> io::Result<()> {
     let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
     // Neither explicit nor silent breakaway is allowed.
     limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-    // SAFETY: The buffer matches the class and size; `job` owns the live handle.
+    if closing {
+        // No member can start another child between enumeration and termination:
+        // as long as a potential parent is alive, the sole slot is occupied.
+        limits.BasicLimitInformation.LimitFlags |= JOB_OBJECT_LIMIT_ACTIVE_PROCESS;
+        limits.BasicLimitInformation.ActiveProcessLimit = 1;
+    }
+    // SAFETY: The buffer matches the class and size; job owns the live handle.
     win32(unsafe {
-        SetInformationJobObject(raw, JobObjectExtendedLimitInformation,
+        SetInformationJobObject(job.as_raw_handle(), JobObjectExtendedLimitInformation,
             (&limits as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(), size_of_val(&limits) as u32)
-    })?;
-    Ok(job)
+    })
+}
+
+fn hold_descendants(job: &OwnedHandle, root: &OwnedHandle) -> io::Result<Vec<OwnedHandle>> {
+    // The process list is a pair of DWORD counts followed by pointer-sized IDs.
+    const HEADER: usize = std::mem::offset_of!(JOBOBJECT_BASIC_PROCESS_ID_LIST, ProcessIdList) / size_of::<usize>();
+    let mut ids = vec![0usize; HEADER + 8];
+    let count = loop {
+        let bytes = size_of_val(ids.as_slice());
+        // SAFETY: pointer-aligned storage includes the header and trailing array.
+        let result = win32(unsafe {
+            QueryInformationJobObject(job.as_raw_handle(), JobObjectBasicProcessIdList,
+                ids.as_mut_ptr().cast(), bytes as u32, null_mut())
+        });
+        // SAFETY: the allocation is large enough for the fixed portion, and all
+        // fields are integers initialized even on ERROR_MORE_DATA.
+        let list = unsafe { &*ids.as_ptr().cast::<JOBOBJECT_BASIC_PROCESS_ID_LIST>() };
+        match result {
+            Ok(()) => break list.NumberOfProcessIdsInList as usize,
+            Err(error) if error.raw_os_error() == Some(ERROR_MORE_DATA as i32) => {
+                ids.resize(HEADER + list.NumberOfAssignedProcesses as usize, 0);
+            }
+            Err(error) => return Err(error),
+        }
+    };
+    // SAFETY: the original process handle is retained for the life of the Job.
+    let root_pid = unsafe { GetProcessId(root.as_raw_handle()) } as usize;
+    let mut children = Vec::new();
+    for &pid in &ids[HEADER..HEADER + count] {
+        if pid == root_pid { continue; }
+        // SAFETY: request only observation rights; a member may already have
+        // exited, and a reused PID must not attach an unrelated process.
+        let raw = unsafe { OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, 0, pid as u32) };
+        if raw.is_null() {
+            let error = io::Error::last_os_error();
+            if error.raw_os_error() == Some(ERROR_INVALID_PARAMETER as i32) { continue; }
+            return Err(error);
+        }
+        // SAFETY: OpenProcess returned a new handle, owned until dropped below.
+        let process = unsafe { OwnedHandle::from_raw_handle(raw) };
+        let mut member = 0;
+        // SAFETY: both handles and the output parameter remain live for this call.
+        win32(unsafe { IsProcessInJob(raw, job.as_raw_handle(), &mut member) })?;
+        if member != 0 { children.push(process); }
+    }
+    Ok(children)
 }
 
 struct Attributes<'a> {
@@ -254,7 +328,7 @@ fn wait_for_exit(process: &OwnedHandle, timeout: Duration) -> io::Result<()> {
     // SAFETY: `process` remains live and non-pseudo throughout the wait.
     match unsafe { WaitForSingleObject(process.as_raw_handle(), timeout.as_millis().min(u32::MAX as u128 - 1) as u32) } {
         WAIT_OBJECT_0 => Ok(()),
-        WAIT_TIMEOUT => Err(io::Error::new(io::ErrorKind::TimedOut, "未确认 Chat 主进程退出")),
+        WAIT_TIMEOUT => Err(io::Error::new(io::ErrorKind::TimedOut, "未确认 Chat 进程退出")),
         _ => Err(io::Error::last_os_error()),
     }
 }
