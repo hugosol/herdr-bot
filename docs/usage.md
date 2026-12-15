@@ -167,6 +167,18 @@ App 模式下，`HERDR_APP_HOME` 指向所选窗口。新 Tab 中的启动包装
 
 `workspace_name` 是默认容器名称的唯一来源：TUI 匹配 Workspace label，App 匹配 Space name。发起和恢复时先按工作目录末级名称精确匹配；无法取名或确认没有匹配时才查找唯一默认容器。查询失败、名称歧义或默认容器不可用时不启动。它不是 zone 路径，也不是原生 Chat 身份。
 
+使用 TypeScript AgentHost 时，在服务配置中显式选择 App。例如配置文件位于仓库根目录时：
+
+```toml
+core.node = 'node'
+[core.agent_host]
+active = 'app'
+implementations.app.entry = 'agent-host/app.mts'
+implementations.app.config = { workspace_name = 'bot-playground', app_executable = 'herdr-app', core_executable = 'hc' }
+```
+
+把 `workspace_name` 改为本机已有的默认 Space 名称。两个可执行文件可省略以使用上面的 PATH 命令，也可填写绝对路径。使用安装了 Pi／OMP 的 npm 全局目录并确保它在服务的 PATH 中；OMP 还需要 Bun。新建与恢复都不会因为 App 创建 Tab 的回执丢失而再次启动。能确认启动不代表已取得会话接入资格。
+
 ### 原生 agent 提醒
 
 TUI 的 Task 固定扩展向对应 Pane 报告 agent 状态；App 的 OMP／Pi 将原生 OSC 7501 写入所选 App Tab 的 core 终端，不加载 TUI 状态扩展。App 需要支持 OSC 7501 的 agent 与 core；OMP 保持 `terminal.programStatus` 启用（默认），Pi 默认与终端协商（不要设置 `PI_PROGRAM_STATUS=0`）。
