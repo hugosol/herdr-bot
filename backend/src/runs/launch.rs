@@ -369,7 +369,7 @@ pub(crate) async fn commit(state: AppState, id: String, approved: bool) -> Resul
             if !crate::pi_durable::native_map_runtime(&state) {
                 return Err(record_rejection(&state, &id, journal_error("未配置原生 pi-durable Map 运行环境。")));
             }
-            let start = SchedulerMap::Native { manager: config, map, definition: checked.run.map, input };
+            let start = SchedulerMap::Native { manager: config, map, definition: crate::pi_durable::native::map_definition(checked.run.map, &checked.run.zone_bindings), input };
             if deliberate_copy {
                 prelaunch::consume_durable(&state, &run_id, &id).await.map_err(|error| record_rejection(&state, &id, error))?;
             }

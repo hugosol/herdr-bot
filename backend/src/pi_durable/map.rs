@@ -20,7 +20,7 @@ pub(crate) fn check_map_runtime(state: &AppState) -> Result<(), &'static str> {
 pub(crate) fn supported_thinking(value: &str) -> bool { Thinking::parse(value).is_some() }
 
 pub(crate) enum SchedulerMap {
-    Native { manager: crate::runs::launch::ManagerConfig, map: String, definition: crate::scheduler::maps::WorkflowMap, input: crate::runs::launch::DurableInput },
+    Native { manager: crate::runs::launch::ManagerConfig, map: String, definition: Value, input: crate::runs::launch::DurableInput },
 }
 
 pub(super) enum MapStart {
@@ -32,7 +32,7 @@ pub(crate) async fn start_map(state: &AppState, id: &str, title: &str, task: &cr
     let runtime = Arc::clone(&state.pi_durable);
     let config = runtime.config.clone()?;
     let SchedulerMap::Native { manager, map, definition, input } = start;
-    let start = MapStart::Native { map, definition: native::map_definition(definition), request: input.input, parameters: input.parameters, files: input.files };
+    let start = MapStart::Native { map, definition, request: input.input, parameters: input.parameters, files: input.files };
     let (cwd, model, thinking, instructions) = (manager.cwd, manager.model, Thinking::parse(&manager.thinking)?, Some(manager.prompt));
     let runtime_kind = RuntimeKind::Native;
     let purpose = Some(Purpose::Manager);
