@@ -4,6 +4,8 @@ import {
   type Suite, type SuiteList, type SuitePackage,
 } from '../controllers/suiteController'
 import { createEditor, editPackage, hasChanges, packageChanges, type Editor } from './suiteDraft'
+import { NierButton } from '../app/NierButton'
+import { WorkbenchHeading } from '../app/Workbench'
 import { SuiteFields } from './SuiteFields'
 import './suites.css'
 
@@ -32,7 +34,7 @@ function SuiteCatalog({ data, scope, setScope, editing, busy, open, repair }: {
         const suites = data.suites.filter(suite => suite.harness === host)
         return <section className="suites-group" key={host} aria-label={`${harnessLabels[host]} 工具集`}>
           <header><h3>{harnessLabels[host]} 工具集</h3><span>{suites.length} 个 Suite</span></header>
-          {suites.length === 0 ? <p>尚未定义 Suite</p> : suites.map(suite => <button className="suites-row" key={suite.id} type="button" disabled={busy}
+          {suites.length === 0 ? <p>尚未定义 Suite</p> : suites.map(suite => <button className="work-option suites-row" key={suite.id} type="button" disabled={busy}
             aria-label={`${suite.name} · ${suite.id}`} aria-pressed={editing === suite.id} onClick={() => open(suite)}>
             <span className="suites-row-identity"><span className="suites-list-name">{suite.name}</span><span className="suites-host">{harnessLabels[host]}</span></span>
             <span className="suites-list-id">{suite.id}</span>
@@ -195,12 +197,11 @@ export function SuitesPanel({ active }: { active: boolean }) {
     })
   }
 
-  return <section className="suites-panel" aria-label="Suite 管理" data-detail={editor !== null || selected !== undefined}>
-    <header className="suites-toolbar suites-page-header">
-      <div><h1>Suite</h1><p className="suites-subtitle">按宿主组合 skill 与工具。</p></div>
-      <button ref={createButton} className={editor || selected ? undefined : 'suites-primary'} type="button" disabled={busy || !data} onClick={() => open()}>创建 Suite</button>
-      <button type="button" disabled={busy} onClick={reload}>重新读取 Suite</button>
-    </header>
+  return <section className="workbench suites-panel" aria-label="Suite 管理" data-detail={editor !== null || selected !== undefined}>
+    <WorkbenchHeading title="Suite" description="按宿主组合 skill 与工具。">
+      <NierButton ref={createButton} variant={editor || selected ? 'secondary' : 'primary'} disabled={busy || !data} onClick={() => open()}>创建 Suite</NierButton>
+      <NierButton variant="quiet" disabled={busy} onClick={reload}>重新读取 Suite</NierButton>
+    </WorkbenchHeading>
     {feedback && (feedback.kind === 'notice' ? <p role="status">{feedback.message}</p> : feedback.kind === 'check' ?
       <div className="suites-guidance" role="status">
         {feedback.warnings.length ? <><strong>本次检查发现以下问题</strong><ul>{feedback.warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul></> : '本次检查未发现问题。'}
@@ -215,15 +216,15 @@ export function SuitesPanel({ active }: { active: boolean }) {
     {!data && !feedback && <p role="status">正在读取 Suite…</p>}
     <div className="suites-layout">
       {data && <SuiteCatalog data={data} scope={scope} setScope={setScope} editing={editing} busy={busy} open={open} repair={id => edit(id, true)} />}
-      {selected && !editor && <section className="suites-overview" aria-label="Suite 概览">
-        <header className="suites-toolbar suites-editor-actions">
+      {selected && !editor && <section className="work-detail suites-overview" aria-label="Suite 概览">
+        <header className="work-actions suites-editor-actions">
           <div><h2 ref={editorTitle} tabIndex={-1}>{selected.name}</h2><code>{selected.id}</code></div>
-          <button className="suites-primary" type="button" disabled={busy} onClick={() => edit(selected.id, false)}>编辑 Suite</button>
-          <button type="button" disabled={busy} onClick={() => void run(async () => {
+          <NierButton variant="primary" disabled={busy} onClick={() => edit(selected.id, false)}>编辑 Suite</NierButton>
+          <NierButton disabled={busy} onClick={() => void run(async () => {
             const { warnings } = await checkSuite(selected.id)
             setFeedback({ kind: 'check', warnings })
-          })}>检查配置</button>
-          <button type="button" disabled={busy} onClick={() => closeEditor(true)}>返回 Suite 列表</button>
+          })}>检查配置</NierButton>
+          <NierButton disabled={busy} onClick={() => closeEditor(true)}>返回 Suite 列表</NierButton>
         </header>
         <div className="suites-overview-facts">
           <span className="suites-host">{harnessLabels[selected.harness]}</span><span>{selected.skills.length} skill 来源</span><span>{selected.extensions.length} extension</span>
@@ -242,14 +243,14 @@ export function SuitesPanel({ active }: { active: boolean }) {
           </div>) : <p className="scope-note">未配置原生文件。</p>}
         </section>}
       </section>}
-      {editor && <form className="suites-editor" onSubmit={save} aria-label="Suite 编辑">
+      {editor && <form className="work-detail suites-editor" onSubmit={save} aria-label="Suite 编辑">
         <fieldset disabled={busy}>
           <legend>{editor.source ? '查看 / 编辑 Suite' : '创建 Suite'}</legend>
-          <div className="suites-toolbar suites-editor-actions">
+          <div className="work-actions suites-editor-actions">
             <h2 ref={editorTitle} tabIndex={-1}>{editor.source ? editor.fields?.name ?? `修复 ${editor.id}` : '新工具集'}</h2>
-            <button type="submit" className="suites-primary" disabled={!dirty}>保存 Suite</button>
-            <button type="button" onClick={() => closeEditor(false)}>取消编辑</button>
-            <button type="button" onClick={() => closeEditor(true)}>返回 Suite 列表</button>
+            <NierButton type="submit" variant="primary" disabled={!dirty}>保存 Suite</NierButton>
+            <NierButton onClick={() => closeEditor(false)}>取消编辑</NierButton>
+            <NierButton onClick={() => closeEditor(true)}>返回 Suite 列表</NierButton>
           </div>
           {!editor.fields && <p className="suites-guidance">{data?.errors.find(error => error.id === editor.id)?.message ?? 'suite.json 无法加载，请修复原文。'}</p>}
           <SuiteFields editor={editor} onChange={setEditor} />

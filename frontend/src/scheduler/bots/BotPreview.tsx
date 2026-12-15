@@ -16,13 +16,13 @@ export function BotPreview({ bot, target, active, disabled, onToggleVisibility, 
     <p className="scheduler-filename scheduler-reference">{bot.id}</p>
     <EditableTitle key={bot.id} value={bot.name} label="Bot 名称" heading="h3" className="scheduler-text" active={active} disabled={disabled} onSave={onRename} />
     {target}
-    <button type="button" className="scheduler-bot-visibility" aria-label="visible" aria-pressed={bot.visible} disabled={disabled || !active}
+    <button type="button" className="scheduler-bot-visibility" aria-pressed={bot.visible} disabled={disabled || !active}
       title={`visible: ${bot.visible} · 点击切换并保存`} onClick={() => void onToggleVisibility()}>
-      <span className="scheduler-bot-visibility-square" aria-hidden="true" />visible <span>{String(bot.visible)}</span>
+      <span className="scheduler-bot-visibility-square" aria-hidden="true" />对 chief 可见（visible）<span aria-hidden="true">{String(bot.visible)}</span>
     </button>
     <nav className="scheduler-bot-sections" aria-label="Bot 内容分区">
       {documents.map(({ key, title }) => <button type="button" key={key} aria-pressed={section === key} onClick={() => setSection(key)}>{title}</button>)}
-      <button type="button" aria-pressed={section === 'raw'} onClick={() => setSection('raw')}>json</button>
+      <button type="button" aria-pressed={section === 'raw'} onClick={() => setSection('raw')}>查看 JSON</button>
     </nav>
     {documents.map(({ key, title }) => <section key={key} aria-label={title} hidden={section !== key}>
       <pre className="scheduler-text scheduler-prose">{bot[key]}</pre>

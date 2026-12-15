@@ -24,7 +24,62 @@ const page = {
   page: 1, pageSize: 50, total: 2, totalPages: 1,
 }
 
+function mockHistoryFetch(reply: (url: string, init?: RequestInit) => Promise<Response>) {
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    if (url === '/api/chats/orchestrate' && (init?.method ?? 'GET') === 'GET') return Response.json({ chats: [] })
+    return reply(url, init)
+  })
+}
+
+async function openHistory() {
+  const user = userEvent.setup()
+  await user.click(screen.getByRole('tab', { name: 'chat' }))
+  await user.click(screen.getByRole('button', { name: '查看历史会话' }))
+  return user
+}
+
 afterEach(() => vi.unstubAllGlobals())
+
+it('keeps memo drafts through a page filter and clears that filter on navigation', async () => {
+  const reads: string[] = []
+  mockHistoryFetch(async (url: string) => {
+    reads.push(url)
+    const second = url === '/api/chats/history?page=2'
+    const sessions = second ? [{ ...page.sessions[0], chatId: 'other', title: 'Another Chat', records: [] }] : page.sessions
+    return Response.json({ ...page, sessions, page: second ? 2 : 1, pageSize: 2, total: 3, totalPages: 2 })
+  })
+  render(<App />)
+  const user = await openHistory()
+  await user.click(await screen.findByRole('button', { name: '新增备忘' }))
+  await user.type(screen.getByLabelText('Original Chat的备忘'), '保留草稿')
+  const filter = screen.getByRole('searchbox', { name: '筛选本页' })
+  await user.type(filter, 'ungrouped')
+  expect(screen.queryByRole('cell', { name: 'Original Chat' })).toBeNull()
+  expect(screen.getByRole('cell', { name: 'Ungrouped record' })).toBeVisible()
+  await user.click(screen.getByRole('button', { name: '清空搜索' }))
+  expect(filter).toHaveFocus()
+  expect(screen.getByLabelText('Original Chat的备忘')).toHaveValue('保留草稿')
+  await user.type(filter, ' FORK-NATIVE ')
+  expect(screen.getByRole('cell', { name: 'Original Chat' })).toBeVisible()
+  expect(screen.queryByRole('cell', { name: 'Ungrouped record' })).toBeNull()
+  const bottom = screen.getByRole('navigation', { name: '历史分页（底部）' })
+  expect(bottom).toHaveTextContent('第 1 / 2 页 · 共 3 条')
+  await user.click(within(bottom).getByRole('button', { name: '下一页' }))
+  expect(await screen.findByRole('cell', { name: 'Another Chat' })).toBeVisible()
+  expect(screen.getByRole('region', { name: '历史会话' })).toHaveFocus()
+  await user.tab()
+  const lastFilter = screen.getByRole('searchbox', { name: '筛选本页' })
+  expect(lastFilter).toHaveFocus()
+  expect(lastFilter).toHaveValue('')
+  await user.type(lastFilter, 'original')
+  expect(screen.getByText('本页没有匹配的历史。请更换关键词或翻页。')).toBeVisible()
+  expect(screen.queryByRole('table', { name: '历史会话目录' })).toBeNull()
+  expect(screen.getByRole('navigation', { name: '历史分页（顶部）' })).toHaveTextContent('第 2 / 2 页 · 共 3 条')
+  await user.click(screen.getByRole('button', { name: '清空搜索' }))
+  expect(lastFilter).toHaveFocus()
+  expect(screen.getByRole('cell', { name: 'Another Chat' })).toBeVisible()
+  expect(reads.filter(url => url.startsWith('/api/chats/history'))).toEqual(['/api/chats/history?page=1', '/api/chats/history?page=2'])
+})
 
 // Page + HTTP seam (P12/P14): the catalog supplies independent records, not
 // a group-wide default. A sibling's facts must not appear on a record without them.
@@ -52,14 +107,13 @@ it('keeps distinguishing record facts visible and collapses independent configur
   }, {
     firstRecordedAt: now, records: [{ sessionId: 'second-ungrouped', agentType: 'omp', sessionName: 'Second ungrouped record', firstRecordedAt: now }],
   }] }
-  vi.stubGlobal('fetch', async (url: string) => {
+  mockHistoryFetch(async (url: string) => {
     if (url === '/api/chats/history?page=1') return Response.json(catalog)
     throw new Error(`Unexpected request ${url}`)
   })
   const source = new FakeSessionEventSource('/api/sessions/events')
   render(<App sessionFeed={createSseSessionFeed({ eventSourceFactory: () => source })} />)
-  const user = userEvent.setup()
-  await user.click(screen.getByRole('button', { name: '查看历史会话' }))
+  const user = await openHistory()
   const table = await screen.findByRole('table', { name: '历史会话目录' })
   const rows = within(table).getAllByRole('row').slice(1).map(row => within(row))
   expect(rows).toHaveLength(4)
@@ -116,7 +170,7 @@ it('shows normal Chat metadata without assigning it to branch actions', async ()
     ],
   }] }
   const resumeRequests: unknown[] = []
-  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+  mockHistoryFetch(async (url: string, init?: RequestInit) => {
     if (url === '/api/chats/history?page=1') return Response.json(catalog)
     if (url === '/api/chats/resume') {
       const selected = JSON.parse(String(init?.body))
@@ -128,8 +182,7 @@ it('shows normal Chat metadata without assigning it to branch actions', async ()
   })
   const source = new FakeSessionEventSource('/api/sessions/events')
   render(<App sessionFeed={createSseSessionFeed({ eventSourceFactory: () => source })} />)
-  const user = userEvent.setup()
-  await user.click(screen.getByRole('button', { name: '查看历史会话' }))
+  const user = await openHistory()
   const table = await screen.findByRole('table', { name: '历史会话目录' })
   const row = within(table).getAllByRole('row')[1]
   expect(row.querySelector('[data-label="名称"]')).toHaveTextContent(/^Chat title$/)
@@ -155,14 +208,13 @@ it('keeps a rootless Chat summary independent from its sole member and shows ung
     chatId, title: 'Chat display title', agentType: 'omp', originalWorkspaceName: 'Group workspace', firstRecordedAt: now,
     records: [{ sessionId: 'only', agentType: 'pi', sessionName: 'Sole native title', originalWorkspaceName: 'Sole workspace', firstRecordedAt: now }],
   }, page.sessions[1]] }
-  vi.stubGlobal('fetch', async (url: string) => {
+  mockHistoryFetch(async (url: string) => {
     if (url === '/api/chats/history?page=1') return Response.json(catalog)
     throw new Error(`Unexpected request ${url}`)
   })
   const source = new FakeSessionEventSource('/api/sessions/events')
   render(<App sessionFeed={createSseSessionFeed({ eventSourceFactory: () => source })} />)
-  const user = userEvent.setup()
-  await user.click(screen.getByRole('button', { name: '查看历史会话' }))
+  const user = await openHistory()
   const table = await screen.findByRole('table', { name: '历史会话目录' })
   const rows = within(table).getAllByRole('row').slice(1)
   expect(rows[0].querySelector('[data-label="名称"]')).toHaveTextContent('Chat display title')
@@ -181,7 +233,7 @@ it('keeps a rootless Chat summary independent from its sole member and shows ung
 })
 
 it('allows ordinary sibling Resume while retaining same-native exclusion across online and offline states', async () => {
-  vi.stubGlobal('fetch', async (url: string) => {
+  mockHistoryFetch(async (url: string) => {
     if (url === '/api/chats/history?page=1') return Response.json(page)
     throw new Error(`Unexpected request ${url}`)
   })
@@ -189,7 +241,7 @@ it('allows ordinary sibling Resume while retaining same-native exclusion across 
   render(<App sessionFeed={createSseSessionFeed({ eventSourceFactory: () => source })} />)
   const current = { chatId, sessionId: 'fork-native', agentType: 'omp', business: false, cwd, online: true }
   act(() => source.emit('snapshot', { sessions: [current], shutdown: { phase: 'none', serverTime: now, monitoredChatIds: [] } }))
-  await userEvent.setup().click(screen.getByRole('button', { name: '查看历史会话' }))
+  await openHistory()
   const [original, edited, pi] = (await screen.findAllByRole('listitem')).map(item => within(item))
   expect(original.getByRole('button', { name: 'Resume' })).toBeEnabled()
   expect(edited.getByRole('button', { name: 'Resume' })).toBeDisabled()
@@ -206,7 +258,7 @@ it('allows ordinary sibling Resume while retaining same-native exclusion across 
 
 it('offers actions per record, blocks Resume during retained registration and sends only the selected record afterward', async () => {
   const resumeRequests: unknown[] = []
-  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+  mockHistoryFetch(async (url: string, init?: RequestInit) => {
     if (url === '/api/chats/history?page=1') return Response.json({ ...page, sessions: [page.sessions[0], page.sessions[1]] })
     if (url === '/api/chats/resume') {
       resumeRequests.push(JSON.parse(String(init?.body)))
@@ -222,8 +274,7 @@ it('offers actions per record, blocks Resume during retained registration and se
   const current = { chatId, sessionId: 'fork-native', agentType: 'omp', cwd, online: true }
   render(<App sessionFeed={feed} />)
   act(() => source.emit('snapshot', { sessions: [current], shutdown: { phase: 'none', serverTime: now, monitoredChatIds: [] } }))
-  const user = userEvent.setup()
-  await user.click(screen.getByRole('button', { name: '查看历史会话' }))
+  const user = await openHistory()
   const records = await screen.findAllByRole('listitem')
   expect(records).toHaveLength(4)
   const [original, edited, pi, ungrouped] = records.map(record => within(record))

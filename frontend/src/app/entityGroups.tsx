@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 
 import { createPortal } from 'react-dom'
 import './entity-groups.css'
+import { NierButton } from './NierButton'
 
 export function useGroupRefresh() {
   const [revision, setRevision] = useState(0)
@@ -59,7 +60,10 @@ export function GroupButton({ name, group, names, disabled, onSave }: { name: st
         <input id={`${id}-new`} className="zone-form__input" value={value} disabled={busy} onChange={event => setValue(event.target.value)} aria-describedby={`${id}-help`} />
         <p id={`${id}-help`} className="zone-dialog__hint">区分大小写；非空，不能有首尾空白。</p>
         {error && <p role="alert">{error}</p>}
-        <div className="zone-dialog__actions"><button type="submit" className="zone-dialog__submit" disabled={busy}>保存新组名</button><button type="button" className="zone-dialog__cancel" disabled={busy} onClick={() => setOpened(false)}>取消</button></div>
+        <div className="zone-dialog__actions">
+          <NierButton type="submit" variant="primary" disabled={busy}>保存新组名</NierButton>
+          <NierButton disabled={busy} onClick={() => setOpened(false)}>取消</NierButton>
+        </div>
       </form>
     </dialog>, document.body)}
   </>

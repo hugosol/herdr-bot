@@ -256,9 +256,9 @@ export function createNativeWorkflow(sdk, context, options) {
       // Release only the failed registry entry, after the kernel has confirmed the crash.
       await expect(page.getByRole('heading', { name: '批准节点成果', exact: true })).toHaveCount(0)
       await page.getByRole('button', { name: '释放会话', exact: true }).click()
-      await expect(page.getByText('尚无打开的 orchestrate Chat。', { exact: true })).toBeVisible()
+      await expect(page.getByText('尚无打开的 Orchestrate Chat。', { exact: true })).toBeVisible()
       await page.getByRole('tab', { name: '历史', exact: true }).click()
-      const historyPanel = page.getByRole('region', { name: 'orchestrate 历史' })
+      const historyPanel = page.getByRole('region', { name: 'Orchestrate 历史' })
       await historyPanel.locator('summary').click()
       const resumedResponse = page.waitForResponse(response => response.url() === chatUrl + '/resume')
       await historyPanel.getByRole('button', { name: 'Resume Native handoff chief', exact: true }).click()
@@ -295,7 +295,7 @@ export function createNativeWorkflow(sdk, context, options) {
     await expect(retry).toBeEnabled()
     expect(lostStatus).toBe(200)
     await page.reload()
-    await activate(page.getByRole('tab', { name: 'orchestrate', exact: true }), touch)
+    await activate(page.getByRole('tab', { name: 'Orchestrate', exact: true }), touch)
     await activate(retry, touch)
     await expect(retry).toHaveCount(0)
     expect(answers).toHaveLength(2)
@@ -408,7 +408,7 @@ export function createNativeWorkflow(sdk, context, options) {
     const { chatId, runId } = identity
     expect(release.request().postDataJSON()).toEqual({ runId })
     expect(await release.json()).toMatchObject({ chatId, runId, outcome: 'released' })
-    await expect(page.getByText('尚无打开的 orchestrate Chat。', { exact: true })).toBeVisible()
+    await expect(page.getByText('尚无打开的 Orchestrate Chat。', { exact: true })).toBeVisible()
     expect(focusBodies).toEqual([
       { runId, conversationId: outer.conversationId },
       { runId, conversationId: inner.conversationId },

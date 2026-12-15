@@ -5,8 +5,11 @@ import App from './app/App'
 import { createSseSessionFeed } from './sessions/sseSessionFeed'
 import { createZoneWatchFeed } from './zones/zoneWatch'
 import './app/styles.css'
+import './sessions/sessions.css'
 import './tasks/tasks.css'
 import './app/nier.css'
+import './app/workbench.css'
+import './chats/chat-creation.css'
 
 const root = document.getElementById('root')
 if (!root) {

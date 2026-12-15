@@ -56,8 +56,11 @@ function shutdownFeed(initial: ShutdownView = NO_SHUTDOWN) {
 /** 关机命令的传输替身：记录每次请求的地址，并按用例给定的答复返回。 */
 function recordingFetch(reply: (url: string) => Promise<Response> | Response) {
   const calls: string[] = []
-  const fetchDouble = vi.fn(async (input: RequestInfo | URL) => {
+  const fetchDouble = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
+    if (url === '/api/chats/orchestrate' && (init?.method ?? 'GET') === 'GET') {
+      return jsonResponse(200, { chats: [] })
+    }
     calls.push(url)
     return reply(url)
   })
@@ -108,7 +111,7 @@ describe('手动关机走后端权威倒计时', () => {
     const user = userEvent.setup()
     render(<App sessionFeed={feed} />)
 
-    // 手动入口只在控制面板可见；页面默认停在会话列表。
+    // 手动入口只在控制面板可见。
     await user.click(screen.getByTestId('server-button'))
 
     // 确认页：返回是纯前端事件，不形成安排，也不发送开始／取消／清结果命令（P19、P42）。

@@ -64,7 +64,9 @@ function mockFetch(
       const method = init?.method ?? 'GET'
       calls.push({ url, method })
       return (
-        (await reply(url, method)) ??
+        (url.pathname === '/api/chats/orchestrate' && method === 'GET'
+          ? jsonResponse(200, { chats: [] })
+          : await reply(url, method)) ??
         jsonResponse(404, { code: 'unknown-endpoint', message: '未知请求' })
       )
     }),
@@ -81,7 +83,7 @@ afterEach(() => {
 })
 
 describe('跨流程回归：文件功能不改变既有行为', () => {
-  it('全局关机提醒在三个顶层 tab 都可见，切 tab 不取消安排', async () => {
+  it('全局关机提醒在 Orchestrate、会话列表、文件与控制面板都可见，切 tab 不取消安排', async () => {
     const sessions: SessionView[] = [
       {
         chatId: 'chat-one-id',
@@ -105,7 +107,11 @@ describe('跨流程回归：文件功能不改变既有行为', () => {
     const user = userEvent.setup()
     render(<App sessionFeed={feed} />)
 
-    // 默认会话列表：会话读取与全局关机提醒同时可见。
+    expect(screen.getByTestId('tab-orchestrate')).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByTestId('shutdown-countdown')).toBeVisible()
+    expect(screen.getByTestId('shutdown-takeover')).toBeVisible()
+
+    await user.click(screen.getByTestId('tab-sessions'))
     expect(screen.getByText('session-one')).toBeVisible()
     expect(screen.getByTestId('shutdown-countdown')).toBeVisible()
     expect(screen.getByTestId('shutdown-takeover')).toBeVisible()

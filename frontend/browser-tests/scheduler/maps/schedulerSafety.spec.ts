@@ -71,11 +71,13 @@ test('P18 P27 P28 business text and path parameters stay inert through preview e
     if (request.method() !== 'GET' || request.url().includes('/scheduler-canary')) unexpectedRequests.push(`${request.method()} ${request.url()}`)
   })
   await page.addInitScript(() => { window.schedulerEffects = [] })
-  const unchanged = async () => {
+  const unchanged = async (directory = 'Map 目录') => {
     for (const [file, bytes] of originals) expect(fs.readFileSync(file, 'utf8')).toBe(bytes)
     expect(unexpectedRequests).toEqual([])
     expect(await page.evaluate(() => window.schedulerEffects)).toEqual([])
-    await expect(page.getByRole('region', { name: 'Map 目录', exact: true }).locator('img, script, style, iframe')).toHaveCount(0)
+    const panel = page.getByRole('region', { name: directory, exact: true })
+    await expect(panel).toBeVisible()
+    await expect(panel.locator('img, script, style, iframe')).toHaveCount(0)
     await expect(page.locator('body')).not.toContainText('OUTSIDE CANARY MUST NEVER APPEAR IN PREVIEW')
     assertNoExecution()
   }
@@ -98,9 +100,9 @@ test('P18 P27 P28 business text and path parameters stay inert through preview e
       await details.getByRole('button', { name: title, exact: true }).click()
       await expect(details.getByRole('region', { name: title, exact: true })).toHaveText(value)
     }
-    await details.getByRole('button', { name: 'json', exact: true }).click()
+    await details.getByRole('button', { name: '查看 JSON', exact: true }).click()
     expect(JSON.parse(await details.getByLabel('Bot 原始定义').innerText())).toEqual(capability)
-    await unchanged()
+    await unchanged('Bot 目录')
     await page.getByTestId('tab-scheduler').click()
   }
   await page.getByRole('button', { name: html, exact: true }).click()

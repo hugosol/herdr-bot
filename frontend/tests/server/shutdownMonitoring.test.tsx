@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { act } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -46,6 +46,9 @@ function recordingFetch(reply: (url: string, body: string | null) => Promise<Res
   const calls: RecordedCall[] = []
   const fetchDouble = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
+    if (url === '/api/chats/orchestrate' && (init?.method ?? 'GET') === 'GET') {
+      return jsonResponse(200, { chats: [] })
+    }
     const body = typeof init?.body === 'string' ? init.body : null
     calls.push({ url, body })
     return reply(url, body)
@@ -430,11 +433,13 @@ describe('全局清空监听', () => {
   it('清空没有回应时说明未确认，且不自动重发', async () => {
     vi.useFakeTimers()
     const calls = recordingFetch(() => Promise.reject(new Error('连接中断')))
-    // 假定时器下不用 userEvent（它自己会等真实时钟）：直接渲染并派发原生 click。
+    // 假定时器下不用 userEvent（它自己会等真实时钟）。
     const { feed } = feedOf([WORKING], shutdownWith(['sess-1']))
     render(<App sessionFeed={feed} />)
 
-    screen.getByTestId('monitoring-clear').click()
+    fireEvent.click(screen.getByTestId('tab-sessions'))
+    expect(screen.getByTestId('monitoring-clear')).toBeVisible()
+    fireEvent.click(screen.getByTestId('monitoring-clear'))
     await act(async () => {
       await Promise.resolve()
       await Promise.resolve()
@@ -464,7 +469,9 @@ describe('监听命令的未确认与明确拒绝', () => {
     const { feed } = feedOf([WORKING])
     render(<App sessionFeed={feed} />)
 
-    screen.getByTestId('monitor-button').click()
+    fireEvent.click(screen.getByTestId('tab-sessions'))
+    expect(screen.getByTestId('monitor-button')).toBeVisible()
+    fireEvent.click(screen.getByTestId('monitor-button'))
     await act(async () => {
       await Promise.resolve()
       await Promise.resolve()

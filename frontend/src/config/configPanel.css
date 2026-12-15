@@ -1,59 +1,40 @@
-.config-panel__file {
-  margin-block: 1rem;
-  border: 1px solid var(--nier-line);
-}
-
+.config-index { display: flex; flex-wrap: wrap; min-width: 0; gap: 8px; }
+.config-index .nier-button { font-size: 13px; }
 .config-panel__path {
-  margin: 0;
-  padding: 0.75rem 1rem;
-  background: var(--nier-surface);
-  font: 600 0.9rem/1.5 var(--nier-code-font);
-  overflow-wrap: anywhere;
+  scroll-margin-top: 12px;
+  font-family: var(--nier-code-font);
 }
-
-.config-panel__tree {
-  min-width: 0;
-  padding: 0.5rem 0.75rem;
-  font: 0.875rem/1.5 var(--nier-code-font);
-  overflow-wrap: anywhere;
-}
-
+.config-panel__file > .config-panel__tree { padding: 8px 16px 12px; }
+.config-panel__tree { min-width: 0; font: 14px/1.5 var(--nier-code-font); }
 .config-panel__group > summary {
-  padding-block: 0.35rem;
-  color: var(--nier-detail-label);
+  box-sizing: border-box;
+  min-height: var(--inspector-row-height);
+  align-content: center;
+  padding: 6px 4px;
+  color: var(--nier-ink);
   cursor: pointer;
   font-weight: 600;
 }
-
-.config-panel__group > summary:focus-visible {
-  outline: 2px solid var(--nier-detail-label);
-  outline-offset: 2px;
-}
-
-.config-panel__group > .config-panel__tree {
-  margin-left: 0.4rem;
-  padding-block: 0;
-  border-left: 1px solid var(--nier-line);
-}
-
+.config-panel__group > summary::marker { color: var(--nier-detail-label); }
+.config-panel__file > .config-panel__tree > details + details { margin-top: 4px; border-top: 1px solid color-mix(in srgb, var(--nier-control) 55%, transparent); }
 .config-panel__value {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.15rem 0.65rem;
+  display: grid;
+  grid-template-columns: minmax(0, min(32%, 16rem)) minmax(0, 1fr);
+  gap: 0 16px;
+  padding: 4px 4px 4px var(--inspector-indent);
   margin: 0;
-  padding-block: 0.3rem;
 }
-
 .config-panel__value dt { color: var(--nier-detail-label); }
-.config-panel__value dt::after { content: ':'; }
-.config-panel__value dd { margin: 0; min-width: 0; white-space: pre-wrap; }
-
-.config-panel__notice {
-  margin: 0;
-  padding: 0.75rem 1rem;
-  color: var(--nier-muted);
-  overflow-wrap: anywhere;
+.config-panel__value dd { margin: 0; white-space: pre-wrap; }
+.config-panel__value dd:empty::after { content: '""'; color: var(--nier-muted); }
+@media (hover: hover) {
+  .config-panel__group > summary:hover, .config-panel__value:hover { background: var(--nier-surface); }
 }
-
-.config-panel__notice[role='alert'] { color: var(--nier-negative); }
-
+@media (max-width: 720px) {
+  .config-panel .inspector-actions { flex-basis: 100%; order: 2; }
+  .config-panel .inspector-meta { order: 0; flex: none; }
+  .config-panel__file > .config-panel__tree { padding: 4px 12px 12px; }
+  .config-panel__value { display: flex; flex-wrap: wrap; gap: 2px 8px; padding-block: 5px; }
+  .config-panel__value dt { flex: none; min-width: min(44%, 10rem); max-width: 100%; font-weight: 600; }
+  .config-panel__value dd { flex: 1 0 auto; max-width: 100%; }
+}

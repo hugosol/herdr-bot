@@ -1,0 +1,80 @@
+/* Session order comes from the feed tiers; keep one reading order at every width. */
+.session-board, .session-group { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.session-group__heading { margin: 0; color: var(--nier-warning); font-size: 16px; font-weight: 600; }
+.session-group--waiting { margin-bottom: 4px; }
+.session-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px 16px;
+  padding: 16px var(--nier-panel-pad);
+  overflow-wrap: anywhere;
+}
+.session-card.is-waiting { border-color: var(--nier-warning); }
+.session-card.is-offline { background: var(--nier-surface); border-style: dashed; border-color: var(--nier-line); }
+.session-card__head, .session-card__activity { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.session-card__name { font-size: 17px; font-weight: 600; }
+.session-card__dot { flex: none; width: 10px; height: 10px; border-radius: 50%; }
+.session-card__dot--online { background: var(--nier-positive); }
+.session-card__dot--offline { background: var(--nier-border); }
+.session-card__agent-type, .session-card__last-reported { color: var(--nier-muted); font-size: 13px; }
+.session-card__agent-type { font-family: var(--nier-code-font); }
+.session-card__state, .session-card__offline {
+  margin: 0;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--nier-surface);
+  color: var(--nier-muted);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.session-card__offline { background: var(--nier-ground); }
+.session-card__state[data-reported='last-reported'] { background: transparent; padding: 0; }
+.session-card__state[data-reported='current'][data-state='awaiting-input'] { background: var(--nier-warning-bg); color: var(--nier-warning); }
+.session-card__state[data-reported='current'][data-state='working'] { background: var(--nier-info-bg); color: var(--nier-info); }
+.session-card__meta {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, .8fr);
+  gap: 8px 20px;
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.session-card__meta div:nth-child(2):last-child { grid-column: span 2; }
+.session-card__meta dt { color: var(--nier-muted); font-size: 13px; }
+.session-card__meta dd { margin: 2px 0 0; }
+.session-card__cwd, .session-card__meta code { font: 14px/1.5 var(--nier-code-font); }
+.session-card__cwd { color: var(--nier-resource); }
+.session-card__monitoring { grid-column: 1 / -1; display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; }
+.session-card__monitoring .monitor-button[aria-pressed='true'] { border-color: var(--nier-warning); background: var(--nier-warning-bg); color: var(--nier-warning); }
+.monitor-note, .monitor-status, .monitoring-bar__status, .monitoring-bar__summary {
+  flex: 1 1 20rem;
+  color: var(--nier-warning);
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.55;
+}
+.monitor-status { color: var(--nier-negative); }
+.monitor-status[data-outcome='accepted'], .monitoring-bar__status[data-outcome='cleared'] { color: var(--nier-positive); }
+.monitoring-bar, .session-stale {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  padding: 12px var(--nier-panel-pad);
+  background: var(--nier-warning-bg);
+  border-radius: var(--nier-panel-radius);
+  color: var(--nier-warning);
+  font-size: 14px;
+  line-height: 1.55;
+}
+.monitoring-bar .monitoring-bar__clear { border-color: currentColor; color: var(--nier-warning); }
+@media (max-width: 700px) {
+  .session-card { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .session-card__meta { grid-template-columns: minmax(0, 1fr); }
+  .session-card__meta div:nth-child(2):last-child { grid-column: auto; }
+  .session-card__meta div { display: grid; grid-template-columns: 80px minmax(0, 1fr); gap: 8px; }
+  .session-card__meta dd { margin: 0; }
+  .monitor-button, .monitoring-bar__clear { width: 100%; }
+}

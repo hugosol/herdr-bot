@@ -74,7 +74,7 @@ test('orchestrate:history_resume opens persisted history, restores the same conv
       held.push(await holdNode(original.pid))
       const name = 'Browser history Chat'
       const pathFor = CHATS + '/' + original.chatId
-      const history = page.getByRole('region', { name: 'orchestrate 历史' })
+      const history = page.getByRole('region', { name: 'Orchestrate 历史' })
       const chatTab = page.getByRole('tab', { name, exact: true })
       const active = page.getByRole('tabpanel', { name, exact: true })
       const resume = async (expected: number) => {
@@ -92,7 +92,6 @@ test('orchestrate:history_resume opens persisted history, restores the same conv
       }
 
       await page.goto(server.baseURL)
-      await page.getByRole('tab', { name: 'orchestrate', exact: true }).click()
       await page.getByRole('tab', { name: '历史', exact: true }).click()
       await history.locator('summary').click()
       await expect(history.getByText(original.chatId, { exact: true })).toBeVisible()
@@ -101,7 +100,6 @@ test('orchestrate:history_resume opens persisted history, restores the same conv
       await expect(active.getByText('模型：fixture/mechanical', { exact: true })).toBeVisible()
       await expect(active.getByText('思考强度：off', { exact: true })).toBeVisible()
       await page.reload()
-      await page.getByRole('tab', { name: 'orchestrate', exact: true }).click()
       await expect(active.getByText('模型：fixture/mechanical', { exact: true })).toBeVisible()
       await expect(active.getByText('思考强度：off', { exact: true })).toBeVisible()
       const text = 'Persisted browser question'
@@ -139,7 +137,6 @@ test('orchestrate:history_resume opens persisted history, restores the same conv
 
       await server.restart()
       await page.goto(server.baseURL)
-      await page.getByRole('tab', { name: 'orchestrate', exact: true }).click()
       await page.getByRole('tab', { name: '历史', exact: true }).click()
       await history.getByRole('button', { name, exact: true }).click()
       await expect(history.getByText('Committed browser answer.')).toBeVisible()
@@ -251,7 +248,6 @@ test('orchestrate:interaction follows two real Chats across tab switches, stream
       })
       const { tasks } = await server.getTasks()
       await page.goto(server.baseURL)
-      await page.getByRole('tab', { name: 'orchestrate' }).click()
       const tab = (name: string) => page.getByRole('tab', { name, exact: true })
       const panel = (name: string) => page.getByRole('tabpanel', { name, exact: true })
       const draft = (name: string) => panel(name).getByRole('textbox', { name: '消息' })
@@ -334,7 +330,6 @@ test('orchestrate:interaction follows two real Chats across tab switches, stream
         const touch = await mobile.newPage()
         touch.on('request', recordFocus)
         await touch.goto(server.baseURL)
-        await touch.getByRole('tab', { name: 'orchestrate', exact: true }).tap()
         await touch.getByRole('button', { name: '切换会话' }).tap()
         await touch.getByRole('tab', { name: 'Alpha', exact: true }).tap()
         const alpha = touch.getByRole('tabpanel', { name: 'Alpha', exact: true })
@@ -480,14 +475,12 @@ test('orchestrate:reconnect refreshes, reconnects and reopens a real page withou
       let current = page
       try {
         const panel = () => current.getByRole('tabpanel', { name, exact: true })
-        const open = () => current.getByRole('tab', { name: 'orchestrate', exact: true }).click()
         const screenshot = async (stage: string) => {
           const output = testInfo.outputPath(stage + '.png')
           await current.screenshot({ path: output, fullPage: true })
           await testInfo.attach(stage, { path: output, contentType: 'image/png' })
         }
         await current.goto(relay.baseURL)
-        await open()
         await current.getByRole('button', { name: '发起 Chat' }).click()
         const dialog = current.getByTestId('chat-creation-dialog')
         await dialog.getByRole('combobox', { name: 'Task', exact: true }).selectOption(tasks.find(task => task.name === name)!.id)
@@ -516,7 +509,6 @@ test('orchestrate:reconnect refreshes, reconnects and reopens a real page withou
         expect(await nativeInputs()).toEqual([initial])
 
         await current.reload()
-        await open()
         await expect(panel().getByText(initial, { exact: true })).toBeVisible()
         await expect(panel().getByText(firstReply)).toBeVisible()
         await expectRun()
@@ -556,7 +548,6 @@ test('orchestrate:reconnect refreshes, reconnects and reopens a real page withou
         await current.close()
         current = await context.newPage()
         await current.goto(relay.baseURL)
-        await open()
         await expect(panel().getByText(firstReply)).toBeVisible()
         await expect(panel().getByText(toolReply)).toBeVisible()
         await expectTool()

@@ -662,6 +662,7 @@ async fn app_original_lookup_fault_never_falls_back_to_a_valid_default() {
         assert_eq!(response.status, 502, "{}", response.body);
         let body: Value = serde_json::from_str(&response.body).unwrap();
         assert_eq!(body["stage"], "workspace", "{fault}: {body}");
+        assert_eq!(body["message"], "恢复失败，无法查询 Herdr 目标位置。当前配置的默认 Space 为「bot-playground」。");
         assert_eq!(body["code"], code, "{fault}: {body}");
         assert_eq!(app.calls()[offset..].iter().map(|c| c["kind"].as_str().unwrap()).collect::<Vec<_>>(), ["ls"]);
         assert!(common::read_json_lines(&tui.path().join("invocations.jsonl")).is_empty());

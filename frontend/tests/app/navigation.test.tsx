@@ -9,19 +9,19 @@ beforeEach(() => {
 })
 
 describe('App navigation', () => {
-  it('orchestrate:launch places orchestrate before chat without changing the default on reload', async () => {
-    // P1/P45: inserting the entry first must not make it the default.
+  it('opens Orchestrate conversations first and returns there after reloading from Chat', async () => {
     const user = userEvent.setup()
     const page = render(<App />)
-    expect(within(screen.getByRole('tablist')).getAllByRole('tab').map(tab => tab.textContent)).toEqual(['orchestrate', 'chat', 'zone', 'trigger'])
-    await user.click(screen.getByRole('tab', { name: 'orchestrate' }))
-    expect(screen.getByRole('tab', { name: 'orchestrate' })).toHaveAttribute('aria-selected', 'true')
+    const nav = within(screen.getByRole('navigation', { name: '主导航' }))
+    expect(nav.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['Orchestrate', 'chat', 'zone', 'trigger'])
+    expect(nav.getByRole('tab', { selected: true })).toHaveAccessibleName('Orchestrate')
+    expect(screen.getByRole('tabpanel', { name: '对话' })).toBeVisible()
+    await user.click(nav.getByRole('tab', { name: 'chat' }))
+    expect(screen.getByTestId('panel-sessions')).toBeVisible()
     page.unmount()
     render(<App />)
-    expect(screen.getByRole('tab', { name: 'chat' })).toHaveAttribute('aria-selected', 'true')
-    expect(screen.getAllByRole('tabpanel')).toHaveLength(1)
-    expect(screen.getByTestId('panel-sessions')).toBeVisible()
-    expect(screen.getByTestId('panel-scheduler')).not.toBeVisible()
+    expect(screen.getByRole('tabpanel', { name: 'Orchestrate' })).toBeVisible()
+    expect(screen.getByTestId('panel-sessions')).not.toBeVisible()
   })
 
   it('retains native keyboard activation and wraps through visible entries', async () => {
@@ -36,11 +36,11 @@ describe('App navigation', () => {
     expect(screen.getByRole('tab', { name: 'trigger' })).toHaveFocus()
     expect(screen.getByRole('tabpanel', { name: 'trigger' })).toBeVisible()
     await user.keyboard('{ArrowRight}')
-    expect(screen.getByRole('tab', { name: 'orchestrate' })).toHaveFocus()
+    expect(screen.getByRole('tab', { name: 'Orchestrate' })).toHaveFocus()
     await user.keyboard('{ArrowLeft}')
     expect(screen.getByRole('tab', { name: 'trigger' })).toHaveFocus()
     await user.keyboard('{Home}')
-    expect(screen.getByRole('tab', { name: 'orchestrate' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tab', { name: 'Orchestrate' })).toHaveAttribute('aria-selected', 'true')
     await user.keyboard('{End}')
     expect(screen.getByRole('tab', { name: 'trigger' })).toHaveAttribute('aria-selected', 'true')
   })
@@ -95,7 +95,7 @@ describe('App navigation', () => {
     await user.click(screen.getByRole('tab', { name: 'scheduler' }))
     first.unmount()
     render(<App />)
-    expect(screen.getByRole('tab', { name: 'chat' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tab', { name: 'Orchestrate' })).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByRole('button', { name: '收起导航' })).toBeVisible()
   })
 
@@ -121,6 +121,6 @@ describe('App navigation', () => {
   it('keeps the application brand and the active page heading', () => {
     render(<App />)
     expect(screen.getByText('herdr-bot', { exact: true })).toBeVisible()
-    expect(screen.getByRole('heading', { level: 1, name: 'Chat' })).toBeVisible()
+    expect(screen.getByRole('heading', { level: 1, name: 'Orchestrate' })).toBeVisible()
   })
 })

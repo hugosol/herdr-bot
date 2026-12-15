@@ -94,7 +94,6 @@ test('orchestrate:tools displays compact real tool calls with expandable paramet
       })
       const { tasks } = await server.getTasks()
       await page.goto(server.baseURL)
-      await page.getByRole('tab', { name: 'orchestrate' }).click()
       await page.getByRole('button', { name: '发起 Chat' }).click()
       const dialog = page.getByTestId('chat-creation-dialog')
       await dialog.getByRole('combobox', { name: 'Task', exact: true }).selectOption(tasks.find(task => task.name === 'Owned tools')!.id)

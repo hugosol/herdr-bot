@@ -32,6 +32,7 @@ function mockTaskFetch(
     const method = init?.method ?? 'GET'
     const body = typeof init?.body === 'string' ? init.body : null
     calls.push({ url, method, body })
+    if (url === '/api/chats/orchestrate' && method === 'GET') return jsonResponse(200, { chats: [] })
     if (url === '/api/scheduler/bots') return loadBots()
     return url === '/api/zones' && method === 'GET' ? loadZones() : reply(url, method, body)
   })
@@ -102,6 +103,66 @@ it('Task 可见性筛选与按钮一致，详情跳转取消筛选，重新进�
   await vi.waitFor(() => expect(toggle).toHaveAttribute('aria-pressed', 'true'))
   await screen.findByRole('heading', { name: SECOND_TASK.name })
   expect(screen.queryByRole('heading', { name: TASK.name })).not.toBeInTheDocument()
+})
+
+it('组合搜索、Agent 和可见性后可用键盘清除空结果，且不开放隐藏 Task 的发起入口', async () => {
+  const user = userEvent.setup()
+  const review = { ...TASK, id: 'pi-review', agent: 'pi', name: '代码审查' }
+  mockTaskFetch(() => jsonResponse(200, { tasks: [TASK, SECOND_TASK, review], options: OPTIONS }), undefined,
+    () => jsonResponse(200, { bots: [{
+      id: 'hidden', name: 'hidden', task_id: TASK.id, visible: false,
+      when: '', description: '', input_rule: '', output_rule: '',
+    }] }))
+  render(<TasksPanel active editRequest={null} onEditRequestHandled={() => {}} />)
+  await screen.findByRole('heading', { name: review.name })
+  const query = screen.getByRole('searchbox', { name: '搜索 Task' })
+  const agent = screen.getByRole('combobox', { name: 'Agent' })
+  const toggle = screen.getByRole('button', { name: '仅显示 visible Task' })
+  await user.type(query, TASK.name)
+  expect(screen.getByText('显示 1 / 3 个 Task')).toBeVisible()
+  await user.selectOptions(agent, 'omp')
+  expect(screen.getByText('显示 0 / 3 个 Task')).toBeVisible()
+  expect(screen.getByText(/没有匹配的 Task/)).toBeVisible()
+  expect(screen.queryByTestId('task-empty')).not.toBeInTheDocument()
+  await user.tab()
+  expect(toggle).toHaveFocus()
+  await user.tab()
+  expect(screen.getByRole('button', { name: '清除筛选' })).toHaveFocus()
+  await user.keyboard('{Enter}')
+  expect(toggle).toHaveFocus()
+  expect(toggle).toHaveAttribute('aria-pressed', 'false')
+  expect(query).toHaveValue('')
+  expect(agent).toHaveValue('all')
+  expect(screen.getByText('显示 3 / 3 个 Task')).toBeVisible()
+  expect(screen.queryByRole('button', { name: '清除筛选' })).not.toBeInTheDocument()
+  const hidden = screen.getByRole('heading', { name: TASK.name }).closest('li')!
+  expect(within(hidden).queryByTestId('task-create-chat')).not.toBeInTheDocument()
+})
+
+it('编辑中的新组名只提交一次，等待回执时禁用操作，不推进 Task 步骤或覆盖草稿', async () => {
+  const user = userEvent.setup()
+  const { promise: pending, resolve: resolveGroup } = Promise.withResolvers<Response>()
+  const { calls } = mockTaskFetch((url, method) => {
+    if (method === 'PATCH') return pending
+    return url === '/api/tasks' ? jsonResponse(200, { tasks: [TASK], options: OPTIONS }) : jsonResponse(404, {})
+  })
+  render(<TasksPanel active editRequest={null} onEditRequestHandled={() => {}} />)
+  await user.click(await screen.findByTestId('task-edit'))
+  const editor = within(await screen.findByRole('dialog', { name: '编辑 Task' }))
+  await user.type(editor.getByTestId('task-name'), '草稿')
+  await user.click(editor.getByRole('button', { name: /审查（未分组）/ }))
+  const group = within(screen.getByRole('dialog', { name: /审查/ }))
+  await user.type(group.getByLabelText('新组名'), '开发{Enter}')
+  expect(group.getByRole('button', { name: '保存新组名' })).toBeDisabled()
+  expect(group.getByRole('button', { name: '取消' })).toBeDisabled()
+  expect(calls.filter(call => call.method !== 'GET')).toEqual([
+    { method: 'PATCH', url: `/api/tasks/${TASK.id}/group`, body: JSON.stringify({ group: '开发' }) },
+  ])
+  await act(async () => resolveGroup(jsonResponse(200, { tasks: [{ ...TASK, group: '开发' }], options: OPTIONS })))
+  expect(screen.queryByLabelText('新组名')).not.toBeInTheDocument()
+  expect(editor.getByRole('button', { name: /审查（开发）/ })).toBeEnabled()
+  expect(editor.getByTestId('task-name')).toHaveValue('审查草稿')
+  expect(editor.getByTestId('task-step')).toHaveTextContent('1 / 3')
 })
 
 it('Bot 关联未读到或读取失败时不显示发起按钮，仍可取消筛选管理 Task', async () => {

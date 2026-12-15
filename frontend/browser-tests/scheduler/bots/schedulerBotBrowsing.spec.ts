@@ -57,7 +57,7 @@ test('bot list sorts by descending mtime, breaks ties by filename, and reorders 
 
   const refreshed = new Date('2020-01-03T00:00:00Z')
   fs.utimesSync(path.join(bots, 'b.json'), refreshed, refreshed)
-  await page.getByRole('button', { name: 'refresh', exact: true }).click()
+  await page.getByRole('button', { name: '刷新全部', exact: true }).click()
   await expect(buttons).toHaveCount(3)
   for (const [index, name] of ['第二个同时间文件 · alpha', '最新文件 · middle', '第一个同时间文件 · zulu'].entries()) {
     await expect(buttons.nth(index)).toHaveAccessibleName(name)
@@ -125,7 +125,7 @@ test('P5 P35 selected preview diagnoses missing and damaged files then recovers 
   unchanged(botBytes)
 
   fs.renameSync(definition, saved)
-  await page.getByRole('button', { name: 'refresh', exact: true }).click()
+  await page.getByRole('button', { name: '刷新全部', exact: true }).click()
   await expect(preview).toHaveText('缺失共享 Bot：catalog-life')
   expect(await catalog()).toEqual({ bots: [healthy] })
   unchanged(null)
@@ -134,7 +134,7 @@ test('P5 P35 selected preview diagnoses missing and damaged files then recovers 
   fs.renameSync(saved, definition)
   const brokenBytes = '{ damaged JSON; DO NOT REPAIR\n'
   fs.writeFileSync(definition, brokenBytes)
-  await page.getByRole('button', { name: 'refresh', exact: true }).click()
+  await page.getByRole('button', { name: '刷新全部', exact: true }).click()
   await expect(preview).toHaveText('缺失共享 Bot：catalog-life')
   await expect(page.getByRole('region', { name: 'Bot 问题', exact: true })).toContainText('personal-name.json')
   await expect(page.getByRole('region', { name: 'Bot 问题', exact: true })).toContainText('结构无效')
@@ -145,7 +145,7 @@ test('P5 P35 selected preview diagnoses missing and damaged files then recovers 
   unchanged(brokenBytes)
 
   fs.writeFileSync(definition, botBytes)
-  await page.getByRole('button', { name: 'refresh', exact: true }).click()
+  await page.getByRole('button', { name: '刷新全部', exact: true }).click()
   await page.getByRole('button', { name: '人工核对能力 · catalog-life', exact: true }).click()
   await preview.getByRole('button', { name: 'description', exact: true }).click()
   await expect(preview.getByText('保留原始文本，不执行工作', { exact: true })).toBeVisible()

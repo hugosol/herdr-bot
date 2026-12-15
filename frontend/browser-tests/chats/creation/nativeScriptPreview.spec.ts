@@ -111,8 +111,6 @@ test('shows bounded live Script Bot output and recovers saved previews without e
     }
     const [success, failure] = await Promise.all([launch('success'), launch('failure')])
     await page.goto(endpoint + '?layout=expanded')
-    const enterOrchestrate = () => page.getByRole('tab', { name: 'orchestrate', exact: true }).click()
-    await enterOrchestrate()
     async function select(chat: { name: string }) {
       await page.getByRole('tab', { name: chat.name, exact: true }).click()
       return page.getByRole('tabpanel', { name: chat.name, exact: true })
@@ -169,12 +167,10 @@ test('shows bounded live Script Bot output and recovers saved previews without e
     expect(JSON.stringify(failed.workflow)).toContain('fixture-script-failure')
     expect(JSON.stringify(failed.workflow)).not.toContain(marker)
     await page.reload()
-    await enterOrchestrate()
     await expectOutput(await openPreviews(await select(success)), '执行已结束', lastLines('success', 'partial-done'))
 
     const [silent, crash, terminated] = await Promise.all([launch('silent'), launch('crash'), launch('terminated')])
     await page.reload()
-    await enterOrchestrate()
     const silentPanel = await select(silent)
     await expect(silentPanel.getByText('Collected business outcome.', { exact: true })).toBeVisible()
     for (const preview of await openPreviews(silentPanel)) await expect(preview).toContainText('无已保存的输出预览')
@@ -187,7 +183,6 @@ test('shows bounded live Script Bot output and recovers saved previews without e
     await expectOutput(crashPreviews, '正在跟踪', `${marker}crash-last-saved`)
     await server.restart()
     await page.reload()
-    await enterOrchestrate()
     await page.getByRole('tab', { name: '历史', exact: true }).click()
     async function history(chat: { name: string }) {
       await page.getByRole('button', { name: chat.name, exact: true }).click()

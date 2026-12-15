@@ -62,8 +62,11 @@ function terminal(phase: 'cancelled' | 'issued' | 'failed') {
 /** 关机命令的传输替身：记录每次请求的地址，并按用例给定的答复返回。 */
 function recordingFetch(reply: (url: string) => Promise<Response> | Response) {
   const calls: string[] = []
-  const fetchDouble = vi.fn(async (input: RequestInfo | URL) => {
+  const fetchDouble = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
+    if (url === '/api/chats/orchestrate' && (init?.method ?? 'GET') === 'GET') {
+      return jsonResponse(200, { chats: [] })
+    }
     calls.push(url)
     return reply(url)
   })
@@ -171,6 +174,7 @@ describe('重连首帧覆盖过期视图并保留增量语义（P29、P46）', (
   it('断线期间的会话与安排变化由首帧完整快照覆盖，之后仍是会话增量', () => {
     const calls = recordingFetch(() => jsonResponse(200, {}))
     const { source } = mountPage(0)
+    fireEvent.click(page(0).getByTestId('tab-sessions'))
 
     act(() => {
       source.emit('snapshot', {
@@ -256,7 +260,7 @@ describe('未确认的取消与传输故障（P28、P50）', () => {
     )
     const { source } = mountPage(0)
 
-    // 手动入口只在控制面板可见；页面默认停在会话列表。
+    // 手动入口只在控制面板可见。
     fireEvent.click(page(0).getByTestId('server-button'))
 
     // 开始意图没有回应：只标记未确认，一次请求。
@@ -367,6 +371,8 @@ describe('未确认与明确拒绝互不混淆（P47）', () => {
       source.emit('snapshot', { sessions: [wireSession('sess-a')], shutdown: idle() })
     })
 
+    fireEvent.click(page(0).getByTestId('tab-sessions'))
+    expect(page(0).getByTestId('monitor-button')).toBeVisible()
     fireEvent.click(page(0).getByTestId('monitor-button'))
     await flush()
 

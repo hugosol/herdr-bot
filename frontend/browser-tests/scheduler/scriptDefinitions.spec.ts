@@ -69,7 +69,7 @@ async function reopenBot(page: Page) {
   await page.reload()
   await page.getByTestId('tab-bot').click()
   await page.getByRole('button', { name: '独占脚本能力 · script-page-only', exact: true }).click()
-  await page.getByRole('button', { name: 'edit', exact: true }).click()
+  await page.getByRole('button', { name: '编辑 Bot', exact: true }).click()
 }
 
 // Approved S3 actual bundled Bot/scheduler page + S1 HTTP/file interface.
@@ -91,12 +91,12 @@ test(`P30 ${capability} is maintained and reloaded without copying Task or Map c
   fs.writeFileSync(path.join(maps, 'page-child.json'), JSON.stringify(child))
   await page.goto(`${server.baseURL}?layout=expanded`)
   await page.getByTestId('tab-bot').click()
-  await page.getByRole('button', { name: 'new', exact: true }).click()
+  await page.getByRole('button', { name: '新增 Bot', exact: true }).click()
   await page.getByLabel('Bot ID', { exact: true }).fill('script-page-only')
   const json = page.getByLabel('Bot 内容 JSON', { exact: true })
   await json.fill(JSON.stringify({ ...guides, script: capability }))
   expect(JSON.parse(await json.inputValue())).toEqual({ ...guides, script: capability })
-  await page.getByRole('button', { name: 'save', exact: true }).click()
+  await page.getByRole('button', { name: '保存 Bot', exact: true }).click()
   const preview = page.getByRole('region', { name: 'Bot 预览', exact: true })
   await expect(preview).toContainText(capability)
   for (const section of ['when', 'description', 'input_rule', 'output_rule']) {
@@ -121,7 +121,7 @@ test(`P30 ${capability} is maintained and reloaded without copying Task or Map c
   ]) {
     const raw = JSON.stringify(invalid, null, 2)
     await json.fill(raw)
-    await page.getByRole('button', { name: 'save', exact: true }).click()
+    await page.getByRole('button', { name: '保存 Bot', exact: true }).click()
     await expect(page.getByRole('alert')).toBeVisible()
     await expect(json).toHaveValue(raw)
     expect(await readBot(page)).toEqual(first)
@@ -134,13 +134,13 @@ test(`P30 ${capability} is maintained and reloaded without copying Task or Map c
     if (target === 'script') await json.fill(JSON.stringify({ ...guides, script: capability }))
     const expected = { ...guides, ...(target === 'task' ? { task_id: task.id } : target === 'map' ? { map_file: 'page-child.json' } : { script: capability }) }
     expect(JSON.parse(await json.inputValue())).toEqual(expected)
-    await page.getByRole('button', { name: 'save', exact: true }).click()
+    await page.getByRole('button', { name: '保存 Bot', exact: true }).click()
     await expect(preview).toBeVisible()
     expect((await readBot(page)).content).toEqual(expected)
     await reopenBot(page)
     expect(JSON.parse(await json.inputValue())).toEqual(expected)
   }
-  await page.getByRole('button', { name: 'cancel', exact: true }).click()
+  await page.getByRole('button', { name: '取消编辑', exact: true }).click()
   expect(await (await page.request.get(`${server.baseURL}/api/tasks`)).json()).toEqual(tasksBefore)
   expect(await (await page.request.get(`${server.baseURL}/api/scheduler/maps/page-child.json`)).json()).toMatchObject(child)
   expect(fs.readFileSync(path.join(maps, 'page-child.json'), 'utf8')).toBe(JSON.stringify(child))

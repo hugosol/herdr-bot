@@ -158,7 +158,7 @@ for (const agent of ['pi', 'omp'] as const) test(`scheduler starts and reopens a
     expect(launch.chat).toMatchObject({ purpose: 'manager', thinking: 'low' })
     const identity = launch.chat
     const chatUrl = `${endpoint}/api/chats/orchestrate/${identity.chatId}`
-    const orchestrateTab = page.getByRole('tab', { name: 'orchestrate', exact: true })
+    const orchestrateTab = page.getByRole('tab', { name: 'Orchestrate', exact: true })
     await expect(orchestrateTab).toHaveAttribute('aria-selected', 'true')
     await expect(page.getByRole('heading', { name: '确认 Bot 委派启动', exact: true })).toHaveCount(0)
     await expect.poll(() => server.herdrCalls().filter(call => call.kind === 'agent_start')).toEqual([
@@ -277,7 +277,6 @@ for (const agent of ['pi', 'omp'] as const) test(`scheduler starts and reopens a
     // P6: a real page refresh restores the focused conversation while the run
     // lives; the page does not fall back to the root body.
     await page.reload()
-    await page.getByRole('tab', { name: 'orchestrate', exact: true }).click()
     await expect(tree.getByRole('button', { name: 'Map manager ' + childMap, exact: true }))
       .toHaveAttribute('aria-current', 'true')
     await expect(tree.getByRole('button', { name: '根 conversation', exact: true })).not.toHaveAttribute('aria-current')
@@ -387,7 +386,7 @@ for (const agent of ['pi', 'omp'] as const) test(`scheduler starts and reopens a
     await expect(transcript).toContainText(followUpReply)
 
     await page.getByRole('button', { name: '释放会话', exact: true }).click()
-    await expect(page.getByText('尚无打开的 orchestrate Chat。', { exact: true })).toBeVisible()
+    await expect(page.getByText('尚无打开的 Orchestrate Chat。', { exact: true })).toBeVisible()
     fs.unlinkSync(path.join(maps, rootMap))
     const replay = await page.request.post(committed.url(), { data: { approved: true } })
     expect(replay.ok(), await replay.text()).toBe(true)
@@ -413,7 +412,7 @@ for (const agent of ['pi', 'omp'] as const) test(`scheduler starts and reopens a
     await observeCompletedChild()
     expect(server.herdrCalls().filter(call => call.kind === 'agent_start')).toHaveLength(1)
     await page.getByRole('button', { name: '释放会话', exact: true }).click()
-    await expect(page.getByText('尚无打开的 orchestrate Chat。', { exact: true })).toBeVisible()
+    await expect(page.getByText('尚无打开的 Orchestrate Chat。', { exact: true })).toBeVisible()
   } finally {
     await info.attach('provider-requests', { body: JSON.stringify(requests, null, 2), contentType: 'application/json' })
     await info.attach('backend-log', { body: server.diagnostics(), contentType: 'text/plain' })

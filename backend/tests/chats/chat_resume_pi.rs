@@ -105,12 +105,13 @@ async fn session_identity_fork_groups_pi_rejects_a_mismatched_session_header() {
 async fn default_workspace_must_resolve_uniquely_before_creating_any_target() {
     for (workspaces,behavior,code) in [
         (json!([]),json!({}),"workspace-not-found"),
-        (json!([{"workspace_id":"w1","label":"bot-playground"},{"workspace_id":"w2","label":"bot-playground"}]),json!({}),"workspace-ambiguous"),
+        (json!([{"workspace_id":"w1","label":"项目 A"},{"workspace_id":"w2","label":"项目 A"}]),json!({}),"workspace-ambiguous"),
         (json!([]),json!({"fail_workspace_list":true}),"herdr-command-failed"),
     ] {
         let root = TempDir::new("Pi workspace failure");
         let herdr = HerdrFixture::new("pi-workspace-failure");
-        let config = setup(&root,&herdr,None);
+        let mut config = setup(&root,&herdr,None);
+        config.herdr.workspace_name = "项目 A".into();
         herdr.set_workspaces(workspaces);
         herdr.set_behavior(behavior);
         let reply = resume(&config).await;
@@ -118,6 +119,11 @@ async fn default_workspace_must_resolve_uniquely_before_creating_any_target() {
         let body: Value = serde_json::from_str(&reply.body).unwrap();
         assert_eq!(body["stage"],"workspace");
         assert_eq!(body["code"],code);
+        let message = body["message"].as_str().unwrap();
+        assert!(message.contains("默认 Workspace") && message.contains("「项目 A」"), "{message}");
+        if code == "workspace-ambiguous" {
+            assert!(message.contains("重名"), "{message}");
+        }
         assert_eq!(herdr.calls().iter().map(|c| c["kind"].as_str().unwrap()).collect::<Vec<_>>(),["workspace_list"]);
         assert!(herdr.tabs().is_empty());
     }

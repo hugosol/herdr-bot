@@ -1,4 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { NierButton } from '../app/NierButton'
+import { NierTitleText } from '../app/NierTitleText'
 import { loadTriggerDocument, reloadTriggers, saveTrigger, type TriggerDocument } from '../controllers/triggerController'
 import { runWorkspaceName } from '../workflow/launch/RunLaunchFields'
 import { TriggerLaunchDialog } from './TriggerLaunchDialog'
@@ -44,14 +46,16 @@ export function TriggerPanel({ active }: { active: boolean }) {
     return () => abort.abort()
   }, [active])
 
+  // The first draft needs the full Bot catalog even when there are no saved rules.
+  const editableBots = !!draft || (state.kind === 'ready' && state.triggers.some(rule => rule.definition && rule.action))
   useEffect(() => {
     if (!active || state.kind !== 'ready') return
     const abort = new AbortController()
-    void readTriggerMetadata(state.triggers, abort.signal).then(value => {
+    void readTriggerMetadata(state.triggers, editableBots, abort.signal).then(value => {
       if (!abort.signal.aborted) setMetadata(value)
     })
     return () => abort.abort()
-  }, [active, state])
+  }, [active, state, editableBots])
 
   useLayoutEffect(() => {
     if (selection) heading.current?.focus()
@@ -110,24 +114,34 @@ export function TriggerPanel({ active }: { active: boolean }) {
     setFeedback(null)
   }
 
-  return <div className="triggers">
-    <div className="trigger-toolbar">
-      <h1 className="nier-page-title">Trigger</h1>
-      <button type="button" id={`${id}-create`} className="trigger-back" disabled={state.kind !== 'ready' || busy !== null || draft !== null} onClick={createTrigger}>新增 Trigger</button>
-      <button type="button" className="trigger-back" disabled={busy !== null || draft !== null} onClick={() => void updateDocument('reload')}>
-        {busy === 'reload' ? '正在加载规则……' : '重新加载规则'}
-      </button>
-    </div>
-    {!selected && <p className="scope-note">可新增或编辑规则。直接修改配置文件后，选择「重新加载规则」使更改生效。</p>}
-    {feedback && <p className={feedback.kind === 'error' ? 'zone-error' : 'trigger-notice'} role={feedback.kind === 'error' ? 'alert' : 'status'}>{feedback.text}</p>}
+  return <div className="triggers nier-form">
+    <header className="nier-toolbar trigger-toolbar">
+      <h1><NierTitleText>Trigger</NierTitleText></h1>
+      <div className="nier-toolbar-actions">
+        <NierButton variant="quiet" disabled={busy !== null || draft !== null} onClick={() => void updateDocument('reload')}>
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2 6M20 5v6h-6" /></svg>
+          {busy === 'reload' ? '正在加载规则……' : '重新加载规则'}
+        </NierButton>
+        <NierButton id={`${id}-create`} variant={selected ? 'secondary' : 'primary'} disabled={state.kind !== 'ready' || busy !== null || draft !== null} onClick={createTrigger}>
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14" /></svg>
+          新增 Trigger
+        </NierButton>
+      </div>
+    </header>
+    {feedback && !draft && <p data-success={feedback.kind === 'success' || undefined} className={feedback.kind === 'error' ? 'zone-error' : 'trigger-notice'} role={feedback.kind === 'error' ? 'alert' : 'status'}>{feedback.text}</p>}
     {state.kind === 'loading' && <p className="trigger-notice" role="status">正在读取 Trigger 配置……</p>}
     {state.kind === 'error' && <p className="zone-error" role="alert">{state.message}</p>}
     {metadata && metadata.errors.length > 0 && <div className="trigger-metadata-error" role="alert">
       <p>部分目标名称不可用。Trigger 配置仍可查看。</p>
       <ul>{metadata.errors.map((message, index) => <li key={index}>{message}</li>)}</ul>
     </div>}
-    {state.kind === 'ready' && (state.triggers.length === 0 ? !selected && <p className="trigger-notice">没有配置 Trigger。</p> :
-      <ul className="trigger-list" aria-label="Trigger 列表" hidden={!!selected}>
+    {state.kind === 'ready' && (state.triggers.length === 0 ? !selected && <div className="nier-sheet nier-empty">
+        <h2>没有配置 Trigger。</h2>
+        <p>设置触发时间，自动调用 Bot 或向 Chat 发送消息。</p>
+      </div> :
+      <div className="nier-sheet trigger-catalog" hidden={!!selected}>
+      <div className="trigger-columns" aria-hidden="true"><span>规则</span><span>状态</span><span>主动作与目标</span><span>触发条件</span></div>
+      <ul className="trigger-list" aria-label="Trigger 列表">
         {state.triggers.map(trigger => {
           const key = `${id}-${trigger.index}`
           const [name, fields] = conditionDetails(trigger.condition)
@@ -146,21 +160,22 @@ export function TriggerPanel({ active }: { active: boolean }) {
             </button>
           </li>
         })}
-      </ul>)}
-    {selected && <section className="trigger-detail" aria-labelledby={`${id}-detail`}>
-      <button type="button" className="trigger-back" disabled={busy !== null} onClick={() => { cancelEdit(); setSelection(null) }}>← 返回 Trigger 列表</button>
-      <div className="trigger-detail-heading">
+      </ul>
+      </div>)}
+    {!selected && <p className="trigger-hint">修改配置文件后，请重新加载规则。</p>}
+    {selected && <section className="nier-sheet trigger-detail" aria-labelledby={`${id}-detail`}>
+      <NierButton variant="quiet" disabled={busy !== null} onClick={() => { cancelEdit(); setSelection(null) }}>← 返回 Trigger 列表</NierButton>
+      <div className="trigger-detail-heading" data-creating={draft?.kind === 'create' || undefined}>
         <h2 id={`${id}-detail`} tabIndex={-1} ref={heading}>{selected.title}</h2>
-        <TriggerStatus status={selected.status} />
-        {draft && <span className="trigger-draft-status">未保存</span>}
-        {!draft && selected.definition && selected.condition && state.kind === 'ready' && <button type="button" className="trigger-back" disabled={busy !== null} onClick={() => {
+        {draft ? <span className="trigger-draft-status">未保存</span> : <TriggerStatus status={selected.status} />}
+        {!draft && selected.definition && selected.condition && state.kind === 'ready' && <NierButton variant="primary" disabled={busy !== null} onClick={() => {
           if (!selected.definition || !selected.condition) return
           setFeedback(null)
           const action: DraftAction = selected.action?.kind === 'message' && selected.action.target
             ? { type: 'send_message', target: selected.action.target, input: selected.action.input ?? '' }
             : { type: 'call_bot', configuration: selected.definition.action }
           setDraft({ kind: 'edit', revision: state.revision, trigger: selected, enabled: selected.status === 'enabled', condition: selected.condition, definition: selected.definition, action })
-        }}>编辑规则</button>}
+        }}>编辑规则</NierButton>}
       </div>
       {selected.invalid && <p className="zone-error" role="alert">配置无效：{selected.invalid.message}</p>}
       <div className="trigger-detail-grid">
@@ -189,9 +204,11 @@ export function TriggerPanel({ active }: { active: boolean }) {
           </select></label>
           {draft.action.type === 'send_message' && <MessageControls action={draft.action} onChange={action => setDraft({ ...draft, action })} />}
         </fieldset>}
-        {draft?.action.type !== 'send_message' && <ActionDetails action={currentAction ?? null} metadata={metadata} />}
+        {draft?.action.type === 'call_bot' && !botConfiguration
+          ? <p className="trigger-prompt">选择 Bot 并配置发起参数后，即可保存规则。</p>
+          : draft?.action.type !== 'send_message' && <ActionDetails action={currentAction ?? null} metadata={metadata} />}
         {draft?.action.type === 'call_bot' && <div className="trigger-actions">
-          <button type="button" className="trigger-back" disabled={!metadata || busy !== null} onClick={() => setLaunchOpen(true)}>编辑发起配置</button>
+          <NierButton variant={botConfiguration ? 'secondary' : 'primary'} disabled={!metadata || busy !== null} onClick={() => setLaunchOpen(true)}>编辑发起配置</NierButton>
           {!metadata && <p role="status">正在读取 Bot 与发起选项……</p>}
         </div>}
       </section>
@@ -210,12 +227,13 @@ export function TriggerPanel({ active }: { active: boolean }) {
         <pre aria-labelledby={`${id}-raw`}>{JSON.stringify(selected.invalid.raw, null, 2)}</pre>
       </section>}
       {draft && <div className="trigger-actions trigger-save-actions">
+        {feedback?.kind === 'error' && <p className="zone-error" role="alert">{feedback.text}</p>}
         <p>保存后生效，不会立即执行动作。</p>
-        <button type="button" className="trigger-back" disabled={busy !== null} onClick={cancelEdit}>取消编辑</button>
-        <button type="button" className="zone-register" disabled={busy !== null || (draft.action.type === 'call_bot' ? !botConfiguration
+        <NierButton disabled={busy !== null} onClick={cancelEdit}>取消编辑</NierButton>
+        <NierButton variant="primary" disabled={busy !== null || (draft.action.type === 'call_bot' ? !botConfiguration
           : draft.action.target.type === 'chat' && !draft.action.target.chat_id.trim())} onClick={() => void updateDocument('save')}>
           {busy === 'save' ? '正在保存……' : '保存规则'}
-        </button>
+        </NierButton>
       </div>}
     </section>}
     {active && launchOpen && draft && metadata && currentAction?.kind === 'bot' && <TriggerLaunchDialog action={currentAction} metadata={metadata}
@@ -255,7 +273,7 @@ function MessageControls({ action, onChange }: { action: SendMessage; onChange: 
     </select></label>
     {action.target.type === 'chat' && <label>Chat ID<input className="zone-form__input" value={action.target.chat_id}
       onChange={event => onChange({ ...action, target: { type: 'chat', chat_id: event.target.value } })} /></label>}
-    <label>消息正文<textarea className="trigger-message-input" rows={8} value={action.input}
+    <label>消息正文<textarea className="zone-form__input trigger-message-input" rows={8} value={action.input}
       onChange={event => onChange({ ...action, input: event.target.value })} /></label>
   </>
 }

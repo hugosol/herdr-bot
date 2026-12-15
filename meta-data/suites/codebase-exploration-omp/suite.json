@@ -5,7 +5,8 @@
     "${features.suite.skills.wayfinder_skills}",
     "${features.suite.skills.wayfinder}/dependent-skills/codebase-exploration",
     "${features.suite.skills.expert_translate}",
-    "${features.suite.skills.pdf_book_translate}"
+    "${features.suite.skills.pdf_book_translate}",
+    "${features.suite.skills.zephinel}"
   ],
   "extensions": [
     "${core.chat.toolkit}/entrypoints/omp-auto/codebase-tools.ts"
