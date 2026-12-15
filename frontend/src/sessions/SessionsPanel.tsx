@@ -111,6 +111,8 @@ function SessionCard({ session, waiting, monitoring }: SessionCardProps) {
         ) : null}
       </div>
       <dl className="session-card__meta">
+        <div><dt>输入</dt><dd>{session.deliverable ? '可投递' : '不可投递'}</dd></div>
+        <div><dt>轮次</dt><dd>{session.roundSequence ?? '—'}</dd></div>
         <div><dt>工作目录</dt><dd className="session-card__cwd" data-testid="session-cwd">{session.cwd}</dd></div>
         <div><dt>原生会话 ID</dt><dd><code data-testid="session-native-id">{session.sessionId}</code></dd></div>
         {session.model?.trim() && <div><dt>模型</dt><dd data-testid="session-model">{session.model}</dd></div>}

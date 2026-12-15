@@ -87,7 +87,7 @@ fn assert_view_shape(view: &Value) {
         assert!(
             matches!(
                 key.as_str(),
-                "chatId" | "sessionId" | "sessionName" | "agentType" | "cwd" | "model" | "online" | "state" | "business"
+                "chatId" | "sessionId" | "sessionName" | "agentType" | "cwd" | "model" | "online" | "state" | "business" | "deliverable" | "roundSequence"
             ),
             "会话视图不得出现契约外的字段：{key}（视图：{view}）"
         );
@@ -171,6 +171,44 @@ async fn connect_upgrades_to_a_read_only_stream_whose_first_frame_is_the_retryin
     connection
         .assert_no_named_frame_within(Duration::from_millis(300))
         .await;
+}
+
+// AH06 / S3: registration advertises availability, never an address. A short
+// round between identical states must still reach both live and new readers.
+#[tokio::test]
+async fn ah06_input_capability_and_rounds_belong_to_this_registration() {
+    let server = SseServer::start().await;
+    let receiver = common::reserve_high_loopback();
+    let port = receiver.local_addr().unwrap().port();
+    let mut stream = server.connect().await;
+    stream.next_frame().await.named("snapshot");
+    let chat = common::ChatCredentials::register(server.server.addr(), "input", json!({
+        "cwd":"C:/work", "agentType":"omp", "inputPort":port
+    })).await;
+    let frame = stream.next_frame().await;
+    assert!(!frame.raw.contains(&chat.token) && !frame.raw.contains("inputPort"));
+    let view = upsert_session(&frame);
+    assert_eq!(view["deliverable"], true);
+    assert_eq!(view["roundSequence"], 0);
+    for (kind, sequence) in [("state", 1), ("heartbeat", 2)] {
+        let data = json!({"value":"awaiting-input", "roundSequence":sequence});
+        server.event(&chat, kind, Some(data.clone())).await;
+        assert_eq!(upsert_session(&stream.next_frame().await)["roundSequence"], sequence);
+        server.event(&chat, "heartbeat", Some(data)).await;
+    }
+    let snapshot = server.connect().await.next_frame().await;
+    assert_eq!(snapshot_sessions(&snapshot)[0]["roundSequence"], 2);
+    assert!(!snapshot.raw.contains(&chat.token) && !snapshot.raw.contains("inputPort"));
+    let history = common::get_over_tcp(server.server.addr(), "/api/chats/history").await;
+    assert_eq!(history.status, 200);
+    assert!(!history.body.contains(&chat.token) && !history.body.contains("inputPort"));
+    server.event(&chat, "unregister", None).await;
+    stream.next_frame().await.named("remove");
+    server.register("input", "C:/work").await;
+    let new_view = upsert_session(&stream.next_frame().await);
+    assert_eq!(new_view["online"], true);
+    assert_eq!(new_view["deliverable"], false);
+    assert_eq!(new_view["roundSequence"], 0);
 }
 
 #[tokio::test]

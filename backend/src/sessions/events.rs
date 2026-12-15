@@ -25,6 +25,8 @@ pub(crate) enum SessionEvent {
 pub(crate) struct RegisterData {
     #[serde(flatten)]
     native: NativeFacts,
+    #[serde(default, deserialize_with = "input_port")]
+    input_port: Option<std::num::NonZeroU16>,
     original_workspace_id: Option<String>,
     launch: Option<LaunchCorrelation>,
     #[serde(default)]
@@ -56,6 +58,11 @@ struct NativeFacts {
     pid: Option<u32>,
 }
 
+// Absence means reporting only. An explicit null, zero or address is not a port.
+fn input_port<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<std::num::NonZeroU16>, D::Error> {
+    std::num::NonZeroU16::deserialize(d).map(Some)
+}
+
 impl NativeFacts {
     fn validate(&self, session_id: &str) -> Result<(), SessionEventError> {
         if session_id.trim().is_empty() || self.cwd.trim().is_empty() || !matches!(self.agent_type.as_str(), "omp" | "pi") {
@@ -71,12 +78,12 @@ impl NativeFacts {
 }
 
 #[derive(Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct HeartbeatData { value: Option<StateValue> }
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct HeartbeatData { value: Option<StateValue>, round_sequence: Option<u64> }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct StateData { value: StateValue }
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct StateData { value: StateValue, round_sequence: Option<u64> }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -163,7 +170,7 @@ async fn verify_launch_role(state: &AppState, chat_id: &str, role: LaunchRole, a
 }
 
 async fn register(state: &AppState, session_id: String, data: RegisterData) -> Result<SessionEventAccepted, SessionEventError> {
-    let RegisterData { native, launch, original_workspace_id, fork_sources, extra, business } = data;
+    let RegisterData { native, input_port, launch, original_workspace_id, fork_sources, extra, business } = data;
     if !extra.is_empty() { return Err(SessionEventError::InvalidNativeSession); }
     native.validate(&session_id)?;
     let admission = match launch {
@@ -231,7 +238,7 @@ async fn register(state: &AppState, session_id: String, data: RegisterData) -> R
             }),
         };
         let row = SessionRow {
-            chat_id: chat_id.clone(), token: token.clone(), managed, business,
+            chat_id: chat_id.clone(), token: token.clone(), managed, business, input_port, round_sequence: 0,
             session_id, cwd: native.cwd, session_name: native.session_name, agent_type: native.agent_type,
             session_file: native.session_file, model: native.model, pid: native.pid, state: None,
             last_seen: now, online: true, registered_at: now, stamp,
@@ -248,10 +255,10 @@ async fn register(state: &AppState, session_id: String, data: RegisterData) -> R
 }
 
 async fn apply(state: &AppState, event: SessionEvent, credentials: Credentials<'_>) -> Result<(), SessionEventError> {
-    enum Change { Status(Option<StateValue>), Session(SessionData), Remove }
+    enum Change { Status(Option<StateValue>, Option<u64>), Session(SessionData), Remove }
     let (chat_id, online_required, change) = match event {
-        SessionEvent::Heartbeat { chat_id, data } => (chat_id, false, Change::Status(data.value)),
-        SessionEvent::State { chat_id, data } => (chat_id, true, Change::Status(Some(data.value))),
+        SessionEvent::Heartbeat { chat_id, data } => (chat_id, false, Change::Status(data.value, data.round_sequence)),
+        SessionEvent::State { chat_id, data } => (chat_id, true, Change::Status(Some(data.value), data.round_sequence)),
         SessionEvent::Session { chat_id, data } => (chat_id, true, Change::Session(data)),
         SessionEvent::Unregister { chat_id } => (chat_id, false, Change::Remove),
         _ => unreachable!("bootstrap events handled separately"),
@@ -259,7 +266,7 @@ async fn apply(state: &AppState, event: SessionEvent, credentials: Credentials<'
     if credentials.chat_id != chat_id { return Err(SessionEventError::InvalidCredentials); }
     let _business_authorization_guard = match change {
         Change::Session(_) | Change::Remove => Some(state.chief.membership.lock().await),
-        Change::Status(_) => None,
+        Change::Status(..) => None,
     };
     let sessions = &state.sessions;
     let mut inner = sessions.inner.lock().await;
@@ -276,7 +283,11 @@ async fn apply(state: &AppState, event: SessionEvent, credentials: Credentials<'
     let row = inner.rows.get_mut(&generation).expect("authorized row");
     let mut changed = !sessions.policy.is_online(row.last_seen, now);
     match change {
-        Change::Status(value) => {
+        Change::Status(value, round_sequence) => {
+            if let Some(sequence) = round_sequence && sequence > row.round_sequence {
+                row.round_sequence = sequence;
+                changed = true;
+            }
             if let Some(managed) = &mut row.managed { managed.acknowledge(); }
             if let Some(value) = value {
                 changed |= row.state != Some(value);
@@ -295,6 +306,8 @@ async fn apply(state: &AppState, event: SessionEvent, credentials: Credentials<'
             changed |= row.cwd != native.cwd || row.session_name != native.session_name || row.model != native.model;
             if row.pid != native.pid {
                 row.stamp.native_revision += 1;
+                changed |= row.input_port.take().is_some() || row.round_sequence != 0;
+                row.round_sequence = 0;
                 changed |= row.state.take().is_some();
                 if let Some(managed) = row.managed.take() { managed.revoke(); }
             }

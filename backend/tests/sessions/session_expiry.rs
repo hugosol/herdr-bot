@@ -11,6 +11,152 @@
 
 #[path = "../common/mod.rs"]
 mod common;
+#[path = "../common/input_receiver.rs"]
+mod input_receiver;
+
+use common::ChatCredentials;
+use herdr_bot::sessions::input::{InputError, Recipient};
+use input_receiver::Receiver;
+
+// AH06: even an authenticated success beyond the response budget is not
+// trustworthy. An authenticated rejection remains distinct from uncertainty.
+#[tokio::test]
+async fn ah06_only_bounded_authenticated_receipts_decide_the_outcome() {
+    let server = LifecycleServer::start().await;
+    let mut receiver = Receiver::start().await;
+    let chat = ChatCredentials::register(server.server.addr(), "receipt", json!({
+        "cwd":"C:/work", "agentType":"pi", "inputPort":receiver.port()
+    })).await;
+    for (result, expected) in [
+        (json!({"status":"rejected","reason":"not ready"}), InputError::Rejected),
+        (json!({"status":"unknown"}), InputError::Unknown),
+        (json!({"status":"submitted","reason":"x".repeat(65536)}), InputError::Unknown),
+    ] {
+        let (outcome, received) = tokio::join!(
+            server.sessions.send_input(Recipient::Chat(&chat.chat_id), "bounded"),
+            async { receiver.next().await.respond(&chat, result.to_string().as_bytes()) }
+        );
+        assert_eq!(received["input"], "bounded");
+        assert_eq!(outcome, Err(expected));
+        receiver.assert_empty();
+    }
+}
+
+// AH06 / S3: a different listener occupies the registered port before the
+// first send. It cannot read the text, steal credentials or forge success.
+#[tokio::test]
+async fn ah06_reused_port_gets_no_plaintext_or_credentials_and_cannot_acknowledge() {
+    use axum::{Router, body::Bytes, http::{HeaderMap, Uri}};
+    let server = LifecycleServer::start().await;
+    let reserved = common::reserve_high_loopback();
+    let address = reserved.local_addr().unwrap();
+    let chat = ChatCredentials::register(server.server.addr(), "retired", json!({
+        "cwd":"C:/work", "agentType":"omp", "inputPort":address.port()
+    })).await;
+    let (tx, mut calls) = tokio::sync::mpsc::unbounded_channel();
+    drop(reserved);
+    let _replacement = TestServer::start_app_on(address, Router::new().fallback(
+        move |uri: Uri, headers: HeaderMap, body: Bytes| async move {
+            tx.send((uri, headers, body)).unwrap();
+            r#"{"status":"submitted"}"#
+        }
+    )).await;
+    let target = Recipient::Chat(&chat.chat_id);
+    let secret = "sensitive input for the intended receiver only";
+    assert_eq!(server.sessions.send_input(target, secret).await, Err(InputError::Unknown));
+    let (uri, headers, body) = calls.try_recv().unwrap();
+    assert_eq!(uri, "/input");
+    for forbidden in [secret, &chat.token] {
+        let contains = |bytes: &[u8]| bytes.windows(forbidden.len()).any(|part| part == forbidden.as_bytes());
+        assert!(!headers.values().any(|value| contains(value.as_bytes())));
+        assert!(!contains(&body));
+    }
+    // JSON escaping pushes the complete encrypted request past 8 MiB.
+    assert_eq!(server.sessions.send_input(target, &"\0".repeat(1_400_000)).await, Err(InputError::Rejected));
+    assert_accepted(&server.event(&chat, "unregister", None).await);
+    assert_eq!(server.sessions.send_input(target, secret).await, Err(InputError::Unavailable));
+    assert!(calls.is_empty(), "no retry, probe, oversized request or send after unregister");
+}
+
+// AH06 / P25: availability never changes the identity selected for a Chat.
+// The healthy ordinary peer is a positive control before and after business occupancy.
+#[tokio::test]
+async fn ah06_business_input_is_exclusive_even_while_offline_or_unavailable() {
+    let server = LifecycleServer::start().await;
+    let addr = server.server.addr();
+    let mut ordinary = Receiver::start().await;
+    let mut business = Receiver::start().await;
+    let root = ChatCredentials::register(addr, "root", json!({
+        "cwd":"C:/work", "agentType":"pi", "inputPort":ordinary.port()
+    })).await;
+    let sessions = &server.sessions;
+    let chat = Recipient::Chat(&root.chat_id);
+    let role = Recipient::Business(&root.chat_id);
+    assert_eq!(sessions.send_input(role, "role only").await, Err(InputError::Unavailable));
+    let (sent, received) = tokio::join!(sessions.send_input(chat, "first"), async { ordinary.next().await.accept(&root) });
+    assert_eq!(sent, Ok(()));
+    assert_eq!(received["input"], "first");
+    let mut data = json!({"agentType":"pi", "cwd":"C:/work", "business":true,
+        "forkSources":[{"kind":"fork", "sessionId":"role", "parentSessionId":"root"}]});
+    let missing = ChatCredentials::register(addr, "role", data.clone()).await;
+    assert_eq!(missing.chat_id, root.chat_id);
+    assert_eq!(sessions.send_input(chat, "missing port").await, Err(InputError::Unavailable));
+    assert_accepted(&server.event(&missing, "unregister", None).await);
+    data["inputPort"] = json!(business.port());
+    let owner = ChatCredentials::register(addr, "role", data).await;
+    for target in [chat, role] {
+        let (sent, received) = tokio::join!(sessions.send_input(target, "business"), async { business.next().await.accept(&owner) });
+        assert_eq!(sent, Ok(()));
+        assert_eq!(received["sessionId"], "role");
+    }
+    server.advance(Duration::from_secs(11));
+    assert_accepted(&server.event(&root, "heartbeat", None).await);
+    assert_eq!(session_of(&server.read_sessions().await, "role")["deliverable"], false);
+    assert_eq!(sessions.send_input(chat, "offline").await, Err(InputError::Unavailable));
+    assert_accepted(&server.event(&owner, "heartbeat", None).await);
+    let (lost, ()) = tokio::join!(sessions.send_input(chat, "lost"), async { drop(business.next().await) });
+    assert_eq!(lost, Err(InputError::Unknown));
+    assert_accepted(&server.event(&owner, "unregister", None).await);
+    let (sent, received) = tokio::join!(sessions.send_input(chat, "last"), async { ordinary.next().await.accept(&root) });
+    assert_eq!(sent, Ok(()));
+    assert_eq!(received["input"], "last");
+    ordinary.assert_empty();
+    business.assert_empty();
+}
+
+// AH06 / S2 + S3: two manual siblings are ambiguous, but the exact
+// (agent, session) must still work even when another agent shares the ID.
+#[tokio::test]
+async fn ah06_exact_native_input_never_uses_a_sibling_or_another_agent() {
+    let server = LifecycleServer::start().await;
+    let addr = server.server.addr();
+    let mut selected = Receiver::start().await;
+    let other = Receiver::start().await;
+    let root = ChatCredentials::register(addr, "root", json!({
+        "cwd":"C:/work", "agentType":"omp", "inputPort":other.port()
+    })).await;
+    ChatCredentials::register(addr, "same", json!({
+        "cwd":"C:/work", "agentType":"pi", "inputPort":other.port()
+    })).await;
+    let fork = ChatCredentials::register(addr, "same", json!({
+        "cwd":"C:/work", "agentType":"omp", "inputPort":selected.port(),
+        "forkSources":[{"kind":"fork","sessionId":"same","parentSessionId":"root"}]
+    })).await;
+    assert_eq!(root.chat_id, fork.chat_id);
+    let sessions = &server.sessions;
+    let chat = Recipient::Chat(&root.chat_id);
+    assert_eq!(sessions.send_input(chat, "ambiguous").await, Err(InputError::Unavailable));
+    let exact = Recipient::Session { agent_type: "omp", session_id: "same" };
+    let (sent, received) = tokio::join!(sessions.send_input(exact, "only this fork"), async {
+        selected.next().await.accept(&fork)
+    });
+    assert_eq!(sent, Ok(()));
+    assert_eq!(received, json!({"agentType":"omp","sessionId":"same","chatId":root.chat_id,"input":"only this fork"}));
+    assert_accepted(&server.event(&fork, "unregister", None).await);
+    assert_eq!(sessions.send_input(exact, "retired").await, Err(InputError::Unavailable));
+    selected.assert_empty();
+    other.assert_empty();
+}
 
 use std::fs;
 use std::path::Path;
