@@ -329,7 +329,12 @@ impl History {
                     && record.session_id == selected.session_id && record.chat_id.as_deref() == Some(&selected.chat_id))
                     || catalog.chats.iter().filter(|chat| chat.chat_id == selected.chat_id).count() != 1
                     || catalog.sessions.iter().filter(|record| record.agent_type == agent_type && record.session_id == session_id).count() > 1
-                    || index.and_then(|index| catalog.sessions[index].chat_id.as_ref()).is_some_and(|chat| chat != &selected.chat_id)
+                    || index.is_some_and(|index| {
+                        let record = &catalog.sessions[index];
+                        record.chat_id.as_ref().is_some_and(|chat| chat != &selected.chat_id)
+                            || record.session_file.iter().chain(&record.startup_identity_path).any(|saved|
+                                session_file.is_none_or(|actual| !crate::herdr::launch::same_launch_path(saved, actual)))
+                    })
                     || catalog.chats.iter().any(|chat| chat.chat_id != selected.chat_id && chat.root.as_ref()
                         .is_some_and(|root| root.agent_type == agent_type && root.session_id == session_id))
                 {
@@ -355,9 +360,12 @@ impl History {
             let mut changed = index.is_none();
             changed |= update(&mut record.chat_id, chat_id.as_deref());
             let session_file = valid_text(session_file).filter(|file| Path::new(file).is_absolute());
-            // A launch-verified file anchors its original cwd across recovery/reconnect.
+            // A resumed continuation may run in another directory without moving
+            // its historical record. First discovery still records the actual cwd.
             let anchored = record.launch_options.is_some() && record.session_file.is_some();
-            if !anchored || record.cwd.is_none() { changed |= update(&mut record.cwd, Some(cwd)); }
+            if record.cwd.is_none() || (!anchored && restore.is_none()) {
+                changed |= update(&mut record.cwd, Some(cwd));
+            }
             if !anchored { changed |= update(&mut record.session_file, session_file); }
             changed |= update(&mut record.session_name, session_name);
             let launch = launch.filter(|_| record.launch_options.is_none());

@@ -18,7 +18,7 @@ fn config(root: &TempDir, herdr: &HerdrFixture) -> herdr_bot::Config {
 fn history(config: &herdr_bot::Config, kind: &str, id: &str, file: Option<&Path>) {
     std::fs::write(&config.sessions.history_file, json!({"version":1,
         "chats":[{"chatId":"history-chat","firstRecordedAt":123}],
-        "sessions":[{"chatId":"history-chat","sessionId":id,"sessionName":"Same name","agentType":kind,"cwd":file.and_then(Path::parent),"firstRecordedAt":123,"sessionFile":file}]
+        "sessions":[{"chatId":"history-chat","sessionId":id,"sessionName":"Same name","agentType":kind,"cwd":config.sessions.history_file.parent(),"firstRecordedAt":123,"sessionFile":file}]
     }).to_string()).unwrap();
 }
 fn agent(kind: &str, reference_kind: &str, value: &str, workspace: &str, tab: &str, pane: &str) -> Value {
@@ -389,7 +389,7 @@ async fn native_path_matches_saved_id_and_focuses_only_the_admitted_pane() {
 // Public HTTP + literal CLI evidence: cwd fallback must never manufacture a
 // native identity, write historical metadata, or submit a continuation prompt.
 #[tokio::test]
-async fn unavailable_cwd_restores_exact_native_identity_in_configured_default_workspace() {
+async fn ah20_unavailable_cwd_restores_exact_native_identity_in_configured_default_directory() {
     for kind in ["omp", "pi"] {
         for scenario in ["missing", "deleted", "file", "unproven-worktree", "wrong-identity", "invalid-actual-cwd"] {
             let root = TempDir::new("resume cwd fallback");
@@ -401,7 +401,8 @@ async fn unavailable_cwd_restores_exact_native_identity_in_configured_default_wo
             std::fs::create_dir(&old).unwrap();
             std::fs::remove_dir(&old).unwrap();
             if scenario == "file" { std::fs::write(&old, "not a directory").unwrap(); }
-            let actual = root.path().join("Herdr selected actual cwd");
+            let actual = root.path().join("global resume directory");
+            config.sessions.default_resume_directory = Some(actual.clone());
             std::fs::create_dir(&actual).unwrap();
             let native = root.path().join("original native.jsonl");
             let native_bytes = format!("{}\n", json!({"type":"session","version":3,"id":"native-fallback-exact","cwd":old}));
@@ -417,7 +418,7 @@ async fn unavailable_cwd_restores_exact_native_identity_in_configured_default_wo
                 {"workspace_id":"w-default","label":"Configured default"},
                 {"workspace_id":"w-decoy","label":"bot-playground","focused":true}
             ]));
-            let mut behavior = json!({"default_cwd":actual,"native_session":{"agent":kind,"source":format!("herdr:{kind}"),"kind":"path","value":native}});
+            let mut behavior = json!({"default_cwd":root.path(),"native_session":{"agent":kind,"source":format!("herdr:{kind}"),"kind":"path","value":native}});
             if scenario == "wrong-identity" { behavior["native_session"] = json!({"agent":kind,"source":format!("herdr:{kind}"),"kind":"id","value":"different-native"}); }
             if scenario == "invalid-actual-cwd" { behavior["native_cwd"] = json!(root.path().join("missing actual cwd")); }
             herdr.set_behavior(behavior);
@@ -427,7 +428,7 @@ async fn unavailable_cwd_restores_exact_native_identity_in_configured_default_wo
             let calls = herdr.calls();
             let tab = calls.iter().find(|c| c["kind"] == "tab_create").unwrap();
             assert_eq!(tab["workspace"], "w-default", "{kind}/{scenario}: {body}");
-            assert!(!tab["argv"].as_array().unwrap().contains(&json!("--cwd")));
+            assert!(tab["argv"].as_array().unwrap().windows(2).any(|pair| pair == [json!("--cwd"), json!(actual)]));
             let start = calls.iter().find(|c| c["kind"] == "agent_start").unwrap();
             assert_connect_only(start, kind, json!(native));
             assert!(!calls.iter().any(|c| c["kind"] == "agent_prompt"));
@@ -446,7 +447,7 @@ async fn unavailable_cwd_restores_exact_native_identity_in_configured_default_wo
                 assert_eq!(herdr.chat_registration("native-fallback-exact").chat_id, "history-chat");
                 let actual_cwd = body["actualCwd"].as_str().unwrap();
                 assert!(common::same_path(Path::new(actual_cwd), &actual));
-                assert_eq!(body["message"], format!("原工作目录不可用，已在 `{actual_cwd}` 恢复。未记录会话环境配置，使用了默认环境。"));
+                assert_eq!(body["message"], format!("原工作目录不可用，已在全局缺省恢复目录 `{actual_cwd}` 恢复。目标为默认 Workspace「Configured default」。未记录会话环境配置，使用了默认环境。"));
                 let started = common::read_json_lines(&herdr.path().join("started.jsonl"));
                 assert!(common::same_path(Path::new(started[0]["actual_cwd"].as_str().unwrap()), &actual));
             }
@@ -460,9 +461,10 @@ async fn unavailable_cwd_restores_exact_native_identity_in_configured_default_wo
 async fn fallback_registration_keeps_the_original_task_history_directory() {
     let root = TempDir::new("resume fallback registration");
     let herdr = HerdrFixture::new("resume fallback registration");
-    let config = config(&root, &herdr);
+    let mut config = config(&root, &herdr);
     let old = root.path().join("missing historical checkout");
     let actual = root.path().join("native default directory");
+    config.sessions.default_resume_directory = Some(actual.clone());
     std::fs::create_dir(&actual).unwrap();
     let file = root.path().join("native.jsonl");
     let native = format!("{}\n", json!({"type":"session","id":"resume-existing","cwd":old}));
@@ -605,6 +607,7 @@ async fn app_resume_selects_only_the_current_hosts_space_and_directory() {
         let cwd = if has_cwd { root.path().to_path_buf() } else { root.path().join("deleted checkout") };
         let actual = if has_cwd { cwd.clone() } else { root.path().join("App selected cwd") };
         if !has_cwd {
+            config.sessions.default_resume_directory = Some(actual.clone());
             std::fs::create_dir(&actual).unwrap();
             let git = std::process::Command::new("git").args(["init", "--quiet"]).arg(root.path()).output().unwrap();
             assert!(git.status.success(), "{}", String::from_utf8_lossy(&git.stderr));
@@ -668,7 +671,7 @@ async fn app_resume_selects_only_the_current_hosts_space_and_directory() {
             assert_eq!(body["actualCwd"], json!(actual));
             let expected_message = match scenario {
                 "same-end" | "same-value" | "cross-end" | "no-original" => format!("已恢复到默认 Space「{name}」。未记录会话环境配置，使用了默认环境。"),
-                "no-cwd" => format!("原工作目录不可用，已在 `{}` 恢复。未记录会话环境配置，使用了默认环境。", actual.display()),
+                "no-cwd" => format!("原工作目录不可用，已在全局缺省恢复目录 `{}` 恢复。目标为默认 Space「{name}」。未记录会话环境配置，使用了默认环境。", actual.display()),
                 _ => "未记录会话环境配置，已使用默认环境恢复。".into(),
             };
             assert_eq!(body["message"], expected_message, "{scenario}: {body}");
@@ -685,11 +688,7 @@ async fn app_resume_selects_only_the_current_hosts_space_and_directory() {
         assert_eq!(focuses.len(), 1);
         assert_eq!(focuses[0]["data"], json!({"pane":"pane-owned"}));
         assert_eq!(tab["data"]["space"], expected, "{scenario}: {body}");
-        if has_cwd {
-            assert_eq!(tab["data"]["folder"], json!(cwd), "{scenario}: {body}");
-        } else {
-            assert!(tab["data"].get("folder").is_none(), "{scenario}: {body}");
-        }
+        assert_eq!(tab["data"]["folder"], json!(actual), "{scenario}: {body}");
         assert!(!calls.iter().any(|call| call["kind"] == "space.new"));
         assert!(common::read_json_lines(&tui.path().join("invocations.jsonl")).is_empty());
         let after = common::get_over_tcp(server.addr(), "/api/chats/history").await;
@@ -939,82 +938,134 @@ async fn app_resume_with_correlated_identity(agent: &str, scenario: &str) {
 
 #[tokio::test]
 async fn exact_worktree_metadata_proves_main_root_before_default_cwd_fallback() {
-    for kind in ["omp", "pi"] {
-        // A directory inside a repository permits Git's normal upward discovery,
-        // but is not evidence of the checkout's actual shared Git directory.
-        for proof in ["exact", "stale-repo-root", "different-checkout", "missing-key", "relative-key", "non-git", "repo-key-subdir", "ambiguous"] {
-            let root = TempDir::new("resume worktree evidence");
-            let herdr = HerdrFixture::new("resume worktree evidence herdr");
-            let mut config = config(&root, &herdr);
-            config.tasks.storage_file = root.path().join("tasks.json");
-            let old = root.path().join("deleted linked checkout");
-            let main_root = root.path().join("main root");
-            let default_cwd = root.path().join("default cwd");
-            std::fs::create_dir(&main_root).unwrap();
-            std::fs::create_dir(&default_cwd).unwrap();
-            if proof != "non-git" {
-                let initialized = std::process::Command::new("git").args(["init", "--quiet"]).arg(&main_root).output().unwrap();
-                assert!(initialized.status.success(), "{}", String::from_utf8_lossy(&initialized.stderr));
+    // AH20: only Git's own exact checkout association counts. Host metadata,
+    // a nearby checkout, and two repositories claiming the same path do not.
+    for proof in ["unrelated", "unique", "ambiguous", "no-binding"] {
+        let root = TempDir::new("resume worktree evidence");
+        let herdr = HerdrFixture::new("resume worktree evidence herdr");
+        let mut config = config(&root, &herdr);
+        let main = root.path().join("main");
+        let other = root.path().join("other");
+        let old = root.path().join("lost checkout");
+        let rebound = root.path().join("rebound");
+        let fallback = root.path().join("global");
+        std::fs::create_dir(&fallback).unwrap();
+        if proof != "no-binding" { std::fs::create_dir(&rebound).unwrap(); }
+        let add_checkout = |repo: &Path, checkout: &Path| {
+            std::fs::create_dir(repo).unwrap();
+            for args in [vec!["init", "--quiet"],
+                vec!["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgSign=false", "commit", "--allow-empty", "-m", "fixture"],
+                vec!["worktree", "add", "--detach", checkout.to_str().unwrap()]] {
+                let output = std::process::Command::new("git").current_dir(repo).args(args).output().unwrap();
+                assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
             }
-            if proof == "ambiguous" {
-                let initialized = std::process::Command::new("git").args(["init", "--quiet"]).arg(&default_cwd).output().unwrap();
-                assert!(initialized.status.success(), "{}", String::from_utf8_lossy(&initialized.stderr));
-            }
-            let native = root.path().join("original.jsonl");
-            std::fs::write(&native, format!("{}\n", json!({"type":"session","id":"native-main-root","cwd":old}))).unwrap();
-            let bytes = json!({"version":1,"chats":[{"chatId":"history-chat","firstRecordedAt":123}],
-                "sessions":[{"chatId":"history-chat","sessionId":"native-main-root","agentType":kind,"cwd":old,
-                    "sessionFile":native,"firstRecordedAt":123}]}).to_string();
-            std::fs::write(&config.sessions.history_file, &bytes).unwrap();
-            // repo_root is only a Herdr hint and can name the deleted checkout.
-            // The shared Git directory, not that hint, proves the main root.
-            let metadata_root = if proof == "stale-repo-root" { json!(old) } else { json!(main_root) };
-            let metadata_key = match proof {
-                "missing-key" => Value::Null,
-                "relative-key" => json!("relative/.git"),
-                "non-git" => json!(default_cwd),
-                "repo-key-subdir" => {
-                    let subdir = main_root.join("nested");
-                    std::fs::create_dir(&subdir).unwrap();
-                    json!(subdir)
-                },
-                _ => json!(main_root.join(".git")),
-            };
-            let mut workspaces = json!([
-                {"workspace_id":"w-original","label":main_root.file_name().unwrap().to_str().unwrap(),"worktree":{"checkout_path":if proof == "different-checkout" { json!(root.path().join("other")) } else { json!(old) },"repo_root":metadata_root,"repo_key":metadata_key}},
-                {"workspace_id":"w-default","label":"bot-playground"}
-            ]);
-            if proof == "ambiguous" {
-                workspaces.as_array_mut().unwrap().push(json!({"workspace_id":"w-conflict","label":"Other","worktree":{"checkout_path":old,"repo_root":default_cwd,"repo_key":default_cwd.join(".git")}}));
-            }
-            herdr.set_workspaces(workspaces);
-            herdr.set_behavior(json!({"default_cwd":default_cwd,"native_session":{"agent":kind,"source":format!("herdr:{kind}"),"kind":"path","value":native}}));
-            let server = start_tui(&config).await;
-            let response = resume(&server, "native-main-root", kind).await;
-            assert_eq!(response.status, 200, "{kind}/{proof}: {}", response.body);
-            let body: Value = serde_json::from_str(&response.body).unwrap();
-            let calls = herdr.calls();
-            let tab = calls.iter().find(|c| c["kind"] == "tab_create").unwrap();
-            let args = tab["argv"].as_array().unwrap();
-            let actual_cwd = body["actualCwd"].as_str().unwrap();
-            if matches!(proof, "exact" | "stale-repo-root") {
-                assert_eq!(tab["workspace"], "w-original");
-                let cwd_index = args.iter().position(|arg| arg == "--cwd").unwrap();
-                assert!(common::same_path(Path::new(args[cwd_index + 1].as_str().unwrap()), &main_root));
-                assert!(common::same_path(Path::new(actual_cwd), &main_root));
-                assert_eq!(body["message"], format!("原工作目录不可用，已在主工作树 `{actual_cwd}` 恢复。未记录会话环境配置，使用了默认环境。"));
-            } else {
-                assert_eq!(tab["workspace"], "w-default");
-                assert!(!args.contains(&json!("--cwd")));
-                assert!(common::same_path(Path::new(actual_cwd), &default_cwd));
-            }
-            let start = calls.iter().find(|c| c["kind"] == "agent_start").unwrap();
-            assert_connect_only(start, kind, json!(native));
-            assert_eq!(herdr.chat_registration("native-main-root").chat_id, "history-chat");
-            assert_eq!(std::fs::read(&config.sessions.history_file).unwrap(), bytes.as_bytes());
-            assert!(!calls.iter().any(|c| c["kind"] == "agent_prompt"));
-        }
+            std::fs::remove_dir_all(checkout).unwrap();
+        };
+        if matches!(proof, "unique" | "ambiguous") { add_checkout(&main, &old); }
+        else { add_checkout(&main, &root.path().join("different checkout")); }
+        if proof == "ambiguous" { add_checkout(&other, &old); }
+        config.sessions.default_resume_directory = Some(fallback.clone());
+        config.zones.registry_file = root.path().join("zones.json");
+        std::fs::write(&config.zones.registry_file, json!({"zones":[
+            {"id":"repo","path":main},{"id":"other","path":other},{"id":"original-zone","path":rebound}
+        ]}).to_string()).unwrap();
+        let file = root.path().join("selected.jsonl");
+        std::fs::write(&file, format!("{}\n", json!({"type":"session","id":"selected","cwd":old}))).unwrap();
+        let options = json!({"agent":"pi","taskType":"normal","role":"standalone","zoneId":"original-zone",
+            "trigger":{"model":"default","thinking":"default","prompt":"must not replay"},"providerModel":null,"suite":null});
+        std::fs::write(&config.sessions.history_file, json!({"version":1,
+            "chats":[{"chatId":"history-chat","firstRecordedAt":1}],
+            "sessions":[{"chatId":"history-chat","sessionId":"selected","agentType":"pi","cwd":old,
+                "sessionFile":file,"firstRecordedAt":1,"launchOptions":options}]
+        }).to_string()).unwrap();
+        herdr.set_workspaces(json!([
+            {"workspace_id":"w-main","label":"main","worktree":{"checkout_path":old,"repo_key":main.join(".git")}},
+            {"workspace_id":"w-default","label":"bot-playground"}
+        ]));
+        herdr.set_behavior(json!({"native_session":{"agent":"pi","source":"herdr:pi","kind":"path","value":file}}));
+        let server = start_tui(&config).await;
+        let before = get_over_tcp(server.addr(), "/api/chats/history").await.body;
+        let reply = resume(&server, "selected", "pi").await;
+        let body: Value = serde_json::from_str(&reply.body).unwrap();
+        assert_eq!(reply.status, 200, "{proof}: {body}");
+        let (expected, reason) = match proof {
+            "unique" => (&main, "主工作树"),
+            "no-binding" => (&fallback, "全局缺省恢复目录"),
+            _ => (&rebound, "原 zone"),
+        };
+        assert!(common::same_path(Path::new(body["actualCwd"].as_str().unwrap()), expected), "{proof}: {body}");
+        assert!(body["message"].as_str().unwrap().contains(reason), "{proof}: {body}");
+        assert_eq!(herdr.tabs()[0]["workspace"], if proof == "unique" { "w-main" } else { "w-default" });
+        assert_eq!(get_over_tcp(server.addr(), "/api/chats/history").await.body, before);
+        assert!(!herdr.calls().iter().any(|call| matches!(call["kind"].as_str(), Some("agent_prompt" | "connect_input"))));
     }
+}
+
+// AH20: a verified file provides a better cwd than the configured fallback,
+// but never overrides an available historical directory, even on the next Resume.
+#[tokio::test]
+async fn ah20_verified_header_preserves_the_selected_directory_across_resumes() {
+    let root = TempDir::new("header recovery");
+    let herdr = HerdrFixture::new("header recovery host");
+    let mut config = config(&root, &herdr);
+    config.sessions.default_resume_directory = Some(root.path().to_owned());
+    let original = root.path().join("original");
+    let header = root.path().join("header");
+    let file = root.path().join("selected.jsonl");
+    std::fs::create_dir(&header).unwrap();
+    std::fs::write(&file, format!("{}\n", json!({"type":"session","id":"selected","cwd":header}))).unwrap();
+    std::fs::write(&config.sessions.history_file, json!({"version":1,
+        "chats":[{"chatId":"history-chat","firstRecordedAt":1}],
+        "sessions":[{"chatId":"history-chat","sessionId":"selected","agentType":"omp",
+            "cwd":original,"sessionFile":file,"firstRecordedAt":1}]
+    }).to_string()).unwrap();
+    herdr.set_behavior(json!({"native_session":{"agent":"omp","source":"herdr:omp","kind":"path","value":file}}));
+    let server = start_tui(&config).await;
+    let before = get_over_tcp(server.addr(), "/api/chats/history").await.body;
+    for path in [&header, &original] {
+        if path == &original { std::fs::create_dir(&original).unwrap(); }
+        let response = resume(&server, "selected", "omp").await;
+        let body: Value = serde_json::from_str(&response.body).unwrap();
+        assert_eq!(body["actualCwd"], json!(path), "{body}");
+        assert_eq!(body["message"].as_str().unwrap().contains("文件头"), path == &header);
+        assert_eq!(get_over_tcp(server.addr(), "/api/chats/history").await.body, before);
+        assert_eq!(herdr.chat_registration("selected").event(server.addr(), "unregister", None).await.status, 200);
+    }
+    std::fs::remove_dir(&original).unwrap();
+    std::fs::write(&file, format!("{}\n", json!({"type":"session","id":"foreign","cwd":header}))).unwrap();
+    let calls = herdr.calls().len();
+    let response = resume(&server, "selected", "omp").await;
+    assert_eq!(serde_json::from_str::<Value>(&response.body).unwrap()["code"], "native-session-mismatch");
+    assert_eq!(herdr.calls().len(), calls);
+}
+
+// AH20 P15: even a usable host default is not a recovery directory. The CLI
+// invocation journal catches discovery as well as attempts to create a process.
+#[tokio::test]
+async fn ah20_missing_default_refuses_before_contacting_the_host() {
+    let root = TempDir::new("missing resume default");
+    let herdr = HerdrFixture::new("unexpected resume host");
+    let config = config(&root, &herdr);
+    let missing = root.path().join("deleted checkout");
+    let native = root.path().join("selected.jsonl");
+    std::fs::write(&native, format!("{}\n", json!({"type":"session","id":"no-directory","cwd":missing}))).unwrap();
+    std::fs::write(&config.sessions.history_file, json!({"version":1,
+        "chats":[{"chatId":"history-chat","firstRecordedAt":123}],
+        "sessions":[{"chatId":"history-chat","sessionId":"no-directory","agentType":"pi","cwd":missing,
+            "sessionFile":native,"firstRecordedAt":123}]
+    }).to_string()).unwrap();
+    herdr.set_behavior(json!({"default_cwd":root.path(),
+        "native_session":{"agent":"pi","source":"herdr:pi","kind":"id","value":"no-directory"}}));
+    let server = start_tui(&config).await;
+    let reply = resume(&server, "no-directory", "pi").await;
+    let body: Value = serde_json::from_str(&reply.body).unwrap();
+    assert_eq!(reply.status, 502, "{body}");
+    assert_eq!(body["stage"], "cwd");
+    assert_eq!(body["agentStartOutcome"], "not_started");
+    assert!(body["message"].as_str().unwrap().contains("未配置"));
+    assert!(herdr.calls().is_empty());
+    assert!(herdr.tabs().is_empty());
+    assert!(!herdr.path().join("started.jsonl").exists());
 }
 
 fn launched_history(config: &herdr_bot::Config, kind: &str, id: &str, origin: Option<Value>) {

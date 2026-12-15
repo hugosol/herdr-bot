@@ -160,6 +160,7 @@ pub struct AppState {
     pub(crate) launches: Arc<herdr::launch::Launches>,
     /// 同一历史 Chat 的实例内 Resume 资格；立即拒绝重复请求，不排队，与会话登记独立。
     pub(crate) resume_executions: Arc<resume::ResumeExecutions>,
+    pub(crate) default_resume_directory: Option<Arc<std::path::Path>>,
     /// 新 zone 的创建父目录；未显式配置时只禁用创建，不影响登记与浏览。
     pub create_parent_directory: Option<PathBuf>,
     /// 单个文件文本预览的大小上限（启动期配置，缺省 1 MiB）。
@@ -348,6 +349,7 @@ pub fn try_app_with_state(
         #[cfg(windows)]
         pi_durable: Arc::new(pi_durable::Runtime::new(config)),
         resume_executions: Arc::new(resume::ResumeExecutions::default()),
+        default_resume_directory: config.sessions.default_resume_directory.as_deref().map(Arc::from),
         create_parent_directory: config.zones.create_parent_directory.clone(),
         preview_limit_bytes: config.zones.preview_limit_bytes.get(),
         git_timeout: config.git.command_timeout_seconds.duration(),

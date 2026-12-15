@@ -19,7 +19,7 @@ pub(crate) struct Bootstrap<'a> {
     pub(super) connect_bot_entrypoint: &'a str,
 }
 
-pub(super) fn same_launch_path(left: &str, right: &str) -> bool {
+pub(crate) fn same_launch_path(left: &str, right: &str) -> bool {
     fn normal(path: &str) -> std::borrow::Cow<'_, str> {
         if path.starts_with(r"\\?\") { crate::zones::display_path(Path::new(path)).into() } else { path.into() }
     }

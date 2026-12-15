@@ -5,7 +5,7 @@ use crate::{
     AppState,
     herdr::herdr_host::StartError,
     chats::startup::{self, Destination, LaunchSelection, StartedTask, TaskStartFailure},
-    herdr::{launch::LaunchRole, placement::Scenario},
+    herdr::{launch::LaunchRole, placement},
     runs::launch::DurableInput,
     scheduler::maps::OutputRule,
     tasks::{Task, TaskType, catalog::{ExecutionRole, ExtensionScope, ResolvedPreset}},
@@ -101,11 +101,9 @@ impl PreparedTask {
     pub(super) async fn start(self, state: &AppState, input: Input<'_>) -> Result<(StartedTask, Work), StartFailure> {
         let before = |message| StartFailure { message, chat_id: None };
         let Input { purpose, zone_id, cwd, background, request, output_rule } = input;
-        let scenario = Scenario::Launch { cwd };
         crate::zones::browse::checked_root(cwd).map_err(|e| before(e.message()))?;
         self.preset.env.check_entrypoints().map_err(before)?;
-        let mapping = scenario.directory(&state.herdr).await.map_err(|e| before(e.message()))?;
-        let workspace = mapping.workspace(&state.herdr).await.map_err(|e| before(e.message()))?.workspace;
+        let workspace = placement::workspace(&state.herdr, cwd).await.map_err(|e| before(e.message()))?.workspace;
         let text = self.text(purpose, background, request, output_rule);
         let name = crate::chats::render_chat_name(&self.task.chat_name, cwd, &self.task, &crate::chats::new_chat_no());
         let started = startup::start_task(state.herdr.agent_host(), &state.launches,

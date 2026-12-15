@@ -686,6 +686,9 @@ pub struct SessionsConfig {
     /// 持久历史元数据位置；不保存当前登记、监听或倒计时。
     #[serde(default = "history_file_by_default")]
     pub history_file: PathBuf,
+    /// Last resort for native Resume, checked when the user chooses a record.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_resume_directory: Option<PathBuf>,
     /// 在线有效期秒数；缺省 10 秒。
     #[serde(default = "online_timeout_seconds_by_default")]
     pub online_timeout_seconds: SessionWindowSeconds,
@@ -698,6 +701,7 @@ impl Default for SessionsConfig {
     fn default() -> Self {
         Self {
             history_file: history_file_by_default(),
+            default_resume_directory: None,
             online_timeout_seconds: online_timeout_seconds_by_default(),
             offline_retention_seconds: offline_retention_seconds_by_default(),
         }
@@ -904,6 +908,10 @@ impl Config {
             ] {
                 *path = roots.resolve(path, base_for(name)).with_context(|| format!("解析配置路径 {name} 失败"))?;
             }
+        }
+        if let Some(path) = &mut config.sessions.default_resume_directory {
+            let name = "sessions.default_resume_directory";
+            *path = roots.resolve(path, base_for(name)).with_context(|| format!("解析配置路径 {name} 失败"))?;
         }
         if let Some(path) = &mut config.zones.create_parent_directory {
             let name = "zones.create_parent_directory";

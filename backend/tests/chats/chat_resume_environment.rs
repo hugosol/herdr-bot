@@ -165,6 +165,7 @@ fn assert_suite_args(agent: &str, args: &[Value], suite: &Path, root: &Path, rev
 }
 
 #[tokio::test]
+// AH20: the original Suite ID uses its current resources, without initial actions.
 async fn restore_uses_frozen_model_and_suite_id_with_current_resources() {
     for agent in ["pi","omp"] {
         let root = TempDir::new("source latest environment");
@@ -680,6 +681,7 @@ async fn intake_orders_and_concurrent_writes_preserve_each_chats_source_time_and
 // Migrated history, external admission, and a deleted Task all require the
 // mandatory connection without guessing a source from the title or cwd.
 #[tokio::test]
+// AH20: missing launch options preserve mandatory admission on legacy fallback.
 async fn missing_source_and_deleted_task_load_only_connect_bot_without_guessing() {
     for agent in ["pi", "omp"] {
         for scenario in ["migrated", "external", "deleted"] {
