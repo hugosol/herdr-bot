@@ -179,7 +179,7 @@ pub(crate) async fn submit(state: AppState, mut input: Submission) -> Result<ser
     } else {
         return Err(Error::Forbidden("chief-report-unassociated", "只有 chief 实际委派的独立 Chat 或直接 Map manager 可以提交 chief 报告。".into()));
     };
-    let submitted = save_and_notify(state.herdr.clone(), async move {
+    let submitted = save_and_notify(async move {
         let report = Report {
             id: crate::chats::new_creation_id(),
             at: SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64,
@@ -205,7 +205,7 @@ pub(crate) async fn submit(state: AppState, mut input: Submission) -> Result<ser
     }
 }
 
-async fn recipient(state: &AppState, report: &Report) -> Result<std::sync::Arc<crate::herdr::LaunchTarget>, Notification> {
+async fn recipient(state: &AppState, report: &Report) -> Result<std::sync::Arc<dyn crate::herdr::AgentTarget>, Notification> {
     let report_id = &report.id;
     match state.chief_reports.receipt(report_id) {
         Ok(Some(_)) => return Err(Notification::not_attempted("报告已可靠接收；未再次通知，也不表示已呈现或验收。")),
@@ -224,7 +224,7 @@ async fn recipient(state: &AppState, report: &Report) -> Result<std::sync::Arc<c
 
     }
     let unavailable = || Notification::not_attempted("当前 chief 没有已确认的在线 Herdr 目标；未发起通知。");
-    let verified = state.sessions.verify_target(&state.herdr, chat_id).await
+    let verified = state.sessions.verify_target(chat_id).await
         .map_err(|error| Notification::not_attempted(error.message()))?.ok_or_else(unavailable)?;
     // The lookup awaited external work. Check both current admission and
     // chief claim before authorizing a notification to that exact target.
@@ -332,7 +332,7 @@ pub(crate) async fn resend(state: AppState, id: String, input: Action) -> Result
         report
     };
     let delivery_state = state.clone();
-    let submitted = save_and_notify(state.herdr.clone(), async move {
+    let submitted = save_and_notify(async move {
         let text = format!("Chief report\nReport: {}\n\n{}", report.id, serde_json::to_string_pretty(&report).map_err(|error| error.to_string())?);
         drop(delivery_state.authorize_agent(&input.chat_id).await?);
         let target = recipient(&delivery_state, &report).await;

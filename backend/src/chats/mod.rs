@@ -524,17 +524,11 @@ pub enum UnconfirmedInput {
     Unknown,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
-enum WorkspaceKind {
-    Space,
-    Workspace,
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct WorkspacePlacement {
     id: String,
     label: String,
-    kind: WorkspaceKind,
+    kind: herdr::herdr_host::WorkspaceKind,
     #[serde(skip_serializing_if = "Option::is_none")]
     degradation: Option<WorkspaceDegradation>,
 }
@@ -787,7 +781,7 @@ pub(crate) async fn run_creation(
         view.workspace = Some(WorkspacePlacement {
             id: workspace.id.clone(),
             label: workspace.label.clone(),
-            kind: if herdr.is_app() { WorkspaceKind::Space } else { WorkspaceKind::Workspace },
+            kind: herdr.placement_kind(),
             degradation: degradation.map(|item| WorkspaceDegradation {
                 reason: item.reason,
                 strategy: item.strategy,
@@ -795,11 +789,12 @@ pub(crate) async fn run_creation(
         });
         view.name.clone()
     };
-    use startup::{Destination, LaunchSelection, Progress, StartError, TaskStartFailure};
+    use herdr::herdr_host::StartError;
+    use startup::{Destination, LaunchSelection, Progress, TaskStartFailure};
     let kind = task.agent.label();
     let progress = |event: Progress<'_>| {
         let (tab, start_outcome) = match event {
-            Progress::Tab(target) => (Some((target.location.tab_id.clone(), target.location.pane_id.clone(), target.agent_name().map(str::to_owned))), None),
+            Progress::Tab(terminal) => (Some((terminal.location.tab_id.clone(), terminal.location.pane_id.clone(), terminal.agent_name.map(str::to_owned))), None),
             Progress::Started(effect) => (None, Some(effect)),
         };
         let job = job.as_ref();
@@ -827,7 +822,7 @@ pub(crate) async fn run_creation(
             None => history::LaunchOrigin::Task,
         }),
     };
-    let started = match startup::start_task(&herdr, &launches,
+    let started = match startup::start_task(herdr.agent_host(), &launches,
         Destination { workspace: &workspace.id, cwd: Some(zone), title: &name, kind }, &preset, &task, launch_selection, progress).await
     {
         Ok(started) => started,

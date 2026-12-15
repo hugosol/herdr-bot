@@ -8,7 +8,8 @@ use serde_json::{Value, json};
 
 use super::{
     NavigationTarget,
-    client::{AgentLaunchEffect, CreatedTab, HerdrError, QUERY_TIMEOUT, WorkspaceInventory, nonempty, run_cli, run_bound_core_cli},
+    AgentLaunchEffect, CreatedTab, HerdrError,
+    client::{QUERY_TIMEOUT, WorkspaceInventory, nonempty, run_cli, run_bound_core_cli},
     launch::{Bootstrap, process_is_descendant},
 };
 

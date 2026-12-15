@@ -259,7 +259,7 @@ impl Inner {
 /// or grant access to the former registration.
 struct RetiredTarget {
     kind: String,
-    target: Arc<crate::herdr::LaunchTarget>,
+    target: Arc<dyn crate::herdr::AgentTarget>,
     released_at: Instant,
 }
 
@@ -413,8 +413,8 @@ impl SessionsState {
     /// several sessions (business/native, reconnect/fork), and all of their
     /// tabs belong to the completed node's Chat.
     pub(crate) async fn targets_for_chat(
-        &self, herdr: &crate::herdr::HerdrClient, chat_id: &str,
-    ) -> Result<Vec<Arc<crate::herdr::LaunchTarget>>, crate::herdr::HerdrError> {
+        &self, chat_id: &str,
+    ) -> Result<Vec<Arc<dyn crate::herdr::AgentTarget>>, crate::herdr::HerdrError> {
         let now = self.now();
         let rows: Vec<_> = {
             let inner = self.inner.lock().await;
@@ -430,12 +430,13 @@ impl SessionsState {
         };
         let mut targets = Vec::new();
         let mut seen = std::collections::HashSet::new();
-        for (target, kind, cwd, pid, session_id, session_file) in rows {
-            let key = (target.is_app(), target.location.workspace_id.clone(),
-                target.location.tab_id.clone(), target.location.pane_id.clone());
-            if !seen.insert(key) { continue; }
-            match target.verify(herdr, &kind, &cwd, pid, &session_id, session_file.as_deref()).await {
-                Ok(_) => targets.push(target),
+        for (target, kind, cwd, pid, session_id, session_file) in &rows {
+            if let Some(terminal) = target.terminal()
+                && !seen.insert((terminal.kind, terminal.location)) { continue; }
+            match target.verify(crate::herdr::OwnerEvidence {
+                kind, cwd, pid: *pid, id: session_id, file: session_file.as_deref(),
+            }).await {
+                Ok(_) => targets.push(Arc::clone(target)),
                 Err(crate::herdr::LaunchVerificationError::Ended) => {},
                 Err(error) => return Err(error.into()),
             }
@@ -443,17 +444,17 @@ impl SessionsState {
         Ok(targets)
     }
 
-    pub(crate) async fn verify_target(&self, herdr: &crate::herdr::HerdrClient, chat_id: &str) -> Result<Option<VerifiedTarget>, crate::herdr::HerdrError> {
-        self.verify_selected_target(herdr, chat_id, TargetScope::Business).await
+    pub(crate) async fn verify_target(&self, chat_id: &str) -> Result<Option<VerifiedTarget>, crate::herdr::HerdrError> {
+        self.verify_selected_target(chat_id, TargetScope::Business).await
     }
 
-    pub(crate) async fn verify_chat_target(&self, herdr: &crate::herdr::HerdrClient, chat_id: &str) -> Result<Option<VerifiedTarget>, crate::herdr::HerdrError> {
-        self.verify_selected_target(herdr, chat_id, TargetScope::Chat).await
+    pub(crate) async fn verify_chat_target(&self, chat_id: &str) -> Result<Option<VerifiedTarget>, crate::herdr::HerdrError> {
+        self.verify_selected_target(chat_id, TargetScope::Chat).await
     }
 
     
 
-    async fn verify_selected_target(&self, herdr: &crate::herdr::HerdrClient, chat_id: &str, scope: TargetScope) -> Result<Option<VerifiedTarget>, crate::herdr::HerdrError> {
+    async fn verify_selected_target(&self, chat_id: &str, scope: TargetScope) -> Result<Option<VerifiedTarget>, crate::herdr::HerdrError> {
         let (target, stamp, kind, cwd, pid, session_id, session_file) = {
             let inner = self.inner.lock().await;
             let Some(row) = inner.target_row(chat_id, &scope).filter(|row| self.policy.is_online(row.last_seen, self.now())) else { return Ok(None); };
@@ -461,7 +462,9 @@ impl SessionsState {
             let Some(pid) = row.pid else { return Ok(None); };
             (Arc::clone(target), row.stamp, row.agent_type.clone(), row.cwd.clone(), pid, row.session_id.clone(), row.session_file.clone())
         };
-        match target.verify(herdr, &kind, &cwd, pid, &session_id, session_file.as_deref()).await {
+        match target.verify(crate::herdr::OwnerEvidence {
+            kind: &kind, cwd: &cwd, pid, id: &session_id, file: session_file.as_deref(),
+        }).await {
             Ok(_) => {},
             Err(crate::herdr::LaunchVerificationError::Ended) => return Ok(None),
             Err(error) => return Err(error.into()),
@@ -469,7 +472,7 @@ impl SessionsState {
         Ok(Some(VerifiedTarget { target, stamp, cwd, session_file, scope }))
     }
 
-    pub(crate) async fn current_target(&self, chat_id: &str, verified: VerifiedTarget) -> Option<Arc<crate::herdr::LaunchTarget>> {
+    pub(crate) async fn current_target(&self, chat_id: &str, verified: VerifiedTarget) -> Option<Arc<dyn crate::herdr::AgentTarget>> {
         let inner = self.inner.lock().await;
         self.current_target_row(&inner, chat_id, &verified, self.now())?;
         Some(verified.target)
@@ -566,7 +569,7 @@ enum TargetScope { Business, Chat }
 
 pub(crate) struct VerifiedTarget {
     scope: TargetScope,
-    target: Arc<crate::herdr::LaunchTarget>,
+    target: Arc<dyn crate::herdr::AgentTarget>,
     stamp: AgentStamp,
     cwd: String,
     session_file: Option<String>,

@@ -144,7 +144,7 @@ pub(crate) async fn accept_event(state: &AppState, event: SessionEvent, credenti
         }
     };
     if credentials.is_some() { return Err(SessionEventError::InvalidCredentials); }
-    state.launches.accept(&state.herdr, launch.0, launch.1, launch.2).await
+    state.launches.accept(launch.0, launch.1, launch.2).await
         .map_err(|_| SessionEventError::LaunchMismatch)?;
     Ok(SessionEventAccepted::Accepted { outcome: "accepted" })
 }
@@ -167,7 +167,7 @@ async fn register(state: &AppState, session_id: String, data: RegisterData) -> R
     if !extra.is_empty() { return Err(SessionEventError::InvalidNativeSession); }
     native.validate(&session_id)?;
     let admission = match launch {
-        Some(launch) => Some(state.launches.admission(&state.herdr, launch, &session_id, &native.agent_type,
+        Some(launch) => Some(state.launches.admission(launch, &session_id, &native.agent_type,
             &native.cwd, native.pid.ok_or(SessionEventError::LaunchMismatch)?, native.session_file.as_deref()).await
             .map_err(|_| SessionEventError::LaunchMismatch)?),
         None => None,

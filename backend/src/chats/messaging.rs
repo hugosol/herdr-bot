@@ -113,7 +113,7 @@ pub(crate) async fn send(state: &AppState, recipient: &Target, text: &str) -> Re
     if let Some(outcome) = crate::pi_durable::send_trigger_message(state, chat_id, None, text).await {
         return outcome;
     }
-    let verified = state.sessions.verify_chat_target(&state.herdr, chat_id).await.map_err(MessageError::HostLookup)?
+    let verified = state.sessions.verify_chat_target(chat_id).await.map_err(MessageError::HostLookup)?
         .ok_or(MessageError::ChatUnavailable)?;
     let target = {
         let _membership = state.chief.membership.lock().await;
@@ -121,8 +121,8 @@ pub(crate) async fn send(state: &AppState, recipient: &Target, text: &str) -> Re
     };
     // No additional host lookup or focus between authorization and submission.
     // A later role change cannot recall an already authorized submission.
-    target.submit_observed(&state.herdr, text).await.map_err(|error| match error {
-        HerdrError::NotStarted(_) | HerdrError::InputBlocked { .. } => MessageError::SendRejected(error),
+    target.submit(text).await.map_err(|error| match error {
+        HerdrError::Unsupported(_) | HerdrError::NotStarted(_) | HerdrError::InputBlocked { .. } => MessageError::SendRejected(error),
         // A generic CLI error can follow a partial write.
         error => MessageError::SendUncertain(error),
     })

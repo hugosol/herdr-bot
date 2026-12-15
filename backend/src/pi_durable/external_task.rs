@@ -3,7 +3,8 @@ use serde_json::json;
 
 use crate::{
     AppState,
-    chats::startup::{self, Destination, LaunchSelection, StartError, StartedTask, TaskStartFailure},
+    herdr::herdr_host::StartError,
+    chats::startup::{self, Destination, LaunchSelection, StartedTask, TaskStartFailure},
     herdr::{launch::LaunchRole, placement::Scenario},
     runs::launch::DurableInput,
     scheduler::maps::OutputRule,
@@ -65,7 +66,7 @@ impl PreparedTask {
         if let Some(skill) = &self.preset.trigger.native_skill { format!("/skill:{skill}\n{text}") } else { text }
     }
 
-    pub(super) async fn start<'a>(&self, state: &'a AppState, input: Input<'_>) -> Result<(StartedTask<'a>, String), StartFailure> {
+    pub(super) async fn start(&self, state: &AppState, input: Input<'_>) -> Result<(StartedTask, String), StartFailure> {
         let before = |message| StartFailure { message, chat_id: None };
         let Input { purpose, zone_id, cwd, background, request, output_rule } = input;
         let scenario = match purpose {
@@ -77,7 +78,7 @@ impl PreparedTask {
         let workspace = mapping.workspace(&state.herdr).await.map_err(|e| before(e.message()))?.workspace;
         let text = self.text(purpose, background, request, output_rule);
         let name = crate::chats::render_chat_name(&self.task.chat_name, cwd, &self.task, &crate::chats::new_chat_no());
-        let started = startup::start_task(&state.herdr, &state.launches,
+        let started = startup::start_task(state.herdr.agent_host(), &state.launches,
             Destination { workspace: &workspace.id, cwd: Some(cwd), title: &name, kind: self.task.agent.label() }, &self.preset, &self.task,
             LaunchSelection { role: LaunchRole::Business, zone_id: Some(zone_id), workspace_name: workspace.label,
                 workspace_target: None, chat_name_rule: Some(&self.task.chat_name), input: Some(request.input.clone()), retro: None,

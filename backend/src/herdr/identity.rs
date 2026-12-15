@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use super::client::{HerdrError, QUERY_TIMEOUT, nonempty};
+use super::{HerdrError, client::{QUERY_TIMEOUT, nonempty}};
 
 /// Identity supplied by the official integration for the exact queried agent.
 #[derive(Debug)]

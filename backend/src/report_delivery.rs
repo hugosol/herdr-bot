@@ -3,7 +3,7 @@
 //! The save future uses the existing `files` authority and returns only after
 //! releasing its file/business guards. No external effect runs before it succeeds.
 //! An accepted submission outlives its HTTP caller, but creates no retry or queue.
-use crate::herdr::{HerdrClient, HerdrError, LaunchTarget};
+use crate::herdr::{AgentTarget, HerdrError};
 use serde::Serialize;
 use std::{future::Future, io::Write, sync::Arc};
 
@@ -11,7 +11,7 @@ use std::{future::Future, io::Write, sync::Arc};
 /// `diagnostic` contains only body-free identity fields and the event name.
 pub(crate) struct SavedReport<T> {
     pub report: T,
-    pub target: Result<Arc<LaunchTarget>, Notification>,
+    pub target: Result<Arc<dyn AgentTarget>, Notification>,
     pub text: String,
     pub diagnostic: serde_json::Value,
 }
@@ -92,19 +92,18 @@ impl From<crate::sessions::SessionEventError> for SubmitError {
 /// Finish the accepted save and attempt notification once, independently of the
 /// request lifetime. A notification/diagnostic failure never changes the fact.
 pub(crate) async fn save_and_notify<T: Send + 'static>(
-    herdr: Arc<HerdrClient>,
     save: impl Future<Output = Result<SavedReport<T>, SubmitError>> + Send + 'static,
 ) -> Result<SubmittedReport<T>, SubmitError> {
     tokio::spawn(async move {
         let SavedReport { report, target, text, mut diagnostic } = save.await?;
         let (notification, diagnostic_reason) = match target {
-            Ok(target) => match target.submit_observed(&herdr, &text).await {
+            Ok(target) => match target.submit(&text).await {
                 Ok(()) => (Notification { status: "submitted", reason: "Herdr 已确认输入提交；不代表可靠接收、已呈现或已阅读。".into() }, "input-submission-confirmed"),
                 // Host details may echo the input. Only the typed category
                 // belongs in diagnostics; the caller receives the full failure.
                 Err(error) => {
                     let status = match &error {
-                        HerdrError::NotStarted(_) | HerdrError::CommandFailed { .. } | HerdrError::InputBlocked { .. } => "failed",
+                        HerdrError::Unsupported(_) | HerdrError::NotStarted(_) | HerdrError::CommandFailed { .. } | HerdrError::InputBlocked { .. } => "failed",
                         _ => "uncertain",
                     };
                     (Notification { status, reason: error.message() }, error.code())

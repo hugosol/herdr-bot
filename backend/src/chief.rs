@@ -198,7 +198,7 @@ pub(crate) async fn locate(state: &AppState) -> Result<serde_json::Value, crate:
     let claim = get_current(state).await.map_err(Error::Chief)?
         .filter(|claim| claim.phase == "registered").ok_or_else(unavailable)?;
     let chat_id = claim.chat_id.as_deref().ok_or_else(unavailable)?;
-    let verified = state.sessions.verify_target(&state.herdr, chat_id).await
+    let verified = state.sessions.verify_target(chat_id).await
         .map_err(|error| Error::Internal("chief-lookup-failed", error.message()))?.ok_or_else(unavailable)?;
     let target = {
         let _membership = state.chief.membership.lock().await;
@@ -207,7 +207,7 @@ pub(crate) async fn locate(state: &AppState) -> Result<serde_json::Value, crate:
         }
         state.sessions.current_target(chat_id, verified).await.ok_or_else(unavailable)?
     };
-    target.focus_observed(&state.herdr).await
+    target.focus().await
         .map_err(|error| Error::Internal("chief-focus-failed", error.message()))?;
-    Ok(serde_json::json!({"outcome":"located","target":target.location,"matchCount":1,"message":"已切换到当前 chief 的 Herdr 焦点。"}))
+    Ok(serde_json::json!({"outcome":"located","target":target.terminal().map(|t| t.location),"matchCount":1,"message":"已切换到当前 chief 的 Herdr 焦点。"}))
 }

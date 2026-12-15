@@ -146,7 +146,8 @@ pub(super) async fn retro_input(state: &AppState, selector: &RecordSelector, inp
 }
 
 async fn restore_history(state: &AppState, selected: &HistorySelection, kind: &'static str, environment: EnvironmentPlan, settings: degradation::Feedback) -> Result<Value, Error> {
-    use super::startup::{self, Destination, RestoreError, StartError};
+    use crate::herdr::herdr_host::StartError;
+    use super::startup::{self, Destination, RestoreError};
     let mut feedback = degradation::Feedback::default();
     let scenario = crate::herdr::placement::Scenario::Resume {
         historical_cwd: selected.cwd.as_deref(),
@@ -188,7 +189,7 @@ async fn restore_history(state: &AppState, selected: &HistorySelection, kind: &'
     let name = selected.display_title.as_deref().unwrap_or(if kind == "omp" { "Resume OMP Chat" } else { "Resume Pi Chat" });
     let restores_chief = environment.chief;
     if restores_chief { state.chief.restoring_effect(&selected.chat_id, false).map_err(Error::Chief)?; }
-    let restored_chat = match startup::restore(&state.herdr, &state.launches,
+    let restored_chat = match startup::restore(state.herdr.agent_host(), &state.launches,
         Destination { workspace: &workspace.id, cwd, title: name, kind }, &selected.chat_id, id, load, environment).await
     {
         Ok(restored_chat) => restored_chat,
@@ -198,8 +199,8 @@ async fn restore_history(state: &AppState, selected: &HistorySelection, kind: &'
                 StartError::Agent { target, error } => ("start", error, Some(target)),
             };
             if effect == super::ChatLaunchEffect::Unknown || matches!(error, HerdrError::Timeout(_)) {
-                let (location, alias) = match &target {
-                    Some(target) => (json!(target.location), target.agent_name()),
+                let (location, alias) = match target.as_ref().and_then(|t| t.terminal()) {
+                    Some(terminal) => (json!(terminal.location), terminal.agent_name),
                     None => (json!({"workspaceId":workspace.id}), None),
                 };
                 return feedback.unconfirmed(stage, &error.message(), location, alias);
@@ -207,21 +208,22 @@ async fn restore_history(state: &AppState, selected: &HistorySelection, kind: &'
             if restores_chief && effect == super::ChatLaunchEffect::NotStarted {
                 state.chief.restoring_effect(&selected.chat_id, true).map_err(Error::Chief)?;
             }
-            return feedback.failed(stage, error.code(), &error.message(), target.as_ref().map(|target| &target.location));
+            return feedback.failed(stage, error.code(), &error.message(), target.as_ref().and_then(|t| t.terminal()).map(|t| t.location));
         }
         Err(RestoreError::Unconfirmed { target, detail }) => {
-            return feedback.unconfirmed("confirm", &detail, json!(target.location), target.agent_name());
+            let terminal = target.terminal();
+            return feedback.unconfirmed("confirm", &detail, json!(terminal.as_ref().map(|t| t.location)), terminal.and_then(|t| t.agent_name));
         }
         Err(RestoreError::Confirm { target, error }) => {
-            return feedback.failed("confirm", error.code(), &error.message(), Some(&target.location));
+            return feedback.failed("confirm", error.code(), &error.message(), target.terminal().map(|t| t.location));
         }
         Err(RestoreError::Focus { target, error }) => {
-            return feedback.failed("focus", error.code(), &error.message(), Some(&target.location));
+            return feedback.failed("focus", error.code(), &error.message(), target.terminal().map(|t| t.location));
         }
     };
     let actual_cwd = &restored_chat.actual_cwd;
     let message = feedback.restored_message(actual_cwd, cwd.is_some(), state.herdr.workspace_kind(), &workspace.label);
-    Ok(feedback.response(json!({"outcome":"restored","stage":"focused","target":restored_chat.target.location,"matchCount":0,"actualCwd":actual_cwd,
+    Ok(feedback.response(json!({"outcome":"restored","stage":"focused","target":restored_chat.target.terminal().map(|t| t.location),"matchCount":0,"actualCwd":actual_cwd,
         "chatId":selected.chat_id,"sessionId":restored_chat.session_id,"sessionFile":restored_chat.session_file,
         "requestedSessionId":id,"message":message})))
 }

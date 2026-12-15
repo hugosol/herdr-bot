@@ -7,14 +7,14 @@ use crate::chats::history::{ForkSource, History, RecordedGroup, RecordSelector, 
 use serde::Deserialize;
 use tokio::sync::watch;
 
-use super::{HerdrClient, HerdrError, NativeSession, client::{LaunchTarget, LaunchVerificationError}, identity::native_error};
+use super::{AgentTarget, HerdrError, LaunchVerificationError, NativeSession, OwnerEvidence, identity::native_error};
 
 pub(crate) const LAUNCH_ID_ENV: &str = "HERDR_BOT_LAUNCH_ID";
 pub(crate) const TARGET_ID_ENV: &str = "HERDR_BOT_LAUNCH_TARGET_ID";
 pub(super) const CONNECT_BOT_ENTRYPOINT_ENV: &str = "HERDR_BOT_CONNECT_BOT_ENTRYPOINT";
 
 #[derive(Clone, Copy)]
-pub(super) struct Bootstrap<'a> {
+pub(crate) struct Bootstrap<'a> {
     pub(super) launch_id: &'a str,
     pub(super) target_id: &'a str,
     pub(super) connect_bot_entrypoint: &'a str,
@@ -83,7 +83,7 @@ enum Retry {
 #[derive(Default)]
 struct State {
     retry: Retry,
-    target: Option<Arc<LaunchTarget>>,
+    target: Option<Arc<dyn AgentTarget>>,
     owner: Option<Owner>,
     identity: bool,
     early_ready: Option<Owner>,
@@ -139,25 +139,25 @@ impl ExpectedSession {
 
 pub(crate) struct Admission {
     pending: Arc<Pending>,
-    target: Arc<LaunchTarget>,
+    target: Arc<dyn AgentTarget>,
     owner: Owner,
     native: NativeSession,
 }
 
 pub(crate) struct ManagedRegistration {
-    target: Arc<LaunchTarget>,
+    target: Arc<dyn AgentTarget>,
     startup: Weak<Pending>,
     acknowledged: bool,
 }
 
 impl ManagedRegistration {
-    pub(crate) fn target(&self) -> Option<&Arc<LaunchTarget>> { self.acknowledged.then_some(&self.target) }
+    pub(crate) fn target(&self) -> Option<&Arc<dyn AgentTarget>> { self.acknowledged.then_some(&self.target) }
 
-    pub(crate) fn rebound(target: Arc<LaunchTarget>) -> Self {
+    pub(crate) fn rebound(target: Arc<dyn AgentTarget>) -> Self {
         Self { target, startup: Weak::new(), acknowledged: false }
     }
 
-    pub(crate) fn release_target(self) -> Option<Arc<LaunchTarget>> {
+    pub(crate) fn release_target(self) -> Option<Arc<dyn AgentTarget>> {
         self.revoke();
         self.acknowledged.then_some(self.target)
     }
@@ -216,7 +216,7 @@ impl Launches {
     }
 
     pub(crate) async fn admission(
-        &self, herdr: &HerdrClient, launch: LaunchCorrelation, session_id: &str,
+        &self, launch: LaunchCorrelation, session_id: &str,
         kind: &str, cwd: &str, pid: u32, session_file: Option<&str>,
     ) -> Result<Admission, ()> {
         let pending = self.pending.lock().unwrap().get(&launch.launch_id).cloned().ok_or(())?;
@@ -228,7 +228,7 @@ impl Launches {
         let mut receiver = pending.state.subscribe();
         let target = tokio::time::timeout(READY_TIMEOUT, receiver.wait_for(|state| state.target.is_some() || state.closed))
             .await.map_err(|_| ())?.map_err(|_| ())?.target.clone().ok_or(())?;
-        let native = target.verify(herdr, kind, cwd, pid, session_id, session_file).await.map_err(|_| ())?;
+        let native = target.verify(OwnerEvidence { kind, cwd, pid, id: session_id, file: session_file }).await.map_err(|_| ())?;
         if let Some(selected) = pending.restore() {
             if ExpectedSession::pending_file(&native) || !selected.matches(&native, kind).await { return Err(()); }
         }
@@ -237,7 +237,7 @@ impl Launches {
     }
 
     pub(crate) async fn accept(
-        &self, herdr: &HerdrClient, session_id: String, report: Report, phase: Phase,
+        &self, session_id: String, report: Report, phase: Phase,
     ) -> Result<(), ()> {
         let pending = match self.pending.lock().unwrap().get(&report.launch_id).cloned() {
             Some(pending) => pending,
@@ -280,7 +280,9 @@ impl Launches {
                 return Ok(());
             }
         }
-        let verified = target.verify(herdr, pending.kind, &owner.cwd, owner.pid, &owner.session_id, owner.session_file.as_deref()).await;
+        let verified = target.verify(OwnerEvidence {
+            kind: pending.kind, cwd: &owner.cwd, pid: owner.pid, id: &owner.session_id, file: owner.session_file.as_deref(),
+        }).await;
         let (error, terminal) = match verified {
             Ok(_) if wrong_kind => (Some(native_error("reported recovery agent type conflicts with the selected Chat")), true),
             Ok(native) if {
@@ -434,11 +436,11 @@ impl Launch {
         }
     }
 
-    pub(super) fn bootstrap<'a>(&'a self, connect_bot_entrypoint: &'a str) -> Bootstrap<'a> {
+    pub(crate) fn bootstrap<'a>(&'a self, connect_bot_entrypoint: &'a str) -> Bootstrap<'a> {
         Bootstrap { launch_id: &self.id, target_id: &self.pending.target_id, connect_bot_entrypoint }
     }
 
-    pub(super) fn bind_target(&self, target: Arc<LaunchTarget>) {
+    pub(crate) fn bind_target(&self, target: Arc<dyn AgentTarget>) {
         self.pending.state.send_modify(|state| state.target = Some(target));
     }
 
@@ -450,18 +452,18 @@ impl Launch {
         self.require_admission(chat_id).await
     }
 
-    pub(crate) async fn restored(&self, herdr: &HerdrClient) -> Result<NativeSession, HerdrError> {
-        self.admitted(herdr, self.readiness_deadline()).await.map(|(native, _)| native)
+    pub(crate) async fn restored(&self) -> Result<NativeSession, HerdrError> {
+        self.admitted(self.readiness_deadline()).await.map(|(native, _)| native)
     }
 
-    pub(crate) async fn admitted(&self, herdr: &HerdrClient, deadline: Instant) -> Result<(NativeSession, String), HerdrError> {
+    pub(crate) async fn admitted(&self, deadline: Instant) -> Result<(NativeSession, String), HerdrError> {
         let mut receiver = self.pending.state.subscribe();
         let (owner, target, chat_id) = {
             let state = self.wait_for(&mut receiver, deadline, false).await?;
             let registration = state.registered.as_ref().expect("verified launch registration");
             (registration.owner.clone(), state.target.clone().expect("verified launch target"), registration.chat_id.clone())
         };
-        self.verify(herdr, &target, &owner, &chat_id).await.map(|native| (native, chat_id))
+        self.verify(target.as_ref(), &owner, &chat_id).await.map(|native| (native, chat_id))
     }
 
     async fn wait_for<'a>(&self, receiver: &'a mut watch::Receiver<State>, deadline: Instant, require_ready: bool) -> Result<watch::Ref<'a, State>, HerdrError> {
@@ -489,11 +491,11 @@ impl Launch {
 
     /// Submit to the verified launch; only a pre-write block permits another attempt.
     pub(crate) async fn submit_initial<F: Future<Output = ()> + Send>(
-        &self, herdr: &HerdrClient, target: &LaunchTarget, text: &str,
+        &self, target: &dyn AgentTarget, text: &str,
         mut progress: impl FnMut(InitialInputProgress<'_>) -> F,
     ) -> Result<(), InitialInputError> {
-        self.current(herdr, target).await.map_err(InitialInputError::BeforeSend)?;
-        let mut result = target.submit_observed(herdr, text).await;
+        self.current(target).await.map_err(InitialInputError::BeforeSend)?;
+        let mut result = target.submit(text).await;
         for _ in 0..MAX_INITIAL_RETRIES {
             let blocked = match result {
                 Err(blocked @ HerdrError::InputBlocked { .. }) => blocked,
@@ -506,7 +508,7 @@ impl Launch {
                 true
             });
             progress(InitialInputProgress::WaitingToRetry(&blocked)).await;
-            if let Err(reason) = self.wait_for_retry(deadline, herdr, target).await {
+            if let Err(reason) = self.wait_for_retry(deadline, target).await {
                 return Err(InitialInputError::RetryCancelled { blocked, reason });
             }
             progress(InitialInputProgress::RetrySubmitting).await;
@@ -516,7 +518,7 @@ impl Launch {
                     return Err(InitialInputError::RetryCancelled { blocked, reason: state.retry_invalidation() });
                 }
             }
-            result = target.submit_observed(herdr, text).await;
+            result = target.submit(text).await;
             if !matches!(result, Err(HerdrError::InputBlocked { .. })) { break; }
         }
         self.pending.state.send_if_modified(|state| {
@@ -527,7 +529,7 @@ impl Launch {
         result.map_err(InitialInputError::Send)
     }
 
-    async fn wait_for_retry(&self, deadline: Instant, herdr: &HerdrClient, target: &LaunchTarget) -> Result<(), HerdrError> {
+    async fn wait_for_retry(&self, deadline: Instant, target: &dyn AgentTarget) -> Result<(), HerdrError> {
         let mut state = self.pending.state.subscribe();
         tokio::select! {
             biased;
@@ -537,21 +539,23 @@ impl Launch {
             }),
             () = crate::clock::sleep_until(self.launches.clock.as_ref(), deadline) => Ok(()),
         }?;
-        self.current(herdr, target).await
+        self.current(target).await
     }
 
-    pub(crate) async fn current(&self, herdr: &HerdrClient, target: &LaunchTarget) -> Result<(), HerdrError> {
+    async fn current(&self, target: &dyn AgentTarget) -> Result<(), HerdrError> {
         let (owner, chat_id) = {
             let state = self.pending.state.borrow();
             let owner = state.owner.clone().ok_or_else(|| native_error("no launch owner"))?;
             let registration = state.registered.as_ref().ok_or_else(|| native_error("no launch registration"))?;
             (owner, registration.chat_id.clone())
         };
-        self.verify(herdr, target, &owner, &chat_id).await.map(drop)
+        self.verify(target, &owner, &chat_id).await.map(drop)
     }
 
-    async fn verify(&self, herdr: &HerdrClient, target: &LaunchTarget, owner: &Owner, chat_id: &str) -> Result<NativeSession, HerdrError> {
-        let identity = target.verify(herdr, self.pending.kind, &owner.cwd, owner.pid, &owner.session_id, owner.session_file.as_deref()).await?;
+    async fn verify(&self, target: &dyn AgentTarget, owner: &Owner, chat_id: &str) -> Result<NativeSession, HerdrError> {
+        let identity = target.verify(OwnerEvidence {
+            kind: self.pending.kind, cwd: &owner.cwd, pid: owner.pid, id: &owner.session_id, file: owner.session_file.as_deref(),
+        }).await?;
         if let Some(selected) = self.pending.restore() {
             if ExpectedSession::pending_file(&identity) || !selected.matches(&identity, self.pending.kind).await {
                 return Err(HerdrError::NativeSessionMismatch);

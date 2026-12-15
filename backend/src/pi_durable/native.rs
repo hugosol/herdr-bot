@@ -441,7 +441,7 @@ async fn submit_node(state: &AppState, root: &Chat, parent: Parent, input: Prepa
     let request = DurableInput { input: request, files, ..DurableInput::default() };
     let output_rule = expected_outputs.into_iter().map(|id| OutputRule { id }).collect::<Vec<_>>();
     let text = task.text(if end { Purpose::EndNode } else { Purpose::Node }, None, &request, &output_rule);
-    let target = match state.sessions.verify_chat_target(&state.herdr, &chat_id).await {
+    let target = match state.sessions.verify_chat_target(&chat_id).await {
         Ok(Some(verified)) => match state.sessions.current_target(&chat_id, verified).await {
             Some(target) => target,
             None => return Err(refuse_submit(state, &launches, &key, "Node Chat is not a current session")),
@@ -449,7 +449,7 @@ async fn submit_node(state: &AppState, root: &Chat, parent: Parent, input: Prepa
         Ok(None) => return Err(refuse_submit(state, &launches, &key, "Node Chat is not registered with this backend")),
         Err(error) => return Err(refuse_submit(state, &launches, &key, &error.message())),
     };
-    match target.submit_observed(&state.herdr, &text).await {
+    match target.submit(&text).await {
         Ok(()) => { launches.update(&key, None, Some(Ok(())))?; Ok(json!({"chatId": chat_id})) }
         Err(error) => Err(refuse_submit(state, &launches, &key, &error.message())),
     }
