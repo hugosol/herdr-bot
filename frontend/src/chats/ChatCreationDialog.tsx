@@ -426,7 +426,8 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
             value={taskId}
             onChange={event => {
               if (event.target.value === taskId) return
-              if (useTaskDefaultZone) zoneInitialized.current = true
+              // Orchestrate follows the selected Task even when the zone list arrives later.
+              if (useTaskDefaultZone) zoneInitialized.current = !orchestrateOnly || zones !== null
               previewSequence.current++
               setPreview(null)
               if (rerun === undefined || taskId !== '') {
