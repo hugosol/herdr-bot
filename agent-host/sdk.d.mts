@@ -10,14 +10,18 @@ export interface LaunchRequest {
 declare const terminal: unique symbol;
 export interface TerminalLaunch { readonly [terminal]: true }
 export interface StartedProcess { readonly effect: 'started'; readonly pid: number }
-export type LaunchResult = TerminalLaunch | StartedProcess | { effect: 'not_started' | 'unknown' };
+export type LaunchResult<Target = never> = TerminalLaunch
+    | { effect: 'started' | 'unknown'; pid?: number; allowDescendants?: boolean; target?: Target }
+    | { effect: 'not_started'; reason?: 'placement' | 'ambiguous' | 'unavailable'; target?: Target };
 
-export interface AgentHost<Config = Record<string, unknown>> {
+export interface AgentHost<Config = Record<string, unknown>, Target = never> {
     validateConfig?(config: Config): boolean | void | Promise<boolean | void>;
-    launch(request: LaunchRequest, config: Config): LaunchResult | Promise<LaunchResult>;
+    launch(request: LaunchRequest, config: Config): LaunchResult<Target> | Promise<LaunchResult<Target>>;
+    focus?(target: Target, config: Config): Promise<boolean>;
+    close?(target: Target, config: Config): Promise<boolean>;
 }
 
-export function defineAgentHost<Config = Record<string, unknown>>(host: AgentHost<Config>): AgentHost<Config>;
+export function defineAgentHost<Config = Record<string, unknown>, Target = never>(host: AgentHost<Config, Target>): AgentHost<Config, Target>;
 /** Return directly from launch. The backend appends request.args and creates the console. */
 export function launchInTerminal(request: LaunchRequest, executable: string, prefixArgs?: readonly string[]): TerminalLaunch;
 /** Only for the fresh local agent PID obtained from a trusted launch client. */
