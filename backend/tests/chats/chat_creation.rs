@@ -997,8 +997,7 @@ async fn app_creation_places_only_after_a_valid_inventory_and_ignores_legacy_ter
         let zone = register(&server, &cwd).await;
         let task = save_task(&server, default_task()).await;
         let preview: Value = serde_json::from_str(&preview(&server, &zone, task["id"].as_str().unwrap()).await.body).unwrap();
-        let mut request = create_body(&zone, task["id"].as_str().unwrap(), &preview, "Placement business input");
-        request["workspaceTarget"] = json!("current");
+        let request = create_body(&zone, task["id"].as_str().unwrap(), &preview, "Placement business input");
         let response = create(&server, request).await;
         assert_eq!(response.status, 202, "{scenario}: {}", response.body);
         let accepted: Value = serde_json::from_str(&response.body).unwrap();
@@ -1101,16 +1100,15 @@ async fn ah07_app_launch_uses_task_environment_and_selected_terminal_without_tui
     let dir = storage.path().join("alpha");
     fs::create_dir(&dir).unwrap();
     let zone = register(&server, &dir).await;
-    for (index, (agent, thinking, placement, space, package)) in [
-        ("omp", "high", "current", "space-current", &omp),
-        ("pi", "xhigh", "default", "space-default", &pi),
+    for (index, (agent, thinking, space, package)) in [
+        ("omp", "high", "space-current", &omp),
+        ("pi", "xhigh", "space-current", &pi),
     ].into_iter().enumerate() {
         let task = save_task(&server, json!({"name":format!("App {agent}"),"chatName":"{task.name}","agent":agent,
             "model":"gpt-6.1-sol","thinking":thinking,"suite":format!("paired-{agent}"),"skill":"teach","prompt":"Literal {unknown}"})).await;
         let task_id = task["id"].as_str().unwrap();
         let preview = serde_json::from_str(&preview(&server, &zone, task_id).await.body).unwrap();
         let mut request = create_body(&zone, task_id, &preview, "User body\nsecond line");
-        request["workspaceTarget"] = placement.into();
         request["skillArgs"] = json!(r#"--file "two words" 参数"#);
         let accepted = create(&server, request).await;
         assert_eq!(accepted.status, 202, "{}", accepted.body);
@@ -1951,20 +1949,19 @@ async fn launch_boundary_keeps_started_on_submit_and_business_errors() {
     }
 }
 
-/// 当前模式只按 zone 根目录名匹配，不回退到默认或焦点 Workspace。
 #[tokio::test(flavor = "multi_thread")]
-async fn current_workspace_uses_exact_zone_basename_without_fallback() {
+async fn ah19_zone_name_or_deployment_default_without_a_selector() {
     for (label, entries, expected_error) in [
         (
             "unique",
             json!([{"workspace_id":"w-zone","label":"alpha"}]),
             None,
         ),
-        ("missing", json!([]), Some("workspace-not-found")),
+        ("missing", json!([]), None),
         (
             "case",
             json!([{"workspace_id":"w-case","label":"Alpha"}]),
-            Some("workspace-not-found"),
+            None,
         ),
         (
             "duplicate",
@@ -1984,8 +1981,7 @@ async fn current_workspace_uses_exact_zone_basename_without_fallback() {
         let task_id = task["id"].as_str().unwrap();
         let response = preview(&fixture.server, &fixture.zone, task_id).await;
         let preview: Value = serde_json::from_str(&response.body).unwrap();
-        let mut body = create_body(&fixture.zone, task_id, &preview, "测试输入");
-        body["workspaceTarget"] = json!("current");
+        let body = create_body(&fixture.zone, task_id, &preview, "测试输入");
         let response = create(&fixture.server, body).await;
         assert_eq!(response.status, 202, "{}", response.body);
         let accepted: Value = serde_json::from_str(&response.body).unwrap();
@@ -2012,7 +2008,7 @@ async fn current_workspace_uses_exact_zone_basename_without_fallback() {
         } else {
             let tabs = fixture.herdr.tabs();
             assert_eq!(tabs.len(), 1);
-            assert_eq!(tabs[0]["workspace"], "w-zone");
+            assert_eq!(tabs[0]["workspace"], if label == "unique" { "w-zone" } else { "w-default" });
             assert_eq!(tabs[0]["cwd"], fixture.zone);
         }
     }
@@ -2022,15 +2018,14 @@ async fn current_workspace_uses_exact_zone_basename_without_fallback() {
 async fn workspace_retry_reuses_preview_but_preserves_independent_creation_records() {
     let fixture = input_fixture("workspace retry identity").await;
     fixture.herdr.set_workspaces(json!([
-        {"workspace_id":"w-default","label":"bot-playground"}
+        {"workspace_id":"w-default","label":"unrelated"}
     ]));
     let task = save_task(&fixture.server, default_task()).await;
     let task_id = task["id"].as_str().unwrap();
     let response = preview(&fixture.server, &fixture.zone, task_id).await;
     assert_eq!(response.status, 200, "{}", response.body);
     let preview: Value = serde_json::from_str(&response.body).unwrap();
-    let mut body = create_body(&fixture.zone, task_id, &preview, "保留重试输入");
-    body["workspaceTarget"] = json!("current");
+    let body = create_body(&fixture.zone, task_id, &preview, "保留重试输入");
     let response = create(&fixture.server, body.clone()).await;
     assert_eq!(response.status, 202, "{}", response.body);
     let accepted: Value = serde_json::from_str(&response.body).unwrap();
@@ -2042,7 +2037,6 @@ async fn workspace_retry_reuses_preview_but_preserves_independent_creation_recor
     assert_eq!(call_kinds(&fixture.herdr), vec!["workspace_list"]);
     assert!(fixture.herdr.tabs().is_empty());
 
-    // 同一目标也可主动重试；不要求用户先切换 Workspace，且旧失败不能被覆盖。
     let response = create(&fixture.server, body.clone()).await;
     assert_eq!(response.status, 202, "{}", response.body);
     let repeated: Value = serde_json::from_str(&response.body).unwrap();
@@ -2055,8 +2049,7 @@ async fn workspace_retry_reuses_preview_but_preserves_independent_creation_recor
         vec!["workspace_list", "workspace_list"]
     );
 
-    // 只改 Workspace；名称、chatNo、Task 与 input 沿用同一次预览。
-    body["workspaceTarget"] = json!("default");
+    fixture.herdr.set_workspaces(json!([{"workspace_id":"w-default","label":"bot-playground"}]));
     let response = create(&fixture.server, body).await;
     assert_eq!(response.status, 202, "{}", response.body);
     let retry: Value = serde_json::from_str(&response.body).unwrap();
@@ -2094,7 +2087,7 @@ async fn workspace_retry_reuses_preview_but_preserves_independent_creation_recor
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn current_workspace_rejects_root_without_a_directory_name() {
+async fn ah19_root_zone_launches_in_deployment_default() {
     let fixture = input_fixture("current workspace root").await;
     let root = Path::new(&fixture.zone).ancestors().last().unwrap();
     let zone = register(&fixture.server, root).await;
@@ -2102,19 +2095,12 @@ async fn current_workspace_rejects_root_without_a_directory_name() {
     let task_id = task["id"].as_str().unwrap();
     let response = preview(&fixture.server, &zone, task_id).await;
     let preview: Value = serde_json::from_str(&response.body).unwrap();
-    let mut body = create_body(&zone, task_id, &preview, "不应提交");
-    body["workspaceTarget"] = json!("current");
+    let body = create_body(&zone, task_id, &preview, "根目录");
     let response = create(&fixture.server, body).await;
-    assert_eq!(response.status, 400, "{}", response.body);
-    let error: Value = serde_json::from_str(&response.body).unwrap();
-    assert_eq!(error["code"], "workspace-name-unavailable");
-    assert!(
-        error["message"]
-            .as_str()
-            .unwrap()
-            .contains("请选择默认 Workspace")
-    );
-    assert!(fixture.herdr.calls().is_empty());
+    assert_eq!(response.status, 202, "{}", response.body);
+    let accepted: Value = serde_json::from_str(&response.body).unwrap();
+    wait_stage(&fixture.server, accepted["id"].as_str().unwrap(), "succeeded").await;
+    assert_eq!(fixture.herdr.tabs()[0]["workspace"], "w-target");
 }
 
 /// P41 / P46（基础失败）：找不到目标 Workspace 或存在同名歧义时不新建 Tab，也不伪造标识。
@@ -2389,13 +2375,18 @@ async fn creating_a_chat_registers_the_launch_without_changing_shutdown_state() 
     let chat = &history["sessions"][0];
     assert_eq!(chat["chatId"], registration.chat_id);
     assert_eq!(chat["records"][0]["launchTitle"], finished["name"]);
-    assert_eq!(chat["records"][0]["originalWorkspaceId"], tab["workspace"]);
+    assert!(chat["records"][0].get("originalWorkspaceId").is_none());
     assert_eq!(chat["records"].as_array().unwrap().len(), 1);
     assert_eq!(chat["records"][0]["sessionId"], session);
     assert_eq!(chat["records"][0]["agentType"], "omp");
     let saved = fs::read_to_string(storage.path().join("history.json")).unwrap();
     assert!(!saved.contains(registration.token.as_str()));
     let saved: Value = serde_json::from_str(&saved).unwrap();
+    for key in ["originalWorkspaceId", "workspaceName", "workspaceTarget", "spaceId", "tabId", "paneId"] {
+        for row in [&saved["chats"][0], &saved["sessions"][0]] {
+            assert!(row.get(key).is_none() && row["launchOptions"].get(key).is_none(), "persisted {key}");
+        }
+    }
     assert_eq!(saved["sessions"][0]["sourceTaskId"], task_id);
 }
 
@@ -2732,7 +2723,7 @@ async fn creation_prompt_override_is_used_and_recorded_without_changing_task() {
         let options = &native["launchOptions"];
         assert_eq!(options["agent"], "omp");
         assert_eq!(options["zoneId"], inputs.zone);
-        assert_eq!(options["workspaceTarget"], "default");
+        assert!(options.get("workspaceTarget").is_none());
         assert_eq!(options["input"], input);
         assert_eq!(options["trigger"], json!({
             "model": "default", "thinking": "default", "skill": null, "prompt": prompt,

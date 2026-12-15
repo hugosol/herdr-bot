@@ -314,7 +314,7 @@ async fn live_edit_reload_after_rollback_does_not_rearm_retired_once_or_cron_occ
 
 fn task_snapshot() -> Value {
     json!({"agent":"omp","suite":null,"model":"default","thinking":"default","skill":null,
-        "prompt":"","chatNameRule":"Snapshot Chat {chat.no}","workspaceTarget":"default"})
+        "prompt":"","chatNameRule":"Snapshot Chat {chat.no}"})
 }
 
 #[tokio::test]
@@ -340,7 +340,7 @@ async fn start_only_snapshot_launches_without_resolving_message_files() {
 }
 
 #[tokio::test]
-async fn live_edit_task_snapshot_clears_defaults_and_keeps_named_input_files() {
+async fn ah19_live_edit_task_snapshot_clears_defaults_and_keeps_named_input_files() {
     let fixture = Fixture::new();
     let package = crate::common::write_suite(&fixture.path().join("meta-data/suites"), "snapshot-fixture", json!({
         "name":"Snapshot fixture","harness":"omp","extensions":["snapshot-fixture.ts"]
@@ -362,7 +362,6 @@ async fn live_edit_task_snapshot_clears_defaults_and_keeps_named_input_files() {
     let document = ok(get_over_tcp(backend.addr(), "/api/triggers").await);
     candidate["enabled"] = json!(true);
     candidate["action"]["task_launch"] = task_snapshot();
-    candidate["action"]["task_launch"]["workspaceTarget"] = json!("current");
     let saved = save_rule(&backend, &document, &candidate).await;
     assert_eq!(saved["items"][0]["definition"], candidate);
     timeline.waiting().await;
@@ -388,8 +387,10 @@ async fn live_edit_task_snapshot_clears_defaults_and_keeps_named_input_files() {
     assert_ne!(chat["chatId"].as_str().unwrap(), chat_no);
     assert_eq!(chat["records"][0]["sourceTaskId"], source_task);
     let launch = &chat["records"][0]["launchOptions"];
-    assert_eq!(launch["workspaceTarget"], "current");
-    assert_eq!(launch["workspaceName"], "selected");
+    assert!(launch.get("workspaceTarget").is_none());
+    assert!(launch.get("workspaceName").is_none());
+    assert_eq!(launch["zoneId"], "selected");
+    assert_eq!(fixture.host.tabs()[0]["workspace"], "workspace-selected");
     assert_eq!(launch["suite"], Value::Null);
     assert_eq!(launch["trigger"], json!({"model":"default","thinking":"default","skill":null,"prompt":""}));
 }

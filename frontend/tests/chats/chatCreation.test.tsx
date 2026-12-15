@@ -358,13 +358,13 @@ async function openHistoryRerun(user: UserEvent) {
   return within(await screen.findByRole('dialog'))
 }
 
-it('Rerun 使用历史快照及本次覆盖，分组刷新不丢失选择或改写 Task', async () => {
+it('AH19 Rerun 使用历史快照及本次覆盖，分组刷新不丢失选择或改写 Task', async () => {
   const user = userEvent.setup()
   const prompt = '  历史 prompt\n\t原样显示 <script>文本</script>  '
   const launchOptions = {
     agent: 'pi', suite: null, taskType: 'manager', role: 'manager',
     trigger: { model: 'pi-model', thinking: 'minimal', skill: null, prompt },
-    zoneId: 'test/alpha', workspaceTarget: 'default', chatNameRule: 'Rerun {agent} {chat.no}', input: '历史输入\n第二行',
+    zoneId: 'test/alpha', chatNameRule: 'Rerun {agent} {chat.no}', input: '历史输入\n第二行',
   } as const
   let taskName = TASK.name
   const { calls } = mockHistoryLaunch({
@@ -387,7 +387,7 @@ it('Rerun 使用历史快照及本次覆盖，分组刷新不丢失选择或改�
   expect(dialog.getByTestId('chat-thinking')).toHaveValue('minimal')
   expect(dialog.getByTestId('chat-skill')).toHaveValue('')
   expect(dialog.getByTestId('chat-suite')).toHaveValue('')
-  expect(dialog.getByRole('combobox', { name: 'Herdr Workspace' })).toHaveValue('default')
+  expect(dialog.queryByRole('combobox', { name: 'Herdr Workspace' })).not.toBeInTheDocument()
   expect(dialog.getByTestId('chat-input')).toHaveValue('历史输入\n第二行')
   await user.selectOptions(dialog.getByTestId('chat-thinking'), 'high')
   taskName = '已分组的 Task'
@@ -401,7 +401,7 @@ it('Rerun 使用历史快照及本次覆盖，分组刷新不丢失选择或改�
   expect(await dialog.findByTestId('chat-create-success')).toBeVisible()
   expect(JSON.parse(calls.find(call => call.url === '/api/chats')!.body!)).toEqual({
     zone: 'test/alpha', taskId: TASK.id, chatNo: 'a7f3c2', expectedName: 'Rerun pi a7f3c2',
-    chatNameRule: 'Rerun {agent} {chat.no}', input: '历史输入\n第二行', workspaceTarget: 'default',
+    chatNameRule: 'Rerun {agent} {chat.no}', input: '历史输入\n第二行',
     agent: 'pi', suite: null, model: 'pi-model', thinking: 'high', skill: null, prompt,
   })
   expect(calls.filter(call => call.url.startsWith('/api/tasks') && call.method !== 'GET')).toEqual([])
@@ -469,7 +469,7 @@ it('没有启动快照的历史会话可以手动补齐并创建', async () => {
   expect(await dialog.findByTestId('chat-create-success')).toBeVisible()
   expect(JSON.parse(calls.find(call => call.url === '/api/chats')!.body!)).toEqual({
     zone: 'test/alpha', taskId: TASK.id, chatNo: 'a7f3c2', expectedName: PREVIEW.name,
-    chatNameRule: TASK.chatName, input: '', workspaceTarget: 'current',
+    chatNameRule: TASK.chatName, input: '',
     agent: 'omp', suite: null, model: 'default', thinking: 'default', skill: null,
   })
 })
@@ -861,7 +861,7 @@ describe('从 zone 发起 Chat：名称预览与阶段', () => {
     expect(JSON.parse(calls.find((call) => call.url === '/api/chats')?.body ?? '{}')).toEqual({
       zone: 'test/alpha', taskId: second.id, chatNo: secondPreview.chatNo,
       chatNameRule: '  {zone.name} / {agent} / {chat.no} / {unknown}  ',
-      expectedName: '  实际目录 / pi / b8c9d0 / {unknown}  ', input: '', workspaceTarget: 'current',
+      expectedName: '  实际目录 / pi / b8c9d0 / {unknown}  ', input: '',
       agent: 'pi', suite: null, model: 'default', thinking: 'default', skill: null,
     })
     expect(await within(dialog).findByTestId('chat-request-error')).toHaveTextContent('名称已过期')
@@ -874,7 +874,7 @@ describe('从 zone 发起 Chat：名称预览与阶段', () => {
     expect(calls.filter((call) => call.url === '/api/tasks')).toHaveLength(1)
   })
 
-  it('接受后分别呈现正在启动与正在提交，两者确认后才显示成功并保留在弹窗', async () => {
+  it('AH19 接受后分别呈现正在启动与正在提交，两者确认后才显示成功并保留在弹窗', async () => {
     const user = userEvent.setup()
     let polls = 0
     const { calls } = mockFetch((url, method) => {
@@ -943,88 +943,13 @@ describe('从 zone 发起 Chat：名称预览与阶段', () => {
       expectedName: PREVIEW.name,
       chatNameRule: PREVIEW.chatNameRule,
       input: '检查登录逻辑',
-      workspaceTarget: 'current', agent: 'omp', suite: null, model: 'default', thinking: 'default', skill: null,
+      agent: 'omp', suite: null, model: 'default', thinking: 'default', skill: null,
     })
     expect(body).not.toHaveProperty('workspace')
+    expect(body).not.toHaveProperty('workspaceTarget')
   })
 
-  it('Workspace 每次打开初始为当前，选择随创建发送，并在提交和结果期间锁定', async () => {
-    const user = userEvent.setup()
-    let resolveCreate!: (response: Response) => void
-    const createResponse = new Promise<Response>((resolve) => {
-      resolveCreate = resolve
-    })
-    const { calls } = mockFetch((url, method) => {
-      if (url === '/api/zones' && method === 'GET') {
-        return jsonResponse(200, { zones: [{ id: 'test/alpha', path: PREVIEW.zone }] })
-      }
-      if (url === '/api/zones/overview' && method === 'GET') {
-        return jsonResponse(200, { zones: [] })
-      }
-      if (url === '/api/tasks' && method === 'GET') {
-        return jsonResponse(200, {
-          tasks: [TASK],
-          options: { agents: ['omp'], models: ['default'], thinking: { omp: { default: [] }, pi: { default: [] } }, skills: [], suites: [] },
-        })
-      }
-      if (url === '/api/chats/preview' && method === 'POST') {
-        return jsonResponse(200, PREVIEW)
-      }
-      if (url === '/api/chats' && method === 'POST') return createResponse
-      if (url === '/api/chats/bc-1' && method === 'GET') {
-        return jsonResponse(200, creation('succeeded'))
-      }
-      return jsonResponse(404, { code: 'unknown-endpoint', message: '未知请求' })
-    })
-
-    render(<App />)
-    let dialog = await openDialog(user, 0)
-    let workspace = within(dialog).getByRole('combobox', { name: 'Herdr Workspace' })
-    expect(workspace).toHaveValue('current')
-    expect(workspace).toHaveAccessibleDescription(/当前按 zone 目录名匹配/)
-    await user.selectOptions(workspace, 'default')
-    await user.click(within(dialog).getByTestId('chat-create-close'))
-
-    dialog = await openDialog(user, 0)
-    workspace = within(dialog).getByRole('combobox', { name: 'Herdr Workspace' })
-    expect(workspace).toHaveValue('current')
-    await user.selectOptions(workspace, 'current')
-    await vi.waitFor(() =>
-      expect(within(dialog).getByTestId('chat-name-preview')).toHaveTextContent(PREVIEW.name),
-    )
-    await user.click(within(dialog).getByTestId('chat-create-submit'))
-    expect(workspace).toBeDisabled()
-    expect(within(dialog).getByRole('textbox', { name: /本次 Chat 名称/ })).toBeDisabled()
-    expect(within(dialog).getByTestId('task')).toBeDisabled()
-    expect(within(dialog).getByTestId('chat-input')).toBeDisabled()
-    expect(workspace).toHaveValue('current')
-    expect(JSON.parse(calls.find((call) => call.url === '/api/chats')?.body ?? '{}')).toEqual({
-      zone: 'test/alpha',
-      taskId: PREVIEW.taskId,
-      chatNo: PREVIEW.chatNo,
-      expectedName: PREVIEW.name,
-      chatNameRule: PREVIEW.chatNameRule,
-      input: '',
-      workspaceTarget: 'current', agent: 'omp', suite: null, model: 'default', thinking: 'default', skill: null,
-    })
-
-    resolveCreate(jsonResponse(202, creation('starting')))
-    expect(await within(dialog).findByText('正在启动')).toBeVisible()
-    expect(workspace).toBeDisabled()
-    expect(within(dialog).getByRole('textbox', { name: /本次 Chat 名称/ })).toBeDisabled()
-    expect(await within(dialog).findByText('创建成功，初始指示已提交')).toBeVisible()
-    expect(workspace).toBeDisabled()
-    expect(within(dialog).getByRole('textbox', { name: /本次 Chat 名称/ })).toBeDisabled()
-    await user.click(within(dialog).getByTestId('chat-create-close'))
-    dialog = await openDialog(user, 0)
-    expect(within(dialog).getByRole('combobox', { name: 'Herdr Workspace' })).toHaveValue('current')
-  })
-
-  it.each([
-    ['workspace-not-found', 'current'],
-    ['workspace-ambiguous', 'default'],
-    ['herdr-command-failed', 'default'],
-  ] as const)('Workspace 查询失败 %s 后保留表单并允许主动重试到 %s', async (code, target) => {
+  it.each(['workspace-not-found', 'workspace-ambiguous', 'herdr-command-failed'])('Workspace 查询失败 %s 后保留表单并允许主动重试', async code => {
     const user = userEvent.setup()
     let attempts = 0
     let resolveRetry!: (response: Response) => void
@@ -1056,7 +981,6 @@ describe('从 zone 发起 Chat：名称预览与阶段', () => {
     const dialog = screen.getByTestId('chat-creation-dialog')
     const rule = within(dialog).getByRole('textbox', { name: /本次 Chat 名称/ })
     const input = within(dialog).getByTestId('chat-input')
-    const workspace = within(dialog).getByRole('combobox', { name: 'Herdr Workspace' })
     const submit = within(dialog).getByTestId('chat-create-submit')
     await vi.waitFor(() => expect(submit).toBeEnabled())
     await user.type(input, '保留我的初始指示')
@@ -1068,7 +992,6 @@ describe('从 zone 发起 Chat：名称预览与阶段', () => {
     await user.click(submit)
     expect(await within(dialog).findByTestId('chat-create-failure')).toHaveTextContent('查找 Workspace')
     expect(submit).toBeEnabled()
-    expect(workspace).toBeEnabled()
     expect(rule).toBeEnabled()
     expect(input).toBeEnabled()
     expect(within(dialog).getByTestId('task')).toBeEnabled()
@@ -1077,11 +1000,9 @@ describe('从 zone 发起 Chat：名称预览与阶段', () => {
     expect(rule).toHaveValue(expectedRule)
     expect(within(dialog).getByTestId('chat-name-preview')).toHaveTextContent(expectedName)
     expect(attempts).toBe(1)
-    if (target !== 'current') await user.selectOptions(workspace, target)
     await user.dblClick(submit)
     expect(attempts).toBe(2)
     expect(submit).toBeDisabled()
-    expect(workspace).toBeDisabled()
     resolveRetry(jsonResponse(202, creation('starting', { id: 'bc-2' })))
     expect(await within(dialog).findByText('正在启动')).toBeVisible()
     expect(submit).toBeDisabled()
@@ -1089,9 +1010,9 @@ describe('从 zone 发起 Chat：名称预览与阶段', () => {
     const bodies = calls.filter((call) => call.url === '/api/chats').map((call) => JSON.parse(call.body ?? '{}'))
     expect(bodies).toEqual([
       { zone: 'test/alpha', taskId: TASK.id, chatNo: PREVIEW.chatNo,
-        expectedName, chatNameRule: expectedRule, input: '保留我的初始指示', workspaceTarget: 'current', agent: 'omp', suite: null, model: 'default', thinking: 'default', skill: null },
+        expectedName, chatNameRule: expectedRule, input: '保留我的初始指示', agent: 'omp', suite: null, model: 'default', thinking: 'default', skill: null },
       { zone: 'test/alpha', taskId: TASK.id, chatNo: PREVIEW.chatNo,
-        expectedName, chatNameRule: expectedRule, input: '保留我的初始指示', workspaceTarget: target, agent: 'omp', suite: null, model: 'default', thinking: 'default', skill: null },
+        expectedName, chatNameRule: expectedRule, input: '保留我的初始指示', agent: 'omp', suite: null, model: 'default', thinking: 'default', skill: null },
     ])
     expect(calls.filter((call) => call.url === '/api/chats/preview')).toHaveLength(1)
   })
@@ -1109,7 +1030,6 @@ describe('从 zone 发起 Chat：名称预览与阶段', () => {
       within(dialog).getByTestId('task'),
       within(dialog).getByTestId('chat-input'),
       within(dialog).getByRole('textbox', { name: /本次 Chat 名称/ }),
-      within(dialog).getByRole('combobox', { name: 'Herdr Workspace' }),
     ]) expect(control).toBeDisabled()
     await user.click(within(dialog).getByTestId('chat-create-submit'))
     expect(calls.filter((call) => call.url === '/api/chats')).toHaveLength(1)
@@ -1163,7 +1083,6 @@ describe('从 zone 发起 Chat：名称预览与阶段', () => {
     const failure = await within(dialog).findByTestId('chat-create-failure')
     expect(failure).toHaveTextContent('启动 agent')
     expect(failure).toHaveTextContent('agent 没有在时限内就绪。')
-    expect(within(dialog).getByRole('combobox', { name: 'Herdr Workspace' })).toBeDisabled()
     expect(within(dialog).queryByTestId('chat-create-success')).toBeNull()
     expect(within(dialog).getByTestId('chat-result-tab')).toHaveTextContent('w-target:t9')
     expect(within(dialog).getByTestId('chat-result-pane')).toHaveTextContent('w-target:p9')

@@ -101,7 +101,6 @@ describe('Trigger panel', () => {
     dialog = within(await screen.findByRole('dialog', { name: '发起配置' }))
     await user.selectOptions(dialog.getByLabelText('发起类型'), 'task')
     await user.selectOptions(dialog.getByLabelText('Bot'), 'daily')
-    await user.selectOptions(dialog.getByLabelText('Herdr Workspace'), 'default')
     await user.type(dialog.getByLabelText('初始 input（可为空）'), 'new snapshot')
     await user.click(dialog.getByRole('button', { name: '确认发起配置' }))
     await user.selectOptions(screen.getByLabelText('条件类型'), 'cron')
@@ -181,7 +180,7 @@ describe('Trigger panel', () => {
     }), {
       condition: { type: 'cron', expression: '5 8 1 * *', time_zone: 'Asia/Shanghai' },
       fallbacks: [
-        { on: { domain: 'map', error: 'AgentStartRejected' }, action: call('daily', { input: '  fallback one\n', zone_id: 'backup-zone', file_inputs: [{ id: 'note', zone_id: 'backup-zone', path: 'backup.txt' }] }) },
+        { on: { domain: 'map', error: 'AgentStartRejected' }, action: call('daily', { input: '  fallback one\n', task_launch: { agent: 'omp', suite: 'saved-tools', skill: null, model: 'default', thinking: 'default', prompt: 'backup prompt', chatNameRule: 'Backup' }, zone_id: 'backup-zone', file_inputs: [{ id: 'note', zone_id: 'backup-zone', path: 'backup.txt' }] }) },
         { on: { domain: 'chat', error: 'ChiefAbsent' }, action: { type: 'send_message', target: { type: 'current_chief' }, input: '\tsecond choice ' } },
       ],
     }))] }))
@@ -201,13 +200,15 @@ describe('Trigger panel', () => {
     const fallbacks = within(within(detail).getByRole('list', { name: '有序降级' })).getAllByRole('listitem').filter(entry => entry.parentElement?.tagName === 'OL')
     expect(fallbacks.map(entry => within(entry).getByRole('heading').textContent)).toEqual(['map / AgentStartRejected', 'chat / ChiefAbsent'])
     expect(fallbacks[0]).toHaveTextContent(/Bot：Daily Bot.*Task：Write report.*backup-zone/)
+    expect(fallbacks[0]).toHaveTextContent('saved-tools')
+    expect(fallbacks[0]).not.toHaveTextContent('Workspace')
     expect(within(fallbacks[0]).getByLabelText('初始输入').textContent).toBe('  fallback one\n')
     expect(fallbacks[1]).toHaveTextContent('当前 chief')
     expect(within(fallbacks[1]).getByLabelText('消息正文').textContent).toBe('\tsecond choice ')
     expect(detail).not.toHaveTextContent('TASK FIXED PROMPT')
   })
 
-  it('keeps same-type edits, resets on type changes, and saves only the confirmed snapshot', async () => {
+  it('AH19 keeps same-type edits, resets on type changes, and saves only the confirmed snapshot', async () => {
     const legacy = { id: 'legacy', zone_id: 'materials', path: 'legacy.txt' }
     const rule = definition('editable', call('daily', { file_inputs: [legacy] }))
     const validations: unknown[] = []
@@ -265,7 +266,7 @@ describe('Trigger panel', () => {
     expect(dialog.getByLabelText('zone', { exact: true })).toHaveValue('work')
     expect(dialog.getByLabelText('Task prompt')).toHaveValue('TASK FIXED PROMPT')
     await user.clear(dialog.getByLabelText('Task prompt'))
-    await user.selectOptions(dialog.getByLabelText('Herdr Workspace'), 'default')
+    expect(dialog.queryByLabelText('Herdr Workspace')).not.toBeInTheDocument()
     await user.type(dialog.getByLabelText('初始 input（可为空）'), 'snapshot input')
     await user.click(dialog.getByRole('button', { name: '确认发起配置' }))
     expect(await screen.findByLabelText('初始输入')).toHaveTextContent('snapshot input')
@@ -282,7 +283,7 @@ describe('Trigger panel', () => {
     expect(await screen.findByText('规则已保存并生效。')).toBeVisible()
     expect(saves[1]).toEqual({ revision: 'original', index: 0, definition: {
       ...rule, condition: { type: 'once', at: '2099-12-01T09:00:00Z' }, action: call('daily', {
-        input: 'snapshot input', task_launch: { agent: 'omp', model: 'default', thinking: '', suite: null, skill: null, prompt: '', chatNameRule: '{task.name}', workspaceTarget: 'default' },
+        input: 'snapshot input', task_launch: { agent: 'omp', model: 'default', thinking: '', suite: null, skill: null, prompt: '', chatNameRule: '{task.name}' },
       }),
     } })
     expect(screen.getByLabelText('初始输入')).toHaveTextContent('snapshot input')
@@ -290,7 +291,7 @@ describe('Trigger panel', () => {
     await open()
     const reopened = within(await screen.findByRole('dialog', { name: '发起配置' }))
     expect(reopened.getByLabelText('Task prompt')).toHaveValue('')
-    expect(reopened.getByLabelText('Herdr Workspace')).toHaveValue('default')
+    expect(reopened.queryByLabelText('Herdr Workspace')).not.toBeInTheDocument()
     expect(reopened.getByLabelText('初始 input（可为空）')).toHaveValue('snapshot input')
   })
 
@@ -490,9 +491,9 @@ describe('Trigger panel', () => {
   })
 
   it.each([
-    { botId: 'daily', launch: { agent: 'omp', suite: null, skill: 'configured-skill', workspaceTarget: 'current', model: 'default' } },
+    { botId: 'daily', launch: { agent: 'omp', suite: null, skill: 'configured-skill', model: 'default' } },
     { botId: 'chief', launch: { agent: 'pi-durable', model: 'configured-model' } },
-  ])('roundtrips launch-only mode for $launch.agent without losing configured message fields', async ({ botId, launch }) => {
+  ])('AH19 roundtrips launch-only mode for $launch.agent without losing configured message fields', async ({ botId, launch }) => {
     const file = { id: 'brief', zone_id: 'materials', path: 'brief.txt' }
     const snapshot = { ...launch, thinking: 'default', prompt: '固定指示', chatNameRule: '{task.name}' }
     const rule = definition('launch-only', call(botId, { input: '已配置输入', file_inputs: [file], task_launch: snapshot }))

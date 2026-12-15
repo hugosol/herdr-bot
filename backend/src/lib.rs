@@ -147,7 +147,7 @@ pub struct AppState {
     pub collect_wait: Duration,
     pub workflow_poll_interval_seconds: u32,
     pub runs: Arc<runs::Runs>,
-    /// Herdr 公开控制接口的生产 adapter；默认 Workspace 名称来自启动期配置，当前模式按 zone 根目录名匹配。
+    /// Herdr 公开控制接口的生产 adapter；默认 Workspace 名称来自启动期配置，自动按工作目录名匹配。
     ///
     /// 每个创建各自调用它，不共享创建资格：两个独立客户端同时提交时分别创建。
     pub herdr: Arc<herdr::HerdrClient>,

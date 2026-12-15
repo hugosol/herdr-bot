@@ -1,8 +1,7 @@
 import type { ZoneRegistration } from '../controllers/zoneController'
 import type { Task, TaskSelection } from '../controllers/taskController'
 
-export type WorkspaceTarget = 'default' | 'current'
-export type ChatLaunchOptions = Required<TaskSelection> & { prompt: string; chatNameRule: string; workspaceTarget: WorkspaceTarget; sendInitialMessage?: boolean }
+export type ChatLaunchOptions = Required<TaskSelection> & { prompt: string; chatNameRule: string; sendInitialMessage?: boolean }
 
 export function ChatInitialMessageField({ value, disabled, onChange }: {
   value: boolean; disabled: boolean; onChange: (value: boolean) => void
@@ -36,23 +35,6 @@ export function ChatZoneField({ id, value, zones, disabled = false, onChange }: 
 }
 
 type TextField = { id: string; value: string; disabled: boolean; onChange: (value: string) => void }
-
-export function ChatWorkspaceField({ id, value, disabled, onChange }: Omit<TextField, 'value' | 'onChange'> & {
-  value: WorkspaceTarget; onChange: (value: WorkspaceTarget) => void
-}) {
-  return <>
-    <label className="zone-form__label" htmlFor={id}>Herdr Workspace</label>
-    <select id={id} className="zone-form__input zone-form__select" value={value} disabled={disabled}
-      onChange={event => onChange(event.target.value === 'current' ? 'current' : 'default')} aria-describedby={`${id}-hint`}>
-      <option value="default">默认</option>
-      <option value="current">当前</option>
-    </select>
-    <p id={`${id}-hint`} className="zone-dialog__hint">
-      当前按 zone 目录名匹配（区分大小写），不是 Herdr 当前聚焦的 Workspace，也不是浏览器所在子目录。
-      在 Herdr App 中，普通 Chat 仅在查询确认没有同名 Space 时改选配置的唯一默认 Space；重名或查询异常时不会改选。
-    </p>
-  </>
-}
 
 export function ChatInputField({ id, value, disabled, onChange, retro = false }: TextField & { retro?: boolean }) {
   return <>

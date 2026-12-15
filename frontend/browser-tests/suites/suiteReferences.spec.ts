@@ -160,7 +160,6 @@ codelldb = '${path.join(root, 'codelldb')}'
   await page.getByTestId('tab-files').click()
   await zoneRowFor(page, zone).getByTestId('zone-create-chat').click()
   const dialog = page.getByTestId('chat-creation-dialog')
-  await dialog.locator('#chat-workspace-target').selectOption('default')
   await dialog.getByTestId('chat-input').fill('P1 owned input')
   await dialog.getByTestId('chat-create-submit').click()
   await expect(dialog.getByTestId('chat-create-success')).toHaveText('创建成功，初始指示已提交')
@@ -184,7 +183,7 @@ codelldb = '${path.join(root, 'codelldb')}'
   expect(refusedPreview.status(), await refusedPreview.text()).toBe(400)
   expect(await refusedPreview.json()).toMatchObject(incompatibility)
   const refused = await page.request.post(`${baseURL}/api/chats`, {
-    data: { ...selection, chatNo, expectedName: name, workspaceTarget: 'default', input: 'Must not start' },
+    data: { ...selection, chatNo, expectedName: name, input: 'Must not start' },
   })
   expect(refused.status(), await refused.text()).toBe(400)
   const launchError = await refused.json()

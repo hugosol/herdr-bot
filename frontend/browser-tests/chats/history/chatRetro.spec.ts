@@ -70,7 +70,6 @@ for (const [agent, width] of [['pi', 1280], ['omp', 390]] as const) {
     await retro.click()
     await expect(dialog.getByTestId('chat-input')).toHaveValue('')
     await dialog.getByTestId('chat-input').fill('用户确认的要求')
-    await dialog.locator('#chat-workspace-target').selectOption('default')
     await expect(dialog.getByTestId('chat-create-submit')).toBeEnabled()
     await page.screenshot({ path: info.outputPath(`retro-${agent}.png`), fullPage: true })
     const creation = page.waitForResponse(r => r.url().endsWith('/api/chats') && r.request().method() === 'POST')
@@ -113,7 +112,6 @@ for (const [agent, width] of [['pi', 1280], ['omp', 390]] as const) {
 
       await resume.getByRole('button', { name: 'Retro', exact: true }).click()
       const rejectedRetro = page.waitForResponse(r => r.url().endsWith('/api/chats') && r.request().method() === 'POST')
-      await dialog.locator('#chat-workspace-target').selectOption('default')
       await dialog.getByTestId('chat-create-submit').click()
       const retroReply = await rejectedRetro
       expect(retroReply.request().postDataJSON().retro).toEqual({ chatId: connection.chatId, sessionId: fork, agentType: agent })

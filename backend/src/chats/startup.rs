@@ -6,7 +6,7 @@ use std::{future::{Future, ready}, sync::Arc, time::Instant};
 use crate::{
     herdr::{AgentTarget, HerdrError,
         herdr_host::{AgentHost, LaunchRequest, LaunchResult, StartError, Terminal},
-        launch::{Launch, LaunchRole, Launches}, placement::WorkspaceTarget},
+        launch::{Launch, LaunchRole, Launches}},
     tasks::{Task, catalog::ResolvedPreset},
 };
 
@@ -16,8 +16,6 @@ pub(crate) struct LaunchSelection<'a> {
     pub(crate) send_initial_message: bool,
     pub(crate) role: LaunchRole,
     pub(crate) zone_id: Option<&'a str>,
-    pub(crate) workspace_name: String,
-    pub(crate) workspace_target: Option<WorkspaceTarget>,
     pub(crate) chat_name_rule: Option<&'a str>,
     pub(crate) input: Option<String>,
     pub(crate) skill_args: Option<String>,
@@ -84,7 +82,6 @@ pub(crate) async fn start_task<F: Future<Output = ()> + Send>(
     let args = super::agent_launch_args(&preset.env, Some(&preset.trigger));
     let launch = launches.begin_task(destination.kind, destination.cwd, TaskLaunch {
         title: destination.title.to_owned(),
-        workspace: destination.workspace.to_owned(),
         task_id: task.id.clone(),
         options: LaunchOptions {
             send_initial_message: selection.send_initial_message,
@@ -95,8 +92,6 @@ pub(crate) async fn start_task<F: Future<Output = ()> + Send>(
             provider_model: preset.trigger.provider_model.clone(),
             suite: task.env.suite.clone(),
             zone_id: selection.zone_id.map(str::to_owned),
-            workspace_name: selection.workspace_name,
-            workspace_target: selection.workspace_target,
             chat_name_rule: selection.chat_name_rule.map(str::to_owned),
             input: selection.input,
             skill_args: selection.skill_args,

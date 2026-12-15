@@ -494,7 +494,7 @@ mod launch {
         let trigger = post_json_over_tcp(server.addr(), "/api/triggers/validate-action", &json!({"action":{
             "type":"call_bot", "bot_id":"worker", "zone_id":"selected", "input":"Do not run", "file_inputs":[],
             "task_launch":{"agent":"omp", "suite":null, "model":"default", "thinking":"default", "skill":null,
-                "prompt":"", "chatNameRule":"{chat.no}", "workspaceTarget":"default"}
+                "prompt":"", "chatNameRule":"{chat.no}"}
         }}).to_string()).await;
         assert_eq!(trigger.status, 400, "{}", trigger.body);
         assert_eq!(serde_json::from_str::<Value>(&trigger.body).unwrap()["code"], "durable-execution-unsupported");

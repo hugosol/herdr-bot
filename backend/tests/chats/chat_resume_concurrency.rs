@@ -181,7 +181,7 @@ fn protected_setup(root: &TempDir, herdr: &HerdrFixture) -> herdr_bot::Config {
     let config = config_for(root, herdr);
     let protected = |id: &str| json!({"chatId":"chat-one","sessionId":id,"agentType":"pi",
         "firstRecordedAt":1,"cwd":root.path(),"sourceTaskId":"report-task","launchOptions":{
-            "agent":"pi","taskType":"normal","role":"standalone","workspaceName":"bot-playground",
+            "agent":"pi","taskType":"normal","role":"standalone",
             "trigger":{"model":"default","thinking":"default","prompt":""},
             "origin":{"kind":"delegation","id":"delegated"}
         }});

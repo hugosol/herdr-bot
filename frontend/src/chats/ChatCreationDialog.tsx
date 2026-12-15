@@ -21,7 +21,7 @@ import { fetchZones, type ZoneRegistration } from '../controllers/zoneController
 import { NierButton } from '../app/NierButton'
 import { GroupOptions, useGroupRefresh } from '../app/entityGroups'
 import { renderChatNameExample } from '../tasks/chatNaming'
-import { ChatInitialMessageField, ChatInputField, ChatNameRuleField, ChatPrompt, ChatWorkspaceField, ChatZoneField, chatTaskSelection, type WorkspaceTarget } from './ChatLaunchFields'
+import { ChatInitialMessageField, ChatInputField, ChatNameRuleField, ChatPrompt, ChatZoneField, chatTaskSelection } from './ChatLaunchFields'
 
 const STAGE_LABELS = {
   starting: '正在启动',
@@ -49,7 +49,7 @@ function failureOutcomeText(creation: ChatCreation): string {
   }
   switch (failure.stage) {
     case 'workspace':
-      return '本次没有新建 Tab，也没有启动 agent；不会自动重试或改换 Workspace。已保留表单，可直接再次创建，也可改选 Workspace 后创建。'
+      return '本次没有新建 Tab，也没有启动 agent；已保留表单，确认宿主配置后可再次创建。'
     case 'tab':
       return '没有继续启动 agent；已经产生的对象如果存在会保留，不会自动删除或重建。'
     case 'start':
@@ -98,7 +98,6 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
     }
   })
   const [notice, setNotice] = useState<string | null>(null)
-  const [workspaceTarget, setWorkspaceTarget] = useState<WorkspaceTarget>(history?.workspaceTarget ?? 'current')
   const [skillArgs, setSkillArgs] = useState(history?.skillArgs ?? '')
   const [input, setInput] = useState(history?.input ?? '')
   const [sendInitialMessage, setSendInitialMessage] = useState(history?.sendInitialMessage !== false)
@@ -352,7 +351,6 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
       expectedName: name,
       chatNameRule,
       ...initialMessage,
-      workspaceTarget,
       agent: selection.agent,
       suite,
       model: selection.model,
@@ -398,7 +396,7 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
             </>}
           </dl>}
           {durable || orchestrateOnly ? <p className="zone-dialog__hint">pi-durable 在所选 zone 启动对话，按 Task 角色加载固定能力，不使用 Suite 或初始 Skill。外部节点仍由 herdr-bot 发起。</p> : <p className="zone-dialog__hint">
-            新 Chat 会在 Herdr 中新建独立 Tab；默认使用服务端配置，当前按 zone 目录名匹配。
+            新 Chat 使用所选 zone 的工作目录，展示位置由宿主自动选择。
             无论选择哪项，都以所选 zone 的目录作为工作目录。
             启动时按当前 Suite 配置加载资源，关闭扩展自动发现。启动前不检查 Suite 的外部路径，可在 Suite 页面单独检查配置。
           </p>}
@@ -479,7 +477,6 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
             {skillIssue && <p className="zone-feedback" role="alert">初始 Skill 不可用，请显式修正本次选择。</p>}
           </>}
 
-          {!durable && !orchestrateOnly && <ChatWorkspaceField id="chat-workspace-target" value={workspaceTarget} disabled={disabled} onChange={setWorkspaceTarget} />}
           {sendInitialMessage && <ChatInputField id="chat-input" value={input} disabled={disabled} onChange={setInput} retro={retroSelector !== undefined} />}
           <ChatNameRuleField id="chat-name-rule" value={chatNameRule} onChange={setChatNameRule}
             disabled={preview === null || previewing || disabled}

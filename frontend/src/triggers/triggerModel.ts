@@ -59,14 +59,14 @@ export function conditionDetails(condition: TriggerCondition | null): [name: str
 function readLaunch(value: unknown): TaskLaunchSnapshot | undefined {
   const launch = object(value)
   if (!launch) return
-  const { agent, suite, model, thinking, skill, prompt, chatNameRule, workspaceTarget, sendInitialMessage } = launch
+  const { agent, suite, model, thinking, skill, prompt, chatNameRule, sendInitialMessage } = launch
   if (typeof model !== 'string' || typeof thinking !== 'string' || typeof prompt !== 'string' || typeof chatNameRule !== 'string' ||
     (sendInitialMessage !== undefined && typeof sendInitialMessage !== 'boolean')) return
   const fields = { model, thinking, prompt, chatNameRule, ...(sendInitialMessage === false && { sendInitialMessage }) }
   if (agent === 'pi-durable') return { ...fields, agent }
   if ((agent === 'omp' || agent === 'pi') && (suite === null || typeof suite === 'string') &&
-    (skill === null || typeof skill === 'string') && (workspaceTarget === 'default' || workspaceTarget === 'current')) {
-    return { ...fields, agent, suite, skill, workspaceTarget }
+    (skill === null || typeof skill === 'string')) {
+    return { ...fields, agent, suite, skill }
   }
 }
 

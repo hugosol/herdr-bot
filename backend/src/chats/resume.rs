@@ -151,7 +151,6 @@ async fn restore_history(state: &AppState, selected: &HistorySelection, kind: &'
     let mut feedback = degradation::Feedback::default();
     let scenario = crate::herdr::placement::Scenario::Resume {
         historical_cwd: selected.cwd.as_deref(),
-        original_workspace_id: selected.original_workspace_id.as_deref(),
         git_timeout: state.git_timeout,
     };
     let mut placement = match scenario.directory(&state.herdr).await {

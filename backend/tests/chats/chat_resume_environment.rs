@@ -37,6 +37,7 @@ impl Drop for Panel {
     fn drop(&mut self) { let _ = self.child.kill(); let _ = self.child.wait(); }
 }
 fn configure(root: &Path, herdr: &HerdrFixture) {
+    herdr.set_workspaces(json!([{"workspace_id":"w-target","label":root.file_name().unwrap().to_str().unwrap()}]));
     fs::write(root.join("panel.toml"), format!(r#"core.server.listen_addr = '127.0.0.1:0'
 [operations.start]
 script = 'unused.bat'
@@ -242,7 +243,7 @@ async fn restore_uses_frozen_model_and_suite_id_with_current_resources() {
         rows["chats"].as_array_mut().unwrap().push(json!({"chatId":"legacy-with-source","firstRecordedAt":123}));
         rows["sessions"].as_array_mut().unwrap().push(json!({"chatId":"legacy-with-source","sessionId":legacy_id,
             "sessionName":"Legacy","agentType":agent,"cwd":root.path(),"sessionFile":legacy_file,"firstRecordedAt":123,
-            "sourceTaskId":id,"originalWorkspaceId":result["target"]["workspaceId"]}));
+            "sourceTaskId":id}));
         fs::write(history_file, json!(rows).to_string()).unwrap();
         let offset = herdr.calls().len();
         let legacy = post(&panel, "/api/chats/resume", chat_selection("legacy-with-source", legacy_id, agent)).await;
@@ -260,7 +261,6 @@ async fn manual_agent_and_suite_overrides_survive_switch_and_restart() {
     let herdr = HerdrFixture::new("manual launch options herdr");
     configure(root.path(), &herdr);
     catalog(root.path(), "omp", "saved", true);
-    herdr.set_workspaces(json!([{"workspace_id":"w-target","label":"bot-playground"}]));
     let suites = root.path().join("suites");
     common::write_suite(&suites, "saved-omp", json!({"name":"Saved","harness":"omp"}));
     let pi = common::write_suite(&suites, "chosen-pi", json!({
@@ -334,8 +334,8 @@ async fn manual_agent_and_suite_overrides_survive_switch_and_restart() {
         assert_eq!(calls[offset..].iter().any(|call| call["kind"] == "connect_input"), send);
         let mut expected = json!({"agent":"pi","taskType":"normal","role":"standalone","sendInitialMessage":send,
             "trigger":{"model":"pi-model","thinking":"high","skill":null,"prompt":"INITIAL ONLY"},
-            "providerModel":"provider/launch-model","suite":suite,"zoneId":"chat-zone","workspaceName":"bot-playground",
-            "workspaceTarget":"default","chatNameRule":"{agent} {chat.no}","origin":{"kind":"task"}});
+            "providerModel":"provider/launch-model","suite":suite,"zoneId":"chat-zone",
+            "chatNameRule":"{agent} {chat.no}","origin":{"kind":"task"}});
         if let Some(input) = input { expected["input"] = json!(input); }
         assert_eq!(row["launchOptions"], expected);
         let listed = history(&panel, index + 1).await;
@@ -600,8 +600,7 @@ async fn intake_orders_and_concurrent_writes_preserve_each_chats_source_time_and
         let source_a = saved["tasks"][0]["id"].as_str().unwrap();
         let saved = post(&panel, "/api/tasks", task("omp", "Same display name")).await;
         let source_b = saved["tasks"][1]["id"].as_str().unwrap();
-        let external_data = json!({"cwd":root.path(),"sessionName":"Same name","agentType":"omp","sessionFile":manual_file,
-            "originalWorkspaceId":"w-target"});
+        let external_data = json!({"cwd":root.path(),"sessionName":"Same name","agentType":"omp","sessionFile":manual_file});
         let mut forged = external_data.clone();
         forged["sourceTaskId"] = json!(source_b);
         let reply = post_json_over_tcp(panel.addr, "/api/sessions/events", &json!({"kind":"register","sessionId":id,"data":forged}).to_string()).await;
@@ -696,11 +695,10 @@ async fn missing_source_and_deleted_task_load_only_connect_bot_without_guessing(
             let chat_id = if scenario == "external" {
                 ChatCredentials::register(panel.addr, id, json!({
                     "sessionName":"Same name","agentType":agent,"cwd":root.path(),"sessionFile":file,
-                    "originalWorkspaceId":"w-target"
                 })).await.chat_id
             } else {
                 let mut record = json!({"chatId":"migrated-chat","sessionId":id,"sessionName":"Same name","agentType":agent,
-                    "cwd":root.path(),"firstRecordedAt":123,"originalWorkspaceId":"w-target","sessionFile":file});
+                    "cwd":root.path(),"firstRecordedAt":123,"sessionFile":file});
                 if scenario == "deleted" {
                     record["sourceTaskId"] = json!(source);
                     let reply = request_json_over_tcp(panel.addr, "DELETE", &format!("/api/tasks/{source}"), None).await;
@@ -742,9 +740,8 @@ async fn missing_source_and_deleted_task_load_only_connect_bot_without_guessing(
 // Public reads must not initialize or enrich storage. The migrated fixture
 // has no source, no name_from_zone, and no Task or zone files.
 // Compare bytes AND modification time across requests and actual process restarts;
-// transient Workspace labels may change, but the persisted stable ID must not.
 #[tokio::test]
-async fn history_reads_only_resolve_workspace_names_without_any_persistent_enrichment() {
+async fn history_reads_are_independent_of_herdr_without_persistent_enrichment() {
     let root = TempDir::new("history read integrity");
     let herdr = HerdrFixture::new("history read integrity herdr");
     configure(root.path(), &herdr);
@@ -754,7 +751,7 @@ async fn history_reads_only_resolve_workspace_names_without_any_persistent_enric
     let bytes = serde_json::to_vec_pretty(&json!({"version":1,
         "chats":[{"chatId":"migrated-independent-chat","firstRecordedAt":123,"memo":"  unchanged\n备注  "}],
         "sessions":[{"chatId":"migrated-independent-chat","sessionId":"native-independent-001","sessionName":"Same name",
-            "agentType":"pi","cwd":root.path(),"firstRecordedAt":123,"originalWorkspaceId":"w-stable"}]
+            "agentType":"pi","cwd":root.path(),"firstRecordedAt":123}]
     })).unwrap();
     fs::write(&history_file, &bytes).unwrap();
     let modified = fs::metadata(&history_file).unwrap().modified().unwrap();
@@ -770,8 +767,8 @@ async fn history_reads_only_resolve_workspace_names_without_any_persistent_enric
             let row = &view["sessions"][0];
             assert_eq!(row["chatId"], "migrated-independent-chat");
             assert_eq!(row["records"][0]["sessionId"], "native-independent-001");
-            assert_eq!(row["records"][0]["originalWorkspaceId"], "w-stable");
-            assert_eq!(row["records"][0]["originalWorkspaceName"], json!(label));
+            assert!(row["records"][0].get("originalWorkspaceId").is_none());
+            assert!(row["records"][0].get("originalWorkspaceName").is_none());
             assert_eq!(row["memo"], "  unchanged\n备注  ");
             assert!(row["records"][0].get("sourceTaskId").is_none());
             assert_eq!(fs::read(&history_file).unwrap(), bytes);

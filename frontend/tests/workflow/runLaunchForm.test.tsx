@@ -27,7 +27,7 @@ it('renders Map parameter schema fields and sends them as parameters to prefligh
     if (url === '/api/tasks') return response({ tasks, options })
     if (url === '/api/zones') return response({ zones: [{ id: 'test/pi-work', path: 'C:/zones/pi-work' }] })
     calls.push({ url, body: JSON.parse(String(init?.body)) })
-    if (url === `/api/scheduler/maps/${file}/preflight`) return response({ workspaceName: 'pi-work' })
+    if (url === `/api/scheduler/maps/${file}/preflight`) return response({ valid: true })
     if (url === `/api/scheduler/maps/${file}/launch-preview`) return response({ previewId: 'github-preview', title: '确认 Map 发起', message: '参数预览', expiresAt: Date.now() + 60_000 })
     if (url === '/api/workflow/launches/github-preview/commit') return response({ kind: 'native', runId: 'github-run' })
     throw new Error(`Unexpected request ${url}`)
@@ -88,7 +88,7 @@ it('fills loaded Map defaults without replacing selections or refilling cleared 
   expect(zone).toHaveValue('')
 })
 
-it('lists every agent’s manager Tasks only and sends the selected Pi manager unchanged to preflight and launch', async () => {
+it('AH19 lists every agent’s manager Tasks only and sends the selected Pi manager unchanged to preflight and launch', async () => {
   const user = userEvent.setup()
   const calls: { url: string; body: unknown }[] = []
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -96,7 +96,7 @@ it('lists every agent’s manager Tasks only and sends the selected Pi manager u
     calls.push({ url, body: init?.body ? JSON.parse(String(init.body)) : null })
     if (url === '/api/tasks') return response({ tasks, options })
     if (url === '/api/zones') return response({ zones: [{ id: 'test/pi-work', path: 'C:/zones/pi-work' }] })
-    if (url === '/api/scheduler/maps/mixed.json/preflight') return response({ workspaceName: 'pi-work' })
+    if (url === '/api/scheduler/maps/mixed.json/preflight') return response({ valid: true })
     if (url === '/api/scheduler/maps/mixed.json/launch-preview') return response({ previewId: 'pi-preview', title: '确认 Map 发起', message: 'Pi 原始要求', expiresAt: Date.now() + 60_000 })
     if (url === '/api/workflow/launches/pi-preview/commit') return response({ kind: 'native', runId: 'pi-run' })
     throw new Error(`Unexpected request ${url}`)

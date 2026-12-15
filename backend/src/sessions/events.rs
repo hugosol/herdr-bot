@@ -27,7 +27,6 @@ pub(crate) struct RegisterData {
     native: NativeFacts,
     #[serde(default, deserialize_with = "input_port")]
     input_port: Option<std::num::NonZeroU16>,
-    original_workspace_id: Option<String>,
     launch: Option<LaunchCorrelation>,
     #[serde(default)]
     business: bool,
@@ -71,9 +70,9 @@ impl NativeFacts {
         Ok(())
     }
 
-    fn registration<'a>(&'a self, session_id: &'a str, workspace: Option<&'a str>) -> Registration<'a> {
+    fn registration<'a>(&'a self, session_id: &'a str) -> Registration<'a> {
         Registration { session_id, agent_type: &self.agent_type, cwd: &self.cwd,
-            session_name: self.session_name.as_deref(), session_file: self.session_file.as_deref(), original_workspace_id: workspace }
+            session_name: self.session_name.as_deref(), session_file: self.session_file.as_deref() }
     }
 }
 
@@ -170,7 +169,7 @@ async fn verify_launch_role(state: &AppState, chat_id: &str, role: LaunchRole, a
 }
 
 async fn register(state: &AppState, session_id: String, data: RegisterData) -> Result<SessionEventAccepted, SessionEventError> {
-    let RegisterData { native, input_port, launch, original_workspace_id, fork_sources, extra, business } = data;
+    let RegisterData { native, input_port, launch, fork_sources, extra, business } = data;
     if !extra.is_empty() { return Err(SessionEventError::InvalidNativeSession); }
     native.validate(&session_id)?;
     let admission = match launch {
@@ -192,7 +191,7 @@ async fn register(state: &AppState, session_id: String, data: RegisterData) -> R
             admission.claim().map_err(|_| SessionEventError::SessionOccupied)?;
         }
         let qualified = async {
-            let registration = native.registration(&session_id, original_workspace_id.as_deref());
+            let registration = native.registration(&session_id);
             let RecordedGroup { chat_id, is_new } = match &admission {
                 Some(admission) => admission.save_history(&state.history, registration, &fork_sources),
                 None => state.history.register(registration, &fork_sources)
@@ -301,7 +300,7 @@ async fn apply(state: &AppState, event: SessionEvent, credentials: Credentials<'
             if !row.is_native(&native.agent_type, &session_id) {
                 return Err(SessionEventError::InvalidNativeSession);
             }
-            state.history.register(native.registration(&session_id, None), &[])
+            state.history.register(native.registration(&session_id), &[])
                 .map_err(|_| SessionEventError::HistorySaveFailed)?;
             changed |= row.cwd != native.cwd || row.session_name != native.session_name || row.model != native.model;
             if row.pid != native.pid {

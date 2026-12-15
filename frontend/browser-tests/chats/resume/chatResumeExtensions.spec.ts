@@ -12,7 +12,7 @@ test.afterEach(async () => { await server?.cleanup(); server = null })
 // Herdr is controlled here: these argv observations do NOT prove real loading.
 for (const agent of ['pi', 'omp']) {
   test(`${agent} page shows each filtered extension and preserves empty-set uncertainty`, { tag: '@time-contract' }, async ({ page }, info) => {
-    server = await startServer({ herdr: {} })
+    server = await startServer({ herdr: { workspaces: [{ workspace_id: 'w-target', label: `filter-${agent}` }] } })
     const root = path.dirname(server.configPath)
     const cwd = path.join(root, `filter-${agent}`)
     fs.mkdirSync(cwd)

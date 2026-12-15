@@ -87,12 +87,11 @@
 .history-name strong, .history-records strong { font-weight: 600; }
 .history-table time { font-variant-numeric: tabular-nums; }
 .history-table code, .history-record__path, .orchestrate-history-zone { font: 13px/1.55 var(--nier-code-font); }
-.history-table--chat > thead th:nth-child(1) { width: 17%; }
+.history-table--chat > thead th:nth-child(1) { width: 20%; }
 .history-table--chat > thead th:nth-child(2) { width: 9%; }
 .history-table--chat > thead th:nth-child(3) { width: 13%; }
-.history-table--chat > thead th:nth-child(4) { width: 13%; }
-.history-table--chat > thead th:nth-child(5) { width: 18%; }
-.history-table--chat > thead th:nth-child(6) { width: 30%; }
+.history-table--chat > thead th:nth-child(4) { width: 22%; }
+.history-table--chat > thead th:nth-child(5) { width: 36%; }
 .history-agent { font: 14px/1.5 var(--nier-code-font); }
 .history-memo { min-width: 0; }
 .history-memo__text { margin: 0 0 8px; white-space: pre-wrap; }

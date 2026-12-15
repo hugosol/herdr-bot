@@ -356,7 +356,6 @@ for (const profile of PROFILES) {
       const previewName = (await preview.textContent()) ?? ''
       expect(previewName.length).toBeGreaterThan(0)
 
-      await dialog.locator('#chat-workspace-target').selectOption('default')
       // 多行 input 用键盘输入。
       const input = dialog.getByTestId('chat-input')
       await input.click()
@@ -451,7 +450,6 @@ test.describe('移动尺寸失败结果', () => {
     await expect(dialog).toBeVisible()
     await expect(dialog.getByTestId('chat-name-preview')).toHaveText(/^alpha · 创建用 · [0-9a-f]{6}$/)
 
-    await dialog.locator('#chat-workspace-target').selectOption('default')
     await dialog.getByTestId('chat-input').fill('会被拒绝的指示')
     await page.setViewportSize({ width: 320, height: 360 })
     await dialog.getByTestId('chat-create-submit').tap()
