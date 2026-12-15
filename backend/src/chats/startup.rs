@@ -54,7 +54,7 @@ async fn start<F: Future<Output = ()> + Send>(
     match result {
         // Admission independently proves startup. Continue through the same
         // identity, liveness and readiness gates; never repeat the host call.
-        Err((_, ChatLaunchEffect::Unknown)) if launch.admitted_session().is_some() => Ok(ChatLaunchEffect::Started),
+        Err((_, ChatLaunchEffect::Unknown)) if launch.recover_lost_receipt().await => Ok(ChatLaunchEffect::Started),
         other => other,
     }
 }
@@ -191,7 +191,7 @@ pub(crate) async fn restore(
     if let Some(target) = &target {
         if let Err(error) = target.focus().await {
             if let Ok(stamp) = launch.admission_stamp(chat_id) {
-                launch.sessions().warn_focus_failed(stamp).await;
+                launch.sessions().warn_host_control(stamp, "会话已恢复，但终端定位失败。请手动切到原生终端继续。").await;
             }
             return Err(failed(RestoreFailure::Focus(error), ChatLaunchEffect::Started));
         }

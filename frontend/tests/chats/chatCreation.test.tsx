@@ -1141,7 +1141,7 @@ describe('从 zone 发起 Chat：名称预览与阶段', () => {
   // observation failure cannot prove that the agent never started.
   it.each([
     ['started', 'agent 已启动'], ['unknown', 'agent 启动未确认'],
-  ])('AH21 宿主无法返回目标时保留启动证据 %s', async (agentStartOutcome, expected) => {
+  ])('AH21 AH33 宿主无法返回目标时保留启动证据 %s', async (agentStartOutcome, expected) => {
     const user = userEvent.setup()
     mockCreationFailure(creation('failed', { agentStartOutcome, inputOutcome: 'not-submitted',
       failure: { stage: 'tab', code: 'herdr-unavailable', message: '无法确认终端位置。' } }))
@@ -1152,7 +1152,7 @@ describe('从 zone 发起 Chat：名称预览与阶段', () => {
     expect(dialog.getByTestId('chat-create-failure')).not.toHaveTextContent(/没有继续启动|未启动/)
   })
 
-  it('AH21 保留未确认接入的启动目标，不宣称创建成功', async () => {
+  it('AH21 AH33 保留未确认接入的启动目标，不宣称创建成功', async () => {
     const user = userEvent.setup()
     mockCreationFailure(creation('failed', {
       tabId: 'w-target:t9',

@@ -14,7 +14,9 @@ for (const [scenario, behavior, start, admission, stage] of [
   ['admitted', { agent_start_fault: 'lost-reply-after-admission' }, 'started', 'Chat 已接入', 'focused'],
   ['focus', { fail_agent_focus: true }, 'started', 'Chat 已接入', 'focus'],
 ] as const) {
-  test(`AH21 Resume ${scenario}${scenario === 'focus' || scenario === 'admitted' ? ' AH34' : ''}`, { tag: scenario === 'timeout' ? '@time-contract' : [] }, async ({ page }, info) => {
+  const admissionCase = ['timeout', 'unknown', 'admitted'].includes(scenario)
+  const controlCase = scenario === 'focus' || scenario === 'admitted'
+  test(`AH21 ${admissionCase ? 'AH33 ' : ''}Resume ${scenario}${controlCase ? ' AH34' : ''}`, { tag: scenario === 'timeout' ? '@time-contract' : [] }, async ({ page }, info) => {
     const sessionId = 'resume-stage'
     const server = await startServer({ herdr: { behavior: { ...behavior,
       native_session: { agent: 'omp', source: 'herdr:omp', kind: 'id', value: sessionId },
