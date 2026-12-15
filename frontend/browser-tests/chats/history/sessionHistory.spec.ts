@@ -77,6 +77,10 @@ test('durable history survives refresh, browser closure and backend restart for 
   const one = await registerChat(server, 'durable-native-one-full-id', { cwd: 'C:/durable/one', sessionName: 'Durable one', agentType: 'pi' })
   const two = await registerChat(server, 'durable-native-two-full-id', { cwd: 'C:/durable/two', agentType: 'omp' })
   const first = await fetch(`${server.baseURL}/api/chats/history`).then((response) => response.json())
+  // On Windows Node's wall clock can still show the previous tick when Rust
+  // has already timestamped and persisted both records. Bound them by the next tick.
+  const readAt = Date.now()
+  await expect.poll(Date.now, { intervals: [1] }).toBeGreaterThan(readAt)
   const savedBy = Date.now()
   expect(first.sessions).toHaveLength(2)
   expect(first.sessions.find((row: { chatId: string }) => row.chatId === one.chatId)).toMatchObject({ chatId: one.chatId, records: [{ sessionId: 'durable-native-one-full-id', agentType: 'pi', sessionName: 'Durable one', cwd: 'C:/durable/one' }] })
