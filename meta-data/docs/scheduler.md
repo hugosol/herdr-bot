@@ -125,6 +125,8 @@ node 的 `zone` 支持三种来源：
 
 ### 文件输入与输出规则
 
+普通 Task 型 node（包括结束节点）可用可选字符串 `skill_args` 为该 Task 的初始 Skill 传入参数，例如 `"skill_args": "--lang zh"`。参数原样传递，与 Task 固定指示、工作输入和命名材料分开；未选初始 Skill 时不能指定。工作输入通过当前 connect-bot 接入提交，结果未知时不会自动重发。
+
 node 的 `input` 是业务指示文本；`input_rule`、`output_rule` 是静态交接约定，均为数组，可省略或为空数组。规则不是本次执行的真实输入输出，不预设文件名，也不强制生成文件。
 
 ```json

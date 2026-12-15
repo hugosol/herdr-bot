@@ -256,11 +256,8 @@ impl Inner {
         self.rows.values().find(|row| row.chat_id == chat_id && row.business)
     }
 
-    fn target_row(&self, chat_id: &str, scope: &TargetScope) -> Option<&SessionRow> {
-        if matches!(scope, TargetScope::Business | TargetScope::Chat) {
-            if let Some(row) = self.business_row(chat_id) { return Some(row); }
-            if matches!(scope, TargetScope::Business) { return None; }
-        }
+    fn target_row(&self, chat_id: &str) -> Option<&SessionRow> {
+        if let Some(row) = self.business_row(chat_id) { return Some(row); }
         let mut matching = self.rows.values().filter(|row| row.chat_id == chat_id);
         let only = matching.next()?;
         matching.next().is_none().then_some(only)
@@ -458,19 +455,9 @@ impl SessionsState {
     }
 
     pub(crate) async fn verify_target(&self, chat_id: &str) -> Result<Option<VerifiedTarget>, crate::herdr::HerdrError> {
-        self.verify_selected_target(chat_id, TargetScope::Business).await
-    }
-
-    pub(crate) async fn verify_chat_target(&self, chat_id: &str) -> Result<Option<VerifiedTarget>, crate::herdr::HerdrError> {
-        self.verify_selected_target(chat_id, TargetScope::Chat).await
-    }
-
-    
-
-    async fn verify_selected_target(&self, chat_id: &str, scope: TargetScope) -> Result<Option<VerifiedTarget>, crate::herdr::HerdrError> {
         let (target, stamp, kind, cwd, pid, session_id, session_file) = {
             let inner = self.inner.lock().await;
-            let Some(row) = inner.target_row(chat_id, &scope).filter(|row| self.policy.is_online(row.last_seen, self.now())) else { return Ok(None); };
+            let Some(row) = inner.business_row(chat_id).filter(|row| self.policy.is_online(row.last_seen, self.now())) else { return Ok(None); };
             let Some(target) = row.managed.as_ref().and_then(|managed| managed.target()) else { return Ok(None); };
             let Some(pid) = row.pid else { return Ok(None); };
             (Arc::clone(target), row.stamp, row.agent_type.clone(), row.cwd.clone(), pid, row.session_id.clone(), row.session_file.clone())
@@ -482,7 +469,7 @@ impl SessionsState {
             Err(crate::herdr::LaunchVerificationError::Ended) => return Ok(None),
             Err(error) => return Err(error.into()),
         }
-        Ok(Some(VerifiedTarget { target, stamp, cwd, session_file, scope }))
+        Ok(Some(VerifiedTarget { target, stamp, cwd, session_file }))
     }
 
     pub(crate) async fn current_target(&self, chat_id: &str, verified: VerifiedTarget) -> Option<Arc<dyn crate::herdr::AgentTarget>> {
@@ -492,7 +479,7 @@ impl SessionsState {
     }
 
     fn current_target_row<'a>(&self, inner: &'a Inner, chat_id: &str, verified: &VerifiedTarget, now: Instant) -> Option<&'a SessionRow> {
-        inner.target_row(chat_id, &verified.scope).filter(|row| row.stamp == verified.stamp
+        inner.business_row(chat_id).filter(|row| row.stamp == verified.stamp
             && row.cwd == verified.cwd && row.session_file == verified.session_file
             && self.policy.is_online(row.last_seen, now))
     }
@@ -586,10 +573,7 @@ pub(crate) struct AgentStamp {
     native_revision: u64,
 }
 
-enum TargetScope { Business, Chat }
-
 pub(crate) struct VerifiedTarget {
-    scope: TargetScope,
     target: Arc<dyn crate::herdr::AgentTarget>,
     stamp: AgentStamp,
     cwd: String,

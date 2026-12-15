@@ -48,10 +48,6 @@ impl AgentTarget for AppTarget {
         })
     }
 
-    fn submit<'a>(&'a self, text: &'a str) -> BoxFuture<'a, Result<(), HerdrError>> {
-        Box::pin(self.host.submit(&self.terminal, text))
-    }
-
     fn focus(&self) -> BoxFuture<'_, Result<(), HerdrError>> {
         Box::pin(self.host.focus_observed_pane(&self.location))
     }

@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tokio::net::TcpStream;
 
-use super::{AgentStamp, Inner, SessionRow, SessionsState, TargetScope};
+use super::{AgentStamp, Inner, SessionRow, SessionsState};
 
 const REQUEST_LIMIT: usize = 8 * 1024 * 1024;
 const RESPONSE_LIMIT: usize = 64 * 1024;
@@ -84,7 +84,7 @@ impl SessionsState {
         let row = match destination {
             Destination::Launch(stamp) => inner.rows.get(&stamp.generation).filter(|row| row.stamp == stamp),
             Destination::Current(recipient) => match recipient {
-                Recipient::Chat(id) => inner.target_row(id, &TargetScope::Chat),
+                Recipient::Chat(id) => inner.target_row(id),
                 Recipient::Business(id) => inner.business_row(id),
                 Recipient::Session { agent_type, session_id } => inner.rows.values().find(|row| row.is_native(agent_type, session_id)),
             },
@@ -105,6 +105,10 @@ impl SessionsState {
             Receipt::Rejected { .. } => Err(InputError::Rejected),
             Receipt::Unknown => Err(InputError::Unknown),
         }
+    }
+
+    pub(crate) async fn send_current(&self, recipient: Recipient<'_>, input: Input<'_>) -> Result<Receipt, InputError> {
+        self.send(Destination::Current(recipient), input, || true).await
     }
 
     pub(crate) async fn send_initial(&self, stamp: AgentStamp, input: Input<'_>) -> Result<Receipt, InputError> {

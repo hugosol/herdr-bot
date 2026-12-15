@@ -46,6 +46,8 @@ struct Target {
     input_rule: Vec<InputRule>,
     end_node: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    skill_args: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     manager_task_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     script_policy: Option<script::Policy>,
@@ -74,9 +76,14 @@ enum Operation {
         #[serde(default)]
         end: bool,
     },
-    NativeSubmitNode { parent: Parent, input: PreparedNode, request: String, expected_outputs: Vec<String>,
-        #[serde(default)]
-        end: bool, chat_id: String,
+    // The workflow repeats the launch payload at its submit checkpoint. Only
+    // the launch receipt can supply the work; never re-resolve or replace it.
+    NativeSubmitNode {
+        parent: Parent, chat_id: String,
+        #[serde(rename = "input")] _input: serde::de::IgnoredAny,
+        #[serde(rename = "request")] _request: serde::de::IgnoredAny,
+        #[serde(rename = "expectedOutputs")] _outputs: serde::de::IgnoredAny,
+        #[serde(default, rename = "end")] _end: bool,
     },
     NativeCloseNode { parent: Parent, chat_id: String },
     NativeLaunchScript { parent: Parent, input: script::Prepared, request: String, expected_outputs: Vec<String> },
@@ -132,7 +139,7 @@ pub(crate) fn map_definition(mut map: WorkflowMap) -> Value {
         let script_policy = (node.auto_approved && !node.auto_close && !end_node && node.manager_task_id.is_none())
             .then_some(script::Policy { output_rule: node.output_rule, formats });
         let target = Target { bot_id: node.bot_id, title: node.title, zone: node.zone, input_rule, end_node,
-            manager_task_id: node.manager_task_id, script_policy };
+            skill_args: node.skill_args, manager_task_id: node.manager_task_id, script_policy };
         let approval = if node.auto_approved { "auto" } else { "manual" };
         let mut definition = json!({"approval":approval,"outputs":outputs,"dependsOn":node.blocked_by,"target":target});
         if end_node { definition["end"] = json!(true); }
@@ -273,6 +280,9 @@ async fn resolve_node(state: &AppState, root: &Chat, invocation_zone: Option<&st
     if bot.script.is_none() && bot.map_file.is_none() && !parameters.is_empty() {
         return Err(WireError::new("native-node-parameters-unsupported", "Task Bot nodes do not accept named parameters"));
     }
+    if target.skill_args.is_some() && bot.task_id.is_none() {
+        return Err(WireError::invalid("skill_args requires a Task Bot with an initial Skill"));
+    }
     if target.end_node && (bot.script.is_some() || bot.map_file.is_some()) {
         return Err(WireError::invalid("End node target must be a normal Task Bot"));
     }
@@ -313,7 +323,7 @@ async fn resolve_node(state: &AppState, root: &Chat, invocation_zone: Option<&st
     };
     if target.end_node {
         let task_id = bot.task_id.as_deref().ok_or_else(|| WireError::invalid("End node Bot has no execution target"))?;
-        let task = PreparedTask::resolve(state, task_id, target.title, Purpose::EndNode).await.map_err(WireError::invalid)?;
+        let task = PreparedTask::resolve(state, task_id, target.title, target.skill_args, Purpose::EndNode).await.map_err(WireError::invalid)?;
         return Ok(json!({"kind":"end","input":PreparedNode { task, zone_id, cwd, files }}));
     }
     if let Some(binding) = bot.script {
@@ -323,7 +333,7 @@ async fn resolve_node(state: &AppState, root: &Chat, invocation_zone: Option<&st
         return Ok(json!({"kind":"script","input":prepared}));
     }
     let task_id = bot.task_id.as_deref().ok_or_else(|| WireError::invalid("Node Bot has no execution target"))?;
-    let task = PreparedTask::resolve(state, task_id, target.title, Purpose::Node).await.map_err(WireError::invalid)?;
+    let task = PreparedTask::resolve(state, task_id, target.title, target.skill_args, Purpose::Node).await.map_err(WireError::invalid)?;
     Ok(json!({"kind":"external","input":PreparedNode { task, zone_id, cwd, files }}))
 }
 
@@ -334,6 +344,8 @@ struct LaunchReceipt {
     parent: Parent,
     chat_id: Option<String>,
     outcome: Option<Result<(), String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pending: Option<external_task::Work>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     report_attempts: Vec<String>,
 }
@@ -365,6 +377,7 @@ impl Launches {
         self.access(|receipts| {
             if let Some(receipt) = receipts.get(key) {
                 if receipt.parent != parent { return Err(WireError::invalid("Launch attempt belongs to a different node")); }
+                if receipt.pending.is_some() { return Ok((receipt.chat_id.clone(), false)); }
                 return match &receipt.outcome {
                     Some(Ok(())) => receipt.chat_id.clone().map(|id| (Some(id), false))
                         .ok_or_else(|| WireError::storage("Successful launch receipt has no Chat identity")),
@@ -372,16 +385,25 @@ impl Launches {
                     None => Err(WireError::launch("Previous launch has no confirmed outcome; it was not repeated")),
                 };
             }
-            receipts.insert(key.to_owned(), LaunchReceipt { root: root.to_owned(), parent, chat_id: None, outcome: None, report_attempts: Vec::new() });
+            receipts.insert(key.to_owned(), LaunchReceipt { root: root.to_owned(), parent, chat_id: None, outcome: None, pending: None, report_attempts: Vec::new() });
             Ok((None, true))
         })
     }
 
-    fn update(&self, key: &str, chat_id: Option<&str>, outcome: Option<Result<(), String>>) -> Result<(), WireError> {
+    fn admit(&self, key: &str, chat_id: &str, work: external_task::Work) -> Result<(), WireError> {
+        self.access(|receipts| {
+            let receipt = receipts.get_mut(key).expect("launch attempt reserved");
+            receipt.chat_id = Some(chat_id.to_owned());
+            receipt.pending = Some(work);
+            Ok(((), true))
+        })
+    }
+
+    fn update(&self, key: &str, chat_id: Option<&str>, outcome: Result<(), String>) -> Result<(), WireError> {
         self.access(|receipts| {
             let receipt = receipts.get_mut(key).expect("launch attempt reserved");
             if let Some(chat_id) = chat_id { receipt.chat_id = Some(chat_id.to_owned()); }
-            receipt.outcome = outcome;
+            receipt.outcome = Some(outcome);
             Ok(((), true))
         })
     }
@@ -403,10 +425,23 @@ impl Launches {
         })
     }
 
-    /// Chat identity and recorded outcome of one attempt, without changing the receipt.
-    fn receipt(&self, key: &str) -> Result<(Option<String>, Option<Result<(), String>>), WireError> {
-        self.access(|receipts| Ok((receipts.get(key).map(|receipt| (receipt.chat_id.clone(), receipt.outcome.clone()))
-            .unwrap_or((None, None)), false)))
+    /// Consume the pending input durably before contacting the receiver. A
+    /// crash, a concurrent checkpoint or a lost acknowledgement cannot resend it.
+    fn take_work(&self, key: &str, parent: &Parent, chat_id: &str) -> Result<Option<external_task::Work>, WireError> {
+        self.access(|receipts| {
+            let receipt = receipts.get_mut(key).ok_or_else(|| WireError::invalid("No node start is recorded for this attempt"))?;
+            if receipt.parent != *parent || receipt.chat_id.as_deref() != Some(chat_id) {
+                return Err(WireError::invalid("Chat does not belong to this node attempt"));
+            }
+            match &receipt.outcome {
+                Some(Ok(())) => Ok((None, false)),
+                Some(Err(message)) => Err(WireError::launch(message)),
+                None => {
+                    let work = receipt.pending.take().ok_or_else(|| WireError::launch("Node Chat started; work input outcome unknown, not repeated"))?;
+                    Ok((Some(work), true))
+                }
+            }
+        })
     }
 }
 
@@ -421,13 +456,13 @@ async fn start_node(state: &AppState, root: &Chat, parent: Parent, input: Prepar
     let PreparedNode { task, zone_id, cwd, files } = input;
     let request = DurableInput { input: request, files, ..DurableInput::default() };
     let output_rule = expected_outputs.into_iter().map(|id| OutputRule { id }).collect::<Vec<_>>();
-    let started = match task.start(state, external_task::Input {
+    let (started, work) = match task.start(state, external_task::Input {
         purpose: if end { Purpose::EndNode } else { Purpose::Node },
         zone_id: &zone_id, cwd: &cwd, background: None, request: &request, output_rule: &output_rule,
     }).await {
-        Ok((started, _text)) => started,
+        Ok(launch) => launch,
         Err(error) => {
-            launches.update(&key, error.chat_id.as_deref(), Some(Err(error.message.clone())))?;
+            launches.update(&key, error.chat_id.as_deref(), Err(error.message.clone()))?;
             return Err(WireError::launch(error.message));
         }
     };
@@ -435,48 +470,25 @@ async fn start_node(state: &AppState, root: &Chat, parent: Parent, input: Prepar
         let _membership = state.chief.membership.lock().await;
         if let Err(error) = started.require_admission().await {
             let message = error.message();
-            launches.update(&key, Some(started.chat_id()), Some(Err(message.clone())))?;
+            launches.update(&key, Some(started.chat_id()), Err(message.clone()))?;
             return Err(WireError::launch(message));
         }
         // The Chat identity is recorded before any work input: the node's role readiness
         // resolves its own dispatch from it.
-        launches.update(&key, Some(started.chat_id()), None)?;
+        launches.admit(&key, started.chat_id(), work)?;
     }
     Ok(json!({"chatId": started.chat_id()}))
 }
 
-async fn submit_node(state: &AppState, root: &Chat, parent: Parent, input: PreparedNode, request: String, expected_outputs: Vec<String>, end: bool, chat_id: String) -> NodeReply {
+async fn submit_node(state: &AppState, root: &Chat, parent: Parent, chat_id: String) -> NodeReply {
     let launches = state.pi_durable.native_launches.as_ref().expect("native host configured");
     let key = identity(&(&root.id, &parent.attempt_id));
-    let (recorded, outcome) = launches.receipt(&key)?;
-    match (recorded.as_deref(), outcome) {
-        (None, _) => return Err(WireError::invalid("No node start is recorded for this attempt")),
-        (Some(id), _) if id != chat_id => return Err(WireError::invalid("Chat does not belong to this node attempt")),
-        (_, Some(Ok(()))) => return Ok(json!({"chatId": chat_id})),
-        (_, Some(Err(message))) => return Err(WireError::launch(message)),
-        (_, None) => {}
+    if let Some(work) = launches.take_work(&key, &parent, &chat_id)? {
+        let outcome = work.submit(state, &chat_id).await;
+        launches.update(&key, None, outcome.clone())?;
+        outcome.map_err(WireError::launch)?;
     }
-    let PreparedNode { task, zone_id: _, cwd: _, files } = input;
-    let request = DurableInput { input: request, files, ..DurableInput::default() };
-    let output_rule = expected_outputs.into_iter().map(|id| OutputRule { id }).collect::<Vec<_>>();
-    let text = task.text(if end { Purpose::EndNode } else { Purpose::Node }, None, &request, &output_rule);
-    let target = match state.sessions.verify_chat_target(&chat_id).await {
-        Ok(Some(verified)) => match state.sessions.current_target(&chat_id, verified).await {
-            Some(target) => target,
-            None => return Err(refuse_submit(state, &launches, &key, "Node Chat is not a current session")),
-        },
-        Ok(None) => return Err(refuse_submit(state, &launches, &key, "Node Chat is not registered with this backend")),
-        Err(error) => return Err(refuse_submit(state, &launches, &key, &error.message())),
-    };
-    match target.submit(&text).await {
-        Ok(()) => { launches.update(&key, None, Some(Ok(())))?; Ok(json!({"chatId": chat_id})) }
-        Err(error) => Err(refuse_submit(state, &launches, &key, &error.message())),
-    }
-}
-
-fn refuse_submit(_state: &AppState, launches: &Launches, key: &str, message: &str) -> WireError {
-    let _ = launches.update(key, None, Some(Err(message.to_owned())));
-    WireError::launch(message)
+    Ok(json!({"chatId": chat_id}))
 }
 
 fn chief_error(error: chief::Error) -> WireError {
@@ -558,7 +570,7 @@ async fn operation(state: &AppState, root: &Chat, conversation_id: u64, request:
             resolve_node(state, root, zone_id.as_deref(), target, dependencies, parameters, files).await
         }
         Operation::NativeStartNode { parent, input, request, expected_outputs, end } => start_node(state, root, parent, input, request, expected_outputs, end).await,
-        Operation::NativeSubmitNode { parent, input, request, expected_outputs, end, chat_id } => submit_node(state, root, parent, input, request, expected_outputs, end, chat_id).await,
+        Operation::NativeSubmitNode { parent, chat_id, .. } => submit_node(state, root, parent, chat_id).await,
         Operation::NativeCloseNode { parent, chat_id } => close_node(state, root, parent, &chat_id).await,
         Operation::NativeLaunchScript { parent, input, request, expected_outputs } => {
             script::launch(state, &root.id, parent, input, request, expected_outputs).await

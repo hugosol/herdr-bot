@@ -16,8 +16,7 @@ const TAB_TIMEOUT: Duration = Duration::from_secs(20);
 const START_TIMEOUT: Duration = Duration::from_secs(40);
 /// 启动 agent 时交给 Herdr CLI 的等待就绪上限（毫秒，CLI 允许 3000..=300000）。
 const START_READY_TIMEOUT_MS: u32 = 30_000;
-/// 提交初始指示的时限。超时不证明未提交，调用方必须保留这一不确定性。
-const PROMPT_TIMEOUT: Duration = Duration::from_secs(30);
+
 
 #[derive(Debug)]
 pub(in crate::herdr) struct TuiHost {
@@ -140,21 +139,6 @@ impl AgentTarget for TuiTarget {
         })
     }
 
-    fn submit<'a>(&'a self, text: &'a str) -> BoxFuture<'a, Result<(), HerdrError>> {
-        Box::pin(async move {
-            let value = self.host.prompt_once(&self.alias, text).await?;
-            if value.pointer("/result/type").and_then(Value::as_str) != Some("agent_prompted")
-                || value.pointer("/result/agent/name").and_then(Value::as_str) != Some(self.alias.as_str())
-            {
-                return Err(HerdrError::UnexpectedResponse {
-                    command: "agent prompt",
-                    detail: "响应没有确认 result.agent 对应本次启动目标".into(),
-                });
-            }
-            Ok(())
-        })
-    }
-
     fn focus(&self) -> BoxFuture<'_, Result<(), HerdrError>> {
         Box::pin(self.host.focus_target(&self.location))
     }
@@ -259,14 +243,6 @@ impl TuiHost {
         // Keep the legacy flow into ready verification when result.agent is
         // present but cannot on its own prove the start.
         Ok(if confirmed { AgentLaunchEffect::Started } else { AgentLaunchEffect::Unknown })
-    }
-
-    async fn prompt_once(&self, target: &str, text: &str) -> Result<Value, HerdrError> {
-        self.run(
-            "agent prompt",
-            &["agent".into(), "prompt".into(), target.into(), text.into()],
-            PROMPT_TIMEOUT,
-        ).await
     }
 
     async fn focus_target(&self, target: &NavigationTarget) -> Result<(), HerdrError> {
