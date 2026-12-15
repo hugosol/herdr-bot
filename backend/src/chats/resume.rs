@@ -243,6 +243,17 @@ async fn restore_history(state: &AppState, selected: &HistorySelection, kind: &'
         feedback.record(item.element, item.reason, item.strategy, None);
     }
     let workspace = mapped.workspace;
+    let mut environment = environment;
+    if kind == "omp" && header.as_deref().is_some_and(|path| !crate::zones::same_path(path, cwd) && usable(path)) {
+        // OMP adopts an accessible header even past --cwd. Let the managed
+        // entrypoint restore the selected runtime directory before Suite hooks.
+        let args = &mut environment.args;
+        if let Some(index) = args.windows(2).position(|pair| pair[0] == "--extension"
+            && crate::zones::same_path(&pair[1], &environment.connect_bot_entrypoint)) {
+            args[..index + 2].rotate_right(2);
+        }
+        args.push(format!("--cwd={cwd}"));
+    }
     let name = selected.display_title.as_deref().unwrap_or(if kind == "omp" { "Resume OMP Chat" } else { "Resume Pi Chat" });
     let restores_chief = environment.chief;
     if restores_chief { state.chief.restoring_effect(&selected.chat_id, false).map_err(Error::Chief)?; }
