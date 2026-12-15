@@ -94,9 +94,6 @@ for (const agent of ['pi', 'omp'] as const) test(`native nested Map retains ${ag
       input_rule: '', output_rule: '', task_id: leaf.id }))
     fs.writeFileSync(path.join(bots, 'external-map.json'), JSON.stringify({ id: 'external-map', name: 'Native child Map', when: '', description: '',
       input_rule: '', output_rule: '', map_file: 'external-child.json' }))
-    fs.writeFileSync(path.join(maps, 'external.json'), JSON.stringify({ title: 'External root', description: '', map_output_rule: { files: [{ id: 'result' }] },
-      nodes: { nested: { title: 'Native child Map', bot_id: 'external-map', input: '', zone: 'external-zone',
-        blocked_by: [], auto_approved: true, output_rule: [{ id: 'result' }] } } }))
     fs.writeFileSync(path.join(maps, 'external-child.json'), JSON.stringify({ title: 'External child', description: '', map_output_rule: { files: [{ id: 'result' }] },
       nodes: { worker: { title: 'Original leaf', bot_id: 'external', input: 'EXTERNAL-WORK-INPUT', zone: 'external-zone',
         blocked_by: [], auto_approved: true, output_rule: [{ id: 'result' }] } } }))
@@ -106,6 +103,9 @@ for (const agent of ['pi', 'omp'] as const) test(`native nested Map retains ${ag
     } })
     expect(managerReply.ok(), await managerReply.text()).toBe(true)
     managerTaskId = (await managerReply.json()).tasks.find((task: { name: string }) => task.name === 'Native external manager').id
+    fs.writeFileSync(path.join(maps, 'external.json'), JSON.stringify({ title: 'External root', description: '', map_output_rule: { files: [{ id: 'result' }] },
+      nodes: { nested: { title: 'Native child Map', bot_id: 'external-map', manager_task_id: managerTaskId, input: '', zone: 'external-zone',
+        blocked_by: [], auto_approved: true, output_rule: [{ id: 'result' }] } } }))
     const chiefReply = await page.request.post(server.baseURL + '/api/tasks', { data: {
       name: 'Native external chief', taskType: 'chief', agent: 'pi-durable', chatName: '{task.name}', defaultZone: 'external-zone',
       model: 'native-model', thinking: 'off', skill: null, prompt: '',

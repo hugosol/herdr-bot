@@ -387,7 +387,9 @@ for (const agent of ['pi', 'omp'] as const) test(`scheduler starts and reopens a
 
     await page.getByRole('button', { name: '释放会话', exact: true }).click()
     await expect(page.getByText('尚无打开的 Orchestrate Chat。', { exact: true })).toBeVisible()
-    fs.unlinkSync(path.join(maps, rootMap))
+    const deleted = await page.request.post(`${endpoint}/api/scheduler/maps/${rootMap}/delete`, { data: {} })
+    expect(deleted.ok(), await deleted.text()).toBe(true)
+    expect(fs.existsSync(path.join(maps, rootMap))).toBe(false)
     const replay = await page.request.post(committed.url(), { data: { approved: true } })
     expect(replay.ok(), await replay.text()).toBe(true)
     expect(await replay.json()).toMatchObject({ kind: 'orchestrate', chat: { chatId: identity.chatId, runId: identity.runId,

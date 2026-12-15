@@ -131,7 +131,7 @@ test('P5 P35 duplicate identity diagnoses every conflicting file in list and nod
   for (const text of ['FIRST_BUSINESS_TEXT', 'SECOND_BUSINESS_TEXT', '禁止任选第一说明', '禁止任选第二说明', 'chat']) await expect(issues).not.toContainText(text)
   const detail = page.getByRole('region', { name: 'Bot 预览', exact: true })
   const listing = page.getByRole('region', { name: '共享 Bot 列表', exact: true })
-  await expect(listing.getByRole('button')).toHaveCount(1)
+  await expect(listing.getByRole('listitem').getByRole('button')).toHaveCount(1)
   for (const text of ['冲突', 'problem', 'first.json', 'second.json']) await expect(issues).toContainText(text)
   await listing.getByRole('button', { name: '正常能力说明 · normal', exact: true }).click()
   await expect(detail.getByText('正常能力说明', { exact: true })).toBeVisible()

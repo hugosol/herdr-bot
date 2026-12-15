@@ -93,8 +93,16 @@ test(`P26 @time-contract late ${scenario} responses cannot replace current graph
     await page.getByRole('region', { name: '节点列表', exact: true }).getByRole('button', { name: '新核对 B', exact: true }).click()
     await openBot(page, '原能力标题')
     await page.getByRole('region', { name: 'Bot 预览', exact: true }).getByRole('button', { name: 'description', exact: true }).click()
-  await expect(page.getByText('原能力说明', { exact: true })).toBeVisible()
+    await expect(page.getByText('原能力说明', { exact: true })).toBeVisible()
+  }
+  // Selection reuses a ready Bot catalog. Hold the tab refresh so selection
+  // must request both resources, rather than waiting for a cache hit to send HTTP.
+  const returning = scenario === 'selection' ? await holdResponse(page, '**/api/scheduler/bots') : null
+  if (returning) {
     await page.getByTestId('tab-scheduler').click()
+    await returning.captured
+  } else {
+    await expect(page.getByRole('button', { name: '刷新全部', exact: true })).toBeEnabled()
   }
   const map = await holdResponse(page, '**/api/scheduler/maps/current.json')
   const bot = await holdResponse(page, '**/api/scheduler/bots')
@@ -110,9 +118,10 @@ test(`P26 @time-contract late ${scenario} responses cannot replace current graph
     await page.getByRole('region', { name: 'Bot 预览', exact: true }).getByRole('button', { name: 'description', exact: true }).click()
     await expect(page.getByRole('region', { name: 'Bot 预览', exact: true }).getByText('新能力说明', { exact: true })).toBeVisible()
     await page.getByTestId('tab-scheduler').click()
+    returning?.release()
     map.release()
     bot.release()
-    await Promise.all([map.delivered, bot.delivered])
+    await Promise.all([returning?.delivered, map.delivered, bot.delivered])
     // A rendering opportunity after transport release, rather than a sleep.
     await page.evaluate(() => {
       const frame = Promise.withResolvers<void>()
@@ -139,9 +148,10 @@ test(`P26 @time-contract late ${scenario} responses cannot replace current graph
     await page.getByTestId('tab-scheduler').click()
     for (const stale of ['原计划', '原准备', '原核对', 'old-alpha', 'old-beta', '原能力标题']) await expect(preview).not.toContainText(stale)
   } finally {
+    returning?.release()
     map.release()
     bot.release()
-    await Promise.all([map.delivered, bot.delivered])
+    await Promise.all([returning?.delivered, map.delivered, bot.delivered])
   }
 })
 }
