@@ -133,7 +133,7 @@ async fn omp_continuation_resume_registers_actual_identity_and_preserves_selecte
 
 #[tokio::test]
 async fn omp_continuation_resume_rejects_unproven_chains_without_focus_or_history_changes() {
-    for fault in ["ordinary-fork", "unrelated", "missing-parent", "cycle", "duplicate-id", "other-directory", "malformed-parent", "too-long", "conflicting-chat"] {
+    for fault in ["ordinary-fork", "unrelated", "missing-parent", "cycle", "duplicate-id", "other-directory", "malformed-parent", "too-long", "conflicting-chat", "conflicting-root"] {
         let root = TempDir::new("OMP invalid continuation");
         let herdr = HerdrFixture::new("omp-invalid-continuation");
         let original = native_file(&root);
@@ -169,6 +169,14 @@ async fn omp_continuation_resume_rejects_unproven_chains_without_focus_or_histor
                 }
                 actual["continuationOf"] = json!(parent);
             },
+            // P18 (S2): a fork can establish ownership before its root has ever connected.
+            "conflicting-root" => {
+                let mut history: Value = serde_json::from_slice(&std::fs::read(&config.sessions.history_file).unwrap()).unwrap();
+                history["chats"].as_array_mut().unwrap().push(json!({"chatId":"fork-group","firstRecordedAt":1,
+                    "root":{"agentType":"omp","sessionId":"continued"}}));
+                history["sessions"].as_array_mut().unwrap().push(json!({"agentType":"omp","sessionId":"leaf","chatId":"fork-group","firstRecordedAt":1}));
+                std::fs::write(&config.sessions.history_file, history.to_string()).unwrap();
+            },
             "conflicting-chat" => {
                 let mut history: Value = serde_json::from_slice(&std::fs::read(&config.sessions.history_file).unwrap()).unwrap();
                 history["chats"].as_array_mut().unwrap().push(json!({"chatId":"other-chat","firstRecordedAt":1}));
@@ -184,7 +192,7 @@ async fn omp_continuation_resume_rejects_unproven_chains_without_focus_or_histor
         assert_eq!(reply.status, 502, "{fault}: {}", reply.body);
         let body: Value = serde_json::from_str(&reply.body).unwrap();
         assert_eq!(body["stage"], "confirm", "{fault}: {body}");
-        assert_eq!(body["code"], if fault == "conflicting-chat" { "history-save-failed" } else { "native-session-mismatch" }, "{fault}: {body}");
+        assert_eq!(body["code"], if matches!(fault, "conflicting-chat" | "conflicting-root") { "history-save-failed" } else { "native-session-mismatch" }, "{fault}: {body}");
         assert_eq!(std::fs::read(&config.sessions.history_file).unwrap(), before, "{fault}");
         assert_eq!(herdr.tabs().len(), 1);
         assert!(!herdr.calls().iter().any(|call| matches!(call["kind"].as_str(), Some("agent_focus" | "agent_prompt"))));
