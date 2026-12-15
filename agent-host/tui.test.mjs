@@ -108,8 +108,10 @@ test('P4/P53: matching cwd wins; a busy Pane remains bound before Pi start is at
 
 // Herdr passes PowerShell strings to the npm shim. Windows PowerShell 5.1
 // then flattens them into a native command line, unlike PowerShell 7.
-test('Windows PowerShell preserves native quotes and argument boundaries', { skip: process.platform !== 'win32' }, async t => {
-    const calls = cli(t, { shellName: 'powershell.exe' });
+for (const shellName of ['powershell.exe', 'cmd.exe']) test(
+    `Windows PowerShell binder preserves quotes and boundaries in a ${shellName} pane`,
+    { skip: process.platform !== 'win32' }, async t => {
+    const calls = cli(t, { shellName });
     const args = ['-e', '目录 "a b"', '-e', 'C:\\dir with space\\', '', 'before" space', 'a\\"b'];
     await tui.launch({ ...request, args }, config);
     const start = calls().find(([, op]) => op === 'start');
