@@ -163,7 +163,7 @@ async fn verify_launch_role(state: &AppState, chat_id: &str, role: LaunchRole, a
 }
 
 async fn register(state: &AppState, session_id: String, data: RegisterData) -> Result<SessionEventAccepted, SessionEventError> {
-    let RegisterData { native, launch, original_workspace_id, fork_sources, extra, business: declared_business } = data;
+    let RegisterData { native, launch, original_workspace_id, fork_sources, extra, business } = data;
     if !extra.is_empty() { return Err(SessionEventError::InvalidNativeSession); }
     native.validate(&session_id)?;
     let admission = match launch {
@@ -172,7 +172,6 @@ async fn register(state: &AppState, session_id: String, data: RegisterData) -> R
             .map_err(|_| SessionEventError::LaunchMismatch)?),
         None => None,
     };
-    let business = admission.as_ref().map_or(declared_business, |admission| admission.business());
     let accepted = {
         let _membership = state.chief.membership.lock().await;
         if state.sessions.inner.lock().await.rows.values().any(|row| row.is_native(&native.agent_type, &session_id)) {
@@ -192,7 +191,9 @@ async fn register(state: &AppState, session_id: String, data: RegisterData) -> R
                 None => state.history.register(registration, &fork_sources)
                     .map(|group| group.map(|chat_id| RecordedGroup { chat_id, is_new: false })),
             }.map_err(|_| SessionEventError::HistorySaveFailed)?.ok_or(SessionEventError::Ungrouped)?;
-            if admission.is_some() && declared_business && !business { return Err(SessionEventError::RoleConflict); }
+            if admission.as_ref().is_some_and(|admission| admission.business() != business) {
+                return Err(SessionEventError::RoleConflict);
+            }
             if business && state.sessions.inner.lock().await.business_row(&chat_id).is_some() { return Err(SessionEventError::ChatOccupied); }
             if business && !is_new && let Some(role) = admission.as_ref().and_then(|admission| admission.role()) {
                 let agent = if native.agent_type == "pi" { Agent::Pi } else { Agent::Omp };

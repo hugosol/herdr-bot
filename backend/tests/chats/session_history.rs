@@ -116,6 +116,50 @@ async fn session_identity_fork_groups_keeps_composite_identity_and_known_members
     for chat in [one, two, pi, returned, after_restart] { assert!(!bytes.contains(&chat.token)); }
 }
 
+// P18/P19 (S3 → S2): switching A → B in one process is not fork evidence.
+// Reopening A in a different process must reuse only the group, not A's token.
+#[tokio::test]
+async fn session_identity_fork_groups_process_switch_neither_infers_a_parent_nor_moves_credentials() {
+    let root = TempDir::new("unrelated native switch");
+    let server = start(&config(&root)).await;
+    let addr = server.addr();
+    let data = |pid: u32, sources: Value| json!({"cwd":root.path(),"agentType":"pi","pid":pid,
+        "business":true,"forkSources":sources});
+    let first = ChatCredentials::register(addr, "a", data(41001, owns_root("a"))).await;
+    let switch = json!({"sessionId":"b","cwd":root.path(),"agentType":"pi","pid":41001});
+    let denied = first.event(addr, "session", Some(switch)).await;
+    assert_eq!(denied.status, 400);
+    assert_eq!(serde_json::from_str::<Value>(&denied.body).unwrap()["code"], "invalid-native-session");
+    assert_eq!(first.event(addr, "unregister", None).await.status, 200);
+    let unknown = json!({"kind":"register","sessionId":"b","data":data(41001, json!([{"kind":"unknown","sessionId":"b"}]))});
+    rejected(&post_json_over_tcp(addr, "/api/sessions/events", &unknown.to_string()).await, "session-ungrouped");
+    assert!(row_for(&history(&server).await, "b", "pi").get("chatId").is_none());
+    let other = ChatCredentials::register(addr, "b", data(41001, owns_root("b"))).await;
+    assert_ne!(other.chat_id, first.chat_id);
+    assert_eq!(other.event(addr, "unregister", None).await.status, 200);
+    let current = ChatCredentials::register(addr, "a", data(41002, json!([]))).await;
+    assert_eq!(current.chat_id, first.chat_id);
+    assert!(current.token != first.token);
+    assert_eq!(current.event(addr, "state", Some(json!({"value":"working"}))).await.status, 200);
+    assert_eq!(first.event(addr, "state", Some(json!({"value":"awaiting-input"}))).await.status, 401);
+    let claim = json!({"chatId":first.chat_id}).to_string();
+    assert_eq!(first.request(addr, "POST", "/api/chief/qualify", Some(&claim)).await.status, 401);
+    assert_eq!(first.event(addr, "unregister", None).await.status, 401);
+    let mut feed = common::sse::SseConnection::open(addr, "/api/sessions/events", &[]).await;
+    let snapshot = feed.next_event("snapshot").await.json();
+    assert_eq!(snapshot["sessions"].as_array().unwrap().len(), 1);
+    assert_eq!(snapshot["sessions"][0]["sessionId"], "a");
+    assert_eq!(snapshot["sessions"][0]["state"], "working");
+    let catalog = history(&server).await;
+    assert_eq!(catalog["total"], 2);
+    for (id, chat) in [("a", first), ("b", other)] {
+        let group = row_for(&catalog, id, "pi");
+        assert_eq!(group["chatId"], chat.chat_id);
+        assert_eq!(group["root"]["sessionId"], id);
+        assert_eq!(group["records"].as_array().unwrap().len(), 1);
+    }
+}
+
 // P04/P05: a fork passes a never-registered middle session and must prefer a
 // previously assigned ancestor over conflicting evidence at that ancestor.
 #[tokio::test]
@@ -188,6 +232,31 @@ async fn session_identity_fork_groups_concurrent_forks_converge_on_one_unregiste
     assert_eq!(ids, ["left", "right", "third"]);
     let entered = ChatCredentials::from_registration(&register(&restarted, "unregistered-root", "pi", json!([])).await);
     assert_eq!(entered.chat_id, granted[0].chat_id, "the durable root association works without re-querying source");
+}
+
+// P18 (S3 → S2): a fork can prove the root after its own source lookup failed.
+// Keeping only a Chat root pointer would leave the real root record ungrouped.
+#[tokio::test]
+async fn session_identity_fork_groups_a_confirmed_root_joins_its_previously_unresolved_record() {
+    let root = TempDir::new("late root evidence");
+    let config = config(&root);
+    let server = start(&config).await;
+    rejected(&register(&server, "parent", "pi", json!([])).await, "session-ungrouped");
+    let before = history(&server).await;
+    let original = &row_for(&before, "parent", "pi")["records"][0];
+    let leaf = ChatCredentials::from_registration(&register(&server, "leaf", "pi", json!([
+        {"kind":"fork","sessionId":"leaf","parentSessionId":"parent"},
+        {"kind":"root","sessionId":"parent"}
+    ])).await);
+    drop(server);
+    let server = start(&config).await;
+    let after = history(&server).await;
+    let group = row_for(&after, "parent", "pi");
+    assert_eq!(group["chatId"], leaf.chat_id);
+    assert_eq!(group["root"], json!({"agentType":"pi","sessionId":"parent"}));
+    assert_eq!(group["records"][0], *original);
+    assert_eq!(group["records"][1]["sessionId"], "leaf");
+    assert_eq!(after["total"], 1);
 }
 
 // P07/P08: stopping alone is insufficient; every unresolved sample survives

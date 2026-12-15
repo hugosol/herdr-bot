@@ -177,6 +177,13 @@ impl Catalog {
                 Some(ForkSource::Fork { parent_session_id, .. }) if !parent_session_id.trim().is_empty() => current = parent_session_id,
                 Some(ForkSource::Root { .. }) => {
                     let chat_id = crate::herdr::secure_id().map_err(io::Error::other)?;
+                    // A prior unknown-source attempt may already have saved the root.
+                    // Bind that record without inventing a registration or copying fork metadata.
+                    if current != session && let Some(root) = self.sessions.iter_mut()
+                        .find(|record| record.agent_type == agent && record.session_id == current)
+                    {
+                        root.chat_id = Some(chat_id.clone());
+                    }
                     self.chats.push(ChatRecord { chat_id: chat_id.clone(), first_recorded_at: now,
                         root: Some(SessionIdentity { agent_type: agent.into(), session_id: current.into() }), ..ChatRecord::default() });
                     return Ok(Some(chat_id));
@@ -296,6 +303,8 @@ impl History {
                     || catalog.chats.iter().filter(|chat| chat.chat_id == selected.chat_id).count() != 1
                     || catalog.sessions.iter().filter(|record| record.agent_type == agent_type && record.session_id == session_id).count() > 1
                     || index.and_then(|index| catalog.sessions[index].chat_id.as_ref()).is_some_and(|chat| chat != &selected.chat_id)
+                    || catalog.chats.iter().any(|chat| chat.chat_id != selected.chat_id && chat.root.as_ref()
+                        .is_some_and(|root| root.agent_type == agent_type && root.session_id == session_id))
                 {
                     return Err(io::Error::new(io::ErrorKind::InvalidData, "continuation restore conflicts with historical Chat ownership"));
                 }
