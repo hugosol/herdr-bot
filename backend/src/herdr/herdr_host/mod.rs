@@ -17,14 +17,20 @@ pub use types::{AgentLaunchEffect, NavigationTarget};
 pub(crate) use types::{LaunchRequest, LaunchResult, OwnerEvidence, Terminal, WorkspaceKind};
 
 pub(crate) trait AgentHost: Send + Sync {
-    /// Publish the bound target once, before waiting for agent readiness.
+    /// Publish ownership proof (with optional controls) once, before waiting for readiness.
     /// A lost receipt is not evidence that no process started.
     fn launch<'a>(self: Arc<Self>, request: LaunchRequest<'a>) -> BoxFuture<'a, LaunchResult>;
 }
 
-pub(crate) trait AgentTarget: Send + Sync {
-    fn terminal(&self) -> Option<Terminal<'_>>;
+/// Admission always requires independent proof. A verifier need not provide
+/// a target, and the caller cannot supply a different host for its controls.
+pub(crate) trait LaunchProof: Send + Sync {
     fn verify<'a>(&'a self, owner: OwnerEvidence<'a>) -> BoxFuture<'a, Result<NativeSession, LaunchVerificationError>>;
+    fn target(self: Arc<Self>) -> Option<Arc<dyn AgentTarget>> { None }
+}
+
+pub(crate) trait AgentTarget: LaunchProof {
+    fn terminal(&self) -> Option<Terminal<'_>>;
 
     fn focus(&self) -> BoxFuture<'_, Result<(), HerdrError>>;
     fn close(&self) -> BoxFuture<'_, Result<(), HerdrError>>;

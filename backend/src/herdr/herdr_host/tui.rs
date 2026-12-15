@@ -2,7 +2,7 @@ use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use futures_util::future::BoxFuture;
 use super::{AgentHost, AgentLaunchEffect, AgentTarget, HerdrError, LaunchRequest, LaunchResult,
-    LaunchVerificationError, NavigationTarget, OwnerEvidence, StartError, Terminal, WorkspaceKind};
+    LaunchProof, LaunchVerificationError, NavigationTarget, OwnerEvidence, StartError, Terminal, WorkspaceKind};
 use serde_json::Value;
 use crate::herdr::{CreatedTab, NativeSession,
     client::{QUERY_TIMEOUT, WorkspaceInventory, nonempty, run_cli},
@@ -44,27 +44,24 @@ impl AgentHost for TuiHost {
             let target = Arc::new(TuiTarget {
                 host: self, location: NavigationTarget::new(workspace, tab), alias: crate::chats::new_agent_name(),
             });
-            let bound: Arc<dyn AgentTarget> = target.clone();
-            (request.on_target)(&bound).await;
+            (request.on_bound)(target.clone()).await;
             match target.host.start_agent(&target.alias, request.kind, &target.location.pane_id, request.args).await {
-                Ok(effect) => Ok((bound, effect)),
+                Ok(effect) => Ok(effect),
                 Err(error) => {
                     let effect = match error {
                         HerdrError::NotStarted(_) | HerdrError::AgentStartRejected { .. } => AgentLaunchEffect::NotStarted,
                         HerdrError::AgentStartedNotReady { .. } => AgentLaunchEffect::Started,
                         _ => AgentLaunchEffect::Unknown,
                     };
-                    Err((StartError::Agent { target: bound, error }, effect))
+                    Err((StartError::Agent(error), effect))
                 }
             }
         })
     }
 }
 
-impl AgentTarget for TuiTarget {
-    fn terminal(&self) -> Option<Terminal<'_>> {
-        Some(Terminal { kind: WorkspaceKind::Workspace, location: &self.location, agent_name: Some(&self.alias) })
-    }
+impl LaunchProof for TuiTarget {
+    fn target(self: Arc<Self>) -> Option<Arc<dyn AgentTarget>> { Some(self) }
 
     fn verify<'a>(&'a self, owner: OwnerEvidence<'a>) -> BoxFuture<'a, Result<NativeSession, LaunchVerificationError>> {
         Box::pin(async move {
@@ -137,6 +134,12 @@ impl AgentTarget for TuiTarget {
             }
             owner.reported_identity().await
         })
+    }
+}
+
+impl AgentTarget for TuiTarget {
+    fn terminal(&self) -> Option<Terminal<'_>> {
+        Some(Terminal { kind: WorkspaceKind::Workspace, location: &self.location, agent_name: Some(&self.alias) })
     }
 
     fn focus(&self) -> BoxFuture<'_, Result<(), HerdrError>> {

@@ -12,7 +12,7 @@
 //!   `fail_tab_close` 拒绝命令，`tab_close_confirmation_required` 返回结构化额外确认错误）
 //! - `invocations.jsonl` 记录每次进程启动的完整参数，包含未支持的命令，供核对无确认绕过。
 //! - `agent start NAME --kind KIND --pane ID --timeout MS [-- ARGS...]`
-//! - `agent prompt TARGET TEXT`
+//! - 拒绝并记录退役的终端输入命令；初始指示仅由独立的 connect-bot 接收端处理。
 //! - `agent get TARGET`（精确目标的官方原生引用；缺省尚不可得）
 //! - `agent list`（`behavior.agents` 预置已有目标；可拒绝查询或返回错误／非 JSON）
 //! - `agent focus PANE`（返回官方 `agent_info` 形状，并写入 `focused.json`；可拒绝或不确认焦点）
@@ -29,16 +29,11 @@
 //! `{sessionId,chatId,token}` 追加到私有 `chat-registrations.jsonl`，不会进入调用记录或 CLI
 //! 响应。关闭已登记的 Tab 时，以该次启动的凭据注销，而不是按原生会话 ID 查找当前登记。
 //!
-//! `behavior.json` 可延迟或拒绝某一步，用来观察“启动中”“提交中”与失败边界：
-//! `workspace_list_delay_ms`、`tab_create_delay_ms`、`agent_start_delay_ms`、`prompt_delay_ms`，
-//! 以及布尔值 `fail_workspace_list`、`fail_tab_create`、`fail_agent_start`、`fail_prompt`。
-//! `submitted.jsonl` 只记录已接受的输入；`prompt_fault: "disconnect"` 在接受后丢弃回执。
-//!
-//! 空文本提交与真实 Herdr 一样以 `empty_agent_prompt` 拒绝；拒绝前仍写下调用记录，因为
-//! “herdr-bot 尝试提交什么”与“Herdr 是否接受”是两件需要分别观察的事实。
+//! `behavior.json` 可延迟或拒绝启动阶段：`workspace_list_delay_ms`、`tab_create_delay_ms`、
+//! `agent_start_delay_ms`，以及布尔值 `fail_workspace_list`、`fail_tab_create`、`fail_agent_start`。
 //!
 //! 并发用例使用可选的外部屏障：`workspace_list_gate`、`agent_list_gate`（查询阶段）、
-//! `tab_create_gate`（匹配 Tab 名称）、`agent_start_gate` 与 `prompt_gate`，各自是
+//! `tab_create_gate`（匹配 Tab 名称）、`agent_start_gate`，各自是
 //! `{ "match": 子串, "wait_for_file": 路径, "timeout_ms": 毫秒 }`。调用先写入记录，再在匹配时
 //! 等待释放文件出现（或到超时）才返回；`match` 省略或为空表示不筛选，`timeout_ms` 缺省 30 秒。
 //! 释放文件由用例创建，因此“一个创建受阻、另一个继续”来自外部进程的可控停顿，不是固定延时。
@@ -79,7 +74,7 @@ fn main() {
         Some("tab") if args.get(1).map(String::as_str) == Some("create") => tab_create(&args),
         Some("tab") if args.get(1).map(String::as_str) == Some("close") => tab_close(&args),
         Some("agent") if args.get(1).map(String::as_str) == Some("start") => agent_start(&args),
-        Some("agent") if args.get(1).map(String::as_str) == Some("prompt") => agent_prompt(&args),
+        Some("agent") if args.get(1).map(String::as_str) == Some("prompt") => reject_terminal_input("agent_prompt"),
         Some("agent") if args.get(1).map(String::as_str) == Some("get") => agent_get(&args),
         Some("agent") if args.get(1).map(String::as_str) == Some("list") => agent_list(&args),
         Some("agent") if args.get(1).map(String::as_str) == Some("focus") => agent_focus(&args),
@@ -373,6 +368,11 @@ fn agent_start(args: &[String]) {
     }
     match behavior["agent_start_fault"].as_str() {
         Some("not-ready") => fail("agent_not_ready", "agent is blocked during startup"),
+        Some("conflicting-reply") => {
+            output(json!({"result":{"type":"agent_started","agent":started},
+                "error":{"code":"agent_pane_busy","message":"conflicting receipt"}}));
+            return;
+        }
         Some("refusal-text") => {
             eprintln!("agent_pane_busy: AgentStartRejected");
             process::exit(1);
@@ -391,6 +391,9 @@ fn agent_start(args: &[String]) {
                 .any(|role| id == *role || id.strip_prefix(kind.as_str()).and_then(|id| id.strip_prefix('-')) == Some(*role))
         }));
     report_launch(&behavior, &started, business);
+    if flag(&behavior, "disconnect_control_after_ready") {
+        fs::write(data_dir().join("control-disconnected"), "").unwrap();
+    }
     if behavior["agent_start_fault"] == "lost-reply-after-admission" {
         eprintln!("connection closed after the native owner reported admission");
         process::exit(1);
@@ -475,7 +478,8 @@ fn agent_get(args: &[String]) {
             thread::sleep(Duration::from_millis(ms));
         }
         if let Some(gate) = setting("native_session_gate") { wait_for_gate(gate, &target); }
-        if setting("fail_agent_get").and_then(Value::as_bool) == Some(true)
+        if data_dir().join("control-disconnected").exists()
+            || setting("fail_agent_get").and_then(Value::as_bool) == Some(true)
             || setting("fail_agent_get_on_read").and_then(Value::as_u64).is_some_and(|n| n == read_number())
         {
             fail("agent_get_failed", "受控夹具无法读取精确原生身份");
@@ -657,89 +661,11 @@ fn pane_process_info(args: &[String]) {
     output(json!({"result":{"process_info":{"pane_id":pane,"foreground_processes":processes}}}));
 }
 
-fn agent_prompt(args: &[String]) {
-    let behavior = behavior();
-    let Some(target) = args.get(2).cloned() else {
-        usage(args);
-    };
-    let text = args.get(3).cloned().unwrap_or_default();
-    record(
-        "calls.jsonl",
-        json!({
-            "at": now_ms(),
-            "kind": "agent_prompt",
-            "argv": args,
-            "target": target,
-            "text": text,
-        }),
-    );
-    delay(&behavior, "prompt_delay_ms");
-    wait_at_gate(&behavior, "prompt_gate", &text);
-    if text.is_empty() {
-        // 真实 Herdr 在写入 pane 之前就以 `empty_agent_prompt` 拒绝空文本；受控替身保持同一结果。
-        // 调用记录已经写下，因此测试能够证明 herdr-bot 确实尝试过这次提交，而不是跳过它。
-        fail("empty_agent_prompt", "agent prompt must not be empty");
-    }
-    if flag(&behavior, "block_prompt") {
-        fail("agent_blocked", behavior["block_reason"].as_str().unwrap_or("controlled modal"));
-    }
-    if flag(&behavior, "fail_prompt") {
-        fail("agent_prompt_failed", "受控夹具拒绝提交初始指示");
-    }
-
-    if behavior["prompt_fault"] == "partial-write" {
-        record("submitted.jsonl", json!({"target":target,"text":text.split_whitespace().next().unwrap_or_default()}));
-        fail("agent_prompt_failed", "terminal disconnected after writing a prefix");
-    }
-
-    if flag(&behavior, "consume_named_json") || flag(&behavior, "consume_named_files") {
-        if let Some((_, tail)) = text.split_once("[Named file inputs]\n") {
-            let section = tail.split_once("[/Named file inputs]").map(|(section, _)| section).unwrap_or(tail);
-            let mut files = serde_json::Map::new();
-            for line in section.lines() {
-                let Some((id, path)) = line.split_once(": ") else { fail("consumer-binding-invalid", "named JSON consumer requires id: path"); };
-                let bytes = fs::read(path).unwrap_or_else(|error| fail("consumer-read-failed", &error.to_string()));
-                let document: Value = if flag(&behavior, "consume_named_files") {
-                    Value::String(String::from_utf8(bytes).unwrap_or_else(|error| fail("consumer-utf8-invalid", &error.to_string())))
-                } else {
-                    serde_json::from_slice(&bytes).unwrap_or_else(|error| fail("consumer-json-invalid", &error.to_string()))
-                };
-                files.insert(id.into(), document);
-            }
-            record("consumed.jsonl", json!({"target":target,"files":files}));
-        }
-    }
-    record("submitted.jsonl", json!({"target":target,"text":text}));
-    delay(&behavior, "prompt_response_delay_ms");
-    match behavior["prompt_fault"].as_str() {
-        Some("disconnect") => {
-            eprintln!("connection closed after writing input; no agent_blocked acknowledgement");
-            process::exit(1);
-        }
-        Some("ambiguous-ack") => {
-            output(json!({"result":{"type":"agent_prompted","agent":null}}));
-            return;
-        }
-        _ => {}
-    }
-    output(json!({
-        "id": "cli:agent:prompt",
-        "result": {
-            "type": "agent_prompted",
-            "agent": {
-                "terminal_id": target,
-                "name": target,
-                "agent": "omp",
-                "agent_status": "working",
-                "interactive_ready": true,
-                "workspace_id": target.split(':').next().unwrap_or_default(),
-                "tab_id": "fixture:t0",
-                "pane_id": target,
-                "focused": false,
-                "revision": 2,
-            },
-        },
-    }));
+// Retain an explicit tripwire for forbidden terminal delivery, not a second
+// implementation of the connect-bot receiver or its failure scenarios.
+fn reject_terminal_input(kind: &str) -> ! {
+    record("calls.jsonl", json!({"kind":kind}));
+    fail("unsupported_command", "terminal input is not a host operation")
 }
 
 /// 取 `--flag value` 的值；同名参数取第一次出现。

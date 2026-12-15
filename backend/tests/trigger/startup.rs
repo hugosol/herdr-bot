@@ -482,6 +482,8 @@ async fn fallback_uses_latest_error_after_a_refused_agent_start() {
 async fn uncertain_or_started_agent_never_authorizes_a_backup() {
     for (behavior, launch, input, requests) in [
         (json!({"agent_start_fault":"refusal-text"}), "unknown", "not-submitted", 0),
+        // A contradictory receipt cannot authorize fallback after a real start.
+        (json!({"agent_start_fault":"conflicting-reply"}), "unknown", "not-submitted", 0),
         (json!({"timeout_agent_start":true}), "unknown", "not-submitted", 0),
         (json!({"manual_launch_events":true}), "started", "not-submitted", 0),
         (json!({"fail_prompt":true}), "started", "rejected", 1),
