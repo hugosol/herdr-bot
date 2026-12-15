@@ -23,6 +23,7 @@ export type CallBot = {
 }
 
 export type Trigger = {
+  latestChatLaunches?: TriggerItem['latestChatLaunches']
   index: number
   title: string
   status: 'enabled' | 'disabled' | 'invalid'
@@ -101,11 +102,11 @@ export function readAction(value: unknown): TriggerAction | null {
   return null
 }
 
-export function readTrigger({ index, definition, error }: TriggerItem): Trigger {
+export function readTrigger({ index, definition, error, latestChatLaunches }: TriggerItem): Trigger {
   const raw = object(definition)
   const id = string(raw?.id)
   return {
-    index,
+    index, latestChatLaunches,
     title: id?.trim() ? id : `配置项 ${index + 1}`,
     status: error !== null ? 'invalid' : raw?.enabled === true ? 'enabled' : 'disabled',
     condition: readCondition(raw?.condition),

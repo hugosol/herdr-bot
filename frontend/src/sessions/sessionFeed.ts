@@ -38,6 +38,7 @@ export type SessionView = {
   /** 当前接入支持投递；与已收到某条输入无关。 */
   deliverable?: boolean
   initialInputWarning?: string
+  hostControlWarning?: string
   /** 此接入观察到的原生轮次，不由页面推算。 */
   roundSequence?: number
   /** agent 状态；缺省 = 尚未同步到状态，界面显示中性占位。 */

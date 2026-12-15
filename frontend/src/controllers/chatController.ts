@@ -48,6 +48,7 @@ export type ChatCreation = {
   paneId?: string
   agentName?: string
   agentStartOutcome?: AgentStartOutcome
+  admissionTimedOut?: boolean
   inputSubmitted: boolean
   inputOutcome?: 'not-submitted' | 'rejected' | 'unknown'
   failure?: ChatCreationFailure
@@ -108,7 +109,7 @@ function isWorkspace(value: unknown): value is ChatWorkspace {
     ))
 }
 
-function isCreation(value: unknown): value is ChatCreation {
+export function isCreation(value: unknown): value is ChatCreation {
   if (typeof value !== 'object' || value === null) return false
   const creation = value as Record<string, unknown>
   const failure = creation.failure
@@ -133,6 +134,7 @@ function isCreation(value: unknown): value is ChatCreation {
     isNullableString(creation.paneId) &&
     isNullableString(creation.agentName) &&
     (creation.agentStartOutcome === undefined || creation.agentStartOutcome === 'started' || creation.agentStartOutcome === 'not_started' || creation.agentStartOutcome === 'unknown') &&
+    (creation.admissionTimedOut === undefined || typeof creation.admissionTimedOut === 'boolean') &&
     typeof creation.inputSubmitted === 'boolean' &&
     (creation.inputOutcome === undefined || creation.inputOutcome === 'not-submitted' || creation.inputOutcome === 'rejected' || creation.inputOutcome === 'unknown') &&
     failureShape
@@ -709,6 +711,7 @@ export async function saveChatMemo(chatId: string, memo: string): Promise<string
 export type ChatResumeResult = {
   failed: boolean
   message: string
+  stages?: string
 }
 
 export async function resumeChat(record: NativeRecordSelector): Promise<ChatResumeResult> {
@@ -721,7 +724,17 @@ export async function resumeChat(record: NativeRecordSelector): Promise<ChatResu
   if (response.ok && outcome !== 'restored' && outcome !== 'unconfirmed') {
     throw new Error('unconfirmed outcome')
   }
-  return { failed: !response.ok || outcome !== 'restored', message: body.message }
+  const start = 'agentStartOutcome' in body ? body.agentStartOutcome : undefined
+  const admitted = outcome === 'restored' || ('stage' in body && body.stage === 'focus')
+  const admission = admitted ? 'Chat 已接入' : start === 'not_started' ? '未接入'
+    : 'admissionTimedOut' in body && body.admissionTimedOut === true ? 'Chat 接入超时' : 'Chat 接入未确认'
+  const stages = start === 'started' || start === 'not_started' || start === 'unknown'
+    ? `${startLabel(start)}；${admission}；恢复不重发初始指示。${'admissionTimedOut' in body && body.admissionTimedOut === true ? '请检查终端和 connect-bot 扩展。' : ''}` : undefined
+  return { failed: !response.ok || outcome !== 'restored', message: body.message, stages }
+}
+
+export function startLabel(start?: AgentStartOutcome) {
+  return start === 'started' ? 'agent 已启动' : start === 'not_started' ? 'agent 未启动' : 'agent 启动未确认'
 }
 
 export type ChiefOpenResult =

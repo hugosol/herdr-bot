@@ -1,8 +1,11 @@
-export type TriggerItem = { index: number; definition: unknown; error: string | null }
+import { isCreation, type ChatCreation } from './chatController'
+
+export type TriggerItem = { index: number; definition: unknown; error: string | null; latestChatLaunches?: ChatCreation[] }
 
 function isItem(value: unknown): value is TriggerItem {
   return typeof value === 'object' && value !== null &&
     'index' in value && typeof value.index === 'number' && Number.isInteger(value.index) && value.index >= 0 &&
+    (!('latestChatLaunches' in value) || (Array.isArray(value.latestChatLaunches) && value.latestChatLaunches.every(isCreation))) &&
     'definition' in value && 'error' in value && (value.error === null || typeof value.error === 'string')
 }
 

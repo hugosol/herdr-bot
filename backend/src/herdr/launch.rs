@@ -53,6 +53,8 @@ struct Owner {
     session_file: Option<String>,
 }
 
+pub(crate) const ADMISSION_WAIT: &str = "native launch and Chat registration";
+
 #[derive(Default)]
 struct State {
     proof: Option<Arc<dyn LaunchProof>>,
@@ -436,7 +438,7 @@ impl Launch {
                     else if self.pending.restore().is_none() && self.pending.state.borrow().registered.as_ref().is_some_and(|row| !row.token_seen) {
                         return Err(HerdrError::ChatAdmission { code: "registration-unconfirmed",
                             message: "登记已保存，但未收到本次接入凭据的确认；未放行初始输入，不会自动重试登记。" });
-                    } else { "native launch and Chat registration" };
+                    } else { ADMISSION_WAIT };
                 return Err(HerdrError::Timeout(description));
             },
         };

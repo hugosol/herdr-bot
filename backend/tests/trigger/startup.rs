@@ -557,6 +557,10 @@ async fn uncertain_or_started_agent_never_authorizes_a_backup() {
         assert_eq!(view["stage"], "failed", "{behavior}");
         assert_eq!(view["agentStartOutcome"], launch, "{behavior}");
         assert_eq!(view["inputOutcome"], input, "{behavior}");
+        // AH21 S2: a Trigger user has only the rule ID, not a private log.
+        // Its public result must expose the very same launch, including uncertain effects.
+        let triggers = ok(get_over_tcp(backend.addr, "/api/triggers").await);
+        assert_eq!(triggers["items"][0]["latestChatLaunches"], json!([view]));
         if behavior["agent_start_fault"] == "refusal-text" {
             assert!(view["failure"]["message"].as_str().unwrap().contains("agent_pane_busy"));
         } else if behavior["timeout_agent_start"] == true {

@@ -34,6 +34,8 @@ struct DefinitionItem {
     index: usize,
     definition: Value,
     error: Option<&'static str>,
+    #[serde(rename = "latestChatLaunches", skip_serializing_if = "Vec::is_empty")]
+    launches: Vec<crate::chats::ChatCreationView>,
 }
 
 #[derive(Deserialize)]
@@ -96,7 +98,7 @@ fn parse_entries(raw: &[&RawValue], revision: String, mut rules: Option<&mut Vec
             },
             None => Some("identity-invalid"),
         };
-        items.push(DefinitionItem { index, definition, error });
+        items.push(DefinitionItem { index, definition, error, launches: Vec::new() });
     }
     Ok(DefinitionList { revision, items })
 }
@@ -179,11 +181,26 @@ pub(super) fn load_startup(path: &Path) -> Vec<(String, Rule)> {
 
 pub(crate) async fn list(state: &AppState) -> Result<DefinitionList, Error> {
     let path = state.triggers.path.clone();
-    tokio::task::spawn_blocking(move || {
+    let list = tokio::task::spawn_blocking(move || {
         let bytes = read_bytes(FileStore::default().read(path))?;
         let bytes = bytes.as_deref();
         parse_entries(&entries(bytes)?, revision(bytes), None)
-    }).await.map_err(|error| Error::Read(io::Error::other(error)))?
+    }).await.map_err(|error| Error::Read(io::Error::other(error)))??;
+    Ok(with_launches(state, list).await)
+}
+
+async fn with_launches(state: &AppState, mut list: DefinitionList) -> DefinitionList {
+    for item in &mut list.items {
+        if item.error.is_some() { continue; }
+        let Some(id) = item.definition["id"].as_str() else { continue; };
+        let ids = state.triggers.latest_chat_launches.lock().await.get(id).cloned();
+        if let Some(ids) = ids {
+            for creation in ids.iter() {
+                if let Some(view) = state.chat_creations.get(creation).await { item.launches.push(view); }
+            }
+        }
+    }
+    list
 }
 
 pub(crate) async fn validate_action(state: &AppState, input: ValidateAction) -> Result<(), Error> {
@@ -254,7 +271,7 @@ async fn update(state: AppState, save: Option<Save>) -> Result<DefinitionList, E
             check(read_bytes(FileStore::default().read(path))?.as_deref())?;
         }
         state.triggers.replace(rules).await?;
-        Ok(list)
+        Ok(with_launches(&state, list).await)
     }).await.map_err(|_| Error::Unavailable)?
 }
 
