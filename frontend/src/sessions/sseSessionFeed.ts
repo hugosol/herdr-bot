@@ -86,6 +86,7 @@ function toSessionView(value: unknown): SessionView | null {
     sessionId,
     cwd,
     online: record.online === true,
+    ...(typeof record.initialInputWarning === 'string' ? { initialInputWarning: record.initialInputWarning } : {}),
     ...(typeof record.deliverable === 'boolean' ? { deliverable: record.deliverable } : {}),
     ...(typeof record.roundSequence === 'number' && Number.isSafeInteger(record.roundSequence) && record.roundSequence >= 0
       ? { roundSequence: record.roundSequence } : {}),

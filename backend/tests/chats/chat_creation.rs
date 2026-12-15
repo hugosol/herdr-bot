@@ -6,8 +6,9 @@
 
 #[path = "../common/mod.rs"]
 mod common;
-#[path = "initial_input_retry.rs"]
-mod initial_input_retry;
+mod initial_input;
+#[path = "../common/input_receiver.rs"]
+mod input_receiver;
 mod native_reminders;
 
 use std::fs;
@@ -237,12 +238,6 @@ const PREWRITTEN_INPUT: &str = "本次任务第一行\n第二行带引号 \"quot
 /// 无 Skill 时的完整正文：prompt 与 input 以空行分段。
 const PREWRITTEN_PLAIN_BODY: &str = "固定指示第一行\n固定指示第二行：保留 /skill:teach 与 /code-review 字面\n\n本次任务第一行\n第二行带引号 \"quoted\" 与 & 符号";
 
-/// `/skill:teach` 的完整提交正文，用于与外部记录逐字比较。
-const PREWRITTEN_TEACH_BODY: &str = "/skill:teach 固定指示第一行\n固定指示第二行：保留 /skill:teach 与 /code-review 字面\n\n本次任务第一行\n第二行带引号 \"quoted\" 与 & 符号";
-
-/// `/skill:code-review` 的完整提交正文，用于与外部记录逐字比较。
-const PREWRITTEN_CODE_REVIEW_BODY: &str = "/skill:code-review 固定指示第一行\n固定指示第二行：保留 /skill:teach 与 /code-review 字面\n\n本次任务第一行\n第二行带引号 \"quoted\" 与 & 符号";
-
 /// 一次初始输入验收使用的独立环境：受控 Herdr、隔离存储、已登记的真实 zone 与真实 HTTP 服务。
 struct InputFixture {
     herdr: HerdrFixture,
@@ -324,12 +319,12 @@ async fn config_renders_only_fixed_fields_and_stays_frozen_between_messages() {
     create_with(&inputs, input_task(None, raw), user, "succeeded").await;
     fs::write(&path, "[core.values]\nrepo = 'E:/second'\n").unwrap();
     create_with(&inputs, input_task(None, raw), user, "succeeded").await;
-    let prompts = calls_of_kind(&inputs.herdr, "agent_prompt");
+    let prompts = calls_of_kind(&inputs.herdr, "connect_input");
     assert_eq!(prompts.len(), 2);
     let expected = format!("repo=D:/first/${{literal}}; escaped=${{missing}}\n\n{user}");
     for prompt in prompts {
         assert_eq!(common::prompt_body(&prompt), expected);
-        let text = prompt["text"].as_str().unwrap();
+        let text = prompt["input"].as_str().unwrap();
         assert!(text.contains(&format!("GET http://{}/api/config", inputs.server.addr())));
         assert!(!text.contains(path.to_str().unwrap()));
     }
@@ -346,15 +341,15 @@ async fn config_guidance_requires_a_reference_in_the_raw_task_prompt() {
         ("$${core.roots.project} ${open", "", "${core.roots.project} ${open"),
     ] {
         create_with(&inputs, input_task(None, raw), input, "succeeded").await;
-        let prompts = calls_of_kind(&inputs.herdr, "agent_prompt");
-        assert_eq!(prompts.last().unwrap()["text"], expected, "raw Task prompt: {raw:?}");
+        let prompts = calls_of_kind(&inputs.herdr, "connect_input");
+        assert_eq!(prompts.last().unwrap()["input"], expected, "raw Task prompt: {raw:?}");
     }
     create_with(&inputs, input_task(None, "$${missing} ${core.roots.project}"), "", "succeeded").await;
-    let prompts = calls_of_kind(&inputs.herdr, "agent_prompt");
+    let prompts = calls_of_kind(&inputs.herdr, "connect_input");
     let prompt = prompts.last().unwrap();
     let project = inputs._storage.path().join("resolved-project");
     assert_eq!(common::prompt_body(prompt), format!("${{missing}} {}", project.display()));
-    let text = prompt["text"].as_str().unwrap();
+    let text = prompt["input"].as_str().unwrap();
     assert!(text.contains(&format!("GET http://{}/api/config", inputs.server.addr())));
 }
 
@@ -366,7 +361,7 @@ async fn missing_dictionary_key_is_savable_but_fails_before_prompt_send() {
     assert_eq!(finished["inputSubmitted"], false);
     let message = finished["failure"]["message"].as_str().unwrap();
     assert!(message.contains("Task.prompt") && message.contains("missing-resource"));
-    assert!(calls_of_kind(&inputs.herdr, "agent_prompt").is_empty());
+    assert!(calls_of_kind(&inputs.herdr, "connect_input").is_empty());
 }
 
 fn initialize_git(directory: &Path) {
@@ -473,7 +468,7 @@ async fn creates_from_normal_and_git_zones_in_the_configured_workspace_with_zone
 
         assert_eq!(args[0], "--no-extensions", "原生存储选择留给 agent");
 
-        let prompt = calls_of_kind(&herdr, "agent_prompt")
+        let prompt = calls_of_kind(&herdr, "connect_input")
             .into_iter()
             .last()
             .expect("必须提交初始指示");
@@ -765,7 +760,7 @@ async fn assert_launch_from_public_entry(
             "workspace_list",
             "tab_create",
             "agent_start",
-            "agent_prompt"
+            "connect_input"
         ],
         "一次创建只有一次启动与一次提交；启动参数在提交之前确定，没有启动后切换"
     );
@@ -797,7 +792,7 @@ async fn assert_launch_from_public_entry(
 
     let prompt = created_calls
         .iter()
-        .find(|call| call["kind"] == "agent_prompt")
+        .find(|call| call["kind"] == "connect_input")
         .expect("必须提交初始指示");
     assert_eq!(
         prompt["target"], start["name"],
@@ -1027,18 +1022,18 @@ async fn app_creation_places_only_after_a_valid_inventory_and_ignores_legacy_ter
         }});
         let response = post_json_over_tcp(server.addr(), "/api/sessions/events", &report.to_string()).await;
         assert_eq!(response.status, 200, "{}", response.body);
-        let registration = common::register_launch(server.addr(), "placement-native", &report["data"]).await;
+        let registration = host.register_input(server.addr(), "placement-native", &report["data"]).await;
         report["kind"] = json!("launch_ready");
         let response = post_json_over_tcp(server.addr(), "/api/sessions/events", &report.to_string()).await;
         assert_eq!(response.status, 200, "{}", response.body);
         let succeeded = wait_stage(&server, id, "succeeded").await;
         assert_eq!(succeeded["chatId"], registration.chat_id);
         assert_eq!(succeeded["workspace"], initializing["workspace"]);
-        let sent = calls_of_kind(&host, "core_send");
+        let sent = calls_of_kind(&host, "connect_input");
         assert_eq!(sent.len(), 1);
-        assert_eq!(sent[0]["terminal"], tab["terminal"]);
-        assert_eq!(sent[0]["text"], "Placement business input");
-        assert!(sent[0]["coreSocket"].as_str().is_some_and(|value| value.ends_with(".sock")));
+        assert_eq!(sent[0]["sessionId"], "placement-native");
+        assert_eq!(sent[0]["input"], "Placement business input");
+        assert!(calls_of_kind(&host, "core_send").is_empty());
     }
 }
 
@@ -1068,7 +1063,7 @@ async fn app_rejects_conflicting_launch_binding_without_submitting_input() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn app_launch_uses_task_environment_and_selected_terminal_without_tui_files() {
+async fn ah07_app_launch_uses_task_environment_and_selected_terminal_without_tui_files() {
     let host = HerdrFixture::new("app task terminal fixture");
     fs::write(host.path().join("chat-app-mode"), "").unwrap();
     let storage = TempDir::new("app task launch storage");
@@ -1116,6 +1111,7 @@ async fn app_launch_uses_task_environment_and_selected_terminal_without_tui_file
         let preview = serde_json::from_str(&preview(&server, &zone, task_id).await.body).unwrap();
         let mut request = create_body(&zone, task_id, &preview, "User body\nsecond line");
         request["workspaceTarget"] = placement.into();
+        request["skillArgs"] = json!(r#"--file "two words" 参数"#);
         let accepted = create(&server, request).await;
         assert_eq!(accepted.status, 202, "{}", accepted.body);
         let accepted: Value = serde_json::from_str(&accepted.body).unwrap();
@@ -1174,7 +1170,7 @@ async fn app_launch_uses_task_environment_and_selected_terminal_without_tui_file
             for kind in ["launch_ready", "launch_ready"] {
                 assert_eq!(post_json_over_tcp(server.addr(), "/api/sessions/events", &report(kind).to_string()).await.status, 200);
             }
-            assert_eq!(calls_of_kind(&host, "core_send").len(), index);
+            assert!(calls_of_kind(&host, "core_send").is_empty());
         } else {
             let stale = json!({"kind":"launch_ready","sessionId":"previous-pi-session","data":data}).to_string();
             assert_eq!(post_json_over_tcp(server.addr(), "/api/sessions/events", &stale).await.status, 200);
@@ -1183,8 +1179,12 @@ async fn app_launch_uses_task_environment_and_selected_terminal_without_tui_file
         if agent == "pi" {
             assert_eq!(post_json_over_tcp(server.addr(), "/api/sessions/events", &identity.to_string()).await.status, 200);
         }
-        let registration = common::register_launch(server.addr(), &session, &identity["data"]).await;
-        assert!(!wait_until(Duration::from_millis(200), || calls_of_kind(&host, "core_send").len() > index).await);
+        let mut receiver = input_receiver::Receiver::start().await;
+        let registration = ChatCredentials::register(server.addr(), &session, json!({
+            "cwd":dir, "agentType":agent, "pid":43127, "inputPort":receiver.port(),
+            "launch":{"launchId":argv[6], "targetId":argv[7]},
+        })).await;
+        assert_eq!(registration.event(server.addr(), "heartbeat", None).await.status, 200);
         let mut expected = at_init;
         if agent == "pi" {
             tokio::time::timeout(Duration::from_secs(3), async {
@@ -1195,21 +1195,26 @@ async fn app_launch_uses_task_environment_and_selected_terminal_without_tui_file
             expected["chatId"] = json!(registration.chat_id);
         }
         assert_eq!(creation(&server, id).await, expected);
+        receiver.assert_empty();
         let last_gate = if agent == "omp" { identity } else { report("launch_ready") };
         let response = post_json_over_tcp(server.addr(), "/api/sessions/events", &last_gate.to_string()).await;
         assert_eq!(response.status, 200, "{}", response.body);
+        let request = receiver.next().await.accept(&registration);
+        assert_eq!(request["sessionId"], session);
+        assert_eq!(request["input"], json!({"name":"teach", "args":r#"--file "two words" 参数"#, "instructions":"Literal {unknown}\n\nUser body\nsecond line"}));
         let result = wait_stage(&server, id, "succeeded").await;
         assert_eq!(result["chatId"], registration.chat_id);
         assert_eq!(result["inputSubmitted"], true);
+        let history: Value = serde_json::from_str(&get_over_tcp(server.addr(), "/api/chats/history").await.body).unwrap();
+        let saved = history["sessions"].as_array().unwrap().iter().find(|item| item["chatId"] == registration.chat_id).unwrap();
+        assert_eq!(saved["records"][0]["launchOptions"]["skillArgs"], r#"--file "two words" 参数"#);
         let invocation_log = host.path().join("invocations.jsonl");
         let before_ready_replay = fs::read(&invocation_log).unwrap();
         let replay = post_json_over_tcp(server.addr(), "/api/sessions/events", &report("launch_ready").to_string()).await;
         assert!(matches!(replay.status, 200 | 409), "{}", replay.body);
         assert_eq!(fs::read(invocation_log).unwrap(), before_ready_replay, "replaying ready is not a native reminder");
-        let sent = calls_of_kind(&host, "core_send");
-        assert_eq!(sent.len(), index + 1);
-        assert_eq!(sent[index]["terminal"], tab["terminal"]);
-        assert_eq!(sent[index]["text"], "/skill:teach Literal {unknown}\n\nUser body\nsecond line");
+        receiver.assert_empty();
+        assert!(calls_of_kind(&host, "core_send").is_empty());
         assert!(calls_of_kind(&host, "agent_prompt").is_empty());
         native_reminders::assert_panel_state_has_no_host_action(&server, &host, &session, &registration).await;
     }
@@ -1219,7 +1224,7 @@ async fn app_launch_uses_task_environment_and_selected_terminal_without_tui_file
 // P19–P22/P50: native identity and readiness do not authorize input without
 // trusted Chat registration and an authenticated acknowledgment for the same launch.
 #[tokio::test(flavor = "multi_thread")]
-async fn session_identity_fork_groups_initial_input_requires_the_current_launch_ready_and_is_sent_once() {
+async fn ah07_session_identity_fork_groups_initial_input_requires_the_current_launch_ready_and_is_sent_once() {
     assert_current_launch_ready(false).await;
 }
 
@@ -1317,7 +1322,7 @@ async fn assert_current_launch_ready(child_owner: bool) {
     let identity = report(session, "launch_identity", &launch, &target);
     assert_eq!(post_json_over_tcp(address, "/api/sessions/events", &identity.to_string()).await.status, 200);
     assert_eq!(creation(&server, &id).await["stage"], "initializing");
-    assert!(calls_of_kind(&herdr, "agent_prompt").is_empty());
+    assert!(calls_of_kind(&herdr, "connect_input").is_empty());
     for kind in ["launch_ready", "launch_identity", "launch_ready"] {
         let response = post_json_over_tcp(address, "/api/sessions/events", &report(session, kind, &launch, &target).to_string()).await;
         assert_eq!(response.status, 200, "{}", response.body);
@@ -1329,11 +1334,13 @@ async fn assert_current_launch_ready(child_owner: bool) {
     let rejected = post_json_over_tcp(address, "/api/sessions/events", &wrong.to_string()).await;
     assert_eq!(rejected.status, 409, "{}", rejected.body);
     assert_eq!(serde_json::from_str::<Value>(&rejected.body).unwrap()["code"], "launch-mismatch");
-    assert!(!wait_until(Duration::from_millis(300), || !calls_of_kind(&herdr, "agent_prompt").is_empty()).await);
+    assert!(!wait_until(Duration::from_millis(300), || !calls_of_kind(&herdr, "connect_input").is_empty()).await);
     assert_eq!(creation(&server, &id).await["stage"], "initializing");
     assert_eq!(snapshot().await, before, "unrelated registration and rejected proof must not admit the launch");
 
+    let mut receiver = input_receiver::Receiver::start().await;
     let registration = ChatCredentials::register(address, session, json!({
+        "inputPort": receiver.port(),
         "cwd":cwd, "agentType":"omp", "pid":owner_pid,
         "launch":{"launchId":launch, "targetId":target},
     })).await;
@@ -1342,11 +1349,16 @@ async fn assert_current_launch_ready(child_owner: bool) {
         "kind":"heartbeat", "chatId":registration.chat_id,
     }).to_string()).await;
     assert_eq!(wrong_ack.status, 401, "{}", wrong_ack.body);
-    assert!(!wait_until(Duration::from_millis(300), || !calls_of_kind(&herdr, "agent_prompt").is_empty()).await);
+    assert!(!wait_until(Duration::from_millis(300), || !calls_of_kind(&herdr, "connect_input").is_empty()).await);
     assert_eq!(creation(&server, &id).await["stage"], "initializing");
 
+    receiver.assert_empty();
     let ack = registration.event(address, "heartbeat", None).await;
     assert_eq!(ack.status, 200, "{}", ack.body);
+    let request = receiver.next().await.accept(&registration);
+    assert_eq!(request["sessionId"], session);
+    assert_eq!(request["chatId"], registration.chat_id);
+    assert_eq!(request["input"], "/model literal-command");
     let result = wait_stage(&server, &id, "succeeded").await;
     assert_eq!(result["inputSubmitted"], true);
     assert_eq!(result["chatId"], registration.chat_id);
@@ -1360,9 +1372,8 @@ async fn assert_current_launch_ready(child_owner: bool) {
     assert_eq!(launched["online"], true);
     assert_eq!(after, before, "admission must not change other Chats or shutdown selection");
     for _ in 0..2 { assert_eq!(creation(&server, &id).await, result); }
-    let calls = calls_of_kind(&herdr, "agent_prompt");
-    assert_eq!(calls.len(), 1);
-    assert_eq!(common::prompt_body(&calls[0]), "/model literal-command");
+    receiver.assert_empty();
+    assert!(calls_of_kind(&herdr, "agent_prompt").is_empty());
 }
 
 /// P27 / P32 / P33 / P34：启动被延迟时不提交；就绪后才进入提交阶段；提交确认后立即成功。
@@ -1409,7 +1420,7 @@ async fn stage_progress_waits_for_readiness_and_does_not_wait_for_the_model_turn
     );
     tokio::time::sleep(Duration::from_millis(250)).await;
     assert!(
-        calls_of_kind(&herdr, "agent_prompt").is_empty(),
+        calls_of_kind(&herdr, "connect_input").is_empty(),
         "目标就绪之前不得提交初始指示"
     );
 
@@ -1427,12 +1438,12 @@ async fn stage_progress_waits_for_readiness_and_does_not_wait_for_the_model_turn
     let succeeded = wait_stage(&server, &id, "succeeded").await;
     assert_eq!(succeeded["inputSubmitted"], true);
     assert_eq!(
-        calls_of_kind(&herdr, "agent_prompt").len(),
+        calls_of_kind(&herdr, "connect_input").len(),
         1,
         "只提交一次，不自动重发"
     );
-    // P34：受控 agent 在提交后仍为 working；成功不等待模型轮次结束。
-    let prompt = calls_of_kind(&herdr, "agent_prompt")
+    // P34：接收端未报告工作状态，成功也不等待模型轮次结束。
+    let prompt = calls_of_kind(&herdr, "connect_input")
         .pop()
         .expect("必须有提交记录");
     assert_eq!(common::prompt_body(&prompt), "等待就绪后提交");
@@ -1450,7 +1461,7 @@ async fn stage_progress_waits_for_readiness_and_does_not_wait_for_the_model_turn
             "workspace_list",
             "tab_create",
             "agent_start",
-            "agent_prompt"
+            "connect_input"
         ],
         "一次创建只有一次 Workspace 查询、一次 Tab、一次启动、一次提交"
     );
@@ -1460,7 +1471,7 @@ async fn stage_progress_waits_for_readiness_and_does_not_wait_for_the_model_turn
 #[tokio::test(flavor = "multi_thread")]
 async fn a_generic_submission_error_keeps_the_created_objects_without_claiming_non_submission() {
     let herdr = HerdrFixture::new("task creation prompt failure");
-    herdr.set_behavior(json!({ "fail_prompt": true }));
+    herdr.set_behavior(json!({ "prompt_fault": "disconnect" }));
     let storage = TempDir::new("task creation prompt failure storage");
     let server = TestServer::start(&config_with(&herdr, &storage)).await;
 
@@ -1482,7 +1493,7 @@ async fn a_generic_submission_error_keeps_the_created_objects_without_claiming_n
     let failed = wait_stage(&server, id, "failed").await;
     assert_eq!(failed["stage"], "failed");
     assert_eq!(failed["failure"]["stage"], "submit");
-    assert_eq!(failed["failure"]["code"], "herdr-command-failed");
+    assert_eq!(failed["failure"]["code"], "initial-input-unknown");
     assert_eq!(failed["inputSubmitted"], false);
     assert!(
         failed["tabId"].as_str().is_some(),
@@ -1504,7 +1515,7 @@ async fn a_generic_submission_error_keeps_the_created_objects_without_claiming_n
     assert!(message.contains("投递结果未确认"), "{message}");
     assert!(message.contains("保留"), "{message}");
 
-    // 外部独立记录：agent 已就绪、投递已被夹具收到并拒绝；之后没有重发或清理动作。
+    // 外部独立记录：agent 已就绪、投递已被夹具收到但回执丢失；之后没有重发或清理动作。
     let created_tab = herdr.tabs().pop().expect("受控 Herdr 必须记录已创建的 Tab");
     assert_eq!(failed["tabId"], created_tab["tab_id"]);
     assert_eq!(failed["paneId"], created_tab["pane_id"]);
@@ -1512,7 +1523,7 @@ async fn a_generic_submission_error_keeps_the_created_objects_without_claiming_n
         "workspace_list".to_string(),
         "tab_create".to_string(),
         "agent_start".to_string(),
-        "agent_prompt".to_string(),
+        "connect_input".to_string(),
     ];
     assert_eq!(call_kinds(&herdr), expected_kinds);
     tokio::time::sleep(Duration::from_millis(300)).await;
@@ -1526,7 +1537,7 @@ async fn a_generic_submission_error_keeps_the_created_objects_without_claiming_n
 
 /// P36 / P37 / P38：投递超时无法确认结果时，只能表述为未确认；现场保留且不重发。
 #[tokio::test(flavor = "multi_thread")]
-async fn a_timed_out_submission_is_unconfirmed_and_keeps_the_site_without_retrying() {
+async fn ah07_a_timed_out_submission_is_unconfirmed_and_keeps_the_site_without_retrying() {
     let herdr = HerdrFixture::new("task creation prompt timeout");
     // 夹具先记录这次投递，再睡过 adapter 的提交时限：外部副作用已经发生，结果却未知。
     herdr.set_behavior(json!({ "prompt_response_delay_ms": 31_000 }));
@@ -1538,7 +1549,7 @@ async fn a_timed_out_submission_is_unconfirmed_and_keeps_the_site_without_retryi
     let failed = wait_stage_within(&server, &id, "failed", Duration::from_secs(50)).await;
     assert_eq!(failed["stage"], "failed", "不能显示创建成功");
     assert_eq!(failed["failure"]["stage"], "submit");
-    assert_eq!(failed["failure"]["code"], "herdr-timeout");
+    assert_eq!(failed["failure"]["code"], "initial-input-unknown");
     assert_eq!(failed["inputOutcome"], "unknown");
     assert_eq!(failed["inputSubmitted"], false, "超时不能被说成已确认提交");
     let terminal = common::read_json_lines(&herdr.path().join("submitted.jsonl"));
@@ -1552,7 +1563,7 @@ async fn a_timed_out_submission_is_unconfirmed_and_keeps_the_site_without_retryi
         .as_str()
         .expect("失败必须有可读说明");
     assert!(message.contains("投递结果未确认"), "{message}");
-    assert!(message.contains("不能据此断定未发送"), "{message}");
+    assert!(message.contains("可能已发送"), "{message}");
     assert!(
         !message.contains("没有发送"),
         "超时不能表述成确定未发送：{message}"
@@ -1563,7 +1574,7 @@ async fn a_timed_out_submission_is_unconfirmed_and_keeps_the_site_without_retryi
         "workspace_list".to_string(),
         "tab_create".to_string(),
         "agent_start".to_string(),
-        "agent_prompt".to_string(),
+        "connect_input".to_string(),
     ];
     assert_eq!(call_kinds(&herdr), expected_kinds);
     assert_eq!(herdr.tabs().len(), 1, "已创建的 Tab 必须保留");
@@ -1756,7 +1767,7 @@ async fn launch_boundary_keeps_verified_native_start_when_host_reply_is_lost() {
             assert!(status.get("chatId").is_none());
             assert!(status["failure"]["message"].as_str().unwrap().contains("native identity accepted"));
         }
-        assert!(calls_of_kind(&host, "agent_prompt").is_empty());
+        assert!(calls_of_kind(&host, "connect_input").is_empty());
         assert_eq!(error.effect(), ChatLaunchEffect::Started, "{fault}: {error:?}");
     }
 }
@@ -1823,15 +1834,14 @@ async fn launch_boundary_keeps_app_spawn_when_core_observation_fails() {
     assert_eq!(error.effect(), ChatLaunchEffect::Started, "{error:?}");
 }
 
-// Remove the confirmed launch before readiness, before admission, or while
-// retrying. The public terminal result must retain the start in all three cases.
+// Ending the launch before either gate opens preserves startup evidence.
 #[tokio::test(flavor = "multi_thread")]
-async fn session_identity_fork_groups_launch_boundary_keeps_started_through_admission_and_retry_cancellation() {
-    use herdr_bot::chats::{ChatLaunchDiagnostic, ChatLaunchEffect, ChatLaunchError};
+async fn session_identity_fork_groups_launch_boundary_keeps_started_through_admission() {
+    use herdr_bot::chats::ChatLaunchEffect;
 
-    for waiting_for in ["ready", "admission", "retry"] {
+    for waiting_for in ["ready", "admission"] {
         let host = HerdrFixture::new(waiting_for);
-        host.set_behavior(json!({"manual_launch_events": true, "block_prompt": true}));
+        host.set_behavior(json!({"manual_launch_events": true}));
         let storage = TempDir::new("chat-connection-storage");
         let (server, state) = launch_boundary_server(&config_with(&host, &storage), &host).await;
         let (zone, task) = prepare_zone_and_task(&server, &storage).await;
@@ -1857,11 +1867,7 @@ async fn session_identity_fork_groups_launch_boundary_keeps_started_through_admi
         if waiting_for != "ready" {
             assert_eq!(report("launch_ready").await.status, 200);
         }
-        if waiting_for == "retry" {
-            wait_stage(&server, &id, "retrying").await;
-        } else {
-            assert_eq!(creation(&server, &id).await["stage"], "initializing");
-        }
+        assert_eq!(creation(&server, &id).await["stage"], "initializing");
         assert_eq!(report("launch_ended").await.status, 200);
         let error = launch.finish().await.unwrap_err();
         assert_eq!(error.effect(), ChatLaunchEffect::Started, "{waiting_for}: {error:?}");
@@ -1869,15 +1875,11 @@ async fn session_identity_fork_groups_launch_boundary_keeps_started_through_admi
         assert_eq!(status["stage"], "failed");
         assert_eq!(status["chatId"].as_str(), registration.as_ref().map(|r| r.chat_id.as_str()));
         assert_eq!(status["tabId"], started[0]["tab_id"]);
-        if waiting_for == "retry" {
-            assert!(matches!(error, ChatLaunchError::Unclassified { diagnostic: ChatLaunchDiagnostic::RetryCancelled { .. }, .. }));
-            assert_eq!(status["inputOutcome"], "not-submitted");
-        } else {
-            assert_eq!(status["failure"]["stage"], "start");
-            assert!(status["failure"]["message"].as_str().unwrap().contains("launch owner ended before input"));
-        }
+        assert_eq!(status["inputOutcome"], "not-submitted");
+        assert_eq!(status["failure"]["stage"], "start");
+        assert!(status["failure"]["message"].as_str().unwrap().contains("launch owner ended before input"));
         assert_eq!(calls_of_kind(&host, "agent_start").len(), 1);
-        assert_eq!(calls_of_kind(&host, "agent_prompt").len(), usize::from(waiting_for == "retry"));
+        assert!(calls_of_kind(&host, "connect_input").is_empty());
         assert!(common::read_json_lines(&host.path().join("submitted.jsonl")).is_empty());
     }
 }
@@ -1888,7 +1890,7 @@ async fn session_identity_fork_groups_launch_boundary_keeps_started_through_admi
 async fn launch_boundary_keeps_started_on_submit_and_business_errors() {
     use herdr_bot::chats::{ChatLaunchDiagnostic, ChatLaunchEffect, ChatLaunchError};
 
-    for (task_prompt, expected_code) in [("", "herdr-command-failed"), ("${missing-resource}", "prompt-dictionary-invalid")] {
+    for (task_prompt, expected_code) in [("", "initial-input-unknown"), ("${missing-resource}", "prompt-dictionary-invalid")] {
         let host = HerdrFixture::new(expected_code);
         host.set_behavior(json!({"prompt_fault":"disconnect"}));
         let storage = TempDir::new("chat-business-storage");
@@ -1910,17 +1912,17 @@ async fn launch_boundary_keeps_started_on_submit_and_business_errors() {
         let submitted = common::read_json_lines(&host.path().join("submitted.jsonl"));
         assert_eq!(error.effect(), ChatLaunchEffect::Started);
         match error {
-            ChatLaunchError::Unclassified { diagnostic: ChatLaunchDiagnostic::Host(diagnostic), .. } if task_prompt.is_empty() => {
-                assert!(diagnostic.message().contains("connection closed"));
+            ChatLaunchError::Unclassified { diagnostic: ChatLaunchDiagnostic::Input { code }, .. } if task_prompt.is_empty() => {
+                assert_eq!(code, "initial-input-unknown");
                 assert_eq!(status["inputOutcome"], "unknown");
-                assert_eq!(calls_of_kind(&host, "agent_prompt").len(), 1);
+                assert_eq!(calls_of_kind(&host, "connect_input").len(), 1);
                 assert_eq!(submitted.len(), 1);
                 assert_eq!(submitted[0]["text"], input);
             }
             ChatLaunchError::Unclassified { diagnostic: ChatLaunchDiagnostic::Prompt(diagnostic), .. } if !task_prompt.is_empty() => {
                 assert!(format!("{diagnostic:#}").contains("missing-resource"));
                 assert_eq!(status["inputOutcome"], "not-submitted");
-                assert!(calls_of_kind(&host, "agent_prompt").is_empty());
+                assert!(calls_of_kind(&host, "connect_input").is_empty());
                 assert!(submitted.is_empty());
             }
             error => panic!("{error:?}"),
@@ -2051,7 +2053,7 @@ async fn workspace_retry_reuses_preview_but_preserves_independent_creation_recor
     );
     assert_eq!(fixture.herdr.tabs().len(), 1);
     assert_eq!(fixture.herdr.tabs()[0]["workspace"], "w-default");
-    let prompts = calls_of_kind(&fixture.herdr, "agent_prompt");
+    let prompts = calls_of_kind(&fixture.herdr, "connect_input");
     assert_eq!(prompts.len(), 1);
     assert_eq!(common::prompt_body(&prompts[0]), "保留重试输入");
     let start = calls_of_kind(&fixture.herdr, "agent_start");
@@ -2065,7 +2067,7 @@ async fn workspace_retry_reuses_preview_but_preserves_independent_creation_recor
             "workspace_list",
             "tab_create",
             "agent_start",
-            "agent_prompt",
+            "connect_input",
         ]
     );
 }
@@ -2162,7 +2164,7 @@ async fn workspace_mismatches_fail_without_creating_a_tab() {
         );
         assert!(herdr.tabs().is_empty());
         assert!(calls_of_kind(&herdr, "tab_create").is_empty());
-        assert!(calls_of_kind(&herdr, "agent_prompt").is_empty());
+        assert!(calls_of_kind(&herdr, "connect_input").is_empty());
     }
 }
 
@@ -2246,7 +2248,7 @@ async fn workspace_query_and_tab_failures_stop_the_creation_chain() {
         assert_eq!(call_kinds(&herdr), expected_kinds, "{label}");
         assert!(herdr.tabs().is_empty(), "{label}：不得留下未记录的 Tab");
         assert!(calls_of_kind(&herdr, "agent_start").is_empty());
-        assert!(calls_of_kind(&herdr, "agent_prompt").is_empty());
+        assert!(calls_of_kind(&herdr, "connect_input").is_empty());
         tokio::time::sleep(Duration::from_millis(300)).await;
         assert_eq!(
             call_kinds(&herdr),
@@ -2447,7 +2449,7 @@ async fn a_name_with_shell_special_characters_reaches_herdr_verbatim() {
             "workspace_list",
             "tab_create",
             "agent_start",
-            "agent_prompt"
+            "connect_input"
         ],
         "除既定控制步骤外不得有额外执行"
     );
@@ -2544,85 +2546,20 @@ async fn a_stale_preview_is_rejected_instead_of_silently_renaming() {
     assert_eq!(herdr.tabs()[0]["label"], refreshed["name"]);
 }
 
-/// P28 / P29：两项固定 Skill 都生成真正的 `/skill:` 调用；名称后用普通空格接完整正文，
-/// 固定 prompt 与本次 input 以空行分段。外部记录证明每次创建只提交一次，没有先单独开启
-/// Skill 轮次，prompt 中的 slash 文本也不会被再次解析成额外初始化步骤。
+/// AH07: the invocation is a single object. Literal slash text in the body remains text.
 #[tokio::test(flavor = "multi_thread")]
-async fn both_skills_submit_one_native_skill_invocation_with_the_full_body() {
+async fn ah07_both_skills_submit_one_native_skill_invocation_with_the_full_body() {
     let inputs = input_fixture("task initial skill invocation").await;
-
-    for (skill, prefix, extension_prefix, expected) in [
-        ("teach", "/skill:teach ", "/teach ", PREWRITTEN_TEACH_BODY),
-        (
-            "code-review",
-            "/skill:code-review ",
-            "/code-review ",
-            PREWRITTEN_CODE_REVIEW_BODY,
-        ),
-    ] {
-        let finished = create_with(
-            &inputs,
-            input_task(Some(skill), PREWRITTEN_PROMPT),
-            PREWRITTEN_INPUT,
-            "succeeded",
-        )
-        .await;
-        assert_eq!(
-            finished["inputSubmitted"], true,
-            "{skill} 提交确认后应成功：{finished}"
-        );
-
-        let prompts = calls_of_kind(&inputs.herdr, "agent_prompt");
-        let prompt = prompts.last().expect("受控 Herdr 必须收到初始指示");
-        assert_eq!(
-            common::prompt_body(&prompt), expected,
-            "{skill} 的完整正文必须与预写字面样例逐字一致"
-        );
-
-        // 正文只作为 agent prompt 的单个文本参数，不携带 system-role 消息或其他包装。
-        let argv = prompt["argv"].as_array().expect("调用记录必须包含 argv");
-        assert_eq!(argv.len(), 4, "不得把正文拆成多条参数或附加角色字段");
-        assert_eq!(argv[0], "agent");
-        assert_eq!(argv[1], "prompt");
-        assert_eq!(argv[2], prompt["target"]);
-        assert_eq!(argv[3], prompt["text"]);
-        assert!(
-            prompt.get("role").is_none(),
-            "初始指示不是 system-role 消息：{prompt}"
-        );
-
-        let text = common::prompt_body(&prompt);
-        assert!(
-            text.starts_with(prefix),
-            "{skill} 必须以独立字面的原生 Skill 前缀开头：{text}"
-        );
-        assert!(
-            !text.starts_with(extension_prefix),
-            "{skill} 不得调用同名扩展命令或提示词Task：{text}"
-        );
+    for skill in ["teach", "code-review"] {
+        let finished = create_with(&inputs, input_task(Some(skill), PREWRITTEN_PROMPT), PREWRITTEN_INPUT, "succeeded").await;
+        assert_eq!(finished["inputSubmitted"], true);
+        let call = calls_of_kind(&inputs.herdr, "connect_input").pop().unwrap();
+        assert_eq!(call["input"], json!({"name":skill, "args":"", "instructions":PREWRITTEN_PLAIN_BODY}));
+        assert_eq!(call["chatId"], finished["chatId"]);
+        assert!(call.get("role").is_none());
     }
-
-    // 两次创建各自只有一次查询、建 Tab、启动与一次提交；没有额外的 Skill 轮次。
-    let calls = inputs.herdr.calls();
-    let kinds: Vec<&str> = calls
-        .iter()
-        .filter_map(|call| call["kind"].as_str())
-        .filter(|kind| *kind != "agent_get")
-        .collect();
-    assert_eq!(
-        kinds,
-        vec![
-            "workspace_list",
-            "tab_create",
-            "agent_start",
-            "agent_prompt",
-            "workspace_list",
-            "tab_create",
-            "agent_start",
-            "agent_prompt",
-        ],
-        "每次创建只提交一次，不先单独发起 Skill 轮次"
-    );
+    assert_eq!(call_kinds(&inputs.herdr), ["workspace_list", "tab_create", "agent_start", "connect_input",
+        "workspace_list", "tab_create", "agent_start", "connect_input"]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -2634,9 +2571,9 @@ async fn per_launch_skill_override_replaces_clears_and_inherits_without_saving()
         let saved = save_task(&inputs.server, task).await;
         let task_id = saved["id"].as_str().unwrap();
         for (overrides, expected) in [
-            (json!({"skill": "code-review"}), PREWRITTEN_CODE_REVIEW_BODY),
-            (json!({"skill": null}), PREWRITTEN_PLAIN_BODY),
-            (json!({}), PREWRITTEN_TEACH_BODY),
+            (json!({"skill": "code-review"}), json!({"name":"code-review","args":"","instructions":PREWRITTEN_PLAIN_BODY})),
+            (json!({"skill": null}), json!(PREWRITTEN_PLAIN_BODY)),
+            (json!({}), json!({"name":"teach","args":"","instructions":PREWRITTEN_PLAIN_BODY})),
         ] {
             let response = preview(&inputs.server, &inputs.zone, task_id).await;
             assert_eq!(response.status, 200, "{}", response.body);
@@ -2648,12 +2585,12 @@ async fn per_launch_skill_override_replaces_clears_and_inherits_without_saving()
             let accepted: Value = serde_json::from_str(&response.body).unwrap();
             let finished = wait_stage(&inputs.server, accepted["id"].as_str().unwrap(), "succeeded").await;
             assert_eq!(finished["inputSubmitted"], true);
-            let prompt = calls_of_kind(&inputs.herdr, "agent_prompt").pop().unwrap();
-            assert_eq!(common::prompt_body(&prompt), expected);
+            let prompt = calls_of_kind(&inputs.herdr, "connect_input").pop().unwrap();
+            assert_eq!(prompt["input"], expected);
             assert_eq!(read_task(&inputs.server, task_id).await, saved);
         }
     }
-    assert_eq!(calls_of_kind(&inputs.herdr, "agent_prompt").len(), 6);
+    assert_eq!(calls_of_kind(&inputs.herdr, "connect_input").len(), 6);
 }
 
 /// P22 / P30：无 Skill 时正文只由固定 prompt 与本次 input 组成，不补 Skill 前缀；
@@ -2673,9 +2610,9 @@ async fn without_a_skill_the_body_keeps_prompt_and_input_without_a_prefix() {
             "正文提交确认后应成功：{finished}"
         );
 
-        let prompt_call = calls_of_kind(&inputs.herdr, "agent_prompt")
+        let prompt_call = calls_of_kind(&inputs.herdr, "connect_input")
             .pop()
-            .expect("受控 Herdr 必须收到初始指示");
+            .expect("受控接收端必须收到初始指示");
         let text = common::prompt_body(&prompt_call);
         assert_eq!(
             text, expected,
@@ -2690,7 +2627,7 @@ async fn without_a_skill_the_body_keeps_prompt_and_input_without_a_prefix() {
 
 /// Empty initial settings open an interactive Chat without an invented turn.
 #[tokio::test(flavor = "multi_thread")]
-async fn an_empty_trigger_starts_a_ready_chat_without_submitting_a_prompt() {
+async fn ah07_an_empty_trigger_starts_a_ready_chat_without_submitting_a_prompt() {
     let inputs = input_fixture("empty interactive chat").await;
     for agent in ["omp", "pi"] {
         let mut task = input_task(None, "");
@@ -2698,7 +2635,7 @@ async fn an_empty_trigger_starts_a_ready_chat_without_submitting_a_prompt() {
         let finished = create_with(&inputs, task, "", "succeeded").await;
         assert_eq!(finished["inputSubmitted"], false, "no input was sent: {finished}");
         assert!(finished["agentName"].as_str().is_some(), "agent must be ready");
-        assert!(calls_of_kind(&inputs.herdr, "agent_prompt").is_empty());
+        assert!(calls_of_kind(&inputs.herdr, "connect_input").is_empty());
     }
     assert_eq!(calls_of_kind(&inputs.herdr, "agent_start").len(), 2);
 }
@@ -2711,13 +2648,13 @@ async fn session_identity_fork_groups_waits_for_the_started_tui_agent_kind() {
     task["agent"] = json!("pi");
     let finished = create_with(&inputs, task, "Only submit once", "succeeded").await;
     assert_eq!(finished["inputSubmitted"], true, "{finished}");
-    let prompts = calls_of_kind(&inputs.herdr, "agent_prompt");
+    let prompts = calls_of_kind(&inputs.herdr, "connect_input");
     assert_eq!(prompts.len(), 1);
     assert_eq!(common::prompt_body(&prompts[0]), "Only submit once");
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn start_only_ignores_initial_actions_but_preserves_launch_options() {
+async fn ah07_start_only_ignores_initial_actions_but_preserves_launch_options() {
     let inputs = input_fixture("start only").await;
     let task = save_task(&inputs.server, input_task(Some("teach"), "${missing-resource}")).await;
     let task_id = task["id"].as_str().unwrap();
@@ -2731,7 +2668,7 @@ async fn start_only_ignores_initial_actions_but_preserves_launch_options() {
     let accepted: Value = serde_json::from_str(&response.body).unwrap();
     let finished = wait_stage(&inputs.server, accepted["id"].as_str().unwrap(), "succeeded").await;
     assert_eq!(finished["inputSubmitted"], false);
-    assert!(calls_of_kind(&inputs.herdr, "agent_prompt").is_empty());
+    assert!(calls_of_kind(&inputs.herdr, "connect_input").is_empty());
     let history = get_over_tcp(inputs.server.addr(), "/api/chats/history").await;
     let history: Value = serde_json::from_str(&history.body).unwrap();
     let options = &history["sessions"][0]["records"][0]["launchOptions"];
@@ -2781,7 +2718,7 @@ async fn creation_prompt_override_is_used_and_recorded_without_changing_task() {
         }));
     }
 
-    let prompts = calls_of_kind(&inputs.herdr, "agent_prompt");
+    let prompts = calls_of_kind(&inputs.herdr, "connect_input");
     assert_eq!(prompts.len(), 1);
     assert_eq!(common::prompt_body(&prompts[0]), "重跑固定指示\n\n本次输入");
     assert_eq!(read_task(&inputs.server, task_id).await["prompt"], "保存的固定指示");
@@ -2794,9 +2731,9 @@ async fn a_skill_only_task_submits_the_bare_skill_call() {
     let finished = create_with(&inputs, input_task(Some("teach"), ""), "", "succeeded").await;
     assert_eq!(finished["inputSubmitted"], true);
 
-    let prompts = calls_of_kind(&inputs.herdr, "agent_prompt");
+    let prompts = calls_of_kind(&inputs.herdr, "connect_input");
     assert_eq!(prompts.len(), 1, "Skill-only 也只提交一次");
-    assert_eq!(common::prompt_body(&prompts[0]), "/skill:teach");
+    assert_eq!(prompts[0]["input"], json!({"name":"teach", "args":"", "instructions":""}));
 }
 
 /// P22 / P29：有 Skill 时，空的 prompt 或 input 只是缺少该分段；命令与剩余正文仍按约定合成。
@@ -2809,13 +2746,13 @@ async fn a_skill_with_an_empty_section_composes_the_remaining_body() {
             "teach",
             PREWRITTEN_PROMPT,
             "",
-            "/skill:teach 固定指示第一行\n固定指示第二行：保留 /skill:teach 与 /code-review 字面",
+            "固定指示第一行\n固定指示第二行：保留 /skill:teach 与 /code-review 字面",
         ),
         (
             "code-review",
             "",
             PREWRITTEN_INPUT,
-            "/skill:code-review 本次任务第一行\n第二行带引号 \"quoted\" 与 & 符号",
+            "本次任务第一行\n第二行带引号 \"quoted\" 与 & 符号",
         ),
     ] {
         let finished = create_with(
@@ -2830,11 +2767,11 @@ async fn a_skill_with_an_empty_section_composes_the_remaining_body() {
             "{skill} 提交确认后应成功：{finished}"
         );
 
-        let prompt_call = calls_of_kind(&inputs.herdr, "agent_prompt")
+        let prompt_call = calls_of_kind(&inputs.herdr, "connect_input")
             .pop()
-            .expect("受控 Herdr 必须收到初始指示");
+            .expect("受控接收端必须收到初始指示");
         assert_eq!(
-            common::prompt_body(&prompt_call), expected,
+            prompt_call["input"], json!({"name":skill, "args":"", "instructions":expected}),
             "{skill} 缺少一个分段时仍必须与预写字面样例一致"
         );
     }
@@ -2843,7 +2780,7 @@ async fn a_skill_with_an_empty_section_composes_the_remaining_body() {
 /// P49（正文侧）：引号、换行与 Shell 特殊字符经生产调用包装层原样到达外部。
 /// 包装层逐参数启动进程、不经过 Shell，因此正文不会被解释成命令，也不会产生额外执行。
 #[tokio::test(flavor = "multi_thread")]
-async fn a_body_with_shell_special_characters_reaches_herdr_verbatim() {
+async fn ah07_shell_special_characters_reach_receiver_verbatim() {
     let inputs = input_fixture("task initial shell body").await;
     // 无空格路径，保证这里是一条真正的 Shell 重定向；如果包装层交给 Shell，它会被创建。
     let marker =
@@ -2859,16 +2796,14 @@ async fn a_body_with_shell_special_characters_reaches_herdr_verbatim() {
     let finished = create_with(&inputs, input_task(None, &prompt), input, "succeeded").await;
     assert_eq!(finished["inputSubmitted"], true);
 
-    let prompts = calls_of_kind(&inputs.herdr, "agent_prompt");
+    let prompts = calls_of_kind(&inputs.herdr, "connect_input");
     assert_eq!(prompts.len(), 1);
     let recorded = common::prompt_body(&prompts[0]);
     assert_eq!(
         recorded, expected,
-        "正文必须以单个参数原样到达 Herdr，引号、换行与 Shell 元字符都不被解释"
+        "正文必须以单个字符串原样到达当前接入，引号、换行与 Shell 元字符都不被解释"
     );
-    let argv = prompts[0]["argv"].as_array().expect("调用记录包含 argv");
-    assert_eq!(argv.len(), 4, "不得把正文拆成多条参数");
-    assert_eq!(argv[3], prompts[0]["text"]);
+    assert_eq!(prompts[0]["input"], expected);
     let executed = marker.exists();
     let _ = fs::remove_file(&marker);
     assert!(
@@ -2889,7 +2824,7 @@ async fn a_body_with_shell_special_characters_reaches_herdr_verbatim() {
             "workspace_list",
             "tab_create",
             "agent_start",
-            "agent_prompt"
+            "connect_input"
         ],
         "除既定控制步骤外不得有额外执行"
     );

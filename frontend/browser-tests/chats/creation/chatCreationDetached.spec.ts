@@ -123,7 +123,7 @@ async function submitAndCapture(page: Page, dialog: Locator, input: string) {
   return (await response.json()) as CreationView
 }
 
-test('仅启动保留环境，不发送 Task 固定指示和未提交的草稿', async ({ page }, testInfo) => {
+test('AH07 同一 Task 仅启动保留环境和登记，启动并发送才提交初始 Skill', async ({ page }, testInfo) => {
   server = await startServer({ herdr: {} })
   const zone = await prepareZone(server.baseURL)
   const meta = path.join(path.dirname(server.configPath), 'meta-data')
@@ -149,11 +149,32 @@ test('仅启动保留环境，不发送 Task 固定指示和未提交的草稿',
   await expect(dialog.getByTestId('chat-skill')).toBeHidden()
   await page.screenshot({ path: testInfo.outputPath('start-only.png') })
   await dialog.getByRole('button', { name: '仅启动', exact: true }).click()
-  await expect(dialog.getByTestId('chat-create-success')).toContainText('等待用户输入')
+  await expect(dialog.getByTestId('chat-create-success')).toContainText('无需发送初始指示')
   expect(callsOfKind('agent_start')).toEqual([expect.objectContaining({
     args: expect.arrayContaining([extension, 'deepseek/deepseek-flash', 'high']),
   })])
+  expect(callsOfKind('connect_input')).toHaveLength(0)
+  await dialog.getByTestId('chat-create-close').click()
+  const again = await openChatDialog(page, zone)
+  const accepted = await submitAndCapture(page, again, '第二次原文')
+  await waitForCreationStage(server.baseURL, accepted.id, 'succeeded')
+  const history = await (await page.request.get(server.baseURL + '/api/chats/history')).json()
+  const expected = { suite: 'review', trigger: { model: 'deepseek-flash', thinking: 'high', skill: 'teach' } }
+  const records = history.sessions.flatMap((group: { records: unknown[] }) => group.records)
+  expect(records).toHaveLength(2)
+  const first = records.find((row: { launchOptions: { sendInitialMessage: boolean } }) => !row.launchOptions.sendInitialMessage)
+  expect(first.launchOptions).toMatchObject({ ...expected, sendInitialMessage: false })
+  expect(first.launchOptions).not.toHaveProperty('input')
+  const second = records.find((row: { launchOptions: { sendInitialMessage: boolean } }) => row.launchOptions.sendInitialMessage)
+  expect(second.launchOptions).toMatchObject({ ...expected, sendInitialMessage: true, input: '第二次原文' })
+  expect(callsOfKind('connect_input')).toEqual([expect.objectContaining({ sessionId: second.sessionId,
+    input: { name: 'teach', args: '', instructions: '不会发送的固定指示\n\n第二次原文' } })])
   expect(callsOfKind('agent_prompt')).toHaveLength(0)
+  await again.getByTestId('chat-create-close').click()
+  await page.getByRole('tab', { name: 'chat', exact: true }).click()
+  for (const record of records) {
+    await expect(page.getByTestId('session-card').filter({ hasText: record.sessionId })).toContainText('可投递')
+  }
 })
 
 test('Esc 关闭已受理的创建只结束观察，不取消或重复投递', async ({ page }) => {
@@ -171,7 +192,7 @@ test('Esc 关闭已受理的创建只结束观察，不取消或重复投递', a
   expect(finished.inputSubmitted).toBe(true)
   expect(tabs()).toHaveLength(1)
   expect(callsOfKind('agent_start')).toHaveLength(1)
-  expect(callsOfKind('agent_prompt').map(call => call.text)).toEqual(['关闭弹窗后继续的任务'])
+  expect(callsOfKind('connect_input').map(call => call.input)).toEqual(['关闭弹窗后继续的任务'])
 })
 
 test('浏览器断线后，已接受的创建继续完成且页面不假报成功', async ({ page, context }) => {
@@ -201,9 +222,9 @@ test('浏览器断线后，已接受的创建继续完成且页面不假报成�
   expect(finished.name).toBe(accepted.name)
   await expect(dialog.getByTestId('chat-create-success')).toHaveCount(0)
 
-  const prompts = callsOfKind('agent_prompt')
+  const prompts = callsOfKind('connect_input')
   expect(prompts).toHaveLength(1)
-  expect(prompts[0].text).toMatch(/^断线后继续的任务(?:\n\n|$)/)
+  expect(prompts[0].input).toMatch(/^断线后继续的任务(?:\n\n|$)/)
   expect(tabs()).toHaveLength(1)
   expect(tabs()[0].label).toBe(accepted.name)
   expect(
@@ -213,7 +234,7 @@ test('浏览器断线后，已接受的创建继续完成且页面不假报成�
   await context.setOffline(false)
 })
 
-test('刷新页面只失去观察，不取消创建，也不承诺找回结果', { tag: '@time-contract' }, async ({ page }) => {
+test('AH07 刷新页面只失去观察，不取消创建，也不承诺找回结果', { tag: '@time-contract' }, async ({ page }) => {
   server = await startServer({
     herdr: { behavior: { agent_start_delay_ms: 200, prompt_delay_ms: 2_500 } },
   })
@@ -237,13 +258,13 @@ test('刷新页面只失去观察，不取消创建，也不承诺找回结果',
   // 后端仍完成同一次创建；刷新没有引起重复提交、重建或关闭。
   const finished = await waitForCreationStage(server.baseURL, accepted.id, 'succeeded')
   expect(finished.inputSubmitted).toBe(true)
-  const prompts = callsOfKind('agent_prompt')
+  const prompts = callsOfKind('connect_input')
   expect(prompts).toHaveLength(1)
-  expect(prompts[0].text).toMatch(/^刷新后继续的任务(?:\n\n|$)/)
+  expect(prompts[0].input).toMatch(/^刷新后继续的任务(?:\n\n|$)/)
   expect(tabs()).toHaveLength(1)
   expect(tabs()[0].label).toBe(accepted.name)
   await page.waitForTimeout(300)
-  expect(callsOfKind('agent_prompt')).toHaveLength(1)
+  expect(callsOfKind('connect_input')).toHaveLength(1)
   expect(tabs()).toHaveLength(1)
 })
 
@@ -267,9 +288,9 @@ test('关闭页面只失去观察，已接受的创建仍在后端完成', async
 
   const finished = await waitForCreationStage(server.baseURL, accepted.id, 'succeeded')
   expect(finished.inputSubmitted).toBe(true)
-  const prompts = callsOfKind('agent_prompt')
+  const prompts = callsOfKind('connect_input')
   expect(prompts).toHaveLength(1)
-  expect(prompts[0].text).toMatch(/^关闭页面后继续的任务(?:\n\n|$)/)
+  expect(prompts[0].input).toMatch(/^关闭页面后继续的任务(?:\n\n|$)/)
   expect(tabs()).toHaveLength(1)
   expect(tabs()[0].label).toBe(accepted.name)
   expect(

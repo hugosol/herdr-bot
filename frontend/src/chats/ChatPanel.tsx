@@ -154,6 +154,7 @@ function HistoryPanel({ feed, chatId }: { feed: SessionFeed; chatId?: string }) 
                     {launchOptions.trigger?.model && <> · 模型 <code>{launchOptions.trigger.model}</code></>}
                     {launchOptions.trigger?.thinking && <> · 思考级别 <code>{launchOptions.trigger.thinking}</code></>}
                     {launchOptions.trigger?.skill && <> · Skill <code>{launchOptions.trigger.skill}</code></>}
+                    {launchOptions.skillArgs && <> · Skill 参数 <code>{launchOptions.skillArgs}</code></>}
                   </div> : <div>未记录可靠发起选项</div>}
                 </details>
                 {sameSession && <p className="history-registration" aria-live="polite">{sameSession.online

@@ -185,9 +185,9 @@ test('局域网地址可管理共享 Task 并从 zone 发起 Chat，不额外要
   expect(tabs).toHaveLength(1)
   expect(tabs[0].label).toBe(previewName)
   expect(tabs[0].cwd).toBe(listed.zones[0].path)
-  const prompts = server.herdrCalls().filter((call) => call.kind === 'agent_prompt')
+  const prompts = server.herdrCalls().filter((call) => call.kind === 'connect_input')
   expect(prompts).toHaveLength(1)
-  expect(prompts[0].text).toBe(INPUT)
+  expect(prompts[0].input).toBe(INPUT)
 
   // 关闭后仍在文件列表；删除 Task 经局域网地址完成，独立客户端确认已不可用。
   const close = creation.getByTestId('chat-create-close')

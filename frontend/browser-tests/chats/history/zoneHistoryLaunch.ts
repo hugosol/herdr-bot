@@ -21,7 +21,7 @@ export async function beginZoneChat(page: Page, server: E2EServer, zone: string)
   expect(name).toBe(previewedName)
   await expect(dialog.getByTestId('chat-create-stage')).toHaveText('正在初始化输入')
   await expect(dialog.getByTestId('chat-create-success')).toHaveCount(0)
-  expect(server.herdrCalls().filter(c => c.kind === 'agent_prompt')).toHaveLength(0)
+  expect(server.herdrCalls().filter(c => c.kind === 'connect_input')).toHaveLength(0)
   return { dialog, id, name }
 }
 

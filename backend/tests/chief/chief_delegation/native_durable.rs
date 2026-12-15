@@ -332,7 +332,7 @@ async fn native_chief_task_uncertain_input_keeps_one_startup_receipt() {
     let f = &chief.fixture;
     let path = f.herdr.path().join("behavior.json");
     let mut behavior: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
-    behavior["invalid_prompt_response"] = true.into();
+    behavior["prompt_fault"] = "disconnect".into();
     f.herdr.set_behavior(behavior);
     let started = chief.op("uncertain-start", launch("chief:11", args())).await;
     assert_eq!(started["value"]["stage"], "starting");
@@ -343,9 +343,14 @@ async fn native_chief_task_uncertain_input_keeps_one_startup_receipt() {
     assert_eq!(finished["chatId"], f.chat("worker-a").chat_id);
     let attempts = f.herdr.path().join("started.jsonl");
     let before = common::read_json_lines(&attempts);
+    let submissions = f.herdr.path().join("submitted.jsonl");
+    let submitted = common::read_json_lines(&submissions);
+    assert_eq!(submitted.len(), 1);
+    assert!(submitted[0]["text"].as_str().unwrap().contains("Summarize only the supplied brief."));
     let replayed = chief.op("uncertain-replay", launch("chief:11", args())).await;
     assert_eq!(replayed["value"], finished);
     assert_eq!(common::read_json_lines(&attempts), before);
+    assert_eq!(common::read_json_lines(&submissions), submitted);
     chief.close().await;
 }
 

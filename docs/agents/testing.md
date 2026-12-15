@@ -183,7 +183,7 @@ toolkit_baseline = 'C:/absolute/original-toolkit-checkout'
 | `cargo test --manifest-path backend/Cargo.toml --test trigger chat_message::` | 05：P15–P19、P29、P37；`chat_message::chief_fallback::` 属 09（P23、P28、P30、P31 对应分区） |
 | `cargo test --manifest-path backend/Cargo.toml --test trigger map_bot::` | 07：P11、P13、P19、P23、P24、P26 的 Map 分区 |
 | `cargo test --manifest-path backend/Cargo.toml --test trigger script_bot::` | 08：P11、P14、P19、P23、P24、P27、P36 的脚本分区，含真实 Bun 与 Windows 持句柄退出 |
-| `cargo test --manifest-path backend/Cargo.toml --test chat_creation initial_input_retry::`；同 target 另选 `a_timed_out_submission` 与 `launch_boundary_keeps_started` | 既有初始输入重试、提交不确定和启动事实 |
+| `cargo test --manifest-path backend/Cargo.toml --test chat_creation ah07_`；同 target 另选 `a_timed_out_submission` 与 `launch_boundary_keeps_started` | 初始指示一次投递、提交不确定和启动事实 |
 | `cargo test --manifest-path backend/Cargo.toml --test chief_authority p3` | 既有重启、认领和确定／不确定启动 |
 | `cargo test --manifest-path backend/Cargo.toml --test chief_delegation task_bot_launches_independent_chat`；同 target 另选 `revoked_chief`、`startup_failures_keep_real_association` | 既有 chief 委派、授权和发起边界 |
 | `cargo test --manifest-path backend/Cargo.toml --test runtime_data default_and_delivered_creations`；同 target 另选 `real_restart_does_not_restore` | 既有交付配置、隔离存储和重启 |
@@ -362,11 +362,11 @@ run_directory = '.data/workflow-runs'
 
 自动控制检查：`cargo test --manifest-path backend/Cargo.toml --test trigger chat_message::chief_fallback::`。受控宿主的独立启动和提交记录不认证安装宿主、实际 agent 或原生历史。
 
-### Task 发起与初始输入（S1）
+### Task 发起与初始输入（S1／S2／S3）
 
-用独占绝对 `CARGO_TARGET_DIR` 运行 `cargo test --manifest-path backend/Cargo.toml --test chat_creation`。受控 TUI、App/core 的记录检查所选容器、固定扩展与 Suite、终端收到的原始输入，以及当前启动与目标的匹配；原生上报通过生产 `/api/sessions/events`，关机状态使用记录安全的替身，不调用系统关机。页面定向检查为 `npm --prefix frontend run test:browser:build -- chatCreation.spec.ts --workers=1`；受控上报独立于页面，浏览器只观察创建 HTTP 进度。以上不认证真实安装宿主、framework 或模型行为。
+使用独占绝对 `CARGO_TARGET_DIR` 构建打包页面和安全关机壳。运行 `cargo test --manifest-path backend/Cargo.toml --test chat_creation --test chat_creation_detached --test tasks`，核对受控 TUI 与 App 的启动、登记、环境和历史选项。经 `/api/sessions/events` 上报身份和就绪；以接收端实际请求判定内容、目标及次数，不把终端记录或工作状态当作接收回执。
 
-初始输入重试（P20、P24–P28、P50、P52）由 `chat_creation` 的 `initial_input_retry::` 及 `a_timed_out_submission` 通过真实 HTTP 和受控宿主验证：每次拒绝回执后的 0.999／1.000 秒、重复／乱序 ready、同目标最多五次重试（含首次共六次提交尝试）、退出／换会话／换进程取消，以及未知结果下的独立终端写入记录。`chatCreation.spec.ts` 对照页面等待、拒绝、未知和刷新时的实际创建／输入次数；`mobileWorkflow.spec.ts` 检查窄屏在六次明确阻塞后仍可查看现场、关闭弹窗，并确认没有输入写入。真实原生模态与终端另验。
+运行 `npm --prefix frontend test -- -t AH07` 和 `npm --prefix frontend run test:browser:build -- --grep AH07 --workers=1`。对照同一 Task 的两种发起模式、结构化 Skill 和普通文本，验证拒绝及回执丢失时的发起结果、当前会话提示与刷新后不重发。受控接收端不认证安装宿主、原生 Skill 执行或模型行为。
 
 Toolkit 的 `manager-dispatch-recovery.test.ts` 和 `uncertain-effects.test.ts` 用本工作树的安全关机壳及受控 Herdr 夹具回归 Run 的身份归属：同一原生会话已归属本 Run 的管理者或另一执行时，新的节点启动保留实际启动和身份事实，但不保存重复关联，也不提交业务输入。夹具通过隔离后端接收本次启动的身份和 ready 上报；这些故障场景不代表安装宿主实际产生了重复 ID。
 

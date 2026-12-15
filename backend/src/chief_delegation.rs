@@ -524,8 +524,7 @@ async fn prepare(state: &AppState, request: DispatchRequest, target: Target, id:
         return Err(rejected("chat-name-required", "命名规则必须生成有效单行名称。"));
     }
     let fixed = &task.trigger.prompt;
-    let skill = preset.trigger.native_skill.as_deref();
-    let prompt = state.prompts.chief_delegated_task(fixed, skill, &crate::prompts::ChiefDelegationContext {
+    let prompt = state.prompts.chief_delegated_task(fixed, &crate::prompts::ChiefDelegationContext {
         id,
         bot_id: &request.bot_id,
         chief_chat_id: &request.chat_id,
@@ -679,6 +678,7 @@ async fn start_task_job(state: AppState, prepared: Prepared, view: ChatCreationV
                 zone_id: prepared.facts.request.zone_id,
                 workspace_target: None,
                 input: None,
+                skill_args: None,
                 file_inputs: Vec::new(),
                 retro_input: None,
                 retro: None,

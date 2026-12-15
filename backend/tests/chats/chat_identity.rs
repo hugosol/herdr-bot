@@ -194,7 +194,7 @@ async fn session_identity_fork_groups_retro_reads_the_explicit_record_and_create
     assert_eq!(accepted.status, 202, "{}", accepted.body);
     let accepted: Value = serde_json::from_str(&accepted.body).unwrap();
     let created = wait_stage(&server, accepted["id"].as_str().unwrap(), "succeeded").await;
-    let prompts = calls_of_kind(&herdr, "agent_prompt");
+    let prompts = calls_of_kind(&herdr, "connect_input");
     assert_eq!(prompts.len(), 1);
     let delivered = common::prompt_body(&prompts[0]);
     assert!(delivered.contains("selected-native"), "{delivered}");
@@ -223,7 +223,7 @@ async fn session_identity_fork_groups_retro_reads_the_explicit_record_and_create
     let accepted: Value = serde_json::from_str(&accepted.body).unwrap();
     let started = wait_stage(&server, accepted["id"].as_str().unwrap(), "succeeded").await;
     assert_eq!(started["inputSubmitted"], false);
-    assert_eq!(calls_of_kind(&herdr, "agent_prompt").len(), 1);
+    assert_eq!(calls_of_kind(&herdr, "connect_input").len(), 1);
 }
 
 // S1/P12: two verified launches into the same group and a manual fork with no
@@ -561,7 +561,7 @@ async fn two_creations_in_one_zone_are_distinct_objects_under_the_same_display_n
         );
     }
 
-    let prompts = calls_of_kind(&herdr, "agent_prompt");
+    let prompts = calls_of_kind(&herdr, "connect_input");
     assert_eq!(prompts.len(), 2);
     assert_eq!(prompts[0]["target"], starts[0]["name"]);
     assert_eq!(common::prompt_body(&prompts[0]), "第一任务");
@@ -662,7 +662,7 @@ async fn same_name_creations_receive_their_own_configuration_and_input() {
     );
     assert_eq!(pi_args[4], "--no-extensions");
 
-    let prompts = calls_of_kind(&herdr, "agent_prompt");
+    let prompts = calls_of_kind(&herdr, "connect_input");
     let omp_prompt = prompts
         .iter()
         .find(|prompt| prompt["target"] == omp_start["name"])
@@ -760,13 +760,12 @@ async fn an_accepted_creation_keeps_its_task_snapshot_while_another_client_edits
         ["--model", "deepseek/deepseek-flash", "--thinking", "high"],
         "必须使用旧快照的 model / thinking"
     );
-    let prompt = calls_of_kind(&herdr, "agent_prompt")
+    let prompt = calls_of_kind(&herdr, "connect_input")
         .pop()
         .expect("必须提交旧快照的初始指示");
     assert_eq!(prompt["target"], start["name"]);
     assert_eq!(
-        common::prompt_body(&prompt),
-        "/skill:teach 旧固定指示 第一行\n旧固定指示 第二行\n\n旧本次任务 第一行\n旧本次任务 第二行",
+        prompt["input"], json!({"name":"teach","args":"","instructions":"旧固定指示 第一行\n旧固定指示 第二行\n\n旧本次任务 第一行\n旧本次任务 第二行"}),
         "必须按旧快照的 Skill、prompt 与本次 input 提交"
     );
 
@@ -794,10 +793,10 @@ async fn an_accepted_creation_keeps_its_task_snapshot_while_another_client_edits
         ],
         "下一次必须使用新配置的 model / thinking"
     );
-    let prompts = calls_of_kind(&herdr, "agent_prompt");
+    let prompts = calls_of_kind(&herdr, "connect_input");
     assert_eq!(prompts.len(), 2);
     assert_eq!(
-        common::prompt_body(&prompts[1]), "/skill:code-review 新固定指示\n\n新任务",
+        prompts[1]["input"], json!({"name":"code-review","args":"","instructions":"新固定指示\n\n新任务"}),
         "下一次必须使用新配置的 Skill 与 prompt"
     );
     assert_eq!(herdr.tabs()[1]["label"], "alpha · 新Task");

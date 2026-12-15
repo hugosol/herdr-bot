@@ -61,6 +61,7 @@ pub struct CreateChatRequest {
     thinking: Option<String>,
     #[serde(default, deserialize_with = "nullable_override")]
     skill: Option<Option<String>>,
+    skill_args: Option<String>,
     #[serde(default, deserialize_with = "present_value")]
     prompt: Option<String>,
     /// 仅用于本次创建的命名规则；省略时使用 Task 规则，不写回 Task。
@@ -179,7 +180,7 @@ impl ChatLaunchError {
                 ChatLaunchDiagnostic::Placement { code, .. } => code,
                 ChatLaunchDiagnostic::Binding(_) => "chat-binding-failed",
                 ChatLaunchDiagnostic::Prompt(_) => "prompt-dictionary-invalid",
-                ChatLaunchDiagnostic::RetryCancelled { .. } => "initial-input-retry-cancelled",
+                ChatLaunchDiagnostic::Input { code } => code,
                 ChatLaunchDiagnostic::Completion(_) => "chat-launch-completion-unknown",
             },
         }
@@ -197,7 +198,7 @@ pub enum ChatLaunchDiagnostic {
     Placement { code: &'static str, message: String },
     Binding(ChatBindingFailure),
     Prompt(anyhow::Error),
-    RetryCancelled { blocked: HerdrError, reason: HerdrError },
+    Input { code: &'static str },
     Completion(tokio::task::JoinError),
 }
 
@@ -278,6 +279,7 @@ impl BotChat {
             model: snapshot.map(|selection| selection.model.clone()),
             thinking: snapshot.map(|selection| selection.thinking.clone()),
             skill: snapshot.map(|selection| selection.skill.clone()),
+            skill_args: None,
             prompt: snapshot.map(|selection| selection.prompt.clone()),
             chat_name_rule: snapshot.map(|selection| selection.chat_name_rule.clone()),
         };
@@ -349,6 +351,9 @@ async fn prepare_creation(
     if let Some(model) = input.model { task.trigger.model = model; }
     if let Some(thinking) = input.thinking { task.trigger.thinking = thinking; }
     if let Some(skill) = input.skill { task.trigger.skill = skill; }
+    if task.trigger.skill.is_none() && input.skill_args.as_deref().is_some_and(|args| !args.is_empty()) {
+        return Err(Error::Invalid("skill-required", "请先选择初始 Skill 再填写参数。".into()).into());
+    }
     if let Some(prompt) = input.prompt { task.trigger.prompt = prompt; }
     if let Some(rule) = input.chat_name_rule { task.chat_name = rule; }
     let rule = &task.chat_name;
@@ -399,6 +404,7 @@ async fn prepare_creation(
         zone_id: input.zone.trim().to_owned(),
         workspace_target: Some(input.workspace_target),
         send_initial_message: input.send_initial_message,
+        skill_args: input.skill_args,
         input: input.input.filter(|_| input.send_initial_message),
         file_inputs,
         retro_input,
@@ -483,8 +489,6 @@ pub enum Stage {
     Initializing,
     /// 目标 agent 已就绪，正在提交初始指示。
     Submitting,
-    /// 宿主确认未写入，正在等待唯一一次重试。
-    Retrying,
     /// 就绪与提交都已确认。
     Succeeded,
     /// 任一步失败或超时；已取得的现场标识仍保留在结果里。
@@ -521,6 +525,7 @@ pub struct Failure {
 #[serde(rename_all = "kebab-case")]
 pub enum UnconfirmedInput {
     NotSubmitted,
+    Rejected,
     Unknown,
 }
 
@@ -574,8 +579,6 @@ pub struct ChatCreationView {
     pub input_submitted: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub input_outcome: Option<UnconfirmedInput>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub retry_reason: Option<String>,
     /// 失败阶段与说明；成功时不出现。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub failure: Option<Failure>,
@@ -597,7 +600,6 @@ impl ChatCreationView {
             agent_start_outcome: None,
             input_submitted: false,
             input_outcome: None,
-            retry_reason: None,
             failure: None,
         }
     }
@@ -738,6 +740,7 @@ pub(crate) struct CreationSelection {
     pub(crate) zone_id: String,
     pub(crate) workspace_target: Option<WorkspaceTarget>,
     pub(crate) input: Option<String>,
+    pub(crate) skill_args: Option<String>,
     pub(crate) file_inputs: Vec<crate::scheduler::maps::ResolvedFile>,
     pub(crate) retro_input: Option<String>,
     pub(crate) retro: Option<history::RecordSelector>,
@@ -810,13 +813,13 @@ pub(crate) async fn run_creation(
             }
         }
     };
-    let CreationSelection { zone_id, workspace_target, send_initial_message, input, file_inputs, retro_input, retro } = selection;
+    let CreationSelection { zone_id, workspace_target, send_initial_message, input, skill_args, file_inputs, retro_input, retro } = selection;
     let launch_selection = LaunchSelection {
         role: if authority.is_some() { herdr::launch::LaunchRole::Chief }
             else if delegation.is_some() { herdr::launch::LaunchRole::Business }
             else { herdr::launch::LaunchRole::Standalone },
         zone_id: Some(&zone_id), workspace_name: workspace.label, workspace_target,
-        chat_name_rule: Some(&task.chat_name), send_initial_message, input, retro,
+        chat_name_rule: Some(&task.chat_name), send_initial_message, input, skill_args, retro,
         origin: Some(match &delegation {
             Some(launch) => history::LaunchOrigin::Delegation { id: launch.id.clone() },
             None => history::LaunchOrigin::Task,
@@ -899,16 +902,17 @@ pub(crate) async fn run_creation(
     let text = if let Some(delegation) = &delegation {
         delegation.prompt.as_str()
     } else {
-        let skill = preset.trigger.native_skill.as_deref();
         let input = retro_input.as_deref().unwrap_or_else(|| started.initial_input());
         let message = if authority.is_some() {
-            prompts.chief(&task.trigger.prompt, skill, input, &file_inputs)
+            prompts.chief(&task.trigger.prompt, input, &file_inputs)
         } else {
-            prompts.task(&task.trigger.prompt, skill, input, &file_inputs)
+            prompts.task(&task.trigger.prompt, input, &file_inputs)
         };
         composed = match message {
             Ok(text) => text,
             Err(error) => {
+                let message = format!("{error:#} 初始指示未提交，不会自动重发。已保留会话，可在原生终端继续。");
+                started.warn_initial_input(&message).await;
                 let mut view = job.lock().await;
                 if let Some(chief) = authority {
                     if let Err(error) = chief.creation_failed(&view.id,false) { eprintln!("chief prompt failure persistence failed: {error:?}"); }
@@ -918,54 +922,46 @@ pub(crate) async fn run_creation(
                 view.failure = Some(Failure {
                     stage: FailureStage::Submit,
                     code: "prompt-dictionary-invalid".into(),
-                    message: format!("{error:#} 未提交初始指示；已创建的 Tab、Pane 与 agent 保留。"),
+                    message,
                 });
                 return Err(ChatLaunchError::unclassified(Started, ChatLaunchDiagnostic::Prompt(error)));
             }
         };
         &composed
     };
-    // An empty trigger starts an interactive Chat without inventing a user
-    // turn. Herdr rejects empty prompts; readiness already confirms startup.
-    if !text.is_empty() {
-        job.lock().await.stage = Stage::Submitting;
-        use herdr::launch::{InitialInputError, InitialInputProgress};
-        let progress = |event: InitialInputProgress<'_>| {
-            let retry_reason = match event {
-                InitialInputProgress::WaitingToRetry(error) => Some(error.message()),
-                InitialInputProgress::RetrySubmitting => None,
-            };
-            let job = job.as_ref();
-            async move {
-                let mut view = job.lock().await;
-                view.stage = if retry_reason.is_some() { Stage::Retrying } else { Stage::Submitting };
-                view.input_outcome = retry_reason.as_ref().map(|_| UnconfirmedInput::NotSubmitted);
-                view.retry_reason = retry_reason;
-            }
-        };
-        match started.submit_retrying(text, progress).await {
-            Ok(()) => {}
-            Err(InitialInputError::BeforeSend(error)) => {
-                return Err(fail(&job, FailureStage::Start, error, authority, Started).await);
-            }
-            Err(InitialInputError::Send(error)) => {
-                return Err(fail(&job, FailureStage::Submit, error, authority, Started).await);
-            }
-            Err(InitialInputError::RetryCancelled { blocked, reason }) => {
-                record_failure(&job, authority, false, Started, UnconfirmedInput::NotSubmitted, Failure {
-                    stage: FailureStage::Submit,
-                    code: "initial-input-retry-cancelled".into(),
-                    message: format!("{} 初始指示未提交；原启动目标不再有效或无法确认，已取消重试。{}", blocked.message(), reason.message()),
-                }).await;
-                return Err(ChatLaunchError::unclassified(Started, ChatLaunchDiagnostic::RetryCancelled { blocked, reason }));
-            }
+    use crate::sessions::input::Input;
+    let message = match preset.trigger.native_skill.as_deref() {
+        Some(name) => Input::Skill { name, args: started.skill_args(), instructions: text },
+        None if text.is_empty() => {
+            job.lock().await.stage = Stage::Succeeded;
+            return Ok(());
         }
-    }
-
-    let mut view = job.lock().await;
-    view.input_submitted = !text.is_empty();
-    view.stage = Stage::Succeeded;
-    Ok(())
+        None => Input::Text(text),
+    };
+    job.lock().await.stage = Stage::Submitting;
+    use crate::sessions::input::{InputError, Receipt};
+    let (code, outcome, message) = match started.submit_initial(message).await {
+        Ok(Receipt::Submitted) => {
+            let mut view = job.lock().await;
+            view.input_submitted = true;
+            view.stage = Stage::Succeeded;
+            return Ok(());
+        }
+        Ok(Receipt::Rejected { reason }) => ("initial-input-rejected", UnconfirmedInput::Rejected,
+            format!("初始指示被拒绝，未提交：{reason}。")),
+        Err(InputError::Unavailable) => ("initial-input-unavailable", UnconfirmedInput::NotSubmitted,
+            "本次接入不可投递，初始指示未提交。".to_owned()),
+        Err(InputError::Rejected) => ("initial-input-invalid", UnconfirmedInput::NotSubmitted,
+            "无法准备安全的输入请求，请检查内容大小。初始指示未提交。".to_owned()),
+        Ok(Receipt::Unknown) | Err(InputError::Unknown) => ("initial-input-unknown", UnconfirmedInput::Unknown,
+            "未收到明确回执，初始指示的投递结果未确认，可能已发送。".to_owned()),
+    };
+    let message = format!("agent 已就绪；{message}不会自动重发。已保留会话，可在原生终端继续。");
+    started.warn_initial_input(&message).await;
+    record_failure(&job, authority, false, Started, outcome, Failure {
+        stage: FailureStage::Submit, code: code.into(), message,
+    }).await;
+    Err(ChatLaunchError::unclassified(Started, ChatLaunchDiagnostic::Input { code }))
 }
 
 /// 记录失败：阶段固定为 `failed`，失败位置、类别与说明保留；已取得的标识不动。
@@ -978,15 +974,10 @@ async fn fail(
         || (matches!(stage,FailureStage::Tab | FailureStage::Start)
             && matches!(error, HerdrError::CommandFailed { .. } | HerdrError::AgentStartRejected { .. }
                 | HerdrError::AgentStartedNotReady { .. } | HerdrError::NotStarted(_)));
-    let outcome = match (stage, &error) {
-        (FailureStage::Submit, HerdrError::InputBlocked { .. } | HerdrError::NotStarted(_)) => UnconfirmedInput::NotSubmitted,
-        (FailureStage::Submit, _) => UnconfirmedInput::Unknown,
-        _ => UnconfirmedInput::NotSubmitted,
-    };
-    record_failure(job, chief, definite, effect, outcome, Failure {
+    record_failure(job, chief, definite, effect, UnconfirmedInput::NotSubmitted, Failure {
         stage,
         code: error.code().to_string(),
-        message: stage_message(stage, &error, outcome, effect),
+        message: stage_message(stage, &error, effect),
     }).await;
     match error {
         error @ HerdrError::AgentStartRejected { .. } if effect == ChatLaunchEffect::NotStarted => {
@@ -1011,7 +1002,6 @@ async fn record_failure(
         view.failure = Some(failure);
         view.agent_start_outcome = Some(effect);
         view.input_outcome = Some(outcome);
-        view.retry_reason = None;
     }
 }
 
@@ -1019,7 +1009,7 @@ async fn record_failure(
 ///
 /// 同一阶段里，“明确被拒绝”和“超时/响应不可理解”是两种不同事实：前者可以说提交失败，
 /// 后者只能说明结果未确认，不能把它表述成确定未发送。已经取得的对象标识不会被撤销。
-fn stage_message(stage: FailureStage, error: &HerdrError, input: UnconfirmedInput, effect: ChatLaunchEffect) -> String {
+fn stage_message(stage: FailureStage, error: &HerdrError, effect: ChatLaunchEffect) -> String {
     let base = error.message();
     let outcome_unknown = matches!(
         error,
@@ -1039,12 +1029,7 @@ fn stage_message(stage: FailureStage, error: &HerdrError, input: UnconfirmedInpu
             };
             format!("{base} Tab 与 Pane 已保留；{launch}，没有提交初始指示。")
         }
-        FailureStage::Submit if matches!(input, UnconfirmedInput::Unknown) => format!(
-            "{base} agent 已就绪；初始指示的投递结果未确认，不能据此断定未发送。Tab、Pane 与 agent 已保留。"
-        ),
-        FailureStage::Submit => {
-            format!("{base} agent 已就绪；初始指示未提交，不会自动重发。Tab、Pane 与 agent 已保留。")
-        }
+        FailureStage::Submit => unreachable!("initial input is delivered by connect-bot"),
     }
 }
 

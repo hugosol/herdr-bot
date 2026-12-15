@@ -78,7 +78,7 @@ for (const [agent, width] of [['pi', 1280], ['omp', 390]] as const) {
     const accepted = await creation
     expect(accepted.request().postDataJSON().retro).toEqual({ chatId: connection.chatId, sessionId: id, agentType: agent })
     await expect(dialog.getByTestId('chat-create-success')).toHaveText('创建成功，初始指示已提交', { timeout: 15_000 })
-    const prompts = server.herdrCalls().filter(call => call.kind === 'agent_prompt').map(call => call.text)
+    const prompts = server.herdrCalls().filter(call => call.kind === 'connect_input').map(call => call.input)
     expect(prompts).toEqual([expect.stringContaining('用户确认的要求')])
     expect(prompts[0]).toContain(id)
     expect(prompts[0]).not.toContain(fork)

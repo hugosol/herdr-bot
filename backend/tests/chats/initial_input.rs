@@ -1,0 +1,192 @@
+use super::*;
+use herdr_bot::clock::ManualClock;
+use std::sync::Arc;
+
+const INPUT: &str = "Only this initial instruction";
+const SESSION: &str = "launch-native-session";
+
+struct NoPowerOff;
+impl herdr_bot::PowerOff for NoPowerOff {
+    fn power_off(&self) -> Result<(), herdr_bot::PowerOffFailure> {
+        panic!("Chat launch must not authorize power-off")
+    }
+}
+
+struct LaunchFixture {
+    server: TestServer,
+    host: HerdrFixture,
+    _storage: TempDir,
+    id: String,
+    report: Value,
+    app: bool,
+}
+
+impl LaunchFixture {
+    async fn start(app: bool, agent: &str, mut behavior: Value) -> Self {
+        let host = HerdrFixture::new("initial-input");
+        let storage = TempDir::new("initial-input-storage");
+        behavior["manual_launch_events"] = json!(true);
+        host.set_behavior(behavior);
+        let clock = Arc::new(ManualClock::new());
+        let mut config = config_with(&host, &storage);
+        if app {
+            fs::write(host.path().join("chat-app-mode"), "").unwrap();
+            config.herdr.backend = herdr_bot::config::HerdrBackend::App;
+            config.herdr.app_executable = host.executable().into();
+            config.herdr.core_executable = host.executable().into();
+        }
+        let sessions = Arc::new(herdr_bot::sessions::SessionsState::with_policy_and_clock(
+            config.sessions.policy(), clock.clone(),
+        ));
+        let server = TestServer::start_app(herdr_bot::app_with_sessions(&config, Arc::new(NoPowerOff), sessions)).await;
+        let cwd = storage.path().join("alpha");
+        fs::create_dir(&cwd).unwrap();
+        let zone = register(&server, &cwd).await;
+        let mut task = default_task();
+        task["agent"] = json!(agent);
+        let task = save_task(&server, task).await;
+        let id = accept_creation(&server, &zone, task["id"].as_str().unwrap(), INPUT).await;
+        let init = wait_stage(&server, &id, "initializing").await;
+        assert_eq!(init["inputSubmitted"], false);
+        let (launch, target) = if app {
+            let tabs = common::read_json_lines(&host.path().join("app-tabs.jsonl"));
+            let argv = &tabs[0]["options"]["argv"];
+            (argv[6].clone(), argv[7].clone())
+        } else {
+            let correlations = common::read_json_lines(&host.path().join("tab-launches.jsonl"));
+            (correlations[0]["launch"].clone(), correlations[0]["target"].clone())
+        };
+        let report = json!({"sessionId": SESSION, "data": {
+            "launchId": launch, "targetId": target, "agentType": agent, "cwd": cwd, "pid": 43127,
+        }});
+        Self { server, host, _storage: storage, id, report, app }
+    }
+
+    async fn event(&self, kind: &str) -> u16 {
+        let mut report = self.report.clone();
+        report["kind"] = json!(kind);
+        self.send_event(report).await
+    }
+
+    async fn send_event(&self, report: Value) -> u16 {
+        post_json_over_tcp(self.server.addr(), "/api/sessions/events", &report.to_string()).await.status
+    }
+
+    async fn ready(&self, port: u16) -> ChatCredentials {
+        assert_eq!(self.event("launch_identity").await, 200);
+        let data = &self.report["data"];
+        let credentials = ChatCredentials::register(self.server.addr(), SESSION, json!({
+            "agentType": data["agentType"], "cwd": data["cwd"], "pid": data["pid"], "sessionFile":data["sessionFile"],
+            "launch":{"launchId":data["launchId"], "targetId":data["targetId"]}, "inputPort": port,
+        })).await;
+        assert_eq!(credentials.event(self.server.addr(), "heartbeat", None).await.status, 200);
+        assert_eq!(self.event("launch_ready").await, 200);
+        credentials
+    }
+
+    async fn stage(&self, key: &str) -> Value {
+        wait_stage(&self.server, &self.id, key).await
+    }
+
+    fn assert_one_creation(&self) {
+        if self.app {
+            assert_eq!(common::read_json_lines(&self.host.path().join("app-tabs.jsonl")).len(), 1);
+            assert!(calls_of_kind(&self.host, "agent_start").is_empty());
+        } else {
+            assert_eq!(self.host.tabs().len(), 1);
+            assert_eq!(calls_of_kind(&self.host, "tab_create").len(), 1);
+            assert_eq!(calls_of_kind(&self.host, "agent_start").len(), 1);
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ah07_lost_receipt_keeps_the_admitted_session_and_warns_on_reconnect() {
+    let f = LaunchFixture::start(false, "omp", json!({})).await;
+    let mut receiver = input_receiver::Receiver::start().await;
+    let chat = f.ready(receiver.port()).await;
+    let addr = f.server.addr();
+    let mut feed = SseConnection::open(addr, "/api/sessions/events", &[]).await;
+    let initial = feed.next_frame_within(Duration::from_secs(2)).await.unwrap().json();
+    assert_eq!(initial["sessions"][0]["chatId"], chat.chat_id);
+    assert!(initial["sessions"][0].get("initialInputWarning").is_none());
+    drop(receiver.next().await); // request reached the peer; no authenticated result
+    let failed = f.stage("failed").await;
+    assert_eq!(failed["inputOutcome"], "unknown");
+    assert_eq!(failed["agentStartOutcome"], "started");
+    let warning = &failed["failure"]["message"];
+    for fact in ["回执", "可能已发送", "不会自动重发"] { assert!(warning.as_str().unwrap().contains(fact)); }
+    let update = feed.next_frame_within(Duration::from_secs(2)).await.expect("admitted session must publish its delivery warning").json();
+    assert_eq!(update["session"]["initialInputWarning"], *warning);
+    assert_eq!(chat.event(addr, "state", Some(json!({"value":"working", "roundSequence":1}))).await.status, 200);
+    let mut reconnect = SseConnection::open(addr, "/api/sessions/events", &[]).await;
+    let snapshot = reconnect.next_frame_within(Duration::from_secs(2)).await.unwrap().json();
+    assert_eq!(snapshot["sessions"][0]["initialInputWarning"], *warning);
+    assert_eq!(snapshot["sessions"][0]["state"], "working");
+    assert_eq!(creation(&f.server, &f.id).await, failed);
+    receiver.assert_empty();
+    f.assert_one_creation();
+    assert!(calls_of_kind(&f.host, "agent_prompt").is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ah07_app_resume_after_initial_input_rejection_requires_releasing_the_chat() {
+    let mut f = LaunchFixture::start(true, "pi", json!({})).await;
+    let cwd = f.report["data"]["cwd"].clone();
+    let native = Path::new(cwd.as_str().unwrap()).join("native.jsonl");
+    fs::write(&native, format!("{}\n", json!({"type":"session","id":SESSION,"cwd":cwd}))).unwrap();
+    f.report["data"]["sessionFile"] = json!(native);
+    let mut receiver = input_receiver::Receiver::start().await;
+    let registration = f.ready(receiver.port()).await;
+    let request = receiver.next().await.respond(&registration, br#"{"status":"rejected","reason":"Missing Skill authorization"}"#);
+    assert_eq!(request["input"], INPUT);
+    let failed = f.stage("failed").await;
+    assert_eq!(failed["chatId"], registration.chat_id);
+    assert_eq!(failed["inputOutcome"], "rejected");
+    assert_eq!(failed["agentStartOutcome"], "started");
+    let message = failed["failure"]["message"].as_str().unwrap();
+    for fact in ["Missing Skill authorization", "未提交", "不会自动重发"] { assert!(message.contains(fact), "{message}"); }
+    let address = f.server.addr();
+    let history = get_over_tcp(address, "/api/chats/history").await;
+    assert_eq!(history.status, 200, "{}", history.body);
+    let history: Value = serde_json::from_str(&history.body).unwrap();
+    let recorded = &history["sessions"][0];
+    assert_eq!(recorded["chatId"], registration.chat_id);
+    assert_eq!(recorded["records"].as_array().unwrap().len(), 1);
+    assert_eq!(recorded["records"][0]["sessionId"], SESSION);
+    assert_eq!(recorded["records"][0]["agentType"], "pi");
+
+    let request = registration.selection(SESSION, "pi").to_string();
+    let occupied = post_json_over_tcp(address, "/api/chats/resume", &request).await;
+    assert_eq!(occupied.status, 409, "{}", occupied.body);
+    assert_eq!(serde_json::from_str::<Value>(&occupied.body).unwrap()["code"], "session-occupied");
+    f.assert_one_creation();
+
+    assert_eq!(registration.event(address, "unregister", None).await.status, 200);
+    f.host.set_behavior(json!({"launch_pid":43128}));
+    let pending = tokio::spawn(async move {
+        post_json_over_tcp(address, "/api/chats/resume", &request).await
+    });
+    let tabs = || common::read_json_lines(&f.host.path().join("app-tabs.jsonl"));
+    assert!(wait_until(Duration::from_secs(5), || tabs().len() == 2).await);
+    let restored_tab = tabs().pop().unwrap();
+    let argv = restored_tab["options"]["argv"].as_array().unwrap();
+    assert!(argv.windows(2).any(|args| args[0] == "--session" && args[1] == json!(native)));
+    let report = json!({"kind":"launch_identity", "sessionId":SESSION, "data":{
+        "launchId":argv[6], "targetId":argv[7], "agentType":"pi", "cwd":cwd,
+        "sessionFile":native, "pid":43128,
+    }});
+    assert_eq!(f.send_event(report.clone()).await, 200);
+    let new_registration = common::register_launch(address, SESSION, &report["data"]).await;
+    assert_eq!(new_registration.chat_id, registration.chat_id);
+    assert!(new_registration.token != registration.token, "Resume must issue fresh credentials");
+    let response = tokio::time::timeout(Duration::from_secs(8), pending).await.unwrap().unwrap();
+    assert_eq!(response.status, 200, "{}", response.body);
+    let resumed: Value = serde_json::from_str(&response.body).unwrap();
+    assert_eq!(resumed["outcome"], "restored", "{resumed}");
+    assert_eq!(resumed["target"], json!({"workspaceId":"space-default","tabId":"tab-2","paneId":"pane-2"}));
+    receiver.assert_empty();
+    assert!(calls_of_kind(&f.host, "core_send").is_empty());
+    assert_eq!(tabs().len(), 2);
+    assert!(calls_of_kind(&f.host, "app_tab_close").is_empty());
+}

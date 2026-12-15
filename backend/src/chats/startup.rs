@@ -6,7 +6,7 @@ use std::{future::{Future, ready}, sync::Arc, time::Instant};
 use crate::{
     herdr::{AgentTarget, HerdrError, NativeSession,
         herdr_host::{AgentHost, LaunchRequest, LaunchResult, StartError, Terminal},
-        launch::{InitialInputError, InitialInputProgress, Launch, LaunchRole, Launches}, placement::WorkspaceTarget},
+        launch::{Launch, LaunchRole, Launches}, placement::WorkspaceTarget},
     tasks::{Task, catalog::ResolvedPreset},
 };
 
@@ -20,6 +20,7 @@ pub(crate) struct LaunchSelection<'a> {
     pub(crate) workspace_target: Option<WorkspaceTarget>,
     pub(crate) chat_name_rule: Option<&'a str>,
     pub(crate) input: Option<String>,
+    pub(crate) skill_args: Option<String>,
     pub(crate) retro: Option<RecordSelector>,
     pub(crate) origin: Option<LaunchOrigin>,
 }
@@ -99,6 +100,7 @@ pub(crate) async fn start_task<F: Future<Output = ()> + Send>(
             workspace_target: selection.workspace_target,
             chat_name_rule: selection.chat_name_rule.map(str::to_owned),
             input: selection.input,
+            skill_args: selection.skill_args,
             retro: selection.retro,
             origin: selection.origin,
         },
@@ -130,15 +132,17 @@ impl StartedTask {
         self.launch.ready(&self.chat_id, self.deadline).await
     }
 
-    pub(crate) fn initial_input(&self) -> &str { self.launch.initial_input().unwrap_or_default() }
+    pub(crate) fn initial_input(&self) -> &str { self.launch.options().input.as_deref().unwrap_or_default() }
 
-    pub(crate) async fn submit_retrying<F: Future<Output = ()> + Send>(
-        &self, text: &str, progress: impl FnMut(InitialInputProgress<'_>) -> F,
-    ) -> Result<(), InitialInputError> {
-        self.launch.submit_initial(self.target.as_ref(), text, progress).await
+    pub(crate) fn skill_args(&self) -> &str { self.launch.options().skill_args.as_deref().unwrap_or_default() }
+
+    pub(crate) async fn warn_initial_input(&self, message: &str) {
+        self.launch.warn_initial_input(message).await;
     }
 
-    
+    pub(crate) async fn submit_initial(&self, input: crate::sessions::input::Input<'_>) -> Result<crate::sessions::input::Receipt, crate::sessions::input::InputError> {
+        self.launch.submit_initial(self.target.as_ref(), input).await
+    }
 }
 
 pub(crate) enum RestoreError {

@@ -110,6 +110,9 @@ function SessionCard({ session, waiting, monitoring }: SessionCardProps) {
           </span>
         ) : null}
       </div>
+      {session.initialInputWarning && <p className="zone-feedback" data-kind="error" role="status">
+        {session.initialInputWarning}
+      </p>}
       <dl className="session-card__meta">
         <div><dt>输入</dt><dd>{session.deliverable ? '可投递' : '不可投递'}</dd></div>
         <div><dt>轮次</dt><dd>{session.roundSequence ?? '—'}</dd></div>

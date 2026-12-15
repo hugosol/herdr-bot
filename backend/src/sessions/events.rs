@@ -238,7 +238,7 @@ async fn register(state: &AppState, session_id: String, data: RegisterData) -> R
             }),
         };
         let row = SessionRow {
-            chat_id: chat_id.clone(), token: token.clone(), managed, business, input_port, round_sequence: 0,
+            chat_id: chat_id.clone(), token: token.clone(), managed, business, input_port, round_sequence: 0, initial_input_warning: None,
             session_id, cwd: native.cwd, session_name: native.session_name, agent_type: native.agent_type,
             session_file: native.session_file, model: native.model, pid: native.pid, state: None,
             last_seen: now, online: true, registered_at: now, stamp,
@@ -306,6 +306,7 @@ async fn apply(state: &AppState, event: SessionEvent, credentials: Credentials<'
             changed |= row.cwd != native.cwd || row.session_name != native.session_name || row.model != native.model;
             if row.pid != native.pid {
                 row.stamp.native_revision += 1;
+                changed |= row.initial_input_warning.take().is_some();
                 changed |= row.input_port.take().is_some() || row.round_sequence != 0;
                 row.round_sequence = 0;
                 changed |= row.state.take().is_some();
