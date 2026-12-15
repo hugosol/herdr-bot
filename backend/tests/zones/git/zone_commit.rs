@@ -83,6 +83,10 @@ fn git_stdout(root: &Path, args: &[&str]) -> String {
 fn init_repository(root: &Path) {
     fs::create_dir_all(root).expect("创建仓库目录");
     git_ok(root, &["init", "--quiet", "--initial-branch=main"]);
+    configure_commit_identity(root);
+}
+
+fn configure_commit_identity(root: &Path) {
     git_ok(root, &["config", "user.name", "zone-commit-test"]);
     git_ok(root, &["config", "user.email", "commit@example.test"]);
 }
@@ -806,6 +810,7 @@ async fn nested_repositories_and_submodules_do_not_leak_internal_files() {
     git_ok(&root, &["commit", "--quiet", "-m", "add submodule"]);
 
     let sub = root.join("sub");
+    configure_commit_identity(&sub);
     write(&sub, "moved.txt", "sub next\n");
     git_ok(&sub, &["add", "--all"]);
     git_ok(&sub, &["commit", "--quiet", "-m", "sub next"]);
