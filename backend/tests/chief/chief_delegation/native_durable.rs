@@ -267,9 +267,63 @@ async fn native_chief_task_starts_once_reads_and_receives_the_original_report() 
     assert_eq!(view["value"]["notification"]["status"], "uncertain");
     let current = body(get_over_tcp(chief.addr(), "/api/chief").await, 200);
     post(&f.server, "/api/chief/release", json!({"claimId":current["current"]["claimId"]})).await;
+    assert_eq!(chief.op("vacant-read", read(report_id)).await["error"]["code"], "chief-not-current");
+    assert_eq!(chief.op("vacant-launch", launch("chief:10", args())).await["error"]["code"], "chief-not-current");
+    // AH14 P26: keep the former chief alive as a negative control while a
+    // different chief owns the claim. A vacant claim is not the same case.
+    let replacement = Chief::task(f, "Replacement", "chief", "").await;
+    let active = body(post_json_over_tcp(chief.addr(), CREATE, &json!({
+        "taskId":replacement["id"],"zoneId":"work-zone","purpose":"chief"
+    }).to_string()).await, 201);
+    let claim = body(get_over_tcp(chief.addr(), "/api/chief").await, 200);
+    assert_eq!(claim["current"]["chatId"], active["chatId"]);
+    assert_ne!(active["chatId"], chief.chat["chatId"]);
+    let calls = f.herdr.calls().len();
+    let deliveries = f.root.path().join("work/chief-deliveries.jsonl");
+    let notices = common::read_json_lines(&deliveries);
     assert_eq!(chief.op("retired-read", read(report_id)).await["error"]["code"], "chief-not-current");
-    assert_eq!(chief.op("retired-launch", launch("chief:10", args())).await["error"]["code"], "chief-not-current");
+    assert_eq!(chief.op("retired-launch", launch("chief:11", args())).await["error"]["code"], "chief-not-current");
+    assert_eq!(f.herdr.calls().len(), calls, "revoked chief must not start another Chat");
+    assert_eq!(common::read_json_lines(&deliveries), notices);
     assert!(!f.config.scheduler.run_directory.exists());
+    let active_id = active["chatId"].as_str().unwrap();
+    post(&f.server, &format!("{CREATE}/{active_id}/release"), json!({"runId":active["runId"]})).await;
+    chief.close().await;
+}
+
+// AH14 P26 / S2 + S3: an execution association survives loss of liveness,
+// but it cannot authorize a save or notification until the same sender returns.
+#[tokio::test]
+async fn ah14_offline_delegate_cannot_report_until_its_heartbeat() {
+    let chief = Chief::start().await;
+    let f = &chief.fixture;
+    let start = chief.op("delegate", launch("offline-check", args())).await;
+    let finished = terminal(&f.server, start["value"]["id"].as_str().unwrap()).await;
+    let sender = f.chat("worker-a");
+    assert_eq!(finished["chatId"], sender.chat_id);
+    let mut events = common::sse::SseConnection::open(chief.addr(), "/api/sessions/events", &[]).await;
+    let snapshot = events.next_event("snapshot").await.json();
+    assert_eq!(snapshot["sessions"][0]["online"], true);
+    loop {
+        let frame = events.next_frame_within(Duration::from_secs(20)).await.expect("offline update");
+        if frame.event.is_none() { continue; }
+        frame.named("upsert");
+        assert_eq!(frame.json()["session"]["sessionId"], "worker-a");
+        assert_eq!(frame.json()["session"]["online"], false);
+        break;
+    }
+    let report = |marker: &str| json!({"body":{"background":marker,"execution":"assigned worker",
+        "result":"blocked","summary":"refuse receipt","deliverables":[],"pendingDecisions":[]}});
+    let offline = agent_post(chief.addr(), &sender, REPORTS, report("offline")).await;
+    assert_eq!(body(offline, 409)["code"], "chat-offline");
+    assert_eq!(body(get_over_tcp(chief.addr(), REPORTS).await, 200)["reports"], json!([]));
+    let deliveries = f.root.path().join("work/chief-deliveries.jsonl");
+    assert!(!deliveries.exists());
+    assert_eq!(sender.event(chief.addr(), "heartbeat", None).await.status, 200);
+    let accepted = body(agent_post(chief.addr(), &sender, REPORTS, report("back online")).await, 200);
+    assert_eq!(accepted["saved"], true);
+    assert_eq!(accepted["report"]["body"]["background"], "back online");
+    assert_eq!(common::read_json_lines(&deliveries), vec![accepted["report"].clone()]);
     chief.close().await;
 }
 
