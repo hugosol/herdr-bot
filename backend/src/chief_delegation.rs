@@ -782,7 +782,7 @@ pub(crate) async fn prepare_native(state: &AppState, chat_id: &str, args: Native
         let message = format!("Bot：{bot}\n类型：Map型·发起流程\nMap：{}\n管理者 Task：{} ({})\n管理者执行位置：{location}\n\n业务输入：\n{business}",
             escaped(&checked.run.map.title), escaped(&checked.task.name), escaped(&checked.task.id));
         let mut plan = json!({"kind":"map","title":title,"message":message,"map":file,
-            "definition":crate::pi_durable::native::map_definition(checked.run.map),"request":input.input,
+            "definition":crate::pi_durable::native::map_definition(checked.run.map, &checked.run.zone_bindings),"request":input.input,
             "zoneId":options.zone,"managerTaskId":options.manager_task_id,
             "cwd":config.cwd,"model":{"provider":provider,"modelId":model_id},"instructions":config.prompt,"thinkingLevel":config.thinking});
         if !input.parameters.is_empty() { plan["parameters"] = json!(input.parameters); }
