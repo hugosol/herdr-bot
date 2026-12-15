@@ -373,6 +373,10 @@ fn agent_start(args: &[String]) {
     }
     match behavior["agent_start_fault"].as_str() {
         Some("not-ready") => fail("agent_not_ready", "agent is blocked during startup"),
+        Some("refusal-text") => {
+            eprintln!("agent_pane_busy: AgentStartRejected");
+            process::exit(1);
+        }
         Some("lost-reply") => {
             eprintln!("connection closed after the start was dispatched");
             process::exit(1);
