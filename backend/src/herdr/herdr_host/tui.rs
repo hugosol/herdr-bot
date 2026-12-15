@@ -36,7 +36,7 @@ impl AgentHost for TuiHost {
             let bootstrap = request.bootstrap;
             let env = [
                 format!("{LAUNCH_ID_ENV}={}", bootstrap.launch_id),
-                format!("{TARGET_ID_ENV}={}", bootstrap.target_id),
+                format!("{TARGET_ID_ENV}={}", bootstrap.launch_id),
                 format!("{CONNECT_BOT_ENTRYPOINT_ENV}={}", bootstrap.connect_bot_entrypoint),
             ];
             let tab = self.create_tui_tab(workspace, request.cwd, request.title, env).await

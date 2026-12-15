@@ -40,11 +40,8 @@ pub(super) struct AppTerminal {
     nonce: String,
     root_pid: u32,
     bootstrap_pid: u32,
-    correlation: (String, String),
-}
-
-impl AppTerminal {
-    pub(super) fn bootstrap_pid(&self) -> u32 { self.bootstrap_pid }
+    pub(super) agent_pid: u32,
+    launch_id: String,
 }
 
 impl AppHost {
@@ -105,17 +102,21 @@ impl AppHost {
         if receipt.agent_started {
             *effect = AgentLaunchEffect::Started;
         }
+        // Only the privately witnessed spawn (or a descendant of its CLI
+        // wrapper) can report this launch. The terminal shell is not the agent.
+        let agent_pid = receipt.agent_pid.filter(|pid| receipt.agent_started && receipt.agent == agent
+            && *pid != 0 && *pid != receipt.pid)
+            .ok_or_else(|| unexpected(CREATE_TAB, "启动回执未确认所选 agent 的子进程"))?;
         // App has already acknowledged creation. A failed observation does not
         // prove absence and must not authorize another tab.new attempt.
         let after_create = |error: HerdrError| unexpected(CREATE_TAB, &error.message());
         let status = self.core_status(&receipt.socket).await.map_err(after_create)?;
         let (core_id, core_pid) = core_identity(&status)?;
         let record = self.core_get(&receipt.socket, terminal).await.map_err(after_create)?;
-        let correlation = (bootstrap.launch_id.to_owned(), bootstrap.target_id.to_owned());
-        let root_pid = verify_process(&record, terminal, &receipt.nonce, receipt.pid, &correlation).await?;
+        let root_pid = verify_process(&record, terminal, &receipt.nonce, receipt.pid, bootstrap.launch_id).await?;
         Ok((CreatedTab { tab_id: tab_id.into(), pane_id: pane_id.into() }, AppTerminal {
             endpoint: receipt.socket, core_id: core_id.into(), core_pid, address: receipt.terminal,
-            nonce: receipt.nonce, root_pid, bootstrap_pid: receipt.pid, correlation,
+            nonce: receipt.nonce, root_pid, bootstrap_pid: receipt.pid, agent_pid, launch_id: bootstrap.launch_id.into(),
         }))
     }
 
@@ -140,7 +141,7 @@ impl AppHost {
         if bound_pane(&spaces, &location.workspace_id, &location.tab_id, &target.address)? != location.pane_id {
             return Err(unexpected(LIST, "启动 Pane 与终端的关联已改变"));
         }
-        verify_process(&record, &target.address, &target.nonce, target.bootstrap_pid, &target.correlation).await?;
+        verify_process(&record, &target.address, &target.nonce, target.bootstrap_pid, &target.launch_id).await?;
         Ok(Some(record))
     }
 
@@ -213,7 +214,7 @@ fn pid(value: &Value) -> Option<u32> {
 }
 
 async fn verify_process(
-    record: &Value, terminal: &str, nonce: &str, bootstrap_pid: u32, correlation: &(String, String),
+    record: &Value, terminal: &str, nonce: &str, bootstrap_pid: u32, launch_id: &str,
 ) -> Result<u32, HerdrError> {
     let argv = record.get("argv").and_then(Value::as_array)
         .ok_or_else(|| unexpected(CORE_GET, "终端缺少启动程序 argv"))?;
@@ -224,7 +225,7 @@ async fn verify_process(
         })
     });
     if nonempty(record.get("address")) != Some(terminal) || nonempty(record.get("state")) != Some("live")
-        || !has_token(nonce) || !has_token(&correlation.0) || !has_token(&correlation.1)
+        || !has_token(nonce) || !has_token(launch_id)
     {
         return Err(unexpected(CORE_GET, "终端未运行本次 App 启动程序"));
     }

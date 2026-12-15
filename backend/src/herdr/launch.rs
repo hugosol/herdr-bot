@@ -16,7 +16,6 @@ pub(super) const CONNECT_BOT_ENTRYPOINT_ENV: &str = "HERDR_BOT_CONNECT_BOT_ENTRY
 #[derive(Clone, Copy)]
 pub(crate) struct Bootstrap<'a> {
     pub(super) launch_id: &'a str,
-    pub(super) target_id: &'a str,
     pub(super) connect_bot_entrypoint: &'a str,
 }
 
@@ -31,19 +30,27 @@ const READY_TIMEOUT: Duration = Duration::from_secs(30);
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Report {
-    launch_id: String,
-    target_id: String,
+    #[serde(flatten)]
+    correlation: LaunchCorrelation,
     agent_type: String,
     cwd: String,
     pid: u32,
     session_file: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
+// The current connect-bot envelope still echoes both fields. They carry a
+// single correlation value, never a host receipt or an admission credential.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct LaunchCorrelation {
     launch_id: String,
     target_id: String,
+}
+
+impl LaunchCorrelation {
+    fn id(&self) -> Result<&str, ()> {
+        (self.target_id == self.launch_id).then_some(self.launch_id.as_str()).ok_or(())
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -65,14 +72,11 @@ struct State {
     early_ready: Option<Owner>,
     ready: bool,
     failure: Option<HerdrError>,
-    admission_claimed: bool,
     registered: Option<Registered>,
-    ended: Vec<(u32, String)>,
     closed: bool,
 }
 
 struct Pending {
-    target_id: String,
     kind: &'static str,
     cwd: Option<String>,
     origin: Origin,
@@ -181,10 +185,9 @@ impl Launches {
     }
 
     fn track(self: &Arc<Self>, kind: &'static str, cwd: Option<&str>, origin: Origin, business: bool) -> Result<Launch, HerdrError> {
-        let generate = || super::secure_id().map_err(|error| HerdrError::NotStarted(format!("launch entropy unavailable: {error}")));
-        let id = generate()?;
+        let id = super::secure_id().map_err(|error| HerdrError::NotStarted(format!("launch entropy unavailable: {error}")))?;
         let pending = Arc::new(Pending {
-            target_id: generate()?, kind, cwd: cwd.map(str::to_owned), origin, business,
+            kind, cwd: cwd.map(str::to_owned), origin, business,
             state: watch::channel(State::default()).0,
         });
         self.pending.lock().unwrap().insert(id.clone(), Arc::clone(&pending));
@@ -195,8 +198,8 @@ impl Launches {
         &self, launch: LaunchCorrelation, session_id: &str,
         kind: &str, cwd: &str, pid: u32, session_file: Option<&str>,
     ) -> Result<Admission, ()> {
-        let pending = self.pending.lock().unwrap().get(&launch.launch_id).cloned().ok_or(())?;
-        if launch.target_id != pending.target_id || kind != pending.kind || pid == 0 || !Path::new(cwd).is_absolute()
+        let pending = self.pending.lock().unwrap().get(launch.id()?).cloned().ok_or(())?;
+        if kind != pending.kind || pid == 0 || !Path::new(cwd).is_absolute()
             || pending.cwd.as_deref().is_some_and(|expected| !same_launch_path(cwd, expected))
             || session_file.is_some_and(|path| !Path::new(path).is_absolute())
             || pending.restore().is_some() && !Path::new(cwd).is_dir()
@@ -215,7 +218,7 @@ impl Launches {
     pub(crate) async fn accept(
         &self, session_id: String, report: Report, phase: Phase,
     ) -> Result<(), ()> {
-        let pending = match self.pending.lock().unwrap().get(&report.launch_id).cloned() {
+        let pending = match self.pending.lock().unwrap().get(report.correlation.id()?).cloned() {
             Some(pending) => pending,
             // A native agent can exit after its launch was already closed (for example a
             // losing Resume admission). The exit report mutates nothing, so accept it.
@@ -224,7 +227,7 @@ impl Launches {
         };
         let wrong_kind = report.agent_type != pending.kind;
         let restore_identity = pending.restore().is_some() && matches!(phase, Phase::Identity);
-        if report.target_id != pending.target_id || (wrong_kind && !restore_identity) || report.pid == 0
+        if (wrong_kind && !restore_identity) || report.pid == 0
             || session_id.trim().is_empty() || !Path::new(&report.cwd).is_absolute()
             || pending.cwd.as_deref().is_some_and(|cwd| !same_launch_path(&report.cwd, cwd))
             || report.session_file.as_deref().is_some_and(|path| !Path::new(path).is_absolute())
@@ -232,19 +235,14 @@ impl Launches {
             return Err(());
         }
         let owner = Owner { session_id, pid: report.pid, cwd: report.cwd, session_file: report.session_file };
-        if matches!(phase, Phase::Ended) {
-            let mut accepted = false;
-            pending.state.send_if_modified(|state| {
-                if state.closed || state.owner.as_ref().is_some_and(|active| !active.same_session(&owner)) {
-                    return false;
-                }
-                accepted = true;
-                if owner.ended(state) { return false; }
-                state.ended.push((owner.pid, owner.session_id));
-                true
-            });
-            return accepted.then_some(()).ok_or(());
-        }
+        // An exiting process may no longer be observable. Only previously
+        // verified evidence can terminate this launch without a live check.
+        if matches!(phase, Phase::Ended) && pending.state.send_if_modified(|state| {
+            if state.rejects(&owner) || !(state.owner.is_some() || state.registered.is_some()
+                || state.early_ready.as_ref() == Some(&owner)) { return false; }
+            state.closed = true;
+            true
+        }) { return Ok(()); }
         let mut state = pending.state.subscribe();
         let proof = tokio::time::timeout(READY_TIMEOUT, state.wait_for(|state| state.proof.is_some() || state.closed))
             .await.map_err(|_| ())?.map_err(|_| ())?.proof.clone().ok_or(())?;
@@ -299,7 +297,11 @@ impl Launches {
                     state.early_ready = Some(owner);
                     true
                 }
-                Phase::Ended => unreachable!(),
+                Phase::Ended => {
+                    state.owner = Some(owner);
+                    state.closed = true;
+                    true
+                }
             }
         });
         accepted.then_some(()).ok_or(())
@@ -333,45 +335,39 @@ impl Admission {
         }
     }
 
-    pub(crate) fn claim(&self) -> Result<(), ()> {
-        self.pending.state.send_if_modified(|state| {
-            if state.admission_claimed || state.closed || self.owner.ended(state)
-                || state.failure.is_some()
-                || state.owner.as_ref().is_some_and(|owner| !owner.same_session(&self.owner))
-            { return false; }
-            state.admission_claimed = true;
-            true
-        }).then_some(()).ok_or(())
+    // Registration attempts are serialized by the membership lock. A replay
+    // must not turn occupancy of this very launch into a terminal failure.
+    pub(crate) fn available(&self) -> bool {
+        let state = self.pending.state.borrow();
+        state.registered.is_none() && !state.rejects(&self.owner)
     }
 
     pub(crate) fn reject(&self, error: HerdrError) {
-        self.pending.state.send_modify(|state| state.failure = Some(error));
+        self.pending.state.send_if_modified(|state| {
+            if state.rejects(&self.owner) || state.registered.is_some() { return false; }
+            state.failure = Some(error);
+            true
+        });
     }
 
-    pub(crate) fn release_claim(&self) {
-        self.pending.state.send_modify(|state| state.admission_claimed = false);
-    }
-
-    pub(crate) fn confirm(self, chat_id: &str, stamp: crate::sessions::AgentStamp) -> ManagedRegistration {
-        self.pending.state.send_modify(|state| state.registered = Some(Registered { owner: self.owner, chat_id: chat_id.into(), stamp, token_seen: false }));
-        ManagedRegistration { target: self.target, startup: Arc::downgrade(&self.pending), acknowledged: false }
+    pub(crate) fn confirm(self, chat_id: &str, stamp: crate::sessions::AgentStamp) -> Option<ManagedRegistration> {
+        // Qualification can await role checks. An end or timeout during that
+        // interval wins over the in-flight registration.
+        self.pending.state.send_if_modified(|state| {
+            if state.rejects(&self.owner) || state.registered.is_some() { return false; }
+            state.registered = Some(Registered { owner: self.owner, chat_id: chat_id.into(), stamp, token_seen: false });
+            true
+        }).then(|| ManagedRegistration { target: self.target, startup: Arc::downgrade(&self.pending), acknowledged: false })
     }
 }
 
 impl State {
     fn rejects(&self, owner: &Owner) -> bool {
-        self.closed || self.failure.is_some() || owner.ended(self)
+        self.closed || self.failure.is_some()
             || self.owner.as_ref().is_some_and(|active| active != owner)
-            || self.registered.as_ref().is_some_and(|active| !active.owner.same_session(owner))
+            || self.registered.as_ref().is_some_and(|active| active.owner != *owner)
     }
 
-}
-
-impl Owner {
-    fn same_session(&self, other: &Self) -> bool { self.pid == other.pid && self.session_id == other.session_id }
-    fn ended(&self, state: &State) -> bool {
-        state.ended.iter().any(|(pid, id)| *pid == self.pid && id == &self.session_id)
-    }
 }
 
 impl Launch {
@@ -382,7 +378,7 @@ impl Launch {
     /// A verified native owner proves startup independently of the host receipt.
     pub(crate) fn start_effect(&self, receipt: super::AgentLaunchEffect) -> super::AgentLaunchEffect {
         let state = self.pending.state.borrow();
-        if state.identity || state.early_ready.is_some() || state.registered.is_some() {
+        if state.owner.is_some() || state.early_ready.is_some() || state.registered.is_some() {
             super::AgentLaunchEffect::Started
         } else {
             receipt
@@ -402,7 +398,7 @@ impl Launch {
     }
 
     pub(crate) fn bootstrap<'a>(&'a self, connect_bot_entrypoint: &'a str) -> Bootstrap<'a> {
-        Bootstrap { launch_id: &self.id, target_id: &self.pending.target_id, connect_bot_entrypoint }
+        Bootstrap { launch_id: &self.id, connect_bot_entrypoint }
     }
 
     pub(crate) fn bind_proof(&self, proof: Arc<dyn LaunchProof>) {
@@ -443,8 +439,8 @@ impl Launch {
         let state = tokio::select! {
             biased;
             state = receiver.wait_for(|state| {
-                state.failure.is_some() || state.closed || state.owner.as_ref().is_some_and(|owner| owner.ended(state) ||
-                    state.identity && (!require_ready || state.ready) && state.registered.as_ref().is_some_and(|registration| registration.token_seen && registration.owner.same_session(owner)))
+                state.failure.is_some() || state.closed || state.identity && (!require_ready || state.ready)
+                    && state.registered.as_ref().is_some_and(|registration| registration.token_seen)
             }) => state.map_err(|_| native_error("launch evidence no longer available"))?,
             () = crate::clock::sleep_until(self.launches.clock.as_ref(), deadline) => {
                 let description = if require_ready { "native input readiness" }
@@ -456,7 +452,7 @@ impl Launch {
             },
         };
         if let Some(error) = &state.failure { return Err(error.clone()); }
-        if state.closed || state.owner.as_ref().is_some_and(|owner| owner.ended(&state)) {
+        if state.closed {
             return Err(native_error("launch owner ended before input"));
         }
         Ok(state)
@@ -482,9 +478,7 @@ impl Launch {
         if let Some(error) = &state.failure { return Err(error.clone()); }
         let registration = state.registered.as_ref().filter(|row| row.chat_id == chat_id && row.token_seen)
             .ok_or_else(|| native_error("Chat registration is no longer valid for the launch owner"))?;
-        if state.closed || registration.owner.ended(&state)
-            || state.owner.as_ref().is_none_or(|owner| !registration.owner.same_session(owner))
-        {
+        if state.closed || !state.identity {
             return Err(native_error("launch owner ended before input"));
         }
         Ok(registration.stamp)

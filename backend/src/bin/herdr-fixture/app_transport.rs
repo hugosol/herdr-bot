@@ -33,7 +33,7 @@ pub(super) fn intercept(args: &[String]) -> bool {
         let pid = reply.as_object_mut().and_then(|record| record.remove("fixture_pid")).and_then(|value| value.as_u64()).unwrap_or(43127);
         super::chat_app::publish_binding(&data["argv"], &reply["terminal"], pid);
         let created = json!({"space": reply["space"], "tab": {"id": reply["tab"],
-            "terminals":[{"pane":pane, "terminal":reply["terminal"]}]}, "argv":data["argv"], "pid":pid});
+            "terminals":[{"pane":pane, "terminal":reply["terminal"]}]}, "argv":data["argv"], "pid":super::chat_app::bootstrap_pid()});
         std::fs::write(created_path, created.to_string()).unwrap();
     } else if command == "ls" && let Ok(created) = std::fs::read_to_string(created_path) {
         let created: Value = serde_json::from_str(&created).unwrap();

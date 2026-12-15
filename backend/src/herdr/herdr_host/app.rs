@@ -32,14 +32,14 @@ impl LaunchProof for AppTarget {
 
     fn verify<'a>(&'a self, owner: OwnerEvidence<'a>) -> BoxFuture<'a, Result<NativeSession, LaunchVerificationError>> {
         Box::pin(async move {
-            let bootstrap_pid = self.terminal.bootstrap_pid();
+            let agent_pid = self.terminal.agent_pid;
             let record = self.host.observe_owner(&self.location, &self.terminal).await?
                 .ok_or(LaunchVerificationError::Ended)?;
             if !nonempty(record.get("cwd")).is_some_and(|path| launch::same_launch_path(path, owner.cwd)) {
                 return Err(native_error("App terminal cwd conflicts with launch report").into());
             }
             let pid = owner.pid;
-            if bootstrap_pid != pid && !tokio::task::spawn_blocking(move || launch::process_is_descendant(bootstrap_pid, pid)).await.unwrap_or(false) {
+            if agent_pid != pid && !tokio::task::spawn_blocking(move || launch::process_is_descendant(agent_pid, pid)).await.unwrap_or(false) {
                 return Err(native_error("reported owner is not a process of this App launch").into());
             }
             owner.reported_identity().await

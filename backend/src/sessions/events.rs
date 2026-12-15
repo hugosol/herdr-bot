@@ -181,15 +181,15 @@ async fn register(state: &AppState, session_id: String, data: RegisterData) -> R
     };
     let accepted = {
         let _membership = state.chief.membership.lock().await;
+        if admission.as_ref().is_some_and(|admission| !admission.available()) {
+            return Err(SessionEventError::LaunchMismatch);
+        }
         if state.sessions.inner.lock().await.rows.values().any(|row| row.is_native(&native.agent_type, &session_id)) {
             if let Some(admission) = &admission {
                 let (code, message) = SessionEventError::SessionOccupied.launch_denial().expect("native occupancy denial");
                 admission.reject(HerdrError::ChatAdmission { code, message });
             }
             return Err(SessionEventError::SessionOccupied);
-        }
-        if let Some(admission) = &admission {
-            admission.claim().map_err(|_| SessionEventError::SessionOccupied)?;
         }
         let qualified = async {
             let registration = native.registration(&session_id, original_workspace_id.as_deref());
@@ -207,18 +207,11 @@ async fn register(state: &AppState, session_id: String, data: RegisterData) -> R
                 verify_launch_role(state, &chat_id, role, agent).await?;
             }
             let token = secure_id().map_err(|_| SessionEventError::EntropyUnavailable)?;
-            if admission.as_ref().is_some_and(|admission| admission.restores_chief()) {
-                state.chief.register(&chat_id).map_err(|error| SessionEventError::Chief(Box::new(error)))?;
-            }
             Ok((chat_id, token))
         }.await;
         let (chat_id, token) = qualified.inspect_err(|error| {
-            if let Some(admission) = &admission {
-                if let Some((code, message)) = error.launch_denial() {
-                    admission.reject(HerdrError::ChatAdmission { code, message });
-                } else {
-                    admission.release_claim();
-                }
+            if let Some(admission) = &admission && let Some((code, message)) = error.launch_denial() {
+                admission.reject(HerdrError::ChatAdmission { code, message });
             }
         })?;
         let mut inner = state.sessions.inner.lock().await;
@@ -227,8 +220,16 @@ async fn register(state: &AppState, session_id: String, data: RegisterData) -> R
         inner.next_generation += 1;
         let managed = match admission {
             Some(admission) => {
+                let restores_chief = admission.restores_chief();
+                let managed = admission.confirm(&chat_id, stamp).ok_or(SessionEventError::LaunchMismatch)?;
+                if restores_chief {
+                    state.chief.register(&chat_id).map_err(|error| {
+                        managed.revoke();
+                        SessionEventError::Chief(Box::new(error))
+                    })?;
+                }
                 if let Some(pid) = native.pid { inner.retired_targets.remove(&pid); }
-                Some(admission.confirm(&chat_id, stamp))
+                Some(managed)
             }
             None => native.pid.and_then(|pid| {
                 let std::collections::hash_map::Entry::Occupied(entry) = inner.retired_targets.entry(pid) else { return None; };

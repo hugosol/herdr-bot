@@ -1234,6 +1234,68 @@ async fn tui_launch_accepts_a_native_agent_below_the_foreground_launcher() {
     assert_current_launch_ready(true).await;
 }
 
+// P20 (S2/S3): reuse even the PID and native ID. A late first launch or an
+// end for another file must not release, complete or cancel the second input.
+#[tokio::test]
+async fn timed_out_launch_cannot_authorize_or_end_a_new_launch_of_the_same_session() {
+    let host = HerdrFixture::new("same native twice");
+    let storage = TempDir::new("separate launch lifetimes");
+    let cwd = storage.path().join("alpha");
+    let session = "same-native";
+    host.set_behavior(json!({"manual_launch_events":true,"native_session":{
+        "source":"herdr:omp","agent":"omp","kind":"id","value":session
+    }}));
+    let server = TestServer::start(&config_with(&host, &storage)).await;
+    let addr = server.addr();
+    let (zone, task) = prepare_zone_and_task(&server, &storage).await;
+    let correlation = || common::read_json_lines(&host.path().join("tab-launches.jsonl")).pop().unwrap();
+    let event = |round: &Value, kind: &str, file: Option<&Path>| {
+        let launch = json!({"launchId":round["launch"],"targetId":round["target"]});
+        let mut data = if kind == "register" {
+            json!({"launch":launch,"forkSources":[{"kind":"root","sessionId":session}]})
+        } else { launch };
+        data["agentType"] = json!("omp");
+        data["cwd"] = json!(cwd);
+        data["pid"] = json!(43127);
+        data["sessionFile"] = json!(file);
+        let body = json!({"kind":kind,"sessionId":session,"data":data}).to_string();
+        async move { post_json_over_tcp(addr, "/api/sessions/events", &body).await }
+    };
+    let first = accept_creation(&server, &zone, &task, "expired").await;
+    wait_stage(&server, &first, "initializing").await;
+    let old = correlation();
+    assert_eq!(event(&old, "launch_identity", None).await.status, 200);
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(31)).await;
+    tokio::time::resume();
+    let expired = wait_stage(&server, &first, "failed").await;
+    assert_eq!(expired["agentStartOutcome"], "started");
+    assert_eq!(expired["inputOutcome"], "not-submitted");
+
+    let second = accept_creation(&server, &zone, &task, "current only").await;
+    wait_stage(&server, &second, "initializing").await;
+    let current = correlation();
+    assert_ne!(current["launch"], old["launch"]);
+    assert_eq!(event(&current, "launch_ready", None).await.status, 200);
+    for kind in ["register", "launch_identity", "launch_ready"] {
+        assert_eq!(event(&old, kind, None).await.status, 409, "{kind}");
+    }
+    assert_eq!(event(&old, "launch_ended", None).await.status, 200);
+    let report = json!({"launchId":current["launch"], "targetId":current["target"],
+        "cwd":cwd, "agentType":"omp", "pid":43127});
+    let registration = host.register_input(addr, session, &report).await;
+    assert_eq!(creation(&server, &second).await["stage"], "initializing");
+    assert!(calls_of_kind(&host, "connect_input").is_empty());
+    assert_eq!(event(&current, "launch_ended", Some(&cwd.join("unrelated.jsonl"))).await.status, 409);
+    assert_eq!(event(&current, "launch_identity", None).await.status, 200);
+    let completed = wait_stage(&server, &second, "succeeded").await;
+    assert_eq!(completed["chatId"], registration.chat_id);
+    let sent = calls_of_kind(&host, "connect_input");
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0]["input"], "current only");
+    assert_eq!(creation(&server, &first).await, expired);
+}
+
 async fn assert_current_launch_ready(child_owner: bool) {
     struct OwnedChild(std::process::Child);
     impl Drop for OwnedChild {
