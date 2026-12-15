@@ -1017,7 +1017,7 @@ async fn app_creation_places_only_after_a_valid_inventory_and_ignores_legacy_ter
         assert_eq!(tab["space"], space);
         let argv = &tab["options"]["argv"];
         let mut report = json!({"kind":"launch_identity", "sessionId":"placement-native", "data":{
-            "launchId":argv[6], "targetId":argv[7], "agentType":"omp", "cwd":cwd, "pid":43127,
+            "launchId":argv[6], "agentType":"omp", "cwd":cwd, "pid":43127,
         }});
         let response = post_json_over_tcp(server.addr(), "/api/sessions/events", &report.to_string()).await;
         assert_eq!(response.status, 200, "{}", response.body);
@@ -1124,8 +1124,8 @@ async fn ah07_app_launch_uses_task_environment_and_selected_terminal_without_tui
         assert_eq!(at_init["tabId"], tab["tab"]);
         assert_eq!(at_init["paneId"], tab["pane"]);
         let argv = tab["options"]["argv"].as_array().unwrap();
-        assert_eq!(argv[8], agent);
-        assert_eq!(&argv[9..13], &[json!("--model"), json!("openai-codex/gpt-6.1-sol"), json!("--thinking"), json!(thinking)]);
+        assert_eq!(argv[7], agent);
+        assert_eq!(&argv[8..12], &[json!("--model"), json!("openai-codex/gpt-6.1-sol"), json!("--thinking"), json!(thinking)]);
         assert!(argv.contains(&json!("--no-skills")));
         let suite_arg = [json!("--extension"), json!(package.join(format!("{agent}-test-suite.ts")))];
         assert!(argv.windows(2).any(|pair| pair == suite_arg), "{argv:?}");
@@ -1156,13 +1156,13 @@ async fn ah07_app_launch_uses_task_environment_and_selected_terminal_without_tui
                 "omp-fixture":{"command":omp.join("controlled-omp"), "args":["./literal"]}
             }}));
         }
-        let paths = argv[9..argv.len() - 1].iter().filter_map(Value::as_str).filter_map(|s| Path::new(s).file_name()?.to_str()).collect::<Vec<_>>();
+        let paths = argv[8..argv.len() - 1].iter().filter_map(Value::as_str).filter_map(|s| Path::new(s).file_name()?.to_str()).collect::<Vec<_>>();
         let connect_bot = format!("{agent}-connect-bot.ts");
         assert_eq!(paths.iter().filter(|name| **name == connect_bot.as_str()).count(), 1, "{paths:?}");
         assert!(paths.contains(&format!("{agent}-model-cost.ts").as_str()), "{paths:?}");
         assert!(!paths.iter().any(|name| name.contains("herdr-agent-state") || name.contains("not-installed")));
         let session = format!("app-native-{agent}");
-        let data = json!({"launchId":argv[6],"targetId":argv[7],"agentType":agent,"cwd":dir,"pid":43127});
+        let data = json!({"launchId":argv[6],"agentType":agent,"cwd":dir,"pid":43127});
         let report = |kind: &str| json!({"kind":kind,"sessionId":session,"data":data});
         if agent == "omp" {
             for kind in ["launch_ready", "launch_ready"] {
@@ -1180,7 +1180,7 @@ async fn ah07_app_launch_uses_task_environment_and_selected_terminal_without_tui
         let mut receiver = input_receiver::Receiver::start().await;
         let registration = ChatCredentials::register(server.addr(), &session, json!({
             "cwd":dir, "agentType":agent, "pid":43127, "inputPort":receiver.port(),
-            "launch":{"launchId":argv[6], "targetId":argv[7]},
+            "launch":{"launchId":argv[6]},
         })).await;
         assert_eq!(registration.event(server.addr(), "heartbeat", None).await.status, 200);
         let mut expected = at_init;
@@ -1248,7 +1248,7 @@ async fn timed_out_launch_cannot_authorize_or_end_a_new_launch_of_the_same_sessi
     let (zone, task) = prepare_zone_and_task(&server, &storage).await;
     let correlation = || common::read_json_lines(&host.path().join("tab-launches.jsonl")).pop().unwrap();
     let event = |round: &Value, kind: &str, file: Option<&Path>| {
-        let launch = json!({"launchId":round["launch"],"targetId":round["target"]});
+        let launch = json!({"launchId":round["launch"]});
         let mut data = if kind == "register" {
             json!({"launch":launch,"forkSources":[{"kind":"root","sessionId":session}]})
         } else { launch };
@@ -1262,6 +1262,19 @@ async fn timed_out_launch_cannot_authorize_or_end_a_new_launch_of_the_same_sessi
     let first = accept_creation(&server, &zone, &task, "expired").await;
     wait_stage(&server, &first, "initializing").await;
     let old = correlation();
+    // P60: even a matching legacy pair must not identify or admit this live owner.
+    for kind in ["launch_identity", "launch_ready", "launch_ended", "register"] {
+        for wire in [json!({"launchId":old["launch"],"targetId":old["launch"]}),
+                     json!({"targetId":old["launch"]}), json!({})] {
+            let mut data = if kind == "register" { json!({"launch":wire}) } else { wire };
+            data["agentType"] = json!("omp");
+            data["cwd"] = json!(cwd);
+            data["pid"] = json!(43127);
+            let body = json!({"kind":kind,"sessionId":session,"data":data});
+            let rejected = post_json_over_tcp(addr, "/api/sessions/events", &body.to_string()).await;
+            assert_eq!(rejected.status, 400, "{body}");
+        }
+    }
     assert_eq!(event(&old, "launch_identity", None).await.status, 200);
     tokio::time::pause();
     tokio::time::advance(Duration::from_secs(31)).await;
@@ -1279,7 +1292,7 @@ async fn timed_out_launch_cannot_authorize_or_end_a_new_launch_of_the_same_sessi
         assert_eq!(event(&old, kind, None).await.status, 409, "{kind}");
     }
     assert_eq!(event(&old, "launch_ended", None).await.status, 200);
-    let report = json!({"launchId":current["launch"], "targetId":current["target"],
+    let report = json!({"launchId":current["launch"],
         "cwd":cwd, "agentType":"omp", "pid":43127});
     let registration = host.register_input(addr, session, &report).await;
     assert_eq!(creation(&server, &second).await["stage"], "initializing");
@@ -1333,15 +1346,15 @@ async fn assert_current_launch_ready(child_owner: bool) {
             .unwrap_or_else(|| panic!("new terminal did not receive {key}: {invocations}"))
     };
     let launch = export_value("HERDR_BOT_LAUNCH_ID=");
-    let target = export_value("HERDR_BOT_LAUNCH_TARGET_ID=");
-    let report = |session: &str, kind: &str, launch: &str, target: &str| json!({
-        "sessionId":session,"kind":kind,"data":{"launchId":launch,"targetId":target,"agentType":"omp","cwd":cwd,"pid":owner_pid}
+    assert!(!invocations.contains("HERDR_BOT_LAUNCH_TARGET_ID="));
+    let report = |session: &str, kind: &str, launch: &str| json!({
+        "sessionId":session,"kind":kind,"data":{"launchId":launch,"agentType":"omp","cwd":cwd,"pid":owner_pid}
     });
-    for wrong in [report(session,"launch_ready",&launch,"wrong-target"), report(session,"launch_ready","old-launch",&target), report("another-native-chat","launch_ready",&launch,&target)] {
+    for wrong in [report(session,"launch_ready","old-launch"), report("another-native-chat","launch_ready",&launch)] {
         let rejected = post_json_over_tcp(server.addr(), "/api/sessions/events", &wrong.to_string()).await;
         assert_eq!(rejected.status, 409, "{}", rejected.body);
     }
-    let mut replaced = report(session, "launch_identity", &launch, &target);
+    let mut replaced = report(session, "launch_identity", &launch);
     replaced["data"]["pid"] = json!(43128);
     assert_eq!(post_json_over_tcp(server.addr(), "/api/sessions/events", &replaced.to_string()).await.status, 409);
 
@@ -1351,7 +1364,7 @@ async fn assert_current_launch_ready(child_owner: bool) {
     let remote = app.layer(axum::extract::connect_info::MockConnectInfo("203.0.113.7:40000".parse::<std::net::SocketAddr>().unwrap()));
     let remote_response = remote.oneshot(axum::http::Request::post("/api/sessions/events")
         .header("content-type", "application/json")
-        .body(axum::body::Body::from(report(session, "launch_ready", &launch, &target).to_string())).unwrap()).await.unwrap();
+        .body(axum::body::Body::from(report(session, "launch_ready", &launch).to_string())).unwrap()).await.unwrap();
     assert_eq!(remote_response.status(), 403);
 
     let address = server.addr();
@@ -1379,17 +1392,17 @@ async fn assert_current_launch_ready(child_owner: bool) {
     assert_eq!(before["shutdown"]["phase"], "none");
     assert_eq!(before["shutdown"]["monitoredChatIds"], json!([unrelated.chat_id]));
     assert_eq!(creation(&server, &id).await["stage"], "initializing");
-    let identity = report(session, "launch_identity", &launch, &target);
+    let identity = report(session, "launch_identity", &launch);
     assert_eq!(post_json_over_tcp(address, "/api/sessions/events", &identity.to_string()).await.status, 200);
     assert_eq!(creation(&server, &id).await["stage"], "initializing");
     assert!(calls_of_kind(&herdr, "connect_input").is_empty());
     for kind in ["launch_ready", "launch_identity", "launch_ready"] {
-        let response = post_json_over_tcp(address, "/api/sessions/events", &report(session, kind, &launch, &target).to_string()).await;
+        let response = post_json_over_tcp(address, "/api/sessions/events", &report(session, kind, &launch).to_string()).await;
         assert_eq!(response.status, 200, "{}", response.body);
     }
     let wrong = json!({"kind":"register", "sessionId":session, "data":{
         "cwd":cwd, "agentType":"omp", "pid":owner_pid,
-        "launch":{"launchId":launch, "targetId":"wrong-target"},
+        "launch":{"launchId":"wrong-launch"},
     }});
     let rejected = post_json_over_tcp(address, "/api/sessions/events", &wrong.to_string()).await;
     assert_eq!(rejected.status, 409, "{}", rejected.body);
@@ -1402,7 +1415,7 @@ async fn assert_current_launch_ready(child_owner: bool) {
     let registration = ChatCredentials::register(address, session, json!({
         "inputPort": receiver.port(),
         "cwd":cwd, "agentType":"omp", "pid":owner_pid,
-        "launch":{"launchId":launch, "targetId":target},
+        "launch":{"launchId":launch},
     })).await;
     assert!(creation(&server, &id).await.get("chatId").is_none(), "unconfirmed credentials do not bind the launch");
     let wrong_ack = post_json_over_tcp(address, "/api/sessions/events", &json!({
@@ -1934,7 +1947,7 @@ async fn session_identity_fork_groups_launch_boundary_keeps_started_through_admi
         assert_eq!(started.len(), 1);
         assert_eq!(correlation.len(), 1);
         let native = "controlled-boundary-session";
-        let data = json!({"launchId":correlation[0]["launch"],"targetId":correlation[0]["target"],
+        let data = json!({"launchId":correlation[0]["launch"],
             "agentType":"omp","cwd":started[0]["cwd"],"pid":43127});
         let addr = server.addr();
         let report = |kind| {

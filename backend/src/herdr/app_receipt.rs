@@ -18,11 +18,11 @@ const MAX_RECEIPT_BYTES: usize = 4096;
 // bootstrap execution or later native readiness. Keep binding evidence even
 // if Bun could not confirm a spawn.
 const BOOTSTRAP: &str = concat!(
-    "const [path, nonce, launchId, targetId, agent, ...args] = process.argv.slice(1); ",
+    "const [path, nonce, launchId, agent, ...args] = process.argv.slice(1); ",
     "const { HC_TERMINAL_ID: terminal, HC_TERMINAL_SOCKET: socket } = process.env; ",
     "if (!terminal || !socket) throw new Error('App launch has no core terminal origin'); ",
     "const { writeFileSync } = await import('node:fs'); ",
-    "const env = {...process.env, HERDR_BOT_LAUNCH_ID: launchId, HERDR_BOT_LAUNCH_TARGET_ID: targetId, HERDR_BOT_CONNECT_BOT_ENTRYPOINT: args.pop()}; ",
+    "const env = {...process.env, HERDR_BOT_LAUNCH_ID: launchId, HERDR_BOT_CONNECT_BOT_ENTRYPOINT: args.pop()}; ",
     "let child; try { child = Bun.spawn([agent, ...args], {env, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit'}); } ",
     "finally { writeFileSync(path, JSON.stringify({nonce, terminal, socket, pid: process.pid, agent, agentStarted: child !== undefined, agentPid: child?.pid}), {flag: 'r+'}); } ",
     "process.exit(await child.exited);",
@@ -71,8 +71,8 @@ impl Receipt {
         &'a self, agent: &'a str, args: &'a [String], bootstrap: Bootstrap<'a>,
     ) -> Result<Vec<&'a str>, HerdrError> {
         let path = self.path.to_str().ok_or_else(|| HerdrError::NotStarted(format!("{BIND}：临时路径不是 UTF-8")))?;
-        let mut argv = Vec::with_capacity(10 + args.len());
-        argv.extend(["bun", "-e", BOOTSTRAP, "--", path, &self.nonce, bootstrap.launch_id, bootstrap.launch_id, agent]);
+        let mut argv = Vec::with_capacity(9 + args.len());
+        argv.extend(["bun", "-e", BOOTSTRAP, "--", path, &self.nonce, bootstrap.launch_id, agent]);
         argv.extend(args.iter().map(String::as_str));
         argv.push(bootstrap.connect_bot_entrypoint);
         Ok(argv)

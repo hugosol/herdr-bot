@@ -10,7 +10,6 @@ use tokio::sync::watch;
 use super::{AgentTarget, HerdrError, LaunchVerificationError, NativeSession, OwnerEvidence, herdr_host::LaunchProof, identity::native_error};
 
 pub(crate) const LAUNCH_ID_ENV: &str = "HERDR_BOT_LAUNCH_ID";
-pub(crate) const TARGET_ID_ENV: &str = "HERDR_BOT_LAUNCH_TARGET_ID";
 pub(super) const CONNECT_BOT_ENTRYPOINT_ENV: &str = "HERDR_BOT_CONNECT_BOT_ENTRYPOINT";
 
 #[derive(Clone, Copy)]
@@ -28,29 +27,19 @@ pub(super) fn same_launch_path(left: &str, right: &str) -> bool {
 
 const READY_TIMEOUT: Duration = Duration::from_secs(30);
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct Report {
-    #[serde(flatten)]
-    correlation: LaunchCorrelation,
+    launch_id: String,
     agent_type: String,
     cwd: String,
     pid: u32,
     session_file: Option<String>,
 }
 
-// The current connect-bot envelope still echoes both fields. They carry a
-// single correlation value, never a host receipt or an admission credential.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct LaunchCorrelation {
     launch_id: String,
-    target_id: String,
-}
-
-impl LaunchCorrelation {
-    fn id(&self) -> Result<&str, ()> {
-        (self.target_id == self.launch_id).then_some(self.launch_id.as_str()).ok_or(())
-    }
 }
 
 #[derive(Clone, Copy)]
@@ -198,7 +187,7 @@ impl Launches {
         &self, launch: LaunchCorrelation, session_id: &str,
         kind: &str, cwd: &str, pid: u32, session_file: Option<&str>,
     ) -> Result<Admission, ()> {
-        let pending = self.pending.lock().unwrap().get(launch.id()?).cloned().ok_or(())?;
+        let pending = self.pending.lock().unwrap().get(&launch.launch_id).cloned().ok_or(())?;
         if kind != pending.kind || pid == 0 || !Path::new(cwd).is_absolute()
             || pending.cwd.as_deref().is_some_and(|expected| !same_launch_path(cwd, expected))
             || session_file.is_some_and(|path| !Path::new(path).is_absolute())
@@ -218,7 +207,7 @@ impl Launches {
     pub(crate) async fn accept(
         &self, session_id: String, report: Report, phase: Phase,
     ) -> Result<(), ()> {
-        let pending = match self.pending.lock().unwrap().get(report.correlation.id()?).cloned() {
+        let pending = match self.pending.lock().unwrap().get(&report.launch_id).cloned() {
             Some(pending) => pending,
             // A native agent can exit after its launch was already closed (for example a
             // losing Resume admission). The exit report mutates nothing, so accept it.

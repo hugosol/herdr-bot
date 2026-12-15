@@ -295,10 +295,10 @@ test('AH07 App 创建在默认 Space 降级后显示实际位置并等待原生 
   expect(tabs).toHaveLength(1)
   expect(tabs[0].space).toBe('space-default')
   const argv = tabs[0].options.argv as string[]
-  const data = { launchId: argv[6], targetId: argv[7], agentType: 'omp', cwd: zones.normalPath, pid: 43127 }
+  const data = { launchId: argv[6], agentType: 'omp', cwd: zones.normalPath, pid: 43127 }
   await jsonPost(server.baseURL, '/api/sessions/events', { kind: 'launch_identity', sessionId: 'browser-app-native', data })
   expect(callsOfKind('connect_input')).toHaveLength(0)
-  const connection = await registerChat(server, 'browser-app-native', { agentType: data.agentType, cwd: data.cwd, pid: data.pid, launch: { launchId: data.launchId, targetId: data.targetId } })
+  const connection = await registerChat(server, 'browser-app-native', { agentType: data.agentType, cwd: data.cwd, pid: data.pid, launch: { launchId: data.launchId } })
   await jsonPost(server.baseURL, '/api/sessions/events', { kind: 'launch_ready', sessionId: 'browser-app-native', data })
   await expect(dialog.getByTestId('chat-create-stage')).toHaveText('正在初始化输入')
   expect(callsOfKind('connect_input')).toHaveLength(0)
@@ -361,11 +361,11 @@ test('从普通目录与 Git 工作树对应的 zone 行发起 Chat：预览名�
   expect(callsOfKind('agent_prompt')).toHaveLength(0)
   const argv = callsOfKind('tab_create')[0].argv as string[]
   const env = (key: string) => argv.find(arg => arg.startsWith(`${key}=`))?.slice(key.length + 1)
-  const data = { launchId: env('HERDR_BOT_LAUNCH_ID'), targetId: env('HERDR_BOT_LAUNCH_TARGET_ID'), agentType: 'omp', cwd: zones.normalPath, pid: 43127 }
+  const data = { launchId: env('HERDR_BOT_LAUNCH_ID'), agentType: 'omp', cwd: zones.normalPath, pid: 43127 }
   await jsonPost(server.baseURL, '/api/sessions/events', { kind: 'launch_identity', sessionId: 'browser-owned-native', data })
   await expect(dialog.getByTestId('chat-create-stage')).toHaveText('正在初始化输入')
   expect(callsOfKind('agent_prompt')).toHaveLength(0)
-  const connection = await registerChat(server, 'browser-owned-native', { agentType: data.agentType, cwd: data.cwd, pid: data.pid, launch: { launchId: data.launchId, targetId: data.targetId } })
+  const connection = await registerChat(server, 'browser-owned-native', { agentType: data.agentType, cwd: data.cwd, pid: data.pid, launch: { launchId: data.launchId } })
   await jsonPost(server.baseURL, '/api/sessions/events', { kind: 'launch_ready', sessionId: 'browser-owned-native', data })
   await expect(dialog.getByTestId('chat-create-stage')).toHaveText('正在初始化输入')
   expect(callsOfKind('connect_input')).toHaveLength(0)

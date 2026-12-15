@@ -105,7 +105,7 @@ impl ManagedLaunch {
     fn registration(&self, source: &str) -> String {
         json!({"kind":"register","sessionId":Self::SESSION,"data":{
             "cwd":self.cwd,"agentType":"omp","pid":43127,"forkSources":[{"kind":source,"sessionId":Self::SESSION}],
-            "launch":{"launchId":self.correlation["launch"],"targetId":self.correlation["target"]}
+            "launch":{"launchId":self.correlation["launch"]}
         }}).to_string()
     }
 

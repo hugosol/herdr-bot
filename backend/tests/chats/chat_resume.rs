@@ -568,7 +568,7 @@ async fn app_launch_report(app: &HerdrFixture, offset: usize, kind: &str, cwd: &
             if let Some(call) = calls[offset..].iter().find(|call| call["kind"] == "tab.new") {
                 let args = call["data"]["argv"].as_array().expect("structured App launch");
                 let launcher = args.iter().position(|arg| arg == "--").expect("launch report command");
-                break json!({"launchId":args[launcher+3],"targetId":args[launcher+4],
+                break json!({"launchId":args[launcher+3],
                     "agentType":kind,"cwd":cwd,"pid":pid,"sessionFile":file});
             }
             tokio::time::sleep(std::time::Duration::from_millis(15)).await;
@@ -679,8 +679,8 @@ async fn app_resume_selects_only_the_current_hosts_space_and_directory() {
         let catalog = common::test_metadata_file();
         let connect = catalog.with_file_name("pi-connect-bot.ts");
         let argv = tab["data"]["argv"].as_array().unwrap();
-        assert_eq!(argv[8], "pi");
-        assert_eq!(argv[9..argv.len() - 1], [json!("--extension"), json!(connect), json!("--session"), json!("resume-native")]);
+        assert_eq!(argv[7], "pi");
+        assert_eq!(argv[8..argv.len() - 1], [json!("--extension"), json!(connect), json!("--session"), json!("resume-native")]);
         let focuses: Vec<_> = calls.iter().filter(|call| call["kind"] == "pane.focus").collect();
         assert_eq!(focuses.len(), 1);
         assert_eq!(focuses[0]["data"], json!({"pane":"pane-owned"}));
@@ -834,7 +834,7 @@ async fn app_resume_with_correlated_identity(agent: &str, scenario: &str) {
         if scenario == "wrong-core-tab" { core.set_behavior(core_behavior("t27", "tab-decoy")); }
         let registration = post_json_over_tcp(address, "/api/sessions/events", &json!({"kind":"register","sessionId":"app-owner","data":{
             "cwd":report["cwd"],"agentType":report["agentType"],"pid":report["pid"],"sessionFile":report["sessionFile"],
-            "launch":{"launchId":report["launchId"],"targetId":report["targetId"]}
+            "launch":{"launchId":report["launchId"]}
         }}).to_string()).await;
         if scenario == "withheld-receipt" { assert_eq!(registration.status, 200); }
         else { assert!(registration.status >= 400, "{}", registration.body); }
@@ -862,7 +862,7 @@ async fn app_resume_with_correlated_identity(agent: &str, scenario: &str) {
     assert_eq!(result["outcome"], "restored");
     let calls = app.calls();
     let argv = calls.iter().find(|c| c["kind"] == "tab.new").unwrap()["data"]["argv"].as_array().unwrap();
-    let native_args = &argv[9..argv.len() - 1];
+    let native_args = &argv[8..argv.len() - 1];
     let connect_name = format!("{agent}-connect-bot.ts");
     assert_eq!(native_args.iter().filter_map(Value::as_str).filter(|arg| arg.ends_with(&connect_name)).count(), 1);
     assert!(!native_args.iter().filter_map(Value::as_str).any(|arg| arg.ends_with("not-installed-tui-state.ts")));

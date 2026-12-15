@@ -48,16 +48,16 @@ impl LaunchFixture {
         let id = accept_creation(&server, &zone, task["id"].as_str().unwrap(), INPUT).await;
         let init = wait_stage(&server, &id, "initializing").await;
         assert_eq!(init["inputSubmitted"], false);
-        let (launch, target) = if app {
+        let launch = if app {
             let tabs = common::read_json_lines(&host.path().join("app-tabs.jsonl"));
             let argv = &tabs[0]["options"]["argv"];
-            (argv[6].clone(), argv[7].clone())
+            argv[6].clone()
         } else {
             let correlations = common::read_json_lines(&host.path().join("tab-launches.jsonl"));
-            (correlations[0]["launch"].clone(), correlations[0]["target"].clone())
+            correlations[0]["launch"].clone()
         };
         let report = json!({"sessionId": SESSION, "data": {
-            "launchId": launch, "targetId": target, "agentType": agent, "cwd": cwd, "pid": 43127,
+            "launchId": launch, "agentType": agent, "cwd": cwd, "pid": 43127,
         }});
         Self { server, host, _storage: storage, id, report, app }
     }
@@ -77,7 +77,7 @@ impl LaunchFixture {
         let data = &self.report["data"];
         let credentials = ChatCredentials::register(self.server.addr(), SESSION, json!({
             "agentType": data["agentType"], "cwd": data["cwd"], "pid": data["pid"], "sessionFile":data["sessionFile"],
-            "launch":{"launchId":data["launchId"], "targetId":data["targetId"]}, "inputPort": port,
+            "launch":{"launchId":data["launchId"]}, "inputPort": port,
         })).await;
         assert_eq!(credentials.event(self.server.addr(), "heartbeat", None).await.status, 200);
         assert_eq!(self.event("launch_ready").await, 200);
@@ -108,7 +108,7 @@ async fn app_requires_the_spawned_agent_not_the_bootstrap_process() {
     let data = &f.report["data"];
     let registration = |pid: u32| json!({"kind":"register", "sessionId":SESSION, "data":{
         "agentType":"pi", "cwd":data["cwd"], "pid":pid,
-        "launch":{"launchId":data["launchId"],"targetId":data["targetId"]},
+        "launch":{"launchId":data["launchId"]},
         "forkSources":[{"kind":"root","sessionId":SESSION}]
     }});
     assert_eq!(f.send_event(registration(43127)).await, 409);
@@ -142,7 +142,7 @@ async fn replaying_a_managed_registration_cannot_cancel_the_verified_launch() {
     let mut receiver = input_receiver::Receiver::start().await;
     let registration = json!({
         "agentType":"omp", "cwd":data["cwd"], "pid":data["pid"], "inputPort":receiver.port(),
-        "launch":{"launchId":data["launchId"],"targetId":data["targetId"]},
+        "launch":{"launchId":data["launchId"]},
         "forkSources":[{"kind":"root","sessionId":SESSION}]
     });
     let granted = ChatCredentials::register(addr, SESSION, registration.clone()).await;
@@ -231,7 +231,7 @@ async fn ah07_app_resume_after_initial_input_rejection_requires_releasing_the_ch
     let argv = restored_tab["options"]["argv"].as_array().unwrap();
     assert!(argv.windows(2).any(|args| args[0] == "--session" && args[1] == json!(native)));
     let report = json!({"kind":"launch_identity", "sessionId":SESSION, "data":{
-        "launchId":argv[6], "targetId":argv[7], "agentType":"pi", "cwd":cwd,
+        "launchId":argv[6], "agentType":"pi", "cwd":cwd,
         "sessionFile":native, "pid":43128,
     }});
     assert_eq!(f.send_event(report.clone()).await, 200);
