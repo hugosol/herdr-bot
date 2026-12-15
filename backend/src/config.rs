@@ -72,11 +72,13 @@ pub struct Config {
     /// Portable Suite packages and their generated host configuration.
     #[serde(default)]
     pub suites: SuitesConfig,
-    /// Herdr 控制设置；整个 `[core.herdr]` 段必须显式配置目标 Workspace 名称。
-    ///
-    /// 这一段不是后备缺省：默认 Workspace 由部署者明确指定，缺失、空串或纯空白都会让
-    /// 进程启动失败，而不是落到任何猜测出来的位置。
+    /// Legacy deployments still require an explicit Workspace unless a named host is selected.
+    #[serde(default = "unconfigured_herdr", skip_serializing_if = "HerdrConfig::absent")]
     pub herdr: HerdrConfig,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node: Option<PathBuf>,
+    #[serde(default, deserialize_with = "deserialize_agent_host", skip_serializing_if = "Option::is_none")]
+    pub agent_host: Option<AgentHostConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pi_durable: Option<PiDurableConfig>,
     /// Git 命令执行设置；整个 `[git]` 段可缺省，缺省每条命令最多执行 300 秒。
@@ -85,6 +87,23 @@ pub struct Config {
     /// Service-level definition directories, relative to the configuration file.
     #[serde(default)]
     pub scheduler: SchedulerConfig,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentHostConfig {
+    #[serde(default)]
+    pub active: String,
+    #[serde(default)]
+    pub implementations: std::collections::BTreeMap<String, HostImplementation>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct HostImplementation {
+    pub entry: PathBuf,
+    #[serde(default)]
+    pub config: toml::Table,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -126,6 +145,13 @@ fn merge_local(main: &mut toml::Table, local: toml::Table, parent: &str, keys: &
             main.insert(name, value);
         }
     }
+}
+
+// Serde's ordinary type mismatch errors quote the offending value, which
+// may be an implementation's private settings. Only report its key path.
+fn deserialize_agent_host<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<AgentHostConfig>, D::Error> {
+    serde_path_to_error::deserialize(deserializer).map(Some)
+        .map_err(|e| de::Error::custom(format!("core.agent_host.{} 配置无效", e.path())))
 }
 
 fn deserialize_values<'de, D>(deserializer: D) -> Result<toml::Table, D::Error>
@@ -279,7 +305,11 @@ pub enum HerdrBackend {
     App,
 }
 
+fn unconfigured_herdr() -> HerdrConfig { HerdrConfig::new("") }
+
 impl HerdrConfig {
+    fn absent(&self) -> bool { self.workspace_name.is_empty() }
+
     /// 用明确的目标 Workspace 名称构造配置；可执行文件取缺省 `herdr`。
     pub fn new(workspace_name: impl Into<String>) -> Self {
         Self {
@@ -886,9 +916,21 @@ impl Config {
         ] {
             *path = roots.command(path, base_for(name)).with_context(|| format!("解析配置路径 {name} 失败"))?;
         }
+        if let Some(node) = &mut config.node {
+            *node = roots.command(node, base_for("core.node")).context("解析 core.node 失败")?;
+        }
+        if let Some(host) = &mut config.agent_host {
+            let selected = host.implementations.get_mut(&host.active).expect("validated active host");
+            let key = view::field_key("core.agent_host.implementations", &host.active);
+            selected.entry = roots.resolve(&selected.entry, base_for(&format!("{key}.entry")))
+                .map_err(|_| anyhow::anyhow!("{key}.entry 路径无效"))?;
+        }
         if let Some(durable) = &mut config.pi_durable {
             let key = "core.chat.pi-durable.node";
-            durable.node = roots.command(&durable.node, base_for(key)).with_context(|| format!("解析配置路径 {key} 失败"))?;
+            durable.node = match &config.node {
+                Some(node) => node.clone(),
+                None => roots.command(&durable.node, base_for(key)).with_context(|| format!("解析配置路径 {key} 失败"))?,
+            };
             if let Some(native) = &mut durable.native_workflow {
                 let key = "core.chat.pi-durable.native_workflow.module";
                 native.module = roots.resolve(&native.module, base_for(key)).with_context(|| format!("解析配置路径 {key} 失败"))?;
@@ -912,6 +954,15 @@ impl Config {
             if [&durable.data_directory, &native.module].iter().any(|path| path.as_os_str().is_empty()) {
                 anyhow::bail!("[core.chat.pi-durable] native_workflow 需要 module 和独立的 data_directory。");
             }
+        }
+        if let Some(host) = &self.agent_host {
+            if host.active.trim().is_empty() {
+                anyhow::bail!("core.agent_host.active 必须指定实现名称");
+            }
+            if !host.implementations.contains_key(&host.active) {
+                anyhow::bail!("未注册选中的实现：{}", view::field_key("core.agent_host.implementations", &host.active));
+            }
+            if self.herdr.absent() { return Ok(()); }
         }
         let name = self.herdr.workspace_name.trim();
         if name.is_empty() {

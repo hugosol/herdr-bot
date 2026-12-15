@@ -1,6 +1,9 @@
 //! S2/S3: real process starts, public HTTP operations and independently prepared disk evidence.
 #[path = "../common/mod.rs"]
 mod common;
+#[cfg(windows)]
+#[path = "worker_launch.rs"]
+mod worker_launch;
 
 use std::fs;
 use std::net::SocketAddr;
@@ -42,6 +45,12 @@ fn command(root: &Path) -> Command {
 
 impl Panel {
     fn start(root: &Path, herdr: &HerdrFixture) -> Self {
+        let panel = Self::start_backend(root);
+        fs::write(herdr.path().join("launch_endpoint.txt"), panel.addr.to_string()).unwrap();
+        panel
+    }
+
+    fn start_backend(root: &Path) -> Self {
         let mut child = command(root).spawn().expect("start real application");
         let log = Arc::new(Mutex::new(Vec::new()));
         let mut readers = Vec::new();
@@ -71,9 +80,7 @@ impl Panel {
                     .parse()
                     .ok()
             }) {
-                let panel = Self { child, addr, log, readers };
-                fs::write(herdr.path().join("launch_endpoint.txt"), addr.to_string()).unwrap();
-                return panel;
+                return Self { child, addr, log, readers };
             }
             if let Some(status) = child.try_wait().unwrap() {
                 panic!("application exited {status}: {text}");

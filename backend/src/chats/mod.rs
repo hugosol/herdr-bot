@@ -771,10 +771,10 @@ pub(crate) async fn run_creation(
     let zone = mapping.directory.as_deref().expect("Chat launch always specifies an execution directory");
     let name = {
         let mut view = job.lock().await;
-        view.workspace = Some(WorkspacePlacement {
+        view.workspace = workspace.as_ref().zip(herdr.placement_kind()).map(|(workspace, kind)| WorkspacePlacement {
             id: workspace.id.clone(),
             label: workspace.label.clone(),
-            kind: herdr.placement_kind(),
+            kind,
             degradation: degradation.map(|item| WorkspaceDegradation {
                 reason: item.reason,
                 strategy: item.strategy,
@@ -816,7 +816,7 @@ pub(crate) async fn run_creation(
         }),
     };
     let started = match startup::start_task(herdr.agent_host(), &launches,
-        Destination { workspace: &workspace.id, cwd: Some(zone), title: &name, kind }, &preset, &task, launch_selection, progress).await
+        Destination { workspace: workspace.as_ref().map(|w| w.id.as_str()), cwd: Some(zone), title: &name, kind }, &preset, &task, launch_selection, progress).await
     {
         Ok(started) => started,
         Err(error) => {

@@ -24,7 +24,7 @@ pub(crate) struct LaunchSelection<'a> {
 }
 
 pub(crate) struct Destination<'a> {
-    pub(crate) workspace: &'a str,
+    pub(crate) workspace: Option<&'a str>,
     pub(crate) cwd: Option<&'a str>,
     pub(crate) title: &'a str,
     pub(crate) kind: &'static str,
@@ -41,7 +41,7 @@ async fn start<F: Future<Output = ()> + Send>(
     connect_bot_entrypoint: &str, progress: &mut (impl FnMut(Progress<'_>) -> F + Send),
 ) -> LaunchResult {
     host.launch(LaunchRequest {
-        workspace: Some(destination.workspace), cwd: destination.cwd, title: destination.title,
+        workspace: destination.workspace, cwd: destination.cwd, title: destination.title,
         kind: destination.kind, args, bootstrap: launch.bootstrap(connect_bot_entrypoint),
         on_bound: Box::new(|proof| {
             launch.bind_proof(proof);

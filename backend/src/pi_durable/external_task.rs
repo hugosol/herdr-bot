@@ -109,7 +109,7 @@ impl PreparedTask {
         let text = self.text(purpose, background, request, output_rule);
         let name = crate::chats::render_chat_name(&self.task.chat_name, cwd, &self.task, &crate::chats::new_chat_no());
         let started = startup::start_task(state.herdr.agent_host(), &state.launches,
-            Destination { workspace: &workspace.id, cwd: Some(cwd), title: &name, kind: self.task.agent.label() }, &self.preset, &self.task,
+            Destination { workspace: workspace.as_ref().map(|w| w.id.as_str()), cwd: Some(cwd), title: &name, kind: self.task.agent.label() }, &self.preset, &self.task,
             LaunchSelection { role: match purpose { Purpose::Node => LaunchRole::Business, Purpose::EndNode => LaunchRole::Standalone },
                 zone_id: Some(zone_id),
                 chat_name_rule: Some(&self.task.chat_name), input: Some(request.input.clone()), retro: None,

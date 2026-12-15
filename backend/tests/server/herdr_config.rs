@@ -158,6 +158,12 @@ fn assert_starts_with_backend(backend: &str) {
     assert!(joined.contains(target), "启动日志必须报告本次选择：\n{joined}");
 }
 
+// P49 / S6: an explicit selection must fail before listening, even if a
+// perfectly loadable alternative (including one named direct) is registered.
+#[cfg(windows)]
+#[path = "worker_config.rs"]
+mod worker_config;
+
 /// 测试失败或提前返回时也结束真实进程。
 struct KillOnDrop<'a>(&'a mut Child);
 

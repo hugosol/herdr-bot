@@ -24,6 +24,14 @@ async fn main() -> anyhow::Result<()> {
         );
     }
 
+    let sessions = Arc::new(herdr_bot::sessions::SessionsState::with_policy(
+        config.sessions.policy(),
+    ));
+    let (app, state) = herdr_bot::try_app_with_state(
+        &config,
+        Arc::new(herdr_bot::SystemPowerOff),
+        Arc::clone(&sessions),
+    )?;
     let listener = tokio::net::TcpListener::bind(&config.listen_addr)
         .await
         .with_context(|| format!("绑定监听地址失败：{}", config.listen_addr))?;
@@ -40,15 +48,19 @@ async fn main() -> anyhow::Result<()> {
         );
     }
     println!("[herdr-bot] 打包页面：{}", static_dir.display());
-    match config.herdr.backend {
-        herdr_bot::HerdrBackend::Tui => println!(
-            "[herdr-bot] Herdr Workspace：{}（tui：{}）",
-            config.herdr.workspace_name, config.herdr.executable.display()
-        ),
-        herdr_bot::HerdrBackend::App => println!(
-            "[herdr-bot] Herdr App Space：{}（app：{}，core：{}）",
-            config.herdr.workspace_name, config.herdr.app_executable.display(), config.herdr.core_executable.display()
-        ),
+    if let Some(host) = &config.agent_host {
+        println!("[herdr-bot] AgentHost：{}", host.active);
+    } else {
+        match config.herdr.backend {
+            herdr_bot::HerdrBackend::Tui => println!(
+                "[herdr-bot] Herdr Workspace：{}（tui：{}）",
+                config.herdr.workspace_name, config.herdr.executable.display()
+            ),
+            herdr_bot::HerdrBackend::App => println!(
+                "[herdr-bot] Herdr App Space：{}（app：{}，core：{}）",
+                config.herdr.workspace_name, config.herdr.app_executable.display(), config.herdr.core_executable.display()
+            ),
+        }
     }
     println!(
         "[herdr-bot] 会话窗口：在线 {} 秒、离线保留 {} 秒",
@@ -92,17 +104,6 @@ async fn main() -> anyhow::Result<()> {
         );
     }
 
-    // 会话表由主入口持有：同一份表既要交给应用，也要交给后台过期扫描，因此不用 `herdr_bot::app`
-    // 的内部空表。监听已经绑定成功，从这里开始按固定节奏把超时的在线会话翻为离线。
-    // 两个窗口只在这里从启动期配置读入一次（没有热加载），因此运行中改写文件不改变本实例的判定。
-    let sessions = Arc::new(herdr_bot::sessions::SessionsState::with_policy(
-        config.sessions.policy(),
-    ));
-    let (app, state) = herdr_bot::app_with_state(
-        &config,
-        Arc::new(herdr_bot::SystemPowerOff),
-        Arc::clone(&sessions),
-    );
     state.attach_listener(&listener).context("登记服务地址失败")?;
     // 时钟驱动的会话维护跟随进程的生命周期：句柄不保留（丢弃句柄只是让任务脱管，任务本身继续跑），
     // 服务器关停时随运行时一起结束。它同时负责「心跳过期 → 移出完成后关机监听」这一遍重判。

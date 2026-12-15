@@ -4,9 +4,11 @@ use std::path::PathBuf;
 use anyhow::{Context, Result, bail};
 use toml::{Table, Value};
 
-const FIELDS: [(&str, &str); 5] = [
+const FIELDS: [(&str, &str); 7] = [
     ("listen_addr", "core.server.listen_addr"),
     ("herdr", "core.herdr"),
+    ("node", "core.node"),
+    ("agent_host", "core.agent_host"),
     ("pi_durable", "core.chat.pi-durable"),
     ("values", "core.values"),
     ("proxy", "features.server.proxy"),
@@ -68,6 +70,14 @@ pub(super) fn into_runtime(mut table: Table) -> Result<(Table, BTreeMap<String, 
     for group in ["core", "features"] {
         if table.contains_key(group) { bail!("配置 {group} 含未知字段"); }
     }
+    if let Some(node) = table.get("node").cloned()
+        && let Some(Value::Table(durable)) = table.get_mut("pi_durable")
+    {
+        if durable.contains_key("node") {
+            bail!("配置 core.node 后请移除 core.chat.pi-durable.node，避免选择两个 Node 运行时");
+        }
+        durable.insert("node".into(), node);
+    }
     Ok((table, paths))
 }
 
@@ -81,6 +91,9 @@ pub(super) fn source_key(key: &str) -> String {
 }
 
 pub(super) fn from_runtime(mut table: Table) -> Table {
+    if table.contains_key("node") && let Some(Value::Table(durable)) = table.get_mut("pi_durable") {
+        durable.remove("node");
+    }
     for (field, key) in FIELDS {
         if let Some(value) = table.remove(field) { put(&mut table, key, value); }
     }

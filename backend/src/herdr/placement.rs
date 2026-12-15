@@ -52,7 +52,7 @@ pub(crate) struct DirectoryMapping<'a> {
 
 #[derive(Debug)]
 pub(crate) struct WorkspaceMapping {
-    pub workspace: Workspace,
+    pub workspace: Option<Workspace>,
     pub degradation: Option<Degradation>,
 }
 
@@ -93,6 +93,9 @@ impl<'a> Scenario<'a> {
 
 impl DirectoryMapping<'_> {
     pub(crate) async fn workspace(&self, herdr: &HerdrClient) -> Result<WorkspaceMapping, PlacementError> {
+        if herdr.placement_kind().is_none() {
+            return Ok(WorkspaceMapping { workspace: None, degradation: None });
+        }
         let name = self.directory.as_deref().and_then(|cwd| Path::new(cwd).file_name())
             .and_then(|name| name.to_str()).unwrap_or_else(|| herdr.workspace_name());
         automatic_workspace(herdr, name).await.map_err(Into::into)
@@ -141,7 +144,7 @@ async fn automatic_workspace(herdr: &HerdrClient, name: &str) -> Result<Workspac
         reason: format!("成功查询确认没有名为 “{name}” 的 {}。", herdr.workspace_kind()),
         strategy: format!("已改选配置的唯一默认 {}；工作目录不变。", herdr.workspace_kind()),
     });
-    Ok(WorkspaceMapping { workspace: Workspace { id: id.into(), label: label.into() }, degradation })
+    Ok(WorkspaceMapping { workspace: Some(Workspace { id: id.into(), label: label.into() }), degradation })
 }
 
 async fn recovery_directory<'a>(

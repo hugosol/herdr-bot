@@ -2,7 +2,7 @@
 use std::{
     collections::{HashMap, VecDeque},
     convert::Infallible,
-    ffi::{OsStr, OsString},
+    ffi::OsStr,
     io::{self, BufRead, BufReader, PipeWriter, Read, Write},
     os::windows::io::{AsHandle, AsRawHandle},
     path::{Path, PathBuf},
@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::{oneshot, watch};
 use windows_sys::Win32::{Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT}, System::Threading::{GetExitCodeProcess, GetProcessId, WaitForSingleObject}};
 
+use crate::node::resolve_node;
 use crate::{AppState, Config, chats, tasks::{Agent, TaskType, TriggerConfig}, config::PiDurableConfig, controllers::{rejected, rejected_owned, responses::HttpError}, files::{FileStore, PublishMode}, runs::launch::Binding, windows_owned_runtime::{StorageLease, WindowsOwnedRuntime}};
 
 // Readiness includes cold Node module loading, model setup, and opening SQLite.
@@ -1673,15 +1674,6 @@ fn merge_tools(rows: &mut Vec<ToolSummary>, summaries: Vec<ToolSummary>) {
 
 fn check_cli(cli: &Path) -> Result<(), Failure> {
     if cli.is_file() { Ok(()) } else { Err(FailureCode::CliNotFound.failure()) }
-}
-
-fn resolve_node(node: &Path) -> Option<PathBuf> {
-    if node.is_absolute() { return Some(node.to_path_buf()); }
-    let mut name = OsString::from(node.as_os_str());
-    if node.extension().is_none() { name.push(OsStr::new(".exe")); }
-    std::env::split_paths(&std::env::var_os("PATH")?)
-        .filter(|directory| directory.is_absolute())
-        .map(|directory| directory.join(&name)).find(|candidate| candidate.is_file())
 }
 
 fn write_pipe(writer: &Mutex<Option<PipeWriter>>, bytes: &[u8]) -> io::Result<()> {
