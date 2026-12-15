@@ -30,6 +30,12 @@ pub(crate) trait LaunchProof: Send + Sync {
 }
 
 pub(crate) trait AgentTarget: LaunchProof {
+    /// Only a definitive local exit permits disposal without a host observation.
+    fn ended(&self) -> bool { false }
+    fn supports_focus(&self) -> bool { true }
+    /// A queued control must not cross into a later admission of the same process.
+    fn revoke_pending(&self) {}
+    fn for_next_admission(self: Arc<Self>) -> Option<Arc<dyn AgentTarget>> { self.target() }
     fn terminal(&self) -> Option<Terminal<'_>>;
 
     fn focus(&self) -> BoxFuture<'_, Result<(), HerdrError>>;

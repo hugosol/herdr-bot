@@ -128,9 +128,13 @@ impl ManagedRegistration {
         Self { target: Some(target), startup: Weak::new(), acknowledged: false }
     }
 
+    pub(crate) fn discard_ended_target(&mut self) {
+        if self.target.as_ref().is_some_and(|target| target.ended()) { self.target = None; }
+    }
+
     pub(crate) fn release_target(self) -> Option<Arc<dyn AgentTarget>> {
         self.revoke();
-        self.target.filter(|_| self.acknowledged)
+        self.target.filter(|target| self.acknowledged && !target.ended())?.for_next_admission()
     }
 
     pub(crate) fn acknowledge(&mut self) {
@@ -144,6 +148,7 @@ impl ManagedRegistration {
     }
 
     pub(crate) fn revoke(&self) {
+        if let Some(target) = &self.target { target.revoke_pending(); }
         if let Some(pending) = self.startup.upgrade() {
             pending.state.send_if_modified(|state| !std::mem::replace(&mut state.closed, true));
         }

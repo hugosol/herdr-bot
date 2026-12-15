@@ -384,7 +384,7 @@ impl SessionsState {
         let now = self.now();
         // 整次扫描在一把锁内完成：map 读写与广播发送都不跨 `.await`，广播顺序与可见变化的发生顺序一致。
         let mut inner = self.inner.lock().await;
-        inner.retired_targets.retain(|_, target| !policy.is_expired(target.released_at, now));
+        inner.retired_targets.retain(|_, target| !policy.is_expired(target.released_at, now) && !target.target.ended());
         let mut flipped = Vec::new();
         let mut expired = Vec::new();
         for (&generation, row) in inner.rows.iter_mut() {
@@ -392,6 +392,7 @@ impl SessionsState {
                 expired.push(generation);
                 continue;
             }
+            if let Some(managed) = &mut row.managed { managed.discard_ended_target(); }
             let online = policy.is_online(row.last_seen, now);
             if row.online == online {
                 continue;
@@ -451,10 +452,13 @@ impl SessionsState {
                 kind, cwd, pid: *pid, id: session_id, file: session_file.as_deref(),
             }).await {
                 Ok(_) => targets.push(Arc::clone(target)),
-                Err(crate::herdr::LaunchVerificationError::Ended) => {},
+                Err(crate::herdr::LaunchVerificationError::Ended) => return Err(crate::herdr::HerdrError::CommandFailed {
+                    command: "close", message: "已核验的目标进程已结束，未发送关闭命令".into(),
+                }),
                 Err(error) => return Err(error.into()),
             }
         }
+        if targets.is_empty() { return Err(crate::herdr::HerdrError::Unsupported("关闭未确认的目标")); }
         Ok(targets)
     }
 

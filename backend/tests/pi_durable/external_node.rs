@@ -34,21 +34,173 @@ if (process.argv.includes('--map-launch')) {
   const launch = {parent, request, expectedOutputs, end, input:resolved.value.input};
   const started = await call('start', {type:'nativeStartNode', ...launch});
   writeFileSync('started.json', JSON.stringify(started));
-  await new Promise(resolve => {
+  const waitFor = path => new Promise(resolve => {
     const watcher = watch('.', check);
-    function check() { if (existsSync('submit')) { watcher.close(); resolve(); } }
+    function check() { if (existsSync(path)) { watcher.close(); resolve(); } }
     check();
   });
+  await waitFor('submit');
   const submit = {type:'nativeSubmitNode', ...launch, chatId:started.value.chatId};
   const wrong = await call('wrong', {...submit, parent:{...parent, nodeId:'other'}});
   const first = await call('submit', {...submit, request:'replacement', expectedOutputs:['replacement'],
     input:{...launch.input, files:[]}});
   const replay = await call('replay', submit);
   writeFileSync('outcomes.json', JSON.stringify({wrong, first, replay}));
+  if (existsSync('control')) {
+    for (let index = 0; ; index++) {
+      await waitFor('close-' + index);
+      const reply = await call('close-' + index, {type:'nativeCloseNode', parent, chatId:started.value.chatId});
+      writeFileSync('result-' + index, JSON.stringify(reply));
+    }
+  }
   for await (const _ of lines) {}
 }
 await lines.return();
 "#;
+
+// S2/S3/S5/S6: P56/P57. The external workflow drives real submit and close
+// operations. Independent slot contents distinguish replacement and expansion;
+// even an affirmative close receipt is not proof of process exit.
+#[tokio::test]
+async fn p56_worker_loss_preserves_http_and_never_replays_node_close() {
+    let setup = SchedulerFixture::with_driver(SPLIT);
+    let path = |name: &str| setup.fixture.path(name);
+    let local = path("local/override.toml");
+    fs::write(&local, fs::read_to_string(&local).unwrap().replace("core.chat.pi-durable.node", "core.node")).unwrap();
+    let config = fs::read_to_string(&setup.source).unwrap().lines()
+        .filter(|line| !line.trim_start().starts_with("core.herdr.") && !line.contains("core.chat.pi-durable.node"))
+        .collect::<Vec<_>>().join("\n");
+    fs::write(&setup.source, format!("{config}\ncore.agent_host.active='own'\ncore.agent_host.implementations.own.entry='host.mts'\n")).unwrap();
+    fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("../agent-host/sdk.mjs"), path("sdk.mjs")).unwrap();
+    fs::write(path("host.mts"), r#"
+        import {launchInTerminal} from './sdk.mjs';
+        import {existsSync, readFileSync, appendFileSync, writeFileSync} from 'node:fs';
+        appendFileSync('loads', process.pid + '\n');
+        if (existsSync('hold')) {
+            writeFileSync('held', '');
+            while (existsSync('hold')) await new Promise(resolve => setTimeout(resolve, 10));
+        }
+        export default {
+          launch(request) {
+            const target = {slot:'owned', generation:process.pid};
+            writeFileSync('slot', JSON.stringify(target));
+            return {...launchInTerminal(request, process.execPath, ['../native.mjs']), target};
+          },
+          close(target, config, {pid}) {
+            const slot = JSON.parse(readFileSync('slot'));
+            appendFileSync('checks', pid + '\n');
+            if (slot.slot !== target.slot || slot.generation !== target.generation || slot.neighbor ||
+                pid !== JSON.parse(readFileSync('zone/agent')).pid) return false;
+            appendFileSync('effects', pid + '\n');
+            if (slot.interrupt) {
+                writeFileSync('closing', '');
+                return new Promise(() => {});
+            }
+            if (slot.exit) writeFileSync('zone/exit', '');
+            return true;
+          }
+        };
+    "#).unwrap();
+    fs::write(path("native.mjs"), r#"
+        import {writeFileSync, watch} from 'node:fs';
+        watch('.', (_, file) => { if (file === 'exit') process.exit(0); });
+        writeFileSync('agent', JSON.stringify({pid:process.pid, launchId:process.env.HERDR_BOT_LAUNCH_ID,
+            agentType:'omp', cwd:process.cwd()}));
+        setTimeout(() => process.exit(1), 30000);
+    "#).unwrap();
+    fs::write(path("meta-data/task-options.toml"), fs::read_to_string(test_metadata_file()).unwrap()
+        .replace("openai-codex/gpt-6.2-sol", "fixture/mechanical")).unwrap();
+    let mut definition = setup.definition(WORK);
+    definition["nodes"]["work"]["auto_close"] = json!(true);
+    fs::write(&setup.map, definition.to_string()).unwrap();
+    fs::write(path("zone/control"), "").unwrap();
+    let server = setup.start().await;
+    let addr = server.addr();
+    let preview = post_json_over_tcp(addr, PREVIEW, &options(REQUEST).to_string()).await;
+    let chat = approve(&server, &launch_commit_path(&preview)).await["chat"].clone();
+    let manager = OwnedNode::open(&chat);
+    let report = script_evidence(&setup, "agent").await;
+    let agent = OwnedNode::open(&report);
+    let mut receiver = input_receiver::Receiver::start().await;
+    let id = "owned-omp";
+    let identity = json!({"sessionId":id,"kind":"launch_identity","data":report});
+    body(post_json_over_tcp(addr, "/api/sessions/events", &identity.to_string()).await, 200);
+    let registration = ChatCredentials::register(addr, id, json!({"agentType":"omp","cwd":report["cwd"],
+        "pid":report["pid"],"launch":{"launchId":report["launchId"]},"business":true,"inputPort":receiver.port()})).await;
+    assert_eq!(registration.event(addr, "heartbeat", None).await.status, 200);
+    let started = script_evidence(&setup, "started.json").await;
+    assert_eq!(started["value"]["chatId"], registration.chat_id, "{started}");
+    let slot: Value = serde_json::from_slice(&fs::read(path("slot")).unwrap()).unwrap();
+    let worker = OwnedNode::open(&json!({"pid":slot["generation"]}));
+    assert_ne!(unsafe { TerminateProcess(worker.0.as_raw_handle(), 1) }, 0);
+    worker.assert_exited().await;
+    fs::write(path("zone/submit"), "").unwrap();
+    assert_eq!(receiver.next().await.accept(&registration)["sessionId"], id);
+    assert_eq!(script_evidence(&setup, "outcomes.json").await["first"]["ok"], true);
+    assert_eq!(fs::read_to_string(path("loads")).unwrap().lines().count(), 1);
+    // A same-process fork needs a new registration and proof of possession;
+    // a stale heartbeat cannot make even the same host target actionable.
+    assert_eq!(registration.event(addr, "unregister", None).await.status, 200);
+    let switched = ChatCredentials::register(addr, "fork", json!({
+        "agentType":"omp", "cwd":report["cwd"], "pid":report["pid"], "business":true,
+        "forkSources":[{"kind":"fork","sessionId":"fork","parentSessionId":id}]
+    })).await;
+    assert_eq!(registration.chat_id, switched.chat_id);
+    assert!(registration.token != switched.token);
+    assert_eq!(registration.event(addr, "heartbeat", None).await.status, 401);
+    fs::write(path("zone/close-0"), "").unwrap();
+    assert_eq!(script_evidence(&setup, "result-0").await["ok"], false);
+    assert!(!path("checks").exists());
+    assert_eq!(switched.event(addr, "heartbeat", None).await.status, 200);
+    // Revoke the authorizing registration during the first rebuild. Even
+    // a newly acknowledged registration for this same PID cannot release
+    // an old operation that was still waiting for a Worker.
+    fs::write(path("hold"), "").unwrap();
+    fs::write(path("zone/close-1"), "").unwrap();
+    assert!(crate::common::wait_until(WAIT, || path("held").exists()).await);
+    assert_eq!(switched.event(addr, "unregister", None).await.status, 200);
+    let back = ChatCredentials::register(addr, id, json!({
+        "agentType":"omp", "cwd":report["cwd"], "pid":report["pid"], "business":true
+    })).await;
+    assert_eq!(back.event(addr, "heartbeat", None).await.status, 200);
+    fs::remove_file(path("hold")).unwrap();
+    assert_eq!(script_evidence(&setup, "result-1").await["ok"], false);
+    assert!(!path("checks").exists(), "a new native admission released an old close");
+    let current_worker = || {
+        let loads = fs::read_to_string(path("loads")).unwrap();
+        let pid: u32 = loads.lines().last().unwrap().parse().unwrap();
+        OwnedNode::open(&json!({"pid":pid}))
+    };
+    let replacement = current_worker();
+    let mut changed = slot.clone();
+    changed["generation"] = json!(0);
+    let mut expanded = slot.clone();
+    expanded["neighbor"] = json!(true);
+    let mut interrupted = slot.clone();
+    interrupted["interrupt"] = json!(true);
+    let mut exit = slot.clone();
+    exit["exit"] = json!(true);
+    for (index, state) in (2..).zip([changed, expanded, interrupted, slot.clone(), exit, slot]) {
+        fs::write(path("slot"), state.to_string()).unwrap();
+        fs::write(path(&format!("zone/close-{index}")), "").unwrap();
+        if index == 4 {
+            assert!(crate::common::wait_until(WAIT, || path("closing").exists()).await);
+            assert_ne!(unsafe { TerminateProcess(replacement.0.as_raw_handle(), 1) }, 0);
+            replacement.assert_exited().await;
+        }
+        let receipt = script_evidence(&setup, &format!("result-{index}")).await;
+        assert_eq!(receipt["ok"], index == 6, "{index}: {receipt}");
+        if index == 6 { agent.assert_exited().await; }
+        let effects = fs::read_to_string(path("effects")).unwrap_or_default();
+        assert_eq!(effects, format!("{}\n", report["pid"]).repeat([0, 0, 1, 2, 3, 3][index - 2]));
+    }
+    assert_eq!(fs::read_to_string(path("checks")).unwrap().lines().count(), 5);
+    assert_eq!(fs::read_to_string(path("loads")).unwrap().lines().count(), 3);
+    receiver.assert_empty();
+    let last = current_worker();
+    release(server, chat, manager).await;
+    last.assert_exited().await;
+}
 
 #[tokio::test]
 async fn split_dispatch_uses_the_started_attempt_and_current_receiver() {

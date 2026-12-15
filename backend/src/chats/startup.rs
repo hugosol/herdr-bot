@@ -187,7 +187,7 @@ pub(crate) async fn restore(
     let effect = start(host, &destination, &args, &launch, &connect_bot_entrypoint, &mut |_| ready(())).await
         .map_err(|(error, effect)| failed(RestoreFailure::Start(error), effect))?;
     let native = launch.restored().await.map_err(|error| failed(RestoreFailure::Confirm(error), effect))?;
-    let target = launch.target();
+    let target = launch.target().filter(|target| target.supports_focus());
     if let Some(target) = &target {
         if let Err(error) = target.focus().await {
             if let Ok(stamp) = launch.admission_stamp(chat_id) {

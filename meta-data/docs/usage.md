@@ -90,6 +90,16 @@ export default defineAgentHost({
 - [client.js](../../agent-host/examples/client.js) 示范使用自有客户端。将 `config.port` 设为受信任的本机启动服务端口。该服务接收 `POST /launch` 的五项请求，按 `agent` 选择程序，透传参数、环境、目录及标题，创建独立进程并返回 `{"pid":数字}`。只将本次启动服务实际创建的 agent PID 交给 `startedProcess`，不能用会话自报值、旧 PID 或外层启动器 PID 代替。后端独立持有和核对进程句柄，再确认原生身份与接入。请求和环境不得记录或转发到不受信任的地址。
 - 确定没有启动时可返回 `{ effect: 'not_started' }`；回执丢失时返回 `{ effect: 'unknown' }`，不要自动重试。仅返回 `started` 不提供进程证明，不能完成受管接入。
 
+### Worker 中断与可选控制
+
+Worker 意外退出、通信中断或请求超时后，当前操作不会自动重放。下次明确发起启动、定位或关闭时，后端使用本次选中的入口和配置按需重建。**每次后端运行最多重建 3 次**，初始化失败也消耗一次，成功不会归零。耗尽后会提示「AgentHost Worker 重建预算已耗尽」，检查入口和配置后再重启后端。不要因为回执丢失就再次启动或关闭；先核对原进程。已有接入的状态上报和直接 HTTP 投递不经过 Worker。
+
+宿主可在启动结果中附加私有 `target`（非空 JSON 数据）。需要分步启动时，使用 `launch(request, config, bind)` 的第三个参数：先 `bind({target})`，取得可信的本次新进程后再 `bind({pid})`，也可一次绑定两项。首次绑定固定；仅有目标、不确定的回执或会话自报的 PID 不能证明进程归属。只有明确知道前台启动器承载实际 agent 时才可随 `pid` 声明 `allowDescendants: true`，后端还会核验进程关系。
+
+实现可以选择提供 `focus(target, config, {pid})` 或 `close(target, config, {pid})`。`pid` 是启动时已核验的前台进程。不要依赖上一次调用的内存对象；每次都应重新读取宿主状态，核对实例、目标、进程归属及操作范围。目标已替换、归属不明或关闭会影响相邻工作时，返回 `false`，不执行操作。只有确认成功才返回 `true`；结果未知时抛出异常。关闭回执本身不证明进程退出。
+
+私有目标仅在本次服务中保留，不进入历史。原生身份切换须重新登记并确认新凭据。后端重启后不接管旧目标，不恢复登记、输入端口、凭据或当前业务授权；历史仍可读取，明确 Resume 会另行启动。
+
 ## pi-durable 的本机认证
 
 裸连 Chat 使用公共 `core.node` 以及 `[core.chat.pi-durable]` 的 `auth_file` 和 `data_directory`。原有部署可保留 `core.chat.pi-durable.node`；改用公共 Node 时删除旧的 `node` 字段，不要同时配置两处。路径遵循上文的本机 TOML 覆盖、相对路径和 `${core.roots.*}` 引用规则。按[构建与运行](../../README.cn.md#构建与运行)生成 `pi-durable/dist/cli.mjs`，部署到 `${core.roots.project}` 下的同一相对路径。运行时无需 `node_modules`。当前宿主要求 Node `24.18.0`，锁定 `@earendil-works/pi-durable`、`@earendil-works/pi-coding-agent` 和 `@earendil-works/pi-ai` `1.10.0`。
