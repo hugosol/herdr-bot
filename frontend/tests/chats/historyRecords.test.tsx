@@ -294,7 +294,7 @@ it('AH21 Resume 接入超时仍可检查终端和历史，不重放初始指示'
   expect(screen.queryByTestId('session-card')).not.toBeInTheDocument()
 })
 
-it('offers actions per record, blocks Resume during retained registration and sends only the selected record afterward', async () => {
+it('AH31 offers actions per record, blocks Resume during retained registration and sends only the selected record afterward', async () => {
   const resumeRequests: unknown[] = []
   mockHistoryFetch(async (url: string, init?: RequestInit) => {
     if (url === '/api/chats/history?page=1') return Response.json({ ...page, sessions: [page.sessions[0], page.sessions[1]] })

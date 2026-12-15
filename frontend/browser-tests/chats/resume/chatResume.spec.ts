@@ -1,11 +1,13 @@
 import { expect, test } from '@playwright/test'
 import fs from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { currentSnapshot } from '../history/zoneHistoryLaunch'
 import path from 'node:path'
 import { historyCatalog, historyChat, registerChat, retireChat, startServer, type E2EServer } from '../../support/support'
 
 // S1/P20/P24: real page receives backend failures, not client-side fabricated
 // success. Each external fault remains on the production adapter path.
-test('delivered mobile page reports the selected record mismatch without trying another record', async ({ page }) => {
+test('AH31 delivered mobile page reports the selected record mismatch without trying another record', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   server = await startServer({ herdr: {} })
   const cwd = server.cwd
@@ -124,26 +126,52 @@ for (const configured of [false, true]) {
   })
 }
 
-for (const agent of ['omp', 'pi'] as const) {
-  test(`AH20 ${agent} deleted cwd renders configured directory degradation and actual directory without rewriting history`, async ({ page }) => {
+// S1/S2: distinguish all five choices on the delivered page. The real
+// installed process and the second Resume after restoration are checked at S6.
+for (const [agent, tier, reason] of [
+  ['pi', 'original', null],
+  ['pi', 'header', '原生会话文件头目录'],
+  ['pi', 'main', '主工作树'],
+  ['pi', 'zone', '原 zone 当前绑定目录'],
+  ['pi', 'global', '全局缺省恢复目录'],
+  ['omp', 'global', '全局缺省恢复目录'],
+] as const) {
+  test(`AH20 AH31 ${agent} ${tier} Resume reports the selected directory without rewriting history`, async ({ page }) => {
     server = await startServer({ herdr: { workspaces: [
       { workspace_id: 'w-original', label: 'Original workspace' },
       { workspace_id: 'w-default', label: 'bot-playground' },
       { workspace_id: 'w-focused', label: 'Focused decoy', focused: true },
     ] } })
     const root = path.dirname(server.configPath)
-    const deleted = path.join(root, 'deleted historical checkout')
-    fs.mkdirSync(deleted)
-    fs.rmdirSync(deleted)
-    const actual = path.join(root, 'global resume directory')
-    fs.writeFileSync(server.localConfigPath, `sessions.default_resume_directory = '${actual}'\n` + fs.readFileSync(server.localConfigPath, 'utf8'))
-    fs.mkdirSync(actual)
+    const dirs = { original: path.join(root, 'historical checkout'), header: path.join(root, 'native cwd'),
+      main: path.join(root, 'main'), zone: path.join(root, 'rebound'), global: path.join(root, 'global resume directory') }
+    const actual = dirs[tier]
+    fs.mkdirSync(dirs.global)
+    if (tier !== 'global') fs.mkdirSync(dirs.zone)
+    if (tier === 'original' || tier === 'header') fs.mkdirSync(dirs.header)
+    if (tier === 'original') fs.mkdirSync(dirs.original)
+    if (tier === 'main') {
+      const git = (...args: string[]) => execFileSync('git', args, { cwd: dirs.main, windowsHide: true })
+      fs.mkdirSync(dirs.main)
+      git('init', '--quiet')
+      git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'commit.gpgSign=false', 'commit', '--allow-empty', '-m', 'fixture')
+      git('worktree', 'add', '--detach', dirs.original)
+      fs.rmSync(dirs.original, { recursive: true })
+    }
+    fs.writeFileSync(path.join(root, 'zones.json'), JSON.stringify({ zones: [
+      { id: 'repo', path: dirs.main }, { id: 'original-zone', path: dirs.zone },
+    ] }))
+    fs.writeFileSync(server.localConfigPath, `sessions.default_resume_directory = '${dirs.global}'\n` + fs.readFileSync(server.localConfigPath, 'utf8'))
     const native = path.join(root, 'preserved native conversation.jsonl')
     const id = `${agent}-deleted-cwd-exact-native`
-    const nativeBytes = `${JSON.stringify({ type: 'session', version: 3, id, cwd: deleted })}\n`
+    const nativeBytes = `${JSON.stringify({ type: 'session', version: 3, id, cwd: dirs.header })}\n`
     fs.writeFileSync(native, nativeBytes)
     const historyFile = path.join(root, 'session-history.json')
-    const bytes = `  ${JSON.stringify(historyCatalog([historyChat({ sessionId: id, sessionName: 'Deleted cwd history', agentType: agent, cwd: deleted, sessionFile: native, firstRecordedAt: 123 }, { memo: 'Keep exact bytes' })]))}\n`
+    const record = historyChat({ sessionId: id, sessionName: 'Deleted cwd history', agentType: agent, cwd: dirs.original,
+      sessionFile: native, firstRecordedAt: 123 }, { memo: 'Keep exact bytes' })
+    const launchOptions = { agent, taskType: 'normal', role: 'standalone', zoneId: 'original-zone',
+      trigger: { model: 'default', thinking: 'default', prompt: 'never replay' }, providerModel: null, suite: null }
+    const bytes = `  ${JSON.stringify(historyCatalog([{ ...record, launchOptions }]))}\n`
     fs.writeFileSync(historyFile, bytes)
     await server.restart()
     server.setHerdrBehavior({ default_cwd: root, native_session: { agent, source: `herdr:${agent}`, kind: 'path', value: native } })
@@ -158,7 +186,9 @@ for (const agent of ['omp', 'pi'] as const) {
     const result = await reply.json()
     expect(result.outcome).toBe('restored')
     expect(path.resolve(result.actualCwd).toLowerCase()).toBe(path.resolve(actual).toLowerCase())
-    await expect(row.getByRole('status')).toContainText(`原工作目录不可用，已在全局缺省恢复目录 \`${result.actualCwd}\` 恢复。`)
+    expect((await currentSnapshot(server)).sessions).toMatchObject([{ chatId: record.chatId, sessionId: id, agentType: agent, online: true }])
+    if (reason) await expect(row.getByRole('status')).toContainText(`原工作目录不可用，已在${reason} \`${result.actualCwd}\` 恢复。`)
+    else await expect(row.getByRole('status')).not.toContainText('原工作目录不可用')
     await expect(row.getByRole('status')).toContainText('默认 Workspace')
     const calls = server.herdrCalls()
     const tab = calls.find(c => c.kind === 'tab_create')!
