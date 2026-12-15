@@ -3,7 +3,7 @@ import { postChatAgent, registerChat, startLoopbackHttpServer, startServer } fro
 
 // AH06: the packaged page must consume both the initial snapshot and live
 // increments. A short round can change the sequence without changing state.
-test('AH06 接入可投递性与轮次来自公开快照和增量，不探测或发送', async ({ page }) => {
+test('AH06 AH11 接入可投递性与轮次来自公开快照和增量，不探测或发送', async ({ page }) => {
   const server = await startServer({ safeShutdown: true })
   let requests = 0
   const receiver = await startLoopbackHttpServer((_request, response) => {
@@ -40,7 +40,18 @@ test('AH06 接入可投递性与轮次来自公开快照和增量，不探测或
     await expect(card.getByText('等待用户输入', { exact: true })).toBeVisible()
     await report('heartbeat', 'awaiting-input', 2)
     await expect(card.getByText('2', { exact: true })).toBeVisible()
+    await report('heartbeat', 'awaiting-input', 2)
     await expect(observer.getByText('0', { exact: true })).toBeVisible()
+    // Observe a later SSE event before judging the duplicate heartbeat.
+    const update = await postChatAgent(server, '/api/sessions/events', online, {
+      kind: 'state', data: { value: 'working', roundSequence: 1 },
+    })
+    expect(update.status).toBe(200)
+    await expect(observer.getByText('工作中', { exact: true })).toBeVisible()
+    await expect(observer.getByText('不可投递', { exact: true })).toBeVisible()
+    await expect(observer.getByRole('img', { name: '在线' })).toBeVisible()
+    await expect(card.getByText('2', { exact: true })).toBeVisible()
+    await expect(card.getByText('等待用户输入', { exact: true })).toBeVisible()
     await expect(card.getByRole('textbox')).toHaveCount(0)
     await expect(card.getByRole('button', { name: /发送/ })).toHaveCount(0)
     expect(requests).toBe(0)
