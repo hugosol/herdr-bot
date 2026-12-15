@@ -1,6 +1,6 @@
 //! Public App/core CLI stand-in for the launch matrix. The test owns both
 //! surfaces; only the actual Rust backend interprets their output.
-use super::{behavior, data_dir, fail, flag, output, read_records, record, usage, wait_at_gate};
+use super::{behavior, data_dir, fail, flag, output, read_records, record, usage};
 use serde_json::{Value, json};
 
 pub(super) fn socket() -> String {
@@ -103,6 +103,9 @@ pub(super) fn dispatch(args: &[String]) {
             publish_binding(&tab["options"]["argv"], &tab["terminal"], behavior()["launch_pid"].as_u64().unwrap_or(43127));
             record("app-tabs.jsonl", tab.clone());
             record("app-started.jsonl", json!({"terminal":tab["terminal"],"agent":tab["options"]["argv"][8]}));
+            if flag(&behavior(), "lose_app_tab_reply") {
+                std::process::exit(1);
+            }
             output(tab);
         }
         ["get", terminal, "--json"] => {
@@ -124,32 +127,7 @@ pub(super) fn dispatch(args: &[String]) {
                     "argv":tab["options"]["argv"],"cwd":tab["options"]["folder"],"state":"live","pid":behavior()["launch_pid"].as_u64().unwrap_or(43127)}));
             }
         }
-        ["send", "--json", terminal, "--", text] => {
-            require_bound_core();
-            assert!(tabs().iter().any(|t| t["terminal"] == *terminal));
-            let mut call = json!({"kind":"core_send","terminal":terminal,"text":text,"coreSocket":std::env::var("HC_SOCKET").unwrap()});
-            if let Ok(raw) = std::fs::read(data_dir().join("observe-app-send.json")) {
-                let files: Vec<std::path::PathBuf> = serde_json::from_slice(&raw).unwrap();
-                call["observedFiles"] = json!(files.iter().map(|file| {
-                    std::fs::read_to_string(file).ok()
-                }).collect::<Vec<_>>());
-            }
-            record("calls.jsonl", call);
-            let behavior = behavior();
-            wait_at_gate(&behavior, "prompt_gate", text);
-            if flag(&behavior, "block_prompt") {
-                eprintln!("{}", json!({"error":{"kind":"blocked","message":"controlled core modal"}}));
-                std::process::exit(9);
-            }
-            if flag(&behavior, "fail_app_send") {
-                fail("blocked", "controlled App refused the input before sending");
-            }
-            if flag(&behavior, "fail_prompt") {
-                fail("core_send_rejected", "controlled core rejected the input");
-            }
-            record("submitted.jsonl", json!({"terminal":terminal,"text":text}));
-            output(json!({"turn":0,"started":behavior["started"].as_bool().unwrap_or(true),"status":"idle"}));
-        }
+        ["send", ..] => super::reject_terminal_input("core_send"),
         _ => usage(args),
     }
 }

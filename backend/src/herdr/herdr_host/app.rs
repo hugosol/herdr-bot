@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
 use super::{AgentHost, AgentLaunchEffect, AgentTarget, HerdrError, LaunchRequest, LaunchResult,
-    LaunchVerificationError, NavigationTarget, OwnerEvidence, StartError, Terminal, WorkspaceKind};
+    LaunchProof, LaunchVerificationError, NavigationTarget, OwnerEvidence, StartError, Terminal, WorkspaceKind};
 use crate::herdr::{NativeSession, app::{AppHost, AppTerminal}, client::nonempty, identity::native_error, launch};
 
 struct AppTarget {
@@ -18,19 +18,17 @@ impl AgentHost for AppHost {
             let mut effect = AgentLaunchEffect::NotStarted;
             let (tab, terminal) = self.create(workspace, request.cwd, request.title, request.kind,
                 request.args, request.bootstrap, &mut effect).await.map_err(|error| (StartError::Tab(error), effect))?;
-            let target: Arc<dyn AgentTarget> = Arc::new(AppTarget {
+            let target = Arc::new(AppTarget {
                 host: self, location: NavigationTarget::new(workspace, tab), terminal,
             });
-            (request.on_target)(&target).await;
-            Ok((target, effect))
+            (request.on_bound)(target).await;
+            Ok(effect)
         })
     }
 }
 
-impl AgentTarget for AppTarget {
-    fn terminal(&self) -> Option<Terminal<'_>> {
-        Some(Terminal { kind: WorkspaceKind::Space, location: &self.location, agent_name: None })
-    }
+impl LaunchProof for AppTarget {
+    fn target(self: Arc<Self>) -> Option<Arc<dyn AgentTarget>> { Some(self) }
 
     fn verify<'a>(&'a self, owner: OwnerEvidence<'a>) -> BoxFuture<'a, Result<NativeSession, LaunchVerificationError>> {
         Box::pin(async move {
@@ -46,6 +44,12 @@ impl AgentTarget for AppTarget {
             }
             owner.reported_identity().await
         })
+    }
+}
+
+impl AgentTarget for AppTarget {
+    fn terminal(&self) -> Option<Terminal<'_>> {
+        Some(Terminal { kind: WorkspaceKind::Space, location: &self.location, agent_name: None })
     }
 
     fn focus(&self) -> BoxFuture<'_, Result<(), HerdrError>> {

@@ -1,6 +1,3 @@
-use std::sync::Arc;
-use super::AgentTarget;
-
 /// Herdr 控制失败：每个类别都说明失败发生在哪个控制步骤，不把未知说成确定。
 #[derive(Debug, Clone)]
 pub enum HerdrError {
@@ -92,7 +89,7 @@ impl HerdrError {
 
 pub(crate) enum StartError {
     Tab(HerdrError),
-    Agent { target: Arc<dyn AgentTarget>, error: HerdrError },
+    Agent(HerdrError),
 }
 
 pub(crate) enum LaunchVerificationError {

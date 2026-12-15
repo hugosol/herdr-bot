@@ -1801,6 +1801,23 @@ async fn launch_boundary_keeps_started_when_host_cannot_ready_agent() {
     assert_eq!(effect, ChatLaunchEffect::Started);
 }
 
+// S2: after authenticated admission and readiness, losing terminal control
+// cannot disable the independent connect-bot receiver or reroute the input.
+#[tokio::test(flavor = "multi_thread")]
+async fn admitted_task_delivers_once_when_the_launch_terminal_becomes_unavailable() {
+    let inputs = input_fixture("lost terminal control").await;
+    inputs.herdr.set_behavior(json!({"disconnect_control_after_ready":true}));
+    let result = create_with(&inputs, input_task(None, ""), "direct only", "succeeded").await;
+    assert_eq!(result["agentStartOutcome"], "started");
+    assert_eq!(result["inputSubmitted"], true);
+    let requests = calls_of_kind(&inputs.herdr, "connect_input");
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0]["input"], "direct only");
+    assert_eq!(requests[0]["chatId"], result["chatId"]);
+    assert_eq!(calls_of_kind(&inputs.herdr, "agent_start").len(), 1);
+    assert!(calls_of_kind(&inputs.herdr, "agent_prompt").is_empty());
+}
+
 // App creates the Tab and starts the program in the same operation. A later
 // failed core observation must not erase the successful bootstrap spawn.
 #[tokio::test(flavor = "multi_thread")]
@@ -1823,7 +1840,11 @@ async fn launch_boundary_keeps_app_spawn_when_core_observation_fails() {
 
     let status = creation(&server, &id).await;
     assert_eq!(status["failure"]["stage"], "tab");
-    assert!(status["failure"]["message"].as_str().unwrap().contains("controlled core observation failure"));
+    let message = status["failure"]["message"].as_str().unwrap();
+    assert!(message.contains("controlled core observation failure"));
+    assert_eq!(status["agentStartOutcome"], "started");
+    assert!(status.get("paneId").is_none());
+    assert!(message.contains("agent 已启动"), "{message}");
     let tabs = common::read_json_lines(&host.path().join("app-tabs.jsonl"));
     let agents = common::read_json_lines(&host.path().join("app-started.jsonl"));
     assert_eq!(tabs.len(), 1);

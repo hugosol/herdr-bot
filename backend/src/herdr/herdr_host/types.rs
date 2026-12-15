@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
 
-use super::{AgentTarget, HerdrError, LaunchVerificationError, StartError};
+use super::{HerdrError, LaunchProof, LaunchVerificationError, StartError};
 use crate::herdr::{CreatedTab, NativeSession, launch::{Bootstrap, reported_native_session}};
 
 /// The agent process effect, separate from placement or readiness.
@@ -47,7 +47,7 @@ pub(crate) struct LaunchRequest<'a> {
     pub kind: &'a str,
     pub args: &'a [String],
     pub bootstrap: Bootstrap<'a>,
-    pub on_target: &'a mut (dyn FnMut(&Arc<dyn AgentTarget>) -> BoxFuture<'a, ()> + Send),
+    pub on_bound: Box<dyn FnOnce(Arc<dyn LaunchProof>) -> BoxFuture<'a, ()> + Send + 'a>,
 }
 
 impl<'a> LaunchRequest<'a> {
@@ -56,7 +56,7 @@ impl<'a> LaunchRequest<'a> {
     }
 }
 
-pub(crate) type LaunchResult = Result<(Arc<dyn AgentTarget>, AgentLaunchEffect), (StartError, AgentLaunchEffect)>;
+pub(crate) type LaunchResult = Result<AgentLaunchEffect, (StartError, AgentLaunchEffect)>;
 
 /// Facts reported by the session, not proof that it owns the terminal.
 #[derive(Clone, Copy)]

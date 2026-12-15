@@ -4,7 +4,7 @@
 use std::{future::{Future, ready}, sync::Arc, time::Instant};
 
 use crate::{
-    herdr::{AgentTarget, HerdrError, NativeSession,
+    herdr::{AgentTarget, HerdrError,
         herdr_host::{AgentHost, LaunchRequest, LaunchResult, StartError, Terminal},
         launch::{Launch, LaunchRole, Launches}, placement::WorkspaceTarget},
     tasks::{Task, catalog::ResolvedPreset},
@@ -45,13 +45,13 @@ async fn start<F: Future<Output = ()> + Send>(
     host.launch(LaunchRequest {
         workspace: Some(destination.workspace), cwd: destination.cwd, title: destination.title,
         kind: destination.kind, args, bootstrap: launch.bootstrap(connect_bot_entrypoint),
-        on_target: &mut |target| {
-            launch.bind_target(Arc::clone(target));
-            match target.terminal() {
+        on_bound: Box::new(|proof| {
+            launch.bind_proof(proof);
+            match launch.target().as_ref().and_then(|target| target.terminal()) {
                 Some(terminal) => Box::pin(progress(Progress::Tab(terminal))),
                 None => Box::pin(ready(())),
             }
-        },
+        }),
     }).await
 }
 
@@ -67,8 +67,7 @@ pub(crate) struct StartedTask {
     launch: Launch,
     deadline: Instant,
     chat_id: String,
-    pub(crate) target: Arc<dyn AgentTarget>,
-    pub(crate) identity: NativeSession,
+    pub(crate) cwd: String,
 }
 
 pub(crate) async fn start_task<F: Future<Output = ()> + Send>(
@@ -108,17 +107,14 @@ pub(crate) async fn start_task<F: Future<Output = ()> + Send>(
         kind: TaskStartFailure::Start(StartError::Tab(error)), admitted: None, effect: ChatLaunchEffect::NotStarted,
     })?;
     let failed = |kind, effect| {
-        let (verified_start, admitted) = launch.start_evidence();
-        // A verified native owner is proof even before Chat admission.
-        let effect = if verified_start { ChatLaunchEffect::Started } else { effect };
-        TaskStartError { kind, effect, admitted }
+        TaskStartError { kind, effect: launch.start_effect(effect), admitted: launch.admitted_session() }
     };
-    let (target, effect) = start(host, &destination, &args, &launch, connect_bot, &mut progress).await
+    let effect = start(host, &destination, &args, &launch, connect_bot, &mut progress).await
         .map_err(|(error, effect)| failed(TaskStartFailure::Start(error), effect))?;
     let deadline = launch.readiness_deadline();
-    progress(Progress::Started(effect)).await;
-    let (identity, chat_id) = launch.admitted(deadline).await.map_err(|error| failed(TaskStartFailure::Admission(error), effect))?;
-    Ok(StartedTask { launch, deadline, chat_id, target, identity })
+    progress(Progress::Started(launch.start_effect(effect))).await;
+    let (cwd, chat_id) = launch.admitted(deadline).await.map_err(|error| failed(TaskStartFailure::Admission(error), effect))?;
+    Ok(StartedTask { launch, deadline, chat_id, cwd })
 }
 
 impl StartedTask {
@@ -137,23 +133,31 @@ impl StartedTask {
     pub(crate) fn skill_args(&self) -> &str { self.launch.options().skill_args.as_deref().unwrap_or_default() }
 
     pub(crate) async fn warn_initial_input(&self, message: &str) {
-        self.launch.warn_initial_input(message).await;
+        if let Ok(stamp) = self.launch.admission_stamp(&self.chat_id) {
+            self.launch.sessions().warn_initial_input(stamp, message).await;
+        }
     }
 
     pub(crate) async fn submit_initial(&self, input: crate::sessions::input::Input<'_>) -> Result<crate::sessions::input::Receipt, crate::sessions::input::InputError> {
-        self.launch.submit_initial(self.target.as_ref(), input).await
+        let stamp = self.launch.admission_stamp(&self.chat_id).map_err(|_| crate::sessions::input::InputError::Unavailable)?;
+        self.launch.sessions().send_initial(stamp, input).await
     }
 }
 
-pub(crate) enum RestoreError {
-    Start { error: StartError, effect: ChatLaunchEffect },
-    Unconfirmed { target: Arc<dyn AgentTarget>, detail: String },
-    Confirm { target: Arc<dyn AgentTarget>, error: HerdrError },
-    Focus { target: Arc<dyn AgentTarget>, error: HerdrError },
+pub(crate) struct RestoreError {
+    pub(crate) kind: RestoreFailure,
+    pub(crate) target: Option<Arc<dyn AgentTarget>>,
+    pub(crate) effect: ChatLaunchEffect,
+}
+
+pub(crate) enum RestoreFailure {
+    Start(StartError),
+    Confirm(HerdrError),
+    Focus(HerdrError),
 }
 
 pub(crate) struct Restored {
-    pub(crate) target: Arc<dyn AgentTarget>,
+    pub(crate) target: Option<Arc<dyn AgentTarget>>,
     pub(crate) actual_cwd: String,
     pub(crate) session_id: String,
     pub(crate) session_file: Option<String>,
@@ -172,16 +176,20 @@ pub(crate) async fn restore(
 ) -> Result<Restored, RestoreError> {
     let file = std::path::Path::new(load).is_absolute().then_some(load);
     let launch = launches.begin_restore(chat_id, destination.kind, destination.cwd, id, file, business, chief)
-        .map_err(|error| RestoreError::Start { error: StartError::Tab(error), effect: ChatLaunchEffect::NotStarted })?;
+        .map_err(|error| RestoreError {
+            kind: RestoreFailure::Start(StartError::Tab(error)), target: None, effect: ChatLaunchEffect::NotStarted,
+        })?;
     args.extend([if destination.kind == "omp" { "--resume" } else { "--session" }.into(), load.to_owned()]);
-    let (target, _) = start(host, &destination, &args, &launch, &connect_bot_entrypoint, &mut |_| ready(())).await
-        .map_err(|(error, effect)| RestoreError::Start { error, effect })?;
-    let native = match launch.restored().await {
-        Ok(native) => native,
-        Err(error @ HerdrError::Timeout(_)) => return Err(RestoreError::Unconfirmed { target, detail: error.message() }),
-        Err(error) => return Err(RestoreError::Confirm { target, error }),
+    let failed = |kind, effect| RestoreError {
+        kind, target: launch.target(), effect: launch.start_effect(effect),
     };
-    target.focus().await.map_err(|error| RestoreError::Focus { target: target.clone(), error })?;
+    let effect = start(host, &destination, &args, &launch, &connect_bot_entrypoint, &mut |_| ready(())).await
+        .map_err(|(error, effect)| failed(RestoreFailure::Start(error), effect))?;
+    let native = launch.restored().await.map_err(|error| failed(RestoreFailure::Confirm(error), effect))?;
+    let target = launch.target();
+    if let Some(target) = &target {
+        target.focus().await.map_err(|error| failed(RestoreFailure::Focus(error), ChatLaunchEffect::Started))?;
+    }
     Ok(Restored { target, actual_cwd: native.cwd, session_id: native.session_id, session_file: native.session_file })
 }
 

@@ -494,6 +494,73 @@ async fn fallback_registration_keeps_the_original_task_history_directory() {
     assert_eq!(std::fs::read_to_string(&file).unwrap(), native);
 }
 
+// The same TUI Pane survives refusal and broken replies. Only the independent
+// native identity report can promote a lost receipt from unknown to started.
+#[tokio::test]
+async fn tui_resume_keeps_the_created_target_independently_of_start_evidence() {
+    for (fault, outcome, effect, starts) in [
+        (json!({"fail_agent_start":true}), "failed", "not_started", 0),
+        (json!({"agent_start_fault":"lost-reply"}), "unconfirmed", "unknown", 1),
+        (json!({"agent_start_fault":"lost-reply-after-identity"}), "unconfirmed", "started", 1),
+    ] {
+        let root = TempDir::new("TUI Resume evidence");
+        let host = HerdrFixture::new("TUI Resume evidence");
+        let config = config(&root, &host);
+        let native = root.path().join("selected.jsonl");
+        std::fs::write(&native, format!("{}\n", json!({"type":"session","id":"selected","cwd":root.path()}))).unwrap();
+        history(&config, "omp", "selected", Some(&native));
+        let mut behavior = fault;
+        behavior["native_session"] = json!({"agent":"omp","source":"herdr:omp","kind":"path","value":native});
+        host.set_behavior(behavior);
+        let server = start_tui(&config).await;
+        let reply = resume(&server, "selected", "omp").await;
+        assert_eq!(reply.status, 502, "{}", reply.body);
+        let body: Value = serde_json::from_str(&reply.body).unwrap();
+        assert_eq!(body["outcome"], outcome, "{body}");
+        let tabs = host.tabs();
+        assert_eq!(tabs.len(), 1);
+        assert_eq!(body["target"]["paneId"], tabs[0]["pane_id"]);
+        assert_eq!(body["target"]["tabId"], tabs[0]["tab_id"]);
+        let calls = host.calls();
+        assert_eq!(calls.iter().filter(|c| c["kind"] == "agent_start").count(), 1);
+        assert_eq!(common::read_json_lines(&host.path().join("started.jsonl")).len(), starts);
+        assert!(!calls.iter().any(|c| matches!(c["kind"].as_str(), Some("agent_focus" | "tab_close" | "connect_input"))));
+        assert_eq!(body["agentStartOutcome"], effect, "{body}");
+    }
+}
+
+// S2 / P53: App starts the program in tab.new. Losing its response must not
+// turn that dispatch into an unsubmitted start or invent a controllable Pane.
+#[tokio::test]
+async fn app_resume_lost_combined_receipt_records_dispatch_without_a_target_or_replay() {
+    let root = TempDir::new("App lost receipt");
+    let app = HerdrFixture::new("App lost receipt");
+    std::fs::write(app.path().join("chat-app-mode"), "").unwrap();
+    app.set_behavior(json!({"lose_app_tab_reply":true}));
+    let mut config = config(&root, &app);
+    config.herdr.backend = herdr_bot::HerdrBackend::App;
+    config.herdr.app_executable = app.executable().into();
+    config.herdr.core_executable = app.executable().into();
+    let native = root.path().join("selected.jsonl");
+    std::fs::write(&native, format!("{}\n", json!({"type":"session","id":"selected","cwd":root.path()}))).unwrap();
+    history(&config, "pi", "selected", Some(&native));
+    let server = TestServer::start_app(herdr_bot::app_with_power_off(&config, Arc::new(NeverPowerOff))).await;
+    let reply = resume(&server, "selected", "pi").await;
+    assert_eq!(reply.status, 502, "{}", reply.body);
+    let body: Value = serde_json::from_str(&reply.body).unwrap();
+    let tabs = common::read_json_lines(&app.path().join("app-tabs.jsonl"));
+    assert_eq!(tabs.len(), 1, "{body}");
+    assert_eq!(common::read_json_lines(&app.path().join("app-started.jsonl")).len(), 1);
+    assert!(tabs[0]["options"]["argv"].as_array().unwrap().windows(2)
+        .any(|args| args[0] == "--session" && args[1] == json!(native)));
+    assert_eq!(body["outcome"], "unconfirmed");
+    assert_eq!(body["target"], json!({"workspaceId":"space-default"}));
+    assert_eq!(body["progress"]["tabCreated"], Value::Null);
+    assert_eq!(body["progress"]["startSubmitted"], true, "{body}");
+    assert_eq!(body["agentStartOutcome"], "unknown");
+    assert!(!app.path().join("app-focused.json").exists());
+}
+
 async fn app_launch_report(app: &HerdrFixture, offset: usize, kind: &str, cwd: &Path, pid: u32, file: Option<&Path>) -> Value {
     tokio::time::timeout(std::time::Duration::from_secs(8), async {
         loop {

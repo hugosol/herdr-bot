@@ -250,10 +250,7 @@ async fn run_cli_command(
     if !output.status.success() {
         for stream in [stderr.trim(), stdout.trim()] {
             if let Ok(value) = serde_json::from_str::<Value>(stream) {
-                if let Some(error) = value.get("error") {
-                    return Err(response_error(command_name, error));
-                }
-                if value.get("code").is_some() {
+                if value.get("error").is_some() || value.get("code").is_some() {
                     return Err(response_error(command_name, &value));
                 }
             }
@@ -278,8 +275,8 @@ async fn run_cli_command(
         command: command_name,
         detail: format!("stdout 不是单个 JSON 响应：{error}"),
     })?;
-    if let Some(error) = value.get("error") {
-        return Err(response_error(command_name, error));
+    if value.get("error").is_some() {
+        return Err(response_error(command_name, &value));
     }
     Ok(value)
 }
@@ -290,7 +287,11 @@ pub(super) fn nonempty(value: Option<&Value>) -> Option<&str> {
 
 /// Herdr 自身的就绪等待也可超时；CLI 已退出不代表外部启动未发生。
 /// 只按结构化 code 分类，不把错误描述中偶然出现的 timeout 当作超时。
-fn response_error(command: &'static str, error: &Value) -> HerdrError {
+fn response_error(command: &'static str, response: &Value) -> HerdrError {
+    if !response["result"].is_null() {
+        return HerdrError::UnexpectedResponse { command, detail: "回执同时包含成功结果和错误".into() };
+    }
+    let error = response.get("error").unwrap_or(response);
     if error.get("code").and_then(Value::as_str) == Some("timeout") {
         return HerdrError::Timeout(command);
     }

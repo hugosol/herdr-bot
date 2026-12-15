@@ -748,7 +748,7 @@ pub(crate) struct CreationSelection {
 
 /// 执行一次已接受的创建；调用方已经固定了 Task 与 zone 的当时取值。
 ///
-/// 两种宿主都要求本次目标与原生会话的 ready 上报；仅宿主的启动回执不能授权输入。
+/// 两种宿主都要求核验原生身份与本次 ready 上报；仅宿主的启动回执不能授权输入。
 /// 提交初始输入前也必须确认 connect-bot 已接入；不等待模型轮次或 Skill 执行。
 pub(crate) async fn run_creation(
     herdr: Arc<HerdrClient>,
@@ -833,12 +833,11 @@ pub(crate) async fn run_creation(
             if let Some((chat_id, _)) = error.admitted { job.lock().await.chat_id = Some(chat_id); }
             let (stage, diagnostic) = match error.kind {
                 TaskStartFailure::Start(StartError::Tab(error)) => (FailureStage::Tab, error),
-                TaskStartFailure::Start(StartError::Agent { error, .. }) | TaskStartFailure::Admission(error) => (FailureStage::Start, error),
+                TaskStartFailure::Start(StartError::Agent(error)) | TaskStartFailure::Admission(error) => (FailureStage::Start, error),
             };
             return Err(fail(&job, stage, diagnostic, authority, error.effect).await);
         }
     };
-    let identity = &started.identity;
     let chat_id = started.chat_id();
     {
         let mut view = job.lock().await;
@@ -856,8 +855,8 @@ pub(crate) async fn run_creation(
             } else { Ok(()) };
             let delegated = if let Some(delegation) = &delegation {
                 if let Err(error) = admission { Err(std::io::Error::other(error.message())) }
-                else if !crate::zones::same_path(&identity.cwd,&zone) {
-                    Err(std::io::Error::other(format!("实际 cwd {} 与批准目录 {} 不同",identity.cwd,zone)))
+                else if !crate::zones::same_path(&started.cwd,&zone) {
+                    Err(std::io::Error::other(format!("实际 cwd {} 与批准目录 {} 不同",started.cwd,zone)))
                 } else { delegation.store.bind(&delegation.id, chat_id) }
             } else { Ok(None) };
             (bound, delegated)
@@ -1017,6 +1016,12 @@ fn stage_message(stage: FailureStage, error: &HerdrError, effect: ChatLaunchEffe
     );
     match stage {
         FailureStage::Workspace => format!("{base} 本次没有新建 Tab，也没有启动 agent。"),
+        FailureStage::Tab if effect == ChatLaunchEffect::Started => {
+            format!("{base} agent 已启动，但无法确认运行目标；未提交初始指示，不会自动重启。")
+        }
+        FailureStage::Tab if effect == ChatLaunchEffect::Unknown => {
+            format!("{base} 无法确认 Tab 是否已经创建或 agent 是否已启动；不会自动重启。")
+        }
         FailureStage::Tab if outcome_unknown => {
             format!("{base} 无法确认 Tab 是否已经创建；本次没有继续启动 agent。")
         }

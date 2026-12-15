@@ -147,7 +147,7 @@ pub(super) async fn retro_input(state: &AppState, selector: &RecordSelector, inp
 
 async fn restore_history(state: &AppState, selected: &HistorySelection, kind: &'static str, environment: EnvironmentPlan, settings: degradation::Feedback) -> Result<Value, Error> {
     use crate::herdr::herdr_host::StartError;
-    use super::startup::{self, Destination, RestoreError};
+    use super::startup::{self, Destination, RestoreError, RestoreFailure};
     let mut feedback = degradation::Feedback::default();
     let scenario = crate::herdr::placement::Scenario::Resume {
         historical_cwd: selected.cwd.as_deref(),
@@ -193,13 +193,21 @@ async fn restore_history(state: &AppState, selected: &HistorySelection, kind: &'
         Destination { workspace: &workspace.id, cwd, title: name, kind }, &selected.chat_id, id, load, environment).await
     {
         Ok(restored_chat) => restored_chat,
-        Err(RestoreError::Start { error: start, effect }) => {
-            let (stage, error, target) = match start {
-                StartError::Tab(error) => ("tab", error, None),
-                StartError::Agent { target, error } => ("start", error, Some(target)),
+        Err(RestoreError { kind, target, effect }) => {
+            feedback.start = Some(effect);
+            let (stage, error) = match kind {
+                RestoreFailure::Start(StartError::Tab(error)) => ("tab", error),
+                RestoreFailure::Start(StartError::Agent(error)) => ("start", error),
+                RestoreFailure::Confirm(error) => ("confirm", error),
+                RestoreFailure::Focus(error) => ("focus", error),
             };
-            if effect == super::ChatLaunchEffect::Unknown || matches!(error, HerdrError::Timeout(_)) {
-                let (location, alias) = match target.as_ref().and_then(|t| t.terminal()) {
+            let terminal = target.as_ref().and_then(|t| t.terminal());
+            let uncertain = effect == super::ChatLaunchEffect::Unknown
+                || matches!(error, HerdrError::Timeout(_)) && stage != "focus"
+                || stage == "start" && effect == super::ChatLaunchEffect::Started
+                    && !matches!(error, HerdrError::AgentStartedNotReady { .. });
+            if uncertain {
+                let (location, alias) = match terminal {
                     Some(terminal) => (json!(terminal.location), terminal.agent_name),
                     None => (json!({"workspaceId":workspace.id}), None),
                 };
@@ -208,22 +216,13 @@ async fn restore_history(state: &AppState, selected: &HistorySelection, kind: &'
             if restores_chief && effect == super::ChatLaunchEffect::NotStarted {
                 state.chief.restoring_effect(&selected.chat_id, true).map_err(Error::Chief)?;
             }
-            return feedback.failed(stage, error.code(), &error.message(), target.as_ref().and_then(|t| t.terminal()).map(|t| t.location));
-        }
-        Err(RestoreError::Unconfirmed { target, detail }) => {
-            let terminal = target.terminal();
-            return feedback.unconfirmed("confirm", &detail, json!(terminal.as_ref().map(|t| t.location)), terminal.and_then(|t| t.agent_name));
-        }
-        Err(RestoreError::Confirm { target, error }) => {
-            return feedback.failed("confirm", error.code(), &error.message(), target.terminal().map(|t| t.location));
-        }
-        Err(RestoreError::Focus { target, error }) => {
-            return feedback.failed("focus", error.code(), &error.message(), target.terminal().map(|t| t.location));
+            return feedback.failed(stage, error.code(), &error.message(), terminal.map(|t| t.location));
         }
     };
+    feedback.start = Some(super::ChatLaunchEffect::Started);
     let actual_cwd = &restored_chat.actual_cwd;
     let message = feedback.restored_message(actual_cwd, cwd.is_some(), state.herdr.workspace_kind(), &workspace.label);
-    Ok(feedback.response(json!({"outcome":"restored","stage":"focused","target":restored_chat.target.terminal().map(|t| t.location),"matchCount":0,"actualCwd":actual_cwd,
+    Ok(feedback.response(json!({"outcome":"restored","stage":if restored_chat.target.is_some() { "focused" } else { "confirmed" },"target":restored_chat.target.as_ref().and_then(|t| t.terminal()).map(|t| t.location),"matchCount":0,"actualCwd":actual_cwd,
         "chatId":selected.chat_id,"sessionId":restored_chat.session_id,"sessionFile":restored_chat.session_file,
         "requestedSessionId":id,"message":message})))
 }
@@ -253,7 +252,10 @@ mod degradation {
     }
 
     #[derive(Default)]
-    pub(super) struct Feedback { items: Vec<Item> }
+    pub(super) struct Feedback {
+        items: Vec<Item>,
+        pub(super) start: Option<crate::chats::ChatLaunchEffect>,
+    }
 
     impl Feedback {
         pub(super) fn record(&mut self, element: &'static str, reason: String, strategy: String, notice: Option<Notice>) {
@@ -465,6 +467,7 @@ mod degradation {
         }
 
         pub(super) fn response(&self, mut value: Value) -> Value {
+            if let Some(effect) = self.start { value["agentStartOutcome"] = json!(effect); }
             value["fallback"] = json!(self.has_element("workspace") || self.has_element("cwd"));
             value["degradations"] = json!(self.items);
             value
@@ -473,7 +476,7 @@ mod degradation {
         pub(super) fn unconfirmed(&self, stage: &str, detail: &str, target: Value, agent_name: Option<&str>) -> Result<Value, Error> {
             Err(Error::ResumeFailure(self.response(json!({"outcome":"unconfirmed","stage":stage,"code":"restore-unconfirmed",
                 "target":target,"agentName":agent_name,"detail":detail,"message":UNCONFIRMED,
-                "progress":{"tabCreated":(stage != "tab").then_some(true),"startSubmitted":stage != "tab","conversationConfirmed":false,"focused":false},
+                "progress":{"tabCreated":target.get("tabId").map(|_| true),"startSubmitted":self.start != Some(crate::chats::ChatLaunchEffect::NotStarted),"conversationConfirmed":false,"focused":false},
             }))))
         }
 
