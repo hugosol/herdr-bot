@@ -99,7 +99,8 @@ async function processes(config: Config, target: Location) {
 
 // Windows PowerShell's legacy native binder joins the npm shim's $args
 // without escaping quotes, trailing slashes or empty arguments. Herdr passes
-// strings to the shim, so quote only for that shell, not for pwsh or cmd.
+// strings to the shim. In a cmd pane Herdr also invokes the npm shim via
+// Windows PowerShell; pwsh uses its own modern argument binder.
 const needsQuoting = (arg: string) => !arg || arg.includes('"') || (arg.endsWith('\\') && /\s/.test(arg));
 function legacyArg(arg: string) {
     if (!needsQuoting(arg)) return arg;
@@ -242,7 +243,8 @@ export default defineAgentHost<Config, Target>({
         if (args.some(needsQuoting)) {
             const shell = await shellName(config, target).catch(() => undefined);
             if (!shell) return { effect: 'not_started', reason: 'unavailable', target };
-            start.push('--', ...(shell === 'powershell.exe' ? args.map(legacyArg) : args));
+            const legacy = shell === 'powershell.exe' || shell === 'cmd.exe';
+            start.push('--', ...(legacy ? args.map(legacyArg) : args));
         } else if (args.length) start.push('--', ...args);
         const receipt = command(config, start, 40_000).then(result =>
             result.type === 'agent_started' && owns(target, result.agent) && result.agent.interactive_ready === true
