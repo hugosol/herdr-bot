@@ -46,7 +46,11 @@ Chat 命名规则支持 `{zone.name}`、`{task.name}`、`{agent}`、`{chat.no}`�
 
 ## 本机 AgentHost 选择
 
-原有 `[core.herdr]` 部署可继续使用。要改用本机实现，在服务 TOML 或本机覆盖文件中配置公共 Node 与一个选中项，例如：
+没有 `[core.herdr]` 和 `[core.agent_host]` 时，默认使用 [Direct](../../agent-host/direct.mts)。将 `agent-host` 目录部署到 `core.roots.project` 下；未设置该路径根时放在主配置文件旁。新发起和恢复都打开独立的 Windows 交互终端，无需 Herdr。退出面板不会关闭这些终端。Direct 不提供窗口定位或自动关闭。
+
+Direct 使用 `core.node`（未设置时沿用已配置的 pi-durable Node，否则在 PATH 查找 `node.exe`）。通过 npm 全局安装所用的 `@earendil-works/pi-coding-agent` 或 `@oh-my-pi/pi-coding-agent`，将安装前缀加入 PATH；也支持公共 Node 所在目录下的 `node_modules`。OMP 还需要 PATH 中的 `bun.exe` 或 npm 全局安装的 Bun。服务启动时使用的环境需能找到这些程序。仅使用可信的绝对 PATH 目录。
+
+原有 `[core.herdr]` 部署可继续使用。要改用指定实现，在服务 TOML 或本机覆盖文件中配置公共 Node 与一个选中项，例如：
 
 ```toml
 [core]
