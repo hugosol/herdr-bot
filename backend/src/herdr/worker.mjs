@@ -31,6 +31,12 @@ async function launch(host, request) {
             if (boundPid === undefined) {
                 proof.pid = pid;
                 proof.allowDescendants = allowDescendants === true;
+                // A lost final receipt can strand controls even though the
+                // process was bound independently and is already admitted.
+                if (!hasTarget && target === undefined) {
+                    proof.focus = !!host.focus;
+                    proof.close = !!host.close;
+                }
             }
         }
         if (Object.keys(proof).length) send('bind:' + JSON.stringify(proof, targetJson) + '\n');

@@ -275,7 +275,7 @@ it('allows ordinary sibling Resume while retaining same-native exclusion across 
 
 // AH21 / P38 S1: an admission timeout must not hide the confirmed launch
 // behind the generic unconfirmed message, or invent a live session.
-it('AH21 Resume 接入超时仍可检查终端和历史，不重放初始指示', async () => {
+it('AH21 AH33 Resume 接入超时仍可检查终端和历史，不重放初始指示', async () => {
   mockHistoryFetch(async (url: string) => {
     if (url === '/api/chats/history?page=1') return Response.json(page)
     if (url === '/api/chats/resume') return Response.json({
