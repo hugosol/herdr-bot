@@ -123,7 +123,7 @@ async function submitAndCapture(page: Page, dialog: Locator, input: string) {
   return (await response.json()) as CreationView
 }
 
-test('AH07 同一 Task 仅启动保留环境和登记，启动并发送才提交初始 Skill', async ({ page }, testInfo) => {
+test('AH07 AH13 同一 Task 仅启动保留环境和登记，启动并发送才提交初始 Skill', async ({ page }, testInfo) => {
   server = await startServer({ herdr: {} })
   const zone = await prepareZone(server.baseURL)
   const meta = path.join(path.dirname(server.configPath), 'meta-data')
@@ -139,6 +139,8 @@ test('AH07 同一 Task 仅启动保留环境和登记，启动并发送才提交
   const send = dialog.getByRole('checkbox', { name: '发送初始指示' })
   await expect(send).toBeChecked()
   const input = dialog.getByTestId('chat-input')
+  const args = '--file "同一 文件"'
+  await dialog.getByRole('textbox', { name: 'Skill 参数' }).fill(args)
   await input.fill('未发送的草稿')
   await send.uncheck()
   await expect(input).toBeHidden()
@@ -156,10 +158,11 @@ test('AH07 同一 Task 仅启动保留环境和登记，启动并发送才提交
   expect(callsOfKind('connect_input')).toHaveLength(0)
   await dialog.getByTestId('chat-create-close').click()
   const again = await openChatDialog(page, zone)
+  await again.getByRole('textbox', { name: 'Skill 参数' }).fill(args)
   const accepted = await submitAndCapture(page, again, '第二次原文')
   await waitForCreationStage(server.baseURL, accepted.id, 'succeeded')
   const history = await (await page.request.get(server.baseURL + '/api/chats/history')).json()
-  const expected = { suite: 'review', trigger: { model: 'deepseek-flash', thinking: 'high', skill: 'teach' } }
+  const expected = { suite: 'review', skillArgs: args, trigger: { model: 'deepseek-flash', thinking: 'high', skill: 'teach' } }
   const records = history.sessions.flatMap((group: { records: unknown[] }) => group.records)
   expect(records).toHaveLength(2)
   const first = records.find((row: { launchOptions: { sendInitialMessage: boolean } }) => !row.launchOptions.sendInitialMessage)
@@ -168,7 +171,7 @@ test('AH07 同一 Task 仅启动保留环境和登记，启动并发送才提交
   const second = records.find((row: { launchOptions: { sendInitialMessage: boolean } }) => row.launchOptions.sendInitialMessage)
   expect(second.launchOptions).toMatchObject({ ...expected, sendInitialMessage: true, input: '第二次原文' })
   expect(callsOfKind('connect_input')).toEqual([expect.objectContaining({ sessionId: second.sessionId,
-    input: { name: 'teach', args: '', instructions: '不会发送的固定指示\n\n第二次原文' } })])
+    input: { name: 'teach', args, instructions: '不会发送的固定指示\n\n第二次原文' } })])
   expect(callsOfKind('agent_prompt')).toHaveLength(0)
   await again.getByTestId('chat-create-close').click()
   await page.getByRole('tab', { name: 'chat', exact: true }).click()
