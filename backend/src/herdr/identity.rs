@@ -48,9 +48,9 @@ pub(super) async fn native_from_agent(agent: &Value, kind: &str, deadline: tokio
         }
 }
 
-pub(crate) async fn read_existing_native_id(path: &str, kind: &str) -> Result<Option<String>, HerdrError> {
+pub(crate) async fn read_existing_native(path: &str, kind: &str) -> Result<Option<NativeSession>, HerdrError> {
     Ok(match read_native_file(path, kind).await? {
-        NativeHeader::Present(native) => Some(native.session_id),
+        NativeHeader::Present(native) => Some(native),
         NativeHeader::Missing(_) => None,
     })
 }
@@ -93,6 +93,7 @@ pub(super) async fn omp_continues(selected_id: &str, selected_file: Option<&str>
             let (file, parent) = headers.get(&current)?.as_ref()?;
             if visited.len() == 1 && file != &actual_file { return None; }
             if current == selected_id {
+                if parent.as_ref().is_some_and(|id| visited.contains(id)) { return None; }
                 return selected_file.as_ref().is_none_or(|selected| selected == file).then_some(());
             }
             current = parent.as_ref()?.clone();

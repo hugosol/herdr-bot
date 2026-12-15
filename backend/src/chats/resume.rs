@@ -3,7 +3,7 @@ use super::{Error, history::{HistorySelection, LaunchOptions, LaunchOrigin, Reco
 use serde_json::Value;
 use serde_json::json;
 use crate::{AppState, herdr::HerdrError, tasks::{Task, TaskError}};
-use std::sync::{Arc, Mutex};
+use std::{borrow::Cow, path::Path, sync::{Arc, Mutex}};
 
 type SourceTask = Option<Result<Task, TaskError>>;
 
@@ -114,12 +114,12 @@ enum SavedFileError<'a> {
     Unreadable(HerdrError),
 }
 
-async fn verified_saved_file<'a>(selected: &'a HistorySelection, kind: &str) -> Result<Option<&'a str>, SavedFileError<'a>> {
+async fn verified_saved_file<'a>(selected: &'a HistorySelection, kind: &str) -> Result<Option<(&'a str, String)>, SavedFileError<'a>> {
     let Some(file) = selected.session_file.as_deref().or(selected.startup_identity_path.as_deref())
         .or_else(|| std::path::Path::new(&selected.session_id).is_absolute().then_some(selected.session_id.as_str()))
         else { return Ok(None); };
-    match crate::herdr::read_existing_native_id(file, kind).await {
-        Ok(Some(file_id)) if file_id == selected.session_id => Ok(Some(file)),
+    match crate::herdr::read_existing_native(file, kind).await {
+        Ok(Some(native)) if native.session_id == selected.session_id => Ok(Some((file, native.cwd))),
         Ok(Some(_)) => Err(SavedFileError::Mismatch),
         Ok(None) => Err(SavedFileError::Missing(file)),
         Err(error) => Err(SavedFileError::Unreadable(error)),
@@ -136,7 +136,7 @@ pub(super) async fn retro_input(state: &AppState, selector: &RecordSelector, inp
         .ok_or_else(|| Error::NotFound("unknown-chat", "找不到所选历史 Chat 的原生记录。".into()))?;
     let Some(input) = input else { return Ok(None); };
     let file = match verified_saved_file(&selected, kind).await {
-        Ok(Some(file)) => file,
+        Ok(Some((file, _))) => file,
         Ok(None) => return Err(Error::NotFound("native-session-file-missing", "所选记录未保存可核验的原生会话文件。".into())),
         Err(SavedFileError::Missing(file)) => return Err(Error::NotFound("native-session-file-missing", format!("所选历史会话文件不存在：{file}。"))),
         Err(SavedFileError::Mismatch) => return Err(Error::Invalid("native-session-mismatch", "历史会话文件属于另一原生对话。".into())),
@@ -145,39 +145,97 @@ pub(super) async fn retro_input(state: &AppState, selector: &RecordSelector, inp
     Ok(Some(format!("用户补充的复盘方向（不改变目标）：\n{input}\n\n复盘目标仅为服务器验证属于所选 Chat 的这一条记录。Agent：{kind}，原生 ID：{}。原生会话文件：{}。读取时核对文件头中的原生 ID；不一致时停止。", json!(selected.session_id), json!(file))))
 }
 
+fn usable(cwd: &str) -> bool {
+    let path = Path::new(cwd);
+    path.is_absolute() && path.is_dir()
+}
+
+// A registered repository may still have the deleted linked checkout in its
+// worktree list. Neither a parent directory nor a host label proves ownership.
+fn main_worktree(zones: &[crate::zones::RegisteredZone], checkout: &str, timeout: std::time::Duration) -> Option<String> {
+    use crate::zones::{display_path, git::run_git, same_path};
+    let deadline = std::time::Instant::now() + timeout;
+    let mut found: Option<String> = None;
+    for zone in zones {
+        let root = Path::new(&zone.path);
+        if !root.is_absolute() || !root.join(".git/worktrees").is_dir() { continue; }
+        let remaining = deadline.checked_duration_since(std::time::Instant::now())?;
+        let output = run_git(root, &["--git-dir=.git", "worktree", "list", "--porcelain", "-z"], remaining).ok()?;
+        if !output.status.success() { continue; }
+        let mut records = std::str::from_utf8(&output.stdout).ok()?.split("\0\0");
+        let main = records.next()?;
+        let path = main.split('\0').next()?.strip_prefix("worktree ")?;
+        if main.split('\0').any(|field| field == "bare") || !same_path(path, &zone.path) { continue; }
+        if records.any(|entry| entry.split('\0').next().and_then(|line| line.strip_prefix("worktree "))
+            .is_some_and(|linked| same_path(linked, checkout))) {
+            if found.as_ref().is_some_and(|known| !same_path(known, path)) { return None; }
+            found = Some(display_path(root));
+        }
+    }
+    found
+}
+
+async fn recovery_directory<'a>(state: &'a AppState, selected: &'a HistorySelection, header: Option<&'a str>)
+    -> Result<(Cow<'a, str>, Option<&'static str>), &'static str>
+{
+    if let Some(cwd) = selected.cwd.as_deref().filter(|cwd| usable(cwd)) {
+        return Ok((cwd.into(), None));
+    }
+    if let Some(cwd) = header.filter(|cwd| usable(cwd)) {
+        return Ok((cwd.into(), Some("原生会话文件头目录")));
+    }
+    let id = selected.launch_options.as_ref().and_then(|options| options.zone_id.as_deref());
+    let checkout = selected.cwd.as_deref().or(header).filter(|cwd| Path::new(cwd).is_absolute());
+    if (checkout.is_some() || id.is_some()) && let Ok(zones) = state.zones.list().await {
+        let binding = id.and_then(|id| zones.iter().find(|zone| zone.id == id)).map(|zone| zone.path.clone());
+        if let Some(checkout) = checkout {
+            let checkout = checkout.to_owned();
+            let timeout = state.git_timeout;
+            if let Ok(Some(root)) = tokio::task::spawn_blocking(move || main_worktree(&zones, &checkout, timeout)).await {
+                return Ok((root.into(), Some("主工作树")));
+            }
+        }
+        if let Some(path) = binding.filter(|path| usable(path) && crate::zones::browse::checked_root(path).is_ok()) {
+            return Ok((path.into(), Some("原 zone 当前绑定目录")));
+        }
+    }
+    let Some(default) = state.default_resume_directory.as_deref() else { return Err("未配置全局缺省恢复目录"); };
+    let cwd = default.to_str().filter(|cwd| usable(cwd)).ok_or("全局缺省恢复目录不可用")?;
+    Ok((cwd.into(), Some("全局缺省恢复目录")))
+}
+
 async fn restore_history(state: &AppState, selected: &HistorySelection, kind: &'static str, environment: EnvironmentPlan, settings: degradation::Feedback) -> Result<Value, Error> {
     use crate::herdr::herdr_host::StartError;
     use super::startup::{self, Destination, RestoreError, RestoreFailure};
     let mut feedback = degradation::Feedback::default();
-    let scenario = crate::herdr::placement::Scenario::Resume {
-        historical_cwd: selected.cwd.as_deref(),
-        git_timeout: state.git_timeout,
-    };
-    let mut placement = match scenario.directory(&state.herdr).await {
-        Ok(placement) => placement,
-        Err(error) => return feedback.failed("cwd", error.code(), &error.message(), None),
-    };
-    if let Some(item) = placement.degradation.take() {
-        feedback.record(item.element, item.reason, item.strategy, None);
-    }
-    let cwd = placement.directory.as_deref();
     let id = selected.session_id.as_str();
-    let load = match verified_saved_file(selected, kind).await {
-        Ok(Some(file)) => file,
+    let (load, header) = match verified_saved_file(selected, kind).await {
+        Ok(Some((file, cwd))) => (file, Some(cwd)),
         Ok(None) => {
             feedback.record("session-file", "历史记录未提供会话文件。".into(),
                 format!("使用所选原生 ID {id} 请求恢复。"), None);
-            id
+            (id, None)
         }
         Err(error) => return feedback.saved_file_failed(error),
     };
+    let (directory, fallback) = match recovery_directory(state, selected, header.as_deref()).await {
+        Ok(directory) => directory,
+        Err(reason) => {
+            feedback.start = Some(super::ChatLaunchEffect::NotStarted);
+            return feedback.failed("cwd", "resume-directory-unavailable", reason, None);
+        }
+    };
+    let cwd = directory.as_ref();
+    if let Some(source) = fallback {
+        feedback.record("cwd", "原工作目录缺失或不可用。".into(), format!("选用{source} {cwd}。"), None);
+    }
     feedback.add_settings(settings);
     let environment = match environment {
         Ok(environment) => environment,
         Err((code, message)) => return feedback.failed("settings", code, &message, None),
     };
 
-    let mapped = match placement.workspace(&state.herdr).await {
+    let mapped = match crate::herdr::placement::workspace(&state.herdr, cwd).await {
         Ok(mapped) => mapped,
         Err(error) => return feedback.workspace_failed(&state.herdr, error),
     };
@@ -189,7 +247,7 @@ async fn restore_history(state: &AppState, selected: &HistorySelection, kind: &'
     let restores_chief = environment.chief;
     if restores_chief { state.chief.restoring_effect(&selected.chat_id, false).map_err(Error::Chief)?; }
     let restored_chat = match startup::restore(state.herdr.agent_host(), &state.launches,
-        Destination { workspace: workspace.as_ref().map(|w| w.id.as_str()), cwd, title: name, kind }, &selected.chat_id, id, load, environment).await
+        Destination { workspace: workspace.as_ref().map(|w| w.id.as_str()), cwd: Some(cwd), title: name, kind }, &selected.chat_id, id, load, environment).await
     {
         Ok(restored_chat) => restored_chat,
         Err(RestoreError { kind, target, effect }) => {
@@ -220,7 +278,7 @@ async fn restore_history(state: &AppState, selected: &HistorySelection, kind: &'
     };
     feedback.start = Some(super::ChatLaunchEffect::Started);
     let actual_cwd = &restored_chat.actual_cwd;
-    let message = feedback.restored_message(actual_cwd, cwd.is_some(), state.herdr.workspace_kind(), workspace.as_ref().map_or("", |w| &w.label));
+    let message = feedback.restored_message(actual_cwd, fallback, state.herdr.workspace_kind(), workspace.as_ref().map_or("", |w| &w.label));
     Ok(feedback.response(json!({"outcome":"restored","stage":if restored_chat.target.is_some() { "focused" } else { "confirmed" },"target":restored_chat.target.as_ref().and_then(|t| t.terminal()).map(|t| t.location),"matchCount":0,"actualCwd":actual_cwd,
         "chatId":selected.chat_id,"sessionId":restored_chat.session_id,"sessionFile":restored_chat.session_file,
         "requestedSessionId":id,"message":message})))
@@ -421,15 +479,14 @@ mod degradation {
             self.items.iter().any(|item| item.element == element)
         }
 
-        pub(super) fn restored_message(&self, actual_cwd: &str, explicit_cwd: bool, workspace_kind: &str, workspace_label: &str) -> String {
+        pub(super) fn restored_message(&self, actual_cwd: &str, fallback: Option<&str>, workspace_kind: &str, workspace_label: &str) -> String {
             use std::fmt::Write as _;
 
             let mut message = String::new();
-            if self.has_element("cwd") {
-                let worktree = if explicit_cwd { "主工作树" } else { "" };
-                let _ = write!(message, "原工作目录不可用，已在{worktree} `{actual_cwd}` 恢复。");
+            if let Some(source) = fallback {
+                let _ = write!(message, "原工作目录不可用，已在{source} `{actual_cwd}` 恢复。");
             }
-            if explicit_cwd && self.has_element("workspace") {
+            if self.has_element("workspace") {
                 let prefix = if message.is_empty() { "已恢复到" } else { "目标为" };
                 let _ = write!(message, "{prefix}默认 {workspace_kind}「{workspace_label}」。");
             }
@@ -492,7 +549,7 @@ mod degradation {
             }
         }
 
-        pub(super) fn workspace_failed(&self, herdr: &crate::herdr::HerdrClient, error: crate::herdr::placement::PlacementError) -> Result<Value, Error> {
+        pub(super) fn workspace_failed(&self, herdr: &crate::herdr::HerdrClient, error: HerdrError) -> Result<Value, Error> {
             let kind = herdr.workspace_kind();
             let name = herdr.workspace_name();
             let message = match error.code() {
@@ -512,7 +569,7 @@ mod degradation {
                 (_, "task-agent-mismatch") => "恢复失败，会话的 Agent 类型与来源 Task 不一致。".into(),
                 ("settings", "connect-bot-unavailable") => format!("恢复失败，connect-bot 不可用。{detail}").into(),
                 ("settings", _) => format!("恢复失败，Suite 不可用。{detail}").into(),
-                ("cwd", _) => "恢复失败，无法确定可用的工作目录。".into(),
+                ("cwd", _) => format!("恢复失败，无法确定可用的工作目录。{detail}。").into(),
                 ("tab", _) => "恢复失败，无法创建 Herdr 终端。".into(),
                 ("start", _) => "恢复失败，无法启动 Agent。".into(),
                 ("confirm", "native-session-mismatch") => "恢复失败，实际会话与所选记录不一致。".into(),

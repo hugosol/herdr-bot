@@ -75,7 +75,7 @@ async fn omp_file_resumes_in_historical_cwd_without_task_overrides_or_input_then
 }
 
 
-// A continuation changes the running identity, not the selected historical record.
+// AH20 P10: 63 links include 64 identities. Only the actual session is admitted.
 #[tokio::test]
 async fn omp_continuation_resume_registers_actual_identity_and_preserves_selected_history() {
     for (links, existing, saved_file) in [(1, false, true), (3, false, true), (1, true, true), (63, false, true), (1, false, false)] {
@@ -133,7 +133,7 @@ async fn omp_continuation_resume_registers_actual_identity_and_preserves_selecte
 
 #[tokio::test]
 async fn omp_continuation_resume_rejects_unproven_chains_without_focus_or_history_changes() {
-    for fault in ["ordinary-fork", "unrelated", "missing-parent", "cycle", "duplicate-id", "other-directory", "malformed-parent", "too-long", "conflicting-chat", "conflicting-root"] {
+    for fault in ["cycle-through-selection", "conflicting-file", "ordinary-fork", "unrelated", "missing-parent", "cycle", "duplicate-id", "other-directory", "malformed-parent", "too-long", "conflicting-chat", "conflicting-root"] {
         let root = TempDir::new("OMP invalid continuation");
         let herdr = HerdrFixture::new("omp-invalid-continuation");
         let original = native_file(&root);
@@ -147,6 +147,12 @@ async fn omp_continuation_resume_rejects_unproven_chains_without_focus_or_histor
                 std::fs::write(root.path().join("unrelated.jsonl"), format!("{}\n", json!({"type":"session","id":"unrelated","cwd":root.path()}))).unwrap();
             },
             "missing-parent" => actual["continuationOf"] = json!("missing"),
+            // Stopping as soon as the ID matches must not admit a loop back
+            // from the selected file into the chain being used as proof.
+            "cycle-through-selection" => {
+                std::fs::write(&original, format!("{}\n", json!({"type":"session","id":"omp-old-3b9f-exact",
+                    "cwd":root.path(),"continuationOf":"continued"}))).unwrap();
+            },
             "cycle" => {
                 actual["continuationOf"] = json!("cycle");
                 std::fs::write(root.path().join("cycle.jsonl"), format!("{}\n", json!({"type":"session","id":"cycle","cwd":root.path(),"continuationOf":"continued"}))).unwrap();
@@ -177,6 +183,18 @@ async fn omp_continuation_resume_rejects_unproven_chains_without_focus_or_histor
                 history["sessions"].as_array_mut().unwrap().push(json!({"agentType":"omp","sessionId":"leaf","chatId":"fork-group","firstRecordedAt":1}));
                 std::fs::write(&config.sessions.history_file, history.to_string()).unwrap();
             },
+            // AH20 P10: a valid chain is not permission to replace a known
+            // native file in the same Chat with another path bearing that ID.
+            "conflicting-file" => {
+                let directory = root.path().join("previous");
+                std::fs::create_dir(&directory).unwrap();
+                let previous = directory.join("continued.jsonl");
+                std::fs::write(&previous, format!("{actual}\n")).unwrap();
+                let mut history: Value = serde_json::from_slice(&std::fs::read(&config.sessions.history_file).unwrap()).unwrap();
+                history["sessions"].as_array_mut().unwrap().push(json!({"agentType":"omp","sessionId":"continued",
+                    "chatId":"omp-history-chat","firstRecordedAt":1,"sessionFile":previous}));
+                std::fs::write(&config.sessions.history_file, history.to_string()).unwrap();
+            },
             "conflicting-chat" => {
                 let mut history: Value = serde_json::from_slice(&std::fs::read(&config.sessions.history_file).unwrap()).unwrap();
                 history["chats"].as_array_mut().unwrap().push(json!({"chatId":"other-chat","firstRecordedAt":1}));
@@ -192,11 +210,51 @@ async fn omp_continuation_resume_rejects_unproven_chains_without_focus_or_histor
         assert_eq!(reply.status, 502, "{fault}: {}", reply.body);
         let body: Value = serde_json::from_str(&reply.body).unwrap();
         assert_eq!(body["stage"], "confirm", "{fault}: {body}");
-        assert_eq!(body["code"], if matches!(fault, "conflicting-chat" | "conflicting-root") { "history-save-failed" } else { "native-session-mismatch" }, "{fault}: {body}");
+        assert_eq!(body["code"], if matches!(fault, "conflicting-chat" | "conflicting-root" | "conflicting-file") { "history-save-failed" } else { "native-session-mismatch" }, "{fault}: {body}");
         assert_eq!(std::fs::read(&config.sessions.history_file).unwrap(), before, "{fault}");
         assert_eq!(herdr.tabs().len(), 1);
         assert!(!herdr.calls().iter().any(|call| matches!(call["kind"].as_str(), Some("agent_focus" | "agent_prompt"))));
     }
+}
+
+// AH20 P10: resume a previously registered continuation. A temporary cwd must
+// not replace its original directory, nor may a stale token own the new entry.
+#[tokio::test]
+async fn ah20_continuation_reissues_credentials_without_replacing_its_original_cwd() {
+    let root = TempDir::new("OMP continuation credentials");
+    let herdr = HerdrFixture::new("OMP continuation credentials");
+    let selected = native_file(&root);
+    let actual = root.path().join("continued.jsonl");
+    let old = root.path().join("former directory");
+    std::fs::write(&actual, format!("{}\n", json!({"type":"session","id":"continued","cwd":old,
+        "continuationOf":"omp-old-3b9f-exact"}))).unwrap();
+    let config = setup(&root, &herdr, Some(&selected));
+    let server = TestServer::start_app(herdr_bot::app_with_power_off(&config, Arc::new(NeverPowerOff))).await;
+    let addr = server.addr();
+    std::fs::write(herdr.path().join("launch_endpoint.txt"), addr.to_string()).unwrap();
+    let previous = common::ChatCredentials::register(addr, "continued", json!({
+        "agentType":"omp","cwd":old,"sessionFile":actual,
+        "forkSources":[{"kind":"fork","sessionId":"continued","parentSessionId":"omp-old-3b9f-exact"}]
+    })).await;
+    assert_eq!(previous.event(addr, "unregister", None).await.status, 200);
+    herdr.set_behavior(json!({"native_session":{"agent":"omp","source":"herdr:omp","kind":"path","value":actual}}));
+    let selector = common::chat_selection("omp-history-chat", "omp-old-3b9f-exact", "omp");
+    let reply = post_json_over_tcp(addr, "/api/chats/resume", &selector.to_string()).await;
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    let current = herdr.chat_registration("continued");
+    assert_eq!(current.chat_id, previous.chat_id);
+    assert!(current.token != previous.token);
+    assert_eq!(previous.event(addr, "unregister", None).await.status, 401);
+    assert_eq!(current.event(addr, "heartbeat", None).await.status, 200);
+    let mut feed = common::sse::SseConnection::open(addr, "/api/sessions/events", &[]).await;
+    let snapshot: Value = feed.next_event("snapshot").await.json();
+    assert_eq!(snapshot["sessions"][0]["sessionId"], "continued");
+    assert_eq!(snapshot["sessions"][0]["cwd"], json!(root.path()));
+    let history: Value = serde_json::from_str(&common::get_over_tcp(addr, "/api/chats/history").await.body).unwrap();
+    let records = history["sessions"][0]["records"].as_array().unwrap();
+    let continued = records.iter().find(|row| row["sessionId"] == "continued").unwrap();
+    assert_eq!(continued["cwd"], json!(old));
+    assert_eq!(continued["sessionFile"], json!(actual));
 }
 
 #[tokio::test]

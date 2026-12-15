@@ -421,7 +421,7 @@ async fn accept_creation(state: AppState, prepared: PreparedCreation) -> Result<
             Arc::clone(&job),
             task,
             preset,
-            herdr::placement::Scenario::Launch { cwd: &zone },
+            &zone,
             selection,
             &state.chief,
             Arc::clone(&state.topology),
@@ -747,7 +747,7 @@ pub(crate) async fn run_creation(
     job: Arc<Mutex<ChatCreationView>>,
     task: Task,
     preset: crate::tasks::catalog::ResolvedPreset,
-    scenario: placement::Scenario<'_>,
+    zone: &str,
     selection: CreationSelection,
     role_authority: &crate::chief::Authority,
     topology: Arc<crate::chief_topology::Topology>,
@@ -756,19 +756,10 @@ pub(crate) async fn run_creation(
     use ChatLaunchEffect::{NotStarted, Started};
 
     let authority = (task.task_type == tasks::TaskType::Chief).then_some(role_authority);
-    let mapping = match scenario.directory(&herdr).await {
+    let placement::WorkspaceMapping { workspace, degradation } = match placement::workspace(&herdr, zone).await {
         Ok(mapping) => mapping,
         Err(error) => return Err(fail(&job, FailureStage::Workspace, error, authority, NotStarted).await),
     };
-    let placement::WorkspaceMapping { workspace, degradation } = match mapping.workspace(&herdr).await {
-        Ok(mapping) => mapping,
-        Err(placement::PlacementError::Herdr(error)) => {
-            return Err(fail(&job, FailureStage::Workspace, error, authority, NotStarted).await);
-        }
-    };
-
-
-    let zone = mapping.directory.as_deref().expect("Chat launch always specifies an execution directory");
     let name = {
         let mut view = job.lock().await;
         view.workspace = workspace.as_ref().zip(herdr.placement_kind()).map(|(workspace, kind)| WorkspacePlacement {

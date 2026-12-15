@@ -2,7 +2,7 @@
 //! arguments without a shell. Never replay a write on a missing receipt.
 
 use std::sync::Arc;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
@@ -126,40 +126,6 @@ impl HerdrClient {
             #[cfg(windows)]
             Host::Worker(_) => Err(HerdrError::Unsupported("Herdr Workspace")),
         }
-    }
-
-    /// Only exact checkout metadata proves ownership; labels and path basenames do not.
-    pub(crate) async fn main_worktree_for(&self, cwd: &str, timeout: Duration) -> Result<Option<String>, HerdrError> {
-        if !matches!(self.host, Host::Tui(_)) {
-            // App does not expose the exact checkout ownership evidence needed here.
-            return Ok(None);
-        }
-        let inventory = self.workspace_inventory().await?;
-        let mut roots = Vec::new();
-        for entry in &inventory.records {
-            let Some(checkout) = nonempty(entry.pointer("/worktree/checkout_path")) else { continue; };
-            if !crate::zones::same_path(&crate::zones::display_path(Path::new(checkout)), &crate::zones::display_path(Path::new(cwd))) { continue; }
-            let Some(key) = nonempty(entry.pointer("/worktree/repo_key")) else { continue; };
-            let key = PathBuf::from(key);
-            if !key.is_absolute() || !key.is_dir() { continue; }
-            let root = tokio::task::spawn_blocking(move || {
-                // Bind Git to the reported metadata directory itself: ordinary
-                // discovery from a path inside a checkout is not ownership proof.
-                let output = crate::zones::git::run_git(&key, &["--git-dir=.", "worktree", "list", "--porcelain", "-z"], timeout).ok()?;
-                if !output.status.success() { return None; }
-                let text = std::str::from_utf8(&output.stdout).ok()?;
-                let mut fields = text.split('\0');
-                let root = fields.next()?.strip_prefix("worktree ")?;
-                if fields.take_while(|field| !field.is_empty()).any(|field| field == "bare") { return None; }
-                let root = crate::zones::display_path(Path::new(root));
-                (Path::new(&root).is_absolute() && Path::new(&root).is_dir()).then_some(root)
-            }).await.ok().flatten();
-            if let Some(root) = root
-                && !roots.iter().any(|known: &String| crate::zones::same_path(known, &root)) {
-                roots.push(root);
-            }
-        }
-        Ok(if roots.len() == 1 { roots.pop() } else { None })
     }
 
     pub(super) fn is_app(&self) -> bool { matches!(self.host, Host::App(_)) }

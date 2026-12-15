@@ -228,6 +228,27 @@ it('keeps a rootless Chat summary independent from its sole member and shows ung
   expect(within(rows[1]).getByText('尚未确定 Chat 分组。')).toBeVisible()
 })
 
+// AH20 P15: a failed directory decision belongs to the selected native record,
+// not its identically named Pi sibling. The user must not supply a replacement.
+it.each(['未配置全局缺省恢复目录', '全局缺省恢复目录不可用'])('AH20 shows %s without a directory picker', async reason => {
+  const requests: unknown[] = []
+  mockHistoryFetch(async (url, init) => {
+    if (url === '/api/chats/history?page=1') return Response.json(page)
+    if (url !== '/api/chats/resume') throw new Error(`Unexpected request ${url}`)
+    requests.push(JSON.parse(String(init?.body)))
+    return Response.json({ outcome: 'failed', stage: 'cwd', code: 'resume-directory-unavailable',
+      message: `恢复失败，无法确定可用的工作目录。${reason}。`, agentStartOutcome: 'not_started' }, { status: 502 })
+  })
+  render(<App />)
+  const user = await openHistory()
+  const [, omp, pi] = (await screen.findAllByRole('listitem')).map(item => within(item))
+  await user.click(omp.getByRole('button', { name: 'Resume' }))
+  expect(await omp.findByRole('alert')).toHaveTextContent(reason)
+  expect(pi.queryByRole('alert')).not.toBeInTheDocument()
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  expect(requests).toEqual([{ chatId, sessionId: 'fork-native', agentType: 'omp' }])
+})
+
 it('allows ordinary sibling Resume while retaining same-native exclusion across online and offline states', async () => {
   mockHistoryFetch(async (url: string) => {
     if (url === '/api/chats/history?page=1') return Response.json(page)
