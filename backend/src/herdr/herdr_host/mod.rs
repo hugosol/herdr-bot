@@ -26,9 +26,6 @@ pub(crate) trait AgentTarget: Send + Sync {
     fn terminal(&self) -> Option<Terminal<'_>>;
     fn verify<'a>(&'a self, owner: OwnerEvidence<'a>) -> BoxFuture<'a, Result<NativeSession, LaunchVerificationError>>;
 
-    /// The caller has verified ownership and committed authorization. Do not
-    /// insert another host lookup or change focus before sending the input.
-    fn submit<'a>(&'a self, text: &'a str) -> BoxFuture<'a, Result<(), HerdrError>>;
     fn focus(&self) -> BoxFuture<'_, Result<(), HerdrError>>;
     fn close(&self) -> BoxFuture<'_, Result<(), HerdrError>>;
 }

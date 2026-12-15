@@ -232,6 +232,8 @@ pub(crate) struct MapNode {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) manager_task_id: Option<String>,
     pub(crate) input: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) skill_args: Option<String>,
     #[serde(default)]
     pub(crate) input_rule: Vec<InputRule>,
     #[serde(default, deserialize_with = "object_array")]

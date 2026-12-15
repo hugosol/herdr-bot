@@ -24,14 +24,10 @@ pub enum HerdrError {
         command: &'static str,
         message: String,
     },
-    /// The input command exited without a host error receipt; a write may have happened.
-    UnconfirmedSubmission { command: &'static str, message: String },
     /// The TUI refused agent start because the target pane was not an available shell.
     AgentStartRejected { message: String },
     /// The TUI observed the started agent blocked before it became ready.
     AgentStartedNotReady { message: String },
-    /// The input operation explicitly rejected a blocked target before writing.
-    InputBlocked { command: &'static str, message: String },
     /// Herdr 成功退出但响应缺少本 adapter 需要的对象标识。
     UnexpectedResponse {
         command: &'static str,
@@ -51,9 +47,8 @@ impl HerdrError {
             Self::UnsafeCloseScope => "close-scope-denied",
             Self::NativeSessionMismatch => "native-session-mismatch",
             Self::ChatAdmission { code, .. } => code,
-            Self::CommandFailed { .. } | Self::UnconfirmedSubmission { .. }
+            Self::CommandFailed { .. }
             | Self::AgentStartRejected { .. } | Self::AgentStartedNotReady { .. } => "herdr-command-failed",
-            Self::InputBlocked { .. } => "herdr-input-blocked",
             Self::UnexpectedResponse { .. } => "herdr-unexpected-response",
         }
     }
@@ -85,10 +80,7 @@ impl HerdrError {
             Self::AgentStartRejected { message } | Self::AgentStartedNotReady { message } => {
                 format!("Herdr 的 agent start 失败：{message}")
             }
-            Self::UnconfirmedSubmission { command, message } => {
-                format!("Herdr 的 {command} 未返回可确认的回执，无法确定提交结果：{message}")
-            }
-            Self::CommandFailed { command, message } | Self::InputBlocked { command, message } => {
+            Self::CommandFailed { command, message } => {
                 format!("Herdr 的 {command} 失败：{message}")
             }
             Self::UnexpectedResponse { command, detail } => {

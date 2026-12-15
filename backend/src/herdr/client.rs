@@ -264,11 +264,7 @@ async fn run_cli_command(
         } else {
             detail
         };
-        return Err(if matches!(command_name, "agent prompt" | "hc send") {
-            HerdrError::UnconfirmedSubmission { command: command_name, message: detail }
-        } else {
-            HerdrError::CommandFailed { command: command_name, message: detail }
-        });
+        return Err(HerdrError::CommandFailed { command: command_name, message: detail });
     }
 
     let trimmed = stdout.trim();
@@ -306,17 +302,12 @@ fn response_error(command: &'static str, error: &Value) -> HerdrError {
         (Some(detail), None) | (None, Some(detail)) => detail.to_owned(),
         (None, None) => "Herdr returned an error response".to_owned(),
     };
-    // Only these documented host errors guarantee a pre-write block. In
-    // particular, agent_prompt_failed can follow partial terminal input.
     match (command, code, kind) {
         // agent_pane_busy is emitted before the TUI writes the launch command.
         // agent_start_failed and transport errors can occur after that write.
         ("agent start", Some("agent_pane_busy"), None) => HerdrError::AgentStartRejected { message },
         // agent_not_ready comes from observing the named agent blocked on the expected terminal.
         ("agent start", Some("agent_not_ready"), None) => HerdrError::AgentStartedNotReady { message },
-        ("agent prompt", Some("agent_blocked"), None) | ("hc send", None, Some("blocked")) => {
-            HerdrError::InputBlocked { command, message }
-        }
         _ => HerdrError::CommandFailed { command, message },
     }
 }

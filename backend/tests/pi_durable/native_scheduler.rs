@@ -1,6 +1,9 @@
 use super::{history_resume::Backend, *};
 use super::super::common::{ChatCredentials, HttpResponse, launch_commit_path};
 
+#[path = "external_node.rs"]
+mod external_node;
+
 const PREVIEW: &str = "/api/scheduler/maps/scheduler.json/launch-preview";
 const REQUEST: &str = "  inspect approved input\nwithout rewriting  ";
 const INSTRUCTIONS: &str = "Use the approved scope.\nKeep findings concise.";
@@ -118,6 +121,10 @@ impl SchedulerFixture {
     fn with_driver(source_driver: &str) -> Self {
         let fixture = Fixture::new();
         let source = fixture.native_driver(source_driver);
+        Self::configured(fixture, source)
+    }
+
+    fn configured(fixture: Fixture, source: PathBuf) -> Self {
         let config = Config::load(&source).unwrap();
         fs::create_dir_all(fixture.path("meta-data")).unwrap();
         fs::write(fixture.path("meta-data/task-options.toml"), include_str!("../../../meta-data/task-options.toml")
