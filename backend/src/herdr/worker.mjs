@@ -8,6 +8,57 @@ process.stdout.write = process.stderr.write.bind(process.stderr);
 const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
 const requests = lines[Symbol.asyncIterator]();
 const { entry, config } = JSON.parse((await requests.next()).value);
+function targetJson(key, value) {
+    if (typeof value === 'number' && !Number.isFinite(value) ||
+        ['undefined', 'symbol', 'function'].includes(typeof value) ||
+        value && typeof value === 'object' && !Array.isArray(value) &&
+            ![Object.prototype, null].includes(Object.getPrototypeOf(value))) throw new TypeError();
+    return value;
+}
+
+async function launch(host, request) {
+    let open = true, boundPid, hasTarget = false;
+    function bind({target, pid, allowDescendants}) {
+        if (!open || (target === undefined && pid === undefined)) throw new TypeError();
+        const proof = {};
+        if (target !== undefined && !hasTarget) {
+            if (boundPid !== undefined || target === null) throw new TypeError();
+            proof.target = {data:target, focus:!!host.focus, close:!!host.close};
+        }
+        if (pid !== undefined) {
+            if (!Number.isInteger(pid) || pid <= 0 || pid > 0xffffffff ||
+                (boundPid !== undefined && boundPid !== pid)) throw new TypeError();
+            if (boundPid === undefined) {
+                proof.pid = pid;
+                proof.allowDescendants = allowDescendants === true;
+            }
+        }
+        if (Object.keys(proof).length) send('bind:' + JSON.stringify(proof, targetJson) + '\n');
+        hasTarget ||= target !== undefined;
+        boundPid ??= pid;
+    }
+    try {
+        const result = await host.launch(request, config, bind);
+        if (result?.terminal !== undefined) {
+            if (boundPid !== undefined || result.pid !== undefined || result.request !== request || result.effect !== undefined) throw new TypeError();
+            if (result.target !== undefined) bind({target:result.target});
+            send(JSON.stringify({terminal:result.terminal}) + '\n');
+            return;
+        }
+        const effect = result?.effect;
+        if (result?.pid !== undefined && effect !== 'started' && effect !== 'unknown') throw new TypeError();
+        if (effect === 'not_started' && boundPid !== undefined) throw new TypeError();
+        if (result?.target !== undefined || result?.pid !== undefined) bind(result);
+        if (effect === 'not_started' && result.reason !== undefined) {
+            send(['placement', 'ambiguous', 'unavailable'].includes(result.reason) ? result.reason + '\n' : 'unknown\n');
+        } else {
+            send(effect === 'started' || effect === 'not_started' ? effect + '\n' : 'unknown\n');
+        }
+    } finally {
+        open = false;
+    }
+}
+
 let phase = 'version';
 try {
     if (process.argv[1] && process.versions.node !== process.argv[1]) throw new Error();
@@ -28,19 +79,16 @@ try {
     for await (const line of requests) {
         try {
             const request = JSON.parse(line);
-            const result = await host.launch(request, config);
-            if (result?.terminal !== undefined) {
-                if (result.request !== request || result.effect !== undefined) throw new TypeError();
-                send(`${JSON.stringify({ terminal: result.terminal })}\n`);
+            if (request.operation === 'focus' || request.operation === 'close') {
+                const operation = host[request.operation];
+                if (!operation) send('unsupported\n');
+                else {
+                    const ok = await operation.call(host, request.target, config, {pid:request.pid});
+                    send(ok === true ? 'ok\n' : ok === false ? 'refused\n' : 'unknown\n');
+                }
                 continue;
             }
-            const effect = result?.effect;
-            if (result?.pid !== undefined) {
-                if (effect !== 'started' || !Number.isInteger(result.pid) || result.pid <= 0 || result.pid > 0xffffffff) throw new TypeError();
-                send(`${JSON.stringify({ pid: result.pid })}\n`);
-            } else {
-                send(effect === 'started' || effect === 'not_started' ? `${effect}\n` : 'unknown\n');
-            }
+            await launch(host, request);
         } catch {
             send('unknown\n');
         }

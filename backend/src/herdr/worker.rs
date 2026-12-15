@@ -2,29 +2,71 @@
 //! a durable Chat. Only protocol frames cross into the backend's diagnostics.
 use std::{
     ffi::OsStr, io::{self, BufRead, BufReader, PipeReader, PipeWriter, Read, Write},
-    sync::{Arc, mpsc}, thread, time::Duration,
+    sync::{Arc, mpsc, atomic::{AtomicBool, Ordering}}, thread, time::Duration,
 };
 use anyhow::{Context, Result, bail};
 use futures_util::future::BoxFuture;
 use tokio::sync::Mutex;
 use crate::{Config, config::AgentHostConfig, node::resolve_node, windows_owned_runtime::WindowsOwnedRuntime};
 use super::{
-    HerdrError, herdr_host::{AgentHost, AgentLaunchEffect, LaunchRequest, LaunchResult, StartError},
+    HerdrError, NativeSession, herdr_host::{AgentHost, AgentLaunchEffect, AgentTarget, LaunchProof,
+        LaunchRequest, LaunchResult, LaunchVerificationError, OwnerEvidence, StartError, Terminal},
     launch::{CONNECT_BOT_ENTRYPOINT_ENV, LAUNCH_ID_ENV},
 };
 
 mod process;
 
 #[derive(serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-enum ProcessReceipt {
-    Terminal(process::Terminal),
-    Pid(u32),
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Binding {
+    target: Option<Controls>,
+    pid: Option<u32>,
+    #[serde(default)]
+    allow_descendants: bool,
 }
 
+#[derive(serde::Deserialize)]
+struct Controls {
+    data: serde_json::Value,
+    focus: bool,
+    close: bool,
+}
+
+type Bindings = tokio::sync::mpsc::UnboundedSender<Binding>;
+
+const REBUILD_LIMIT: u8 = 3;
+const EXHAUSTED: &str = "AgentHost Worker 重建预算已耗尽，请重启后端";
+
 pub(super) struct Worker {
-    _process: WindowsOwnedRuntime,
-    channel: Mutex<Option<Channel>>,
+    settings: Arc<Settings>,
+    state: Mutex<Supervisor>,
+}
+
+struct Settings {
+    node: std::path::PathBuf,
+    cwd: std::path::PathBuf,
+    required: String,
+    active: String,
+    init: Vec<u8>,
+}
+
+struct Supervisor {
+    remaining: u8,
+    current: Option<Generation>,
+}
+
+struct Generation {
+    process: WindowsOwnedRuntime,
+    channel: Channel,
+}
+
+impl Generation {
+    fn alive(&self) -> bool {
+        use std::os::windows::io::{AsHandle, AsRawHandle};
+        use windows_sys::Win32::{Foundation::WAIT_TIMEOUT, System::Threading::WaitForSingleObject};
+        // SAFETY: the generation owns this handle through the zero-time wait.
+        unsafe { WaitForSingleObject(self.process.as_handle().as_raw_handle(), 0) == WAIT_TIMEOUT }
+    }
 }
 
 struct Channel {
@@ -33,14 +75,18 @@ struct Channel {
 }
 
 impl Channel {
-    fn exchange(mut self, bytes: &[u8]) -> io::Result<(Self, String)> {
+    fn exchange(mut self, bytes: &[u8], bindings: Option<Bindings>) -> io::Result<(Self, String)> {
         self.input.write_all(bytes)?;
         self.input.write_all(b"\n")?;
-        let mut line = String::new();
-        self.output.by_ref().take(256 * 1024).read_line(&mut line)?;
-        if !line.ends_with('\n') { return Err(io::ErrorKind::InvalidData.into()); }
-        line.pop();
-        Ok((self, line))
+        loop {
+            let mut line = String::new();
+            self.output.by_ref().take(256 * 1024).read_line(&mut line)?;
+            if !line.ends_with('\n') { return Err(io::ErrorKind::InvalidData.into()); }
+            line.pop();
+            let Some(frame) = line.strip_prefix("bind:") else { return Ok((self, line)); };
+            let sender = bindings.as_ref().ok_or(io::ErrorKind::InvalidData)?;
+            sender.send(serde_json::from_str(frame)?).map_err(|_| io::ErrorKind::BrokenPipe)?;
+        }
     }
 }
 
@@ -57,8 +103,50 @@ impl Worker {
             let manifest: serde_json::Value = serde_json::from_str(include_str!("../../../pi-durable/package.json"))?;
             manifest["engines"]["node"].as_str().context("pi-durable 缺少 Node 版本要求")?.to_owned()
         } else { String::new() };
-        let args = ["--input-type=module", "--eval", include_str!("worker.mjs"), "--", &required].map(OsStr::new);
-        let mut process = WindowsOwnedRuntime::spawn(&node, &config.base_directory, &args)
+        let settings = Arc::new(Settings {
+            node, cwd: config.base_directory.clone(), required, active: host.active.clone(),
+            init: serde_json::to_vec(&host.implementations[&host.active])?,
+        });
+        let current = Some(settings.spawn()?);
+        Ok(Self { settings, state: Mutex::new(Supervisor { remaining: REBUILD_LIMIT, current }) })
+    }
+
+    async fn request(&self, bytes: Vec<u8>, owner: Option<&Target>, bindings: Option<Bindings>) -> Result<String, HerdrError> {
+        let mut state = self.state.lock().await;
+        let generation = match state.current.take().filter(Generation::alive) {
+            Some(current) => current,
+            None if state.remaining == 0 => {
+                eprintln!("{EXHAUSTED}");
+                return Err(HerdrError::NotStarted(EXHAUSTED.into()));
+            }
+            None => {
+                state.remaining -= 1;
+                let settings = self.settings.clone();
+                tokio::task::spawn_blocking(move || settings.spawn()).await.ok().and_then(Result::ok)
+                    .ok_or_else(|| HerdrError::NotStarted(if state.remaining == 0 { EXHAUSTED.into() }
+                        else { format!("AgentHost Worker 重建失败，剩余 {} 次", state.remaining) }))?
+            }
+        };
+        // Never rely on liveness observed before queuing or rebuilding.
+        if owner.is_some_and(|target| target.revoked.load(Ordering::Acquire) || target.proof.live_pid().is_none()) {
+            state.current = Some(generation);
+            return Err(HerdrError::NativeSessionMismatch);
+        }
+        // The channel is never returned after cancellation or a broken frame.
+        // Only a different operation can spend the next rebuild attempt.
+        let Generation { process, channel } = generation;
+        let (channel, reply) = tokio::task::spawn_blocking(move || channel.exchange(&bytes, bindings)).await.ok()
+            .and_then(Result::ok).ok_or_else(|| HerdrError::Unavailable("AgentHost Worker 回执中断".into()))?;
+        state.current = Some(Generation { process, channel });
+        Ok(reply)
+    }
+}
+
+impl Settings {
+    fn spawn(&self) -> Result<Generation> {
+        let required = &self.required;
+        let args = ["--input-type=module", "--eval", include_str!("worker.mjs"), "--", required].map(OsStr::new);
+        let mut process = WindowsOwnedRuntime::spawn(&self.node, &self.cwd, &args)
             .context("无法启动 core.node AgentHost Worker")?;
         let mut stderr = process.stderr.take().unwrap();
         thread::spawn(move || io::copy(&mut stderr, &mut io::sink()));
@@ -66,31 +154,110 @@ impl Worker {
             input: process.stdin.take().unwrap(),
             output: BufReader::new(process.stdout.take().unwrap()),
         };
-        let init = serde_json::to_vec(&host.implementations[&host.active])?;
+        let init = self.init.clone();
         let (tx, rx) = mpsc::sync_channel(1);
-        thread::spawn(move || tx.send(channel.exchange(&init)));
+        thread::spawn(move || tx.send(channel.exchange(&init, None)));
         let (channel, line) = rx.recv_timeout(Duration::from_secs(10))
             .context("core.node AgentHost Worker 初始化未完成")?
             .context("core.node AgentHost Worker 初始化响应无效")?;
         match line.as_str() {
             "version" => bail!("core.node: pi-durable 需要 Node {required}"),
             "typescript" => bail!("core.node: TypeScript 原生类型擦除不可用"),
-            "ready" => Ok(Self { _process: process, channel: Mutex::new(Some(channel)) }),
+            "ready" => Ok(Generation { process, channel }),
             phase @ ("entry" | "default export" | "launch" | "config" | "focus" | "close") =>
-                bail!("AgentHost {}: {phase} 验证或加载失败", host.active),
+                bail!("AgentHost {}: {phase} 验证或加载失败", self.active),
             _ => bail!("core.node AgentHost Worker 初始化响应无效"),
         }
     }
 
-    async fn request(&self, bytes: Vec<u8>) -> Option<String> {
-        // One owner per exchange. A timeout or broken frame retires the pipes:
-        // a late reply can neither satisfy the next launch nor cause a replay.
-        let mut slot = self.channel.lock().await;
-        let channel = slot.take()?;
-        let (channel, reply) = tokio::task::spawn_blocking(move || channel.exchange(&bytes)).await.ok()?.ok()?;
-        *slot = Some(channel);
-        Some(reply)
+}
+
+// A target never leaves its creating host. Only opaque JSON and the pinned
+// process survive a Worker generation; neither belongs to durable history.
+struct Target {
+    proof: Arc<Proof>,
+    revoked: AtomicBool,
+}
+
+struct Proof {
+    worker: Arc<Worker>,
+    process: Option<process::Process>,
+    descendant: std::sync::OnceLock<process::Process>,
+    allow_descendants: bool,
+    issued: std::time::SystemTime,
+    data: Option<Controls>,
+}
+
+impl LaunchProof for Target {
+    fn target(self: Arc<Self>) -> Option<Arc<dyn AgentTarget>> {
+        self.proof.data.as_ref()?;
+        Some(self)
     }
+
+    fn verify<'a>(&'a self, owner: OwnerEvidence<'a>) -> BoxFuture<'a, Result<NativeSession, LaunchVerificationError>> {
+        Box::pin(self.proof.verify(owner))
+    }
+}
+
+impl Proof {
+    async fn verify(&self, owner: OwnerEvidence<'_>) -> Result<NativeSession, LaunchVerificationError> {
+        let root = self.live_pid().ok_or(LaunchVerificationError::Ended)?;
+        if let Some(agent) = self.descendant.get() { return agent.verify(owner).await; }
+        if self.allow_descendants && root != owner.pid {
+            let pid = owner.pid;
+            let child = process::Process::pin(pid, self.issued).ok_or(LaunchVerificationError::Ended)?;
+            if !tokio::task::spawn_blocking(move || super::launch::process_is_descendant(root, pid)).await.unwrap_or(false) {
+                return Err(HerdrError::NativeSessionMismatch.into());
+            }
+            return self.descendant.get_or_init(|| child).verify(owner).await;
+        }
+        self.process.as_ref().unwrap().verify(owner).await
+    }
+
+    fn live_pid(&self) -> Option<u32> {
+        if let Some(agent) = self.descendant.get() { agent.live_pid()?; }
+        self.process.as_ref()?.live_pid()
+    }
+}
+
+impl Target {
+    fn new(proof: Proof) -> Self { Self { proof: Arc::new(proof), revoked: AtomicBool::new(false) } }
+
+    async fn control(&self, operation: &'static str) -> Result<(), HerdrError> {
+        #[derive(serde::Serialize)]
+        struct Command<'a> { operation: &'static str, target: &'a serde_json::Value, pid: u32 }
+        let pid = self.proof.live_pid().ok_or(HerdrError::NativeSessionMismatch)?;
+        let controls = self.proof.data.as_ref().unwrap();
+        if !(if operation == "focus" { controls.focus } else { controls.close }) {
+            return Err(HerdrError::Unsupported(operation));
+        }
+        let bytes = serde_json::to_vec(&Command { operation, target: &controls.data, pid }).expect("stored JSON target");
+        let line = tokio::time::timeout(Duration::from_secs(30), self.proof.worker.request(bytes, Some(self), None))
+            .await.map_err(|_| HerdrError::Timeout(operation))??;
+        match line.as_str() {
+            "ok" if operation == "close" => {
+                let agent = self.proof.descendant.get().or(self.proof.process.as_ref()).unwrap();
+                if agent.exited().await { Ok(()) }
+                else { Err(HerdrError::Unavailable("AgentHost 已回执关闭，但未确认目标进程退出".into())) }
+            }
+            "ok" => Ok(()),
+            "unsupported" => Err(HerdrError::Unsupported(operation)),
+            "refused" => Err(HerdrError::CommandFailed { command: operation, message: "AgentHost 拒绝操作此目标".into() }),
+            _ => Err(HerdrError::Unavailable(format!("AgentHost {operation} 回执不确定"))),
+        }
+    }
+}
+
+impl AgentTarget for Target {
+    fn ended(&self) -> bool { self.proof.process.is_some() && self.proof.live_pid().is_none() }
+    fn supports_focus(&self) -> bool { self.proof.data.as_ref().is_some_and(|controls| controls.focus) }
+    fn revoke_pending(&self) { self.revoked.store(true, Ordering::Release); }
+    fn for_next_admission(self: Arc<Self>) -> Option<Arc<dyn AgentTarget>> {
+        Some(Arc::new(Self { proof: self.proof.clone(), revoked: AtomicBool::new(false) }))
+    }
+    fn terminal(&self) -> Option<Terminal<'_>> { None }
+    fn focus(&self) -> BoxFuture<'_, Result<(), HerdrError>> { Box::pin(self.control("focus")) }
+    fn close(&self) -> BoxFuture<'_, Result<(), HerdrError>> { Box::pin(self.control("close")) }
 }
 
 impl AgentHost for Worker {
@@ -105,23 +272,59 @@ impl AgentHost for Worker {
                 },
             })).expect("launch fields are strings");
             let issued = std::time::SystemTime::now();
-            let reply = tokio::time::timeout(Duration::from_secs(30), self.request(bytes)).await;
-            match reply.as_ref().ok().and_then(|line| line.as_deref()) {
-                Some(line) if line.starts_with('{') && let Ok(receipt) = serde_json::from_str::<ProcessReceipt>(line) => {
-                    let process = match receipt {
-                        ProcessReceipt::Terminal(plan) => plan.start(&request).map_err(|error| (
-                            StartError::Agent(HerdrError::NotStarted(format!("无法启动独立终端：{error}"))),
-                            AgentLaunchEffect::NotStarted,
-                        ))?,
-                        ProcessReceipt::Pid(pid) => process::Process::pin(pid, issued).ok_or_else(|| (
-                            StartError::Agent(HerdrError::Unavailable("无法确认 AgentHost 启动的进程".into())),
-                            AgentLaunchEffect::Started,
-                        ))?,
-                    };
-                    (request.on_bound)(Arc::new(process)).await;
-                    Ok(AgentLaunchEffect::Started)
+            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+            let exchange = tokio::time::timeout(Duration::from_secs(30), self.request(bytes, None, Some(tx)));
+            let mut data = None;
+            let mut publish = Some(request.on_bound);
+            let mut pinned = false;
+            // Drain every binding, including one queued just before the final
+            // line or EOF. Publish the process as soon as independent proof is
+            // available, so admission need not wait for the host's receipt.
+            let (reply, ()) = tokio::join!(exchange, async {
+                while let Some(binding) = rx.recv().await {
+                    if let Some(target) = binding.target { data = Some(target); }
+                    if let Some(pid) = binding.pid {
+                        let process = process::Process::pin(pid, issued);
+                        pinned = process.is_some();
+                        let proof = Proof { worker: self.clone(), process, issued, data: data.take(),
+                            allow_descendants: binding.allow_descendants, descendant: Default::default() };
+                        publish.take().unwrap()(Arc::new(Target::new(proof))).await;
+                    }
                 }
+            });
+            if let Ok(Err(error @ HerdrError::NotStarted(_))) = reply {
+                return Err((StartError::Agent(error), AgentLaunchEffect::NotStarted));
+            }
+            let line = reply.as_ref().ok().and_then(|line| line.as_deref().ok());
+            if let Some(publish) = publish {
+                #[derive(serde::Deserialize)]
+                struct Plan { terminal: process::Terminal }
+                let process = if let Some(plan) = line.and_then(|text| serde_json::from_str::<Plan>(text).ok()) {
+                    Some(plan.terminal.start(request.args, request.cwd, request.title, request.bootstrap).map_err(|error| (
+                        StartError::Agent(HerdrError::NotStarted(format!("无法启动独立终端：{error}"))),
+                        AgentLaunchEffect::NotStarted,
+                    ))?)
+                } else { None };
+                let started = process.is_some();
+                if started || data.is_some() {
+                    publish(Arc::new(Target::new(Proof { worker: self.clone(), process, issued, data,
+                        allow_descendants: false, descendant: Default::default() }))).await;
+                }
+                if started { return Ok(AgentLaunchEffect::Started); }
+            } else if !pinned && line == Some("started") {
+                return Err((StartError::Agent(HerdrError::Unavailable("无法确认 AgentHost 启动的进程".into())),
+                    AgentLaunchEffect::Started));
+            }
+            match line {
                 Some("started") => Ok(AgentLaunchEffect::Started),
+                Some(reason @ ("placement" | "ambiguous" | "unavailable")) => {
+                    let message = match reason {
+                        "ambiguous" => "AgentHost 展示位置重名，无法唯一选择",
+                        "unavailable" => "AgentHost 展示位置不可用",
+                        _ => "AgentHost 无法确认本机展示位置",
+                    };
+                    Err((StartError::Tab(HerdrError::NotStarted(message.into())), AgentLaunchEffect::NotStarted))
+                }
                 Some("not_started") => Err((StartError::Agent(HerdrError::AgentStartRejected {
                     message: "AgentHost 拒绝启动".into(),
                 }), AgentLaunchEffect::NotStarted)),

@@ -9,8 +9,8 @@ use windows_sys::Win32::{Foundation::WAIT_TIMEOUT, System::Threading::{
     WaitForSingleObject,
 }};
 use crate::{
-    herdr::{HerdrError, NativeSession, herdr_host::{LaunchProof, LaunchRequest, LaunchVerificationError, OwnerEvidence},
-        launch::{CONNECT_BOT_ENTRYPOINT_ENV, LAUNCH_ID_ENV}},
+    herdr::{HerdrError, NativeSession, herdr_host::{LaunchProof, LaunchVerificationError, OwnerEvidence},
+        launch::{Bootstrap, CONNECT_BOT_ENTRYPOINT_ENV, LAUNCH_ID_ENV}},
     windows_owned_runtime::{push_arg, wide_z},
 };
 
@@ -27,7 +27,7 @@ pub(super) struct Process {
 }
 
 impl Terminal {
-    pub(super) fn start(self, request: &LaunchRequest<'_>) -> io::Result<Process> {
+    pub(super) fn start(self, args: &[String], cwd: Option<&str>, title: &str, bootstrap: Bootstrap<'_>) -> io::Result<Process> {
         if !self.executable.is_absolute() {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "终端程序必须使用绝对路径"));
         }
@@ -35,18 +35,18 @@ impl Terminal {
         let mut line = vec![b'"' as u16];
         line.extend_from_slice(&executable[..executable.len() - 1]);
         line.push(b'"' as u16);
-        for arg in self.prefix_args.iter().chain(request.args) {
+        for arg in self.prefix_args.iter().chain(args) {
             push_arg(&mut line, OsStr::new(arg))?;
         }
         line.push(0);
-        let cwd = request.cwd.map(|s| wide_z(OsStr::new(s))).transpose()?;
-        let mut title = wide_z(OsStr::new(request.title))?;
+        let cwd = cwd.map(|s| wide_z(OsStr::new(s))).transpose()?;
+        let mut title = wide_z(OsStr::new(title))?;
         let startup = STARTUPINFOW {
             cb: size_of::<STARTUPINFOW>() as u32, lpTitle: title.as_mut_ptr(), ..Default::default()
         };
         let mut env = std::env::vars_os().collect::<Vec<_>>();
-        for (name, value) in [(LAUNCH_ID_ENV, request.bootstrap.launch_id),
-            (CONNECT_BOT_ENTRYPOINT_ENV, request.bootstrap.connect_bot_entrypoint)] {
+        for (name, value) in [(LAUNCH_ID_ENV, bootstrap.launch_id),
+            (CONNECT_BOT_ENTRYPOINT_ENV, bootstrap.connect_bot_entrypoint)] {
             env.retain(|(key, _)| !key.eq_ignore_ascii_case(name));
             env.push((name.into(), value.into()));
         }
@@ -99,12 +99,27 @@ impl Process {
     }
 }
 
+impl Process {
+    pub(super) async fn exited(&self) -> bool {
+        use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
+        let Ok(handle) = self.handle.try_clone() else { return false; };
+        tokio::task::spawn_blocking(move || {
+            // SAFETY: the duplicate pins exactly the original process during the wait.
+            unsafe { WaitForSingleObject(handle.as_raw_handle(), 2000) == WAIT_OBJECT_0 }
+        }).await.unwrap_or(false)
+    }
+
+    pub(super) fn live_pid(&self) -> Option<u32> {
+        // SAFETY: the live handle pins this process even if its PID is reused.
+        (unsafe { WaitForSingleObject(self.handle.as_raw_handle(), 0) } == WAIT_TIMEOUT).then_some(self.pid)
+    }
+}
+
 impl LaunchProof for Process {
     fn verify<'a>(&'a self, owner: OwnerEvidence<'a>) -> BoxFuture<'a, Result<NativeSession, LaunchVerificationError>> {
         Box::pin(async move {
             if owner.pid != self.pid { return Err(HerdrError::NativeSessionMismatch.into()); }
-            // SAFETY: the live handle pins this process even if its PID is reused.
-            if unsafe { WaitForSingleObject(self.handle.as_raw_handle(), 0) } != WAIT_TIMEOUT {
+            if self.live_pid().is_none() {
                 return Err(LaunchVerificationError::Ended);
             }
             owner.reported_identity().await

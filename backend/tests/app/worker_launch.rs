@@ -54,7 +54,7 @@ async fn prepare(panel: &Panel, root: &Path) -> Value {
     save(panel).await
 }
 
-async fn launch(panel: &Panel, task: &Value) {
+async fn start_chat(panel: &Panel, task: &Value) -> String {
     let preview = body(post_json_over_tcp(panel.addr, "/api/chats/preview",
         &json!({"zone":"owned", "taskId":task["id"]}).to_string()).await);
     let response = post_json_over_tcp(panel.addr, "/api/chats", &json!({
@@ -62,17 +62,313 @@ async fn launch(panel: &Panel, task: &Value) {
     }).to_string()).await;
     assert_eq!(response.status, 202, "{}", response.body);
     let accepted: Value = serde_json::from_str(&response.body).unwrap();
-    let path = format!("/api/chats/{}", accepted["id"].as_str().unwrap());
+    format!("/api/chats/{}", accepted["id"].as_str().unwrap())
+}
+
+// S2/S5/S6: P56 permits three replacements, never a retry of a launch.
+// Terminate only after the external effect and before the host can reply.
+// Counting both loads and effects catches a fresh budget per successful boot.
+#[tokio::test]
+async fn p56_interrupted_launch_is_not_replayed_and_rebuilds_are_bounded() {
+    let dir = TempDir::new("worker budget");
+    let root = dir.path();
+    fs::write(root.join("fault.mts"), r#"
+        import {appendFileSync} from 'node:fs';
+        appendFileSync('loads', `fault.mts ${process.pid}\n`);
+        export default { launch({title}) {
+            appendFileSync('effects', `${title}\n`);
+            return new Promise(() => {});
+        }};
+    "#).unwrap();
+    configure_host(root, "active='own'\nimplementations.own.entry='fault.mts'");
+    let panel = Panel::start_backend(root);
+    let task = prepare(&panel, root).await;
+    for attempt in 1..=6 {
+        let path = start_chat(&panel, &task).await;
+        if attempt <= 4 {
+            assert!(common::wait_until(Duration::from_secs(4), || {
+                fs::read_to_string(root.join("effects")).is_ok_and(|s| s.lines().count() == attempt)
+            }).await, "missing new explicit launch {attempt}");
+            let (pid, worker) = loaded(root, "fault.mts");
+            terminate(pid);
+            assert_eq!(unsafe { WaitForSingleObject(worker.as_raw_handle(), 8000) }, WAIT_OBJECT_0);
+        }
+        let view = stage(&panel, &path, "failed").await;
+        if attempt <= 4 {
+            assert_eq!(view["agentStartOutcome"], "unknown", "{view}");
+        } else {
+            assert_eq!(view["agentStartOutcome"], "not_started", "{view}");
+            assert!(view["failure"].to_string().contains("重建预算已耗尽"), "{view}");
+        }
+    }
+    let log = panel.finish();
+    assert!(log.contains("重建预算已耗尽"));
+    assert_eq!(fs::read_to_string(root.join("loads")).unwrap().lines().count(), 4);
+    let effects = fs::read_to_string(root.join("effects")).unwrap();
+    assert_eq!(effects.lines().count(), 4);
+    assert_eq!(effects.lines().collect::<std::collections::HashSet<_>>().len(), 4);
+}
+
+fn terminate(pid: u32) {
+    use windows_sys::Win32::System::Threading::{PROCESS_TERMINATE, TerminateProcess};
+    let raw = unsafe { OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_TERMINATE, 0, pid) };
+    assert!(!raw.is_null());
+    let child = unsafe { OwnedHandle::from_raw_handle(raw) };
+    assert_ne!(unsafe { TerminateProcess(child.as_raw_handle(), 0) }, 0);
+    assert_eq!(unsafe { WaitForSingleObject(child.as_raw_handle(), 8000) }, WAIT_OBJECT_0);
+}
+
+async fn launch(panel: &Panel, task: &Value) {
+    let path = start_chat(panel, task).await;
+    let view = stage(panel, &path, "initializing").await;
+    assert_eq!(view["agentStartOutcome"], "started");
+}
+
+async fn stage(panel: &Panel, path: &str, expected: &str) -> Value {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
-        let view = body(get_over_tcp(panel.addr, &path).await);
-        if view["stage"] == "initializing" {
-            assert_eq!(view["agentStartOutcome"], "started");
-            return;
-        }
+        let view = body(get_over_tcp(panel.addr, path).await);
+        if view["stage"] == expected { return view; }
         assert!(view["stage"] == "starting" && Instant::now() < deadline, "{view}");
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
+}
+
+// S2/S3/S5/S6: P57. Two overlapping Resume operations release their
+// admissions only after the original Worker is gone. A Worker-local map or
+// one last target would lose one of these independently owned destinations.
+const TARGET_HOST: &str = r#"
+import { appendFileSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { launchInTerminal } from './sdk.mjs';
+appendFileSync('loads', 'own.mts ' + process.pid + '\n');
+export default {
+    async launch(request, config, bind) {
+        const id = request.args.at(-1);
+        const target = {id, private: [config.marker, {owner:process.pid}]};
+        writeFileSync('slot-' + id, JSON.stringify(target));
+        if (id === 'staged') {
+            writeFileSync('start', request.env.HERDR_BOT_LAUNCH_ID);
+            await bind({target});
+            while (!existsSync('foreground')) await new Promise(r => setTimeout(r, 10));
+            await bind({pid:Number(readFileSync('foreground')), allowDescendants:true});
+            return new Promise(() => {});
+        }
+        return {...launchInTerminal(request, process.execPath, ['observer.mjs', id]), target};
+    },
+    focus(target, config, {pid}) {
+        const {id} = target;
+        if (target.private[0] !== config.marker || target.private[1].owner === process.pid ||
+            JSON.stringify(target) !== readFileSync('slot-' + id, 'utf8') ||
+            (id === 'staged' ? Number(readFileSync('foreground')) : JSON.parse(readFileSync('owned-' + id)).pid) !== pid) return false;
+        appendFileSync('focus', id + ' ' + pid + '\n');
+        if (existsSync('interrupt-' + id)) return new Promise(() => {});
+        return true;
+    }
+};
+"#;
+
+fn targets(root: &Path) -> Panel { targets_with(root, TARGET_HOST) }
+
+fn targets_with(root: &Path, source: &str) -> Panel {
+    fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("../agent-host/sdk.mjs"), root.join("sdk.mjs")).unwrap();
+    fs::write(root.join("own.mts"), source).unwrap();
+    fs::write(root.join("observer.mjs"), r#"
+        import { writeFileSync, renameSync } from 'node:fs';
+        const path = 'owned-' + process.argv[2];
+        writeFileSync(path + '.tmp', JSON.stringify({pid:process.pid, launchId:process.env.HERDR_BOT_LAUNCH_ID,
+            cwd:process.cwd(), agentType:'omp'}));
+        renameSync(path + '.tmp', path);
+        setTimeout(() => process.exit(1), 30000);
+    "#).unwrap();
+    configure_host(root, "active='own'\nimplementations.own={entry='own.mts',config={marker='PRIVATE-SLOT'}}");
+    Panel::start_backend(root)
+}
+
+struct Native { handle: OwnedHandle, report: Value }
+
+impl Native {
+    async fn observe(root: &Path, id: &str) -> Self {
+        use windows_sys::Win32::System::Threading::PROCESS_TERMINATE;
+        let path = root.join(format!("owned-{id}"));
+        assert!(common::wait_until(Duration::from_secs(5), || path.exists()).await, "{id} did not start");
+        let report: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        let pid = report["pid"].as_u64().unwrap() as u32;
+        let raw = unsafe { OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_TERMINATE, 0, pid) };
+        assert!(!raw.is_null());
+        Self { handle: unsafe { OwnedHandle::from_raw_handle(raw) }, report }
+    }
+
+    async fn admit(&self, addr: SocketAddr, id: &str) -> common::ChatCredentials {
+        let response = post_json_over_tcp(addr, "/api/sessions/events", &json!({
+            "kind":"launch_identity","sessionId":id,"data":self.report,
+        }).to_string()).await;
+        assert_eq!(response.status, 200, "{}", response.body);
+        common::register_launch(addr, id, &self.report).await
+    }
+}
+
+impl Drop for Native {
+    fn drop(&mut self) {
+        use windows_sys::Win32::System::Threading::TerminateProcess;
+        let raw = self.handle.as_raw_handle();
+        if unsafe { WaitForSingleObject(raw, 0) } == WAIT_TIMEOUT {
+            assert_ne!(unsafe { TerminateProcess(raw, 0) }, 0);
+        }
+        assert_eq!(unsafe { WaitForSingleObject(raw, 8000) }, WAIT_OBJECT_0);
+    }
+}
+
+async fn resume(panel: &Panel, root: &Path, id: &str) -> tokio::task::JoinHandle<HttpResponse> {
+    let addr = panel.addr;
+    let chat = common::ChatCredentials::register(addr, id, json!({"agentType":"omp", "cwd":root})).await;
+    assert_eq!(chat.event(addr, "unregister", None).await.status, 200);
+    let selection = chat.selection(id, "omp").to_string();
+    tokio::spawn(async move { post_json_over_tcp(addr, "/api/chats/resume", &selection).await })
+}
+
+// P56: if a host binds only at return, its lost launch reply prevents
+// admission. Killing the rebuilt Worker inside focus must not repeat either
+// operation, or invalidate the independently admitted descendant.
+#[tokio::test]
+async fn p56_staged_launch_and_interrupted_focus_keep_the_admitted_descendant() {
+    let dir = TempDir::new("staged receipt");
+    let root = dir.path();
+    let panel = targets(root);
+    let (pid, worker) = loaded(root, "own.mts");
+    fs::write(root.join("interrupt-staged"), "").unwrap();
+    let result = resume(&panel, root, "staged").await;
+    assert!(common::wait_until(Duration::from_secs(5), || root.join("start").exists()).await);
+    let mut foreground = Command::new("node").current_dir(root)
+        .env("HERDR_BOT_LAUNCH_ID", fs::read_to_string(root.join("start")).unwrap())
+        .args(["-e", "require('child_process').spawn(process.execPath, ['observer.mjs', 'staged'])"]).spawn().unwrap();
+    let native = Native::observe(root, "staged").await;
+    fs::write(root.join("fg.tmp"), foreground.id().to_string()).unwrap();
+    fs::rename(root.join("fg.tmp"), root.join("foreground")).unwrap();
+    let admission = tokio::time::timeout(Duration::from_secs(4), native.admit(panel.addr, "staged")).await
+        .expect("early ownership proof must allow admission before launch returns");
+    terminate(pid);
+    assert_eq!(unsafe { WaitForSingleObject(worker.as_raw_handle(), 8000) }, WAIT_OBJECT_0);
+    assert!(common::wait_until(Duration::from_secs(5), || root.join("focus").exists()).await);
+    let (pid, _) = loaded(root, "own.mts");
+    terminate(pid);
+    let view: Value = serde_json::from_str(&result.await.unwrap().body).unwrap();
+    assert_eq!(view["stage"], "focus", "{view}");
+    assert_eq!(view["agentStartOutcome"], "started");
+    assert_eq!(admission.event(panel.addr, "heartbeat", None).await.status, 200);
+    let other = resume(&panel, root, "other").await;
+    let next = Native::observe(root, "other").await;
+    let (pid, _) = loaded(root, "own.mts");
+    terminate(pid);
+    next.admit(panel.addr, "other").await;
+    assert_eq!(body(other.await.unwrap())["stage"], "focused");
+    assert_eq!(fs::read_to_string(root.join("focus")).unwrap(),
+        format!("staged {}\nother {}\n", foreground.id(), next.report["pid"]));
+    let (_, worker) = loaded(root, "own.mts");
+    stop(panel, worker);
+    drop(native);
+    foreground.wait().unwrap();
+}
+
+// A host can retain a private close target without offering focus. Its
+// presence must not turn an independently confirmed Resume into a failure.
+#[tokio::test]
+async fn p57_close_only_target_does_not_require_focus_after_rebuild() {
+    let dir = TempDir::new("no focus capability");
+    let root = dir.path();
+    let panel = targets_with(root, &TARGET_HOST.replace("focus(target, config, {pid})", "close(target, config, {pid})"));
+    let (pid, _) = loaded(root, "own.mts");
+    let result = resume(&panel, root, "nofocus").await;
+    let native = Native::observe(root, "nofocus").await;
+    terminate(pid);
+    native.admit(panel.addr, "nofocus").await;
+    let restored = body(result.await.unwrap());
+    assert_eq!(restored["outcome"], "restored");
+    assert_eq!(restored["stage"], "confirmed");
+    assert!(!root.join("focus").exists());
+    panel.finish();
+}
+
+// S2/S3/S6: a still-live process and identical on-disk history must not
+// authorize a previous registration, restore a port or retarget a new Resume.
+#[tokio::test]
+async fn p58_restart_requires_fresh_admission_and_a_new_resume_target() {
+    let dir = TempDir::new("fresh backend");
+    let root = dir.path();
+    let panel = targets(root);
+    let (pid, _) = loaded(root, "own.mts");
+    let result = resume(&panel, root, "saved").await;
+    let native = Native::observe(root, "saved").await;
+    let port = common::reserve_high_loopback();
+    let identity = json!({"sessionId":"saved", "kind":"launch_identity", "data":native.report});
+    let event = "/api/sessions/events";
+    assert_eq!(post_json_over_tcp(panel.addr, event, &identity.to_string()).await.status, 200);
+    let old = common::ChatCredentials::register(panel.addr, "saved", json!({"agentType":"omp", "cwd":root,
+        "pid":native.report["pid"], "inputPort":port.local_addr().unwrap().port(), "launch":{"launchId":native.report["launchId"]}})).await;
+    terminate(pid);
+    assert_eq!(old.event(panel.addr, "heartbeat", None).await.status, 200);
+    assert_eq!(body(result.await.unwrap())["stage"], "focused");
+    assert_eq!(snapshot(&panel).await["sessions"][0]["deliverable"], true);
+    let history = body(get_over_tcp(panel.addr, "/api/chats/history").await);
+    let (_, worker) = loaded(root, "own.mts");
+    stop(panel, worker);
+    let panel = Panel::start_backend(root);
+    assert_eq!(unsafe { WaitForSingleObject(native.handle.as_raw_handle(), 0) }, WAIT_TIMEOUT);
+    assert_eq!(snapshot(&panel).await["sessions"], json!([]));
+    assert_eq!(old.event(panel.addr, "heartbeat", None).await.status, 401);
+    assert_eq!(post_json_over_tcp(panel.addr, event, &identity.to_string()).await.status, 409);
+    assert_eq!(body(get_over_tcp(panel.addr, "/api/chats/history").await), history);
+    let fresh = common::ChatCredentials::register(panel.addr, "saved", json!({
+        "agentType":"omp", "cwd":root, "pid":native.report["pid"], "business":true
+    })).await;
+    assert!(fresh.token != old.token);
+    assert_eq!(fresh.chat_id, old.chat_id);
+    assert_eq!(snapshot(&panel).await["sessions"][0]["deliverable"], false);
+    assert_eq!(body(get_over_tcp(panel.addr, "/api/chief").await)["current"], Value::Null);
+    let qualify = json!({"chatId":fresh.chat_id}).to_string();
+    assert_ne!(fresh.request(panel.addr, "POST", "/api/chief/qualify", Some(&qualify)).await.status, 200);
+    assert_eq!(fresh.event(panel.addr, "unregister", None).await.status, 200);
+    fs::remove_file(root.join("owned-saved")).unwrap();
+    let addr = panel.addr;
+    let selection = old.selection("saved", "omp").to_string();
+    let result = tokio::spawn(async move { post_json_over_tcp(addr, "/api/chats/resume", &selection).await });
+    let next = Native::observe(root, "saved").await;
+    let (pid, _) = loaded(root, "own.mts");
+    terminate(pid);
+    let restored = next.admit(addr, "saved").await;
+    assert!(restored.token != old.token && restored.token != fresh.token);
+    assert_eq!(body(result.await.unwrap())["stage"], "focused");
+    assert_eq!(fs::read_to_string(root.join("focus")).unwrap(),
+        format!("saved {}\nsaved {}\n", native.report["pid"], next.report["pid"]));
+    let (_, worker) = loaded(root, "own.mts");
+    stop(panel, worker);
+}
+
+#[tokio::test]
+async fn p57_rebuilt_host_focuses_each_live_resume_without_exposing_targets() {
+    let dir = TempDir::new("two owned targets");
+    let root = dir.path();
+    let panel = targets(root);
+    let (pid, worker) = loaded(root, "own.mts");
+    let left = resume(&panel, root, "left").await;
+    let right = resume(&panel, root, "right").await;
+    let a = Native::observe(root, "left").await;
+    let b = Native::observe(root, "right").await;
+    terminate(pid);
+    assert_eq!(unsafe { WaitForSingleObject(worker.as_raw_handle(), 8000) }, WAIT_OBJECT_0);
+    for (id, native, result) in [("right", &b, right), ("left", &a, left)] {
+        native.admit(panel.addr, id).await;
+        let view = body(result.await.unwrap());
+        assert_eq!(view["stage"], "focused", "{view}");
+        assert_eq!(view["sessionId"], id);
+        assert!(!view.to_string().contains("PRIVATE-SLOT"));
+    }
+    let (_, worker) = loaded(root, "own.mts");
+    assert_eq!(fs::read_to_string(root.join("focus")).unwrap(),
+        format!("right {}\nleft {}\n", b.report["pid"], a.report["pid"]));
+    let history = body(get_over_tcp(panel.addr, "/api/chats/history").await);
+    assert!(!history.to_string().contains("PRIVATE-SLOT"));
+    assert!(!snapshot(&panel).await.to_string().contains("PRIVATE-SLOT"));
+    stop(panel, worker);
 }
 
 // S5/S6: a launch-only host must get an interactive process with the original
@@ -125,12 +421,7 @@ async fn p51_launch_only_terminal_binds_the_actual_process_without_a_target() {
     }
     let view: Value = serde_json::from_slice(&fs::read(observed).unwrap()).unwrap();
     let pid = view["pid"].as_u64().unwrap() as u32;
-    use windows_sys::Win32::System::Threading::{PROCESS_TERMINATE, TerminateProcess};
-    let raw = unsafe { OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_TERMINATE, 0, pid) };
-    assert!(!raw.is_null());
-    let child = unsafe { OwnedHandle::from_raw_handle(raw) };
-    assert_ne!(unsafe { TerminateProcess(child.as_raw_handle(), 0) }, 0);
-    assert_eq!(unsafe { WaitForSingleObject(child.as_raw_handle(), 8000) }, WAIT_OBJECT_0);
+    terminate(pid);
     stop(panel, worker);
     assert_eq!(view["arg"], "目录 \"quoted\" & %PATH%");
     assert_eq!(view["tty"], true);
