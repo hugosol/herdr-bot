@@ -329,7 +329,14 @@ async fn resolve_node(state: &AppState, root: &Chat, invocation_zone: Option<&st
 
 // Only the native root can associate a dispatch with an admitted Chat. This receipt locates the root and prevents repeating an external launch.
 #[derive(Deserialize, Serialize)]
-struct LaunchReceipt { root: String, parent: Parent, chat_id: Option<String>, outcome: Option<Result<(), String>> }
+struct LaunchReceipt {
+    root: String,
+    parent: Parent,
+    chat_id: Option<String>,
+    outcome: Option<Result<(), String>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    report_attempts: Vec<String>,
+}
 
 pub(super) struct Launches { path: PathBuf, scripts: script::Receipts }
 
@@ -365,7 +372,7 @@ impl Launches {
                     None => Err(WireError::launch("Previous launch has no confirmed outcome; it was not repeated")),
                 };
             }
-            receipts.insert(key.to_owned(), LaunchReceipt { root: root.to_owned(), parent, chat_id: None, outcome: None });
+            receipts.insert(key.to_owned(), LaunchReceipt { root: root.to_owned(), parent, chat_id: None, outcome: None, report_attempts: Vec::new() });
             Ok((None, true))
         })
     }
@@ -382,6 +389,18 @@ impl Launches {
     fn owner(&self, chat_id: &str) -> Result<Option<(String, Parent)>, WireError> {
         self.access(|receipts| Ok((receipts.values().find(|receipt| receipt.chat_id.as_deref() == Some(chat_id))
             .map(|receipt| (receipt.root.clone(), receipt.parent.clone())), false)))
+    }
+
+    // The workflow can return the same saved report on a later tool call.
+    // Commit the single notification attempt before writing to the runtime pipe.
+    fn reserve_notification(&self, root: &str, parent: &Parent, chat_id: &str, report_id: &str) -> Result<bool, WireError> {
+        self.access(|receipts| {
+            let receipt = receipts.values_mut().find(|receipt| receipt.root == root && &receipt.parent == parent
+                && receipt.chat_id.as_deref() == Some(chat_id)).ok_or_else(unassociated)?;
+            if receipt.report_attempts.iter().any(|id| id == report_id) { return Ok((false, false)); }
+            receipt.report_attempts.push(report_id.to_owned());
+            Ok((true, true))
+        })
     }
 
     /// Chat identity and recorded outcome of one attempt, without changing the receipt.
@@ -622,7 +641,7 @@ pub(crate) async fn deliver_chief(state: &AppState, report: &chief_reports::Repo
     }
     match state.chief_reports.receipt(&report.id) {
         Ok(Some(_)) => return Some(Notification::not_attempted("报告已可靠接收；未再次通知。")),
-        Err(error) => return Some(Notification::not_attempted(format!("无法核实持久接收状态；未通知：{error}"))),
+        Err(_) => return Some(Notification::not_attempted("无法核实持久接收状态；未通知。")),
         Ok(None) => {}
     }
     let ack = match command(&root, &root.native_report_replies, json!({"type":"nativeChiefReport","reportId":report.id,"report":report})).await {
@@ -668,8 +687,13 @@ fn call_conversation(view: &super::View, call_id: &str) -> Option<u64> {
         .and_then(|call| call.get("conversationId").and_then(Value::as_u64))
 }
 async fn dispatch_report_notification(chat: &Chat, conversation_id: Option<u64>, report_id: &str, text: &str) -> Notification {
+    // An omitted target is an instruction to use the visible conversation,
+    // which may be a different manager or the chief.
+    let Some(id) = conversation_id.filter(|id| *id != 0) else {
+        return Notification::not_attempted("未确认本次 Map 调用的管理会话；报告已保存，未通知其他会话。");
+    };
     let request_id = format!("workflow-report:{report_id}");
-    let (_, result) = chat.dispatch_input(&request_id, text, conversation_id).await;
+    let (_, result) = chat.dispatch_input(&request_id, text, Some(id)).await;
     match result {
         super::InputResult::Admitted { .. } => Notification::durable_manager_submitted(),
         super::InputResult::Failed { code, message }
@@ -712,16 +736,16 @@ async fn node_request(state: &AppState, chat_id: &str, action: NodeAction<'_>) -
                     "reportId":report_id,"body":body,"canComplete":can_complete,"outputs":outputs,
                 }})).await?;
                 if receipt["saved"] != true || receipt["reportId"] != report_id { return Err(unavailable()); }
-                let text = format!(
-                    "Workflow report\nRun: {}\nnode: {}\nReport: {}\n\n{}",
-                    parent.call_id, parent.node_id, report_id, body);
-                let conversation_id = {
-                    let view = root.status.borrow();
-                    call_conversation(&view, &parent.call_id)
+                let notification = match launches.reserve_notification(&id, &parent, chat_id, &report_id) {
+                    Ok(true) => {
+                        let conversation_id = call_conversation(&root.status.borrow(), &parent.call_id);
+                        let text = format!("Workflow report\nRun: {}\nnode: {}\nReport: {}\n\n{}",
+                            parent.call_id, parent.node_id, report_id, body);
+                        dispatch_report_notification(&root, conversation_id, &report_id, &text).await
+                    }
+                    Ok(false) => Notification::not_attempted("同一份报告不重复通知管理会话。"),
+                    Err(_) => Notification::not_attempted("未能确认本次报告的通知资格；报告已保存。"),
                 };
-                let notification = serde_json::to_value(
-                    dispatch_report_notification(&root, conversation_id, &report_id, &text).await)
-                    .unwrap_or_else(|_| json!({"status":"uncertain","reason":"无法序列化通知结果。"}));
                 Ok(json!({"saved":true,"report":{
                     "id":report_id,"type":"report","runId":parent.call_id,"nodeId":parent.node_id,"executionId":parent.attempt_id,
                     "from":{"chatId":chat_id},"body":body,"canComplete":can_complete,"outputs":outputs,

@@ -75,10 +75,15 @@ impl SessionsState {
     /// Success means that the receiver invoked native input, not that a model
     /// answered. Unknown outcomes must not be replayed.
     pub async fn send_input(&self, recipient: Recipient<'_>, text: &str) -> Result<(), InputError> {
-        tokio::time::timeout(TIMEOUT, self.deliver(recipient, text)).await.unwrap_or(Err(InputError::Unknown))
+        self.send_input_if(recipient, text, || true).await
     }
 
-    async fn deliver(&self, recipient: Recipient<'_>, text: &str) -> Result<(), InputError> {
+    /// Commit role authorization only after connecting and rechecking the exact registration.
+    pub(crate) async fn send_input_if(&self, recipient: Recipient<'_>, text: &str, authorize: impl FnOnce() -> bool) -> Result<(), InputError> {
+        tokio::time::timeout(TIMEOUT, self.deliver(recipient, text, authorize)).await.unwrap_or(Err(InputError::Unknown))
+    }
+
+    async fn deliver(&self, recipient: Recipient<'_>, text: &str, authorize: impl FnOnce() -> bool) -> Result<(), InputError> {
         use InputError::*;
         let (address, stamp, key, chat_id, agent_type, session_id) = {
             let inner = self.inner.lock().await;
@@ -107,7 +112,9 @@ impl SessionsState {
         let (mut sender, connection) = http1::handshake(TokioIo::new(socket)).await.map_err(|_| Unavailable)?;
         let pending = {
             let inner = self.inner.lock().await;
-            if self.recipient(&inner, recipient).is_none_or(|row| row.stamp != stamp) { return Err(Unavailable); }
+            if self.recipient(&inner, recipient).is_none_or(|row| row.stamp != stamp) || !authorize() {
+                return Err(Unavailable);
+            }
             sender.send_request(request)
         };
         let receive = async {

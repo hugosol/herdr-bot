@@ -17,17 +17,25 @@ for await (const line of lines) {
   const frame = JSON.parse(line);
   const { type, commandId, requestId, report, text } = frame;
   if (type === 'input') {
-    send({ type: 'inputAccepted', commandId, submissionId: commandId });
-    if (text === 'acknowledge report') {
+    if (requestId.startsWith('workflow-report:')) {
+      appendFileSync('manager-inputs.jsonl', JSON.stringify({ conversationId: frame.conversationId, text }) + '\n');
+    } else if (text === 'acknowledge report') {
       send({ type: 'nativeChiefReportResult', commandId: pending, ok: true, value: { received: true, process: true } });
       pending = undefined;
     } else {
       const request = JSON.parse(text);
       send({ type: 'operation', operationId: requestId, conversationId: request.conversationId ?? conversationId, operation: request.operation });
     }
+    send({ type: 'inputAccepted', commandId, submissionId: commandId });
     send({ type: 'inputCompleted', requestId });
   } else if (type === 'operationResult') {
     writeFileSync(`${frame.operationId}.json`, JSON.stringify(frame));
+  } else if (type === 'nativeNode' && frame.action === 'report') {
+    appendFileSync('node-reports.jsonl', JSON.stringify(frame.report) + '\n');
+    if (frame.report.body === 'manager-only-492') {
+      send({ type: 'nativeProjection', calls: [{callId: 'dispatch:42', conversationId: 23}], confirmations: [] });
+    }
+    send({ type: 'nativeNodeResult', commandId, ok: true, value: { saved: true, reportId: frame.report.reportId } });
   } else if (type === 'nativeChiefReport') {
     appendFileSync('chief-deliveries.jsonl', JSON.stringify(report) + '\n');
     if (frame.reportId !== report.id) throw new Error('report identity mismatch');
@@ -117,6 +125,46 @@ fn args() -> Value {
 
 fn launch(id: &str, args: Value) -> Value { json!({"type":"nativeLaunchTask","delegationId":id,"args":args}) }
 
+// S2: an accepted report belongs to its Map call, never to the visible chief.
+#[tokio::test]
+async fn saved_node_report_requires_its_own_manager_conversation() {
+    let chief = Chief::start().await;
+    let f = &chief.fixture;
+    fs::create_dir_all(&f.config.scheduler.map_directory).unwrap();
+    fs::write(f.config.scheduler.map_directory.join("report.json"), json!({
+        "title":"Report","description":"","nodes":{"work":{"title":"Work","bot_id":"brief-bot",
+        "input":"Analyze","zone":"work-zone","blocked_by":[]}}
+    }).to_string()).unwrap();
+    let map = chief.op("load", json!({"type":"nativeLoadMap","map":"report.json"})).await;
+    let parent = json!({"callId":"dispatch:42","nodeId":"work","attemptId":"attempt:1"});
+    let resolved = chief.op("resolve", json!({"type":"nativeResolveNode","map":"report.json","parent":parent,
+        "target":map["value"]["nodes"]["work"]["target"],"request":"Analyze","dependencies":[]})).await;
+    assert_eq!(resolved["value"]["kind"], "external", "{resolved}");
+    let started = chief.op("start", json!({"type":"nativeStartNode","parent":parent,
+        "input":resolved["value"]["input"],"request":"Analyze","expectedOutputs":[]})).await;
+    assert_eq!(started["ok"], true, "{started}");
+    let node = f.chat("worker-a");
+    assert_eq!(started["value"]["chatId"], node.chat_id);
+    for (marker, status) in [("no-manager-731", "not-attempted"), ("manager-only-492", "submitted")] {
+        let sent = body(agent_post(chief.addr(), &node, "/api/workflow/node/report",
+            json!({"body":marker,"canComplete":false,"outputs":[]})).await, 200);
+        assert_eq!(sent["saved"], true);
+        assert_eq!(sent["report"]["body"], marker);
+        assert_eq!(sent["notification"]["status"], status);
+    }
+    // A replay of the same native report receipt must not enqueue another input.
+    let replay = body(agent_post(chief.addr(), &node, "/api/workflow/node/report",
+        json!({"body":"manager-only-492","canComplete":false,"outputs":[]})).await, 200);
+    assert_eq!(replay["saved"], true);
+    let reports = common::read_json_lines(&f.root.path().join("work/node-reports.jsonl"));
+    assert_eq!(reports[1]["reportId"], replay["report"]["id"]);
+    let inputs = common::read_json_lines(&f.root.path().join("work/manager-inputs.jsonl"));
+    assert_eq!(inputs.len(), 1);
+    assert_eq!(inputs[0]["conversationId"], 23);
+    assert!(inputs[0]["text"].as_str().unwrap().ends_with("manager-only-492"));
+    chief.close().await;
+}
+
 #[tokio::test]
 async fn native_chief_task_starts_once_reads_and_receives_the_original_report() {
     let chief = Chief::start().await;
@@ -203,14 +251,78 @@ async fn native_chief_task_starts_once_reads_and_receives_the_original_report() 
         assert_eq!(sent["notification"]["status"], status);
         let read_back = chief.op(sequence, read(sent["report"]["id"].as_str().unwrap())).await;
         assert_eq!(read_back["value"]["report"], sent["report"]);
+        assert_eq!(read_back["value"]["notification"], sent["notification"]);
         assert_eq!(read_back["value"]["received"], false);
         assert_eq!(read_back["value"]["process"], false);
     }
+    // A damaged notification log must not hide the report or manufacture a receipt.
+    fs::write(f.config.sessions.history_file.with_extension("chief-reports.notifications.jsonl"), "torn").unwrap();
+    let saved = body(agent_post(chief.addr(), &sender, REPORTS, submit("refuse receipt")).await, 200);
+    assert_eq!(saved["saved"], true);
+    assert_eq!(saved["notification"]["status"], "failed");
+    assert_eq!(saved["diagnostic"]["recorded"], false);
+    let view = chief.op("read-without-notification", read(saved["report"]["id"].as_str().unwrap())).await;
+    assert!(view["value"]["report"] == saved["report"], "saved report unavailable after notification log fault");
+    assert_eq!(view["value"]["received"], false);
+    assert_eq!(view["value"]["notification"]["status"], "uncertain");
     let current = body(get_over_tcp(chief.addr(), "/api/chief").await, 200);
     post(&f.server, "/api/chief/release", json!({"claimId":current["current"]["claimId"]})).await;
     assert_eq!(chief.op("retired-read", read(report_id)).await["error"]["code"], "chief-not-current");
     assert_eq!(chief.op("retired-launch", launch("chief:10", args())).await["error"]["code"], "chief-not-current");
     assert!(!f.config.scheduler.run_directory.exists());
+    chief.close().await;
+}
+
+// S2/S3: use the actual delegation, then change only its live admission.
+#[tokio::test]
+async fn chief_report_requires_current_business_credentials_and_a_successful_save() {
+    let chief = Chief::start().await;
+    let f = &chief.fixture;
+    let start = chief.op("delegate", launch("report-check", args())).await;
+    let finished = terminal(&f.server, start["value"]["id"].as_str().unwrap()).await;
+    let original = f.chat("worker-a");
+    assert_eq!(finished["chatId"], original.chat_id);
+    let sibling = ChatCredentials::register(chief.addr(), "reader", json!({
+        "cwd":f.root.path().join("work"),"agentType":"pi",
+        "forkSources":[{"kind":"fork","sessionId":"reader","parentSessionId":"worker-a"}]
+    })).await;
+    assert_eq!(sibling.chat_id, original.chat_id);
+    let report = json!({"body":{"background":"private-notification-7531","execution":"assigned worker",
+        "result":"blocked","summary":"refuse receipt","deliverables":[],"pendingDecisions":[]}});
+    let calls = f.herdr.calls().len();
+    assert_eq!(agent_post(chief.addr(), &sibling, REPORTS, report.clone()).await.status, 401);
+    assert_eq!(original.event(chief.addr(), "unregister", None).await.status, 200);
+    let current = f.admit("worker-a").await;
+    assert_eq!(current.chat_id, original.chat_id);
+    assert_eq!(agent_post(chief.addr(), &original, REPORTS, report.clone()).await.status, 401);
+    assert_eq!(body(get_over_tcp(chief.addr(), REPORTS).await, 200)["reports"], json!([]));
+
+    let ledger = f.config.sessions.history_file.with_extension("chief-reports.jsonl");
+    fs::create_dir(&ledger).unwrap();
+    let failed = body(agent_post(chief.addr(), &current, REPORTS, report.clone()).await, 500);
+    assert_eq!(failed["saved"], false);
+    assert_eq!(failed["notification"]["status"], "not-attempted");
+    fs::remove_dir(ledger).unwrap();
+    let deliveries = f.root.path().join("work/chief-deliveries.jsonl");
+    assert!(!deliveries.exists());
+
+    let saved = body(agent_post(chief.addr(), &current, REPORTS, report.clone()).await, 200);
+    assert_eq!(saved["notification"]["status"], "failed");
+    let id = saved["report"]["id"].as_str().unwrap();
+    assert_eq!(body(get_over_tcp(chief.addr(), &format!("{REPORTS}/{id}")).await, 200), saved["report"]);
+    let claim = body(get_over_tcp(chief.addr(), "/api/chief").await, 200);
+    post(&f.server, "/api/chief/release", json!({"claimId":claim["current"]["claimId"]})).await;
+    let no_chief = body(agent_post(chief.addr(), &current, REPORTS, report).await, 200);
+    assert_eq!(no_chief["saved"], true);
+    assert_eq!(no_chief["notification"]["status"], "not-attempted");
+    assert_eq!(common::read_json_lines(&deliveries).as_slice(), std::slice::from_ref(&saved["report"]));
+    assert_eq!(f.herdr.calls().len(), calls, "notification must not use a terminal");
+    let diagnostics = fs::read_dir(f.root.path()).unwrap().flatten()
+        .filter(|entry| entry.file_name().to_string_lossy().starts_with("stderr-"))
+        .map(|entry| fs::read_to_string(entry.path()).unwrap()).collect::<String>();
+    assert!(diagnostics.contains(id));
+    assert!(!diagnostics.contains("private-notification-7531"));
+    assert!(!diagnostics.contains(&current.token));
     chief.close().await;
 }
 
