@@ -418,9 +418,9 @@ async fn session_identity_fork_groups_reads_offline_migration_through_history_ht
     assert_eq!(omp["sourceTaskId"], "group-only");
     assert_eq!(omp["agentType"], "pi");
     assert!(omp.get("cwd").is_none());
-    assert_eq!(omp["originalWorkspaceId"], "old-workspace");
+    assert!(omp.get("originalWorkspaceId").is_none());
     assert_eq!(omp["nameFromZone"], false);
-    assert_eq!(omp["launchOptions"]["workspaceName"], "old-space");
+    assert!(omp["launchOptions"].get("workspaceName").is_none());
     assert_eq!(omp["launchOptions"]["trigger"]["model"], "old-model");
     assert!(omp.get("legacyMetadata").is_none());
     let pi = row_for(&catalog, "same-id", "pi");
@@ -468,37 +468,34 @@ async fn session_identity_fork_groups_only_root_refreshes_existing_chat_metadata
         {"kind":"fork","sessionId":id,"parentSessionId":"root"},
         {"kind":"root","sessionId":"root"}
     ]);
-    let facts = |title, cwd, workspace, sources| json!({
-        "agentType":"omp","sessionName":title,"cwd":cwd,"originalWorkspaceId":workspace,"forkSources":sources
+    let facts = |title, cwd, sources| json!({
+        "agentType":"omp","sessionName":title,"cwd":cwd,"forkSources":sources
     });
     let first = ChatCredentials::register(server.addr(), "first-fork",
-        facts("First fork", "C:/first", "first-workspace", fork_sources("first-fork"))).await;
+        facts("First fork", "C:/first", fork_sources("first-fork"))).await;
     let initial = history(&server).await;
     let row = row_for(&initial, "first-fork", "omp");
     assert_eq!(row["title"], "First fork");
     assert_eq!(row["cwd"], "C:/first");
-    assert_eq!(row["originalWorkspaceId"], "first-workspace");
     assert_eq!(row["records"].as_array().unwrap().len(), 1);
     assert_eq!(row["records"][0]["sessionId"], "first-fork");
     assert_eq!(first.event(server.addr(), "unregister", None).await.status, 200);
     let owner = ChatCredentials::register(server.addr(), "root",
-        facts("Root title", "C:/root", "root-workspace", owns_root("root"))).await;
+        facts("Root title", "C:/root", owns_root("root"))).await;
     assert_eq!(owner.chat_id, first.chat_id);
     assert_eq!(owner.event(server.addr(), "unregister", None).await.status, 200);
     let second = ChatCredentials::register(server.addr(), "second-fork",
-        facts("Second fork", "C:/second", "second-workspace", fork_sources("second-fork"))).await;
+        facts("Second fork", "C:/second", fork_sources("second-fork"))).await;
     assert_eq!(second.chat_id, owner.chat_id);
     let current = history(&server).await;
     let row = row_for(&current, "second-fork", "omp");
     assert_eq!(row["title"], "Root title");
     assert_eq!(row["cwd"], "C:/root");
-    assert_eq!(row["originalWorkspaceId"], "root-workspace");
     let fork = &row["records"][2];
     assert_eq!(fork["sessionName"], "Second fork");
-    assert_eq!(fork["originalWorkspaceId"], "second-workspace");
     assert_eq!(second.event(server.addr(), "unregister", None).await.status, 200);
     let refreshed = ChatCredentials::register(server.addr(), "root",
-        facts("Root renamed", "C:/renamed", "root-workspace", owns_root("root"))).await;
+        facts("Root renamed", "C:/renamed", owns_root("root"))).await;
     assert_eq!(refreshed.chat_id, owner.chat_id);
     drop(server);
     let restarted = start(&config).await;
@@ -506,6 +503,6 @@ async fn session_identity_fork_groups_only_root_refreshes_existing_chat_metadata
     let row = row_for(&durable, "root", "omp");
     assert_eq!(row["title"], "Root renamed");
     assert_eq!(row["cwd"], "C:/renamed");
-    assert_eq!(row["originalWorkspaceId"], "root-workspace");
+    assert!(row.get("originalWorkspaceId").is_none());
     assert_eq!(row["records"][2], *fork);
 }

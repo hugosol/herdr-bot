@@ -166,7 +166,7 @@ async fn saved_node_report_requires_its_own_manager_conversation() {
 }
 
 #[tokio::test]
-async fn native_chief_task_starts_once_reads_and_receives_the_original_report() {
+async fn ah19_native_chief_task_starts_once_reads_and_receives_the_original_report() {
     let chief = Chief::start().await;
     let f = &chief.fixture;
     let definitions = json!({"type":"nativeChiefDefinitions","args":{"kind":"bots"}});
@@ -190,8 +190,14 @@ async fn native_chief_task_starts_once_reads_and_receives_the_original_report() 
     body(common::request_json_over_tcp(chief.addr(), "PUT", &format!("/api/tasks/{}", task_id.as_str().unwrap()), Some(&task.to_string())).await, 200);
     let started = chief.op("task-start", launch("chief:9", args())).await;
     let id = started["value"]["id"].as_str().expect("startup receipt ID");
+    assert!(plan["value"].get("workspaceTarget").is_none());
     assert_eq!(started["value"]["stage"], "starting");
     let finished = terminal(&f.server, id).await;
+    let history = body(get_over_tcp(chief.addr(), "/api/chats/history").await, 200);
+    let record = &history["sessions"][0]["records"][0];
+    assert_eq!(record["launchOptions"]["zoneId"], "work-zone");
+    assert_eq!(record["launchOptions"]["origin"]["kind"], "delegation");
+    assert!(record["launchOptions"].get("workspaceTarget").is_none());
     assert_eq!(finished["stage"], "succeeded", "{finished}");
     let submissions = f.herdr.path().join("submitted.jsonl");
     let submitted = fs::read_to_string(&submissions).unwrap();
@@ -230,6 +236,14 @@ async fn native_chief_task_starts_once_reads_and_receives_the_original_report() 
     let sent = body(sent, 200);
     assert_eq!(sent["notification"]["status"], "submitted");
     assert_eq!(sent["report"], delivered);
+    let bytes = fs::read(f.config.sessions.history_file.with_extension("delegations.json")).unwrap();
+    let ledger: Value = serde_json::from_slice(&bytes).unwrap();
+    let creation = &ledger["records"][0]["creation"];
+    assert_eq!(creation["chatId"], sender.chat_id);
+    assert_eq!(creation["stage"], "succeeded");
+    for field in ["workspace", "tabId", "paneId"] {
+        assert!(creation.get(field).is_none(), "saved host location: {field}");
+    }
     let report_id = delivered["id"].as_str().unwrap();
     let path = format!("{REPORTS}/{report_id}/receipt");
     let receipt = body(get_over_tcp(chief.addr(), &path).await, 200);

@@ -15,7 +15,7 @@ test('unavailable selected Pi file is reported without launching by ID', async (
   const register = await fetch(`${server.baseURL}/api/sessions/events`, {
     method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ sessionId: 'pi-page-exact-id', kind: 'register', data: {
-      cwd, agentType: 'pi', sessionName: 'Selected Pi history', sessionFile: missing, originalWorkspaceId: 'w-target', forkSources: [{ kind: 'root', sessionId: 'pi-page-exact-id' }],
+      cwd, agentType: 'pi', sessionName: 'Selected Pi history', sessionFile: missing, forkSources: [{ kind: 'root', sessionId: 'pi-page-exact-id' }],
     } }),
   })
   expect(register.status).toBe(200)
@@ -70,7 +70,7 @@ test('Pi Resume shows confirmed default-workspace fallback and visible failure, 
   expect(result.degradations).toHaveLength(2)
   expect(result.degradations[0].element).toBe('extensions')
   expect(result.degradations[1].element).toBe('workspace')
-  expect(result.degradations[1].reason).toContain('缺少原 Workspace')
+  expect(result.degradations[1].reason).toContain('成功查询确认没有名为')
   expect(result.degradations[1].strategy).toContain('w-target')
   await expect(row.getByRole('status')).toContainText('默认 Workspace「bot-playground」')
   await expect(row.getByRole('status')).toContainText('默认环境')

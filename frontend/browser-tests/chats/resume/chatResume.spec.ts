@@ -86,7 +86,7 @@ for (const agent of ['omp', 'pi'] as const) {
     const nativeBytes = `${JSON.stringify({ type: 'session', version: 3, id, cwd: deleted })}\n`
     fs.writeFileSync(native, nativeBytes)
     const historyFile = path.join(root, 'session-history.json')
-    const bytes = `  ${JSON.stringify(historyCatalog([historyChat({ sessionId: id, sessionName: 'Deleted cwd history', agentType: agent, cwd: deleted, sessionFile: native, firstRecordedAt: 123 }, { originalWorkspaceId: 'w-original', memo: 'Keep exact bytes' })]))}\n`
+    const bytes = `  ${JSON.stringify(historyCatalog([historyChat({ sessionId: id, sessionName: 'Deleted cwd history', agentType: agent, cwd: deleted, sessionFile: native, firstRecordedAt: 123 }, { memo: 'Keep exact bytes' })]))}\n`
     fs.writeFileSync(historyFile, bytes)
     await server.restart()
     server.setHerdrBehavior({ default_cwd: actual, native_session: { agent, source: `herdr:${agent}`, kind: 'path', value: native } })

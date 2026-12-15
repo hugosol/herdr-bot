@@ -73,7 +73,6 @@ async function openChatDialog(page: Page, zonePath: string) {
   await row.getByTestId('zone-create-chat').click()
   const dialog = page.getByTestId('chat-creation-dialog')
   await expect(dialog).toBeVisible()
-  await dialog.locator('#chat-workspace-target').selectOption('default')
   return dialog
 }
 

@@ -14,7 +14,6 @@ pub mod resume;
 pub(crate) mod startup;
 
 use crate::{AppState, tasks, herdr};
-use crate::herdr::placement::WorkspaceTarget;
 
 #[derive(Debug)]
 pub(crate) enum Error {
@@ -36,6 +35,8 @@ pub(crate) struct ChatPreviewRequest {
 
 pub(crate) fn default_send_initial_message() -> bool { true }
 
+pub(crate) mod placement_migration;
+
 /// 创建 Chat 的请求：沿用预览的名称和短编号；input 可为空。
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -45,8 +46,6 @@ pub struct CreateChatRequest {
     zone: String,
     task_id: String,
     chat_no: String,
-    #[serde(default)]
-    workspace_target: WorkspaceTarget,
     #[serde(default, deserialize_with = "present_value")]
     input: Option<String>,
     retro: Option<history::RecordSelector>,
@@ -252,7 +251,6 @@ pub(crate) struct ChatLaunchSnapshot {
     skill: Option<String>,
     prompt: String,
     chat_name_rule: String,
-    workspace_target: WorkspaceTarget,
 }
 
 pub async fn create_chat(state: AppState, input: CreateChatRequest) -> Result<AcceptedChatCreation, ChatPreparationError> {
@@ -272,7 +270,6 @@ impl BotChat {
         let input = CreateChatRequest {
             send_initial_message: snapshot.is_none_or(|selection| selection.send_initial_message),
             zone: self.zone, task_id: String::new(), chat_no,
-            workspace_target: snapshot.map_or(WorkspaceTarget::default(), |selection| selection.workspace_target),
             input: Some(self.input), retro: None, expected_name: None,
             agent: snapshot.map(|selection| selection.agent),
             suite: snapshot.map(|selection| selection.suite.clone()),
@@ -305,7 +302,6 @@ enum CreationSource {
 
 struct PreparedCreation {
     zone: String,
-    workspace_name: String,
     task: Task,
     name: String,
     preset: tasks::catalog::ResolvedPreset,
@@ -340,13 +336,6 @@ async fn prepare_creation(
     }
     task.agent.require_herdr().map_err(task_preparation_error)?;
     if let Some(agent) = input.agent { agent.require_herdr().map_err(task_preparation_error)?; }
-    let workspace_name = match input.workspace_target.name(&zone, state.herdr.workspace_name()) {
-        Some(name) => name,
-        None => return Err(Error::Invalid(
-            "workspace-name-unavailable",
-            "该 zone 无可用目录名，请选择默认 Workspace。未创建 Herdr Tab、未启动 agent、未提交输入。".to_string(),
-        ).into()),
-    };
     apply_environment_overrides(&mut task, input.agent, input.suite);
     if let Some(model) = input.model { task.trigger.model = model; }
     if let Some(thinking) = input.thinking { task.trigger.thinking = thinking; }
@@ -402,7 +391,6 @@ async fn prepare_creation(
     };
     let selection = CreationSelection {
         zone_id: input.zone.trim().to_owned(),
-        workspace_target: Some(input.workspace_target),
         send_initial_message: input.send_initial_message,
         skill_args: input.skill_args,
         input: input.input.filter(|_| input.send_initial_message),
@@ -410,11 +398,11 @@ async fn prepare_creation(
         retro_input,
         retro: input.retro,
     };
-    Ok(PreparedCreation { zone, workspace_name, task, name, preset, selection })
+    Ok(PreparedCreation { zone, task, name, preset, selection })
 }
 
 async fn accept_creation(state: AppState, prepared: PreparedCreation) -> Result<AcceptedChatCreation, ChatPreparationError> {
-    let PreparedCreation { zone, workspace_name, task, name, mut preset, selection } = prepared;
+    let PreparedCreation { zone, task, name, mut preset, selection } = prepared;
     preset.env.suite_args = state.tasks.prepare_environment(&task).map_err(task_preparation_error)?;
     let creation_id = new_creation_id();
     let chief = (task.task_type == tasks::TaskType::Chief).then(|| Arc::clone(&state.chief));
@@ -426,10 +414,6 @@ async fn accept_creation(state: AppState, prepared: PreparedCreation) -> Result<
     let herdr = Arc::clone(&state.herdr);
     let prompts = state.prompts.clone();
     let completion = tokio::spawn(async move {
-        let scenario = match &chief {
-            Some(_) => herdr::placement::Scenario::Chief { cwd: &zone, workspace_name: &workspace_name },
-            None => herdr::placement::Scenario::Chat { cwd: &zone, workspace_name: &workspace_name },
-        };
         run_creation(
             herdr,
             Arc::clone(&state.launches),
@@ -437,7 +421,7 @@ async fn accept_creation(state: AppState, prepared: PreparedCreation) -> Result<
             Arc::clone(&job),
             task,
             preset,
-            scenario,
+            herdr::placement::Scenario::Launch { cwd: &zone },
             selection,
             &state.chief,
             Arc::clone(&state.topology),
@@ -585,6 +569,13 @@ pub struct ChatCreationView {
 }
 
 impl ChatCreationView {
+    /// Host placement is meaningful only for the live job, not replayed receipts.
+    pub(crate) fn forget_placement(&mut self) {
+        self.workspace = None;
+        self.tab_id = None;
+        self.pane_id = None;
+    }
+
     pub fn starting(id: String, name: String, zone: String, task_id: String) -> Self {
         Self {
             id,
@@ -738,7 +729,6 @@ fn agent_args(env: &tasks::catalog::ResolvedEnvConfig, model: Option<&str>, thin
 pub(crate) struct CreationSelection {
     pub(crate) send_initial_message: bool,
     pub(crate) zone_id: String,
-    pub(crate) workspace_target: Option<WorkspaceTarget>,
     pub(crate) input: Option<String>,
     pub(crate) skill_args: Option<String>,
     pub(crate) file_inputs: Vec<crate::scheduler::maps::ResolvedFile>,
@@ -813,13 +803,12 @@ pub(crate) async fn run_creation(
             }
         }
     };
-    let CreationSelection { zone_id, workspace_target, send_initial_message, input, skill_args, file_inputs, retro_input, retro } = selection;
-    let (workspace_id, workspace_name) = workspace.map(|w| (Some(w.id), w.label)).unwrap_or_default();
+    let CreationSelection { zone_id, send_initial_message, input, skill_args, file_inputs, retro_input, retro } = selection;
     let launch_selection = LaunchSelection {
         role: if authority.is_some() { herdr::launch::LaunchRole::Chief }
             else if delegation.is_some() { herdr::launch::LaunchRole::Business }
             else { herdr::launch::LaunchRole::Standalone },
-        zone_id: Some(&zone_id), workspace_name, workspace_target,
+        zone_id: Some(&zone_id),
         chat_name_rule: Some(&task.chat_name), send_initial_message, input, skill_args, retro,
         origin: Some(match &delegation {
             Some(launch) => history::LaunchOrigin::Delegation { id: launch.id.clone() },
@@ -827,7 +816,7 @@ pub(crate) async fn run_creation(
         }),
     };
     let started = match startup::start_task(herdr.agent_host(), &launches,
-        Destination { workspace: workspace_id.as_deref(), cwd: Some(zone), title: &name, kind }, &preset, &task, launch_selection, progress).await
+        Destination { workspace: workspace.as_ref().map(|w| w.id.as_str()), cwd: Some(zone), title: &name, kind }, &preset, &task, launch_selection, progress).await
     {
         Ok(started) => started,
         Err(error) => {

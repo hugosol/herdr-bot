@@ -101,21 +101,18 @@ impl PreparedTask {
     pub(super) async fn start(self, state: &AppState, input: Input<'_>) -> Result<(StartedTask, Work), StartFailure> {
         let before = |message| StartFailure { message, chat_id: None };
         let Input { purpose, zone_id, cwd, background, request, output_rule } = input;
-        let scenario = match purpose {
-            Purpose::Node | Purpose::EndNode => Scenario::Chat { cwd, workspace_name: state.herdr.workspace_name() },
-        };
+        let scenario = Scenario::Launch { cwd };
         crate::zones::browse::checked_root(cwd).map_err(|e| before(e.message()))?;
         self.preset.env.check_entrypoints().map_err(before)?;
         let mapping = scenario.directory(&state.herdr).await.map_err(|e| before(e.message()))?;
         let workspace = mapping.workspace(&state.herdr).await.map_err(|e| before(e.message()))?.workspace;
-        let (workspace_id, workspace_name) = workspace.map(|w| (Some(w.id), w.label)).unwrap_or_default();
         let text = self.text(purpose, background, request, output_rule);
         let name = crate::chats::render_chat_name(&self.task.chat_name, cwd, &self.task, &crate::chats::new_chat_no());
         let started = startup::start_task(state.herdr.agent_host(), &state.launches,
-            Destination { workspace: workspace_id.as_deref(), cwd: Some(cwd), title: &name, kind: self.task.agent.label() }, &self.preset, &self.task,
+            Destination { workspace: workspace.as_ref().map(|w| w.id.as_str()), cwd: Some(cwd), title: &name, kind: self.task.agent.label() }, &self.preset, &self.task,
             LaunchSelection { role: match purpose { Purpose::Node => LaunchRole::Business, Purpose::EndNode => LaunchRole::Standalone },
-                zone_id: Some(zone_id), workspace_name,
-                workspace_target: None, chat_name_rule: Some(&self.task.chat_name), input: Some(request.input.clone()), retro: None,
+                zone_id: Some(zone_id),
+                chat_name_rule: Some(&self.task.chat_name), input: Some(request.input.clone()), retro: None,
                 send_initial_message: true, skill_args: self.skill_args.clone(), origin: None },
             |_| std::future::ready(())).await.map_err(|error| {
                 let herdr = match error.kind { TaskStartFailure::Start(StartError::Tab(e) | StartError::Agent(e)) | TaskStartFailure::Admission(e) => e };

@@ -92,7 +92,7 @@ impl AgentHost for Worker {
                 "agent":request.kind, "args":request.args, "cwd":request.cwd, "title":request.title,
                 "env":{
                     (LAUNCH_ID_ENV):bootstrap.launch_id,
-                    (TARGET_ID_ENV):bootstrap.target_id,
+                    (TARGET_ID_ENV):bootstrap.launch_id,
                     (CONNECT_BOT_ENTRYPOINT_ENV):bootstrap.connect_bot_entrypoint,
                 },
             })).expect("launch fields are strings");

@@ -24,7 +24,7 @@ const BOOTSTRAP: &str = concat!(
     "const { writeFileSync } = await import('node:fs'); ",
     "const env = {...process.env, HERDR_BOT_LAUNCH_ID: launchId, HERDR_BOT_LAUNCH_TARGET_ID: targetId, HERDR_BOT_CONNECT_BOT_ENTRYPOINT: args.pop()}; ",
     "let child; try { child = Bun.spawn([agent, ...args], {env, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit'}); } ",
-    "finally { writeFileSync(path, JSON.stringify({nonce, terminal, socket, pid: process.pid, agentStarted: child !== undefined}), {flag: 'r+'}); } ",
+    "finally { writeFileSync(path, JSON.stringify({nonce, terminal, socket, pid: process.pid, agent, agentStarted: child !== undefined, agentPid: child?.pid}), {flag: 'r+'}); } ",
     "process.exit(await child.exited);",
 );
 
@@ -37,6 +37,9 @@ pub(super) struct Evidence {
     pub(super) pid: u32,
     #[serde(rename = "agentStarted")]
     pub(super) agent_started: bool,
+    pub(super) agent: String,
+    #[serde(rename = "agentPid")]
+    pub(super) agent_pid: Option<u32>,
 }
 
 pub(super) struct Receipt {
@@ -69,7 +72,7 @@ impl Receipt {
     ) -> Result<Vec<&'a str>, HerdrError> {
         let path = self.path.to_str().ok_or_else(|| HerdrError::NotStarted(format!("{BIND}：临时路径不是 UTF-8")))?;
         let mut argv = Vec::with_capacity(10 + args.len());
-        argv.extend(["bun", "-e", BOOTSTRAP, "--", path, &self.nonce, bootstrap.launch_id, bootstrap.target_id, agent]);
+        argv.extend(["bun", "-e", BOOTSTRAP, "--", path, &self.nonce, bootstrap.launch_id, bootstrap.launch_id, agent]);
         argv.extend(args.iter().map(String::as_str));
         argv.push(bootstrap.connect_bot_entrypoint);
         Ok(argv)

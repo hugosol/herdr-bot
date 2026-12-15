@@ -297,6 +297,7 @@ impl Delegations {
                     Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
                     Err(error) => return Err(error),
                 };
+                for record in &mut records { record.creation.forget_placement(); }
                 let result = action(&mut records)?;
                 if write {
                     if let Some(parent) = self.file.parent() {
@@ -390,6 +391,7 @@ impl Delegations {
                 .find(|r| r.id == creation.id)
                 .ok_or_else(|| io::Error::other("delegation missing"))?;
             creation.chat_id.clone_from(&record.chat_id);
+            creation.forget_placement();
             record.creation = creation;
             Ok(())
         })
@@ -672,11 +674,10 @@ async fn start_task_job(state: AppState, prepared: Prepared, view: ChatCreationV
             Arc::clone(&job),
             prepared.facts.task,
             prepared.preset,
-            crate::herdr::placement::Scenario::ChiefDelegatedTask { cwd: &prepared.facts.cwd },
+            crate::herdr::placement::Scenario::Launch { cwd: &prepared.facts.cwd },
             chats::CreationSelection {
                 send_initial_message: true,
                 zone_id: prepared.facts.request.zone_id,
-                workspace_target: None,
                 input: None,
                 skill_args: None,
                 file_inputs: Vec::new(),

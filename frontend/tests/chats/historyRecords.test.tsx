@@ -83,7 +83,7 @@ it('keeps memo drafts through a page filter and clears that filter on navigation
 
 // Page + HTTP seam (P12/P14): the catalog supplies independent records, not
 // a group-wide default. A sibling's facts must not appear on a record without them.
-it('keeps distinguishing record facts visible and collapses independent configuration by default', async () => {
+it('AH19 keeps distinguishing record facts visible and collapses independent configuration by default', async () => {
   const group = {
     ...page.sessions[0],
     originalWorkspaceId: 'root-workspace-id', originalWorkspaceName: 'Shared workspace', memo: 'Review both versions',
@@ -117,7 +117,7 @@ it('keeps distinguishing record facts visible and collapses independent configur
   const table = await screen.findByRole('table', { name: '历史会话目录' })
   const rows = within(table).getAllByRole('row').slice(1).map(row => within(row))
   expect(rows).toHaveLength(4)
-  expect(rows[0].getByRole('cell', { name: 'Shared workspace' })).toBeVisible()
+  expect(within(table).queryByRole('columnheader', { name: 'Workspace' })).not.toBeInTheDocument()
   expect(rows[0].getByText('Review both versions')).toBeVisible()
   const [originalItem, editedItem, independentItem] = rows[0].getAllByRole('listitem')
   const [original, edited, independent] = [originalItem, editedItem, independentItem].map(item => within(item))
@@ -137,7 +137,7 @@ it('keeps distinguishing record facts visible and collapses independent configur
   expect(independent.getByText(/^pi ·$/)).toBeVisible()
   expect(independent.getByText('C:/independent')).toBeVisible()
 
-  const rootDetails = ['original-native', 'C:/history/root.jsonl', 'Shared workspace', 'task-root', 'suite-root', 'root-model', 'high', 'root-skill']
+  const rootDetails = ['original-native', 'C:/history/root.jsonl', 'task-root', 'suite-root', 'root-model', 'high', 'root-skill']
   for (const text of rootDetails) expect(original.getByText(text)).not.toBeVisible()
   expect(edited.getByText('fork-model')).not.toBeVisible()
   expect(original.getByRole('button', { name: 'Resume' })).toBeEnabled()
@@ -148,7 +148,7 @@ it('keeps distinguishing record facts visible and collapses independent configur
   for (const text of ['fork-native', 'C:/history/fork.jsonl', 'task-fork', 'fork-model']) expect(edited.getByText(text)).toBeVisible()
   await user.click(independent.getByText('会话详情'))
   expect(independent.getByText('未记录可靠发起选项')).toBeVisible()
-  expect(independent.getByText('Named without ID')).toBeVisible()
+  expect(independent.queryByText('Named without ID')).not.toBeInTheDocument()
   expect(independent.queryByText('task-root')).not.toBeInTheDocument()
   expect(table).not.toHaveTextContent(/root-workspace-id|fork-workspace-id/)
   expect(within(rows[1].getByRole('listitem')).getByText('Ungrouped record')).toBeVisible()
@@ -187,7 +187,6 @@ it('shows normal Chat metadata without assigning it to branch actions', async ()
   const row = within(table).getAllByRole('row')[1]
   expect(row.querySelector('[data-label="名称"]')).toHaveTextContent(/^Chat title$/)
   expect(row.querySelector('[data-label="agent 类型"]')).toHaveTextContent('omp')
-  expect(row.querySelector('[data-label="Workspace"]')).toHaveTextContent(/^名称未记录$/)
   expect(row).not.toHaveTextContent('original-workspace')
   const branches = within(row).getAllByRole('listitem').map(item => within(item))
   for (const branch of branches) {
@@ -219,15 +218,12 @@ it('keeps a rootless Chat summary independent from its sole member and shows ung
   const rows = within(table).getAllByRole('row').slice(1)
   expect(rows[0].querySelector('[data-label="名称"]')).toHaveTextContent('Chat display title')
   expect(rows[0].querySelector('[data-label="agent 类型"]')).toHaveTextContent('omp')
-  expect(rows[0].querySelector('[data-label="Workspace"]')).toHaveTextContent(/^Group workspace$/)
   const member = within(within(rows[0]).getByRole('listitem'))
   expect(member.getByText('Sole native title')).toBeVisible()
-  expect(member.getByText('Sole workspace')).not.toBeVisible()
   await user.click(member.getByText('会话详情'))
-  expect(member.getByText('Sole workspace')).toBeVisible()
+  expect(member.queryByText('Sole workspace')).not.toBeInTheDocument()
   expect(rows[1].querySelector('[data-label="名称"]')).toHaveTextContent('Ungrouped record')
   expect(rows[1].querySelector('[data-label="agent 类型"]')).toHaveTextContent('pi')
-  expect(rows[1].querySelector('[data-label="Workspace"]')).toHaveTextContent(/^未记录$/)
   expect(within(rows[1]).getByRole('button', { name: 'Resume' })).toBeDisabled()
   expect(within(rows[1]).getByText('尚未确定 Chat 分组。')).toBeVisible()
 })

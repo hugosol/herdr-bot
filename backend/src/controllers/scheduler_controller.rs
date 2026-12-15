@@ -118,7 +118,7 @@ pub async fn preflight_run(
     input: CommandJson<runs::preflight::RunPreflightRequest, PreflightRun>,
 ) -> Response {
     match runs::launch::inspect(&state, &name, None, &input.value, runs::launch::Scope::Scheduler, None, &[]).await {
-        Ok(checked) => Json(checked.run).into_response(),
+        Ok(_) => Json(serde_json::json!({"valid":true})).into_response(),
         Err(failure) => HttpError(runs::RunError::Preflight(failure)).into_response(),
     }
 }

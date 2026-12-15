@@ -100,6 +100,64 @@ impl LaunchFixture {
     }
 }
 
+// P21 (S2/S3, controlled App/core): a live launcher and the right launch
+// envelope do not prove that the reporter is the child the launcher spawned.
+#[tokio::test]
+async fn app_requires_the_spawned_agent_not_the_bootstrap_process() {
+    let f = LaunchFixture::start(true, "pi", json!({"app_bootstrap_pid":43127,"launch_pid":43129})).await;
+    let data = &f.report["data"];
+    let registration = |pid: u32| json!({"kind":"register", "sessionId":SESSION, "data":{
+        "agentType":"pi", "cwd":data["cwd"], "pid":pid,
+        "launch":{"launchId":data["launchId"],"targetId":data["targetId"]},
+        "forkSources":[{"kind":"root","sessionId":SESSION}]
+    }});
+    assert_eq!(f.send_event(registration(43127)).await, 409);
+    assert_eq!(f.event("launch_ready").await, 409);
+    assert_eq!(f.event("launch_identity").await, 409);
+    let view = f.stage("initializing").await;
+    assert_eq!(view["agentStartOutcome"], "started");
+    assert!(view.get("chatId").is_none());
+    let mut actual = f.report.clone();
+    actual["data"]["pid"] = json!(43129);
+    actual["kind"] = json!("launch_identity");
+    assert_eq!(f.send_event(actual.clone()).await, 200);
+    let chat = f.host.register_input(f.server.addr(), SESSION, &actual["data"]).await;
+    assert!(calls_of_kind(&f.host, "connect_input").is_empty());
+    actual["kind"] = json!("launch_ready");
+    assert_eq!(f.send_event(actual).await, 200);
+    assert_eq!(f.stage("succeeded").await["chatId"], chat.chat_id);
+    let inputs = calls_of_kind(&f.host, "connect_input");
+    assert_eq!(inputs.len(), 1);
+    assert_eq!(inputs[0]["input"], INPUT);
+}
+
+// S2/S3: a replay is not a second grant, nor a veto on the accepted owner
+// while it is still waiting for ready. Check the original receiver and token.
+#[tokio::test]
+async fn replaying_a_managed_registration_cannot_cancel_the_verified_launch() {
+    let f = LaunchFixture::start(false, "omp", json!({})).await;
+    let addr = f.server.addr();
+    let data = &f.report["data"];
+    assert_eq!(f.event("launch_identity").await, 200);
+    let mut receiver = input_receiver::Receiver::start().await;
+    let registration = json!({
+        "agentType":"omp", "cwd":data["cwd"], "pid":data["pid"], "inputPort":receiver.port(),
+        "launch":{"launchId":data["launchId"],"targetId":data["targetId"]},
+        "forkSources":[{"kind":"root","sessionId":SESSION}]
+    });
+    let granted = ChatCredentials::register(addr, SESSION, registration.clone()).await;
+    let replay = json!({"kind":"register", "sessionId":SESSION, "data":registration});
+    let denied = post_json_over_tcp(addr, "/api/sessions/events", &replay.to_string()).await;
+    assert_eq!(denied.status, 409);
+    assert!(serde_json::from_str::<Value>(&denied.body).unwrap().get("token").is_none());
+    assert_eq!(granted.event(addr, "heartbeat", None).await.status, 200);
+    receiver.assert_empty();
+    assert_eq!(f.event("launch_ready").await, 200);
+    assert_eq!(receiver.next().await.accept(&granted)["input"], INPUT);
+    assert_eq!(f.stage("succeeded").await["chatId"], granted.chat_id);
+    receiver.assert_empty();
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn ah07_lost_receipt_keeps_the_admitted_session_and_warns_on_reconnect() {
     let f = LaunchFixture::start(false, "omp", json!({})).await;
@@ -184,7 +242,7 @@ async fn ah07_app_resume_after_initial_input_rejection_requires_releasing_the_ch
     assert_eq!(response.status, 200, "{}", response.body);
     let resumed: Value = serde_json::from_str(&response.body).unwrap();
     assert_eq!(resumed["outcome"], "restored", "{resumed}");
-    assert_eq!(resumed["target"], json!({"workspaceId":"space-default","tabId":"tab-2","paneId":"pane-2"}));
+    assert_eq!(resumed["target"], json!({"workspaceId":"space-current","tabId":"tab-2","paneId":"pane-2"}));
     receiver.assert_empty();
     assert!(calls_of_kind(&f.host, "core_send").is_empty());
     assert_eq!(tabs().len(), 2);

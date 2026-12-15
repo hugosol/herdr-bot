@@ -38,12 +38,6 @@ pub(super) struct WorkspaceInventory {
 }
 
 impl WorkspaceInventory {
-    fn entries(&self) -> impl Iterator<Item = (&str, &str)> {
-        self.records.iter().filter_map(|entry| Some((
-            nonempty(entry.get(self.id_key))?,
-            nonempty(entry.get(self.name_key))?,
-        )))
-    }
 
     pub(super) fn error(&self, detail: &str) -> HerdrError {
         HerdrError::UnexpectedResponse { command: self.command, detail: detail.into() }
@@ -123,40 +117,6 @@ impl HerdrClient {
             Some(WorkspaceKind::Space) => "Space",
             None => "AgentHost",
         }
-    }
-
-    /// 按本次目标名称精确查找唯一容器；焦点与顺序都不参与选择。
-    pub async fn workspace(&self, name: &str) -> Result<Workspace, HerdrError> {
-        let inventory = self.workspace_inventory().await?;
-        let mut matches = inventory.entries().filter(|(_, label)| *label == name);
-        let (id, label) = matches.next().ok_or_else(|| HerdrError::WorkspaceNotFound { name: name.into() })?;
-        let count = matches.count() + 1;
-        if count != 1 {
-            return Err(HerdrError::WorkspaceAmbiguous { name: name.into(), matches: count });
-        }
-        Ok(Workspace { id: id.into(), label: label.into() })
-    }
-
-    /// Display-only inventory; callers must retain saved IDs when labels are unavailable.
-    pub(crate) async fn workspace_labels(&self) -> Result<Vec<Workspace>, HerdrError> {
-        let inventory = self.workspace_inventory().await?;
-        Ok(inventory.entries().map(|(id, label)| Workspace { id: id.into(), label: label.into() }).collect())
-    }
-
-    /// Only a successful inventory with valid IDs can prove the original ID is absent.
-    pub(crate) async fn workspace_by_id(&self, id: &str) -> Result<Option<Workspace>, HerdrError> {
-        let inventory = self.workspace_inventory().await?;
-        let mut original = None;
-        for entry in &inventory.records {
-            let entry_id = nonempty(entry.get(inventory.id_key))
-                .ok_or_else(|| inventory.error("容器缺少 ID，无法确认原位置"))?;
-            let label = nonempty(entry.get(inventory.name_key))
-                .ok_or_else(|| inventory.error("容器缺少名称，无法确认原位置"))?;
-            if entry_id == id && original.replace(label).is_some() {
-                return Err(inventory.error("原容器 ID 重复"));
-            }
-        }
-        Ok(original.map(|label| Workspace { id: id.into(), label: label.into() }))
     }
 
     pub(super) async fn workspace_inventory(&self) -> Result<WorkspaceInventory, HerdrError> {

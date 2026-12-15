@@ -276,7 +276,7 @@ impl Default for SchedulerConfig {
 
 /// Herdr 控制设置（`[core.herdr]` 段）。
 ///
-/// 默认按 `workspace_name` 精确查找唯一的 Herdr Workspace；本次选择“当前”时按 zone 根目录名匹配。
+/// 优先匹配工作目录名，未命中时按 `workspace_name` 精确查找唯一的默认容器。
 /// `executable` 是生产调用 `herdr` CLI 的路径，缺省按 `PATH` 查找；它不改变目标 Workspace 的归属。
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]

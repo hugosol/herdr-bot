@@ -27,7 +27,6 @@ pub(crate) struct RegisterData {
     native: NativeFacts,
     #[serde(default, deserialize_with = "input_port")]
     input_port: Option<std::num::NonZeroU16>,
-    original_workspace_id: Option<String>,
     launch: Option<LaunchCorrelation>,
     #[serde(default)]
     business: bool,
@@ -71,9 +70,9 @@ impl NativeFacts {
         Ok(())
     }
 
-    fn registration<'a>(&'a self, session_id: &'a str, workspace: Option<&'a str>) -> Registration<'a> {
+    fn registration<'a>(&'a self, session_id: &'a str) -> Registration<'a> {
         Registration { session_id, agent_type: &self.agent_type, cwd: &self.cwd,
-            session_name: self.session_name.as_deref(), session_file: self.session_file.as_deref(), original_workspace_id: workspace }
+            session_name: self.session_name.as_deref(), session_file: self.session_file.as_deref() }
     }
 }
 
@@ -170,7 +169,7 @@ async fn verify_launch_role(state: &AppState, chat_id: &str, role: LaunchRole, a
 }
 
 async fn register(state: &AppState, session_id: String, data: RegisterData) -> Result<SessionEventAccepted, SessionEventError> {
-    let RegisterData { native, input_port, launch, original_workspace_id, fork_sources, extra, business } = data;
+    let RegisterData { native, input_port, launch, fork_sources, extra, business } = data;
     if !extra.is_empty() { return Err(SessionEventError::InvalidNativeSession); }
     native.validate(&session_id)?;
     let admission = match launch {
@@ -181,6 +180,9 @@ async fn register(state: &AppState, session_id: String, data: RegisterData) -> R
     };
     let accepted = {
         let _membership = state.chief.membership.lock().await;
+        if admission.as_ref().is_some_and(|admission| !admission.available()) {
+            return Err(SessionEventError::LaunchMismatch);
+        }
         if state.sessions.inner.lock().await.rows.values().any(|row| row.is_native(&native.agent_type, &session_id)) {
             if let Some(admission) = &admission {
                 let (code, message) = SessionEventError::SessionOccupied.launch_denial().expect("native occupancy denial");
@@ -188,11 +190,8 @@ async fn register(state: &AppState, session_id: String, data: RegisterData) -> R
             }
             return Err(SessionEventError::SessionOccupied);
         }
-        if let Some(admission) = &admission {
-            admission.claim().map_err(|_| SessionEventError::SessionOccupied)?;
-        }
         let qualified = async {
-            let registration = native.registration(&session_id, original_workspace_id.as_deref());
+            let registration = native.registration(&session_id);
             let RecordedGroup { chat_id, is_new } = match &admission {
                 Some(admission) => admission.save_history(&state.history, registration, &fork_sources),
                 None => state.history.register(registration, &fork_sources)
@@ -207,18 +206,11 @@ async fn register(state: &AppState, session_id: String, data: RegisterData) -> R
                 verify_launch_role(state, &chat_id, role, agent).await?;
             }
             let token = secure_id().map_err(|_| SessionEventError::EntropyUnavailable)?;
-            if admission.as_ref().is_some_and(|admission| admission.restores_chief()) {
-                state.chief.register(&chat_id).map_err(|error| SessionEventError::Chief(Box::new(error)))?;
-            }
             Ok((chat_id, token))
         }.await;
         let (chat_id, token) = qualified.inspect_err(|error| {
-            if let Some(admission) = &admission {
-                if let Some((code, message)) = error.launch_denial() {
-                    admission.reject(HerdrError::ChatAdmission { code, message });
-                } else {
-                    admission.release_claim();
-                }
+            if let Some(admission) = &admission && let Some((code, message)) = error.launch_denial() {
+                admission.reject(HerdrError::ChatAdmission { code, message });
             }
         })?;
         let mut inner = state.sessions.inner.lock().await;
@@ -227,8 +219,16 @@ async fn register(state: &AppState, session_id: String, data: RegisterData) -> R
         inner.next_generation += 1;
         let managed = match admission {
             Some(admission) => {
+                let restores_chief = admission.restores_chief();
+                let managed = admission.confirm(&chat_id, stamp).ok_or(SessionEventError::LaunchMismatch)?;
+                if restores_chief {
+                    state.chief.register(&chat_id).map_err(|error| {
+                        managed.revoke();
+                        SessionEventError::Chief(Box::new(error))
+                    })?;
+                }
                 if let Some(pid) = native.pid { inner.retired_targets.remove(&pid); }
-                Some(admission.confirm(&chat_id, stamp))
+                Some(managed)
             }
             None => native.pid.and_then(|pid| {
                 let std::collections::hash_map::Entry::Occupied(entry) = inner.retired_targets.entry(pid) else { return None; };
@@ -301,7 +301,7 @@ async fn apply(state: &AppState, event: SessionEvent, credentials: Credentials<'
             if !row.is_native(&native.agent_type, &session_id) {
                 return Err(SessionEventError::InvalidNativeSession);
             }
-            state.history.register(native.registration(&session_id, None), &[])
+            state.history.register(native.registration(&session_id), &[])
                 .map_err(|_| SessionEventError::HistorySaveFailed)?;
             changed |= row.cwd != native.cwd || row.session_name != native.session_name || row.model != native.model;
             if row.pid != native.pid {

@@ -19,7 +19,7 @@ const taskInput = {
   prompt: 'Original fixed instruction\nSecond line',
 }
 
-test('Rerun preserves recorded launch settings after Task edits and creates an independent Chat', async ({ page }, info) => {
+test('AH19 Rerun preserves recorded launch settings after Task edits and creates an independent Chat', async ({ page }, info) => {
   server = await startServer({ herdr: {} })
   const zone = 'test/rerun'
   await request('/api/zones', { id: zone, path: path.dirname(server.configPath) })
@@ -28,7 +28,7 @@ test('Rerun preserves recorded launch settings after Task edits and creates an i
   const preview = await request('/api/chats/preview', { zone, taskId })
   const original = await request('/api/chats', {
     zone, taskId, chatNo: preview.chatNo, expectedName: preview.name,
-    chatNameRule: taskInput.chatName, workspaceTarget: 'default', input: 'Original user input',
+    chatNameRule: taskInput.chatName, input: 'Original user input',
   })
   await expect.poll(async () => {
     const response = await fetch(`${server!.baseURL}/api/chats/${original.id}`)
@@ -47,7 +47,7 @@ test('Rerun preserves recorded launch settings after Task edits and creates an i
   await expect(dialog.getByTestId('chat-zone')).toHaveValue(zone)
   await expect(dialog.getByTestId('chat-zone').locator('option').filter({ hasText: zone })).toHaveText(zone)
   await expect(dialog.getByTestId('chat-input')).toHaveValue('Original user input')
-  await expect(dialog.locator('#chat-workspace-target')).toHaveValue('default')
+  await expect(dialog.getByLabel('Herdr Workspace')).toHaveCount(0)
   await expect(dialog.locator('#chat-name-rule')).toHaveValue(taskInput.chatName)
   const prompt = dialog.locator('details').filter({ has: page.locator('summary', { hasText: 'Task prompt' }) })
   await expect(prompt).not.toHaveAttribute('open', '')
@@ -66,6 +66,7 @@ test('Rerun preserves recorded launch settings after Task edits and creates an i
   expect(submitted.chatNo).toMatch(/^[0-9a-f]{6}$/)
   expect(submitted.chatNo).not.toBe(preview.chatNo)
   expect(submitted).not.toHaveProperty('role')
+  expect(submitted).not.toHaveProperty('workspaceTarget')
   await expect(dialog.getByTestId('chat-create-success')).toHaveText('创建成功，初始指示已提交')
   expect(server.herdrCalls().filter(call => call.kind === 'connect_input').map(call => call.input)).toEqual([
     `${taskInput.prompt}\n\nOriginal user input`,
@@ -94,7 +95,6 @@ test('Rerun without launch metadata opens the shared dialog for manual completio
   await expect(dialog.getByTestId('chat-input')).toHaveValue('')
   await dialog.getByTestId('task').selectOption(saved.tasks[0].id)
   await dialog.getByTestId('chat-zone').selectOption(zone)
-  await dialog.locator('#chat-workspace-target').selectOption('default')
   await dialog.getByTestId('chat-input').fill('Manually supplied input')
   await expect(dialog.getByTestId('chat-create-submit')).toBeEnabled()
   expect(server.herdrTabs()).toEqual([])

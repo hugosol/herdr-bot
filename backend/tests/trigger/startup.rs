@@ -401,6 +401,45 @@ async fn fallback_for_absent_chief_launches_once_with_its_own_message() {
     assert!(log().contains("action=1 recipient=\"current_chief\" outcome=chief-absent"));
 }
 
+#[tokio::test]
+async fn ah19_migrates_primary_and_fallback_snapshots_before_dispatch() {
+    let fixture = Fixture::new();
+    fixture.configure_bots(json!({})).await;
+    let mut main = rule("first", false, "worker", "selected", "do not send");
+    main["action"]["task_launch"] = json!({"agent":"omp","model":"default","thinking":"default","skill":null,
+        "suite":null,"prompt":"fixed","sendInitialMessage":false,"chatNameRule":"First {chat.no}"});
+    let mut backup = rule("", true, "other-worker", "disabled", "  fallback\ninput  ")["action"].clone();
+    backup["task_launch"] = json!({"agent":"pi","model":"default","thinking":"default","skill":null,
+        "suite":null,"prompt":"Saved fallback","chatNameRule":"Fallback {chat.no}"});
+    let expected = json!([main, {"id":"second","enabled":true,"condition":{"type":"startup"},
+        "action":{"type":"send_message","target":{"type":"current_chief"},"input":"no chief"},
+        "fallbacks":[{"on":{"domain":"chat","error":"ChiefAbsent"},"action":backup}]}]);
+    let mut old = expected.clone();
+    old[0]["action"]["task_launch"]["workspaceTarget"] = json!("default");
+    old[1]["fallbacks"][0]["action"]["task_launch"]["workspaceTarget"] = json!("current");
+    fixture.definitions(old);
+    let path = fixture.path().join("meta-data/triggers.json");
+    let bytes = fs::read(&path).unwrap();
+    let blocked = crate::common::HistoryWriteBlock::new(&path);
+    let backend = fixture.start().await;
+    assert_eq!(get_over_tcp(backend.addr, "/api/triggers").await.status, 200);
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+    drop(backend);
+    drop(blocked);
+    let backend = fixture.start().await;
+    let rules = ok(get_over_tcp(backend.addr, "/api/triggers").await);
+    let migrated = fs::read(&path).unwrap();
+    assert_eq!(serde_json::from_slice::<Value>(&migrated).unwrap(), expected);
+    for i in 0..2 { assert_eq!(rules["items"][i]["definition"], expected[i]); }
+    assert!(wait_until(DEADLINE, || !fixture.submitted().is_empty()).await);
+    assert_eq!(fixture.submitted()[0]["text"], "Saved fallback\n\n  fallback\ninput  ");
+    assert_eq!(fixture.host.tabs()[0]["cwd"], json!(fixture.path().join("disabled")));
+    drop(backend);
+    let _restarted = fixture.start().await;
+    assert_eq!(get_over_tcp(_restarted.addr, "/api/triggers").await.status, 200);
+    assert_eq!(fs::read(&path).unwrap(), migrated);
+}
+
 // S1 (P19/P20/P23/P25): a structured refusal after Tab creation allows
 // exactly one next action. That action returns a different error; reusing the
 // first error would stop before the independent Pi launch and file read.
