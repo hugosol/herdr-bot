@@ -263,7 +263,7 @@ fn win32(ok: i32) -> io::Result<()> {
     if ok == 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
 }
 
-fn wide_z(value: &OsStr) -> io::Result<Vec<u16>> {
+pub(crate) fn wide_z(value: &OsStr) -> io::Result<Vec<u16>> {
     let mut wide: Vec<_> = value.encode_wide().collect();
     if wide.contains(&0) {
         return Err(nul_error());
@@ -272,7 +272,7 @@ fn wide_z(value: &OsStr) -> io::Result<Vec<u16>> {
     Ok(wide)
 }
 
-fn push_arg(line: &mut Vec<u16>, arg: &OsStr) -> io::Result<()> {
+pub(crate) fn push_arg(line: &mut Vec<u16>, arg: &OsStr) -> io::Result<()> {
     const QUOTE: u16 = b'"' as u16;
     const SLASH: u16 = b'\\' as u16;
     // Windows C runtime argv rules: double the backslashes preceding a quote

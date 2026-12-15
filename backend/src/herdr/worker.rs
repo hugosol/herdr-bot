@@ -13,6 +13,15 @@ use super::{
     launch::{CONNECT_BOT_ENTRYPOINT_ENV, LAUNCH_ID_ENV},
 };
 
+mod process;
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum ProcessReceipt {
+    Terminal(process::Terminal),
+    Pid(u32),
+}
+
 pub(super) struct Worker {
     _process: WindowsOwnedRuntime,
     channel: Mutex<Option<Channel>>,
@@ -28,7 +37,7 @@ impl Channel {
         self.input.write_all(bytes)?;
         self.input.write_all(b"\n")?;
         let mut line = String::new();
-        self.output.by_ref().take(1024).read_line(&mut line)?;
+        self.output.by_ref().take(256 * 1024).read_line(&mut line)?;
         if !line.ends_with('\n') { return Err(io::ErrorKind::InvalidData.into()); }
         line.pop();
         Ok((self, line))
@@ -95,8 +104,23 @@ impl AgentHost for Worker {
                     (CONNECT_BOT_ENTRYPOINT_ENV):bootstrap.connect_bot_entrypoint,
                 },
             })).expect("launch fields are strings");
+            let issued = std::time::SystemTime::now();
             let reply = tokio::time::timeout(Duration::from_secs(30), self.request(bytes)).await;
             match reply.as_ref().ok().and_then(|line| line.as_deref()) {
+                Some(line) if line.starts_with('{') && let Ok(receipt) = serde_json::from_str::<ProcessReceipt>(line) => {
+                    let process = match receipt {
+                        ProcessReceipt::Terminal(plan) => plan.start(&request).map_err(|error| (
+                            StartError::Agent(HerdrError::NotStarted(format!("无法启动独立终端：{error}"))),
+                            AgentLaunchEffect::NotStarted,
+                        ))?,
+                        ProcessReceipt::Pid(pid) => process::Process::pin(pid, issued).ok_or_else(|| (
+                            StartError::Agent(HerdrError::Unavailable("无法确认 AgentHost 启动的进程".into())),
+                            AgentLaunchEffect::Started,
+                        ))?,
+                    };
+                    (request.on_bound)(Arc::new(process)).await;
+                    Ok(AgentLaunchEffect::Started)
+                }
                 Some("started") => Ok(AgentLaunchEffect::Started),
                 Some("not_started") => Err((StartError::Agent(HerdrError::AgentStartRejected {
                     message: "AgentHost 拒绝启动".into(),
