@@ -549,6 +549,49 @@ async fn wait_for_tool(fixture: &Fixture) -> (String, OwnedNode) {
 }
 
 #[tokio::test]
+async fn writer_stays_occupied_after_root_exit_until_the_last_tool_signals() {
+    // P59 (S2/S6): the root can signal and the Job can report zero active
+    // processes while a tool is still stopped at EXIT_PROCESS_DEBUG_EVENT.
+    let fixture = Fixture::new();
+    let source = fixture.config_source(&node());
+    let (_provider, mut requests) = waiting_tool(&fixture).await;
+    let owner = Backend::start(&fixture, &source).await;
+    let chat = actual_launch(owner.addr, &fixture).await;
+    let root = OwnedNode::open(&chat);
+    actual_input(owner.addr, &chat, "hold", WORK).await;
+    assert_eq!(users(&timeout(WAIT, requests.recv()).await.unwrap().unwrap()), [WORK]);
+    let (effect, tool) = wait_for_tool(&fixture).await;
+    let other = Backend::start(&fixture, &source).await;
+    let (attached, ready) = tokio::sync::oneshot::channel();
+    let (exiting, held) = tokio::sync::oneshot::channel();
+    let (proceed, gate) = std::sync::mpsc::channel();
+    let pid = effect.trim().parse().unwrap();
+    let debug = std::thread::spawn(move || super::windows_exit::hold_windows_exit(pid, attached, exiting, gate));
+    timeout(WAIT, ready).await.unwrap().unwrap();
+    let path = format!("{CREATE}/{}", chat["chatId"].as_str().unwrap());
+    let release = format!("{path}/release");
+    let run = json!({"runId": chat["runId"]}).to_string();
+    let pending = post_json_over_tcp(owner.addr, &release, &run);
+    let (response, ()) = tokio::join!(pending, async {
+        timeout(WAIT, held).await.unwrap().unwrap();
+        root.assert_exited().await;
+    });
+    assert_eq!(body(response, 502)["code"], "orchestrate-release-unconfirmed");
+    assert_eq!(unsafe { WaitForSingleObject(tool.0.as_raw_handle(), 0) }, WAIT_TIMEOUT);
+    assert_eq!(body(post_json_over_tcp(other.addr, &format!("{path}/resume"), "{}").await, 409)["code"],
+               "orchestrate-chat-occupied");
+    // A subsequent explicit release must still wait on the original handle,
+    // even though a new Job snapshot can no longer find the terminating tool.
+    let (response, ()) = tokio::join!(post_json_over_tcp(owner.addr, &release, &run), async {
+        actual_view(owner.addr, chat["chatId"].as_str().unwrap(), |view| view["status"] == "releasing").await;
+        proceed.send(()).unwrap();
+        debug.join().unwrap();
+        tool.assert_exited().await;
+    });
+    assert_eq!(body(response, 200)["outcome"], "released");
+}
+
+#[tokio::test]
 async fn crash_commits_remain_readable_and_only_explicit_resume_continues_pending_tools() {
     // P22/P27: the first backend really dies while Node and a tool are live.
     // Looking at the stored assistant/user entries must not re-run that tool.
