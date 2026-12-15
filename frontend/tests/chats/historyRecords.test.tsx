@@ -273,6 +273,27 @@ it('allows ordinary sibling Resume while retaining same-native exclusion across 
   expect(pi.getByRole('button', { name: 'Resume' })).toBeEnabled()
 })
 
+// P39/S1: a failed focus follows confirmed admission. An error on one
+// native record must not turn a sibling into the resumed session.
+it('AH34 Resume 定位失败只在所选记录提示已接入，不阻止相邻记录恢复', async () => {
+  mockHistoryFetch(async (url: string) => {
+    if (url === '/api/chats/history?page=1') return Response.json(page)
+    if (url === '/api/chats/resume') return Response.json({
+      outcome: 'failed', stage: 'focus', agentStartOutcome: 'started',
+      message: '会话已恢复，但无法定位到对应终端。请在 Herdr 中查看。',
+    }, { status: 502 })
+    throw new Error(`Unexpected request ${url}`)
+  })
+  render(<App />)
+  const user = await openHistory()
+  const [other, selected] = (await screen.findAllByRole('listitem')).map(item => within(item))
+  await user.click(selected.getByRole('button', { name: 'Resume' }))
+  expect(await selected.findByRole('alert')).toHaveTextContent('会话已恢复，但无法定位')
+  expect(selected.getByText(/Chat 已接入；恢复不重发初始指示/)).toBeVisible()
+  expect(other.queryByRole('alert')).not.toBeInTheDocument()
+  expect(other.getByRole('button', { name: 'Resume' })).toBeEnabled()
+})
+
 // AH21 / P38 S1: an admission timeout must not hide the confirmed launch
 // behind the generic unconfirmed message, or invent a live session.
 it('AH21 AH33 Resume 接入超时仍可检查终端和历史，不重放初始指示', async () => {
