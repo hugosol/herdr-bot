@@ -95,7 +95,12 @@ impl SessionsState {
     /// Success means that the receiver invoked native input, not that a model
     /// answered. Unknown outcomes must not be replayed.
     pub async fn send_input(&self, recipient: Recipient<'_>, text: &str) -> Result<(), InputError> {
-        match self.send(Destination::Current(recipient), Input::Text(text)).await? {
+        self.send_input_if(recipient, text, || true).await
+    }
+
+    /// Commit role authorization only after connecting and rechecking the exact registration.
+    pub(crate) async fn send_input_if(&self, recipient: Recipient<'_>, text: &str, authorize: impl FnOnce() -> bool) -> Result<(), InputError> {
+        match self.send(Destination::Current(recipient), Input::Text(text), authorize).await? {
             Receipt::Submitted => Ok(()),
             Receipt::Rejected { .. } => Err(InputError::Rejected),
             Receipt::Unknown => Err(InputError::Unknown),
@@ -103,14 +108,14 @@ impl SessionsState {
     }
 
     pub(crate) async fn send_initial(&self, stamp: AgentStamp, input: Input<'_>) -> Result<Receipt, InputError> {
-        self.send(Destination::Launch(stamp), input).await
+        self.send(Destination::Launch(stamp), input, || true).await
     }
 
-    async fn send(&self, destination: Destination<'_>, input: Input<'_>) -> Result<Receipt, InputError> {
-        tokio::time::timeout(TIMEOUT, self.deliver(destination, input)).await.unwrap_or(Err(InputError::Unknown))
+    async fn send(&self, destination: Destination<'_>, input: Input<'_>, authorize: impl FnOnce() -> bool) -> Result<Receipt, InputError> {
+        tokio::time::timeout(TIMEOUT, self.deliver(destination, input, authorize)).await.unwrap_or(Err(InputError::Unknown))
     }
 
-    async fn deliver(&self, destination: Destination<'_>, input: Input<'_>) -> Result<Receipt, InputError> {
+    async fn deliver(&self, destination: Destination<'_>, input: Input<'_>, authorize: impl FnOnce() -> bool) -> Result<Receipt, InputError> {
         use InputError::*;
         let (address, stamp, key, chat_id, agent_type, session_id) = {
             let inner = self.inner.lock().await;
@@ -139,7 +144,9 @@ impl SessionsState {
         let (mut sender, connection) = http1::handshake(TokioIo::new(socket)).await.map_err(|_| Unavailable)?;
         let pending = {
             let inner = self.inner.lock().await;
-            if self.recipient(&inner, destination).is_none_or(|row| row.stamp != stamp) { return Err(Unavailable); }
+            if self.recipient(&inner, destination).is_none_or(|row| row.stamp != stamp) || !authorize() {
+                return Err(Unavailable);
+            }
             sender.send_request(request)
         };
         let receive = async {
