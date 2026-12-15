@@ -386,6 +386,18 @@ impl Launch {
             .map(|registered| (registered.chat_id.clone(), registered.owner.session_id.clone()))
     }
 
+    pub(crate) async fn recover_lost_receipt(&self) -> bool {
+        let (stamp, warning) = {
+            let state = self.pending.state.borrow();
+            let Some(registration) = state.registered.as_ref().filter(|row| row.token_seen) else { return false; };
+            (registration.stamp, state.proof.as_ref().and_then(|proof| proof.missing_controls()))
+        };
+        if let Some(warning) = warning {
+            self.sessions().warn_host_control(stamp, warning).await;
+        }
+        true
+    }
+
     pub(crate) fn options(&self) -> &crate::chats::history::LaunchOptions {
         match &self.pending.origin {
             Origin::Task { facts, .. } => &facts.options,

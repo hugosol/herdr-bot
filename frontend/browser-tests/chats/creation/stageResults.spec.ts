@@ -21,7 +21,8 @@ const cases = [
 
 for (const entry of ['manual', 'trigger']) {
   for (const [scenario, behavior, start, admission, input, label, requests] of cases) {
-    test(`AH21 ${entry} ${scenario}`, { tag: scenario === 'timeout' ? '@time-contract' : [] }, async ({ page }, info) => {
+    const admissionCase = ['timeout', 'start-unknown', 'invoked'].includes(scenario)
+    test(`AH21 ${admissionCase ? 'AH33 ' : ''}${entry} ${scenario}`, { tag: scenario === 'timeout' ? '@time-contract' : [] }, async ({ page }, info) => {
       const sessionId = `owned-${entry}-${scenario}`
       const server = await startServer({ herdr: {} })
       try {

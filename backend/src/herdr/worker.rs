@@ -23,6 +23,10 @@ struct Binding {
     pid: Option<u32>,
     #[serde(default)]
     allow_descendants: bool,
+    #[serde(default)]
+    focus: bool,
+    #[serde(default)]
+    close: bool,
 }
 
 #[derive(serde::Deserialize)]
@@ -186,9 +190,12 @@ struct Proof {
     allow_descendants: bool,
     issued: std::time::SystemTime,
     data: Option<Controls>,
+    missing_controls: Option<&'static str>,
 }
 
 impl LaunchProof for Target {
+    fn missing_controls(&self) -> Option<&'static str> { self.proof.missing_controls }
+
     fn target(self: Arc<Self>) -> Option<Arc<dyn AgentTarget>> {
         self.proof.data.as_ref()?;
         Some(self)
@@ -286,7 +293,13 @@ impl AgentHost for Worker {
                     if let Some(pid) = binding.pid {
                         let process = process::Process::pin(pid, issued);
                         pinned = process.is_some();
-                        let proof = Proof { worker: self.clone(), process, issued, data: data.take(),
+                        let missing_controls = match (binding.focus, binding.close) {
+                            (true, true) => Some("启动回执丢失，终端定位和关闭已不可用。请手动检查终端。"),
+                            (true, false) => Some("启动回执丢失，终端定位已不可用。请手动检查终端。"),
+                            (false, true) => Some("启动回执丢失，终端关闭已不可用。请手动检查终端。"),
+                            (false, false) => None,
+                        };
+                        let proof = Proof { worker: self.clone(), process, issued, data: data.take(), missing_controls,
                             allow_descendants: binding.allow_descendants, descendant: Default::default() };
                         publish.take().unwrap()(Arc::new(Target::new(proof))).await;
                     }
@@ -308,7 +321,7 @@ impl AgentHost for Worker {
                 let started = process.is_some();
                 if started || data.is_some() {
                     publish(Arc::new(Target::new(Proof { worker: self.clone(), process, issued, data,
-                        allow_descendants: false, descendant: Default::default() }))).await;
+                        allow_descendants: false, descendant: Default::default(), missing_controls: None }))).await;
                 }
                 if started { return Ok(AgentLaunchEffect::Started); }
             } else if !pinned && line == Some("started") {

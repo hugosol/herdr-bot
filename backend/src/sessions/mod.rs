@@ -502,10 +502,10 @@ impl SessionsState {
         Ok(AgentAuth { chat_id: row.chat_id.clone(), stamp: row.stamp })
     }
 
-    pub(crate) async fn warn_focus_failed(&self, stamp: AgentStamp) {
+    pub(crate) async fn warn_host_control(&self, stamp: AgentStamp, message: &'static str) {
         let mut inner = self.inner.lock().await;
         if let Some(row) = inner.rows.get_mut(&stamp.generation).filter(|row| row.stamp == stamp) {
-            row.host_control_warning = Some("会话已恢复，但终端定位失败。请手动切到原生终端继续。");
+            row.host_control_warning = Some(message);
             self.hub.publish(Observation::SessionUpsert(row.view(self.now(), self.policy)));
         }
     }
