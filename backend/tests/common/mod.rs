@@ -497,7 +497,7 @@ pub async fn report_ready(server: &TestServer, herdr: &HerdrFixture, agent: &str
 pub async fn register_launch(addr: SocketAddr, id: &str, report: &serde_json::Value) -> ChatCredentials {
     let chat = ChatCredentials::register(addr, id, serde_json::json!({
         "cwd":report["cwd"],"agentType":report["agentType"],"pid":report["pid"],"sessionFile":report["sessionFile"],
-        "launch":{"launchId":report["launchId"],"targetId":report["targetId"]},
+        "launch":{"launchId":report["launchId"]},
     })).await;
     let confirmation = chat.event(addr, "heartbeat", None).await;
     assert_eq!(confirmation.status, 200, "{}", confirmation.body);
@@ -514,7 +514,7 @@ pub async fn report_history_write_failure(addr: SocketAddr, herdr: &HerdrFixture
     }
     let register = serde_json::json!({"kind":"register", "sessionId":id, "data":{
         "cwd":cwd, "agentType":agent, "pid":report["pid"], "forkSources":[{"kind":"root","sessionId":id}],
-        "launch":{"launchId":report["launchId"], "targetId":report["targetId"]},
+        "launch":{"launchId":report["launchId"]},
     }});
     let response = post_json_over_tcp(addr, "/api/sessions/events", &register.to_string()).await;
     assert_eq!(response.status, 500, "{}", response.body);
@@ -532,7 +532,7 @@ pub async fn report_launch(server: &TestServer, herdr: &HerdrFixture, agent: &st
 fn launch_report_data(herdr: &HerdrFixture, agent: &str, cwd: &str, file: Option<&Path>) -> serde_json::Value {
     let records = read_json_lines(&herdr.path().join("tab-launches.jsonl"));
     let launch = records.last().expect("fixture launch correlation");
-    serde_json::json!({"launchId":launch["launch"],"targetId":launch["target"],"agentType":agent,
+    serde_json::json!({"launchId":launch["launch"],"agentType":agent,
         "cwd":cwd,"pid":43127,"sessionFile":file})
 }
 
@@ -783,7 +783,7 @@ impl HerdrFixture {
     pub async fn register_input(&self, addr: SocketAddr, id: &str, data: &serde_json::Value) -> ChatCredentials {
         let chat = ChatCredentials::register(addr, id, serde_json::json!({
             "cwd":data["cwd"], "agentType":data["agentType"], "pid":data["pid"], "sessionFile":data["sessionFile"],
-            "launch":{"launchId":data["launchId"],"targetId":data["targetId"]},
+            "launch":{"launchId":data["launchId"]},
             "inputPort": self.receiver.as_ref().unwrap().addr().port(),
         })).await;
         let receipt = serde_json::json!({"sessionId":id,"chatId":chat.chat_id,"token":chat.token});

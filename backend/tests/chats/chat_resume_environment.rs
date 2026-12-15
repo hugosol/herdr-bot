@@ -503,7 +503,7 @@ async fn connect_only_explicit_environment_still_requires_admission() {
         let launch_records = common::read_json_lines(&herdr.path().join("tab-launches.jsonl"));
         let launch = launch_records.last().unwrap();
         let report = json!({"kind":"launch_identity","sessionId":"native-empty-explicit","data":{
-            "launchId":launch["launch"],"targetId":launch["target"],"agentType":agent,"cwd":root.path(),"pid":43127,"sessionFile":file
+            "launchId":launch["launch"],"agentType":agent,"cwd":root.path(),"pid":43127,"sessionFile":file
         }});
         let reply = post_json_over_tcp(addr, "/api/sessions/events", &report.to_string()).await;
         assert_eq!(reply.status, 200, "{}", reply.body);

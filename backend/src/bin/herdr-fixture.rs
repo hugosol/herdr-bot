@@ -269,11 +269,8 @@ fn tab_create(args: &[String]) {
     let suffix = unique_suffix();
     let tab_id = format!("{workspace}:t{suffix}");
     let pane_id = format!("{workspace}:p{suffix}");
-    if let (Some(launch), Some(target)) = (
-        args.iter().find_map(|arg| arg.strip_prefix("HERDR_BOT_LAUNCH_ID=")),
-        args.iter().find_map(|arg| arg.strip_prefix("HERDR_BOT_LAUNCH_TARGET_ID=")),
-    ) {
-        record("tab-launches.jsonl", json!({"pane":pane_id,"launch":launch,"target":target}));
+    if let Some(launch) = args.iter().find_map(|arg| arg.strip_prefix("HERDR_BOT_LAUNCH_ID=")) {
+        record("tab-launches.jsonl", json!({"pane":pane_id,"launch":launch}));
     }
     record(
         "tabs.jsonl",
@@ -584,7 +581,6 @@ fn report_launch(settings: &Value, agent: &Value, business: bool) {
     let pane = agent["pane_id"].as_str().unwrap();
     let Some(matched) = launch_correlation(pane) else { return; };
     let launch = matched["launch"].as_str().unwrap();
-    let target = &matched["target"];
     let setting = native_settings(settings, agent.get("fixture_native"), agent["name"].as_str().unwrap());
     let reference = setting("native_session").unwrap_or(&Value::Null);
     let configured = reference["value"].as_str();
@@ -600,7 +596,7 @@ fn report_launch(settings: &Value, agent: &Value, business: bool) {
         .or_else(|| configured.filter(|_| file.is_none()).map(str::to_owned))
         .unwrap_or_else(|| format!("fixture-session-{pane}"));
     let pid = setting("launch_pid").and_then(Value::as_u64).unwrap_or(43127);
-    let report = json!({"launchId":launch,"targetId":target,"agentType":agent["agent"],"cwd":agent["cwd"],
+    let report = json!({"launchId":launch,"agentType":agent["agent"],"cwd":agent["cwd"],
         "pid":pid,"sessionFile":file});
     let identity = NativeEvent { kind: "launch_identity", session_id: &id, data: &report };
     if matches!(post_session_event(peer, &identity, None), Some(SessionEventResponse::Accepted)) {
@@ -610,7 +606,7 @@ fn report_launch(settings: &Value, agent: &Value, business: bool) {
         }
         let fork_sources = setting("fork_sources").cloned().unwrap_or_else(|| json!([{"kind":"root","sessionId":id}]));
         let mut register = json!({"cwd":agent["cwd"],"agentType":agent["agent"],"sessionFile":file,"pid":pid,"business":business,
-            "forkSources":fork_sources,"sessionName":setting("session_name"),"launch":{"launchId":launch,"targetId":target}});
+            "forkSources":fork_sources,"sessionName":setting("session_name"),"launch":{"launchId":launch}});
         if let Some(port) = settings.get("input_port") {
             register["inputPort"] = port.clone();
         } else if let Ok(port) = fs::read_to_string(data_dir().join("input_port.txt")) {

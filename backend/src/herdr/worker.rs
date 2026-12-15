@@ -10,7 +10,7 @@ use tokio::sync::Mutex;
 use crate::{Config, config::AgentHostConfig, node::resolve_node, windows_owned_runtime::WindowsOwnedRuntime};
 use super::{
     HerdrError, herdr_host::{AgentHost, AgentLaunchEffect, LaunchRequest, LaunchResult, StartError},
-    launch::{CONNECT_BOT_ENTRYPOINT_ENV, LAUNCH_ID_ENV, TARGET_ID_ENV},
+    launch::{CONNECT_BOT_ENTRYPOINT_ENV, LAUNCH_ID_ENV},
 };
 
 pub(super) struct Worker {
@@ -92,7 +92,6 @@ impl AgentHost for Worker {
                 "agent":request.kind, "args":request.args, "cwd":request.cwd, "title":request.title,
                 "env":{
                     (LAUNCH_ID_ENV):bootstrap.launch_id,
-                    (TARGET_ID_ENV):bootstrap.launch_id,
                     (CONNECT_BOT_ENTRYPOINT_ENV):bootstrap.connect_bot_entrypoint,
                 },
             })).expect("launch fields are strings");

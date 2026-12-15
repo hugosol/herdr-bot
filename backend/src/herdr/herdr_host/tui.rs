@@ -7,7 +7,7 @@ use serde_json::Value;
 use crate::herdr::{CreatedTab, NativeSession,
     client::{QUERY_TIMEOUT, WorkspaceInventory, nonempty, run_cli},
     identity::{self, native_error},
-    launch::{self, CONNECT_BOT_ENTRYPOINT_ENV, LAUNCH_ID_ENV, TARGET_ID_ENV},
+    launch::{self, CONNECT_BOT_ENTRYPOINT_ENV, LAUNCH_ID_ENV},
 };
 
 /// 新建 Tab 的时限。
@@ -36,7 +36,6 @@ impl AgentHost for TuiHost {
             let bootstrap = request.bootstrap;
             let env = [
                 format!("{LAUNCH_ID_ENV}={}", bootstrap.launch_id),
-                format!("{TARGET_ID_ENV}={}", bootstrap.launch_id),
                 format!("{CONNECT_BOT_ENTRYPOINT_ENV}={}", bootstrap.connect_bot_entrypoint),
             ];
             let tab = self.create_tui_tab(workspace, request.cwd, request.title, env).await
@@ -172,7 +171,7 @@ impl TuiHost {
         Ok(WorkspaceInventory { records, command: "workspace list", id_key: "workspace_id", name_key: "label" })
     }
 
-    async fn create_tui_tab(&self, workspace_id: &str, cwd: Option<&str>, label: &str, env: [String; 3]) -> Result<CreatedTab, HerdrError> {
+    async fn create_tui_tab(&self, workspace_id: &str, cwd: Option<&str>, label: &str, env: [String; 2]) -> Result<CreatedTab, HerdrError> {
         let mut args = vec!["tab".into(), "create".into(), "--workspace".into(), workspace_id.into()];
         if let Some(cwd) = cwd { args.extend(["--cwd".into(), cwd.into()]); }
         args.extend(["--label".into(), label.into(), "--no-focus".into()]);

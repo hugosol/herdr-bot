@@ -156,7 +156,7 @@ async fn session_identity_fork_groups_pending_resume_cannot_preempt_an_admitted_
     let launch = &launches[0];
     let command = json!({"kind":"register","sessionId":id,"data":{
         "cwd":cwd,"agentType":"pi","pid":43127,"sessionName":"recovery contender",
-        "launch":{"launchId":launch["launch"],"targetId":launch["target"]}
+        "launch":{"launchId":launch["launch"]}
     }}).to_string();
     let rejected = post_json_over_tcp(addr, "/api/sessions/events", &command).await;
     assert_eq!(rejected.status, 409, "{}", rejected.body);
@@ -219,7 +219,7 @@ async fn protected_resume_cannot_grant_business_access_to_an_ordinary_registrati
     let launch = &launches[0];
     let request = json!({"kind":"register","sessionId":"left","data":{
         "cwd":cwd,"agentType":"pi","pid":43127,"business":false,
-        "launch":{"launchId":launch["launch"],"targetId":launch["target"]}
+        "launch":{"launchId":launch["launch"]}
     }});
     let denied = post_json_over_tcp(addr, "/api/sessions/events", &request.to_string()).await;
     assert_eq!(denied.status, 409);

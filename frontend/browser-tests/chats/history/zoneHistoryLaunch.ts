@@ -28,14 +28,12 @@ export function launchReporter(server: E2EServer, agentType: 'omp' | 'pi', cwd: 
   const argv = server.herdrCalls().findLast(c => c.kind === 'tab_create')?.argv as string[]
   const env = (key: string) => argv.find(arg => arg.startsWith(`${key}=`))?.slice(key.length + 1)
   const launchId = env('HERDR_BOT_LAUNCH_ID')
-  const targetId = env('HERDR_BOT_LAUNCH_TARGET_ID')
   expect(launchId).toBeTruthy()
-  expect(targetId).toBeTruthy()
   const facts = { agentType, cwd, pid: 43127, sessionFile }
   const report = async (kind: 'launch_identity' | 'launch_ready', status = 200) => {
     const response = await fetch(`${server.baseURL}/api/sessions/events`, {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ kind, sessionId, data: { ...facts, launchId, targetId } }),
+      body: JSON.stringify({ kind, sessionId, data: { ...facts, launchId } }),
     })
     expect(response.status, await response.text()).toBe(status)
   }
@@ -43,7 +41,7 @@ export function launchReporter(server: E2EServer, agentType: 'omp' | 'pi', cwd: 
     const response = await fetch(`${server.baseURL}/api/sessions/events`, {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ kind: 'register', sessionId, data: {
-        ...facts, forkSources: [{ kind: 'root', sessionId }], launch: { launchId, targetId },
+        ...facts, forkSources: [{ kind: 'root', sessionId }], launch: { launchId },
       } }),
     })
     expect(response.status).toBe(500)
@@ -52,7 +50,7 @@ export function launchReporter(server: E2EServer, agentType: 'omp' | 'pi', cwd: 
     expect(body).not.toHaveProperty('token')
   }
   report.register = async (extra: { sessionName?: string } = {}) => {
-    const connection = await registerChat(server, sessionId, { ...facts, ...extra, launch: { launchId, targetId } })
+    const connection = await registerChat(server, sessionId, { ...facts, ...extra, launch: { launchId } })
     await confirmChatAdmission(server, connection)
     return connection
   }

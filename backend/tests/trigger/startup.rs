@@ -543,7 +543,7 @@ async fn uncertain_or_started_agent_never_authorizes_a_backup() {
             let correlation = &read_json_lines(&fixture.host.path().join("tab-launches.jsonl"))[0];
             for kind in ["launch_identity", "launch_ready", "launch_ended"] {
                 let report = json!({"kind":kind,"sessionId":"ended-before-admission","data":{
-                    "launchId":correlation["launch"],"targetId":correlation["target"],
+                    "launchId":correlation["launch"],
                     "agentType":"omp","cwd":started()[0]["cwd"],"pid":43127}});
                 ok(post_json_over_tcp(backend.addr, "/api/sessions/events", &report.to_string()).await);
             }
