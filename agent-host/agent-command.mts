@@ -1,5 +1,12 @@
 import { readFileSync, statSync } from 'node:fs';
-import { delimiter, dirname, isAbsolute, join } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { delimiter, dirname, isAbsolute, join, win32 } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import type { LaunchRequest } from './sdk.mjs';
+
+if (import.meta.main) await import('./app-launch.mjs');
 
 // Invoke the runtime directly. A .cmd shim both reinterprets arguments and
 // gives the host a shell PID instead of the process reporting its identity.
@@ -35,3 +42,52 @@ export function agentCommand(agent: 'pi' | 'omp'): { executable: string; prefixA
         return;
     }
 }
+
+export interface ProcessBinding {
+    nonce: string;
+    bootstrap: number;
+    parent: number;
+    pid: number;
+    cwd: string;
+    terminal?: string;
+    socket?: string;
+}
+
+function pid(value: unknown): value is number {
+    return typeof value === 'number' && Number.isInteger(value) && value > 0 && value <= 0xffffffff;
+}
+
+async function binding(dir: string, nonce: string, cwd: string): Promise<ProcessBinding | undefined> {
+    const deadline = performance.now() + 5000;
+    do {
+        try {
+            const value = JSON.parse(await readFile(join(dir, 'binding'), 'utf8'));
+            if (value.nonce === nonce && pid(value.bootstrap) && pid(value.parent) && pid(value.pid) && value.pid !== value.bootstrap
+                && value.pid !== value.parent && typeof value.cwd === 'string' &&
+                win32.isAbsolute(value.cwd) && win32.relative(value.cwd, cwd) === '') return value;
+            return;
+        } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return;
+        }
+        await delay(25);
+    } while (performance.now() < deadline);
+}
+
+export async function withLaunchPlan<T>(
+    request: LaunchRequest,
+    program: { executable: string; prefixArgs: string[] },
+    host: 'app' | 'terminal',
+    run: (command: string[], binding: () => Promise<ProcessBinding | undefined>) => Promise<T>,
+): Promise<T> {
+    const dir = await mkdtemp(join(tmpdir(), 'herdr-' + host + '-'));
+    try {
+        const nonce = randomUUID();
+        await writeFile(join(dir, 'request'), JSON.stringify({
+            host, nonce, executable: program.executable, args: [...program.prefixArgs, ...request.args], env: request.env,
+        }), { flag: 'wx', mode: 0o600 });
+        return await run([process.execPath, import.meta.filename, dir, nonce], () => binding(dir, nonce, request.cwd));
+    } finally {
+        await rm(dir, { recursive: true, force: true });
+    }
+}
+

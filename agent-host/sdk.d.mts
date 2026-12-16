@@ -31,6 +31,36 @@ export interface AgentHost<Config = Record<string, unknown>, Target = never> {
     close?(target: Target, config: Config, process?: ProcessEvidence): boolean | Promise<boolean>;
 }
 
+declare const command: unique symbol;
+declare const executable: unique symbol;
+export interface CommandRequest<Config> {
+    readonly config: Config;
+    readonly cwd: string;
+    readonly title: string;
+    readonly agent: {
+        /** Insert once where the terminal expects the complete agent command. */
+        readonly command: typeof command;
+        readonly kind: LaunchRequest['agent'];
+        readonly executable: typeof executable;
+        readonly args: readonly string[];
+    };
+}
+export interface CommandReply { stdout: string; stderr: string }
+export interface CommandHost<Config, Target> {
+    validateConfig?: AgentHost<Config, Target>['validateConfig'];
+    launch: {
+        command(request: CommandRequest<Config>): readonly (string | readonly string[] | typeof command | typeof executable)[];
+        map?(reply: CommandReply): { target?: Target; pid?: number; allowDescendants?: boolean };
+    };
+    focus?: Control<Config, Target>;
+    close?: Control<Config, Target>;
+}
+interface Control<Config, Target> {
+    command(context: { target: Target; config: Config }): readonly string[];
+    map?(reply: CommandReply): boolean;
+}
+
+export function defineAgentHost<Config = Record<string, unknown>, Target = never>(host: CommandHost<Config, Target>): AgentHost<Config, Target>;
 export function defineAgentHost<Config = Record<string, unknown>, Target = never>(host: AgentHost<Config, Target>): AgentHost<Config, Target>;
 /** Return directly from launch. The backend appends request.args and creates the console. */
 export function launchInTerminal(request: LaunchRequest, executable: string, prefixArgs?: readonly string[]): TerminalLaunch;

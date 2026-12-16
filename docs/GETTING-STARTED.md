@@ -81,7 +81,23 @@ bun run build:native-workflow -- --outfile D:/Tools/pi-pidgin/native/durable-wor
 
 ## 自定义终端宿主
 
-复制 `agent-host/direct.mts` 为 `agent-host/my-host.mts`，在副本中修改启动逻辑。三个内置入口都是可读的示例，升级会覆盖原文件。使用 `../lib/agent-host-sdk.mjs` 导入 SDK，类型声明在同目录的 `agent-host-sdk.d.mts`。不必修改 `lib/`。只加载可信代码，宿主与服务账户权限相同。
+在 `agent-host/` 新建 `my-host.mts`。只需定义 `launch.command`，不必修改 `lib/`。以下示例让 Windows Terminal 在指定目录打开新标签页：
+
+```ts
+import { defineAgentHost } from '../lib/agent-host-sdk.mjs';
+
+export default defineAgentHost({
+    launch: {
+        command: ({ cwd, title, agent }) => ['wt.exe', 'new-tab', '-d', cwd, '--title', title, agent.command],
+    },
+});
+```
+
+命令数组的第一项是可执行文件，后面每项是一个参数。不要拼接 shell 字符串。把 `agent.command` 放在终端接受程序和参数的位置。SDK 在目标终端内启动 Pi 或 OMP，透传参数及环境，并独立取得进程信息。终端须能在本机按指定目录运行该命令。仅返回 `[agent.command]` 使用独立系统终端。
+
+CLI 成功退出后，`launch.map` 可以从 `{ stdout, stderr }` 返回 `{ target: { paneId: stdout.trim() } }`。`target` 必须能用 JSON 保存。可选的 `focus.command` 和 `close.command` 接收 `{ target, config }`，可用各自的 `map` 返回布尔值。只有能可靠识别目标并确认操作结果时才声明控制能力。可选的 `validateConfig` 在加载时校验私有配置。
+
+原生管理 agent 的 CLI 可以把 `agent.kind` 和 `agent.args` 分别放在命令的不同位置。这种方式须从可信回执映射实际 agent 的 `pid`，不能用终端 CLI 的 PID 或标签页 ID 代替。类型见 `lib/agent-host-sdk.d.mts`。只加载可信代码，宿主与服务账户权限相同。升级会覆盖三个内置入口。
 
 在 `config.toml` 已有的 `[core.agent_host]` 表中修改 `active` 并新增入口，然后重启：
 

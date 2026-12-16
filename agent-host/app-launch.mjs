@@ -7,7 +7,7 @@ import { join } from 'node:path';
 const [dir, nonce] = process.argv.slice(2);
 const { HC_TERMINAL_ID: terminal, HC_TERMINAL_SOCKET: socket } = process.env;
 const plan = JSON.parse(readFileSync(join(dir, 'request'), 'utf8'));
-if (!terminal || !socket || plan.nonce !== nonce) throw new Error('Missing App terminal origin');
+if (plan.nonce !== nonce || (plan.host === 'app' && (!terminal || !socket))) throw new Error('Missing terminal origin');
 const child = spawn(plan.executable, plan.args, { stdio: 'inherit', env: { ...process.env, ...plan.env } });
 child.once('error', () => { process.exitCode = 1; });
 child.once('exit', code => { process.exitCode = code ?? 1; });

@@ -1,6 +1,71 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { runCommand, runJson } from './sdk.mjs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { delimiter, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import buildAgentHost from './build.mjs';
+import { defineAgentHost, runCommand, runJson } from './sdk.mjs';
+
+const args = ['--extension', '目录 with "quotes" & %PATH%', '', 'a b\\'];
+
+test('native templates preserve argument boundaries and map the private target to controls', async () => {
+    const echo = 'console.log(JSON.stringify([process.env.TEST_OVERLAY,...process.argv.slice(1)]))';
+    const host = defineAgentHost({
+        launch: {
+            command: ({ agent, title }) => [process.execPath, '-e', echo, '--', title, agent.kind, '--', agent.args],
+            map: ({ stdout }) => ({ target: JSON.parse(stdout) }),
+        },
+        focus: {
+            command: ({ target }) => [process.execPath, '-e', 'console.log(process.argv[1])', target[1]],
+            map: ({ stdout }) => stdout.trim() === '选中',
+        },
+        close: { command: () => [process.execPath, '-e', 'process.exit(3)'] },
+    });
+    for (const agent of ['pi', 'omp']) {
+        const launch = await host.launch({ agent, title: '选中', args, cwd: process.cwd(), env: { TEST_OVERLAY: 'value' } });
+        assert.equal(launch.effect, 'unknown');
+        assert.deepEqual(launch.target, ['value', '选中', agent, '--', ...args]);
+        assert.equal(await host.focus(launch.target), true);
+        assert.equal(await host.focus(['value', '其他']), false);
+        await assert.rejects(host.close(launch.target), { code: 3 });
+    }
+});
+
+test('a single portable launch-only file gets the agent PID, argv and environment without CLI output', async t => {
+    const root = mkdtempSync(join(tmpdir(), 'custom host #'));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    await buildAgentHost(root);
+    const path = process.env.PATH;
+    process.env.PATH = root + delimiter + path;
+    t.after(() => { process.env.PATH = path; });
+    const pkg = join(root, 'node_modules/@earendil-works/pi-coding-agent');
+    mkdirSync(pkg, { recursive: true });
+    writeFileSync(join(pkg, 'package.json'), JSON.stringify({ bin: { pi: 'agent.mjs' } }));
+    writeFileSync(join(pkg, 'agent.mjs'), `
+        import { writeFileSync } from 'node:fs';
+        writeFileSync('observed', JSON.stringify([process.pid, process.env.TEST_OVERLAY, ...process.argv.slice(2)]));
+    `);
+    const entry = join(root, 'agent-host', 'custom.mts');
+    writeFileSync(entry, `
+        import { defineAgentHost } from '../lib/agent-host-sdk.mjs';
+        export default defineAgentHost({
+            launch: { command: ({ agent }) => [process.execPath, 'terminal.cjs', agent.command] },
+        });
+    `);
+    writeFileSync(join(root, 'terminal.cjs'), `
+        const [exe, ...args] = process.argv.slice(2);
+        require('node:child_process').execFileSync(exe, args);
+    `);
+    const { default: adapter } = await import(pathToFileURL(entry));
+    const result = await adapter.launch({ agent: 'pi', title: 'test', cwd: root, args, env: { TEST_OVERLAY: 'value' } });
+    const [pid, ...observed] = JSON.parse(readFileSync(join(root, 'observed'), 'utf8'));
+    assert.equal(result.effect, 'started');
+    assert.equal(result.pid, pid);
+    assert.deepEqual(observed, ['value', ...args]);
+    assert.equal(adapter.focus, undefined);
+    assert.equal(adapter.close, undefined);
+});
 
 // S5: a trusted adapter may use a CLI without interpreting shell quoting or
 // mistaking parseable stdout on a failed command for a successful receipt.
