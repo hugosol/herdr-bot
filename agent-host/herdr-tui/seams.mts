@@ -1,9 +1,96 @@
 import { randomBytes } from 'node:crypto';
 import { win32 } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { defineAgentHost, runJson } from './sdk.mjs';
+import { runJson } from '../sdk.mjs';
+import type { AgentHostSeams } from '../seams.mjs';
 
-interface Config { executable: string; workspace_name: string; session?: string }
+export interface Config { executable: string; workspace_name: string; session?: string }
+export interface Prepared { target: Target; args: readonly string[] }
+export interface Checked { pid: number; snapshot: Snapshot }
+
+export const seams = {
+    validateConfig(config) {
+        return text(config.executable) && text(config.workspace_name) &&
+            (config.session === undefined || (text(config.session) && !config.session.startsWith('-'))) &&
+            Object.keys(config).every(key => ['workspace_name', 'executable', 'session'].includes(key));
+    },
+
+    launch: {
+        async prepare({ agent, config, cwd, title, env, bind }) {
+            const workspace = await placement(config, cwd);
+            if (typeof workspace === 'string') return { effect: 'not_started', reason: workspace };
+            const create = ['tab', 'create', '--workspace', workspace.workspace_id, '--cwd', cwd, '--label', title, '--no-focus'];
+            for (const [key, value] of Object.entries(env)) create.push('--env', key + '=' + value);
+            const created = await command(config, create, 20_000).catch(() => undefined);
+            if (!created) return { effect: 'not_started', reason: 'unavailable' };
+            const { tab, root_pane: pane } = created;
+            if (created.type !== 'tab_created' || !tab || !pane || tab.pane_count !== 1 ||
+                pane.workspace_id !== workspace.workspace_id || tab.workspace_id !== workspace.workspace_id ||
+                !text(tab.tab_id) || pane.tab_id !== tab.tab_id || !text(pane.pane_id) || !text(pane.terminal_id) ||
+                !sameDirectory(pane.cwd, cwd)) return { effect: 'not_started', reason: 'placement' };
+            const name = `bot_${randomBytes(12).toString('hex')}`;
+            const target = { name, agent: agent.kind, cwd, workspace_id: workspace.workspace_id, tab_id: tab.tab_id,
+                pane_id: pane.pane_id, terminal_id: pane.terminal_id };
+            bind?.({ target });
+            let nativeArgs = agent.args;
+            if (agent.args.some(needsQuoting)) {
+                const shell = await shellName(config, target).catch(() => undefined);
+                if (!shell) return { effect: 'not_started', reason: 'unavailable', target };
+                if (shell === 'powershell.exe' || shell === 'cmd.exe') nativeArgs = agent.args.map(legacyArg);
+            }
+            return { prepared: { target, args: nativeArgs } };
+        },
+
+        async observe({ receipt, config, bind, prepared: { target } }) {
+            const outcome = receipt.then(reply => reply.effect ?? 'unknown', startFailure);
+            // The native agent may need admission before Herdr considers it ready.
+            // Observe until the bounded start command settles: even a slow start
+            // can wait for admission. Never repeat start or authorize the shell PID.
+            let pid;
+            if (bind) {
+                for (let wait = 200; ; wait = Math.min(wait * 2, 1_000)) {
+                    if (await Promise.race([outcome, delay(wait, undefined, { ref: false })])) break;
+                    pid = await foreground(config, target).catch(() => undefined);
+                    if (pid) {
+                        bind({ pid, allowDescendants: true });
+                        break;
+                    }
+                }
+            }
+            const effect = await outcome;
+            if (effect === 'not_started') return { effect, target };
+            pid ??= await foreground(config, target).catch(() => undefined);
+            return pid ? { effect, target, pid, allowDescendants: true } : { effect, target };
+        },
+    },
+
+    focus: {
+        async verify({ config, target, evidence }) {
+            return await controlOwner(config, target, evidence?.pid).catch(() => undefined) ?? false;
+        },
+        async confirm({ config, target }) {
+            const after = await layout(config).catch(() => undefined);
+            return !!after && !!solePane(after, target) && after.focused_workspace_id === target.workspace_id &&
+                after.focused_tab_id === target.tab_id && after.focused_pane_id === target.pane_id;
+        },
+    },
+
+    close: {
+        async verify({ config, target, evidence }) {
+            const owner = await controlOwner(config, target, evidence?.pid).catch(() => undefined);
+            return owner && safeClose(owner.snapshot, target) ? owner : false;
+        },
+        async confirm({ config, target, checked: owner }) {
+            const after = await layout(config).catch(() => undefined);
+            if (!after || after.tabs.some(tab => tab.tab_id === target.tab_id) ||
+                after.panes.some(pane => pane.terminal_id === target.terminal_id || pane.pane_id === target.pane_id)) return false;
+            const end = performance.now() + 2_000;
+            while (alive(owner.pid) && performance.now() < end) await delay(50);
+            return alive(owner.pid) === false;
+        },
+    },
+} satisfies AgentHostSeams<Config, Target, Prepared, Checked>;
+
 interface Workspace {
     workspace_id: string;
     label: string;
@@ -11,7 +98,7 @@ interface Workspace {
     worktree?: { is_linked_worktree: boolean; repo_key: string };
 }
 interface Location { workspace_id: string; tab_id: string; pane_id: string; terminal_id: string }
-interface Target extends Location { name: string; agent: string; cwd: string }
+export interface Target extends Location { name: string; agent: string; cwd: string }
 interface Agent extends Location { name: string; agent: string; interactive_ready?: boolean; foreground_cwd?: string }
 interface PaneProcesses {
     pane_id: string;
@@ -37,19 +124,18 @@ interface Receipt {
     root_pane?: Location & { cwd: string };
 }
 
-function cli(config: Config) {
-    return config.session ? [config.executable, '--session', config.session] : [config.executable];
+export function sessionArgs(config: Config) {
+    return config.session ? ['--session', config.session] : [];
 }
 
-function result(json: unknown): Receipt {
+export function result(json: unknown): Receipt {
     const response = json as { result?: Receipt; error?: unknown };
     if (response.error != null || !response.result) throw new Error('Invalid TUI response');
     return response.result;
 }
 
 async function command(config: Config, args: string[], timeout?: number) {
-    const [executable, ...prefix] = cli(config);
-    return result(await runJson(executable, [...prefix, ...args], { timeout }));
+    return result(await runJson(config.executable, [...sessionArgs(config), ...args], { timeout }));
 }
 
 // Protocol 22 exposes one server's own workspaces. SSH requires an explicit
@@ -94,7 +180,7 @@ function sameDirectory(actual: unknown, expected: string) {
     return text(actual) && win32.isAbsolute(actual) && win32.relative(actual, expected) === '';
 }
 
-function owns(target: Target, agent?: Agent): agent is Agent {
+export function owns(target: Target, agent?: Agent): agent is Agent {
     return agent?.name === target.name && agent.agent === target.agent && matches(target, agent);
 }
 
@@ -204,102 +290,3 @@ function safeClose(snapshot: Snapshot, target: Target) {
     return !snapshot.workspaces.some(row => row !== owner && row.worktree != null &&
         (!text(row.worktree.repo_key) || row.worktree.repo_key === tree.repo_key));
 }
-
-interface Prepared { target: Target; args: readonly string[] }
-interface Checked { pid: number; snapshot: Snapshot }
-
-export default defineAgentHost<Config, Target, Prepared, Checked>({
-    validateConfig(config) {
-        return text(config.executable) && text(config.workspace_name) &&
-            (config.session === undefined || (text(config.session) && !config.session.startsWith('-'))) &&
-            Object.keys(config).every(key => ['workspace_name', 'executable', 'session'].includes(key));
-    },
-
-    launch: {
-        async prepare({ agent, config, cwd, title, env, bind }) {
-            const workspace = await placement(config, cwd);
-            if (typeof workspace === 'string') return { effect: 'not_started', reason: workspace };
-            const create = ['tab', 'create', '--workspace', workspace.workspace_id, '--cwd', cwd, '--label', title, '--no-focus'];
-            for (const [key, value] of Object.entries(env)) create.push('--env', key + '=' + value);
-            const created = await command(config, create, 20_000).catch(() => undefined);
-            if (!created) return { effect: 'not_started', reason: 'unavailable' };
-            const { tab, root_pane: pane } = created;
-            if (created.type !== 'tab_created' || !tab || !pane || tab.pane_count !== 1 ||
-                pane.workspace_id !== workspace.workspace_id || tab.workspace_id !== workspace.workspace_id ||
-                !text(tab.tab_id) || pane.tab_id !== tab.tab_id || !text(pane.pane_id) || !text(pane.terminal_id) ||
-                !sameDirectory(pane.cwd, cwd)) return { effect: 'not_started', reason: 'placement' };
-            const name = `bot_${randomBytes(12).toString('hex')}`;
-            const target = { name, agent: agent.kind, cwd, workspace_id: workspace.workspace_id, tab_id: tab.tab_id,
-                pane_id: pane.pane_id, terminal_id: pane.terminal_id };
-            bind?.({ target });
-            let nativeArgs = agent.args;
-            if (agent.args.some(needsQuoting)) {
-                const shell = await shellName(config, target).catch(() => undefined);
-                if (!shell) return { effect: 'not_started', reason: 'unavailable', target };
-                if (shell === 'powershell.exe' || shell === 'cmd.exe') nativeArgs = agent.args.map(legacyArg);
-            }
-            return { prepared: { target, args: nativeArgs } };
-        },
-        command: ({ config, agent, prepared: { target, args } }) => ({
-            argv: [
-                ...cli(config), 'agent', 'start', target.name, '--kind', agent.kind,
-                '--pane', target.pane_id, '--timeout', '30000', ...(args.length ? ['--', ...args] : []),
-            ],
-            options: { timeout: 40_000 },
-        }),
-        map({ json }, { prepared: { target } }) {
-            const reply = result(json);
-            return { effect: reply.type === 'agent_started' && owns(target, reply.agent) && reply.agent.interactive_ready === true
-                ? 'started' : 'unknown' };
-        },
-        async observe({ receipt, config, bind, prepared: { target } }) {
-            const outcome = receipt.then(reply => reply.effect ?? 'unknown', startFailure);
-            // The native agent may need admission before Herdr considers it ready.
-            // Observe until the bounded start command settles: even a slow start
-            // can wait for admission. Never repeat start or authorize the shell PID.
-            let pid;
-            if (bind) {
-                for (let wait = 200; ; wait = Math.min(wait * 2, 1_000)) {
-                    if (await Promise.race([outcome, delay(wait, undefined, { ref: false })])) break;
-                    pid = await foreground(config, target).catch(() => undefined);
-                    if (pid) {
-                        bind({ pid, allowDescendants: true });
-                        break;
-                    }
-                }
-            }
-            const effect = await outcome;
-            if (effect === 'not_started') return { effect, target };
-            pid ??= await foreground(config, target).catch(() => undefined);
-            return pid ? { effect, target, pid, allowDescendants: true } : { effect, target };
-        },
-    },
-    focus: {
-        async verify({ config, target, evidence }) {
-            return await controlOwner(config, target, evidence?.pid).catch(() => undefined) ?? false;
-        },
-        command: ({ config, target }) => [...cli(config), 'tab', 'focus', target.tab_id],
-        map: ({ json }) => !!result(json),
-        async confirm({ config, target }) {
-            const after = await layout(config).catch(() => undefined);
-            return !!after && !!solePane(after, target) && after.focused_workspace_id === target.workspace_id &&
-                after.focused_tab_id === target.tab_id && after.focused_pane_id === target.pane_id;
-        },
-    },
-    close: {
-        async verify({ config, target, evidence }) {
-            const owner = await controlOwner(config, target, evidence?.pid).catch(() => undefined);
-            return owner && safeClose(owner.snapshot, target) ? owner : false;
-        },
-        command: ({ config, target }) => [...cli(config), 'tab', 'close', target.tab_id],
-        map: ({ json }) => result(json).type === 'ok',
-        async confirm({ config, target, checked: owner }) {
-            const after = await layout(config).catch(() => undefined);
-            if (!after || after.tabs.some(tab => tab.tab_id === target.tab_id) ||
-                after.panes.some(pane => pane.terminal_id === target.terminal_id || pane.pane_id === target.pane_id)) return false;
-            const end = performance.now() + 2_000;
-            while (alive(owner.pid) && performance.now() < end) await delay(50);
-            return alive(owner.pid) === false;
-        },
-    },
-});

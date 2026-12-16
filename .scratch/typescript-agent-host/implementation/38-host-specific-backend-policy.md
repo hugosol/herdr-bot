@@ -1,6 +1,6 @@
 # 38: 将后端残留的 Herdr App 和 TUI 选择规则迁到 TypeScript
 
-**What to build:** 将识别具体宿主的规则交给相应的 TypeScript 实现。保留原生启动、恢复、状态扩展、路径解析及旧部署升级行为。此票记录后续工作，不属于统一 `agent-host/*.mts` 接口的本轮改动。
+**What to build:** 将识别具体宿主的规则交给相应的 TypeScript 实现。保留原生启动、恢复、状态扩展、路径解析及旧部署升级行为。此票记录后续工作，不属于统一 `agent-host/*/index.mts` 接口的本轮改动。
 
 **Status:** needs-triage
 
@@ -10,8 +10,8 @@
 
 ## 运行时规则
 
-- **TUI 状态扩展。** [HerdrClient::configured](../../../backend/src/herdr/client.rs#L19) 按入口路径末尾的 `agent-host/tui.mts` 设置 `tui_status`。[select_host](../../../backend/src/herdr/native_status/mod.rs#L7) 在其他宿主上过滤 [两个扩展 ID](../../../backend/src/herdr/native_status/tui.rs#L5) `omp-herdr-agent-state`、`pi-herdr-agent-state`。让 TUI 声明需要的状态扩展，避免后端根据文件名推断。覆盖[发起](../../../backend/src/chats/mod.rs#L380)、[恢复](../../../backend/src/chats/resume.rs#L459)、[chief 委派](../../../backend/src/chief_delegation.rs#L498)及 [pi-durable 发起外部 Task](../../../backend/src/pi_durable/external_task.rs#L82)。不能按字符串删除用户的原生参数。
-- **私有程序路径。** [配置加载](../../../backend/src/config.rs#L903) 只为 `agent-host/app.mts`、`agent-host/tui.mts` 特判 `executable`、`app_executable`、`core_executable`。由实现声明哪些字段是命令路径。保留裸 PATH 名称、根变量及相对于声明配置文件的路径语义，拒绝空值。不要把任意第三方字符串当作路径。
+- **TUI 状态扩展。** [HerdrClient::configured](../../../backend/src/herdr/client.rs#L19) 按入口路径末尾的 `agent-host/herdr-tui/index.mts` 设置 `tui_status`。[select_host](../../../backend/src/herdr/native_status/mod.rs#L7) 在其他宿主上过滤 [两个扩展 ID](../../../backend/src/herdr/native_status/tui.rs#L5) `omp-herdr-agent-state`、`pi-herdr-agent-state`。让 TUI 声明需要的状态扩展，避免后端根据文件名推断。覆盖[发起](../../../backend/src/chats/mod.rs#L380)、[恢复](../../../backend/src/chats/resume.rs#L459)、[chief 委派](../../../backend/src/chief_delegation.rs#L498)及 [pi-durable 发起外部 Task](../../../backend/src/pi_durable/external_task.rs#L82)。不能按字符串删除用户的原生参数。
+- **私有程序路径。** [配置加载](../../../backend/src/config.rs#L903) 只为 `agent-host/herdr-app/index.mts`、`agent-host/herdr-tui/index.mts` 特判 `executable`、`app_executable`、`core_executable`。由实现声明哪些字段是命令路径。保留裸 PATH 名称、根变量及相对于声明配置文件的路径语义，拒绝空值。不要把任意第三方字符串当作路径。
 
 ## 部署规则，需另行确定迁移时机
 

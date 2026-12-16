@@ -313,10 +313,10 @@ script = 'unused.bat'
 working_directory = '.'
 [core.agent_host]
 active = 'tui' # app、tui 或 direct；修改后重启
-implementations.direct.entry = 'C:/absolute/bot-worktree/agent-host/direct.mts'
-implementations.app.entry = 'C:/absolute/bot-worktree/agent-host/app.mts'
+implementations.direct.entry = 'C:/absolute/bot-worktree/agent-host/direct/index.mts'
+implementations.app.entry = 'C:/absolute/bot-worktree/agent-host/herdr-app/index.mts'
 implementations.app.config = { workspace_name = 'h7-owned', app_executable = 'C:/absolute/herdr-app.exe', core_executable = 'C:/absolute/hc.exe' }
-implementations.tui.entry = 'C:/absolute/bot-worktree/agent-host/tui.mts'
+implementations.tui.entry = 'C:/absolute/bot-worktree/agent-host/herdr-tui/index.mts'
 implementations.tui.config = { workspace_name = 'h7-owned', executable = 'C:/absolute/herdr.exe' }
 [tasks]
 storage_file = 'meta-data/tasks.json'

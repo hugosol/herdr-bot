@@ -1,11 +1,28 @@
 //! Startup-only translation of the former deployment setting. No host runs
 //! under the file lease. A failed write leaves the original bytes recoverable.
-use super::{AgentHostConfig, HostImplementation};
+use super::{APP_ENTRY, AgentHostConfig, DIRECT_ENTRY, HostImplementation, TUI_ENTRY};
 use serde::{Deserialize, de::{self, Deserializer}};
 use crate::files::FileStore;
 use anyhow::{Context, Result, ensure};
 use std::path::{Path, PathBuf};
 use toml::{Table, Value};
+
+// Upgrade archives leave config.toml untouched, and may leave the old files on disk.
+// Only migrate the three former built-in registrations, never a custom entry.
+pub(super) fn upgrade_entries(host: &mut AgentHostConfig) {
+    for (name, old, new) in [
+        ("direct", "agent-host/direct.mts", DIRECT_ENTRY),
+        ("app", "agent-host/app.mts", APP_ENTRY),
+        ("tui", "agent-host/tui.mts", TUI_ENTRY),
+    ] {
+        if let Some(implementation) = host.implementations.get_mut(name)
+            && implementation.entry.ends_with(old)
+        {
+            // Preserve the slash after a root expression even on Windows.
+            implementation.entry.set_file_name(new.strip_prefix("agent-host/").unwrap());
+        }
+    }
+}
 
 pub(super) struct Source<'a> {
     pub path: &'a Path,
@@ -56,22 +73,22 @@ pub(super) fn prepare<'a>(main: &mut Source<'a>, mut local: Option<&mut Source<'
         core.remove("herdr");
         if !explicit && source.path == destination {
             if !shared_node { core.insert("node".into(), "node".into()); }
-            let implementation = |name: &str, config: Table| {
-                let entry = if project { format!("${{core.roots.project}}/agent-host/{name}.mts").into() }
-                    else { base.join(format!("agent-host/{name}.mts")) };
+            let implementation = |path: &str, config: Table| {
+                let entry = if project { format!("${{core.roots.project}}/{path}").into() }
+                    else { base.join(path) };
                 HostImplementation { entry, config }
             };
             let workspace = Value::String(legacy.workspace_name.clone());
             let registry = AgentHostConfig {
                 active: match legacy.backend { HerdrBackend::App => "app", HerdrBackend::Tui => "tui" }.into(),
                 implementations: [
-                    ("direct".into(), implementation("direct", Table::new())),
-                    ("app".into(), implementation("app", Table::from_iter([
+                    ("direct".into(), implementation(DIRECT_ENTRY, Table::new())),
+                    ("app".into(), implementation(APP_ENTRY, Table::from_iter([
                         ("workspace_name".into(), workspace.clone()),
                         ("app_executable".into(), Value::try_from(&legacy.app_executable)?),
                         ("core_executable".into(), Value::try_from(&legacy.core_executable)?),
                     ]))),
-                    ("tui".into(), implementation("tui", Table::from_iter([
+                    ("tui".into(), implementation(TUI_ENTRY, Table::from_iter([
                         ("workspace_name".into(), workspace),
                         ("executable".into(), Value::try_from(&legacy.executable)?),
                     ]))),

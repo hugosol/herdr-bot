@@ -152,6 +152,30 @@ fn no_host_configuration_starts_direct_without_herdr() {
     start(&write_config(&dir, &format!("[core.roots]\nproject = '{}'\n", project.display())), "direct");
 }
 
+#[cfg(windows)]
+#[test]
+fn portable_update_loads_new_entries_without_rewriting_user_settings() {
+    let project = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let dir = TempDir::new("portable host upgrade");
+    for active in ["direct", "app", "tui"] {
+        let path = write_config(&dir, &format!(r#"
+[core.roots]
+project = '{}'
+[core.agent_host]
+active = '{active}'
+implementations.direct.entry = '${{core.roots.project}}/agent-host/direct.mts'
+implementations.app.entry = '${{core.roots.project}}/agent-host/app.mts'
+implementations.app.config = {{ workspace_name = 'existing' }}
+implementations.tui.entry = '${{core.roots.project}}/agent-host/tui.mts'
+implementations.tui.config = {{ workspace_name = 'existing', executable = 'herdr' }}
+"#, project.display()));
+        let original = format!("core.node = 'node'\n{}", std::fs::read_to_string(&path).unwrap());
+        std::fs::write(&path, &original).unwrap();
+        start(&path, active);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+    }
+}
+
 fn start(config_path: &Path, active: &str) {
     let target = format!("AgentHost：{active}");
     let observed = config_path.with_extension("imports");
@@ -207,9 +231,10 @@ fn start(config_path: &Path, active: &str) {
         panic!("合法显式配置必须真正开始监听：\n{joined}\n{stderr}");
     }
     let imports = std::fs::read_to_string(observed).unwrap();
-    let loaded: Vec<_> = imports.lines().filter_map(|line| line.rsplit('/').next())
-        .filter(|file| matches!(*file, "app.mts" | "tui.mts" | "direct.mts")).collect();
-    assert_eq!(loaded, [format!("{active}.mts")], "{joined}");
+    let loaded: Vec<_> = imports.lines().filter_map(|line| line.rsplit_once("/agent-host/"))
+        .map(|(_, entry)| entry).filter(|entry| entry.ends_with("/index.mts")).collect();
+    let directory = if active == "direct" { active.to_owned() } else { format!("herdr-{active}") };
+    assert_eq!(loaded, [format!("{directory}/index.mts")], "{joined}");
     assert!(joined.contains(&target), "启动日志必须报告本次选择：\n{joined}");
 }
 

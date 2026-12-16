@@ -162,7 +162,7 @@ Zone 列表显示目录名、稳定 ID 和服务器完整路径，可按名称�
 
 ### 选择 Herdr 宿主
 
-在本机配置的 `[core.agent_host]` 中用 `active` 选择 `app`、`tui` 或 `direct`。便携版的 `agent-host/` 只含三个入口，引用 `lib/agent-host-sdk.mjs`。保留这两个目录的相对位置。源码版沿用仓库的 `agent-host/` 及其 SDK。两种布局都以 `core.roots.project` 为准，未设时以主配置目录为准。
+在本机配置的 `[core.agent_host]` 中用 `active` 选择 `app`、`tui` 或 `direct`。便携版的 `agent-host/` 中，`direct/`、`herdr-app/` 和 `herdr-tui/` 分别包含入口 `index.mts` 和实现 `seams.mts`。共用接口见 `agent-host/seams.d.mts`，运行时引用 `lib/agent-host-sdk.mjs`。保留这两个目录的相对位置。源码版沿用仓库的 `agent-host/` 及其 SDK。两种布局都以 `core.roots.project` 为准，未设时以主配置目录为准。
 
 三种方式都需要支持原生 TypeScript 的 Node.js，推荐 24 LTS。运行时低于 `22.19.0` 会警告并尝试执行，不锁定补丁版本。便携版预选 Direct，未配置托管方式时也默认 Direct。显式选择无效、入口缺失或配置错误都会阻止服务启动。修改选择后重启，新发起和恢复使用新的宿主，不迁移运行中的进程。
 
@@ -177,7 +177,7 @@ App 模式下，`HERDR_APP_HOME` 指向所选窗口。新 Tab 中的启动包装
 ```toml
 [core.agent_host]
 active = 'app'
-implementations.app.entry = 'agent-host/app.mts'
+implementations.app.entry = 'agent-host/herdr-app/index.mts'
 implementations.app.config = { workspace_name = 'bot-playground', app_executable = 'herdr-app', core_executable = 'hc' }
 ```
 

@@ -61,7 +61,7 @@ impl Fixture {
         "#, quote(project), quote(executable.parent().unwrap()))).unwrap();
         let source = self.path("bot.toml");
         let entries = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("agent-host");
-        let observer = self.observe_worker(&entries.join("app.mts"));
+        let observer = self.observe_worker(&entries.join("herdr-app/index.mts"));
         fs::write(&source, format!(r#"
             local_file = 'local/override.toml'
             core.server.listen_addr = '127.0.0.1:49152'
@@ -84,7 +84,7 @@ impl Fixture {
             operations.start.working_directory = '.'
             operations.stop.script = './unused.bat'
             operations.stop.working_directory = '.'
-        "#, observer.display(), entries.join("tui.mts").display())).unwrap();
+        "#, observer.display(), entries.join("herdr-tui/index.mts").display())).unwrap();
         fs::write(self.path("auth.json"), r#"{"fixture":{"type":"api_key","key":"owned-test-key"}}"#).unwrap();
         source
     }

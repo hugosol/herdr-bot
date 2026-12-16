@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
-import host from './app.mts';
+import host from './herdr-app/index.mts';
 import buildAgentHost from './build.mjs';
 
 // S5: use the public adapter with external App/core commands. Node resolves
@@ -95,7 +95,7 @@ test('portable App proves the agent PID separately from the PTY bootstrap', asyn
     const root = mkdtempSync(join(tmpdir(), 'portable host #'));
     t.after(() => rmSync(root, { recursive: true }));
     await buildAgentHost(root);
-    const { default: app } = await import(pathToFileURL(join(root, 'agent-host', 'app.mts')));
+    const { default: app } = await import(pathToFileURL(join(root, 'agent-host', 'herdr-app', 'index.mts')));
     await withTerminal(t, 'valid', (result, request, bootstrap) => {
         assert.equal(result.effect, 'started');
         assert.equal(result.target.owner.bootstrap, bootstrap.pid);

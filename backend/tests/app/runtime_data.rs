@@ -135,7 +135,7 @@ fn configure(root: &Path, herdr: &HerdrFixture, storage: Option<&str>) {
         operations.display(),
         script.display(),
         operations.display(),
-        fixtures.parent().unwrap().join("agent-host/tui.mts").display(),
+        fixtures.parent().unwrap().join("agent-host/herdr-tui/index.mts").display(),
         herdr.executable().display(),
     );
     if let Some(storage) = storage {

@@ -44,9 +44,9 @@
 
 | `active` | 入口 | 额外准备 |
 | --- | --- | --- |
-| `'direct'` | `agent-host/direct.mts` | 无。自行管理终端，不能从网页定位或自动关闭窗口。 |
-| `'app'` | `agent-host/app.mts` | 安装 Herdr App 的 `herdr-app` 和配套的 core CLI `hc`，打开名为 `bot-playground` 的 Space。 |
-| `'tui'` | `agent-host/tui.mts` | 安装 Herdr TUI 的 `herdr`，执行 `herdr integration install pi` 或 `herdr integration install omp`，打开名为 `bot-playground` 的 Workspace。 |
+| `'direct'` | `agent-host/direct/index.mts` | 无。自行管理终端，不能从网页定位或自动关闭窗口。 |
+| `'app'` | `agent-host/herdr-app/index.mts` | 安装 Herdr App 的 `herdr-app` 和配套的 core CLI `hc`，打开名为 `bot-playground` 的 Space。 |
+| `'tui'` | `agent-host/herdr-tui/index.mts` | 安装 Herdr TUI 的 `herdr`，执行 `herdr integration install pi` 或 `herdr integration install omp`，打开名为 `bot-playground` 的 Workspace。 |
 
 如果默认容器名称不同，把对应的 `implementations.app.config` 或 `implementations.tui.config` 中的 `workspace_name` 改为实际名称。可执行文件不在 `PATH` 时，把相应的命令名改为绝对路径。
 
@@ -93,11 +93,27 @@ export default defineAgentHost({
 });
 ```
 
-命令数组的第一项是可执行文件，后面每项是一个参数。不要拼接 shell 字符串。把 `agent.command` 放在终端接受程序和参数的位置。SDK 在目标终端内启动 Pi 或 OMP，透传参数及环境，并独立取得进程信息。终端须能在本机按指定目录运行该命令。仅返回 `[agent.command]` 使用独立系统终端。
+命令数组的第一项是可执行文件，后面每项是一个参数。不要拼接 shell 字符串。把 `agent.command` 放在终端接受程序和参数的位置。SDK 在目标终端内启动 Pi 或 OMP，透传参数及环境，并独立取得进程信息。终端须能在本机按指定目录运行该命令。要像 Direct 一样使用独立系统终端，返回 `{ terminal: agent.executable }`，后端会追加启动参数。
 
 CLI 成功退出后，`launch.map` 可以从 `{ stdout, stderr }` 或按需解析的 `json` 返回 `{ target: { paneId: stdout.trim() } }`。`target` 必须能用 JSON 保存。可选的 `focus.command` 和 `close.command` 接收 `{ target, config }`，可用各自的 `map` 返回布尔值。只有能可靠识别目标并确认操作结果时才声明控制能力。可选的 `validateConfig` 在加载时校验私有配置。
 
-原生管理 agent 的 CLI 可以把 `agent.kind` 和 `agent.args` 分别放在命令的不同位置。这种方式须从可信回执映射实际 agent 的 `pid`，不能用终端 CLI 的 PID 或标签页 ID 代替。类型见 `lib/agent-host-sdk.d.mts`。只加载可信代码，宿主与服务账户权限相同。升级会覆盖三个内置入口。
+`agent-host/seams.d.mts` 按调用顺序列出可用步骤。每个内置目录中，`index.mts` 是入口，`seams.mts` 用 `satisfies AgentHostSeams` 检查本宿主实现的步骤。先看 `direct/` 的独立终端启动，需要定位和关闭时再看 `herdr-tui/` 和 `herdr-app/`。
+
+第三方仍可只写一个 `.mts`。最少提供 `launch.command`；声明定位或关闭时，也要提供该操作的 `command`。其他步骤均可省略。
+
+| 步骤 | 何时调用 | 内置示例 |
+|---|---|---|
+| `validateConfig` | 加载宿主时 | 检查私有配置 |
+| `launch.prepare` | 发启动命令前 | TUI 创建 Tab，App 选择 Space |
+| `launch.command` | 准备完成后 | 构造完整命令或选择独立系统终端 |
+| `launch.observe` | 启动命令发出后，可与命令并行 | TUI 查询前台进程，App 核对终端与 core |
+| `launch.map` | 命令成功返回时 | 提取目标或启动结果，供正在等待回执的 `observe` 使用 |
+| `focus.verify`、`close.verify` | 发控制命令前 | 核对目标归属和关闭范围 |
+| `focus.command`、`close.command` | 核验通过后 | 构造定位或关闭命令 |
+| `focus.map`、`close.map` | 命令成功返回时 | 判断宿主是否接受操作 |
+| `focus.confirm`、`close.confirm` | 收到成功回执后 | 确认焦点已改变或原进程已退出 |
+
+原生管理 agent 的 CLI 可以把 `agent.kind` 和 `agent.args` 分别放在命令的不同位置。这种方式须从可信回执映射实际 agent 的 `pid`，不能用终端 CLI 的 PID 或标签页 ID 代替。类型见 `lib/agent-host-sdk.d.mts`。只加载可信代码，宿主与服务账户权限相同。升级会覆盖三个内置目录和接口清单。
 
 在 `config.toml` 已有的 `[core.agent_host]` 表中修改 `active` 并新增入口，然后重启：
 
@@ -110,8 +126,5 @@ implementations.my-host.entry = '${core.roots.project}/agent-host/my-host.mts'
 
 1. 停止服务，备份安装目录和另行配置的数据目录。若改过内置入口，先按上节把改动存到独立文件。不要用安装包覆盖已有目录。
 2. 将 `herdr-bot-<版本>-windows-x64-update.zip` 直接解压到原安装目录，允许覆盖同名文件。两个 ZIP 都没有外层目录。不要先清空目录，也不要选择删除多余文件的同步方式。
-3. 升级包替换 EXE、`herdr-bot.toml`、本指南、`static/`、`lib/` 和三个内置入口。它不含 `config.toml`、`meta-data/`、`.data/` 或自定义宿主文件。要采用新版示例，另解压安装包到空目录，比较后按需合并。
-4. 重新启动，核对 **config**、**task**、**zone** 和对话历史。不要分享本机配置、认证文件、运行记录或备份。
-�的同步方式。
-3. 升级包替换 EXE、`herdr-bot.toml`、本指南、`static/`、`lib/` 和三个内置入口。它不含 `config.toml`、`meta-data/`、`.data/` 或自定义宿主文件。要采用新版示例，另解压安装包到空目录，比较后按需合并。
+3. 升级包替换 EXE、`herdr-bot.toml`、本指南、`static/`、`lib/` 和 `agent-host/` 下的内置目录及接口清单。旧版默认注册路径在加载时自动转换，不改写 `config.toml`。它不含 `config.toml`、`meta-data/`、`.data/` 或自定义宿主文件。要采用新版示例，另解压安装包到空目录，比较后按需合并。
 4. 重新启动，核对 **config**、**task**、**zone** 和对话历史。不要分享本机配置、认证文件、运行记录或备份。

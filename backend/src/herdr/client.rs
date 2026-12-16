@@ -16,7 +16,7 @@ impl HerdrClient {
             let host = &config.agent_host;
             Ok(Self {
                 host: Arc::new(super::worker::Worker::start(config, host)?),
-                tui_status: host.implementations[&host.active].entry.ends_with("agent-host/tui.mts"),
+                tui_status: host.implementations[&host.active].entry.ends_with(crate::config::TUI_ENTRY),
             })
         }
     }

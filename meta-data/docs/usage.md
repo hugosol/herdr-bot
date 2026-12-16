@@ -70,7 +70,7 @@ config = { profile = 'work' }
 
 ### 编写仅启动的 AgentHost
 
-便携版在 `agent-host/` 中另建 `local.mts`，将上述 `entry` 改为 `./agent-host/local.mts`。不要修改会被升级包覆盖的 `app.mts`、`tui.mts` 和 `direct.mts`。SDK 和类型声明分别是 `lib/agent-host-sdk.mjs` 和 `lib/agent-host-sdk.d.mts`。下面的示例只接受 Pi，请换成实际安装的 CLI 入口绝对路径。修改后重启服务，无需重建后端。
+便携版在 `agent-host/` 中另建 `local.mts`，将上述 `entry` 改为 `./agent-host/local.mts`。不要修改会被升级包覆盖的 `herdr-app/`、`herdr-tui/`、`direct/` 和 `seams.d.mts`。SDK 和类型声明分别是 `lib/agent-host-sdk.mjs` 和 `lib/agent-host-sdk.d.mts`。下面的示例只接受 Pi，请换成实际安装的 CLI 入口绝对路径。修改后重启服务，无需重建后端。
 
 ```ts
 import { defineAgentHost, launchInTerminal } from '../lib/agent-host-sdk.mjs';

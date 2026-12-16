@@ -396,7 +396,7 @@ pub fn official_host(active: &str, workspace: &str, executable: &Path, core: &Pa
     } else {
         serde_json::json!({"workspace_name":workspace,"executable":executable})
     };
-    let entry = repo_fixtures_dir().parent().unwrap().join(format!("agent-host/{active}.mts"));
+    let entry = repo_fixtures_dir().parent().unwrap().join(format!("agent-host/herdr-{active}/index.mts"));
     serde_json::from_value(serde_json::json!({"active": active,"implementations":{(active):{"entry":entry,"config":config}}})).unwrap()
 }
 

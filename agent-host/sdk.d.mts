@@ -1,3 +1,5 @@
+import type { AgentHostSeams, Launch, Control } from './seams.mjs';
+
 export interface LaunchRequest {
     readonly agent: 'pi' | 'omp';
     readonly args: readonly string[];
@@ -31,10 +33,6 @@ export interface AgentHost<Config = Record<string, unknown>, Target = never> {
     close?(target: Target, config: Config, process?: ProcessEvidence): boolean | Promise<boolean>;
 }
 
-type MaybePromise<T> = T | Promise<T>;
-type Argv = readonly (string | readonly string[])[];
-/** An array runs in the requested cwd. Use the object form for an independent control CLI. */
-type Command = Argv | { argv: Argv; options?: CommandOptions };
 export interface CommandReply {
     stdout: string;
     stderr: string;
@@ -60,30 +58,8 @@ export interface ProcessBinding {
     cwd: string;
     origin: Record<string, string>;
 }
-type Rejected<T> = Extract<LaunchResult<T>, { effect: 'not_started' }>;
-type Mapped<T> = { target?: T; effect?: 'started' | 'unknown'; pid?: number; allowDescendants?: boolean };
-type Operation<C, T, P> = CommandRequest<C> & { prepared: P; bind?: (binding: Binding<T>) => void };
-interface Launch<C, T, P> {
-    /** Variables the terminal must supply to the bootstrap before it starts the agent. */
-    captureEnv?: readonly string[];
-    prepare?(input: CommandRequest<C> & { bind?: (binding: Binding<T>) => void }): MaybePromise<{ prepared: P } | Rejected<T>>;
-    command(input: Operation<C, T, P>): MaybePromise<Command>;
-    map?(reply: CommandReply, input: Operation<C, T, P>): MaybePromise<Mapped<T> | Rejected<T>>;
-    /** Runs while the CLI is in flight. A rejected receipt does not imply the agent failed to start. */
-    observe?(input: Operation<C, T, P> & {
-        receipt: Promise<Mapped<T> | Rejected<T>>;
-        binding?: () => Promise<ProcessBinding | undefined>;
-    }): Promise<LaunchResult<T>>;
-}
-type ControlInput<C, T> = { config: C; target: T; evidence?: ProcessEvidence };
-interface Control<C, T, Checked> {
-    verify?(input: ControlInput<C, T>): MaybePromise<Checked | false>;
-    command(input: ControlInput<C, T>): MaybePromise<Command>;
-    map?(reply: CommandReply, input: ControlInput<C, T>): MaybePromise<boolean>;
-    confirm?(input: ControlInput<C, T> & { checked: Checked }): MaybePromise<boolean>;
-}
-export interface CommandHost<Config, Target, Prepared = undefined, Checked = true> {
-    validateConfig?: AgentHost<Config, Target>['validateConfig'];
+export interface CommandHost<Config, Target, Prepared = undefined, Checked = true>
+    extends AgentHostSeams<Config, Target, Prepared, Checked> {
     launch: Launch<Config, Target, Prepared>;
     focus?: Control<Config, Target, Checked>;
     close?: Control<Config, Target, Checked>;

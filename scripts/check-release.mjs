@@ -22,10 +22,13 @@ test('standalone Windows install and in-place upgrade', async t => {
     assert.match(read('config.toml'), /^active = 'direct'/m);
     assert.match(read('config.toml'), /^listen_addr = '127\.0\.0\.1:18787'/m);
     assert.deepEqual(readdirSync(join(dir, 'lib')).sort(), ['agent-host-sdk.d.mts', 'agent-host-sdk.mjs', 'pi-durable.mjs']);
-    const hosts = readdirSync(join(dir, 'agent-host')).sort();
-    assert.deepEqual(hosts, ['app.mts', 'direct.mts', 'tui.mts']);
-    for (const name of hosts) {
-        const host = await import(pathToFileURL(join(dir, 'agent-host', name)));
+    const hosts = { direct: 'direct', app: 'herdr-app', tui: 'herdr-tui' };
+    const files = ['agent-host/seams.d.mts'];
+    for (const [name, folder] of Object.entries(hosts)) {
+        const entry = 'agent-host/' + folder + '/index.mts';
+        files.push(entry, 'agent-host/' + folder + '/seams.mts');
+        assert.ok(read('config.toml').includes("implementations." + name + ".entry = '${core.roots.project}/" + entry + "'"));
+        const host = await import(pathToFileURL(join(dir, entry)));
         assert.equal(typeof host.default.launch, 'function');
     }
     const durable = spawnSync(process.execPath, ['lib/pi-durable.mjs'], {
@@ -39,7 +42,10 @@ test('standalone Windows install and in-place upgrade', async t => {
     const user = ['config.toml', 'meta-data/tasks.json', 'meta-data/task-options.toml', 'agent-host/custom.mts', '.data/zones.json'];
     for (const file of user) writeFileSync(join(dir, file), 'user edit');
     writeFileSync(join(dir, 'static/index.html'), 'old page');
+    const installed = files.map(read);
+    for (const file of files) rmSync(join(dir, file));
     unpack('-update');
+    assert.deepEqual(files.map(read), installed);
     for (const file of user) assert.equal(read(file), 'user edit', file);
     assert.match(read('static/index.html'), /<html/i);
 });

@@ -145,11 +145,15 @@ fn merge_local(main: &mut toml::Table, local: toml::Table, parent: &str, keys: &
     }
 }
 
+const DIRECT_ENTRY: &str = "agent-host/direct/index.mts";
+const APP_ENTRY: &str = "agent-host/herdr-app/index.mts";
+pub(crate) const TUI_ENTRY: &str = "agent-host/herdr-tui/index.mts";
+
 fn direct() -> AgentHostConfig {
     AgentHostConfig {
         active: "direct".into(),
         implementations: [("direct".into(), HostImplementation {
-            entry: "agent-host/direct.mts".into(), config: toml::Table::new(),
+            entry: DIRECT_ENTRY.into(), config: toml::Table::new(),
         })].into(),
     }
 }
@@ -891,17 +895,18 @@ impl Config {
         }
         {
             let host = &mut config.agent_host;
+            migration::upgrade_entries(host);
             let selected = host.implementations.get_mut(&host.active).expect("validated active host");
             let key = view::field_key("core.agent_host.implementations", &host.active);
             selected.entry = if implicit_direct {
-                roots.resolve(Path::new("${core.roots.project}/agent-host/direct.mts"), base)
+                roots.resolve(Path::new(&format!("${{core.roots.project}}/{DIRECT_ENTRY}")), base)
                     .unwrap_or_else(|_| base.join(&selected.entry))
             } else {
                 roots.resolve(&selected.entry, base_for(&format!("{key}.entry")))
                     .map_err(|_| anyhow::anyhow!("{key}.entry 路径无效"))?
             };
             for field in ["executable", "app_executable", "core_executable"] {
-                if selected.entry.ends_with("agent-host/app.mts") || selected.entry.ends_with("agent-host/tui.mts") {
+                if selected.entry.ends_with(APP_ENTRY) || selected.entry.ends_with(TUI_ENTRY) {
                     if let Some(toml::Value::String(value)) = selected.config.get_mut(field) {
                         anyhow::ensure!(!value.trim().is_empty(), "{key}.config.{field} 不能为空");
                         let name = format!("{key}.config.{field}");

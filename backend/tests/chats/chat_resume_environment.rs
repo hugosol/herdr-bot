@@ -61,7 +61,7 @@ metadata_file = 'options.toml'
 directory = 'suites'
 [sessions]
 history_file = 'history.json'
-"#, std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("agent-host/tui.mts").display(), herdr.executable().display())).unwrap();
+"#, std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("agent-host/herdr-tui/index.mts").display(), herdr.executable().display())).unwrap();
 }
 fn catalog(root: &Path, agent: &str, revision: &str, trigger: bool) {
     let mut text = format!("{}[[agents]]\nid = '{agent}'\nlabel = 'Agent'\n[[models]]\nid = 'default'\nlabel = 'Default'\n", if trigger { "" } else { "skills = []\n" });

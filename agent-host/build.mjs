@@ -21,15 +21,21 @@ export default async function buildAgentHost(outputRoot) {
         target: 'node22.19',
         format: 'esm',
     });
-    const types = await readFile(new URL('./sdk.d.mts', import.meta.url), 'utf8');
-    await writeFile(join(lib, 'agent-host-sdk.d.mts'), `${types}
+    await mkdir(hosts, { recursive: true });
+    const source = file => readFile(new URL(file, import.meta.url), 'utf8');
+    const types = await source('sdk.d.mts');
+    await writeFile(join(lib, 'agent-host-sdk.d.mts'), `${types.replace("'./seams.mjs'", "'../agent-host/seams.mjs'")}
 export function agentCommand(agent: LaunchRequest['agent']): { executable: string; prefixArgs: string[] } | undefined;
 `);
+    const seams = await source('seams.d.mts');
+    await writeFile(join(hosts, 'seams.d.mts'), seams.replace("'./sdk.mjs'", "'../lib/agent-host-sdk.mjs'"));
 
-    // Keep the TypeScript editable.
-    await mkdir(hosts, { recursive: true });
-    for (const file of ['app.mts', 'tui.mts', 'direct.mts']) {
-        const source = await readFile(new URL(file, import.meta.url), 'utf8');
-        await writeFile(join(hosts, file), source.replace("'./sdk.mjs'", "'../lib/agent-host-sdk.mjs'"));
+    for (const host of ['direct', 'herdr-app', 'herdr-tui']) {
+        const dir = join(hosts, host);
+        await mkdir(dir, { recursive: true });
+        for (const file of ['index.mts', 'seams.mts']) {
+            const text = await source(host + '/' + file);
+            await writeFile(join(dir, file), text.replace("'../sdk.mjs'", "'../../lib/agent-host-sdk.mjs'"));
+        }
     }
 }

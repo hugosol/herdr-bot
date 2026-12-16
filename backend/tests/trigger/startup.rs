@@ -55,7 +55,7 @@ implementations.tui.entry = '{}'
 implementations.tui.config = {{ workspace_name = 'bot-playground', executable = '{}' }}
 [tasks]
 metadata_file = '{}'
-"#, std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("agent-host/tui.mts").display(), host.executable().display(), crate::common::test_metadata_file().display());
+"#, std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("agent-host/herdr-tui/index.mts").display(), host.executable().display(), crate::common::test_metadata_file().display());
         fs::write(root.path().join("herdr-bot.toml"), config).unwrap();
         fs::create_dir(root.path().join("page")).unwrap();
         fs::write(root.path().join("page/index.html"), "owned trigger page").unwrap();

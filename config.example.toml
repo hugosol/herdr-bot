@@ -9,10 +9,10 @@ listen_addr = '0.0.0.0:18787'
 
 [core.agent_host]
 active = 'app' # app、tui 或 direct；修改后重启
-implementations.direct.entry = '${core.roots.project}/agent-host/direct.mts'
-implementations.app.entry = '${core.roots.project}/agent-host/app.mts'
+implementations.direct.entry = '${core.roots.project}/agent-host/direct/index.mts'
+implementations.app.entry = '${core.roots.project}/agent-host/herdr-app/index.mts'
 implementations.app.config = { workspace_name = 'bot-playground', app_executable = 'herdr-app', core_executable = 'hc' }
-implementations.tui.entry = '${core.roots.project}/agent-host/tui.mts'
+implementations.tui.entry = '${core.roots.project}/agent-host/herdr-tui/index.mts'
 implementations.tui.config = { workspace_name = 'bot-playground', executable = 'herdr' }
 
 [core.roots]

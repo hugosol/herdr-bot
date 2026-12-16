@@ -57,13 +57,14 @@ async function launchCommand(spec, request, config, bind) {
     if (preparation?.effect === 'not_started') return preparation;
     input.prepared = preparation?.prepared;
     const command = await spec.command(input);
-    if (executableRequested && !program) return { effect: 'not_started' };
+    if (executableRequested && !program) return { effect: 'not_started', reason: 'unavailable' };
+    if (command.terminal) {
+        const [file, ...prefix] = command.terminal;
+        return launchInTerminal(request, file, prefix);
+    }
     if (!plan) return dispatchLaunch(spec, input, command);
     program ??= agentCommand(request.agent);
     if (!program) return { effect: 'not_started', reason: 'unavailable' };
-    if (Array.isArray(command) && command.length === 1 && command[0] === plan.command) {
-        return launchInTerminal(request, program.executable, program.prefixArgs);
-    }
     return plan.run(request, program, spec.captureEnv ?? [], binding => dispatchLaunch(spec, input, command, binding));
 }
 
@@ -89,7 +90,7 @@ export function defineAgentHost(host) {
     for (const name of ['launch', 'focus', 'close']) {
         const spec = host[name];
         if (name !== 'launch' && spec === undefined) continue;
-        const optional = name === 'launch' ? ['prepare', 'map', 'observe'] : ['verify', 'map', 'confirm'];
+        const optional = name === 'launch' ? ['prepare', 'observe', 'map'] : ['verify', 'map', 'confirm'];
         if (typeof spec?.command !== 'function' || optional.some(key => spec[key] !== undefined && typeof spec[key] !== 'function')) {
             throw new TypeError('Invalid ' + name + ' operation');
         }

@@ -32,6 +32,29 @@ test('native templates preserve argument boundaries and map the private target t
     }
 });
 
+test('Direct hands the original request and native runtime to the system terminal', async t => {
+    const root = mkdtempSync(join(tmpdir(), 'direct host #'));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    await buildAgentHost(root);
+    const { default: direct } = await import(pathToFileURL(join(root, 'agent-host/direct/index.mts')));
+    const path = process.env.PATH;
+    process.env.PATH = root;
+    t.after(() => { process.env.PATH = path; });
+    const bun = join(root, process.platform === 'win32' ? 'bun.exe' : 'bun');
+    writeFileSync(bun, '');
+    for (const [agent, scope, executable] of [['pi', '@earendil-works', process.execPath], ['omp', '@oh-my-pi', bun]]) {
+        const pkg = join(root, 'node_modules', scope, 'pi-coding-agent');
+        mkdirSync(pkg, { recursive: true });
+        writeFileSync(join(pkg, 'package.json'), JSON.stringify({ bin: { [agent]: 'cli.js' } }));
+        const entry = join(pkg, 'cli.js');
+        writeFileSync(entry, '');
+        const request = { agent, title: 'direct', cwd: root, args, env: { TEST_OVERLAY: 'value' } };
+        const result = await direct.launch(request, {});
+        assert.equal(result.request, request);
+        assert.deepEqual(result.terminal, { executable, prefixArgs: [entry] });
+    }
+});
+
 test('a single portable launch-only file gets the agent PID, argv and environment without CLI output', async t => {
     const root = mkdtempSync(join(tmpdir(), 'custom host #'));
     t.after(() => rmSync(root, { recursive: true, force: true }));

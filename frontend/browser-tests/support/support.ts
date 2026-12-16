@@ -268,9 +268,9 @@ function writeConfig(
   const herdrLines = [
     '[core.agent_host]',
     "active = 'tui'",
-    `implementations.tui.entry = '${path.join(repoRoot, 'agent-host', 'tui.mts')}'`,
+    `implementations.tui.entry = '${path.join(repoRoot, 'agent-host', 'herdr-tui', 'index.mts')}'`,
     `implementations.tui.config = { workspace_name = '${herdr.workspaceName}', executable = '${command}' }`,
-    `implementations.app.entry = '${path.join(repoRoot, 'agent-host', 'app.mts')}'`,
+    `implementations.app.entry = '${path.join(repoRoot, 'agent-host', 'herdr-app', 'index.mts')}'`,
     `implementations.app.config = { workspace_name = '${herdr.workspaceName}', app_executable = '${command}', core_executable = '${command}' }`,
   ]
   fs.writeFileSync(

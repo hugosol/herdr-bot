@@ -5,7 +5,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import tui from './tui.mts';
+import tui from './herdr-tui/index.mts';
 
 // S5: run real SDK commands against a private CLI. Its log shows where the
 // external effects happened and whether binding had finished before start.
