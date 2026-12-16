@@ -1,0 +1,61 @@
+{
+  "feature": "typescript-agent-host",
+  "ticket": "08-trigger-routing.md",
+  "run_id": "9178fe95-f38c-4c7e-8857-f478452d2229",
+  "parent_session_id": "01a27926-5bbc-7226-b830-26a53e614e45",
+  "parent_session_file": "C:\\Users\\hugos\\.omp\\agent\\sessions\\--E--Developer-myhub-herdr-bot--\\2026-12-15T10-01-26-716Z_01a27926-5bbc-7226-b830-26a53e614e45.jsonl",
+  "workspace": "E:\\Developer\\myhub\\herdr-bot",
+  "tool_call_id": "0e573971-d815-4f93-a907-b51244cfa813",
+  "started_at": "2026-12-15T13:48:31.399Z",
+  "tdd_status": "completed",
+  "retro_status": "skipped",
+  "tdd_finished_at": "2026-12-15T14:00:16.003Z",
+  "tdd_result": {
+    "index": 0,
+    "id": "08-trigger-routingmd-0e573971-d815-4f93-a907-b51",
+    "agent": "tdd",
+    "agentSource": "user",
+    "task": "Complete assignment thoroughly:\n\n在当前 worktree 实现唯一票据：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\implementation\\08-trigger-routing.md。\n本票唯一实现代理拥有下列全部仓库 worktrees；先读取每个 worktree 的项目指令，可在任意列出的仓库完成本票，勿修改未列出的仓库：\n[\n  {\n    \"repository\": \"bot\",\n    \"branch\": \"hyper/typescript-agent-host/08-trigger-routing-fdb82e-066c0f34b3c6\",\n    \"cwd\": \"C:\\\\Users\\\\hugos\\\\AppData\\\\Local\\\\Temp\\\\hyper-ticket-gWHK8F\"\n  }\n]\n协调仓集成分支：dev\nspec：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\spec.md\ncontract：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\contract.md\n这是本票首次执行。\n遵守 tdd skill，自行负责本票验收并报告实际验证与未完成事项。完成后尽快提交本票实现，交出 worktree，由独立集成子代理接管。不要修改其他票据或工作流报告，不操作集成分支工作区，不自行合入集成分支，不调用 retro、不派发其他票据。不得 reset 丢弃既有工作。",
+    "assignment": "在当前 worktree 实现唯一票据：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\implementation\\08-trigger-routing.md。\n本票唯一实现代理拥有下列全部仓库 worktrees；先读取每个 worktree 的项目指令，可在任意列出的仓库完成本票，勿修改未列出的仓库：\n[\n  {\n    \"repository\": \"bot\",\n    \"branch\": \"hyper/typescript-agent-host/08-trigger-routing-fdb82e-066c0f34b3c6\",\n    \"cwd\": \"C:\\\\Users\\\\hugos\\\\AppData\\\\Local\\\\Temp\\\\hyper-ticket-gWHK8F\"\n  }\n]\n协调仓集成分支：dev\nspec：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\spec.md\ncontract：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\contract.md\n这是本票首次执行。\n遵守 tdd skill，自行负责本票验收并报告实际验证与未完成事项。完成后尽快提交本票实现，交出 worktree，由独立集成子代理接管。不要修改其他票据或工作流报告，不操作集成分支工作区，不自行合入集成分支，不调用 retro、不派发其他票据。不得 reset 丢弃既有工作。",
+    "description": "Implement trigger routing for the TypeScript agent host",
+    "lastIntent": "Committing isolated P43 coverage",
+    "exitCode": 0,
+    "output": "票据 08（P43）已完成，提交 `db906ec656`，worktree 可交接。\n\n现有生产路由已满足要求，本票补齐 S2/S3 回归测试与受控故障夹具，未新增错误类别或恢复退役入口。\n\n- 明确启动拒绝、`ChiefAbsent`：验证逐项降级、独立输入和文件绑定、跨领域不匹配立即停止。\n- 离线、占用、超时、启动未知、接入失败、输入拒绝或回执丢失：验证不误降级、不重放。\n- 固定 Chat 重新接入、当前 chief 更换：验证实际接收者，旧接收端保持存活作为反例。\n\n**验证结果：** Node 24.18.0、Bun 1.4.4，锁定依赖安装及页面、宿主、安全壳构建成功。执行指定 Cargo 命令，`trigger` 39、`pi_durable` 58、`chief_entry` 1，共 **98 项通过**。检查后已重新构建生产产物。\n\n未执行跨仓真实 Pi／OMP 桌面验收；受控接收端证据不替代该项。",
+    "stderr": "",
+    "truncated": false,
+    "durationMs": 704272,
+    "tokens": 177889,
+    "requests": 51,
+    "contextTokens": 161133,
+    "contextWindow": 922000,
+    "modelOverride": [
+      "openai-codex/gpt-6.3-Astra:high"
+    ],
+    "resolvedModel": "openai-codex/gpt-6.3-astra:high",
+    "resolvedModelIdentity": "openai-codex/gpt-6.3-astra",
+    "resolvedThinkingLevel": "high",
+    "aborted": false,
+    "usage": {
+      "input": 162112,
+      "output": 15777,
+      "cacheRead": 6061347,
+      "cacheWrite": 0,
+      "totalTokens": 6239236,
+      "reasoningTokens": 2966,
+      "cost": {
+        "input": 1.296896,
+        "output": 0.63108,
+        "cacheRead": 2.4245387999999997,
+        "cacheWrite": 0,
+        "total": 4.3525148
+      }
+    },
+    "outputPath": "C:\\Users\\hugos\\.omp\\agent\\sessions\\--E--Developer-myhub-herdr-bot--\\2026-12-15T10-01-26-716Z_01a27926-5bbc-7226-b830-26a53e614e45\\08-trigger-routingmd-0e573971-d815-4f93-a907-b51.md",
+    "outputMeta": {
+      "lineCount": 11,
+      "charCount": 416
+    }
+  },
+  "agent": "tdd",
+  "agent_id": "08-trigger-routingmd-0e573971-d815-4f93-a907-b51"
+}

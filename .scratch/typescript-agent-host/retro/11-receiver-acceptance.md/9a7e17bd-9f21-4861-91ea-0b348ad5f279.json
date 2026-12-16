@@ -1,0 +1,61 @@
+{
+  "feature": "typescript-agent-host",
+  "ticket": "11-receiver-acceptance.md",
+  "run_id": "9a7e17bd-9f21-4861-91ea-0b348ad5f279",
+  "parent_session_id": "01a27926-5bbc-7226-b830-26a53e614e45",
+  "parent_session_file": "C:\\Users\\hugos\\.omp\\agent\\sessions\\--E--Developer-myhub-herdr-bot--\\2026-12-15T10-01-26-716Z_01a27926-5bbc-7226-b830-26a53e614e45.jsonl",
+  "workspace": "E:\\Developer\\myhub\\herdr-bot",
+  "tool_call_id": "a9ec1ac9-53c1-4c6b-b20c-9fededc82061",
+  "started_at": "2026-12-15T11:56:43.448Z",
+  "tdd_status": "completed",
+  "retro_status": "skipped",
+  "tdd_finished_at": "2026-12-15T12:31:51.944Z",
+  "tdd_result": {
+    "index": 0,
+    "id": "11-receiver-acceptancemd-a9ec1ac9-53c1-4c6b-b20c",
+    "agent": "tdd",
+    "agentSource": "user",
+    "task": "Complete assignment thoroughly:\n\n在当前 worktree 实现唯一票据：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\implementation\\11-receiver-acceptance.md。\n本票唯一实现代理拥有下列全部仓库 worktrees；先读取每个 worktree 的项目指令，可在任意列出的仓库完成本票，勿修改未列出的仓库：\n[\n  {\n    \"repository\": \"bot\",\n    \"branch\": \"hyper/typescript-agent-host/11-receiver-acceptance-4aac82-066c0f34b3c6\",\n    \"cwd\": \"C:\\\\Users\\\\hugos\\\\AppData\\\\Local\\\\Temp\\\\hyper-ticket-jUyT9t\"\n  },\n  {\n    \"repository\": \"pidgin\",\n    \"branch\": \"hyper/typescript-agent-host/11-receiver-acceptance-4aac82-e22ae9cdc7cc\",\n    \"cwd\": \"C:\\\\Users\\\\hugos\\\\AppData\\\\Local\\\\Temp\\\\hyper-ticket-OV3d2F\"\n  },\n  {\n    \"repository\": \"tester\",\n    \"branch\": \"hyper/typescript-agent-host/11-receiver-acceptance-4aac82-e7d5357fc633\",\n    \"cwd\": \"C:\\\\Users\\\\hugos\\\\AppData\\\\Local\\\\Temp\\\\hyper-ticket-T2nabC\"\n  }\n]\n协调仓集成分支：dev\nspec：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\spec.md\ncontract：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\contract.md\n这是本票首次执行。\n遵守 tdd skill，自行负责本票验收并报告实际验证与未完成事项。完成后尽快提交本票实现，交出 worktree，由独立集成子代理接管。不要修改其他票据或工作流报告，不操作集成分支工作区，不自行合入集成分支，不调用 retro、不派发其他票据。不得 reset 丢弃既有工作。",
+    "assignment": "在当前 worktree 实现唯一票据：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\implementation\\11-receiver-acceptance.md。\n本票唯一实现代理拥有下列全部仓库 worktrees；先读取每个 worktree 的项目指令，可在任意列出的仓库完成本票，勿修改未列出的仓库：\n[\n  {\n    \"repository\": \"bot\",\n    \"branch\": \"hyper/typescript-agent-host/11-receiver-acceptance-4aac82-066c0f34b3c6\",\n    \"cwd\": \"C:\\\\Users\\\\hugos\\\\AppData\\\\Local\\\\Temp\\\\hyper-ticket-jUyT9t\"\n  },\n  {\n    \"repository\": \"pidgin\",\n    \"branch\": \"hyper/typescript-agent-host/11-receiver-acceptance-4aac82-e22ae9cdc7cc\",\n    \"cwd\": \"C:\\\\Users\\\\hugos\\\\AppData\\\\Local\\\\Temp\\\\hyper-ticket-OV3d2F\"\n  },\n  {\n    \"repository\": \"tester\",\n    \"branch\": \"hyper/typescript-agent-host/11-receiver-acceptance-4aac82-e7d5357fc633\",\n    \"cwd\": \"C:\\\\Users\\\\hugos\\\\AppData\\\\Local\\\\Temp\\\\hyper-ticket-T2nabC\"\n  }\n]\n协调仓集成分支：dev\nspec：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\spec.md\ncontract：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\contract.md\n这是本票首次执行。\n遵守 tdd skill，自行负责本票验收并报告实际验证与未完成事项。完成后尽快提交本票实现，交出 worktree，由独立集成子代理接管。不要修改其他票据或工作流报告，不操作集成分支工作区，不自行合入集成分支，不调用 retro、不派发其他票据。不得 reset 丢弃既有工作。",
+    "description": "Implement TypeScript agent host receiver acceptance tests",
+    "lastIntent": "Indexing sanitized acceptance observations",
+    "exitCode": 0,
+    "output": "11 已完成三仓实现并提交，交由独立集成代理接管。\n\n| 仓库 | 提交 | 定向验证 |\n|---|---|---|\n| bot | `45adafdb83` | Cargo 39 通过；AH11 前端、打包浏览器各 1 通过 |\n| pidgin | `d278ca3b70` | typecheck、集成检查通过；connect-bot 216、framework 830、AH11 dock 2 通过 |\n| tester | `be08411ae5`、`d5dc8d717b` | 自测 4 通过；真实专项 5/5，退出码 0 |\n\n**验收证据**\n\n- P22：Pi 1.10.0、OMP 19.6.1 实际监听 `127.0.0.1`，动态端口分别为 3533、5609；非法目标、注销失效及历史检查通过。\n- P23：双端受控拒绝绑定后仍登记、心跳和更新状态，页面在线但不可投递，终端调用为零。\n- P27：独立复用端口实收 320 字节，核对密文对应原消息，未泄露明文或认证材料；快照、SSE、历史、日志和模型上下文检查通过。\n- P37：双端各观察一次真实 `round_start → round_end`，心跳序列均为 `0 → 1 → 1`，页面各状态独立验证。\n\n最终五格所属进程均确认退出，清理错误为零。首次继承启动环境、OMP daemon 清理及 Chrome 隔离配置失败均已保留；首轮 daemon 事后端点已不存在，无法追补句柄证据，修复后以新独占实例验证。\n\n证据目录：`C:\\Users\\hugos\\AppData\\Local\\Temp\\ah11-jUyT9t`，索引见 `commands.json`、`criteria.tsv`、`acceptance-profile/summary.json`。\n\n未运行需真实网卡授权的既有 ignored 用例，未开放 LAN 监听；同机限制由受控 TCP 对端验证。未执行整仓全量，按协调安排由后续集成代理统一执行。",
+    "stderr": "",
+    "truncated": false,
+    "durationMs": 2107000,
+    "tokens": 215103,
+    "requests": 106,
+    "contextTokens": 175557,
+    "contextWindow": 922000,
+    "modelOverride": [
+      "openai-codex/gpt-6.3-Astra:high"
+    ],
+    "resolvedModel": "openai-codex/gpt-6.3-astra:high",
+    "resolvedModelIdentity": "openai-codex/gpt-6.3-astra",
+    "resolvedThinkingLevel": "high",
+    "aborted": false,
+    "usage": {
+      "input": 182258,
+      "output": 32845,
+      "cacheRead": 13528668,
+      "cacheWrite": 0,
+      "totalTokens": 13743771,
+      "reasoningTokens": 4095,
+      "cost": {
+        "input": 1.4580639999999998,
+        "output": 1.3138000000000003,
+        "cacheRead": 5.411467199999999,
+        "cacheWrite": 0,
+        "total": 8.1833312
+      }
+    },
+    "outputPath": "C:\\Users\\hugos\\.omp\\agent\\sessions\\--E--Developer-myhub-herdr-bot--\\2026-12-15T10-01-26-716Z_01a27926-5bbc-7226-b830-26a53e614e45\\11-receiver-acceptancemd-a9ec1ac9-53c1-4c6b-b20c.md",
+    "outputMeta": {
+      "lineCount": 20,
+      "charCount": 854
+    }
+  },
+  "agent": "tdd",
+  "agent_id": "11-receiver-acceptancemd-a9ec1ac9-53c1-4c6b-b20c"
+}

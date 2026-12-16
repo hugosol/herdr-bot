@@ -1,0 +1,61 @@
+{
+  "feature": "typescript-agent-host",
+  "ticket": "04-loopback-receiver.md",
+  "run_id": "1bf1201b-3ac4-4e8e-ad0b-cfbe042d6c2f",
+  "parent_session_id": "01a27926-5bbc-7226-b830-26a53e614e45",
+  "parent_session_file": "C:\\Users\\hugos\\.omp\\agent\\sessions\\--E--Developer-myhub-herdr-bot--\\2026-12-15T10-01-26-716Z_01a27926-5bbc-7226-b830-26a53e614e45.jsonl",
+  "workspace": "E:\\Developer\\myhub\\herdr-bot",
+  "tool_call_id": "944c1eec-743a-4c29-b43f-3be2bd7f4f3d",
+  "started_at": "2026-12-15T11:22:50.984Z",
+  "tdd_status": "completed",
+  "retro_status": "skipped",
+  "tdd_finished_at": "2026-12-15T11:37:39.334Z",
+  "tdd_result": {
+    "index": 0,
+    "id": "04-loopback-receivermd-944c1eec-743a-4c29-b43f-3",
+    "agent": "tdd",
+    "agentSource": "user",
+    "task": "Complete assignment thoroughly:\n\n在当前 worktree 实现唯一票据：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\implementation\\04-loopback-receiver.md。\n本票唯一实现代理拥有下列全部仓库 worktrees；先读取每个 worktree 的项目指令，可在任意列出的仓库完成本票，勿修改未列出的仓库：\n[\n  {\n    \"repository\": \"pidgin\",\n    \"branch\": \"hyper/typescript-agent-host/04-loopback-receiver-e42425-e22ae9cdc7cc\",\n    \"cwd\": \"C:\\\\Users\\\\hugos\\\\AppData\\\\Local\\\\Temp\\\\hyper-ticket-4cWU8S\"\n  }\n]\n协调仓集成分支：dev\nspec：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\spec.md\ncontract：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\contract.md\n这是本票首次执行。\n遵守 tdd skill，自行负责本票验收并报告实际验证与未完成事项。完成后尽快提交本票实现，交出 worktree，由独立集成子代理接管。不要修改其他票据或工作流报告，不操作集成分支工作区，不自行合入集成分支，不调用 retro、不派发其他票据。不得 reset 丢弃既有工作。",
+    "assignment": "在当前 worktree 实现唯一票据：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\implementation\\04-loopback-receiver.md。\n本票唯一实现代理拥有下列全部仓库 worktrees；先读取每个 worktree 的项目指令，可在任意列出的仓库完成本票，勿修改未列出的仓库：\n[\n  {\n    \"repository\": \"pidgin\",\n    \"branch\": \"hyper/typescript-agent-host/04-loopback-receiver-e42425-e22ae9cdc7cc\",\n    \"cwd\": \"C:\\\\Users\\\\hugos\\\\AppData\\\\Local\\\\Temp\\\\hyper-ticket-4cWU8S\"\n  }\n]\n协调仓集成分支：dev\nspec：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\spec.md\ncontract：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\contract.md\n这是本票首次执行。\n遵守 tdd skill，自行负责本票验收并报告实际验证与未完成事项。完成后尽快提交本票实现，交出 worktree，由独立集成子代理接管。不要修改其他票据或工作流报告，不操作集成分支工作区，不自行合入集成分支，不调用 retro、不派发其他票据。不得 reset 丢弃既有工作。",
+    "description": "Implement the TypeScript agent host loopback receiver",
+    "lastIntent": "Committing the isolated loopback receiver ticket",
+    "exitCode": 0,
+    "output": "已提交 `e218d347668561938d72c01c821c34e8ea475b45`，worktree 可交接。\n\n- **P22、P27**：仅监听 `127.0.0.1` 动态端口，使用 AES-256-GCM 认证加密请求和响应，核对接入、原生身份并拒绝重放。精确协议及互操作向量已写入 `extensions/connect-bot/README.md`。\n- **P23、P37**：监听失败仍登记并上报；仅当前会话实际 `round_start` 增加 `roundSequence`。状态与心跳共用该事实。\n- **P29、P31**：等待期间撤销接入可取消尚未提交的输入；区分拒绝、已发起和未知，不等待模型完成。隔离接收端测试 7/7 通过。\n- **真实宿主**：Pi 1.10.0、OMP 19.6.1 均实际消费普通文本和用户归因 Skill，拒绝缺失 Skill；核实回环监听、两轮状态和撤销。使用隔离配置及受控 provider，两端退出码均为 0，无超时，夹具已清理。\n\n**Bun 1.4.4 验证结果**\n\n| 命令 | 结果 |\n|---|---|\n| `bun install --frozen-lockfile` | 通过 |\n| `bun run typecheck` | 通过 |\n| `bun run check:integrations` | 通过 |\n| `bun run test:framework` | 830 通过 |\n| `bun test tests/harness-dock -t AH04` | 2 通过，非完整 dock 认证 |\n| `bun test tests/connect-bot` | 209 通过，7 失败 |\n\n**未完成配套验证**：独占构建的旧版 `4285980` 安全后端拒绝新增 `inputPort`，且不接受 `roundSequence`。受影响的是 `budget-regression` 1 例、`harness-exit-budget` 1 例、`history-interop` 2 例、`panel-registration-lifecycle` 3 例。需 06 新版后端配套后重验，未引入旧协议回退。旧端口泄露及跨接入完整验收仍归 11、12。\n\n证据位于 `.scratch/typescript-agent-host/evidence/ah04/`。",
+    "stderr": "",
+    "truncated": false,
+    "durationMs": 887917,
+    "tokens": 179848,
+    "requests": 60,
+    "contextTokens": 152813,
+    "contextWindow": 922000,
+    "modelOverride": [
+      "openai-codex/gpt-6.3-Astra:high"
+    ],
+    "resolvedModel": "openai-codex/gpt-6.3-astra:high",
+    "resolvedModelIdentity": "openai-codex/gpt-6.3-astra",
+    "resolvedThinkingLevel": "high",
+    "aborted": false,
+    "usage": {
+      "input": 157970,
+      "output": 21878,
+      "cacheRead": 6033441,
+      "cacheWrite": 0,
+      "totalTokens": 6213289,
+      "reasoningTokens": 1748,
+      "cost": {
+        "input": 1.2637600000000002,
+        "output": 0.8751199999999999,
+        "cacheRead": 2.4133764000000006,
+        "cacheWrite": 0,
+        "total": 4.552256399999998
+      }
+    },
+    "outputPath": "C:\\Users\\hugos\\.omp\\agent\\sessions\\--E--Developer-myhub-herdr-bot--\\2026-12-15T10-01-26-716Z_01a27926-5bbc-7226-b830-26a53e614e45\\04-loopback-receivermd-944c1eec-743a-4c29-b43f-3.md",
+    "outputMeta": {
+      "lineCount": 21,
+      "charCount": 1037
+    }
+  },
+  "agent": "tdd",
+  "agent_id": "04-loopback-receivermd-944c1eec-743a-4c29-b43f-3"
+}

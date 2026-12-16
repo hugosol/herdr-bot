@@ -1,0 +1,61 @@
+{
+  "feature": "typescript-agent-host",
+  "ticket": "32-resume-host-switch.md",
+  "run_id": "48139de5-4eca-4033-99d2-9744879e1d99",
+  "parent_session_id": "01a27926-5bbc-7226-b830-26a53e614e45",
+  "parent_session_file": "C:\\Users\\hugos\\.omp\\agent\\sessions\\--E--Developer-myhub-herdr-bot--\\2026-12-15T10-01-26-716Z_01a27926-5bbc-7226-b830-26a53e614e45.jsonl",
+  "workspace": "E:\\Developer\\myhub\\herdr-bot",
+  "tool_call_id": "c6801efb-536c-468b-8773-670163b009b0",
+  "started_at": "2026-12-15T22:33:50.263Z",
+  "tdd_status": "completed",
+  "retro_status": "skipped",
+  "tdd_finished_at": "2026-12-15T23:12:35.175Z",
+  "tdd_result": {
+    "index": 0,
+    "id": "32-resume-host-switchmd-c6801efb-536c-468b-8773-",
+    "agent": "tdd",
+    "agentSource": "user",
+    "task": "Complete assignment thoroughly:\n\n在当前 worktree 实现唯一票据：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\implementation\\32-resume-host-switch.md。\n本票唯一实现代理拥有下列全部仓库 worktrees；先读取每个 worktree 的项目指令，可在任意列出的仓库完成本票，勿修改未列出的仓库：\n[\n  {\n    \"repository\": \"bot\",\n    \"branch\": \"hyper/typescript-agent-host/32-resume-host-switch-3988d4-066c0f34b3c6\",\n    \"cwd\": \"C:\\\\Users\\\\hugos\\\\AppData\\\\Local\\\\Temp\\\\hyper-ticket-UuHp8J\"\n  },\n  {\n    \"repository\": \"pidgin\",\n    \"branch\": \"hyper/typescript-agent-host/32-resume-host-switch-3988d4-e22ae9cdc7cc\",\n    \"cwd\": \"C:\\\\Users\\\\hugos\\\\AppData\\\\Local\\\\Temp\\\\hyper-ticket-77luly\"\n  },\n  {\n    \"repository\": \"tester\",\n    \"branch\": \"hyper/typescript-agent-host/32-resume-host-switch-3988d4-e7d5357fc633\",\n    \"cwd\": \"C:\\\\Users\\\\hugos\\\\AppData\\\\Local\\\\Temp\\\\hyper-ticket-8S8K52\"\n  }\n]\n协调仓集成分支：dev\nspec：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\spec.md\ncontract：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\contract.md\n这是本票首次执行。\n遵守 tdd skill，自行负责本票验收并报告实际验证与未完成事项。完成后尽快提交本票实现，交出 worktree，由独立集成子代理接管。不要修改其他票据或工作流报告，不操作集成分支工作区，不自行合入集成分支，不调用 retro、不派发其他票据。不得 reset 丢弃既有工作。",
+    "assignment": "在当前 worktree 实现唯一票据：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\implementation\\32-resume-host-switch.md。\n本票唯一实现代理拥有下列全部仓库 worktrees；先读取每个 worktree 的项目指令，可在任意列出的仓库完成本票，勿修改未列出的仓库：\n[\n  {\n    \"repository\": \"bot\",\n    \"branch\": \"hyper/typescript-agent-host/32-resume-host-switch-3988d4-066c0f34b3c6\",\n    \"cwd\": \"C:\\\\Users\\\\hugos\\\\AppData\\\\Local\\\\Temp\\\\hyper-ticket-UuHp8J\"\n  },\n  {\n    \"repository\": \"pidgin\",\n    \"branch\": \"hyper/typescript-agent-host/32-resume-host-switch-3988d4-e22ae9cdc7cc\",\n    \"cwd\": \"C:\\\\Users\\\\hugos\\\\AppData\\\\Local\\\\Temp\\\\hyper-ticket-77luly\"\n  },\n  {\n    \"repository\": \"tester\",\n    \"branch\": \"hyper/typescript-agent-host/32-resume-host-switch-3988d4-e7d5357fc633\",\n    \"cwd\": \"C:\\\\Users\\\\hugos\\\\AppData\\\\Local\\\\Temp\\\\hyper-ticket-8S8K52\"\n  }\n]\n协调仓集成分支：dev\nspec：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\spec.md\ncontract：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\contract.md\n这是本票首次执行。\n遵守 tdd skill，自行负责本票验收并报告实际验证与未完成事项。完成后尽快提交本票实现，交出 worktree，由独立集成子代理接管。不要修改其他票据或工作流报告，不操作集成分支工作区，不自行合入集成分支，不调用 retro、不派发其他票据。不得 reset 丢弃既有工作。",
+    "description": "Implement agent host switching on resume",
+    "lastIntent": "Finalizing evidence index and removing temporary invocation script",
+    "exitCode": 0,
+    "output": "32 已提交并完成定向验收，交独立集成代理接管。\n\n- **P11**：Pi、OMP 的 Direct／App／TUI 十二个有向切换全部通过，核对实际身份、历史延续、新目标及进程退出。\n- **P12**：验证原 Suite ID 加载更新后的定义；另四格验证旧记录降级、普通接入及缺少 connect-bot 时拒绝。\n- **P13**：原生历史、新交互、工具写入和独立回环报告分别取证，恢复后无重放。\n\n**验证结果**：最终生产黑盒 `--cases all` 16/16，退出码 0，清理错误 0。首次 Direct 接入超时未提交输入，原始失败已保留；隔离旧宿主选择变量后使用全新自有会话完成验收。\n\n- bot：页面及安全壳、生产后端构建成功；指定 Cargo 五目标 65 通过。另 1 项手动跨盘符号链接测试未获授权，保持 ignored，不计通过。\n- pidgin：typecheck、connect-bot 224 项、framework 831 项、integrations 全部通过；AH32 实装 dock 2 项通过，不代表完整 dock 认证。\n- tester：专项自测 5 项、既有 launch 自测 5 项通过。\n- 版本：Bun 1.4.4、Pi 1.10.0、OMP 19.6.1；Pi Direct/App 使用 Node 22.19.0，TUI 按原安装链使用 24.18.0。\n\n提交：pidgin `4bd30751eb`，tester `ef40e7639e`；bot 无代码修改。\n\n证据：`C:\\Users\\hugos\\AppData\\Local\\Temp\\ah32-UuHp8J\\index.json`，最终矩阵见 `committed/summary.json`。\n\n按共享策略，全仓回归交由 35 集成代理统一执行。集成测试环境应清除继承的 `HERDR_BOT_CONNECT_BOT_ENTRYPOINT`、`HERDR_BOT_LAUNCH_ID`、`HERDR_BOT_LAUNCH_TARGET_ID`，保留测试自行生成的关联字段。",
+    "stderr": "",
+    "truncated": false,
+    "durationMs": 2324140,
+    "tokens": 201279,
+    "requests": 91,
+    "contextTokens": 169963,
+    "contextWindow": 922000,
+    "modelOverride": [
+      "openai-codex/gpt-6.3-Astra:high"
+    ],
+    "resolvedModel": "openai-codex/gpt-6.3-astra:high",
+    "resolvedModelIdentity": "openai-codex/gpt-6.3-astra",
+    "resolvedThinkingLevel": "high",
+    "aborted": false,
+    "usage": {
+      "input": 173258,
+      "output": 28021,
+      "cacheRead": 11842435,
+      "cacheWrite": 0,
+      "totalTokens": 12043714,
+      "reasoningTokens": 2747,
+      "cost": {
+        "input": 1.3860640000000004,
+        "output": 1.1208399999999998,
+        "cacheRead": 4.736974000000001,
+        "cacheWrite": 0,
+        "total": 7.243878000000001
+      }
+    },
+    "outputPath": "C:\\Users\\hugos\\.omp\\agent\\sessions\\--E--Developer-myhub-herdr-bot--\\2026-12-15T10-01-26-716Z_01a27926-5bbc-7226-b830-26a53e614e45\\32-resume-host-switchmd-c6801efb-536c-468b-8773-.md",
+    "outputMeta": {
+      "lineCount": 18,
+      "charCount": 905
+    }
+  },
+  "agent": "tdd",
+  "agent_id": "32-resume-host-switchmd-c6801efb-536c-468b-8773-"
+}

@@ -1,0 +1,61 @@
+{
+  "feature": "typescript-agent-host",
+  "ticket": "18-launch-protocol.md",
+  "run_id": "6156761f-d5b4-44b4-b51b-018b58818727",
+  "parent_session_id": "01a27926-5bbc-7226-b830-26a53e614e45",
+  "parent_session_file": "C:\\Users\\hugos\\.omp\\agent\\sessions\\--E--Developer-myhub-herdr-bot--\\2026-12-15T10-01-26-716Z_01a27926-5bbc-7226-b830-26a53e614e45.jsonl",
+  "workspace": "E:\\Developer\\myhub\\herdr-bot",
+  "tool_call_id": "bd303688-059a-4e21-8512-96cc766e8c87",
+  "started_at": "2026-12-15T17:27:27.066Z",
+  "tdd_status": "completed",
+  "retro_status": "skipped",
+  "tdd_finished_at": "2026-12-15T18:10:47.948Z",
+  "tdd_result": {
+    "index": 0,
+    "id": "18-launch-protocolmd-bd303688-059a-4e21-8512-96c",
+    "agent": "tdd",
+    "agentSource": "user",
+    "task": "Complete assignment thoroughly:\n\n在当前 worktree 实现唯一票据：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\implementation\\18-launch-protocol.md。\n本票唯一实现代理拥有下列全部仓库 worktrees；先读取每个 worktree 的项目指令，可在任意列出的仓库完成本票，勿修改未列出的仓库：\n[\n  {\n    \"repository\": \"bot\",\n    \"branch\": \"hyper/typescript-agent-host/18-launch-protocol-6b88ec-066c0f34b3c6\",\n    \"cwd\": \"C:\\\\Users\\\\hugos\\\\AppData\\\\Local\\\\Temp\\\\hyper-ticket-LZUIB5\"\n  },\n  {\n    \"repository\": \"pidgin\",\n    \"branch\": \"hyper/typescript-agent-host/18-launch-protocol-6b88ec-e22ae9cdc7cc\",\n    \"cwd\": \"C:\\\\Users\\\\hugos\\\\AppData\\\\Local\\\\Temp\\\\hyper-ticket-bzq9vJ\"\n  },\n  {\n    \"repository\": \"tester\",\n    \"branch\": \"hyper/typescript-agent-host/18-launch-protocol-6b88ec-e7d5357fc633\",\n    \"cwd\": \"C:\\\\Users\\\\hugos\\\\AppData\\\\Local\\\\Temp\\\\hyper-ticket-QxYQlT\"\n  }\n]\n协调仓集成分支：dev\nspec：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\spec.md\ncontract：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\contract.md\n这是本票首次执行。\n遵守 tdd skill，自行负责本票验收并报告实际验证与未完成事项。完成后尽快提交本票实现，交出 worktree，由独立集成子代理接管。不要修改其他票据或工作流报告，不操作集成分支工作区，不自行合入集成分支，不调用 retro、不派发其他票据。不得 reset 丢弃既有工作。",
+    "assignment": "在当前 worktree 实现唯一票据：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\implementation\\18-launch-protocol.md。\n本票唯一实现代理拥有下列全部仓库 worktrees；先读取每个 worktree 的项目指令，可在任意列出的仓库完成本票，勿修改未列出的仓库：\n[\n  {\n    \"repository\": \"bot\",\n    \"branch\": \"hyper/typescript-agent-host/18-launch-protocol-6b88ec-066c0f34b3c6\",\n    \"cwd\": \"C:\\\\Users\\\\hugos\\\\AppData\\\\Local\\\\Temp\\\\hyper-ticket-LZUIB5\"\n  },\n  {\n    \"repository\": \"pidgin\",\n    \"branch\": \"hyper/typescript-agent-host/18-launch-protocol-6b88ec-e22ae9cdc7cc\",\n    \"cwd\": \"C:\\\\Users\\\\hugos\\\\AppData\\\\Local\\\\Temp\\\\hyper-ticket-bzq9vJ\"\n  },\n  {\n    \"repository\": \"tester\",\n    \"branch\": \"hyper/typescript-agent-host/18-launch-protocol-6b88ec-e7d5357fc633\",\n    \"cwd\": \"C:\\\\Users\\\\hugos\\\\AppData\\\\Local\\\\Temp\\\\hyper-ticket-QxYQlT\"\n  }\n]\n协调仓集成分支：dev\nspec：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\spec.md\ncontract：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\contract.md\n这是本票首次执行。\n遵守 tdd skill，自行负责本票验收并报告实际验证与未完成事项。完成后尽快提交本票实现，交出 worktree，由独立集成子代理接管。不要修改其他票据或工作流报告，不操作集成分支工作区，不自行合入集成分支，不调用 retro、不派发其他票据。不得 reset 丢弃既有工作。",
+    "description": "Implement the TypeScript agent host launch protocol",
+    "lastIntent": "Archiving cross-repository evidence index",
+    "exitCode": 0,
+    "output": "18 已完成并提交，三个 worktree 可交接独立集成。\n\n- bot：`74228a29d2`\n- pidgin：`294c9d461b`\n- tester：`d3f2276c8a`\n\n**验收通过**\n\n- P20：仅使用独立 `launchId`。真实 Pi、OMP 同身份 Resume 均通过；首轮迟到事件不能推进、授权或撤销第二轮。\n- P60：旧双关联、仅旧目标、缺少进程身份均被拒绝；无端口普通登记保持在线、状态可更新。原生输入正常，无终端投递回退。\n- bot：指定 Cargo 测试 80 项、附加 Resume 回归 44 项通过；生产后端与安全壳已重建。\n- pidgin：typecheck、connect-bot 223 项、framework 831 项、集成检查及 AH18 真实 dock 3 项通过。\n- tester：协议自测 3 项、真实协议 10/10；11–14 专项分别 5/5、14/14、11/11、16/16。全部最终专项退出码为零，所属进程退出已确认。\n\n首次失败与修复后结果均已保留。证据索引：`C:/Users/hugos/AppData/Local/Temp/AH18-LZUIB5/index.json`。\n\n按共享全量策略，全仓回归交由 18 集成代理汇总执行；未自行合入或宣称完整 dock 认证。",
+    "stderr": "",
+    "truncated": false,
+    "durationMs": 2600028,
+    "tokens": 255834,
+    "requests": 100,
+    "contextTokens": 219789,
+    "contextWindow": 922000,
+    "modelOverride": [
+      "openai-codex/gpt-6.3-Astra:high"
+    ],
+    "resolvedModel": "openai-codex/gpt-6.3-astra:high",
+    "resolvedModelIdentity": "openai-codex/gpt-6.3-astra",
+    "resolvedThinkingLevel": "high",
+    "aborted": false,
+    "usage": {
+      "input": 224614,
+      "output": 31220,
+      "cacheRead": 16848630,
+      "cacheWrite": 0,
+      "totalTokens": 17104464,
+      "reasoningTokens": 3846,
+      "cost": {
+        "input": 1.7969120000000005,
+        "output": 1.2487999999999992,
+        "cacheRead": 6.739452000000002,
+        "cacheWrite": 0,
+        "total": 9.785164000000004
+      }
+    },
+    "outputPath": "C:\\Users\\hugos\\.omp\\agent\\sessions\\--E--Developer-myhub-herdr-bot--\\2026-12-15T10-01-26-716Z_01a27926-5bbc-7226-b830-26a53e614e45\\18-launch-protocolmd-bd303688-059a-4e21-8512-96c.md",
+    "outputMeta": {
+      "lineCount": 17,
+      "charCount": 584
+    }
+  },
+  "agent": "tdd",
+  "agent_id": "18-launch-protocolmd-bd303688-059a-4e21-8512-96c"
+}

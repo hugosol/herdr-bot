@@ -1,0 +1,61 @@
+{
+  "feature": "typescript-agent-host",
+  "ticket": "28-durable-isolation.md",
+  "run_id": "a04d1147-312a-428f-8dd6-1c1d7f5a4d99",
+  "parent_session_id": "01a27926-5bbc-7226-b830-26a53e614e45",
+  "parent_session_file": "C:\\Users\\hugos\\.omp\\agent\\sessions\\--E--Developer-myhub-herdr-bot--\\2026-12-15T10-01-26-716Z_01a27926-5bbc-7226-b830-26a53e614e45.jsonl",
+  "workspace": "E:\\Developer\\myhub\\herdr-bot",
+  "tool_call_id": "4dc8d0b3-483c-4433-bc08-9ca1d590629a",
+  "started_at": "2026-12-15T20:36:35.244Z",
+  "tdd_status": "completed",
+  "retro_status": "skipped",
+  "tdd_finished_at": "2026-12-15T20:54:24.766Z",
+  "tdd_result": {
+    "index": 0,
+    "id": "28-durable-isolationmd-4dc8d0b3-483c-4433-bc08-9",
+    "agent": "tdd",
+    "agentSource": "user",
+    "task": "Complete assignment thoroughly:\n\n在当前 worktree 实现唯一票据：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\implementation\\28-durable-isolation.md。\n本票唯一实现代理拥有下列全部仓库 worktrees；先读取每个 worktree 的项目指令，可在任意列出的仓库完成本票，勿修改未列出的仓库：\n[\n  {\n    \"repository\": \"bot\",\n    \"branch\": \"hyper/typescript-agent-host/28-durable-isolation-899caf-066c0f34b3c6\",\n    \"cwd\": \"C:\\\\Users\\\\hugos\\\\AppData\\\\Local\\\\Temp\\\\hyper-ticket-P31oJ7\"\n  },\n  {\n    \"repository\": \"tester\",\n    \"branch\": \"hyper/typescript-agent-host/28-durable-isolation-899caf-e7d5357fc633\",\n    \"cwd\": \"C:\\\\Users\\\\hugos\\\\AppData\\\\Local\\\\Temp\\\\hyper-ticket-2MJIQK\"\n  }\n]\n协调仓集成分支：dev\nspec：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\spec.md\ncontract：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\contract.md\n这是本票首次执行。\n遵守 tdd skill，自行负责本票验收并报告实际验证与未完成事项。完成后尽快提交本票实现，交出 worktree，由独立集成子代理接管。不要修改其他票据或工作流报告，不操作集成分支工作区，不自行合入集成分支，不调用 retro、不派发其他票据。不得 reset 丢弃既有工作。",
+    "assignment": "在当前 worktree 实现唯一票据：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\implementation\\28-durable-isolation.md。\n本票唯一实现代理拥有下列全部仓库 worktrees；先读取每个 worktree 的项目指令，可在任意列出的仓库完成本票，勿修改未列出的仓库：\n[\n  {\n    \"repository\": \"bot\",\n    \"branch\": \"hyper/typescript-agent-host/28-durable-isolation-899caf-066c0f34b3c6\",\n    \"cwd\": \"C:\\\\Users\\\\hugos\\\\AppData\\\\Local\\\\Temp\\\\hyper-ticket-P31oJ7\"\n  },\n  {\n    \"repository\": \"tester\",\n    \"branch\": \"hyper/typescript-agent-host/28-durable-isolation-899caf-e7d5357fc633\",\n    \"cwd\": \"C:\\\\Users\\\\hugos\\\\AppData\\\\Local\\\\Temp\\\\hyper-ticket-2MJIQK\"\n  }\n]\n协调仓集成分支：dev\nspec：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\spec.md\ncontract：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\contract.md\n这是本票首次执行。\n遵守 tdd skill，自行负责本票验收并报告实际验证与未完成事项。完成后尽快提交本票实现，交出 worktree，由独立集成子代理接管。不要修改其他票据或工作流报告，不操作集成分支工作区，不自行合入集成分支，不调用 retro、不派发其他票据。不得 reset 丢弃既有工作。",
+    "description": "Implement durable isolation for the TypeScript agent host",
+    "lastIntent": "Checking replacement Worker evidence",
+    "exitCode": 0,
+    "output": "28 / P59 已完成，双仓已提交，交由独立集成代理接管。\n\n- bot：`4a0b56868e`，修复 Windows Job 活跃计数提前归零导致写入占用过早释放的问题。跨超时保留后代进程句柄，直到实际退出。\n- tester：`a9e7631afb`，新增并登记 `accept-agent-host-durable`、专项自测及使用说明。\n\n**验收结果：全部通过。**\n\n- 两个真实裸连 Chat 共享 Node 24.18.0，进程、数据库和输入独立；无 connect-bot 登记或 Worker 代发。\n- Worker 重建期间两者均能输入；释放 A 后 B 身份不变且继续读写。\n- A 主进程退出、后代仍被持有时，另一后端恢复返回 `409 orchestrate-chat-occupied`；后代实际退出后成功恢复原 conversation。正常退出和强制退出均有完整句柄证据。\n\n验证命令均零退出：锁定依赖安装、页面及宿主构建、Cargo `pi_durable` 62 项、`runtime_data` 27 项；默认忽略的 `real_durable_dispatch` 使用获准导出的 pi-pidgin `f364d2da` 独立构建后另跑通过。重新构建生产后端及安全壳后，tester 自测 4 项、真实专项 5/5 格通过，清理确认，无缺格、无凭据泄漏。\n\n证据根：`C:\\Users\\hugos\\AppData\\Local\\Temp\\ah28-P31oJ7`。`native/` 保留首次暴露提前重获写入权的失败；`corrected/summary.json` 为修复后完整证据索引。\n\n真实专项使用互斥 `Local\\HerdrBotAgentHostAcceptance`，已释放。共享全量按约定交 31 集成代理统一执行，本票未重复运行全仓。",
+    "stderr": "",
+    "truncated": false,
+    "durationMs": 1068994,
+    "tokens": 185265,
+    "requests": 69,
+    "contextTokens": 155928,
+    "contextWindow": 922000,
+    "modelOverride": [
+      "openai-codex/gpt-6.3-Astra:high"
+    ],
+    "resolvedModel": "openai-codex/gpt-6.3-astra:high",
+    "resolvedModelIdentity": "openai-codex/gpt-6.3-astra",
+    "resolvedThinkingLevel": "high",
+    "aborted": false,
+    "usage": {
+      "input": 159390,
+      "output": 25875,
+      "cacheRead": 7291711,
+      "cacheWrite": 0,
+      "totalTokens": 7476976,
+      "reasoningTokens": 3989,
+      "cost": {
+        "input": 1.2751199999999994,
+        "output": 1.0350000000000004,
+        "cacheRead": 2.916684400000001,
+        "cacheWrite": 0,
+        "total": 5.226804399999998
+      }
+    },
+    "outputPath": "C:\\Users\\hugos\\.omp\\agent\\sessions\\--E--Developer-myhub-herdr-bot--\\2026-12-15T10-01-26-716Z_01a27926-5bbc-7226-b830-26a53e614e45\\28-durable-isolationmd-4dc8d0b3-483c-4433-bc08-9.md",
+    "outputMeta": {
+      "lineCount": 16,
+      "charCount": 800
+    }
+  },
+  "agent": "tdd",
+  "agent_id": "28-durable-isolationmd-4dc8d0b3-483c-4433-bc08-9"
+}

@@ -1,0 +1,61 @@
+{
+  "feature": "typescript-agent-host",
+  "ticket": "25-tui-host.md",
+  "run_id": "f534d319-6d0e-4d07-86b8-5f6626e0c296",
+  "parent_session_id": "01a27926-5bbc-7226-b830-26a53e614e45",
+  "parent_session_file": "C:\\Users\\hugos\\.omp\\agent\\sessions\\--E--Developer-myhub-herdr-bot--\\2026-12-15T10-01-26-716Z_01a27926-5bbc-7226-b830-26a53e614e45.jsonl",
+  "workspace": "E:\\Developer\\myhub\\herdr-bot",
+  "tool_call_id": "5efa34a0-3f83-4989-9062-4e4fa7c654b9",
+  "started_at": "2026-12-15T19:56:23.040Z",
+  "tdd_status": "completed",
+  "retro_status": "skipped",
+  "tdd_finished_at": "2026-12-15T20:18:12.732Z",
+  "tdd_result": {
+    "index": 0,
+    "id": "25-tui-hostmd-5efa34a0-3f83-4989-9062-4e4fa7c654",
+    "agent": "tdd",
+    "agentSource": "user",
+    "task": "Complete assignment thoroughly:\n\n在当前 worktree 实现唯一票据：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\implementation\\25-tui-host.md。\n本票唯一实现代理拥有下列全部仓库 worktrees；先读取每个 worktree 的项目指令，可在任意列出的仓库完成本票，勿修改未列出的仓库：\n[\n  {\n    \"repository\": \"bot\",\n    \"branch\": \"hyper/typescript-agent-host/25-tui-host-1c4ede-066c0f34b3c6\",\n    \"cwd\": \"C:\\\\Users\\\\hugos\\\\AppData\\\\Local\\\\Temp\\\\hyper-ticket-RIUAEo\"\n  }\n]\n协调仓集成分支：dev\nspec：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\spec.md\ncontract：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\contract.md\n这是本票首次执行。\n遵守 tdd skill，自行负责本票验收并报告实际验证与未完成事项。完成后尽快提交本票实现，交出 worktree，由独立集成子代理接管。不要修改其他票据或工作流报告，不操作集成分支工作区，不自行合入集成分支，不调用 retro、不派发其他票据。不得 reset 丢弃既有工作。",
+    "assignment": "在当前 worktree 实现唯一票据：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\implementation\\25-tui-host.md。\n本票唯一实现代理拥有下列全部仓库 worktrees；先读取每个 worktree 的项目指令，可在任意列出的仓库完成本票，勿修改未列出的仓库：\n[\n  {\n    \"repository\": \"bot\",\n    \"branch\": \"hyper/typescript-agent-host/25-tui-host-1c4ede-066c0f34b3c6\",\n    \"cwd\": \"C:\\\\Users\\\\hugos\\\\AppData\\\\Local\\\\Temp\\\\hyper-ticket-RIUAEo\"\n  }\n]\n协调仓集成分支：dev\nspec：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\spec.md\ncontract：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\contract.md\n这是本票首次执行。\n遵守 tdd skill，自行负责本票验收并报告实际验证与未完成事项。完成后尽快提交本票实现，交出 worktree，由独立集成子代理接管。不要修改其他票据或工作流报告，不操作集成分支工作区，不自行合入集成分支，不调用 retro、不派发其他票据。不得 reset 丢弃既有工作。",
+    "description": "实现 TypeScript 代理的 TUI 宿主",
+    "lastIntent": "Including newly authored TUI adapter",
+    "exitCode": 0,
+    "output": "票据 25 已实现并提交：`663b4c12b7`，worktree 可交接。\n\n- **P4/P5**：按 cwd 末级目录选择唯一可用本机 Workspace；无匹配或无末级名称时使用配置默认值。歧义、远程、归属不明及查询失败均拒绝启动。\n- **P53**：先绑定 Target，再启动 Pi／OMP；拒绝或回执未知时保留目标。定位、关闭前复核归属、进程存活与作用范围，之后独立验证焦点或退出。未复用终端输入，原 Rust 实现保留。\n- **SDK**：补齐可选分步绑定、进程证据和控制类型，与 26、27 协议一致。\n\n**验证通过**\n\n- 冻结安装、前端构建、独占 Cargo 目录生产构建及测试后重新构建成功。\n- 指定五个 Cargo 测试目标：110/110。\n- `node --test agent-host/sdk.test.mjs agent-host/tui.test.mjs`：27/27；宿主及 SDK 示例严格 TypeScript 检查通过。\n- Windows 实装 Herdr 0.9.5、Pi 1.10.0、OMP 19.6.1、Node 24.18.0、Bun 1.4.4：独占命名会话、隔离配置及数值回环 provider。核对实际 cwd、引号与重复参数、环境、前台 PID、OMP 子代、焦点切换及相邻目标存活；真实忙碌拒绝后保留目标，拒绝误关占用进程，空闲后可定位和关闭。最终服务及 15 个已持句柄后代均确认退出。\n\n**交接 27**：共享 Worker IPC、生产后端完整接线及合入后的统一全量验证由 27 负责。本票实际证据为官方 SDK 直连安装 TUI，不替代汇合后的生产接入复验。",
+    "stderr": "",
+    "truncated": false,
+    "durationMs": 1309307,
+    "tokens": 218788,
+    "requests": 114,
+    "contextTokens": 174372,
+    "contextWindow": 922000,
+    "modelOverride": [
+      "openai-codex/gpt-6.3-Astra:high"
+    ],
+    "resolvedModel": "openai-codex/gpt-6.3-astra:high",
+    "resolvedModelIdentity": "openai-codex/gpt-6.3-astra",
+    "resolvedThinkingLevel": "high",
+    "aborted": false,
+    "usage": {
+      "input": 183187,
+      "output": 35601,
+      "cacheRead": 14456705,
+      "cacheWrite": 0,
+      "totalTokens": 14675493,
+      "reasoningTokens": 5739,
+      "cost": {
+        "input": 1.465496000000001,
+        "output": 1.42404,
+        "cacheRead": 5.782681999999999,
+        "cacheWrite": 0,
+        "total": 8.672217999999999
+      }
+    },
+    "outputPath": "C:\\Users\\hugos\\.omp\\agent\\sessions\\--E--Developer-myhub-herdr-bot--\\2026-12-15T10-01-26-716Z_01a27926-5bbc-7226-b830-26a53e614e45\\25-tui-hostmd-5efa34a0-3f83-4989-9062-4e4fa7c654.md",
+    "outputMeta": {
+      "lineCount": 14,
+      "charCount": 725
+    }
+  },
+  "agent": "tdd",
+  "agent_id": "25-tui-hostmd-5efa34a0-3f83-4989-9062-4e4fa7c654"
+}

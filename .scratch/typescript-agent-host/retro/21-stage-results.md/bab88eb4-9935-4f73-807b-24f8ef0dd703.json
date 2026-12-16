@@ -1,0 +1,61 @@
+{
+  "feature": "typescript-agent-host",
+  "ticket": "21-stage-results.md",
+  "run_id": "bab88eb4-9935-4f73-807b-24f8ef0dd703",
+  "parent_session_id": "01a27926-5bbc-7226-b830-26a53e614e45",
+  "parent_session_file": "C:\\Users\\hugos\\.omp\\agent\\sessions\\--E--Developer-myhub-herdr-bot--\\2026-12-15T10-01-26-716Z_01a27926-5bbc-7226-b830-26a53e614e45.jsonl",
+  "workspace": "E:\\Developer\\myhub\\herdr-bot",
+  "tool_call_id": "b48de08e-dd60-43bb-b12d-431293329c2e",
+  "started_at": "2026-12-15T19:09:09.366Z",
+  "tdd_status": "completed",
+  "retro_status": "skipped",
+  "tdd_finished_at": "2026-12-15T19:36:46.475Z",
+  "tdd_result": {
+    "index": 0,
+    "id": "21-stage-resultsmd-b48de08e-dd60-43bb-b12d-43129",
+    "agent": "tdd",
+    "agentSource": "user",
+    "task": "Complete assignment thoroughly:\n\n在当前 worktree 实现唯一票据：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\implementation\\21-stage-results.md。\n本票唯一实现代理拥有下列全部仓库 worktrees；先读取每个 worktree 的项目指令，可在任意列出的仓库完成本票，勿修改未列出的仓库：\n[\n  {\n    \"repository\": \"bot\",\n    \"branch\": \"hyper/typescript-agent-host/21-stage-results-a76b06-066c0f34b3c6\",\n    \"cwd\": \"C:\\\\Users\\\\hugos\\\\AppData\\\\Local\\\\Temp\\\\hyper-ticket-g9vN7M\"\n  }\n]\n协调仓集成分支：dev\nspec：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\spec.md\ncontract：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\contract.md\n这是本票首次执行。\n遵守 tdd skill，自行负责本票验收并报告实际验证与未完成事项。完成后尽快提交本票实现，交出 worktree，由独立集成子代理接管。不要修改其他票据或工作流报告，不操作集成分支工作区，不自行合入集成分支，不调用 retro、不派发其他票据。不得 reset 丢弃既有工作。",
+    "assignment": "在当前 worktree 实现唯一票据：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\implementation\\21-stage-results.md。\n本票唯一实现代理拥有下列全部仓库 worktrees；先读取每个 worktree 的项目指令，可在任意列出的仓库完成本票，勿修改未列出的仓库：\n[\n  {\n    \"repository\": \"bot\",\n    \"branch\": \"hyper/typescript-agent-host/21-stage-results-a76b06-066c0f34b3c6\",\n    \"cwd\": \"C:\\\\Users\\\\hugos\\\\AppData\\\\Local\\\\Temp\\\\hyper-ticket-g9vN7M\"\n  }\n]\n协调仓集成分支：dev\nspec：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\spec.md\ncontract：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\contract.md\n这是本票首次执行。\n遵守 tdd skill，自行负责本票验收并报告实际验证与未完成事项。完成后尽快提交本票实现，交出 worktree，由独立集成子代理接管。不要修改其他票据或工作流报告，不操作集成分支工作区，不自行合入集成分支，不调用 retro、不派发其他票据。不得 reset 丢弃既有工作。",
+    "description": "Implement stage results for the TypeScript agent host",
+    "lastIntent": "Committing the stage-results ticket",
+    "exitCode": 0,
+    "output": "票据 21 已实现并提交：`11b15acade0e5b65775a34b902fb6f8a20bdc4d2`。\n\n**P38 客观验收通过：**\n- 手动发起与 Trigger 各覆盖八种结果，Resume 覆盖六种结果。保留启动、接入和输入事实，不将原生调用表述为业务完成。\n- 验证接入失败不虚构卡片，已接入后保留历史及继续操作；区分明确拒绝、可能已发送、接收能力缺失及终端控制失效。\n- 打包页面实际核对 HTTP、SSE 和历史，22 格全部通过，留存 55 张截图及逐格结果、操作记录。\n\n| 验证 | 结果 |\n|---|---|\n| `cargo test --manifest-path backend/Cargo.toml --test chat_creation --test chat_resume_timeout --test trigger` | 56 + 3 + 41 通过 |\n| `npm --prefix frontend test -- -t AH21` | 5 通过 |\n| `npm --prefix frontend run test:browser:build -- --grep AH21 --workers=1` | 22 通过 |\n| 四个相关组件测试文件 | 84 通过 |\n| 浏览器分区检查 | 408 = 380 + 28 |\n\n人工评价证据：`C:\\AH21-g9vN7M\\pages\\index.json`，验证日志与产物哈希位于同级 `checks` 目录。\n\n本票采用受控宿主及接收端，不替代 33 的真实进程故障验收或 40 的用户体验评价。已与 23 对齐现有启动三态及 `LaunchProof.target()` 语义，不把缺少可选 Target 当作故障；后续 Worker 接入沿用该边界。\n\n共享全量回归交由 23 集成代理统一执行。worktree 已交接，未自行合入。",
+    "stderr": "",
+    "truncated": false,
+    "durationMs": 1656778,
+    "tokens": 287010,
+    "requests": 106,
+    "contextTokens": 248557,
+    "contextWindow": 922000,
+    "modelOverride": [
+      "openai-codex/gpt-6.3-Astra:high"
+    ],
+    "resolvedModel": "openai-codex/gpt-6.3-astra:high",
+    "resolvedModelIdentity": "openai-codex/gpt-6.3-astra",
+    "resolvedThinkingLevel": "high",
+    "aborted": false,
+    "usage": {
+      "input": 253226,
+      "output": 33784,
+      "cacheRead": 18931481,
+      "cacheWrite": 0,
+      "totalTokens": 19218491,
+      "reasoningTokens": 4927,
+      "cost": {
+        "input": 2.025808,
+        "output": 1.3513599999999992,
+        "cacheRead": 7.5725924000000004,
+        "cacheWrite": 0,
+        "total": 10.9497604
+      }
+    },
+    "outputPath": "C:\\Users\\hugos\\.omp\\agent\\sessions\\--E--Developer-myhub-herdr-bot--\\2026-12-15T10-01-26-716Z_01a27926-5bbc-7226-b830-26a53e614e45\\21-stage-resultsmd-b48de08e-dd60-43bb-b12d-43129.md",
+    "outputMeta": {
+      "lineCount": 20,
+      "charCount": 827
+    }
+  },
+  "agent": "tdd",
+  "agent_id": "21-stage-resultsmd-b48de08e-dd60-43bb-b12d-43129"
+}
