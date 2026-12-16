@@ -68,7 +68,7 @@ async fn configured_proxy_reaches_model_without_resolving_target_locally() {
     process.assert_exited().await;
     proxy.abort();
     assert!(proxy.await.unwrap_err().is_cancelled());
-    fixture.close();
+    fixture.close().await;
 }
 
 #[tokio::test]
@@ -81,5 +81,5 @@ async fn unsupported_proxy_fails_before_loading_credentials() {
     let server = TestServer::start(&config).await;
     expect_launch_failure(&fixture, &server, "proxy-configuration").await;
     drop(server);
-    fixture.close();
+    fixture.close().await;
 }

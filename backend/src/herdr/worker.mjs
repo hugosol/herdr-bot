@@ -16,7 +16,7 @@ function targetJson(key, value) {
     return value;
 }
 
-async function launch(host, request) {
+async function launch(host, request, send) {
     let open = true, boundPid, hasTarget = false;
     function bind({target, pid, allowDescendants}) {
         if (!open || (target === undefined && pid === undefined)) throw new TypeError();
@@ -65,6 +65,25 @@ async function launch(host, request) {
     }
 }
 
+async function dispatch(host, line) {
+    const separator = line.indexOf(':');
+    const prefix = line.slice(0, separator + 1);
+    const respond = frame => send(prefix + frame);
+    try {
+        const request = JSON.parse(line.slice(separator + 1));
+        if (request.operation === 'focus' || request.operation === 'close') {
+            const operation = host[request.operation];
+            if (!operation) return respond('unsupported\n');
+            const ok = await operation.call(host, request.target, config, {pid:request.pid});
+            respond(ok === true ? 'ok\n' : ok === false ? 'refused\n' : 'unknown\n');
+        } else {
+            await launch(host, request, respond);
+        }
+    } catch {
+        respond('unknown\n');
+    }
+}
+
 let phase = 'version';
 try {
     if (process.argv[1] && process.versions.node !== process.argv[1]) throw new Error();
@@ -82,23 +101,7 @@ try {
     phase = 'config';
     if (await host.validateConfig?.(config) === false) throw new TypeError();
     send('ready\n');
-    for await (const line of requests) {
-        try {
-            const request = JSON.parse(line);
-            if (request.operation === 'focus' || request.operation === 'close') {
-                const operation = host[request.operation];
-                if (!operation) send('unsupported\n');
-                else {
-                    const ok = await operation.call(host, request.target, config, {pid:request.pid});
-                    send(ok === true ? 'ok\n' : ok === false ? 'refused\n' : 'unknown\n');
-                }
-                continue;
-            }
-            await launch(host, request);
-        } catch {
-            send('unknown\n');
-        }
-    }
+    for await (const line of requests) void dispatch(host, line);
 } catch {
     send(`${phase}\n`);
     lines.close();

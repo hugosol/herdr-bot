@@ -161,5 +161,5 @@ async fn tools_execute_in_zone_and_reconnect_to_the_same_native_calls() {
     assert!(tools.iter().all(|tool| !tool["summary"].as_str().unwrap().contains('\n')));
     drop((fresh, server, provider));
     process.assert_exited().await;
-    fixture.close();
+    fixture.close().await;
 }

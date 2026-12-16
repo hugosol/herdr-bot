@@ -69,7 +69,7 @@ impl Chief {
         let local = root.join("config.local.toml");
         fs::write(&local, format!(r#"
             core.roots.project = {}
-            core.chat.pi-durable.node = {}
+            core.node = {}
             core.chat.pi-durable.auth_file = {}
             core.chat.pi-durable.data_directory = {}
             core.chat.pi-durable.native_workflow = {{ module = {} }}

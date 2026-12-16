@@ -239,15 +239,18 @@ async fn omp_total_deadline_ends_missing_unreadable_and_pending_identity_without
         let (zone,task) = setup(&server,&root).await;
         let accepted = create(&server,&zone,&task).await;
         let creation = accepted["id"].as_str().unwrap();
-        initializing(&server,creation).await;
+        // Foreground ownership is now checked during launch, before initialization.
+        if failure == "pending-query" { wait_get(&herdr).await; }
+        else { initializing(&server,creation).await; }
         if failure == "header" {
+            // A missing file is legal for a not-yet-persisted session.
+            fs::write(&native, b"{\"type\":").unwrap();
             let rejected = common::report_launch(&server,&herdr,"omp",&zone,"too-late-omp",Some(&native),"launch_identity").await;
             assert_eq!(rejected.status,409,"{}",rejected.body);
         }
         let control = common::register_working_monitor(server.addr(), "omp-current-budget-control", "omp").await;
         let before = current(&server).await;
         let expire = async {
-            if failure == "pending-query" { wait_get(&herdr).await; }
             tokio::time::pause();
             tokio::time::advance(Duration::from_secs(31)).await;
             tokio::time::resume();
@@ -342,6 +345,7 @@ async fn omp_history_outcomes_do_not_retime_or_persist_an_existing_countdown() {
         let accepted = create(&server,&zone,&task).await;
         let creation = accepted["id"].as_str().unwrap();
         if outcome == "identity-timeout" {
+            fs::write(&release, b"allow foreground proof, withhold admission").unwrap();
             initializing(&server,creation).await;
             tokio::time::pause();
             tokio::time::advance(Duration::from_secs(31)).await;

@@ -1,7 +1,7 @@
 //! Trusted local code, not a sandbox. The private Job owns the Worker, never
 //! a durable Chat. Only protocol frames cross into the backend's diagnostics.
 use std::{
-    ffi::OsStr, io::{self, BufRead, BufReader, PipeReader, PipeWriter, Read, Write},
+    collections::HashMap, ffi::OsStr, io::{self, BufRead, BufReader, PipeReader, PipeWriter, Read, Write},
     sync::{Arc, mpsc, atomic::{AtomicBool, Ordering}}, thread, time::Duration,
 };
 use anyhow::{Context, Result, bail};
@@ -60,37 +60,68 @@ struct Supervisor {
 }
 
 struct Generation {
+    input: PipeWriter,
+    next_id: u64,
+    session: Arc<std::sync::Mutex<Option<Session>>>,
+}
+
+struct Session {
     process: WindowsOwnedRuntime,
-    channel: Channel,
+    pending: HashMap<u64, Pending>,
+}
+
+struct Pending {
+    bindings: Option<Bindings>,
+    reply: tokio::sync::oneshot::Sender<String>,
 }
 
 impl Generation {
     fn alive(&self) -> bool {
         use std::os::windows::io::{AsHandle, AsRawHandle};
         use windows_sys::Win32::{Foundation::WAIT_TIMEOUT, System::Threading::WaitForSingleObject};
-        // SAFETY: the generation owns this handle through the zero-time wait.
-        unsafe { WaitForSingleObject(self.process.as_handle().as_raw_handle(), 0) == WAIT_TIMEOUT }
+        self.session.lock().unwrap().as_ref().is_some_and(|session| {
+            // SAFETY: the generation owns this handle through the zero-time wait.
+            unsafe { WaitForSingleObject(session.process.as_handle().as_raw_handle(), 0) == WAIT_TIMEOUT }
+        })
     }
 }
 
-struct Channel {
-    input: PipeWriter,
-    output: BufReader<PipeReader>,
+// Cancelling an unfinished call retires its generation just like a broken
+// pipe. No other outstanding operation can be replayed on the replacement.
+struct InFlight {
+    session: Arc<std::sync::Mutex<Option<Session>>>,
+    id: u64,
 }
 
-impl Channel {
-    fn exchange(mut self, bytes: &[u8], bindings: Option<Bindings>) -> io::Result<(Self, String)> {
-        self.input.write_all(bytes)?;
-        self.input.write_all(b"\n")?;
-        loop {
-            let mut line = String::new();
-            self.output.by_ref().take(256 * 1024).read_line(&mut line)?;
-            if !line.ends_with('\n') { return Err(io::ErrorKind::InvalidData.into()); }
-            line.pop();
-            let Some(frame) = line.strip_prefix("bind:") else { return Ok((self, line)); };
-            let sender = bindings.as_ref().ok_or(io::ErrorKind::InvalidData)?;
-            sender.send(serde_json::from_str(frame)?).map_err(|_| io::ErrorKind::BrokenPipe)?;
+impl Drop for InFlight {
+    fn drop(&mut self) {
+        let mut session = self.session.lock().unwrap();
+        if session.as_ref().is_some_and(|s| s.pending.contains_key(&self.id)) {
+            session.take();
         }
+    }
+}
+
+fn read_frame(output: &mut BufReader<PipeReader>) -> io::Result<String> {
+    let mut line = String::new();
+    output.by_ref().take(256 * 1024).read_line(&mut line)?;
+    if line.pop() != Some('\n') { return Err(io::ErrorKind::InvalidData.into()); }
+    Ok(line)
+}
+
+impl Session {
+    fn route(&mut self, mut line: String) -> io::Result<()> {
+        let (prefix, frame) = line.split_once(':').ok_or(io::ErrorKind::InvalidData)?;
+        let id = prefix.parse::<u64>().map_err(|_| io::ErrorKind::InvalidData)?;
+        if let Some(binding) = frame.strip_prefix("bind:") {
+            let sender = self.pending.get(&id).and_then(|p| p.bindings.as_ref()).ok_or(io::ErrorKind::InvalidData)?;
+            sender.send(serde_json::from_str(binding)?).map_err(|_| io::ErrorKind::BrokenPipe)?;
+        } else {
+            let pending = self.pending.remove(&id).ok_or(io::ErrorKind::InvalidData)?;
+            line.drain(..=prefix.len());
+            let _ = pending.reply.send(line);
+        }
+        Ok(())
     }
 }
 
@@ -136,13 +167,22 @@ impl Worker {
             state.current = Some(generation);
             return Err(HerdrError::NativeSessionMismatch);
         }
-        // The channel is never returned after cancellation or a broken frame.
-        // Only a different operation can spend the next rebuild attempt.
-        let Generation { process, channel } = generation;
-        let (channel, reply) = tokio::task::spawn_blocking(move || channel.exchange(&bytes, bindings)).await.ok()
-            .and_then(Result::ok).ok_or_else(|| HerdrError::Unavailable("AgentHost Worker 回执中断".into()))?;
-        state.current = Some(Generation { process, channel });
-        Ok(reply)
+        // Serialize writes, not host operations. Each binding and final reply
+        // is routed to the caller that issued this generation-local ID.
+        let interrupted = || HerdrError::Unavailable("AgentHost Worker 回执中断".into());
+        let Generation { mut input, next_id: id, session } = generation;
+        let (reply, rx) = tokio::sync::oneshot::channel();
+        session.lock().unwrap().as_mut().ok_or_else(interrupted)?.pending.insert(id, Pending { bindings, reply });
+        let _flight = InFlight { session: session.clone(), id };
+        let input = tokio::task::spawn_blocking(move || -> io::Result<_> {
+            write!(input, "{id}:")?;
+            input.write_all(&bytes)?;
+            input.write_all(b"\n")?;
+            Ok(input)
+        }).await.ok().and_then(Result::ok).ok_or_else(interrupted)?;
+        state.current = Some(Generation { input, next_id: id + 1, session });
+        drop(state);
+        rx.await.map_err(|_| interrupted())
     }
 }
 
@@ -154,20 +194,34 @@ impl Settings {
             .context("无法启动 core.node AgentHost Worker")?;
         let mut stderr = process.stderr.take().unwrap();
         thread::spawn(move || io::copy(&mut stderr, &mut io::sink()));
-        let channel = Channel {
-            input: process.stdin.take().unwrap(),
-            output: BufReader::new(process.stdout.take().unwrap()),
-        };
+        let mut input = process.stdin.take().unwrap();
+        let mut output = BufReader::new(process.stdout.take().unwrap());
+        let session = Arc::new(std::sync::Mutex::new(Some(Session { process, pending: HashMap::new() })));
+        let reader = Arc::downgrade(&session);
         let init = self.init.clone();
         let (tx, rx) = mpsc::sync_channel(1);
-        thread::spawn(move || tx.send(channel.exchange(&init, None)));
-        let (channel, line) = rx.recv_timeout(Duration::from_secs(10))
+        thread::spawn(move || {
+            let hello = input.write_all(&init).and_then(|_| input.write_all(b"\n")).and_then(|_| read_frame(&mut output));
+            if tx.send(hello.map(|line| (input, line))).is_err() { return; }
+            // The reader must not keep the private Job alive while idle.
+            loop {
+                let frame = read_frame(&mut output);
+                let Some(session) = reader.upgrade() else { return; };
+                let mut guard = session.lock().unwrap();
+                let Some(live) = guard.as_mut() else { return; };
+                if frame.and_then(|line| live.route(line)).is_err() {
+                    guard.take();
+                    return;
+                }
+            }
+        });
+        let (input, line) = rx.recv_timeout(Duration::from_secs(10))
             .context("core.node AgentHost Worker 初始化未完成")?
             .context("core.node AgentHost Worker 初始化响应无效")?;
         match line.as_str() {
             "version" => bail!("core.node: pi-durable 需要 Node {required}"),
             "typescript" => bail!("core.node: TypeScript 原生类型擦除不可用"),
-            "ready" => Ok(Generation { process, channel }),
+            "ready" => Ok(Generation { input, next_id: 1, session }),
             phase @ ("entry" | "default export" | "launch" | "config" | "focus" | "close") =>
                 bail!("AgentHost {}: {phase} 验证或加载失败", self.active),
             _ => bail!("core.node AgentHost Worker 初始化响应无效"),

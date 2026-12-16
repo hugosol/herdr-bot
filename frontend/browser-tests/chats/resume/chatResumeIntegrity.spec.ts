@@ -253,7 +253,8 @@ for (const agent of ['pi', 'omp'] as const) {
       expect(calls.filter(c => c.kind === 'agent_start')).toHaveLength(1)
       expect(calls.filter(c => c.kind === 'agent_focus')).toHaveLength(0)
       expect(calls.find(c => c.kind === 'agent_start')!.args).toEqual([...(policy === 'filtered' ? ['--no-extensions', ...(agent === 'pi' ? ['--extension', 'builtin:mcp', '--extension', 'builtin:tool-search', '--extension', 'builtin:codemode'] : []), '--extension', s.fixed] : []), '--extension', s.connect, agent === 'pi' ? '--session' : '--resume', s.native])
-      expect(calls.every(c => ['workspace_list', 'agent_list', 'tab_create', 'agent_start', 'agent_focus'].includes(String(c.kind)))).toBe(true)
+      expect(calls.every(c => ['workspace_list', 'tab_create', 'agent_start'].includes(String(c.kind)) ||
+        (c.kind === 'agent_get' && c.target === started.name))).toBe(true)
       expect(server!.herdrTabs().at(-1)!.pane_id).toBe(started.pane_id)
       await saveEvidence(page, info, `${agent}-${policy}-retry-refused`, { failure, calls, retainedTarget: started })
     })

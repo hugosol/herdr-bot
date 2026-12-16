@@ -49,7 +49,7 @@ async fn expired_token_refresh_failure_does_not_attempt_a_model() {
     assert!(fs::read_to_string(fixture.path("local/owned-auth/credentials.json")).unwrap() == auth, "failed refresh changed the file");
     drop((events, server, provider));
     process.assert_exited().await;
-    fixture.close();
+    fixture.close().await;
 }
 
 #[tokio::test]
@@ -132,7 +132,7 @@ async fn parallel_chats_share_rotating_credentials_under_the_file_lock() {
     drop((first_events, second_events, provider, panel));
     for process in started { process.assert_exited().await; }
     check_logs(&fixture, &secrets);
-    fixture.close();
+    fixture.close().await;
 }
 
 fn configure_expired_auth(fixture: &Fixture) -> String {
@@ -209,7 +209,7 @@ async fn provider_rejection_is_visible_without_echoing_credentials_or_switching_
     drop((events, provider, panel));
     process.assert_exited().await;
     check_logs(&fixture, &[BAD_KEY]);
-    fixture.close();
+    fixture.close().await;
 }
 
 struct OwnedBackend {
@@ -316,7 +316,7 @@ async fn blank_key_cannot_authorize_launch() {
     let failed = expect_launch_failure(&fixture, &server, "auth-invalid").await;
     assert_eq!(failed["failure"]["message"], "无法使用指定文件中所选 provider 的 Pi 凭据。");
     drop((server, provider));
-    fixture.close();
+    fixture.close().await;
 }
 
 #[tokio::test]
@@ -338,7 +338,7 @@ async fn unknown_model_cannot_start_on_another_model() {
     assert_eq!(failed["failure"]["message"], "找不到所选模型，或模型配置无效。");
     assert!(requests.try_recv().is_err());
     drop((server, provider));
-    fixture.close();
+    fixture.close().await;
 }
 
 #[tokio::test]
@@ -395,7 +395,7 @@ async fn ready_receipt_without_native_storage_keeps_partial_effects_but_never_re
     assert!(!fixture.path("local/sqlite-root").join(id).join("chat.json").exists());
     process.assert_exited().await;
     drop(server);
-    fixture.close();
+    fixture.close().await;
 }
 
 fn assert_no_secret(public: &str, secrets: &[&str]) {
@@ -429,5 +429,5 @@ async fn missing_selected_credentials_prevent_ready_without_contacting_model() {
     assert!(requests.try_recv().is_err());
     assert!(!fixture.path("local/sqlite-root").join(chat_id).join("chat.json").exists());
     drop((events, server, provider));
-    fixture.close();
+    fixture.close().await;
 }

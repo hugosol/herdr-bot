@@ -99,7 +99,7 @@ async fn reads_committed_sqlite_without_a_writer_after_release_and_restart() {
         assert!(requests.try_recv().is_err(), "viewing committed history used the provider");
     }
     drop(provider);
-    fixture.close();
+    fixture.close().await;
 }
 
 #[tokio::test]
@@ -165,7 +165,7 @@ async fn session_identity_fork_groups_offline_history_migration_keeps_the_real_d
     body(operate(&server, &reopened, "release").await, 200);
     reopened_process.assert_exited().await;
     drop((server, provider));
-    fixture.close();
+    fixture.close().await;
 }
 
 async fn resume(server: &TestServer, id: &str) -> super::super::common::HttpResponse {
@@ -226,7 +226,7 @@ async fn launch_only_skips_oversized_input_and_persists_the_launch_choice() {
     assert!(history["launchOptions"]["input"].is_null());
     assert_eq!(transcript(&history), [("user", "First manual message"), ("assistant", ANSWER)]);
     drop((server, provider));
-    fixture.close();
+    fixture.close().await;
 }
 
 #[tokio::test]
@@ -298,7 +298,7 @@ async fn resumes_same_conversation_with_the_actual_options_and_never_replays_ini
     body(operate(&server, &reopened, "release").await, 200);
     reopened_process.assert_exited().await;
     drop((server, provider));
-    fixture.close();
+    fixture.close().await;
 }
 
 pub(super) struct Backend {
@@ -421,7 +421,7 @@ async fn refuses_concurrent_writers_while_starting_and_across_backends() {
     drop(second);
     transferred_node.assert_exited().await;
     drop((first, provider));
-    fixture.close();
+    fixture.close().await;
 }
 
 #[tokio::test]
@@ -470,7 +470,7 @@ async fn refuses_resume_during_release_and_keeps_the_writer_until_exit_is_confir
     drop(other);
     new.assert_exited().await;
     drop((first, provider));
-    fixture.close();
+    fixture.close().await;
 }
 
 const WORK: &str = "Run the owned waiting tool";
@@ -640,7 +640,7 @@ async fn crash_commits_remain_readable_and_only_explicit_resume_continues_pendin
     drop(restarted);
     current.assert_exited().await;
     drop((first, provider));
-    fixture.close();
+    fixture.close().await;
 }
 
 #[tokio::test]
@@ -679,7 +679,7 @@ async fn confirmed_abort_does_not_rerun_requests_or_tools_after_resume() {
     body(post_json_over_tcp(restarted.addr, &format!("{path}/release"), &run).await, 200);
     current.assert_exited().await;
     drop((restarted, provider));
-    fixture.close();
+    fixture.close().await;
 }
 
 #[tokio::test]
@@ -710,7 +710,7 @@ async fn rejects_missing_original_working_directory_but_keeps_committed_history(
     assert!(!fixture.path("tool-effects.txt").exists());
     assert!(requests.try_recv().is_err());
     drop((server, provider));
-    fixture.close();
+    fixture.close().await;
 }
 
 #[tokio::test]
@@ -780,5 +780,5 @@ async fn rejects_missing_corrupt_or_incomplete_sqlite_without_replacing_records(
     assert_eq!(fs::read_dir(fixture.path("local/sqlite-root")).unwrap().count(), 3);
     assert!(requests.try_recv().is_err());
     drop((server, provider));
-    fixture.close();
+    fixture.close().await;
 }

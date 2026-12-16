@@ -250,10 +250,11 @@ export default defineAgentHost<Config, Target>({
             result.type === 'agent_started' && owns(target, result.agent) && result.agent.interactive_ready === true
                 ? 'started' as const : 'unknown' as const, startFailure);
         // The native agent may need admission before Herdr considers it ready.
-        // Observe the new alias, never replay start or authorize the shell PID.
+        // Observe until the bounded start command settles: even a slow start
+        // can wait for admission. Never repeat start or authorize the shell PID.
         let pid;
         if (bind) {
-            for (const wait of [200, 300, 500, 1_000, 1_000]) {
+            for (let wait = 200; ; wait = Math.min(wait * 2, 1_000)) {
                 if (await Promise.race([receipt, delay(wait, undefined, { ref: false })])) break;
                 pid = await foreground(config, target).catch(() => undefined);
                 if (pid) {
