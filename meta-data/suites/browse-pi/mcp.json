@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "browse": {
+      "command": "${features.suite.mcp.browse}/browse.exe",
+      "args": ["mcp", "--tools", "plain"]
+    }
+  }
+}
