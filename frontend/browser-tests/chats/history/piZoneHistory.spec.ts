@@ -33,7 +33,6 @@ async function prepare(behavior: Record<string, unknown>, monitor = false) {
   return zones.zones[0] as { id: string; path: string }
 }
 function nativeId(value: string) { return { source: 'herdr:pi', agent: 'pi', kind: 'id', value } }
-function nativePath(value: string) { return { source: 'herdr:pi', agent: 'pi', kind: 'path', value } }
 
 // S1/S2/S4, P01/P05/P17/P26: the page closes while the launch still lacks
 // its exact identity and ready. Completion and history remain backend-owned.
@@ -98,20 +97,21 @@ for (const failure of ['missing-identity', 'unreadable-header'] as const) {
       await report('launch_ready')
       await expect(dialog.getByTestId('chat-create-stage')).toHaveText('正在初始化输入')
     } else {
-      const target = server!.herdrCalls().find(call => call.kind === 'agent_start')!.name as string
-      server!.setHerdrBehavior({ native_targets: { [target]: { native_session: nativePath(file) } } })
+      // Missing paths are allowed before first persistence; an incomplete header is not.
+      fs.writeFileSync(file, '{"type":')
       await report('launch_identity', 409)
     }
     const failed = dialog.getByTestId('chat-create-failure')
-    await expect(failed).toContainText(missing ? 'Chat 接入超时' : '创建失败（启动 agent）', { timeout: missing ? 35_000 : 10_000 })
+    // Rejected reports cannot end a launch or substitute for valid admission.
+    await expect(failed).toContainText('Chat 接入超时', { timeout: 35_000 })
     await expect(failed).toContainText('初始指示尚未提交；不会自动重发')
     await expect(dialog.getByTestId('chat-create-success')).toHaveCount(0)
     await expect(dialog).not.toContainText(/历史|收录|保存失败/)
     const terminal = await readCreation(server!, id)
     expect(terminal).toMatchObject({ id, stage: 'failed', inputSubmitted: false, failure: {
       stage: 'start',
-      code: missing ? 'herdr-timeout' : 'herdr-unexpected-response',
-      message: expect.stringContaining(missing ? 'native launch and Chat registration' : 'native header unavailable'),
+      code: 'herdr-timeout',
+      message: expect.stringContaining('native launch and Chat registration'),
     } })
 
     const reads = server!.herdrCalls().filter(c => c.kind === 'agent_get').length

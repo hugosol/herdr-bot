@@ -408,8 +408,8 @@ for (const profile of PROFILES) {
       expect(tabs).toHaveLength(1)
       expect(tabs[0].label).toBe(previewName)
       expect(tabs[0].cwd).toBe(cwd)
-      await expect(dialog.getByTestId('chat-result-tab')).toHaveText(String(tabs[0].tab_id))
-      await expect(dialog.getByTestId('chat-result-pane')).toHaveText(String(tabs[0].pane_id))
+      await expect(dialog).not.toContainText(String(tabs[0].tab_id))
+      await expect(dialog).not.toContainText(String(tabs[0].pane_id))
       const prompts = server.herdrCalls().filter((call) => call.kind === 'connect_input')
       expect(prompts).toHaveLength(1)
       // 空固定 prompt、无 Skill 或词典引用时，逐字提交临时输入，不追加空段或指引。

@@ -120,7 +120,9 @@ async fn ah19_normal_launch_and_connect_keep_identity_without_location() {
     assert_eq!(manual["title"], "Same name");
     assert!(manual.get("originalWorkspaceId").is_none());
     assert!(manual.get("launchOptions").is_none());
+    assert_eq!(herdr.tabs().last().unwrap()["workspace"], "w-other");
     drop(server);
+    config.agent_host = common::tui(herdr.executable());
     let server = start(&config).await;
     let after = wait_identities(&server, &ids).await;
     assert_eq!(before, after);

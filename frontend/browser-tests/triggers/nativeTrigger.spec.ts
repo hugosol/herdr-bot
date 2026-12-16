@@ -39,7 +39,7 @@ test('pi-durable Trigger starts chief and Map manager and delivers chief message
     } } }))
     fs.appendFileSync(server.metadataFile, '\n[[models]]\nid = "native-model"\nlabel = "Native trigger"\nprovider_model = "fixture/mechanical"\nthinking = { pi-durable = ["off"] }\n')
     fs.appendFileSync(server.localConfigPath, '\nproject = ' + JSON.stringify(fileURLToPath(new URL('../../../', import.meta.url))) +
-      '\n[core.chat.pi-durable]\nnode = ' + JSON.stringify(process.execPath) + '\nauth_file = "auth.json"\ndata_directory = "native-durable"\nnative_workflow = { module = ' + JSON.stringify(module) + ' }\n')
+      '\n[core.chat.pi-durable]\nauth_file = "auth.json"\ndata_directory = "native-durable"\nnative_workflow = { module = ' + JSON.stringify(module) + ' }\n')
     await server.restart()
     const registered = await page.request.post(server.baseURL + '/api/zones', { data: { id: 'native-trigger', path: zone } })
     expect(registered.ok(), await registered.text()).toBe(true)

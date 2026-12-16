@@ -50,7 +50,7 @@ async fn read_only_discovery_and_reopened_event_stream_reattach_the_same_owned_c
     assert_eq!(listing.status, 200, "{}", listing.body);
     assert_eq!(serde_json::from_str::<Value>(&listing.body).unwrap(), json!({"chats": []}));
     drop((reopened, server, provider));
-    fixture.close();
+    fixture.close().await;
 }
 
 #[tokio::test]
@@ -121,7 +121,7 @@ async fn repeated_request_and_lost_receipt_admit_one_native_input_per_identity()
 
     drop((events, server, provider));
     process.assert_exited().await;
-    fixture.close();
+    fixture.close().await;
 }
 
 async fn provider() -> (TestServer, mpsc::UnboundedReceiver<Vec<String>>) {

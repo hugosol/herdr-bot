@@ -115,7 +115,10 @@ fn assert_retained(herdr: &HerdrFixture) {
 // is automatic. An explicit later request may start anew.
 #[tokio::test]
 async fn session_identity_fork_groups_missing_evidence_retains_target_without_focus_or_replay() {
-    for (kind, report_native) in [("pi", false), ("pi", true), ("omp", false), ("omp", true)] {
+    // The fixture can create a process before the Worker has returned its
+    // launch receipt. Let the real admission deadline elapse in each isolated
+    // case rather than advancing the launch timer while proof is in flight.
+    futures_util::future::join_all([("pi", false), ("pi", true), ("omp", false), ("omp", true)].into_iter().map(|(kind, report_native)| async move {
         let root = TempDir::new("Resume uncertain startup");
         let herdr = HerdrFixture::new("resume-timeout");
         let config = setup(&root, &herdr, kind);
@@ -133,10 +136,7 @@ async fn session_identity_fork_groups_missing_evidence_retains_target_without_fo
             }
         }
         busy(addr, kind).await;
-        tokio::time::pause();
-        tokio::time::advance(Duration::from_secs(31)).await;
         let reply = first.await.unwrap();
-        tokio::time::resume();
         assert_eq!(reply.status, 502, "{kind}: {}", reply.body);
         let body: Value = serde_json::from_str(&reply.body).unwrap();
         assert_eq!(body["outcome"], "unconfirmed", "{kind}: {body}");
@@ -164,5 +164,5 @@ async fn session_identity_fork_groups_missing_evidence_retains_target_without_fo
         assert_eq!(calls.iter().filter(|c| c["kind"] == "agent_start").count(), 2);
         assert_eq!(calls.iter().filter(|c| c["kind"] == "agent_focus").count(), 1);
         assert!(!calls.iter().any(|c| matches!(c["kind"].as_str(), Some("agent_list" | "tab_close" | "agent_prompt" | "agent_input"))));
-    }
+    })).await;
 }

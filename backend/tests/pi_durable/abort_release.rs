@@ -53,7 +53,7 @@ async fn abort_withdraws_queued_input_and_the_same_node_answers_again() {
     ]));
     drop((events, server, provider));
     process.assert_exited().await;
-    fixture.close();
+    fixture.close().await;
 }
 
 // S1/S2/S3, P19/P50: the provider requests a real tool that leaves a
@@ -143,7 +143,7 @@ async fn releases_real_tool_tree_after_unconfirmed_abort_without_stopping_siblin
     assert_eq!(operate(&server, b_id, &b["runId"], "release").await.status, 200);
     node_b.assert_exited().await;
     drop((events, sibling, server, provider));
-    fixture.close();
+    fixture.close().await;
 }
 
 // S1/S2, P21: Windows does not signal the real Node handle while a
@@ -189,7 +189,7 @@ async fn retains_the_original_run_when_windows_has_not_confirmed_exit() {
     assert_eq!(operate(&server, id, run, "release").await.status, 200);
     assert_eq!(get_over_tcp(server.addr(), &format!("{CREATE}/{id}")).await.status, 404);
     drop((server, provider));
-    fixture.close();
+    fixture.close().await;
 }
 
 async fn operate(server: &TestServer, id: &str, run: &Value, operation: &str) -> super::super::super::common::HttpResponse {

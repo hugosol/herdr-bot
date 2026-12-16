@@ -147,5 +147,5 @@ async fn native_approval_routes_only_to_current_run_and_correlates_replies() {
     let legacy = Backend::start(&fixture, &source).await;
     assert_eq!(body(post_json_over_tcp(legacy.addr(), &format!("{CREATE}/{id}/resume"), "{}").await, 409)["code"], "workflow-incompatible");
     drop(legacy);
-    fixture.close();
+    fixture.close().await;
 }

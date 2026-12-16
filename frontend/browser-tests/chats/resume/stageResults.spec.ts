@@ -9,14 +9,14 @@ for (const [scenario, behavior, start, admission, stage] of [
   ['refused', { fail_agent_start: true }, 'not_started', '未接入', 'start'],
   ['unknown', { agent_start_fault: 'lost-reply' }, 'unknown', 'Chat 接入未确认', 'start'],
   // Unlike a refused start, the host's not-ready response proves startup.
-  ['not-ready', { agent_start_fault: 'not-ready' }, 'started', 'Chat 接入未确认', 'start'],
+  ['not-ready', { agent_start_fault: 'not-ready' }, 'started', 'Chat 接入超时', 'confirm'],
   ['timeout', { manual_launch_events: true }, 'started', 'Chat 接入超时', 'confirm'],
   ['admitted', { agent_start_fault: 'lost-reply-after-admission' }, 'started', 'Chat 已接入', 'focused'],
   ['focus', { fail_agent_focus: true }, 'started', 'Chat 已接入', 'focus'],
 ] as const) {
   const admissionCase = ['timeout', 'unknown', 'admitted'].includes(scenario)
   const controlCase = scenario === 'focus' || scenario === 'admitted'
-  test(`AH21 ${admissionCase ? 'AH33 ' : ''}Resume ${scenario}${controlCase ? ' AH34' : ''}`, { tag: scenario === 'timeout' ? '@time-contract' : [] }, async ({ page }, info) => {
+  test(`AH21 ${admissionCase ? 'AH33 ' : ''}Resume ${scenario}${controlCase ? ' AH34' : ''}`, { tag: stage === 'confirm' ? '@time-contract' : [] }, async ({ page }, info) => {
     const sessionId = 'resume-stage'
     const server = await startServer({ herdr: { behavior: { ...behavior,
       native_session: { agent: 'omp', source: 'herdr:omp', kind: 'id', value: sessionId },
@@ -40,7 +40,8 @@ for (const [scenario, behavior, start, admission, stage] of [
       await expect(row).toContainText(admission + '；恢复不重发初始指示')
       if (scenario === 'not-ready') {
         expect(result.message).not.toContain('无法启动')
-        await expect(row.getByRole('alert')).toContainText('未就绪')
+        expect(result.admissionTimedOut).toBe(true)
+        await expect(row.getByRole('alert')).toContainText('避免重复启动')
       }
       await expect(row.getByRole('button', { name: 'Retro', exact: true })).toBeEnabled()
       if (admitted) await expect(resume).toBeDisabled()

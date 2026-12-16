@@ -115,10 +115,7 @@ for (const failure of ['missing', 'wrong-agent', 'unreadable-header'] as const) 
   test(`OMP ${failure} identity fails initialization without prompt, late retry or shutdown changes`, { tag: '@time-contract' }, async ({ page }, info) => {
     const file = path.join(root, 'missing-native.jsonl')
     const sessionId = 'omp-exact-but-too-late'
-    const reference = failure === 'missing' ? null : failure === 'wrong-agent'
-      ? { source: 'herdr:pi', agent: 'pi', kind: 'id', value: sessionId }
-      : { source: 'herdr:omp', agent: 'omp', kind: 'path', value: file }
-    server = await startServer({ safeShutdown: true, herdr: { behavior: { manual_launch_events: true, native_session: reference } } })
+    server = await startServer({ safeShutdown: true, herdr: { behavior: { manual_launch_events: true } } })
     await keepControlSessionOnline(server)
     const zone = await prepare()
     const { id, dialog } = await beginZoneChat(page, server, zone.id)
@@ -134,24 +131,24 @@ for (const failure of ['missing', 'wrong-agent', 'unreadable-header'] as const) 
     if (failure === 'missing') {
       await report('launch_identity')
       await expect(dialog.getByTestId('chat-create-stage')).toHaveText('正在初始化输入')
+    } else if (failure === 'wrong-agent') {
+      await launchReporter(server, 'pi', zone.path, sessionId)('launch_identity', 409)
     } else {
+      fs.writeFileSync(file, '{"type":')
       await report('launch_identity', 409)
     }
     const failed = dialog.getByTestId('chat-create-failure')
-    await expect(failed).toContainText(failure === 'missing' ? 'Chat 接入超时' : '创建失败（启动 agent）', { timeout: failure === 'missing' ? 35_000 : 10_000 })
+    // Rejected reports cannot end a launch or substitute for valid admission.
+    await expect(failed).toContainText('Chat 接入超时', { timeout: 35_000 })
     await expect(failed).toContainText('初始指示尚未提交；不会自动重发')
     await expect(dialog.getByTestId('chat-create-success')).toHaveCount(0)
     await expect(dialog).not.toContainText(/历史收录|历史保存|identity-timeout|save-failed/)
     const terminal = await readCreation(server, id)
-    const code = failure === 'missing' ? 'herdr-timeout' : 'herdr-unexpected-response'
-    const reason = failure === 'missing' ? 'native launch and Chat registration' : failure === 'wrong-agent'
-      ? 'native reference agent/source does not match this creation'
-      : 'native header unavailable'
-    expect(terminal).toMatchObject({ id, stage: 'failed', inputSubmitted: false, failure: { stage: 'start', code, message: expect.stringContaining(reason) } })
+    expect(terminal).toMatchObject({ id, stage: 'failed', inputSubmitted: false, failure: {
+      stage: 'start', code: 'herdr-timeout', message: expect.stringContaining('native launch and Chat registration'),
+    } })
     const reads = server.herdrCalls().filter(c => c.kind === 'agent_get').length
     if (failure === 'unreadable-header') fs.writeFileSync(file, JSON.stringify({ type: 'session', id: sessionId, cwd: zone.path }) + '\n')
-    const target = server.herdrCalls().find(call => call.kind === 'agent_start')!.name as string
-    server.setHerdrBehavior({ native_targets: { [target]: { native_session: failure === 'unreadable-header' ? reference : native(sessionId) } } })
     await report('launch_identity', 409)
     await report('launch_ready', 409)
     await page.waitForTimeout(800)

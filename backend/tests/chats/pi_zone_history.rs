@@ -167,8 +167,12 @@ async fn pi_identity_budget_ends_reads_and_never_collects_late_identity() {
         herdr.set_behavior(behavior);
         let (server, zone, task) = setup(&herdr, &root).await;
         let id = begin(&server, &zone, &task).await;
-        wait_creation(&server, &id, &["initializing"]).await;
+        // Foreground ownership is now checked during launch, before initialization.
+        if failure == "query-pending" { wait_get(&herdr).await; }
+        else { wait_creation(&server, &id, &["initializing"]).await; }
         if failure == "header-unreadable" {
+            // A missing file is legal for a not-yet-persisted session.
+            fs::write(&native, b"{\"type\":").unwrap();
             let rejected = common::report_launch(&server, &herdr, "pi", &zone, "pi-too-late", Some(&native), "launch_identity").await;
             assert_eq!(rejected.status, 409, "{}", rejected.body);
         }
@@ -176,7 +180,6 @@ async fn pi_identity_budget_ends_reads_and_never_collects_late_identity() {
         let mut before = common::sse::SseConnection::open(server.addr(), "/api/sessions/events", &[]).await;
         let before = before.next_frame().await.json();
         let expire = async {
-            if failure == "query-pending" { wait_get(&herdr).await; }
             tokio::time::pause();
             tokio::time::advance(Duration::from_secs(31)).await;
             tokio::time::resume();
@@ -307,13 +310,13 @@ async fn pi_history_outcomes_never_cancel_or_reschedule_an_existing_countdown() 
             .then(|| common::HistoryWriteBlock::new(&root.path().join("history.json")));
         let id = begin(&server, &zone, &task).await;
         if outcome == "timeout" {
+            fs::write(&release, b"allow foreground proof, withhold admission").unwrap();
             wait_creation(&server, &id, &["initializing"]).await;
             tokio::time::pause();
             tokio::time::advance(Duration::from_secs(31)).await;
             tokio::task::yield_now().await;
             tokio::time::resume();
             wait_creation(&server, &id, &["failed"]).await;
-            fs::write(&release, b"cleanup").unwrap();
         } else {
             fs::write(&release, b"release").unwrap();
             if outcome == "success" {

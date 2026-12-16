@@ -55,7 +55,7 @@ async fn renders_partial_assistant_text_before_the_provider_finishes() {
     assert!(complete.get("streamingText").is_none());
     drop((events, server, provider));
     process.assert_exited().await;
-    fixture.close();
+    fixture.close().await;
 }
 
 #[tokio::test]
@@ -135,7 +135,7 @@ async fn attributes_parallel_progress_outcomes_and_follow_up_to_the_receiving_ru
     drop((a_events, b_events, server, provider));
     node_a.assert_exited().await;
     node_b.assert_exited().await;
-    fixture.close();
+    fixture.close().await;
 }
 
 async fn submit(server: &TestServer, id: &str, run: &Value, request: &str, text: &str) -> super::super::common::HttpResponse {
