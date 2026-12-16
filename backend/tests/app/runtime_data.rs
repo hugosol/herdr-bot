@@ -1,6 +1,9 @@
 //! S2/S3: real process starts, public HTTP operations and independently prepared disk evidence.
 #[path = "../common/mod.rs"]
 mod common;
+#[cfg(windows)]
+#[path = "worker_launch.rs"]
+mod worker_launch;
 
 use std::fs;
 use std::net::SocketAddr;
@@ -20,6 +23,12 @@ struct Panel {
 }
 
 fn command(root: &Path) -> Command {
+    let mut command = backend_command(root, Path::new(env!("CARGO_BIN_EXE_herdr-bot")));
+    command.arg("--config").arg(root.join("herdr-bot.toml"));
+    command
+}
+
+fn backend_command(root: &Path, executable: &Path) -> Command {
     let metadata_dir = root.join("meta-data");
     fs::create_dir_all(&metadata_dir).unwrap();
     fs::write(
@@ -29,11 +38,9 @@ fn command(root: &Path) -> Command {
     .unwrap();
     let process_directory = root.join("unrelated process cwd");
     fs::create_dir_all(&process_directory).unwrap();
-    let mut command = Command::new(env!("CARGO_BIN_EXE_herdr-bot"));
+    let mut command = Command::new(executable);
     command
         .current_dir(process_directory)
-        .arg("--config")
-        .arg(root.join("herdr-bot.toml"))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -42,7 +49,17 @@ fn command(root: &Path) -> Command {
 
 impl Panel {
     fn start(root: &Path, herdr: &HerdrFixture) -> Self {
-        let mut child = command(root).spawn().expect("start real application");
+        let panel = Self::start_backend(root);
+        fs::write(herdr.path().join("launch_endpoint.txt"), panel.addr.to_string()).unwrap();
+        panel
+    }
+
+    fn start_backend(root: &Path) -> Self {
+        Self::spawn(&mut command(root))
+    }
+
+    fn spawn(command: &mut Command) -> Self {
+        let mut child = command.spawn().expect("start real application");
         let log = Arc::new(Mutex::new(Vec::new()));
         let mut readers = Vec::new();
         for source in [
@@ -71,9 +88,7 @@ impl Panel {
                     .parse()
                     .ok()
             }) {
-                let panel = Self { child, addr, log, readers };
-                fs::write(herdr.path().join("launch_endpoint.txt"), addr.to_string()).unwrap();
-                return panel;
+                return Self { child, addr, log, readers };
             }
             if let Some(status) = child.try_wait().unwrap() {
                 panic!("application exited {status}: {text}");
@@ -111,15 +126,16 @@ fn configure(root: &Path, herdr: &HerdrFixture, storage: Option<&str>) {
     let script = fixtures.join("operations/success.bat");
     let operations = fixtures.join("operations");
     let mut config = format!(
-        "core.server.listen_addr = '127.0.0.1:0'\n\n\
+        "core.server.listen_addr = '127.0.0.1:0'\ncore.node = 'node'\n\n\
          [operations.start]\nscript = '{}'\nworking_directory = '{}'\n\n\
          [operations.stop]\nscript = '{}'\nworking_directory = '{}'\n\n\
          [mdns]\nenabled = false\n\n\
-         [core.herdr]\nworkspace_name = 'bot-playground'\nexecutable = '{}'\n",
+         [core.agent_host]\nactive = 'tui'\nimplementations.tui.entry = '{}'\nimplementations.tui.config = {{ workspace_name = 'bot-playground', executable = '{}' }}\n",
         script.display(),
         operations.display(),
         script.display(),
         operations.display(),
+        fixtures.parent().unwrap().join("agent-host/herdr-tui/index.mts").display(),
         herdr.executable().display(),
     );
     if let Some(storage) = storage {
@@ -140,7 +156,7 @@ fn configure_delivery(root: &Path, herdr: &HerdrFixture) {
     let local = json!({
         "core": {
             "server": {"listen_addr": "127.0.0.1:0"},
-            "herdr": {"backend": "tui", "workspace_name": "bot-playground", "executable": herdr.executable()},
+            "node":"node", "agent_host":common::tui(herdr.executable()),
             "roots": roots,
         },
         "mdns": {"enabled": false},

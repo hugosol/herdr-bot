@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { NierButton } from '../app/NierButton'
 import { GroupOptions } from '../app/entityGroups'
-import { ChatInitialMessageField, ChatInputField, ChatNameRuleField, ChatPrompt, ChatWorkspaceField, ChatZoneField, chatTaskSelection, type ChatLaunchOptions } from '../chats/ChatLaunchFields'
+import { ChatInitialMessageField, ChatInputField, ChatNameRuleField, ChatPrompt, ChatZoneField, chatTaskSelection, type ChatLaunchOptions } from '../chats/ChatLaunchFields'
 import { loadMap, type WorkflowMap } from '../controllers/schedulerController'
 import type { Task } from '../controllers/taskController'
 import { validateTriggerAction } from '../controllers/triggerController'
@@ -18,11 +18,11 @@ type Draft = CommonDraft & (
   | { kind: 'map'; manager: string; parameters?: Record<string, Record<string, unknown>> } | { kind: 'script' }
 )
 
-function taskDefaults(task: Task, legacy = false): TaskLaunchSnapshot {
+function taskDefaults(task: Task): TaskLaunchSnapshot {
   const { agent, suite, skill, model, thinking } = chatTaskSelection(task)
   const fields = { model, thinking, prompt: task.prompt, chatNameRule: task.chatName }
   return agent === 'pi-durable' ? { ...fields, agent }
-    : { ...fields, agent, suite, skill, workspaceTarget: legacy ? 'default' : 'current' }
+    : { ...fields, agent, suite, skill }
 }
 
 function initialDraft(action: BotAction, metadata: TriggerMetadata): Draft {
@@ -31,7 +31,7 @@ function initialDraft(action: BotAction, metadata: TriggerMetadata): Draft {
   const kind = action.launch ? 'task' : action.managerId !== undefined || action.parameters ? 'map' : botKind(bot)
   if (kind === 'task') {
     const task = bot?.task_id ? metadata.tasks.get(bot.task_id) : undefined
-    return { ...common, kind, launch: action.launch ?? (task && taskDefaults(task, true)) }
+    return { ...common, kind, launch: action.launch ?? (task && taskDefaults(task)) }
   }
   if (kind === 'map') return { ...common, kind, manager: action.managerId ?? '', parameters: action.parameters }
   return { ...common, kind: kind ?? '' }
@@ -208,7 +208,6 @@ export function TriggerLaunchDialog({ action, metadata, onConfirm, onClose }: {
           <TaskSelectionControls value={launch} options={{ ...taskOptions, agents: taskOptions.agents.filter(agent => agent !== 'pi-durable') }}
             prefix="trigger" disabled={busy} showSkill={sendInitialMessage} notice={notice} onNotice={setNotice} onChange={changeTask} />
           <TaskSuiteControl value={launch} options={taskOptions} prefix="trigger" disabled={busy} onChange={suite => changeTask({ suite })} />
-          <ChatWorkspaceField id="trigger-workspace" value={launch.workspaceTarget} disabled={busy} onChange={workspaceTarget => changeTask({ workspaceTarget })} />
         </>}
         {sendInitialMessage && <>
           <ChatPrompt id="trigger-task-prompt" value={launch.prompt} disabled={busy} onChange={prompt => changeTask({ prompt })} />

@@ -1,6 +1,6 @@
 //! Immutable chief reports. Delegation provenance grants sender eligibility;
 //! current chief authority chooses the recipient, independently of the report.
-use crate::{AppState, files::FileStore, report_delivery::{Notification, SavedReport, SubmitError, save_and_notify}};
+use crate::{AppState, files::FileStore, report_delivery::Notification, sessions::input::Recipient};
 use crate::scheduler::{maps::{OutputRule, ResolvedFile}, object_array};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -41,6 +41,13 @@ pub(crate) struct Receipt {
     at: u64,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct NotificationRecord {
+    report_id: String,
+    notification: serde_json::Value,
+}
+
 pub(crate) struct Reports { file: PathBuf, files: FileStore }
 impl Reports {
     pub(crate) fn new(file: PathBuf) -> Self { Self { file, files: FileStore } }
@@ -76,6 +83,22 @@ impl Reports {
             };
             access.append_jsonl::<Receipt>(&file, &receipt).map_err(io::Error::other)?;
             Ok((receipt, true))
+        })?
+    }
+    fn record_notification(&self, id: &str, notification: &Notification) -> io::Result<()> {
+        let file = self.file.with_extension("notifications.jsonl");
+        self.files.with(std::slice::from_ref(&file), |access| {
+            if !access.try_exists(&file)? { access.create(&file, b"")?; }
+            let record = json!({"reportId":id,"notification":notification});
+            access.append_jsonl::<NotificationRecord>(&file, &record).map_err(io::Error::other)
+        })?
+    }
+    fn last_notification(&self, id: &str) -> io::Result<Option<serde_json::Value>> {
+        let file = self.file.with_extension("notifications.jsonl");
+        self.files.with(std::slice::from_ref(&file), |access| {
+            if !access.try_exists(&file)? { return Ok(None); }
+            let records: Vec<NotificationRecord> = access.read_jsonl(&file).map_err(io::Error::other)?;
+            Ok(records.into_iter().rev().find(|record| record.report_id == id).map(|record| record.notification))
         })?
     }
     fn save(&self, report: &Report, replay: bool) -> io::Result<Option<Report>> {
@@ -179,65 +202,65 @@ pub(crate) async fn submit(state: AppState, mut input: Submission) -> Result<ser
     } else {
         return Err(Error::Forbidden("chief-report-unassociated", "只有 chief 实际委派的独立 Chat 或直接 Map manager 可以提交 chief 报告。".into()));
     };
-    let submitted = save_and_notify(state.herdr.clone(), async move {
-        let report = Report {
-            id: crate::chats::new_creation_id(),
-            at: SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64,
-            delegation_id, from: input.chat_id, body: input.body,
-        };
-        let text = format!("Chief report\nReport: {}\n\n{}", report.id, serde_json::to_string_pretty(&report).map_err(|error| error.to_string())?);
-        // Persistence completes and releases file coordination before any
-        // inventory query or delivery. A lookup failure cannot undo this fact.
-        {
-            let _membership = state.authorize_agent(&report.from).await?;
-            state.chief_reports.save(&report, false).map_err(|error| error.to_string())?;
-        }
-        let target = recipient(&state, &report).await;
-        let diagnostic = json!({"event":"chief-report-delivery","reportId":report.id,"delegationId":report.delegation_id});
-        Ok(SavedReport { report, target, text, diagnostic })
-    }).await;
-    match submitted {
-        Ok(submitted) => Ok(json!({"saved":true,"report":submitted.report,"notification":submitted.notification,"diagnostic":submitted.diagnostic,
-            "guidance":"报告已保存。通知不代表可靠接收、呈现、用户已读或业务验收；不要因失败或结果不确定重新提交报告，系统不会自动重投。"})),
-        Err(SubmitError::Save(message)) => Err(Error::Save(message)),
-        Err(SubmitError::Authentication(error)) => Err(Error::Authentication(error)),
-        Err(SubmitError::Internal(error)) => Err(Error::Internal( "report-result-uncertain", format!("无法确认报告操作结果；请先读取已保存报告，不要重新提交：{error}"))),
-    }
+    let report = Report {
+        id: crate::chats::new_creation_id(), at: now(), delegation_id, from: input.chat_id, body: input.body,
+    };
+    save_and_notify(state, report, false).await
 }
 
-async fn recipient(state: &AppState, report: &Report) -> Result<std::sync::Arc<crate::herdr::LaunchTarget>, Notification> {
-    let report_id = &report.id;
-    match state.chief_reports.receipt(report_id) {
-        Ok(Some(_)) => return Err(Notification::not_attempted("报告已可靠接收；未再次通知，也不表示已呈现或验收。")),
-        Ok(None) => {},
-        Err(error) => return Err(Notification::not_attempted(format!("无法核实持久接收状态；未通知：{error}"))),
-    }
-    let claim = state.chief.current().map_err(|error| Notification::not_attempted(format!("无法读取当前 chief 权威：{error:?}")))?
-        .filter(|claim| claim.phase == "registered")
-        .ok_or_else(|| Notification::not_attempted("没有可接收的当前 chief；报告仍已保存。"))?;
-    let chat_id = claim.chat_id.as_deref().ok_or_else(|| Notification::not_attempted("当前 chief 尚无真实 Chat 身份。"))?;
-    #[cfg(windows)]
-    {
-        if let Some(notification) = crate::pi_durable::native::deliver_chief(state, report, &claim).await {
-            return Err(notification);
+// Once accepted, the operation outlives the HTTP connection. No file guard is
+// held across delivery and a diagnostic failure cannot undo or repeat the save.
+async fn save_and_notify(state: AppState, report: Report, resend: bool) -> Result<serde_json::Value, Error> {
+    tokio::spawn(async move {
+        {
+            let _membership = state.authorize_agent(&report.from).await.map_err(Error::Authentication)?;
+            check_sender(&state, &report, &report.from)?;
+            if !resend {
+                state.chief_reports.save(&report, false).map_err(|error| Error::Save(error.to_string()))?;
+            }
         }
+        let notification = notify(&state, &report).await;
+        let recorded = state.chief_reports.record_notification(&report.id, &notification).is_ok();
+        let diagnostic = notification.diagnose(&report, resend, recorded);
+        let mut result = json!({"saved":true,"report":report,"notification":notification,"diagnostic":diagnostic,
+            "guidance":"报告已保存。通知不代表可靠接收、呈现、用户已读或业务验收；不要因失败或结果不确定重新提交报告，系统不会自动重投。"});
+        if resend {
+            let receipt = state.chief_reports.receipt(&report.id).map_err(Error::Storage)?;
+            result["received"] = json!(receipt.is_some());
+            result["receipt"] = json!(receipt);
+            result["guidance"] = json!("原报告保持不变。已接收不代表已呈现、用户已读或验收；不会自动重投。呈现中断时请用户在当前 chief 明确要求查看。");
+        }
+        Ok(result)
+    }).await.map_err(|_| Error::Internal("report-result-uncertain", "无法确认报告操作结果；请先读取已保存报告，不要重新提交。".into()))?
+}
 
+async fn notify(state: &AppState, report: &Report) -> Notification {
+    match state.chief_reports.receipt(&report.id) {
+        Ok(Some(_)) => return Notification::not_attempted("报告已可靠接收；未再次通知，也不表示已呈现或验收。"),
+        Ok(None) => {},
+        Err(_) => return Notification::not_attempted("无法核实持久接收状态；未通知。"),
     }
-    let unavailable = || Notification::not_attempted("当前 chief 没有已确认的在线 Herdr 目标；未发起通知。");
-    let verified = state.sessions.verify_target(&state.herdr, chat_id).await
-        .map_err(|error| Notification::not_attempted(error.message()))?.ok_or_else(unavailable)?;
-    // The lookup awaited external work. Check both current admission and
-    // chief claim before authorizing a notification to that exact target.
-    let _membership = state.chief.membership.lock().await;
-    let target = state.sessions.current_target(chat_id, verified).await.ok_or_else(unavailable)?;
-    let eligible = state.chief.authorize(chat_id, |current| {
-        if current.claim_id != claim.claim_id { return Err(crate::chief::Error::NotCurrent); }
-        // The receipt commit also holds chief authorization: this is ordered
-        // with concurrent receipt/revocation, without holding files over I/O.
-        state.chief_reports.receipt(report_id).map(|receipt| receipt.is_none()).map_err(crate::chief::Error::from)
-    }).map_err(|error| Notification::not_attempted(format!("当前 chief 已失去接收资格或接收状态不可核实：{error:?}")))?;
-    if !eligible { return Err(Notification::not_attempted("报告已可靠接收；未再次通知。")); }
-    Ok(target)
+    let claim = match state.chief.current() {
+        Ok(Some(claim)) if claim.phase == "registered" => claim,
+        Ok(_) => return Notification::not_attempted("没有可接收的当前 chief；报告仍已保存。"),
+        Err(_) => return Notification::not_attempted("无法读取当前 chief 权威；未通知。"),
+    };
+    if claim.durable {
+        #[cfg(windows)]
+        if let Some(notification) = crate::pi_durable::native::deliver_chief(state, report, &claim).await {
+            return notification;
+        }
+        return Notification::not_attempted("当前 durable chief 不可用；未通知。");
+    }
+    let chat_id = claim.chat_id.as_deref().expect("registered chief");
+    let text = format!("Chief report\nReport: {}\n\n{}", report.id, serde_json::to_string_pretty(report).expect("report serialization"));
+    let result = state.sessions.send_input_if(Recipient::Business(chat_id), &text, || {
+        state.chief.authorize(chat_id, |current| {
+            if current.claim_id != claim.claim_id { return Ok(false); }
+            Ok(state.chief_reports.receipt(&report.id)?.is_none())
+        }).unwrap_or(false)
+    }).await;
+    Notification::from_input(result)
 }
 
 #[derive(Deserialize)]
@@ -299,6 +322,7 @@ pub(crate) async fn receive(state: AppState, id: String, input: Action) -> Resul
     // Chief replacement and receipt commit share this linearization point. A
     // response lost after commit does not authorize processing a second time.
     match state.chief.authorize(&input.chat_id, |claim| {
+        if claim.durable { return Err(crate::chief::Error::NotCurrent); }
         state.chief_reports.receive(&id, claim).map_err(crate::chief::Error::from)
     }) {
         Ok((receipt, process)) => Ok(json!({"received":true,"process":process,"receipt":receipt,"report":report,
@@ -311,14 +335,20 @@ pub(crate) async fn receive(state: AppState, id: String, input: Action) -> Resul
 /// is not another receive grant and cannot change an existing receipt.
 pub(crate) async fn view(state: AppState, id: String, input: Action) -> Result<serde_json::Value, Error> {
     let _membership = state.authorize_agent(&input.chat_id).await.map_err(Error::Authentication)?;
-    state.chief.qualify(&input.chat_id).map_err(Error::Chief)?;
+    if state.chief.qualify(&input.chat_id).map_err(Error::Chief)?.durable {
+        return Err(Error::Chief(crate::chief::Error::NotCurrent));
+    }
     explicit_view(&state, &id)
 }
 
 pub(crate) fn explicit_view(state: &AppState, id: &str) -> Result<serde_json::Value, Error> {
     let report = find(state, id)?;
     let receipt = state.chief_reports.receipt(id).map_err(Error::Storage)?;
-    Ok(json!({"report":report,"received":receipt.is_some(),"receipt":receipt,"process":false,
+    let notification = match state.chief_reports.last_notification(id) {
+        Ok(notification) => notification,
+        Err(_) => Some(json!({"status":"uncertain","reason":"无法读取通知结果；原报告仍已保存，不要自动重发。"})),
+    };
+    Ok(json!({"report":report,"notification":notification,"received":receipt.is_some(),"receipt":receipt,"process":false,
         "guidance":"这是用户明确请求查看的原报告，不是自动补投或再次接收授权；接收记录不代表已呈现、已读或验收。需理解文件成果时，按 outputs 中的实际地址读取文件，不根据 ID 猜测内容。"}))
 }
 
@@ -331,25 +361,7 @@ pub(crate) async fn resend(state: AppState, id: String, input: Action) -> Result
         check_sender(&state, &report, &input.chat_id)?;
         report
     };
-    let delivery_state = state.clone();
-    let submitted = save_and_notify(state.herdr.clone(), async move {
-        let text = format!("Chief report\nReport: {}\n\n{}", report.id, serde_json::to_string_pretty(&report).map_err(|error| error.to_string())?);
-        drop(delivery_state.authorize_agent(&input.chat_id).await?);
-        let target = recipient(&delivery_state, &report).await;
-        let diagnostic = json!({"event":"chief-report-resend","reportId":report.id,"delegationId":report.delegation_id});
-        Ok(SavedReport { report, target, text, diagnostic })
-    }).await;
-    match submitted {
-        Ok(submitted) => match state.chief_reports.receipt(&id) {
-            Ok(receipt) => Ok(json!({"saved":true,"report":submitted.report,"received":receipt.is_some(),"receipt":receipt,
-                "notification":submitted.notification,"diagnostic":submitted.diagnostic,
-                "guidance":"原报告保持不变。已接收不代表已呈现、用户已读或验收；不会自动重投。呈现中断时请用户在当前 chief 明确要求查看。"})),
-            Err(error) => Err(Error::Storage(error)),
-        },
-        Err(SubmitError::Save(message)) => Err(Error::Internal( "report-resend-failed", message)),
-        Err(SubmitError::Authentication(error)) => Err(Error::Authentication(error)),
-        Err(SubmitError::Internal(error)) => Err(Error::Internal( "report-result-uncertain", format!("无法确认重发结果；原报告仍保留，不要自动重试：{error}"))),
-    }
+    save_and_notify(state, report, true).await
 }
 
 fn now() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64 }

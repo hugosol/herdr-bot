@@ -15,7 +15,8 @@ pub(super) fn intercept(args: &[String]) -> bool {
         ["server", "status", "--json"] => ("server status", Value::Null),
         _ => super::usage(args),
     };
-    super::record("calls.jsonl", json!({"kind": command, "argv": args, "data": data, "coreSocket":std::env::var("HC_SOCKET").ok()}));
+    let mut observation = json!({"kind": command, "argv": args, "data": data, "coreSocket":std::env::var("HC_SOCKET").ok()});
+    if command != "tab.new" { super::record("calls.jsonl", observation.clone()); }
     if matches!(command, "server status" | "get") && std::env::var_os("HC_SOCKET").is_none() {
         super::fail("wrong_core", "App terminal operations require an explicit core endpoint");
     }
@@ -30,16 +31,20 @@ pub(super) fn intercept(args: &[String]) -> bool {
     if command == "tab.new" && reply.get("terminal").is_some() {
         let pane = reply.as_object_mut().and_then(|record| record.remove("fixture_pane"))
             .expect("fixture pane for a created terminal");
-        let pid = reply.as_object_mut().and_then(|record| record.remove("fixture_pid")).and_then(|value| value.as_u64()).unwrap_or(43127);
-        super::chat_app::publish_binding(&data["argv"], &reply["terminal"], pid);
+        let request = super::chat_app::publish_binding(&data, &reply["terminal"]);
+        observation["request"] = request;
         let created = json!({"space": reply["space"], "tab": {"id": reply["tab"],
-            "terminals":[{"pane":pane, "terminal":reply["terminal"]}]}, "argv":data["argv"], "pid":pid});
+            "terminals":[{"pane":pane, "terminal":reply["terminal"]}]}, "argv":data["argv"], "pid":observation["request"]["bootstrap"]});
         std::fs::write(created_path, created.to_string()).unwrap();
+        super::record("calls.jsonl", observation);
     } else if command == "ls" && let Ok(created) = std::fs::read_to_string(created_path) {
         let created: Value = serde_json::from_str(&created).unwrap();
         if let Some(space) = reply["spaces"].as_array_mut().and_then(|spaces| spaces.iter_mut().find(|s| s["id"] == created["space"])) {
             space["tabs"].as_array_mut().unwrap().push(created["tab"].clone());
         }
+    }
+    if command == "ls" && let Some(spaces) = reply["spaces"].as_array_mut() {
+        for space in spaces.iter_mut().filter_map(Value::as_object_mut) { space.entry("machine").or_insert(Value::Null); }
     }
     if command == "server status" && reply.get("pid").is_none() {
         reply["pid"] = json!(43126);

@@ -1,0 +1,61 @@
+{
+  "feature": "typescript-agent-host",
+  "ticket": "03-structured-skill.md",
+  "run_id": "2caaf18a-395b-4c56-950e-f9a90a3e1499",
+  "parent_session_id": "01a27926-5bbc-7226-b830-26a53e614e45",
+  "parent_session_file": "C:\\Users\\hugos\\.omp\\agent\\sessions\\--E--Developer-myhub-herdr-bot--\\2026-12-15T10-01-26-716Z_01a27926-5bbc-7226-b830-26a53e614e45.jsonl",
+  "workspace": "E:\\Developer\\myhub\\herdr-bot",
+  "tool_call_id": "873ef358-6fb6-47f0-a8e4-37e13fd2c56e",
+  "started_at": "2026-12-15T10:34:59.798Z",
+  "tdd_status": "completed",
+  "retro_status": "skipped",
+  "tdd_finished_at": "2026-12-15T11:06:04.648Z",
+  "tdd_result": {
+    "index": 0,
+    "id": "03-structured-skillmd-873ef358-6fb6-47f0-a8e4-37",
+    "agent": "tdd",
+    "agentSource": "user",
+    "task": "Complete assignment thoroughly:\n\n在当前 worktree 实现唯一票据：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\implementation\\03-structured-skill.md。\n本票唯一实现代理拥有下列全部仓库 worktrees；先读取每个 worktree 的项目指令，可在任意列出的仓库完成本票，勿修改未列出的仓库：\n[\n  {\n    \"repository\": \"pidgin\",\n    \"branch\": \"hyper/typescript-agent-host/03-structured-skill-d39c58-e22ae9cdc7cc\",\n    \"cwd\": \"C:\\\\Users\\\\hugos\\\\AppData\\\\Local\\\\Temp\\\\hyper-ticket-rcif2h\"\n  }\n]\n协调仓集成分支：dev\nspec：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\spec.md\ncontract：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\contract.md\n这是本票首次执行。\n遵守 tdd skill，自行负责本票验收并报告实际验证与未完成事项。完成后尽快提交本票实现，交出 worktree，由独立集成子代理接管。不要修改其他票据或工作流报告，不操作集成分支工作区，不自行合入集成分支，不调用 retro、不派发其他票据。不得 reset 丢弃既有工作。",
+    "assignment": "在当前 worktree 实现唯一票据：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\implementation\\03-structured-skill.md。\n本票唯一实现代理拥有下列全部仓库 worktrees；先读取每个 worktree 的项目指令，可在任意列出的仓库完成本票，勿修改未列出的仓库：\n[\n  {\n    \"repository\": \"pidgin\",\n    \"branch\": \"hyper/typescript-agent-host/03-structured-skill-d39c58-e22ae9cdc7cc\",\n    \"cwd\": \"C:\\\\Users\\\\hugos\\\\AppData\\\\Local\\\\Temp\\\\hyper-ticket-rcif2h\"\n  }\n]\n协调仓集成分支：dev\nspec：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\spec.md\ncontract：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\contract.md\n这是本票首次执行。\n遵守 tdd skill，自行负责本票验收并报告实际验证与未完成事项。完成后尽快提交本票实现，交出 worktree，由独立集成子代理接管。不要修改其他票据或工作流报告，不操作集成分支工作区，不自行合入集成分支，不调用 retro、不派发其他票据。不得 reset 丢弃既有工作。",
+    "description": "Implement structured skills for the TypeScript agent host",
+    "lastIntent": "Committing structured Skill delivery and AH03 evidence",
+    "exitCode": 0,
+    "output": "已提交 `53ab0ec8d0`，交出 worktree，未合入集成分支。\n\n- **P35**：新增独立 `submitSkill` 接口。真实 Pi 1.10.0、OMP 19.6.1 均验证普通 Task 和外部节点的技能正文、参数、附加指示以用户角色进入模型，未消费同名未选资源。\n- **P36**：验证未发现、隐藏、文件失效、正文为空、角色未获准及 OMP 未授权模型引用均明确拒绝，不降级为文本，无错误命令效果。\n\nBun 1.4.4 验证结果：\n\n| 检查 | 结果 |\n|---|---|\n| `bun install --frozen-lockfile`、`bun run typecheck` | 通过 |\n| `bun test tests/harness-dock -t AH03` | 4/4 通过 |\n| `bun test tests/connect-bot` | 199 通过，8 失败 |\n| `bun run test:framework` | 826 通过，1 失败 |\n| `bun run check:integrations` | 退出 1，涉及 pi-durable / durable-workflow |\n\n剩余 marker、entrypoint 和 durable 检查失败均在原始基线隔离导出中复现，未修改无关代码。Pi 红灯阶段 Node 24.18.0 曾遇到原生退出断言，最终使用已安装的 Node 22.19.0。双端使用隔离配置和数值回环受控 provider；最终四个会话均退出 0、无超时，临时运行目录及独占后端构建已清理。未进行完整 dock 认证。",
+    "stderr": "",
+    "truncated": false,
+    "durationMs": 1864653,
+    "tokens": 216727,
+    "requests": 100,
+    "contextTokens": 178180,
+    "contextWindow": 922000,
+    "modelOverride": [
+      "openai-codex/gpt-6.3-Astra:high"
+    ],
+    "resolvedModel": "openai-codex/gpt-6.3-astra:high",
+    "resolvedModelIdentity": "openai-codex/gpt-6.3-astra",
+    "resolvedThinkingLevel": "high",
+    "aborted": false,
+    "usage": {
+      "input": 189921,
+      "output": 26806,
+      "cacheRead": 12595707,
+      "cacheWrite": 0,
+      "totalTokens": 12812434,
+      "reasoningTokens": 3293,
+      "cost": {
+        "input": 1.5193679999999996,
+        "output": 1.0722400000000003,
+        "cacheRead": 5.038282799999999,
+        "cacheWrite": 0,
+        "total": 7.629890800000001
+      }
+    },
+    "outputPath": "C:\\Users\\hugos\\.omp\\agent\\sessions\\--E--Developer-myhub-herdr-bot--\\2026-12-15T10-01-26-716Z_01a27926-5bbc-7226-b830-26a53e614e45\\03-structured-skillmd-873ef358-6fb6-47f0-a8e4-37.md",
+    "outputMeta": {
+      "lineCount": 16,
+      "charCount": 712
+    }
+  },
+  "agent": "tdd",
+  "agent_id": "03-structured-skillmd-873ef358-6fb6-47f0-a8e4-37"
+}

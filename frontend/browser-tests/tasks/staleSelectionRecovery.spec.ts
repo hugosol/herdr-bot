@@ -44,6 +44,12 @@ agent = 'omp'
 kind = 'fixed'
 entrypoint = '${fixed}'
 [[extensions]]
+id = 'omp-connect-bot'
+label = 'connect-bot'
+agent = 'omp'
+kind = 'fixed'
+entrypoint = '${path.join(root, 'extensions', 'omp-connect-bot.ts')}'
+[[extensions]]
 id = 'pi-cost'
 label = 'Pi 固定费用'
 agent = 'pi'
@@ -175,7 +181,6 @@ for (const scenario of [
     await page.getByTestId('save-task').click()
     await expect(page.getByTestId('task-form-error')).toContainText(scenario.reason)
     await expect(page.getByTestId('task-feedback')).toHaveCount(0)
-    await creator.locator('#chat-workspace-target').selectOption('default')
     await creator.getByTestId('chat-create-submit').click()
     await expect(creator.getByTestId('chat-request-error')).toContainText(scenario.reason)
     await expect(creator.getByTestId('chat-create-success')).toHaveCount(0)
@@ -219,9 +224,9 @@ test('同一真实持久文件的未知模型不阻止有效 Task 读取编辑�
   expect((await request('/api/tasks/valid-neighbor')).body.task).toEqual({ ...valid, name: '有效邻居已编辑', prompt: '邻居新指示\n第二行' })
   expect((await request('/api/tasks/unknown-model')).body.task).toEqual(invalid)
   await succeeded(await create(zone, valid.id))
-  const prompts = server.herdrCalls().filter(call => call.kind === 'agent_prompt')
+  const prompts = server.herdrCalls().filter(call => call.kind === 'connect_input')
   expect(prompts).toHaveLength(1)
-  expect(prompts[0].text).toMatch(/^邻居新指示\n第二行\n\n恢复检查(?:\n\n|$)/)
+  expect(prompts[0].input).toMatch(/^邻居新指示\n第二行\n\n恢复检查(?:\n\n|$)/)
   await screenshot(page, info, 'valid-neighbor-preserves-invalid-task')
 })
 
@@ -267,7 +272,6 @@ for (const fault of ['损坏', '移走']) {
     await expect(page.getByTestId('task-form-error')).toContainText(server.metadataFile)
     await expect(page.getByTestId('task-form-error')).toContainText(reason)
     await expect(page.getByTestId('task-feedback')).toHaveCount(0)
-    await creator.locator('#chat-workspace-target').selectOption('default')
     await creator.getByTestId('chat-create-submit').click()
     await expect(creator.getByTestId('chat-request-error')).toContainText(server.metadataFile)
     await expect(creator.getByTestId('chat-request-error')).toContainText(reason)
@@ -307,7 +311,6 @@ for (const fault of ['损坏', '移走']) {
     expect((await request(`/api/tasks/${saved.id}`, fixed, 'PUT')).status).toBe(200)
     await zoneRowFor(creator, zone).getByTestId('zone-create-chat').click()
     await expect(creator.getByTestId('chat-name-preview')).toHaveAttribute('data-state', 'ready')
-    await creator.locator('#chat-workspace-target').selectOption('default')
     await creator.getByTestId('chat-create-submit').click()
     await expect(creator.getByTestId('chat-create-success')).toBeVisible()
     await succeeded(await create(zone, saved.id))
@@ -316,7 +319,9 @@ for (const fault of ['损坏', '移走']) {
     for (const start of starts) {
       const args = start.args as string[]
       expect(args.slice(0, 4)).toEqual(['--model', 'repaired-provider/second-model', '--thinking', 'medium'])
-      expect(args.slice(4)).toEqual(['--no-extensions', '--extension', path.join(path.dirname(server.metadataFile), 'repaired-cost.ts')])
+      const root = path.dirname(server.metadataFile)
+      expect(args.slice(4)).toEqual(['--no-extensions', '--extension', path.join(root, 'repaired-cost.ts'),
+        '--extension', path.join(root, 'extensions', 'omp-connect-bot.ts')])
     }
     expect(server.baseURL).toBe(originalURL)
     await screenshot(creator, info, 'metadata-repaired-creation-success')

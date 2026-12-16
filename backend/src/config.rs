@@ -6,6 +6,7 @@
 //! 不会被重新读取（没有热加载），非法值在启动时就被拒绝。
 
 pub(crate) mod keys;
+mod migration;
 mod view;
 pub(crate) use view::{ConfigFile, StartupView};
 
@@ -72,11 +73,10 @@ pub struct Config {
     /// Portable Suite packages and their generated host configuration.
     #[serde(default)]
     pub suites: SuitesConfig,
-    /// Herdr 控制设置；整个 `[core.herdr]` 段必须显式配置目标 Workspace 名称。
-    ///
-    /// 这一段不是后备缺省：默认 Workspace 由部署者明确指定，缺失、空串或纯空白都会让
-    /// 进程启动失败，而不是落到任何猜测出来的位置。
-    pub herdr: HerdrConfig,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node: Option<PathBuf>,
+    #[serde(default = "direct", deserialize_with = "deserialize_agent_host")]
+    pub agent_host: AgentHostConfig,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pi_durable: Option<PiDurableConfig>,
     /// Git 命令执行设置；整个 `[git]` 段可缺省，缺省每条命令最多执行 300 秒。
@@ -85,6 +85,23 @@ pub struct Config {
     /// Service-level definition directories, relative to the configuration file.
     #[serde(default)]
     pub scheduler: SchedulerConfig,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentHostConfig {
+    #[serde(default)]
+    pub active: String,
+    #[serde(default)]
+    pub implementations: std::collections::BTreeMap<String, HostImplementation>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct HostImplementation {
+    pub entry: PathBuf,
+    #[serde(default)]
+    pub config: toml::Table,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -126,6 +143,26 @@ fn merge_local(main: &mut toml::Table, local: toml::Table, parent: &str, keys: &
             main.insert(name, value);
         }
     }
+}
+
+const DIRECT_ENTRY: &str = "agent-host/direct/index.mts";
+const APP_ENTRY: &str = "agent-host/herdr-app/index.mts";
+pub(crate) const TUI_ENTRY: &str = "agent-host/herdr-tui/index.mts";
+
+fn direct() -> AgentHostConfig {
+    AgentHostConfig {
+        active: "direct".into(),
+        implementations: [("direct".into(), HostImplementation {
+            entry: DIRECT_ENTRY.into(), config: toml::Table::new(),
+        })].into(),
+    }
+}
+
+// Serde's ordinary type mismatch errors quote the offending value, which
+// may be an implementation's private settings. Only report its key path.
+fn deserialize_agent_host<'de, D: Deserializer<'de>>(deserializer: D) -> Result<AgentHostConfig, D::Error> {
+    serde_path_to_error::deserialize(deserializer)
+        .map_err(|e| de::Error::custom(format!("core.agent_host.{} 配置无效", e.path())))
 }
 
 fn deserialize_values<'de, D>(deserializer: D) -> Result<toml::Table, D::Error>
@@ -248,61 +285,6 @@ impl Default for SchedulerConfig {
     }
 }
 
-/// Herdr 控制设置（`[core.herdr]` 段）。
-///
-/// 默认按 `workspace_name` 精确查找唯一的 Herdr Workspace；本次选择“当前”时按 zone 根目录名匹配。
-/// `executable` 是生产调用 `herdr` CLI 的路径，缺省按 `PATH` 查找；它不改变目标 Workspace 的归属。
-#[derive(Debug, Clone, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct HerdrConfig {
-    /// 目标 Herdr Workspace 的显示名，必须显式配置且非空白。
-    pub workspace_name: String,
-    /// 省略时使用 TUI；未知值由 TOML 解析拒绝。
-    #[serde(default)]
-    pub backend: HerdrBackend,
-    /// TUI CLI 可执行文件；缺省按 PATH 查找 `herdr`。
-    #[serde(default = "herdr_executable_by_default")]
-    pub executable: PathBuf,
-    /// App 控制 CLI；缺省按 PATH 查找 `herdr-app`。
-    #[serde(default = "app_executable_by_default")]
-    pub app_executable: PathBuf,
-    /// App 配套的 core CLI；缺省按 PATH 查找 `hc`。
-    #[serde(default = "core_executable_by_default")]
-    pub core_executable: PathBuf,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum HerdrBackend {
-    #[default]
-    Tui,
-    App,
-}
-
-impl HerdrConfig {
-    /// 用明确的目标 Workspace 名称构造配置；可执行文件取缺省 `herdr`。
-    pub fn new(workspace_name: impl Into<String>) -> Self {
-        Self {
-            workspace_name: workspace_name.into(),
-            backend: HerdrBackend::Tui,
-            executable: herdr_executable_by_default(),
-            app_executable: app_executable_by_default(),
-            core_executable: core_executable_by_default(),
-        }
-    }
-}
-
-fn herdr_executable_by_default() -> PathBuf {
-    PathBuf::from("herdr")
-}
-
-fn app_executable_by_default() -> PathBuf {
-    PathBuf::from("herdr-app")
-}
-
-fn core_executable_by_default() -> PathBuf {
-    PathBuf::from("hc")
-}
 
 /// Git 命令执行设置（`[git]` 段）。
 ///
@@ -656,6 +638,9 @@ pub struct SessionsConfig {
     /// 持久历史元数据位置；不保存当前登记、监听或倒计时。
     #[serde(default = "history_file_by_default")]
     pub history_file: PathBuf,
+    /// Last resort for native Resume, checked when the user chooses a record.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_resume_directory: Option<PathBuf>,
     /// 在线有效期秒数；缺省 10 秒。
     #[serde(default = "online_timeout_seconds_by_default")]
     pub online_timeout_seconds: SessionWindowSeconds,
@@ -668,6 +653,7 @@ impl Default for SessionsConfig {
     fn default() -> Self {
         Self {
             history_file: history_file_by_default(),
+            default_resume_directory: None,
             online_timeout_seconds: online_timeout_seconds_by_default(),
             offline_retention_seconds: offline_retention_seconds_by_default(),
         }
@@ -782,9 +768,9 @@ pub struct AppOperationBindings {
 }
 
 impl Operations {
-    pub fn selected(&self, backend: HerdrBackend) -> (&OperationBinding, &OperationBinding) {
-        match (backend, &self.app) {
-            (HerdrBackend::App, Some(app)) => (&app.start, &app.stop),
+    pub fn selected(&self, host: &AgentHostConfig) -> (&OperationBinding, &OperationBinding) {
+        match (host.active.as_str(), &self.app) {
+            ("app", Some(app)) => (&app.start, &app.stop),
             _ => (&self.start, &self.stop),
         }
     }
@@ -803,34 +789,55 @@ impl Config {
     pub fn load(path: &Path) -> anyhow::Result<Config> {
         let raw = FileStore::default().read_to_string(path)
             .with_context(|| format!("读取配置文件失败：{}", path.display()))?;
-        Self::from_toml_at(&raw, path)
+        Self::parse(&raw, path, false)
+            .with_context(|| format!("解析配置文件失败：{}", path.display()))
+    }
+
+    pub fn load_for_startup(path: &Path) -> anyhow::Result<Config> {
+        let raw = FileStore.read_to_string(path)
+            .with_context(|| format!("读取配置文件失败：{}", path.display()))?;
+        Self::parse(&raw, path, true)
             .with_context(|| format!("解析配置文件失败：{}", path.display()))
     }
 
     /// Parse a configuration with an explicit source file and resolve its startup paths.
     pub fn from_toml_at(raw: &str, source: &Path) -> anyhow::Result<Config> {
+        Self::parse(raw, source, false)
+    }
+
+    fn parse(raw: &str, source: &Path, persist: bool) -> anyhow::Result<Config> {
         let source = Roots::default().resolve(source, &std::env::current_dir()?)?;
         source.to_str().context("配置文件路径必须是 UTF-8")?;
         let base = source.parent().context("配置文件没有父目录")?;
-        let mut merged: toml::Table = toml::from_str(raw)?;
+        let merged: toml::Table = toml::from_str(raw)?;
         let local_file = merged.get("local_file").map(|value| -> anyhow::Result<PathBuf> {
             let path = value.as_str().context("local_file 必须是路径字符串")?;
             Roots::default().resolve(Path::new(path), base).context("解析 local_file 失败")
         }).transpose()?;
-        let mut files = vec![ConfigFile::from_source(&source, &merged)];
-        let mut local_keys = BTreeSet::new();
-        if let Some(path) = &local_file {
-            let raw = FileStore::default().read_to_string(path)
+        let mut main = migration::Source { path: &source, original: raw, table: merged };
+        let local_raw;
+        let mut local = if let Some(path) = &local_file {
+            local_raw = FileStore::default().read_to_string(path)
                 .with_context(|| format!("读取本机配置文件失败：{}", path.display()))?;
-            let local: toml::Table = toml::from_str(&raw)
+            let local: toml::Table = toml::from_str(&local_raw)
                 .with_context(|| format!("解析本机配置文件失败：{}", path.display()))?;
             if local.contains_key("local_file") {
                 anyhow::bail!("本机配置文件 {} 不能声明 local_file", path.display());
             }
-            files.push(ConfigFile::from_source(path, &local));
-            merge_local(&mut merged, local, "", &mut local_keys);
+            Some(migration::Source { path, original: &local_raw, table: local })
+        } else { None };
+        let changes = migration::prepare(&mut main, local.as_mut())?;
+        let mut merged = main.table;
+        let mut files = vec![ConfigFile::from_source(&source, &merged)];
+        let mut sources = vec![(main.path, raw)];
+        let mut local_keys = BTreeSet::new();
+        if let Some(local) = local {
+            sources.push((local.path, local.original));
+            files.push(ConfigFile::from_source(local.path, &local.table));
+            merge_local(&mut merged, local.table, "", &mut local_keys);
         }
         let (merged, roots) = keys::into_runtime(merged)?;
+        let implicit_direct = !merged.contains_key("agent_host");
         let mut config: Config = toml::Value::Table(merged).try_into().with_context(|| {
             if let Some(path) = &local_file {
                 format!("合并本机配置文件 {} 后的服务配置无效", path.display())
@@ -839,7 +846,7 @@ impl Config {
             }
         })?;
         config.validate()?;
-        config.local_file = local_file;
+        config.local_file = local_file.clone();
         let local_base = config.local_file.as_deref().and_then(Path::parent).unwrap_or(base);
         let base_for = |key: &str| if local_keys.contains(key) { local_base } else { base };
         config.roots = Roots::from_definitions(roots, |name| base_for(&keys::source_key(name)))
@@ -875,20 +882,46 @@ impl Config {
                 *path = roots.resolve(path, base_for(name)).with_context(|| format!("解析配置路径 {name} 失败"))?;
             }
         }
+        if let Some(path) = &mut config.sessions.default_resume_directory {
+            let name = "sessions.default_resume_directory";
+            *path = roots.resolve(path, base_for(name)).with_context(|| format!("解析配置路径 {name} 失败"))?;
+        }
         if let Some(path) = &mut config.zones.create_parent_directory {
             let name = "zones.create_parent_directory";
             *path = roots.resolve(path, base_for(name)).with_context(|| format!("解析配置路径 {name} 失败"))?;
         }
-        for (name, path) in [
-            ("core.herdr.executable", &mut config.herdr.executable),
-            ("core.herdr.app_executable", &mut config.herdr.app_executable),
-            ("core.herdr.core_executable", &mut config.herdr.core_executable),
-        ] {
-            *path = roots.command(path, base_for(name)).with_context(|| format!("解析配置路径 {name} 失败"))?;
+        if let Some(node) = &mut config.node {
+            *node = roots.command(node, base_for("core.node")).context("解析 core.node 失败")?;
+        }
+        {
+            let host = &mut config.agent_host;
+            migration::upgrade_entries(host);
+            let selected = host.implementations.get_mut(&host.active).expect("validated active host");
+            let key = view::field_key("core.agent_host.implementations", &host.active);
+            selected.entry = if implicit_direct {
+                roots.resolve(Path::new(&format!("${{core.roots.project}}/{DIRECT_ENTRY}")), base)
+                    .unwrap_or_else(|_| base.join(&selected.entry))
+            } else {
+                roots.resolve(&selected.entry, base_for(&format!("{key}.entry")))
+                    .map_err(|_| anyhow::anyhow!("{key}.entry 路径无效"))?
+            };
+            for field in ["executable", "app_executable", "core_executable"] {
+                if selected.entry.ends_with(APP_ENTRY) || selected.entry.ends_with(TUI_ENTRY) {
+                    if let Some(toml::Value::String(value)) = selected.config.get_mut(field) {
+                        anyhow::ensure!(!value.trim().is_empty(), "{key}.config.{field} 不能为空");
+                        let name = format!("{key}.config.{field}");
+                        *value = roots.command(Path::new(value), base_for(&name))
+                            .with_context(|| format!("解析配置路径 {name} 失败"))?.to_string_lossy().into_owned();
+                    }
+                }
+            }
         }
         if let Some(durable) = &mut config.pi_durable {
             let key = "core.chat.pi-durable.node";
-            durable.node = roots.command(&durable.node, base_for(key)).with_context(|| format!("解析配置路径 {key} 失败"))?;
+            durable.node = match &config.node {
+                Some(node) => node.clone(),
+                None => roots.command(&durable.node, base_for(key)).with_context(|| format!("解析配置路径 {key} 失败"))?,
+            };
             if let Some(native) = &mut durable.native_workflow {
                 let key = "core.chat.pi-durable.native_workflow.module";
                 native.module = roots.resolve(&native.module, base_for(key)).with_context(|| format!("解析配置路径 {key} 失败"))?;
@@ -900,12 +933,19 @@ impl Config {
                 *path = roots.resolve(path, base_for(key)).with_context(|| format!("解析配置路径 {key} 失败"))?;
             }
         }
+        if config.node.is_none() && let Some(durable) = &config.pi_durable {
+            config.node = Some(durable.node.clone());
+        }
+        if implicit_direct && config.node.is_none() { config.node = Some("node".into()); }
+        if persist {
+            migration::publish(&changes, &sources).context("迁移 core.herdr 失败")?;
+        }
         config.base_directory = base.to_path_buf();
         config.source = ConfigSource { files: files.into(), local_keys };
         Ok(config)
     }
 
-    fn validate(&mut self) -> anyhow::Result<()> {
+    fn validate(&self) -> anyhow::Result<()> {
         if let Some(durable) = &self.pi_durable
             && let Some(native) = &durable.native_workflow
         {
@@ -913,14 +953,14 @@ impl Config {
                 anyhow::bail!("[core.chat.pi-durable] native_workflow 需要 module 和独立的 data_directory。");
             }
         }
-        let name = self.herdr.workspace_name.trim();
-        if name.is_empty() {
-            anyhow::bail!(
-                "[core.herdr] workspace_name 不能为空或纯空白：必须在服务端配置中明确指定目标 Herdr Workspace。"
-            );
-        }
-        if name.len() != self.herdr.workspace_name.len() {
-            self.herdr.workspace_name = name.to_owned();
+        {
+            let host = &self.agent_host;
+            if host.active.trim().is_empty() {
+                anyhow::bail!("core.agent_host.active 必须指定实现名称");
+            }
+            if !host.implementations.contains_key(&host.active) {
+                anyhow::bail!("未注册选中的实现：{}", view::field_key("core.agent_host.implementations", &host.active));
+            }
         }
         Ok(())
     }
@@ -933,7 +973,7 @@ impl Config {
     #[cfg(test)]
     fn from_toml(raw: &str) -> anyhow::Result<Config> {
         let (table, _) = keys::into_runtime(toml::from_str(raw)?)?;
-        let mut config: Config = toml::Value::Table(table).try_into()?;
+        let config: Config = toml::Value::Table(table).try_into()?;
         config.validate()?;
         Ok(config)
     }
@@ -942,19 +982,6 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// 除 `[core.herdr]` 外的最小合法配置；用于观察 `[core.herdr]` 段本身的缺失与字段校验。
-    const BASE_CONFIG: &str = r#"
-core.server.listen_addr = "0.0.0.0:8787"
-
-[operations.start]
-script = 'C:\start.bat'
-working_directory = 'C:\work'
-
-[operations.stop]
-script = 'C:\stop.bat'
-working_directory = 'C:\work'
-"#;
 
     /// 旧配置（没有任何 `[mdns]` 段）必须仍能解析，且缺段等于默认启用、地址自动选择。
     const LEGACY_CONFIG: &str = r#"
@@ -968,8 +995,6 @@ working_directory = 'C:\work'
 script = 'C:\stop.bat'
 working_directory = 'C:\work'
 
-[core.herdr]
-workspace_name = 'bot-playground'
 "#;
 
     #[test]
@@ -1550,45 +1575,4 @@ workspace_name = 'bot-playground'
         );
     }
 
-    /// 目标 Workspace 没有代码缺省值：整个 `[core.herdr]` 段缺失时启动配置必须失败。
-    #[test]
-    fn config_without_herdr_section_is_rejected() {
-        let error = Config::from_toml(BASE_CONFIG).expect_err("[core.herdr] 缺失必须让启动配置失败");
-        assert!(
-            error.to_string().contains("herdr"),
-            "解析错误应指出缺失的段，实际：{error}"
-        );
-    }
-
-    /// 空串与纯空白都不是合法目标；合法值去掉首尾空白后按字面保存。
-    #[test]
-    fn herdr_workspace_name_must_be_explicit_and_non_blank() {
-        for literal in ["''", "'   '", "\"\\t\\n\"", "\" \\t \""] {
-            let raw = format!("{BASE_CONFIG}\n[core.herdr]\nworkspace_name = {literal}\n");
-            let error = Config::from_toml(&raw)
-                .err()
-                .unwrap_or_else(|| panic!("workspace_name = {literal} 必须让启动配置失败"));
-            assert!(
-                error.to_string().contains("workspace_name"),
-                "拒绝必须指出出错的字段，实际：{error}"
-            );
-        }
-
-        let raw = format!("{BASE_CONFIG}\n[core.herdr]\nworkspace_name = '  explicit-target  '\n");
-        let config = Config::from_toml(&raw).expect("合法显式名称必须可解析");
-        assert_eq!(config.herdr.workspace_name, "explicit-target");
-        assert_eq!(config.herdr.executable, PathBuf::from("herdr"));
-    }
-
-    /// 拼错 `[core.herdr]` 字段或段内未知字段必须明确失败，不能悄悄忽略。
-    #[test]
-    fn misspelled_herdr_field_is_rejected() {
-        let raw = format!("{BASE_CONFIG}\n[core.herdr]\nworkspace = 'bot-playground'\n");
-        let error = Config::from_toml(&raw).expect_err("写错的字段名必须导致解析失败");
-        assert!(
-            error.to_string().contains("unknown field")
-                && error.to_string().contains("`workspace`"),
-            "解析错误应指出未知字段名，实际：{error}"
-        );
-    }
 }

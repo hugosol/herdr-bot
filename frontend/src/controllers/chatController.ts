@@ -8,7 +8,7 @@
 
 import type { TaskSelection } from './taskController'
 
-export type ChatCreationStage = 'starting' | 'initializing' | 'submitting' | 'retrying' | 'succeeded' | 'failed'
+export type ChatCreationStage = 'starting' | 'initializing' | 'submitting' | 'succeeded' | 'failed'
 export type ChatFailureStage = 'workspace' | 'tab' | 'start' | 'submit'
 export type AgentStartOutcome = 'started' | 'not_started' | 'unknown'
 
@@ -29,13 +29,6 @@ export type ChatCreationFailure = {
   message: string
 }
 
-type ChatWorkspace = {
-  id: string
-  label: string
-  kind: 'Space' | 'Workspace'
-  degradation?: { reason: string; strategy: string }
-}
-
 export type ChatCreation = {
   id: string
   chatId?: string
@@ -43,14 +36,10 @@ export type ChatCreation = {
   zone: string
   taskId: string
   stage: ChatCreationStage
-  workspace?: ChatWorkspace
-  tabId?: string
-  paneId?: string
-  agentName?: string
   agentStartOutcome?: AgentStartOutcome
+  admissionTimedOut?: boolean
   inputSubmitted: boolean
-  inputOutcome?: 'not-submitted' | 'unknown'
-  retryReason?: string
+  inputOutcome?: 'not-submitted' | 'rejected' | 'unknown'
   failure?: ChatCreationFailure
 }
 
@@ -93,23 +82,10 @@ function isPreview(value: unknown): value is ChatPreview {
   )
 }
 
-const STAGES: ChatCreationStage[] = ['starting', 'initializing', 'submitting', 'retrying', 'succeeded', 'failed']
+const STAGES: ChatCreationStage[] = ['starting', 'initializing', 'submitting', 'succeeded', 'failed']
 const FAILURE_STAGES: ChatFailureStage[] = ['workspace', 'tab', 'start', 'submit']
 
-function isWorkspace(value: unknown): value is ChatWorkspace {
-  if (typeof value !== 'object' || value === null) return false
-  const workspace = value as Record<string, unknown>
-  const degradation = workspace.degradation
-  return isString(workspace.id) && isString(workspace.label) &&
-    (workspace.kind === 'Space' || workspace.kind === 'Workspace') &&
-    (degradation === undefined || (
-      typeof degradation === 'object' && degradation !== null &&
-      'reason' in degradation && isString(degradation.reason) &&
-      'strategy' in degradation && isString(degradation.strategy)
-    ))
-}
-
-function isCreation(value: unknown): value is ChatCreation {
+export function isCreation(value: unknown): value is ChatCreation {
   if (typeof value !== 'object' || value === null) return false
   const creation = value as Record<string, unknown>
   const failure = creation.failure
@@ -129,14 +105,10 @@ function isCreation(value: unknown): value is ChatCreation {
     isString(creation.taskId) &&
     isString(creation.stage) &&
     STAGES.includes(creation.stage as ChatCreationStage) &&
-    (creation.workspace === undefined || isWorkspace(creation.workspace)) &&
-    isNullableString(creation.tabId) &&
-    isNullableString(creation.paneId) &&
-    isNullableString(creation.agentName) &&
     (creation.agentStartOutcome === undefined || creation.agentStartOutcome === 'started' || creation.agentStartOutcome === 'not_started' || creation.agentStartOutcome === 'unknown') &&
+    (creation.admissionTimedOut === undefined || typeof creation.admissionTimedOut === 'boolean') &&
     typeof creation.inputSubmitted === 'boolean' &&
-    (creation.inputOutcome === undefined || creation.inputOutcome === 'not-submitted' || creation.inputOutcome === 'unknown') &&
-    (creation.stage !== 'retrying' || (creation.inputOutcome === 'not-submitted' && isString(creation.retryReason))) &&
+    (creation.inputOutcome === undefined || creation.inputOutcome === 'not-submitted' || creation.inputOutcome === 'rejected' || creation.inputOutcome === 'unknown') &&
     failureShape
   )
 }
@@ -196,9 +168,9 @@ export function createChat(input: {
   expectedName: string
   chatNameRule?: string
   input: string
+  skillArgs?: string
   sendInitialMessage?: boolean
   prompt?: string
-  workspaceTarget?: 'default' | 'current'
   retro?: NativeRecordSelector
 } & Partial<TaskSelection>): Promise<ChatResult<ChatCreation>> {
   return request('/api/chats', jsonInit('POST', input), isCreation)
@@ -655,8 +627,6 @@ export type NativeSessionRecord = {
   sessionFile?: string
   sourceTaskId?: string
   launchOptions?: HistoryLaunchOptions
-  originalWorkspaceId?: string
-  originalWorkspaceName?: string
 }
 
 export type HistoryLaunchOptions = {
@@ -669,9 +639,9 @@ export type HistoryLaunchOptions = {
     prompt?: string | null
   } | null
   zoneId?: string | null
-  workspaceTarget?: 'default' | 'current' | null
   chatNameRule?: string | null
   input?: string | null
+  skillArgs?: string
   sendInitialMessage?: boolean
   retro?: NativeRecordSelector | null
 }
@@ -682,8 +652,6 @@ export type HistoryChat = {
   title?: string | null
   agentType?: string | null
   cwd?: string | null
-  originalWorkspaceId?: string | null
-  originalWorkspaceName?: string | null
   sourceTaskId?: string | null
   launchOptions?: HistoryLaunchOptions | null
   nameFromZone?: boolean | null
@@ -715,6 +683,7 @@ export async function saveChatMemo(chatId: string, memo: string): Promise<string
 export type ChatResumeResult = {
   failed: boolean
   message: string
+  stages?: string
 }
 
 export async function resumeChat(record: NativeRecordSelector): Promise<ChatResumeResult> {
@@ -727,7 +696,17 @@ export async function resumeChat(record: NativeRecordSelector): Promise<ChatResu
   if (response.ok && outcome !== 'restored' && outcome !== 'unconfirmed') {
     throw new Error('unconfirmed outcome')
   }
-  return { failed: !response.ok || outcome !== 'restored', message: body.message }
+  const start = 'agentStartOutcome' in body ? body.agentStartOutcome : undefined
+  const admitted = outcome === 'restored' || ('stage' in body && body.stage === 'focus')
+  const admission = admitted ? 'Chat 已接入' : start === 'not_started' ? '未接入'
+    : 'admissionTimedOut' in body && body.admissionTimedOut === true ? 'Chat 接入超时' : 'Chat 接入未确认'
+  const stages = start === 'started' || start === 'not_started' || start === 'unknown'
+    ? `${startLabel(start)}；${admission}；恢复不重发初始指示。${'admissionTimedOut' in body && body.admissionTimedOut === true ? '请检查终端和 connect-bot 扩展。' : ''}` : undefined
+  return { failed: !response.ok || outcome !== 'restored', message: body.message, stages }
+}
+
+export function startLabel(start?: AgentStartOutcome) {
+  return start === 'started' ? 'agent 已启动' : start === 'not_started' ? 'agent 未启动' : 'agent 启动未确认'
 }
 
 export type ChiefOpenResult =

@@ -36,7 +36,6 @@ async function createInPage(page: Page, zone: string) {
   await page.getByTestId('tab-files').click()
   await zoneRowFor(page, zone).getByTestId('zone-create-chat').click()
   const dialog = page.getByTestId('chat-creation-dialog')
-  await dialog.locator('#chat-workspace-target').selectOption('default')
   await dialog.getByTestId('chat-input').fill('/settings')
   await dialog.getByTestId('chat-create-submit').click()
   return dialog

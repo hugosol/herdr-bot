@@ -10,6 +10,9 @@ use super::{ActionChain, Clock, Invocation, Rule, Timing, clock::SystemClock, do
 pub(crate) struct Runtime {
     pub(super) path: PathBuf,
     pub(super) edit: Mutex<()>,
+    // Last completed invocation per rule, including any ordered fallback launches.
+    // The creation table remains authoritative for the individual results.
+    pub(super) latest_chat_launches: Mutex<BTreeMap<String, Arc<[String]>>>,
     sender: OnceLock<mpsc::UnboundedSender<Replacement>>,
 }
 
@@ -18,6 +21,7 @@ impl Runtime {
         Self {
             path: config_directory.join("meta-data").join("triggers.json"),
             edit: Mutex::new(()),
+            latest_chat_launches: Mutex::default(),
             sender: OnceLock::new(),
         }
     }

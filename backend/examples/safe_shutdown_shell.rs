@@ -47,8 +47,16 @@ impl herdr_bot::PowerOff for RecordingPowerOff {
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let (config_path, fails) = arguments()?;
-    let config = herdr_bot::Config::load(&config_path)?;
+    let config = herdr_bot::Config::load_for_startup(&config_path)?;
 
+    let sessions = Arc::new(herdr_bot::sessions::SessionsState::with_policy(
+        config.sessions.policy(),
+    ));
+    let power_off = Arc::new(RecordingPowerOff {
+        calls: AtomicUsize::new(0),
+        fails,
+    });
+    let (app, state) = herdr_bot::try_app_with_state(&config, power_off, Arc::clone(&sessions))?;
     let listener = tokio::net::TcpListener::bind(&config.listen_addr)
         .await
         .with_context(|| format!("绑定监听地址失败：{}", config.listen_addr))?;
@@ -75,14 +83,7 @@ async fn main() -> anyhow::Result<()> {
     );
     println!("[herdr-bot] 监听：http://{local_addr}/");
 
-    let sessions = Arc::new(herdr_bot::sessions::SessionsState::with_policy(
-        config.sessions.policy(),
-    ));
-    let power_off = Arc::new(RecordingPowerOff {
-        calls: AtomicUsize::new(0),
-        fails,
-    });
-    let (app, state) = herdr_bot::app_with_state(&config, power_off, Arc::clone(&sessions));
+
     state.attach_listener(&listener).context("登记服务地址失败")?;
     herdr_bot::sessions::spawn_expiry_scan(sessions, Arc::clone(&state.shutdown));
 

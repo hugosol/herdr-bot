@@ -11,6 +11,7 @@ import os from 'node:os'
 import net from 'node:net'
 import { createServer, type RequestListener } from 'node:http'
 import { randomInt } from 'node:crypto'
+import { launchReceiver } from './launchReceiver'
 import path from 'node:path'
 import readline from 'node:readline'
 import { fileURLToPath } from 'node:url'
@@ -133,6 +134,9 @@ export async function retireChat(server: E2EServer, connection: ChatConnection):
 }
 
 export async function registerChat(server: E2EServer, sessionId: string, data: object): Promise<ChatConnection> {
+  const directory = path.join(path.dirname(server.configPath), 'herdr')
+  const controlled = 'launch' in data && !('inputPort' in data) && fs.existsSync(path.join(directory, 'input_port.txt'))
+  if (controlled) data = { ...data, inputPort: Number(fs.readFileSync(path.join(directory, 'input_port.txt'), 'utf8')) }
   const response = await fetch(`${server.baseURL}/api/sessions/events`, {
     method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ kind: 'register', sessionId, data: { forkSources: [{ kind: 'root', sessionId }], ...data } }),
@@ -140,6 +144,7 @@ export async function registerChat(server: E2EServer, sessionId: string, data: o
   if (!response.ok) throw new Error(`Chat registration rejected: ${response.status} ${await response.text()}`)
   const { chatId, token } = await response.json()
   if (typeof chatId !== 'string' || typeof token !== 'string') throw new Error('Missing registration credentials')
+  if (controlled) fs.appendFileSync(path.join(directory, 'chat-registrations.jsonl'), JSON.stringify({ sessionId, chatId, token }) + '\n', { mode: 0o600 })
   return { chatId, token }
 }
 
@@ -259,13 +264,19 @@ function writeConfig(
   cwd: string,
 ): string {
   const configPath = path.join(directory, 'herdr-bot.toml')
-  const herdrLines = ['[core.herdr]', `workspace_name = '${herdr.workspaceName}'`]
-  if (herdr.executable !== undefined) {
-    herdrLines.push(`executable = '${herdr.executable}'`)
-  }
+  const command = herdr.executable ?? 'unused-herdr.exe'
+  const herdrLines = [
+    '[core.agent_host]',
+    "active = 'tui'",
+    `implementations.tui.entry = '${path.join(repoRoot, 'agent-host', 'herdr-tui', 'index.mts')}'`,
+    `implementations.tui.config = { workspace_name = '${herdr.workspaceName}', executable = '${command}' }`,
+    `implementations.app.entry = '${path.join(repoRoot, 'agent-host', 'herdr-app', 'index.mts')}'`,
+    `implementations.app.config = { workspace_name = '${herdr.workspaceName}', app_executable = '${command}', core_executable = '${command}' }`,
+  ]
   fs.writeFileSync(
     configPath,
     [
+      `core.node = '${process.execPath}'`,
       `core.server.listen_addr = "${listenAddr}"`,
       `local_file = '${localConfigName}'`,
       `static_directory = '${path.join(repoRoot, 'backend', 'static')}'`,
@@ -431,6 +442,7 @@ async function startServerImpl(options: StartServerOptions, listenAddr: string):
   const metadataFile = path.join(directory, 'task-options.toml')
   const herdrDirectory = path.join(directory, 'herdr')
   let herdrExecutable: string | undefined
+  let receiver: Awaited<ReturnType<typeof startLoopbackHttpServer>> | undefined
   let running: ServerProcess | null = null
 
   const cwd = options.separateCwd ? path.join(directory, 'process-cwd') : directory
@@ -457,6 +469,8 @@ async function startServerImpl(options: StartServerOptions, listenAddr: string):
         )
       }
       fs.mkdirSync(herdrDirectory, { recursive: true })
+      receiver = await startLoopbackHttpServer(launchReceiver(herdrDirectory))
+      fs.writeFileSync(path.join(herdrDirectory, 'input_port.txt'), new URL(receiver.baseURL).port)
       herdrExecutable = path.join(herdrDirectory, 'herdr-fixture.exe')
       fs.copyFileSync(herdrFixtureBinary, herdrExecutable)
       fs.writeFileSync(
@@ -617,6 +631,8 @@ async function startServerImpl(options: StartServerOptions, listenAddr: string):
 
   async function cleanup() {
     await stop()
+    await receiver?.close()
+    receiver = undefined
     if (process.platform === 'win32' && herdrExecutable !== undefined) {
       // taskkill /T can miss an identity reader spawned while it snapshots the
       // tree. The backend is now stopped, so no new readers can appear. Reap

@@ -37,7 +37,9 @@ impl Drop for Panel {
     fn drop(&mut self) { let _ = self.child.kill(); let _ = self.child.wait(); }
 }
 fn configure(root: &Path, herdr: &HerdrFixture) {
+    herdr.set_workspaces(json!([{"workspace_id":"w-target","label":root.file_name().unwrap().to_str().unwrap()}]));
     fs::write(root.join("panel.toml"), format!(r#"core.server.listen_addr = '127.0.0.1:0'
+core.node = 'node'
 [operations.start]
 script = 'unused.bat'
 working_directory = '.'
@@ -46,9 +48,10 @@ script = 'unused.bat'
 working_directory = '.'
 [mdns]
 enabled = false
-[core.herdr]
-workspace_name = 'bot-playground'
-executable = '{}'
+[core.agent_host]
+active = 'tui'
+implementations.tui.entry = '{}'
+implementations.tui.config = {{ workspace_name = 'bot-playground', executable = '{}' }}
 [zones]
 registry_file = 'zones.json'
 [tasks]
@@ -58,7 +61,7 @@ metadata_file = 'options.toml'
 directory = 'suites'
 [sessions]
 history_file = 'history.json'
-"#, herdr.executable().display())).unwrap();
+"#, std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("agent-host/herdr-tui/index.mts").display(), herdr.executable().display())).unwrap();
 }
 fn catalog(root: &Path, agent: &str, revision: &str, trigger: bool) {
     let mut text = format!("{}[[agents]]\nid = '{agent}'\nlabel = 'Agent'\n[[models]]\nid = 'default'\nlabel = 'Default'\n", if trigger { "" } else { "skills = []\n" });
@@ -164,6 +167,7 @@ fn assert_suite_args(agent: &str, args: &[Value], suite: &Path, root: &Path, rev
 }
 
 #[tokio::test]
+// AH20: the original Suite ID uses its current resources, without initial actions.
 async fn restore_uses_frozen_model_and_suite_id_with_current_resources() {
     for agent in ["pi","omp"] {
         let root = TempDir::new("source latest environment");
@@ -203,7 +207,7 @@ async fn restore_uses_frozen_model_and_suite_id_with_current_resources() {
         let initial_args = initial.iter().find(|c| c["kind"] == "agent_start").unwrap()["args"].as_array().unwrap();
         assert_eq!(initial_args[..4], ["--model","provider/launch-model","--thinking","high"]);
         assert_suite_args(agent, &initial_args[4..], &old_suite_entry, root.path(), "old");
-        assert_eq!(common::prompt_body(initial.iter().find(|c| c["kind"] == "agent_prompt").unwrap()),"/skill:start-only INITIAL ONLY\n\nUSER INPUT");
+        assert_eq!(initial.iter().find(|c| c["kind"] == "connect_input").unwrap()["input"],json!({"name":"start-only","args":"","instructions":"INITIAL ONLY\n\nUSER INPUT"}));
         preset["name"] = json!("Source A renamed");
         preset["suite"] = json!(format!("current-suite-{agent}"));
         preset["model"] = json!("default");
@@ -226,7 +230,7 @@ async fn restore_uses_frozen_model_and_suite_id_with_current_resources() {
         assert_eq!(result["outcome"],"restored");
         let calls = herdr.calls();
         let resumed = &calls[offset..];
-        assert!(!resumed.iter().any(|c| c["kind"] == "agent_prompt" || c["kind"] == "agent_input"));
+        assert!(!resumed.iter().any(|c| c["kind"] == "connect_input" || c["kind"] == "agent_input"));
         let starts: Vec<_> = resumed.iter().filter(|c| c["kind"] == "agent_start").collect();
         assert_eq!(starts.len(), 1);
         let args = starts[0]["args"].as_array().unwrap();
@@ -242,7 +246,7 @@ async fn restore_uses_frozen_model_and_suite_id_with_current_resources() {
         rows["chats"].as_array_mut().unwrap().push(json!({"chatId":"legacy-with-source","firstRecordedAt":123}));
         rows["sessions"].as_array_mut().unwrap().push(json!({"chatId":"legacy-with-source","sessionId":legacy_id,
             "sessionName":"Legacy","agentType":agent,"cwd":root.path(),"sessionFile":legacy_file,"firstRecordedAt":123,
-            "sourceTaskId":id,"originalWorkspaceId":result["target"]["workspaceId"]}));
+            "sourceTaskId":id}));
         fs::write(history_file, json!(rows).to_string()).unwrap();
         let offset = herdr.calls().len();
         let legacy = post(&panel, "/api/chats/resume", chat_selection("legacy-with-source", legacy_id, agent)).await;
@@ -250,7 +254,7 @@ async fn restore_uses_frozen_model_and_suite_id_with_current_resources() {
         let calls = herdr.calls();
         let args = calls[offset..].iter().find(|call| call["kind"] == "agent_start").unwrap()["args"].as_array().unwrap();
         assert_suite_args(agent, &args[..args.len() - 2], &current_suite_entry, root.path(), "current");
-        assert!(!calls[offset..].iter().any(|call| call["kind"] == "agent_prompt" || call["kind"] == "agent_input"));
+        assert!(!calls[offset..].iter().any(|call| call["kind"] == "connect_input" || call["kind"] == "agent_input"));
     }
 }
 
@@ -260,7 +264,6 @@ async fn manual_agent_and_suite_overrides_survive_switch_and_restart() {
     let herdr = HerdrFixture::new("manual launch options herdr");
     configure(root.path(), &herdr);
     catalog(root.path(), "omp", "saved", true);
-    herdr.set_workspaces(json!([{"workspace_id":"w-target","label":"bot-playground"}]));
     let suites = root.path().join("suites");
     common::write_suite(&suites, "saved-omp", json!({"name":"Saved","harness":"omp"}));
     let pi = common::write_suite(&suites, "chosen-pi", json!({
@@ -331,11 +334,11 @@ async fn manual_agent_and_suite_overrides_survive_switch_and_restart() {
         let row = rows["sessions"].as_array().unwrap().iter().find(|row| row["chatId"] == chat.chat_id).unwrap();
         assert_eq!(row["sourceTaskId"], source);
         assert_eq!(done["inputSubmitted"], send);
-        assert_eq!(calls[offset..].iter().any(|call| call["kind"] == "agent_prompt"), send);
+        assert_eq!(calls[offset..].iter().any(|call| call["kind"] == "connect_input"), send);
         let mut expected = json!({"agent":"pi","taskType":"normal","role":"standalone","sendInitialMessage":send,
             "trigger":{"model":"pi-model","thinking":"high","skill":null,"prompt":"INITIAL ONLY"},
-            "providerModel":"provider/launch-model","suite":suite,"zoneId":"chat-zone","workspaceName":"bot-playground",
-            "workspaceTarget":"default","chatNameRule":"{agent} {chat.no}","origin":{"kind":"task"}});
+            "providerModel":"provider/launch-model","suite":suite,"zoneId":"chat-zone",
+            "chatNameRule":"{agent} {chat.no}","origin":{"kind":"task"}});
         if let Some(input) = input { expected["input"] = json!(input); }
         assert_eq!(row["launchOptions"], expected);
         let listed = history(&panel, index + 1).await;
@@ -375,7 +378,7 @@ async fn manual_agent_and_suite_overrides_survive_switch_and_restart() {
     assert_eq!(started["args"], expected_args("pi", json!(["--model","provider/launch-model","--thinking","high",
         "--no-extensions","--extension",root.path().join("pi-fixed-effective.ts"),"--extension",root.path().join("pi-b-effective.ts"),
         "--extension",root.path().join("pi-connect-bot-effective.ts"),"--session",file])));
-    assert!(!calls[offset..].iter().any(|call| call["kind"] == "agent_prompt" || call["kind"] == "agent_input"));
+    assert!(!calls[offset..].iter().any(|call| call["kind"] == "connect_input" || call["kind"] == "agent_input"));
     assert_eq!(fs::read(&history_path).unwrap(), before);
 }
 
@@ -468,7 +471,7 @@ async fn entrypoint_case(agent: &str, broken: &str, failure: &str) {
     let calls = herdr.calls();
     let resumed = &calls[before..];
     assert_eq!(resumed.iter().find(|c| c["kind"] == "agent_start").unwrap()["args"], expected_args(agent, json!(["--model","provider/launch-model","--thinking","high","--no-extensions","--extension",root.path().join(format!("{agent}-{valid}-valid.ts")),"--extension",root.path().join(format!("{agent}-connect-bot-valid.ts")),if agent == "omp" {"--resume"} else {"--session"},file])));
-    assert!(!resumed.iter().any(|c| c["kind"] == "agent_prompt" || c["kind"] == "agent_input"));
+    assert!(!resumed.iter().any(|c| c["kind"] == "connect_input" || c["kind"] == "agent_input"));
 }
 
 // Both optional files disappear, but connect-bot stays in the launch command.
@@ -502,7 +505,7 @@ async fn connect_only_explicit_environment_still_requires_admission() {
         let launch_records = common::read_json_lines(&herdr.path().join("tab-launches.jsonl"));
         let launch = launch_records.last().unwrap();
         let report = json!({"kind":"launch_identity","sessionId":"native-empty-explicit","data":{
-            "launchId":launch["launch"],"targetId":launch["target"],"agentType":agent,"cwd":root.path(),"pid":43127,"sessionFile":file
+            "launchId":launch["launch"],"agentType":agent,"cwd":root.path(),"pid":common::read_json_lines(&herdr.path().join("started.jsonl"))[1]["pid"],"sessionFile":file
         }});
         let reply = post_json_over_tcp(addr, "/api/sessions/events", &report.to_string()).await;
         assert_eq!(reply.status, 200, "{}", reply.body);
@@ -565,7 +568,7 @@ async fn invalid_model_or_initial_skill_does_not_block_environment_restoration()
             assert_eq!(result["outcome"],"restored");
             let calls = herdr.calls();
             let calls = &calls[offset..];
-            assert!(!calls.iter().any(|c| c["kind"] == "agent_prompt"));
+            assert!(!calls.iter().any(|c| c["kind"] == "connect_input"));
             assert_eq!(calls.iter().find(|c| c["kind"] == "agent_start").unwrap()["args"],expected_args(agent, json!(["--model","provider/launch-model","--thinking","high","--no-extensions","--extension",root.path().join(format!("{agent}-fixed-valid.ts")),"--extension",root.path().join(format!("{agent}-b-valid.ts")),"--extension",root.path().join(format!("{agent}-connect-bot-valid.ts")),if agent == "omp" {"--resume"} else {"--session"},file])));
             let preview = post(&panel,"/api/chats/preview",json!({"zone":zone,"taskId":id})).await;
             let before = herdr.calls().len();
@@ -600,8 +603,7 @@ async fn intake_orders_and_concurrent_writes_preserve_each_chats_source_time_and
         let source_a = saved["tasks"][0]["id"].as_str().unwrap();
         let saved = post(&panel, "/api/tasks", task("omp", "Same display name")).await;
         let source_b = saved["tasks"][1]["id"].as_str().unwrap();
-        let external_data = json!({"cwd":root.path(),"sessionName":"Same name","agentType":"omp","sessionFile":manual_file,
-            "originalWorkspaceId":"w-target"});
+        let external_data = json!({"cwd":root.path(),"sessionName":"Same name","agentType":"omp","sessionFile":manual_file});
         let mut forged = external_data.clone();
         forged["sourceTaskId"] = json!(source_b);
         let reply = post_json_over_tcp(panel.addr, "/api/sessions/events", &json!({"kind":"register","sessionId":id,"data":forged}).to_string()).await;
@@ -623,7 +625,7 @@ async fn intake_orders_and_concurrent_writes_preserve_each_chats_source_time_and
                     "native_session_gate":{"wait_for_file":release,"timeout_ms":10000}}));
                 let pending = accept_creation(&panel, zone, source_a).await;
                 assert!(common::wait_until(Duration::from_secs(5), || herdr.calls().iter().any(|c| c["kind"] == "agent_get")).await);
-                assert!(!herdr.calls().iter().any(|c| c["kind"] == "agent_prompt"));
+                assert!(!herdr.calls().iter().any(|c| c["kind"] == "connect_input"));
                 let manual = ChatCredentials::register(panel.addr, manual_id, external_data).await;
                 fs::write(&release, b"release").unwrap();
                 finish_creation(&panel, &pending).await;
@@ -670,7 +672,7 @@ async fn intake_orders_and_concurrent_writes_preserve_each_chats_source_time_and
             expected.extend([json!("--extension"), json!(root.path().join("omp-connect-bot-merge.ts")), json!("--resume"), json!(file)]);
             assert_eq!(start["args"], json!(expected));
             assert_eq!(herdr.chat_registration(id).chat_id, chat.chat_id);
-            assert!(!calls[offset..].iter().any(|call| call["kind"] == "agent_prompt"));
+            assert!(!calls[offset..].iter().any(|call| call["kind"] == "connect_input"));
         }
         assert_eq!(read(&panel, "/api/chats/history").await, before);
         assert_eq!(fs::read(&file).unwrap(), original_native);
@@ -681,6 +683,7 @@ async fn intake_orders_and_concurrent_writes_preserve_each_chats_source_time_and
 // Migrated history, external admission, and a deleted Task all require the
 // mandatory connection without guessing a source from the title or cwd.
 #[tokio::test]
+// AH20: missing launch options preserve mandatory admission on legacy fallback.
 async fn missing_source_and_deleted_task_load_only_connect_bot_without_guessing() {
     for agent in ["pi", "omp"] {
         for scenario in ["migrated", "external", "deleted"] {
@@ -696,11 +699,10 @@ async fn missing_source_and_deleted_task_load_only_connect_bot_without_guessing(
             let chat_id = if scenario == "external" {
                 ChatCredentials::register(panel.addr, id, json!({
                     "sessionName":"Same name","agentType":agent,"cwd":root.path(),"sessionFile":file,
-                    "originalWorkspaceId":"w-target"
                 })).await.chat_id
             } else {
                 let mut record = json!({"chatId":"migrated-chat","sessionId":id,"sessionName":"Same name","agentType":agent,
-                    "cwd":root.path(),"firstRecordedAt":123,"originalWorkspaceId":"w-target","sessionFile":file});
+                    "cwd":root.path(),"firstRecordedAt":123,"sessionFile":file});
                 if scenario == "deleted" {
                     record["sourceTaskId"] = json!(source);
                     let reply = request_json_over_tcp(panel.addr, "DELETE", &format!("/api/tasks/{source}"), None).await;
@@ -733,7 +735,7 @@ async fn missing_source_and_deleted_task_load_only_connect_bot_without_guessing(
             assert_eq!(calls[offset..].iter().find(|c| c["kind"] == "agent_start").unwrap()["args"],
                 json!(["--extension",root.path().join(format!("{agent}-connect-bot-discovery.ts")),
                     if agent == "omp" { "--resume" } else { "--session" }, file]), "{agent}/{scenario}");
-            assert!(!calls[offset..].iter().any(|c| c["kind"] == "agent_prompt"));
+            assert!(!calls[offset..].iter().any(|c| c["kind"] == "connect_input"));
             assert_eq!(fs::read(root.path().join("history.json")).unwrap(), before);
         }
     }
@@ -742,9 +744,8 @@ async fn missing_source_and_deleted_task_load_only_connect_bot_without_guessing(
 // Public reads must not initialize or enrich storage. The migrated fixture
 // has no source, no name_from_zone, and no Task or zone files.
 // Compare bytes AND modification time across requests and actual process restarts;
-// transient Workspace labels may change, but the persisted stable ID must not.
 #[tokio::test]
-async fn history_reads_only_resolve_workspace_names_without_any_persistent_enrichment() {
+async fn history_reads_are_independent_of_herdr_without_persistent_enrichment() {
     let root = TempDir::new("history read integrity");
     let herdr = HerdrFixture::new("history read integrity herdr");
     configure(root.path(), &herdr);
@@ -754,7 +755,7 @@ async fn history_reads_only_resolve_workspace_names_without_any_persistent_enric
     let bytes = serde_json::to_vec_pretty(&json!({"version":1,
         "chats":[{"chatId":"migrated-independent-chat","firstRecordedAt":123,"memo":"  unchanged\n备注  "}],
         "sessions":[{"chatId":"migrated-independent-chat","sessionId":"native-independent-001","sessionName":"Same name",
-            "agentType":"pi","cwd":root.path(),"firstRecordedAt":123,"originalWorkspaceId":"w-stable"}]
+            "agentType":"pi","cwd":root.path(),"firstRecordedAt":123}]
     })).unwrap();
     fs::write(&history_file, &bytes).unwrap();
     let modified = fs::metadata(&history_file).unwrap().modified().unwrap();
@@ -770,8 +771,8 @@ async fn history_reads_only_resolve_workspace_names_without_any_persistent_enric
             let row = &view["sessions"][0];
             assert_eq!(row["chatId"], "migrated-independent-chat");
             assert_eq!(row["records"][0]["sessionId"], "native-independent-001");
-            assert_eq!(row["records"][0]["originalWorkspaceId"], "w-stable");
-            assert_eq!(row["records"][0]["originalWorkspaceName"], json!(label));
+            assert!(row["records"][0].get("originalWorkspaceId").is_none());
+            assert!(row["records"][0].get("originalWorkspaceName").is_none());
             assert_eq!(row["memo"], "  unchanged\n备注  ");
             assert!(row["records"][0].get("sourceTaskId").is_none());
             assert_eq!(fs::read(&history_file).unwrap(), bytes);
@@ -955,7 +956,7 @@ async fn resume_distinguishes_snapshot_failures_from_legacy_degradation() {
                 assert_eq!(starts.len(), 1);
                 assert_eq!(starts[0]["args"], expected);
                 assert_eq!(resume_calls.iter().filter(|call| call["kind"] == "tab_create").count(), 1);
-                assert!(!resume_calls.iter().any(|call| call["kind"] == "agent_prompt" || call["kind"] == "agent_input"));
+                assert!(!resume_calls.iter().any(|call| call["kind"] == "connect_input" || call["kind"] == "agent_input"));
             }
             let offset = herdr.calls().len();
             let rejected = post_json_over_tcp(panel.addr, "/api/chats", &json!({"zone":zone,"taskId":source,"chatNo":preview["chatNo"],"input":"do not start"}).to_string()).await;

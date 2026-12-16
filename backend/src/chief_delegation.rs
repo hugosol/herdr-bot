@@ -524,8 +524,7 @@ async fn prepare(state: &AppState, request: DispatchRequest, target: Target, id:
         return Err(rejected("chat-name-required", "命名规则必须生成有效单行名称。"));
     }
     let fixed = &task.trigger.prompt;
-    let skill = preset.trigger.native_skill.as_deref();
-    let prompt = state.prompts.chief_delegated_task(fixed, skill, &crate::prompts::ChiefDelegationContext {
+    let prompt = state.prompts.chief_delegated_task(fixed, &crate::prompts::ChiefDelegationContext {
         id,
         bot_id: &request.bot_id,
         chief_chat_id: &request.chat_id,
@@ -673,12 +672,12 @@ async fn start_task_job(state: AppState, prepared: Prepared, view: ChatCreationV
             Arc::clone(&job),
             prepared.facts.task,
             prepared.preset,
-            crate::herdr::placement::Scenario::ChiefDelegatedTask { cwd: &prepared.facts.cwd },
+            &prepared.facts.cwd,
             chats::CreationSelection {
                 send_initial_message: true,
                 zone_id: prepared.facts.request.zone_id,
-                workspace_target: None,
                 input: None,
+                skill_args: None,
                 file_inputs: Vec::new(),
                 retro_input: None,
                 retro: None,
@@ -781,7 +780,7 @@ pub(crate) async fn prepare_native(state: &AppState, chat_id: &str, args: Native
         let message = format!("Bot：{bot}\n类型：Map型·发起流程\nMap：{}\n管理者 Task：{} ({})\n管理者执行位置：{location}\n\n业务输入：\n{business}",
             escaped(&checked.run.map.title), escaped(&checked.task.name), escaped(&checked.task.id));
         let mut plan = json!({"kind":"map","title":title,"message":message,"map":file,
-            "definition":crate::pi_durable::native::map_definition(checked.run.map),"request":input.input,
+            "definition":crate::pi_durable::native::map_definition(checked.run.map, &checked.run.zone_bindings),"request":input.input,
             "zoneId":options.zone,"managerTaskId":options.manager_task_id,
             "cwd":config.cwd,"model":{"provider":provider,"modelId":model_id},"instructions":config.prompt,"thinkingLevel":config.thinking});
         if !input.parameters.is_empty() { plan["parameters"] = json!(input.parameters); }

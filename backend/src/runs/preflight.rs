@@ -42,7 +42,6 @@ pub(crate) struct RunPreflightRequest {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct RunPreflight {
-    pub workspace_name: String,
     #[serde(skip)]
     pub naming: super::RunNaming,
     #[serde(skip)]
@@ -306,10 +305,6 @@ pub(super) async fn check_source(state: &crate::AppState, root: DefinitionRoot<'
     }
     if !issues.is_empty() { return Err(PreflightFailure(issues)); }
     let zone = manager_zone.expect("valid manager zone when no issues");
-    let workspace_name = if durable { String::new() } else { crate::herdr::placement::root_map_workspace_name(zone).unwrap_or_default() };
-    if !durable && workspace_name.is_empty() {
-        return Err(PreflightFailure(vec![PreflightIssue::new("workspace-name-unavailable", "manager", "管理者 zone 没有可推导的目录名称；请选择有目录名的 zone。")]));
-    }
     // Reading the field is intentional: it is accepted verbatim, with no input
     // quality gate or rewriting into node.input / Task.prompt.
     let _ = &input.user_input;
@@ -327,5 +322,5 @@ pub(super) async fn check_source(state: &crate::AppState, root: DefinitionRoot<'
         map_path: vec![map.title.clone()],
         node_titles: map.nodes.iter().map(|(id, node)| (id.clone(), node.0.title.clone())).collect(),
     };
-    Ok(RunPreflight { workspace_name, naming, map, zone_bindings, map_source })
+    Ok(RunPreflight { naming, map, zone_bindings, map_source })
 }

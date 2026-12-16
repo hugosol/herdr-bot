@@ -7,7 +7,10 @@ autotests = false
 description = "herdr-bot 主界面后端：Axum 服务，提供打包页面与固定脚本操作"
 
 [dependencies]
+aes-gcm = "0.10"
 anyhow = "1"
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
 axum = "0.8"
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 chrono-tz = "0.10"
@@ -36,6 +39,8 @@ windows-sys = { version = "0.61", features = [
     "Win32_Security",
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_JobObjects",
+    "Win32_System_Kernel",
+    "Wdk_System_Threading",
     "Win32_System_Shutdown",
     "Win32_System_Threading",
     "Win32_System_WindowsProgramming",
@@ -49,7 +54,7 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "io-ut
 tower = { version = "0.5", features = ["util"] }
 
 [target.'cfg(windows)'.dev-dependencies]
-windows-sys = { version = "0.61", features = ["Win32_System_Diagnostics_Debug", "Win32_System_Kernel"] }
+windows-sys = { version = "0.61", features = ["Win32_System_Diagnostics_Debug"] }
 
 # Test source belongs to its domain; target names remain stable for focused runners.
 

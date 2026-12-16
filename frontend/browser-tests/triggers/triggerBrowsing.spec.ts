@@ -186,7 +186,7 @@ test('creates Trigger rules from an empty list using the shared editor without d
   }
 })
 
-test('edits and reloads Trigger rules without dispatching them', async ({ page, request }, testInfo) => {
+test('AH19 edits and reloads Trigger rules without dispatching them', async ({ page, request }, testInfo) => {
   const server = await startServer({ separateCwd: true, herdr: {} })
   try {
     const root = path.dirname(server.configPath)
@@ -215,7 +215,13 @@ test('edits and reloads Trigger rules without dispatching them', async ({ page, 
     fs.writeFileSync(path.join(mapDirectory, 'diagram.json'), JSON.stringify({ title: 'Diagram', description: '', nodes: {} }))
     fs.mkdirSync(path.dirname(triggerFile), { recursive: true })
     const rules = [
-      { id: 'edit-me', enabled: false, condition: { type: 'startup' }, action: { type: 'call_bot', bot_id: 'first', zone_id: 'work', input: 'original input', file_inputs: [] }, fallbacks: [] },
+      { id: 'edit-me', enabled: false, condition: { type: 'startup' }, action: { type: 'call_bot', bot_id: 'first', zone_id: 'work', input: 'original input', file_inputs: [] }, fallbacks: [
+        { on: { domain: 'chat', error: 'AgentStartRejected' }, action: {
+          type: 'call_bot', bot_id: 'first', zone_id: 'work', input: 'backup input', file_inputs: [],
+          task_launch: { agent: 'omp', suite: null, model: 'default', thinking: 'default', skill: null,
+            prompt: 'independent fallback', chatNameRule: 'Backup {chat.no}' },
+        } },
+      ] },
       { id: 'read-message', enabled: false, condition: { type: 'startup' }, action: { type: 'send_message', target: { type: 'current_chief' }, input: 'original chief message' }, fallbacks: [] },
     ]
     const original = JSON.stringify(rules)
@@ -227,6 +233,9 @@ test('edits and reloads Trigger rules without dispatching them', async ({ page, 
     const panel = page.getByRole('tabpanel', { name: 'trigger', exact: true })
     await panel.getByRole('button', { name: 'edit-me', exact: true }).click()
     const detail = panel.getByRole('region', { name: 'edit-me', exact: true })
+    const fallbacks = detail.getByRole('list', { name: '有序降级' })
+    await expect(fallbacks).toContainText('independent fallback')
+    await expect(fallbacks).not.toContainText('Workspace')
     const edit = detail.getByRole('button', { name: '编辑规则' })
     const launch = detail.getByRole('button', { name: '编辑发起配置' })
     const reload = panel.getByRole('button', { name: '重新加载规则' })
@@ -254,7 +263,7 @@ test('edits and reloads Trigger rules without dispatching them', async ({ page, 
     await dialog.getByLabel('Task prompt').fill('frozen instruction')
     await dialog.getByLabel('初始 input（可为空）').fill('frozen input')
     await dialog.getByLabel('本次 Chat 名称（可编辑规则）').fill('Scheduled {chat.no}')
-    await dialog.getByLabel('Herdr Workspace').selectOption('default')
+    await expect(dialog.getByLabel('Herdr Workspace')).toHaveCount(0)
     await dialog.getByLabel('Bot', { exact: true }).selectOption('second')
     await expect(dialog.getByLabel('Task prompt')).toHaveValue('frozen instruction')
     await expect(dialog.getByLabel('初始 input（可为空）')).toHaveValue('frozen input')
@@ -267,7 +276,7 @@ test('edits and reloads Trigger rules without dispatching them', async ({ page, 
     await dialog.screenshot({ path: testInfo.outputPath('trigger-launch-dialog.png'), animations: 'disabled' })
     await dialog.getByRole('button', { name: '确认发起配置' }).click()
     await expect(dialog).toBeHidden()
-    await expect(detail.getByLabel('Task prompt')).toHaveText('frozen instruction')
+    await expect(detail.getByRole('region', { name: '主动作' }).getByLabel('Task prompt')).toHaveText('frozen instruction')
     expect(fs.readFileSync(triggerFile, 'utf8')).toBe(original)
 
     await detail.getByLabel('启用规则').check()
@@ -287,9 +296,11 @@ test('edits and reloads Trigger rules without dispatching them', async ({ page, 
     await expect(primary.getByLabel('初始输入')).toHaveText('frozen input')
     await detail.screenshot({ path: testInfo.outputPath('trigger-readonly-snapshot.png'), animations: 'disabled' })
     const saved = JSON.parse(fs.readFileSync(triggerFile, 'utf8'))
+    expect(saved[0].action.task_launch).not.toHaveProperty('workspaceTarget')
+    expect(saved[0].fallbacks).toEqual(rules[0].fallbacks)
     expect(saved[0]).toMatchObject({ enabled: true, condition: { type: 'once', at: '2099-12-01T09:00:00Z' }, action: {
       bot_id: 'second', input: 'frozen input', task_launch: { agent: 'omp', suite: null, model: 'default', thinking: 'default', skill: null,
-        prompt: 'frozen instruction', chatNameRule: 'Scheduled {chat.no}', workspaceTarget: 'default' },
+        prompt: 'frozen instruction', chatNameRule: 'Scheduled {chat.no}' },
     } })
 
     await detail.getByRole('button', { name: /返回 Trigger 列表/ }).click()

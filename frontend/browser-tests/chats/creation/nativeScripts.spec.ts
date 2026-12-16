@@ -106,7 +106,7 @@ else process.exit(97);
     } } }))
     fs.appendFileSync(server.metadataFile, '\n[[models]]\nid = "native-g2"\nlabel = "G2 fixture model"\nprovider_model = "fixture/mechanical"\nthinking = { pi-durable = ["off"] }\n')
     fs.appendFileSync(server.localConfigPath, '\nproject = ' + JSON.stringify(project) +
-      '\n[core.chat.pi-durable]\nnode = ' + JSON.stringify(process.execPath) +
+      '\n[core.chat.pi-durable]' +
       '\nauth_file = "auth.json"\ndata_directory = "native-durable"\nnative_workflow = { module = ' + JSON.stringify(module) + ' }\n')
     await server.restart()
     const endpoint = server.baseURL
@@ -130,8 +130,8 @@ else process.exit(97);
     await page.getByRole('combobox', { name: '管理者 Task' }).selectOption(manager)
     await page.getByRole('combobox', { name: '管理者 zone' }).selectOption('default/bot-playground')
     await page.getByRole('textbox', { name: '本次要求', exact: true }).fill(request)
-    await page.getByRole('textbox', { name: 'GitHub 仓库链接', exact: true }).fill(`https://github.com/${repository}`)
-    await page.getByRole('textbox', { name: '克隆父目录', exact: true }).fill(zone)
+    await page.getByRole('textbox', { name: 'GitHub 仓库链接' }).fill(`https://github.com/${repository}`)
+    await page.getByRole('textbox', { name: '克隆父目录' }).fill(zone)
     await page.getByRole('button', { name: '校验启动配置', exact: true }).click()
     await expect(page.getByText(/配置校验通过/)).toBeVisible()
     await page.getByRole('button', { name: '发起流程', exact: true }).click()
@@ -159,17 +159,14 @@ else process.exit(97);
       expect.objectContaining({ nodeId: 'W2', status: 'completed', approved: 'auto', collected: true, outputs: [{ id: 'registered_zone', path: expect.any(String) }] }),
       expect.objectContaining({ nodeId: 'W3', status: 'completed' }),
     ] })])
-    const starts = server.herdrCalls().filter(call => call.kind === 'agent_start')
-    expect(starts).toHaveLength(1)
-    expect(starts[0]).toMatchObject({ agent_kind: 'pi' })
-    const prompts = server.herdrCalls().filter(call => call.kind === 'agent_prompt')
-    expect(prompts).toHaveLength(1)
-    expect(String(prompts[0]?.text)).toContain(request)
-    expect(String(prompts[0]?.text)).toContain('registered_zone')
-    let endChatId = ''
-    await expect.poll(() => { try { endChatId = fixtureChatId(server!, sessionId); return true } catch { return false } }).toBe(true)
+    const endChatId = fixtureChatId(server, sessionId)
     expect(endChatId).not.toBe('')
-    expect(server.herdrCalls().filter(call => call.kind === 'tab_close')).toEqual([])
+    const calls = server.herdrCalls()
+    expect(calls.filter(call => call.kind === 'agent_start')).toMatchObject([{ agent_kind: 'pi' }])
+    const inputs = calls.filter(call => call.kind === 'connect_input')
+    expect(inputs).toMatchObject([{ chatId: endChatId, sessionId, input: expect.stringContaining(request) }])
+    expect(inputs[0].input).toContain('registered_zone')
+    expect(calls.some(call => call.kind === 'agent_prompt' || call.kind === 'tab_close')).toBe(false)
     const [w1, w2] = state.workflow.calls[0].nodes
     const clone = JSON.parse(fs.readFileSync(w1.outputs[0].path, 'utf8'))
     const result = JSON.parse(fs.readFileSync(w2.outputs[0].path, 'utf8'))

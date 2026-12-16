@@ -6,7 +6,7 @@ herdr-bot 帮你组织和复用 Agent 工作流。它是一个 **Harness of Harn
 
 和 Agent 磨合出一套顺手的做法后，你可以把它存成一个 **Task**。下次换个仓库，选中这个 Task 就能开始。想借鉴别人的经验，可以装上他们写的 Skill 和扩展，按需加载到指定会话里。你不用把每个工具都装进全局配置，也能让每次会话都有干净的工具环境。
 
-[构建与运行](#构建与运行) · [看看现成的 Task](./meta-data/tasks.json) · [浏览 Suite](./meta-data/suites/)
+[Windows x64 便携版安装与初始化](./docs/GETTING-STARTED.md) · [从源码构建](#在-windows-上编译) · [看看现成的 Task](./meta-data/tasks.json) · [浏览 Suite](./meta-data/suites/)
 
 ## 你能用它做什么？
 
@@ -73,27 +73,50 @@ Suite 决定有哪些工具可用，Task 记住你习惯怎么用它们。
 
 要分享整条流程，可以把 [Map 和配套材料](./meta-data/workflow-maps/)、引用的 [Bot](./meta-data/bots/)、[脚本](./meta-data/scripts/) 和 Suite 一起放进 Git 仓库或压缩包。附上 [`tasks.json`](./meta-data/tasks.json) 里用到的条目，方便对方按 ID 合并，并列出需要登记的 Zone ID 和外部依赖。
 
-分享前检查命令、提示词和敏感信息。不要打包 `config.local.toml`、`.data/` 或认证文件。详见[复制一个 Suite 到另一台机器](./docs/usage.md#复制一个-suite-到另一台机器)。
+分享前检查命令、提示词和敏感信息。不要打包自己的 `config.toml`、`config.local.toml`、`.data/` 或认证文件。详见[复制一个 Suite 到另一台机器](./docs/usage.md#复制一个-suite-到另一台机器)。
 
 ## 构建与运行
 
+### 安装 Windows x64 便携版
+
+将 `herdr-bot-<版本>-windows-x64.zip` 解压到空目录。按[安装与初始化指南](./docs/GETTING-STARTED.md)修改 `config.toml`，双击 `herdr-bot.exe`。未指定 `--config` 时，服务先查找 EXE 旁的 `herdr-bot.toml`，文件不存在时再查找当前工作目录。便携版默认使用 Direct，只监听 `127.0.0.1:18787`。EXE 旁也有同一份 `GETTING-STARTED.md`。
+
+另装 Node.js，推荐 24 LTS。低于 `22.19.0` 时服务会警告并继续尝试运行，缺少原生 TypeScript 支持等能力时仍会报错。安装包已含 pi-durable 及其 npm 依赖。终端会话需另装 Pi 或 OMP，并用 Bun 准备 pi-pidgin。运行 OMP 和脚本型 Bot 也需要 Bun。Direct 不依赖 Herdr，App 需要 `herdr-app` 和 `hc`，TUI 需要 `herdr`。Git 操作需要安装 Git。
+
+升级前停服并备份。两个 ZIP 都没有外层目录，只有 `herdr-bot-<版本>-windows-x64-update.zip` 可直接覆盖到原安装目录。升级包不含 `config.toml`、`meta-data/` 或 `.data/`。它会覆盖三个内置宿主，定制时请另存为新文件。
+
 ### 在 Windows 上编译
 
-安装 Git、支持 [Rust 2024 edition](./backend/Cargo.toml) 的工具链、[Bun 1.4.4](./frontend/package.json) 和带 npm 的 [Node.js 24.18.0](./pi-durable/package.json)。构建和运行 pi-durable 都需要这个精确的 Node.js 版本。在 PowerShell 中执行：
+安装 Git、支持 [Rust 2024 edition](./backend/Cargo.toml) 的工具链、[Bun 1.4.4](./frontend/package.json) 和带 npm 的 [Node.js 24.18.0](./pi-durable/package.json)。只有构建时要求这个精确的 Node.js 版本。在 PowerShell 中准备 Git 仓库和依赖：
 
 ```powershell
 git clone https://github.com/hugosol/herdr-bot.git
 cd herdr-bot
 bun install --cwd=frontend --frozen-lockfile
+npm --prefix pi-durable ci --engine-strict
+```
+
+要生成安装包和升级包，在仓库根目录执行：
+
+```powershell
+node scripts/release.mjs
+```
+
+构建完成后，运行 `node scripts/check-release.mjs` 检查两个发布包。
+
+发布脚本从 `backend/Cargo.toml` 读取版本号，用 `git archive HEAD` 提取初始 `meta-data/`，不包含未提交的本机修改和备份。两个 ZIP 输出到 `dist/`。`dist/herdr-bot/` 是可重建的构建产物，不要把它当作安装目录。
+
+### 从源码运行
+
+如果要直接在仓库中运行，改用以下命令构建网页 `backend/static/`、后端和 Orchestrate 使用的 `pi-durable/dist/cli.mjs`：
+
+```powershell
 npm --prefix frontend run build
 cargo build --release --locked --manifest-path backend/Cargo.toml --bin herdr-bot
-npm --prefix pi-durable ci --engine-strict
 npm --prefix pi-durable run build
 ```
 
-后端从 `backend/static/` 提供网页。最后两条命令为 Orchestrate 构建 `pi-durable/dist/cli.mjs`。只用 Herdr 会话可以跳过这两条。
-
-### 配置主机
+### 配置源码环境
 
 [herdr-bot.toml](./herdr-bot.toml) 会加载 `config.local.toml`。从[样例](./config.example.toml)创建本机配置，保留已有文件：
 
@@ -106,14 +129,15 @@ notepad .\config.local.toml
 
 | 你想做什么 | 需要准备什么 |
 | --- | --- |
-| 在 Orchestrate 里直接对话 | 取消 `[core.chat.pi-durable]` 及 `node`、`auth_file`、`data_directory` 的注释。让 `auth_file` 指向已有的 [Pi `auth.json`](./meta-data/docs/usage.md#pi-durable-的本机认证)。普通对话不依赖 Herdr。 |
-| 在终端里运行 Pi 或 OMP | 安装并登录要用的 Agent，在 `core.chat.agents` 下填好对应目录。获取 [pi-pidgin](https://github.com/hugosol/pi-pidgin)，在其根目录执行 `bun install --frozen-lockfile`，将 `core.chat.toolkit` 指向该目录。它提供 `connect-bot` 扩展。再按下方说明选择 Herdr 宿主。 |
+| 在 Orchestrate 里直接对话 | 取消 `[core.chat.pi-durable]` 及 `auth_file`、`data_directory` 的注释。沿用公共的 `core.node`。让 `auth_file` 指向已有的 [Pi `auth.json`](./meta-data/docs/usage.md#pi-durable-的本机认证)。普通对话不依赖 Herdr。 |
+| 在终端里运行 Pi 或 OMP | 安装并登录要用的 Agent，在 `core.chat.agents` 下填好对应目录。获取 [pi-pidgin](https://github.com/hugosol/pi-pidgin)，在其根目录执行 `bun install --frozen-lockfile`，将 `core.chat.toolkit` 指向该目录。它提供 `connect-bot` 扩展。再按下方说明选择终端宿主。 |
 | 使用 chief 或 Map | 配好 pi-durable 后，在 pi-pidgin 根目录执行 `bun run build:native-workflow -- --outfile C:/deployment/pi-pidgin/native/durable-workflow.mjs`，将 `native_workflow.module` 指向[构建出的模块](./docs/usage.md#orchestrate-中的-chief-与-map-编排)。Pi 和 OMP 节点仍需要终端宿主。脚本 Bot 需要 `PATH` 中有 Bun。 |
 
-使用 [Herdr 会话](./docs/usage.md#选择-herdr-宿主)时，配置 `[core.herdr]`，在发起 Task 前启动所选宿主。
+在 `[core.agent_host]` 中选择[终端宿主](./docs/usage.md#选择-herdr-宿主)。源码样例选用 App。已有 `[core.herdr]` 会在首次启动时自动迁移并保留原选择。
 
-- **App**：设置 `backend = 'app'`。安装 `herdr-app` 和配套的 core 命令行工具 `hc`，打开名为 `bot-playground` 的 Space。
-- **TUI**：设置 `backend = 'tui'`。安装 `herdr`，按所用 Agent 执行 `herdr integration install pi` 或 `herdr integration install omp`，打开名为 `bot-playground` 的 Workspace。
+- **Direct**：设置 `active = 'direct'`。Pi 和 OMP 使用独立终端，不需要 Herdr。
+- **App**：设置 `active = 'app'`。安装 `herdr-app` 和配套的 core 命令行工具 `hc`，打开名为 `bot-playground` 的 Space。
+- **TUI**：设置 `active = 'tui'`。安装 `herdr`，按所用 Agent 执行 `herdr integration install pi` 或 `herdr integration install omp`，打开名为 `bot-playground` 的 Workspace。
 
 如果使用其他名字，把 `workspace_name` 改成完全相同的名称。
 

@@ -12,7 +12,7 @@ test('Config follows Scheduler and displays original per-file configuration read
       "\n[suites]\ndirectory = '${core.roots.meta_data}/suites'\n"
     const localSource = fs.readFileSync(server.localConfigPath, 'utf8') +
       `project = '${server.cwd}'\nmeta_data = '\${core.roots.project}/meta-data'\n` +
-      `\n[core.herdr]\nworkspace_name = 'config-browser-workspace'\n\n[core.values]\nbrowser_note = '${longNote}'\n` +
+      `\n[core.values]\nworkspace_note = 'config-browser-workspace'\nbrowser_note = '${longNote}'\n` +
       `\n[features.suite.mcp]\ncodebase_memory_mcp = '\${core.roots.project}/tools'\n`
     fs.writeFileSync(server.configPath, mainSource)
     fs.writeFileSync(server.localConfigPath, localSource)
@@ -53,13 +53,13 @@ test('Config follows Scheduler and displays original per-file configuration read
     await expect(value(mainGroup, 'data_directory')).toHaveText('${core.roots.project}/.data')
     await expect(value(mainGroup.getByText('suites', { exact: true }).locator('..'), 'directory')).toHaveText('${core.roots.meta_data}/suites')
     await expect(value(mainGroup.getByText('mdns', { exact: true }).locator('..'), 'enabled')).toHaveText('false')
-    const mainHerdr = mainGroup.getByText('herdr', { exact: true }).locator('..')
-    await expect(value(mainHerdr, 'workspace_name')).toHaveText('bot-playground')
+    const mainHerdr = mainGroup.getByText('agent_host', { exact: true }).locator('..')
+    await expect(value(mainHerdr, 'active')).toHaveText('tui')
     await expect(mainHerdr.getByText('backend', { exact: true })).toHaveCount(0)
     await expect(localGroup.locator(':scope > .config-panel__tree > details > summary')).toHaveText(['core', 'features'])
     await expect(value(localGroup.getByText('mcp', { exact: true }).locator('..'), 'codebase_memory_mcp')).toHaveText('${core.roots.project}/tools')
     await expect(value(localGroup, 'meta_data')).toHaveText('${core.roots.project}/meta-data')
-    await expect(value(localGroup, 'workspace_name')).toHaveText('config-browser-workspace')
+    await expect(value(localGroup, 'workspace_note')).toHaveText('config-browser-workspace')
     await expect(value(localGroup, 'browser_note')).toHaveText(longNote)
     await expect(taskOptions.getByText('${core.roots.browser_extensions}/omp-herdr-agent-state.ts', { exact: true })).toBeVisible()
     const agentsSummary = taskOptions.getByText('agents', { exact: true })
@@ -88,7 +88,7 @@ test('Config follows Scheduler and displays original per-file configuration read
     await config.click()
     await expect(firstAgentLabel).toHaveText('config-browser-omp')
     await expect(value(mainGroup, 'data_directory')).toHaveText('${core.roots.project}/.data')
-    await expect(value(localGroup, 'workspace_name')).toHaveText('config-browser-workspace')
+    await expect(value(localGroup, 'workspace_note')).toHaveText('config-browser-workspace')
 
     await page.setViewportSize({ width: 320, height: 720 })
     const openNavigation = page.getByRole('button', { name: '展开导航' })

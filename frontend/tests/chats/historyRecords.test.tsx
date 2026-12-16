@@ -83,7 +83,7 @@ it('keeps memo drafts through a page filter and clears that filter on navigation
 
 // Page + HTTP seam (P12/P14): the catalog supplies independent records, not
 // a group-wide default. A sibling's facts must not appear on a record without them.
-it('keeps distinguishing record facts visible and collapses independent configuration by default', async () => {
+it('AH19 keeps distinguishing record facts visible and collapses independent configuration by default', async () => {
   const group = {
     ...page.sessions[0],
     originalWorkspaceId: 'root-workspace-id', originalWorkspaceName: 'Shared workspace', memo: 'Review both versions',
@@ -117,7 +117,7 @@ it('keeps distinguishing record facts visible and collapses independent configur
   const table = await screen.findByRole('table', { name: '历史会话目录' })
   const rows = within(table).getAllByRole('row').slice(1).map(row => within(row))
   expect(rows).toHaveLength(4)
-  expect(rows[0].getByRole('cell', { name: 'Shared workspace' })).toBeVisible()
+  expect(within(table).queryByRole('columnheader', { name: 'Workspace' })).not.toBeInTheDocument()
   expect(rows[0].getByText('Review both versions')).toBeVisible()
   const [originalItem, editedItem, independentItem] = rows[0].getAllByRole('listitem')
   const [original, edited, independent] = [originalItem, editedItem, independentItem].map(item => within(item))
@@ -137,7 +137,7 @@ it('keeps distinguishing record facts visible and collapses independent configur
   expect(independent.getByText(/^pi ·$/)).toBeVisible()
   expect(independent.getByText('C:/independent')).toBeVisible()
 
-  const rootDetails = ['original-native', 'C:/history/root.jsonl', 'Shared workspace', 'task-root', 'suite-root', 'root-model', 'high', 'root-skill']
+  const rootDetails = ['original-native', 'C:/history/root.jsonl', 'task-root', 'suite-root', 'root-model', 'high', 'root-skill']
   for (const text of rootDetails) expect(original.getByText(text)).not.toBeVisible()
   expect(edited.getByText('fork-model')).not.toBeVisible()
   expect(original.getByRole('button', { name: 'Resume' })).toBeEnabled()
@@ -148,7 +148,7 @@ it('keeps distinguishing record facts visible and collapses independent configur
   for (const text of ['fork-native', 'C:/history/fork.jsonl', 'task-fork', 'fork-model']) expect(edited.getByText(text)).toBeVisible()
   await user.click(independent.getByText('会话详情'))
   expect(independent.getByText('未记录可靠发起选项')).toBeVisible()
-  expect(independent.getByText('Named without ID')).toBeVisible()
+  expect(independent.queryByText('Named without ID')).not.toBeInTheDocument()
   expect(independent.queryByText('task-root')).not.toBeInTheDocument()
   expect(table).not.toHaveTextContent(/root-workspace-id|fork-workspace-id/)
   expect(within(rows[1].getByRole('listitem')).getByText('Ungrouped record')).toBeVisible()
@@ -187,7 +187,6 @@ it('shows normal Chat metadata without assigning it to branch actions', async ()
   const row = within(table).getAllByRole('row')[1]
   expect(row.querySelector('[data-label="名称"]')).toHaveTextContent(/^Chat title$/)
   expect(row.querySelector('[data-label="agent 类型"]')).toHaveTextContent('omp')
-  expect(row.querySelector('[data-label="Workspace"]')).toHaveTextContent(/^名称未记录$/)
   expect(row).not.toHaveTextContent('original-workspace')
   const branches = within(row).getAllByRole('listitem').map(item => within(item))
   for (const branch of branches) {
@@ -219,17 +218,35 @@ it('keeps a rootless Chat summary independent from its sole member and shows ung
   const rows = within(table).getAllByRole('row').slice(1)
   expect(rows[0].querySelector('[data-label="名称"]')).toHaveTextContent('Chat display title')
   expect(rows[0].querySelector('[data-label="agent 类型"]')).toHaveTextContent('omp')
-  expect(rows[0].querySelector('[data-label="Workspace"]')).toHaveTextContent(/^Group workspace$/)
   const member = within(within(rows[0]).getByRole('listitem'))
   expect(member.getByText('Sole native title')).toBeVisible()
-  expect(member.getByText('Sole workspace')).not.toBeVisible()
   await user.click(member.getByText('会话详情'))
-  expect(member.getByText('Sole workspace')).toBeVisible()
+  expect(member.queryByText('Sole workspace')).not.toBeInTheDocument()
   expect(rows[1].querySelector('[data-label="名称"]')).toHaveTextContent('Ungrouped record')
   expect(rows[1].querySelector('[data-label="agent 类型"]')).toHaveTextContent('pi')
-  expect(rows[1].querySelector('[data-label="Workspace"]')).toHaveTextContent(/^未记录$/)
   expect(within(rows[1]).getByRole('button', { name: 'Resume' })).toBeDisabled()
   expect(within(rows[1]).getByText('尚未确定 Chat 分组。')).toBeVisible()
+})
+
+// AH20 P15: a failed directory decision belongs to the selected native record,
+// not its identically named Pi sibling. The user must not supply a replacement.
+it.each(['未配置全局缺省恢复目录', '全局缺省恢复目录不可用'])('AH20 shows %s without a directory picker', async reason => {
+  const requests: unknown[] = []
+  mockHistoryFetch(async (url, init) => {
+    if (url === '/api/chats/history?page=1') return Response.json(page)
+    if (url !== '/api/chats/resume') throw new Error(`Unexpected request ${url}`)
+    requests.push(JSON.parse(String(init?.body)))
+    return Response.json({ outcome: 'failed', stage: 'cwd', code: 'resume-directory-unavailable',
+      message: `恢复失败，无法确定可用的工作目录。${reason}。`, agentStartOutcome: 'not_started' }, { status: 502 })
+  })
+  render(<App />)
+  const user = await openHistory()
+  const [, omp, pi] = (await screen.findAllByRole('listitem')).map(item => within(item))
+  await user.click(omp.getByRole('button', { name: 'Resume' }))
+  expect(await omp.findByRole('alert')).toHaveTextContent(reason)
+  expect(pi.queryByRole('alert')).not.toBeInTheDocument()
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  expect(requests).toEqual([{ chatId, sessionId: 'fork-native', agentType: 'omp' }])
 })
 
 it('allows ordinary sibling Resume while retaining same-native exclusion across online and offline states', async () => {
@@ -256,7 +273,49 @@ it('allows ordinary sibling Resume while retaining same-native exclusion across 
   expect(pi.getByRole('button', { name: 'Resume' })).toBeEnabled()
 })
 
-it('offers actions per record, blocks Resume during retained registration and sends only the selected record afterward', async () => {
+// P39/S1: a failed focus follows confirmed admission. An error on one
+// native record must not turn a sibling into the resumed session.
+it('AH34 Resume 定位失败只在所选记录提示已接入，不阻止相邻记录恢复', async () => {
+  mockHistoryFetch(async (url: string) => {
+    if (url === '/api/chats/history?page=1') return Response.json(page)
+    if (url === '/api/chats/resume') return Response.json({
+      outcome: 'failed', stage: 'focus', agentStartOutcome: 'started',
+      message: '会话已恢复，但无法定位到对应终端。请在 Herdr 中查看。',
+    }, { status: 502 })
+    throw new Error(`Unexpected request ${url}`)
+  })
+  render(<App />)
+  const user = await openHistory()
+  const [other, selected] = (await screen.findAllByRole('listitem')).map(item => within(item))
+  await user.click(selected.getByRole('button', { name: 'Resume' }))
+  expect(await selected.findByRole('alert')).toHaveTextContent('会话已恢复，但无法定位')
+  expect(selected.getByText(/Chat 已接入；恢复不重发初始指示/)).toBeVisible()
+  expect(other.queryByRole('alert')).not.toBeInTheDocument()
+  expect(other.getByRole('button', { name: 'Resume' })).toBeEnabled()
+})
+
+// AH21 / P38 S1: an admission timeout must not hide the confirmed launch
+// behind the generic unconfirmed message, or invent a live session.
+it('AH21 AH33 Resume 接入超时仍可检查终端和历史，不重放初始指示', async () => {
+  mockHistoryFetch(async (url: string) => {
+    if (url === '/api/chats/history?page=1') return Response.json(page)
+    if (url === '/api/chats/resume') return Response.json({
+      outcome: 'unconfirmed', stage: 'confirm', agentStartOutcome: 'started', admissionTimedOut: true,
+      message: '恢复结果未确认，请先检查终端，避免重复启动。',
+    }, { status: 502 })
+    throw new Error(`Unexpected request ${url}`)
+  })
+  render(<App />)
+  const user = await openHistory()
+  const [record] = await screen.findAllByRole('listitem')
+  await user.click(within(record).getByRole('button', { name: 'Resume' }))
+  expect(await within(record).findByRole('alert')).toHaveTextContent('避免重复启动')
+  expect(record).toHaveTextContent('agent 已启动；Chat 接入超时；恢复不重发初始指示')
+  expect(within(record).getByRole('button', { name: 'Retro' })).toBeEnabled()
+  expect(screen.queryByTestId('session-card')).not.toBeInTheDocument()
+})
+
+it('AH31 offers actions per record, blocks Resume during retained registration and sends only the selected record afterward', async () => {
   const resumeRequests: unknown[] = []
   mockHistoryFetch(async (url: string, init?: RequestInit) => {
     if (url === '/api/chats/history?page=1') return Response.json({ ...page, sessions: [page.sessions[0], page.sessions[1]] })

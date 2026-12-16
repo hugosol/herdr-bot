@@ -6,10 +6,6 @@ import type { RunPreflightInput } from '../../controllers/workflowController'
 import { fetchZones, type ZoneRegistration } from '../../controllers/zoneController'
 import { MapInputRequirements } from '../../scheduler/maps/MapInputRequirements'
 
-export function runWorkspaceName(path: string) {
-  return path.replace(/[\\/]+$/, '').split(/[\\/]/).at(-1) ?? ''
-}
-
 export function useRunLaunchCatalog(active: boolean, revision: number) {
   const groups = useGroupRefresh()
   const [catalog, setCatalog] = useState<{ tasks: Task[]; zones: ZoneRegistration[]; loading: boolean; error: string | null }>({ tasks: [], zones: [], loading: true, error: null })
@@ -76,7 +72,6 @@ export function RunLaunchFields({ input, onChange, declarations, tasks, zones, l
   loading?: boolean; busy: boolean; requirements: string; prefix: string;
   manageTasks?: () => void; manageZones?: () => void;
 }) {
-  const workspaceName = runWorkspaceName(zones.find(zone => zone.id === input.zone)?.path ?? '')
   return <>
     <label>管理者 Task<select aria-label="管理者 Task" value={input.managerTaskId} disabled={loading || busy} onChange={event => onChange({ managerTaskId: event.target.value })}>
       <option value="">请选择管理者 Task</option>
@@ -90,8 +85,6 @@ export function RunLaunchFields({ input, onChange, declarations, tasks, zones, l
       {zones.map(zone => <option key={zone.id} value={zone.id}>{zone.id} · {zone.path}</option>)}
     </select></label>
     {!loading && zones.length === 0 && <p>尚未登记 zone。{manageZones && <button type="button" onClick={manageZones}>管理 zone 登记</button>}</p>}
-    <label>Workspace<input value={workspaceName} readOnly /></label>
-    <p>Workspace 从管理者 zone 目录名推导；不选择当前或默认 Workspace。实际目标可用性在启动时确认。</p>
     <ParameterFields declarations={declarations} values={input.parameters} onChange={parameters => onChange({ parameters })} disabled={busy} prefix={prefix} />
     <label>本次要求<textarea value={input.userInput} disabled={busy} onChange={event => onChange({ userInput: event.target.value })} placeholder="可空，支持 Markdown；不改写 node 输入或 Task 固定指示。" /></label>
     {requirements.trim() && <MapInputRequirements content={requirements} />}

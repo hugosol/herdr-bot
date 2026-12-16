@@ -73,7 +73,7 @@ workflow 区分冻结定义与已保存执行。有执行时读 `autoApproved`�
 
 | 方法及路径 | 请求与结果 |
 | --- | --- |
-| `POST /api/scheduler/maps/{filename}/preflight` | `managerTaskId`、`zone`、`userInput` 三个字符串及可选 `fileInputs: [{id,path}]`；文件 ID 只属于当前 Map 的 `map_input_rule.files` 接口，必需项可暂缺；未声明／重复 ID 或已提供文件不可读仍拒绝。请求的 `zone` 是稳定 ID，空要求传 `""`。整图检查成功返回 `workspaceName`，不创建 Run/Chat。 |
+| `POST /api/scheduler/maps/{filename}/preflight` | `managerTaskId`、`zone`、`userInput` 三个字符串及可选 `fileInputs: [{id,path}]`；文件 ID 只属于当前 Map 的 `map_input_rule.files` 接口，必需项可暂缺；未声明／重复 ID 或已提供文件不可读仍拒绝。请求的 `zone` 是稳定 ID，空要求传 `""`。整图检查成功返回 `{"valid":true}`，不创建 Run/Chat。 |
 | `POST /api/scheduler/maps/{filename}/prepare` | 保存可不完整的发起参数，分配 ID、创建目录并复制 Map；HTTP 201 返回待启动详情，不启动 Chat 或脚本。 |
 | `POST /api/scheduler/maps/{filename}/launch-preview` | 发起参数同预检。返回 `previewId,title,message,expiresAt`，不启动管理者。调用者填写参数，用户查看完整只读预览后决定是否批准。 |
 | `PUT /api/workflow/runs/{id}/launch-options` | 保存待启动 Run 的发起参数，字段同预启动；允许不完整，正式启动接受后拒绝修改。 |
@@ -556,19 +556,19 @@ Content-Type: application/json
 
 每次成功提交都在 `messages.jsonl` 追加独立报告，包括同一执行的重复报告；不修改 `run.json` 或执行历史，不自动完成、暂停、重试或派发。暂停或已完成现场的当前关联 node 仍可补充事实，不重新打开已完成工作。报告记录缺失、损坏或尾部没有换行时明确报错，不当空文件重建、不截断后继续写。
 
-保存完成后才向目标管理者真实 agent 提交一次 Herdr 输入，正文明确标出 Run、node、报告 ID 和报告正文。文件锁及 Run 操作锁不跨投递。Herdr 提交确认仅表示接入层确认输入提交，不表示已阅读、严格顺序、原生 IRC 或必然打断正在进行的工作。
+pi-durable 确认报告保存后，只通知这次 Map 调用对应的管理会话。通知标出 Run、node、报告 ID 和报告正文。同一报告 ID 至多通知一次；无法确认管理会话时不转给当前可见会话、chief 或终端。通知提交不表示已阅读、已完成交接或必然打断正在进行的工作。
 
 返回结果分阶段解释：
 
 - 保存失败：HTTP 500，`code=report-save-failed`、`saved=false`、`notification.status=not-attempted`；不生成报告待办、不调用 Herdr。
-- 保存成功：HTTP 200，`saved=true` 及系统生成的完整 `report`；`notification.status` 分别为 `submitted` 或 `failed`，`reason` 说明提交结果。投递等待时，已保存报告已可直接读取，不必等待通知完成。
+- 保存成功：HTTP 200，`saved=true` 及系统生成的完整 `report`；`notification.status` 为 `submitted`（已提交）、`failed`（明确拒绝）、`uncertain`（结果未知）或 `not-attempted`（未尝试），`reason` 说明原因。投递等待时，已保存报告已可直接读取，不必等待通知完成。
 - 诊断单独返回 `diagnostic.status=written|failed`。诊断写入失败也不撤销报告、不重投、不暂停。不因诊断失败把已保存报告假报为保存失败。
 
 **仅通知失败或诊断失败时不要重发 report。** 已保存事实仍在，管理者应直接读报告并显式处理交接；report、停轮和退出 Chat 都不代表 node completed。确有新的结果或需要更正正文时可以再 report，会产生新的独立历史，不覆盖旧记录。
 
-Run 详情返回 `reports` 完整追加历史及 `pendingReports`（node ID → 最新适用报告 ID），manager status/dispatch 的快照同样提供这些字段。待办仅取当前执行、当前仍可交接完成的 node（running，或 execution 阶段 failed）；completed 不列为待办。按追加顺序取同一 node 当前执行的最新报告，不借旧执行完成新执行。连续读取和 Herdr 通知提交都不清除待办。这是保存记录的派生视图，不是第四份业务记录；collect 的等待与检查语义应由 collect 能力单独验收。
+Run 详情返回 `reports` 完整追加历史及 `pendingReports`（node ID → 最新适用报告 ID），manager status/dispatch 的快照同样提供这些字段。待办仅取当前执行、当前仍可交接完成的 node（running，或 execution 阶段 failed）；completed 不列为待办。按追加顺序取同一 node 当前执行的最新报告，不借旧执行完成新执行。连续读取和通知提交都不清除待办。这是保存记录的派生视图，不是第四份业务记录；collect 的等待与检查语义应由 collect 能力单独验收。
 
-投递诊断使用 JSON stderr 记录 `event=workflow-report-delivery`、Run、报告 ID、完整目标 Chat 引用、`result` 及类型化 `reason`，不记录正文或可能回显正文的宿主错误详情。输入确认原因是 `input-submission-confirmed`，失败原因沿 Herdr adapter 错误类别。调用者仍从通知返回值取得具体错误。诊断不写入三份业务记录，也不成为重试队列。
+投递诊断使用 JSON stderr 记录 `event=workflow-report-delivery`、Run、报告 ID、完整目标 Chat 引用、`result` 及类型化 `reason`，不记录正文或可能回显正文的宿主错误详情。调用者从通知返回值取得本次提交结果。诊断不写入三份业务记录，也不成为重试队列。
 
 ## 收取报告、等待与取消
 

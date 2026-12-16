@@ -46,7 +46,7 @@ test('OMP managed startup survives page closure and retirement keeps history', {
   await report('launch_identity')
   await expect(dialog.getByTestId('chat-create-stage')).toHaveText('正在初始化输入')
   await expect(dialog).not.toContainText(/历史收录|历史保存/)
-  expect(server.herdrCalls().filter(c => c.kind === 'agent_prompt')).toHaveLength(0)
+  expect(server.herdrCalls().filter(c => c.kind === 'connect_input')).toHaveLength(0)
   expect((await history()).sessions).toEqual([])
   await page.waitForTimeout(300)
   expect(requests).toEqual([])
@@ -71,7 +71,7 @@ test('OMP managed startup survives page closure and retirement keeps history', {
     await fresh.getByRole('button', { name: '查看历史会话' }).click()
     await expect(fresh.getByRole('region', { name: '历史会话' })).toContainText('Connect name must not override Chat')
     expect((await history()).sessions).toHaveLength(1)
-    expect(server.herdrCalls().filter(c => c.kind === 'agent_prompt')).toHaveLength(1)
+    expect(server.herdrCalls().filter(c => c.kind === 'connect_input')).toHaveLength(1)
     expect(server.diagnostics()).not.toContain(`creation=${id}`)
     await fresh.screenshot({ path: test.info().outputPath('omp-history-after-unregister.png'), fullPage: true })
   } finally { await fresh.close() }
@@ -92,7 +92,7 @@ test('OMP exact header becoming readable at 29 seconds records once', { tag: '@t
   await delay(Math.max(0, startedAt + 28_500 - Date.now()))
   expect(await readCreation(server, id)).toMatchObject({ stage: 'initializing', inputSubmitted: false })
   expect((await history()).sessions).toEqual([])
-  expect(server.herdrCalls().filter(c => c.kind === 'agent_prompt')).toHaveLength(0)
+  expect(server.herdrCalls().filter(c => c.kind === 'connect_input')).toHaveLength(0)
   const bytes = '{"type":"title","title":"metadata"}\n{"type":"session","version":3,"id":"omp-header-before-deadline","cwd":"C:/old/header-directory"}\nBODY MUST NOT BE IMPORTED\n'
   await delay(Math.max(0, startedAt + 29_000 - Date.now()))
   fs.writeFileSync(file, bytes)
@@ -104,7 +104,7 @@ test('OMP exact header becoming readable at 29 seconds records once', { tag: '@t
   const reads = server.herdrCalls().filter(c => c.kind === 'agent_get').length
   await delay(400)
   expect(server.herdrCalls().filter(c => c.kind === 'agent_get')).toHaveLength(reads)
-  expect(server.herdrCalls().filter(c => c.kind === 'agent_prompt')).toHaveLength(1)
+  expect(server.herdrCalls().filter(c => c.kind === 'connect_input')).toHaveLength(1)
   expect(fs.readFileSync(file, 'utf8')).toBe(bytes)
   expect(server.diagnostics()).not.toContain(`creation=${id}`)
 })
@@ -115,10 +115,7 @@ for (const failure of ['missing', 'wrong-agent', 'unreadable-header'] as const) 
   test(`OMP ${failure} identity fails initialization without prompt, late retry or shutdown changes`, { tag: '@time-contract' }, async ({ page }, info) => {
     const file = path.join(root, 'missing-native.jsonl')
     const sessionId = 'omp-exact-but-too-late'
-    const reference = failure === 'missing' ? null : failure === 'wrong-agent'
-      ? { source: 'herdr:pi', agent: 'pi', kind: 'id', value: sessionId }
-      : { source: 'herdr:omp', agent: 'omp', kind: 'path', value: file }
-    server = await startServer({ safeShutdown: true, herdr: { behavior: { manual_launch_events: true, native_session: reference } } })
+    server = await startServer({ safeShutdown: true, herdr: { behavior: { manual_launch_events: true } } })
     await keepControlSessionOnline(server)
     const zone = await prepare()
     const { id, dialog } = await beginZoneChat(page, server, zone.id)
@@ -134,29 +131,29 @@ for (const failure of ['missing', 'wrong-agent', 'unreadable-header'] as const) 
     if (failure === 'missing') {
       await report('launch_identity')
       await expect(dialog.getByTestId('chat-create-stage')).toHaveText('正在初始化输入')
+    } else if (failure === 'wrong-agent') {
+      await launchReporter(server, 'pi', zone.path, sessionId)('launch_identity', 409)
     } else {
+      fs.writeFileSync(file, '{"type":')
       await report('launch_identity', 409)
     }
     const failed = dialog.getByTestId('chat-create-failure')
-    await expect(failed).toContainText('创建失败（启动 agent）', { timeout: failure === 'missing' ? 35_000 : 10_000 })
+    // Rejected reports cannot end a launch or substitute for valid admission.
+    await expect(failed).toContainText('Chat 接入超时', { timeout: 35_000 })
     await expect(failed).toContainText('初始指示尚未提交；不会自动重发')
     await expect(dialog.getByTestId('chat-create-success')).toHaveCount(0)
     await expect(dialog).not.toContainText(/历史收录|历史保存|identity-timeout|save-failed/)
     const terminal = await readCreation(server, id)
-    const code = failure === 'missing' ? 'herdr-timeout' : 'herdr-unexpected-response'
-    const reason = failure === 'missing' ? 'native launch and Chat registration' : failure === 'wrong-agent'
-      ? 'native reference agent/source does not match this creation'
-      : 'native header unavailable'
-    expect(terminal).toMatchObject({ id, stage: 'failed', inputSubmitted: false, failure: { stage: 'start', code, message: expect.stringContaining(reason) } })
+    expect(terminal).toMatchObject({ id, stage: 'failed', inputSubmitted: false, failure: {
+      stage: 'start', code: 'herdr-timeout', message: expect.stringContaining('native launch and Chat registration'),
+    } })
     const reads = server.herdrCalls().filter(c => c.kind === 'agent_get').length
     if (failure === 'unreadable-header') fs.writeFileSync(file, JSON.stringify({ type: 'session', id: sessionId, cwd: zone.path }) + '\n')
-    const target = server.herdrCalls().find(call => call.kind === 'agent_start')!.name as string
-    server.setHerdrBehavior({ native_targets: { [target]: { native_session: failure === 'unreadable-header' ? reference : native(sessionId) } } })
     await report('launch_identity', 409)
     await report('launch_ready', 409)
     await page.waitForTimeout(800)
     expect(server.herdrCalls().filter(c => c.kind === 'agent_get')).toHaveLength(reads)
-    expect(server.herdrCalls().filter(c => c.kind === 'agent_prompt' || c.kind === 'tab_close')).toHaveLength(0)
+    expect(server.herdrCalls().filter(c => c.kind === 'connect_input' || c.kind === 'tab_close')).toHaveLength(0)
     expect(await readCreation(server, id)).toEqual(terminal)
     expect(await history()).toEqual(saved)
     const after = await currentSnapshot(server)
@@ -200,7 +197,7 @@ test('OMP history save failure leaves current state intact and does not admit th
   await page.waitForTimeout(800)
   expect(server.herdrCalls().filter(c => c.kind === 'agent_get')).toHaveLength(calls)
   expect(await readCreation(server, id)).toMatchObject({ stage: 'failed', failure: { code: 'history-save-failed' }, inputSubmitted: false })
-  expect(server.herdrCalls().filter(c => c.kind === 'agent_prompt')).toHaveLength(0)
+  expect(server.herdrCalls().filter(c => c.kind === 'connect_input')).toHaveLength(0)
   expect(await history()).toEqual(saved)
   const after = await currentSnapshot(server)
   expect(after.sessions).toEqual(before.sessions)

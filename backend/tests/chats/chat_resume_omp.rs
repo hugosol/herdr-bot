@@ -10,7 +10,7 @@ struct NeverPowerOff;
 impl PowerOff for NeverPowerOff { fn power_off(&self) -> Result<(), PowerOffFailure> { panic!("resume must not power off") } }
 fn setup(root: &TempDir, herdr: &HerdrFixture, file: Option<&Path>) -> herdr_bot::Config {
     let mut config = common::config(Path::new("unused.bat"), root.path());
-    config.herdr.executable = herdr.executable().to_owned();
+    config.agent_host = crate::common::tui(herdr.executable());
     config.sessions.history_file = root.path().join("history.json");
     config.tasks.storage_file = root.path().join("tasks.json");
     config.tasks.metadata_file = root.path().join("options.toml");
@@ -28,7 +28,7 @@ async fn resume(config: &herdr_bot::Config) -> common::HttpResponse {
 }
 async fn resume_session(config: &herdr_bot::Config, session_id: &str) -> common::HttpResponse {
     let server = TestServer::start_app(herdr_bot::app_with_power_off(config, Arc::new(NeverPowerOff))).await;
-    std::fs::write(config.herdr.executable.with_file_name("launch_endpoint.txt"), server.addr().to_string()).unwrap();
+    std::fs::write(crate::common::host_executable(config).with_file_name("launch_endpoint.txt"), server.addr().to_string()).unwrap();
     let task = post_json_over_tcp(server.addr(), "/api/tasks", &json!({"name":"Distinct Task", "chatName":"Task Chat", "agent":"omp", "model":"task-model", "thinking":"high", "prompt":"TASK INITIAL MUST NEVER BE SUBMITTED"}).to_string()).await;
     assert_eq!(task.status,200,"{}",task.body);
     let selection = common::chat_selection("omp-history-chat", session_id, "omp");
@@ -59,23 +59,24 @@ async fn omp_file_resumes_in_historical_cwd_without_task_overrides_or_input_then
     assert_eq!(reply.status,200,"{}",reply.body);
     let body: Value = serde_json::from_str(&reply.body).unwrap();
     assert_eq!(body["outcome"],"restored");
-    assert_eq!(body["message"], "已恢复到默认 Workspace「bot-playground」。未记录会话环境配置，使用了默认环境。");
+    assert_eq!(body["message"], "未记录会话环境配置，已使用默认环境恢复。");
     let calls = herdr.calls();
     assert_eq!(calls.iter().filter(|c| matches!(c["kind"].as_str(), Some("workspace_list" | "tab_create" | "agent_start" | "agent_focus")))
-        .map(|c| c["kind"].as_str().unwrap()).collect::<Vec<_>>(), ["workspace_list", "tab_create", "agent_start", "agent_focus"]);
+        .map(|c| c["kind"].as_str().unwrap()).collect::<Vec<_>>(), ["workspace_list", "tab_create", "agent_start", "workspace_list", "agent_focus", "workspace_list"]);
     assert!(calls.iter().all(|c| matches!(c["kind"].as_str(), Some("workspace_list" | "tab_create" | "agent_start" | "agent_get" | "pane_process_info" | "agent_focus"))));
     assert_eq!(herdr.chat_registration("omp-old-3b9f-exact").chat_id, "omp-history-chat");
     let start = calls.iter().find(|c| c["kind"] == "agent_start").unwrap();
     assert_eq!(start["args"],json!(["--extension", root.path().join("required-omp-integration.ts"), "--resume", native]));
     assert_eq!(start["agent_kind"],"omp");
-    assert_eq!(body["target"]["paneId"],start["pane"]);
+    let focused: Value = serde_json::from_slice(&std::fs::read(herdr.path().join("focused.json")).unwrap()).unwrap();
+    assert_eq!(focused["pane_id"], start["pane"]);
     assert_eq!(herdr.tabs()[0]["cwd"],json!(root.path()));
     let actual = common::read_json_lines(&herdr.path().join("started.jsonl"));
     assert!(common::same_path(Path::new(actual[0]["actual_cwd"].as_str().unwrap()),root.path()));
 }
 
 
-// A continuation changes the running identity, not the selected historical record.
+// AH20 P10: 63 links include 64 identities. Only the actual session is admitted.
 #[tokio::test]
 async fn omp_continuation_resume_registers_actual_identity_and_preserves_selected_history() {
     for (links, existing, saved_file) in [(1, false, true), (3, false, true), (1, true, true), (63, false, true), (1, false, false)] {
@@ -111,7 +112,7 @@ async fn omp_continuation_resume_registers_actual_identity_and_preserves_selecte
         assert_eq!(body["sessionId"], parent);
         assert_eq!(body["sessionFile"], json!(actual_file));
         assert_eq!(body["requestedSessionId"], "omp-old-3b9f-exact");
-        assert_eq!(body["message"], "已恢复到默认 Workspace「bot-playground」。未记录会话环境配置，使用了默认环境。");
+        assert_eq!(body["message"], "未记录会话环境配置，已使用默认环境恢复。");
         assert_eq!(herdr.chat_registration(&parent).chat_id, "omp-history-chat");
         let after: Value = serde_json::from_slice(&std::fs::read(&config.sessions.history_file).unwrap()).unwrap();
         assert_eq!(after["chats"], before["chats"]);
@@ -133,7 +134,7 @@ async fn omp_continuation_resume_registers_actual_identity_and_preserves_selecte
 
 #[tokio::test]
 async fn omp_continuation_resume_rejects_unproven_chains_without_focus_or_history_changes() {
-    for fault in ["ordinary-fork", "unrelated", "missing-parent", "cycle", "duplicate-id", "other-directory", "malformed-parent", "too-long", "conflicting-chat"] {
+    for fault in ["cycle-through-selection", "conflicting-file", "ordinary-fork", "unrelated", "missing-parent", "cycle", "duplicate-id", "other-directory", "malformed-parent", "too-long", "conflicting-chat", "conflicting-root"] {
         let root = TempDir::new("OMP invalid continuation");
         let herdr = HerdrFixture::new("omp-invalid-continuation");
         let original = native_file(&root);
@@ -147,6 +148,12 @@ async fn omp_continuation_resume_rejects_unproven_chains_without_focus_or_histor
                 std::fs::write(root.path().join("unrelated.jsonl"), format!("{}\n", json!({"type":"session","id":"unrelated","cwd":root.path()}))).unwrap();
             },
             "missing-parent" => actual["continuationOf"] = json!("missing"),
+            // Stopping as soon as the ID matches must not admit a loop back
+            // from the selected file into the chain being used as proof.
+            "cycle-through-selection" => {
+                std::fs::write(&original, format!("{}\n", json!({"type":"session","id":"omp-old-3b9f-exact",
+                    "cwd":root.path(),"continuationOf":"continued"}))).unwrap();
+            },
             "cycle" => {
                 actual["continuationOf"] = json!("cycle");
                 std::fs::write(root.path().join("cycle.jsonl"), format!("{}\n", json!({"type":"session","id":"cycle","cwd":root.path(),"continuationOf":"continued"}))).unwrap();
@@ -169,6 +176,26 @@ async fn omp_continuation_resume_rejects_unproven_chains_without_focus_or_histor
                 }
                 actual["continuationOf"] = json!(parent);
             },
+            // P18 (S2): a fork can establish ownership before its root has ever connected.
+            "conflicting-root" => {
+                let mut history: Value = serde_json::from_slice(&std::fs::read(&config.sessions.history_file).unwrap()).unwrap();
+                history["chats"].as_array_mut().unwrap().push(json!({"chatId":"fork-group","firstRecordedAt":1,
+                    "root":{"agentType":"omp","sessionId":"continued"}}));
+                history["sessions"].as_array_mut().unwrap().push(json!({"agentType":"omp","sessionId":"leaf","chatId":"fork-group","firstRecordedAt":1}));
+                std::fs::write(&config.sessions.history_file, history.to_string()).unwrap();
+            },
+            // AH20 P10: a valid chain is not permission to replace a known
+            // native file in the same Chat with another path bearing that ID.
+            "conflicting-file" => {
+                let directory = root.path().join("previous");
+                std::fs::create_dir(&directory).unwrap();
+                let previous = directory.join("continued.jsonl");
+                std::fs::write(&previous, format!("{actual}\n")).unwrap();
+                let mut history: Value = serde_json::from_slice(&std::fs::read(&config.sessions.history_file).unwrap()).unwrap();
+                history["sessions"].as_array_mut().unwrap().push(json!({"agentType":"omp","sessionId":"continued",
+                    "chatId":"omp-history-chat","firstRecordedAt":1,"sessionFile":previous}));
+                std::fs::write(&config.sessions.history_file, history.to_string()).unwrap();
+            },
             "conflicting-chat" => {
                 let mut history: Value = serde_json::from_slice(&std::fs::read(&config.sessions.history_file).unwrap()).unwrap();
                 history["chats"].as_array_mut().unwrap().push(json!({"chatId":"other-chat","firstRecordedAt":1}));
@@ -184,11 +211,51 @@ async fn omp_continuation_resume_rejects_unproven_chains_without_focus_or_histor
         assert_eq!(reply.status, 502, "{fault}: {}", reply.body);
         let body: Value = serde_json::from_str(&reply.body).unwrap();
         assert_eq!(body["stage"], "confirm", "{fault}: {body}");
-        assert_eq!(body["code"], if fault == "conflicting-chat" { "history-save-failed" } else { "native-session-mismatch" }, "{fault}: {body}");
+        assert_eq!(body["code"], if matches!(fault, "conflicting-chat" | "conflicting-root" | "conflicting-file") { "history-save-failed" } else { "native-session-mismatch" }, "{fault}: {body}");
         assert_eq!(std::fs::read(&config.sessions.history_file).unwrap(), before, "{fault}");
         assert_eq!(herdr.tabs().len(), 1);
         assert!(!herdr.calls().iter().any(|call| matches!(call["kind"].as_str(), Some("agent_focus" | "agent_prompt"))));
     }
+}
+
+// AH20 P10: resume a previously registered continuation. A temporary cwd must
+// not replace its original directory, nor may a stale token own the new entry.
+#[tokio::test]
+async fn ah20_continuation_reissues_credentials_without_replacing_its_original_cwd() {
+    let root = TempDir::new("OMP continuation credentials");
+    let herdr = HerdrFixture::new("OMP continuation credentials");
+    let selected = native_file(&root);
+    let actual = root.path().join("continued.jsonl");
+    let old = root.path().join("former directory");
+    std::fs::write(&actual, format!("{}\n", json!({"type":"session","id":"continued","cwd":old,
+        "continuationOf":"omp-old-3b9f-exact"}))).unwrap();
+    let config = setup(&root, &herdr, Some(&selected));
+    let server = TestServer::start_app(herdr_bot::app_with_power_off(&config, Arc::new(NeverPowerOff))).await;
+    let addr = server.addr();
+    std::fs::write(herdr.path().join("launch_endpoint.txt"), addr.to_string()).unwrap();
+    let previous = common::ChatCredentials::register(addr, "continued", json!({
+        "agentType":"omp","cwd":old,"sessionFile":actual,
+        "forkSources":[{"kind":"fork","sessionId":"continued","parentSessionId":"omp-old-3b9f-exact"}]
+    })).await;
+    assert_eq!(previous.event(addr, "unregister", None).await.status, 200);
+    herdr.set_behavior(json!({"native_session":{"agent":"omp","source":"herdr:omp","kind":"path","value":actual}}));
+    let selector = common::chat_selection("omp-history-chat", "omp-old-3b9f-exact", "omp");
+    let reply = post_json_over_tcp(addr, "/api/chats/resume", &selector.to_string()).await;
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    let current = herdr.chat_registration("continued");
+    assert_eq!(current.chat_id, previous.chat_id);
+    assert!(current.token != previous.token);
+    assert_eq!(previous.event(addr, "unregister", None).await.status, 401);
+    assert_eq!(current.event(addr, "heartbeat", None).await.status, 200);
+    let mut feed = common::sse::SseConnection::open(addr, "/api/sessions/events", &[]).await;
+    let snapshot: Value = feed.next_event("snapshot").await.json();
+    assert_eq!(snapshot["sessions"][0]["sessionId"], "continued");
+    assert_eq!(snapshot["sessions"][0]["cwd"], json!(root.path()));
+    let history: Value = serde_json::from_str(&common::get_over_tcp(addr, "/api/chats/history").await.body).unwrap();
+    let records = history["sessions"][0]["records"].as_array().unwrap();
+    let continued = records.iter().find(|row| row["sessionId"] == "continued").unwrap();
+    assert_eq!(continued["cwd"], json!(old));
+    assert_eq!(continued["sessionFile"], json!(actual));
 }
 
 #[tokio::test]
@@ -200,7 +267,7 @@ async fn omp_continuation_resume_cannot_duplicate_an_admitted_actual_session() {
     std::fs::write(&continued, format!("{}\n", json!({"type":"session","id":"continued","cwd":root.path(),"continuationOf":"omp-old-3b9f-exact"}))).unwrap();
     let config = setup(&root, &herdr, Some(&original));
     let server = TestServer::start_app(herdr_bot::app_with_power_off(&config, Arc::new(NeverPowerOff))).await;
-    std::fs::write(config.herdr.executable.with_file_name("launch_endpoint.txt"), server.addr().to_string()).unwrap();
+    std::fs::write(crate::common::host_executable(&config).with_file_name("launch_endpoint.txt"), server.addr().to_string()).unwrap();
     let registered = post_json_over_tcp(server.addr(), "/api/sessions/events", &json!({"kind":"register","sessionId":"continued","data":{
         "agentType":"omp","cwd":root.path(),"sessionFile":continued,
         "forkSources":[{"kind":"fork","sessionId":"continued","parentSessionId":"omp-old-3b9f-exact"}]
@@ -334,7 +401,7 @@ async fn omp_unmanaged_match_and_agent_inventory_faults_do_not_block_resume() {
         let body: Value = serde_json::from_str(&reply.body).unwrap();
         assert_eq!(reply.status, if fault == "fail_agent_focus" { 502 } else { 200 }, "{fault}: {body}");
         assert_eq!(body["outcome"], if fault == "fail_agent_focus" { "failed" } else { "restored" });
-        assert_ne!(body["target"]["paneId"], "p-existing");
+        assert!(body.get("target").is_none());
         assert_eq!(herdr.chat_registration("omp-old-3b9f-exact").chat_id, "omp-history-chat");
         assert_eq!(herdr.tabs().len(), 1);
         assert!(!herdr.calls().iter().any(|c| c["kind"] == "agent_list" || c["kind"] == "agent_focus" && c["argv"][2] == "p-existing"));
@@ -468,7 +535,7 @@ async fn session_identity_fork_groups_omp_unmanaged_startup_path_variants_do_not
         assert_eq!(reply.status, 200, "{fault}: {}", reply.body);
         let body: Value = serde_json::from_str(&reply.body).unwrap();
         assert_eq!(body["outcome"], "restored", "{fault}: {}", reply.body);
-        assert_ne!(body["target"]["paneId"], "p-startup", "{fault}");
+        assert!(body.get("target").is_none());
         let calls = herdr.calls();
         assert!(!calls.iter().any(|c| c["kind"] == "agent_focus" && c["argv"][2] == "p-startup"), "{fault}: {calls:?}");
         let start = calls.iter().find(|c| c["kind"] == "agent_start").unwrap();

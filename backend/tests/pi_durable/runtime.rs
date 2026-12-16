@@ -60,13 +60,18 @@ impl Fixture {
             core.chat.pi-durable.data_directory = 'sqlite-root'
         "#, quote(project), quote(executable.parent().unwrap()))).unwrap();
         let source = self.path("bot.toml");
-        fs::write(&source, r#"
+        let entries = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("agent-host");
+        let observer = self.observe_worker(&entries.join("herdr-app/index.mts"));
+        fs::write(&source, format!(r#"
             local_file = 'local/override.toml'
             core.server.listen_addr = '127.0.0.1:49152'
-            core.herdr.backend = 'app'
-            core.herdr.workspace_name = 'absent'
-            core.herdr.app_executable = 'missing-herdr-app.exe'
-            core.herdr.core_executable = 'missing-hc.exe'
+            core.agent_host.active = 'app'
+            core.agent_host.implementations.app.entry = '{}'
+            core.agent_host.implementations.app.config.workspace_name = 'absent'
+            core.agent_host.implementations.app.config.app_executable = 'missing-herdr-app.exe'
+            core.agent_host.implementations.app.config.core_executable = 'missing-hc.exe'
+            core.agent_host.implementations.tui.entry = '{}'
+            core.agent_host.implementations.tui.config.workspace_name = 'absent'
             core.chat.pi-durable.node = './wrong-node.exe'
             core.chat.pi-durable.data_directory = 'wrong-storage'
             core.chat.pi-durable.auth_file = 'auth.json'
@@ -79,9 +84,23 @@ impl Fixture {
             operations.start.working_directory = '.'
             operations.stop.script = './unused.bat'
             operations.stop.working_directory = '.'
-        "#).unwrap();
+        "#, observer.display(), entries.join("herdr-tui/index.mts").display())).unwrap();
         fs::write(self.path("auth.json"), r#"{"fixture":{"type":"api_key","key":"owned-test-key"}}"#).unwrap();
         source
+    }
+
+    // The resident host shares the config directory with this fixture.
+    // Record its PID separately from each independently owned durable Chat.
+    fn observe_worker(&self, entry: &Path) -> PathBuf {
+        let observer = self.path("observe-worker.mjs");
+        fs::write(&observer, format!(r#"
+            import {{ appendFileSync }} from 'node:fs';
+            import {{ pathToFileURL }} from 'node:url';
+            const host = await import(pathToFileURL({}).href);
+            appendFileSync(new URL('./workers', import.meta.url), process.pid + '\n');
+            export default host.default;
+        "#, serde_json::to_string(entry).unwrap())).unwrap();
+        observer
     }
 
     fn native_driver(&self, driver: &str) -> PathBuf {
@@ -102,7 +121,26 @@ impl Fixture {
         fs::write(local, without_native).unwrap();
     }
 
-    fn close(self) {
+    async fn close(self) {
+        // TestServer::drop schedules cancellation. Let the executor finish
+        // dropping the router while we wait on the Worker's actual handle.
+        let workers = self.path("workers");
+        if workers.exists() {
+            for pid in fs::read_to_string(workers).unwrap().lines() {
+                let pid = pid.parse().unwrap();
+                let raw = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
+                if raw.is_null() {
+                    // Earlier server generations may already have exited.
+                    assert_eq!(std::io::Error::last_os_error().raw_os_error(), Some(87));
+                    continue;
+                }
+                let worker = unsafe { OwnedHandle::from_raw_handle(raw) };
+                let status = tokio::task::spawn_blocking(move || unsafe {
+                    WaitForSingleObject(worker.as_raw_handle(), WAIT.as_millis() as u32)
+                }).await.unwrap();
+                assert_eq!(status, WAIT_OBJECT_0, "AgentHost Worker {pid} did not exit");
+            }
+        }
         fs::remove_dir_all(self.root.path()).expect("remove isolated runtime fixture after process exit");
     }
 
@@ -171,7 +209,7 @@ async fn initializes_real_conversation_without_herdr_or_session_registration() {
     assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
     drop((server, provider));
     process.assert_exited().await;
-    fixture.close();
+    fixture.close().await;
 }
 
 #[tokio::test]
@@ -261,7 +299,7 @@ async fn accepts_input_and_observes_native_answer_over_sse() {
     assert_eq!(registrations.next_named_frame().await.json()["sessions"], json!([]));
     drop((events, registrations, server, provider));
     process.assert_exited().await;
-    fixture.close();
+    fixture.close().await;
 }
 
 #[tokio::test]
@@ -297,7 +335,7 @@ async fn auth_errors_preserves_unexpected_node_exit_on_the_original_run() {
     assert_eq!(reply.status, 409, "{}", reply.body);
     assert!(fixture.path("local/sqlite-root").join(id).join("conversation.sqlite").is_file());
     drop((events, server, provider));
-    fixture.close();
+    fixture.close().await;
 }
 
 #[tokio::test]
@@ -310,10 +348,11 @@ async fn missing_bundle_rejects_launch_even_when_the_source_cli_exists() {
     let server = TestServer::start(&Config::load(&source).unwrap()).await;
     let failed = expect_launch_failure(&fixture, &server, "cli-not-found").await;
     let message = failed["failure"]["message"].as_str().unwrap();
+    assert!(message.contains("lib/pi-durable.mjs"), "{message}");
     assert!(message.contains(CLI), "{message}");
     assert!(message.contains("npm --prefix pi-durable run build"), "{message}");
     drop(server);
-    fixture.close();
+    fixture.close().await;
 }
 
 #[tokio::test]
@@ -322,13 +361,15 @@ async fn auth_errors_missing_configured_node_does_not_fall_back_to_path() {
     // is authoritative. Falling back would wrongly accept this launch.
     let fixture = Fixture::new();
     let source = fixture.config_source(&fixture.path("node.exe"));
-    let provider = TestServer::start_app(axum::Router::new()).await;
-    fixture.configure_model(&format!("http://{}/v1", provider.addr()));
-    let server = TestServer::start(&Config::load(&source).unwrap()).await;
-    let failed = expect_launch_failure(&fixture, &server, "node-not-found").await;
-    assert!(!fixture.path("local/sqlite-root").join(failed["chatId"].as_str().unwrap()).join("chat.json").exists());
-    drop((server, provider));
-    fixture.close();
+    // The shared Node runtime is required before binding the HTTP server.
+    let config = Config::load(&source).unwrap();
+    let sessions = herdr_bot::sessions::SessionsState::with_policy(config.sessions.policy());
+    let Err(error) = herdr_bot::try_app_with_state(&config, std::sync::Arc::new(herdr_bot::SystemPowerOff), std::sync::Arc::new(sessions))
+        else { panic!("missing configured Node must prevent startup"); };
+    assert!(error.to_string().contains("core.node"), "{error:#}");
+    assert!(!fixture.path("workers").exists());
+    assert!(!fixture.path("local/sqlite-root").exists());
+    fixture.close().await;
 }
 
 #[tokio::test]
@@ -346,7 +387,7 @@ async fn auth_errors_unusable_data_root_does_not_publish_initialized_chat() {
     assert_eq!(fs::read(obstruction).unwrap(), b"owned obstruction");
     assert!(!fixture.path("wrong-storage").exists());
     drop((server, provider));
-    fixture.close();
+    fixture.close().await;
 }
 
 async fn expect_launch_failure(fixture: &Fixture, server: &TestServer, code: &str) -> Value {
@@ -388,7 +429,7 @@ mod launch {
         assert_eq!(task["task"]["agent"], "pi-durable");
         assert_eq!(task["task"]["thinking"], "medium");
         drop(server);
-        fixture.close();
+        fixture.close().await;
     }
 
     #[tokio::test]
@@ -447,7 +488,7 @@ mod launch {
         assert_eq!(serde_json::from_str::<Value>(&reply.body).unwrap()["code"], "durable-options-unsupported");
         assert!(!fixture.path("local/sqlite-root").exists());
         drop(server);
-        fixture.close();
+        fixture.close().await;
     }
 
     #[tokio::test]
@@ -458,8 +499,9 @@ mod launch {
         let source = fixture.config_source(&node());
         let host = super::super::common::HerdrFixture::new("durable-no-herdr");
         let mut config = Config::load(&source).unwrap();
-        config.herdr.backend = herdr_bot::config::HerdrBackend::Tui;
-        config.herdr.executable = host.executable().to_owned();
+        config.agent_host = crate::common::tui(host.executable());
+        let tui = config.agent_host.implementations.get_mut("tui").unwrap();
+        tui.entry = fixture.observe_worker(&tui.entry);
         fs::create_dir_all(fixture.path("meta-data")).unwrap();
         fs::write(fixture.path("meta-data/task-options.toml"), include_str!("../../../meta-data/task-options.toml")).unwrap();
         let task = |id, agent, role, model| json!({"id":id,"name":id,"chatName":"{chat.no}","agent":agent,
@@ -494,7 +536,7 @@ mod launch {
         let trigger = post_json_over_tcp(server.addr(), "/api/triggers/validate-action", &json!({"action":{
             "type":"call_bot", "bot_id":"worker", "zone_id":"selected", "input":"Do not run", "file_inputs":[],
             "task_launch":{"agent":"omp", "suite":null, "model":"default", "thinking":"default", "skill":null,
-                "prompt":"", "chatNameRule":"{chat.no}", "workspaceTarget":"default"}
+                "prompt":"", "chatNameRule":"{chat.no}"}
         }}).to_string()).await;
         assert_eq!(trigger.status, 400, "{}", trigger.body);
         assert_eq!(serde_json::from_str::<Value>(&trigger.body).unwrap()["code"], "durable-execution-unsupported");
@@ -503,7 +545,7 @@ mod launch {
         assert!(!fixture.path("local/sqlite-root").exists());
         drop(server);
         drop(host);
-        fixture.close();
+        fixture.close().await;
     }
 
     #[tokio::test]
@@ -617,7 +659,7 @@ mod launch {
         assert!(requests.try_recv().is_err());
         drop((server, provider));
         for (_, process) in owned { process.assert_exited().await; }
-        fixture.close();
+        fixture.close().await;
     }
 }
 

@@ -356,7 +356,6 @@ for (const profile of PROFILES) {
       const previewName = (await preview.textContent()) ?? ''
       expect(previewName.length).toBeGreaterThan(0)
 
-      await dialog.locator('#chat-workspace-target').selectOption('default')
       // 多行 input 用键盘输入。
       const input = dialog.getByTestId('chat-input')
       await input.click()
@@ -387,9 +386,9 @@ for (const profile of PROFILES) {
           { message: '受控 Herdr 应收到 agent_start', timeout: 10_000 },
         )
         .toBe(1)
-      expect(server.herdrCalls().filter((call) => call.kind === 'agent_prompt')).toHaveLength(0)
+      expect(server.herdrCalls().filter((call) => call.kind === 'connect_input')).toHaveLength(0)
       await page.waitForTimeout(300)
-      expect(server.herdrCalls().filter((call) => call.kind === 'agent_prompt')).toHaveLength(0)
+      expect(server.herdrCalls().filter((call) => call.kind === 'connect_input')).toHaveLength(0)
 
       // 就绪后才进入“正在提交初始指示”；提交确认前没有成功文案。
       await expect(dialog.getByTestId('chat-create-stage')).toHaveText('正在提交初始指示', {
@@ -409,12 +408,12 @@ for (const profile of PROFILES) {
       expect(tabs).toHaveLength(1)
       expect(tabs[0].label).toBe(previewName)
       expect(tabs[0].cwd).toBe(cwd)
-      await expect(dialog.getByTestId('chat-result-tab')).toHaveText(String(tabs[0].tab_id))
-      await expect(dialog.getByTestId('chat-result-pane')).toHaveText(String(tabs[0].pane_id))
-      const prompts = server.herdrCalls().filter((call) => call.kind === 'agent_prompt')
+      await expect(dialog).not.toContainText(String(tabs[0].tab_id))
+      await expect(dialog).not.toContainText(String(tabs[0].pane_id))
+      const prompts = server.herdrCalls().filter((call) => call.kind === 'connect_input')
       expect(prompts).toHaveLength(1)
       // 空固定 prompt、无 Skill 或词典引用时，逐字提交临时输入，不追加空段或指引。
-      expect(prompts[0].text).toBe(MULTILINE_INPUT)
+      expect(prompts[0].input).toBe(MULTILINE_INPUT)
 
       // 结果变长后弹窗仍在视口内；用户自己滚到操作区并关闭，页面停留在文件列表。
       await expectDialogInsideViewport(dialog)
@@ -428,7 +427,7 @@ for (const profile of PROFILES) {
       // 关闭弹窗不等于取消后端已接受的创建：外部没有额外创建或重发。
       await page.waitForTimeout(300)
       expect(server.herdrTabs()).toHaveLength(1)
-      expect(server.herdrCalls().filter((call) => call.kind === 'agent_prompt')).toHaveLength(1)
+      expect(server.herdrCalls().filter((call) => call.kind === 'connect_input')).toHaveLength(1)
     })
   })
 }
@@ -438,13 +437,8 @@ test.describe('移动尺寸失败结果', () => {
 
   test('提交被拒绝时移动弹窗保留可读的现场说明并可自行关闭', { tag: '@time-contract' }, async ({ page }) => {
     server = await startServer({
-      herdr: { behavior: { agent_start_delay_ms: 500, prompt_delay_ms: 1_200, block_prompt: true } },
+      herdr: { behavior: { agent_start_delay_ms: 500, prompt_delay_ms: 1_200, reject_input: 'controlled refusal' } },
     })
-    // This fixture sends no recurring heartbeat. Keep admission valid across
-    // six delayed refusals so the test exercises retry exhaustion, not expiry.
-    const config = fs.readFileSync(server.configPath, 'utf8')
-    fs.writeFileSync(server.configPath, config.replace('[sessions]', '[sessions]\nonline_timeout_seconds = 60'))
-    await server.restart()
     const { zone, cwd } = await prepareZone(server.baseURL)
     await jsonPost(server.baseURL, '/api/tasks', CREATION_TASK)
 
@@ -456,25 +450,23 @@ test.describe('移动尺寸失败结果', () => {
     await expect(dialog).toBeVisible()
     await expect(dialog.getByTestId('chat-name-preview')).toHaveText(/^alpha · 创建用 · [0-9a-f]{6}$/)
 
-    await dialog.locator('#chat-workspace-target').selectOption('default')
     await dialog.getByTestId('chat-input').fill('会被拒绝的指示')
     await page.setViewportSize({ width: 320, height: 360 })
     await dialog.getByTestId('chat-create-submit').tap()
 
-    // 在最终失败前能看到启动、首次提交和重试等待。
+    // 在最终失败前能看到启动、一次提交。
     const stage = dialog.getByTestId('chat-create-stage')
     await expect(stage).toHaveText('正在启动')
     await expect(stage).toHaveText('正在提交初始指示', { timeout: 10_000 })
-    await expect(stage).toContainText('初始指示未提交，1 秒后重试（最多重试 5 次）')
     const failure = dialog.getByTestId('chat-create-failure')
     await expect(failure).toBeVisible({ timeout: 20_000 })
     await expect(dialog.getByTestId('chat-create-success')).toHaveCount(0)
-    await expect(failure.getByText(/创建失败（提交初始指示）/)).toBeInViewport()
+    await expect(failure.getByText(/Chat 已接入.*提交初始指示/)).toBeInViewport()
     await expect(dialog.getByRole('heading')).toBeInViewport({ ratio: 1 })
     await expect(dialog.getByTestId('chat-create-close')).toBeInViewport({ ratio: 1 })
     await expect(failure).toContainText('提交初始指示')
-    await expect(failure).toContainText('初始指示未提交，不会自动重发')
-    await expect(failure).toContainText('controlled modal')
+    await expect(failure).toContainText('不会自动重发')
+    await expect(failure).toContainText('controlled refusal')
     await expect(dialog.getByTestId('chat-result-name')).toBeVisible()
     await expect(dialog.getByTestId('chat-result-zone')).toHaveText(cwd)
 
@@ -487,20 +479,15 @@ test.describe('移动尺寸失败结果', () => {
     await expect(page.getByTestId('chat-creation-dialog')).toHaveCount(0)
     await expect(page.getByTestId('tab-files')).toHaveAttribute('aria-selected', 'true')
 
-    // 六次明确阻塞均未写入原终端，也没有重建或向其他目标发送。
+    // 接收端明确拒绝后不重建、不重发，也不改向终端提交。
     await page.waitForTimeout(300)
     expect(server.herdrTabs()).toHaveLength(1)
     expect(server.herdrTabs()[0].cwd).toBe(cwd)
     const calls = server.herdrCalls()
     expect(calls.filter((call) => call.kind === 'agent_start')).toHaveLength(1)
-    const prompts = calls.filter((call) => call.kind === 'agent_prompt')
-    expect(prompts).toHaveLength(6)
-    for (const [index, prompt] of prompts.slice(1).entries()) {
-      expect(prompt.target).toBe(prompts[0].target)
-      expect(prompt.text).toBe(prompts[0].text)
-      // 夹具在记录尝试 1.2 秒后才拒绝；重试至少再等 1 秒。
-      expect(Number(prompt.at) - Number(prompts[index].at)).toBeGreaterThanOrEqual(2_200)
-    }
-    expect(fs.existsSync(path.join(path.dirname(server.configPath), 'herdr', 'submitted.jsonl'))).toBe(false)
+    const prompts = calls.filter((call) => call.kind === 'connect_input')
+    expect(prompts).toHaveLength(1)
+    expect(prompts[0].input).toBe('会被拒绝的指示')
+    expect(calls.some(call => call.kind === 'agent_prompt')).toBe(false)
   })
 })

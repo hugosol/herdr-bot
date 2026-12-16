@@ -1,6 +1,9 @@
 use super::{history_resume::Backend, *};
 use super::super::common::{ChatCredentials, HttpResponse, launch_commit_path};
 
+#[path = "external_node.rs"]
+mod external_node;
+
 const PREVIEW: &str = "/api/scheduler/maps/scheduler.json/launch-preview";
 const REQUEST: &str = "  inspect approved input\nwithout rewriting  ";
 const INSTRUCTIONS: &str = "Use the approved scope.\nKeep findings concise.";
@@ -70,7 +73,7 @@ if (process.argv.includes('--map-launch')) {
   }
   await send({ type:'ready', pid:process.pid, conversationId:11, managerConversationId:17 });
   await send({ type:'operation', operationId:'chief-authority', conversationId:11, operation:{ type:'nativeAuthorizeChief' } });
-  await send({ type:'nativeProjection', calls:[{callId:record.receipt.callId}], confirmations:[
+  await send({ type:'nativeProjection', calls:[{callId:record.receipt.callId, conversationId:record.receipt.conversationId}], confirmations:[
     {confirmationId:'node:review',title:'Review next node',message:'Approval belongs to the manager',expiresAt:null,replaySafe:true},
   ] });
   for await (const line of lines) {
@@ -118,6 +121,10 @@ impl SchedulerFixture {
     fn with_driver(source_driver: &str) -> Self {
         let fixture = Fixture::new();
         let source = fixture.native_driver(source_driver);
+        Self::configured(fixture, source)
+    }
+
+    fn configured(fixture: Fixture, source: PathBuf) -> Self {
         let config = Config::load(&source).unwrap();
         fs::create_dir_all(fixture.path("meta-data")).unwrap();
         fs::write(fixture.path("meta-data/task-options.toml"), include_str!("../../../meta-data/task-options.toml")
@@ -219,7 +226,7 @@ async fn native_scheduler_freezes_approved_parameters_without_input_files() {
     let entries: Vec<_> = fs::read_dir(zone).unwrap().map(|entry| entry.unwrap().file_name()).collect();
     assert!(entries.iter().all(|name| name == "scheduler-chief-authority.json"), "{entries:?}");
     drop(server);
-    setup.fixture.close();
+    setup.fixture.close().await;
 }
 
 #[tokio::test]
@@ -259,7 +266,7 @@ async fn native_scheduler_freezes_file_inputs_and_rejects_stale_previews() {
     process.assert_exited().await;
     assert_eq!(body(get_over_tcp(addr, &format!("{CREATE}/history")).await, 200)["chats"].as_array().unwrap().len(), 1);
     drop(server);
-    setup.fixture.close();
+    setup.fixture.close().await;
 }
 
 #[tokio::test]
@@ -286,7 +293,7 @@ async fn native_scheduler_preflight_defers_targets_but_checks_current_map_and_zo
     assert_eq!(rejection["issues"][0]["code"], "zone-not-registered");
     assert_eq!(body(get_over_tcp(addr, &format!("{CREATE}/history")).await, 200), json!({"chats":[]}));
     drop(server);
-    setup.fixture.close();
+    setup.fixture.close().await;
 }
 
 #[tokio::test]
@@ -317,7 +324,7 @@ async fn native_scheduler_lifecycle_recovers_receipt_written_before_ready() {
     body(post_json_over_tcp(server.addr(), &format!("{url}/release"), &json!({"runId":resumed["runId"]}).to_string()).await, 200);
     process.assert_exited().await;
     drop(server);
-    setup.fixture.close();
+    setup.fixture.close().await;
 }
 
 const SCRIPT_DRIVER: &str = r#"
@@ -538,7 +545,7 @@ async fn native_script_results_replay_but_failed_or_invalid_outputs_never_escape
     body(post_json_over_tcp(server.addr(), &format!("{url}/release"), &json!({"runId":resumed["runId"]}).to_string()).await, 200);
     process.assert_exited().await;
     drop(server);
-    setup.fixture.close();
+    setup.fixture.close().await;
 }
 
 #[tokio::test]
@@ -560,7 +567,7 @@ async fn native_script_host_stop_replays_startup_without_inventing_an_outcome() 
     body(post_json_over_tcp(server.addr(), &format!("{CREATE}/{id}/release"), &json!({"runId":resumed["runId"]}).to_string()).await, 200);
     process.assert_exited().await;
     drop(server);
-    setup.fixture.close();
+    setup.fixture.close().await;
 }
 
 #[tokio::test]
@@ -657,7 +664,7 @@ async fn durable_trigger_starts_a_manager_map() {
     body(post_json_over_tcp(server.addr(), &format!("{manager_url}/release"), &json!({"runId":resumed["runId"]}).to_string()).await, 200);
     process.assert_exited().await;
     drop(server);
-    setup.fixture.close();
+    setup.fixture.close().await;
 }
 
 #[tokio::test]
@@ -730,9 +737,18 @@ for await (const line of lines) {
     let from_absent = rule("absent", 1, current("must not be replayed"), json!([fallback("ChiefAbsent", call("  first input\nkeep whitespace  "))]));
     let occupied = rule("occupied", 2, call("must not launch another chief"), json!([fallback("ChiefAlreadyExists", current("occupied fallback input"))]));
     let mut fixed = rule("fixed", 3, current("send once to the explicit Chat"), json!([]));
-    fs::write(fixture.path("meta-data/triggers.json"), json!([from_absent, occupied, fixed]).to_string()).unwrap();
+    let replacement = rule("replacement", 6, current("  only the replacement chief  "), json!([]));
+    fs::write(fixture.path("meta-data/triggers.json"), json!([from_absent, occupied, fixed, replacement]).to_string()).unwrap();
     let (ticks, samples) = mpsc::unbounded_channel();
-    start_with_clock(state, TriggerClock(ClockSample::new(origin, Duration::ZERO), samples));
+    // The trigger task owns AppState for the lifetime of its runtime. End
+    // that runtime explicitly before waiting for the shared Worker to exit.
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let scheduler = tokio::task::spawn_blocking(move || {
+        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async move {
+            start_with_clock(state, TriggerClock(ClockSample::new(origin, Duration::ZERO), samples));
+            let _ = stopped.await;
+        });
+    });
     let tick = |second| ticks.send(ClockSample::new(wall(second), Duration::from_secs(second as u64))).unwrap();
     let wait_records = |file: &str, count| {
         let path = fixture.path(file);
@@ -794,26 +810,64 @@ for await (const line of lines) {
     body(post_json_over_tcp(addr, CREATE, &manual).await, 409);
     fs::write(fixture.path("zone/chief-ready"), "").unwrap();
     let resumed = body(timeout(WAIT, restore).await.unwrap().unwrap(), 201);
-    let process = OwnedNode::open(&resumed);
+    let previous = OwnedNode::open(&resumed);
     assert_eq!(resumed["chatId"], id);
-    assert_eq!(claim().await["target"]["chatId"], id);
-    body(post_json_over_tcp(addr, &format!("{url}/release"), &json!({"runId":resumed["runId"]}).to_string()).await, 200);
-    process.assert_exited().await;
+    let old_claim = claim().await;
+    assert_eq!(old_claim["target"]["chatId"], id);
+    // P43 / S2: release authority only. The original recipient must still
+    // be able to observe a message misrouted through a stale chief claim.
+    body(post_json_over_tcp(addr, "/api/chief/release", &json!({"claimId":old_claim["claimId"]}).to_string()).await, 200);
     assert_eq!(wait_records("zone/chief-input.jsonl", 3).await, records);
     assert_eq!(wait_records("zone/chief-starts.jsonl", 2).await, starts);
 
     let mut silent: Value = serde_json::from_str(&manual).unwrap();
     silent["sendInitialMessage"] = json!(false);
     silent["input"] = json!("unsent chief draft");
-    let chief = body(post_json_over_tcp(addr, CREATE, &silent.to_string()).await, 201);
+    // While the new chief holds the reservation, an incorrect ChiefAbsent
+    // match would deliver to the old (still writable) durable Chat. Send a
+    // positive control to that same fixed target before opening the gate.
+    let direct = |text| json!({"type":"send_message", "target":{"type":"chat", "chat_id":id}, "input":text});
+    let pending = rule("pending", 4, current("do not queue while starting"),
+        json!([fallback("ChiefAbsent", direct("false absence"))]));
+    let control = rule("control", 5, direct("still the fixed recipient"), json!([]));
+    fs::write(fixture.path("meta-data/triggers.json"), json!([pending, control, replacement]).to_string()).unwrap();
+    body(post_json_over_tcp(addr, "/api/triggers/reload", "{}").await, 200);
+    fs::remove_file(fixture.path("zone/chief-ready")).unwrap();
+    let launch = tokio::spawn(async move { post_json_over_tcp(addr, CREATE, &silent.to_string()).await });
+    let starts = wait_records("zone/chief-starts.jsonl", 3).await;
+    assert_eq!(claim().await["phase"], "starting");
+    tick(4);
+    tick(5);
+    let before_ready = wait_records("zone/chief-input.jsonl", 4).await;
+    assert_eq!(&before_ready[..3], records.as_slice());
+    assert_eq!(before_ready[3]["text"], "still the fixed recipient");
+    assert_eq!(before_ready[3]["chatId"], id);
+    assert_eq!(before_ready[3]["runId"], resumed["runId"]);
+    fs::write(fixture.path("zone/chief-ready"), "").unwrap();
+    let chief = body(timeout(WAIT, launch).await.unwrap().unwrap(), 201);
     let process = OwnedNode::open(&chief);
+    assert_ne!(chief["chatId"], id);
+    assert_eq!(claim().await["target"]["chatId"], chief["chatId"]);
+    assert_eq!(body(get_over_tcp(addr, &url).await, 200)["status"], "ready");
+    assert_eq!(wait_records("zone/chief-input.jsonl", 4).await, before_ready);
+    tick(6);
+    let received = wait_records("zone/chief-input.jsonl", 5).await;
+    assert_eq!(&received[..4], before_ready.as_slice());
+    assert_eq!(received[4]["chatId"], chief["chatId"]);
+    assert_eq!(received[4]["runId"], chief["runId"]);
+    assert_eq!(received[4]["text"], "  only the replacement chief  ");
+    body(post_json_over_tcp(addr, &format!("{url}/release"), &json!({"runId":resumed["runId"]}).to_string()).await, 200);
+    previous.assert_exited().await;
     assert_eq!(claim().await["target"]["chatId"], chief["chatId"]);
     let release = format!("{CREATE}/{}/release", chief["chatId"].as_str().unwrap());
     body(post_json_over_tcp(addr, &release, &json!({"runId":chief["runId"]}).to_string()).await, 200);
     process.assert_exited().await;
-    assert_eq!(wait_records("zone/chief-input.jsonl", 3).await, records);
+    assert_eq!(wait_records("zone/chief-input.jsonl", 5).await.len(), 5);
+    assert_eq!(wait_records("zone/chief-starts.jsonl", 3).await, starts);
+    drop(stop);
+    scheduler.await.unwrap();
     drop(server);
-    setup.fixture.close();
+    setup.fixture.close().await;
 }
 
 // Pi/OMP node-chat calls these routes for context, approval and reports. They
@@ -845,7 +899,7 @@ async fn native_node_routes_round_trip_context_approve_and_report() {
     let data = config.pi_durable.as_ref().unwrap().data_directory.clone();
     fs::create_dir_all(&data).unwrap();
     fs::write(data.join("native-launches.json"), json!({
-        "fake": {"root": manager_id, "parent": {"callId":"call","nodeId":"work","attemptId":"attempt"},
+        "fake": {"root": manager_id, "parent": {"callId":format!("scheduler:{manager_id}"),"nodeId":"work","attemptId":"attempt"},
                  "chat_id":node_chat,"outcome": {"Ok": null}}
     }).to_string()).unwrap();
     let context_body = json!({"chatId":node_chat}).to_string();
@@ -868,7 +922,7 @@ async fn native_node_routes_round_trip_context_approve_and_report() {
     let id = manager_id;
     body(post_json_over_tcp(server.addr(), &format!("{CREATE}/{id}/release"), &json!({"runId": manager["runId"]}).to_string()).await, 200);
     drop(server);
-    setup.fixture.close();
+    setup.fixture.close().await;
 }
 
 // The focused watch is a CLI protocol fact: one focus command at a time, and
@@ -1054,7 +1108,7 @@ async fn native_scheduler_focus_switches_one_conversation_watch_and_reads_only_i
     process.assert_exited().await;
     assert_eq!(body(get_over_tcp(server.addr(), "/api/chats/orchestrate").await, 200)["chats"], json!([]));
     drop(server);
-    setup.fixture.close();
+    setup.fixture.close().await;
 }
 
 #[tokio::test]
@@ -1096,7 +1150,7 @@ async fn native_scheduler_restart_and_resume_start_from_the_root_conversation() 
         &json!({"runId":resumed["runId"]}).to_string()).await, 200);
     process.assert_exited().await;
     drop(server);
-    setup.fixture.close();
+    setup.fixture.close().await;
 }
 
 #[tokio::test]
@@ -1172,5 +1226,5 @@ async fn native_scheduler_input_forwards_an_optional_conversation_target_inside_
     process.assert_exited().await;
     assert_eq!(body(get_over_tcp(server.addr(), "/api/chats/orchestrate").await, 200)["chats"], json!([]));
     drop(server);
-    setup.fixture.close();
+    setup.fixture.close().await;
 }

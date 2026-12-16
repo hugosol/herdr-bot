@@ -33,7 +33,6 @@ async function prepare(behavior: Record<string, unknown>, monitor = false) {
   return zones.zones[0] as { id: string; path: string }
 }
 function nativeId(value: string) { return { source: 'herdr:pi', agent: 'pi', kind: 'id', value } }
-function nativePath(value: string) { return { source: 'herdr:pi', agent: 'pi', kind: 'path', value } }
 
 // S1/S2/S4, P01/P05/P17/P26: the page closes while the launch still lacks
 // its exact identity and ready. Completion and history remain backend-owned.
@@ -50,7 +49,7 @@ test('Pi managed startup survives page close and retains history after retiremen
   await page.close()
   await report('launch_identity')
   expect(await readCreation(server!, id)).toMatchObject({ stage: 'initializing', inputSubmitted: false })
-  expect(server!.herdrCalls().filter(c => c.kind === 'agent_prompt')).toHaveLength(0)
+  expect(server!.herdrCalls().filter(c => c.kind === 'connect_input')).toHaveLength(0)
   await report('launch_ready')
   expect(await readCreation(server!, id)).toMatchObject({ stage: 'initializing', inputSubmitted: false })
   const connection = await report.register({ sessionName: 'Connect display name' })
@@ -71,7 +70,7 @@ test('Pi managed startup survives page close and retains history after retiremen
     await expect(reopened.getByTestId('session-board')).not.toContainText('Connect display name')
     await reopened.getByRole('button', { name: '查看历史会话' }).click()
     await expect(reopened.getByRole('row').filter({ hasText: 'Connect display name' })).toBeVisible()
-    expect(server!.herdrCalls().filter(c => c.kind === 'agent_prompt')).toHaveLength(1)
+    expect(server!.herdrCalls().filter(c => c.kind === 'connect_input')).toHaveLength(1)
   } finally { await reopened.close() }
 })
 
@@ -98,20 +97,21 @@ for (const failure of ['missing-identity', 'unreadable-header'] as const) {
       await report('launch_ready')
       await expect(dialog.getByTestId('chat-create-stage')).toHaveText('正在初始化输入')
     } else {
-      const target = server!.herdrCalls().find(call => call.kind === 'agent_start')!.name as string
-      server!.setHerdrBehavior({ native_targets: { [target]: { native_session: nativePath(file) } } })
+      // Missing paths are allowed before first persistence; an incomplete header is not.
+      fs.writeFileSync(file, '{"type":')
       await report('launch_identity', 409)
     }
     const failed = dialog.getByTestId('chat-create-failure')
-    await expect(failed).toContainText('创建失败（启动 agent）', { timeout: missing ? 35_000 : 10_000 })
+    // Rejected reports cannot end a launch or substitute for valid admission.
+    await expect(failed).toContainText('Chat 接入超时', { timeout: 35_000 })
     await expect(failed).toContainText('初始指示尚未提交；不会自动重发')
     await expect(dialog.getByTestId('chat-create-success')).toHaveCount(0)
     await expect(dialog).not.toContainText(/历史|收录|保存失败/)
     const terminal = await readCreation(server!, id)
     expect(terminal).toMatchObject({ id, stage: 'failed', inputSubmitted: false, failure: {
       stage: 'start',
-      code: missing ? 'herdr-timeout' : 'herdr-unexpected-response',
-      message: expect.stringContaining(missing ? 'native launch and Chat registration' : 'native header unavailable'),
+      code: 'herdr-timeout',
+      message: expect.stringContaining('native launch and Chat registration'),
     } })
 
     const reads = server!.herdrCalls().filter(c => c.kind === 'agent_get').length
@@ -120,7 +120,7 @@ for (const failure of ['missing-identity', 'unreadable-header'] as const) {
     await report('launch_ready', 409)
     await page.waitForTimeout(600)
     expect(server!.herdrCalls().filter(c => c.kind === 'agent_get')).toHaveLength(reads)
-    expect(server!.herdrCalls().filter(c => c.kind === 'agent_prompt' || c.kind === 'tab_close')).toHaveLength(0)
+    expect(server!.herdrCalls().filter(c => c.kind === 'connect_input' || c.kind === 'tab_close')).toHaveLength(0)
     expect(await readCreation(server!, id)).toEqual(terminal)
     expect(await history()).toEqual(saved)
     const after = await currentSnapshot(server!)
@@ -161,7 +161,7 @@ test('Pi history save failure does not admit the launch or trigger a write retry
   expect(fs.readFileSync(historyFile, 'utf8')).toBe(original)
   expect(server!.herdrCalls().filter(c => c.kind === 'agent_get')).toHaveLength(reads)
   expect(await readCreation(server!, id)).toMatchObject({ stage: 'failed', failure: { code: 'history-save-failed' }, inputSubmitted: false })
-  expect(server!.herdrCalls().filter(c => c.kind === 'agent_prompt')).toHaveLength(0)
+  expect(server!.herdrCalls().filter(c => c.kind === 'connect_input')).toHaveLength(0)
   const after = await currentSnapshot(server!)
   expect(after.sessions).toEqual(before.sessions)
   expect(after.shutdown).toMatchObject({ phase: 'none', monitoredChatIds: [] })

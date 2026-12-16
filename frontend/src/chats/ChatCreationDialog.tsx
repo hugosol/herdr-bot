@@ -12,6 +12,7 @@ import {
   type NativeSessionRecord,
   type NativeRecordSelector,
 } from '../controllers/chatController'
+import { LaunchStages } from './LaunchStages'
 import { listBots } from '../controllers/botController'
 import { fetchTasks, type Task, type TaskOptions, type TaskSelection } from '../controllers/taskController'
 import { modelCompatibility } from '../tasks/TaskModelControls'
@@ -21,18 +22,17 @@ import { fetchZones, type ZoneRegistration } from '../controllers/zoneController
 import { NierButton } from '../app/NierButton'
 import { GroupOptions, useGroupRefresh } from '../app/entityGroups'
 import { renderChatNameExample } from '../tasks/chatNaming'
-import { ChatInitialMessageField, ChatInputField, ChatNameRuleField, ChatPrompt, ChatWorkspaceField, ChatZoneField, chatTaskSelection, type WorkspaceTarget } from './ChatLaunchFields'
+import { ChatInitialMessageField, ChatInputField, ChatNameRuleField, ChatPrompt, ChatZoneField, chatTaskSelection } from './ChatLaunchFields'
 
 const STAGE_LABELS = {
   starting: '正在启动',
   initializing: '正在初始化输入',
   submitting: '正在提交初始指示',
-  retrying: '初始指示未提交，1 秒后重试（最多重试 5 次）',
 }
 
 const FAILURE_STAGE_LABELS: Record<string, string> = {
   workspace: '查找 Workspace',
-  tab: '新建 Tab',
+  tab: '准备终端',
   start: '启动 agent',
   submit: '提交初始指示',
 }
@@ -50,15 +50,18 @@ function failureOutcomeText(creation: ChatCreation): string {
   }
   switch (failure.stage) {
     case 'workspace':
-      return '本次没有新建 Tab，也没有启动 agent；不会自动重试或改换 Workspace。已保留表单，可直接再次创建，也可改选 Workspace 后创建。'
+      return '本次没有新建 Tab，也没有启动 agent；已保留表单，确认宿主配置后可再次创建。'
     case 'tab':
-      return '没有继续启动 agent；已经产生的对象如果存在会保留，不会自动删除或重建。'
     case 'start':
-      return '已取得的目标保留供检查。初始指示尚未提交；不会自动重发。'
+      return (creation.agentStartOutcome === 'not_started'
+        ? '请检查宿主配置与终端状态。'
+        : creation.chatId ? '请在原生终端继续。' : '请先检查终端和 connect-bot 扩展，避免重复启动。') +
+        '初始指示尚未提交；不会自动重发。'
     case 'submit':
+      if (creation.inputOutcome === 'rejected') return '接收端已拒绝初始指示，不会自动重发。'
       return creation.inputOutcome === 'not-submitted'
         ? '现场已存在：初始指示未提交，不会自动重发。'
-        : '现场已存在：agent 已就绪；初始指示的投递结果未确认，不能断定它一定没有发送；不会自动重发。'
+        : '现场已存在：agent 已就绪；初始指示的投递结果未确认，可能已发送；不会自动重发。'
   }
   return '本次创建没有完成；不会自动重试。'
 }
@@ -98,7 +101,7 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
     }
   })
   const [notice, setNotice] = useState<string | null>(null)
-  const [workspaceTarget, setWorkspaceTarget] = useState<WorkspaceTarget>(history?.workspaceTarget ?? 'current')
+  const [skillArgs, setSkillArgs] = useState(history?.skillArgs ?? '')
   const [input, setInput] = useState(history?.input ?? '')
   const [sendInitialMessage, setSendInitialMessage] = useState(history?.sendInitialMessage !== false)
   const zoneInitialized = useRef(rerun !== undefined)
@@ -268,6 +271,7 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
   function changeSelection(patch: Partial<TaskSelection>) {
     if (!selection) return
     const next = { ...selection, ...patch }
+    if (next.skill !== selection.skill) setSkillArgs('')
     if (next.agent !== agent || (next.suite ?? null) !== suite) {
       previewSequence.current++
       setPreview(null)
@@ -311,9 +315,10 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
   const validName = chatNameRule.trim() !== '' && !/[\r\n]/.test(chatNameRule) &&
     name.trim() !== '' && !/[\r\n]/.test(name)
 
-  const workspaceFailed = creation?.stage === 'failed' && creation.failure?.stage === 'workspace'
+  const placementFailed = creation?.stage === 'failed' && (creation.failure?.stage === 'workspace' ||
+    creation.failure?.stage === 'tab' && creation.agentStartOutcome === 'not_started')
   const running = creation !== null && creation.stage !== 'succeeded' && creation.stage !== 'failed'
-  const finished = creation !== null && !running && !workspaceFailed
+  const finished = creation !== null && !running && !placementFailed
   const disabled = submitting || running || finished
   const canSubmit = validZone && compatible && preview !== null && validName && !previewing && !disabled
 
@@ -350,12 +355,12 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
       expectedName: name,
       chatNameRule,
       ...initialMessage,
-      workspaceTarget,
       agent: selection.agent,
       suite,
       model: selection.model,
       thinking: selection.thinking,
       skill: selection.skill,
+      ...(selection.skill && skillArgs && { skillArgs }),
       prompt: override.prompt,
       retro: retroSelector,
     })
@@ -395,7 +400,7 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
             </>}
           </dl>}
           {durable || orchestrateOnly ? <p className="zone-dialog__hint">pi-durable 在所选 zone 启动对话，按 Task 角色加载固定能力，不使用 Suite 或初始 Skill。外部节点仍由 herdr-bot 发起。</p> : <p className="zone-dialog__hint">
-            新 Chat 会在 Herdr 中新建独立 Tab；默认使用服务端配置，当前按 zone 目录名匹配。
+            新 Chat 使用所选 zone 的工作目录，展示位置由宿主自动选择。
             无论选择哪项，都以所选 zone 的目录作为工作目录。
             启动时按当前 Suite 配置加载资源，关闭扩展自动发现。启动前不检查 Suite 的外部路径，可在 Suite 页面单独检查配置。
           </p>}
@@ -423,12 +428,14 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
             value={taskId}
             onChange={event => {
               if (event.target.value === taskId) return
-              if (useTaskDefaultZone) zoneInitialized.current = true
+              // Orchestrate follows the selected Task even when the zone list arrives later.
+              if (useTaskDefaultZone) zoneInitialized.current = !orchestrateOnly || zones !== null
               previewSequence.current++
               setPreview(null)
               if (rerun === undefined || taskId !== '') {
                 setChatNameRule(null)
                 setOverride({})
+                setSkillArgs('')
               }
               const next = event.target.value
               if (orchestrateOnly) {
@@ -460,6 +467,11 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
           {selection && options && <>
             <TaskSelectionControls value={selection} options={{ ...options, agents: durable ? ['pi-durable'] : options.agents.filter(agent => agent !== 'pi-durable') }} prefix="chat" disabled={disabled}
               showSkill={sendInitialMessage} notice={notice} onNotice={setNotice} onChange={changeSelection} />
+            {sendInitialMessage && selection.skill && !durable && <>
+              <label className="zone-form__label" htmlFor="chat-skill-args">Skill 参数</label>
+              <textarea id="chat-skill-args" className="zone-form__input chat-input" rows={2} disabled={disabled}
+                value={skillArgs} onChange={event => setSkillArgs(event.target.value)} />
+            </>}
             <TaskSuiteControl value={selection} options={options} prefix="chat" disabled={disabled}
               onChange={suite => changeSelection({ suite })} />
             <p className="zone-dialog__hint">这些选择仅用于本次 Chat，不修改 Task 配置。</p>
@@ -469,7 +481,6 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
             {skillIssue && <p className="zone-feedback" role="alert">初始 Skill 不可用，请显式修正本次选择。</p>}
           </>}
 
-          {!durable && !orchestrateOnly && <ChatWorkspaceField id="chat-workspace-target" value={workspaceTarget} disabled={disabled} onChange={setWorkspaceTarget} />}
           {sendInitialMessage && <ChatInputField id="chat-input" value={input} disabled={disabled} onChange={setInput} retro={retroSelector !== undefined} />}
           <ChatNameRuleField id="chat-name-rule" value={chatNameRule} onChange={setChatNameRule}
             disabled={preview === null || previewing || disabled}
@@ -524,7 +535,6 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
           {creation !== null && creation.stage !== 'succeeded' && creation.stage !== 'failed' && (
             <p className="chat-stage" data-testid="chat-create-stage" role="status">
               {STAGE_LABELS[creation.stage]}
-              {creation.stage === 'retrying' && `：${creation.retryReason}`}
             </p>
           )}
 
@@ -538,46 +548,7 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
                 <dt>zone</dt>
                 <dd data-testid="chat-result-zone">{creation.zone}</dd>
               </div>
-              <div>
-                <dt>启动</dt>
-                <dd>{creation.agentStartOutcome === 'started' ? 'agent 已启动'
-                  : creation.agentStartOutcome === 'not_started' ? 'agent 未启动' : 'agent 启动未确认'}</dd>
-              </div>
-              <div><dt>接入</dt><dd>{creation.chatId ? 'Chat 已接入' : 'Chat 接入未确认'}</dd></div>
-              <div><dt>初始指示</dt><dd>{creation.inputSubmitted ? '初始指示已提交'
-                : creation.inputOutcome === 'unknown' ? '初始指示投递结果未确认'
-                : creation.inputOutcome === 'not-submitted' ? '初始指示未提交'
-                : creation.stage === 'succeeded' ? '没有初始指示，等待用户输入' : '初始指示尚无提交确认'}</dd></div>
-              {creation.workspace !== undefined && (
-                <div>
-                  <dt>选定的 Herdr {creation.workspace.kind}</dt>
-                  <dd>{creation.workspace.label}（{creation.workspace.id}）</dd>
-                </div>
-              )}
-              {creation.workspace?.degradation !== undefined && (
-                <div>
-                  <dt>位置回退</dt>
-                  <dd>{creation.workspace.degradation.reason} {creation.workspace.degradation.strategy}</dd>
-                </div>
-              )}
-              {creation.tabId !== undefined && (
-                <div>
-                  <dt>Herdr Tab</dt>
-                  <dd data-testid="chat-result-tab">{creation.tabId}</dd>
-                </div>
-              )}
-              {creation.paneId !== undefined && (
-                <div>
-                  <dt>Herdr Pane</dt>
-                  <dd data-testid="chat-result-pane">{creation.paneId}</dd>
-                </div>
-              )}
-              {creation.agentName !== undefined && (
-                <div>
-                  <dt>agent 控制别名</dt>
-                  <dd data-testid="chat-result-agent">{creation.agentName}</dd>
-                </div>
-              )}
+              <LaunchStages creation={creation} />
             </dl>
           )}
 
@@ -588,7 +559,7 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
               data-kind="success"
               role="status"
             >
-              {creation.inputSubmitted ? '创建成功，初始指示已提交' : '创建成功，等待用户输入'}
+              {creation.inputSubmitted ? '创建成功，初始指示已提交' : '创建成功，无需发送初始指示'}
             </p>
           )}
 
@@ -600,7 +571,7 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
               role="alert"
             >
               <p>
-                创建失败（{FAILURE_STAGE_LABELS[creation.failure?.stage ?? ''] ?? '未知阶段'}）：
+                {creation.chatId ? 'Chat 已接入' : creation.admissionTimedOut ? 'Chat 接入超时' : '创建失败'}（{creation.chatId && creation.failure?.stage === 'start' ? '输入初始化' : FAILURE_STAGE_LABELS[creation.failure?.stage ?? ''] ?? '未知阶段'}）：
                 {creation.failure?.message ?? '后端没有给出可读说明。'}
               </p>
               <p>{failureOutcomeText(creation)}</p>

@@ -94,6 +94,23 @@ async fn keeps_invalid_and_duplicate_definitions_in_source_order() {
 }
 
 #[tokio::test]
+async fn ah19_migration_cannot_make_a_duplicate_action_field_executable() {
+    let fixture = Fixture::new();
+    fixture.configure_bots(json!({})).await;
+    let file = fixture.path().join("meta-data/triggers.json");
+    let raw = r#"[{"id":"duplicate","enabled":true,"condition":{"type":"startup"},"fallbacks":[],
+        "action":{"type":"call_bot","bot_id":"other-worker","bot_id":"worker","zone_id":"selected",
+        "input":"must not run","file_inputs":[],"task_launch":{"agent":"omp","suite":null,"model":"default",
+        "thinking":"default","skill":null,"prompt":"","chatNameRule":"Old","workspaceTarget":"current"}}}]"#;
+    fs::write(&file, raw).unwrap();
+    let backend = fixture.start().await;
+    let list = ok(get_over_tcp(backend.addr, API).await);
+    assert_eq!(list["items"][0]["error"], "definition-invalid");
+    assert_eq!(fs::read_to_string(file).unwrap(), raw);
+    assert!(fixture.host.calls().is_empty());
+}
+
+#[tokio::test]
 async fn reports_file_errors_instead_of_an_empty_list() {
     let fixture = Fixture::new();
     let backend = fixture.start().await;
@@ -288,7 +305,7 @@ async fn live_edit_message_body_preserves_target_and_does_not_dispatch() {
 }
 
 #[tokio::test]
-async fn live_edit_action_validation_checks_live_suite_resources_without_assembling_or_starting() {
+async fn ah19_live_edit_action_validation_checks_live_suite_resources_without_assembling_or_starting() {
     let fixture = Fixture::new();
     let package = crate::common::write_suite(&fixture.path().join("meta-data/suites"), "validation-only", json!({
         "name":"Validation fixture","harness":"omp","extensions":["validation-only.ts"]
@@ -301,7 +318,7 @@ async fn live_edit_action_validation_checks_live_suite_resources_without_assembl
     let backend = fixture.start().await;
     let mut action = bot_action("worker", "DO NOT SUBMIT");
     action["task_launch"] = json!({"agent":"omp","suite":"validation-only","model":"default",
-        "thinking":"default","skill":null,"prompt":"","chatNameRule":"Validated {chat.no}","workspaceTarget":"default"});
+        "thinking":"default","skill":null,"prompt":"","chatNameRule":"Validated {chat.no}"});
     let url = "/api/triggers/validate-action";
     let body = json!({"action":action}).to_string();
     assert_eq!(ok(request_json_over_tcp(backend.addr, "POST", url, Some(&body)).await), json!({"valid":true}));

@@ -9,7 +9,7 @@ struct NeverPowerOff;
 impl PowerOff for NeverPowerOff { fn power_off(&self) -> Result<(), PowerOffFailure> { panic!("resume must not power off") } }
 fn setup(root: &TempDir, herdr: &HerdrFixture, file: Option<&Path>) -> herdr_bot::Config {
     let mut config = common::config(Path::new("unused.bat"), root.path());
-    config.herdr.executable = herdr.executable().to_owned();
+    config.agent_host = crate::common::tui(herdr.executable());
     config.sessions.history_file = root.path().join("history.json");
     config.tasks.storage_file = root.path().join("tasks.json");
     config.tasks.metadata_file = root.path().join("options.toml");
@@ -24,7 +24,7 @@ fn setup(root: &TempDir, herdr: &HerdrFixture, file: Option<&Path>) -> herdr_bot
 }
 async fn resume(config: &herdr_bot::Config) -> common::HttpResponse {
     let server = TestServer::start_app(herdr_bot::app_with_power_off(config, Arc::new(NeverPowerOff))).await;
-    std::fs::write(config.herdr.executable.with_file_name("launch_endpoint.txt"), server.addr().to_string()).unwrap();
+    std::fs::write(crate::common::host_executable(config).with_file_name("launch_endpoint.txt"), server.addr().to_string()).unwrap();
     let task = post_json_over_tcp(server.addr(), "/api/tasks", &json!({"name":"Distinct Task", "chatName":"Task Chat", "agent":"pi", "model":"task-model", "thinking":"high", "prompt":"TASK INITIAL MUST NEVER BE SUBMITTED"}).to_string()).await;
     assert_eq!(task.status,200,"{}",task.body);
     let selection = common::chat_selection("pi-history-chat", "pi-old-exact", "pi");
@@ -45,11 +45,11 @@ async fn pi_history_loads_file_in_recorded_cwd_then_focuses_without_input_or_tas
     assert_eq!(reply.status,200,"{}",reply.body);
     let body: Value = serde_json::from_str(&reply.body).unwrap();
     assert_eq!(body["outcome"],"restored");
-    assert_eq!(body["fallback"],true);
-    assert_eq!(body["message"], "已恢复到默认 Workspace「bot-playground」。未记录会话环境配置，使用了默认环境。");
+    assert_eq!(body["fallback"],false);
+    assert_eq!(body["message"], "未记录会话环境配置，已使用默认环境恢复。");
     let calls = herdr.calls();
     assert_eq!(calls.iter().filter(|c| matches!(c["kind"].as_str(), Some("workspace_list" | "tab_create" | "agent_start" | "agent_focus")))
-        .map(|c| c["kind"].as_str().unwrap()).collect::<Vec<_>>(), ["workspace_list", "tab_create", "agent_start", "agent_focus"]);
+        .map(|c| c["kind"].as_str().unwrap()).collect::<Vec<_>>(), ["workspace_list", "tab_create", "agent_start", "workspace_list", "agent_focus", "workspace_list"]);
     assert!(calls.iter().all(|c| matches!(c["kind"].as_str(), Some("workspace_list" | "tab_create" | "agent_start" | "agent_get" | "pane_process_info" | "agent_focus"))));
     assert_eq!(herdr.chat_registration("pi-old-exact").chat_id, "pi-history-chat");
     assert_eq!(herdr.tabs()[0]["cwd"],json!(root.path()));
@@ -58,7 +58,8 @@ async fn pi_history_loads_file_in_recorded_cwd_then_focuses_without_input_or_tas
     let args = start["args"].as_array().unwrap();
     assert!(args.windows(2).any(|w| w == [json!("--session"),json!(native)]));
     assert!(!args.iter().any(|a| ["--model","--thinking","--continue","--resume"].contains(&a.as_str().unwrap_or(""))));
-    assert_eq!(body["target"]["paneId"],start["pane"]);
+    let focused: Value = serde_json::from_slice(&std::fs::read(herdr.path().join("focused.json")).unwrap()).unwrap();
+    assert_eq!(focused["pane_id"], start["pane"]);
     assert_eq!(start["args"], json!(["--extension", root.path().join("required-pi-integration.ts"), "--session", native]));
     let actual = common::read_json_lines(&herdr.path().join("started.jsonl"));
     assert!(common::same_path(Path::new(actual[0]["actual_cwd"].as_str().unwrap()),root.path()));
@@ -104,26 +105,22 @@ async fn session_identity_fork_groups_pi_rejects_a_mismatched_session_header() {
 #[tokio::test]
 async fn default_workspace_must_resolve_uniquely_before_creating_any_target() {
     for (workspaces,behavior,code) in [
-        (json!([]),json!({}),"workspace-not-found"),
-        (json!([{"workspace_id":"w1","label":"项目 A"},{"workspace_id":"w2","label":"项目 A"}]),json!({}),"workspace-ambiguous"),
-        (json!([]),json!({"fail_workspace_list":true}),"herdr-command-failed"),
+        (json!([]),json!({}),"无法确认本机展示位置"),
+        (json!([{"workspace_id":"w1","label":"项目 A"},{"workspace_id":"w2","label":"项目 A"}]),json!({}),"重名"),
+        (json!([]),json!({"fail_workspace_list":true}),"展示位置不可用"),
     ] {
         let root = TempDir::new("Pi workspace failure");
         let herdr = HerdrFixture::new("pi-workspace-failure");
         let mut config = setup(&root,&herdr,None);
-        config.herdr.workspace_name = "项目 A".into();
+        config.agent_host.implementations.get_mut("tui").unwrap().config.insert("workspace_name".into(), "项目 A".into());
         herdr.set_workspaces(workspaces);
         herdr.set_behavior(behavior);
         let reply = resume(&config).await;
         assert_eq!(reply.status,502,"{}",reply.body);
         let body: Value = serde_json::from_str(&reply.body).unwrap();
-        assert_eq!(body["stage"],"workspace");
-        assert_eq!(body["code"],code);
-        let message = body["message"].as_str().unwrap();
-        assert!(message.contains("默认 Workspace") && message.contains("「项目 A」"), "{message}");
-        if code == "workspace-ambiguous" {
-            assert!(message.contains("重名"), "{message}");
-        }
+        assert_eq!(body["stage"],"tab");
+        assert_eq!(body["code"],"herdr-unavailable");
+        assert!(body["detail"].as_str().unwrap().contains(code), "{body}");
         assert_eq!(herdr.calls().iter().map(|c| c["kind"].as_str().unwrap()).collect::<Vec<_>>(),["workspace_list"]);
         assert!(herdr.tabs().is_empty());
     }
@@ -221,7 +218,7 @@ async fn session_identity_fork_groups_pi_distinguishes_missing_file_from_id_only
     assert_eq!(reply.status, 200, "{}", reply.body);
     let body: Value = serde_json::from_str(&reply.body).unwrap();
     assert_eq!(body["outcome"], "restored");
-    assert_eq!(body["message"], "已恢复到默认 Workspace「bot-playground」。未记录会话环境配置，使用了默认环境。");
+    assert_eq!(body["message"], "未记录会话环境配置，已使用默认环境恢复。");
     assert_eq!(body["degradations"][0]["element"], "session-file");
     let calls = herdr.calls();
     let start = calls.iter().find(|c| c["kind"] == "agent_start").unwrap();

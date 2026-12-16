@@ -1,0 +1,1 @@
+集成执行未正常完成：E:\Developer\myhub\herdr-bot\.scratch\typescript-agent-host\execution\hyper-auto-coding-RqNQaV\integrate-10eb78e3-7400-4b4e-a780-b63e2c81f7eb.md

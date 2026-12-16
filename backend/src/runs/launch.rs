@@ -140,7 +140,7 @@ pub(crate) fn durable_manager(state: &AppState, task: &Task, cwd: String) -> Res
     if !crate::pi_durable::supported_thinking(&thinking) {
         return Err(issue("unsupported-durable-thinking", "manager", "pi-durable manager 不支持该思考级别。"));
     }
-    let prompt = state.prompts.task(&task.trigger.prompt, None, "", &[]).map_err(|e| issue("prompt-dictionary-invalid", "manager", e))?;
+    let prompt = state.prompts.task(&task.trigger.prompt, "", &[]).map_err(|e| issue("prompt-dictionary-invalid", "manager", e))?;
     Ok(ManagerConfig { cwd, model, thinking, prompt })
 }
 
@@ -369,7 +369,7 @@ pub(crate) async fn commit(state: AppState, id: String, approved: bool) -> Resul
             if !crate::pi_durable::native_map_runtime(&state) {
                 return Err(record_rejection(&state, &id, journal_error("未配置原生 pi-durable Map 运行环境。")));
             }
-            let start = SchedulerMap::Native { manager: config, map, definition: checked.run.map, input };
+            let start = SchedulerMap::Native { manager: config, map, definition: crate::pi_durable::native::map_definition(checked.run.map, &checked.run.zone_bindings), input };
             if deliberate_copy {
                 prelaunch::consume_durable(&state, &run_id, &id).await.map_err(|error| record_rejection(&state, &id, error))?;
             }

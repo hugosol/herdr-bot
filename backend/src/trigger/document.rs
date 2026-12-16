@@ -34,6 +34,8 @@ struct DefinitionItem {
     index: usize,
     definition: Value,
     error: Option<&'static str>,
+    #[serde(rename = "latestChatLaunches", skip_serializing_if = "Vec::is_empty")]
+    launches: Vec<crate::chats::ChatCreationView>,
 }
 
 #[derive(Deserialize)]
@@ -96,14 +98,50 @@ fn parse_entries(raw: &[&RawValue], revision: String, mut rules: Option<&mut Vec
             },
             None => Some("identity-invalid"),
         };
-        items.push(DefinitionItem { index, definition, error });
+        items.push(DefinitionItem { index, definition, error, launches: Vec::new() });
     }
     Ok(DefinitionList { revision, items })
 }
 
+fn migrate_action(action: &mut Value) -> bool {
+    if action["type"] != "call_bot" { return false; }
+    let mut changed = crate::chats::placement_migration::remove_placement(action);
+    if let Some(snapshot) = action.get_mut("task_launch") {
+        changed |= crate::chats::placement_migration::remove_placement(snapshot);
+    }
+    changed
+}
+
+fn startup_bytes(path: &Path) -> Result<Option<Vec<u8>>, Error> {
+    FileStore::default().with(&[path.to_path_buf()], |access| {
+        let Some(bytes) = read_bytes(access.read(path))? else { return Ok(None); };
+        // Never round-trip unrelated (possibly invalid) definitions through Value:
+        // normal validation must still see duplicate fields and original inputs.
+        let mut replacements = BTreeMap::new();
+        let mut raw = entries(Some(&bytes))?;
+        for (index, entry) in raw.iter().enumerate() {
+            let mut definition: Value = serde_json::from_str(entry.get()).map_err(Error::File)?;
+            let mut changed = definition.get_mut("action").is_some_and(migrate_action);
+            if let Some(fallbacks) = definition.get_mut("fallbacks").and_then(Value::as_array_mut) {
+                for fallback in fallbacks {
+                    changed |= fallback.get_mut("action").is_some_and(migrate_action);
+                }
+            }
+            if changed && crate::chats::placement_migration::check_keys(entry).is_ok() {
+                replacements.insert(index, serde_json::value::to_raw_value(&definition).map_err(Error::File)?);
+            }
+        }
+        if replacements.is_empty() { return Ok(Some(bytes)); }
+        for (&index, replacement) in &replacements { raw[index] = replacement; }
+        let output = serde_json::to_vec_pretty(&raw).map_err(Error::File)?;
+        access.replace(path, &output).map_err(Error::Write)?;
+        Ok(Some(output))
+    }).map_err(Error::Read)?
+}
+
 pub(super) fn load_startup(path: &Path) -> Vec<(String, Rule)> {
     let result = (|| {
-        let bytes = read_bytes(FileStore::default().read(path))?;
+        let bytes = startup_bytes(path)?;
         let mut rules = BTreeMap::new();
         for (index, raw) in entries(bytes.as_deref())?.into_iter().enumerate() {
             let Some(IdentifiedDefinition { id, rule }) = IdentifiedDefinition::parse(raw) else {
@@ -135,18 +173,34 @@ pub(super) fn load_startup(path: &Path) -> Vec<(String, Rule)> {
         Ok(rules) => return rules,
         Err(Error::Read(error)) => eprintln!("[trigger] definitions-read-failed: {error}"),
         Err(Error::File(error)) => eprintln!("[trigger] definitions-invalid line={} column={}", error.line(), error.column()),
-        Err(_) => unreachable!("startup only reads definitions"),
+        Err(Error::Write(error)) => eprintln!("[trigger] placement migration failed: {error}"),
+        Err(_) => unreachable!("startup only reads or migrates definitions"),
     }
     Vec::new()
 }
 
 pub(crate) async fn list(state: &AppState) -> Result<DefinitionList, Error> {
     let path = state.triggers.path.clone();
-    tokio::task::spawn_blocking(move || {
+    let list = tokio::task::spawn_blocking(move || {
         let bytes = read_bytes(FileStore::default().read(path))?;
         let bytes = bytes.as_deref();
         parse_entries(&entries(bytes)?, revision(bytes), None)
-    }).await.map_err(|error| Error::Read(io::Error::other(error)))?
+    }).await.map_err(|error| Error::Read(io::Error::other(error)))??;
+    Ok(with_launches(state, list).await)
+}
+
+async fn with_launches(state: &AppState, mut list: DefinitionList) -> DefinitionList {
+    for item in &mut list.items {
+        if item.error.is_some() { continue; }
+        let Some(id) = item.definition["id"].as_str() else { continue; };
+        let ids = state.triggers.latest_chat_launches.lock().await.get(id).cloned();
+        if let Some(ids) = ids {
+            for creation in ids.iter() {
+                if let Some(view) = state.chat_creations.get(creation).await { item.launches.push(view); }
+            }
+        }
+    }
+    list
 }
 
 pub(crate) async fn validate_action(state: &AppState, input: ValidateAction) -> Result<(), Error> {
@@ -217,7 +271,7 @@ async fn update(state: AppState, save: Option<Save>) -> Result<DefinitionList, E
             check(read_bytes(FileStore::default().read(path))?.as_deref())?;
         }
         state.triggers.replace(rules).await?;
-        Ok(list)
+        Ok(with_launches(&state, list).await)
     }).await.map_err(|_| Error::Unavailable)?
 }
 

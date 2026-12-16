@@ -27,8 +27,7 @@ async fn post(server: &TestServer, path: &str, body: Value) -> Value {
 fn configuration(herdr: &HerdrFixture, root: &TempDir) -> herdr_bot::Config {
     let mut config = common::config(std::path::Path::new("unused.bat"), root.path());
     config.shutdown.countdown_seconds = herdr_bot::CountdownSeconds::new(600).unwrap();
-    config.herdr.executable = herdr.executable().to_path_buf();
-    config.herdr.workspace_name = "bot-playground".into();
+    config.agent_host = crate::common::tui(herdr.executable());
     config.zones.registry_file = root.path().join("zones.json");
     config.tasks.storage_file = root.path().join("tasks.json");
     config.sessions.history_file = root.path().join("history.json");
@@ -139,14 +138,14 @@ async fn pi_exact_header_can_arrive_before_the_total_deadline() {
     tokio::time::advance(Duration::from_secs(29)).await;
     tokio::time::resume();
     assert_eq!(get(&server, "/api/chats/history").await["total"], 0);
-    assert!(!herdr.calls().iter().any(|c| c["kind"] == "agent_prompt"));
+    assert!(!herdr.calls().iter().any(|c| c["kind"] == "connect_input"));
     fs::write(&native, b"{\"type\":\"session\",\"id\":\"pi-header-at-29s\",\"cwd\":\"C:/late/exact\"}\n").unwrap();
     let chat = common::report_ready(&server, &herdr, "pi", &zone, "pi-header-at-29s", Some(&native)).await;
     wait_creation(&server, &id, &["succeeded"]).await;
     let row = wait_history(&server, "pi-header-at-29s").await;
     assert_eq!(row["chatId"], chat.chat_id);
     assert_eq!(row["records"][0]["cwd"], zone);
-    assert_eq!(herdr.calls().iter().filter(|c| c["kind"] == "agent_prompt").count(), 1);
+    assert_eq!(herdr.calls().iter().filter(|c| c["kind"] == "connect_input").count(), 1);
 }
 
 // A missing ready event, an unreadable native header, and a still-running
@@ -168,8 +167,12 @@ async fn pi_identity_budget_ends_reads_and_never_collects_late_identity() {
         herdr.set_behavior(behavior);
         let (server, zone, task) = setup(&herdr, &root).await;
         let id = begin(&server, &zone, &task).await;
-        wait_creation(&server, &id, &["initializing"]).await;
+        // Foreground ownership is now checked during launch, before initialization.
+        if failure == "query-pending" { wait_get(&herdr).await; }
+        else { wait_creation(&server, &id, &["initializing"]).await; }
         if failure == "header-unreadable" {
+            // A missing file is legal for a not-yet-persisted session.
+            fs::write(&native, b"{\"type\":").unwrap();
             let rejected = common::report_launch(&server, &herdr, "pi", &zone, "pi-too-late", Some(&native), "launch_identity").await;
             assert_eq!(rejected.status, 409, "{}", rejected.body);
         }
@@ -177,7 +180,6 @@ async fn pi_identity_budget_ends_reads_and_never_collects_late_identity() {
         let mut before = common::sse::SseConnection::open(server.addr(), "/api/sessions/events", &[]).await;
         let before = before.next_frame().await.json();
         let expire = async {
-            if failure == "query-pending" { wait_get(&herdr).await; }
             tokio::time::pause();
             tokio::time::advance(Duration::from_secs(31)).await;
             tokio::time::resume();
@@ -201,7 +203,7 @@ async fn pi_identity_budget_ends_reads_and_never_collects_late_identity() {
         assert_eq!(after["shutdown"]["monitoredChatIds"], json!([control.chat_id]));
         assert_eq!(after["shutdown"]["phase"], "none");
         assert_eq!(herdr.calls().iter().filter(|c| c["kind"] == "agent_get").count(), reads_at_expiry, "{failure}: reads after deadline");
-        assert!(!herdr.calls().iter().any(|c| c["kind"] == "agent_prompt"));
+        assert!(!herdr.calls().iter().any(|c| c["kind"] == "connect_input"));
         let view = get(&server, &format!("/api/chats/{id}")).await;
         assert_eq!(view, created);
     }
@@ -221,11 +223,11 @@ async fn pi_pending_identity_does_not_hold_creation_or_current_state() {
     wait_get(&herdr).await;
     let pending = get(&server, &format!("/api/chats/{first}")).await;
     assert_eq!(pending["inputSubmitted"], false);
-    herdr.set_behavior(json!({"native_session_gate":{"match":pending["agentName"],"wait_for_file":release,"timeout_ms":60000},"native_session":{"source":"herdr:pi","agent":"pi","kind":"id","value":"pi-second-independent"}}));
+    herdr.set_behavior(json!({"native_session_gate":{"match":common::read_json_lines(&herdr.path().join("started.jsonl"))[0]["name"],"wait_for_file":release,"timeout_ms":60000},"native_session":{"source":"herdr:pi","agent":"pi","kind":"id","value":"pi-second-independent"}}));
     assert_eq!(create(&server, &zone, &task).await["stage"], "succeeded");
     wait_history(&server, "pi-second-independent").await;
     assert_eq!(get(&server, &format!("/api/chats/{first}")).await, pending);
-    assert_eq!(herdr.calls().iter().filter(|c| c["kind"] == "agent_prompt").count(), 1);
+    assert_eq!(herdr.calls().iter().filter(|c| c["kind"] == "connect_input").count(), 1);
     let control = common::register_working_monitor(server.addr(), "current-untouched", "pi").await;
     let mut observation = common::sse::SseConnection::open(server.addr(), "/api/sessions/events", &[]).await;
     let before = observation.next_frame().await.json();
@@ -245,7 +247,7 @@ async fn pi_pending_identity_does_not_hold_creation_or_current_state() {
     assert!(rows.iter().any(|row| row["chatId"] == admitted.chat_id));
     assert_eq!(after["shutdown"]["monitoredChatIds"], json!([control.chat_id]));
     assert_eq!(after["shutdown"]["phase"], "none");
-    assert_eq!(herdr.calls().iter().filter(|c| c["kind"] == "agent_prompt").count(), 2);
+    assert_eq!(herdr.calls().iter().filter(|c| c["kind"] == "connect_input").count(), 2);
 }
 
 // P22/P26/P30: a real write failure must be terminal for this collection,
@@ -269,7 +271,7 @@ async fn pi_save_failure_does_not_retry_or_change_current_intent() {
     tokio::time::advance(Duration::from_secs(31)).await;
     tokio::time::resume();
     wait_creation(&server, &id, &["failed"]).await;
-    assert!(!herdr.calls().iter().any(|c| c["kind"] == "agent_prompt"));
+    assert!(!herdr.calls().iter().any(|c| c["kind"] == "connect_input"));
     let history = get(&server, "/api/chats/history").await;
     assert_eq!(history["total"], 1);
     assert_eq!(history["sessions"][0]["chatId"], control.chat_id);
@@ -308,13 +310,13 @@ async fn pi_history_outcomes_never_cancel_or_reschedule_an_existing_countdown() 
             .then(|| common::HistoryWriteBlock::new(&root.path().join("history.json")));
         let id = begin(&server, &zone, &task).await;
         if outcome == "timeout" {
+            fs::write(&release, b"allow foreground proof, withhold admission").unwrap();
             wait_creation(&server, &id, &["initializing"]).await;
             tokio::time::pause();
             tokio::time::advance(Duration::from_secs(31)).await;
             tokio::task::yield_now().await;
             tokio::time::resume();
             wait_creation(&server, &id, &["failed"]).await;
-            fs::write(&release, b"cleanup").unwrap();
         } else {
             fs::write(&release, b"release").unwrap();
             if outcome == "success" {
@@ -353,7 +355,7 @@ async fn failed_pi_start_never_admits_but_prompt_failure_preserves_admitted_chat
         assert_eq!(create(&server, &zone, &task).await["stage"], "failed");
         let admitted = usize::from(failure == "fail_prompt");
         assert_eq!(get(&server, "/api/chats/history").await["total"], admitted);
-        assert_eq!(herdr.calls().iter().filter(|c| c["kind"] == "agent_prompt").count(), admitted);
+        assert_eq!(herdr.calls().iter().filter(|c| c["kind"] == "connect_input").count(), admitted);
         let independent = common::ChatCredentials::register(server.addr(), "pi-independent-id", json!({"cwd":"C:/native/unconfirmed","sessionName":"Accepted connect","agentType":"pi"})).await;
         let history = get(&server, "/api/chats/history").await;
         assert_eq!(history["total"], admitted + 1);

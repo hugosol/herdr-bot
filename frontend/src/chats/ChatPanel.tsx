@@ -61,9 +61,9 @@ type HistoryLaunch =
 
 function matchesHistory(chat: HistoryChat, search: string) {
   const includes = (text?: string | null) => text?.toLocaleLowerCase().includes(search)
-  return includes(chat.title) || includes(chat.chatId) || includes(chat.originalWorkspaceName) ||
+  return includes(chat.title) || includes(chat.chatId) ||
     chat.records.some(record => includes(record.sessionName) || includes(record.launchTitle) ||
-      includes(record.sessionId) || includes(record.originalWorkspaceName))
+      includes(record.sessionId))
 }
 
 function HistoryPanel({ feed, chatId }: { feed: SessionFeed; chatId?: string }) {
@@ -113,7 +113,7 @@ function HistoryPanel({ feed, chatId }: { feed: SessionFeed; chatId?: string }) 
     {matches?.size === 0 && <p>本页没有匹配的历史。请更换关键词或翻页。</p>}
     {state.kind === 'loaded' && state.sessions.length === 0 ? <p>{chatId === undefined ? '尚无历史会话。已登记的会话会收录在这里。' : '此 Chat 没有历史记录。'}</p> : null}
     {state.kind === 'loaded' && state.sessions.length > 0 ? <table className="history-table history-table--chat" aria-label="历史会话目录" hidden={matches?.size === 0}>
-      <thead><tr><th scope="col">名称</th><th scope="col">agent 类型</th><th scope="col">Workspace</th><th scope="col">首次收录时间</th><th scope="col">备忘</th><th scope="col">原生会话记录</th></tr></thead>
+      <thead><tr><th scope="col">名称</th><th scope="col">agent 类型</th><th scope="col">首次收录时间</th><th scope="col">备忘</th><th scope="col">原生会话记录</th></tr></thead>
       <tbody>{state.sessions.map((chat) => {
         const { chatId } = chat
         const ungrouped = chatId === undefined ? chat.records[0] : undefined
@@ -122,17 +122,14 @@ function HistoryPanel({ feed, chatId }: { feed: SessionFeed; chatId?: string }) 
           : chat.title || chatId
         const agent = chat.agentType ?? ungrouped?.agentType
         const agentLabel = agent === 'omp' || agent === 'pi' ? agent : '—'
-        const workspaceId = chat.originalWorkspaceId ?? ungrouped?.originalWorkspaceId
-        const workspaceName = chat.originalWorkspaceName ?? ungrouped?.originalWorkspaceName
         return <tr hidden={matches !== null && !matches.has(chat)} key={chatId ?? JSON.stringify([ungrouped?.agentType, ungrouped?.sessionId])}>
           <td className="history-name" data-label="名称"><strong>{name}</strong></td>
           <td data-label="agent 类型"><span className="history-agent">{agentLabel}</span></td>
-          <td data-label="Workspace">{workspaceName || (workspaceId ? '名称未记录' : '未记录')}</td>
           <td data-label="首次收录时间"><RecordedAt at={chat.firstRecordedAt} /></td>
           <td data-label="备忘">{chatId === undefined ? '—' : <HistoryMemo chatId={chatId} title={name} initialMemo={chat.memo} />}</td>
           <td className="history-native" data-label="原生会话记录"><div>
             {chat.records.length === 0 ? '尚无原生会话记录' : <ul className="history-records" aria-label="原生会话记录">{chat.records.map((record) => {
-              const { sessionId, agentType, sessionName, launchTitle, cwd, firstRecordedAt, sessionFile, sourceTaskId, launchOptions, originalWorkspaceName } = record
+              const { sessionId, agentType, sessionName, launchTitle, cwd, firstRecordedAt, sessionFile, sourceTaskId, launchOptions } = record
               const sameSession = registered.find(current => current.agentType === agentType && current.sessionId === sessionId)
               const selector: NativeRecordSelector | null = chatId !== undefined && (agentType === 'omp' || agentType === 'pi')
                 ? { chatId, sessionId, agentType } : null
@@ -146,7 +143,6 @@ function HistoryPanel({ feed, chatId }: { feed: SessionFeed; chatId?: string }) 
                   <summary>会话详情</summary>
                   <div>原生会话 ID：<code>{sessionId}</code></div>
                   {sessionFile && <div>原生会话文件：<code>{sessionFile}</code></div>}
-                  {originalWorkspaceName && <div>Workspace：<span>{originalWorkspaceName}</span></div>}
                   {sourceTaskId && <div>来源 Task：<code>{sourceTaskId}</code></div>}
                   {launchOptions ? <div>发起选项：<code>{launchOptions.agent}</code>
                     {launchOptions.sendInitialMessage === false && <> · 仅启动</>}
@@ -154,6 +150,7 @@ function HistoryPanel({ feed, chatId }: { feed: SessionFeed; chatId?: string }) 
                     {launchOptions.trigger?.model && <> · 模型 <code>{launchOptions.trigger.model}</code></>}
                     {launchOptions.trigger?.thinking && <> · 思考级别 <code>{launchOptions.trigger.thinking}</code></>}
                     {launchOptions.trigger?.skill && <> · Skill <code>{launchOptions.trigger.skill}</code></>}
+                    {launchOptions.skillArgs && <> · Skill 参数 <code>{launchOptions.skillArgs}</code></>}
                   </div> : <div>未记录可靠发起选项</div>}
                 </details>
                 {sameSession && <p className="history-registration" aria-live="polite">{sameSession.online

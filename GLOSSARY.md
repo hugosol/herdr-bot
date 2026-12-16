@@ -204,6 +204,10 @@ _Avoid_: Herdr Workspace, 历史代码现场
 本服务在浏览器中提供的整个页面，本机与局域网设备访问同一实例。
 _Avoid_: omp-bot 主界面, 管理后台, 仪表盘
 
+**agent 托管方式**:
+启动和管理 Chat 运行实例的方式，例如 Herdr App 或 Herdr TUI。同一种 agent 可以采用不同的托管方式，托管方式不决定原生会话的接入资格。
+_Avoid_: 会话 agent 类型, Chat 接入资格, 发起模式
+
 **herdr**:
 独立的外部项目，负责托管 agent 及其终端；herdr-bot 不重复实现其会话管理。
 _Avoid_: herdr-bot, 本项目

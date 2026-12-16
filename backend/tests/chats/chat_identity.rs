@@ -27,10 +27,7 @@ fn config_with(herdr: &HerdrFixture, storage_dir: &TempDir) -> herdr_bot::Config
     let mut config = common::config(&script, &operations);
     config.zones.registry_file = storage_dir.path().join("zones.json");
     config.tasks.storage_file = storage_dir.path().join("tasks.json");
-    config.herdr = herdr_bot::HerdrConfig {
-        executable: herdr.executable().to_path_buf(),
-        ..herdr_bot::HerdrConfig::new("bot-playground")
-    };
+    config.agent_host = crate::common::tui(herdr.executable());
     config
 }
 
@@ -194,7 +191,7 @@ async fn session_identity_fork_groups_retro_reads_the_explicit_record_and_create
     assert_eq!(accepted.status, 202, "{}", accepted.body);
     let accepted: Value = serde_json::from_str(&accepted.body).unwrap();
     let created = wait_stage(&server, accepted["id"].as_str().unwrap(), "succeeded").await;
-    let prompts = calls_of_kind(&herdr, "agent_prompt");
+    let prompts = calls_of_kind(&herdr, "connect_input");
     assert_eq!(prompts.len(), 1);
     let delivered = common::prompt_body(&prompts[0]);
     assert!(delivered.contains("selected-native"), "{delivered}");
@@ -223,7 +220,7 @@ async fn session_identity_fork_groups_retro_reads_the_explicit_record_and_create
     let accepted: Value = serde_json::from_str(&accepted.body).unwrap();
     let started = wait_stage(&server, accepted["id"].as_str().unwrap(), "succeeded").await;
     assert_eq!(started["inputSubmitted"], false);
-    assert_eq!(calls_of_kind(&herdr, "agent_prompt").len(), 1);
+    assert_eq!(calls_of_kind(&herdr, "connect_input").len(), 1);
 }
 
 // S1/P12: two verified launches into the same group and a manual fork with no
@@ -457,12 +454,8 @@ async fn each_agent_keeps_its_native_storage_selection_without_allocating_direct
         .await;
         let task_id = task["id"].as_str().expect("Task标识");
         let finished = create_succeeded(&server, &zone_path, task_id, "独立任务").await;
-        names.push(
-            finished["agentName"]
-                .as_str()
-                .expect("必须记录控制别名")
-                .to_string(),
-        );
+        let input = calls_of_kind(&herdr, "connect_input").into_iter().find(|c| c["chatId"] == finished["chatId"]).unwrap();
+        names.push(input["target"].as_str().unwrap().to_owned());
     }
 
     let starts = calls_of_kind(&herdr, "agent_start");
@@ -523,17 +516,14 @@ async fn two_creations_in_one_zone_are_distinct_objects_under_the_same_display_n
     );
     assert_ne!(tabs[0]["tab_id"], tabs[1]["tab_id"], "Tab 对象不得复用");
     assert_ne!(tabs[0]["pane_id"], tabs[1]["pane_id"], "初始 Pane 不得复用");
-    assert_eq!(first["tabId"], tabs[0]["tab_id"]);
-    assert_eq!(first["paneId"], tabs[0]["pane_id"]);
-    assert_eq!(second["tabId"], tabs[1]["tab_id"]);
-    assert_eq!(second["paneId"], tabs[1]["pane_id"]);
+    assert_ne!(first["chatId"], second["chatId"]);
 
     let starts = calls_of_kind(&herdr, "agent_start");
     assert_eq!(starts.len(), 2, "每个 Chat 必须独立启动 agent");
     assert_ne!(starts[0]["name"], starts[1]["name"], "控制别名不得互相覆盖");
     assert_ne!(starts[0]["pane"], starts[1]["pane"], "不得复用已有 Pane");
-    assert_eq!(first["agentName"], starts[0]["name"]);
-    assert_eq!(second["agentName"], starts[1]["name"]);
+    assert_eq!(starts[0]["pane"], tabs[0]["pane_id"]);
+    assert_eq!(starts[1]["pane"], tabs[1]["pane_id"]);
     for start in &starts {
         let alias = start["name"].as_str().expect("控制别名是字符串");
         assert!(
@@ -561,7 +551,7 @@ async fn two_creations_in_one_zone_are_distinct_objects_under_the_same_display_n
         );
     }
 
-    let prompts = calls_of_kind(&herdr, "agent_prompt");
+    let prompts = calls_of_kind(&herdr, "connect_input");
     assert_eq!(prompts.len(), 2);
     assert_eq!(prompts[0]["target"], starts[0]["name"]);
     assert_eq!(common::prompt_body(&prompts[0]), "第一任务");
@@ -638,8 +628,7 @@ async fn same_name_creations_receive_their_own_configuration_and_input() {
         .find(|start| start["agent_kind"] == "pi")
         .expect("必须启动 Pi");
     assert_ne!(omp_start["name"], pi_start["name"], "别名不得互相覆盖");
-    assert_eq!(omp_finished["agentName"], omp_start["name"]);
-    assert_eq!(pi_finished["agentName"], pi_start["name"]);
+    assert_ne!(omp_finished["chatId"], pi_finished["chatId"]);
 
     let omp_args = string_args(omp_start);
     assert_eq!(
@@ -662,7 +651,7 @@ async fn same_name_creations_receive_their_own_configuration_and_input() {
     );
     assert_eq!(pi_args[4], "--no-extensions");
 
-    let prompts = calls_of_kind(&herdr, "agent_prompt");
+    let prompts = calls_of_kind(&herdr, "connect_input");
     let omp_prompt = prompts
         .iter()
         .find(|prompt| prompt["target"] == omp_start["name"])
@@ -760,13 +749,12 @@ async fn an_accepted_creation_keeps_its_task_snapshot_while_another_client_edits
         ["--model", "deepseek/deepseek-flash", "--thinking", "high"],
         "必须使用旧快照的 model / thinking"
     );
-    let prompt = calls_of_kind(&herdr, "agent_prompt")
+    let prompt = calls_of_kind(&herdr, "connect_input")
         .pop()
         .expect("必须提交旧快照的初始指示");
     assert_eq!(prompt["target"], start["name"]);
     assert_eq!(
-        common::prompt_body(&prompt),
-        "/skill:teach 旧固定指示 第一行\n旧固定指示 第二行\n\n旧本次任务 第一行\n旧本次任务 第二行",
+        prompt["input"], json!({"name":"teach","args":"","instructions":"旧固定指示 第一行\n旧固定指示 第二行\n\n旧本次任务 第一行\n旧本次任务 第二行"}),
         "必须按旧快照的 Skill、prompt 与本次 input 提交"
     );
 
@@ -794,10 +782,10 @@ async fn an_accepted_creation_keeps_its_task_snapshot_while_another_client_edits
         ],
         "下一次必须使用新配置的 model / thinking"
     );
-    let prompts = calls_of_kind(&herdr, "agent_prompt");
+    let prompts = calls_of_kind(&herdr, "connect_input");
     assert_eq!(prompts.len(), 2);
     assert_eq!(
-        common::prompt_body(&prompts[1]), "/skill:code-review 新固定指示\n\n新任务",
+        prompts[1]["input"], json!({"name":"code-review","args":"","instructions":"新固定指示\n\n新任务"}),
         "下一次必须使用新配置的 Skill 与 prompt"
     );
     assert_eq!(herdr.tabs()[1]["label"], "alpha · 新Task");
@@ -869,8 +857,6 @@ async fn editing_and_deleting_a_task_does_not_touch_an_existing_chat() {
     let after = creation(&server, creation_id).await;
     assert_eq!(after["stage"], "succeeded");
     assert_eq!(after["name"], finished["name"]);
-    assert_eq!(after["tabId"], finished["tabId"]);
-    assert_eq!(after["paneId"], finished["paneId"]);
-    assert_eq!(after["agentName"], finished["agentName"]);
+    assert_eq!(after["chatId"], finished["chatId"]);
     assert_eq!(after["inputSubmitted"], true);
 }

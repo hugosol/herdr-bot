@@ -31,6 +31,7 @@ for (const agent of ['pi', 'omp'] as const) {
     test(`${agent} ${scenario} ${behavior} without binding a decoy Task`, async ({ page }) => {
       server = await startServer({ herdr: {} })
       const root = path.dirname(server.configPath)
+      fs.writeFileSync(path.join(root, 'herdr', 'workspaces.json'), JSON.stringify([{ workspace_id: 'w-target', label: path.basename(root) }]))
       const id = `${agent}-independent-discovery-001`
       const file = path.join(root, `${id}.jsonl`)
       fs.writeFileSync(file, `${JSON.stringify({ type: 'session', version: 3, id, cwd: root })}\n`)
@@ -39,9 +40,9 @@ for (const agent of ['pi', 'omp'] as const) {
       server.setHerdrBehavior({ native_session: { agent, source: `herdr:${agent}`, kind: 'path', value: file } })
       const historyFile = path.join(root, 'session-history.json')
       if (scenario === 'legacy') {
-        fs.writeFileSync(historyFile, JSON.stringify(historyCatalog([historyChat({ sessionId: id, sessionName: name, agentType: agent, cwd: root, sessionFile: file, firstRecordedAt: 123 }, { originalWorkspaceId: 'w-target' })])))
+        fs.writeFileSync(historyFile, JSON.stringify(historyCatalog([historyChat({ sessionId: id, sessionName: name, agentType: agent, cwd: root, sessionFile: file, firstRecordedAt: 123 })])))
       } else if (scenario === 'external') {
-        const data = { sessionName: name, agentType: agent, cwd: root, sessionFile: file, originalWorkspaceId: 'w-target' }
+        const data = { sessionName: name, agentType: agent, cwd: root, sessionFile: file }
         const rejected = await fetch(`${server.baseURL}/api/sessions/events`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sessionId: id, kind: 'register', data: { ...data, sourceTaskId: source } }) })
         expect(rejected.status).toBe(400)
         await post('/api/sessions/events', { sessionId: id, kind: 'register', data: { ...data, forkSources: [{ kind: 'root', sessionId: id }] } })
@@ -93,6 +94,7 @@ for (const agent of ['pi', 'omp'] as const) {
     test(`${agent} ${mechanism} ${outcome} and preserves the source`, async ({ page }) => {
       server = await startServer({ herdr: {} })
       const root = path.dirname(server.configPath)
+      fs.writeFileSync(path.join(root, 'herdr', 'workspaces.json'), JSON.stringify([{ workspace_id: 'w-target', label: path.basename(root) }]))
       const invalidSuite = mechanism === 'suite-invalid'
       const suite = invalidSuite || missingExtension ? `original-suite-${agent}` : null
       const entry = path.join(root, 'declared-suite-extension.ts')
@@ -103,7 +105,7 @@ for (const agent of ['pi', 'omp'] as const) {
       const native = path.join(root, `${id}.jsonl`)
       fs.writeFileSync(native, `${JSON.stringify({ type: 'session', version: 3, id, cwd: root })}\n`)
       const historyFile = path.join(root, 'session-history.json')
-      const bytes = JSON.stringify(historyCatalog([historyChat({ sessionId: id, sessionName: 'Source read error', agentType: agent, cwd: root, sessionFile: native, firstRecordedAt: 123 }, { originalWorkspaceId: 'w-target', sourceTaskId: source })]))
+      const bytes = JSON.stringify(historyCatalog([historyChat({ sessionId: id, sessionName: 'Source read error', agentType: agent, cwd: root, sessionFile: native, firstRecordedAt: 123 }, { sourceTaskId: source })]))
       fs.writeFileSync(historyFile, bytes)
       const affected = directory ? path.join(directory, 'suite.json') : mechanism.startsWith('tasks') ? server.storageFile : server.metadataFile
       const damaged = '{ independently invalid !!!'
@@ -165,11 +167,11 @@ for (const agent of ['pi', 'omp'] as const) {
 
 // P8: names are transient display data keyed by persisted ID, even after rename,
 // failed lookup and restart. A read-repair writer changes bytes or mtime.
-test('history reads and page resolve renamed Workspace without persistent enrichment', async ({ page }) => {
+test('history reads and page ignore Workspace changes without persistent enrichment', async ({ page }) => {
   server = await startServer({ herdr: {} })
   const root = path.dirname(server.configPath)
   const historyFile = path.join(root, 'session-history.json')
-  const bytes = JSON.stringify(historyCatalog([historyChat({ sessionId: 'read-only-native-001', sessionName: 'Read only legacy', agentType: 'pi', cwd: root, firstRecordedAt: 123 }, { originalWorkspaceId: 'w-stable' })]))
+  const bytes = JSON.stringify(historyCatalog([historyChat({ sessionId: 'read-only-native-001', sessionName: 'Read only legacy', agentType: 'pi', cwd: root, firstRecordedAt: 123 })]))
   fs.writeFileSync(historyFile, bytes)
   const modified = fs.statSync(historyFile).mtimeMs
   for (const label of ['Original name', 'Renamed name', null]) {
@@ -180,14 +182,14 @@ test('history reads and page resolve renamed Workspace without persistent enrich
       const response = await fetch(`${server.baseURL}/api/chats/history`)
       expect(response.status).toBe(200)
       const row = (await response.json()).sessions[0].records[0]
-      expect(row.originalWorkspaceId).toBe('w-stable')
-      expect(row.originalWorkspaceName).toBe(label ?? undefined)
+      expect(row).not.toHaveProperty("originalWorkspaceId")
+      expect(row).not.toHaveProperty("originalWorkspaceName")
     }
     await page.goto(server.baseURL)
     await page.getByRole('tab', { name: 'chat', exact: true }).click()
     await page.getByRole('button', { name: '查看历史会话' }).click()
     const entry = page.getByRole('row').filter({ hasText: 'Read only legacy' })
-    await expect(entry.getByRole('cell').nth(2)).toHaveText(label ?? '名称未记录')
+    await expect(entry.locator('[data-label="Workspace"]')).toHaveCount(0)
     await expect(entry).not.toContainText('w-stable')
     expect(fs.readFileSync(historyFile, 'utf8')).toBe(bytes)
     expect(fs.statSync(historyFile).mtimeMs).toBe(modified)

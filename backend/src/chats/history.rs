@@ -5,7 +5,7 @@ use std::{collections::{HashMap, HashSet}, io, path::{Path, PathBuf}, sync::Arc}
 
 use serde::{Deserialize, Serialize};
 
-use crate::{AppState, clock::Clock, files::{FileAccess, FileStore}, herdr::placement::WorkspaceTarget,
+use crate::{AppState, clock::Clock, files::{FileAccess, FileStore},
     tasks::{Agent, TaskType, TriggerConfig, catalog::ExecutionRole}};
 
 /// Write-once launch provenance. `None` marks a record written before this
@@ -26,13 +26,12 @@ pub(crate) struct LaunchOptions {
     pub(crate) task_type: TaskType,
     pub(crate) role: ExecutionRole,
     pub(crate) trigger: TriggerConfig,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) skill_args: Option<String>,
     pub(crate) provider_model: Option<String>,
     pub(crate) suite: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) zone_id: Option<String>,
-    pub(crate) workspace_name: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) workspace_target: Option<WorkspaceTarget>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) chat_name_rule: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -45,7 +44,6 @@ pub(crate) struct LaunchOptions {
 
 pub(crate) struct TaskLaunch {
     pub(crate) title: String,
-    pub(crate) workspace: String,
     pub(crate) task_id: String,
     pub(crate) options: LaunchOptions,
 }
@@ -90,8 +88,6 @@ struct ChatRecord {
     #[serde(skip_serializing_if = "Option::is_none")]
     cwd: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    original_workspace_id: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     source_task_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     launch_options: Option<LaunchOptions>,
@@ -119,8 +115,6 @@ struct NativeSessionRecord {
     source_task_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     launch_options: Option<LaunchOptions>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    original_workspace_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -149,7 +143,6 @@ pub(crate) struct Registration<'a> {
     pub cwd: &'a str,
     pub session_name: Option<&'a str>,
     pub session_file: Option<&'a str>,
-    pub original_workspace_id: Option<&'a str>,
 }
 
 impl Catalog {
@@ -177,6 +170,13 @@ impl Catalog {
                 Some(ForkSource::Fork { parent_session_id, .. }) if !parent_session_id.trim().is_empty() => current = parent_session_id,
                 Some(ForkSource::Root { .. }) => {
                     let chat_id = crate::herdr::secure_id().map_err(io::Error::other)?;
+                    // A prior unknown-source attempt may already have saved the root.
+                    // Bind that record without inventing a registration or copying fork metadata.
+                    if current != session && let Some(root) = self.sessions.iter_mut()
+                        .find(|record| record.agent_type == agent && record.session_id == current)
+                    {
+                        root.chat_id = Some(chat_id.clone());
+                    }
                     self.chats.push(ChatRecord { chat_id: chat_id.clone(), first_recorded_at: now,
                         root: Some(SessionIdentity { agent_type: agent.into(), session_id: current.into() }), ..ChatRecord::default() });
                     return Ok(Some(chat_id));
@@ -210,7 +210,6 @@ pub(crate) struct HistorySelection {
     pub session_file: Option<String>,
     pub startup_identity_path: Option<String>,
     pub display_title: Option<String>,
-    pub original_workspace_id: Option<String>,
     pub source_task_id: Option<String>,
     pub(crate) launch_options: Option<LaunchOptions>,
 }
@@ -223,7 +222,42 @@ pub struct History {
 
 impl History {
     pub fn new(file: PathBuf, clock: Arc<dyn Clock>) -> Self {
-        Self { file, clock, files: FileStore::default() }
+        let history = Self { file, clock, files: FileStore::default() };
+        // Upgrade only versioned catalogs. Older identity formats still require
+        // the offline tool and its explicit maintenance window.
+        if let Err(error) = history.migrate_placement() {
+            eprintln!("[history] placement migration failed: {error}");
+        }
+        history
+    }
+
+    fn migrate_placement(&self) -> io::Result<()> {
+        self.files.with(std::slice::from_ref(&self.file), |access| {
+            let bytes = match access.read(&self.file) {
+                Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+                result => result?,
+            };
+            let mut catalog: serde_json::Value = serde_json::from_slice(&bytes)?;
+            if catalog["version"] != HISTORY_VERSION { return Ok(()); }
+            let mut changed = false;
+            for collection in ["chats", "sessions"] {
+                if let Some(records) = catalog.get_mut(collection).and_then(serde_json::Value::as_array_mut) {
+                    for record in records {
+                        changed |= super::placement_migration::remove_placement(record);
+                        if let Some(options) = record.get_mut("launchOptions") {
+                            changed |= super::placement_migration::remove_placement(options);
+                        }
+                    }
+                }
+            }
+            if changed {
+                super::placement_migration::check_keys(serde_json::from_slice(&bytes)?)?;
+                let output = serde_json::to_vec(&catalog)?;
+                serde_json::from_slice::<Catalog>(&output)?;
+                access.replace(&self.file, &output)?;
+            }
+            Ok(())
+        })?
     }
 
     fn read(&self) -> io::Result<Catalog> {
@@ -258,7 +292,7 @@ impl History {
         }
         Ok(Some(HistorySelection { chat_id, session_id: record.session_id,
             cwd: record.cwd, session_file: record.session_file, startup_identity_path: record.startup_identity_path,
-            display_title: record.session_name.or(record.launch_title), original_workspace_id: record.original_workspace_id,
+            display_title: record.session_name.or(record.launch_title),
             source_task_id: record.source_task_id, launch_options: record.launch_options }))
     }
 
@@ -269,7 +303,7 @@ impl History {
     ) -> io::Result<Option<RecordedGroup>> {
         self.record(Registration { session_id: &native.session_id, session_name: native_name,
             agent_type, cwd: &native.cwd, session_file: native.session_file.as_deref(),
-            original_workspace_id: Some(&launch.workspace) }, sources, Some(launch), native.startup_identity_path.as_deref(), None)
+            }, sources, Some(launch), native.startup_identity_path.as_deref(), None)
     }
 
     pub(crate) fn register(&self, registration: Registration<'_>, sources: &[ForkSource]) -> io::Result<Option<String>> {
@@ -283,7 +317,7 @@ impl History {
     fn record(&self, registration: Registration<'_>, sources: &[ForkSource], launch: Option<&TaskLaunch>,
         startup_identity_path: Option<&str>, restore: Option<&RecordSelector>,
     ) -> io::Result<Option<RecordedGroup>> {
-        let Registration { session_id, agent_type, cwd, session_name, session_file, original_workspace_id } = registration;
+        let Registration { session_id, agent_type, cwd, session_name, session_file } = registration;
         self.files.with(std::slice::from_ref(&self.file), |access| {
             let mut catalog = self.read_scoped(access)?;
             let now = self.clock.unix_millis();
@@ -295,7 +329,14 @@ impl History {
                     && record.session_id == selected.session_id && record.chat_id.as_deref() == Some(&selected.chat_id))
                     || catalog.chats.iter().filter(|chat| chat.chat_id == selected.chat_id).count() != 1
                     || catalog.sessions.iter().filter(|record| record.agent_type == agent_type && record.session_id == session_id).count() > 1
-                    || index.and_then(|index| catalog.sessions[index].chat_id.as_ref()).is_some_and(|chat| chat != &selected.chat_id)
+                    || index.is_some_and(|index| {
+                        let record = &catalog.sessions[index];
+                        record.chat_id.as_ref().is_some_and(|chat| chat != &selected.chat_id)
+                            || record.session_file.iter().chain(&record.startup_identity_path).any(|saved|
+                                session_file.is_none_or(|actual| !crate::herdr::launch::same_launch_path(saved, actual)))
+                    })
+                    || catalog.chats.iter().any(|chat| chat.chat_id != selected.chat_id && chat.root.as_ref()
+                        .is_some_and(|root| root.agent_type == agent_type && root.session_id == session_id))
                 {
                     return Err(io::Error::new(io::ErrorKind::InvalidData, "continuation restore conflicts with historical Chat ownership"));
                 }
@@ -312,19 +353,21 @@ impl History {
                 None => {
                     catalog.sessions.push(NativeSessionRecord { session_id: session_id.into(), agent_type: agent_type.into(),
                         cwd: None, session_name: None, launch_title: None, session_file: None, first_recorded_at: now, chat_id: None,
-                        startup_identity_path: None, source_task_id: None, launch_options: None, original_workspace_id: None });
+                        startup_identity_path: None, source_task_id: None, launch_options: None });
                     catalog.sessions.last_mut().expect("just inserted session")
                 }
             };
             let mut changed = index.is_none();
             changed |= update(&mut record.chat_id, chat_id.as_deref());
             let session_file = valid_text(session_file).filter(|file| Path::new(file).is_absolute());
-            // A launch-verified file anchors its original cwd across recovery/reconnect.
+            // A resumed continuation may run in another directory without moving
+            // its historical record. First discovery still records the actual cwd.
             let anchored = record.launch_options.is_some() && record.session_file.is_some();
-            if !anchored || record.cwd.is_none() { changed |= update(&mut record.cwd, Some(cwd)); }
+            if record.cwd.is_none() || (!anchored && restore.is_none()) {
+                changed |= update(&mut record.cwd, Some(cwd));
+            }
             if !anchored { changed |= update(&mut record.session_file, session_file); }
             changed |= update(&mut record.session_name, session_name);
-            if record.original_workspace_id.is_none() { changed |= update(&mut record.original_workspace_id, original_workspace_id); }
             let launch = launch.filter(|_| record.launch_options.is_none());
             if let Some(launch) = launch {
                 update(&mut record.source_task_id, Some(&launch.task_id));
@@ -345,7 +388,6 @@ impl History {
                     changed |= update(&mut chat.title, title);
                     changed |= update(&mut chat.agent_type, Some(&record.agent_type));
                     changed |= update(&mut chat.cwd, record.cwd.as_deref());
-                    changed |= update(&mut chat.original_workspace_id, record.original_workspace_id.as_deref());
                     if is_new || launch.is_some() {
                         changed |= update(&mut chat.source_task_id, record.source_task_id.as_deref());
                         if let Some(options) = &record.launch_options {
@@ -422,10 +464,6 @@ struct GroupView<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     cwd: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    original_workspace_id: Option<&'a str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    original_workspace_name: Option<&'a str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     source_task_id: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     launch_options: Option<&'a LaunchOptions>,
@@ -451,10 +489,6 @@ struct SessionView<'a> {
     source_task_id: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     launch_options: Option<&'a LaunchOptions>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    original_workspace_id: Option<&'a str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    original_workspace_name: Option<&'a str>,
 }
 
 pub(crate) async fn get_history(state: &AppState, query: HistoryQuery) -> Result<serde_json::Value, super::Error> {
@@ -484,21 +518,15 @@ pub(crate) async fn get_history(state: &AppState, query: HistoryQuery) -> Result
     let page = query.page.unwrap_or(1).clamp(1, total_pages);
     let first = (page - 1) * PAGE_SIZE;
     let rows = &rows[first..(first + PAGE_SIZE).min(total)];
-    let labels = if rows.iter().any(|(chat, records, _)| chat.is_some_and(|chat| chat.original_workspace_id.is_some())
-        || records.iter().any(|record| record.original_workspace_id.is_some())) {
-        state.herdr.workspace_labels().await.unwrap_or_default()
-    } else { Vec::new() };
-    let workspace_name = |id: Option<&str>| id
-        .and_then(|id| labels.iter().find(|workspace| workspace.id == id)).map(|workspace| workspace.label.as_str());
     let mut sessions = Vec::with_capacity(rows.len());
     for (chat, records, first_recorded_at) in rows {
-        let (title, agent_type, cwd, original_workspace_id, source_task_id, launch_options) = match chat {
+        let (title, agent_type, cwd, source_task_id, launch_options) = match chat {
             Some(chat) => (chat.title.as_deref(), chat.agent_type.as_deref(), chat.cwd.as_deref(),
-                chat.original_workspace_id.as_deref(), chat.source_task_id.as_deref(), chat.launch_options.as_ref()),
+                chat.source_task_id.as_deref(), chat.launch_options.as_ref()),
             None => {
                 let record = records[0];
                 (record.session_name.as_deref().or(record.launch_title.as_deref()), Some(record.agent_type.as_str()),
-                    record.cwd.as_deref(), record.original_workspace_id.as_deref(), record.source_task_id.as_deref(), record.launch_options.as_ref())
+                    record.cwd.as_deref(), record.source_task_id.as_deref(), record.launch_options.as_ref())
             }
         };
         let mut record_views = Vec::with_capacity(records.len());
@@ -508,16 +536,14 @@ pub(crate) async fn get_history(state: &AppState, query: HistoryQuery) -> Result
                 session_name: record.session_name.as_deref(), launch_title: record.launch_title.as_deref(),
                 first_recorded_at: record.first_recorded_at,
                 session_file: record.session_file.as_deref(), source_task_id: record.source_task_id.as_deref(),
-                launch_options: record.launch_options.as_ref(), original_workspace_id: record.original_workspace_id.as_deref(),
-                original_workspace_name: workspace_name(record.original_workspace_id.as_deref()),
+                launch_options: record.launch_options.as_ref(),
             });
         }
         sessions.push(GroupView {
             chat_id: chat.map(|chat| chat.chat_id.as_str()), root: chat.and_then(|chat| chat.root.as_ref()),
             memo: chat.and_then(|chat| chat.memo.as_deref()), first_recorded_at: *first_recorded_at,
-            title, agent_type, cwd, original_workspace_id, source_task_id, launch_options,
+            title, agent_type, cwd, source_task_id, launch_options,
             name_from_zone: chat.and_then(|chat| chat.name_from_zone),
-            original_workspace_name: workspace_name(original_workspace_id),
             records: record_views,
         });
     }

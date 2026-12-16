@@ -1,0 +1,61 @@
+{
+  "feature": "typescript-agent-host",
+  "ticket": "19-zone-only-launch.md",
+  "run_id": "3a2da686-1a60-43b1-a8d8-30e466515da6",
+  "parent_session_id": "01a27926-5bbc-7226-b830-26a53e614e45",
+  "parent_session_file": "C:\\Users\\hugos\\.omp\\agent\\sessions\\--E--Developer-myhub-herdr-bot--\\2026-12-15T10-01-26-716Z_01a27926-5bbc-7226-b830-26a53e614e45.jsonl",
+  "workspace": "E:\\Developer\\myhub\\herdr-bot",
+  "tool_call_id": "956d56d4-3f06-437f-a182-4e948444fbdc",
+  "started_at": "2026-12-15T16:38:47.510Z",
+  "tdd_status": "completed",
+  "retro_status": "skipped",
+  "tdd_finished_at": "2026-12-15T17:00:23.070Z",
+  "tdd_result": {
+    "index": 0,
+    "id": "19-zone-only-launchmd-956d56d4-3f06-437f-a182-4e",
+    "agent": "tdd",
+    "agentSource": "user",
+    "task": "Complete assignment thoroughly:\n\n在当前 worktree 实现唯一票据：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\implementation\\19-zone-only-launch.md。\n本票唯一实现代理拥有下列全部仓库 worktrees；先读取每个 worktree 的项目指令，可在任意列出的仓库完成本票，勿修改未列出的仓库：\n[\n  {\n    \"repository\": \"bot\",\n    \"branch\": \"hyper/typescript-agent-host/19-zone-only-launch-24d7a5-066c0f34b3c6\",\n    \"cwd\": \"C:\\\\Users\\\\hugos\\\\AppData\\\\Local\\\\Temp\\\\hyper-ticket-A0Nc0h\"\n  }\n]\n协调仓集成分支：dev\nspec：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\spec.md\ncontract：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\contract.md\n这是本票首次执行。\n遵守 tdd skill，自行负责本票验收并报告实际验证与未完成事项。完成后尽快提交本票实现，交出 worktree，由独立集成子代理接管。不要修改其他票据或工作流报告，不操作集成分支工作区，不自行合入集成分支，不调用 retro、不派发其他票据。不得 reset 丢弃既有工作。",
+    "assignment": "在当前 worktree 实现唯一票据：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\implementation\\19-zone-only-launch.md。\n本票唯一实现代理拥有下列全部仓库 worktrees；先读取每个 worktree 的项目指令，可在任意列出的仓库完成本票，勿修改未列出的仓库：\n[\n  {\n    \"repository\": \"bot\",\n    \"branch\": \"hyper/typescript-agent-host/19-zone-only-launch-24d7a5-066c0f34b3c6\",\n    \"cwd\": \"C:\\\\Users\\\\hugos\\\\AppData\\\\Local\\\\Temp\\\\hyper-ticket-A0Nc0h\"\n  }\n]\n协调仓集成分支：dev\nspec：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\spec.md\ncontract：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\contract.md\n这是本票首次执行。\n遵守 tdd skill，自行负责本票验收并报告实际验证与未完成事项。完成后尽快提交本票实现，交出 worktree，由独立集成子代理接管。不要修改其他票据或工作流报告，不操作集成分支工作区，不自行合入集成分支，不调用 retro、不派发其他票据。不得 reset 丢弃既有工作。",
+    "description": "Implement zone-only launch for the TypeScript agent host",
+    "lastIntent": "Committing accepted zone-only launch changes",
+    "exitCode": 0,
+    "output": "票据 19 已实现并提交：`b29dfcfd1dd3a89ae358c20445653f86489f4253`。\n\n- **P2**：Chat、Rerun、Trigger 主动作与备用动作、委派均不再要求 Workspace；按 zone 发起，保留部署默认放置配置。\n- **P17**：旧历史和 Trigger 快照迁移保留业务字段及关联，覆盖替换失败、重启重跑和恢复；新历史与委派回执不再保存展示位置。\n\n实际验收通过：\n\n| 检查 | 结果 |\n|---|---:|\n| 指定五个 Cargo 测试目标 | 123 通过 |\n| `npm --prefix frontend test -- -t AH19` | 7 通过 |\n| `npm --prefix frontend run test:browser:build -- --grep AH19 --workers=1` | 6 通过 |\n| 离线身份迁移测试 | 34 通过 |\n\n另已通过受影响的 Resume、历史备忘及前端调用方测试。使用 Node 24.18.0、独占 Cargo 构建目录和隔离受控宿主；已重新构建生产产物及安全壳。未运行真实外部 agent，不将受控宿主结果作为真实原生验收。\n\n工作树已交出。按共享策略，全量回归由本票独立集成代理统一执行。",
+    "stderr": "",
+    "truncated": false,
+    "durationMs": 1295165,
+    "tokens": 326053,
+    "requests": 95,
+    "contextTokens": 283286,
+    "contextWindow": 922000,
+    "modelOverride": [
+      "openai-codex/gpt-6.3-Astra:high"
+    ],
+    "resolvedModel": "openai-codex/gpt-6.3-astra:high",
+    "resolvedModelIdentity": "openai-codex/gpt-6.3-astra",
+    "resolvedThinkingLevel": "high",
+    "aborted": false,
+    "usage": {
+      "input": 291271,
+      "output": 34782,
+      "cacheRead": 19177718,
+      "cacheWrite": 0,
+      "totalTokens": 19503771,
+      "reasoningTokens": 5039,
+      "cost": {
+        "input": 2.3301679999999987,
+        "output": 1.3912799999999999,
+        "cacheRead": 7.6710872000000005,
+        "cacheWrite": 0,
+        "total": 11.392535200000003
+      }
+    },
+    "outputPath": "C:\\Users\\hugos\\.omp\\agent\\sessions\\--E--Developer-myhub-herdr-bot--\\2026-12-15T10-01-26-716Z_01a27926-5bbc-7226-b830-26a53e614e45\\19-zone-only-launchmd-956d56d4-3f06-437f-a182-4e.md",
+    "outputMeta": {
+      "lineCount": 17,
+      "charCount": 569
+    }
+  },
+  "agent": "tdd",
+  "agent_id": "19-zone-only-launchmd-956d56d4-3f06-437f-a182-4e"
+}

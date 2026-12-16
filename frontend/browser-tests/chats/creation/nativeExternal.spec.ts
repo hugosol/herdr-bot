@@ -73,8 +73,7 @@ for (const agent of ['pi', 'omp'] as const) test(`native nested Map retains ${ag
     } } }))
     fs.appendFileSync(server.metadataFile, '\n[[models]]\nid = "native-model"\nlabel = "Native tracer"\nprovider_model = "fixture/mechanical"\nthinking = { pi-durable = ["off"] }\n')
     const project = fileURLToPath(new URL('../../../../', import.meta.url))
-    fs.appendFileSync(server.localConfigPath, '\nproject = ' + JSON.stringify(project) + '\n[core.chat.pi-durable]\nnode = ' +
-      JSON.stringify(process.execPath) + '\nauth_file = "auth.json"\ndata_directory = "native-durable"\nnative_workflow = { module = ' + JSON.stringify(module) + ' }\n')
+    fs.appendFileSync(server.localConfigPath, '\nproject = ' + JSON.stringify(project) + '\n[core.chat.pi-durable]\nauth_file = "auth.json"\ndata_directory = "native-durable"\nnative_workflow = { module = ' + JSON.stringify(module) + ' }\n')
     const sessionId = 'native-' + agent + '-leaf'
     const sessionFile = path.join(zone, 'session.jsonl')
     fs.writeFileSync(sessionFile, JSON.stringify({ type: 'session', version: 3, id: sessionId, cwd: zone }) + '\n')
@@ -94,9 +93,6 @@ for (const agent of ['pi', 'omp'] as const) test(`native nested Map retains ${ag
       input_rule: '', output_rule: '', task_id: leaf.id }))
     fs.writeFileSync(path.join(bots, 'external-map.json'), JSON.stringify({ id: 'external-map', name: 'Native child Map', when: '', description: '',
       input_rule: '', output_rule: '', map_file: 'external-child.json' }))
-    fs.writeFileSync(path.join(maps, 'external.json'), JSON.stringify({ title: 'External root', description: '', map_output_rule: { files: [{ id: 'result' }] },
-      nodes: { nested: { title: 'Native child Map', bot_id: 'external-map', input: '', zone: 'external-zone',
-        blocked_by: [], auto_approved: true, output_rule: [{ id: 'result' }] } } }))
     fs.writeFileSync(path.join(maps, 'external-child.json'), JSON.stringify({ title: 'External child', description: '', map_output_rule: { files: [{ id: 'result' }] },
       nodes: { worker: { title: 'Original leaf', bot_id: 'external', input: 'EXTERNAL-WORK-INPUT', zone: 'external-zone',
         blocked_by: [], auto_approved: true, output_rule: [{ id: 'result' }] } } }))
@@ -106,6 +102,9 @@ for (const agent of ['pi', 'omp'] as const) test(`native nested Map retains ${ag
     } })
     expect(managerReply.ok(), await managerReply.text()).toBe(true)
     managerTaskId = (await managerReply.json()).tasks.find((task: { name: string }) => task.name === 'Native external manager').id
+    fs.writeFileSync(path.join(maps, 'external.json'), JSON.stringify({ title: 'External root', description: '', map_output_rule: { files: [{ id: 'result' }] },
+      nodes: { nested: { title: 'Native child Map', bot_id: 'external-map', manager_task_id: managerTaskId, input: '', zone: 'external-zone',
+        blocked_by: [], auto_approved: true, output_rule: [{ id: 'result' }] } } }))
     const chiefReply = await page.request.post(server.baseURL + '/api/tasks', { data: {
       name: 'Native external chief', taskType: 'chief', agent: 'pi-durable', chatName: '{task.name}', defaultZone: 'external-zone',
       model: 'native-model', thinking: 'off', skill: null, prompt: '',

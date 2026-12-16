@@ -1,5 +1,6 @@
 import { expect, type Page } from '@playwright/test'
 import fs from 'node:fs'
+import path from 'node:path'
 import { confirmChatAdmission, registerChat, type E2EServer } from '../../support/support'
 import { zoneRowFor } from '../../support/ui'
 
@@ -8,7 +9,6 @@ export async function beginZoneChat(page: Page, server: E2EServer, zone: string)
   await page.getByTestId('tab-files').click()
   await zoneRowFor(page, zone).getByTestId('zone-create-chat').click()
   const dialog = page.getByTestId('chat-creation-dialog')
-  await dialog.locator('#chat-workspace-target').selectOption('default')
   await dialog.getByTestId('chat-input').fill('/settings')
   const submit = dialog.getByTestId('chat-create-submit')
   await expect(submit).toBeEnabled()
@@ -21,7 +21,7 @@ export async function beginZoneChat(page: Page, server: E2EServer, zone: string)
   expect(name).toBe(previewedName)
   await expect(dialog.getByTestId('chat-create-stage')).toHaveText('正在初始化输入')
   await expect(dialog.getByTestId('chat-create-success')).toHaveCount(0)
-  expect(server.herdrCalls().filter(c => c.kind === 'agent_prompt')).toHaveLength(0)
+  expect(server.herdrCalls().filter(c => c.kind === 'connect_input')).toHaveLength(0)
   return { dialog, id, name }
 }
 
@@ -29,14 +29,13 @@ export function launchReporter(server: E2EServer, agentType: 'omp' | 'pi', cwd: 
   const argv = server.herdrCalls().findLast(c => c.kind === 'tab_create')?.argv as string[]
   const env = (key: string) => argv.find(arg => arg.startsWith(`${key}=`))?.slice(key.length + 1)
   const launchId = env('HERDR_BOT_LAUNCH_ID')
-  const targetId = env('HERDR_BOT_LAUNCH_TARGET_ID')
   expect(launchId).toBeTruthy()
-  expect(targetId).toBeTruthy()
-  const facts = { agentType, cwd, pid: 43127, sessionFile }
+  const started = fs.readFileSync(path.join(path.dirname(server.configPath), 'herdr', 'started.jsonl'), 'utf8')
+  const facts = { agentType, cwd, pid: JSON.parse(started.trim().split('\n').at(-1)!).pid, sessionFile }
   const report = async (kind: 'launch_identity' | 'launch_ready', status = 200) => {
     const response = await fetch(`${server.baseURL}/api/sessions/events`, {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ kind, sessionId, data: { ...facts, launchId, targetId } }),
+      body: JSON.stringify({ kind, sessionId, data: { ...facts, launchId } }),
     })
     expect(response.status, await response.text()).toBe(status)
   }
@@ -44,7 +43,7 @@ export function launchReporter(server: E2EServer, agentType: 'omp' | 'pi', cwd: 
     const response = await fetch(`${server.baseURL}/api/sessions/events`, {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ kind: 'register', sessionId, data: {
-        ...facts, forkSources: [{ kind: 'root', sessionId }], launch: { launchId, targetId },
+        ...facts, forkSources: [{ kind: 'root', sessionId }], launch: { launchId },
       } }),
     })
     expect(response.status).toBe(500)
@@ -53,7 +52,7 @@ export function launchReporter(server: E2EServer, agentType: 'omp' | 'pi', cwd: 
     expect(body).not.toHaveProperty('token')
   }
   report.register = async (extra: { sessionName?: string } = {}) => {
-    const connection = await registerChat(server, sessionId, { ...facts, ...extra, launch: { launchId, targetId } })
+    const connection = await registerChat(server, sessionId, { ...facts, ...extra, launch: { launchId } })
     await confirmChatAdmission(server, connection)
     return connection
   }

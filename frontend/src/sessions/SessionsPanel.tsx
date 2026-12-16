@@ -110,7 +110,17 @@ function SessionCard({ session, waiting, monitoring }: SessionCardProps) {
           </span>
         ) : null}
       </div>
+      {session.initialInputWarning && <p className="zone-feedback" data-kind="error" role="status">
+        {session.initialInputWarning}
+      </p>}
+      {session.hostControlWarning && <p className="zone-feedback" data-kind="error" role="status">
+        {session.hostControlWarning}
+      </p>}
       <dl className="session-card__meta">
+        <div><dt>输入</dt><dd><span>{session.deliverable ? '可投递' : '不可投递'}</span>
+          {session.online && session.deliverable === false && '（未提供输入接收能力）'}
+        </dd></div>
+        <div><dt>轮次</dt><dd>{session.roundSequence ?? '—'}</dd></div>
         <div><dt>工作目录</dt><dd className="session-card__cwd" data-testid="session-cwd">{session.cwd}</dd></div>
         <div><dt>原生会话 ID</dt><dd><code data-testid="session-native-id">{session.sessionId}</code></dd></div>
         {session.model?.trim() && <div><dt>模型</dt><dd data-testid="session-model">{session.model}</dd></div>}

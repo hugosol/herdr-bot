@@ -14,6 +14,9 @@ pub(crate) struct Claim {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub chat_id: Option<String>,
     pub phase: String,
+    // A durable claim cannot be exercised by a connect-bot registration.
+    #[serde(skip)]
+    pub durable: bool,
 }
 #[derive(Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -66,7 +69,7 @@ impl Authority {
     pub fn reserve_creation(&self, creation_id: &str) -> Result<(),Error> {
         self.with(|current, _, _| {
             if current.is_some() { return Err(Error::Occupied); }
-            *current = Some(Claim { claim_id: crate::chats::new_creation_id(), creation_id: Some(creation_id.into()),chat_id:None,phase:"starting".into() });
+            *current = Some(Claim { durable: false, claim_id: crate::chats::new_creation_id(), creation_id: Some(creation_id.into()),chat_id:None,phase:"starting".into() });
             Ok(())
         })
     }
@@ -99,7 +102,7 @@ impl Authority {
             }
             if !ledger.known.contains(chat_id) { return Err(Error::NotCurrent); }
             let claim_id = crate::chats::new_creation_id();
-            *current = Some(Claim { claim_id:claim_id.clone(), creation_id:None,chat_id:Some(chat_id.into()),phase:"resuming".into() });
+            *current = Some(Claim { durable: false, claim_id:claim_id.clone(), creation_id:None,chat_id:Some(chat_id.into()),phase:"resuming".into() });
             Ok(claim_id)
         })
     }
@@ -129,7 +132,7 @@ impl Authority {
             if current.is_some() { return Err(Error::Occupied); }
             let claim_id = crate::chats::new_creation_id();
             let phase = if restoring { "resuming" } else { "starting" };
-            *current = Some(Claim { claim_id: claim_id.clone(), creation_id: None, chat_id: Some(chat_id.into()), phase: phase.into() });
+            *current = Some(Claim { durable: true, claim_id: claim_id.clone(), creation_id: None, chat_id: Some(chat_id.into()), phase: phase.into() });
             Ok(claim_id)
         })
     }
@@ -198,7 +201,7 @@ pub(crate) async fn locate(state: &AppState) -> Result<serde_json::Value, crate:
     let claim = get_current(state).await.map_err(Error::Chief)?
         .filter(|claim| claim.phase == "registered").ok_or_else(unavailable)?;
     let chat_id = claim.chat_id.as_deref().ok_or_else(unavailable)?;
-    let verified = state.sessions.verify_target(&state.herdr, chat_id).await
+    let verified = state.sessions.verify_target(chat_id).await
         .map_err(|error| Error::Internal("chief-lookup-failed", error.message()))?.ok_or_else(unavailable)?;
     let target = {
         let _membership = state.chief.membership.lock().await;
@@ -207,7 +210,7 @@ pub(crate) async fn locate(state: &AppState) -> Result<serde_json::Value, crate:
         }
         state.sessions.current_target(chat_id, verified).await.ok_or_else(unavailable)?
     };
-    target.focus_observed(&state.herdr).await
+    target.focus().await
         .map_err(|error| Error::Internal("chief-focus-failed", error.message()))?;
-    Ok(serde_json::json!({"outcome":"located","target":target.location,"matchCount":1,"message":"已切换到当前 chief 的 Herdr 焦点。"}))
+    Ok(serde_json::json!({"outcome":"located","matchCount":1,"message":"已定位到当前 chief 的终端。"}))
 }

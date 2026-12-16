@@ -65,6 +65,8 @@ pub mod suites;
 #[cfg(windows)]
 pub mod windows_owned_runtime;
 #[cfg(windows)]
+mod node;
+#[cfg(windows)]
 mod pi_durable;
 pub mod zones;
 
@@ -81,7 +83,7 @@ use tokio::sync::Mutex;
 use tower_http::services::ServeDir;
 
 pub use config::{
-    TasksConfig, CommandTimeoutSeconds, Config, CountdownSeconds, GitConfig, HerdrBackend, HerdrConfig,
+    TasksConfig, CommandTimeoutSeconds, Config, CountdownSeconds, GitConfig,
     MdnsConfig, OperationBinding, Operations, SessionWindowSeconds, SessionsConfig, ShutdownConfig,
     StatusCacheTtlSeconds, ZonesConfig, SchedulerConfig, CollectWaitSeconds,
 };
@@ -147,10 +149,7 @@ pub struct AppState {
     pub collect_wait: Duration,
     pub workflow_poll_interval_seconds: u32,
     pub runs: Arc<runs::Runs>,
-    /// Herdr 公开控制接口的生产 adapter；默认 Workspace 名称来自启动期配置，当前模式按 zone 根目录名匹配。
-    ///
-    /// 每个创建各自调用它，不共享创建资格：两个独立客户端同时提交时分别创建。
-    pub herdr: Arc<herdr::HerdrClient>,
+    pub(crate) herdr: Arc<herdr::HerdrClient>,
     /// 已接受创建的进程内生命周期；只供提交创建的页面轮询同一次创建，不是 Chat 列表。
     pub chat_creations: Arc<chats::ChatCreations>,
     #[cfg(windows)]
@@ -158,6 +157,7 @@ pub struct AppState {
     pub(crate) launches: Arc<herdr::launch::Launches>,
     /// 同一历史 Chat 的实例内 Resume 资格；立即拒绝重复请求，不排队，与会话登记独立。
     pub(crate) resume_executions: Arc<resume::ResumeExecutions>,
+    pub(crate) default_resume_directory: Option<Arc<std::path::Path>>,
     /// 新 zone 的创建父目录；未显式配置时只禁用创建，不影响登记与浏览。
     pub create_parent_directory: Option<PathBuf>,
     /// 单个文件文本预览的大小上限（启动期配置，缺省 1 MiB）。
@@ -279,6 +279,16 @@ pub fn app_with_state(
     power_off: Arc<dyn PowerOff>,
     sessions: Arc<sessions::SessionsState>,
 ) -> (Router, AppState) {
+    try_app_with_state(config, power_off, sessions).expect("initialize configured agent host")
+}
+
+/// Initialize the selected host before the service binds or announces a listener.
+pub fn try_app_with_state(
+    config: &Config,
+    power_off: Arc<dyn PowerOff>,
+    sessions: Arc<sessions::SessionsState>,
+) -> anyhow::Result<(Router, AppState)> {
+    let herdr = Arc::new(herdr::HerdrClient::configured(config)?);
     let shutdown = shutdown::ShutdownState::new(
         Arc::clone(&sessions),
         Arc::clone(&power_off),
@@ -293,7 +303,7 @@ pub fn app_with_state(
     ));
     let chief = Arc::new(chief::Authority::new(config.sessions.history_file.with_extension("chief.json")));
     sessions.attach_chief(Arc::clone(&chief));
-    let (start, stop) = config.operations.selected(config.herdr.backend);
+    let (start, stop) = config.operations.selected(&config.agent_host);
     let (config_view, prompt_values) = config::StartupView::capture(config);
     let bound_service = Arc::new(OnceLock::new());
     let prompts = prompts::PromptDictionary::new(prompt_values, Arc::clone(&bound_service));
@@ -331,11 +341,12 @@ pub fn app_with_state(
         collect_wait: config.scheduler.collect_wait_seconds.duration(),
         workflow_poll_interval_seconds: config.scheduler.workflow_poll_interval_seconds.get(),
         runs: Arc::new(runs::Runs::default()),
-        herdr: Arc::new(herdr::HerdrClient::new(&config.herdr)),
+        herdr,
         chat_creations: Arc::new(chats::ChatCreations::new()),
         #[cfg(windows)]
         pi_durable: Arc::new(pi_durable::Runtime::new(config)),
         resume_executions: Arc::new(resume::ResumeExecutions::default()),
+        default_resume_directory: config.sessions.default_resume_directory.as_deref().map(Arc::from),
         create_parent_directory: config.zones.create_parent_directory.clone(),
         preview_limit_bytes: config.zones.preview_limit_bytes.get(),
         git_timeout: config.git.command_timeout_seconds.duration(),
@@ -482,7 +493,7 @@ pub fn app_with_state(
         .fallback_service(page)
         .with_state(state.clone());
 
-    (router, state)
+    Ok((router, state))
 }
 
 #[cfg(test)]
@@ -512,8 +523,8 @@ working_directory = "."
 [operations.stop]
 script = "unused.bat"
 working_directory = "."
-[core.herdr]
-workspace_name = "script-origin-test"
+[core.roots]
+project = '..'
 "#, Path::new("script-origin.toml")).unwrap();
         let sessions = Arc::new(sessions::SessionsState::with_policy(config.sessions.policy()));
         let (_, state) = app_with_state(&config, Arc::new(SystemPowerOff), sessions);

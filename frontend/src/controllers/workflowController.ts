@@ -10,9 +10,9 @@ export type RunPreflightInput = {
 }
 export type PreflightIssue = { code: string; target: 'map' | 'node' | 'bot' | 'task' | 'manager' | 'zone' | 'run-input'; message: string; nodeId?: string; botId?: string; taskId?: string; inputId?: string; callChain?: string[] }
 type LaunchRejection = { kind: 'rejected'; message: string; issues: PreflightIssue[]; runId?: string }
-export type RunPreflightResult = { kind: 'valid'; workspaceName: string } | LaunchRejection
+export type RunPreflightResult = { kind: 'valid' } | LaunchRejection
 
-type LaunchReply = { id?: string; code?: string; message?: string; issues?: PreflightIssue[]; workspaceName?: string; runId?: string }
+type LaunchReply = { id?: string; code?: string; message?: string; issues?: PreflightIssue[]; valid?: boolean; runId?: string }
 const schedulerMapPath = (file: string) => `/api/scheduler/maps/${encodeURIComponent(file)}`
 
 function jsonRequest(method: string, input: unknown): RequestInit {
@@ -28,7 +28,7 @@ function launchRejection(value: LaunchReply): LaunchRejection | undefined {
 async function validateLaunch(url: string, command: RequestInit): Promise<RunPreflightResult> {
   const response = await fetch(url, command)
   const value: LaunchReply = await response.json()
-  if (response.ok && typeof value?.workspaceName === 'string') return { kind: 'valid', workspaceName: value.workspaceName }
+  if (response.ok && value?.valid === true) return { kind: 'valid' }
   const rejection = launchRejection(value)
   if (!response.ok && rejection) return rejection
   throw new Error(value?.message ?? `启动预检未取得有效响应：HTTP ${response.status}`)

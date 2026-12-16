@@ -44,8 +44,14 @@ async fn future_one_shot_starts_a_bot_without_a_browser() {
     assert_eq!(ok(get_over_tcp(backend.addr, "/api/chats/history").await)["total"], 1);
 }
 
+#[path = "../common/input_receiver.rs"]
+mod input_receiver;
+
+// AH06 / S2: the managed Chat has both a terminal and a receiver. Only
+// the latter may observe the scheduled message, including all whitespace.
 #[tokio::test]
-async fn explicit_ordinary_chat_message_uses_the_existing_herdr_target() {
+async fn ah06_ordinary_chat_message_uses_only_the_current_receiver() {
+    let mut receiver = input_receiver::Receiver::start().await;
     let fixture = Fixture::new();
     fixture.configure_bots(json!({})).await;
     let mut message = json!({
@@ -54,11 +60,15 @@ async fn explicit_ordinary_chat_message_uses_the_existing_herdr_target() {
         "fallbacks":[],
     });
     fixture.definitions(json!([rule("ordinary-chat", true, "worker", "selected", "initial Chat input"), message]));
-    let (backend, mut timeline) = controlled_backend(&fixture, "2026-12-02T00:59:59Z", json!({})).await;
-    assert!(wait_until(DEADLINE, || fixture.submitted().len() == 1).await);
+    let (backend, mut timeline) = controlled_backend(&fixture, "2026-12-02T00:59:59Z", json!({"input_port":receiver.port()})).await;
+    let initial = receiver.next().await;
     let history = ok(get_over_tcp(backend.addr(), "/api/chats/history").await);
     let chat = &history["sessions"][0]["chatId"];
     assert!(chat.is_string());
+    let native = history["sessions"][0]["records"][0]["sessionId"].as_str().unwrap();
+    let registration = fixture.host.chat_registration(native);
+    assert_eq!(initial.accept(&registration), json!({"agentType":"omp", "chatId":chat, "sessionId":native,
+        "input":"固定 Task 指示\n\ninitial Chat input"}));
     let document = ok(get_over_tcp(backend.addr(), "/api/triggers").await);
     message["action"]["target"] = json!({"type":"chat", "chat_id":chat});
     message["enabled"] = json!(true);
@@ -66,12 +76,62 @@ async fn explicit_ordinary_chat_message_uses_the_existing_herdr_target() {
     ok(post_json_over_tcp(backend.addr(), "/api/triggers/save", &edit.to_string()).await);
     timeline.waiting().await;
     timeline.set("2026-12-02T01:00:00Z", 1000);
-    assert!(wait_until(DEADLINE, || fixture.submitted().len() >= 2).await);
-    let submitted = fixture.submitted();
-    assert_eq!(submitted.len(), 2);
-    assert_eq!(submitted[1]["target"], submitted[0]["target"]);
-    assert_eq!(submitted[1]["text"], "  explicit body\r\n\tliteral  ");
+    let input = receiver.next().await.accept(&registration);
+    assert_eq!(input, json!({"agentType":"omp", "chatId":chat, "sessionId":native, "input":"  explicit body\r\n\tliteral  "}));
+    // P43 / S2 + S3: arm a second occurrence before the registration
+    // changes. The previous port remains live to catch stale delivery.
+    message["condition"] = once(utc("2026-12-02T01:01:00Z"));
+    message["action"]["input"] = json!(NEXT);
+    let document = ok(get_over_tcp(backend.addr(), "/api/triggers").await);
+    let edit = json!({"revision":document["revision"], "index":1, "definition":message});
+    ok(post_json_over_tcp(backend.addr(), "/api/triggers/save", &edit.to_string()).await);
+    timeline.waiting().await;
+    let mut replacement = input_receiver::Receiver::start().await;
+    assert_eq!(registration.event(backend.addr(), "unregister", None).await.status, 200);
+    let current = crate::common::ChatCredentials::register(backend.addr(), native, json!({
+        "agentType":"omp", "cwd":fixture.path().join("selected"), "inputPort":replacement.port()
+    })).await;
+    assert_eq!(current.chat_id, chat.as_str().unwrap());
+    timeline.set("2026-12-02T01:01:00Z", 61_000);
+    assert_eq!(replacement.next().await.accept(&current), json!({
+        "agentType":"omp", "chatId":chat, "sessionId":native, "input":NEXT
+    }));
+    replacement.assert_empty();
+    receiver.assert_empty();
+    assert!(fixture.submitted().is_empty(), "no request may use the terminal");
     assert_eq!(agent_starts(&fixture), 1);
+}
+
+// P43 / S2 + S3: use the production expiry window and wait for the actual
+// action stop. A retained offline Chat is not an absent chief.
+#[tokio::test]
+async fn offline_fixed_chat_neither_launches_a_fallback_nor_replays_on_heartbeat() {
+    use std::io::Write;
+    let fixture = Fixture::new();
+    fixture.configure_bots(json!({})).await;
+    let mut config = fs::OpenOptions::new().append(true).open(fixture.path().join("herdr-bot.toml")).unwrap();
+    writeln!(config, "\n[sessions]\nonline_timeout_seconds = 1\noffline_retention_seconds = 30").unwrap();
+    let backend = fixture.start().await;
+    let receiver = input_receiver::Receiver::start().await;
+    let chat = crate::common::ChatCredentials::register(backend.addr, "offline", json!({
+        "cwd":fixture.path().join("selected"), "agentType":"pi", "inputPort":receiver.port()
+    })).await;
+    let due = DateTime::<Utc>::from(SystemTime::now() + Duration::from_secs(2));
+    fixture.definitions(json!([{
+        "id":"offline", "enabled":true, "condition":once(due),
+        "action":{"type":"send_message", "target":{"type":"chat", "chat_id":chat.chat_id}, "input":FIRST},
+        "fallbacks":[{"on":{"domain":"chat", "error":"ChiefAbsent"},
+            "action":rule("", true, "worker", "disabled", NEXT)["action"]}]
+    }]));
+    ok(post_json_over_tcp(backend.addr, "/api/triggers/reload", "{}").await);
+    let log = || fs::read_to_string(fixture.path().join("backend.stderr")).unwrap();
+    assert!(wait_until(DEADLINE, || log().contains(" stop=")).await, "{}", log());
+    let diagnostics = log();
+    assert!(diagnostics.contains("outcome=chat-unavailable"), "{diagnostics}");
+    assert!(diagnostics.contains("action=1 stop=no-eligible-error"), "{diagnostics}");
+    assert_eq!(chat.event(backend.addr, "heartbeat", None).await.status, 200);
+    receiver.assert_empty();
+    assert!(fixture.host.calls().is_empty());
 }
 
 fn utc(at: &str) -> DateTime<Utc> {
@@ -254,7 +314,7 @@ async fn live_edit_reload_after_rollback_does_not_rearm_retired_once_or_cron_occ
 
 fn task_snapshot() -> Value {
     json!({"agent":"omp","suite":null,"model":"default","thinking":"default","skill":null,
-        "prompt":"","chatNameRule":"Snapshot Chat {chat.no}","workspaceTarget":"default"})
+        "prompt":"","chatNameRule":"Snapshot Chat {chat.no}"})
 }
 
 #[tokio::test]
@@ -280,7 +340,7 @@ async fn start_only_snapshot_launches_without_resolving_message_files() {
 }
 
 #[tokio::test]
-async fn live_edit_task_snapshot_clears_defaults_and_keeps_named_input_files() {
+async fn ah19_live_edit_task_snapshot_clears_defaults_and_keeps_named_input_files() {
     let fixture = Fixture::new();
     let package = crate::common::write_suite(&fixture.path().join("meta-data/suites"), "snapshot-fixture", json!({
         "name":"Snapshot fixture","harness":"omp","extensions":["snapshot-fixture.ts"]
@@ -302,7 +362,6 @@ async fn live_edit_task_snapshot_clears_defaults_and_keeps_named_input_files() {
     let document = ok(get_over_tcp(backend.addr(), "/api/triggers").await);
     candidate["enabled"] = json!(true);
     candidate["action"]["task_launch"] = task_snapshot();
-    candidate["action"]["task_launch"]["workspaceTarget"] = json!("current");
     let saved = save_rule(&backend, &document, &candidate).await;
     assert_eq!(saved["items"][0]["definition"], candidate);
     timeline.waiting().await;
@@ -328,8 +387,10 @@ async fn live_edit_task_snapshot_clears_defaults_and_keeps_named_input_files() {
     assert_ne!(chat["chatId"].as_str().unwrap(), chat_no);
     assert_eq!(chat["records"][0]["sourceTaskId"], source_task);
     let launch = &chat["records"][0]["launchOptions"];
-    assert_eq!(launch["workspaceTarget"], "current");
-    assert_eq!(launch["workspaceName"], "selected");
+    assert!(launch.get("workspaceTarget").is_none());
+    assert!(launch.get("workspaceName").is_none());
+    assert_eq!(launch["zoneId"], "selected");
+    assert_eq!(fixture.host.tabs()[0]["workspace"], "workspace-selected");
     assert_eq!(launch["suite"], Value::Null);
     assert_eq!(launch["trigger"], json!({"model":"default","thinking":"default","skill":null,"prompt":""}));
 }
@@ -497,7 +558,7 @@ async fn next_occurrence_invokes_the_bot_while_the_previous_invocation_is_pendin
     let (backend, mut timeline) = controlled_backend(&fixture, "2026-12-02T00:59:59Z", behavior).await;
     timeline.waiting().await;
     timeline.set("2026-12-02T01:00:00.150Z", 1150);
-    let prompts = || fixture.host.calls().into_iter().filter(|call| call["kind"] == "agent_prompt").collect::<Vec<_>>();
+    let prompts = || fixture.host.calls().into_iter().filter(|call| call["kind"] == "connect_input").collect::<Vec<_>>();
     if !wait_until(DEADLINE, || !prompts().is_empty()).await {
         fs::write(&release, "").unwrap();
         panic!("first due signal did not reach the external gate");

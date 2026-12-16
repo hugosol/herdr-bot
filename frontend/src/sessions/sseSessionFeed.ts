@@ -86,6 +86,11 @@ function toSessionView(value: unknown): SessionView | null {
     sessionId,
     cwd,
     online: record.online === true,
+    ...(typeof record.initialInputWarning === 'string' ? { initialInputWarning: record.initialInputWarning } : {}),
+    ...(typeof record.hostControlWarning === 'string' ? { hostControlWarning: record.hostControlWarning } : {}),
+    ...(typeof record.deliverable === 'boolean' ? { deliverable: record.deliverable } : {}),
+    ...(typeof record.roundSequence === 'number' && Number.isSafeInteger(record.roundSequence) && record.roundSequence >= 0
+      ? { roundSequence: record.roundSequence } : {}),
     ...(typeof record.business === 'boolean' ? { business: record.business } : {}),
     ...(sessionName === undefined ? {} : { sessionName }),
     ...(model === undefined ? {} : { model }),

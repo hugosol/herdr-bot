@@ -11,7 +11,7 @@ impl PowerOff for NeverPowerOff {
 }
 fn setup(root: &TempDir, herdr: &HerdrFixture, kind: &str) -> herdr_bot::Config {
     let mut config = common::config(Path::new("unused.bat"), root.path());
-    config.herdr.executable = herdr.executable().to_owned();
+    config.agent_host = crate::common::tui(herdr.executable());
     config.sessions.history_file = root.path().join("history.json");
     config.tasks.storage_file = root.path().join("tasks.json");
     std::fs::write(&config.sessions.history_file, json!({"version":1,
@@ -53,33 +53,23 @@ async fn session_identity_fork_groups_pi_and_omp_mutating_timeouts_expose_only_o
             // External gate establishes the wait before advancing only the
             // application's clock; no wall-clock race chooses the interleaving.
             tokio::time::pause();
-            tokio::time::advance(Duration::from_secs(if stage == "tab" { 21 } else { 41 })).await;
+            tokio::time::advance(Duration::from_secs(31)).await;
             tokio::time::resume();
             let reply = first.await.unwrap();
             assert_eq!(reply.status, 502, "{kind}/{stage}: {}", reply.body);
             let body: Value = serde_json::from_str(&reply.body).unwrap();
             assert_eq!(body["outcome"], "unconfirmed", "{kind}/{stage}: {body}");
-            assert_eq!(body["stage"], stage);
+            assert_eq!(body["stage"], "start");
             assert_eq!(body["message"], "恢复结果未确认，请先检查 Herdr，避免重复启动。");
-            assert_eq!(body["target"]["workspaceId"], "w-target");
-            assert_eq!(body["progress"], json!({"tabCreated":if stage == "start" { json!(true) } else { Value::Null },"startSubmitted":stage == "start","conversationConfirmed":false,"focused":false}));
-            if stage == "tab" {
-                assert_eq!(body["target"], json!({"workspaceId":"w-target"}));
-                assert!(body["agentName"].is_null());
-                assert!(herdr.tabs().is_empty());
-            } else {
-                let tab = &herdr.tabs()[0];
-                assert_eq!(body["target"]["tabId"], tab["tab_id"]);
-                assert_eq!(body["target"]["paneId"], tab["pane_id"]);
-                assert_eq!(body["agentName"], herdr.calls().last().unwrap()["name"]);
-                assert_eq!(herdr.tabs().len(), 1);
-            }
-            assert!(herdr.calls().iter().all(|c| ["workspace_list","tab_create","agent_start"].contains(&c["kind"].as_str().unwrap())));
+            assert!(body.get("target").is_none() && body.get("agentName").is_none());
+            assert_eq!(body["progress"], json!({"startSubmitted":true,"conversationConfirmed":false,"focused":false}));
+            assert_eq!(herdr.tabs().len(), usize::from(stage == "start"));
+            assert!(herdr.calls().iter().all(|c| ["workspace_list","tab_create","agent_start","agent_get"].contains(&c["kind"].as_str().unwrap())));
             // Qualification is released even when the CLI itself timed out.
             herdr.set_behavior(json!({"fail_workspace_list":true}));
             let retry = resume(addr, kind).await;
             assert_eq!(retry.status, 502);
-            assert_eq!(serde_json::from_str::<Value>(&retry.body).unwrap()["stage"], "workspace");
+            assert_eq!(serde_json::from_str::<Value>(&retry.body).unwrap()["stage"], "tab");
             assert_eq!(herdr.calls().iter().filter(|c| c["kind"] == "tab_create").count(), 1);
         }
     }
@@ -101,7 +91,7 @@ async fn session_identity_fork_groups_lost_start_reply_is_unconfirmed_without_re
         assert_eq!(body["outcome"], "unconfirmed", "{kind}: {body}");
         assert_eq!(body["stage"], "start");
         assert_eq!(body["code"], "restore-unconfirmed");
-        assert_eq!(body["target"]["paneId"], herdr.tabs()[0]["pane_id"]);
+        assert!(body.get("target").is_none());
         assert_retained(&herdr);
     }
 }
@@ -125,7 +115,10 @@ fn assert_retained(herdr: &HerdrFixture) {
 // is automatic. An explicit later request may start anew.
 #[tokio::test]
 async fn session_identity_fork_groups_missing_evidence_retains_target_without_focus_or_replay() {
-    for (kind, report_native) in [("pi", false), ("pi", true), ("omp", false), ("omp", true)] {
+    // The fixture can create a process before the Worker has returned its
+    // launch receipt. Let the real admission deadline elapse in each isolated
+    // case rather than advancing the launch timer while proof is in flight.
+    futures_util::future::join_all([("pi", false), ("pi", true), ("omp", false), ("omp", true)].into_iter().map(|(kind, report_native)| async move {
         let root = TempDir::new("Resume uncertain startup");
         let herdr = HerdrFixture::new("resume-timeout");
         let config = setup(&root, &herdr, kind);
@@ -143,22 +136,20 @@ async fn session_identity_fork_groups_missing_evidence_retains_target_without_fo
             }
         }
         busy(addr, kind).await;
-        tokio::time::pause();
-        tokio::time::advance(Duration::from_secs(31)).await;
         let reply = first.await.unwrap();
-        tokio::time::resume();
         assert_eq!(reply.status, 502, "{kind}: {}", reply.body);
         let body: Value = serde_json::from_str(&reply.body).unwrap();
         assert_eq!(body["outcome"], "unconfirmed", "{kind}: {body}");
         assert_eq!(body["code"], "restore-unconfirmed");
         assert_eq!(body["stage"], "confirm");
+        // AH21 S2: unlike a lost start reply, this deadline ran after launch.
+        assert_eq!(body["agentStartOutcome"], "started");
+        assert_eq!(body["admissionTimedOut"], true);
         assert_eq!(body["message"], "恢复结果未确认，请先检查 Herdr，避免重复启动。");
         let target = &common::read_json_lines(&herdr.path().join("started.jsonl"))[0];
-        for (public, external) in [("workspaceId","workspace_id"),("tabId","tab_id"),("paneId","pane_id")] {
-            assert_eq!(body["target"][public], target[external]);
-        }
-        assert_eq!(body["agentName"], target["name"]);
-        assert_eq!(body["progress"], json!({"tabCreated":true,"startSubmitted":true,"conversationConfirmed":false,"focused":false}));
+        assert!(body.get("target").is_none() && body.get("agentName").is_none());
+        assert_eq!(target["pane_id"], herdr.tabs()[0]["pane_id"]);
+        assert_eq!(body["progress"], json!({"startSubmitted":true,"conversationConfirmed":false,"focused":false}));
         assert_retained(&herdr);
         assert!(!herdr.path().join("chat-registrations.jsonl").exists());
 
@@ -167,11 +158,11 @@ async fn session_identity_fork_groups_missing_evidence_retains_target_without_fo
         assert_eq!(reply.status, 200, "{}", reply.body);
         let restored: Value = serde_json::from_str(&reply.body).unwrap();
         assert_eq!(restored["outcome"], "restored");
-        assert_ne!(restored["target"], body["target"]);
+        assert_ne!(herdr.tabs()[1]["pane_id"], target["pane_id"]);
         assert_eq!(herdr.chat_registration("timeout-native").chat_id, "timeout-chat");
         let calls = herdr.calls();
         assert_eq!(calls.iter().filter(|c| c["kind"] == "agent_start").count(), 2);
         assert_eq!(calls.iter().filter(|c| c["kind"] == "agent_focus").count(), 1);
         assert!(!calls.iter().any(|c| matches!(c["kind"].as_str(), Some("agent_list" | "tab_close" | "agent_prompt" | "agent_input"))));
-    }
+    })).await;
 }

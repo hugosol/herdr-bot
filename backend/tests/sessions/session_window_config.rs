@@ -48,8 +48,8 @@ fn config_text(sessions: &str) -> String {
          [operations.stop]\nscript = 'unused.bat'\nworking_directory = '.'\n\n\
          [shutdown]\ncountdown_seconds = 3600\n\n\
          [mdns]\nenabled = false\n\n\
-         [core.herdr]\nworkspace_name = 'bot-playground'\n\n\
-         {sessions}"
+         [core.roots]\nproject = '{project}'\n\n\
+         {sessions}", project = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().display()
     )
 }
 
@@ -488,9 +488,9 @@ fn process_config_text(sessions: &str, history_file: &Path) -> String {
          [operations.stop]\nscript = 'unused.bat'\nworking_directory = '.'\n\n\
          [shutdown]\ncountdown_seconds = 3600\n\n\
          [mdns]\nenabled = false\n\n\
-         [core.herdr]\nworkspace_name = 'bot-playground'\n\n\
+         [core.roots]\nproject = '{project}'\n\n\
          [tasks]\nmetadata_file = {metadata_file}\n\n\
-         {sessions}\nhistory_file = {history_file}\n"
+         {sessions}\nhistory_file = {history_file}\n", project = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().display()
     )
 }
 

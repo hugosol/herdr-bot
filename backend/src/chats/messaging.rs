@@ -1,7 +1,7 @@
-//! Submit one complete message to a currently managed Chat, without navigating.
+//! Submit one complete message to a current Chat, without navigating.
 use serde::Deserialize;
 
-use crate::{AppState, chief, herdr::HerdrError};
+use crate::{AppState, chief, sessions::input::{InputError, Recipient}};
 
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
@@ -34,13 +34,8 @@ pub(crate) enum MessageError {
     ChiefLookup(chief::Error),
     ChatUnavailable,
     DurableUnsupported,
-    #[cfg(windows)]
     NativeRejected(&'static str),
-    #[cfg(windows)]
     NativeUncertain(&'static str),
-    HostLookup(HerdrError),
-    SendRejected(HerdrError),
-    SendUncertain(HerdrError),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,13 +73,8 @@ impl MessageError {
             }),
             Self::ChatUnavailable => ("chat-unavailable", "-"),
             Self::DurableUnsupported => ("durable-execution-unsupported", "-"),
-            #[cfg(windows)]
             Self::NativeRejected(code) => ("message-send-rejected", code),
-            #[cfg(windows)]
             Self::NativeUncertain(code) => ("message-send-uncertain", code),
-            Self::HostLookup(error) => ("message-lookup-failed", error.code()),
-            Self::SendRejected(error) => ("message-send-rejected", error.code()),
-            Self::SendUncertain(error) => ("message-send-uncertain", error.code()),
         }
     }
 }
@@ -113,17 +103,9 @@ pub(crate) async fn send(state: &AppState, recipient: &Target, text: &str) -> Re
     if let Some(outcome) = crate::pi_durable::send_trigger_message(state, chat_id, None, text).await {
         return outcome;
     }
-    let verified = state.sessions.verify_chat_target(&state.herdr, chat_id).await.map_err(MessageError::HostLookup)?
-        .ok_or(MessageError::ChatUnavailable)?;
-    let target = {
-        let _membership = state.chief.membership.lock().await;
-        state.sessions.current_target(chat_id, verified).await.ok_or(MessageError::ChatUnavailable)?
-    };
-    // No additional host lookup or focus between authorization and submission.
-    // A later role change cannot recall an already authorized submission.
-    target.submit_observed(&state.herdr, text).await.map_err(|error| match error {
-        HerdrError::NotStarted(_) | HerdrError::InputBlocked { .. } => MessageError::SendRejected(error),
-        // A generic CLI error can follow a partial write.
-        error => MessageError::SendUncertain(error),
+    state.sessions.send_input(Recipient::Chat(chat_id), text).await.map_err(|error| match error {
+        InputError::Unavailable => MessageError::ChatUnavailable,
+        InputError::Rejected => MessageError::NativeRejected("input-rejected"),
+        InputError::Unknown => MessageError::NativeUncertain("input-unconfirmed"),
     })
 }

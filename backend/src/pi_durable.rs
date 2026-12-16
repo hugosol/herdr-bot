@@ -2,7 +2,7 @@
 use std::{
     collections::{HashMap, VecDeque},
     convert::Infallible,
-    ffi::{OsStr, OsString},
+    ffi::OsStr,
     io::{self, BufRead, BufReader, PipeWriter, Read, Write},
     os::windows::io::{AsHandle, AsRawHandle},
     path::{Path, PathBuf},
@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::{oneshot, watch};
 use windows_sys::Win32::{Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT}, System::Threading::{GetExitCodeProcess, GetProcessId, WaitForSingleObject}};
 
+use crate::node::resolve_node;
 use crate::{AppState, Config, chats, tasks::{Agent, TaskType, TriggerConfig}, config::PiDurableConfig, controllers::{rejected, rejected_owned, responses::HttpError}, files::{FileStore, PublishMode}, runs::launch::Binding, windows_owned_runtime::{StorageLease, WindowsOwnedRuntime}};
 
 // Readiness includes cold Node module loading, model setup, and opening SQLite.
@@ -56,8 +57,10 @@ pub(crate) struct Runtime {
 
 impl Runtime {
     pub(crate) fn new(config: &Config) -> Self {
-        let cli = config.roots.resolve(Path::new("${core.roots.project}/pi-durable/dist/cli.mjs"), &config.base_directory)
-            .unwrap_or_else(|_| config.base_directory.join("pi-durable/dist/cli.mjs"));
+        let project = config.roots.resolve(Path::new("${core.roots.project}"), &config.base_directory);
+        let root = project.as_deref().unwrap_or(&config.base_directory);
+        let cli = root.join("lib/pi-durable.mjs");
+        let cli = if cli.is_file() { cli } else { root.join("pi-durable/dist/cli.mjs") };
         Self { config: config.pi_durable.clone(), cli, proxy: config.proxy.clone(), chats: Mutex::default(),
             host: std::sync::OnceLock::new(),
             native_launches: config.pi_durable.as_ref()
@@ -243,7 +246,7 @@ impl LaunchRequest {
                 let thinking = Thinking::parse(resolved.thinking.as_deref().unwrap_or("off"))
                     .ok_or_else(|| Error::Invalid("unsupported-durable-thinking", "pi-durable 不支持该思考级别。".into()))?;
                 let (initial, user_input) = if send_initial_message {
-                    let initial = state.prompts.task(&task.trigger.prompt, None, input.input.as_deref().unwrap_or_default(), files)
+                    let initial = state.prompts.task(&task.trigger.prompt, input.input.as_deref().unwrap_or_default(), files)
                         .map_err(|error| Error::Invalid("prompt-dictionary-invalid", error.to_string()))?;
                     if initial.len() > MAX_INPUT {
                         return Err(Error::Invalid("invalid-orchestrate-input", "初始指示和输入合计不得超过 64 KiB。".into()));
@@ -452,7 +455,7 @@ impl InputFailureCode {
 #[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 enum FailureCode {
-    NodeNotFound, NodeStartFailed, CliNotFound, RuntimeVersion, RuntimeDependency,
+    NodeNotFound, NodeStartFailed, CliNotFound, RuntimeDependency,
     AuthFile, AuthMissing, AuthInvalid, ModelConfiguration, StorageInitialization, InitializationTimeout,
     ProcessExited, InvalidProtocol, ObservationFailed, StorageMissing, StorageCorrupt, StorageIncomplete,
     StorageOccupied, CwdUnavailable, ProxyConfiguration, ChiefRegistrationFailed, WorkflowIncompatible,
@@ -476,10 +479,9 @@ impl FailureCode {
         let message = match self {
             Self::NodeNotFound => "找不到配置的 Node 可执行程序。",
             Self::NodeStartFailed => "无法启动受管 Node 进程。",
-            Self::CliNotFound => "找不到 pi-durable/dist/cli.mjs。请在项目根目录运行 npm --prefix pi-durable run build，或将构建产物部署到该路径。",
-            Self::RuntimeVersion => "配置的 Node 版本与 pi-durable 宿主要求不符。",
+            Self::CliNotFound => "找不到 pi-durable 宿主。请恢复发布包中的 lib/pi-durable.mjs，或在项目根目录运行 npm --prefix pi-durable run build 生成 pi-durable/dist/cli.mjs。",
             Self::RuntimeDependency => "无法加载 pi-durable 宿主的固定版本依赖。",
-            Self::ProxyConfiguration => "无法配置 pi-durable 代理；features.server.proxy 必须使用 HTTP 代理。",
+            Self::ProxyConfiguration => "无法配置 pi-durable 代理；features.server.proxy 必须使用 HTTP 代理，且 Node 必须支持 http.setGlobalProxyFromEnv。",
             Self::AuthFile => "找不到或无法读取配置的 Pi 认证文件。",
             Self::AuthMissing => "指定的 Pi 认证文件没有所选 provider 的凭据。",
             Self::AuthInvalid => "无法使用指定文件中所选 provider 的 Pi 凭据。",
@@ -1673,15 +1675,6 @@ fn merge_tools(rows: &mut Vec<ToolSummary>, summaries: Vec<ToolSummary>) {
 
 fn check_cli(cli: &Path) -> Result<(), Failure> {
     if cli.is_file() { Ok(()) } else { Err(FailureCode::CliNotFound.failure()) }
-}
-
-fn resolve_node(node: &Path) -> Option<PathBuf> {
-    if node.is_absolute() { return Some(node.to_path_buf()); }
-    let mut name = OsString::from(node.as_os_str());
-    if node.extension().is_none() { name.push(OsStr::new(".exe")); }
-    std::env::split_paths(&std::env::var_os("PATH")?)
-        .filter(|directory| directory.is_absolute())
-        .map(|directory| directory.join(&name)).find(|candidate| candidate.is_file())
 }
 
 fn write_pipe(writer: &Mutex<Option<PipeWriter>>, bytes: &[u8]) -> io::Result<()> {

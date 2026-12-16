@@ -267,7 +267,8 @@ fn write_config(dir: &TempDir, countdown_seconds: u32) -> PathBuf {
              [shutdown]\ncountdown_seconds = {countdown_seconds}\n\n\
              [mdns]\nenabled = false\n\n\
              [sessions]\nhistory_file = {history_file}\n\n\
-             [core.herdr]\nworkspace_name = 'bot-playground'\n",
+             [core.roots]\nproject = '{project}'\n",
+            project = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().display(),
             script = script.display(),
             operations = operations.display(),
         ),

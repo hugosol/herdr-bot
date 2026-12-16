@@ -49,7 +49,7 @@ fn config_load_resolves_each_source_and_keeps_a_root_snapshot() {
     assert_eq!(loaded.suites.directory, fixture.0.join("deployment/meta-data/suites"));
     assert_eq!(loaded.suites.generated_directory, fixture.0.join("deployment/.data/suites"));
     assert_eq!(loaded.local_file.as_deref(), Some(roots_path.as_path()));
-    assert_eq!(loaded.herdr.executable, Path::new("herdr"));
+    assert_eq!(Path::new(loaded.agent_host.implementations["tui"].config["executable"].as_str().unwrap()), Path::new("herdr"));
     for path in [&loaded.zones.registry_file, &loaded.tasks.storage_file, &loaded.tasks.metadata_file,
         &loaded.sessions.history_file, &loaded.scheduler.map_directory, &loaded.scheduler.bot_directory,
         &loaded.scheduler.run_directory, &loaded.scheduler.run_instructions] {
@@ -65,13 +65,14 @@ fn local_layer_overrides_leaves_and_arrays_without_replacing_other_table_entries
     use herdr_bot::prompts::Field::TaskPrompt;
 
     let fixture = Fixture::new();
-    let main = config("local_file = '../machine/local.toml'") + r#"
+    let main = config("local_file = '../machine/local.toml'") + &format!(r#"
 [core.roots]
+project = '{}'
 checkout = 'project'
 [core.values]
 replace = [1, 2]
 retained = 'retained'
-"#;
+"#, Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().display());
     let file = fixture.write("deployment/config.toml", &main);
     fixture.write("machine/local.toml", r#"
 core.server.listen_addr = '127.0.0.1:4321'
@@ -154,13 +155,14 @@ async fn config_readback_is_frozen_except_for_the_validated_task_options_file() 
     }
 
     let fixture = Fixture::new();
-    let main = fixture.write("deployment/config.toml", &(config("local_file = '../machine/local.toml'") + r#"
+    let main = fixture.write("deployment/config.toml", &(config("local_file = '../machine/local.toml'") + &format!(r#"
 [core.roots]
+project = '{}'
 checkout = 'main-source'
 [core.values]
 label = 'main label'
 apiToken = 'hide-overridden-secret'
-"#));
+"#, Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().display())));
     let local = fixture.write("machine/local.toml", r#"
 [core.roots]
 checkout = '../source'
@@ -333,7 +335,7 @@ fn config_load_rejects_drive_relative_paths_but_keeps_absolute_windows_paths() {
         fixture.write("config.toml", &plain.replace("script = 'start.cmd'", &format!("script = '{absolute}'")));
         let loaded = Config::load(&file).unwrap();
         assert_eq!(loaded.operations.start.script, Path::new(absolute));
-        assert_eq!(loaded.herdr.executable, Path::new("herdr"));
+        assert_eq!(Path::new(loaded.agent_host.implementations["tui"].config["executable"].as_str().unwrap()), Path::new("herdr"));
     }
 }
 
@@ -347,7 +349,7 @@ fn isolated_config_needs_no_local_file_and_resolves_file_not_command_names() {
     let file = fixture.write("config.toml", &raw);
     let loaded = Config::load(&file).unwrap();
     assert_eq!(loaded.operations.start.script, fixture.0.join("start.cmd"));
-    assert_eq!(loaded.herdr.executable, fixture.0.join("bin/herdr"));
+    assert_eq!(Path::new(loaded.agent_host.implementations["tui"].config["executable"].as_str().unwrap()), fixture.0.join("bin/herdr"));
     assert_eq!(loaded.zones.create_parent_directory, Some(fixture.0.join("new-zones")));
     let invalid = raw.replace("script = 'start.cmd'", "script = 'prefix/${core.chat.toolkit}'");
     fixture.write("config.toml", &invalid);

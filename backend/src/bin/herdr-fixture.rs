@@ -12,7 +12,7 @@
 //!   `fail_tab_close` 拒绝命令，`tab_close_confirmation_required` 返回结构化额外确认错误）
 //! - `invocations.jsonl` 记录每次进程启动的完整参数，包含未支持的命令，供核对无确认绕过。
 //! - `agent start NAME --kind KIND --pane ID --timeout MS [-- ARGS...]`
-//! - `agent prompt TARGET TEXT`
+//! - 拒绝并记录退役的终端输入命令；初始指示仅由独立的 connect-bot 接收端处理。
 //! - `agent get TARGET`（精确目标的官方原生引用；缺省尚不可得）
 //! - `agent list`（`behavior.agents` 预置已有目标；可拒绝查询或返回错误／非 JSON）
 //! - `agent focus PANE`（返回官方 `agent_info` 形状，并写入 `focused.json`；可拒绝或不确认焦点）
@@ -29,17 +29,11 @@
 //! `{sessionId,chatId,token}` 追加到私有 `chat-registrations.jsonl`，不会进入调用记录或 CLI
 //! 响应。关闭已登记的 Tab 时，以该次启动的凭据注销，而不是按原生会话 ID 查找当前登记。
 //!
-//! `behavior.json` 可延迟或拒绝某一步，用来观察“启动中”“提交中”与失败边界：
-//! `workspace_list_delay_ms`、`tab_create_delay_ms`、`agent_start_delay_ms`、`prompt_delay_ms`，
-//! 以及布尔值 `fail_workspace_list`、`fail_tab_create`、`fail_agent_start`、`fail_prompt`。
-//! `submitted.jsonl` 只记录宿主已接受的输入；`invalid_prompt_response` 在接受后返回非 JSON，
-//! 用于区分真实副作用与不可确认的响应，不把调用尝试当成提交效果。
-//!
-//! 空文本提交与真实 Herdr 一样以 `empty_agent_prompt` 拒绝；拒绝前仍写下调用记录，因为
-//! “herdr-bot 尝试提交什么”与“Herdr 是否接受”是两件需要分别观察的事实。
+//! `behavior.json` 可延迟或拒绝启动阶段：`workspace_list_delay_ms`、`tab_create_delay_ms`、
+//! `agent_start_delay_ms`，以及布尔值 `fail_workspace_list`、`fail_tab_create`、`fail_agent_start`。
 //!
 //! 并发用例使用可选的外部屏障：`workspace_list_gate`、`agent_list_gate`（查询阶段）、
-//! `tab_create_gate`（匹配 Tab 名称）、`agent_start_gate` 与 `prompt_gate`，各自是
+//! `tab_create_gate`（匹配 Tab 名称）、`agent_start_gate`，各自是
 //! `{ "match": 子串, "wait_for_file": 路径, "timeout_ms": 毫秒 }`。调用先写入记录，再在匹配时
 //! 等待释放文件出现（或到超时）才返回；`match` 省略或为空表示不筛选，`timeout_ms` 缺省 30 秒。
 //! 释放文件由用例创建，因此“一个创建受阻、另一个继续”来自外部进程的可控停顿，不是固定延时。
@@ -63,8 +57,35 @@ mod chat_app;
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(0);
 
+// Real, newly created processes let the production Worker pin ownership.
+// They inherit the Worker's kill-on-close Job, never the CLI's output pipes.
+fn holder(descendant: bool) -> (u32, u32) {
+    use std::process::{Command, Stdio};
+    #[cfg(windows)] {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation};
+        for handle in [std::io::stdout().as_raw_handle(), std::io::stderr().as_raw_handle()] {
+            // The CLI exits before its agent. Don't hold Node's capture pipes open.
+            unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0); }
+        }
+    }
+    let mut child = Command::new(env::current_exe().unwrap())
+        .arg(if descendant { "hold-parent" } else { "hold" })
+        .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
+    let mut line = String::new();
+    std::io::BufRead::read_line(&mut std::io::BufReader::new(child.stdout.take().unwrap()), &mut line).unwrap();
+    (child.id(), line.trim().parse().unwrap())
+}
+
 fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
+    if let Some(mode @ ("hold" | "hold-parent")) = args.first().map(String::as_str) {
+        let pid = if mode == "hold-parent" { holder(false).0 } else { process::id() };
+        println!("{pid}");
+        std::io::stdout().flush().unwrap();
+        thread::sleep(Duration::from_secs(120));
+        return;
+    }
     // Include unsupported commands: a test must see attempted confirmation or
     // other bypasses even when this controlled host does not implement them.
     record("invocations.jsonl", json!({"argv":args}));
@@ -73,17 +94,17 @@ fn main() {
         return;
     }
     match args.first().map(String::as_str) {
-        Some("workspace") if args.get(1).map(String::as_str) == Some("list") => {
+        Some("api") if args.get(1).map(String::as_str) == Some("snapshot") => {
             workspace_list(&args)
         }
         Some("ls" | "status" | "do" | "get" | "server") if app_transport::intercept(&args) => {}
         Some("tab") if args.get(1).map(String::as_str) == Some("create") => tab_create(&args),
         Some("tab") if args.get(1).map(String::as_str) == Some("close") => tab_close(&args),
         Some("agent") if args.get(1).map(String::as_str) == Some("start") => agent_start(&args),
-        Some("agent") if args.get(1).map(String::as_str) == Some("prompt") => agent_prompt(&args),
+        Some("agent") if args.get(1).map(String::as_str) == Some("prompt") => reject_terminal_input("agent_prompt"),
         Some("agent") if args.get(1).map(String::as_str) == Some("get") => agent_get(&args),
         Some("agent") if args.get(1).map(String::as_str) == Some("list") => agent_list(&args),
-        Some("agent") if args.get(1).map(String::as_str) == Some("focus") => agent_focus(&args),
+        Some("tab") if args.get(1).map(String::as_str) == Some("focus") => agent_focus(&args),
         Some("pane") if args.get(1).map(String::as_str) == Some("process-info") => pane_process_info(&args),
         _ => usage(&args),
     }
@@ -203,13 +224,25 @@ fn workspace_list(args: &[String]) {
         .ok()
         .and_then(|raw| serde_json::from_str(&raw).ok())
         .unwrap_or_else(|| json!([]));
-    output(json!({
-        "id": "cli:workspace:list",
-        "result": {
-            "type": "workspace_list",
-            "workspaces": workspaces,
-        },
-    }));
+    let mut workspaces = workspaces;
+    if let Some(rows) = workspaces.as_array_mut() {
+        for row in rows.iter_mut().filter_map(Value::as_object_mut) {
+            row.entry("tab_count").or_insert(json!(1));
+            row.remove("cwd");
+            row.remove("tabs");
+        }
+    }
+    let closed = read_records("closed.jsonl");
+    let mut tabs = read_records("tabs.jsonl");
+    tabs.retain(|tab| !closed.iter().any(|receipt| receipt["target"] == tab["tab_id"]));
+    let panes: Vec<_> = tabs.iter().map(|t| json!({"workspace_id":t["workspace"],"tab_id":t["tab_id"],
+        "pane_id":t["pane_id"],"terminal_id":t["pane_id"]})).collect();
+    let layout: Vec<_> = tabs.iter().map(|t| json!({"workspace_id":t["workspace"],"tab_id":t["tab_id"],"pane_count":1})).collect();
+    let focus = fs::read_to_string(data_dir().join("focused.json")).ok()
+        .and_then(|s| serde_json::from_str::<Value>(&s).ok()).unwrap_or(Value::Null);
+    output(json!({"result":{"type":"session_snapshot","snapshot":{"protocol":22,"workspaces":workspaces,
+        "tabs":layout,"panes":panes,"focused_workspace_id":focus["workspace"],
+        "focused_tab_id":focus["tab_id"],"focused_pane_id":focus["pane_id"]}}}));
 }
 
 fn tab_close(args: &[String]) {
@@ -275,11 +308,8 @@ fn tab_create(args: &[String]) {
     let suffix = unique_suffix();
     let tab_id = format!("{workspace}:t{suffix}");
     let pane_id = format!("{workspace}:p{suffix}");
-    if let (Some(launch), Some(target)) = (
-        args.iter().find_map(|arg| arg.strip_prefix("HERDR_BOT_LAUNCH_ID=")),
-        args.iter().find_map(|arg| arg.strip_prefix("HERDR_BOT_LAUNCH_TARGET_ID=")),
-    ) {
-        record("tab-launches.jsonl", json!({"pane":pane_id,"launch":launch,"target":target}));
+    if let Some(launch) = args.iter().find_map(|arg| arg.strip_prefix("HERDR_BOT_LAUNCH_ID=")) {
+        record("tab-launches.jsonl", json!({"pane":pane_id,"launch":launch}));
     }
     record(
         "tabs.jsonl",
@@ -306,6 +336,7 @@ fn tab_create(args: &[String]) {
                 "agent_status": "unknown",
             },
             "root_pane": {
+                "terminal_id": pane_id,
                 "pane_id": pane_id,
                 "tab_id": tab_id,
                 "workspace_id": workspace,
@@ -352,7 +383,8 @@ fn agent_start(args: &[String]) {
 
     let workspace = pane.split(':').next().unwrap_or_default();
     let tab = read_records("tabs.jsonl").into_iter().find(|tab| tab["pane_id"] == pane).unwrap();
-    let mut started = json!({"name":name,"agent":kind,"workspace_id":workspace,"tab_id":tab["tab_id"],"pane_id":pane,"cwd":tab["cwd"],"focused":false});
+    let (foreground, owner) = holder(flag(&behavior, "descendant"));
+    let mut started = json!({"pid":owner,"foreground":foreground,"terminal_id":pane,"name":name,"agent":kind,"workspace_id":workspace,"tab_id":tab["tab_id"],"pane_id":pane,"cwd":tab["cwd"],"focused":false});
     if let Some(cwd) = tab["cwd"].as_str().filter(|cwd| std::path::Path::new(cwd).is_dir()) {
         env::set_current_dir(cwd).unwrap();
         started["actual_cwd"] = json!(env::current_dir().unwrap());
@@ -374,6 +406,15 @@ fn agent_start(args: &[String]) {
     }
     match behavior["agent_start_fault"].as_str() {
         Some("not-ready") => fail("agent_not_ready", "agent is blocked during startup"),
+        Some("conflicting-reply") => {
+            output(json!({"result":{"type":"agent_started","agent":started},
+                "error":{"code":"agent_pane_busy","message":"conflicting receipt"}}));
+            return;
+        }
+        Some("refusal-text") => {
+            eprintln!("agent_pane_busy: AgentStartRejected");
+            process::exit(1);
+        }
         Some("lost-reply") => {
             eprintln!("connection closed after the start was dispatched");
             process::exit(1);
@@ -388,6 +429,9 @@ fn agent_start(args: &[String]) {
                 .any(|role| id == *role || id.strip_prefix(kind.as_str()).and_then(|id| id.strip_prefix('-')) == Some(*role))
         }));
     report_launch(&behavior, &started, business);
+    if flag(&behavior, "disconnect_control_after_ready") {
+        fs::write(data_dir().join("control-disconnected"), "").unwrap();
+    }
     if behavior["agent_start_fault"] == "lost-reply-after-admission" {
         eprintln!("connection closed after the native owner reported admission");
         process::exit(1);
@@ -403,7 +447,7 @@ fn agent_start(args: &[String]) {
                 "agent_status": "idle",
                 "interactive_ready": true,
                 "workspace_id": workspace,
-                "tab_id": format!("{workspace}:t0"),
+                "tab_id": tab["tab_id"],
                 "pane_id": pane,
                 "focused": false,
                 "revision": 1,
@@ -433,15 +477,12 @@ fn agent_focus(args: &[String]) {
     record("calls.jsonl", json!({"kind":"agent_focus","argv":args}));
     if flag(&behavior, "fail_agent_focus") { fail("focus_failed", "controlled navigation failure"); }
     let target = args.get(2).cloned().unwrap_or_default();
-    let mut agent = behavior.get("agents").and_then(Value::as_array)
-        .and_then(|agents| agents.iter().find(|agent| agent["pane_id"] == target)).cloned()
-        .or_else(|| read_records("started.jsonl").into_iter().find(|agent| agent["pane_id"] == target))
-        .unwrap_or_else(|| fail("unknown_agent", "focus target does not exist"));
-    fs::write(data_dir().join("focused.json"), json!(target).to_string()).unwrap();
-    // Public agent.focus returns AgentInfo, not a generic ok acknowledgement.
-    agent.as_object_mut().unwrap().remove("fixture_native");
-    agent["focused"] = json!(!flag(&behavior, "unconfirmed_focus"));
-    output(json!({"result":{"type":"agent_info","agent":agent}}));
+    let tab = read_records("tabs.jsonl").into_iter().find(|t| t["tab_id"] == target)
+        .unwrap_or_else(|| fail("unknown_tab", "focus target does not exist"));
+    if !flag(&behavior, "unconfirmed_focus") {
+        fs::write(data_dir().join("focused.json"), tab.to_string()).unwrap();
+    }
+    output(json!({"result":{"type":"ok"}}));
 }
 
 fn native_settings<'a>(settings: &'a Value, defaults: Option<&'a Value>, name: &str) -> impl Fn(&str) -> Option<&'a Value> {
@@ -472,7 +513,8 @@ fn agent_get(args: &[String]) {
             thread::sleep(Duration::from_millis(ms));
         }
         if let Some(gate) = setting("native_session_gate") { wait_for_gate(gate, &target); }
-        if setting("fail_agent_get").and_then(Value::as_bool) == Some(true)
+        if data_dir().join("control-disconnected").exists()
+            || setting("fail_agent_get").and_then(Value::as_bool) == Some(true)
             || setting("fail_agent_get_on_read").and_then(Value::as_u64).is_some_and(|n| n == read_number())
         {
             fail("agent_get_failed", "受控夹具无法读取精确原生身份");
@@ -489,7 +531,7 @@ fn agent_get(args: &[String]) {
     }
     if let Some(cwd) = setting("native_cwd") { agent["cwd"] = cwd.clone(); }
     agent["foreground_cwd"] = setting("foreground_cwd").cloned().unwrap_or_else(|| agent["cwd"].clone());
-    output(json!({"result":{"agent":agent}}));
+    output(json!({"result":{"type":"agent_info","agent":agent}}));
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -577,7 +619,6 @@ fn report_launch(settings: &Value, agent: &Value, business: bool) {
     let pane = agent["pane_id"].as_str().unwrap();
     let Some(matched) = launch_correlation(pane) else { return; };
     let launch = matched["launch"].as_str().unwrap();
-    let target = &matched["target"];
     let setting = native_settings(settings, agent.get("fixture_native"), agent["name"].as_str().unwrap());
     let reference = setting("native_session").unwrap_or(&Value::Null);
     let configured = reference["value"].as_str();
@@ -592,8 +633,10 @@ fn report_launch(settings: &Value, agent: &Value, business: bool) {
         .or_else(|| file.and_then(|file| std::path::Path::new(file).file_stem()?.to_str()?.rsplit_once('_').map(|(_, id)| id.to_owned())))
         .or_else(|| configured.filter(|_| file.is_none()).map(str::to_owned))
         .unwrap_or_else(|| format!("fixture-session-{pane}"));
-    let pid = setting("launch_pid").and_then(Value::as_u64).unwrap_or(43127);
-    let report = json!({"launchId":launch,"targetId":target,"agentType":agent["agent"],"cwd":agent["cwd"],
+    let pid = &agent["pid"];
+    let kind = reference.get("agent").unwrap_or(&agent["agent"]);
+    let cwd = setting("foreground_cwd").unwrap_or(&agent["cwd"]);
+    let report = json!({"launchId":launch,"agentType":kind,"cwd":cwd,
         "pid":pid,"sessionFile":file});
     let identity = NativeEvent { kind: "launch_identity", session_id: &id, data: &report };
     if matches!(post_session_event(peer, &identity, None), Some(SessionEventResponse::Accepted)) {
@@ -602,14 +645,21 @@ fn report_launch(settings: &Value, agent: &Value, business: bool) {
             process::exit(1);
         }
         let fork_sources = setting("fork_sources").cloned().unwrap_or_else(|| json!([{"kind":"root","sessionId":id}]));
-        let register = json!({"cwd":agent["cwd"],"agentType":agent["agent"],"sessionFile":file,"pid":pid,"business":business,
-            "forkSources":fork_sources,"sessionName":setting("session_name"),"originalWorkspaceId":agent["workspace_id"],"launch":{"launchId":launch,"targetId":target}});
+        let mut register = json!({"cwd":cwd,"agentType":kind,"sessionFile":file,"pid":pid,"business":business,
+            "forkSources":fork_sources,"sessionName":setting("session_name"),"launch":{"launchId":launch}});
+        if let Some(port) = settings.get("input_port") {
+            register["inputPort"] = port.clone();
+        } else if let Ok(port) = fs::read_to_string(data_dir().join("input_port.txt")) {
+            register["inputPort"] = json!(port.trim().parse::<u16>().unwrap());
+        }
         let request = NativeEvent { kind: "register", session_id: &id, data: &register };
         if let Some(SessionEventResponse::Registered { chat_id, token }) = post_session_event(peer, &request, None) {
             let registration = ChatRegistration { session_id: &id, chat_id, token };
             let path = owner_path(launch).expect("valid trusted fixture launch ID");
             write_private_record(path, &(&registration, &report), false);
-            write_private_record(data_dir().join("chat-registrations.jsonl"), &registration, true);
+            let mut record = serde_json::to_value(&registration).unwrap();
+            record["target"] = agent["name"].clone();
+            write_private_record(data_dir().join("chat-registrations.jsonl"), &record, true);
             let idle = json!({"kind":"state","chatId":registration.chat_id,"data":{"value":"idle"}});
             let _ = post_session_event(peer, &idle, Some((&registration.chat_id, &registration.token)));
         }
@@ -638,104 +688,17 @@ fn pane_process_info(args: &[String]) {
     if flag != "--pane" || pane.is_empty() { usage(args); }
     let pane = pane.as_str();
     let started = read_records("started.jsonl").into_iter().find(|agent| agent["pane_id"] == pane);
-    let processes = started.map_or_else(Vec::new, |agent| {
-        let settings = behavior();
-        let setting = native_settings(&settings, agent.get("fixture_native"), agent["name"].as_str().unwrap());
-        let pid = setting("foreground_pid").or_else(|| setting("launch_pid")).and_then(Value::as_u64).unwrap_or(43127);
-        vec![json!({"pid":pid,"name":agent["agent"],"cwd":agent["cwd"]})]
+    let processes = started.map_or_else(|| json!([{"pid":1,"name":"pwsh.exe"}]), |agent| {
+        json!([{"pid":agent["foreground"],"name":agent["agent"],"cwd":agent["cwd"]}])
     });
-    output(json!({"result":{"process_info":{"pane_id":pane,"foreground_processes":processes}}}));
+    output(json!({"result":{"type":"pane_process_info","process_info":{"shell_pid":1,"pane_id":pane,"foreground_processes":processes}}}));
 }
 
-fn agent_prompt(args: &[String]) {
-    let behavior = behavior();
-    let Some(target) = args.get(2).cloned() else {
-        usage(args);
-    };
-    let text = args.get(3).cloned().unwrap_or_default();
-    record(
-        "calls.jsonl",
-        json!({
-            "at": now_ms(),
-            "kind": "agent_prompt",
-            "argv": args,
-            "target": target,
-            "text": text,
-        }),
-    );
-    delay(&behavior, "prompt_delay_ms");
-    wait_at_gate(&behavior, "prompt_gate", &text);
-    if text.is_empty() {
-        // 真实 Herdr 在写入 pane 之前就以 `empty_agent_prompt` 拒绝空文本；受控替身保持同一结果。
-        // 调用记录已经写下，因此测试能够证明 herdr-bot 确实尝试过这次提交，而不是跳过它。
-        fail("empty_agent_prompt", "agent prompt must not be empty");
-    }
-    if flag(&behavior, "block_prompt") {
-        fail("agent_blocked", behavior["block_reason"].as_str().unwrap_or("controlled modal"));
-    }
-    if flag(&behavior, "fail_prompt") {
-        fail("agent_prompt_failed", "受控夹具拒绝提交初始指示");
-    }
-
-    if behavior["prompt_fault"] == "partial-write" {
-        record("submitted.jsonl", json!({"target":target,"text":text.split_whitespace().next().unwrap_or_default()}));
-        fail("agent_prompt_failed", "terminal disconnected after writing a prefix");
-    }
-
-    if flag(&behavior, "consume_named_json") || flag(&behavior, "consume_named_files") {
-        if let Some((_, tail)) = text.split_once("[Named file inputs]\n") {
-            let section = tail.split_once("[/Named file inputs]").map(|(section, _)| section).unwrap_or(tail);
-            let mut files = serde_json::Map::new();
-            for line in section.lines() {
-                let Some((id, path)) = line.split_once(": ") else { fail("consumer-binding-invalid", "named JSON consumer requires id: path"); };
-                let bytes = fs::read(path).unwrap_or_else(|error| fail("consumer-read-failed", &error.to_string()));
-                let document: Value = if flag(&behavior, "consume_named_files") {
-                    Value::String(String::from_utf8(bytes).unwrap_or_else(|error| fail("consumer-utf8-invalid", &error.to_string())))
-                } else {
-                    serde_json::from_slice(&bytes).unwrap_or_else(|error| fail("consumer-json-invalid", &error.to_string()))
-                };
-                files.insert(id.into(), document);
-            }
-            record("consumed.jsonl", json!({"target":target,"files":files}));
-        }
-    }
-    record("submitted.jsonl", json!({"target":target,"text":text}));
-    delay(&behavior, "prompt_response_delay_ms");
-    match behavior["prompt_fault"].as_str() {
-        Some("disconnect") => {
-            eprintln!("connection closed after writing input; no agent_blocked acknowledgement");
-            process::exit(1);
-        }
-        Some("ambiguous-ack") => {
-            output(json!({"result":{"type":"agent_prompted","agent":null}}));
-            return;
-        }
-        _ => {}
-    }
-    // The host consumed the input, but its acknowledgement is unusable. This
-    // exercises the real adapter's unknown-result path, not a mocked error.
-    if flag(&behavior, "invalid_prompt_response") {
-        println!("not JSON");
-        return;
-    }
-    output(json!({
-        "id": "cli:agent:prompt",
-        "result": {
-            "type": "agent_prompted",
-            "agent": {
-                "terminal_id": target,
-                "name": target,
-                "agent": "omp",
-                "agent_status": "working",
-                "interactive_ready": true,
-                "workspace_id": target.split(':').next().unwrap_or_default(),
-                "tab_id": "fixture:t0",
-                "pane_id": target,
-                "focused": false,
-                "revision": 2,
-            },
-        },
-    }));
+// Retain an explicit tripwire for forbidden terminal delivery, not a second
+// implementation of the connect-bot receiver or its failure scenarios.
+fn reject_terminal_input(kind: &str) -> ! {
+    record("calls.jsonl", json!({"kind":kind}));
+    fail("unsupported_command", "terminal input is not a host operation")
 }
 
 /// 取 `--flag value` 的值；同名参数取第一次出现。
@@ -753,7 +716,7 @@ fn fail(code: &str, message: &str) -> ! {
     eprintln!(
         "{}",
         json!({
-            "id": "cli:fixture",
+            "id": if matches!(code, "agent_pane_busy" | "agent_not_ready") { "cli:agent:start" } else { "cli:fixture" },
             "error": { "code": code, "message": message },
         })
     );

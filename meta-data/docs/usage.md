@@ -44,9 +44,67 @@ Chat 命名规则支持 `{zone.name}`、`{task.name}`、`{agent}`、`{chat.no}`�
 
 升级时同步更新页面、调用方及现有 Task／Trigger 发起配置中的名称模板，将旧占位符 `{chat.id}` 改为 `{chat.no}`；旧占位符不再展开，旧的预览／创建请求字段不提供别名。已经创建的 Chat 名称、历史身份和原生会话记录不重写。
 
+## 本机 AgentHost 选择
+
+便携版直接修改 EXE 旁的 `config.toml`，源码版修改仓库根目录的 `config.local.toml`。便携版预选 Direct。没有 `[core.herdr]` 和 `[core.agent_host]` 时也默认使用 Direct。`agent-host` 目录位于 `core.roots.project` 下，未设置该路径根时放在主配置文件旁。Direct 为 Pi 和 OMP 打开独立的 Windows 交互终端，无需 Herdr。退出面板不会关闭这些终端。Direct 不提供窗口定位或自动关闭。
+
+Direct 使用 `core.node`（未设置时沿用已配置的 pi-durable Node，否则在 PATH 查找 `node.exe`）。通过 npm 全局安装所用的 `@earendil-works/pi-coding-agent` 或 `@oh-my-pi/pi-coding-agent`，将安装前缀加入 PATH；也支持公共 Node 所在目录下的 `node_modules`。OMP 还需要 PATH 中的 `bun.exe` 或 npm 全局安装的 Bun。服务启动时使用的环境需能找到这些程序。仅使用可信的绝对 PATH 目录。
+
+原有 `[core.herdr]` 在服务启动时[一次性迁移](../../docs/usage.md#选择-herdr-宿主)，保留原选择、可执行路径及默认位置。要改用指定实现，在服务 TOML 或本机覆盖文件中配置公共 Node 与一个选中项，例如：
+
+```toml
+[core]
+node = 'node'
+
+[core.agent_host]
+active = 'local'
+
+[core.agent_host.implementations.local]
+entry = './hosts/local.mts'
+config = { profile = 'work' }
+```
+
+使用支持原生 TypeScript 类型擦除的 Node.js，推荐 24 LTS。运行时不锁定补丁版本。低于 `22.19.0` 时服务会警告并继续尝试运行，缺少所需能力时按报错升级。每个实现独立声明 `entry` 与可选的私有 `config` 表。入口默认导出带 `launch(request, config)` 的对象，可提供 `validateConfig(config)` 在启动时检查配置，拒绝时抛出异常或返回 `false`。`request` 包含 `agent`、`args`、`env`、`cwd` 和 `title`；返回的 `effect` 区分 `started`、`not_started` 与 `unknown`。启动回执不等于会话已接入。
+
+服务监听前只加载 `active` 指定的实现，后续发起复用同一个 Worker；修改配置后需重启。选中项无效时服务拒绝启动，不自动改用其他实现。**仅加载可信本机代码**：Worker 以服务账户运行，不是安全沙箱。使用 AgentHost 不需要 pi-durable 的认证文件或数据目录。
+
+### 编写仅启动的 AgentHost
+
+便携版在 `agent-host/` 中另建 `local.mts`，将上述 `entry` 改为 `./agent-host/local.mts`。不要修改会被升级包覆盖的 `herdr-app/`、`herdr-tui/`、`direct/` 和 `seams.d.mts`。SDK 和类型声明分别是 `lib/agent-host-sdk.mjs` 和 `lib/agent-host-sdk.d.mts`。下面的示例只接受 Pi，请换成实际安装的 CLI 入口绝对路径。修改后重启服务，无需重建后端。
+
+```ts
+import { defineAgentHost, launchInTerminal } from '../lib/agent-host-sdk.mjs';
+
+export default defineAgentHost({
+    launch(request) {
+        if (request.agent !== 'pi') return { effect: 'not_started' };
+        return launchInTerminal(request, process.execPath, ['D:/tools/pi/dist/bundle/cli.js']);
+    },
+});
+```
+
+新发起和恢复都调用 `launch`，不要自行追加恢复参数。将收到的 `request` 原样交给 `launchInTerminal` 并直接返回它的结果。后端在独立 Windows 控制台运行绝对路径程序，在前置参数后逐项追加 `args`，继承环境并覆盖 `env`，使用 `cwd` 和 `title`。不要拼 shell 字符串或使用 `.cmd` 包装；启动的程序本身应当是运行 agent 的进程。无需提供 Target、定位、关闭、消息投递或接入核验。启动成功与原生会话已接入是两件事。
+
+源码版保留 `agent-host/` 下的 [SDK](../../agent-host/sdk.mjs)、[类型声明](../../agent-host/sdk.d.mts) 和 `examples/`。例如选用 [terminal.mts](../../agent-host/examples/terminal.mts) 时，设置 `entry = './agent-host/examples/terminal.mts'`，沿用示例中的 `../sdk.mjs` 导入。该示例假设 Pi 安装在公共 Node 的全局 `node_modules`。以下示例链接指向源码仓库，便携版不包含 `examples/`。
+
+- 建议用 `.mts`。也可像 [discover.ts](../../agent-host/examples/discover.ts) 一样放在声明 `"type": "module"` 的目录中。类型只用 `import type` 引入，不使用需要生成代码的 TS 语法。Node 擦除类型并不检查类型，服务启动时会检查真实默认导出和操作；私有配置可用 `validateConfig` 校验。
+- `runCommand(程序, 参数数组, 选项)` 返回标准输出原文；`runJson` 另行解析 JSON。均不经过 shell，非零退出或超时会拒绝，选项包括 `cwd`、`env` 和毫秒 `timeout`。发现示例用本机 npm 查询 Pi 的安装入口。
+- [client.js](../../agent-host/examples/client.js) 示范使用自有客户端。将 `config.port` 设为受信任的本机启动服务端口。该服务接收 `POST /launch` 的五项请求，按 `agent` 选择程序，透传参数、环境、目录及标题，创建独立进程并返回 `{"pid":数字}`。只将本次启动服务实际创建的 agent PID 交给 `startedProcess`，不能用会话自报值、旧 PID 或外层启动器 PID 代替。后端独立持有和核对进程句柄，再确认原生身份与接入。请求和环境不得记录或转发到不受信任的地址。
+- 确定没有启动时可返回 `{ effect: 'not_started' }`；回执丢失时返回 `{ effect: 'unknown' }`，不要自动重试。仅返回 `started` 不提供进程证明，不能完成受管接入。
+
+### Worker 中断与可选控制
+
+Worker 意外退出、通信中断或请求超时后，当前操作不会自动重放。下次明确发起启动、定位或关闭时，后端使用本次选中的入口和配置按需重建。**每次后端运行最多重建 3 次**，初始化失败也消耗一次，成功不会归零。耗尽后会提示「AgentHost Worker 重建预算已耗尽」，检查入口和配置后再重启后端。不要因为回执丢失就再次启动或关闭；先核对原进程。已有接入的状态上报和直接 HTTP 投递不经过 Worker。
+
+宿主可在启动结果中附加私有 `target`（非空 JSON 数据）。需要分步启动时，使用 `launch(request, config, bind)` 的第三个参数：先 `bind({target})`，取得可信的本次新进程后再 `bind({pid})`，也可一次绑定两项。首次绑定固定；仅有目标、不确定的回执或会话自报的 PID 不能证明进程归属。只有明确知道前台启动器承载实际 agent 时才可随 `pid` 声明 `allowDescendants: true`，后端还会核验进程关系。
+
+实现可以选择提供 `focus(target, config, {pid})` 或 `close(target, config, {pid})`。`pid` 是启动时已核验的前台进程。不要依赖上一次调用的内存对象；每次都应重新读取宿主状态，核对实例、目标、进程归属及操作范围。目标已替换、归属不明或关闭会影响相邻工作时，返回 `false`，不执行操作。只有确认成功才返回 `true`；结果未知时抛出异常。关闭回执本身不证明进程退出。
+
+私有目标仅在本次服务中保留，不进入历史。原生身份切换须重新登记并确认新凭据。后端重启后不接管旧目标，不恢复登记、输入端口、凭据或当前业务授权；历史仍可读取，明确 Resume 会另行启动。
+
 ## pi-durable 的本机认证
 
-裸连 Chat 使用服务配置的 `core.chat.pi-durable.node`、`auth_file` 和 `data_directory`。路径遵循上文的本机 TOML 覆盖、相对路径和 `${core.roots.*}` 引用规则。按[构建与运行](../../README.cn.md#构建与运行)生成 `pi-durable/dist/cli.mjs`，部署到 `${core.roots.project}` 下的同一相对路径。运行时无需 `node_modules`。当前宿主要求 Node `24.18.0`，锁定 `@earendil-works/pi-durable`、`@earendil-works/pi-coding-agent` 和 `@earendil-works/pi-ai` `1.10.0`。
+裸连 Chat 使用公共 `core.node` 以及 `[core.chat.pi-durable]` 的 `auth_file` 和 `data_directory`。原有部署可保留 `core.chat.pi-durable.node`；改用公共 Node 时删除旧的 `node` 字段，不要同时配置两处。路径遵循上文的本机 TOML 覆盖、相对路径和 `${core.roots.*}` 引用规则。便携版已含 `lib/pi-durable.mjs`，无需为它安装 npm 依赖。源码版按[构建与运行](../../README.cn.md#构建与运行)生成 `pi-durable/dist/cli.mjs`。只有构建时要求 Node.js `24.18.0`，两种布局的运行时均遵循[公共 Node.js 版本策略](#本机-agenthost-选择)。
 
 `auth_file` 指向现有 Pi `auth.json`，按 provider 保存带 `key` 的 `api_key` 或 OAuth (`access`、`refresh`、`expires`，毫秒时间戳) 记录；不要把密钥粘贴进服务 TOML。OAuth 刷新由 Pi 锁定并写回同一文件，因此配置 OAuth 时服务需能更新该文件，并在同一目录取得锁。各 Chat 共享这份凭据，不复制 token。若所选模型使用自定义 Pi `models.json`，从认证文件所在目录读取。
 
@@ -141,7 +199,7 @@ Map 型 Bot 使用其定义中的 `map_file` 绑定。`call_bot` 动作须另填
 
 要发送消息，把规则的 `action` 写成 `{"type":"send_message","target":{"type":"chat","chat_id":"<完整 Chat ID>"},"input":"原文"}`。固定目标使用精确 Chat ID，不按名称或最近会话选择。也可以写 `"target":{"type":"current_chief"}`，在本次动作执行时使用后端认可的当前 chief。
 
-当前 chief 的消息提交到 pi-durable 输入接口，不查找 Herdr 终端。固定 Chat ID 指向活动 pi-durable chief 时也使用该输入接口；普通 Herdr Chat 仍要求有当前有效且可核验的在线目标。不 Resume、不切换宿主焦点，不自动重发。`input` 是完整消息，保留首尾空白与换行，不拼接 Task 指示。确认接纳不代表对方已读或业务完成，发送结果不确定不表示未投递。
+当前 chief 的消息提交到 pi-durable 输入接口，不查找 Herdr 终端。固定 Chat ID 指向活动 pi-durable chief 时也使用该输入接口；其他 Chat 通过 connect-bot 投递，手动接入也可接收。优先选择该 Chat 的业务接入；没有业务接入时，必须只有一个普通接入。选中的会话离线或不可投递时，不会改送其他会话或转交终端。不 Resume、不切换宿主焦点，不自动重发。`input` 是完整消息，保留首尾空白与换行，不拼接 Task 指示。确认接纳不代表对方已读或业务完成，发送结果不确定不表示未投递。
 
 只有确定没有当前 chief 才是 `ChiefAbsent`；离线、发起／恢复中、占位或查询失败都不是不存在。后端重启清空当前 chief；新建或明确 Resume chief 前，投递结果为 `ChiefAbsent`，已有降级规则可据此发起新的 chief。降级动作使用自己的输入，不重放未送达的主动作消息。
 
@@ -174,7 +232,7 @@ Map 型 Bot 使用其定义中的 `map_file` 绑定。`call_bot` 动作须另填
 
 `script` 领域可匹配 `BindingRejected`：既有脚本型 Bot 的入口不能在 `scripts` 目录中通过读取与校验，Bun 尚未运行。Bun 退出码不用于判定脚本从未执行；没有启动回执时报告 `Unknown`。
 
-只用**紧邻前一步**返回的确定错误匹配**下一项**。成功、不匹配、耗尽、未知结果或 agent／脚本已启动时立即结束；不跳项、不重新执行列表位置，也不重放未知结果。已启动后的 ready、接入、提交和业务失败不会调用备用动作；既有初始输入重试仍由 Chat 自身处理。不允许 `Unknown`、通配符、超时、内部异常、显示文案、HTTP 状态或 CLI 退出码作为匹配项。任一项的配置无效会拒绝整条规则。各动作的输入、文件和 zone 独立，不继承或插值前一步的内容。
+只用**紧邻前一步**返回的确定错误匹配**下一项**。成功、不匹配、耗尽、未知结果或 agent／脚本已启动时立即结束；不跳项、不重新执行列表位置，也不重放未知结果。已启动后的 ready、接入、提交和业务失败不会调用备用动作；初始输入也不会自动重发。不允许 `Unknown`、通配符、超时、内部异常、显示文案、HTTP 状态或 CLI 退出码作为匹配项。任一项的配置无效会拒绝整条规则。各动作的输入、文件和 zone 独立，不继承或插值前一步的内容。
 
 ## 动态 TypeScript 脚本
 
@@ -198,7 +256,7 @@ context 提供 runId、executionId、zone（节点工作目录）、input（node
 
 Trigger 的 `call_bot` 也可以通过 `bot_id` 引用脚本型 Bot，不能在动作内填写脚本路径。动作的 `zone_id` 决定 Bun 的工作目录和 `context.zone`；`context.input` 保留动作原文，`context.inputs` 是本动作命名文件的绝对地址。没有 Chat、Run 或 node：`runId` 为 `null`，`executionId` 标识本次脚本调用，`outputRule` 为空，`outputDirectory` 为工作目录下的 `.trigger/<executionId>`（使用 `host('material', ...)` 时才创建）。脚本可以直接写入实际成果，但无需返回 node 的 `outputs`。后端单独记录启动和后续结果；开始执行就停止降级判断，失败不回滚部分效果。Windows 后端退出时，本次脚本及其所属进程不会继续运行；没有终态记录表示结果未知，不表示未执行。
 
-`context.proxy` 是服务配置顶层 `proxy` 的 URL 字符串，未配置时为 `null`。例如在 TOML 的任何表段之前设置 `proxy = "http://127.0.0.1:10808"`，重启后生效。支持 HTTP CONNECT（`http://`）和 SOCKS5（`socks5://`、`socks5h://`），地址须带 DNS 主机名或 IPv4 地址及端口，不接受 IPv6、认证信息、查询、片段或非根路径。克隆脚本对两种 SOCKS5 URL 都使用代理端 DNS 解析，不采用本地解析。该配置供后端和脚本显式使用，不设置全局代理环境变量，也不自动代理 `serviceUrl` 请求。
+`context.proxy` 是本机配置 `features.server.proxy` 的 URL 字符串，未配置时为 `null`。例如在 `[features.server]` 中设置 `proxy = "http://127.0.0.1:10808"`，重启后生效。启用 pi-durable 时只用 HTTP 代理。脚本支持 HTTP CONNECT（`http://`）和 SOCKS5（`socks5://`、`socks5h://`），地址须带 DNS 主机名或 IPv4 地址及端口，不接受 IPv6、认证信息、查询、片段或非根路径。克隆脚本对两种 SOCKS5 URL 都使用代理端 DNS 解析，不采用本地解析。该配置供后端和脚本显式使用，不设置全局代理环境变量，也不自动代理 `serviceUrl` 请求。
 
 当前仅 `github-clone.ts` 将 `context.proxy` 用于 `git clone` 的 SSH 连接。它使用 PATH 或 Git for Windows 安装目录中的 `connect.exe` 建立代理隧道，先读取 SSH 的有效 HostName，保留 `github.com` 或 `ssh.github.com` 及 SSH 配置的端口，兼容 `ssh.github.com:443`。为避免连接工具的本地子网直连规则，其他 HostName（包括数值 IP）在创建目标目录前拒绝。保留现有 SSH 认证和主机信任检查，不修改用户 Git 或 SSH 配置。配置代理后，工具缺失、地址不受支持或连接失败均报告失败，不回退直连；省略配置则保留原有 SSH 行为。克隆后的本地 Git 核验不使用这个代理。
 
@@ -235,7 +293,9 @@ agent 请求必须携带当前接入的 `x-herdr-chat-id` 与 `Authorization: Be
 - **Task 委派**：用 `outputs` 提交文件绑定。每个 ID 必须属于委派时确认的 `outputRule`，且不可重复；地址必须是合法、可读的文件。`success` 必须交齐，`failure`／`blocked` 可省略文件或仅登记有效的部分成果。
 - **Map 委派**：不在报告中填写文件地址。成功报告需要交付本次约定的文件时，后端从已显式结束的关联 Run 的 `mapOutput.files` 读取所需同名子集，拒绝报告覆盖地址。Map 自己仍须交齐全部公开文件才能 finish。未结束时可无文件报告失败／受阻；无文件要求的成功报告也不以 finish 为前提。报告不结束 Run、不自动推进，也不增加 `canComplete` 或进度分类。
 
-后端先将报告保存至历史目录旁的 `*.chief-reports.jsonl`，释放文件协调后才按当前有效 chief 的原生会话身份定位，并只在 `[core.herdr].backend` 选定的宿主尝试一次通知。TUI 使用匹配的 Pane，App 使用已核对归属的 App Pane 与 core 终端；不会按标题、原分派者或另一个宿主补选目标。没有 chief、定位失败或通知失败都不撤销报告。响应分别包含 `saved`、`report`、`notification.status`／`reason` 和诊断写入状态；通知状态为 `submitted`（Herdr 确认输入提交）、`failed`（明确未提交）、`uncertain`（外部效果不可确认）或 `not-attempted`（未发起通知）。`submitted` 不等于可靠接收、已呈现、用户已读或业务验收。真实保存失败返回非成功状态、`saved:false` 和 `not-attempted`，不发送通知；HTTP 回执丢失时先查询持久事实，不应再次提交而制造另一份报告。
+后端先将报告保存至历史目录旁的 `*.chief-reports.jsonl`，再尝试一次通知当前获授权的 chief。pi-durable chief 使用原生报告接收通道；需要 connect-bot 投递时只允许当前在线的业务接入，不转给同组普通会话，不使用终端输入。没有 chief、接入不可用或通知失败都不撤销报告。响应分别包含 `saved`、`report`、`notification.status`／`reason` 和诊断写入状态；通知状态为 `submitted`（已提交）、`failed`（明确拒绝）、`uncertain`（外部效果不可确认）或 `not-attempted`（未发起通知）。`submitted` 不等于可靠接收、已呈现、用户已读或业务验收。保存失败返回非成功状态、`saved:false` 和 `not-attempted`，不发送通知；HTTP 回执丢失时先查询持久事实，不应再次提交而制造另一份报告。
+
+当前 chief 明确查看原报告时，`notification` 单独显示最近一次记录的通知结果。没有记录时为 `null`；记录损坏时提示结果不确定，仍可查看原报告。提交或人工重发返回的 `diagnostic.recorded=false` 表示本次通知结果未能保存，不影响报告及接收确认。
 
 `GET /api/chief/reports` 返回全部已存报告；`?chatId=<发送方 Chat 身份>` 过滤发送方。`GET /api/chief/reports/{id}` 读取同一稳定报告，包括新 chief 没有原始委派上下文时。原报告只读；没有更新／删除入口。初始化、后端重启、会话恢复和时间流逝均不扫描或补投；本入口没有后台重试。接收确认与用户明确批准的人工重发使用原报告 ID／内容，不应重新提交业务报告。
 
@@ -248,9 +308,9 @@ agent 请求必须携带当前接入的 `x-herdr-chat-id` 与 `Authorization: Be
 | `GET /api/chief/reports/{id}/receipt` | 读取 `{received: boolean, receipt: null或记录}`。不存在的报告返回 404；通知 `submitted` 本身不会创建接收记录。 |
 | `POST /api/chief/reports/{id}/receive` | 仅当前 `registered` chief 可可靠接收；返回 `{received:true, process:boolean, receipt, report, guidance}`。只有首次持久提交返回 `process:true`；重复／并发调用、更换 chief、回执丢失或后端重启后均返回 `process:false`，不得据此再次触发模型处理／呈现。 |
 | `POST /api/chief/reports/{id}/resend` | 仅原被委派 Chat 可在用户明确要求并再次确认后发送。返回 `{saved:true, report, received, receipt, notification, diagnostic, guidance}`；不新建报告或接受替换内容。已经可靠接收则 `received:true`、`notification.status:"not-attempted"`，不再次通知。否则只尝试通知当前 chief；无 chief／失败／不确定仍保留原报告，不补投。 |
-| `POST /api/chief/reports/{id}/view` | 当前 chief 在用户明确要求查看时读取原报告；返回 `{report, received, receipt, process:false, guidance}`，不会创建／修改接收记录、自动通知或重新派发业务。未接收的报告也可明确查看，但查看本身不是接收授权。 |
+| `POST /api/chief/reports/{id}/view` | 当前 chief 在用户明确要求查看时读取原报告；返回 `{report, notification, received, receipt, process:false, guidance}`，不会创建／修改接收记录、自动通知或重新派发业务。未接收的报告也可明确查看，但查看本身不是接收授权。 |
 
-接收记录为 `{reportId, chatId, claimId, at}`，其中 `at` 为 Unix 毫秒；保存在原报告 journal 旁的 `*.chief-reports.receipts.jsonl`，原报告内容不变。认领及去重持久提交与 chief 授权／撤销串行化；旧 chief 失权后不能取得新接收授权。外部定位等待后再次核实当前 claim 与接收事实；已经授权并进入外部提交的输入不会被 chief 更换物理撤回，返回值保留真实 `submitted`／`failed`／`uncertain`。
+接收记录为 `{reportId, chatId, claimId, at}`，其中 `at` 为 Unix 毫秒；保存在原报告 journal 旁的 `*.chief-reports.receipts.jsonl`，原报告内容不变。认领及去重持久提交与 chief 授权／撤销串行化；旧 chief 失权后不能取得新接收授权。提交前再次核实当前 claim 与接收事实；已经授权并进入外部提交的输入不会被 chief 更换物理撤回，返回值保留真实 `submitted`／`failed`／`uncertain`。
 
 接替者无需记得原委派或等待原 chief 在线。需要理解文件成果时，按报告的 `body.outputs` 中的实际地址读取文件；ID 不一定包含业务含义。报告保存路径而非文件副本，不保证文件之后仍可读。
 
@@ -440,7 +500,7 @@ OMP 通过 `--extension` 加载生成的 `mcp/.mcp.json`。用户和项目配置
 
 OMP 通过 `--plugin-dir` 发现生成的 `lsp.json` 和 `dap.json`，两者可独立使用。Suite 不改写用户或项目配置，不替换原生默认值或覆盖规则。未提供某项配置不代表禁用相应原生工具。
 
-交付的 OMP Suite 在 `config.local.toml` 的 `[features.suite.lsp]` 中按需引用 `jdtls`、`pyright` 和 `typescript_language_server`。填写可执行文件的完整路径。Pyright 使用 `pyright-langserver`，TypeScript 需要 `typescript-language-server` 和兼容的 `typescript`，Java 需要 JDT LS 和兼容的 JDK。Rust 仍用 `PATH` 中的 `rust-analyzer`。更新本机配置后重启后端。
+交付的 OMP Suite 在本机配置的 `[features.suite.lsp]` 中按需引用 `jdtls`、`pyright` 和 `typescript_language_server`。填写可执行文件的完整路径。Pyright 使用 `pyright-langserver`，TypeScript 需要 `typescript-language-server` 和兼容的 `typescript`，Java 需要 JDT LS 和兼容的 JDK。Rust 仍用 `PATH` 中的 `rust-analyzer`。更新本机配置后重启后端。
 
 OMP 按服务名合并配置。项目 `.omp/lsp.json` 中的同名字段优先于用户配置和 Suite。例如项目声明了 `command` 就会替换 Suite 的命令；只声明 `rootMarkers` 则保留原命令。Suite 检查不读取这些覆盖项。
 
@@ -514,6 +574,7 @@ Task 编辑第二步提供 **Suite（至多一个）** 单选，只提供当前 
 | `code-implementation-omp` | OMP | 实现技能集合、扩展、四语言 LSP 与包内 MCP |
 | `web-access-pi` | Pi | 独立网页访问扩展，codemode 为 on |
 | `scrapling-pi` | Pi | 官方 Scrapling MCP，codemode 为 on |
+| `browse-pi` | Pi | 通过 Browse MCP 操作真实 Chrome，codemode 为 only，Browse 提供 plain 工具 |
 | `pstack-omp` | OMP | pstack 生成技能集合、持续模式入口及 persona 生成目录 |
 | `pi-codemode-pi` | Pi | codemode only |
 
@@ -524,6 +585,14 @@ Task 编辑第二步提供 **Suite（至多一个）** 单选，只提供当前 
 新 pstack 会话默认启用持续模式，`/poteto-mode` 切换并保存会话状态；`/skill:poteto-mode` 只调用一次技能。并行委派使用 OMP 原生子代理，不创建 herdr Map。Suite 和模式开关不授予宿主、外部工具、合并或部署权限。工作树隔离不是权限沙箱，也不代表有云执行、外部事件唤醒或会话退出后的持久调度。
 
 `web-access-pi` 与 `codebase-exploration-pi` 的 `extensions` 均直接声明 `${features.suite.extensions.pi_extensions}/pi-web-access/index.ts`，能力不是某个 Suite 专属的开关，不从包 manifest 推导入口。依赖须事先准备，启动不执行 npm 安装或更新。网页访问 Suite 不声明技能、模板或 MCP 服务，仍保留 Task 固定扩展与原生 MCP 合并行为，不改变 Task 模型、思考级别或初始提示词。工具指引和模型提示由 `pi-web-access` 扩展提供；注册不证明工具、搜索服务或凭据可用。源码入口与发布包 `./dist` 不可直接互换。
+
+### 用 browse-pi 操作 Chrome
+
+1. 在 Windows 上运行 `npm install -g @opencode/browse`。在 `config.local.toml` 的 `[features.suite.mcp]` 下将 `browse` 设为包含 `browse.exe` 的目录，重启后端。
+2. 运行 `browse install --agent none`，在需要复用登录状态的 Chrome 个人资料中确认安装扩展。若未自动配对，运行 `browse pair`，在扩展选项中输入一次性配对码。
+3. 用 `browse status` 确认 Chrome 已连接。用 `browse-pi` Task 发起 Chat，在 Pi 中用 `/mcp` 查看 Browse 连接。只有用户在已有标签页点击扩展按钮后，Browse 才能接管该页。
+
+`--agent none` 不写入 Pi 全局 MCP 配置。若已在用户或项目配置中注册 Browse，不选 Suite 时 Pi 也可能加载它。
 
 ## Task 模型与删除
 
@@ -558,21 +627,25 @@ Chat 中每次 `read`、`write`、`edit` 或 `bash` 调用只显示一行，保�
 
 Zone 行与 Task 行的“发起 Chat”打开同一个弹窗，zone 与 Task 均可重新选择。从 zone 打开时预选该 zone；从 Task 打开时预选该 Task，zone 显示“请选择已登记zone”，必须手动选择，即使只有一个已登记 zone。
 
-默认勾选 **发送初始指示**。取消勾选后点击 **仅启动**，会话照常加载所选环境并登记历史，不发送固定指示、初始 Skill 或本次输入，Retro 也不生成复盘上下文。在同一窗口重新勾选可继续编辑原来的输入。Pi 和 OMP 在 Herdr 中等待输入，pi-durable（包括 chief）在 Orchestrate 中等待输入。此选择不修改 Task。
+默认勾选 **发送初始指示**。取消勾选后点击 **仅启动**，会话照常加载所选环境并登记历史，不发送固定指示、初始 Skill 或本次输入，Retro 也不生成复盘上下文。在同一窗口重新勾选可继续编辑原来的输入。Pi 和 OMP 在所选宿主的终端中等待输入，pi-durable（包括 chief）在 Orchestrate 中等待输入。此选择不修改 Task。
 
-历史 Chat 的 **Rerun** 打开同一个发起弹窗，沿用上次是否发送初始指示的选择，按已记录的来源 Task、agent、Suite、model、thinking、初始 Skill、固定 prompt、zone、初始 input、Workspace 选择和命名规则预填。缺失信息沿用发起弹窗默认值，可手动补充；不读取当前 node.input 补造历史输入。历史选择不可用时仍打开窗口并提示，修正后才能创建。确认后发起独立 Chat，不加载历史聊天正文，也不继承旧 workflow 执行身份；Suite 资源内容仍使用当前定义。
+历史 Chat 的 **Rerun** 打开同一个发起弹窗，沿用上次是否发送初始指示的选择，按已记录的来源 Task、agent、Suite、model、thinking、初始 Skill、固定 prompt、zone、初始 input和命名规则预填。缺失信息沿用发起弹窗默认值，可手动补充；不读取当前 node.input 补造历史输入。历史选择不可用时仍打开窗口并提示，修正后才能创建。确认后发起独立 Chat，不加载历史聊天正文，也不继承旧 workflow 执行身份；Suite 资源内容仍使用当前定义。
 
 发起弹窗的 zone 选项只显示稳定 ID，不显示本机绝对路径。选择 Task 后可展开默认收起的 **Task prompt** 区域，只读查看本次固定指示；Rerun 有历史 prompt 时显示该历史值，修改初始 input 不修改固定指示或 Task。
 
 首次选择和每次切换 Task 都将 agent、Suite、model、thinking 和初始 Skill 刷新为该 Task 的设置，之后仍可手动修改。发起弹窗与 Task 编辑器共用选项联动和兼容性校验：切换 agent 将 model、thinking 重置为“沿用 Agent 默认值”，保留 Suite 和 Skill；不兼容的选择须显式修正。切换模型保留兼容的思考级别，不兼容则重置并提示。
 
-只切换 zone 不重置 agent、Suite、model、thinking、Skill 或初始 input。重复选择当前 Task 或 zone 不会清除已有名称预览。后端先合并 Task 默认值与本次覆盖值，再校验实际选项；覆盖后有效的选择无需先修改 Task。所有修改仅用于本次 Chat，不回写 Task；关闭后重新打开不保留临时修改。名称预览使用本次所选 agent。初始 input、名称预览、Herdr Workspace 选择及创建进度仍在同一弹窗中完成。
+只切换 zone 不重置 agent、Suite、model、thinking、Skill 或初始 input。重复选择当前 Task 或 zone 不会清除已有名称预览。后端先合并 Task 默认值与本次覆盖值，再校验实际选项；覆盖后有效的选择无需先修改 Task。所有修改仅用于本次 Chat，不回写 Task；关闭后重新打开不保留临时修改。名称预览使用本次所选 agent。初始 input、名称预览及创建进度仍在同一弹窗中完成。
 
 名称预览与创建请求均接受可选 `agent` 和 `suite`。省略时沿用 Task，`suite: null` 表示本次不选 Suite。创建请求还接受本次固定指示 `prompt`，省略时沿用 Task，空字符串表示本次不提交固定指示；不修改保存的 Task。自动发起的 node、manager 和 chief 委派仍使用其 Task 配置，不继承其他手动 Chat 的覆盖值。
 
-Task 发起时，当前容器按 zone 根目录名匹配，默认容器按 `[core.herdr].workspace_name` 匹配；App 使用 Space，TUI 使用 Workspace。普通独立 Chat 在 App 的有效清单中确认当前目标不存在时，可回退到配置的唯一默认 Space；目标歧义、畸形清单或查询失败不会触发兜底。TUI、chief、Run 节点和嵌套 Map 保持各自原有位置规则。创建状态的 `workspace` 在位置选定后提供实际容器及可选降级原因，页面独立展示该位置，不表示 Tab 已创建或输入已提交。所选宿主启动目标后，页面会显示“正在初始化输入”，直到后端确认本次原生会话的输入管线已就绪。初始指示只经该目标终端提交，沿用命令、Skill 和模板的原生交互语义。`inputSubmitted: true` 只表示后端已确认终端提交，不表示模型已读或完成；初始化也不改变会话的在线状态或关机监听。
+手动发起、Rerun、Trigger 与委派只指定 zone，不选择 Herdr 的展示位置。App 和 TUI 按工作目录末级名称匹配唯一容器；无法取名或确认同名容器不存在时使用 所选实现的 `config.workspace_name` 配置的唯一默认容器。目标歧义、畸形清单或查询失败不会触发兜底。实际位置请在所选宿主中查看。所选宿主启动目标后，页面会显示“正在初始化输入”，直到后端确认本次原生会话的输入管线已就绪。确认身份和接入后，只向本次会话的 connect-bot 提交一次初始指示，不操作终端。没有正文和初始 Skill 时无需发送。显式选择的初始 Skill 交由宿主按用户输入解析，即使它未列在模型的技能清单中。普通文本即使以斜杠开头也不作为命令执行。投递结果不代表 Skill 执行结果。`inputSubmitted: true` 只表示已发起原生调用，不表示模型已读或完成；初始化也不改变会话的在线状态或关机监听。
 
-只有宿主明确证明在写入前因 blocked 拒绝初始指示时，后端才会重试。每次从收到该拒绝起等待至少 1 秒，并在重试前核对原 Tab、进程和原生会话仍匹配；最多重试 5 次（含首次提交共 6 次尝试）。页面在等待时显示本次拒绝的原因，刷新不会重新发起 Chat；目标退出或更换会话／进程时取消，不创建替代 Tab。若第 6 次仍明确被拒绝，则保留现场与最后一次拒绝的原因，不再发送。超时、断线、部分输入、响应不明确或 `started:false` 都可能已经产生输入效果，只显示投递结果未确认，不自动重发。恢复与报告通知不使用此重试规则。
+发起结果分别显示启动、Chat 接入和初始指示。Trigger 详情会显示本次服务运行期间，该规则最近一次执行结束时发起的普通 Chat 结果，包括按顺序发起的降级动作。重新打开 trigger 入口可更新结果，不会再次触发。Resume 在所选历史记录旁显示启动和接入情况，不重发初始指示。
+
+丢失启动回执时，若已独立确认受管接入，仍可照常投递，不会重新启动。原本支持的定位或关闭因此不可用时，当前会话会提示受影响的操作；宿主本身不提供这些操作不算故障。
+
+启动未确认时先核实终端，避免重复启动。已启动但接入超时时，请检查终端和 connect-bot 扩展；没有登记就不会出现当前会话卡片。已接入后，未提交、接收端明确拒绝和投递结果未知会分别显示在发起结果和当前会话处。回执丢失或无法确认时，初始指示可能已发送。即使没有观察到工作状态或刷新页面，也不会自动重发。会话和历史保留，可在原生终端检查并继续。在线仅上报的会话不接收输入；定位失败或原终端控制失效不等于会话已结束。
 
 App 的已保留启动归属用于核实当前定位目标；它不再作为 Resume 的进程存活门禁。Chat 的 connect-bot 登记尚未清除时拒绝 Resume，清除后允许恢复，不推断旧进程一定退出。原目标核验失败仍不能伪称定位成功，不删除 Chat 历史。
 
@@ -582,7 +655,7 @@ App 的已保留启动归属用于核实当前定位目标；它不再作为 Res
 
 后端没有当前 chief 时，打开既有 Chat 发起窗口，只列出 `agent=pi-durable` 的 chief Task。初始选择为 `durable-chief-bot`、`default/bot-playground`，本次名称由该 Task 的 chat-name 规则生成。可以改选其他 pi-durable chief Task、已登记 zone、模型、思考级别及本次名称，修改仅用于本次启动，不保存 Task。pi/omp chief Task 不再可选。
 
-默认 zone 未登记时，显示“请选择已登记 zone”，创建按钮保持禁用；必须手动选择有效登记，不自动选用唯一项，也不创建目录或绑定。Herdr Workspace、初始 input 与成功／失败反馈继续使用同一窗口。启动与其他浏览器竞争时以服务端接受／拒绝为准，不自动重试。
+默认 zone 未登记时，显示“请选择已登记 zone”，创建按钮保持禁用；必须手动选择有效登记，不自动选用唯一项，也不创建目录或绑定。初始 input 与成功／失败反馈继续使用同一窗口。启动与其他浏览器竞争时以服务端接受／拒绝为准，不自动重试。
 
 `omp-chief-chat`／`pi-chief-chat` 固定入口已退役；pi-durable chief 由原生模块装配，不经过 Task 固定扩展目录。原生只读 `chief_definitions` 查询及角色指引是否实际消费，由跨仓入口专项分别验证，不由扩展清单或启动成功推断。
 
@@ -633,7 +706,7 @@ Task 配置分为两组：
 - **task launch config（发起配置）**：初始消息、初始 Skill 调用、model 与 thinking。初始动作仅在发起时执行；有发起选项记录的 Chat 恢复时重新应用 model 与 thinking。
 - **env config（会话环境配置）**：Suite 引用及固定扩展；发起 Chat 时加载，Resume 需要新进程时也加载。
 
-手动发起 Chat 时，初始 Skill 默认使用所选 Task 的配置，可替换为另一个 Skill 或选择“无”；选项范围与 Task 编辑器相同。每次打开弹窗重新读取 Task 和选项，切换 Task 时重置为新 Task 的默认 Skill，不保留上次覆盖。本次选择不回写 Task，不改变固定 prompt 或本次 input；Retro 使用相同规则。Map 与 pi-durable chief 自动调用仍使用 Task 配置，Resume 不重放初始 Skill。创建 Chat 请求中的 `skill` 字段省略时沿用 Task，字符串表示本次选择，`null` 表示取消。
+手动发起 Chat 时，初始 Skill 默认使用所选 Task 的配置，可替换为另一个 Skill 或选择“无”；选项范围与 Task 编辑器相同。每次打开弹窗重新读取 Task 和选项，切换 Task 时重置为新 Task 的默认 Skill，不保留上次覆盖。本次选择不回写 Task，不改变固定 prompt 或本次 input；Retro 使用相同规则。Map 与 pi-durable chief 自动调用仍使用 Task 配置，Resume 不重放初始 Skill。创建 Chat 请求中的 `skill` 字段省略时沿用 Task，字符串表示本次选择，`null` 表示取消。选中初始 Skill 后，可为本次发起填写 **Skill 参数**（可选字符串 `skillArgs`）。参数按原文传递，与技能名及随附指示分开；更换 Skill 清空参数。历史发起选项保存本次参数，Rerun 预填，Resume 不执行。
 
 初始 Skill 调用是随初始消息提交的动作，不是加载型 Skill；Task 固定 prompt 与本次 input 都属于用户输入，不是系统提示词注入。Task 自身不单独选择加载型 Skill 或系统提示词；加载型资源由所选 Suite 声明提供。
 
@@ -675,15 +748,15 @@ Task 配置分为两组：
 
 ## 历史 Chat Resume
 
-在 `chat` 历史中展开具体 Chat，从其原生会话记录选择 `Resume`。会话标题、agent 类型、工作目录和收录时间直接显示；来源 Task、Suite、模型、思考级别、初始 Skill、原生会话 ID、文件路径及 Workspace 名称放在默认折叠的“会话详情”中。页面不显示 Workspace ID。请求为 `{chatId, sessionId, agentType}`，后端校验记录归属及原生身份，不自动选择“最新分支”。所选 session 或其所属 Chat 仍有登记时，在线和离线保留期都阻止恢复；登记清除后允许新进程恢复，不核实旧进程是否已经退出。恢复沿用 Chat 身份、获得新 token，不自动继续中断任务，也不重放初始消息、Skill 调用或 input。
+在 `chat` 历史中展开具体 Chat，从其原生会话记录选择 `Resume`。会话标题、agent 类型、工作目录和收录时间直接显示；来源 Task、Suite、模型、思考级别、初始 Skill、原生会话 ID及文件路径放在默认折叠的“会话详情”中。请求为 `{chatId, sessionId, agentType}`，后端校验记录归属及原生身份，不自动选择“最新分支”。所选 session 或其所属 Chat 仍有登记时，在线和离线保留期都阻止恢复；登记清除后允许新进程恢复，不核实旧进程是否已经退出。恢复沿用 Chat 身份、获得新 token，不自动继续中断任务，也不重放初始消息、Skill 调用或 input。
 
 新启动的 omp / pi 会话可能尚未写入原生文件；pi 在首次用户或助手消息出现后才创建文件。herdr-bot 可按[受限原生路径规则](../../docs/adr/0014-unpersisted-omp-startup-identity.md)保存身份及预期路径，但这不代表文件已落盘或当前可从磁盘恢复。历史文件中的内部 `startupIdentityPath` 仅由可信发起流程写入，普通 register 上报不能设置或覆盖；历史列表不公开该字段。所选记录已保存文件地址时，缺失、损坏或文件头身份不符都拒绝恢复，不改用其他文件或退回到按 ID 启动。只有未保存文件地址的记录可按精确原生 ID 加载。未核实实际原生会话和有效接入不报告完整成功；不新增后台落盘检查。
 
-新进程优先使用有效的历史绝对工作目录。目录不可用时，只有 TUI 的 worktree 元数据能把历史 checkout 精确关联到 Git 元数据目录，并核实唯一、有效的主工作树，才回退到该目录；App 不提供这项归属证据，也不会按 Space 或目录名称猜测 Git 归属。无法可靠找回目录时，在配置的默认容器（TUI Workspace／App Space）中新建 Tab，不指定工作目录，由当前宿主选择并显示实际目录，两端的结果可能不同。
+后端在调用宿主前按以下顺序选定本次工作目录：所选记录的原始目录、经原生身份核验的会话文件头目录、可唯一确认归属的 Git 主工作树、发起时所选 zone ID 的当前本机绑定、全局缺省恢复目录。主工作树只认已登记仓库中 Git 仍保留的精确 checkout 关联，不按目录名或宿主位置推断。可在本机配置的 `[sessions]` 下设置 `default_resume_directory`；相对路径以声明它的配置文件所在目录为准。前四项均不可用且未配置缺省目录或该目录已失效时，页面显示原因，不启动，也不临时要求选择目录。
 
-使用明确的工作目录时，原容器 ID 只在当前宿主中原样查找；另一端恰好有同值 ID 时也会使用这个匹配。只有 ID 缺失或成功查询确认无匹配时才回退，命令失败或畸形响应不会触发兜底。默认容器必须唯一、精确匹配 `[core.herdr].workspace_name`，不会使用当前焦点、任取第一项或自动创建容器。选择容器不改变 zone 绑定或历史原位置。
+恢复时重新按本次工作目录选择展示位置，不找回历史 Workspace、Space、Tab 或 Pane。升级时服务自动从已分组格式的历史与 Trigger 主动作、降级动作的发起快照中移除展示位置，保留 zone、输入、Suite、分组和备忘等业务信息；部署默认容器配置不变。替换文件失败时，解除文件占用并重启即可重新迁移。
 
-恢复成功前必须核实同一原生会话身份。显式指定目录时，还必须确认实际目录与指定目录相同；交给 Herdr 选目录时，必须观察到有效的实际目录。位置回退与实际工作目录会在页面显示，身份或目录核实失败不会报告成功。Resume 不执行代码 checkout，不弹出目录回退确认，也不改写 herdr-bot 历史记录（包括旧 cwd、Workspace、备忘与来源信息）；回退只影响本次恢复。herdr-bot 不直接改写原生聊天文件，agent 自身恢复时的原生存储行为仍由 agent 管理。
+恢复成功前须核实实际工作目录与选定目录一致，并核实原生身份。Pi 必须精确匹配；OMP 还可打开同目录下通过 `continuationOf` 无歧义追溯至所选记录的续接副本（含两端最多 64 个身份，不允许循环）。普通 fork 不适用。续接时按实际身份和文件登记，获得新凭据，保留原 Chat 及所选记录，不合并其他分组。页面显示目录降级原因和实际目录。Resume 不执行代码 checkout，不用临时目录改写原始工作目录或 zone 归属，也不直接改写原生聊天文件。
 
 所有新发起的 Task Chat 均保存本次实际发起选项，包括手动发起、chief 委派和 Map 的 manager／node。记录保存选项值，不保存 Suite 资源内容。手动发起另保存输入框原文，保留空字符串与旧数据缺失的区别，不保存拼接后的最终提示词。
 

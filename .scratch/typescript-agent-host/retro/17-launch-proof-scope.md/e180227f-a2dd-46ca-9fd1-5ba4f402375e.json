@@ -1,0 +1,61 @@
+{
+  "feature": "typescript-agent-host",
+  "ticket": "17-launch-proof-scope.md",
+  "run_id": "e180227f-a2dd-46ca-9fd1-5ba4f402375e",
+  "parent_session_id": "01a27926-5bbc-7226-b830-26a53e614e45",
+  "parent_session_file": "C:\\Users\\hugos\\.omp\\agent\\sessions\\--E--Developer-myhub-herdr-bot--\\2026-12-15T10-01-26-716Z_01a27926-5bbc-7226-b830-26a53e614e45.jsonl",
+  "workspace": "E:\\Developer\\myhub\\herdr-bot",
+  "tool_call_id": "4d811795-d79a-43a6-a026-aaf8374830c2",
+  "started_at": "2026-12-15T16:38:46.829Z",
+  "tdd_status": "completed",
+  "retro_status": "skipped",
+  "tdd_finished_at": "2026-12-15T16:53:24.876Z",
+  "tdd_result": {
+    "index": 0,
+    "id": "17-launch-proof-scopemd-4d811795-d79a-43a6-a026-",
+    "agent": "tdd",
+    "agentSource": "user",
+    "task": "Complete assignment thoroughly:\n\n在当前 worktree 实现唯一票据：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\implementation\\17-launch-proof-scope.md。\n本票唯一实现代理拥有下列全部仓库 worktrees；先读取每个 worktree 的项目指令，可在任意列出的仓库完成本票，勿修改未列出的仓库：\n[\n  {\n    \"repository\": \"bot\",\n    \"branch\": \"hyper/typescript-agent-host/17-launch-proof-scope-fce702-066c0f34b3c6\",\n    \"cwd\": \"C:\\\\Users\\\\hugos\\\\AppData\\\\Local\\\\Temp\\\\hyper-ticket-edFH8J\"\n  }\n]\n协调仓集成分支：dev\nspec：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\spec.md\ncontract：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\contract.md\n这是本票首次执行。\n遵守 tdd skill，自行负责本票验收并报告实际验证与未完成事项。完成后尽快提交本票实现，交出 worktree，由独立集成子代理接管。不要修改其他票据或工作流报告，不操作集成分支工作区，不自行合入集成分支，不调用 retro、不派发其他票据。不得 reset 丢弃既有工作。",
+    "assignment": "在当前 worktree 实现唯一票据：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\implementation\\17-launch-proof-scope.md。\n本票唯一实现代理拥有下列全部仓库 worktrees；先读取每个 worktree 的项目指令，可在任意列出的仓库完成本票，勿修改未列出的仓库：\n[\n  {\n    \"repository\": \"bot\",\n    \"branch\": \"hyper/typescript-agent-host/17-launch-proof-scope-fce702-066c0f34b3c6\",\n    \"cwd\": \"C:\\\\Users\\\\hugos\\\\AppData\\\\Local\\\\Temp\\\\hyper-ticket-edFH8J\"\n  }\n]\n协调仓集成分支：dev\nspec：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\spec.md\ncontract：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\contract.md\n这是本票首次执行。\n遵守 tdd skill，自行负责本票验收并报告实际验证与未完成事项。完成后尽快提交本票实现，交出 worktree，由独立集成子代理接管。不要修改其他票据或工作流报告，不操作集成分支工作区，不自行合入集成分支，不调用 retro、不派发其他票据。不得 reset 丢弃既有工作。",
+    "description": "Implement launch proof scope for TypeScript agent host",
+    "lastIntent": "Committing scoped launch proof implementation",
+    "exitCode": 0,
+    "output": "票据 17 已实现并提交：`0821156f61`，可交接独立集成代理。\n\n- **启动隔离**：同一原生身份重复启动时，首轮超时、迟到上报及重复登记不会授权或取消新一轮。新增回归测试均先红后绿。\n- **受管证明**：独立核对进程归属、agent 类型、cwd 和原生身份。App 增加实际子进程回执验证，拒绝以启动器 PID 冒充 agent。\n- **协议与存储**：保留现有通信格式，内部使用单一 `launchId`；宿主回执独立保留，未新增持久化运行目标。\n\n验证结果：\n- 指定四个 Cargo 测试目标：**82/82 通过**。\n- App 创建与恢复专项：**11/11 通过**。\n- 原生身份拒绝及缺证据超时专项：**2/2 通过**。\n- 锁定依赖安装、前端及 pi-durable 构建、最终生产后端与安全壳重建均成功。\n\n验证使用本票独占构建目录和受控宿主，未执行真实 Pi／OMP、Herdr 外部矩阵，不将夹具结果视为真实宿主验收。共享全量检查按约定交由 19 的集成代理统一执行。未操作集成分支或其他票据。",
+    "stderr": "",
+    "truncated": false,
+    "durationMs": 877775,
+    "tokens": 192414,
+    "requests": 43,
+    "contextTokens": 172048,
+    "contextWindow": 922000,
+    "modelOverride": [
+      "openai-codex/gpt-6.3-Astra:high"
+    ],
+    "resolvedModel": "openai-codex/gpt-6.3-astra:high",
+    "resolvedModelIdentity": "openai-codex/gpt-6.3-astra",
+    "resolvedThinkingLevel": "high",
+    "aborted": false,
+    "usage": {
+      "input": 174524,
+      "output": 17890,
+      "cacheRead": 5413768,
+      "cacheWrite": 0,
+      "totalTokens": 5606182,
+      "reasoningTokens": 4874,
+      "cost": {
+        "input": 1.396192,
+        "output": 0.7156000000000003,
+        "cacheRead": 2.165507200000001,
+        "cacheWrite": 0,
+        "total": 4.277299199999999
+      }
+    },
+    "outputPath": "C:\\Users\\hugos\\.omp\\agent\\sessions\\--E--Developer-myhub-herdr-bot--\\2026-12-15T10-01-26-716Z_01a27926-5bbc-7226-b830-26a53e614e45\\17-launch-proof-scopemd-4d811795-d79a-43a6-a026-.md",
+    "outputMeta": {
+      "lineCount": 13,
+      "charCount": 471
+    }
+  },
+  "agent": "tdd",
+  "agent_id": "17-launch-proof-scopemd-4d811795-d79a-43a6-a026-"
+}

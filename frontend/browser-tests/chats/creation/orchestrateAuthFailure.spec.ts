@@ -15,7 +15,7 @@ test('orchestrate:auth_errors shows a real structured authentication refusal in 
       baseUrl: `${server.baseURL}/unavailable-model-api`, api: 'openai-completions', models: [{ id: 'mechanical' }],
     } } }))
     const project = fileURLToPath(new URL('../../../../', import.meta.url))
-    fs.appendFileSync(server.localConfigPath, `project = ${JSON.stringify(project)}\n[core.chat.pi-durable]\nnode = ${JSON.stringify(process.execPath)}\nauth_file = 'auth.json'\ndata_directory = 'durable'\n`)
+    fs.appendFileSync(server.localConfigPath, `project = ${JSON.stringify(project)}\n[core.chat.pi-durable]\nauth_file = 'auth.json'\ndata_directory = 'durable'\n`)
     fs.writeFileSync(server.metadataFile, fs.readFileSync(server.metadataFile, 'utf8')
       .replace('openai-codex/gpt-6.2-sol', 'fixture/mechanical'))
     await server.restart()

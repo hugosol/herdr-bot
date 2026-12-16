@@ -1,0 +1,61 @@
+{
+  "feature": "typescript-agent-host",
+  "ticket": "35-crash-continuity.md",
+  "run_id": "0d196a4d-0fca-48dc-abe3-f600e21542d0",
+  "parent_session_id": "01a27926-5bbc-7226-b830-26a53e614e45",
+  "parent_session_file": "C:\\Users\\hugos\\.omp\\agent\\sessions\\--E--Developer-myhub-herdr-bot--\\2026-12-15T10-01-26-716Z_01a27926-5bbc-7226-b830-26a53e614e45.jsonl",
+  "workspace": "E:\\Developer\\myhub\\herdr-bot",
+  "tool_call_id": "cc117f55-fb93-4110-8af0-50335bc7c730",
+  "started_at": "2026-12-15T22:33:56.034Z",
+  "tdd_status": "completed",
+  "retro_status": "skipped",
+  "tdd_finished_at": "2026-12-15T22:54:42.331Z",
+  "tdd_result": {
+    "index": 0,
+    "id": "35-crash-continuitymd-cc117f55-fb93-4110-8af0-50",
+    "agent": "tdd",
+    "agentSource": "user",
+    "task": "Complete assignment thoroughly:\n\n在当前 worktree 实现唯一票据：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\implementation\\35-crash-continuity.md。\n本票唯一实现代理拥有下列全部仓库 worktrees；先读取每个 worktree 的项目指令，可在任意列出的仓库完成本票，勿修改未列出的仓库：\n[\n  {\n    \"repository\": \"bot\",\n    \"branch\": \"hyper/typescript-agent-host/35-crash-continuity-d443d2-066c0f34b3c6\",\n    \"cwd\": \"C:\\\\Users\\\\hugos\\\\AppData\\\\Local\\\\Temp\\\\hyper-ticket-yGuurY\"\n  },\n  {\n    \"repository\": \"pidgin\",\n    \"branch\": \"hyper/typescript-agent-host/35-crash-continuity-d443d2-e22ae9cdc7cc\",\n    \"cwd\": \"C:\\\\Users\\\\hugos\\\\AppData\\\\Local\\\\Temp\\\\hyper-ticket-EmJ4Mc\"\n  },\n  {\n    \"repository\": \"tester\",\n    \"branch\": \"hyper/typescript-agent-host/35-crash-continuity-d443d2-e7d5357fc633\",\n    \"cwd\": \"C:\\\\Users\\\\hugos\\\\AppData\\\\Local\\\\Temp\\\\hyper-ticket-sqvIve\"\n  }\n]\n协调仓集成分支：dev\nspec：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\spec.md\ncontract：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\contract.md\n这是本票首次执行。\n遵守 tdd skill，自行负责本票验收并报告实际验证与未完成事项。完成后尽快提交本票实现，交出 worktree，由独立集成子代理接管。不要修改其他票据或工作流报告，不操作集成分支工作区，不自行合入集成分支，不调用 retro、不派发其他票据。不得 reset 丢弃既有工作。",
+    "assignment": "在当前 worktree 实现唯一票据：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\implementation\\35-crash-continuity.md。\n本票唯一实现代理拥有下列全部仓库 worktrees；先读取每个 worktree 的项目指令，可在任意列出的仓库完成本票，勿修改未列出的仓库：\n[\n  {\n    \"repository\": \"bot\",\n    \"branch\": \"hyper/typescript-agent-host/35-crash-continuity-d443d2-066c0f34b3c6\",\n    \"cwd\": \"C:\\\\Users\\\\hugos\\\\AppData\\\\Local\\\\Temp\\\\hyper-ticket-yGuurY\"\n  },\n  {\n    \"repository\": \"pidgin\",\n    \"branch\": \"hyper/typescript-agent-host/35-crash-continuity-d443d2-e22ae9cdc7cc\",\n    \"cwd\": \"C:\\\\Users\\\\hugos\\\\AppData\\\\Local\\\\Temp\\\\hyper-ticket-EmJ4Mc\"\n  },\n  {\n    \"repository\": \"tester\",\n    \"branch\": \"hyper/typescript-agent-host/35-crash-continuity-d443d2-e7d5357fc633\",\n    \"cwd\": \"C:\\\\Users\\\\hugos\\\\AppData\\\\Local\\\\Temp\\\\hyper-ticket-sqvIve\"\n  }\n]\n协调仓集成分支：dev\nspec：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\spec.md\ncontract：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\contract.md\n这是本票首次执行。\n遵守 tdd skill，自行负责本票验收并报告实际验证与未完成事项。完成后尽快提交本票实现，交出 worktree，由独立集成子代理接管。不要修改其他票据或工作流报告，不操作集成分支工作区，不自行合入集成分支，不调用 retro、不派发其他票据。不得 reset 丢弃既有工作。",
+    "description": "Implement crash continuity for the TypeScript agent host",
+    "lastIntent": "Indexing ticket evidence and failures",
+    "exitCode": 0,
+    "output": "AH35 已实现并提交：\n\n- tester：`532ba16864`\n- pidgin：`a03ef4a190`\n- bot：无需修改。\n\n**验收通过**：已安装 Pi 1.10.0、OMP 19.6.1 各六格全部通过。P30 重建前后无重复输入或终端回退；P56 启动、定位、关闭中断均未重放，三次重建耗尽后已有接入仍各收到一次新消息。所属进程均持句柄确认退出，清理错误为零。\n\n专项结果：Cargo 56+23+62，通过另行执行的 ignored 用例 1；pidgin typecheck、connect-bot 224、AH35 dock 2；tester 自测 3、workflow 自测 6、真实黑盒全部通过。首次 Cargo 9 项失败、connect-bot 162 项失败及 2 个错误均已保留，隔离核验通过。\n\n证据：`C:/Users/hugos/AppData/Local/Temp/ah35-yGuurY/checks.json`，逐格索引 `evidence/summary.json`。\n\n交接：35 集成代理负责 32–35 三仓全量。真实验收使用 `Local\\HerdrBotAgentHostAcceptance`，清除父会话继承的三个 `HERDR_BOT_*` 启动关联变量。本次 dock 为筛选专项，不代表全仓认证。",
+    "stderr": "",
+    "truncated": false,
+    "durationMs": 1245389,
+    "tokens": 207283,
+    "requests": 68,
+    "contextTokens": 178392,
+    "contextWindow": 922000,
+    "modelOverride": [
+      "openai-codex/gpt-6.3-Astra:high"
+    ],
+    "resolvedModel": "openai-codex/gpt-6.3-astra:high",
+    "resolvedModelIdentity": "openai-codex/gpt-6.3-astra",
+    "resolvedThinkingLevel": "high",
+    "aborted": false,
+    "usage": {
+      "input": 179838,
+      "output": 27445,
+      "cacheRead": 8700238,
+      "cacheWrite": 0,
+      "totalTokens": 8907521,
+      "reasoningTokens": 3469,
+      "cost": {
+        "input": 1.4387039999999993,
+        "output": 1.0978,
+        "cacheRead": 3.480095200000001,
+        "cacheWrite": 0,
+        "total": 6.0165992
+      }
+    },
+    "outputPath": "C:\\Users\\hugos\\.omp\\agent\\sessions\\--E--Developer-myhub-herdr-bot--\\2026-12-15T10-01-26-716Z_01a27926-5bbc-7226-b830-26a53e614e45\\35-crash-continuitymd-cc117f55-fb93-4110-8af0-50.md",
+    "outputMeta": {
+      "lineCount": 13,
+      "charCount": 585
+    }
+  },
+  "agent": "tdd",
+  "agent_id": "35-crash-continuitymd-cc117f55-fb93-4110-8af0-50"
+}

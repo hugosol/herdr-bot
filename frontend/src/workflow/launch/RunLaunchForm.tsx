@@ -114,7 +114,7 @@ export function RunLaunchForm({ file, declarations = [], requirements = '', defa
       <ul>{result.issues.map((issue, index) => <li key={index}>
       <p>{issue.nodeId && `node ${issue.nodeId}：`}{issue.message}</p><div className="scheduler-actions">{correction(issue)}</div>
     </li>)}</ul></div>}
-    {result?.kind === 'valid' && <p role="status">配置校验通过，Workspace：{result.workspaceName}。尚未启动，未创建 Run 或 Chat。</p>}
+    {result?.kind === 'valid' && <p role="status">配置校验通过。尚未启动，未创建 Run 或 Chat。</p>}
     <div className="scheduler-execution-row">
       <button type="button" className="scheduler-execution-button" disabled={loading || busy} onClick={() => void submit()}><span aria-hidden="true">▶</span> 发起流程</button>
     </div>

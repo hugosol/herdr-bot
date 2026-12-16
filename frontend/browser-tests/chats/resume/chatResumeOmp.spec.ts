@@ -80,7 +80,7 @@ test('OMP history Resume confirms identity and focus without input, and exposes 
   await expect(row.getByRole('status')).toContainText('默认环境')
   const calls = server.herdrCalls()
   expect(calls.some(call => call.kind === 'agent_prompt')).toBe(false)
-  for (const value of Object.values(result.target)) await expect(row).not.toContainText(String(value))
+  expect(result.target).toBeUndefined()
   expect(server.herdrTabs()[0].cwd).toBe(cwd)
   const args = calls.find((c) => c.kind === 'agent_start')!.args as string[]
   expect(args.slice(-2)).toEqual(['--resume', native])

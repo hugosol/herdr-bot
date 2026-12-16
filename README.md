@@ -6,7 +6,7 @@ herdr-bot helps you organize and reuse your agent workflows. It's a **harness of
 
 When you find a good way to work with an agent, save it as a **Task**. The next time you need it, pick a repository and start a fresh session. You can also borrow someone else's approach by installing their skills and extensions. Choose which sessions load them instead of adding every tool to your global setup.
 
-[Build and run](#getting-started) · [Browse the Tasks](./meta-data/tasks.json) · [Browse the Suites](./meta-data/suites/)
+[Install on Windows x64 (中文)](./docs/GETTING-STARTED.md) · [Build from source](#build-on-windows) · [Browse the Tasks](./meta-data/tasks.json) · [Browse the Suites](./meta-data/suites/)
 
 ## What can you do with it?
 
@@ -73,27 +73,50 @@ To share a Suite, copy its directory, such as [`pstack-omp/`](./meta-data/suites
 
 For a whole workflow, put the [Map and its supporting files](./meta-data/workflow-maps/), referenced [Bots](./meta-data/bots/), [scripts](./meta-data/scripts/) and Suites in a Git repository or archive. Include the relevant entries from [`tasks.json`](./meta-data/tasks.json) so the recipient can merge them by ID. List the Zone IDs and dependencies they'll need to configure.
 
-Review commands, prompts and credentials before sharing. Keep `config.local.toml`, `.data/` and authentication files private. See [how to copy a Suite](./docs/usage.md#复制一个-suite-到另一台机器).
+Review commands, prompts and credentials before sharing. Keep `config.toml`, `config.local.toml`, `.data/` and authentication files private. See [how to copy a Suite](./docs/usage.md#复制一个-suite-到另一台机器).
 
 ## Getting started
 
+### Install the Windows x64 release
+
+Extract `herdr-bot-<version>-windows-x64.zip` into an empty folder. Edit `config.toml` and double-click `herdr-bot.exe`. An explicit `--config` takes priority. Otherwise, the service looks for `herdr-bot.toml` beside the EXE first and in the working directory only if that file is absent. The release defaults to Direct and listens on `127.0.0.1:18787`. Follow the [installation guide in Chinese](./docs/GETTING-STARTED.md), also included as `GETTING-STARTED.md` beside the EXE.
+
+Install Node.js separately. We recommend Node.js 24 LTS. Below `22.19.0`, herdr-bot warns and tries to run. Missing capabilities such as native TypeScript support can still prevent startup. The release includes pi-durable and its npm dependencies. For terminal sessions, install Pi or OMP and set up pi-pidgin with Bun. OMP and script Bots also need Bun at runtime. Direct doesn't need Herdr. App needs `herdr-app` and `hc`, TUI needs `herdr`, and Git operations need Git.
+
+To upgrade, stop the service, back up the installation and extract `herdr-bot-<version>-windows-x64-update.zip` over it. Both ZIPs open directly into the selected folder. Only the update ZIP leaves `config.toml` and `meta-data/` out. It preserves `.data/` and custom host files but replaces the three built-in hosts. Save customizations under new filenames.
+
 ### Build on Windows
 
-Install Git, a [Rust toolchain with edition 2024 support](./backend/Cargo.toml), [Bun 1.4.4](./frontend/package.json) and [Node.js 24.18.0](./pi-durable/package.json) with npm. Use that exact Node.js version to build and run pi-durable. Run these commands in PowerShell:
+Install Git, a [Rust toolchain with edition 2024 support](./backend/Cargo.toml), [Bun 1.4.4](./frontend/package.json) and [Node.js 24.18.0](./pi-durable/package.json) with npm. The exact Node.js version is a build requirement only. In PowerShell, prepare a Git checkout:
 
 ```powershell
 git clone https://github.com/hugosol/herdr-bot.git
 cd herdr-bot
 bun install --cwd=frontend --frozen-lockfile
+npm --prefix pi-durable ci --engine-strict
+```
+
+To produce both ZIPs, run this command in the checkout:
+
+```powershell
+node scripts/release.mjs
+```
+
+Run `node scripts/check-release.mjs` after the build to validate both packages.
+
+The release script takes the version from `backend/Cargo.toml` and the initial `meta-data/` from `git archive HEAD`, excluding local edits and backups. It writes both ZIPs to `dist/`. Treat `dist/herdr-bot/` as disposable build output, not an installation.
+
+### Run from source
+
+To run in the checkout instead, build the web UI in `backend/static/`, the backend and the Orchestrate CLI in `pi-durable/dist/cli.mjs`:
+
+```powershell
 npm --prefix frontend run build
 cargo build --release --locked --manifest-path backend/Cargo.toml --bin herdr-bot
-npm --prefix pi-durable ci --engine-strict
 npm --prefix pi-durable run build
 ```
 
-The backend serves the web UI from `backend/static/`. The last two commands build `pi-durable/dist/cli.mjs` for Orchestrate. Skip them if you only use Herdr sessions.
-
-### Configure the host
+### Configure the source checkout
 
 [herdr-bot.toml](./herdr-bot.toml) loads `config.local.toml`. Create it from the [example](./config.example.toml) without overwriting an existing file:
 
@@ -106,14 +129,15 @@ Change `listen_addr` under `[core.server]` to `'127.0.0.1:18787'` before startin
 
 | To use | Set up |
 | --- | --- |
-| Browser chat in Orchestrate | Uncomment `[core.chat.pi-durable]`, `node`, `auth_file` and `data_directory`. Point `auth_file` at your existing [Pi `auth.json`](./meta-data/docs/usage.md#pi-durable-的本机认证). Plain chat doesn't require Herdr. |
-| Pi or OMP in a terminal | Install and sign in to the agent you want. Point `core.chat.agents` at its agent directory and `core.chat.toolkit` at a [pi-pidgin](https://github.com/hugosol/pi-pidgin) checkout with dependencies installed via `bun install --frozen-lockfile`. It provides `connect-bot`. Choose a Herdr host below. |
+| Browser chat in Orchestrate | Uncomment `[core.chat.pi-durable]`, `auth_file` and `data_directory`. Use the shared `core.node`. Point `auth_file` at your existing [Pi `auth.json`](./meta-data/docs/usage.md#pi-durable-的本机认证). Plain chat doesn't require Herdr. |
+| Pi or OMP in a terminal | Install and sign in to the agent you want. Point `core.chat.agents` at its agent directory and `core.chat.toolkit` at a [pi-pidgin](https://github.com/hugosol/pi-pidgin) checkout with dependencies installed via `bun install --frozen-lockfile`. It provides `connect-bot`. Choose a host below. |
 | Chief or Maps | Configure pi-durable, then run `bun run build:native-workflow -- --outfile C:/deployment/pi-pidgin/native/durable-workflow.mjs` in pi-pidgin. Set `native_workflow.module` to the [built module](./docs/usage.md#orchestrate-中的-chief-与-map-编排). Pi and OMP steps need their terminal host. Script Bots need Bun on `PATH`. |
 
-For [Herdr sessions](./docs/usage.md#选择-herdr-宿主), set `[core.herdr]` and start the host before launching a Task:
+Select a [terminal host](./docs/usage.md#选择-herdr-宿主) in `[core.agent_host]`. The source example selects App. Existing `[core.herdr]` settings migrate once on startup without changing the selected host.
 
-- **App**: set `backend = 'app'`. Install `herdr-app` and its matching core CLI, `hc`. Open a Space named `bot-playground`.
-- **TUI**: set `backend = 'tui'`. Install `herdr` and run `herdr integration install pi` or `herdr integration install omp` for your agent. Open a Workspace named `bot-playground`.
+- **Direct**: set `active = 'direct'` for standalone Pi or OMP terminals without Herdr.
+- **App**: set `active = 'app'`. Install `herdr-app` and its matching core CLI, `hc`. Open a Space named `bot-playground`.
+- **TUI**: set `active = 'tui'`. Install `herdr` and run `herdr integration install pi` or `herdr integration install omp` for your agent. Open a Workspace named `bot-playground`.
 
 If you use another name, set `workspace_name` to match it exactly.
 

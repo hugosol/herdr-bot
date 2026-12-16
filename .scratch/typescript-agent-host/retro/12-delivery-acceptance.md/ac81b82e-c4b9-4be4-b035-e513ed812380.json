@@ -1,0 +1,61 @@
+{
+  "feature": "typescript-agent-host",
+  "ticket": "12-delivery-acceptance.md",
+  "run_id": "ac81b82e-c4b9-4be4-b035-e513ed812380",
+  "parent_session_id": "01a27926-5bbc-7226-b830-26a53e614e45",
+  "parent_session_file": "C:\\Users\\hugos\\.omp\\agent\\sessions\\--E--Developer-myhub-herdr-bot--\\2026-12-15T10-01-26-716Z_01a27926-5bbc-7226-b830-26a53e614e45.jsonl",
+  "workspace": "E:\\Developer\\myhub\\herdr-bot",
+  "tool_call_id": "763f6fe1-7358-4239-a9e1-435317fc9502",
+  "started_at": "2026-12-15T15:24:02.177Z",
+  "tdd_status": "completed",
+  "retro_status": "skipped",
+  "tdd_finished_at": "2026-12-15T15:46:49.450Z",
+  "tdd_result": {
+    "index": 0,
+    "id": "12-delivery-acceptancemd-763f6fe1-7358-4239-a9e1",
+    "agent": "tdd",
+    "agentSource": "user",
+    "task": "Complete assignment thoroughly:\n\n在当前 worktree 实现唯一票据：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\implementation\\12-delivery-acceptance.md。\n本票唯一实现代理拥有下列全部仓库 worktrees；先读取每个 worktree 的项目指令，可在任意列出的仓库完成本票，勿修改未列出的仓库：\n[\n  {\n    \"repository\": \"bot\",\n    \"branch\": \"hyper/typescript-agent-host/12-delivery-acceptance-706c0b-066c0f34b3c6\",\n    \"cwd\": \"C:\\\\Users\\\\hugos\\\\AppData\\\\Local\\\\Temp\\\\hyper-ticket-yMHeSD\"\n  },\n  {\n    \"repository\": \"pidgin\",\n    \"branch\": \"hyper/typescript-agent-host/12-delivery-acceptance-706c0b-e22ae9cdc7cc\",\n    \"cwd\": \"C:\\\\Users\\\\hugos\\\\AppData\\\\Local\\\\Temp\\\\hyper-ticket-UtLdRI\"\n  },\n  {\n    \"repository\": \"tester\",\n    \"branch\": \"hyper/typescript-agent-host/12-delivery-acceptance-706c0b-e7d5357fc633\",\n    \"cwd\": \"C:\\\\Users\\\\hugos\\\\AppData\\\\Local\\\\Temp\\\\hyper-ticket-H5ZGYb\"\n  }\n]\n协调仓集成分支：dev\nspec：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\spec.md\ncontract：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\contract.md\n这是本票首次执行。\n遵守 tdd skill，自行负责本票验收并报告实际验证与未完成事项。完成后尽快提交本票实现，交出 worktree，由独立集成子代理接管。不要修改其他票据或工作流报告，不操作集成分支工作区，不自行合入集成分支，不调用 retro、不派发其他票据。不得 reset 丢弃既有工作。",
+    "assignment": "在当前 worktree 实现唯一票据：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\implementation\\12-delivery-acceptance.md。\n本票唯一实现代理拥有下列全部仓库 worktrees；先读取每个 worktree 的项目指令，可在任意列出的仓库完成本票，勿修改未列出的仓库：\n[\n  {\n    \"repository\": \"bot\",\n    \"branch\": \"hyper/typescript-agent-host/12-delivery-acceptance-706c0b-066c0f34b3c6\",\n    \"cwd\": \"C:\\\\Users\\\\hugos\\\\AppData\\\\Local\\\\Temp\\\\hyper-ticket-yMHeSD\"\n  },\n  {\n    \"repository\": \"pidgin\",\n    \"branch\": \"hyper/typescript-agent-host/12-delivery-acceptance-706c0b-e22ae9cdc7cc\",\n    \"cwd\": \"C:\\\\Users\\\\hugos\\\\AppData\\\\Local\\\\Temp\\\\hyper-ticket-UtLdRI\"\n  },\n  {\n    \"repository\": \"tester\",\n    \"branch\": \"hyper/typescript-agent-host/12-delivery-acceptance-706c0b-e7d5357fc633\",\n    \"cwd\": \"C:\\\\Users\\\\hugos\\\\AppData\\\\Local\\\\Temp\\\\hyper-ticket-H5ZGYb\"\n  }\n]\n协调仓集成分支：dev\nspec：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\spec.md\ncontract：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\contract.md\n这是本票首次执行。\n遵守 tdd skill，自行负责本票验收并报告实际验证与未完成事项。完成后尽快提交本票实现，交出 worktree，由独立集成子代理接管。不要修改其他票据或工作流报告，不操作集成分支工作区，不自行合入集成分支，不调用 retro、不派发其他票据。不得 reset 丢弃既有工作。",
+    "description": "Implement TypeScript agent host delivery acceptance tests",
+    "lastIntent": "Indexing observed calls and process exits",
+    "exitCode": 0,
+    "output": "12 已完成，三仓提交：\n\n- bot：`370e60962b`\n- pidgin：`729e900f97`\n- tester：`e13ba37c1e`\n\n**验收结果**\n\n- P24：真实 Pi 1.10.0、OMP 19.6.1 手动及受管接入均正确消费；相邻目标零输入、焦点不变。页面无新增发送入口，S3 steer 对照通过。\n- P29：真实 HTTP 与受控原生生命周期四格通过，旧输入零调用，新请求独立提交。此项不冒充安装宿主生命周期认证。\n- P30：丢回执、延迟、持续空闲、用户另起一轮，两端均验证单次请求、单次原生调用、零重发和零终端回退。\n- P31：明确拒绝、已发起调用、未知结果均正确区分；成功回执早于受控 provider 放行。\n\n**检查全部通过**：Cargo 三目标 65 项；前端 AH12 单测及打包浏览器各 1 项；pidgin typecheck、connect-bot 223 项、framework 831 项、集成检查、真实 dock 4 项；tester 自测 6 项、共享设施回归 5 项，真实专项 **14/14**，所属进程退出已确认。\n\n证据：`C:/Users/hugos/AppData/Local/Temp/a12-yMHeSD/`，见 `evidence-index.json`、`cells.tsv`、`native/summary.json`。保留首次环境及开发检查失败记录，真实业务未重试。全仓检查按协调安排交由独立集成代理执行；Worker 重建不属本票。",
+    "stderr": "",
+    "truncated": false,
+    "durationMs": 1365375,
+    "tokens": 215974,
+    "requests": 86,
+    "contextTokens": 179866,
+    "contextWindow": 922000,
+    "modelOverride": [
+      "openai-codex/gpt-6.3-Astra:high"
+    ],
+    "resolvedModel": "openai-codex/gpt-6.3-astra:high",
+    "resolvedModelIdentity": "openai-codex/gpt-6.3-astra",
+    "resolvedThinkingLevel": "high",
+    "aborted": false,
+    "usage": {
+      "input": 182053,
+      "output": 33921,
+      "cacheRead": 11345676,
+      "cacheWrite": 0,
+      "totalTokens": 11561650,
+      "reasoningTokens": 5050,
+      "cost": {
+        "input": 1.456424000000001,
+        "output": 1.35684,
+        "cacheRead": 4.538270399999999,
+        "cacheWrite": 0,
+        "total": 7.3515343999999985
+      }
+    },
+    "outputPath": "C:\\Users\\hugos\\.omp\\agent\\sessions\\--E--Developer-myhub-herdr-bot--\\2026-12-15T10-01-26-716Z_01a27926-5bbc-7226-b830-26a53e614e45\\12-delivery-acceptancemd-763f6fe1-7358-4239-a9e1.md",
+    "outputMeta": {
+      "lineCount": 16,
+      "charCount": 667
+    }
+  },
+  "agent": "tdd",
+  "agent_id": "12-delivery-acceptancemd-763f6fe1-7358-4239-a9e1"
+}

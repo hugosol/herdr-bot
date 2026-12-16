@@ -25,7 +25,8 @@ pub(crate) enum SessionEvent {
 pub(crate) struct RegisterData {
     #[serde(flatten)]
     native: NativeFacts,
-    original_workspace_id: Option<String>,
+    #[serde(default, deserialize_with = "input_port")]
+    input_port: Option<std::num::NonZeroU16>,
     launch: Option<LaunchCorrelation>,
     #[serde(default)]
     business: bool,
@@ -56,6 +57,11 @@ struct NativeFacts {
     pid: Option<u32>,
 }
 
+// Absence means reporting only. An explicit null, zero or address is not a port.
+fn input_port<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<std::num::NonZeroU16>, D::Error> {
+    std::num::NonZeroU16::deserialize(d).map(Some)
+}
+
 impl NativeFacts {
     fn validate(&self, session_id: &str) -> Result<(), SessionEventError> {
         if session_id.trim().is_empty() || self.cwd.trim().is_empty() || !matches!(self.agent_type.as_str(), "omp" | "pi") {
@@ -64,19 +70,19 @@ impl NativeFacts {
         Ok(())
     }
 
-    fn registration<'a>(&'a self, session_id: &'a str, workspace: Option<&'a str>) -> Registration<'a> {
+    fn registration<'a>(&'a self, session_id: &'a str) -> Registration<'a> {
         Registration { session_id, agent_type: &self.agent_type, cwd: &self.cwd,
-            session_name: self.session_name.as_deref(), session_file: self.session_file.as_deref(), original_workspace_id: workspace }
+            session_name: self.session_name.as_deref(), session_file: self.session_file.as_deref() }
     }
 }
 
 #[derive(Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct HeartbeatData { value: Option<StateValue> }
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct HeartbeatData { value: Option<StateValue>, round_sequence: Option<u64> }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct StateData { value: StateValue }
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct StateData { value: StateValue, round_sequence: Option<u64> }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -144,7 +150,7 @@ pub(crate) async fn accept_event(state: &AppState, event: SessionEvent, credenti
         }
     };
     if credentials.is_some() { return Err(SessionEventError::InvalidCredentials); }
-    state.launches.accept(&state.herdr, launch.0, launch.1, launch.2).await
+    state.launches.accept(launch.0, launch.1, launch.2).await
         .map_err(|_| SessionEventError::LaunchMismatch)?;
     Ok(SessionEventAccepted::Accepted { outcome: "accepted" })
 }
@@ -163,18 +169,20 @@ async fn verify_launch_role(state: &AppState, chat_id: &str, role: LaunchRole, a
 }
 
 async fn register(state: &AppState, session_id: String, data: RegisterData) -> Result<SessionEventAccepted, SessionEventError> {
-    let RegisterData { native, launch, original_workspace_id, fork_sources, extra, business: declared_business } = data;
+    let RegisterData { native, input_port, launch, fork_sources, extra, business } = data;
     if !extra.is_empty() { return Err(SessionEventError::InvalidNativeSession); }
     native.validate(&session_id)?;
     let admission = match launch {
-        Some(launch) => Some(state.launches.admission(&state.herdr, launch, &session_id, &native.agent_type,
+        Some(launch) => Some(state.launches.admission(launch, &session_id, &native.agent_type,
             &native.cwd, native.pid.ok_or(SessionEventError::LaunchMismatch)?, native.session_file.as_deref()).await
             .map_err(|_| SessionEventError::LaunchMismatch)?),
         None => None,
     };
-    let business = admission.as_ref().map_or(declared_business, |admission| admission.business());
     let accepted = {
         let _membership = state.chief.membership.lock().await;
+        if admission.as_ref().is_some_and(|admission| !admission.available()) {
+            return Err(SessionEventError::LaunchMismatch);
+        }
         if state.sessions.inner.lock().await.rows.values().any(|row| row.is_native(&native.agent_type, &session_id)) {
             if let Some(admission) = &admission {
                 let (code, message) = SessionEventError::SessionOccupied.launch_denial().expect("native occupancy denial");
@@ -182,35 +190,27 @@ async fn register(state: &AppState, session_id: String, data: RegisterData) -> R
             }
             return Err(SessionEventError::SessionOccupied);
         }
-        if let Some(admission) = &admission {
-            admission.claim().map_err(|_| SessionEventError::SessionOccupied)?;
-        }
         let qualified = async {
-            let registration = native.registration(&session_id, original_workspace_id.as_deref());
+            let registration = native.registration(&session_id);
             let RecordedGroup { chat_id, is_new } = match &admission {
                 Some(admission) => admission.save_history(&state.history, registration, &fork_sources),
                 None => state.history.register(registration, &fork_sources)
                     .map(|group| group.map(|chat_id| RecordedGroup { chat_id, is_new: false })),
             }.map_err(|_| SessionEventError::HistorySaveFailed)?.ok_or(SessionEventError::Ungrouped)?;
-            if admission.is_some() && declared_business && !business { return Err(SessionEventError::RoleConflict); }
+            if admission.as_ref().is_some_and(|admission| admission.business() != business) {
+                return Err(SessionEventError::RoleConflict);
+            }
             if business && state.sessions.inner.lock().await.business_row(&chat_id).is_some() { return Err(SessionEventError::ChatOccupied); }
             if business && !is_new && let Some(role) = admission.as_ref().and_then(|admission| admission.role()) {
                 let agent = if native.agent_type == "pi" { Agent::Pi } else { Agent::Omp };
                 verify_launch_role(state, &chat_id, role, agent).await?;
             }
             let token = secure_id().map_err(|_| SessionEventError::EntropyUnavailable)?;
-            if admission.as_ref().is_some_and(|admission| admission.restores_chief()) {
-                state.chief.register(&chat_id).map_err(|error| SessionEventError::Chief(Box::new(error)))?;
-            }
             Ok((chat_id, token))
         }.await;
         let (chat_id, token) = qualified.inspect_err(|error| {
-            if let Some(admission) = &admission {
-                if let Some((code, message)) = error.launch_denial() {
-                    admission.reject(HerdrError::ChatAdmission { code, message });
-                } else {
-                    admission.release_claim();
-                }
+            if let Some(admission) = &admission && let Some((code, message)) = error.launch_denial() {
+                admission.reject(HerdrError::ChatAdmission { code, message });
             }
         })?;
         let mut inner = state.sessions.inner.lock().await;
@@ -219,8 +219,16 @@ async fn register(state: &AppState, session_id: String, data: RegisterData) -> R
         inner.next_generation += 1;
         let managed = match admission {
             Some(admission) => {
+                let restores_chief = admission.restores_chief();
+                let managed = admission.confirm(&chat_id, stamp).ok_or(SessionEventError::LaunchMismatch)?;
+                if restores_chief {
+                    state.chief.register(&chat_id).map_err(|error| {
+                        managed.revoke();
+                        SessionEventError::Chief(Box::new(error))
+                    })?;
+                }
                 if let Some(pid) = native.pid { inner.retired_targets.remove(&pid); }
-                Some(admission.confirm(&chat_id, stamp))
+                Some(managed)
             }
             None => native.pid.and_then(|pid| {
                 let std::collections::hash_map::Entry::Occupied(entry) = inner.retired_targets.entry(pid) else { return None; };
@@ -230,7 +238,7 @@ async fn register(state: &AppState, session_id: String, data: RegisterData) -> R
             }),
         };
         let row = SessionRow {
-            chat_id: chat_id.clone(), token: token.clone(), managed, business,
+            chat_id: chat_id.clone(), token: token.clone(), managed, business, input_port, round_sequence: 0, initial_input_warning: None, host_control_warning: None,
             session_id, cwd: native.cwd, session_name: native.session_name, agent_type: native.agent_type,
             session_file: native.session_file, model: native.model, pid: native.pid, state: None,
             last_seen: now, online: true, registered_at: now, stamp,
@@ -247,10 +255,10 @@ async fn register(state: &AppState, session_id: String, data: RegisterData) -> R
 }
 
 async fn apply(state: &AppState, event: SessionEvent, credentials: Credentials<'_>) -> Result<(), SessionEventError> {
-    enum Change { Status(Option<StateValue>), Session(SessionData), Remove }
+    enum Change { Status(Option<StateValue>, Option<u64>), Session(SessionData), Remove }
     let (chat_id, online_required, change) = match event {
-        SessionEvent::Heartbeat { chat_id, data } => (chat_id, false, Change::Status(data.value)),
-        SessionEvent::State { chat_id, data } => (chat_id, true, Change::Status(Some(data.value))),
+        SessionEvent::Heartbeat { chat_id, data } => (chat_id, false, Change::Status(data.value, data.round_sequence)),
+        SessionEvent::State { chat_id, data } => (chat_id, true, Change::Status(Some(data.value), data.round_sequence)),
         SessionEvent::Session { chat_id, data } => (chat_id, true, Change::Session(data)),
         SessionEvent::Unregister { chat_id } => (chat_id, false, Change::Remove),
         _ => unreachable!("bootstrap events handled separately"),
@@ -258,7 +266,7 @@ async fn apply(state: &AppState, event: SessionEvent, credentials: Credentials<'
     if credentials.chat_id != chat_id { return Err(SessionEventError::InvalidCredentials); }
     let _business_authorization_guard = match change {
         Change::Session(_) | Change::Remove => Some(state.chief.membership.lock().await),
-        Change::Status(_) => None,
+        Change::Status(..) => None,
     };
     let sessions = &state.sessions;
     let mut inner = sessions.inner.lock().await;
@@ -275,7 +283,11 @@ async fn apply(state: &AppState, event: SessionEvent, credentials: Credentials<'
     let row = inner.rows.get_mut(&generation).expect("authorized row");
     let mut changed = !sessions.policy.is_online(row.last_seen, now);
     match change {
-        Change::Status(value) => {
+        Change::Status(value, round_sequence) => {
+            if let Some(sequence) = round_sequence && sequence > row.round_sequence {
+                row.round_sequence = sequence;
+                changed = true;
+            }
             if let Some(managed) = &mut row.managed { managed.acknowledge(); }
             if let Some(value) = value {
                 changed |= row.state != Some(value);
@@ -289,13 +301,22 @@ async fn apply(state: &AppState, event: SessionEvent, credentials: Credentials<'
             if !row.is_native(&native.agent_type, &session_id) {
                 return Err(SessionEventError::InvalidNativeSession);
             }
-            state.history.register(native.registration(&session_id, None), &[])
+            state.history.register(native.registration(&session_id), &[])
                 .map_err(|_| SessionEventError::HistorySaveFailed)?;
             changed |= row.cwd != native.cwd || row.session_name != native.session_name || row.model != native.model;
             if row.pid != native.pid {
                 row.stamp.native_revision += 1;
+                changed |= row.initial_input_warning.take().is_some();
+                changed |= row.input_port.take().is_some() || row.round_sequence != 0;
+                row.round_sequence = 0;
                 changed |= row.state.take().is_some();
-                if let Some(managed) = row.managed.take() { managed.revoke(); }
+                if let Some(managed) = row.managed.take() {
+                    if managed.target().is_some() {
+                        row.host_control_warning = Some("会话进程已变化，原终端的定位和关闭已不可用。请手动检查终端。");
+                        changed = true;
+                    }
+                    managed.revoke();
+                }
             }
             row.cwd = native.cwd;
             row.session_name = native.session_name;

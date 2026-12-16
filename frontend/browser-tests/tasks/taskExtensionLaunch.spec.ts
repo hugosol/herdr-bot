@@ -18,7 +18,14 @@ async function setup() {
   fs.mkdirSync(zonePath)
   const response = await post('/api/zones', { id: 'test/zone', path: zonePath })
   const zone = (await response.json()).zones[0].id as string
-  return { root, zone, zonePath, original: fs.readFileSync(server.metadataFile, 'utf8') }
+  const herdr = path.join(root, 'herdr')
+  const initialFiles = fs.readdirSync(herdr).sort()
+  const expectNoLaunch = () => {
+    expect(server!.herdrCalls()).toEqual([])
+    expect(server!.herdrTabs()).toEqual([])
+    expect(fs.readdirSync(herdr).sort()).toEqual(initialFiles)
+  }
+  return { root, zone, zonePath, original: fs.readFileSync(server.metadataFile, 'utf8'), expectNoLaunch }
 }
 async function save(value: Record<string, unknown>) {
   const response = await post('/api/tasks', value)
@@ -40,7 +47,6 @@ async function dialog(page: Page, zone: string) {
   await page.getByTestId('tab-files').click()
   await zoneRowFor(page, zone).getByTestId('zone-create-chat').click()
   await expect(page.getByTestId('chat-name-preview')).toHaveAttribute('data-state', 'ready')
-  await page.locator('#chat-workspace-target').selectOption('default')
   return page.getByTestId('chat-creation-dialog')
 }
 
@@ -60,7 +66,9 @@ test('两宿主固定集合准确显式启动，固定项不可取消，创建�
     const saved = await save({ ...task, ...scenario, entries: undefined })
     if (index === 0) {
       const form = await dialog(page, zone)
-      await expect(form.locator('input[type=checkbox]')).toHaveCount(0)
+      const toggles = form.locator('input[type=checkbox]')
+      await expect(toggles).toHaveCount(1)
+      await expect(toggles).toHaveAccessibleName('发送初始指示')
       for (const override of [{ extensions: [] }, { entrypoint: 'arbitrary.ts' }, { fixedExtensions: [] }]) {
         const rejected = await create(zone, saved.id, override)
         expect(rejected.status).toBe(400)
@@ -83,8 +91,8 @@ test('两宿主固定集合准确显式启动，固定项不可取消，创建�
     expect(start.agent_kind).toBe(scenario.agent)
     const args = start.args as string[]
     expect(args).toEqual(['--no-extensions', ...(scenario.agent === 'pi' ? ['--extension', 'builtin:mcp', '--extension', 'builtin:tool-search', '--extension', 'builtin:codemode'] : []), ...scenario.entries.flatMap(entry => ['--extension', path.join(ext, entry)])])
-    expect(server!.herdrCalls().filter(call => call.kind === 'agent_prompt')).toHaveLength(index + 1)
-    expect(server!.herdrCalls().filter(call => call.kind === 'agent_prompt').at(-1)!.text).toMatch(/^固定指示\n\n本次输入(?:\n\n|$)/)
+    expect(server!.herdrCalls().filter(call => call.kind === 'connect_input')).toHaveLength(index + 1)
+    expect(server!.herdrCalls().filter(call => call.kind === 'connect_input').at(-1)!.input).toMatch(/^固定指示\n\n本次输入(?:\n\n|$)/)
   }
   for (const file of settings) expect(fs.readFileSync(file, 'utf8')).toBe('{"extensions":["ambient.ts"]}\n')
   expect(fs.existsSync(path.join(root, 'extension-executed'))).toBe(false)
@@ -115,7 +123,7 @@ test('同进程相同已保存标识使用新入口且忽略未选缺失入口�
   expect((await server!.getTasks()).tasks[0]).toEqual(saved)
   expect(fs.existsSync(path.join(root, 'extension-executed'))).toBe(false)
   // Independent native-history reads are not launch/configuration controls.
-  expect(server!.herdrCalls().filter(call => call.kind !== 'agent_get').map(call => call.kind)).toEqual(['workspace_list', 'tab_create', 'agent_start', 'agent_prompt', 'workspace_list', 'tab_create', 'agent_start', 'agent_prompt'])
+  expect(server!.herdrCalls().filter(call => call.kind !== 'agent_get').map(call => call.kind)).toEqual(['workspace_list', 'tab_create', 'agent_start', 'connect_input', 'workspace_list', 'tab_create', 'agent_start', 'connect_input'])
   const evidence = testInfo.outputPath('controlled-herdr-dynamic-entry-mapping-NOT-real-loading.json')
   fs.writeFileSync(evidence, JSON.stringify({ calls: server!.herdrCalls(), tabs: server!.herdrTabs() }, null, 2))
   await testInfo.attach('controlled-herdr-dynamic-entry-mapping-NOT-real-loading', { path: evidence, contentType: 'application/json' })
@@ -152,7 +160,7 @@ for (const entry of ['omp-model-cost']) {
     await expect(page.getByTestId('chat-create-success')).toBeVisible()
     const start = server!.herdrCalls().find(call => call.kind === 'agent_start')!
     expect(start.args).toContain(directory)
-    expect(server!.herdrCalls().filter(call => call.kind === 'agent_prompt')).toHaveLength(1)
+    expect(server!.herdrCalls().filter(call => call.kind === 'connect_input')).toHaveLength(1)
     expect(fs.existsSync(path.join(root, 'extension-executed'))).toBe(false)
   })
 }
@@ -162,7 +170,7 @@ for (const entry of ['omp-model-cost']) {
 for (const entry of ['omp-model-cost']) {
   for (const fault of ['missing', 'unreadable']) {
     test(`自动入口检查 ${entry}/${fault} 在页面及HTTP拒绝且无三个副作用`, async ({ page }) => {
-      const { root, zone } = await setup()
+      const { root, zone, expectNoLaunch } = await setup()
       const saved = await save({ ...task })
       const form = await dialog(page, zone)
       const file = path.join(root, 'extensions', `${entry}.ts`)
@@ -181,9 +189,7 @@ for (const entry of ['omp-model-cost']) {
         await form.getByTestId('chat-create-submit').click()
         await expect(page.getByTestId('chat-request-error')).toContainText('未创建 Herdr Tab、未启动 agent、未提交输入')
         await expect(page.getByTestId('chat-request-error')).toContainText(file)
-        expect(server!.herdrCalls()).toEqual([])
-        expect(server!.herdrTabs()).toEqual([])
-        expect(fs.readdirSync(path.join(root, 'herdr')).sort()).toEqual(['behavior.json', 'herdr-fixture.exe', 'launch_endpoint.txt', 'workspaces.json'])
+        expectNoLaunch()
         expect(fs.existsSync(path.join(root, 'extension-executed'))).toBe(false)
         await expect(page.getByTestId('chat-result')).toHaveCount(0)
       } finally { await unlock?.() }
@@ -194,9 +200,11 @@ for (const entry of ['omp-model-cost']) {
 // P35 metadata and persisted selection categories must be rejected by create itself, even with a dialog already open.
 for (const fault of ['metadata-missing', 'metadata-unreadable', 'metadata-syntax', 'metadata-duplicate', 'metadata-relation', 'task-model', 'task-thinking', 'task-skill', 'task-agent']) {
   test(`前置配置检查 ${fault} 的公开创建和实际页面无外部副作用`, async ({ page }) => {
-    const { root, zone, original } = await setup()
-    const triggerFault = fault === 'task-model' || fault === 'task-thinking'
-    const saved = await save({ ...task, ...(triggerFault ? { model: 'gpt-6.1-sol', thinking: 'high' } : {}) })
+    const { zone, original, expectNoLaunch } = await setup()
+    const saved = await save({ ...task,
+      ...(fault === 'task-model' || fault === 'task-thinking' ? { model: 'gpt-6.1-sol', thinking: 'high' } : {}),
+      ...(fault === 'task-skill' ? { skill: 'teach' } : {}),
+    })
     const form = await dialog(page, zone)
     let unlock: (() => Promise<void>) | undefined
     if (fault === 'metadata-missing') fs.unlinkSync(server!.metadataFile)
@@ -204,14 +212,13 @@ for (const fault of ['metadata-missing', 'metadata-unreadable', 'metadata-syntax
     if (fault === 'metadata-syntax') fs.writeFileSync(server!.metadataFile, '[[extensions')
     if (fault === 'metadata-duplicate') fs.writeFileSync(server!.metadataFile, original + "\n[[agents]]\nid='omp'\nlabel='duplicate'\n")
     if (fault === 'metadata-relation') fs.writeFileSync(server!.metadataFile, original.replace('omp = [', 'unknown = ['))
-    // Chat 提交自己的 model/thinking 覆盖；使已加载的实际选择在当前目录失效，
-    // 而不是只损坏会被合法临时覆盖替代的 Task 默认值。
+    // Invalidate the dialog's actual selections, not just the Task defaults it overrides.
     if (fault === 'task-model') fs.writeFileSync(server!.metadataFile, original.replace("id = 'gpt-6.1-sol'", "id = 'replacement-model'"))
-    if (fault === 'task-thinking') fs.writeFileSync(server!.metadataFile, original.replaceAll("'high', ", ''))
-    if (fault.startsWith('task-') && !triggerFault) {
+    if (fault === 'task-thinking') fs.writeFileSync(server!.metadataFile, original.replaceAll(/'high',? */g, ''))
+    if (fault === 'task-skill') fs.writeFileSync(server!.metadataFile, original.replace("id = 'teach'", "id = 'replacement-skill'"))
+    if (fault === 'task-agent') {
       const persisted = JSON.parse(fs.readFileSync(server!.storageFile, 'utf8'))
-      const field = fault.slice('task-'.length)
-      persisted.tasks[0][field] = 'removed-choice'
+      persisted.tasks[0].agent = 'removed-choice'
       fs.writeFileSync(server!.storageFile, JSON.stringify(persisted))
     }
     try {
@@ -222,9 +229,7 @@ for (const fault of ['metadata-missing', 'metadata-unreadable', 'metadata-syntax
       expect(error.message).toContain('未创建 Herdr Tab、未启动 agent、未提交输入')
       await form.getByTestId('chat-create-submit').click()
       await expect(page.getByTestId('chat-request-error')).toContainText('未创建 Herdr Tab、未启动 agent、未提交输入')
-      expect(server!.herdrCalls()).toEqual([])
-      expect(server!.herdrTabs()).toEqual([])
-      expect(fs.readdirSync(path.join(root, 'herdr')).sort()).toEqual(['behavior.json', 'herdr-fixture.exe', 'launch_endpoint.txt', 'workspaces.json'])
+      expectNoLaunch()
       await expect(page.getByTestId('chat-result')).toHaveCount(0)
     } finally { await unlock?.() }
   })

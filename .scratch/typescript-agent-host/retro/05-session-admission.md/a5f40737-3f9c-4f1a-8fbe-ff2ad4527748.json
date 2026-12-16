@@ -1,0 +1,61 @@
+{
+  "feature": "typescript-agent-host",
+  "ticket": "05-session-admission.md",
+  "run_id": "a5f40737-3f9c-4f1a-8fbe-ff2ad4527748",
+  "parent_session_id": "01a27926-5bbc-7226-b830-26a53e614e45",
+  "parent_session_file": "C:\\Users\\hugos\\.omp\\agent\\sessions\\--E--Developer-myhub-herdr-bot--\\2026-12-15T10-01-26-716Z_01a27926-5bbc-7226-b830-26a53e614e45.jsonl",
+  "workspace": "E:\\Developer\\myhub\\herdr-bot",
+  "tool_call_id": "f2dab35a-79c4-45c3-968d-f52978e07833",
+  "started_at": "2026-12-15T10:12:49.314Z",
+  "tdd_status": "completed",
+  "retro_status": "skipped",
+  "tdd_finished_at": "2026-12-15T10:22:20.827Z",
+  "tdd_result": {
+    "index": 0,
+    "id": "05-session-admissionmd-f2dab35a-79c4-45c3-968d-f",
+    "agent": "tdd",
+    "agentSource": "user",
+    "task": "Complete assignment thoroughly:\n\n在当前 worktree 实现唯一票据：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\implementation\\05-session-admission.md。\n本票唯一实现代理拥有下列全部仓库 worktrees；先读取每个 worktree 的项目指令，可在任意列出的仓库完成本票，勿修改未列出的仓库：\n[\n  {\n    \"repository\": \"bot\",\n    \"branch\": \"hyper/typescript-agent-host/05-session-admission-587b13-066c0f34b3c6\",\n    \"cwd\": \"C:\\\\Users\\\\hugos\\\\AppData\\\\Local\\\\Temp\\\\hyper-ticket-NvezVr\"\n  }\n]\n协调仓集成分支：dev\nspec：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\spec.md\ncontract：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\contract.md\n这是本票首次执行。\n遵守 tdd skill，自行负责本票验收并报告实际验证与未完成事项。完成后尽快提交本票实现，交出 worktree，由独立集成子代理接管。不要修改其他票据或工作流报告，不操作集成分支工作区，不自行合入集成分支，不调用 retro、不派发其他票据。不得 reset 丢弃既有工作。",
+    "assignment": "在当前 worktree 实现唯一票据：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\implementation\\05-session-admission.md。\n本票唯一实现代理拥有下列全部仓库 worktrees；先读取每个 worktree 的项目指令，可在任意列出的仓库完成本票，勿修改未列出的仓库：\n[\n  {\n    \"repository\": \"bot\",\n    \"branch\": \"hyper/typescript-agent-host/05-session-admission-587b13-066c0f34b3c6\",\n    \"cwd\": \"C:\\\\Users\\\\hugos\\\\AppData\\\\Local\\\\Temp\\\\hyper-ticket-NvezVr\"\n  }\n]\n协调仓集成分支：dev\nspec：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\spec.md\ncontract：E:\\Developer\\myhub\\herdr-bot\\.scratch\\typescript-agent-host\\contract.md\n这是本票首次执行。\n遵守 tdd skill，自行负责本票验收并报告实际验证与未完成事项。完成后尽快提交本票实现，交出 worktree，由独立集成子代理接管。不要修改其他票据或工作流报告，不操作集成分支工作区，不自行合入集成分支，不调用 retro、不派发其他票据。不得 reset 丢弃既有工作。",
+    "description": "Implement session admission for the TypeScript agent host",
+    "lastIntent": "Committing ticket 05 for integration",
+    "exitCode": 0,
+    "output": "票据 05 已实现并提交：`4994ddd8fb`，worktree 可交接集成。\n\n- **P18**：修复 fork 确认根身份后已有记录仍未分组的问题，阻止 OMP 续接覆盖其他 Chat 已确认的根归属。覆盖并发分组、未知来源、跨进程切换和跨宿主恢复。\n- **P19**：受管登记必须与实际声明的业务工具权限一致。覆盖并发 Resume 独占、普通会话共存、离线保留、心跳恢复、注销及超时释放、旧凭据失效。未新增登记表。\n\n**验证结果**\n\n- 票据指定七个 Cargo 测试目标：77 通过，0 失败，1 项真实网卡测试按既有配置忽略。\n- OMP 续接及跨宿主 Resume 补充检查：4 通过。\n- 安全关机壳实测：同组离线成员阻止倒计时，全部在线且等待输入后才触发；记录型关机动作已观察，进程已确认退出。\n- 锁定依赖、前端、pi-durable 宿主及安全壳构建成功；Cargo 检查结束后已重新构建生产产物。\n\n真实配套 agent 原生切换及并发验收按票据归属由 11、12 执行。本票未操作集成分支，未修改票据状态。",
+    "stderr": "",
+    "truncated": false,
+    "durationMs": 571179,
+    "tokens": 168772,
+    "requests": 48,
+    "contextTokens": 154759,
+    "contextWindow": 922000,
+    "modelOverride": [
+      "openai-codex/gpt-6.3-Astra:high"
+    ],
+    "resolvedModel": "openai-codex/gpt-6.3-astra:high",
+    "resolvedModelIdentity": "openai-codex/gpt-6.3-astra",
+    "resolvedThinkingLevel": "high",
+    "aborted": false,
+    "usage": {
+      "input": 155055,
+      "output": 13717,
+      "cacheRead": 5679337,
+      "cacheWrite": 0,
+      "totalTokens": 5848109,
+      "reasoningTokens": 1191,
+      "cost": {
+        "input": 1.24044,
+        "output": 0.54868,
+        "cacheRead": 2.2717348000000004,
+        "cacheWrite": 0,
+        "total": 4.0608548
+      }
+    },
+    "outputPath": "C:\\Users\\hugos\\.omp\\agent\\sessions\\--E--Developer-myhub-herdr-bot--\\2026-12-15T10-01-26-716Z_01a27926-5bbc-7226-b830-26a53e614e45\\05-session-admissionmd-f2dab35a-79c4-45c3-968d-f.md",
+    "outputMeta": {
+      "lineCount": 13,
+      "charCount": 472
+    }
+  },
+  "agent": "tdd",
+  "agent_id": "05-session-admissionmd-f2dab35a-79c4-45c3-968d-f"
+}
