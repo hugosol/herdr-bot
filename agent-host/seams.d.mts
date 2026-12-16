@@ -1,5 +1,5 @@
 import type {
-    AgentHost, Binding, CommandOptions, CommandReply, CommandRequest, LaunchResult, ProcessBinding, ProcessEvidence,
+    AgentHost, Binding, CommandOptions, CommandReply, CommandRequest, LaunchResult, ProcessBinding, ProcessEvidence, TerminalLaunch,
 } from './sdk.mjs';
 
 /** 每个宿主按需提供步骤。入口组合为完整操作时，launch 及各已声明操作的 command 必填。 */
@@ -14,11 +14,10 @@ export interface Launch<C, T, P> {
     /** Variables the terminal must supply to the bootstrap before it starts the agent. */
     captureEnv?: readonly string[];
     prepare?(input: CommandRequest<C> & { bind?: (binding: Binding<T>) => void }): MaybePromise<{ prepared: P } | Rejected<T>>;
-    /** 普通命令交给 SDK 执行；terminal 将程序和前置参数交给独立系统终端。 */
-    command(input: Operation<C, T, P>): MaybePromise<Command | { terminal: readonly string[] }>;
+    command(input: Operation<C, T, P>): MaybePromise<Command | TerminalCommand>;
     /** Runs while the CLI is in flight. A rejected receipt does not imply the agent failed to start. */
     observe?(input: Operation<C, T, P> & {
-        receipt: Promise<Mapped<T> | Rejected<T>>;
+        receipt: Promise<Exclude<LaunchResult<T>, TerminalLaunch>>;
         binding?: () => Promise<ProcessBinding | undefined>;
     }): Promise<LaunchResult<T>>;
     map?(reply: CommandReply, input: Operation<C, T, P>): MaybePromise<Mapped<T> | Rejected<T>>;
@@ -35,7 +34,12 @@ export interface Control<C, T, Checked> {
 type MaybePromise<T> = T | Promise<T>;
 type Argv = readonly (string | readonly string[])[];
 /** An array runs in the requested cwd. Use the object form for an independent control CLI. */
-type Command = Argv | { argv: Argv; options?: CommandOptions };
+type Command = Argv | { argv: Argv; options?: CommandOptions & { terminal?: false } };
+/** 程序绝对路径和前置参数。后端在独立控制台启动，沿用请求的目录、环境和 agent 参数。 */
+type TerminalCommand = {
+    argv: readonly string[];
+    options: { terminal: true; cwd?: never; env?: never; timeout?: never };
+};
 type Rejected<T> = Extract<LaunchResult<T>, { effect: 'not_started' }>;
 type Mapped<T> = { target?: T; effect?: 'started' | 'unknown'; pid?: number; allowDescendants?: boolean };
 type Operation<C, T, P> = CommandRequest<C> & { prepared: P; bind?: (binding: Binding<T>) => void };

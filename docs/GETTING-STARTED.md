@@ -93,7 +93,7 @@ export default defineAgentHost({
 });
 ```
 
-命令数组的第一项是可执行文件，后面每项是一个参数。不要拼接 shell 字符串。把 `agent.command` 放在终端接受程序和参数的位置。SDK 在目标终端内启动 Pi 或 OMP，透传参数及环境，并独立取得进程信息。终端须能在本机按指定目录运行该命令。要像 Direct 一样使用独立系统终端，返回 `{ terminal: agent.executable }`，后端会追加启动参数。
+命令数组的第一项是可执行文件，后面每项是一个参数。不要拼接 shell 字符串。把 `agent.command` 放在终端接受程序和参数的位置。SDK 在目标终端内启动 Pi 或 OMP，透传参数及环境，并独立取得进程信息。终端须能在本机按指定目录运行该命令。需要独立系统终端时，参考 `agent-host/direct/seams.mts`，返回 `{ argv: agent.executable, options: { terminal: true } }`。后端使用请求中的工作目录和环境，追加本次启动参数，不要重复拼接 `agent.args`。独立终端没有控制命令的输出，不调用 `map` 或 `observe`。
 
 CLI 成功退出后，`launch.map` 可以从 `{ stdout, stderr }` 或按需解析的 `json` 返回 `{ target: { paneId: stdout.trim() } }`。`target` 必须能用 JSON 保存。可选的 `focus.command` 和 `close.command` 接收 `{ target, config }`，可用各自的 `map` 返回布尔值。只有能可靠识别目标并确认操作结果时才声明控制能力。可选的 `validateConfig` 在加载时校验私有配置。
 
@@ -105,13 +105,15 @@ CLI 成功退出后，`launch.map` 可以从 `{ stdout, stderr }` 或按需解�
 |---|---|---|
 | `validateConfig` | 加载宿主时 | 检查私有配置 |
 | `launch.prepare` | 发启动命令前 | TUI 创建 Tab，App 选择 Space |
-| `launch.command` | 准备完成后 | 构造完整命令或选择独立系统终端 |
+| `launch.command` | 准备完成后 | 构造命令，默认执行本地 CLI；Direct 选择独立系统终端 |
 | `launch.observe` | 启动命令发出后，可与命令并行 | TUI 查询前台进程，App 核对终端与 core |
 | `launch.map` | 命令成功返回时 | 提取目标或启动结果，供正在等待回执的 `observe` 使用 |
 | `focus.verify`、`close.verify` | 发控制命令前 | 核对目标归属和关闭范围 |
 | `focus.command`、`close.command` | 核验通过后 | 构造定位或关闭命令 |
 | `focus.map`、`close.map` | 命令成功返回时 | 判断宿主是否接受操作 |
 | `focus.confirm`、`close.confirm` | 收到成功回执后 | 确认焦点已改变或原进程已退出 |
+
+在 Windows 上，npm 安装的 `pi.cmd`、`omp.cmd` 会转调 Node 或 Bun。SDK 从安装包的 `bin` 字段解析同一个 CLI 入口，直接启动运行时，避免命令解释器改写参数，也便于核验进程归属。
 
 原生管理 agent 的 CLI 可以把 `agent.kind` 和 `agent.args` 分别放在命令的不同位置。这种方式须从可信回执映射实际 agent 的 `pid`，不能用终端 CLI 的 PID 或标签页 ID 代替。类型见 `lib/agent-host-sdk.d.mts`。只加载可信代码，宿主与服务账户权限相同。升级会覆盖三个内置目录和接口清单。
 

@@ -90,6 +90,35 @@ test('a single portable launch-only file gets the agent PID, argv and environmen
     assert.equal(adapter.close, undefined);
 });
 
+test('the same CLI runs locally or is handed off without consuming the agent arguments', async () => {
+    const prefix = ['-e', 'console.log(JSON.stringify(process.argv.slice(1)))', '--', '目录 "quoted" & %PATH%'];
+    const host = defineAgentHost({
+        launch: {
+            command: ({ config }) => ({ argv: [process.execPath, ...prefix], options: { terminal: config.terminal } }),
+            map: ({ json }) => ({ target: json }),
+        },
+    });
+    const request = { agent: 'pi', title: '新会话', args, cwd: process.cwd(), env: {} };
+    const local = await host.launch(request, { terminal: false });
+    assert.deepEqual(local.target, [prefix.at(-1)]);
+    const separate = await host.launch(request, { terminal: true });
+    assert.equal(separate.request, request);
+    assert.deepEqual(separate.terminal, { executable: process.execPath, prefixArgs: prefix });
+});
+
+test('a failed CLI launch is not replayed or mapped as a successful receipt', async t => {
+    const cwd = mkdtempSync(join(tmpdir(), 'launch failure '));
+    t.after(() => rmSync(cwd, { recursive: true, force: true }));
+    const host = defineAgentHost({
+        launch: {
+            command: () => [process.execPath, '-e', `require('node:fs').appendFileSync('attempts', 'x'); console.log('{}'); process.exitCode = 5`],
+            map: () => assert.fail('failed CLI did not return a valid receipt'),
+        },
+    });
+    await assert.rejects(host.launch({ agent: 'pi', title: '', args, cwd, env: {} }), { code: 5 });
+    assert.equal(readFileSync(join(cwd, 'attempts'), 'utf8'), 'x');
+});
+
 test('overlapping launches keep their own prepared data and refuse an invalid target before dispatch', async () => {
     const gate = Promise.withResolvers();
     const host = defineAgentHost({

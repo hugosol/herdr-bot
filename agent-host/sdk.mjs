@@ -5,8 +5,8 @@ const execute = promisify(execFile);
 
 async function invoke(command, defaults) {
     const { argv, options } = Array.isArray(command) ? { argv: command, options: defaults } : command;
-    const [file, ...args] = argv.flat();
-    const { stdout, stderr } = await exec(file, args, options);
+    const [executable, ...args] = argv.some(Array.isArray) ? argv.flat() : argv;
+    const { stdout, stderr } = await exec(executable, args, options);
     return { stdout, stderr, get json() { return JSON.parse(stdout); } };
 }
 
@@ -17,8 +17,10 @@ function exec(file, args, { cwd, env, timeout = 10_000 } = {}) {
 }
 
 async function dispatchLaunch(spec, input, command, binding) {
-    const receipt = invoke(command, { cwd: input.cwd, env: binding ? undefined : input.env })
-        .then(async reply => spec.map ? await spec.map(reply, input) : {});
+    const receipt = invoke(command, { cwd: input.cwd, env: binding ? undefined : input.env }).then(async reply => {
+        const result = await spec.map?.(reply, input);
+        return { effect: result?.pid ? 'started' : 'unknown', ...result };
+    });
     if (spec.observe) {
         // Observe in parallel: some hosts wait for admission before their CLI returns.
         const settled = receipt.catch(() => undefined);
@@ -28,10 +30,7 @@ async function dispatchLaunch(spec, input, command, binding) {
             await settled;
         }
     }
-    if (!binding) {
-        const result = await receipt;
-        return { effect: result.pid ? 'started' : 'unknown', ...result };
-    }
+    if (!binding) return receipt;
     // A malformed or lost CLI receipt must not erase a witnessed spawn.
     const result = await receipt.catch(() => undefined);
     const spawn = await binding();
@@ -58,9 +57,9 @@ async function launchCommand(spec, request, config, bind) {
     input.prepared = preparation?.prepared;
     const command = await spec.command(input);
     if (executableRequested && !program) return { effect: 'not_started', reason: 'unavailable' };
-    if (command.terminal) {
-        const [file, ...prefix] = command.terminal;
-        return launchInTerminal(request, file, prefix);
+    if (command.options?.terminal === true) {
+        const [executable, ...prefixArgs] = command.argv;
+        return launchInTerminal(request, executable, prefixArgs);
     }
     if (!plan) return dispatchLaunch(spec, input, command);
     program ??= agentCommand(request.agent);
