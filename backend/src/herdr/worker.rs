@@ -49,7 +49,6 @@ pub(super) struct Worker {
 struct Settings {
     node: std::path::PathBuf,
     cwd: std::path::PathBuf,
-    required: String,
     active: String,
     init: Vec<u8>,
 }
@@ -134,12 +133,8 @@ impl std::fmt::Debug for Worker {
 impl Worker {
     pub(super) fn start(config: &Config, host: &AgentHostConfig) -> Result<Self> {
         let node = config.node.as_deref().and_then(resolve_node).context("AgentHost 需要可执行的 core.node")?;
-        let required = if config.pi_durable.is_some() {
-            let manifest: serde_json::Value = serde_json::from_str(include_str!("../../../pi-durable/package.json"))?;
-            manifest["engines"]["node"].as_str().context("pi-durable 缺少 Node 版本要求")?.to_owned()
-        } else { String::new() };
         let settings = Arc::new(Settings {
-            node, cwd: config.base_directory.clone(), required, active: host.active.clone(),
+            node, cwd: config.base_directory.clone(), active: host.active.clone(),
             init: serde_json::to_vec(&host.implementations[&host.active])?,
         });
         let current = Some(settings.spawn()?);
@@ -188,8 +183,7 @@ impl Worker {
 
 impl Settings {
     fn spawn(&self) -> Result<Generation> {
-        let required = &self.required;
-        let args = ["--input-type=module", "--eval", include_str!("worker.mjs"), "--", required].map(OsStr::new);
+        let args = ["--input-type=module", "--eval", include_str!("worker.mjs")].map(OsStr::new);
         let mut process = WindowsOwnedRuntime::spawn(&self.node, &self.cwd, &args)
             .context("无法启动 core.node AgentHost Worker")?;
         let mut stderr = process.stderr.take().unwrap();
@@ -201,7 +195,12 @@ impl Settings {
         let init = self.init.clone();
         let (tx, rx) = mpsc::sync_channel(1);
         thread::spawn(move || {
-            let hello = input.write_all(&init).and_then(|_| input.write_all(b"\n")).and_then(|_| read_frame(&mut output));
+            let hello = input.write_all(&init).and_then(|_| input.write_all(b"\n")).and_then(|_| {
+                let line = read_frame(&mut output)?;
+                if line != "old-node" { return Ok(line); }
+                eprintln!("[herdr-bot] 警告：core.node 的 Node.js 版本低于 22.19.0，仍将尝试加载 AgentHost。");
+                read_frame(&mut output)
+            });
             if tx.send(hello.map(|line| (input, line))).is_err() { return; }
             // The reader must not keep the private Job alive while idle.
             loop {
@@ -219,7 +218,6 @@ impl Settings {
             .context("core.node AgentHost Worker 初始化未完成")?
             .context("core.node AgentHost Worker 初始化响应无效")?;
         match line.as_str() {
-            "version" => bail!("core.node: pi-durable 需要 Node {required}"),
             "typescript" => bail!("core.node: TypeScript 原生类型擦除不可用"),
             "ready" => Ok(Generation { input, next_id: 1, session }),
             phase @ ("entry" | "default export" | "launch" | "config" | "focus" | "close") =>

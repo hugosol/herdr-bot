@@ -84,10 +84,13 @@ async function dispatch(host, line) {
     }
 }
 
-let phase = 'version';
+const [major, minor] = process.versions.node.split('.', 2).map(Number);
+if (major < 22 || (major === 22 && minor < 19) || process.versions.node.startsWith('22.19.0-')) {
+    send('old-node\n');
+}
+
+let phase = 'typescript';
 try {
-    if (process.argv[1] && process.versions.node !== process.argv[1]) throw new Error();
-    phase = 'typescript';
     if (!process.features.typescript) throw new Error();
     phase = 'entry';
     const host = (await import(pathToFileURL(entry).href)).default;

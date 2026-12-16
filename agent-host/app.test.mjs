@@ -6,7 +6,9 @@ import { watch } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { pathToFileURL } from 'node:url';
 import host from './app.mts';
+import buildAgentHost from './build.mjs';
 
 // S5: use the public adapter with external App/core commands. Node resolves
 // the CLIs' first argument (ls, do, get, ...) in this test's private cwd.
@@ -43,7 +45,7 @@ function installAgent(t) {
 
 // The external App sends the requested argv to a real child. Only the
 // terminal service and its CLI responses are simulated, not process proof.
-async function withTerminal(t, mode, check) {
+async function withTerminal(t, mode, check, adapter = host) {
     const request = fixture(t);
     installAgent(t);
     mkdirSync(request.cwd);
@@ -80,14 +82,28 @@ async function withTerminal(t, mode, check) {
         assert.equal(space, 'default');
     });
     try {
-        const result = await host.launch(request, config);
-        await check(result, request);
+        const result = await adapter.launch(request, config);
+        await check(result, request, child);
     } finally {
         watcher.close();
         writeFileSync(join(request.cwd, 'exit'), '');
         if (child && child.exitCode === null) await once(child, 'exit');
     }
 }
+
+test('portable App proves the agent PID separately from the PTY bootstrap', async t => {
+    const root = mkdtempSync(join(tmpdir(), 'portable host #'));
+    t.after(() => rmSync(root, { recursive: true }));
+    await buildAgentHost(root);
+    const { default: app } = await import(pathToFileURL(join(root, 'agent-host', 'app.mts')));
+    await withTerminal(t, 'valid', (result, request, bootstrap) => {
+        assert.equal(result.effect, 'started');
+        assert.equal(result.target.owner.bootstrap, bootstrap.pid);
+        assert.notEqual(result.pid, bootstrap.pid);
+        const observed = JSON.parse(readFileSync(join(request.cwd, 'observed')));
+        assert.deepEqual(observed, { pid: result.pid, args: request.args, env: 'original value', cwd: request.cwd });
+    }, app);
+});
 
 // P4/P53: lost or non-JSON tab.new is not a launch rejection. A new live
 // terminal on the actual core can prove the launch independently of that CLI.

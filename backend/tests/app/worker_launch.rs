@@ -42,9 +42,10 @@ fn loaded(root: &Path, name: &str) -> (u32, OwnedHandle) {
     (pid, handle)
 }
 
-fn stop(panel: Panel, worker: OwnedHandle) {
-    panel.finish();
+fn stop(panel: Panel, worker: OwnedHandle) -> String {
+    let log = panel.finish();
     assert_eq!(unsafe { WaitForSingleObject(worker.as_raw_handle(), 8000) }, WAIT_OBJECT_0);
+    log
 }
 
 async fn prepare(panel: &Panel, root: &Path) -> Value {
@@ -563,10 +564,58 @@ async fn p48_only_selected_host_and_private_settings_change_on_restart() {
         format!("one.mts {first} 1 old omp\none.mts {first} 2 old omp\ntwo.mts {second} 1 new omp\n"));
 }
 
-// Complement the patch-mismatch rejection: an implementation rejecting all
-// shared deployments would also reject this exact-version installation.
+#[test]
+fn portable_config_defaults_to_executable_directory_but_respects_relative_override() {
+    let dir = TempDir::new("portable startup");
+    let root = dir.path();
+    let executable = root.join("herdr-bot.exe");
+    fs::copy(env!("CARGO_BIN_EXE_herdr-bot"), &executable).unwrap();
+    for name in ["other", "default"] {
+        fs::write(root.join(format!("{name}.mts")), HOST).unwrap();
+        configure_host(root, &format!("active='{name}'\nimplementations.{name}.entry='{name}.mts'"));
+        if name == "other" { fs::rename(root.join("herdr-bot.toml"), root.join("other.toml")).unwrap(); }
+    }
+    let mut command = backend_command(root, &executable);
+    let cwd = command.get_current_dir().unwrap().to_owned();
+    let local = cwd.join("herdr-bot.toml");
+    fs::write(&local, "invalid TOML").unwrap();
+    let panel = Panel::spawn(&mut command);
+    stop(panel, loaded(root, "default.mts").1);
+    let panel = Panel::spawn(backend_command(root, &executable).args(["--config", "../other.toml"]));
+    stop(panel, loaded(root, "other.mts").1);
+
+    fs::remove_file(&local).unwrap();
+    fs::remove_file(root.join("herdr-bot.toml")).unwrap();
+    let missing = command.output().unwrap();
+    assert!(!missing.status.success());
+    let error = String::from_utf8(missing.stderr).unwrap();
+    assert!(error.contains(&local.display().to_string()), "{error}");
+    assert!(error.contains(&root.join("herdr-bot.toml").display().to_string()), "{error}");
+
+    fs::rename(root.join("meta-data"), cwd.join("meta-data")).unwrap();
+    fs::write(cwd.join("local.mts"), HOST).unwrap();
+    configure_host(&cwd, "active='local'\nimplementations.local.entry='local.mts'");
+    let panel = Panel::spawn(&mut command);
+    stop(panel, loaded(&cwd, "local.mts").1);
+}
+
+#[test]
+fn p54_shared_node_only_warns_below_recommended_version() {
+    for (version, warns) in [("22.9.0", true), ("22.19.0", false), ("24.18.1", false)] {
+        let dir = TempDir::new("shared Node version");
+        let root = dir.path();
+        fs::write(root.join("one.mts"), HOST).unwrap();
+        configure_host(root, "active='one'\nimplementations.one.entry='one.mts'\n\
+            [core.chat.pi-durable]\nauth_file='owned.json'\ndata_directory='durable'");
+        let options = format!("--import=data:text/javascript,Object.defineProperty(process.versions,%22node%22,%7Bvalue:%22{version}%22%7D)");
+        let panel = Panel::spawn(command(root).env("NODE_OPTIONS", options));
+        let log = stop(panel, loaded(root, "one.mts").1);
+        assert_eq!(log.contains("22.19.0"), warns, "{version}: {log}");
+    }
+}
+
 #[tokio::test]
-async fn p54_exact_public_node_allows_durable_and_worker_together() {
+async fn p54_public_node_allows_durable_and_worker_together() {
     let dir = TempDir::new("shared Node");
     let root = dir.path();
     fs::write(root.join("one.mts"), HOST).unwrap();

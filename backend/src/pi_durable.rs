@@ -57,8 +57,10 @@ pub(crate) struct Runtime {
 
 impl Runtime {
     pub(crate) fn new(config: &Config) -> Self {
-        let cli = config.roots.resolve(Path::new("${core.roots.project}/pi-durable/dist/cli.mjs"), &config.base_directory)
-            .unwrap_or_else(|_| config.base_directory.join("pi-durable/dist/cli.mjs"));
+        let project = config.roots.resolve(Path::new("${core.roots.project}"), &config.base_directory);
+        let root = project.as_deref().unwrap_or(&config.base_directory);
+        let cli = root.join("lib/pi-durable.mjs");
+        let cli = if cli.is_file() { cli } else { root.join("pi-durable/dist/cli.mjs") };
         Self { config: config.pi_durable.clone(), cli, proxy: config.proxy.clone(), chats: Mutex::default(),
             host: std::sync::OnceLock::new(),
             native_launches: config.pi_durable.as_ref()
@@ -453,7 +455,7 @@ impl InputFailureCode {
 #[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 enum FailureCode {
-    NodeNotFound, NodeStartFailed, CliNotFound, RuntimeVersion, RuntimeDependency,
+    NodeNotFound, NodeStartFailed, CliNotFound, RuntimeDependency,
     AuthFile, AuthMissing, AuthInvalid, ModelConfiguration, StorageInitialization, InitializationTimeout,
     ProcessExited, InvalidProtocol, ObservationFailed, StorageMissing, StorageCorrupt, StorageIncomplete,
     StorageOccupied, CwdUnavailable, ProxyConfiguration, ChiefRegistrationFailed, WorkflowIncompatible,
@@ -477,10 +479,9 @@ impl FailureCode {
         let message = match self {
             Self::NodeNotFound => "找不到配置的 Node 可执行程序。",
             Self::NodeStartFailed => "无法启动受管 Node 进程。",
-            Self::CliNotFound => "找不到 pi-durable/dist/cli.mjs。请在项目根目录运行 npm --prefix pi-durable run build，或将构建产物部署到该路径。",
-            Self::RuntimeVersion => "配置的 Node 版本与 pi-durable 宿主要求不符。",
+            Self::CliNotFound => "找不到 pi-durable 宿主。请恢复发布包中的 lib/pi-durable.mjs，或在项目根目录运行 npm --prefix pi-durable run build 生成 pi-durable/dist/cli.mjs。",
             Self::RuntimeDependency => "无法加载 pi-durable 宿主的固定版本依赖。",
-            Self::ProxyConfiguration => "无法配置 pi-durable 代理；features.server.proxy 必须使用 HTTP 代理。",
+            Self::ProxyConfiguration => "无法配置 pi-durable 代理；features.server.proxy 必须使用 HTTP 代理，且 Node 必须支持 http.setGlobalProxyFromEnv。",
             Self::AuthFile => "找不到或无法读取配置的 Pi 认证文件。",
             Self::AuthMissing => "指定的 Pi 认证文件没有所选 provider 的凭据。",
             Self::AuthInvalid => "无法使用指定文件中所选 provider 的 Pi 凭据。",

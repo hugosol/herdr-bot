@@ -46,7 +46,7 @@ Chat 命名规则支持 `{zone.name}`、`{task.name}`、`{agent}`、`{chat.no}`�
 
 ## 本机 AgentHost 选择
 
-没有 `[core.herdr]` 和 `[core.agent_host]` 时，默认使用 [Direct](../../agent-host/direct.mts)。将 `agent-host` 目录部署到 `core.roots.project` 下；未设置该路径根时放在主配置文件旁。新发起和恢复都打开独立的 Windows 交互终端，无需 Herdr。退出面板不会关闭这些终端。Direct 不提供窗口定位或自动关闭。
+便携版直接修改 EXE 旁的 `config.toml`，源码版修改仓库根目录的 `config.local.toml`。便携版预选 Direct。没有 `[core.herdr]` 和 `[core.agent_host]` 时也默认使用 Direct。`agent-host` 目录位于 `core.roots.project` 下，未设置该路径根时放在主配置文件旁。Direct 为 Pi 和 OMP 打开独立的 Windows 交互终端，无需 Herdr。退出面板不会关闭这些终端。Direct 不提供窗口定位或自动关闭。
 
 Direct 使用 `core.node`（未设置时沿用已配置的 pi-durable Node，否则在 PATH 查找 `node.exe`）。通过 npm 全局安装所用的 `@earendil-works/pi-coding-agent` 或 `@oh-my-pi/pi-coding-agent`，将安装前缀加入 PATH；也支持公共 Node 所在目录下的 `node_modules`。OMP 还需要 PATH 中的 `bun.exe` 或 npm 全局安装的 Bun。服务启动时使用的环境需能找到这些程序。仅使用可信的绝对 PATH 目录。
 
@@ -64,16 +64,16 @@ entry = './hosts/local.mts'
 config = { profile = 'work' }
 ```
 
-使用支持原生 TypeScript 类型擦除的 Node（已验证 `24.18.0`）。每个实现独立声明 `entry` 与可选的私有 `config` 表。入口默认导出带 `launch(request, config)` 的对象，可提供 `validateConfig(config)` 在启动时检查配置，拒绝时抛出异常或返回 `false`。`request` 包含 `agent`、`args`、`env`、`cwd` 和 `title`；返回的 `effect` 区分 `started`、`not_started` 与 `unknown`。启动回执不等于会话已接入。
+使用支持原生 TypeScript 类型擦除的 Node.js，推荐 24 LTS。运行时不锁定补丁版本。低于 `22.19.0` 时服务会警告并继续尝试运行，缺少所需能力时按报错升级。每个实现独立声明 `entry` 与可选的私有 `config` 表。入口默认导出带 `launch(request, config)` 的对象，可提供 `validateConfig(config)` 在启动时检查配置，拒绝时抛出异常或返回 `false`。`request` 包含 `agent`、`args`、`env`、`cwd` 和 `title`；返回的 `effect` 区分 `started`、`not_started` 与 `unknown`。启动回执不等于会话已接入。
 
 服务监听前只加载 `active` 指定的实现，后续发起复用同一个 Worker；修改配置后需重启。选中项无效时服务拒绝启动，不自动改用其他实现。**仅加载可信本机代码**：Worker 以服务账户运行，不是安全沙箱。使用 AgentHost 不需要 pi-durable 的认证文件或数据目录。
 
 ### 编写仅启动的 AgentHost
 
-将 [SDK](../../agent-host/sdk.mjs) 和同目录的 [类型声明](../../agent-host/sdk.d.mts) 一起部署。直接选用 [terminal.mts](../../agent-host/examples/terminal.mts) 时，保持 `agent-host/examples` 的相对布局，将上述 `entry` 改为 `./agent-host/examples/terminal.mts`。此例假设 Pi 安装在公共 Node 的全局 `node_modules`，只接受 Pi；其他安装可改为实际可执行文件和入口绝对路径。替换实现只需重启服务，不用重建后端。
+便携版在 `agent-host/` 中另建 `local.mts`，将上述 `entry` 改为 `./agent-host/local.mts`。不要修改会被升级包覆盖的 `app.mts`、`tui.mts` 和 `direct.mts`。SDK 和类型声明分别是 `lib/agent-host-sdk.mjs` 和 `lib/agent-host-sdk.d.mts`。下面的示例只接受 Pi，请换成实际安装的 CLI 入口绝对路径。修改后重启服务，无需重建后端。
 
 ```ts
-import { defineAgentHost, launchInTerminal } from '../sdk.mjs';
+import { defineAgentHost, launchInTerminal } from '../lib/agent-host-sdk.mjs';
 
 export default defineAgentHost({
     launch(request) {
@@ -84,6 +84,8 @@ export default defineAgentHost({
 ```
 
 新发起和恢复都调用 `launch`，不要自行追加恢复参数。将收到的 `request` 原样交给 `launchInTerminal` 并直接返回它的结果。后端在独立 Windows 控制台运行绝对路径程序，在前置参数后逐项追加 `args`，继承环境并覆盖 `env`，使用 `cwd` 和 `title`。不要拼 shell 字符串或使用 `.cmd` 包装；启动的程序本身应当是运行 agent 的进程。无需提供 Target、定位、关闭、消息投递或接入核验。启动成功与原生会话已接入是两件事。
+
+源码版保留 `agent-host/` 下的 [SDK](../../agent-host/sdk.mjs)、[类型声明](../../agent-host/sdk.d.mts) 和 `examples/`。例如选用 [terminal.mts](../../agent-host/examples/terminal.mts) 时，设置 `entry = './agent-host/examples/terminal.mts'`，沿用示例中的 `../sdk.mjs` 导入。该示例假设 Pi 安装在公共 Node 的全局 `node_modules`。以下示例链接指向源码仓库，便携版不包含 `examples/`。
 
 - 建议用 `.mts`。也可像 [discover.ts](../../agent-host/examples/discover.ts) 一样放在声明 `"type": "module"` 的目录中。类型只用 `import type` 引入，不使用需要生成代码的 TS 语法。Node 擦除类型并不检查类型，服务启动时会检查真实默认导出和操作；私有配置可用 `validateConfig` 校验。
 - `runCommand(程序, 参数数组, 选项)` 返回标准输出原文；`runJson` 另行解析 JSON。均不经过 shell，非零退出或超时会拒绝，选项包括 `cwd`、`env` 和毫秒 `timeout`。发现示例用本机 npm 查询 Pi 的安装入口。
@@ -102,7 +104,7 @@ Worker 意外退出、通信中断或请求超时后，当前操作不会自动�
 
 ## pi-durable 的本机认证
 
-裸连 Chat 使用公共 `core.node` 以及 `[core.chat.pi-durable]` 的 `auth_file` 和 `data_directory`。原有部署可保留 `core.chat.pi-durable.node`；改用公共 Node 时删除旧的 `node` 字段，不要同时配置两处。路径遵循上文的本机 TOML 覆盖、相对路径和 `${core.roots.*}` 引用规则。按[构建与运行](../../README.cn.md#构建与运行)生成 `pi-durable/dist/cli.mjs`，部署到 `${core.roots.project}` 下的同一相对路径。运行时无需 `node_modules`。当前宿主要求 Node `24.18.0`，锁定 `@earendil-works/pi-durable`、`@earendil-works/pi-coding-agent` 和 `@earendil-works/pi-ai` `1.10.0`。
+裸连 Chat 使用公共 `core.node` 以及 `[core.chat.pi-durable]` 的 `auth_file` 和 `data_directory`。原有部署可保留 `core.chat.pi-durable.node`；改用公共 Node 时删除旧的 `node` 字段，不要同时配置两处。路径遵循上文的本机 TOML 覆盖、相对路径和 `${core.roots.*}` 引用规则。便携版已含 `lib/pi-durable.mjs`，无需为它安装 npm 依赖。源码版按[构建与运行](../../README.cn.md#构建与运行)生成 `pi-durable/dist/cli.mjs`。只有构建时要求 Node.js `24.18.0`，两种布局的运行时均遵循[公共 Node.js 版本策略](#本机-agenthost-选择)。
 
 `auth_file` 指向现有 Pi `auth.json`，按 provider 保存带 `key` 的 `api_key` 或 OAuth (`access`、`refresh`、`expires`，毫秒时间戳) 记录；不要把密钥粘贴进服务 TOML。OAuth 刷新由 Pi 锁定并写回同一文件，因此配置 OAuth 时服务需能更新该文件，并在同一目录取得锁。各 Chat 共享这份凭据，不复制 token。若所选模型使用自定义 Pi `models.json`，从认证文件所在目录读取。
 
@@ -254,7 +256,7 @@ context 提供 runId、executionId、zone（节点工作目录）、input（node
 
 Trigger 的 `call_bot` 也可以通过 `bot_id` 引用脚本型 Bot，不能在动作内填写脚本路径。动作的 `zone_id` 决定 Bun 的工作目录和 `context.zone`；`context.input` 保留动作原文，`context.inputs` 是本动作命名文件的绝对地址。没有 Chat、Run 或 node：`runId` 为 `null`，`executionId` 标识本次脚本调用，`outputRule` 为空，`outputDirectory` 为工作目录下的 `.trigger/<executionId>`（使用 `host('material', ...)` 时才创建）。脚本可以直接写入实际成果，但无需返回 node 的 `outputs`。后端单独记录启动和后续结果；开始执行就停止降级判断，失败不回滚部分效果。Windows 后端退出时，本次脚本及其所属进程不会继续运行；没有终态记录表示结果未知，不表示未执行。
 
-`context.proxy` 是服务配置顶层 `proxy` 的 URL 字符串，未配置时为 `null`。例如在 TOML 的任何表段之前设置 `proxy = "http://127.0.0.1:10808"`，重启后生效。支持 HTTP CONNECT（`http://`）和 SOCKS5（`socks5://`、`socks5h://`），地址须带 DNS 主机名或 IPv4 地址及端口，不接受 IPv6、认证信息、查询、片段或非根路径。克隆脚本对两种 SOCKS5 URL 都使用代理端 DNS 解析，不采用本地解析。该配置供后端和脚本显式使用，不设置全局代理环境变量，也不自动代理 `serviceUrl` 请求。
+`context.proxy` 是本机配置 `features.server.proxy` 的 URL 字符串，未配置时为 `null`。例如在 `[features.server]` 中设置 `proxy = "http://127.0.0.1:10808"`，重启后生效。启用 pi-durable 时只用 HTTP 代理。脚本支持 HTTP CONNECT（`http://`）和 SOCKS5（`socks5://`、`socks5h://`），地址须带 DNS 主机名或 IPv4 地址及端口，不接受 IPv6、认证信息、查询、片段或非根路径。克隆脚本对两种 SOCKS5 URL 都使用代理端 DNS 解析，不采用本地解析。该配置供后端和脚本显式使用，不设置全局代理环境变量，也不自动代理 `serviceUrl` 请求。
 
 当前仅 `github-clone.ts` 将 `context.proxy` 用于 `git clone` 的 SSH 连接。它使用 PATH 或 Git for Windows 安装目录中的 `connect.exe` 建立代理隧道，先读取 SSH 的有效 HostName，保留 `github.com` 或 `ssh.github.com` 及 SSH 配置的端口，兼容 `ssh.github.com:443`。为避免连接工具的本地子网直连规则，其他 HostName（包括数值 IP）在创建目标目录前拒绝。保留现有 SSH 认证和主机信任检查，不修改用户 Git 或 SSH 配置。配置代理后，工具缺失、地址不受支持或连接失败均报告失败，不回退直连；省略配置则保留原有 SSH 行为。克隆后的本地 Git 核验不使用这个代理。
 
@@ -498,7 +500,7 @@ OMP 通过 `--extension` 加载生成的 `mcp/.mcp.json`。用户和项目配置
 
 OMP 通过 `--plugin-dir` 发现生成的 `lsp.json` 和 `dap.json`，两者可独立使用。Suite 不改写用户或项目配置，不替换原生默认值或覆盖规则。未提供某项配置不代表禁用相应原生工具。
 
-交付的 OMP Suite 在 `config.local.toml` 的 `[features.suite.lsp]` 中按需引用 `jdtls`、`pyright` 和 `typescript_language_server`。填写可执行文件的完整路径。Pyright 使用 `pyright-langserver`，TypeScript 需要 `typescript-language-server` 和兼容的 `typescript`，Java 需要 JDT LS 和兼容的 JDK。Rust 仍用 `PATH` 中的 `rust-analyzer`。更新本机配置后重启后端。
+交付的 OMP Suite 在本机配置的 `[features.suite.lsp]` 中按需引用 `jdtls`、`pyright` 和 `typescript_language_server`。填写可执行文件的完整路径。Pyright 使用 `pyright-langserver`，TypeScript 需要 `typescript-language-server` 和兼容的 `typescript`，Java 需要 JDT LS 和兼容的 JDK。Rust 仍用 `PATH` 中的 `rust-analyzer`。更新本机配置后重启后端。
 
 OMP 按服务名合并配置。项目 `.omp/lsp.json` 中的同名字段优先于用户配置和 Suite。例如项目声明了 `command` 就会替换 Suite 的命令；只声明 `rootMarkers` 则保留原命令。Suite 检查不读取这些覆盖项。
 
@@ -616,7 +618,7 @@ Chat 中每次 `read`、`write`、`edit` 或 `bash` 调用只显示一行，保�
 
 Zone 行与 Task 行的“发起 Chat”打开同一个弹窗，zone 与 Task 均可重新选择。从 zone 打开时预选该 zone；从 Task 打开时预选该 Task，zone 显示“请选择已登记zone”，必须手动选择，即使只有一个已登记 zone。
 
-默认勾选 **发送初始指示**。取消勾选后点击 **仅启动**，会话照常加载所选环境并登记历史，不发送固定指示、初始 Skill 或本次输入，Retro 也不生成复盘上下文。在同一窗口重新勾选可继续编辑原来的输入。Pi 和 OMP 在 Herdr 中等待输入，pi-durable（包括 chief）在 Orchestrate 中等待输入。此选择不修改 Task。
+默认勾选 **发送初始指示**。取消勾选后点击 **仅启动**，会话照常加载所选环境并登记历史，不发送固定指示、初始 Skill 或本次输入，Retro 也不生成复盘上下文。在同一窗口重新勾选可继续编辑原来的输入。Pi 和 OMP 在所选宿主的终端中等待输入，pi-durable（包括 chief）在 Orchestrate 中等待输入。此选择不修改 Task。
 
 历史 Chat 的 **Rerun** 打开同一个发起弹窗，沿用上次是否发送初始指示的选择，按已记录的来源 Task、agent、Suite、model、thinking、初始 Skill、固定 prompt、zone、初始 input和命名规则预填。缺失信息沿用发起弹窗默认值，可手动补充；不读取当前 node.input 补造历史输入。历史选择不可用时仍打开窗口并提示，修正后才能创建。确认后发起独立 Chat，不加载历史聊天正文，也不继承旧 workflow 执行身份；Suite 资源内容仍使用当前定义。
 

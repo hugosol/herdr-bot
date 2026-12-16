@@ -126,18 +126,27 @@ async fn main() -> anyhow::Result<()> {
     serve_result.context("Axum 服务异常退出")
 }
 
-/// 解析 `--config <path>`；缺省使用当前目录下的 `herdr-bot.toml`。
+/// 显式路径优先；仅当可执行文件旁没有配置时，才查找启动目录。
 fn config_path_from_args() -> anyhow::Result<PathBuf> {
     let mut args = std::env::args().skip(1);
-    let mut config_path = PathBuf::from("herdr-bot.toml");
+    let mut config_path = None;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--config" => {
                 let value = args.next().context("--config 需要一个文件路径参数")?;
-                config_path = PathBuf::from(value);
+                config_path = Some(PathBuf::from(value));
             }
             other => anyhow::bail!("未知参数：{other}（用法：herdr-bot [--config <path>]）"),
         }
     }
-    Ok(config_path)
+    if let Some(path) = config_path { return Ok(path); }
+    let name = "herdr-bot.toml";
+    let beside_exe = std::env::current_exe().context("读取可执行文件路径失败")?.with_file_name(name);
+    if beside_exe.try_exists().with_context(|| format!("检查配置文件失败：{}", beside_exe.display()))? {
+        return Ok(beside_exe);
+    }
+    let local = std::env::current_dir().context("读取当前工作目录失败")?.join(name);
+    anyhow::ensure!(local.try_exists().with_context(|| format!("检查配置文件失败：{}", local.display()))?,
+        "找不到配置文件：{} 或 {}", beside_exe.display(), local.display());
+    Ok(local)
 }

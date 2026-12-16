@@ -20,7 +20,7 @@ fn rejected(dir: &TempDir, settings: &str, reason: &str) {
     reject_runtime(dir, settings, reason, "");
 }
 
-fn reject_runtime(dir: &TempDir, settings: &str, reason: &str, options: &str) {
+fn reject_runtime(dir: &TempDir, settings: &str, reason: &str, options: &str) -> String {
     fs::write(dir.path().join("direct.mjs"), r#"
         import {writeFileSync} from 'node:fs';
         writeFileSync(new URL('./fallback', import.meta.url), 'loaded');
@@ -43,6 +43,7 @@ fn reject_runtime(dir: &TempDir, settings: &str, reason: &str, options: &str) {
     assert!(!stdout.contains("PRIVATE-CANARY") && !stderr.contains("PRIVATE-CANARY"));
     assert!(stderr.contains(reason), "expected {reason}: {stderr}");
     assert!(!dir.path().join("fallback").exists());
+    stderr.into_owned()
 }
 
 const SELECTED: &str = "core.node = 'node'\ncore.agent_host.active = 'chosen'\ncore.agent_host.implementations.direct.entry = 'direct.mjs'";
@@ -65,15 +66,15 @@ fn p49_incompatible_node_never_evaluates_the_host() {
     reject_runtime(&dir, &settings, "core.node: TypeScript", "--no-experimental-strip-types");
 }
 
-// P54: a patch-level mismatch is not sufficient for durable. Only the
-// reported runtime version changes; the real Node loader still executes.
 #[test]
-fn p54_shared_node_must_match_the_exact_durable_version_before_import() {
-    let dir = TempDir::new("shared Node");
+fn p54_old_node_warns_before_reporting_unavailable_typescript() {
+    let dir = TempDir::new("old Node");
     fs::write(dir.path().join("host.mts"), "import './direct.mjs'; export default {launch(){}};").unwrap();
     let settings = format!("{SELECTED}\n{HOST}\ncore.chat.pi-durable = {{auth_file='auth.json', data_directory='owned'}}");
-    reject_runtime(&dir, &settings, "pi-durable 需要 Node 24.18.0",
-        "--import=data:text/javascript,Object.defineProperty(process.versions,%22node%22,%7Bvalue:%2224.18.1%22%7D)");
+    let stderr = reject_runtime(&dir, &settings, "core.node: TypeScript",
+        "--no-experimental-strip-types --import=data:text/javascript,Object.defineProperty(process.versions,%22node%22,%7Bvalue:%2220.19.0%22%7D)");
+    let warning = stderr.find("22.19.0").expect("warn about the recommended Node version");
+    assert!(warning < stderr.find("core.node: TypeScript").unwrap(), "{stderr}");
 }
 
 #[test]

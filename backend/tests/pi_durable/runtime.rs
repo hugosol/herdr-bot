@@ -348,6 +348,7 @@ async fn missing_bundle_rejects_launch_even_when_the_source_cli_exists() {
     let server = TestServer::start(&Config::load(&source).unwrap()).await;
     let failed = expect_launch_failure(&fixture, &server, "cli-not-found").await;
     let message = failed["failure"]["message"].as_str().unwrap();
+    assert!(message.contains("lib/pi-durable.mjs"), "{message}");
     assert!(message.contains(CLI), "{message}");
     assert!(message.contains("npm --prefix pi-durable run build"), "{message}");
     drop(server);

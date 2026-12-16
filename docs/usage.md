@@ -2,7 +2,9 @@
 
 本页保留部署、页面操作、历史迁移与开发验收；执行所需的共享约定见 [Task、Suite 与 Chat 参考](../meta-data/docs/usage.md)。
 
-安装和启动见 [README](../README.cn.md#构建与运行)。本机访问 `http://127.0.0.1:<端口>/`。局域网设备使用服务启动日志中的 `http://herdr-bot.local:<端口>/`；名称无法解析时，使用服务主机的局域网 IPv4 地址。手机上的 `127.0.0.1` 指向手机自身。服务没有身份验证，只在可信局域网使用。
+便携版见[安装、初始化与升级](GETTING-STARTED.md)。从源码构建或生成两个 ZIP 见 [README](../README.cn.md#构建与运行)。显式指定的 `--config` 优先。否则服务先查找 EXE 旁的 `herdr-bot.toml`，仅在文件不存在时查找当前工作目录。从仓库根目录执行 `cargo run --release --manifest-path backend/Cargo.toml --bin herdr-bot` 即可使用这一回退。
+
+便携版默认只监听 `127.0.0.1:18787`。允许局域网访问后，其他设备可使用服务启动日志中的 `http://herdr-bot.local:<端口>/`。名称无法解析时，使用服务主机的局域网 IPv4 地址。手机上的 `127.0.0.1` 指向手机自身。服务没有身份验证，只在可信局域网使用。
 
 ## Orchestrate 平台支持与工具权限
 
@@ -38,7 +40,7 @@ pi-durable 裸连 Chat 目前仅支持 Windows；Linux 尚未适配或验收。�
 
 工具以服务账户的权限在主机上执行，没有权限沙箱；选择 zone 只是选择工作目录，不限制可访问的文件、命令或网络。强制结束进程不是副作用回滚：已发生的写入、命令或外部请求不会被撤销，尚未持久化的对话片段可能丢失。不要依赖释放来撤销操作或保证零数据丢失。
 
-裸连不使用 Pi Suite、扩展或 connect-bot，也不获得 chief 或 workflow 的 agent 权限。Herdr 托管路径仍须通过 connect-bot 确认接入；启动了 agent 或找到了原生会话，不代表发起或 Resume 已成功。接入未确认时应先检查保留的 Herdr 现场，系统不会自动重复启动。
+裸连不使用 Pi Suite、扩展或 connect-bot，也不获得 chief 或 workflow 的 agent 权限。Direct、App 和 TUI 发起的 Pi 或 OMP 会话都须通过 connect-bot 确认接入。启动了 agent 或找到了原生会话，不代表发起或 Resume 已成功。接入未确认时应先检查所选宿主的终端，系统不会自动重复启动。
 
 ### Orchestrate 中的 chief 与 Map 编排
 
@@ -48,10 +50,9 @@ pi-durable 裸连 Chat 目前仅支持 Windows；Linux 尚未适配或验收。�
 bun run build:native-workflow -- --outfile C:/owned/native/durable-workflow.mjs
 ```
 
-构建产物放在部署目录，不要放仓库的 `dist/` 或 `.data/`。在 herdr-bot 本机配置中填写模块路径和专用存储目录，然后重启后端。Map 使用已有的 `scheduler.map_directory`。
+构建产物放在部署目录，不要放仓库的 `dist/` 或 `.data/`。在 herdr-bot 本机配置中沿用 `[core]` 的 `node`，填写模块路径和专用存储目录，然后重启后端。Map 使用已有的 `scheduler.map_directory`。
 
 ```toml
-core.node = 'C:/installed/node.exe'
 [core.chat.pi-durable]
 auth_file = 'C:/owned/native/auth.json'
 data_directory = 'C:/owned/native/durable'
@@ -75,7 +76,7 @@ Map 的 Bot 引用继续选择目标。嵌套 Map 由 pi-durable 原生流程执
 
 ## 本机根目录与解析规则
 
-首次部署时，将 [`config.example.toml`](../config.example.toml) 复制为 `config.local.toml`，按机器实际位置填写 `[core.roots]`、监听地址、代理和 `[core.agent_host]`，不要覆盖已有本机配置。共享的 `herdr-bot.toml` 通过顶层 `local_file` 指定本机文件，位置相对服务配置目录。服务不会回退到样例；显式指定的本机文件缺失时拒绝启动。隔离部署可以省略 `local_file`，将全部设置放在自己的服务 TOML 中。
+便携版直接编辑安装目录中的 `config.toml`。源码版首次运行前，将 [`config.example.toml`](../config.example.toml) 复制为 `config.local.toml`，不要覆盖已有本机配置。按机器实际位置填写 `[core.roots]`、监听地址、代理和 `[core.agent_host]`。系统配置 `herdr-bot.toml` 通过顶层 `local_file` 指定本机文件，位置相对服务配置目录。服务不会回退到样例。显式指定的本机文件缺失时拒绝启动。隔离部署可以省略 `local_file`，将全部设置放在自己的服务 TOML 中。
 
 两份文件在启动时合并。同名表逐项合并，本机标量和数组覆盖共享值；缺省项使用服务默认值。提示词直接引用同一份已加载配置，例如 `${core.roots.project}`，仅供提示词使用的文字可放在 `[core.values]`。修改这两份文件后均须重启，页面和提示词不会提前使用尚未生效的内容。不要在普通参考值中保存凭据。
 
@@ -87,7 +88,7 @@ Map 的 Bot 引用继续选择目标。嵌套 Map 由 pi-durable 原生流程执
 
 共享文件中的 `[sessions]`、`[scheduler]`、`[tasks]` 等业务段保持原名，只更新其中的引用，例如 `${core.roots.meta_data}/tasks.json`。Config 页面按原始 TOML 层级显示这些分组。
 
-旧部署迁移：
+以下迁移步骤适用于旧源码部署。便携版升级请使用[升级包](GETTING-STARTED.md#升级并保留数据)。
 
 1. 按 `config.example.toml` 将本机设置移入 `core` / `features`。旧顶层 `listen_addr`、`proxy`、`herdr`、`roots`、`values` 不再接受：监听地址改为 `core.server.listen_addr`，代理改为 `features.server.proxy`，宿主设置改为 `core.agent_host`，提示词文字改为 `core.values`。原来的路径根按用途归类，并同步更新 Task、Bot、Map、Suite 和工具定义中的完整引用名称。
 2. 将服务 TOML 的 `paths_file`、`prompts_file` 替换为 `local_file = 'config.local.toml'`。更新定义中的引用，例如 `${herdr-bot-path}` 改为 `${core.roots.project}`、`${herdr-bot-api-url}` 改为 `${core.values.api_url}`、`${local-temp-path}` 改为 `${features.cleanup.temp}`。
@@ -161,7 +162,9 @@ Zone 列表显示目录名、稳定 ID 和服务器完整路径，可按名称�
 
 ### 选择 Herdr 宿主
 
-在 `config.local.toml` 的 `[core.agent_host]` 中用 `active` 选择 `app`、`tui` 或 `direct`。把仓库的 `agent-host` 目录随服务部署，放在 `core.roots.project` 下（未设时放在主配置旁）。三种方式都需要支持原生 TypeScript 的 Node.js；建议使用 24.18.0。只有未配置托管方式时才默认 Direct；显式选择无效、入口缺失或配置错误都会阻止服务启动。修改选择后重启，新发起和恢复使用新的宿主，不迁移运行中的进程。
+在本机配置的 `[core.agent_host]` 中用 `active` 选择 `app`、`tui` 或 `direct`。便携版的 `agent-host/` 只含三个入口，引用 `lib/agent-host-sdk.mjs`。保留这两个目录的相对位置。源码版沿用仓库的 `agent-host/` 及其 SDK。两种布局都以 `core.roots.project` 为准，未设时以主配置目录为准。
+
+三种方式都需要支持原生 TypeScript 的 Node.js，推荐 24 LTS。运行时低于 `22.19.0` 会警告并尝试执行，不锁定补丁版本。便携版预选 Direct，未配置托管方式时也默认 Direct。显式选择无效、入口缺失或配置错误都会阻止服务启动。修改选择后重启，新发起和恢复使用新的宿主，不迁移运行中的进程。
 
 **从旧配置升级：** 先停止服务并备份配置。首次启动会将 `[core.herdr]` 转为上面的注册配置，保留可执行文件和默认位置；原 `backend = 'app'` 保持 App，原 `tui` 或省略 `backend` 保持 TUI。已有的 `core.agent_host` 优先。主文件和本机文件分开配置时，合并后的宿主设置写入含旧段的本机文件。改写会重新排版 TOML 并移除注释，原始字节保存在各文件旁的 `.pre-agent-host` 备份中，请按配置文件同等保护。若备份冲突或写入失败，按启动错误核对原件和备份，勿直接覆盖。再次启动不会从备份重新导入。
 
@@ -169,10 +172,9 @@ App 模式下，`HERDR_APP_HOME` 指向所选窗口。新 Tab 中的启动包装
 
 `workspace_name` 是默认容器名称的唯一来源：TUI 匹配 Workspace label，App 匹配 Space name。发起和恢复时先按工作目录末级名称精确匹配；无法取名或确认没有匹配时才查找唯一默认容器。查询失败、名称歧义或默认容器不可用时不启动。它不是 zone 路径，也不是原生 Chat 身份。
 
-以下示例选用 App；TUI 的 `executable` 为 `herdr` 命令。完整的三种注册见 `config.example.toml`：
+以下示例选用 App。TUI 的 `executable` 为 `herdr` 命令。完整的三种注册见便携版 `config.toml` 或源码版 `config.example.toml`：
 
 ```toml
-core.node = 'node'
 [core.agent_host]
 active = 'app'
 implementations.app.entry = 'agent-host/app.mts'

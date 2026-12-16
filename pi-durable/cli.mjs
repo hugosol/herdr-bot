@@ -221,10 +221,8 @@ async function* suppressAuthDiagnostics(events) {
   }
 }
 
-let failure = 'runtime-version';
+let failure = 'runtime-dependency';
 try {
-  if (process.versions.node !== packageManifest.engines.node) throw new Error();
-  failure = 'runtime-dependency';
   const { default: durablePackage } = await import('@earendil-works/pi-durable/package.json', { with: { type: 'json' } });
   if (durablePackage.version !== packageManifest.dependencies['@earendil-works/pi-durable']) throw new Error();
   if (process.argv[2] === '--history') {

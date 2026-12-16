@@ -72,6 +72,44 @@ async fn configured_proxy_reaches_model_without_resolving_target_locally() {
 }
 
 #[tokio::test]
+async fn portable_durable_needs_global_proxy_support_only_for_configured_proxies() {
+    let fixture = Fixture::new();
+    let project = fixture.path("deployment");
+    let lib = project.join("lib");
+    fs::create_dir_all(&lib).unwrap();
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    fs::copy(repo.join(CLI), lib.join("bundle.mjs")).expect("npm --prefix pi-durable run build");
+    // Change only this child's reported version and HTTP API, not the test runner or AgentHost.
+    fs::write(lib.join("pi-durable.mjs"), r#"
+        import http from 'node:http';
+        import { syncBuiltinESMExports } from 'node:module';
+        Object.defineProperty(process.versions, 'node', {value:'22.19.0'});
+        http.setGlobalProxyFromEnv = undefined;
+        syncBuiltinESMExports();
+        await import('./bundle.mjs');
+    "#).unwrap();
+    let source = fixture.config_source_in(&node(), &project);
+    let mut config = Config::load(&source).unwrap();
+    let provider = TestServer::start_app(axum::Router::new()).await;
+    fixture.configure_model(&format!("http://{}/v1", provider.addr()));
+    let server = TestServer::start(&config).await;
+    let response = fixture.launch(&server).await;
+    assert_eq!(response.status, 201, "{}", response.body);
+    let chat: Value = serde_json::from_str(&response.body).unwrap();
+    assert_eq!(chat["status"], "ready");
+    let process = OwnedNode::open(&chat);
+    drop(server);
+    process.assert_exited().await;
+
+    config.zones.registry_file = fixture.path("proxy-zones.json");
+    config.proxy = Some(format!("http://{}", provider.addr()));
+    let server = TestServer::start(&config).await;
+    expect_launch_failure(&fixture, &server, "proxy-configuration").await;
+    drop((server, provider));
+    fixture.close().await;
+}
+
+#[tokio::test]
 async fn unsupported_proxy_fails_before_loading_credentials() {
     let fixture = Fixture::new();
     let source = fixture.config_source(&node());

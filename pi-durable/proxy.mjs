@@ -1,4 +1,4 @@
-import { setGlobalProxyFromEnv } from 'node:http';
+import * as http from 'node:http';
 
 // Call before loading providers or credential adapters. This process belongs to
 // one durable Chat; never change the backend's global networking policy.
@@ -6,6 +6,7 @@ export function configureProxy(proxy) {
   if (proxy == null) return;
   const url = new URL(proxy);
   if (url.protocol !== 'http:') throw new Error('Unsupported durable proxy protocol');
+  if (typeof http.setGlobalProxyFromEnv !== 'function') throw new Error('Node lacks HTTP proxy support');
 
   // Explicit configuration wins over inherited proxies and bypass lists. Also
   // pass it to tools, though external programs may ignore these variables.
@@ -16,7 +17,6 @@ export function configureProxy(proxy) {
   process.env.NO_PROXY = '';
   process.env.no_proxy = '';
   process.env.NODE_USE_ENV_PROXY = '1';
-  // Node 24.18 updates HTTP(S) agents and the dispatcher used by both the native
-  // fetch and WebSocket APIs. A proxy failure does not select a direct agent.
-  setGlobalProxyFromEnv({ http_proxy: proxy, https_proxy: proxy, no_proxy: '' });
+  // Never fall back to a direct connection if proxy setup fails.
+  http.setGlobalProxyFromEnv({ http_proxy: proxy, https_proxy: proxy, no_proxy: '' });
 }

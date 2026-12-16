@@ -23,6 +23,12 @@ struct Panel {
 }
 
 fn command(root: &Path) -> Command {
+    let mut command = backend_command(root, Path::new(env!("CARGO_BIN_EXE_herdr-bot")));
+    command.arg("--config").arg(root.join("herdr-bot.toml"));
+    command
+}
+
+fn backend_command(root: &Path, executable: &Path) -> Command {
     let metadata_dir = root.join("meta-data");
     fs::create_dir_all(&metadata_dir).unwrap();
     fs::write(
@@ -32,11 +38,9 @@ fn command(root: &Path) -> Command {
     .unwrap();
     let process_directory = root.join("unrelated process cwd");
     fs::create_dir_all(&process_directory).unwrap();
-    let mut command = Command::new(env!("CARGO_BIN_EXE_herdr-bot"));
+    let mut command = Command::new(executable);
     command
         .current_dir(process_directory)
-        .arg("--config")
-        .arg(root.join("herdr-bot.toml"))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());

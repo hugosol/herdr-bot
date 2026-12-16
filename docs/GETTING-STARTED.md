@@ -1,0 +1,98 @@
+# 在 Windows x64 上安装并初始化 herdr-bot
+
+首次安装用 `herdr-bot-<版本>-windows-x64.zip`。已有便携版时，只用文件名以 `-update.zip` 结尾的包，按本文末尾的步骤升级。
+
+## 1. 解压并准备 Node.js
+
+1. 新建一个当前账户可写的空目录，例如 `D:\Apps\herdr-bot`。把安装包完整解压到这里。ZIP 没有外层目录，解压后应直接看到 `herdr-bot.exe`、`herdr-bot.toml` 和 `config.toml`。不要只复制 EXE。
+2. 安装 [Node.js](https://nodejs.org/)，推荐 24 LTS。在新开的 PowerShell 中运行 `node --version`。即使只用网页，服务启动时也要用 Node.js 加载宿主入口。
+
+运行时不锁定 Node.js 补丁版本。低于 `22.19.0` 时，herdr-bot 会警告并继续尝试运行。若 Node.js 缺少原生 TypeScript 类型擦除等能力，按报错升级。
+
+安装包已含网页 `static/`、宿主 SDK 和 `lib/pi-durable.mjs`。无需安装 Rust，也无需在安装目录执行 `npm install`。Node.js、Bun、Git、Pi、OMP、Herdr 和 pi-pidgin 均需自行准备。除 Node.js 外，按下文选择需要的工具。
+
+## 2. 编辑 `config.toml`
+
+用文本编辑器打开 EXE 旁的 `config.toml`。直接修改已有项，不要重复添加同名表。`herdr-bot.toml` 是系统配置，通过 `local_file` 加载 `config.toml`，升级会替换系统配置。
+
+- `[core]` 的 `node` 默认从 `PATH` 查找 `node`。如果服务找不到它，填绝对路径，例如 `'C:/Program Files/nodejs/node.exe'`。
+- `[core.roots]` 的 `project = '.'` 指向安装目录。保留默认的 `meta_data` 和 `data`，定义保存在 `meta-data/`，Zone 登记、对话历史和运行记录保存在 `.data/`。把 `zone_parent` 改为本机已有的项目父目录，例如 `'D:/Projects'`，用于新建 Zone。
+- `[core.server]` 的 `listen_addr` 默认是 `'127.0.0.1:18787'`。若更换端口，同时调整 `[core.values]` 中提示词使用的 `api_url`。
+- `[core.agent_host]` 的 `active` 默认是 `'direct'`。Pi 和 OMP 共用这个入口，各自在独立的 Windows 终端中运行，不需要 Herdr。
+
+**网页没有登录验证。** 能访问服务的人可以执行脚本、修改文件和关闭主机。先保留本机监听。确需远程访问时，只监听可信网络接口，并用防火墙限制来源。不要在 TOML 或提示词中填写密钥。
+
+## 3. 按使用方式准备工具
+
+只想先看网页和示例定义，可以直接到第 4 步。要在 Zone 中查看 Git 变更或操作仓库，安装 [Git for Windows](https://git-scm.com/download/win)，让服务能从 `PATH` 找到 `git`。
+
+### 在终端中使用 Pi 或 OMP
+
+1. 安装 [Bun](https://bun.sh/)。OMP 和脚本型 Bot 运行时需要 Bun，安装 pi-pidgin 的依赖也用 Bun。
+2. 在 PowerShell 中按需执行 `npm install -g @earendil-works/pi-coding-agent` 或 `npm install -g @oh-my-pi/pi-coding-agent`。确保 `npm prefix -g` 输出的目录在服务的 `PATH` 中。先单独启动 `pi` 或 `omp`，完成登录并确认模型可用。
+3. 在安装目录之外准备 [pi-pidgin](https://github.com/hugosol/pi-pidgin)。例如在 `D:\Projects` 下执行以下命令，安装 `connect-bot` 等固定扩展所需的依赖：
+
+   ```powershell
+   git clone https://github.com/hugosol/pi-pidgin.git
+   cd pi-pidgin
+   bun install --frozen-lockfile
+   ```
+
+4. 在 `config.toml` 的 `[core.chat]` 中把 `toolkit` 改为该仓库根目录，例如 `'D:/Projects/pi-pidgin'`。在 `[core.chat.agents]` 中把 `pi` 或 `omp` 指向实际的 Agent 数据目录，例如 `'C:/Users/Alice/.pi/agent'` 或 `'C:/Users/Alice/.omp/agent'`，不要填写命令路径。
+
+在 `[core.agent_host]` 中选择终端宿主。App 和 TUI 也需要上面的 Agent 与 pi-pidgin。发起 Chat 前先打开对应宿主。
+
+| `active` | 入口 | 额外准备 |
+| --- | --- | --- |
+| `'direct'` | `agent-host/direct.mts` | 无。自行管理终端，不能从网页定位或自动关闭窗口。 |
+| `'app'` | `agent-host/app.mts` | 安装 Herdr App 的 `herdr-app` 和配套的 core CLI `hc`，打开名为 `bot-playground` 的 Space。 |
+| `'tui'` | `agent-host/tui.mts` | 安装 Herdr TUI 的 `herdr`，执行 `herdr integration install pi` 或 `herdr integration install omp`，打开名为 `bot-playground` 的 Workspace。 |
+
+如果默认容器名称不同，把对应的 `implementations.app.config` 或 `implementations.tui.config` 中的 `workspace_name` 改为实际名称。可执行文件不在 `PATH` 时，把相应的命令名改为绝对路径。
+
+### 在 Orchestrate 中使用 pi-durable
+
+普通网页对话不需要 Herdr、外部 Agent 进程或 pi-pidgin。准备可用的 Pi `auth.json`。在 `config.toml` 中取消以下三行的注释，并确认 `core.chat.agents.pi` 指向存放认证文件的目录：
+
+```toml
+[core.chat.pi-durable]
+auth_file = '${core.chat.agents.pi}/auth.json'
+data_directory = '${core.roots.data}/pi-durable-native'
+```
+
+也可将 `auth_file` 改为已有认证文件的绝对路径。使用 OAuth 时，服务账户需要能更新认证文件。使用自定义模型时，将 Pi 的 `models.json` 放在同一目录。若配置 `[features.server]` 的 `proxy`，pi-durable 需要 HTTP 代理，不支持 SOCKS。
+
+要使用 chief 或 Map，按上节准备 pi-pidgin，在其根目录执行以下命令：
+
+```powershell
+bun run build:native-workflow -- --outfile D:/Tools/pi-pidgin/native/durable-workflow.mjs
+```
+
+在 `[core.chat.pi-durable]` 中启用 `native_workflow = { module = 'D:/Tools/pi-pidgin/native/durable-workflow.mjs' }`，路径与输出文件一致。含 Pi 或 OMP 节点的流程仍需相应的终端配置。脚本型 Bot 要能从 `PATH` 找到 `bun.exe`。
+
+## 4. 启动并发起第一次对话
+
+1. 双击 `herdr-bot.exe`。如需查看报错，在安装目录的 PowerShell 中运行 `.\herdr-bot.exe`。默认先读取 EXE 旁的 `herdr-bot.toml`，仅在文件不存在时查找当前工作目录下的同名文件。显式指定 `--config` 时优先读取指定的**系统配置**，例如 `D:\Apps\herdr-bot\herdr-bot.exe --config D:\Apps\herdr-bot\herdr-bot.toml`。
+2. 打开 <http://127.0.0.1:18787/>。在 **config** 中核对两份 TOML。修改配置或宿主代码后重启服务。
+3. 在 **zone** 中点 **登记已有目录**，登记一个本机项目目录。在 **task** 中新建普通 Task，选择已配置的 Agent 和可用的模型。第一次先不选 Suite 或初始 Skill。
+4. 点击 **发起 Chat**，选中 Zone，输入要求并点 **创建**。Pi 和 OMP 的会话在 **chat** 中查看，pi-durable 对话在 **Orchestrate** 中查看。终端已打开但会话未接入时，先检查 `toolkit` 和 `connect-bot`，不要重复发起。
+
+使用自带 Task、Trigger、Bot、Map 或 Suite 前，先检查 **Task prompt** 中的示例绝对路径、模型、Zone ID、脚本命令和外部依赖。按本机情况修改 `meta-data/` 中的定义与 `config.toml` 中的 `[features.suite.*]` 路径。安装包不提供第三方技能、MCP 服务或语言服务器。使用 **server** 的固定操作前，先核对 `[core.operations]` 的 `streaming` 目录及其中的批处理文件。
+
+## 自定义终端宿主
+
+复制 `agent-host/direct.mts` 为 `agent-host/my-host.mts`，在副本中修改启动逻辑。三个内置入口都是可读的示例，升级会覆盖原文件。使用 `../lib/agent-host-sdk.mjs` 导入 SDK，类型声明在同目录的 `agent-host-sdk.d.mts`。不必修改 `lib/`。只加载可信代码，宿主与服务账户权限相同。
+
+在 `config.toml` 已有的 `[core.agent_host]` 表中修改 `active` 并新增入口，然后重启：
+
+```toml
+active = 'my-host'
+implementations.my-host.entry = '${core.roots.project}/agent-host/my-host.mts'
+```
+
+## 升级并保留数据
+
+1. 停止服务，备份安装目录和另行配置的数据目录。若改过内置入口，先按上节把改动存到独立文件。不要用安装包覆盖已有目录。
+2. 将 `herdr-bot-<版本>-windows-x64-update.zip` 直接解压到原安装目录，允许覆盖同名文件。两个 ZIP 都没有外层目录。不要先清空目录，也不要选择删除多余文件的同步方式。
+3. 升级包替换 EXE、`herdr-bot.toml`、本指南、`static/`、`lib/` 和三个内置入口。它不含 `config.toml`、`meta-data/`、`.data/` 或自定义宿主文件。要采用新版示例，另解压安装包到空目录，比较后按需合并。
+4. 重新启动，核对 **config**、**task**、**zone** 和对话历史。不要分享本机配置、认证文件、运行记录或备份。
