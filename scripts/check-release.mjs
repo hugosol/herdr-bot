@@ -21,7 +21,7 @@ test('standalone Windows install and in-place upgrade', async t => {
     assert.match(read('herdr-bot.toml'), /^local_file = "config.toml"/m);
     assert.match(read('config.toml'), /^active = 'direct'/m);
     assert.match(read('config.toml'), /^listen_addr = '127\.0\.0\.1:18787'/m);
-    assert.deepEqual(readdirSync(join(dir, 'lib')).sort(), ['agent-host-sdk.d.mts', 'agent-host-sdk.mjs', 'herdr-app.mts', 'herdr-tui.mts', 'pi-durable.mjs']);
+    assert.deepEqual(readdirSync(join(dir, 'lib')).sort(), ['agent-host-sdk.d.mts', 'agent-host-sdk.mjs', 'pi-durable.mjs']);
     const hosts = readdirSync(join(dir, 'agent-host')).sort();
     assert.deepEqual(hosts, ['app.mts', 'direct.mts', 'tui.mts']);
     for (const name of hosts) {

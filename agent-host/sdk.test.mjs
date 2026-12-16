@@ -67,6 +67,31 @@ test('a single portable launch-only file gets the agent PID, argv and environmen
     assert.equal(adapter.close, undefined);
 });
 
+test('overlapping launches keep their own prepared data and refuse an invalid target before dispatch', async () => {
+    const gate = Promise.withResolvers();
+    const host = defineAgentHost({
+        launch: {
+            prepare: ({ title }) => ({ prepared: { pane: title } }),
+            async command({ prepared }) {
+                if (prepared.pane === 'first') await gate.promise;
+                return [process.execPath, '-e', 'console.log(JSON.stringify(process.argv[1]))', prepared.pane];
+            },
+            map: ({ json }, { prepared }) => ({ target: [json, prepared.pane] }),
+        },
+        close: {
+            verify: () => false,
+            command: () => assert.fail('refused control must not run'),
+        },
+    });
+    const start = title => host.launch({ agent: 'pi', title, cwd: process.cwd(), args: [], env: {} });
+    const first = start('first');
+    const second = await start('second');
+    gate.resolve();
+    assert.deepEqual((await first).target, ['first', 'first']);
+    assert.deepEqual(second.target, ['second', 'second']);
+    assert.equal(await host.close(second.target), false);
+});
+
 // S5: a trusted adapter may use a CLI without interpreting shell quoting or
 // mistaking parseable stdout on a failed command for a successful receipt.
 test('an adapter can read verbatim command output and only successful JSON receipts', async () => {

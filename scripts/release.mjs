@@ -67,8 +67,7 @@ try {
         'meta-data/bots', 'meta-data/workflow-maps', 'meta-data/suites', 'meta-data/scripts', 'meta-data/docs']);
     run(join(process.env.SystemRoot, 'System32', 'tar.exe'), ['-xf', defaults], dir);
     for (const file of ['static/index.html', 'lib/agent-host-sdk.mjs', 'lib/agent-host-sdk.d.mts',
-        'lib/herdr-app.mts', 'lib/herdr-tui.mts', 'agent-host/direct.mts', 'agent-host/app.mts',
-        'agent-host/tui.mts', 'meta-data/docs/workflow-runtime.md']) {
+        'agent-host/direct.mts', 'agent-host/app.mts', 'agent-host/tui.mts', 'meta-data/docs/workflow-runtime.md']) {
         if (!existsSync(join(dir, file))) throw new Error(`发布包缺少 ${file}`);
     }
     for (const [name, files] of archives) run(join(process.env.SystemRoot, 'System32', 'tar.exe'), ['-acf', join(stage, name), ...files], dir);

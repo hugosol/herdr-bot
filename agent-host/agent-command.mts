@@ -1,12 +1,12 @@
 import { readFileSync, statSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, win32 } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import type { LaunchRequest } from './sdk.mjs';
+import type { LaunchRequest, ProcessBinding } from './sdk.mjs';
 
-if (import.meta.main) await import('./app-launch.mjs');
+if (import.meta.main) await import('./bootstrap.mjs');
 
 // Invoke the runtime directly. A .cmd shim both reinterprets arguments and
 // gives the host a shell PID instead of the process reporting its identity.
@@ -43,16 +43,6 @@ export function agentCommand(agent: 'pi' | 'omp'): { executable: string; prefixA
     }
 }
 
-export interface ProcessBinding {
-    nonce: string;
-    bootstrap: number;
-    parent: number;
-    pid: number;
-    cwd: string;
-    terminal?: string;
-    socket?: string;
-}
-
 function pid(value: unknown): value is number {
     return typeof value === 'number' && Number.isInteger(value) && value > 0 && value <= 0xffffffff;
 }
@@ -73,21 +63,25 @@ async function binding(dir: string, nonce: string, cwd: string): Promise<Process
     } while (performance.now() < deadline);
 }
 
-export async function withLaunchPlan<T>(
-    request: LaunchRequest,
-    program: { executable: string; prefixArgs: string[] },
-    host: 'app' | 'terminal',
-    run: (command: string[], binding: () => Promise<ProcessBinding | undefined>) => Promise<T>,
-): Promise<T> {
-    const dir = await mkdtemp(join(tmpdir(), 'herdr-' + host + '-'));
-    try {
-        const nonce = randomUUID();
-        await writeFile(join(dir, 'request'), JSON.stringify({
-            host, nonce, executable: program.executable, args: [...program.prefixArgs, ...request.args], env: request.env,
-        }), { flag: 'wx', mode: 0o600 });
-        return await run([process.execPath, import.meta.filename, dir, nonce], () => binding(dir, nonce, request.cwd));
-    } finally {
-        await rm(dir, { recursive: true, force: true });
-    }
+// The template may put argv inside JSON. Allocate a name lazily, but do not
+// write a plan until the command is ready to send to an external terminal.
+export function terminalPlan() {
+    const dir = join(tmpdir(), 'herdr-' + randomUUID());
+    const nonce = randomUUID();
+    return {
+        command: [process.execPath, import.meta.filename, dir, nonce],
+        async run<T>(request: LaunchRequest, program: { executable: string; prefixArgs: string[] },
+            captureEnv: readonly string[], dispatch: (read: () => Promise<ProcessBinding | undefined>) => Promise<T>) {
+            await mkdir(dir, { mode: 0o700 });
+            try {
+                await writeFile(join(dir, 'request'), JSON.stringify({
+                    nonce, executable: program.executable, args: [...program.prefixArgs, ...request.args],
+                    env: request.env, captureEnv,
+                }), { flag: 'wx', mode: 0o600 });
+                return await dispatch(() => binding(dir, nonce, request.cwd));
+            } finally {
+                await rm(dir, { recursive: true, force: true });
+            }
+        },
+    };
 }
-

@@ -3,73 +3,97 @@ import { promisify } from 'node:util';
 
 const execute = promisify(execFile);
 
-const fullCommand = Symbol('agent.command');
-const executable = Symbol('agent.executable');
-
-function operation(spec, name) {
-    if (typeof spec?.command !== 'function' || (spec.map !== undefined && typeof spec.map !== 'function')) {
-        throw new TypeError(`Invalid ${name} command or map`);
-    }
-    return spec;
-}
-
-async function invoke(argv, options) {
+async function invoke(command, defaults) {
+    const { argv, options } = Array.isArray(command) ? { argv: command, options: defaults } : command;
     const [file, ...args] = argv.flat();
-    return execute(file, args, { timeout: 10_000, windowsHide: true, encoding: 'utf8', ...options });
+    const { stdout, stderr } = await exec(file, args, options);
+    return { stdout, stderr, get json() { return JSON.parse(stdout); } };
 }
 
-async function launchCommand(spec, request, config) {
-    const agent = { kind: request.agent, args: request.args, command: fullCommand, executable };
-    const argv = spec.command({ cwd: request.cwd, title: request.title, config, agent });
-    const { agentCommand, withLaunchPlan } = await import('./agent-command.mts');
-    if (!argv.includes(fullCommand)) {
-        let args = argv;
-        if (argv.includes(executable)) {
-            const program = agentCommand(request.agent);
-            if (!program) return { effect: 'not_started' };
-            args = argv.map(part => part === executable ? [program.executable, ...program.prefixArgs] : part);
+function exec(file, args, { cwd, env, timeout = 10_000 } = {}) {
+    return execute(file, args, {
+        cwd, env: env && { ...process.env, ...env }, timeout, windowsHide: true, encoding: 'utf8',
+    });
+}
+
+async function dispatchLaunch(spec, input, command, binding) {
+    const receipt = invoke(command, { cwd: input.cwd, env: binding ? undefined : input.env })
+        .then(async reply => spec.map ? await spec.map(reply, input) : {});
+    if (spec.observe) {
+        // Observe in parallel: some hosts wait for admission before their CLI returns.
+        const settled = receipt.catch(() => undefined);
+        try {
+            return await spec.observe({ ...input, receipt, binding });
+        } finally {
+            await settled;
         }
-        const reply = await invoke(args, { cwd: request.cwd, env: { ...process.env, ...request.env } });
-        const result = spec.map?.(reply);
-        return { effect: result?.pid ? 'started' : 'unknown', ...result };
     }
-    const program = agentCommand(request.agent);
-    if (!program) return { effect: 'not_started' };
-    if (argv.length === 1) {
+    if (!binding) {
+        const result = await receipt;
+        return { effect: result.pid ? 'started' : 'unknown', ...result };
+    }
+    // A malformed or lost CLI receipt must not erase a witnessed spawn.
+    const result = await receipt.catch(() => undefined);
+    const spawn = await binding();
+    if (!spawn) return { effect: 'unknown', target: result?.target };
+    return { effect: 'started', pid: spawn.pid, allowDescendants: input.agent.kind === 'omp', target: result?.target };
+}
+
+async function launchCommand(spec, request, config, bind) {
+    const { agentCommand, terminalPlan } = await import('./agent-command.mts');
+    let plan, program, executableRequested = false;
+    const agent = {
+        kind: request.agent,
+        args: request.args,
+        get command() { return (plan ??= terminalPlan()).command; },
+        get executable() {
+            executableRequested = true;
+            program ??= agentCommand(request.agent);
+            return program ? [program.executable, ...program.prefixArgs] : [];
+        },
+    };
+    const input = { cwd: request.cwd, title: request.title, env: request.env, config, agent, bind };
+    const preparation = await spec.prepare?.(input);
+    if (preparation?.effect === 'not_started') return preparation;
+    input.prepared = preparation?.prepared;
+    const command = await spec.command(input);
+    if (executableRequested && !program) return { effect: 'not_started' };
+    if (!plan) return dispatchLaunch(spec, input, command);
+    program ??= agentCommand(request.agent);
+    if (!program) return { effect: 'not_started', reason: 'unavailable' };
+    if (Array.isArray(command) && command.length === 1 && command[0] === plan.command) {
         return launchInTerminal(request, program.executable, program.prefixArgs);
     }
-    // A terminal CLI's own PID is not the agent PID. Run the same local
-    // bootstrap as App even when the CLI has no stdout or loses its reply.
-    return withLaunchPlan(request, program, 'terminal', async (command, binding) => {
-        const args = argv.map(part => part === fullCommand ? command : part);
-        const reply = await invoke(args, { cwd: request.cwd }).catch(() => undefined);
-        const spawn = await binding();
-        let target;
-        if (reply && spec.map) {
-            // A malformed terminal receipt cannot invalidate a witnessed spawn.
-            try { target = spec.map(reply)?.target; } catch { target = undefined; }
-        }
-        if (!spawn) return { effect: 'unknown', target };
-        return { effect: 'started', pid: spawn.pid, allowDescendants: request.agent === 'omp', target };
-    });
+    return plan.run(request, program, spec.captureEnv ?? [], binding => dispatchLaunch(spec, input, command, binding));
+}
+
+async function control(spec, target, config, evidence) {
+    if (target == null) return false;
+    const input = { target, config, evidence };
+    const checked = spec.verify ? await spec.verify(input) : true;
+    if (!checked) return false;
+    const reply = invoke(await spec.command(input));
+    if (spec.map) {
+        const accepted = await reply.then(value => spec.map(value, input)).catch(() => false);
+        if (accepted !== true) return false;
+    } else {
+        await reply;
+    }
+    return spec.confirm ? await spec.confirm({ ...input, checked }) === true : true;
 }
 
 export function defineAgentHost(host) {
     // Native clients can provide the Worker operations directly.
     if (typeof host.launch === 'function') return host;
-    const launch = operation(host.launch, 'launch');
-    const adapter = {
-        validateConfig: host.validateConfig,
-        launch: (request, config) => launchCommand(launch, request, config),
-    };
-    for (const name of ['focus', 'close']) {
-        if (host[name] === undefined) continue;
-        const spec = operation(host[name], name);
-        adapter[name] = async (target, config) => {
-            if (target == null) return false;
-            const reply = await invoke(spec.command({ target, config }));
-            return spec.map ? spec.map(reply) : true;
-        };
+    const adapter = { validateConfig: host.validateConfig };
+    for (const name of ['launch', 'focus', 'close']) {
+        const spec = host[name];
+        if (name !== 'launch' && spec === undefined) continue;
+        const optional = name === 'launch' ? ['prepare', 'map', 'observe'] : ['verify', 'map', 'confirm'];
+        if (typeof spec?.command !== 'function' || optional.some(key => spec[key] !== undefined && typeof spec[key] !== 'function')) {
+            throw new TypeError('Invalid ' + name + ' operation');
+        }
+        adapter[name] = name === 'launch' ? launchCommand.bind(null, spec) : control.bind(null, spec);
     }
     return adapter;
 }
@@ -88,9 +112,7 @@ export function startedProcess(pid) {
 }
 
 export async function runCommand(executable, args, { cwd, env, timeout = 10_000 } = {}) {
-    const { stdout } = await execute(executable, args, {
-        cwd, env: env && { ...process.env, ...env }, timeout, windowsHide: true, encoding: 'utf8',
-    });
+    const { stdout } = await exec(executable, args, { cwd, env, timeout });
     return stdout;
 }
 

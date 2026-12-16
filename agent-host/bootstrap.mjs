@@ -1,18 +1,21 @@
-// Runs inside the App PTY, outside the Worker's Job. Keep argv and the
-// environment overlay out of the shell command and the core's public argv.
+// Runs inside the target terminal, outside the Worker's Job.
 import { spawn } from 'node:child_process';
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const [dir, nonce] = process.argv.slice(2);
-const { HC_TERMINAL_ID: terminal, HC_TERMINAL_SOCKET: socket } = process.env;
 const plan = JSON.parse(readFileSync(join(dir, 'request'), 'utf8'));
-if (plan.nonce !== nonce || (plan.host === 'app' && (!terminal || !socket))) throw new Error('Missing terminal origin');
+if (plan.nonce !== nonce) throw new Error('Invalid launch plan');
+const origin = Object.create(null);
+for (const key of plan.captureEnv) {
+    if (!process.env[key]) throw new Error('Missing terminal origin');
+    origin[key] = process.env[key];
+}
 const child = spawn(plan.executable, plan.args, { stdio: 'inherit', env: { ...process.env, ...plan.env } });
 child.once('error', () => { process.exitCode = 1; });
 child.once('exit', code => { process.exitCode = code ?? 1; });
 child.once('spawn', () => {
-    const proof = { nonce, terminal, socket, cwd: process.cwd(), bootstrap: process.pid, parent: process.ppid, pid: child.pid };
+    const proof = { nonce, origin, cwd: process.cwd(), bootstrap: process.pid, parent: process.ppid, pid: child.pid };
     // A late observation failure must never terminate an already running agent.
     try {
         writeFileSync(join(dir, 'binding.tmp'), JSON.stringify(proof), { flag: 'wx', mode: 0o600 });

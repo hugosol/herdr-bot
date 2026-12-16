@@ -95,7 +95,7 @@ export default defineAgentHost({
 
 命令数组的第一项是可执行文件，后面每项是一个参数。不要拼接 shell 字符串。把 `agent.command` 放在终端接受程序和参数的位置。SDK 在目标终端内启动 Pi 或 OMP，透传参数及环境，并独立取得进程信息。终端须能在本机按指定目录运行该命令。仅返回 `[agent.command]` 使用独立系统终端。
 
-CLI 成功退出后，`launch.map` 可以从 `{ stdout, stderr }` 返回 `{ target: { paneId: stdout.trim() } }`。`target` 必须能用 JSON 保存。可选的 `focus.command` 和 `close.command` 接收 `{ target, config }`，可用各自的 `map` 返回布尔值。只有能可靠识别目标并确认操作结果时才声明控制能力。可选的 `validateConfig` 在加载时校验私有配置。
+CLI 成功退出后，`launch.map` 可以从 `{ stdout, stderr }` 或按需解析的 `json` 返回 `{ target: { paneId: stdout.trim() } }`。`target` 必须能用 JSON 保存。可选的 `focus.command` 和 `close.command` 接收 `{ target, config }`，可用各自的 `map` 返回布尔值。只有能可靠识别目标并确认操作结果时才声明控制能力。可选的 `validateConfig` 在加载时校验私有配置。
 
 原生管理 agent 的 CLI 可以把 `agent.kind` 和 `agent.args` 分别放在命令的不同位置。这种方式须从可信回执映射实际 agent 的 `pid`，不能用终端 CLI 的 PID 或标签页 ID 代替。类型见 `lib/agent-host-sdk.d.mts`。只加载可信代码，宿主与服务账户权限相同。升级会覆盖三个内置入口。
 
@@ -110,5 +110,8 @@ implementations.my-host.entry = '${core.roots.project}/agent-host/my-host.mts'
 
 1. 停止服务，备份安装目录和另行配置的数据目录。若改过内置入口，先按上节把改动存到独立文件。不要用安装包覆盖已有目录。
 2. 将 `herdr-bot-<版本>-windows-x64-update.zip` 直接解压到原安装目录，允许覆盖同名文件。两个 ZIP 都没有外层目录。不要先清空目录，也不要选择删除多余文件的同步方式。
+3. 升级包替换 EXE、`herdr-bot.toml`、本指南、`static/`、`lib/` 和三个内置入口。它不含 `config.toml`、`meta-data/`、`.data/` 或自定义宿主文件。要采用新版示例，另解压安装包到空目录，比较后按需合并。
+4. 重新启动，核对 **config**、**task**、**zone** 和对话历史。不要分享本机配置、认证文件、运行记录或备份。
+�的同步方式。
 3. 升级包替换 EXE、`herdr-bot.toml`、本指南、`static/`、`lib/` 和三个内置入口。它不含 `config.toml`、`meta-data/`、`.data/` 或自定义宿主文件。要采用新版示例，另解压安装包到空目录，比较后按需合并。
 4. 重新启动，核对 **config**、**task**、**zone** 和对话历史。不要分享本机配置、认证文件、运行记录或备份。
