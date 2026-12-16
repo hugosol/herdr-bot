@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
-import { historyCatalog, historyChat, registerChat, startServer, type E2EServer } from '../../support/support'
+import { historyCatalog, historyChat, postChatAgent, registerChat, startServer, type E2EServer } from '../../support/support'
 
 // Approved seams: S1 real delivered browser and S2 independent HTTP client.
 // Disk fixtures are time-boundary inputs, not an assertion side channel.
@@ -133,10 +133,8 @@ for (const width of [1280, 390]) {
   })
 }
 
-// P16: the independent HTTP client changes durable data while the browser stays
-// open. Exact old values + no read during a bounded observation window catch SSE
-// coupling/polling; navigation then requires fresh data, not a frozen snapshot.
-test('history stays still until navigation and always reopens with fresh durable results', { tag: '@time-contract' }, async ({ page }) => {
+// P16: a registration refreshes the current page once. Status changes and maintenance must not poll history.
+test('history follows membership changes without polling and reopens with fresh durable results', { tag: '@time-contract' }, async ({ page }) => {
   server = await startServer()
   seed(123)
   const reads: string[] = []
@@ -148,15 +146,18 @@ test('history stays still until navigation and always reopens with fresh durable
   await page.getByRole('button', { name: '查看历史会话' }).click()
   await names(page, range(123, 74))
   expect(reads).toHaveLength(1)
-  await register('new-independent-arrival', 'New independent arrival')
-  // Deliberate bounded no-refresh observation, longer than the 5s maintenance
-  // cadence; not a scheduling sleep used to make an async operation succeed.
+  const arrival = await register('new-independent-arrival', 'New independent arrival')
+  await names(page, ['New independent arrival', ...range(123, 75)])
+  expect(reads).toHaveLength(2)
+  const status = await postChatAgent(server, '/api/sessions/events', arrival, { kind: 'state', data: { value: 'working' } })
+  expect(status.status).toBe(200)
+  // Observe beyond the 5s maintenance cadence to catch unintended polling.
   await page.waitForTimeout(6100)
-  await names(page, range(123, 74))
-  expect(reads).toHaveLength(1)
+  await names(page, ['New independent arrival', ...range(123, 75)])
+  expect(reads).toHaveLength(2)
   await pager(page).getByRole('button', { name: '下一页', exact: true }).click()
   await names(page, range(74, 25))
-  expect(reads).toHaveLength(2)
+  expect(reads).toHaveLength(3)
   await pager(page).getByRole('button', { name: '上一页', exact: true }).click()
   await names(page, ['New independent arrival', ...range(123, 75)])
   await pager(page).getByRole('button', { name: '末页', exact: true }).click()

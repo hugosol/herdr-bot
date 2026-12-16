@@ -330,8 +330,8 @@ it('Bot 目录失败不会把 Task 当作无关联 Bot 放行', async () => {
 function mockHistoryLaunch(history: Partial<NativeSessionRecord>, getTasks: () => Task[] = () => [TASK], options = RERUN_OPTIONS) {
   return mockFetch((url, method, body) => {
     if (url === '/api/chats/history?page=1') return jsonResponse(200, {
-      sessions: [{ chatId: 'past-chat', firstRecordedAt: 1_700_000_000_000, records: [
-        { sessionId: 'own-native-history', agentType: 'pi', firstRecordedAt: 1_700_000_000_000, sessionName: '历史会话', cwd: null, ...history },
+      sessions: [{ chatId: 'past-chat', title: '历史会话', firstRecordedAt: 1_700_000_000_000, records: [
+        { sessionId: 'own-native-history', agentType: 'pi', firstRecordedAt: 1_700_000_000_000, displayName: '历史会话', cwd: null, ...history },
       ] }],
       page: 1, pageSize: 50, total: 1, totalPages: 1,
     })

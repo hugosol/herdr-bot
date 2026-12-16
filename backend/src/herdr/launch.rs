@@ -322,7 +322,7 @@ impl Admission {
                 let selected = RecordSelector { chat_id: expected.chat_id.clone(),
                     agent_type: self.pending.kind.into(), session_id: expected.id.clone() };
                 if self.native.session_id == expected.id {
-                    history.selection(&selected).map(|selected| selected.map(|selected| RecordedGroup { chat_id: selected.chat_id, is_new: false }))
+                    history.refresh_name(&selected.chat_id, &selected.agent_type, &selected.session_id, registration.session_name)
                 } else {
                     history.record_restore(registration, &selected)
                 }

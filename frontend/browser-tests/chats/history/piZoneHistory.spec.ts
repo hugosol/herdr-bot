@@ -54,7 +54,7 @@ test('Pi managed startup survives page close and retains history after retiremen
   expect(await readCreation(server!, id)).toMatchObject({ stage: 'initializing', inputSubmitted: false })
   const connection = await report.register({ sessionName: 'Connect display name' })
   await expect.poll(() => readCreation(server!, id)).toMatchObject({ chatId: connection.chatId, stage: 'succeeded', inputSubmitted: true })
-  await expect.poll(async () => (await history()).sessions).toMatchObject([{ chatId: connection.chatId, records: [{ sessionId, cwd: zone.path, sessionName: 'Connect display name', launchTitle: 'Pi Browser Chat' }] }])
+  await expect.poll(async () => (await history()).sessions).toMatchObject([{ chatId: connection.chatId, title: 'Connect display name', records: [{ sessionId, cwd: zone.path, displayName: 'Connect display name', sessionName: 'Connect display name', launchTitle: 'Pi Browser Chat' }] }])
   expect((await currentSnapshot(server!)).sessions).toMatchObject([{ chatId: connection.chatId, sessionId }])
   const reopened = await browser.newPage()
   try {

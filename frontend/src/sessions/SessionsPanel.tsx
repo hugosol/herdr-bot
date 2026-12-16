@@ -36,14 +36,6 @@ type MonitorStatus = { kind: 'accepted' } | { kind: 'refused'; code: string } | 
 /** 全局清空入口的本地结果：同样只有拿到服务端确认才算这次命令被接受。 */
 type ClearStatus = 'idle' | 'clearing' | 'cleared' | 'refused' | 'unconfirmed'
 
-/** 会话名回退：`<cwd 目录名> · <chatId 前 8 位>`。 */
-function sessionDisplayName(session: SessionView): string {
-  const named = session.sessionName?.trim()
-  if (named) return named
-  const dir = session.cwd.split(/[\\/]/).filter(Boolean).pop() ?? session.cwd
-  return `${dir} · ${session.chatId.slice(0, 8)}`
-}
-
 type SessionCardProps = {
   session: SessionView
   /** 是否属于置顶等待组：在线的等待用户输入会话，卡片用普通等待状态样式。 */
@@ -84,7 +76,7 @@ function SessionCard({ session, waiting, monitoring }: SessionCardProps) {
           title={KEEPALIVE_LABELS[keepAlive]}
         />
         <strong className="session-card__name" data-testid="session-name">
-          {sessionDisplayName(session)}
+          {session.displayName}
         </strong>
         <span className="session-card__agent-type" data-testid="session-agent-type" aria-label="Agent 类型">
           {session.agentType === 'pi' || session.agentType === 'omp' ? session.agentType : '未知'}

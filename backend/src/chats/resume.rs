@@ -246,7 +246,7 @@ async fn restore_history(state: &AppState, selected: &HistorySelection, kind: &'
         }
         args.push(format!("--cwd={cwd}"));
     }
-    let name = selected.display_title.as_deref().unwrap_or(if kind == "omp" { "Resume OMP Chat" } else { "Resume Pi Chat" });
+    let name = &selected.display_title;
     let restores_chief = environment.chief;
     if restores_chief { state.chief.restoring_effect(&selected.chat_id, false).map_err(Error::Chief)?; }
     let restored_chat = match startup::restore(state.herdr.agent_host(), &state.launches,

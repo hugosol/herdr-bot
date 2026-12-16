@@ -646,7 +646,8 @@ fn report_launch(settings: &Value, agent: &Value, business: bool) {
         }
         let fork_sources = setting("fork_sources").cloned().unwrap_or_else(|| json!([{"kind":"root","sessionId":id}]));
         let mut register = json!({"cwd":cwd,"agentType":kind,"sessionFile":file,"pid":pid,"business":business,
-            "forkSources":fork_sources,"sessionName":setting("session_name"),"launch":{"launchId":launch}});
+            "forkSources":fork_sources,"launch":{"launchId":launch}});
+        if let Some(name) = setting("session_name") { register["sessionName"] = name.clone(); }
         if let Some(port) = settings.get("input_port") {
             register["inputPort"] = port.clone();
         } else if let Ok(port) = fs::read_to_string(data_dir().join("input_port.txt")) {

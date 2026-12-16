@@ -194,7 +194,7 @@ async fn register_reports_online_count_and_publishes_the_view() {
         .await;
     let chat = registration(&response, 1);
     assert_eq!(upsert_view(server.take_frame()), json!({
-        "chatId":chat.chat_id, "sessionId":"s1", "agentType":"omp", "cwd":"C:/work", "business":false, "online":true, "deliverable":false, "roundSequence":0,
+        "chatId":chat.chat_id, "sessionId":"s1", "displayName":"s1", "agentType":"omp", "cwd":"C:/work", "business":false, "online":true, "deliverable":false, "roundSequence":0,
     }));
 }
 
@@ -232,7 +232,7 @@ async fn register_keeps_optional_fields_out_of_the_view_unless_present() {
         .await;
     let first = registration(&response, 1);
     assert_eq!(upsert_view(server.take_frame()), json!({
-        "chatId":first.chat_id, "sessionId":"s1", "agentType":"omp", "sessionName":"面板调试",
+        "chatId":first.chat_id, "sessionId":"s1", "agentType":"omp", "sessionName":"面板调试", "displayName":"面板调试",
         "cwd":"C:/work", "model":"opus-4.6", "business":false, "online":true, "deliverable":false, "roundSequence":0,
     }));
 
@@ -241,7 +241,7 @@ async fn register_keeps_optional_fields_out_of_the_view_unless_present() {
     ).await;
     let second = registration(&response, 2);
     assert_eq!(upsert_view(server.take_frame()), json!({
-        "chatId":second.chat_id, "sessionId":"s2", "agentType":"pi", "cwd":"C:/w2", "business":false, "online":true, "deliverable":false, "roundSequence":0,
+        "chatId":second.chat_id, "sessionId":"s2", "displayName":"s2", "agentType":"pi", "cwd":"C:/w2", "business":false, "online":true, "deliverable":false, "roundSequence":0,
     }));
 }
 
@@ -274,6 +274,24 @@ async fn session_identity_fork_groups_duplicate_registration_does_not_publish_or
 
 /// state 与带状态的心跳都写进同一个状态字段；同值（含纯心跳）不产生任何可见变化。
 #[tokio::test]
+async fn heartbeat_only_publishes_real_name_changes_and_keeps_the_native_identity() {
+    let mut server = SessionServer::start().await;
+    let chat = server.register("native").await;
+    assert_eq!(upsert_view(server.take_frame())["displayName"], "native");
+    for (name, expected) in [(json!("Renamed"), "Renamed"), (Value::Null, "native")] {
+        let data = Some(json!({"sessionName":name}));
+        assert_outcome(&server.event(&chat, "heartbeat", data.clone()).await, "accepted");
+        let view = upsert_view(server.take_frame());
+        assert_eq!(view["sessionId"], "native");
+        assert_eq!(view["displayName"], expected);
+        assert_eq!(view["sessionName"], name);
+        assert_outcome(&server.event(&chat, "heartbeat", data).await, "accepted");
+        assert_outcome(&server.event(&chat, "heartbeat", None).await, "accepted");
+        server.assert_no_frame();
+    }
+}
+
+#[tokio::test]
 async fn state_and_heartbeat_upsert_the_state_idempotently() {
     let mut server = SessionServer::start().await;
 
@@ -283,7 +301,7 @@ async fn state_and_heartbeat_upsert_the_state_idempotently() {
         let response = server.event(&chat, kind, Some(json!({"value":value}))).await;
         assert_outcome(&response, "accepted");
         assert_eq!(upsert_view(server.take_frame()), json!({
-            "chatId":chat.chat_id, "sessionId":"s1", "agentType":"omp", "cwd":"C:/work", "business":false, "online":true, "deliverable":false, "roundSequence":0, "state":value,
+            "chatId":chat.chat_id, "sessionId":"s1", "displayName":"s1", "agentType":"omp", "cwd":"C:/work", "business":false, "online":true, "deliverable":false, "roundSequence":0, "state":value,
         }));
     }
     for data in [Some(json!({"value":"awaiting-input"})), None] {
@@ -369,6 +387,7 @@ async fn malformed_or_incomplete_events_are_invalid_event() {
         ("state", Some(json!({"reason":"x"}))),
         ("state", Some(json!({"value":"busy"}))),
         ("heartbeat", Some(json!({"value":"在线"}))),
+        ("heartbeat", Some(json!({"sessionName":7}))),
     ] {
         assert_rejected(&server.event(&chat, kind, data).await, 400, "invalid-event");
     }

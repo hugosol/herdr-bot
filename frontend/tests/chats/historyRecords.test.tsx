@@ -11,15 +11,15 @@ const cwd = 'C:/private/project'
 const now = 1_700_000_000_000
 const page = {
   sessions: [{
-    chatId, title: 'Original Chat', agentType: 'omp', root: { agentType: 'omp', sessionId: 'original-native' }, firstRecordedAt: now,
+    chatId, title: 'Independent Pi record', agentType: 'omp', root: { agentType: 'omp', sessionId: 'original-native' }, firstRecordedAt: now,
     records: [
-      { sessionId: 'original-native', agentType: 'omp', sessionName: 'Original version', firstRecordedAt: now },
-      { sessionId: 'fork-native', agentType: 'omp', sessionName: 'Edited version', firstRecordedAt: now + 1 },
-      { sessionId: 'fork-native', agentType: 'pi', sessionName: 'Independent Pi record', firstRecordedAt: now + 2 },
+      { sessionId: 'original-native', agentType: 'omp', displayName: 'Original version', firstRecordedAt: now },
+      { sessionId: 'fork-native', agentType: 'omp', displayName: 'Edited version', firstRecordedAt: now + 1 },
+      { sessionId: 'fork-native', agentType: 'pi', displayName: 'Independent Pi record', firstRecordedAt: now + 2 },
     ],
   }, {
-    firstRecordedAt: now,
-    records: [{ sessionId: 'ungrouped', agentType: 'pi', sessionName: 'Ungrouped record', firstRecordedAt: now }],
+    title: 'Ungrouped record', firstRecordedAt: now,
+    records: [{ sessionId: 'ungrouped', agentType: 'pi', displayName: 'Ungrouped record', firstRecordedAt: now }],
   }],
   page: 1, pageSize: 50, total: 2, totalPages: 1,
 }
@@ -40,6 +40,65 @@ async function openHistory() {
 
 afterEach(() => vi.unstubAllGlobals())
 
+it('refreshes the selected history page on names, membership and reconnect without losing drafts or Resume feedback', async () => {
+  const source = new FakeSessionEventSource('/api/sessions/events')
+  const current = { chatId, sessionId: 'fork-native', agentType: 'pi', displayName: 'Independent Pi record', cwd, online: true }
+  const shutdown = { phase: 'none', serverTime: now, monitoredChatIds: [] }
+  const reads: string[] = []
+  const stale = Promise.withResolvers<Response>()
+  function history(displayName: string) {
+    return Response.json({ ...page, page: 2, totalPages: 2, sessions: [{
+      ...page.sessions[0], title: displayName,
+      records: [page.sessions[0].records[0], { ...page.sessions[0].records[2], displayName }],
+    }] })
+  }
+  const responses = [history('Independent Pi record'), stale.promise, history('fork-native'), Response.error(), history('Reconnected name')]
+  mockHistoryFetch(async url => {
+    if (url === '/api/chats/resume') return Response.json({ outcome: 'restored', message: '已恢复会话。' })
+    if (url === '/api/chats/history?page=1') return Response.json({ ...page, totalPages: 2 })
+    reads.push(url)
+    const response = responses.shift()
+    if (!response) throw new Error(`Unexpected request ${url}`)
+    return response
+  })
+  render(<App sessionFeed={createSseSessionFeed({ eventSourceFactory: () => source })} />)
+  act(() => source.emit('snapshot', { sessions: [current], shutdown }))
+  const user = await openHistory()
+  const nav = await screen.findByRole('navigation', { name: '历史分页（顶部）' })
+  await user.click(within(nav).getByRole('button', { name: '下一页' }))
+  const [original] = await screen.findAllByRole('listitem')
+  await user.click(within(original).getByRole('button', { name: 'Resume' }))
+  expect(await within(original).findByRole('status')).toHaveTextContent('已恢复会话。')
+  await user.click(screen.getByRole('button', { name: '新增备忘' }))
+  await user.type(screen.getByRole('textbox'), '保留草稿')
+  const search = screen.getByRole('searchbox')
+  await user.type(search, 'ORIGINAL VERSION')
+  expect(screen.getByRole('cell', { name: 'Independent Pi record' })).toBeVisible()
+  act(() => source.emit('upsert', { session: { ...current, online: false, state: 'idle', roundSequence: 3 } }))
+  expect(screen.getByText(/已离线，但登记仍保留/)).toBeVisible()
+  expect(reads).toEqual(['/api/chats/history?page=2'])
+  act(() => source.emit('upsert', { session: { ...current, displayName: 'Delayed' } }))
+  expect(reads).toHaveLength(2)
+  const cleared = { ...current, displayName: 'fork-native', sessionName: null }
+  act(() => source.emit('upsert', { session: cleared }))
+  expect(await screen.findByRole('cell', { name: 'fork-native' })).toBeVisible()
+  await act(async () => { stale.resolve(history('Delayed')) })
+  expect(screen.getByRole('cell', { name: 'fork-native' })).toBeVisible()
+  act(() => source.emit('remove', current))
+  expect(await screen.findByRole('alert')).toHaveTextContent('刷新历史会话失败')
+  expect(screen.getByRole('textbox')).toHaveValue('保留草稿')
+  act(() => source.fail())
+  act(() => source.open())
+  expect(reads).toHaveLength(4)
+  act(() => source.emit('snapshot', { sessions: [], shutdown }))
+  expect(await screen.findByRole('cell', { name: 'Reconnected name' })).toBeVisible()
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  expect(screen.getByRole('searchbox')).toHaveValue('ORIGINAL VERSION')
+  expect(screen.getByLabelText('Reconnected name的备忘')).toHaveValue('保留草稿')
+  expect(screen.getByText('已恢复会话。')).toBeVisible()
+  expect(reads).toEqual(Array(5).fill('/api/chats/history?page=2'))
+})
+
 it('keeps memo drafts through a page filter and clears that filter on navigation', async () => {
   const reads: string[] = []
   mockHistoryFetch(async (url: string) => {
@@ -51,16 +110,16 @@ it('keeps memo drafts through a page filter and clears that filter on navigation
   render(<App />)
   const user = await openHistory()
   await user.click(await screen.findByRole('button', { name: '新增备忘' }))
-  await user.type(screen.getByLabelText('Original Chat的备忘'), '保留草稿')
+  await user.type(screen.getByLabelText('Independent Pi record的备忘'), '保留草稿')
   const filter = screen.getByRole('searchbox', { name: '筛选本页' })
   await user.type(filter, 'ungrouped')
-  expect(screen.queryByRole('cell', { name: 'Original Chat' })).toBeNull()
+  expect(screen.queryByRole('cell', { name: 'Independent Pi record' })).toBeNull()
   expect(screen.getByRole('cell', { name: 'Ungrouped record' })).toBeVisible()
   await user.click(screen.getByRole('button', { name: '清空搜索' }))
   expect(filter).toHaveFocus()
-  expect(screen.getByLabelText('Original Chat的备忘')).toHaveValue('保留草稿')
+  expect(screen.getByLabelText('Independent Pi record的备忘')).toHaveValue('保留草稿')
   await user.type(filter, ' FORK-NATIVE ')
-  expect(screen.getByRole('cell', { name: 'Original Chat' })).toBeVisible()
+  expect(screen.getByRole('cell', { name: 'Independent Pi record' })).toBeVisible()
   expect(screen.queryByRole('cell', { name: 'Ungrouped record' })).toBeNull()
   const bottom = screen.getByRole('navigation', { name: '历史分页（底部）' })
   expect(bottom).toHaveTextContent('第 1 / 2 页 · 共 3 条')
@@ -86,7 +145,7 @@ it('keeps memo drafts through a page filter and clears that filter on navigation
 it('AH19 keeps distinguishing record facts visible and collapses independent configuration by default', async () => {
   const group = {
     ...page.sessions[0],
-    originalWorkspaceId: 'root-workspace-id', originalWorkspaceName: 'Shared workspace', memo: 'Review both versions',
+    title: 'Edited version', originalWorkspaceId: 'root-workspace-id', originalWorkspaceName: 'Shared workspace', memo: 'Review both versions',
     records: [
       {
         ...page.sessions[0].records[0], cwd: 'C:/root', sessionFile: 'C:/history/root.jsonl', sourceTaskId: 'task-root',
@@ -103,9 +162,9 @@ it('AH19 keeps distinguishing record facts visible and collapses independent con
     ],
   }
   const catalog = { ...page, total: 4, sessions: [group, page.sessions[1], {
-    chatId: 'other-chat', firstRecordedAt: now, records: [{ sessionId: 'other', agentType: 'pi', sessionName: 'Other Chat record', firstRecordedAt: now }],
+    chatId: 'other-chat', title: 'Other Chat record', firstRecordedAt: now, records: [{ sessionId: 'other', agentType: 'pi', displayName: 'Other Chat record', firstRecordedAt: now }],
   }, {
-    firstRecordedAt: now, records: [{ sessionId: 'second-ungrouped', agentType: 'omp', sessionName: 'Second ungrouped record', firstRecordedAt: now }],
+    title: 'Second ungrouped record', firstRecordedAt: now, records: [{ sessionId: 'second-ungrouped', agentType: 'omp', displayName: 'Second ungrouped record', firstRecordedAt: now }],
   }] }
   mockHistoryFetch(async (url: string) => {
     if (url === '/api/chats/history?page=1') return Response.json(catalog)
@@ -162,11 +221,11 @@ it('AH19 keeps distinguishing record facts visible and collapses independent con
 it('shows normal Chat metadata without assigning it to branch actions', async () => {
   const catalog = { ...page, sessions: [{
     chatId, firstRecordedAt: now,
-    title: 'Chat title', agentType: 'omp', originalWorkspaceId: 'original-workspace',
+    title: 'Native right', agentType: 'omp', originalWorkspaceId: 'original-workspace',
     sourceTaskId: 'group-task-not-a-branch', launchOptions: { agent: 'omp', trigger: { model: 'group-model' } },
     records: [
-      { sessionId: 'left', agentType: 'omp', sessionName: 'Native left', firstRecordedAt: now },
-      { sessionId: 'right', agentType: 'pi', sessionName: 'Native right', firstRecordedAt: now + 1 },
+      { sessionId: 'left', agentType: 'omp', displayName: 'Native left', firstRecordedAt: now },
+      { sessionId: 'right', agentType: 'pi', displayName: 'Native right', firstRecordedAt: now + 1 },
     ],
   }] }
   const resumeRequests: unknown[] = []
@@ -185,7 +244,7 @@ it('shows normal Chat metadata without assigning it to branch actions', async ()
   const user = await openHistory()
   const table = await screen.findByRole('table', { name: '历史会话目录' })
   const row = within(table).getAllByRole('row')[1]
-  expect(row.querySelector('[data-label="名称"]')).toHaveTextContent(/^Chat title$/)
+  expect(row.querySelector('[data-label="名称"]')).toHaveTextContent(/^Native right$/)
   expect(row.querySelector('[data-label="agent 类型"]')).toHaveTextContent('omp')
   expect(row).not.toHaveTextContent('original-workspace')
   const branches = within(row).getAllByRole('listitem').map(item => within(item))
@@ -202,10 +261,10 @@ it('shows normal Chat metadata without assigning it to branch actions', async ()
   expect(resumeRequests).toEqual([{ chatId, sessionId: 'right', agentType: 'pi' }, { chatId, sessionId: 'left', agentType: 'omp' }])
 })
 
-it('keeps a rootless Chat summary independent from its sole member and shows ungrouped native facts', async () => {
+it('shows the rootless Chat agent independently of its record and displays ungrouped native facts', async () => {
   const catalog = { ...page, sessions: [{
-    chatId, title: 'Chat display title', agentType: 'omp', originalWorkspaceName: 'Group workspace', firstRecordedAt: now,
-    records: [{ sessionId: 'only', agentType: 'pi', sessionName: 'Sole native title', originalWorkspaceName: 'Sole workspace', firstRecordedAt: now }],
+    chatId, title: 'Sole native title', agentType: 'omp', originalWorkspaceName: 'Group workspace', firstRecordedAt: now,
+    records: [{ sessionId: 'only', agentType: 'pi', displayName: 'Sole native title', originalWorkspaceName: 'Sole workspace', firstRecordedAt: now }],
   }, page.sessions[1]] }
   mockHistoryFetch(async (url: string) => {
     if (url === '/api/chats/history?page=1') return Response.json(catalog)
@@ -216,7 +275,7 @@ it('keeps a rootless Chat summary independent from its sole member and shows ung
   const user = await openHistory()
   const table = await screen.findByRole('table', { name: '历史会话目录' })
   const rows = within(table).getAllByRole('row').slice(1)
-  expect(rows[0].querySelector('[data-label="名称"]')).toHaveTextContent('Chat display title')
+  expect(rows[0].querySelector('[data-label="名称"]')).toHaveTextContent('Sole native title')
   expect(rows[0].querySelector('[data-label="agent 类型"]')).toHaveTextContent('omp')
   const member = within(within(rows[0]).getByRole('listitem'))
   expect(member.getByText('Sole native title')).toBeVisible()
@@ -256,7 +315,7 @@ it('allows ordinary sibling Resume while retaining same-native exclusion across 
   })
   const source = new FakeSessionEventSource('/api/sessions/events')
   render(<App sessionFeed={createSseSessionFeed({ eventSourceFactory: () => source })} />)
-  const current = { chatId, sessionId: 'fork-native', agentType: 'omp', business: false, cwd, online: true }
+  const current = { chatId, sessionId: 'fork-native', displayName: 'Edited version', agentType: 'omp', business: false, cwd, online: true }
   act(() => source.emit('snapshot', { sessions: [current], shutdown: { phase: 'none', serverTime: now, monitoredChatIds: [] } }))
   await openHistory()
   const [original, edited, pi] = (await screen.findAllByRole('listitem')).map(item => within(item))
@@ -330,7 +389,7 @@ it('AH31 offers actions per record, blocks Resume during retained registration a
   })
   const source = new FakeSessionEventSource('/api/sessions/events')
   const feed = createSseSessionFeed({ eventSourceFactory: () => source })
-  const current = { chatId, sessionId: 'fork-native', agentType: 'omp', cwd, online: true }
+  const current = { chatId, sessionId: 'fork-native', displayName: 'Edited version', agentType: 'omp', cwd, online: true }
   render(<App sessionFeed={feed} />)
   act(() => source.emit('snapshot', { sessions: [current], shutdown: { phase: 'none', serverTime: now, monitoredChatIds: [] } }))
   const user = await openHistory()

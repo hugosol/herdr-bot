@@ -12,7 +12,7 @@ import { NO_SHUTDOWN } from '../../src/server/shutdown/shutdownView'
  * 页面在 jsdom 里没有任何 EventSource，组件若直接依赖它就会当场失败。
  */
 function feedOf(sessions: SessionView[]): SessionFeed {
-  const snapshot: SessionFeedSnapshot = { sessions, connection: 'live', shutdown: NO_SHUTDOWN }
+  const snapshot: SessionFeedSnapshot = { historyRevision: 0, sessions, connection: 'live', shutdown: NO_SHUTDOWN }
   return { subscribe: () => () => {}, getSnapshot: () => snapshot }
 }
 
@@ -27,7 +27,7 @@ async function showSessions(sessions: SessionView[]) {
 const WORKING: SessionView = {
   chatId: '3f9c1a72-aa10-4d0e-9b11-7c2e5f8a0011',
   sessionId: 'native-working-session',
-  sessionName: '会话桥契约梳理',
+  displayName: '会话桥契约梳理',
   agentType: 'omp',
   cwd: 'E:\\Developer\\myhub\\herdr-bot',
   model: 'claude-sonnet-4-5',
@@ -38,9 +38,9 @@ const WORKING: SessionView = {
 describe('会话列表（卡片流）', () => {
   it('AH06 AH11 AH12 同组在线状态不代表可投递，轮次与工作状态分别展示', async () => {
     await showSessions([
-      { ...WORKING, sessionName: '上报中', deliverable: false, roundSequence: 7 },
-      { ...WORKING, sessionId: 'ready', sessionName: '刚接入', state: 'idle', deliverable: true, roundSequence: 0 },
-      { ...WORKING, sessionId: 'gone', sessionName: '过期', online: false, state: 'awaiting-input', deliverable: false, roundSequence: 3 },
+      { ...WORKING, displayName: '上报中', deliverable: false, roundSequence: 7 },
+      { ...WORKING, sessionId: 'ready', displayName: '刚接入', state: 'idle', deliverable: true, roundSequence: 0 },
+      { ...WORKING, sessionId: 'gone', displayName: '过期', online: false, state: 'awaiting-input', deliverable: false, roundSequence: 3 },
     ])
     for (const [name, online, delivery, state, rounds] of [
       ['上报中', '在线', '不可投递', '工作中', '7'],
@@ -70,9 +70,9 @@ describe('会话列表（卡片流）', () => {
 
   it('名称旁常驻显示 pi、omp 或未知，不根据名字或模型猜测且离线仍显示', async () => {
     await showSessions([
-      { ...WORKING, chatId: 'pi-session', agentType: 'pi', sessionName: 'omp' },
-      { ...WORKING, chatId: 'omp-session', agentType: 'omp', sessionName: 'pi', online: false },
-      { ...WORKING, chatId: 'legacy-session', agentType: undefined, sessionName: '旧版 pi', model: 'omp' },
+      { ...WORKING, chatId: 'pi-session', agentType: 'pi', displayName: 'omp' },
+      { ...WORKING, chatId: 'omp-session', agentType: 'omp', displayName: 'pi', online: false },
+      { ...WORKING, chatId: 'legacy-session', agentType: undefined, displayName: '旧版 pi', model: 'omp' },
     ])
 
     for (const [name, expected] of [['omp', 'pi'], ['pi', 'omp'], ['旧版 pi', '未知']]) {
@@ -81,19 +81,12 @@ describe('会话列表（卡片流）', () => {
     }
   })
 
-  it('会话名为空时回退为「<cwd 目录名> · <chatId 前 8 位>」', async () => {
-    const unnamed: SessionView = { ...WORKING, sessionName: undefined }
-    const blank: SessionView = {
-      ...WORKING,
-      chatId: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
-      sessionName: '   ',
-      cwd: 'E:\\Developer\\myhub\\pi-pidgin\\',
-    }
-
-    await showSessions([unnamed, blank])
-
-    const names = screen.getAllByTestId('session-name').map((node) => node.textContent)
-    expect(names).toEqual(['herdr-bot · 3f9c1a72', 'pi-pidgin · aaaaaaaa'])
+  it('原生名称缺省时直接展示服务端给出的发起名称或完整会话 ID', async () => {
+    await showSessions([
+      { ...WORKING, displayName: '发起名称' },
+      { ...WORKING, sessionId: 'unnamed-full-session-id', displayName: 'unnamed-full-session-id' },
+    ])
+    expect(screen.getAllByTestId('session-name').map(node => node.textContent)).toEqual(['发起名称', 'unnamed-full-session-id'])
   })
 
   it('model 缺省或为空时隐藏该字段', async () => {
@@ -134,6 +127,7 @@ describe('会话列表（卡片流）', () => {
     const unsynced: SessionView = {
       chatId: 'cccccccc-1111-2222-3333-444455556666',
       sessionId: 'native-unsynced',
+      displayName: 'native-unsynced',
       cwd: 'E:\\Developer\\myhub\\herdr-bot',
       online: true,
     }
@@ -151,10 +145,10 @@ describe('会话列表（卡片流）', () => {
     const waiting: SessionView = {
       ...WORKING,
       chatId: 'waiting-1',
-      sessionName: '等待会话',
+      displayName: '等待会话',
       state: 'awaiting-input',
     }
-    const offline: SessionView = { ...WORKING, chatId: 'offline-1', sessionName: '离线会话', online: false }
+    const offline: SessionView = { ...WORKING, chatId: 'offline-1', displayName: '离线会话', online: false }
 
     await showSessions([WORKING, waiting, offline])
 
@@ -198,7 +192,7 @@ describe('会话列表（卡片流）', () => {
   })
 
   it('数据源推送新快照时卡片流随之更新', async () => {
-    let snapshot: SessionFeedSnapshot = { sessions: [], connection: 'live', shutdown: NO_SHUTDOWN }
+    let snapshot: SessionFeedSnapshot = { historyRevision: 0, sessions: [], connection: 'live', shutdown: NO_SHUTDOWN }
     const listeners = new Set<() => void>()
     const feed: SessionFeed = {
       subscribe: (onChange) => {
@@ -213,12 +207,12 @@ describe('会话列表（卡片流）', () => {
     await user.click(screen.getByTestId('tab-sessions'))
     expect(screen.getByTestId('sessions-empty')).toBeVisible()
 
-    snapshot = { sessions: [WORKING], connection: 'live', shutdown: NO_SHUTDOWN }
+    snapshot = { historyRevision: 0, sessions: [WORKING], connection: 'live', shutdown: NO_SHUTDOWN }
     await act(async () => listeners.forEach((notify) => notify()))
     expect(screen.getByTestId('session-card')).toBeVisible()
     expect(screen.queryByTestId('sessions-empty')).toBeNull()
 
-    snapshot = { sessions: [], connection: 'interrupted', shutdown: NO_SHUTDOWN }
+    snapshot = { historyRevision: 0, sessions: [], connection: 'interrupted', shutdown: NO_SHUTDOWN }
     await act(async () => listeners.forEach((notify) => notify()))
     expect(screen.getByTestId('sessions-empty')).toBeVisible()
     expect(screen.queryAllByTestId('session-card')).toHaveLength(0)
@@ -228,14 +222,14 @@ describe('会话列表（卡片流）', () => {
     const offlineWaiting: SessionView = {
       ...WORKING,
       chatId: 'offline-waiting',
-      sessionName: '离线等待会话',
+      displayName: '离线等待会话',
       online: false,
       state: 'awaiting-input',
     }
     const offlineWorking: SessionView = {
       ...WORKING,
       chatId: 'offline-working',
-      sessionName: '离线工作会话',
+      displayName: '离线工作会话',
       online: false,
       state: 'working',
     }
@@ -261,27 +255,27 @@ describe('会话列表（卡片流）', () => {
     const onlineWorking: SessionView = {
       ...WORKING,
       chatId: 'online-working',
-      sessionName: '在线工作会话',
+      displayName: '在线工作会话',
       state: 'working',
     }
     const offlineWorking: SessionView = {
       ...WORKING,
       chatId: 'offline-working',
-      sessionName: '离线工作会话',
+      displayName: '离线工作会话',
       online: false,
       state: 'working',
     }
     const offlineWaiting: SessionView = {
       ...WORKING,
       chatId: 'offline-waiting',
-      sessionName: '离线等待会话',
+      displayName: '离线等待会话',
       online: false,
       state: 'awaiting-input',
     }
     const onlineUnsynced: SessionView = {
       chatId: 'online-unsynced',
       sessionId: 'native-online-unsynced',
-      sessionName: '在线未同步会话',
+      displayName: '在线未同步会话',
       cwd: 'E:\\Developer\\myhub\\herdr-bot',
       online: true,
     }

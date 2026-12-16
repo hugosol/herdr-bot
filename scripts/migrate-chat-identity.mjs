@@ -234,7 +234,6 @@ function representativeMembers(catalog) {
 function memberDisplayValue(member, key) {
   if (!member) return undefined
   switch (key) {
-    case 'title': return member.sessionName ?? member.launchTitle
     case 'agentType':
     case 'cwd': return member[key]
   }

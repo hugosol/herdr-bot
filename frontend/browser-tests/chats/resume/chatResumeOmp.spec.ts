@@ -35,6 +35,8 @@ test('OMP continuation Resume registers the actual native identity without showi
   expect(result.sessionId).toBe('continued-omp')
   expect(result.sessionFile).toBe(continued)
   expect(result.requestedSessionId).toBe('original-omp')
+  await expect(row.getByRole('cell').first()).toHaveText('Continued OMP record')
+  await expect(row.getByRole('listitem')).toHaveCount(2)
   await expect(row.getByRole('status')).toContainText('默认环境')
   await expect(row.getByRole('status')).not.toContainText('continued-omp')
   const actualConnection = fixtureChatConnection(server, { sessionId: 'continued-omp' })

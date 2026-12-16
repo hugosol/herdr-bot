@@ -37,7 +37,7 @@ function cancelled(receivedAt: number): ShutdownView {
  * 只驱动关机状态的假数据源：与会话列表同一份契约，因此页面拿到的就是观察流会给出的形状。
  */
 function shutdownFeed(initial: ShutdownView = NO_SHUTDOWN) {
-  let snapshot: SessionFeedSnapshot = { sessions: [], connection: 'live', shutdown: initial }
+  let snapshot: SessionFeedSnapshot = { historyRevision: 0, sessions: [], connection: 'live', shutdown: initial }
   const listeners = new Set<() => void>()
   const feed: SessionFeed = {
     subscribe: (onChange) => {
@@ -47,7 +47,7 @@ function shutdownFeed(initial: ShutdownView = NO_SHUTDOWN) {
     getSnapshot: () => snapshot,
   }
   const push = async (shutdown: ShutdownView, connection: ConnectionStatus = 'live') => {
-    snapshot = { sessions: [], connection, shutdown }
+    snapshot = { historyRevision: 0, sessions: [], connection, shutdown }
     await act(async () => listeners.forEach((notify) => notify()))
   }
   return { feed, push }

@@ -51,6 +51,8 @@ pub(crate) struct TaskLaunch {
 pub(crate) struct RecordedGroup {
     pub(crate) chat_id: String,
     pub(crate) is_new: bool,
+    pub(crate) session_name: Option<String>,
+    pub(crate) launch_title: Option<String>,
 }
 
 const HISTORY_VERSION: u8 = 1;
@@ -137,15 +139,49 @@ impl ForkSource {
     }
 }
 
+pub(crate) fn display_name<'a>(id: &'a str, native: Option<&'a str>, launch: Option<&'a str>) -> &'a str {
+    valid_text(native).or_else(|| valid_text(launch)).unwrap_or(id)
+}
+
+impl NativeSessionRecord {
+    fn display_name(&self) -> &str {
+        display_name(&self.session_id, self.session_name.as_deref(), self.launch_title.as_deref())
+    }
+
+    fn update_name(&mut self, reported: Option<Option<&str>>) -> bool {
+        let Some(name) = reported else { return false; };
+        if self.session_name.as_deref() == name { return false; }
+        self.session_name = name.map(str::to_owned);
+        true
+    }
+
+    fn into_group(self, chat_id: String, is_new: bool) -> RecordedGroup {
+        RecordedGroup { chat_id, is_new, session_name: self.session_name, launch_title: self.launch_title }
+    }
+}
+
 pub(crate) struct Registration<'a> {
     pub session_id: &'a str,
     pub agent_type: &'a str,
     pub cwd: &'a str,
-    pub session_name: Option<&'a str>,
+    pub session_name: Option<Option<&'a str>>,
     pub session_file: Option<&'a str>,
 }
 
 impl Catalog {
+    fn selected_index(&self, chat_id: &str, agent: &str, session_id: &str) -> io::Result<Option<usize>> {
+        let mut records = self.sessions.iter().enumerate().filter(|(_, record)| record.session_id == session_id && record.agent_type == agent);
+        let Some((index, record)) = records.next() else { return Ok(None); };
+        if records.next().is_some() {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "duplicate native identity in ordinary history"));
+        }
+        if record.chat_id.as_deref() != Some(chat_id) { return Ok(None); }
+        if self.chats.iter().filter(|chat| chat.chat_id == chat_id).count() != 1 {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "native record has no unique Chat group in ordinary history"));
+        }
+        Ok(Some(index))
+    }
+
     fn group(&mut self, agent: &str, session: &str, sources: &[ForkSource], now: u64) -> io::Result<Option<String>> {
         let roots = self.chats.iter().filter_map(|chat| {
             let root = chat.root.as_ref().filter(|root| root.agent_type == agent)?;
@@ -209,7 +245,7 @@ pub(crate) struct HistorySelection {
     pub cwd: Option<String>,
     pub session_file: Option<String>,
     pub startup_identity_path: Option<String>,
-    pub display_title: Option<String>,
+    pub display_title: String,
     pub source_task_id: Option<String>,
     pub(crate) launch_options: Option<LaunchOptions>,
 }
@@ -279,35 +315,38 @@ impl History {
     }
 
     pub(crate) fn selection(&self, selector: &RecordSelector) -> io::Result<Option<HistorySelection>> {
-        let catalog = self.read()?;
-        let mut records = catalog.sessions.into_iter().filter(|record| record.session_id == selector.session_id && record.agent_type == selector.agent_type);
-        let Some(record) = records.next() else { return Ok(None); };
-        if records.next().is_some() {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "duplicate native identity in ordinary history"));
-        }
-        let Some(chat_id) = record.chat_id.filter(|chat| chat == &selector.chat_id) else { return Ok(None); };
-        let mut groups = catalog.chats.iter().filter(|chat| chat.chat_id == chat_id);
-        if groups.next().is_none() || groups.next().is_some() {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "native record has no unique Chat group in ordinary history"));
-        }
-        Ok(Some(HistorySelection { chat_id, session_id: record.session_id,
+        let mut catalog = self.read()?;
+        let Some(index) = catalog.selected_index(&selector.chat_id, &selector.agent_type, &selector.session_id)? else { return Ok(None); };
+        let record = catalog.sessions.swap_remove(index);
+        let display_title = record.display_name().to_owned();
+        Ok(Some(HistorySelection { chat_id: record.chat_id.expect("selected group"), session_id: record.session_id,
             cwd: record.cwd, session_file: record.session_file, startup_identity_path: record.startup_identity_path,
-            display_title: record.session_name.or(record.launch_title),
+            display_title,
             source_task_id: record.source_task_id, launch_options: record.launch_options }))
     }
 
     
 
+    // Heartbeats and exact Resume may refresh the name, never the saved location or launch facts.
+    pub(crate) fn refresh_name(&self, chat_id: &str, agent: &str, session_id: &str, name: Option<Option<&str>>) -> io::Result<Option<RecordedGroup>> {
+        self.files.with(std::slice::from_ref(&self.file), |access| {
+            let mut catalog = self.read_scoped(access)?;
+            let Some(index) = catalog.selected_index(chat_id, agent, session_id)? else { return Ok(None); };
+            if catalog.sessions[index].update_name(name) { self.save(access, &catalog)?; }
+            Ok(Some(catalog.sessions.swap_remove(index).into_group(chat_id.to_owned(), false)))
+        })?
+    }
+
     pub(crate) fn record_zone(&self, native: &crate::herdr::NativeSession, agent_type: &str,
-        native_name: Option<&str>, launch: &TaskLaunch, sources: &[ForkSource],
+        native_name: Option<Option<&str>>, launch: &TaskLaunch, sources: &[ForkSource],
     ) -> io::Result<Option<RecordedGroup>> {
         self.record(Registration { session_id: &native.session_id, session_name: native_name,
             agent_type, cwd: &native.cwd, session_file: native.session_file.as_deref(),
             }, sources, Some(launch), native.startup_identity_path.as_deref(), None)
     }
 
-    pub(crate) fn register(&self, registration: Registration<'_>, sources: &[ForkSource]) -> io::Result<Option<String>> {
-        self.record(registration, sources, None, None, None).map(|group| group.map(|group| group.chat_id))
+    pub(crate) fn register(&self, registration: Registration<'_>, sources: &[ForkSource]) -> io::Result<Option<RecordedGroup>> {
+        self.record(registration, sources, None, None, None)
     }
 
     pub(crate) fn record_restore(&self, registration: Registration<'_>, selected: &RecordSelector) -> io::Result<Option<RecordedGroup>> {
@@ -367,7 +406,7 @@ impl History {
                 changed |= update(&mut record.cwd, Some(cwd));
             }
             if !anchored { changed |= update(&mut record.session_file, session_file); }
-            changed |= update(&mut record.session_name, session_name);
+            changed |= record.update_name(session_name);
             let launch = launch.filter(|_| record.launch_options.is_none());
             if let Some(launch) = launch {
                 update(&mut record.source_task_id, Some(&launch.task_id));
@@ -380,12 +419,6 @@ impl History {
             if let Some(chat) = chat_id.as_ref().and_then(|id| catalog.chats.iter_mut().find(|chat| &chat.chat_id == id)) {
                 // A first fork may seed display facts, but only the root can refresh them.
                 if is_new || chat.root.as_ref().is_some_and(|root| root.agent_type == agent_type && root.session_id == session_id) {
-                    let title = if is_new || launch.is_some() || chat.title.is_none() {
-                        record.session_name.as_deref().or(record.launch_title.as_deref())
-                    } else {
-                        session_name
-                    };
-                    changed |= update(&mut chat.title, title);
                     changed |= update(&mut chat.agent_type, Some(&record.agent_type));
                     changed |= update(&mut chat.cwd, record.cwd.as_deref());
                     if is_new || launch.is_some() {
@@ -398,7 +431,10 @@ impl History {
                 }
             }
             if changed { self.save(access, &catalog)?; }
-            Ok(chat_id.map(|chat_id| RecordedGroup { chat_id, is_new }))
+            Ok(chat_id.map(|chat_id| {
+                let index = index.unwrap_or(catalog.sessions.len() - 1);
+                catalog.sessions.swap_remove(index).into_group(chat_id, is_new)
+            }))
         })?
     }
 
@@ -457,8 +493,7 @@ struct GroupView<'a> {
     root: Option<&'a SessionIdentity>,
     #[serde(skip_serializing_if = "Option::is_none")]
     memo: Option<&'a str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    title: Option<&'a str>,
+    title: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     agent_type: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -480,6 +515,7 @@ struct SessionView<'a> {
     agent_type: &'a str,
     cwd: Option<&'a str>,
     session_name: Option<&'a str>,
+    display_name: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     launch_title: Option<&'a str>,
     first_recorded_at: u64,
@@ -520,18 +556,24 @@ pub(crate) async fn get_history(state: &AppState, query: HistoryQuery) -> Result
     let rows = &rows[first..(first + PAGE_SIZE).min(total)];
     let mut sessions = Vec::with_capacity(rows.len());
     for (chat, records, first_recorded_at) in rows {
-        let (title, agent_type, cwd, source_task_id, launch_options) = match chat {
-            Some(chat) => (chat.title.as_deref(), chat.agent_type.as_deref(), chat.cwd.as_deref(),
+        let (agent_type, cwd, source_task_id, launch_options) = match chat {
+            Some(chat) => (chat.agent_type.as_deref(), chat.cwd.as_deref(),
                 chat.source_task_id.as_deref(), chat.launch_options.as_ref()),
             None => {
                 let record = records[0];
-                (record.session_name.as_deref().or(record.launch_title.as_deref()), Some(record.agent_type.as_str()),
+                (Some(record.agent_type.as_str()),
                     record.cwd.as_deref(), record.source_task_id.as_deref(), record.launch_options.as_ref())
             }
         };
         let mut record_views = Vec::with_capacity(records.len());
+        let mut latest = None;
         for record in records {
+            let display_name = record.display_name();
+            if latest.is_none_or(|(time, _)| record.first_recorded_at >= time) {
+                latest = Some((record.first_recorded_at, display_name));
+            }
             record_views.push(SessionView {
+                display_name,
                 session_id: &record.session_id, agent_type: &record.agent_type, cwd: record.cwd.as_deref(),
                 session_name: record.session_name.as_deref(), launch_title: record.launch_title.as_deref(),
                 first_recorded_at: record.first_recorded_at,
@@ -542,7 +584,11 @@ pub(crate) async fn get_history(state: &AppState, query: HistoryQuery) -> Result
         sessions.push(GroupView {
             chat_id: chat.map(|chat| chat.chat_id.as_str()), root: chat.and_then(|chat| chat.root.as_ref()),
             memo: chat.and_then(|chat| chat.memo.as_deref()), first_recorded_at: *first_recorded_at,
-            title, agent_type, cwd, source_task_id, launch_options,
+            title: latest.map(|(_, name)| name).unwrap_or_else(|| {
+                let chat = chat.expect("only a saved Chat can have no sessions");
+                valid_text(chat.title.as_deref()).unwrap_or(&chat.chat_id)
+            }),
+            agent_type, cwd, source_task_id, launch_options,
             name_from_zone: chat.and_then(|chat| chat.name_from_zone),
             records: record_views,
         });

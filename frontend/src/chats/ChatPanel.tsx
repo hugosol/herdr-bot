@@ -9,7 +9,7 @@ import type { SessionFeed } from '../sessions/sessionFeed'
 import { useSessionFeedSnapshot } from '../sessions/useSessionFeed'
 import { fetchChatHistory, saveChatMemo, type HistoryChat, type HistoryPage, type NativeRecordSelector, type NativeSessionRecord } from '../controllers/chatController'
 
-type HistoryState = { kind: 'loading' } | ({ kind: 'loaded' } & HistoryPage) | { kind: 'error' }
+type HistoryState = { kind: 'loading' } | ({ kind: 'loaded'; refreshFailed?: boolean } & HistoryPage) | { kind: 'error' }
 
 function HistoryMemo({ chatId, title, initialMemo }: { chatId: string; title: string; initialMemo?: string }) {
   const [memo, setMemo] = useState(initialMemo)
@@ -62,7 +62,7 @@ type HistoryLaunch =
 function matchesHistory(chat: HistoryChat, search: string) {
   const includes = (text?: string | null) => text?.toLocaleLowerCase().includes(search)
   return includes(chat.title) || includes(chat.chatId) ||
-    chat.records.some(record => includes(record.sessionName) || includes(record.launchTitle) ||
+    chat.records.some(record => includes(record.displayName) || includes(record.launchTitle) ||
       includes(record.sessionId))
 }
 
@@ -85,9 +85,12 @@ function HistoryPanel({ feed, chatId }: { feed: SessionFeed; chatId?: string }) 
       .then((body) => {
         if (!controller.signal.aborted) setState({ kind: 'loaded', ...body })
       })
-      .catch(() => { if (!controller.signal.aborted) setState({ kind: 'error' }) })
+      .catch(() => {
+        if (controller.signal.aborted) return
+        setState(previous => previous.kind === 'loaded' ? { ...previous, refreshFailed: true } : { kind: 'error' })
+      })
     return () => controller.abort()
-  }, [page, chatId])
+  }, [page, chatId, snapshot.historyRevision])
 
   // Filter only the loaded page. Keep hidden rows mounted so memo drafts and Resume results survive a search.
   const search = query.trim().toLocaleLowerCase()
@@ -105,8 +108,9 @@ function HistoryPanel({ feed, chatId }: { feed: SessionFeed; chatId?: string }) 
     />}
     {state.kind === 'loading' ? <p role="status">正在读取历史会话…</p> : null}
     {state.kind === 'error' ? <p role="alert">读取历史会话失败，未确认历史数据。请退出后重新进入历史视图。</p> : null}
+    {state.kind === 'loaded' && state.refreshFailed && <p role="alert">刷新历史会话失败，当前显示的是上次读取的结果。</p>}
     {state.kind === 'loaded' && pagination && <HistoryToolbar
-      search={state.sessions.length ? { label: '筛选本页', placeholder: '名称、工作区或 ID', value: query, onChange: setQuery } : undefined}
+      search={state.sessions.length ? { label: '筛选本页', placeholder: '名称或 ID', value: query, onChange: setQuery } : undefined}
       count={matches ? '本页匹配 ' + matches.size + ' 条' : undefined}
       pagination={pagination}
     />}
@@ -115,11 +119,8 @@ function HistoryPanel({ feed, chatId }: { feed: SessionFeed; chatId?: string }) 
     {state.kind === 'loaded' && state.sessions.length > 0 ? <table className="history-table history-table--chat" aria-label="历史会话目录" hidden={matches?.size === 0}>
       <thead><tr><th scope="col">名称</th><th scope="col">agent 类型</th><th scope="col">首次收录时间</th><th scope="col">备忘</th><th scope="col">原生会话记录</th></tr></thead>
       <tbody>{state.sessions.map((chat) => {
-        const { chatId } = chat
+        const { chatId, title: name } = chat
         const ungrouped = chatId === undefined ? chat.records[0] : undefined
-        const name = chatId === undefined
-          ? ungrouped?.sessionName || ungrouped?.launchTitle || '未分组'
-          : chat.title || chatId
         const agent = chat.agentType ?? ungrouped?.agentType
         const agentLabel = agent === 'omp' || agent === 'pi' ? agent : '—'
         return <tr hidden={matches !== null && !matches.has(chat)} key={chatId ?? JSON.stringify([ungrouped?.agentType, ungrouped?.sessionId])}>
@@ -129,13 +130,13 @@ function HistoryPanel({ feed, chatId }: { feed: SessionFeed; chatId?: string }) 
           <td data-label="备忘">{chatId === undefined ? '—' : <HistoryMemo chatId={chatId} title={name} initialMemo={chat.memo} />}</td>
           <td className="history-native" data-label="原生会话记录"><div>
             {chat.records.length === 0 ? '尚无原生会话记录' : <ul className="history-records" aria-label="原生会话记录">{chat.records.map((record) => {
-              const { sessionId, agentType, sessionName, launchTitle, cwd, firstRecordedAt, sessionFile, sourceTaskId, launchOptions } = record
+              const { sessionId, agentType, displayName, cwd, firstRecordedAt, sessionFile, sourceTaskId, launchOptions } = record
               const sameSession = registered.find(current => current.agentType === agentType && current.sessionId === sessionId)
               const selector: NativeRecordSelector | null = chatId !== undefined && (agentType === 'omp' || agentType === 'pi')
                 ? { chatId, sessionId, agentType } : null
               return <li key={JSON.stringify([agentType, sessionId])}>
                 <div className="history-record__heading">
-                  {(sessionName ?? launchTitle) && <strong>{sessionName ?? launchTitle}</strong>}
+                  <strong>{displayName}</strong>
                   <div className="history-record__time">{agentType} · <RecordedAt at={firstRecordedAt} /></div>
                 </div>
                 {cwd && <div className="history-record__path">{cwd}</div>}

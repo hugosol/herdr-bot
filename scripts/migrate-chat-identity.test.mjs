@@ -227,7 +227,7 @@ test('unmarked version 1 fills display fields from one earliest member, not a mi
   assertUnchanged(f)
   assert.equal(success(apply(f)).outcome, 'migrated')
   assert.deepEqual(JSON.parse(readFileSync(f.history, 'utf8')), { version: 1, sessions, chats: [
-    { chatId: 'group', firstRecordedAt: 100, root: detachedRoot, title: 'earliest launch title', agentType: 'pi' },
+    { chatId: 'group', firstRecordedAt: 100, root: detachedRoot, title: null, agentType: 'pi' },
   ] })
 })
 

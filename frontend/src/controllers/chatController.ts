@@ -621,7 +621,8 @@ export type NativeSessionRecord = {
   sessionId: string
   agentType: string
   cwd: string | null
-  sessionName: string | null
+  displayName: string
+  sessionName?: string | null
   launchTitle?: string
   firstRecordedAt: number
   sessionFile?: string
@@ -649,7 +650,7 @@ export type HistoryLaunchOptions = {
 export type HistoryChat = {
   chatId?: string
   root?: Pick<NativeSessionRecord, 'agentType' | 'sessionId'>
-  title?: string | null
+  title: string
   agentType?: string | null
   cwd?: string | null
   sourceTaskId?: string | null

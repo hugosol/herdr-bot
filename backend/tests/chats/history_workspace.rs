@@ -71,6 +71,41 @@ async fn wait_identities(server: &TestServer, expected: &[&str]) -> Value {
     }
 }
 #[tokio::test]
+async fn tab_uses_the_selected_name_at_open_and_resume_refreshes_the_same_session() {
+    let root = TempDir::new("name-sync");
+    let herdr = HerdrFixture::new("name-sync");
+    let config = config(&root, &herdr);
+    let server = start(&config).await;
+    let zones = post(&server, "/api/zones", json!({"id":root.path(),"path":root.path()})).await;
+    let tasks = post(&server, "/api/tasks", json!({"name":"Demo","chatName":"Launch name","agent":"pi","model":"default","thinking":"default","prompt":""})).await;
+    let id = "native-named";
+    native(&herdr, &root, id);
+    create_chat(&server, zones["zones"][0]["id"].as_str().unwrap(), tasks["tasks"][0]["id"].as_str().unwrap()).await;
+    let chat = herdr.chat_registration(id);
+    let mut feed = common::sse::SseConnection::open(server.addr(), "/api/sessions/events", &[]).await;
+    assert_eq!(feed.next_event("snapshot").await.json()["sessions"][0]["displayName"], "Launch name");
+    for (name, expected) in [(json!("Temporary"), "Temporary"), (Value::Null, "Launch name"), (json!("Last known"), "Last known")] {
+        assert_eq!(chat.event(server.addr(), "heartbeat", Some(json!({"sessionName":name}))).await.status, 200);
+        let history = get(&server, "/api/chats/history").await;
+        assert_eq!(history["sessions"][0]["title"], expected);
+        assert_eq!(history["sessions"][0]["records"][0]["displayName"], expected);
+        assert_eq!(history["sessions"][0]["records"][0]["launchTitle"], "Launch name");
+    }
+    clear(&server, &chat).await;
+    herdr.set_behavior(json!({"native_session":{"agent":"pi","source":"herdr:pi","kind":"id","value":id},
+        "native_cwd":root.path(),"session_name":"Reported at Resume"}));
+    let result = post(&server, "/api/chats/resume", chat.selection(id, "pi")).await;
+    assert_eq!(result["outcome"], "restored");
+    let history = get(&server, "/api/chats/history").await;
+    assert_eq!(history["sessions"][0]["title"], "Reported at Resume");
+    let mut current = common::sse::SseConnection::open(server.addr(), "/api/sessions/events", &[]).await;
+    assert_eq!(current.next_event("snapshot").await.json()["sessions"][0]["displayName"], "Reported at Resume");
+    let calls = herdr.calls();
+    let labels: Vec<_> = calls.iter().filter(|call| call["kind"] == "tab_create").map(|call| call["label"].as_str().unwrap()).collect();
+    assert_eq!(labels, ["Launch name", "Last known"]);
+}
+
+#[tokio::test]
 async fn ah19_normal_launch_and_connect_keep_identity_without_location() {
     let root = TempDir::new("normal collection identities");
     let herdr = HerdrFixture::new("normal-collection-identities");
@@ -114,10 +149,10 @@ async fn ah19_normal_launch_and_connect_keep_identity_without_location() {
     let disk: Value = serde_json::from_slice(&std::fs::read(&config.sessions.history_file).unwrap()).unwrap();
     let managed = disk["chats"].as_array().unwrap().iter().find(|chat| chat["chatId"] == first.chat_id).unwrap();
     let manual = disk["chats"].as_array().unwrap().iter().find(|chat| chat["chatId"] == external.chat_id).unwrap();
-    assert_eq!(managed["title"], "Same name");
+    assert!(managed.get("title").is_none());
     assert_eq!(managed["launchOptions"], group["launchOptions"]);
     assert_eq!(managed["sourceTaskId"], task);
-    assert_eq!(manual["title"], "Same name");
+    assert!(manual.get("title").is_none());
     assert!(manual.get("originalWorkspaceId").is_none());
     assert!(manual.get("launchOptions").is_none());
     assert_eq!(herdr.tabs().last().unwrap()["workspace"], "w-other");
@@ -131,7 +166,7 @@ async fn ah19_normal_launch_and_connect_keep_identity_without_location() {
         else { assert!(row.get("memo").is_none()); }
         assert!(row["records"][0].get("originalWorkspaceId").is_none());
         assert_eq!(row["records"][0]["sessionId"], if row["chatId"] == second.chat_id { "native-full-002" } else if row["chatId"] == external.chat_id { "other-native-same-title" } else { "native-full-001" });
-        assert_eq!(row["title"], "Same name");
+        assert_eq!(row["title"], if row["chatId"] == first.chat_id { "Fork title" } else { "Same name" });
         assert_eq!(row["cwd"], json!(root.path()));
         assert_eq!(row["agentType"], "pi");
         if row["chatId"] == first.chat_id {
@@ -237,7 +272,7 @@ async fn migrated_history_remains_readable_and_resumable_without_rewriting() {
     std::fs::write(&config.sessions.history_file, &migrated).unwrap();
     let before = wait_identities(&server, &["migrated-chat"]).await;
     let group = &before["sessions"][0];
-    assert_eq!(group["title"], "Independent group name");
+    assert_eq!(group["title"], "Different title");
     assert_eq!(group["agentType"], "omp");
     assert_eq!(group["cwd"], json!(herdr.path()));
     assert_eq!(group["sourceTaskId"], "removed-task");

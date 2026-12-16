@@ -8,7 +8,7 @@ function wireSession(chatId: string, overrides: Record<string, unknown> = {}) {
   return {
     chatId,
     sessionId: `native-${chatId}`,
-    sessionName: `会话 ${chatId}`,
+    displayName: `会话 ${chatId}`,
     cwd: 'E:\\Developer\\myhub\\herdr-bot',
     model: 'claude-sonnet-4-5',
     online: true,
@@ -122,24 +122,25 @@ describe('SSE 数据源接线', () => {
       snapshot({
         sessions: [
           // state 缺省：视图里就没有 state（界面据此显示中性占位「状态同步中…」）。
-          { chatId: 'a', sessionId: 'native-a', cwd: 'E:\\a', online: true },
+          { chatId: 'a', sessionId: 'native-a', displayName: 'native-a', cwd: 'E:\\a', online: true },
           // online 缺省按离线处理；非法状态值当作未知，不写进视图。
-          { chatId: 'b', sessionId: 'native-b', cwd: 'E:\\b', state: 'paused' },
-          // 可空字段原样带过（空白会话名由界面回退显示，数据源不做展示层加工）。
-          { chatId: 'c', sessionId: 'native-c', cwd: 'E:\\c', online: false, sessionName: '  ', model: 'claude-sonnet-4-5', state: 'idle' },
+          { chatId: 'b', sessionId: 'native-b', displayName: 'native-b', cwd: 'E:\\b', state: 'paused' },
+          // 明确清空原生名称后，保留服务端给出的显示名称。
+          { chatId: 'c', sessionId: 'native-c', displayName: '发起名称', cwd: 'E:\\c', online: false, sessionName: null, model: 'claude-sonnet-4-5', state: 'idle' },
         ],
       }),
     )
 
     expect(feed.getSnapshot().sessions).toEqual([
-      { chatId: 'a', sessionId: 'native-a', cwd: 'E:\\a', online: true },
-      { chatId: 'b', sessionId: 'native-b', cwd: 'E:\\b', online: false },
+      { chatId: 'a', sessionId: 'native-a', displayName: 'native-a', cwd: 'E:\\a', online: true },
+      { chatId: 'b', sessionId: 'native-b', displayName: 'native-b', cwd: 'E:\\b', online: false },
       {
         chatId: 'c',
         sessionId: 'native-c',
         cwd: 'E:\\c',
         online: false,
-        sessionName: '  ',
+        displayName: '发起名称',
+        sessionName: null,
         model: 'claude-sonnet-4-5',
         state: 'idle',
       },
@@ -154,6 +155,8 @@ describe('SSE 数据源接线', () => {
     source.emitRaw('snapshot', '{ 这不是 JSON')
     // 视图缺必需字段：整帧不认（这里补上合法的关机状态，让被拒的原因确实是这一行会话）。
     source.emit('snapshot', snapshot({ sessions: [wireSession('b', { cwd: undefined })] }))
+    source.emit('snapshot', snapshot({ sessions: [wireSession('b', { displayName: undefined })] }))
+    source.emit('upsert', { session: wireSession('a', { displayName: null }) })
     source.emit('upsert', { session: wireSession('b', { chatId: undefined }) })
     source.emit('remove', { sessionId: 'native-a' })
     source.emitRaw('upsert', 'null')

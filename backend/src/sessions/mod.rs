@@ -4,7 +4,7 @@
 //! `heartbeat` / `state` / `unregister`）都发到同一条 `POST /api/sessions/events`，
 //! 服务端把它们写进**进程内**的会话表，并在同一把锁内把浏览器可见的变化发布给订阅者
 //! （当前登记的读路径只做只读转发，不重放、不落盘，herdr-bot 重启即清空）。
-//! 另由 [`crate::chats::history`] 为通过协议与来源校验的 register 保存持久元数据；历史不恢复当前登记或关机意图。
+//! 另由 [`crate::chats::history`] 保存登记元数据和后续上报的原生名称；历史不恢复当前登记或关机意图。
 //!
 //! 每个原生身份（agent 类型与 session ID）同时最多有一条登记；同一 Chat 最多一条业务登记。
 //! 原生身份切换、注销或过期结束旧登记，不转移其 token，也不清除持久 Chat 角色。
@@ -149,7 +149,8 @@ pub struct SessionView {
     pub business: bool,
     /// 当前原生会话身份，来自扩展上报的 `sessionId`。
     pub session_id: String,
-    /// 会话名，来自注册快照；为空即省略。
+    pub display_name: String,
+    /// 最近一次确认的原生名称，未命名时省略。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session_name: Option<String>,
     /// 原生 harness 类型。
@@ -190,6 +191,7 @@ struct SessionRow {
     session_id: String,
     cwd: String,
     session_name: Option<String>,
+    launch_title: Option<String>,
     agent_type: String,
     session_file: Option<String>,
     model: Option<String>,
@@ -217,6 +219,7 @@ impl SessionRow {
             business: self.business,
             session_id: self.session_id.clone(),
             session_name: self.session_name.clone(),
+            display_name: crate::chats::history::display_name(&self.session_id, self.session_name.as_deref(), self.launch_title.as_deref()).to_owned(),
             agent_type: self.agent_type.clone(),
             cwd: self.cwd.clone(),
             model: self.model.clone(),

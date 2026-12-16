@@ -199,6 +199,8 @@ async fn session_identity_fork_groups_explicit_retry_allocates_only_the_first_sa
     clock.0.store(1_700_000_003_000, Ordering::SeqCst);
     let failed = chat.event(server.addr(), "session", Some(update("Rejected update"))).await;
     denied(&failed, 500, "history-save-failed");
+    let rejected = chat.event(server.addr(), "heartbeat", Some(json!({"sessionName":"Rejected beat"}))).await;
+    denied(&rejected, 500, "history-save-failed");
     let before = history(&server).await;
     assert_eq!(before["sessions"][0]["records"][0]["sessionName"], "First saved");
     drop(blocked);
@@ -210,7 +212,7 @@ async fn session_identity_fork_groups_explicit_retry_allocates_only_the_first_sa
     assert_eq!(after["sessions"], json!([{
         "chatId":chat.chat_id, "firstRecordedAt":1_700_000_002_000u64, "root":{"agentType":"omp","sessionId":"native-id"},
         "title":"Recovered update", "agentType":"omp", "cwd":"C:/literal/project",
-        "records":[{"sessionId":"native-id","sessionName":"Recovered update","agentType":"omp","cwd":"C:/literal/project","firstRecordedAt":1_700_000_002_000u64}]
+        "records":[{"sessionId":"native-id","sessionName":"Recovered update","displayName":"Recovered update","agentType":"omp","cwd":"C:/literal/project","firstRecordedAt":1_700_000_002_000u64}]
     }]));
 }
 

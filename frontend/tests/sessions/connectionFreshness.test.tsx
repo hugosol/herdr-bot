@@ -12,7 +12,7 @@ function session(chatId: string, sessionName: string, rest: Partial<SessionView>
   return {
     chatId,
     sessionId: `native-${chatId}`,
-    sessionName,
+    displayName: sessionName,
     cwd: 'E:\\Developer\\myhub\\herdr-bot',
     online: true,
     state: 'idle',
@@ -24,7 +24,7 @@ function session(chatId: string, sessionName: string, rest: Partial<SessionView>
  * 可变数据源：既能推送新的会话集合，也能推送连接状态，用来观察断线降级与重连收敛。
  */
 function liveFeed(sessions: SessionView[]) {
-  let snapshot: SessionFeedSnapshot = { sessions, connection: 'live', shutdown: NO_SHUTDOWN }
+  let snapshot: SessionFeedSnapshot = { historyRevision: 0, sessions, connection: 'live', shutdown: NO_SHUTDOWN }
   const listeners = new Set<() => void>()
   const feed: SessionFeed = {
     subscribe: (onChange) => {
@@ -34,7 +34,7 @@ function liveFeed(sessions: SessionView[]) {
     getSnapshot: () => snapshot,
   }
   const push = async (next: SessionView[], connection: ConnectionStatus = 'live') => {
-    snapshot = { sessions: next, connection, shutdown: NO_SHUTDOWN }
+    snapshot = { historyRevision: 0, sessions: next, connection, shutdown: NO_SHUTDOWN }
     await act(async () => listeners.forEach((notify) => notify()))
   }
   return { feed, push }
