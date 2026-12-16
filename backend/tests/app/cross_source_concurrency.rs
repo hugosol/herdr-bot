@@ -43,6 +43,7 @@ async fn creation(server: &TestServer, path: &str) -> Value {
 }
 async fn create_pending(server: &TestServer, fixture: &HerdrFixture, zone: &str, task: &str) -> String {
     let preview = post(server, "/api/chats/preview", json!({"zone":zone,"taskId":task})).await;
+    let offset = fixture.calls().len();
     let accepted = post(server, "/api/chats", json!({"zone":zone,"taskId":task,"chatNo":preview["chatNo"],"input":"/settings"})).await;
     let path = format!("/api/chats/{}", accepted["id"].as_str().unwrap());
     tokio::time::timeout(Duration::from_secs(5), async {
@@ -50,9 +51,7 @@ async fn create_pending(server: &TestServer, fixture: &HerdrFixture, zone: &str,
             let view = creation(server, &path).await;
             assert_ne!(view["stage"], "failed", "{view}");
             assert_eq!(view["inputSubmitted"], false, "{view}");
-            if view["agentName"].is_string() && fixture.calls().iter().any(|call| {
-                call["kind"] == "agent_get" && call["target"] == view["agentName"]
-            }) { break; }
+            if fixture.calls()[offset..].iter().any(|call| call["kind"] == "agent_get") { break; }
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     }).await.expect("this Chat's identity query reaches the external gate before input");
@@ -80,8 +79,7 @@ async fn cross_source_write_failures_preserve_keep_alive_monitoring_and_countdow
         let root = TempDir::new("cross-source-intent");
         let fixture = HerdrFixture::new("cross-source-herdr");
         let mut config = common::config(Path::new("unused.bat"), root.path());
-        config.herdr.executable = fixture.executable().to_path_buf();
-        config.herdr.workspace_name = "bot-playground".into();
+        config.agent_host = crate::common::tui(fixture.executable());
         config.zones.registry_file = root.path().join("zones.json");
         config.tasks.storage_file = root.path().join("tasks.json");
         config.sessions.history_file = root.path().join("history.json");

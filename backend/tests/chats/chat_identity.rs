@@ -27,10 +27,7 @@ fn config_with(herdr: &HerdrFixture, storage_dir: &TempDir) -> herdr_bot::Config
     let mut config = common::config(&script, &operations);
     config.zones.registry_file = storage_dir.path().join("zones.json");
     config.tasks.storage_file = storage_dir.path().join("tasks.json");
-    config.herdr = herdr_bot::HerdrConfig {
-        executable: herdr.executable().to_path_buf(),
-        ..herdr_bot::HerdrConfig::new("bot-playground")
-    };
+    config.agent_host = crate::common::tui(herdr.executable());
     config
 }
 
@@ -457,12 +454,8 @@ async fn each_agent_keeps_its_native_storage_selection_without_allocating_direct
         .await;
         let task_id = task["id"].as_str().expect("Task标识");
         let finished = create_succeeded(&server, &zone_path, task_id, "独立任务").await;
-        names.push(
-            finished["agentName"]
-                .as_str()
-                .expect("必须记录控制别名")
-                .to_string(),
-        );
+        let input = calls_of_kind(&herdr, "connect_input").into_iter().find(|c| c["chatId"] == finished["chatId"]).unwrap();
+        names.push(input["target"].as_str().unwrap().to_owned());
     }
 
     let starts = calls_of_kind(&herdr, "agent_start");
@@ -523,17 +516,14 @@ async fn two_creations_in_one_zone_are_distinct_objects_under_the_same_display_n
     );
     assert_ne!(tabs[0]["tab_id"], tabs[1]["tab_id"], "Tab 对象不得复用");
     assert_ne!(tabs[0]["pane_id"], tabs[1]["pane_id"], "初始 Pane 不得复用");
-    assert_eq!(first["tabId"], tabs[0]["tab_id"]);
-    assert_eq!(first["paneId"], tabs[0]["pane_id"]);
-    assert_eq!(second["tabId"], tabs[1]["tab_id"]);
-    assert_eq!(second["paneId"], tabs[1]["pane_id"]);
+    assert_ne!(first["chatId"], second["chatId"]);
 
     let starts = calls_of_kind(&herdr, "agent_start");
     assert_eq!(starts.len(), 2, "每个 Chat 必须独立启动 agent");
     assert_ne!(starts[0]["name"], starts[1]["name"], "控制别名不得互相覆盖");
     assert_ne!(starts[0]["pane"], starts[1]["pane"], "不得复用已有 Pane");
-    assert_eq!(first["agentName"], starts[0]["name"]);
-    assert_eq!(second["agentName"], starts[1]["name"]);
+    assert_eq!(starts[0]["pane"], tabs[0]["pane_id"]);
+    assert_eq!(starts[1]["pane"], tabs[1]["pane_id"]);
     for start in &starts {
         let alias = start["name"].as_str().expect("控制别名是字符串");
         assert!(
@@ -638,8 +628,7 @@ async fn same_name_creations_receive_their_own_configuration_and_input() {
         .find(|start| start["agent_kind"] == "pi")
         .expect("必须启动 Pi");
     assert_ne!(omp_start["name"], pi_start["name"], "别名不得互相覆盖");
-    assert_eq!(omp_finished["agentName"], omp_start["name"]);
-    assert_eq!(pi_finished["agentName"], pi_start["name"]);
+    assert_ne!(omp_finished["chatId"], pi_finished["chatId"]);
 
     let omp_args = string_args(omp_start);
     assert_eq!(
@@ -868,8 +857,6 @@ async fn editing_and_deleting_a_task_does_not_touch_an_existing_chat() {
     let after = creation(&server, creation_id).await;
     assert_eq!(after["stage"], "succeeded");
     assert_eq!(after["name"], finished["name"]);
-    assert_eq!(after["tabId"], finished["tabId"]);
-    assert_eq!(after["paneId"], finished["paneId"]);
-    assert_eq!(after["agentName"], finished["agentName"]);
+    assert_eq!(after["chatId"], finished["chatId"]);
     assert_eq!(after["inputSubmitted"], true);
 }

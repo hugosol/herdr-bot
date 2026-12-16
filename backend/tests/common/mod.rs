@@ -390,6 +390,27 @@ pub fn test_metadata_file() -> PathBuf {
     METADATA.path().join("options.toml")
 }
 
+pub fn official_host(active: &str, workspace: &str, executable: &Path, core: &Path) -> herdr_bot::config::AgentHostConfig {
+    let config = if active == "app" {
+        serde_json::json!({"workspace_name":workspace,"app_executable":executable,"core_executable":core})
+    } else {
+        serde_json::json!({"workspace_name":workspace,"executable":executable})
+    };
+    let entry = repo_fixtures_dir().parent().unwrap().join(format!("agent-host/{active}.mts"));
+    serde_json::from_value(serde_json::json!({"active": active,"implementations":{(active):{"entry":entry,"config":config}}})).unwrap()
+}
+
+pub fn tui(executable: &Path) -> herdr_bot::config::AgentHostConfig {
+    official_host("tui", "bot-playground", executable, executable)
+}
+
+pub fn host_executable(config: &herdr_bot::Config) -> &Path {
+    let host = &config.agent_host;
+    let settings = &host.implementations[&host.active].config;
+    Path::new(settings.get("executable").or_else(|| settings.get("app_executable"))
+        .and_then(toml::Value::as_str).unwrap_or_default())
+}
+
 /// 与 [`config`] 同形，但显式指定关机倒计时秒数。
 pub fn config_with_countdown(
     script: &Path,
@@ -439,10 +460,8 @@ pub fn config_with_countdown(
             metadata_file: test_metadata_file(),
             ..herdr_bot::TasksConfig::default()
         },
-        // 目标 Herdr Workspace 必须显式；不需要创建 Chat 的用例取一个固定的合法名称。
-        herdr: herdr_bot::HerdrConfig::new("bot-playground"),
-        node: None,
-        agent_host: None,
+        node: Some("node".into()),
+        agent_host: tui(Path::new("herdr")),
         pi_durable: None,
         // Git 命令时限在这些用例里取缺省 300 秒；需要更短时限的用例自己改写。
         git: herdr_bot::GitConfig::default(),
@@ -532,8 +551,10 @@ pub async fn report_launch(server: &TestServer, herdr: &HerdrFixture, agent: &st
 fn launch_report_data(herdr: &HerdrFixture, agent: &str, cwd: &str, file: Option<&Path>) -> serde_json::Value {
     let records = read_json_lines(&herdr.path().join("tab-launches.jsonl"));
     let launch = records.last().expect("fixture launch correlation");
+    let started = read_json_lines(&herdr.path().join("started.jsonl"));
+    let process = started.iter().find(|entry| entry["pane_id"] == launch["pane"]).expect("fixture agent process");
     serde_json::json!({"launchId":launch["launch"],"agentType":agent,
-        "cwd":cwd,"pid":43127,"sessionFile":file})
+        "cwd":cwd,"pid":process["pid"],"sessionFile":file})
 }
 
 /// 经 HTTP interface 请求“启动”操作。
@@ -561,7 +582,7 @@ impl TestServer {
             std::sync::Arc::new(sessions),
         );
         let server = Self::start_with_state(app, &state).await;
-        let executable = &config.herdr.executable;
+        let executable = host_executable(config);
         if executable.file_stem().and_then(|stem| stem.to_str()) == Some("herdr-fixture") {
             std::fs::write(executable.with_file_name("launch_endpoint.txt"), server.addr.to_string()).unwrap();
         }

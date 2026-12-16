@@ -1,51 +1,24 @@
 //! Native session identity acquisition and exact-file metadata reading.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use serde_json::Value;
 
-use super::{HerdrError, client::{QUERY_TIMEOUT, nonempty}};
+use super::HerdrError;
 
-/// Identity supplied by the official integration for the exact queried agent.
+pub(super) const QUERY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+
+fn nonempty(value: Option<&Value>) -> Option<&str> {
+    value.and_then(Value::as_str).filter(|text| !text.trim().is_empty())
+}
+
+/// Native identity read from the session report and exact file.
 #[derive(Debug)]
 pub struct NativeSession {
     pub session_id: String,
     pub cwd: String,
     pub session_file: Option<String>,
     pub(crate) startup_identity_path: Option<String>,
-}
-
-pub(super) async fn native_from_agent(agent: &Value, kind: &str, deadline: tokio::time::Instant) -> Result<NativeSession, HerdrError> {
-        let reference = agent.get("agent_session").filter(|value| !value.is_null())
-            .ok_or_else(|| native_error("native identity is not available"))?;
-        if !matches!(kind, "pi" | "omp")
-            || reference.get("agent").and_then(Value::as_str) != Some(kind)
-            || reference.get("source").and_then(Value::as_str) != Some(if kind == "omp" { "herdr:omp" } else { "herdr:pi" })
-        {
-            return Err(native_error("native reference agent/source does not match this creation"));
-        }
-        let reference_value = nonempty(reference.get("value"))
-            .ok_or_else(|| native_error("native reference has no value"))?;
-        match reference.get("kind").and_then(Value::as_str) {
-            Some("id") => {
-                let cwd = nonempty(agent.get("foreground_cwd")).or_else(|| nonempty(agent.get("cwd")))
-                    .ok_or_else(|| native_error("native ID has no reported cwd"))?;
-                Ok(NativeSession { session_id: reference_value.to_owned(), cwd: cwd.to_owned(), session_file: None, startup_identity_path: None })
-            }
-            Some("path") => {
-                let path = PathBuf::from(reference_value);
-                if !path.is_absolute() { return Err(native_error("native reference path is not absolute")); }
-                let allow_title_metadata = kind == "omp";
-                let cwd = nonempty(agent.get("foreground_cwd")).or_else(|| nonempty(agent.get("cwd")))
-                    .ok_or_else(|| native_error("process has no reported cwd"))?;
-                let pending = pending_native_session(&path, Some(cwd));
-                let mut native = tokio::task::spawn_blocking(move || native_header_or_pending(path, allow_title_metadata, deadline, pending)).await
-                    .map_err(|error| native_error(&format!("native header reader failed: {error}")))??;
-                if native.cwd != cwd { native.cwd = cwd.to_owned(); }
-                Ok(native)
-            }
-            _ => Err(native_error("unsupported native reference kind")),
-        }
 }
 
 pub(crate) async fn read_existing_native(path: &str, kind: &str) -> Result<Option<NativeSession>, HerdrError> {
@@ -109,42 +82,6 @@ async fn read_native_file(path: &str, kind: &str) -> Result<NativeHeader, HerdrE
     let deadline = tokio::time::Instant::now() + QUERY_TIMEOUT;
     tokio::task::spawn_blocking(move || read_native_header(path, allow_title, deadline)).await
         .map_err(|error| native_error(&format!("native identity reader failed: {error}")))?
-}
-
-/// OMP and Pi default native filenames embed the already-minted session ID. This
-/// is evidence for a new live session, not for restoring a history file.
-fn pending_native_session(path: &Path, cwd: Option<&str>) -> Option<NativeSession> {
-    if !path.is_absolute() { return None; }
-    let cwd = cwd.filter(|cwd| Path::new(cwd).is_absolute())?;
-    let name = path.file_name()?.to_str()?.strip_suffix(".jsonl")?;
-    let (timestamp, id) = name.split_once('_')?;
-    let stamp = timestamp.as_bytes();
-    if stamp.len() != 24 || !stamp.iter().enumerate().all(|(index, byte)| match index {
-        4 | 7 | 13 | 16 | 19 => *byte == b'-',
-        10 => *byte == b'T',
-        23 => *byte == b'Z',
-        _ => byte.is_ascii_digit(),
-    }) { return None; }
-    let number = |range: std::ops::Range<usize>| timestamp.get(range)?.parse::<u32>().ok();
-    let year = number(0..4)?;
-    let month = number(5..7)?;
-    let day = number(8..10)?;
-    let days = match month {
-        4 | 6 | 9 | 11 => 30,
-        2 if year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) => 29,
-        2 => 28,
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-        _ => return None,
-    };
-    if !(1..=days).contains(&day) || number(11..13)? > 23 || number(14..16)? > 59 || number(17..19)? > 59 {
-        return None;
-    }
-    if id.len() != 36 || !id.bytes().enumerate().all(|(index, byte)| match index {
-        8 | 13 | 18 | 23 => byte == b'-',
-        _ => byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte),
-    }) { return None; }
-    let file = path.to_str()?.to_owned();
-    Some(NativeSession { session_id: id.to_owned(), cwd: cwd.to_owned(), session_file: Some(file.clone()), startup_identity_path: Some(file) })
 }
 
 pub(super) fn native_error(detail: &str) -> HerdrError {

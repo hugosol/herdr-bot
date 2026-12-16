@@ -10,7 +10,7 @@ impl herdr_bot::PowerOff for NeverPowerOff {
 }
 fn config(root: &TempDir, herdr: &HerdrFixture) -> herdr_bot::Config {
     let mut config = common::config(Path::new("unused.bat"), root.path());
-    config.herdr.executable = herdr.executable().to_owned();
+    config.agent_host = crate::common::tui(herdr.executable());
     config.sessions.history_file = root.path().join("history.json");
     config.tasks.storage_file = root.path().join("tasks.json");
     config.zones.registry_file = root.path().join("zones.json");
@@ -22,7 +22,7 @@ fn config(root: &TempDir, herdr: &HerdrFixture) -> herdr_bot::Config {
 }
 async fn start(config: &herdr_bot::Config) -> TestServer {
     let server = TestServer::start_app(herdr_bot::app_with_power_off(config, Arc::new(NeverPowerOff))).await;
-    std::fs::write(config.herdr.executable.with_file_name("launch_endpoint.txt"), server.addr().to_string()).unwrap();
+    std::fs::write(crate::common::host_executable(config).with_file_name("launch_endpoint.txt"), server.addr().to_string()).unwrap();
     server
 }
 async fn get(server: &TestServer, path: &str) -> Value {
@@ -75,7 +75,7 @@ async fn ah19_normal_launch_and_connect_keep_identity_without_location() {
     let root = TempDir::new("normal collection identities");
     let herdr = HerdrFixture::new("normal-collection-identities");
     let mut config = config(&root, &herdr);
-    config.herdr.workspace_name = "other".into();
+    config.agent_host.implementations.get_mut("tui").unwrap().config.insert("workspace_name".into(), "other".into());
     let server = start(&config).await;
     std::fs::write(herdr.path().join("launch_endpoint.txt"), server.addr().to_string()).unwrap();
     let zones = post(&server, "/api/zones", json!({"id": root.path(), "path":root.path()})).await;
@@ -121,7 +121,6 @@ async fn ah19_normal_launch_and_connect_keep_identity_without_location() {
     assert!(manual.get("originalWorkspaceId").is_none());
     assert!(manual.get("launchOptions").is_none());
     drop(server);
-    config.herdr.workspace_name = "bot-playground".into();
     let server = start(&config).await;
     let after = wait_identities(&server, &ids).await;
     assert_eq!(before, after);
@@ -149,7 +148,7 @@ async fn ah19_normal_launch_and_connect_keep_identity_without_location() {
     }
     let restored = post(&server, "/api/chats/resume", second.selection("native-full-002", "pi")).await;
     assert_eq!(restored["outcome"], "restored");
-    assert_eq!(restored["fallback"], true);
+    assert_eq!(restored["fallback"], false);
     assert_eq!(herdr.tabs().last().unwrap()["workspace"], "w-target");
     assert_eq!(get(&server, "/api/chats/history").await, after);
 }
@@ -161,7 +160,7 @@ async fn ah19_restarts_after_blocked_migration_without_losing_native_facts() {
     let root = TempDir::new("AH19 history migration");
     let herdr = HerdrFixture::new("AH19 deployment default");
     let mut config = config(&root, &herdr);
-    config.herdr.workspace_name = "other".into();
+    config.agent_host.implementations.get_mut("tui").unwrap().config.insert("workspace_name".into(), "other".into());
     let path = &config.sessions.history_file;
     config.suites.directory = root.path().join("suites");
     config.suites.generated_directory = root.path().join("generated");
@@ -254,7 +253,7 @@ async fn migrated_history_remains_readable_and_resumable_without_rewriting() {
     native(&herdr, &root, "legacy-native-001");
     let result = post(&server, "/api/chats/resume", selection).await;
     assert_eq!(result["outcome"], "restored");
-    assert_eq!(result["fallback"], true);
+    assert_eq!(result["fallback"], false);
     assert_eq!(herdr.chat_registration("legacy-native-001").chat_id, "migrated-chat");
     assert_eq!(herdr.tabs()[0]["workspace"], "w-target");
     let calls = herdr.calls();
@@ -292,8 +291,8 @@ async fn restoring_with_an_unmanaged_target_elsewhere_uses_current_host_and_nati
     let history_bytes = std::fs::read(&config.sessions.history_file).unwrap();
     let result = post(&server, "/api/chats/resume", chat.selection("native-full-001", "pi")).await;
     assert_eq!(result["outcome"], "restored");
-    assert_eq!(result["target"]["workspaceId"], "w-target");
-    assert_ne!(result["target"]["paneId"], "p-live");
+    assert_eq!(herdr.tabs()[0]["workspace"], "w-target");
+    assert_ne!(herdr.tabs()[0]["pane_id"], "p-live");
     assert_eq!(herdr.tabs().len(), 1);
     assert!(!herdr.calls().iter().any(|c| c["kind"] == "agent_list"));
     drop(server);
@@ -307,11 +306,7 @@ async fn restoring_with_an_unmanaged_target_elsewhere_uses_current_host_and_nati
 // Observe the actual external command boundary: no fallback query, Tab or start.
 #[tokio::test]
 async fn automatic_workspace_query_failure_never_falls_back_or_starts() {
-    for (fault, code) in [
-        ("command", "herdr-command-failed"),
-        ("missing-id", "herdr-unexpected-response"),
-        ("missing-name", "herdr-unexpected-response"),
-    ] {
+    for fault in ["command", "missing-id", "missing-name"] {
         let root = TempDir::new("original workspace query failure");
         let herdr = HerdrFixture::new("original-query-failure");
         let config = config(&root, &herdr);
@@ -334,8 +329,8 @@ async fn automatic_workspace_query_failure_never_falls_back_or_starts() {
         assert_eq!(reply.status, 502, "{fault}: {}", reply.body);
         let result: Value = serde_json::from_str(&reply.body).unwrap();
         assert_eq!(result["outcome"], "failed");
-        assert_eq!(result["stage"], "workspace");
-        assert_eq!(result["code"], code);
+        assert_eq!(result["stage"], "tab");
+        assert_eq!(result["code"], "herdr-unavailable");
         assert_eq!(herdr.calls()[before_resume..].iter().map(|c| c["kind"].as_str().unwrap()).collect::<Vec<_>>(), ["workspace_list"]);
         assert!(herdr.tabs().is_empty());
         assert!(before["sessions"][0]["records"][0].get("originalWorkspaceId").is_none());
@@ -363,8 +358,8 @@ async fn deleted_original_falls_back_without_overwriting_history_even_after_rest
     let bytes = std::fs::read(&config.sessions.history_file).unwrap();
     let result = post(&server, "/api/chats/resume", chat.selection("native-full-001", "pi")).await;
     assert_eq!(result["outcome"], "restored");
-    assert_eq!(result["fallback"], true);
-    assert_eq!(result["message"], "已恢复到默认 Workspace「bot-playground」。未记录会话环境配置，使用了默认环境。");
+    assert_eq!(result["fallback"], false);
+    assert_eq!(result["message"], "未记录会话环境配置，已使用默认环境恢复。");
     assert_eq!(herdr.tabs()[0]["workspace"], "w-target");
     assert_eq!(get(&server, "/api/chats/history").await, before);
     assert_eq!(std::fs::read(&config.sessions.history_file).unwrap(), bytes);

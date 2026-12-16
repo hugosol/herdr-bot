@@ -28,7 +28,7 @@ async fn retired_pi_omp_chief_and_manager_entries_create_no_chat() {
     config.tasks.storage_file = root.path().join("tasks.json");
     config.sessions.history_file = root.path().join("history.json");
     config.zones.registry_file = root.path().join("zones.json");
-    config.herdr.executable = herdr.executable().to_owned();
+    config.agent_host = crate::common::tui(herdr.executable());
     for host in ["omp", "pi"] {
         fs::write(&config.tasks.storage_file, tasks(host).to_string()).unwrap();
         let server = TestServer::start(&config).await;

@@ -32,7 +32,7 @@ const STAGE_LABELS = {
 
 const FAILURE_STAGE_LABELS: Record<string, string> = {
   workspace: '查找 Workspace',
-  tab: '新建 Tab',
+  tab: '准备终端',
   start: '启动 agent',
   submit: '提交初始指示',
 }
@@ -315,9 +315,10 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
   const validName = chatNameRule.trim() !== '' && !/[\r\n]/.test(chatNameRule) &&
     name.trim() !== '' && !/[\r\n]/.test(name)
 
-  const workspaceFailed = creation?.stage === 'failed' && creation.failure?.stage === 'workspace'
+  const placementFailed = creation?.stage === 'failed' && (creation.failure?.stage === 'workspace' ||
+    creation.failure?.stage === 'tab' && creation.agentStartOutcome === 'not_started')
   const running = creation !== null && creation.stage !== 'succeeded' && creation.stage !== 'failed'
-  const finished = creation !== null && !running && !workspaceFailed
+  const finished = creation !== null && !running && !placementFailed
   const disabled = submitting || running || finished
   const canSubmit = validZone && compatible && preview !== null && validName && !previewing && !disabled
 
@@ -548,36 +549,6 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
                 <dd data-testid="chat-result-zone">{creation.zone}</dd>
               </div>
               <LaunchStages creation={creation} />
-              {creation.workspace !== undefined && (
-                <div>
-                  <dt>选定的 Herdr {creation.workspace.kind}</dt>
-                  <dd>{creation.workspace.label}（{creation.workspace.id}）</dd>
-                </div>
-              )}
-              {creation.workspace?.degradation !== undefined && (
-                <div>
-                  <dt>位置回退</dt>
-                  <dd>{creation.workspace.degradation.reason} {creation.workspace.degradation.strategy}</dd>
-                </div>
-              )}
-              {creation.tabId !== undefined && (
-                <div>
-                  <dt>Herdr Tab</dt>
-                  <dd data-testid="chat-result-tab">{creation.tabId}</dd>
-                </div>
-              )}
-              {creation.paneId !== undefined && (
-                <div>
-                  <dt>Herdr Pane</dt>
-                  <dd data-testid="chat-result-pane">{creation.paneId}</dd>
-                </div>
-              )}
-              {creation.agentName !== undefined && (
-                <div>
-                  <dt>agent 控制别名</dt>
-                  <dd data-testid="chat-result-agent">{creation.agentName}</dd>
-                </div>
-              )}
             </dl>
           )}
 

@@ -57,7 +57,7 @@ async function waitForCreation(id: string, stage: 'submitting' | 'succeeded') {
       return {
         stage: creation.stage,
         inputSubmitted: creation.inputSubmitted,
-        promptReached: server!.herdrCalls().some(c => c.kind === 'connect_input' && c.target === creation.agentName),
+        promptReached: server!.herdrCalls().some(c => c.kind === 'connect_input' && c.chatId === creation.chatId),
       }
     }).toEqual({ stage, inputSubmitted: stage === 'succeeded', promptReached: true })
   } catch (error) {

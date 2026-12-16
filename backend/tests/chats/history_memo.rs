@@ -13,7 +13,7 @@ impl herdr_bot::PowerOff for NeverPowerOff {
 fn config(root: &TempDir, herdr: &HerdrFixture) -> herdr_bot::Config {
     let mut config = common::config(Path::new("unused.bat"), root.path());
     config.sessions.history_file = root.path().join("history.json");
-    config.herdr.executable = herdr.executable().to_owned();
+    config.agent_host = crate::common::tui(herdr.executable());
     std::fs::write(&config.sessions.history_file, json!({"version":1,
         "chats":[{"chatId":"chat-one","firstRecordedAt":1}, {"chatId":"chat-two","firstRecordedAt":2}],
         "sessions":[

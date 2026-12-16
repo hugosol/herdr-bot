@@ -4,7 +4,7 @@ use std::{path::Path, time::Duration};
 
 pub fn config(root: &TempDir, herdr: &HerdrFixture) -> herdr_bot::Config {
     let mut config = common::config(Path::new("unused.bat"), root.path());
-    config.herdr.executable = herdr.executable().to_owned();
+    config.agent_host = crate::common::tui(herdr.executable());
     config.tasks.storage_file = root.path().join("tasks.json");
     config.zones.registry_file = root.path().join("zones.json");
     config.sessions.history_file = root.path().join("history.json");

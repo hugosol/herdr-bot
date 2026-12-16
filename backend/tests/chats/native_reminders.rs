@@ -36,7 +36,6 @@ async fn tui_loads_its_pane_state_extension_once_and_does_not_forward_panel_stat
         let tab = tabs.last().unwrap();
         let starts = calls_of_kind(&host, "agent_start");
         let start = starts.last().unwrap();
-        assert_eq!(view["paneId"], tab["pane_id"]);
         assert_eq!(start["pane"], tab["pane_id"]);
         assert_eq!(start["agent_kind"], agent);
         let args = start["args"].as_array().unwrap();

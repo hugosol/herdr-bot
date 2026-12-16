@@ -39,6 +39,7 @@ impl Fixture {
         let root = TempDir::new("startup trigger data");
         let host = HerdrFixture::new("startup trigger external host");
         let config = format!(r#"core.server.listen_addr = '127.0.0.1:0'
+core.node = 'node'
 static_directory = 'page'
 [operations.start]
 script = 'unused.bat'
@@ -48,13 +49,13 @@ script = 'unused.bat'
 working_directory = '.'
 [mdns]
 enabled = false
-[core.herdr]
-backend = 'tui'
-workspace_name = 'bot-playground'
-executable = '{}'
+[core.agent_host]
+active = 'tui'
+implementations.tui.entry = '{}'
+implementations.tui.config = {{ workspace_name = 'bot-playground', executable = '{}' }}
 [tasks]
 metadata_file = '{}'
-"#, host.executable().display(), crate::common::test_metadata_file().display());
+"#, std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("agent-host/tui.mts").display(), host.executable().display(), crate::common::test_metadata_file().display());
         fs::write(root.path().join("herdr-bot.toml"), config).unwrap();
         fs::create_dir(root.path().join("page")).unwrap();
         fs::write(root.path().join("page/index.html"), "owned trigger page").unwrap();
@@ -511,7 +512,7 @@ async fn fallback_uses_latest_error_after_a_refused_agent_start() {
     let creation = first.rsplit_once(" creation=").unwrap().1;
     let view = ok(get_over_tcp(backend.addr, &format!("/api/chats/{creation}")).await);
     assert_eq!(view["stage"], "failed");
-    assert_eq!(view["tabId"], tabs[0]["tab_id"]);
+    assert_eq!(view["agentStartOutcome"], "not_started");
     assert_eq!(ok(get_over_tcp(backend.addr, "/api/chats/history").await)["total"], 1);
 }
 
@@ -544,7 +545,7 @@ async fn uncertain_or_started_agent_never_authorizes_a_backup() {
             for kind in ["launch_identity", "launch_ready", "launch_ended"] {
                 let report = json!({"kind":kind,"sessionId":"ended-before-admission","data":{
                     "launchId":correlation["launch"],
-                    "agentType":"omp","cwd":started()[0]["cwd"],"pid":43127}});
+                    "agentType":"omp","cwd":started()[0]["cwd"],"pid":started()[0]["pid"]}});
                 ok(post_json_over_tcp(backend.addr, "/api/sessions/events", &report.to_string()).await);
             }
         }
@@ -561,10 +562,9 @@ async fn uncertain_or_started_agent_never_authorizes_a_backup() {
         // Its public result must expose the very same launch, including uncertain effects.
         let triggers = ok(get_over_tcp(backend.addr, "/api/triggers").await);
         assert_eq!(triggers["items"][0]["latestChatLaunches"], json!([view]));
-        if behavior["agent_start_fault"] == "refusal-text" {
-            assert!(view["failure"]["message"].as_str().unwrap().contains("agent_pane_busy"));
-        } else if behavior["timeout_agent_start"] == true {
-            assert_eq!(view["failure"]["code"], "herdr-timeout");
+        if behavior["agent_start_fault"] == "refusal-text" || behavior["timeout_agent_start"] == true {
+            assert_eq!(view["failure"]["code"], "herdr-unavailable");
+            assert!(view["failure"]["message"].as_str().unwrap().contains("回执不确定"));
         } else if behavior["manual_launch_events"] == true {
             assert!(view["failure"]["message"].as_str().unwrap().contains("launch owner ended before input"));
         }
@@ -616,7 +616,7 @@ async fn startup_diagnostics_distinguish_agent_refusal_from_started_input_failur
         let creation = diagnostic.rsplit_once(" creation=").unwrap().1;
         let view = ok(get_over_tcp(backend.addr, &format!("/api/chats/{creation}")).await);
         assert_eq!(view["stage"], "failed");
-        assert_eq!(view["tabId"], tabs.last().unwrap()["tab_id"]);
+        assert_eq!(view["agentStartOutcome"], if started == 0 { "not_started" } else { "started" });
         let history = ok(get_over_tcp(backend.addr, "/api/chats/history").await);
         assert_eq!(history["total"], started);
         assert_eq!(read_json_lines(&fixture.host.path().join("started.jsonl")).len(), started);

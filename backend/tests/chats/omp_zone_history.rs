@@ -28,13 +28,12 @@ fn configuration(root: &TempDir, herdr: &HerdrFixture) -> herdr_bot::Config {
     config.zones.registry_file = root.path().join("zones.json");
     config.tasks.storage_file = root.path().join("tasks.json");
     config.sessions.history_file = root.path().join("history.json");
-    config.herdr.workspace_name = "bot-playground".into();
-    config.herdr.executable = herdr.executable().to_path_buf();
+    config.agent_host = crate::common::tui(herdr.executable());
     config
 }
 async fn start(config: &herdr_bot::Config) -> TestServer {
     let server = TestServer::start_app(herdr_bot::app_with_power_off(config, Arc::new(NeverPowerOff))).await;
-    fs::write(config.herdr.executable.with_file_name("launch_endpoint.txt"), server.addr().to_string()).unwrap();
+    fs::write(crate::common::host_executable(config).with_file_name("launch_endpoint.txt"), server.addr().to_string()).unwrap();
     server
 }
 async fn setup(server: &TestServer, root: &TempDir) -> (String, String) {
@@ -158,7 +157,7 @@ async fn pending_omp_identity_does_not_hold_creation_registration_or_current_sta
     assert!(!first["inputSubmitted"].as_bool().unwrap());
     assert!(!release.exists());
     assert_eq!(read(&server,"/api/chats/history").await["total"],0);
-    herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"omp-second-exact-id"},"native_session_gate":{"match":first["agentName"],"wait_for_file":release,"timeout_ms":40000}}));
+    herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"omp-second-exact-id"},"native_session_gate":{"match":common::read_json_lines(&herdr.path().join("started.jsonl"))[0]["name"],"wait_for_file":release,"timeout_ms":40000}}));
     let second = create(&server,&zone,&task).await;
     assert_eq!(terminal(&server,second["id"].as_str().unwrap()).await["stage"],"succeeded");
     assert_eq!(herdr.calls().iter().filter(|c| c["kind"] == "connect_input").count(), 1);

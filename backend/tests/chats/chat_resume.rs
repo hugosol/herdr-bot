@@ -12,7 +12,7 @@ impl PowerOff for NeverPowerOff {
 fn config(root: &TempDir, herdr: &HerdrFixture) -> herdr_bot::Config {
     let mut config = common::config(Path::new("unused.bat"), root.path());
     config.sessions.history_file = root.path().join("history.json");
-    config.herdr.executable = herdr.executable().to_owned();
+    config.agent_host = crate::common::tui(herdr.executable());
     config
 }
 fn history(config: &herdr_bot::Config, kind: &str, id: &str, file: Option<&Path>) {
@@ -76,7 +76,7 @@ async fn resume(server: &TestServer, id: &str, kind: &str) -> common::HttpRespon
 }
 async fn start_tui(config: &herdr_bot::Config) -> TestServer {
     let server = TestServer::start_app(herdr_bot::app_with_power_off(config, Arc::new(NeverPowerOff))).await;
-    std::fs::write(config.herdr.executable.with_file_name("launch_endpoint.txt"), server.addr().to_string()).unwrap();
+    std::fs::write(crate::common::host_executable(config).with_file_name("launch_endpoint.txt"), server.addr().to_string()).unwrap();
     server
 }
 fn assert_connect_only(start: &Value, kind: &str, reference: Value) {
@@ -91,11 +91,11 @@ fn assert_connect_only(start: &Value, kind: &str, reference: Value) {
 #[tokio::test]
 async fn query_and_focus_failures_never_report_success_or_start_copies() {
     for (fault,stage,code) in [
-        ("unavailable","workspace","herdr-unavailable"),
-        ("fail_workspace_list","workspace","herdr-command-failed"),
-        ("malformed","workspace","herdr-unexpected-response"),
+        ("unavailable","tab","herdr-unavailable"),
+        ("fail_workspace_list","tab","herdr-unavailable"),
+        ("malformed","tab","herdr-unavailable"),
         ("fail_agent_focus","focus","herdr-command-failed"),
-        ("unconfirmed_focus","focus","herdr-unexpected-response"),
+        ("unconfirmed_focus","focus","herdr-command-failed"),
     ] {
         let root = TempDir::new("resume-failures");
         let herdr = HerdrFixture::new("resume-failures");
@@ -107,7 +107,7 @@ async fn query_and_focus_failures_never_report_success_or_start_copies() {
         let mut behavior = json!({"native_session":{"agent":"pi","source":"herdr:pi","kind":"id","value":"native-one"}});
         match fault {
             "malformed" => herdr.set_workspaces(json!({"label":"not an inventory array"})),
-            "unavailable" => config.herdr.executable = root.path().join("does-not-exist.exe"),
+            "unavailable" => config.agent_host = crate::common::tui(&root.path().join("does-not-exist.exe")),
             _ => behavior[fault] = json!(true),
         }
         herdr.set_behavior(behavior);
@@ -120,7 +120,7 @@ async fn query_and_focus_failures_never_report_success_or_start_copies() {
         assert_eq!(body["code"],code);
         let calls = herdr.calls();
         assert!(!calls.iter().any(|c| matches!(c["kind"].as_str(), Some("agent_list" | "agent_input" | "agent_prompt"))));
-        if stage == "workspace" { assert!(calls.iter().all(|c| c["kind"] == "workspace_list")); }
+        if stage == "tab" { assert!(calls.iter().all(|c| c["kind"] == "workspace_list")); }
         assert_eq!(herdr.tabs().len(), usize::from(stage == "focus"));
         assert_eq!(calls.iter().filter(|c| c["kind"] == "agent_start").count(), usize::from(stage == "focus"));
     }
@@ -224,30 +224,28 @@ async fn session_identity_fork_groups_resume_loads_each_selected_record_and_reje
 #[tokio::test]
 async fn invalid_launched_identity_is_not_replaced_by_an_unmanaged_match() {
     for kind in ["pi", "omp"] {
-        for fault in ["missing-file", "invalid-header", "wrong-source", "empty-value", "unknown-kind", "relative-path"] {
+        for fault in ["invalid-header", "wrong-id", "wrong-type", "file-conflict"] {
             let root = TempDir::new("resume-invalid-identity");
             let herdr = HerdrFixture::new("resume-invalid-identity");
             let config = config(&root, &herdr);
             history(&config, kind, "native-one", None);
             let path = root.path().join("broken.jsonl");
             if fault == "invalid-header" { std::fs::write(&path, "not JSON\n").unwrap(); }
-            let mut broken = json!({"agent":kind,"source":format!("herdr:{kind}"),"kind":"path","value":path});
-            match fault {
-                "wrong-source" => broken["source"] = json!("untrusted"),
-                "empty-value" => broken["value"] = json!(" "),
-                "unknown-kind" => broken["kind"] = json!("unknown"),
-                "relative-path" => broken["value"] = json!("relative.jsonl"),
-                _ => {}
+            if fault == "file-conflict" {
+                std::fs::write(&path, format!("{}\n", json!({"type":"session","id":"other-id","cwd":root.path()}))).unwrap();
             }
             let matching = agent(kind, "id", "native-one", "w1", "w1:t1", "w1:p1");
-            herdr.set_behavior(json!({"agents":[matching],"native_session":broken,"manual_launch_events":true}));
+            herdr.set_behavior(json!({"agents":[matching],"manual_launch_events":true}));
             let server = start_tui(&config).await;
             let address = server.addr();
             let first = tokio::spawn(request_resume(address, chat_selection("history-chat", "native-one", kind)));
             let started = herdr.path().join("started.jsonl");
             assert!(common::wait_until(std::time::Duration::from_secs(5), || !common::read_json_lines(&started).is_empty()).await);
             let records = common::read_json_lines(&started);
-            let report = common::report_launch(&server, &herdr, kind, records[0]["cwd"].as_str().unwrap(), "native-one", None, "launch_identity").await;
+            let reported_kind = if fault != "wrong-type" { kind } else if kind == "pi" { "omp" } else { "pi" };
+            let id = if fault == "wrong-id" { "other-id" } else { "native-one" };
+            let file = matches!(fault, "file-conflict" | "invalid-header").then_some(path.as_path());
+            let report = common::report_launch(&server, &herdr, reported_kind, records[0]["cwd"].as_str().unwrap(), id, file, "launch_identity").await;
             assert!(report.status >= 400, "{kind}/{fault}: {}", report.body);
             let reply = first.await.unwrap();
             assert_eq!(reply.status, 502, "{kind}/{fault}: {}", reply.body);
@@ -318,7 +316,7 @@ async fn session_identity_fork_groups_online_and_retained_offline_registration_b
     assert_eq!(reply.status, 200, "{}", reply.body);
     let restored: Value = serde_json::from_str(&reply.body).unwrap();
     assert_eq!(restored["outcome"], "restored");
-    assert_ne!(restored["target"]["paneId"], "old:p1");
+    assert!(restored.get("target").is_none());
     let current = herdr.chat_registration("native-occupied");
     assert_eq!(current.chat_id, old.chat_id);
     assert!(current.token != old.token);
@@ -375,13 +373,13 @@ async fn native_path_matches_saved_id_and_focuses_only_the_admitted_pane() {
     let body: Value = serde_json::from_str(&response.body).unwrap();
     assert_eq!(body["outcome"], "restored");
     let tab = &herdr.tabs()[0];
-    assert_eq!(body["target"], json!({"workspaceId":tab["workspace"],"tabId":tab["tab_id"],"paneId":tab["pane_id"]}));
+    assert_eq!(body["stage"], "focused");
     let calls = herdr.calls();
     assert!(!calls.iter().any(|c| matches!(c["kind"].as_str(), Some("agent_list" | "agent_prompt" | "agent_input"))));
     let focuses: Vec<_> = calls.iter().filter(|c| c["kind"] == "agent_focus").collect();
     assert_eq!(focuses.len(), 1);
-    assert_eq!(focuses[0]["argv"], json!(["agent","focus",tab["pane_id"]]));
-    assert_eq!(std::fs::read_to_string(herdr.path().join("focused.json")).unwrap(), tab["pane_id"].to_string());
+    assert_eq!(focuses[0]["argv"], json!(["tab","focus",tab["tab_id"]]));
+    assert_eq!(serde_json::from_slice::<Value>(&std::fs::read(herdr.path().join("focused.json")).unwrap()).unwrap()["pane_id"], tab["pane_id"]);
     assert_eq!(herdr.chat_registration("native-one").chat_id, "history-chat");
     assert_eq!(herdr.tabs().len(), 1);
 }
@@ -395,7 +393,7 @@ async fn ah20_unavailable_cwd_restores_exact_native_identity_in_configured_defau
             let root = TempDir::new("resume cwd fallback");
             let herdr = HerdrFixture::new("resume cwd fallback herdr");
             let mut config = config(&root, &herdr);
-            config.herdr.workspace_name = "Configured default".into();
+            config.agent_host.implementations.get_mut("tui").unwrap().config.insert("workspace_name".into(), "Configured default".into());
             config.tasks.storage_file = root.path().join("tasks.json");
             let old = root.path().join("deleted checkout");
             std::fs::create_dir(&old).unwrap();
@@ -420,7 +418,7 @@ async fn ah20_unavailable_cwd_restores_exact_native_identity_in_configured_defau
             ]));
             let mut behavior = json!({"default_cwd":root.path(),"native_session":{"agent":kind,"source":format!("herdr:{kind}"),"kind":"path","value":native}});
             if scenario == "wrong-identity" { behavior["native_session"] = json!({"agent":kind,"source":format!("herdr:{kind}"),"kind":"id","value":"different-native"}); }
-            if scenario == "invalid-actual-cwd" { behavior["native_cwd"] = json!(root.path().join("missing actual cwd")); }
+            if scenario == "invalid-actual-cwd" { behavior["foreground_cwd"] = json!(root.path().join("missing actual cwd")); }
             herdr.set_behavior(behavior);
             let server = start_tui(&config).await;
             let response = resume(&server, "native-fallback-exact", kind).await;
@@ -434,7 +432,12 @@ async fn ah20_unavailable_cwd_restores_exact_native_identity_in_configured_defau
             assert!(!calls.iter().any(|c| c["kind"] == "agent_prompt"));
             assert_eq!(std::fs::read(&config.sessions.history_file).unwrap(), history_bytes.as_bytes());
             assert_eq!(std::fs::read(&native).unwrap(), native_bytes.as_bytes());
-            if matches!(scenario, "wrong-identity" | "invalid-actual-cwd") {
+            if scenario == "invalid-actual-cwd" {
+                assert_eq!(response.status, 502, "{body}");
+                assert_eq!(body["outcome"], "unconfirmed");
+                assert_eq!(body["admissionTimedOut"], true);
+                assert!(!calls.iter().any(|c| c["kind"] == "agent_focus"));
+            } else if scenario == "wrong-identity" {
                 assert_eq!(response.status, 502, "{kind}/{scenario}: {body}");
                 assert_eq!(body["outcome"], "failed");
                 let message = body["message"].as_str().unwrap();
@@ -447,7 +450,7 @@ async fn ah20_unavailable_cwd_restores_exact_native_identity_in_configured_defau
                 assert_eq!(herdr.chat_registration("native-fallback-exact").chat_id, "history-chat");
                 let actual_cwd = body["actualCwd"].as_str().unwrap();
                 assert!(common::same_path(Path::new(actual_cwd), &actual));
-                assert_eq!(body["message"], format!("原工作目录不可用，已在全局缺省恢复目录 `{actual_cwd}` 恢复。目标为默认 Workspace「Configured default」。未记录会话环境配置，使用了默认环境。"));
+                assert_eq!(body["message"], format!("原工作目录不可用，已在全局缺省恢复目录 `{actual_cwd}` 恢复。未记录会话环境配置，使用了默认环境。"));
                 let started = common::read_json_lines(&herdr.path().join("started.jsonl"));
                 assert!(common::same_path(Path::new(started[0]["actual_cwd"].as_str().unwrap()), &actual));
             }
@@ -521,9 +524,9 @@ async fn tui_resume_keeps_the_created_target_independently_of_start_evidence() {
         assert_eq!(body["outcome"], outcome, "{body}");
         let tabs = host.tabs();
         assert_eq!(tabs.len(), 1);
-        assert_eq!(body["target"]["paneId"], tabs[0]["pane_id"]);
-        assert_eq!(body["target"]["tabId"], tabs[0]["tab_id"]);
+        assert!(body.get("target").is_none());
         let calls = host.calls();
+        assert_eq!(calls.iter().find(|c| c["kind"] == "agent_start").unwrap()["pane"], tabs[0]["pane_id"]);
         assert_eq!(calls.iter().filter(|c| c["kind"] == "agent_start").count(), 1);
         assert_eq!(common::read_json_lines(&host.path().join("started.jsonl")).len(), starts);
         assert!(!calls.iter().any(|c| matches!(c["kind"].as_str(), Some("agent_focus" | "tab_close" | "connect_input"))));
@@ -540,38 +543,44 @@ async fn app_resume_lost_combined_receipt_records_dispatch_without_a_target_or_r
     std::fs::write(app.path().join("chat-app-mode"), "").unwrap();
     app.set_behavior(json!({"lose_app_tab_reply":true}));
     let mut config = config(&root, &app);
-    config.herdr.backend = herdr_bot::HerdrBackend::App;
-    config.herdr.app_executable = app.executable().into();
-    config.herdr.core_executable = app.executable().into();
+    config.agent_host = crate::common::official_host("app", "bot-playground", app.executable(), app.executable());
     let native = root.path().join("selected.jsonl");
     std::fs::write(&native, format!("{}\n", json!({"type":"session","id":"selected","cwd":root.path()}))).unwrap();
     history(&config, "pi", "selected", Some(&native));
     let server = TestServer::start_app(herdr_bot::app_with_power_off(&config, Arc::new(NeverPowerOff))).await;
-    let reply = resume(&server, "selected", "pi").await;
+    let pending = tokio::spawn(request_resume(server.addr(), chat_selection("history-chat", "selected", "pi")));
+    assert!(common::wait_until(std::time::Duration::from_secs(5), || app.path().join("app-started.jsonl").exists()).await);
+    let tab = &common::read_json_lines(&app.path().join("app-tabs.jsonl"))[0];
+    let report = json!({"launchId":tab["request"]["env"]["HERDR_BOT_LAUNCH_ID"],"agentType":"pi","cwd":root.path(),
+        "sessionFile":native,"pid":tab["request"]["pid"]});
+    assert_eq!(report_app_identity(server.addr(), "selected", &report).await.status, 200);
+    tokio::time::pause();
+    tokio::time::advance(std::time::Duration::from_secs(31)).await;
+    let reply = pending.await.unwrap();
+    tokio::time::resume();
     assert_eq!(reply.status, 502, "{}", reply.body);
     let body: Value = serde_json::from_str(&reply.body).unwrap();
     let tabs = common::read_json_lines(&app.path().join("app-tabs.jsonl"));
     assert_eq!(tabs.len(), 1, "{body}");
     assert_eq!(common::read_json_lines(&app.path().join("app-started.jsonl")).len(), 1);
-    assert!(tabs[0]["options"]["argv"].as_array().unwrap().windows(2)
+    assert!(tabs[0]["request"]["args"].as_array().unwrap().windows(2)
         .any(|args| args[0] == "--session" && args[1] == json!(native)));
     assert_eq!(body["outcome"], "unconfirmed");
-    assert_eq!(body["target"], json!({"workspaceId":"space-default"}));
+    assert!(body.get("target").is_none());
     assert_eq!(body["progress"]["tabCreated"], Value::Null);
     assert_eq!(body["progress"]["startSubmitted"], true, "{body}");
-    assert_eq!(body["agentStartOutcome"], "unknown");
+    assert_eq!(body["agentStartOutcome"], "started");
     assert!(!app.path().join("app-focused.json").exists());
 }
 
-async fn app_launch_report(app: &HerdrFixture, offset: usize, kind: &str, cwd: &Path, pid: u32, file: Option<&Path>) -> Value {
+async fn app_launch_report(app: &HerdrFixture, offset: usize, kind: &str, cwd: &Path, file: Option<&Path>) -> Value {
     tokio::time::timeout(std::time::Duration::from_secs(8), async {
         loop {
             let calls = app.calls();
             if let Some(call) = calls[offset..].iter().find(|call| call["kind"] == "tab.new") {
-                let args = call["data"]["argv"].as_array().expect("structured App launch");
-                let launcher = args.iter().position(|arg| arg == "--").expect("launch report command");
-                break json!({"launchId":args[launcher+3],
-                    "agentType":kind,"cwd":cwd,"pid":pid,"sessionFile":file});
+                let request = &call["request"];
+                break json!({"launchId":request["env"]["HERDR_BOT_LAUNCH_ID"],
+                    "agentType":kind,"cwd":cwd,"pid":request["pid"],"sessionFile":file});
             }
             tokio::time::sleep(std::time::Duration::from_millis(15)).await;
         }
@@ -600,10 +609,7 @@ async fn app_resume_selects_only_the_current_hosts_space_and_directory() {
         let app = HerdrFixture::new("Resume selected App");
         let core = HerdrFixture::new("Resume selected core");
         let mut config = config(&root, &tui);
-        config.herdr.backend = herdr_bot::HerdrBackend::App;
-        config.herdr.workspace_name = name.into();
-        config.herdr.app_executable = app.executable().to_owned();
-        config.herdr.core_executable = core.executable().to_owned();
+        config.agent_host = crate::common::official_host("app", name, app.executable(), core.executable());
         let cwd = if has_cwd { root.path().to_path_buf() } else { root.path().join("deleted checkout") };
         let actual = if has_cwd { cwd.clone() } else { root.path().join("App selected cwd") };
         if !has_cwd {
@@ -647,7 +653,7 @@ async fn app_resume_selects_only_the_current_hosts_space_and_directory() {
         let offset = app.calls().len();
         let addr = server.addr();
         let pending = tokio::spawn(request_resume(addr, chat_selection("history-chat", "resume-native", "pi")));
-        let report = app_launch_report(&app, offset, "pi", &actual, 43127, None).await;
+        let report = app_launch_report(&app, offset, "pi", &actual, None).await;
         let identity = report_app_identity(addr, "resume-native", &report).await;
         assert_eq!(identity.status, 200, "{scenario}: {}", identity.body);
         let credentials = common::register_launch(addr, "resume-native", &report).await;
@@ -656,34 +662,33 @@ async fn app_resume_selects_only_the_current_hosts_space_and_directory() {
         let body: Value = serde_json::from_str(&response.body).unwrap();
         if let Some(code) = match scenario {
             "focus-refused" => Some("herdr-command-failed"),
-            "wrong-focal-pane" => Some("herdr-unexpected-response"),
+            "wrong-focal-pane" => Some("herdr-command-failed"),
             _ => None,
         } {
             assert_eq!(response.status, 502, "{scenario}: {body}");
             assert_eq!(body["outcome"], "failed", "{scenario}: {body}");
             assert_eq!(body["stage"], "focus", "{scenario}: {body}");
             assert_eq!(body["code"], code, "{scenario}: {body}");
-            assert_eq!(body["message"], "会话已恢复，但无法定位到对应终端。请在 Herdr 中查看。");
+            assert_eq!(body["message"], "会话已恢复，但无法定位到对应终端。请手动检查终端。");
         } else {
             assert_eq!(response.status, 200, "{scenario}: {body}");
             assert_eq!(body["outcome"], "restored", "{scenario}: {body}");
             assert_eq!(body["stage"], "focused", "{scenario}: {body}");
             assert_eq!(body["actualCwd"], json!(actual));
             let expected_message = match scenario {
-                "same-end" | "same-value" | "cross-end" | "no-original" => format!("已恢复到默认 Space「{name}」。未记录会话环境配置，使用了默认环境。"),
-                "no-cwd" => format!("原工作目录不可用，已在全局缺省恢复目录 `{}` 恢复。目标为默认 Space「{name}」。未记录会话环境配置，使用了默认环境。", actual.display()),
+                "no-cwd" => format!("原工作目录不可用，已在全局缺省恢复目录 `{}` 恢复。未记录会话环境配置，使用了默认环境。", actual.display()),
                 _ => "未记录会话环境配置，已使用默认环境恢复。".into(),
             };
             assert_eq!(body["message"], expected_message, "{scenario}: {body}");
         }
-        assert_eq!(body["target"], json!({"workspaceId":expected,"tabId":"tab-owned","paneId":"pane-owned"}));
+        assert!(body.get("target").is_none());
         let calls = app.calls();
         let tab = calls.iter().find(|call| call["kind"] == "tab.new").unwrap();
         let catalog = common::test_metadata_file();
         let connect = catalog.with_file_name("pi-connect-bot.ts");
-        let argv = tab["data"]["argv"].as_array().unwrap();
-        assert_eq!(argv[7], "pi");
-        assert_eq!(argv[8..argv.len() - 1], [json!("--extension"), json!(connect), json!("--session"), json!("resume-native")]);
+        let argv = tab["request"]["args"].as_array().unwrap();
+        assert!(argv[0].as_str().unwrap().contains("@earendil-works"));
+        assert_eq!(argv[1..], [json!("--extension"), json!(connect), json!("--session"), json!("resume-native")]);
         let focuses: Vec<_> = calls.iter().filter(|call| call["kind"] == "pane.focus").collect();
         assert_eq!(focuses.len(), 1);
         assert_eq!(focuses[0]["data"], json!({"pane":"pane-owned"}));
@@ -702,17 +707,15 @@ async fn app_resume_selects_only_the_current_hosts_space_and_directory() {
 #[tokio::test]
 async fn app_original_lookup_fault_never_falls_back_to_a_valid_default() {
     for (fault, code) in [
-        ("command", "herdr-command-failed"),
-        ("malformed", "herdr-unexpected-response"),
+        ("command", "herdr-unavailable"),
+        ("malformed", "herdr-unavailable"),
     ] {
         let root = TempDir::new("App original lookup fault");
         let tui = HerdrFixture::new("no TUI lookup");
         let app = HerdrFixture::new("App malformed inventory");
         let core = HerdrFixture::new("no terminal mutation");
         let mut config = config(&root, &tui);
-        config.herdr.backend = herdr_bot::HerdrBackend::App;
-        config.herdr.app_executable = app.executable().to_owned();
-        config.herdr.core_executable = core.executable().to_owned();
+        config.agent_host = crate::common::official_host("app", "bot-playground", app.executable(), core.executable());
         app.set_behavior(json!({"app_transport":{"ls":if fault == "command" {
             json!({"fixture_error":"controlled inventory failure"})
         } else {
@@ -728,8 +731,8 @@ async fn app_original_lookup_fault_never_falls_back_to_a_valid_default() {
         let response = resume(&server, "app-fault", "pi").await;
         assert_eq!(response.status, 502, "{}", response.body);
         let body: Value = serde_json::from_str(&response.body).unwrap();
-        assert_eq!(body["stage"], "workspace", "{fault}: {body}");
-        assert_eq!(body["message"], "恢复失败，无法查询 Herdr 目标位置。当前配置的默认 Space 为「bot-playground」。");
+        assert_eq!(body["stage"], "tab", "{fault}: {body}");
+        assert_eq!(body["message"], "恢复失败，无法创建终端。");
         assert_eq!(body["code"], code, "{fault}: {body}");
         assert_eq!(app.calls()[offset..].iter().map(|c| c["kind"].as_str().unwrap()).collect::<Vec<_>>(), ["ls"]);
         assert!(common::read_json_lines(&tui.path().join("invocations.jsonl")).is_empty());
@@ -768,9 +771,7 @@ async fn app_resume_with_correlated_identity(agent: &str, scenario: &str) {
     let app = HerdrFixture::new("managed Resume App");
     let core = HerdrFixture::new("managed Resume core");
     let mut config = config(&root, &tui);
-    config.herdr.backend = herdr_bot::HerdrBackend::App;
-    config.herdr.app_executable = app.executable().to_owned();
-    config.herdr.core_executable = core.executable().to_owned();
+    config.agent_host = crate::common::official_host("app", "bot-playground", app.executable(), core.executable());
     config.tasks.storage_file = root.path().join("tasks.json");
     let cwd = root.path();
     let mut metadata: toml::Value = toml::from_str(&std::fs::read_to_string(&config.tasks.metadata_file).unwrap()).unwrap();
@@ -788,7 +789,7 @@ async fn app_resume_with_correlated_identity(agent: &str, scenario: &str) {
     let app_behavior = |tab: &str, pane: &str, terminal: &str| json!({"app_transport":{
         "ls":{"spaces":[{"id":"space-real","name":"bot-playground","tabs":[]},
             {"id":"space-decoy","name":"Other","tabs":[{"id":"tab-decoy","terminals":[{"pane":"pane-decoy","terminal":"t99"}]}]}]},
-        "tab.new":{"space":"space-real","tab":tab,"terminal":terminal,"fixture_pane":pane,"fixture_pid":std::process::id()},
+        "tab.new":{"space":"space-real","tab":tab,"terminal":terminal,"fixture_pane":pane},
         "pane.focus":{"ok":true},
         "status":{"space":"space-real","tab":tab,"focused_pane":pane},
     }});
@@ -814,7 +815,7 @@ async fn app_resume_with_correlated_identity(agent: &str, scenario: &str) {
         path
     } else { native.clone() };
     let reported_agent = if scenario == "wrong-type" { if agent == "pi" { "omp" } else { "pi" } } else { agent };
-    let report = app_launch_report(&app, 0, reported_agent, cwd, std::process::id(), Some(&report_file)).await;
+    let report = app_launch_report(&app, 0, reported_agent, cwd, Some(&report_file)).await;
     let accepted = report_app_identity(address, if scenario == "wrong-id" { "different-owner" } else { "app-owner" }, &report).await;
     if matches!(scenario, "wrong-id" | "wrong-type" | "header-conflict") {
         let completed = tokio::time::timeout(Duration::from_secs(4), started).await.expect("reliable conflict must not wait as absent evidence").unwrap();
@@ -829,14 +830,24 @@ async fn app_resume_with_correlated_identity(agent: &str, scenario: &str) {
         return;
     }
     assert_eq!(accepted.status, 200, "{}", accepted.body);
-    if matches!(scenario, "withheld-receipt" | "wrong-core-tab") {
-        if scenario == "wrong-core-tab" { core.set_behavior(core_behavior("t27", "tab-decoy")); }
+    if scenario == "wrong-core-tab" {
+        // After binding, admission depends on the process. Control still
+        // requires a fresh match with the current core and layout.
+        core.set_behavior(core_behavior("t27", "tab-decoy"));
+        let admitted = common::register_launch(address, "app-owner", &report).await;
+        assert_eq!(admitted.chat_id, "history-chat");
+        let reply = started.await.unwrap();
+        assert_eq!(reply.status, 502);
+        assert_eq!(serde_json::from_str::<Value>(&reply.body).unwrap()["stage"], "focus");
+        assert!(!app.calls().iter().any(|call| call["kind"] == "pane.focus"));
+        return;
+    }
+    if scenario == "withheld-receipt" {
         let registration = post_json_over_tcp(address, "/api/sessions/events", &json!({"kind":"register","sessionId":"app-owner","data":{
             "cwd":report["cwd"],"agentType":report["agentType"],"pid":report["pid"],"sessionFile":report["sessionFile"],
             "launch":{"launchId":report["launchId"]}
         }}).to_string()).await;
-        if scenario == "withheld-receipt" { assert_eq!(registration.status, 200); }
-        else { assert!(registration.status >= 400, "{}", registration.body); }
+        assert_eq!(registration.status, 200);
         assert!(!started.is_finished());
         tokio::time::pause();
         tokio::time::advance(Duration::from_secs(31)).await;
@@ -846,8 +857,7 @@ async fn app_resume_with_correlated_identity(agent: &str, scenario: &str) {
         assert_eq!(completed.status, 502, "{result}");
         assert_eq!(result["outcome"], "unconfirmed");
         assert_eq!(result["stage"], "confirm");
-        assert_eq!(result["target"], json!({"workspaceId":"space-real","tabId":"tab-real","paneId":"pane-real"}));
-        assert_eq!(result["progress"], json!({"tabCreated":true,"startSubmitted":true,"conversationConfirmed":false,"focused":false}));
+        assert_eq!(result["progress"], json!({"startSubmitted":true,"conversationConfirmed":false,"focused":false}));
         assert_eq!(app.calls().iter().filter(|call| call["kind"] == "tab.new").count(), 1);
         assert!(!app.calls().iter().any(|call| call["kind"] == "pane.focus"));
         assert_eq!(std::fs::read_to_string(&config.sessions.history_file).unwrap(), bytes);
@@ -860,8 +870,8 @@ async fn app_resume_with_correlated_identity(agent: &str, scenario: &str) {
     let result: Value = serde_json::from_str(&completed.body).unwrap();
     assert_eq!(result["outcome"], "restored");
     let calls = app.calls();
-    let argv = calls.iter().find(|c| c["kind"] == "tab.new").unwrap()["data"]["argv"].as_array().unwrap();
-    let native_args = &argv[8..argv.len() - 1];
+    let argv = calls.iter().find(|c| c["kind"] == "tab.new").unwrap()["request"]["args"].as_array().unwrap();
+    let native_args = &argv[1..];
     let connect_name = format!("{agent}-connect-bot.ts");
     assert_eq!(native_args.iter().filter_map(Value::as_str).filter(|arg| arg.ends_with(&connect_name)).count(), 1);
     assert!(!native_args.iter().filter_map(Value::as_str).any(|arg| arg.ends_with("not-installed-tui-state.ts")));
@@ -903,7 +913,7 @@ async fn app_resume_with_correlated_identity(agent: &str, scenario: &str) {
         core.set_behavior(next_core);
         app.set_behavior(app_behavior("tab-next", "pane-next", "t28"));
         let restoring = tokio::spawn(request_resume(address, chat_selection("history-chat", "app-owner", agent)));
-        let next_report = app_launch_report(&app, offset, agent, cwd, std::process::id(), Some(&native)).await;
+        let next_report = app_launch_report(&app, offset, agent, cwd, Some(&native)).await;
         let report = report_app_identity(address, "app-owner", &next_report).await;
         assert_eq!(report.status, 200, "{scenario}: {}", report.body);
         let next = common::register_launch(address, "app-owner", &next_report).await;
@@ -913,7 +923,7 @@ async fn app_resume_with_correlated_identity(agent: &str, scenario: &str) {
         let body: Value = serde_json::from_str(&response.body).unwrap();
         assert_eq!(response.status, 200, "{scenario}: {body}");
         assert_eq!(body["outcome"], "restored");
-        assert_eq!(body["target"]["tabId"], "tab-next");
+        assert!(app.calls()[offset..].iter().any(|c| c["kind"] == "pane.focus" && c["data"]["pane"] == "pane-next"));
         assert_eq!(app.calls().iter().filter(|call| call["kind"] == "tab.new").count(), 2);
         assert!(core.calls()[core_offset..].iter().all(|call| call["kind"] == "server status" || call["kind"] == "get" && call["data"] == "t28"), "{scenario}");
         assert!(common::read_json_lines(&tui.path().join("invocations.jsonl")).is_empty());
@@ -924,7 +934,6 @@ async fn app_resume_with_correlated_identity(agent: &str, scenario: &str) {
     let focuses: Vec<_> = calls.iter().filter(|call| call["kind"] == "pane.focus").collect();
     assert_eq!(focuses.len(), 1);
     assert_eq!(focuses[0]["data"], json!({"pane":"pane-real"}));
-    assert_eq!(result["target"], json!({"workspaceId":"space-real","tabId":"tab-real","paneId":"pane-real"}));
     let core_calls = core.calls().len();
     let occupied = resume(&server, "app-owner", agent).await;
     assert_eq!(occupied.status, 409, "{}", occupied.body);

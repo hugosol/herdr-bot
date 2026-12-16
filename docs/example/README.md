@@ -63,8 +63,8 @@ working_directory = '$repo/fixtures/operations'
 [operations.stop]
 script = '$repo/fixtures/operations/success.bat'
 working_directory = '$repo/fixtures/operations'
-[core.herdr]
-workspace_name = 'scheduler-preview-unused'
+[core.roots]
+project = '$repo'
 [tasks]
 storage_file = 'meta-data/tasks.json'
 metadata_file = 'task-options.toml'

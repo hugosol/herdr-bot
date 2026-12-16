@@ -10,7 +10,7 @@ use tokio::sync::Mutex;
 use crate::{Config, config::AgentHostConfig, node::resolve_node, windows_owned_runtime::WindowsOwnedRuntime};
 use super::{
     HerdrError, NativeSession, herdr_host::{AgentHost, AgentLaunchEffect, AgentTarget, LaunchProof,
-        LaunchRequest, LaunchResult, LaunchVerificationError, OwnerEvidence, StartError, Terminal},
+        LaunchRequest, LaunchResult, LaunchVerificationError, OwnerEvidence, StartError},
     launch::{CONNECT_BOT_ENTRYPOINT_ENV, LAUNCH_ID_ENV},
 };
 
@@ -262,7 +262,6 @@ impl AgentTarget for Target {
     fn for_next_admission(self: Arc<Self>) -> Option<Arc<dyn AgentTarget>> {
         Some(Arc::new(Self { proof: self.proof.clone(), revoked: AtomicBool::new(false) }))
     }
-    fn terminal(&self) -> Option<Terminal<'_>> { None }
     fn focus(&self) -> BoxFuture<'_, Result<(), HerdrError>> { Box::pin(self.control("focus")) }
     fn close(&self) -> BoxFuture<'_, Result<(), HerdrError>> { Box::pin(self.control("close")) }
 }

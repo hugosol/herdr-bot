@@ -222,7 +222,7 @@ async fn restore_history(state: &AppState, selected: &HistorySelection, kind: &'
         Ok(directory) => directory,
         Err(reason) => {
             feedback.start = Some(super::ChatLaunchEffect::NotStarted);
-            return feedback.failed("cwd", "resume-directory-unavailable", reason, None);
+            return feedback.failed("cwd", "resume-directory-unavailable", reason);
         }
     };
     let cwd = directory.as_ref();
@@ -232,17 +232,9 @@ async fn restore_history(state: &AppState, selected: &HistorySelection, kind: &'
     feedback.add_settings(settings);
     let environment = match environment {
         Ok(environment) => environment,
-        Err((code, message)) => return feedback.failed("settings", code, &message, None),
+        Err((code, message)) => return feedback.failed("settings", code, &message),
     };
 
-    let mapped = match crate::herdr::placement::workspace(&state.herdr, cwd).await {
-        Ok(mapped) => mapped,
-        Err(error) => return feedback.workspace_failed(&state.herdr, error),
-    };
-    if let Some(item) = mapped.degradation {
-        feedback.record(item.element, item.reason, item.strategy, None);
-    }
-    let workspace = mapped.workspace;
     let mut environment = environment;
     if kind == "omp" && header.as_deref().is_some_and(|path| !crate::zones::same_path(path, cwd) && usable(path)) {
         // OMP adopts an accessible header even past --cwd. Let the managed
@@ -258,10 +250,10 @@ async fn restore_history(state: &AppState, selected: &HistorySelection, kind: &'
     let restores_chief = environment.chief;
     if restores_chief { state.chief.restoring_effect(&selected.chat_id, false).map_err(Error::Chief)?; }
     let restored_chat = match startup::restore(state.herdr.agent_host(), &state.launches,
-        Destination { workspace: workspace.as_ref().map(|w| w.id.as_str()), cwd: Some(cwd), title: name, kind }, &selected.chat_id, id, load, environment).await
+        Destination { cwd: Some(cwd), title: name, kind }, &selected.chat_id, id, load, environment).await
     {
         Ok(restored_chat) => restored_chat,
-        Err(RestoreError { kind, target, effect }) => {
+        Err(RestoreError { kind, effect }) => {
             feedback.start = Some(effect);
             let (stage, error) = match kind {
                 RestoreFailure::Start(StartError::Tab(error)) => ("tab", error),
@@ -269,28 +261,22 @@ async fn restore_history(state: &AppState, selected: &HistorySelection, kind: &'
                 RestoreFailure::Confirm(error) => ("confirm", error),
                 RestoreFailure::Focus(error) => ("focus", error),
             };
-            let terminal = target.as_ref().and_then(|t| t.terminal());
             let uncertain = effect == super::ChatLaunchEffect::Unknown
                 || matches!(error, HerdrError::Timeout(_)) && stage != "focus"
-                || stage == "start" && effect == super::ChatLaunchEffect::Started
-                    && !matches!(error, HerdrError::AgentStartedNotReady { .. });
+                || stage == "start" && effect == super::ChatLaunchEffect::Started;
             if uncertain {
-                let (location, alias) = match terminal {
-                    Some(terminal) => (json!(terminal.location), terminal.agent_name),
-                    None => (workspace.as_ref().map_or(Value::Null, |w| json!({"workspaceId":w.id})), None),
-                };
-                return feedback.unconfirmed(stage, &error, location, alias);
+                return feedback.unconfirmed(stage, &error);
             }
             if restores_chief && effect == super::ChatLaunchEffect::NotStarted {
                 state.chief.restoring_effect(&selected.chat_id, true).map_err(Error::Chief)?;
             }
-            return feedback.failed(stage, error.code(), &error.message(), terminal.map(|t| t.location));
+            return feedback.failed(stage, error.code(), &error.message());
         }
     };
     feedback.start = Some(super::ChatLaunchEffect::Started);
     let actual_cwd = &restored_chat.actual_cwd;
-    let message = feedback.restored_message(actual_cwd, fallback, state.herdr.workspace_kind(), workspace.as_ref().map_or("", |w| &w.label));
-    Ok(feedback.response(json!({"outcome":"restored","stage":if restored_chat.target.is_some() { "focused" } else { "confirmed" },"target":restored_chat.target.as_ref().and_then(|t| t.terminal()).map(|t| t.location),"matchCount":0,"actualCwd":actual_cwd,
+    let message = feedback.restored_message(actual_cwd, fallback);
+    Ok(feedback.response(json!({"outcome":"restored","stage":if restored_chat.target.is_some() { "focused" } else { "confirmed" },"matchCount":0,"actualCwd":actual_cwd,
         "chatId":selected.chat_id,"sessionId":restored_chat.session_id,"sessionFile":restored_chat.session_file,
         "requestedSessionId":id,"message":message})))
 }
@@ -299,7 +285,7 @@ mod degradation {
     use super::*;
     use serde::Serialize;
     use std::borrow::Cow;
-    use crate::{herdr::NavigationTarget, tasks::{Agent, catalog::{ExecutionRole, ExtensionScope}}};
+    use crate::tasks::{Agent, catalog::{ExecutionRole, ExtensionScope}};
 
     pub(super) const OCCUPIED: &str = "此会话仍被占用，请结束接入或等待登记释放后再恢复。";
     pub(super) const UNCONFIRMED: &str = "恢复结果未确认，请先检查 Herdr，避免重复启动。";
@@ -490,16 +476,12 @@ mod degradation {
             self.items.iter().any(|item| item.element == element)
         }
 
-        pub(super) fn restored_message(&self, actual_cwd: &str, fallback: Option<&str>, workspace_kind: &str, workspace_label: &str) -> String {
+        pub(super) fn restored_message(&self, actual_cwd: &str, fallback: Option<&str>) -> String {
             use std::fmt::Write as _;
 
             let mut message = String::new();
             if let Some(source) = fallback {
                 let _ = write!(message, "原工作目录不可用，已在{source} `{actual_cwd}` 恢复。");
-            }
-            if self.has_element("workspace") {
-                let prefix = if message.is_empty() { "已恢复到" } else { "目标为" };
-                let _ = write!(message, "{prefix}默认 {workspace_kind}「{workspace_label}」。");
             }
 
             let mut skipped = self.items.iter().filter_map(|item| match &item.notice {
@@ -536,46 +518,35 @@ mod degradation {
         pub(super) fn response(&self, mut value: Value) -> Value {
             // Preflight exits before calling the host. Later failures retain the observed effect.
             value["agentStartOutcome"] = json!(self.start.unwrap_or(crate::chats::ChatLaunchEffect::NotStarted));
-            value["fallback"] = json!(self.has_element("workspace") || self.has_element("cwd"));
+            value["fallback"] = json!(self.has_element("cwd"));
             value["degradations"] = json!(self.items);
             value
         }
 
-        pub(super) fn unconfirmed(&self, stage: &str, error: &HerdrError, target: Value, agent_name: Option<&str>) -> Result<Value, Error> {
+        pub(super) fn unconfirmed(&self, stage: &str, error: &HerdrError) -> Result<Value, Error> {
             Err(Error::ResumeFailure(self.response(json!({"outcome":"unconfirmed","stage":stage,"code":"restore-unconfirmed",
                 "admissionTimedOut":matches!(error, HerdrError::Timeout(crate::herdr::launch::ADMISSION_WAIT)),
-                "target":target,"agentName":agent_name,"detail":error.message(),"message":UNCONFIRMED,
-                "progress":{"tabCreated":target.get("tabId").map(|_| true),"startSubmitted":self.start != Some(crate::chats::ChatLaunchEffect::NotStarted),"conversationConfirmed":false,"focused":false},
+                "detail":error.message(),"message":UNCONFIRMED,
+                "progress":{"startSubmitted":self.start != Some(crate::chats::ChatLaunchEffect::NotStarted),"conversationConfirmed":false,"focused":false},
             }))))
         }
 
         pub(super) fn saved_file_failed(&self, error: SavedFileError<'_>) -> Result<Value, Error> {
             match error {
                 SavedFileError::Missing(file) => self.failure("session", "native-session-file-missing", file,
-                    &format!("恢复失败，会话文件不存在：{file}。"), None),
+                    &format!("恢复失败，会话文件不存在：{file}。")),
                 SavedFileError::Mismatch => self.failure("session", "native-session-mismatch", "记录的文件属于另一个会话。",
-                    "恢复失败，记录的文件属于另一个会话。", None),
+                    "恢复失败，记录的文件属于另一个会话。"),
                 SavedFileError::Unreadable(error) => {
                     let detail = error.message();
-                    self.failure("session", error.code(), &detail, &format!("恢复失败，无法读取会话文件。{detail}"), None)
+                    self.failure("session", error.code(), &detail, &format!("恢复失败，无法读取会话文件。{detail}"))
                 }
             }
         }
 
-        pub(super) fn workspace_failed(&self, herdr: &crate::herdr::HerdrClient, error: HerdrError) -> Result<Value, Error> {
-            let kind = herdr.workspace_kind();
-            let name = herdr.workspace_name();
-            let message = match error.code() {
-                "workspace-not-found" => format!("恢复失败，找不到默认 {kind}「{name}」。请在 Herdr 中创建该位置或修改配置。"),
-                "workspace-ambiguous" => format!("恢复失败，默认 {kind}「{name}」存在重名。请确保名称唯一。"),
-                _ => format!("恢复失败，无法查询 Herdr 目标位置。当前配置的默认 {kind} 为「{name}」。"),
-            };
-            self.failure("workspace", error.code(), &error.message(), &message, None)
-        }
-
-        pub(super) fn failed(&self, stage: &str, code: &str, detail: &str, target: Option<&NavigationTarget>) -> Result<Value, Error> {
+        pub(super) fn failed(&self, stage: &str, code: &str, detail: &str) -> Result<Value, Error> {
             let message: Cow<'_, str> = match (stage, code) {
-                ("focus", _) => "会话已恢复，但无法定位到对应终端。请在 Herdr 中查看。".into(),
+                ("focus", _) => "会话已恢复，但无法定位到对应终端。请手动检查终端。".into(),
                 (_, "session-occupied" | "chat-occupied") => OCCUPIED.into(),
                 (_, "execution-association-invalid" | "chat-role-conflict") => "恢复失败，会话角色与执行记录不一致。".into(),
                 (_, "launch-agent-mismatch") => "恢复失败，会话的 Agent 类型与发起记录不一致。".into(),
@@ -583,18 +554,18 @@ mod degradation {
                 ("settings", "connect-bot-unavailable") => format!("恢复失败，connect-bot 不可用。{detail}").into(),
                 ("settings", _) => format!("恢复失败，Suite 不可用。{detail}").into(),
                 ("cwd", _) => format!("恢复失败，无法确定可用的工作目录。{detail}。").into(),
-                ("tab", _) => "恢复失败，无法创建 Herdr 终端。".into(),
+                ("tab", _) => "恢复失败，无法创建终端。".into(),
                 ("start", _) if self.start == Some(crate::chats::ChatLaunchEffect::Started) =>
                     "agent 已启动但未就绪。请检查终端和 connect-bot 扩展，避免重复启动。".into(),
                 ("start", _) => "恢复失败，无法启动 Agent。".into(),
                 ("confirm", "native-session-mismatch") => "恢复失败，实际会话与所选记录不一致。".into(),
                 _ => "恢复失败，无法验证实际会话。".into(),
             };
-            self.failure(stage, code, detail, &message, target)
+            self.failure(stage, code, detail, &message)
         }
 
-        fn failure(&self, stage: &str, code: &str, detail: &str, message: &str, target: Option<&NavigationTarget>) -> Result<Value, Error> {
-            Err(Error::ResumeFailure(self.response(json!({"outcome":"failed","stage":stage,"code":code,"target":target,
+        fn failure(&self, stage: &str, code: &str, detail: &str, message: &str) -> Result<Value, Error> {
+            Err(Error::ResumeFailure(self.response(json!({"outcome":"failed","stage":stage,"code":code,
                 "detail":detail,"message":message}))))
         }
     }

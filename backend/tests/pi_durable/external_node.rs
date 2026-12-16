@@ -68,7 +68,7 @@ async fn p56_worker_loss_preserves_http_and_never_replays_node_close() {
     let local = path("local/override.toml");
     fs::write(&local, fs::read_to_string(&local).unwrap().replace("core.chat.pi-durable.node", "core.node")).unwrap();
     let config = fs::read_to_string(&setup.source).unwrap().lines()
-        .filter(|line| !line.trim_start().starts_with("core.herdr.") && !line.contains("core.chat.pi-durable.node"))
+        .filter(|line| !line.trim_start().starts_with("core.agent_host.") && !line.contains("core.chat.pi-durable.node"))
         .collect::<Vec<_>>().join("\n");
     fs::write(&setup.source, format!("{config}\ncore.agent_host.active='own'\ncore.agent_host.implementations.own.entry='host.mts'\n")).unwrap();
     fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("../agent-host/sdk.mjs"), path("sdk.mjs")).unwrap();
@@ -291,9 +291,9 @@ line two  "#;
 
 fn prepare(setup: &SchedulerFixture, host: &HerdrFixture, end: bool, skill: bool) {
     let config = fs::read_to_string(&setup.source).unwrap()
-        .replace("backend = 'app'", "backend = 'tui'")
+        .replace("active = 'app'", "active = 'tui'")
         .replace("workspace_name = 'absent'", "workspace_name = 'bot-playground'");
-    fs::write(&setup.source, format!("{config}\ncore.herdr.executable = '{}'\n", host.executable().display())).unwrap();
+    fs::write(&setup.source, format!("{config}\ncore.agent_host.implementations.tui.config.executable = '{}'\n", host.executable().display())).unwrap();
     fs::write(setup.fixture.path("meta-data/task-options.toml"), fs::read_to_string(test_metadata_file()).unwrap()
         .replace("openai-codex/gpt-6.2-sol", "fixture/mechanical")).unwrap();
     let tasks = setup.fixture.path("meta-data/tasks.json");

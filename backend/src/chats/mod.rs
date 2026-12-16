@@ -457,7 +457,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 
-use crate::herdr::{HerdrClient, HerdrError, placement};
+use crate::herdr::{HerdrClient, HerdrError};
 use crate::tasks::Task;
 
 /// Chat 显示名短编号的长度（小写十六进制字符数）。
@@ -513,21 +513,6 @@ pub enum UnconfirmedInput {
     Unknown,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct WorkspacePlacement {
-    id: String,
-    label: String,
-    kind: herdr::herdr_host::WorkspaceKind,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    degradation: Option<WorkspaceDegradation>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct WorkspaceDegradation {
-    reason: String,
-    strategy: String,
-}
-
 /// 公开的创建状态；也是创建被接受时的回执与页面轮询读取的同一形状。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -544,18 +529,6 @@ pub struct ChatCreationView {
     /// 创建被接受时使用的 Task 标识。
     pub task_id: String,
     pub stage: Stage,
-    /// 成功查找后选定的 Herdr 容器，不代表已经创建 Tab。
-    #[serde(skip_serializing_if = "Option::is_none")]
-    workspace: Option<WorkspacePlacement>,
-    /// 已取得的 Herdr Tab 标识；未取得时不出现。
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub tab_id: Option<String>,
-    /// 已取得的 Herdr Pane 标识；未取得时不出现。
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub pane_id: Option<String>,
-    /// 后端生成的 agent 控制别名；未开始启动时不出现。
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub agent_name: Option<String>,
     /// The host's startup evidence, independent of terminal placement and Chat admission.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent_start_outcome: Option<ChatLaunchEffect>,
@@ -571,13 +544,6 @@ pub struct ChatCreationView {
 }
 
 impl ChatCreationView {
-    /// Host placement is meaningful only for the live job, not replayed receipts.
-    pub(crate) fn forget_placement(&mut self) {
-        self.workspace = None;
-        self.tab_id = None;
-        self.pane_id = None;
-    }
-
     pub fn starting(id: String, name: String, zone: String, task_id: String) -> Self {
         Self {
             id,
@@ -586,10 +552,6 @@ impl ChatCreationView {
             zone,
             task_id,
             stage: Stage::Starting,
-            workspace: None,
-            tab_id: None,
-            pane_id: None,
-            agent_name: None,
             agent_start_outcome: None,
             admission_timed_out: false,
             input_submitted: false,
@@ -646,11 +608,6 @@ pub fn new_chat_no() -> String {
 /// 生成一次创建的生命周期标识。
 pub fn new_creation_id() -> String {
     format!("bc-{:012x}", next_token() & 0xffff_ffff_ffff)
-}
-
-/// 生成 agent 控制别名：满足 Herdr 的 `[a-z][a-z0-9_-]{0,31}`，且不依赖显示名。
-pub fn new_agent_name() -> String {
-    format!("chat-{:012x}", next_token() & 0xffff_ffff_ffff)
 }
 
 /// 校验名称预览和创建共用的短编号格式。
@@ -756,46 +713,17 @@ pub(crate) async fn run_creation(
     topology: Arc<crate::chief_topology::Topology>,
     delegation: Option<crate::chief_delegation::Launch>,
 ) -> Result<(), ChatLaunchError> {
-    use ChatLaunchEffect::{NotStarted, Started};
+    use ChatLaunchEffect::Started;
 
     let authority = (task.task_type == tasks::TaskType::Chief).then_some(role_authority);
-    let placement::WorkspaceMapping { workspace, degradation } = match placement::workspace(&herdr, zone).await {
-        Ok(mapping) => mapping,
-        Err(error) => return Err(fail(&job, FailureStage::Workspace, error, authority, NotStarted).await),
-    };
-    let name = {
-        let mut view = job.lock().await;
-        view.workspace = workspace.as_ref().zip(herdr.placement_kind()).map(|(workspace, kind)| WorkspacePlacement {
-            id: workspace.id.clone(),
-            label: workspace.label.clone(),
-            kind,
-            degradation: degradation.map(|item| WorkspaceDegradation {
-                reason: item.reason,
-                strategy: item.strategy,
-            }),
-        });
-        view.name.clone()
-    };
+    let name = job.lock().await.name.clone();
     use herdr::herdr_host::StartError;
-    use startup::{Destination, LaunchSelection, Progress, TaskStartFailure};
+    use startup::{Destination, LaunchSelection, TaskStartFailure};
     let kind = task.agent.label();
-    let progress = |event: Progress<'_>| {
-        let (tab, start_outcome) = match event {
-            Progress::Tab(terminal) => (Some((terminal.location.tab_id.clone(), terminal.location.pane_id.clone(), terminal.agent_name.map(str::to_owned))), None),
-            Progress::Started(effect) => (None, Some(effect)),
-        };
-        let job = job.as_ref();
-        async move {
-            let mut view = job.lock().await;
-            if let Some((tab_id, pane_id, alias)) = tab {
-                view.tab_id = Some(tab_id);
-                view.pane_id = Some(pane_id);
-                view.agent_name = alias;
-            } else {
-                view.agent_start_outcome = start_outcome;
-                view.stage = Stage::Initializing;
-            }
-        }
+    let progress = async |effect| {
+        let mut view = job.lock().await;
+        view.agent_start_outcome = Some(effect);
+        view.stage = Stage::Initializing;
     };
     let CreationSelection { zone_id, send_initial_message, input, skill_args, file_inputs, retro_input, retro } = selection;
     let launch_selection = LaunchSelection {
@@ -810,7 +738,7 @@ pub(crate) async fn run_creation(
         }),
     };
     let started = match startup::start_task(herdr.agent_host(), &launches,
-        Destination { workspace: workspace.as_ref().map(|w| w.id.as_str()), cwd: Some(zone), title: &name, kind }, &preset, &task, launch_selection, progress).await
+        Destination { cwd: Some(zone), title: &name, kind }, &preset, &task, launch_selection, progress).await
     {
         Ok(started) => started,
         Err(error) => {
@@ -969,12 +897,11 @@ async fn fail(
     let definite = matches!(stage,FailureStage::Workspace)
         || (matches!(stage,FailureStage::Tab | FailureStage::Start)
             && matches!(error, HerdrError::CommandFailed { .. } | HerdrError::AgentStartRejected { .. }
-                | HerdrError::AgentStartedNotReady { .. } | HerdrError::NotStarted(_)));
-    let has_terminal = job.lock().await.pane_id.is_some();
+                | HerdrError::NotStarted(_)));
     record_failure(job, chief, definite, effect, UnconfirmedInput::NotSubmitted, Failure {
         stage,
         code: error.code().to_string(),
-        message: stage_message(stage, &error, effect, has_terminal),
+        message: stage_message(stage, &error, effect),
     }).await;
     match error {
         error @ HerdrError::AgentStartRejected { .. } if effect == ChatLaunchEffect::NotStarted => {
@@ -1006,7 +933,7 @@ async fn record_failure(
 ///
 /// 同一阶段里，“明确被拒绝”和“超时/响应不可理解”是两种不同事实：前者可以说提交失败，
 /// 后者只能说明结果未确认，不能把它表述成确定未发送。已经取得的对象标识不会被撤销。
-fn stage_message(stage: FailureStage, error: &HerdrError, effect: ChatLaunchEffect, has_terminal: bool) -> String {
+fn stage_message(stage: FailureStage, error: &HerdrError, effect: ChatLaunchEffect) -> String {
     let base = error.message();
     let outcome_unknown = matches!(
         error,
@@ -1033,8 +960,7 @@ fn stage_message(stage: FailureStage, error: &HerdrError, effect: ChatLaunchEffe
                 ChatLaunchEffect::Started => "agent 已启动",
                 ChatLaunchEffect::Unknown => "无法确认 agent 是否已启动",
             };
-            let placement = if has_terminal { "Tab 与 Pane 已保留；" } else { "" };
-            format!("{base} {placement}{launch}，没有提交初始指示。")
+            format!("{base} {launch}，没有提交初始指示。")
         }
         FailureStage::Submit => unreachable!("initial input is delivered by connect-bot"),
     }

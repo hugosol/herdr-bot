@@ -189,7 +189,7 @@ for (const [agent, tier, reason] of [
     expect((await currentSnapshot(server)).sessions).toMatchObject([{ chatId: record.chatId, sessionId: id, agentType: agent, online: true }])
     if (reason) await expect(row.getByRole('status')).toContainText(`原工作目录不可用，已在${reason} \`${result.actualCwd}\` 恢复。`)
     else await expect(row.getByRole('status')).not.toContainText('原工作目录不可用')
-    await expect(row.getByRole('status')).toContainText('默认 Workspace')
+
     const calls = server.herdrCalls()
     const tab = calls.find(c => c.kind === 'tab_create')!
     expect(tab.workspace).toBe('w-default')

@@ -85,10 +85,7 @@ async fn lan_source_manages_tasks_and_creates_chats_but_cannot_write_session_eve
     let mut config = common::config(&script, &operations);
     config.zones.registry_file = storage.path().join("zones.json");
     config.tasks.storage_file = storage.path().join("tasks.json");
-    config.herdr = herdr_bot::HerdrConfig {
-        executable: herdr.executable().to_path_buf(),
-        ..herdr_bot::HerdrConfig::new("bot-playground")
-    };
+    config.agent_host = crate::common::tui(herdr.executable());
 
     let sessions = Arc::new(SessionsState::new());
     let app = herdr_bot::app_with_sessions(&config, Arc::new(NeverPowerOff), sessions);
@@ -231,7 +228,7 @@ async fn session_identity_fork_groups_retro_submits_only_the_selected_verified_f
     config.zones.registry_file = root.path().join("zones.json");
     config.tasks.storage_file = root.path().join("tasks.json");
     config.sessions.history_file = root.path().join("history.json");
-    config.herdr.executable = herdr.executable().to_owned();
+    config.agent_host = crate::common::tui(herdr.executable());
     let selected_id = "01a18564-c4a1-700b-81b2-4ffb35f043ed";
     let selected = root.path().join(format!("2026-10-29T02-02-16-097Z_{selected_id}.jsonl"));
     let decoy = root.path().join("later-same-name.jsonl");

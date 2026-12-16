@@ -43,10 +43,7 @@ fn config_with_operations(
     config.zones.registry_file = storage.path().join("zones.json");
     config.tasks.storage_file = storage.path().join("tasks.json");
     config.sessions.history_file = storage.path().join("history.json");
-    config.herdr = herdr_bot::HerdrConfig {
-        executable: herdr.executable().to_path_buf(),
-        ..herdr_bot::HerdrConfig::new("bot-playground")
-    };
+    config.agent_host = crate::common::tui(herdr.executable());
     config
 }
 
@@ -267,27 +264,12 @@ impl OpenObservation {
 
 /// 从外部记录中找出这一次创建自己的 Tab、启动与提交。
 fn external_objects<'a>(herdr: &'a HerdrFixture, view: &Value) -> (Value, Value, Value) {
-    let agent_name = view["agentName"]
-        .as_str()
-        .expect("成功的创建必须有 agent 别名");
-    let tabs = herdr.tabs();
-    let tab = tabs
-        .iter()
-        .find(|tab| tab["tab_id"] == view["tabId"])
-        .cloned()
-        .expect("外部记录必须包含这次创建的 Tab");
-    let starts = calls_of_kind(herdr, "agent_start");
-    let start = starts
-        .iter()
-        .find(|call| call["name"] == agent_name)
-        .cloned()
-        .expect("外部记录必须包含这次创建的 agent 启动");
-    let prompts = calls_of_kind(herdr, "connect_input");
-    let prompt = prompts
-        .iter()
-        .find(|call| call["target"] == agent_name)
-        .cloned()
-        .expect("外部记录必须包含这次创建的初始指示提交");
+    let prompt = calls_of_kind(herdr, "connect_input").into_iter()
+        .find(|call| call["chatId"] == view["chatId"]).expect("Chat input receipt");
+    let start = calls_of_kind(herdr, "agent_start").into_iter()
+        .find(|call| call["name"] == prompt["target"]).expect("agent associated with input");
+    let tab = herdr.tabs().into_iter()
+        .find(|tab| tab["pane_id"] == start["pane"]).expect("Tab owning agent");
     (tab, start, prompt)
 }
 
@@ -478,9 +460,11 @@ async fn concurrent_clients_get_independent_objects_and_inputs() {
 
     let first = wait_stage(&server, first["id"].as_str().unwrap(), "succeeded").await;
     let second = wait_stage(&server, second["id"].as_str().unwrap(), "succeeded").await;
-    assert_ne!(first["tabId"], second["tabId"], "不得复用同一个 Tab");
-    assert_ne!(first["paneId"], second["paneId"], "不得复用同一个 Pane");
-    assert_ne!(first["agentName"], second["agentName"], "不得复用控制别名");
+    let (a, first_start, _) = external_objects(&herdr, &first);
+    let (b, second_start, _) = external_objects(&herdr, &second);
+    assert_ne!(a["tab_id"], b["tab_id"]);
+    assert_ne!(a["pane_id"], b["pane_id"]);
+    assert_ne!(first_start["name"], second_start["name"]);
     for view in [&first, &second] {
         let (tab, start, prompt) = external_objects(&herdr, view);
         assert_eq!(tab["cwd"], alpha_path, "两个创建都必须使用所选 zone 的目录");
@@ -1040,10 +1024,9 @@ async fn p36_accepted_creation_keeps_full_mapping_while_new_creation_finishes_in
     let old_finished = wait_stage(&server, &old_id, "succeeded").await;
     assert_eq!(old_finished["inputSubmitted"], true);
     assert_eq!(old_finished["name"], old_accepted["name"]);
-    assert_ne!(old_finished["tabId"], new_finished["tabId"]);
-    assert_ne!(old_finished["paneId"], new_finished["paneId"]);
-    assert_ne!(old_finished["agentName"], new_finished["agentName"]);
     let (old_tab, old_start, old_prompt) = external_objects(&herdr, &old_finished);
+    assert_ne!(old_tab["tab_id"], new_tab["tab_id"]);
+    assert_ne!(old_tab["pane_id"], new_tab["pane_id"]);
     assert!(
         old_tab["label"]
             .as_str()

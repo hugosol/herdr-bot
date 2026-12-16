@@ -4,9 +4,8 @@ use std::path::PathBuf;
 use anyhow::{Context, Result, bail};
 use toml::{Table, Value};
 
-const FIELDS: [(&str, &str); 7] = [
+const FIELDS: [(&str, &str); 6] = [
     ("listen_addr", "core.server.listen_addr"),
-    ("herdr", "core.herdr"),
     ("node", "core.node"),
     ("agent_host", "core.agent_host"),
     ("pi_durable", "core.chat.pi-durable"),

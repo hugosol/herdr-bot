@@ -212,5 +212,5 @@ pub(crate) async fn locate(state: &AppState) -> Result<serde_json::Value, crate:
     };
     target.focus().await
         .map_err(|error| Error::Internal("chief-focus-failed", error.message()))?;
-    Ok(serde_json::json!({"outcome":"located","target":target.terminal().map(|t| t.location),"matchCount":1,"message":"已切换到当前 chief 的 Herdr 焦点。"}))
+    Ok(serde_json::json!({"outcome":"located","matchCount":1,"message":"已定位到当前 chief 的终端。"}))
 }

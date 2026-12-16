@@ -12,7 +12,7 @@ impl PowerOff for NeverPowerOff {
 }
 fn config_for(root: &TempDir, herdr: &HerdrFixture) -> herdr_bot::Config {
     let mut config = common::config(Path::new("unused.bat"), root.path());
-    config.herdr.executable = herdr.executable().to_owned();
+    config.agent_host = crate::common::tui(herdr.executable());
     config.sessions.history_file = root.path().join("history.json");
     config.tasks.storage_file = root.path().join("tasks.json");
     config
@@ -105,7 +105,7 @@ async fn ordinary_siblings_other_chats_and_separate_instances_restore_in_paralle
     let independent_host = HerdrFixture::new("separate-resume-instance");
     independent_host.set_behavior(behavior.clone());
     let mut independent_config = config.clone();
-    independent_config.herdr.executable = independent_host.executable().to_owned();
+    independent_config.agent_host = crate::common::tui(independent_host.executable());
     let second_instance = start(&independent_config, &independent_host).await;
     for (requester, chat, session) in [(addr, "chat-one", "native-branch"), (addr, "chat-two", "native-secondary"), (second_instance.addr(), "chat-one", "native-shared")] {
         if requester == addr {
@@ -155,7 +155,7 @@ async fn session_identity_fork_groups_pending_resume_cannot_preempt_an_admitted_
     let launches = common::read_json_lines(&herdr.path().join("tab-launches.jsonl"));
     let launch = &launches[0];
     let command = json!({"kind":"register","sessionId":id,"data":{
-        "cwd":cwd,"agentType":"pi","pid":43127,"sessionName":"recovery contender",
+        "cwd":cwd,"agentType":"pi","pid":common::read_json_lines(&herdr.path().join("started.jsonl"))[0]["pid"],"sessionName":"recovery contender",
         "launch":{"launchId":launch["launch"]}
     }}).to_string();
     let rejected = post_json_over_tcp(addr, "/api/sessions/events", &command).await;
@@ -218,7 +218,7 @@ async fn protected_resume_cannot_grant_business_access_to_an_ordinary_registrati
     let launches = common::read_json_lines(&herdr.path().join("tab-launches.jsonl"));
     let launch = &launches[0];
     let request = json!({"kind":"register","sessionId":"left","data":{
-        "cwd":cwd,"agentType":"pi","pid":43127,"business":false,
+        "cwd":cwd,"agentType":"pi","pid":common::read_json_lines(&herdr.path().join("started.jsonl"))[0]["pid"],"business":false,
         "launch":{"launchId":launch["launch"]}
     }});
     let denied = post_json_over_tcp(addr, "/api/sessions/events", &request.to_string()).await;

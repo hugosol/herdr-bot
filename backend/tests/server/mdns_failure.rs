@@ -50,7 +50,8 @@ impl Panel {
                  [operations.stop]\nscript = '{script}'\nworking_directory = '{fixtures}'\n\n\
                  [mdns]\naddress = \"{address}\"\n\n\
                  [tasks]\nmetadata_file = '{metadata}'\n\n\
-                 [core.herdr]\nworkspace_name = 'bot-playground'\n",
+                 [core.roots]\nproject = '{project}'\n",
+                project = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().display(),
                 metadata = common::test_metadata_file().display(),
                 static_directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("static").display(),
                 script = script.display(),

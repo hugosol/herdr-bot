@@ -110,10 +110,12 @@ notepad .\config.local.toml
 | 在终端里运行 Pi 或 OMP | 安装并登录要用的 Agent，在 `core.chat.agents` 下填好对应目录。获取 [pi-pidgin](https://github.com/hugosol/pi-pidgin)，在其根目录执行 `bun install --frozen-lockfile`，将 `core.chat.toolkit` 指向该目录。它提供 `connect-bot` 扩展。再按下方说明选择 Herdr 宿主。 |
 | 使用 chief 或 Map | 配好 pi-durable 后，在 pi-pidgin 根目录执行 `bun run build:native-workflow -- --outfile C:/deployment/pi-pidgin/native/durable-workflow.mjs`，将 `native_workflow.module` 指向[构建出的模块](./docs/usage.md#orchestrate-中的-chief-与-map-编排)。Pi 和 OMP 节点仍需要终端宿主。脚本 Bot 需要 `PATH` 中有 Bun。 |
 
-使用 [Herdr 会话](./docs/usage.md#选择-herdr-宿主)时，配置 `[core.herdr]`，在发起 Task 前启动所选宿主。
+使用 [Herdr 会话](./docs/usage.md#选择-herdr-宿主)时，配置 `[core.agent_host]`，在发起 Task 前启动所选宿主。
 
-- **App**：设置 `backend = 'app'`。安装 `herdr-app` 和配套的 core 命令行工具 `hc`，打开名为 `bot-playground` 的 Space。
-- **TUI**：设置 `backend = 'tui'`。安装 `herdr`，按所用 Agent 执行 `herdr integration install pi` 或 `herdr integration install omp`，打开名为 `bot-playground` 的 Workspace。
+将 `agent-host/` 目录和服务一起部署。没有宿主配置时默认 Direct。已有 `[core.herdr]` 会在首次启动时自动迁移并保留原选择。
+
+- **App**：设置 `active = 'app'`。安装 `herdr-app` 和配套的 core 命令行工具 `hc`，打开名为 `bot-playground` 的 Space。
+- **TUI**：设置 `active = 'tui'`。安装 `herdr`，按所用 Agent 执行 `herdr integration install pi` 或 `herdr integration install omp`，打开名为 `bot-playground` 的 Workspace。
 
 如果使用其他名字，把 `workspace_name` 改成完全相同的名称。
 

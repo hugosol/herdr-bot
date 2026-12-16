@@ -903,9 +903,6 @@ describe('从 zone 发起 Chat：名称预览与阶段', () => {
           polls === 1
             ? creation('submitting')
             : creation('succeeded', {
-                tabId: 'w-target:t9',
-                paneId: 'w-target:p9',
-                agentName: 'chat-000000000009',
               }),
         )
       }
@@ -925,8 +922,6 @@ describe('从 zone 发起 Chat：名称预览与阶段', () => {
     expect(
       await within(dialog).findByText('创建成功，初始指示已提交'),
     ).toBeVisible()
-    expect(within(dialog).getByTestId('chat-result-tab')).toHaveTextContent('w-target:t9')
-    expect(within(dialog).getByTestId('chat-result-pane')).toHaveTextContent('w-target:p9')
 
     // 结果留在创建弹窗，文件列表仍是当前 tab；只有用户关闭才收起。
     expect(screen.getByTestId('tab-files')).toHaveAttribute('aria-selected', 'true')
@@ -949,7 +944,7 @@ describe('从 zone 发起 Chat：名称预览与阶段', () => {
     expect(body).not.toHaveProperty('workspaceTarget')
   })
 
-  it.each(['workspace-not-found', 'workspace-ambiguous', 'herdr-command-failed'])('Workspace 查询失败 %s 后保留表单并允许主动重试', async code => {
+  it('无法放置且确认未启动时保留表单并允许主动重试', async () => {
     const user = userEvent.setup()
     let attempts = 0
     let resolveRetry!: (response: Response) => void
@@ -969,7 +964,8 @@ describe('从 zone 发起 Chat：名称预览与阶段', () => {
       }
       if (url === '/api/chats/bc-1') {
         return jsonResponse(200, creation('failed', {
-          failure: { stage: 'workspace', code, message: 'Workspace 查询失败' },
+          agentStartOutcome: 'not_started',
+          failure: { stage: 'tab', code: 'herdr-unavailable', message: '展示位置不可用' },
         }))
       }
       if (url === '/api/chats/bc-2') {
@@ -990,7 +986,7 @@ describe('从 zone 发起 Chat：名称预览与阶段', () => {
     const expectedName = '保留名称 a7f3c2'
     expect(rule).toHaveValue(expectedRule)
     await user.click(submit)
-    expect(await within(dialog).findByTestId('chat-create-failure')).toHaveTextContent('查找 Workspace')
+    expect(await within(dialog).findByTestId('chat-create-failure')).toHaveTextContent('准备终端')
     expect(submit).toBeEnabled()
     expect(rule).toBeEnabled()
     expect(input).toBeEnabled()
@@ -1060,8 +1056,6 @@ describe('从 zone 发起 Chat：名称预览与阶段', () => {
         return jsonResponse(
           200,
           creation('failed', {
-            tabId: 'w-target:t9',
-            paneId: 'w-target:p9',
             failure: {
               stage: 'start',
               code: 'herdr-command-failed',
@@ -1084,8 +1078,6 @@ describe('从 zone 发起 Chat：名称预览与阶段', () => {
     expect(failure).toHaveTextContent('启动 agent')
     expect(failure).toHaveTextContent('agent 没有在时限内就绪。')
     expect(within(dialog).queryByTestId('chat-create-success')).toBeNull()
-    expect(within(dialog).getByTestId('chat-result-tab')).toHaveTextContent('w-target:t9')
-    expect(within(dialog).getByTestId('chat-result-pane')).toHaveTextContent('w-target:p9')
     expect(screen.getByTestId('tab-files')).toHaveAttribute('aria-selected', 'true')
   })
 
@@ -1152,11 +1144,9 @@ describe('从 zone 发起 Chat：名称预览与阶段', () => {
     expect(dialog.getByTestId('chat-create-failure')).not.toHaveTextContent(/没有继续启动|未启动/)
   })
 
-  it('AH21 AH33 保留未确认接入的启动目标，不宣称创建成功', async () => {
+  it('AH21 AH33 显示已启动但未确认接入，不宣称创建成功', async () => {
     const user = userEvent.setup()
     mockCreationFailure(creation('failed', {
-      tabId: 'w-target:t9',
-      paneId: 'w-target:p9',
       agentStartOutcome: 'started',
       inputOutcome: 'not-submitted',
       failure: { stage: 'start', code: 'herdr-timeout', message: '未收到 Chat 接入确认。' },
@@ -1170,7 +1160,6 @@ describe('从 zone 发起 Chat：名称预览与阶段', () => {
     expect(facts.getByText('agent 已启动', { exact: true })).toBeVisible()
     expect(facts.getByText('Chat 接入未确认', { exact: true })).toBeVisible()
     expect(facts.getByText('初始指示未提交', { exact: true })).toBeVisible()
-    expect(dialog.getByTestId('chat-result-pane')).toHaveTextContent('w-target:p9')
     expect(dialog.queryByTestId('chat-create-success')).not.toBeInTheDocument()
   })
 
@@ -1178,9 +1167,6 @@ describe('从 zone 发起 Chat：名称预览与阶段', () => {
     const user = userEvent.setup()
     mockCreationFailure(
       creation('failed', {
-        tabId: 'w-target:t9',
-        paneId: 'w-target:p9',
-        agentName: 'chat-000000000009',
         chatId: 'connected', agentStartOutcome: 'started', inputOutcome: 'rejected',
         failure: {
           stage: 'submit',
@@ -1200,26 +1186,13 @@ describe('从 zone 发起 Chat：名称预览与阶段', () => {
     expect(within(dialog).getByTestId('chat-result')).toHaveTextContent('初始指示被拒绝')
     expect(failure).not.toHaveTextContent('投递结果未确认')
     expect(within(dialog).queryByTestId('chat-create-success')).toBeNull()
-    expect(within(dialog).getByTestId('chat-result-tab')).toHaveTextContent('w-target:t9')
-    expect(within(dialog).getByTestId('chat-result-pane')).toHaveTextContent('w-target:p9')
-    expect(within(dialog).getByTestId('chat-result-agent')).toHaveTextContent(
-      'chat-000000000009',
-    )
     expect(screen.getByTestId('tab-files')).toHaveAttribute('aria-selected', 'true')
   })
 
-  it('AH07 AH13 改选 Space 后投递超时，仍显示实际位置，不宣称未发送或创建成功', async () => {
+  it('AH07 AH13 投递超时，不宣称未发送或创建成功', async () => {
     const user = userEvent.setup()
     mockCreationFailure(
       creation('failed', {
-        workspace: {
-          id: 'space-shared',
-          label: '共享空间',
-          kind: 'Space',
-          degradation: { reason: '找不到 alpha', strategy: '改选唯一默认 Space' },
-        },
-        tabId: 'w-target:t9',
-        paneId: 'w-target:p9',
         inputOutcome: 'unknown',
         failure: {
           stage: 'submit',
@@ -1239,12 +1212,8 @@ describe('从 zone 发起 Chat：名称预览与阶段', () => {
       '现场已存在：agent 已就绪；初始指示的投递结果未确认，可能已发送；不会自动重发。',
     )
     expect(failure).not.toHaveTextContent('确定未发送')
-    const result = within(within(dialog).getByTestId('chat-result'))
-    expect(result.getByText(/共享空间.*space-shared/)).toBeVisible()
-    expect(result.getByText(/alpha.*改选唯一默认 Space/)).toBeVisible()
+    expect(within(dialog).getByTestId('chat-result')).not.toHaveTextContent('Herdr Pane')
     expect(within(dialog).queryByTestId('chat-create-success')).toBeNull()
-    expect(within(dialog).getByTestId('chat-result-tab')).toHaveTextContent('w-target:t9')
-    expect(within(dialog).getByTestId('chat-result-pane')).toHaveTextContent('w-target:p9')
     expect(screen.getByTestId('tab-files')).toHaveAttribute('aria-selected', 'true')
   })
 })

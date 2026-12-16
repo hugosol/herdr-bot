@@ -41,7 +41,6 @@ fn config_with_operations(
         sessions: herdr_bot::SessionsConfig::default(),
         zones: herdr_bot::ZonesConfig::default(),
         tasks: herdr_bot::TasksConfig::default(),
-        herdr: herdr_bot::HerdrConfig::new("bot-playground"),
         git: herdr_bot::GitConfig::default(),
         scheduler: herdr_bot::SchedulerConfig::default(),
         ..common::config(start_script, start_working_directory)
@@ -58,6 +57,7 @@ async fn selected_backend_uses_its_own_fixed_operation_pair() {
     for (backend, start_exit, stop_exit) in [("", 0, 3), ("backend = 'tui'", 0, 3), ("backend = 'app'", 3, 0)] {
         let config = herdr_bot::Config::from_toml_at(&format!(r#"
 core.server.listen_addr = '127.0.0.1:0'
+core.roots.project = '{}'
 [core.herdr]
 workspace_name = 'literal-target'
 {backend}
@@ -73,7 +73,7 @@ working_directory = '{}'
 [operations.app.stop]
 script = '{}'
 working_directory = '{}'
-"#, success.display(), root.display(), failure.display(), root.display(),
+"#, common::repo_fixtures_dir().parent().unwrap().display(), success.display(), root.display(), failure.display(), root.display(),
     failure.display(), root.display(), success.display(), root.display()), &root.join("backend.toml")).unwrap();
         let app = herdr_bot::app(&config);
         for (operation, exit_code) in [("start", start_exit), ("stop", stop_exit)] {

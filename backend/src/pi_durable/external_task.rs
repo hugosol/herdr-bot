@@ -5,7 +5,7 @@ use crate::{
     AppState,
     herdr::herdr_host::StartError,
     chats::startup::{self, Destination, LaunchSelection, StartedTask, TaskStartFailure},
-    herdr::{launch::LaunchRole, placement},
+    herdr::launch::LaunchRole,
     runs::launch::DurableInput,
     scheduler::maps::OutputRule,
     tasks::{Task, TaskType, catalog::{ExecutionRole, ExtensionScope, ResolvedPreset}},
@@ -103,11 +103,10 @@ impl PreparedTask {
         let Input { purpose, zone_id, cwd, background, request, output_rule } = input;
         crate::zones::browse::checked_root(cwd).map_err(|e| before(e.message()))?;
         self.preset.env.check_entrypoints().map_err(before)?;
-        let workspace = placement::workspace(&state.herdr, cwd).await.map_err(|e| before(e.message()))?.workspace;
         let text = self.text(purpose, background, request, output_rule);
         let name = crate::chats::render_chat_name(&self.task.chat_name, cwd, &self.task, &crate::chats::new_chat_no());
         let started = startup::start_task(state.herdr.agent_host(), &state.launches,
-            Destination { workspace: workspace.as_ref().map(|w| w.id.as_str()), cwd: Some(cwd), title: &name, kind: self.task.agent.label() }, &self.preset, &self.task,
+            Destination { cwd: Some(cwd), title: &name, kind: self.task.agent.label() }, &self.preset, &self.task,
             LaunchSelection { role: match purpose { Purpose::Node => LaunchRole::Business, Purpose::EndNode => LaunchRole::Standalone },
                 zone_id: Some(zone_id),
                 chat_name_rule: Some(&self.task.chat_name), input: Some(request.input.clone()), retro: None,

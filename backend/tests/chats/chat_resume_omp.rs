@@ -10,7 +10,7 @@ struct NeverPowerOff;
 impl PowerOff for NeverPowerOff { fn power_off(&self) -> Result<(), PowerOffFailure> { panic!("resume must not power off") } }
 fn setup(root: &TempDir, herdr: &HerdrFixture, file: Option<&Path>) -> herdr_bot::Config {
     let mut config = common::config(Path::new("unused.bat"), root.path());
-    config.herdr.executable = herdr.executable().to_owned();
+    config.agent_host = crate::common::tui(herdr.executable());
     config.sessions.history_file = root.path().join("history.json");
     config.tasks.storage_file = root.path().join("tasks.json");
     config.tasks.metadata_file = root.path().join("options.toml");
@@ -28,7 +28,7 @@ async fn resume(config: &herdr_bot::Config) -> common::HttpResponse {
 }
 async fn resume_session(config: &herdr_bot::Config, session_id: &str) -> common::HttpResponse {
     let server = TestServer::start_app(herdr_bot::app_with_power_off(config, Arc::new(NeverPowerOff))).await;
-    std::fs::write(config.herdr.executable.with_file_name("launch_endpoint.txt"), server.addr().to_string()).unwrap();
+    std::fs::write(crate::common::host_executable(config).with_file_name("launch_endpoint.txt"), server.addr().to_string()).unwrap();
     let task = post_json_over_tcp(server.addr(), "/api/tasks", &json!({"name":"Distinct Task", "chatName":"Task Chat", "agent":"omp", "model":"task-model", "thinking":"high", "prompt":"TASK INITIAL MUST NEVER BE SUBMITTED"}).to_string()).await;
     assert_eq!(task.status,200,"{}",task.body);
     let selection = common::chat_selection("omp-history-chat", session_id, "omp");
@@ -59,16 +59,17 @@ async fn omp_file_resumes_in_historical_cwd_without_task_overrides_or_input_then
     assert_eq!(reply.status,200,"{}",reply.body);
     let body: Value = serde_json::from_str(&reply.body).unwrap();
     assert_eq!(body["outcome"],"restored");
-    assert_eq!(body["message"], "已恢复到默认 Workspace「bot-playground」。未记录会话环境配置，使用了默认环境。");
+    assert_eq!(body["message"], "未记录会话环境配置，已使用默认环境恢复。");
     let calls = herdr.calls();
     assert_eq!(calls.iter().filter(|c| matches!(c["kind"].as_str(), Some("workspace_list" | "tab_create" | "agent_start" | "agent_focus")))
-        .map(|c| c["kind"].as_str().unwrap()).collect::<Vec<_>>(), ["workspace_list", "tab_create", "agent_start", "agent_focus"]);
+        .map(|c| c["kind"].as_str().unwrap()).collect::<Vec<_>>(), ["workspace_list", "tab_create", "agent_start", "workspace_list", "agent_focus", "workspace_list"]);
     assert!(calls.iter().all(|c| matches!(c["kind"].as_str(), Some("workspace_list" | "tab_create" | "agent_start" | "agent_get" | "pane_process_info" | "agent_focus"))));
     assert_eq!(herdr.chat_registration("omp-old-3b9f-exact").chat_id, "omp-history-chat");
     let start = calls.iter().find(|c| c["kind"] == "agent_start").unwrap();
     assert_eq!(start["args"],json!(["--extension", root.path().join("required-omp-integration.ts"), "--resume", native]));
     assert_eq!(start["agent_kind"],"omp");
-    assert_eq!(body["target"]["paneId"],start["pane"]);
+    let focused: Value = serde_json::from_slice(&std::fs::read(herdr.path().join("focused.json")).unwrap()).unwrap();
+    assert_eq!(focused["pane_id"], start["pane"]);
     assert_eq!(herdr.tabs()[0]["cwd"],json!(root.path()));
     let actual = common::read_json_lines(&herdr.path().join("started.jsonl"));
     assert!(common::same_path(Path::new(actual[0]["actual_cwd"].as_str().unwrap()),root.path()));
@@ -111,7 +112,7 @@ async fn omp_continuation_resume_registers_actual_identity_and_preserves_selecte
         assert_eq!(body["sessionId"], parent);
         assert_eq!(body["sessionFile"], json!(actual_file));
         assert_eq!(body["requestedSessionId"], "omp-old-3b9f-exact");
-        assert_eq!(body["message"], "已恢复到默认 Workspace「bot-playground」。未记录会话环境配置，使用了默认环境。");
+        assert_eq!(body["message"], "未记录会话环境配置，已使用默认环境恢复。");
         assert_eq!(herdr.chat_registration(&parent).chat_id, "omp-history-chat");
         let after: Value = serde_json::from_slice(&std::fs::read(&config.sessions.history_file).unwrap()).unwrap();
         assert_eq!(after["chats"], before["chats"]);
@@ -266,7 +267,7 @@ async fn omp_continuation_resume_cannot_duplicate_an_admitted_actual_session() {
     std::fs::write(&continued, format!("{}\n", json!({"type":"session","id":"continued","cwd":root.path(),"continuationOf":"omp-old-3b9f-exact"}))).unwrap();
     let config = setup(&root, &herdr, Some(&original));
     let server = TestServer::start_app(herdr_bot::app_with_power_off(&config, Arc::new(NeverPowerOff))).await;
-    std::fs::write(config.herdr.executable.with_file_name("launch_endpoint.txt"), server.addr().to_string()).unwrap();
+    std::fs::write(crate::common::host_executable(&config).with_file_name("launch_endpoint.txt"), server.addr().to_string()).unwrap();
     let registered = post_json_over_tcp(server.addr(), "/api/sessions/events", &json!({"kind":"register","sessionId":"continued","data":{
         "agentType":"omp","cwd":root.path(),"sessionFile":continued,
         "forkSources":[{"kind":"fork","sessionId":"continued","parentSessionId":"omp-old-3b9f-exact"}]
@@ -400,7 +401,7 @@ async fn omp_unmanaged_match_and_agent_inventory_faults_do_not_block_resume() {
         let body: Value = serde_json::from_str(&reply.body).unwrap();
         assert_eq!(reply.status, if fault == "fail_agent_focus" { 502 } else { 200 }, "{fault}: {body}");
         assert_eq!(body["outcome"], if fault == "fail_agent_focus" { "failed" } else { "restored" });
-        assert_ne!(body["target"]["paneId"], "p-existing");
+        assert!(body.get("target").is_none());
         assert_eq!(herdr.chat_registration("omp-old-3b9f-exact").chat_id, "omp-history-chat");
         assert_eq!(herdr.tabs().len(), 1);
         assert!(!herdr.calls().iter().any(|c| c["kind"] == "agent_list" || c["kind"] == "agent_focus" && c["argv"][2] == "p-existing"));
@@ -534,7 +535,7 @@ async fn session_identity_fork_groups_omp_unmanaged_startup_path_variants_do_not
         assert_eq!(reply.status, 200, "{fault}: {}", reply.body);
         let body: Value = serde_json::from_str(&reply.body).unwrap();
         assert_eq!(body["outcome"], "restored", "{fault}: {}", reply.body);
-        assert_ne!(body["target"]["paneId"], "p-startup", "{fault}");
+        assert!(body.get("target").is_none());
         let calls = herdr.calls();
         assert!(!calls.iter().any(|c| c["kind"] == "agent_focus" && c["argv"][2] == "p-startup"), "{fault}: {calls:?}");
         let start = calls.iter().find(|c| c["kind"] == "agent_start").unwrap();

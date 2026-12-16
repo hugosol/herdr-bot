@@ -444,10 +444,7 @@ impl SessionsState {
                 .collect()
         };
         let mut targets = Vec::new();
-        let mut seen = std::collections::HashSet::new();
         for (target, kind, cwd, pid, session_id, session_file) in &rows {
-            if let Some(terminal) = target.terminal()
-                && !seen.insert((terminal.kind, terminal.location)) { continue; }
             match target.verify(crate::herdr::OwnerEvidence {
                 kind, cwd, pid: *pid, id: session_id, file: session_file.as_deref(),
             }).await {

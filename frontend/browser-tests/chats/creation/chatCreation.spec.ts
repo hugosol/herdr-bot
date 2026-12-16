@@ -265,16 +265,15 @@ test('AH19 Chat 单次切换 agent 和 Suite 后保存实际启动选项，不�
   expect(fs.readFileSync(server.storageFile)).toEqual(taskFileBefore)
 })
 
-test('AH07 App 创建在默认 Space 降级后显示实际位置并等待原生 ready', async ({ page }, testInfo) => {
+test('AH07 App 创建使用默认 Space 并等待原生 ready', async ({ page }, testInfo) => {
   server = await startServer({
     herdr: { behavior: { app_spaces: [{ id: 'space-default', name: 'bot-playground', tabs: [] }] } },
   })
   await server.stop()
   const directory = path.dirname(server.configPath)
-  const host = path.join(directory, 'herdr', 'herdr-fixture.exe')
   fs.writeFileSync(path.join(directory, 'herdr', 'chat-app-mode'), '')
   let config = fs.readFileSync(server.configPath, 'utf8')
-    .replace('[core.herdr]', `[core.herdr]\nbackend = 'app'\napp_executable = '${host}'\ncore_executable = '${host}'`)
+    .replace("active = 'tui'", "active = 'app'")
   if (process.env.HERDR_BOT_ROUTING_STATIC !== undefined) {
     config = config.replace(/^static_directory = .*$/m, `static_directory = '${process.env.HERDR_BOT_ROUTING_STATIC}'`)
   }
@@ -287,15 +286,13 @@ test('AH07 App 创建在默认 Space 降级后显示实际位置并等待原生 
   await dialog.getByTestId('chat-input').fill('App placement business input')
   await dialog.getByTestId('chat-create-submit').click()
   await expect(dialog.getByTestId('chat-create-stage')).toHaveText('正在初始化输入')
-  await expect(dialog).toContainText('bot-playground（space-default）')
-  await expect(dialog).toContainText('位置回退')
   expect(callsOfKind('connect_input')).toHaveLength(0)
   const tabs = fs.readFileSync(path.join(directory, 'herdr', 'app-tabs.jsonl'), 'utf8')
     .trim().split('\n').map(line => JSON.parse(line))
   expect(tabs).toHaveLength(1)
   expect(tabs[0].space).toBe('space-default')
-  const argv = tabs[0].options.argv as string[]
-  const data = { launchId: argv[6], agentType: 'omp', cwd: zones.normalPath, pid: 43127 }
+  const { env, pid } = tabs[0].request
+  const data = { launchId: env.HERDR_BOT_LAUNCH_ID, agentType: 'omp', cwd: zones.normalPath, pid }
   await jsonPost(server.baseURL, '/api/sessions/events', { kind: 'launch_identity', sessionId: 'browser-app-native', data })
   expect(callsOfKind('connect_input')).toHaveLength(0)
   const connection = await registerChat(server, 'browser-app-native', { agentType: data.agentType, cwd: data.cwd, pid: data.pid, launch: { launchId: data.launchId } })
@@ -304,14 +301,11 @@ test('AH07 App 创建在默认 Space 降级后显示实际位置并等待原生 
   expect(callsOfKind('connect_input')).toHaveLength(0)
   await confirmChatAdmission(server, connection)
   await expect(dialog.getByTestId('chat-create-success')).toHaveText('创建成功，初始指示已提交')
-  await expect(dialog).toContainText('bot-playground（space-default）')
   expect(callsOfKind('core_send')).toHaveLength(0)
   expect(callsOfKind('connect_input')).toEqual([expect.objectContaining({
     sessionId: 'browser-app-native', chatId: connection.chatId, input: 'App placement business input',
   })])
-  const actualSpace = dialog.getByText('bot-playground（space-default）', { exact: true })
-  await actualSpace.scrollIntoViewIfNeeded()
-  await expect(actualSpace).toBeVisible()
+  await expect(dialog).not.toContainText('space-default')
   await page.screenshot({ path: testInfo.outputPath('app-space-fallback.png'), fullPage: true })
 })
 
@@ -361,7 +355,7 @@ test('从普通目录与 Git 工作树对应的 zone 行发起 Chat：预览名�
   expect(callsOfKind('agent_prompt')).toHaveLength(0)
   const argv = callsOfKind('tab_create')[0].argv as string[]
   const env = (key: string) => argv.find(arg => arg.startsWith(`${key}=`))?.slice(key.length + 1)
-  const data = { launchId: env('HERDR_BOT_LAUNCH_ID'), agentType: 'omp', cwd: zones.normalPath, pid: 43127 }
+  const data = { launchId: env('HERDR_BOT_LAUNCH_ID'), agentType: 'omp', cwd: zones.normalPath, pid: JSON.parse(fs.readFileSync(path.join(path.dirname(server.configPath), 'herdr', 'started.jsonl'), 'utf8').trim()).pid }
   await jsonPost(server.baseURL, '/api/sessions/events', { kind: 'launch_identity', sessionId: 'browser-owned-native', data })
   await expect(dialog.getByTestId('chat-create-stage')).toHaveText('正在初始化输入')
   expect(callsOfKind('agent_prompt')).toHaveLength(0)
@@ -384,14 +378,14 @@ test('从普通目录与 Git 工作树对应的 zone 行发起 Chat：预览名�
   await expect(dialog.getByTestId('chat-result-name')).toHaveText(previewName)
   await expect(dialog.getByTestId('chat-result-zone')).toHaveText(zones.normalPath)
 
-  // 外部记录：Tab 名与预览一致；结果里的 Tab / Pane 标识来自受控 Herdr 的响应。
+  // 外部记录：Tab 名与预览一致；位置只由宿主掌握。
   const tabs = server.herdrTabs()
   expect(tabs).toHaveLength(1)
   expect(tabs[0].label).toBe(previewName)
   expect(tabs[0].cwd).toBe(zones.normalPath)
   expect(tabs[0].workspace).toBe('w-target')
-  await expect(dialog.getByTestId('chat-result-tab')).toHaveText(String(tabs[0].tab_id))
-  await expect(dialog.getByTestId('chat-result-pane')).toHaveText(String(tabs[0].pane_id))
+  await expect(dialog.getByTestId('chat-result-tab')).toHaveCount(0)
+  await expect(dialog.getByTestId('chat-result-pane')).toHaveCount(0)
 
   const prompts = callsOfKind('connect_input')
   expect(prompts).toHaveLength(1)
@@ -441,8 +435,8 @@ for (const rejected of [true, false]) {
       inputOutcome: rejected ? 'rejected' : 'unknown', failure: { message: expect.stringContaining(reason) } })
     const tabs = backend.herdrTabs()
     expect(tabs).toHaveLength(1)
-    await expect(dialog.getByTestId('chat-result-tab')).toHaveText(String(tabs[0].tab_id))
-    await expect(dialog.getByTestId('chat-result-pane')).toHaveText(String(tabs[0].pane_id))
+    await expect(dialog.getByTestId('chat-result-tab')).toHaveCount(0)
+    await expect(dialog.getByTestId('chat-result-pane')).toHaveCount(0)
     expect((await page.content()).includes(token) || backend.diagnostics().includes(token)).toBe(false)
     await page.screenshot({ path: info.outputPath('creation.png'), fullPage: true })
     await dialog.getByTestId('chat-create-close').click()
@@ -484,8 +478,8 @@ test('目标 Workspace 不存在时失败留在弹窗，不假报成功也不自
 
   const failure = dialog.getByTestId('chat-create-failure')
   await expect(failure).toBeVisible({ timeout: 10_000 })
-  await expect(failure).toContainText('查找 Workspace')
-  await expect(failure).toContainText('找不到名称恰好为 “bot-playground” 的 Herdr Workspace')
+  await expect(failure).toContainText('准备终端')
+  await expect(failure).toContainText('无法确认本机展示位置')
   await expect(dialog.getByTestId('chat-create-success')).toHaveCount(0)
   await expect(dialog.getByTestId('chat-result-tab')).toHaveCount(0)
   await expect(dialog.getByTestId('chat-result-pane')).toHaveCount(0)
