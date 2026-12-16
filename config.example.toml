@@ -86,6 +86,7 @@ pi_extensions = 'E:/projects/pi-extension'
 
 [features.suite.repositories]
 modern_web_guidance = 'E:/projects/modern-web-guidance-src'
+ok_use = 'E:/projects/ok-use'
 
 [features.cleanup]
 temp = 'C:/Users/your-user/AppData/Local/Temp'
