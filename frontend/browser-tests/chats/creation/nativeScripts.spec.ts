@@ -106,7 +106,7 @@ else process.exit(97);
     } } }))
     fs.appendFileSync(server.metadataFile, '\n[[models]]\nid = "native-g2"\nlabel = "G2 fixture model"\nprovider_model = "fixture/mechanical"\nthinking = { pi-durable = ["off"] }\n')
     fs.appendFileSync(server.localConfigPath, '\nproject = ' + JSON.stringify(project) +
-      '\n[core.chat.pi-durable]\nnode = ' + JSON.stringify(process.execPath) +
+      '\n[core.chat.pi-durable]' +
       '\nauth_file = "auth.json"\ndata_directory = "native-durable"\nnative_workflow = { module = ' + JSON.stringify(module) + ' }\n')
     await server.restart()
     const endpoint = server.baseURL

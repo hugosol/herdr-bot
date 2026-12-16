@@ -60,13 +60,17 @@ impl Fixture {
             core.chat.pi-durable.data_directory = 'sqlite-root'
         "#, quote(project), quote(executable.parent().unwrap()))).unwrap();
         let source = self.path("bot.toml");
-        fs::write(&source, r#"
+        let entries = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("agent-host");
+        fs::write(&source, format!(r#"
             local_file = 'local/override.toml'
             core.server.listen_addr = '127.0.0.1:49152'
-            core.herdr.backend = 'app'
-            core.herdr.workspace_name = 'absent'
-            core.herdr.app_executable = 'missing-herdr-app.exe'
-            core.herdr.core_executable = 'missing-hc.exe'
+            core.agent_host.active = 'app'
+            core.agent_host.implementations.app.entry = '{}'
+            core.agent_host.implementations.app.config.workspace_name = 'absent'
+            core.agent_host.implementations.app.config.app_executable = 'missing-herdr-app.exe'
+            core.agent_host.implementations.app.config.core_executable = 'missing-hc.exe'
+            core.agent_host.implementations.tui.entry = '{}'
+            core.agent_host.implementations.tui.config.workspace_name = 'absent'
             core.chat.pi-durable.node = './wrong-node.exe'
             core.chat.pi-durable.data_directory = 'wrong-storage'
             core.chat.pi-durable.auth_file = 'auth.json'
@@ -79,7 +83,7 @@ impl Fixture {
             operations.start.working_directory = '.'
             operations.stop.script = './unused.bat'
             operations.stop.working_directory = '.'
-        "#).unwrap();
+        "#, entries.join("app.mts").display(), entries.join("tui.mts").display())).unwrap();
         fs::write(self.path("auth.json"), r#"{"fixture":{"type":"api_key","key":"owned-test-key"}}"#).unwrap();
         source
     }
@@ -458,8 +462,7 @@ mod launch {
         let source = fixture.config_source(&node());
         let host = super::super::common::HerdrFixture::new("durable-no-herdr");
         let mut config = Config::load(&source).unwrap();
-        config.herdr.backend = herdr_bot::config::HerdrBackend::Tui;
-        config.herdr.executable = host.executable().to_owned();
+        config.agent_host = crate::common::tui(host.executable());
         fs::create_dir_all(fixture.path("meta-data")).unwrap();
         fs::write(fixture.path("meta-data/task-options.toml"), include_str!("../../../meta-data/task-options.toml")).unwrap();
         let task = |id, agent, role, model| json!({"id":id,"name":id,"chatName":"{chat.no}","agent":agent,

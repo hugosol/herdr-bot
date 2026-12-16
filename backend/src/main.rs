@@ -11,7 +11,7 @@ mod runtime_data;
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let config_path = config_path_from_args()?;
-    let config = herdr_bot::Config::load(&config_path)?;
+    let config = herdr_bot::Config::load_for_startup(&config_path)?;
     herdr_bot::tasks::catalog::Catalog::load(&config.tasks.metadata_file, &config.roots)
         .map_err(|error| anyhow::anyhow!(error.message()))?;
     runtime_data::prepare(&config)?;
@@ -39,7 +39,7 @@ async fn main() -> anyhow::Result<()> {
 
     println!("[herdr-bot] 主界面已启动");
     println!("[herdr-bot] 配置文件：{}", config_path.display());
-    let (start, stop) = config.operations.selected(config.herdr.backend);
+    let (start, stop) = config.operations.selected(&config.agent_host);
     for (label, binding) in [("启动", start), ("停止", stop)] {
         println!(
             "[herdr-bot] {label}操作：{}（工作目录 {}）",
@@ -48,20 +48,7 @@ async fn main() -> anyhow::Result<()> {
         );
     }
     println!("[herdr-bot] 打包页面：{}", static_dir.display());
-    if let Some(host) = &config.agent_host {
-        println!("[herdr-bot] AgentHost：{}", host.active);
-    } else {
-        match config.herdr.backend {
-            herdr_bot::HerdrBackend::Tui => println!(
-                "[herdr-bot] Herdr Workspace：{}（tui：{}）",
-                config.herdr.workspace_name, config.herdr.executable.display()
-            ),
-            herdr_bot::HerdrBackend::App => println!(
-                "[herdr-bot] Herdr App Space：{}（app：{}，core：{}）",
-                config.herdr.workspace_name, config.herdr.app_executable.display(), config.herdr.core_executable.display()
-            ),
-        }
-    }
+    println!("[herdr-bot] AgentHost：{}", config.agent_host.active);
     println!(
         "[herdr-bot] 会话窗口：在线 {} 秒、离线保留 {} 秒",
         config.sessions.online_timeout_seconds.get(),

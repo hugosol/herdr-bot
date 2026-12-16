@@ -1,16 +1,19 @@
 # 复制为 config.local.toml，按本机安装位置调整；不要覆盖已有配置。
 # 修改后重启服务。core / features 只分类，不改变必填要求或启用功能。
 
+[core]
+node = 'node' # Node.js 24.18.0；与 pi-durable 共用
+
 [core.server]
 listen_addr = '0.0.0.0:18787'
 
-[core.herdr]
-backend = 'app' # tui 或 app
-workspace_name = 'bot-playground'
-# 省略可执行路径时分别通过 PATH 查找 herdr、herdr-app、hc。
-# executable = '${core.roots.herdr}/herdr.exe'
-# app_executable = '${core.roots.herdr_app}/herdr-app.exe'
-# core_executable = '${core.roots.herdr_core}/hc.exe'
+[core.agent_host]
+active = 'app' # app、tui 或 direct；修改后重启
+implementations.direct.entry = '${core.roots.project}/agent-host/direct.mts'
+implementations.app.entry = '${core.roots.project}/agent-host/app.mts'
+implementations.app.config = { workspace_name = 'bot-playground', app_executable = 'herdr-app', core_executable = 'hc' }
+implementations.tui.entry = '${core.roots.project}/agent-host/tui.mts'
+implementations.tui.config = { workspace_name = 'bot-playground', executable = 'herdr' }
 
 [core.roots]
 # 相对根以本文件所在目录为基准；引用只支持路径前缀及 /relative 后缀。
@@ -43,7 +46,6 @@ pi = 'C:/Users/your-user/.pi/agent'
 #   npm --prefix pi-durable run build
 #
 # [core.chat.pi-durable]
-# node = 'C:/Program Files/nodejs/node.exe' # Node.js 24.18.0
 # auth_file = '${core.chat.agents.pi}/auth.json'
 # data_directory = '${core.roots.data}/pi-durable-native'
 # native_workflow = { module = 'C:/deployment/pi-pidgin/native/durable-workflow.mjs' }

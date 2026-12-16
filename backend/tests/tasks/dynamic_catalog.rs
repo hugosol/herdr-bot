@@ -16,8 +16,8 @@ working_directory = '{}'
 [operations.stop]
 script = '{}'
 working_directory = '{}'
-[core.herdr]
-workspace_name = 'catalog-test'
+[core.roots]
+project = '{}'
 [tasks]
 storage_file = '{}'
 metadata_file = '{}'
@@ -26,6 +26,7 @@ metadata_file = '{}'
         fixtures.display(),
         fixtures.join("success.bat").display(),
         fixtures.display(),
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().display(),
         root.join("tasks.json").display(),
         root.join("options.toml").display()
     ), &root.join("catalog-test.toml"))
@@ -53,8 +54,8 @@ working_directory = '{}'
 [operations.stop]
 script = '{}'
 working_directory = '{}'
-[core.herdr]
-workspace_name = 'startup-catalog'
+[core.roots]
+project = '{}'
 [tasks]
 metadata_file = '{}'
 "#,
@@ -62,6 +63,7 @@ metadata_file = '{}'
             fixtures.display(),
             fixtures.join("success.bat").display(),
             fixtures.display(),
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().display(),
             metadata.display()
         ),
     )
@@ -151,7 +153,7 @@ async fn configuration_reads_its_metadata_directory_from_an_unrelated_process_cw
     fs::write(dir.path().join("meta-data/task-options.toml"), CATALOG).unwrap();
     // A decoy beside the config must not be used.
     fs::write(dir.path().join("chat-options.toml"), "not TOML").unwrap();
-    let delivered = String::from("core.server.listen_addr = '127.0.0.1:0'\n[operations.start]\nscript = 'unused.bat'\nworking_directory = '.'\n[operations.stop]\nscript = 'unused.bat'\nworking_directory = '.'\n[core.herdr]\nworkspace_name = 'isolated metadata'\n[tasks]\nmetadata_file = 'meta-data/task-options.toml'\n");
+    let delivered = format!("core.server.listen_addr = '127.0.0.1:0'\n[operations.start]\nscript = 'unused.bat'\nworking_directory = '.'\n[operations.stop]\nscript = 'unused.bat'\nworking_directory = '.'\n[core.roots]\nproject = '{}'\n[tasks]\nmetadata_file = 'meta-data/task-options.toml'\n", std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().display());
     let unrelated_cwd = TempDir::new("metadata unrelated cwd");
     let config_path = dir.path().join("herdr-bot.toml");
     let defaulted = delivered.replace("metadata_file = 'meta-data/task-options.toml'", "");

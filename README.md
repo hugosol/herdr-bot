@@ -110,10 +110,12 @@ Change `listen_addr` under `[core.server]` to `'127.0.0.1:18787'` before startin
 | Pi or OMP in a terminal | Install and sign in to the agent you want. Point `core.chat.agents` at its agent directory and `core.chat.toolkit` at a [pi-pidgin](https://github.com/hugosol/pi-pidgin) checkout with dependencies installed via `bun install --frozen-lockfile`. It provides `connect-bot`. Choose a Herdr host below. |
 | Chief or Maps | Configure pi-durable, then run `bun run build:native-workflow -- --outfile C:/deployment/pi-pidgin/native/durable-workflow.mjs` in pi-pidgin. Set `native_workflow.module` to the [built module](./docs/usage.md#orchestrate-中的-chief-与-map-编排). Pi and OMP steps need their terminal host. Script Bots need Bun on `PATH`. |
 
-For [Herdr sessions](./docs/usage.md#选择-herdr-宿主), set `[core.herdr]` and start the host before launching a Task:
+For [Herdr sessions](./docs/usage.md#选择-herdr-宿主), set `[core.agent_host]` and start the host before launching a Task:
 
-- **App**: set `backend = 'app'`. Install `herdr-app` and its matching core CLI, `hc`. Open a Space named `bot-playground`.
-- **TUI**: set `backend = 'tui'`. Install `herdr` and run `herdr integration install pi` or `herdr integration install omp` for your agent. Open a Workspace named `bot-playground`.
+Deploy `agent-host/` alongside the service. With no host configured, Direct is the default. Existing `[core.herdr]` settings migrate once on startup without changing the selected host.
+
+- **App**: set `active = 'app'`. Install `herdr-app` and its matching core CLI, `hc`. Open a Space named `bot-playground`.
+- **TUI**: set `active = 'tui'`. Install `herdr` and run `herdr integration install pi` or `herdr integration install omp` for your agent. Open a Workspace named `bot-playground`.
 
 If you use another name, set `workspace_name` to match it exactly.
 

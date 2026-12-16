@@ -579,8 +579,8 @@ working_directory = '.'
 script = 'unused.bat'
 working_directory = '.'
 
-[core.herdr]
-workspace_name = 'bot-playground'
+[core.roots]
+project = '..'
 "#;
     let config =
         herdr_bot::Config::from_toml_at(legacy, std::path::Path::new("shutdown-defaults.toml")).expect("缺 [shutdown] 段的旧配置必须仍可加载");

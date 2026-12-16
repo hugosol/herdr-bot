@@ -868,8 +868,9 @@ fn write_process_config(dir: &TempDir, storage: &Path) -> std::path::PathBuf {
              [operations.start]\nscript = '{script}'\nworking_directory = '{operations}'\n\n\
              [operations.stop]\nscript = '{script}'\nworking_directory = '{operations}'\n\n\
              [mdns]\nenabled = false\n\n\
-             [core.herdr]\nworkspace_name = 'bot-playground'\n\n\
+             [core.roots]\nproject = '{project}'\n\n\
              [tasks]\nstorage_file = '{storage}'\nmetadata_file = '{metadata}'\n",
+            project = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().display(),
             metadata = common::test_metadata_file().display(),
             script = script.display(),
             operations = operations.display(),

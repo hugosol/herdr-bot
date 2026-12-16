@@ -60,7 +60,7 @@ for (const agent of ['pi', 'omp'] as const) test(`native chief delegates ${agent
     } } }))
     fs.appendFileSync(server.metadataFile, '\n[[models]]\nid = "native-model"\nlabel = "Native tracer"\nprovider_model = "fixture/mechanical"\nthinking = { pi-durable = ["off"] }\n')
     fs.appendFileSync(server.localConfigPath, '\nproject = ' + JSON.stringify(fileURLToPath(new URL('../../../../', import.meta.url))) +
-      '\n[core.chat.pi-durable]\nnode = ' + JSON.stringify(process.execPath) + '\nauth_file = "auth.json"\ndata_directory = "native-durable"\nnative_workflow = { module = ' + JSON.stringify(module) + ' }\n')
+      '\n[core.chat.pi-durable]\nauth_file = "auth.json"\ndata_directory = "native-durable"\nnative_workflow = { module = ' + JSON.stringify(module) + ' }\n')
     const sessionId = 'native-chief-task-' + agent
     const sessionFile = path.join(zone, 'session.jsonl')
     fs.writeFileSync(sessionFile, JSON.stringify({ type: 'session', version: 3, id: sessionId, cwd: zone }) + '\n')

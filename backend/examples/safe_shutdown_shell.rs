@@ -47,7 +47,7 @@ impl herdr_bot::PowerOff for RecordingPowerOff {
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let (config_path, fails) = arguments()?;
-    let config = herdr_bot::Config::load(&config_path)?;
+    let config = herdr_bot::Config::load_for_startup(&config_path)?;
 
     let sessions = Arc::new(herdr_bot::sessions::SessionsState::with_policy(
         config.sessions.policy(),

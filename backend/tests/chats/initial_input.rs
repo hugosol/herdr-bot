@@ -31,9 +31,7 @@ impl LaunchFixture {
         let mut config = config_with(&host, &storage);
         if app {
             fs::write(host.path().join("chat-app-mode"), "").unwrap();
-            config.herdr.backend = herdr_bot::config::HerdrBackend::App;
-            config.herdr.app_executable = host.executable().into();
-            config.herdr.core_executable = host.executable().into();
+            config.agent_host = crate::common::official_host("app", "bot-playground", host.executable(), host.executable());
         }
         let sessions = Arc::new(herdr_bot::sessions::SessionsState::with_policy_and_clock(
             config.sessions.policy(), clock.clone(),
@@ -48,16 +46,16 @@ impl LaunchFixture {
         let id = accept_creation(&server, &zone, task["id"].as_str().unwrap(), INPUT).await;
         let init = wait_stage(&server, &id, "initializing").await;
         assert_eq!(init["inputSubmitted"], false);
-        let launch = if app {
+        let (launch, pid) = if app {
             let tabs = common::read_json_lines(&host.path().join("app-tabs.jsonl"));
-            let argv = &tabs[0]["options"]["argv"];
-            argv[6].clone()
+            let request = &tabs[0]["request"];
+            (request["env"]["HERDR_BOT_LAUNCH_ID"].clone(), request["pid"].clone())
         } else {
             let correlations = common::read_json_lines(&host.path().join("tab-launches.jsonl"));
-            correlations[0]["launch"].clone()
+            (correlations[0]["launch"].clone(), common::read_json_lines(&host.path().join("started.jsonl"))[0]["pid"].clone())
         };
         let report = json!({"sessionId": SESSION, "data": {
-            "launchId": launch, "agentType": agent, "cwd": cwd, "pid": 43127,
+            "launchId": launch, "agentType": agent, "cwd": cwd, "pid": pid,
         }});
         Self { server, host, _storage: storage, id, report, app }
     }
@@ -104,21 +102,24 @@ impl LaunchFixture {
 // envelope do not prove that the reporter is the child the launcher spawned.
 #[tokio::test]
 async fn app_requires_the_spawned_agent_not_the_bootstrap_process() {
-    let f = LaunchFixture::start(true, "pi", json!({"app_bootstrap_pid":43127,"launch_pid":43129})).await;
+    let mut f = LaunchFixture::start(true, "pi", json!({})).await;
+    let pid = f.report["data"]["pid"].clone();
+    let bootstrap = common::read_json_lines(&f.host.path().join("app-tabs.jsonl"))[0]["request"]["bootstrap"].clone();
+    f.report["data"]["pid"] = bootstrap.clone();
     let data = &f.report["data"];
     let registration = |pid: u32| json!({"kind":"register", "sessionId":SESSION, "data":{
         "agentType":"pi", "cwd":data["cwd"], "pid":pid,
         "launch":{"launchId":data["launchId"]},
         "forkSources":[{"kind":"root","sessionId":SESSION}]
     }});
-    assert_eq!(f.send_event(registration(43127)).await, 409);
+    assert_eq!(f.send_event(registration(bootstrap.as_u64().unwrap() as u32)).await, 409);
     assert_eq!(f.event("launch_ready").await, 409);
     assert_eq!(f.event("launch_identity").await, 409);
     let view = f.stage("initializing").await;
     assert_eq!(view["agentStartOutcome"], "started");
     assert!(view.get("chatId").is_none());
     let mut actual = f.report.clone();
-    actual["data"]["pid"] = json!(43129);
+    actual["data"]["pid"] = pid;
     actual["kind"] = json!("launch_identity");
     assert_eq!(f.send_event(actual.clone()).await, 200);
     let chat = f.host.register_input(f.server.addr(), SESSION, &actual["data"]).await;
@@ -221,18 +222,17 @@ async fn ah07_app_resume_after_initial_input_rejection_requires_releasing_the_ch
     f.assert_one_creation();
 
     assert_eq!(registration.event(address, "unregister", None).await.status, 200);
-    f.host.set_behavior(json!({"launch_pid":43128}));
     let pending = tokio::spawn(async move {
         post_json_over_tcp(address, "/api/chats/resume", &request).await
     });
     let tabs = || common::read_json_lines(&f.host.path().join("app-tabs.jsonl"));
     assert!(wait_until(Duration::from_secs(5), || tabs().len() == 2).await);
     let restored_tab = tabs().pop().unwrap();
-    let argv = restored_tab["options"]["argv"].as_array().unwrap();
+    let argv = restored_tab["request"]["args"].as_array().unwrap();
     assert!(argv.windows(2).any(|args| args[0] == "--session" && args[1] == json!(native)));
     let report = json!({"kind":"launch_identity", "sessionId":SESSION, "data":{
-        "launchId":argv[6], "agentType":"pi", "cwd":cwd,
-        "sessionFile":native, "pid":43128,
+        "launchId":restored_tab["request"]["env"]["HERDR_BOT_LAUNCH_ID"], "agentType":"pi", "cwd":cwd,
+        "sessionFile":native, "pid":restored_tab["request"]["pid"],
     }});
     assert_eq!(f.send_event(report.clone()).await, 200);
     let new_registration = common::register_launch(address, SESSION, &report["data"]).await;
@@ -242,7 +242,8 @@ async fn ah07_app_resume_after_initial_input_rejection_requires_releasing_the_ch
     assert_eq!(response.status, 200, "{}", response.body);
     let resumed: Value = serde_json::from_str(&response.body).unwrap();
     assert_eq!(resumed["outcome"], "restored", "{resumed}");
-    assert_eq!(resumed["target"], json!({"workspaceId":"space-current","tabId":"tab-2","paneId":"pane-2"}));
+    let focus: Value = serde_json::from_slice(&fs::read(f.host.path().join("app-focused.json")).unwrap()).unwrap();
+    assert_eq!(focus["pane"], restored_tab["pane"]);
     receiver.assert_empty();
     assert!(calls_of_kind(&f.host, "core_send").is_empty());
     assert_eq!(tabs().len(), 2);

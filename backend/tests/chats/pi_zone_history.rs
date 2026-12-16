@@ -27,8 +27,7 @@ async fn post(server: &TestServer, path: &str, body: Value) -> Value {
 fn configuration(herdr: &HerdrFixture, root: &TempDir) -> herdr_bot::Config {
     let mut config = common::config(std::path::Path::new("unused.bat"), root.path());
     config.shutdown.countdown_seconds = herdr_bot::CountdownSeconds::new(600).unwrap();
-    config.herdr.executable = herdr.executable().to_path_buf();
-    config.herdr.workspace_name = "bot-playground".into();
+    config.agent_host = crate::common::tui(herdr.executable());
     config.zones.registry_file = root.path().join("zones.json");
     config.tasks.storage_file = root.path().join("tasks.json");
     config.sessions.history_file = root.path().join("history.json");
@@ -221,7 +220,7 @@ async fn pi_pending_identity_does_not_hold_creation_or_current_state() {
     wait_get(&herdr).await;
     let pending = get(&server, &format!("/api/chats/{first}")).await;
     assert_eq!(pending["inputSubmitted"], false);
-    herdr.set_behavior(json!({"native_session_gate":{"match":pending["agentName"],"wait_for_file":release,"timeout_ms":60000},"native_session":{"source":"herdr:pi","agent":"pi","kind":"id","value":"pi-second-independent"}}));
+    herdr.set_behavior(json!({"native_session_gate":{"match":common::read_json_lines(&herdr.path().join("started.jsonl"))[0]["name"],"wait_for_file":release,"timeout_ms":60000},"native_session":{"source":"herdr:pi","agent":"pi","kind":"id","value":"pi-second-independent"}}));
     assert_eq!(create(&server, &zone, &task).await["stage"], "succeeded");
     wait_history(&server, "pi-second-independent").await;
     assert_eq!(get(&server, &format!("/api/chats/{first}")).await, pending);

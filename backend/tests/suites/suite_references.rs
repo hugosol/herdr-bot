@@ -81,7 +81,7 @@ async fn deleted_or_incompatible_suite_after_preview_never_starts_an_empty_envir
         let root = TempDir::new("changed suite before launch");
         let mut config = config(&root);
         let herdr = common::HerdrFixture::new("changed suite Herdr");
-        config.herdr.executable = herdr.executable().to_path_buf();
+        config.agent_host = crate::common::tui(herdr.executable());
         let server = TestServer::start(&config).await;
         let mut input = task("Stable source", json!("shared-omp"));
         let saved = send(&server, "POST", "/api/tasks", &input).await;
@@ -210,7 +210,7 @@ async fn malformed_native_config_preserves_saved_task_but_blocks_save_and_launch
     let root = TempDir::new("missing suite MCP");
     let mut config = config(&root);
     let herdr = common::HerdrFixture::new("missing suite MCP Herdr");
-    config.herdr.executable = herdr.executable().to_path_buf();
+    config.agent_host = crate::common::tui(herdr.executable());
     let server = TestServer::start(&config).await;
     let saved = send(&server, "POST", "/api/tasks", &task("MCP source", json!("shared-omp"))).await;
     assert_eq!(saved.status, 200, "{}", saved.body);

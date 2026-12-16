@@ -264,13 +264,19 @@ function writeConfig(
   cwd: string,
 ): string {
   const configPath = path.join(directory, 'herdr-bot.toml')
-  const herdrLines = ['[core.herdr]', `workspace_name = '${herdr.workspaceName}'`]
-  if (herdr.executable !== undefined) {
-    herdrLines.push(`executable = '${herdr.executable}'`)
-  }
+  const command = herdr.executable ?? 'unused-herdr.exe'
+  const herdrLines = [
+    '[core.agent_host]',
+    "active = 'tui'",
+    `implementations.tui.entry = '${path.join(repoRoot, 'agent-host', 'tui.mts')}'`,
+    `implementations.tui.config = { workspace_name = '${herdr.workspaceName}', executable = '${command}' }`,
+    `implementations.app.entry = '${path.join(repoRoot, 'agent-host', 'app.mts')}'`,
+    `implementations.app.config = { workspace_name = '${herdr.workspaceName}', app_executable = '${command}', core_executable = '${command}' }`,
+  ]
   fs.writeFileSync(
     configPath,
     [
+      `core.node = '${process.execPath}'`,
       `core.server.listen_addr = "${listenAddr}"`,
       `local_file = '${localConfigName}'`,
       `static_directory = '${path.join(repoRoot, 'backend', 'static')}'`,

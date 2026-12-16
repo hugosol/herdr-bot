@@ -50,7 +50,7 @@ Chat 命名规则支持 `{zone.name}`、`{task.name}`、`{agent}`、`{chat.no}`�
 
 Direct 使用 `core.node`（未设置时沿用已配置的 pi-durable Node，否则在 PATH 查找 `node.exe`）。通过 npm 全局安装所用的 `@earendil-works/pi-coding-agent` 或 `@oh-my-pi/pi-coding-agent`，将安装前缀加入 PATH；也支持公共 Node 所在目录下的 `node_modules`。OMP 还需要 PATH 中的 `bun.exe` 或 npm 全局安装的 Bun。服务启动时使用的环境需能找到这些程序。仅使用可信的绝对 PATH 目录。
 
-原有 `[core.herdr]` 部署可继续使用。要改用指定实现，在服务 TOML 或本机覆盖文件中配置公共 Node 与一个选中项，例如：
+原有 `[core.herdr]` 在服务启动时[一次性迁移](../../docs/usage.md#选择-herdr-宿主)，保留原选择、可执行路径及默认位置。要改用指定实现，在服务 TOML 或本机覆盖文件中配置公共 Node 与一个选中项，例如：
 
 ```toml
 [core]
@@ -628,7 +628,7 @@ Zone 行与 Task 行的“发起 Chat”打开同一个弹窗，zone 与 Task �
 
 名称预览与创建请求均接受可选 `agent` 和 `suite`。省略时沿用 Task，`suite: null` 表示本次不选 Suite。创建请求还接受本次固定指示 `prompt`，省略时沿用 Task，空字符串表示本次不提交固定指示；不修改保存的 Task。自动发起的 node、manager 和 chief 委派仍使用其 Task 配置，不继承其他手动 Chat 的覆盖值。
 
-手动发起、Rerun、Trigger 与委派只指定 zone，不选择 Herdr 的展示位置。App 和 TUI 按工作目录末级名称匹配唯一容器；无法取名或确认同名容器不存在时使用 `[core.herdr].workspace_name` 配置的唯一默认容器。目标歧义、畸形清单或查询失败不会触发兜底。创建状态的 `workspace` 在位置选定后提供实际容器及可选降级原因，页面独立展示该位置，不表示 Tab 已创建或输入已提交。所选宿主启动目标后，页面会显示“正在初始化输入”，直到后端确认本次原生会话的输入管线已就绪。确认身份和接入后，只向本次会话的 connect-bot 提交一次初始指示，不操作终端。没有正文和初始 Skill 时无需发送。普通文本即使以斜杠开头也不作为命令执行。`inputSubmitted: true` 只表示已发起原生调用，不表示模型已读或完成；初始化也不改变会话的在线状态或关机监听。
+手动发起、Rerun、Trigger 与委派只指定 zone，不选择 Herdr 的展示位置。App 和 TUI 按工作目录末级名称匹配唯一容器；无法取名或确认同名容器不存在时使用 所选实现的 `config.workspace_name` 配置的唯一默认容器。目标歧义、畸形清单或查询失败不会触发兜底。实际位置请在所选宿主中查看。所选宿主启动目标后，页面会显示“正在初始化输入”，直到后端确认本次原生会话的输入管线已就绪。确认身份和接入后，只向本次会话的 connect-bot 提交一次初始指示，不操作终端。没有正文和初始 Skill 时无需发送。普通文本即使以斜杠开头也不作为命令执行。`inputSubmitted: true` 只表示已发起原生调用，不表示模型已读或完成；初始化也不改变会话的在线状态或关机监听。
 
 发起结果分别显示启动、Chat 接入和初始指示。Trigger 详情会显示本次服务运行期间，该规则最近一次执行结束时发起的普通 Chat 结果，包括按顺序发起的降级动作。重新打开 trigger 入口可更新结果，不会再次触发。Resume 在所选历史记录旁显示启动和接入情况，不重发初始指示。
 

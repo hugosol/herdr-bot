@@ -93,12 +93,12 @@ for (const agent of ['pi', 'omp'] as const) {
       const result = await response.json()
       expect(response.status()).toBe(200)
       expect(result.outcome).toBe('restored')
-      expect(result.degradations.map((d: { element: string }) => d.element)).toEqual([policy === 'filtered' ? 'extension' : 'extensions', 'workspace'])
+      expect(result.degradations.map((d: { element: string }) => d.element)).toEqual([policy === 'filtered' ? 'extension' : 'extensions'])
       const status = row.getByRole('status')
-      await expect(status).toContainText('默认 Workspace「bot-playground」')
+
       await expect(status).toContainText(policy === 'filtered' ? '以下扩展未加载：Secondary fixed marker' : '默认环境')
       await expect(status).not.toContainText(/w-target|w-fallback|仍关闭扩展自动发现|connect-bot/)
-      expect(result.target.workspaceId).toBe('w-fallback')
+      expect(server!.herdrTabs().at(-1)!.workspace).toBe('w-fallback')
       const calls = server!.herdrCalls().slice(offset)
       expect(calls.filter(c => c.kind === 'agent_start')).toHaveLength(1)
       expect(calls.find(c => c.kind === 'agent_start')!.args).toEqual([...(policy === 'filtered' ? ['--no-extensions', ...(agent === 'pi' ? ['--extension', 'builtin:mcp', '--extension', 'builtin:tool-search', '--extension', 'builtin:codemode'] : []), '--extension', s.fixed] : []), '--extension', s.connect, agent === 'pi' ? '--session' : '--resume', s.native])
@@ -141,7 +141,7 @@ for (const agent of ['pi', 'omp'] as const) {
       expect(result.degradations).toHaveLength(1)
       expect(result.degradations[0].element).toBe('extension')
       const message = fault === 'confirm' ? '恢复结果未确认，请先检查 Herdr，避免重复启动。'
-        : fault === 'focus' ? '会话已恢复，但无法定位到对应终端。请在 Herdr 中查看。'
+        : fault === 'focus' ? '会话已恢复，但无法定位到对应终端。请手动检查终端。'
         : fault === 'mismatch' ? '恢复失败，实际会话与所选记录不一致。'
         : '恢复失败，无法启动 Agent。'
       await expect(row.getByRole('alert')).toHaveText(message)
@@ -151,9 +151,9 @@ for (const agent of ['pi', 'omp'] as const) {
       expect(calls.filter(c => c.kind === 'agent_start')).toHaveLength(1)
       expect(calls.filter(c => c.kind === 'agent_focus')).toHaveLength(fault === 'focus' ? 1 : 0)
       expect(calls.every(c => ['workspace_list', 'agent_list', 'tab_create', 'agent_start', 'agent_get', 'agent_focus'].includes(String(c.kind)))).toBe(true)
-      expect(result.target).toEqual({ workspaceId: 'w-target', tabId: server!.herdrTabs().at(-1)!.tab_id, paneId: server!.herdrTabs().at(-1)!.pane_id })
+      expect(result.target).toBeUndefined()
       if (fault === 'confirm') {
-        expect(result.progress).toEqual({ tabCreated: true, startSubmitted: true, conversationConfirmed: false, focused: false })
+        expect(result.progress).toEqual({ startSubmitted: true, conversationConfirmed: false, focused: false })
         expect(calls.some(c => c.kind === 'agent_focus')).toBe(false)
       }
       expect(fs.readFileSync(s.historyFile)).toEqual(historyBefore)
@@ -182,15 +182,13 @@ for (const agent of ['pi', 'omp'] as const) {
       const result = await response.json()
       expect(response.status()).toBe(502)
       expect(result.outcome).toBe('failed')
-      expect(result.stage).toBe(stop === 'session' ? 'session' : 'workspace')
-      expect(result.code).toBe(stop === 'session' ? 'native-session-mismatch' : stop === 'workspace-query' ? 'herdr-command-failed' : 'workspace-not-found')
+      expect(result.stage).toBe(stop === 'session' ? 'session' : 'tab')
+      expect(result.code).toBe(stop === 'session' ? 'native-session-mismatch' : 'herdr-unavailable')
       expect(result.degradations.map((d: { element: string }) => d.element)).toEqual(stop === 'session' ? [] : ['extension'])
       expect(result.fallback).toBe(false)
       await expect(row.getByRole('alert')).toHaveText(stop === 'session'
         ? '恢复失败，记录的文件属于另一个会话。'
-        : stop === 'workspace-query'
-          ? '恢复失败，无法查询 Herdr 目标位置。当前配置的默认 Workspace 为「bot-playground」。'
-          : '恢复失败，找不到默认 Workspace「bot-playground」。请在 Herdr 中创建该位置或修改配置。')
+        : '恢复失败，无法创建终端。')
       const calls = server!.herdrCalls().slice(offset)
       expect(calls.filter(c => c.kind === 'agent_list')).toHaveLength(0)
       expect(calls.every(c => ['agent_list', 'workspace_list'].includes(String(c.kind)))).toBe(true)
@@ -229,15 +227,15 @@ for (const agent of ['pi', 'omp'] as const) {
       expect(result.outcome).toBe('unconfirmed')
       expect(result.stage).toBe('start')
       expect(result.code).toBe('restore-unconfirmed')
-      expect(result.progress).toEqual({ tabCreated: true, startSubmitted: true, conversationConfirmed: false, focused: false })
+      expect(result.progress).toEqual({ startSubmitted: true, conversationConfirmed: false, focused: false })
       expect(result.degradations.map((d: { element: string }) => d.element)).toEqual([policy === 'filtered' ? 'extension' : 'extensions'])
       await expect(row.getByRole('alert')).toHaveText('恢复结果未确认，请先检查 Herdr，避免重复启动。')
       await expect(row.getByRole('status')).toHaveCount(0)
       const startedFile = path.join(s.root, 'herdr', 'started.jsonl')
       const started = JSON.parse(fs.readFileSync(startedFile, 'utf8').trim().split('\n').at(-1)!)
-      expect(result.target).toEqual({ workspaceId: started.workspace_id, tabId: started.tab_id, paneId: started.pane_id })
-      expect(result.agentName).toBe(started.name)
-      for (const value of Object.values(result.target)) await expect(row).not.toContainText(String(value))
+      expect(result.target).toBeUndefined()
+      expect(result.agentName).toBeUndefined()
+      for (const value of [started.workspace_id, started.tab_id, started.pane_id]) await expect(row).not.toContainText(String(value))
       await expect(row.getByLabel('Resume 目标')).toHaveCount(0)
       await saveEvidence(page, info, `${agent}-${policy}-structured-timeout`, { result, calls: server!.herdrCalls().slice(offset), retainedTarget: started, duplicateStatus: duplicate.status })
 

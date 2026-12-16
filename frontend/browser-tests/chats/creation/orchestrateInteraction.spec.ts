@@ -62,8 +62,7 @@ test('orchestrate:history_resume opens persisted history, restores the same conv
         baseUrl: provider.baseURL + '/v1', api: 'openai-completions', models: [{ id: 'mechanical' }],
       } } }))
       const project = fileURLToPath(new URL('../../../../', import.meta.url))
-      fs.appendFileSync(server.localConfigPath, '\nproject = ' + JSON.stringify(project) + '\n[core.chat.pi-durable]\nnode = ' +
-        JSON.stringify(process.execPath) + "\nauth_file = 'auth.json'\ndata_directory = 'durable'\n")
+      fs.appendFileSync(server.localConfigPath, '\nproject = ' + JSON.stringify(project) + '\n[core.chat.pi-durable]' + "\nauth_file = 'auth.json'\ndata_directory = 'durable'\n")
       await server.restart()
       await jsonPost(server.baseURL, '/api/zones', { id: 'history-zone', path: zone })
       const launch = await page.request.post(server.baseURL + CHATS, { data: {
@@ -237,8 +236,7 @@ test('orchestrate:interaction follows two real Chats across tab switches, stream
         baseUrl: provider.baseURL + '/v1', api: 'openai-completions', models: [{ id: 'mechanical' }],
       } } }))
       const project = fileURLToPath(new URL('../../../../', import.meta.url))
-      fs.appendFileSync(server.localConfigPath, '\nproject = ' + JSON.stringify(project) + '\n[core.chat.pi-durable]\nnode = ' +
-        JSON.stringify(process.execPath) + "\nauth_file = 'auth.json'\ndata_directory = 'durable'\n")
+      fs.appendFileSync(server.localConfigPath, '\nproject = ' + JSON.stringify(project) + '\n[core.chat.pi-durable]' + "\nauth_file = 'auth.json'\ndata_directory = 'durable'\n")
       fs.writeFileSync(server.metadataFile, fs.readFileSync(server.metadataFile, 'utf8').replace('openai-codex/gpt-6.2-sol', 'fixture/mechanical'))
       await server.restart()
       const zone = 'owned-browser-parallel'
@@ -409,8 +407,7 @@ test('orchestrate:reconnect refreshes, reconnects and reopens a real page withou
         baseUrl: provider.baseURL + '/v1', api: 'openai-completions', models: [{ id: 'mechanical' }],
       } } }))
       const project = fileURLToPath(new URL('../../../../', import.meta.url))
-      fs.appendFileSync(server.localConfigPath, '\nproject = ' + JSON.stringify(project) + '\n[core.chat.pi-durable]\nnode = ' +
-        JSON.stringify(process.execPath) + "\nauth_file = 'auth.json'\ndata_directory = 'durable'\n")
+      fs.appendFileSync(server.localConfigPath, '\nproject = ' + JSON.stringify(project) + '\n[core.chat.pi-durable]' + "\nauth_file = 'auth.json'\ndata_directory = 'durable'\n")
       fs.writeFileSync(server.metadataFile, fs.readFileSync(server.metadataFile, 'utf8').replace('openai-codex/gpt-6.2-sol', 'fixture/mechanical'))
       await server.restart()
       await jsonPost(server.baseURL, '/api/zones', { id: 'owned-reconnect', path: directory })

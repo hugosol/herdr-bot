@@ -66,7 +66,7 @@ cd "$BOT" || exit 1
 
 专用夹具留在所属测试模块，共享设施只收跨业务用途。迁移路径时同时更新导入、产物定位、证据清单、网络例外和命令选择器，保留已有 `--exact` 名称。`@time-contract` 与手动网络授权独立于业务目录。文件拆分不改变断言、故障预算或证据范围。
 
-读取交付配置的测试必须显式绑定所用夹具的宿主类型及可执行路径，不能只替换 TUI 的 `executable` 却继承交付配置的 `backend = 'app'`。`runtime_data` 的交付配置场景固定使用受控 TUI，不连接已安装的 App／core；实际双宿主行为由对应专项验证。
+读取交付配置的测试必须显式绑定 `core.agent_host.active`、受控入口和对应的可执行路径。`runtime_data` 的交付配置场景固定使用受控 TUI，不连接已安装的 App／core；实际双宿主行为由对应专项验证。
 
 ## 选择入口
 
@@ -294,9 +294,10 @@ python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-trigger-native `
 
 Herdr TUI × OMP、Herdr TUI × Pi、Herdr App/core × OMP、Herdr App/core × Pi 分格执行。沿用 [H1](#启动-trigger-发起独立-task-chath1) 的实际安装、独占宿主、HOME／agent 配置、原生历史和数值回环机械 provider。不使用现有用户会话或认证。
 
-为每格新建独占目录，在其中运行 `herdr-bot.exe --config <本格绝对路径>/h7.toml`。以下端口和安装路径为示例：替换为本格启动前确认未占用的高位数值回环端口，以及本次构建的页面和安装二进制。TUI 用 `backend = 'tui'`；App 改成 `backend = 'app'` 并指定本格 App/core。独占宿主中须有唯一同名的 `h7-owned` Workspace／Space。`unused.bat` 可写 `@exit /b 1`，本场景不触发固定操作或关机。
+为每格新建独占目录，在其中运行 `herdr-bot.exe --config <本格绝对路径>/h7.toml`。以下端口和安装路径为示例：替换为本格启动前确认未占用的高位数值回环端口，以及本次构建的页面和安装二进制。TUI 用 `active = 'tui'`；App 改成 `active = 'app'` 并指定本格 App/core。独占宿主中须有唯一同名的 `h7-owned` Workspace／Space。`unused.bat` 可写 `@exit /b 1`，本场景不触发固定操作或关机。
 
 ```toml
+core.node = 'node'
 core.server.listen_addr = '127.0.0.1:51987'
 static_directory = 'C:/absolute/bot-worktree/backend/static'
 data_directory = '.data'
@@ -310,12 +311,13 @@ working_directory = '.'
 [operations.stop]
 script = 'unused.bat'
 working_directory = '.'
-[core.herdr]
-backend = 'tui'
-workspace_name = 'h7-owned'
-executable = 'C:/absolute/herdr.exe'
-app_executable = 'C:/absolute/herdr-app.exe'
-core_executable = 'C:/absolute/hc.exe'
+[core.agent_host]
+active = 'tui' # app、tui 或 direct；修改后重启
+implementations.direct.entry = 'C:/absolute/bot-worktree/agent-host/direct.mts'
+implementations.app.entry = 'C:/absolute/bot-worktree/agent-host/app.mts'
+implementations.app.config = { workspace_name = 'h7-owned', app_executable = 'C:/absolute/herdr-app.exe', core_executable = 'C:/absolute/hc.exe' }
+implementations.tui.entry = 'C:/absolute/bot-worktree/agent-host/tui.mts'
+implementations.tui.config = { workspace_name = 'h7-owned', executable = 'C:/absolute/herdr.exe' }
 [tasks]
 storage_file = 'meta-data/tasks.json'
 metadata_file = 'C:/absolute/bot-worktree/meta-data/task-options.toml'

@@ -259,7 +259,6 @@ impl Launches {
             } => (Some(HerdrError::NativeSessionMismatch), true),
             Ok(native) if pending.restore().is_some() && ExpectedSession::pending_file(&native) => return Err(()),
             Ok(_) => (None, false),
-            Err(LaunchVerificationError::OfficialIdentity(error)) => (Some(error), true),
             Err(LaunchVerificationError::ReportedIdentity(error)) => (Some(error), restore_identity),
             Err(error @ LaunchVerificationError::Ended) => (Some(error.into()), false),
             Err(LaunchVerificationError::Unproven(error)) => (Some(error), false),
@@ -570,7 +569,7 @@ pub(super) async fn reported_native_session(kind: &str, cwd: &str, session_id: &
     let Some(file) = file else { return Ok(report); };
     let file = std::path::PathBuf::from(file);
     let allow_title = kind == "omp";
-    let deadline = tokio::time::Instant::now() + super::client::QUERY_TIMEOUT;
+    let deadline = tokio::time::Instant::now() + super::identity::QUERY_TIMEOUT;
     let mut identity = tokio::task::spawn_blocking(move || super::identity::native_header_or_pending(file, allow_title, deadline, Some(report)))
         .await.map_err(|error| native_error(&format!("cannot inspect native file: {error}")))??;
     if identity.session_id != session_id { return Err(native_error("reported session file belongs to another native session")); }

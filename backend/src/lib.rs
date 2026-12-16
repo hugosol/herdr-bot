@@ -83,7 +83,7 @@ use tokio::sync::Mutex;
 use tower_http::services::ServeDir;
 
 pub use config::{
-    TasksConfig, CommandTimeoutSeconds, Config, CountdownSeconds, GitConfig, HerdrBackend, HerdrConfig,
+    TasksConfig, CommandTimeoutSeconds, Config, CountdownSeconds, GitConfig,
     MdnsConfig, OperationBinding, Operations, SessionWindowSeconds, SessionsConfig, ShutdownConfig,
     StatusCacheTtlSeconds, ZonesConfig, SchedulerConfig, CollectWaitSeconds,
 };
@@ -149,10 +149,7 @@ pub struct AppState {
     pub collect_wait: Duration,
     pub workflow_poll_interval_seconds: u32,
     pub runs: Arc<runs::Runs>,
-    /// Herdr 公开控制接口的生产 adapter；默认 Workspace 名称来自启动期配置，自动按工作目录名匹配。
-    ///
-    /// 每个创建各自调用它，不共享创建资格：两个独立客户端同时提交时分别创建。
-    pub herdr: Arc<herdr::HerdrClient>,
+    pub(crate) herdr: Arc<herdr::HerdrClient>,
     /// 已接受创建的进程内生命周期；只供提交创建的页面轮询同一次创建，不是 Chat 列表。
     pub chat_creations: Arc<chats::ChatCreations>,
     #[cfg(windows)]
@@ -306,7 +303,7 @@ pub fn try_app_with_state(
     ));
     let chief = Arc::new(chief::Authority::new(config.sessions.history_file.with_extension("chief.json")));
     sessions.attach_chief(Arc::clone(&chief));
-    let (start, stop) = config.operations.selected(config.herdr.backend);
+    let (start, stop) = config.operations.selected(&config.agent_host);
     let (config_view, prompt_values) = config::StartupView::capture(config);
     let bound_service = Arc::new(OnceLock::new());
     let prompts = prompts::PromptDictionary::new(prompt_values, Arc::clone(&bound_service));
@@ -526,8 +523,8 @@ working_directory = "."
 [operations.stop]
 script = "unused.bat"
 working_directory = "."
-[core.herdr]
-workspace_name = "script-origin-test"
+[core.roots]
+project = '..'
 "#, Path::new("script-origin.toml")).unwrap();
         let sessions = Arc::new(sessions::SessionsState::with_policy(config.sessions.policy()));
         let (_, state) = app_with_state(&config, Arc::new(SystemPowerOff), sessions);

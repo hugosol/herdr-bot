@@ -65,7 +65,6 @@ fn config(start_script: &Path, working_directory: &Path) -> herdr_bot::Config {
         sessions: herdr_bot::SessionsConfig::default(),
         zones: herdr_bot::ZonesConfig::default(),
         tasks: herdr_bot::TasksConfig::default(),
-        herdr: herdr_bot::HerdrConfig::new("bot-playground"),
         git: herdr_bot::GitConfig::default(),
         scheduler: herdr_bot::SchedulerConfig::default(),
         ..common::config(start_script, working_directory)

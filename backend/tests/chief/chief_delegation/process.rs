@@ -28,11 +28,7 @@ impl TestServer {
             },
             "core": {
                 "server": {"listen_addr":"127.0.0.1:0"},
-                "herdr":{
-                    "backend":if config.herdr.backend == herdr_bot::config::HerdrBackend::App { "app" } else { "tui" },
-                    "workspace_name":config.herdr.workspace_name,"executable":config.herdr.executable,
-                    "app_executable":config.herdr.app_executable,"core_executable":config.herdr.core_executable
-                }
+                "agent_host":config.agent_host,"node":config.node
             },
             "zones":{"registry_file":config.zones.registry_file},
             "tasks":{"storage_file":config.tasks.storage_file,"metadata_file":config.tasks.metadata_file},
@@ -89,7 +85,7 @@ impl TestServer {
                 )
             });
         fs::write(
-            config.herdr.executable.with_file_name("launch_endpoint.txt"),
+            crate::common::host_executable(config).with_file_name("launch_endpoint.txt"),
             server.addr.to_string(),
         )
         .unwrap();

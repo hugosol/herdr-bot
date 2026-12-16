@@ -39,6 +39,7 @@ impl Drop for Panel {
 fn configure(root: &Path, herdr: &HerdrFixture) {
     herdr.set_workspaces(json!([{"workspace_id":"w-target","label":root.file_name().unwrap().to_str().unwrap()}]));
     fs::write(root.join("panel.toml"), format!(r#"core.server.listen_addr = '127.0.0.1:0'
+core.node = 'node'
 [operations.start]
 script = 'unused.bat'
 working_directory = '.'
@@ -47,9 +48,10 @@ script = 'unused.bat'
 working_directory = '.'
 [mdns]
 enabled = false
-[core.herdr]
-workspace_name = 'bot-playground'
-executable = '{}'
+[core.agent_host]
+active = 'tui'
+implementations.tui.entry = '{}'
+implementations.tui.config = {{ workspace_name = 'bot-playground', executable = '{}' }}
 [zones]
 registry_file = 'zones.json'
 [tasks]
@@ -59,7 +61,7 @@ metadata_file = 'options.toml'
 directory = 'suites'
 [sessions]
 history_file = 'history.json'
-"#, herdr.executable().display())).unwrap();
+"#, std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("agent-host/tui.mts").display(), herdr.executable().display())).unwrap();
 }
 fn catalog(root: &Path, agent: &str, revision: &str, trigger: bool) {
     let mut text = format!("{}[[agents]]\nid = '{agent}'\nlabel = 'Agent'\n[[models]]\nid = 'default'\nlabel = 'Default'\n", if trigger { "" } else { "skills = []\n" });
@@ -503,7 +505,7 @@ async fn connect_only_explicit_environment_still_requires_admission() {
         let launch_records = common::read_json_lines(&herdr.path().join("tab-launches.jsonl"));
         let launch = launch_records.last().unwrap();
         let report = json!({"kind":"launch_identity","sessionId":"native-empty-explicit","data":{
-            "launchId":launch["launch"],"agentType":agent,"cwd":root.path(),"pid":43127,"sessionFile":file
+            "launchId":launch["launch"],"agentType":agent,"cwd":root.path(),"pid":common::read_json_lines(&herdr.path().join("started.jsonl"))[1]["pid"],"sessionFile":file
         }});
         let reply = post_json_over_tcp(addr, "/api/sessions/events", &report.to_string()).await;
         assert_eq!(reply.status, 200, "{}", reply.body);

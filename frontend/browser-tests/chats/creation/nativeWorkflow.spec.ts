@@ -74,8 +74,7 @@ test('native candidate approval survives page and execution reopen without a sec
     }))
     fs.appendFileSync(server.metadataFile, '\n[[models]]\nid = "native-model"\nlabel = "Native tracer"\nprovider_model = "fixture/mechanical"\nthinking = { pi-durable = ["off"] }\n')
     const project = fileURLToPath(new URL('../../../../', import.meta.url))
-    fs.appendFileSync(server.localConfigPath, '\nproject = ' + JSON.stringify(project) + '\n[core.chat.pi-durable]\nnode = ' +
-      JSON.stringify(process.execPath) + '\nauth_file = "auth.json"\ndata_directory = "native-durable"\nnative_workflow = { module = ' +
+    fs.appendFileSync(server.localConfigPath, '\nproject = ' + JSON.stringify(project) + '\n[core.chat.pi-durable]\nauth_file = "auth.json"\ndata_directory = "native-durable"\nnative_workflow = { module = ' +
       JSON.stringify(module) + ' }\n')
     await server.restart()
     const zoneReply = await page.request.post(relay.baseURL + '/api/zones', { data: { id: 'native-zone', path: zone } })

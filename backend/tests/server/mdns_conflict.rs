@@ -93,7 +93,8 @@ impl Panel {
                  [operations.stop]\nscript = 'C:\\missing\\stop.bat'\nworking_directory = 'C:\\missing'\n\n\
                  [mdns]\naddress = \"{address}\"\n\n\
                  [tasks]\nmetadata_file = '{metadata}'\n\n\
-                 [core.herdr]\nworkspace_name = 'bot-playground'\n",
+                 [core.roots]\nproject = '{project}'\n",
+                project = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().display(),
                 metadata = common::test_metadata_file().display(),
             ),
         )

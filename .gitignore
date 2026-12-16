@@ -17,6 +17,7 @@ dist-ssr
 /paths.local.toml
 /prompts.local.toml
 /*.toml.pre-unified-config
+*.pre-agent-host
 
 # Python 字节码缓存
 __pycache__/
@@ -38,6 +39,7 @@ __pycache__/
 *.sw?
 
 # Rust 构建产物
+/target/
 /backend/target
 /backend/target-*/
 

@@ -78,7 +78,7 @@ it('keeps array members and nested lists together and distinguishes literal keys
 it('places root values before groups without reordering mixed array members', async () => {
   mockConfig(Promise.resolve(Response.json({ files: [{
     path: 'herdr-bot.toml', error: null, entries: [
-      { key: 'core.herdr.backend', value: 'app' },
+      { key: 'core.agent_host.active', value: 'app' },
       { key: 'data_directory', value: 'state' },
       { key: 'core.values.mixed[0].id', value: 'first' },
       { key: 'local_file', value: 'config.local.toml' },

@@ -20,7 +20,7 @@ script = '${core.operations.streaming}/shutdown-all.bat'
 working_directory = '${core.operations.streaming}'
 
 # 上面的启动／停止脚本只控制 streaming，TUI 和 App 可以共用。
-# 若部署脚本绑定特定宿主，保留上面的 TUI 绑定，并成对配置
+# 仅当 core.agent_host.active 为 app 且有专用脚本时，改用以下成对配置
 # [operations.app.start] 和 [operations.app.stop]（各有 script / working_directory）。
 # server 页反馈脚本调用，不检测宿主就绪或退出。
 

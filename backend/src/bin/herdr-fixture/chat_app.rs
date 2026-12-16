@@ -14,19 +14,21 @@ pub(super) fn socket() -> String {
     }
 }
 
-pub(super) fn bootstrap_pid() -> u64 {
-    behavior()["app_bootstrap_pid"].as_u64().unwrap_or(43125)
-}
-
-pub(super) fn publish_binding(argv: &Value, terminal: &Value, agent_pid: u64) {
-    let argv = argv.as_array().expect("App bootstrap argv");
-    let receipt = argv[4].as_str().expect("App binding receipt path");
+pub(super) fn publish_binding(launch: &Value, terminal: &Value) -> Value {
+    let argv = &launch["argv"];
+    let dir = std::path::Path::new(argv[2].as_str().expect("App request directory"));
+    let mut request: Value = serde_json::from_slice(&std::fs::read(dir.join("request")).unwrap()).unwrap();
     let behavior = behavior();
-    if flag(&behavior, "missing_app_binding") { return; }
-    let nonce = if flag(&behavior, "wrong_app_binding_nonce") { json!("another-launch") } else { argv[5].clone() };
-    let terminal = if flag(&behavior, "wrong_app_binding_terminal") { json!("another-terminal") } else { terminal.clone() };
-    std::fs::write(receipt, json!({"nonce":nonce,"terminal":terminal,"socket":socket(),"pid":bootstrap_pid(),
-        "agentStarted":true,"agent":argv[7],"agentPid":agent_pid}).to_string()).unwrap();
+    let (bootstrap, pid) = super::holder(true);
+    request["pid"] = json!(pid);
+    request["bootstrap"] = json!(bootstrap);
+    if !flag(&behavior, "missing_app_binding") {
+        let nonce = if flag(&behavior, "wrong_app_binding_nonce") { json!("another-launch") } else { argv[3].clone() };
+        let terminal = if flag(&behavior, "wrong_app_binding_terminal") { json!("t9x") } else { terminal.clone() };
+        std::fs::write(dir.join("binding"), json!({"nonce":nonce,"terminal":terminal,"socket":socket(),
+            "bootstrap":bootstrap,"parent":std::process::id(),"pid":pid,"cwd":launch["folder"]}).to_string()).unwrap();
+    }
+    request
 }
 
 pub(super) fn require_bound_core() {
@@ -47,6 +49,7 @@ pub(super) fn dispatch(args: &[String]) {
             let removed = removed();
             if let Some(mut spaces) = behavior().get("app_spaces").and_then(Value::as_array).cloned() {
                 for space in &mut spaces {
+                    space.as_object_mut().unwrap().entry("machine").or_insert(Value::Null);
                     let id = space["id"].clone();
                     if let Some(existing) = space.get_mut("tabs").and_then(Value::as_array_mut) {
                         existing.extend(tabs.iter().filter(|tab| tab["space"] == id)
@@ -61,7 +64,7 @@ pub(super) fn dispatch(args: &[String]) {
                     .map(|t| json!({"id":t["tab"],"terminals":[{"pane":t["pane"],"terminal":t["terminal"]}]}))
                     .collect::<Vec<_>>();
                 (!selected.is_empty() || !removed.iter().any(|row| row["space"] == id && row["spaceRemoved"] == true))
-                    .then(|| json!({"id":id,"name":name,"tabs":selected}))
+                    .then(|| json!({"id":id,"name":name,"tabs":selected,"machine":null}))
             }).collect::<Vec<_>>();
             output(json!({"spaces":spaces}));
         }
@@ -103,13 +106,11 @@ pub(super) fn dispatch(args: &[String]) {
         ["do", "tab.new", raw] => {
             let launch: Value = serde_json::from_str(raw).unwrap();
             let n = tabs().len() + 1;
-            let tab = json!({"space":launch["space"],"tab":format!("tab-{n}"),"pane":format!("pane-{n}"),
+            let mut tab = json!({"space":launch["space"],"tab":format!("tab-{n}"),"pane":format!("pane-{n}"),
                 "terminal":behavior().get("app_terminal").cloned().unwrap_or_else(|| json!(format!("t{n}"))),"options":launch});
-            let agent_pid = behavior()["launch_pid"].as_u64().unwrap_or(43127);
-            publish_binding(&tab["options"]["argv"], &tab["terminal"], agent_pid);
+            tab["request"] = publish_binding(&launch, &tab["terminal"]);
             record("app-tabs.jsonl", tab.clone());
-            record("app-started.jsonl", json!({"terminal":tab["terminal"],"agent":tab["options"]["argv"][7],
-                "pid":agent_pid}));
+            record("app-started.jsonl", json!({"terminal":tab["terminal"],"pid":tab["request"]["pid"]}));
             if flag(&behavior(), "lose_app_tab_reply") {
                 std::process::exit(1);
             }
@@ -131,7 +132,7 @@ pub(super) fn dispatch(args: &[String]) {
                 output(json!({"address":terminal,"state":"dead","reason":"killed"}));
             } else {
                 output(json!({"address":terminal,"labels":{"herdr.space":tab["space"],"herdr.tab":tab["tab"]},
-                    "argv":tab["options"]["argv"],"cwd":tab["options"]["folder"],"state":"live","pid":bootstrap_pid()}));
+                    "argv":tab["options"]["argv"],"cwd":tab["options"]["folder"],"state":"live","pid":tab["request"]["bootstrap"]}));
             }
         }
         ["send", ..] => super::reject_terminal_input("core_send"),

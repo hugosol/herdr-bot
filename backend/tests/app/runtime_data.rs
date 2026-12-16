@@ -122,15 +122,16 @@ fn configure(root: &Path, herdr: &HerdrFixture, storage: Option<&str>) {
     let script = fixtures.join("operations/success.bat");
     let operations = fixtures.join("operations");
     let mut config = format!(
-        "core.server.listen_addr = '127.0.0.1:0'\n\n\
+        "core.server.listen_addr = '127.0.0.1:0'\ncore.node = 'node'\n\n\
          [operations.start]\nscript = '{}'\nworking_directory = '{}'\n\n\
          [operations.stop]\nscript = '{}'\nworking_directory = '{}'\n\n\
          [mdns]\nenabled = false\n\n\
-         [core.herdr]\nworkspace_name = 'bot-playground'\nexecutable = '{}'\n",
+         [core.agent_host]\nactive = 'tui'\nimplementations.tui.entry = '{}'\nimplementations.tui.config = {{ workspace_name = 'bot-playground', executable = '{}' }}\n",
         script.display(),
         operations.display(),
         script.display(),
         operations.display(),
+        fixtures.parent().unwrap().join("agent-host/tui.mts").display(),
         herdr.executable().display(),
     );
     if let Some(storage) = storage {
@@ -151,7 +152,7 @@ fn configure_delivery(root: &Path, herdr: &HerdrFixture) {
     let local = json!({
         "core": {
             "server": {"listen_addr": "127.0.0.1:0"},
-            "herdr": {"backend": "tui", "workspace_name": "bot-playground", "executable": herdr.executable()},
+            "node":"node", "agent_host":common::tui(herdr.executable()),
             "roots": roots,
         },
         "mdns": {"enabled": false},

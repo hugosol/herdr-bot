@@ -5,7 +5,7 @@ use std::{future::{Future, ready}, sync::Arc, time::Instant};
 
 use crate::{
     herdr::{AgentTarget, HerdrError,
-        herdr_host::{AgentHost, LaunchRequest, LaunchResult, StartError, Terminal},
+        herdr_host::{AgentHost, LaunchRequest, LaunchResult, StartError},
         launch::{Launch, LaunchRole, Launches}},
     tasks::{Task, catalog::ResolvedPreset},
 };
@@ -24,31 +24,21 @@ pub(crate) struct LaunchSelection<'a> {
 }
 
 pub(crate) struct Destination<'a> {
-    pub(crate) workspace: Option<&'a str>,
     pub(crate) cwd: Option<&'a str>,
     pub(crate) title: &'a str,
     pub(crate) kind: &'static str,
 }
 
-pub(crate) enum Progress<'a> {
-    Tab(Terminal<'a>),
-    /// The host returned; waiting for native identity and Chat admission.
-    Started(ChatLaunchEffect),
-}
-
-async fn start<F: Future<Output = ()> + Send>(
+async fn start(
     host: Arc<dyn AgentHost>, destination: &Destination<'_>, args: &[String], launch: &Launch,
-    connect_bot_entrypoint: &str, progress: &mut (impl FnMut(Progress<'_>) -> F + Send),
+    connect_bot_entrypoint: &str,
 ) -> LaunchResult {
     let result = host.launch(LaunchRequest {
-        workspace: destination.workspace, cwd: destination.cwd, title: destination.title,
+        cwd: destination.cwd, title: destination.title,
         kind: destination.kind, args, bootstrap: launch.bootstrap(connect_bot_entrypoint),
         on_bound: Box::new(|proof| {
             launch.bind_proof(proof);
-            match launch.target().as_ref().and_then(|target| target.terminal()) {
-                Some(terminal) => Box::pin(progress(Progress::Tab(terminal))),
-                None => Box::pin(ready(())),
-            }
+            Box::pin(ready(()))
         }),
     }).await;
     match result {
@@ -76,7 +66,7 @@ pub(crate) struct StartedTask {
 
 pub(crate) async fn start_task<F: Future<Output = ()> + Send>(
     host: Arc<dyn AgentHost>, launches: &Arc<Launches>, destination: Destination<'_>, preset: &ResolvedPreset,
-    task: &Task, selection: LaunchSelection<'_>, mut progress: impl FnMut(Progress<'_>) -> F + Send,
+    task: &Task, selection: LaunchSelection<'_>, progress: impl FnOnce(ChatLaunchEffect) -> F + Send,
 ) -> Result<StartedTask, TaskStartError> {
     let connect_bot = preset.env.extensions.iter().find(|extension| extension.is_connect_bot())
         .and_then(|extension| extension.entrypoint.to_str())
@@ -110,10 +100,10 @@ pub(crate) async fn start_task<F: Future<Output = ()> + Send>(
     let failed = |kind, effect| {
         TaskStartError { kind, effect: launch.start_effect(effect), admitted: launch.admitted_session() }
     };
-    let effect = start(host, &destination, &args, &launch, connect_bot, &mut progress).await
+    let effect = start(host, &destination, &args, &launch, connect_bot).await
         .map_err(|(error, effect)| failed(TaskStartFailure::Start(error), effect))?;
     let deadline = launch.readiness_deadline();
-    progress(Progress::Started(launch.start_effect(effect))).await;
+    progress(launch.start_effect(effect)).await;
     let (cwd, chat_id) = launch.admitted(deadline).await.map_err(|error| failed(TaskStartFailure::Admission(error), effect))?;
     Ok(StartedTask { launch, deadline, chat_id, cwd })
 }
@@ -147,7 +137,6 @@ impl StartedTask {
 
 pub(crate) struct RestoreError {
     pub(crate) kind: RestoreFailure,
-    pub(crate) target: Option<Arc<dyn AgentTarget>>,
     pub(crate) effect: ChatLaunchEffect,
 }
 
@@ -178,13 +167,13 @@ pub(crate) async fn restore(
     let file = std::path::Path::new(load).is_absolute().then_some(load);
     let launch = launches.begin_restore(chat_id, destination.kind, destination.cwd, id, file, business, chief)
         .map_err(|error| RestoreError {
-            kind: RestoreFailure::Start(StartError::Tab(error)), target: None, effect: ChatLaunchEffect::NotStarted,
+            kind: RestoreFailure::Start(StartError::Tab(error)), effect: ChatLaunchEffect::NotStarted,
         })?;
     args.extend([if destination.kind == "omp" { "--resume" } else { "--session" }.into(), load.to_owned()]);
     let failed = |kind, effect| RestoreError {
-        kind, target: launch.target(), effect: launch.start_effect(effect),
+        kind, effect: launch.start_effect(effect),
     };
-    let effect = start(host, &destination, &args, &launch, &connect_bot_entrypoint, &mut |_| ready(())).await
+    let effect = start(host, &destination, &args, &launch, &connect_bot_entrypoint).await
         .map_err(|(error, effect)| failed(RestoreFailure::Start(error), effect))?;
     let native = launch.restored().await.map_err(|error| failed(RestoreFailure::Confirm(error), effect))?;
     let target = launch.target().filter(|target| target.supports_focus());

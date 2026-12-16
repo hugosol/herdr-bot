@@ -61,7 +61,7 @@ impl ManagedLaunch {
         let mut config = config(root);
         config.tasks.storage_file = root.path().join("tasks.json");
         config.zones.registry_file = root.path().join("zones.json");
-        config.herdr.executable = host.executable().to_owned();
+        config.agent_host = crate::common::tui(host.executable());
         let clock = Arc::new(herdr_bot::clock::ManualClock::new());
         let sessions = Arc::new(herdr_bot::sessions::SessionsState::with_policy_and_clock(
             herdr_bot::sessions::SessionPolicy::from_seconds(120, 120), clock.clone()));
@@ -104,7 +104,7 @@ impl ManagedLaunch {
 
     fn registration(&self, source: &str) -> String {
         json!({"kind":"register","sessionId":Self::SESSION,"data":{
-            "cwd":self.cwd,"agentType":"omp","pid":43127,"forkSources":[{"kind":source,"sessionId":Self::SESSION}],
+            "cwd":self.cwd,"agentType":"omp","pid":common::read_json_lines(&self.host.path().join("started.jsonl"))[0]["pid"],"forkSources":[{"kind":source,"sessionId":Self::SESSION}],
             "launch":{"launchId":self.correlation["launch"]}
         }}).to_string()
     }

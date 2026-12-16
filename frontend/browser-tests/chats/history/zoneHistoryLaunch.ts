@@ -1,5 +1,6 @@
 import { expect, type Page } from '@playwright/test'
 import fs from 'node:fs'
+import path from 'node:path'
 import { confirmChatAdmission, registerChat, type E2EServer } from '../../support/support'
 import { zoneRowFor } from '../../support/ui'
 
@@ -29,7 +30,8 @@ export function launchReporter(server: E2EServer, agentType: 'omp' | 'pi', cwd: 
   const env = (key: string) => argv.find(arg => arg.startsWith(`${key}=`))?.slice(key.length + 1)
   const launchId = env('HERDR_BOT_LAUNCH_ID')
   expect(launchId).toBeTruthy()
-  const facts = { agentType, cwd, pid: 43127, sessionFile }
+  const started = fs.readFileSync(path.join(path.dirname(server.configPath), 'herdr', 'started.jsonl'), 'utf8')
+  const facts = { agentType, cwd, pid: JSON.parse(started.trim().split('\n').at(-1)!).pid, sessionFile }
   const report = async (kind: 'launch_identity' | 'launch_ready', status = 200) => {
     const response = await fetch(`${server.baseURL}/api/sessions/events`, {
       method: 'POST', headers: { 'content-type': 'application/json' },
