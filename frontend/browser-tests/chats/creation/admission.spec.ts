@@ -46,8 +46,10 @@ for (const controls of [true, false]) {
       await page.goto(server.baseURL)
       const input = 'Keep this conversation'
       const { id } = await post('/api/chats', { ...selection, chatNo, sendInitialMessage: true, input })
-      await expect.poll(() => fs.existsSync(file('launches'))).toBe(true)
-      const launchId = fs.readFileSync(file('launches'), 'utf8').trim()
+      // appendFileSync creates the file before the Worker writes the launch ID.
+      const launches = file('launches')
+      await expect.poll(() => fs.existsSync(launches) ? fs.readFileSync(launches, 'utf8') : '').toMatch(/^[^\r\n]+\n$/)
+      const launchId = fs.readFileSync(launches, 'utf8').trim()
       child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { cwd, windowsHide: true })
       await once(child, 'spawn')
       fs.writeFileSync(file('pid.tmp'), String(child.pid))
