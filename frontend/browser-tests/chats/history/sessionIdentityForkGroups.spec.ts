@@ -134,7 +134,7 @@ test('session-identity-fork-groups: P12 P13 P14 P47 groups, separate ungrouped r
   await page.screenshot({ path: info.outputPath('grouped-history-memo-reloaded.png'), fullPage: true })
 })
 
-test('the newest record supplies the title without overwriting saved Chat metadata', async ({ page }, info) => {
+test('the saved Chat title survives different native names and memo edits', async ({ page }, info) => {
   const host = server = await startServer({ herdr: {} })
   const file = path.join(path.dirname(host.configPath), 'session-history.json')
   const chat = {
@@ -153,8 +153,8 @@ test('the newest record supplies the title without overwriting saved Chat metada
   await page.getByRole('tab', { name: 'chat', exact: true }).click()
   await page.getByRole('button', { name: '查看历史会话' }).click()
   const table = page.getByRole('table', { name: '历史会话目录' })
-  const row = table.getByRole('row').filter({ has: page.getByRole('cell', { name: 'Native B', exact: true }) })
-  await expect(row.locator('[data-label="名称"]')).toHaveText('Native B')
+  const row = table.getByRole('row').filter({ has: page.getByRole('cell', { name: chat.title, exact: true }) })
+  await expect(row.locator('[data-label="名称"]')).toHaveText(chat.title)
   await expect(row.locator('[data-label="agent 类型"]')).toHaveText('omp')
   await expect(row.locator('[data-label="Workspace"]')).toHaveCount(0)
   await expect(row.getByRole('listitem')).toHaveCount(2)
@@ -173,7 +173,7 @@ test('the newest record supplies the title without overwriting saved Chat metada
   await page.getByRole('button', { name: '查看历史会话' }).click()
   for (const width of [1440, 768, 390]) {
     await page.setViewportSize({ width, height: 900 })
-    await expect(row.locator('[data-label="名称"]')).toHaveText('Native B')
+    await expect(row.locator('[data-label="名称"]')).toHaveText(chat.title)
     await expect(row.locator('[data-label="Workspace"]')).toHaveCount(0)
     await page.screenshot({ path: info.outputPath(`unified-chat-metadata-${width}.png`), fullPage: true })
   }

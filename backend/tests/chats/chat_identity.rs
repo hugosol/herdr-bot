@@ -269,6 +269,8 @@ async fn session_identity_fork_groups_keeps_each_forks_native_and_launch_facts()
     let public: Value = serde_json::from_str(&response.body).unwrap();
     let bytes = fs::read_to_string(&config.sessions.history_file).unwrap();
     let stored: Value = serde_json::from_str(&bytes).unwrap();
+    assert_eq!(public["sessions"][0]["title"], "Root title");
+    assert_eq!(stored["chats"][0]["title"], "Root title");
     assert_eq!(public["sessions"][0]["records"].as_array().unwrap().len(), 3);
     assert_eq!(stored["chats"].as_array().unwrap().len(), 1);
     assert_eq!(stored["sessions"].as_array().unwrap().len(), 3);

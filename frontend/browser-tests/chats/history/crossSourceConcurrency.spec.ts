@@ -249,7 +249,7 @@ for (const agent of ['pi', 'omp'] as const) {
       expect(byId(otherHost.chatId).records).toMatchObject([{ sessionId: id, agentType: otherAgent, sessionName: 'Other host title' }])
       await server.restart()
       expect(await history()).toEqual(saved)
-      await displayedNames(page, ['Native title', 'Other host title'])
+      await displayedNames(page, ['Zone original literal', 'Other host title'])
       await evidence(info, 'durable-history', saved)
     })
   }

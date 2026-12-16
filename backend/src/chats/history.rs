@@ -429,6 +429,14 @@ impl History {
                         }
                     }
                 }
+                if record.launch_title.is_some() && valid_text(chat.title.as_deref()).is_none() {
+                    let title = if is_new {
+                        record.launch_title.as_deref()
+                    } else {
+                        first_launch_title(catalog.sessions.iter().filter(|r| r.chat_id.as_ref() == Some(&chat.chat_id)))
+                    };
+                    changed |= update(&mut chat.title, title);
+                }
             }
             if changed { self.save(access, &catalog)?; }
             Ok(chat_id.map(|chat_id| {
@@ -457,6 +465,12 @@ impl History {
         let bytes = serde_json::to_vec(catalog).map_err(io::Error::other)?;
         access.replace(&self.file, &bytes)
     }
+}
+
+// Older catalogs kept the launch title only on the native record. Never borrow a later fork's name.
+fn first_launch_title<'a>(records: impl Iterator<Item = &'a NativeSessionRecord>) -> Option<&'a str> {
+    records.filter_map(|record| Some((record.first_recorded_at, valid_text(record.launch_title.as_deref())?)))
+        .min_by_key(|&(time, _)| time).map(|(_, title)| title)
 }
 
 fn valid_text(value: Option<&str>) -> Option<&str> { value.filter(|text| !text.trim().is_empty()) }
@@ -565,11 +579,13 @@ pub(crate) async fn get_history(state: &AppState, query: HistoryQuery) -> Result
                     record.cwd.as_deref(), record.source_task_id.as_deref(), record.launch_options.as_ref())
             }
         };
+        let title = chat.and_then(|chat| valid_text(chat.title.as_deref())
+            .or_else(|| first_launch_title(records.iter().copied())));
         let mut record_views = Vec::with_capacity(records.len());
         let mut latest = None;
         for record in records {
             let display_name = record.display_name();
-            if latest.is_none_or(|(time, _)| record.first_recorded_at >= time) {
+            if title.is_none() && latest.is_none_or(|(time, _)| record.first_recorded_at >= time) {
                 latest = Some((record.first_recorded_at, display_name));
             }
             record_views.push(SessionView {
@@ -584,10 +600,8 @@ pub(crate) async fn get_history(state: &AppState, query: HistoryQuery) -> Result
         sessions.push(GroupView {
             chat_id: chat.map(|chat| chat.chat_id.as_str()), root: chat.and_then(|chat| chat.root.as_ref()),
             memo: chat.and_then(|chat| chat.memo.as_deref()), first_recorded_at: *first_recorded_at,
-            title: latest.map(|(_, name)| name).unwrap_or_else(|| {
-                let chat = chat.expect("only a saved Chat can have no sessions");
-                valid_text(chat.title.as_deref()).unwrap_or(&chat.chat_id)
-            }),
+            title: title.or_else(|| latest.map(|(_, name)| name))
+                .unwrap_or_else(|| &chat.expect("only a saved Chat can have no sessions").chat_id),
             agent_type, cwd, source_task_id, launch_options,
             name_from_zone: chat.and_then(|chat| chat.name_from_zone),
             records: record_views,

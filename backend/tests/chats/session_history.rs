@@ -77,12 +77,40 @@ async fn session_identity_fork_groups_saves_unresolved_identity_without_qualific
 }
 
 #[tokio::test]
+async fn missing_chat_title_uses_the_first_launch_not_the_latest_fork_or_native_name() {
+    let root = TempDir::new("prior-launch-titles");
+    let config = config(&root);
+    let bytes = json!({
+        "version":1, "chats":[{"chatId":"group","firstRecordedAt":1}],
+        "sessions":[
+            {"chatId":"group","sessionId":"fork","agentType":"omp","firstRecordedAt":3,"launchTitle":"Branch launch"},
+            {"chatId":"group","sessionId":"origin","agentType":"omp","firstRecordedAt":1,"launchTitle":"Original launch","sessionName":"Auto title"}
+        ]
+    }).to_string();
+    std::fs::write(&config.sessions.history_file, &bytes).unwrap();
+    let server = start(&config).await;
+    let catalog = history(&server).await;
+    let row = row_for(&catalog, "origin", "omp");
+    assert_eq!(row["title"], "Original launch");
+    assert_eq!(row["records"][1]["displayName"], "Auto title");
+    assert_eq!(std::fs::read_to_string(&config.sessions.history_file).unwrap(), bytes);
+    let fork = ChatCredentials::register(server.addr(), "fork", json!({"agentType":"omp","cwd":"C:/fork","sessionName":"Fork renamed"})).await;
+    let saved: Value = serde_json::from_slice(&std::fs::read(&config.sessions.history_file).unwrap()).unwrap();
+    assert_eq!(saved["chats"][0]["title"], "Original launch");
+    assert_eq!(fork.event(server.addr(), "heartbeat", Some(json!({"sessionName":"New auto title"}))).await.status, 200);
+    let catalog = history(&server).await;
+    let row = row_for(&catalog, "fork", "omp");
+    assert_eq!(row["title"], "Original launch");
+    assert_eq!(row["records"][0]["displayName"], "New auto title");
+}
+
+#[tokio::test]
 async fn latest_recorded_name_follows_its_own_updates_even_when_initially_unnamed() {
     let root = TempDir::new("session-display-names");
     let config = config(&root);
     std::fs::write(&config.sessions.history_file, json!({
         "version":1,
-        "chats":[{"chatId":"group","firstRecordedAt":1,"title":"Stale"},
+        "chats":[{"chatId":"group","firstRecordedAt":1},
                  {"chatId":"empty","firstRecordedAt":2,"title":"Kept"}],
         "sessions":[
             {"chatId":"group","sessionId":"earlier-tie","agentType":"pi","firstRecordedAt":5,"sessionName":"Earlier tie"},
@@ -460,7 +488,8 @@ async fn session_identity_fork_groups_reads_offline_migration_through_history_ht
         assert!(native.get(group_only).is_none(), "unexpected {group_only} in {native}");
     }
     assert!(omp.get("root").is_none());
-    assert_eq!(omp["title"], "winning native");
+    assert_eq!(omp["title"], "old group title");
+    assert_eq!(native["displayName"], "winning native");
     assert_eq!(omp["sourceTaskId"], "group-only");
     assert_eq!(omp["agentType"], "pi");
     assert!(omp.get("cwd").is_none());
