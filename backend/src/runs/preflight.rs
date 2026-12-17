@@ -120,24 +120,36 @@ fn check_role(tasks: &[crate::tasks::Task], id: &str, role: TaskType, durable: b
     Some(issue)
 }
 
-fn check_zone<'a>(zones: &'a [crate::zones::RegisteredZone], requested: &str, target: &'static str) -> Result<&'a str, PreflightIssue> {
-    if requested.trim().is_empty() {
-        return Err(PreflightIssue::new("zone-required", target, "请选择或填写已登记的 zone ID；请回到 zone 登记或 node 定义修正。"));
-    }
-    let root = zones.iter().find(|zone| zone.id == requested).map(|zone| zone.path.as_str())
-        .ok_or_else(|| PreflightIssue::new("zone-not-registered", target, format!("zone ID {requested} 未在本机绑定；请在 zone 登记中绑定目录。旧 Map 路径请先显式迁移。")))?;
-    crate::zones::browse::checked_root(root).map_err(|error| PreflightIssue::new(error.code(), target, error.message()))?;
-    Ok(root)
+// Root checks belong to this preflight only. Keep diagnostics per reference,
+// even when several nodes or file rules share an unavailable directory.
+struct ZoneChecks<'a> {
+    registered: &'a [crate::zones::RegisteredZone],
+    roots: BTreeMap<&'a str, Result<&'a str, crate::zones::browse::BrowseError>>,
 }
 
-fn check_node_zones(zones: &[crate::zones::RegisteredZone], node: &crate::scheduler::maps::MapNode, manager_zone: Option<&str>, issues: &mut Vec<PreflightIssue>) {
+impl ZoneChecks<'_> {
+    fn check(&mut self, requested: &str, target: &'static str) -> Result<(), PreflightIssue> {
+        if requested.trim().is_empty() {
+            return Err(PreflightIssue::new("zone-required", target, "请选择或填写已登记的 zone ID；请回到 zone 登记或 node 定义修正。"));
+        }
+        if !self.roots.contains_key(requested) {
+            let zone = self.registered.iter().find(|zone| zone.id == requested)
+                .ok_or_else(|| PreflightIssue::new("zone-not-registered", target, format!("zone ID {requested} 未在本机绑定；请在 zone 登记中绑定目录。旧 Map 路径请先显式迁移。")))?;
+            self.roots.insert(&zone.id, crate::zones::browse::checked_root(&zone.path).map(|_| zone.path.as_str()));
+        }
+        self.roots[requested].as_ref().map(|_| ())
+            .map_err(|error| PreflightIssue::new(error.code(), target, error.message()))
+    }
+}
+
+fn check_node_zones(zones: &mut ZoneChecks<'_>, node: &crate::scheduler::maps::MapNode, manager_zone: Option<&str>, issues: &mut Vec<PreflightIssue>) {
     if let Some(zone) = node.zone.fixed() {
-        if let Err(issue) = check_zone(zones, zone, "node") { issues.push(issue); }
+        if let Err(issue) = zones.check(zone, "node") { issues.push(issue); }
     }
     for rule in &node.input_rule {
         if let InputRule::File { zone_id, .. } = rule {
             if let Some(zone) = zone_id.as_deref().or(manager_zone) {
-                if let Err(issue) = check_zone(zones, zone, "file") { issues.push(issue); }
+                if let Err(issue) = zones.check(zone, "file") { issues.push(issue); }
             }
         }
     }
@@ -145,7 +157,7 @@ fn check_node_zones(zones: &[crate::zones::RegisteredZone], node: &crate::schedu
 
 fn check_map_calls(
     state: &crate::AppState, access: &FileAccess, directory: &Path, map: &WorkflowMap, bots: &BotCatalog,
-    tasks: &[crate::tasks::Task], zones: &[crate::zones::RegisteredZone],
+    tasks: &[crate::tasks::Task], zones: &mut ZoneChecks<'_>,
     manager_zone: Option<&str>, durable: bool, path: &mut Vec<String>, issues: &mut Vec<PreflightIssue>,
 ) {
     for (id, node) in &map.nodes {
@@ -268,7 +280,7 @@ pub(super) enum DefinitionRoot<'a> {
 
 /// Inspect the provided root bytes and current references. This does not assemble
 /// an environment, allocate execution state, or rewrite any launch options.
-pub(super) async fn check_source(state: &crate::AppState, root: DefinitionRoot<'_>, map_source: String, input: &RunPreflightRequest, durable: bool) -> Result<RunPreflight, PreflightFailure> {
+pub(super) async fn check_source(state: &crate::AppState, root: DefinitionRoot<'_>, map_source: String, input: &RunPreflightRequest, tasks: &[crate::tasks::Task], durable: bool) -> Result<RunPreflight, PreflightFailure> {
     let (map_name, mut path) = match root {
         DefinitionRoot::Shared(name) => (name, vec![name.to_owned()]),
         DefinitionRoot::Copy { source_name } => (source_name, Vec::new()),
@@ -277,20 +289,17 @@ pub(super) async fn check_source(state: &crate::AppState, root: DefinitionRoot<'
     if map.nodes.is_empty() {
         return Err(PreflightFailure(vec![PreflightIssue::new("map-empty", "map", "空 Map 不能启动；请返回 Map 新增 node。")]));
     }
-    let tasks = state.tasks.list().await.map_err(|error| PreflightFailure(vec![PreflightIssue::new(error.code(), "task", error.message())]))?;
-    let zones = state.zones.list().await.map_err(|error| PreflightFailure(vec![PreflightIssue::new(error.code(), "zone", error.message())]))?;
+    let registered = state.zones.list().await.map_err(|error| PreflightFailure(vec![PreflightIssue::new(error.code(), "zone", error.message())]))?;
+    let mut zones = ZoneChecks { registered: &registered, roots: BTreeMap::new() };
     let mut issues = Vec::new();
     issues.extend(input_issues(map_name, map.input_files(), &input.file_inputs, false));
-    if let Some(issue) = check_role(&tasks, &input.manager_task_id, TaskType::Manager, durable, "manager") { issues.push(issue); }
-    let manager_zone = match check_zone(&zones, &input.zone, "manager") {
-        Ok(zone) => Some(zone),
-        Err(issue) => { issues.push(issue); None },
-    };
+    if let Some(issue) = check_role(tasks, &input.manager_task_id, TaskType::Manager, durable, "manager") { issues.push(issue); }
+    if let Err(issue) = zones.check(&input.zone, "manager") { issues.push(issue); }
     if durable && crate::pi_durable::native_map_runtime(state) {
         for (id, node) in &map.nodes {
             let first_issue = issues.len();
             if id.is_empty() { issues.push(PreflightIssue::new("node-invalid", "node", "node ID 不能为空。")); }
-            check_node_zones(&zones, &node.0, Some(&input.zone), &mut issues);
+            check_node_zones(&mut zones, &node.0, Some(&input.zone), &mut issues);
             for issue in &mut issues[first_issue..] {
                 issue.node_id = Some(id.clone());
                 issue.bot_id = Some(node.0.bot_id.clone());
@@ -299,23 +308,23 @@ pub(super) async fn check_source(state: &crate::AppState, root: DefinitionRoot<'
     } else {
         with_definitions(&[state.map_directory.clone(), state.bot_directory.clone()], "map-read-failed", |access| {
             let bots = read_bots(access, &state.bot_directory)?;
-            check_map_calls(state, access, &state.map_directory, &map, &bots, &tasks, &zones, Some(&input.zone), durable, &mut path, &mut issues);
+            check_map_calls(state, access, &state.map_directory, &map, &bots, tasks, &mut zones, Some(&input.zone), durable, &mut path, &mut issues);
             Ok(())
         }).map_err(PreflightFailure::directory)?;
     }
     if !issues.is_empty() { return Err(PreflightFailure(issues)); }
-    let zone = manager_zone.expect("valid manager zone when no issues");
-    // Reading the field is intentional: it is accepted verbatim, with no input
-    // quality gate or rewriting into node.input / Task.prompt.
-    let _ = &input.user_input;
+    // Only the root Map's bindings are frozen, not its nested calls.
     let mut zone_bindings = BTreeMap::new();
-    zone_bindings.insert(input.zone.clone(), zone.to_owned());
+    let mut bind = |id: &str| {
+        if let Some(Ok(path)) = zones.roots.remove(id) {
+            zone_bindings.insert(id.to_owned(), path.to_owned());
+        }
+    };
+    bind(&input.zone);
     for node in map.nodes.values() {
-        for id in node.0.zone.fixed().into_iter().chain(node.0.input_rule.iter().filter_map(|rule| match rule {
-            InputRule::File { zone_id: Some(id), .. } => Some(id.as_str()), _ => None,
-        })) {
-            let path = zones.iter().find(|zone| zone.id == id).expect("preflight checked binding").path.clone();
-            zone_bindings.insert(id.to_owned(), path);
+        if let Some(id) = node.0.zone.fixed() { bind(id); }
+        for rule in &node.0.input_rule {
+            if let InputRule::File { zone_id: Some(id), .. } = rule { bind(id); }
         }
     }
     let naming = super::RunNaming {

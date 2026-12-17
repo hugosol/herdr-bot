@@ -647,8 +647,8 @@ pub(crate) async fn save_node(state: crate::AppState, name: String, draft: NodeS
     let node: JsonObject<MapNode> = serde_path_to_error::deserialize(content)
         .map_err(|e| edit_error("node-invalid", format!("node 结构无效：{e}")))?;
     let tasks = if node.0.end_node {
-        state.tasks.list().await.map_err(|e| edit_error("end-node-target-invalid", e.message()))?
-    } else { Vec::new() };
+        Some(state.tasks.list().await.map_err(|e| edit_error("end-node-target-invalid", e.message()))?)
+    } else { None };
     match tokio::task::spawn_blocking(move || with_definitions(&[state.map_directory.clone(), state.bot_directory.clone()], "node-write-failed", |access| {
         let check = || -> Result<(), DirectoryError> {
             let current = read_map_source(access, &state.map_directory, &name)
@@ -675,7 +675,7 @@ pub(crate) async fn save_node(state: crate::AppState, name: String, draft: NodeS
             if definition.end_node {
                 let bot = bot.ok_or_else(|| edit_error("end-node-target-invalid", "end_node 的 Bot 缺失。"))?;
                 if bot.script.is_some() || bot.map_file.is_some() || definition.manager_task_id.is_some()
-                    || !tasks.iter().any(|task| bot.task_id.as_deref() == Some(task.id.as_str()) && task.task_type == crate::tasks::TaskType::Normal) {
+                    || !tasks.as_ref().is_some_and(|tasks| tasks.iter().any(|task| bot.task_id.as_deref() == Some(task.id.as_str()) && task.task_type == crate::tasks::TaskType::Normal)) {
                     return Err(edit_error("end-node-target-invalid", "end_node 仅允许普通 Task Bot。"));
                 }
             }

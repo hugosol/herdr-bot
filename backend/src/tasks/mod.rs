@@ -13,7 +13,9 @@
 
 pub mod catalog;
 
+use std::collections::HashSet;
 use std::io;
+use std::sync::{Arc, Mutex};
 use crate::files::{FileAccess, FileStore};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -353,13 +355,33 @@ impl TaskError {
     }
 }
 
+/// One successful parse per file and Tasks instance. Always compare the current
+/// contents, not timestamps: definitions can be edited outside the service.
+struct Parsed<T>(Mutex<Option<(String, Arc<T>)>>);
+
+impl<T> Parsed<T> {
+    fn new() -> Self { Self(Mutex::new(None)) }
+
+    fn get(&self, raw: String, parse: impl FnOnce(&str) -> Result<T, TaskError>) -> Result<Arc<T>, TaskError> {
+        let mut cached = self.0.lock().unwrap();
+        if let Some((source, value)) = cached.as_ref() {
+            if *source == raw { return Ok(Arc::clone(value)); }
+        }
+        let value = Arc::new(parse(&raw)?);
+        *cached = Some((raw, Arc::clone(&value)));
+        Ok(value)
+    }
+}
+
 /// 持久保存在一个 JSON 文件里的 Task 列表。
 pub struct Tasks {
     storage_file: PathBuf,
     metadata_file: PathBuf,
     roots: crate::paths::Roots,
-    suites: std::sync::Arc<crate::suites::Suites>,
+    suites: Arc<crate::suites::Suites>,
     files: FileStore,
+    definitions: Parsed<Vec<Task>>,
+    options: Parsed<catalog::Catalog>,
 }
 
 impl Tasks {
@@ -370,6 +392,8 @@ impl Tasks {
             roots,
             suites,
             files: FileStore::default(),
+            definitions: Parsed::new(),
+            options: Parsed::new(),
         }
     }
 
@@ -377,8 +401,10 @@ impl Tasks {
         &self.metadata_file
     }
 
-    pub fn catalog(&self) -> Result<crate::tasks::catalog::Catalog, TaskError> {
-        crate::tasks::catalog::Catalog::load(&self.metadata_file, &self.roots)
+    pub fn catalog(&self) -> Result<Arc<catalog::Catalog>, TaskError> {
+        self.options.get(catalog::Catalog::read(&self.metadata_file)?, |raw| {
+            catalog::Catalog::parse_paths(&self.metadata_file, &self.roots, false, raw)
+        })
     }
 
     pub(crate) fn catalog_source(&self) -> Result<toml::Table, TaskError> {
@@ -395,16 +421,21 @@ impl Tasks {
     }
 
     /// 读取当前 Task 列表；文件尚不存在时是空列表。
-    pub async fn list(&self) -> Result<Vec<Task>, TaskError> {
-        self.files.with(std::slice::from_ref(&self.storage_file), |access| self.read(access))
-            .map_err(TaskError::Unreadable)?
+    pub async fn list(&self) -> Result<Arc<Vec<Task>>, TaskError> {
+        let source = self.files.with(std::slice::from_ref(&self.storage_file), |access| self.read_source(access))
+            .map_err(TaskError::Unreadable)??;
+        match source {
+            Some(raw) => self.definitions.get(raw, parse_tasks),
+            None => Ok(Arc::default()),
+        }
     }
 
     /// 按标识读取一个 Task；不存在是明确错误。
     pub async fn get(&self, id: &str) -> Result<Task, TaskError> {
         self.list().await?
-            .into_iter()
+            .iter()
             .find(|task| task.id == id)
+            .cloned()
             .ok_or(TaskError::NotFound)
     }
 
@@ -439,7 +470,7 @@ impl Tasks {
 
     /// 新增一个 Task；成功返回保存后的完整列表。
     pub async fn create(&self, input: TaskInput) -> Result<Vec<Task>, TaskError> {
-        let fields = input.validate(&self.catalog()?)?;
+        let fields = input.validate(self.catalog()?.as_ref())?;
 
         self.change(|access, tasks| {
             let _ = self.suites.resolve_selection(access, fields.suite.as_ref().and_then(|value| value.as_deref()), fields.agent)?;
@@ -470,7 +501,7 @@ impl Tasks {
         id: &str,
         input: TaskInput,
     ) -> Result<Vec<Task>, TaskError> {
-        let fields = input.validate(&self.catalog()?)?;
+        let fields = input.validate(self.catalog()?.as_ref())?;
 
         self.change(|access, tasks| {
             let _ = self.suites.resolve_selection(access, fields.suite.as_ref().and_then(|value| value.as_deref()), fields.agent)?;
@@ -524,14 +555,16 @@ impl Tasks {
 
     /// 读取并校验存储文件；文件不存在是空列表，其余失败都是明确错误。
     pub(crate) fn read(&self, access: &FileAccess) -> Result<Vec<Task>, TaskError> {
+        match self.read_source(access)? {
+            Some(raw) => parse_tasks(&raw),
+            None => Ok(Vec::new()),
+        }
+    }
+
+    fn read_source(&self, access: &FileAccess) -> Result<Option<String>, TaskError> {
         match access.read_to_string(&self.storage_file) {
-            Ok(raw) => {
-                let document: TasksDocument = serde_json::from_str(&raw)
-                    .map_err(|error| TaskError::Corrupt(error.to_string()))?;
-                validate_document(&document.tasks)?;
-                Ok(document.tasks)
-            }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+            Ok(raw) => Ok(Some(raw)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(error) => Err(TaskError::Unreadable(error)),
         }
     }
@@ -562,16 +595,17 @@ struct TasksDocument {
 }
 
 /// 校验持久文件结构和 Task 身份；选项适用性只在保存/创建时按当前目录校验。
-fn validate_document(tasks: &[Task]) -> Result<(), TaskError> {
-    let mut seen = Vec::with_capacity(tasks.len());
-    for task in tasks {
+fn parse_tasks(raw: &str) -> Result<Vec<Task>, TaskError> {
+    let document: TasksDocument = serde_json::from_str(raw)
+        .map_err(|error| TaskError::Corrupt(error.to_string()))?;
+    let mut seen = HashSet::with_capacity(document.tasks.len());
+    for task in &document.tasks {
         if task.id.trim().is_empty() {
             return Err(TaskError::Corrupt("Task缺少标识".to_string()));
         }
-        if seen.contains(&task.id) {
+        if !seen.insert(task.id.as_str()) {
             return Err(TaskError::Corrupt("Task标识重复".to_string()));
         }
-        seen.push(task.id.clone());
 
         if !valid_group(task.group.as_deref()) {
             return Err(TaskError::Corrupt(format!("Task {} 分组名称无效", task.id)));
@@ -591,7 +625,7 @@ fn validate_document(tasks: &[Task]) -> Result<(), TaskError> {
             )));
         }
     }
-    Ok(())
+    Ok(document.tasks)
 }
 
 /// 生成一个不与现有 Task 重复的标识。
@@ -615,7 +649,7 @@ fn next_id(tasks: &[Task]) -> String {
 /// Task 列表的响应：当前完整列表与固定选项。
 #[derive(Debug, Serialize)]
 pub(crate) struct TaskListResponse {
-    tasks: Vec<Task>,
+    tasks: Arc<Vec<Task>>,
     options: TaskOptionsResponse,
 }
 
@@ -630,7 +664,7 @@ struct TaskOptionsResponse {
 pub(crate) enum CatalogError { Task(TaskError), Suite(crate::suites::SuiteError) }
 
 impl Tasks {
-    pub(crate) fn catalog_result(&self, result: Result<Vec<Task>, TaskError>) -> Result<TaskListResponse, CatalogError> {
+    pub(crate) fn catalog_result(&self, result: Result<Arc<Vec<Task>>, TaskError>) -> Result<TaskListResponse, CatalogError> {
         let catalog = self.catalog().map_err(CatalogError::Task)?;
         let suites = self.suites.list().map_err(CatalogError::Suite)?;
         let tasks = result.map_err(CatalogError::Task)?;
