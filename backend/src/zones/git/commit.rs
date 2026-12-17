@@ -11,13 +11,13 @@
 //!   连接断开不影响已接受的执行，资格保留到执行确认结束。命令超时且终止未确认时，资格继续保持，
 //!   不允许后续写操作重叠。
 
-use std::path::PathBuf;
+use std::path::Path;
 use std::time::Duration;
 
 use super::scheduler::{GitScheduler, WriteOutcome};
-
-use crate::zones::git::{self, GitError, GitStatus, command_failed};
+use super::snapshot::{GitSnapshot, Inspection};
 use crate::zones;
+use crate::zones::git::{self, GitError, command_failed};
 
 /// 一次提交请求的归宿；页面根据它区分“已提交”“审查失效”“被阻塞”和“执行失败/超时”。
 #[derive(Debug)]
@@ -67,14 +67,7 @@ pub fn execute(
         return CommitOutcome::Busy;
     }
     sync_state.invalidate(registered_root);
-    let outcome = execute_locked(
-        &root,
-        registered_root,
-        message,
-        review_token,
-        timeout,
-        sync_state,
-    );
+    let outcome = execute_locked(&root, registered_root, message, review_token, timeout);
     sync_state.invalidate(registered_root);
     if matches!(&outcome, CommitOutcome::Committed { .. }) {
         sync_state.begin_remote_check(registered_root);
@@ -89,37 +82,32 @@ impl WriteOutcome for CommitOutcome {
 }
 
 fn execute_locked(
-    root: &PathBuf,
+    root: &Path,
     registered_root: &str,
     message: &str,
     review_token: &str,
     timeout: Duration,
-    sync_state: &crate::zones::git::sync::SyncState,
 ) -> CommitOutcome {
-    let status: GitStatus = match git::status(registered_root, timeout, sync_state) {
-        Ok(status) => status,
-        Err(error) => return CommitOutcome::Failed(error),
-    };
-    if let Some(reason) = status.blocked_reason {
-        return CommitOutcome::Blocked(reason);
-    }
-    match status.review_token.as_deref() {
-        Some(current) if current == review_token => {}
-        Some(_) => {
+    let snapshot =
+        match GitSnapshot::for_write(registered_root, root, timeout, Inspection::CommitReview) {
+            Ok((_, Some(reason))) => return CommitOutcome::Blocked(reason),
+            Ok((snapshot, None)) => snapshot,
+            Err(error) => return CommitOutcome::Failed(error),
+        };
+    match snapshot.review_token(root, timeout) {
+        Ok(current) if current == review_token => {}
+        Ok(_) => {
             return CommitOutcome::ReviewInvalid(
                 "审查版本已失效：分支、HEAD、索引、待提交集合或内容已变化；本次没有提交，请重新审查。"
                     .to_string(),
             );
         }
-        None => {
-            return CommitOutcome::Failed(GitError::Failed(
-                "无法取得当前审查版本，本次没有提交。".to_string(),
-            ));
-        }
+        Err(error) => return CommitOutcome::Failed(error),
     }
-    if status.changes.is_empty() {
+    if snapshot.changes.is_empty() {
         return CommitOutcome::NothingToCommit;
     }
+    let branch = snapshot.head.into_branch();
 
     let staged = match git::run_git(root, &["add", "--all"], timeout) {
         Ok(output) => output,
@@ -140,7 +128,7 @@ fn execute_locked(
     match git::head_oid(root, timeout) {
         Ok(Some(commit)) => CommitOutcome::Committed {
             commit,
-            branch: status.branch,
+            branch,
             message: message.to_string(),
         },
         Ok(None) => CommitOutcome::Failed(GitError::Failed(

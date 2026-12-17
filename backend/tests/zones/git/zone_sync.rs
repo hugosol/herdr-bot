@@ -287,6 +287,11 @@ async fn check_remote_updates_real_references_while_status_reads_never_fetch() {
     );
     assert_eq!(head_oid(&root), checked_at_before, "检查不改变本地 HEAD");
     assert_eq!(
+        checked["reviewToken"].as_str().expect("检查后仍有本地审查标识"),
+        status["reviewToken"].as_str().expect("检查前有本地审查标识"),
+        "只更新远端跟踪引用不能使本地审查失效"
+    );
+    assert_eq!(
         git_stdout(&root, &["status", "--porcelain=v1"]),
         "",
         "检查不改变工作树"

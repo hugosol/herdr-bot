@@ -23,8 +23,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::Serialize;
 
 use super::scheduler::{GitScheduler, WriteOutcome};
-use crate::zones::git::{self, GitError, GitStatus, command_failed};
+use super::snapshot::{GitSnapshot, Inspection};
 use crate::zones;
+use crate::zones::git::{self, GitError, GitStatus, command_failed};
 
 /// 当前分支已有的 upstream；`short` 是 Git 的简短写法（如 `upstream/feature`）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -200,19 +201,12 @@ fn now_millis() -> u64 {
 ///
 /// 只读取本地状态，不访问网络：upstream 来自 `for-each-ref`，ahead/behind 来自 HEAD 与远端跟踪引用。
 /// 没有 upstream、远端跟踪引用缺失或仓库尚无首次提交时，未知项保持 `None`，而不是编造 0。
-pub(crate) fn facts(
+fn facts(
     root: &Path,
-    branch: Option<&str>,
-    detached: bool,
+    branch: &str,
     timeout: Duration,
     state: &SyncState,
 ) -> Result<SyncFacts, GitError> {
-    if detached {
-        return Ok(SyncFacts::default());
-    }
-    let Some(branch) = branch else {
-        return Ok(SyncFacts::default());
-    };
     let Some(upstream) = resolve_upstream(root, branch, timeout)? else {
         return Ok(SyncFacts::default());
     };
@@ -557,28 +551,27 @@ fn execute_locked(
     state: &SyncState,
 ) -> SyncOutcome {
     // 执行时重新核对当前分支、工作树与阻塞状态；页面展示的内容不能替代这次检查。
-    let status = match git::status(registered_root, timeout, state) {
-        Ok(status) => status,
-        Err(error) => {
-            return SyncOutcome::Failed {
-                step: "status",
-                error,
-                completed: Vec::new(),
-            };
-        }
-    };
-    if let Some(reason) = status.blocked_reason.clone() {
-        return SyncOutcome::Blocked(reason);
-    }
-    if !status.changes.is_empty() {
+    let snapshot =
+        match GitSnapshot::for_write(registered_root, root, timeout, Inspection::SyncPreflight) {
+            Ok((_, Some(reason))) => return SyncOutcome::Blocked(reason),
+            Ok((snapshot, None)) => snapshot,
+            Err(error) => {
+                return SyncOutcome::Failed {
+                    step: "status",
+                    error,
+                    completed: Vec::new(),
+                };
+            }
+        };
+    if snapshot.pending_count != 0 {
         return SyncOutcome::Dirty;
     }
-    let Some(branch) = status.branch.clone() else {
+    let Some(branch) = snapshot.head.into_branch() else {
         return SyncOutcome::Blocked(
             "当前处于 detached HEAD：Sync 不可用；请在外部工具检出分支后再试。".to_string(),
         );
     };
-    let Some(upstream) = status.sync.upstream.clone() else {
+    let Some(upstream) = snapshot.tracking.upstream else {
         return SyncOutcome::NoUpstream;
     };
 
@@ -601,7 +594,7 @@ fn execute_locked(
     }
     completed.push("fetch");
 
-    let after_fetch = match facts(root, Some(&branch), false, timeout, state) {
+    let after_fetch = match facts(root, &branch, timeout, state) {
         Ok(facts) => facts,
         Err(error) => {
             return SyncOutcome::Failed {
@@ -623,7 +616,7 @@ fn execute_locked(
     }
     completed.push("pull");
 
-    let after_pull = match facts(root, Some(&branch), false, timeout, state) {
+    let after_pull = match facts(root, &branch, timeout, state) {
         Ok(facts) => facts,
         Err(error) => {
             return SyncOutcome::Failed {
@@ -658,7 +651,7 @@ fn execute_locked(
             completed,
         };
     }
-    let final_facts = match facts(root, Some(&branch), false, timeout, state) {
+    let final_facts = match facts(root, &branch, timeout, state) {
         Ok(facts) => facts,
         Err(error) => {
             return SyncOutcome::Failed {

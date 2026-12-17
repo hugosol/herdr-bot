@@ -16,6 +16,7 @@
 pub mod commit;
 pub(crate) mod operations;
 pub mod scheduler;
+mod snapshot;
 pub(crate) mod status_cache;
 pub mod sync;
 #[cfg(windows)]
@@ -27,15 +28,16 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
-use crate::zones::browse;
-use crate::zones::git::sync::{SyncFacts, SyncState};
 use crate::zones;
+use crate::zones::browse;
+use crate::zones::git::snapshot::{GitSnapshot, Inspection};
+use crate::zones::git::sync::{SyncFacts, SyncState};
 
 /// 等待子进程输出读取线程的宽限；派生进程可能仍持有管道。
 const OUTPUT_DRAIN: Duration = Duration::from_secs(2);
@@ -73,7 +75,7 @@ pub struct GitStatus {
     /// 当前分支名；detached HEAD 时为 `null`。
     pub branch: Option<String>,
     pub detached: bool,
-    pub changes: Vec<GitChange>,
+    pub changes: Arc<[GitChange]>,
     /// Git 是否报告了未解决的冲突文件。
     pub conflict: bool,
     /// 待提交变更项数：一项变更计一次；目录与 diff 行数不参与。
@@ -183,9 +185,9 @@ impl GitError {
             Self::ZoneUnavailable(reason) => reason.clone(),
             Self::GitUnavailable(reason) => reason.clone(),
             Self::Failed(reason) => reason.clone(),
-            Self::TerminationUnconfirmed(reason) => format!(
-                "{reason}；终止尚未确认，在该仓库上的后续写操作不会被允许重叠执行。"
-            ),
+            Self::TerminationUnconfirmed(reason) => {
+                format!("{reason}；终止尚未确认，在该仓库上的后续写操作不会被允许重叠执行。")
+            }
             Self::TimedOut {
                 command,
                 timeout,
@@ -236,45 +238,19 @@ pub fn status(
         return Ok(plain_zone(registered_root));
     };
 
-    let (branch, detached) = current_branch(&root, timeout)?;
-    let status = run_git(
-        &root,
-        &[
-            "status",
-            "--porcelain=v1",
-            "-z",
-            "--untracked-files=all",
-            "--ignored=no",
-            "--ignore-submodules=dirty",
-        ],
-        timeout,
-    )?;
-    if !status.status.success() {
-        return Err(command_failed("git status", &status));
-    }
-    let changes = parse_status(&status.stdout)?;
-    let conflict = changes
-        .iter()
-        .any(|change| change.kind == ChangeKind::Conflicted);
-    let review_token = review_token(
-        &root,
-        branch.as_deref(),
-        detached,
-        &changes,
-        &status.stdout,
-        timeout,
-    )?;
-    let blocked_reason = blocked_reason(&root, &changes, detached, timeout)?;
-    let sync = sync::facts(&root, branch.as_deref(), detached, timeout, sync_state)?;
-
+    let snapshot = GitSnapshot::read(&root, timeout, Inspection::Status)?;
+    let detached = snapshot.head.detached();
+    let review_token = snapshot.review_token(&root, timeout)?;
+    let blocked_reason = blocked_reason(&root, snapshot.conflict, detached, timeout)?;
+    let sync = snapshot.tracking.facts(&root, timeout, sync_state)?;
     Ok(GitStatus {
         zone: registered_root.to_string(),
         repository: true,
-        branch,
+        branch: snapshot.head.into_branch(),
         detached,
-        pending_count: changes.len(),
-        conflict,
-        changes,
+        pending_count: snapshot.pending_count,
+        conflict: snapshot.conflict,
+        changes: snapshot.changes.into(),
         review_token: Some(review_token),
         blocked_reason,
         sync,
@@ -293,45 +269,14 @@ pub(crate) fn summary(
     let Some(root) = worktree_root(registered_root, timeout)? else {
         return Ok(plain_summary());
     };
-    let output = run_git(
-        &root,
-        &[
-            "status",
-            "--porcelain=v2",
-            "--branch",
-            "-z",
-            "--untracked-files=all",
-            "--ignored=no",
-            "--ignore-submodules=dirty",
-        ],
-        timeout,
-    )?;
-    if !output.status.success() {
-        return Err(command_failed("git status", &output));
-    }
-    let parsed = parse_status_v2(&output.stdout)?;
-    let sync = if parsed.detached {
-        SyncFacts::default()
-    } else {
-        let upstream = parsed.upstream.as_deref().and_then(sync::upstream_ref);
-        let tracking_oid = match &upstream {
-            Some(upstream) => sync::remote_tracking_oid(&root, upstream, timeout)?,
-            None => None,
-        };
-        let (ahead, behind) = if parsed.head_exists && tracking_oid.is_some() {
-            (parsed.ahead, parsed.behind)
-        } else {
-            (None, None)
-        };
-        sync::facts_from_parts(&root, upstream, tracking_oid, ahead, behind, sync_state)
-    };
+    let snapshot = GitSnapshot::read(&root, timeout, Inspection::Summary)?;
     Ok(GitSummary {
         repository: true,
-        branch: parsed.branch,
-        detached: parsed.detached,
-        pending_count: parsed.pending_count,
-        conflict: parsed.conflict,
-        sync,
+        detached: snapshot.head.detached(),
+        branch: snapshot.head.into_branch(),
+        pending_count: snapshot.pending_count,
+        conflict: snapshot.conflict,
+        sync: snapshot.tracking.facts(&root, timeout, sync_state)?,
     })
 }
 
@@ -352,7 +297,7 @@ fn plain_zone(registered_root: &str) -> GitStatus {
         repository: false,
         branch: None,
         detached: false,
-        changes: Vec::new(),
+        changes: Arc::default(),
         conflict: false,
         pending_count: 0,
         review_token: None,
@@ -767,41 +712,6 @@ pub(crate) fn head_oid(root: &Path, timeout: Duration) -> Result<Option<String>,
     Ok(Some(oid))
 }
 
-/// 一个审查版本的标识。
-///
-/// 它覆盖分支之外的全部提交依据：HEAD、完整索引、待提交路径集合，以及每个待提交路径的最终内容
-/// （重命名同时包含旧路径）。内容哈希直接读取文件，不经过预览上限，因此超限与二进制变化同样会使
-/// 旧标识失效；嵌套仓库与子模块只记录其 gitlink 提交，不递归其内部文件。
-fn review_token(
-    root: &Path,
-    branch: Option<&str>,
-    detached: bool,
-    changes: &[GitChange],
-    status_output: &[u8],
-    timeout: Duration,
-) -> Result<String, GitError> {
-    let mut hasher = DefaultHasher::new();
-    branch.hash(&mut hasher);
-    detached.hash(&mut hasher);
-    status_output.hash(&mut hasher);
-    head_oid(root, timeout)?.hash(&mut hasher);
-
-    let index = run_git(root, &["ls-files", "--stage", "-z"], timeout)?;
-    if !index.status.success() {
-        return Err(command_failed("git ls-files --stage", &index));
-    }
-    index.stdout.hash(&mut hasher);
-
-    for change in changes {
-        change.path.hash(&mut hasher);
-        change.old_path.hash(&mut hasher);
-        change.kind.hash(&mut hasher);
-        hash_pending_content(root, &change.path, &mut hasher, timeout)?;
-    }
-
-    Ok(format!("{:016x}", hasher.finish()))
-}
-
 /// 把待提交路径的最终内容写入审查哈希；不跟随链接，也不递归嵌套仓库内部。
 fn hash_pending_content(
     root: &Path,
@@ -878,9 +788,9 @@ fn hash_pending_content(
 /// 普通 Commit 的仓库级阻塞原因：detached HEAD、未解决冲突、未完成的 Git 流程。
 ///
 /// 普通命令失败与单纯分支分叉不进入这里。冲突解决但流程尚未结束时仍由流程标记阻塞。
-pub(crate) fn blocked_reason(
+fn blocked_reason(
     root: &Path,
-    changes: &[GitChange],
+    conflict: bool,
     detached: bool,
     timeout: Duration,
 ) -> Result<Option<String>, GitError> {
@@ -890,10 +800,7 @@ pub(crate) fn blocked_reason(
             "当前处于 detached HEAD：普通 Commit 不可用；请在外部工具检出分支后再试。".to_string(),
         );
     }
-    if changes
-        .iter()
-        .any(|change| change.kind == ChangeKind::Conflicted)
-    {
+    if conflict {
         reasons.push("存在未解决的冲突文件：请在外部工具解决冲突后再试。".to_string());
     }
 
@@ -1049,217 +956,25 @@ pub(crate) fn output_text(stdout: &[u8], stderr: &[u8]) -> String {
     }
 }
 
-/// `git status --porcelain=v2 --branch -z` 中首页需要的字段。
-struct StatusV2 {
-    branch: Option<String>,
-    detached: bool,
-    head_exists: bool,
-    upstream: Option<String>,
-    ahead: Option<u64>,
-    behind: Option<u64>,
-    pending_count: usize,
-    conflict: bool,
-}
-
-/// 解析 `git status --porcelain=v2 --branch -z`。
-///
-/// 头部记录以 NUL 结束；重命名/复制是一条记录后跟一条只含旧路径的 NUL 字段，
-/// 因此不能按 NUL 字段数直接统计待提交条目。
-fn parse_status_v2(output: &[u8]) -> Result<StatusV2, GitError> {
-    let mut branch = None;
-    let mut saw_head = false;
-    let mut detached = false;
-    let mut head_exists = true;
-    let mut upstream = None;
-    let mut ahead = None;
-    let mut behind = None;
-    let mut pending_count = 0;
-    let mut conflict = false;
-    let mut fields = output.split(|byte| *byte == 0);
-
-    while let Some(field) = fields.next() {
-        if field.is_empty() {
-            continue;
-        }
-        if field.starts_with(b"# ") {
-            let line = String::from_utf8_lossy(field);
-            if let Some(value) = line.strip_prefix("# branch.head ") {
-                saw_head = true;
-                let value = value.trim();
-                if value == "(detached)" {
-                    detached = true;
-                    branch = None;
-                } else {
-                    branch = Some(value.to_string());
-                }
-            } else if let Some(value) = line.strip_prefix("# branch.oid ") {
-                if value.trim() == "(initial)" {
-                    head_exists = false;
-                }
-            } else if let Some(value) = line.strip_prefix("# branch.upstream ") {
-                upstream = Some(value.trim().to_string());
-            } else if let Some(value) = line.strip_prefix("# branch.ab ") {
-                let mut parts = value.split_whitespace();
-                let parsed_ahead = parts
-                    .next()
-                    .and_then(|part| part.strip_prefix('+'))
-                    .and_then(|part| part.parse::<u64>().ok());
-                let parsed_behind = parts
-                    .next()
-                    .and_then(|part| part.strip_prefix('-'))
-                    .and_then(|part| part.parse::<u64>().ok());
-                if parsed_ahead.is_none() || parsed_behind.is_none() || parts.next().is_some() {
-                    return Err(GitError::Failed(
-                        "无法解析 Git 的 ahead/behind：记录形状不符合 porcelain v2。".to_string(),
-                    ));
-                }
-                ahead = parsed_ahead;
-                behind = parsed_behind;
-            }
-            continue;
-        }
-        if field.len() < 2 || field[1] != b' ' {
-            return Err(GitError::Failed(
-                "无法解析 Git 的待提交状态：记录形状不符合 porcelain v2。".to_string(),
-            ));
-        }
-        match field[0] {
-            b'1' | b'u' | b'?' => {
-                pending_count += 1;
-                if field[0] == b'u' {
-                    conflict = true;
-                }
-            }
-            b'2' => {
-                pending_count += 1;
-                let Some(old_path) = fields.next() else {
-                    return Err(GitError::Failed(
-                        "无法解析 Git 的待提交状态：重命名记录缺少旧路径。".to_string(),
-                    ));
-                };
-                if old_path.is_empty() {
-                    return Err(GitError::Failed(
-                        "无法解析 Git 的待提交状态：重命名记录的旧路径为空。".to_string(),
-                    ));
-                }
-            }
-            b'!' => {}
-            _ => {
-                return Err(GitError::Failed(
-                    "无法解析 Git 的待提交状态：未知的 porcelain v2 记录类型。".to_string(),
-                ));
-            }
-        }
-    }
-
-    if !saw_head {
-        return Err(GitError::Failed(
-            "无法解析 Git 的分支状态：缺少 branch.head 记录。".to_string(),
-        ));
-    }
-    Ok(StatusV2 {
-        branch,
-        detached,
-        head_exists,
-        upstream,
-        ahead,
-        behind,
-        pending_count,
-        conflict,
-    })
-}
-
-/// 解析 `git status --porcelain=v1 -z`。
-///
-/// 每条记录以 NUL 结束；已识别重命名（以及复制）紧跟一条只含旧路径的 NUL 字段。
-fn parse_status(output: &[u8]) -> Result<Vec<GitChange>, GitError> {
-    let mut changes: Vec<GitChange> = Vec::new();
-    // 重命名/复制的记录后面紧跟一条旧路径字段；重命名保留旧路径，复制只消费它。
-    let mut second_path_for: Option<(usize, bool)> = None;
-
-    for field in output.split(|byte| *byte == 0) {
-        if field.is_empty() {
-            continue;
-        }
-        if let Some((index, is_rename)) = second_path_for.take() {
-            if is_rename {
-                changes[index].old_path = Some(String::from_utf8_lossy(field).into_owned());
-            }
-            continue;
-        }
-        if field.len() < 4 || field[2] != b' ' {
-            return Err(GitError::Failed(
-                "无法解析 Git 的待提交状态：记录形状不符合 porcelain v1。".to_string(),
-            ));
-        }
-        let x = field[0] as char;
-        let y = field[1] as char;
-        let path = String::from_utf8_lossy(&field[3..]).into_owned();
-        if path.is_empty() {
-            return Err(GitError::Failed(
-                "无法解析 Git 的待提交状态：变更缺少路径。".to_string(),
-            ));
-        }
-        if x == '!' && y == '!' {
-            // 被忽略的未跟踪文件不属于待提交集合；即使显式请求了 ignored 也不计入。
-            continue;
-        }
-
-        let kind = change_kind(x, y);
-        let index = changes.len();
-        changes.push(GitChange {
-            path,
-            old_path: None,
-            kind,
-        });
-        if x == 'R' || x == 'C' {
-            second_path_for = Some((index, x == 'R'));
-        }
-    }
-
-    if second_path_for.is_some() {
-        return Err(GitError::Failed(
-            "无法解析 Git 的待提交状态：重命名记录缺少旧路径。".to_string(),
-        ));
-    }
-    Ok(changes)
-}
-
-fn change_kind(x: char, y: char) -> ChangeKind {
-    let unmerged = matches!(
-        (x, y),
-        ('D', 'D') | ('A', 'U') | ('U', 'D') | ('U', 'A') | ('D', 'U') | ('A', 'A') | ('U', 'U')
-    );
-    if unmerged {
-        return ChangeKind::Conflicted;
-    }
-    if x == '?' && y == '?' {
-        return ChangeKind::Added;
-    }
-    if x == 'D' || y == 'D' {
-        return ChangeKind::Deleted;
-    }
-    if x == 'R' {
-        return ChangeKind::Renamed;
-    }
-    if x == 'A' || x == 'C' {
-        return ChangeKind::Added;
-    }
-    ChangeKind::Modified
-}
-
 #[cfg(test)]
 mod tests {
+    use super::snapshot::{Head, parse_status_v2};
     use super::*;
 
     #[test]
     fn parses_changes_renames_and_conflicts() {
-        let parsed = parse_status(
-            b" M tracked.txt\0R  new.txt\0old.txt\0?? added.txt\0 D gone.txt\0UU conflict.txt\0",
+        let parsed = parse_status_v2(
+            b"# branch.oid 1111111111111111111111111111111111111111\0# branch.head dev\0\
+              1 .M N... 100644 100644 100644 aaaaaaa aaaaaaa tracked.txt\0\
+              2 R. N... 100644 100644 100644 bbbbbbb bbbbbbb R100 new.txt\0old.txt\0\
+              ? added.txt\0\
+              1 .D N... 100644 100644 000000 ccccccc ccccccc gone.txt\0\
+              u UU N... 100644 100644 100644 100644 ddddddd eeeeeee fffffff conflict.txt\0",
+            Inspection::Status,
         )
         .expect("解析成功");
         assert_eq!(
-            parsed,
+            parsed.changes,
             vec![
                 GitChange {
                     path: "tracked.txt".to_string(),
@@ -1301,46 +1016,63 @@ mod tests {
               2 R. N... 100644 100644 100644 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb R100 renamed.txt\0old.txt\0\
               u UU N... 100644 100644 100644 100644 cccccccccccccccccccccccccccccccccccccccc dddddddddddddddddddddddddddddddddddddddd eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee conflict.txt\0\
               ? untracked.txt\0",
+            Inspection::Summary,
         )
         .expect("解析成功");
-        assert_eq!(parsed.branch.as_deref(), Some("dev"));
-        assert!(!parsed.detached);
-        assert!(parsed.head_exists);
-        assert_eq!(parsed.upstream.as_deref(), Some("origin/dev"));
-        assert_eq!(parsed.ahead, Some(18));
-        assert_eq!(parsed.behind, Some(2));
+        assert_eq!(
+            parsed.head,
+            Head::Attached {
+                branch: "dev".into(),
+                oid: "1".repeat(40)
+            }
+        );
+        assert_eq!(parsed.tracking.upstream.unwrap().short, "origin/dev");
+        assert_eq!(parsed.tracking.divergence, Some((18, 2)));
         assert_eq!(parsed.pending_count, 4);
         assert!(parsed.conflict);
     }
 
     #[test]
     fn parses_status_v2_unborn_detached_and_missing_upstream() {
-        let unborn = parse_status_v2(b"# branch.oid (initial)\0# branch.head fresh\0")
-            .expect("unborn 解析成功");
-        assert_eq!(unborn.branch.as_deref(), Some("fresh"));
-        assert!(!unborn.detached);
-        assert!(!unborn.head_exists);
-        assert!(unborn.upstream.is_none());
-        assert_eq!(unborn.ahead, None);
-        assert_eq!(unborn.behind, None);
+        let unborn = parse_status_v2(
+            b"# branch.oid (initial)\0# branch.head fresh\0",
+            Inspection::Summary,
+        )
+        .expect("unborn 解析成功");
+        assert_eq!(
+            unborn.head,
+            Head::Unborn {
+                branch: "fresh".into()
+            }
+        );
+        assert!(unborn.tracking.upstream.is_none());
+        assert_eq!(unborn.tracking.divergence, None);
         assert_eq!(unborn.pending_count, 0);
         assert!(!unborn.conflict);
 
         let detached = parse_status_v2(
             b"# branch.oid 2222222222222222222222222222222222222222\0# branch.head (detached)\0",
+            Inspection::Summary,
         )
         .expect("detached 解析成功");
-        assert!(detached.detached);
-        assert!(detached.branch.is_none());
-        assert!(detached.head_exists);
-        assert!(detached.upstream.is_none());
+        assert_eq!(
+            detached.head,
+            Head::Detached {
+                oid: "2".repeat(40)
+            }
+        );
+        assert!(detached.tracking.upstream.is_none());
     }
 
     #[test]
     fn rejects_status_v2_without_branch_head() {
-        assert!(parse_status_v2(b"? untracked.txt\0").is_err());
+        assert!(parse_status_v2(b"? untracked.txt\0", Inspection::Summary).is_err());
         assert!(
-            parse_status_v2(b"# branch.oid 3333333333333333333333333333333333333333\0").is_err()
+            parse_status_v2(
+                b"# branch.oid 3333333333333333333333333333333333333333\0",
+                Inspection::Summary
+            )
+            .is_err()
         );
     }
 }

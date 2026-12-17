@@ -196,7 +196,7 @@ mod tests {
             repository: true,
             branch: Some(branch.to_string()),
             detached: false,
-            changes: Vec::new(),
+            changes: Arc::default(),
             conflict: false,
             pending_count: 0,
             review_token: Some(branch.to_string()),

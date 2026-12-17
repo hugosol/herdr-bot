@@ -22,7 +22,7 @@ if-addrs = "0.15"
 mdns-sd = "0.21"
 # 真实文件系统事件监听：监听库只在本模块使用，事件仍然经公开 SSE 通知页面重新读取。
 notify = "8"
-serde = { version = "1", features = ["derive"] }
+serde = { version = "1", features = ["derive", "rc"] }
 serde_json = { version = "1", features = ["raw_value"] }
 # Bind full-text confirmations to exact UTF-8 bytes, not normalized prose.
 sha2 = "0.10"
