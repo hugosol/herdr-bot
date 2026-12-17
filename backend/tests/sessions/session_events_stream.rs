@@ -38,11 +38,13 @@ impl PowerOff for NeverPowerOff {
 /// 一个用例独占的服务：真实监听端口 + 与交付运行时同一份路由。
 struct SseServer {
     server: TestServer,
+    _storage: common::TempDir,
 }
 
 impl SseServer {
     async fn start() -> Self {
-        let config = common::config(Path::new("unused.bat"), Path::new("."));
+        let storage = common::TempDir::new("session events stream");
+        let config = common::config(Path::new("unused.bat"), storage.path());
         let app = herdr_bot::app_with_sessions(
             &config,
             Arc::new(NeverPowerOff),
@@ -50,6 +52,7 @@ impl SseServer {
         );
         Self {
             server: TestServer::start_app(app).await,
+            _storage: storage,
         }
     }
 

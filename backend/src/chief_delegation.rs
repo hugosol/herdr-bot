@@ -214,11 +214,11 @@ pub(crate) struct Delegations {
     files: FileStore,
 }
 impl Delegations {
-    pub fn new(file: PathBuf) -> Self {
+    pub fn new(directory: &std::path::Path) -> Self {
         Self {
-            previews_file: file.with_extension("previews.json"),
+            previews_file: directory.join("session-history.delegations.previews.json"),
             epoch: chats::new_creation_id(),
-            file,
+            file: directory.join("session-history.delegations.json"),
             files: FileStore,
             preview_stamps: Mutex::new(HashMap::new()),
             commits: Default::default(),

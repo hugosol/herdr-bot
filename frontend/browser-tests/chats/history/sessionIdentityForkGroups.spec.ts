@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
 import { postChatAgent, registerChat, retireChat, startServer, type ChatConnection, type E2EServer } from '../../support/support'
+import { historyChat, historySnapshot, seedHistory } from '../../support/history'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
@@ -136,38 +137,35 @@ test('session-identity-fork-groups: P12 P13 P14 P47 groups, separate ungrouped r
 
 test('the saved Chat title survives different native names and memo edits', async ({ page }, info) => {
   const host = server = await startServer({ herdr: {} })
-  const file = path.join(path.dirname(host.configPath), 'session-history.json')
-  const chat = {
-    chatId: 'recovered-chat', firstRecordedAt: 100,
-    title: 'Chat display title', agentType: 'omp',
-    cwd: 'C:/group', sourceTaskId: 'group-task',
-  }
-  const records = [
-    { chatId: 'recovered-chat', sessionId: 'native-a', agentType: 'omp', sessionName: 'Native A', firstRecordedAt: 100, cwd: 'C:/branch/a' },
-    { chatId: 'recovered-chat', sessionId: 'native-b', agentType: 'pi', sessionName: 'Native B', firstRecordedAt: 101, cwd: 'C:/branch/b' },
-  ]
-  fs.writeFileSync(file, JSON.stringify({
-    version: 1, chats: [chat], sessions: records,
-  }))
+  const chat = { chatId: 'recovered-chat', title: 'Chat display title', rootless: true }
+  seedHistory(host, [
+    historyChat({ sessionId: 'native-a', agentType: 'omp', sessionName: 'Native A', firstRecordedAt: 100, cwd: 'C:/branch/a', sourceTaskId: 'first-task' }, chat),
+    historyChat({ sessionId: 'native-b', agentType: 'pi', sessionName: 'Native B', firstRecordedAt: 101, cwd: 'C:/branch/b' }, chat),
+  ])
+  const before = historySnapshot(host)
   await page.goto(host.baseURL)
   await page.getByRole('tab', { name: 'chat', exact: true }).click()
   await page.getByRole('button', { name: '查看历史会话' }).click()
   const table = page.getByRole('table', { name: '历史会话目录' })
   const row = table.getByRole('row').filter({ has: page.getByRole('cell', { name: chat.title, exact: true }) })
   await expect(row.locator('[data-label="名称"]')).toHaveText(chat.title)
-  await expect(row.locator('[data-label="agent 类型"]')).toHaveText('omp')
   await expect(row.locator('[data-label="Workspace"]')).toHaveCount(0)
   await expect(row.getByRole('listitem')).toHaveCount(2)
-  await expect(row.getByRole('listitem').getByText('group-task', { exact: true })).toHaveCount(0)
-  await expect(row).not.toContainText('group-workspace')
+  const group = (await (await page.request.get(host.baseURL + '/api/chats/history')).json()).sessions[0]
+  expect(['omp', 'pi']).toContain(group.agentType)
+  await expect(row.locator('[data-label="agent 类型"]')).toHaveText(group.agentType)
+  for (const key of ['cwd', 'sourceTaskId', 'launchOptions', 'nameFromZone']) expect(group).not.toHaveProperty(key)
+  expect(group.records).toEqual(expect.arrayContaining([
+    expect.objectContaining({ sessionId: 'native-a', agentType: 'omp', sourceTaskId: 'first-task', cwd: 'C:/branch/a' }),
+    expect.objectContaining({ sessionId: 'native-b', agentType: 'pi', cwd: 'C:/branch/b' }),
+  ]))
   await row.getByRole('button', { name: '新增备忘' }).click()
   await row.getByRole('textbox').fill('Memo after recovery')
   await row.getByRole('button', { name: '保存', exact: true }).click()
   await expect(row.locator('.history-memo__text')).toHaveText('Memo after recovery')
-  const saved = JSON.parse(fs.readFileSync(file, 'utf8'))
-  expect(saved.chats[0]).toEqual({ ...chat, memo: 'Memo after recovery' })
-  expect(saved.chats[0].root).toBeUndefined()
-  expect(saved.sessions).toEqual(records)
+  const saved = historySnapshot(host)
+  expect(saved.chats).toEqual([{ ...before.chats[0], memo: 'Memo after recovery', root_agent_type: null, root_session_id: null }])
+  expect(saved.sessions).toEqual(before.sessions)
   await page.reload()
   await page.getByRole('tab', { name: 'chat', exact: true }).click()
   await page.getByRole('button', { name: '查看历史会话' }).click()

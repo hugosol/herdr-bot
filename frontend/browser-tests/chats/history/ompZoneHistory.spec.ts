@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { postChatAgent, registerChat, retireChat, startServer, type E2EServer } from '../../support/support'
+import { blockHistoryWrites, historySnapshot } from '../../support/history'
 import { beginZoneChat, currentSnapshot, keepControlSessionOnline, launchReporter, readCreation } from './zoneHistoryLaunch'
 
 // Parallel cases run in separate worker processes; each keeps its own server and cleanup hooks.
@@ -194,18 +195,14 @@ test('OMP history save failure leaves current state intact and does not admit th
   expect(before.shutdown).toMatchObject({ phase: 'none', monitoredChatIds: [controlChat.chatId] })
   const saved = await history()
   expect(saved.sessions).toMatchObject([{ chatId: controlChat.chatId, records: [{ sessionId: control }] }])
-  const historyFile = path.join(path.dirname(server.configPath), 'session-history.json')
-  const original = fs.readFileSync(historyFile)
-  fs.rmSync(historyFile)
-  fs.mkdirSync(historyFile)
+  const original = historySnapshot(server)
+  const restoreWrites = blockHistoryWrites(server)
   try {
     await report('launch_ready')
     await report.expectHistoryWriteFailure()
     await expect(dialog.getByTestId('chat-create-success')).toHaveCount(0)
-  } finally {
-    fs.rmdirSync(historyFile)
-    fs.writeFileSync(historyFile, original)
-  }
+    expect(historySnapshot(server)).toEqual(original)
+  } finally { restoreWrites() }
   const calls = server.herdrCalls().filter(c => c.kind === 'agent_get').length
   await page.waitForTimeout(800)
   expect(server.herdrCalls().filter(c => c.kind === 'agent_get')).toHaveLength(calls)

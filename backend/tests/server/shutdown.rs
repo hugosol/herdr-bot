@@ -138,26 +138,33 @@ impl PowerOff for RecordingPowerOff {
 struct ShutdownServer {
     server: TestServer,
     double: Arc<RecordingPowerOff>,
+    _storage: common::TempDir,
 }
 
 impl ShutdownServer {
     /// 用指定的倒计时秒数装配应用（其余取测试缺省配置）。
     async fn start(countdown_seconds: u32, double: Arc<RecordingPowerOff>) -> Self {
+        let storage = common::TempDir::new("shutdown");
         let config = common::config_with_countdown(
             Path::new("unused.bat"),
-            Path::new("."),
+            storage.path(),
             countdown_seconds,
         );
-        Self::start_with_config(config, double).await
+        Self::start_with_config(config, double, storage).await
     }
 
     /// 用**给定配置**装配应用：缺段旧配置的用例从这里进来。
-    async fn start_with_config(config: herdr_bot::Config, double: Arc<RecordingPowerOff>) -> Self {
+    async fn start_with_config(
+        config: herdr_bot::Config,
+        double: Arc<RecordingPowerOff>,
+        storage: common::TempDir,
+    ) -> Self {
         let power_off: Arc<dyn PowerOff> = double.clone();
         let app = herdr_bot::app_with_power_off(&config, power_off);
         Self {
             server: TestServer::start_app(app).await,
             double,
+            _storage: storage,
         }
     }
 
@@ -568,7 +575,7 @@ async fn the_configured_three_seconds_drives_the_actual_expiry_output() {
 /// 验收 P23、P45：缺 `[shutdown]` 段的旧配置仍可加载，并驱动**默认 10 秒**的安排。
 #[tokio::test]
 async fn a_legacy_config_without_a_shutdown_section_arranges_the_default_ten_seconds() {
-    let legacy = r#"
+    let legacy = format!(r#"
 core.server.listen_addr = "0.0.0.0:0"
 
 [operations.start]
@@ -580,12 +587,12 @@ script = 'unused.bat'
 working_directory = '.'
 
 [core.roots]
-project = '..'
-"#;
-    let config =
-        herdr_bot::Config::from_toml_at(legacy, std::path::Path::new("shutdown-defaults.toml")).expect("缺 [shutdown] 段的旧配置必须仍可加载");
-
-    let server = ShutdownServer::start_with_config(config, RecordingPowerOff::succeeding()).await;
+project = '{}'
+"#, Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().display());
+    let storage = common::TempDir::new("legacy shutdown defaults");
+    let config = herdr_bot::Config::from_toml_at(&legacy, &storage.path().join("shutdown-defaults.toml"))
+        .expect("缺 [shutdown] 段的旧配置必须仍可加载");
+    let server = ShutdownServer::start_with_config(config, RecordingPowerOff::succeeding(), storage).await;
     let response = server.start_shutdown().await;
     let view = assert_started(&response);
     let remaining = view["deadline"].as_u64().expect("倒计时中必须有截止时间")
@@ -855,7 +862,8 @@ async fn the_shutdown_commands_close_their_request_face_and_keep_no_immediate_al
 /// 验收 P37：交付装配（真实的 Win32 动作）同样注册这两条命令；探测只用 GET，不产生任何副作用。
 #[tokio::test]
 async fn the_production_assembly_registers_chath_shutdown_commands() {
-    let config = common::config(Path::new("unused.bat"), Path::new("."));
+    let storage = common::TempDir::new("shutdown routes");
+    let config = common::config(Path::new("unused.bat"), storage.path());
     let app = herdr_bot::app(&config);
 
     for path in [START, CANCEL] {

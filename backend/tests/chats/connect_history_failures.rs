@@ -12,9 +12,7 @@ impl PowerOff for NeverPowerOff {
 }
 
 fn config(root: &TempDir) -> Config {
-    let mut config = common::config(Path::new("unused.bat"), root.path());
-    config.sessions.history_file = root.path().join("history.json");
-    config
+    common::config(Path::new("unused.bat"), root.path())
 }
 
 async fn start(config: &Config) -> TestServer {
@@ -49,7 +47,7 @@ struct ManagedLaunch {
     id: String,
     cwd: std::path::PathBuf,
     correlation: Value,
-    history_file: std::path::PathBuf,
+    data_directory: std::path::PathBuf,
 }
 
 impl ManagedLaunch {
@@ -86,7 +84,7 @@ impl ManagedLaunch {
             }
         }).await.expect("launch reaches identity boundary");
         let correlation = common::read_json_lines(&host.path().join("tab-launches.jsonl")).pop().unwrap();
-        let launch = Self { server, host, clock, id, cwd, correlation, history_file: config.sessions.history_file };
+        let launch = Self { server, host, clock, id, cwd, correlation, data_directory: config.data_directory };
         launch.report("launch_identity").await;
         launch
     }
@@ -136,7 +134,7 @@ async fn session_identity_fork_groups_managed_group_write_failure_does_not_admit
     denied(&post_json_over_tcp(addr, "/api/sessions/events", &launch.registration("unknown")).await, 409, "session-ungrouped");
     let before = history(&launch.server).await;
     assert!(before["sessions"][0].get("chatId").is_none());
-    let blocked = common::HistoryWriteBlock::new(&launch.history_file);
+    let blocked = common::HistoryWriteBlock::new(&launch.data_directory);
     denied(&post_json_over_tcp(addr, "/api/sessions/events", &launch.registration("root")).await, 500, "history-save-failed");
     launch.failed("history-save-failed").await;
     drop(blocked);
@@ -189,13 +187,13 @@ async fn session_identity_fork_groups_explicit_retry_allocates_only_the_first_sa
     let clock = Arc::new(ServerClock(AtomicU64::new(1_700_000_001_000)));
     let sessions = Arc::new(herdr_bot::sessions::SessionsState::with_policy_and_clock(config.sessions.policy(), clock.clone()));
     let server = TestServer::start_app(herdr_bot::app_with_sessions(&config, Arc::new(NeverPowerOff), sessions)).await;
-    let blocked = common::HistoryWriteBlock::new(&config.sessions.history_file);
+    let blocked = common::HistoryWriteBlock::new(&config.data_directory);
     denied(&register(&server, "native-id", "Never saved", "root").await, 500, "history-save-failed");
     drop(blocked);
     clock.0.store(1_700_000_002_000, Ordering::SeqCst);
     let chat = ChatCredentials::from_registration(&register(&server, "native-id", "First saved", "root").await);
     let update = |title| json!({"sessionId":"native-id","agentType":"omp","cwd":"C:/literal/project","sessionName":title});
-    let blocked = common::HistoryWriteBlock::new(&config.sessions.history_file);
+    let blocked = common::HistoryWriteBlock::new(&config.data_directory);
     clock.0.store(1_700_000_003_000, Ordering::SeqCst);
     let failed = chat.event(server.addr(), "session", Some(update("Rejected update"))).await;
     denied(&failed, 500, "history-save-failed");
@@ -211,43 +209,30 @@ async fn session_identity_fork_groups_explicit_retry_allocates_only_the_first_sa
     let after = history(&restarted).await;
     assert_eq!(after["sessions"], json!([{
         "chatId":chat.chat_id, "firstRecordedAt":1_700_000_002_000u64, "root":{"agentType":"omp","sessionId":"native-id"},
-        "title":"Recovered update", "agentType":"omp", "cwd":"C:/literal/project",
+        "title":"Recovered update", "agentType":"omp",
         "records":[{"sessionId":"native-id","sessionName":"Recovered update","displayName":"Recovered update","agentType":"omp","cwd":"C:/literal/project","firstRecordedAt":1_700_000_002_000u64}]
     }]));
 }
 
-// S1: an unreadable, outdated, mixed, or invalid document is not an empty
-// catalog. The attempted writes must leave the exact bytes alone.
-#[cfg(windows)]
+// A damaged schema must not be mistaken for empty history or repaired by a write.
 #[tokio::test]
 async fn session_identity_fork_groups_unreadable_and_invalid_storage_are_never_overwritten() {
-    use std::os::windows::fs::OpenOptionsExt;
     let root = TempDir::new("connect-history-unreadable");
     let config = config(&root);
     let server = start(&config).await;
     let chat = ChatCredentials::from_registration(&register(&server, "preserved-native-id", "Exact original", "root").await);
-    let original = std::fs::read(&config.sessions.history_file).unwrap();
+    let original = common::history_snapshot(&config.data_directory);
     let expected = history(&server).await;
-    let locked = std::fs::OpenOptions::new().read(true).write(true).share_mode(0).open(&config.sessions.history_file).unwrap();
+    let db = rusqlite::Connection::open(config.data_directory.join("herdr-bot.db")).unwrap();
+    db.execute_batch("ALTER TABLE sessions RENAME TO unavailable_sessions").unwrap();
     denied(&get_over_tcp(server.addr(), "/api/chats/history").await, 500, "history-unreadable");
     let update = chat.event(server.addr(), "session", Some(json!({
         "sessionId":"preserved-native-id", "agentType":"omp", "cwd":"C:/literal/project", "sessionName":"Must not replace",
     }))).await;
     denied(&update, 500, "history-save-failed");
     denied(&register(&server, "unexpected-new-id", "Must not save", "root").await, 500, "history-save-failed");
-    drop(locked);
-    assert_eq!(std::fs::read(&config.sessions.history_file).unwrap(), original);
-    let mut mixed: Value = serde_json::from_slice(&original).unwrap();
-    mixed["sessions"][0]["records"] = json!([]);
-    let mut version: Value = serde_json::from_slice(&original).unwrap();
-    version["version"] = json!(77);
-    for invalid in [b"invalid history content\n".to_vec(), b"[]".to_vec(), serde_json::to_vec(&mixed).unwrap(), serde_json::to_vec(&version).unwrap()] {
-        std::fs::write(&config.sessions.history_file, &invalid).unwrap();
-        denied(&get_over_tcp(server.addr(), "/api/chats/history").await, 500, "history-unreadable");
-        denied(&register(&server, "unexpected-new-id", "Must not save", "root").await, 500, "history-save-failed");
-        assert_eq!(std::fs::read(&config.sessions.history_file).unwrap(), invalid);
-    }
-    std::fs::write(&config.sessions.history_file, original).unwrap();
+    db.execute_batch("ALTER TABLE unavailable_sessions RENAME TO sessions").unwrap();
+    assert_eq!(common::history_snapshot(&config.data_directory), original);
     drop(server);
     let restarted = start(&config).await;
     assert_eq!(history(&restarted).await, expected);
@@ -258,14 +243,15 @@ async fn session_identity_fork_groups_failed_history_has_no_autonomous_write_ret
     let root = TempDir::new("connect-history-no-retry");
     let config = config(&root);
     let server = start(&config).await;
-    let blocked = common::HistoryWriteBlock::new(&config.sessions.history_file);
+    let empty = common::history_snapshot(&config.data_directory);
+    let blocked = common::HistoryWriteBlock::new(&config.data_directory);
     denied(&register(&server, "never-background-retry", "Not yet saved", "root").await, 500, "history-save-failed");
     drop(blocked);
     tokio::time::pause();
     for _ in 0..12 {
         tokio::time::advance(std::time::Duration::from_secs(3600)).await;
         tokio::task::yield_now().await;
-        assert!(!config.sessions.history_file.exists(), "no timer may retry the failed write");
+        assert_eq!(common::history_snapshot(&config.data_directory), empty, "no timer may retry the failed write");
     }
     tokio::time::resume();
     let _ = ChatCredentials::from_registration(&register(&server, "never-background-retry", "Explicit retry", "root").await);
@@ -274,9 +260,8 @@ async fn session_identity_fork_groups_failed_history_has_no_autonomous_write_ret
     assert_eq!(after["sessions"][0]["records"][0]["sessionName"], "Explicit retry");
 }
 
-// S1: after saving identity without a group, block replacement on the real
-// file. If root membership were published only in memory or success were sent
-// early, the receipt, snapshot, or restarted read would disagree.
+// Reject the session link after creating its Chat. The new Chat, name change
+// and membership must all roll back; no registration can be published.
 #[tokio::test]
 async fn session_identity_fork_groups_root_write_failure_preserves_prior_unresolved_identity() {
     let root = TempDir::new("connect-history-failure");
@@ -284,18 +269,24 @@ async fn session_identity_fork_groups_root_write_failure_preserves_prior_unresol
     let server = start(&config).await;
     denied(&register(&server, "last-unsolved", "Saved name", "unknown").await, 409, "session-ungrouped");
     let before = history(&server).await;
-    let original = std::fs::read(&config.sessions.history_file).unwrap();
-    let blocked = common::HistoryWriteBlock::new(&config.sessions.history_file);
+    let original = common::history_snapshot(&config.data_directory);
+    let db = rusqlite::Connection::open(config.data_directory.join("herdr-bot.db")).unwrap();
+    db.execute_batch("
+        CREATE TRIGGER deny_link BEFORE UPDATE ON sessions WHEN NEW.chat_id IS NOT NULL
+        BEGIN SELECT RAISE(ABORT, 'membership unavailable'); END;
+        CREATE TRIGGER deny_insert BEFORE INSERT ON sessions WHEN NEW.chat_id IS NOT NULL
+        BEGIN SELECT RAISE(ABORT, 'membership unavailable'); END;
+    ").unwrap();
     denied(&register(&server, "last-unsolved", "Not saved", "root").await, 500, "history-save-failed");
     let mut feed = common::sse::SseConnection::open(server.addr(), "/api/sessions/events", &[]).await;
     let status = feed.next_event("snapshot").await.json();
     assert_eq!(status["sessions"], json!([]));
     drop(feed);
     drop(server);
-    drop(blocked);
+    db.execute_batch("DROP TRIGGER deny_link; DROP TRIGGER deny_insert;").unwrap();
     let restarted = start(&config).await;
     assert_eq!(history(&restarted).await, before);
-    assert_eq!(std::fs::read(&config.sessions.history_file).unwrap(), original);
+    assert_eq!(common::history_snapshot(&config.data_directory), original);
     let retry = ChatCredentials::from_registration(&register(&restarted, "last-unsolved", "Saved name", "root").await);
     let after = history(&restarted).await;
     assert_eq!(after["total"], 1);
@@ -303,5 +294,5 @@ async fn session_identity_fork_groups_root_write_failure_preserves_prior_unresol
     assert_eq!(row["chatId"], retry.chat_id);
     assert_eq!(row["root"], json!({"agentType":"omp","sessionId":"last-unsolved"}));
     assert_eq!(row["records"], before["sessions"][0]["records"]);
-    assert!(!std::fs::read_to_string(&config.sessions.history_file).unwrap().contains(&retry.token));
+    assert!(!common::history_snapshot(&config.data_directory).to_string().contains(&retry.token));
 }

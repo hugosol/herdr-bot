@@ -3,6 +3,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from '@playwright/test'
 import { fixtureChatConnection, fixtureChatId, postChatAgent, startLoopbackHttpServer, startServer, writeSuite } from '../../support/support'
+import { historySnapshot } from '../../support/history'
 
 // Controlled Herdr proves launch and report protocol, not installed Pi/OMP or Suite execution.
 for (const agent of ['pi', 'omp'] as const) test(`native chief delegates ${agent} Task without waiting and reads its later report`, async ({ page }, info) => {
@@ -60,7 +61,7 @@ for (const agent of ['pi', 'omp'] as const) test(`native chief delegates ${agent
     } } }))
     fs.appendFileSync(server.metadataFile, '\n[[models]]\nid = "native-model"\nlabel = "Native tracer"\nprovider_model = "fixture/mechanical"\nthinking = { pi-durable = ["off"] }\n')
     fs.appendFileSync(server.localConfigPath, '\nproject = ' + JSON.stringify(fileURLToPath(new URL('../../../../', import.meta.url))) +
-      '\n[core.chat.pi-durable]\nauth_file = "auth.json"\ndata_directory = "native-durable"\nnative_workflow = { module = ' + JSON.stringify(module) + ' }\n')
+      '\n[core.chat.pi-durable]\nauth_file = "auth.json"\nnative_workflow = { module = ' + JSON.stringify(module) + ' }\n')
     const sessionId = 'native-chief-task-' + agent
     const sessionFile = path.join(zone, 'session.jsonl')
     fs.writeFileSync(sessionFile, JSON.stringify({ type: 'session', version: 3, id: sessionId, cwd: zone }) + '\n')
@@ -136,9 +137,11 @@ for (const agent of ['pi', 'omp'] as const) test(`native chief delegates ${agent
       try { workerId = fixtureChatId(server, sessionId); return true } catch { return false }
     }).toBe(true)
     expect(pageRequests.filter(request => request.includes(workerId))).toEqual([])
-    const sessionHistory = JSON.parse(fs.readFileSync(path.join(directory, 'session-history.json'), 'utf8'))
-    expect(sessionHistory.sessions).toEqual(expect.arrayContaining([expect.objectContaining({ sourceTaskId: leaf.id,
-      launchOptions: expect.objectContaining({ suite, trigger: expect.objectContaining({ prompt: 'TASK-LOADED-AT-EXECUTION', skill: 'code-review' }) }) })]))
+    const session = historySnapshot(server).sessions.find(row => row.chat_id === workerId && row.session_id === sessionId)
+    expect(session).toMatchObject({ agent_type: agent, source_task_id: leaf.id })
+    expect(JSON.parse(session!.launch_options as string)).toMatchObject({
+      suite, trigger: { prompt: 'TASK-LOADED-AT-EXECUTION', skill: 'code-review' },
+    })
     expect(server.herdrCalls().find(call => call.kind === 'agent_start')).toMatchObject({ agent_kind: agent, args: expect.arrayContaining([entrypoint]) })
     fs.writeFileSync(artifact, 'Controlled direct Task report\n')
     const body = { background: args.input, execution: 'Original Task at chief-task-zone', result: 'success', summary: 'TASK-REPORT-CONTENT',
@@ -165,7 +168,7 @@ for (const agent of ['pi', 'omp'] as const) test(`native chief delegates ${agent
       'POST ' + server.baseURL + '/api/chats/orchestrate/' + identity.chatId + '/input',
       'POST ' + server.baseURL + '/api/chats/orchestrate/' + identity.chatId + '/input',
     ])
-    expect(fs.existsSync(path.join(directory, 'native-durable', 'workflow-ledger.json'))).toBe(false)
+    expect(fs.existsSync(path.join(server.dataDirectory, 'pi-durable-native', 'workflow-ledger.json'))).toBe(false)
     await page.screenshot({ path: info.outputPath('native-chief-task-report.png'), fullPage: true })
     await info.attach('task-report-receipt', { body: JSON.stringify({ report: submitted.report, receipt, calls: server.herdrCalls() }, null, 2), contentType: 'application/json' })
     await page.getByRole('button', { name: '释放会话', exact: true }).click()

@@ -12,6 +12,7 @@ import net from 'node:net'
 import { createServer, type RequestListener } from 'node:http'
 import { randomInt } from 'node:crypto'
 import { launchReceiver } from './launchReceiver'
+import type { HistoryFixture } from './history'
 import path from 'node:path'
 import readline from 'node:readline'
 import { fileURLToPath } from 'node:url'
@@ -52,6 +53,7 @@ export type StartServerOptions = {
   /** Keep the real process cwd separate from its configuration file. */
   separateCwd?: boolean
   herdr?: HerdrFixtureSetup
+  history?: HistoryFixture[]
   /** Axum 数值监听地址；普通入口只允许 127/8 或 [::1]，非回环仅供 startManualServer。 */
   listenAddr?: string
 }
@@ -61,6 +63,7 @@ export type E2EServer = {
   /** 同一进程在指定主机名/IP 上的入口；用来真实请求局域网地址。 */
   urlForHost: (host: string) => string
   storageFile: string
+  dataDirectory: string
   metadataFile: string
   configPath: string
   localConfigPath: string
@@ -146,37 +149,6 @@ export async function registerChat(server: E2EServer, sessionId: string, data: o
   if (typeof chatId !== 'string' || typeof token !== 'string') throw new Error('Missing registration credentials')
   if (controlled) fs.appendFileSync(path.join(directory, 'chat-registrations.jsonl'), JSON.stringify({ sessionId, chatId, token }) + '\n', { mode: 0o600 })
   return { chatId, token }
-}
-
-type HistoryFixtureSession = {
-  sessionId: string
-  agentType: 'omp' | 'pi' | 'unknown'
-  sessionName?: string | null
-  cwd?: string | null
-  firstRecordedAt: number
-  sessionFile?: string | null
-}
-
-type HistoryFixtureMetadata = { chatId?: string; originalWorkspaceId?: string; sourceTaskId?: string; memo?: string }
-
-export function historyChat(record: HistoryFixtureSession, metadata: HistoryFixtureMetadata = {}) {
-  return { ...record, ...metadata, chatId: metadata.chatId ?? `chat-${record.sessionId}` }
-}
-
-export function historyCatalog(records: (HistoryFixtureSession & HistoryFixtureMetadata & { chatId: string })[]) {
-  const chats = new Map<string, {
-    chatId: string; firstRecordedAt: number; root: { agentType: string; sessionId: string }; memo?: string
-    title?: string | null; agentType: string; cwd?: string | null; originalWorkspaceId?: string; sourceTaskId?: string
-  }>()
-  const sessions = records.map(({ memo, ...record }) => {
-    const { chatId, firstRecordedAt, agentType, sessionId, sessionName, cwd, originalWorkspaceId, sourceTaskId } = record
-    if (!chats.has(chatId)) chats.set(chatId, {
-      chatId, firstRecordedAt, root: { agentType, sessionId }, memo,
-      title: sessionName, agentType, cwd, originalWorkspaceId, sourceTaskId,
-    })
-    return record
-  })
-  return { version: 1, chats: [...chats.values()], sessions }
 }
 
 /** Update scheduler fixture settings without introducing a second TOML table. */
@@ -280,12 +252,10 @@ function writeConfig(
       `core.server.listen_addr = "${listenAddr}"`,
       `local_file = '${localConfigName}'`,
       `static_directory = '${path.join(repoRoot, 'backend', 'static')}'`,
-      `data_directory = '${path.join(cwd, '.data')}'`,
       '',
       '[scheduler]',
       `map_directory = '${path.join(cwd, 'meta-data', 'workflow-maps')}'`,
       `bot_directory = '${path.join(cwd, 'meta-data', 'bots')}'`,
-      `run_directory = '${path.join(cwd, '.data', 'workflow-runs')}'`,
       `run_instructions = '${path.join(repoRoot, 'docs', 'workflow-runtime.md')}'`,
       '',
       '[operations.start]',
@@ -296,16 +266,10 @@ function writeConfig(
       `script = '${path.join(fixtures, 'success.bat')}'`,
       `working_directory = '${fixtures}'`,
       '',
-      '[sessions]',
-      `history_file = '${path.join(directory, 'session-history.json')}'`,
-      '',
       '[mdns]',
       'enabled = false',
       '',
       ...herdrLines,
-      '',
-      '[zones]',
-      `registry_file = '${path.join(directory, 'zones.json')}'`,
       '',
       '[tasks]',
       `storage_file = '${storage}'`,
@@ -453,7 +417,12 @@ async function startServerImpl(options: StartServerOptions, listenAddr: string):
     const extensionDirectory = path.join(directory, 'extensions')
     fs.mkdirSync(extensionDirectory)
     const localConfigPath = path.join(directory, localConfigName)
-    fs.writeFileSync(localConfigPath, `[core.roots]\nbrowser_extensions = '${extensionDirectory}'\n`)
+    const dataDirectory = path.join(cwd, '.data')
+    fs.writeFileSync(localConfigPath, `[core.roots]\ndata = '${dataDirectory}'\nbrowser_extensions = '${extensionDirectory}'\n`)
+    if (options.history) {
+      const { createHistory } = await import('./history')
+      createHistory(dataDirectory, options.history)
+    }
     const metadata = fs.readFileSync(path.join(repoRoot, 'meta-data', 'task-options.toml'), 'utf8')
     fs.writeFileSync(metadataFile, metadata.replace(/(\[\[extensions\]\][\s\S]*?entrypoint = )'[^']+'/g, (_line, prefix: string) => {
       const id = prefix.match(/^id = '([^']+)'/m)![1]
@@ -536,6 +505,7 @@ async function startServerImpl(options: StartServerOptions, listenAddr: string):
         return `http://${host}:${running.port}`
       },
       storageFile,
+      dataDirectory,
       metadataFile,
       configPath,
       localConfigPath,

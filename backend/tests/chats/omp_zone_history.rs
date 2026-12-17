@@ -27,7 +27,6 @@ fn configuration(root: &TempDir, herdr: &HerdrFixture) -> herdr_bot::Config {
     let mut config = common::config(Path::new("unused.bat"), root.path());
     config.zones.registry_file = root.path().join("zones.json");
     config.tasks.storage_file = root.path().join("tasks.json");
-    config.sessions.history_file = root.path().join("history.json");
     config.agent_host = crate::common::tui(herdr.executable());
     config
 }
@@ -293,7 +292,7 @@ async fn omp_save_failure_is_one_shot_and_does_not_persist_current_shutdown_inte
     let (zone,task) = setup(&server,&root).await;
     let control = common::register_working_monitor(server.addr(), "omp-current-save-control", "omp").await;
     let before = current(&server).await;
-    let blocked = common::HistoryWriteBlock::new(&config.sessions.history_file);
+    let blocked = common::HistoryWriteBlock::new(&config.data_directory);
     let accepted = create(&server,&zone,&task).await;
     common::report_history_write_failure(server.addr(), &herdr, "omp", &zone, "omp-not-saved").await;
     let history = read(&server,"/api/chats/history").await;
@@ -359,7 +358,7 @@ async fn omp_history_outcomes_do_not_retime_or_persist_an_existing_countdown() {
                 assert_eq!(terminal(&server,creation).await["stage"],"succeeded");
                 history_count(&server,1).await;
             } else {
-                let _blocked = common::HistoryWriteBlock::new(&config.sessions.history_file);
+                let _blocked = common::HistoryWriteBlock::new(&config.data_directory);
                 common::report_history_write_failure(server.addr(), &herdr, "omp", &zone, "omp-countdown-history").await;
             }
         }

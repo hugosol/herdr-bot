@@ -13,20 +13,19 @@ impl PowerOff for NeverPowerOff {
 fn config_for(root: &TempDir, herdr: &HerdrFixture) -> herdr_bot::Config {
     let mut config = common::config(Path::new("unused.bat"), root.path());
     config.agent_host = crate::common::tui(herdr.executable());
-    config.sessions.history_file = root.path().join("history.json");
     config.tasks.storage_file = root.path().join("tasks.json");
     config
 }
 fn setup(root: &TempDir, herdr: &HerdrFixture) -> herdr_bot::Config {
     let config = config_for(root, herdr);
-    std::fs::write(&config.sessions.history_file, json!({"version":1,
+    common::seed_history(&config.data_directory, json!({"version":1,
         "chats":[{"chatId":"chat-one","firstRecordedAt":1},{"chatId":"chat-two","firstRecordedAt":2}],
         "sessions":[
             {"chatId":"chat-one","sessionId":"native-shared","agentType":"pi","cwd":root.path(),"firstRecordedAt":1},
             {"chatId":"chat-one","sessionId":"native-branch","agentType":"pi","cwd":root.path(),"firstRecordedAt":2},
             {"chatId":"chat-two","sessionId":"native-secondary","agentType":"pi","cwd":root.path(),"firstRecordedAt":2}
         ]
-    }).to_string()).unwrap();
+    }));
     config
 }
 async fn resume(addr: SocketAddr, chat_id: &str, session_id: &str) -> common::HttpResponse {
@@ -185,12 +184,12 @@ fn protected_setup(root: &TempDir, herdr: &HerdrFixture) -> herdr_bot::Config {
             "trigger":{"model":"default","thinking":"default","prompt":""},
             "origin":{"kind":"delegation","id":"delegated"}
         }});
-    std::fs::write(&config.sessions.history_file, json!({"version":1,
+    common::seed_history(&config.data_directory, json!({"version":1,
         "chats":[{"chatId":"chat-one","firstRecordedAt":1}],
         "sessions":[protected("left"), protected("right"),
             {"chatId":"chat-one","sessionId":"ordinary","agentType":"pi","firstRecordedAt":2,"cwd":root.path()}]
-    }).to_string()).unwrap();
-    std::fs::write(config.sessions.history_file.with_extension("delegations.json"), json!({
+    }));
+    std::fs::write(config.data_directory.join("session-history.delegations.json"), json!({
         "version":1,"records":[{"id":"delegated","chatId":"chat-one",
             "facts":{"chiefChatId":"chief","taskId":"report-task","invocationDigest":"digest","outputRule":[]},
             "creation":{"id":"creation","name":"Report","zone":"work","taskId":"report-task","stage":"succeeded","inputSubmitted":true}

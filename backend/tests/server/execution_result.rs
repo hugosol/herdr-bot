@@ -144,7 +144,9 @@ async fn missing_working_directory_is_reported_as_failed_not_started() {
         "夹具前提：该工作目录确实不存在"
     );
 
-    let app = herdr_bot::app(&config(&tree.script("success.bat"), &missing_directory));
+    let mut configuration = config(&tree.script("success.bat"), &tree.operations());
+    configuration.operations.start.working_directory = missing_directory;
+    let app = herdr_bot::app(&configuration);
     let (status, body) = post_start(app).await;
 
     assert_eq!(status, axum::http::StatusCode::OK, "body: {body}");

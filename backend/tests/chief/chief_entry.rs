@@ -26,8 +26,6 @@ async fn retired_pi_omp_chief_and_manager_entries_create_no_chat() {
     let herdr = HerdrFixture::new("retired role entries external CLI");
     let mut config = common::config(Path::new("unused.bat"), root.path());
     config.tasks.storage_file = root.path().join("tasks.json");
-    config.sessions.history_file = root.path().join("history.json");
-    config.zones.registry_file = root.path().join("zones.json");
     config.agent_host = crate::common::tui(herdr.executable());
     for host in ["omp", "pi"] {
         fs::write(&config.tasks.storage_file, tasks(host).to_string()).unwrap();

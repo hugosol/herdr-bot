@@ -111,7 +111,7 @@ async fn repeated_request_and_lost_receipt_admit_one_native_input_per_identity()
             requests: submissions.map(({ record }) => JSON.parse(record)).filter(row => row.type === 'input').map(row => [row.requestId, row.id]),
         }));
         db.close();
-    "#]).arg(fixture.path("local/sqlite-root").join(id).join("conversation.sqlite"))
+    "#]).arg(fixture.durable_root().join(id).join("conversation.sqlite"))
         .arg(chat["conversationId"].to_string()).output().unwrap();
     assert!(raw.status.success(), "{}", String::from_utf8_lossy(&raw.stderr));
     assert_eq!(serde_json::from_slice::<Value>(&raw.stdout).unwrap(), json!({

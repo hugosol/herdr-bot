@@ -17,8 +17,7 @@ use serde_json::{Value, json};
 fn config_with_registry_and_limit(registry: &Path, preview_limit: u64) -> herdr_bot::Config {
     let fixtures = common::repo_fixtures_dir();
     let script = fixtures.join("operations").join("success.bat");
-    let operations = fixtures.join("operations");
-    let mut config = common::config(&script, &operations);
+    let mut config = common::config(&script, registry.parent().unwrap());
     config.zones.registry_file = registry.to_path_buf();
     config.zones.preview_limit_bytes =
         herdr_bot::config::PreviewLimitBytes::new(preview_limit).expect("测试上限必须合法");

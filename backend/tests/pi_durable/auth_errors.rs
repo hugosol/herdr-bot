@@ -44,7 +44,7 @@ async fn expired_token_refresh_failure_does_not_attempt_a_model() {
     assert_eq!(failed["inputFailure"]["message"], "无法刷新所选 provider 的 Pi OAuth 凭据。请启动一次 Pi，使用所选 provider 刷新凭据后，再返回此对话重试。");
     assert!(failed["messages"].as_array().unwrap().iter().all(|message| message["role"] == "user"));
     assert_no_secret(&view(&server, id).await.to_string(), &secrets);
-    assert_no_secret(&fs::read_to_string(fixture.path("local/sqlite-root").join(id).join("chat.json")).unwrap(), &secrets);
+    assert_no_secret(&fs::read_to_string(fixture.durable_root().join(id).join("chat.json")).unwrap(), &secrets);
     assert!(requests.try_recv().is_err(), "a model request followed a failed refresh");
     assert!(fs::read_to_string(fixture.path("local/owned-auth/credentials.json")).unwrap() == auth, "failed refresh changed the file");
     drop((events, server, provider));
@@ -121,7 +121,7 @@ async fn parallel_chats_share_rotating_credentials_under_the_file_lock() {
     for (id, events) in [(&first_id, &mut first_events), (&second_id, &mut second_events)] {
         snapshot(events, &secrets, |data| data["messages"][1]["text"] == "Rotated answer").await;
         assert_no_secret(&get_over_tcp(addr, &format!("{CREATE}/{id}")).await.body, &secrets);
-        assert_no_secret(&fs::read_to_string(fixture.path("local/sqlite-root").join(id).join("chat.json")).unwrap(), &secrets);
+        assert_no_secret(&fs::read_to_string(fixture.durable_root().join(id).join("chat.json")).unwrap(), &secrets);
     }
     assert!(requests.try_recv().is_err(), "unexpected additional OAuth or model request");
     let saved: Value = serde_json::from_str(&fs::read_to_string(fixture.path("local/owned-auth/credentials.json")).unwrap()).unwrap();
@@ -204,7 +204,7 @@ async fn provider_rejection_is_visible_without_echoing_credentials_or_switching_
     assert_eq!(failed["status"], "ready"); // Only the input failed, not the original ready Chat.
     assert_eq!(failed["messages"], json!([{"entryId":failed["messages"][0]["entryId"],"role":"user","text":"Keep the submitted question"}]));
     assert_no_secret(&get_over_tcp(addr, &format!("{CREATE}/{id}")).await.body, &[BAD_KEY]);
-    assert_no_secret(&fs::read_to_string(fixture.path("local/sqlite-root").join(id).join("chat.json")).unwrap(), &[BAD_KEY]);
+    assert_no_secret(&fs::read_to_string(fixture.durable_root().join(id).join("chat.json")).unwrap(), &[BAD_KEY]);
     assert!(requests.try_recv().is_err(), "an additional model request left the runtime");
     drop((events, provider, panel));
     process.assert_exited().await;
@@ -392,7 +392,7 @@ async fn ready_receipt_without_native_storage_keeps_partial_effects_but_never_re
     assert!(failed.get("conversationId").is_none());
     assert!(failed["failure"].get("exitUnconfirmed").is_none());
     assert_eq!(fs::read_to_string(marker).unwrap(), pid.to_string());
-    assert!(!fixture.path("local/sqlite-root").join(id).join("chat.json").exists());
+    assert!(!fixture.durable_root().join(id).join("chat.json").exists());
     process.assert_exited().await;
     drop(server);
     fixture.close().await;
@@ -427,7 +427,7 @@ async fn missing_selected_credentials_prevent_ready_without_contacting_model() {
     let mut events = super::super::common::sse::SseConnection::open(server.addr(), &format!("{CREATE}/{chat_id}/events"), &[]).await;
     assert_eq!(events.next_named_frame().await.json(), failed);
     assert!(requests.try_recv().is_err());
-    assert!(!fixture.path("local/sqlite-root").join(chat_id).join("chat.json").exists());
+    assert!(!fixture.durable_root().join(chat_id).join("chat.json").exists());
     drop((events, server, provider));
     fixture.close().await;
 }

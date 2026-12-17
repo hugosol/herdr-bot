@@ -17,6 +17,7 @@ async fn missing_and_locked_extensions_pass_through_even_with_a_blocked_cache() 
     }));
     let entry = package.join("entry.ts");
     fs::write(&entry, "export default function() {}\n").unwrap();
+    fs::create_dir_all(&config.data_directory).unwrap();
     fs::write(&config.suites.generated_directory, "not a directory").unwrap();
     let server = start(&config, &root).await;
     let task = save_task(&server, "tools", "Direct extension").await;

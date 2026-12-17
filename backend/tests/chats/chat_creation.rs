@@ -29,11 +29,9 @@ const STAGE_DEADLINE: Duration = Duration::from_secs(15);
 fn config_with(herdr: &HerdrFixture, storage_dir: &TempDir) -> herdr_bot::Config {
     let fixtures = common::repo_fixtures_dir();
     let script = fixtures.join("operations").join("success.bat");
-    let operations = fixtures.join("operations");
-    let mut config = common::config(&script, &operations);
+    let mut config = common::config(&script, storage_dir.path());
     config.zones.registry_file = storage_dir.path().join("zones.json");
     config.tasks.storage_file = storage_dir.path().join("tasks.json");
-    config.sessions.history_file = storage_dir.path().join("history.json");
     config.agent_host = crate::common::tui(herdr.executable());
     config
 }
@@ -2463,9 +2461,8 @@ async fn creating_a_chat_registers_the_launch_without_changing_shutdown_state() 
     assert_eq!(chat["records"].as_array().unwrap().len(), 1);
     assert_eq!(chat["records"][0]["sessionId"], session);
     assert_eq!(chat["records"][0]["agentType"], "omp");
-    let saved = fs::read_to_string(storage.path().join("history.json")).unwrap();
-    assert!(!saved.contains(registration.token.as_str()));
-    let saved: Value = serde_json::from_str(&saved).unwrap();
+    let saved = common::history_snapshot(&storage.path().join(".data"));
+    assert!(!saved.to_string().contains(registration.token.as_str()));
     for key in ["originalWorkspaceId", "workspaceName", "workspaceTarget", "spaceId", "tabId", "paneId"] {
         for row in [&saved["chats"][0], &saved["sessions"][0]] {
             assert!(row.get(key).is_none() && row["launchOptions"].get(key).is_none(), "persisted {key}");

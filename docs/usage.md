@@ -6,11 +6,26 @@
 
 便携版默认只监听 `127.0.0.1:18787`。允许局域网访问后，其他设备可使用服务启动日志中的 `http://herdr-bot.local:<端口>/`。名称无法解析时，使用服务主机的局域网 IPv4 地址。手机上的 `127.0.0.1` 指向手机自身。服务没有身份验证，只在可信局域网使用。
 
+## 普通 Chat 历史迁入 SQLite
+
+仅当需要保留旧的普通 Chat 历史时执行一次。**启动服务不会导入旧文件**。`herdr-bot.db` 不存在时会新建空库，即使有 JSON 归档也不会自动恢复。
+
+1. 停止后端和其他写入者，备份整个运行数据目录。只用 `core.roots.data` 指定该目录。旧部署如曾自定义路径，手动核对并迁入约定位置：`zones.json`、`workflow-runs/`、`suites/`、`pi-durable-native/`、`session-history.json` 以及相邻的 `session-history.*` 账本。不要把原生会话正文移入历史库。
+2. 从系统和本机 TOML 删除 `data_directory`、`sessions.history_file`、`zones.registry_file`、`scheduler.run_directory`、`core.roots.suite_resources`、`suites.generated_directory`、`core.chat.pi-durable.data_directory`。旧键会阻止启动。
+3. 在首次使用新版写入历史**之前**，从仓库根运行以下命令，替换为实际运行数据目录的绝对路径。便携版使用 `import-chat-history.exe --data-directory <目录>`。
+
+   ```powershell
+   cargo run --locked --manifest-path backend/Cargo.toml --bin import-chat-history -- --data-directory 'D:\Apps\herdr-bot\.data'
+   ```
+
+4. 核对导入和跳过的记录。仅支持含 `chats`、`sessions` 的版本 1 目录；无法可靠映射的单项可能跳过。组级工作目录、来源 Task 和发起选项不再保存，也不复制给成员。任一历史表非空时拒绝导入，不合并或覆盖。导入失败保留原文件供排查；若已提交但归档失败，只处理归档，不重复导入。
+5. 确认源文件已移入 `archive/` 后启动服务，检查历史、备忘和会话归属。归档可能包含敏感输入，请妥善保管。其他业务仍使用原有存储。
+
 ## Orchestrate 平台支持与工具权限
 
 在 **Orchestrate** 入口通过 **对话** 和 **历史** 子 tab 切换。该入口目前由 pi-durable harness 承载；页面功能与 harness 类型是不同概念。历史列表展示 chatId、名称、状态、zoneId 和 conversationId；点击名称查看正文，点击 **Resume** 返回对话。普通 pi 和 OMP 的历史仍在 **chat** 入口。
 
-**Orchestrate** 历史先搜索完整目录，再按每页 50 条展示。**chat** 历史由服务端分页，“筛选本页”仅在当前页查找，翻页会清空筛选。多页列表在顶部和末尾都可翻页，翻页后回到列表开头。
+**Orchestrate** 历史先搜索完整目录，再按每页 50 条展示。**chat** 历史在所有分组和未分组会话中搜索 Chat 名称、原生会话名称、发起名称及已保存的备忘，不搜索 ID。按字面包含匹配，忽略首尾空白与 ASCII 字母大小写。任一成员匹配就显示完整分组，按首次收录时间倒序，每页 50 条。改变搜索条件返回第一页，翻页保留关键词；操作前请先保存备忘，切换搜索或翻页会丢弃草稿。多页列表在顶部和末尾都可翻页，翻页后回到列表开头。
 
 普通对话没有编排区域。有委派时，打开 **会话树** 可以在根会话和各层 Map 管理会话之间切换。树保留 chief 直接委派的独立 Task，但它们不能切换正文。选中管理会话后，旁边只显示本次 Map 调用的节点、状态和输出。展开节点可查看批准、收集、报告和技术详情。只含根管理会话时，直接打开 **执行详情**。收起区域不会切换会话或停止执行。
 
@@ -50,12 +65,11 @@ pi-durable 裸连 Chat 目前仅支持 Windows；Linux 尚未适配或验收。�
 bun run build:native-workflow -- --outfile C:/owned/native/durable-workflow.mjs
 ```
 
-构建产物放在部署目录，不要放仓库的 `dist/` 或 `.data/`。在 herdr-bot 本机配置中沿用 `[core]` 的 `node`，填写模块路径和专用存储目录，然后重启后端。Map 使用已有的 `scheduler.map_directory`。
+构建产物放在部署目录，不要放仓库的 `dist/` 或 `.data/`。在 herdr-bot 本机配置中沿用 `[core]` 的 `node`，填写模块路径，然后重启后端。Map 使用已有的 `scheduler.map_directory`。
 
 ```toml
 [core.chat.pi-durable]
 auth_file = 'C:/owned/native/auth.json'
-data_directory = 'C:/owned/native/durable'
 native_workflow = { module = 'C:/owned/native/durable-workflow.mjs' }
 ```
 
@@ -80,8 +94,8 @@ Map 的 Bot 引用继续选择目标。嵌套 Map 由 pi-durable 原生流程执
 
 两份文件在启动时合并。同名表逐项合并，本机标量和数组覆盖共享值；缺省项使用服务默认值。提示词直接引用同一份已加载配置，例如 `${core.roots.project}`，仅供提示词使用的文字可放在 `[core.values]`。修改这两份文件后均须重启，页面和提示词不会提前使用尚未生效的内容。不要在普通参考值中保存凭据。
 
-- `core.roots.project` 定位项目；`core.roots.meta_data = '${core.roots.project}/meta-data'` 定位定义与共享文档；`core.roots.data = '${core.roots.project}/.data'` 定位运行数据。根可以继续引用根，例如 `suite_resources = '${core.roots.data}/suites'`。各根也可独立改为绝对目录，不需要新增配置文件。
-- 交付配置中的 Task、Bot、Map、Suite 包及运行说明引用 `core.roots.meta_data`；历史、zone 登记、Run 和迁移标记引用 `core.roots.data`。`data_directory` 只选择迁移标记目录，不隐式改写其他存储位置。静态页面仍通过 `core.roots.project` 定位。已有本机配置升级时补上 `meta_data` 根后再重启。
+- `core.roots.project` 定位项目；`core.roots.meta_data = '${core.roots.project}/meta-data'` 定位定义与共享文档；`core.roots.data = '${core.roots.project}/.data'` 定位运行数据。各根也可独立改为绝对目录，不需要新增配置文件。
+- 交付配置中的 Task、Bot、Map、Suite 包及运行说明引用 `core.roots.meta_data`；历史、zone 登记、Run 和迁移标记引用 `core.roots.data`。运行数据路径由此根目录统一推导。静态页面仍通过 `core.roots.project` 定位。已有本机配置升级时补上 `meta_data` 根后再重启。
 - zone 本机绑定、Chat 历史及 Run 中的实际路径仍属于运行数据，不随配置迁移或改写。
 
 本机配置按 `core`（基础功能）与 `features`（按功能资源）分层，第二段表示用途。`core.roots` 保存基础目录，`core.server` 保存监听地址，`core.agent_host` 保存宿主设置，`core.chat` 保存固定接入工具与 agent 目录，`core.operations` 保存固定按钮所用的项目目录。Suite 资源按 `features.suite.skills`、`mcp`、`lsp`、`dap`、`extensions`、`repositories` 分类；代理位于 `features.server.proxy`，清理参考目录位于 `features.cleanup.temp`。分层只改变键名，不意味着 `features` 可以缺省或自动启用功能。
@@ -115,9 +129,9 @@ Map 的 Bot 引用继续选择目标。嵌套 Map 由 pi-durable 原生流程执
 1. 停止旧服务并备份。将服务配置放在原布局的根目录，不让新旧服务同时写入定义。旧源位置总是相对服务配置，不随 `core.roots.data` 迁移。
 2. 当配置指向该目录下的新默认位置时，新版本启动会分别复制 `.data/tasks.json`、`.data/bots/` 和 `.data/workflow-maps/`，保留完整内容和旧源。其他运行数据不搬动，显式配置的其他目标不自动导入旧默认数据。
 3. 启动先检查所有待迁项目的冲突，再复制。新旧同时存在时，目标必须与旧源完整一致，目录增减文件也算冲突；链接、junction、异常文件类型及 I/O 错误都会阻止启动。保持停服，备份并确定权威版本，让目标与旧源一致或移走冲突目标，再启动。不要盲目覆盖。没有跨文件事务；写入中途失败可能已完整复制部分项目，排除错误后可重启确认，不会覆盖已有内容。
-4. 切换成功后在 `data_directory` 记录 `.definition-layout-v1-tasks`、`.definition-layout-v1-bots` 和 `.definition-layout-v1-maps`。此后只读写配置的新位置，旧备份不会重新填入已改动或删除的数据。不要删除标记来刷新定义。升级后核对 task、bot 和 scheduler 列表；原生会话与 Run 历史不改写。
+4. 切换成功后在 `core.roots.data` 记录 `.definition-layout-v1-tasks`、`.definition-layout-v1-bots` 和 `.definition-layout-v1-maps`。此后只读写配置的新位置，旧备份不会重新填入已改动或删除的数据。不要删除标记来刷新定义。升级后核对 task、bot 和 scheduler 列表；原生会话与 Run 历史不改写。
 
-旧 zone 路径引用和旧文件交接格式不在启动时自动转换。先停服、确认实际数据目录并备份。为每个旧 zone 明确分配稳定 ID 和本机路径，更新登记为 `{id,path}`、node `zone` 为 ID、直接文件输入为相对 `path` 和可选 `zone_id`；不根据目录名猜测。交接格式见 [scheduler 文件规则](../meta-data/docs/scheduler.md#文件输入与输出规则)和[运行说明](../meta-data/docs/workflow-runtime.md)。升级到冻结定义前，停服并将旧 Run 完整目录移出在线 `run_directory`，保留所有原始文件，不从新版定义补造历史副本、成果或关联。部署匹配的 Toolkit，不混用新旧 report 参数。
+旧 zone 路径引用和旧文件交接格式不在启动时自动转换。先停服、确认实际数据目录并备份。为每个旧 zone 明确分配稳定 ID 和本机路径，更新登记为 `{id,path}`、node `zone` 为 ID、直接文件输入为相对 `path` 和可选 `zone_id`；不根据目录名猜测。交接格式见 [scheduler 文件规则](../meta-data/docs/scheduler.md#文件输入与输出规则)和[运行说明](../meta-data/docs/workflow-runtime.md)。升级到冻结定义前，停服并将旧 Run 完整目录移出在线 `workflow-runs/`，保留所有原始文件，不从新版定义补造历史副本、成果或关联。部署匹配的 Toolkit，不混用新旧 report 参数。
 
 ## 脚本空白 Bot 创建
 
@@ -220,12 +234,11 @@ TUI 的 Task 固定扩展向对应 Pane 报告 agent 状态；App 的 OMP／Pi �
    `node scripts/migrate-suites.mjs "D:/my deployment/meta-data"`
 
 4. 核对 `suites-backup/` 中的旧 `suites.json` 和所有原有资源目录的完整副本。脚本先备份，再发布 `suites/<id>/`，移除原清单和旧资源目录顶层的选项 JSON 文件，其他文件和子目录留在原处。备份可能含敏感配置，不随包分发。
-5. 修改服务 TOML。移除 `[suites]` 下的 `definition_file`、`mcp_directory`、`lsp_directory` 和 `dap_directory`，保留 `generated_directory`。交付配置使用：
+5. 修改服务 TOML。移除 `[suites]` 下的 `definition_file`、`mcp_directory`、`lsp_directory` 和 `dap_directory`、`generated_directory`。交付配置使用：
 
    ```toml
    [suites]
    directory = '${core.roots.meta_data}/suites'
-   generated_directory = '${core.roots.suite_resources}'
    ```
 
 6. 核对 ID 和路径后启动后端。在 **suite** 核对各包，按需点 **检查配置**。用原 Task 发起 Chat，再从历史 Resume，确认宿主实际加载的配置。已有进程不热更新。

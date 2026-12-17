@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{AppState, chats::history::{ForkSource, RecordedGroup, Registration}, herdr::{HerdrError, launch::{LaunchCorrelation, LaunchRole, Phase, Report}, secure_id}, tasks::{Agent, catalog::ExecutionRole}};
+use crate::{AppState, chats::history::{ForkSource, RecordedGroup, Registration, Entry, RecordSelector}, herdr::{HerdrError, launch::{LaunchCorrelation, LaunchRole, Phase, Report}, secure_id}, tasks::{Agent, catalog::ExecutionRole}};
 
 use super::{Credentials, Observation, SessionRow, StateValue};
 
@@ -77,9 +77,11 @@ impl NativeFacts {
         Ok(())
     }
 
-    fn registration<'a>(&'a self, session_id: &'a str) -> Registration<'a> {
-        Registration { session_id, agent_type: &self.agent_type, cwd: &self.cwd,
-            session_name: self.session_name.as_ref().map(Option::as_deref), session_file: self.session_file.as_deref() }
+    fn registration(&self, session_id: &str) -> Registration {
+        Registration {
+            session_id: session_id.into(), agent_type: self.agent_type.clone(), cwd: self.cwd.clone(),
+            session_name: self.session_name.clone(), session_file: self.session_file.clone(),
+        }
     }
 }
 
@@ -205,8 +207,8 @@ async fn register(state: &AppState, session_id: String, data: RegisterData) -> R
         let qualified = async {
             let registration = native.registration(&session_id);
             let RecordedGroup { chat_id, is_new, session_name, launch_title } = match &admission {
-                Some(admission) => admission.save_history(&state.history, registration, &fork_sources),
-                None => state.history.register(registration, &fork_sources),
+                Some(admission) => admission.save_history(&state.history, registration, fork_sources).await,
+                None => state.history.record(registration, fork_sources, Entry::Register).await,
             }.map_err(|_| SessionEventError::HistorySaveFailed)?.ok_or(SessionEventError::Ungrouped)?;
             if admission.as_ref().is_some_and(|admission| admission.business() != business) {
                 return Err(SessionEventError::RoleConflict);
@@ -298,7 +300,7 @@ async fn apply(state: &AppState, event: SessionEvent, credentials: Credentials<'
     match change {
         Change::Status(HeartbeatData { value, round_sequence, session_name }) => {
             if let Some(name) = session_name && name != row.session_name {
-                state.history.refresh_name(&chat_id, &row.agent_type, &row.session_id, Some(name.as_deref()))
+                state.history.refresh_name(RecordSelector { chat_id: chat_id.clone(), agent_type: row.agent_type.clone(), session_id: row.session_id.clone() }, Some(name.clone())).await
                     .map_err(|_| SessionEventError::HistorySaveFailed)?.ok_or(SessionEventError::Ungrouped)?;
                 row.session_name = name;
                 changed = true;
@@ -320,7 +322,7 @@ async fn apply(state: &AppState, event: SessionEvent, credentials: Credentials<'
             if !row.is_native(&native.agent_type, &session_id) {
                 return Err(SessionEventError::InvalidNativeSession);
             }
-            let saved = state.history.register(native.registration(&session_id), &[])
+            let saved = state.history.record(native.registration(&session_id), Vec::new(), Entry::Register).await
                 .map_err(|_| SessionEventError::HistorySaveFailed)?.ok_or(SessionEventError::Ungrouped)?;
             changed |= row.cwd != native.cwd || row.session_name != saved.session_name || row.model != native.model;
             if row.pid != native.pid {

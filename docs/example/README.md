@@ -65,13 +65,10 @@ script = '$repo/fixtures/operations/success.bat'
 working_directory = '$repo/fixtures/operations'
 [core.roots]
 project = '$repo'
+data = '.data'
 [tasks]
 storage_file = 'meta-data/tasks.json'
 metadata_file = 'task-options.toml'
-[zones]
-registry_file = '.data/zones.json'
-[sessions]
-history_file = '.data/session-history.json'
 [scheduler]
 map_directory = 'process-cwd/plans'
 bot_directory = 'process-cwd/capabilities'

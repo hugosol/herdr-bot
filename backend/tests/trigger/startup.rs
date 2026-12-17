@@ -421,7 +421,7 @@ async fn ah19_migrates_primary_and_fallback_snapshots_before_dispatch() {
     fixture.definitions(old);
     let path = fixture.path().join("meta-data/triggers.json");
     let bytes = fs::read(&path).unwrap();
-    let blocked = crate::common::HistoryWriteBlock::new(&path);
+    let blocked = crate::common::FileWriteBlock::new(&path);
     let backend = fixture.start().await;
     assert_eq!(get_over_tcp(backend.addr, "/api/triggers").await.status, 200);
     assert_eq!(fs::read(&path).unwrap(), bytes);

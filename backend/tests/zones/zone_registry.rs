@@ -17,8 +17,7 @@ use serde_json::{Value, json};
 fn config_with_registry(registry: &Path) -> herdr_bot::Config {
     let fixtures = common::repo_fixtures_dir();
     let script = fixtures.join("operations").join("success.bat");
-    let operations = fixtures.join("operations");
-    let mut config = common::config(&script, &operations);
+    let mut config = common::config(&script, registry.parent().unwrap());
     config.zones.registry_file = registry.to_path_buf();
     config
 }
@@ -405,7 +404,7 @@ impl Drop for Panel {
 }
 
 /// 写一份隔离真实进程的配置：回环临时端口、关闭 mDNS、两个固定操作指向安全夹具。
-fn write_process_config(dir: &TempDir, registry: &Path) -> PathBuf {
+fn write_process_config(dir: &TempDir) -> PathBuf {
     let fixtures = common::repo_fixtures_dir();
     let script = fixtures.join("operations").join("success.bat");
     let operations = fixtures.join("operations");
@@ -417,14 +416,12 @@ fn write_process_config(dir: &TempDir, registry: &Path) -> PathBuf {
              [operations.start]\nscript = '{script}'\nworking_directory = '{operations}'\n\n\
              [operations.stop]\nscript = '{script}'\nworking_directory = '{operations}'\n\n\
              [mdns]\nenabled = false\n\n\
-             [core.roots]\nproject = '{project}'\n\n\
-             [tasks]\nmetadata_file = '{metadata}'\n\n\
-             [zones]\nregistry_file = '{registry}'\n",
+             [core.roots]\nproject = '{project}'\ndata = '.'\n\n\
+             [tasks]\nmetadata_file = '{metadata}'\n",
             metadata = common::test_metadata_file().display(),
             script = script.display(),
             operations = operations.display(),
             project = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().display(),
-            registry = registry.display(),
         ),
     )
     .expect("写临时配置");
@@ -438,8 +435,7 @@ async fn two_callers_share_the_registry_and_it_survives_a_real_process_restart()
     let zone = dir.path().join("shared-project");
     fs::create_dir_all(&zone).expect("创建待登记目录");
     fs::write(zone.join("note.txt"), "shared content").expect("写入目录内容");
-    let registry = dir.path().join("zones.json");
-    let config_path = write_process_config(&dir, &registry);
+    let config_path = write_process_config(&dir);
 
     // 第一个真实进程：登记后由两条独立 TCP 连接读取同一份列表。
     let first = Panel::start(&config_path);
@@ -491,7 +487,7 @@ async fn corrupt_registry_is_reported_and_never_overwritten() {
     fs::write(&registry, corrupt).expect("写入损坏内容");
     let before = fs::read(&registry).expect("读取损坏内容");
 
-    let config_path = write_process_config(&dir, &registry);
+    let config_path = write_process_config(&dir);
     let panel = Panel::start(&config_path);
 
     let list = get_over_tcp(panel.addr(), "/api/zones").await;
@@ -543,7 +539,7 @@ async fn unreadable_registry_is_reported_and_never_overwritten() {
     let sentinel = registry.join("sentinel.txt");
     fs::write(&sentinel, "sentinel content").expect("写占位内容");
 
-    let config_path = write_process_config(&dir, &registry);
+    let config_path = write_process_config(&dir);
     let panel = Panel::start(&config_path);
 
     let list = get_over_tcp(panel.addr(), "/api/zones").await;
@@ -592,7 +588,7 @@ async fn write_failure_is_reported_and_keeps_the_previous_registry() {
     fs::create_dir_all(&second).expect("创建第二个目录");
 
     let registry = dir.path().join("zones.json");
-    let config_path = write_process_config(&dir, &registry);
+    let config_path = write_process_config(&dir);
     let panel = Panel::start(&config_path);
 
     let response = post_json_over_tcp(

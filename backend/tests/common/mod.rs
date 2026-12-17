@@ -8,9 +8,9 @@
 
 #![allow(dead_code)]
 
-pub mod sse;
 pub mod file_gate;
 mod launch_receiver;
+pub mod sse;
 
 use std::fs;
 use std::net::SocketAddr;
@@ -71,37 +71,131 @@ impl Drop for TempDir {
     }
 }
 
-/// Blocks the durable destination, never an incidental staging filename.
-/// Existing history stays readable while Windows denies replacement; an absent
-/// destination is occupied by a directory until this guard is dropped.
-pub struct HistoryWriteBlock {
-    directory: Option<PathBuf>,
-    _read_handle: Option<fs::File>,
-}
+/// Keep an existing file readable while Windows denies replacement.
+pub struct FileWriteBlock(fs::File);
 
-impl HistoryWriteBlock {
+impl FileWriteBlock {
     pub fn new(path: &Path) -> Self {
         use std::os::windows::fs::OpenOptionsExt;
 
-        if path.exists() {
-            let handle = fs::OpenOptions::new()
+        Self(
+            fs::OpenOptions::new()
                 .read(true)
                 .share_mode(0x1 | 0x2) // FILE_SHARE_READ | FILE_SHARE_WRITE, not DELETE.
                 .open(path)
-                .expect("keep history readable while denying replacement");
-            Self { directory: None, _read_handle: Some(handle) }
-        } else {
-            fs::create_dir(path).expect("occupy the absent history destination");
-            Self { directory: Some(path.to_path_buf()), _read_handle: None }
+                .expect("keep file readable while denying replacement"),
+        )
+    }
+}
+
+fn history_connection(dir: &Path) -> rusqlite::Connection {
+    fs::create_dir_all(dir).unwrap();
+    let path = dir.join("herdr-bot.db");
+    let new = !path.try_exists().unwrap();
+    let db = rusqlite::Connection::open(path).unwrap();
+    db.pragma_update(None, "foreign_keys", true).unwrap();
+    if new {
+        db.execute_batch(include_str!("../../database/schema.sql")).unwrap();
+    }
+    db
+}
+
+/// Replace just the two history tables, retaining fixture order for timestamp ties.
+pub fn seed_history(dir: &Path, catalog: serde_json::Value) {
+    let mut db = history_connection(dir);
+    let tx = db.transaction().unwrap();
+    tx.execute_batch("DELETE FROM sessions; DELETE FROM chats;").unwrap();
+    let data = catalog.to_string();
+    tx.execute(
+        "INSERT INTO chats (chat_id, title, memo, root_agent_type, root_session_id, first_recorded_at)
+         SELECT value ->> 'chatId', value ->> 'title', value ->> 'memo',
+                value ->> '$.root.agentType', value ->> '$.root.sessionId', value ->> 'firstRecordedAt'
+         FROM json_each(?1, '$.chats') ORDER BY key",
+        [&data],
+    )
+    .unwrap();
+    tx.execute(
+        "INSERT INTO sessions (agent_type, session_id, chat_id, cwd, session_name, launch_title,
+                               session_file, startup_identity_path, source_task_id, launch_options, first_recorded_at)
+         SELECT value ->> 'agentType', value ->> 'sessionId', value ->> 'chatId', value ->> 'cwd',
+                value ->> 'sessionName', value ->> 'launchTitle', value ->> 'sessionFile',
+                value ->> 'startupIdentityPath', value ->> 'sourceTaskId', value ->> 'launchOptions',
+                value ->> 'firstRecordedAt'
+         FROM json_each(?1, '$.sessions') ORDER BY key",
+        [&data],
+    )
+    .unwrap();
+    tx.commit().unwrap();
+}
+
+/// Observe a consistent committed state; never create a missing database on read.
+pub fn history_snapshot(dir: &Path) -> serde_json::Value {
+    use serde_json::{Value, json};
+
+    let mut db =
+        rusqlite::Connection::open_with_flags(dir.join("herdr-bot.db"), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .unwrap();
+    let tx = db.transaction().unwrap();
+    let rows = |sql: &str| {
+        let mut statement = tx.prepare(sql).unwrap();
+        let mut result = statement.query([]).unwrap();
+        let mut entries = Vec::new();
+        while let Some(row) = result.next().unwrap() {
+            let mut entry: Value = serde_json::from_str(row.get_ref(0).unwrap().as_str().unwrap()).unwrap();
+            entry.as_object_mut().unwrap().retain(|_, field| !field.is_null());
+            entries.push(entry);
         }
+        Value::Array(entries)
+    };
+    let mut snapshot = json!({"version":1});
+    snapshot["chats"] = rows(
+        "SELECT json_object('chatId', chat_id, 'title', title, 'memo', memo,
+             'root', CASE WHEN root_agent_type IS NOT NULL THEN
+                 json_object('agentType', root_agent_type, 'sessionId', root_session_id) END,
+             'firstRecordedAt', first_recorded_at) FROM chats ORDER BY rowid",
+    );
+    snapshot["sessions"] = rows(
+        "SELECT json_object('agentType', agent_type, 'sessionId', session_id, 'chatId', chat_id,
+             'cwd', cwd, 'sessionName', session_name, 'launchTitle', launch_title,
+             'sessionFile', session_file, 'startupIdentityPath', startup_identity_path,
+             'sourceTaskId', source_task_id, 'launchOptions', json(launch_options),
+             'firstRecordedAt', first_recorded_at) FROM sessions ORDER BY rowid",
+    );
+    snapshot
+}
+
+/// Ordinary (not TEMP) triggers also reject writes by an already-running backend.
+pub struct HistoryWriteBlock(rusqlite::Connection);
+
+impl HistoryWriteBlock {
+    pub fn new(dir: &Path) -> Self {
+        let mut db = history_connection(dir);
+        Self::set_blocked(&mut db, true);
+        Self(db)
+    }
+
+    fn set_blocked(db: &mut rusqlite::Connection, blocked: bool) {
+        let tx = db.transaction().unwrap();
+        for table in ["chats", "sessions"] {
+            for operation in ["INSERT", "UPDATE", "DELETE"] {
+                let sql = if blocked {
+                    format!(
+                        "CREATE TRIGGER block_{table}_{operation} BEFORE {operation} ON {table}
+                             BEGIN SELECT RAISE(ABORT, 'blocked history write'); END;"
+                    )
+                } else {
+                    format!("DROP TRIGGER block_{table}_{operation}")
+                };
+                tx.execute_batch(&sql).unwrap();
+            }
+        }
+        tx.commit().unwrap();
     }
 }
 
 impl Drop for HistoryWriteBlock {
     fn drop(&mut self) {
-        if let Some(path) = &self.directory {
-            let _ = fs::remove_dir(path);
-        }
+        Self::set_blocked(&mut self.0, false);
     }
 }
 
@@ -202,24 +296,14 @@ pub fn read_records(path: &Path) -> Vec<CallRecord> {
     let Ok(raw) = fs::read_to_string(path) else {
         return Vec::new();
     };
-    raw.lines()
-        .filter(|line| !line.trim().is_empty())
-        .map(|line| parse_record(path, line))
-        .collect()
+    raw.lines().filter(|line| !line.trim().is_empty()).map(|line| parse_record(path, line)).collect()
 }
 
 fn parse_record(path: &Path, line: &str) -> CallRecord {
     let fields: Vec<&str> = line.split('\t').collect();
-    assert_eq!(
-        fields.len(),
-        9,
-        "记录行必须是 9 个制表符分隔字段（{}）：{line}",
-        path.display()
-    );
+    assert_eq!(fields.len(), 9, "记录行必须是 9 个制表符分隔字段（{}）：{line}", path.display());
     let parse_number = |index: usize, name: &str| {
-        fields[index]
-            .parse()
-            .unwrap_or_else(|_| panic!("记录字段 {name} 必须是数字：{line}"))
+        fields[index].parse().unwrap_or_else(|_| panic!("记录字段 {name} 必须是数字：{line}"))
     };
     CallRecord {
         call: parse_number(0, "call"),
@@ -236,17 +320,13 @@ fn parse_record(path: &Path, line: &str) -> CallRecord {
 
 /// 仓库内验证夹具的根目录。
 pub fn repo_fixtures_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join("fixtures")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("fixtures")
 }
 
 /// 递归复制目录内容。
 fn copy_dir(from: &Path, to: &Path) {
     fs::create_dir_all(to).unwrap_or_else(|e| panic!("创建目录失败 {}：{e}", to.display()));
-    for entry in
-        fs::read_dir(from).unwrap_or_else(|e| panic!("读取目录失败 {}：{e}", from.display()))
-    {
+    for entry in fs::read_dir(from).unwrap_or_else(|e| panic!("读取目录失败 {}：{e}", from.display())) {
         let entry = entry.expect("读取目录项");
         let name = entry.file_name();
         // `runtime/` 只存放运行时记录，不参与复制。
@@ -275,7 +355,10 @@ pub struct HerdrFixture {
 
 impl HerdrFixture {
     pub fn new(label: &str) -> Self {
-        Self::from_executable(label, Path::new(option_env!("CARGO_BIN_EXE_herdr-fixture").expect("Cargo integration test fixture artifact")))
+        Self::from_executable(
+            label,
+            Path::new(option_env!("CARGO_BIN_EXE_herdr-fixture").expect("Cargo integration test fixture artifact")),
+        )
     }
 
     pub fn from_executable(label: &str, source: &Path) -> Self {
@@ -313,11 +396,8 @@ impl HerdrFixture {
     }
 
     pub fn set_behavior(&self, behavior: serde_json::Value) {
-        fs::write(
-            self.root.path().join("behavior.json"),
-            serde_json::to_string(&behavior).expect("序列化夹具行为"),
-        )
-        .expect("写夹具行为");
+        fs::write(self.root.path().join("behavior.json"), serde_json::to_string(&behavior).expect("序列化夹具行为"))
+            .expect("写夹具行为");
     }
 
     /// 读取外部调用记录；文件尚不存在表示还没有调用。
@@ -350,10 +430,16 @@ pub fn prompt_body(prompt: &serde_json::Value) -> &str {
     let input = &prompt["input"];
     let text = input.as_str().or_else(|| input["instructions"].as_str()).expect("literal text or Skill instructions");
     let marker = "[Prompt config instructions]";
-    let Some(start) = text.find(marker) else { return text; };
+    let Some(start) = text.find(marker) else {
+        return text;
+    };
     let prefix = &text[..start];
-    if let Some(body) = prefix.strip_suffix("\n\n") { body }
-    else { assert!(prefix.is_empty()); prefix }
+    if let Some(body) = prefix.strip_suffix("\n\n") {
+        body
+    } else {
+        assert!(prefix.is_empty());
+        prefix
+    }
 }
 
 /// 服务端配置：把某个夹具批处理绑定为“启动”操作，并使用配置的工作目录。
@@ -390,14 +476,22 @@ pub fn test_metadata_file() -> PathBuf {
     METADATA.path().join("options.toml")
 }
 
-pub fn official_host(active: &str, workspace: &str, executable: &Path, core: &Path) -> herdr_bot::config::AgentHostConfig {
+pub fn official_host(
+    active: &str,
+    workspace: &str,
+    executable: &Path,
+    core: &Path,
+) -> herdr_bot::config::AgentHostConfig {
     let config = if active == "app" {
         serde_json::json!({"workspace_name":workspace,"app_executable":executable,"core_executable":core})
     } else {
         serde_json::json!({"workspace_name":workspace,"executable":executable})
     };
     let entry = repo_fixtures_dir().parent().unwrap().join(format!("agent-host/herdr-{active}/index.mts"));
-    serde_json::from_value(serde_json::json!({"active": active,"implementations":{(active):{"entry":entry,"config":config}}})).unwrap()
+    serde_json::from_value(
+        serde_json::json!({"active": active,"implementations":{(active):{"entry":entry,"config":config}}}),
+    )
+    .unwrap()
 }
 
 pub fn tui(executable: &Path) -> herdr_bot::config::AgentHostConfig {
@@ -407,16 +501,23 @@ pub fn tui(executable: &Path) -> herdr_bot::config::AgentHostConfig {
 pub fn host_executable(config: &herdr_bot::Config) -> &Path {
     let host = &config.agent_host;
     let settings = &host.implementations[&host.active].config;
-    Path::new(settings.get("executable").or_else(|| settings.get("app_executable"))
-        .and_then(toml::Value::as_str).unwrap_or_default())
+    Path::new(
+        settings
+            .get("executable")
+            .or_else(|| settings.get("app_executable"))
+            .and_then(toml::Value::as_str)
+            .unwrap_or_default(),
+    )
 }
 
 /// 与 [`config`] 同形，但显式指定关机倒计时秒数。
-pub fn config_with_countdown(
-    script: &Path,
-    working_directory: &Path,
-    countdown_seconds: u32,
-) -> herdr_bot::Config {
+pub fn config_with_countdown(script: &Path, working_directory: &Path, countdown_seconds: u32) -> herdr_bot::Config {
+    assert!(
+        working_directory.starts_with(std::env::temp_dir()),
+        "test runtime data requires a temporary working directory: {}",
+        working_directory.display()
+    );
+    let data_directory = working_directory.join(".data");
     let binding = || herdr_bot::OperationBinding {
         script: script.to_path_buf(),
         working_directory: working_directory.to_path_buf(),
@@ -428,48 +529,36 @@ pub fn config_with_countdown(
         source: Default::default(),
         base_directory: repo_fixtures_dir().parent().unwrap().to_path_buf(),
         static_directory: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("static"),
-        data_directory: working_directory.join(".data"),
         listen_addr: "0.0.0.0:0".to_string(),
         proxy: None,
-        operations: herdr_bot::Operations {
-            start: binding(),
-            stop: binding(),
-            app: None,
-        },
+        operations: herdr_bot::Operations { start: binding(), stop: binding(), app: None },
         mdns: herdr_bot::MdnsConfig::default(),
         shutdown: herdr_bot::ShutdownConfig {
-            countdown_seconds: herdr_bot::CountdownSeconds::new(countdown_seconds)
-                .expect("测试用的倒计时秒数必须合法"),
+            countdown_seconds: herdr_bot::CountdownSeconds::new(countdown_seconds).expect("测试用的倒计时秒数必须合法"),
         },
         // 会话窗口在这些用例里不是受测对象：取缺省（在线 10 秒、离线保留 30 秒）。
         // 需要驱动配置窗口的用例自己解析 TOML 并注入策略（见 `session_window_config.rs`）。
-        sessions: herdr_bot::SessionsConfig {
-            history_file: std::env::temp_dir()
-                .join("herdr-bot fixture checks")
-                .join(format!(
-                    "history-{}-{}.json",
-                    std::process::id(),
-                    COUNTER.fetch_add(1, Ordering::Relaxed)
-                )),
-            ..herdr_bot::SessionsConfig::default()
+        sessions: herdr_bot::SessionsConfig::default(),
+        zones: herdr_bot::ZonesConfig {
+            registry_file: data_directory.join("zones.json"),
+            ..herdr_bot::ZonesConfig::default()
         },
-        // zone 登记文件同样不是这些用例的受测对象；需要隔离存储的用例自己改写这个路径。
-        zones: herdr_bot::ZonesConfig::default(),
-        // Task 存储文件同理；需要隔离存储的用例自己改写这个路径。
-        tasks: herdr_bot::TasksConfig {
-            metadata_file: test_metadata_file(),
-            ..herdr_bot::TasksConfig::default()
-        },
+        // Task 定义与运行数据分开，需要写入的用例自行指定位置。
+        tasks: herdr_bot::TasksConfig { metadata_file: test_metadata_file(), ..herdr_bot::TasksConfig::default() },
         node: Some("node".into()),
         agent_host: tui(Path::new("herdr")),
         pi_durable: None,
         // Git 命令时限在这些用例里取缺省 300 秒；需要更短时限的用例自己改写。
         git: herdr_bot::GitConfig::default(),
-        scheduler: herdr_bot::SchedulerConfig::default(),
+        scheduler: herdr_bot::SchedulerConfig {
+            run_directory: data_directory.join("workflow-runs"),
+            ..herdr_bot::SchedulerConfig::default()
+        },
         suites: herdr_bot::config::SuitesConfig {
             directory: working_directory.join("suites"),
-            generated_directory: working_directory.join("generated-suites"),
+            generated_directory: data_directory.join("suites"),
         },
+        data_directory,
     }
 }
 
@@ -481,29 +570,25 @@ pub fn write_suite(directory: &Path, id: &str, definition: serde_json::Value) ->
 }
 
 /// 经 HTTP interface 请求一个固定操作：裸 POST，不带请求体或查询串。
-pub async fn post_operation(
-    app: axum::Router,
-    name: &str,
-) -> (axum::http::StatusCode, serde_json::Value) {
-    let request = Request::builder()
-        .method("POST")
-        .uri(format!("/api/operations/{name}"))
-        .body(Body::empty())
-        .expect("构造请求");
+pub async fn post_operation(app: axum::Router, name: &str) -> (axum::http::StatusCode, serde_json::Value) {
+    let request =
+        Request::builder().method("POST").uri(format!("/api/operations/{name}")).body(Body::empty()).expect("构造请求");
     let response = app.oneshot(request).await.expect("请求固定操作");
     let status = response.status();
-    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
-        .await
-        .expect("读取响应体");
-    (
-        status,
-        serde_json::from_slice(&bytes).expect("响应体是 JSON"),
-    )
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await.expect("读取响应体");
+    (status, serde_json::from_slice(&bytes).expect("响应体是 JSON"))
 }
 
 /// Release a fixture launch using its actual terminal correlation, a native
 /// identity report, and a successful managed registration.
-pub async fn report_ready(server: &TestServer, herdr: &HerdrFixture, agent: &str, cwd: &str, id: &str, file: Option<&Path>) -> ChatCredentials {
+pub async fn report_ready(
+    server: &TestServer,
+    herdr: &HerdrFixture,
+    agent: &str,
+    cwd: &str,
+    id: &str,
+    file: Option<&Path>,
+) -> ChatCredentials {
     let data = launch_report_data(herdr, agent, cwd, file);
     let identity = report_launch(server, herdr, agent, cwd, id, file, "launch_identity").await;
     assert_eq!(identity.status, 200, "launch_identity: {}", identity.body);
@@ -514,10 +599,15 @@ pub async fn report_ready(server: &TestServer, herdr: &HerdrFixture, agent: &str
 }
 
 pub async fn register_launch(addr: SocketAddr, id: &str, report: &serde_json::Value) -> ChatCredentials {
-    let chat = ChatCredentials::register(addr, id, serde_json::json!({
-        "cwd":report["cwd"],"agentType":report["agentType"],"pid":report["pid"],"sessionFile":report["sessionFile"],
-        "launch":{"launchId":report["launchId"]},
-    })).await;
+    let chat = ChatCredentials::register(
+        addr,
+        id,
+        serde_json::json!({
+            "cwd":report["cwd"],"agentType":report["agentType"],"pid":report["pid"],"sessionFile":report["sessionFile"],
+            "launch":{"launchId":report["launchId"]},
+        }),
+    )
+    .await;
     let confirmation = chat.event(addr, "heartbeat", None).await;
     assert_eq!(confirmation.status, 200, "{}", confirmation.body);
     chat
@@ -542,7 +632,15 @@ pub async fn report_history_write_failure(addr: SocketAddr, herdr: &HerdrFixture
     assert!(body.get("token").is_none());
 }
 
-pub async fn report_launch(server: &TestServer, herdr: &HerdrFixture, agent: &str, cwd: &str, id: &str, file: Option<&Path>, kind: &str) -> HttpResponse {
+pub async fn report_launch(
+    server: &TestServer,
+    herdr: &HerdrFixture,
+    agent: &str,
+    cwd: &str,
+    id: &str,
+    file: Option<&Path>,
+    kind: &str,
+) -> HttpResponse {
     let data = launch_report_data(herdr, agent, cwd, file);
     let body = serde_json::json!({"kind":kind,"sessionId":id,"data":data});
     post_json_over_tcp(server.addr(), "/api/sessions/events", &body.to_string()).await
@@ -602,10 +700,7 @@ impl TestServer {
 
     /// 在指定的回环地址上启动应用；即使手动网络授权已设置，普通入口也拒绝非回环监听。
     pub async fn start_app_on(bind: SocketAddr, app: axum::Router) -> Self {
-        assert!(
-            bind.ip().is_loopback(),
-            "普通测试只允许回环（loopback）监听：{bind}；真实网卡验收请使用手动入口"
-        );
+        assert!(bind.ip().is_loopback(), "普通测试只允许回环（loopback）监听：{bind}；真实网卡验收请使用手动入口");
         Self::bind_app_on(bind, app, None)
     }
 
@@ -631,11 +726,7 @@ impl TestServer {
         let addr = listener.local_addr().expect("读取测试监听地址");
         let serving = tokio::spawn(async move {
             // 与交付运行时同一份装配：会话事件写入的来源校验靠连接信息拿到 TCP 对端地址。
-            let _ = axum::serve(
-                listener,
-                app.into_make_service_with_connect_info::<SocketAddr>(),
-            )
-            .await;
+            let _ = axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).await;
         });
         TestServer { addr, serving }
     }
@@ -657,14 +748,20 @@ pub fn reserve_high_loopback() -> std::net::TcpListener {
     static NEXT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
     let reservation = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let start = (std::process::id() as u16).wrapping_add(reservation.wrapping_mul(64));
-    (0_u16..64).find_map(|offset| {
-        let port = 49152 | (start.wrapping_add(offset) & 0x3fff);
-        match std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)) {
-            Ok(listener) => Some(listener),
-            Err(error) if matches!(error.kind(), std::io::ErrorKind::AddrInUse | std::io::ErrorKind::PermissionDenied) => None,
-            Err(error) => panic!("loopback port reservation failed: {error}"),
-        }
-    }).expect("available high loopback port")
+    (0_u16..64)
+        .find_map(|offset| {
+            let port = 49152 | (start.wrapping_add(offset) & 0x3fff);
+            match std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)) {
+                Ok(listener) => Some(listener),
+                Err(error)
+                    if matches!(error.kind(), std::io::ErrorKind::AddrInUse | std::io::ErrorKind::PermissionDenied) =>
+                {
+                    None
+                }
+                Err(error) => panic!("loopback port reservation failed: {error}"),
+            }
+        })
+        .expect("available high loopback port")
 }
 
 /// 一次真实 HTTP 请求的响应。
@@ -684,16 +781,9 @@ pub struct HttpResponse {
 pub async fn post_over_tcp(addr: SocketAddr, path: &str) -> HttpResponse {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-    let mut stream = tokio::net::TcpStream::connect(addr)
-        .await
-        .expect("连接测试服务器");
-    let request = format!(
-        "POST {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
-    );
-    stream
-        .write_all(request.as_bytes())
-        .await
-        .expect("发送操作请求");
+    let mut stream = tokio::net::TcpStream::connect(addr).await.expect("连接测试服务器");
+    let request = format!("POST {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+    stream.write_all(request.as_bytes()).await.expect("发送操作请求");
     stream.flush().await.expect("发送操作请求");
 
     let mut raw = Vec::new();
@@ -707,14 +797,9 @@ pub async fn post_over_tcp(addr: SocketAddr, path: &str) -> HttpResponse {
 pub async fn get_over_tcp(addr: SocketAddr, path: &str) -> HttpResponse {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-    let mut stream = tokio::net::TcpStream::connect(addr)
-        .await
-        .expect("连接测试服务器");
+    let mut stream = tokio::net::TcpStream::connect(addr).await.expect("连接测试服务器");
     let request = format!("GET {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n");
-    stream
-        .write_all(request.as_bytes())
-        .await
-        .expect("发送读取请求");
+    stream.write_all(request.as_bytes()).await.expect("发送读取请求");
     stream.flush().await.expect("发送读取请求");
 
     let mut raw = Vec::new();
@@ -753,19 +838,15 @@ impl ChatCredentials {
 
     /// The fixture represents an explicitly observed root unless the caller supplies a source chain.
     pub async fn register(addr: SocketAddr, session_id: &str, mut data: serde_json::Value) -> Self {
-        data.as_object_mut().expect("registration data").entry("forkSources").or_insert_with(||
-            serde_json::json!([{"kind":"root","sessionId":session_id}]));
+        data.as_object_mut()
+            .expect("registration data")
+            .entry("forkSources")
+            .or_insert_with(|| serde_json::json!([{"kind":"root","sessionId":session_id}]));
         let body = serde_json::json!({"kind":"register", "sessionId":session_id, "data":data});
         Self::from_registration(&post_json_over_tcp(addr, "/api/sessions/events", &body.to_string()).await)
     }
 
-    pub async fn request(
-        &self,
-        addr: SocketAddr,
-        method: &str,
-        path: &str,
-        body: Option<&str>,
-    ) -> HttpResponse {
+    pub async fn request(&self, addr: SocketAddr, method: &str, path: &str, body: Option<&str>) -> HttpResponse {
         request_json_with_headers(addr, method, path, body, &self.headers()).await
     }
 
@@ -791,7 +872,9 @@ pub async fn register_working_monitor(addr: SocketAddr, native_id: &str, agent_t
     let chat = ChatCredentials::register(addr, native_id, json!({"cwd":"C:/current","agentType":agent_type})).await;
     let state = chat.event(addr, "state", Some(json!({"value":"working"}))).await;
     assert_eq!(state.status, 200, "{}", state.body);
-    let monitor = post_json_over_tcp(addr, "/api/shutdown/monitor", &json!({"chatId":chat.chat_id,"selected":true}).to_string()).await;
+    let monitor =
+        post_json_over_tcp(addr, "/api/shutdown/monitor", &json!({"chatId":chat.chat_id,"selected":true}).to_string())
+            .await;
     assert_eq!(monitor.status, 200, "{}", monitor.body);
     chat
 }
@@ -802,15 +885,25 @@ pub fn chat_selection(chat_id: &str, session_id: &str, agent_type: &str) -> serd
 
 impl HerdrFixture {
     pub async fn register_input(&self, addr: SocketAddr, id: &str, data: &serde_json::Value) -> ChatCredentials {
-        let chat = ChatCredentials::register(addr, id, serde_json::json!({
-            "cwd":data["cwd"], "agentType":data["agentType"], "pid":data["pid"], "sessionFile":data["sessionFile"],
-            "launch":{"launchId":data["launchId"]},
-            "inputPort": self.receiver.as_ref().unwrap().addr().port(),
-        })).await;
+        let chat = ChatCredentials::register(
+            addr,
+            id,
+            serde_json::json!({
+                "cwd":data["cwd"], "agentType":data["agentType"], "pid":data["pid"], "sessionFile":data["sessionFile"],
+                "launch":{"launchId":data["launchId"]},
+                "inputPort": self.receiver.as_ref().unwrap().addr().port(),
+            }),
+        )
+        .await;
         let receipt = serde_json::json!({"sessionId":id,"chatId":chat.chat_id,"token":chat.token});
         use std::io::Write;
-        fs::OpenOptions::new().create(true).append(true).open(self.path().join("chat-registrations.jsonl")).unwrap()
-            .write_all(format!("{receipt}\n").as_bytes()).unwrap();
+        fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(self.path().join("chat-registrations.jsonl"))
+            .unwrap()
+            .write_all(format!("{receipt}\n").as_bytes())
+            .unwrap();
         assert_eq!(chat.event(addr, "heartbeat", None).await.status, 200);
         chat
     }
@@ -830,30 +923,31 @@ impl HerdrFixture {
 /// `body` 为 `None` 时不带请求体（删除 Task 就是这种封闭请求）；否则带
 /// `Content-Type: application/json` 与给定请求体。调用方仍是独立 TCP 客户端，
 /// 不经过任何前端代码或页面状态。
-pub async fn request_json_over_tcp(
-    addr: SocketAddr,
-    method: &str,
-    path: &str,
-    body: Option<&str>,
-) -> HttpResponse {
+pub async fn request_json_over_tcp(addr: SocketAddr, method: &str, path: &str, body: Option<&str>) -> HttpResponse {
     request_json_with_origin(addr, method, path, body, None).await
 }
 
 pub async fn request_json_with_origin(
-    addr: SocketAddr, method: &str, path: &str, body: Option<&str>, origin: Option<&str>,
+    addr: SocketAddr,
+    method: &str,
+    path: &str,
+    body: Option<&str>,
+    origin: Option<&str>,
 ) -> HttpResponse {
     let headers = origin.map_or_else(String::new, |origin| format!("Origin: {origin}\r\n"));
     request_json_with_headers(addr, method, path, body, &headers).await
 }
 
 async fn request_json_with_headers(
-    addr: SocketAddr, method: &str, path: &str, body: Option<&str>, headers: &str,
+    addr: SocketAddr,
+    method: &str,
+    path: &str,
+    body: Option<&str>,
+    headers: &str,
 ) -> HttpResponse {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-    let mut stream = tokio::net::TcpStream::connect(addr)
-        .await
-        .expect("连接测试服务器");
+    let mut stream = tokio::net::TcpStream::connect(addr).await.expect("连接测试服务器");
     let request = match body {
         Some(body) => format!(
             "{method} {path} HTTP/1.1\r\nHost: {addr}\r\n{headers}Connection: close\r\n\
@@ -864,10 +958,7 @@ async fn request_json_with_headers(
             "{method} {path} HTTP/1.1\r\nHost: {addr}\r\n{headers}Connection: close\r\nContent-Length: 0\r\n\r\n"
         ),
     };
-    stream
-        .write_all(request.as_bytes())
-        .await
-        .expect("发送请求");
+    stream.write_all(request.as_bytes()).await.expect("发送请求");
     stream.flush().await.expect("发送请求");
 
     let mut raw = Vec::new();
@@ -889,16 +980,9 @@ impl OpenRequest {
     pub async fn submit(addr: SocketAddr, path: &str) -> Self {
         use tokio::io::AsyncWriteExt;
 
-        let mut stream = tokio::net::TcpStream::connect(addr)
-            .await
-            .expect("连接测试服务器");
-        let request = format!(
-            "POST {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
-        );
-        stream
-            .write_all(request.as_bytes())
-            .await
-            .expect("发送操作请求");
+        let mut stream = tokio::net::TcpStream::connect(addr).await.expect("连接测试服务器");
+        let request = format!("POST {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+        stream.write_all(request.as_bytes()).await.expect("发送操作请求");
         stream.flush().await.expect("发送操作请求");
         OpenRequest { stream }
     }
@@ -930,18 +1014,13 @@ impl OpenJsonRequest {
     async fn submit_with_headers(addr: SocketAddr, path: &str, body: &str, headers: &str) -> Self {
         use tokio::io::AsyncWriteExt;
 
-        let mut stream = tokio::net::TcpStream::connect(addr)
-            .await
-            .expect("连接测试服务器");
+        let mut stream = tokio::net::TcpStream::connect(addr).await.expect("连接测试服务器");
         let request = format!(
             "POST {path} HTTP/1.1\r\nHost: {addr}\r\n{headers}Connection: close\r\n\
              Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
             body.len()
         );
-        stream
-            .write_all(request.as_bytes())
-            .await
-            .expect("发送请求");
+        stream.write_all(request.as_bytes()).await.expect("发送请求");
         stream.flush().await.expect("发送请求");
         OpenJsonRequest { stream }
     }
@@ -961,43 +1040,25 @@ impl OpenJsonRequest {
 }
 
 fn parse_response(raw: &[u8]) -> HttpResponse {
-    let head_end = raw
-        .windows(4)
-        .position(|window| window == b"\r\n\r\n")
-        .expect("响应必须包含头部结束空行")
-        + 4;
+    let head_end = raw.windows(4).position(|window| window == b"\r\n\r\n").expect("响应必须包含头部结束空行") + 4;
     let (head, body) = raw.split_at(head_end);
     let head = String::from_utf8_lossy(head).into_owned();
 
     let mut lines = head.lines();
     let status_line = lines.next().expect("响应必须包含状态行");
-    let status: u16 = status_line
-        .split_whitespace()
-        .nth(1)
-        .expect("状态行必须包含状态码")
-        .parse()
-        .expect("状态码必须是数字");
+    let status: u16 =
+        status_line.split_whitespace().nth(1).expect("状态行必须包含状态码").parse().expect("状态码必须是数字");
     let headers: Vec<(String, String)> = lines
         .filter_map(|line| {
-            line.split_once(':')
-                .map(|(name, value)| (name.trim().to_lowercase(), value.trim().to_string()))
+            line.split_once(':').map(|(name, value)| (name.trim().to_lowercase(), value.trim().to_string()))
         })
         .collect();
 
-    let chunked = headers.iter().any(|(name, value)| {
-        name == "transfer-encoding" && value.to_lowercase().contains("chunked")
-    });
-    let body = if chunked {
-        decode_chunked(body)
-    } else {
-        body.to_vec()
-    };
+    let chunked =
+        headers.iter().any(|(name, value)| name == "transfer-encoding" && value.to_lowercase().contains("chunked"));
+    let body = if chunked { decode_chunked(body) } else { body.to_vec() };
 
-    HttpResponse {
-        status,
-        headers,
-        body: String::from_utf8_lossy(&body).into_owned(),
-    }
+    HttpResponse { status, headers, body: String::from_utf8_lossy(&body).into_owned() }
 }
 
 /// 解码 `Transfer-Encoding: chunked` 响应体（Axum 只在流式响应上使用它）。
@@ -1016,11 +1077,7 @@ fn decode_chunked(mut rest: &[u8]) -> Vec<u8> {
         }
         let take = size.min(rest.len());
         decoded.extend_from_slice(&rest[..take]);
-        rest = if rest.len() >= take + 2 {
-            &rest[take + 2..]
-        } else {
-            &[]
-        };
+        rest = if rest.len() >= take + 2 { &rest[take + 2..] } else { &[] };
     }
     decoded
 }
@@ -1029,11 +1086,7 @@ fn decode_chunked(mut rest: &[u8]) -> Vec<u8> {
 pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// 以与后端相同的真实机制调用一个批处理：`cmd.exe /C <script>`，关闭标准输入输出并等待结束。
-pub async fn run_batch(
-    script: &Path,
-    working_directory: &Path,
-    env: &[(&str, &str)],
-) -> Option<i32> {
+pub async fn run_batch(script: &Path, working_directory: &Path, env: &[(&str, &str)]) -> Option<i32> {
     let mut command = tokio::process::Command::new("cmd.exe");
     command
         .arg("/C")
@@ -1050,11 +1103,7 @@ pub async fn run_batch(
 }
 
 /// 同步版本，用于测试清理路径（`Drop` 中不能 await）。
-pub fn run_batch_blocking(
-    script: &Path,
-    working_directory: &Path,
-    env: &[(&str, &str)],
-) -> std::process::Output {
+pub fn run_batch_blocking(script: &Path, working_directory: &Path, env: &[(&str, &str)]) -> std::process::Output {
     run_batch_blocking_args(script, working_directory, &[], env)
 }
 
@@ -1109,12 +1158,6 @@ where
 
 /// 路径比较：忽略大小写、分隔符与结尾反斜杠差异。
 pub fn same_path(left: &Path, right: &Path) -> bool {
-    let normalize = |path: &Path| {
-        path.display()
-            .to_string()
-            .replace('/', "\\")
-            .trim_end_matches('\\')
-            .to_lowercase()
-    };
+    let normalize = |path: &Path| path.display().to_string().replace('/', "\\").trim_end_matches('\\').to_lowercase();
     normalize(left) == normalize(right)
 }

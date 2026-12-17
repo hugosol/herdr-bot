@@ -96,7 +96,7 @@ test('shows bounded live Script Bot output and recovers saved previews without e
     fs.appendFileSync(server.metadataFile, '\n[[models]]\nid = "script-preview"\nlabel = "Preview fixture model"\nprovider_model = "fixture/mechanical"\nthinking = { pi-durable = ["off"] }\n')
     fs.appendFileSync(server.localConfigPath, '\nproject = ' + JSON.stringify(project) +
       '\n[core.chat.pi-durable]' +
-      '\nauth_file = "auth.json"\ndata_directory = "native-durable"\nnative_workflow = { module = ' + JSON.stringify(bundle) + ' }\n')
+      '\nauth_file = "auth.json"\nnative_workflow = { module = ' + JSON.stringify(bundle) + ' }\n')
     await server.restart()
     await json(await page.request.post(endpoint + '/api/zones', { data: { id: 'preview-zone', path: zone } }))
     const task = await json(await page.request.post(endpoint + '/api/tasks', { data: { name: 'Preview manager', taskType: 'manager', agent: 'pi-durable',

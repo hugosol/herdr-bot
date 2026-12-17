@@ -20,7 +20,6 @@ impl TestServer {
         let stdout = root.join(format!("stdout-{index}.log"));
         let mut input = json!({
             "static_directory":config.static_directory,
-            "data_directory":config.data_directory,
             "mdns":{"enabled":false},
             "operations":{
                 "start":{"script":config.operations.start.script,"working_directory":root},
@@ -28,14 +27,13 @@ impl TestServer {
             },
             "core": {
                 "server": {"listen_addr":"127.0.0.1:0"},
+                "roots":{"data":config.data_directory},
                 "agent_host":config.agent_host,"node":config.node
             },
-            "zones":{"registry_file":config.zones.registry_file},
             "tasks":{"storage_file":config.tasks.storage_file,"metadata_file":config.tasks.metadata_file},
-            "sessions":{"history_file":config.sessions.history_file},
             "scheduler":{"bot_directory":config.scheduler.bot_directory,"map_directory":config.scheduler.map_directory,
-                "run_directory":config.scheduler.run_directory,"run_instructions":root.join("run-guide.md")},
-            "suites":{"directory":config.suites.directory,"generated_directory":config.suites.generated_directory}
+                "run_instructions":root.join("run-guide.md")},
+            "suites":{"directory":config.suites.directory}
         });
         if let Some(local) = &config.local_file {
             input["local_file"] = json!(local);

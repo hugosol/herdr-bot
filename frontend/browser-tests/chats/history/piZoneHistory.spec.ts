@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { postChatAgent, registerChat, retireChat, startServer, type E2EServer } from '../../support/support'
+import { blockHistoryWrites, historySnapshot } from '../../support/history'
 import { beginZoneChat, currentSnapshot, keepControlSessionOnline, launchReporter, readCreation } from './zoneHistoryLaunch'
 
 // Parallel cases run in separate worker processes; each keeps its own server and cleanup hooks.
@@ -131,7 +132,7 @@ for (const failure of ['missing-identity', 'unreadable-header'] as const) {
   })
 }
 
-// The disk fault must reach the real writer but never affect the accepted prompt.
+// Reject persistence at admission, before any initial input is submitted.
 test('Pi history save failure does not admit the launch or trigger a write retry', { tag: '@time-contract' }, async ({ page }, info) => {
   const sessionId = 'pi-browser-save-failure'
   const zone = await prepare({ native_session: nativeId(sessionId) })
@@ -139,13 +140,7 @@ test('Pi history save failure does not admit the launch or trigger a write retry
   const report = launchReporter(server!, 'pi', zone.path, sessionId)
   await report('launch_identity')
   const before = await currentSnapshot(server!)
-  const historyFile = path.join(path.dirname(server!.storageFile), 'session-history.json')
-  // Keep empty history readable while denying publication at its destination.
-  const original = JSON.stringify({ version: 1, chats: [], sessions: [] })
-  fs.writeFileSync(historyFile, original)
-  const protectedPath = process.platform === 'win32' ? historyFile : path.dirname(historyFile)
-  const originalMode = fs.statSync(protectedPath).mode
-  fs.chmodSync(protectedPath, process.platform === 'win32' ? 0o444 : 0o555)
+  const restoreWrites = blockHistoryWrites(server!)
   try {
     await report('launch_ready')
     await report.expectHistoryWriteFailure()
@@ -153,12 +148,12 @@ test('Pi history save failure does not admit the launch or trigger a write retry
     const response = await fetch(`${server!.baseURL}/api/chats/history`)
     expect(response.status).toBe(200)
     expect((await response.json()).sessions).toEqual([])
-    expect(fs.readFileSync(historyFile, 'utf8')).toBe(original)
-  } finally { fs.chmodSync(protectedPath, originalMode) }
+    expect(historySnapshot(server!)).toEqual({ chats: [], sessions: [] })
+  } finally { restoreWrites() }
   const reads = server!.herdrCalls().filter(c => c.kind === 'agent_get').length
   await page.waitForTimeout(600)
   expect((await history()).sessions).toEqual([])
-  expect(fs.readFileSync(historyFile, 'utf8')).toBe(original)
+  expect(historySnapshot(server!)).toEqual({ chats: [], sessions: [] })
   expect(server!.herdrCalls().filter(c => c.kind === 'agent_get')).toHaveLength(reads)
   expect(await readCreation(server!, id)).toMatchObject({ stage: 'failed', failure: { code: 'history-save-failed' }, inputSubmitted: false })
   expect(server!.herdrCalls().filter(c => c.kind === 'connect_input')).toHaveLength(0)

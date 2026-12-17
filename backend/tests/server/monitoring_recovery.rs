@@ -79,15 +79,17 @@ struct RecoveryServer {
     shutdown: Arc<ShutdownState>,
     clock: Arc<ManualClock>,
     double: Arc<RecordingPowerOff>,
+    _storage: common::TempDir,
 }
 
 impl RecoveryServer {
     /// 缺省会话策略（10／30 秒）＋受控时刻＋指定倒计时秒数。
     async fn start(countdown_seconds: u32) -> Self {
         let clock = Arc::new(ManualClock::new());
+        let storage = common::TempDir::new("monitoring recovery");
         let config = common::config_with_countdown(
             Path::new("unused.bat"),
-            Path::new("."),
+            storage.path(),
             countdown_seconds,
         );
         let sessions = Arc::new(SessionsState::with_policy_and_clock(
@@ -103,6 +105,7 @@ impl RecoveryServer {
             shutdown: state.shutdown,
             clock,
             double,
+            _storage: storage,
         }
     }
 

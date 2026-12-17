@@ -1,5 +1,7 @@
 # Session 身份、fork 分组与接入资格改造清单
 
+> 本页的 JSON 转换仅用于旧版身份格式。当前运行时只使用 SQLite；保留旧历史时，请按[普通 Chat 历史迁入 SQLite](usage.md#普通-chat-历史迁入-sqlite)单独导入。
+
 ## 当前目标与状态
 
 当前目标采用 [ADR 0022](adr/0022-session-identity-and-fork-groups.md)，已接受但尚未实现。session 承担原生身份和运行目标，Chat 承担持久分组及业务角色归属，本次接入凭据控制执行资格。重连复用记录，fork 按真实来源归组；统一在 `input` 入口等待初始化、接入和角色上下文就绪。

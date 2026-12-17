@@ -152,7 +152,7 @@ it('orchestrate:launch selects each new initialized Chat and keeps failed attemp
       chatNameRule: '{zone.name} · {task.name}', name: 'alpha · pi-durable-test',
     })
     if (url === '/api/chats/orchestrate' && method === 'POST') return pending.promise
-    if (url.startsWith('/api/chats/history')) return jsonResponse(200, { chats: [], hasMore: false })
+    if (url.startsWith('/api/chats/history')) return jsonResponse(200, { sessions: [], page: 1, pageSize: 50, total: 0, totalPages: 1 })
     return jsonResponse(404, {})
   }, undefined, activeChats)
   render(<App />)
@@ -330,7 +330,7 @@ it('Bot 目录失败不会把 Task 当作无关联 Bot 放行', async () => {
 function mockHistoryLaunch(history: Partial<NativeSessionRecord>, getTasks: () => Task[] = () => [TASK], options = RERUN_OPTIONS) {
   return mockFetch((url, method, body) => {
     if (url === '/api/chats/history?page=1') return jsonResponse(200, {
-      sessions: [{ chatId: 'past-chat', title: '历史会话', firstRecordedAt: 1_700_000_000_000, records: [
+      sessions: [{ chatId: 'past-chat', title: '历史会话', agentType: history.agentType ?? 'pi', firstRecordedAt: 1_700_000_000_000, records: [
         { sessionId: 'own-native-history', agentType: 'pi', firstRecordedAt: 1_700_000_000_000, displayName: '历史会话', cwd: null, ...history },
       ] }],
       page: 1, pageSize: 50, total: 1, totalPages: 1,

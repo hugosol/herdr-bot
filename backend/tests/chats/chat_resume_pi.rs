@@ -10,16 +10,15 @@ impl PowerOff for NeverPowerOff { fn power_off(&self) -> Result<(), PowerOffFail
 fn setup(root: &TempDir, herdr: &HerdrFixture, file: Option<&Path>) -> herdr_bot::Config {
     let mut config = common::config(Path::new("unused.bat"), root.path());
     config.agent_host = crate::common::tui(herdr.executable());
-    config.sessions.history_file = root.path().join("history.json");
     config.tasks.storage_file = root.path().join("tasks.json");
     config.tasks.metadata_file = root.path().join("options.toml");
     let integration = root.path().join("required-pi-integration.ts");
     std::fs::write(&integration,"throw new Error('must not execute during validation')").unwrap();
     std::fs::write(&config.tasks.metadata_file,format!("skills = []\n[[agents]]\nid = 'pi'\nlabel = 'Pi'\n[[models]]\nid = 'default'\nlabel = 'Default'\n[[models]]\nid = 'task-model'\nlabel = 'Task Model'\nprovider_model = 'task-provider/task-model'\nthinking = {{ pi = ['high'] }}\n[[extensions]]\nid = 'pi-connect-bot'\nlabel = 'Required connection'\nagent = 'pi'\nkind = 'fixed'\nentrypoint = '{}'\n",integration.display())).unwrap();
-    std::fs::write(&config.sessions.history_file, json!({"version":1,
+    common::seed_history(&config.data_directory, json!({"version":1,
         "chats":[{"chatId":"pi-history-chat","firstRecordedAt":1}],
         "sessions":[{"chatId":"pi-history-chat","sessionId":"pi-old-exact","sessionName":"Old Pi","agentType":"pi","cwd":root.path(),"sessionFile":file,"firstRecordedAt":1}]
-    }).to_string()).unwrap();
+    }));
     config
 }
 async fn resume(config: &herdr_bot::Config) -> common::HttpResponse {
@@ -74,12 +73,12 @@ async fn pi_resume_does_not_accept_omp_continuation_links() {
     std::fs::write(&original, format!("{}\n", json!({"type":"session","id":"pi-old-exact","cwd":root.path()}))).unwrap();
     std::fs::write(&continued, format!("{}\n", json!({"type":"session","id":"continued-pi","cwd":root.path(),"continuationOf":"pi-old-exact"}))).unwrap();
     let config = setup(&root, &herdr, Some(&original));
-    let before = std::fs::read(&config.sessions.history_file).unwrap();
+    let before = common::history_snapshot(&config.data_directory);
     herdr.set_behavior(json!({"native_session":{"agent":"pi","source":"herdr:pi","kind":"path","value":continued}}));
     let reply = resume(&config).await;
     assert_eq!(reply.status, 502, "{}", reply.body);
     assert_eq!(serde_json::from_str::<Value>(&reply.body).unwrap()["code"], "native-session-mismatch");
-    assert_eq!(std::fs::read(&config.sessions.history_file).unwrap(), before);
+    assert_eq!(common::history_snapshot(&config.data_directory), before);
     assert!(!herdr.calls().iter().any(|call| matches!(call["kind"].as_str(), Some("agent_focus" | "agent_prompt"))));
 }
 
@@ -130,22 +129,17 @@ async fn default_workspace_must_resolve_uniquely_before_creating_any_target() {
 // an agent from a JSON file. Missing cwd is covered by the fallback contracts.
 #[tokio::test]
 async fn unrecognized_agent_type_never_starts_a_process() {
-    for kind in [Value::Null, json!("unknown"), json!("claude")] {
+    for kind in ["", "unknown", "claude"] {
         let root = TempDir::new("Pi invalid history");
         let herdr = HerdrFixture::new("pi-invalid-history");
         let config = setup(&root,&herdr,None);
-        let mut records: Value = serde_json::from_slice(&std::fs::read(&config.sessions.history_file).unwrap()).unwrap();
-        records["sessions"][0]["agentType"] = kind.clone();
-        std::fs::write(&config.sessions.history_file,records.to_string()).unwrap();
+        let mut records = common::history_snapshot(&config.data_directory);
+        records["sessions"][0]["agentType"] = json!(kind);
+        common::seed_history(&config.data_directory, records);
         let reply = resume(&config).await;
         let body: Value = serde_json::from_str(&reply.body).unwrap();
-        if kind.is_null() {
-            assert_eq!(reply.status, 500, "{body}");
-            assert_eq!(body["code"], "history-unreadable");
-        } else {
-            assert_eq!(reply.status, 404, "{body}");
-            assert_eq!(body["code"], "unknown-chat");
-        }
+        assert_eq!(reply.status, 404, "{body}");
+        assert_eq!(body["code"], "unknown-chat");
         assert!(herdr.calls().is_empty());
         assert!(herdr.tabs().is_empty());
     }

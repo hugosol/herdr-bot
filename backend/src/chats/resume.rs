@@ -101,7 +101,7 @@ pub(crate) async fn post_resume(state: AppState, request: RecordSelector) -> Res
         "omp" => "omp",
         _ => return Err(Error::Invalid("unsupported-agent", "恢复失败，会话的 Agent 类型不受支持。".into())),
     };
-    let selected = match state.history.selection(&request) {
+    let selected = match state.history.selection(&request).await {
         Ok(Some(selected)) => selected,
         Ok(None) => return Err(Error::NotFound("unknown-chat", "恢复失败，找不到所选会话。".into())),
         Err(error) => return Err(Error::Internal("history-unreadable", format!("恢复失败，无法读取历史会话。{error}"))),
@@ -164,7 +164,7 @@ pub(super) async fn retro_input(state: &AppState, selector: &RecordSelector, inp
     if !matches!(kind, "pi" | "omp") {
         return Err(Error::Invalid("unsupported-agent", "所选历史记录的 agent 类型不受支持。".into()));
     }
-    let selected = state.history.selection(selector)
+    let selected = state.history.selection(selector).await
         .map_err(|error| Error::Internal("history-unreadable", format!("读取历史会话失败：{error}")))?
         .ok_or_else(|| Error::NotFound("unknown-chat", "找不到所选历史 Chat 的原生记录。".into()))?;
     let Some(input) = input else { return Ok(None); };

@@ -5,38 +5,12 @@
 mod common;
 
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::path::Path;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
+use common::{TempDir, config};
 use tower::ServiceExt;
-
-/// 隔离的临时目录；路径中带空格，用于覆盖 Windows 命令行引号处理的真实情况。
-struct TempDir(PathBuf);
-
-static COUNTER: AtomicU64 = AtomicU64::new(0);
-
-impl TempDir {
-    fn new(label: &str) -> Self {
-        let unique = COUNTER.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir()
-            .join("herdr-bot test fixtures")
-            .join(format!("{label} {}-{unique}", std::process::id()));
-        fs::create_dir_all(&path).expect("create temp dir");
-        TempDir(path)
-    }
-
-    fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
 
 /// 写一个真实批处理文件（CRLF 行尾），内容由测试完全控制。
 fn write_batch(path: &Path, lines: &[String]) {
@@ -46,29 +20,6 @@ fn write_batch(path: &Path, lines: &[String]) {
         content.push_str("\r\n");
     }
     fs::write(path, content).expect("write batch file");
-}
-
-fn config(start_script: &Path, working_directory: &Path) -> herdr_bot::Config {
-    let binding = || herdr_bot::OperationBinding {
-        script: start_script.to_path_buf(),
-        working_directory: working_directory.to_path_buf(),
-    };
-    herdr_bot::Config {
-        listen_addr: "0.0.0.0:0".to_string(),
-        operations: herdr_bot::Operations {
-            start: binding(),
-            stop: binding(),
-            app: None,
-        },
-        mdns: herdr_bot::MdnsConfig::default(),
-        shutdown: herdr_bot::ShutdownConfig::default(),
-        sessions: herdr_bot::SessionsConfig::default(),
-        zones: herdr_bot::ZonesConfig::default(),
-        tasks: herdr_bot::TasksConfig::default(),
-        git: herdr_bot::GitConfig::default(),
-        scheduler: herdr_bot::SchedulerConfig::default(),
-        ..common::config(start_script, working_directory)
-    }
 }
 
 async fn post_start(app: axum::Router) -> (StatusCode, serde_json::Value) {
@@ -189,9 +140,10 @@ async fn start_call_invalid_working_directory_reports_finished_call_without_star
     let dir = TempDir::new("missing-workdir");
     let script = dir.path().join("exists.bat");
     write_batch(&script, &["exit /b 0".to_string()]);
-    let missing_directory = dir.path().join("no such directory");
+    let mut configuration = config(&script, dir.path());
+    configuration.operations.start.working_directory = dir.path().join("no such directory");
 
-    let app = herdr_bot::app(&config(&script, &missing_directory));
+    let app = herdr_bot::app(&configuration);
     let (status, body) = post_start(app).await;
 
     assert_eq!(status, StatusCode::OK, "body: {body}");

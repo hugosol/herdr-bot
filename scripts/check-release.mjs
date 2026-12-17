@@ -17,7 +17,7 @@ test('standalone Windows install and in-place upgrade', async t => {
     const unpack = suffix => execFileSync(join(process.env.SystemRoot, 'System32', 'tar.exe'), ['-xf', join(root, `dist/herdr-bot-${version}-windows-x64${suffix}.zip`)], { cwd: dir });
     const read = name => readFileSync(join(dir, name), 'utf8');
     unpack('');
-    assert.deepEqual(readdirSync(dir).sort(), ['GETTING-STARTED.md', 'agent-host', 'config.toml', 'herdr-bot.exe', 'herdr-bot.toml', 'lib', 'meta-data', 'static']);
+    assert.deepEqual(readdirSync(dir).sort(), ['GETTING-STARTED.md', 'agent-host', 'config.toml', 'herdr-bot.exe', 'herdr-bot.toml', 'import-chat-history.exe', 'lib', 'meta-data', 'static']);
     assert.match(read('herdr-bot.toml'), /^local_file = "config.toml"/m);
     assert.match(read('config.toml'), /^active = 'direct'/m);
     assert.match(read('config.toml'), /^listen_addr = '127\.0\.0\.1:18787'/m);

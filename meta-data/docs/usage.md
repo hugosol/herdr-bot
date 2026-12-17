@@ -31,7 +31,6 @@ metadata_file = 'meta-data/task-options.toml'
 [scheduler]
 map_directory = 'meta-data/workflow-maps'
 bot_directory = 'meta-data/bots'
-run_directory = '.data/workflow-runs'
 ```
 
 Run、Chat 历史和 zone 登记是本机运行数据，默认在 `.data`。Map 保存[稳定 zone ID 与直接文件引用](../../docs#跨-server-使用-zone-与定义)，由执行 server 的本机登记解析。程序路径与提示词引用共用配置，zone 绑定独立保存；共享定义不意味着同步文件或迁移历史。
@@ -104,7 +103,7 @@ Worker 意外退出、通信中断或请求超时后，当前操作不会自动�
 
 ## pi-durable 的本机认证
 
-裸连 Chat 使用公共 `core.node` 以及 `[core.chat.pi-durable]` 的 `auth_file` 和 `data_directory`。原有部署可保留 `core.chat.pi-durable.node`；改用公共 Node 时删除旧的 `node` 字段，不要同时配置两处。路径遵循上文的本机 TOML 覆盖、相对路径和 `${core.roots.*}` 引用规则。便携版已含 `lib/pi-durable.mjs`，无需为它安装 npm 依赖。源码版按[构建与运行](../../README.cn.md#构建与运行)生成 `pi-durable/dist/cli.mjs`。只有构建时要求 Node.js `24.18.0`，两种布局的运行时均遵循[公共 Node.js 版本策略](#本机-agenthost-选择)。
+裸连 Chat 使用公共 `core.node` 以及 `[core.chat.pi-durable]` 的 `auth_file`，运行数据固定在 `core.roots.data` 下的 `pi-durable-native/`。原有部署可保留 `core.chat.pi-durable.node`；改用公共 Node 时删除旧的 `node` 字段，不要同时配置两处。路径遵循上文的本机 TOML 覆盖、相对路径和 `${core.roots.*}` 引用规则。便携版已含 `lib/pi-durable.mjs`，无需为它安装 npm 依赖。源码版按[构建与运行](../../README.cn.md#构建与运行)生成 `pi-durable/dist/cli.mjs`。只有构建时要求 Node.js `24.18.0`，两种布局的运行时均遵循[公共 Node.js 版本策略](#本机-agenthost-选择)。
 
 `auth_file` 指向现有 Pi `auth.json`，按 provider 保存带 `key` 的 `api_key` 或 OAuth (`access`、`refresh`、`expires`，毫秒时间戳) 记录；不要把密钥粘贴进服务 TOML。OAuth 刷新由 Pi 锁定并写回同一文件，因此配置 OAuth 时服务需能更新该文件，并在同一目录取得锁。各 Chat 共享这份凭据，不复制 token。若所选模型使用自定义 Pi `models.json`，从认证文件所在目录读取。
 
@@ -293,7 +292,7 @@ agent 请求必须携带当前接入的 `x-herdr-chat-id` 与 `Authorization: Be
 - **Task 委派**：用 `outputs` 提交文件绑定。每个 ID 必须属于委派时确认的 `outputRule`，且不可重复；地址必须是合法、可读的文件。`success` 必须交齐，`failure`／`blocked` 可省略文件或仅登记有效的部分成果。
 - **Map 委派**：不在报告中填写文件地址。成功报告需要交付本次约定的文件时，后端从已显式结束的关联 Run 的 `mapOutput.files` 读取所需同名子集，拒绝报告覆盖地址。Map 自己仍须交齐全部公开文件才能 finish。未结束时可无文件报告失败／受阻；无文件要求的成功报告也不以 finish 为前提。报告不结束 Run、不自动推进，也不增加 `canComplete` 或进度分类。
 
-后端先将报告保存至历史目录旁的 `*.chief-reports.jsonl`，再尝试一次通知当前获授权的 chief。pi-durable chief 使用原生报告接收通道；需要 connect-bot 投递时只允许当前在线的业务接入，不转给同组普通会话，不使用终端输入。没有 chief、接入不可用或通知失败都不撤销报告。响应分别包含 `saved`、`report`、`notification.status`／`reason` 和诊断写入状态；通知状态为 `submitted`（已提交）、`failed`（明确拒绝）、`uncertain`（外部效果不可确认）或 `not-attempted`（未发起通知）。`submitted` 不等于可靠接收、已呈现、用户已读或业务验收。保存失败返回非成功状态、`saved:false` 和 `not-attempted`，不发送通知；HTTP 回执丢失时先查询持久事实，不应再次提交而制造另一份报告。
+后端先将报告保存至运行目录下的 `session-history.chief-reports.jsonl`，再尝试一次通知当前获授权的 chief。pi-durable chief 使用原生报告接收通道；需要 connect-bot 投递时只允许当前在线的业务接入，不转给同组普通会话，不使用终端输入。没有 chief、接入不可用或通知失败都不撤销报告。响应分别包含 `saved`、`report`、`notification.status`／`reason` 和诊断写入状态；通知状态为 `submitted`（已提交）、`failed`（明确拒绝）、`uncertain`（外部效果不可确认）或 `not-attempted`（未发起通知）。`submitted` 不等于可靠接收、已呈现、用户已读或业务验收。保存失败返回非成功状态、`saved:false` 和 `not-attempted`，不发送通知；HTTP 回执丢失时先查询持久事实，不应再次提交而制造另一份报告。
 
 当前 chief 明确查看原报告时，`notification` 单独显示最近一次记录的通知结果。没有记录时为 `null`；记录损坏时提示结果不确定，仍可查看原报告。提交或人工重发返回的 `diagnostic.recorded=false` 表示本次通知结果未能保存，不影响报告及接收确认。
 
@@ -335,7 +334,7 @@ Task 型 Bot 委派使用公开 HTTP：
 3. 只在批准后调用 `POST /api/chief/delegations`，请求仅含 `{chatId, previewId}`。预览单次消费，不能附带替换业务输入或 `outputRule`。批准的 `outputRule` 随原请求持久保存在委派的 `facts.request`，并给到实际执行 Chat。提交时重新核对 chief 权威及 Bot／Task、zone／材料绑定、提示词词典产生的完整文本和模型／扩展选择；批准期间含义发生变化则拒绝并要求重新预览确认，不会执行旧目标或替代工作。预览仅在本次后端进程内有效，重启后须重新确认。
 4. `202` 回执沿用普通 Chat 创建的形状与 `id`，通过 `GET /api/chats/{id}` 观察启动。只有 Herdr 就绪、真实原生身份及来源历史／委派关联保存、批准文本投递已确认后才是 `succeeded`；它只表示发起成功，**不表示业务完成**，不等待模型完成业务。失败保留现有阶段、类别、Tab／Pane／agent 与投递结果不确定说明，不自动清理或重试。
 
-`GET /api/chief/delegations/{id}` 读取独立于 chief 上下文保存的委派事实、实际 `chatId` 和最后观察到的创建状态；`GET /api/chief/delegations?chatId=<Chat 身份>` 精确查询发送方关联。委派记录保存在历史文件旁的 `.delegations.json` 文件，经过统一文件持久化边界。业务完成情况不由启动回执判断；后端意外中断时最后记录的 `starting` 也不是确定未启动，须核查外部现场，不要重新派发冒充恢复。来源 chief、Bot、Task、cwd、业务输入、材料及执行 Chat 不依靠 Task 名称推断，不产生父 Run／node／execution。材料只绑定地址，不复制或冻结文件内容；之后更改内容由实际执行者观察。
+`GET /api/chief/delegations/{id}` 读取独立于 chief 上下文保存的委派事实、实际 `chatId` 和最后观察到的创建状态；`GET /api/chief/delegations?chatId=<Chat 身份>` 精确查询发送方关联。委派记录保存在运行目录下的 `session-history.delegations.json` 文件，经过统一文件持久化边界。业务完成情况不由启动回执判断；后端意外中断时最后记录的 `starting` 也不是确定未启动，须核查外部现场，不要重新派发冒充恢复。来源 chief、Bot、Task、cwd、业务输入、材料及执行 Chat 不依靠 Task 名称推断，不产生父 Run／node／execution。材料只绑定地址，不复制或冻结文件内容；之后更改内容由实际执行者观察。
 
 委派按所选宿主装配 Task 环境；App 不要求 TUI 专用状态扩展。业务输入不预填到启动参数，须等所选终端就绪、实际原生身份与批准目录核对、历史与委派关联保存后才提交。`Resume` 原 Chat 继续使用原关联与既有来源 Task 环境恢复规则，不重放初始业务输入。其他使用相同 Task 发起的 Chat 不获得该关联。当前 chief 已更替时，旧进程即使还在线或握有旧预览，也不能再委派；已经提交外部的输入则不能声称被物理撤回。
 
@@ -426,7 +425,6 @@ Suite 页面统一展示全局只读的 **Task 固定扩展**，各 Suite 的扩
 ```toml
 [suites]
 directory = 'meta-data/suites'
-generated_directory = '.data/suites'
 ```
 
 `directory` 的每个直接子目录以目录名作为 Suite ID。ID 非空且唯一，只允许 ASCII 字母、数字、`-`、`_`。不要求宿主后缀。没有 `suite.json` 的目录不是 Suite。包只管理下列 UTF-8 文件：
@@ -514,7 +512,7 @@ OMP 按服务名合并配置。项目 `.omp/lsp.json` 中的同名字段优先�
 
 ### 运行配置与认证
 
-仅当宿主需要生成配置时才使用 `generated_directory`。同一 Suite 的相同生成内容复用 `<id>/<内容摘要>/`，不同 ID 分开保存。仅改显示名称不会产生新版本。没有选 Suite，或 OMP 只声明技能和扩展时，不需要访问或创建缓存。Pi Suite 即使没有 MCP，也需要模式配置。
+仅当宿主需要生成配置时才使用运行目录下的 `suites/`。同一 Suite 的相同生成内容复用 `<id>/<内容摘要>/`，不同 ID 分开保存。仅改显示名称不会产生新版本。没有选 Suite，或 OMP 只声明技能和扩展时，不需要访问或创建缓存。Pi Suite 即使没有 MCP，也需要模式配置。
 
 例外是 OMP 的 `mcp.json` 含 `${OMP_PLUGIN_ROOT}` 或 `${CLAUDE_PLUGIN_ROOT}`。这些原生变量可能让服务在插件目录内写入状态，因此保留变量，由本次启动独占整套产物。
 
@@ -694,7 +692,7 @@ pi-durable chief Task 经 `POST /api/chats/orchestrate`（`purpose=chief`）发�
 
 当前 chief 身份及发起／恢复占位只在本次服务运行中有效，后端重启后 `GET /api/chief` 返回 `{current:null}`。旧 chief 的进程存活、自动重连或心跳都不能重新取得身份；用户可以新建 chief，或从历史明确 Resume，成功后取得新的授权身份。不确定占位也随重启清空，但这不证明先前外部启动未发生，不会自动重试旧请求或终止旧进程。
 
-历史 chief 归属与已释放记录仍位于 `sessions.history_file` 同目录、以 `chief.json` 替换其扩展名的独立文件（如 `history.json` → `history.chief.json`），使用既有原子持久化。旧文件中的当前身份不再恢复。重启不清除 Chat 历史、委派、执行关联、报告或接收确认；没有当前 chief 时，合法报告仍保存，但不通知或自动补投。这些规则同时适用于原生 chief 和 pi-durable chief，不承诺唯一存活进程，也不迁移对话上下文。
+历史 chief 归属与已释放记录仍位于运行目录下的 `session-history.chief.json`，使用既有原子持久化。旧文件中的当前身份不再恢复。重启不清除 Chat 历史、委派、执行关联、报告或接收确认；没有当前 chief 时，合法报告仍保存，但不通知或自动补投。这些规则同时适用于原生 chief 和 pi-durable chief，不承诺唯一存活进程，也不迁移对话上下文。
 
 ## Task 类型与固定角色扩展
 
@@ -755,7 +753,7 @@ Task 配置分为两组：
 
 原生会话与 Chat 都只允许一个有效登记。本次接入使用独立 token；离线保留期暂停业务操作并阻止 Resume，匹配 token 的心跳可以恢复在线。注销成功、超期清除和后端重启撤销旧资格。已知原生会话重新接入或恢复时仍沿用原分组。消息投递和定位只核验唯一的当前在线登记和对应宿主目标；原登记失效、会话已切换或目标无法核实，都不会按名称、目录或历史顺序改选。
 
-不增加存活进程账本，不保证后端重启后恢复旧运行状态。登记清除后旧进程可能仍存活，但旧 token 不能刷新、注销或操作新的登记。升级到 ADR 0022 的普通会话历史格式时，先在维护窗口停止所有普通历史写入方，再按[离线迁移命令](../../docs/chat-identity-migration.md#离线迁移命令)备份并转换历史；保留原 Chat ID、备忘及 Run、chief、委派与报告等业务数据，不操作裸连 Chat 或原生会话文件。
+不增加存活进程账本，不保证后端重启后恢复旧运行状态。登记清除后旧进程可能仍存活，但旧 token 不能刷新、注销或操作新的登记。普通 Chat 历史存入运行目录下的 `herdr-bot.db`。保留旧历史时，先停服，再按[离线导入说明](../../docs/usage.md#普通-chat-历史迁入-sqlite)操作。
 
 ## Chat 会话名称
 
@@ -773,11 +771,11 @@ connect-bot 在登记时读取原生名称，之后每 10 秒随心跳检查变�
 
 在 `chat` 历史中展开具体 Chat，从其原生会话记录选择 `Resume`。会话标题、agent 类型、工作目录和收录时间直接显示；来源 Task、Suite、模型、思考级别、初始 Skill、原生会话 ID及文件路径放在默认折叠的“会话详情”中。请求为 `{chatId, sessionId, agentType}`，后端校验记录归属及原生身份，不自动选择“最新分支”。所选 session 或其所属 Chat 仍有登记时，在线和离线保留期都阻止恢复；登记清除后允许新进程恢复，不核实旧进程是否已经退出。恢复沿用 Chat 身份、获得新 token，不自动继续中断任务，也不重放初始消息、Skill 调用或 input。
 
-新启动的 omp / pi 会话可能尚未写入原生文件；pi 在首次用户或助手消息出现后才创建文件。herdr-bot 可按[受限原生路径规则](../../docs/adr/0014-unpersisted-omp-startup-identity.md)保存身份及预期路径，但这不代表文件已落盘或当前可从磁盘恢复。历史文件中的内部 `startupIdentityPath` 仅由可信发起流程写入，普通 register 上报不能设置或覆盖；历史列表不公开该字段。所选记录已保存文件地址时，缺失、损坏或文件头身份不符都拒绝恢复，不改用其他文件或退回到按 ID 启动。只有未保存文件地址的记录可按精确原生 ID 加载。未核实实际原生会话和有效接入不报告完整成功；不新增后台落盘检查。
+新启动的 omp / pi 会话可能尚未写入原生文件；pi 在首次用户或助手消息出现后才创建文件。herdr-bot 可按[受限原生路径规则](../../docs/adr/0014-unpersisted-omp-startup-identity.md)保存身份及预期路径，但这不代表文件已落盘或当前可从磁盘恢复。历史库中的内部 `startupIdentityPath` 仅由可信发起流程写入，普通 register 上报不能设置或覆盖；历史列表不公开该字段。所选记录已保存文件地址时，缺失、损坏或文件头身份不符都拒绝恢复，不改用其他文件或退回到按 ID 启动。只有未保存文件地址的记录可按精确原生 ID 加载。未核实实际原生会话和有效接入不报告完整成功；不新增后台落盘检查。
 
 后端在调用宿主前按以下顺序选定本次工作目录：所选记录的原始目录、经原生身份核验的会话文件头目录、可唯一确认归属的 Git 主工作树、发起时所选 zone ID 的当前本机绑定、全局缺省恢复目录。主工作树只认已登记仓库中 Git 仍保留的精确 checkout 关联，不按目录名或宿主位置推断。可在本机配置的 `[sessions]` 下设置 `default_resume_directory`；相对路径以声明它的配置文件所在目录为准。前四项均不可用且未配置缺省目录或该目录已失效时，页面显示原因，不启动，也不临时要求选择目录。
 
-恢复时重新按本次工作目录选择展示位置，不找回历史 Workspace、Space、Tab 或 Pane。升级时服务自动从已分组格式的历史与 Trigger 主动作、降级动作的发起快照中移除展示位置，保留 zone、输入、Suite、分组和备忘等业务信息；部署默认容器配置不变。替换文件失败时，解除文件占用并重启即可重新迁移。
+恢复时重新按本次工作目录选择展示位置，不找回历史 Workspace、Space、Tab 或 Pane。升级时服务自动从 Trigger 主动作、降级动作的发起快照中移除展示位置，保留 zone、输入、Suite、分组和备忘等业务信息；部署默认容器配置不变。替换文件失败时，解除文件占用并重启即可重新迁移。
 
 恢复成功前须核实实际工作目录与选定目录一致，并核实原生身份。Pi 必须精确匹配；OMP 还可打开同目录下通过 `continuationOf` 无歧义追溯至所选记录的续接副本（含两端最多 64 个身份，不允许循环）。普通 fork 不适用。续接时按实际身份和文件登记，获得新凭据，保留原 Chat 及所选记录，不合并其他分组。页面显示目录降级原因和实际目录。Resume 不执行代码 checkout，不用临时目录改写原始工作目录或 zone 归属，也不直接改写原生聊天文件。
 

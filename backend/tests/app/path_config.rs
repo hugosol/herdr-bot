@@ -6,9 +6,14 @@ struct Fixture(PathBuf);
 impl Fixture {
     fn new() -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(0);
-        let path = std::env::temp_dir().join(format!("herdr-path-config-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
-        std::fs::create_dir_all(&path).unwrap();
-        Self(path)
+        loop {
+            let path = std::env::temp_dir().join(format!("herdr-path-config-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+            match std::fs::create_dir(&path) {
+                Ok(()) => return Self(path),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(error) => panic!("创建测试目录失败：{error}"),
+            }
+        }
     }
     fn write(&self, relative: &str, text: &str) -> PathBuf {
         let path = self.0.join(relative);
@@ -39,7 +44,7 @@ workspace_name = 'isolated'
 fn config_load_resolves_each_source_and_keeps_a_root_snapshot() {
     let fixture = Fixture::new();
     let roots_path = fixture.write("machine/paths.toml", "[core.roots]\ncheckout = '../source'\n[core.chat]\ntoolkit = '${core.roots.checkout}/tools'\n");
-    let file = fixture.write("deployment/config.toml", &config("local_file = '../machine/paths.toml'\nstatic_directory = '${core.roots.checkout}/public'\ndata_directory = 'state'"));
+    let file = fixture.write("deployment/config.toml", &config("local_file = '../machine/paths.toml'\nstatic_directory = '${core.roots.checkout}/public'\ncore.roots.data = 'state'"));
     let loaded = Config::load(&file).unwrap();
     assert_eq!(loaded.operations.start.script, fixture.0.join("source/tools/start.cmd"));
     assert_eq!(loaded.operations.start.working_directory, fixture.0.join("deployment/work"));
@@ -47,12 +52,13 @@ fn config_load_resolves_each_source_and_keeps_a_root_snapshot() {
     assert_eq!(loaded.static_directory, fixture.0.join("source/public"));
     assert_eq!(loaded.data_directory, fixture.0.join("deployment/state"));
     assert_eq!(loaded.suites.directory, fixture.0.join("deployment/meta-data/suites"));
-    assert_eq!(loaded.suites.generated_directory, fixture.0.join("deployment/.data/suites"));
+    assert_eq!(loaded.suites.generated_directory, fixture.0.join("deployment/state/suites"));
+    assert_eq!(loaded.zones.registry_file, fixture.0.join("deployment/state/zones.json"));
+    assert_eq!(loaded.scheduler.run_directory, fixture.0.join("deployment/state/workflow-runs"));
     assert_eq!(loaded.local_file.as_deref(), Some(roots_path.as_path()));
     assert_eq!(Path::new(loaded.agent_host.implementations["tui"].config["executable"].as_str().unwrap()), Path::new("herdr"));
-    for path in [&loaded.zones.registry_file, &loaded.tasks.storage_file, &loaded.tasks.metadata_file,
-        &loaded.sessions.history_file, &loaded.scheduler.map_directory, &loaded.scheduler.bot_directory,
-        &loaded.scheduler.run_directory, &loaded.scheduler.run_instructions] {
+    for path in [&loaded.tasks.storage_file, &loaded.tasks.metadata_file,
+        &loaded.scheduler.map_directory, &loaded.scheduler.bot_directory, &loaded.scheduler.run_instructions] {
         assert!(path.starts_with(&loaded.base_directory), "{}", path.display());
     }
     std::fs::write(&roots_path, "[core.roots]\ncheckout = '../replacement'\n[core.chat]\ntoolkit = '${core.roots.checkout}/new-tools'\n").unwrap();
@@ -69,6 +75,7 @@ fn local_layer_overrides_leaves_and_arrays_without_replacing_other_table_entries
 [core.roots]
 project = '{}'
 checkout = 'project'
+data = 'main-state'
 [core.values]
 replace = [1, 2]
 retained = 'retained'
@@ -76,6 +83,7 @@ retained = 'retained'
     let file = fixture.write("deployment/config.toml", &main);
     fixture.write("machine/local.toml", r#"
 core.server.listen_addr = '127.0.0.1:4321'
+core.roots.data = 'local-state'
 [operations.start]
 working_directory = 'local-work'
 [core.chat]
@@ -91,6 +99,8 @@ credential_url = 'https://user:private@example.test/'
     assert_eq!(loaded.operations.start.script, fixture.0.join("deployment/project/tools/start.cmd"));
     assert_eq!(loaded.operations.start.working_directory, fixture.0.join("machine/local-work"));
     assert_eq!(loaded.static_directory, fixture.0.join("deployment/backend/static"));
+    assert_eq!(loaded.data_directory, fixture.0.join("machine/local-state"));
+    assert_eq!(loaded.zones.registry_file, fixture.0.join("machine/local-state/zones.json"));
     let (_, state) = herdr_bot::app_with_state(
         &loaded,
         std::sync::Arc::new(herdr_bot::SystemPowerOff),
@@ -104,6 +114,43 @@ credential_url = 'https://user:private@example.test/'
         "127.0.0.1:4321 true 10 retained literal ${not-expanded} 42 ${unknown}");
     for key in ["core.values.replace", "core.values.replace[0]", "core.values.parameters", "roots", "unknown", "core.values.api_token", "core.values.credential_url"] {
         assert!(dictionary.render(TaskPrompt, &format!("${{{key}}}")).unwrap_err().to_string().contains(key));
+    }
+}
+
+#[test]
+fn runtime_root_survives_document_reload_without_individual_path_settings() {
+    let fixture = Fixture::new();
+    let raw = config("core.roots.checkout = '.'\ncore.chat.toolkit = '${core.roots.data}/tools'\ncore.chat.pi-durable.auth_file = 'auth.json'");
+    let mut loaded = Config::load(&fixture.write("deployment/main.toml", &raw)).unwrap();
+    assert_eq!(loaded.data_directory, fixture.0.join("deployment/.data"));
+    assert_eq!(loaded.operations.start.script, fixture.0.join("deployment/.data/tools/start.cmd"));
+    let data = fixture.0.join("isolated runtime");
+    loaded.data_directory = data.clone();
+    let document = toml::to_string(&loaded.to_document().unwrap()).unwrap();
+    let reloaded = Config::load(&fixture.write("other/main.toml", &document)).unwrap();
+    assert_eq!(reloaded.data_directory, data);
+    assert_eq!(reloaded.zones.registry_file, data.join("zones.json"));
+    assert_eq!(reloaded.scheduler.run_directory, data.join("workflow-runs"));
+    assert_eq!(reloaded.suites.generated_directory, data.join("suites"));
+    let durable = reloaded.pi_durable.unwrap();
+    assert_eq!(durable.data_directory, data.join("pi-durable-native"));
+    assert_eq!(durable.auth_file, fixture.0.join("deployment/auth.json"));
+}
+
+#[test]
+fn startup_names_retired_runtime_keys_in_both_configuration_layers() {
+    let fixture = Fixture::new();
+    for key in [
+        "data_directory", "sessions.history_file", "zones.registry_file", "scheduler.run_directory",
+        "core.roots.suite_resources", "suites.generated_directory", "core.chat.pi-durable.data_directory",
+    ] {
+        let retired = format!("{key} = 'old'");
+        for (main, local) in [(config(&retired), ""), (config("local_file = 'local.toml'"), retired.as_str())] {
+            let file = fixture.write("main.toml", &main);
+            fixture.write("local.toml", local);
+            let error = format!("{:#}", Config::load_for_startup(&file).unwrap_err());
+            assert!(error.contains(key) && error.contains("core.roots.data"), "{error}");
+        }
     }
 }
 
@@ -225,6 +272,8 @@ entrypoint = '${core.chat.toolkit}/fixed.ts'
         assert!(!readback.to_string().contains("hide-"));
     }
     assert_eq!(value(&files[0], "shutdown.countdown_seconds"), &serde_json::json!(10));
+    assert_eq!(Path::new(value(&files[0], "core.roots.data").as_str().unwrap()), fixture.0.join("deployment/.data"));
+    assert!(find(&source_files[0], "core.roots.data").is_none());
     assert_eq!(Path::new(value(&files[0], "operations.start.script").as_str().unwrap()), fixture.0.join("source/tools/start.cmd"));
     assert!(find(&files[0], "tasks.metadata_file").is_none());
     assert_eq!(Path::new(value(&files[1], "tasks.metadata_file").as_str().unwrap()), catalog);

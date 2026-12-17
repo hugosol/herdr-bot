@@ -111,10 +111,8 @@ async fn session_identity_fork_groups_offline_history_migration_keeps_the_real_d
     let source = fixture.config_source(&executable);
     let (provider, mut requests) = answer_provider().await;
     fixture.configure_model(&format!("http://{}/v1", provider.addr()));
-    let history_file = fixture.path("ordinary.json");
-    let text = fs::read_to_string(&source).unwrap();
-    fs::write(&source, format!("{text}\nsessions.history_file = 'ordinary.json'\n")).unwrap();
     let config = Config::load(&source).unwrap();
+    let history_file = config.data_directory.join("session-history.json");
     let server = TestServer::start(&config).await;
     let chat = body(fixture.launch(&server).await, 201);
     let id = chat["chatId"].as_str().unwrap();
@@ -126,7 +124,7 @@ async fn session_identity_fork_groups_offline_history_migration_keeps_the_real_d
     process.assert_exited().await;
     drop(server);
 
-    let storage = fixture.path("local/sqlite-root").join(id);
+    let storage = fixture.durable_root().join(id);
     let snapshot = || {
         let mut files = fs::read_dir(&storage).unwrap().map(|entry| {
             let entry = entry.unwrap();
@@ -147,6 +145,11 @@ async fn session_identity_fork_groups_offline_history_migration_keeps_the_real_d
         .args(["--apply", "--confirm-stopped", "--backup-directory"]).arg(&backup).output().unwrap();
     assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
     assert_eq!(fs::read(backup.join("history.json")).unwrap(), legacy);
+    let import = Command::new(env!("CARGO_BIN_EXE_import-chat-history"))
+        .arg("--data-directory").arg(&config.data_directory)
+        .current_dir(fixture.root.path()).output().unwrap();
+    assert!(import.status.success(), "{}", String::from_utf8_lossy(&import.stderr));
+    assert!(!history_file.exists());
     assert_eq!(snapshot(), before, "migration rewrote the durable directory");
 
     let server = TestServer::start(&config).await;
@@ -733,7 +736,7 @@ async fn rejects_missing_corrupt_or_incomplete_sqlite_without_replacing_records(
         let process = OwnedNode::open(&chat);
         body(operate(&server, &chat, "release").await, 200);
         process.assert_exited().await;
-        let storage = fixture.path("local/sqlite-root").join(id);
+        let storage = fixture.durable_root().join(id);
         let database = storage.join("conversation.sqlite");
         let metadata = storage.join("chat.json");
         let before_metadata = fs::read(&metadata).unwrap();
@@ -777,7 +780,7 @@ async fn rejects_missing_corrupt_or_incomplete_sqlite_without_replacing_records(
     let items = history["chats"].as_array().unwrap();
     assert_eq!(items.len(), 3);
     for name in ["missing", "corrupt", "incomplete"] { assert!(items.iter().any(|chat| chat["name"] == name)); }
-    assert_eq!(fs::read_dir(fixture.path("local/sqlite-root")).unwrap().count(), 3);
+    assert_eq!(fs::read_dir(fixture.durable_root()).unwrap().count(), 3);
     assert!(requests.try_recv().is_err());
     drop((server, provider));
     fixture.close().await;

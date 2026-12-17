@@ -173,10 +173,10 @@
   .history-search { max-width: none; }
   .history-search input { font-size: 16px; }
   .history-pagination { justify-content: space-between; }
-  .history-table--chat:not([hidden]), .history-table--chat > tbody { display: block; }
+  .history-table--chat, .history-table--chat > tbody { display: block; }
   .history-table--chat > thead { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
   /* Two metadata lanes on a tablet; native actions get a full line below them. */
-  .history-table--chat > tbody > tr:not([hidden]) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 16px var(--history-gutter); gap: 10px 20px; }
+  .history-table--chat > tbody > tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 16px var(--history-gutter); gap: 10px 20px; }
   .history-panel .history-table--chat > tbody > tr > td { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 8px; padding: 0; min-width: 0; }
   .history-table--chat > tbody > tr > td:not(.history-name)::before, .orchestrate-history-row > td[data-label]::before {
     content: attr(data-label);
@@ -198,7 +198,7 @@
   .history-pagination { width: 100%; gap: 8px; }
   .history-pagination__controls { flex: 1 0 100%; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .history-pagination__controls .nier-button { padding-inline: 2px; }
-  .history-table--chat > tbody > tr:not([hidden]) { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .history-table--chat > tbody > tr { grid-template-columns: minmax(0, 1fr); gap: 8px; }
   .history-panel .history-table--chat > tbody > tr > .history-native { grid-template-columns: minmax(0, 1fr); }
   .history-table--orchestrate, .history-table--orchestrate > tbody { display: block; }
   .history-table--orchestrate > thead { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }

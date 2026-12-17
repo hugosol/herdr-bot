@@ -3,6 +3,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from '@playwright/test'
 import { fixtureChatId, postWorkflowFixture, startLoopbackHttpServer, startServer, writeSuite } from '../../support/support'
+import { historySnapshot } from '../../support/history'
 
 // Native orchestration and HTTP are real. Herdr records the original Pi/OMP launch boundary;
 // the authenticated fixture acts as the external node, not as a real model or Suite runtime.
@@ -73,7 +74,7 @@ for (const agent of ['pi', 'omp'] as const) test(`native nested Map retains ${ag
     } } }))
     fs.appendFileSync(server.metadataFile, '\n[[models]]\nid = "native-model"\nlabel = "Native tracer"\nprovider_model = "fixture/mechanical"\nthinking = { pi-durable = ["off"] }\n')
     const project = fileURLToPath(new URL('../../../../', import.meta.url))
-    fs.appendFileSync(server.localConfigPath, '\nproject = ' + JSON.stringify(project) + '\n[core.chat.pi-durable]\nauth_file = "auth.json"\ndata_directory = "native-durable"\nnative_workflow = { module = ' + JSON.stringify(module) + ' }\n')
+    fs.appendFileSync(server.localConfigPath, '\nproject = ' + JSON.stringify(project) + '\n[core.chat.pi-durable]\nauth_file = "auth.json"\nnative_workflow = { module = ' + JSON.stringify(module) + ' }\n')
     const sessionId = 'native-' + agent + '-leaf'
     const sessionFile = path.join(zone, 'session.jsonl')
     fs.writeFileSync(sessionFile, JSON.stringify({ type: 'session', version: 3, id: sessionId, cwd: zone }) + '\n')
@@ -149,11 +150,12 @@ for (const agent of ['pi', 'omp'] as const) test(`native nested Map retains ${ag
       expect.objectContaining({ mapTitle: 'external-child.json', status: 'finished', outputs: [{ id: 'result', path: artifact }],
         nodes: [expect.objectContaining({ nodeId: 'worker', approved: 'auto', collected: true, status: 'completed' })] }),
     ])
-    const history = JSON.parse(fs.readFileSync(path.join(directory, 'session-history.json'), 'utf8'))
-    expect(history.sessions).toEqual(expect.arrayContaining([expect.objectContaining({ agentType: agent, sourceTaskId: leaf.id,
-      launchOptions: expect.objectContaining({ suite: 'selected-' + agent,
-        trigger: expect.objectContaining({ prompt: 'PRESERVED-TASK-PROMPT', skill: 'code-review' }) }) })]))
-    expect(fs.existsSync(path.join(directory, 'native-durable', 'workflow-ledger.json'))).toBe(false)
+    const session = historySnapshot(server).sessions.find(row => row.chat_id === nodeChatId)
+    expect(session).toMatchObject({ agent_type: agent, source_task_id: leaf.id })
+    expect(JSON.parse(session!.launch_options as string)).toMatchObject({
+      suite: 'selected-' + agent, trigger: { prompt: 'PRESERVED-TASK-PROMPT', skill: 'code-review' },
+    })
+    expect(fs.existsSync(path.join(server.dataDirectory, 'pi-durable-native', 'workflow-ledger.json'))).toBe(false)
     await page.screenshot({ path: info.outputPath('native-' + agent + '-result.png'), fullPage: true })
     await info.attach('external-launch-and-workflow', { body: JSON.stringify({ calls: server.herdrCalls(), workflow: state.workflow }, null, 2), contentType: 'application/json' })
     await page.getByRole('button', { name: '释放会话', exact: true }).click()

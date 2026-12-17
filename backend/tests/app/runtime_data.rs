@@ -149,7 +149,6 @@ fn configure_delivery(root: &Path, herdr: &HerdrFixture) {
         ("project".into(), toml::Value::String(root.to_string_lossy().into_owned())),
         ("meta_data".into(), toml::Value::String("${core.roots.project}/meta-data".into())),
         ("data".into(), toml::Value::String("${core.roots.project}/.data".into())),
-        ("suite_resources".into(), toml::Value::String("${core.roots.data}/suites".into())),
         ("zone_parent".into(), toml::Value::String(root.to_string_lossy().into_owned())),
     ]);
     let mut config: toml::Value = toml::from_str(include_str!("../../../herdr-bot.toml")).unwrap();
@@ -253,7 +252,7 @@ async fn relocated_runtime_data_keeps_legacy_sources_beside_the_configuration() 
     configure(root.path(), &herdr, None);
     let config = root.path().join("herdr-bot.toml");
     let raw = fs::read_to_string(&config).unwrap();
-    fs::write(&config, format!("data_directory = 'separate runtime'\n{raw}")).unwrap();
+    fs::write(&config, format!("core.roots.data = 'separate runtime'\n{raw}")).unwrap();
     fs::create_dir_all(root.path().join(".data")).unwrap();
     fs::write(root.path().join(".data/tasks.json"), b"{\"tasks\":[]}\n").unwrap();
     fs::write(root.path().join("zones.json"), b"{\"zones\":[]}\n").unwrap();
@@ -262,6 +261,10 @@ async fn relocated_runtime_data_keeps_legacy_sources_beside_the_configuration() 
     assert!(root.path().join("separate runtime/.runtime-layout-v1").is_file());
     assert!(root.path().join("separate runtime/.definition-layout-v1-tasks").is_file());
     assert!(!root.path().join(".data/.runtime-layout-v1").exists());
+    assert!(root.path().join("separate runtime/herdr-bot.db").is_file());
+    assert!(!root.path().join(".data/herdr-bot.db").exists());
+    assert_eq!(fs::read(root.path().join("separate runtime/zones.json")).unwrap(), b"{\"zones\":[]}\n");
+    assert!(!root.path().join(".data/zones.json").exists());
     assert_eq!(fs::read(root.path().join("meta-data/tasks.json")).unwrap(), b"{\"tasks\":[]}\n");
     assert!(root.path().join("zones.json").is_file());
     assert!(root.path().join(".data/tasks.json").is_file());
@@ -319,6 +322,15 @@ async fn default_and_delivered_creations_leave_old_native_tree_unchanged() {
         assert_ne!(first["id"], second["id"]);
         assert!(first["chatId"].is_string() && second["chatId"].is_string());
         assert_ne!(first["chatId"], second["chatId"]);
+        let data = root.path().join(".data");
+        assert!(!data.join("session-history.json").exists());
+        let stored = common::history_snapshot(&data);
+        for chat in [&first, &second] {
+            let session = stored["sessions"].as_array().unwrap().iter()
+                .find(|entry| entry["chatId"] == chat["chatId"]).unwrap();
+            assert_eq!(session["sourceTaskId"], task["id"]);
+            assert_eq!(session["launchOptions"]["input"], "new task");
+        }
         let starts: Vec<Value> = herdr
             .calls()
             .into_iter()
@@ -343,6 +355,7 @@ async fn default_and_delivered_creations_leave_old_native_tree_unchanged() {
                 body(get_over_tcp(restarted.addr, "/api/tasks").await)["tasks"],
                 json!([task.clone()])
             );
+            assert_eq!(common::history_snapshot(&data), stored);
             assert_eq!(native_snapshot(&native), before, "P25: restart must not touch old native files");
         }
     }
@@ -431,6 +444,74 @@ async fn default_and_explicit_task_locations_survive_two_restarts_without_legacy
             assert!(!root.path().join(".data/tasks.json").exists());
         }
     }
+}
+
+#[tokio::test]
+async fn missing_database_starts_empty_without_importing_or_restoring_history() {
+    let root = TempDir::new("empty database startup");
+    let herdr = HerdrFixture::new("empty database calls");
+    configure(root.path(), &herdr, None);
+    let data = root.path().join(".data");
+    let database = data.join("herdr-bot.db");
+    let source = data.join("session-history.json");
+    let archive = data.join("archive/session-history.20261217-153000.json");
+    let legacy = br#"{"version":1,"chats":[{"chatId":"old","firstRecordedAt":1}],"sessions":[{"agentType":"pi","sessionId":"old-native","chatId":"old","firstRecordedAt":1}]}"#;
+    fs::create_dir(&data).unwrap();
+    fs::write(&source, legacy).unwrap();
+
+    for path in [&source, &archive] {
+        if path == &archive {
+            fs::remove_file(&database).unwrap();
+            fs::create_dir(archive.parent().unwrap()).unwrap();
+            fs::rename(&source, &archive).unwrap();
+        }
+        let panel = Panel::start(root.path(), &herdr);
+        let history = body(get_over_tcp(panel.addr, "/api/chats/history").await);
+        assert_eq!(history["total"], 0);
+        assert_eq!(history["sessions"], json!([]));
+        assert_eq!(common::history_snapshot(&data), json!({"version":1,"chats":[],"sessions":[]}));
+        let db = rusqlite::Connection::open_with_flags(&database, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        let version: i64 = db.pragma_query_value(None, "user_version", |row| row.get(0)).unwrap();
+        assert_eq!(version, 1);
+        drop(db);
+        common::ChatCredentials::register(panel.addr, "new-native", json!({"agentType":"pi", "cwd":root.path()})).await;
+        panel.finish();
+        let stored = common::history_snapshot(&data);
+        assert_eq!(stored["sessions"][0]["sessionId"], "new-native");
+        assert_eq!(fs::read(path).unwrap(), legacy);
+        assert_eq!(source.exists(), path == &source, "startup must not write legacy history");
+    }
+}
+
+#[test]
+fn startup_rejects_damaged_or_incompatible_database_without_replacing_it() {
+    let root = TempDir::new("invalid database startup");
+    let herdr = HerdrFixture::new("invalid database calls");
+    configure(root.path(), &herdr, None);
+    let data = root.path().join(".data");
+    fs::create_dir(&data).unwrap();
+    let database = data.join("herdr-bot.db");
+    let rejected = || {
+        let before = fs::read(&database).unwrap();
+        let diagnostic = startup_failure(root.path());
+        assert!(diagnostic.contains("herdr-bot.db"), "{diagnostic}");
+        assert_eq!(fs::read(&database).unwrap(), before);
+    };
+    fs::write(&database, b"not a SQLite database\0").unwrap();
+    rejected();
+    fs::remove_file(&database).unwrap();
+    let db = rusqlite::Connection::open(&database).unwrap();
+    db.execute_batch("CREATE TABLE unrelated(value TEXT); INSERT INTO unrelated VALUES ('preserve me');").unwrap();
+    drop(db);
+    rejected();
+    rusqlite::Connection::open(&database).unwrap().pragma_update(None, "user_version", 1).unwrap();
+    rejected();
+    fs::remove_file(&database).unwrap();
+    common::seed_history(&data, json!({
+        "chats":[{"chatId":"preserve","firstRecordedAt":123}], "sessions":[]
+    }));
+    rusqlite::Connection::open(&database).unwrap().pragma_update(None, "user_version", 2).unwrap();
+    rejected();
 }
 
 // P47. Real files occupy directory/write targets. These errors must be observable at
@@ -526,6 +607,10 @@ fn delivered_ignore_rules_exclude_runtime_and_temporary_files_but_not_metadata()
         .unwrap();
     assert!(initialized.status.success());
     for file in [
+        ".data/herdr-bot.db",
+        ".data/herdr-bot.db-journal",
+        ".data/herdr-bot.db-wal",
+        ".data/herdr-bot.db-shm",
         ".data/zones.json",
         ".data/zones.json.tmp",
         ".data/tasks.json",

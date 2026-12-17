@@ -48,6 +48,7 @@ mod chief_reports;
 mod chief_topology;
 pub mod clock;
 pub mod config;
+pub mod database;
 pub mod paths;
 pub mod mdns;
 pub mod operations;
@@ -279,7 +280,7 @@ pub fn app_with_state(
     power_off: Arc<dyn PowerOff>,
     sessions: Arc<sessions::SessionsState>,
 ) -> (Router, AppState) {
-    try_app_with_state(config, power_off, sessions).expect("initialize configured agent host")
+    try_app_with_state(config, power_off, sessions).expect("initialize application state")
 }
 
 /// Initialize the selected host before the service binds or announces a listener.
@@ -301,7 +302,7 @@ pub fn try_app_with_state(
         config.suites.directory.clone(),
         config.suites.generated_directory.clone(),
     ));
-    let chief = Arc::new(chief::Authority::new(config.sessions.history_file.with_extension("chief.json")));
+    let chief = Arc::new(chief::Authority::new(config.data_directory.join("session-history.chief.json")));
     sessions.attach_chief(Arc::clone(&chief));
     let (start, stop) = config.operations.selected(&config.agent_host);
     let (config_view, prompt_values) = config::StartupView::capture(config);
@@ -315,11 +316,11 @@ pub fn try_app_with_state(
         start_operation: ScriptOperation::new(start.script.clone(), start.working_directory.clone()),
         stop_operation: ScriptOperation::new(stop.script.clone(), stop.working_directory.clone()),
         execution: Arc::new(Mutex::new(())),
-        history: Arc::new(history::History::new(config.sessions.history_file.clone(), sessions.clock())),
+        history: Arc::new(history::History::new(database::open(&config.data_directory)?.into(), sessions.clock())),
         chief,
-        delegations: Arc::new(chief_delegation::Delegations::new(config.sessions.history_file.with_extension("delegations.json"))),
+        delegations: Arc::new(chief_delegation::Delegations::new(&config.data_directory)),
         topology,
-        chief_reports: Arc::new(chief_reports::Reports::new(config.sessions.history_file.with_extension("chief-reports.jsonl"))),
+        chief_reports: Arc::new(chief_reports::Reports::new(&config.data_directory)),
         launches: Arc::new(herdr::launch::Launches::new(Arc::clone(&sessions))),
         sessions,
         shutdown,

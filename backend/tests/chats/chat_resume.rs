@@ -11,15 +11,14 @@ impl PowerOff for NeverPowerOff {
 }
 fn config(root: &TempDir, herdr: &HerdrFixture) -> herdr_bot::Config {
     let mut config = common::config(Path::new("unused.bat"), root.path());
-    config.sessions.history_file = root.path().join("history.json");
     config.agent_host = crate::common::tui(herdr.executable());
     config
 }
-fn history(config: &herdr_bot::Config, kind: &str, id: &str, file: Option<&Path>) {
-    std::fs::write(&config.sessions.history_file, json!({"version":1,
+fn history(config: &herdr_bot::Config, cwd: &Path, kind: &str, id: &str, file: Option<&Path>) {
+    common::seed_history(&config.data_directory, json!({"version":1,
         "chats":[{"chatId":"history-chat","firstRecordedAt":123}],
-        "sessions":[{"chatId":"history-chat","sessionId":id,"sessionName":"Same name","agentType":kind,"cwd":config.sessions.history_file.parent(),"firstRecordedAt":123,"sessionFile":file}]
-    }).to_string()).unwrap();
+        "sessions":[{"chatId":"history-chat","sessionId":id,"sessionName":"Same name","agentType":kind,"cwd":cwd,"firstRecordedAt":123,"sessionFile":file}]
+    }));
 }
 fn agent(kind: &str, reference_kind: &str, value: &str, workspace: &str, tab: &str, pane: &str) -> Value {
     json!({"agent":kind,"name":"same-name","cwd":"C:/same cwd","agent_status":"working",
@@ -38,7 +37,7 @@ async fn identity_expressions_match_only_the_same_native_conversation() {
         let write_native = |file: &Path, id| std::fs::write(file, format!("{{\"type\":\"title\",\"title\":\"Same name\"}}\n{}\n", json!({"type":"session","id":id,"cwd":root.path()}))).unwrap();
         write_native(&native, "native-one");
         let selected = "native-one";
-        history(&config, "omp", selected, observed_as_path.then_some(native.as_path()));
+        history(&config, root.path(), "omp", selected, observed_as_path.then_some(native.as_path()));
         let reference = if observed_as_path {
             let observed_file = if candidate == selected { native } else {
                 let other = root.path().join("other.jsonl");
@@ -100,10 +99,10 @@ async fn query_and_focus_failures_never_report_success_or_start_copies() {
         let root = TempDir::new("resume-failures");
         let herdr = HerdrFixture::new("resume-failures");
         let mut config = config(&root,&herdr);
-        std::fs::write(&config.sessions.history_file, json!({"version":1,
+        common::seed_history(&config.data_directory, json!({"version":1,
             "chats":[{"chatId":"history-chat","firstRecordedAt":123}],
             "sessions":[{"chatId":"history-chat","sessionId":"native-one","agentType":"pi","cwd":root.path(),"firstRecordedAt":123}]
-        }).to_string()).unwrap();
+        }));
         let mut behavior = json!({"native_session":{"agent":"pi","source":"herdr:pi","kind":"id","value":"native-one"}});
         match fault {
             "malformed" => herdr.set_workspaces(json!({"label":"not an inventory array"})),
@@ -133,7 +132,7 @@ async fn client_can_only_select_history_not_supply_execution_content() {
     let root = TempDir::new("resume-client-authority");
     let herdr = HerdrFixture::new("resume-client-authority");
     let config = config(&root,&herdr);
-    history(&config,"pi","native-one",None);
+    history(&config, root.path(), "pi","native-one",None);
     herdr.set_behavior(json!({"native_session":{"agent":"pi","source":"herdr:pi","kind":"id","value":"native-one"}}));
     let server = start_tui(&config).await;
     for (field,value) in [
@@ -173,10 +172,10 @@ async fn session_identity_fork_groups_resume_loads_each_selected_record_and_reje
         json!({"chatId":"history-chat","sessionId":session,"agentType":agent,"cwd":root.path(),"sessionFile":file,"firstRecordedAt":index+1})
     }).collect();
     records.push(json!({"chatId":"different-chat","sessionId":"foreign","agentType":"pi","firstRecordedAt":2}));
-    let bytes = serde_json::to_vec_pretty(&json!({"version":1,"sessions":records,
+    common::seed_history(&config.data_directory, json!({"version":1,"sessions":records,
         "chats":[{"chatId":"history-chat","firstRecordedAt":1},{"chatId":"different-chat","firstRecordedAt":2}]
-    })).unwrap();
-    std::fs::write(&config.sessions.history_file, &bytes).unwrap();
+    }));
+    let original = common::history_snapshot(&config.data_directory);
     let server = start_tui(&config).await;
     let history = get_over_tcp(server.addr(), "/api/chats/history").await;
     assert_eq!(history.status, 200, "{}", history.body);
@@ -216,7 +215,7 @@ async fn session_identity_fork_groups_resume_loads_each_selected_record_and_reje
     assert_eq!(serde_json::from_str::<Value>(&reply.body).unwrap()["code"], "native-session-mismatch");
     assert_eq!(herdr.calls().len(), before, "cannot select another record after a header conflict");
     assert_eq!(std::fs::read_to_string(corrupt_path).unwrap(), corrupt);
-    assert_eq!(std::fs::read(&config.sessions.history_file).unwrap(), bytes);
+    assert_eq!(common::history_snapshot(&config.data_directory), original);
 }
 
 // The newly launched pane's authoritative reference cannot be replaced by an
@@ -228,7 +227,7 @@ async fn invalid_launched_identity_is_not_replaced_by_an_unmanaged_match() {
             let root = TempDir::new("resume-invalid-identity");
             let herdr = HerdrFixture::new("resume-invalid-identity");
             let config = config(&root, &herdr);
-            history(&config, kind, "native-one", None);
+            history(&config, root.path(), kind, "native-one", None);
             let path = root.path().join("broken.jsonl");
             if fault == "invalid-header" { std::fs::write(&path, "not JSON\n").unwrap(); }
             if fault == "file-conflict" {
@@ -265,7 +264,7 @@ async fn missing_selected_path_with_no_exact_id_fails_before_launch() {
     let config = config(&root, &herdr);
     let missing = root.path().join("selected-missing.jsonl");
     let selected = missing.to_str().unwrap();
-    history(&config, "omp", selected, None);
+    history(&config, root.path(), "omp", selected, None);
     let server = start_tui(&config).await;
     let reply = resume(&server, selected, "omp").await;
     assert_eq!(reply.status, 502, "{}", reply.body);
@@ -326,31 +325,38 @@ async fn session_identity_fork_groups_online_and_retained_offline_registration_b
     assert!(!herdr.calls().iter().any(|c| c["kind"] == "agent_list"));
 }
 
-// Public chief locate after a controlled same-process session switch. A stale
-// registration cannot focus B; a fresh admission must verify B in that Pane.
-// Public Resume must not choose between two catalog rows that claim the
-// same native identity, nor treat an orphaned Chat reference as ownership.
+// SQLite must reject competing owners and missing identity or group references.
+// A rejected write must not authorize Resume under the attempted Chat.
 #[tokio::test]
 async fn session_identity_fork_groups_refuses_ambiguous_or_orphaned_history() {
     let root = TempDir::new("damaged resume ownership");
     let herdr = HerdrFixture::new("damaged resume ownership");
     let config = config(&root, &herdr);
-    let files = [root.path().join("selected.jsonl"), root.path().join("duplicate.jsonl")];
-    for file in &files {
-        std::fs::write(file, format!("{}\n", json!({"type":"session","id":"reused-id","cwd":root.path()}))).unwrap();
+    let file = root.path().join("selected.jsonl");
+    std::fs::write(&file, format!("{}\n", json!({"type":"session","id":"reused-id","cwd":root.path()}))).unwrap();
+    common::seed_history(&config.data_directory, json!({"version":1,
+        "chats":[{"chatId":"history-chat","firstRecordedAt":1},{"chatId":"foreign-chat","firstRecordedAt":1}],
+        "sessions":[{"chatId":"history-chat","sessionId":"reused-id","agentType":"omp","cwd":root.path(),"sessionFile":file,"firstRecordedAt":1}]
+    }));
+    let before = common::history_snapshot(&config.data_directory);
+    let db = rusqlite::Connection::open(config.data_directory.join("herdr-bot.db")).unwrap();
+    db.pragma_update(None, "foreign_keys", true).unwrap();
+    for (statement, code) in [
+        ("INSERT INTO sessions (agent_type, session_id, chat_id, first_recorded_at) VALUES ('omp','reused-id','foreign-chat',2)", rusqlite::ffi::SQLITE_CONSTRAINT_PRIMARYKEY),
+        ("UPDATE sessions SET chat_id = 'missing-chat'", rusqlite::ffi::SQLITE_CONSTRAINT_FOREIGNKEY),
+        ("UPDATE sessions SET agent_type = NULL", rusqlite::ffi::SQLITE_CONSTRAINT_NOTNULL),
+    ] {
+        let error = db.execute(statement, []).unwrap_err();
+        assert_eq!(error.sqlite_error().unwrap().extended_code, code, "{statement}: {error}");
     }
-    let records = [("history-chat", &files[0]), ("foreign-chat", &files[1])].map(|(chat, file)|
-        json!({"chatId":chat,"sessionId":"reused-id","agentType":"omp","cwd":root.path(),"sessionFile":file,"firstRecordedAt":1}));
-    let group = |id| json!({"chatId":id,"firstRecordedAt":1});
-    herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"path","value":files[0]}}));
     let server = start_tui(&config).await;
-    for (groups, sessions) in [(vec![group("history-chat"), group("foreign-chat")], records.as_slice()), (vec![], &records[..1])] {
-        std::fs::write(&config.sessions.history_file, json!({"version":1,"chats":groups,"sessions":sessions}).to_string()).unwrap();
-        let reply = resume(&server, "reused-id", "omp").await;
-        assert_eq!(reply.status, 500, "{}", reply.body);
-        assert_eq!(serde_json::from_str::<Value>(&reply.body).unwrap()["code"], "history-unreadable");
-        assert!(herdr.calls().is_empty(), "a damaged catalog cannot authorize starting a process");
+    for chat in ["foreign-chat", "missing-chat"] {
+        let reply = request_resume(server.addr(), chat_selection(chat, "reused-id", "omp")).await;
+        assert_eq!(reply.status, 404, "{}", reply.body);
+        assert_eq!(serde_json::from_str::<Value>(&reply.body).unwrap()["code"], "unknown-chat");
     }
+    assert!(herdr.calls().is_empty());
+    assert_eq!(common::history_snapshot(&config.data_directory), before);
 }
 
 // A host-reported path can corroborate an exact ID, but the focus must go to
@@ -360,7 +366,7 @@ async fn native_path_matches_saved_id_and_focuses_only_the_admitted_pane() {
     let root = TempDir::new("resume-native-path");
     let herdr = HerdrFixture::new("resume-native-path");
     let config = config(&root, &herdr);
-    history(&config, "pi", "native-one", None);
+    history(&config, root.path(), "pi", "native-one", None);
     let native = root.path().join("native.jsonl");
     std::fs::write(&native, format!("{}\n", json!({"type":"session","id":"native-one","cwd":root.path()}))).unwrap();
     herdr.set_behavior(json!({"default_cwd":root.path(),"native_session":{"agent":"pi","source":"herdr:pi","kind":"path","value":native},"agents":[
@@ -405,12 +411,12 @@ async fn ah20_unavailable_cwd_restores_exact_native_identity_in_configured_defau
             let native = root.path().join("original native.jsonl");
             let native_bytes = format!("{}\n", json!({"type":"session","version":3,"id":"native-fallback-exact","cwd":old}));
             std::fs::write(&native, &native_bytes).unwrap();
-            let history_bytes = format!("  {}\n", json!({"version":1,
+            common::seed_history(&config.data_directory, json!({"version":1,
                 "chats":[{"chatId":"history-chat","memo":"preserve unchanged","firstRecordedAt":123}],
                 "sessions":[{"chatId":"history-chat","sessionId":"native-fallback-exact","sessionName":"Fallback Chat","agentType":kind,
                     "cwd":if scenario == "missing" { Value::Null } else { json!(old) },"sessionFile":native,"firstRecordedAt":123}]
             }));
-            std::fs::write(&config.sessions.history_file, &history_bytes).unwrap();
+            let before = common::history_snapshot(&config.data_directory);
             herdr.set_workspaces(json!([
                 {"workspace_id":"w-original","label":"Original workspace","cwd":root.path(),"worktree":{"checkout_path":root.path().join("different checkout"),"repo_root":root.path()}},
                 {"workspace_id":"w-default","label":"Configured default"},
@@ -430,7 +436,7 @@ async fn ah20_unavailable_cwd_restores_exact_native_identity_in_configured_defau
             let start = calls.iter().find(|c| c["kind"] == "agent_start").unwrap();
             assert_connect_only(start, kind, json!(native));
             assert!(!calls.iter().any(|c| c["kind"] == "agent_prompt"));
-            assert_eq!(std::fs::read(&config.sessions.history_file).unwrap(), history_bytes.as_bytes());
+            assert_eq!(common::history_snapshot(&config.data_directory), before);
             assert_eq!(std::fs::read(&native).unwrap(), native_bytes.as_bytes());
             if scenario == "invalid-actual-cwd" {
                 assert_eq!(response.status, 502, "{body}");
@@ -475,7 +481,7 @@ async fn fallback_registration_keeps_the_original_task_history_directory() {
     let record = json!({"version":1,"chats":[{"chatId":"history-chat","firstRecordedAt":123}],
         "sessions":[{"chatId":"history-chat","sessionId":"resume-existing","sessionName":"Original Task Chat",
             "agentType":"omp","cwd":old,"sourceTaskId":"missing-task","sessionFile":file,"firstRecordedAt":123}]});
-    std::fs::write(&config.sessions.history_file, record.to_string()).unwrap();
+    common::seed_history(&config.data_directory, record.clone());
     herdr.set_workspaces(json!([{"workspace_id":"w-default","label":"bot-playground"}]));
     herdr.set_behavior(json!({"default_cwd":actual,
         "native_session":{"agent":"omp","source":"herdr:omp","kind":"path","value":file}}));
@@ -494,8 +500,7 @@ async fn fallback_registration_keeps_the_original_task_history_directory() {
     assert_eq!(snapshot["sessions"][0]["chatId"], credentials.chat_id);
     assert_eq!(snapshot["sessions"][0]["cwd"], json!(actual));
     assert_eq!(get_over_tcp(server.addr(), "/api/chats/history").await.body, before.body);
-    let saved: Value = serde_json::from_slice(&std::fs::read(&config.sessions.history_file).unwrap()).unwrap();
-    assert_eq!(saved, record);
+    assert_eq!(common::history_snapshot(&config.data_directory), record);
     assert_eq!(std::fs::read_to_string(&file).unwrap(), native);
 }
 
@@ -513,7 +518,7 @@ async fn tui_resume_keeps_the_created_target_independently_of_start_evidence() {
         let config = config(&root, &host);
         let native = root.path().join("selected.jsonl");
         std::fs::write(&native, format!("{}\n", json!({"type":"session","id":"selected","cwd":root.path()}))).unwrap();
-        history(&config, "omp", "selected", Some(&native));
+        history(&config, root.path(), "omp", "selected", Some(&native));
         let mut behavior = fault;
         behavior["native_session"] = json!({"agent":"omp","source":"herdr:omp","kind":"path","value":native});
         host.set_behavior(behavior);
@@ -546,7 +551,7 @@ async fn app_resume_lost_combined_receipt_records_dispatch_without_a_target_or_r
     config.agent_host = crate::common::official_host("app", "bot-playground", app.executable(), app.executable());
     let native = root.path().join("selected.jsonl");
     std::fs::write(&native, format!("{}\n", json!({"type":"session","id":"selected","cwd":root.path()}))).unwrap();
-    history(&config, "pi", "selected", Some(&native));
+    history(&config, root.path(), "pi", "selected", Some(&native));
     let server = TestServer::start_app(herdr_bot::app_with_power_off(&config, Arc::new(NeverPowerOff))).await;
     let pending = tokio::spawn(request_resume(server.addr(), chat_selection("history-chat", "selected", "pi")));
     assert!(common::wait_until(std::time::Duration::from_secs(5), || app.path().join("app-started.jsonl").exists()).await);
@@ -595,7 +600,7 @@ async fn report_app_identity(addr: std::net::SocketAddr, session_id: &str, data:
 // correlated native report and registration establish the restored identity.
 #[tokio::test]
 async fn app_resume_selects_only_the_current_hosts_space_and_directory() {
-    for (scenario, name, original, expected, has_cwd) in [
+    for (scenario, name, other_space, expected, has_cwd) in [
         ("same-end", "bot-playground", Some("native-app-space"), "configured-space", true),
         ("cross-end", "bot-playground", Some("tui:w12"), "configured-space", true),
         ("same-value", "Second configured name", Some("tui:w12"), "configured-space", true),
@@ -618,19 +623,18 @@ async fn app_resume_selects_only_the_current_hosts_space_and_directory() {
             let git = std::process::Command::new("git").args(["init", "--quiet"]).arg(root.path()).output().unwrap();
             assert!(git.status.success(), "{}", String::from_utf8_lossy(&git.stderr));
         }
-        let mut row = json!({"chatId":"history-chat","sessionId":"resume-native","agentType":"pi","cwd":cwd,"firstRecordedAt":123});
-        if let Some(id) = original { row["originalWorkspaceId"] = json!(id); }
-        let bytes = format!("  {}\n", json!({"version":1,"chats":[{"chatId":"history-chat","firstRecordedAt":123}],"sessions":[row]}));
-        std::fs::write(&config.sessions.history_file, &bytes).unwrap();
+        common::seed_history(&config.data_directory, json!({"version":1,
+            "chats":[{"chatId":"history-chat","firstRecordedAt":123}],
+            "sessions":[{"chatId":"history-chat","sessionId":"resume-native","agentType":"pi","cwd":cwd,"firstRecordedAt":123}]
+        }));
         let decoy_name = if name == "bot-playground" { "Second configured name" } else { "bot-playground" };
         let mut spaces = vec![
             json!({"id":"decoy-space", "name":decoy_name, "active":true, "tabs":[]}),
             json!({"id":"configured-space", "name":name, "tabs":[]}),
-            json!({"id":"native-app-space", "name":"Original App", "tabs":[],
-                "worktree":{"checkout_path":cwd, "repo_key":root.path().join(".git")}}),
         ];
-        if scenario == "same-value" {
-            spaces.push(json!({"id":"tui:w12", "name":"Unrelated label", "tabs":[]}));
+        if let Some(id) = other_space {
+            spaces.push(json!({"id":id, "name":"Original App", "tabs":[],
+                "worktree":{"checkout_path":cwd, "repo_key":root.path().join(".git")}}));
         }
         app.set_behavior(json!({"app_transport":{
             "ls":{"spaces":spaces},
@@ -649,7 +653,7 @@ async fn app_resume_selects_only_the_current_hosts_space_and_directory() {
         assert_eq!(before.status, 200);
         let history: Value = serde_json::from_str(&before.body).unwrap();
         assert!(history["sessions"][0]["records"][0].get("originalWorkspaceId").is_none());
-        let upgraded = std::fs::read(&config.sessions.history_file).unwrap();
+        let original = common::history_snapshot(&config.data_directory);
         let offset = app.calls().len();
         let addr = server.addr();
         let pending = tokio::spawn(request_resume(addr, chat_selection("history-chat", "resume-native", "pi")));
@@ -698,7 +702,7 @@ async fn app_resume_selects_only_the_current_hosts_space_and_directory() {
         assert!(common::read_json_lines(&tui.path().join("invocations.jsonl")).is_empty());
         let after = common::get_over_tcp(server.addr(), "/api/chats/history").await;
         assert_eq!(after.body, before.body, "{scenario}");
-        assert_eq!(std::fs::read(&config.sessions.history_file).unwrap(), upgraded);
+        assert_eq!(common::history_snapshot(&config.data_directory), original);
     }
 }
 
@@ -721,10 +725,10 @@ async fn app_original_lookup_fault_never_falls_back_to_a_valid_default() {
         } else {
             json!({"spaces":[{"id":"space-bad"},{"id":"space-default","name":"bot-playground","tabs":[]}]})
         }}}));
-        let bytes = json!({"version":1,"chats":[{"chatId":"history-chat","firstRecordedAt":123}],
+        common::seed_history(&config.data_directory, json!({"version":1,"chats":[{"chatId":"history-chat","firstRecordedAt":123}],
             "sessions":[{"chatId":"history-chat","sessionId":"app-fault","agentType":"pi","cwd":root.path(),
-                "firstRecordedAt":123}]}).to_string();
-        std::fs::write(&config.sessions.history_file, &bytes).unwrap();
+                "firstRecordedAt":123}]}));
+        let original = common::history_snapshot(&config.data_directory);
         let server = TestServer::start_app(herdr_bot::app_with_power_off(&config, Arc::new(NeverPowerOff))).await;
         let before = common::get_over_tcp(server.addr(), "/api/chats/history").await;
         let offset = app.calls().len();
@@ -738,7 +742,7 @@ async fn app_original_lookup_fault_never_falls_back_to_a_valid_default() {
         assert!(common::read_json_lines(&tui.path().join("invocations.jsonl")).is_empty());
         assert!(common::read_json_lines(&core.path().join("invocations.jsonl")).is_empty());
         assert_eq!(common::get_over_tcp(server.addr(), "/api/chats/history").await.body, before.body);
-        assert_eq!(std::fs::read_to_string(&config.sessions.history_file).unwrap(), bytes);
+        assert_eq!(common::history_snapshot(&config.data_directory), original);
     }
 }
 
@@ -801,10 +805,10 @@ async fn app_resume_with_correlated_identity(agent: &str, scenario: &str) {
     let stored: Value = serde_json::from_str(&stored.body).unwrap();
     let native = cwd.join("history-native.jsonl");
     std::fs::write(&native, format!("{}\n", json!({"type":"session","id":"app-owner","cwd":cwd}))).unwrap();
-    let bytes = json!({"version":1,"chats":[{"chatId":"history-chat","firstRecordedAt":123}],
+    common::seed_history(&config.data_directory, json!({"version":1,"chats":[{"chatId":"history-chat","firstRecordedAt":123}],
         "sessions":[{"chatId":"history-chat","sessionId":"app-owner","agentType":agent,"cwd":cwd,"sessionFile":native,
-            "sourceTaskId":stored["tasks"][0]["id"],"firstRecordedAt":123}]}).to_string();
-    std::fs::write(&config.sessions.history_file, &bytes).unwrap();
+            "sourceTaskId":stored["tasks"][0]["id"],"firstRecordedAt":123}]}));
+    let original = common::history_snapshot(&config.data_directory);
     let address = server.addr();
     let before = common::get_over_tcp(address, "/api/chats/history").await;
     assert_eq!(before.status, 200);
@@ -826,7 +830,7 @@ async fn app_resume_with_correlated_identity(agent: &str, scenario: &str) {
         assert_eq!(app.calls().iter().filter(|call| call["kind"] == "tab.new").count(), 1);
         assert!(!app.calls().iter().any(|call| call["kind"] == "pane.focus"));
         assert!(core.calls().iter().all(|call| matches!(call["kind"].as_str(), Some("server status" | "get"))));
-        assert_eq!(std::fs::read_to_string(&config.sessions.history_file).unwrap(), bytes);
+        assert_eq!(common::history_snapshot(&config.data_directory), original);
         return;
     }
     assert_eq!(accepted.status, 200, "{}", accepted.body);
@@ -860,7 +864,7 @@ async fn app_resume_with_correlated_identity(agent: &str, scenario: &str) {
         assert_eq!(result["progress"], json!({"startSubmitted":true,"conversationConfirmed":false,"focused":false}));
         assert_eq!(app.calls().iter().filter(|call| call["kind"] == "tab.new").count(), 1);
         assert!(!app.calls().iter().any(|call| call["kind"] == "pane.focus"));
-        assert_eq!(std::fs::read_to_string(&config.sessions.history_file).unwrap(), bytes);
+        assert_eq!(common::history_snapshot(&config.data_directory), original);
         return;
     }
     let credentials = common::register_launch(address, "app-owner", &report).await;
@@ -927,7 +931,7 @@ async fn app_resume_with_correlated_identity(agent: &str, scenario: &str) {
         assert_eq!(app.calls().iter().filter(|call| call["kind"] == "tab.new").count(), 2);
         assert!(core.calls()[core_offset..].iter().all(|call| call["kind"] == "server status" || call["kind"] == "get" && call["data"] == "t28"), "{scenario}");
         assert!(common::read_json_lines(&tui.path().join("invocations.jsonl")).is_empty());
-        assert_eq!(std::fs::read_to_string(&config.sessions.history_file).unwrap(), bytes);
+        assert_eq!(common::history_snapshot(&config.data_directory), original);
         return;
     }
 
@@ -942,7 +946,7 @@ async fn app_resume_with_correlated_identity(agent: &str, scenario: &str) {
     assert_eq!(core.calls().len(), core_calls);
     assert!(common::read_json_lines(&tui.path().join("invocations.jsonl")).is_empty());
     assert_eq!(common::get_over_tcp(address, "/api/chats/history").await.body, before.body);
-    assert_eq!(std::fs::read_to_string(&config.sessions.history_file).unwrap(), bytes);
+    assert_eq!(common::history_snapshot(&config.data_directory), original);
 }
 
 #[tokio::test]
@@ -974,7 +978,8 @@ async fn exact_worktree_metadata_proves_main_root_before_default_cwd_fallback() 
         else { add_checkout(&main, &root.path().join("different checkout")); }
         if proof == "ambiguous" { add_checkout(&other, &old); }
         config.sessions.default_resume_directory = Some(fallback.clone());
-        config.zones.registry_file = root.path().join("zones.json");
+        config.zones.registry_file = config.data_directory.join("zones.json");
+        std::fs::create_dir_all(&config.data_directory).unwrap();
         std::fs::write(&config.zones.registry_file, json!({"zones":[
             {"id":"repo","path":main},{"id":"other","path":other},{"id":"original-zone","path":rebound}
         ]}).to_string()).unwrap();
@@ -982,11 +987,11 @@ async fn exact_worktree_metadata_proves_main_root_before_default_cwd_fallback() 
         std::fs::write(&file, format!("{}\n", json!({"type":"session","id":"selected","cwd":old}))).unwrap();
         let options = json!({"agent":"pi","taskType":"normal","role":"standalone","zoneId":"original-zone",
             "trigger":{"model":"default","thinking":"default","prompt":"must not replay"},"providerModel":null,"suite":null});
-        std::fs::write(&config.sessions.history_file, json!({"version":1,
+        common::seed_history(&config.data_directory, json!({"version":1,
             "chats":[{"chatId":"history-chat","firstRecordedAt":1}],
             "sessions":[{"chatId":"history-chat","sessionId":"selected","agentType":"pi","cwd":old,
                 "sessionFile":file,"firstRecordedAt":1,"launchOptions":options}]
-        }).to_string()).unwrap();
+        }));
         herdr.set_workspaces(json!([
             {"workspace_id":"w-main","label":"main","worktree":{"checkout_path":old,"repo_key":main.join(".git")}},
             {"workspace_id":"w-default","label":"bot-playground"}
@@ -1023,11 +1028,11 @@ async fn ah20_verified_header_preserves_the_selected_directory_across_resumes() 
     let file = root.path().join("selected.jsonl");
     std::fs::create_dir(&header).unwrap();
     std::fs::write(&file, format!("{}\n", json!({"type":"session","id":"selected","cwd":header}))).unwrap();
-    std::fs::write(&config.sessions.history_file, json!({"version":1,
+    common::seed_history(&config.data_directory, json!({"version":1,
         "chats":[{"chatId":"history-chat","firstRecordedAt":1}],
         "sessions":[{"chatId":"history-chat","sessionId":"selected","agentType":"omp",
             "cwd":original,"sessionFile":file,"firstRecordedAt":1}]
-    }).to_string()).unwrap();
+    }));
     herdr.set_behavior(json!({"native_session":{"agent":"omp","source":"herdr:omp","kind":"path","value":file}}));
     let server = start_tui(&config).await;
     let before = get_over_tcp(server.addr(), "/api/chats/history").await.body;
@@ -1065,11 +1070,11 @@ async fn ah20_missing_default_refuses_before_contacting_the_host() {
     let missing = root.path().join("deleted checkout");
     let native = root.path().join("selected.jsonl");
     std::fs::write(&native, format!("{}\n", json!({"type":"session","id":"no-directory","cwd":missing}))).unwrap();
-    std::fs::write(&config.sessions.history_file, json!({"version":1,
+    common::seed_history(&config.data_directory, json!({"version":1,
         "chats":[{"chatId":"history-chat","firstRecordedAt":123}],
         "sessions":[{"chatId":"history-chat","sessionId":"no-directory","agentType":"pi","cwd":missing,
             "sessionFile":native,"firstRecordedAt":123}]
-    }).to_string()).unwrap();
+    }));
     herdr.set_behavior(json!({"default_cwd":root.path(),
         "native_session":{"agent":"pi","source":"herdr:pi","kind":"id","value":"no-directory"}}));
     let server = start_tui(&config).await;
@@ -1084,16 +1089,16 @@ async fn ah20_missing_default_refuses_before_contacting_the_host() {
     assert!(!herdr.path().join("started.jsonl").exists());
 }
 
-fn launched_history(config: &herdr_bot::Config, kind: &str, id: &str, origin: Option<Value>) {
+fn launched_history(config: &herdr_bot::Config, cwd: &Path, kind: &str, id: &str, origin: Option<Value>) {
     let mut options = json!({"agent":kind,"taskType":"normal","role":"standalone",
         "trigger":{"model":"default","thinking":"default","prompt":""},"providerModel":null,"suite":null});
     if let Some(origin) = origin { options["origin"] = origin; }
-    std::fs::write(&config.sessions.history_file, json!({"version":1,
+    common::seed_history(&config.data_directory, json!({"version":1,
         "chats":[{"chatId":"history-chat","firstRecordedAt":123}],
         "sessions":[{"chatId":"history-chat","sessionId":id,"sessionName":"Same name","agentType":kind,
-            "cwd":config.sessions.history_file.parent(),"firstRecordedAt":123,
+            "cwd":cwd,"firstRecordedAt":123,
             "sourceTaskId":"task-source","launchOptions":options}]
-    }).to_string()).unwrap();
+    }));
 }
 
 #[tokio::test]
@@ -1101,8 +1106,8 @@ async fn legacy_delegation_ledger_without_claim_id_does_not_block_resume() {
     let root = TempDir::new("legacy delegation ledger");
     let herdr = HerdrFixture::new("legacy delegation ledger");
     let config = config(&root, &herdr);
-    launched_history(&config, "pi", "native-one", None);
-    std::fs::write(config.sessions.history_file.with_extension("delegations.json"),
+    launched_history(&config, root.path(), "pi", "native-one", None);
+    std::fs::write(config.data_directory.join("session-history.delegations.json"),
         json!([{"id":"bc-legacy","chatId":"another-chat"}]).to_string()).unwrap();
     herdr.set_behavior(json!({"native_session":{"agent":"pi","source":"herdr:pi","kind":"id","value":"native-one"}}));
     let server = start_tui(&config).await;
@@ -1118,8 +1123,8 @@ async fn unreadable_delegation_ledger_degrades_restore_instead_of_blocking_it() 
     let root = TempDir::new("unreadable delegation ledger");
     let herdr = HerdrFixture::new("unreadable delegation ledger");
     let config = config(&root, &herdr);
-    launched_history(&config, "pi", "native-one", None);
-    std::fs::write(config.sessions.history_file.with_extension("delegations.json"), "[{").unwrap();
+    launched_history(&config, root.path(), "pi", "native-one", None);
+    std::fs::write(config.data_directory.join("session-history.delegations.json"), "[{").unwrap();
     herdr.set_behavior(json!({"native_session":{"agent":"pi","source":"herdr:pi","kind":"id","value":"native-one"}}));
     let server = start_tui(&config).await;
     let reply = resume(&server, "native-one", "pi").await;
@@ -1136,8 +1141,8 @@ async fn recorded_task_origin_never_consults_the_delegation_ledger() {
     let root = TempDir::new("recorded task origin");
     let herdr = HerdrFixture::new("recorded task origin");
     let config = config(&root, &herdr);
-    launched_history(&config, "pi", "native-one", Some(json!({"kind":"task"})));
-    std::fs::write(config.sessions.history_file.with_extension("delegations.json"), "[{").unwrap();
+    launched_history(&config, root.path(), "pi", "native-one", Some(json!({"kind":"task"})));
+    std::fs::write(config.data_directory.join("session-history.delegations.json"), "[{").unwrap();
     herdr.set_behavior(json!({"native_session":{"agent":"pi","source":"herdr:pi","kind":"id","value":"native-one"}}));
     let server = start_tui(&config).await;
     let reply = resume(&server, "native-one", "pi").await;

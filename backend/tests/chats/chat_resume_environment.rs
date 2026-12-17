@@ -1,4 +1,4 @@
-//! Public HTTP, isolated files across server restarts, and the production Herdr
+//! Public HTTP, isolated runtime data across server restarts, and the production Herdr
 //! CLI adapter. The fixture proves submitted argv and managed admission, not
 //! native extension loading by an installed agent.
 #[path = "../common/mod.rs"]
@@ -36,10 +36,12 @@ impl Panel {
 impl Drop for Panel {
     fn drop(&mut self) { let _ = self.child.kill(); let _ = self.child.wait(); }
 }
-fn configure(root: &Path, herdr: &HerdrFixture) {
+fn configure(root: &Path, herdr: &HerdrFixture) -> PathBuf {
+    let data_directory = root.join("runtime");
     herdr.set_workspaces(json!([{"workspace_id":"w-target","label":root.file_name().unwrap().to_str().unwrap()}]));
     fs::write(root.join("panel.toml"), format!(r#"core.server.listen_addr = '127.0.0.1:0'
 core.node = 'node'
+core.roots.data = '{}'
 [operations.start]
 script = 'unused.bat'
 working_directory = '.'
@@ -52,16 +54,13 @@ enabled = false
 active = 'tui'
 implementations.tui.entry = '{}'
 implementations.tui.config = {{ workspace_name = 'bot-playground', executable = '{}' }}
-[zones]
-registry_file = 'zones.json'
 [tasks]
 storage_file = 'tasks.json'
 metadata_file = 'options.toml'
 [suites]
 directory = 'suites'
-[sessions]
-history_file = 'history.json'
-"#, std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("agent-host/herdr-tui/index.mts").display(), herdr.executable().display())).unwrap();
+"#, data_directory.display(), std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("agent-host/herdr-tui/index.mts").display(), herdr.executable().display())).unwrap();
+    data_directory
 }
 fn catalog(root: &Path, agent: &str, revision: &str, trigger: bool) {
     let mut text = format!("{}[[agents]]\nid = '{agent}'\nlabel = 'Agent'\n[[models]]\nid = 'default'\nlabel = 'Default'\n", if trigger { "" } else { "skills = []\n" });
@@ -172,7 +171,7 @@ async fn restore_uses_frozen_model_and_suite_id_with_current_resources() {
     for agent in ["pi","omp"] {
         let root = TempDir::new("source latest environment");
         let herdr = HerdrFixture::new("source latest environment herdr");
-        configure(root.path(),&herdr);
+        let data_directory = configure(root.path(),&herdr);
         catalog(root.path(),agent,"old",true);
         let write_entry = |id: &str, entry: &str| {
             let mut definition = json!({"name":id,"harness":agent,"skills":["native skill", "${cwd}/absent", "${cwd}"],"extensions":[entry]});
@@ -241,13 +240,12 @@ async fn restore_uses_frozen_model_and_suite_id_with_current_resources() {
 
         let legacy_id = "native-legacy-current-task";
         let legacy_file = native(root.path(), &herdr, agent, legacy_id);
-        let history_file = root.path().join("history.json");
-        let mut rows: Value = serde_json::from_slice(&fs::read(&history_file).unwrap()).unwrap();
+        let mut rows = common::history_snapshot(&data_directory);
         rows["chats"].as_array_mut().unwrap().push(json!({"chatId":"legacy-with-source","firstRecordedAt":123}));
         rows["sessions"].as_array_mut().unwrap().push(json!({"chatId":"legacy-with-source","sessionId":legacy_id,
             "sessionName":"Legacy","agentType":agent,"cwd":root.path(),"sessionFile":legacy_file,"firstRecordedAt":123,
             "sourceTaskId":id}));
-        fs::write(history_file, json!(rows).to_string()).unwrap();
+        common::seed_history(&data_directory, rows);
         let offset = herdr.calls().len();
         let legacy = post(&panel, "/api/chats/resume", chat_selection("legacy-with-source", legacy_id, agent)).await;
         assert_eq!(legacy["outcome"], "restored");
@@ -262,7 +260,7 @@ async fn restore_uses_frozen_model_and_suite_id_with_current_resources() {
 async fn manual_agent_and_suite_overrides_survive_switch_and_restart() {
     let root = TempDir::new("manual launch options restart");
     let herdr = HerdrFixture::new("manual launch options herdr");
-    configure(root.path(), &herdr);
+    let data_directory = configure(root.path(), &herdr);
     catalog(root.path(), "omp", "saved", true);
     let suites = root.path().join("suites");
     common::write_suite(&suites, "saved-omp", json!({"name":"Saved","harness":"omp"}));
@@ -303,7 +301,6 @@ async fn manual_agent_and_suite_overrides_survive_switch_and_restart() {
     assert_eq!(serde_json::from_str::<Value>(&invalid.body).unwrap()["code"], "task-suite-invalid");
     assert!(herdr.calls().is_empty());
 
-    let history_path = root.path().join("history.json");
     let raw = "  \t保留\r\n\n  ";
     let mut primary = None;
     for (index, (session, input, suite, send)) in [
@@ -330,7 +327,7 @@ async fn manual_agent_and_suite_overrides_survive_switch_and_restart() {
         assert_eq!(args.contains(&json!(pi_extension)), suite.is_some());
         let chat = herdr.chat_registration(session);
         assert_eq!(done["chatId"], chat.chat_id);
-        let rows: Value = serde_json::from_slice(&fs::read(&history_path).unwrap()).unwrap();
+        let rows = common::history_snapshot(&data_directory);
         let row = rows["sessions"].as_array().unwrap().iter().find(|row| row["chatId"] == chat.chat_id).unwrap();
         assert_eq!(row["sourceTaskId"], source);
         assert_eq!(done["inputSubmitted"], send);
@@ -357,9 +354,8 @@ async fn manual_agent_and_suite_overrides_survive_switch_and_restart() {
     let removed = request_json_over_tcp(panel.addr, "DELETE", &format!("/api/tasks/{source}"), None).await;
     assert_eq!(removed.status, 200, "{}", removed.body);
     drop(panel);
-    let before = fs::read(&history_path).unwrap();
-    let catalog: Value = serde_json::from_slice(&before).unwrap();
-    let rows: Vec<_> = catalog["sessions"].as_array().unwrap().iter().filter(|row| row["chatId"] == chat.chat_id).collect();
+    let before = common::history_snapshot(&data_directory);
+    let rows: Vec<_> = before["sessions"].as_array().unwrap().iter().filter(|row| row["chatId"] == chat.chat_id).collect();
     assert_eq!(rows.len(), 2);
     assert_eq!(rows.iter().find(|row| row["sessionId"] == "native-raw-options").unwrap()["launchOptions"], expected);
     assert!(rows.iter().find(|row| row["sessionId"] == "native-options-next").unwrap().get("launchOptions").is_none());
@@ -379,7 +375,7 @@ async fn manual_agent_and_suite_overrides_survive_switch_and_restart() {
         "--no-extensions","--extension",root.path().join("pi-fixed-effective.ts"),"--extension",root.path().join("pi-b-effective.ts"),
         "--extension",root.path().join("pi-connect-bot-effective.ts"),"--session",file])));
     assert!(!calls[offset..].iter().any(|call| call["kind"] == "connect_input" || call["kind"] == "agent_input"));
-    assert_eq!(fs::read(&history_path).unwrap(), before);
+    assert_eq!(common::history_snapshot(&data_directory), before);
 }
 
 // Task optional selection was removed at the Suite cutover; invalid legacy
@@ -689,7 +685,7 @@ async fn missing_source_and_deleted_task_load_only_connect_bot_without_guessing(
         for scenario in ["migrated", "external", "deleted"] {
             let root = TempDir::new("native discovery");
             let herdr = HerdrFixture::new("native discovery herdr");
-            configure(root.path(), &herdr);
+            let data_directory = configure(root.path(), &herdr);
             catalog(root.path(), agent, "discovery", true);
             let file = native(root.path(), &herdr, agent, "native-discovery-full-001");
             let panel = Panel::start(root.path(), &herdr);
@@ -709,13 +705,13 @@ async fn missing_source_and_deleted_task_load_only_connect_bot_without_guessing(
                     assert_eq!(reply.status, 200, "{}", reply.body);
                     post(&panel, "/api/tasks", task(agent, "Same name")).await;
                 }
-                fs::write(root.path().join("history.json"), json!({"version":1,
+                common::seed_history(&data_directory, json!({"version":1,
                     "chats":[{"chatId":"migrated-chat","firstRecordedAt":123}],"sessions":[record]
-                }).to_string()).unwrap();
+                }));
                 "migrated-chat".to_owned()
             };
             drop(panel);
-            let before = fs::read(root.path().join("history.json")).unwrap();
+            let before = common::history_snapshot(&data_directory);
             let panel = Panel::start(root.path(), &herdr);
             let offset = herdr.calls().len();
             let result = post(&panel, "/api/chats/resume", chat_selection(&chat_id, id, agent)).await;
@@ -736,29 +732,26 @@ async fn missing_source_and_deleted_task_load_only_connect_bot_without_guessing(
                 json!(["--extension",root.path().join(format!("{agent}-connect-bot-discovery.ts")),
                     if agent == "omp" { "--resume" } else { "--session" }, file]), "{agent}/{scenario}");
             assert!(!calls[offset..].iter().any(|c| c["kind"] == "connect_input"));
-            assert_eq!(fs::read(root.path().join("history.json")).unwrap(), before);
+            assert_eq!(common::history_snapshot(&data_directory), before);
         }
     }
 }
 
-// Public reads must not initialize or enrich storage. The migrated fixture
-// has no source, no name_from_zone, and no Task or zone files.
-// Compare bytes AND modification time across requests and actual process restarts;
+// Restart and read history without inferring a source or refreshing names from Herdr.
+// SQLite's data_version also detects writes that leave the projected rows unchanged.
 #[tokio::test]
 async fn history_reads_are_independent_of_herdr_without_persistent_enrichment() {
     let root = TempDir::new("history read integrity");
     let herdr = HerdrFixture::new("history read integrity herdr");
-    configure(root.path(), &herdr);
+    let data_directory = configure(root.path(), &herdr);
     catalog(root.path(), "pi", "read-only", true);
     let catalog_bytes = fs::read(root.path().join("options.toml")).unwrap();
-    let history_file = root.path().join("history.json");
-    let bytes = serde_json::to_vec_pretty(&json!({"version":1,
+    common::seed_history(&data_directory, json!({"version":1,
         "chats":[{"chatId":"migrated-independent-chat","firstRecordedAt":123,"memo":"  unchanged\n备注  "}],
         "sessions":[{"chatId":"migrated-independent-chat","sessionId":"native-independent-001","sessionName":"Same name",
             "agentType":"pi","cwd":root.path(),"firstRecordedAt":123}]
-    })).unwrap();
-    fs::write(&history_file, &bytes).unwrap();
-    let modified = fs::metadata(&history_file).unwrap().modified().unwrap();
+    }));
+    let before = common::history_snapshot(&data_directory);
     for label in [Some("Original name"), Some("Renamed live name"), None] {
         herdr.set_workspaces(json!([
             {"workspace_id":"w-stable", "label":label.unwrap_or("Name lookup unavailable")},
@@ -766,6 +759,9 @@ async fn history_reads_are_independent_of_herdr_without_persistent_enrichment() 
         ]));
         herdr.set_behavior(json!({"fail_workspace_list":label.is_none()}));
         let panel = Panel::start(root.path(), &herdr);
+        let db = rusqlite::Connection::open(data_directory.join("herdr-bot.db")).unwrap();
+        let data_version = || db.query_row("PRAGMA data_version", [], |row| row.get::<_, i64>(0)).unwrap();
+        let version = data_version();
         for _ in 0..3 {
             let view = read(&panel, "/api/chats/history").await;
             let row = &view["sessions"][0];
@@ -775,19 +771,23 @@ async fn history_reads_are_independent_of_herdr_without_persistent_enrichment() 
             assert!(row["records"][0].get("originalWorkspaceName").is_none());
             assert_eq!(row["memo"], "  unchanged\n备注  ");
             assert!(row["records"][0].get("sourceTaskId").is_none());
-            assert_eq!(fs::read(&history_file).unwrap(), bytes);
-            assert_eq!(fs::metadata(&history_file).unwrap().modified().unwrap(), modified);
+            assert_eq!(common::history_snapshot(&data_directory), before);
+            assert_eq!(data_version(), version);
             assert_eq!(fs::read(root.path().join("options.toml")).unwrap(), catalog_bytes);
-            for absent in ["tasks.json", "zones.json"] {
-                assert!(!root.path().join(absent).exists(), "read initialized {absent}");
-            }
+            assert!(!root.path().join("tasks.json").exists());
+            assert!(!data_directory.join("zones.json").exists());
         }
         drop(panel);
     }
-    fs::remove_file(&history_file).unwrap();
-    let panel = Panel::start(root.path(), &herdr);
+    let empty_root = TempDir::new("empty history read");
+    let empty_data = configure(empty_root.path(), &herdr);
+    catalog(empty_root.path(), "pi", "empty", true);
+    let panel = Panel::start(empty_root.path(), &herdr);
+    assert!(empty_data.join("herdr-bot.db").is_file());
     assert_eq!(read(&panel, "/api/chats/history").await["total"], 0);
-    assert!(!history_file.exists(), "empty history read initialized persistence");
+    let empty = common::history_snapshot(&empty_data);
+    assert_eq!(empty["chats"], json!([]));
+    assert_eq!(empty["sessions"], json!([]));
 }
 
 #[tokio::test]
@@ -795,7 +795,7 @@ async fn cwd_skills_use_the_selected_resume_directory_even_when_the_header_diffe
     for agent in ["pi", "omp"] {
         let root = TempDir::new("resume project skills");
         let herdr = HerdrFixture::new("resume project skill arguments");
-        configure(root.path(), &herdr);
+        let data_directory = configure(root.path(), &herdr);
         herdr.set_workspaces(json!([{"workspace_id":"w-target", "label":"bot-playground"}]));
         catalog(root.path(), agent, "current", true);
         let member = root.path().join("member");
@@ -813,11 +813,11 @@ async fn cwd_skills_use_the_selected_resume_directory_even_when_the_header_diffe
         preset["suite"] = json!("project");
         let saved = post(&panel, "/api/tasks", preset).await;
         let id = saved["tasks"][0]["id"].as_str().unwrap();
-        fs::write(root.path().join("history.json"), json!({"version":1,
+        common::seed_history(&data_directory, json!({"version":1,
             "chats":[{"chatId":"project-chat","firstRecordedAt":1}],
             "sessions":[{"chatId":"project-chat","sessionId":session,"agentType":agent,"cwd":member,
                 "sessionFile":file,"firstRecordedAt":1,"sourceTaskId":id}]
-        }).to_string()).unwrap();
+        }));
         for cwd in [&member, root.path()] {
             let offset = herdr.calls().len();
             let result = post(&panel, "/api/chats/resume", chat_selection("project-chat", session, agent)).await;
@@ -841,7 +841,7 @@ async fn cwd_skills_use_the_selected_resume_directory_even_when_the_header_diffe
 async fn resume_rejects_unavailable_declared_suite_resources_before_starting() {
     let root = TempDir::new("unavailable declared suite resource");
     let herdr = HerdrFixture::new("unavailable suite herdr");
-    configure(root.path(), &herdr);
+    let data_directory = configure(root.path(), &herdr);
     catalog(root.path(), "omp", "valid", true);
     let package = common::write_suite(&root.path().join("suites"), "selected-omp", json!({
         "name":"Selected", "harness":"omp", "extensions":["declared-available.ts"]
@@ -860,8 +860,7 @@ async fn resume_rejects_unavailable_declared_suite_resources_before_starting() {
     history(&panel, 1).await;
     let chat = herdr.chat_registration(session);
     unregister(&panel, &chat).await;
-    let history_path = root.path().join("history.json");
-    let before = fs::read(&history_path).unwrap();
+    let before = common::history_snapshot(&data_directory);
     fs::remove_file(&entry).unwrap();
     let dap = package.join("dap.json");
     fs::write(&dap, r#"{"adapters":false}"#).unwrap();
@@ -874,7 +873,7 @@ async fn resume_rejects_unavailable_declared_suite_resources_before_starting() {
     assert_eq!(response["code"], "task-suite-invalid", "{response}");
     assert!(response["target"].is_null(), "{response}");
     assert!(!calls[offset..].iter().any(|c| matches!(c["kind"].as_str(), Some("tab_create" | "agent_start" | "agent_prompt"))), "{calls:?}");
-    assert_eq!(fs::read(&history_path).unwrap(), before);
+    assert_eq!(common::history_snapshot(&data_directory), before);
 
     fs::remove_file(dap).unwrap();
     let restored = post(&panel, "/api/chats/resume", chat.selection(session, "omp")).await;
@@ -884,7 +883,7 @@ async fn resume_rejects_unavailable_declared_suite_resources_before_starting() {
     let start = calls[offset..].iter().find(|call| call["kind"] == "agent_start").unwrap();
     let args = start["args"].as_array().unwrap();
     assert!(args.windows(2).any(|pair| pair == [json!("--extension"), json!(entry)]), "{args:?}");
-    assert_eq!(fs::read(history_path).unwrap(), before);
+    assert_eq!(common::history_snapshot(&data_directory), before);
 }
 
 // New Chats ignore broken source Task storage but require a valid selected
@@ -896,7 +895,7 @@ async fn resume_distinguishes_snapshot_failures_from_legacy_degradation() {
             let legacy = mechanism.ends_with("-legacy");
             let root = TempDir::new("resume storage failures");
             let herdr = HerdrFixture::new("resume storage failure herdr");
-            configure(root.path(), &herdr);
+            let data_directory = configure(root.path(), &herdr);
             catalog(root.path(), agent, "failures", true);
             let id = "native-error-full-001";
             let file = native(root.path(), &herdr, agent, id);
@@ -917,18 +916,12 @@ async fn resume_distinguishes_snapshot_failures_from_legacy_degradation() {
             create(&panel, zone, source).await;
             history(&panel, 1).await;
             let preview = post(&panel,"/api/chats/preview",json!({"zone":zone,"taskId":source})).await;
-            let path = root.path().join("history.json");
-            let history_bytes = fs::read(&path).unwrap();
-            let mut rows: Value = serde_json::from_slice(&history_bytes).unwrap();
-            assert_eq!(rows["sessions"][0]["sourceTaskId"], source);
-            let history_bytes = if legacy {
-                rows["sessions"][0].as_object_mut().unwrap().remove("launchOptions").unwrap();
-                let legacy = serde_json::to_vec(&rows).unwrap();
-                fs::write(&path, &legacy).unwrap();
-                legacy
-            } else {
-                history_bytes
-            };
+            let mut before = common::history_snapshot(&data_directory);
+            assert_eq!(before["sessions"][0]["sourceTaskId"], source);
+            if legacy {
+                before["sessions"][0].as_object_mut().unwrap().remove("launchOptions").unwrap();
+                common::seed_history(&data_directory, before.clone());
+            }
             let chat = herdr.chat_registration(id);
             unregister(&panel, &chat).await;
             let connect = root.path().join(format!("{agent}-connect-bot-failures.ts"));
@@ -1008,7 +1001,7 @@ async fn resume_distinguishes_snapshot_failures_from_legacy_degradation() {
             let rejected = post_json_over_tcp(panel.addr, "/api/chats", &json!({"zone":zone,"taskId":source,"chatNo":preview["chatNo"],"input":"do not start"}).to_string()).await;
             assert!(rejected.status >= 400, "new Chat must not use Resume fallback: {}", rejected.body);
             assert_eq!(herdr.calls().len(), offset);
-            assert_eq!(fs::read(root.path().join("history.json")).unwrap(), history_bytes);
+            assert_eq!(common::history_snapshot(&data_directory), before);
             if mechanism.ends_with("unreadable") {
                 assert!(affected.is_dir());
                 assert_eq!(fs::read_to_string(affected.join("preserve.txt")).unwrap(), "do not repair this directory");

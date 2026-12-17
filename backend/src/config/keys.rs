@@ -20,6 +20,28 @@ const PATH_FIELDS: [&str; 3] = [
     "core.chat.toolkit", "core.operations.streaming", "features.cleanup.temp",
 ];
 
+/// Check each source before merging so an override cannot hide a retired key.
+pub(crate) fn parse(raw: &str) -> Result<Table> {
+    let table: Table = toml::from_str(raw)?;
+    for key in [
+        "data_directory",
+        "sessions.history_file",
+        "zones.registry_file",
+        "scheduler.run_directory",
+        "core.roots.suite_resources",
+        "suites.generated_directory",
+        "core.chat.pi-durable.data_directory",
+    ] {
+        let mut parts = key.split('.');
+        if let Some(value) = table.get(parts.next().unwrap())
+            && parts.try_fold(value, |value, name| value.get(name)).is_some()
+        {
+            bail!("配置键 {key} 已移除，请核对运行数据位置并仅使用 core.roots.data");
+        }
+    }
+    Ok(table)
+}
+
 fn take(table: &mut Table, path: &str) -> Result<Option<Value>> {
     let Some((head, tail)) = path.split_once('.') else { return Ok(table.remove(path)); };
     let Some(value) = table.get_mut(head) else { return Ok(None); };
@@ -89,7 +111,7 @@ pub(super) fn source_key(key: &str) -> String {
     key.to_owned()
 }
 
-pub(super) fn from_runtime(mut table: Table) -> Table {
+pub(super) fn from_runtime(mut table: Table, data_directory: Value) -> Table {
     if table.contains_key("node") && let Some(Value::Table(durable)) = table.get_mut("pi_durable") {
         durable.remove("node");
     }
@@ -112,5 +134,6 @@ pub(super) fn from_runtime(mut table: Table) -> Table {
             }
         }
     }
+    put(&mut table, "core.roots.data", data_directory);
     table
 }

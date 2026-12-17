@@ -114,7 +114,7 @@ async fn releases_real_tool_tree_after_unconfirmed_abort_without_stopping_siblin
     assert_eq!(retained["abortFailure"]["code"], "orchestrate-abort-unconfirmed");
     assert_eq!(unsafe { WaitForSingleObject(tool.0.as_raw_handle(), 0) }, WAIT_TIMEOUT);
 
-    let storage = fixture.path("local/sqlite-root").join(a_id);
+    let storage = fixture.durable_root().join(a_id);
     let metadata = fs::read(storage.join("chat.json")).unwrap();
     let release = operate(&server, a_id, &a["runId"], "release").await;
     assert_eq!(release.status, 200, "{}", release.body);

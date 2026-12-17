@@ -19,8 +19,7 @@ use serde_json::{Value, json};
 fn config_with_registry_and_limit(registry: &Path, preview_limit: u64) -> herdr_bot::Config {
     let fixtures = common::repo_fixtures_dir();
     let script = fixtures.join("operations").join("success.bat");
-    let operations = fixtures.join("operations");
-    let mut config = common::config(&script, &operations);
+    let mut config = common::config(&script, registry.parent().unwrap());
     config.zones.registry_file = registry.to_path_buf();
     config.zones.preview_limit_bytes =
         herdr_bot::config::PreviewLimitBytes::new(preview_limit).expect("测试上限必须合法");
@@ -724,7 +723,7 @@ async fn external_deletion_and_root_replacement_are_explicit_errors() {
     let replaced_root = dir.path().join("replaced-root");
     fs::create_dir_all(&replaced_root).expect("创建待替换根");
     fs::write(replaced_root.join("inside.txt"), "inside").unwrap();
-    let replaced_registry = dir.path().join("replaced-zones.json");
+    let replaced_registry = dir.path().join("replaced/zones.json");
     let replaced_server = TestServer::start(&config_with_registry(&replaced_registry)).await;
     register(&replaced_server, &replaced_root).await;
 

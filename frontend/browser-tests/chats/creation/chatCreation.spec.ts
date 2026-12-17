@@ -7,6 +7,7 @@ import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
 
 import { confirmChatAdmission, fixtureChatConnection, registerChat, startServer, writeSuite, type E2EServer } from '../../support/support'
+import { historySnapshot } from '../../support/history'
 import { zoneRowFor } from '../../support/ui'
 
 const TASK = {
@@ -250,17 +251,14 @@ test('AH19 Chat 单次切换 agent 和 Suite 后保存实际启动选项，不�
     agent_kind: 'pi', args: expect.arrayContaining(['openai-codex/gpt-6.3-astra', 'minimal', entrypoint]),
   })])
 
-  const historyFile = path.join(root, 'session-history.json')
-  const history = JSON.parse(fs.readFileSync(historyFile, 'utf8'))
-  expect(history.sessions).toEqual([expect.objectContaining({
-    launchTitle: '审查 · pi', agentType: 'pi', sourceTaskId: task.id,
-    launchOptions: expect.objectContaining({
-      agent: 'pi', suite: 'pi-launch', taskType: 'normal', role: 'standalone',
-      input, zoneId: zones.normal, chatNameRule: '{task.name} · {agent}',
-      providerModel: 'openai-codex/gpt-6.3-astra',
-      trigger: { model: 'gpt-6.3-astra', thinking: 'minimal', skill: 'code-review', prompt: '固定 prompt' },
-    }),
-  })])
+  const { sessions } = historySnapshot(server)
+  expect(sessions).toMatchObject([{ launch_title: '审查 · pi', agent_type: 'pi', source_task_id: task.id }])
+  expect(JSON.parse(sessions[0].launch_options as string)).toEqual(expect.objectContaining({
+    agent: 'pi', suite: 'pi-launch', taskType: 'normal', role: 'standalone',
+    input, zoneId: zones.normal, chatNameRule: '{task.name} · {agent}',
+    providerModel: 'openai-codex/gpt-6.3-astra',
+    trigger: { model: 'gpt-6.3-astra', thinking: 'minimal', skill: 'code-review', prompt: '固定 prompt' },
+  }))
   expect((await server.getTasks()).tasks).toEqual(tasksBefore.tasks)
   expect(fs.readFileSync(server.storageFile)).toEqual(taskFileBefore)
 })

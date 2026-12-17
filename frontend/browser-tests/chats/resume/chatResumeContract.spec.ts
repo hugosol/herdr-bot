@@ -1,12 +1,13 @@
 import { expect, test } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
-import { fixtureChatConnection, historyCatalog, historyChat, registerChat, retireChat, startServer, type E2EServer } from '../../support/support'
+import { fixtureChatConnection, registerChat, retireChat, startServer, type E2EServer } from '../../support/support'
+import { historyChat, historySnapshot, seedHistory } from '../../support/history'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
 
-// Approved S1/S2/S3; P21/P22. Independent old-format identities include a
+// Approved S1/S2/S3; P21/P22. Independent native identities include a
 // same-name/same-cwd decoy and the other agent. A resume writer or a register
 // deduplicator keyed by display name would corrupt this literal set. Keep the
 // real disk, shipped process restart, page and HTTP path in the exercised path;
@@ -55,14 +56,14 @@ for (const kind of ['pi', 'omp'] as const) {
     const selected = kind === 'pi' ? 'pi-contract-old-001' : 'omp-contract-old-002'
     const nativeBytes = `${JSON.stringify({ type: 'session', version: 3, id: selected, cwd })}\n${JSON.stringify({ type: 'message', id: 'known-history', message: { role: 'user', content: 'Dedicated history marker; no new input permitted.' } })}\n`
     fs.writeFileSync(native, nativeBytes)
-    const historyFile = path.join(root, 'session-history.json')
     const records = [
       historyChat({ sessionId: 'pi-contract-old-001', agentType: 'pi', sessionName: 'Same historical name', cwd, firstRecordedAt: 123, ...(kind === 'pi' ? { sessionFile: native } : {}) }),
       historyChat({ sessionId: 'omp-contract-old-002', agentType: 'omp', sessionName: 'Same historical name', cwd, firstRecordedAt: 456, ...(kind === 'omp' ? { sessionFile: native } : {}) }),
       historyChat({ sessionId: 'same-name-different-native-003', agentType: kind, sessionName: 'Same historical name', cwd, firstRecordedAt: 789 }),
     ]
     const chatId = `chat-${selected}`
-    fs.writeFileSync(historyFile, JSON.stringify(historyCatalog(records)))
+    seedHistory(server, records)
+    const before = historySnapshot(server)
     await server.restart()
     const readHistory = async () => {
       const reply = await fetch(`${server!.baseURL}/api/chats/history`)
@@ -96,7 +97,7 @@ for (const kind of ['pi', 'omp'] as const) {
     expect(JSON.parse(fs.readFileSync(path.join(root, 'herdr', 'focused.json'), 'utf8')).pane_id).toBe(started.pane_id)
     expect(server.herdrCalls().some(call => call.kind === 'agent_prompt')).toBe(false)
     await readHistory()
-    expect(JSON.parse(fs.readFileSync(historyFile, 'utf8'))).toEqual(historyCatalog(records))
+    expect(historySnapshot(server)).toEqual(before)
 
     const connection = fixtureChatConnection(server, { chatId })
     const direct = () => fetch(`${server!.baseURL}/api/chats/resume`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chatId, sessionId: selected, agentType: kind }) })

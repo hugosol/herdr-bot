@@ -19,8 +19,8 @@ implementations.tui.config = { workspace_name = 'bot-playground', executable = '
 # 相对根以本文件所在目录为基准；引用只支持路径前缀及 /relative 后缀。
 project = '.'
 meta_data = '${core.roots.project}/meta-data'
+# 运行数据统一存放在此目录；缺省为主配置文件旁的 .data。改路径不会搬迁数据。
 data = '${core.roots.project}/.data'
-suite_resources = '${core.roots.data}/suites'
 zone_parent = 'E:/projects/bot-playground'
 
 [core.values]
@@ -47,7 +47,6 @@ pi = 'C:/Users/your-user/.pi/agent'
 #
 # [core.chat.pi-durable]
 # auth_file = '${core.chat.agents.pi}/auth.json'
-# data_directory = '${core.roots.data}/pi-durable-native'
 # native_workflow = { module = 'C:/deployment/pi-pidgin/native/durable-workflow.mjs' }
 
 [core.operations]
