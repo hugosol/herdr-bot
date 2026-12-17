@@ -155,6 +155,8 @@ From the herdr-bot repository root, run:
 
 ### Use a Suite
 
+For Rust, run `bun run rust:build` in pi-pidgin and select [Rust](./meta-data/suites/rust-omp/) for an OMP Task. You don't need pstack or Claude Code. Use `/rust-mode` to toggle automatic routing and `/sync-crate-skills` to generate project skills on demand. See the [Rust Suite setup](./meta-data/docs/usage.md#rust-omp) for optional tools and workspace discovery.
+
 For pstack, run `bun run pstack:build` in pi-pidgin. In `config.local.toml`, set the paths for [codebase-memory-mcp](./meta-data/suites/pstack-omp/mcp.json), the [language servers](./meta-data/suites/pstack-omp/lsp.json) and [CodeLLDB](./meta-data/suites/pstack-omp/dap.json). The `codelldb` setting is commented out in the example. The grilling variant also needs [Matt Pocock's skills](https://github.com/mattpocock/skills) and [Oh My Wayfinder](https://github.com/hugosol/oh-my-wayfinder).
 
 Restart the backend after editing TOML. Select **pstack** as the Suite for an OMP Task and launch a new Chat. Use `/skill:setup-pstack` in OMP to configure models for pstack roles.

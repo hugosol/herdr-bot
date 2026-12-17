@@ -578,6 +578,7 @@ Task 编辑第二步提供 **Suite（至多一个）** 单选，只提供当前 
 | `scrapling-pi` | Pi | 官方 Scrapling MCP，codemode 为 on |
 | `browse-pi` | Pi | 通过 Browse MCP 操作真实 Chrome，codemode 为 only，Browse 提供 plain 工具 |
 | `pstack-omp` | OMP | pstack 生成技能集合、持续模式入口及 persona 生成目录 |
+| [`rust-omp`](#rust-omp) | OMP | Rust mode、固定技能、项目技能、原生子代理、codebase-tools、代码图谱与 Actionbook MCP、Rust LSP 和 CodeLLDB 调试 |
 | `pi-codemode-pi` | Pi | codemode only |
 
 两个探索包各自声明 `codebase-memory-mcp`，可以共用同一台机器上的可执行文件。只有 OMP 包声明 LSP。宿主实际发现和消费结果须另行核实。
@@ -587,6 +588,18 @@ Task 编辑第二步提供 **Suite（至多一个）** 单选，只提供当前 
 新 pstack 会话默认启用持续模式，`/poteto-mode` 切换并保存会话状态；`/skill:poteto-mode` 只调用一次技能。并行委派使用 OMP 原生子代理，不创建 herdr Map。Suite 和模式开关不授予宿主、外部工具、合并或部署权限。工作树隔离不是权限沙箱，也不代表有云执行、外部事件唤醒或会话退出后的持久调度。
 
 `web-access-pi` 与 `codebase-exploration-pi` 的 `extensions` 均直接声明 `${features.suite.extensions.pi_extensions}/pi-web-access/index.ts`，能力不是某个 Suite 专属的开关，不从包 manifest 推导入口。依赖须事先准备，启动不执行 npm 安装或更新。网页访问 Suite 不声明技能、模板或 MCP 服务，仍保留 Task 固定扩展与原生 MCP 合并行为，不改变 Task 模型、思考级别或初始提示词。工具指引和模型提示由 `pi-web-access` 扩展提供；注册不证明工具、搜索服务或凭据可用。源码入口与发布包 `./dist` 不可直接互换。
+
+### rust-omp
+
+在 pi-pidgin 根目录执行 `bun run rust:build`。在 `config.local.toml` 的 `[core.chat]` 下将 `toolkit` 指向该目录。修改配置后重启后端。给 OMP Task 选择 `rust-omp`，无需安装 pstack 或 Claude Code。Pi Task 不能选择该包。
+
+`codebase-tools` 随会话自动启用。代码图谱和 Rust 调试复用与 `pstack-omp` 相同的本机路径配置：`[features.suite.mcp]` 的 `codebase_memory_mcp` 指向包含 `codebase-memory-mcp.exe` 的目录，`[features.suite.dap]` 的 `codelldb` 指向包含 `extension/adapter/codelldb.exe` 的解压目录。CodeLLDB 以 `Cargo.toml` 定位项目，支持启动和附加，启动时默认停在入口。
+
+**仅启动** 加载环境，不发送初始指示。新会话默认开启 Rust mode。用 `/rust-mode` 切换，恢复会话时沿用该会话的开关值。关闭后仍可手动调用技能和命令。
+
+需要项目技能时，执行 `/sync-crate-skills`。技能保存在 Cargo 项目或 workspace 根目录的 `.omp/rust-skills/`，当前会话可按需读取。下次从根目录发起 Chat 或恢复到新进程时，OMP 会发现这些技能。若从成员目录发起，`${cwd}` 只指向该成员目录，Rust Router 可按需查阅 workspace 根目录。启动和恢复不检查依赖，也不生成技能。
+
+按需自行安装和维护外部工具，确保 OMP 能通过 `PATH` 找到对应命令。代码导航使用 `rust-analyzer`，网页研究使用 `@actionbookdev/mcp` 提供的 `actionbook-mcp` 和 `agent-browser`。缺少这些工具会限制相应功能，不影响固定技能。Suite 不自动安装或更新工具。
 
 ### 用 browse-pi 操作 Chrome
 

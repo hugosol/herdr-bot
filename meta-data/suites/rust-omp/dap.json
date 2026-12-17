@@ -1,0 +1,32 @@
+{
+  "adapters": {
+    "codelldb": {
+      "command": "${features.suite.dap.codelldb}/extension/adapter/codelldb.exe",
+      "args": [],
+      "connectMode": "stdio",
+      "languages": [
+        "rust"
+      ],
+      "fileTypes": [
+        ".rs"
+      ],
+      "rootMarkers": [
+        "Cargo.toml"
+      ],
+      "launchDefaults": {
+        "request": "launch",
+        "stopOnEntry": true,
+        "sourceLanguages": [
+          "rust"
+        ],
+        "terminal": "console"
+      },
+      "attachDefaults": {
+        "request": "attach",
+        "sourceLanguages": [
+          "rust"
+        ]
+      }
+    }
+  }
+}

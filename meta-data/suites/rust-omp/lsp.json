@@ -1,0 +1,15 @@
+{
+  "servers": {
+    "rust-analyzer": {
+      "args": [],
+      "command": "rust-analyzer",
+      "fileTypes": [
+        ".rs"
+      ],
+      "rootMarkers": [
+        "Cargo.toml",
+        "rust-analyzer.toml"
+      ]
+    }
+  }
+}

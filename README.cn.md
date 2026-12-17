@@ -155,6 +155,8 @@ notepad .\config.local.toml
 
 ### 使用 Suite
 
+要用 Rust，在 pi-pidgin 根目录执行 `bun run rust:build`，再给 OMP Task 选择 [Rust](./meta-data/suites/rust-omp/)。不需要 pstack 或 Claude Code。在 Chat 中用 `/rust-mode` 切换自动路由，用 `/sync-crate-skills` 按需生成项目技能。外部工具和 workspace 技能发现规则见 [Rust Suite 配置](./meta-data/docs/usage.md#rust-omp)。
+
 要用 pstack，在 pi-pidgin 根目录执行 `bun run pstack:build`。在 `config.local.toml` 中填好 [codebase-memory-mcp](./meta-data/suites/pstack-omp/mcp.json)、[语言服务器](./meta-data/suites/pstack-omp/lsp.json)和 [CodeLLDB](./meta-data/suites/pstack-omp/dap.json) 的路径。样例中的 `codelldb` 默认注释。使用带 grilling 的版本还要准备 [Matt Pocock 的技能集](https://github.com/mattpocock/skills)和 [Oh My Wayfinder](https://github.com/hugosol/oh-my-wayfinder)。
 
 修改 TOML 后重启后端。给一个 OMP Task 选择名为 **pstack** 的 Suite，发起新 Chat。需要给 pstack 的角色分配模型时，在 OMP 中使用 `/skill:setup-pstack`。

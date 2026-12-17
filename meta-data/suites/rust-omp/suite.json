@@ -1,0 +1,13 @@
+{
+  "name": "Rust-skill",
+  "harness": "omp",
+  "skills": [
+    "${core.chat.toolkit}/rust-suite/generated/skills",
+    "${cwd}/.omp/rust-skills"
+  ],
+  "extensions": [
+    "${core.chat.toolkit}/rust-suite/omp.ts",
+    "${core.chat.toolkit}/rust-suite/generated",
+    "${core.chat.toolkit}/entrypoints/omp-auto/codebase-tools.ts"
+  ]
+}
